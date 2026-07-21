@@ -419,6 +419,7 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
             _build_lgbm_ranker_formal_context,
             _new_lgbm_job_id,
             _train_lgbm_ranker_models_from_ssot_daily_snapshots,
+            build_post_oos_deployment_split_ranges,
             build_prequential_weekly_oos_evidence,
         )
         from zservices.training.style_fit_shadow_training_service import (
@@ -451,6 +452,8 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
         is_full_formal_scope = sorted(requested_trader_scope) == sorted(REQUIRED_TRADERS)
         prequential_oos_evidence: JsonDict | None = None
         deployment_trader_scope = list(requested_trader_scope)
+        daily_dir = pm.get_trad_data_root() / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+        available_trading_days = _list_stock_daily_snapshot_days(daily_dir=daily_dir)
         candidate_recipe: _LGBMTrainingRecipe = {
             "risk_adjusted_label": bool(task.metadata.get("risk_adjusted_label", True)),
             "industry_neutral_label": bool(task.metadata.get("industry_neutral_label", True)),
@@ -527,17 +530,19 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
                     }
                 elif not prequential_oos_evidence:
                     formal_context = _build_lgbm_ranker_formal_context()
-                    trader_horizons = _as_dict(formal_context.get("trader_horizon_days"))
+                    trader_horizons = _as_dict(
+                        formal_context.get("trader_label_maturity_horizon_days")
+                        or formal_context.get("trader_horizon_days")
+                    )
                     label_lookahead = _int_metadata_or_default(formal_context.get("entry_delay_days"), 1) + max(
                         [_int_metadata_or_default(trader_horizons.get(trader), 1) for trader in requested_trader_scope],
                         default=1,
                     )
-                    daily_dir = pm.get_trad_data_root() / "unified" / "raw" / "stock" / "stock_daily" / "daily"
                     prequential_oos_evidence = build_prequential_weekly_oos_evidence(
                         runtime_dir=runtime_dir,
                         model_dir=model_dir,
                         evidence_id=f"{job_id}__prequential_oos",
-                        trading_days=_list_stock_daily_snapshot_days(daily_dir=daily_dir),
+                        trading_days=available_trading_days,
                         label_lookahead_trading_days=int(label_lookahead),
                         candidate_recipe=candidate_recipe,
                         incumbent_recipe=incumbent_recipe,
@@ -568,6 +573,34 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
                 logger.error("[%s] LGBM 周训未通过预序 OOS: %s", trace_id, task.error_message)
                 return False
             deployment_trader_scope = sorted(set(eligible_traders))
+            formal_context = _build_lgbm_ranker_formal_context()
+            trader_horizons = _as_dict(
+                formal_context.get("trader_label_maturity_horizon_days")
+                or formal_context.get("trader_horizon_days")
+            )
+            label_lookahead = _int_metadata_or_default(formal_context.get("entry_delay_days"), 1) + max(
+                [_int_metadata_or_default(trader_horizons.get(trader), 1) for trader in deployment_trader_scope],
+                default=1,
+            )
+            try:
+                candidate_recipe["exact_split_date_ranges"] = build_post_oos_deployment_split_ranges(
+                    trading_days=available_trading_days,
+                    label_lookahead_trading_days=int(label_lookahead),
+                    train_window_months=int(candidate_recipe["train_window_months"]),
+                )
+            except (TypeError, ValueError) as exc:
+                reason = f"post_oos_deployment_split_not_ready:{exc}"
+                task.metadata["lgbm_weekly_training"] = {
+                    "success": False,
+                    "job_id": str(job_id),
+                    "as_of_date": str(as_of_date),
+                    "prequential_oos_evidence": dict(prequential_oos_evidence),
+                    "status": "blocked_before_deployment_training",
+                    "reason": reason,
+                }
+                task.error_message = reason
+                task.max_retries = 0
+                return False
         if not reused_completed_training:
             result = _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 runtime_dir=runtime_dir,

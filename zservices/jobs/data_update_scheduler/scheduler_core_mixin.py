@@ -1020,10 +1020,16 @@ class DataUpdateSchedulerCoreMixin:
         """兼容壳：委托 workflow factory 创建 weekly env workflow。"""
         self._get_workflow_factory().create_weekly_env_training_workflow()
 
-    def _create_weekly_lgbm_training_workflow(self, *, workflow_id: str | None = None) -> str:
+    def _create_weekly_lgbm_training_workflow(
+        self,
+        *,
+        workflow_id: str | None = None,
+        lgbm_training_metadata: Mapping[str, object] | None = None,
+    ) -> str:
         """兼容壳：委托 workflow factory 创建 weekly lgbm workflow。"""
         return self._get_workflow_factory().create_weekly_lgbm_training_workflow(
-            workflow_id=workflow_id
+            workflow_id=workflow_id,
+            lgbm_training_metadata=lgbm_training_metadata,
         )
 
     def _trigger_dependent_tasks(self, completed_task: DataUpdateTask) -> None:

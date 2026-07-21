@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Protocol, cast
 
 from zinfra.logging import get_logger
@@ -366,6 +367,16 @@ def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
                 continue
             if str(request.get("window_sampling") or "").strip() != "latest_only":
                 continue
+            snapshot_root = str(request.get("snapshot_root") or "").strip().replace("\\", "/")
+            if not snapshot_root.startswith("runtime_data/research_current_selector_snapshots/"):
+                if first_rejection is None:
+                    first_rejection = {
+                        "status": "rejected",
+                        "reason": "research_fair25d_requires_isolated_current_selector_snapshots",
+                        "runtime_path": str(runtime_path).replace("\\", "/"),
+                        "snapshot_root": snapshot_root or None,
+                    }
+                continue
             horizons = request.get("horizons")
             if isinstance(horizons, list) and 25 not in [int(x) for x in horizons if str(x).strip().isdigit()]:
                 continue
@@ -477,6 +488,68 @@ def _build_fair25d_generate_plan_payload(
         "latest_research_lag_trading_days": research_lag,
         "facts_only": True,
     }
+
+
+def _safe_fair25d_snapshot_path_token(value: str) -> str:
+    """Keep research snapshot directories traceable without accepting path syntax."""
+    token = "".join(ch if ch.isalnum() or ch in {"-", "_"} else "_" for ch in str(value))
+    return token.strip("_") or "unknown"
+
+
+def _rebuild_current_selector_snapshots_for_fair25d(
+    *,
+    selected_days: list[str],
+    runtime_channel: str,
+    trace_id: str,
+) -> JsonDict:
+    """Build isolated current-selector snapshots before a research fair25d replay."""
+    try:
+        from zinfra.di.bootstrap import get_container
+        from zinfra.di.service_bootstrap import bootstrap_services
+        from zservices.data.unified_symbol_service import get_unified_symbol_service
+        from zservices.trading.team_gate_long_window_compare_service import (
+            _replay_stock_selection_history_for_days,
+        )
+
+        snapshot_root = (
+            Path("runtime_data")
+            / "research_current_selector_snapshots"
+            / _safe_fair25d_snapshot_path_token(runtime_channel)
+            / _safe_fair25d_snapshot_path_token(trace_id)
+        )
+        bootstrap_services(get_container())
+        result = _replay_stock_selection_history_for_days(
+            trading_days=list(selected_days),
+            trader_types=list(_FORMAL_TEAM_TRADER_TYPES),
+            snapshot_out_dir=snapshot_root,
+            overwrite=False,
+            progress_path=None,
+            symbol_service_provider=get_unified_symbol_service,
+        )
+        written = _dict_or_empty(result.get("written"))
+        failed_days = _int_or_default(result.get("failed_days"))
+        complete = (
+            bool(result.get("success"))
+            and failed_days == 0
+            and _int_or_default(written.get("sl")) == len(selected_days)
+        )
+        return {
+            "status": "ok" if complete else "error",
+            "reason": "" if complete else "current_selector_snapshot_rebuild_incomplete",
+            "snapshot_root": str(snapshot_root).replace("\\", "/"),
+            "selected_days": list(selected_days),
+            "written": dict(written),
+            "failed_days": failed_days,
+            "replay": dict(result),
+            "facts_only": True,
+        }
+    except TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS as exc:
+        return {
+            "status": "error",
+            "reason": f"current_selector_snapshot_rebuild_error:{type(exc).__name__}",
+            "error": str(exc),
+            "facts_only": True,
+        }
 
 
 def _build_fair25d_baseline_refresh_plan(*, task: DataUpdateTask) -> JsonDict:
@@ -604,6 +677,19 @@ def _execute_trading_plan_fair25d_baseline_refresh(
             task.metadata["trading_plan_fair25d_baseline_refresh"] = dict(out)
             return out
         window_end = str(plan.get("window_end") or selected_days[-1])
+        selector_snapshots = _rebuild_current_selector_snapshots_for_fair25d(
+            selected_days=selected_days,
+            runtime_channel=str(plan.get("runtime_channel") or ""),
+            trace_id=str(trace_id),
+        )
+        out["selector_snapshots"] = dict(selector_snapshots)
+        selector_snapshot_root = str(selector_snapshots.get("snapshot_root") or "")
+        if str(selector_snapshots.get("status") or "") != "ok" or not selector_snapshot_root:
+            out["reason"] = str(
+                selector_snapshots.get("reason") or "current_selector_snapshot_rebuild_incomplete"
+            )
+            task.metadata["trading_plan_fair25d_baseline_refresh"] = dict(out)
+            return out
         account_snapshots = build_research_account_snapshots(
             days=list(selected_days),
             initial_cash=_float_or_default(plan.get("research_initial_cash"), 200000.0),
@@ -624,6 +710,7 @@ def _execute_trading_plan_fair25d_baseline_refresh(
             horizons=[25],
             replay_mode="rebuild_all_with_current_incumbents",
             window_sampling="latest_only",
+            snapshot_root=selector_snapshot_root,
             account_snapshot_root=account_snapshot_root,
             write_reports=True,
             write_last=False,

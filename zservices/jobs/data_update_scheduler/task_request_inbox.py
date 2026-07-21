@@ -741,6 +741,8 @@ def process_task_request_inbox(
             data = _safe_read_json_dict(rp)
             if not isinstance(data, dict):
                 continue
+            if str(data.get("status") or "").strip().lower() != "accepted":
+                continue
             h = str(data.get("payload_hash") or "").strip()
             processed_at_ts = data.get("processed_at_ts")
             try:

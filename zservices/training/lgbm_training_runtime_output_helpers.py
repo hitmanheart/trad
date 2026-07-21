@@ -44,6 +44,11 @@ def _build_manifest_universe_policy(*, ds_by_trader: JsonDict, trader_types: lis
         stats = _as_dict(ds_by_trader.get(str(trader_type)))
         config = _as_dict(stats.get("config"))
         policy_id = str(config.get("universe_policy_id") or "all_tradable_v1")
+        # all_tradable does not consume stock-pool thresholds. Persisting their
+        # configured defaults would falsely look like a pool-policy change.
+        if policy_id == "all_tradable_v1":
+            policies.append({"policy_id": policy_id, "thresholds": {}})
+            continue
         thresholds = _as_dict(config.get("stock_pool_thresholds"))
         policies.append(
             {

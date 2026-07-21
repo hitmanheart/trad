@@ -60,6 +60,9 @@ from zservices.training.rl_training_runtime_incumbent import (
     _evaluate_fallback_incumbent_continue_guard,
     _should_exclude_fallback_incumbent_from_compare,
 )
+from zservices.training.rl_training_runtime_eval_flow_helpers import (
+    _resolve_formal_reference_current_selector_snapshot_root,
+)
 RL_TRAINING_RUNTIME_RUNS_CALLBACK_EXCEPTIONS = (
     AttributeError,
     RuntimeError,
@@ -221,6 +224,125 @@ def test_formal_candidate_snapshot_alignment_requires_same_as_of_date(tmp_path: 
     )
     assert blocked["status"] == "blocked"
     assert blocked["reason"] == "candidate_snapshot_as_of_date_mismatch"
+
+
+def test_formal_candidate_snapshot_alignment_requires_explicit_selector_version_match(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    snapshot_path = runtime_dir / "research" / "current_selector_candidate.json"
+    snapshot_path.parent.mkdir(parents=True)
+    snapshot_path.write_text(
+        json.dumps(
+            {
+                "request": {
+                    "as_of_date": "2026-07-14",
+                    "trader_types": ["stable"],
+                    "stock_selector_version_id": "selector_current",
+                },
+                "candidate_symbols_by_trader": {"stable": ["000001.SZ"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    ready = _build_formal_candidate_snapshot_alignment(
+        meta={
+            "mode": "formal",
+            "candidate_snapshot_path": str(snapshot_path),
+            "expected_candidate_stock_selector_version_id": "selector_current",
+        },
+        runtime_dir=runtime_dir,
+        as_of_date="2026-07-14",
+    )
+    assert ready["status"] == "ready"
+    assert ready["candidate_stock_selector_version_id"] == "selector_current"
+
+    blocked = _build_formal_candidate_snapshot_alignment(
+        meta={
+            "mode": "formal",
+            "candidate_snapshot_path": str(snapshot_path),
+            "expected_candidate_stock_selector_version_id": "selector_other",
+        },
+        runtime_dir=runtime_dir,
+        as_of_date="2026-07-14",
+    )
+    assert blocked["status"] == "blocked"
+    assert blocked["reason"] == "candidate_snapshot_selector_version_mismatch"
+
+
+def test_formal_reference_sidecar_requires_bound_current_selector_snapshot_root(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    snapshot_root = runtime_dir / "research" / "current_selector" / "batch"
+    snapshot_root.mkdir(parents=True)
+    trading_days = ["2026-07-13", "2026-07-14"]
+    for trading_day in trading_days:
+        (snapshot_root / f"{trading_day}_stock_selection_by_trader.json").write_text(
+            json.dumps(
+                {
+                    "as_of_date": trading_day,
+                    "stock_selector_version_id": "selector_current",
+                }
+            ),
+            encoding="utf-8",
+        )
+    candidate_path = runtime_dir / "research" / "candidate_symbols.json"
+    candidate_path.write_text(
+        json.dumps(
+            {
+                "diagnostics": {
+                    "source_snapshot_path": str(
+                        snapshot_root / "2026-07-14_stock_selection_by_trader.json"
+                    )
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    ready = _resolve_formal_reference_current_selector_snapshot_root(
+        runtime_dir=runtime_dir,
+        formal_candidate_snapshot_binding={
+            "candidate_snapshot_path": str(candidate_path),
+            "expected_stock_selector_version_id": "selector_current",
+        },
+        trading_days=trading_days,
+    )
+    assert ready["status"] == "ok"
+    assert ready["snapshot_root"] == snapshot_root.as_posix()
+
+    (snapshot_root / "2026-07-13_stock_selection_by_trader.json").write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-07-13",
+                "stock_selector_version_id": "selector_stale",
+            }
+        ),
+        encoding="utf-8",
+    )
+    blocked = _resolve_formal_reference_current_selector_snapshot_root(
+        runtime_dir=runtime_dir,
+        formal_candidate_snapshot_binding={
+            "candidate_snapshot_path": str(candidate_path),
+            "expected_stock_selector_version_id": "selector_current",
+        },
+        trading_days=trading_days,
+    )
+    assert blocked["status"] == "blocked"
+    assert blocked["reason"] == "formal_candidate_snapshot_selector_version_mismatch"
+
+
+def test_formal_reference_sidecar_uses_canonical_history_without_current_selector_binding(
+    tmp_path: Path,
+) -> None:
+    resolved = _resolve_formal_reference_current_selector_snapshot_root(
+        runtime_dir=tmp_path / "runtime_data",
+        formal_candidate_snapshot_binding={
+            "candidate_snapshot_path": "runtime_data/stock_selection_history/2026-07-14_candidate_symbols_by_trader.json",
+        },
+        trading_days=["2026-07-13", "2026-07-14"],
+    )
+
+    assert resolved["status"] == "canonical_history"
+    assert resolved["reason"] == "canonical_history_default"
 
 
 def test_resolve_training_basic_params_defaults_to_latest_stock_selection_snapshot(tmp_path: Path) -> None:

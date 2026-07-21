@@ -71,6 +71,14 @@ def _stub_prequential_oos_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
             "scope": "selector_raw_posterior_only",
         },
     )
+    monkeypatch.setattr(
+        "zservices.training.lgbm_training_runtime.build_post_oos_deployment_split_ranges",
+        lambda **kwargs: {
+            "train": {"start": "2025-09-01", "end": "2026-03-06"},
+            "val": {"start": "2026-03-09", "end": "2026-03-13"},
+            "test": {"start": "2026-03-16", "end": "2026-03-20"},
+        },
+    )
 
 
 def test_formal_lgbm_recipe_rejects_retired_18m_window() -> None:
@@ -248,6 +256,11 @@ def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, 
     assert captured["test_window_months"] == 1
     assert captured["sample_time_decay_half_life_days"] == 42
     assert captured["deployment_refit_all_mature_splits"] is True
+    assert captured["exact_split_date_ranges"] == {
+        "train": {"start": "2025-09-01", "end": "2026-03-06"},
+        "val": {"start": "2026-03-09", "end": "2026-03-13"},
+        "test": {"start": "2026-03-16", "end": "2026-03-20"},
+    }
     meta = _require_json_dict(task.metadata["lgbm_weekly_training"])
     style_fit_shadow_maintenance = _require_json_dict(meta.get("style_fit_shadow_maintenance"))
     auto_promotion = _require_json_dict(meta.get("auto_promotion"))

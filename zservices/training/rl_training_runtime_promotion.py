@@ -1911,7 +1911,18 @@ def _apply_training_model_gate(
         current_drawdown_gate=dict(drawdown_gate),
     )
     relative_cross_seed_passed = bool(relative_cross_seed_consensus.get("passed"))
-    model_gate_passed = bool(hard_passed and (model_gate_score_passed or relative_cross_seed_passed))
+    repeat_context = _as_dict(relative_cross_seed_context)
+    cross_seed_confirmation_required = bool(repeat_context.get("confirmation_required"))
+    repeat_promotion_final = bool(repeat_context.get("promotion_final"))
+    model_gate_passed = bool(
+        hard_passed
+        and (
+            relative_cross_seed_passed
+            if cross_seed_confirmation_required
+            else (model_gate_score_passed or relative_cross_seed_passed)
+        )
+        and (repeat_promotion_final if cross_seed_confirmation_required else True)
+    )
     model_gate_reason = (
         "relative_cross_seed_consensus_passed"
         if hard_passed and relative_cross_seed_passed and not model_gate_score_passed
@@ -1921,7 +1932,11 @@ def _apply_training_model_gate(
             hard_failures[0]
             if hard_failures
             else (
-                "relative_cross_seed_consensus_passed"
+                "formal_repeat_cross_seed_consensus_required"
+                if cross_seed_confirmation_required and not relative_cross_seed_passed
+                else "formal_repeat_not_final_repeat"
+                if cross_seed_confirmation_required and not repeat_promotion_final
+                else "relative_cross_seed_consensus_passed"
                 if relative_cross_seed_passed
                 else "model_gate_score_below_threshold"
                 if not model_gate_score_passed

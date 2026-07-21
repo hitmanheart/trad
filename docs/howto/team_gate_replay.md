@@ -25,6 +25,7 @@
   - 生产链回答“下一阶段团队账户应把更多机会给谁”，因此继续根据已经成熟的 fair25d 证据计算动态仲裁权重，再作用于未来正式计划。生产动态权重绝不回填研究窗口，也不作为 challenger 与 incumbent 的不同资金条件。
   - 人话：研究先让四个人拿同样的考试卷和时间，测谁的模型更会赚钱；生产再根据已经完成的考试成绩决定以后更信谁。两者目的不同，资金分配不同是刻意设计，不是脑裂。
   - 禁止误读：`evaluation_seat_allocation_mode=equal_seat` 不是股票组合 `equal_weight` 基线，不代表正式生产退回等权，也不能把研究结果直接写入 registry、订单、仓位或正式仲裁权重 SSOT。
+  - 滚动研究账户的输出根固定在本次 replay 的 `effective_plan_root/research_accounting`；其中 `effective_plan_root` 含 request fingerprint。静态初始资金账户只作为只读种子，已存在且种子身份一致的滚动根只允许 resume，不一致或不完整的根必须失败，禁止覆盖或混用不同请求的账户历史。
 
 - 产物（SSOT）
   - 计划输出（按日）

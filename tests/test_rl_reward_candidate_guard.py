@@ -142,12 +142,12 @@ def test_non_formalized_reward_candidate_pack_still_requires_regression() -> Non
         raise AssertionError("non-formalized reward_candidate pack should remain blocked")
 
 
-def test_future_trend_reward_candidate_pack_still_requires_regression() -> None:
+def test_trend_continuity_reward_candidate_still_requires_regression() -> None:
     module = _load_runner_module()
     sched = {
         "trend": {
             "optimization_lane": "reward_candidate",
-            "optimization_pack_id": "trend_reward_regression_future_candidate",
+            "optimization_pack_id": "trend_reward_continuity_candidate_v1",
         }
     }
     try:
@@ -160,4 +160,4 @@ def test_future_trend_reward_candidate_pack_still_requires_regression() -> None:
     except ValueError as exc:
         assert "reward_candidate_requires_regression_mode" in str(exc)
     else:
-        raise AssertionError("future trend reward_candidate pack should remain regression-only")
+        raise AssertionError("trend continuity reward_candidate pack should remain regression-only")

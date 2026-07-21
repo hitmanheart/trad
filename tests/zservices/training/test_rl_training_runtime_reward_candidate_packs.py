@@ -402,3 +402,21 @@ def test_apply_reward_candidate_pack_overrides_trend_v1_1_respects_target_trader
     assert out["status"] == "target_trader_mismatch"
     assert "algo_overrides" not in meta
     assert "reward_shaping_config" not in meta
+
+
+def test_apply_reward_candidate_pack_overrides_for_trend_continuity_candidate() -> None:
+    meta: dict[str, object] = {
+        "optimization_lane": "reward_candidate",
+        "optimization_pack_id": "trend_reward_continuity_candidate_v1",
+    }
+
+    out = _apply_reward_candidate_pack_overrides(meta=meta, trader_type="trend")
+
+    assert out["status"] == "applied"
+    reward_cfg = meta.get("reward_shaping_config")
+    assert isinstance(reward_cfg, dict)
+    assert reward_cfg["pack_id"] == "trend_reward_continuity_candidate_v1"
+    assert reward_cfg["nonrisk_reduce_continuity_penalty"] == {
+        "coef": 0.004,
+        "free_delta": 0.15,
+    }

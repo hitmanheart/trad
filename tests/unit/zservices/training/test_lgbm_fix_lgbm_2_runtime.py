@@ -248,6 +248,45 @@ def test_exact_prequential_split_does_not_repeat_fold_embargo_in_dataset() -> No
     ) == 13
 
 
+def test_post_oos_deployment_split_uses_only_latest_mature_contiguous_window() -> None:
+    from zservices.training.lgbm_training_runtime import build_post_oos_deployment_split_ranges
+
+    trading_days: list[str] = []
+    cursor = date(2025, 12, 1)
+    while cursor <= date(2026, 7, 17):
+        if cursor.weekday() < 5:
+            trading_days.append(cursor.isoformat())
+        cursor += timedelta(days=1)
+
+    out = build_post_oos_deployment_split_ranges(
+        trading_days=trading_days,
+        label_lookahead_trading_days=11,
+        train_window_months=6,
+        validation_trading_days=5,
+        test_trading_days=5,
+    )
+
+    # The final 11 dates are not label-mature and must never reach deployment.
+    assert out == {
+        "train": {"start": "2025-12-26", "end": "2026-06-18"},
+        "val": {"start": "2026-06-19", "end": "2026-06-25"},
+        "test": {"start": "2026-06-26", "end": "2026-07-02"},
+    }
+
+
+def test_post_oos_deployment_split_rejects_insufficient_mature_history() -> None:
+    from zservices.training.lgbm_training_runtime import build_post_oos_deployment_split_ranges
+
+    with pytest.raises(ValueError, match="post_oos_deployment_split_insufficient_mature_calendar"):
+        build_post_oos_deployment_split_ranges(
+            trading_days=["2026-07-13", "2026-07-14", "2026-07-15"],
+            label_lookahead_trading_days=1,
+            train_window_months=6,
+            validation_trading_days=1,
+            test_trading_days=1,
+        )
+
+
 def test_prequential_weekly_fold_plan_uses_last_actual_trading_day() -> None:
     from zservices.training.lgbm_training_runtime import _build_prequential_weekly_fold_plan
 
@@ -896,6 +935,11 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
         as_of_date="2026-03-26",
         job_id="demo_job",
         trader_types=["stable"],
+        exact_split_date_ranges={
+            "train": {"start": "2025-09-01", "end": "2026-03-06"},
+            "val": {"start": "2026-03-09", "end": "2026-03-13"},
+            "test": {"start": "2026-03-16", "end": "2026-03-20"},
+        },
         deployment_refit_all_mature_splits=True,
     )
 
@@ -936,11 +980,12 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
     ]
     assert "formal_v11_1" in str(manifest["scope_decision_note"])
     assert manifest["training_parameter_snapshot"]["sample_time_decay_half_life_days"] == 42
+    assert manifest["training_parameter_snapshot"]["deployment_split_role"] == "post_oos_latest_mature_refit"
     assert manifest["models"][0]["deployment_refit"] == {
         "requested": True,
         "applied": True,
         "group_count": 4,
-        "evaluation_model_source": "pre_refit_internal_validation",
+        "evaluation_model_source": "pre_refit_deployment_diagnostic_not_promotion_evidence",
     }
 
 
@@ -3733,6 +3778,42 @@ def test_train_lgbm_runtime_label_only_paired_control_trains_target_trader(tmp_p
     assert delta_stable["model_path"] != baseline_stable["model_path"]
     assert delta_stable["tail_risk_threshold"] == 0.03
     assert delta_trend["model_path"] == baseline_trend["model_path"]
+
+    noop_res = runtime_mod._train_lgbm_ranker_models_from_ssot_daily_snapshots(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        as_of_date="2026-03-26",
+        job_id="demo_job_label_noop",
+        trader_types=["stable"],
+        feature_scope_spec_by_trader={
+            "paired_control_run_id": "pair_demo_label_noop_001",
+            "paired_control_role": "stable_label_only_delta",
+        },
+        label_spec_overrides_by_trader={
+            "stable": {"label_family": "quality_guard_v2"},
+        },
+    )
+    assert noop_res["success"] is False
+    assert noop_res["error"] == "paired_control_no_effective_label_delta"
+
+
+def test_effective_lgbm_label_override_delta_ignores_default_value_restatement() -> None:
+    import zservices.training.lgbm_training_runtime as runtime_mod
+
+    label_spec = {
+        "label_family": "explorer_repair_horizon_confirmation_v1",
+        "industry_neutral_label": True,
+        "label_epsilon": 0.005,
+        "tail_risk_threshold": 0.12,
+    }
+
+    delta = runtime_mod._effective_lgbm_label_spec_override_delta(
+        label_spec=label_spec,
+        raw_label_overrides={"label_family": "explorer_repair_horizon_confirmation_v1"},
+    )
+
+    assert delta == {}
+    assert label_spec["label_family"] == "explorer_repair_horizon_confirmation_v1"
 
 
 def test_recover_paired_control_shared_dataset_cache_capacity_prunes_other_runs_only(tmp_path, monkeypatch) -> None:

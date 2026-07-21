@@ -172,7 +172,7 @@
 - selector 标签版本：
   - `label_v6`：历史标签族，`explorer=discovery_balance_v2`。
   - `label_v7`：当前标签族继续按 trader 个性标签版本演进；`explorer_repair_horizon_confirmation_v1` 是 explorer 的待采纳强修复确认候选，历史 `structural_repair_v1` 仍是当前 registry 可见的较宽修复确认语义。
-  - 2026-07-02 补充：registry current 仍挂 `structural_repair_v1`；已补 explorer 的 `baseline_shared -> explorer_label_only_delta` paired-control 正向证据，当前下一步是用 fixed candidate pool 做 RL challenger-first 隔离验证，再由用户确认是否 targeted adopt。
+  - 2026-07-21 复核补充：registry current 仍挂 `structural_repair_v1`；最新 `baseline_shared -> explorer_label_only_delta` 运行时补证因两侧最终标签语义相同而无效，不能作为 targeted adopt 或 RL fixed-pool 的依据。下一步必须先建立有明确有效标签差异的同窗 selector A/B。
 - RL observation：
   - `d1_observation_v3`：历史 artifact 兼容命名。
   - `d1_observation_v5`：旧正式主线，含股性 5 维和旧弱板块资金流。

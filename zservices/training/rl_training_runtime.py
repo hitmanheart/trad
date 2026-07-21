@@ -944,14 +944,29 @@ def _build_formal_candidate_snapshot_alignment(
         selection_reuse_effective_path=selection_artifact_path,
     )
     actual_date = str(facts.get("candidate_snapshot_as_of_date") or "").strip()
-    status = "ready" if expected_date and actual_date == expected_date else "blocked"
-    reason = "" if status == "ready" else "candidate_snapshot_as_of_date_mismatch"
+    expected_selector_version = str(
+        meta.get("expected_candidate_stock_selector_version_id") or ""
+    ).strip()
+    actual_selector_version = str(
+        facts.get("candidate_stock_selector_version_id") or ""
+    ).strip()
+    if not expected_date or actual_date != expected_date:
+        status = "blocked"
+        reason = "candidate_snapshot_as_of_date_mismatch"
+    elif expected_selector_version and actual_selector_version != expected_selector_version:
+        status = "blocked"
+        reason = "candidate_snapshot_selector_version_mismatch"
+    else:
+        status = "ready"
+        reason = ""
     return {
         "status": status,
         "reason": reason,
         "expected_as_of_date": str(expected_date),
         "candidate_snapshot_as_of_date": str(actual_date),
         "candidate_snapshot_path": str(facts.get("candidate_snapshot_path") or ""),
+        "expected_stock_selector_version_id": expected_selector_version,
+        "candidate_stock_selector_version_id": actual_selector_version,
         "selection_artifact_path": str(selection_artifact_path or ""),
         "selection_source": "selection_artifact" if selection_artifact_path is not None else "candidate_snapshot",
     }

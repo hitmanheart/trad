@@ -246,6 +246,100 @@ def test_build_stock_selection_quality_snapshot_from_candidate_history(tmp_path)
     assert snapshot.metadata["recent_mature_window_by_trader"]["stable"]["mature_signal_days"] == 2
 
 
+def test_candidate_history_quality_uses_same_day_selection_history_for_missing_lineage(tmp_path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    candidate_history_dir = runtime_dir / "candidate_history"
+    selection_history_dir = runtime_dir / "stock_selection_history"
+    candidate_history_dir.mkdir(parents=True, exist_ok=True)
+    selection_history_dir.mkdir(parents=True, exist_ok=True)
+    raw_daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    raw_daily_dir.mkdir(parents=True, exist_ok=True)
+
+    trading_days = [
+        "20260102", "20260105", "20260106", "20260107", "20260108", "20260109", "20260112",
+    ]
+    for idx, ymd in enumerate(trading_days, start=1):
+        (raw_daily_dir / f"{ymd}_stock_daily.csv").write_text(
+            f"symbol,open\nS1,{100 + idx}\nS2,{100 - idx}\n",
+            encoding="utf-8",
+        )
+    for iso_date in ("2026-01-02", "2026-01-05"):
+        (candidate_history_dir / f"{iso_date}_candidate_symbols_by_trader.json").write_text(
+            json.dumps({"candidate_scores_by_trader": {"stable": [{"symbol": "S1", "score": 2.0}, {"symbol": "S2", "score": 1.0}]} }),
+            encoding="utf-8",
+        )
+        (selection_history_dir / f"{iso_date}_stock_selection_by_trader.json").write_text(
+            json.dumps(
+                {
+                    "as_of_date": iso_date,
+                    "stock_selector_version_id": "lgbm_ranker__same_day",
+                    "stock_selector_manifest_path": "runtime_data/manifest.json",
+                    "feature_set_version": "feature_set_demo",
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    snapshot = build_stock_selection_quality_snapshot_from_candidate_history(
+        runtime_dir=runtime_dir,
+        unified_root=tmp_path / "trad_data" / "unified",
+        selector_version_id="lgbm_ranker__same_day",
+        mature_horizon_days_by_trader={"stable": 5},
+        recent_mature_signal_days=2,
+        topk=1,
+    )
+
+    assert snapshot.metadata["lineage_status"] == "qualified_current_selector"
+    assert snapshot.metadata["lineage_missing_file_count"] == 0
+    assert snapshot.metadata["lineage_selection_history_fill_file_count"] == 2
+    assert snapshot.metadata["lineage_conflict_file_count"] == 0
+
+
+def test_candidate_history_quality_selector_scope_ignores_unrelated_missing_lineage(tmp_path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    candidate_history_dir = runtime_dir / "candidate_history"
+    candidate_history_dir.mkdir(parents=True, exist_ok=True)
+    raw_daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    raw_daily_dir.mkdir(parents=True, exist_ok=True)
+    trading_days = [
+        "20260102", "20260105", "20260106", "20260107", "20260108", "20260109", "20260112",
+    ]
+    for idx, ymd in enumerate(trading_days, start=1):
+        (raw_daily_dir / f"{ymd}_stock_daily.csv").write_text(
+            f"symbol,open\nS1,{100 + idx}\nS2,{100 - idx}\n",
+            encoding="utf-8",
+        )
+    payloads = {
+        "2026-01-02": {"stock_selector_version_id": "lgbm_ranker__target"},
+        "2026-01-05": {"stock_selector_version_id": "lgbm_ranker__target"},
+        "2026-01-06": {},
+    }
+    for iso_date, lineage in payloads.items():
+        payload = {
+            **lineage,
+            "candidate_scores_by_trader": {
+                "stable": [{"symbol": "S1", "score": 2.0}, {"symbol": "S2", "score": 1.0}]
+            },
+        }
+        (candidate_history_dir / f"{iso_date}_candidate_symbols_by_trader.json").write_text(
+            json.dumps(payload),
+            encoding="utf-8",
+        )
+
+    snapshot = build_stock_selection_quality_snapshot_from_candidate_history(
+        runtime_dir=runtime_dir,
+        unified_root=tmp_path / "trad_data" / "unified",
+        selector_version_id="lgbm_ranker__target",
+        mature_horizon_days_by_trader={"stable": 5},
+        recent_mature_signal_days=2,
+        topk=1,
+    )
+
+    assert snapshot.metadata["lineage_status"] == "qualified_current_selector"
+    assert snapshot.metadata["lineage_missing_file_count"] == 0
+    assert snapshot.metadata["lineage_rejected_file_count"] == 1
+
+
 def test_build_stock_selection_quality_snapshot_from_training_manifest(tmp_path, monkeypatch) -> None:
     runtime_dir = tmp_path / "runtime_data"
     manifest_dir = runtime_dir / "stock_selection_lgbm_ranker"
@@ -458,3 +552,26 @@ def test_manifest_universe_policy_is_separate_from_feature_columns() -> None:
             "price_threshold_yuan": 1.0,
         },
     }
+
+
+def test_manifest_all_tradable_policy_omits_inactive_pool_thresholds() -> None:
+    from zservices.training.lgbm_training_runtime_output_helpers import _build_manifest_universe_policy
+
+    policy = _build_manifest_universe_policy(
+        ds_by_trader={
+            trader: {
+                "config": {
+                    "universe_policy_id": "all_tradable_v1",
+                    "stock_pool_thresholds": {
+                        "float_cap_threshold_billion": 12.0,
+                        "avg_amount_threshold_wan": 5000.0,
+                        "price_threshold_yuan": 1.0,
+                    },
+                }
+            }
+            for trader in ("stable", "trend")
+        },
+        trader_types=["stable", "trend"],
+    )
+
+    assert policy == {"policy_id": "all_tradable_v1", "thresholds": {}}

@@ -21,13 +21,63 @@ def _dict_or_empty(value: object) -> JsonDict:
 
 
 def _float_or_zero(value: object) -> float:
-    raw = value or 0.0
-    try:
-        return float(raw)
-    except (TypeError, ValueError, OverflowError) as exc:
-        if isinstance(raw, (str, bytes, bytearray)):
-            raise
-        raise TypeError(f"expected numeric reward shaping value, got {type(value).__name__}") from exc
+    if value is None:
+        return 0.0
+    if isinstance(value, (int, float, str, bytes, bytearray)):
+        return float(value or 0.0)
+    raise TypeError(f"expected numeric reward shaping value, got {type(value).__name__}")
+
+
+def _build_nonrisk_reduce_continuity_summary(
+    *,
+    reward_shaping_config: Mapping[str, object],
+    slot_action_plans: Sequence[Mapping[str, object]] | None,
+) -> JsonDict:
+    cfg = _dict_or_empty(reward_shaping_config.get("nonrisk_reduce_continuity_penalty"))
+    coef = float(max(0.0, _float_or_zero(cfg.get("coef"))))
+    free_delta = float(min(1.0, max(0.0, _float_or_zero(cfg.get("free_delta")))))
+    if coef <= 0.0:
+        return {
+            "enabled": False,
+            "coef": float(coef),
+            "free_delta": float(free_delta),
+            "qualifying_position_count": 0,
+            "penalty": 0.0,
+            "per_position": [],
+        }
+
+    per_position: list[JsonDict] = []
+    for raw_plan in list(slot_action_plans or []):
+        plan = _dict_or_empty(raw_plan)
+        current_ratio = float(max(0.0, _float_or_zero(plan.get("current_position_ratio"))))
+        target_ratio = float(max(0.0, _float_or_zero(plan.get("target_position_ratio"))))
+        ratio_delta = float(target_ratio - current_ratio)
+        signal = str(plan.get("signal") or "hold").strip().lower()
+        if current_ratio <= 0.0 or ratio_delta >= 0.0 or signal == "stop_loss":
+            continue
+        excess_delta = float(max(0.0, abs(ratio_delta) - free_delta))
+        if excess_delta <= 0.0:
+            continue
+        per_position.append(
+            {
+                "current_position_ratio": float(current_ratio),
+                "target_position_ratio": float(target_ratio),
+                "ratio_delta": float(ratio_delta),
+                "excess_delta": float(excess_delta),
+                "penalty": float(coef * excess_delta),
+            }
+        )
+
+    divisor = float(max(1, len(per_position)))
+    penalty = float(sum(_float_or_zero(item.get("penalty")) for item in per_position) / divisor)
+    return {
+        "enabled": True,
+        "coef": float(coef),
+        "free_delta": float(free_delta),
+        "qualifying_position_count": int(len(per_position)),
+        "penalty": float(penalty),
+        "per_position": per_position,
+    }
 
 
 def build_reward_candidate_shaping(
@@ -35,6 +85,7 @@ def build_reward_candidate_shaping(
     reward_shaping_config: Mapping[str, object] | None,
     current_step: int,
     symbol_views: Sequence[Mapping[str, object]],
+    slot_action_plans: Sequence[Mapping[str, object]] | None = None,
     lookup_future_price_fn: FuturePriceLookup,
 ) -> JsonDict:
     cfg = _dict_or_empty(reward_shaping_config)
@@ -50,6 +101,10 @@ def build_reward_candidate_shaping(
     early_peak_decay_guard = _dict_or_empty(cfg.get("early_peak_decay_guard"))
     false_repair_penalty = _dict_or_empty(cfg.get("false_repair_penalty"))
     false_breakout_penalty = _dict_or_empty(cfg.get("false_breakout_penalty"))
+    nonrisk_reduce_continuity = _build_nonrisk_reduce_continuity_summary(
+        reward_shaping_config=cfg,
+        slot_action_plans=slot_action_plans,
+    )
     weighted_return_sum = 0.0
     retrace_penalty_sum = 0.0
     extension_bonus_sum = 0.0
@@ -146,12 +201,14 @@ def build_reward_candidate_shaping(
     extension_bonus_mean = float(extension_bonus_sum / divisor)
     early_peak_decay_penalty_mean = float(early_peak_decay_penalty_sum / divisor)
     false_reversal_penalty_mean = float(false_reversal_penalty_sum / divisor)
+    nonrisk_reduce_continuity_penalty = _float_or_zero(nonrisk_reduce_continuity.get("penalty"))
     reward_adjustment = float(
         multi_horizon_return
         - retrace_penalty_mean
         + extension_bonus_mean
         - early_peak_decay_penalty_mean
         - false_reversal_penalty_mean
+        - nonrisk_reduce_continuity_penalty
     )
     return {
         "enabled": True,
@@ -164,6 +221,8 @@ def build_reward_candidate_shaping(
             "extension_bonus": float(extension_bonus_mean),
             "early_peak_decay_penalty": float(early_peak_decay_penalty_mean),
             "false_reversal_penalty": float(false_reversal_penalty_mean),
+            "nonrisk_reduce_continuity_penalty": float(nonrisk_reduce_continuity_penalty),
         },
+        "nonrisk_reduce_continuity": dict(nonrisk_reduce_continuity),
         "per_symbol": per_symbol,
     }

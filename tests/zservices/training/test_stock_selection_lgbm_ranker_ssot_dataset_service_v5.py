@@ -739,6 +739,54 @@ def test_iter_ssot_cross_section_ranker_groups_v5_reuses_range_loads(monkeypatch
     assert market_env_calls["count"] == 1
 
 
+def test_multi_horizon_dataset_waits_for_the_longest_label_outcome(tmp_path: Path) -> None:
+    from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as ds
+
+    cfg = ds.SSOTRankerDatasetConfig(
+        label_family="explorer_repair_horizon_confirmation_v1",
+        entry_delay_days=1,
+        horizon_days=5,
+        embargo_trading_days=6,
+    )
+
+    assert ds._effective_label_lookahead_trading_days(cfg=cfg) == 61
+    assert ds._effective_dataset_embargo_trading_days(cfg=cfg) == 61
+    stats = ds._init_ranker_dataset_stats(
+        cfg=cfg,
+        daily_dir=tmp_path,
+        snapshot_days=0,
+        lookahead=ds._effective_label_lookahead_trading_days(cfg=cfg),
+        purge_set_days=0,
+    )
+    assert stats["config"]["label_maturity_horizon_days"] == 60
+    assert stats["config"]["effective_label_lookahead_trading_days"] == 61
+
+
+def test_multi_horizon_future_returns_share_the_emitted_signal_anchor() -> None:
+    from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as ds
+
+    outcomes = ds._calc_r1_future_returns_from_open_hist(
+        open_hist=[100.0 + float(day) for day in range(61)],
+        entry_delay_days=1,
+        label_lookahead_days=61,
+        commission=0.0,
+        slippage=0.0,
+    )
+
+    assert outcomes[5] == pytest.approx(0.05)
+    assert outcomes[20] == pytest.approx(0.20)
+    assert outcomes[60] == pytest.approx(0.60)
+    short_label_outcomes = ds._calc_r1_future_returns_from_open_hist(
+        open_hist=[100.0 + float(day) for day in range(61)],
+        entry_delay_days=1,
+        label_lookahead_days=6,
+        commission=0.0,
+        slippage=0.0,
+    )
+    assert short_label_outcomes[5] == pytest.approx(160.0 / 155.0 - 1.0)
+    assert np.isnan(short_label_outcomes[20])
+
+
 def test_iter_ssot_cross_section_ranker_groups_v5_reports_progress_and_reuses_fina_provider(monkeypatch, tmp_path) -> None:
     from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as ds
 

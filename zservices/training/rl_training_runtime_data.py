@@ -561,6 +561,10 @@ def _load_candidate_snapshot_facts(
         if len(versions) == 1:
             candidate_generation_version_id = next(iter(versions))
 
+    candidate_stock_selector_version_id = _safe_str(payload.get("stock_selector_version_id"))
+    if not candidate_stock_selector_version_id:
+        candidate_stock_selector_version_id = _safe_str(request.get("stock_selector_version_id"))
+
     trader_counts: dict[str, int] = {}
     for trader, symbols in by_trader.items():
         if isinstance(symbols, list):
@@ -585,6 +589,7 @@ def _load_candidate_snapshot_facts(
         else [],
         "candidate_snapshot_trader_counts": trader_counts,
         "candidate_generation_version_id": candidate_generation_version_id,
+        "candidate_stock_selector_version_id": candidate_stock_selector_version_id,
         "candidate_snapshot_history_suffix": history_suffix,
         "candidate_snapshot_is_partial": bool(is_partial),
     }

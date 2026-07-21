@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import sys
 import time
 import uuid
@@ -119,6 +120,30 @@ from zservices.training.training_activity_runtime import (
 
 JsonDict = dict[str, Any]
 NumericLike = str | int | float
+
+
+def _build_training_signal_interrupt_message(signum: int) -> str:
+    try:
+        signal_name = signal.Signals(int(signum)).name
+    except (TypeError, ValueError):
+        signal_name = f"signal_{int(signum)}"
+    return f"received_{signal_name}"
+
+
+def _install_training_signal_handlers() -> list[tuple[int, Any]]:
+    def _raise_interrupt(signum: int, _frame: Any) -> None:
+        raise KeyboardInterrupt(_build_training_signal_interrupt_message(signum))
+
+    previous: list[tuple[int, Any]] = []
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        previous.append((int(signum), signal.getsignal(signum)))
+        signal.signal(signum, _raise_interrupt)
+    return previous
+
+
+def _restore_training_signal_handlers(previous: list[tuple[int, Any]]) -> None:
+    for signum, handler in reversed(previous):
+        signal.signal(signum, handler)
 
 _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _OPTIMIZATION_LANES = {"baseline", "algo_tune", "reward_candidate"}
@@ -328,6 +353,20 @@ _REWARD_CANDIDATE_PACK_PRESETS: dict[str, dict[str, Any]] = {
             "20d/60d 费后真钱不恶化",
         ],
         "summary_line": "目标=趋势腿止损更果断｜当前是 reward 候选研究，不是正式默认值",
+    },
+    "trend_reward_continuity_candidate_v1": {
+        "target_trader": "trend",
+        "goal": "降低非止损的大幅目标减仓跳变，减少连续动作在不同种子间的分叉。",
+        "primary_knobs": [
+            "nonrisk_reduce_continuity_penalty.coef",
+            "nonrisk_reduce_continuity_penalty.free_delta",
+        ],
+        "acceptance_focus": [
+            "非止损大幅减仓的平均目标变化下降",
+            "stop_loss 风险响应不恶化",
+            "同窗 rolling20、25d 与回撤不劣于 incumbent",
+        ],
+        "summary_line": "目标=减少趋势腿非止损减仓跳变｜仅训练期候选，不改变正式止损或交易计划",
     },
     "opportunistic_controlled_offense_v1": {
         "target_trader": "opportunistic",
@@ -732,7 +771,21 @@ def _build_trader_plan_context(
     meta["mode"] = str(mode)
     meta["schedule_mode"] = str(mode)
     if str(mode) == "formal":
-        candidate_snapshot_path = _formal_candidate_history_snapshot_path(as_of_date=str(as_of_date))
+        explicit_candidate_snapshot_path = str(
+            getattr(args, "formal_candidate_snapshot_path", "") or ""
+        ).strip()
+        explicit_candidate_selector_version_id = str(
+            getattr(args, "formal_candidate_selector_version_id", "") or ""
+        ).strip()
+        if bool(explicit_candidate_snapshot_path) != bool(explicit_candidate_selector_version_id):
+            raise ValueError(
+                "formal_candidate_snapshot_path_and_selector_version_must_be_provided_together"
+            )
+        candidate_snapshot_path = (
+            Path(explicit_candidate_snapshot_path)
+            if explicit_candidate_snapshot_path
+            else _formal_candidate_history_snapshot_path(as_of_date=str(as_of_date))
+        )
         meta["candidate_snapshot_path"] = str(candidate_snapshot_path.as_posix())
         # Repeat identity must carry the candidate snapshot date into every
         # formal seed. Runtime selection also records it, but the promotion
@@ -740,10 +793,19 @@ def _build_trader_plan_context(
         meta["candidate_snapshot_as_of_date"] = str(as_of_date)
         meta["formal_candidate_snapshot_binding"] = {
             "status": "required",
-            "source": "candidate_history_canonical_by_as_of_date",
+            "source": (
+                "explicit_readonly_current_selector_snapshot"
+                if explicit_candidate_snapshot_path
+                else "candidate_history_canonical_by_as_of_date"
+            ),
             "candidate_snapshot_path": str(candidate_snapshot_path.as_posix()),
             "expected_as_of_date": str(as_of_date),
+            "expected_stock_selector_version_id": explicit_candidate_selector_version_id,
         }
+        if explicit_candidate_selector_version_id:
+            meta["expected_candidate_stock_selector_version_id"] = (
+                explicit_candidate_selector_version_id
+            )
     if bool(getattr(args, "new_standard_precheck", False)):
         meta["new_standard_precheck"] = True
         meta["new_standard_precheck_summary_line"] = (
@@ -864,6 +926,30 @@ def _build_trader_plan_context(
         metadata=meta,
         repeat_group_id=f"{batch_id}:{trader_type}:{mode}",
     )
+    if str(mode) == "formal" and len(repeat_plan) > 1:
+        for repeat_item in repeat_plan:
+            repeat_meta_raw = repeat_item.get("extra_metadata")
+            repeat_meta = dict(repeat_meta_raw) if isinstance(repeat_meta_raw, dict) else {}
+            repeat_index_raw = repeat_item.get("repeat_index")
+            repeat_total_raw = repeat_item.get("repeat_total")
+            repeat_index = (
+                int(repeat_index_raw)
+                if isinstance(repeat_index_raw, int | float | str)
+                else 0
+            )
+            repeat_total = (
+                int(repeat_total_raw)
+                if isinstance(repeat_total_raw, int | float | str)
+                else len(repeat_plan)
+            )
+            repeat_meta["formal_repeat_confirmation_required"] = True
+            repeat_meta["formal_repeat_promotion_final"] = bool(repeat_index == repeat_total)
+            # The first seed may establish evidence but must never mutate the
+            # incumbent that the later independent seed has to compare against.
+            if repeat_index < repeat_total:
+                repeat_meta["registry_write_enabled"] = False
+                repeat_meta["registry_write_deferred_reason"] = "formal_repeat_waits_for_cross_seed_consensus"
+            repeat_item["extra_metadata"] = repeat_meta
     planned = {
         "trader_type": str(trader_type),
         "window_days": int(meta.get("window_days", 80)),
@@ -919,6 +1005,20 @@ def _build_parallel_child_command(
         command.extend(["--reuse-selection-from-run-id", str(args.reuse_selection_from_run_id).strip()])
     if str(args.compare_baseline_run_id or "").strip():
         command.extend(["--compare-baseline-run-id", str(args.compare_baseline_run_id).strip()])
+    explicit_candidate_snapshot_path = str(
+        getattr(args, "formal_candidate_snapshot_path", "") or ""
+    ).strip()
+    explicit_candidate_selector_version_id = str(
+        getattr(args, "formal_candidate_selector_version_id", "") or ""
+    ).strip()
+    if explicit_candidate_snapshot_path:
+        command.extend(["--formal-candidate-snapshot-path", explicit_candidate_snapshot_path])
+        command.extend(
+            [
+                "--formal-candidate-selector-version-id",
+                explicit_candidate_selector_version_id,
+            ]
+        )
     if str(getattr(args, "research_action_space_family", "") or "").strip():
         command.extend(["--research-action-space-family", str(args.research_action_space_family).strip()])
     if bool(args.force_disable_fundamental):
@@ -1184,6 +1284,21 @@ def _add_training_schedule_core_args(ap: argparse.ArgumentParser) -> None:
         ),
     )
     ap.add_argument("--seed", type=int, default=42, help="训练/评估随机种子（默认 42；用于可复现回归验收）")
+    ap.add_argument(
+        "--formal-candidate-snapshot-path",
+        type=str,
+        default="",
+        help=(
+            "仅 formal：显式绑定只读候选快照。必须同时提供 selector 版本；"
+            "用于 current-selector 隔离快照，避免覆盖 canonical candidate_history。"
+        ),
+    )
+    ap.add_argument(
+        "--formal-candidate-selector-version-id",
+        type=str,
+        default="",
+        help="仅 formal：显式候选快照对应的 selector 版本；与 --formal-candidate-snapshot-path 成对使用。",
+    )
 
 
 def _add_training_schedule_regression_args(ap: argparse.ArgumentParser) -> None:
@@ -1506,7 +1621,10 @@ def _build_training_preflight_or_blocked(
             allow_refresh=not bool(args.dry_run),
             as_of_date=str(as_of_date),
         )
-        stock_selection_quality_quickcheck = _build_stock_selection_quality_quickcheck(trader_types=list(traders))
+        stock_selection_quality_quickcheck = _build_stock_selection_quality_quickcheck(
+            trader_types=list(traders),
+            as_of_date=str(as_of_date),
+        )
         ohlcv_prewarm = _prewarm_ohlcv_cache_for_batch(
             sched=sched,
             traders=traders,
@@ -1689,7 +1807,9 @@ def main() -> int:
 
     # Note: keep trader-scoped locks for the entire run (regression mode will run 2 batches).
     batch_id = uuid.uuid4().hex[:12]
+    previous_signal_handlers: list[tuple[int, Any]] = []
     try:
+        previous_signal_handlers = _install_training_signal_handlers()
         schedule_validation_block = _build_selected_schedule_validation_payload(
             args=args,
             sched=sched,
@@ -1788,17 +1908,49 @@ def main() -> int:
                     publish_last=bool(publish_last),
                 )
 
-            _write_results()
-            _publish_active_training_task(
-                status="running",
-                completed_units=0,
-                active_traders=[],
-                last_event="batch_started",
-                last_event_detail=_build_batch_started_active_event_detail(
-                    mode=str(mode),
-                    training_preflight=training_preflight,
-                ),
-            )
+            def _mark_interrupted(exc: KeyboardInterrupt) -> None:
+                message = str(exc or "keyboard_interrupt")
+                _mark_batch_terminal(
+                    results=results,
+                    status="interrupted",
+                    reason="interrupted_by_signal_or_keyboard_interrupt",
+                )
+                results["interruption"] = {"message": message}
+                _write_results()
+                _publish_active_training_task(
+                    status="interrupted",
+                    completed_units=0,
+                    active_traders=[],
+                    last_event="batch_interrupted",
+                    last_event_detail={"message": message},
+                )
+                best_effort_write_run_receipt(
+                    tool="run_rl_training_from_schedule",
+                    kind="rl_training_batch",
+                    stage="exception",
+                    receipt_id=str(bid),
+                    payload={
+                        "batch_id": str(bid),
+                        "reason": "interrupted_by_signal_or_keyboard_interrupt",
+                        "message": message,
+                    },
+                )
+
+            try:
+                _write_results()
+                _publish_active_training_task(
+                    status="running",
+                    completed_units=0,
+                    active_traders=[],
+                    last_event="batch_started",
+                    last_event_detail=_build_batch_started_active_event_detail(
+                        mode=str(mode),
+                        training_preflight=training_preflight,
+                    ),
+                )
+            except KeyboardInterrupt as exc:
+                _mark_interrupted(exc)
+                raise
 
             try:
                 trader_plan_contexts = _prepare_trader_plan_contexts(
@@ -1915,6 +2067,9 @@ def main() -> int:
                     publish_last=bool(publish_last),
                 )
                 return results
+            except KeyboardInterrupt as exc:
+                _mark_interrupted(exc)
+                raise
             finally:
                 if should_publish_active_training_task:
                     remove_active_training_task(job_key=job_key, task_id=str(bid))
@@ -1949,7 +2104,21 @@ def main() -> int:
             )
         )
         return 2
+    except KeyboardInterrupt as exc:
+        print(
+            json.dumps(
+                {
+                    "status": "interrupted",
+                    "reason": "interrupted_by_signal_or_keyboard_interrupt",
+                    "message": str(exc or "keyboard_interrupt"),
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 130
     finally:
+        _restore_training_signal_handlers(previous_signal_handlers)
         _release_locks(locks)
 
 

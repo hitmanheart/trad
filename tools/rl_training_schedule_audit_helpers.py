@@ -131,7 +131,10 @@ class _ResolveSymbolDailyDir(Protocol):
 
 
 def _read_json(path: Path) -> dict[str, Any]:
-    return {}
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError(f"json_object_required:{path}")
+    return payload
 
 
 def _safe_float(v: object) -> float | None:
@@ -397,6 +400,9 @@ def _build_selector_quality_quickcheck_summary_fields(payload: object) -> dict[s
         ),
         "selector_quality_quickcheck_warning_trader_count": int(
             len(selector_quality_quickcheck.get("warning_traders") or [])
+        ),
+        "selector_quality_quickcheck_insufficient_trader_count": int(
+            len(selector_quality_quickcheck.get("insufficient_traders") or [])
         ),
         "selector_quality_quickcheck_summary_line": str(selector_quality_quickcheck.get("summary_line") or ""),
     }
@@ -1762,13 +1768,16 @@ def _build_stock_selection_quality_quickcheck_trader_row(
     lane_order: list[str],
     windows_requested: tuple[int, ...],
     horizons: tuple[str, ...],
+    requested_as_of_date: date | None,
 ) -> tuple[dict[str, Any], str]:
     windows_out: dict[str, Any] = {}
     valid_20_windows: list[int] = []
     negative_20_windows: list[int] = []
+    insufficient_20_windows: list[int] = []
     valid_60_windows: list[int] = []
     negative_60_windows: list[int] = []
     chosen_lanes: list[str] = []
+    latest_20d_week_end: date | None = None
     for weeks in windows_requested:
         week_key = f"{int(weeks)}w"
         horizon_map: dict[str, Any] = {}
@@ -1787,12 +1796,16 @@ def _build_stock_selection_quality_quickcheck_trader_row(
             valid = bool(row) and weeks_used > 0 and (
                 total_sample_days > 0 or (avg_coverage is not None and avg_coverage > 0)
             )
+            min_weeks_required = min(4, max(1, int(weeks)))
+            sufficient = bool(valid) and weeks_used >= min_weeks_required
             lane = str(row.get("lane") or "").strip()
             if lane and lane not in chosen_lanes:
                 chosen_lanes.append(lane)
             horizon_map[str(horizon)] = {
                 "lane": lane,
                 "weeks_used": weeks_used,
+                "min_weeks_required": min_weeks_required,
+                "sufficient": bool(sufficient),
                 "latest_week_end": str(row.get("latest_week_end") or ""),
                 "avg_topk_avg_return": avg_return,
                 "worst_topk_max_loss": _safe_float(row.get("worst_topk_max_loss")),
@@ -1807,6 +1820,14 @@ def _build_stock_selection_quality_quickcheck_trader_row(
                 valid_20_windows.append(int(weeks))
                 if avg_return < 0:
                     negative_20_windows.append(int(weeks))
+                if not sufficient:
+                    insufficient_20_windows.append(int(weeks))
+                try:
+                    week_end = date.fromisoformat(str(row.get("latest_week_end") or ""))
+                except ValueError:
+                    week_end = None
+                if week_end is not None and (latest_20d_week_end is None or week_end > latest_20d_week_end):
+                    latest_20d_week_end = week_end
             if str(horizon) == "60d":
                 valid_60_windows.append(int(weeks))
                 if avg_return < 0:
@@ -1821,6 +1842,12 @@ def _build_stock_selection_quality_quickcheck_trader_row(
     ):
         trader_status = "severe"
         summary_line = f"20d 在 {','.join(str(x) for x in negative_20_windows)} 周窗口持续为负，建议先修 selector。"
+    elif insufficient_20_windows:
+        trader_status = "insufficient"
+        summary_line = (
+            f"20d 仅覆盖 {','.join(str(x) for x in insufficient_20_windows)} 周窗口的部分周样本，"
+            "不得据此得出 selector 正常或继续高预算训练的结论。"
+        )
     elif negative_20_windows or negative_60_windows:
         trader_status = "warning"
         summary_line = (
@@ -1835,6 +1862,13 @@ def _build_stock_selection_quality_quickcheck_trader_row(
         "chosen_lanes": chosen_lanes,
         "negative_20d_windows": negative_20_windows,
         "negative_60d_windows": negative_60_windows,
+        "insufficient_20d_windows": insufficient_20_windows,
+        "latest_20d_week_end": latest_20d_week_end.isoformat() if latest_20d_week_end else "",
+        "latest_20d_week_end_gap_calendar_days": (
+            int((requested_as_of_date - latest_20d_week_end).days)
+            if requested_as_of_date is not None and latest_20d_week_end is not None
+            else None
+        ),
         "windows": windows_out,
         "summary_line": summary_line,
     }, trader_status
@@ -1843,6 +1877,7 @@ def _build_stock_selection_quality_quickcheck_trader_row(
 def _build_stock_selection_quality_quickcheck(
     *,
     trader_types: list[str],
+    as_of_date: str | None = None,
     weekly_rollup_path: Path | None = None,
     windows_requested: tuple[int, ...] = (4, 12),
     horizons: tuple[str, ...] = ("20d", "60d"),
@@ -1879,10 +1914,28 @@ def _build_stock_selection_quality_quickcheck(
     if not lane_order:
         lane_order = ["real_weekly", "replay_weekly"]
     rows = [dict(item) for item in (payload.get("window_summaries") or []) if isinstance(item, dict)]
+    try:
+        cutoff_day = date.fromisoformat(str(as_of_date or "")) if as_of_date else None
+    except ValueError:
+        cutoff_day = None
+    future_rows: list[dict[str, Any]] = []
+    if cutoff_day is not None:
+        eligible_rows: list[dict[str, Any]] = []
+        for row in rows:
+            try:
+                latest_week_end = date.fromisoformat(str(row.get("latest_week_end") or ""))
+            except ValueError:
+                latest_week_end = None
+            if latest_week_end is not None and latest_week_end > cutoff_day:
+                future_rows.append(row)
+                continue
+            eligible_rows.append(row)
+        rows = eligible_rows
 
     by_trader: dict[str, Any] = {}
     severe_traders: list[str] = []
     warning_traders: list[str] = []
+    insufficient_traders: list[str] = []
     for trader in normalized_traders:
         row, trader_status = _build_stock_selection_quality_quickcheck_trader_row(
             trader=str(trader),
@@ -1890,11 +1943,14 @@ def _build_stock_selection_quality_quickcheck(
             lane_order=lane_order,
             windows_requested=windows_requested,
             horizons=horizons,
+            requested_as_of_date=cutoff_day,
         )
         if trader_status == "severe":
             severe_traders.append(str(trader))
         elif trader_status == "warning":
             warning_traders.append(str(trader))
+        elif trader_status == "insufficient":
+            insufficient_traders.append(str(trader))
         by_trader[str(trader)] = row
 
     stop_training_recommended = len(severe_traders) >= 2
@@ -1910,6 +1966,13 @@ def _build_stock_selection_quality_quickcheck(
         )
         status = "warning"
         recommended_action = "manual_review_before_extra_budget"
+    elif insufficient_traders:
+        summary_line = (
+            f"selector 快检缺少 {insufficient_traders} 的充分近期周度样本，"
+            "当前不据此判断 selector 正常；补齐成熟后验或做针对性诊断后再追加高预算训练。"
+        )
+        status = "insufficient"
+        recommended_action = "collect_selector_evidence_before_high_budget"
     else:
         summary_line = "selector 快检未见持续性偏弱证据，当前不建议因股票池质量暂停训练。"
         status = "pass"
@@ -1919,6 +1982,8 @@ def _build_stock_selection_quality_quickcheck(
         "source_path": str(weekly_rollup_path.as_posix()),
         "generated_at": str(payload.get("generated_at") or ""),
         "as_of_date": str(payload.get("as_of_date") or ""),
+        "requested_as_of_date": str(as_of_date or ""),
+        "future_window_rows_excluded": int(len(future_rows)),
         "weekly_windows": [int(x) for x in windows_requested],
         "horizons": [str(x) for x in horizons],
         "preferred_lane_order": lane_order,
@@ -1926,6 +1991,7 @@ def _build_stock_selection_quality_quickcheck(
         "recommended_action": recommended_action,
         "severe_traders": severe_traders,
         "warning_traders": warning_traders,
+        "insufficient_traders": insufficient_traders,
         "by_trader": by_trader,
         "summary_line": summary_line,
     }

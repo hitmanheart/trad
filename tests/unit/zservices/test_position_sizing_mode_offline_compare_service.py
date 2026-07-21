@@ -344,6 +344,85 @@ def test_position_sizing_mode_compare_baseline_signals_adapt_archive_learning_in
     assert row["local_intended_target_position_source"] == "position_sizing_mode_offline_compare_fair_replay_adapter"
 
 
+def test_research_local_intent_cap_only_reduces_formal_target_when_local_intent_is_valid() -> None:
+    from zservices.trading import position_sizing_mode_offline_compare_service as svc
+
+    out, diag = svc._apply_research_local_intent_cap(
+        {
+            "AAA": {
+                "target_position": 0.30,
+                "local_intended_target_position_before_position_sizing": 0.16,
+            },
+            "BBB": {
+                "target_position": 0.10,
+                "local_intended_target_position_before_position_sizing": 0.20,
+            },
+            "CCC": {"target_position": 0.30},
+        }
+    )
+
+    assert out["AAA"]["target_position"] == 0.16
+    assert out["AAA"]["research_local_intent_cap_applied"] is True
+    assert out["BBB"]["target_position"] == 0.10
+    assert out["CCC"]["target_position"] == 0.30
+    assert diag["capped_symbols"] == ["AAA"]
+    assert diag["missing_or_invalid_local_intent_symbols"] == ["CCC"]
+
+
+def test_research_local_intent_cap_replays_source_formal_then_caps_before_orders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from zservices.trading import position_sizing_mode_offline_compare_service as svc
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+
+    source_path = tmp_path / "plans_a" / "2026-03-06" / "trading_plan_default.json"
+    svc.safe_write_json(
+        source_path,
+        {
+            "plan_metadata": {"as_of_date": "2026-03-06"},
+            "signals": [
+                {
+                    "symbol": "000001.SZ",
+                    "target_position": 0.30,
+                    "local_intended_target_position_before_position_sizing": 0.16,
+                }
+            ],
+            "diagnostics": {"position_sizing": {"per_symbol": {"000001.SZ": {"base_target_position": 0.30}}}},
+        },
+    )
+
+    def _fake_apply(**kwargs: object) -> tuple[dict[str, dict[str, object]], dict[str, object]]:
+        assert kwargs["mode_requested"] == "off"
+        signals = _require_mapping(kwargs["signals"])
+        return {"000001.SZ": dict(_require_mapping(signals["000001.SZ"]))}, {"status": "disabled", "per_symbol": {}}
+
+    def _fake_orders(**kwargs: object) -> tuple[list[dict[str, object]], dict[str, object]]:
+        signals = _require_mapping(kwargs["signals"])
+        assert _require_mapping(signals["000001.SZ"])["target_position"] == 0.16
+        return [], {"status": "success", "order_count": 0}
+
+    monkeypatch.setattr(svc, "apply_position_sizing_to_signals", _fake_apply)
+    monkeypatch.setattr(svc, "build_executable_orders_from_signals", _fake_orders)
+    target_path = tmp_path / "plans_b" / "2026-03-06" / "trading_plan_default.json"
+
+    svc.write_fair_replay_position_sizing_plan(
+        source_plan_path=source_path,
+        target_plan_path=target_path,
+        mode=svc.RESEARCH_LOCAL_INTENT_CAP_MODE,
+        apply_mode="enforce",
+        cfg=TradingPlanGenerationConfig(),
+        overwrite=False,
+    )
+
+    out = svc.try_read_json(target_path)
+    assert out is not None
+    diag = _require_mapping(out.get("diagnostics"))
+    sizing = _require_mapping(diag.get("position_sizing"))
+    assert sizing["mode_effective"] == svc.RESEARCH_LOCAL_INTENT_CAP_MODE
+    cap = _require_mapping(sizing.get("research_local_intent_cap"))
+    assert cap["capped_symbols"] == ["000001.SZ"]
+
+
 def test_position_sizing_compare_builds_paper_evidence_bridge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import position_sizing_mode_offline_compare_service as svc
 

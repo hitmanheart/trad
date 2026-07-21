@@ -382,6 +382,24 @@ def test_task_request_inbox_dedupes_recent_payload(tmp_path: Path, monkeypatch: 
     assert receipt1 and receipt1.get('status') == 'accepted'
     assert receipt2 and receipt2.get('status') == 'skipped'
 
+    # A skipped duplicate must not extend the accepted request's TTL forever.
+    receipt1_path = paths.receipts_dir / f"{str(req1.get('request_id') or '')}.json"
+    receipt1_data = _require_object(json.loads(receipt1_path.read_text(encoding='utf-8')))
+    receipt1_data['processed_at_ts'] = time.time() - 601
+    receipt1_path.write_text(json.dumps(receipt1_data), encoding='utf-8')
+
+    req3 = submit_task_request(
+        request_type='data_download',
+        payload=payload,
+        source='test',
+        paths=paths,
+    )
+    _ = process_task_request_inbox(scheduler=scheduler, paths=paths, max_per_tick=10, dedupe_ttl_seconds=600)
+
+    assert len(scheduler.created) == 2
+    receipt3 = try_read_task_request_receipt(request_id=str(req3.get('request_id') or ''), paths=paths)
+    assert receipt3 and receipt3.get('status') == 'accepted'
+
 
 def test_task_request_inbox_defers_not_before_data_download(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)

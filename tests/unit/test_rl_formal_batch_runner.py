@@ -202,3 +202,36 @@ def test_run_trader_batches_parallel_streams_live_logs_to_disk(
     assert results_by_trader["trend"]["stderr_path"].endswith("trend.stderr.log")
     assert (logs_root / "stable.stdout.log").read_text(encoding="utf-8") == "stable-stdout\n"
     assert (logs_root / "trend.stderr.log").read_text(encoding="utf-8") == "trend-stderr\n"
+
+
+def test_terminate_parallel_children_terminates_then_kills_only_running_processes() -> None:
+    class _RunningProc:
+        def __init__(self) -> None:
+            self.events: list[str] = []
+            self.wait_calls = 0
+
+        def poll(self) -> None:
+            return None
+
+        def terminate(self) -> None:
+            self.events.append("terminate")
+
+        def wait(self, timeout: float) -> None:
+            self.wait_calls += 1
+            self.events.append(f"wait:{timeout}")
+            if self.wait_calls == 1:
+                raise subprocess.TimeoutExpired(cmd="python", timeout=timeout)
+
+        def kill(self) -> None:
+            self.events.append("kill")
+
+    class _FinishedProc:
+        def poll(self) -> int:
+            return 0
+
+    running = _RunningProc()
+    finished = _FinishedProc()
+
+    mod._terminate_parallel_children(running=[{"proc": running}, {"proc": finished}])
+
+    assert running.events == ["terminate", "wait:10.0", "kill", "wait:5.0"]

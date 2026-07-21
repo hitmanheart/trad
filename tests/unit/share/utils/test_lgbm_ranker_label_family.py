@@ -12,6 +12,7 @@ from share.utils.stock_selection_supervised_features import (
     get_default_lgbm_ranker_label_spec,
     is_multi_horizon_ranker_label_family,
     requires_experimental_multi_horizon_label_gate,
+    resolve_ranker_label_maturity_horizon_days,
 )
 
 
@@ -26,6 +27,17 @@ def test_default_lgbm_ranker_label_spec_binds_traders_to_distinct_families() -> 
     assert opportunistic["label_family"] == "asymmetric_offense_v2"
     assert explorer["label_family"] == "explorer_repair_horizon_confirmation_v1"
     assert str(stable["label_version"]) == "label_v7_industry_neutral_quality_guard_v2_h12"
+
+
+def test_multi_horizon_label_maturity_uses_the_longest_consumed_outcome() -> None:
+    assert resolve_ranker_label_maturity_horizon_days(
+        label_family="explorer_repair_horizon_confirmation_v1",
+        fallback_horizon_days=5,
+    ) == 60
+    assert resolve_ranker_label_maturity_horizon_days(
+        label_family="trend_retention_v2",
+        fallback_horizon_days=10,
+    ) == 10
 
 
 def test_quality_guard_penalizes_same_return_with_higher_drawdown() -> None:

@@ -148,6 +148,28 @@ def _emit_progress_event(
         return
 
 
+def _terminate_parallel_children(*, running: list[dict[str, Any]]) -> None:
+    active_processes: list[Any] = []
+    for node in running:
+        proc = node.get("proc")
+        if proc is None or proc.poll() is not None:
+            continue
+        try:
+            proc.terminate()
+            active_processes.append(proc)
+        except OSError:
+            continue
+    for proc in active_processes:
+        try:
+            proc.wait(timeout=10.0)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+                proc.wait(timeout=5.0)
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+
+
 def _communicate_parallel_process(
     *,
     trader: str,
@@ -354,26 +376,30 @@ def run_trader_batches(
                 worker.start()
 
         if normalized_parallel > 1:
-            for node in running:
-                worker = node["worker"]
-                worker.join()
-                child_result = dict(parallel_results.get(str(node["trader"])) or {})
-                child_result["wave_index"] = int(wave_index)
-                results_by_trader[str(node["trader"])] = child_result
-                _emit_progress_event(
-                    progress_callback=progress_callback,
-                    payload={
-                        "event": "trader_completed",
-                        "wave_index": int(wave_index),
-                        "trader": str(node["trader"]),
-                        "wave_traders": list(wave_traders),
-                        "completed_traders": sorted(results_by_trader.keys()),
-                        "remaining_traders": [str(x) for x in traders if str(x) not in results_by_trader],
-                        "returncode": int(child_result.get("returncode") or 0),
-                        "wall_seconds": float(child_result.get("wall_seconds") or 0.0),
-                        "effective_max_parallel_traders": int(normalized_parallel),
-                    },
-                )
+            try:
+                for node in running:
+                    worker = node["worker"]
+                    worker.join()
+                    child_result = dict(parallel_results.get(str(node["trader"])) or {})
+                    child_result["wave_index"] = int(wave_index)
+                    results_by_trader[str(node["trader"])] = child_result
+                    _emit_progress_event(
+                        progress_callback=progress_callback,
+                        payload={
+                            "event": "trader_completed",
+                            "wave_index": int(wave_index),
+                            "trader": str(node["trader"]),
+                            "wave_traders": list(wave_traders),
+                            "completed_traders": sorted(results_by_trader.keys()),
+                            "remaining_traders": [str(x) for x in traders if str(x) not in results_by_trader],
+                            "returncode": int(child_result.get("returncode") or 0),
+                            "wall_seconds": float(child_result.get("wall_seconds") or 0.0),
+                            "effective_max_parallel_traders": int(normalized_parallel),
+                        },
+                    )
+            except BaseException:
+                _terminate_parallel_children(running=running)
+                raise
 
         wave_wall_seconds = round(time.monotonic() - wave_started, 3)
         wave_result = {

@@ -49,6 +49,8 @@ def _build_args(**overrides: object) -> Namespace:
         "max_parallel_traders": 2,
         "max_broad_symbols": None,
         "max_fine_symbols": None,
+        "formal_candidate_snapshot_path": "",
+        "formal_candidate_selector_version_id": "",
     }
     payload.update(overrides)
     return Namespace(**payload)
@@ -94,6 +96,52 @@ def test_formal_context_binds_canonical_candidate_history_snapshot(monkeypatch, 
         assert repeat_meta["candidate_snapshot_path"] == meta["candidate_snapshot_path"]
         assert repeat_meta["candidate_snapshot_as_of_date"] == "2026-07-14"
         assert repeat_meta["as_of_date"] == "2026-07-14"
+
+
+def test_formal_context_binds_explicit_current_selector_candidate_snapshot(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    selector_version = "lgbm_ranker__current"
+    candidate_path = "runtime_data/research/current_selector_candidate.json"
+    meta, _planned, repeat_plan = _build_trader_plan_context(
+        trader_type="stable",
+        cfg={},
+        args=_build_args(
+            formal_candidate_snapshot_path=candidate_path,
+            formal_candidate_selector_version_id=selector_version,
+        ),
+        mode="formal",
+        batch_id="batch",
+        as_of_date="2026-07-14",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["candidate_snapshot_path"] == candidate_path
+    assert meta["expected_candidate_stock_selector_version_id"] == selector_version
+    binding = _as_str_object_dict(meta.get("formal_candidate_snapshot_binding"))
+    assert binding["source"] == "explicit_readonly_current_selector_snapshot"
+    assert binding["expected_stock_selector_version_id"] == selector_version
+    for repeat in repeat_plan:
+        repeat_meta = _as_str_object_dict(repeat.get("extra_metadata"))
+        assert repeat_meta["candidate_snapshot_path"] == candidate_path
+
+
+def test_formal_context_rejects_unpaired_explicit_candidate_binding(monkeypatch, tmp_path: Path) -> None:
+    import pytest
+
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError, match="formal_candidate_snapshot_path"):
+        _build_trader_plan_context(
+            trader_type="stable",
+            cfg={},
+            args=_build_args(formal_candidate_snapshot_path="runtime_data/research/current.json"),
+            mode="formal",
+            batch_id="batch",
+            as_of_date="2026-07-14",
+            reuse_selection_map={},
+            compare_baseline_map={},
+        )
 
 
 def test_relative_cross_seed_prior_recovers_legacy_candidate_snapshot_date_from_selection(tmp_path: Path) -> None:
@@ -921,6 +969,97 @@ def test_run_serial_trader_training_batches_skips_same_pool_repeat_without_verif
     assert repeat_summary.get("repeat_runs_completed") == 2
 
 
+def test_run_serial_trader_training_batches_skips_confirmation_seed_when_primary_paired_compare_fails(
+    monkeypatch,
+) -> None:
+    from tools import rl_training_schedule_batch_helpers as helpers
+
+    call_log: list[dict[str, object]] = []
+
+    def _fake_run_scheduled_trader_rl_training_job(**kwargs):
+        call_log.append(dict(kwargs))
+        return {
+            "success": True,
+            "run_id": "rl_stable_repeat_1",
+            "trader_type": "stable",
+            "artifact_id": "artifact_for_rl_stable_repeat_1",
+            "manifest_path": "runtime_data/training_runs/rl_stable_repeat_1/manifest.json",
+            "promotion_decision": {
+                "challenger_compare_summary": {
+                    "quality_gate_passed": True,
+                    "evidence_gate_passed": True,
+                    "effective_25d_evidence_status": "ok",
+                    "formal_reference_eval": {"status": "executed"},
+                },
+                "model_gate_metric_breakdown": {
+                    "hard_failures": ["rolling_20d_profitability_after_fee_delta_negative"],
+                    "deltas": {
+                        "rolling_20d_profitability_after_fee": -0.01,
+                        "profitability_after_fee": -0.01,
+                    },
+                    "max_drawdown_gate": {"passed": True},
+                },
+            },
+        }
+
+    monkeypatch.setattr(helpers, "run_scheduled_trader_rl_training_job", _fake_run_scheduled_trader_rl_training_job)
+    monkeypatch.setattr(helpers, "resolve_formal_market_env_judge", lambda: object())
+    monkeypatch.setattr(helpers, "build_repeat_search_signature", lambda **kwargs: {"ok": True, **kwargs})
+    monkeypatch.setattr(
+        helpers,
+        "build_repeat_candidate_report_from_training_result",
+        lambda **kwargs: {"selection_artifact_path": "runtime_data/selection/reused_pool.json"},
+    )
+
+    results = {"results_by_trader_type": {"stable": {"status": "planned"}}}
+    trader_plan_contexts = {
+        "stable": {
+            "planned": {"trader_type": "stable"},
+            "repeat_plan": [
+                {
+                    "repeat_index": 1,
+                    "repeat_total": 2,
+                    "seed": 42,
+                    "repeat_selection_mode": "new_pool",
+                    "extra_metadata": {
+                        "repeat_index": 1,
+                        "schedule_mode": "formal",
+                        "formal_repeat_confirmation_required": True,
+                    },
+                },
+                {
+                    "repeat_index": 2,
+                    "repeat_total": 2,
+                    "seed": 43,
+                    "repeat_selection_mode": "same_pool",
+                    "extra_metadata": {
+                        "repeat_index": 2,
+                        "schedule_mode": "formal",
+                        "formal_repeat_confirmation_required": True,
+                    },
+                },
+            ],
+        }
+    }
+
+    helpers._run_serial_trader_training_batches(
+        traders=["stable"],
+        trader_plan_contexts=trader_plan_contexts,
+        args=Namespace(dry_run=False),
+        results=results,
+        write_results=lambda: None,
+        publish_active_training_task_update=None,
+    )
+
+    node = _as_str_object_dict(_as_str_object_dict(results.get("results_by_trader_type")).get("stable"))
+    repeat_results = node.get("repeat_results")
+    assert len(call_log) == 1
+    assert isinstance(repeat_results, list)
+    skipped = _as_str_object_dict(repeat_results[1])
+    assert skipped.get("status") == "skipped"
+    assert skipped.get("skip_reason") == "primary_paired_formal_compare_not_passed"
+
+
 def test_resolve_batch_input_context_merges_schedule_compare_baseline_map(monkeypatch) -> None:
     from tools import rl_training_schedule_batch_helpers as helpers
 
@@ -1090,7 +1229,23 @@ def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypat
             "manifest_path": f"runtime_data/training_runs/rl_{trader_type}_repeat_{repeat_index}/manifest.json",
             "metrics": {"eval": {}, "compare": {"challenger_summary": {"quality_gate_passed": True}}},
             "evidence_gate": {"passed": True},
-            "promotion_decision": {"decision": "keep_incumbent"},
+            "promotion_decision": {
+                "decision": "keep_incumbent",
+                "challenger_compare_summary": {
+                    "quality_gate_passed": True,
+                    "evidence_gate_passed": True,
+                    "effective_25d_evidence_status": "ok",
+                    "formal_reference_eval": {"status": "executed"},
+                },
+                "model_gate_metric_breakdown": {
+                    "hard_failures": [],
+                    "deltas": {
+                        "rolling_20d_profitability_after_fee": 0.01,
+                        "profitability_after_fee": 0.01,
+                    },
+                    "max_drawdown_gate": {"passed": True},
+                },
+            },
         }
 
     _patch_scheduled_training_job(monkeypatch, mod, _fake_run_scheduled_trader_rl_training_job)
@@ -1225,7 +1380,23 @@ def test_main_current_formal_baseline_align_repeat_stays_same_pool_but_does_not_
             "selection_artifact_path": f"runtime_data/training_runs/rl_{trader_type}_repeat_{repeat_index}/selection_symbols.json",
             "metrics": {"eval": {}, "compare": {"challenger_summary": {"quality_gate_passed": True}}},
             "evidence_gate": {"passed": True},
-            "promotion_decision": {"decision": "keep_incumbent"},
+            "promotion_decision": {
+                "decision": "keep_incumbent",
+                "challenger_compare_summary": {
+                    "quality_gate_passed": True,
+                    "evidence_gate_passed": True,
+                    "effective_25d_evidence_status": "ok",
+                    "formal_reference_eval": {"status": "executed"},
+                },
+                "model_gate_metric_breakdown": {
+                    "hard_failures": [],
+                    "deltas": {
+                        "rolling_20d_profitability_after_fee": 0.01,
+                        "profitability_after_fee": 0.01,
+                    },
+                    "max_drawdown_gate": {"passed": True},
+                },
+            },
         }
 
     _patch_scheduled_training_job(monkeypatch, mod, _fake_run_scheduled_trader_rl_training_job)
@@ -1383,6 +1554,65 @@ def test_main_inner_child_run_writes_finished_at_utc(monkeypatch, tmp_path, caps
     assert payload["status"] == "finished"
     assert isinstance(payload.get("finished_at_utc"), str)
     assert payload["finished_at_utc"].endswith("Z")
+
+
+def test_main_marks_started_batch_interrupted_and_clears_active_task(monkeypatch, tmp_path, capsys) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "training_schedule.json").write_text(
+        (
+            '{"stable":{"window_days":365,"formal_repeat_runs":1,"repeat_seed_stride":1,'
+            '"stage1_timesteps":1000,"stage2_timesteps":500}}\n'
+        ),
+        encoding="utf-8",
+    )
+    upserts: list[dict[str, object]] = []
+    removes: list[dict[str, object]] = []
+
+    def _fake_upsert_active_training_task(**kwargs: object) -> dict[str, object]:
+        item = _as_str_object_dict(kwargs)
+        upserts.append(item)
+        return _as_str_object_dict(item.get("payload"))
+
+    def _fake_remove_active_training_task(**kwargs: object) -> None:
+        removes.append(_as_str_object_dict(kwargs))
+
+    def _raise_interrupt(**_kwargs: object) -> object:
+        raise KeyboardInterrupt("test_interrupt")
+
+    monkeypatch.setattr(mod, "upsert_active_training_task", _fake_upsert_active_training_task)
+    monkeypatch.setattr(mod, "remove_active_training_task", _fake_remove_active_training_task)
+    monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
+    monkeypatch.setattr(mod, "_acquire_outer_trader_locks", lambda **kwargs: ([], {}, None))
+    _patch_scheduled_training_job(monkeypatch, mod, _raise_interrupt)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_rl_training_from_schedule.py",
+            "--schedule-path",
+            "config/training_schedule.json",
+            "--trader-types",
+            "stable",
+            "--max-parallel-traders",
+            "1",
+        ],
+    )
+
+    assert mod.main() == 130
+    assert '"status": "interrupted"' in capsys.readouterr().out
+
+    batch_files = sorted((tmp_path / "runtime_data" / "tmp" / "rl_training_batch").glob("*.json"))
+    assert len(batch_files) == 1
+    payload = json.loads(batch_files[0].read_text(encoding="utf-8"))
+    assert payload["status"] == "interrupted"
+    assert payload["reason"] == "interrupted_by_signal_or_keyboard_interrupt"
+    assert payload["interruption"] == {"message": "test_interrupt"}
+    assert len(removes) == 1
+    event_payloads = [_as_str_object_dict(item.get("payload")) for item in upserts]
+    assert event_payloads[-1]["status"] == "interrupted"
 
 
 def test_main_inner_child_run_does_not_overwrite_batch_last(monkeypatch, tmp_path, capsys) -> None:

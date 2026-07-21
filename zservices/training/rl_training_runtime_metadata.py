@@ -517,6 +517,38 @@ _REWARD_CANDIDATE_PACK_OVERRIDES: dict[str, RewardCandidatePack] = {
             },
         },
     },
+    "trend_reward_continuity_candidate_v1": {
+        "target_trader": "trend",
+        "algo_overrides": {
+            "ent_coef": 0.0105,
+        },
+        "reward_shaping_config": {
+            "enabled": True,
+            "pack_family": "trend_reward_regression",
+            "multi_horizon_return_weights": {
+                "h5": 0.05,
+                "h10": 0.20,
+                "h20": 0.45,
+                "h60": 0.30,
+            },
+            "retrace_penalty_coef": 0.36,
+            "extension_gate": {
+                "min_unrealized_pnl_ratio": 0.05,
+                "min_take_profit_progress_ratio": 0.50,
+                "max_retrace_from_peak_ratio": 0.18,
+                "bonus": 0.008,
+            },
+            "false_breakout_penalty": {
+                "min_peak_pnl_ratio": 0.05,
+                "min_drawdown_from_peak_ratio": 0.03,
+                "penalty": 0.034,
+            },
+            "nonrisk_reduce_continuity_penalty": {
+                "coef": 0.004,
+                "free_delta": 0.15,
+            },
+        },
+    },
 }
 
 

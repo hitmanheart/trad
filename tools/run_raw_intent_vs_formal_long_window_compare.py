@@ -56,6 +56,25 @@ def _split_csv(raw: str) -> list[str]:
     return [str(item).strip() for item in str(raw or "").split(",") if str(item).strip()]
 
 
+def _resolve_research_account_owner(
+    *,
+    research_account_mode: str,
+    trader_types: list[str],
+) -> str:
+    if str(research_account_mode) != "single_trader_equal_seat":
+        return ""
+    named_traders = [
+        str(item).strip()
+        for item in trader_types
+        if str(item).strip() and str(item).strip() != "default"
+    ]
+    if len(named_traders) != 1:
+        raise SystemExit(
+            "single_trader_equal_seat_requires_exactly_one_non_default_trader"
+        )
+    return named_traders[0]
+
+
 def _dedup_keep_order(values: list[str]) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
@@ -309,6 +328,7 @@ def _build_compare_identity(
         "prepare_segment_mode": str(args.prepare_segment_mode),
         "prepare_segment_plan_days": int(args.prepare_segment_plan_days),
         "initial_cash": float(args.initial_cash),
+        "research_account_mode": str(args.research_account_mode),
         "frozen_raw_root": frozen_raw_root.as_posix() if frozen_raw_root is not None else "",
         "trading_policy_override_path": str(args.trading_policy_override_path or ""),
     }
@@ -348,6 +368,7 @@ def _build_busy_payload(
             "sandbox_root": sandbox_root.as_posix(),
             "trader_types": list(trader_types),
             "compare_mode": str(args.compare_mode),
+            "research_account_mode": str(args.research_account_mode),
             "resume_mode": resume_mode,
             "request_source": str(args.request_source),
             "compare_fingerprint": str(compare_fingerprint),
@@ -397,6 +418,7 @@ def _build_initial_runtime_state(
             "start_date": str(args.start_date),
             "end_date": str(args.end_date),
             "compare_mode": str(args.compare_mode),
+            "research_account_mode": str(args.research_account_mode),
             "resume_mode": resume_mode,
             "snapshot_aligned_segment_mode": str(args.snapshot_aligned_segment_mode),
             "snapshot_aligned_segment_plan_days": int(args.snapshot_aligned_segment_plan_days),
@@ -445,6 +467,7 @@ def _build_result_inputs(
         "prepare_segment_plan_days": int(args.prepare_segment_plan_days),
         "prepare_segment_execution_mode": str(args.prepare_segment_execution_mode),
         "initial_cash": float(args.initial_cash),
+        "research_account_mode": str(args.research_account_mode),
         "request_source": str(args.request_source),
         "compare_fingerprint": str(compare_fingerprint),
         "frozen_raw_root": frozen_raw_root.as_posix() if frozen_raw_root is not None else "",
@@ -723,6 +746,37 @@ def _resolve_initial_account_snapshot_path(*, snapshot_root: Path, start_date: s
     if candidate.exists():
         return candidate.as_posix()
     return None
+
+
+def _resolve_single_owner_round1_paper_snapshot_path(
+    *,
+    research_account_root: str,
+    start_date: str,
+    single_owner_trader: str,
+) -> str | None:
+    if not str(single_owner_trader or "").strip():
+        return None
+    snapshot_root = Path(str(research_account_root)) / "account_snapshot_history"
+    path = _resolve_initial_account_snapshot_path(
+        snapshot_root=snapshot_root,
+        start_date=str(start_date),
+    )
+    if path is None:
+        raise RuntimeError("single_owner_round1_initial_account_snapshot_missing")
+    return path
+
+
+def _ensure_single_owner_round1_paper_initial_value(
+    *,
+    paper_report: dict[str, Any],
+    expected_initial_cash: float,
+) -> None:
+    history = _extract_portfolio_history(paper_report)
+    if not history:
+        raise RuntimeError("single_owner_round1_paper_portfolio_history_missing")
+    actual_value = _to_float(history[0].get("portfolio_value"))
+    if actual_value is None or abs(float(actual_value) - float(expected_initial_cash)) > 0.01:
+        raise RuntimeError("single_owner_round1_paper_initial_value_mismatch")
 
 
 def _resolve_snapshot_value(snapshot: dict[str, Any]) -> float | None:
@@ -2186,6 +2240,15 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--initial-cash", type=float, default=200000.0, help="隔离研究链初始资金")
     parser.add_argument(
+        "--research-account-mode",
+        default="team_equal_seat",
+        choices=["team_equal_seat", "single_trader_equal_seat"],
+        help=(
+            "研究账户口径：默认四席公平；single_trader_equal_seat 只保留唯一 trader "
+            "的公平 seat 初始资金，用于 RAW/formal 下游归因"
+        ),
+    )
+    parser.add_argument(
         "--frozen-raw-root",
         default="",
         help="可选：复用外部已冻结 raw-intent 计划根目录，只替换当前 formal 下游链做同一份 raw 对比",
@@ -2249,6 +2312,11 @@ def main(argv: list[str] | None = None) -> int:
         list(trader_types)
         if "default" in trader_types
         else _dedup_keep_order(["default", *trader_types])
+    )
+    research_account_mode = str(args.research_account_mode)
+    single_owner_trader = _resolve_research_account_owner(
+        research_account_mode=research_account_mode,
+        trader_types=trader_types,
     )
 
     snapshot_days = _collect_snapshot_days(
@@ -2369,6 +2437,8 @@ def main(argv: list[str] | None = None) -> int:
             initial_snapshot_path = round2_snapshot_root / f"{str(args.start_date)}_account_snapshot.json"
             if not initial_snapshot_path.exists():
                 raise RuntimeError("round2_initial_account_snapshot_missing_for_compare_only_resume")
+            initial_snapshot = _try_read_json_dict(initial_snapshot_path)
+            initial_snapshot_value = _resolve_snapshot_value(initial_snapshot or {})
             round2 = {
                 "status": "reused",
                 "reason": "resume_compare_only",
@@ -2383,6 +2453,7 @@ def main(argv: list[str] | None = None) -> int:
                 "status": "reused",
                 "reason": "resume_compare_only",
                 "account_snapshot_root": "",
+                "initial_cash": float(initial_snapshot_value or args.initial_cash),
             }
             round1 = {
                 "status": "reused",
@@ -2418,6 +2489,7 @@ def main(argv: list[str] | None = None) -> int:
                     initial_cash=float(args.initial_cash),
                     fp_sha12=str(fp_sha12),
                     base_dir=sandbox_root / "_research_accounts",
+                    single_owner_trader=single_owner_trader,
                 )
             research_account_root = str(research_accounts.get("account_snapshot_root") or "").strip()
             if not research_account_root:
@@ -2490,6 +2562,11 @@ def main(argv: list[str] | None = None) -> int:
                 round1_plan_root = _extract_effective_plan_root(round1)
 
             round1_paper = _try_read_json_dict(round1_paper_path) if continue_partial_resume else None
+            round1_paper_initial_snapshot_path = _resolve_single_owner_round1_paper_snapshot_path(
+                research_account_root=research_account_root,
+                start_date=str(args.start_date),
+                single_owner_trader=single_owner_trader,
+            )
             if not isinstance(round1_paper, dict) or not round1_paper:
                 _persist_runtime_state(
                     runtime_status_path=runtime_status_path,
@@ -2503,12 +2580,19 @@ def main(argv: list[str] | None = None) -> int:
                     horizon=horizon,
                     retention_days=9999,
                     apply_epoch_reset=False,
+                    initial_account_snapshot_path=round1_paper_initial_snapshot_path,
                     available_plan_days=list(_list_plan_days_iso_cached(round1_plan_root.as_posix())),
                     write=False,
                 )
                 _safe_write_json(
                     round1_paper_path,
                     round1_paper if isinstance(round1_paper, dict) else {"status": "error"},
+                )
+            if single_owner_trader:
+                expected_initial_cash = _to_float(research_accounts.get("initial_cash"))
+                _ensure_single_owner_round1_paper_initial_value(
+                    paper_report=round1_paper if isinstance(round1_paper, dict) else {},
+                    expected_initial_cash=float(expected_initial_cash or 0.0),
                 )
 
             snapshot_days_required = list(trading_days[:-1]) if len(trading_days) > 1 else list(trading_days)
@@ -2545,9 +2629,12 @@ def main(argv: list[str] | None = None) -> int:
                     trace_id=trace_id,
                     paper_payload_path=round1_paper_path.as_posix(),
                     owner_trader=snapshot_owner_trader,
-                    # This is a four-seat team compare. Keep historical position ownership,
-                    # but preserve the formal four-seat cash split for the next replay.
-                    cash_allocation_mode="formal_named_seed_from_cash_v1",
+                    # Preserve position ownership and choose the matching research cash mode.
+                    cash_allocation_mode=(
+                        "single_named_owner_full_cash_v1"
+                        if single_owner_trader
+                        else "formal_named_seed_from_cash_v1"
+                    ),
                 )
 
             existing_round2_root: Path | None = None
@@ -2682,7 +2769,7 @@ def main(argv: list[str] | None = None) -> int:
                 raw_root=raw_root,
                 round2_snapshot_root=round2_snapshot_root,
                 trading_days=list(trading_days),
-                initial_cash=float(args.initial_cash),
+                initial_cash=float(research_accounts.get("initial_cash") or args.initial_cash),
                 compare_cache_root=sandbox_root / "compare" / "snapshot_aligned_chunks",
                 segment_mode=str(args.snapshot_aligned_segment_mode),
                 segment_plan_day_limit=int(args.snapshot_aligned_segment_plan_days),

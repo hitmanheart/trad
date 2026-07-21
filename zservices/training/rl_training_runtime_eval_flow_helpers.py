@@ -173,9 +173,12 @@ def _build_relative_cross_seed_context(
     incumbent_candidate: Mapping[str, object] | None,
 ) -> JsonDict:
     prior = _dict_value(meta, "relative_cross_seed_prior")
-    if not prior:
+    confirmation_required = bool(meta.get("formal_repeat_confirmation_required"))
+    if not prior and not confirmation_required:
         return {}
     return {
+        "confirmation_required": confirmation_required,
+        "promotion_final": bool(meta.get("formal_repeat_promotion_final")),
         "prior": prior,
         "current": {
             "trader_type": str(trader_type),
@@ -336,6 +339,92 @@ def _is_isolated_research_200k_account_root(account_snapshot_root: str) -> bool:
     return str(account_name).startswith("cash_200000_")
 
 
+def _resolve_formal_reference_current_selector_snapshot_root(
+    *,
+    runtime_dir: Path,
+    formal_candidate_snapshot_binding: Mapping[str, object] | None,
+    trading_days: Sequence[str],
+) -> JsonDict:
+    binding = dict(formal_candidate_snapshot_binding or {})
+    candidate_snapshot_path = str(binding.get("candidate_snapshot_path") or "").strip()
+    expected_selector_version = str(binding.get("expected_stock_selector_version_id") or "").strip()
+    # Canonical history is the normal formal default. A non-empty expected selector
+    # version is the explicit contract for a frozen current-selector snapshot.
+    if not expected_selector_version:
+        return {
+            "status": "canonical_history",
+            "reason": "canonical_history_default",
+            "candidate_snapshot_path": candidate_snapshot_path,
+        }
+    if not candidate_snapshot_path:
+        return {
+            "status": "blocked",
+            "reason": "formal_candidate_snapshot_binding_missing",
+        }
+
+    candidate_path = Path(candidate_snapshot_path)
+    if not candidate_path.is_absolute() and not candidate_path.exists():
+        candidate_path = runtime_dir.parent / candidate_path
+    candidate_payload = _read_json_dict(candidate_path)
+    diagnostics = _dict_value(candidate_payload, "diagnostics")
+    source_snapshot_path_text = str(diagnostics.get("source_snapshot_path") or "").strip()
+    if not source_snapshot_path_text:
+        return {
+            "status": "blocked",
+            "reason": "formal_candidate_snapshot_source_missing",
+            "candidate_snapshot_path": str(candidate_path.as_posix()),
+        }
+
+    source_snapshot_path = Path(source_snapshot_path_text)
+    if not source_snapshot_path.is_absolute() and not source_snapshot_path.exists():
+        source_snapshot_path = runtime_dir.parent / source_snapshot_path
+    snapshot_root = source_snapshot_path.parent
+    if not source_snapshot_path.exists() or not snapshot_root.is_dir():
+        return {
+            "status": "blocked",
+            "reason": "formal_candidate_snapshot_root_missing",
+            "candidate_snapshot_path": str(candidate_path.as_posix()),
+            "source_snapshot_path": str(source_snapshot_path.as_posix()),
+        }
+
+    for trading_day in trading_days:
+        day = str(trading_day).strip()
+        snapshot_path = snapshot_root / f"{day}_stock_selection_by_trader.json"
+        snapshot = _read_json_dict(snapshot_path)
+        if not snapshot:
+            return {
+                "status": "blocked",
+                "reason": "formal_candidate_snapshot_day_missing",
+                "snapshot_root": str(snapshot_root.as_posix()),
+                "missing_day": day,
+            }
+        if str(snapshot.get("as_of_date") or "").strip() != day:
+            return {
+                "status": "blocked",
+                "reason": "formal_candidate_snapshot_day_mismatch",
+                "snapshot_root": str(snapshot_root.as_posix()),
+                "mismatched_day": day,
+            }
+        actual_selector_version = str(snapshot.get("stock_selector_version_id") or "").strip()
+        if actual_selector_version != expected_selector_version:
+            return {
+                "status": "blocked",
+                "reason": "formal_candidate_snapshot_selector_version_mismatch",
+                "snapshot_root": str(snapshot_root.as_posix()),
+                "mismatched_day": day,
+                "expected_stock_selector_version_id": expected_selector_version,
+                "actual_stock_selector_version_id": actual_selector_version,
+            }
+
+    return {
+        "status": "ok",
+        "snapshot_root": str(snapshot_root.as_posix()),
+        "source_snapshot_path": str(source_snapshot_path.as_posix()),
+        "stock_selector_version_id": expected_selector_version,
+        "candidate_snapshot_path": str(candidate_path.as_posix()),
+    }
+
+
 def _resolve_formal_reference_account_snapshot_root(
     *,
     runtime_dir: Path,
@@ -420,6 +509,7 @@ def _build_formal_reference_eval_sidecar_contract(
     selection_as_of_date: str = "",
     fair25d_trading_days: Sequence[str] | None = None,
     model_artifact_store_base_dir: str = "",
+    formal_candidate_snapshot_binding: Mapping[str, object] | None = None,
 ) -> JsonDict:
     runtime_dir = run_dir.parent.parent if len(run_dir.parents) >= 2 else Path("runtime_data")
     current_registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
@@ -490,6 +580,24 @@ def _build_formal_reference_eval_sidecar_contract(
             "runtime_channel": str(runtime_channel),
             "as_of_date": str(as_of_date),
             "selected_trading_day_count": int(len(selected_trading_days)),
+        }
+
+    selector_snapshot = _resolve_formal_reference_current_selector_snapshot_root(
+        runtime_dir=runtime_dir,
+        formal_candidate_snapshot_binding=formal_candidate_snapshot_binding,
+        trading_days=selected_trading_days,
+    )
+    selector_snapshot_status = str(selector_snapshot.get("status") or "")
+    if selector_snapshot_status not in {"ok", "canonical_history"}:
+        return {
+            "status": "blocked",
+            "reason": str(selector_snapshot.get("reason") or "formal_candidate_snapshot_unavailable"),
+            "engine_family": "unified_training_evaluator_real_daily_backtest",
+            "source": "research_only_formal_reference_sidecar_contract",
+            "facts_only": True,
+            "request_path": "",
+            "runtime_channel": str(runtime_channel),
+            "selector_snapshot": dict(selector_snapshot),
         }
 
     account_snapshot_root = _resolve_formal_reference_account_snapshot_root(
@@ -576,6 +684,8 @@ def _build_formal_reference_eval_sidecar_contract(
         "start_date": str(selected_trading_days[0]),
         "end_date": str(as_of_date),
         "selected_trading_days": list(selected_trading_days),
+        "snapshot_root": str(selector_snapshot.get("snapshot_root") or ""),
+        "selector_snapshot": dict(selector_snapshot),
         "trader_types": ["default", "stable", "trend", "opportunistic", "explorer"],
         "horizons": list(requested_horizons),
         "replay_mode": "rebuild_all_with_current_incumbents",
@@ -642,6 +752,8 @@ def _build_formal_reference_eval_sidecar_contract(
         "evaluation_seat_allocation_mode": "equal_seat",
         "requested_horizons": list(requested_horizons),
         "selected_trading_days": list(selected_trading_days),
+        "snapshot_root": str(selector_snapshot.get("snapshot_root") or ""),
+        "selector_snapshot": dict(selector_snapshot),
         "start_date": str(request_payload.get("start_date") or ""),
         "end_date": str(as_of_date),
         "missing_expected_traders": list(missing_expected_traders),
@@ -1045,8 +1157,9 @@ def _execute_formal_reference_eval_sidecar_impl(
         generated_plan_root_base: str,
         trajectory_output_dir: str,
     ) -> JsonDict:
-        trajectory_path = Path(trajectory_output_dir) / f"{str(trader_type)}__25__candidate.json"
-        use_resume = bool(request_payload.get("use_resume", True)) and trajectory_path.exists()
+        # A trajectory is written only after offline evaluation completes.  It is
+        # therefore not a valid resume marker for an interrupted plan replay.
+        use_resume = bool(request_payload.get("use_resume", True))
         return generate_production_aligned_replay_report(
             start_date=str(request_payload.get("start_date") or ""),
             end_date=str(request_payload.get("end_date") or ""),
@@ -1896,6 +2009,9 @@ def run_post_training_eval_flow(
         compatibility_signature=dict(compatibility_signature),
         selection_as_of_date=str(meta.get("candidate_snapshot_as_of_date") or ""),
         model_artifact_store_base_dir=str(meta.get("model_artifact_store_base_dir") or ""),
+        formal_candidate_snapshot_binding=(
+            _dict_value(meta, "formal_candidate_snapshot_binding")
+        ),
     )
     sidecar_request_path = _resolve_existing_path(str(formal_reference_eval_sidecar.get("request_path") or ""))
     if isinstance(sidecar_request_path, Path):

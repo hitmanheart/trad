@@ -90,7 +90,7 @@ def prepare_rolling_research_account(
     output_root: Path,
     first_day: str,
 ) -> JsonDict:
-    """Create the one-time seed used before the first plan in a replay lane."""
+    """Create or safely resume the one-time seed used in a replay lane."""
     source_path = _snapshot_history_dir(seed_account_root) / f"{first_day}_account_snapshot.json"
     source_snapshot = _read_json_dict(source_path)
     if str(source_snapshot.get("status") or "").strip().lower() != "ok":
@@ -100,7 +100,32 @@ def prepare_rolling_research_account(
     if initial_cash <= 0.0 or initial_value <= 0.0:
         raise ValueError("rolling_research_account_initial_cash_invalid")
     if output_root.exists():
-        raise ValueError("rolling_research_account_output_root_already_exists")
+        existing_snapshot_path = _snapshot_history_dir(output_root) / f"{first_day}_account_snapshot.json"
+        existing_snapshot = _read_json_dict(existing_snapshot_path)
+        existing_evidence = _dict_or_empty(existing_snapshot.get("evidence"))
+        expected_seed_path = str(source_path).replace("\\", "/")
+        existing_seed_path = str(existing_evidence.get("seed_account_snapshot_path") or "").replace("\\", "/")
+        seat_ledger_path = output_root / "seat_ledger_history" / f"{first_day}_seat_ledger.json"
+        is_matching_seed = (
+            str(existing_snapshot.get("status") or "").strip().lower() == "ok"
+            and str(existing_evidence.get("source") or "")
+            == "production_aligned_replay.rolling_research_initial_seed_v1"
+            and existing_seed_path == expected_seed_path
+            and _float_or_zero(existing_snapshot.get("cash")) == initial_cash
+            and _float_or_zero(existing_snapshot.get("current_portfolio_value")) == initial_value
+            and seat_ledger_path.exists()
+        )
+        if not is_matching_seed:
+            raise ValueError("rolling_research_account_output_root_incompatible")
+        return {
+            "status": "ok",
+            "account_snapshot_root": str(output_root).replace("\\", "/"),
+            "seed_snapshot_path": str(existing_snapshot_path).replace("\\", "/"),
+            "initial_cash": float(initial_cash),
+            "initial_value": float(initial_value),
+            "resumed": True,
+            "facts_only": True,
+        }
 
     history_dir = output_root / "account_snapshot_history"
     evidence = _dict_or_empty(source_snapshot.get("evidence"))

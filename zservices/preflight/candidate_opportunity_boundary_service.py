@@ -1,0 +1,480 @@
+"""
+文件路径：zservices/preflight/candidate_opportunity_boundary_service.py
+文件名：candidate_opportunity_boundary_service.py
+文件职责：
+- 在真实历史候选池内构造受仓位、持有期、费用和滑点约束的 hindsight opportunity boundary；
+- 复用正式 offline evaluator 对 oracle 与同窗 formal 信号做只读对照；
+- 只生成 research 诊断证据，不接入正式订单、资金、仓位、冠军或模型门禁。
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import TypedDict, cast
+
+from zservices.trading.trading_plan_offline_evaluation_service import (
+    generate_trading_plan_offline_evaluation_report,
+)
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+_CANDIDATE_FILE_SUFFIX = "_candidate_symbols_by_trader.json"
+_FROZEN_SELECTOR_SNAPSHOT_SUFFIX = "_stock_selection_by_trader.json"
+
+
+class OpportunityBoundaryConfig(TypedDict):
+    trader_type: str
+    signal_window_start: str
+    signal_window_end: str
+    holding_days: int
+    initial_capital: float
+    min_signal_days: int
+
+
+@dataclass(frozen=True)
+class _Limits:
+    max_orders: int
+    max_position: float
+    target_gross_exposure: float
+
+
+def _dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _rows(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _float(value: object, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return float(default)
+
+
+def _read_json(path: Path) -> JsonDict:
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"json_object_required:{path.as_posix()}")
+    return cast(JsonDict, raw)
+
+
+def _write_json(path: Path, payload: Mapping[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _trading_days(raw_daily_dir: Path) -> list[str]:
+    return sorted(path.name[:8] for path in raw_daily_dir.glob("*_stock_daily.csv") if path.name[:8].isdigit())
+
+
+def _load_open_prices(path: Path) -> dict[str, float]:
+    import pandas as pd
+
+    try:
+        frame = pd.read_csv(path, usecols=["symbol", "open"])
+    except (OSError, ValueError, UnicodeDecodeError):
+        return {}
+    prices: dict[str, float] = {}
+    for row in frame.itertuples(index=False):
+        symbol = str(getattr(row, "symbol", "") or "").strip()
+        price = _float(getattr(row, "open", None), default=0.0)
+        if symbol and price > 0.0:
+            prices[symbol] = price
+    return prices
+
+
+def _resolve_limits(plan_payload: Mapping[str, object]) -> _Limits:
+    diagnostics = _dict(plan_payload.get("diagnostics"))
+    generation = _dict(diagnostics.get("generation_limits"))
+    derived = _dict(generation.get("derived"))
+    raw_inputs = _dict(generation.get("inputs"))
+    max_orders = int(_float(derived.get("max_orders_per_trader_effective"), default=0.0))
+    max_position = _float(raw_inputs.get("max_position_size"), default=0.0)
+    target_gross = _float(derived.get("target_gross_exposure_effective"), default=0.0)
+    if max_orders <= 0:
+        max_orders = 3
+    if max_position <= 0.0:
+        max_position = 0.30
+    if target_gross <= 0.0:
+        target_gross = min(0.90, max_position * float(max_orders))
+    return _Limits(
+        max_orders=max(1, max_orders),
+        max_position=max(0.01, min(1.0, max_position)),
+        target_gross_exposure=max(0.01, min(1.0, target_gross)),
+    )
+
+
+def _round_trip_cost_rate(plan_payload: Mapping[str, object]) -> float:
+    metadata = _dict(plan_payload.get("plan_metadata"))
+    cost_model = _dict(metadata.get("cost_model"))
+    commission = _float(cost_model.get("commission"), default=0.00012)
+    slippage = _float(cost_model.get("slippage"), default=0.0002)
+    return max(0.0, 2.0 * (commission + slippage))
+
+
+def _candidate_scores(payload: Mapping[str, object], trader_type: str) -> list[str]:
+    by_trader = _dict(payload.get("candidate_scores_by_trader"))
+    rows = _rows(by_trader.get(trader_type))
+    symbols: list[str] = []
+    for row in rows:
+        item = _dict(row)
+        symbol = str(item.get("symbol") or "").strip()
+        if symbol:
+            symbols.append(symbol)
+    if symbols:
+        return symbols
+
+    # Fairness replay snapshots preserve the actual per-trader selector output.
+    selected = _dict(payload.get("stock_selection_by_trader"))
+    trader_selection = _dict(selected.get(trader_type))
+    return [
+        str(symbol).strip()
+        for symbol in _rows(trader_selection.get("selected_symbols"))
+        if str(symbol).strip()
+    ]
+
+
+def _candidate_source_path(
+    *,
+    candidate_history_dir: Path,
+    candidate_snapshot_root: Path | None,
+    day: str,
+) -> Path:
+    if candidate_snapshot_root is not None:
+        return candidate_snapshot_root / f"{day}{_FROZEN_SELECTOR_SNAPSHOT_SUFFIX}"
+    return candidate_history_dir / f"{day}{_CANDIDATE_FILE_SUFFIX}"
+
+
+def _plan_path(plan_root: Path, day: str, trader_type: str) -> Path:
+    return plan_root / day / f"trading_plan_{trader_type}.json"
+
+
+def _base_plan_or_empty(plan_root: Path, day: str, trader_type: str) -> JsonDict:
+    path = _plan_path(plan_root, day, trader_type)
+    return _read_json(path) if path.exists() else {}
+
+
+def _blank_plan(*, day: str, trader_type: str, signals: JsonRows, base: Mapping[str, object]) -> JsonDict:
+    metadata = _dict(base.get("plan_metadata"))
+    metadata["as_of_date"] = day
+    metadata["trader_type"] = trader_type
+    metadata["plan_type"] = "research_candidate_opportunity_boundary"
+    return {
+        "plan_metadata": metadata,
+        "signals": signals,
+        "diagnostics": {
+            "candidate_opportunity_boundary": {
+                "facts_only": True,
+                "oracle_uses_future_return_for_selection": True,
+            }
+        },
+    }
+
+
+def _copy_formal_signal_plan(*, base: Mapping[str, object], day: str, trader_type: str) -> JsonDict:
+    signals: JsonRows = []
+    for row in _rows(base.get("signals")):
+        item = _dict(row)
+        symbol = str(item.get("symbol") or "").strip()
+        weight = _float(item.get("target_position"), default=0.0)
+        if symbol and weight > 0.0:
+            signals.append({"symbol": symbol, "target_position": float(weight)})
+    return _blank_plan(day=day, trader_type=trader_type, signals=signals, base=base)
+
+
+def _metrics(report: Mapping[str, object], trader_type: str, horizon: int) -> JsonDict:
+    results = _dict(report.get("results"))
+    node = _dict(results.get(f"{trader_type}__{horizon}"))
+    candidate = _dict(node.get("candidate"))
+    metrics = _dict(candidate.get("metrics"))
+    execution = _dict(candidate.get("execution_diagnostics"))
+    return {
+        "status": str(candidate.get("status") or node.get("status") or ""),
+        "total_return": metrics.get("total_return"),
+        "max_drawdown": metrics.get("max_drawdown"),
+        "sharpe_ratio": metrics.get("sharpe_ratio"),
+        "trade_count": metrics.get("trade_count"),
+        "execution_diagnostics": execution,
+    }
+
+
+def _evaluation_failure(metrics: Mapping[str, object]) -> str:
+    """Return the evaluator failure reason instead of treating empty metrics as evidence."""
+    execution = _dict(metrics.get("execution_diagnostics"))
+    if metrics.get("success") is False:
+        return str(metrics.get("reason") or "offline_evaluation_failed")
+    if execution.get("success") is False:
+        return str(execution.get("reason") or "offline_evaluation_failed")
+    return ""
+
+
+def generate_candidate_opportunity_boundary_report(
+    *,
+    plan_root: Path,
+    runtime_root: Path,
+    unified_root: Path,
+    output_root: Path,
+    trader_type: str,
+    signal_window_start: str,
+    signal_window_end: str,
+    holding_days: int,
+    initial_capital: float = 200000.0,
+    min_signal_days: int = 20,
+    candidate_snapshot_root: Path | None = None,
+) -> JsonDict:
+    """Build one research-only, fixed-holding oracle bound against formal signals.
+
+    The oracle may use future returns only to rank stocks already present in each
+    day's actual candidate pool. It never changes a formal plan and must not be
+    read as a deployable strategy or a promotion decision.
+    """
+    trader = str(trader_type).strip().lower()
+    start = str(signal_window_start).strip()
+    end = str(signal_window_end).strip()
+    if not trader or not start or not end or start > end:
+        raise ValueError("invalid_opportunity_boundary_window")
+    if int(holding_days) <= 0:
+        raise ValueError("holding_days_must_be_positive")
+
+    raw_daily_dir = Path(unified_root) / "raw" / "stock" / "stock_daily" / "daily"
+    candidate_dir = Path(runtime_root) / "candidate_history"
+    frozen_snapshot_root = Path(candidate_snapshot_root) if candidate_snapshot_root is not None else None
+    trading_days = _trading_days(raw_daily_dir)
+    day_to_index = {day: index for index, day in enumerate(trading_days)}
+    signal_days = [day for day in trading_days if start <= f"{day[:4]}-{day[4:6]}-{day[6:]}" <= end]
+    if not signal_days:
+        raise ValueError("signal_window_has_no_trading_days")
+
+    price_cache: dict[str, dict[str, float]] = {}
+
+    def prices(ymd: str) -> dict[str, float]:
+        if ymd not in price_cache:
+            price_cache[ymd] = _load_open_prices(raw_daily_dir / f"{ymd}_stock_daily.csv")
+        return price_cache[ymd]
+
+    eligible: list[tuple[str, JsonDict, _Limits, float, list[tuple[str, float]]]] = []
+    missing_candidate_days: list[str] = []
+    missing_plan_days: list[str] = []
+    no_maturity_days: list[str] = []
+    for ymd in signal_days:
+        day = f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:]}"
+        candidate_path = _candidate_source_path(
+            candidate_history_dir=candidate_dir,
+            candidate_snapshot_root=frozen_snapshot_root,
+            day=day,
+        )
+        base = _base_plan_or_empty(Path(plan_root), day, trader)
+        if not candidate_path.exists():
+            missing_candidate_days.append(day)
+            continue
+        if not base:
+            missing_plan_days.append(day)
+            continue
+        index = day_to_index[ymd]
+        entry_index = index + 1
+        exit_index = index + 1 + int(holding_days)
+        if exit_index >= len(trading_days):
+            no_maturity_days.append(day)
+            continue
+        entry_prices = prices(trading_days[entry_index])
+        exit_prices = prices(trading_days[exit_index])
+        if not entry_prices or not exit_prices:
+            no_maturity_days.append(day)
+            continue
+        candidate_payload = _read_json(candidate_path)
+        net_returns: list[tuple[str, float]] = []
+        for symbol in _candidate_scores(candidate_payload, trader):
+            entry = _float(entry_prices.get(symbol), default=0.0)
+            exit_price = _float(exit_prices.get(symbol), default=0.0)
+            if entry <= 0.0 or exit_price <= 0.0:
+                continue
+            # The final account result is still produced by the formal evaluator;
+            # this cost is used only for same-day hindsight ranking.
+            net_returns.append(
+                (symbol, float(exit_price / entry - 1.0 - _round_trip_cost_rate(base)))
+            )
+        eligible.append((day, base, _resolve_limits(base), _round_trip_cost_rate(base), net_returns))
+
+    signal_days_eligible = len(eligible)
+    status = "ready" if signal_days_eligible >= int(min_signal_days) else "insufficient_mature_signal_days"
+    run_key = f"{trader}_{start.replace('-', '')}_{end.replace('-', '')}_h{int(holding_days)}"
+    research_root = Path(output_root) / run_key
+    oracle_plan_root = research_root / "oracle_plans"
+    formal_plan_root = research_root / "formal_signal_clone"
+    report: JsonDict = {
+        "schema_version": "candidate_opportunity_boundary_v1",
+        "generated_at": _utc_now_iso(),
+        "read_only": True,
+        "research_only": True,
+        "status": status,
+        "config": OpportunityBoundaryConfig(
+            trader_type=trader,
+            signal_window_start=start,
+            signal_window_end=end,
+            holding_days=int(holding_days),
+            initial_capital=float(initial_capital),
+            min_signal_days=int(min_signal_days),
+        ),
+        "inputs": {
+            "candidate_source_kind": (
+                "frozen_selector_snapshot" if frozen_snapshot_root is not None else "candidate_history"
+            ),
+            "candidate_source_dir": (
+                frozen_snapshot_root.as_posix() if frozen_snapshot_root is not None else candidate_dir.as_posix()
+            ),
+            "candidate_symbol_semantics": (
+                "stock_selection_by_trader.<trader>.selected_symbols"
+                if frozen_snapshot_root is not None
+                else "candidate_scores_by_trader.<trader>.symbol"
+            ),
+            "plan_root": Path(plan_root).as_posix(),
+            "raw_daily_dir": raw_daily_dir.as_posix(),
+            "selection_rule": "hindsight_top_return_within_same_day_actual_candidates",
+            "execution_rule": "formal_offline_evaluator_t_plus_1_open_cost_model",
+            "must_not_read_as": "可交易策略、正式交易计划、正式模型晋级或资金调整依据",
+        },
+        "coverage": {
+            "signal_days_total": len(signal_days),
+            "signal_days_eligible": signal_days_eligible,
+            "missing_candidate_days": missing_candidate_days,
+            "missing_plan_days": missing_plan_days,
+            "not_mature_days": no_maturity_days,
+        },
+    }
+    if status != "ready":
+        return report
+
+    last_signal_day = eligible[-1][0]
+    last_signal_index = day_to_index[last_signal_day.replace("-", "")]
+    final_plan_index = last_signal_index + int(holding_days)
+    run_days = trading_days[day_to_index[start.replace("-", "")] : final_plan_index + 1]
+    base_by_day = {day: base for day, base, _limits, _cost, _returns in eligible}
+    oracle_by_day = {day: (limits, returns) for day, _base, limits, _cost, returns in eligible}
+    active: list[tuple[int, str, float]] = []
+    selected_rows: JsonRows = []
+    for index, ymd in enumerate(run_days, start=day_to_index[start.replace("-", "")]):
+        day = f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:]}"
+        active = [row for row in active if row[0] > index]
+        base = base_by_day.get(day) or _base_plan_or_empty(Path(plan_root), day, trader)
+        if day in oracle_by_day:
+            limits, returns = oracle_by_day[day]
+            per_symbol = min(
+                limits.max_position,
+                limits.target_gross_exposure / float(max(1, int(holding_days)) * limits.max_orders),
+            )
+            active_weight: dict[str, float] = {}
+            for _expiry, symbol, weight in active:
+                active_weight[symbol] = active_weight.get(symbol, 0.0) + weight
+            chosen = 0
+            for symbol, net_return in sorted(returns, key=lambda row: row[1], reverse=True):
+                if net_return <= 0.0 or chosen >= limits.max_orders:
+                    break
+                if active_weight.get(symbol, 0.0) + per_symbol > limits.max_position + 1e-12:
+                    continue
+                active.append((index + int(holding_days), symbol, per_symbol))
+                active_weight[symbol] = active_weight.get(symbol, 0.0) + per_symbol
+                selected_rows.append(
+                    {"signal_day": day, "symbol": symbol, "net_return_at_horizon": net_return, "weight": per_symbol}
+                )
+                chosen += 1
+        aggregate: dict[str, float] = {}
+        for _expiry, symbol, weight in active:
+            aggregate[symbol] = aggregate.get(symbol, 0.0) + weight
+        signals = [
+            {"symbol": symbol, "target_position": float(min(weight, 1.0))}
+            for symbol, weight in sorted(aggregate.items())
+            if weight > 0.0
+        ]
+        oracle_payload = _blank_plan(day=day, trader_type=trader, signals=signals, base=base)
+        formal_payload = (
+            _copy_formal_signal_plan(base=base, day=day, trader_type=trader)
+            if day in base_by_day
+            else _blank_plan(day=day, trader_type=trader, signals=[], base=base)
+        )
+        _write_json(_plan_path(oracle_plan_root, day, trader), oracle_payload)
+        _write_json(_plan_path(formal_plan_root, day, trader), formal_payload)
+
+    horizon = len(run_days)
+    oracle_eval = generate_trading_plan_offline_evaluation_report(
+        plan_root=oracle_plan_root.as_posix(),
+        window_end=f"{run_days[-1][:4]}-{run_days[-1][4:6]}-{run_days[-1][6:]}",
+        trader_types=[trader],
+        horizons=[horizon],
+        initial_capital=float(initial_capital),
+        write=False,
+        write_last=False,
+        write_history=False,
+        cleanup_history=False,
+        alignment_mode="research-opportunity-boundary",
+    )
+    formal_eval = generate_trading_plan_offline_evaluation_report(
+        plan_root=formal_plan_root.as_posix(),
+        window_end=f"{run_days[-1][:4]}-{run_days[-1][4:6]}-{run_days[-1][6:]}",
+        trader_types=[trader],
+        horizons=[horizon],
+        initial_capital=float(initial_capital),
+        write=False,
+        write_last=False,
+        write_history=False,
+        cleanup_history=False,
+        alignment_mode="research-opportunity-boundary",
+    )
+    oracle_metrics = _metrics(oracle_eval, trader, horizon)
+    formal_metrics = _metrics(formal_eval, trader, horizon)
+    oracle_failure = _evaluation_failure(oracle_metrics)
+    formal_failure = _evaluation_failure(formal_metrics)
+    oracle_return = _float(oracle_metrics.get("total_return"), default=0.0)
+    formal_return = _float(formal_metrics.get("total_return"), default=0.0)
+    formal_execution = _dict(formal_metrics.get("execution_diagnostics"))
+    formal_cash_utilization = _dict(formal_execution.get("cash_utilization"))
+    formal_avg_invested = _float(formal_cash_utilization.get("avg_invested_ratio"), default=0.0)
+    formal_trade_count = int(_float(formal_metrics.get("trade_count"), default=0.0))
+    capture_status = "ready"
+    if oracle_failure or formal_failure:
+        capture_status = "evaluation_failed"
+    elif formal_avg_invested < 0.05 or formal_trade_count <= 0:
+        capture_status = "insufficient_formal_deployment"
+    elif oracle_return <= 0.0:
+        capture_status = "nonpositive_oracle_bound"
+    if oracle_failure or formal_failure:
+        report["status"] = "evaluation_failed"
+    report["result"] = {
+        "oracle": oracle_metrics,
+        "formal_signal_clone": formal_metrics,
+        "capture_status": capture_status,
+        "capture_rate": (
+            formal_return / oracle_return
+            if capture_status == "ready" and oracle_return > 0.0
+            else None
+        ),
+        "formal_deployment": {
+            "avg_invested_ratio": formal_avg_invested,
+            "trade_count": formal_trade_count,
+        },
+        "evaluation_failures": {
+            "oracle": oracle_failure or None,
+            "formal_signal_clone": formal_failure or None,
+        },
+        "selected_row_count": len(selected_rows),
+        "selected_rows_sample": selected_rows[:30],
+        "evaluation_window_start": f"{run_days[0][:4]}-{run_days[0][4:6]}-{run_days[0][6:]}",
+        "evaluation_window_end": f"{run_days[-1][:4]}-{run_days[-1][4:6]}-{run_days[-1][6:]}",
+        "oracle_plan_root": oracle_plan_root.as_posix(),
+        "formal_signal_clone_root": formal_plan_root.as_posix(),
+    }
+    _write_json(research_root / "summary.json", report)
+    return report
+
+
+__all__ = ["generate_candidate_opportunity_boundary_report"]

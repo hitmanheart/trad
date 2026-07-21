@@ -55,6 +55,7 @@ VERBOSE_IO_LOGS_ENV = "POSITION_SIZING_MODE_COMPARE_VERBOSE_IO_LOGS"
 LOGGER = get_logger(__name__)
 JsonDict: TypeAlias = dict[str, object]
 JsonRows: TypeAlias = list[JsonDict]
+RESEARCH_LOCAL_INTENT_CAP_MODE = "research_local_intent_cap_v1"
 
 
 def _compare_usage_contract(*, compare_name: str) -> JsonDict:
@@ -382,7 +383,8 @@ def _parse_args() -> argparse.Namespace:
         default="kelly_cap_only",
         help=(
             "off|kelly_cap_only|bayes_kelly|bayes_kelly_sizing_overlay_v0|"
-            "market_regime_position_overlay_v1|market_regime_position_overlay_4state_candidate_v1"
+            "market_regime_position_overlay_v1|market_regime_position_overlay_4state_candidate_v1|"
+            "research_local_intent_cap_v1(research only)"
         ),
     )
     ap.add_argument(
@@ -686,6 +688,45 @@ def baseline_signals_for_position_sizing(plan: Mapping[str, object]) -> dict[str
     return out
 
 
+def _apply_research_local_intent_cap(
+    signals: Mapping[str, Mapping[str, object]],
+) -> tuple[dict[str, JsonDict], JsonDict]:
+    """Research-only: retain formal constraints but never raise a valid local target."""
+    out: dict[str, JsonDict] = {}
+    capped_symbols: list[str] = []
+    missing_local_intent: list[str] = []
+    unchanged_symbols: list[str] = []
+    for symbol, raw_row in signals.items():
+        row = dict(raw_row)
+        local_target = _coerce_float(row.get("local_intended_target_position_before_position_sizing"))
+        formal_target = _coerce_float(row.get("target_position"))
+        symbol_text = str(symbol).strip()
+        if local_target is None or local_target < 0.0:
+            missing_local_intent.append(symbol_text)
+            out[str(symbol)] = row
+            continue
+        if formal_target is None or formal_target <= float(local_target) + 1e-12:
+            unchanged_symbols.append(symbol_text)
+            out[str(symbol)] = row
+            continue
+        row["target_position"] = float(local_target)
+        row["research_local_intent_cap_applied"] = True
+        row["research_local_intent_cap_source"] = "local_intended_target_position_before_position_sizing"
+        capped_symbols.append(symbol_text)
+        out[str(symbol)] = row
+    return out, {
+        "status": "research_only",
+        "contract_id": RESEARCH_LOCAL_INTENT_CAP_MODE,
+        "purpose": "test_no_formal_amplification_above_valid_local_intent",
+        "risk_hard_limits_preserved": True,
+        "capped_symbol_count": int(len(capped_symbols)),
+        "capped_symbols": capped_symbols,
+        "missing_or_invalid_local_intent_count": int(len(missing_local_intent)),
+        "missing_or_invalid_local_intent_symbols": missing_local_intent,
+        "unchanged_symbol_count": int(len(unchanged_symbols)),
+    }
+
+
 def _vol_evidence_from_plan(plan: Mapping[str, object]) -> JsonDict | None:
     diag = _dict_or_empty(plan.get("diagnostics"))
     preview = diag.get("position_sizing_preview") if isinstance(diag.get("position_sizing_preview"), dict) else None
@@ -819,16 +860,22 @@ def write_fair_replay_position_sizing_plan(
     as_of_date = str(plan_metadata.get("as_of_date") or source_plan_path.parent.name)
 
     if signals:
+        research_local_intent_cap = str(mode).strip() == RESEARCH_LOCAL_INTENT_CAP_MODE
         out_signals, ps_diag = apply_position_sizing_to_signals(
             as_of_date=str(as_of_date),
             cfg=cfg,
             signals=dict(signals),
             vol_evidence=_vol_evidence_from_plan(src),
-            mode_requested=str(mode),
+            mode_requested="off" if research_local_intent_cap else str(mode),
             apply_mode_requested=str(apply_mode),
             calibration_evidence=dict(calibration_evidence) if calibration_evidence is not None else None,
             posterior_evidence=dict(posterior_evidence) if posterior_evidence is not None else None,
         )
+        if research_local_intent_cap:
+            out_signals, cap_diag = _apply_research_local_intent_cap(out_signals)
+            ps_diag["mode_requested"] = RESEARCH_LOCAL_INTENT_CAP_MODE
+            ps_diag["mode_effective"] = RESEARCH_LOCAL_INTENT_CAP_MODE
+            ps_diag["research_local_intent_cap"] = cap_diag
         target["signals"] = [dict(out_signals[s]) for s in signals.keys() if s in out_signals]
         diagnostics["position_sizing"] = dict(ps_diag)
         portfolio, shares_by_symbol = _build_fair_replay_portfolio_context(

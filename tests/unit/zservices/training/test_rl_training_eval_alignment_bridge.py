@@ -764,6 +764,7 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
     assert replay_calls[0]["trajectory_output_dir"] == str(
         (request_path.parent / "trajectories" / "challenger").as_posix()
     )
+    assert replay_calls[0]["use_resume"] is True
     result_path = request_path.parent / "formal_reference_eval_result.json"
     result_payload = json.loads(result_path.read_text(encoding="utf-8"))
     assert result_payload["status"] == "executed"

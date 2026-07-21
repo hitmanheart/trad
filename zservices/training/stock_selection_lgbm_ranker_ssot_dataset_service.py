@@ -42,6 +42,7 @@ from share.utils.stock_selection_supervised_features import (
     is_multi_horizon_ranker_label_family,
     neutralize_labels_by_industry,
     requires_experimental_multi_horizon_label_gate,
+    resolve_ranker_label_maturity_horizon_days,
 )
 from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
 from share.validation import (
@@ -1525,6 +1526,13 @@ def _init_ranker_dataset_stats(
             "label_family": str(getattr(cfg, "label_family", "raw_return_v1")),
             "entry_delay_days": int(cfg.entry_delay_days),
             "horizon_days": int(cfg.horizon_days),
+            "label_maturity_horizon_days": int(
+                resolve_ranker_label_maturity_horizon_days(
+                    label_family=str(getattr(cfg, "label_family", "raw_return_v1")),
+                    fallback_horizon_days=int(cfg.horizon_days),
+                )
+            ),
+            "effective_label_lookahead_trading_days": int(lookahead),
             "commission": float(cfg.commission),
             "slippage": float(cfg.slippage),
             "risk_adjusted_label": bool(getattr(cfg, "risk_adjusted_label", False)),
@@ -1624,23 +1632,41 @@ def _validate_label_family_preflight(*, cfg: SSOTRankerDatasetConfig) -> str | N
     return None
 
 
+def _effective_label_lookahead_trading_days(*, cfg: SSOTRankerDatasetConfig) -> int:
+    return int(cfg.entry_delay_days) + int(
+        resolve_ranker_label_maturity_horizon_days(
+            label_family=str(getattr(cfg, "label_family", "raw_return_v1")),
+            fallback_horizon_days=int(cfg.horizon_days),
+        )
+    )
+
+
+def _effective_dataset_embargo_trading_days(*, cfg: SSOTRankerDatasetConfig) -> int:
+    if _explicit_split_date_ranges(cfg) is not None:
+        return max(0, int(cfg.embargo_trading_days))
+    return max(int(cfg.embargo_trading_days), _effective_label_lookahead_trading_days(cfg=cfg))
+
+
 def _calc_r1_future_returns_from_open_hist(
     *,
     open_hist: deque[float] | list[float],
     entry_delay_days: int,
+    label_lookahead_days: int,
     commission: float,
     slippage: float,
 ) -> dict[int, float]:
     out: dict[int, float] = {}
     hist = list(open_hist or [])
+    label_lookahead = max(1, int(label_lookahead_days))
     for horizon in _R1_FUTURE_RETURN_HORIZONS:
-        lookahead = int(entry_delay_days) + int(horizon)
-        if len(hist) < lookahead:
+        outcome_lookahead = int(entry_delay_days) + int(horizon)
+        if outcome_lookahead > label_lookahead or len(hist) < label_lookahead:
             out[int(horizon)] = float("nan")
             continue
         try:
-            open_entry = float(hist[-lookahead])
-            open_exit = float(hist[-1])
+            entry_index = int(len(hist) - label_lookahead)
+            open_entry = float(hist[entry_index])
+            open_exit = float(hist[entry_index + int(horizon)])
         except (IndexError, TypeError, ValueError, OverflowError):
             out[int(horizon)] = float("nan")
             continue
@@ -1659,19 +1685,23 @@ def _calc_r1_future_max_drawdowns_from_window(
     high_hist: deque[float] | list[float],
     low_hist: deque[float] | list[float],
     entry_delay_days: int,
+    label_lookahead_days: int,
 ) -> dict[int, float]:
     out: dict[int, float] = {}
     highs = list(high_hist or [])
     lows = list(low_hist or [])
+    label_lookahead = max(1, int(label_lookahead_days))
     for horizon in _R1_FUTURE_RETURN_HORIZONS:
-        lookahead = int(entry_delay_days) + int(horizon)
-        if len(highs) < lookahead or len(lows) < lookahead:
+        outcome_lookahead = int(entry_delay_days) + int(horizon)
+        if outcome_lookahead > label_lookahead or len(highs) < label_lookahead or len(lows) < label_lookahead:
             out[int(horizon)] = float("nan")
             continue
         try:
+            entry_index = int(len(highs) - label_lookahead)
+            exit_index = entry_index + int(horizon) + 1
             max_dd = calc_max_intraday_drawdown(
-                highs=[float(x) for x in highs[-lookahead:]],
-                lows=[float(x) for x in lows[-lookahead:]],
+                highs=[float(x) for x in highs[entry_index:exit_index]],
+                lows=[float(x) for x in lows[entry_index:exit_index]],
             )
         except (TypeError, ValueError, OverflowError):
             max_dd = None
@@ -1869,7 +1899,7 @@ def build_ssot_ranker_datasets_shared_scan(
             cfg=req.cfg,
             daily_dir=daily_dir,
             snapshot_days=0,
-            lookahead=int(req.cfg.entry_delay_days) + int(req.cfg.horizon_days),
+            lookahead=_effective_label_lookahead_trading_days(cfg=req.cfg),
             purge_set_days=0,
             pandera_strictness=pandera_mode,
         )
@@ -1912,7 +1942,7 @@ def build_ssot_ranker_datasets_shared_scan(
                 cfg=req.cfg,
                 daily_dir=daily_dir,
                 snapshot_days=0,
-                lookahead=int(req.cfg.entry_delay_days) + int(req.cfg.horizon_days),
+                lookahead=_effective_label_lookahead_trading_days(cfg=req.cfg),
                 purge_set_days=0,
             )
             s["success"] = False
@@ -1940,7 +1970,7 @@ def build_ssot_ranker_datasets_shared_scan(
                 cfg=req.cfg,
                 daily_dir=daily_dir,
                 snapshot_days=len(paths),
-                lookahead=int(req.cfg.entry_delay_days) + int(req.cfg.horizon_days),
+                lookahead=_effective_label_lookahead_trading_days(cfg=req.cfg),
                 purge_set_days=0,
             )
             stats["success"] = False
@@ -1951,7 +1981,7 @@ def build_ssot_ranker_datasets_shared_scan(
 
     calendar_iso = [_yyyymmdd_to_iso(p.name[:8]) for p in paths]
     lookahead_by_trader = {
-        str(req.trader_type): int(req.cfg.entry_delay_days) + int(req.cfg.horizon_days)
+        str(req.trader_type): _effective_label_lookahead_trading_days(cfg=req.cfg)
         for req in reqs
     }
     max_lookahead = max(int(v) for v in lookahead_by_trader.values())
@@ -1986,13 +2016,13 @@ def build_ssot_ranker_datasets_shared_scan(
             calendar_iso=calendar_iso,
             boundary_month=int(cfg.val_month_start),
             boundary_date=str(cfg.val_date_start or "") or None,
-            embargo_trading_days=int(cfg.embargo_trading_days),
+            embargo_trading_days=_effective_dataset_embargo_trading_days(cfg=cfg),
         )
         purge2 = _build_purge_set(
             calendar_iso=calendar_iso,
             boundary_month=int(cfg.test_month_start),
             boundary_date=str(cfg.test_date_start or "") or None,
-            embargo_trading_days=int(cfg.embargo_trading_days),
+            embargo_trading_days=_effective_dataset_embargo_trading_days(cfg=cfg),
         )
         purge_set = set(purge1) | set(purge2)
         purge_set_by_trader[tt] = purge_set
@@ -2250,6 +2280,7 @@ def build_ssot_ranker_datasets_shared_scan(
                 future_returns = _calc_r1_future_returns_from_open_hist(
                     open_hist=st.open_hist,
                     entry_delay_days=int(cfg.entry_delay_days),
+                    label_lookahead_days=int(lookahead),
                     commission=float(cfg.commission),
                     slippage=float(cfg.slippage),
                 )
@@ -2257,6 +2288,7 @@ def build_ssot_ranker_datasets_shared_scan(
                     high_hist=st.high_hist,
                     low_hist=st.low_hist,
                     entry_delay_days=int(cfg.entry_delay_days),
+                    label_lookahead_days=int(lookahead),
                 )
                 if label_family in {"raw_return_v1", "open_open_return_v1"} and bool(getattr(cfg, "risk_adjusted_label", False)):
                     y = _calc_open_to_open_label(
@@ -2682,6 +2714,8 @@ def slice_shared_ranker_dataset_parts_to_exact_request(
         "label_family",
         "entry_delay_days",
         "horizon_days",
+        "label_maturity_horizon_days",
+        "effective_label_lookahead_trading_days",
         "commission",
         "slippage",
         "risk_adjusted_label",
@@ -2698,7 +2732,7 @@ def slice_shared_ranker_dataset_parts_to_exact_request(
         cfg=cfg,
         daily_dir=Path(str(raw_source_stats.get("daily_snapshot_dir") or ".")),
         snapshot_days=_int_or_zero(raw_source_stats.get("snapshot_days")),
-        lookahead=int(cfg.entry_delay_days) + int(cfg.horizon_days),
+        lookahead=_effective_label_lookahead_trading_days(cfg=cfg),
         purge_set_days=_int_or_zero(raw_source_stats.get("purge_set_days")),
         pandera_strictness=str(raw_source_stats.get("pandera_validation_strictness") or _PANDERA_WARNING_ONLY),
     )
@@ -2858,7 +2892,7 @@ def iter_ssot_cross_section_ranker_groups(
     - future_returns_by_horizon: dict[str, np.ndarray]
     - future_max_drawdowns_by_horizon: dict[str, np.ndarray]
     """
-    lookahead = int(cfg.entry_delay_days) + int(cfg.horizon_days)
+    lookahead = _effective_label_lookahead_trading_days(cfg=cfg)
     if lookahead <= 0:
         raise ValueError("invalid lookahead (entry_delay_days + horizon_days must be > 0)")
     pandera_mode = _normalize_pandera_strictness(pandera_strictness)
@@ -2883,13 +2917,13 @@ def iter_ssot_cross_section_ranker_groups(
         calendar_iso=calendar_iso,
         boundary_month=int(cfg.val_month_start),
         boundary_date=str(cfg.val_date_start or "") or None,
-        embargo_trading_days=int(cfg.embargo_trading_days),
+        embargo_trading_days=_effective_dataset_embargo_trading_days(cfg=cfg),
     )
     purge2 = _build_purge_set(
         calendar_iso=calendar_iso,
         boundary_month=int(cfg.test_month_start),
         boundary_date=str(cfg.test_date_start or "") or None,
-        embargo_trading_days=int(cfg.embargo_trading_days),
+        embargo_trading_days=_effective_dataset_embargo_trading_days(cfg=cfg),
     )
     purge_set = set(purge1) | set(purge2)
 
@@ -3153,6 +3187,7 @@ def iter_ssot_cross_section_ranker_groups(
                     future_returns = _calc_r1_future_returns_from_open_hist(
                         open_hist=st.open_hist,
                         entry_delay_days=int(cfg.entry_delay_days),
+                        label_lookahead_days=int(lookahead),
                         commission=float(cfg.commission),
                         slippage=float(cfg.slippage),
                     )
@@ -3160,6 +3195,7 @@ def iter_ssot_cross_section_ranker_groups(
                         high_hist=st.high_hist,
                         low_hist=st.low_hist,
                         entry_delay_days=int(cfg.entry_delay_days),
+                        label_lookahead_days=int(lookahead),
                     )
                     if label_family in {"raw_return_v1", "open_open_return_v1"} and bool(
                         getattr(cfg, "risk_adjusted_label", False)

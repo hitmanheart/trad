@@ -378,14 +378,46 @@ def _build_research_formal_named_seat_cash_map(*, total_cash: float) -> tuple[di
     raise RuntimeError("formal_named_seat_cash_seed_missing_for_max_position_size_compare")
 
 
+def _build_research_single_owner_seat_cash_map(
+    *,
+    total_cash: float,
+    owner_trader: str,
+) -> tuple[dict[str, float], JsonDict]:
+    formal_seats = _list_formal_named_seats()
+    owner = str(owner_trader or "").strip()
+    if owner not in formal_seats:
+        raise ValueError("research_single_owner_trader_must_be_formal_seat")
+
+    normalized_cash = float(max(0.0, float(total_cash)))
+    seat_cash_by_id = {seat_id: 0.0 for seat_id in formal_seats}
+    seat_cash_by_id[owner] = normalized_cash
+    return (
+        seat_cash_by_id,
+        {
+            "source": "research_named_seat_cash_seed",
+            "mode": "single_named_owner_full_cash_v1",
+            "trader_types": list(formal_seats),
+            "owner_trader": owner,
+            "seed_total_cash": normalized_cash,
+        },
+    )
+
+
 def _build_research_account_snapshot(
     *,
     day: str,
     initial_cash: float,
     source: str,
+    single_owner_trader: str = "",
 ) -> JsonDict:
     cash = float(initial_cash)
-    seat_cash_by_id, seat_seed_evidence = _build_research_formal_named_seat_cash_map(total_cash=float(cash))
+    if str(single_owner_trader or "").strip():
+        seat_cash_by_id, seat_seed_evidence = _build_research_single_owner_seat_cash_map(
+            total_cash=float(cash),
+            owner_trader=str(single_owner_trader),
+        )
+    else:
+        seat_cash_by_id, seat_seed_evidence = _build_research_formal_named_seat_cash_map(total_cash=float(cash))
     reserved_cash_by_id = {seat_id: 0.0 for seat_id in seat_cash_by_id}
     deployable_cash_by_id = {seat_id: float(value) for seat_id, value in seat_cash_by_id.items()}
     return {
@@ -418,6 +450,7 @@ def build_research_account_snapshots(
     initial_cash: float | None,
     fp_sha12: str,
     base_dir: str | Path | None = None,
+    single_owner_trader: str = "",
 ) -> JsonDict:
     if initial_cash is None:
         return {
@@ -451,15 +484,38 @@ def build_research_account_snapshots(
     except (ImportError, OSError, TypeError, ValueError, AttributeError):
         seat_ledger_service = None
 
+    owner_trader = str(single_owner_trader or "").strip()
+    effective_cash = float(cash)
+    reference_cash = float(cash)
+    allocation_mode = "formal_named_equal_seat_v1"
+    if owner_trader:
+        reference_seat_cash, reference_evidence = _build_research_formal_named_seat_cash_map(
+            total_cash=float(reference_cash)
+        )
+        effective_cash = float(reference_seat_cash.get(owner_trader) or 0.0)
+        if effective_cash <= 0.0:
+            raise RuntimeError("research_single_owner_equal_seat_cash_missing")
+        allocation_mode = "single_trader_equal_seat_v1"
+
     written = 0
     first_day: str | None = None
     last_day: str | None = None
     for day in unique_days:
         payload = _build_research_account_snapshot(
             day=str(day),
-            initial_cash=float(cash),
+            initial_cash=float(effective_cash),
             source="max_position_size_offline_compare.research_initial_cash",
+            single_owner_trader=owner_trader,
         )
+        if owner_trader:
+            evidence = _dict_or_empty(payload.get("evidence"))
+            evidence["single_trader_equal_seat"] = {
+                "reference_initial_cash": float(reference_cash),
+                "effective_initial_cash": float(effective_cash),
+                "owner_trader": owner_trader,
+                "reference_seat_seed": dict(reference_evidence),
+            }
+            payload["evidence"] = evidence
         _safe_write_json(hist_dir / f"{day}_account_snapshot.json", payload)
         if seat_ledger_service is not None:
             seat_ledger = seat_ledger_service.build_and_persist_from_snapshot(
@@ -478,7 +534,10 @@ def build_research_account_snapshots(
         "enabled": True,
         "research_only": True,
         "not_governed_safe": True,
-        "initial_cash": float(cash),
+        "initial_cash": float(effective_cash),
+        "reference_initial_cash": float(reference_cash),
+        "single_owner_trader": owner_trader,
+        "account_allocation_mode": allocation_mode,
         "account_snapshot_root": str(account_root).replace("\\", "/"),
         "account_snapshot_history_dir": str(hist_dir).replace("\\", "/"),
         "snapshot_count": int(written),

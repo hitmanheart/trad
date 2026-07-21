@@ -80,29 +80,35 @@ def _build_raw_signal_row(row: dict[str, Any]) -> dict[str, Any] | None:
     return out
 
 
-def _build_raw_orders(signals: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _build_raw_order_previews(signals: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
     orders: list[dict[str, Any]] = []
+    unresolved_action_count = 0
     for row in signals:
-        target_position = float(_to_float(row.get("target_position")) or 0.0)
-        if target_position <= 0.0:
+        intent = str(row.get("local_action_intent_before_h3_team_gate_orders") or "").strip().lower()
+        if intent in {"increase", "buy"}:
+            action = "buy"
+        elif intent in {"reduce", "sell"}:
+            action = "sell"
+        else:
+            unresolved_action_count += 1
             continue
         orders.append(
             {
                 "symbol": str(row.get("symbol") or ""),
-                "action": "buy",
-                "action_type": "buy",
+                "action": action,
+                "action_type": action,
                 "quantity": 0,
                 "price": 0.0,
                 "value": 0.0,
                 "lot_size": 100,
                 "transaction_cost_estimate": 0.0,
-                "source": "raw_trader_plan_adapter",
+                "source": "raw_trader_plan_adapter_direction_preview",
                 "owner_trader": str(row.get("owner_trader") or ""),
                 "seat_id": str(row.get("seat_id") or row.get("owner_trader") or ""),
                 "policy_scope": "raw_trader_shared_capital",
             }
         )
-    return orders
+    return orders, unresolved_action_count
 
 
 def _convert_one_plan(payload: dict[str, Any]) -> dict[str, Any]:
@@ -115,6 +121,8 @@ def _convert_one_plan(payload: dict[str, Any]) -> dict[str, Any]:
         if isinstance(converted, dict):
             signals_out.append(converted)
 
+    order_previews, unresolved_action_count = _build_raw_order_previews(signals_out)
+
     out = deepcopy(payload)
     plan_metadata = _dict_or_empty(out.get("plan_metadata"))
     plan_metadata["plan_type"] = "raw_trader_adapter_default_plan"
@@ -123,16 +131,19 @@ def _convert_one_plan(payload: dict[str, Any]) -> dict[str, Any]:
 
     out["signals"] = signals_out
     out["trading_plan"] = {
-        "orders": _build_raw_orders(signals_out),
+        "orders": order_previews,
         "total_value": 0.0,
         "status": "generated",
-        "source": "raw_trader_plan_adapter",
+        "source": "raw_trader_plan_adapter_direction_preview",
     }
     diagnostics = _dict_or_empty(out.get("diagnostics"))
     diagnostics["raw_trader_adapter"] = {
         "status": "ok",
         "scope": "shared_total_capital_no_formal_team_gate_or_seat_budget",
         "raw_signal_count": int(len(signals_out)),
+        "order_preview_count": int(len(order_previews)),
+        "order_preview_unresolved_action_count": int(unresolved_action_count),
+        "order_preview_execution_semantic": "non_executable_direction_preview_only",
         "facts_only": True,
     }
     out["diagnostics"] = diagnostics

@@ -16,13 +16,14 @@
 - 标签主口径：
   - 开盘到开盘的 forward return 语义
   - 允许 trader 分 horizon
-  - manifest 中必须显式记录 `label_version`
+  - manifest 中必须显式记录 `label_version`；多周期标签还必须记录最长后验 horizon 与实际 `label_lookahead_trading_days`。信号日只能在入场延迟加全部被消费 horizon 中最长者成熟后进入数据集；不得用 trader 名义持有期代替多周期标签成熟期。
 
 ## 2. K7 时间切分规则
 
 - 正式周训使用按 trader 标签成熟日对齐的最近 6 个月滚动学习窗。标签未成熟的信号日不得进入训练、验证或评估。
 - 参数配方固定时，部署模型用当前完整 6 个月成熟数据重新拟合；内部诊断切分只用于训练质量读板，不能作为自动晋级证据，且其分区样本不得长期被排除在部署拟合之外。manifest 必须记录 `deployment_refit`，区分诊断模型与最终落盘模型。
 - 自动晋级证据采用最近 4 个历史周的滚动预序 OOS：每折仅可使用该考试周开始前已成熟的数据训练，并只用随后一周已成熟标签考试。四折合计约 20 个交易日。
+- 预序 OOS 通过后，最终部署使用截至最新成熟标签日的连续精确 `train / val / test` 日期范围：最后两个 5 日段只用于部署前诊断，随后把三段全部 refit 为最终模型。该切分不重复月度 embargo，避免长标签 horizon 把静态月度验证/测试样本清空；它不是第二次晋级考试，晋级证据仍只认既有四折预序 OOS。manifest 必须标记 `deployment_split_role=post_oos_latest_mature_refit` 与 `evaluation_model_source=pre_refit_deployment_diagnostic_not_promotion_evidence`。
 - 正式训练配方固定为 `6m/1m/1m + 42d + 80d warmup`。已采用的旧 `18m/84d` incumbent 可以保留为历史读板和已完成 OOS 的对照对象，但禁止为它再次构建标签、特征事实或预序控制组。
 - `stock_selection_quality_last.json` 是四席共用的质量 SSOT，只能由同时覆盖 `stable / trend / opportunistic / explorer` 的完整快照更新。partial promotion 或定向训练仍必须写带 `training_job_id` 的 history，并由对应 manifest 引用，禁止覆盖 shared latest 后让未参与训练的 trader 显示为 `missing_trader`。
 - 候选与 incumbent 的自动对照必须使用同一考试周、验证周和标签成熟截止日。若 incumbent 仍是旧 18m 版本，周训只能引用已完成且通过校验的 6m 同窗 OOS 回执；回执缺失时明确阻断，不得回退重跑 18m 控制组。通过后才可训练截至最新成熟标签日的最终部署模型；最终模型的未来表现继续作为后续周度折叠证据，不能伪称为其自身已完成 OOS。

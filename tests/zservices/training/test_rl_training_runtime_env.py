@@ -32,6 +32,7 @@ from zservices.training.rl_training_runtime import (
     _SeatPortfolioEnv,
 )
 from zservices.training.rl_training_runtime_env import EnvFactoryConfig, TrainingGymEnv
+from zservices.training.rl_training_runtime_reward_shaping_helpers import build_reward_candidate_shaping
 from zservices.training.rl_training_runtime_step_helpers import _float_or_default, _int_or_default
 from zservices.training.rl_training_runtime_tradability_helpers import (
     build_tradability_market_facts,
@@ -414,6 +415,78 @@ def test_seat_portfolio_env_reward_candidate_shaping_supports_h60_and_false_reve
     assert _as_float(symbol_summary.get("false_reversal_penalty") or 0.0) > 0.0
     assert _as_float(info2.get("reward_candidate_reward_adjustment") or 0.0) > 0.0
     assert float(reward2) != 0.0
+
+
+def test_reward_candidate_nonrisk_reduce_continuity_penalty_preserves_default_and_exempts_stop_loss() -> None:
+    def _lookup_future_price_fn(*, symbol: str, current_step: int, horizon_days: int) -> float | None:
+        del symbol, current_step, horizon_days
+        return None
+
+    common = {"enabled": True, "multi_horizon_return_weights": {}}
+    plans = [
+        {
+            "current_position_ratio": 0.60,
+            "target_position_ratio": 0.20,
+            "signal": "hold",
+        }
+    ]
+    default_out = build_reward_candidate_shaping(
+        reward_shaping_config=common,
+        current_step=1,
+        symbol_views=[],
+        slot_action_plans=plans,
+        lookup_future_price_fn=_lookup_future_price_fn,
+    )
+    default_summary = _as_dict(default_out.get("nonrisk_reduce_continuity") or {})
+    assert bool(default_summary.get("enabled")) is False
+    assert _as_float(default_out.get("reward_adjustment") or 0.0) == 0.0
+
+    candidate_config = {
+        **common,
+        "nonrisk_reduce_continuity_penalty": {"coef": 0.004, "free_delta": 0.15},
+    }
+    candidate_out = build_reward_candidate_shaping(
+        reward_shaping_config=candidate_config,
+        current_step=1,
+        symbol_views=[],
+        slot_action_plans=plans,
+        lookup_future_price_fn=_lookup_future_price_fn,
+    )
+    candidate_components = _as_dict(candidate_out.get("components") or {})
+    candidate_summary = _as_dict(candidate_out.get("nonrisk_reduce_continuity") or {})
+    assert _as_int(candidate_summary.get("qualifying_position_count") or 0) == 1
+    assert _as_float(candidate_components.get("nonrisk_reduce_continuity_penalty") or 0.0) == pytest.approx(
+        0.001
+    )
+    assert _as_float(candidate_out.get("reward_adjustment") or 0.0) == pytest.approx(-0.001)
+
+    stop_loss_out = build_reward_candidate_shaping(
+        reward_shaping_config=candidate_config,
+        current_step=1,
+        symbol_views=[],
+        slot_action_plans=[{**plans[0], "signal": "stop_loss"}],
+        lookup_future_price_fn=_lookup_future_price_fn,
+    )
+    stop_loss_summary = _as_dict(stop_loss_out.get("nonrisk_reduce_continuity") or {})
+    assert _as_int(stop_loss_summary.get("qualifying_position_count") or 0) == 0
+    assert _as_float(stop_loss_out.get("reward_adjustment") or 0.0) == 0.0
+
+    small_reduce_out = build_reward_candidate_shaping(
+        reward_shaping_config=candidate_config,
+        current_step=1,
+        symbol_views=[],
+        slot_action_plans=[
+            {
+                "current_position_ratio": 0.60,
+                "target_position_ratio": 0.50,
+                "signal": "hold",
+            }
+        ],
+        lookup_future_price_fn=_lookup_future_price_fn,
+    )
+    small_reduce_summary = _as_dict(small_reduce_out.get("nonrisk_reduce_continuity") or {})
+    assert _as_int(small_reduce_summary.get("qualifying_position_count") or 0) == 0
+    assert _as_float(small_reduce_out.get("reward_adjustment") or 0.0) == 0.0
 
 
 def test_seat_portfolio_env_uses_precomputed_market_matrix_and_preserves_fallback_cache(monkeypatch) -> None:

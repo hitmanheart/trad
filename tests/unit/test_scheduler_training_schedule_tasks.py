@@ -300,6 +300,20 @@ def test_create_weekly_lgbm_training_workflow_is_serialized() -> None:
     assert lgbm_task.metadata.get("task_timeout_seconds") == 86400
 
 
+def test_create_weekly_lgbm_training_workflow_passes_completed_oos_receipt() -> None:
+    scheduler = _Scheduler()
+    evidence_path = "runtime_data/stock_selector_prequential_oos/completed/prequential_oos_evidence.json"
+
+    workflow_id = scheduler._create_weekly_lgbm_training_workflow(
+        workflow_id="weekly_lgbm_post_oos_deployment_test",
+        lgbm_training_metadata={"prequential_oos_evidence_path": evidence_path},
+    )
+
+    assert workflow_id == "weekly_lgbm_post_oos_deployment_test"
+    lgbm_task = next(iter(scheduler.pending_workflow_tasks.values()))
+    assert lgbm_task.metadata.get("prequential_oos_evidence_path") == evidence_path
+
+
 def test_create_weekly_lgbm_training_workflow_reuses_active_workflow() -> None:
     scheduler = _Scheduler()
     active = DataUpdateTask(

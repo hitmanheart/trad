@@ -1117,6 +1117,12 @@ def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
         output_root=rolling_root,
         first_day="2026-01-05",
     )
+    resumed = prepare_rolling_research_account(
+        seed_account_root=seed_root,
+        output_root=rolling_root,
+        first_day="2026-01-05",
+    )
+    assert resumed["resumed"] is True
     plan_day_root = tmp_path / "plans" / "2026-01-05"
     plan_day_root.mkdir(parents=True, exist_ok=True)
     plan_day_root.joinpath("trading_plan_stable.json").write_text(
@@ -1163,6 +1169,54 @@ def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
     assert float(stable_position["shares_total"]) == 1000.0
     assert float(stable_position["sellable_shares"]) == 0.0
     assert float(stable_position["locked_shares_today"]) == 1000.0
+
+    resumed_config, resumed_summary = append_prior_plan_fills_and_build_next_account_config(
+        account_root=rolling_root,
+        prior_plan_day_root=plan_day_root,
+        prior_snapshot_date="2026-01-05",
+        execution_date="2026-01-06",
+        trader_types=["stable"],
+    )
+
+    assert resumed_summary["appended_fill_count"] == 1
+    assert float(resumed_config["cash"]) == 189990.0
+    resumed_positions = _require_json_dict(resumed_config["positions"])
+    assert float(_require_json_dict(resumed_positions["000001.SZ"])["shares"]) == 1000.0
+
+
+def test_rolling_research_account_rejects_incompatible_existing_root(tmp_path: Path) -> None:
+    from zservices.trading.production_aligned_replay_account_timeline import (
+        prepare_rolling_research_account,
+    )
+
+    seed_root = tmp_path / "research_accounts" / "cash_200000_seed"
+    seed_history = seed_root / "account_snapshot_history"
+    seed_history.mkdir(parents=True, exist_ok=True)
+    seed_history.joinpath("2026-01-05_account_snapshot.json").write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-01-05",
+                "status": "ok",
+                "cash": 200000.0,
+                "current_portfolio_value": 200000.0,
+                "positions": {},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    incompatible_root = tmp_path / "generated" / "other_request" / "research_accounting"
+    incompatible_root.mkdir(parents=True, exist_ok=True)
+
+    try:
+        prepare_rolling_research_account(
+            seed_account_root=seed_root,
+            output_root=incompatible_root,
+            first_day="2026-01-05",
+        )
+        raise AssertionError("incompatible output root must not be reused")
+    except ValueError as exc:
+        assert str(exc) == "rolling_research_account_output_root_incompatible"
 
 
 def test_production_aligned_replay_rebuild_all_treats_empty_account_snapshot_as_missing(

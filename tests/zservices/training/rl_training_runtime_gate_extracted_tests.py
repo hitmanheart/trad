@@ -120,13 +120,43 @@ def test_model_gate_allows_two_seed_formal_relative_consensus_when_absolute_scor
         compare_cfg={"max_drawdown_degrade_tolerance": 0.03, "turnover_cost_degrade_tolerance": 0.003},
         training_release_lane="",
         release_gate_version="unified_champion_replace_gate_v1",
-        relative_cross_seed_context=_relative_consensus_context(),
+        relative_cross_seed_context={
+            **_relative_consensus_context(),
+            "confirmation_required": True,
+            "promotion_final": True,
+        },
     )
 
     assert bool(decision.get("promoted")) is True
     assert str(decision.get("reason") or "") == "relative_cross_seed_consensus_passed"
     consensus = ((decision.get("model_gate_metric_breakdown") or {}).get("relative_cross_seed_consensus") or {})
     assert bool(consensus.get("passed")) is True
+
+
+def test_model_gate_blocks_first_formal_repeat_even_when_its_single_seed_score_is_strong() -> None:
+    challenger = _relative_consensus_summary(total_return=0.24, rolling20=0.21, max_drawdown=-0.08)
+    incumbent = _relative_consensus_summary(total_return=0.02, rolling20=0.01, max_drawdown=-0.10)
+    decision = _apply_training_model_gate(
+        promotion_decision={"decision": "promote", "promoted": True, "reason": "challenger_outperforms_incumbent"},
+        challenger_summary=challenger,
+        incumbent_candidate={"artifact_id": "incumbent-artifact", "summary": incumbent},
+        compare_cfg={"max_drawdown_degrade_tolerance": 0.03, "turnover_cost_degrade_tolerance": 0.003},
+        training_release_lane="",
+        release_gate_version="unified_champion_replace_gate_v1",
+        relative_cross_seed_context={
+            "confirmation_required": True,
+            "promotion_final": False,
+            "current": {
+                "trader_type": "trend",
+                "schedule_mode": "formal",
+                "repeat_index": 1,
+                "incumbent_artifact_id": "incumbent-artifact",
+            },
+        },
+    )
+
+    assert bool(decision.get("promoted")) is False
+    assert str(decision.get("reason") or "") == "formal_repeat_cross_seed_consensus_required"
 
 
 def test_model_gate_rejects_relative_consensus_when_paired_account_snapshot_differs() -> None:

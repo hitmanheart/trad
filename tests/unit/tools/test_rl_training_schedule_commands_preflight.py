@@ -204,6 +204,13 @@ def test_build_trader_plan_context_builds_two_formal_repeats() -> None:
     assert repeat_plan[1]["seed"] == 43
     assert repeat_plan[0]["repeat_selection_mode"] == "new_pool"
     assert repeat_plan[1]["repeat_selection_mode"] == "same_pool"
+    first_meta = repeat_plan[0]["extra_metadata"]
+    second_meta = repeat_plan[1]["extra_metadata"]
+    assert first_meta["formal_repeat_confirmation_required"] is True
+    assert first_meta["formal_repeat_promotion_final"] is False
+    assert first_meta["registry_write_enabled"] is False
+    assert second_meta["formal_repeat_confirmation_required"] is True
+    assert second_meta["formal_repeat_promotion_final"] is True
 
 
 def test_build_trader_plan_context_single_repeat_with_explicit_reuse_marks_same_pool() -> None:
@@ -463,7 +470,7 @@ def test_build_training_preflight_or_blocked_blocks_invalid_curriculum_window_de
     monkeypatch.setattr(
         mod,
         "_build_stock_selection_quality_quickcheck",
-        lambda trader_types: {
+            lambda **kwargs: {
             "status": "ready",
             "recommended_action": "continue",
             "stop_training_recommended": False,
@@ -829,7 +836,7 @@ def test_build_training_preflight_or_blocked_warns_when_registry_baseline_is_sta
     monkeypatch.setattr(
         mod,
         "_build_stock_selection_quality_quickcheck",
-        lambda trader_types: {
+            lambda **kwargs: {
             "status": "ready",
             "recommended_action": "continue",
             "stop_training_recommended": False,
@@ -1034,7 +1041,67 @@ def test_build_stock_selection_quality_quickcheck_recommends_pause_when_two_trad
     assert out["stop_training_recommended"] is True
     assert out["recommended_action"] == "pause_high_budget_and_repair_selector"
     assert out["severe_traders"] == ["stable", "opportunistic"]
-    assert out["by_trader"]["trend"]["status"] == "pass"
+    assert out["by_trader"]["trend"]["status"] == "insufficient"
+
+
+def test_build_stock_selection_quality_quickcheck_marks_partial_positive_evidence_insufficient(
+    tmp_path: Path,
+) -> None:
+    weekly_rollup = tmp_path / "stock_selection_quality_weekly_rollup_last.json"
+    weekly_rollup.write_text(
+        json.dumps(
+            {
+                "lane_order": ["real_weekly", "replay_weekly"],
+                "window_summaries": [
+                    {
+                        "lane": "real_weekly",
+                        "trader_type": "trend",
+                        "horizon": "20d",
+                        "weeks_requested": weeks,
+                        "weeks_used": 3,
+                        "latest_week_end": "2026-06-21",
+                        "avg_coverage": 1.0,
+                        "avg_topk_avg_return": 0.04,
+                        "total_sample_days": 60,
+                    }
+                    for weeks in (4, 12)
+                ]
+                + [
+                    {
+                        "lane": "real_weekly",
+                        "trader_type": "trend",
+                        "horizon": "20d",
+                        "weeks_requested": 4,
+                        "weeks_used": 4,
+                        "latest_week_end": "2026-07-26",
+                        "avg_coverage": 1.0,
+                        "avg_topk_avg_return": -0.30,
+                        "total_sample_days": 80,
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    out = _build_stock_selection_quality_quickcheck(
+        trader_types=["trend"],
+        as_of_date="2026-07-20",
+        weekly_rollup_path=weekly_rollup,
+    )
+
+    trend = out["by_trader"]["trend"]
+    assert out["future_window_rows_excluded"] == 1
+    assert out["status"] == "insufficient"
+    assert out["recommended_action"] == "collect_selector_evidence_before_high_budget"
+    assert out["insufficient_traders"] == ["trend"]
+    assert trend["status"] == "insufficient"
+    assert trend["insufficient_20d_windows"] == [4, 12]
+    assert trend["latest_20d_week_end"] == "2026-06-21"
+    assert trend["latest_20d_week_end_gap_calendar_days"] == 29
+    assert trend["windows"]["4w"]["20d"]["sufficient"] is False
 
 
 def test_build_prewarm_trader_symbol_inputs_calls_candidate_pool_with_keywords(tmp_path: Path) -> None:

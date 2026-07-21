@@ -1896,11 +1896,56 @@ def test_build_compare_identity_keeps_fingerprint_inputs(tmp_path: Path) -> None
         "prepare_segment_mode": "fixed_days",
         "prepare_segment_plan_days": 10,
         "initial_cash": 123456.7,
+        "research_account_mode": "team_equal_seat",
         "frozen_raw_root": "frozen/raw",
         "trading_policy_override_path": "",
         "bootstrap_current_incumbents_source": "sandbox/_launcher/current_incumbents_source.json",
         "bootstrap_current_incumbents_mode": "auto_live_snapshot_at_launch",
     }
+
+
+def test_single_trader_equal_seat_requires_one_named_trader() -> None:
+    assert m._resolve_research_account_owner(
+        research_account_mode="single_trader_equal_seat",
+        trader_types=["trend"],
+    ) == "trend"
+    assert m._resolve_research_account_owner(
+        research_account_mode="team_equal_seat",
+        trader_types=["stable", "trend"],
+    ) == ""
+    with pytest.raises(SystemExit, match="requires_exactly_one_non_default_trader"):
+        m._resolve_research_account_owner(
+            research_account_mode="single_trader_equal_seat",
+            trader_types=["stable", "trend"],
+        )
+
+
+def test_single_owner_round1_paper_requires_matching_initial_snapshot(tmp_path: Path) -> None:
+    account_root = tmp_path / "research_account"
+    snapshot_path = account_root / "account_snapshot_history" / "2026-03-03_account_snapshot.json"
+    _write_json(
+        snapshot_path,
+        {"as_of_date": "2026-03-03", "cash": 45000.0, "current_portfolio_value": 45000.0},
+    )
+    assert m._resolve_single_owner_round1_paper_snapshot_path(
+        research_account_root=account_root.as_posix(),
+        start_date="2026-03-03",
+        single_owner_trader="trend",
+    ) == snapshot_path.as_posix()
+    assert m._resolve_single_owner_round1_paper_snapshot_path(
+        research_account_root=account_root.as_posix(),
+        start_date="2026-03-03",
+        single_owner_trader="",
+    ) is None
+    m._ensure_single_owner_round1_paper_initial_value(
+        paper_report={"result": {"portfolio_history": [{"portfolio_value": 45000.0}]}},
+        expected_initial_cash=45000.0,
+    )
+    with pytest.raises(RuntimeError, match="initial_value_mismatch"):
+        m._ensure_single_owner_round1_paper_initial_value(
+            paper_report={"result": {"portfolio_history": [{"portfolio_value": 100000.0}]}},
+            expected_initial_cash=45000.0,
+        )
 
 
 def test_build_busy_payload_keeps_runtime_status_contract(tmp_path: Path) -> None:
@@ -2044,6 +2089,7 @@ def test_build_result_inputs_keeps_output_contract(tmp_path: Path) -> None:
         "prepare_segment_plan_days": 0,
         "prepare_segment_execution_mode": "inprocess",
         "initial_cash": 100001.0,
+        "research_account_mode": "team_equal_seat",
         "request_source": "demo_request",
         "compare_fingerprint": "fp_demo",
         "frozen_raw_root": "frozen/raw",
@@ -2464,6 +2510,7 @@ def test_run_raw_intent_vs_formal_long_window_compare_continue_partial_reuses_pr
         "prepare_segment_mode": "quarter",
         "prepare_segment_plan_days": 0,
         "initial_cash": 100000.0,
+        "research_account_mode": "team_equal_seat",
         "frozen_raw_root": "",
         "trading_policy_override_path": "",
         "bootstrap_current_incumbents_source": "sandbox/_launcher/current_incumbents_source.json",

@@ -75,6 +75,7 @@
 
 - 当前活动训练任务
   - `runtime_data/tmp/active_training_tasks.json`
+  - schedule CLI 收到 `SIGINT` / `SIGTERM` 后会把已启动批次标为 `interrupted`、写中断原因并移除此活动任务；不可把中断前的 `running` 批次误读为仍在训练。
 
 - RL 归因
   - `runtime_data/rl_attribution_last.json`

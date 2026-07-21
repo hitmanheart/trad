@@ -57,6 +57,7 @@ from share.utils.stock_selection_supervised_features import (
     build_supervised_features,
     get_default_lgbm_ranker_label_spec,
     requires_experimental_multi_horizon_label_gate,
+    resolve_ranker_label_maturity_horizon_days,
 )
 from zinfra.logging import get_logger
 from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
@@ -650,6 +651,30 @@ def _apply_lgbm_label_spec_overrides(
     return normalized_label_overrides
 
 
+def _effective_lgbm_label_spec_override_delta(
+    *,
+    label_spec: JsonDict,
+    raw_label_overrides: Mapping[str, object],
+) -> JsonDict:
+    """Apply overrides and return only changes to the effective label semantics."""
+    semantic_keys = (
+        "label_family",
+        "industry_neutral_label",
+        "label_epsilon",
+        "tail_risk_threshold",
+    )
+    before = {key: label_spec.get(key) for key in semantic_keys}
+    requested = _apply_lgbm_label_spec_overrides(
+        label_spec=label_spec,
+        raw_label_overrides=raw_label_overrides,
+    )
+    return {
+        key: value
+        for key, value in requested.items()
+        if label_spec.get(key) != before.get(key)
+    }
+
+
 
 
 def _resolve_lgbm_cost_assumptions() -> tuple[float, float, str]:
@@ -665,9 +690,26 @@ def _resolve_lgbm_cost_assumptions() -> tuple[float, float, str]:
 
 def _build_lgbm_ranker_formal_context() -> JsonDict:
     feature_contract = _resolve_lgbm_ranker_feature_contract()
+    trader_horizons = _default_lgbm_trader_horizon_days()
+    trader_label_maturity_horizons = {
+        str(trader_type): int(
+            resolve_ranker_label_maturity_horizon_days(
+                label_family=str(
+                    get_default_lgbm_ranker_label_spec(
+                        trader_type=str(trader_type),
+                        horizon_days=int(horizon_days),
+                    ).get("label_family")
+                    or "raw_return_v1"
+                ),
+                fallback_horizon_days=int(horizon_days),
+            )
+        )
+        for trader_type, horizon_days in trader_horizons.items()
+    }
     return {
         "entry_delay_days": 1,
-        "trader_horizon_days": _default_lgbm_trader_horizon_days(),
+        "trader_horizon_days": trader_horizons,
+        "trader_label_maturity_horizon_days": trader_label_maturity_horizons,
         "target_encoding": "per_group_quantile_0_4",
         "design_version": STOCK_SELECTION_LGBM_DESIGN_VERSION,
         "feature_set_version": str(feature_contract["feature_set_version"]),
@@ -822,6 +864,49 @@ def _build_prequential_weekly_fold_plan(
             }
         )
     return folds
+
+
+def build_post_oos_deployment_split_ranges(
+    *,
+    trading_days: Sequence[str],
+    label_lookahead_trading_days: int,
+    train_window_months: int,
+    validation_trading_days: int = 5,
+    test_trading_days: int = 5,
+) -> JsonDict:
+    """Build the latest-mature split used only for the post-OOS deployment refit.
+
+    Prequential folds are the promotion examination. This contiguous split is
+    not a second examination: it lets the final deployment model consume every
+    currently mature row in its six-month window after that examination passes.
+    """
+    parsed_days = sorted({_parse_trading_day(value) for value in trading_days})
+    lookahead = int(label_lookahead_trading_days)
+    validation_days = int(validation_trading_days)
+    test_days = int(test_trading_days)
+    if lookahead <= 0 or validation_days <= 0 or test_days <= 0:
+        raise ValueError("post_oos_deployment_split_invalid_positive_parameters")
+    if len(parsed_days) <= lookahead + validation_days + test_days:
+        raise ValueError("post_oos_deployment_split_insufficient_mature_calendar")
+
+    mature_days = parsed_days[: len(parsed_days) - lookahead]
+    test_start_index = len(mature_days) - test_days
+    val_start_index = test_start_index - validation_days
+    if val_start_index <= 0:
+        raise ValueError("post_oos_deployment_split_insufficient_validation_history")
+    test_start = mature_days[test_start_index]
+    nominal_train_start = _shift_calendar_months(test_start, -int(train_window_months))
+    train_days = [day for day in mature_days[:val_start_index] if day >= nominal_train_start]
+    if not train_days:
+        raise ValueError("post_oos_deployment_split_insufficient_train_history")
+    return {
+        "train": {"start": train_days[0].isoformat(), "end": train_days[-1].isoformat()},
+        "val": {
+            "start": mature_days[val_start_index].isoformat(),
+            "end": mature_days[test_start_index - 1].isoformat(),
+        },
+        "test": {"start": test_start.isoformat(), "end": mature_days[-1].isoformat()},
+    }
 
 
 _PREQUENTIAL_RECIPE_KEYS: tuple[str, ...] = (
@@ -1352,12 +1437,14 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         return {"success": False, "error": "lgbm_training_max_date_missing", "models": []}
     try:
         normalized_exact_split_ranges = _normalize_exact_split_date_ranges(exact_split_date_ranges)
-        window_cfg = _resolve_lgbm_train_window(
-            max_month=int(mx[:6]),
-            max_date_yyyymmdd=str(mx),
-            train_window_months=int(train_window_months),
-            val_window_months=int(val_window_months),
-            test_window_months=int(test_window_months),
+        window_cfg: JsonDict = dict(
+            _resolve_lgbm_train_window(
+                max_month=int(mx[:6]),
+                max_date_yyyymmdd=str(mx),
+                train_window_months=int(train_window_months),
+                val_window_months=int(val_window_months),
+                test_window_months=int(test_window_months),
+            )
         )
         if normalized_exact_split_ranges:
             window_cfg = _apply_exact_split_date_ranges_to_window(
@@ -1452,8 +1539,10 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     if str(shared_dataset_source_start_yyyymmdd or "").strip():
         training_parameter_snapshot["shared_dataset_source_start_yyyymmdd"] = str(shared_dataset_source_start_yyyymmdd)
     training_parameter_snapshot["deployment_refit_all_mature_splits"] = bool(
-        deployment_refit_all_mature_splits and not normalized_exact_split_ranges
+        deployment_refit_all_mature_splits
     )
+    if normalized_exact_split_ranges and bool(deployment_refit_all_mature_splits):
+        training_parameter_snapshot["deployment_split_role"] = "post_oos_latest_mature_refit"
 
     out_dir = model_dir / "stock_selection_lgbm_ranker"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1512,17 +1601,57 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             extra=extra,
         )
 
-    raw_label_change_hints_by_trader: dict[str, JsonDict] = {
-        str(trader_type): _dict_or_empty((label_spec_overrides_by_trader or {}).get(trader_type))
-        for trader_type in list(trader_types or [])
-        if str(trader_type or "").strip()
-    }
+    effective_label_change_hints_by_trader: dict[str, JsonDict] = {}
+    for trader_type in list(trader_types or []):
+        tt = str(trader_type or "").lower().strip()
+        if not tt:
+            continue
+        raw_label_overrides = (
+            _dict_or_empty((label_spec_overrides_by_trader or {}).get(tt))
+            if isinstance(label_spec_overrides_by_trader, Mapping)
+            else {}
+        )
+        if not raw_label_overrides:
+            continue
+        default_label_spec = get_default_lgbm_ranker_label_spec(
+            trader_type=tt,
+            horizon_days=int(TRADER_HORIZON.get(tt, 5)),
+            industry_neutral_label=bool(industry_neutral_label),
+            epsilon=float(risk_adjusted_epsilon),
+        )
+        effective_delta = _effective_lgbm_label_spec_override_delta(
+            label_spec=default_label_spec,
+            raw_label_overrides=raw_label_overrides,
+        )
+        if effective_delta:
+            effective_label_change_hints_by_trader[tt] = effective_delta
+    training_parameter_snapshot["effective_label_spec_delta_by_trader"] = dict(
+        effective_label_change_hints_by_trader
+    )
     paired_control_target_traders = _detect_paired_control_target_traders(
         trader_types=list(trader_types),
         feature_scope_tracking=dict(feature_scope_tracking),
-        normalized_label_spec_overrides_by_trader=raw_label_change_hints_by_trader,
+        normalized_label_spec_overrides_by_trader=effective_label_change_hints_by_trader,
         paired_control_role=paired_control_role,
     )
+    paired_role_text = str(paired_control_role or "").strip()
+    if (
+        paired_control_run_id
+        and "label" in paired_role_text
+        and "delta" in paired_role_text
+        and not paired_control_target_traders
+    ):
+        return _failure_payload(
+            "paired_control_no_effective_label_delta",
+            extra={
+                "requested_label_spec_overrides_by_trader": {
+                    str(trader_type): _dict_or_empty((label_spec_overrides_by_trader or {}).get(trader_type))
+                    for trader_type in list(trader_types or [])
+                    if str(trader_type or "").strip()
+                },
+                "effective_label_spec_delta_by_trader": dict(effective_label_change_hints_by_trader),
+            },
+        )
     paired_control_frozen_traders = [
         str(trader_type)
         for trader_type in list(trader_types)
@@ -1604,8 +1733,13 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 },
             )
 
-        # Gate TS1: the prequential fold plan already leaves this gap for exact splits.
-        embargo_days = int(entry_delay_days + horizon_days)
+        # Gate TS1: multi-horizon labels must wait for their longest realized outcome.
+        label_maturity_horizon_days = resolve_ranker_label_maturity_horizon_days(
+            label_family=label_family,
+            fallback_horizon_days=int(horizon_days),
+        )
+        effective_label_lookahead_days = int(entry_delay_days + label_maturity_horizon_days)
+        embargo_days = int(effective_label_lookahead_days)
 
         # K7 windows (month-based) + test end clamped to local max date.
         feature_scope_details_by_trader = feature_scope_tracking.get("feature_scope_details_by_trader") or {}
@@ -1660,6 +1794,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             "label_epsilon": float(label_epsilon),
             "tail_risk_threshold": float(tail_risk_threshold),
             "horizon_days": int(horizon_days),
+            "label_maturity_horizon_days": int(label_maturity_horizon_days),
+            "effective_label_lookahead_trading_days": int(effective_label_lookahead_days),
             "allow_experimental_multi_horizon_label": bool(allow_experimental_research_label_families),
             "requires_experimental_multi_horizon_label_gate": bool(requires_experimental_label_gate),
             "label_spec": dict(label_spec),
@@ -2016,7 +2152,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
 
         deployment_refit_applied = False
         deployment_refit_group_count = 0
-        if bool(deployment_refit_all_mature_splits) and not normalized_exact_split_ranges:
+        if bool(deployment_refit_all_mature_splits):
             refit_parts_x = [
                 *list(effective_parts_X.get("train") or []),
                 *list(effective_parts_X.get("val") or []),
@@ -2146,7 +2282,12 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             dataset_weight_summary=dict(dataset_weight_summary),
             effective_feature_cols=list(effective_feature_cols),
         )
-        model_result["deployment_refit"] = dict(artifact_payload["deployment_refit"])
+        deployment_refit_payload = _dict_or_empty(artifact_payload.get("deployment_refit"))
+        if normalized_exact_split_ranges and bool(deployment_refit_all_mature_splits):
+            deployment_refit_payload["evaluation_model_source"] = (
+                "pre_refit_deployment_diagnostic_not_promotion_evidence"
+            )
+        model_result["deployment_refit"] = deployment_refit_payload
         return (
             model_result,
             _dict_or_empty(ds_stats) if isinstance(ds_stats, Mapping) else None,

@@ -1043,6 +1043,26 @@ def _rebuild_all_plans_with_current_incumbents(
         day_dir.mkdir(parents=True, exist_ok=True)
 
         if use_resume and _plan_exists_for_all_traders(plan_root=plan_root, as_of=trading_day, trader_types=trader_types):
+            if rolling_account_root is not None and index > 1:
+                # A complete plan is reusable only when the corresponding
+                # T+1 rolling account state is also recoverable.  Rebuild a
+                # missing snapshot once from the frozen prior-day plans; the
+                # append-only ledger makes an identical fill idempotent.
+                try:
+                    build_account_config_from_rolling_snapshot(
+                        account_root=rolling_account_root,
+                        as_of_date=day.isoformat(),
+                    )
+                except ValueError:
+                    prior_day = str(trading_days[index - 2])
+                    _, execution_summary = append_prior_plan_fills_and_build_next_account_config(
+                        account_root=rolling_account_root,
+                        prior_plan_day_root=plan_root / prior_day,
+                        prior_snapshot_date=prior_day,
+                        execution_date=day.isoformat(),
+                        trader_types=trader_types,
+                    )
+                    rolling_execution_days.append(dict(execution_summary))
             skipped_complete_days += 1
             runtime_state["phase"] = "rebuild_all_with_current_incumbents"
             runtime_state["progress"] = {

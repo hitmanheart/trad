@@ -208,6 +208,8 @@
     - 自 `2026-06-11` 起，底层 compare `tools/run_raw_intent_vs_formal_long_window_compare.py` 若未显式传 `--bootstrap-current-incumbents-source`，也会在自己的 sandbox 启动时自动冻结一份 current incumbents 快照；但新人默认仍应优先走标准入口；
     - 自 `2026-06-11` 起，若旧 sandbox 走 `resume-mode=compare_only/continue_partial`，但缺少 `_launcher/current_incumbents_source.json` 或两份 `_frozen_incumbents/*` 文件，compare 会直接报错，不再静默补齐；修复方式只有两种：显式传 `--bootstrap-current-incumbents-source` 修旧 sandbox，或直接新开一轮 compare；
     - 四席 compare 的第二轮账户快照必须保留 `formal_named_seed_from_cash_v1`：按当前统一账户现金比例给四个正式 seat 分配预算，并保留已有持仓 owner；不得把首个 trader 当成唯一现金 owner，否则其余三席会在 serving 前因零可用资金被压成无信号。
+    - 若目的只是归因某一 trader 的 RAW 意图为何在 formal 下游被压缩，可在同一入口显式使用研究专用 `single_trader_equal_seat`：固定该 trader 为唯一非 default 输入，隔离 20 万参考账户按总风险 90% 的四席公平条件只给该席约 4.5 万元初始资金；round2 账户只保留该席现金与持仓。该模式只回答“同一单席资金条件下 RAW 与 formal 的单日配对损耗”，不能替代四席 fair25d、生产资金分配或 challenger 晋级。
+    - `single_trader_equal_seat` 的 RAW / formal 每日从同一 round2 快照开始；因此它消除共享团队剩余现金的混杂，但不把两侧不同日的结果串成各自独立账户路径。长窗累计数值只能作为配对归因摘要，不得冒充可兑现的单席长期账户收益。
     - 标准入口在 compare 成功后，默认继续自动补一份 `light_formal_vs_raw_compare_attribution_last.json`；只有显式传 `--skip-attribution` 时，才会只跑 compare 不补归因；
     - 自 `2026-06-09` 起，`--sandbox-parent` 只能落在 `temp/` 下，禁止传 `reports/trader_plans`、`runtime_data/accounting` 或任何越界路径；
     - 自 `2026-06-09` 晚起，标准入口启动前会先扫描当前容器/宿主机本地长跑冲突；默认只打印 `local_conflicts_warning scheduler_iofast_or_local_busy` 作为显式提醒，若显式传 `--fail-on-local-conflicts`，则在发现 `run_optuna_research* / run_rl_training_from_schedule / sibling compare` 等冲突任务时直接退出；
@@ -221,6 +223,7 @@
       - `_frozen_incumbents/trader_rl_incumbent_registry.json`
   - 固定读法：
     - 先看 `raw_intent_vs_formal_long_window_compare_last.json` 的收益、回撤、交易次数；
+    - RAW 收益回放以 `signals.target_position` 为准；`trading_plan.orders` 仅是方向预览，不能当成可执行订单或用来统计 RAW 成交。
     - 再看同目录 `light_formal_vs_raw_compare_attribution_last.json`：
       - `constraint_attribution.override_reason_summary`
       - `constraint_attribution.surface_mismatch_summary_by_type`
@@ -229,6 +232,12 @@
       - `raw_adapter_source_breakdown`
       - `turnover_buy_budget_cap_local_intended_effect_summary`
   - 人话：这个入口只服务隔离研究 compare，不能把研究产物写回正式交易计划或正式钱包。
+
+- **research local-intent cap（研究专用）**
+  - 复用入口：`zservices/trading/position_sizing_mode_offline_compare_service.py` 的 `research_local_intent_cap_v1`。
+  - 适用场景：已由同源 RAW/formal 归因确认 formal 目标经常高于有效 `local_intended_target_position_before_position_sizing` 时，验证这种放大是否伤害费后收益或回撤。
+  - 行为：从 source formal 计划的既有目标、风险硬线和账户约束开始，只在 formal target 高于同一行有效 local intent 时截回 local intent，然后重建订单。
+  - 边界：不放松止损、总敞口、单票上限、成交、T+1 或 Team Gate；调用方必须把计划根、report last/history 与缓存显式路由到带 run ID 的 `temp/` 目录。它不是生产配置、调度开关或晋级证据；必须在同窗和独立非重叠窗口都改善后，才可讨论正式契约调整。
 
 - **纸面回放**
   - 入口：`generate_paper_trading_last_report(...)`

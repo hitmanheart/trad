@@ -181,10 +181,7 @@ def _evaluate_trading_policy_stop_loss_signal(
 
 
 def _safe_probability_value(value: object) -> float:
-    try:
-        out = float(value or 0.0)
-    except (TypeError, ValueError, OverflowError):
-        return 0.0
+    out = _safe_float_default(value, 0.0)
     if not math.isfinite(out):
         return 0.0
     return float(max(0.0, min(1.0, out)))
@@ -196,10 +193,9 @@ def _safe_float_default(value: object, default: float = 0.0) -> float:
 
 
 def _safe_int_default(value: object, default: int = 0) -> int:
-    try:
-        return int(float(value or 0.0))
-    except (TypeError, ValueError, OverflowError):
-        return int(default)
+    if value is None or (isinstance(value, (str, bytes, bytearray)) and not value):
+        return 0
+    return int(_safe_float_default(value, float(default)))
 
 
 def _dict_or_empty(value: object) -> JsonDict:
@@ -568,11 +564,13 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         *,
         current_step: int,
         symbol_views: JsonRows,
+        slot_action_plans: JsonRows,
     ) -> JsonDict:
         return _helper_build_reward_candidate_shaping(
             reward_shaping_config=self._reward_shaping_config,
             current_step=current_step,
             symbol_views=symbol_views,
+            slot_action_plans=slot_action_plans,
             lookup_future_price_fn=self._lookup_future_price,
         )
 
@@ -1442,6 +1440,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                 "current_position_ratio": 0.0,
                 "target_position_ratio": 0.0,
                 "target_position_ratio_raw": 0.0,
+                "signal": "hold",
             }
             for _ in range(int(self._seat_symbol_count))
         ]
@@ -1512,6 +1511,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                     "current_position_ratio": float(current_position_ratio),
                     "target_position_ratio": float(desired_target_ratio),
                     "target_position_ratio_raw": float(target_position_ratio_raw),
+                    "signal": str(signal),
                 }
             if target_bucket_id is not None:
                 self._record_bucket_action_diagnostic(
@@ -1789,6 +1789,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         reward_candidate_shaping = self._build_reward_candidate_shaping(
             current_step=int(self._current_step),
             symbol_views=current_symbol_views,
+            slot_action_plans=slot_action_plans,
         )
         reward_candidate_adjustment = _safe_float_default(reward_candidate_shaping.get("reward_adjustment"), 0.0)
         reward += float(reward_candidate_adjustment)

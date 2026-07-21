@@ -401,6 +401,36 @@ def test_max_position_size_research_initial_cash_builds_isolated_snapshots(
     }
 
 
+def test_max_position_size_research_single_owner_uses_fair_seat_cash(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import max_position_size_offline_compare_service as svc
+
+    monkeypatch.chdir(tmp_path)
+    out = svc.build_research_account_snapshots(
+        days=["2026-01-06"],
+        initial_cash=200000.0,
+        fp_sha12="singletrend",
+        single_owner_trader="trend",
+    )
+
+    assert out["account_allocation_mode"] == "single_trader_equal_seat_v1"
+    assert out["reference_initial_cash"] == 200000.0
+    assert out["initial_cash"] == 45000.0
+    snapshot_path = (
+        tmp_path
+        / str(out["account_snapshot_root"])
+        / "account_snapshot_history"
+        / "2026-01-06_account_snapshot.json"
+    )
+    payload = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    assert payload["cash"] == 45000.0
+    assert payload["seat_deployable_cash_by_id"]["trend"] == 45000.0
+    assert sum(payload["seat_deployable_cash_by_id"].values()) == 45000.0
+    assert payload["evidence"]["single_trader_equal_seat"]["owner_trader"] == "trend"
+
+
 def test_max_position_size_research_initial_cash_requires_formal_named_seats(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

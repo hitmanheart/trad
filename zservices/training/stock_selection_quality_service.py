@@ -333,6 +333,61 @@ def _candidate_history_lineage(payload: Mapping[str, object]) -> JsonDict:
     }
 
 
+def _load_same_day_selection_history_lineage(
+    *,
+    selection_history_dir: Path,
+    iso_date: str,
+) -> JsonDict:
+    """Read same-day formal selector identity when older candidate files lack it."""
+    path = selection_history_dir / f"{iso_date}_stock_selection_by_trader.json"
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return {}
+    payload = _dict_or_empty(raw)
+    if str(payload.get("as_of_date") or "").strip() != str(iso_date):
+        return {}
+    return {
+        "stock_selector_version_id": str(payload.get("stock_selector_version_id") or ""),
+        "stock_selector_manifest_path": str(payload.get("stock_selector_manifest_path") or ""),
+        "feature_set_id": str(
+            payload.get("feature_set_id") or payload.get("feature_set_version") or ""
+        ),
+        "prediction_run_id": str(payload.get("prediction_run_id") or ""),
+    }
+
+
+def _merge_candidate_history_lineage(
+    *,
+    candidate_lineage: Mapping[str, object],
+    selection_history_lineage: Mapping[str, object],
+) -> tuple[JsonDict, bool, bool]:
+    """Prefer candidate identity, use matching formal history only to fill empty fields."""
+    candidate = _dict_or_empty(candidate_lineage)
+    selection = _dict_or_empty(selection_history_lineage)
+    candidate_selector = str(candidate.get("stock_selector_version_id") or "").strip()
+    selection_selector = str(selection.get("stock_selector_version_id") or "").strip()
+    conflict = bool(candidate_selector and selection_selector and candidate_selector != selection_selector)
+    merged: JsonDict = {}
+    used_selection_history = False
+    for key in (
+        "stock_selector_version_id",
+        "stock_selector_manifest_path",
+        "feature_set_id",
+        "prediction_run_id",
+    ):
+        candidate_value = str(candidate.get(key) or "").strip()
+        selection_value = str(selection.get(key) or "").strip()
+        if candidate_value:
+            merged[key] = candidate_value
+        elif selection_value and not conflict:
+            merged[key] = selection_value
+            used_selection_history = True
+        else:
+            merged[key] = ""
+    return merged, used_selection_history, conflict
+
+
 def _collect_trading_days_from_unified(*, raw_daily_dir: Path) -> list[str]:
     return sorted(
         p.name[:8]
@@ -379,6 +434,7 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
 ) -> StockSelectionQualitySnapshot:
     runtime_root = Path(runtime_dir)
     candidate_history_dir = runtime_root / "candidate_history"
+    selection_history_dir = runtime_root / "stock_selection_history"
     raw_daily_dir = _resolve_unified_root(unified_root) / "raw" / "stock" / "stock_daily" / "daily"
     if not candidate_history_dir.exists():
         raise FileNotFoundError(f"candidate_history_not_found:{candidate_history_dir.as_posix()}")
@@ -399,6 +455,8 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
     required_days: set[str] = set()
     lineage_missing_file_count = 0
     lineage_rejected_file_count = 0
+    lineage_selection_history_fill_file_count = 0
+    lineage_conflict_file_count = 0
     for path in candidate_files:
         iso_date = str(path.name[:10])
         idx = day_to_index.get(iso_date.replace("-", ""))
@@ -408,13 +466,25 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
         if not isinstance(raw_payload, Mapping):
             raise ValueError(f"invalid_candidate_history_payload:{path.as_posix()}")
         payload = dict(raw_payload)
-        lineage = _candidate_history_lineage(payload)
+        candidate_lineage = _candidate_history_lineage(payload)
+        selection_history_lineage = _load_same_day_selection_history_lineage(
+            selection_history_dir=selection_history_dir,
+            iso_date=iso_date,
+        )
+        lineage, used_selection_history, lineage_conflict = _merge_candidate_history_lineage(
+            candidate_lineage=candidate_lineage,
+            selection_history_lineage=selection_history_lineage,
+        )
         snapshot_selector_version = str(lineage.get("stock_selector_version_id") or "")
-        if not snapshot_selector_version:
-            lineage_missing_file_count += 1
         if target_selector_version and snapshot_selector_version != target_selector_version:
             lineage_rejected_file_count += 1
             continue
+        if not snapshot_selector_version:
+            lineage_missing_file_count += 1
+        if used_selection_history:
+            lineage_selection_history_fill_file_count += 1
+        if lineage_conflict:
+            lineage_conflict_file_count += 1
         candidate_rows.append((payload, lineage, iso_date, idx))
         for horizon in _CANONICAL_HORIZONS:
             entry_idx = int(idx + 1)
@@ -556,9 +626,16 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
             "prediction_run_ids_observed": sorted(lineage_prediction_run_ids),
             "lineage_missing_file_count": int(lineage_missing_file_count),
             "lineage_rejected_file_count": int(lineage_rejected_file_count),
+            "lineage_selection_history_fill_file_count": int(lineage_selection_history_fill_file_count),
+            "lineage_conflict_file_count": int(lineage_conflict_file_count),
             "lineage_status": (
                 "qualified_current_selector"
-                if target_selector_version and len(lineage_selector_versions) == 1 and lineage_missing_file_count == 0
+                if (
+                    target_selector_version
+                    and len(lineage_selector_versions) == 1
+                    and lineage_missing_file_count == 0
+                    and lineage_conflict_file_count == 0
+                )
                 else "mixed_or_unqualified"
             ),
             "recent_mature_signal_days_requested": int(requested_recent_days),

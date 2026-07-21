@@ -513,6 +513,7 @@ def test_fair25d_baseline_refresh_regenerates_when_research_incumbent_fingerprin
                     "window_sampling": "latest_only",
                     "alignment_mode": "formal-current",
                     "evaluation_seat_allocation_mode": "equal_seat",
+                    "snapshot_root": "runtime_data/research_current_selector_snapshots/test/trace",
                 },
             },
             ensure_ascii=False,
@@ -601,6 +602,7 @@ def test_fair25d_baseline_refresh_regenerates_when_research_plan_contract_is_inv
                     "window_sampling": "latest_only",
                     "alignment_mode": "formal-current",
                     "evaluation_seat_allocation_mode": "equal_seat",
+                    "snapshot_root": "runtime_data/research_current_selector_snapshots/test/trace",
                 },
             },
             ensure_ascii=False,
@@ -679,6 +681,62 @@ def test_fair25d_baseline_refresh_regenerates_when_fresh_research_lacks_equal_se
     assert latest["reason"] == "research_fair25d_requires_equal_seat_allocation"
 
 
+def test_fair25d_baseline_refresh_regenerates_when_research_uses_formal_history_snapshots(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A current fingerprint cannot make old formal selector snapshots reusable."""
+    monkeypatch.chdir(tmp_path)
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir()
+    runtime_path = runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_fair25d_20260706_200kacct.json"
+    runtime_path.write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "phase": "finished",
+                "alignment_mode": "formal-current",
+                "request": {
+                    "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+                    "horizons": [25],
+                    "replay_mode": "rebuild_all_with_current_incumbents",
+                    "window_sampling": "latest_only",
+                    "alignment_mode": "formal-current",
+                    "evaluation_seat_allocation_mode": "equal_seat",
+                    "snapshot_root": "runtime_data/stock_selection_history",
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    class _Calendar:
+        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
+            del start_date, end_date
+            return [f"2026-06-{day:02d}" for day in range(1, 31)] + [
+                "2026-07-01",
+                "2026-07-02",
+                "2026-07-03",
+                "2026-07-06",
+            ]
+
+    monkeypatch.setattr("zservices.trading.calendar_service.get_calendar_service", lambda: _Calendar())
+    task = DataUpdateTask(
+        task_id="fair25d-formal-snapshot-root",
+        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
+        priority=TaskPriority.NORMAL,
+        metadata={"as_of_date": "2026-07-06", "max_stale_trading_days": 3},
+    )
+
+    plan = _scheduler()._build_fair25d_baseline_refresh_plan(task=task)
+
+    assert plan["should_generate"] is True
+    latest = _require_mapping(plan["latest_research_current_incumbents_fair25d"])
+    assert latest["status"] == "rejected"
+    assert latest["reason"] == "research_fair25d_requires_isolated_current_selector_snapshots"
+
+
 def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_stale(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -696,6 +754,18 @@ def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_sta
             ]
 
     monkeypatch.setattr("zservices.trading.calendar_service.get_calendar_service", lambda: _Calendar())
+
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules."
+        "scheduler_training_mixin_trading_plan_offline_eval."
+        "_rebuild_current_selector_snapshots_for_fair25d",
+        lambda **kwargs: {
+            "status": "ok",
+            "snapshot_root": "runtime_data/research_current_selector_snapshots/test",
+            "selected_days": list(kwargs["selected_days"]),
+            "written": {"sl": len(kwargs["selected_days"])},
+        },
+    )
 
     account_calls: dict[str, object] = {}
 
@@ -752,9 +822,73 @@ def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_sta
     assert replay_kwargs["window_sampling"] == "latest_only"
     assert replay_kwargs["horizons"] == [25]
     assert replay_kwargs["write_last"] is False
+    assert replay_kwargs["snapshot_root"] == "runtime_data/research_current_selector_snapshots/test"
     assert replay_kwargs["runtime_channel"] == "research_current_incumbents_fair25d_20260706_200kacct"
     refresh = _require_mapping(task.metadata["trading_plan_fair25d_baseline_refresh"])
     assert refresh["generated"] is True
+
+
+def test_fair25d_baseline_refresh_stops_before_account_or_replay_when_selector_snapshots_fail(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stale selector snapshot must never produce replacement evidence."""
+    monkeypatch.chdir(tmp_path)
+
+    class _Calendar:
+        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
+            del start_date, end_date
+            return [f"2026-06-{day:02d}" for day in range(1, 31)] + [
+                "2026-07-01",
+                "2026-07-02",
+                "2026-07-03",
+                "2026-07-06",
+            ]
+
+    monkeypatch.setattr("zservices.trading.calendar_service.get_calendar_service", lambda: _Calendar())
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules."
+        "scheduler_training_mixin_trading_plan_offline_eval."
+        "_rebuild_current_selector_snapshots_for_fair25d",
+        lambda **kwargs: {
+            "status": "error",
+            "reason": "current_selector_snapshot_rebuild_incomplete",
+            "snapshot_root": "runtime_data/research_current_selector_snapshots/test",
+            "selected_days": list(kwargs["selected_days"]),
+        },
+    )
+
+    def _unexpected_account_snapshots(**kwargs: object) -> NoReturn:
+        raise AssertionError("failed selector snapshots must not build account snapshots")
+
+    def _unexpected_replay(**kwargs: object) -> NoReturn:
+        raise AssertionError("failed selector snapshots must not run replay")
+
+    monkeypatch.setattr(
+        "zservices.trading.max_position_size_offline_compare_service.build_research_account_snapshots",
+        _unexpected_account_snapshots,
+    )
+    monkeypatch.setattr(
+        "zservices.trading.replay.index_service.generate_production_aligned_replay_report",
+        _unexpected_replay,
+    )
+    task = DataUpdateTask(
+        task_id="fair25d-selector-snapshot-failure",
+        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
+        priority=TaskPriority.NORMAL,
+        metadata={"as_of_date": "2026-07-06"},
+    )
+
+    out = _scheduler()._execute_trading_plan_fair25d_baseline_refresh(
+        task=task,
+        trace_id="trace-selector-snapshot-failure",
+    )
+
+    assert out["generated"] is False
+    assert out["reason"] == "current_selector_snapshot_rebuild_incomplete"
+    assert _require_mapping(out["selector_snapshots"])["status"] == "error"
+    refresh = _require_mapping(task.metadata["trading_plan_fair25d_baseline_refresh"])
+    assert refresh["generated"] is False
 
 
 def test_fair25d_baseline_refresh_busy_does_not_refresh_weights(
@@ -775,6 +909,15 @@ def test_fair25d_baseline_refresh_busy_does_not_refresh_weights(
             ]
 
     monkeypatch.setattr("zservices.trading.calendar_service.get_calendar_service", lambda: _Calendar())
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules."
+        "scheduler_training_mixin_trading_plan_offline_eval."
+        "_rebuild_current_selector_snapshots_for_fair25d",
+        lambda **kwargs: {
+            "status": "ok",
+            "snapshot_root": "runtime_data/research_current_selector_snapshots/test",
+        },
+    )
     monkeypatch.setattr(
         "zservices.trading.max_position_size_offline_compare_service.build_research_account_snapshots",
         lambda **kwargs: {
@@ -826,6 +969,15 @@ def test_fair25d_baseline_refresh_timeout_does_not_refresh_weights(
             return [f"2026-06-{day:02d}" for day in range(1, 31)] + ["2026-07-01", "2026-07-02", "2026-07-03", "2026-07-06"]
 
     monkeypatch.setattr("zservices.trading.calendar_service.get_calendar_service", lambda: _Calendar())
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules."
+        "scheduler_training_mixin_trading_plan_offline_eval."
+        "_rebuild_current_selector_snapshots_for_fair25d",
+        lambda **kwargs: {
+            "status": "ok",
+            "snapshot_root": "runtime_data/research_current_selector_snapshots/test",
+        },
+    )
     monkeypatch.setattr(
         "zservices.trading.max_position_size_offline_compare_service.build_research_account_snapshots",
         lambda **kwargs: {"account_snapshot_root": "runtime_data/research_accounts/fair25d", "days": kwargs["days"]},

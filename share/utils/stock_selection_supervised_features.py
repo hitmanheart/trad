@@ -994,6 +994,35 @@ def build_ranker_label_from_multi_horizon_outcomes(
     return float(out) if np.isfinite(out) else None
 
 
+def resolve_ranker_label_maturity_horizon_days(*, label_family: str, fallback_horizon_days: int) -> int:
+    """Return the longest realized outcome horizon needed before a label is usable."""
+    fallback = max(1, int(fallback_horizon_days))
+    family = str(label_family or "").strip().lower()
+    if not is_multi_horizon_ranker_label_family(family):
+        return fallback
+
+    defaults = _json_dict(MULTI_HORIZON_RANKER_LABEL_DEFAULTS.get(family))
+    horizons: set[int] = {fallback}
+
+    def _collect(mapping: object) -> None:
+        for raw_key in _json_dict(mapping):
+            text = str(raw_key or "").split("_", 1)[0].strip().lower()
+            if text.endswith("d"):
+                text = text[:-1]
+            try:
+                value = int(text)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if value > 0:
+                horizons.add(value)
+
+    _collect(defaults.get("return_horizon_weights"))
+    _collect(defaults.get("drawdown_penalty_weights"))
+    _collect(defaults.get("terminal_loss_penalty_weights"))
+    _collect(defaults.get("hard_risk_guards"))
+    return max(horizons)
+
+
 def get_default_lgbm_ranker_label_spec(
     *,
     trader_type: str,

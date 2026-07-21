@@ -638,6 +638,41 @@ def _build_relative_cross_seed_prior(*, result: dict[str, Any]) -> dict[str, Any
     }
 
 
+def _primary_formal_repeat_preliminary_passed(*, result: dict[str, Any]) -> bool:
+    """Return whether repeat 1 earned the cost of an independent seed confirmation."""
+    if result.get("success") is not True:
+        return False
+    raw_promotion = result.get("promotion_decision")
+    promotion: dict[str, Any] = dict(raw_promotion) if isinstance(raw_promotion, dict) else {}
+    raw_summary = promotion.get("challenger_compare_summary")
+    summary: dict[str, Any] = dict(raw_summary) if isinstance(raw_summary, dict) else {}
+    raw_breakdown = promotion.get("model_gate_metric_breakdown")
+    breakdown: dict[str, Any] = dict(raw_breakdown) if isinstance(raw_breakdown, dict) else {}
+    raw_deltas = breakdown.get("deltas")
+    deltas: dict[str, Any] = dict(raw_deltas) if isinstance(raw_deltas, dict) else {}
+    raw_drawdown_gate = breakdown.get("max_drawdown_gate")
+    drawdown_gate: dict[str, Any] = dict(raw_drawdown_gate) if isinstance(raw_drawdown_gate, dict) else {}
+    raw_formal = summary.get("formal_reference_eval")
+    formal: dict[str, Any] = dict(raw_formal) if isinstance(raw_formal, dict) else {}
+    raw_failures = breakdown.get("hard_failures")
+    failures = [str(item) for item in raw_failures] if isinstance(raw_failures, list) else []
+    try:
+        rolling_delta = float(deltas.get("rolling_20d_profitability_after_fee"))
+        total_return_delta = float(deltas.get("profitability_after_fee"))
+    except (TypeError, ValueError):
+        return False
+    return bool(
+        summary.get("quality_gate_passed") is True
+        and summary.get("evidence_gate_passed") is True
+        and str(summary.get("effective_25d_evidence_status") or "") == "ok"
+        and str(formal.get("status") or "") == "executed"
+        and not failures
+        and rolling_delta >= 0.0
+        and total_return_delta >= 0.0
+        and drawdown_gate.get("passed") is True
+    )
+
+
 def _run_serial_trader_training_batches(
     *,
     traders: list[str],
@@ -682,6 +717,55 @@ def _run_serial_trader_training_batches(
             raw_repeat_meta = repeat_item.get("extra_metadata")
             repeat_meta = dict(raw_repeat_meta) if isinstance(raw_repeat_meta, dict) else {}
             repeat_index = int(repeat_item.get("repeat_index") or 0)
+            if (
+                str(repeat_meta.get("schedule_mode") or "") == "formal"
+                and bool(repeat_meta.get("formal_repeat_confirmation_required"))
+                and repeat_index >= 2
+                and primary_result is not None
+                and not _primary_formal_repeat_preliminary_passed(result=primary_result)
+            ):
+                skipped_entry = _build_skipped_repeat_result_entry(
+                    repeat_item=repeat_item,
+                    trader_type=str(tt),
+                    repeat_search_signature={"status": "not_run"},
+                    reason="primary_paired_formal_compare_not_passed",
+                )
+                repeat_results.append(skipped_entry)
+                repeat_summary = _summarize_training_repeat_results(
+                    repeat_plan=repeat_plan,
+                    repeat_results=repeat_results,
+                )
+                results["results_by_trader_type"][str(tt)] = {
+                    "status": "done" if len(repeat_results) >= len(repeat_plan) else "running",
+                    "planned": planned,
+                    "result": _select_canonical_repeat_result(
+                        repeat_results=repeat_results,
+                        repeat_summary=repeat_summary,
+                        primary_result=primary_result,
+                    ),
+                    "repeat_results": list(repeat_results),
+                    "repeat_summary": repeat_summary,
+                    "repeat_search_reuse_diagnostics": build_repeat_search_reuse_diagnostics(
+                        repeat_reports=repeat_results,
+                    ),
+                }
+                write_results()
+                if callable(publish_active_training_task_update):
+                    publish_active_training_task_update(
+                        status="running",
+                        completed_units=len(completed_traders),
+                        active_traders=[str(tt)],
+                        last_event="repeat_skipped",
+                        last_event_detail={
+                            "trader": str(tt),
+                            "repeat_index": repeat_index,
+                            "repeat_total": int(len(repeat_plan)),
+                            "skip_reason": "primary_paired_formal_compare_not_passed",
+                            "completed_repeats": int(len(repeat_results)),
+                            "remaining_repeats": max(int(len(repeat_plan)) - int(len(repeat_results)), 0),
+                        },
+                    )
+                continue
             if (
                 str(repeat_meta.get("schedule_mode") or "") == "formal"
                 and repeat_index >= 2
