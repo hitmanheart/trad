@@ -222,6 +222,12 @@ def _snapshot_dedupe_key(payload: JsonDict) -> tuple[str, ...]:
     )
 
 
+def _is_derived_readout_eligible(payload: JsonDict) -> bool:
+    metadata = _dict_or_empty(payload.get("metadata"))
+    value = metadata.get("derived_readout_eligible")
+    return value is not False
+
+
 def _build_deduped_snapshots(files: list[Path]) -> tuple[JsonRows, int]:
     latest_by_key: dict[tuple[str, ...], tuple[str, JsonDict]] = {}
     invalid_count = 0
@@ -229,6 +235,8 @@ def _build_deduped_snapshots(files: list[Path]) -> tuple[JsonRows, int]:
         payload = _try_read_json(path)
         if not isinstance(payload, dict):
             invalid_count += 1
+            continue
+        if not _is_derived_readout_eligible(payload):
             continue
         dedupe_key = _snapshot_dedupe_key(payload)
         generated_at = str(payload.get("generated_at") or "")

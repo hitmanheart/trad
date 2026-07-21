@@ -135,6 +135,12 @@ def _resolve_lane(payload: JsonDict) -> str:
     return ""
 
 
+def _is_derived_readout_eligible(payload: JsonDict) -> bool:
+    metadata = _dict_or_empty(payload.get("metadata"))
+    value = metadata.get("derived_readout_eligible")
+    return value is not False
+
+
 def _week_meta(as_of_date: str) -> JsonDict | None:
     parsed = _parse_iso_date(as_of_date)
     if parsed is None:
@@ -332,6 +338,9 @@ def generate_stock_selection_quality_weekly_rollup(
     for path in files:
         snapshot_payload = _try_read_json(path)
         if not isinstance(snapshot_payload, dict):
+            skipped_files += 1
+            continue
+        if not _is_derived_readout_eligible(snapshot_payload):
             skipped_files += 1
             continue
         lane = _resolve_lane(snapshot_payload)

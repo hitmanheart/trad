@@ -34,8 +34,9 @@ def test_history_only_cli_skips_all_latest_derived_readouts(
         calls.append("build")
         return _FakeSnapshot()
 
-    def _fake_persist(**_: object) -> dict[str, str]:
+    def _fake_persist(**kwargs: object) -> dict[str, str]:
         calls.append("persist")
+        assert kwargs["derived_readout_eligible"] is False
         return {"last_path": "", "history_path": "runtime_data/stock_selection_quality_history/demo.json"}
 
     def _fake_summary(*_: object, **__: object) -> dict[str, object]:

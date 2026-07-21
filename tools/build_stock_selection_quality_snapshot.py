@@ -165,6 +165,7 @@ def main() -> int:
         runtime_dir=runtime_dir,
         snapshot=snapshot,
         update_last=(not bool(args.history_only)),
+        derived_readout_eligible=(not bool(args.history_only)),
     )
     payload = snapshot.to_dict()
     summary = {

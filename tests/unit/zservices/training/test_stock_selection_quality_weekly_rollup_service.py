@@ -85,6 +85,14 @@ def test_generate_stock_selection_quality_weekly_rollup_writes_real_and_replay_v
         history_dir / "2026-03-21_stock_selection_quality__training_runtime_c.json",
         _snapshot(as_of_date="2026-03-21", source="ssot_cross_section_ranker_groups", execution_mode="training_runtime", rank_ic=0.5),
     )
+    diagnostic = _snapshot(
+        as_of_date="2026-03-21",
+        source="training_manifest_full_features",
+        execution_mode="training_manifest_replay",
+        rank_ic=-0.9,
+    )
+    diagnostic["metadata"] = {"derived_readout_eligible": False}
+    _write_json(history_dir / "2026-03-21_stock_selection_quality__diagnostic.json", diagnostic)
 
     payload = generate_stock_selection_quality_weekly_rollup(runtime_dir=runtime_dir, write=True)
     summary = _require_mapping(payload["summary"])

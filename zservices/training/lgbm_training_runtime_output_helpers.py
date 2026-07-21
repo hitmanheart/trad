@@ -171,18 +171,20 @@ def finalize_ssot_ranker_training_outputs(
                     label_family_version=str(label_family_version),
                     training_profile_id=str(resolved_training_profile_id),
                 )
+            shared_quality_snapshot = _quality_snapshot_covers_all_formal_traders(quality_snapshot)
             quality_artifact_paths = persist_quality_snapshot(
                 runtime_dir=Path(runtime_dir),
                 snapshot=quality_snapshot,
-                update_last=_quality_snapshot_covers_all_formal_traders(quality_snapshot),
+                update_last=shared_quality_snapshot,
             )
             frozen_quality_snapshot_path = str(
                 quality_artifact_paths.get("history_path") or quality_artifact_paths.get("last_path") or ""
             )
             quality_last_path = str(quality_artifact_paths.get("last_path") or "")
-            generate_quality_weekly_rollup(runtime_dir=Path(runtime_dir), write=True)
-            generate_quality_regime_slice(runtime_dir=Path(runtime_dir), write=True)
-            generate_factor_governance(runtime_dir=Path(runtime_dir), write=True)
+            if shared_quality_snapshot:
+                generate_quality_weekly_rollup(runtime_dir=Path(runtime_dir), write=True)
+                generate_quality_regime_slice(runtime_dir=Path(runtime_dir), write=True)
+                generate_factor_governance(runtime_dir=Path(runtime_dir), write=True)
             quality_summary_by_trader = {
                 str(trader_key): build_trader_quality_manifest_summary(
                     quality_snapshot,

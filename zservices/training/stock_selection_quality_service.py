@@ -1262,6 +1262,7 @@ def persist_stock_selection_quality_snapshot(
     runtime_dir: Path,
     snapshot: StockSelectionQualitySnapshot | Mapping[str, object],
     update_last: bool = True,
+    derived_readout_eligible: bool = True,
 ) -> dict[str, str]:
     parsed = (
         snapshot
@@ -1269,6 +1270,9 @@ def persist_stock_selection_quality_snapshot(
         else StockSelectionQualitySnapshot.from_dict(dict(snapshot) if isinstance(snapshot, Mapping) else {})
     )
     payload = parsed.to_dict()
+    metadata = _dict_or_empty(payload.get("metadata"))
+    metadata["derived_readout_eligible"] = bool(derived_readout_eligible)
+    payload["metadata"] = metadata
     base_dir = Path(runtime_dir)
     last_path = base_dir / "stock_selection_quality_last.json"
     history_dir = base_dir / "stock_selection_quality_history"

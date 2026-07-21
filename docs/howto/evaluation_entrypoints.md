@@ -532,6 +532,7 @@
       - 若怀疑 DataFrame 契约脏数据，可再看 `summary.pandera_readonly_alerts_path` 指向的 `runtime_data/tmp/pandera_readonly_alerts.jsonl`；人话：这里会统一记 Pandera 只读告警，不会新开第二套 latest/history。
     - `stock_selection_factor_governance_last.json` 用来回答"哪些特征组近期更值得继续保留观察"
     - `stock_selector_quality_repair_last.json` 用来回答"现在是否该人工介入修 selector、下一步是补诊断 / 重训 / adopt 哪一步"
+    - `--history-only` 生成的质量快照只供单次诊断与追溯，必须写入 `metadata.derived_readout_eligible=false`；周度汇总、市场环境切片和因子治理读板必须忽略该类快照，不能因一次诊断改变正式 latest 的长期读数。
   - 当前边界：
     - 它是训练解释证据层，不替代 `offline_eval / promotion_evidence`
     - 它不会自动晋级、自动停用因子、自动改交易行为

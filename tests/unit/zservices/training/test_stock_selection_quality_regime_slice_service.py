@@ -120,6 +120,21 @@ def test_generate_stock_selection_quality_regime_slice_reads_market_env_and_dedu
             },
         },
     )
+    _write_json(
+        history_dir / "2026-03-21_stock_selection_quality__diagnostic.json",
+        {
+            "generated_at": "2026-03-21T13:00:00Z",
+            "as_of_date": "2026-03-21",
+            "window_end": "2026-03-21",
+            "source": "training_manifest_full_features",
+            "execution_mode": "training_manifest_replay",
+            "feature_set_version": "stock_selection_features_v5",
+            "label_family_version": "label_demo",
+            "training_profile_id": "profile_demo",
+            "metadata": {"derived_readout_eligible": False},
+            "by_trader": {},
+        },
+    )
 
     payload = generate_stock_selection_quality_regime_slice(runtime_dir=runtime_dir, write=True)
     summary = _require_mapping(payload["summary"])
@@ -127,7 +142,7 @@ def test_generate_stock_selection_quality_regime_slice_reads_market_env_and_dedu
     slice_kind_order = _require_string_rows(payload["slice_kind_order"])
 
     assert payload["status"] == "ok"
-    assert summary["history_file_count"] == 3
+    assert summary["history_file_count"] == 4
     assert summary["deduped_snapshot_count"] == 2
     assert summary["included_snapshot_count"] == 2
     env_rows = [row for row in slice_rows if row["slice_kind"] == "market_env_probability_top1"]

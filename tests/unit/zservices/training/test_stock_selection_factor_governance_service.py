@@ -82,6 +82,22 @@ def test_generate_stock_selection_factor_governance_reads_feature_group_history(
         },
     )
     _write_json(
+        history_dir / "2026-03-14_quality_diagnostic.json",
+        {
+            "generated_at": "2026-03-14T13:00:00Z",
+            "as_of_date": "2026-03-14",
+            "window_start": "2026-02-01",
+            "window_end": "2026-03-14",
+            "source": "training_manifest_full_features",
+            "execution_mode": "training_manifest_replay",
+            "feature_set_version": "stock_selection_features_v5",
+            "label_family_version": "label_demo",
+            "training_profile_id": "profile_demo",
+            "metadata": {"derived_readout_eligible": False},
+            "by_trader": {},
+        },
+    )
+    _write_json(
         runtime_dir / "market_env_regime_similarity_last.json",
         {
             "as_of_date": "2026-03-14",
