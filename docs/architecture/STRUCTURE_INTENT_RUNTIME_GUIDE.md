@@ -33,7 +33,7 @@
 
 - 正式结构字段上游
   - `zservices/training/stock_selection_lgbm_ranker_ssot_dataset_service.py`
-  - 允许：只读 fullscope history / latest；缺日期或缺单票时保留 `NaN`
+  - 允许：只读 fullscope history / latest 中 `lgbm_selector_feature_contract` 明确授权的 `structure_pullback_quality / structure_distribution_risk_score`；缺日期或缺单票时保留 `NaN`
   - 禁止：LGBM 训练再回退 legacy `structure_intent_report_last/history`
 - live/latest 只读研究与展示
   - `zservices/preflight/style_fit_shadow_report_service.py`
@@ -47,6 +47,13 @@
 - 正式交易与资金行为
   - 订单 / 仓位 / TradingPolicy / PositionSizing / RL / 正式计划裁决
   - 禁止直接消费 structure_intent research-only 产物
+
+### 3.1 LGBM 窄授权与历史兼容
+
+- `formal_use_allowed=false` 是广义行为授权，仍表示该报告不得进入订单、仓位、资金、RL 或计划裁决；它不否定已在项目契约登记的两项 LGBM selector 特征。
+- 新 fullscope 报告必须写 `lgbm_selector_feature_contract`：仅允许 `structure_pullback_quality`、`structure_distribution_risk_score` 被同日 LGBM selector 数据集只读使用，并显式列出禁止消费者。
+- `structure_intent_phase1a_probe_v2` 的 fullscope 历史报告可作为迁移兼容输入，仅在其 `facts_only=true`、`symbol_scope=stock_daily_symbols` 且读取器只取上述两字段时成立；兼容读取最迟保留至 `2027-02-01`，届时固定 6 个月训练窗已不再需要 2026-07-21 前的旧报告。
+- 读取器不得因该兼容条款放宽到 legacy 根、第三个结构字段、订单、仓位、TradingPolicy、PositionSizing、RebalanceScheduler、RL 或 registry 证据。
 
 ## 4. 这样收口的原因
 

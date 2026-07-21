@@ -404,6 +404,16 @@ def test_generate_structure_intent_phase1c_writes_tmp_report_and_manifest(
     assert any(history_dir.glob("*.json"))
     manifest = _require_object(json.loads(manifest_path.read_text(encoding="utf-8")))
     assert manifest["research_only"] is True
+    assert report["formal_use_allowed"] is False
+    feature_contract = _require_object(report["lgbm_selector_feature_contract"])
+    assert feature_contract["allowed_features"] == [
+        "structure_pullback_quality",
+        "structure_distribution_risk_score",
+    ]
+    assert feature_contract["allowed_consumers"] == [
+        "stock_selection_lgbm_ranker_ssot_dataset_service",
+    ]
+    assert _require_object(manifest["lgbm_selector_feature_contract"]) == feature_contract
     assert _require_text(_require_object(manifest["artifacts"])["report_last"]).endswith(
         "structure_intent_report_last.json"
     )

@@ -116,8 +116,11 @@ def test_load_structure_intent_symbol_readout_by_date_reads_same_day_scores(tmp_
     (history_dir / "demo.json").write_text(
         json.dumps(
             {
+                "schema_version": "structure_intent_phase1a_probe_v2",
                 "research_only": True,
                 "formal_use_allowed": False,
+                "facts_only": True,
+                "inputs": {"symbol_scope": "stock_daily_symbols"},
                 "results": {
                     "windows": [
                         {
@@ -145,6 +148,38 @@ def test_load_structure_intent_symbol_readout_by_date_reads_same_day_scores(tmp_
     assert out["2026-05-12"]["000001.SZ"]["structure_scores"]["distribution_risk_score"] == 0.22
 
 
+def test_load_structure_intent_rejects_new_report_without_narrow_lgbm_contract(tmp_path: Path) -> None:
+    from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
+        _load_structure_intent_symbol_readout_by_date,
+    )
+
+    history_dir = tmp_path / "structure_intent_report_history"
+    history_dir.mkdir(parents=True, exist_ok=True)
+    (history_dir / "unapproved.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "structure_intent_phase1a_probe_v3",
+                "research_only": True,
+                "formal_use_allowed": False,
+                "facts_only": True,
+                "inputs": {"symbol_scope": "stock_daily_symbols"},
+                "results": {
+                    "windows": [
+                        {
+                            "trade_date": "2026-05-12",
+                            "symbol_readout_map": {"000001.SZ": {"structure_scores": {"pullback_quality": 0.71}}},
+                        }
+                    ]
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    assert _load_structure_intent_symbol_readout_by_date(tmp_dir=tmp_path) == {}
+
+
 def test_load_structure_intent_symbol_readout_ignores_legacy_root_for_lgbm(monkeypatch, tmp_path: Path) -> None:
     from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as ds
 
@@ -156,8 +191,11 @@ def test_load_structure_intent_symbol_readout_ignores_legacy_root_for_lgbm(monke
     (default_history / "candidate_scope.json").write_text(
         json.dumps(
             {
+                "schema_version": "structure_intent_phase1a_probe_v2",
                 "research_only": True,
                 "formal_use_allowed": False,
+                "facts_only": True,
+                "inputs": {"symbol_scope": "stock_daily_symbols"},
                 "results": {
                     "windows": [
                         {
@@ -177,8 +215,11 @@ def test_load_structure_intent_symbol_readout_ignores_legacy_root_for_lgbm(monke
     (fullscope_history / "fullscope.json").write_text(
         json.dumps(
             {
+                "schema_version": "structure_intent_phase1a_probe_v2",
                 "research_only": True,
                 "formal_use_allowed": False,
+                "facts_only": True,
+                "inputs": {"symbol_scope": "stock_daily_symbols"},
                 "results": {
                     "windows": [
                         {
@@ -1379,6 +1420,95 @@ def test_iter_ssot_cross_section_ranker_groups_v6_keeps_stock_behavior_features(
         assert np.isfinite(first["X"][:, idx]).all()
     assert fake_stock_behavior_provider.init_count == 1
     assert market_env_calls["count"] == 1
+
+
+def test_dataset_support_context_keeps_stock_behavior_when_udm_setup_fails(monkeypatch) -> None:
+    from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service_scan_helpers as helpers
+
+    class _FakeStockBehaviorProvider:
+        pass
+
+    def _raise_udm_setup_error() -> object:
+        raise RuntimeError("composition root is unavailable")
+
+    monkeypatch.setattr(
+        "zinfra.persistence.unified_data_manager.get_local_unified_data_manager",
+        _raise_udm_setup_error,
+    )
+    monkeypatch.setattr(
+        "zservices.providers.stock_behavior_provider.StockBehaviorProvider",
+        _FakeStockBehaviorProvider,
+    )
+
+    context = helpers._load_dataset_support_context(
+        start_yyyymmdd="20260102",
+        end_yyyymmdd="20260102",
+        want_v4=False,
+        want_v5=False,
+        want_v6=False,
+        want_v7=False,
+        want_v8=False,
+        want_v9=False,
+        want_v10_1=False,
+        want_v10_2a=False,
+        want_v10_2b=False,
+        want_v11=False,
+        want_v11_1=True,
+        load_row_maps=False,
+    )
+
+    assert isinstance(context["stock_behavior_provider"], _FakeStockBehaviorProvider)
+    assert context["sector_provider"] is None
+
+
+def test_daily_aux_keeps_stock_behavior_when_sector_warmup_fails(monkeypatch, tmp_path) -> None:
+    from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service_scan_helpers as helpers
+
+    class _FailingSectorProvider:
+        def warmup_day(self, trade_date: str) -> None:
+            _ = trade_date
+            raise RuntimeError("sector facts unavailable")
+
+    class _FakeStockBehaviorProvider:
+        def _load_day(self, trade_date: str) -> pd.DataFrame:
+            return pd.DataFrame(
+                [{"symbol": "000001.SZ", "amplitude_mean_20d": 0.12, "trade_date": trade_date}]
+            )
+
+    monkeypatch.setattr(helpers, "load_suspend_snapshot", lambda _day: set())
+    monkeypatch.setattr(helpers, "load_stk_limit_snapshot", lambda _day: {})
+    monkeypatch.setattr(
+        helpers,
+        "filter_universe_tradable_as_of_snapshot",
+        lambda **_kwargs: (["000001.SZ"], {}),
+    )
+
+    context = helpers._load_daily_auxiliary_context(
+        df_day=pd.DataFrame([{"symbol": "000001.SZ", "open": 10.0}]),
+        as_of_date="2026-01-02",
+        as_of_yyyymmdd="20260102",
+        want_v3=False,
+        want_v4=False,
+        want_v5=False,
+        want_v6=True,
+        want_v7=False,
+        want_v8=False,
+        want_v9=False,
+        want_v10_1=False,
+        want_v10_2a=False,
+        want_v10_2b=False,
+        want_v11=False,
+        want_v11_1=False,
+        fundamental_dir=tmp_path,
+        margin_dir=tmp_path,
+        fund_flow_dir=tmp_path,
+        fina_provider=None,
+        sector_provider=_FailingSectorProvider(),
+        stock_behavior_provider=_FakeStockBehaviorProvider(),
+        sector_summary_frame=pd.DataFrame(),
+    )
+
+    assert context["stock_behavior_map"]["000001.SZ"]["amplitude_mean_20d"] == 0.12
 
 
 def test_build_ssot_ranker_datasets_shared_scan_v6_keeps_stock_behavior_features(monkeypatch, tmp_path) -> None:

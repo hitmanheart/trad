@@ -24,6 +24,14 @@ SCHEMA_VERSION = "structure_intent_phase1a_probe_v2"
 LABEL_SPEC_VERSION = "structure_intent_rules_phase1a_v0"
 SCORE_SPEC_VERSION = "structure_intent_scores_phase1b_v2"
 TRADERS = ("stable", "trend", "opportunistic", "explorer")
+LGBM_SELECTOR_FEATURE_CONTRACT_VERSION = "structure_intent_lgbm_selector_features_v1"
+LGBM_SELECTOR_ALLOWED_FEATURES = (
+    "structure_pullback_quality",
+    "structure_distribution_risk_score",
+)
+LGBM_SELECTOR_ALLOWED_CONSUMERS = (
+    "stock_selection_lgbm_ranker_ssot_dataset_service",
+)
 _RUNTIME_ROOT = Path("runtime_data")
 _RUNTIME_TMP_DIR = "tmp"
 _STRUCTURE_INTENT_FULLSCOPE_DIR = "structure_intent_fullscope"
@@ -130,6 +138,25 @@ def _safe_list(value: object) -> list[object]:
     if isinstance(value, list):
         return value
     return []
+
+
+def _build_lgbm_selector_feature_contract() -> JsonDict:
+    return {
+        "schema_version": LGBM_SELECTOR_FEATURE_CONTRACT_VERSION,
+        "status": "allowed",
+        "allowed_features": list(LGBM_SELECTOR_ALLOWED_FEATURES),
+        "allowed_consumers": list(LGBM_SELECTOR_ALLOWED_CONSUMERS),
+        "forbidden_consumers": [
+            "orders",
+            "positions",
+            "trading_plan_generation",
+            "position_sizing",
+            "trading_policy",
+            "rebalance_scheduler",
+            "selector_registry",
+            "rl_reward_observation_action_label_serving",
+        ],
+    }
 
 
 def _safe_int(value: object) -> int:
@@ -929,7 +956,8 @@ def _build_phase1c_manifest(
         "research_only": True,
         "facts_only": True,
         "no_behavior_change": True,
-        "formal_consumers": [],
+        "formal_consumers": _safe_list(report.get("formal_consumers")),
+        "lgbm_selector_feature_contract": _safe_dict(report.get("lgbm_selector_feature_contract")),
         "sample_scope": "candidate_pool_and_trader_hits_with_core_acceptance_on_trader_hits",
         "symbol_scope": str(symbol_scope or SYMBOL_SCOPE_SNAPSHOT_CANDIDATES),
         "data_window_start": trade_dates[0] if trade_dates else None,
@@ -1541,6 +1569,7 @@ def generate_structure_intent_phase1a_probe_report(
         "facts_only": True,
         "no_behavior_change": True,
         "formal_use_allowed": False,
+        "lgbm_selector_feature_contract": _build_lgbm_selector_feature_contract(),
         "coverage_ratio": report_quality.get("coverage_ratio"),
         "avg_row_coverage_ratio": report_quality.get("avg_row_coverage_ratio"),
         "missing_required_features": _safe_list(report_quality.get("missing_required_features")),
@@ -1552,13 +1581,13 @@ def generate_structure_intent_phase1a_probe_report(
         "producer_task_type": str(producer_task_type or DEFAULT_PRODUCER_TASK_TYPE).strip()
         or DEFAULT_PRODUCER_TASK_TYPE,
         "producer_trace_id": str(producer_trace_id or "").strip(),
-        "formal_consumers": [],
+        "formal_consumers": list(LGBM_SELECTOR_ALLOWED_CONSUMERS),
         "must_not_read_as": [
             "production_trading_signal",
             "position_sizing_input",
             "trading_policy_input",
             "rebalance_scheduler_input",
-            "formal_lgbm_training_dataset",
+            "formal_lgbm_training_outside_authorized_structure_features",
             "rl_observation_reward_action_label",
             "selector_registry_evidence",
         ],

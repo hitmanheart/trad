@@ -85,6 +85,13 @@ _frame_row_map_by_date = _scan_helpers._frame_row_map_by_date
 _resolve_structure_intent_tmp_dir = _bind_service_export(cast(FunctionType, _scan_helpers._resolve_structure_intent_tmp_dir))
 _structure_intent_lgbm_roots = _bind_service_export(cast(FunctionType, _scan_helpers._structure_intent_lgbm_roots))
 _read_structure_intent_report = _bind_service_export(cast(FunctionType, _scan_helpers._read_structure_intent_report))
+_STRUCTURE_INTENT_LGBM_CONTRACT_VERSION = _scan_helpers._STRUCTURE_INTENT_LGBM_CONTRACT_VERSION
+_STRUCTURE_INTENT_LGBM_ALLOWED_FEATURES = _scan_helpers._STRUCTURE_INTENT_LGBM_ALLOWED_FEATURES
+_STRUCTURE_INTENT_LGBM_CONSUMER = _scan_helpers._STRUCTURE_INTENT_LGBM_CONSUMER
+_LEGACY_FULLSCOPE_STRUCTURE_INTENT_SCHEMA_VERSION = _scan_helpers._LEGACY_FULLSCOPE_STRUCTURE_INTENT_SCHEMA_VERSION
+_is_lgbm_selector_structure_report_allowed = _bind_service_export(
+    cast(FunctionType, _scan_helpers._is_lgbm_selector_structure_report_allowed)
+)
 _load_structure_intent_symbol_readout_by_date = _bind_service_export(
     cast(FunctionType, _scan_helpers._load_structure_intent_symbol_readout_by_date)
 )

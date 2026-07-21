@@ -43,6 +43,13 @@ READONLY_DATASET_EXCEPTIONS = (
 JsonDict = dict[str, object]
 JsonRowMap = dict[str, JsonDict]
 StructureIntentReadoutMap = dict[str, dict[str, JsonDict]]
+_STRUCTURE_INTENT_LGBM_CONTRACT_VERSION = "structure_intent_lgbm_selector_features_v1"
+_STRUCTURE_INTENT_LGBM_ALLOWED_FEATURES = {
+    "structure_pullback_quality",
+    "structure_distribution_risk_score",
+}
+_STRUCTURE_INTENT_LGBM_CONSUMER = "stock_selection_lgbm_ranker_ssot_dataset_service"
+_LEGACY_FULLSCOPE_STRUCTURE_INTENT_SCHEMA_VERSION = "structure_intent_phase1a_probe_v2"
 
 
 class _FinaProviderLike(Protocol):
@@ -149,6 +156,29 @@ def _read_structure_intent_report(path: Path) -> JsonDict | None:
     return dict(payload) if isinstance(payload, Mapping) else None
 
 
+def _is_lgbm_selector_structure_report_allowed(payload: Mapping[str, object]) -> bool:
+    contract = payload.get("lgbm_selector_feature_contract")
+    if isinstance(contract, Mapping):
+        allowed_features = {str(item) for item in list(contract.get("allowed_features") or [])}
+        allowed_consumers = {str(item) for item in list(contract.get("allowed_consumers") or [])}
+        return (
+            str(contract.get("schema_version") or "") == _STRUCTURE_INTENT_LGBM_CONTRACT_VERSION
+            and str(contract.get("status") or "") == "allowed"
+            and allowed_features == _STRUCTURE_INTENT_LGBM_ALLOWED_FEATURES
+            and allowed_consumers == {_STRUCTURE_INTENT_LGBM_CONSUMER}
+        )
+
+    # Transitional compatibility for immutable fullscope history created before
+    # the narrow selector authorization was materialized in each report.
+    inputs = payload.get("inputs")
+    input_map = dict(inputs) if isinstance(inputs, Mapping) else {}
+    return (
+        str(payload.get("schema_version") or "") == _LEGACY_FULLSCOPE_STRUCTURE_INTENT_SCHEMA_VERSION
+        and bool(payload.get("facts_only", False))
+        and str(input_map.get("symbol_scope") or "") == "stock_daily_symbols"
+    )
+
+
 def _load_structure_intent_symbol_readout_by_date(tmp_dir: Path | None = None) -> StructureIntentReadoutMap:
     candidates: list[Path] = []
     for root in _structure_intent_lgbm_roots(tmp_dir=tmp_dir):
@@ -165,6 +195,8 @@ def _load_structure_intent_symbol_readout_by_date(tmp_dir: Path | None = None) -
         if not isinstance(payload, Mapping):
             continue
         if not bool(payload.get("research_only", True)) or bool(payload.get("formal_use_allowed", False)):
+            continue
+        if not _is_lgbm_selector_structure_report_allowed(payload):
             continue
         results_value = payload.get("results")
         results = dict(results_value) if isinstance(results_value, Mapping) else {}
@@ -331,13 +363,21 @@ def _load_dataset_support_context(
         or want_v11
         or want_v11_1
     ):
+        # Stock behavior is a local, independently materialized fact. Do not
+        # let an optional UDM-backed sector or market read erase it.
+        try:
+            from zservices.providers.stock_behavior_provider import StockBehaviorProvider
+
+            stock_behavior_provider = StockBehaviorProvider()
+        except READONLY_DATASET_EXCEPTIONS:
+            stock_behavior_provider = None
+
         try:
             from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
             from zservices.market_env.daily_facts_runtime import (
                 load_market_env_daily_facts_frame,
                 resolve_active_market_env_model_context,
             )
-            from zservices.providers.stock_behavior_provider import StockBehaviorProvider
             from zservices.sector.sector_feature_provider import SectorFeatureProvider
 
             udm = get_local_unified_data_manager()
@@ -365,10 +405,8 @@ def _load_dataset_support_context(
                 )
                 if load_row_maps:
                     market_env_row_by_date = _frame_row_map_by_date(market_env_frame)
-            stock_behavior_provider = StockBehaviorProvider()
         except READONLY_DATASET_EXCEPTIONS:
             sector_provider = None
-            stock_behavior_provider = None
             market_env_frame = pd.DataFrame()
             market_env_row_by_date = {}
             sector_summary_frame = pd.DataFrame()
@@ -532,28 +570,31 @@ def _load_daily_auxiliary_context(
     )
     if auxiliary_feature_enabled:
         stage_started_at = time.perf_counter()
-        try:
-            if sector_provider is not None:
+        if sector_provider is not None:
+            try:
                 sector_provider.warmup_day(as_of_yyyymmdd)
-            if stock_behavior_provider is not None:
+            except READONLY_DATASET_EXCEPTIONS:
+                sector_summary_row = None
+        if stock_behavior_provider is not None:
+            try:
                 stock_behavior_frame = stock_behavior_provider._load_day(as_of_yyyymmdd)  # noqa: SLF001
-            else:
-                stock_behavior_frame = pd.DataFrame()
-            if (
-                isinstance(stock_behavior_frame, pd.DataFrame)
-                and not stock_behavior_frame.empty
-                and "symbol" in stock_behavior_frame.columns
-            ):
-                stock_behavior_map = _dataframe_index_map(stock_behavior_frame, key_column="symbol")
-            if sector_summary_row is None and isinstance(sector_summary_frame, pd.DataFrame) and not sector_summary_frame.empty:
+                if (
+                    isinstance(stock_behavior_frame, pd.DataFrame)
+                    and not stock_behavior_frame.empty
+                    and "symbol" in stock_behavior_frame.columns
+                ):
+                    stock_behavior_map = _dataframe_index_map(stock_behavior_frame, key_column="symbol")
+            except READONLY_DATASET_EXCEPTIONS:
+                stock_behavior_map = {}
+        if sector_summary_row is None and isinstance(sector_summary_frame, pd.DataFrame) and not sector_summary_frame.empty:
+            try:
                 exact_summary = sector_summary_frame.loc[
                     sector_summary_frame.index == pd.Timestamp(as_of_date).normalize()
                 ]
                 if not exact_summary.empty:
                     sector_summary_row = _series_to_str_key_dict(exact_summary.tail(1).iloc[0])
-        except READONLY_DATASET_EXCEPTIONS:
-            stock_behavior_map = {}
-            sector_summary_row = None
+            except READONLY_DATASET_EXCEPTIONS:
+                sector_summary_row = None
         if build_profile is not None:
             _add_build_profile_elapsed(
                 build_profile,
