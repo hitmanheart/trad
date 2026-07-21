@@ -53,7 +53,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--history-only",
         action="store_true",
-        help="只写 history，不覆盖 runtime_data/stock_selection_quality_last.json",
+        help="只写质量 history，不覆盖质量快照或派生读板的任何 latest 文件",
     )
     return parser
 
@@ -63,6 +63,8 @@ def _split_csv(text: str) -> list[str]:
 
 
 def _resolve_current_selector_lineage(runtime_dir: Path) -> tuple[str, dict[str, int]]:
+    from share.utils.stock_selection_supervised_features import resolve_ranker_label_maturity_horizon_days
+
     registry_path = runtime_dir / "stock_selector_registry__global.json"
     if not registry_path.exists():
         return "", {}
@@ -89,7 +91,10 @@ def _resolve_current_selector_lineage(runtime_dir: Path) -> tuple[str, dict[str,
             trader = str(model.get("trader_type") or "").strip().lower()
             horizon = model.get("horizon_days")
             if trader and isinstance(horizon, int | float) and int(horizon) > 0:
-                horizons[trader] = int(horizon)
+                horizons[trader] = resolve_ranker_label_maturity_horizon_days(
+                    label_family=str(model.get("label_family") or ""),
+                    fallback_horizon_days=int(horizon),
+                )
     return version_id, horizons
 
 
@@ -183,15 +188,23 @@ def main() -> int:
         "lineage": payload.get("metadata", {}),
         "traders": summary,
     }
-    weekly_rollup = generate_stock_selection_quality_weekly_rollup(runtime_dir=runtime_dir, write=True)
-    out["weekly_rollup_status"] = str(weekly_rollup.get("status") or "")
-    out["weekly_rollup_path"] = str((runtime_dir / "stock_selection_quality_weekly_rollup_last.json").as_posix())
-    regime_slice = generate_stock_selection_quality_regime_slice(runtime_dir=runtime_dir, write=True)
-    out["regime_slice_status"] = str(regime_slice.get("status") or "")
-    out["regime_slice_path"] = str((runtime_dir / "stock_selection_quality_regime_slice_last.json").as_posix())
-    factor_governance = generate_stock_selection_factor_governance(runtime_dir=runtime_dir, write=True)
-    out["factor_governance_status"] = str(factor_governance.get("status") or "")
-    out["factor_governance_path"] = str((runtime_dir / "stock_selection_factor_governance_last.json").as_posix())
+    if bool(args.history_only):
+        out["weekly_rollup_status"] = "skipped_history_only"
+        out["weekly_rollup_path"] = ""
+        out["regime_slice_status"] = "skipped_history_only"
+        out["regime_slice_path"] = ""
+        out["factor_governance_status"] = "skipped_history_only"
+        out["factor_governance_path"] = ""
+    else:
+        weekly_rollup = generate_stock_selection_quality_weekly_rollup(runtime_dir=runtime_dir, write=True)
+        out["weekly_rollup_status"] = str(weekly_rollup.get("status") or "")
+        out["weekly_rollup_path"] = str((runtime_dir / "stock_selection_quality_weekly_rollup_last.json").as_posix())
+        regime_slice = generate_stock_selection_quality_regime_slice(runtime_dir=runtime_dir, write=True)
+        out["regime_slice_status"] = str(regime_slice.get("status") or "")
+        out["regime_slice_path"] = str((runtime_dir / "stock_selection_quality_regime_slice_last.json").as_posix())
+        factor_governance = generate_stock_selection_factor_governance(runtime_dir=runtime_dir, write=True)
+        out["factor_governance_status"] = str(factor_governance.get("status") or "")
+        out["factor_governance_path"] = str((runtime_dir / "stock_selection_factor_governance_last.json").as_posix())
     print(json.dumps(out, ensure_ascii=False, indent=2))
     return 0
 

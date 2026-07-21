@@ -730,6 +730,12 @@ def _build_shared_requests_from_manifest(
             continue
         if trader_filter and trader_type not in trader_filter:
             continue
+        effective_feature_cols = [
+            str(value).strip()
+            for value in _list_or_empty(model_entry.get("effective_feature_cols"))
+            if str(value).strip()
+        ]
+        trader_feature_cols = effective_feature_cols or list(feature_cols)
         entry_delay_days = _safe_int(model_entry.get("entry_delay_days"), default=1)
         horizon_days = _safe_int(horizon_days_by_trader.get(trader_type) or model_entry.get("horizon_days"), default=5)
         cfg = SSOTRankerDatasetConfig(
@@ -744,7 +750,7 @@ def _build_shared_requests_from_manifest(
             industry_neutral_label=bool(model_entry.get("industry_neutral_label")),
             tail_risk_threshold=float(_safe_float(model_entry.get("tail_risk_threshold")) or 0.08),
             feature_set_version=str(feature_set_version or ""),
-            feature_cols=tuple(feature_cols),
+            feature_cols=tuple(trader_feature_cols),
             train_month_start=_safe_int(bounds.get("train_month_start")),
             train_month_end=_safe_int(bounds.get("train_month_end")),
             val_month_start=_safe_int(bounds.get("val_month_start")),
@@ -776,7 +782,11 @@ def _build_shared_requests_from_manifest(
                 include_splits=("val", "test"),
             )
         )
-        model_entry_by_trader[trader_type] = dict(model_entry)
+        model_entry_copy = dict(model_entry)
+        # Persist the resolved columns so the later model prediction uses the
+        # exact contract that built this trader's replay matrix.
+        model_entry_copy["effective_feature_cols"] = list(trader_feature_cols)
+        model_entry_by_trader[trader_type] = model_entry_copy
         trader_keys.append(trader_type)
     if not requests:
         raise ValueError("manifest_has_no_successful_models_for_requested_traders")
@@ -810,13 +820,20 @@ def build_stock_selection_quality_snapshot_from_training_manifest(
     if not start_yyyymmdd or not end_yyyymmdd:
         raise ValueError("manifest_missing_train_window_bounds_dates")
     unified_diag = _ensure_unified_ready_for_end_date(unified_root=unified, required_end_ymd=str(end_yyyymmdd))
+    replay_feature_cols = [
+        str(column)
+        for model_entry in model_entry_by_trader.values()
+        for column in _list_or_empty(model_entry.get("effective_feature_cols"))
+        if str(column)
+    ]
     stock_behavior_preflight = _ensure_stock_behavior_read_ready(
-        feature_cols=list(feature_cols),
+        feature_cols=replay_feature_cols,
         start_yyyymmdd=str(start_yyyymmdd),
         end_yyyymmdd=str(end_yyyymmdd),
     )
     shared_parts_by_trader, _shared_stats_by_trader = build_ssot_ranker_datasets_shared_scan(requests=requests, progress_callback=None)
     trader_payloads: dict[str, JsonDict] = {}
+    effective_feature_column_count_by_trader: JsonDict = {}
     for trader_type, model_entry in model_entry_by_trader.items():
         shared_parts = dict(shared_parts_by_trader.get(str(trader_type)) or {})
         if not shared_parts:
@@ -828,6 +845,22 @@ def build_stock_selection_quality_snapshot_from_training_manifest(
         model = bundle.get("model") if isinstance(bundle, dict) else None
         if model is None or not hasattr(model, "predict"):
             raise ValueError(f"invalid_model_bundle:{model_path.as_posix()}")
+        trader_feature_cols = [
+            str(value).strip()
+            for value in _list_or_empty(model_entry.get("effective_feature_cols"))
+            if str(value).strip()
+        ]
+        bundle_feature_cols = [
+            str(value).strip()
+            for value in _list_or_empty(bundle.get("feature_cols") if isinstance(bundle, dict) else None)
+            if str(value).strip()
+        ]
+        if bundle_feature_cols and bundle_feature_cols != trader_feature_cols:
+            raise ValueError(
+                "training_manifest_model_feature_contract_mismatch:"
+                f"trader={trader_type}:manifest_count={len(trader_feature_cols)}:"
+                f"bundle_count={len(bundle_feature_cols)}"
+            )
         parts_X = _dict_or_empty(shared_parts.get("parts_X"))
         score_parts: dict[str, list[np.ndarray]] = {}
         for split in include_splits:
@@ -835,7 +868,7 @@ def build_stock_selection_quality_snapshot_from_training_manifest(
             groups = [np.asarray(group, dtype=float) for group in _list_or_empty(parts_X.get(split_key))]
             score_parts[split_key] = [np.asarray(model.predict(group), dtype=float) for group in groups] if groups else []
         trader_payloads[str(trader_type)] = {
-            "feature_cols": list(feature_cols),
+            "feature_cols": list(trader_feature_cols),
             "parts_X": shared_parts.get("parts_X"),
             "group_symbols": shared_parts.get("group_symbols"),
             "group_sizes": shared_parts.get("group_sizes"),
@@ -844,6 +877,7 @@ def build_stock_selection_quality_snapshot_from_training_manifest(
             "future_max_drawdown_parts": shared_parts.get("future_max_drawdown_parts"),
             "score_parts": score_parts,
         }
+        effective_feature_column_count_by_trader[str(trader_type)] = int(len(trader_feature_cols))
     if not trader_payloads:
         raise ValueError("training_manifest_shared_scan_produced_no_payloads")
     manifest_name = resolved_manifest_path.stem
@@ -864,6 +898,7 @@ def build_stock_selection_quality_snapshot_from_training_manifest(
             "selected_traders": sorted(trader_payloads.keys()),
             "unified_latest_common_trade_date": str(unified_diag.get("latest_common_trade_date") or ""),
             "stock_behavior_read_preflight": dict(stock_behavior_preflight),
+            "effective_feature_column_count_by_trader": dict(effective_feature_column_count_by_trader),
         },
         topk=int(topk),
     )

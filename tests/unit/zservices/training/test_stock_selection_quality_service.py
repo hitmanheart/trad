@@ -351,7 +351,14 @@ def test_build_stock_selection_quality_snapshot_from_training_manifest(tmp_path,
     (raw_daily_dir / "20260326_stock_daily.csv").write_text("symbol,open\nS1,101\n", encoding="utf-8")
 
     model_path = models_dir / "stable__demo.pkl"
-    model_path.write_bytes(pickle.dumps({"model": _FakePredictModel()}))
+    model_path.write_bytes(
+        pickle.dumps(
+            {
+                "model": _FakePredictModel(),
+                "feature_cols": ["return_5d", "pe_ttm"],
+            }
+        )
+    )
     manifest_path = manifest_dir / "2026-03-26_lgbm_ranker_manifest__demo.json"
     manifest_path.write_text(
         json.dumps(
@@ -360,7 +367,7 @@ def test_build_stock_selection_quality_snapshot_from_training_manifest(tmp_path,
                 "feature_set_version": "stock_selection_features_v5",
                 "label_family_version": "label_v7",
                 "training_profile_id": "profile_demo",
-                "feature_cols": ["return_5d", "pe_ttm"],
+                "feature_cols": ["return_5d", "pe_ttm", "pb"],
                 "train_window_months": 18,
                 "val_window_months": 4,
                 "test_window_months": 4,
@@ -392,6 +399,7 @@ def test_build_stock_selection_quality_snapshot_from_training_manifest(tmp_path,
                         "label_version": "label_demo",
                         "label_family": "quality_guard_v2",
                         "horizon_days": 5,
+                        "effective_feature_cols": ["return_5d", "pe_ttm"],
                     }
                 ],
             },
@@ -460,6 +468,7 @@ def test_build_stock_selection_quality_snapshot_from_training_manifest(tmp_path,
 
     assert payload["source"] == "training_manifest_full_features"
     assert payload["metadata"]["source_manifest_name"] == manifest_path.name
+    assert payload["metadata"]["effective_feature_column_count_by_trader"] == {"stable": 2}
     assert stable["rank_ic_by_horizon"]["5d"]["sample_days"] == 2
     assert stable["rank_ic_by_horizon"]["60d"]["sample_days"] == 2
     assert stable["feature_group_ic_by_horizon"]["5d"]["ungrouped"]["feature_count"] == 2
@@ -495,7 +504,14 @@ def test_quality_rebuild_restores_universe_policy_without_changing_feature_contr
         "label_version_by_trader": {"trend": "label_demo"},
         "label_family_by_trader": {"trend": "raw_return_v1"},
         "horizon_days_by_trader": {"trend": 10},
-        "models": [{"trader_type": "trend", "success": True, "entry_delay_days": 1}],
+        "models": [
+            {
+                "trader_type": "trend",
+                "success": True,
+                "entry_delay_days": 1,
+                "effective_feature_cols": ["return_5d"],
+            }
+        ],
     }
 
     requests, _models, feature_cols = _build_shared_requests_from_manifest(
@@ -506,7 +522,7 @@ def test_quality_rebuild_restores_universe_policy_without_changing_feature_contr
     cfg = requests[0].cfg
     assert feature_cols == ["return_5d", "avg_amount_60d"]
     assert cfg.feature_set_version == "stock_selection_features_v11_1_energy_profile_trader_specific"
-    assert cfg.feature_cols == ("return_5d", "avg_amount_60d")
+    assert cfg.feature_cols == ("return_5d",)
     assert cfg.universe_policy_id == "historical_stock_pool_v1"
     assert cfg.stock_pool_avg_amount_threshold_wan == 5000.0
 
