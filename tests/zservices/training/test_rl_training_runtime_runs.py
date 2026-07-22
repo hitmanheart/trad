@@ -1722,6 +1722,57 @@ def test_rl_training_runtime_smoke_mode_keeps_requested_budget_even_when_continu
     assert int((second_meta or {}).get("stage2_timesteps_effective") or 0) == 8
 
 
+def test_rl_training_runtime_smoke_mode_never_promotes_forced_positive_decision(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    symbols = ["000001.SZ", "000002.SZ"]
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        symbols=symbols,
+        candidate_symbols_by_trader={"stable": symbols},
+    )
+    monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_eval_flow_helpers._evaluate_promotion_decision",
+        lambda **_kwargs: {
+            "decision": "promote_initial_incumbent",
+            "promoted": True,
+            "reason": "forced_positive_decision",
+            "decision_reasons": ["forced_positive_decision"],
+            "challenger_artifact_id": "forced",
+            "challenger_compare_summary": {},
+            "challenger_compare_score": 0.0,
+            "compare_score_formula": {},
+            "rollback_ready": True,
+        },
+    )
+
+    result = _run_training_runtime_job(
+        trader_type="stable",
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=12,
+        stage1_timesteps=16,
+        stage2_timesteps=8,
+        extra_metadata=_build_smoke_continue_disabled_metadata(),
+    )
+
+    assert result.get("success") is True
+    manifest = json.loads(Path(str(result.get("manifest_path"))).read_text(encoding="utf-8"))
+    compare = _dict_payload((manifest.get("metrics") or {}).get("compare"))
+    decision = _dict_payload(compare.get("promotion_decision"))
+    challenger_summary = _dict_payload(compare.get("challenger_summary"))
+    formal_reference_eval = _dict_payload(challenger_summary.get("formal_reference_eval"))
+    assert str(decision.get("decision") or "") == "keep_incumbent"
+    assert bool(decision.get("promoted")) is False
+    assert str(decision.get("reason") or "") == "smoke_precheck_not_promotion_evidence"
+    assert bool(decision.get("smoke_precheck_would_promote")) is True
+    assert str(formal_reference_eval.get("status") or "") == "not_run"
+    assert not (Path(str(result.get("manifest_path"))).parent / "formal_reference_eval").exists()
+
+
 def test_resolve_incumbent_candidate_ignores_bootstrap_and_uses_fallback_best(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

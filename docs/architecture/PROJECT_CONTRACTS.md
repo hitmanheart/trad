@@ -2336,6 +2336,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
             - 训练结果可以用于评估"某个 observation 值不值得保留"；
             - 训练结果不得反向决定 observation 版本规则、freeze 纪律或 schema 升级规则。人话：效果好不好可以复盘，但版本规则不能靠事后拍脑袋改。
           - `d1_observation_v11_global_market_env_candidate` 是唯一允许的 597 维去冗余候选：不新增市场字段、不改变市场日级事实来源或缺失语义；仅把 `seat_portfolio_v1` 中每个真实/补位 slot 重复的 16 个 raw MarketEnv facts 改为从第一个非补位 active slot 读取一次，固定置于全部 slot block 之后、seat summary 之前。v11 固定为 485 维，manifest / observation_contract 必须留痕 `market_env_placement=seat_global_once_v1`、`market_env_global_source=first_active_slot_v1`、16 个 feature names、覆盖与缺失语义；找不到真实 active slot 时这 16 维全为 0，禁止静默回填标签或其他 slot。它只用于 research-only shadow / challenger，默认四席正式 schema 仍是 `d1_observation_v10_3_raw_env_sector_facts`；不得修改正式默认、registry、资金、订单或 serving 接纳规则。只有同窗 formal compare 的双 seed 证据通过后，才可另开正式迁移任务。
+          - v11 启动前必须做真实候选池 `seat-step` 交易日对齐审计：同一 `current_step` 的全部 active slot 必须对应同一交易日，且 16 维已注入 MarketEnv 向量完全相同；任一项不满足即为 `seat_calendar_alignment_blocked`，禁止训练。2026-07-22 trend 当前冻结候选的只读审计已发现 3,642 个 seat-step 中 68 个不一致，原因是停牌/缺失行使个别 slot 前移到未来交易日；因此 v11 当前阻断。不得用第一个 slot 覆盖其他日期、伪造停牌日价格/成交量，或按完整未来窗口过滤/重抽股票来绕过。应先以正式可交易性同源、无未来信息的统一交易日语义修复 `seat_portfolio_v1` 训练时间轴，再重新审计；此修复不得改变正式 serving 或既有冠军。
         - 自 `2026-03-15` 起，训练入口还必须显式声明 `env_family`；当前正式允许值为：
           - `seat_portfolio_v1`：正式席位级多资产环境。
           - 人话：以后说"这次 RL 训练升级了没有"，不能只看 observation，还要看是不是已经切到真钱语境更强的环境家族。
@@ -2830,6 +2831,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
     - `per_symbol: {symbol: {loss_pct, severity, sell_fraction, trend_evidence, reason}}`
     - `data_warnings: list[str]`
 - RL 训练环境对齐边界（稳定契约）
+  - `zservices/training/rl_training_runtime_market_env.py::_align_symbol_map_to_market_calendar(...)` 是训练侧唯一的 seat 时间轴对齐实现：以已加载的 MarketEnv 真实交易日为日历，起点取所有已加载标的最晚首个真实 bar；中间或末尾缺失 bar 只可前填过去已知价格用于估值，并写 `rl_real_trading_bar=false / rl_calendar_stale_days`、强制 `volume=0`。不得后填、伪造可成交 bar、改原始 OHLCV 缓存或另建平行 calendar 对齐链；既有 `check_tradability_from_snapshot(...)` 的 `volume<=0` 规则负责阻断合成行成交。
   - `zservices/training/rl_training_runtime_seat_env.py::_SeatPortfolioEnv` 只能复用 `evaluate_stop_loss_signal(...)` 的只读单票事实，不得复制阈值梯度、不得搬入 `apply_trading_policy` 的完整计划裁剪、订单构建或任何 latest/history 写盘逻辑。
   - 对已有成本价和持仓的席位，若该事实返回 `signal=stop_loss` 与有效 `sell_fraction`，训练环境必须在构造买卖请求前把有效目标仓位限制为：`effective_target_position_ratio <= current_position_ratio * (1 - sell_fraction)`。RL 可以主动减仓到更低目标，但不得在该止损事实下持有超过上限或继续加仓。
   - 训练环境仍须经过既有涨跌停、停牌、T+1、现金和整手约束；受这些执行约束阻断时不得伪造已卖出，但同一步也不得因此重新生成加仓请求。

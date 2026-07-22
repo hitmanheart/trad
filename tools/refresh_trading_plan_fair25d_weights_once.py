@@ -14,6 +14,14 @@ from typing import Any
 FORMAL_TEAM_TRADER_TYPES = ["stable", "trend", "opportunistic", "explorer"]
 
 
+def _bootstrap_cli_services() -> None:
+    """Register the standard DI lifecycle services for this standalone writer."""
+    from bootstrap_app_services import register_di_lifecycle_services
+    from zinfra.di.bootstrap import get_container
+
+    register_di_lifecycle_services(get_container())
+
+
 def _dict_or_empty(value: object) -> dict[str, Any]:
     return dict(value) if isinstance(value, dict) else {}
 
@@ -58,6 +66,7 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    _bootstrap_cli_services()
     from zservices.trading.trading_plan_generation_service import (
         load_trader_weights_from_offline_eval,
         try_build_trading_plan_generation_config_from_ssot,

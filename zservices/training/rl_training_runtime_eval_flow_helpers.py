@@ -1805,6 +1805,7 @@ def run_post_training_eval_flow(
             reward_mode_uses_rate_only_fee_reward_fn=reward_mode_uses_rate_only_fee_reward_fn,
             diagnostic_exceptions=diagnostic_exceptions,
         )
+    is_smoke_precheck = str(training_mode) == "smoke_precheck"
     trader_window_eval_metrics: dict[str, JsonDict] = {}
     eval_started = time.perf_counter()
     long_eval_started = time.perf_counter()
@@ -1831,29 +1832,30 @@ def run_post_training_eval_flow(
         episodes=int(eval_episodes),
         selection_mode=str(selection_mode),
     )
-    trader_window_keep_days = (
-        4, 5, 6,
-        8, 9, 10, 11, 12,
-        18, 19, 20, 21, 22,
-        55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65,
-    )
-    for idx, keep_days in enumerate(trader_window_keep_days, start=1):
-        eval_map_window, _window_stats = clip_symbol_map_to_recent_window_fn(
-            holdout_map if holdout_map else fine_map_effective,
-            keep_days=int(keep_days),
-            min_rows_required=int(min_rows_required),
+    if not is_smoke_precheck:
+        trader_window_keep_days = (
+            4, 5, 6,
+            8, 9, 10, 11, 12,
+            18, 19, 20, 21, 22,
+            55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65,
         )
-        if not eval_map_window:
-            eval_map_window = dict(holdout_map_effective if holdout_map_effective else fine_map_effective)
-        window_metrics = _run_eval_with_common(
-            seed0=seed + 199 + idx,
-            eval_symbol_map=eval_map_window,
-        )
-        trader_window_eval_metrics[f"window_{int(keep_days)}d"] = {
-            "label": f"{int(keep_days)}d",
-            "window_days": int(keep_days),
-            "metrics": dict(window_metrics),
-        }
+        for idx, keep_days in enumerate(trader_window_keep_days, start=1):
+            eval_map_window, _window_stats = clip_symbol_map_to_recent_window_fn(
+                holdout_map if holdout_map else fine_map_effective,
+                keep_days=int(keep_days),
+                min_rows_required=int(min_rows_required),
+            )
+            if not eval_map_window:
+                eval_map_window = dict(holdout_map_effective if holdout_map_effective else fine_map_effective)
+            window_metrics = _run_eval_with_common(
+                seed0=seed + 199 + idx,
+                eval_symbol_map=eval_map_window,
+            )
+            trader_window_eval_metrics[f"window_{int(keep_days)}d"] = {
+                "label": f"{int(keep_days)}d",
+                "window_days": int(keep_days),
+                "metrics": dict(window_metrics),
+            }
     trader_window_band_eval_metrics = _build_trader_window_band_eval_metrics(
         trader_window_eval_metrics=trader_window_eval_metrics
     )
@@ -1943,6 +1945,17 @@ def run_post_training_eval_flow(
         promotion_decision=dict(promotion_decision),
         observation_schema_lifecycle=str(meta.get("observation_schema_lifecycle") or ""),
     )
+    if is_smoke_precheck:
+        # Smoke validates that a candidate can train and roll out; it never supplies promotion evidence.
+        smoke_would_promote = bool(promotion_decision.get("promoted"))
+        promotion_decision = {
+            **dict(promotion_decision),
+            "decision": "keep_incumbent",
+            "promoted": False,
+            "reason": "smoke_precheck_not_promotion_evidence",
+            "decision_reasons": ["smoke_precheck_not_promotion_evidence"],
+            "smoke_precheck_would_promote": smoke_would_promote,
+        }
     bootstrap_incumbent_decision = evaluate_bootstrap_incumbent_decision_fn(
         incumbent_candidate=incumbent_candidate,
         incumbent_source=str(incumbent_source or ""),
@@ -1998,95 +2011,101 @@ def run_post_training_eval_flow(
     record_timing("artifact_save", artifact_save_started)
     promotion_decision["challenger_artifact_id"] = str(artifact_id)
     bootstrap_incumbent_decision["challenger_artifact_id"] = str(artifact_id)
-    formal_reference_eval_sidecar = _build_formal_reference_eval_sidecar_contract(
-        run_dir=run_dir,
-        run_id=str(run_id),
-        trader_type=str(tt),
-        as_of_date=str(as_of_date),
-        artifact_id=str(artifact_id),
-        challenger_compare_summary=dict(challenger_compare_summary),
-        challenger_compare_score=float(challenger_compare_score),
-        promotion_decision=dict(promotion_decision),
-        compatibility_signature=dict(compatibility_signature),
-        selection_as_of_date=str(meta.get("candidate_snapshot_as_of_date") or ""),
-        model_artifact_store_base_dir=str(meta.get("model_artifact_store_base_dir") or ""),
-        formal_candidate_snapshot_binding=(
-            _dict_value(meta, "formal_candidate_snapshot_binding")
-        ),
-    )
-    sidecar_request_path = _resolve_existing_path(str(formal_reference_eval_sidecar.get("request_path") or ""))
-    if isinstance(sidecar_request_path, Path):
-        executed_formal_reference_eval = _execute_formal_reference_eval_sidecar(
-            runtime_dir=run_dir.parent.parent if len(run_dir.parents) >= 2 else Path("runtime_data"),
-            request_path=sidecar_request_path,
+    formal_reference_eval_sidecar: JsonDict = {
+        "status": "not_run",
+        "reason": "smoke_precheck_not_promotion_evidence",
+        "facts_only": True,
+    }
+    if not is_smoke_precheck:
+        formal_reference_eval_sidecar = _build_formal_reference_eval_sidecar_contract(
+            run_dir=run_dir,
+            run_id=str(run_id),
             trader_type=str(tt),
+            as_of_date=str(as_of_date),
             artifact_id=str(artifact_id),
+            challenger_compare_summary=dict(challenger_compare_summary),
+            challenger_compare_score=float(challenger_compare_score),
+            promotion_decision=dict(promotion_decision),
+            compatibility_signature=dict(compatibility_signature),
+            selection_as_of_date=str(meta.get("candidate_snapshot_as_of_date") or ""),
+            model_artifact_store_base_dir=str(meta.get("model_artifact_store_base_dir") or ""),
+            formal_candidate_snapshot_binding=(
+                _dict_value(meta, "formal_candidate_snapshot_binding")
+            ),
         )
-        if str(executed_formal_reference_eval.get("status") or "") == "executed":
-            paired_incumbent_raw = executed_formal_reference_eval.get("incumbent_compare_candidate")
-            current_fair_incumbent_candidate = (
-                dict(paired_incumbent_raw)
-                if isinstance(paired_incumbent_raw, dict)
-                else _build_formal_reference_compare_candidate(
-                    runtime_dir=run_dir.parent.parent if len(run_dir.parents) >= 2 else Path("runtime_data"),
-                    trader_type=str(tt),
-                    as_of_date=str(as_of_date),
-                )
+        sidecar_request_path = _resolve_existing_path(str(formal_reference_eval_sidecar.get("request_path") or ""))
+        if isinstance(sidecar_request_path, Path):
+            executed_formal_reference_eval = _execute_formal_reference_eval_sidecar(
+                runtime_dir=run_dir.parent.parent if len(run_dir.parents) >= 2 else Path("runtime_data"),
+                request_path=sidecar_request_path,
+                trader_type=str(tt),
+                artifact_id=str(artifact_id),
             )
-            compare_summary_raw = executed_formal_reference_eval.get("compare_summary")
-            challenger_compare_summary = dict(
-                compare_summary_raw if isinstance(compare_summary_raw, dict) else challenger_compare_summary
-            )
-            effective_compare_incumbent_candidate = (
-                dict(current_fair_incumbent_candidate)
-                if isinstance(current_fair_incumbent_candidate, dict)
-                else effective_compare_incumbent_candidate
-            )
-            if isinstance(effective_compare_incumbent_candidate, dict):
-                optimization_context = dict(optimization_context or {})
-                optimization_context["compare_baseline_as_of_date"] = str(
-                    executed_formal_reference_eval.get("compare_window_end") or as_of_date
+            if str(executed_formal_reference_eval.get("status") or "") == "executed":
+                paired_incumbent_raw = executed_formal_reference_eval.get("incumbent_compare_candidate")
+                current_fair_incumbent_candidate = (
+                    dict(paired_incumbent_raw)
+                    if isinstance(paired_incumbent_raw, dict)
+                    else _build_formal_reference_compare_candidate(
+                        runtime_dir=run_dir.parent.parent if len(run_dir.parents) >= 2 else Path("runtime_data"),
+                        trader_type=str(tt),
+                        as_of_date=str(as_of_date),
+                    )
                 )
-                optimization_context["compare_baseline_source"] = str(
-                    executed_formal_reference_eval.get("evidence_source")
-                    or "formal_current_fairness_replay"
+                compare_summary_raw = executed_formal_reference_eval.get("compare_summary")
+                challenger_compare_summary = dict(
+                    compare_summary_raw if isinstance(compare_summary_raw, dict) else challenger_compare_summary
                 )
-                optimization_context["compare_baseline_artifact_id"] = str(
-                    effective_compare_incumbent_candidate.get("artifact_id") or ""
+                effective_compare_incumbent_candidate = (
+                    dict(current_fair_incumbent_candidate)
+                    if isinstance(current_fair_incumbent_candidate, dict)
+                    else effective_compare_incumbent_candidate
                 )
-                optimization_context["compare_baseline_manifest_path"] = str(
-                    effective_compare_incumbent_candidate.get("manifest_path") or ""
-                )
-                optimization_context["optimization_summary_line"] = _build_optimization_summary_line(
-                    lane=str(optimization_context.get("optimization_lane") or "baseline"),
-                    pack_id=str(optimization_context.get("optimization_pack_id") or ""),
-                    compare_baseline_run_id=(
-                        str(optimization_context.get("compare_baseline_run_id") or "") or None
-                    ),
-                    compare_baseline_artifact_id=(
-                        str(optimization_context.get("compare_baseline_artifact_id") or "") or None
-                    ),
-                )
-            promotion_decision = _evaluate_promotion_decision(
-                challenger_artifact_id=str(model_key),
-                challenger_summary=dict(challenger_compare_summary),
-                incumbent_candidate=effective_compare_incumbent_candidate,
-                compare_cfg=compare_cfg,
-                training_release_lane=str(meta.get("training_release_lane") or ""),
-                release_gate_version=str(meta.get("scratch_challenger_replace_gate_version") or ""),
-                relative_cross_seed_context=_build_relative_cross_seed_context(
-                    meta=meta,
-                    trader_type=str(tt),
-                    as_of_date=str(as_of_date),
-                    seed=int(seed),
+                if isinstance(effective_compare_incumbent_candidate, dict):
+                    optimization_context = dict(optimization_context or {})
+                    optimization_context["compare_baseline_as_of_date"] = str(
+                        executed_formal_reference_eval.get("compare_window_end") or as_of_date
+                    )
+                    optimization_context["compare_baseline_source"] = str(
+                        executed_formal_reference_eval.get("evidence_source")
+                        or "formal_current_fairness_replay"
+                    )
+                    optimization_context["compare_baseline_artifact_id"] = str(
+                        effective_compare_incumbent_candidate.get("artifact_id") or ""
+                    )
+                    optimization_context["compare_baseline_manifest_path"] = str(
+                        effective_compare_incumbent_candidate.get("manifest_path") or ""
+                    )
+                    optimization_context["optimization_summary_line"] = _build_optimization_summary_line(
+                        lane=str(optimization_context.get("optimization_lane") or "baseline"),
+                        pack_id=str(optimization_context.get("optimization_pack_id") or ""),
+                        compare_baseline_run_id=(
+                            str(optimization_context.get("compare_baseline_run_id") or "") or None
+                        ),
+                        compare_baseline_artifact_id=(
+                            str(optimization_context.get("compare_baseline_artifact_id") or "") or None
+                        ),
+                    )
+                promotion_decision = _evaluate_promotion_decision(
+                    challenger_artifact_id=str(model_key),
+                    challenger_summary=dict(challenger_compare_summary),
                     incumbent_candidate=effective_compare_incumbent_candidate,
-                ),
-            )
-            promotion_decision["formal_reference_eval_recomputed"] = True
-            promotion_decision["formal_reference_eval_compare_window_end"] = str(
-                executed_formal_reference_eval.get("compare_window_end") or ""
-            )
-            formal_reference_eval_sidecar = dict(executed_formal_reference_eval)
+                    compare_cfg=compare_cfg,
+                    training_release_lane=str(meta.get("training_release_lane") or ""),
+                    release_gate_version=str(meta.get("scratch_challenger_replace_gate_version") or ""),
+                    relative_cross_seed_context=_build_relative_cross_seed_context(
+                        meta=meta,
+                        trader_type=str(tt),
+                        as_of_date=str(as_of_date),
+                        seed=int(seed),
+                        incumbent_candidate=effective_compare_incumbent_candidate,
+                    ),
+                )
+                promotion_decision["formal_reference_eval_recomputed"] = True
+                promotion_decision["formal_reference_eval_compare_window_end"] = str(
+                    executed_formal_reference_eval.get("compare_window_end") or ""
+                )
+                formal_reference_eval_sidecar = dict(executed_formal_reference_eval)
     challenger_compare_summary["formal_reference_eval"] = dict(formal_reference_eval_sidecar)
     raw_evaluation_alignment_review = challenger_compare_summary.get("evaluation_alignment_review")
     evaluation_alignment_review = (

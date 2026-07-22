@@ -89,6 +89,7 @@
 - 旧流水追溯看 Git 历史、runtime JSON、正式 brief/review 和已落盘 reports；本文档不保存逐轮 Docker 命令和单次窗口数字。
 - 若说不清`谁生产、谁消费、谁受影响`，停止高影响编码。
 - 当前唯一允许探索的 observation 结构候选是 `d1_observation_v11_global_market_env_candidate`：它只压缩 v10.3 在 8 个 slot 重复的同日 16 个 raw MarketEnv facts，固定从第一个非补位 active slot 读取一次，维度由 597 降至 485。它是 research-only，必须带 manifest/contract 位置与缺失留痕，正式 serving 继续只接纳 v10.3；任何晋级都须另行完成同窗双 seed formal compare。
+- v11 的前提不是“字段来自同一市场表”，而是每个 active slot 在同一 `current_step` 真正处于同一交易日。训练侧现已在 MarketEnv 接合点按真实市场日历统一各 slot：停牌/缺失日只前填过去已知价格用于估值，强制 `volume=0` 并复用既有可交易性检查阻断成交；不得后填、伪造价格或用未来缺失筛股。每次变更后须以冻结真实输入及确定性 seat 抽样复验同日一致。v11 仍为 `research_only_observation_equivalence_pending`，不得训练、不得影响正式 serving/冠军，直到完成独立的 observation 等价验证。
 - 若只是在补说明、补清单、补读板，却不能产生代码行为、消费者迁移、输入输出调整、配置契约切换或测试验证，停止扩写材料。
 - 若要删除共享字段，必须先证明所有正式消费者已迁移，且 `target_position / action_hint / orders / positions` 等无差异 fixture 通过。
 

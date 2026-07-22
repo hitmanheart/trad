@@ -714,6 +714,95 @@ def _build_market_env_feature_frame(
     }
 
 
+def _align_symbol_map_to_market_calendar(
+    *,
+    symbol_map: dict[str, pd.DataFrame],
+    market_env_frame: pd.DataFrame,
+) -> tuple[dict[str, pd.DataFrame], JsonDict]:
+    """Align every symbol to one market calendar without inventing a tradable bar.
+
+    The seat environment advances by row offset.  A suspended symbol therefore cannot
+    keep its shorter native index: after a missing date it would otherwise read a later
+    real bar than the other slots at the same environment step.  Synthetic rows are
+    forward-filled from already-known facts for mark-to-market only and have zero volume,
+    so the canonical tradability check rejects them.
+    """
+    if not isinstance(market_env_frame, pd.DataFrame) or market_env_frame.empty:
+        return dict(symbol_map), {"status": "skipped", "reason": "market_calendar_empty"}
+
+    try:
+        market_calendar = pd.DatetimeIndex(pd.to_datetime(market_env_frame.index, errors="coerce"))
+    except (TypeError, ValueError, OverflowError):
+        return dict(symbol_map), {"status": "skipped", "reason": "market_calendar_invalid"}
+    market_calendar = market_calendar[~market_calendar.isna()].normalize().drop_duplicates().sort_values()
+    valid_frames = [
+        df
+        for df in symbol_map.values()
+        if isinstance(df, pd.DataFrame) and not df.empty and isinstance(df.index, pd.DatetimeIndex)
+    ]
+    if market_calendar.empty or not valid_frames:
+        return dict(symbol_map), {"status": "skipped", "reason": "symbol_map_empty"}
+
+    start = max(pd.Timestamp(df.index.min()).normalize() for df in valid_frames)
+    end = min(
+        pd.Timestamp(market_calendar.max()).normalize(),
+        max(pd.Timestamp(df.index.max()).normalize() for df in valid_frames),
+    )
+    calendar = market_calendar[(market_calendar >= start) & (market_calendar <= end)]
+    if calendar.empty:
+        return dict(symbol_map), {"status": "skipped", "reason": "market_calendar_no_overlap"}
+
+    out_map: dict[str, pd.DataFrame] = {}
+    synthetic_rows = 0
+    stale_symbols = 0
+    max_stale_days = 0
+    for sym, raw_df in symbol_map.items():
+        if not isinstance(raw_df, pd.DataFrame) or raw_df.empty:
+            out_map[str(sym)] = raw_df
+            continue
+        df = raw_df.copy()
+        if not isinstance(df.index, pd.DatetimeIndex):
+            df.index = pd.to_datetime(df.index, errors="coerce")
+        df = df.loc[~df.index.isna()].copy()
+        df.index = pd.DatetimeIndex(df.index).normalize()
+        df = df.loc[~df.index.duplicated(keep="last")].sort_index()
+        real_index = df.index.intersection(calendar)
+        if real_index.empty:
+            out_map[str(sym)] = raw_df
+            continue
+
+        aligned = df.reindex(calendar)
+        synthetic_mask = ~aligned.index.isin(real_index)
+        # Only synthetic rows receive past facts.  Existing rows retain their source values.
+        carried = aligned.ffill()
+        if bool(np.any(synthetic_mask)):
+            aligned.loc[synthetic_mask, :] = carried.loc[synthetic_mask, :]
+            for activity_col in ("volume", "amount", "vol"):
+                if activity_col in aligned.columns:
+                    aligned.loc[synthetic_mask, activity_col] = 0.0
+        real_bar = pd.Series(~synthetic_mask, index=aligned.index, dtype=bool)
+        stale_days = (~real_bar).groupby(real_bar.cumsum()).cumsum().astype(int)
+        aligned["rl_real_trading_bar"] = real_bar
+        aligned["rl_calendar_stale_days"] = stale_days
+        out_map[str(sym)] = aligned
+        synthesized = int(synthetic_mask.sum())
+        synthetic_rows += synthesized
+        stale_symbols += int(synthesized > 0)
+        max_stale_days = max(max_stale_days, int(stale_days.max()) if len(stale_days) else 0)
+
+    return out_map, {
+        "status": "aligned",
+        "alignment_version": "market_calendar_ffill_no_backfill_v1",
+        "calendar_start": str(calendar.min().date()),
+        "calendar_end": str(calendar.max().date()),
+        "calendar_rows": int(len(calendar)),
+        "symbols": int(len(out_map)),
+        "synthetic_rows": int(synthetic_rows),
+        "stale_symbol_count": int(stale_symbols),
+        "max_calendar_stale_days": int(max_stale_days),
+    }
+
+
 def _attach_market_env_feature_frame_to_symbol_map(
     *,
     symbol_map: dict[str, pd.DataFrame],
@@ -729,6 +818,10 @@ def _attach_market_env_feature_frame_to_symbol_map(
     )
 
     market_env_frame = _ensure_market_env_probability_feature_columns(market_env_frame)
+    symbol_map, calendar_alignment_diag = _align_symbol_map_to_market_calendar(
+        symbol_map=symbol_map,
+        market_env_frame=market_env_frame,
+    )
     if bool(enable_market_env_raw_facts):
         market_env_frame = _ensure_raw_market_feature_columns(market_env_frame)
     raw_breadth_diag: JsonDict = {}
@@ -796,6 +889,7 @@ def _attach_market_env_feature_frame_to_symbol_map(
         "raw_breadth_history_status": str(raw_breadth_diag.get("status") or "") if bool(enable_market_env_raw_breadth) else "",
         "probe_feature_count": int(len(probe_cols)),
         "probe_nonnull_ratio": float(probe_nonnull_rows / (total_rows * len(probe_cols))) if total_rows > 0 and probe_cols else 0.0,
+        "calendar_alignment": dict(calendar_alignment_diag),
         **dict(raw_breadth_diag),
     }
 

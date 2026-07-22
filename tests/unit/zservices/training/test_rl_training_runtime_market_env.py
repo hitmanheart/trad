@@ -233,6 +233,70 @@ def test_attach_market_env_feature_frame_to_symbol_map_supports_raw_env_facts(
     assert str(diag["market_env_feature_mode"]) == "raw_env_facts"
 
 
+def test_attach_market_env_feature_frame_aligns_suspended_symbol_without_future_bar(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.training import rl_training_runtime_market_env as mod
+
+    calendar = pd.to_datetime(["2026-01-10", "2026-01-11", "2026-01-12", "2026-01-13"])
+    frame = pd.DataFrame(
+        {"market_env_probability_missing_flag": [0.1, 0.2, 0.3, 0.4]},
+        index=calendar,
+    )
+    symbol_map = {
+        "active": pd.DataFrame(
+            {"open": [10.0, 11.0, 12.0, 13.0], "close": [10.0, 11.0, 12.0, 13.0], "volume": [100.0] * 4},
+            index=calendar,
+        ),
+        "suspended": pd.DataFrame(
+            {"open": [20.0, 22.0], "close": [20.0, 22.0], "volume": [100.0, 100.0]},
+            index=pd.to_datetime(["2026-01-10", "2026-01-12"]),
+        ),
+    }
+
+    out_map, diag = mod._attach_market_env_feature_frame_to_symbol_map(
+        symbol_map=symbol_map,
+        market_env_frame=frame,
+        probe_feature_names=None,
+    )
+
+    active = out_map["active"]
+    suspended = out_map["suspended"]
+    assert active.index.equals(suspended.index)
+    assert active.index.equals(calendar)
+    assert float(suspended.loc[pd.Timestamp("2026-01-11"), "close"]) == 20.0
+    assert float(suspended.loc[pd.Timestamp("2026-01-11"), "volume"]) == 0.0
+    assert bool(suspended.loc[pd.Timestamp("2026-01-11"), "rl_real_trading_bar"]) is False
+    assert int(suspended.loc[pd.Timestamp("2026-01-11"), "rl_calendar_stale_days"]) == 1
+    assert float(suspended.loc[pd.Timestamp("2026-01-13"), "close"]) == 22.0
+    assert float(suspended.loc[pd.Timestamp("2026-01-13"), "volume"]) == 0.0
+    assert list(active["market_env_probability_missing_flag"]) == list(suspended["market_env_probability_missing_flag"])
+    assert str(diag["calendar_alignment"]["status"]) == "aligned"
+
+
+def test_market_calendar_alignment_drops_leading_dates_instead_of_backfilling() -> None:
+    from zservices.training import rl_training_runtime_market_env as mod
+
+    frame = pd.DataFrame(
+        {"market_env_probability_missing_flag": [0.0, 0.0, 0.0]},
+        index=pd.to_datetime(["2026-01-10", "2026-01-11", "2026-01-12"]),
+    )
+    aligned, diag = mod._align_symbol_map_to_market_calendar(
+        symbol_map={
+            "late_listing": pd.DataFrame(
+                {"close": [7.0, 8.0], "volume": [100.0, 100.0]},
+                index=pd.to_datetime(["2026-01-11", "2026-01-12"]),
+            )
+        },
+        market_env_frame=frame,
+    )
+
+    out = aligned["late_listing"]
+    assert list(out.index) == list(pd.to_datetime(["2026-01-11", "2026-01-12"]))
+    assert float(out.iloc[0]["close"]) == 7.0
+    assert int(diag["synthetic_rows"]) == 0
+
+
 def test_attach_market_env_feature_frame_to_symbol_map_supports_raw_env_facts_with_breadth(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
