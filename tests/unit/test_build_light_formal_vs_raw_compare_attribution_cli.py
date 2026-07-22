@@ -55,16 +55,32 @@ def test_generate_light_formal_vs_raw_compare_attribution_builds_reason_and_carr
                 {
                     "symbol": "AAA",
                     "target_position": 0.2,
+                    "local_intended_target_position_before_position_sizing": 0.1,
+                    "local_action_intent_before_h3_team_gate_orders": "hold",
+                    "seat_action_mode": "held_keep",
+                    "signal_action": "hold",
                     "source_traders": ["policy_hold_carry_forward"],
                     "override_reason": "trading_policy_hold_carry_forward_without_exit_signal",
                 },
                 {
                     "symbol": "BBB",
                     "target_position": 0.1,
+                    "local_intended_target_position_before_position_sizing": 0.2,
+                    "local_action_intent_before_h3_team_gate_orders": "increase",
+                    "seat_action_mode": "active_buy",
+                    "signal_action": "buy",
                     "source_traders": ["trend"],
                     "override_reason": "trading_policy_max_position_size_cap",
                 },
-            ]
+            ],
+            "trading_plan": {
+                "orders": [
+                    {
+                        "symbol": "BBB",
+                        "action": "buy",
+                    }
+                ]
+            },
         },
     )
     _write_json(
@@ -215,6 +231,14 @@ def test_generate_light_formal_vs_raw_compare_attribution_builds_reason_and_carr
     assert aging["oldest_lot_trading_day_age"]["max"] == 4
     assert aging["latest_buy_threshold_counts"]["gt_5"] == 0
     assert (sandbox / "light_formal_vs_raw_compare_attribution_last.json").exists()
+    behavior = out["behavior_path_attribution"]
+    assert behavior["formal_signal_row_count"] == 2
+    assert behavior["local_action_counts"] == {"hold": 1, "increase": 1}
+    assert behavior["target_effect_counts"] == {
+        "formal_above_local": 1,
+        "formal_trims_below_local": 1,
+    }
+    assert behavior["formal_order_outcome_counts"] == {"buy": 1, "no_formal_order": 1}
 
 
 def test_build_light_formal_vs_raw_compare_attribution_cli_reports_success(

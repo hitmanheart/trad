@@ -591,8 +591,16 @@ def test_fair25d_production_insufficient_uses_research_current_incumbents_fallba
 ) -> None:
     """Production fair25d is preferred, but insufficient evidence can use research fair25d."""
     from zservices.trading import trading_plan_generation_service as m
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_arbitration_weights as weights_module,
+    )
 
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        weights_module,
+        "_current_research_fair25d_request_fingerprint",
+        lambda **_kwargs: "current-fingerprint",
+    )
 
     production_path = tmp_path / "production_offline_eval_missing_effective_25d.json"
     production_results = {}
@@ -704,6 +712,7 @@ def test_fair25d_production_insufficient_uses_research_current_incumbents_fallba
         {
             "status": "ok",
             "phase": "finished",
+            "request_fingerprint": "current-fingerprint",
             "alignment_mode": "formal-current",
             "request": {
                 "end_date": "2026-02-14",
@@ -752,6 +761,45 @@ def test_fair25d_production_insufficient_uses_research_current_incumbents_fallba
     assert persisted["mode"] == "offline_eval_applied"
     assert persisted["meta"]["evidence_source"] == "research_current_incumbents_fair25d"
     assert persisted["meta"]["source_meta"]["offline_eval_report_path"] == str(research_offline_path.as_posix())
+    assert persisted["meta"]["source_meta"]["request_fingerprint"] == "current-fingerprint"
+
+    newer_runtime_path = (
+        tmp_path
+        / "runtime_data"
+        / "production_aligned_replay_runtime__research_current_incumbents_fair25d_20260214_stable_promoted.json"
+    )
+    newer_payload = json.loads(runtime_path.read_text(encoding="utf-8"))
+    newer_payload["request_fingerprint"] = "current-fingerprint"
+    _write_json(newer_runtime_path, newer_payload)
+
+    weights_last_path.unlink()
+    weights, diag = m.load_trader_weights_from_offline_eval(  # noqa: SLF001
+        cfg=cfg,
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        as_of_date="2026-02-14",
+        market_env_trader_suggestions=None,
+    )
+
+    assert str(_require_mapping(diag)["evidence_source"]) == "research_current_incumbents_fair25d"
+    persisted = json.loads(weights_last_path.read_text(encoding="utf-8"))
+    assert persisted["meta"]["source_meta"]["runtime_path"] == str(newer_runtime_path.relative_to(tmp_path).as_posix())
+    assert float(weights["opportunistic"]) > float(weights["explorer"])
+
+    for candidate_path in (runtime_path, newer_runtime_path):
+        candidate_payload = json.loads(candidate_path.read_text(encoding="utf-8"))
+        candidate_payload["request_fingerprint"] = "stale-fingerprint"
+        _write_json(candidate_path, candidate_payload)
+    weights_last_path.unlink()
+    weights, diag = m.load_trader_weights_from_offline_eval(  # noqa: SLF001
+        cfg=cfg,
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        as_of_date="2026-02-14",
+        market_env_trader_suggestions=None,
+    )
+
+    assert weights == {"stable": 0.25, "trend": 0.25, "opportunistic": 0.25, "explorer": 0.25}
+    fallback_attempt = _require_mapping(_require_mapping(diag)["research_fair25d_fallback_attempt"])
+    assert fallback_attempt["reason"] == "research_fair25d_current_incumbents_fingerprint_mismatch"
 
 
 def test_research_fair25d_plan_contract_rejects_invalid_canonical_plan(tmp_path: Path) -> None:

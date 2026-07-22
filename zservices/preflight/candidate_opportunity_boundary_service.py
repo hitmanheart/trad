@@ -193,6 +193,59 @@ def _copy_formal_signal_plan(*, base: Mapping[str, object], day: str, trader_typ
     return _blank_plan(day=day, trader_type=trader_type, signals=signals, base=base)
 
 
+def _positive_signal_symbols(plan_payload: Mapping[str, object]) -> list[str]:
+    """Return the actual formal selections for one day without reading orders."""
+    symbols: list[str] = []
+    seen: set[str] = set()
+    for row in _rows(plan_payload.get("signals")):
+        item = _dict(row)
+        symbol = str(item.get("symbol") or "").strip()
+        target = _float(item.get("target_position"), default=0.0)
+        if symbol and target > 0.0 and symbol not in seen:
+            symbols.append(symbol)
+            seen.add(symbol)
+    return symbols
+
+
+def _advance_fixed_hold_signals(
+    *,
+    active: list[tuple[int, str, float]],
+    entries: list[str],
+    limits: _Limits,
+    current_index: int,
+    holding_days: int,
+) -> tuple[list[tuple[int, str, float]], JsonRows, list[str]]:
+    """Apply identical fixed-hold sizing to oracle and actual formal selections."""
+    retained = [row for row in active if row[0] > current_index]
+    per_symbol = min(
+        limits.max_position,
+        limits.target_gross_exposure / float(max(1, int(holding_days)) * limits.max_orders),
+    )
+    active_weight: dict[str, float] = {}
+    for _expiry, symbol, weight in retained:
+        active_weight[symbol] = active_weight.get(symbol, 0.0) + weight
+    chosen = 0
+    accepted: list[str] = []
+    for symbol in entries:
+        if chosen >= limits.max_orders:
+            break
+        if active_weight.get(symbol, 0.0) + per_symbol > limits.max_position + 1e-12:
+            continue
+        retained.append((current_index + int(holding_days), symbol, per_symbol))
+        active_weight[symbol] = active_weight.get(symbol, 0.0) + per_symbol
+        chosen += 1
+        accepted.append(symbol)
+    aggregate: dict[str, float] = {}
+    for _expiry, symbol, weight in retained:
+        aggregate[symbol] = aggregate.get(symbol, 0.0) + weight
+    signals = [
+        {"symbol": symbol, "target_position": float(min(weight, 1.0))}
+        for symbol, weight in sorted(aggregate.items())
+        if weight > 0.0
+    ]
+    return retained, signals, accepted
+
+
 def _metrics(report: Mapping[str, object], trader_type: str, horizon: int) -> JsonDict:
     results = _dict(report.get("results"))
     node = _dict(results.get(f"{trader_type}__{horizon}"))
@@ -311,6 +364,7 @@ def generate_candidate_opportunity_boundary_report(
     run_key = f"{trader}_{start.replace('-', '')}_{end.replace('-', '')}_h{int(holding_days)}"
     research_root = Path(output_root) / run_key
     oracle_plan_root = research_root / "oracle_plans"
+    formal_selected_fixed_root = research_root / "formal_selected_fixed_hold"
     formal_plan_root = research_root / "formal_signal_clone"
     report: JsonDict = {
         "schema_version": "candidate_opportunity_boundary_v1",
@@ -361,48 +415,61 @@ def generate_candidate_opportunity_boundary_report(
     run_days = trading_days[day_to_index[start.replace("-", "")] : final_plan_index + 1]
     base_by_day = {day: base for day, base, _limits, _cost, _returns in eligible}
     oracle_by_day = {day: (limits, returns) for day, _base, limits, _cost, returns in eligible}
+    formal_selected_by_day = {
+        day: (limits, _positive_signal_symbols(base))
+        for day, base, limits, _cost, _returns in eligible
+    }
     active: list[tuple[int, str, float]] = []
+    formal_selected_active: list[tuple[int, str, float]] = []
     selected_rows: JsonRows = []
     for index, ymd in enumerate(run_days, start=day_to_index[start.replace("-", "")]):
         day = f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:]}"
-        active = [row for row in active if row[0] > index]
         base = base_by_day.get(day) or _base_plan_or_empty(Path(plan_root), day, trader)
         if day in oracle_by_day:
             limits, returns = oracle_by_day[day]
-            per_symbol = min(
-                limits.max_position,
-                limits.target_gross_exposure / float(max(1, int(holding_days)) * limits.max_orders),
+            oracle_entries = [symbol for symbol, net_return in sorted(returns, key=lambda row: row[1], reverse=True) if net_return > 0.0]
+            active, oracle_signals, accepted_oracle_symbols = _advance_fixed_hold_signals(
+                active=active,
+                entries=oracle_entries,
+                limits=limits,
+                current_index=index,
+                holding_days=int(holding_days),
             )
-            active_weight: dict[str, float] = {}
-            for _expiry, symbol, weight in active:
-                active_weight[symbol] = active_weight.get(symbol, 0.0) + weight
-            chosen = 0
-            for symbol, net_return in sorted(returns, key=lambda row: row[1], reverse=True):
-                if net_return <= 0.0 or chosen >= limits.max_orders:
-                    break
-                if active_weight.get(symbol, 0.0) + per_symbol > limits.max_position + 1e-12:
-                    continue
-                active.append((index + int(holding_days), symbol, per_symbol))
-                active_weight[symbol] = active_weight.get(symbol, 0.0) + per_symbol
+            for symbol in accepted_oracle_symbols:
+                net_return = next((value for candidate, value in returns if candidate == symbol), 0.0)
                 selected_rows.append(
-                    {"signal_day": day, "symbol": symbol, "net_return_at_horizon": net_return, "weight": per_symbol}
+                    {"signal_day": day, "symbol": symbol, "net_return_at_horizon": net_return}
                 )
-                chosen += 1
-        aggregate: dict[str, float] = {}
-        for _expiry, symbol, weight in active:
-            aggregate[symbol] = aggregate.get(symbol, 0.0) + weight
-        signals = [
-            {"symbol": symbol, "target_position": float(min(weight, 1.0))}
-            for symbol, weight in sorted(aggregate.items())
-            if weight > 0.0
-        ]
-        oracle_payload = _blank_plan(day=day, trader_type=trader, signals=signals, base=base)
+        else:
+            active, oracle_signals, _ = _advance_fixed_hold_signals(
+                active=active,
+                entries=[],
+                limits=_resolve_limits(base),
+                current_index=index,
+                holding_days=int(holding_days),
+            )
+        formal_limits, formal_entries = formal_selected_by_day.get(day, (_resolve_limits(base), []))
+        formal_selected_active, formal_selected_signals, _ = _advance_fixed_hold_signals(
+            active=formal_selected_active,
+            entries=formal_entries,
+            limits=formal_limits,
+            current_index=index,
+            holding_days=int(holding_days),
+        )
+        oracle_payload = _blank_plan(day=day, trader_type=trader, signals=oracle_signals, base=base)
+        formal_selected_payload = _blank_plan(
+            day=day,
+            trader_type=trader,
+            signals=formal_selected_signals,
+            base=base,
+        )
         formal_payload = (
             _copy_formal_signal_plan(base=base, day=day, trader_type=trader)
             if day in base_by_day
             else _blank_plan(day=day, trader_type=trader, signals=[], base=base)
         )
         _write_json(_plan_path(oracle_plan_root, day, trader), oracle_payload)
+        _write_json(_plan_path(formal_selected_fixed_root, day, trader), formal_selected_payload)
         _write_json(_plan_path(formal_plan_root, day, trader), formal_payload)
 
     horizon = len(run_days)
@@ -430,32 +497,58 @@ def generate_candidate_opportunity_boundary_report(
         cleanup_history=False,
         alignment_mode="research-opportunity-boundary",
     )
+    formal_selected_fixed_eval = generate_trading_plan_offline_evaluation_report(
+        plan_root=formal_selected_fixed_root.as_posix(),
+        window_end=f"{run_days[-1][:4]}-{run_days[-1][4:6]}-{run_days[-1][6:]}",
+        trader_types=[trader],
+        horizons=[horizon],
+        initial_capital=float(initial_capital),
+        write=False,
+        write_last=False,
+        write_history=False,
+        cleanup_history=False,
+        alignment_mode="research-opportunity-boundary",
+    )
     oracle_metrics = _metrics(oracle_eval, trader, horizon)
     formal_metrics = _metrics(formal_eval, trader, horizon)
+    formal_selected_fixed_metrics = _metrics(formal_selected_fixed_eval, trader, horizon)
     oracle_failure = _evaluation_failure(oracle_metrics)
     formal_failure = _evaluation_failure(formal_metrics)
+    formal_selected_fixed_failure = _evaluation_failure(formal_selected_fixed_metrics)
     oracle_return = _float(oracle_metrics.get("total_return"), default=0.0)
     formal_return = _float(formal_metrics.get("total_return"), default=0.0)
+    formal_selected_fixed_return = _float(formal_selected_fixed_metrics.get("total_return"), default=0.0)
     formal_execution = _dict(formal_metrics.get("execution_diagnostics"))
     formal_cash_utilization = _dict(formal_execution.get("cash_utilization"))
     formal_avg_invested = _float(formal_cash_utilization.get("avg_invested_ratio"), default=0.0)
     formal_trade_count = int(_float(formal_metrics.get("trade_count"), default=0.0))
     capture_status = "ready"
-    if oracle_failure or formal_failure:
+    if oracle_failure or formal_failure or formal_selected_fixed_failure:
         capture_status = "evaluation_failed"
     elif formal_avg_invested < 0.05 or formal_trade_count <= 0:
         capture_status = "insufficient_formal_deployment"
     elif oracle_return <= 0.0:
         capture_status = "nonpositive_oracle_bound"
-    if oracle_failure or formal_failure:
+    if oracle_failure or formal_failure or formal_selected_fixed_failure:
         report["status"] = "evaluation_failed"
     report["result"] = {
         "oracle": oracle_metrics,
+        "formal_selected_fixed_hold": formal_selected_fixed_metrics,
         "formal_signal_clone": formal_metrics,
         "capture_status": capture_status,
         "capture_rate": (
             formal_return / oracle_return
             if capture_status == "ready" and oracle_return > 0.0
+            else None
+        ),
+        "selection_capture_rate": (
+            formal_selected_fixed_return / oracle_return
+            if capture_status == "ready" and oracle_return > 0.0
+            else None
+        ),
+        "dynamic_execution_retention_rate": (
+            formal_return / formal_selected_fixed_return
+            if capture_status == "ready" and formal_selected_fixed_return > 0.0
             else None
         ),
         "formal_deployment": {
@@ -464,6 +557,7 @@ def generate_candidate_opportunity_boundary_report(
         },
         "evaluation_failures": {
             "oracle": oracle_failure or None,
+            "formal_selected_fixed_hold": formal_selected_fixed_failure or None,
             "formal_signal_clone": formal_failure or None,
         },
         "selected_row_count": len(selected_rows),
@@ -471,6 +565,7 @@ def generate_candidate_opportunity_boundary_report(
         "evaluation_window_start": f"{run_days[0][:4]}-{run_days[0][4:6]}-{run_days[0][6:]}",
         "evaluation_window_end": f"{run_days[-1][:4]}-{run_days[-1][4:6]}-{run_days[-1][6:]}",
         "oracle_plan_root": oracle_plan_root.as_posix(),
+        "formal_selected_fixed_hold_root": formal_selected_fixed_root.as_posix(),
         "formal_signal_clone_root": formal_plan_root.as_posix(),
     }
     _write_json(research_root / "summary.json", report)

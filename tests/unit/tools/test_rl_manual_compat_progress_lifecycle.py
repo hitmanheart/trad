@@ -1660,6 +1660,103 @@ def test_show_rl_training_batch_summary_prints_formal_current_fair25_from_sideca
     assert "reason=max_drawdown_compensation_requirements_not_met" in out
 
 
+def test_formal_current_summary_exposes_only_complete_recovery_as_readonly(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    run_dir = tmp_path / "runtime_data/training_runs/rl_trend_recovery"
+    manifest_path = run_dir / "manifest.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(
+        json_dumps(
+            {
+                "run_id": "rl_trend_recovery",
+                "trader_type": "trend",
+                "status": "running",
+                "metadata": {"trace_id": "batch-trace", "repeat_index": 2, "repeat_total": 2},
+            }
+        ),
+        encoding="utf-8",
+    )
+    sidecar_dir = run_dir / "formal_reference_eval"
+    sidecar_dir.mkdir(parents=True, exist_ok=True)
+    (sidecar_dir / "formal_reference_eval_request.json").write_text(
+        json_dumps({"trader_type": "trend", "as_of_date": "2026-07-17", "runtime_channel": "canonical"}),
+        encoding="utf-8",
+    )
+    (sidecar_dir / "formal_reference_eval_result.json").write_text(
+        json_dumps({"status": "error"}), encoding="utf-8"
+    )
+    attempt_dir = sidecar_dir / "recovery_attempts/recovery_001"
+    candidate_root = attempt_dir / "generated_plans/challenger/demo"
+    incumbent_root = attempt_dir / "generated_plans/incumbent/demo"
+    for root in (candidate_root, incumbent_root):
+        for day in range(1, 26):
+            plan_path = root / f"2026-06-{day:02d}/trading_plan_trend.json"
+            plan_path.parent.mkdir(parents=True, exist_ok=True)
+            plan_path.write_text("{}\n", encoding="utf-8")
+    request_payload = {"trader_type": "trend", "as_of_date": "2026-07-17", "runtime_channel": "recovery"}
+    (attempt_dir / "formal_reference_eval_request.json").write_text(
+        json_dumps(request_payload), encoding="utf-8"
+    )
+    fairness = {"status": "ok", "expected_trading_days": 25, "complete_trading_days": 25}
+    diagnostics = {
+        "window_start": "2026-06-12",
+        "window_end": "2026-07-17",
+        "plan_coverage_ratio": 1.0,
+        "trade_count": 19,
+        "fairness_window_qualification": fairness,
+    }
+    recovery_payload = {
+        "status": "executed",
+        "request_sha256": show_batch_summary_mod._json_sha256(request_payload),
+        "effective_plan_root": str(candidate_root),
+        "compare_summary": {
+            "trader_type": "trend",
+                "artifact_id": "trend-artifact_rl_trend_recovery",
+            "recent_profitability_after_fee": 0.017,
+            "rolling_20d_profitability_after_fee_p50": 0.013,
+            "diagnostics_state": diagnostics,
+        },
+        "incumbent_compare_candidate": {
+            "summary": {
+                "recent_profitability_after_fee": 0.002,
+                "rolling_20d_profitability_after_fee_p50": 0.004,
+                "diagnostics_state": diagnostics,
+                "formal_reference_eval": {"effective_plan_root": str(incumbent_root)},
+            }
+        },
+    }
+    (attempt_dir / "formal_reference_eval_result.json").write_text(
+        json_dumps(recovery_payload), encoding="utf-8"
+    )
+    result_node = {
+        "trader_type": "trend",
+        "artifact_id": "trend-artifact_rl_trend_recovery",
+        "manifest_path": str(manifest_path),
+    }
+
+    summary = show_batch_summary_mod._load_formal_current_compare_summary(result_node=result_node)
+
+    assert summary["source"] == "formal_reference_recovery_readonly"
+    assert summary["decision"] == "recovery_readonly_not_promotion_input"
+    assert summary["challenger"]["total_return"] == 0.017
+    recovery_rows = show_batch_summary_mod._find_recovery_only_repeat_summaries(
+        trace_id="batch-trace",
+        trader="trend",
+        known_run_ids=set(),
+    )
+    assert recovery_rows[0]["run_id"] == "rl_trend_recovery"
+    assert recovery_rows[0]["formal_current"]["source"] == "formal_reference_recovery_readonly"
+
+    (candidate_root / "2026-06-25/trading_plan_trend.json").unlink()
+
+    assert show_batch_summary_mod._load_formal_current_compare_summary(result_node=result_node) == {}
+    assert show_batch_summary_mod._find_recovery_only_repeat_summaries(
+        trace_id="batch-trace",
+        trader="trend",
+        known_run_ids=set(),
+    ) == []
+
+
 def test_show_rl_training_batch_summary_prefers_live_running_run_id_over_stale_repeat_shell(
     monkeypatch, tmp_path: Path, capsys
 ) -> None:

@@ -224,6 +224,63 @@ def _load_signal_map(day_dir: Path) -> dict[str, dict[str, Any]]:
     return out
 
 
+def _load_order_actions_by_symbol(day_dir: Path) -> dict[str, list[str]]:
+    plan_path = _resolve_plan_file(day_dir)
+    payload = _read_json_dict(plan_path) if isinstance(plan_path, Path) else None
+    trading_plan = _dict_or_empty(_dict_or_empty(payload).get("trading_plan"))
+    rows = _list_or_empty(trading_plan.get("orders"))
+    out: dict[str, list[str]] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        symbol = str(row.get("symbol") or "").strip()
+        action = str(row.get("action_type") or row.get("action") or "").strip().lower()
+        if not symbol or not action:
+            continue
+        out.setdefault(symbol, []).append(action)
+    return out
+
+
+def _classify_local_action(row: dict[str, Any]) -> str:
+    action = str(row.get("local_action_intent_before_h3_team_gate_orders") or "").strip().lower()
+    if action:
+        return action
+    current = _safe_float(row.get("current_position"), 0.0)
+    local_target = _try_float(row.get("local_intended_target_position_before_position_sizing"))
+    if local_target is None:
+        return "missing"
+    if current <= EPSILON and local_target > EPSILON:
+        return "increase"
+    if current > EPSILON and local_target <= EPSILON:
+        return "exit"
+    if local_target > current + EPSILON:
+        return "increase"
+    if local_target + EPSILON < current:
+        return "reduce"
+    return "hold"
+
+
+def _classify_local_to_formal_target_effect(row: dict[str, Any]) -> str:
+    local_target = _try_float(row.get("local_intended_target_position_before_position_sizing"))
+    formal_target = _try_float(row.get("target_position"))
+    if local_target is None or formal_target is None:
+        return "missing_local_or_formal_target"
+    if formal_target <= EPSILON and local_target > EPSILON:
+        return "formal_zeroes_positive_local"
+    if formal_target + EPSILON < local_target:
+        return "formal_trims_below_local"
+    if formal_target > local_target + EPSILON:
+        return "formal_above_local"
+    return "formal_equals_local"
+
+
+def _classify_order_outcome(actions: list[str]) -> str:
+    normalized = sorted({str(action).strip().lower() for action in actions if str(action).strip()})
+    if not normalized:
+        return "no_formal_order"
+    return "|".join(normalized)
+
+
 def _resolve_source_formal_root_from_raw_root(raw_root: Path) -> Path | None:
     try:
         candidate = raw_root.parent / "formal_resolved"
@@ -576,10 +633,26 @@ def generate_light_formal_vs_raw_compare_attribution(
     turnover_local_effect_source_counts: dict[str, Counter[str]] = {}
     turnover_local_effect_day_value_delta: dict[str, dict[str, float]] = {}
     turnover_local_effect_day_segment_delta: dict[str, dict[str, float]] = {}
+    behavior_path_local_action_counts: Counter[str] = Counter()
+    behavior_path_formal_seat_action_counts: Counter[str] = Counter()
+    behavior_path_formal_signal_action_counts: Counter[str] = Counter()
+    behavior_path_local_target_source_counts: Counter[str] = Counter()
+    behavior_path_local_action_source_counts: Counter[str] = Counter()
+    behavior_path_order_outcome_counts: Counter[str] = Counter()
+    behavior_path_target_effect_counts: Counter[str] = Counter()
+    behavior_path_local_to_formal_seat_action_counts: dict[str, Counter[str]] = {}
+    behavior_path_local_to_target_effect_counts: dict[str, Counter[str]] = {}
+    behavior_path_target_effect_owner_counts: dict[str, Counter[str]] = {}
+    behavior_path_target_effect_source_counts: dict[str, Counter[str]] = {}
+    behavior_path_target_effect_day_value_delta: dict[str, dict[str, float]] = {}
+    behavior_path_target_effect_day_segment_delta: dict[str, dict[str, float]] = {}
+    behavior_path_target_effect_order_outcome_counts: dict[str, Counter[str]] = {}
+    behavior_path_target_effect_samples: list[dict[str, Any]] = []
 
     for plan_day in plan_days:
         formal_map = _load_signal_map(formal_root / plan_day)
         raw_map = _load_signal_map(raw_root / plan_day)
+        formal_order_actions_by_symbol = _load_order_actions_by_symbol(formal_root / plan_day)
         source_formal_map = (
             _load_signal_map(source_formal_root / plan_day)
             if isinstance(source_formal_root, Path)
@@ -603,6 +676,64 @@ def generate_light_formal_vs_raw_compare_attribution(
             actual_raw_root_source_counts[raw_source] += 1
             owner = str(raw_row.get("owner_trader") or "").strip() or "unknown"
             actual_raw_root_source_by_owner.setdefault(owner, Counter())[raw_source] += 1
+
+        # This uses the source formal row rather than the raw adapter row so that
+        # local intent, formal target, and executable order share one owner.
+        for symbol, formal_row in sorted(formal_map.items()):
+            if not isinstance(formal_row, dict):
+                continue
+            local_action = _classify_local_action(formal_row)
+            formal_seat_action = str(formal_row.get("seat_action_mode") or "missing").strip().lower() or "missing"
+            formal_signal_action = str(formal_row.get("signal_action") or "missing").strip().lower() or "missing"
+            local_target_source = (
+                str(formal_row.get("local_intended_target_position_source") or "missing").strip()
+                or "missing"
+            )
+            local_action_source = (
+                str(formal_row.get("local_action_intent_source") or "missing").strip() or "missing"
+            )
+            target_effect = _classify_local_to_formal_target_effect(formal_row)
+            order_outcome = _classify_order_outcome(formal_order_actions_by_symbol.get(symbol, []))
+            owner_trader = str(formal_row.get("owner_trader") or "unknown").strip() or "unknown"
+            source_traders = "|".join(_string_list(formal_row.get("source_traders"))) or "unknown"
+
+            behavior_path_local_action_counts[local_action] += 1
+            behavior_path_formal_seat_action_counts[formal_seat_action] += 1
+            behavior_path_formal_signal_action_counts[formal_signal_action] += 1
+            behavior_path_local_target_source_counts[local_target_source] += 1
+            behavior_path_local_action_source_counts[local_action_source] += 1
+            behavior_path_order_outcome_counts[order_outcome] += 1
+            behavior_path_target_effect_counts[target_effect] += 1
+            behavior_path_local_to_formal_seat_action_counts.setdefault(local_action, Counter())[formal_seat_action] += 1
+            behavior_path_local_to_target_effect_counts.setdefault(local_action, Counter())[target_effect] += 1
+            behavior_path_target_effect_owner_counts.setdefault(target_effect, Counter())[owner_trader] += 1
+            behavior_path_target_effect_source_counts.setdefault(target_effect, Counter())[source_traders] += 1
+            behavior_path_target_effect_day_value_delta.setdefault(target_effect, {})[plan_day] = (
+                value_delta_raw_minus_formal
+            )
+            behavior_path_target_effect_day_segment_delta.setdefault(target_effect, {})[plan_day] = (
+                segment_return_delta_raw_minus_formal
+            )
+            behavior_path_target_effect_order_outcome_counts.setdefault(target_effect, Counter())[order_outcome] += 1
+            if target_effect != "formal_equals_local" and len(behavior_path_target_effect_samples) < 40:
+                behavior_path_target_effect_samples.append(
+                    {
+                        "plan_day": plan_day,
+                        "symbol": symbol,
+                        "owner_trader": owner_trader,
+                        "local_action": local_action,
+                        "formal_seat_action": formal_seat_action,
+                        "formal_signal_action": formal_signal_action,
+                        "local_target_position": _try_float(
+                            formal_row.get("local_intended_target_position_before_position_sizing")
+                        ),
+                        "upstream_target_position": _try_float(formal_row.get("policy_original_target_position")),
+                        "formal_target_position": _try_float(formal_row.get("target_position")),
+                        "target_effect": target_effect,
+                        "override_reason": str(formal_row.get("override_reason") or "").strip(),
+                        "formal_order_outcome": order_outcome,
+                    }
+                )
 
         for symbol, formal_row in sorted(formal_map.items()):
             if not isinstance(formal_row, dict):
@@ -1070,6 +1201,40 @@ def generate_light_formal_vs_raw_compare_attribution(
                 key: dict(sorted(bucket.items()))
                 for key, bucket in sorted(actual_raw_root_source_by_owner.items())
             },
+        },
+        "behavior_path_attribution": {
+            "comparison_scope": "source_formal_rows_with_local_intent_to_formal_order_trace",
+            "semantic_boundary": (
+                "local intent is a learning-layer diagnostic; formal target and orders remain downstream-owned"
+            ),
+            "formal_signal_row_count": int(sum(behavior_path_target_effect_counts.values())),
+            "local_action_counts": _sorted_counter_dict(behavior_path_local_action_counts),
+            "formal_seat_action_counts": _sorted_counter_dict(behavior_path_formal_seat_action_counts),
+            "formal_signal_action_counts": _sorted_counter_dict(behavior_path_formal_signal_action_counts),
+            "local_target_source_counts": _sorted_counter_dict(behavior_path_local_target_source_counts),
+            "local_action_source_counts": _sorted_counter_dict(behavior_path_local_action_source_counts),
+            "formal_order_outcome_counts": _sorted_counter_dict(behavior_path_order_outcome_counts),
+            "local_to_formal_seat_action_counts": {
+                key: _sorted_counter_dict(bucket)
+                for key, bucket in sorted(behavior_path_local_to_formal_seat_action_counts.items())
+            },
+            "local_to_formal_target_effect_counts": {
+                key: _sorted_counter_dict(bucket)
+                for key, bucket in sorted(behavior_path_local_to_target_effect_counts.items())
+            },
+            "target_effect_counts": _sorted_counter_dict(behavior_path_target_effect_counts),
+            "target_effect_summary": _build_effect_summary(
+                effect_counts=behavior_path_target_effect_counts,
+                owner_counts_by_effect=behavior_path_target_effect_owner_counts,
+                source_counts_by_effect=behavior_path_target_effect_source_counts,
+                day_segment_delta_by_effect=behavior_path_target_effect_day_segment_delta,
+                day_value_delta_by_effect=behavior_path_target_effect_day_value_delta,
+            ),
+            "target_effect_formal_order_outcome_counts": {
+                key: _sorted_counter_dict(bucket)
+                for key, bucket in sorted(behavior_path_target_effect_order_outcome_counts.items())
+            },
+            "target_effect_samples": behavior_path_target_effect_samples,
         },
         "turnover_buy_budget_cap_source_formal_alignment": {
             "status": "ok" if isinstance(source_formal_root, Path) else "source_formal_root_missing",

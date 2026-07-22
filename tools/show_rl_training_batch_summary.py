@@ -322,6 +322,212 @@ def _load_current_incumbent_fair25_summary(*, trader: str, as_of_date: str) -> J
     return summary
 
 
+def _json_sha256(payload: JsonDict) -> str:
+    try:
+        return hashlib.sha256(
+            json.dumps(payload, ensure_ascii=True, sort_keys=True).encode("utf-8")
+        ).hexdigest()
+    except (TypeError, ValueError):
+        return ""
+
+
+def _recovery_plan_root_complete(*, root_value: object, attempt_dir: Path, trader: str, expected_days: int) -> bool:
+    root = _resolve_existing_path(str(root_value or ""))
+    if root is None or expected_days <= 0:
+        return False
+    try:
+        resolved_attempt = attempt_dir.resolve()
+        resolved_root = root.resolve()
+    except OSError:
+        return False
+    if resolved_attempt not in resolved_root.parents:
+        return False
+    plan_name = f"trading_plan_{trader}.json"
+    plan_days = [
+        path.parent.name
+        for path in root.glob(f"????-??-??/{plan_name}")
+        if path.parent.name.count("-") == 2
+    ]
+    return len(plan_days) == expected_days and len(set(plan_days)) == expected_days
+
+
+def _load_recovery_formal_current_compare_summary(
+    *, result_node: JsonDict, manifest_path: Path
+) -> JsonDict:
+    """Expose only complete recovery evidence; it is never a promotion input."""
+    expected_trader = str(result_node.get("trader_type") or "").strip()
+    expected_artifact = str(result_node.get("artifact_id") or "").strip()
+    expected_run_id = str(result_node.get("run_id") or "").strip()
+    if not expected_trader or (not expected_artifact and not expected_run_id):
+        return {}
+    attempts_dir = manifest_path.parent / "formal_reference_eval" / "recovery_attempts"
+    if not attempts_dir.exists():
+        return {}
+    result_paths = sorted(
+        attempts_dir.glob("*/formal_reference_eval_result.json"),
+        key=lambda path: (path.stat().st_mtime, path.as_posix()),
+        reverse=True,
+    )
+    for result_path in result_paths:
+        attempt_dir = result_path.parent
+        request_path = attempt_dir / "formal_reference_eval_request.json"
+        if not request_path.exists():
+            continue
+        try:
+            request_payload = _read_json(request_path)
+            recovery_payload = _read_json(result_path)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+            continue
+        if (
+            str(recovery_payload.get("status") or "").strip() != "executed"
+            or str(recovery_payload.get("request_sha256") or "") != _json_sha256(request_payload)
+            or str(request_payload.get("trader_type") or "").strip() != expected_trader
+        ):
+            continue
+        challenger = _as_dict(recovery_payload.get("compare_summary"))
+        incumbent = _as_dict(_as_dict(recovery_payload.get("incumbent_compare_candidate")).get("summary"))
+        challenger_diag = _as_dict(challenger.get("diagnostics_state"))
+        incumbent_diag = _as_dict(incumbent.get("diagnostics_state"))
+        challenger_fairness = _as_dict(challenger_diag.get("fairness_window_qualification"))
+        incumbent_fairness = _as_dict(incumbent_diag.get("fairness_window_qualification"))
+        expected_days = _coerce_int(challenger_fairness.get("expected_trading_days"))
+        complete_days = _coerce_int(challenger_fairness.get("complete_trading_days"))
+        incumbent_complete_days = _coerce_int(incumbent_fairness.get("complete_trading_days"))
+        incumbent_formal = _as_dict(incumbent.get("formal_reference_eval"))
+        if (
+            str(challenger.get("trader_type") or "").strip() != expected_trader
+            or (
+                bool(expected_artifact)
+                and str(challenger.get("artifact_id") or "").strip() != expected_artifact
+            )
+            or (
+                not expected_artifact
+                and not str(challenger.get("artifact_id") or "").strip().endswith(f"_{expected_run_id}")
+            )
+            or str(challenger_fairness.get("status") or "") != "ok"
+            or str(incumbent_fairness.get("status") or "") != "ok"
+            or expected_days != 25
+            or complete_days != expected_days
+            or incumbent_complete_days != expected_days
+            or _coerce_float(challenger_diag.get("plan_coverage_ratio")) != 1.0
+            or _coerce_float(incumbent_diag.get("plan_coverage_ratio")) != 1.0
+            or str(challenger_diag.get("window_start") or "") != str(incumbent_diag.get("window_start") or "")
+            or str(challenger_diag.get("window_end") or "") != str(incumbent_diag.get("window_end") or "")
+            or not _recovery_plan_root_complete(
+                root_value=recovery_payload.get("effective_plan_root"),
+                attempt_dir=attempt_dir,
+                trader=expected_trader,
+                expected_days=expected_days,
+            )
+            or not _recovery_plan_root_complete(
+                root_value=incumbent_formal.get("effective_plan_root"),
+                attempt_dir=attempt_dir,
+                trader=expected_trader,
+                expected_days=expected_days,
+            )
+        ):
+            continue
+        return {
+            "source": "formal_reference_recovery_readonly",
+            "decision": "recovery_readonly_not_promotion_input",
+            "reason": "canonical_sidecar_not_rewritten",
+            "challenger": {
+                "window_start": str(challenger_diag.get("window_start") or "").strip(),
+                "window_end": str(challenger_diag.get("window_end") or "").strip(),
+                "plan_coverage_ratio": _coerce_float(challenger_diag.get("plan_coverage_ratio")),
+                "total_return": _coerce_float(challenger.get("recent_profitability_after_fee")),
+                "rolling_20d_profitability_after_fee_p50": _coerce_float(
+                    challenger.get("rolling_20d_profitability_after_fee_p50")
+                ),
+                "trade_count": _coerce_float(challenger_diag.get("trade_count")),
+            },
+            "incumbent": {
+                "window_start": str(incumbent_diag.get("window_start") or "").strip(),
+                "window_end": str(incumbent_diag.get("window_end") or "").strip(),
+                "plan_coverage_ratio": _coerce_float(incumbent_diag.get("plan_coverage_ratio")),
+                "total_return": _coerce_float(incumbent.get("recent_profitability_after_fee")),
+                "rolling_20d_profitability_after_fee_p50": _coerce_float(
+                    incumbent.get("rolling_20d_profitability_after_fee_p50")
+                ),
+                "trade_count": _coerce_float(incumbent_diag.get("trade_count")),
+            },
+        }
+    return {}
+
+
+def _find_recovery_only_repeat_summaries(
+    *, trace_id: str, trader: str, known_run_ids: set[str]
+) -> list[JsonDict]:
+    trace_key = str(trace_id or "").strip()
+    trader_key = str(trader or "").strip()
+    if not trace_key or not trader_key:
+        return []
+    found: list[JsonDict] = []
+    root = Path("runtime_data/training_runs")
+    for manifest_path in sorted(root.glob(f"rl_{trader_key}_*/manifest.json")):
+        try:
+            manifest = _read_json(manifest_path)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+            continue
+        metadata = _as_dict(manifest.get("metadata"))
+        run_id = str(manifest.get("run_id") or manifest_path.parent.name).strip()
+        if run_id in known_run_ids or str(metadata.get("trace_id") or "").strip() != trace_key:
+            continue
+        summary = _load_recovery_formal_current_compare_summary(
+            result_node={
+                "run_id": run_id,
+                "trader_type": str(manifest.get("trader_type") or trader_key),
+                "artifact_id": str(manifest.get("artifact_id") or ""),
+            },
+            manifest_path=manifest_path,
+        )
+        if not summary:
+            continue
+        progress_path = Path("runtime_data/tmp/rl_training_progress") / f"{run_id}.json"
+        progress_state = "missing"
+        if progress_path.exists():
+            try:
+                progress_payload = _read_json(progress_path)
+                progress_state = str(progress_payload.get("status") or "missing").strip() or "missing"
+                updated_at = str(progress_payload.get("updated_at_utc") or "").strip()
+                try:
+                    progress_updated_epoch = datetime.fromisoformat(updated_at.replace("Z", "+00:00")).timestamp()
+                except ValueError:
+                    progress_updated_epoch = 0.0
+                recovery_result_mtimes = [
+                    path.stat().st_mtime
+                    for path in (manifest_path.parent / "formal_reference_eval" / "recovery_attempts").glob(
+                        "*/formal_reference_eval_result.json"
+                    )
+                ]
+                if (
+                    progress_state == "running"
+                    and progress_updated_epoch > 0.0
+                    and recovery_result_mtimes
+                    and max(recovery_result_mtimes) > progress_updated_epoch
+                ):
+                    progress_state = "stale_running_recovery_evidence_newer"
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                progress_state = "unreadable"
+        found.append(
+            {
+                "run_id": run_id,
+                "repeat_index": _coerce_int(metadata.get("repeat_index")),
+                "repeat_total": _coerce_int(metadata.get("repeat_total")),
+                "manifest_status": str(manifest.get("status") or "unknown").strip() or "unknown",
+                "progress_status": progress_state,
+                "formal_current": summary,
+            }
+        )
+    return sorted(
+        found,
+        key=lambda item: (
+            _coerce_int(item.get("repeat_index")) or 0,
+            str(item.get("run_id") or ""),
+        ),
+    )
+
+
 def _load_formal_current_compare_summary(*, result_node: JsonDict) -> JsonDict:
     promotion = _as_dict(result_node.get("promotion_decision"))
     challenger = _as_dict(promotion.get("challenger_compare_summary"))
@@ -409,6 +615,12 @@ def _load_formal_current_compare_summary(*, result_node: JsonDict) -> JsonDict:
                         "trade_count": _coerce_float(incumbent_diag.get("trade_count")),
                     },
                 }
+    recovery_summary = _load_recovery_formal_current_compare_summary(
+        result_node=result_node,
+        manifest_path=manifest_path,
+    )
+    if recovery_summary:
+        return recovery_summary
     trader = str(request_payload.get("trader_type") or result_node.get("trader_type") or "").strip()
     as_of_date = str(request_payload.get("as_of_date") or "").strip()
     runtime_channel = str(request_payload.get("runtime_channel") or "").strip()
@@ -1113,6 +1325,37 @@ def main() -> int:
                 f"incumbent_p50={_fmt_float(incumbent.get('rolling_20d_profitability_after_fee_p50'), 6)} "
                 f"decision={str(formal_current.get('decision') or '-') or '-'} "
                 f"reason={str(formal_current.get('reason') or '-') or '-'}"
+            )
+        planned_meta = _as_dict(_as_dict(node.get("planned")).get("meta"))
+        trace_id = str(planned_meta.get("trace_id") or "").strip()
+        known_run_ids = {
+            str(_as_dict(result_node).get("run_id") or "").strip(),
+            *[
+                str(_as_dict(_as_dict(item).get("result")).get("run_id") or "").strip()
+                for item in _as_list(node.get("repeat_results"))
+                if isinstance(item, dict)
+            ],
+        }
+        for recovery_repeat in _find_recovery_only_repeat_summaries(
+            trace_id=trace_id,
+            trader=tt,
+            known_run_ids=known_run_ids,
+        ):
+            recovery_current = _as_dict(recovery_repeat.get("formal_current"))
+            challenger = _as_dict(recovery_current.get("challenger"))
+            incumbent = _as_dict(recovery_current.get("incumbent"))
+            print(
+                "recovery_repeat."
+                f"{tt} "
+                f"run={str(recovery_repeat.get('run_id') or '-')} "
+                f"repeat={_fmt_int(recovery_repeat.get('repeat_index'))}/{_fmt_int(recovery_repeat.get('repeat_total'))} "
+                f"manifest={str(recovery_repeat.get('manifest_status') or '-')} "
+                f"progress={str(recovery_repeat.get('progress_status') or '-')} "
+                f"src={str(recovery_current.get('source') or '-')} "
+                f"window={str(challenger.get('window_start') or '-')}->{str(challenger.get('window_end') or '-')} "
+                f"challenger25={_fmt_float(challenger.get('total_return'), 6)} "
+                f"incumbent25={_fmt_float(incumbent.get('total_return'), 6)} "
+                "promotion_input=no"
             )
 
     return 0

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import cast
 
 import pandas as pd
@@ -426,6 +427,37 @@ def test_real_daily_backtest_adj_factor_missing_is_observable(monkeypatch: pytes
     assert facts["applied_count"] == 0
     assert facts["missing_count"] == 1
     assert facts["missing_symbols_sample"] == ["000001.SZ"]
+
+
+def test_real_daily_backtest_adj_factor_compact_dates_are_calendar_dates(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    symbol = "000001.SZ"
+    factor_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "adj_factor" / "symbol"
+    factor_dir.mkdir(parents=True)
+    pd.DataFrame(
+        {
+            "symbol": [symbol, symbol],
+            "date": [20260102, 20260105],
+            "adj_factor": [1.0, 2.0],
+        }
+    ).to_csv(factor_dir / f"{symbol}_adj_factor.csv", index=False)
+    monkeypatch.chdir(tmp_path)
+
+    factors = RealDailyBacktestEngine._load_adj_factor_for_symbol(symbol)
+
+    assert factors is not None
+    assert list(factors.index) == [pd.Timestamp("2026-01-02"), pd.Timestamp("2026-01-05")]
+    raw = pd.DataFrame(
+        {"open": [100.0, 50.0], "high": [100.0, 50.0], "low": [100.0, 50.0], "close": [100.0, 50.0]},
+        index=pd.to_datetime(["2026-01-02", "2026-01-05"]),
+    )
+    adjusted, facts = RealDailyBacktestEngine()._apply_adj_factor({symbol: raw})
+
+    assert float(adjusted[symbol].loc[pd.Timestamp("2026-01-02"), "close"]) == 50.0
+    assert float(adjusted[symbol].loc[pd.Timestamp("2026-01-05"), "close"]) == 50.0
+    assert facts["status"] == "ok"
 
 
 def test_real_daily_backtest_delisting_facts_surface_inactive_symbol(

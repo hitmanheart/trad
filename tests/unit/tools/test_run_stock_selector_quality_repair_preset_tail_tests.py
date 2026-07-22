@@ -298,6 +298,36 @@ def test_run_stock_selector_quality_repair_applies_research_only_trader_label_do
     assert out["paired_control_plan"]["target_traders"] == ["opportunistic"]
 
 
+def test_run_stock_selector_quality_repair_applies_explorer_short_confirmation_as_research_only(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    out, captured = _run_research_only_label_domain_preset_case(
+        repair_tool,
+        tmp_path,
+        monkeypatch,
+        experiment_code="selector_explorer_repair_short_confirmation_v1",
+        paired_control_run_id="pair_demo_research_e_001",
+        baseline_trader_types=("explorer",),
+        training_profile_id="profile_demo__research_only_explorer_short_confirmation",
+    )
+
+    overrides = _as_object_dict(captured["label_spec_overrides_by_trader"])
+    explorer_overrides = _as_object_dict(overrides["explorer"])
+    assert list(overrides.keys()) == ["explorer"]
+    assert explorer_overrides["label_family"] == "explorer_repair_short_confirmation_v1"
+    assert captured["sample_time_decay_half_life_days"] == 42
+    assert captured["allow_experimental_research_label_families"] is True
+    assert out["reference_classification"]["reference_kind"] == "paired_control_research_only_reference"
+    assert out["reference_classification"]["can_support_formal_adopt"] is False
+    assert out["experiment_accounting"]["research_only_label_domain_experiment"] == (
+        "selector_explorer_repair_short_confirmation_v1"
+    )
+    assert out["paired_control_plan"]["target_traders"] == ["explorer"]
+
+
 def test_run_stock_selector_quality_repair_blocks_auto_adopt_for_research_only_label_experiment(
     tmp_path: Path,
 ) -> None:
@@ -308,6 +338,19 @@ def test_run_stock_selector_quality_repair_blocks_auto_adopt_for_research_only_l
         tmp_path,
         experiment_code="selector_opportunistic_style_horizon_weighting_v1",
         paired_control_run_id="pair_demo_research_o_002",
+    )
+
+
+def test_run_stock_selector_quality_repair_blocks_auto_adopt_for_explorer_short_confirmation(
+    tmp_path: Path,
+) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    _assert_research_only_label_domain_blocks_auto_adopt(
+        repair_tool,
+        tmp_path,
+        experiment_code="selector_explorer_repair_short_confirmation_v1",
+        paired_control_run_id="pair_demo_research_e_002",
     )
 
 

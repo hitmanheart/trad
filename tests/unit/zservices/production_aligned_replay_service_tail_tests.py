@@ -293,6 +293,11 @@ def test_production_aligned_replay_research_channel_keeps_profit_diagnostics_off
     assert diag_calls
     assert diag_calls[-1]["scene_type"] == "production_aligned_replay"
     assert diag_calls[-1]["write_global_last"] is False
+    replay = _require_json_dict(_require_json_dict(report["results"])["offline_eval_replay"])
+    item = _require_json_dict(_require_json_rows(replay["items"])[0])
+    snapshot = Path(str(_require_json_dict(item["artifacts"])["research_snapshot"]))
+    assert snapshot.exists()
+    assert _require_json_dict(json.loads(snapshot.read_text(encoding="utf-8")))["summary"] == "ok"
 
 
 def test_production_aligned_replay_research_channel_cannot_refresh_official_latest(

@@ -11,7 +11,9 @@
 ## 0. 评估口径总约束（先看）
 
 - **执行口径 SSOT**：T+1 开盘执行，参考 `backtest/engine/real_daily_backtest.py`
+  - 复权口径：`adj_factor` 中的 `YYYYMMDD` 必须按日历日期解析，再按同一标的的最后可用因子进行前复权；禁止把纯数字日期当作 Unix 纳秒时间戳，否则会把整段价格静默退化为近似未复权。
   - 退市估值口径：若本地 `stock_basic` 生命周期快照存在明确 `delist_date`，且回测持仓在 `delist_date` 当日或之后仍未退出，`RealDailyBacktestEngine` 仅在收盘估值层按 0 计价并输出 `engine_facts.delisting_valuation`；不伪造卖出成交、不改写订单历史。无明确 `delist_date` 的非上市/异常状态只输出 facts/manual review，不自动归零。
+  - 生命周期快照供应：`stock_basic_refresh` 在每个交易日 `18:10`（Asia/Shanghai）归档，回放只取 `as_of` 当日或更早快照；若历史快照不存在，必须保留 `unknown` 事实，禁止用未来快照补写历史。
 - **统一评估契约 SSOT**：`share/contracts/evaluation_contracts.py`
 - **统一评估器（训练域）**：`strategies/ai_traders/unified_training_evaluator.py`
 - **禁止静默降级**：缺依赖/缺数据必须显式失败或输出 facts-only diagnostics（见 `docs/architecture/PROJECT_CONTRACTS.md`）
@@ -125,6 +127,7 @@
     - 再复用正式 `offline_eval` 语义做最新窗口或周度重放。
   - 关键边界：
     - 默认不覆盖 `trading_plan_offline_eval_last.json`；
+    - 研究通道若显式关闭正式 offline_eval history，仍必须将完整评分卡写入 `runtime_data/production_aligned_replay_history__<runtime_channel>/offline_eval_reports/`，并由本次 replay 的 `results.offline_eval_replay.items[].artifacts.research_snapshot` 精确指向。它是研究证据，不得被正式权重或晋级消费者当作官方 history。
     - 默认不伪造缺件；
     - `alignment_mode` 当前不要依赖隐含默认值理解业务语义：
       - service `ProductionAlignedReplayRequest` 默认 `alignment_mode=historical-baseline`；普通历史证据回放可直接读取历史真实计划证据
@@ -230,8 +233,16 @@
       - `upstream_target_owner_attribution`
       - `same_source_formal_row_attribution`
       - `raw_adapter_source_breakdown`
+      - `behavior_path_attribution`：按 `local intent -> formal seat/signal -> target effect -> formal order` 汇总，并输出 local target/action 的实际来源；用于定位进入、持有、减仓/退出在哪一层偏离。local intent 可能来自 RL serving 行后的独立 producer，必须先看来源统计，不表示它已取得正式订单 owner。
       - `turnover_buy_budget_cap_local_intended_effect_summary`
   - 人话：这个入口只服务隔离研究 compare，不能把研究产物写回正式交易计划或正式钱包。
+
+- **候选机会边界（研究专用）**
+  - 标准入口：`tools/run_candidate_opportunity_boundary.py`；领域实现：`zservices/preflight/candidate_opportunity_boundary_service.py`。
+  - 适用场景：在冻结的某日真实 selector 候选池内，以后验收益构造受现有持仓、仓位、持有期、费用和滑点约束的理论上界，并与同一日 formal 信号克隆做只读对照。它用于区分“候选池没有足够机会”与“候选机会存在但尚未被策略链抓住”。
+  - 固定边界：入口只允许写带运行标识的 research 输出目录；启动时在 CLI 边界装配既有 DI 组合根，再复用正式 offline evaluator。领域服务不得自行 bootstrap；不得写正式计划、账户、offline_eval latest/history、冠军 registry 或任何资金/订单/仓位决策。
+  - 固定读法：只有 `status=ready` 且 `result.capture_status=ready` 的报告才可读取三组同引擎结果：`oracle` 是候选池后验最优的固定持有上界，`formal_selected_fixed_hold` 是当天实际 formal 选中股票以相同限额固定持有的对照，`formal_signal_clone` 是原正式动态信号克隆。前两者的差值用于定位候选排序/选择损耗，后两者的差值用于定位动态持有、减仓、退出和仓位变化损耗；三者均不是可部署策略或晋级证据。`evaluation_failed`、候选/计划缺失、成熟日不足或 formal 部署不足都只是证据无效，不能被读为 trader、selector 或 RL 表现为零或不合格。
+  - 人话：这不是可执行策略，也不是晋级证据；它只回答现有候选池中理论上是否存在可抓住的收益空间。
 
 - **research local-intent cap（研究专用）**
   - 复用入口：`zservices/trading/position_sizing_mode_offline_compare_service.py` 的 `research_local_intent_cap_v1`。
@@ -251,7 +262,8 @@
   - 关键边界：不直接代表最终真实赚钱结论
   - 固定读法：训练后 `compare_summary` 当前必须显式带上 `evaluation_engine_family=sb3_rollout_env`、`production_reference_engine_family=unified_training_evaluator_real_daily_backtest`；若 `formal_reference_eval.status=not_run`，只能读成“训练尺与正式参考尺尚未桥接完成”，不得把训练 compare score 直接当正式真钱等价分数。
   - Sidecar 契约：当训练 run 已完成 artifact 保存后，研究链会在对应 `run_dir/formal_reference_eval/` 下生成 `formal_reference_eval_request.json` 与 `trader_rl_serving_registry_override.json`；它们只表示“后续如何用 production_aligned_replay 跑一份 research-only formal reference”，不是已经跑完的正式证据。
-  - Sidecar 结果：执行器完成或失败后，会在同目录写入 `formal_reference_eval_result.json`，其中带请求摘要、状态、原因、指标摘要和轨迹路径。批次汇总只在该结果与当前请求匹配且状态为 `executed` 时读取它；训练 manifest 保持训练完成时的记录，不被后续研究回放覆盖。
+  - Sidecar 结果：执行器完成或失败后，会在同目录写入 `formal_reference_eval_result.json`，其中带请求摘要、状态、原因、指标摘要和轨迹路径。批次汇总只在该结果与当前请求的 SHA-256 匹配且状态为 `executed` 时读取它；训练 manifest 保持训练完成时的记录，不被后续研究回放覆盖。
+  - 中断恢复：恢复 attempt 必须在 `formal_reference_eval/recovery_attempts/<attempt_id>/` 保留自己的 request、result、计划根和轨迹。CLI 可把通过完整性校验的恢复结果显示为 `recovery_readonly`：其 request SHA、trader / artifact、25 个计划文件、candidate / incumbent 同窗资格都必须匹配；当批次因中断未登记该 repeat 时，CLI 仅可按同一 batch trace ID 增加独立 `recovery_repeat` 行。若 manifest / progress 仍为 running、但恢复证据更新时间已更晚，行状态固定显示 `stale_running_recovery_evidence_newer`，不得伪装为正常运行。它只用于诊断和人工复核，绝不写回 canonical sidecar、manifest、registry 或晋级输入。任一项缺失即 fail-closed，不显示恢复收益。
   - 当前默认收口：该 sidecar request 现在固定走 `alignment_mode=formal-current + horizons=[25]`，用于“单一近期公平窗”的 research formal reference；不要再把它读成 `5/20/60` 多窗 bundle。
 
 - **选股弱组修复 / 对照重训**

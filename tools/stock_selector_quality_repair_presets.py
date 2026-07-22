@@ -518,6 +518,20 @@ TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
     ),
 }
 RESEARCH_ONLY_TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
+    "selector_explorer_repair_short_confirmation_v1": _build_trader_label_domain_experiment_preset(
+        paired_control_role="explorer_label_only_delta",
+        trader_type="explorer",
+        trader_overrides={"label_family": "explorer_repair_short_confirmation_v1"},
+        sample_time_decay_half_life_days=42,
+        experiment_note=(
+            "Research-Only Selector-Hyp-E3: explorer 仅把 5d/10d/20d/60d 收益权重从 "
+            "5/35/45/15 调整为 15/35/35/15，验证更早的修复确认能否改善近期前排质量；"
+            "回撤惩罚、终点亏损惩罚、硬风险线、特征、数据窗口和训练参数全部保持不变。"
+            "当前只允许研究，不允许正式 adopt 或 registry 变更。"
+        ),
+        allow_experimental_research_label_families=True,
+        evidence_strength="research_only",
+    ),
     "selector_opportunistic_style_horizon_weighting_v1": _build_trader_label_domain_experiment_preset(
         paired_control_role="opportunistic_label_only_delta",
         trader_type="opportunistic",

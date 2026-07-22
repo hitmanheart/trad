@@ -943,6 +943,22 @@ def _resolve_runtime_paths(runtime_channel: str | None) -> dict[str, Path]:
     }
 
 
+def _write_research_offline_eval_snapshot(
+    *,
+    report: Mapping[str, object],
+    history_dir: Path,
+    window_end: str,
+    request_fingerprint: str,
+    run_id: str,
+) -> str:
+    """Persist a research-only scorecard without writing official eval history."""
+    path = history_dir / "offline_eval_reports" / (
+        f"{window_end}_{request_fingerprint}_{run_id}_trading_plan_offline_eval.json"
+    )
+    _safe_write_json(path, report)
+    return str(path).replace("\\", "/")
+
+
 def _write_runtime_state(payload: Mapping[str, object]) -> None:
     public_payload = dict(payload)
     raw_path = str(public_payload.pop("_runtime_status_path", "") or "").strip()
@@ -1798,12 +1814,25 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                         alignment_mode=str(alignment_mode),
                         trajectory_output_dir=trajectory_output_dir or None,
                     )
+                    report_artifacts = _dict_or_empty(report.get("artifacts"))
+                    if (
+                        request.write_reports
+                        and not request.write_history
+                        and runtime_channel != DEFAULT_RUNTIME_CHANNEL
+                    ):
+                        report_artifacts["research_snapshot"] = _write_research_offline_eval_snapshot(
+                            report=report,
+                            history_dir=out_hist_dir,
+                            window_end=str(window_end),
+                            request_fingerprint=request_fingerprint,
+                            run_id=run_id,
+                        )
                     replay_items.append(
                         {
                             "window_end": str(window_end),
                             "status": str(report.get("status") or "ok"),
                             "summary": report.get("summary"),
-                            "artifacts": _dict_or_empty(report.get("artifacts")),
+                            "artifacts": report_artifacts,
                             "resumed": False,
                         }
                     )

@@ -665,6 +665,8 @@ def test_resolve_lgbm_ranker_hyperparams_accepts_research_overrides() -> None:
     assert out["max_depth"] == 7
     assert out["min_child_samples"] == 15
     assert out["colsample_bytree"] == 0.7
+    assert out["deterministic"] is True
+    assert out["force_col_wise"] is True
 
 
 def test_resolve_lgbm_cost_assumptions_fails_when_ssot_cost_missing(monkeypatch) -> None:
@@ -1843,7 +1845,12 @@ def test_train_lgbm_runtime_can_exclude_stock_behavior_group_for_repair_scope(tm
 
     assert res["success"] is True
     assert stock_behavior_calls["count"] == 0
+    assert res["as_of_date"] == "2026-03-26"
+    assert res["job_id"] == "demo_job_exclude_stock_behavior"
     parameter_snapshot = _require_dict(res["training_parameter_snapshot"])
+    assert parameter_snapshot["lgbm_execution_policy"] == "deterministic_colwise_v1"
+    assert _require_dict(parameter_snapshot["resolved_lgbm_ranker_params"])["deterministic"] is True
+    assert _require_dict(parameter_snapshot["resolved_lgbm_ranker_params"])["force_col_wise"] is True
     assert parameter_snapshot["excluded_feature_groups"] == ["stock_behavior_daily_frame"]
     assert "amplitude_mean_20d" in _require_str_list(parameter_snapshot["resolved_excluded_feature_names"])
     assert parameter_snapshot["feature_scope_signature"] == "fgx_stock_behavior_daily_frame"

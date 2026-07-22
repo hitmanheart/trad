@@ -49,8 +49,9 @@ DEFAULT_SCHEDULE_CONFIG = {
     "daily_workflow": "30 17 * * mon-fri",
     # 周末覆盖式回填/重刷（已默认关闭自动 cron；如需手工/应急回填，可通过 UI/跨进程请求触发）
     # "weekly_redownload": "0 3 * * sat",
-    # 股票基本信息（上市/退市/暂停上市等）：weekly 刷新以降低状态感知滞后风险
-    "stock_basic_refresh": "0 10 * * sat",
+    # 股票基本信息（上市/退市/暂停上市等）：交易日收盘后归档。
+    # 回放只读取 as_of 当日或更早的快照，周更会让近期窗口把生命周期事实误记为未知。
+    "stock_basic_refresh": "10 18 * * mon-fri",
     # 交易日历：weekly 刷新，避免"计划日期>日历覆盖"导致离线评估/回测链路失败
     #（建议安排在 trading_plan_offline_eval 之前）。
     "weekly_trading_calendar_update": "50 3 * * sun",

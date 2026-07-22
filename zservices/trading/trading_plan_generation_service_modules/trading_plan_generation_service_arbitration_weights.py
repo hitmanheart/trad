@@ -33,6 +33,29 @@ ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS = (
 JsonDict = dict[str, object]
 
 
+def _current_research_fair25d_request_fingerprint(*, request: Mapping[str, object]) -> str | None:
+    """Rebuild the replay fingerprint from the live selector and RL incumbent registry."""
+    try:
+        # Import lazily: the replay service depends on the public plan-generation
+        # entrypoint that imports this module.
+        from zservices.trading.production_aligned_replay_service import (
+            _build_current_incumbents_snapshot,
+            build_request_fingerprint,
+        )
+
+        requested_traders = request.get("trader_types")
+        trader_list = [str(item) for item in requested_traders] if isinstance(requested_traders, list) else []
+        if not trader_list:
+            return None
+        snapshot = _build_current_incumbents_snapshot(trader_types=trader_list)
+        return build_request_fingerprint(
+            request_payload=request,
+            current_incumbents_snapshot=snapshot,
+        )
+    except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS:
+        return None
+
+
 class _OfflineEvalWeightConfigLike(Protocol):
     @property
     def enable_offline_eval_weights(self) -> bool: ...
@@ -534,17 +557,17 @@ def _load_trader_weights_from_offline_eval(
         if not runtime_root.exists():
             return None
 
-        candidates: list[Path] = []
+        candidate_mtimes: dict[Path, float] = {}
         for pattern in (
             "production_aligned_replay_runtime__research_current_incumbents_fair25d_*_200kacct.json",
             "production_aligned_replay_runtime__research_current_incumbents_fair25d_*.json",
         ):
             try:
-                for item in sorted(runtime_root.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True):
-                    if item not in candidates:
-                        candidates.append(item)
+                for item in runtime_root.glob(pattern):
+                    candidate_mtimes[item] = item.stat().st_mtime
             except (OSError, ValueError):
                 continue
+        candidates = sorted(candidate_mtimes, key=lambda path: candidate_mtimes[path], reverse=True)
 
         as_of_ymd_local = _as_yyyymmdd(as_of_date)
         first_rejection: JsonDict | None = None
@@ -570,6 +593,27 @@ def _load_trader_weights_from_offline_eval(
                 continue
             if str(request.get("replay_mode") or "").strip() != "rebuild_all_with_current_incumbents":
                 continue
+            recorded_fingerprint = str(runtime_payload.get("request_fingerprint") or "").strip()
+            if recorded_fingerprint:
+                expected_fingerprint = _current_research_fair25d_request_fingerprint(request=request)
+                if not expected_fingerprint:
+                    if first_rejection is None:
+                        first_rejection = {
+                            "status": "rejected",
+                            "reason": "research_fair25d_current_incumbents_fingerprint_unavailable",
+                            "runtime_path": str(runtime_path.as_posix()),
+                        }
+                    continue
+                if recorded_fingerprint != expected_fingerprint:
+                    if first_rejection is None:
+                        first_rejection = {
+                            "status": "rejected",
+                            "reason": "research_fair25d_current_incumbents_fingerprint_mismatch",
+                            "runtime_path": str(runtime_path.as_posix()),
+                            "recorded_request_fingerprint": recorded_fingerprint,
+                            "expected_request_fingerprint": expected_fingerprint,
+                        }
+                    continue
             horizons = request.get("horizons")
             if isinstance(horizons, list) and 25 not in [int(x) for x in horizons if str(x).strip().isdigit()]:
                 continue
@@ -654,6 +698,7 @@ def _load_trader_weights_from_offline_eval(
                     "replay_mode": "formal_current_order_based_v1",
                     "plan_contract": dict(plan_contract),
                     "account_hint": "200kacct" if "200000" in account_root or "200kacct" in runtime_path.name else "",
+                    "request_fingerprint": recorded_fingerprint,
                 }
         return first_rejection
 

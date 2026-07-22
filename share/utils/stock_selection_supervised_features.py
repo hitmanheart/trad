@@ -318,6 +318,7 @@ MULTI_HORIZON_RANKER_LABEL_FAMILIES: frozenset[str] = frozenset(
         "style_horizon_weighting_v1",
         "opportunistic_style_horizon_weighting_v1",
         "explorer_repair_horizon_confirmation_v1",
+        "explorer_repair_short_confirmation_v1",
         "stable_compounding_consistency_v1",
         "stable_compounding_quality_floor_v1",
         "stable_short_mid_confirmation_floor_v1",
@@ -358,6 +359,21 @@ MULTI_HORIZON_RANKER_LABEL_DEFAULTS: dict[str, JsonDict] = {
     },
     "explorer_repair_horizon_confirmation_v1": {
         "return_horizon_weights": {"5d": 0.05, "10d": 0.35, "20d": 0.45, "60d": 0.15},
+        "drawdown_penalty_weights": {"10d": 0.15, "20d": 0.60, "60d": 0.25},
+        "terminal_loss_penalty_weights": {"10d": 0.15, "20d": 0.65, "60d": 0.20},
+        "hard_risk_guards": {
+            "10d_return_floor": -0.02,
+            "20d_return_floor": -0.02,
+            "60d_return_floor": -0.08,
+            "10d_max_drawdown_ceiling": 0.16,
+            "20d_max_drawdown_ceiling": 0.18,
+            "60d_max_drawdown_ceiling": 0.28,
+        },
+    },
+    # Research-only paired control. It changes only the return-horizon emphasis
+    # from the formal explorer label and deliberately preserves all risk terms.
+    "explorer_repair_short_confirmation_v1": {
+        "return_horizon_weights": {"5d": 0.15, "10d": 0.35, "20d": 0.35, "60d": 0.15},
         "drawdown_penalty_weights": {"10d": 0.15, "20d": 0.60, "60d": 0.25},
         "terminal_loss_penalty_weights": {"10d": 0.15, "20d": 0.65, "60d": 0.20},
         "hard_risk_guards": {

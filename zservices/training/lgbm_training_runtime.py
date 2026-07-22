@@ -573,6 +573,9 @@ def _default_lgbm_ranker_hyperparams() -> JsonDict:
         "subsample": 0.9,
         "colsample_bytree": 0.9,
         "random_state": 42,
+        # Paired selector evidence needs repeatable rankings for identical inputs.
+        "deterministic": True,
+        "force_col_wise": True,
     }
 
 
@@ -1528,6 +1531,9 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         feature_scope_tracking=feature_scope_tracking,
         lgbm_ranker_overrides=lgbm_ranker_overrides,
     )
+    resolved_lgbm_ranker_params = _resolve_lgbm_ranker_hyperparams(lgbm_ranker_overrides)
+    training_parameter_snapshot["lgbm_execution_policy"] = "deterministic_colwise_v1"
+    training_parameter_snapshot["resolved_lgbm_ranker_params"] = dict(resolved_lgbm_ranker_params)
     training_parameter_snapshot["feature_set_version"] = str(feature_set_version)
     training_parameter_snapshot["feature_contract_source"] = str(feature_contract_source)
     training_parameter_snapshot["feature_cols"] = list(feature_cols)
@@ -2084,7 +2090,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 "val_group_count": int(len(g_val)),
             }
         )
-        ranker_params = _resolve_lgbm_ranker_hyperparams(lgbm_ranker_overrides)
+        ranker_params = dict(resolved_lgbm_ranker_params)
         model = LGBMRanker(
             objective=str(ranker_params.get("objective") or "lambdarank"),
             n_estimators=_int_or_default(ranker_params.get("n_estimators"), 400),
@@ -2093,6 +2099,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             subsample=_float_or_default(ranker_params.get("subsample"), 0.9),
             colsample_bytree=_float_or_default(ranker_params.get("colsample_bytree"), 0.9),
             random_state=_int_or_default(ranker_params.get("random_state"), 42),
+            deterministic=bool(ranker_params.get("deterministic", True)),
+            force_col_wise=bool(ranker_params.get("force_col_wise", True)),
             max_depth=_int_or_default(ranker_params.get("max_depth"), -1),
             min_child_samples=_int_or_default(ranker_params.get("min_child_samples"), 20),
         )
@@ -2190,6 +2198,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                     subsample=_float_or_default(ranker_params.get("subsample"), 0.9),
                     colsample_bytree=_float_or_default(ranker_params.get("colsample_bytree"), 0.9),
                     random_state=_int_or_default(ranker_params.get("random_state"), 42),
+                    deterministic=bool(ranker_params.get("deterministic", True)),
+                    force_col_wise=bool(ranker_params.get("force_col_wise", True)),
                     max_depth=_int_or_default(ranker_params.get("max_depth"), -1),
                     min_child_samples=_int_or_default(ranker_params.get("min_child_samples"), 20),
                 )

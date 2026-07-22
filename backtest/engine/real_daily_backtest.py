@@ -1231,7 +1231,16 @@ class RealDailyBacktestEngine:
         date_col = "date" if "date" in df.columns else "trade_date"
         if date_col not in df.columns:
             return None
-        df[date_col] = pd.to_datetime(df[date_col], errors="coerce")
+        # Tushare snapshots persist YYYYMMDD as integers.  Pandas otherwise treats
+        # them as nanoseconds since the Unix epoch, silently flattening adjustments.
+        raw_dates = df[date_col].astype("string").str.strip()
+        compact_dates = raw_dates.str.replace(r"\\.0+$", "", regex=True)
+        is_compact_ymd = compact_dates.str.fullmatch(r"\\d{8}", na=False)
+        parsed_dates = pd.to_datetime(raw_dates, errors="coerce")
+        parsed_dates.loc[is_compact_ymd] = pd.to_datetime(
+            compact_dates.loc[is_compact_ymd], format="%Y%m%d", errors="coerce"
+        )
+        df[date_col] = parsed_dates
         df = df.dropna(subset=[date_col]).set_index(date_col).sort_index()
         return df
 

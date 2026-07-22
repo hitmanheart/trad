@@ -370,6 +370,10 @@ def finalize_ssot_ranker_training_outputs(
     return {
         "success": bool(ok),
         "error": top_level_error,
+        # Scheduler passes this summary to the auto-promotion receipt. Keep the
+        # immutable batch identity instead of forcing consumers to infer it.
+        "as_of_date": str(as_of_date),
+        "job_id": str(job_id),
         "version_id": str(resolved_selector_version_id),
         "models": models,
         "manifest_path": str(manifest_path.as_posix()),

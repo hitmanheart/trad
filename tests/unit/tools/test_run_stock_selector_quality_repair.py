@@ -12,6 +12,7 @@ import importlib
 import json
 import os
 from collections.abc import Callable
+from datetime import date, timedelta
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Protocol, cast
@@ -2726,7 +2727,10 @@ def test_run_lgbm_retrain_normalizes_malformed_runtime_container_fields(monkeypa
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
     from zservices.training import lgbm_training_runtime
 
-    def _fake_train(**_kwargs: object) -> dict[str, object]:
+    captured: dict[str, object] = {}
+
+    def _fake_train(**kwargs: object) -> dict[str, object]:
+        captured.update(kwargs)
         return {
             "success": True,
             "feature_cols": "not-a-list",
@@ -2743,6 +2747,19 @@ def test_run_lgbm_retrain_normalizes_malformed_runtime_container_fields(monkeypa
         }
 
     monkeypatch.setattr(lgbm_training_runtime, "_train_lgbm_ranker_models_from_ssot_daily_snapshots", _fake_train)
+    monkeypatch.setattr(
+        flow_helpers,
+        "_resolve_research_lgbm_exact_split",
+        lambda **_kwargs: {
+            "exact_split_date_ranges": {
+                "train": {"start": "2025-10-01", "end": "2026-03-31"},
+                "val": {"start": "2026-04-01", "end": "2026-04-07"},
+                "test": {"start": "2026-04-08", "end": "2026-04-14"},
+            },
+            "shared_dataset_source_start_yyyymmdd": "20251001",
+            "label_lookahead_trading_days": 61,
+        },
+    )
 
     result = flow_helpers._run_lgbm_retrain(
         runtime_dir=Path("runtime_data"),
@@ -2763,6 +2780,45 @@ def test_run_lgbm_retrain_normalizes_malformed_runtime_container_fields(monkeypa
     assert result["label_distribution_by_trader"] == {}
     assert result["market_state_slice_diagnostics_by_trader"] == {}
     assert result["models"] == []
+    assert captured["exact_split_date_ranges"] == result["exact_split"]["exact_split_date_ranges"]
+    assert captured["deployment_refit_all_mature_splits"] is False
+    assert captured["shared_dataset_source_start_yyyymmdd"] == "20251001"
+    assert captured["sample_time_decay_half_life_days"] == 42
+
+
+def test_research_lgbm_exact_split_uses_same_mature_window_for_explorer_baseline_and_candidate(
+    tmp_path: Path,
+) -> None:
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    daily_dir = tmp_path / "daily"
+    daily_dir.mkdir()
+    start = date(2025, 9, 1)
+    for offset in range(330):
+        day = start + timedelta(days=offset)
+        (daily_dir / f"{day:%Y%m%d}_stock_daily.csv").touch()
+
+    baseline = flow_helpers._resolve_research_lgbm_exact_split(
+        daily_dir=daily_dir,
+        max_date_yyyymmdd="20260720",
+        trader_types=["explorer"],
+        label_spec_overrides_by_trader=None,
+    )
+    candidate = flow_helpers._resolve_research_lgbm_exact_split(
+        daily_dir=daily_dir,
+        max_date_yyyymmdd="20260720",
+        trader_types=["explorer"],
+        label_spec_overrides_by_trader={
+            "explorer": {"label_family": "explorer_repair_short_confirmation_v1"}
+        },
+    )
+
+    assert baseline["label_lookahead_trading_days"] == 61
+    assert candidate["label_lookahead_trading_days"] == 61
+    assert baseline["exact_split_date_ranges"] == candidate["exact_split_date_ranges"]
+    assert baseline["shared_dataset_source_start_yyyymmdd"] == (
+        baseline["exact_split_date_ranges"]["train"]["start"].replace("-", "")
+    )
 
 
 def test_run_stock_selector_quality_repair_updates_independent_factor_matrix(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:

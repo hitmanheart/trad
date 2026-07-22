@@ -1279,7 +1279,7 @@ class DataUpdateSchedulerHandlersMixin:
             raise
 
     def _handle_stock_basic_refresh(self, task: DataUpdateTask, context: TaskContext) -> None:
-        """股票基本信息刷新任务（weekly）。"""
+        """股票基本信息刷新任务（交易日收盘后日更归档）。"""
         logger.info("处理股票基本信息刷新任务: %s", task.task_id)
         try:
             from share.types import DataType

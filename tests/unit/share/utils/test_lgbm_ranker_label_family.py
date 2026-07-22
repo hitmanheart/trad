@@ -517,3 +517,20 @@ def test_multi_horizon_explorer_repair_confirmation_rewards_same_repair_with_bet
     )
     assert controlled is not None and brittle is not None
     assert float(controlled) > float(brittle)
+
+
+def test_research_only_explorer_short_confirmation_prefers_earlier_follow_through() -> None:
+    early_follow_through = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="explorer_repair_short_confirmation_v1",
+        future_returns_by_horizon={"5d": 0.090, "10d": 0.090, "20d": 0.080, "60d": 0.060},
+        future_max_drawdowns_by_horizon={"10d": 0.05, "20d": 0.10, "60d": 0.16},
+    )
+    late_follow_through = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="explorer_repair_short_confirmation_v1",
+        future_returns_by_horizon={"5d": -0.010, "10d": 0.090, "20d": 0.100, "60d": 0.060},
+        future_max_drawdowns_by_horizon={"10d": 0.05, "20d": 0.10, "60d": 0.16},
+    )
+
+    assert early_follow_through is not None and late_follow_through is not None
+    assert float(early_follow_through) > float(late_follow_through)
+    assert requires_experimental_multi_horizon_label_gate("explorer_repair_short_confirmation_v1") is True

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from share.contracts.model_version_contracts import (
+    STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_HALF_LIFE_DAYS,
     STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
     STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
 )
@@ -132,6 +133,7 @@ __all__ = [
     '_refresh_training_manifest_snapshot',
     '_reuse_existing_training_snapshot_only',
     '_run_lgbm_retrain',
+    '_resolve_research_lgbm_exact_split',
     '_adopt_manifest',
     '_merge_paired_control_metadata',
     '_resolve_training_manifest_snapshot_step',
@@ -1002,7 +1004,9 @@ def _add_selector_repair_label_experiment_cli_args(parser: argparse.ArgumentPars
         "--retrain-research-trader-label-domain-experiment",
         default="",
         help=(
-            "可选：研究态单 trader 标签域实验预设，当前支持 selector_opportunistic_style_horizon_weighting_v1；"
+            "可选：研究态单 trader 标签域实验预设，当前支持 "
+            "selector_explorer_repair_short_confirmation_v1 / "
+            "selector_opportunistic_style_horizon_weighting_v1；"
             "只允许研究 compare，不允许正式 auto-adopt。"
         ),
     )
@@ -3452,6 +3456,86 @@ def _reuse_existing_training_snapshot_only(
     }
 
 
+def _list_stock_daily_snapshot_days(*, daily_dir: Path, max_date_yyyymmdd: str) -> list[str]:
+    """Read only eligible SSOT snapshot days for a research training batch."""
+    cutoff = str(max_date_yyyymmdd or "").replace("-", "")[:8]
+    if len(cutoff) != 8 or not cutoff.isdigit():
+        raise ValueError("research_lgbm_split_max_date_invalid")
+    days: list[str] = []
+    for path in daily_dir.glob("*_stock_daily.csv"):
+        day = path.name[:8]
+        if len(day) == 8 and day.isdigit() and day <= cutoff:
+            days.append(day)
+    return sorted(set(days))
+
+
+def _resolve_research_lgbm_exact_split(
+    *,
+    daily_dir: Path,
+    max_date_yyyymmdd: str,
+    trader_types: list[str],
+    label_spec_overrides_by_trader: dict[str, Any] | None,
+    train_window_months: int = 6,
+) -> dict[str, Any]:
+    """Reuse the formal maturity-aware split recipe for research-only selector runs."""
+    from share.utils.stock_selection_supervised_features import (
+        get_default_lgbm_ranker_label_spec,
+        resolve_ranker_label_maturity_horizon_days,
+    )
+    from zservices.training.lgbm_training_runtime import (
+        _build_lgbm_ranker_formal_context,
+        build_post_oos_deployment_split_ranges,
+    )
+
+    available_trading_days = _list_stock_daily_snapshot_days(
+        daily_dir=daily_dir,
+        max_date_yyyymmdd=max_date_yyyymmdd,
+    )
+    if not available_trading_days:
+        raise ValueError("research_lgbm_split_no_eligible_snapshot_days")
+
+    formal_context = _build_lgbm_ranker_formal_context()
+    entry_delay_days = int(formal_context.get("entry_delay_days") or 1)
+    trader_horizons = _as_dict(formal_context.get("trader_horizon_days"))
+    raw_overrides = dict(label_spec_overrides_by_trader or {})
+    label_maturity_horizons: dict[str, int] = {}
+    for trader_type in sorted({str(item).strip().lower() for item in trader_types if str(item).strip()}):
+        horizon_days = int(trader_horizons.get(trader_type) or 1)
+        default_spec = get_default_lgbm_ranker_label_spec(
+            trader_type=trader_type,
+            horizon_days=horizon_days,
+        )
+        override = _as_dict(raw_overrides.get(trader_type))
+        label_family = str(override.get("label_family") or default_spec.get("label_family") or "raw_return_v1")
+        label_maturity_horizons[trader_type] = int(
+            resolve_ranker_label_maturity_horizon_days(
+                label_family=label_family,
+                fallback_horizon_days=horizon_days,
+            )
+        )
+    if not label_maturity_horizons:
+        raise ValueError("research_lgbm_split_no_trader_scope")
+
+    label_lookahead = entry_delay_days + max(label_maturity_horizons.values())
+    exact_split_date_ranges = build_post_oos_deployment_split_ranges(
+        trading_days=available_trading_days,
+        label_lookahead_trading_days=int(label_lookahead),
+        train_window_months=int(train_window_months),
+    )
+    train_range = _as_dict(exact_split_date_ranges.get("train"))
+    source_start = str(train_range.get("start") or "").replace("-", "")
+    if len(source_start) != 8 or not source_start.isdigit():
+        raise ValueError("research_lgbm_split_train_start_missing")
+    return {
+        "exact_split_date_ranges": dict(exact_split_date_ranges),
+        "shared_dataset_source_start_yyyymmdd": source_start,
+        "label_lookahead_trading_days": int(label_lookahead),
+        "label_maturity_horizon_days_by_trader": dict(label_maturity_horizons),
+        "available_snapshot_day_count": len(available_trading_days),
+        "max_date_yyyymmdd": str(max_date_yyyymmdd),
+    }
+
+
 def _run_lgbm_retrain(
     *,
     runtime_dir: Path,
@@ -3468,11 +3552,20 @@ def _run_lgbm_retrain(
     feature_set_version: str = "",
     max_date_yyyymmdd_override: str | None = None,
 ) -> dict[str, Any]:
+    from config.path_manager import get_path_manager
     from zservices.training.lgbm_training_runtime import (
         _new_lgbm_job_id,
         _train_lgbm_ranker_models_from_ssot_daily_snapshots,
     )
 
+    max_date_yyyymmdd = str(max_date_yyyymmdd_override or as_of_date).replace("-", "")[:8]
+    daily_dir = get_path_manager().get_trad_data_root() / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    split_inputs = _resolve_research_lgbm_exact_split(
+        daily_dir=daily_dir,
+        max_date_yyyymmdd=max_date_yyyymmdd,
+        trader_types=list(trader_types),
+        label_spec_overrides_by_trader=label_spec_overrides_by_trader,
+    )
     job_id = f"selector_quality_repair__{_new_lgbm_job_id()}"
     out = _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         runtime_dir=runtime_dir,
@@ -3486,13 +3579,18 @@ def _run_lgbm_retrain(
         new_feature_coverage_gate_mode=str(new_feature_coverage_gate_mode or "repair_soft_drop"),
         label_spec_overrides_by_trader=dict(label_spec_overrides_by_trader or {}),
         allow_experimental_research_label_families=bool(allow_experimental_research_label_families),
-        max_date_yyyymmdd_override=(str(max_date_yyyymmdd_override or "").strip() or None),
+        max_date_yyyymmdd_override=max_date_yyyymmdd,
         sample_time_decay_half_life_days=(
             int(sample_time_decay_half_life_days)
             if sample_time_decay_half_life_days is not None and int(sample_time_decay_half_life_days) > 0
-            else 84
+            else int(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_HALF_LIFE_DAYS)
         ),
         feature_set_version_override=(str(feature_set_version or "").strip() or None),
+        exact_split_date_ranges=_as_dict(split_inputs.get("exact_split_date_ranges")),
+        deployment_refit_all_mature_splits=False,
+        shared_dataset_source_start_yyyymmdd=str(
+            split_inputs.get("shared_dataset_source_start_yyyymmdd") or ""
+        ),
     )
     return {
         "success": bool(out.get("success")),
@@ -3503,6 +3601,7 @@ def _run_lgbm_retrain(
         "feature_cols": _as_list(out.get("feature_cols")),
         "training_profile_id": str(out.get("training_profile_id") or ""),
         "training_parameter_snapshot": _as_dict(out.get("training_parameter_snapshot")),
+        "exact_split": dict(split_inputs),
         "allow_experimental_research_label_families": bool(
             out.get("allow_experimental_research_label_families", allow_experimental_research_label_families)
         ),
