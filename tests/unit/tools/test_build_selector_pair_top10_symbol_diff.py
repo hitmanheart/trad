@@ -272,6 +272,67 @@ def test_build_selector_pair_topk_symbol_diff_reuses_shared_dataset_cache(
     assert payload["baseline_removed_rows"][0]["symbol"] == "000001.SZ"
 
 
+def test_build_selector_pair_topk_symbol_diff_reuses_manifest_recorded_prequential_cache(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import tools.diagnostics.build_selector_pair_top10_symbol_diff as diff_tool
+
+    cache_root = tmp_path / "cache"
+    cache_path = cache_root / "__global_content__" / "shared.pkl"
+    cache_path.parent.mkdir(parents=True)
+    monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(cache_root))
+    cached_parts = {
+        "parts_by_trader": {
+            "explorer": {
+                "feature_cols": ["return_5d", "total_mv_log"],
+                "parts_X": {"test": [np.asarray([[0.11, 10.0], [0.22, 20.0]], dtype=float), np.asarray([[0.31, 30.0], [0.42, 40.0]], dtype=float)]},
+                "group_symbols": {"test": [["000001.SZ", "000002.SZ"], ["000003.SZ", "000004.SZ"]]},
+                "group_as_of_dates": {"test": ["2026-04-23", "2026-04-30"]},
+                "future_return_parts": {"test": {"5d": [np.asarray([0.01, -0.02], dtype=float), np.asarray([0.03, -0.04], dtype=float)]}},
+                "future_max_drawdown_parts": {"test": {"5d": [np.asarray([0.08, 0.03], dtype=float), np.asarray([0.05, 0.02], dtype=float)]}},
+            }
+        }
+    }
+    cache_path.write_bytes(pickle.dumps(cached_parts))
+    reuse = {
+        "cache_run_id": "prequential_fold_01",
+        "cache_identity_source": "prequential_oos",
+        "group_hits": [{"cache_path": cache_path.as_posix()}],
+    }
+    baseline_manifest_path = tmp_path / "baseline.json"
+    candidate_manifest_path = tmp_path / "candidate.json"
+    baseline_model_path = tmp_path / "baseline.pkl"
+    candidate_model_path = tmp_path / "candidate.pkl"
+    baseline_model_path.write_bytes(b"baseline")
+    candidate_model_path.write_bytes(b"candidate")
+    metadata = {"ic_ir_summary": {"explorer": {"window_start": "2026-04-23", "window_end": "2026-04-23"}}}
+    _write_json(baseline_manifest_path, {"version_id": "baseline", "shared_dataset_build_reuse": reuse, "metadata": metadata})
+    _write_json(candidate_manifest_path, {"version_id": "candidate", "shared_dataset_build_reuse": reuse, "metadata": metadata})
+
+    def _fake_build_request_from_manifest(*, manifest, trader_type: str, split: str):
+        model_path = baseline_model_path if manifest["version_id"] == "baseline" else candidate_model_path
+        return SimpleNamespace(cfg=SimpleNamespace(), encode_relevance=lambda values: [0 for _ in values]), ["return_5d", "total_mv_log"], {"model_path": str(model_path)}
+
+    monkeypatch.setattr(diff_tool, "_build_request_from_manifest", _fake_build_request_from_manifest)
+    monkeypatch.setattr(diff_tool, "_load_model", lambda path: _FakeModel([0.9, 0.1]) if Path(path) == baseline_model_path else _FakeModel([0.1, 0.9]))
+    monkeypatch.setattr(diff_tool, "_iter_ranker_groups", lambda **_kwargs: (_ for _ in ()).throw(AssertionError("cache hit should avoid ssot rebuild")))
+
+    payload = diff_tool.build_selector_pair_topk_symbol_diff(
+        baseline_manifest_path=baseline_manifest_path,
+        candidate_manifest_path=candidate_manifest_path,
+        trader_type="explorer",
+        split="test",
+        top_k=1,
+        profile_feature_cols=(),
+    )
+
+    assert payload["dataset_stats"]["source"] == "manifest_recorded_prequential_global_content"
+    assert payload["dataset_stats"]["cache_path"] == cache_path.as_posix()
+    assert payload["dataset_stats"]["group_count"] == 1
+    assert payload["dataset_stats"]["exact_split_window"] == {"start": "2026-04-23", "end": "2026-04-23"}
+
+
 def test_build_selector_pair_topk_symbol_diff_projects_candidate_feature_superset(
     tmp_path: Path,
     monkeypatch,

@@ -12,6 +12,7 @@ import pickle
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import lightgbm.sklearn as lightgbm_sklearn
 import numpy as np
@@ -324,6 +325,73 @@ def test_prequential_weekly_fold_plan_uses_last_actual_trading_day() -> None:
     }
 
 
+def test_prequential_weekly_fold_plan_keeps_full_train_window_after_long_label_embargo() -> None:
+    from zservices.training.lgbm_training_runtime import (
+        _build_prequential_weekly_fold_plan,
+        _shift_calendar_months,
+    )
+
+    trading_days: list[str] = []
+    cursor = date(2024, 1, 2)
+    while cursor <= date(2026, 7, 22):
+        if cursor.weekday() < 5:
+            trading_days.append(cursor.isoformat())
+        cursor += timedelta(days=1)
+
+    folds = _build_prequential_weekly_fold_plan(
+        trading_days=trading_days,
+        label_lookahead_trading_days=61,
+        train_window_months=6,
+        validation_trading_days=5,
+        fold_count=4,
+    )
+
+    assert len(folds) == 4
+    for fold in folds:
+        split = fold["exact_split_date_ranges"]
+        train = split["train"]
+        val = split["val"]
+        test = split["test"]
+        assert train["start"] == _shift_calendar_months(
+            date.fromisoformat(train["end"]),
+            -6,
+        ).isoformat()
+        assert train["end"] < val["start"] < test["start"]
+
+
+def test_stock_behavior_preflight_uses_exact_test_end_not_label_maturity_end() -> None:
+    from zservices.training.lgbm_training_runtime_ranker_config import (
+        _run_lgbm_stock_behavior_preflight_if_needed,
+    )
+
+    captured: dict[str, object] = {}
+
+    def _ensure(**kwargs: object) -> dict[str, object]:
+        captured.update(kwargs)
+        return {"success": True, "expected_days": 1, "ready_days": 1, "missing_days": 0}
+
+    out = _run_lgbm_stock_behavior_preflight_if_needed(
+        job_id="prequential_test",
+        as_of_date="2026-04-17",
+        total_traders=1,
+        total_started_at=0.0,
+        feature_scope_tracking={
+            "feature_scope_details_by_trader": {"explorer": {"feature_cols": ["behavior_feature"]}}
+        },
+        trader_runtime_specs={
+            "explorer": {"cfg": SimpleNamespace(start_yyyymmdd="20250324", end_yyyymmdd="20260722")}
+        },
+        stock_behavior_feature_columns=("behavior_feature",),
+        ensure_stock_behavior_range_ready=_ensure,
+        allow_refresh=False,
+        required_end_date_override="2026-04-17",
+    )
+
+    assert out["success"] is True
+    assert captured["start_date"] == "20250324"
+    assert captured["end_date"] == "20260417"
+
+
 def test_prequential_weekly_oos_evidence_marks_only_non_degraded_traders_promotion_eligible(tmp_path) -> None:
     from zservices.training.lgbm_training_runtime import build_prequential_weekly_oos_evidence
 
@@ -399,6 +467,19 @@ def test_prequential_weekly_oos_evidence_marks_only_non_degraded_traders_promoti
         assert seen_cache_run_ids[f"{prefix}__incumbent"] == cache_run_id
         assert seen_stock_behavior_allow_refresh[f"{prefix}__candidate"] is False
         assert seen_stock_behavior_allow_refresh[f"{prefix}__incumbent"] is False
+    # One broader seed supplies immutable facts for every fold. Individual
+    # folds still retain their own exact train/validation/test boundaries.
+    seed_run_id = "preq_test__fact_cache_seed"
+    assert seen_cache_run_ids[seed_run_id] == seed_run_id
+    assert seen_stock_behavior_allow_refresh[seed_run_id] is False
+    seed = _require_dict(evidence["prequential_fact_cache_seed"])
+    assert seed["job_id"] == seed_run_id
+    assert seed["success"] is True
+    expected_seed_start = min(
+        str(_require_dict(_require_dict(row)["candidate_exact_split_date_ranges"])["train"]["start"])
+        for row in fold_rows
+    )
+    assert seed["shared_dataset_source_start"] == expected_seed_start
     assert Path(str(evidence["evidence_path"])).is_file()
 
 
@@ -3107,6 +3188,117 @@ def test_shared_dataset_cache_exact_oos_slices_broader_facts_and_reencodes_label
     trend_stats = _require_dict(stats["trend"])
     assert trend_stats["cache_exact_split_fact_slice"] is True
     assert _require_dict(trend_stats["splits"]) == {"train": 1, "val": 1, "test": 1}
+
+
+def test_exact_oos_fact_slice_reencodes_multi_horizon_label_delta(tmp_path, monkeypatch) -> None:
+    import zservices.training.lgbm_training_runtime as runtime_mod
+    from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
+        SharedTraderDatasetRequest,
+        SSOTRankerDatasetConfig,
+    )
+
+    runtime_dir = tmp_path / "runtime_data"
+    monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(tmp_path / "cache"))
+
+    def _cfg(*, label_family: str, label_version: str, train_start: str) -> SSOTRankerDatasetConfig:
+        return SSOTRankerDatasetConfig(
+            label_version=label_version,
+            label_family=label_family,
+            entry_delay_days=1,
+            horizon_days=5,
+            commission=0.001,
+            slippage=0.002,
+            industry_neutral_label=False,
+            allow_experimental_multi_horizon_label=True,
+            feature_set_version="feature_set_demo",
+            feature_cols=("return_5d", "total_mv_log"),
+            train_date_start=train_start,
+            train_date_end="2025-03-31",
+            val_date_start="2025-04-01",
+            val_date_end="2025-04-30",
+            test_date_start="2025-05-01",
+            test_date_end="2025-05-30",
+            feature_warmup_trading_days=80,
+            embargo_trading_days=0,
+            start_yyyymmdd="20250101",
+            end_yyyymmdd="20250530",
+        )
+
+    def _encode(values: list[float]) -> list[int]:
+        return [4 if value > 0.0 else 0 for value in values]
+
+    source_cfg = _cfg(
+        label_family="explorer_repair_horizon_confirmation_v1",
+        label_version="label_source",
+        train_start="2025-01-01",
+    )
+    target_cfg = _cfg(
+        label_family="explorer_repair_short_confirmation_v1",
+        label_version="label_target",
+        train_start="2025-03-01",
+    )
+    source_request = SharedTraderDatasetRequest(
+        trader_type="explorer",
+        cfg=source_cfg,
+        encode_relevance=_encode,
+    )
+    target_request = SharedTraderDatasetRequest(
+        trader_type="explorer",
+        cfg=target_cfg,
+        encode_relevance=_encode,
+    )
+    group = np.asarray([0.04, -0.02], dtype=float)
+    source_parts: dict[str, object] = {
+        "explorer": {
+            "feature_cols": ["return_5d", "total_mv_log"],
+            "parts_X": {
+                "train": [np.asarray([[0.01, 10.0], [0.02, 20.0]], dtype=float)] * 2,
+                "val": [np.asarray([[0.03, 30.0], [0.04, 40.0]], dtype=float)],
+                "test": [np.asarray([[0.05, 50.0], [0.06, 60.0]], dtype=float)],
+            },
+            "parts_y": {split: [np.asarray([4, 0], dtype=int)] * count for split, count in (("train", 2), ("val", 1), ("test", 1))},
+            "raw_label_parts": {split: [group] * count for split, count in (("train", 2), ("val", 1), ("test", 1))},
+            "group_symbols": {"train": [["000001.SZ", "000002.SZ"], ["000003.SZ", "000004.SZ"]], "val": [["000005.SZ", "000006.SZ"]], "test": [["000007.SZ", "000008.SZ"]]},
+            "group_sizes": {"train": [2, 2], "val": [2], "test": [2]},
+            "group_as_of_dates": {"train": ["2025-01-10", "2025-03-10"], "val": ["2025-04-10"], "test": ["2025-05-10"]},
+            "future_return_parts": {split: {f"{horizon}d": [group] * count for horizon in (5, 10, 12, 20, 60)} for split, count in (("train", 2), ("val", 1), ("test", 1))},
+            "future_max_drawdown_parts": {split: {f"{horizon}d": [np.asarray([-0.01, -0.02], dtype=float)] * count for horizon in (5, 10, 12, 20, 60)} for split, count in (("train", 2), ("val", 1), ("test", 1))},
+        }
+    }
+    from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as dataset_service
+
+    source_stats = dataset_service._init_ranker_dataset_stats(
+        cfg=source_cfg,
+        daily_dir=tmp_path,
+        snapshot_days=100,
+        lookahead=61,
+        purge_set_days=0,
+    )
+    source_stats["snapshot_read_success_days"] = 100
+    source_stats["industry_by_symbol"] = {}
+    source_stats["splits"] = {"train": 2, "val": 1, "test": 1}
+    persisted = runtime_mod._persist_paired_control_shared_dataset_cache(
+        runtime_dir=runtime_dir,
+        paired_control_run_id="prequential_fact_source",
+        requests=[source_request],
+        parts_by_trader=source_parts,
+        stats_by_trader={"explorer": source_stats},
+    )
+
+    assert persisted is not None
+    loaded = runtime_mod._try_load_paired_control_shared_dataset_cache(
+        runtime_dir=runtime_dir,
+        paired_control_run_id="prequential_fact_target",
+        requests=[target_request],
+    )
+
+    assert loaded is not None
+    _parts, stats, event = loaded
+    assert event["status"] == "hit_exact_split_fact_slice"
+    explorer_stats = _require_dict(stats["explorer"])
+    assert explorer_stats["cache_exact_split_fact_slice"] is True
+    assert explorer_stats["cache_exact_split_label_reencoded"] is True
+    assert _require_dict(explorer_stats["config"])["label_family"] == "explorer_repair_short_confirmation_v1"
 
 
 def test_paired_control_shared_dataset_cache_projects_wide_feature_view_without_rebuild(tmp_path, monkeypatch) -> None:

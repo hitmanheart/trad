@@ -193,6 +193,8 @@ def _iter_cached_ranker_groups_from_parts(
     cached_parts: dict[str, Any],
     split: str,
     max_groups: int | None,
+    expected_window_start: str = "",
+    expected_window_end: str = "",
 ) -> tuple[Any, dict[str, Any]] | None:
     parts_X = _as_dict(cached_parts.get("parts_X"))
     group_symbols = _as_dict(cached_parts.get("group_symbols"))
@@ -206,10 +208,20 @@ def _iter_cached_ranker_groups_from_parts(
     if not split_X or not split_symbols or not split_dates:
         return None
     group_count = min(len(split_X), len(split_symbols), len(split_dates))
+    group_indices = list(range(group_count))
+    if expected_window_start or expected_window_end:
+        group_indices = [
+            index
+            for index in group_indices
+            if (not expected_window_start or split_dates[index] >= expected_window_start)
+            and (not expected_window_end or split_dates[index] <= expected_window_end)
+        ]
+        if not group_indices:
+            return None
     if max_groups is not None:
-        group_count = min(group_count, max(0, int(max_groups)))
+        group_indices = group_indices[: max(0, int(max_groups))]
     groups: list[dict[str, Any]] = []
-    for group_index in range(group_count):
+    for group_index in group_indices:
         feature_matrix = np.asarray(split_X[group_index], dtype=float)
         symbols = [str(item) for item in list(split_symbols[group_index] or [])]
         if feature_matrix.ndim != 2 or feature_matrix.shape[0] != len(symbols):
@@ -239,9 +251,22 @@ def _iter_cached_ranker_groups_from_parts(
     return iter(groups), {
         "success": True,
         "source": "paired_control_shared_dataset_cache",
-        "group_count": int(group_count),
+        "group_count": int(len(group_indices)),
         "requires_ssot_rebuild": False,
     }
+
+
+def _manifest_exact_split_window(
+    *,
+    manifest: dict[str, Any],
+    trader_type: str,
+) -> tuple[str, str]:
+    metadata = _as_dict(manifest.get("metadata"))
+    summaries = _as_dict(metadata.get("ic_ir_summary"))
+    summary = _as_dict(summaries.get(str(trader_type).strip().lower()))
+    start = str(summary.get("window_start") or "").strip()
+    end = str(summary.get("window_end") or "").strip()
+    return start, end
 
 
 def _try_iter_ranker_groups_from_shared_dataset_cache(
@@ -259,13 +284,66 @@ def _try_iter_ranker_groups_from_shared_dataset_cache(
     baseline_pair_id = str(baseline_manifest.get("paired_control_run_id") or "").strip()
     candidate_pair_id = str(candidate_manifest.get("paired_control_run_id") or "").strip()
     paired_control_run_id = candidate_pair_id or baseline_pair_id
-    if not paired_control_run_id or (baseline_pair_id and candidate_pair_id and baseline_pair_id != candidate_pair_id):
+    baseline_window = _manifest_exact_split_window(
+        manifest=baseline_manifest,
+        trader_type=trader_type,
+    )
+    candidate_window = _manifest_exact_split_window(
+        manifest=candidate_manifest,
+        trader_type=trader_type,
+    )
+    if baseline_window != candidate_window:
         return None
-    cache_dir = _shared_dataset_cache_root() / _safe_path_segment(paired_control_run_id)
-    if not cache_dir.exists():
+    cache_paths: list[Path] = []
+    cache_source = ""
+    if paired_control_run_id and not (
+        baseline_pair_id and candidate_pair_id and baseline_pair_id != candidate_pair_id
+    ):
+        cache_dir = _shared_dataset_cache_root() / _safe_path_segment(paired_control_run_id)
+        if cache_dir.exists():
+            cache_paths = sorted(cache_dir.glob("*.pkl"), key=lambda item: item.stat().st_mtime, reverse=True)
+            cache_source = "paired_control_shared_dataset_cache"
+    else:
+        baseline_reuse = _as_dict(baseline_manifest.get("shared_dataset_build_reuse"))
+        candidate_reuse = _as_dict(candidate_manifest.get("shared_dataset_build_reuse"))
+        baseline_run_id = str(baseline_reuse.get("cache_run_id") or "").strip()
+        candidate_run_id = str(candidate_reuse.get("cache_run_id") or "").strip()
+        baseline_source = str(baseline_reuse.get("cache_identity_source") or "").strip()
+        candidate_source = str(candidate_reuse.get("cache_identity_source") or "").strip()
+        if (
+            baseline_run_id
+            and baseline_run_id == candidate_run_id
+            and baseline_source == "prequential_oos"
+            and candidate_source == "prequential_oos"
+        ):
+            def _recorded_global_content_paths(reuse: dict[str, Any]) -> set[Path]:
+                root = _shared_dataset_cache_root().resolve()
+                paths: set[Path] = set()
+                for hit in list(reuse.get("group_hits") or []):
+                    raw_path = str(_as_dict(hit).get("cache_path") or "").strip()
+                    if not raw_path:
+                        continue
+                    path = Path(raw_path)
+                    try:
+                        resolved = path.resolve()
+                    except OSError:
+                        continue
+                    if resolved.is_file() and root in resolved.parents:
+                        paths.add(resolved)
+                return paths
+
+            cache_paths = sorted(
+                _recorded_global_content_paths(baseline_reuse)
+                & _recorded_global_content_paths(candidate_reuse),
+                key=lambda item: item.stat().st_mtime,
+                reverse=True,
+            )
+            cache_source = "manifest_recorded_prequential_global_content"
+            paired_control_run_id = baseline_run_id
+    if not cache_paths:
         return None
     trader_key = str(trader_type).strip().lower()
-    for cache_path in sorted(cache_dir.glob("*.pkl"), key=lambda item: item.stat().st_mtime, reverse=True):
+    for cache_path in cache_paths:
         try:
             payload = pickle.loads(cache_path.read_bytes())
         except (OSError, pickle.PickleError, EOFError, AttributeError, ValueError):
@@ -283,6 +361,8 @@ def _try_iter_ranker_groups_from_shared_dataset_cache(
             cached_parts=cached_parts,
             split=str(split),
             max_groups=max_groups,
+            expected_window_start=baseline_window[0],
+            expected_window_end=baseline_window[1],
         )
         if cached_groups is None:
             continue
@@ -290,6 +370,11 @@ def _try_iter_ranker_groups_from_shared_dataset_cache(
         stats = dict(stats)
         stats["paired_control_run_id"] = paired_control_run_id
         stats["cache_path"] = cache_path.as_posix()
+        stats["source"] = cache_source
+        stats["exact_split_window"] = {
+            "start": baseline_window[0],
+            "end": baseline_window[1],
+        }
         return group_iter, stats
     return None
 

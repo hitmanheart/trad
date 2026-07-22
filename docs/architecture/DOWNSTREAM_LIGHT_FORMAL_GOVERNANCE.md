@@ -31,11 +31,9 @@
 
 ## 2. 总体边界
 
-- 当前正式路线应明显向 `raw-only` 语义靠拢。
-- 但这不表示新建 `raw-only` 正式生成器。
-- 不是新建 `raw-only` 正式生成器。
-- 当前正式口径是：在现有唯一正式主链里，把 `formal` 收窄成可解释、可审计、可回放的薄层。
-- 当前 `formal` 已不能再被解释成“少赚一点，换一点回撤保护”时，优先动作是继续收窄旧的 `formal` 改写位，而不是复制一条新主链。
+- 当前正式口径是：在现有唯一正式主链里，把 `formal` 保持为可解释、可审计、可回放的薄层。
+- 不新建 `raw-only` 正式生成器；任何正式约束调整必须另用同窗 fair25d 证据验证。
+- direct 长窗 RAW/formal 的历史数值已退役，不能再用于判断正式路线、资金、仓位或训练优先级。
 
 ## 3. TradingPolicy 正式 apply 边界
 
@@ -75,26 +73,11 @@
   - `forced_sell_turn`
   - `turnover_buy_micro_blocked_symbols`
 
-## 4. 下一刀只读优先级与当前冻结项
+## 4. 当前冻结项
 
-- 下一刀最值得继续只读审计的正式行为仍是：
-  - `trading_policy_turnover_buy_budget_cap`
-- `turnover_buy_budget_cap` 第三遍只读深挖当前结论：
-  - `516` 条在冻结 `raw_root` 中同日同 symbol 直接缺席
-  - `40` 条在冻结 `raw_root` 中同日同 symbol 仍存在
-  - `turnover_buy_budget_cap_source_formal_alignment`
-  - `turnover_buy_budget_cap_local_intended_effect_summary`
-  - `focus_effects.local_alpha_trimmed_below_local`
-  - `focus_effects.upstream_high_target_capped_but_still_above_local`
-  - `formal_only_symbol` 恰好也是 `trading_policy_turnover_buy_budget_cap`
-  - 这类统计当前只留在 `surface_mismatch` 统计里
-  - `constraint_attribution.override_reason_summary`
-  - `unique_day_win_counts`
-  - `"source_formal_missing": 516`
-  - `"raw_equals_source_formal_local_intended": 35`
-  - `"raw_equals_source_formal_policy_original": 5`
-- 还不足以支持：
-  - `现在就直接删/改 turnover_buy_budget_cap 正式 apply`
+- `trading_policy_turnover_buy_budget_cap` 仍保持现有正式边界；本轮没有修改它。
+- direct 长窗的行级统计已退役，不能再作为删改正式 apply 的依据。
+- 未来若要审计该约束，必须以 fair25d 冻结计划为输入，产物仅用于只读归因。
 
 ## 5. PositionSizing / RebalanceScheduler 正式边界
 
@@ -114,45 +97,22 @@
 
 ## 6. compare 主证据与标准入口
 
-- `2026-06-09` 修复后隔离链路的 2 年 rerun，已经产出**当前最终主证据**。
-- 当前正式路线判断必须基于：
-  - `A层：2 年 runtime-isolated rerun（当前最终主证据）`
-  - `snapshot_aligned + frozen-raw + runtime-isolated`
-  - `two_year_runtime_isolation_rerun_20260609`
-  - `status=completed`
-  - `result_status=ok`
-- 当前主结论读法：
-  - `formal total_return = +25.25%`
-  - `raw total_return = +30.88%`
-  - `formal max_drawdown = -19.73%`
-  - `raw max_drawdown = -15.48%`
-  - 当前 `formal` 已不能再被解释成"少赚一点，换一点回撤保护"
-- 当前归因主因仍集中在：
-  - `trading_policy_turnover_buy_budget_cap`
-  - `trading_policy_max_position_size_cap`
-  - `trading_policy_target_gross_exposure_cap`
-- 当前已基于新结果重新回答 `raw-only vs light formal` 的正式链取舍。
+- 旧 direct 长窗结果已退役，不再是路线判断证据。它们没有复用 fair25d 的冻结计划、连续账户和模型输入，不能用来判断 formal 是否压制 RAW，更不能推导资金、仓位或正式约束调整。
+- 当前唯一可用的 RAW/formal 归因入口是 fair25d-reference：formal 直接读取同一 fair25d offline_eval；RAW 只定位同源 local intent 在下游的变化。该归因不替代冠军晋级或正式资金决策。
 
 ## 7. 标准 compare 入口的 temp-only 纪律
 
-- `tools/run_light_formal_vs_raw_compare_standard.py` 自 `2026-06-09` 起新增最小硬护栏。
+- `tools/run_light_formal_vs_raw_compare_standard.py` 只允许 fair25d-reference 模式。
 - 固定要求：
-  - `--sandbox-parent` 只能落在 `temp/` 下
-  - `local_conflicts_warning scheduler_iofast_or_local_busy`
-  - `--fail-on-local-conflicts`
+  - 输出只能落在 `temp/` 下
+  - 必须传 fair25d replay 报告
+  - 不得触发旧 direct replay、round1/round2 或 live-registry bootstrap
 - 目的：
   - 避免误把 2 年对比产物写进正式计划或正式账本目录
-- 当前 attribution 读板集合已可直接支撑路线判断：
-  - attribution 工具当前已经具备"正式路线判断所需的最小读板集合"
-  - `constraint_attribution.comparison_scope=shared_symbol_rows_only`
-  - `constraint_attribution.override_reason_summary`
-  - `constraint_attribution.surface_mismatch_summary_by_type`
-  - `upstream_target_owner_attribution`
-  - `same_source_formal_row_attribution`
-  - `raw_adapter_source_breakdown`
-  - `turnover_buy_budget_cap_local_intended_effect_summary.focus_effects.local_alpha_trimmed_below_local`
-  - `turnover_buy_budget_cap_local_intended_effect_summary.focus_effects.upstream_high_target_capped_but_still_above_local`
-  - 后续不需要再临时补一次性脚本
+- 当前 attribution 读板只支撑下游损耗定位：
+  - formal 收益、回撤和交易次数必须逐项引用 fair25d offline_eval。
+  - RAW 只定位同一冻结计划的原始意图与 formal 之间的差异，不是正式路线判断或冠军晋级证据。
+  - 不再保留二次加工 attribution 脚本或 direct 长窗读板。
 
 ## 8. 当前完成判定
 

@@ -596,6 +596,12 @@ def _build_rl_incumbents_snapshot(*, trader_types: list[str]) -> JsonDict:
         artifact_id = str(node.get("artifact_id") or "").strip()
         manifest_path_str = str(node.get("manifest_path") or "").strip()
         manifest_path = Path(manifest_path_str) if manifest_path_str else None
+        signature = _dict_value_or_empty(node, "signature")
+        signature_json = json.dumps(signature, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        signature_digest = hashlib.sha256(signature_json.encode("utf-8")).hexdigest()[:16] if signature else ""
+        run_id = str(node.get("run_id") or "").strip() or (
+            manifest_path.parent.name if manifest_path is not None else ""
+        )
         manifest_exists = bool(manifest_path is not None and manifest_path.exists())
         status = "ok" if artifact_id and manifest_exists else "missing"
         if status != "ok":
@@ -603,14 +609,18 @@ def _build_rl_incumbents_snapshot(*, trader_types: list[str]) -> JsonDict:
         by_trader[str(trader_type)] = {
             "status": status,
             "artifact_id": artifact_id,
+            "run_id": run_id,
             "manifest_path": str(manifest_path.as_posix()) if manifest_path is not None else "",
             "manifest_exists": bool(manifest_exists),
+            "signature": signature,
+            "signature_digest": signature_digest,
             "updated_at_utc": str(node.get("updated_at_utc") or ""),
             "as_of_date": str(node.get("as_of_date") or ""),
             "facts_only": True,
         }
     return {
         "status": "ok" if not missing_traders else "error",
+        "identity_contract_version": "rl_incumbent_identity_v1",
         "registry_path": str(RL_INCIDENCE_REGISTRY_PATH.as_posix()),
         "updated_at_utc": str(payload.get("updated_at_utc") or ""),
         "missing_traders": missing_traders,
@@ -626,6 +636,108 @@ def _build_current_incumbents_snapshot(*, trader_types: list[str]) -> JsonDict:
         "rl_incumbents": _build_rl_incumbents_snapshot(trader_types=trader_types),
         "facts_only": True,
     }
+
+
+def _build_current_incumbents_plan_alignment(
+    *,
+    plan_root: Path,
+    trading_days: list[str],
+    trader_types: list[str],
+    current_incumbents_snapshot: Mapping[str, object] | None,
+) -> JsonDict:
+    """Verify that rebuilt plans loaded the frozen RL incumbent identities."""
+    snapshot = _dict_or_empty(current_incumbents_snapshot)
+    rl_snapshot = _dict_value_or_empty(snapshot, "rl_incumbents")
+    if str(rl_snapshot.get("identity_contract_version") or "") != "rl_incumbent_identity_v1":
+        return {
+            "status": "not_applicable",
+            "can_be_used_for_replace_decision": True,
+            "reason": "identity_contract_not_present",
+            "facts_only": True,
+        }
+
+    expected_by_trader = _dict_value_or_empty(rl_snapshot, "by_trader")
+    requested = [trader for trader in trader_types if str(trader) != "default"]
+    by_trader: JsonDict = {}
+    mismatch_samples: JsonRows = []
+    for trader_type in requested:
+        trader_key = str(trader_type)
+        expected = _dict_value_or_empty(expected_by_trader, trader_key)
+        expected_identity = {
+            "artifact_id": str(expected.get("artifact_id") or ""),
+            "run_id": str(expected.get("run_id") or ""),
+            "manifest_path": str(expected.get("manifest_path") or ""),
+            "signature_digest": str(expected.get("signature_digest") or ""),
+        }
+        missing_fields = [key for key, value in expected_identity.items() if not value]
+        mismatched_fields: set[str] = set()
+        checked_plan_count = 0
+        for day_str in trading_days:
+            plan_path = plan_path_for(plan_root=plan_root, as_of=date.fromisoformat(day_str), trader_type=trader_key)
+            payload = _read_json_dict(plan_path)
+            plan_metadata = _dict_value_or_empty(payload, "plan_metadata")
+            rl_runtime = _dict_value_or_empty(plan_metadata, "rl_runtime")
+            actual_by_trader = _dict_value_or_empty(rl_runtime, "incumbents_by_trader")
+            actual = _dict_value_or_empty(actual_by_trader, trader_key)
+            checked_plan_count += 1
+            actual_identity = {
+                "artifact_id": str(actual.get("artifact_id") or ""),
+                "run_id": str(actual.get("run_id") or ""),
+                "manifest_path": str(actual.get("manifest_path") or ""),
+                "signature_digest": str(actual.get("signature_digest") or ""),
+            }
+            for field, expected_value in expected_identity.items():
+                if not expected_value or actual_identity[field] != expected_value:
+                    mismatched_fields.add(field)
+            if mismatched_fields and len(mismatch_samples) < 8:
+                mismatch_samples.append({
+                    "as_of_date": str(day_str),
+                    "trader_type": trader_key,
+                    "plan_path": str(plan_path.as_posix()),
+                    "facts_only": True,
+                })
+        status = "ok" if not missing_fields and not mismatched_fields else "mismatch"
+        by_trader[trader_key] = {
+            "status": status,
+            "expected_identity": expected_identity,
+            "checked_plan_count": int(checked_plan_count),
+            "missing_expected_fields": missing_fields,
+            "mismatch_fields": sorted(mismatched_fields),
+            "facts_only": True,
+        }
+
+    mismatched_traders = [
+        trader for trader, item in by_trader.items()
+        if str(_dict_or_empty(item).get("status") or "") != "ok"
+    ]
+    return {
+        "status": "ok" if not mismatched_traders else "mismatch",
+        "can_be_used_for_replace_decision": not bool(mismatched_traders),
+        "reason": "current_incumbent_plan_identity_matched" if not mismatched_traders else "current_incumbent_plan_identity_mismatch",
+        "plan_root": str(plan_root.as_posix()),
+        "checked_trading_days": int(len(trading_days)),
+        "mismatched_traders": mismatched_traders,
+        "mismatch_samples": mismatch_samples,
+        "by_trader": by_trader,
+        "facts_only": True,
+    }
+
+
+def _apply_incumbent_identity_qualification(
+    *,
+    qualification: Mapping[str, object],
+    identity_alignment: Mapping[str, object],
+) -> JsonDict:
+    out = dict(qualification)
+    if not bool(out.get("required_for_replace_decision")):
+        return out
+    if bool(identity_alignment.get("can_be_used_for_replace_decision")):
+        return out
+    out["status"] = "incumbent_identity_mismatch"
+    out["can_be_used_for_replace_decision"] = False
+    out["reason"] = "current_fair25d_requires_matched_incumbent_identity"
+    out["incumbent_identity_alignment_status"] = str(identity_alignment.get("status") or "mismatch")
+    return out
 
 
 def _load_current_incumbents_snapshot_override(
@@ -1699,11 +1811,22 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             trader_types=trader_types,
         )
         results_payload["plan_coverage_after"] = coverage_after
-        results_payload["fairness_window_qualification"] = _build_fairness_window_qualification(
+        fairness_window_qualification = _build_fairness_window_qualification(
             alignment_mode=alignment_mode,
             window_sampling=window_sampling,
             horizons=horizons,
             coverage_after=coverage_after,
+        )
+        incumbent_plan_alignment = _build_current_incumbents_plan_alignment(
+            plan_root=effective_plan_root,
+            trading_days=trading_days,
+            trader_types=trader_types,
+            current_incumbents_snapshot=current_incumbents_snapshot,
+        )
+        results_payload["current_incumbents_plan_alignment"] = incumbent_plan_alignment
+        results_payload["fairness_window_qualification"] = _apply_incumbent_identity_qualification(
+            qualification=fairness_window_qualification,
+            identity_alignment=incumbent_plan_alignment,
         )
 
         complete_days = [

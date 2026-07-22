@@ -96,8 +96,9 @@
 - `selector_explorer_repair_short_confirmation_v1`
   - 类型：`explorer` research-only 标签 A/B 候选。
   - 唯一变量：收益权重由正式 `5d/10d/20d/60d = 5/35/45/15` 改为 `15/35/35/15`；回撤惩罚、终点亏损惩罚、硬风险线、特征、数据窗口、训练 profile 均保持不变。
-  - 研究结论：`pair_20260721_explorer_short_confirmation_20260720_r3_split42` 在同一成熟 test（2026-04-14 至 2026-04-20）使 Top10 5d/10d/20d 平均收益改善，但 60d 对同窗候选池的超额由 `+13.23%` 降至 `+2.86%`，相对能力下降 `10.38` 个百分点；平均最大回撤从 `21.70%` 升至 `28.93%`，最坏回撤达 `97.84%`。该结论按相对同池口径成立，不把弱市的绝对负收益误判为模型失败；短端线索仍不足以覆盖长端尾部伤害。
-  - 当前状态：`rejected_do_not_adopt`。禁止 `auto_adopt`、registry 写入和 RL challenger；不得按同一 preset 重跑。若未来重新研究 explorer，只能提出同时约束 20d/60d 尾部风险的新假设，并使用新的独立实验 ID。
+  - 旧结论（已退休）：`pair_20260721_explorer_short_confirmation_20260720_r3_split42` 只有一个成熟 test 切片（5 个信号日），其 60d 恶化不能再作为当前判断依据。
+  - 最新研究结论：`explorer_short_confirmation_prequential_20260722_v3_wide_cache` 用同一冻结事实、6m 训练窗、双 embargo 与四个相邻历史考试周（2026-03-23 至 2026-04-17，共 19 个成熟信号日）复现。候选相对正式 current 标签在 5d/10d/20d/60d 的平均后验收益增量分别约 `+0.23/+0.33/+1.02/+2.12` 个百分点；Top10 的 60d 平均最大回撤约从 `47.93%` 降至 `39.72%`，最坏回撤约从 `97.64%` 降至 `64.88%`。四折共享一次宽事实扫描，后续均命中精确日期切片；candidate 标签已重新编码，未继承 baseline rank 标签。
+  - 当前状态：`research_evidence_positive_not_adopted`。该结果推翻“短标签必然伤害 60d 尾部”的旧判断，但仍只是 selector research evidence，不能 `auto_adopt`、写 registry 或直接构成 RL/生产晋级。后续必须保持 selector 与 RL 单变量：先用同源 current-selector 输入补齐独立的 RL 研究/正式 paired evidence，再决定是否进入 challenger。
 - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`
 - 当前正式矩阵：`runtime_data/stock_selector_factor_matrix.json`
 - 当前正式版本读法：以 registry 的 `current` 和 metadata 为准，不以旧 manifest 文件存在状态为准。
@@ -118,7 +119,7 @@
 | `pair_20260423_selector_explorer_repair_horizon_confirmation_v1_priority_repair` | `explorer` 多周期修复确认标签 | `per_trader_label_version` | 历史候选证据；2026-07-21 已核验 h5 进入正式 current，历史“未对齐”仅按当时语境理解 |
 | `pair_20260702_explorer_repair_horizon_confirmation_goal` | `explorer` 多周期修复确认标签运行时补证 | `targeted_adopted_h5` | 当前多周期标签已进入正式 current；历史 fixed-pool 结果仍不能替代带真实权重或风险约束差异的标签 A/B |
 | `pair_20260716_explorer_horizon_label_current_asof20260715` | `explorer` 多周期修复确认标签运行时补证 | `invalid_no_effective_label_delta` | baseline 与 candidate 的最终标签 family、industry neutral、epsilon、tail threshold 完全一致；差异只能视为训练方差，不得作正向证据或启动 RL |
-| `selector_explorer_repair_short_confirmation_v1` | `explorer` 更早修复确认 | `rejected_do_not_adopt` | 10/20d 改善但 60d 尾部收益、回撤明显恶化；不得同 preset 重跑 |
+| `selector_explorer_repair_short_confirmation_v1` | `explorer` 更早修复确认 | `research_evidence_positive_not_adopted` | 四折 prequential 显示短中长期后验与 60d 回撤均优于正式标签；仅作为 selector research evidence，未 adopt、未启动生产 RL |
 | `pair_20260423_selector_stable_compounding_quality_floor_v1_priority_repair` | `stable` 多周期复利收益地板标签 | `per_trader_label_version` | 历史正向；当前正式 stable 已由 S7 替换 |
 | `selector_stable_compounding_consistency_v1` | `stable` 中长复利一致性标签 | `rejected_do_not_adopt` | 不 adopt；不得重复同 preset |
 | `selector_stable_drawdown_aware_compounding_quality_v2` | `stable` 回撤感知复利质量复测 | `mixed_negative_do_not_adopt` | 不 adopt |

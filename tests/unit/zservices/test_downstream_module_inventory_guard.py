@@ -57,15 +57,9 @@ def test_fix_downstream_1_records_trading_policy_apply_path_inventory() -> None:
         "`turnover relax only`",
         "`reason=no_upstream_buy_intent`",
         "`drop_soft_carry_forward_to_preserve_explicit_targets`",
-        "下一刀最值得继续只读审计的正式行为仍是：",
         "`trading_policy_turnover_buy_budget_cap`",
-        "`516` 条在冻结 `raw_root` 中同日同 symbol 直接缺席",
-        "turnover_buy_budget_cap_source_formal_alignment",
-        "turnover_buy_budget_cap_local_intended_effect_summary",
-        "`focus_effects.local_alpha_trimmed_below_local`",
-        "`constraint_attribution.override_reason_summary`",
-        "还不足以支持：",
-        "`现在就直接删/改 turnover_buy_budget_cap 正式 apply`",
+        "direct 长窗的行级统计已退役",
+        "未来若要审计该约束，必须以 fair25d 冻结计划为输入",
         "`RAW` 的显式退出语义（如 `signal_action=sell` 或持仓票 `target_position=0`）当前仍由 upstream 自己持有 owner",
         "当上游已经给出 `signal_action=sell` 时，即使同一行还残留旧的正仓 `target_position` 元数据",
         "显式退出必须完整计入 `sell_forced`，不得再被普通 `max_daily_turnover_sell` 预算按比例压缩",
@@ -75,40 +69,26 @@ def test_fix_downstream_1_records_trading_policy_apply_path_inventory() -> None:
         assert snippet in doc
 
 
-def test_fix_downstream_1_promotes_runtime_isolation_rerun_to_final_main_evidence() -> None:
+def test_downstream_governance_retires_direct_raw_formal_long_window_evidence() -> None:
     doc = _read_doc()
     required_snippets = [
-        "`2026-06-09` 修复后隔离链路的 2 年 rerun，已经产出**当前最终主证据**",
-        "`snapshot_aligned + frozen-raw + runtime-isolated`",
-        "`formal total_return = +25.25%`",
-        "`raw total_return = +30.88%`",
-        "`formal max_drawdown = -19.73%`",
-        "`raw max_drawdown = -15.48%`",
-        "当前 `formal` 已不能再被解释成\"少赚一点，换一点回撤保护\"",
-        "当前正式路线应明显向 `raw-only` 语义靠拢",
-        "不是新建 `raw-only` 正式生成器",
-        "`A层：2 年 runtime-isolated rerun（当前最终主证据）`",
-        "two_year_runtime_isolation_rerun_20260609",
-        "`status=completed`",
-        "`result_status=ok`",
-        "`trading_policy_turnover_buy_budget_cap`",
-        "`trading_policy_max_position_size_cap`",
-        "`trading_policy_target_gross_exposure_cap`",
-        "`raw-only vs light formal` 的正式链取舍",
+        "direct 长窗 RAW/formal 的历史数值已退役",
+        "不新建 `raw-only` 正式生成器",
+        "任何正式约束调整必须另用同窗 fair25d 证据验证",
+        "当前唯一可用的 RAW/formal 归因入口是 fair25d-reference",
     ]
 
     for snippet in required_snippets:
         assert snippet in doc
 
 
-def test_fix_downstream_1_records_standard_compare_temp_only_guard() -> None:
+def test_downstream_governance_records_fair25d_reference_temp_only_guard() -> None:
     doc = _read_doc()
     required_snippets = [
-        "`tools/run_light_formal_vs_raw_compare_standard.py` 自 `2026-06-09` 起新增最小硬护栏",
-        "`--sandbox-parent` 只能落在 `temp/` 下",
-        "`local_conflicts_warning scheduler_iofast_or_local_busy`",
-        "`--fail-on-local-conflicts`",
-        "避免误把 2 年对比产物写进正式计划或正式账本目录",
+        "`tools/run_light_formal_vs_raw_compare_standard.py` 只允许 fair25d-reference 模式",
+        "输出只能落在 `temp/` 下",
+        "不得触发旧 direct replay、round1/round2 或 live-registry bootstrap",
+        "不再保留二次加工 attribution 脚本或 direct 长窗读板",
     ]
     for snippet in required_snippets:
         assert snippet in doc
@@ -230,15 +210,12 @@ def test_rebalance_scheduler_apply_callers_stay_within_order_builder_only() -> N
 def test_standard_light_formal_compare_entrypoint_stays_temp_only() -> None:
     source = Path("tools/run_light_formal_vs_raw_compare_standard.py").read_text(encoding="utf-8")
     required_snippets = [
-        'def _validate_sandbox_parent_under_temp(',
-        'def _scan_local_conflicting_processes(',
-        'temp_root_abs = (Path.cwd() / "temp").resolve(strict=False)',
-        'candidate_abs.relative_to(temp_root_abs)',
+        'def _build_sandbox_root(',
+        'root = (Path.cwd() / "temp").resolve(strict=False)',
+        'candidate.relative_to(root)',
         'sandbox-parent 只能写到 temp/',
-        'local_conflicts_warning scheduler_iofast_or_local_busy',
-        '--fail-on-local-conflicts',
-        'light_formal_vs_raw_compare_attribution_last.json',
-        'run_light_formal_vs_raw_compare_standard attribution_done',
+        '--fair25d-replay-report',
+        'generate_fair25d_raw_formal_attribution(',
     ]
     forbidden_snippets = [
         'default="reports/trader_plans"',
@@ -251,19 +228,14 @@ def test_standard_light_formal_compare_entrypoint_stays_temp_only() -> None:
         assert snippet not in source
 
 
-def test_evaluation_entrypoints_lock_standard_compare_auto_attribution_readout() -> None:
+def test_evaluation_entrypoints_lock_fair25d_reference_readout() -> None:
     howto = Path("docs/howto/evaluation_entrypoints.md").read_text(encoding="utf-8")
     required_snippets = [
-        "标准入口在 compare 成功后，默认继续自动补一份 `light_formal_vs_raw_compare_attribution_last.json`",
-        "`--skip-attribution`",
-        "`local_conflicts_warning scheduler_iofast_or_local_busy`",
-        "`--fail-on-local-conflicts`",
-        "`constraint_attribution.override_reason_summary`",
-        "`constraint_attribution.surface_mismatch_summary_by_type`",
-        "`upstream_target_owner_attribution`",
-        "`same_source_formal_row_attribution`",
-        "`raw_adapter_source_breakdown`",
-        "`turnover_buy_budget_cap_local_intended_effect_summary`",
+        "当前唯一有效模式是 `fair25d_reference`",
+        "formal 指标直接读取该 fair25d 的 offline_eval",
+        "新 compare 不读取 live registry、不重建 selector 候选池",
+        "raw_intent_vs_formal_fair25d_reference_last.json",
+        "RAW 侧以 `signals.target_position` 为准",
     ]
     for snippet in required_snippets:
         assert snippet in howto
@@ -273,28 +245,22 @@ def test_tools_readme_locks_standard_light_formal_compare_entry() -> None:
     readme_tools = Path("tools/readme-tools.md").read_text(encoding="utf-8")
     required_snippets = [
         "`tools/run_light_formal_vs_raw_compare_standard.py`",
-        "`RAW 主脑 vs light formal 薄层` 的标准长窗 compare 包装入口",
-        "local_conflicts_warning scheduler_iofast_or_local_busy",
-        "`--fail-on-local-conflicts`",
-        "只服务隔离研究 compare，不得写回 `reports/trader_plans/`、`runtime_data/accounting/`",
+        "基于一份已经完成的 fair25d replay",
+        "raw_intent_vs_formal_fair25d_reference_last.json",
+        "RAW 结果仅用于定位下游损耗",
+        "不得写回 `reports/trader_plans/`、`runtime_data/accounting/`",
     ]
     for snippet in required_snippets:
         assert snippet in readme_tools
 
 
-def test_fix_downstream_1_locks_compare_attribution_readout_set_for_final_route_decision() -> None:
+def test_downstream_governance_limits_compare_to_diagnostic_attribution() -> None:
     doc = _read_doc()
     required_snippets = [
-        "attribution 工具当前已经具备",
-        "`constraint_attribution.comparison_scope=shared_symbol_rows_only`",
-        "`constraint_attribution.override_reason_summary`",
-        "`constraint_attribution.surface_mismatch_summary_by_type`",
-        "`upstream_target_owner_attribution`",
-        "`same_source_formal_row_attribution`",
-        "`raw_adapter_source_breakdown`",
-        "`turnover_buy_budget_cap_local_intended_effect_summary.focus_effects.local_alpha_trimmed_below_local`",
-        "`turnover_buy_budget_cap_local_intended_effect_summary.focus_effects.upstream_high_target_capped_but_still_above_local`",
-        "后续不需要再临时补一次性脚本",
+        "formal 收益、回撤和交易次数必须逐项引用 fair25d offline_eval",
+        "RAW 只定位同一冻结计划的原始意图与 formal 之间的差异",
+        "不是正式路线判断或冠军晋级证据",
+        "不再保留二次加工 attribution 脚本或 direct 长窗读板",
     ]
     for snippet in required_snippets:
         assert snippet in doc

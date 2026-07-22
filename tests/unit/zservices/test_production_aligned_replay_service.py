@@ -83,6 +83,89 @@ def test_production_aligned_replay_latest_only_uses_latest_complete_day(tmp_path
     assert _require_json_dict(results["plan_coverage_after"])["missing_days_union_count"] == 0
 
 
+def test_current_incumbents_plan_alignment_requires_frozen_rl_identity(tmp_path: Path) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    plan_root = tmp_path / "plans"
+    day = "2026-01-05"
+    plan_path = plan_root / day / "trading_plan_stable.json"
+    plan_path.parent.mkdir(parents=True, exist_ok=True)
+    plan_path.write_text(
+        json.dumps(
+            {
+                "plan_metadata": {
+                    "rl_runtime": {
+                        "incumbents_by_trader": {
+                            "stable": {
+                                "artifact_id": "stable-artifact",
+                                "run_id": "stable-run",
+                                "manifest_path": "/app/runtime_data/training_runs/stable-run/manifest.json",
+                                "signature_digest": "stable-signature",
+                            }
+                        }
+                    }
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    snapshot = {
+        "rl_incumbents": {
+            "identity_contract_version": "rl_incumbent_identity_v1",
+            "by_trader": {
+                "stable": {
+                    "artifact_id": "stable-artifact",
+                    "run_id": "stable-run",
+                    "manifest_path": "/app/runtime_data/training_runs/stable-run/manifest.json",
+                    "signature_digest": "stable-signature",
+                }
+            },
+        }
+    }
+
+    alignment = svc._build_current_incumbents_plan_alignment(
+        plan_root=plan_root,
+        trading_days=[day],
+        trader_types=["stable"],
+        current_incumbents_snapshot=snapshot,
+    )
+
+    assert alignment["status"] == "ok"
+    assert alignment["can_be_used_for_replace_decision"] is True
+
+    mismatched_snapshot = dict(snapshot)
+    mismatched_snapshot["rl_incumbents"] = {
+        **_require_json_dict(snapshot["rl_incumbents"]),
+        "by_trader": {
+            "stable": {
+                **_require_json_dict(_require_json_dict(snapshot["rl_incumbents"])["by_trader"])["stable"],
+                "artifact_id": "other-artifact",
+            }
+        },
+    }
+    mismatch = svc._build_current_incumbents_plan_alignment(
+        plan_root=plan_root,
+        trading_days=[day],
+        trader_types=["stable"],
+        current_incumbents_snapshot=mismatched_snapshot,
+    )
+    qualified = svc._apply_incumbent_identity_qualification(
+        qualification={
+            "status": "ok",
+            "can_be_used_for_replace_decision": True,
+            "required_for_replace_decision": True,
+            "reason": "full_coverage_current_fair25d",
+        },
+        identity_alignment=mismatch,
+    )
+
+    assert mismatch["status"] == "mismatch"
+    assert mismatch["by_trader"]["stable"]["mismatch_fields"] == ["artifact_id"]
+    assert qualified["status"] == "incumbent_identity_mismatch"
+    assert qualified["can_be_used_for_replace_decision"] is False
+
+
 def test_production_aligned_replay_rejects_trajectory_capture_on_official_channel() -> None:
     import zservices.trading.production_aligned_replay_service as svc
 

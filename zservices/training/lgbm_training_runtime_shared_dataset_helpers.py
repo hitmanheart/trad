@@ -15,7 +15,7 @@ import pickle
 import re
 import shutil
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import fields, is_dataclass
+from dataclasses import fields, is_dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol
@@ -653,14 +653,61 @@ def _try_slice_cached_exact_split_fact_parts(
         source_stats = _as_dict(cached_stats_by_trader.get(trader_type))
         if not source_parts or not source_stats:
             return None
+        source_config = _as_dict(source_stats.get("config"))
+        source_label_family = str(source_config.get("label_family") or "").strip()
+        target_label_family = str(getattr(raw_request.cfg, "label_family", "") or "").strip()
+        label_reencode_required = source_label_family != target_label_family
+        slice_request = raw_request
+        if label_reencode_required:
+            if not (
+                is_multi_horizon_ranker_label_family(source_label_family)
+                and is_multi_horizon_ranker_label_family(target_label_family)
+            ):
+                return None
+            source_cfg_updates = {
+                key: source_config[key]
+                for key in (
+                    "label_version",
+                    "label_family",
+                    "entry_delay_days",
+                    "horizon_days",
+                    "commission",
+                    "slippage",
+                    "risk_adjusted_label",
+                    "risk_adjusted_epsilon",
+                    "industry_neutral_label",
+                    "tail_risk_threshold",
+                    "allow_experimental_multi_horizon_label",
+                )
+                if key in source_config
+            }
+            if not source_cfg_updates:
+                return None
+            slice_request = SharedTraderDatasetRequest(
+                trader_type=str(raw_request.trader_type),
+                cfg=replace(raw_request.cfg, **source_cfg_updates),
+                encode_relevance=raw_request.encode_relevance,
+                include_splits=raw_request.include_splits,
+            )
         sliced = slice_shared_ranker_dataset_parts_to_exact_request(
             source_parts=source_parts,
             source_stats=source_stats,
-            request=raw_request,
+            request=slice_request,
         )
         if sliced is None:
             return None
         parts, stats = sliced
+        if label_reencode_required:
+            reencoded = _try_reencode_cached_multi_horizon_dataset_parts(
+                request=raw_request,
+                cached_parts=parts,
+                cached_stats=stats,
+            )
+            if reencoded is None:
+                return None
+            parts, stats = reencoded
+            stats["cache_exact_split_fact_slice"] = True
+            stats["cache_exact_split_label_reencoded"] = True
         resolved_parts[trader_type] = parts
         resolved_stats[trader_type] = stats
     return resolved_parts, resolved_stats

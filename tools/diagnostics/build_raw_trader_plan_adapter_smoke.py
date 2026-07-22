@@ -32,7 +32,16 @@ def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _resolve_readonly_formal_plan_path(plan_dir: Path, *, include_baseline: bool = False) -> Path | None:
+def _resolve_readonly_formal_plan_path(
+    plan_dir: Path,
+    *,
+    include_baseline: bool = False,
+    source_trader_type: str = "default",
+) -> Path | None:
+    trader_type = str(source_trader_type or "default").strip()
+    if trader_type and trader_type != "default":
+        candidate = plan_dir / f"trading_plan_{trader_type}.json"
+        return candidate if candidate.exists() else None
     for name in formal_team_plan_file_candidates(include_baseline=include_baseline):
         candidate = plan_dir / name
         if candidate.exists():
@@ -192,6 +201,7 @@ def build_formal_resolved_plan_sandbox(
     formal_resolved_plan_root: str,
     start_date: str,
     end_date: str,
+    source_trader_type: str = "default",
 ) -> dict[str, Any]:
     src_root, source_days = _iter_source_plan_payloads(
         source_plan_root=source_plan_root,
@@ -212,7 +222,11 @@ def build_formal_resolved_plan_sandbox(
 
     for cur in source_days:
         src_dir = src_root / cur.isoformat()
-        src_path = _resolve_readonly_formal_plan_path(src_dir, include_baseline=True)
+        src_path = _resolve_readonly_formal_plan_path(
+            src_dir,
+            include_baseline=True,
+            source_trader_type=source_trader_type,
+        )
         if src_path is None:
             counts["missing_source"] += 1
             continue
@@ -220,7 +234,11 @@ def build_formal_resolved_plan_sandbox(
         if not isinstance(payload, dict):
             counts["missing_source"] += 1
             continue
-        source_role = str(describe_workflow_plan_file(src_path.name).get("role") or "unknown")
+        source_role = (
+            "per_trader_formal"
+            if str(source_trader_type or "default") != "default"
+            else str(describe_workflow_plan_file(src_path.name).get("role") or "unknown")
+        )
         source_role_counts[source_role] = int(source_role_counts.get(source_role, 0)) + 1
         formal_payload = _copy_formal_plan_row(
             payload=payload,
@@ -237,6 +255,7 @@ def build_formal_resolved_plan_sandbox(
         "formal_resolved_plan_root": str(dst_root).replace("\\", "/"),
         "start_date": start_date,
         "end_date": end_date,
+        "source_trader_type": str(source_trader_type or "default"),
         "counts": counts,
         "source_role_counts": source_role_counts,
         "facts_only": True,
@@ -250,6 +269,7 @@ def build_raw_trader_plan_sandbox(
     start_date: str,
     end_date: str,
     formal_resolved_plan_root: str | None = None,
+    source_trader_type: str = "default",
 ) -> dict[str, Any]:
     src_root, source_days = _iter_source_plan_payloads(
         source_plan_root=source_plan_root,
@@ -274,7 +294,11 @@ def build_raw_trader_plan_sandbox(
 
     for cur in source_days:
         src_dir = src_root / cur.isoformat()
-        src_path = _resolve_readonly_formal_plan_path(src_dir, include_baseline=True)
+        src_path = _resolve_readonly_formal_plan_path(
+            src_dir,
+            include_baseline=True,
+            source_trader_type=source_trader_type,
+        )
         if src_path is None:
             counts["missing_source"] += 1
             continue
@@ -282,7 +306,11 @@ def build_raw_trader_plan_sandbox(
         if not isinstance(payload, dict):
             counts["missing_source"] += 1
             continue
-        source_role = str(describe_workflow_plan_file(src_path.name).get("role") or "unknown")
+        source_role = (
+            "per_trader_formal"
+            if str(source_trader_type or "default") != "default"
+            else str(describe_workflow_plan_file(src_path.name).get("role") or "unknown")
+        )
         source_role_counts[source_role] = int(source_role_counts.get(source_role, 0)) + 1
         converted = _convert_one_plan(payload)
         converted_metadata = _dict_or_empty(converted.get("plan_metadata"))
@@ -320,6 +348,7 @@ def build_raw_trader_plan_sandbox(
         "formal_resolved_plan_root": str(formal_dst_root).replace("\\", "/") if formal_dst_root is not None else "",
         "start_date": start_date,
         "end_date": end_date,
+        "source_trader_type": str(source_trader_type or "default"),
         "counts": counts,
         "source_role_counts": source_role_counts,
         "facts_only": True,

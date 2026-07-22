@@ -1140,6 +1140,7 @@ def _run_lgbm_stock_behavior_preflight_if_needed(
     stock_behavior_feature_columns: list[str] | tuple[str, ...],
     ensure_stock_behavior_range_ready: _EnsureStockBehaviorRangeReady,
     allow_refresh: bool,
+    required_end_date_override: str = "",
 ) -> JsonDict:
     stock_behavior_feature_set = set(stock_behavior_feature_columns)
     feature_scope_details = _mapping_or_empty(feature_scope_tracking.get("feature_scope_details_by_trader"))
@@ -1155,6 +1156,12 @@ def _run_lgbm_stock_behavior_preflight_if_needed(
     cfg_nodes = [spec.get("cfg") for spec in trader_runtime_specs.values()]
     range_start = min(str(getattr(cfg, "start_yyyymmdd", "")) for cfg in cfg_nodes)
     range_end = max(str(getattr(cfg, "end_yyyymmdd", "")) for cfg in cfg_nodes)
+    exact_test_end = str(required_end_date_override or "").strip().replace("-", "")
+    if len(exact_test_end) == 8 and exact_test_end.isdigit():
+        # Exact-split OOS needs point-in-time features only through its test
+        # date. Later prices may still be read for mature labels, but later
+        # stock-behavior facts are neither an input nor a readiness condition.
+        range_end = exact_test_end
     _emit_lgbm_ranker_progress(
         {
             "job_id": str(job_id),

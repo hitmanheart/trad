@@ -683,6 +683,14 @@ def test_fair25d_production_insufficient_uses_research_current_incumbents_fallba
             "status": "ok",
             "results": {
                 "effective_plan_root": str(research_plan_root.as_posix()),
+                "fairness_window_qualification": {
+                    "status": "ok",
+                    "can_be_used_for_replace_decision": True,
+                },
+                "current_incumbents_plan_alignment": {
+                    "status": "ok",
+                    "can_be_used_for_replace_decision": True,
+                },
                 "backfill": {
                     "rolling_research_account": {
                         "status": "ok",
@@ -695,7 +703,7 @@ def test_fair25d_production_insufficient_uses_research_current_incumbents_fallba
                         {
                             "window_end": "2026-02-14",
                             "status": "ok",
-                            "artifacts": {"history": str(research_offline_path.as_posix())},
+                            "artifacts": {"research_snapshot": str(research_offline_path.as_posix())},
                         }
                     ]
                 }

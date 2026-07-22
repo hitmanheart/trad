@@ -627,6 +627,23 @@ def _load_trader_weights_from_offline_eval(
             if str(replay_payload.get("status") or "").strip().lower() not in {"ok", "success"}:
                 continue
             results = _dict_or_empty(replay_payload.get("results"))
+            fairness_qualification = _dict_or_empty(results.get("fairness_window_qualification"))
+            incumbent_alignment = _dict_or_empty(results.get("current_incumbents_plan_alignment"))
+            if (
+                str(fairness_qualification.get("status") or "") != "ok"
+                or not bool(fairness_qualification.get("can_be_used_for_replace_decision"))
+                or str(incumbent_alignment.get("status") or "") != "ok"
+                or not bool(incumbent_alignment.get("can_be_used_for_replace_decision"))
+            ):
+                if first_rejection is None:
+                    first_rejection = {
+                        "status": "rejected",
+                        "reason": "research_fair25d_incumbent_identity_or_qualification_invalid",
+                        "runtime_path": str(runtime_path.as_posix()),
+                        "fairness_window_qualification": dict(fairness_qualification),
+                        "current_incumbents_plan_alignment": dict(incumbent_alignment),
+                    }
+                continue
             backfill = _dict_or_empty(results.get("backfill"))
             rolling_account = _dict_or_empty(backfill.get("rolling_research_account"))
             required_execution_days = max(0, int(preferred_h) - 1)
@@ -652,10 +669,12 @@ def _load_trader_weights_from_offline_eval(
                 if as_of_ymd_local and window_ymd and window_ymd > as_of_ymd_local:
                     continue
                 artifacts = _dict_or_empty(item.get("artifacts"))
-                history_path = str(artifacts.get("history") or "").strip()
-                if not history_path or not Path(history_path).exists():
+                offline_eval_path = str(
+                    artifacts.get("history") or artifacts.get("research_snapshot") or ""
+                ).strip()
+                if not offline_eval_path or not Path(offline_eval_path).exists():
                     continue
-                offline_eval_payload = _safe_read_json_dict(Path(history_path))
+                offline_eval_payload = _safe_read_json_dict(Path(offline_eval_path))
                 offline_results = _dict_or_empty(
                     offline_eval_payload.get("results") if isinstance(offline_eval_payload, dict) else None
                 )
@@ -681,7 +700,7 @@ def _load_trader_weights_from_offline_eval(
                             "status": "rejected",
                             "reason": str(plan_contract.get("reason") or "research_plan_contract_invalid"),
                             "runtime_path": str(runtime_path.as_posix()),
-                            "offline_eval_report_path": str(Path(history_path).as_posix()),
+                            "offline_eval_report_path": str(Path(offline_eval_path).as_posix()),
                             "plan_contract": dict(plan_contract),
                         }
                     continue
@@ -690,7 +709,7 @@ def _load_trader_weights_from_offline_eval(
                     "primary_reason": str(primary_reason or ""),
                     "runtime_path": str(runtime_path.as_posix()),
                     "replay_last_path": str(Path(report_last_path).as_posix()),
-                    "offline_eval_report_path": str(Path(history_path).as_posix()),
+                    "offline_eval_report_path": str(Path(offline_eval_path).as_posix()),
                     "window_end": str(window_end),
                     "alignment_mode": str(alignment_mode),
                     "account_snapshot_root": str(rolling_account.get("account_snapshot_root") or account_root),

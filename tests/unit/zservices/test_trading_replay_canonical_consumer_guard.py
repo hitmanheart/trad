@@ -16,31 +16,27 @@ DIRECT_REPLAY_SERVICE_MODULES = {
 }
 
 ALLOWED_DIRECT_REPLAY_SERVICE_CONSUMERS = {
-    "tools/run_light_formal_vs_raw_compare_standard.py",
-    "tools/run_raw_intent_vs_formal_long_window_compare.py",
     (
         "zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/"
         "scheduler_training_mixin_trading_plan_offline_eval.py"
     ),
     "zservices/trading/held_action_replay_sandbox_service.py",
     "zservices/trading/production_aligned_replay_service.py",
+    "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_arbitration_weights.py",
     "zservices/trading/trading_plan_backfill_service.py",
     "zservices/trading/replay/index_service.py",
     "zservices/trading/team_gate_long_window_compare_service.py",
 }
 ALLOWED_DIRECT_REPLAY_SERVICE_CONSUMER_REASONS = {
-    "tools/run_light_formal_vs_raw_compare_standard.py": (
-        "launcher 仍读取 production replay 私有 incumbents helper，不能只替换 import surface。"
-    ),
-    "tools/run_raw_intent_vs_formal_long_window_compare.py": (
-        "raw-intent 长窗研究回放横跨 replay、calendar、账户快照与离线评估，需单独领域复核。"
-    ),
     (
         "zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/"
         "scheduler_training_mixin_trading_plan_offline_eval.py"
     ): "scheduler 离线评估 mixin 属正式调度相邻链路，当前不强迁。",
     "zservices/trading/held_action_replay_sandbox_service.py": "replay 子域内部实现互调。",
     "zservices/trading/production_aligned_replay_service.py": "replay 子域内部实现互调。",
+    "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_arbitration_weights.py": (
+        "只读构造当前 fair25d request 指纹，需使用 replay 私有身份 helper；不执行 replay。"
+    ),
     "zservices/trading/trading_plan_backfill_service.py": "replay 子域内部实现互调。",
     "zservices/trading/replay/index_service.py": "canonical 入口自身允许导入底层实现并 re-export。",
     "zservices/trading/team_gate_long_window_compare_service.py": (

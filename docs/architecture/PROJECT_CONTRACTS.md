@@ -464,6 +464,7 @@
   - `STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT`
     - 共享数据集缓存支持两层复用：第一层用内容寻址全局缓存保留完整扫描生成的宽特征矩阵；第二层允许把宽特征矩阵按请求特征列投影成窄特征视图并重算/复用标签。同一 shared scan 可同时服务不同 trader 的个性化特征列，但缓存读取必须逐 trader 完整校验特征列、标签、分割、股票池与成本语义。该能力只用于 paired-control / research training 加速，不改变正式 manifest、quality history 或 selector registry。
     - 对 prequential OOS 的同一事实扫描，允许以最早成熟日开始一次构建，并在消费时按各自精确 `train / val / test` 日期范围切片。缓存必须同时保留点时特征、同日股票顺序、未中性化标签事实、future return / drawdown 与行业映射；每个目标请求仍须重新执行日期切片、行业中性化、relevance 编码、统计和 embargo 校验。多周期标签成熟期固定为入场延迟加其实际消费的最长后验 horizon，不能按名义 h5/h10 提前发射。禁止复用已按某一 fold 切好的 `parts_y`、分割统计或晋级结论作为另一 fold 的输入。
+    - prequential OOS 的滚动训练窗必须以完成所有前置 embargo 后的 `train_end` 为锚点向前取完整训练期；不得以更晚的 test 起点倒推训练窗后再叠加 embargo，导致长后验标签把训练样本压成空集。训练、验证、考试之间仍须保持各自的 embargo，不得用缩短隔离来补样本。exact-split 的点时特征就绪检查只覆盖至该折 `test.end`；为计算已成熟标签而读取的未来价格不是未来特征依赖，不能因其缺失阻断历史考试。
     - 此类 exact-split fact slice 的身份必须把“事实扫描身份”和“目标切分身份”分开：事实层至少绑定特征列原始顺序、特征版本、股票池、输入日期覆盖、warmup、标签/成本/horizon 语义；目标层必须绑定精确日期范围、embargo 与 trader。任何一项不匹配、源日期未覆盖目标范围、或未保留未中性化标签事实时必须 cache miss 后按既有扫描重建。
     - 复用方向必须是"宽到窄"：例如 v9/v10.1.1/v11 宽缓存可投影给 v6；v6 缓存不能反向生成 v9/v10.1.1/v11 缺失列。命中事件必须显式留痕 `hit_projected_feature_view` 或 `cache_scope=global_content`，正式 adopt 仍只能看 manifest / frozen quality snapshot / repair history。
       - `SECTOR_FEATURE_PROVIDER_CACHE_ROOT`

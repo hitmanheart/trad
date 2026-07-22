@@ -60,7 +60,7 @@ def test_get_tools_readme_snapshot_reads_registered_markdown(tmp_path, monkeypat
     assert out["path"].endswith("readme-tools.md")
 
 
-def test_get_tools_readme_snapshot_hides_raw_formal_compare_from_ui(tmp_path, monkeypatch) -> None:
+def test_get_tools_readme_snapshot_keeps_fair25d_attribution_entry_visible(tmp_path, monkeypatch) -> None:
     tools_path = tmp_path / "tools" / "readme-tools.md"
     tools_path.parent.mkdir(parents=True, exist_ok=True)
     tools_path.write_text(
@@ -69,8 +69,8 @@ def test_get_tools_readme_snapshot_hides_raw_formal_compare_from_ui(tmp_path, mo
                 "# 工具目录",
                 "",
                 "  - `tools/run_light_formal_vs_raw_compare_standard.py`",
-                "    - 用途：`RAW 主脑 vs light formal 薄层` 的标准长窗 compare 包装入口",
-                "    - 推荐容器：`scheduler_iofast`",
+                "    - 用途：fair25d 同源 RAW/formal 下游归因",
+                "    - 推荐容器：`app`",
                 "  - `tools/run_rl_training_from_schedule.py`",
                 "    - 用途：正式训练入口",
             ]
@@ -82,8 +82,8 @@ def test_get_tools_readme_snapshot_hides_raw_formal_compare_from_ui(tmp_path, mo
 
     out = data_service.get_tools_readme_snapshot()
 
-    assert "run_light_formal_vs_raw_compare_standard.py" not in out["content"]
-    assert "RAW 主脑 vs light formal" not in out["content"]
+    assert "run_light_formal_vs_raw_compare_standard.py" in out["content"]
+    assert "fair25d 同源 RAW/formal 下游归因" in out["content"]
     assert "run_rl_training_from_schedule.py" in out["content"]
 
 

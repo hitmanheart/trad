@@ -842,7 +842,10 @@ def _build_prequential_weekly_fold_plan(
         if train_end_index < 0:
             raise ValueError("prequential_fold_plan_insufficient_train_history")
         train_end = parsed_days[train_end_index]
-        nominal_train_start = _shift_calendar_months(test_start, -int(train_window_months))
+        # The two embargoes already place the train cutoff before validation and
+        # test. Anchor the rolling learning window at that cutoff, otherwise a
+        # long multi-horizon label can make the requested train range empty.
+        nominal_train_start = _shift_calendar_months(train_end, -int(train_window_months))
         train_candidates = [day for day in parsed_days if nominal_train_start <= day <= train_end]
         if not train_candidates:
             raise ValueError("prequential_fold_plan_insufficient_train_history")
@@ -1110,8 +1113,58 @@ def build_prequential_weekly_oos_evidence(
     if len(candidate_fold_plan) != len(incumbent_fold_plan):
         return {"status": "blocked", "reason": "prequential_oos_fold_count_mismatch"}
 
+    canonical_split_ranges_by_fold: list[JsonDict] = []
+    for candidate_fold, incumbent_fold in zip(candidate_fold_plan, incumbent_fold_plan, strict=True):
+        candidate_split_ranges = _dict_or_empty(candidate_fold.get("exact_split_date_ranges"))
+        incumbent_split_ranges = _dict_or_empty(incumbent_fold.get("exact_split_date_ranges"))
+        if not candidate_split_ranges or not incumbent_split_ranges:
+            return {"status": "blocked", "reason": "prequential_oos_fold_payload_invalid"}
+        if dict(candidate_split_ranges) != dict(incumbent_split_ranges):
+            return {"status": "blocked", "reason": "prequential_oos_exam_window_mismatch"}
+        canonical_split_ranges_by_fold.append(dict(candidate_split_ranges))
+
+    prequential_fact_ranges: JsonDict = {}
+    for split in ("train", "val", "test"):
+        boundaries = [_dict_or_empty(ranges.get(split)) for ranges in canonical_split_ranges_by_fold]
+        starts = [str(boundary.get("start") or "") for boundary in boundaries]
+        ends = [str(boundary.get("end") or "") for boundary in boundaries]
+        if not starts or not ends or any(not value for value in [*starts, *ends]):
+            return {"status": "blocked", "reason": "prequential_oos_fold_payload_invalid"}
+        prequential_fact_ranges[split] = {"start": min(starts), "end": max(ends)}
+    shared_dataset_source_start = str(
+        _dict_or_empty(prequential_fact_ranges.get("train")).get("start") or ""
+    )
+    if not shared_dataset_source_start:
+        return {"status": "blocked", "reason": "prequential_oos_shared_source_start_missing"}
+
     runner = train_runner or _train_lgbm_ranker_models_from_ssot_daily_snapshots
     evidence_root = Path(runtime_dir) / "stock_selector_prequential_oos" / str(evidence_id)
+    fact_cache_seed_run_id = f"{evidence_id}__fact_cache_seed"
+    fact_cache_seed_result = runner(
+        runtime_dir=evidence_root / "fact_cache_seed_runtime",
+        model_dir=evidence_root / "fact_cache_seed_models",
+        job_id=fact_cache_seed_run_id,
+        as_of_date=str(_dict_or_empty(prequential_fact_ranges.get("test")).get("end") or ""),
+        trader_types=list(requested_traders),
+        max_date_yyyymmdd_override=str(max_date_yyyymmdd),
+        stock_behavior_allow_refresh=False,
+        exact_split_date_ranges=dict(prequential_fact_ranges),
+        shared_dataset_cache_run_id=fact_cache_seed_run_id,
+        shared_dataset_source_start_yyyymmdd=shared_dataset_source_start.replace("-", ""),
+        **incumbent,
+    )
+    if not bool(fact_cache_seed_result.get("success")):
+        return {
+            "status": "blocked",
+            "reason": "prequential_oos_fact_cache_seed_failed",
+            "scope": "selector_raw_posterior_only",
+            "fact_cache_seed": {
+                "job_id": fact_cache_seed_run_id,
+                "exact_split_date_ranges": dict(prequential_fact_ranges),
+                "shared_dataset_source_start": shared_dataset_source_start,
+                "success": False,
+            },
+        }
     fold_rows: JsonRows = []
     aggregate: dict[str, dict[str, float]] = {
         trader: {
@@ -1149,14 +1202,6 @@ def build_prequential_weekly_oos_evidence(
             return {"status": "blocked", "reason": "prequential_oos_exam_window_mismatch"}
         fold_root = evidence_root / f"fold_{fold_number:02d}"
         shared_dataset_cache_run_id = f"{evidence_id}__fold_{fold_number:02d}__shared_dataset"
-        candidate_train = _dict_or_empty(candidate_split_ranges.get("train"))
-        incumbent_train = _dict_or_empty(incumbent_split_ranges.get("train"))
-        shared_dataset_source_start = min(
-            str(candidate_train.get("start") or ""),
-            str(incumbent_train.get("start") or ""),
-        )
-        if not shared_dataset_source_start:
-            return {"status": "blocked", "reason": "prequential_oos_shared_source_start_missing"}
         shared = {
             "as_of_date": test_end,
             "trader_types": list(requested_traders),
@@ -1305,6 +1350,12 @@ def build_prequential_weekly_oos_evidence(
         "label_lookahead_trading_days": int(label_lookahead_trading_days),
         "candidate_recipe": dict(candidate),
         "incumbent_recipe": dict(incumbent),
+        "prequential_fact_cache_seed": {
+            "job_id": fact_cache_seed_run_id,
+            "success": True,
+            "exact_split_date_ranges": dict(prequential_fact_ranges),
+            "shared_dataset_source_start": shared_dataset_source_start,
+        },
         "folds": list(fold_rows),
         "summary_by_trader": dict(summary),
         "promotion_eligible_traders": list(promotion_eligible_traders),
@@ -1836,6 +1887,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         )
     training_parameter_snapshot["label_spec_overrides_by_trader"] = dict(normalized_label_spec_overrides_by_trader)
 
+    exact_test_range = _dict_or_empty(normalized_exact_split_ranges.get("test"))
     stock_behavior_preflight = _run_lgbm_stock_behavior_preflight_if_needed(
         job_id=str(job_id),
         as_of_date=str(as_of_date),
@@ -1846,6 +1898,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         stock_behavior_feature_columns=STOCK_BEHAVIOR_FEATURE_COLUMNS,
         ensure_stock_behavior_range_ready=ensure_stock_behavior_range_ready,
         allow_refresh=bool(stock_behavior_allow_refresh),
+        required_end_date_override=str(exact_test_range.get("end") or ""),
     )
     if stock_behavior_preflight and not bool(stock_behavior_preflight.get("success")):
         return _failure_payload(

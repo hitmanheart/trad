@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from collections.abc import Callable, Mapping, MutableMapping, Sequence
@@ -1747,12 +1748,21 @@ def load_rl_runtime_plan_metadata(*, trader_type: str | None) -> JsonDict:
     for trader_name in wanted_traders:
         node = dict_or_empty(incumbents.get(trader_name))
         signature = dict_or_empty(node.get("signature"))
+        signature_json = json.dumps(signature, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        signature_digest = hashlib.sha256(signature_json.encode("utf-8")).hexdigest()[:16] if signature else "unknown"
+        manifest_path = norm_path(node.get("manifest_path")) or "unknown"
+        run_id = str(node.get("run_id") or "").strip() or (
+            Path(manifest_path).parent.name if manifest_path != "unknown" else "unknown"
+        )
         obs = str(signature.get("observation_schema_version") or "").strip()
         if obs:
             observation_versions.append(obs)
         by_trader[str(trader_name)] = {
             "artifact_id": str(node.get("artifact_id") or "").strip() or "unknown",
-            "manifest_path": norm_path(node.get("manifest_path")) or "unknown",
+            "run_id": run_id,
+            "manifest_path": manifest_path,
+            "signature": signature,
+            "signature_digest": signature_digest,
             "observation_schema_version": obs or "unknown",
             "feature_set_id": str(signature.get("feature_set_id") or "").strip() or "unknown",
             "action_space_family": str(signature.get("action_space_family") or "").strip() or "unknown",
@@ -1762,6 +1772,7 @@ def load_rl_runtime_plan_metadata(*, trader_type: str | None) -> JsonDict:
     unique_obs = sorted({x for x in observation_versions if x})
     return {
         "status": "ready" if registry_payload else "missing",
+        "incumbent_identity_contract_version": "rl_incumbent_identity_v1",
         "source": "runtime_data/trader_rl_incumbent_registry.json",
         "registry_path": norm_path(registry_path),
         "registry_updated_at": str(registry_payload.get("updated_at_utc") or "").strip() or None,

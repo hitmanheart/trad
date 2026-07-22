@@ -18,7 +18,6 @@ _ALLOWLISTED_LARGE_TOOLS = {
     "tools/rl_training_schedule_batch_helpers.py",
     "tools/run_optuna_research_batch.py",
     "tools/run_optuna_research_once.py",
-    "tools/run_raw_intent_vs_formal_long_window_compare.py",
     "tools/run_rl_training_from_schedule.py",
     "tools/stock_selector_quality_repair_flow_helpers.py",
 }

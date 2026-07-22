@@ -768,7 +768,7 @@ def get_tools_readme_snapshot() -> ToolsReadmeSnapshot:
         }
     try:
         stat = path.stat()
-        content = _filter_retired_tools_catalog_ui_sections(path.read_text(encoding="utf-8"))
+        content = path.read_text(encoding="utf-8")
         return {
             "status": "ready",
             "path": str(path.as_posix()),
@@ -783,24 +783,6 @@ def get_tools_readme_snapshot() -> ToolsReadmeSnapshot:
             "last_modified_utc": None,
             "error": str(exc),
         }
-
-
-def _filter_retired_tools_catalog_ui_sections(content: str) -> str:
-    """Hide retired/research-only tool entries from the UI catalog without deleting docs."""
-    lines = str(content or "").splitlines()
-    out: list[str] = []
-    skip = False
-    for line in lines:
-        stripped = line.strip()
-        if stripped.startswith("- `tools/run_light_formal_vs_raw_compare_standard.py`"):
-            skip = True
-            continue
-        if skip and line.startswith("  - `"):
-            skip = False
-        if skip:
-            continue
-        out.append(line)
-    return "\n".join(out) + ("\n" if content.endswith("\n") else "")
 
 
 def _extract_snapshot_history_bounds(root: Path) -> DateBounds:

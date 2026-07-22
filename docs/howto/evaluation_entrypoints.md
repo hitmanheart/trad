@@ -201,40 +201,22 @@
   - 入口：
     - 标准包装入口：`tools/run_light_formal_vs_raw_compare_standard.py`
     - 底层 compare：`tools/run_raw_intent_vs_formal_long_window_compare.py`
-    - 归因摘要：`tools/diagnostics/build_light_formal_vs_raw_compare_attribution.py`
   - 适用场景：
-    - 比较 `raw 主脑` 与 `light formal` 在同窗下的长期收益、回撤、滚动表现；
-    - 做 `same-raw / snapshot_aligned` 隔离研究，不碰正式计划目录和正式账本目录。
+    - 只在已完成的 fair25d 冻结证据内，定位同源 RAW 意图经过下游约束后的差异。
   - 关键边界：
+    - 标准入口的当前唯一有效模式是 `fair25d_reference`：必须显式传入一份已完成、`alignment_mode=formal-current`、`fairness_window_qualification.status=ok` 的 fair25d replay 报告。它直接复用该报告冻结的 `effective_plan_root`、`research_accounting` 20 万滚动账户种子、每席 `trading_plan_<trader>.json`、selector 与 RL incumbent 指纹；任一计划日、指纹、账户起点或覆盖率不一致即拒绝生成。
+    - `fair25d_reference` 的 formal 指标直接读取该 fair25d 的 offline_eval，因此必须与交易计划页同一证据文件逐项一致；RAW 侧只用于定位“同源原始意图在移除下游约束后”的损耗，仍不是冠军晋级、资金权重或正式收益证据。
+    - 已退役的 direct 长窗模式不再提供 CLI、参数或可读取的长期收益/回撤产物。历史 `temp/light_formal_vs_raw_compare` 产物可由 fair25d 重新生成，完成消费者核验后物理删除；Git 历史只保留迁移审计。
     - 标准入口默认写 `temp/light_formal_vs_raw_compare/...`；
-    - 若未显式传 `--bootstrap-current-incumbents-source`，标准入口会在本次 sandbox 启动时自动冻结一份 current incumbents 快照，并把整轮 compare 固定在这份快照上，不再中途跟随 live registry 变化；
-    - 自 `2026-06-11` 起，底层 compare `tools/run_raw_intent_vs_formal_long_window_compare.py` 若未显式传 `--bootstrap-current-incumbents-source`，也会在自己的 sandbox 启动时自动冻结一份 current incumbents 快照；但新人默认仍应优先走标准入口；
-    - 自 `2026-06-11` 起，若旧 sandbox 走 `resume-mode=compare_only/continue_partial`，但缺少 `_launcher/current_incumbents_source.json` 或两份 `_frozen_incumbents/*` 文件，compare 会直接报错，不再静默补齐；修复方式只有两种：显式传 `--bootstrap-current-incumbents-source` 修旧 sandbox，或直接新开一轮 compare；
-    - 四席 compare 的第二轮账户快照必须保留 `formal_named_seed_from_cash_v1`：按当前统一账户现金比例给四个正式 seat 分配预算，并保留已有持仓 owner；不得把首个 trader 当成唯一现金 owner，否则其余三席会在 serving 前因零可用资金被压成无信号。
-    - 若目的只是归因某一 trader 的 RAW 意图为何在 formal 下游被压缩，可在同一入口显式使用研究专用 `single_trader_equal_seat`：固定该 trader 为唯一非 default 输入，隔离 20 万参考账户按总风险 90% 的四席公平条件只给该席约 4.5 万元初始资金；round2 账户只保留该席现金与持仓。该模式只回答“同一单席资金条件下 RAW 与 formal 的单日配对损耗”，不能替代四席 fair25d、生产资金分配或 challenger 晋级。
-    - `single_trader_equal_seat` 的 RAW / formal 每日从同一 round2 快照开始；因此它消除共享团队剩余现金的混杂，但不把两侧不同日的结果串成各自独立账户路径。长窗累计数值只能作为配对归因摘要，不得冒充可兑现的单席长期账户收益。
-    - 标准入口在 compare 成功后，默认继续自动补一份 `light_formal_vs_raw_compare_attribution_last.json`；只有显式传 `--skip-attribution` 时，才会只跑 compare 不补归因；
-    - 自 `2026-06-09` 起，`--sandbox-parent` 只能落在 `temp/` 下，禁止传 `reports/trader_plans`、`runtime_data/accounting` 或任何越界路径；
-    - 自 `2026-06-09` 晚起，标准入口启动前会先扫描当前容器/宿主机本地长跑冲突；默认只打印 `local_conflicts_warning scheduler_iofast_or_local_busy` 作为显式提醒，若显式传 `--fail-on-local-conflicts`，则在发现 `run_optuna_research* / run_rl_training_from_schedule / sibling compare` 等冲突任务时直接退出；
-    - 需要长跑时优先 `scheduler_iofast`，且先说明窗口、预计时长、通过标准。
+    - 新 compare 不读取 live registry、不重建 selector 候选池、不执行 round1/round2 分段回放；它只接受 fair25d replay 已冻结的输入，并对每个 trader 的 25 个计划日核验 selector/RL/账户指纹。
+    - `--sandbox-parent` 只能落在 `temp/` 下，禁止传 `reports/trader_plans`、`runtime_data/accounting` 或任何越界路径。
   - 新人最简用法：
     - 默认只用 `tools/run_light_formal_vs_raw_compare_standard.py` 开新 compare；
-    - 若 compare 跑很久，中途 live incumbents / RL serving registry 又发生晋级替换，当前这轮 compare 不会跟着变；只有下一轮新启动 compare，才会重新冻结一次；
-    - 启动后至少检查本次 sandbox 内 3 个文件是否存在：
-      - `_launcher/current_incumbents_source.json`
-      - `_frozen_incumbents/current_incumbents_snapshot.json`
-      - `_frozen_incumbents/trader_rl_incumbent_registry.json`
+    - 启动后先核对输出中的 `fair25d_reference`：replay 报告路径、request_fingerprint、offline_eval 路径、20 万 seed、plan root、selector 与四个 RL artifact 必须齐全。
   - 固定读法：
-    - 先看 `raw_intent_vs_formal_long_window_compare_last.json` 的收益、回撤、交易次数；
-    - RAW 收益回放以 `signals.target_position` 为准；`trading_plan.orders` 仅是方向预览，不能当成可执行订单或用来统计 RAW 成交。
-    - 再看同目录 `light_formal_vs_raw_compare_attribution_last.json`：
-      - `constraint_attribution.override_reason_summary`
-      - `constraint_attribution.surface_mismatch_summary_by_type`
-      - `upstream_target_owner_attribution`
-      - `same_source_formal_row_attribution`
-      - `raw_adapter_source_breakdown`
-      - `behavior_path_attribution`：按 `local intent -> formal seat/signal -> target effect -> formal order` 汇总，并输出 local target/action 的实际来源；用于定位进入、持有、减仓/退出在哪一层偏离。local intent 可能来自 RL serving 行后的独立 producer，必须先看来源统计，不表示它已取得正式订单 owner。
-      - `turnover_buy_budget_cap_local_intended_effect_summary`
+    - formal 收益、回撤、交易次数必须直接引用 reference offline_eval，并可与交易计划页逐项核对；RAW 只读作同源意图的下游损耗诊断。
+    - RAW 侧以 `signals.target_position` 为准；`trading_plan.orders` 仅是方向预览，不能当成可执行订单或用来统计 RAW 成交。
+    - 归因细节直接读取 `raw_intent_vs_formal_fair25d_reference_last.json::by_trader.<trader>.raw_adapter`、`formal`、`raw` 与 `delta`；不再存在独立 attribution 二次加工脚本，避免再次改变或混读收益口径。
   - 人话：这个入口只服务隔离研究 compare，不能把研究产物写回正式交易计划或正式钱包。
 
 - **候选机会边界（研究专用）**

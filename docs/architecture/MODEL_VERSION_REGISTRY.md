@@ -49,12 +49,12 @@
 - 当前 runtime override 边界：
   - 当前 stock selector formal current 无已启用 runtime override；
   - 若未来新增同类 override，只允许作为一次性正式 current 变更显式挂载，并必须同步 registry、factor matrix、README 与本版本契约。
-- 当前 trader 边界：
-  - `stable`：当前 formal scope 为 `shared_scope_all_traders`，formal label 为 `label_v7_industry_neutral_stable_compounding_quality_floor_v1_h12`。
-  - `trend`：当前 formal scope 为 `shared_scope_all_traders`，formal label 为 `label_v7_trend_retention_v2_h10`。
-  - `opportunistic`：feature scope `opportunistic_v11_1_structure_plus_energy_v1`，输入同 trend，默认排除 `relative_strength_20d / volume_ratio_10d`。
-  - `explorer`：feature scope `explorer_v11_1_structure_plus_energy_v1`，输入同 trend，默认排除 `relative_strength_20d / volume_ratio_10d`；下一候选标签语义建议收窄为 `label_v7_industry_neutral_explorer_repair_horizon_confirmation_v1_h5`，用于强修复确认候选池。
-- 2026-07-02 运行时核对补充：registry `current` 仍显示 explorer 读取 `label_v7_industry_neutral_structural_repair_v1_h5`。因此在正式 registry adopt 前，业务读法必须按“目标候选口径是强修复确认，运行时 current 尚未吃到该标签”处理，不得把 explorer 当前弱表现简单归因给 RL timesteps。
+- 当前 trader 边界：以 `runtime_data/stock_selector_registry__global.json::current.metadata.feature_scope_by_trader` 和 `label_version_by_trader` 为准；截至 2026-07-20，四席均为已 targeted adopt 的 per-trader scope。
+  - `stable`：`stable_v11_1_structure_plus_market_heat_no_energy_v1`，标签 `label_v7_industry_neutral_quality_guard_v2_h12`。
+  - `trend`：`trend_v11_1_structure_plus_energy_v1`，标签 `label_v7_industry_neutral_trend_retention_v2_h10`。
+  - `opportunistic`：`opportunistic_v11_1_structure_plus_energy_v1`，标签 `label_v7_industry_neutral_asymmetric_offense_v2_h5`。
+  - `explorer`：`explorer_v11_1_structure_plus_energy_v1`，标签 `label_v7_industry_neutral_explorer_repair_horizon_confirmation_v1_h5`。
+- 矩阵同步纪律：`stock_selector_factor_matrix.json.current_production` 只读镜像 registry current，供读板和实验归因使用；两者版本、manifest、scope 或标签不一致时，不得将矩阵读数当作当前正式模型结论，须先通过既有 history rebuild 入口修复。
 - 当前读法：
   - 看`系统现在读哪版`：先看 registry。
   - 看`4 个 trader 各吃哪些因子/标签`：看 factor matrix。
