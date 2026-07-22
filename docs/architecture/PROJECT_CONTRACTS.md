@@ -2335,6 +2335,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
           - 训练结果的职责边界写死：
             - 训练结果可以用于评估"某个 observation 值不值得保留"；
             - 训练结果不得反向决定 observation 版本规则、freeze 纪律或 schema 升级规则。人话：效果好不好可以复盘，但版本规则不能靠事后拍脑袋改。
+          - `d1_observation_v11_global_market_env_candidate` 是唯一允许的 597 维去冗余候选：不新增市场字段、不改变市场日级事实来源或缺失语义；仅把 `seat_portfolio_v1` 中每个真实/补位 slot 重复的 16 个 raw MarketEnv facts 改为从第一个非补位 active slot 读取一次，固定置于全部 slot block 之后、seat summary 之前。v11 固定为 485 维，manifest / observation_contract 必须留痕 `market_env_placement=seat_global_once_v1`、`market_env_global_source=first_active_slot_v1`、16 个 feature names、覆盖与缺失语义；找不到真实 active slot 时这 16 维全为 0，禁止静默回填标签或其他 slot。它只用于 research-only shadow / challenger，默认四席正式 schema 仍是 `d1_observation_v10_3_raw_env_sector_facts`；不得修改正式默认、registry、资金、订单或 serving 接纳规则。只有同窗 formal compare 的双 seed 证据通过后，才可另开正式迁移任务。
         - 自 `2026-03-15` 起，训练入口还必须显式声明 `env_family`；当前正式允许值为：
           - `seat_portfolio_v1`：正式席位级多资产环境。
           - 人话：以后说"这次 RL 训练升级了没有"，不能只看 observation，还要看是不是已经切到真钱语境更强的环境家族。
@@ -2347,6 +2348,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
           - 环境必须按"当前仓位 vs 目标仓位桶"的差值自动落成 `buy / sell / hold`，允许同一步多票联动；
           - 买入仍受 `max_position_size / 现金预算` 约束；卖出已支持按目标仓位桶部分减仓或减到 0，并继续受 T+1 约束；
           - T+1 当前必须按持仓批次生效：若同一 symbol 同时存在可卖老仓与当日新买仓，环境只能卖出可卖部分，不得因为"最早买入日已过 T+1"就把整笔持仓都当成可卖。人话：真钱里今天新补的仓不能跟着老仓一起当天卖掉，训练也不能学成这种假语义。
+          - 账本从 fill 事件重建 `seat_holdings` 时，必须保留尚未卖出的 `purchase_lots.{buy_date,quantity,cost_price}`；它是 T+1、持仓年龄和 RL serving 的同一事实来源。不得在下游丢失后以固定持有天数伪造 lot 日期；缺 lot 只能显式降级为数据缺口。
           - 环境当前还必须维护持仓 `avg_cost`，并产出 `risk_pressure_summary`（facts-only）与轻量 reward 调整；默认且唯一有效的风险压力语义必须走 `formal_trading_policy_v1` 的正式 TradingPolicy 止损口径。`RiskManager.check_stop_loss_take_profit(...)` 固定阈值止盈止损接口已退役删除，不得再作为 RL 训练 / research 主线、legacy 对照、历史研究链兼容或显式回滚口径；禁止另起一套独立止盈止损阈值命名。
         - `risk_pressure_summary` 的止损语义必须显式留痕 `risk_pressure_semantics`：
           - `formal_trading_policy_v1`：优先口径，复用 `TradingPolicy.stop_loss_policy` 的 cost_price 基准、分档阈值、市场环境倍率与趋势证据；这是后续正式 / formal 训练推荐口径。

@@ -313,6 +313,9 @@ def _build_seat_holdings_from_lots(*, lots_by_symbol: SeatLotsBySymbol, as_of_da
                     "sellable_shares": float(sellable),
                     "locked_shares_today": float(locked),
                     "avg_cost": float(total_cost / total_shares) if total_shares > 0 else 0.0,
+                    # Keep remaining event-ledger lots available to the existing
+                    # T+1 and holding-age consumers.
+                    "purchase_lots": [dict(lot) for lot in lots if _to_float(lot.get("quantity")) > 0.0],
                 }
             )
         if rows:

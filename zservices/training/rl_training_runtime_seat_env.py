@@ -33,6 +33,8 @@ from strategies.ai_traders.trader_stable_observation import (
     build_symbol_market_observation_view as _default_build_symbol_market_observation_view,
     build_symbol_market_state_matrix as _default_build_symbol_market_state_matrix,
     build_symbol_price_date_fast_view as _default_build_symbol_price_date_fast_view,
+    build_trading_env_market_env_state as _default_build_trading_env_market_env_state,
+    resolve_d1_market_env_feature_names,
 )
 from zinfra.logging import get_logger
 from zservices.training.rl_training_runtime_diagnostics_helpers import (
@@ -261,6 +263,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         enable_market_env_probe_features: bool = False,
         enable_market_env_raw_facts: bool = False,
         enable_market_env_raw_breadth: bool = False,
+        enable_market_env_global_once: bool = False,
         enable_stock_behavior_features: bool = False,
         enable_distribution_risk_candidate_features: bool = False,
         fundamental_analyzer: object | None = None,
@@ -328,6 +331,9 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         self._enable_market_env_probe_features = bool(enable_market_env_probe_features)
         self._enable_market_env_raw_facts = bool(enable_market_env_raw_facts)
         self._enable_market_env_raw_breadth = bool(enable_market_env_raw_breadth)
+        self._enable_market_env_global_once = bool(
+            enable_market_env_global_once and self._enable_market_env_features
+        )
         self._enable_stock_behavior_features = bool(enable_stock_behavior_features)
         self._enable_distribution_risk_candidate_features = bool(enable_distribution_risk_candidate_features)
         (
@@ -382,10 +388,26 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             total_portfolio_value=float(self._initial_balance),
         )
         self._per_symbol_obs_dim = int(len(sample_obs))
+        self._seat_global_market_env_feature_count = (
+            len(
+                resolve_d1_market_env_feature_names(
+                    enable_market_env_raw_facts=bool(self._enable_market_env_raw_facts),
+                    enable_market_env_raw_breadth=bool(self._enable_market_env_raw_breadth),
+                )
+            )
+            if self._enable_market_env_global_once
+            else 0
+        )
         self.observation_space = spaces.Box(
             low=-np.inf,
             high=np.inf,
-            shape=(int(self._per_symbol_obs_dim * self._seat_symbol_count + len(_SEAT_SUMMARY_FEATURE_NAMES)),),
+            shape=(
+                int(
+                    self._per_symbol_obs_dim * self._seat_symbol_count
+                    + self._seat_global_market_env_feature_count
+                    + len(_SEAT_SUMMARY_FEATURE_NAMES)
+                ),
+            ),
             dtype=np.float32,
         )
         if self._action_space_family == _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID:
@@ -918,7 +940,9 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                 enable_sector_weak_moneyflow_features=bool(self._enable_sector_weak_moneyflow_features),
                 enable_sector_raw_facts=bool(self._enable_sector_raw_facts),
                 enable_cyq_features=bool(self._enable_cyq_features),
-                enable_market_env_features=bool(self._enable_market_env_features),
+                enable_market_env_features=bool(
+                    self._enable_market_env_features and not self._enable_market_env_global_once
+                ),
                 enable_market_env_probe_features=bool(self._enable_market_env_probe_features),
                 enable_market_env_raw_facts=bool(self._enable_market_env_raw_facts),
                 enable_market_env_raw_breadth=bool(self._enable_market_env_raw_breadth),
@@ -1206,7 +1230,9 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             enable_sector_weak_moneyflow_features=bool(self._enable_sector_weak_moneyflow_features),
             enable_sector_raw_facts=bool(self._enable_sector_raw_facts),
             enable_cyq_features=bool(self._enable_cyq_features),
-            enable_market_env_features=bool(self._enable_market_env_features),
+            enable_market_env_features=bool(
+                self._enable_market_env_features and not self._enable_market_env_global_once
+            ),
             enable_market_env_probe_features=bool(self._enable_market_env_probe_features),
             enable_market_env_raw_facts=bool(self._enable_market_env_raw_facts),
             enable_market_env_raw_breadth=bool(self._enable_market_env_raw_breadth),
@@ -1317,7 +1343,25 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             build_symbol_block_fn=self._build_symbol_block,
             build_live_risk_pressure_summary_from_symbol_views_fn=self._build_live_risk_pressure_summary_from_symbol_views,
             build_buy_side_risk_controls_fn=self._build_buy_side_risk_controls,
+            seat_global_observation=self._build_seat_global_market_env_observation(symbol_views=symbol_views),
         )
+
+    def _build_seat_global_market_env_observation(self, *, symbol_views: JsonRows) -> np.ndarray:
+        if not self._enable_market_env_global_once:
+            return np.zeros(0, dtype=np.float32)
+        for view in symbol_views:
+            env = view.get("env")
+            data = getattr(env, "data", None)
+            if not isinstance(data, pd.DataFrame) or data.empty:
+                continue
+            return _default_build_trading_env_market_env_state(
+                data=data,
+                current_step=int(self._current_step),
+                window_size=int(self._window_size),
+                enable_market_env_raw_facts=bool(self._enable_market_env_raw_facts),
+                enable_market_env_raw_breadth=bool(self._enable_market_env_raw_breadth),
+            )
+        return np.zeros(int(self._seat_global_market_env_feature_count), dtype=np.float32)
 
     def _build_holding_style_summary_from_symbol_views(
         self,

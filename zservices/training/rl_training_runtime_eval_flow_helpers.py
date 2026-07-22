@@ -1754,6 +1754,7 @@ def run_post_training_eval_flow(
     enable_market_env_probe_features: bool,
     enable_market_env_raw_facts: bool,
     enable_market_env_raw_breadth: bool,
+    enable_market_env_global_once: bool,
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool,
     fundamental_analyzer: object | None,
@@ -2137,6 +2138,7 @@ def run_post_training_eval_flow(
             enable_market_env_probe_features=bool(enable_market_env_probe_features),
             enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
             enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
+            enable_market_env_global_once=bool(enable_market_env_global_once),
             enable_stock_behavior_features=bool(enable_stock_behavior_features),
             enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
             fundamental_analyzer=fundamental_analyzer,
@@ -2296,6 +2298,7 @@ def run_post_training_eval_flow_from_runtime_context(
         enable_market_env_probe_features=bool(runtime_context["enable_market_env_probe_features"]),
         enable_market_env_raw_facts=bool(runtime_context["enable_market_env_raw_facts"]),
         enable_market_env_raw_breadth=bool(runtime_context["enable_market_env_raw_breadth"]),
+        enable_market_env_global_once=bool(runtime_context["enable_market_env_global_once"]),
         enable_stock_behavior_features=bool(runtime_context["enable_stock_behavior_features"]),
         enable_distribution_risk_candidate_features=bool(
             runtime_context["enable_distribution_risk_candidate_features"]

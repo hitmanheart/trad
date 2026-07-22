@@ -191,6 +191,7 @@ def build_state_vector(
     build_symbol_block_fn: SymbolBlockBuilder,
     build_live_risk_pressure_summary_from_symbol_views_fn: RiskPressureSummaryBuilder,
     build_buy_side_risk_controls_fn: JsonPayloadBuilder,
+    seat_global_observation: np.ndarray | None = None,
 ) -> np.ndarray:
     total_pv = _float_or_zero(symbol_views[0].get("total_portfolio_value")) if symbol_views else 0.0
     blocks: list[np.ndarray] = []
@@ -276,7 +277,12 @@ def build_state_vector(
         ],
         dtype=np.float32,
     )
-    return np.concatenate([*blocks, seat_summary]).astype(np.float32)
+    global_observation = (
+        np.asarray(seat_global_observation, dtype=np.float32).reshape(-1)
+        if seat_global_observation is not None
+        else np.zeros(0, dtype=np.float32)
+    )
+    return np.concatenate([*blocks, global_observation, seat_summary]).astype(np.float32)
 
 
 def build_holding_style_summary_from_symbol_views(

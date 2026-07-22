@@ -133,3 +133,68 @@ def test_portfolio_snapshot_exposes_purchase_lots_in_position_details(monkeypatc
     assert diag["purchase_lot_symbols_from_positions"] == ["000001.SZ"]
     assert len(lots) == 2
     assert lots[0]["buy_date"] == "2026-01-06"
+
+
+def test_seat_holdings_from_events_preserves_remaining_purchase_lots() -> None:
+    from datetime import date
+
+    from zservices.accounting.account_snapshot_service import _build_seat_holdings_from_events
+
+    events = [
+        {
+            "event_id": "buy-1",
+            "event_time": "2026-01-06T09:30:00+08:00",
+            "type": "fill",
+            "payload": {
+                "symbol": "000001.SZ",
+                "side": "buy",
+                "quantity": 600.0,
+                "price": 7.8,
+                "fees_total": 1.0,
+                "owner_trader": "trend",
+                "seat_id": "trend",
+            },
+        },
+        {
+            "event_id": "buy-2",
+            "event_time": "2026-01-08T09:30:00+08:00",
+            "type": "fill",
+            "payload": {
+                "symbol": "000001.SZ",
+                "side": "buy",
+                "quantity": 400.0,
+                "price": 8.3,
+                "fees_total": 1.0,
+                "owner_trader": "trend",
+                "seat_id": "trend",
+            },
+        },
+        {
+            "event_id": "sell-1",
+            "event_time": "2026-01-09T09:30:00+08:00",
+            "type": "fill",
+            "payload": {
+                "symbol": "000001.SZ",
+                "side": "sell",
+                "quantity": 500.0,
+                "price": 8.5,
+                "fees_total": 1.0,
+                "owner_trader": "trend",
+                "seat_id": "trend",
+            },
+        },
+    ]
+
+    holdings, missing_fees = _build_seat_holdings_from_events(
+        events=events,
+        as_of_date=date(2026, 1, 9),
+    )
+
+    row = holdings["000001.SZ"][0]
+    lots = _dict_list_or_empty(row.get("purchase_lots"))
+    assert missing_fees == []
+    assert row["shares_total"] == 500.0
+    assert [(lot["buy_date"], lot["quantity"]) for lot in lots] == [
+        ("2026-01-06", 100.0),
+        ("2026-01-08", 400.0),
+    ]

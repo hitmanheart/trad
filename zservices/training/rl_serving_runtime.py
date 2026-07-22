@@ -531,6 +531,7 @@ def _resolve_observation_contract(*, meta: Mapping[str, object], signature: Mapp
         enable_market_env_probe_features=bool(profile.get("enable_market_env_probe_features")),
         enable_market_env_raw_facts=bool(profile.get("enable_market_env_raw_facts")),
         enable_market_env_raw_breadth=bool(profile.get("enable_market_env_raw_breadth")),
+        enable_market_env_global_once=bool(profile.get("enable_market_env_global_once")),
         enable_stock_behavior_features=bool(profile.get("enable_stock_behavior_features")),
         enable_distribution_risk_candidate_features=bool(
             profile.get("enable_distribution_risk_candidate_features")
@@ -574,6 +575,7 @@ def _resolve_serving_observation_switches(
         ),
         "enable_market_env_raw_facts": _contract_or_profile_bool("enable_market_env_raw_facts"),
         "enable_market_env_raw_breadth": _contract_or_profile_bool("enable_market_env_raw_breadth"),
+        "enable_market_env_global_once": _contract_or_profile_bool("enable_market_env_global_once"),
         "enable_stock_behavior_features": _contract_or_profile_bool(
             "enable_stock_behavior_features",
             group_count_key="stock_behavior",
@@ -762,6 +764,7 @@ def _build_runtime_env(
         enable_market_env_probe_features=bool(observation_switches.get("enable_market_env_probe_features")),
         enable_market_env_raw_facts=bool(observation_switches.get("enable_market_env_raw_facts")),
         enable_market_env_raw_breadth=bool(observation_switches.get("enable_market_env_raw_breadth")),
+        enable_market_env_global_once=bool(observation_switches.get("enable_market_env_global_once")),
         enable_stock_behavior_features=bool(observation_switches.get("enable_stock_behavior_features")),
         enable_distribution_risk_candidate_features=bool(
             observation_switches.get("enable_distribution_risk_candidate_features")

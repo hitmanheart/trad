@@ -19,6 +19,7 @@ from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_BASE,
     RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4,
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
     RL_OBSERVATION_SCHEMA_VERSION_LEGACY,
     RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE,
     RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS,
@@ -136,6 +137,19 @@ _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
         "enable_stock_behavior_features": True,
         "enable_distribution_risk_candidate_features": False,
     },
+    RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE: {
+        "enable_fundamental": False,
+        "enable_sector_features": True,
+        "enable_sector_weak_moneyflow_features": False,
+        "enable_sector_raw_facts": False,
+        "enable_cyq_features": True,
+        "enable_market_env_features": True,
+        "enable_market_env_probe_features": False,
+        "enable_market_env_raw_facts": True,
+        "enable_market_env_raw_breadth": False,
+        "enable_stock_behavior_features": True,
+        "enable_distribution_risk_candidate_features": False,
+    },
     RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR: {
         "enable_fundamental": False,
         "enable_sector_features": True,
@@ -240,6 +254,9 @@ _ACTION_SPACE_FAMILY_ALIASES = {
     "continuous_target_ratio": _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID,
     "target_position_ratio": _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID,
     "box": _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID,
+}
+_OBSERVATION_PROFILE_MARKET_ENV_PLACEMENT = {
+    RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE: "seat_global_once_v1",
 }
 
 
@@ -631,6 +648,7 @@ def _build_runtime_observation_contract(
     enable_market_env_raw_breadth: bool = False,
     enable_stock_behavior_features: bool = False,
     enable_distribution_risk_candidate_features: bool = False,
+    enable_market_env_global_once: bool = False,
     env_family: str | None = None,
     seat_symbol_count: int | None = None,
     seat_target_position_buckets: list[float] | tuple[float, ...] | None = None,
@@ -643,13 +661,16 @@ def _build_runtime_observation_contract(
     env_family_effective = _normalize_env_family_id(env_family)
     seat_slots = max(1, int(seat_symbol_count or _DEFAULT_SEAT_SYMBOL_COUNT))
     target_buckets = _normalize_seat_target_position_buckets(seat_target_position_buckets)
+    market_env_global_once_effective = bool(
+        enable_market_env_global_once and enable_market_env_features
+    )
     contract = build_trading_env_observation_contract(
         fundamental_features=list(FUNDAMENTAL_FEATURE_NAMES) if bool(enable_fundamental) else [],
         enable_sector_features=bool(enable_sector_features),
         enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
         enable_sector_raw_facts=bool(enable_sector_raw_facts),
         enable_cyq_features=bool(enable_cyq_features),
-        enable_market_env_features=bool(enable_market_env_features),
+        enable_market_env_features=bool(enable_market_env_features and not market_env_global_once_effective),
         enable_market_env_probe_features=bool(enable_market_env_probe_features),
         enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
         enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
@@ -665,16 +686,34 @@ def _build_runtime_observation_contract(
         expanded_names: list[str] = []
         for idx in range(seat_slots):
             expanded_names.extend([f"slot{idx}.{name}" for name in per_symbol_names])
+        global_market_names: list[str] = []
+        if market_env_global_once_effective:
+            from strategies.ai_traders.trader_stable_observation import (
+                resolve_d1_market_env_feature_names,
+            )
+
+            global_market_names = list(
+                resolve_d1_market_env_feature_names(
+                    enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+                    enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
+                )
+            )
+            expanded_names.extend([f"seat_global_market.{name}" for name in global_market_names])
         expanded_names.extend(list(_SEAT_SUMMARY_FEATURE_NAMES))
         out["feature_names"] = expanded_names
         out["feature_count"] = int(len(expanded_names))
         feature_group_counts = out.get("feature_group_counts")
         out["feature_group_counts"] = {
             **(dict(feature_group_counts) if isinstance(feature_group_counts, dict) else {}),
+            "market_env": int(len(global_market_names)) if market_env_global_once_effective else int(
+                (dict(feature_group_counts).get("market_env") if isinstance(feature_group_counts, dict) else 0) or 0
+            ),
+            "seat_global_market_env": int(len(global_market_names)),
             "seat_position_context": int(len(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES)),
             "seat_summary": int(len(_SEAT_SUMMARY_FEATURE_NAMES)),
             "seat_slots": int(seat_slots),
             "per_symbol_feature_count": int(len(per_symbol_names)),
+            "seat_global_feature_count": int(len(global_market_names)),
         }
         out["feature_set_id"] = (
             f"{str(out.get('feature_set_id') or '')}"
@@ -684,6 +723,14 @@ def _build_runtime_observation_contract(
             f"__summary{len(_SEAT_SUMMARY_FEATURE_NAMES)}"
             f"__tb{len(target_buckets)}"
         )
+        if market_env_global_once_effective:
+            out["feature_set_id"] = f"{str(out['feature_set_id'])}__seatmarket{len(global_market_names)}"
+            out["schema_version"] = str(RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE)
+            out["enable_market_env_features"] = True
+            out["market_env_placement"] = "seat_global_once_v1"
+            out["market_env_global_source"] = "first_active_slot_v1"
+            out["market_env_global_missing_policy"] = "zeros_if_no_active_slot_v1"
+            out["enable_market_env_global_once"] = True
         out["observation_builder_id"] = str(_SEAT_OBS_BUILDER_ID)
     else:
         out["observation_builder_id"] = str(_OBS_BUILDER_ID)
@@ -748,6 +795,7 @@ def _resolve_observation_profile(meta: Mapping[str, object] | None) -> JsonDict:
     elif requested_profile and not requested_schema:
         profile_alias_status = "schema_filled_from_profile"
     expected_switches = dict(_OBSERVATION_PROFILE_REGISTRY.get(requested) or {})
+    market_env_placement = str(_OBSERVATION_PROFILE_MARKET_ENV_PLACEMENT.get(requested) or "slot_repeated_v1")
     requested_switches: dict[str, bool] = {}
     explicit_override_keys: list[str] = []
     ignored_compat_only_keys: list[str] = []
@@ -773,6 +821,8 @@ def _resolve_observation_profile(meta: Mapping[str, object] | None) -> JsonDict:
         "explicit_override_keys": list(explicit_override_keys),
         "ignored_compat_only_keys": list(ignored_compat_only_keys),
         "status": "explicit_flag_override" if explicit_override_keys else "exact",
+        "market_env_placement": market_env_placement,
+        "enable_market_env_global_once": bool(market_env_placement == "seat_global_once_v1"),
         "effective_profile": _build_observation_profile_effective_id(
             base_profile=str(requested),
             switches=requested_switches,

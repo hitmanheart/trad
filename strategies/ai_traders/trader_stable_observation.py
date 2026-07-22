@@ -542,6 +542,26 @@ def _build_raw_feature_state(
     return np.nan_to_num(row, nan=0.0, posinf=0.0, neginf=0.0)
 
 
+def build_trading_env_market_env_state(
+    *,
+    data: pd.DataFrame,
+    current_step: int,
+    window_size: int,
+    enable_market_env_raw_facts: bool = False,
+    enable_market_env_raw_breadth: bool = False,
+) -> np.ndarray:
+    """Return the raw MarketEnv facts for one seat-level canonical slot."""
+    frame = _ensure_technical_extension_features(
+        data.copy() if isinstance(data, pd.DataFrame) else pd.DataFrame()
+    )
+    names = resolve_d1_market_env_feature_names(
+        enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+        enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
+    )
+    row_idx = int(max(0, int(current_step)) + max(1, int(window_size)) - 1)
+    return _build_raw_feature_state(frame, names, row_idx=row_idx).astype(np.float32)
+
+
 def _build_raw_feature_state_matrix(
     data: pd.DataFrame,
     cols: list[str] | tuple[str, ...],
