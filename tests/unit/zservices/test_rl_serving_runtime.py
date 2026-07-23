@@ -444,6 +444,112 @@ def test_rl_serving_runtime_records_projection_loss_diagnostics(monkeypatch) -> 
     assert abs(_require_float(projection["dropped_ranked_score_sum"]) - 0.9) < 1e-9
 
 
+def test_rl_serving_runtime_converts_seat_local_targets_to_account_ratios_and_limits_buy_delta(monkeypatch) -> None:
+    from zservices.training import rl_serving_runtime as mod
+
+    monkeypatch.setattr(
+        mod,
+        "_load_serving_bundle",
+        lambda **kwargs: {
+            "entry": {"trader_type": "trend", "artifact_id": "artifact-demo"},
+            "meta": {},
+            "signature": {"observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts"},
+            "manifest_path": "runtime_data/training_runs/demo/manifest.json",
+            "observation_contract": {"feature_count": 10},
+            "env_family": "seat_portfolio_v1",
+            "action_space_family": "continuous_target_position",
+            "seat_symbol_count": 1,
+            "seat_target_position_buckets": [0.0, 0.5, 1.0],
+            "model": object(),
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_predict_live_target_position_ratios",
+        lambda **kwargs: {
+            "status": "ready",
+            "observation_feature_count": 10,
+            "slot_rows": [
+                {
+                    "symbol": "AAA.SZ",
+                    "slot_index": 0,
+                    "target_position_ratio_raw": 1.0,
+                    "target_position": 0.4,
+                    "runtime_max_position_size": 0.4,
+                    "target_bucket_id": None,
+                },
+                {
+                    "symbol": "BBB.SZ",
+                    "slot_index": 1,
+                    "target_position_ratio_raw": 1.0,
+                    "target_position": 0.4,
+                    "runtime_max_position_size": 0.4,
+                    "target_bucket_id": None,
+                }
+            ],
+        },
+    )
+
+    def _portfolio_context(*, deployable_cash: float, status: str) -> dict[str, object]:
+        def _seat(total_capital: float) -> dict[str, object]:
+            return {"feature_snapshot": {"total_capital_estimate": total_capital}}
+
+        return {
+            "seat_state_snapshot": {
+                "seats": {
+                    "trend": {
+                        **_seat(45_000.0),
+                        "status": status,
+                        "deployable_cash": deployable_cash,
+                        "reserved_cash": 0.0,
+                        "approved_buying_power": 45_000.0,
+                        "committed_capital": 0.0,
+                    },
+                    "stable": _seat(55_000.0),
+                    "opportunistic": _seat(55_000.0),
+                    "explorer": _seat(45_000.0),
+                }
+            }
+        }
+
+    full_budget = mod.predict_trader_rl_target_rows(
+        trader_type="trend",
+        as_of_date="2026-04-03",
+        ranked_symbols=["AAA.SZ", "BBB.SZ"],
+        effective_scores={"AAA.SZ": 1.0, "BBB.SZ": 0.9},
+        selection_scores_raw={"AAA.SZ": 0.4, "BBB.SZ": 0.3},
+        symbol_to_df={"AAA.SZ": _build_price_df([10.0] * 80), "BBB.SZ": _build_price_df([10.0] * 80)},
+        portfolio_context=_portfolio_context(deployable_cash=45_000.0, status="active"),
+        owned_symbol_positions={},
+        registry_path="runtime_data/trader_rl_incumbent_registry.json",
+    )
+    full_budget_row = _require_json_rows(full_budget["rows"])[0]
+    assert abs(_require_float(full_budget_row["rl_target_position_seat_local"]) - 0.4) < 1e-9
+    assert abs(_require_float(full_budget_row["seat_to_account_position_scale"]) - 0.225) < 1e-9
+    assert abs(_require_float(full_budget_row["target_position"]) - 0.09) < 1e-9
+    assert str(full_budget_row["seat_action_mode"]) == "active_buy"
+
+    constrained = mod.predict_trader_rl_target_rows(
+        trader_type="trend",
+        as_of_date="2026-04-03",
+        ranked_symbols=["AAA.SZ", "BBB.SZ"],
+        effective_scores={"AAA.SZ": 1.0, "BBB.SZ": 0.9},
+        selection_scores_raw={"AAA.SZ": 0.4, "BBB.SZ": 0.3},
+        symbol_to_df={"AAA.SZ": _build_price_df([10.0] * 80), "BBB.SZ": _build_price_df([10.0] * 80)},
+        portfolio_context=_portfolio_context(deployable_cash=9_000.0, status="limited"),
+        owned_symbol_positions={},
+        registry_path="runtime_data/trader_rl_incumbent_registry.json",
+    )
+    constrained_rows = _require_json_rows(constrained["rows"])
+    constrained_row = constrained_rows[0]
+    assert abs(_require_float(constrained_row["seat_buy_delta_scale"]) - 0.25) < 1e-9
+    assert abs(_require_float(constrained_row["rl_target_position_seat_local_after_budget"]) - 0.1) < 1e-9
+    assert abs(_require_float(constrained_row["target_position"]) - 0.0225) < 1e-9
+    assert abs(sum(_require_float(row["rl_target_position_seat_local_after_budget"]) for row in constrained_rows) - 0.2) < 1e-9
+    assert str(constrained_row["action_hint"]) == "buy"
+    assert str(constrained_row["seat_action_mode"]) == "limited_buy"
+
+
 def test_rl_serving_runtime_explains_budget_block_reason(monkeypatch) -> None:
     from zservices.training import rl_serving_runtime as mod
 

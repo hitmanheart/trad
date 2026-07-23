@@ -394,12 +394,92 @@ def _derive_budget_block_reason(*, delta_target: float, approved_buying_power: f
     return "+".join(reasons)
 
 
+def _resolve_seat_to_account_position_scale(
+    *,
+    portfolio_context: Mapping[str, object] | None,
+    trader_type: str,
+    seat_total_capital_estimate: float,
+) -> tuple[float, float, str]:
+    """Convert seat-local RL ratios only when the full named-seat snapshot is available."""
+    payload = _as_dict(portfolio_context)
+    snapshot = _as_dict(payload.get("seat_state_snapshot"))
+    seats = _as_dict(snapshot.get("seats"))
+    named_seat = _as_dict(seats.get(str(trader_type)))
+    named_feature_snapshot = _as_dict(named_seat.get("feature_snapshot"))
+    named_capital = float(
+        max(
+            0.0,
+            _safe_float(named_feature_snapshot.get("total_capital_estimate"), seat_total_capital_estimate),
+        )
+    )
+    if named_capital <= 0.0:
+        named_capital = float(max(0.0, seat_total_capital_estimate))
+
+    seat_capitals = [
+        float(max(0.0, _safe_float(_as_dict(value.get("feature_snapshot")).get("total_capital_estimate"), 0.0)))
+        for value in seats.values()
+        if isinstance(value, Mapping)
+    ]
+    account_total = float(sum(value for value in seat_capitals if value > 0.0))
+    if len(seat_capitals) < 2 or named_capital <= 0.0 or account_total <= 0.0:
+        return 1.0, float(max(named_capital, seat_total_capital_estimate, 0.0)), "seat_snapshot_incomplete_legacy_ratio"
+    return (
+        float(_clamp01(named_capital / account_total)),
+        float(account_total),
+        "seat_snapshot_all_named_seats_total_capital_estimate",
+    )
+
+
+def _derive_seat_buy_delta_scale(
+    *,
+    slot_rows: list[Mapping[str, object]],
+    position_rows: Mapping[str, object],
+    approved_buying_power: float,
+    deployable_cash: float,
+    seat_total_capital_estimate: float,
+) -> float:
+    """Derive one shared scale so a seat cannot allocate its cash once per symbol."""
+    seat_capital = float(max(0.0, seat_total_capital_estimate))
+    desired_buy_ratio = 0.0
+    for slot_row in slot_rows:
+        row = _as_dict(slot_row)
+        symbol = str(row.get("symbol") or "")
+        current_position = float(
+            _clamp01(_as_dict(position_rows.get(symbol)).get("current_position_ratio"))
+        )
+        target_position = float(_clamp01(row.get("target_position")))
+        desired_buy_ratio += float(max(0.0, target_position - current_position))
+    desired_buy_value = float(desired_buy_ratio * seat_capital)
+    approved_buy_value = float(max(0.0, min(approved_buying_power, deployable_cash)))
+    if desired_buy_value <= 0.0:
+        return 1.0
+    return float(_clamp01(approved_buy_value / desired_buy_value))
+
+
+def _limit_seat_local_buy_target(
+    *,
+    target_position: float,
+    current_position: float,
+    seat_buy_delta_scale: float,
+) -> tuple[float, float]:
+    """Scale only a positive seat-local buy delta without turning an existing hold into a sell."""
+    target = float(_clamp01(target_position))
+    current = float(_clamp01(current_position))
+    delta = float(target - current)
+    if delta <= 0.0025:
+        return target, 1.0
+    buy_delta_scale = float(_clamp01(seat_buy_delta_scale))
+    return float(current + delta * buy_delta_scale), float(buy_delta_scale)
+
+
 def _derive_seat_action_mode(
     *,
     action_hint: str,
     has_position: bool,
     seat_budget_ok: bool,
     budget_block_reason: str | None,
+    buy_delta_scale: float,
+    seat_status: str,
     delta_target: float,
     target_position: float,
 ) -> str:
@@ -407,6 +487,9 @@ def _derive_seat_action_mode(
     if action == "buy":
         if not seat_budget_ok or str(budget_block_reason or "").strip():
             return "blocked"
+        normalized_status = str(seat_status or "").strip().lower()
+        if float(buy_delta_scale) < 0.999999 or normalized_status not in {"", "unknown", "active"}:
+            return "limited_buy"
         return "active_buy"
     if action == "reduce":
         return "held_reduce"
@@ -939,6 +1022,16 @@ def predict_trader_rl_target_rows(
     seat_feature_snapshot = _as_dict(seat_state.get("feature_snapshot"))
     reserved_cash = _safe_float(live_state.get("reserved_cash"), 0.0)
     total_capital_estimate = max(1.0, _safe_float(live_state.get("total_capital_estimate"), 1.0))
+    approved_buying_power = _safe_float(live_state.get("approved_buying_power"), 0.0)
+    deployable_cash = _safe_float(live_state.get("deployable_cash"), 0.0)
+    seat_to_account_position_scale, account_total_capital_estimate, position_scale_source = (
+        _resolve_seat_to_account_position_scale(
+            portfolio_context=safe_portfolio_context,
+            trader_type=str(trader_type),
+            seat_total_capital_estimate=float(total_capital_estimate),
+        )
+    )
+    seat_status = str(seat_state.get("status") or "unknown").strip().lower()
     cash_reserve_ratio_hint = float(
         _clamp01(
             seat_feature_snapshot.get(
@@ -947,37 +1040,51 @@ def predict_trader_rl_target_rows(
             )
         )
     )
-    for slot_row_raw in _list_or_empty(prediction.get("slot_rows")):
-        slot_row = _as_dict(slot_row_raw)
+    prediction_slot_rows = [_as_dict(row) for row in _list_or_empty(prediction.get("slot_rows"))]
+    seat_buy_delta_scale = _derive_seat_buy_delta_scale(
+        slot_rows=list(prediction_slot_rows),
+        position_rows=dict(position_rows),
+        approved_buying_power=float(approved_buying_power),
+        deployable_cash=float(deployable_cash),
+        seat_total_capital_estimate=float(total_capital_estimate),
+    )
+    for slot_row in prediction_slot_rows:
         sym = str(slot_row.get("symbol") or "")
         position_row = _as_dict(position_rows.get(sym))
-        current_position = _safe_float(position_row.get("current_position_ratio"), 0.0)
-        target_position = _safe_float(slot_row.get("target_position"), 0.0)
-        delta_target = float(target_position - current_position)
+        current_position_seat_local = float(_clamp01(position_row.get("current_position_ratio")))
+        target_position_seat_local_raw = float(_clamp01(slot_row.get("target_position")))
         sellable_shares = _safe_float(position_row.get("sellable_shares"), 0.0)
         has_position = bool(position_row.get("has_position"))
-        approved_buying_power = _safe_float(live_state.get("approved_buying_power"), 0.0)
-        deployable_cash = _safe_float(live_state.get("deployable_cash"), 0.0)
+        target_position_seat_local, buy_delta_scale = _limit_seat_local_buy_target(
+            target_position=float(target_position_seat_local_raw),
+            current_position=float(current_position_seat_local),
+            seat_buy_delta_scale=float(seat_buy_delta_scale),
+        )
+        requested_delta_seat_local = float(target_position_seat_local_raw - current_position_seat_local)
+        delta_target_seat_local = float(target_position_seat_local - current_position_seat_local)
+        target_position = float(target_position_seat_local * seat_to_account_position_scale)
+        current_position = float(current_position_seat_local * seat_to_account_position_scale)
+        delta_target = float(target_position - current_position)
         seat_budget_ok = bool(
             approved_buying_power > 0.0
             and deployable_cash > 0.0
         )
-        if delta_target > 0.0025:
+        if requested_delta_seat_local > 0.0025:
             action_hint = "buy" if seat_budget_ok else "hold"
-        elif delta_target < -0.0025:
+        elif requested_delta_seat_local < -0.0025:
             action_hint = "reduce" if target_position > 0.0 and sellable_shares > 0.0 else ("sell" if sellable_shares > 0.0 else "hold")
         else:
             action_hint = "hold"
         runtime_cap = float(max(1e-6, _safe_float(slot_row.get("runtime_max_position_size"), 0.0)))
-        target_raw = float(min(1.0, max(0.0, target_position / runtime_cap)))
-        current_raw = float(min(1.0, max(0.0, current_position / runtime_cap)))
-        delta_raw = float(min(1.0, abs(delta_target) / runtime_cap))
+        target_raw = float(min(1.0, max(0.0, target_position_seat_local / runtime_cap)))
+        current_raw = float(min(1.0, max(0.0, current_position_seat_local / runtime_cap)))
+        delta_raw = float(min(1.0, abs(delta_target_seat_local) / runtime_cap))
         effective_sel = float(_clamp01(effective_scores.get(sym, 0.0)))
         amplitude = float(max(target_raw, current_raw, delta_raw))
         confidence = float(_clamp01(max(0.25 + 0.75 * amplitude, 0.35 + 0.5 * effective_sel if action_hint == "buy" else 0.0)))
         raw_strength = float(max(delta_raw, 0.2 * target_raw) * max(0.35, effective_sel if action_hint == "buy" else confidence))
         budget_block_reason = _derive_budget_block_reason(
-            delta_target=float(delta_target),
+            delta_target=float(requested_delta_seat_local),
             approved_buying_power=float(approved_buying_power),
             deployable_cash=float(deployable_cash),
         )
@@ -986,6 +1093,8 @@ def predict_trader_rl_target_rows(
             has_position=bool(has_position),
             seat_budget_ok=bool(seat_budget_ok),
             budget_block_reason=budget_block_reason,
+            buy_delta_scale=float(buy_delta_scale),
+            seat_status=str(seat_status),
             delta_target=float(delta_target),
             target_position=float(target_position),
         )
@@ -1049,10 +1158,10 @@ def predict_trader_rl_target_rows(
                 raw_strength = float(max(raw_strength, confidence * max(0.2, abs(delta_target))))
         urgency = _derive_urgency(
             action_hint=str(action_hint),
-            delta_target=float(delta_target),
+            delta_target=float(delta_target_seat_local),
             runtime_max_position_size=float(runtime_cap),
-            target_position=float(target_position),
-            current_position=float(current_position),
+            target_position=float(target_position_seat_local),
+            current_position=float(current_position_seat_local),
             seat_budget_ok=bool(seat_budget_ok),
         )
         rows.append(
@@ -1061,6 +1170,14 @@ def predict_trader_rl_target_rows(
                 "slot_index": _safe_int_or_default(slot_row.get("slot_index"), 0),
                 "target_position": float(target_position),
                 "target_position_ratio_raw": _safe_float(slot_row.get("target_position_ratio_raw"), 0.0),
+                "rl_target_position_seat_local": float(target_position_seat_local_raw),
+                "rl_target_position_seat_local_after_budget": float(target_position_seat_local),
+                "rl_current_position_seat_local": float(current_position_seat_local),
+                "seat_to_account_position_scale": float(seat_to_account_position_scale),
+                "seat_to_account_position_scale_source": str(position_scale_source),
+                "seat_account_total_capital_estimate": float(account_total_capital_estimate),
+                "seat_buy_delta_scale": float(buy_delta_scale),
+                "seat_status": str(seat_status),
                 "target_bucket_id": slot_row.get("target_bucket_id"),
                 "current_position": float(current_position),
                 "delta_target_position": float(delta_target),
@@ -1084,7 +1201,9 @@ def predict_trader_rl_target_rows(
                 "avg_cost": _safe_float(position_row.get("avg_cost"), 0.0),
                 "reasoning": (
                     f"rl_incumbent_target(slot={_safe_int_or_default(slot_row.get('slot_index'), 0)},"
-                    f"delta={float(delta_target):.4f})"
+                    f"seat_local_delta={float(delta_target_seat_local):.4f},"
+                    f"account_delta={float(delta_target):.4f},"
+                    f"scale={float(seat_to_account_position_scale):.4f})"
                 ),
                 "training_run_id": str(training_run_id or ""),
                 "training_manifest_path": str(manifest_path or ""),
@@ -1122,6 +1241,10 @@ def predict_trader_rl_target_rows(
             "research_experiment_flags": dict(safe_research_experiment_flags),
             "active_symbols": list(active_symbols),
             "live_total_capital_estimate": _safe_float(live_state.get("total_capital_estimate"), 0.0),
+            "account_total_capital_estimate": float(account_total_capital_estimate),
+            "seat_to_account_position_scale": float(seat_to_account_position_scale),
+            "seat_to_account_position_scale_source": str(position_scale_source),
+            "seat_buy_delta_scale": float(seat_buy_delta_scale),
             "live_balance_cash": _safe_float(live_state.get("balance_cash"), 0.0),
             "deployable_cash": _safe_float(live_state.get("deployable_cash"), 0.0),
             "approved_buying_power": _safe_float(live_state.get("approved_buying_power"), 0.0),
@@ -1134,6 +1257,7 @@ def predict_trader_rl_target_rows(
             },
             "seat_action_mode_counts": {
                 "active_buy": int(sum(1 for row in rows if str(row.get("seat_action_mode")) == "active_buy")),
+                "limited_buy": int(sum(1 for row in rows if str(row.get("seat_action_mode")) == "limited_buy")),
                 "blocked": int(sum(1 for row in rows if str(row.get("seat_action_mode")) == "blocked")),
                 "held_keep": int(sum(1 for row in rows if str(row.get("seat_action_mode")) == "held_keep")),
                 "held_reduce": int(sum(1 for row in rows if str(row.get("seat_action_mode")) == "held_reduce")),

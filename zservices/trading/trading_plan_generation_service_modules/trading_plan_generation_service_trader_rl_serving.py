@@ -372,6 +372,20 @@ def build_trader_signals_from_rl_serving(
             "approved_buying_power": _float_or_default(row.get("approved_buying_power"), 0.0),
             "deployable_cash": _float_or_default(row.get("deployable_cash"), 0.0),
             "cash_reserve_ratio_hint": _clamp01(row.get("cash_reserve_ratio_hint")),
+            "rl_target_position_seat_local": _float_or_default(row.get("rl_target_position_seat_local"), 0.0),
+            "rl_target_position_seat_local_after_budget": _float_or_default(
+                row.get("rl_target_position_seat_local_after_budget"), 0.0
+            ),
+            "rl_current_position_seat_local": _float_or_default(row.get("rl_current_position_seat_local"), 0.0),
+            "seat_to_account_position_scale": _float_or_default(row.get("seat_to_account_position_scale"), 1.0),
+            "seat_to_account_position_scale_source": str(
+                row.get("seat_to_account_position_scale_source") or ""
+            ),
+            "seat_account_total_capital_estimate": _float_or_default(
+                row.get("seat_account_total_capital_estimate"), 0.0
+            ),
+            "seat_buy_delta_scale": _float_or_default(row.get("seat_buy_delta_scale"), 1.0),
+            "seat_status": str(row.get("seat_status") or ""),
             "current_position": _float_or_default(row.get("current_position"), 0.0),
             "delta_target_position": _float_or_default(row.get("delta_target_position"), 0.0),
             "sellable_shares": _float_or_default(row.get("sellable_shares"), 0.0),
