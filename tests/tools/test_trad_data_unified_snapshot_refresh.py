@@ -36,7 +36,7 @@ def test_main_reads_nested_snapshot_and_numeric_elapsed_from_mock_refresh(
             "receipt_id": "receipt_ut",
         }
 
-    monkeypatch.setattr(tool, "refresh_unified_snapshot", _refresh)
+    monkeypatch.setattr(tool, "ensure_snapshot_ready", _refresh)
 
     assert tool.main() == 0
     assert calls == [
@@ -45,6 +45,7 @@ def test_main_reads_nested_snapshot_and_numeric_elapsed_from_mock_refresh(
             "snapshot_root": tmp_path / "snapshot",
             "required_end_date": None,
             "refresh_reason": "manual_cli_refresh",
+            "force_refresh": True,
         }
     ]
     assert capsys.readouterr().out == (
@@ -61,7 +62,7 @@ def test_main_defaults_malformed_snapshot_and_elapsed_without_real_refresh(
     monkeypatch.setattr(tool, "_parse_args", lambda: _mock_args(tmp_path))
     monkeypatch.setattr(
         tool,
-        "refresh_unified_snapshot",
+        "ensure_snapshot_ready",
         lambda **_kwargs: {
             "snapshot": ["not-a-dict"],
             "elapsed_sec": True,

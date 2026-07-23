@@ -26,6 +26,11 @@ def _write_trading_calendar(path: Path, days: list[str]) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def _write_sector_snapshot(path: Path, name: str) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    (path / name).write_text("ts_code,type\n886110.TI,N\n", encoding="utf-8")
+
+
 def test_build_snapshot_status_detects_stale_snapshot(tmp_path: Path) -> None:
     host = tmp_path / "host"
     snapshot = tmp_path / "snapshot"
@@ -142,5 +147,29 @@ def test_build_snapshot_status_marks_snapshot_stale_when_only_calendar_differs(t
     assert out["host_calendar_ready"] is True
     assert out["snapshot_calendar_ready"] is True
     assert out["calendar_in_sync"] is False
+    assert out["snapshot_ready"] is False
+    assert out["status"] == "stale"
+
+
+def test_build_snapshot_status_marks_snapshot_stale_when_sector_dictionary_differs(tmp_path: Path) -> None:
+    host = tmp_path / "host"
+    snapshot = tmp_path / "snapshot"
+    for root in (host, snapshot):
+        _write_daily_file(root / "raw" / "stock" / "stock_daily" / "daily", "20260323_stock_daily.csv")
+        _write_daily_file(root / "raw" / "index" / "daily", "20260323_index_daily.csv")
+        _write_trading_calendar(root / "trading_calendar.csv", ["2026-03-20", "2026-03-23"])
+        _write_sector_snapshot(root / "raw" / "sector" / "ths_member", "ths_member_20260319.csv")
+    _write_sector_snapshot(host / "raw" / "sector" / "ths_index", "ths_index_20260323.csv")
+    _write_sector_snapshot(snapshot / "raw" / "sector" / "ths_index", "ths_index_20260319.csv")
+
+    out = build_snapshot_status(
+        host_root=host,
+        snapshot_root=snapshot,
+        required_end_date="2026-03-23",
+        refresh_reason="unit_test_sector_dictionary_diff",
+    )
+
+    assert out["calendar_in_sync"] is True
+    assert out["sector_global_snapshots_in_sync"] is False
     assert out["snapshot_ready"] is False
     assert out["status"] == "stale"

@@ -111,6 +111,33 @@ def _collect_trading_calendar_diag(*, unified_root: Path) -> JsonDict:
         return out
 
 
+def _collect_global_versioned_snapshot_diag(
+    *,
+    unified_root: Path,
+    directory: tuple[str, ...],
+    prefix: str,
+) -> JsonDict:
+    dir_path = unified_root.joinpath(*directory)
+    out: JsonDict = {
+        "path": str(dir_path.as_posix()),
+        "exists": bool(dir_path.exists()),
+        "filename": "",
+        "size_bytes": 0,
+    }
+    if not dir_path.exists():
+        return out
+    candidates = sorted(dir_path.glob(f"{prefix}_*.csv"))
+    if not candidates:
+        return out
+    latest = candidates[-1]
+    try:
+        out["filename"] = str(latest.name)
+        out["size_bytes"] = int(latest.stat().st_size)
+    except OSError as exc:
+        out["error"] = str(exc)
+    return out
+
+
 def collect_unified_data_latest_dates(*, unified_root: Path) -> JsonDict:
     stock_daily_dir = unified_root / "raw" / "stock" / "stock_daily" / "daily"
     index_daily_dir = unified_root / "raw" / "index" / "daily"
@@ -129,6 +156,18 @@ def collect_unified_data_latest_dates(*, unified_root: Path) -> JsonDict:
             "path": str(index_daily_dir.as_posix()),
             "exists": bool(index_daily_dir.exists()),
             "latest_trade_date": index_latest,
+        },
+        "sector_global_snapshots": {
+            "ths_index": _collect_global_versioned_snapshot_diag(
+                unified_root=unified_root,
+                directory=("raw", "sector", "ths_index"),
+                prefix="ths_index",
+            ),
+            "ths_member": _collect_global_versioned_snapshot_diag(
+                unified_root=unified_root,
+                directory=("raw", "sector", "ths_member"),
+                prefix="ths_member",
+            ),
         },
         "trading_calendar": _collect_trading_calendar_diag(unified_root=unified_root),
         "latest_common_trade_date": common_latest,
@@ -175,6 +214,25 @@ def _is_trading_calendar_in_sync(*, host_diag: JsonDict, snapshot_diag: JsonDict
     )
 
 
+def _are_sector_global_snapshots_in_sync(*, host_diag: JsonDict, snapshot_diag: JsonDict) -> bool:
+    host_sector = _json_dict(host_diag.get("sector_global_snapshots"))
+    snapshot_sector = _json_dict(snapshot_diag.get("sector_global_snapshots"))
+    for source_name in ("ths_index", "ths_member"):
+        host_item = _json_dict(host_sector.get(source_name))
+        snapshot_item = _json_dict(snapshot_sector.get(source_name))
+        host_filename = str(host_item.get("filename") or "").strip()
+        snapshot_filename = str(snapshot_item.get("filename") or "").strip()
+        if not host_filename and not snapshot_filename:
+            continue
+        if not host_filename or not snapshot_filename:
+            return False
+        if host_filename != snapshot_filename:
+            return False
+        if int(host_item.get("size_bytes") or 0) != int(snapshot_item.get("size_bytes") or 0):
+            return False
+    return True
+
+
 def build_snapshot_status(
     *,
     host_root: Path = HOST_UNIFIED_ROOT,
@@ -190,8 +248,17 @@ def build_snapshot_status(
     host_calendar_ready = _is_trading_calendar_ready(diag=host_diag, required_end_ymd=required_end_ymd)
     snapshot_calendar_ready = _is_trading_calendar_ready(diag=snapshot_diag, required_end_ymd=required_end_ymd)
     calendar_in_sync = _is_trading_calendar_in_sync(host_diag=host_diag, snapshot_diag=snapshot_diag)
+    sector_global_snapshots_in_sync = _are_sector_global_snapshots_in_sync(
+        host_diag=host_diag,
+        snapshot_diag=snapshot_diag,
+    )
     host_ready = bool(host_market_ready) and bool(host_calendar_ready)
-    snapshot_ready = bool(snapshot_market_ready) and bool(snapshot_calendar_ready) and bool(calendar_in_sync)
+    snapshot_ready = (
+        bool(snapshot_market_ready)
+        and bool(snapshot_calendar_ready)
+        and bool(calendar_in_sync)
+        and bool(sector_global_snapshots_in_sync)
+    )
     return {
         "generated_at_utc": _utc_now_iso_z(),
         "required_end_date": str(required_end_date or ""),
@@ -204,10 +271,11 @@ def build_snapshot_status(
         "host_calendar_ready": bool(host_calendar_ready),
         "snapshot_calendar_ready": bool(snapshot_calendar_ready),
         "calendar_in_sync": bool(calendar_in_sync),
+        "sector_global_snapshots_in_sync": bool(sector_global_snapshots_in_sync),
         "host_ready": bool(host_ready),
         "snapshot_ready": bool(snapshot_ready),
         "status": "ready" if snapshot_ready else "host_not_ready" if required_end_ymd and not host_ready else "stale",
-        "note": "数据层快照状态：host 指宿主机 SSOT，snapshot 指 Docker 快照卷；ready 现在同时要求行情快照到位且交易日历文件与 host 同步。",
+        "note": "数据层快照状态：host 指宿主机 SSOT，snapshot 指 Docker 快照卷；ready 同时要求行情、交易日历及 ths_index/ths_member 全量维表与 host 同步。",
     }
 
 
@@ -350,6 +418,7 @@ def ensure_snapshot_ready(
     snapshot_root: Path = SNAPSHOT_UNIFIED_ROOT,
     wait_timeout_seconds: int = DEFAULT_WAIT_TIMEOUT_SECONDS,
     wait_poll_seconds: float = DEFAULT_WAIT_POLL_SECONDS,
+    force_refresh: bool = False,
 ) -> JsonDict:
     status = build_snapshot_status(
         host_root=host_root,
@@ -357,7 +426,7 @@ def ensure_snapshot_ready(
         required_end_date=required_end_date,
         refresh_reason=refresh_reason,
     )
-    if bool(status.get("snapshot_ready")):
+    if bool(status.get("snapshot_ready")) and not force_refresh:
         out = {**dict(status), "status": "ready"}
         _write_json(SNAPSHOT_STATUS_LAST_PATH, out)
         return out

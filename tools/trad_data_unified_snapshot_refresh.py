@@ -15,7 +15,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from zservices.data.trad_data_snapshot_runtime import refresh_unified_snapshot
+from zservices.data.trad_data_snapshot_runtime import ensure_snapshot_ready
 
 
 def _parse_args() -> argparse.Namespace:
@@ -46,11 +46,12 @@ def main() -> int:
     dst = Path(str(args.dest))
     if not bool(args.force) and dst.exists() and any(dst.iterdir()):
         raise SystemExit("dest_not_empty: snapshot volume already has data; re-run with --force to rebuild snapshot")
-    out = refresh_unified_snapshot(
+    out = ensure_snapshot_ready(
         source_root=src,
         snapshot_root=dst,
         required_end_date=None,
         refresh_reason="manual_cli_refresh",
+        force_refresh=True,
     )
     snapshot = out.get("snapshot")
     snapshot_dict = snapshot if isinstance(snapshot, dict) else {}
