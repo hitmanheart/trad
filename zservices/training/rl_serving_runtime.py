@@ -20,6 +20,7 @@ import pandas as pd
 
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
     get_rl_observation_schema_lifecycle,
 )
 from zinfra.persistence.filesystem_model_persistence import FileSystemModelPersistence
@@ -97,6 +98,8 @@ _STEP_C_SHADOW_ALLOWED_ROW_DIFF_FIELDS: dict[str, set[str]] = {
 _EFFECTIVE_SCORES_RANK_BASED_POLICY = "rank_based_effective_score_v1"
 _SERVING_BUNDLE_CACHE: dict[tuple[object, ...], JsonDict] = {}
 _SERVING_BUNDLE_CACHE_MAX_SIZE = 16
+_RESEARCH_ONLY_OBSERVATION_SCHEMA_FLAG = "research_only_observation_schema_version"
+_RESEARCH_ONLY_OVERRIDE_REGISTRY_FILENAME = "trader_rl_serving_registry_override.json"
 _SAFE_FLOAT_EXCEPTIONS = (TypeError, ValueError)
 _READ_JSON_DICT_EXCEPTIONS = (
     OSError,
@@ -709,24 +712,52 @@ def _validate_serving_signature(
     return summary
 
 
-def _validate_formal_serving_observation_schema(*, signature_summary: JsonDict) -> None:
+def _validate_formal_serving_observation_schema(
+    *,
+    signature_summary: JsonDict,
+    meta: Mapping[str, object] | None = None,
+    entry: Mapping[str, object] | None = None,
+    registry_path: Path | None = None,
+    research_experiment_flags: Mapping[str, object] | None = None,
+) -> None:
     effective_schema = str(signature_summary.get("observation_schema_version") or "").strip()
     lifecycle = get_rl_observation_schema_lifecycle(effective_schema)
+    if effective_schema == str(RL_OBSERVATION_SCHEMA_VERSION_FORMAL):
+        if not bool(lifecycle.get("is_formal")):
+            raise TraderRlServingRuntimeError(
+                "observation_schema_lifecycle_not_formal:"
+                f"{effective_schema or 'missing'}:"
+                f"lifecycle={str(lifecycle.get('lifecycle') or 'unknown')}"
+            )
+        return
+    safe_meta = _as_dict(meta)
+    safe_flags = _as_dict(research_experiment_flags)
+    authorized_schema = str(safe_flags.get(_RESEARCH_ONLY_OBSERVATION_SCHEMA_FLAG) or "").strip()
+    is_research_candidate = (
+        effective_schema == str(RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE)
+        and authorized_schema == effective_schema
+        and str(safe_meta.get("training_release_lane") or "").strip().lower() == "research_only"
+        and safe_meta.get("registry_write_enabled") is False
+        and str(safe_meta.get("observation_schema_lifecycle") or "").strip().lower() == "candidate"
+        and isinstance(registry_path, Path)
+        and registry_path.name == _RESEARCH_ONLY_OVERRIDE_REGISTRY_FILENAME
+    )
+    if is_research_candidate:
+        return
     if effective_schema != str(RL_OBSERVATION_SCHEMA_VERSION_FORMAL):
         raise TraderRlServingRuntimeError(
             "unsupported_formal_observation_schema_version:"
             f"{effective_schema or 'missing'}:"
             f"expected={RL_OBSERVATION_SCHEMA_VERSION_FORMAL}"
         )
-    if not bool(lifecycle.get("is_formal")):
-        raise TraderRlServingRuntimeError(
-            "observation_schema_lifecycle_not_formal:"
-            f"{effective_schema or 'missing'}:"
-            f"lifecycle={str(lifecycle.get('lifecycle') or 'unknown')}"
-        )
 
 
-def _load_serving_bundle(*, trader_type: str, registry_path: Path) -> JsonDict:
+def _load_serving_bundle(
+    *,
+    trader_type: str,
+    registry_path: Path,
+    research_experiment_flags: Mapping[str, object] | None = None,
+) -> JsonDict:
     entry = _load_incumbent_entry(trader_type=str(trader_type), registry_path=registry_path)
     manifest_raw = str(entry.get("manifest_path") or "").strip()
     if not manifest_raw:
@@ -745,7 +776,13 @@ def _load_serving_bundle(*, trader_type: str, registry_path: Path) -> JsonDict:
         meta=dict(meta),
         manifest_signature=dict(signature),
     )
-    _validate_formal_serving_observation_schema(signature_summary=dict(signature_summary))
+    _validate_formal_serving_observation_schema(
+        signature_summary=dict(signature_summary),
+        meta=dict(meta),
+        entry=dict(entry),
+        registry_path=registry_path,
+        research_experiment_flags=research_experiment_flags,
+    )
     env_family = str(signature.get("env_family") or meta.get("env_family") or "")
     if env_family != _SEAT_ENV_FAMILY_ID:
         raise TraderRlServingRuntimeError(f"unsupported_env_family:{env_family or 'missing'}")
@@ -960,7 +997,11 @@ def predict_trader_rl_target_rows(
         portfolio_context=portfolio_context,
         sanitized_portfolio_context=safe_portfolio_context,
     )
-    bundle = _load_serving_bundle(trader_type=str(trader_type), registry_path=Path(registry_path))
+    bundle = _load_serving_bundle(
+        trader_type=str(trader_type),
+        registry_path=Path(registry_path),
+        research_experiment_flags=safe_research_experiment_flags,
+    )
     bundle_meta = _as_dict(bundle.get("meta"))
     bundle_observation_contract = _as_dict(bundle.get("observation_contract"))
     observation_switches = _resolve_serving_observation_switches(

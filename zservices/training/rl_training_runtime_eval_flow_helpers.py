@@ -18,6 +18,9 @@ import numpy as np
 import pandas as pd
 from stable_baselines3.common.base_class import BaseAlgorithm
 
+from share.contracts.model_version_contracts import (
+    RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
+)
 from zservices.trading.replay.index_service import (
     generate_production_aligned_replay_report,
 )
@@ -677,6 +680,14 @@ def _build_formal_reference_eval_sidecar_contract(
     missing_expected_traders = [
         trader for trader in expected_traders if str(trader) not in set(registry_incumbents.keys())
     ]
+    research_experiment_flags: JsonDict = {}
+    if (
+        str(compatibility_signature.get("observation_schema_version") or "").strip()
+        == str(RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE)
+    ):
+        research_experiment_flags["research_only_observation_schema_version"] = str(
+            RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE
+        )
     request_payload = {
         "schema_version": 1,
         "status": "planned",
@@ -698,6 +709,7 @@ def _build_formal_reference_eval_sidecar_contract(
         "window_sampling": "latest_only",
         "alignment_mode": "formal-current",
         "evaluation_seat_allocation_mode": "equal_seat",
+        "research_experiment_flags": dict(research_experiment_flags),
         "fair_compare_window_policy": "latest_continuous_trading_days_25",
         "runtime_channel": str(runtime_channel),
         "incumbent_runtime_channel": f"{str(runtime_channel)}_incumbent",
@@ -1193,6 +1205,7 @@ def _execute_formal_reference_eval_sidecar_impl(
                 request_payload.get("evaluation_seat_allocation_mode") or "equal_seat"
             ),
             readonly_candidate_shadow_field=str(request_payload.get("readonly_candidate_shadow_field") or "off"),
+            research_experiment_flags=_dict_value(request_payload, "research_experiment_flags"),
             trading_policy_override_path=str(request_payload.get("trading_policy_override_path") or ""),
             current_incumbents_snapshot_override_path=str(
                 request_payload.get("current_incumbents_snapshot_override_path") or ""

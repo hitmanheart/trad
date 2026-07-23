@@ -317,7 +317,9 @@ def test_formal_reference_sidecar_contract_generates_registry_override_and_reque
         challenger_compare_summary={"profitability_after_fee": 0.1},
         challenger_compare_score=0.9,
         promotion_decision={"decision": "keep_incumbent"},
-        compatibility_signature={"observation": "v1"},
+        compatibility_signature={
+            "observation_schema_version": "d1_observation_v11_global_market_env_candidate"
+        },
         fair25d_trading_days=_fair25_days("2026-06-22"),
         model_artifact_store_base_dir="runtime_data/research/optuna/s_demo/t000/model_artifacts",
     )
@@ -332,6 +334,9 @@ def test_formal_reference_sidecar_contract_generates_registry_override_and_reque
     registry_override_payload = json.loads(registry_override_path.read_text(encoding="utf-8"))
     assert request_payload["replay_mode"] == "rebuild_all_with_current_incumbents"
     assert request_payload["alignment_mode"] == "formal-current"
+    assert request_payload["research_experiment_flags"] == {
+        "research_only_observation_schema_version": "d1_observation_v11_global_market_env_candidate"
+    }
     assert request_payload["horizons"] == [25]
     assert request_payload["start_date"] == _fair25_days("2026-06-22")[0]
     assert request_payload["selected_trading_days"] == _fair25_days("2026-06-22")

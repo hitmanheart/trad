@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -144,4 +146,46 @@ def test_formal_serving_rejects_candidate_observation_schema() -> None:
     with pytest.raises(TraderRlServingRuntimeError, match="unsupported_formal_observation_schema_version"):
         _validate_formal_serving_observation_schema(
             signature_summary={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE}
+        )
+
+
+def test_research_only_sidecar_can_load_candidate_observation_schema() -> None:
+    from zservices.training.rl_serving_runtime import _validate_formal_serving_observation_schema
+
+    _validate_formal_serving_observation_schema(
+        signature_summary={
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE
+        },
+        meta={
+            "training_release_lane": "research_only",
+            "registry_write_enabled": False,
+            "observation_schema_lifecycle": "candidate",
+        },
+        entry={},
+        registry_path=Path("formal_reference_eval/trader_rl_serving_registry_override.json"),
+        research_experiment_flags={
+            "research_only_observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE
+        },
+    )
+
+
+def test_research_only_sidecar_rejects_candidate_without_complete_identity() -> None:
+    from zservices.training.rl_serving_runtime import (
+        TraderRlServingRuntimeError,
+        _validate_formal_serving_observation_schema,
+    )
+
+    with pytest.raises(TraderRlServingRuntimeError, match="unsupported_formal_observation_schema_version"):
+        _validate_formal_serving_observation_schema(
+            signature_summary={
+                "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE
+            },
+            meta={
+                "training_release_lane": "research_only",
+                "registry_write_enabled": False,
+                "observation_schema_lifecycle": "candidate",
+            },
+            entry={"model_artifact_store_scope": "run_isolated_research"},
+            registry_path=Path("formal_reference_eval/trader_rl_serving_registry_override.json"),
+            research_experiment_flags={},
         )
