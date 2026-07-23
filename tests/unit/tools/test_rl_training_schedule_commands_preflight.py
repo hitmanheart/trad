@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL, RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS
 from tools.run_rl_training_from_schedule import (
     _build_curriculum_window_design_preflight,
+    _build_frozen_optuna_handoff_block,
     _build_prewarm_trader_symbol_inputs,
     _build_research_action_space_override_block,
     _build_stock_selection_quality_quickcheck,
@@ -46,6 +47,76 @@ def _build_args(**overrides: object) -> Namespace:
     }
     payload.update(overrides)
     return Namespace(**payload)
+
+
+def test_frozen_optuna_handoff_binds_verified_current_candidate_pool(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    candidate_path = inputs / "candidate.json"
+    candidate_path.write_text(
+        json.dumps(
+            {
+                "base_trade_date": "2026-07-17",
+                "stock_selector_version_id": "selector_current_v1",
+                "candidate_symbols_by_trader": {"explorer": ["000001.SZ", "000002.SZ"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    selection_path = inputs / "selection.json"
+    selection_path.write_text(
+        json.dumps(
+            {
+                "trader_type": "explorer",
+                "broad_symbols": ["000001.SZ"],
+                "fine_symbols": ["000001.SZ", "000002.SZ"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    summary_path = tmp_path / "summary.json"
+    summary_path.write_text(
+        json.dumps(
+            {
+                "status": "completed",
+                "trader_type": "explorer",
+                "as_of_date": "2026-07-17",
+                "study_id": "study_explorer_v1",
+                "candidate_file": "inputs/candidate.json",
+                "compare_baseline_as_of_date": "2026-07-17",
+                "compare_baseline_manifest_path": "/app/runtime_data/training_runs/incumbent/manifest.json",
+                "allowed_keys": ["max_position_size"],
+                "best_trial": {
+                    "trial_number": 3,
+                    "quality_gate_passed": True,
+                    "evidence_gate_passed": True,
+                    "training_run_id": "rl_explorer_optuna_3",
+                    "selection_artifact_path": "inputs/selection.json",
+                    "schedule_overrides_effective": {"max_position_size": 0.5},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    args = SimpleNamespace(
+        mode="formal",
+        frozen_optuna_summary_path="summary.json",
+        as_of_date="",
+        formal_candidate_snapshot_path="",
+        formal_candidate_selector_version_id="",
+    )
+    sched = {"explorer": {"max_position_size": 0.8}, "__schedule_meta__": {}}
+
+    block = _build_frozen_optuna_handoff_block(args=args, sched=sched, traders=["explorer"])
+
+    assert block is None
+    assert args.as_of_date == "2026-07-17"
+    assert args.formal_candidate_selector_version_id == "selector_current_v1"
+    assert sched["explorer"]["max_position_size"] == 0.5
+    handoff = sched["explorer"]["frozen_optuna_handoff"]
+    assert handoff["candidate_symbol_count"] == 2
+    assert handoff["same_pool_required"] is True
 
 
 def test_research_action_space_override_allows_explicit_formal_research() -> None:

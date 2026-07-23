@@ -1383,6 +1383,40 @@ def test_build_formal_reference_compare_summary_reads_results_wrapped_payload() 
     )
 
 
+def test_formal_reference_compare_summary_keeps_missing_win_metrics_unknown() -> None:
+    summary = _build_formal_reference_compare_summary(
+        offline_eval_payload={
+            "results": {
+                "explorer__25": {
+                    "horizon": 25,
+                    "plan_coverage_ratio": 1.0,
+                    "effective_25d_evidence": {"status": "ok"},
+                    "candidate": {
+                        "metrics": {
+                            "total_return": 0.12,
+                            "max_drawdown": -0.05,
+                            "sharpe_ratio": 1.2,
+                            "final_value": 112000.0,
+                        },
+                        "execution_diagnostics": {"cost": {"fees_total": 120.0}},
+                        "rolling_20d_profitability_after_fee_p50": 0.10,
+                    },
+                }
+            }
+        },
+        trader_type="explorer",
+        artifact_id="demo_artifact",
+        fairness_window_qualification={"can_be_used_for_replace_decision": True},
+        replay_report={"results": {}},
+        formal_reference_eval={"status": "executed"},
+    )
+
+    assert summary["profit_factor_mean"] is None
+    assert summary["win_rate_mean"] is None
+    assert summary["positive_day_rate_mean"] is None
+    assert summary["trade_win_rate_mean"] is None
+
+
 def test_formal_reference_compare_summary_fails_closed_when_effective_evidence_is_insufficient() -> None:
     summary = _build_formal_reference_compare_summary(
         offline_eval_payload={
@@ -1583,14 +1617,14 @@ def test_formal_current_compare_summary_can_drive_promote_decision() -> None:
         challenger_summary=challenger_summary,
         incumbent_candidate=incumbent_candidate,
         compare_cfg=compare_cfg,
-        training_release_lane="periodic_scratch_challenger",
+        training_release_lane="formal_challenger",
         release_gate_version="unified_champion_replace_gate_v1",
     )
 
     assert str(decision.get("decision") or "") == "promote"
     assert bool(decision.get("promoted")) is True
     assert str(decision.get("reason") or "") == "model_gate_passed"
-    assert str(decision.get("training_release_lane") or "") == "periodic_scratch_challenger"
+    assert str(decision.get("training_release_lane") or "") == "formal_challenger"
     assert _require_float(decision.get("model_gate_score")) > _require_float(
         decision.get("model_gate_incumbent_score")
     )
@@ -1619,8 +1653,8 @@ def test_registry_write_gate_allows_formal_current_fair_winner() -> None:
         "reason": "model_gate_passed",
     }
     runtime_metadata = {
-        "training_release_lane": "periodic_scratch_challenger",
-        "request_purpose": "periodic_scratch_challenger",
+        "training_release_lane": "formal_challenger",
+        "request_purpose": "formal_challenger",
         "as_of_date": "2026-06-26",
         "compare_baseline_run_id": "rl_explorer_20260629_150337_40609",
         "compare_baseline_artifact_id": "trader_rl_explorer_2026-06-26_rl_explorer_20260629_150337_40609",
@@ -1638,7 +1672,7 @@ def test_registry_write_gate_allows_formal_current_fair_winner() -> None:
     assert bool(gate.get("allowed")) is True
     assert str(gate.get("status") or "") == "allowed"
     assert str(gate.get("reason") or "") == "promotion_and_compare_summary_ready"
-    assert str(gate.get("training_release_lane") or "") == "periodic_scratch_challenger"
+    assert str(gate.get("training_release_lane") or "") == "formal_challenger"
     assert bool(gate.get("diagnostic_only")) is False
 
 
@@ -1674,7 +1708,7 @@ def test_registry_write_gate_blocks_diagnostic_only_even_when_promoted() -> None
         },
         challenger_summary={"status": "ready"},
         runtime_metadata={
-            "training_release_lane": "periodic_scratch_challenger",
+            "training_release_lane": "formal_challenger",
             "request_purpose": "same_pool_paired_control",
             "as_of_date": "2026-06-26",
             "compare_baseline_as_of_date": "2026-06-26",

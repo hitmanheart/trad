@@ -207,7 +207,7 @@ def test_execute_training_schedule_runner_task_triggers_training_post_eval_cloud
     }
 
 
-def test_execute_training_schedule_runner_task_dispatches_periodic_scratch_challenger(
+def test_execute_training_schedule_runner_task_rejects_retired_periodic_scratch_challenger(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -300,41 +300,12 @@ def test_execute_training_schedule_runner_task_dispatches_periodic_scratch_chall
 
     ok = _Scheduler()._execute_training_schedule_runner_task(task, "trace-periodic-1")
 
-    assert ok is True
-    assert captured["command"] == [
-        "python",
-        "tools/run_rl_periodic_scratch_challenger.py",
-        "--as-of-date",
-        "2026-05-12",
-        "--cycle-id",
-        "psc_auto_20260512",
-        "--max-parallel-traders",
-        "4",
-        "--expected-container",
-        "scheduler_iofast",
-        "--stage1-timesteps",
-        "1000000",
-        "--stage2-timesteps",
-        "400000",
-        "--trader-types",
-        "stable,trend,opportunistic,explorer",
-    ]
-    meta = _require_mapping(task.metadata["training_schedule_runner"])
-    assert meta["ok"] is True
-    assert meta["schedule_variant"] == "periodic_scratch_challenger"
-    assert meta["batch_id"] == "batch789"
-    assert meta["completed_traders"] == ["explorer", "opportunistic", "stable", "trend"]
-    assert meta["training_release_lane"] == "periodic_scratch_challenger"
-    periodic_schedule = _require_mapping(task.metadata["periodic_scratch_challenger_schedule"])
-    assert periodic_schedule["due"] is True
-    assert task.metadata["cloud_review_training_post_eval"] == {
-        "generated": True,
-        "status": "ok",
-        "review_scene": "training_post_eval",
-    }
+    assert ok is False
+    assert captured == {}
+    assert task.error_message == "retired_periodic_scratch_challenger"
 
 
-def test_execute_training_schedule_runner_task_skips_periodic_scratch_challenger_when_not_due(
+def test_execute_training_schedule_runner_task_rejects_retired_periodic_scratch_challenger_regardless_of_cadence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     captured: dict[str, object] = {}
@@ -368,9 +339,6 @@ def test_execute_training_schedule_runner_task_skips_periodic_scratch_challenger
 
     ok = _Scheduler()._execute_training_schedule_runner_task(task, "trace-periodic-2")
 
-    assert ok is True
+    assert ok is False
     assert captured == {}
-    meta = _require_mapping(task.metadata["training_schedule_runner"])
-    assert meta["ok"] is True
-    assert meta["status"] == "skipped"
-    assert meta["reason"] == "cadence_gate"
+    assert task.error_message == "retired_periodic_scratch_challenger"

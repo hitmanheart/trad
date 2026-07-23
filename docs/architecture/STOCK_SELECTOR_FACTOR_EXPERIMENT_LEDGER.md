@@ -98,7 +98,7 @@
   - 唯一变量：收益权重由正式 `5d/10d/20d/60d = 5/35/45/15` 改为 `15/35/35/15`；回撤惩罚、终点亏损惩罚、硬风险线、特征、数据窗口、训练 profile 均保持不变。
   - 旧结论（已退休）：`pair_20260721_explorer_short_confirmation_20260720_r3_split42` 只有一个成熟 test 切片（5 个信号日），其 60d 恶化不能再作为当前判断依据。
   - 最新研究结论：`explorer_short_confirmation_prequential_20260722_v3_wide_cache` 用同一冻结事实、6m 训练窗、双 embargo 与四个相邻历史考试周（2026-03-23 至 2026-04-17，共 19 个成熟信号日）复现。候选相对正式 current 标签在 5d/10d/20d/60d 的平均后验收益增量分别约 `+0.23/+0.33/+1.02/+2.12` 个百分点；Top10 的 60d 平均最大回撤约从 `47.93%` 降至 `39.72%`，最坏回撤约从 `97.64%` 降至 `64.88%`。四折共享一次宽事实扫描，后续均命中精确日期切片；candidate 标签已重新编码，未继承 baseline rank 标签。
-  - 当前状态：`research_evidence_positive_not_adopted`。该结果推翻“短标签必然伤害 60d 尾部”的旧判断，但仍只是 selector research evidence，不能 `auto_adopt`、写 registry 或直接构成 RL/生产晋级。后续必须保持 selector 与 RL 单变量：先用同源 current-selector 输入补齐独立的 RL 研究/正式 paired evidence，再决定是否进入 challenger。
+  - 当前状态：`research_evidence_positive_not_adopted`。该结果推翻“短标签必然伤害 60d 尾部”的旧判断，但仍只是 selector research evidence，不能 `auto_adopt`、写 registry 或直接构成生产晋级。其后 explorer RL 研究的训练阶段已具备 25d 覆盖和24至25个有效信号日，排除了“短标签只有5个成熟日所以不能训”的旧说法；但其 formal sidecar 错回退到旧 selector 历史，不能据此宣称 3 个 scratch challenger 已公平输给 incumbent。修复同源 sidecar 后，仍须保持 selector 与 RL 单变量：先以冻结 current-selector 重跑最小 paired evidence，再归因候选池到正式选入/入场的损耗并决定下一轮。
 - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`
 - 当前正式矩阵：`runtime_data/stock_selector_factor_matrix.json`
 - 当前正式版本读法：以 registry 的 `current` 和 metadata 为准，不以旧 manifest 文件存在状态为准。

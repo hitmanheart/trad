@@ -109,6 +109,37 @@ def test_fair25d_reference_reuses_exact_formal_metrics_and_200k_seed(
     assert out["promotion_eligible"] is False
 
 
+def test_fair25d_reference_accepts_research_snapshot_offline_artifact(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    replay_path = _build_reference(tmp_path)
+    replay = json.loads(replay_path.read_text(encoding="utf-8"))
+    artifacts = replay["results"]["offline_eval_replay"]["items"][0]["artifacts"]
+    artifacts["research_snapshot"] = artifacts.pop("history")
+    replay_path.write_text(json.dumps(replay), encoding="utf-8")
+
+    monkeypatch.setattr(module, "build_raw_trader_plan_sandbox", lambda **_: {"counts": {"written": 25}})
+    monkeypatch.setattr(
+        module,
+        "generate_paper_trading_last_report",
+        lambda **_: {
+            "status": "ok",
+            "result": {"metrics_basic": {"total_return": 0.02, "max_drawdown": -0.01, "final_value": 204000.0}},
+        },
+    )
+
+    out = module.generate_fair25d_raw_formal_attribution(
+        fair25d_replay_report=replay_path,
+        sandbox_root=tmp_path / "temp" / "fair",
+        traders=["stable"],
+        write=False,
+    )
+
+    assert out["reference"]["request_fingerprint"] == "fair-fp"
+
+
 def test_fair25d_reference_rejects_plan_identity_mismatch(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

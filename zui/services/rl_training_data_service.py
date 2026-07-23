@@ -199,8 +199,6 @@ def _batch_request_purposes(batch_obj: JsonDict | None) -> set[str]:
 
 def _formal_batch_priority(batch_obj: JsonDict | None) -> int:
     purposes = _batch_request_purposes(batch_obj)
-    if "periodic_scratch_challenger" in purposes:
-        return 0
     if "same_pool_paired_control" in purposes:
         return 3
     if any(purpose.endswith("_same_day_current_formal_baseline_evidence") for purpose in purposes):

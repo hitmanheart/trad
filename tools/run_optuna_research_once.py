@@ -67,6 +67,9 @@ _SUPPORTED_PARAM_TARGETS = {
     _PARAM_TARGET_ALGO_OVERRIDES,
     _PARAM_TARGET_SCHEDULE_OVERRIDES,
 }
+_CURRENT_CG_FIXED_POOL_MODE = "top24top48_holdout4_currentcg_v1"
+_CURRENT_CG_FIXED_POOL_BROAD_SYMBOLS = 24
+_CURRENT_CG_FIXED_POOL_FINE_SYMBOLS = 48
 _SCHEDULE_OVERRIDE_ALLOWED_KEYS = (
     "turnover_penalty_coef",
     "invalid_action_penalty",
@@ -148,6 +151,62 @@ _FORMAL_MONEY_PRIMARY_SEVERE_FILL_RATIO_PRUNE_FLOOR = 0.45
 _FORMAL_MONEY_PRIMARY_PERSISTENT_AFTER_FEE_PRUNE_FLOOR = -0.10
 _FORMAL_MONEY_PRIMARY_PERSISTENT_ROLL20_PRUNE_FLOOR = -0.03
 _FORMAL_MONEY_PRIMARY_PERSISTENT_FILL_RATIO_PRUNE_FLOOR = 0.35
+
+
+def _validate_formal_currentcg_pool_size(
+    *,
+    schedule_mode: str,
+    selection_artifact_from_candidate_order: str,
+    max_broad_symbols: int,
+    max_fine_symbols: int,
+) -> None:
+    if str(schedule_mode).strip().lower() != "formal":
+        return
+    if str(selection_artifact_from_candidate_order).strip() != _CURRENT_CG_FIXED_POOL_MODE:
+        return
+    if (
+        int(max_broad_symbols) < _CURRENT_CG_FIXED_POOL_BROAD_SYMBOLS
+        or int(max_fine_symbols) < _CURRENT_CG_FIXED_POOL_FINE_SYMBOLS
+    ):
+        raise ValueError(
+            "formal_currentcg_pool_requires_full_24_48:"
+            f"max_broad_symbols={max_broad_symbols},max_fine_symbols={max_fine_symbols}"
+        )
+
+
+def _build_formal_current_selector_snapshot_binding(
+    *,
+    schedule_mode: str,
+    candidate_file: Path | None,
+    as_of_date: str,
+) -> dict[str, str]:
+    """Bind an explicit current-selector export to the formal replay sidecar."""
+    if str(schedule_mode).strip().lower() != "formal" or candidate_file is None:
+        return {}
+    payload = _read_json(candidate_file)
+    if not isinstance(payload, dict):
+        return {}
+    diagnostics = payload.get("diagnostics")
+    diagnostics_map = diagnostics if isinstance(diagnostics, dict) else {}
+    source_snapshot_path = str(diagnostics_map.get("source_snapshot_path") or "").strip()
+    if not source_snapshot_path:
+        return {}
+    request = payload.get("request")
+    request_map = request if isinstance(request, dict) else {}
+    selector_version = str(
+        payload.get("stock_selector_version_id")
+        or request_map.get("stock_selector_version_id")
+        or ""
+    ).strip()
+    if not selector_version:
+        raise ValueError("formal_current_selector_candidate_missing_selector_version")
+    return {
+        "status": "required",
+        "source": "explicit_readonly_current_selector_snapshot",
+        "candidate_snapshot_path": str(candidate_file.as_posix()),
+        "expected_as_of_date": str(as_of_date),
+        "expected_stock_selector_version_id": selector_version,
+    }
 _TRAINING_SCHEDULE_PATH = _REPO_ROOT / "config" / "training_schedule.json"
 _RL_PRIMARY_STYLE_BAND_BY_TRADER = {
     "stable": "band_20d",
@@ -2076,6 +2135,12 @@ def run_optuna_research_once(
         selection_artifact_path.resolve() if selection_artifact_path is not None else None
     )
     normalized_selection_artifact_from_candidate_order = str(selection_artifact_from_candidate_order or "").strip()
+    _validate_formal_currentcg_pool_size(
+        schedule_mode=str(schedule_mode),
+        selection_artifact_from_candidate_order=normalized_selection_artifact_from_candidate_order,
+        max_broad_symbols=int(max_broad_symbols),
+        max_fine_symbols=int(max_fine_symbols),
+    )
     normalized_compare_baseline_run_id = str(compare_baseline_run_id or "").strip()
     normalized_compare_baseline_manifest_path = str(compare_baseline_manifest_path or "").strip()
     normalized_compare_baseline_as_of_date = str(compare_baseline_as_of_date or "").strip()
@@ -2358,6 +2423,20 @@ def run_optuna_research_once(
                 ),
             }
         )
+        formal_snapshot_binding = _build_formal_current_selector_snapshot_binding(
+            schedule_mode=str(schedule_mode),
+            candidate_file=(Path(str(copied_candidate_path)) if copied_candidate_path else None),
+            as_of_date=str(normalized_as_of_date),
+        )
+        if formal_snapshot_binding:
+            meta["candidate_snapshot_path"] = str(
+                formal_snapshot_binding["candidate_snapshot_path"]
+            )
+            meta["candidate_snapshot_as_of_date"] = str(normalized_as_of_date)
+            meta["expected_candidate_stock_selector_version_id"] = str(
+                formal_snapshot_binding["expected_stock_selector_version_id"]
+            )
+            meta["formal_candidate_snapshot_binding"] = dict(formal_snapshot_binding)
         if symbols:
             meta["universe_symbols"] = list(symbols)
 

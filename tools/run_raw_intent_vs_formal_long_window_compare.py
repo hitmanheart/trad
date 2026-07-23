@@ -87,7 +87,13 @@ def _extract_offline_eval_path(results: Mapping[str, object]) -> Path:
         raise RuntimeError("fair25d_offline_eval_item_missing_or_ambiguous")
     item = _dict_or_empty(items[0])
     artifacts = _dict_or_empty(item.get("artifacts"))
-    return _repo_path(artifacts.get("history"))
+    # Research replay persists its isolated offline evaluation as research_snapshot;
+    # legacy formal replay reports used history. Both point to the same frozen input role.
+    for key in ("research_snapshot", "history"):
+        value = artifacts.get(key)
+        if isinstance(value, str) and value.strip():
+            return _repo_path(value)
+    raise RuntimeError("fair25d_offline_eval_artifact_missing")
 
 
 def _extract_plan_identity(

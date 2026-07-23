@@ -559,7 +559,9 @@ def _execute_training_schedule_runner_task(
             training_release_lane == _PERIODIC_SCRATCH_CHALLENGER_LANE
             or schedule_variant == _PERIODIC_SCRATCH_CHALLENGER_LANE
         ):
-            return _execute_periodic_scratch_challenger_schedule_task(self, task, trace_id)
+            task.error_message = "retired_periodic_scratch_challenger"
+            logger.error("[%s] 已拒绝退役的 periodic scratch challenger 任务", trace_id)
+            return False
 
         requested_as_of_date = str(task.metadata.get("as_of_date") or "").strip()
         require_sector_ready = bool(task.metadata.get("require_sector_env_calibration_ready", False))

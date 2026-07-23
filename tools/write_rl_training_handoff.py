@@ -599,8 +599,6 @@ def _auto_mode_formal_priority(batch_obj: dict[str, object]) -> int:
         purpose = str(meta.get("request_purpose") or "").strip()
         if purpose:
             request_purposes.add(purpose)
-    if "periodic_scratch_challenger" in request_purposes:
-        return 0
     if "same_pool_paired_control" in request_purposes:
         return 2
     return 1

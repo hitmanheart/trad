@@ -233,7 +233,7 @@
     - 不再作为后台定期任务占用训练资源。
   - 当前窗口口径：
     - 首版推荐继续复用正式主线窗口，先确保和 incumbent 主线可比。
-    - `periodic_scratch_challenger` 当前不得通过 research overrides 改写 `window_days / recent_adaptation_window_days / current_market_window_days`；formal challenger 必须继承 formal base schedule 的课程窗口，避免把 research long-cycle 课程混进正式挑战口径。
+    - formal challenger 不得通过 Optuna overrides 改写 `window_days / recent_adaptation_window_days / current_market_window_days`；它必须继承 formal base schedule 的课程窗口，避免把 research long-cycle 课程混进正式挑战口径。
   - 当前默认训练量与训练方式：
     - `stage1_timesteps=1000000`
     - `stage2_timesteps=400000`
@@ -512,12 +512,14 @@
     - compare baseline 不是同日 current，不得写正式冠军链
 
 - 第 3 阶段：`formal_challenger`
-  - 人工兼容入口：`tools/run_rl_periodic_scratch_challenger.py`（默认周期调度已退休）
+  - 唯一正式入口：`tools/run_rl_training_from_schedule.py --mode formal --frozen-optuna-summary-path <summary.json>`。
+  - `--frozen-optuna-summary-path` 只接受已完成、单 trader 的 Optuna summary；入口必须冻结并核验 `trader_type / as_of_date / selector version / candidate pool fingerprint / selection artifact / best trial overrides / incumbent baseline`。任一项缺失、日期错配或候选池不一致即拒绝启动。
+  - 旧 `run_rl_periodic_scratch_challenger.py` 与其 watcher 已退役；历史 manifest 中的 `periodic_scratch_challenger` 仅供读取旧证据，禁止作为新训练、晋级或 UI 优先级来源。
   - 当前职责：
     - 只在已经有方向证据、且 fairness confirm 不反对时，正式挑战当前冠军
     - 允许进入统一 `model_gate / registry_write_gate`
   - 当前入口边界：
-    - `periodic_scratch_challenger` 只允许挑战当前 registry incumbent
+    - formal challenger 只允许挑战当前 registry incumbent
     - same-day fair confirm / evidence baseline 默认不得通过 `--compare-baseline-run-id-by-trader` 从这条入口进入
     - 当前唯一受控例外：
       - 若显式 baseline run 已完成；

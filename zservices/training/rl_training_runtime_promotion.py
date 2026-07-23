@@ -17,7 +17,7 @@ from zservices.training.rl_training_runtime_eval import (
     _normalize_rolling_20d_profitability_after_fee_summary,
 )
 
-_PERIODIC_SCRATCH_CHALLENGER_LANE = "periodic_scratch_challenger"
+_FORMAL_CHALLENGER_LANE = "formal_challenger"
 _UNIFIED_CHAMPION_REPLACE_GATE_VERSION = "unified_champion_replace_gate_v1"
 _UNIFIED_CHAMPION_REPLACE_GATE_VERSION_STABLE = "unified_champion_replace_gate_v1_stable"
 _MODEL_GATE_VERSION_V1 = "rl_model_gate_v1"
@@ -294,7 +294,7 @@ def _inverse_linear_score(value: object, *, best_value: float, worst_value: floa
 
 def _normalize_training_release_lane(raw: object) -> str:
     lane = str(raw or "").strip().lower()
-    if lane == _PERIODIC_SCRATCH_CHALLENGER_LANE:
+    if lane == _FORMAL_CHALLENGER_LANE:
         return lane
     return ""
 
@@ -2038,8 +2038,8 @@ def _apply_training_model_gate(
         fallback_reason = str(model_gate_reason)
         updated["reason"] = str(fallback_reason)
         updated["decision_reasons"] = [str(fallback_reason)]
-    if lane == _PERIODIC_SCRATCH_CHALLENGER_LANE:
-        updated["training_release_lane"] = _PERIODIC_SCRATCH_CHALLENGER_LANE
+    if lane:
+        updated["training_release_lane"] = lane
     return updated
 
 
@@ -2336,7 +2336,7 @@ def _evaluate_registry_write_gate(
     incumbent_effective_evidence_status = str(
         paired_incumbent_summary.get("effective_25d_evidence_status") or "missing"
     ).strip().lower()
-    periodic_scratch_challenger = training_release_lane == _PERIODIC_SCRATCH_CHALLENGER_LANE
+    formal_challenger = training_release_lane == _FORMAL_CHALLENGER_LANE
     if training_release_lane == "research_only":
         return {
             "allowed": False,
@@ -2381,7 +2381,7 @@ def _evaluate_registry_write_gate(
             "request_purpose": str(request_purpose),
             "diagnostic_only": bool(diagnostic_only),
         }
-    if periodic_scratch_challenger and not (
+    if formal_challenger and not (
         formal_reference_status == "executed"
         and formal_reference_source == "research_paired_fair25d_fallback"
         and bool(str(paired_incumbent.get("artifact_id") or "").strip())
@@ -2389,7 +2389,7 @@ def _evaluate_registry_write_gate(
         return {
             "allowed": False,
             "status": "blocked",
-            "reason": "periodic_scratch_requires_paired_formal_reference_evidence",
+            "reason": "formal_challenger_requires_paired_formal_reference_evidence",
             "compare_summary_status": str(compare_status or "ready"),
             "training_release_lane": str(training_release_lane),
             "request_purpose": str(request_purpose),
@@ -2398,8 +2398,7 @@ def _evaluate_registry_write_gate(
             "formal_reference_evidence_source": formal_reference_source or "missing",
         }
     if (
-        not periodic_scratch_challenger
-        and has_compare_baseline_identity
+        has_compare_baseline_identity
         and current_as_of_date is not None
         and baseline_as_of_date is None
     ):
@@ -2414,8 +2413,7 @@ def _evaluate_registry_write_gate(
             "current_as_of_date": current_as_of_date.isoformat(),
         }
     if (
-        not periodic_scratch_challenger
-        and baseline_as_of_date is not None
+        baseline_as_of_date is not None
         and current_as_of_date is not None
         and baseline_as_of_date != current_as_of_date
     ):

@@ -638,8 +638,6 @@ MYPY_PRODUCTION_TRUE_STRICT_FILES = (
     "tools/submit_trading_policy_tuning_batch_request.py",
     "tools/trade_gate/offline_compare.py",
     "tools/train_stock_selection_lgbm_ranker_ssot_p0.py",
-    "tools/watch_rl_optuna_batch_to_challenger.py",
-    "tools/watch_rl_periodic_scratch_challenger_finish.py",
     "tools/write_rl_learning_fields_shadow_report.py",
     "zui/base/__init__.py",
     "zui/pages/trading_plan_page_modules/trading_plan_page_seat_state_readouts.py",

@@ -20,6 +20,7 @@ from __future__ import annotations
 #   `runtime_data/tmp/rl_training_homogeneity_last.json`; each manifest includes
 #   `metadata.homogeneity_report` pointing back to the batch file.
 import argparse
+import hashlib
 import json
 import os
 import signal
@@ -495,6 +496,198 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 def _as_dict(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
+
+
+def _resolve_repo_path(path_text: str) -> Path:
+    text = str(path_text or "").strip()
+    if text.startswith("/app/"):
+        text = text[len("/app/") :]
+    path = Path(text)
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    return path.resolve()
+
+
+def _sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _as_app_repo_path(path: Path) -> str:
+    try:
+        relative = path.resolve().relative_to(Path.cwd().resolve())
+    except ValueError:
+        return ""
+    return f"/app/{relative.as_posix()}"
+
+
+def _build_frozen_optuna_handoff_block(
+    *,
+    args: argparse.Namespace,
+    sched: JsonDict,
+    traders: list[str],
+) -> JsonDict | None:
+    """Apply one verified Optuna winner to the existing formal schedule in memory."""
+    summary_arg = str(getattr(args, "frozen_optuna_summary_path", "") or "").strip()
+    if not summary_arg:
+        return None
+    if str(args.mode or "").strip().lower() != "formal":
+        return {
+            "status": "blocked",
+            "reason": "frozen_optuna_handoff_requires_formal_mode",
+        }
+    try:
+        summary_path = _resolve_repo_path(summary_arg)
+        summary = _read_json(summary_path)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        return {
+            "status": "blocked",
+            "reason": "frozen_optuna_summary_unreadable",
+            "detail": str(exc),
+        }
+    trader_type = str(summary.get("trader_type") or "").strip().lower()
+    as_of_date = str(summary.get("as_of_date") or "").strip()
+    if str(summary.get("status") or "").strip().lower() != "completed":
+        return {"status": "blocked", "reason": "frozen_optuna_summary_not_completed"}
+    if len(traders) != 1 or traders[0] != trader_type:
+        return {
+            "status": "blocked",
+            "reason": "frozen_optuna_summary_requires_exactly_its_single_trader",
+            "summary_trader_type": trader_type,
+            "requested_traders": list(traders),
+        }
+    requested_as_of_date = str(args.as_of_date or "").strip()
+    if requested_as_of_date and requested_as_of_date != as_of_date:
+        return {
+            "status": "blocked",
+            "reason": "frozen_optuna_summary_as_of_date_mismatch",
+            "summary_as_of_date": as_of_date,
+            "requested_as_of_date": requested_as_of_date,
+        }
+    if not as_of_date:
+        return {"status": "blocked", "reason": "frozen_optuna_summary_as_of_date_missing"}
+
+    best_trial = _as_dict(summary.get("best_trial"))
+    if not best_trial or not bool(best_trial.get("quality_gate_passed")) or not bool(best_trial.get("evidence_gate_passed")):
+        return {"status": "blocked", "reason": "frozen_optuna_best_trial_not_quality_and_evidence_ready"}
+    selection_artifact_path = _resolve_repo_path(str(best_trial.get("selection_artifact_path") or ""))
+    candidate_snapshot_path = _resolve_repo_path(str(summary.get("candidate_file") or ""))
+    if not selection_artifact_path.is_file() or not candidate_snapshot_path.is_file():
+        return {
+            "status": "blocked",
+            "reason": "frozen_optuna_selection_input_missing",
+            "selection_artifact_exists": selection_artifact_path.is_file(),
+            "candidate_snapshot_exists": candidate_snapshot_path.is_file(),
+        }
+    try:
+        selection_artifact = _read_json(selection_artifact_path)
+        candidate_snapshot = _read_json(candidate_snapshot_path)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        return {
+            "status": "blocked",
+            "reason": "frozen_optuna_selection_input_unreadable",
+            "detail": str(exc),
+        }
+    snapshot_request = _as_dict(candidate_snapshot.get("request"))
+    selector_version_id = str(
+        candidate_snapshot.get("stock_selector_version_id") or snapshot_request.get("stock_selector_version_id") or ""
+    ).strip()
+    candidate_as_of_date = str(
+        candidate_snapshot.get("base_trade_date") or snapshot_request.get("as_of_date") or ""
+    ).strip()
+    candidate_by_trader = _as_dict(candidate_snapshot.get("candidate_symbols_by_trader"))
+    candidate_symbols = [str(value).strip() for value in list(candidate_by_trader.get(trader_type) or []) if str(value).strip()]
+    broad_symbols = [str(value).strip() for value in list(selection_artifact.get("broad_symbols") or []) if str(value).strip()]
+    fine_symbols = [str(value).strip() for value in list(selection_artifact.get("fine_symbols") or []) if str(value).strip()]
+    if (
+        str(selection_artifact.get("trader_type") or "").strip().lower() != trader_type
+        or not selector_version_id
+        or candidate_as_of_date != as_of_date
+        or not candidate_symbols
+        or not broad_symbols
+        or not fine_symbols
+        or candidate_symbols[: len(broad_symbols)] != broad_symbols
+        or candidate_symbols[: len(fine_symbols)] != fine_symbols
+    ):
+        return {
+            "status": "blocked",
+            "reason": "frozen_optuna_candidate_pool_identity_mismatch",
+            "summary_as_of_date": as_of_date,
+            "candidate_as_of_date": candidate_as_of_date,
+            "selector_version_id": selector_version_id,
+        }
+    allowed_keys = {str(key) for key in list(summary.get("allowed_keys") or []) if str(key).strip()}
+    schedule_overrides = _as_dict(best_trial.get("schedule_overrides_effective")) or _as_dict(summary.get("best_schedule_overrides"))
+    algo_overrides = _as_dict(best_trial.get("algo_overrides_effective")) or _as_dict(summary.get("best_algo_overrides"))
+    unexpected_keys = sorted(key for key in schedule_overrides if key not in allowed_keys)
+    if unexpected_keys:
+        return {
+            "status": "blocked",
+            "reason": "frozen_optuna_schedule_override_key_not_allowed",
+            "unexpected_keys": unexpected_keys,
+        }
+    baseline_as_of_date = str(summary.get("compare_baseline_as_of_date") or "").strip()
+    baseline_manifest_path = str(summary.get("compare_baseline_manifest_path") or "").strip()
+    if baseline_as_of_date != as_of_date or not baseline_manifest_path:
+        return {
+            "status": "blocked",
+            "reason": "frozen_optuna_incumbent_baseline_identity_mismatch",
+            "summary_as_of_date": as_of_date,
+            "baseline_as_of_date": baseline_as_of_date,
+        }
+
+    explicit_snapshot = str(getattr(args, "formal_candidate_snapshot_path", "") or "").strip()
+    explicit_selector = str(getattr(args, "formal_candidate_selector_version_id", "") or "").strip()
+    candidate_snapshot_text = _as_app_repo_path(candidate_snapshot_path)
+    selection_artifact_text = _as_app_repo_path(selection_artifact_path)
+    summary_path_text = _as_app_repo_path(summary_path)
+    if not candidate_snapshot_text or not selection_artifact_text or not summary_path_text:
+        return {"status": "blocked", "reason": "frozen_optuna_input_outside_repo"}
+    if explicit_snapshot and _resolve_repo_path(explicit_snapshot) != candidate_snapshot_path:
+        return {"status": "blocked", "reason": "frozen_optuna_explicit_candidate_snapshot_mismatch"}
+    if explicit_selector and explicit_selector != selector_version_id:
+        return {"status": "blocked", "reason": "frozen_optuna_explicit_selector_version_mismatch"}
+    args.as_of_date = as_of_date
+    args.formal_candidate_snapshot_path = candidate_snapshot_text
+    args.formal_candidate_selector_version_id = selector_version_id
+
+    node = _as_dict(sched.get(trader_type))
+    if not node:
+        return {"status": "blocked", "reason": "frozen_optuna_trader_schedule_missing"}
+    node.update(schedule_overrides)
+    if algo_overrides:
+        node["algo_overrides"] = dict(algo_overrides)
+    node["selection_artifact_path"] = selection_artifact_text
+    node["selection_reuse_required"] = True
+    node["disable_incumbent_continue"] = True
+    node["request_source"] = "tool.run_rl_training_from_schedule.frozen_optuna_handoff"
+    node["request_purpose"] = "formal_challenger"
+    node["training_release_lane"] = "formal_challenger"
+    node["compare_baseline_manifest_path"] = baseline_manifest_path
+    node["compare_baseline_as_of_date"] = baseline_as_of_date
+    node["compare_baseline_source"] = str(summary.get("compare_baseline_source") or "frozen_optuna_summary")
+    node["frozen_optuna_handoff"] = {
+        "schema_version": "frozen_optuna_formal_handoff_v1",
+        "summary_path": summary_path_text,
+        "study_id": str(summary.get("study_id") or ""),
+        "trial_number": int(best_trial.get("trial_number") or 0),
+        "source_training_run_id": str(best_trial.get("training_run_id") or ""),
+        "as_of_date": as_of_date,
+        "selector_version_id": selector_version_id,
+        "candidate_snapshot_path": candidate_snapshot_text,
+        "candidate_snapshot_sha256": _sha256_file(candidate_snapshot_path),
+        "selection_artifact_path": node["selection_artifact_path"],
+        "selection_artifact_sha256": _sha256_file(selection_artifact_path),
+        "candidate_symbol_count": len(candidate_symbols),
+        "broad_symbol_count": len(broad_symbols),
+        "fine_symbol_count": len(fine_symbols),
+        "schedule_override_keys": sorted(schedule_overrides),
+        "same_pool_required": True,
+    }
+    sched[trader_type] = node
+    schedule_meta = _as_dict(sched.get("__schedule_meta__"))
+    schedule_meta["frozen_optuna_formal_handoff"] = dict(node["frozen_optuna_handoff"])
+    sched["__schedule_meta__"] = schedule_meta
+    return None
 
 
 def _numeric_or_none(value: object) -> NumericLike | None:
@@ -1005,6 +1198,13 @@ def _build_parallel_child_command(
         command.extend(["--reuse-selection-from-run-id", str(args.reuse_selection_from_run_id).strip()])
     if str(args.compare_baseline_run_id or "").strip():
         command.extend(["--compare-baseline-run-id", str(args.compare_baseline_run_id).strip()])
+    if str(getattr(args, "frozen_optuna_summary_path", "") or "").strip():
+        command.extend(
+            [
+                "--frozen-optuna-summary-path",
+                str(args.frozen_optuna_summary_path).strip(),
+            ]
+        )
     explicit_candidate_snapshot_path = str(
         getattr(args, "formal_candidate_snapshot_path", "") or ""
     ).strip()
@@ -1419,6 +1619,15 @@ def _add_training_schedule_runtime_args(ap: argparse.ArgumentParser) -> None:
         help="外层批次并行度（正式推荐 4；单 trader 或 child-run 会自动退回 1）",
     )
     ap.add_argument(
+        "--frozen-optuna-summary-path",
+        type=str,
+        default="",
+        help=(
+            "仅 formal：已完成的单 trader Optuna summary.json。入口会冻结并核验其日期、"
+            "selector、候选池、selection artifact、最佳参数与 incumbent 身份；不通过即拒绝启动。"
+        ),
+    )
+    ap.add_argument(
         "--max-broad-symbols",
         type=int,
         default=None,
@@ -1791,6 +2000,14 @@ def main() -> int:
     if isinstance(diagnostic_schedule_block, dict):
         _print_json_payload(diagnostic_schedule_block)
         return 2
+    frozen_optuna_handoff_block = _build_frozen_optuna_handoff_block(
+        args=args,
+        sched=sched,
+        traders=traders,
+    )
+    if isinstance(frozen_optuna_handoff_block, dict):
+        _print_json_payload(frozen_optuna_handoff_block)
+        return 2
     research_action_space_override_block = _build_research_action_space_override_block(args=args, sched=sched)
     if isinstance(research_action_space_override_block, dict):
         _print_json_payload(research_action_space_override_block)
@@ -1839,8 +2056,11 @@ def main() -> int:
             for tt in traders
         }
         request_purposes.discard("")
-        mainline_formal_batch = bool(request_purposes) and "periodic_scratch_challenger" in request_purposes
-        evidence_only_formal_batch = bool(request_purposes) and not mainline_formal_batch
+        evidence_only_formal_batch = bool(request_purposes) and all(
+            purpose == "same_pool_paired_control"
+            or purpose.endswith("_same_day_current_formal_baseline_evidence")
+            for purpose in request_purposes
+        )
         manual_compat_child_formal_batch = bool(manual_compat_meta.get("enabled"))
         publish_last = (
             not bool(args.inner_child_run)

@@ -902,18 +902,18 @@ def test_evaluate_registry_write_gate_blocks_missing_compare_baseline_window() -
     assert str(out.get("current_as_of_date") or "") == "2026-06-16"
 
 
-def test_evaluate_registry_write_gate_requires_paired_formal_reference_for_periodic_scratch() -> None:
+def test_evaluate_registry_write_gate_requires_paired_formal_reference_for_formal_challenger() -> None:
     out = _evaluate_registry_write_gate(
         promotion_decision={"promoted": True, "reason": "model_gate_passed"},
         challenger_summary={"status": "ready"},
-        runtime_metadata={"training_release_lane": "periodic_scratch_challenger"},
+        runtime_metadata={"training_release_lane": "formal_challenger"},
     )
 
     assert bool(out.get("allowed")) is False
-    assert str(out.get("reason") or "") == "periodic_scratch_requires_paired_formal_reference_evidence"
+    assert str(out.get("reason") or "") == "formal_challenger_requires_paired_formal_reference_evidence"
 
 
-def test_evaluate_registry_write_gate_allows_periodic_scratch_only_with_paired_formal_reference() -> None:
+def test_evaluate_registry_write_gate_allows_formal_challenger_with_paired_formal_reference() -> None:
     out = _evaluate_registry_write_gate(
         promotion_decision={"promoted": True, "reason": "model_gate_passed"},
         challenger_summary={
@@ -929,9 +929,9 @@ def test_evaluate_registry_write_gate_allows_periodic_scratch_only_with_paired_f
             },
         },
         runtime_metadata={
-            "training_release_lane": "periodic_scratch_challenger",
+            "training_release_lane": "formal_challenger",
             "as_of_date": "2026-06-16",
-            "compare_baseline_as_of_date": "2026-06-05",
+            "compare_baseline_as_of_date": "2026-06-16",
             "compare_baseline_source": "registry",
         },
     )

@@ -875,7 +875,7 @@ def _build_formal_reference_compare_summary(
         ),
         "profitability_after_fee_source": "offline_eval.candidate.metrics.total_return",
         "profit_factor_mean": (
-            float(profit_factor) if isinstance(profit_factor, (int, float)) else 0.0
+            float(profit_factor) if isinstance(profit_factor, (int, float)) else None
         ),
         "risk_adjusted_return_mean": (
             float(sharpe_ratio) if isinstance(sharpe_ratio, (int, float)) else 0.0
@@ -883,9 +883,9 @@ def _build_formal_reference_compare_summary(
         "max_drawdown_mean": (
             float(max_drawdown) if isinstance(max_drawdown, (int, float)) else 0.0
         ),
-        "win_rate_mean": float(win_rate) if isinstance(win_rate, (int, float)) else 0.0,
-        "positive_day_rate_mean": float(win_rate) if isinstance(win_rate, (int, float)) else 0.0,
-        "trade_win_rate_mean": float(win_rate) if isinstance(win_rate, (int, float)) else 0.0,
+        "win_rate_mean": float(win_rate) if isinstance(win_rate, (int, float)) else None,
+        "positive_day_rate_mean": float(win_rate) if isinstance(win_rate, (int, float)) else None,
+        "trade_win_rate_mean": float(win_rate) if isinstance(win_rate, (int, float)) else None,
         "turnover_cost_ratio": float(turnover_cost_ratio or 0.0),
         "turnover_cost_ratio_source": "offline_eval.candidate.execution_diagnostics.cost.fees_total/final_value",
         "rolling_20d_profitability_after_fee_p50": (

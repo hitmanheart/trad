@@ -297,17 +297,13 @@
       - `fair_confirm`：固定同日 baseline + 固定 selection artifact + 单一 `25d` 窗口的公平确认
       - `formal_challenger`：正式挑战当前冠军
       - 不得把 `wide_search` 的 best trial 直接误读成已经完成公平 confirm
-    - 若要真正替换当前冠军，后续必须再走正式训练 / challenger 车道，例如 `tools/run_rl_training_from_schedule.py` 或人工兼容入口 `tools/run_rl_periodic_scratch_challenger.py`
-    - 已完成的 batch 目录会自动补 `algo_overrides_by_trader.json`；formal challenger 可直接用 `--algo-overrides-json` 指过去
-    - 若该轮 Optuna 还搜了 holding / reward 平铺旋钮，batch 目录还会补 `research_overrides_by_trader.json`；formal challenger 继续用同一个 `--algo-overrides-json` 入口也能识别这种 richer JSON
-    - 人工 `periodic_scratch_challenger` 兼容入口会沿用 base schedule 里的 `formal_repeat_runs`，不再强制压成 `1`；人话：若正式配方本来就要求 repeat 来看跨 seed 稳定性，challenger 不会再自己把这层证据砍掉。该入口不代表默认 cron 仍会周期启动。
-    - 若手头只有 batch `summary.json`，也可以直接走：`python tools/run_rl_periodic_scratch_challenger.py --optuna-batch-summary-path runtime_data/experiments/optuna_batch/<batch_id>/summary.json --dry-run`
+    - 若要真正替换当前冠军，后续必须走正式训练 / challenger 车道：`tools/run_rl_training_from_schedule.py --mode formal --frozen-optuna-summary-path <summary.json>`
+    - frozen handoff 只接收完成的单 trader summary；它固定 Optuna 的有效参数、selection artifact、candidate pool fingerprint、selector 版本和同日 incumbent 基线，拒绝默认参数回退或候选池漂移。
+    - 若手头只有 batch `summary.json`，可先做无写入预检：`python tools/run_rl_training_from_schedule.py --mode formal --trader-types <trader> --frozen-optuna-summary-path <summary.json> --dry-run`
     - `--compare-baseline-run-id-by-trader` 仍默认禁用；当前只允许一个受控例外：显式 baseline run 已完成、manifest 明确标记 `request_purpose=*_same_day_current_formal_baseline_evidence`，且 `as_of_date` 与本轮 challenger 同日
     - formal challenger 真正跑完后，建议先读：`python tools/show_rl_training_batch_summary.py`
     - 若要把"是否优于当前冠军、证据在哪"整理成交接材料，再跑：`python tools/write_rl_training_handoff.py`
-    - 若想从"Optuna batch 完成"自动衔接到"scheduler_iofast 空闲后启动 formal challenger"，可跑：`python tools/watch_rl_optuna_batch_to_challenger.py --batch-summary-path runtime_data/experiments/optuna_batch/<batch_id>/summary.json`
-    - 该 watcher 会主动扫描 `docker compose exec scheduler_iofast` 的冲突训练进程，因此默认应在宿主机工作区运行；若运行环境缺少 `docker` 二进制，脚本会返回 `scan_failed`，而不是误判容器空闲
-    - 若 formal challenger 是后台启动，想自动等它完成并自动命中真正 final 的 `4-trader formal batch`，可跑：`python tools/watch_rl_periodic_scratch_challenger_finish.py --report-path runtime_data/tmp/rl_periodic_scratch_challenger/<report>.json`；若不传 `--report-path`，默认读取 `runtime_data/tmp/rl_periodic_scratch_challenger_last.json`
+    - Optuna 不再自动启动 challenger；训练由当前主线在确认无冲突任务后显式发起，避免旧 watcher 将 research 参数降级为默认 formal 配置。
     - 2026-06-10 起，formal / research promotion-oriented 训练链若发现自己不是接着 registry current，而是试图偷偷使用 `fallback_best_eligible` 续训，会直接失败并在 manifest 里留痕 `fallback_incumbent_guard`；diagnostic-only 历史对照仍可只读保留。
   - 外挂能力看板 / 最新 summary 现在会额外展示：
     - `incumbent_alignment.status`

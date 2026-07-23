@@ -29,6 +29,52 @@ from tests.tools.optuna_research_test_helpers import (
 from tools import run_optuna_research_once as m
 
 
+def test_formal_currentcg_fixed_pool_rejects_smoke_sized_caps() -> None:
+    with pytest.raises(ValueError, match="formal_currentcg_pool_requires_full_24_48"):
+        m._validate_formal_currentcg_pool_size(
+            schedule_mode="formal",
+            selection_artifact_from_candidate_order="top24top48_holdout4_currentcg_v1",
+            max_broad_symbols=2,
+            max_fine_symbols=2,
+        )
+
+    m._validate_formal_currentcg_pool_size(
+        schedule_mode="formal",
+        selection_artifact_from_candidate_order="top24top48_holdout4_currentcg_v1",
+        max_broad_symbols=24,
+        max_fine_symbols=48,
+    )
+    m._validate_formal_currentcg_pool_size(
+        schedule_mode="smoke",
+        selection_artifact_from_candidate_order="top24top48_holdout4_currentcg_v1",
+        max_broad_symbols=2,
+        max_fine_symbols=2,
+    )
+
+
+def test_formal_current_selector_candidate_binds_sidecar_snapshot(tmp_path: Path) -> None:
+    candidate_path = tmp_path / "current_selector_candidate_symbols_by_trader.json"
+    _write_json(
+        candidate_path,
+        {
+            "request": {"stock_selector_version_id": "selector_current"},
+            "diagnostics": {
+                "source_snapshot_path": "runtime_data/research/current/2026-07-17_stock_selection_by_trader.json"
+            },
+        },
+    )
+
+    binding = m._build_formal_current_selector_snapshot_binding(
+        schedule_mode="formal",
+        candidate_file=candidate_path,
+        as_of_date="2026-07-17",
+    )
+
+    assert binding["candidate_snapshot_path"] == candidate_path.as_posix()
+    assert binding["expected_stock_selector_version_id"] == "selector_current"
+    assert binding["expected_as_of_date"] == "2026-07-17"
+
+
 class _SecondTrialFailsOutsideObjectiveStudy:
     def __init__(self) -> None:
         self.trials: list[dict[str, Any]] = []
@@ -907,7 +953,13 @@ def test_run_optuna_research_once_materializes_selection_artifact_from_candidate
     symbols = [f"{idx:06d}.SZ" for idx in range(1, 51)]
     _write_json(
         candidate_file,
-        {"candidate_symbols_by_trader": {"explorer": list(symbols)}},
+        {
+            "candidate_symbols_by_trader": {"explorer": list(symbols)},
+            "stock_selector_version_id": "selector_current",
+            "diagnostics": {
+                "source_snapshot_path": "runtime_data/research/current/2026-06-22_stock_selection_by_trader.json"
+            },
+        },
     )
 
     recorded_meta: list[dict[str, Any]] = []
@@ -999,6 +1051,10 @@ def test_run_optuna_research_once_materializes_selection_artifact_from_candidate
     assert summary["status"] == "completed"
     assert summary["selection_artifact_from_candidate_order"] == "top24top48_holdout4_currentcg_v1"
     assert recorded_meta[0]["selection_artifact_from_candidate_order"] == "top24top48_holdout4_currentcg_v1"
+    assert recorded_meta[0]["expected_candidate_stock_selector_version_id"] == "selector_current"
+    binding = recorded_meta[0]["formal_candidate_snapshot_binding"]
+    assert binding["expected_stock_selector_version_id"] == "selector_current"
+    assert "/t000/candidate_symbols_by_trader.json" in binding["candidate_snapshot_path"]
     artifact_path = Path(str(recorded_meta[0]["selection_artifact_path"]))
     assert artifact_path.name == "explorer_selection_symbols.json"
     assert "/t000/selection_artifacts" in artifact_path.as_posix()

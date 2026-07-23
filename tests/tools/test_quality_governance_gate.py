@@ -54,7 +54,7 @@ def test_quality_governance_report_matches_current_mypy_gate_modes() -> None:
     assert mypy["production_strict_island_count"] >= 66
     assert mypy["production_strict_island_minimum"] == 66
     assert mypy["production_strict_island_no_regression"] is True
-    assert mypy["production_true_strict_count"] == 621
+    assert mypy["production_true_strict_count"] == 619
     assert mypy["ci_production_true_strict_mode"] == "hard_gate"
     assert mypy["local_default_strict_module_count"] >= 3
     assert "share.contracts.*" in mypy["local_default_strict_modules"]
@@ -445,7 +445,7 @@ def test_quality_governance_cli_summary_is_machine_readable(capsys) -> None:
     assert payload["mypy_ci_semantics"] == "strict_island_gate"
     assert payload["mypy_production_strict_island_count"] >= 66
     assert payload["mypy_production_strict_no_regression"] is True
-    assert payload["mypy_production_true_strict_count"] == 621
+    assert payload["mypy_production_true_strict_count"] == 619
     assert payload["mypy_production_true_strict_in_ci"] is True
     assert payload["mypy_production_true_strict_mode"] == "hard_gate"
     assert payload["mutation_profile_count"] >= 4
@@ -696,8 +696,6 @@ def test_quality_governance_cli_prints_mypy_production_strict_command(capsys) ->
     assert "zservices/review/cloud_review_reasoning_service.py" in out
     assert "tools/export_rl_optuna_batch_algo_overrides.py" in out
     assert "tools/checks/accounting_health_check.py" in out
-    assert "tools/watch_rl_optuna_batch_to_challenger.py" in out
-    assert "tools/watch_rl_periodic_scratch_challenger_finish.py" in out
     assert "tools/write_rl_learning_fields_shadow_report.py" in out
     assert "zservices/market_env/market_index_risk_facts_service.py" in out
     assert "zservices/market_env/validation_report_market_env_core.py" in out

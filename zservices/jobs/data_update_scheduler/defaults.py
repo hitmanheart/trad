@@ -70,7 +70,6 @@ DEFAULT_SCHEDULE_CONFIG = {
     # RL 自动周训与周期性 scratch challenger 已停止默认 cron。
     # 如需训练，走明确人工入口/任务请求，并继续由统一冠军替换门决定是否替换 incumbent。
     # "training_schedule_runner": "0 4 * * *",
-    # "periodic_scratch_challenger": "30 1 * * tue",
     # CandidateGeneration shadow 治理：每周六运行一次（不影响生产选股）
     # 自动晋升通过门槛的 challenger
     "candidate_generation_governance": "0 6 * * sat",
