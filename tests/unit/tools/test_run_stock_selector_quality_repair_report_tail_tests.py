@@ -449,8 +449,10 @@ def test_run_stock_selector_quality_repair_supports_label_only_delta_roles(tmp_p
     )
 
     effective_scope = cast(_TraderScopeMap, captured["feature_scope_spec_by_trader"])
-    assert effective_scope["by_trader"]["stable"]["scope_id"] == "shared_scope_all_traders"
-    assert effective_scope["by_trader"]["explorer"]["scope_id"] == "shared_scope_all_traders"
+    assert effective_scope["by_trader"]["stable"]["scope_id"] == "stable_v11_1_structure_plus_market_heat_no_energy_v1"
+    explorer_scope = effective_scope["by_trader"]["explorer"]
+    assert explorer_scope["scope_id"] == "explorer_v11_1_structure_plus_energy_v1"
+    assert explorer_scope["excluded_features"] == ["relative_strength_20d", "volume_ratio_10d"]
     assert out["paired_control_plan"]["target_trader"] == "explorer"
     assert out["paired_control_plan"]["ignored_override_traders"] == []
     assert out["reference_classification"]["reference_kind"] == "paired_control_formal_reference"
@@ -483,9 +485,13 @@ def test_run_stock_selector_quality_repair_supports_multi_target_label_only_delt
     )
 
     effective_scope = cast(_TraderScopeMap, captured["feature_scope_spec_by_trader"])
-    assert effective_scope["by_trader"]["stable"]["scope_id"] == "shared_scope_all_traders"
-    assert effective_scope["by_trader"]["opportunistic"]["scope_id"] == "shared_scope_all_traders"
-    assert effective_scope["by_trader"]["trend"]["scope_id"] == "shared_scope_all_traders"
+    assert effective_scope["by_trader"]["stable"]["scope_id"] == "stable_v11_1_structure_plus_market_heat_no_energy_v1"
+    assert effective_scope["by_trader"]["opportunistic"]["scope_id"] == "opportunistic_v11_1_structure_plus_energy_v1"
+    assert effective_scope["by_trader"]["trend"]["scope_id"] == "trend_v11_1_structure_plus_energy_v1"
+    assert effective_scope["by_trader"]["opportunistic"]["excluded_features"] == [
+        "relative_strength_20d",
+        "volume_ratio_10d",
+    ]
     assert out["paired_control_plan"]["target_trader"] == ""
     assert out["paired_control_plan"]["target_traders"] == ["stable", "opportunistic"]
     assert out["paired_control_plan"]["ignored_override_traders"] == []

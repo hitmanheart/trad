@@ -9,7 +9,11 @@ from argparse import Namespace
 from pathlib import Path
 from types import SimpleNamespace
 
-from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL, RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS
+from share.contracts.model_version_contracts import (
+    RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
+    RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS,
+)
 from tools.run_rl_training_from_schedule import (
     _build_curriculum_window_design_preflight,
     _build_frozen_optuna_handoff_block,
@@ -209,6 +213,28 @@ def test_build_trader_plan_context_records_research_action_space_override() -> N
     assert planned["meta"]["action_space_family_source"] == "cli_research_override"
 
 
+def test_build_trader_plan_context_forces_candidate_observation_to_research_only() -> None:
+    args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE)
+
+    meta, planned, repeat_plan = _build_trader_plan_context(
+        trader_type="trend",
+        cfg={"action_space_family": "continuous_target_position"},
+        args=args,
+        mode="smoke",
+        batch_id="batch_v11_candidate",
+        as_of_date="2026-07-17",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["training_release_lane"] == "research_only"
+    assert meta["registry_write_enabled"] is False
+    assert meta["disable_incumbent_continue"] is True
+    assert meta["observation_schema_release_guard"] == "non_formal_schema_research_only"
+    assert planned["meta"]["registry_write_enabled"] is False
+    assert repeat_plan[0]["extra_metadata"]["registry_write_enabled"] is False
+
+
 def test_parse_batch_stdout_ignores_leading_logs_and_extracts_result_json() -> None:
     raw = "\n".join(
         [
@@ -404,7 +430,7 @@ def test_build_trader_plan_context_current_formal_baseline_align_forces_scratch_
     assert meta["compare_baseline_as_of_date"] == "2026-06-20"
 
 
-def test_compare_baseline_current_window_preflight_blocks_stale_baseline(tmp_path, monkeypatch) -> None:
+def test_compare_baseline_current_window_preflight_allows_older_model_for_current_replay(tmp_path, monkeypatch) -> None:
     from tools import run_rl_training_from_schedule as mod
 
     monkeypatch.chdir(tmp_path)
@@ -430,10 +456,7 @@ def test_compare_baseline_current_window_preflight_blocks_stale_baseline(tmp_pat
         diagnostic_only=False,
     )
 
-    assert out is not None
-    assert out["reason"] == "compare_baseline_as_of_date_mismatch_preflight"
-    assert out["current_as_of_date"] == "2026-06-22"
-    assert out["mismatches"][0]["compare_baseline_as_of_date"] == "2026-06-20"
+    assert out is None
 
 
 def test_resolve_compare_baseline_manifest_metadata_reads_optuna_trial_run_id(
@@ -477,7 +500,7 @@ def test_resolve_compare_baseline_manifest_metadata_reads_optuna_trial_run_id(
     assert as_of_date == "2026-07-03"
 
 
-def test_build_training_preflight_or_blocked_short_circuits_on_stale_compare_baseline(
+def test_build_training_preflight_or_blocked_allows_older_model_for_current_replay(
     tmp_path, monkeypatch
 ) -> None:
     from tools import run_rl_training_from_schedule as mod
@@ -508,10 +531,8 @@ def test_build_training_preflight_or_blocked_short_circuits_on_stale_compare_bas
         compare_baseline_map={"stable": "rl_stable_old_001"},
     )
 
-    assert blocked is not None
-    assert blocked["reason"] == "compare_baseline_as_of_date_mismatch_preflight"
-    assert training_preflight["status"] == "blocked"
-    assert training_preflight["summary"]["market_env_status"] == "blocked_compare_baseline_preflight"
+    assert blocked is None
+    assert training_preflight["status"] != "blocked"
 
 
 def test_build_training_preflight_or_blocked_blocks_invalid_curriculum_window_design(

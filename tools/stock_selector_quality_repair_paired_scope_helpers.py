@@ -6,7 +6,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
+from share.contracts.model_version_contracts import (
+    STOCK_SELECTION_LGBM_FEATURE_SET_VERSION,
+    STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
+)
 from tools.stock_selector_quality_repair_presets import (
     PAIRED_CONTROL_BASELINE_ROLE,
     PAIRED_CONTROL_DELTA_ROLE_TARGETS,
@@ -20,6 +23,9 @@ from tools.stock_selector_quality_repair_presets import (
     _normalize_trader_types,
     _paired_control_target_traders_for_role,
     _scope_node_has_delta,
+)
+from zservices.training.lgbm_training_runtime_ranker_config import (
+    _default_formal_v11_feature_scope_spec_by_trader,
 )
 
 
@@ -119,6 +125,19 @@ def _build_shared_scope_by_trader(trader_types: list[str]) -> dict[str, dict[str
     return {str(trader_type): _build_shared_scope_node() for trader_type in trader_types}
 
 
+def _build_formal_current_scope_by_trader(trader_types: list[str]) -> dict[str, dict[str, Any]]:
+    """Reuse the training runtime's formal scope contract for label-only pairs."""
+    formal_spec = _default_formal_v11_feature_scope_spec_by_trader(
+        trader_types=list(trader_types),
+        feature_set_version=STOCK_SELECTION_LGBM_FEATURE_SET_VERSION,
+    )
+    by_trader = _as_dict(formal_spec.get("by_trader"))
+    return {
+        str(trader_type): _normalize_scope_node(_as_dict(by_trader.get(str(trader_type))))
+        for trader_type in trader_types
+    }
+
+
 def _ignored_non_target_scope_overrides(
     *,
     raw_by_trader: dict[str, dict[str, Any]],
@@ -148,12 +167,14 @@ def _resolve_paired_control_effective_scope_by_trader(
     target_trader: str,
     normalized_traders: list[str],
     raw_by_trader: dict[str, dict[str, Any]],
+    scope_delta_base: str,
 ) -> tuple[dict[str, dict[str, Any]], list[str]]:
-    if (
-        role == PAIRED_CONTROL_BASELINE_ROLE
-        or role in PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES
-        or role in PAIRED_CONTROL_FEATURE_SET_DELTA_ROLES
-    ):
+    if role == PAIRED_CONTROL_BASELINE_ROLE:
+        if scope_delta_base == "formal_current":
+            return _build_formal_current_scope_by_trader(normalized_traders), sorted(raw_by_trader.keys())
+        return _build_shared_scope_by_trader(normalized_traders), sorted(raw_by_trader.keys())
+
+    if role in PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES or role in PAIRED_CONTROL_FEATURE_SET_DELTA_ROLES:
         return _build_shared_scope_by_trader(normalized_traders), sorted(raw_by_trader.keys())
 
     if role in PAIRED_CONTROL_LABEL_DELTA_ROLE_TARGETS or role in PAIRED_CONTROL_MULTI_LABEL_DELTA_ROLE_TARGETS:
@@ -162,10 +183,10 @@ def _resolve_paired_control_effective_scope_by_trader(
             target_traders=target_traders,
             normalized_traders=normalized_traders,
         )
-        return _build_shared_scope_by_trader(normalized_traders), _ignored_non_target_scope_overrides(
-            raw_by_trader=raw_by_trader,
-            target_traders=target_traders,
-        )
+        # A label-only pair must retain the exact current serving scope.  Otherwise
+        # an experiment that claims to change only labels silently becomes a feature
+        # experiment as well.
+        return _build_formal_current_scope_by_trader(normalized_traders), sorted(raw_by_trader.keys())
 
     if role not in PAIRED_CONTROL_DELTA_ROLE_TARGETS:
         raise ValueError(f"unsupported_paired_control_role:{role}")
@@ -200,6 +221,7 @@ def _build_effective_paired_control_scope_spec(
     }
     scope_evidence_run_ids = _normalize_scope_items(payload.get("scope_evidence_run_ids"))
     provided_note = str(payload.get("scope_decision_note") or "").strip()
+    scope_delta_base = str(payload.get("scope_delta_base") or "").strip()
     run_id = str(paired_control_run_id or payload.get("paired_control_run_id") or "").strip()
     role = str(paired_control_role or payload.get("paired_control_role") or "").strip()
     target_traders = _paired_control_target_traders_for_role(role)
@@ -228,11 +250,16 @@ def _build_effective_paired_control_scope_spec(
         target_trader=target_trader,
         normalized_traders=normalized_traders,
         raw_by_trader=raw_by_trader,
+        scope_delta_base=scope_delta_base,
     )
 
+    default_scope_note = (
+        "label-only roles inherit formal_current"
+        if role in PAIRED_CONTROL_LABEL_DELTA_ROLE_TARGETS or role in PAIRED_CONTROL_MULTI_LABEL_DELTA_ROLE_TARGETS
+        else "non_target_traders_forced_to_shared_scope_for_fair_compare"
+    )
     decision_note = provided_note or (
-        f"paired_control:{role}; target={','.join(target_traders) if target_traders else 'none'}; "
-        "non_target_traders_forced_to_shared_scope_for_fair_compare"
+        f"paired_control:{role}; target={','.join(target_traders) if target_traders else 'none'}; {default_scope_note}"
     )
     effective_spec = {
         "by_trader": effective_by_trader,

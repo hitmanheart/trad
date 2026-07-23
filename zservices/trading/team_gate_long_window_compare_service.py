@@ -30,7 +30,7 @@ import json
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -287,6 +287,8 @@ def _build_selection_runner_context(
     trace_id: str,
     symbol_service_provider: Callable[[], IUnifiedSymbolService],
     stock_pool_factory: StockPoolManagerFactoryLike | None = None,
+    selector_config_override: Mapping[str, object] | None = None,
+    selector_version_id_override: str | None = None,
 ) -> _SelectionRunnerContext:
     from config import get_config_value
     from share.contracts.symbol_service_contracts import SymbolServiceConfig, SymbolSource
@@ -322,21 +324,24 @@ def _build_selection_runner_context(
     selector_config = get_config_value("stock_selector", {})
     if not isinstance(selector_config, dict):
         selector_config = {}
-    selector_version_id = ""
-    try:
-        from zservices.trading.stock_selector_config_registry import load_effective_stock_selector_config
+    selector_version_id = str(selector_version_id_override or "").strip()
+    if isinstance(selector_config_override, Mapping) and selector_config_override:
+        selector_config = dict(selector_config_override)
+    else:
+        try:
+            from zservices.trading.stock_selector_config_registry import load_effective_stock_selector_config
 
-        selector_config, resolved_version_id = load_effective_stock_selector_config(
-            selector_config,
-            env_tag="global",
-        )
-        selector_version_id = str(resolved_version_id or "")
-    except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as exc:
-        logger.warning(
-            "Team Gate replay 加载 StockSelector 配置版本失败，将继续使用基础配置: %s [trace_id=%s]",
-            exc,
-            trace_id,
-        )
+            selector_config, resolved_version_id = load_effective_stock_selector_config(
+                selector_config,
+                env_tag="global",
+            )
+            selector_version_id = str(resolved_version_id or "")
+        except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as exc:
+            logger.warning(
+                "Team Gate replay 加载 StockSelector 配置版本失败，将继续使用基础配置: %s [trace_id=%s]",
+                exc,
+                trace_id,
+            )
 
     return _SelectionRunnerContext(
         universe=universe,
@@ -572,6 +577,8 @@ def _replay_stock_selection_history_for_days(
     progress_path: Path | None,
     symbol_service_provider: Callable[[], IUnifiedSymbolService],
     stage_input_fingerprint: str | None = None,
+    selector_config_override: Mapping[str, object] | None = None,
+    selector_version_id_override: str | None = None,
 ) -> JsonDict:
     """在 Team Gate 内部复用正式 SL 选股链写历史快照，避免继续依赖退役 MOE service。"""
     t0 = time.perf_counter()
@@ -580,6 +587,8 @@ def _replay_stock_selection_history_for_days(
     runner_ctx = _build_selection_runner_context(
         trace_id=trace_id,
         symbol_service_provider=symbol_service_provider,
+        selector_config_override=selector_config_override,
+        selector_version_id_override=selector_version_id_override,
     )
     selector_version_id = str(getattr(runner_ctx, "selector_version_id", "") or "")
     errors: list[JsonDict] = []

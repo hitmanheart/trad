@@ -2780,8 +2780,8 @@ def slice_shared_ranker_dataset_parts_to_exact_request(
         "future_max_drawdown_parts": {split: {} for split in ("train", "val", "test")},
     }
     industry_by_symbol = {str(key): str(value) for key, value in _dict_str_any(stats.get("industry_by_symbol")).items()}
-    if bool(cfg.industry_neutral_label) and not industry_by_symbol:
-        return None
+    # Missing industry facts are a deterministic no-op in
+    # neutralize_labels_by_industry, matching the source fact scan.
 
     for source_split in ("train", "val", "test"):
         x_groups = _list_any(parts_x.get(source_split))

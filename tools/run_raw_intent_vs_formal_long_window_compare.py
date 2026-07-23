@@ -60,7 +60,9 @@ def _repo_path(raw_path: object) -> Path:
 
 def _safe_float(value: object) -> float | None:
     try:
-        return float(value) if value is not None else None
+        if not isinstance(value, (int, float, str)) or isinstance(value, bool):
+            return None
+        return float(value)
     except (TypeError, ValueError, OverflowError):
         return None
 
@@ -169,6 +171,56 @@ def _parse_traders(raw: str) -> list[str]:
     return list(dict.fromkeys(selected))
 
 
+def _extract_fair25d_window_days(*, offline: Mapping[str, object], traders: list[str]) -> tuple[str, str]:
+    """Read the frozen evaluator window instead of inferring it from replay plan directories."""
+    offline_results = _dict_or_empty(offline.get("results"))
+    windows: set[tuple[str, str]] = set()
+    for trader in traders:
+        row = _dict_or_empty(offline_results.get(f"{trader}__25"))
+        start = str(row.get("window_start") or "").strip()
+        end = str(row.get("window_end") or "").strip()
+        if not start or not end or start > end:
+            raise RuntimeError(f"fair25d_offline_eval_window_missing:{trader}")
+        windows.add((start, end))
+    if len(windows) != 1:
+        raise RuntimeError("fair25d_offline_eval_window_not_shared")
+    return next(iter(windows))
+
+
+def _validate_fair25d_plan_layout(
+    *,
+    all_plan_days: list[str],
+    window_start: str,
+    window_end: str,
+    seed_path: Path,
+    rolling_account: Mapping[str, object],
+) -> tuple[list[str], int]:
+    """Accept the frozen 25 execution-day account layout, including its optional seed-day plan."""
+    plan_days = [day for day in all_plan_days if window_start <= day <= window_end]
+    seed_day = seed_path.name.split("_account_snapshot", 1)[0]
+    if len(plan_days) == 25:
+        return plan_days, 25
+    if len(plan_days) != 26 or not plan_days or plan_days[0] != seed_day:
+        raise RuntimeError("fair25d_plan_days_must_be_25_execution_days")
+
+    execution_days_raw = rolling_account.get("execution_days")
+    if not isinstance(execution_days_raw, list):
+        raise RuntimeError("fair25d_seed_plan_execution_days_missing")
+    execution_days = [
+        str(_dict_or_empty(item).get("execution_date") or "").strip()
+        for item in execution_days_raw
+        if isinstance(item, Mapping)
+    ]
+    execution_day_count = _safe_float(rolling_account.get("execution_day_count"))
+    if (
+        execution_day_count != 25.0
+        or len(execution_days) != 25
+        or execution_days != plan_days[1:]
+    ):
+        raise RuntimeError("fair25d_seed_plan_execution_days_invalid")
+    return plan_days, 25
+
+
 def _load_fair25d_reference(replay_path: Path, traders: list[str]) -> dict[str, object]:
     replay = _read_json_dict(replay_path)
     if str(replay.get("status") or "") != "ok":
@@ -188,16 +240,24 @@ def _load_fair25d_reference(replay_path: Path, traders: list[str]) -> dict[str, 
     initial_value = _safe_float(seed.get("current_portfolio_value"))
     if initial_cash != 200000.0 or initial_value != 200000.0:
         raise RuntimeError("fair25d_seed_must_be_200k")
-    days_info = _dict_or_empty(results.get("effective_plan_days"))
-    days = [str(day) for day in days_info.get("sample", []) if str(day)]
-    if int(days_info.get("count") or 0) != 25 or len(days) < 10:
-        raise RuntimeError("fair25d_effective_plan_days_invalid")
-    days = sorted(path.name for path in plan_root.iterdir() if path.is_dir() and (path / "trading_plan_stable.json").exists())
-    if len(days) != 25:
-        raise RuntimeError("fair25d_plan_days_must_be_25")
     offline_path = _extract_offline_eval_path(results)
     offline = _read_json_dict(offline_path)
-    if str(offline.get("window_end") or "") != str(days[-1]):
+    window_start, window_end = _extract_fair25d_window_days(offline=offline, traders=traders)
+    all_plan_days = sorted(
+        path.name for path in plan_root.iterdir() if path.is_dir() and (path / "trading_plan_stable.json").exists()
+    )
+    days, execution_day_count = _validate_fair25d_plan_layout(
+        all_plan_days=all_plan_days,
+        window_start=window_start,
+        window_end=window_end,
+        seed_path=seed_path,
+        rolling_account=rolling,
+    )
+    seed_day = seed_path.name.split("_account_snapshot", 1)[0]
+    outside_days = [day for day in all_plan_days if day not in days]
+    if outside_days and outside_days != [seed_day]:
+        raise RuntimeError("fair25d_plan_days_outside_frozen_window")
+    if str(offline.get("window_end") or "") != window_end or days[0] != window_start or days[-1] != window_end:
         raise RuntimeError("fair25d_offline_eval_window_mismatch")
     current = _dict_or_empty(results.get("current_incumbents_snapshot"))
     selector_id = str(_dict_or_empty(current.get("stock_selector")).get("version_id") or "").strip()
@@ -225,9 +285,11 @@ def _load_fair25d_reference(replay_path: Path, traders: list[str]) -> dict[str, 
         "account_snapshot_root": account_root.as_posix(),
         "seed_snapshot_path": seed_path.as_posix(),
         "offline_eval_path": offline_path.as_posix(),
-        "window_start": days[0],
-        "window_end": days[-1],
+        "window_start": window_start,
+        "window_end": window_end,
         "plan_days": days,
+        "execution_day_count": execution_day_count,
+        "seed_plan_day": seed_day if outside_days else "",
         "selector_version_id": selector_id,
         "rl_artifact_id_by_trader": {
             trader: str(_dict_or_empty(incumbent_rows.get(trader)).get("artifact_id") or "")
@@ -251,7 +313,10 @@ def generate_fair25d_raw_formal_attribution(
     reference = _load_fair25d_reference(replay_path, selected)
     offline = _dict_or_empty(reference.pop("offline"))
     rows: dict[str, object] = {}
-    plan_days = [str(day) for day in reference["plan_days"]]
+    plan_days_raw = reference.get("plan_days")
+    if not isinstance(plan_days_raw, list) or not all(isinstance(day, str) for day in plan_days_raw):
+        raise RuntimeError("fair25d_reference_plan_days_invalid")
+    plan_days = list(plan_days_raw)
     for trader in selected:
         trader_root = output_root / "raw_intent" / trader
         adapter = build_raw_trader_plan_sandbox(
@@ -261,7 +326,7 @@ def generate_fair25d_raw_formal_attribution(
             end_date=str(reference["window_end"]),
             source_trader_type=trader,
         )
-        if int(_dict_or_empty(adapter.get("counts")).get("written") or 0) != 25:
+        if _safe_float(_dict_or_empty(adapter.get("counts")).get("written")) != float(len(plan_days)):
             raise RuntimeError(f"raw_adapter_plan_coverage_invalid:{trader}")
         raw_report = generate_paper_trading_last_report(
             plan_root=trader_root.as_posix(),

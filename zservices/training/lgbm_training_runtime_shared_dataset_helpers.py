@@ -470,8 +470,8 @@ def _try_reencode_cached_multi_horizon_dataset_parts(
     if not parts_x or not group_symbols or not future_return_parts or not future_max_drawdown_parts:
         return None
     industry_by_symbol = {str(k): str(v) for k, v in _as_dict(cached_stats.get("industry_by_symbol")).items()}
-    if bool(getattr(cfg, "industry_neutral_label", False)) and not industry_by_symbol:
-        return None
+    # With no industry facts, the original label builder also leaves every
+    # label unchanged. Replaying that no-op is equivalent and needs no rescan.
     parts_x_out: dict[str, list[np.ndarray]] = {"train": [], "val": [], "test": []}
     parts_y_out: dict[str, list[np.ndarray]] = {"train": [], "val": [], "test": []}
     group_symbols_out: dict[str, list[list[str]]] = {"train": [], "val": [], "test": []}
@@ -623,7 +623,25 @@ def _try_slice_cached_exact_split_fact_parts(
     requested_payload = dict(requested_key_payload)
     source_ranges = _as_dict(cached_payload.pop("exact_date_ranges", None))
     target_ranges = _as_dict(requested_payload.pop("exact_date_ranges", None))
-    if not source_ranges or not target_ranges or cached_payload != requested_payload:
+    cached_feature_cols = [str(col) for col in _as_list(cached_payload.pop("feature_cols", None)) if str(col).strip()]
+    requested_feature_cols = [
+        str(col) for col in _as_list(requested_payload.pop("feature_cols", None)) if str(col).strip()
+    ]
+    cached_payload.pop("feature_set_version", None)
+    requested_payload.pop("feature_set_version", None)
+    # Exact split containment below is the authoritative time-boundary check.
+    # A prequential fact seed intentionally has a later source end than an
+    # earlier fold, so retaining this derived upper bound would force a
+    # duplicate all-market scan despite compatible immutable facts.
+    cached_payload.pop("end_yyyymmdd", None)
+    requested_payload.pop("end_yyyymmdd", None)
+    if (
+        not source_ranges
+        or not target_ranges
+        or cached_payload != requested_payload
+        or not requested_feature_cols
+        or not set(requested_feature_cols).issubset(set(cached_feature_cols))
+    ):
         return None
     for split in ("train", "val", "test"):
         source = _as_dict(source_ranges.get(split))
@@ -657,30 +675,41 @@ def _try_slice_cached_exact_split_fact_parts(
         source_label_family = str(source_config.get("label_family") or "").strip()
         target_label_family = str(getattr(raw_request.cfg, "label_family", "") or "").strip()
         label_reencode_required = source_label_family != target_label_family
+        source_feature_cols = [str(col) for col in _as_list(source_parts.get("feature_cols")) if str(col).strip()]
+        requested_feature_cols = [
+            str(col) for col in _as_list(getattr(raw_request.cfg, "feature_cols", [])) if str(col).strip()
+        ]
+        feature_projection_required = source_feature_cols != requested_feature_cols
+        source_cfg_updates = {
+            key: source_config[key]
+            for key in (
+                "label_version",
+                "label_family",
+                "entry_delay_days",
+                "horizon_days",
+                "commission",
+                "slippage",
+                "risk_adjusted_label",
+                "risk_adjusted_epsilon",
+                "industry_neutral_label",
+                "tail_risk_threshold",
+                "allow_experimental_multi_horizon_label",
+            )
+            if key in source_config
+        }
+        if feature_projection_required:
+            source_cfg_updates["feature_cols"] = tuple(source_feature_cols)
+            source_cfg_updates["feature_set_version"] = str(source_config.get("feature_set_version") or "")
         slice_request = raw_request
-        if label_reencode_required:
+        if label_reencode_required or feature_projection_required:
             if not (
-                is_multi_horizon_ranker_label_family(source_label_family)
-                and is_multi_horizon_ranker_label_family(target_label_family)
+                not label_reencode_required
+                or (
+                    is_multi_horizon_ranker_label_family(source_label_family)
+                    and is_multi_horizon_ranker_label_family(target_label_family)
+                )
             ):
                 return None
-            source_cfg_updates = {
-                key: source_config[key]
-                for key in (
-                    "label_version",
-                    "label_family",
-                    "entry_delay_days",
-                    "horizon_days",
-                    "commission",
-                    "slippage",
-                    "risk_adjusted_label",
-                    "risk_adjusted_epsilon",
-                    "industry_neutral_label",
-                    "tail_risk_threshold",
-                    "allow_experimental_multi_horizon_label",
-                )
-                if key in source_config
-            }
             if not source_cfg_updates:
                 return None
             slice_request = SharedTraderDatasetRequest(
@@ -708,6 +737,16 @@ def _try_slice_cached_exact_split_fact_parts(
             parts, stats = reencoded
             stats["cache_exact_split_fact_slice"] = True
             stats["cache_exact_split_label_reencoded"] = True
+        elif feature_projection_required:
+            projected = _try_project_cached_features_with_existing_labels(
+                request=raw_request,
+                cached_parts=parts,
+                cached_stats=stats,
+            )
+            if projected is None:
+                return None
+            parts, stats = projected
+            stats["cache_exact_split_feature_projected"] = True
         resolved_parts[trader_type] = parts
         resolved_stats[trader_type] = stats
     return resolved_parts, resolved_stats

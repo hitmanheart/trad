@@ -28,7 +28,7 @@
 ## 3. 固定实验流程
 
 - 入口：`tools/run_stock_selector_quality_repair.py`
-- 公平验证：使用 paired-control，同一批考题只改一个因子范围或标签语义。
+- 公平验证：使用 paired-control，同一批考题只改一个因子范围或标签语义。标签 A/B 必须继承当前正式的 trader-specific feature scope；`baseline_shared` 仅是配对基线角色名，不得把 v11.1 正式 scope 静默降回共享输入。若基线需要 formal current scope，request 必须显式声明 `scope_delta_base=formal_current`。
 - 判断指标：看 `final_score_layer.by_trader[*].weighted_total_score`、top10 多周期收益、正收益率、回撤和换票方向。
 - 机器矩阵：实验结论必须写入 `runtime_data/stock_selector_factor_matrix.json`。
 - 生产动作：只有 `shared_scope / per_trader_scope / per_trader_label_version` 且证据足够时，才允许写正式 selector registry。
@@ -99,6 +99,9 @@
   - 旧结论（已退休）：`pair_20260721_explorer_short_confirmation_20260720_r3_split42` 只有一个成熟 test 切片（5 个信号日），其 60d 恶化不能再作为当前判断依据。
   - 最新研究结论：`explorer_short_confirmation_prequential_20260722_v3_wide_cache` 用同一冻结事实、6m 训练窗、双 embargo 与四个相邻历史考试周（2026-03-23 至 2026-04-17，共 19 个成熟信号日）复现。候选相对正式 current 标签在 5d/10d/20d/60d 的平均后验收益增量分别约 `+0.23/+0.33/+1.02/+2.12` 个百分点；Top10 的 60d 平均最大回撤约从 `47.93%` 降至 `39.72%`，最坏回撤约从 `97.64%` 降至 `64.88%`。四折共享一次宽事实扫描，后续均命中精确日期切片；candidate 标签已重新编码，未继承 baseline rank 标签。
   - 当前状态：`research_evidence_positive_not_adopted`。该结果推翻“短标签必然伤害 60d 尾部”的旧判断，但仍只是 selector research evidence，不能 `auto_adopt`、写 registry 或直接构成生产晋级。其后 explorer RL 研究的训练阶段已具备 25d 覆盖和24至25个有效信号日，排除了“短标签只有5个成熟日所以不能训”的旧说法；但其 formal sidecar 错回退到旧 selector 历史，不能据此宣称 3 个 scratch challenger 已公平输给 incumbent。修复同源 sidecar 后，仍须保持 selector 与 RL 单变量：先以冻结 current-selector 重跑最小 paired evidence，再归因候选池到正式选入/入场的损耗并决定下一轮。
+  - 2026-07-23 当前日期短确认 r2：`explorer_short_confirmation_current_20260723_r2` 的 baseline 与 candidate 都被研究编排错误强制为 `shared_scope_all_traders`，使 explorer 错读 `relative_strength_20d / volume_ratio_10d`。其 `-2.19pct` Top10 差值只可保留为非正式范围下的历史诊断，状态为 `invalid_nonformal_feature_scope`，不得否定四折 prequential 正向证据、不得作为不 adopt 或不启动后续同源验证的依据。
+  - 2026-07-23 正确口径 r3：`explorer_short_confirmation_current_20260723_r3` 在 `as_of=2026-07-17`、相同 6m/1m/1m 切分、42d 衰减、LGBM 参数和 68 个实际特征列下完成配对。两侧均为 `explorer_v11_1_structure_plus_energy_v1`，且均排除 stable 专用热度字段；唯一变量为标签版本。candidate 的加权 Top10 后验从 `-0.53%` 升至 `+0.43%`，增量 `+0.96pct`；加权综合分从 `-0.47%` 升至 `-0.04%`，增量 `+0.42pct`，均超过材料性阈值。
+  - 2026-07-23 r3 同源计划层反证：两侧各用自己的冻结 manifest 重建 `2026-06-12` 至 `2026-07-17` 25 个交易日快照，并用同一冻结 RL registry、20 万研究种子账户、`equal_seat` 和 formal-current 计划链回放。candidate 虽把有效信号日从 baseline 的 `15` 增至 `20`，但费后计划收益为 `-1.53%`、最大回撤 `-1.78%`，差于 baseline 的门禁前原始值 `-1.22%`、`-1.44%`；baseline 因有效信号不足不构成正式赢家，但足以否定 candidate 的正向传导。机会边界同样反对 candidate：oracle 仅作不可交易上界，candidate/baseline 为 `45.31%/48.79%`；formal selected fixed-hold 为 `-11.41%/-6.93%`；formal signal clone 为 `-7.02%/-3.83%`；capture rate 为 `-15.49%/-7.84%`。这表明候选集合本身已变弱，不是单纯下游压制。状态改为 `rejected_same_window_plan_layer`：不得 adopt、写 registry、据此启动 explorer RL 或原样重跑；未来仅在新市场窗口或出现不同机制性假设时，才可再做新的单变量对照。
 - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`
 - 当前正式矩阵：`runtime_data/stock_selector_factor_matrix.json`
 - 当前正式版本读法：以 registry 的 `current` 和 metadata 为准，不以旧 manifest 文件存在状态为准。
@@ -108,7 +111,7 @@
 | 实验ID | 对象 | 当前结论 | 生产动作 |
 |---|---|---|---|
 | `pair_20260416_fscope_t_retry_20260416_1958` | `trend` 删除 5 个历史高噪声旧股性因子 | `per_trader_scope` | 已进入 `trend` 生产 |
-| `FScope-E` | `explorer` 简单删除 `amplitude_mean_20d` | `rejected_do_not_adopt` | 不 adopt；不得重复简单删 amplitude |
+| `FScope-E` | `explorer` 在 current formal scope 上仅删除 `amplitude_mean_20d` | `current_retest_negative_do_not_repeat_as_default` | 历史拒绝后已按当前市场线索完成一次严格四折 prequential 复测（`explorer_fscope_e_prequential_20260723_cachefix_v7`）。四折同窗下，候选平均 5d 后验收益与相对等权超额均比 incumbent 低约 0.019 个百分点；仅一折改善，未形成结构性正向。候选保留 explorer 对 stable 专用热度字段的正式排除，实际特征差集仅为 amplitude。不得 adopt、不得据此启动 RL；只有提出不同业务假设和不同最小变量时才可重新立题。 |
 | `FScope-O` | `opportunistic` 简单删除 `amplitude_mean_20d` | `rejected_do_not_adopt` | 不 adopt；不得重复简单删 amplitude |
 | `pair_20260423_fscope_s_priority_repair` | `stable` 删除 `crash_tail_ratio_20d` | `rejected_do_not_adopt` | 不 adopt；不得重复同 preset |
 | `label_e_repair_tail_guard_008` | `explorer` 修复尾部阈值标签 | `rejected_do_not_adopt` | 不 adopt；不得作为轻量修法重复跑 |
@@ -120,6 +123,8 @@
 | `pair_20260702_explorer_repair_horizon_confirmation_goal` | `explorer` 多周期修复确认标签运行时补证 | `targeted_adopted_h5` | 当前多周期标签已进入正式 current；历史 fixed-pool 结果仍不能替代带真实权重或风险约束差异的标签 A/B |
 | `pair_20260716_explorer_horizon_label_current_asof20260715` | `explorer` 多周期修复确认标签运行时补证 | `invalid_no_effective_label_delta` | baseline 与 candidate 的最终标签 family、industry neutral、epsilon、tail threshold 完全一致；差异只能视为训练方差，不得作正向证据或启动 RL |
 | `selector_explorer_repair_short_confirmation_v1` | `explorer` 更早修复确认 | `research_evidence_positive_not_adopted` | 四折 prequential 显示短中长期后验与 60d 回撤均优于正式标签；仅作为 selector research evidence，未 adopt、未启动生产 RL |
+| `explorer_short_confirmation_current_20260723_r2` | `explorer` 当前日期短确认标签 A/B | `invalid_nonformal_feature_scope` | 两侧错误使用共享 scope；保留追溯，不得用于 adopt、RL 启动或反证 |
+| `explorer_short_confirmation_current_20260723_r3` | `explorer` 当前日期短确认标签 A/B | `rejected_same_window_plan_layer` | Top10 `+0.96pct`、综合分 `+0.42pct` 未传导；同源 formal 25d 与机会边界均差于 baseline，禁止 adopt/RL |
 | `pair_20260423_selector_stable_compounding_quality_floor_v1_priority_repair` | `stable` 多周期复利收益地板标签 | `per_trader_label_version` | 历史正向；当前正式 stable 已由 S7 替换 |
 | `selector_stable_compounding_consistency_v1` | `stable` 中长复利一致性标签 | `rejected_do_not_adopt` | 不 adopt；不得重复同 preset |
 | `selector_stable_drawdown_aware_compounding_quality_v2` | `stable` 回撤感知复利质量复测 | `mixed_negative_do_not_adopt` | 不 adopt |
@@ -146,7 +151,7 @@
   - `selector_explorer_repair_horizon_confirmation_v1`：已进入 explorer 正式 current；旧 `structural_repair_v1` 仅保留历史证据，不得当作线上模型。
 - 已证伪或不得默认重复的路线：
   - `FScope-S / stable_minus_crash_tail_v2`
-  - `FScope-O / FScope-E` 简单删 `amplitude_mean_20d`
+  - `FScope-O / FScope-E` 简单删 `amplitude_mean_20d`；FScope-E 已在当前市场严格复测仍未通过，除非有不同业务假设，不得重复
   - `label_e_repair_tail_guard_008`
   - `label_o_tail_guard_007`
   - `selector_opportunistic_executable_quality_breakout_v1`

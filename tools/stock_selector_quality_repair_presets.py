@@ -139,6 +139,7 @@ def _build_feature_scope_experiment_preset(
             },
             "scope_evidence_run_ids": [str(item) for item in list(scope_evidence_run_ids)],
             "scope_decision_note": str(scope_decision_note),
+            "scope_delta_base": "formal_current",
         },
         "experiment_note": str(experiment_note),
     }
@@ -662,6 +663,9 @@ def _normalize_feature_scope_spec_by_trader(payload: dict[str, Any] | None) -> d
     paired_control_role = str(raw.get("paired_control_role") or "").strip()
     if paired_control_role:
         out["paired_control_role"] = paired_control_role
+    scope_delta_base = str(raw.get("scope_delta_base") or "").strip()
+    if scope_delta_base:
+        out["scope_delta_base"] = scope_delta_base
     return out
 
 
@@ -697,6 +701,9 @@ def _merge_feature_scope_specs(
     paired_control_role = str(overlay_norm.get("paired_control_role") or base_norm.get("paired_control_role") or "").strip()
     if paired_control_role:
         out["paired_control_role"] = paired_control_role
+    scope_delta_base = str(overlay_norm.get("scope_delta_base") or base_norm.get("scope_delta_base") or "").strip()
+    if scope_delta_base:
+        out["scope_delta_base"] = scope_delta_base
     return out
 
 
@@ -930,6 +937,7 @@ def _resolve_feature_scope_experiment(
         "by_trader": filtered_preset_by_trader,
         "scope_evidence_run_ids": list(preset_spec.get("scope_evidence_run_ids") or []),
         "scope_decision_note": str(preset_spec.get("scope_decision_note") or "").strip(),
+        "scope_delta_base": str(preset_spec.get("scope_delta_base") or "").strip(),
     }
     merged_spec = _merge_feature_scope_specs(filtered_preset_spec, manual_spec)
     return {

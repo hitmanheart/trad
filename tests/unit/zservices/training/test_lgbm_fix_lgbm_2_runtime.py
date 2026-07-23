@@ -9,7 +9,7 @@ from __future__ import annotations
 import errno
 import json
 import pickle
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -1828,6 +1828,38 @@ def test_partial_quality_snapshot_cannot_replace_shared_latest_pointer() -> None
     )
 
 
+def test_feature_scope_experiment_adds_to_formal_v11_1_scope() -> None:
+    from zservices.training.lgbm_training_runtime_ranker_config import (
+        _default_formal_v11_feature_scope_spec_by_trader,
+        _merge_feature_scope_spec_with_formal_baseline,
+    )
+
+    formal_scope = _default_formal_v11_feature_scope_spec_by_trader(
+        trader_types=["explorer"],
+        feature_set_version="stock_selection_features_v11_1_energy_profile_trader_specific",
+    )
+    merged = _merge_feature_scope_spec_with_formal_baseline(
+        trader_types=["explorer"],
+        formal_baseline=formal_scope,
+        experiment_overlay={
+            "by_trader": {
+                "explorer": {
+                    "scope_id": "explorer_minus_amplitude_watch_v1",
+                    "excluded_features": ["amplitude_mean_20d"],
+                }
+            }
+        },
+    )
+
+    explorer = _require_dict(_require_dict(merged["by_trader"])["explorer"])
+    assert explorer["scope_id"] == "explorer_minus_amplitude_watch_v1"
+    assert set(_require_str_list(explorer["excluded_features"])) == {
+        "amplitude_mean_20d",
+        "relative_strength_20d",
+        "volume_ratio_10d",
+    }
+
+
 def test_train_lgbm_runtime_can_exclude_stock_behavior_group_for_repair_scope(tmp_path, monkeypatch) -> None:
     import zservices.data.stock_behavior_runtime as stock_behavior_runtime
     import zservices.training.lgbm_training_runtime as runtime_mod
@@ -2827,6 +2859,7 @@ def test_paired_control_shared_dataset_cache_reencodes_multi_horizon_label_witho
         SharedTraderDatasetRequest,
         SSOTRankerDatasetConfig,
     )
+    import zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service as dataset_service
 
     runtime_dir = tmp_path / "runtime_data"
     cache_root = tmp_path / "cache"
@@ -3303,6 +3336,8 @@ def test_exact_oos_fact_slice_reencodes_multi_horizon_label_delta(tmp_path, monk
 
 def test_paired_control_shared_dataset_cache_projects_wide_feature_view_without_rebuild(tmp_path, monkeypatch) -> None:
     import zservices.training.lgbm_training_runtime as runtime_mod
+    import zservices.training.lgbm_training_runtime_shared_dataset_helpers as shared_helpers
+    from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as dataset_service
     from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
         SharedTraderDatasetRequest,
         SSOTRankerDatasetConfig,
@@ -3312,7 +3347,18 @@ def test_paired_control_shared_dataset_cache_projects_wide_feature_view_without_
     cache_root = tmp_path / "cache"
     monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(cache_root))
 
-    def _cfg(feature_cols: tuple[str, ...], feature_set_version: str) -> SSOTRankerDatasetConfig:
+    def _cfg(
+        feature_cols: tuple[str, ...],
+        feature_set_version: str,
+        *,
+        train_start: str,
+        train_end: str,
+        val_start: str,
+        val_end: str,
+        test_start: str,
+        test_end: str,
+        end_yyyymmdd: str,
+    ) -> SSOTRankerDatasetConfig:
         return SSOTRankerDatasetConfig(
             label_version="label_v7_stable_compounding_quality_floor_v1",
             label_family="stable_compounding_quality_floor_v1",
@@ -3325,22 +3371,45 @@ def test_paired_control_shared_dataset_cache_projects_wide_feature_view_without_
             val_month_end=202502,
             test_month_start=202503,
             test_month_end=202503,
+            train_date_start=train_start,
+            train_date_end=train_end,
+            val_date_start=val_start,
+            val_date_end=val_end,
+            test_date_start=test_start,
+            test_date_end=test_end,
             start_yyyymmdd="20250101",
-            end_yyyymmdd="20250331",
+            end_yyyymmdd=end_yyyymmdd,
         )
-
-    def _encode(values):  # noqa: ANN001
-        return [4 if float(value) > 0.0 else 0 for value in values]
 
     wide_request = SharedTraderDatasetRequest(
         trader_type="stable",
-        cfg=_cfg(("return_5d", "total_mv_log", "structure_pullback_quality"), "wide_feature_set"),
-        encode_relevance=_encode,
+        cfg=_cfg(
+            ("return_5d", "total_mv_log", "structure_pullback_quality"),
+            "wide_feature_set",
+            train_start="2025-01-01",
+            train_end="2025-01-31",
+            val_start="2025-02-01",
+            val_end="2025-02-28",
+            test_start="2025-03-01",
+            test_end="2025-03-31",
+            end_yyyymmdd="20250331",
+        ),
+        encode_relevance=runtime_mod._encode_rank_labels_0_4,
     )
     narrow_request = SharedTraderDatasetRequest(
         trader_type="stable",
-        cfg=_cfg(("return_5d", "total_mv_log"), "narrow_feature_set"),
-        encode_relevance=_encode,
+        cfg=_cfg(
+            ("return_5d", "total_mv_log"),
+            "narrow_feature_set",
+            train_start="2025-01-10",
+            train_end="2025-01-30",
+            val_start="2025-02-10",
+            val_end="2025-02-28",
+            test_start="2025-03-10",
+            test_end="2025-03-20",
+            end_yyyymmdd="20250320",
+        ),
+        encode_relevance=runtime_mod._encode_rank_labels_0_4,
     )
     parts_by_trader: dict[str, object] = {
         "stable": {
@@ -3351,6 +3420,11 @@ def test_paired_control_shared_dataset_cache_projects_wide_feature_view_without_
                 "test": [],
             },
             "parts_y": {"train": [np.asarray([4, 4], dtype=int)], "val": [np.asarray([4, 4], dtype=int)], "test": []},
+            "raw_label_parts": {
+                "train": [np.asarray([0.02, 0.01], dtype=float)],
+                "val": [np.asarray([0.03, 0.02], dtype=float)],
+                "test": [],
+            },
             "group_symbols": {"train": [["000001.SZ", "000002.SZ"]], "val": [["000003.SZ", "000004.SZ"]], "test": []},
             "group_sizes": {"train": [2], "val": [2], "test": []},
             "group_as_of_dates": {"train": ["2025-01-20"], "val": ["2025-02-20"], "test": []},
@@ -3358,42 +3432,71 @@ def test_paired_control_shared_dataset_cache_projects_wide_feature_view_without_
                 "train": {
                     "5d": [np.asarray([0.02, -0.03], dtype=float)],
                     "10d": [np.asarray([0.03, -0.04], dtype=float)],
+                    "12d": [np.asarray([0.035, -0.045], dtype=float)],
                     "20d": [np.asarray([0.04, -0.05], dtype=float)],
                     "60d": [np.asarray([0.08, -0.06], dtype=float)],
                 },
                 "val": {
                     "5d": [np.asarray([0.02, -0.03], dtype=float)],
                     "10d": [np.asarray([0.03, -0.04], dtype=float)],
+                    "12d": [np.asarray([0.035, -0.045], dtype=float)],
                     "20d": [np.asarray([0.04, -0.05], dtype=float)],
                     "60d": [np.asarray([0.08, -0.06], dtype=float)],
                 },
-                "test": {"5d": [], "10d": [], "20d": [], "60d": []},
+                "test": {"5d": [], "10d": [], "12d": [], "20d": [], "60d": []},
             },
             "future_max_drawdown_parts": {
                 "train": {
                     "5d": [np.asarray([0.01, 0.02], dtype=float)],
                     "10d": [np.asarray([0.01, 0.02], dtype=float)],
+                    "12d": [np.asarray([0.015, 0.025], dtype=float)],
                     "20d": [np.asarray([0.02, 0.03], dtype=float)],
                     "60d": [np.asarray([0.03, 0.04], dtype=float)],
                 },
                 "val": {
                     "5d": [np.asarray([0.01, 0.02], dtype=float)],
                     "10d": [np.asarray([0.01, 0.02], dtype=float)],
+                    "12d": [np.asarray([0.015, 0.025], dtype=float)],
                     "20d": [np.asarray([0.02, 0.03], dtype=float)],
                     "60d": [np.asarray([0.03, 0.04], dtype=float)],
                 },
-                "test": {"5d": [], "10d": [], "20d": [], "60d": []},
+                "test": {"5d": [], "10d": [], "12d": [], "20d": [], "60d": []},
             },
         }
     }
-    stats_by_trader: dict[str, object] = {
-        "stable": {
-            "success": True,
-            "config": {"label_family": "stable_compounding_quality_floor_v1"},
-            "splits": {"train": 1, "val": 1, "test": 0},
-            "industry_by_symbol": {},
-        }
-    }
+    source_stats = dataset_service._init_ranker_dataset_stats(
+        cfg=wide_request.cfg,
+        daily_dir=tmp_path,
+        snapshot_days=0,
+        lookahead=dataset_service._effective_label_lookahead_trading_days(cfg=wide_request.cfg),
+        purge_set_days=0,
+        pandera_strictness=dataset_service._PANDERA_WARNING_ONLY,
+    )
+    source_stats.update({"success": True, "splits": {"train": 1, "val": 1, "test": 0}, "industry_by_symbol": {}})
+    stats_by_trader: dict[str, object] = {"stable": source_stats}
+
+    source_slice_request = SharedTraderDatasetRequest(
+        trader_type=narrow_request.trader_type,
+        cfg=replace(
+            narrow_request.cfg,
+            feature_cols=wide_request.cfg.feature_cols,
+            feature_set_version=wide_request.cfg.feature_set_version,
+        ),
+        encode_relevance=narrow_request.encode_relevance,
+        include_splits=narrow_request.include_splits,
+    )
+    exact_slice = dataset_service.slice_shared_ranker_dataset_parts_to_exact_request(
+        source_parts=_require_dict(parts_by_trader["stable"]),
+        source_stats=source_stats,
+        request=source_slice_request,
+    )
+    assert exact_slice is not None
+    projected_slice = shared_helpers._try_project_cached_features_with_existing_labels(
+        request=narrow_request,
+        cached_parts=exact_slice[0],
+        cached_stats=exact_slice[1],
+    )
+    assert projected_slice is not None
 
     runtime_mod._persist_paired_control_shared_dataset_cache(
         runtime_dir=runtime_dir,
@@ -3411,13 +3514,13 @@ def test_paired_control_shared_dataset_cache_projects_wide_feature_view_without_
 
     assert loaded is not None
     loaded_parts, loaded_stats, event = loaded
-    assert event["status"] == "hit_projected_feature_view"
-    assert event["projected_feature_view"] is True
+    assert event["status"] == "hit_exact_split_fact_slice"
     stable_parts = _require_dict(loaded_parts["stable"])
     parts_x = _require_dict(stable_parts["parts_X"])
     train_parts = _require_list(parts_x["train"])
     stable_stats = _require_dict(loaded_stats["stable"])
     assert stable_parts["feature_cols"] == ["return_5d", "total_mv_log"]
+    assert stable_stats["cache_exact_split_feature_projected"] is True
     assert _require_array(train_parts[0]).shape == (2, 2)
     np.testing.assert_allclose(_require_array(train_parts[0])[0], np.asarray([0.01, 10.0]))
     assert _require_dict(stable_stats["config"])["feature_set_version"] == "narrow_feature_set"

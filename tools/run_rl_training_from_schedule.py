@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from config.path_manager import get_path_manager
-from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL, get_rl_observation_schema_lifecycle
 from tools import rl_training_schedule_batch_helpers as _rl_training_schedule_batch_helpers
 from tools.rl_formal_batch_runner import ResidualTrainingProcessesError, run_trader_batches
 from tools.rl_training_schedule_audit_helpers import (
@@ -742,7 +742,6 @@ def _build_compare_baseline_current_window_preflight(
     current_as_of_date = str(as_of_date or "").strip()
     if not current_as_of_date:
         return None
-    mismatches: list[dict[str, str]] = []
     missing_identity: list[dict[str, str]] = []
     for trader in list(traders or []):
         trader_cfg = sched.get(str(trader)) if isinstance(sched.get(str(trader)), dict) else {}
@@ -763,17 +762,6 @@ def _build_compare_baseline_current_window_preflight(
                 }
             )
             continue
-        if str(baseline_as_of_date) == str(current_as_of_date):
-            continue
-        mismatches.append(
-            {
-                "trader_type": str(trader),
-                "compare_baseline_run_id": str(run_id),
-                "compare_baseline_manifest_path": str(manifest_path),
-                "compare_baseline_as_of_date": str(baseline_as_of_date),
-                "current_as_of_date": str(current_as_of_date),
-            }
-        )
     if missing_identity:
         return {
             "status": "blocked",
@@ -785,17 +773,10 @@ def _build_compare_baseline_current_window_preflight(
                 "否则不允许继续沿用该 baseline 进入当前窗口训练。"
             ),
         }
-    if mismatches:
-        return {
-            "status": "blocked",
-            "reason": "compare_baseline_as_of_date_mismatch_preflight",
-            "current_as_of_date": str(current_as_of_date),
-            "mismatches": mismatches,
-            "note": (
-                "显式 compare baseline 必须与当前训练窗口同日；"
-                "旧 baseline summary 不允许进入当前训练 compare 链。"
-            ),
-        }
+    # A baseline artifact may have been trained on an earlier date.  The formal
+    # sidecar replays it on the challenger's current frozen window and overwrites
+    # compare_baseline_as_of_date with that replay date before registry gating.
+    # Rejecting it here would incorrectly prevent valid current-window evidence.
     return None
 
 
@@ -970,10 +951,15 @@ def _build_trader_plan_context(
         explicit_candidate_selector_version_id = str(
             getattr(args, "formal_candidate_selector_version_id", "") or ""
         ).strip()
+        explicit_candidate_snapshot_root = str(
+            getattr(args, "formal_reference_selector_snapshot_root", "") or ""
+        ).strip()
         if bool(explicit_candidate_snapshot_path) != bool(explicit_candidate_selector_version_id):
             raise ValueError(
                 "formal_candidate_snapshot_path_and_selector_version_must_be_provided_together"
             )
+        if explicit_candidate_snapshot_root and not explicit_candidate_selector_version_id:
+            raise ValueError("formal_reference_selector_snapshot_root_requires_selector_version")
         candidate_snapshot_path = (
             Path(explicit_candidate_snapshot_path)
             if explicit_candidate_snapshot_path
@@ -995,6 +981,10 @@ def _build_trader_plan_context(
             "expected_as_of_date": str(as_of_date),
             "expected_stock_selector_version_id": explicit_candidate_selector_version_id,
         }
+        if explicit_candidate_snapshot_root:
+            meta["formal_candidate_snapshot_binding"]["source_snapshot_root"] = (
+                explicit_candidate_snapshot_root
+            )
         if explicit_candidate_selector_version_id:
             meta["expected_candidate_stock_selector_version_id"] = (
                 explicit_candidate_selector_version_id
@@ -1019,6 +1009,14 @@ def _build_trader_plan_context(
         if observation_profile_arg and not observation_schema_arg
         else observation_schema_version
     )
+    observation_lifecycle = get_rl_observation_schema_lifecycle(observation_schema_version)
+    if not bool(observation_lifecycle.get("is_formal", False)):
+        # Candidate and historical schemas may train for evidence, but never inherit
+        # the formal release lane before the promotion guard has a chance to run.
+        meta["training_release_lane"] = "research_only"
+        meta["registry_write_enabled"] = False
+        meta["disable_incumbent_continue"] = True
+        meta["observation_schema_release_guard"] = "non_formal_schema_research_only"
     if str(mode) == "formal" and observation_schema_version == RL_OBSERVATION_SCHEMA_VERSION_FORMAL:
         # The formal schema includes MarketEnv facts. A missing DI dependency must not
         # silently produce a model with a different observation signature.
@@ -1219,6 +1217,11 @@ def _build_parallel_child_command(
                 explicit_candidate_selector_version_id,
             ]
         )
+    explicit_candidate_snapshot_root = str(
+        getattr(args, "formal_reference_selector_snapshot_root", "") or ""
+    ).strip()
+    if explicit_candidate_snapshot_root:
+        command.extend(["--formal-reference-selector-snapshot-root", explicit_candidate_snapshot_root])
     if str(getattr(args, "research_action_space_family", "") or "").strip():
         command.extend(["--research-action-space-family", str(args.research_action_space_family).strip()])
     if bool(args.force_disable_fundamental):
@@ -1498,6 +1501,15 @@ def _add_training_schedule_core_args(ap: argparse.ArgumentParser) -> None:
         type=str,
         default="",
         help="仅 formal：显式候选快照对应的 selector 版本；与 --formal-candidate-snapshot-path 成对使用。",
+    )
+    ap.add_argument(
+        "--formal-reference-selector-snapshot-root",
+        type=str,
+        default="",
+        help=(
+            "仅 formal：显式绑定 sidecar 使用的逐日 selector 快照根；必须同时提供 "
+            "--formal-candidate-selector-version-id。用于复用 fair25d 冻结快照，不改变训练候选文件。"
+        ),
     )
 
 

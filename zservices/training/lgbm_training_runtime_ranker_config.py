@@ -871,6 +871,68 @@ def _default_formal_v11_feature_scope_spec_by_trader(
     }
 
 
+def _merge_feature_scope_spec_with_formal_baseline(
+    *,
+    trader_types: list[str],
+    formal_baseline: Mapping[str, object],
+    experiment_overlay: Mapping[str, object],
+) -> FeatureScopeSpecNormalized:
+    """Apply a scope experiment as an additive delta to the current formal scope."""
+    normalized_traders = _normalize_feature_scope_items(trader_types)
+    baseline = _normalize_feature_scope_spec_by_trader(
+        trader_types=normalized_traders,
+        feature_scope_spec_by_trader=formal_baseline,
+    )
+    overlay = _normalize_feature_scope_spec_by_trader(
+        trader_types=normalized_traders,
+        feature_scope_spec_by_trader=experiment_overlay,
+    )
+    baseline_by_trader = _mapping_or_empty(baseline.get("by_trader"))
+    overlay_by_trader = _mapping_or_empty(overlay.get("by_trader"))
+    merged_by_trader: dict[str, JsonDict] = {}
+    for trader_type in normalized_traders:
+        baseline_node = _json_dict(baseline_by_trader.get(trader_type))
+        overlay_node = _json_dict(overlay_by_trader.get(trader_type))
+        merged_node = dict(baseline_node)
+        for field_name in ("excluded_feature_groups", "excluded_features"):
+            baseline_values = _normalize_feature_scope_items(baseline_node.get(field_name))
+            overlay_value = overlay_node.get(field_name)
+            overlay_values = (
+                _normalize_feature_scope_items(overlay_value)
+                if overlay_value is not None
+                else []
+            )
+            merged_node[field_name] = _normalize_feature_scope_items([*baseline_values, *overlay_values])
+        for field_name in (
+            "scope_id",
+            "fit_reason",
+            "expected_money_improvement",
+            "risk_guardrail",
+        ):
+            overlay_value = str(overlay_node.get(field_name) or "").strip()
+            if overlay_value:
+                merged_node[field_name] = overlay_value
+        merged_by_trader[trader_type] = merged_node
+    return {
+        "by_trader": merged_by_trader,
+        "scope_evidence_run_ids": _normalize_feature_scope_items(
+            [
+                *_list_or_empty(baseline.get("scope_evidence_run_ids")),
+                *_list_or_empty(overlay.get("scope_evidence_run_ids")),
+            ]
+        ),
+        "scope_decision_note": str(
+            overlay.get("scope_decision_note") or baseline.get("scope_decision_note") or ""
+        ).strip(),
+        "paired_control_run_id": str(
+            overlay.get("paired_control_run_id") or baseline.get("paired_control_run_id") or ""
+        ).strip(),
+        "paired_control_role": str(
+            overlay.get("paired_control_role") or baseline.get("paired_control_role") or ""
+        ).strip(),
+    }
+
+
 def _resolve_feature_scope_plan_for_traders(
     *,
     trader_types: list[str],

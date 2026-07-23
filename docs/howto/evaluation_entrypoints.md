@@ -204,7 +204,7 @@
   - 适用场景：
     - 只在已完成的 fair25d 冻结证据内，定位同源 RAW 意图经过下游约束后的差异。
   - 关键边界：
-    - 标准入口的当前唯一有效模式是 `fair25d_reference`：必须显式传入一份已完成、`alignment_mode=formal-current`、`fairness_window_qualification.status=ok` 的 fair25d replay 报告。它直接复用该报告冻结的 `effective_plan_root`、`research_accounting` 20 万滚动账户种子、每席 `trading_plan_<trader>.json`、selector 与 RL incumbent 指纹；任一计划日、指纹、账户起点或覆盖率不一致即拒绝生成。
+    - 标准入口的当前唯一有效模式是 `fair25d_reference`：必须显式传入一份已完成、`alignment_mode=formal-current`、`fairness_window_qualification.status=ok` 的 fair25d replay 报告。它直接复用该报告冻结的 `effective_plan_root`、`research_accounting` 20 万滚动账户种子、每席 `trading_plan_<trader>.json`、selector 与 RL incumbent 指纹；任一评估日、指纹、账户起点或覆盖率不一致即拒绝生成。计划根可额外含唯一一个与账户种子同日的初始化计划目录；它不属于 25 个 offline_eval 评估日，归因入口必须按 frozen offline_eval 的 `window_start/window_end` 精确过滤，禁止把该种子日误判为第 26 个评估日或接受其他窗口外目录。
     - `fair25d_reference` 的 formal 指标直接读取该 fair25d 的 offline_eval，因此必须与交易计划页同一证据文件逐项一致；RAW 侧只用于定位“同源原始意图在移除下游约束后”的损耗，仍不是冠军晋级、资金权重或正式收益证据。
     - 已退役的 direct 长窗模式不再提供 CLI、参数或可读取的长期收益/回撤产物。历史 `temp/light_formal_vs_raw_compare` 产物可由 fair25d 重新生成，完成消费者核验后物理删除；Git 历史只保留迁移审计。
     - 标准入口默认写 `temp/light_formal_vs_raw_compare/...`；
@@ -215,6 +215,7 @@
     - 启动后先核对输出中的 `fair25d_reference`：replay 报告路径、request_fingerprint、offline_eval 路径、20 万 seed、plan root、selector 与四个 RL artifact 必须齐全。
   - 固定读法：
     - formal 收益、回撤、交易次数必须直接引用 reference offline_eval，并可与交易计划页逐项核对；RAW 只读作同源意图的下游损耗诊断。
+    - fair25d 的 25 天指隔离账户的 25 个实际执行日；冻结计划根可额外包含首日 20 万元初始化计划。该种子日必须与账户种子快照同日且没有执行成交，归因工具会校验这一点，不能把任意 26 天计划误读为 fair25d。
     - RAW 侧以 `signals.target_position` 为准；`trading_plan.orders` 仅是方向预览，不能当成可执行订单或用来统计 RAW 成交。
     - 归因细节直接读取 `raw_intent_vs_formal_fair25d_reference_last.json::by_trader.<trader>.raw_adapter`、`formal`、`raw` 与 `delta`；不再存在独立 attribution 二次加工脚本，避免再次改变或混读收益口径。
   - 人话：这个入口只服务隔离研究 compare，不能把研究产物写回正式交易计划或正式钱包。
@@ -480,7 +481,7 @@
         - `FScope-T`：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --run-retrain --retrain-paired-control-run-id pair_demo_fscope_t --retrain-feature-scope-experiment fscope_t"`
         - `FScope-O`：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --run-retrain --retrain-paired-control-run-id pair_demo_fscope_o --retrain-feature-scope-experiment fscope_o"`
         - `FScope-E`：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --run-retrain --retrain-paired-control-run-id pair_demo_fscope_e --retrain-feature-scope-experiment fscope_e"`
-        - 说明：这 4 个预设已经把"改哪个 trader、为什么改、希望改善什么、最怕什么副作用"写进统一外壳，后续不要再手工反复拼 JSON。
+        - 说明：这 4 个预设已经把"改哪个 trader、为什么改、希望改善什么、最怕什么副作用"写进统一外壳，后续不要再手工反复拼 JSON。FScope 预设的 `scope_delta_base=formal_current` 表示候选必须保留当期正式 trader scope 的既有排除项，再追加本实验排除项；缺少该标识或实际特征差集不符合实验声明的旧产物只能作为历史诊断，不可作 adopt 或 RL 训练方向证据。
       - 若需要做共享基线"老师信号"公平配对实验（人话：先查标签/中性化/时间衰减是不是教偏了）：
         - `L1 raw_return_v1`：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --run-retrain --retrain-paired-control-run-id pair_demo_label_l1 --retrain-shared-label-domain-experiment l1_raw_return_all"`
         - `L2 关闭行业中性化`：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --run-retrain --retrain-paired-control-run-id pair_demo_label_l2 --retrain-shared-label-domain-experiment l2_industry_neutral_off_all"`
@@ -809,7 +810,7 @@
     - 截至 `2026-03-23`，若 `--schedule-path` 指向 `runtime_data/tmp/` 下的临时/诊断 schedule，`tools/run_rl_training_from_schedule.py` 必须显式加 `--allow-diagnostic-schedule`
       - 人话：防止把 `same_pool/new_pool` 诊断配置误当成正式周训练入口，导致夜跑口径脑裂
   - 当前正式优化身份证：`optimization_context / optimization_lane / optimization_pack_id / compare_baseline_run_id / compare_baseline_as_of_date`
-    - 正式 `registry_write_gate` 只允许把“当前 `as_of_date` challenger 对当前 `as_of_date` baseline”的比较写入冠军表；若 baseline 仍是旧窗口 summary，必须阻断并留痕 `compare_baseline_as_of_date_mismatch`
+    - 正式 `registry_write_gate` 只允许把同一当前窗口 paired replay 的 challenger 与 baseline 比较写入冠军表。incumbent 的训练日期可以更早；若 baseline 仍是旧窗口 summary、sidecar 未执行或 replay 日期不一致，必须阻断并留痕 `compare_baseline_as_of_date_mismatch`
   - 当前正式同池对照身份证：`selection_reuse_run_id / selection_reuse_required / selection_reuse_summary_line`
     - 人话：以后看正式训练结果，不只知道"这轮是续训还是冷启动"，还要知道"这轮到底属于哪组优化实验、拿谁做对照、是否与 control 复用了同一批候选股票"
   - `shadow_reset_candidate` 只做观察 challenger，不直接覆盖 incumbent registry，且自 `2026-03-24` 起仅允许通过显式诊断工具触发；正式 `config/training_schedule.json` 不再保留 `shadow_reset_*` 开关族

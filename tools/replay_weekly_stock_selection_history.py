@@ -62,6 +62,8 @@ def main() -> int:
         help="Comma-separated trader types used to generate snapshots (default: stable,trend,opportunistic,explorer)",
     )
     ap.add_argument("--overwrite", action="store_true", help="Overwrite existing snapshot files (default: off)")
+    ap.add_argument("--snapshot-out-dir", default="runtime_data/stock_selection_history", help="快照输出目录；research manifest 必须显式传隔离目录")
+    ap.add_argument("--selector-manifest-path", default="", help="research-only 冻结 LGBM manifest；不得替换正式 registry")
     ap.add_argument("--dry-run", action="store_true", help="Only print weekly window_ends; do not write")
     ap.add_argument(
         "--alignment-mode",
@@ -78,6 +80,12 @@ def main() -> int:
 
     trader_types = [str(x).strip().lower() for x in str(args.trader_types or "").split(",") if str(x).strip()]
     trader_types = trader_types or ["stable"]
+
+    # Standalone CLI must initialize the composition root before calendar readiness.
+    from zinfra.di.bootstrap import get_container
+    from zinfra.di.service_bootstrap import bootstrap_services
+
+    bootstrap_services(get_container())
 
     # --- Calendar (offline) ---
     from zinfra.utils.offline_mode import enforce_offline_env
@@ -108,21 +116,45 @@ def main() -> int:
     if bool(args.dry_run):
         return 0
 
+    selector_config_override: dict[str, object] | None = None
+    selector_version_id_override = ""
+    manifest_raw = str(args.selector_manifest_path or "").strip()
+    manifest_path = Path(manifest_raw) if manifest_raw else None
+    snapshot_out_dir = Path(str(args.snapshot_out_dir or "").strip())
+    if manifest_path is not None:
+        if not manifest_path.exists() or snapshot_out_dir == Path("runtime_data/stock_selection_history"):
+            raise SystemExit("research_selector_manifest_requires_existing_manifest_and_isolated_snapshot_out_dir")
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise SystemExit(f"research_selector_manifest_unreadable:{exc}") from exc
+        models = manifest.get("models") if isinstance(manifest, dict) else []
+        paths = {
+            str(row.get("trader_type")): str(row.get("model_path"))
+            for row in models if isinstance(row, dict) and row.get("trader_type") and row.get("model_path")
+        }
+        missing_trader_paths = sorted(set(trader_types).difference(paths))
+        missing_model_files = sorted(path for path in paths.values() if not Path(path).is_file())
+        if not paths or missing_trader_paths or missing_model_files:
+            raise SystemExit("research_selector_manifest_model_paths_missing")
+        selector_config_override = {"lgbm_ranker_enabled": True, "lgbm_ranker_model_paths": paths}
+        selector_version_id_override = str(manifest.get("version_id") or manifest.get("job_id") or "").strip()
+        if not selector_version_id_override:
+            raise SystemExit("research_selector_manifest_version_missing")
+
     # --- Snapshot replay (offline) ---
-    from zinfra.di.bootstrap import get_container
-    from zinfra.di.service_bootstrap import bootstrap_services
     from zservices.data.unified_symbol_service import get_unified_symbol_service
     from zservices.trading.team_gate_long_window_compare_service import _replay_stock_selection_history_for_days
-
-    bootstrap_services(get_container())
 
     res: dict[str, Any] = _replay_stock_selection_history_for_days(
         trading_days=list(picked),
         trader_types=list(trader_types),
-        snapshot_out_dir=Path("runtime_data") / "stock_selection_history",
+        snapshot_out_dir=snapshot_out_dir,
         overwrite=bool(args.overwrite),
         progress_path=None,
         symbol_service_provider=get_unified_symbol_service,
+        selector_config_override=selector_config_override,
+        selector_version_id_override=selector_version_id_override or None,
     )
     ok = bool(res.get("success", False))
     failed = int(res.get("failed_days") or 0)
@@ -137,6 +169,20 @@ def main() -> int:
         "written_sl": written.get("sl"),
     }
     print("replay_done " + json.dumps(summary, ensure_ascii=False, sort_keys=True))
+    if ok and failed == 0 and manifest_path is not None and selector_version_id_override:
+        mismatched_dates: list[str] = []
+        for as_of_date in picked:
+            snapshot_path = snapshot_out_dir / f"{as_of_date}_stock_selection_by_trader.json"
+            try:
+                payload = json.loads(snapshot_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                mismatched_dates.append(str(as_of_date))
+                continue
+            if str(payload.get("stock_selector_version_id") or "") != selector_version_id_override:
+                mismatched_dates.append(str(as_of_date))
+        if mismatched_dates:
+            print("research_selector_snapshot_version_mismatch dates=" + ",".join(mismatched_dates))
+            return 2
     return 0 if ok and failed == 0 else 2
 
 

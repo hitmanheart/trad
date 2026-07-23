@@ -83,6 +83,7 @@ from zservices.training.lgbm_training_runtime_ranker_config import (
     _extract_group_market_state,  # noqa: F401 - legacy test/import surface
     _normalize_feature_scope_items,  # noqa: F401 - legacy test/import surface
     _normalize_feature_scope_spec_by_trader,  # noqa: F401 - legacy test/import surface
+    _merge_feature_scope_spec_with_formal_baseline,
     _prepare_lgbm_ranker_training_inputs,
     _RankerDatasetConfigLike,
     _resolve_anchor_market_state,  # noqa: F401 - legacy test/import surface
@@ -1520,6 +1521,11 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         feature_set_version=feature_set_version,
     )
     effective_feature_scope_spec_by_trader: Mapping[str, object] | None = feature_scope_spec_by_trader
+    scope_delta_base = str(
+        _dict_or_empty(feature_scope_spec_by_trader).get("scope_delta_base")
+        if isinstance(feature_scope_spec_by_trader, Mapping)
+        else ""
+    ).strip()
     if (
         feature_set_version in {
             STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
@@ -1528,11 +1534,20 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         }
         and not excluded_feature_groups
         and not excluded_features
-        and not feature_scope_spec_by_trader
+        and (not feature_scope_spec_by_trader or scope_delta_base == "formal_current")
     ):
-        effective_feature_scope_spec_by_trader = _default_formal_v11_feature_scope_spec_by_trader(
+        formal_feature_scope = _default_formal_v11_feature_scope_spec_by_trader(
             trader_types=list(trader_types),
             feature_set_version=str(feature_set_version),
+        )
+        effective_feature_scope_spec_by_trader = (
+            _merge_feature_scope_spec_with_formal_baseline(
+                trader_types=list(trader_types),
+                formal_baseline=formal_feature_scope,
+                experiment_overlay=feature_scope_spec_by_trader,
+            )
+            if scope_delta_base == "formal_current"
+            else formal_feature_scope
         )
     try:
         feature_scope_tracking = _resolve_feature_scope_plan_for_traders(

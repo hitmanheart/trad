@@ -365,20 +365,26 @@ def _resolve_formal_reference_current_selector_snapshot_root(
     candidate_path = Path(candidate_snapshot_path)
     if not candidate_path.is_absolute() and not candidate_path.exists():
         candidate_path = runtime_dir.parent / candidate_path
-    candidate_payload = _read_json_dict(candidate_path)
-    diagnostics = _dict_value(candidate_payload, "diagnostics")
-    source_snapshot_path_text = str(diagnostics.get("source_snapshot_path") or "").strip()
-    if not source_snapshot_path_text:
-        return {
-            "status": "blocked",
-            "reason": "formal_candidate_snapshot_source_missing",
-            "candidate_snapshot_path": str(candidate_path.as_posix()),
-        }
-
-    source_snapshot_path = Path(source_snapshot_path_text)
-    if not source_snapshot_path.is_absolute() and not source_snapshot_path.exists():
-        source_snapshot_path = runtime_dir.parent / source_snapshot_path
-    snapshot_root = source_snapshot_path.parent
+    explicit_snapshot_root_text = str(binding.get("source_snapshot_root") or "").strip()
+    if explicit_snapshot_root_text:
+        snapshot_root = Path(explicit_snapshot_root_text)
+        if not snapshot_root.is_absolute() and not snapshot_root.exists():
+            snapshot_root = runtime_dir.parent / snapshot_root
+        source_snapshot_path = snapshot_root / f"{str(trading_days[-1]).strip()}_stock_selection_by_trader.json"
+    else:
+        candidate_payload = _read_json_dict(candidate_path)
+        diagnostics = _dict_value(candidate_payload, "diagnostics")
+        source_snapshot_path_text = str(diagnostics.get("source_snapshot_path") or "").strip()
+        if not source_snapshot_path_text:
+            return {
+                "status": "blocked",
+                "reason": "formal_candidate_snapshot_source_missing",
+                "candidate_snapshot_path": str(candidate_path.as_posix()),
+            }
+        source_snapshot_path = Path(source_snapshot_path_text)
+        if not source_snapshot_path.is_absolute() and not source_snapshot_path.exists():
+            source_snapshot_path = runtime_dir.parent / source_snapshot_path
+        snapshot_root = source_snapshot_path.parent
     if not source_snapshot_path.exists() or not snapshot_root.is_dir():
         return {
             "status": "blocked",

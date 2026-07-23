@@ -330,6 +330,39 @@ def test_formal_reference_sidecar_requires_bound_current_selector_snapshot_root(
     assert blocked["reason"] == "formal_candidate_snapshot_selector_version_mismatch"
 
 
+def test_formal_reference_sidecar_accepts_explicit_frozen_snapshot_root(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    snapshot_root = runtime_dir / "research" / "frozen_selector"
+    snapshot_root.mkdir(parents=True)
+    trading_days = ["2026-07-13", "2026-07-14"]
+    for trading_day in trading_days:
+        (snapshot_root / f"{trading_day}_stock_selection_by_trader.json").write_text(
+            json.dumps(
+                {
+                    "as_of_date": trading_day,
+                    "stock_selector_version_id": "selector_current",
+                }
+            ),
+            encoding="utf-8",
+        )
+    candidate_path = runtime_dir / "candidate_history" / "candidate_symbols.json"
+    candidate_path.parent.mkdir(parents=True)
+    candidate_path.write_text("{}", encoding="utf-8")
+
+    ready = _resolve_formal_reference_current_selector_snapshot_root(
+        runtime_dir=runtime_dir,
+        formal_candidate_snapshot_binding={
+            "candidate_snapshot_path": str(candidate_path),
+            "expected_stock_selector_version_id": "selector_current",
+            "source_snapshot_root": str(snapshot_root),
+        },
+        trading_days=trading_days,
+    )
+
+    assert ready["status"] == "ok"
+    assert ready["snapshot_root"] == snapshot_root.as_posix()
+
+
 def test_formal_reference_sidecar_uses_canonical_history_without_current_selector_binding(
     tmp_path: Path,
 ) -> None:

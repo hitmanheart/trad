@@ -550,6 +550,104 @@ def test_rl_serving_runtime_converts_seat_local_targets_to_account_ratios_and_li
     assert str(constrained_row["seat_action_mode"]) == "limited_buy"
 
 
+def test_seat_local_reduce_cannot_reverse_to_account_rebalance_buy(monkeypatch) -> None:
+    """同一标的在统一比例换算后，rebalancer 不得把席位减仓反向为全账户买入。"""
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_rebalance_scheduler as scheduler,
+    )
+    from zservices.training import rl_serving_runtime as mod
+
+    monkeypatch.setattr(
+        mod,
+        "_load_serving_bundle",
+        lambda **kwargs: {
+            "entry": {"trader_type": "trend", "artifact_id": "artifact-demo"},
+            "meta": {},
+            "signature": {"observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts"},
+            "manifest_path": "runtime_data/training_runs/demo/manifest.json",
+            "observation_contract": {"feature_count": 10},
+            "env_family": "seat_portfolio_v1",
+            "action_space_family": "continuous_target_position",
+            "seat_symbol_count": 1,
+            "seat_target_position_buckets": [0.0, 0.5, 1.0],
+            "model": object(),
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_predict_live_target_position_ratios",
+        lambda **kwargs: {
+            "status": "ready",
+            "observation_feature_count": 10,
+            "slot_rows": [
+                {
+                    "symbol": "AAA.SZ",
+                    "slot_index": 0,
+                    "target_position_ratio_raw": 0.5,
+                    "target_position": 0.2,
+                    "runtime_max_position_size": 0.4,
+                    "target_bucket_id": None,
+                }
+            ],
+        },
+    )
+    def _seat() -> JsonDict:
+        return {"feature_snapshot": {"total_capital_estimate": 50_000.0}}
+
+    rows = _require_json_rows(
+        mod.predict_trader_rl_target_rows(
+            trader_type="trend",
+            as_of_date="2026-04-03",
+            ranked_symbols=["AAA.SZ"],
+            effective_scores={"AAA.SZ": 0.9},
+            selection_scores_raw={"AAA.SZ": 0.8},
+            symbol_to_df={"AAA.SZ": _build_price_df([10.0] * 80)},
+            portfolio_context={
+                "seat_state_snapshot": {
+                    "seats": {
+                        "trend": {
+                            **_seat(),
+                            "status": "active",
+                            "deployable_cash": 35_000.0,
+                            "reserved_cash": 0.0,
+                            "approved_buying_power": 35_000.0,
+                            "committed_capital": 0.0,
+                        },
+                        "stable": _seat(),
+                        "opportunistic": _seat(),
+                        "explorer": _seat(),
+                    }
+                }
+            },
+            owned_symbol_positions={
+                "AAA.SZ": {
+                    "shares_total": 1_500.0,
+                    "sellable_shares": 1_500.0,
+                    "locked_shares_today": 0.0,
+                    "avg_cost": 10.0,
+                }
+            },
+            registry_path="runtime_data/trader_rl_incumbent_registry.json",
+        )["rows"]
+    )
+    row = rows[0]
+    assert str(row["action_hint"]) == "reduce"
+    assert abs(_require_float(row["current_position"]) - 0.075) < 1e-9
+    assert abs(_require_float(row["target_position"]) - 0.05) < 1e-9
+
+    _scheduled, diagnostics = scheduler.apply_rebalance_scheduler(
+        as_of_date="2026-04-03",
+        signals={"AAA.SZ": {**row, "team_score": 0.5}},
+        current_position_by_symbol={"AAA.SZ": _require_float(row["current_position"])},
+        mode_requested="static_urgency_v1",
+        apply_mode_requested="enforce",
+        max_trade_fraction_per_day=1.0,
+    )
+    per_symbol = _require_json_dict(_require_json_dict(diagnostics["per_symbol"])["AAA.SZ"])
+    assert _require_float(per_symbol["desired_delta_position"]) < 0.0
+    assert _require_float(per_symbol["scheduled_delta_today"]) < 0.0
+
+
 def test_rl_serving_runtime_explains_budget_block_reason(monkeypatch) -> None:
     from zservices.training import rl_serving_runtime as mod
 

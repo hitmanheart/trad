@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import json
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
@@ -77,6 +78,8 @@ def test_replay_weekly_stock_selection_history_main_uses_team_gate_replay_helper
     assert captured.get("overwrite") is False
     assert captured.get("progress_path") is None
     assert captured.get("snapshot_out_dir") == Path("runtime_data") / "stock_selection_history"
+    assert captured.get("selector_config_override") is None
+    assert captured.get("selector_version_id_override") is None
     out = capsys.readouterr().out
     assert "picked_days=2" in out
     assert '"alignment_mode": "formal-current"' in out
@@ -86,3 +89,103 @@ def test_replay_weekly_stock_selection_history_main_uses_team_gate_replay_helper
 def test_replay_weekly_stock_selection_history_rejects_non_string_calendar_rows() -> None:
     with pytest.raises(TypeError, match="trading calendar must return list\[str\]"):
         m._require_trading_days(["2026-03-06", 7])
+
+
+def test_replay_weekly_stock_selection_history_manifest_override_isolated_and_versioned(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import zinfra.utils.offline_mode as offline_mode
+    import zservices.preflight.coverage_readiness.index_service as coverage_readiness_service
+    import zservices.trading.team_gate_long_window_compare_service as tg_service
+
+    captured: dict[str, object] = {}
+    monkeypatch.chdir(tmp_path)
+    model_path = tmp_path / "models" / "explorer.pkl"
+    model_path.parent.mkdir(parents=True)
+    model_path.write_bytes(b"model")
+    manifest_path = tmp_path / "candidate_manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "version_id": "selector_candidate_v1",
+                "models": [{"trader_type": "explorer", "model_path": str(model_path)}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    snapshot_root = tmp_path / "research_snapshots"
+
+    monkeypatch.setattr(offline_mode, "enforce_offline_env", lambda **_: nullcontext())
+    monkeypatch.setattr(coverage_readiness_service, "ensure_coverage_readiness", lambda **_: ["2026-03-06"])
+
+    def _fake_replay(**kwargs: object) -> dict[str, object]:
+        captured.update(kwargs)
+        out_dir = Path(str(kwargs["snapshot_out_dir"]))
+        out_dir.mkdir(parents=True)
+        (out_dir / "2026-03-06_stock_selection_by_trader.json").write_text(
+            json.dumps({"stock_selector_version_id": "selector_candidate_v1"}), encoding="utf-8"
+        )
+        return {"success": True, "failed_days": 0, "written": {"sl": 1}}
+
+    monkeypatch.setattr(tg_service, "_replay_stock_selection_history_for_days", _fake_replay)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "replay_weekly_stock_selection_history.py",
+            "--start-day",
+            "2026-03-06",
+            "--end-day",
+            "2026-03-06",
+            "--trader-types",
+            "explorer",
+            "--selector-manifest-path",
+            str(manifest_path),
+            "--snapshot-out-dir",
+            str(snapshot_root),
+        ],
+    )
+
+    assert m.main() == 0
+    assert captured["selector_config_override"] == {
+        "lgbm_ranker_enabled": True,
+        "lgbm_ranker_model_paths": {"explorer": str(model_path)},
+    }
+    assert captured["selector_version_id_override"] == "selector_candidate_v1"
+    assert captured["snapshot_out_dir"] == snapshot_root
+
+
+def test_replay_weekly_stock_selection_history_manifest_rejects_formal_snapshot_root(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import zinfra.utils.offline_mode as offline_mode
+    import zservices.preflight.coverage_readiness.index_service as coverage_readiness_service
+
+    monkeypatch.chdir(tmp_path)
+    model_path = tmp_path / "explorer.pkl"
+    model_path.write_bytes(b"model")
+    manifest_path = tmp_path / "candidate_manifest.json"
+    manifest_path.write_text(
+        json.dumps({"version_id": "selector_candidate_v1", "models": [{"trader_type": "explorer", "model_path": str(model_path)}]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(offline_mode, "enforce_offline_env", lambda **_: nullcontext())
+    monkeypatch.setattr(coverage_readiness_service, "ensure_coverage_readiness", lambda **_: ["2026-03-06"])
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "replay_weekly_stock_selection_history.py",
+            "--start-day",
+            "2026-03-06",
+            "--end-day",
+            "2026-03-06",
+            "--trader-types",
+            "explorer",
+            "--selector-manifest-path",
+            str(manifest_path),
+        ],
+    )
+
+    with pytest.raises(SystemExit, match="research_selector_manifest_requires_existing_manifest_and_isolated_snapshot_out_dir"):
+        m.main()

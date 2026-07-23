@@ -43,6 +43,8 @@ def _build_reference(tmp_path: Path, *, selector_id: str = "selector-current") -
             "window_end": days[-1],
             "results": {
                 f"{trader}__25": {
+                    "window_start": days[0],
+                    "window_end": days[-1],
                     "plan_coverage_ratio": 1.0,
                     "effective_25d_evidence": {"status": "ok"},
                     "candidate": {"metrics": {"total_return": 0.01, "max_drawdown": -0.02, "final_value": 202000.0}},
@@ -77,6 +79,102 @@ def _build_reference(tmp_path: Path, *, selector_id: str = "selector-current") -
         },
     )
     return replay_path
+
+
+def test_fair25d_reference_allows_only_the_account_seed_plan_day(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    replay_path = _build_reference(tmp_path)
+    plan_root = tmp_path / "plans"
+    seed_day = "2025-12-31"
+    for trader in module.FORMAL_TRADERS:
+        _write_json(
+            plan_root / seed_day / f"trading_plan_{trader}.json",
+            {
+                "plan_metadata": {
+                    "stock_selection": {"stock_selector_version_id": "selector-current"},
+                    "rl_runtime": {"incumbents_by_trader": {trader: {"artifact_id": f"rl-{trader}"}}},
+                },
+                "signals": [],
+            },
+        )
+    replay = json.loads(replay_path.read_text(encoding="utf-8"))
+    seed_path = tmp_path / "accounting" / "account_snapshot_history" / f"{seed_day}_account_snapshot.json"
+    _write_json(seed_path, {"cash": 200000.0, "current_portfolio_value": 200000.0})
+    replay["results"]["backfill"]["rolling_research_account"]["seed_snapshot_path"] = seed_path.as_posix()
+    replay_path.write_text(json.dumps(replay), encoding="utf-8")
+
+    reference = module._load_fair25d_reference(replay_path, ["stable"])
+
+    assert len(reference["plan_days"]) == 25
+    assert reference["seed_plan_day"] == seed_day
+
+
+def test_fair25d_reference_accepts_seed_plan_inside_the_25_execution_day_window(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    replay_path = _build_reference(tmp_path)
+    replay = json.loads(replay_path.read_text(encoding="utf-8"))
+    plan_root = tmp_path / "plans"
+    extra_day = "2026-01-26"
+    for trader in module.FORMAL_TRADERS:
+        _write_json(
+            plan_root / extra_day / f"trading_plan_{trader}.json",
+            {
+                "plan_metadata": {
+                    "stock_selection": {"stock_selector_version_id": "selector-current"},
+                    "rl_runtime": {"incumbents_by_trader": {trader: {"artifact_id": f"rl-{trader}"}}},
+                },
+                "signals": [],
+            },
+        )
+    offline_path = tmp_path / "offline.json"
+    offline = json.loads(offline_path.read_text(encoding="utf-8"))
+    offline["window_end"] = extra_day
+    for trader in module.FORMAL_TRADERS:
+        offline["results"][f"{trader}__25"]["window_end"] = extra_day
+    offline_path.write_text(json.dumps(offline), encoding="utf-8")
+    seed_path = tmp_path / "accounting" / "account_snapshot_history" / "2026-01-01_account_snapshot.json"
+    replay["results"]["backfill"]["rolling_research_account"].update(
+        {
+            "seed_snapshot_path": seed_path.as_posix(),
+            "execution_day_count": 25,
+            "execution_days": [{"execution_date": f"2026-01-{day:02d}"} for day in range(2, 27)],
+        }
+    )
+    replay_path.write_text(json.dumps(replay), encoding="utf-8")
+
+    reference = module._load_fair25d_reference(replay_path, ["trend"])
+
+    assert len(reference["plan_days"]) == 26
+    assert reference["execution_day_count"] == 25
+    assert reference["seed_plan_day"] == ""
+
+    calls: dict[str, object] = {}
+    monkeypatch.setattr(
+        module,
+        "build_raw_trader_plan_sandbox",
+        lambda **kwargs: calls.update(kwargs) or {"counts": {"written": 26}},
+    )
+    monkeypatch.setattr(
+        module,
+        "generate_paper_trading_last_report",
+        lambda **_: {"status": "ok", "result": {"metrics_basic": {}}},
+    )
+    output = module.generate_fair25d_raw_formal_attribution(
+        fair25d_replay_report=replay_path,
+        sandbox_root=tmp_path / "temp" / "fair",
+        traders=["trend"],
+        write=False,
+    )
+
+    assert output["reference"]["execution_day_count"] == 25
+    assert calls["start_date"] == "2026-01-01"
+    assert calls["end_date"] == "2026-01-26"
 
 
 def test_fair25d_reference_reuses_exact_formal_metrics_and_200k_seed(
