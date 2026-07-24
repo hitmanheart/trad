@@ -200,6 +200,7 @@ def run_training_flow(
     stage1_steps: int,
     stage2_steps: int,
     copy_policy_state_fn: Callable[[BaseAlgorithm, BaseAlgorithm], None],
+    buy_execution_projection_mode_eff: str = "training_cash_only_v1",
 ) -> TrainingFlowResult:
     risk_params_override = _resolve_risk_params_override(tt, meta=meta)
     policy_config_override, policy_config_snapshot = _resolve_training_policy_config_snapshot()
@@ -239,6 +240,7 @@ def run_training_flow(
         target_position_buckets=list(seat_target_position_buckets_eff),
         state_standardization_mode=str(state_std_eff),
         reward_shaping_config=dict(reward_shaping_config_eff),
+        buy_execution_projection_mode=str(buy_execution_projection_mode_eff),
     )
     trader_style_profile = _build_trader_style_profile(
         trader_type=str(tt),

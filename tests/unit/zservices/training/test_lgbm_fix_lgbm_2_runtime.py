@@ -816,6 +816,38 @@ def test_build_sample_weights_prefers_recent_and_same_market_state() -> None:
     assert float(weights["train"][0]) > float(weights["train"][1])
 
 
+def test_build_sample_weights_keeps_time_decay_when_market_state_is_missing() -> None:
+    from zservices.training.lgbm_training_runtime import _build_sample_weights_for_ranker
+
+    parts_X = {
+        "train": [np.zeros((1, 1), dtype=float), np.zeros((1, 1), dtype=float)],
+        "val": [],
+        "test": [np.zeros((1, 1), dtype=float)],
+    }
+    weights, summary = _build_sample_weights_for_ranker(
+        group_as_of_dates={
+            "train": ["2026-01-02", "2026-02-02"],
+            "val": [],
+            "test": ["2026-03-02"],
+        },
+        parts_X=parts_X,
+        group_sizes={"train": [1, 1], "val": [], "test": [1]},
+        feature_cols=["unrelated_feature"],
+        sample_time_decay_enabled=True,
+        sample_time_decay_half_life_days=42,
+        sample_time_decay_weight_min=0.35,
+        sample_time_decay_weight_max=2.0,
+        market_state_weight_enabled=True,
+        market_state_weight_profile="market_state_soft_v1",
+    )
+
+    assert summary["anchor_market_state"] == {}
+    assert summary["time_decay_anchor_as_of_date"] == "2026-03-02"
+    assert float(weights["train"][0]) < float(weights["train"][1])
+    assert float(weights["train"][1]) < float(weights["test"][0])
+    assert _require_dict(summary["split_summary"])["train"]["market_state_weight_mean"] == 1.0
+
+
 def test_validate_shared_dataset_stats_integrity_flags_partial_processed_days() -> None:
     from zservices.training.lgbm_training_runtime import _validate_shared_dataset_stats_integrity
 

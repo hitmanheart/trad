@@ -104,7 +104,6 @@ def shrink_executable_orders(v: object) -> JsonDict | None:
         "buy_value_total",
         "sell_value_total",
         "transaction_cost_estimate_total",
-        "h3_formal_apply_contract_order_count",
     ):
         if k in v:
             out[k] = v.get(k)
@@ -348,62 +347,6 @@ def build_explicit_sell_summary_from_plan_payload(payload: Mapping[str, object] 
     }
 
 
-def build_h3_order_attribution_summary_from_plan_payload(payload: Mapping[str, object] | None) -> JsonDict | None:
-    obj = _as_dict(payload)
-    signals = _as_list(obj.get("signals"))
-    plan = _as_dict(obj.get("trading_plan"))
-    orders = _as_list(plan.get("orders"))
-    if not signals and not orders:
-        return None
-
-    h3_signal_by_symbol: dict[str, JsonDict] = {}
-    for row in signals:
-        if not isinstance(row, Mapping):
-            continue
-        contract = row.get("h3_formal_apply_contract")
-        if not isinstance(contract, Mapping) or not contract:
-            continue
-        sym = str(row.get("symbol") or "").strip()
-        if sym:
-            h3_signal_by_symbol[sym] = dict(contract)
-
-    attributed_orders: list[JsonDict] = []
-    for row in orders:
-        if not isinstance(row, Mapping):
-            continue
-        sym = str(row.get("symbol") or "").strip()
-        if not sym:
-            continue
-        order_contract = row.get("h3_formal_apply_contract")
-        signal_contract = h3_signal_by_symbol.get(sym)
-        if not isinstance(order_contract, Mapping) and not isinstance(signal_contract, Mapping):
-            continue
-        contract = order_contract if isinstance(order_contract, Mapping) else signal_contract
-        contract_dict = _as_dict(contract)
-        attributed_orders.append(
-            {
-                "symbol": sym,
-                "action": str(row.get("action") or row.get("action_type") or ""),
-                "contract_status": str(contract_dict.get("status") or ""),
-                "contract_mode": str(contract_dict.get("mode") or ""),
-                "contract_owner": str(contract_dict.get("owner") or ""),
-            }
-        )
-
-    if not h3_signal_by_symbol and not attributed_orders:
-        return None
-    return {
-        "facts_only": True,
-        "h3_signal_contract_count": int(len(h3_signal_by_symbol)),
-        "h3_order_attributed_count": int(len(attributed_orders)),
-        "h3_order_attributed_symbols_preview": [
-            str(row.get("symbol") or "") for row in attributed_orders[:5] if str(row.get("symbol") or "")
-        ],
-        "h3_order_attribution_preview": list(attributed_orders[:5]),
-        "source": "orders_with_h3_contract_or_order_symbol_matches_h3_signal_contract",
-    }
-
-
 def shrink_team_seat_budget(v: object) -> JsonDict | None:
     """Reduce team_seat_budget diagnostics to a compact report summary."""
     if not isinstance(v, Mapping) or not v:
@@ -513,18 +456,15 @@ def shrink_team_seat_budget(v: object) -> JsonDict | None:
 def build_order_change_attribution_summary_from_plan_payload(payload: Mapping[str, object] | None) -> JsonDict | None:
     obj = _as_dict(payload)
     diag = _as_dict(obj.get("diagnostics"))
-    h3_summary = build_h3_order_attribution_summary_from_plan_payload(payload)
     position_sizing_preview = shrink_position_sizing_preview(diag.get("position_sizing_preview"))
     team_seat_budget_summary = shrink_team_seat_budget(diag.get("team_seat_budget"))
     trade_gate_summary = shrink_trade_gate_fact(obj.get("trade_gate"))
-    if not any((h3_summary, position_sizing_preview, team_seat_budget_summary, trade_gate_summary)):
+    if not any((position_sizing_preview, team_seat_budget_summary, trade_gate_summary)):
         return None
     out: JsonDict = {
         "facts_only": True,
         "source": "orders_and_diagnostics_facts_only",
     }
-    if h3_summary is not None:
-        out["h3_order_attribution_summary"] = h3_summary
     if position_sizing_preview is not None:
         out["position_sizing_preview_summary"] = position_sizing_preview
     if team_seat_budget_summary is not None:

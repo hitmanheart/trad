@@ -533,6 +533,23 @@ def _resolve_anchor_market_state(
     return latest_state
 
 
+def _resolve_latest_group_as_of_date(group_as_of_dates: Mapping[str, object]) -> str:
+    """Return the latest valid group date without depending on MarketEnv coverage."""
+
+    latest_date = ""
+    for split in ("train", "val", "test"):
+        raw_dates = group_as_of_dates.get(split) if isinstance(group_as_of_dates, Mapping) else None
+        for raw_date in _list_or_empty(raw_dates):
+            day = str(raw_date or "")
+            try:
+                datetime.strptime(day, "%Y-%m-%d")
+            except ValueError:
+                continue
+            if day > latest_date:
+                latest_date = day
+    return latest_date
+
+
 def _calc_time_decay_multiplier(
     *,
     as_of_date: str,
@@ -611,7 +628,10 @@ def _build_sample_weights_for_ranker(
         parts_X=parts_X,
         feature_cols=feature_cols,
     )
-    anchor_as_of_date = str((anchor_state or {}).get("anchor_as_of_date") or "")
+    # Recency is a property of the dated training groups, not of MarketEnv
+    # availability. A missing MarketEnv vector may disable only its own soft
+    # multiplier; it must not flatten the configured time-decay curve.
+    anchor_as_of_date = _resolve_latest_group_as_of_date(group_as_of_dates)
     feature_index = {str(col): idx for idx, col in enumerate(list(feature_cols or []))}
     weights_by_split: dict[str, np.ndarray] = {}
     split_summary: JsonDict = {}
@@ -661,6 +681,7 @@ def _build_sample_weights_for_ranker(
         }
     return weights_by_split, {
         "anchor_market_state": _json_dict(anchor_state),
+        "time_decay_anchor_as_of_date": str(anchor_as_of_date),
         "sample_time_decay_enabled": bool(sample_time_decay_enabled),
         "sample_time_decay_half_life_days": int(sample_time_decay_half_life_days),
         "sample_time_decay_weight_min": float(sample_time_decay_weight_min),

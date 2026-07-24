@@ -166,6 +166,7 @@ def _build_training_env_common_kwargs(
     target_position_buckets: list[float],
     state_standardization_mode: str,
     reward_shaping_config: Mapping[str, object] | None = None,
+    buy_execution_projection_mode: str = "training_cash_only_v1",
     emit_step_info: bool = True,
 ) -> JsonDict:
     return {
@@ -203,6 +204,7 @@ def _build_training_env_common_kwargs(
         "target_position_buckets": list(target_position_buckets),
         "state_standardization_mode": str(state_standardization_mode),
         "reward_shaping_config": dict(reward_shaping_config or {}),
+        "buy_execution_projection_mode": str(buy_execution_projection_mode or "training_cash_only_v1"),
         "emit_step_info": bool(emit_step_info),
     }
 
@@ -389,6 +391,7 @@ def _build_training_env_kwargs(
     target_position_buckets: list[float] | tuple[float, ...] | None = None,
     state_standardization_mode: str = "window",
     reward_shaping_config: Mapping[str, object] | None = None,
+    buy_execution_projection_mode: str = "training_cash_only_v1",
     emit_step_info: bool = True,
     normalize_env_family_id_fn: Callable[[object], str] | None = None,
     normalize_reward_mode_fn: Callable[[object], str] | None = None,
@@ -428,6 +431,7 @@ def _build_training_env_kwargs(
         target_position_buckets=target_position_buckets,
         state_standardization_mode=str(state_standardization_mode or "window"),
         reward_shaping_config=dict(reward_shaping_config or {}),
+        buy_execution_projection_mode=str(buy_execution_projection_mode or "training_cash_only_v1"),
         emit_step_info=bool(emit_step_info),
     )
     if family == _SEAT_ENV_FAMILY_ID:

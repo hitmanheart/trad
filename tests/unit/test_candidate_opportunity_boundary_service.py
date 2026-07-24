@@ -16,6 +16,7 @@ from zservices.preflight.candidate_opportunity_boundary_service import (
     _evaluation_failure,
     _Limits,
     _positive_signal_symbols,
+    _resolve_limits,
     _round_trip_cost_rate,
     generate_candidate_opportunity_boundary_report,
 )
@@ -52,13 +53,91 @@ def test_fixed_hold_control_uses_actual_positive_formal_symbols_with_shared_limi
     active, signals, accepted = _advance_fixed_hold_signals(
         active=[],
         entries=entries,
-        limits=_Limits(max_orders=3, max_position=0.3, target_gross_exposure=0.9),
+        limits=_Limits(
+            max_orders=3,
+            max_position=0.3,
+            target_gross_exposure=0.9,
+            seat_account_scale=1.0,
+            seat_account_scale_source="test",
+        ),
         current_index=10,
         holding_days=20,
     )
     assert active == [(30, "S1", pytest.approx(0.015))]
     assert signals == [{"symbol": "S1", "target_position": pytest.approx(0.015)}]
     assert accepted == ["S1"]
+
+
+def test_opportunity_boundary_scales_fixed_hold_limits_to_frozen_seat_account_share() -> None:
+    limits = _resolve_limits(
+        {
+            "diagnostics": {
+                "generation_limits": {
+                    "inputs": {"max_position_size": 0.30},
+                    "derived": {
+                        "max_orders_per_trader_effective": 3,
+                        "target_gross_exposure_effective": 0.90,
+                    },
+                }
+            },
+            "signals": [{"seat_to_account_position_scale": 0.25}],
+        }
+    )
+
+    assert limits.max_orders == 3
+    assert limits.max_position == pytest.approx(0.075)
+    assert limits.target_gross_exposure == pytest.approx(0.225)
+    assert limits.seat_account_scale == pytest.approx(0.25)
+    assert limits.seat_account_scale_source == "signals.seat_to_account_position_scale"
+
+
+def test_opportunity_boundary_uses_frozen_plan_snapshot_when_no_signal_has_a_scale() -> None:
+    limits = _resolve_limits(
+        {
+            "diagnostics": {
+                "generation_limits": {
+                    "inputs": {"max_position_size": 0.30},
+                    "derived": {
+                        "max_orders_per_trader_effective": 3,
+                        "target_gross_exposure_effective": 0.90,
+                    },
+                }
+            },
+            "signals": [],
+            "plan_inputs": {
+                "default": {
+                    "portfolio_context": {
+                        "seat_state_snapshot": {
+                            "seats": {
+                                "stable": {"feature_snapshot": {"total_capital_estimate": 45000.0}},
+                                "trend": {"feature_snapshot": {"total_capital_estimate": 45000.0}},
+                                "opportunistic": {"feature_snapshot": {"total_capital_estimate": 45000.0}},
+                                "explorer": {"feature_snapshot": {"total_capital_estimate": 45000.0}},
+                            }
+                        }
+                    }
+                }
+            },
+        },
+        trader_type="explorer",
+    )
+
+    assert limits.position_limit_alignment_ok is True
+    assert limits.max_position == pytest.approx(0.075)
+    assert limits.target_gross_exposure == pytest.approx(0.225)
+    assert limits.seat_account_scale == pytest.approx(0.25)
+    assert (
+        limits.seat_account_scale_source
+        == "plan_inputs.default.portfolio_context.seat_state_snapshot.seats.feature_snapshot.total_capital_estimate"
+    )
+
+
+def test_opportunity_boundary_rejects_unaligned_limits_without_legacy_full_account_fallback() -> None:
+    limits = _resolve_limits({"signals": []}, trader_type="explorer")
+
+    assert limits.position_limit_alignment_ok is False
+    assert limits.seat_account_scale == 0.0
+    assert limits.seat_account_scale_source == "unavailable"
 
 
 def test_opportunity_boundary_reports_not_mature_without_writing_research_plans(tmp_path: Path) -> None:
@@ -74,7 +153,10 @@ def test_opportunity_boundary_reports_not_mature_without_writing_research_plans(
     plan_root = tmp_path / "plans"
     _write_json(
         plan_root / "2026-01-02" / "trading_plan_trend.json",
-        {"plan_metadata": {"cost_model": {"commission": 0.00012, "slippage": 0.0002}}},
+        {
+            "plan_metadata": {"cost_model": {"commission": 0.00012, "slippage": 0.0002}},
+            "signals": [{"seat_to_account_position_scale": 0.25}],
+        },
     )
     output_root = tmp_path / "research"
 
@@ -114,7 +196,10 @@ def test_opportunity_boundary_accepts_frozen_selector_snapshot_without_legacy_hi
     plan_root = tmp_path / "plans"
     _write_json(
         plan_root / "2026-01-02" / "trading_plan_trend.json",
-        {"plan_metadata": {"cost_model": {"commission": 0.00012, "slippage": 0.0002}}},
+        {
+            "plan_metadata": {"cost_model": {"commission": 0.00012, "slippage": 0.0002}},
+            "signals": [{"seat_to_account_position_scale": 0.25}],
+        },
     )
 
     report = generate_candidate_opportunity_boundary_report(

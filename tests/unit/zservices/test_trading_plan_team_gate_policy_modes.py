@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -534,6 +535,16 @@ def test_fair25d_missing_effective_evidence_blocks_applied_weights(
             "universe_drop_ratio": 0.0,
             "plan_coverage_ratio": 1.0,
         }
+    for trader in ["stable", "trend", "opportunistic"]:
+        candidate = _require_mapping(_require_mapping(results[f"{trader}__25"]).get("candidate"))
+        candidate["replay_mode"] = "formal_current_order_based_v1"
+        _require_mapping(results[f"{trader}__25"])["effective_25d_evidence"] = {
+            "status": "ok",
+            "days_total": 25,
+            "days_with_any_signal": 25,
+            "effective_signal_ratio": 1.0,
+            "plan_coverage_ratio": 1.0,
+        }
     _write_json(
         offline_path,
         _make_offline_eval_payload(window_end="2026-02-14", results=results),
@@ -560,7 +571,9 @@ def test_fair25d_missing_effective_evidence_blocks_applied_weights(
         offline_eval_min_evidence_quality=0.90,
         offline_eval_min_data_quality=0.0,
         offline_eval_min_plan_coverage=0.0,
-        offline_eval_max_low_quality_traders=0,
+        # Historical compatibility must not allow one insufficient fair25d seat
+        # to become an artificial near-zero production weight.
+        offline_eval_max_low_quality_traders=999,
         enable_local_market_data_preflight=False,
     )
 
@@ -779,6 +792,8 @@ def test_fair25d_production_insufficient_uses_research_current_incumbents_fallba
     newer_payload = json.loads(runtime_path.read_text(encoding="utf-8"))
     newer_payload["request_fingerprint"] = "current-fingerprint"
     _write_json(newer_runtime_path, newer_payload)
+    newer_mtime = newer_runtime_path.stat().st_mtime + 60.0
+    os.utime(newer_runtime_path, (newer_mtime, newer_mtime))
 
     weights_last_path.unlink()
     weights, diag = m.load_trader_weights_from_offline_eval(  # noqa: SLF001
@@ -854,6 +869,32 @@ def test_research_fair25d_plan_contract_accepts_historical_minimal_signal(tmp_pa
 
     assert result["status"] == "ok"
     assert result["validated_plan_count"] == 100
+
+
+def test_research_fair25d_plan_contract_rejects_missing_seat_scale_for_weight_input(tmp_path: Path) -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+        validate_research_fair25d_plan_contracts,
+    )
+
+    plan_root = tmp_path / "plans"
+    traders = ["stable", "trend", "opportunistic", "explorer"]
+    _write_valid_research_fair25d_plan_root(root=plan_root, traders=traders)
+    plan_path = plan_root / "2026-01-01" / "trading_plan_stable.json"
+    payload = _require_mapping(json.loads(plan_path.read_text(encoding="utf-8")))
+    payload["signals"] = [{"symbol": "000001.SZ", "target_position": 0.2}]
+    _write_json(plan_path, payload)
+
+    result = validate_research_fair25d_plan_contracts(
+        plan_root=plan_root,
+        trader_types=traders,
+        horizon=25,
+        window_end="2026-02-14",
+        require_seat_position_scale=True,
+    )
+
+    assert result["status"] == "rejected"
+    assert result["reason"] == "research_plan_contract_invalid"
+    assert result["issue_counts"]["signals_missing:rl_target_position_seat_local:0"] == 1
 
 
 def test_fair25d_research_fallback_rejects_static_seed_replay(

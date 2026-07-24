@@ -324,6 +324,83 @@ def test_refresh_arbitration_weights_does_not_skip_current_but_invalid_25d_evide
     assert kwargs["as_of_date"] == "2026-07-03"
 
 
+def test_refresh_arbitration_weights_reloads_same_day_when_report_run_changes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rebuilt fair25d on the same date must replace prior-run-derived weights."""
+    monkeypatch.chdir(tmp_path)
+    weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
+    weights_path.parent.mkdir(parents=True)
+    weights_path.write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-07-03",
+                "window_end": "2026-07-03",
+                "mode": "offline_eval_applied",
+                "weights": {
+                    "stable": 0.2,
+                    "trend": 0.2,
+                    "opportunistic": 0.3,
+                    "explorer": 0.3,
+                },
+                "meta": {
+                    "source_meta": {
+                        "offline_eval_report_path": (
+                            "runtime_data/trading_plan_offline_eval_history/"
+                            "2026-07-03_old-run_trading_plan_offline_eval.json"
+                        )
+                    }
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    class Cfg:
+        arbitration_weights_last_path_override = None
+        offline_eval_horizon = 25
+
+    calls: dict[str, object] = {}
+
+    def _fake_load(**kwargs: object) -> tuple[dict[str, float], dict[str, object]]:
+        calls["kwargs"] = dict(kwargs)
+        return (
+            {"stable": 0.25, "trend": 0.25, "opportunistic": 0.25, "explorer": 0.25},
+            {"mode": "offline_eval_applied", "reason": "refreshed"},
+        )
+
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service.try_build_trading_plan_generation_config_from_ssot",
+        lambda: Cfg(),
+    )
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service.load_trader_weights_from_offline_eval",
+        _fake_load,
+    )
+
+    task = DataUpdateTask(
+        task_id="same-day-new-run",
+        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
+        priority=TaskPriority.NORMAL,
+        metadata={},
+    )
+    out = _scheduler()._refresh_arbitration_weights_after_offline_eval(
+        task=task,
+        report={
+            "run_id": "new-run",
+            "window_end": "2026-07-03",
+            "results": _required_weight_results(horizon=25, effective_status="ok"),
+        },
+        trace_id="same-day-new-run",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+    )
+
+    assert out["generated"] is True
+    assert _require_mapping(calls["kwargs"])["as_of_date"] == "2026-07-03"
+
+
 def test_refresh_arbitration_weights_loads_when_latest_is_stale(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

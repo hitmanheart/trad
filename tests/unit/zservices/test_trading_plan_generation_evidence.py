@@ -43,7 +43,6 @@ class _GenerationSignalHelpers(Protocol):
         self,
         *,
         signals_list: list[JsonDict],
-        h3_formal_apply_mode: str = "off",
     ) -> tuple[list[JsonDict], JsonDict]: ...
 
 
@@ -1844,7 +1843,7 @@ def test_h3_behavior_delta_dry_run_records_candidate_without_formal_behavior_del
     )
 
 
-def test_h3_single_stable_signal_formal_apply_mode_applies_one_candidate_with_contract(
+def test_h3_legacy_apply_request_keeps_formal_signal_unchanged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     gen = _generation_signal_helpers()
@@ -1872,43 +1871,34 @@ def test_h3_single_stable_signal_formal_apply_mode_applies_one_candidate_with_co
 
     rows, summary = gen._attach_held_action_h3_formal_owner_handoff_to_signals(
         signals_list=[dict(original_row)],
-        h3_formal_apply_mode="single_stable_signal",
     )
 
     assert len(rows) == 1
     row = rows[0]
-    assert row["seat_action_mode"] == "held_reduce"
-    assert row["signal_action"] == "reduce"
-    assert row["action_hint"] == "reduce"
-    assert row["target_position"] == 0.3
-    assert row["target_pct"] == 0.3
+    assert row["seat_action_mode"] == original_row["seat_action_mode"]
+    assert row["signal_action"] == original_row["signal_action"]
+    assert row["action_hint"] == original_row["action_hint"]
+    assert row["target_position"] == original_row["target_position"]
+    assert row["target_pct"] == original_row["target_pct"]
     assert row["reward"] == original_row["reward"]
     assert row["observation"] == original_row["observation"]
     assert row["action_space"] == original_row["action_space"]
     assert row["training_label"] == original_row["training_label"]
-    contract = _dict_index(row, "h3_formal_apply_contract")
-    assert contract["status"] == "applied_single_stable_signal"
-    assert contract["current_held_action"] == "held_keep"
-    assert contract["candidate_held_action"] == "held_reduce"
-    assert "target_position" in _list_at(contract, "explained_signal_fields")
+    assert not any(key.startswith("h3_formal_apply_") for key in row)
     h3_decision = _dict_index(row, "h3_held_main_decision")
-    assert h3_decision["formal_behavior_delta_allowed"] is True
-    assert h3_decision["behavior_changed"] is True
+    assert h3_decision["formal_behavior_delta_allowed"] is False
+    assert h3_decision["behavior_changed"] is False
     dry_run = _dict_index(row, "h3_held_behavior_delta_dry_run")
-    assert dry_run["status"] == "candidate_detected_formal_behavior_delta_applied_single_stable_signal"
-    assert dry_run["runtime_apply_mode"] == "single_stable_signal"
-    assert dry_run["runtime_apply_applied"] is True
-    assert "target_position" in _list_at(dry_run, "allowed_formal_apply_fields")
-    assert "target_position" not in _list_at(dry_run, "protected_behavior_fields_unchanged")
+    assert dry_run["status"] == "candidate_detected_formal_behavior_delta_still_frozen"
+    assert "target_position" not in _list_at(dry_run, "allowed_formal_apply_fields")
+    assert "target_position" in _list_at(dry_run, "protected_behavior_fields_unchanged")
     assert "reward" in _list_at(dry_run, "protected_behavior_fields_unchanged")
-    assert summary["h3_formal_apply_mode"] == "single_stable_signal"
-    assert summary["h3_formal_apply_applied_count"] == 1
     summary_dry_run = _dict_index(summary, "h3_behavior_delta_dry_run")
-    assert "target_position" in _list_at(summary_dry_run, "allowed_formal_apply_fields")
-    assert "target_position" not in _list_at(summary_dry_run, "protected_behavior_fields")
+    assert "target_position" not in _list_at(summary_dry_run, "allowed_formal_apply_fields")
+    assert "target_position" in _list_at(summary_dry_run, "protected_behavior_fields")
     assert "reward" in _list_at(summary_dry_run, "protected_behavior_fields")
-    assert summary["formal_behavior_delta_allowed"] is True
-    assert summary["behavior_changed"] is True
+    assert summary["formal_behavior_delta_allowed"] is False
+    assert summary["behavior_changed"] is False
 
 
 @pytest.mark.parametrize(
@@ -1920,7 +1910,7 @@ def test_h3_single_stable_signal_formal_apply_mode_applies_one_candidate_with_co
         ("held_keep", "held_add", 0.7, "buy"),
     ],
 )
-def test_h3_single_stable_signal_formal_apply_mode_maps_all_held_action_family_candidates(
+def test_h3_legacy_apply_request_preserves_all_held_action_family_fields(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     current_action: str,
@@ -1952,27 +1942,24 @@ def test_h3_single_stable_signal_formal_apply_mode_maps_all_held_action_family_c
 
     rows, summary = gen._attach_held_action_h3_formal_owner_handoff_to_signals(
         signals_list=[dict(original_row)],
-        h3_formal_apply_mode="single_stable_signal",
     )
 
     assert len(rows) == 1
     row = rows[0]
-    assert row["seat_action_mode"] == candidate_action
-    assert row["signal_action"] == expected_signal_action
-    assert row["action_hint"] == expected_signal_action
-    assert row["target_position"] == candidate_target
-    assert row["target_pct"] == candidate_target
-    assert _dict_index(row, "projection")["next_action"] == expected_signal_action
+    assert row["seat_action_mode"] == original_row["seat_action_mode"]
+    assert row["signal_action"] == original_row["signal_action"]
+    assert row["action_hint"] == original_row["action_hint"]
+    assert row["target_position"] == original_row["target_position"]
+    assert row["target_pct"] == original_row["target_pct"]
+    assert _dict_index(row, "projection")["next_action"] == original_row["projection"]["next_action"]
     for field in ("reward", "observation", "action_space", "training_label", "serving_default_inputs"):
         assert row[field] == original_row[field]
-    contract = _dict_index(row, "h3_formal_apply_contract")
-    assert contract["current_held_action"] == current_action
-    assert contract["candidate_held_action"] == candidate_action
-    assert _dict_index(row, "h3_held_behavior_delta_dry_run")["runtime_apply_applied"] is True
-    assert summary["h3_formal_apply_applied_count"] == 1
+    assert not any(key.startswith("h3_formal_apply_") for key in row)
+    assert _dict_index(row, "h3_held_behavior_delta_dry_run")["behavior_changed"] is False
+    assert summary["behavior_changed"] is False
 
 
-def test_h3_stable_held_signals_formal_apply_mode_applies_all_stable_candidates(
+def test_h3_legacy_apply_request_preserves_all_stable_candidates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     gen = _generation_signal_helpers()
@@ -2006,18 +1993,16 @@ def test_h3_stable_held_signals_formal_apply_mode_applies_all_stable_candidates(
 
     rows, summary = gen._attach_held_action_h3_formal_owner_handoff_to_signals(
         signals_list=[dict(first_row), dict(second_row)],
-        h3_formal_apply_mode="stable_held_signals",
     )
 
-    assert rows[0]["seat_action_mode"] == "held_reduce"
-    assert rows[0]["target_position"] == 0.3
-    assert _dict_index(rows[0], "h3_held_behavior_delta_dry_run")["runtime_apply_applied"] is True
-    assert rows[1]["seat_action_mode"] == "held_exit"
-    assert rows[1]["target_position"] == 0.0
-    assert _dict_index(rows[1], "h3_formal_apply_contract")["status"] == "applied_single_stable_signal"
-    assert _dict_index(rows[1], "h3_held_behavior_delta_dry_run")["runtime_apply_applied"] is True
-    assert summary["h3_formal_apply_applied_count"] == 2
-    assert "max_one_signal_already_applied" not in _list_at(summary, "h3_formal_apply_blockers")
+    assert rows[0]["seat_action_mode"] == first_row["seat_action_mode"]
+    assert rows[0]["target_position"] == first_row["target_position"]
+    assert _dict_index(rows[0], "h3_held_behavior_delta_dry_run")["behavior_changed"] is False
+    assert rows[1]["seat_action_mode"] == second_row["seat_action_mode"]
+    assert rows[1]["target_position"] == second_row["target_position"]
+    assert not any(key.startswith("h3_formal_apply_") for key in rows[1])
+    assert _dict_index(rows[1], "h3_held_behavior_delta_dry_run")["behavior_changed"] is False
+    assert summary["behavior_changed"] is False
 
 
 def test_h3_stable_held_signals_auto_generates_candidate_from_learning_intent(
@@ -2048,16 +2033,15 @@ def test_h3_stable_held_signals_auto_generates_candidate_from_learning_intent(
 
     rows, summary = gen._attach_held_action_h3_formal_owner_handoff_to_signals(
         signals_list=[dict(row)],
-        h3_formal_apply_mode="stable_held_signals",
     )
 
     assert rows[0]["h3_candidate_source"] == "learning_intent_independent_producer_shadow_v1"
     assert rows[0]["h3_candidate_held_action"] == "held_reduce"
     assert rows[0]["h3_candidate_target_position"] == 0.3
-    assert rows[0]["seat_action_mode"] == "held_reduce"
+    assert rows[0]["seat_action_mode"] == row["seat_action_mode"]
     assert _dict_index(_dict_index(rows[0], "h3_held_main_decision"), "auto_candidate")["generated"] is True
     assert summary["h3_auto_candidate_generated_count"] == 1
-    assert summary["h3_formal_apply_applied_count"] == 1
+    assert summary["behavior_changed"] is False
 
 
 def test_h3_auto_candidate_does_not_fallback_to_legacy_learning_intent_field(
@@ -2088,7 +2072,6 @@ def test_h3_auto_candidate_does_not_fallback_to_legacy_learning_intent_field(
 
     rows, summary = gen._attach_held_action_h3_formal_owner_handoff_to_signals(
         signals_list=[dict(row)],
-        h3_formal_apply_mode="stable_held_signals",
     )
 
     assert rows[0]["h3_candidate_source"] == "learning_intent_independent_producer_shadow_v1"
@@ -2099,7 +2082,7 @@ def test_h3_auto_candidate_does_not_fallback_to_legacy_learning_intent_field(
     assert summary["h3_auto_candidate_generated_count"] == 1
 
 
-def test_h3_all_held_signals_formal_apply_mode_applies_all_formal_traders(
+def test_h3_legacy_apply_request_preserves_all_formal_traders(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     gen = _generation_signal_helpers()
@@ -2124,20 +2107,13 @@ def test_h3_all_held_signals_formal_apply_mode_applies_all_formal_traders(
 
     rows, summary = gen._attach_held_action_h3_formal_owner_handoff_to_signals(
         signals_list=[dict(row) for row in rows_in],
-        h3_formal_apply_mode="all_held_signals",
     )
 
     assert [row["trader_type"] for row in rows] == ["stable", "trend", "opportunistic", "explorer"]
-    assert all(row["seat_action_mode"] == "held_reduce" for row in rows)
-    assert all(row["target_position"] == 0.2 for row in rows)
-    assert all(
-        _dict_index(row, "h3_formal_apply_contract")["status"] == "applied_held_signal_all_traders"
-        for row in rows
-    )
-    assert all(_dict_index(row, "h3_formal_apply_contract")["mode"] == "all_held_signals" for row in rows)
-    assert summary["h3_formal_apply_mode"] == "all_held_signals"
-    assert summary["h3_formal_apply_applied_count"] == 4
-    assert "candidate_not_stable_trader" not in _list_at(summary, "h3_formal_apply_blockers")
+    assert all(row["seat_action_mode"] == "held_keep" for row in rows)
+    assert all(row["target_position"] == 0.4 for row in rows)
+    assert all(not any(key.startswith("h3_formal_apply_") for key in row) for row in rows)
+    assert summary["behavior_changed"] is False
 
 
 def test_h3_all_held_signals_auto_candidates_use_learning_intent_for_all_traders(
@@ -2180,36 +2156,29 @@ def test_h3_all_held_signals_auto_candidates_use_learning_intent_for_all_traders
 
     rows, summary = gen._attach_held_action_h3_formal_owner_handoff_to_signals(
         signals_list=[dict(row) for row in rows_in],
-        h3_formal_apply_mode="all_held_signals",
     )
 
-    assert summary["h3_formal_apply_mode"] == "all_held_signals"
     assert summary["h3_auto_candidate_generated_count"] == 4
-    assert summary["h3_formal_apply_applied_count"] == 4
-    assert _dict_index(summary, "h3_behavior_delta_dry_run")["current_apply_decision"] == "all_held_signals_applied"
+    assert _dict_index(summary, "h3_behavior_delta_dry_run")["current_apply_decision"] == "dry_run_only_do_not_apply_to_formal_actions"
     for row in rows:
         trader = str(row["owner_trader"])
         assert row["h3_candidate_source"] == "learning_intent_independent_producer_shadow_v1"
         assert row["h3_candidate_held_action"] == "held_reduce"
-        assert row["seat_action_mode"] == "held_reduce"
-        assert row["signal_action"] == "reduce"
-        assert row["action_hint"] == "reduce"
-        assert row["target_position"] == trader_targets[trader]
-        contract = _dict_index(row, "h3_formal_apply_contract")
+        assert row["seat_action_mode"] == "held_keep"
+        assert row["signal_action"] == "hold"
+        assert row["action_hint"] == "hold"
+        assert row["target_position"] == 0.5
         h3_decision = _dict_index(row, "h3_held_main_decision")
-        assert contract["trader"] == trader
-        assert contract["mode"] == "all_held_signals"
-        assert h3_decision["mode"] == "all_held_signals_formal_apply"
+        assert not any(key.startswith("h3_formal_apply_") for key in row)
+        assert h3_decision["mode"] == "no_behavior_delta_owner_handoff"
         assert _dict_index(h3_decision, "auto_candidate")["source"] == "learning_intent_independent_producer_shadow_v1"
-        assert _dict_index(row, "h3_held_behavior_delta_dry_run")["status"] == (
-            "candidate_detected_formal_behavior_delta_applied_all_held_signals"
-        )
+        assert _dict_index(row, "h3_held_behavior_delta_dry_run")["status"] == "candidate_detected_formal_behavior_delta_still_frozen"
         shadow_sample = _dict_index(row, "learning_intent_independent_producer_shadow_sample")
         assert _dict_index(shadow_sample, "trader_style_profile")["trader_type"] == trader
         assert row["reward"] == {"unchanged": True}
 
 
-def test_h3_single_stable_signal_formal_apply_plan_smoke_changes_order_with_contract(
+def test_h3_legacy_apply_request_keeps_plan_and_order_unchanged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from zservices.trading import trading_plan_generation_service as m
@@ -2288,7 +2257,7 @@ def test_h3_single_stable_signal_formal_apply_plan_smoke_changes_order_with_cont
         account_config=account_config,
         output_dir=str(off_dir),
         plan_inputs=plan_inputs,
-        config=_basic_trading_plan_config(m, total_value_default=7488.0, h3_formal_apply_mode="off"),
+        config=_basic_trading_plan_config(m, total_value_default=7488.0),
         prefer_governed_output=False,
     )
     m.generate_trading_plan_for_date(
@@ -2297,11 +2266,7 @@ def test_h3_single_stable_signal_formal_apply_plan_smoke_changes_order_with_cont
         account_config=account_config,
         output_dir=str(on_dir),
         plan_inputs=plan_inputs,
-        config=_basic_trading_plan_config(
-            m,
-            total_value_default=7488.0,
-            h3_formal_apply_mode="single_stable_signal",
-        ),
+        config=_basic_trading_plan_config(m, total_value_default=7488.0),
         prefer_governed_output=False,
     )
 
@@ -2311,22 +2276,16 @@ def test_h3_single_stable_signal_formal_apply_plan_smoke_changes_order_with_cont
     on_signal = _as_dict(_list_at(on_payload, "signals")[0])
     assert off_signal["seat_action_mode"] == "held_keep"
     assert off_signal["target_position"] == 0.5
-    assert "h3_formal_apply_contract" not in off_signal
-    assert on_signal["seat_action_mode"] == "held_reduce"
-    assert on_signal["action_hint"] == "reduce"
-    assert on_signal["target_position"] == 0.3
-    assert _dict_index(on_signal, "h3_formal_apply_contract")["status"] == "applied_single_stable_signal"
+    assert not any(key.startswith("h3_formal_apply_") for key in off_signal)
+    assert on_signal == off_signal
     for field in ("reward", "observation", "action_space", "training_label"):
         assert on_signal.get(field) == off_signal.get(field)
     on_orders = _list_at(_dict_at(on_payload, "trading_plan"), "orders")
-    assert on_signal["target_position"] < off_signal["target_position"]
-    assert len(on_orders) == 1
-    assert str(_as_dict(on_orders[0]).get("action") or "") == "sell"
+    assert on_signal["target_position"] == off_signal["target_position"]
+    assert on_orders == _list_at(_dict_at(off_payload, "trading_plan"), "orders")
     diag = _dict_at(on_payload, "diagnostics")
     h3_diag = _dict_at(diag, "held_action_h3_formal_owner_handoff")
-    assert h3_diag["h3_formal_apply_mode"] == "single_stable_signal"
-    assert h3_diag["h3_formal_apply_applied_count"] == 1
-    assert h3_diag["formal_behavior_delta_allowed"] is True
+    assert h3_diag["formal_behavior_delta_allowed"] is False
 
 
 def test_h3_formal_owner_handoff_blocks_when_checklist_not_closed(

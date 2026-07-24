@@ -2590,7 +2590,7 @@ def _build_rl_responsibility_migration_progress_summary(
                 "h1_h3_matrix": {
                     "h1_formal_candidate": "complete_readonly_or_formal_candidate_evidence",
                     "h2_same_direction_assist": "complete_auxiliary_same_direction_only_not_held_main_decision",
-                    "h3_independent_override": "controlled_ssot_default_all_held_signals_guarded_all_formal_traders",
+                    "h3_independent_override": "owner_handoff_candidate_trace_only_no_behavior_delta",
                 },
                 "step_a_to_3_matrix": {
                     "step_a_layer_boundary": "complete_owner_and_no_feedback_boundary_signed_out",
@@ -2600,7 +2600,7 @@ def _build_rl_responsibility_migration_progress_summary(
                 },
                 "stage_1_to_7_matrix": {
                     "stage_1_rootcause_and_boundary": "complete_reuse_existing_rootcause_and_five_layer_overview",
-                    "stage_2_h1_h2_h3_held_path": "complete_h2_auxiliary_h3_controlled_ssot_default_all_held_signals_guarded",
+                    "stage_2_h1_h2_h3_held_path": "complete_h2_auxiliary_h3_owner_handoff_no_behavior_delta",
                     "stage_3_position_sizing": "complete_bayes_kelly_default_auto_release_with_fail_safe",
                     "stage_4_team_gate": "complete_fair25d_weight_only_market_env_policy_retired_keep_seat_and_risk_behavior_frozen",
                     "stage_5_rl_io_deletion": "complete_no_more_deletion_selection_scores_raw_only_runtime_input_removed",
@@ -2626,7 +2626,7 @@ def _build_rl_responsibility_migration_progress_summary(
                 ],
                 "default_safe_behavior": [
                     "no_auto_order_submit",
-                    "h3_formal_apply_mode_ssot_default_all_held_signals_guarded_auto_candidate_noop_when_missing",
+                    "h3_owner_handoff_candidate_trace_only_no_runtime_apply",
                     "team_gate_formal_behavior_frozen",
                     "shared_contract_fields_retained",
                     "rl_training_contract_frozen",

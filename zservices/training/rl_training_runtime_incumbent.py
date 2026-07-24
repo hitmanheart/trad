@@ -555,6 +555,7 @@ def _resolve_incumbent_candidate(
     trader_type: str,
     required_signature: Mapping[str, object],
     compare_cfg: Mapping[str, object],
+    allow_registry_signature_mismatch_for_compare: bool = False,
     build_incumbent_registry_path_fn: Callable[[Path], Path],
     load_incumbent_registry_fn: Callable[[Path], Mapping[str, object]],
     find_best_incumbent_model_fn: _FindBestIncumbentModelFn,
@@ -585,6 +586,17 @@ def _resolve_incumbent_candidate(
                     diagnostic_exceptions=diagnostic_exceptions,
                 ),
                 "registry",
+            )
+        if has_artifact_id and formal_eligible and bool(allow_registry_signature_mismatch_for_compare):
+            # Scratch candidates may intentionally change the model contract. Keep the
+            # registry champion for paired formal evaluation, but never load it to continue training.
+            return (
+                _hydrate_incumbent_candidate(
+                    dict(current),
+                    read_json_dict_fn=read_json_dict_fn,
+                    diagnostic_exceptions=diagnostic_exceptions,
+                ),
+                "registry_signature_mismatch_compare_only",
             )
         if not signature_matches:
             registry_rejection_reason = "registry_signature_mismatch"

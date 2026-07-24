@@ -121,6 +121,7 @@
     - CLI：`tools/run_production_aligned_replay.py`
     - 研究 fair25d 的资金条件：当用途是 RL/Trader 模型能力 compare，CLI/request 必须显式传 `evaluation_seat_allocation_mode=equal_seat`。它固定隔离 20 万账户四席各占 22.5% 风险预算，并同时约束 Team Signals 与 seat budget；生产正式计划仍使用 `production` 动态仲裁。不得将同 universe `equal_weight` 股票组合基线与该字段混读。
     - 原因：模型 compare 的目标是消除“资金多所以收益多”的噪音；生产仲裁的目标是基于已经成熟的公平证据提高未来团队账户的期望收益。研究窗口不得使用自己的结果即时调权，避免未来信息和循环放大。
+    - 若要定位同源连续账户中入场、持有、减仓与风险退出的贡献，可在非 `official` 研究通道显式传 `--trajectory-output-dir <isolated_dir>`。它只写隔离轨迹；official 通道会拒绝，不能覆盖正式账户或用作晋级证据。
   - 适用场景：
     - 指定历史区间，按生产交易日历检查计划覆盖；
     - 必要时先用正式计划主链补齐缺失计划；
@@ -222,9 +223,9 @@
 
 - **候选机会边界（研究专用）**
   - 标准入口：`tools/run_candidate_opportunity_boundary.py`；领域实现：`zservices/preflight/candidate_opportunity_boundary_service.py`。
-  - 适用场景：在冻结的某日真实 selector 候选池内，以后验收益构造受现有持仓、仓位、持有期、费用和滑点约束的理论上界，并与同一日 formal 信号克隆做只读对照。它用于区分“候选池没有足够机会”与“候选机会存在但尚未被策略链抓住”。
+  - 适用场景：在冻结的某日真实 selector 候选池内，以后验收益构造受单席账户份额、仓位、持有期、费用和滑点约束的理论上界，并与同一日 formal 信号克隆做只读对照。它用于区分“候选池没有足够机会”与“候选机会存在但尚未被策略链抓住”。
   - 固定边界：入口只允许写带运行标识的 research 输出目录；启动时在 CLI 边界装配既有 DI 组合根，再复用正式 offline evaluator。领域服务不得自行 bootstrap；不得写正式计划、账户、offline_eval latest/history、冠军 registry 或任何资金/订单/仓位决策。
-  - 固定读法：只有 `status=ready` 且 `result.capture_status=ready` 的报告才可读取三组同引擎结果：`oracle` 是候选池后验最优的固定持有上界，`formal_selected_fixed_hold` 是当天实际 formal 选中股票以相同限额固定持有的对照，`formal_signal_clone` 是原正式动态信号克隆。前两者的差值用于定位候选排序/选择损耗，后两者的差值用于定位动态持有、减仓、退出和仓位变化损耗；三者均不是可部署策略或晋级证据。`evaluation_failed`、候选/计划缺失、成熟日不足或 formal 部署不足都只是证据无效，不能被读为 trader、selector 或 RL 表现为零或不合格。
+  - 固定读法：只有 `schema_version=candidate_opportunity_boundary_v2_1`、`status=ready` 且 `result.capture_status=ready` 的报告才可读取三组同引擎结果：`oracle` 是候选池后验最优的固定持有上界，`formal_selected_fixed_hold` 是当天实际 formal 选中股票以相同限额固定持有的对照，`formal_signal_clone` 是原正式动态信号克隆。v2.1 优先从冻结计划的 `signals.seat_to_account_position_scale` 继承单席账户比例；无信号日则仅可从同一冻结计划的四席 `seat_state_snapshot` 反推该席账户比例，并把单票、总暴露统一缩放。两处都缺失时报告以 `insufficient_position_limit_alignment` 拒绝生成，不再使用全账户回退。v1/v2 结果未删除，但不得用于 equal-seat 训练优先级或仓位结论。前两者的差值用于定位候选排序/选择损耗，后两者的差值用于定位动态持有、减仓、退出和仓位变化损耗；三者均不是可部署策略或晋级证据。`evaluation_failed`、候选/计划缺失、成熟日不足、席位尺度缺失或 formal 部署不足都只是证据无效，不能被读为 trader、selector 或 RL 表现为零或不合格。
   - 人话：这不是可执行策略，也不是晋级证据；它只回答现有候选池中理论上是否存在可抓住的收益空间。
 
 - **research local-intent cap（研究专用）**

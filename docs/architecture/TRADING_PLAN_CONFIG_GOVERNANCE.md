@@ -143,7 +143,7 @@
 - `offline_eval_min_plan_coverage`
   - 原因：更像评估可信度底线
 - `offline_eval_max_low_quality_traders`
-  - 原因：是团队证据容错策略，不宜先做成高频运营开关
+  - 历史兼容字段：不得放宽正式 fair25d 权重证据。正式 `offline_eval_horizon=25` 下任一 trader 的有效证据、数据质量或计划覆盖不足，整份权重必须等权保底；该字段最多只保留给非正式、非 fair25d 的历史研究调用。
 - `offline_eval_weight_ema_alpha`
   - 原因：是平滑算法参数，过早进入 SSOT 容易把对照口径调乱
 - `offline_eval_weight_max_delta_per_update`
@@ -162,7 +162,7 @@
   - 必须按"成组迁移"处理，禁止单字段零散暴露
 - 未来若迁移，推荐分组
   - `trading_plan_generation.offline_eval_quality_gate.*`
-    - 包含：`offline_eval_min_evidence_quality / offline_eval_min_data_quality / offline_eval_min_plan_coverage / offline_eval_max_low_quality_traders`
+    - 包含：`offline_eval_min_evidence_quality / offline_eval_min_data_quality / offline_eval_min_plan_coverage`
   - `trading_plan_generation.offline_eval_weight_smoothing.*`
     - 包含：`offline_eval_weight_ema_alpha / offline_eval_weight_max_delta_per_update`
 

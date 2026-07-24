@@ -58,7 +58,6 @@ __all__ = [
     '_candidate_held_action_from_local_intent',
     '_try_float01',
     '_ensure_h3_candidate_fields',
-    '_action_hint_for_h3_candidate',
     'attach_held_action_h3_formal_owner_handoff_to_signals',
     'build_held_add_experiment_compare_preview',
     'resolve_held_add_experiment_context',
@@ -849,38 +848,19 @@ def _ensure_h3_candidate_fields(row: Mapping[str, object], *, held_action: str) 
     return row_out, generated
 
 
-def _action_hint_for_h3_candidate(candidate_held_action: str) -> str:
-    if candidate_held_action == "held_exit":
-        return "sell"
-    if candidate_held_action == "held_reduce":
-        return "reduce"
-    if candidate_held_action == "held_add":
-        return "buy"
-    if candidate_held_action == "held_keep":
-        return "hold"
-    return ""
-
-
 def attach_held_action_h3_formal_owner_handoff_to_signals(
     *,
     signals_list: JsonRows,
-    h3_formal_apply_mode: str = "off",
 ) -> tuple[JsonRows, JsonDict]:
     runtime_summary = _load_held_action_h3_formal_owner_handoff_runtime_summary()
     allowed = bool(runtime_summary.get("h3_formal_owner_handoff_allowed"))
-    apply_mode = str(h3_formal_apply_mode or "off").strip().lower()
-    if apply_mode not in {"off", "single_stable_signal", "stable_held_signals", "all_held_signals"}:
-        apply_mode = "off"
     attached_rows: JsonRows = []
     held_signal_count = 0
     applied_count = 0
     dry_run_candidate_count = 0
     dry_run_changed_candidate_count = 0
-    formal_apply_count = 0
-    formal_apply_blockers: list[str] = []
     auto_candidate_generated_count = 0
     auto_candidate_missing_reasons: list[str] = []
-
     for row in signals_list:
         if not isinstance(row, dict):
             attached_rows.append(row)
@@ -913,94 +893,16 @@ def attach_held_action_h3_formal_owner_handoff_to_signals(
                 dry_run_candidate_count += 1
             if h3_behavior_delta_candidate_detected:
                 dry_run_changed_candidate_count += 1
-            formal_apply_applied = False
-            formal_apply_contract: JsonDict = {}
-            if h3_behavior_delta_candidate_detected and apply_mode in {
-                "single_stable_signal",
-                "stable_held_signals",
-                "all_held_signals",
-            }:
-                trader = str(
-                    row_out.get("trader_type")
-                    or row_out.get("trader")
-                    or row_out.get("owner_trader")
-                    or ""
-                ).strip()
-                candidate_target_position = _infer_h3_candidate_target_position(row_out)
-                if apply_mode == "single_stable_signal" and formal_apply_count >= 1:
-                    formal_apply_blockers.append("max_one_signal_already_applied")
-                elif apply_mode != "all_held_signals" and trader != "stable":
-                    formal_apply_blockers.append("candidate_not_stable_trader")
-                elif candidate_target_position is None:
-                    formal_apply_blockers.append("missing_h3_candidate_target_position")
-                else:
-                    before = {
-                        "seat_action_mode": row_out.get("seat_action_mode"),
-                        "signal_action": row_out.get("signal_action"),
-                        "action_hint": row_out.get("action_hint"),
-                        "target_position": row_out.get("target_position"),
-                        "target_pct": row_out.get("target_pct"),
-                        "projection": row_out.get("projection"),
-                    }
-                    candidate_action_hint = _action_hint_for_h3_candidate(h3_candidate_held_action)
-                    row_out["seat_action_mode"] = h3_candidate_held_action
-                    row_out["signal_action"] = candidate_action_hint
-                    row_out["action_hint"] = candidate_action_hint
-                    row_out["target_position"] = float(candidate_target_position)
-                    row_out["target_pct"] = float(candidate_target_position)
-                    projection = _dict_or_empty(row_out.get("projection"))
-                    projection["next_action"] = candidate_action_hint
-                    row_out["projection"] = projection
-                    formal_apply_status = (
-                        "applied_held_signal_all_traders"
-                        if apply_mode == "all_held_signals"
-                        else "applied_single_stable_signal"
-                    )
-                    formal_apply_contract = {
-                        "status": formal_apply_status,
-                        "owner": "h3_independent_override",
-                        "mode": str(apply_mode),
-                        "trader": trader,
-                        "current_held_action": held_action,
-                        "candidate_held_action": h3_candidate_held_action,
-                        "explained_signal_fields": [
-                            "seat_action_mode",
-                            "signal_action",
-                            "target_position",
-                            "target_pct",
-                            "action_hint",
-                            "projection",
-                        ],
-                        "before": before,
-                        "after": {
-                            "seat_action_mode": row_out.get("seat_action_mode"),
-                            "signal_action": row_out.get("signal_action"),
-                            "action_hint": row_out.get("action_hint"),
-                            "target_position": row_out.get("target_position"),
-                            "target_pct": row_out.get("target_pct"),
-                            "projection": row_out.get("projection"),
-                        },
-                        "forbidden_fields_unchanged": [
-                            "reward",
-                            "observation",
-                            "action_space",
-                            "training_label",
-                            "serving_default_inputs",
-                        ],
-                    }
-                    row_out["h3_formal_apply_contract"] = dict(formal_apply_contract)
-                    formal_apply_count += 1
-                    formal_apply_applied = True
             row_out["h3_held_main_decision"] = {
                 "stage": "h3_formal_owner_handoff",
-                "mode": f"{apply_mode}_formal_apply" if formal_apply_applied else "no_behavior_delta_owner_handoff",
+                "mode": "no_behavior_delta_owner_handoff",
                 "owner": "h3_independent_override",
                 "previous_owner": "rl_or_existing_adapter_held_mainline",
                 "held_action": held_action,
                 "h3_candidate_held_action": h3_candidate_held_action,
                 "formal_owner_handoff_applied": True,
-                "formal_behavior_delta_allowed": bool(formal_apply_applied),
-                "behavior_changed": bool(formal_apply_applied),
+                "formal_behavior_delta_allowed": False,
+                "behavior_changed": False,
                 "output_decision": "h3_independent_override_takes_output",
                 "field_retention": "shared_contract_keep_no_behavior_delta",
                 "delete_or_stop_allowed": False,
@@ -1008,39 +910,24 @@ def attach_held_action_h3_formal_owner_handoff_to_signals(
                     "new_held_contract_or_h3_behavior_delta_then_migrate_all_formal_consumers_same_change"
                 ),
                 "manual_recovery_policy": "user_manual_project_backup_restore",
-                "h3_formal_apply_contract": dict(formal_apply_contract),
                 "auto_candidate": dict(auto_candidate),
                 "source_refs": _dict_or_empty(runtime_summary.get("source_refs")),
             }
-            allowed_formal_apply_fields = [
-                "seat_action_mode",
-                "signal_action",
-                "target_position",
-                "target_pct",
-                "action_hint",
-                "projection",
-            ]
             protected_fields_unchanged = [
+                "orders",
+                "positions",
+                "target_position",
+                "action_hint",
+                "seat_action_mode",
                 "reward",
                 "observation",
                 "action_space",
                 "training_label",
                 "serving_default_inputs",
             ]
-            if not formal_apply_applied:
-                protected_fields_unchanged = [
-                    "orders",
-                    "positions",
-                    "target_position",
-                    "action_hint",
-                    "seat_action_mode",
-                    *protected_fields_unchanged,
-                ]
             row_out["h3_held_behavior_delta_dry_run"] = {
                 "status": (
-                    f"candidate_detected_formal_behavior_delta_applied_{apply_mode}"
-                    if formal_apply_applied
-                    else "candidate_detected_formal_behavior_delta_still_frozen"
+                    "candidate_detected_formal_behavior_delta_still_frozen"
                     if h3_behavior_delta_candidate_detected
                     else "no_candidate_behavior_delta"
                 ),
@@ -1048,12 +935,10 @@ def attach_held_action_h3_formal_owner_handoff_to_signals(
                 "current_held_action": held_action,
                 "candidate_held_action": h3_candidate_held_action,
                 "behavior_delta_candidate_detected": bool(h3_behavior_delta_candidate_detected),
-                "formal_behavior_delta_allowed": bool(formal_apply_applied),
-                "behavior_changed": bool(formal_apply_applied),
-                "runtime_apply_mode": str(apply_mode),
-                "runtime_apply_applied": bool(formal_apply_applied),
+                "formal_behavior_delta_allowed": False,
+                "behavior_changed": False,
                 "auto_candidate": dict(auto_candidate),
-                "allowed_formal_apply_fields": list(allowed_formal_apply_fields) if formal_apply_applied else [],
+                "allowed_formal_apply_fields": [],
                 "protected_behavior_fields_unchanged": list(protected_fields_unchanged),
                 "next_required_before_apply": [
                     "formal_h3_behavior_delta_contract_signed_out",
@@ -1072,12 +957,9 @@ def attach_held_action_h3_formal_owner_handoff_to_signals(
         "stage": "h3_formal_owner_handoff",
         "mode": "no_behavior_delta_owner_handoff",
         "h3_formal_owner_handoff_allowed": bool(allowed),
-        "h3_formal_apply_mode": str(apply_mode),
-        "behavior_changed": bool(formal_apply_count > 0),
+        "behavior_changed": False,
         "formal_holding_decision_override": False,
-        "formal_behavior_delta_allowed": bool(formal_apply_count > 0),
-        "h3_formal_apply_applied_count": int(formal_apply_count),
-        "h3_formal_apply_blockers": list(dict.fromkeys(formal_apply_blockers)),
+        "formal_behavior_delta_allowed": False,
         "h3_auto_candidate_generated_count": int(auto_candidate_generated_count),
         "h3_auto_candidate_missing_reasons": list(dict.fromkeys(auto_candidate_missing_reasons)),
         "held_signal_count": int(held_signal_count),
@@ -1090,39 +972,22 @@ def attach_held_action_h3_formal_owner_handoff_to_signals(
             ),
             "candidate_count": int(dry_run_candidate_count),
             "changed_candidate_count": int(dry_run_changed_candidate_count),
-            "formal_behavior_delta_allowed": bool(formal_apply_count > 0),
-            "behavior_changed": bool(formal_apply_count > 0),
-            "current_apply_decision": (
-                f"{apply_mode}_applied" if formal_apply_count > 0 else "dry_run_only_do_not_apply_to_formal_actions"
-            ),
+            "formal_behavior_delta_allowed": False,
+            "behavior_changed": False,
+            "current_apply_decision": "dry_run_only_do_not_apply_to_formal_actions",
             "allowed_future_delta_scope_requires_signout": [
                 "held_keep",
                 "held_reduce",
                 "held_exit",
                 "held_add",
             ],
-            "allowed_formal_apply_fields": [
-                "seat_action_mode",
-                "signal_action",
-                "target_position",
-                "target_pct",
-                "action_hint",
-                "projection",
-            ]
-            if formal_apply_count > 0
-            else [],
+            "allowed_formal_apply_fields": [],
             "protected_behavior_fields": [
-                *(
-                    []
-                    if formal_apply_count > 0
-                    else [
-                        "orders",
-                        "positions",
-                        "target_position",
-                        "action_hint",
-                        "seat_action_mode",
-                    ]
-                ),
+                "orders",
+                "positions",
+                "target_position",
+                "action_hint",
+                "seat_action_mode",
                 "reward",
                 "observation",
                 "action_space",

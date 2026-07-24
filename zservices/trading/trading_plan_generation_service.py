@@ -123,7 +123,6 @@ class _TradingPlanGenerationConfigOverrides(TypedDict, total=False):
     market_env_weight_policy_max_window_end_lag_days: int
     trader_rl_serving_registry_path: str
     rl_serving_readonly_candidate_shadow_field: str
-    h3_formal_apply_mode: str
 
 
 @dataclass(frozen=True)
@@ -149,9 +148,6 @@ class TradingPlanGenerationConfig:
     # Phase 6 / Step C minimal shadow: keep formal RL mainline unchanged; only attach a local compare
     # summary for "remove readonly_candidate_for_rl field visibility" when explicitly enabled.
     rl_serving_readonly_candidate_shadow_field: str = "off"  # off|selection_scores_raw|effective_scores|effective_scores_rank_based|ranked_symbols
-    # H3 held behavior formal apply is off by class default; SSOT may enable guarded runtime modes.
-    # all_held_signals applies H3 to eligible held signals across all formal traders.
-    h3_formal_apply_mode: str = "off"  # off|single_stable_signal|stable_held_signals|all_held_signals
     # Local-only data preflight (long-term default): prevent "short history" or missing-market-data symbols
     # from silently entering the plan generation chain.
     enable_local_market_data_preflight: bool = True
@@ -174,9 +170,8 @@ class TradingPlanGenerationConfig:
     offline_eval_min_evidence_quality: float = 0.7
     offline_eval_min_data_quality: float = 0.9
     offline_eval_min_plan_coverage: float = 0.9
-    # Allow at most N traders to have low evidence/data/coverage quality without blocking the whole update.
-    # Rationale: an "explorer" trader may legitimately have partial local data; we still want stable/trend/opportunistic
-    # weights to update based on solid evidence rather than being blocked by one noisy lane.
+    # Historical non-fair25d research compatibility only. Formal fair25d weights require
+    # every trader to pass evidence/data/coverage quality; this value cannot relax that rule.
     offline_eval_max_low_quality_traders: int = 1
     # Weight smoothing to reduce churn: w = alpha*new + (1-alpha)*prev, then apply per-update delta cap.
     offline_eval_weight_ema_alpha: float = 0.2
@@ -463,14 +458,6 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
             get_config_value,
             cfg,
         )
-        raw_h3_apply_mode = get_config_value(
-            "trading_plan_generation.h3_formal_apply_mode",
-            getattr(cfg, "h3_formal_apply_mode", "off"),
-        )
-        h3_apply_mode = str(raw_h3_apply_mode or "").strip().lower() or "off"
-        if h3_apply_mode not in {"off", "single_stable_signal", "stable_held_signals", "all_held_signals"}:
-            h3_apply_mode = "off"
-
         overrides: _TradingPlanGenerationConfigOverrides = {
             "max_position_size": _get_trading_plan_float_config(
                 get_config_value,
@@ -570,7 +557,6 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
             ),
             "trader_rl_serving_registry_path": str(trader_rl_registry_path),
             "rl_serving_readonly_candidate_shadow_field": str(rl_shadow_field),
-            "h3_formal_apply_mode": str(h3_apply_mode),
         }
         return replace(cfg, **overrides)
     except _RECOVERABLE_TRADING_PLAN_READONLY_EXCEPTIONS:

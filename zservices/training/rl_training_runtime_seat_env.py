@@ -122,6 +122,7 @@ from zservices.training.rl_training_runtime_step_helpers import (
     build_step_info_payload as _helper_build_step_info_payload,
     execute_buy_requests as _helper_execute_buy_requests,
     execute_sell_requests as _helper_execute_sell_requests,
+    normalize_buy_execution_projection_mode as _helper_normalize_buy_execution_projection_mode,
     prune_continuous_weak_buy_requests as _helper_prune_continuous_weak_buy_requests,
 )
 from zservices.training.rl_training_runtime_symbol_view_helpers import _SeatSymbolRuntimeView
@@ -279,6 +280,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         target_position_buckets: list[float] | tuple[float, ...] | None = None,
         state_standardization_mode: str = "window",
         reward_shaping_config: JsonDict | None = None,
+        buy_execution_projection_mode: str = "training_cash_only_v1",
         emit_step_info: bool = True,
     ) -> None:
         super().__init__()
@@ -321,6 +323,9 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         self._state_standardization_mode = str(state_standardization_mode or "window").strip() or "window"
         self._target_buckets = _normalize_seat_target_position_buckets(target_position_buckets)
         self._reward_shaping_config = dict(reward_shaping_config or {})
+        self._buy_execution_projection_mode = _helper_normalize_buy_execution_projection_mode(
+            buy_execution_projection_mode
+        )
         self._emit_step_info = bool(emit_step_info)
         self._enable_fundamental = bool(enable_fundamental)
         self._enable_sector_features = bool(enable_sector_features)

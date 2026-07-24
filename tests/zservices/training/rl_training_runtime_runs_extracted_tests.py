@@ -226,6 +226,15 @@ def test_model_compatibility_signature_preserves_contract_shape() -> None:
         "algo": "PPO",
     }
 
+    candidate_payload = _build_model_compatibility_signature(
+        trader_type="stable",
+        observation_contract={},
+        action_space_identity={},
+        algo_name="PPO",
+        buy_execution_projection_mode="risk_reserve_shared_projection_candidate_v1",
+    )
+    assert candidate_payload["buy_execution_projection_mode"] == "risk_reserve_shared_projection_candidate_v1"
+
 
 def test_training_runtime_contract_and_feature_metadata_initializers_preserve_shape() -> None:
     meta: dict[str, Any] = {

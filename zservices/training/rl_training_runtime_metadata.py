@@ -1484,8 +1484,9 @@ def _build_model_compatibility_signature(
     action_space_identity: Mapping[str, object],
     algo_name: str,
     policy_arch: str = "MlpPolicy",
+    buy_execution_projection_mode: str = "training_cash_only_v1",
 ) -> JsonDict:
-    return {
+    signature: JsonDict = {
         "trader_type": str(trader_type),
         "observation_schema_version": str(observation_contract.get("schema_version") or ""),
         "feature_set_id": str(observation_contract.get("feature_set_id") or ""),
@@ -1498,6 +1499,9 @@ def _build_model_compatibility_signature(
         "policy_arch": str(policy_arch),
         "algo": str(algo_name or ""),
     }
+    if str(buy_execution_projection_mode) != "training_cash_only_v1":
+        signature["buy_execution_projection_mode"] = str(buy_execution_projection_mode)
+    return signature
 
 
 def _normalize_env_family_id(raw: object) -> str:

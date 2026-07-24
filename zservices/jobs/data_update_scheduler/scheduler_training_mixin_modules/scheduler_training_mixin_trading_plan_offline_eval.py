@@ -422,6 +422,7 @@ def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
                     trader_types=list(_FORMAL_TEAM_TRADER_TYPES),
                     horizon=25,
                     window_end=str(item.get("window_end") or offline_payload.get("window_end") or ""),
+                    require_seat_position_scale=True,
                 )
                 if str(plan_contract.get("status") or "") != "ok":
                     if first_rejection is None:
@@ -813,6 +814,18 @@ def _refresh_arbitration_weights_after_offline_eval(
         current_weights = _dict_or_empty(current_weights_payload.get("weights"))
         current_weight_keys = {str(k) for k in current_weights.keys()}
         required_weight_keys = {str(k) for k in trader_types}
+        fresh_report_run_id = str(report.get("run_id") or "").strip()
+        current_meta = _dict_or_empty(current_weights_payload.get("meta"))
+        current_source_meta = _dict_or_empty(current_meta.get("source_meta"))
+        current_report_paths = (
+            str(current_meta.get("report_path") or ""),
+            str(current_source_meta.get("offline_eval_report_path") or ""),
+        )
+        # A same-day replay may be rebuilt after the incumbent, selector, or plan contract
+        # changes. Date equality alone must not preserve weights derived from its predecessor.
+        current_report_identity_matches = not fresh_report_run_id or any(
+            fresh_report_run_id in path for path in current_report_paths
+        )
         required_weight_evidence = _offline_eval_has_required_weight_evidence(
             payload=report,
             trader_types=list(trader_types),
@@ -826,6 +839,7 @@ def _refresh_arbitration_weights_after_offline_eval(
             and str(current_weights_payload.get("mode") or "").strip() == "offline_eval_applied"
             and required_weight_keys.issubset(current_weight_keys)
             and bool(required_weight_evidence.get("ok"))
+            and current_report_identity_matches
         ):
             diag.update(
                 {

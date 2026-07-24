@@ -17,6 +17,17 @@ JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 PurchaseLot = tuple[pd.Timestamp, float]
 
+BUY_EXECUTION_PROJECTION_TRAINING_CASH_ONLY_V1 = "training_cash_only_v1"
+BUY_EXECUTION_PROJECTION_RISK_RESERVE_SHARED_CANDIDATE_V1 = "risk_reserve_shared_projection_candidate_v1"
+
+
+def normalize_buy_execution_projection_mode(value: object) -> str:
+    """Keep the established training cash behavior unless an explicit candidate is requested."""
+    raw = str(value or "").strip().lower()
+    if raw == BUY_EXECUTION_PROJECTION_RISK_RESERVE_SHARED_CANDIDATE_V1:
+        return raw
+    return BUY_EXECUTION_PROJECTION_TRAINING_CASH_ONLY_V1
+
 
 class BuyExecutionResult(TypedDict):
     invalid_count: int
@@ -40,6 +51,7 @@ class _StepExecutionEnvLike(Protocol):
     _active_symbols: list[str]
     _action_space_family: str
     _risk_pressure_reward_scale: float
+    _buy_execution_projection_mode: str
 
     def _consume_sellable_lots(
         self,
@@ -311,11 +323,6 @@ def execute_buy_requests(
     total_requested_buy_value = float(
         sum(_float_or_default(item.get("requested_value")) for item in buy_requests_sorted)
     )
-    base_allocation_scale = (
-        float(min(1.0, float(env._balance) / total_requested_buy_value))
-        if total_requested_buy_value > 0.0
-        else 0.0
-    )
     pre_buy_risk_pressure_summary, _pre_buy_reward_adjustment = env._build_risk_pressure_summary(
         slot_action_plans=list(slot_action_plans),
     )
@@ -323,18 +330,38 @@ def execute_buy_requests(
         risk_pressure_summary=dict(pre_buy_risk_pressure_summary),
         buy_request_count=int(len(buy_requests)),
     )
+    pre_buy_balance = float(env._balance)
+    risk_cash_reserve_ratio = float(buy_side_risk_controls.get("cash_reserve_ratio") or 0.0)
+    reserved_cash_target = float(pre_buy_balance * risk_cash_reserve_ratio)
     cash_reserve_controls: JsonDict = {
         str(key): float(value)
         for key, value in buy_side_risk_controls.items()
     }
+    cash_reserve_controls["reserved_cash_target"] = float(reserved_cash_target)
+    cash_reserve_controls["deployable_cash_target_hint"] = float(
+        max(0.0, pre_buy_balance - reserved_cash_target)
+    )
     env._record_cash_reserve_diagnostic(cash_reserve_controls)
-    risk_cash_reserve_ratio = float(buy_side_risk_controls.get("cash_reserve_ratio") or 0.0)
     risk_buy_scale_cap_hint = float(buy_side_risk_controls.get("buy_scale_cap_hint") or 1.0)
+    projection_mode = normalize_buy_execution_projection_mode(
+        getattr(env, "_buy_execution_projection_mode", BUY_EXECUTION_PROJECTION_TRAINING_CASH_ONLY_V1)
+    )
+    max_buy_cash = float(pre_buy_balance)
+    if projection_mode == BUY_EXECUTION_PROJECTION_RISK_RESERVE_SHARED_CANDIDATE_V1:
+        max_buy_cash = float(max(0.0, pre_buy_balance - reserved_cash_target))
+    base_allocation_scale = (
+        float(min(1.0, max_buy_cash / total_requested_buy_value))
+        if total_requested_buy_value > 0.0
+        else 0.0
+    )
     allocation_scale = float(base_allocation_scale)
-    pre_buy_balance = float(env._balance)
-    reserved_cash_target = float(pre_buy_balance * risk_cash_reserve_ratio)
     updated_invalid_count = int(invalid_count)
     updated_turnover_value = float(turnover_value)
+
+    def _remaining_buy_cash() -> float:
+        if projection_mode != BUY_EXECUTION_PROJECTION_RISK_RESERVE_SHARED_CANDIDATE_V1:
+            return float(max(0.0, env._balance))
+        return float(max(0.0, env._balance - reserved_cash_target))
 
     for req in buy_requests_sorted:
         sym = str(req.get("symbol") or "")
@@ -345,14 +372,14 @@ def execute_buy_requests(
             or requested_value
         )
         buy_diag_index = _int_or_default(req.get("buy_diag_index"))
-        value_to_buy = float(min(env._balance, requested_value * allocation_scale))
+        value_to_buy = float(min(_remaining_buy_cash(), requested_value * allocation_scale))
         lot_value = float(max(0.0, float(current_price) * float(lot_size)))
         if (
             current_price > 0.0
             and lot_value > 0.0
             and requested_value_before_min_trade_guard + 1e-9 < requested_value
             and value_to_buy + 1e-9 < lot_value
-            and float(env._balance) + 1e-9 >= lot_value
+            and _remaining_buy_cash() + 1e-9 >= lot_value
         ):
             value_to_buy = float(lot_value)
         requested_shares = float(value_to_buy / current_price) if current_price > 0.0 else 0.0
@@ -447,7 +474,7 @@ def execute_buy_requests(
         )
 
     buy_reallocation_rank = 0
-    while env._balance > 0.0 and buy_requests:
+    while _remaining_buy_cash() > 0.0 and buy_requests:
         candidates: JsonRows = []
         for req in buy_requests:
             current_price = _float_or_default(req.get("current_price"))
@@ -456,7 +483,7 @@ def execute_buy_requests(
             if current_price <= 0.0:
                 continue
             lot_value = float(current_price * float(lot_size))
-            if lot_value <= 0.0 or lot_value > float(env._balance) + 1e-9:
+            if lot_value <= 0.0 or lot_value > _remaining_buy_cash() + 1e-9:
                 continue
             stats = _as_dict(env._episode_buy_diagnostics)
             rows = _as_list(stats.get("requests"))
@@ -493,7 +520,7 @@ def execute_buy_requests(
         sym = str(req.get("symbol") or "")
         current_price = _float_or_default(req.get("current_price"))
         lot_value = _float_or_default(chosen.get("lot_value"))
-        if not sym or current_price <= 0.0 or lot_value <= 0.0 or lot_value > float(env._balance) + 1e-9:
+        if not sym or current_price <= 0.0 or lot_value <= 0.0 or lot_value > _remaining_buy_cash() + 1e-9:
             break
         shares = float(env._positions.get(sym, 0.0) or 0.0)
         shares_to_buy = float(lot_size)
@@ -626,7 +653,13 @@ def build_step_info_payload(
             "deployable_cash_target_hint": float(max(0.0, pre_buy_balance - reserved_cash_target)),
             "stop_loss_count": _int_or_default(buy_side_risk_controls.get("stop_loss_count")),
             "take_profit_count": _int_or_default(buy_side_risk_controls.get("take_profit_count")),
-            "mode": "diagnostic_only",
+            "projection_mode": str(env._buy_execution_projection_mode),
+            "mode": (
+                "risk_reserve_shared_projection"
+                if str(env._buy_execution_projection_mode)
+                == BUY_EXECUTION_PROJECTION_RISK_RESERVE_SHARED_CANDIDATE_V1
+                else "diagnostic_only"
+            ),
         },
         "sell_priority_summary": {
             "sell_request_count": int(len(sell_requests_sorted)),

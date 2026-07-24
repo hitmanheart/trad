@@ -342,11 +342,117 @@ def _is_isolated_research_200k_account_root(account_snapshot_root: str) -> bool:
     return str(account_name).startswith("cash_200000_")
 
 
+def _validate_formal_reference_selector_snapshot_root(
+    *,
+    snapshot_root: Path,
+    trading_days: Sequence[str],
+    expected_selector_version: str,
+) -> JsonDict:
+    """Validate a frozen selector snapshot set without reading formal runtime state."""
+    for trading_day in trading_days:
+        day = str(trading_day).strip()
+        snapshot_path = snapshot_root / f"{day}_stock_selection_by_trader.json"
+        snapshot = _read_json_dict(snapshot_path)
+        if not snapshot:
+            return {
+                "status": "blocked",
+                "reason": "formal_candidate_snapshot_day_missing",
+                "snapshot_root": str(snapshot_root.as_posix()),
+                "missing_day": day,
+            }
+        if str(snapshot.get("as_of_date") or "").strip() != day:
+            return {
+                "status": "blocked",
+                "reason": "formal_candidate_snapshot_day_mismatch",
+                "snapshot_root": str(snapshot_root.as_posix()),
+                "mismatched_day": day,
+            }
+        actual_selector_version = str(snapshot.get("stock_selector_version_id") or "").strip()
+        if actual_selector_version != expected_selector_version:
+            return {
+                "status": "blocked",
+                "reason": "formal_candidate_snapshot_selector_version_mismatch",
+                "snapshot_root": str(snapshot_root.as_posix()),
+                "mismatched_day": day,
+                "expected_stock_selector_version_id": expected_selector_version,
+                "actual_stock_selector_version_id": actual_selector_version,
+            }
+    return {
+        "status": "ok",
+        "snapshot_root": str(snapshot_root.as_posix()),
+        "stock_selector_version_id": expected_selector_version,
+    }
+
+
+def _build_isolated_formal_reference_selector_snapshots(
+    *,
+    snapshot_root: Path,
+    trading_days: Sequence[str],
+    expected_selector_version: str,
+) -> JsonDict:
+    """Rebuild current-selector snapshots in a run-only directory for formal replay."""
+    existing = _validate_formal_reference_selector_snapshot_root(
+        snapshot_root=snapshot_root,
+        trading_days=trading_days,
+        expected_selector_version=expected_selector_version,
+    )
+    if str(existing.get("status") or "") == "ok":
+        return {**existing, "source": "run_isolated_current_selector_snapshot_reuse"}
+
+    try:
+        from zinfra.di.bootstrap import get_container
+        from zinfra.di.service_bootstrap import bootstrap_services
+        from zservices.data.unified_symbol_service import get_unified_symbol_service
+        from zservices.trading.team_gate_long_window_compare_service import (
+            _replay_stock_selection_history_for_days,
+        )
+
+        bootstrap_services(get_container())
+        replay = _replay_stock_selection_history_for_days(
+            trading_days=[str(day) for day in trading_days],
+            trader_types=["stable", "trend", "opportunistic", "explorer"],
+            snapshot_out_dir=snapshot_root,
+            overwrite=False,
+            progress_path=None,
+            symbol_service_provider=get_unified_symbol_service,
+        )
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError) as exc:
+        return {
+            "status": "blocked",
+            "reason": "formal_current_selector_snapshot_rebuild_failed",
+            "snapshot_root": str(snapshot_root.as_posix()),
+            "error": f"{type(exc).__name__}:{exc}",
+            "canonical_snapshot_validation": dict(existing),
+        }
+
+    validated = _validate_formal_reference_selector_snapshot_root(
+        snapshot_root=snapshot_root,
+        trading_days=trading_days,
+        expected_selector_version=expected_selector_version,
+    )
+    if str(validated.get("status") or "") != "ok":
+        return {
+            "status": "blocked",
+            "reason": "formal_current_selector_snapshot_rebuild_incomplete",
+            "snapshot_root": str(snapshot_root.as_posix()),
+            "canonical_snapshot_validation": dict(existing),
+            "replay": dict(replay),
+            "rebuilt_snapshot_validation": dict(validated),
+        }
+    return {
+        **validated,
+        "source": "run_isolated_current_selector_snapshot_rebuild",
+        "canonical_snapshot_validation": dict(existing),
+        "replay": dict(replay),
+    }
+
+
 def _resolve_formal_reference_current_selector_snapshot_root(
     *,
     runtime_dir: Path,
     formal_candidate_snapshot_binding: Mapping[str, object] | None,
     trading_days: Sequence[str],
+    isolated_snapshot_root: Path | None = None,
 ) -> JsonDict:
     binding = dict(formal_candidate_snapshot_binding or {})
     candidate_snapshot_path = str(binding.get("candidate_snapshot_path") or "").strip()
@@ -389,41 +495,33 @@ def _resolve_formal_reference_current_selector_snapshot_root(
             source_snapshot_path = runtime_dir.parent / source_snapshot_path
         snapshot_root = source_snapshot_path.parent
     if not source_snapshot_path.exists() or not snapshot_root.is_dir():
-        return {
+        canonical_validation: JsonDict = {
             "status": "blocked",
             "reason": "formal_candidate_snapshot_root_missing",
             "candidate_snapshot_path": str(candidate_path.as_posix()),
             "source_snapshot_path": str(source_snapshot_path.as_posix()),
         }
-
-    for trading_day in trading_days:
-        day = str(trading_day).strip()
-        snapshot_path = snapshot_root / f"{day}_stock_selection_by_trader.json"
-        snapshot = _read_json_dict(snapshot_path)
-        if not snapshot:
-            return {
-                "status": "blocked",
-                "reason": "formal_candidate_snapshot_day_missing",
-                "snapshot_root": str(snapshot_root.as_posix()),
-                "missing_day": day,
-            }
-        if str(snapshot.get("as_of_date") or "").strip() != day:
-            return {
-                "status": "blocked",
-                "reason": "formal_candidate_snapshot_day_mismatch",
-                "snapshot_root": str(snapshot_root.as_posix()),
-                "mismatched_day": day,
-            }
-        actual_selector_version = str(snapshot.get("stock_selector_version_id") or "").strip()
-        if actual_selector_version != expected_selector_version:
-            return {
-                "status": "blocked",
-                "reason": "formal_candidate_snapshot_selector_version_mismatch",
-                "snapshot_root": str(snapshot_root.as_posix()),
-                "mismatched_day": day,
-                "expected_stock_selector_version_id": expected_selector_version,
-                "actual_stock_selector_version_id": actual_selector_version,
-            }
+    else:
+        canonical_validation = _validate_formal_reference_selector_snapshot_root(
+            snapshot_root=snapshot_root,
+            trading_days=trading_days,
+            expected_selector_version=expected_selector_version,
+        )
+    if str(canonical_validation.get("status") or "") != "ok":
+        if isolated_snapshot_root is None:
+            return canonical_validation
+        rebuilt = _build_isolated_formal_reference_selector_snapshots(
+            snapshot_root=isolated_snapshot_root,
+            trading_days=trading_days,
+            expected_selector_version=expected_selector_version,
+        )
+        if str(rebuilt.get("status") or "") != "ok":
+            return rebuilt
+        return {
+            **rebuilt,
+            "candidate_snapshot_path": str(candidate_path.as_posix()),
+            "source_snapshot_path": str(source_snapshot_path.as_posix()),
+        }
 
     return {
         "status": "ok",
@@ -595,6 +693,7 @@ def _build_formal_reference_eval_sidecar_contract(
         runtime_dir=runtime_dir,
         formal_candidate_snapshot_binding=formal_candidate_snapshot_binding,
         trading_days=selected_trading_days,
+        isolated_snapshot_root=sidecar_dir / "current_selector_snapshot_history",
     )
     selector_snapshot_status = str(selector_snapshot.get("status") or "")
     if selector_snapshot_status not in {"ok", "canonical_history"}:

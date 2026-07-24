@@ -63,6 +63,7 @@ from zservices.training.rl_training_runtime_incumbent import (
 from zservices.training.rl_training_runtime_eval_flow_helpers import (
     _resolve_formal_reference_current_selector_snapshot_root,
 )
+import zservices.training.rl_training_runtime_eval_flow_helpers as eval_flow_helpers
 RL_TRAINING_RUNTIME_RUNS_CALLBACK_EXCEPTIONS = (
     AttributeError,
     RuntimeError,
@@ -361,6 +362,62 @@ def test_formal_reference_sidecar_accepts_explicit_frozen_snapshot_root(tmp_path
 
     assert ready["status"] == "ok"
     assert ready["snapshot_root"] == snapshot_root.as_posix()
+
+
+def test_formal_reference_sidecar_rebuilds_run_isolated_current_selector_snapshots(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    canonical_root = runtime_dir / "stock_selection_history"
+    canonical_root.mkdir(parents=True)
+    trading_days = ["2026-07-13", "2026-07-14"]
+    for trading_day in trading_days:
+        (canonical_root / f"{trading_day}_stock_selection_by_trader.json").write_text(
+            json.dumps(
+                {
+                    "as_of_date": trading_day,
+                    "stock_selector_version_id": "selector_stale",
+                }
+            ),
+            encoding="utf-8",
+        )
+    candidate_path = runtime_dir / "candidate_history" / "candidate_symbols.json"
+    candidate_path.parent.mkdir(parents=True)
+    candidate_path.write_text("{}", encoding="utf-8")
+    isolated_root = tmp_path / "run" / "formal_reference_eval" / "current_selector_snapshot_history"
+    captured: dict[str, object] = {}
+
+    def _fake_rebuild(**kwargs: object) -> dict[str, object]:
+        captured.update(kwargs)
+        return {
+            "status": "ok",
+            "snapshot_root": str(isolated_root.as_posix()),
+            "stock_selector_version_id": "selector_current",
+            "source": "run_isolated_current_selector_snapshot_rebuild",
+        }
+
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_build_isolated_formal_reference_selector_snapshots",
+        _fake_rebuild,
+    )
+
+    resolved = _resolve_formal_reference_current_selector_snapshot_root(
+        runtime_dir=runtime_dir,
+        formal_candidate_snapshot_binding={
+            "candidate_snapshot_path": str(candidate_path),
+            "expected_stock_selector_version_id": "selector_current",
+            "source_snapshot_root": str(canonical_root),
+        },
+        trading_days=trading_days,
+        isolated_snapshot_root=isolated_root,
+    )
+
+    assert resolved["status"] == "ok"
+    assert resolved["snapshot_root"] == isolated_root.as_posix()
+    assert captured["snapshot_root"] == isolated_root
+    assert captured["expected_selector_version"] == "selector_current"
 
 
 def test_formal_reference_sidecar_uses_canonical_history_without_current_selector_binding(
@@ -1895,6 +1952,59 @@ def test_resolve_incumbent_candidate_marks_registry_signature_mismatch_before_fa
 
     assert str(source) == "registry_signature_mismatch_fallback_best_eligible"
     assert str((candidate or {}).get("artifact_id") or "") == "fallback_artifact"
+
+
+def test_resolve_incumbent_candidate_keeps_registry_for_scratch_compare_on_signature_mismatch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "incumbents": {
+                    "stable": {
+                        "artifact_id": "registry_artifact",
+                        "trader_type": "stable",
+                        "manifest_path": "/tmp/registry_manifest.json",
+                        "signature": {
+                            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+                            "action_space_family": "continuous_target_position",
+                        },
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    _install_raw_fallback_candidate(
+        monkeypatch,
+        artifact_id="fallback_artifact",
+        manifest_path="/tmp/fallback_manifest.json",
+        signature={
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+            "action_space_family": "bucketed_target_position",
+        },
+        compare_score=0.42,
+    )
+
+    candidate, source = _resolve_incumbent_candidate(
+        store=_fake_model_store(),
+        runtime_dir=runtime_dir,
+        trader_type="stable",
+        required_signature={
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+            "action_space_family": "bucketed_target_position",
+        },
+        compare_cfg={},
+        allow_registry_signature_mismatch_for_compare=True,
+    )
+
+    assert str(source) == "registry_signature_mismatch_compare_only"
+    assert str((candidate or {}).get("artifact_id") or "") == "registry_artifact"
 
 
 def test_resolve_incumbent_candidate_filters_no_write_fallback_best(

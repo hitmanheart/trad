@@ -236,6 +236,15 @@ def append_prior_plan_fills_and_build_next_account_config(
         str(symbol): _float_or_zero(_dict_or_empty(row).get("shares"))
         for symbol, row in _dict_or_empty(prior_snapshot.get("positions")).items()
     }
+    seat_positions: dict[str, dict[str, float]] = {}
+    for symbol, row in _dict_or_empty(prior_snapshot.get("positions")).items():
+        position_row = _dict_or_empty(row)
+        for holding_raw in position_row.get("seat_holdings", []):
+            holding = _dict_or_empty(holding_raw)
+            seat_id = str(holding.get("seat_id") or holding.get("owner_trader") or "").strip()
+            shares = _float_or_zero(holding.get("shares_total"))
+            if seat_id and shares > 0.0:
+                seat_positions.setdefault(seat_id, {})[str(symbol)] = float(shares)
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=account_root))
     appended = 0
     blocked_buy = 0
@@ -266,15 +275,21 @@ def append_prior_plan_fills_and_build_next_account_config(
                     continue
                 seat_cash[seat_id] = float(seat_cash.get(seat_id, 0.0) - gross - fees)
                 positions[symbol] = float(positions.get(symbol, 0.0) + quantity)
+                seat_positions.setdefault(seat_id, {})[symbol] = float(
+                    seat_positions.get(seat_id, {}).get(symbol, 0.0) + quantity
+                )
             else:
-                held = float(positions.get(symbol, 0.0))
-                executed_quantity = min(float(quantity), max(0.0, held))
+                seat_held = float(seat_positions.get(seat_id, {}).get(symbol, 0.0))
+                executed_quantity = min(float(quantity), max(0.0, seat_held))
                 if executed_quantity <= 0.0:
                     skipped_sell += 1
                     continue
                 quantity = float(executed_quantity)
                 gross = float(quantity * price)
-                positions[symbol] = float(max(0.0, held - quantity))
+                positions[symbol] = float(max(0.0, float(positions.get(symbol, 0.0)) - quantity))
+                seat_positions.setdefault(seat_id, {})[symbol] = float(
+                    max(0.0, seat_held - quantity)
+                )
                 seat_cash[seat_id] = float(seat_cash.get(seat_id, 0.0) + gross - fees)
             ledger.append_event(
                 {

@@ -41,6 +41,9 @@ class _Limits:
     max_orders: int
     max_position: float
     target_gross_exposure: float
+    seat_account_scale: float
+    seat_account_scale_source: str
+    position_limit_alignment_ok: bool = True
 
 
 def _dict(value: object) -> JsonDict:
@@ -94,7 +97,32 @@ def _load_open_prices(path: Path) -> dict[str, float]:
     return prices
 
 
-def _resolve_limits(plan_payload: Mapping[str, object]) -> _Limits:
+def _snapshot_seat_to_account_scale(
+    plan_payload: Mapping[str, object],
+    trader_type: str,
+) -> tuple[float, str]:
+    """Recover the named-seat account share from the frozen plan input snapshot."""
+    plan_inputs = _dict(plan_payload.get("plan_inputs"))
+    default_inputs = _dict(plan_inputs.get("default"))
+    portfolio_context = _dict(default_inputs.get("portfolio_context"))
+    seat_snapshot = _dict(portfolio_context.get("seat_state_snapshot"))
+    seats = _dict(seat_snapshot.get("seats"))
+    named_feature_snapshot = _dict(_dict(seats.get(trader_type)).get("feature_snapshot"))
+    named_capital = _float(named_feature_snapshot.get("total_capital_estimate"), default=0.0)
+    seat_capitals = [
+        _float(_dict(_dict(seat).get("feature_snapshot")).get("total_capital_estimate"), default=0.0)
+        for seat in seats.values()
+    ]
+    account_capital = sum(capital for capital in seat_capitals if capital > 0.0)
+    if named_capital <= 0.0 or account_capital <= 0.0 or len([capital for capital in seat_capitals if capital > 0.0]) < 2:
+        return 0.0, "unavailable"
+    return (
+        min(1.0, named_capital / account_capital),
+        "plan_inputs.default.portfolio_context.seat_state_snapshot.seats.feature_snapshot.total_capital_estimate",
+    )
+
+
+def _resolve_limits(plan_payload: Mapping[str, object], trader_type: str = "") -> _Limits:
     diagnostics = _dict(plan_payload.get("diagnostics"))
     generation = _dict(diagnostics.get("generation_limits"))
     derived = _dict(generation.get("derived"))
@@ -108,10 +136,27 @@ def _resolve_limits(plan_payload: Mapping[str, object]) -> _Limits:
         max_position = 0.30
     if target_gross <= 0.0:
         target_gross = min(0.90, max_position * float(max_orders))
+    seat_scales = [
+        _float(_dict(row).get("seat_to_account_position_scale"), default=0.0)
+        for row in _rows(plan_payload.get("signals"))
+    ]
+    valid_seat_scales = [scale for scale in seat_scales if 0.0 < scale <= 1.0]
+    if valid_seat_scales:
+        seat_account_scale = min(valid_seat_scales)
+        seat_account_scale_source = "signals.seat_to_account_position_scale"
+    else:
+        seat_account_scale, seat_account_scale_source = _snapshot_seat_to_account_scale(
+            plan_payload,
+            trader_type,
+        )
+    alignment_ok = seat_account_scale > 0.0
     return _Limits(
         max_orders=max(1, max_orders),
-        max_position=max(0.01, min(1.0, max_position)),
-        target_gross_exposure=max(0.01, min(1.0, target_gross)),
+        max_position=max(0.0, min(1.0, max_position * seat_account_scale)),
+        target_gross_exposure=max(0.0, min(1.0, target_gross * seat_account_scale)),
+        seat_account_scale=seat_account_scale,
+        seat_account_scale_source=seat_account_scale_source,
+        position_limit_alignment_ok=alignment_ok,
     )
 
 
@@ -320,6 +365,7 @@ def generate_candidate_opportunity_boundary_report(
     missing_candidate_days: list[str] = []
     missing_plan_days: list[str] = []
     no_maturity_days: list[str] = []
+    missing_seat_scale_days: list[str] = []
     for ymd in signal_days:
         day = f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:]}"
         candidate_path = _candidate_source_path(
@@ -333,6 +379,10 @@ def generate_candidate_opportunity_boundary_report(
             continue
         if not base:
             missing_plan_days.append(day)
+            continue
+        limits = _resolve_limits(base, trader)
+        if not limits.position_limit_alignment_ok:
+            missing_seat_scale_days.append(day)
             continue
         index = day_to_index[ymd]
         entry_index = index + 1
@@ -357,17 +407,22 @@ def generate_candidate_opportunity_boundary_report(
             net_returns.append(
                 (symbol, float(exit_price / entry - 1.0 - _round_trip_cost_rate(base)))
             )
-        eligible.append((day, base, _resolve_limits(base), _round_trip_cost_rate(base), net_returns))
+        eligible.append((day, base, limits, _round_trip_cost_rate(base), net_returns))
 
     signal_days_eligible = len(eligible)
-    status = "ready" if signal_days_eligible >= int(min_signal_days) else "insufficient_mature_signal_days"
+    if missing_seat_scale_days:
+        status = "insufficient_position_limit_alignment"
+    elif signal_days_eligible < int(min_signal_days):
+        status = "insufficient_mature_signal_days"
+    else:
+        status = "ready"
     run_key = f"{trader}_{start.replace('-', '')}_{end.replace('-', '')}_h{int(holding_days)}"
     research_root = Path(output_root) / run_key
     oracle_plan_root = research_root / "oracle_plans"
     formal_selected_fixed_root = research_root / "formal_selected_fixed_hold"
     formal_plan_root = research_root / "formal_signal_clone"
     report: JsonDict = {
-        "schema_version": "candidate_opportunity_boundary_v1",
+        "schema_version": "candidate_opportunity_boundary_v2_1",
         "generated_at": _utc_now_iso(),
         "read_only": True,
         "research_only": True,
@@ -396,6 +451,9 @@ def generate_candidate_opportunity_boundary_report(
             "raw_daily_dir": raw_daily_dir.as_posix(),
             "selection_rule": "hindsight_top_return_within_same_day_actual_candidates",
             "execution_rule": "formal_offline_evaluator_t_plus_1_open_cost_model",
+            "position_limit_semantics": (
+                "per_trader_limits_scaled_by_frozen_plan_signal_or_seat_snapshot_account_share"
+            ),
             "must_not_read_as": "可交易策略、正式交易计划、正式模型晋级或资金调整依据",
         },
         "coverage": {
@@ -404,6 +462,7 @@ def generate_candidate_opportunity_boundary_report(
             "missing_candidate_days": missing_candidate_days,
             "missing_plan_days": missing_plan_days,
             "not_mature_days": no_maturity_days,
+            "missing_seat_scale_days": missing_seat_scale_days,
         },
     }
     if status != "ready":
@@ -419,6 +478,10 @@ def generate_candidate_opportunity_boundary_report(
         day: (limits, _positive_signal_symbols(base))
         for day, base, limits, _cost, _returns in eligible
     }
+    seat_scales = [limits.seat_account_scale for _day, _base, limits, _cost, _returns in eligible]
+    seat_scale_sources = sorted(
+        {limits.seat_account_scale_source for _day, _base, limits, _cost, _returns in eligible}
+    )
     active: list[tuple[int, str, float]] = []
     formal_selected_active: list[tuple[int, str, float]] = []
     selected_rows: JsonRows = []
@@ -444,11 +507,11 @@ def generate_candidate_opportunity_boundary_report(
             active, oracle_signals, _ = _advance_fixed_hold_signals(
                 active=active,
                 entries=[],
-                limits=_resolve_limits(base),
+                limits=_resolve_limits(base, trader),
                 current_index=index,
                 holding_days=int(holding_days),
             )
-        formal_limits, formal_entries = formal_selected_by_day.get(day, (_resolve_limits(base), []))
+        formal_limits, formal_entries = formal_selected_by_day.get(day, (_resolve_limits(base, trader), []))
         formal_selected_active, formal_selected_signals, _ = _advance_fixed_hold_signals(
             active=formal_selected_active,
             entries=formal_entries,
@@ -554,6 +617,13 @@ def generate_candidate_opportunity_boundary_report(
         "formal_deployment": {
             "avg_invested_ratio": formal_avg_invested,
             "trade_count": formal_trade_count,
+        },
+        "position_limit_alignment": {
+            "status": "ok",
+            "seat_account_scale_min": min(seat_scales),
+            "seat_account_scale_max": max(seat_scales),
+            "seat_account_scale_sources": seat_scale_sources,
+            "semantics": "fixed_hold_oracle_and_formal_selected_use_same_per_seat_account_limits",
         },
         "evaluation_failures": {
             "oracle": oracle_failure or None,

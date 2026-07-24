@@ -595,7 +595,7 @@ def test_order_builder_blocks_buy_when_snapshot_budget_is_zero_even_if_signal_ha
     assert "seat_budget_signal_fallback_preview" not in diag
 
 
-def test_order_builder_carries_h3_formal_apply_contract_for_order_attribution(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_order_builder_keeps_h3_owner_handoff_without_retired_apply_contract(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
@@ -606,38 +606,13 @@ def test_order_builder_carries_h3_formal_apply_contract_for_order_attribution(mo
         enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
     )
-    h3_contract = {
-        "status": "applied_held_signal_all_traders",
-        "owner": "h3_independent_override",
-        "mode": "all_held_signals",
-        "trader": "trend",
-        "current_held_action": "held_keep",
-        "candidate_held_action": "held_reduce",
-        "explained_signal_fields": [
-            "seat_action_mode",
-            "signal_action",
-            "target_position",
-            "target_pct",
-            "action_hint",
-            "projection",
-        ],
-        "before": {"target_position": 0.5, "action_hint": "hold"},
-        "after": {"target_position": 0.2, "action_hint": "reduce"},
-        "forbidden_fields_unchanged": [
-            "reward",
-            "observation",
-            "action_space",
-            "training_label",
-            "serving_default_inputs",
-        ],
-    }
     h3_decision = {
         "stage": "h3_formal_owner_handoff",
-        "mode": "all_held_signals_formal_apply",
+        "mode": "no_behavior_delta_owner_handoff",
         "owner": "h3_independent_override",
         "previous_owner": "rl_or_existing_adapter_held_mainline",
-        "formal_behavior_delta_allowed": True,
-        "behavior_changed": True,
+        "formal_behavior_delta_allowed": False,
+        "behavior_changed": False,
     }
 
     orders, diag = m.build_executable_orders_from_signals(
@@ -654,7 +629,6 @@ def test_order_builder_carries_h3_formal_apply_contract_for_order_attribution(mo
                 "seat_action_mode": "held_reduce",
                 "owner_trader": "trend",
                 "seat_id": "trend",
-                "h3_formal_apply_contract": dict(h3_contract),
                 "h3_held_main_decision": dict(h3_decision),
                 "reward": {"kept": True},
                 "observation": {"kept": True},
@@ -677,15 +651,11 @@ def test_order_builder_carries_h3_formal_apply_contract_for_order_attribution(mo
     )
 
     assert diag["status"] == "success"
-    assert diag["h3_formal_apply_contract_order_count"] == 1
     assert len(orders) == 1
     order = orders[0]
     assert order["symbol"] == "000001.SZ"
     assert order["action"] == "buy"
     assert order["owner_trader"] == "trend"
-    assert order["h3_formal_apply_contract"] == h3_contract
-    assert order["h3_formal_apply_contract_status"] == "applied_held_signal_all_traders"
-    assert order["h3_formal_apply_contract_mode"] == "all_held_signals"
-    assert order["h3_formal_apply_contract_owner"] == "h3_independent_override"
     assert order["h3_held_main_decision"] == h3_decision
-    assert order["h3_held_main_decision_mode"] == "all_held_signals_formal_apply"
+    assert order["h3_held_main_decision_mode"] == "no_behavior_delta_owner_handoff"
+    assert not any(key.startswith("h3_formal_apply_") for key in order)

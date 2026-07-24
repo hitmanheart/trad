@@ -3728,3 +3728,39 @@ def test_seat_portfolio_env_reports_cash_reserve_hint_when_stop_loss_pressure_bl
     assert float(buy_trades[0].get("shares") or 0.0) % 100.0 == 0.0
     assert int(buy_trades[0].get("buy_lot_size") or 0) == 100
 
+    candidate_env = _SeatPortfolioEnv(
+        symbol_to_df={
+            "000001.SZ": _df("000001.SZ", close_stop),
+            "000002.SZ": _df("000002.SZ", close_buy),
+        },
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        seed=42,
+        seat_symbol_count=2,
+        risk_params_override={"max_position_size": 0.8},
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+        buy_execution_projection_mode="risk_reserve_shared_projection_candidate_v1",
+    )
+    candidate_env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ", "000002.SZ"]})
+    candidate_env._positions = {"000001.SZ": 100.0, "000002.SZ": 0.0}
+    candidate_env._avg_costs = {"000001.SZ": 10.0, "000002.SZ": 0.0}
+    candidate_env._purchase_dates = {
+        "000001.SZ": [(pd.Timestamp("2025-01-23"), 100.0)],
+        "000002.SZ": [],
+    }
+    candidate_env._current_step = 1
+
+    _obs, _reward, _terminated, _truncated, candidate_info = candidate_env.step(np.asarray([0, 4], dtype=int))
+    candidate_controls = candidate_info.get("buy_side_risk_controls") if isinstance(candidate_info, dict) else {}
+    assert isinstance(candidate_controls, dict)
+    assert str(candidate_controls.get("mode") or "") == "risk_reserve_shared_projection"
+    assert str(candidate_controls.get("projection_mode") or "") == "risk_reserve_shared_projection_candidate_v1"
+    reserved_cash_target = _as_float(candidate_controls.get("reserved_cash_target") or 0.0)
+    assert reserved_cash_target > 0.0
+    assert float(candidate_env._balance) + 1e-6 >= reserved_cash_target
+    assert float(candidate_env._balance) > float(env._balance)
+

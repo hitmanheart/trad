@@ -127,6 +127,7 @@ def validate_research_fair25d_plan_contracts(
     trader_types: list[str],
     horizon: int,
     window_end: str,
+    require_seat_position_scale: bool = False,
 ) -> JsonDict:
     """Validate the durable plan facts required to reuse a fair25d research window.
 
@@ -171,6 +172,7 @@ def validate_research_fair25d_plan_contracts(
                     payload=payload,
                     expected_day=day,
                     expected_trader_type=trader_type,
+                    require_seat_position_scale=bool(require_seat_position_scale),
                 )
             except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS as exc:
                 issues = [f"plan_contract_read_error:{type(exc).__name__}"]
@@ -194,7 +196,11 @@ def validate_research_fair25d_plan_contracts(
 
 
 def _validate_research_fair25d_plan_payload(
-    *, payload: object, expected_day: str, expected_trader_type: str
+    *,
+    payload: object,
+    expected_day: str,
+    expected_trader_type: str,
+    require_seat_position_scale: bool = False,
 ) -> list[str]:
     """Check only immutable plan identity and replayable order/signal containers."""
     if not isinstance(payload, Mapping):
@@ -232,6 +238,12 @@ def _validate_research_fair25d_plan_payload(
                 issues.append(f"signals_missing:symbol:{index}")
             if "target_position" not in signal:
                 issues.append(f"signals_missing:target_position:{index}")
+            if require_seat_position_scale:
+                if "rl_target_position_seat_local" not in signal:
+                    issues.append(f"signals_missing:rl_target_position_seat_local:{index}")
+                scale = signal.get("seat_to_account_position_scale")
+                if not isinstance(scale, (int, float)) or not 0.0 < float(scale) <= 1.0:
+                    issues.append(f"signals_invalid:seat_to_account_position_scale:{index}")
     return issues
 
 
@@ -693,6 +705,7 @@ def _load_trader_weights_from_offline_eval(
                     trader_types=list(trader_types),
                     horizon=int(preferred_h),
                     window_end=str(window_end),
+                    require_seat_position_scale=True,
                 )
                 if str(plan_contract.get("status") or "") != "ok":
                     if first_rejection is None:
@@ -1154,9 +1167,13 @@ def _load_trader_weights_from_offline_eval(
         out_diag["plan_coverage_min"] = float(min_pc)
         out_diag["per_trader_quality"] = dict(per_trader_quality)
         out_diag["low_quality_traders"] = list(low_quality)
-        out_diag["max_low_quality_traders"] = int(cfg.offline_eval_max_low_quality_traders)
+        out_diag["fair25d_requires_all_traders_qualified"] = int(preferred_h) == 25
         if (
             str(out_diag.get("reason") or "") == "offline_eval_all_trader_keys_missing"
+            # A fair25d result is a single four-seat evidence set. A missing or
+            # insufficient seat cannot be converted into a near-zero capital
+            # weight: it is unknown, not proof of weak performance.
+            or (int(preferred_h) == 25 and bool(low_quality))
             or len(low_quality) > int(cfg.offline_eval_max_low_quality_traders)
         ):
             out_diag["reason"] = "offline_eval_quality_insufficient"

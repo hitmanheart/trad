@@ -57,8 +57,8 @@
 
 - H1：只读 / formal_candidate 证据用于准备职责接班。
 - H2：只做同方向辅助，不覆盖正式 held 主裁决，不改订单、仓位或训练面。
-- H3：已接 held 主裁决 owner，但只在有护栏范围内接管 eligible held signal。
-- H3 当前有界发布范围按 SSOT 默认 `all_held_signals` 理解，不能外推成无边界真钱放权。
+- H3：已接 held 主裁决 owner，但当前固定为 `no_behavior_delta_owner_handoff`：只保留责任归属、候选动作和 dry-run 留痕，不改正式 `target_position / action_hint / signal_action / seat_action_mode / orders / positions`。
+- 历史订单生成后伪 apply 及其 contract 已退役并进入物理清理；不得再以 `all_held_signals`、单席或其他模式启用 H3 行为改写。未来如需 H3 真正改变 held 动作，必须另立订单生成前的单一行为源、全消费者迁移、同源隔离验证与正式签出，不能复用当前 owner handoff。
 
 ### Step A-D 状态
 

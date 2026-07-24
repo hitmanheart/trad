@@ -41,7 +41,6 @@ from zservices.trading.trading_policy_service import TradingPolicyExecutionConfi
 
 from .trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_execution_diagnostics import (
     build_explicit_sell_summary_from_plan_payload as _build_explicit_sell_summary_from_plan_payload,
-    build_h3_order_attribution_summary_from_plan_payload as _build_h3_order_attribution_summary_from_plan_payload,
     build_order_change_attribution_summary_from_plan_payload as _build_order_change_attribution_summary_from_plan_payload,
     build_order_policy_scope_summary_from_plan_payload as _build_order_policy_scope_summary_from_plan_payload,
     build_reduce_summary_from_plan_payload as _build_reduce_summary_from_plan_payload,
@@ -367,15 +366,6 @@ def _build_window_end_plan_diagnostics_snapshot(
         eo = _shrink_executable_orders(diag.get("executable_orders"))
         if eo is not None:
             kept_diag["executable_orders"] = eo
-        h3_order_attribution_summary = _build_h3_order_attribution_summary_from_plan_payload(payload)
-        if h3_order_attribution_summary is not None:
-            kept_diag["h3_order_attribution_summary"] = h3_order_attribution_summary
-            executable_orders = _dict_or_empty(kept_diag.get("executable_orders"))
-            if executable_orders and "h3_formal_apply_contract_order_count" not in executable_orders:
-                executable_orders["h3_formal_apply_contract_order_count"] = _int_or_zero(
-                    h3_order_attribution_summary.get("h3_order_attributed_count")
-                )
-                kept_diag["executable_orders"] = executable_orders
         order_change_attribution_summary = _build_order_change_attribution_summary_from_plan_payload(payload)
         if order_change_attribution_summary is not None:
             kept_diag["order_change_attribution_summary"] = order_change_attribution_summary

@@ -743,7 +743,9 @@ def test_attach_held_action_summary_diagnostics_mutates_dict_only() -> None:
     )
 
     assert diagnostics["held_action_same_direction_assist"] == {"enabled": True}
-    assert diagnostics["held_action_h3_formal_owner_handoff"] == {"mode": "off"}
+    assert diagnostics["held_action_h3_formal_owner_handoff"] == {
+        "mode": "no_behavior_delta_owner_handoff"
+    }
 
     gen._attach_held_action_summary_diagnostics(
         plan_diagnostics=None,
@@ -802,9 +804,9 @@ def test_attach_governed_artifact_facts_only_diagnostics_keeps_shell_contract() 
         calls["same_direction"] = {"signals": list(signals_list), "trader_type": trader_type}
         return [dict(row, same_direction=True) for row in signals_list], {"enabled": True}
 
-    def _h3_handoff(*, signals_list: list[dict[str, object]], h3_formal_apply_mode: str):
-        calls["h3_handoff"] = {"signals": list(signals_list), "mode": h3_formal_apply_mode}
-        return [dict(row, h3=True) for row in signals_list], {"mode": h3_formal_apply_mode}
+    def _h3_handoff(*, signals_list: list[dict[str, object]]):
+        calls["h3_handoff"] = {"signals": list(signals_list)}
+        return [dict(row, h3=True) for row in signals_list], {"mode": "no_behavior_delta_owner_handoff"}
 
     def _seat_summary(signals_list: list[dict[str, object]]) -> dict[str, object]:
         calls["seat_summary"] = list(signals_list)
@@ -818,7 +820,7 @@ def test_attach_governed_artifact_facts_only_diagnostics_keeps_shell_contract() 
         },
         gov_exec_diag={"status": "ready", "order_count": 2},
         trader_type="stable",
-        cfg=SimpleNamespace(h3_formal_apply_mode="observe"),
+        cfg=SimpleNamespace(),
         attach_held_action_same_direction_assist_to_signals=_same_direction,
         attach_held_action_h3_formal_owner_handoff_to_signals=_h3_handoff,
         build_seat_ownership_summary_from_signals_list=_seat_summary,
@@ -832,7 +834,9 @@ def test_attach_governed_artifact_facts_only_diagnostics_keeps_shell_contract() 
     assert out["signals_list"][0]["h3"] is True
     assert out["plan_diagnostics"]["status"] == "ready"
     assert out["plan_diagnostics"]["held_action_same_direction_assist"] == {"enabled": True}
-    assert out["plan_diagnostics"]["held_action_h3_formal_owner_handoff"] == {"mode": "observe"}
+    assert out["plan_diagnostics"]["held_action_h3_formal_owner_handoff"] == {
+        "mode": "no_behavior_delta_owner_handoff"
+    }
     assert out["plan_diagnostics"]["seat_ownership_summary"] == {"seat_count": 2}
     assert out["plan_diagnostics"]["executable_orders"] == {"status": "ready", "order_count": 2}
     assert out["plan_diagnostics"]["governed"] is True
@@ -848,7 +852,6 @@ def test_attach_governed_artifact_facts_only_diagnostics_keeps_shell_contract() 
             {"symbol": "000001.SZ", "target_position": 0.1, "same_direction": True},
             {"symbol": "000002.SZ", "target_position": 0.2, "same_direction": True},
         ],
-        "mode": "observe",
     }
 
 
@@ -864,7 +867,7 @@ def test_attach_governed_artifact_facts_only_diagnostics_keeps_existing_seat_sum
     def _same_direction(*, signals_list: list[dict[str, object]], trader_type: str):
         return list(signals_list), {}
 
-    def _h3_handoff(*, signals_list: list[dict[str, object]], h3_formal_apply_mode: str):
+    def _h3_handoff(*, signals_list: list[dict[str, object]]):
         return list(signals_list), {}
 
     def _seat_summary(signals_list: list[dict[str, object]]) -> dict[str, object]:
@@ -876,7 +879,7 @@ def test_attach_governed_artifact_facts_only_diagnostics_keeps_existing_seat_sum
         gov_signals={"000001.SZ": {"target_position": 0.1}},
         gov_exec_diag={"status": "ready"},
         trader_type=None,
-        cfg=SimpleNamespace(h3_formal_apply_mode="off"),
+        cfg=SimpleNamespace(),
         attach_held_action_same_direction_assist_to_signals=_same_direction,
         attach_held_action_h3_formal_owner_handoff_to_signals=_h3_handoff,
         build_seat_ownership_summary_from_signals_list=_seat_summary,
@@ -1580,7 +1583,7 @@ def test_attach_post_plan_facts_only_diagnostics_keeps_shell_contract() -> None:
         trading_plan_generation_service_team_diagnostics as diag,
     )
 
-    cfg = type("Cfg", (), {"h3_formal_apply_mode": "off"})()
+    cfg = type("Cfg", (), {})()
 
     def _same_direction(**kwargs: object) -> tuple[list[dict[str, object]], dict[str, object]]:
         rows = _object_list(kwargs["signals_list"])
@@ -1588,7 +1591,7 @@ def test_attach_post_plan_facts_only_diagnostics_keeps_shell_contract() -> None:
         return rows, {"enabled": True}
 
     def _h3_handoff(**kwargs: object) -> tuple[list[dict[str, object]], dict[str, object]]:
-        return _object_list(kwargs["signals_list"]), {"mode": kwargs["h3_formal_apply_mode"]}
+        return _object_list(kwargs["signals_list"]), {"mode": "no_behavior_delta_owner_handoff"}
 
     def _seat_summary(rows: list[dict[str, object]]) -> dict[str, object]:
         return {"seat_count": len(rows)}
@@ -1635,7 +1638,9 @@ def test_attach_post_plan_facts_only_diagnostics_keeps_shell_contract() -> None:
     ]
     diagnostics = out["plan_diagnostics"]
     assert diagnostics["held_action_same_direction_assist"] == {"enabled": True}
-    assert diagnostics["held_action_h3_formal_owner_handoff"] == {"mode": "off"}
+    assert diagnostics["held_action_h3_formal_owner_handoff"] == {
+        "mode": "no_behavior_delta_owner_handoff"
+    }
     assert diagnostics["seat_ownership_summary"] == {"seat_count": 2}
     assert diagnostics["trade_gate"]["gate_version_id"] == "gate_v0"
     assert diagnostics["generation_limits"] == {"status": "ready"}

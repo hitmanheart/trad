@@ -1804,6 +1804,20 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                 dry_run=bool(request.dry_run),
             )
         results_payload["backfill"] = backfill_summary
+        if (
+            replay_mode == "rebuild_all_with_current_incumbents"
+            and _int_or_zero(backfill_summary.get("errors")) > 0
+        ):
+            out["status"] = "error"
+            out["reason"] = "rebuild_all_plan_generation_errors"
+            results_payload["rebuild_all_error_guard"] = {
+                "status": "blocked",
+                "reason": "rebuild_all_plan_generation_errors",
+                "error_count": _int_or_zero(backfill_summary.get("errors")),
+                "facts_only": True,
+            }
+            _write_report_artifacts(report=out, request=request)
+            return out
 
         coverage_after = _inspect_plan_coverage(
             plan_root=effective_plan_root,

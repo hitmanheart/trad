@@ -47,6 +47,8 @@
 
 - 适用范围：`formal_repeat_runs=2` 的同一 challenger 确认；其目的仅是验证独立训练 seed，不是让第一个 challenger 成为第二个 challenger 的冠军或父模型。
 - 批次启动时必须冻结当前 registry incumbent 的 `run_id / artifact_id / manifest_path / as_of_date`；两个 repeat 都必须显式对同一冻结基线做 paired formal compare，并复用同日候选池、同窗、同隔离账户和同一费用/执行语义。
+- `model_compatibility_signature` 只限制是否可加载旧冠军继续训练；scratch candidate 因 observation / env / execution 投影变化而不兼容时，仍必须固定 registry 当前冠军作为 paired formal compare 基线，并在 manifest 标记 `registry_signature_mismatch_compare_only`。不得因不可续训而改用 smoke、历史 best 或 fallback 模型作冠军对照。
+- 当 formal challenger 已冻结 current selector，但 canonical `stock_selection_history` 在公平窗口内仍保留旧 selector 版本时，sidecar 必须复用现有选股历史重放能力，在本 run 的 `formal_reference_eval/current_selector_snapshot_history/` 重建最近 25 个交易日的隔离快照；不得改写 canonical history、正式 selector 或正式计划。重建后必须逐日核验 `as_of_date` 与冻结 selector version；任何缺日、版本不符或重放失败均 fail-closed，不得退回读取旧快照或将训练侧评估冒充 paired formal evidence。
 - 第一个 repeat 必须 `registry_write_enabled=false`，只能生成候选及 paired evidence；只有当其 paired formal compare 已完整、主指标和 25d fee 后收益均不低于冻结 incumbent、回撤保护通过且无硬失败时，才允许启动第二个 repeat。第二个 repeat 只有在 cross-seed consensus 通过时才能写一次 registry 与 serving snapshot。不得出现第一个 seed 已登记、第二个 seed 又以它为 incumbent 的链式晋级。
 - 若冻结基线不存在、身份不完整、日期不一致，或任一 repeat 的 paired formal evidence 不完整，整组只保留 discovery / 诊断产物，不更新冠军链。不得回退成自动读取循环中已变化的 registry。
 - 该规则不新增训练入口、配置开关或第二套 registry；它只是收紧已有 formal repeat 的执行时序。验收必须覆盖：repeat 1 不写 registry、repeat 2 仍读取原 incumbent、只有一致性通过时发生一次最终写入。
@@ -58,6 +60,13 @@
 - 该快照只属于训练环境，不改变正式交易计划、formal-current replay、offline eval 或生产 TradingPolicy 的配置读取方式；这些正式消费者继续按各自运行时的正式配置执行，并由成对公平 compare 检验模型在当前正式规则下的实际能力。
 - 若配置文件缺失或读取失败，训练沿用 TradingPolicy 既有内置默认配置的 fail-safe 语义，并把降级原因和默认快照写入 manifest；不得静默清空或跳过止损判断。
 - 不允许为此新增持久化缓存目录、环境开关或第二条训练链。该措施的目标是消除同一训练中重复文件 I/O 和输入漂移，不改变 action、reward、observation、交易或风险规则语义。
+
+### 3.2A 训练端风险留现共享买入投影候选
+
+- 当前默认 `buy_execution_projection_mode=training_cash_only_v1` 保持既有行为：训练环境用当步现金对全部买入请求做共享缩放；`cash_reserve_ratio` 只保留诊断含义，不改变默认训练或任何正式消费者。
+- 唯一允许的候选为 `risk_reserve_shared_projection_candidate_v1`：复用训练环境已计算的正式风险压力与同一步全部买入请求，将可成交现金收敛为 `pre_buy_balance * (1 - cash_reserve_ratio)`，再对正向买入请求施加同一比例缩放；卖出、单票上限、费用、滑点、候选池、资金仲裁、正式 serving 与 replay 均不变。
+- 该候选仅消除“训练看见留现风险、成交却仍可花尽现金”的训练内语义差异，不把生产 `approved_buying_power`、动态 trader 权重或 Team Gate 倒灌进 RL。其身份、有效模式与共享缩放/留现诊断必须写入 manifest，默认模式缺失时一律回退既有行为。
+- 验收先覆盖默认等价、候选保留现金、同一步买入同比例缩放与卖出不变；只有 smoke 显示训练/执行质量存在明确正向方向时，才允许进入同窗双 seed formal challenger。候选失败不得修改默认模式、正式服务端或 incumbent。
 
 ### 3.3 只读训练快照的本地数据缓存
 

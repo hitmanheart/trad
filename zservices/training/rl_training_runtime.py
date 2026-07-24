@@ -277,6 +277,9 @@ from zservices.training.rl_training_runtime_shadow_helpers import (
     _build_latest_seat_shadow_observation as _helper_build_latest_seat_shadow_observation,
     _build_learning_fields_shadow_artifact as _helper_build_learning_fields_shadow_artifact,
 )
+from zservices.training.rl_training_runtime_step_helpers import (
+    normalize_buy_execution_projection_mode as _normalize_buy_execution_projection_mode,
+)
 from zservices.training.rl_training_runtime_training_flow_helpers import (
     run_training_flow as _helper_run_training_flow,
 )
@@ -488,6 +491,7 @@ def _resolve_incumbent_candidate(
     trader_type: str,
     required_signature: Mapping[str, object],
     compare_cfg: Mapping[str, object],
+    allow_registry_signature_mismatch_for_compare: bool = False,
 ) -> tuple[JsonDict | None, str]:
     return _helper_resolve_incumbent_candidate(
         store=store,
@@ -495,6 +499,7 @@ def _resolve_incumbent_candidate(
         trader_type=trader_type,
         required_signature=required_signature,
         compare_cfg=compare_cfg,
+        allow_registry_signature_mismatch_for_compare=bool(allow_registry_signature_mismatch_for_compare),
         find_best_incumbent_model_fn=find_best_incumbent_model,
     )
 
@@ -692,6 +697,7 @@ def _build_training_env_kwargs(
     target_position_buckets: list[float] | tuple[float, ...] | None = None,
     state_standardization_mode: str = "window",
     reward_shaping_config: Mapping[str, object] | None = None,
+    buy_execution_projection_mode: str = "training_cash_only_v1",
     emit_step_info: bool = True,
 ) -> tuple[str, JsonDict]:
     return _env_build_training_env_kwargs(
@@ -732,6 +738,7 @@ def _build_training_env_kwargs(
         target_position_buckets=target_position_buckets,
         state_standardization_mode=state_standardization_mode,
         reward_shaping_config=reward_shaping_config,
+        buy_execution_projection_mode=buy_execution_projection_mode,
         emit_step_info=emit_step_info,
         normalize_env_family_id_fn=_normalize_env_family_id,
         normalize_reward_mode_fn=_normalize_reward_mode,
@@ -802,6 +809,7 @@ def _build_training_env(
     target_position_buckets: list[float] | tuple[float, ...] | None = None,
     state_standardization_mode: str = "window",
     reward_shaping_config: Mapping[str, object] | None = None,
+    buy_execution_projection_mode: str = "training_cash_only_v1",
     emit_step_info: bool = True,
     instantiate_env_from_factory_config_fn: Callable[[TrainingEnvFactoryConfig], TrainingGymEnv] | None = None,
     build_training_env_kwargs_fn: Callable[..., tuple[str, JsonDict]] | None = None,
@@ -850,6 +858,7 @@ def _build_training_env(
         target_position_buckets=target_position_buckets,
         state_standardization_mode=state_standardization_mode,
         reward_shaping_config=reward_shaping_config,
+        buy_execution_projection_mode=buy_execution_projection_mode,
         emit_step_info=emit_step_info,
     )
 
@@ -1250,6 +1259,17 @@ def run_scheduled_trader_rl_training_job(
         if isinstance(reward_shaping_config_raw, Mapping)
         else {}
     )
+    buy_execution_projection_mode_requested = str(meta.get("buy_execution_projection_mode") or "").strip()
+    buy_execution_projection_mode_eff = _normalize_buy_execution_projection_mode(
+        buy_execution_projection_mode_requested
+    )
+    meta["buy_execution_projection_mode_requested"] = buy_execution_projection_mode_requested
+    meta["buy_execution_projection_mode_effective"] = str(buy_execution_projection_mode_eff)
+    meta["buy_execution_projection_identity"] = {
+        "mode": str(buy_execution_projection_mode_eff),
+        "scope": "training_environment_only",
+        "serving_behavior_changed": False,
+    }
     vector_env_config = _resolve_vector_env_runtime_config(
         meta=meta,
         env_family=str(env_family),
@@ -1690,6 +1710,7 @@ def run_scheduled_trader_rl_training_job(
             action_space_identity=action_space_identity,
             algo_name=str(getattr(algo_cls, "__name__", "")),
             policy_arch="MlpPolicy",
+            buy_execution_projection_mode=str(buy_execution_projection_mode_eff),
         )
         meta["policy_arch"] = "MlpPolicy"
         meta["model_compatibility_signature"] = dict(compatibility_signature)
@@ -1712,6 +1733,7 @@ def run_scheduled_trader_rl_training_job(
             instance_name=artifact_store_instance_name,
         )
         disable_incumbent_resolution = bool(meta.get("disable_incumbent_resolution", False))
+        disable_incumbent_continue = bool(meta.get("disable_incumbent_continue", False))
         if bool(disable_incumbent_resolution):
             incumbent_candidate, incumbent_source = (None, "disabled_by_metadata")
         else:
@@ -1721,6 +1743,7 @@ def run_scheduled_trader_rl_training_job(
                 trader_type=tt,
                 required_signature=compatibility_signature,
                 compare_cfg=compare_cfg,
+                allow_registry_signature_mismatch_for_compare=bool(disable_incumbent_continue),
             )
         forced_continue_candidate, forced_continue_source = _resolve_forced_continue_candidate(
             meta=meta,
@@ -1740,7 +1763,6 @@ def run_scheduled_trader_rl_training_job(
         incumbent_artifact_id_before_run = (
             str((incumbent_candidate or {}).get("artifact_id") or "").strip() if isinstance(incumbent_candidate, dict) else ""
         )
-        disable_incumbent_continue = bool(meta.get("disable_incumbent_continue", False))
         registry_write_enabled = bool(meta.get("registry_write_enabled", True))
         shadow_reset_policy = _resolve_shadow_reset_policy(
             history_path=history_path,
@@ -1861,6 +1883,7 @@ def run_scheduled_trader_rl_training_job(
             seat_target_position_buckets_eff=[float(x) for x in seat_target_position_buckets_eff],
             state_std_eff=str(state_std_eff),
             reward_shaping_config_eff=dict(reward_shaping_config_eff),
+            buy_execution_projection_mode_eff=str(buy_execution_projection_mode_eff),
             fine_selection_policy=dict(fine_selection_policy),
             continue_stage1_scale=float(continue_stage1_scale),
             continue_stage2_scale=float(continue_stage2_scale),

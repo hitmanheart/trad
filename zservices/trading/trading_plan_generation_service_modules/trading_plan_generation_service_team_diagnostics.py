@@ -633,9 +633,11 @@ def attach_held_action_summary_diagnostics(
         plan_diagnostics["held_action_same_direction_assist"] = _dict_or_empty(
             held_action_same_direction_assist_summary
         )
-        plan_diagnostics["held_action_h3_formal_owner_handoff"] = _dict_or_empty(
-            held_action_h3_formal_owner_handoff_summary
-        )
+        handoff_summary = _dict_or_empty(held_action_h3_formal_owner_handoff_summary)
+        # H3 no longer changes formal behavior. Do not surface retired mode values
+        # in newly generated plan diagnostics.
+        handoff_summary["mode"] = "no_behavior_delta_owner_handoff"
+        plan_diagnostics["held_action_h3_formal_owner_handoff"] = handoff_summary
 
 
 def attach_seat_ownership_summary_diagnostic(
@@ -687,10 +689,7 @@ def attach_post_plan_facts_only_diagnostics(
         )
     )
     signals_list, held_action_h3_formal_owner_handoff_summary = _signals_summary_tuple_or_raise(
-        attach_held_action_h3_formal_owner_handoff_to_signals(
-            signals_list=list(signals_list),
-            h3_formal_apply_mode=str(getattr(cfg, "h3_formal_apply_mode", "off") or "off"),
-        )
+        attach_held_action_h3_formal_owner_handoff_to_signals(signals_list=list(signals_list))
     )
     attach_held_action_summary_diagnostics(
         plan_diagnostics=plan_diagnostics,
@@ -782,10 +781,7 @@ def attach_governed_artifact_facts_only_diagnostics(
         )
     )
     gov_signals_list, gov_held_action_h3_formal_owner_handoff_summary = _signals_summary_tuple_or_raise(
-        attach_held_action_h3_formal_owner_handoff_to_signals(
-            signals_list=list(gov_signals_list),
-            h3_formal_apply_mode=str(getattr(cfg, "h3_formal_apply_mode", "off") or "off"),
-        )
+        attach_held_action_h3_formal_owner_handoff_to_signals(signals_list=list(gov_signals_list))
     )
     attach_held_action_summary_diagnostics(
         plan_diagnostics=gov_plan_diagnostics,

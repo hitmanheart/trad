@@ -1267,6 +1267,111 @@ def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
     assert float(_require_json_dict(resumed_positions["000001.SZ"])["shares"]) == 1000.0
 
 
+def test_rolling_research_account_cannot_sell_another_seat_position(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import pandas as pd
+
+    from zservices.trading.production_aligned_replay_account_timeline import (
+        append_prior_plan_fills_and_build_next_account_config,
+        prepare_rolling_research_account,
+    )
+
+    class _DataManager:
+        def get_stock_data(self, *args: object, **kwargs: object) -> pd.DataFrame:
+            return pd.DataFrame(
+                {"close": [10.0, 10.0]},
+                index=pd.to_datetime(["2026-01-06", "2026-01-07"]),
+            )
+
+    monkeypatch.setattr(
+        "zinfra.persistence.unified_data_manager.get_unified_data_manager",
+        lambda: _DataManager(),
+    )
+    seed_root = tmp_path / "research_accounts" / "cash_200000_seed"
+    seed_history = seed_root / "account_snapshot_history"
+    seed_history.mkdir(parents=True, exist_ok=True)
+    seed_history.joinpath("2026-01-05_account_snapshot.json").write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-01-05",
+                "timezone": "Asia/Shanghai",
+                "status": "ok",
+                "cash": 200000.0,
+                "current_portfolio_value": 200000.0,
+                "peak_portfolio_value": 200000.0,
+                "day_start_portfolio_value": 200000.0,
+                "intraday_peak_portfolio_value": 200000.0,
+                "positions": {},
+                "seat_cash_by_id": {"stable": 45000.0, "trend": 45000.0},
+                "seat_deployable_cash_by_id": {"stable": 45000.0, "trend": 45000.0},
+                "evidence": {
+                    "source": "max_position_size_offline_compare.research_initial_cash",
+                    "research_only": True,
+                    "not_governed_safe": True,
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    rolling_root = tmp_path / "rolling"
+    prepare_rolling_research_account(
+        seed_account_root=seed_root,
+        output_root=rolling_root,
+        first_day="2026-01-05",
+    )
+    buy_root = tmp_path / "plans" / "2026-01-05"
+    buy_root.mkdir(parents=True, exist_ok=True)
+    buy_root.joinpath("trading_plan_stable.json").write_text(
+        json.dumps(
+            {"trading_plan": {"orders": [{"symbol": "000001.SZ", "action": "buy", "quantity": 200, "price": 10.0, "seat_id": "stable"}]}},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    buy_root.joinpath("trading_plan_trend.json").write_text(
+        json.dumps(
+            {"trading_plan": {"orders": [{"symbol": "000001.SZ", "action": "buy", "quantity": 800, "price": 10.0, "seat_id": "trend"}]}},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    append_prior_plan_fills_and_build_next_account_config(
+        account_root=rolling_root,
+        prior_plan_day_root=buy_root,
+        prior_snapshot_date="2026-01-05",
+        execution_date="2026-01-06",
+        trader_types=["stable", "trend"],
+    )
+    sell_root = tmp_path / "plans" / "2026-01-06"
+    sell_root.mkdir(parents=True, exist_ok=True)
+    sell_root.joinpath("trading_plan_stable.json").write_text(
+        json.dumps(
+            {"trading_plan": {"orders": [{"symbol": "000001.SZ", "action": "sell", "quantity": 1000, "price": 10.0, "seat_id": "stable"}]}},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    account_config, summary = append_prior_plan_fills_and_build_next_account_config(
+        account_root=rolling_root,
+        prior_plan_day_root=sell_root,
+        prior_snapshot_date="2026-01-06",
+        execution_date="2026-01-07",
+        trader_types=["stable"],
+    )
+
+    assert summary["appended_fill_count"] == 1
+    positions = _require_json_dict(account_config["positions"])
+    assert float(_require_json_dict(positions["000001.SZ"])["shares"]) == 800.0
+    seat_ledger = _require_json_dict(account_config["seat_ledger"])
+    ledger_payload = json.loads(Path(str(seat_ledger["path"])).read_text(encoding="utf-8"))
+    assert "000001.SZ" not in ledger_payload["seats"]["stable"]["positions"]
+    assert float(ledger_payload["seats"]["trend"]["positions"]["000001.SZ"]["shares_total"]) == 800.0
+
+
 def test_rolling_research_account_rejects_incompatible_existing_root(tmp_path: Path) -> None:
     from zservices.trading.production_aligned_replay_account_timeline import (
         prepare_rolling_research_account,
@@ -1523,7 +1628,11 @@ def test_production_aligned_replay_rebuild_all_records_error_samples(
         write_history=False,
     )
 
-    assert report["status"] == "ok"
+    assert report["status"] == "error"
+    assert report["reason"] == "rebuild_all_plan_generation_errors"
+    guard = _require_json_path(report["results"], "rebuild_all_error_guard")
+    assert guard["status"] == "blocked"
+    assert guard["error_count"] == 1
     backfill = _require_json_path(report["results"], "backfill")
     assert backfill["errors"] == 1
     assert backfill["error_type_counts"] == {"RuntimeError": 1}

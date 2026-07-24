@@ -128,7 +128,6 @@
     "candidate_ohlcv_lookback_days": 180,
     "trader_rl_serving_registry_path": "runtime_data/trader_rl_incumbent_registry.json",
     "rl_serving_readonly_candidate_shadow_field": "off",
-    "h3_formal_apply_mode": "all_held_signals",
     "enable_local_market_data_preflight": true,
     "local_market_data_max_insufficient_history_symbols": 2,
     "local_market_data_max_behind_symbols": 2,

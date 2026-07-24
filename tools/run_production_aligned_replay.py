@@ -125,6 +125,11 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         choices=["off", "selection_scores_raw", "effective_scores", "effective_scores_rank_based", "ranked_symbols"],
         help="仅 rebuild_all_with_current_incumbents 生成隔离计划时启用 Step C 只读 shadow 字段",
     )
+    parser.add_argument(
+        "--trajectory-output-dir",
+        default="",
+        help="可选：仅研究通道写入逐日账户轨迹；official 通道会拒绝该请求",
+    )
     parser.add_argument("--trace-id", default="", help="本次回放追踪编号")
     parser.add_argument("--parent-trace-id", default="", help="外层任务追踪编号")
     return parser
@@ -167,6 +172,7 @@ def main() -> int:
         alignment_mode=str(args.alignment_mode),
         evaluation_seat_allocation_mode=str(args.evaluation_seat_allocation_mode),
         readonly_candidate_shadow_field=str(args.readonly_candidate_shadow_field),
+        trajectory_output_dir=str(args.trajectory_output_dir or ""),
         trace_id=str(args.trace_id),
         parent_trace_id=str(args.parent_trace_id),
     )

@@ -194,6 +194,7 @@ def _resolve_incumbent_candidate(
     trader_type: str,
     required_signature: Mapping[str, object],
     compare_cfg: Mapping[str, object],
+    allow_registry_signature_mismatch_for_compare: bool = False,
     find_best_incumbent_model_fn: object | None = None,
 ) -> tuple[JsonDict | None, str]:
     resolved_find_best_incumbent_model_fn = cast(
@@ -206,6 +207,7 @@ def _resolve_incumbent_candidate(
         trader_type=trader_type,
         required_signature=dict(required_signature),
         compare_cfg=dict(compare_cfg),
+        allow_registry_signature_mismatch_for_compare=bool(allow_registry_signature_mismatch_for_compare),
         build_incumbent_registry_path_fn=_build_incumbent_registry_path,
         load_incumbent_registry_fn=_load_incumbent_registry,
         find_best_incumbent_model_fn=resolved_find_best_incumbent_model_fn,

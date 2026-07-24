@@ -380,14 +380,10 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert ws3_h3_diff["protected_field_differences"]["orders"] == 0
     assert ws3_h3_diff["protected_field_differences"]["target_position"] == 0
     assert ws3_h3_diff["protected_field_differences"]["action_hint"] == 0
-    assert ws3_h3_diff["current_allowed_delta_scope"] == (
-        "ssot_default_all_held_signals_guarded_all_formal_traders"
-    ).split()
-    assert ws3_h3_diff["formal_behavior_delta_allowed"] is True
-    assert ws3_h3_diff["formal_behavior_delta_release_mode"] == (
-        "ssot_default_guarded_all_held_signals"
-    )
-    assert ws3_h3_diff["default_runtime_behavior"] == "ssot_all_held_signals_guarded_auto_candidate_noop_when_missing"
+    assert ws3_h3_diff["current_allowed_delta_scope"] == ["candidate_trace_and_owner_handoff_only"]
+    assert ws3_h3_diff["formal_behavior_delta_allowed"] is False
+    assert ws3_h3_diff["formal_behavior_delta_release_mode"] is None
+    assert ws3_h3_diff["default_runtime_behavior"] == "owner_handoff_no_behavior_delta"
     h3_delta_candidate = ws3_h3_diff["h3_behavior_delta_release_candidate_review"]
     assert h3_delta_candidate["status"] == (
         "dry_run_contract_ready_formal_behavior_delta_still_frozen"
@@ -411,70 +407,15 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert h3_delta_fixture["formal_behavior_delta_allowed"] is False
     assert h3_delta_fixture["behavior_changed"] is False
     assert "h3_formal_apply_allowed" in h3_delta_fixture["must_not_read_as"]
-    h3_small_apply = h3_delta_candidate["small_scope_formal_apply_contract_draft"]
-    assert h3_small_apply["status"] == "released_controlled_ssot_default_all_held_signals_guarded"
-    assert h3_small_apply["scope"] == "all_formal_trader_held_signal_family_delta_only"
-    assert h3_small_apply["release_allowed_now"] is True
-    assert h3_small_apply["formal_behavior_delta_allowed_after_draft"] is True
-    assert h3_small_apply["release_mode"] == "ssot_default_guarded_all_held_signals"
-    assert h3_small_apply["default_runtime_behavior"] == "ssot_all_held_signals_guarded_auto_candidate_noop_when_missing"
-    assert h3_small_apply["ssot_default_config_value"] == "all_held_signals"
-    assert h3_small_apply["full_h3_behavior_release_allowed"] is True
-    assert h3_small_apply["candidate_owner"] == "h3_independent_override"
-    assert "held_exit" in h3_small_apply["eligible_candidate_actions"]
-    assert "target_position" in h3_small_apply["allowed_behavior_delta_fields_when_released"]
-    assert "orders" in h3_small_apply["allowed_behavior_delta_fields_when_released"]
-    assert "reward" in h3_small_apply["still_forbidden_surfaces"]
-    assert "training_label" in h3_small_apply["still_forbidden_surfaces"]
-    assert "order_builder_action_mapping" in h3_small_apply["required_consumer_signout_before_release"]
-    assert "no_reward_observation_action_space_training_label_delta" in (
-        h3_small_apply["required_evidence_before_release"]
-    )
-    h3_formal_fixture = h3_small_apply["single_signal_formal_apply_fixture_contract_review"]
-    assert h3_formal_fixture["status"] == "passed_contract_and_runtime_manual_mode_release"
-    assert h3_formal_fixture["fixture_case"] == "stable_held_keep_to_held_reduce_single_signal"
-    assert h3_formal_fixture["contract_function"] == (
-        "build_h3_small_scope_formal_apply_fixture_contract"
-    )
-    assert h3_formal_fixture["runtime_apply_enabled"] is True
-    assert h3_formal_fixture["formal_apply_allowed"] is True
-    assert h3_formal_fixture["formal_behavior_delta_allowed"] is True
-    assert h3_formal_fixture["formal_apply_scope"] == "manual_single_stable_signal_only"
-    assert h3_formal_fixture["changed_signal_count"] == 1
-    assert "target_position" in h3_formal_fixture["explained_behavior_delta_fields"]
-    assert "orders" in h3_formal_fixture["explained_behavior_delta_fields"]
-    assert "training_label" in h3_formal_fixture["forbidden_delta_fields_checked"]
-    assert h3_formal_fixture["unexplained_behavior_deltas"] == 0
-    assert h3_formal_fixture["forbidden_deltas"] == 0
-    assert h3_formal_fixture["profit_improvement_required"] is False
-    assert "default_runtime_h3_formal_apply_enabled" in h3_formal_fixture["must_not_read_as"]
-    h3_runtime_entry = h3_small_apply["runtime_small_scope_apply_entry_review"]
-    assert h3_runtime_entry["status"] == "released_ssot_default_guarded_all_held_signals_mode"
-    assert h3_runtime_entry["config_field"] == "TradingPlanGenerationConfig.h3_formal_apply_mode"
-    assert h3_runtime_entry["class_default_value"] == "off"
-    assert h3_runtime_entry["ssot_default_config_value"] == "all_held_signals"
-    assert "all_held_signals" in h3_runtime_entry["non_off_modes"]
-    assert h3_runtime_entry["manual_mode_scope"] == "all_formal_trader_held_signals_with_h3_candidate_target_position_or_auto_candidate"
-    assert h3_runtime_entry["runtime_apply_allowed_by_ssot_default"] is True
-    assert h3_runtime_entry["runtime_apply_noop_without_required_candidate"] is True
-    assert h3_runtime_entry["manual_runtime_apply_allowed"] is True
-    assert h3_runtime_entry["max_changed_signal_count"] == "all_eligible_held_signals"
-    assert h3_runtime_entry["allowed_traders"] == "stable trend opportunistic explorer".split()
-    assert "h3_candidate_target_position" in h3_runtime_entry["required_candidate_fields"]
-    assert "h3_formal_apply_contract" in h3_runtime_entry["applied_signal_fields"]
-    assert "training_label" in h3_runtime_entry["forbidden_fields_unchanged"]
-    assert "unbounded_h3_formal_apply_enabled" in h3_runtime_entry["must_not_read_as"]
-    assert h3_small_apply["first_apply_limit"]["max_changed_signal_count"] == "all_eligible_held_signals"
-    assert h3_small_apply["first_apply_limit"]["allowed_traders"] == "stable trend opportunistic explorer".split()
-    assert h3_small_apply["rollback_policy"] == "user_manual_project_backup_restore"
-    assert "formal_h3_behavior_delta_contract_signed_out" in (
-        h3_delta_candidate["required_before_any_formal_apply"]
-    )
+    retired = h3_delta_candidate["h3_behavior_delta_release_retired"]
+    assert retired["status"] == "retired_no_runtime_behavior_delta"
+    assert retired["current_behavior"] == "owner_handoff_and_candidate_trace_only"
+    assert retired["runtime_config"] is None
+    assert "orders" in retired["protected_surfaces"]
+    assert "training_label" in retired["protected_surfaces"]
     assert "held_exit" in ws3_h3_diff["allowed_future_delta_scope_requires_new_signout"]
-    assert ws3_h3_diff["decision"] == (
-        "h3_ssot_default_all_held_signals_guarded_behavior_source_released"
-    )
-    assert "profit_improvement_required_for_owner_handoff" in ws3_h3_diff["must_not_read_as"]
+    assert ws3_h3_diff["decision"] == "h3_pseudo_apply_retired"
+    assert "h3_can_change_orders_or_positions" in ws3_h3_diff["must_not_read_as"]
     ws4_team_gate = io_feasibility["ws4_team_gate_formal_weight_and_seat_behavior_boundary_review"]
     assert ws4_team_gate["status"] == "completed_market_env_policy_default_retired_noop"
     assert ws4_team_gate["formal_team_weight_change_allowed"] is True
@@ -1785,7 +1726,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "complete_auxiliary_same_direction_only_not_held_main_decision"
     )
     assert final_matrix["h1_h3_matrix"]["h3_independent_override"] == (
-        "controlled_ssot_default_all_held_signals_guarded_all_formal_traders"
+        "owner_handoff_candidate_trace_only_no_behavior_delta"
     )
     assert final_matrix["step_a_to_3_matrix"]["step_c_rl_io_review"] == (
         "complete_selection_scores_raw_runtime_input_removed_other_shared_fields_kept"

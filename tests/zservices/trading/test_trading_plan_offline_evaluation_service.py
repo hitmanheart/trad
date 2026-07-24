@@ -575,7 +575,7 @@ def test_trading_plan_offline_eval_blocks_25d_result_when_effective_signal_days_
     assert _require_json_path(row, "candidate", "raw_metrics_before_effective_25d_gate")["total_return"] == pytest.approx(0.42)
 
 
-def test_trading_plan_offline_eval_keeps_h3_order_attribution_snapshot(monkeypatch, tmp_path: Path) -> None:
+def test_trading_plan_offline_eval_keeps_owner_handoff_as_non_order_diagnostic(monkeypatch, tmp_path: Path) -> None:
     from zservices.trading import trading_plan_offline_evaluation_service as svc
 
     monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("no cal")))
@@ -607,11 +607,7 @@ def test_trading_plan_offline_eval_keeps_h3_order_attribution_snapshot(monkeypat
                     {
                         "symbol": "000001.SZ",
                         "target_position": 0.2,
-                        "h3_formal_apply_contract": {
-                            "status": "applied_held_signal_all_traders",
-                            "mode": "all_held_signals",
-                            "owner": "h3_independent_override",
-                        },
+                        "h3_held_main_decision": {"mode": "no_behavior_delta_owner_handoff"},
                     }
                 ],
                 "trading_plan": {
@@ -619,7 +615,6 @@ def test_trading_plan_offline_eval_keeps_h3_order_attribution_snapshot(monkeypat
                         {
                         "symbol": "000001.SZ",
                         "action": "buy",
-                        "h3_formal_apply_contract_status": "applied_held_signal_all_traders",
                     }
                 ]
             },
@@ -628,7 +623,6 @@ def test_trading_plan_offline_eval_keeps_h3_order_attribution_snapshot(monkeypat
                     "summary": {"reason_code": "buy_only", "order_count": 1},
                     "buy_order_count": 1,
                     "sell_order_count": 0,
-                    "h3_formal_apply_contract_order_count": 1,
                 }
             },
         },
@@ -645,15 +639,10 @@ def test_trading_plan_offline_eval_keeps_h3_order_attribution_snapshot(monkeypat
     diag = _require_json_path(report["inputs"], "plan_diagnostics_window_end", "by_trader", "trend", "diagnostics")
     executable = _require_json_dict(diag["executable_orders"])
     assert _require_json_dict(executable["summary"])["order_count"] == 1
-    assert executable["h3_formal_apply_contract_order_count"] == 1
-    h3_summary = _require_json_dict(diag["h3_order_attribution_summary"])
-    assert h3_summary["facts_only"] is True
-    assert h3_summary["h3_signal_contract_count"] == 1
-    assert h3_summary["h3_order_attributed_count"] == 1
-    assert h3_summary["h3_order_attributed_symbols_preview"] == ["000001.SZ"]
+    assert "h3_order_attribution_summary" not in diag
 
 
-def test_trading_plan_offline_eval_derives_h3_order_attribution_from_signal_contract(
+def test_trading_plan_offline_eval_does_not_derive_order_attribution_from_owner_handoff(
     monkeypatch, tmp_path: Path
 ) -> None:
     from zservices.trading import trading_plan_offline_evaluation_service as svc
@@ -687,11 +676,7 @@ def test_trading_plan_offline_eval_derives_h3_order_attribution_from_signal_cont
                 {
                     "symbol": "000001.SZ",
                     "target_position": 0.2,
-                    "h3_formal_apply_contract": {
-                        "status": "applied_held_signal_all_traders",
-                        "mode": "all_held_signals",
-                        "owner": "h3_independent_override",
-                    },
+                    "h3_held_main_decision": {"mode": "no_behavior_delta_owner_handoff"},
                 }
             ],
             "trading_plan": {"orders": [{"symbol": "000001.SZ", "action": "buy"}]},
@@ -714,8 +699,8 @@ def test_trading_plan_offline_eval_derives_h3_order_attribution_from_signal_cont
     )
 
     diag = _require_json_path(report["inputs"], "plan_diagnostics_window_end", "by_trader", "default", "diagnostics")
-    assert _require_json_dict(diag["executable_orders"])["h3_formal_apply_contract_order_count"] == 1
-    assert _require_json_dict(diag["h3_order_attribution_summary"])["h3_order_attributed_count"] == 1
+    assert _require_json_dict(diag["executable_orders"])["buy_order_count"] == 1
+    assert "h3_order_attribution_summary" not in diag
 
 
 def test_trading_plan_offline_eval_keeps_order_change_attribution_summary(
@@ -752,11 +737,7 @@ def test_trading_plan_offline_eval_keeps_order_change_attribution_summary(
                 {
                     "symbol": "000001.SZ",
                     "target_position": 0.2,
-                    "h3_formal_apply_contract": {
-                        "status": "applied_held_signal_all_traders",
-                        "mode": "all_held_signals",
-                        "owner": "h3_independent_override",
-                    },
+                    "h3_held_main_decision": {"mode": "no_behavior_delta_owner_handoff"},
                 }
             ],
             "trading_plan": {"orders": [{"symbol": "000001.SZ", "action": "buy"}]},
@@ -825,7 +806,7 @@ def test_trading_plan_offline_eval_keeps_order_change_attribution_summary(
     summary = _require_json_dict(diag["order_change_attribution_summary"])
     assert summary["facts_only"] is True
     assert summary["source"] == "orders_and_diagnostics_facts_only"
-    assert _require_json_dict(summary["h3_order_attribution_summary"])["h3_order_attributed_count"] == 1
+    assert "h3_order_attribution_summary" not in summary
     assert _require_json_dict(summary["position_sizing_preview_summary"])["status"] == "success"
     assert _require_json_dict(summary["trade_gate_summary"])["gate_version_id"] == "gate_v0"
     assert _require_json_dict(summary["team_seat_budget_summary"])["status"] == "ok"
