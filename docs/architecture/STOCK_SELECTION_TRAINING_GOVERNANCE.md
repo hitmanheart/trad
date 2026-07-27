@@ -22,14 +22,14 @@
 
 - 正式周训以最新完整交易日为数据截至日；无需等待当日盘后数据。每个 trader 使用按其自身标签成熟日对齐的最近 6 个月滚动学习窗，标签未成熟的信号日不得进入训练、验证或评估。不得因 explorer 等长标签席位而把 stable、trend、opportunistic 的成熟截止日一并提前。
 - 参数配方固定时，部署模型用当前完整 6 个月成熟数据重新拟合；内部诊断切分只用于训练质量读板，不能作为自动晋级证据，且其分区样本不得长期被排除在部署拟合之外。manifest 必须记录 `deployment_refit`，区分诊断模型与最终落盘模型。
-- 自动晋级证据采用最近 4 个历史周的滚动预序 OOS：每折仅可使用该考试周开始前已成熟的数据训练，并只用随后一周已成熟标签考试。考试按相同有效 lookahead 的 trader 分组；候选与 incumbent 对同一 trader 必须使用同一考试周、验证周和成熟截止日。四折合计约 20 个交易日。
+- 自动晋级证据采用最近 4 个历史周的滚动预序 OOS：每折仅可使用该考试周开始前已成熟的数据训练，并只用随后一周已成熟标签考试。固定配方周训比较的是明确的训练时效策略：候选按该折最新成熟训练截止日重训，对照按该折前一周的训练截止日持有；双方使用同一考试周、验证周、标签成熟截止日、股票池、特征、标签和成本口径。配方研究时才比较不同配方，四折合计约 20 个交易日。
 - 旧“四席共用最长 lookahead”OOS 回执只保留为历史读板，不得复用为按席位成熟期训练的部署或自动晋级证据。
 - 预序 OOS 通过后，最终部署使用每个通过 trader 截至其最新成熟标签日的连续精确 `train / val / test` 日期范围：最后两个 5 日段只用于部署前诊断，随后把三段全部 refit 为最终模型。该切分不重复月度 embargo，避免长标签 horizon 把静态月度验证/测试样本清空；它不是第二次晋级考试，晋级证据仍只认既有四折预序 OOS。manifest 必须标记 `deployment_split_role=post_oos_latest_mature_refit`、`evaluation_model_source=pre_refit_deployment_diagnostic_not_promotion_evidence`，并按 trader 留存 `label_lookahead_trading_days` 与精确日期范围。
 - 正式训练配方固定为 `6m/1m/1m + 42d + 80d warmup`。已采用的旧 `18m/84d` incumbent 可以保留为历史读板和已完成 OOS 的对照对象，但禁止为它再次构建标签、特征事实或预序控制组。
 - `stock_selection_quality_last.json` 是四席共用的质量 SSOT，只能由同时覆盖 `stable / trend / opportunistic / explorer` 的完整快照更新。partial promotion 或定向训练仍必须写带 `training_job_id` 的 history，并由对应 manifest 引用，禁止覆盖 shared latest 后让未参与训练的 trader 显示为 `missing_trader`。
-- 候选与 incumbent 的自动对照必须使用同一考试周、验证周和标签成熟截止日。若 incumbent 仍是旧 18m 版本，周训只能引用已完成且通过校验的 6m 同窗 OOS 回执；回执缺失时明确阻断，不得回退重跑 18m 控制组。通过后才可训练截至最新成熟标签日的最终部署模型；最终模型的未来表现继续作为后续周度折叠证据，不能伪称为其自身已完成 OOS。
-- 固定正式配方的周度重训可自动更新到最新成熟数据，但其回执必须标为 `fixed_recipe_retrain`：它只证明同一配方的数据时效刷新成功，不证明新模型打败旧模型。仅当 feature / label / universe / 有效训练配方完全未变且四席训练成功时可使用此路径；其中有效训练配方明确包含部署切分协议与部署角色（例如共享切分改为逐席成熟切分）。任何上述契约变化都必须走真实 paired prequential OOS，不得借固定配方路径自动替换。
-- 固定配方合同中的逐席 `label_version_by_trader` 与 `feature_scope_by_trader` 必须优先按本批成功模型条目的同名字段重建；不得因 manifest 顶层省略该冗余摘要，把未变的标签或特征范围误判为合同变化。派生后任一席真实值不同仍必须拒绝自动晋级。
+- 候选与 incumbent 的自动对照必须使用同一考试周、验证周和标签成熟截止日。固定配方的 `weekly_refresh_vs_prior_week_hold_v1` 只允许候选训练区间相对对照前移一周，且在回执中逐折记录双方精确训练区间；不得借此改变股票池、特征、标签、成本或考试语义。若 incumbent 仍是旧 18m 版本，周训只能引用已完成且通过校验的 6m 同窗 OOS 回执；回执缺失时明确阻断，不得回退重跑 18m 控制组。通过后才可训练截至最新成熟标签日的最终部署模型；最终模型的未来表现继续作为后续周度折叠证据，不能伪称为其自身已完成 OOS。
+- 周度 cron 自动执行数据补缺、同窗四折 OOS、最终部署训练与晋级。训练成功不等于晋级：固定配方仅在 `weekly_refresh_vs_prior_week_hold_v1` 的真实 `passed / partial_passed` OOS 通过时更新相应席位；配方研究也必须有真实 paired OOS。数据时效刷新、训练成功或证据不足均不得单独晋级。
+- `fixed_recipe_retrain` 与“配方未变即可替换”路径已退役。AI 只在需要改变特征、标签、股票池或训练参数时介入研究调优，不承担日常周训启动、OOS 计算或自动晋级职责。
 - 静态 Train / Val / Test 长窗仅保留为人工研究或回归诊断入口，不作为默认周训晋级口径。
 
 ## 3. Purged / Embargo 原则

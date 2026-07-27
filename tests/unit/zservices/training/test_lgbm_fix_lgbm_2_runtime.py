@@ -728,6 +728,77 @@ def test_prequential_weekly_oos_evidence_blocks_identical_effective_recipe(tmp_p
     assert not (tmp_path / "runtime" / "stock_selector_prequential_oos").exists()
 
 
+def test_prequential_weekly_oos_weekly_refresh_compares_prior_week_hold(tmp_path) -> None:
+    from zservices.training.lgbm_training_runtime import build_prequential_weekly_oos_evidence
+
+    trading_days: list[str] = []
+    cursor = date(2025, 10, 1)
+    while cursor <= date(2026, 7, 17):
+        if cursor.weekday() < 5:
+            trading_days.append(cursor.isoformat())
+        cursor += timedelta(days=1)
+
+    def _fake_train(**kwargs: object) -> dict[str, object]:
+        is_candidate = str(kwargs["job_id"]).endswith("candidate")
+        return {
+            "success": True,
+            "models": [
+                {
+                    "trader_type": "stable",
+                    "success": True,
+                    "horizon_days": 12,
+                    "future_return_diagnostics": {
+                        "test": {
+                            "12d": {
+                                "future_return_mean": 0.02 if is_candidate else 0.01,
+                                "future_excess_return_vs_equal_weight_mean": 0.01 if is_candidate else 0.005,
+                            }
+                        }
+                    },
+                }
+            ],
+        }
+
+    recipe = {"train_window_months": 6, "risk_adjusted_label": True}
+    evidence = build_prequential_weekly_oos_evidence(
+        runtime_dir=tmp_path / "runtime",
+        model_dir=tmp_path / "models",
+        evidence_id="preq_weekly_refresh",
+        trading_days=trading_days,
+        label_lookahead_trading_days=13,
+        candidate_recipe=recipe,
+        incumbent_recipe=recipe,
+        trader_types=("stable",),
+        max_date_yyyymmdd="20260717",
+        train_runner=_fake_train,
+        comparison_mode="weekly_refresh_vs_prior_week_hold_v1",
+    )
+
+    assert evidence["status"] == "passed"
+    assert evidence["comparison_mode"] == "weekly_refresh_vs_prior_week_hold_v1"
+    assert evidence["fold_count"] == 4
+    fold_rows = evidence["folds"]
+    assert isinstance(fold_rows, list)
+    assert len(fold_rows) == 4
+    for raw_fold in fold_rows:
+        fold = _require_dict(raw_fold)
+        candidate_ranges = _require_dict(fold["candidate_exact_split_date_ranges"])
+        incumbent_ranges = _require_dict(fold["incumbent_exact_split_date_ranges"])
+        assert candidate_ranges["val"] == incumbent_ranges["val"]
+        assert candidate_ranges["test"] == incumbent_ranges["test"]
+        assert str(_require_dict(candidate_ranges["train"])["end"]) > str(
+            _require_dict(incumbent_ranges["train"])["end"]
+        )
+        assert _require_dict(fold["incumbent_held_training_anchor"])["train_end"] == _require_dict(
+            incumbent_ranges["train"]
+        )["end"]
+    seed = _require_dict(evidence["prequential_fact_cache_seed"])
+    assert seed["shared_dataset_source_start"] == min(
+        str(_require_dict(_require_dict(raw_fold)["incumbent_exact_split_date_ranges"])["train"]["start"])
+        for raw_fold in fold_rows
+    )
+
+
 def test_prequential_weekly_oos_normalizes_explicit_empty_formal_defaults(tmp_path) -> None:
     from zservices.training.lgbm_training_runtime import build_prequential_weekly_oos_evidence
 
@@ -3216,7 +3287,10 @@ def test_shared_dataset_cache_exact_oos_slices_broader_facts_and_reencodes_label
         return [4 if float(value) > 0.0 else 0 for value in values]
 
     source_cfg = _cfg("2025-01-01", "2025-03-31", 18)
-    target_cfg = _cfg("2025-03-01", "2025-03-31", 6)
+    target_cfg = replace(
+        _cfg("2025-03-01", "2025-03-31", 6),
+        start_yyyymmdd="20250301",
+    )
     source_request = SharedTraderDatasetRequest(trader_type="trend", cfg=source_cfg, encode_relevance=_encode)
     target_request = SharedTraderDatasetRequest(trader_type="trend", cfg=target_cfg, encode_relevance=_encode)
 

@@ -136,7 +136,7 @@
     - manifest 路径：`trad_data/unified/derived/stock_behavior/manifest/<YYYYMMDD>_stock_behavior_manifest.json`
     - 最新指针：`runtime_data/stock_behavior_last.json`
     - 刷新时机：`stock_price_update` 成功后、`trad_data snapshot` 同步前刷新当天股性文件
-    - 周度准备：周六 `01:30` 的 `stock_selection_lgbm_weekly_workflow` 会先做 `stock_behavior_weekly_prepare`，只补最近训练窗口缺口，再串行触发固定配方的 `lgbm_weekly_training`。周训先完成四折 candidate/incumbent 成对 OOS，再决定是否部署重训；当前实测完整工作量可跨多个小时，任务预计 24 小时、专属超时为 24 小时，避免长跑被 scheduler 默认超时错误收口。同一时刻已有 queued/pending/running 的 LGBM 周训 DAG 时，cron 会跳过重复创建，避免并发四折 OOS 争用资源或混入另一批次。四个 trader 均训练成功且比较通过时才自动更新 selector current；每次回执都带训练批次/版本/时间标识，周训不删除旧模型。
+    - 周度准备：周六 `01:30` 的 `stock_selection_lgbm_weekly_workflow` 会先做 `stock_behavior_weekly_prepare`，只补最近训练窗口缺口，再串行触发固定配方的 `lgbm_weekly_training`。周训自动完成四折“本周最新成熟数据重训”对“前一周模型持有”的成对 OOS；只有真实 `passed / partial_passed` OOS 的通过席位才训练最终部署模型并更新 selector current。固定配方、数据时效刷新或训练成功本身均不能替换模型；周训不删除旧模型。同一时刻已有 queued/pending/running 的 LGBM 周训 DAG 时，cron 会跳过重复创建，避免并发四折 OOS 争用资源或混入另一批次。
     - 共用约束：`LGBM` 训练/推理、`RL observation`、后续 compare 诊断必须优先消费这份正式派生层，禁止各端临时各算一套
 - 正式账户快照（`paper_trading_last.json -> account_snapshot_last.json -> seat_ledger_last.json`）语义补充
   - `TRADER_PLAN_EXPORT` 读取 `account_config` 时，优先消费目标日同日账户快照；若同日快照尚未形成，只允许在"最近正式账户快照之后到目标日之间没有新的正式账户事件"前提下，沿用最近一份正式账户快照到目标日，并显式留下 `carry_forward_from_latest_account_snapshot` 留痕。

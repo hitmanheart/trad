@@ -2,8 +2,8 @@
 文件路径：zservices/trading/stock_selector_auto_promotion_service.py
 文件名：stock_selector_auto_promotion_service.py
 文件职责：
-- 在固定配方的 LGBM 正式周训成功后，自动把最新 manifest 绑定进 stock selector registry；
-- 落盘可追溯的“已生效、待人工知悉”回执；
+- 在 LGBM 正式周训的同窗 OOS 通过后，把最终 manifest 绑定进 stock selector registry；
+- 落盘可追溯的自动晋级回执；
 - 保留 current、registry history 与模型资产留存索引的职责边界，绝不在周训路径直接删除旧模型。
 """
 
@@ -21,6 +21,10 @@ REQUIRED_TRADERS: tuple[str, ...] = ("stable", "trend", "opportunistic", "explor
 OUT_LAST = Path("runtime_data/stock_selector_auto_promotion_last.json")
 OUT_HISTORY_DIR = Path("runtime_data/stock_selector_auto_promotion_history")
 MAX_HISTORY_REPORTS = 52
+_PREQUENTIAL_OOS_SCHEMA_VERSION = "stock_selector_prequential_oos_v2"
+_PREQUENTIAL_OOS_SCOPE = "selector_raw_posterior_only"
+_PREQUENTIAL_OOS_COMPARISON_MODE = "weekly_refresh_vs_prior_week_hold_v1"
+_PREQUENTIAL_OOS_MATURITY_PARTITIONING = "per_trader_v1"
 
 JsonDict = dict[str, object]
 JsonMap = dict[str, JsonDict]
@@ -282,6 +286,10 @@ def _prequential_oos_gate(
     except (TypeError, ValueError):
         folds = 0
     status = str(payload.get("status") or "missing").strip().lower()
+    schema_version = str(payload.get("schema_version") or "").strip()
+    scope = str(payload.get("scope") or "").strip()
+    comparison_mode = str(payload.get("comparison_mode") or "").strip()
+    maturity_partitioning = str(payload.get("maturity_partitioning") or "").strip()
     targets = set(target_trader_types or set(REQUIRED_TRADERS))
     eligible = {
         str(item).strip().lower()
@@ -291,71 +299,36 @@ def _prequential_oos_gate(
     # Backward-compatible full-pass evidence predates per-trader eligibility.
     if status == "passed" and not eligible:
         eligible = set(REQUIRED_TRADERS)
-    fixed_recipe_retrain = status == "fixed_recipe_retrain_ready"
-    fixed_identity_confirmed = bool(payload.get("fixed_recipe_identity_confirmed"))
-    ready = bool(targets) and targets.issubset(eligible) and (
-        (fixed_recipe_retrain and fixed_identity_confirmed)
-        or (folds >= 4 and status in {"passed", "partial_passed"})
+    contract_reason = ""
+    if schema_version != _PREQUENTIAL_OOS_SCHEMA_VERSION:
+        contract_reason = "schema_version_invalid"
+    elif scope != _PREQUENTIAL_OOS_SCOPE:
+        contract_reason = "scope_invalid"
+    elif comparison_mode != _PREQUENTIAL_OOS_COMPARISON_MODE:
+        contract_reason = "comparison_mode_invalid"
+    elif maturity_partitioning != _PREQUENTIAL_OOS_MATURITY_PARTITIONING:
+        contract_reason = "maturity_partitioning_invalid"
+    ready = bool(
+        not contract_reason
+        and targets
+        and targets.issubset(eligible)
+        and folds >= 4
+        and status in {"passed", "partial_passed"}
     )
     return {
         "ready": bool(ready),
         "status": status,
         "fold_count": int(folds),
+        "schema_version": schema_version,
+        "scope": scope,
+        "comparison_mode": comparison_mode,
+        "maturity_partitioning": maturity_partitioning,
         "evidence_id": str(payload.get("evidence_id") or ""),
         "target_trader_types": sorted(targets),
         "promotion_eligible_traders": sorted(eligible),
-        "reason": (
-            "fixed_recipe_retrain_ready"
-            if ready and fixed_recipe_retrain
-            else ("passed" if ready else ("missing" if not payload else "not_passed_or_insufficient_folds_or_targets"))
-        ),
-    }
-
-
-def _fixed_recipe_retrain_contract_gate(
-    *,
-    manifest: Mapping[str, object],
-    current_metadata: Mapping[str, object],
-    evidence: Mapping[str, object] | None,
-) -> JsonDict:
-    payload = _as_dict(evidence)
-    if str(payload.get("status") or "").strip() != "fixed_recipe_retrain_ready":
-        return {"ready": True, "reason": "not_fixed_recipe_retrain", "changed_fields": []}
-
-    fields = (
-        "feature_set_version",
-        "label_family_version",
-        "training_profile_id",
-    )
-    changed = [field for field in fields if manifest.get(field) != current_metadata.get(field)]
-    candidate_semantics = _fixed_recipe_semantic_contract(manifest)
-    incumbent_semantics = _fixed_recipe_semantic_contract(current_metadata)
-    changed.extend(
-        field
-        for field in candidate_semantics
-        if candidate_semantics[field] != incumbent_semantics[field]
-    )
-    model_rows = manifest.get("models")
-    successful_models = {
-        str(model.get("trader_type") or "").strip().lower(): model
-        for model in (model_rows if isinstance(model_rows, (list, tuple)) else [])
-        if isinstance(model, Mapping)
-        and bool(model.get("success"))
-        and str(model.get("trader_type") or "").strip()
-    }
-    for field in ("label_version_by_trader", "feature_scope_by_trader"):
-        candidate_value = manifest.get(field)
-        if not isinstance(candidate_value, Mapping):
-            candidate_value = {
-                trader_type: str(model.get(field.removesuffix("_by_trader")) or "")
-                for trader_type, model in successful_models.items()
-            }
-        if candidate_value != current_metadata.get(field):
-            changed.append(field)
-    return {
-        "ready": not changed,
-        "reason": "unchanged_contract" if not changed else "fixed_recipe_retrain_requires_unchanged_contract",
-        "changed_fields": changed,
+        "reason": "passed"
+        if ready
+        else ("missing" if not payload else (contract_reason or "not_passed_or_insufficient_folds_or_targets")),
     }
 
 
@@ -430,16 +403,10 @@ def auto_promote_stock_selector_manifest(
         current_metadata=current_metadata,
         prequential_oos_evidence=prequential_oos_evidence,
     )
-    fixed_recipe_contract_gate = _fixed_recipe_retrain_contract_gate(
-        manifest=manifest_payload,
-        current_metadata=current_metadata,
-        evidence=prequential_oos_evidence,
-    )
     gate = {
         "structural_ready": not missing_traders,
         "prequential_oos_ready": bool(prequential_gate["ready"]),
         "universe_policy_ready": bool(universe_policy_gate["ready"]),
-        "fixed_recipe_contract_ready": bool(fixed_recipe_contract_gate["ready"]),
         "required_traders": list(required_traders),
         "target_trader_types": sorted(target_traders),
         "successful_traders": successful_traders,
@@ -465,7 +432,6 @@ def auto_promote_stock_selector_manifest(
         not gate["structural_ready"]
         or not gate["prequential_oos_ready"]
         or not gate["universe_policy_ready"]
-        or not gate["fixed_recipe_contract_ready"]
     ):
         block_reason = (
             "missing_successful_traders"
@@ -476,7 +442,7 @@ def auto_promote_stock_selector_manifest(
                 else (
                     str(universe_policy_gate["reason"])
                     if not gate["universe_policy_ready"]
-                    else str(fixed_recipe_contract_gate["reason"])
+                    else "promotion_gate_not_ready"
                 )
             )
         )
@@ -498,7 +464,7 @@ def auto_promote_stock_selector_manifest(
             env_tag=env_tag,
             manifest=dict(manifest_payload),
             manifest_path=str(manifest_path or ""),
-            note="weekly_auto_promotion",
+            note="weekly_paired_oos_promotion",
             target_trader_types=sorted(target_traders) or None,
         )
         current_after = dict(current_after)
@@ -515,7 +481,7 @@ def auto_promote_stock_selector_manifest(
 
         decision = {
             "status": "success",
-            "reason": "fixed_recipe_weekly_auto_adoption",
+            "reason": "paired_prequential_oos_auto_promotion",
             "recent_weeks": int(recent_weeks),
             "compare_window_policy": "recent_8w_primary",
             "long_window_compare_policy": "research_only_12m",
@@ -562,7 +528,6 @@ def auto_promote_stock_selector_manifest(
         "prequential_oos_evidence": dict(prequential_oos_evidence or {}),
         "prequential_oos_gate": prequential_gate,
         "universe_policy_gate": universe_policy_gate,
-        "fixed_recipe_contract_gate": fixed_recipe_contract_gate,
         "recent_window": recent_window,
         "version_change": version_change,
         "current_before": current_before,

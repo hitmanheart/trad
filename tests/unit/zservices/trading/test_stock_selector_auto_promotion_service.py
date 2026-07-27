@@ -33,6 +33,18 @@ def _require_texts(value: object) -> list[str]:
     return [item for item in value if isinstance(item, str)]
 
 
+def _valid_weekly_prequential_evidence(*, status: str = "passed") -> dict[str, object]:
+    return {
+        "schema_version": "stock_selector_prequential_oos_v2",
+        "scope": "selector_raw_posterior_only",
+        "comparison_mode": "weekly_refresh_vs_prior_week_hold_v1",
+        "maturity_partitioning": "per_trader_v1",
+        "status": status,
+        "fold_count": 4,
+        "evidence_id": "preq_demo",
+    }
+
+
 def test_auto_promote_manifest_updates_registry_and_cleanup(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -109,7 +121,7 @@ def test_auto_promote_manifest_updates_registry_and_cleanup(
         model_dir=model_dir,
         env_tag="global",
         recent_weeks=8,
-        prequential_oos_evidence={"status": "passed", "fold_count": 4, "evidence_id": "preq_demo"},
+        prequential_oos_evidence=_valid_weekly_prequential_evidence(),
     )
 
     assert report["status"] == "success"
@@ -173,95 +185,37 @@ def test_auto_promotion_blocks_without_prequential_oos_evidence(
     assert _require_object(reg.get_current("global"))["version_id"] == "lgbm_ranker__old"
 
 
-def test_fixed_recipe_retrain_requires_unchanged_selector_contract() -> None:
-    from zservices.trading.stock_selector_auto_promotion_service import (
-        _fixed_recipe_retrain_contract_gate,
-        _prequential_oos_gate,
-    )
+def test_fixed_recipe_refresh_can_never_authorize_promotion() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
 
-    current = {
-        "feature_set_version": "features_v11",
-        "label_family_version": "labels_v7",
-        "training_profile_id": "profile_6m",
-        "label_version_by_trader": {"stable": "stable_v1"},
-        "feature_scope_by_trader": {"stable": "scope_v1"},
-        "training_parameter_snapshot": {
-            "split_protocol": "exact_date_ranges_by_trader_v1",
-            "deployment_split_role": "post_oos_latest_mature_refit",
+    gate = _prequential_oos_gate(
+        {
+            "status": "fixed_recipe_retrain_ready",
+            "fixed_recipe_identity_confirmed": True,
+            "promotion_eligible_traders": ["stable"],
         },
-        "split_protocol": "exact_date_ranges_by_trader_v1",
-        "deployment_split_role": "post_oos_latest_mature_refit",
-    }
-    unchanged = _fixed_recipe_retrain_contract_gate(
-        manifest=current,
-        current_metadata=current,
-        evidence={"status": "fixed_recipe_retrain_ready"},
+        target_trader_types={"stable"},
     )
-    changed = _fixed_recipe_retrain_contract_gate(
-        manifest={**current, "feature_set_version": "features_v12"},
-        current_metadata=current,
-        evidence={"status": "fixed_recipe_retrain_ready"},
-    )
-    split_changed = _fixed_recipe_retrain_contract_gate(
-        manifest={
-            **current,
-            "training_parameter_snapshot": {
-                "split_protocol": "exact_date_ranges_v1",
-                "deployment_split_role": "post_oos_latest_mature_refit",
-            },
-            "split_protocol": "exact_date_ranges_v1",
+
+    assert gate["ready"] is False
+
+
+def test_auto_promotion_rejects_old_oos_receipt_without_weekly_refresh_contract() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
+
+    gate = _prequential_oos_gate(
+        {
+            "schema_version": "stock_selector_prequential_oos_v2",
+            "scope": "selector_raw_posterior_only",
+            "status": "passed",
+            "fold_count": 4,
+            "promotion_eligible_traders": ["stable"],
         },
-        current_metadata=current,
-        evidence={"status": "fixed_recipe_retrain_ready"},
+        target_trader_types={"stable"},
     )
 
-    assert unchanged["ready"] is True
-    assert changed["ready"] is False
-    assert changed["reason"] == "fixed_recipe_retrain_requires_unchanged_contract"
-    assert split_changed["ready"] is False
-    assert "split_protocol" in split_changed["changed_fields"]
-    assert _prequential_oos_gate(
-        {"status": "fixed_recipe_retrain_ready", "fixed_recipe_identity_confirmed": True, "promotion_eligible_traders": ["stable"]},
-        target_trader_types={"stable"},
-    )["ready"] is True
-    assert _prequential_oos_gate(
-        {"status": "fixed_recipe_retrain_ready", "promotion_eligible_traders": ["stable"]},
-        target_trader_types={"stable"},
-    )["ready"] is False
-
-
-def test_fixed_recipe_retrain_derives_per_trader_contract_from_models() -> None:
-    from zservices.trading.stock_selector_auto_promotion_service import _fixed_recipe_retrain_contract_gate
-
-    current = {
-        "feature_set_version": "features_v11",
-        "label_family_version": "labels_v7",
-        "training_profile_id": "profile_6m",
-        "label_version_by_trader": {"stable": "stable_v1"},
-        "feature_scope_by_trader": {"stable": "scope_v1"},
-    }
-    manifest = {
-        "feature_set_version": "features_v11",
-        "label_family_version": "labels_v7",
-        "training_profile_id": "profile_6m",
-        "models": [
-            {
-                "trader_type": "stable",
-                "success": True,
-                "label_version": "stable_v1",
-                "feature_scope": "scope_v1",
-            }
-        ],
-    }
-
-    gate = _fixed_recipe_retrain_contract_gate(
-        manifest=manifest,
-        current_metadata=current,
-        evidence={"status": "fixed_recipe_retrain_ready"},
-    )
-
-    assert gate["ready"] is True
-    assert gate["changed_fields"] == []
+    assert gate["ready"] is False
+    assert gate["reason"] == "comparison_mode_invalid"
 
 
 def test_current_metadata_reads_missing_semantics_from_its_manifest(tmp_path: Path) -> None:
@@ -325,8 +279,7 @@ def test_auto_promotion_allows_only_prequential_eligible_traders(tmp_path: Path,
         runtime_dir=runtime_dir,
         model_dir=model_dir,
         prequential_oos_evidence={
-            "status": "partial_passed",
-            "fold_count": 4,
+            **_valid_weekly_prequential_evidence(status="partial_passed"),
             "evidence_id": "preq_partial",
             "promotion_eligible_traders": ["stable", "explorer"],
         },
@@ -464,8 +417,7 @@ def test_auto_promotion_allows_isolated_universe_policy_change(
         runtime_dir=runtime_dir,
         model_dir=model_dir,
         prequential_oos_evidence={
-            "status": "passed",
-            "fold_count": 4,
+            **_valid_weekly_prequential_evidence(),
             "evidence_id": "preq_universe_only",
             "change_axis": "universe_policy_only",
         },

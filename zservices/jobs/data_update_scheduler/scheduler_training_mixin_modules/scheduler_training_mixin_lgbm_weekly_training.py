@@ -226,6 +226,8 @@ def _load_reusable_prequential_oos_evidence(*, runtime_dir: Path, raw_path: obje
     if (
         str(evidence.get("schema_version") or "") != "stock_selector_prequential_oos_v2"
         or str(evidence.get("scope") or "") != "selector_raw_posterior_only"
+        or str(evidence.get("comparison_mode") or "")
+        != "weekly_refresh_vs_prior_week_hold_v1"
         or str(evidence.get("status") or "") not in {"passed", "partial_passed"}
         or _int_metadata_or_default(evidence.get("fold_count"), 0) != 4
         or _int_metadata_or_default(candidate.get("train_window_months"), 0)
@@ -272,6 +274,7 @@ def _build_per_trader_prequential_oos_evidence(
     incumbent_recipe: Mapping[str, object],
     trader_types: list[str],
     max_date_yyyymmdd: str,
+    comparison_mode: str = "recipe_delta_paired_v1",
 ) -> JsonDict:
     """Partition OOS only by label maturity; registry and promotion remain single-path."""
     if not callable(build_evidence):
@@ -297,6 +300,7 @@ def _build_per_trader_prequential_oos_evidence(
             incumbent_recipe=incumbent_recipe,
             trader_types=list(scope),
             max_date_yyyymmdd=max_date_yyyymmdd,
+            comparison_mode=comparison_mode,
         )
         evidence = _as_dict(scoped_evidence)
         status = str(evidence.get("status") or "blocked")
@@ -322,6 +326,7 @@ def _build_per_trader_prequential_oos_evidence(
     return {
         "schema_version": "stock_selector_prequential_oos_v2",
         "scope": "selector_raw_posterior_only",
+        "comparison_mode": comparison_mode,
         "status": status,
         "reason": "" if promotion_eligible else next(
             iter(blocked_reasons.values()), "per_trader_prequential_oos_not_passed"
@@ -335,50 +340,6 @@ def _build_per_trader_prequential_oos_evidence(
         "evidence_by_lookahead": evidence_by_lookahead,
         "candidate_recipe": dict(candidate_recipe),
         "incumbent_recipe": dict(incumbent_recipe),
-    }
-
-
-def _as_fixed_recipe_retrain_evidence(
-    *,
-    prequential_oos_evidence: Mapping[str, object],
-    trader_types: list[str],
-) -> JsonDict:
-    """Keep fixed-recipe refresh distinct from a candidate-vs-incumbent OOS win."""
-    evidence = _as_dict(prequential_oos_evidence)
-    if str(evidence.get("status") or "").strip() != "blocked":
-        return evidence
-    by_lookahead = _as_dict(evidence.get("evidence_by_lookahead"))
-    if not by_lookahead:
-        return evidence
-
-    covered: set[str] = set()
-    all_identical = True
-    for raw_group in by_lookahead.values():
-        group = _as_dict(raw_group)
-        nested = _as_dict(group.get("evidence"))
-        if str(nested.get("reason") or "").strip() != "prequential_oos_recipe_identical":
-            all_identical = False
-            break
-        covered.update(
-            str(item).strip().lower()
-            for item in _as_list(group.get("trader_types"))
-            if str(item).strip()
-        )
-    requested = {str(item).strip().lower() for item in trader_types if str(item).strip()}
-    if not all_identical or covered != requested:
-        return evidence
-
-    return {
-        "schema_version": "stock_selector_fixed_recipe_retrain_v1",
-        "scope": "selector_fixed_recipe_retrain_only",
-        "status": "fixed_recipe_retrain_ready",
-        "reason": "fixed_recipe_identity_confirmed",
-        "evidence_id": str(evidence.get("evidence_id") or ""),
-        "fixed_recipe_identity_confirmed": True,
-        "promotion_eligible_traders": sorted(requested),
-        "candidate_recipe": _as_dict(evidence.get("candidate_recipe")),
-        "incumbent_recipe": _as_dict(evidence.get("incumbent_recipe")),
-        "prequential_oos_blocked_evidence": evidence,
     }
 
 
@@ -660,8 +621,6 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
                 if prequential_oos_evidence and str(
                     prequential_oos_evidence.get("maturity_partitioning") or ""
                 ) != "per_trader_v1":
-                    # Historical common-lookahead receipts remain readable evidence,
-                    # but cannot authorize a deployment under the per-trader contract.
                     prequential_oos_evidence = {}
                 incumbent_window = _int_metadata_or_default(
                     incumbent_recipe.get("train_window_months"),
@@ -692,10 +651,7 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
                         incumbent_recipe=incumbent_recipe,
                         trader_types=requested_trader_scope,
                         max_date_yyyymmdd=str(end_ymd),
-                    )
-                    prequential_oos_evidence = _as_fixed_recipe_retrain_evidence(
-                        prequential_oos_evidence=prequential_oos_evidence,
-                        trader_types=requested_trader_scope,
+                        comparison_mode="weekly_refresh_vs_prior_week_hold_v1",
                     )
             eligible_traders = [
                 str(item).strip().lower()
@@ -704,50 +660,41 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
             ]
             if not eligible_traders and str(prequential_oos_evidence.get("status") or "") == "passed":
                 eligible_traders = list(requested_trader_scope)
-            if str(prequential_oos_evidence.get("status") or "") not in {"passed", "partial_passed", "fixed_recipe_retrain_ready"} or not eligible_traders:
+            if str(prequential_oos_evidence.get("status") or "") not in {"passed", "partial_passed"} or not eligible_traders:
                 task.metadata["lgbm_weekly_training"] = {
-                    "success": False,
+                    "success": True,
                     "job_id": str(job_id),
                     "as_of_date": str(as_of_date),
                     "prequential_oos_evidence": dict(prequential_oos_evidence),
-                    "status": "blocked_before_deployment_training",
+                    "status": "completed_no_promotion",
+                    "deployment_training_skipped": True,
                 }
-                task.error_message = str(prequential_oos_evidence.get("reason") or "prequential_oos_evidence_not_passed")
+                task.error_message = ""
                 task.max_retries = 0
                 task.metadata["retry_policy"] = {
                     "status": "disabled",
                     "reason": "prequential_oos_evidence_not_passed",
                 }
-                logger.error("[%s] LGBM 周训未通过预序 OOS: %s", trace_id, task.error_message)
-                return False
+                logger.info(
+                    "[%s] LGBM 周训完成但未晋级: %s",
+                    trace_id,
+                    str(prequential_oos_evidence.get("reason") or "prequential_oos_evidence_not_passed"),
+                )
+                return True
             deployment_trader_scope = sorted(set(eligible_traders))
             formal_context = _build_lgbm_ranker_formal_context()
             deployment_lookahead_by_trader = _resolve_trader_label_lookahead_days(
                 formal_context=formal_context,
                 trader_types=deployment_trader_scope,
             )
-            try:
-                candidate_recipe["exact_split_date_ranges_by_trader"] = {
-                    trader: build_post_oos_deployment_split_ranges(
-                        trading_days=available_trading_days,
-                        label_lookahead_trading_days=int(deployment_lookahead_by_trader[trader]),
-                        train_window_months=int(candidate_recipe["train_window_months"]),
-                    )
-                    for trader in deployment_trader_scope
-                }
-            except (TypeError, ValueError) as exc:
-                reason = f"post_oos_deployment_split_not_ready:{exc}"
-                task.metadata["lgbm_weekly_training"] = {
-                    "success": False,
-                    "job_id": str(job_id),
-                    "as_of_date": str(as_of_date),
-                    "prequential_oos_evidence": dict(prequential_oos_evidence),
-                    "status": "blocked_before_deployment_training",
-                    "reason": reason,
-                }
-                task.error_message = reason
-                task.max_retries = 0
-                return False
+            candidate_recipe["exact_split_date_ranges_by_trader"] = {
+                trader: build_post_oos_deployment_split_ranges(
+                    trading_days=available_trading_days,
+                    label_lookahead_trading_days=int(deployment_lookahead_by_trader[trader]),
+                    train_window_months=int(candidate_recipe["train_window_months"]),
+                )
+                for trader in deployment_trader_scope
+            }
         if not reused_completed_training:
             result = _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 runtime_dir=runtime_dir,
@@ -862,7 +809,11 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
         if prequential_oos_evidence is not None:
             train_meta["prequential_oos_evidence"] = prequential_oos_evidence
         style_fit_source_mode = str(train_meta.get("style_fit_source_mode") or "").strip()
-        if is_full_formal_scope and bool(result.get("success")) and str(train_meta.get("manifest_path") or "").strip():
+        if (
+            is_full_formal_scope
+            and bool(result.get("success"))
+            and str(train_meta.get("manifest_path") or "").strip()
+        ):
             if isinstance(style_fit_shadow_maintenance, dict) and style_fit_shadow_maintenance:
                 style_fit_shadow_maintenance = {
                     **style_fit_shadow_maintenance,

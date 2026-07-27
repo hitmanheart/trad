@@ -213,8 +213,8 @@ def test_task_request_inbox_weekly_lgbm_only_passes_completed_oos_path(
     submit_task_request(
         request_type="weekly_lgbm_training_workflow",
         payload={
-            "lgbm_training_metadata": {
-                "prequential_oos_evidence_path": "stock_selector_prequential_oos/completed/prequential_oos_evidence.json",
+                "lgbm_training_metadata": {
+                    "prequential_oos_evidence_path": "stock_selector_prequential_oos/completed/prequential_oos_evidence.json",
                 "train_window_months": 18,
             }
         },

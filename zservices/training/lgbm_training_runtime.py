@@ -1002,6 +1002,30 @@ def _prequential_effective_recipe_signature(recipe: Mapping[str, object]) -> str
     return json.dumps(effective, ensure_ascii=True, sort_keys=True, separators=(",", ":"), default=str)
 
 
+_PREQUENTIAL_COMPARISON_MODE_RECIPE_DELTA = "recipe_delta_paired_v1"
+_PREQUENTIAL_COMPARISON_MODE_WEEKLY_REFRESH = "weekly_refresh_vs_prior_week_hold_v1"
+_PREQUENTIAL_COMPARISON_MODES = {
+    _PREQUENTIAL_COMPARISON_MODE_RECIPE_DELTA,
+    _PREQUENTIAL_COMPARISON_MODE_WEEKLY_REFRESH,
+}
+
+
+def _build_prior_week_hold_split_ranges(
+    *,
+    prior_fold: Mapping[str, object],
+    candidate_fold: Mapping[str, object],
+) -> JsonDict:
+    """Hold the prior weekly model while preserving the candidate's exam window."""
+    prior_ranges = _dict_or_empty(prior_fold.get("exact_split_date_ranges"))
+    candidate_ranges = _dict_or_empty(candidate_fold.get("exact_split_date_ranges"))
+    train = _dict_or_empty(prior_ranges.get("train"))
+    val = _dict_or_empty(candidate_ranges.get("val"))
+    test = _dict_or_empty(candidate_ranges.get("test"))
+    if not train or not val or not test:
+        raise ValueError("prequential_oos_prior_week_hold_split_missing")
+    return _normalize_exact_split_date_ranges({"train": train, "val": val, "test": test})
+
+
 def _prequential_test_metric_by_trader(result: Mapping[str, object]) -> JsonDict:
     """Extract the raw-selector OOS metric already emitted by the ranker runtime."""
     metrics: JsonDict = {}
@@ -1080,19 +1104,24 @@ def build_prequential_weekly_oos_evidence(
     trader_types: Sequence[str],
     max_date_yyyymmdd: str,
     train_runner: Callable[..., JsonDict] | None = None,
+    comparison_mode: str = _PREQUENTIAL_COMPARISON_MODE_RECIPE_DELTA,
 ) -> JsonDict:
-    """Run isolated, paired weekly OOS recipe comparisons before deployment training.
+    """Run isolated, paired weekly OOS comparisons before deployment training.
 
     This is a selector-only raw posterior check. It neither reads nor writes the
     selector registry and cannot be presented as an end-to-end RL promotion.
-    Both sides use the locked formal 6m recipe; legacy manifests are read-only
-    historical evidence and must not be reconstructed here.
+    Recipe research compares two locked formal recipes. The weekly production
+    path instead compares a latest-mature retrain with the prior-week hold
+    under one locked recipe; legacy manifests are read-only evidence.
     """
     requested_traders = [str(value).strip().lower() for value in trader_types if str(value).strip()]
     if not requested_traders:
         return {"status": "blocked", "reason": "prequential_oos_trader_scope_missing"}
     candidate = _prequential_recipe_from_snapshot(candidate_recipe)
     incumbent = _prequential_recipe_from_snapshot(incumbent_recipe)
+    resolved_comparison_mode = str(comparison_mode or "").strip()
+    if resolved_comparison_mode not in _PREQUENTIAL_COMPARISON_MODES:
+        return {"status": "blocked", "reason": "prequential_oos_comparison_mode_invalid"}
     if not incumbent:
         return {"status": "blocked", "reason": "prequential_oos_incumbent_recipe_missing"}
     for role, recipe in (("candidate", candidate), ("incumbent", incumbent)):
@@ -1105,10 +1134,28 @@ def build_prequential_weekly_oos_evidence(
                 "candidate_recipe": dict(candidate),
                 "incumbent_recipe": dict(incumbent),
             }
-    if _prequential_effective_recipe_signature(candidate) == _prequential_effective_recipe_signature(incumbent):
+    recipes_identical = (
+        _prequential_effective_recipe_signature(candidate)
+        == _prequential_effective_recipe_signature(incumbent)
+    )
+    if (
+        resolved_comparison_mode == _PREQUENTIAL_COMPARISON_MODE_RECIPE_DELTA
+        and recipes_identical
+    ):
         return {
             "status": "blocked",
             "reason": "prequential_oos_recipe_identical",
+            "scope": "selector_raw_posterior_only",
+            "candidate_recipe": dict(candidate),
+            "incumbent_recipe": dict(incumbent),
+        }
+    if (
+        resolved_comparison_mode == _PREQUENTIAL_COMPARISON_MODE_WEEKLY_REFRESH
+        and not recipes_identical
+    ):
+        return {
+            "status": "blocked",
+            "reason": "prequential_oos_weekly_refresh_requires_identical_recipe",
             "scope": "selector_raw_posterior_only",
             "candidate_recipe": dict(candidate),
             "incumbent_recipe": dict(incumbent),
@@ -1122,16 +1169,48 @@ def build_prequential_weekly_oos_evidence(
         int(STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS),
     )
     try:
-        candidate_fold_plan = _build_prequential_weekly_fold_plan(
-            trading_days=trading_days,
-            label_lookahead_trading_days=int(label_lookahead_trading_days),
-            train_window_months=int(candidate_train_months),
-        )
-        incumbent_fold_plan = _build_prequential_weekly_fold_plan(
-            trading_days=trading_days,
-            label_lookahead_trading_days=int(label_lookahead_trading_days),
-            train_window_months=int(incumbent_train_months),
-        )
+        if resolved_comparison_mode == _PREQUENTIAL_COMPARISON_MODE_WEEKLY_REFRESH:
+            refresh_plan = _build_prequential_weekly_fold_plan(
+                trading_days=trading_days,
+                label_lookahead_trading_days=int(label_lookahead_trading_days),
+                train_window_months=int(candidate_train_months),
+                fold_count=5,
+            )
+            candidate_fold_plan = []
+            incumbent_fold_plan = []
+            for fold_number, (prior_fold, raw_candidate_fold) in enumerate(
+                zip(refresh_plan[:-1], refresh_plan[1:], strict=True),
+                start=1,
+            ):
+                candidate_fold = dict(raw_candidate_fold)
+                candidate_fold["fold_number"] = int(fold_number)
+                candidate_fold_plan.append(candidate_fold)
+                held_fold = dict(candidate_fold)
+                held_fold["exact_split_date_ranges"] = _build_prior_week_hold_split_ranges(
+                    prior_fold=prior_fold,
+                    candidate_fold=candidate_fold,
+                )
+                held_fold["held_training_anchor"] = {
+                    "fold_number": int(prior_fold.get("fold_number") or 0),
+                    "train_end": str(
+                        _dict_or_empty(
+                            _dict_or_empty(prior_fold.get("exact_split_date_ranges")).get("train")
+                        ).get("end")
+                        or ""
+                    ),
+                }
+                incumbent_fold_plan.append(held_fold)
+        else:
+            candidate_fold_plan = _build_prequential_weekly_fold_plan(
+                trading_days=trading_days,
+                label_lookahead_trading_days=int(label_lookahead_trading_days),
+                train_window_months=int(candidate_train_months),
+            )
+            incumbent_fold_plan = _build_prequential_weekly_fold_plan(
+                trading_days=trading_days,
+                label_lookahead_trading_days=int(label_lookahead_trading_days),
+                train_window_months=int(incumbent_train_months),
+            )
     except (TypeError, ValueError) as exc:
         return {"status": "blocked", "reason": f"prequential_oos_fold_plan_invalid:{exc}"}
     if len(candidate_fold_plan) != len(incumbent_fold_plan):
@@ -1143,9 +1222,20 @@ def build_prequential_weekly_oos_evidence(
         incumbent_split_ranges = _dict_or_empty(incumbent_fold.get("exact_split_date_ranges"))
         if not candidate_split_ranges or not incumbent_split_ranges:
             return {"status": "blocked", "reason": "prequential_oos_fold_payload_invalid"}
-        if dict(candidate_split_ranges) != dict(incumbent_split_ranges):
+        candidate_val = _dict_or_empty(candidate_split_ranges.get("val"))
+        incumbent_val = _dict_or_empty(incumbent_split_ranges.get("val"))
+        candidate_test = _dict_or_empty(candidate_split_ranges.get("test"))
+        incumbent_test = _dict_or_empty(incumbent_split_ranges.get("test"))
+        same_exam_ranges = candidate_val == incumbent_val and candidate_test == incumbent_test
+        same_training_ranges = _dict_or_empty(candidate_split_ranges.get("train")) == _dict_or_empty(
+            incumbent_split_ranges.get("train")
+        )
+        if not same_exam_ranges or (
+            resolved_comparison_mode == _PREQUENTIAL_COMPARISON_MODE_RECIPE_DELTA
+            and not same_training_ranges
+        ):
             return {"status": "blocked", "reason": "prequential_oos_exam_window_mismatch"}
-        canonical_split_ranges_by_fold.append(dict(candidate_split_ranges))
+        canonical_split_ranges_by_fold.extend([dict(candidate_split_ranges), dict(incumbent_split_ranges)])
 
     prequential_fact_ranges: JsonDict = {}
     for split in ("train", "val", "test"):
@@ -1289,7 +1379,15 @@ def build_prequential_weekly_oos_evidence(
                 "test_week": dict(test_week),
                 "candidate_exact_split_date_ranges": dict(candidate_split_ranges),
                 "incumbent_exact_split_date_ranges": dict(incumbent_split_ranges),
-                "exam_window_semantics": "same_test_val_and_maturity_cutoff_recipe_specific_train_v1",
+                "comparison_mode": resolved_comparison_mode,
+                "exam_window_semantics": (
+                    "same_test_val_and_maturity_cutoff_candidate_refresh_vs_prior_week_hold_v1"
+                    if resolved_comparison_mode == _PREQUENTIAL_COMPARISON_MODE_WEEKLY_REFRESH
+                    else "same_test_val_and_maturity_cutoff_recipe_specific_train_v1"
+                ),
+                "incumbent_held_training_anchor": _dict_or_empty(
+                    incumbent_fold.get("held_training_anchor")
+                ),
                 "candidate_success": bool(candidate_result.get("success")),
                 "incumbent_success": bool(incumbent_result.get("success")),
                 "candidate_by_trader": dict(candidate_metrics),
@@ -1370,6 +1468,7 @@ def build_prequential_weekly_oos_evidence(
         "evidence_id": str(evidence_id),
         "status": status,
         "scope": "selector_raw_posterior_only",
+        "comparison_mode": resolved_comparison_mode,
         "fold_count": int(len(candidate_fold_plan)),
         "label_lookahead_trading_days": int(label_lookahead_trading_days),
         "candidate_recipe": dict(candidate),

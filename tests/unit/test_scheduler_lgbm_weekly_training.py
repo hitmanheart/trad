@@ -141,35 +141,33 @@ def test_per_trader_prequential_oos_partitions_by_label_maturity_without_cross_s
     }
 
 
-def test_fixed_recipe_retrain_evidence_requires_all_maturity_groups_to_be_identical() -> None:
+def test_identical_recipe_oos_remains_blocked_and_cannot_authorize_promotion(tmp_path: Path) -> None:
     from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
-        _as_fixed_recipe_retrain_evidence,
+        _build_per_trader_prequential_oos_evidence,
     )
 
-    evidence = {
-        "status": "blocked",
-        "evidence_id": "preq_same_recipe",
-        "candidate_recipe": {"train_window_months": 6},
-        "incumbent_recipe": {"train_window_months": 6},
-        "evidence_by_lookahead": {
-            "6": {
-                "trader_types": ["stable", "trend"],
-                "evidence": {"status": "blocked", "reason": "prequential_oos_recipe_identical"},
-            },
-            "13": {
-                "trader_types": ["opportunistic", "explorer"],
-                "evidence": {"status": "blocked", "reason": "prequential_oos_recipe_identical"},
-            },
-        },
-    }
-    converted = _as_fixed_recipe_retrain_evidence(
-        prequential_oos_evidence=evidence,
-        trader_types=["stable", "trend", "opportunistic", "explorer"],
+    def _identical_recipe(**kwargs: object) -> dict[str, object]:
+        return {
+            "status": "blocked",
+            "reason": "prequential_oos_recipe_identical",
+            "fold_count": 4,
+        }
+
+    evidence = _build_per_trader_prequential_oos_evidence(
+        build_evidence=_identical_recipe,
+        runtime_dir=tmp_path / "runtime_data",
+        model_dir=tmp_path / "models",
+        evidence_id="same_recipe",
+        trading_days=["2026-07-20"],
+        lookahead_by_trader={"stable": 13},
+        candidate_recipe={"train_window_months": 6},
+        incumbent_recipe={"train_window_months": 6},
+        trader_types=["stable"],
+        max_date_yyyymmdd="20260724",
     )
 
-    assert converted["status"] == "fixed_recipe_retrain_ready"
-    assert converted["fixed_recipe_identity_confirmed"] is True
-    assert converted["promotion_eligible_traders"] == ["explorer", "opportunistic", "stable", "trend"]
+    assert evidence["status"] == "blocked"
+    assert evidence["promotion_eligible_traders"] == []
 
 
 def test_completed_6m_oos_receipt_can_be_reused_without_rebuilding_control(tmp_path) -> None:
@@ -186,6 +184,7 @@ def test_completed_6m_oos_receipt_can_be_reused_without_rebuilding_control(tmp_p
                 "schema_version": "stock_selector_prequential_oos_v2",
                 "status": "passed",
                 "scope": "selector_raw_posterior_only",
+                "comparison_mode": "weekly_refresh_vs_prior_week_hold_v1",
                 "fold_count": 4,
                 "candidate_recipe": {
                     "train_window_months": 6,
@@ -581,7 +580,7 @@ def test_execute_lgbm_weekly_training_retry_reuses_completed_manifest(
     assert train_meta["retry_reused_completed_training"] is True
 
 
-def test_execute_lgbm_weekly_training_disables_retry_when_prequential_oos_fails(
+def test_execute_lgbm_weekly_training_completes_without_promotion_when_prequential_oos_fails(
     tmp_path, monkeypatch
 ) -> None:
     daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
@@ -617,9 +616,13 @@ def test_execute_lgbm_weekly_training_disables_retry_when_prequential_oos_fails(
         max_retries=3,
     )
 
-    assert _Host()._execute_lgbm_weekly_training(task, "trace-oos-failed") is False
-    assert task.error_message == "insufficient_groups_for_split"
+    assert _Host()._execute_lgbm_weekly_training(task, "trace-oos-failed") is True
+    assert task.error_message == ""
     assert task.max_retries == 0
+    train_meta = _require_json_dict(task.metadata["lgbm_weekly_training"])
+    assert train_meta["success"] is True
+    assert train_meta["status"] == "completed_no_promotion"
+    assert train_meta["deployment_training_skipped"] is True
     assert task.metadata["retry_policy"] == {
         "status": "disabled",
         "reason": "prequential_oos_evidence_not_passed",

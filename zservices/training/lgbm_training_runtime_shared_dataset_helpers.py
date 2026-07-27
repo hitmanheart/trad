@@ -630,9 +630,11 @@ def _try_slice_cached_exact_split_fact_parts(
     cached_payload.pop("feature_set_version", None)
     requested_payload.pop("feature_set_version", None)
     # Exact split containment below is the authoritative time-boundary check.
-    # A prequential fact seed intentionally has a later source end than an
-    # earlier fold, so retaining this derived upper bound would force a
-    # duplicate all-market scan despite compatible immutable facts.
+    # A prequential fact seed may start earlier and end later than a fold, so
+    # retaining either derived scan bound would force a duplicate all-market
+    # scan despite compatible immutable facts.
+    cached_payload.pop("start_yyyymmdd", None)
+    requested_payload.pop("start_yyyymmdd", None)
     cached_payload.pop("end_yyyymmdd", None)
     requested_payload.pop("end_yyyymmdd", None)
     if (

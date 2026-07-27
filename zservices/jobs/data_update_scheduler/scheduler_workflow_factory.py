@@ -561,7 +561,7 @@ class SchedulerWorkflowFactory:
                 "training_chain_source": "stock_selection_lgbm_weekly_workflow",
                 "risk_adjusted_label": True,
                 "industry_neutral_label": True,
-                # The workflow accepts only a completed OOS receipt path.  Recipe
+                # The workflow accepts only a completed OOS receipt path. Recipe
                 # overrides are intentionally not propagated from task requests.
                 **(
                     {"prequential_oos_evidence_path": reusable_oos_evidence_path}
