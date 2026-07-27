@@ -54,6 +54,8 @@ def resolve_selection_and_broad_load(
     runtime_dir: Path,
     stock_pool_symbols: list[str],
     universe_symbols: list[str],
+    candidate_symbols_full: list[str],
+    candidate_snapshot_kind: str,
     max_broad: int,
     max_fine: int,
     seed: int,
@@ -151,6 +153,19 @@ def resolve_selection_and_broad_load(
             raise RuntimeError("selection_artifact_missing_broad_symbols")
         broad_symbols, broad_map, broad_stats = load_fixed_symbols_with_data_fn(
             symbols=broad_symbols_src,
+            label="broad",
+            min_rows_required=int(min_rows_required),
+            load_symbol_window=load_symbol_window_with_session_cache,
+        )
+    elif str(candidate_snapshot_kind).strip() == "formal_selector_snapshot_selected_symbols_v1":
+        # A frozen current-selector snapshot is the serving TopK contract.  Both
+        # curriculum stages must use that same pool; sampling the broad stage
+        # from the market universe would make its training evidence non-comparable.
+        if not candidate_symbols_full:
+            raise RuntimeError("selector_snapshot_selected_symbols_missing")
+        selection_mode = "selector_snapshot_selected_symbols"
+        broad_symbols, broad_map, broad_stats = load_fixed_symbols_with_data_fn(
+            symbols=candidate_symbols_full,
             label="broad",
             min_rows_required=int(min_rows_required),
             load_symbol_window=load_symbol_window_with_session_cache,

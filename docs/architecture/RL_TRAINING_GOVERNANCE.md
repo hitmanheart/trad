@@ -89,6 +89,8 @@
 ### 3.6 学习阶段最小 step 信息
 
 - 单环境 PPO/A2C 学习阶段的非终局 `step()` 不得重复构造交易、执行摩擦、风险压力和持仓风格的完整诊断 `info`；Stable-Baselines 的 rollout 只消费 observation、reward、done 与超时语义，这些诊断不参与梯度、成交、reward 或 observation。
+- `eval` 阶段可复用既有 `step()` 的 facts-only `info`，在 `metrics.eval.reward_step_decomposition` 汇总市场收益、费用、换手、无效动作、风险压力、候选 reward（含既有 shaping 子项）与持仓数惩罚。它只用于定位 reward/执行损耗，不进入 promotion score、不改变 reward、动作、订单、仓位或 registry；字段缺失时必须显式标注，不得以零值伪造历史精确分解。
+- `reward_knob_influence_audit` 如以 `profitability_mean` 为锚点，换手和无效动作的汇总代理必须先折算为每个评估 episode 均值；总额仅作追溯，禁止与单 episode 平均收益直接比较。
 - 学习环境非终局只返回空 `info`；终局保留 `episode_metrics`，保证训练汇总和早停读数完整。评估、formal-current compare、replay 和生产相关环境继续返回完整 `info`，以保留逐日轨迹、交易和风险诊断。
 - 这是学习构造器的固定职责，不暴露为用户配置、调度开关或第二条环境链；不得改变市场数据、action、订单、费用、止损、reward、seed、episode 边界或模型产物。
 - 验收必须证明：相同输入/seed/actions 下完整与学习最小模式的 observation、reward、done 和最终 `episode_metrics` 等价；评估路径的逐 step 完整 `info` 保持不变；正式 Docker 回归通过。
@@ -110,9 +112,12 @@
 ### 3.9 formal 候选池日期绑定
 
 - formal schedule run 默认必须显式绑定 `runtime_data/candidate_history/<as_of_date>_candidate_symbols_by_trader.json` 这一 canonical 历史快照；不得把可变的 `runtime_data/candidate_symbols_by_trader.json` 当作 formal 默认输入。仅当 current selector 已变更、canonical 历史快照无法代表本轮公平窗口时，允许通过 CLI 显式绑定批次只读的 current-selector 候选快照；该快照不得覆盖 canonical history，必须带来源快照、批次和 selector 版本留痕。
+- 显式 current-selector 候选快照允许直接复用冻结的 `*_stock_selection_by_trader.json`：训练池只读取对应 trader 的 `selected_symbols`，并以顶层 `as_of_date / stock_selector_version_id` 作为日期和版本事实。它不是新的候选生成器，也不得把分数、Team Gate、资金或订单结果倒灌进 RL；快照缺少该 trader、日期、版本或 `selected_symbols` 时必须 fail-closed，不得静默退回 canonical `candidate_history`。该适配解决的是“训练实际看到的候选集合”与 serving selector TopK 一致性，训练策略仍须经既有同窗 paired formal compare 才能晋级。
+- 显式 current-selector 绑定也允许用于 `smoke`，用途仅为验证“训练候选输入、日期和 selector 指纹”确已贯通，并将事实写入 manifest；没有显式绑定的 smoke 继续跳过该校验。训练内核强制 `smoke => registry_write_enabled=false`；smoke 不执行 formal-reference sidecar、不生成晋级证据、不写 registry，不能因输入校验通过而误读为 formal challenger。
+- 当命令同时提供显式候选快照、预期 selector 版本和逐日冻结快照根时，正式训练 preflight 中发现的 `reports/trader_plans` 历史输入落后只能作为只读审计提示；不得为了消除提示而重写 scheduler-owned 正式历史计划，也不得因此阻止该冻结输入的 challenger。缺少任一身份字段时不适用此例外，仍按原有正式计划一致性规则处理。
 - 训练 runtime 的 formal pre-training guard 必须在启动特征加载、训练或生成候选产物前核对：输入快照的内嵌 `request.as_of_date` 必须等于训练 `as_of_date`；若使用显式 current-selector 快照，其内嵌 selector 版本还必须等于命令声明的预期版本。任一条件不满足必须 fail-closed，并说明缺失或错配事实；外层 dry-run、诊断和受父进程保护的 child 不另建重复硬门。
 - runtime 保留同一 formal 对齐校验作为纵深防御，防止直接调用训练内核或将来入口漏接 preflight；已有 post-training formal sidecar 日期校验继续保留，不得以此取代前置阻断。
-- 本约束只收紧 formal schedule；research / smoke 的显式实验输入与既有 latest fallback 语义不改变。复用 selection artifact 时仍以 artifact 已留痕的候选池身份为准，并在 formal compare 前要求其 `as_of_date` 同日。
+- 本约束只把 canonical 默认候选池收紧到 formal schedule；research / smoke 没有显式绑定时仍保持既有 latest fallback 语义。research / smoke 一旦显式声明 current-selector 绑定，也必须校验同日和 selector 版本，但只用于输入真实性验证；复用 selection artifact 时仍以 artifact 已留痕的候选池身份为准，并在 formal compare 前要求其 `as_of_date` 同日。
   - research-only 的 RL 模型文件必须落在本次 study / trial 的运行目录内；其 `model_artifact_store_base_dir` 必须同时留在 run manifest 与 formal sidecar registry override。仅 sidecar 的隔离 serving 可读取该路径，正式 serving / registry / latest 不得引用研究模型目录。
 
 ### 3.10 单环境可交易性结果缓存
@@ -444,6 +449,8 @@
     - 复用现有 RL smoke 训练入口做最小 research-only 参数搜索；
     - 只产出候选参数包、trial 摘要和研究态留痕；
     - 不复活旧 `--generate-strategy / --hpo-config` 断链入口。
+    - 同一 Optuna study 的所有 trial 固定同一个 discovery seed，只比较参数；独立 seed 方差只在后续 formal 双 seed challenger 中验证，避免把随机性误读为参数收益。
+    - 当 `schedule_mode=formal` 时，即使 trial 是 `research_only`，仍必须经现有 DI 注入正式 `MarketEnvJudge`，并强制 observation 契约完整；`research_only` 只限制 registry / serving 发布权限，不允许将 v10.3 静默降级为不含 MarketEnv 的输入。依赖不可用时必须 fail-closed 留下失败证据。
   - 当前第一试点边界：
     - 只允许读取 `config/optuna_research_config.json::param_space.ppo_train_config`
     - 默认只开放 `learning_rate / batch_size / n_epochs`
@@ -548,6 +555,7 @@
   - 训练 `as_of_date` 的默认解析纪律：
     - 显式 `--as-of-date` / metadata `as_of_date` 永远优先。
     - 未显式指定时，训练 runtime 默认优先取 `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` 中最新可用日期；找不到本地选择快照时，才退回系统自然日。
+    - 最近可用日期可以是前一完整交易日或更早的最近完整交易日；不等待当天未完整落盘数据。公平性的要求是 challenger 与 incumbent 使用同一冻结 `as_of_date`、候选池和窗口，不是该日期必须等于执行当天。
     - 人话：避免凌晨、非交易日或数据尚未产出时，把训练日期打到一个没有候选池和公平 compare 证据的自然日，导致后续同窗判断漂移。
     - fair_confirm / formal_challenger 仍推荐显式固定 `as_of_date`，并同时核对候选池日期与 compare `window_end`。
   - 历史冠军 run 自带的历史成绩，只能用于解释“它当时为何晋级”或“历史成功结构是什么”。
@@ -561,10 +569,10 @@
     - `effective_25d_evidence.status=ok`，且 `days_with_any_signal >= 20`、有效信号天数比例 `>= 0.80`
     - replay 与 offline eval 成对可读，且能通过同一个 `plan_root` 对上
   - 该放行只改变“正式挑战时用哪份公平 compare 主证据”，不允许 research 结果直接覆盖正式 registry；formal challenger / model_gate / registry_write_gate 的正式登记与留痕步骤仍必须存在。
-  - challenger 尚未进入生产计划时，研究 fallback 必须成对生成 incumbent / challenger 两套计划：二者使用同一批最近连续 25 个交易日、同一份候选池日期语义、同一个隔离 20 万账户快照、同一交易计划生成代码与执行/风控口径；模型能力评测固定使用 `evaluation_seat_allocation_mode=equal_seat`，即四个正式 seat 在全账户 `90%` 风险预算内各占 `22.5%`，不把动态仲裁资金倾斜带入本窗口。只允许 registry override 与隔离输入/输出不同。不得拿“现任冠军 current-incumbents fair25d”单边报告直接替代 challenger 的成对 compare。
+  - challenger 尚未进入生产计划时，研究 fallback 必须成对生成 incumbent / challenger 两套计划：二者使用同一批最近连续 25 个交易日、同一份候选池日期语义、同一个隔离 20 万账户快照、同一交易计划生成代码与执行/风控口径；模型能力评测固定使用 `evaluation_seat_allocation_mode=equal_seat`，即四个正式 seat 在全账户 `90%` 风险预算内各占 `22.5%`，不把动态仲裁资金倾斜带入本窗口。只允许 registry override 与隔离输入/输出不同；计划 `plan_metadata.rl_runtime` 与 serving 诊断必须读取同一 override，不得一边实际加载候选模型、一边把正式 current 身份写入计划。不得拿“现任冠军 current-incumbents fair25d”单边报告直接替代 challenger 的成对 compare。
   - 训练后 formal-reference sidecar 必须优先复用完整、新鲜的 `cash_200000_*` 研究账户；不存在时在该 training run 目录内生成 25/25 的隔离 20 万账户。禁止回退到 `runtime_data/accounting` 补研究证据，避免计划不完整和 `team_seat_budget_last / team_account_exposure_last` 等正式读口被研究计划刷新。
   - 训练 `as_of_date` 与候选池 / selection artifact 的 `as_of_date` 不一致时，该 run 只能保留为 discovery，不执行 formal-reference sidecar，不得进入 model replacement 判断。
-  - canonical `runtime_data/stock_selection_history` 仍是 formal-reference sidecar 的默认候选快照来源。仅当训练显式声明 current-selector binding（`expected_stock_selector_version_id` 非空）时，sidecar 才必须从 `formal_candidate_snapshot_binding.candidate_snapshot_path` 的 `diagnostics.source_snapshot_path` 解析每日快照根，并逐日校验最近 25d 的 `stock_selector_version_id` 与该 binding 一致；此时不得因 request 缺少 `snapshot_root` 而静默回退到 canonical history。显式 binding、根目录、任一日快照或版本不完整时，sidecar 必须阻断晋级，只保留训练侧 discovery。
+  - formal challenger 的 `formal_candidate_snapshot_binding.status=required` 必须同时带非空 `expected_stock_selector_version_id`、候选快照日期和可读逐日快照根；缺任何一项时 formal-reference sidecar 必须 fail-closed，不得把 canonical `runtime_data/stock_selection_history` 静默当作当前 selector。非 formal 或未声明 binding 的历史诊断才允许读取 canonical history。显式 binding 时，sidecar 必须从 `formal_candidate_snapshot_binding.candidate_snapshot_path` 的 `diagnostics.source_snapshot_path` 或显式 `source_snapshot_root` 解析每日快照根，并逐日校验最近 25d 的 `stock_selector_version_id` 与该 binding 一致；此时不得因 request 缺少 `snapshot_root` 而回退。根目录、任一日快照或版本不完整时，sidecar 必须阻断晋级，只保留训练侧 discovery。
   - Team Gate 仲裁权重也采用同一证据优先级：生产 fair25d 有效时优先用生产；生产 fair25d 样本不足或 `effective_25d_evidence.status != ok` 时，可用满足上述条件、且显式标记 `evaluation_seat_allocation_mode=equal_seat` 的 `research_current_incumbents_fair25d` 作为二级权重证据。它先公平衡量四席模型能力，再只影响未来团队资金/机会倾斜，不把本窗口结果倒灌回本窗口资金。生产与研究均不可用时才等权保底；该规则不代表研究结果已晋级或覆盖正式 incumbent。
   - `research_current_incumbents_fair25d` baseline 是否仍可复用，必须同时检查窗口新鲜度与 current incumbent fingerprint；若当前 `trader_rl_incumbent_registry.json` / selector 快照变化导致旧 replay `request_fingerprint` 不匹配，即使 `window_end` 未超过滞后阈值，也必须重建 baseline 后再刷新 arbitration weights。selector 变化时，重建前必须用当前 selector 对窗口内每个交易日生成隔离候选快照，并把该隔离 `snapshot_root` 传给 replay；不得只更新 fingerprint 却继续消费旧 `stock_selection_history`，也不得覆盖正式历史快照。
   - 若当前要回答“现任 incumbent 在最近连续交易日 `25d`、`formal-current` 同窗下到底多强”，默认优先读取成对出现的 current-incumbent fairness 产物：

@@ -65,12 +65,14 @@ def test_universe_filter_uses_local_features_and_keeps_nans() -> None:
         }
     )
 
+    captured: dict[str, object] = {}
+
     def _fake_compute_local_market_features(*, symbols: list[str], **kwargs):  # noqa: ANN001
-        _ = kwargs
+        captured.update(kwargs)
         return feats[feats["symbol"].astype(str).isin([str(s) for s in symbols])].copy()
 
     with patch.object(spm, "_compute_local_market_features", side_effect=_fake_compute_local_market_features):
-        filtered, report = spm.filter_junk_stocks_with_report(stocks)
+        filtered, report = spm.filter_junk_stocks_with_report(stocks, as_of_date="2026-01-22")
 
     assert isinstance(filtered, pd.DataFrame)
     assert not filtered.empty
@@ -88,6 +90,7 @@ def test_universe_filter_uses_local_features_and_keeps_nans() -> None:
 
     assert isinstance(report, list)
     assert any(isinstance(x, dict) and x.get("step") == "local_market_features" for x in report)
+    assert captured["as_of_yyyymmdd"] == "20260122"
 
 
 def test_universe_filter_skips_local_features_when_unavailable() -> None:
@@ -120,6 +123,18 @@ def test_universe_filter_skips_local_features_when_unavailable() -> None:
     lm = [x for x in report if isinstance(x, dict) and x.get("step") == "local_market_features"]
     assert lm, "report should include local_market_features step"
     assert any((not bool(x.get("executed"))) or x.get("skip_reason") or x.get("error") for x in lm)
+
+
+def test_historical_stock_pool_rejects_missing_point_in_time_stock_basic() -> None:
+    spm = _make_spm({"st_threshold": True})
+
+    with patch(
+        "share.utils.stock_basic_snapshot.load_latest_stock_basic_snapshot",
+        return_value=(pd.DataFrame(), {"status": "missing", "as_of_yyyymmdd": "20260122"}),
+    ):
+        pool = spm.build_stock_pool(as_of_date="2026-01-22")
+
+    assert pool.empty
 
 
 def test_compute_local_market_features_adds_trend_pullback_and_structure_fields(tmp_path: Path) -> None:

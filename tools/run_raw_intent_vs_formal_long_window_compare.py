@@ -2,7 +2,7 @@
 """
 文件路径：tools/run_raw_intent_vs_formal_long_window_compare.py
 文件名：run_raw_intent_vs_formal_long_window_compare.py
-文件职责：基于已冻结 fair25d 证据，生成每席 RAW 意图与正式计划的同源下游损耗归因。
+文件职责：基于已冻结 fair25d 证据，生成本地学习意图影子与正式计划的同源研究对照。
 """
 
 from __future__ import annotations
@@ -304,6 +304,7 @@ def generate_fair25d_raw_formal_attribution(
     fair25d_replay_report: str | Path,
     sandbox_root: str | Path,
     traders: list[str] | None = None,
+    raw_capital_scope: str = "shared",
     write: bool = True,
 ) -> dict[str, object]:
     selected = list(FORMAL_TRADERS) if traders is None else _parse_traders(",".join(traders))
@@ -325,6 +326,7 @@ def generate_fair25d_raw_formal_attribution(
             start_date=str(reference["window_start"]),
             end_date=str(reference["window_end"]),
             source_trader_type=trader,
+            capital_scope=raw_capital_scope,
         )
         if _safe_float(_dict_or_empty(adapter.get("counts")).get("written")) != float(len(plan_days)):
             raise RuntimeError(f"raw_adapter_plan_coverage_invalid:{trader}")
@@ -349,7 +351,11 @@ def generate_fair25d_raw_formal_attribution(
             "raw": raw,
             "delta": _compare_metrics(raw=raw, formal=formal),
             "formal_metric_source": "fair25d_offline_eval_exact",
-            "raw_metric_scope": "same_source_raw_intent_without_downstream_constraints",
+            "raw_metric_scope": (
+                "same_frozen_plan_local_learning_intent_shadow_shared_capital"
+                if raw_capital_scope == "shared"
+                else "same_frozen_plan_local_learning_intent_shadow_frozen_seat_cap"
+            ),
             "raw_adapter": adapter,
         }
     output = {
@@ -362,8 +368,15 @@ def generate_fair25d_raw_formal_attribution(
         "by_trader": rows,
         "governance": {
             "formal_is_page_comparable": True,
-            "raw_is_diagnostic_only": True,
-            "forbidden_uses": ["promotion", "capital_weight", "formal_current_replacement"],
+            "local_learning_intent_shadow_is_diagnostic_only": True,
+            "is_rl_pre_downstream_attribution": False,
+            "forbidden_uses": [
+                "promotion",
+                "capital_weight",
+                "formal_current_replacement",
+                "formal_downstream_loss_attribution",
+            ],
+            "raw_capital_scope": raw_capital_scope,
         },
     }
     if write:
@@ -379,6 +392,12 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--fair25d-replay-report", required=True, help="已完成 fair25d replay 报告路径")
     parser.add_argument("--sandbox-root", required=True, help="temp/ 下的研究输出目录")
     parser.add_argument("--trader-types", default=",".join(FORMAL_TRADERS), help="逗号分隔 trader 列表")
+    parser.add_argument(
+        "--raw-capital-scope",
+        choices=("shared", "seat_cap"),
+        default="shared",
+        help="本地意图影子资金语义；仅 research-only。",
+    )
     return parser
 
 
@@ -389,6 +408,7 @@ def main(argv: list[str] | None = None) -> int:
         fair25d_replay_report=str(args.fair25d_replay_report),
         sandbox_root=str(args.sandbox_root),
         traders=_parse_traders(str(args.trader_types)),
+        raw_capital_scope=str(args.raw_capital_scope),
         write=True,
     )
     print(json.dumps(output, ensure_ascii=False, indent=2))

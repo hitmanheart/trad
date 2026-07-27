@@ -56,6 +56,44 @@ def test_extract_execution_diagnostics_includes_cash_utilization_and_hints() -> 
     assert "订单拒绝" in joined
 
 
+def test_extract_execution_diagnostics_counts_explicit_exit_as_effective_signal() -> None:
+    diag = _extract_execution_diagnostics(
+        result={"portfolio_history": [], "trade_history": [], "order_history": []},
+        signals_by_date={
+            "2026-01-01": [{"symbol": "AAA", "target_position": 0.1, "signal_action": "buy"}],
+            "2026-01-02": [{"symbol": "AAA", "target_position": 0.0, "signal_action": "sell"}],
+            "2026-01-03": [{"symbol": "AAA", "target_position": 0.0, "signal_action": "hold"}],
+            "2026-01-04": [],
+        },
+        window_end="2026-01-04",
+    )
+
+    signals_window = diag.get("signals_window")
+    assert isinstance(signals_window, dict)
+    assert signals_window["days_total"] == 4
+    assert signals_window["days_with_any_signal"] == 2
+    assert signals_window["days_with_explicit_exit_signal"] == 1
+    assert signals_window["avg_nonzero_count"] == 0.25
+
+
+def test_extract_execution_diagnostics_counts_final_order_action_without_relabeling_raw_hold() -> None:
+    diag = _extract_execution_diagnostics(
+        result={"portfolio_history": [], "trade_history": [], "order_history": []},
+        signals_by_date={
+            "2026-01-01": [{"symbol": "AAA", "target_position": 0.0, "signal_action": "hold"}],
+            "2026-01-02": [],
+        },
+        formal_action_days_by_date={"2026-01-01": True},
+        window_end="2026-01-02",
+    )
+
+    signals_window = diag.get("signals_window")
+    assert isinstance(signals_window, dict)
+    assert signals_window["days_with_any_signal"] == 1
+    assert signals_window["days_with_explicit_exit_signal"] == 0
+    assert signals_window["days_with_final_order_action"] == 1
+
+
 def test_extract_execution_diagnostics_surfaces_lifecycle_and_adjustment_facts() -> None:
     result = {
         "portfolio_history": [

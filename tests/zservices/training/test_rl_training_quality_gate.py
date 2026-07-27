@@ -6,7 +6,10 @@
 
 from __future__ import annotations
 
-from zservices.training.rl_training_runtime_eval_diagnostics import _build_quality_gate_payload
+from zservices.training.rl_training_runtime_eval_diagnostics import (
+    _build_quality_gate_payload,
+    _build_reward_knob_influence_audit_payload,
+)
 
 
 def test_quality_gate_payload_contains_current_metadata_contract() -> None:
@@ -29,3 +32,37 @@ def test_quality_gate_payload_contains_current_metadata_contract() -> None:
     assert payload["positive_day_rate_mean"] == 0.58
     assert payload["trade_win_rate_mean"] == 0.55
     assert payload["thresholds"] == {"min_profitability": 0.01, "min_win_rate": 0.5}
+
+
+def test_reward_knob_audit_normalizes_aggregate_proxy_to_episode_mean() -> None:
+    audit = _build_reward_knob_influence_audit_payload(
+        reward_decomposition_report={
+            "status": "ready",
+            "cost_proxy": {
+                "turnover_proxy": {"executed_total": 100, "coef": 0.00018},
+                "invalid_action": {"blocked_total": 25, "coef": 0.001},
+            },
+        },
+        eval_metrics={
+            "profitability_mean": -0.02,
+            "episodes": 25,
+            "collected": 25,
+            "episode_metrics": [{"holding_style_last_penalty": 0.0045}] * 25,
+        },
+        reward_params_effective={},
+        algo_cfg_effective={"ent_coef": 0.024},
+        utc_now_iso_fn=lambda: "2026-07-27T00:00:00Z",
+    )
+
+    influence = audit["influence_estimates"]
+    assert isinstance(influence, dict)
+    assert abs(float(influence["turnover_proxy_total_estimate"]) - 0.018) < 1e-12
+    assert abs(float(influence["turnover_proxy_estimate"]) - 0.00072) < 1e-12
+    assert abs(float(influence["invalid_action_proxy_total_estimate"]) - 0.025) < 1e-12
+    assert abs(float(influence["invalid_action_proxy_estimate"]) - 0.001) < 1e-12
+    normalization = influence["proxy_normalization"]
+    assert isinstance(normalization, dict)
+    assert normalization["unit"] == "mean_per_evaluation_episode"
+    ratios = audit["relative_ratio_vs_profitability_abs"]
+    assert isinstance(ratios, dict)
+    assert abs(float(ratios["turnover_proxy_estimate_vs_profitability_abs"]) - 0.036) < 1e-12

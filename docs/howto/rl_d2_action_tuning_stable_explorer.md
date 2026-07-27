@@ -113,7 +113,7 @@
 
 - 每轮 `formal` 之后都走正式验收链
   - `docker compose exec -T app sh -lc "python tools/run_trader_plan_export_once.py --as-of-date 2026-03-13 --plan-mode force_regenerate"`
-  - `docker compose exec -T app sh -lc "python tools/run_weekend_offline_eval_once.py"`
+  - 旧周末 offline-eval 已退役；需要验证时使用冻结 fair25d 的 paired formal compare。
 
 - 今晚一键执行
   - `bash tools/dev/run_d2_action_tuning_stable_explorer_pair.sh`

@@ -377,6 +377,22 @@ def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
                         "snapshot_root": snapshot_root or None,
                     }
                 continue
+            from zservices.trading.team_gate_long_window_compare_service import (
+                validate_stock_selection_snapshot_time_alignment,
+            )
+
+            candidate_alignment = validate_stock_selection_snapshot_time_alignment(
+                snapshot_root=Path(snapshot_root)
+            )
+            if str(candidate_alignment.get("status") or "") != "ok":
+                if first_rejection is None:
+                    first_rejection = {
+                        "status": "rejected",
+                        "reason": str(candidate_alignment.get("reason") or "candidate_pool_time_alignment_invalid"),
+                        "runtime_path": str(runtime_path).replace("\\", "/"),
+                        "candidate_pool_time_alignment": dict(candidate_alignment),
+                    }
+                continue
             horizons = request.get("horizons")
             if isinstance(horizons, list) and 25 not in [int(x) for x in horizons if str(x).strip().isdigit()]:
                 continue
@@ -411,7 +427,9 @@ def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
                 if str(item.get("status") or "").strip().lower() not in {"ok", "success"}:
                     continue
                 artifacts = _dict_or_empty(item.get("artifacts"))
-                history_path = str(artifacts.get("history") or "").strip()
+                history_path = str(
+                    artifacts.get("history") or artifacts.get("research_snapshot") or ""
+                ).strip()
                 if not history_path:
                     continue
                 offline_payload = _try_read_json_dict(history_path)
@@ -593,7 +611,13 @@ def _build_fair25d_baseline_refresh_plan(*, task: DataUpdateTask) -> JsonDict:
             latest_completed_day=latest_completed_day,
             window_end=production_window_end,
         )
-        if bool(production_required.get("ok")) and production_lag is not None and production_lag <= max_stale:
+        force_rerun = bool(task.metadata.get("force_rerun", False))
+        if (
+            not force_rerun
+            and bool(production_required.get("ok"))
+            and production_lag is not None
+            and production_lag <= max_stale
+        ):
             return {
                 "should_generate": False,
                 "reason": "production_fair25d_current_enough",
@@ -612,7 +636,7 @@ def _build_fair25d_baseline_refresh_plan(*, task: DataUpdateTask) -> JsonDict:
             latest_completed_day=latest_completed_day,
             window_end=research_window_end,
         )
-        if research_usable and research_lag is not None and research_lag <= max_stale:
+        if not force_rerun and research_usable and research_lag is not None and research_lag <= max_stale:
             return {
                 "should_generate": False,
                 "reason": "research_current_incumbents_fair25d_current_enough",
@@ -1324,7 +1348,6 @@ def _record_retired_maintenance_metadata(*, task: DataUpdateTask) -> None:
         "status": "skipped",
         "reason": "bayes_kelly_default_maintenance_retired",
         "explicit_refresh_entrypoints": [
-            "tools/refresh_bayes_evidence_closure.py",
             "tools/update_position_sizing_posterior_once.py",
         ],
     }
@@ -1571,87 +1594,16 @@ def _prepare_offline_eval_precheck(
 def _execute_trading_plan_offline_eval(
     self: _TradingPlanOfflineEvalHost, task: DataUpdateTask, trace_id: str
 ) -> bool:
-    """TradingPlan 离线评估证据任务（周末定时跑；不改变交易行为）。"""
+    """只承载 current-incumbents fair25d 研究基线补洞，不执行历史生产计划回放。"""
     try:
         if str(task.metadata.get("schedule_job_id") or "") == "trading_plan_fair25d_baseline_refresh":
             _execute_trading_plan_fair25d_baseline_refresh(task=task, trace_id=trace_id)
             return True
-
-        from zservices.trading.trading_plan_offline_evaluation_service import (
-            OUT_LAST,
-            EqualWeightConfig,
-            generate_trading_plan_offline_evaluation_report,
-            should_generate_new_offline_eval,
-        )
-
-        horizons, trader_types, weight_trader_types, force_rerun, precheck = _prepare_offline_eval_precheck(
-            task=task,
-            out_last=OUT_LAST,
-            should_generate_new_offline_eval=should_generate_new_offline_eval,
-        )
-
-        if not bool(precheck.get("should_generate")):
-            _record_offline_eval_skipped_metadata(
-                task=task,
-                precheck=precheck,
-                force_rerun=force_rerun,
-            )
-            _refresh_arbitration_weights_after_offline_eval(
-                task=task,
-                report=_try_read_json_dict(OUT_LAST),
-                trace_id=trace_id,
-                trader_types=list(weight_trader_types),
-            )
-            _refresh_skipped_offline_eval_evidence(
-                task=task,
-                precheck=precheck,
-                trace_id=trace_id,
-            )
-            logger.info(
-                "[%s] TradingPlan 离线评估证据跳过（无新 window_end）: latest=%s last=%s",
-                trace_id,
-                precheck.get("latest_plan_window_end"),
-                precheck.get("last_offline_eval_window_end"),
-            )
-            return True
-
-        task.metadata["trader_plan_auto_backfill"] = _maybe_backfill_recent_trader_plans_for_offline_eval(
-            task=task,
-            precheck=precheck if isinstance(precheck, dict) else {},
-        )
-
-        report = generate_trading_plan_offline_evaluation_report(
-            horizons=[int(x) for x in horizons],
-            trader_types=[str(x) for x in trader_types] if isinstance(trader_types, list) else None,
-            equal_weight=EqualWeightConfig(
-                enabled=bool(task.metadata.get("include_equal_weight_diagnostic"))
-            ),
-            write=True,
-        )
-        _refresh_arbitration_weights_after_offline_eval(
-            task=task,
-            report=dict(report),
-            trace_id=trace_id,
-            trader_types=list(weight_trader_types),
-        )
-        _refresh_generated_offline_eval_evidence(
-            self_obj=self,
-            task=task,
-            trace_id=trace_id,
-            out_last=OUT_LAST,
-            report=dict(report),
-            horizons=list(horizons),
-        )
-        _enqueue_review_case_pack_followup(
-            self_obj=self,
-            task=task,
-            report=dict(report),
-        )
-        logger.info(
-            "[%s] TradingPlan 离线评估证据生成完成: window_end=%s",
-            trace_id,
-            report.get("window_end"),
-        )
+        task.metadata["retired_legacy_offline_eval"] = {
+            "skipped": True,
+            "reason": "historical_production_plan_replay_retired",
+        }
+        logger.info("[%s] 跳过已退役的历史生产计划回放", trace_id)
         return True
 
     except TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS as exc:  # pragma: no cover

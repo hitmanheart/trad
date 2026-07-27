@@ -20,13 +20,16 @@
 
 ## 2. K7 时间切分规则
 
-- 正式周训使用按 trader 标签成熟日对齐的最近 6 个月滚动学习窗。标签未成熟的信号日不得进入训练、验证或评估。
+- 正式周训以最新完整交易日为数据截至日；无需等待当日盘后数据。每个 trader 使用按其自身标签成熟日对齐的最近 6 个月滚动学习窗，标签未成熟的信号日不得进入训练、验证或评估。不得因 explorer 等长标签席位而把 stable、trend、opportunistic 的成熟截止日一并提前。
 - 参数配方固定时，部署模型用当前完整 6 个月成熟数据重新拟合；内部诊断切分只用于训练质量读板，不能作为自动晋级证据，且其分区样本不得长期被排除在部署拟合之外。manifest 必须记录 `deployment_refit`，区分诊断模型与最终落盘模型。
-- 自动晋级证据采用最近 4 个历史周的滚动预序 OOS：每折仅可使用该考试周开始前已成熟的数据训练，并只用随后一周已成熟标签考试。四折合计约 20 个交易日。
-- 预序 OOS 通过后，最终部署使用截至最新成熟标签日的连续精确 `train / val / test` 日期范围：最后两个 5 日段只用于部署前诊断，随后把三段全部 refit 为最终模型。该切分不重复月度 embargo，避免长标签 horizon 把静态月度验证/测试样本清空；它不是第二次晋级考试，晋级证据仍只认既有四折预序 OOS。manifest 必须标记 `deployment_split_role=post_oos_latest_mature_refit` 与 `evaluation_model_source=pre_refit_deployment_diagnostic_not_promotion_evidence`。
+- 自动晋级证据采用最近 4 个历史周的滚动预序 OOS：每折仅可使用该考试周开始前已成熟的数据训练，并只用随后一周已成熟标签考试。考试按相同有效 lookahead 的 trader 分组；候选与 incumbent 对同一 trader 必须使用同一考试周、验证周和成熟截止日。四折合计约 20 个交易日。
+- 旧“四席共用最长 lookahead”OOS 回执只保留为历史读板，不得复用为按席位成熟期训练的部署或自动晋级证据。
+- 预序 OOS 通过后，最终部署使用每个通过 trader 截至其最新成熟标签日的连续精确 `train / val / test` 日期范围：最后两个 5 日段只用于部署前诊断，随后把三段全部 refit 为最终模型。该切分不重复月度 embargo，避免长标签 horizon 把静态月度验证/测试样本清空；它不是第二次晋级考试，晋级证据仍只认既有四折预序 OOS。manifest 必须标记 `deployment_split_role=post_oos_latest_mature_refit`、`evaluation_model_source=pre_refit_deployment_diagnostic_not_promotion_evidence`，并按 trader 留存 `label_lookahead_trading_days` 与精确日期范围。
 - 正式训练配方固定为 `6m/1m/1m + 42d + 80d warmup`。已采用的旧 `18m/84d` incumbent 可以保留为历史读板和已完成 OOS 的对照对象，但禁止为它再次构建标签、特征事实或预序控制组。
 - `stock_selection_quality_last.json` 是四席共用的质量 SSOT，只能由同时覆盖 `stable / trend / opportunistic / explorer` 的完整快照更新。partial promotion 或定向训练仍必须写带 `training_job_id` 的 history，并由对应 manifest 引用，禁止覆盖 shared latest 后让未参与训练的 trader 显示为 `missing_trader`。
 - 候选与 incumbent 的自动对照必须使用同一考试周、验证周和标签成熟截止日。若 incumbent 仍是旧 18m 版本，周训只能引用已完成且通过校验的 6m 同窗 OOS 回执；回执缺失时明确阻断，不得回退重跑 18m 控制组。通过后才可训练截至最新成熟标签日的最终部署模型；最终模型的未来表现继续作为后续周度折叠证据，不能伪称为其自身已完成 OOS。
+- 固定正式配方的周度重训可自动更新到最新成熟数据，但其回执必须标为 `fixed_recipe_retrain`：它只证明同一配方的数据时效刷新成功，不证明新模型打败旧模型。仅当 feature / label / universe / 有效训练配方完全未变且四席训练成功时可使用此路径；其中有效训练配方明确包含部署切分协议与部署角色（例如共享切分改为逐席成熟切分）。任何上述契约变化都必须走真实 paired prequential OOS，不得借固定配方路径自动替换。
+- 固定配方合同中的逐席 `label_version_by_trader` 与 `feature_scope_by_trader` 必须优先按本批成功模型条目的同名字段重建；不得因 manifest 顶层省略该冗余摘要，把未变的标签或特征范围误判为合同变化。派生后任一席真实值不同仍必须拒绝自动晋级。
 - 静态 Train / Val / Test 长窗仅保留为人工研究或回归诊断入口，不作为默认周训晋级口径。
 
 ## 3. Purged / Embargo 原则
@@ -48,7 +51,7 @@
   - 历史 ST/名称状态唯一来源为版本化 `STOCK_NAMECHANGE` 全历史快照；下载必须分页完整，训练侧缺少覆盖时只允许报数据未就绪，不得回退当前 `stock_basic` 名称。
   - 股票池阈值口径修正与模型特征升级必须严格拆开：前者仅决定训练横截面成员，不得改变 current 模型的 feature columns、feature set、模型文件或 registry；后者只能作为独立候选 feature set，经预序 OOS 对照后单独晋级。
    - 自动晋级遇到 `universe_policy` 变化时，必须验证为仅股票池口径变化：候选与 incumbent 的 feature set 和逐 trader feature columns 必须一致，且预序 OOS 证据显式标为 `universe_policy_only`。任一项不满足时必须拒绝晋级并保留 current。
-  - `historical_stock_pool_v1` 是独立的训练 universe 候选：仅按历史 `namechange`（按 `ann_date` 截断，不得使用尚未公告的记录）、同日 `share_capital`、原始日线 `amount` 的 60 日均值和价格判定成员；原始 `amount` 不得回写或替换模型特征 `avg_amount_60d`。当前模型继续使用其既有 `universe_policy_id`，只有该候选池自身通过同窗预序 OOS 后，才允许作为后续训练配方的一部分。
+  - `historical_stock_pool_v1` 是单一历史成员重建政策：仅按历史 `namechange`（按 `ann_date` 截断，不得使用尚未公告的记录）、同日 `share_capital`、原始日线 `amount` 的 60 日均值和价格判定成员；原始 `amount` 不得回写或替换模型特征 `avg_amount_60d`。它可用于训练 universe 候选，也可在本地 stock_basic 历史快照缺失时，限隔离 `research current-incumbents fair25d` 重建 Layer-1 成员；两者都必须留存 policy/source/provenance，且任一输入不足即数据未就绪。当前模型继续使用其既有 `universe_policy_id`，只有该候选池自身通过同窗预序 OOS 后，才允许作为后续训练配方的一部分；研究 replay 使用不构成 selector 训练配方或正式生产行为变化。
   - `namechange` 覆盖缺失的 symbol 必须显式剔除并留痕；禁止用当前 `stock_basic` 名称、默认“非 ST”或静默放行补数。`historical_stock_pool_v1` 所需任一训练日 `share_capital` 快照缺失时，候选训练必须标记数据未就绪，禁止跳过市值阈值后继续构建。
 
 ## 5. 评估与留痕

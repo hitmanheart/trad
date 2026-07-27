@@ -121,6 +121,16 @@ def _int_or_default(value: object, default: int = 0) -> int:
     return default
 
 
+def _read_json_dict_readonly(path: Path) -> JsonDict | None:
+    try:
+        if not path.exists():
+            return None
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        return _dict_or_empty(payload) if isinstance(payload, dict) else None
+    except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS:
+        return None
+
+
 def validate_research_fair25d_plan_contracts(
     *,
     plan_root: Path,
@@ -193,6 +203,152 @@ def validate_research_fair25d_plan_contracts(
         "expected_plan_count": expected_plan_count,
         "validated_plan_count": expected_plan_count,
     }
+
+
+def resolve_current_research_fair25d_evidence(
+    *,
+    as_of_date: str,
+    trader_types: list[str],
+    horizon: int = 25,
+    primary_reason: str = "",
+) -> JsonDict:
+    """Resolve the only research fair25d source valid for current champions.
+
+    Historical production-plan replay is intentionally excluded.  This resolver is
+    shared by money-impacting readers and UI readouts so they cannot select reports
+    merely by filename or timestamp.
+    """
+    runtime_root = Path("runtime_data")
+    if not runtime_root.exists():
+        return {"status": "missing", "reason": "research_fair25d_runtime_missing"}
+
+    candidate_mtimes: dict[Path, float] = {}
+    for pattern in (
+        "production_aligned_replay_runtime__research_current_incumbents_fair25d_*_200kacct.json",
+        "production_aligned_replay_runtime__research_current_incumbents_fair25d_*.json",
+    ):
+        try:
+            for item in runtime_root.glob(pattern):
+                candidate_mtimes[item] = item.stat().st_mtime
+        except (OSError, ValueError):
+            continue
+
+    as_of_ymd = _as_yyyymmdd(as_of_date)
+    first_rejection: JsonDict | None = None
+    for runtime_path in sorted(candidate_mtimes, key=lambda item: candidate_mtimes[item], reverse=True):
+        runtime_payload = _read_json_dict_readonly(runtime_path)
+        if not runtime_payload:
+            continue
+        if str(runtime_payload.get("status") or "").strip().lower() not in {"ok", "success"}:
+            continue
+        if str(runtime_payload.get("phase") or "").strip().lower() not in {"finished", "done", ""}:
+            continue
+        request = _dict_or_empty(runtime_payload.get("request"))
+        if str(runtime_payload.get("alignment_mode") or request.get("alignment_mode") or "").strip() != "formal-current":
+            continue
+        if str(request.get("evaluation_seat_allocation_mode") or "").strip() != "equal_seat":
+            continue
+        if str(request.get("replay_mode") or "").strip() != "rebuild_all_with_current_incumbents":
+            continue
+        horizons = request.get("horizons")
+        if not isinstance(horizons, list) or int(horizon) not in [
+            _int_or_default(item, -1) for item in horizons
+        ]:
+            continue
+        account_root = str(request.get("account_snapshot_root") or "").replace("\\", "/")
+        if "200000" not in account_root and "200kacct" not in runtime_path.name:
+            continue
+        recorded_fingerprint = str(runtime_payload.get("request_fingerprint") or "").strip()
+        expected_fingerprint = _current_research_fair25d_request_fingerprint(request=request)
+        if not recorded_fingerprint or not expected_fingerprint or recorded_fingerprint != expected_fingerprint:
+            if first_rejection is None:
+                first_rejection = {
+                    "status": "rejected",
+                    "reason": "research_fair25d_current_incumbents_fingerprint_mismatch",
+                    "runtime_path": runtime_path.as_posix(),
+                }
+            continue
+        try:
+            from zservices.trading.team_gate_long_window_compare_service import (
+                validate_stock_selection_snapshot_time_alignment,
+            )
+
+            candidate_alignment = validate_stock_selection_snapshot_time_alignment(
+                snapshot_root=Path(str(request.get("snapshot_root") or ""))
+            )
+        except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS as exc:
+            candidate_alignment = {
+                "status": "rejected",
+                "reason": f"candidate_pool_time_alignment_read_error:{type(exc).__name__}",
+            }
+        if str(candidate_alignment.get("status") or "") != "ok":
+            continue
+        replay_path = Path(str(runtime_payload.get("report_last_path") or ""))
+        replay_payload = _read_json_dict_readonly(replay_path)
+        if not replay_payload or str(replay_payload.get("status") or "").strip().lower() not in {"ok", "success"}:
+            continue
+        replay_results = _dict_or_empty(replay_payload.get("results"))
+        qualification = _dict_or_empty(replay_results.get("fairness_window_qualification"))
+        identity = _dict_or_empty(replay_results.get("current_incumbents_plan_alignment"))
+        if (
+            str(qualification.get("status") or "") != "ok"
+            or not bool(qualification.get("can_be_used_for_replace_decision"))
+            or str(identity.get("status") or "") != "ok"
+            or not bool(identity.get("can_be_used_for_replace_decision"))
+        ):
+            continue
+        rolling_account = _dict_or_empty(_dict_or_empty(replay_results.get("backfill")).get("rolling_research_account"))
+        if (
+            str(rolling_account.get("status") or "").strip().lower() != "ok"
+            or _int_or_default(rolling_account.get("execution_day_count")) < max(0, int(horizon) - 1)
+        ):
+            continue
+        raw_items = _dict_or_empty(replay_results.get("offline_eval_replay")).get("items")
+        items = list(raw_items) if isinstance(raw_items, list) else []
+        effective_plan_root = str(replay_results.get("effective_plan_root") or "").strip()
+        if not effective_plan_root:
+            continue
+        for item in reversed(items):
+            row = _dict_or_empty(item)
+            if str(row.get("status") or "").strip().lower() not in {"ok", "success"}:
+                continue
+            window_end = str(row.get("window_end") or "").strip()
+            if as_of_ymd and _as_yyyymmdd(window_end) > as_of_ymd:
+                continue
+            artifacts = _dict_or_empty(row.get("artifacts"))
+            report_path = Path(str(artifacts.get("history") or artifacts.get("research_snapshot") or ""))
+            report_payload = _read_json_dict_readonly(report_path)
+            results = _dict_or_empty(report_payload.get("results") if report_payload else None)
+            if not report_payload or any(
+                str(_dict_or_empty(_dict_or_empty(results.get(f"{trader}__{int(horizon)}")).get("candidate")).get("replay_mode") or "").strip()
+                != "formal_current_order_based_v1"
+                for trader in trader_types
+            ):
+                continue
+            plan_contract = validate_research_fair25d_plan_contracts(
+                plan_root=Path(effective_plan_root),
+                trader_types=list(trader_types),
+                horizon=int(horizon),
+                window_end=window_end,
+                require_seat_position_scale=True,
+            )
+            if str(plan_contract.get("status") or "") != "ok":
+                continue
+            return {
+                "status": "ok",
+                "primary_reason": str(primary_reason),
+                "runtime_path": runtime_path.as_posix(),
+                "replay_last_path": replay_path.as_posix(),
+                "offline_eval_report_path": report_path.as_posix(),
+                "window_end": window_end,
+                "alignment_mode": "formal-current",
+                "account_snapshot_root": str(rolling_account.get("account_snapshot_root") or account_root),
+                "rolling_execution_day_count": _int_or_default(rolling_account.get("execution_day_count")),
+                "replay_mode": "formal_current_order_based_v1",
+                "plan_contract": plan_contract,
+                "request_fingerprint": recorded_fingerprint,
+            }
+    return first_rejection or {"status": "missing", "reason": "research_current_incumbents_fair25d_missing"}
 
 
 def _validate_research_fair25d_plan_payload(
@@ -458,10 +614,13 @@ def _load_trader_weights_from_offline_eval(
 
     def _equal_weight_fallback(reason: str) -> tuple[dict[str, float], JsonDict]:
         if _allow_research_fair25d_fallback and int(preferred_h) == 25:
-            research_meta = _find_research_current_incumbents_fair25d_report(
+            research_meta = resolve_current_research_fair25d_evidence(
+                as_of_date=str(as_of_date),
+                trader_types=list(trader_types),
+                horizon=int(preferred_h),
                 primary_reason=str(reason or out_diag.get("reason") or "offline_eval_unusable"),
             )
-            if research_meta and str(research_meta.get("status") or "") == "ok":
+            if str(research_meta.get("status") or "") == "ok":
                 research_cfg = _clone_cfg_with_offline_eval_report_path(
                     cfg=cfg,
                     offline_eval_report_path=str(research_meta["offline_eval_report_path"]),
@@ -495,18 +654,12 @@ def _load_trader_weights_from_offline_eval(
                     "mode": str((research_diag or {}).get("mode") or ""),
                     "source_meta": dict(research_meta),
                 }
-            elif research_meta:
+            else:
                 out_diag["research_fair25d_fallback_attempt"] = {
                     "status": "unusable",
                     "reason": str(research_meta.get("reason") or "research_current_incumbents_fair25d_unusable"),
                     "source_meta": dict(research_meta),
                 }
-            else:
-                out_diag["research_fair25d_fallback_attempt"] = {
-                    "status": "missing",
-                    "reason": "research_current_incumbents_fair25d_missing",
-                }
-
         n = int(len(trader_types))
         weights = {str(tr): 1.0 / float(n) for tr in trader_types} if n > 0 else {}
         out_diag["mode"] = "equal_weight_fallback"
@@ -604,6 +757,29 @@ def _load_trader_weights_from_offline_eval(
                     }
                 continue
             if str(request.get("replay_mode") or "").strip() != "rebuild_all_with_current_incumbents":
+                continue
+            snapshot_root = str(request.get("snapshot_root") or "").strip()
+            try:
+                from zservices.trading.team_gate_long_window_compare_service import (
+                    validate_stock_selection_snapshot_time_alignment,
+                )
+
+                candidate_alignment = validate_stock_selection_snapshot_time_alignment(
+                    snapshot_root=Path(snapshot_root)
+                )
+            except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS as exc:
+                candidate_alignment = {
+                    "status": "rejected",
+                    "reason": f"candidate_pool_time_alignment_read_error:{type(exc).__name__}",
+                }
+            if str(candidate_alignment.get("status") or "") != "ok":
+                if first_rejection is None:
+                    first_rejection = {
+                        "status": "rejected",
+                        "reason": str(candidate_alignment.get("reason") or "candidate_pool_time_alignment_invalid"),
+                        "runtime_path": str(runtime_path.as_posix()),
+                        "candidate_pool_time_alignment": dict(candidate_alignment),
+                    }
                 continue
             recorded_fingerprint = str(runtime_payload.get("request_fingerprint") or "").strip()
             if recorded_fingerprint:

@@ -214,6 +214,9 @@ def _publish_completed_incumbent_and_serving_snapshots(
     registry_path = build_incumbent_registry_path_fn(runtime_dir)
     bootstrap_registry_path = build_bootstrap_incumbent_registry_path_fn(runtime_dir)
     if bool(registry_write_enabled) and bool(registry_write_gate.get("allowed")):
+        for metadata in (manifest.metadata, runtime_metadata):
+            metadata.pop("registry_write_skipped", None)
+            metadata.pop("registry_write_skip_reason", None)
         registry_lock = acquire_runtime_process_lock_with_retry_fn(
             path=build_incumbent_registry_lock_path_fn(runtime_dir)
         )

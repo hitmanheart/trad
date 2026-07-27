@@ -146,6 +146,8 @@ def test_adopt_manifest_reads_training_parameters_from_nested_snapshot(tmp_path:
                 "train_window_months": 18,
                 "sample_time_decay_enabled": True,
                 "market_state_weight_enabled": True,
+                "split_protocol": "exact_date_ranges_by_trader_v1",
+                "deployment_split_role": "post_oos_latest_mature_refit",
             },
         },
         manifest_path="runtime_data/stock_selection_lgbm_ranker/nested.json",
@@ -155,6 +157,8 @@ def test_adopt_manifest_reads_training_parameters_from_nested_snapshot(tmp_path:
     assert metadata.get("train_window_months") == 18
     assert metadata.get("sample_time_decay_enabled") is True
     assert metadata.get("market_state_weight_enabled") is True
+    assert metadata.get("split_protocol") == "exact_date_ranges_by_trader_v1"
+    assert metadata.get("deployment_split_role") == "post_oos_latest_mature_refit"
 
 
 def test_adopt_lgbm_manifest_defaults_shared_scope_when_manifest_missing_scope_fields(tmp_path: Path) -> None:

@@ -100,6 +100,78 @@ def test_formal_lgbm_recipe_rejects_retired_18m_window() -> None:
     )
 
 
+def test_per_trader_prequential_oos_partitions_by_label_maturity_without_cross_seat_delay(tmp_path: Path) -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
+        _build_per_trader_prequential_oos_evidence,
+    )
+
+    calls: list[dict[str, object]] = []
+
+    def _fake_build_evidence(**kwargs: object) -> dict[str, object]:
+        calls.append(dict(kwargs))
+        scope = kwargs["trader_types"]
+        assert isinstance(scope, list)
+        return {
+            "status": "passed",
+            "fold_count": 4,
+            "promotion_eligible_traders": list(scope),
+        }
+
+    result = _build_per_trader_prequential_oos_evidence(
+        build_evidence=_fake_build_evidence,
+        runtime_dir=tmp_path / "runtime_data",
+        model_dir=tmp_path / "models",
+        evidence_id="per_trader_maturity",
+        trading_days=["2026-07-20", "2026-07-21"],
+        lookahead_by_trader={"stable": 13, "trend": 11, "opportunistic": 6, "explorer": 61},
+        candidate_recipe={"train_window_months": 6},
+        incumbent_recipe={"train_window_months": 6, "risk_adjusted_label": False},
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        max_date_yyyymmdd="20260724",
+    )
+
+    assert result["status"] == "passed"
+    assert result["maturity_partitioning"] == "per_trader_v1"
+    assert result["promotion_eligible_traders"] == ["explorer", "opportunistic", "stable", "trend"]
+    assert {(call["label_lookahead_trading_days"], tuple(call["trader_types"])) for call in calls} == {
+        (6, ("opportunistic",)),
+        (11, ("trend",)),
+        (13, ("stable",)),
+        (61, ("explorer",)),
+    }
+
+
+def test_fixed_recipe_retrain_evidence_requires_all_maturity_groups_to_be_identical() -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
+        _as_fixed_recipe_retrain_evidence,
+    )
+
+    evidence = {
+        "status": "blocked",
+        "evidence_id": "preq_same_recipe",
+        "candidate_recipe": {"train_window_months": 6},
+        "incumbent_recipe": {"train_window_months": 6},
+        "evidence_by_lookahead": {
+            "6": {
+                "trader_types": ["stable", "trend"],
+                "evidence": {"status": "blocked", "reason": "prequential_oos_recipe_identical"},
+            },
+            "13": {
+                "trader_types": ["opportunistic", "explorer"],
+                "evidence": {"status": "blocked", "reason": "prequential_oos_recipe_identical"},
+            },
+        },
+    }
+    converted = _as_fixed_recipe_retrain_evidence(
+        prequential_oos_evidence=evidence,
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+    )
+
+    assert converted["status"] == "fixed_recipe_retrain_ready"
+    assert converted["fixed_recipe_identity_confirmed"] is True
+    assert converted["promotion_eligible_traders"] == ["explorer", "opportunistic", "stable", "trend"]
+
+
 def test_completed_6m_oos_receipt_can_be_reused_without_rebuilding_control(tmp_path) -> None:
     from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
         _load_reusable_prequential_oos_evidence,
@@ -256,10 +328,16 @@ def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, 
     assert captured["test_window_months"] == 1
     assert captured["sample_time_decay_half_life_days"] == 42
     assert captured["deployment_refit_all_mature_splits"] is True
-    assert captured["exact_split_date_ranges"] == {
+    expected_split = {
         "train": {"start": "2025-09-01", "end": "2026-03-06"},
         "val": {"start": "2026-03-09", "end": "2026-03-13"},
         "test": {"start": "2026-03-16", "end": "2026-03-20"},
+    }
+    assert captured["exact_split_date_ranges_by_trader"] == {
+        "stable": expected_split,
+        "trend": expected_split,
+        "opportunistic": expected_split,
+        "explorer": expected_split,
     }
     meta = _require_json_dict(task.metadata["lgbm_weekly_training"])
     style_fit_shadow_maintenance = _require_json_dict(meta.get("style_fit_shadow_maintenance"))
@@ -488,7 +566,11 @@ def test_execute_lgbm_weekly_training_retry_reuses_completed_manifest(
             "lgbm_weekly_training": {
                 "job_id": "weekly_lgbm__task-retry__completed",
                 "manifest_path": str(manifest_path),
-                "prequential_oos_evidence": {"status": "passed", "fold_count": 4},
+                "prequential_oos_evidence": {
+                    "status": "passed",
+                    "fold_count": 4,
+                    "maturity_partitioning": "per_trader_v1",
+                },
             }
         },
     )

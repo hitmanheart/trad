@@ -50,6 +50,26 @@ def test_load_latest_stock_basic_snapshot_never_uses_future_snapshot(tmp_path: P
     assert diag["fallback_reason"] == ""
 
 
+def test_load_latest_stock_basic_snapshot_preserves_point_in_time_universe_fields(tmp_path: Path) -> None:
+    basic_dir = tmp_path / "stock" / "basic"
+    _write_basic(
+        basic_dir / "stock_basic_20260319.csv",
+        [
+            {
+                "ts_code": "000001.SZ",
+                "symbol": "000001.SZ",
+                "name": "测试",
+                "list_status": "L",
+                "industry": "银行",
+            }
+        ],
+    )
+
+    df, _ = load_latest_stock_basic_snapshot(as_of_yyyymmdd="20260320", basic_dir=basic_dir)
+
+    assert {"ts_code", "symbol", "name", "list_status", "industry"}.issubset(df.columns)
+
+
 def test_normalize_industry_name_maps_empty_tokens_to_unknown() -> None:
     assert normalize_industry_name("") == "unknown"
     assert normalize_industry_name(None) == "unknown"

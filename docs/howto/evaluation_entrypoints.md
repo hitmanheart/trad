@@ -8,15 +8,21 @@
 # - 这里只记录"稳定入口 + 产物路径 + 口径边界"，不引入新概念/新框架。
 # - 任何新增评估产物，必须在这里加一条索引（或复用现有条目），否则视为脑裂风险。
 
+> 2026-07-27 退役声明：`runtime_data/trading_plan_offline_eval_last.json`、
+> `runtime_data/trading_plan_offline_eval_history/` 及其周末/回填/周度重放工具已经物理退役。
+> 它们不能恢复为当前冠军、资金、席位、RL 晋级或正式收益证据。本文后续旧路径文字仅为
+> 迁移前背景，遇到冲突一律以本声明和本节登记的 current fair25d 入口为准。
+
 ## 0. 评估口径总约束（先看）
 
 - **执行口径 SSOT**：T+1 开盘执行，参考 `backtest/engine/real_daily_backtest.py`
   - 复权口径：`adj_factor` 中的 `YYYYMMDD` 必须按日历日期解析，再按同一标的的最后可用因子进行前复权；禁止把纯数字日期当作 Unix 纳秒时间戳，否则会把整段价格静默退化为近似未复权。
   - 退市估值口径：若本地 `stock_basic` 生命周期快照存在明确 `delist_date`，且回测持仓在 `delist_date` 当日或之后仍未退出，`RealDailyBacktestEngine` 仅在收盘估值层按 0 计价并输出 `engine_facts.delisting_valuation`；不伪造卖出成交、不改写订单历史。无明确 `delist_date` 的非上市/异常状态只输出 facts/manual review，不自动归零。
-  - 生命周期快照供应：`stock_basic_refresh` 在每个交易日 `18:10`（Asia/Shanghai）归档，回放只取 `as_of` 当日或更早快照；若历史快照不存在，必须保留 `unknown` 事实，禁止用未来快照补写历史。
+  - 生命周期快照供应：`stock_basic_refresh` 在每个交易日 `18:10`（Asia/Shanghai）归档，回放只取 `as_of` 当日或更早快照；若历史快照不存在，禁止用未来快照补写历史。涉及 Layer-1 候选池或 fair25d 的回放应直接标记为数据不足，不得将 `unknown` 包装成可用于收益、权重或晋级的证据；本地日版本至少保留 60 个自然日。
 - **统一评估契约 SSOT**：`share/contracts/evaluation_contracts.py`
 - **统一评估器（训练域）**：`strategies/ai_traders/unified_training_evaluator.py`
 - **禁止静默降级**：缺依赖/缺数据必须显式失败或输出 facts-only diagnostics（见 `docs/architecture/PROJECT_CONTRACTS.md`）
+- **当前冠军 fair25d 解析入口**：`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_arbitration_weights.py::resolve_current_research_fair25d_evidence`。它只接受 `formal-current + current incumbents + 25d + equal_seat + 20万连续账户` 的已配对研究 replay/offline_eval；旧 `trading_plan_offline_eval_last/history` 已退出当前冠军、资金和晋级证据链。
 
 ## 0.1 评估产物目录（避免重建旧根目录）
 
@@ -103,15 +109,14 @@
   - 正式证据、生产对齐回放、周度重放、纸面回放、RL 训练环境是不同工具，不得混成同一种赚钱证据。
   - 训练快验、历史计划回放、正式赚钱证据混用，会把"研究里看起来强"误判成"真钱里更会赚钱"。
 - 固定验收：
-  - 看正式赚钱证据：进入 `trading_plan_offline_evaluation_service.py`。
+  - 看当前冠军 fair25d：进入 `resolve_current_research_fair25d_evidence(...)`，它返回已配对的 `formal-current`、当前冠军、25d、equal-seat、20 万连续研究账户证据。
   - 重放历史生产链：进入 `production_aligned_replay_service.py` / `tools/run_production_aligned_replay.py`。
-  - 按周积累长期治理证据：进入 `tools/replay_weekly_offline_eval_history.py`。
   - 快速观察 RL 策略表现：进入 `zservices/training/rl_training_runtime.py`。
 
-- **正式赚钱证据**
-  - 入口：`zservices/trading/trading_plan_offline_evaluation_service.py`
-  - 代表产物：`runtime_data/trading_plan_offline_eval_last.json`
-  - 适用场景：回答"当前计划相对基线是否更赚钱、是否值得晋级"
+- **当前冠军 fair25d 证据**
+  - 入口：`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_arbitration_weights.py::resolve_current_research_fair25d_evidence`
+  - 代表产物：由 resolver 返回的、带 request fingerprint 的 `runtime_data/production_aligned_replay_history__<runtime_channel>/offline_eval_reports/*.json`
+  - 适用场景：回答当前冠军在同源 25d 隔离账户中的收益、回撤、有效证据，以及是否需要训练或诊断。
   - Pandera 读法：若怀疑评估摘要表口径漂移，可看 `inputs.pandera_readonly_alerts_path` 指向的 `runtime_data/tmp/pandera_readonly_alerts.jsonl`；它是只读告警，不会新开第二套 latest/history。想快速汇总最近是谁在报、报了哪些契约，可直接跑 `python tools/diagnostics/show_pandera_alert_summary.py --json`。
   - 可插拔能力总入口：若不确定 `Pandera / Optuna / QuantStats` 当前是否已接线、默认开关和边界是什么，先看 `docs/howto/optional_capabilities_entrypoints.md`，再跑 `python tools/diagnostics/show_capability_status.py --json`。人话：先分清"正式评估入口"和"外挂能力入口"，别把研究外挂误当正式赚钱证据。
 
@@ -154,7 +159,7 @@
     - 人话：正式回放和研究回放不能再抢同一条车道，避免把"研究任务占锁"误判成"正式任务异常"。
   - 重研究交接：由 `scheduler` 创建的 `research_iofast` job 只能由显式 runner 领取；命令、领取方式与重跑规则见 `docs/architecture/TRAINING_CONTAINER_ROUTING.md`。不得直接写入 `runtime_data/research_runner/jobs/`，也不得让 `scheduler_iofast` 消费正式 request inbox。
   - 研究 override（仅非 `official` 通道允许）：
-    - `--current-incumbents-snapshot-override-path <json>`：显式指定 frozen current-incumbents snapshot；
+    - `--current-incumbents-snapshot-override-path <json>`：显式指定 frozen current-incumbents snapshot；也可直接指向已完成 replay 报告，入口只读取其 `results.current_incumbents_snapshot`，并记录 `snapshot_source=replay_results`。这样旧/新 selector A/B 可复用同一份已冻结身份，不需要人工复制快照；不得用于 `official` 通道。
     - `--trader-rl-serving-registry-override-path <json>`：显式指定 RL serving registry；
     - 适用场景：做“污染前 vs 污染后”“旧冠军 vs 当前冠军”的同窗 research replay，不改正式 registry。
   - Trace 追踪：
@@ -172,12 +177,6 @@
     - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_production_aligned_replay.py --start-date 2026-03-31 --end-date 2026-04-03 --trader-types default,stable,trend,opportunistic,explorer --replay-mode historical_artifacts_only --window-sampling latest_only --dry-run"`
   - 推荐命令（用当前正式主链重建整段历史）：
     - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_production_aligned_replay.py --start-date 2026-03-01 --end-date 2026-03-31 --trader-types default,stable,trend,opportunistic,explorer --replay-mode rebuild_all_with_current_incumbents --window-sampling latest_only"`
-
-- **周度严格重放**
-  - 入口：`tools/replay_weekly_offline_eval_history.py`
-  - 适用场景：已有历史计划工件较完整时，按周生成 governed-safe 的 `offline_eval_history`
-  - 关键边界：它更适合长期证据积累，不替代"按历史日期重走正式计划主链"的生产对齐回放；实际回放在调用正式 offline evaluator 前会初始化既有 DI 组合根，避免独立 CLI 写入未初始化依赖导致的失败报告。`--dry-run` 只检查计划周连续性，不初始化评估器也不写入 history。
-  - history 解读：只有 `inputs.evidence_mode` 明确为 `real_weekly`、`replay_weekly`、`production_aligned_replay` 或 `backfill` 的记录，才可按对应来源分类；缺少该字段的历史文件只能视为 `legacy_unknown`，不得反推为正式周证据、晋级证据或独立样本。
 
 - **Team Gate 长窗 compare**
   - 入口：
@@ -223,9 +222,9 @@
 
 - **候选机会边界（研究专用）**
   - 标准入口：`tools/run_candidate_opportunity_boundary.py`；领域实现：`zservices/preflight/candidate_opportunity_boundary_service.py`。
-  - 适用场景：在冻结的某日真实 selector 候选池内，以后验收益构造受单席账户份额、仓位、持有期、费用和滑点约束的理论上界，并与同一日 formal 信号克隆做只读对照。它用于区分“候选池没有足够机会”与“候选机会存在但尚未被策略链抓住”。
-  - 固定边界：入口只允许写带运行标识的 research 输出目录；启动时在 CLI 边界装配既有 DI 组合根，再复用正式 offline evaluator。领域服务不得自行 bootstrap；不得写正式计划、账户、offline_eval latest/history、冠军 registry 或任何资金/订单/仓位决策。
-  - 固定读法：只有 `schema_version=candidate_opportunity_boundary_v2_1`、`status=ready` 且 `result.capture_status=ready` 的报告才可读取三组同引擎结果：`oracle` 是候选池后验最优的固定持有上界，`formal_selected_fixed_hold` 是当天实际 formal 选中股票以相同限额固定持有的对照，`formal_signal_clone` 是原正式动态信号克隆。v2.1 优先从冻结计划的 `signals.seat_to_account_position_scale` 继承单席账户比例；无信号日则仅可从同一冻结计划的四席 `seat_state_snapshot` 反推该席账户比例，并把单票、总暴露统一缩放。两处都缺失时报告以 `insufficient_position_limit_alignment` 拒绝生成，不再使用全账户回退。v1/v2 结果未删除，但不得用于 equal-seat 训练优先级或仓位结论。前两者的差值用于定位候选排序/选择损耗，后两者的差值用于定位动态持有、减仓、退出和仓位变化损耗；三者均不是可部署策略或晋级证据。`evaluation_failed`、候选/计划缺失、成熟日不足、席位尺度缺失或 formal 部署不足都只是证据无效，不能被读为 trader、selector 或 RL 表现为零或不合格。
+  - 适用场景：在冻结的某日真实 selector 候选池内，以后验收益构造受单席账户份额、仓位、持有期、费用和滑点约束的理论上界，并与同一日实际 formal 入选股票的同限额固定持有做只读对照。它用于区分“候选池没有足够机会”与“候选机会存在但尚未被策略链抓住”。
+  - 固定边界：入口只允许写带运行标识的 research 输出目录，且必须显式传入与冻结计划同源的 `candidate_snapshot_root`；启动时在 CLI 边界装配既有 DI 组合根，再复用正式 offline evaluator。领域服务不得自行 bootstrap；不得写正式计划、账户、offline_eval latest/history、冠军 registry 或任何资金/订单/仓位决策。
+  - 固定读法：只有 `schema_version=candidate_opportunity_boundary_v2_2`、`status=ready` 且 `result.capture_status=ready` 的报告才可读取两组同引擎固定持有结果：`oracle` 是候选池后验最优的固定持有上界，`formal_selected_fixed_hold` 是当天实际 formal 选中股票以相同限额固定持有的对照。v2.2 优先从冻结计划的 `signals.seat_to_account_position_scale` 继承单席账户比例；无信号日则仅可从同一冻结计划的四席 `seat_state_snapshot` 反推该席账户比例，并把单票、总暴露统一缩放。两处都缺失时报告以 `insufficient_position_limit_alignment` 拒绝生成，不再使用全账户回退。`capture_rate` 的含义固定为实际入选股票固定持有相对 oracle 的选入捕获率；若 `capture_confidence=low_deployment`，表示已有真实成交但平均投入不足 5%，读数只可作为弱诊断，不能单独触发训练、资金、晋级或正式决策。该工具不再生成伪正式 `formal_signal_clone` 或动态持有结论。正式动态链路损耗只能用 `run_light_formal_vs_raw_compare_standard.py`，并直接引用冻结 fair25d 的连续 20 万账户、订单级 formal 结果。v1/v2.1 结果未删除，但不得用于 equal-seat 训练优先级、仓位或动态执行结论。两组结果均不是可部署策略或晋级证据。`evaluation_failed`、候选/计划缺失、成熟日不足、席位尺度缺失或无 fixed-hold 成交都只是证据无效，不能被读为 trader、selector 或 RL 表现为零或不合格。
   - 人话：这不是可执行策略，也不是晋级证据；它只回答现有候选池中理论上是否存在可抓住的收益空间。
 
 - **research local-intent cap（研究专用）**
@@ -245,7 +244,7 @@
   - 适用场景：训练、快速试验、策略归因
   - 关键边界：不直接代表最终真实赚钱结论
   - 固定读法：训练后 `compare_summary` 当前必须显式带上 `evaluation_engine_family=sb3_rollout_env`、`production_reference_engine_family=unified_training_evaluator_real_daily_backtest`；若 `formal_reference_eval.status=not_run`，只能读成“训练尺与正式参考尺尚未桥接完成”，不得把训练 compare score 直接当正式真钱等价分数。
-  - Sidecar 契约：当训练 run 已完成 artifact 保存后，研究链会在对应 `run_dir/formal_reference_eval/` 下生成 `formal_reference_eval_request.json` 与 `trader_rl_serving_registry_override.json`；它们只表示“后续如何用 production_aligned_replay 跑一份 research-only formal reference”，不是已经跑完的正式证据。
+  - Sidecar 契约：当训练 run 已完成 artifact 保存后，研究链会在对应 `run_dir/formal_reference_eval/` 下生成 `formal_reference_eval_request.json` 与 registry override；paired challenger / incumbent 还会各自生成与本 lane registry 一致的 `current_incumbents` 身份快照。两边仍共享同一 selector、25d 窗口与研究账户；快照只用于让计划身份校验对应本 lane，不写正式 registry 或 latest。它们只表示“后续如何用 production_aligned_replay 跑一份 research-only formal reference”，不是已经跑完的正式证据。
   - Sidecar 结果：执行器完成或失败后，会在同目录写入 `formal_reference_eval_result.json`，其中带请求摘要、状态、原因、指标摘要和轨迹路径。批次汇总只在该结果与当前请求的 SHA-256 匹配且状态为 `executed` 时读取它；训练 manifest 保持训练完成时的记录，不被后续研究回放覆盖。
   - 中断恢复：恢复 attempt 必须在 `formal_reference_eval/recovery_attempts/<attempt_id>/` 保留自己的 request、result、计划根和轨迹。CLI 可把通过完整性校验的恢复结果显示为 `recovery_readonly`：其 request SHA、trader / artifact、25 个计划文件、candidate / incumbent 同窗资格都必须匹配；当批次因中断未登记该 repeat 时，CLI 仅可按同一 batch trace ID 增加独立 `recovery_repeat` 行。若 manifest / progress 仍为 running、但恢复证据更新时间已更晚，行状态固定显示 `stale_running_recovery_evidence_newer`，不得伪装为正常运行。它只用于诊断和人工复核，绝不写回 canonical sidecar、manifest、registry 或晋级输入。任一项缺失即 fail-closed，不显示恢复收益。
   - 当前默认收口：该 sidecar request 现在固定走 `alignment_mode=formal-current + horizons=[25]`，用于“单一近期公平窗”的 research formal reference；不要再把它读成 `5/20/60` 多窗 bundle。
@@ -285,9 +284,9 @@
     - 命令：`docker compose exec -T scheduler_iofast sh -lc "python tools/show_rl_training_batch_summary.py --auto-mode formal"`
     - 回答什么：这轮 `quality_gate / evidence_gate / promo / profitability / profitability_after_fee / max_drawdown / turnover_cost_ratio` 怎么样。
     - 人话：先判断"训练成绩单"是否像样，尤其要看手续费后收益和回撤，别只看表面收益。
-  - **第 2 看：正式赚钱证据**
-    - 文件：`runtime_data/trading_plan_offline_eval_last.json`
-    - 回答什么：当前 4 个 trader / team 计划在最新 fair25d 窗口里的自身收益、回撤、换手和有效证据是否足够；`equal_weight` 只在人工显式诊断时作为参照，不是默认主锚点。
+  - **第 2 看：当前冠军 fair25d**
+    - 文件：由 `resolve_current_research_fair25d_evidence(...)` 返回的指纹化 research report。
+    - 回答什么：当前 4 个 trader 在最新 fair25d 窗口里的自身收益、回撤、换手和有效证据是否足够；`equal_weight` 只在人工显式诊断时作为参照，不是默认主锚点。
     - 人话：这是离"真实赚钱"最近的一层，正式业务结论优先看这里，不要先看训练 episode。
   - **第 3 看：是否允许晋级**
     - 文件：`runtime_data/promotion_evidence_last.json`
@@ -320,8 +319,8 @@
     - 先看：`tools/show_rl_training_batch_summary.py`
     - 再看：`traders.<trader>.evaluation_p1`、`evalp1.<trader>`
   - **当前计划相对基线是不是更赚钱？**
-    - 先看：`runtime_data/trading_plan_offline_eval_last.json`
-    - 再看：`runtime_data/trading_plan_offline_eval_history/*.json`
+    - 先看：current fair25d resolver 返回的 fingerprinted research report。
+    - 旧 `trading_plan_offline_eval_last/history` 已退役，不得读取。
   - **这轮结果为什么不能晋级？**
     - 先看：`promotion_decision.reason`
     - 再看：`runtime_data/promotion_evidence_last.json`
@@ -402,13 +401,13 @@
   - 作用：
     - 回答"当前计划/策略相对基线是否更赚钱、是否值得晋级、治理是否建议继续投入"
   - 代表入口：
-    - `runtime_data/trading_plan_offline_eval_last.json`
+    - current fair25d resolver 返回的 fingerprinted research report
     - `runtime_data/promotion_evidence_last.json`
     - `runtime_data/weekly_governance_review_last.json`
     - `runtime_data/governance/walk_forward_governance_report_last.json`
   - 强约束：
     - 正式赚钱结论优先只认这层
-    - 正式 `offline_eval` 若未显式指定 `trader_types`，默认必须同时覆盖 `default/team + stable + trend + opportunistic + explorer`，避免把 team 正式收益证据静默漏掉
+    - current fair25d 必须同时覆盖 `stable + trend + opportunistic + explorer`，并通过同源计划、当前冠军指纹、25d、equal-seat 和 20 万连续账户契约校验；不通过时只报告证据不足。
     - UI / AI 禁止拿训练期 episode 指标替代这层
 
 - 第 2 层：训练 / 研究解释资产（帮助开发调参，不直接给正式结论）
@@ -471,6 +470,7 @@
     - Web 页面：`ICIR选股质量`
   - 当前正式命令：
     - live 快照（最快）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_snapshot.py --source candidate_history_live"`
+    - 冻结 fair25d 当前 selector 的 TopK 后验（只读、不会刷新 latest）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_snapshot.py --source frozen_selector_snapshot --frozen-selector-snapshot-root <fair25d冻结selector目录> --history-only --recent-mature-signal-days 20 --short-mature-signal-days 0"`
     - 训练域全特征快照（更完整）：
       - 先刷新快照卷：`docker compose run --rm -T snapshotter sh -lc "cd /app && python tools/trad_data_unified_snapshot_refresh.py --force"`
       - 再生成：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_snapshot.py --source training_manifest"`
@@ -538,6 +538,8 @@
     - latest 若来自 `candidate_history_live`，最近一版可能暂时缺少 `60d`；这通常表示未来收益窗口还没走满、`sample_days` 不足，不表示 `60d` 被废弃。人话：先看样本窗口，再判断是不是能力缺失。
     - 周度汇总必须区分 `real_weekly` 与 `replay_weekly`，不能混成一个总分
     - `candidate_history_live` 来源更适合回答"当前模型的线上候选排序最近有没有用"；前提是每个候选快照已记录 `stock_selector_version_id / manifest / feature_set_id / prediction_run_id`，且读板严格筛选 current selector 的同版本成熟样本。缺血缘、跨版本混读或样本未成熟时只能显示证据不足。
+    - 固定配方周训刚切换后，`candidate_history_live` 可能尚未积累同版本成熟样本；这时只能明确显示证据不足，禁止把旧版本候选或 current-selector replay 回看冒充线上 OOS。固定配方的自动更新回执应读为 `fixed_recipe_retrain` 时效刷新，不是“新 selector 已打败旧 selector”。
+    - 若正式 current selector 尚未积累同版本 `candidate_history_live`，可显式读取与 fair25d 同源的冻结 selector 快照，生成 `frozen_selector_snapshot` 的 history-only TopK 后验。它必须核验每个快照同一 selector 版本并留存快照根、文件数、SHA256 指纹、日期范围和成熟日数；只回答“冻结的实际已选切片后来如何”，并额外保留每个 trader 自己标签持有期的 TopK 指标，不得刷新 quality latest、周度汇总、因子治理或晋级输入。传入 `--trader-types` 时结果只能包含指定席位，避免诊断批次混入无关席位。该快照没有完整 200 票排序，`Rank IC/IR`、分位 spread、特征组 IC 与相对候选池超额必须显式不可用，禁止填零或借此评价全池排序能力；未成熟 horizon 直接缺席，不得显示为 0 收益。
     - `training_manifest` 来源更适合回答"训练域哪组特征更有解释力"。固定 validation 是版本回归基线；近期成熟后验以最近 20 个成熟信号日为主窗，并在同一快照嵌入最近 12 个成熟信号日短窗预警；二者不得混成一个收益结论。
     - 选股质量主读法分三层：全候选池 IC/IR 只用于发现整体排序反向；可交易候选池上的 IC/IR 是主要排序健康指标；Top10% 与 TopK 的收益、胜率、回撤、相对候选池超额和换手才回答候选是否具有可交易价值。TopK 样本过小，不得单独计算或解释 IC/IR。
     - `candidate_history_live` 若没有完整特征矩阵，`feature_group_ic` 为空是正常边界；要看特征组解释，应改看 `training_manifest` 来源。人话：线上最近候选质量和训练域特征解释，本来就是两种证据，不要强求一份快照同时回答全部问题。
@@ -641,14 +643,14 @@
 ## 2. 交易计划：离线评估（Offline Eval）与治理报告
 
 - 稳定入口：
-  - 离线评估：`zservices/trading/trading_plan_offline_evaluation_service.py`
+  - current fair25d 解析：`resolve_current_research_fair25d_evidence(...)`；底层计算复用 `zservices/trading/trading_plan_offline_evaluation_service.py`，但不得直接把结果写入旧 global latest/history。
   - 成本敏感性与流动性诊断（facts-only、stdout JSON）：`tools/diagnostics/trading_plan_cost_sensitivity.py`
   - 周治理聚合：`tools/diagnostics/weekly_governance_review.py`
   - S1/S3 临时诊断探针：`tools/diagnostics/build_weekly_s1_s3_readonly_probe.py`（暂停推进；仅排查 brief 与 weekly 是否对齐）
   - Walk-forward 摘要：`tools/diagnostics/walk_forward_governance_report.py`
 - 产物（示例；以服务内常量/README 为准）：
+  - current fair25d：resolver 选中的 `runtime_data/production_aligned_replay_history__<runtime_channel>/offline_eval_reports/*.json`
   - `runtime_data/governance/walk_forward_governance_report_last.json`（+ history）
-  - `runtime_data/trading_plan_offline_eval_last.json`（+ history）
   - `runtime_data/tmp/weekly_s1_s3_readonly_probe_last.json`（+ history；临时诊断，不替代 `trading_plan_brief_last.json` 或 weekly 正式 latest）
 - 口径边界：
   - 可复现入口：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/trading_plan_cost_sensitivity.py --window-end <YYYY-MM-DD>"`。该命令只读 `reports/trader_plans`、交易日历与日线行情；结果只写 stdout，调用方需要留档时自行重定向到隔离位置，不得写入正式 `runtime_data` latest/history。
@@ -657,7 +659,7 @@
   - `zcore.execution.realistic_slippage_model.VolumeBasedSlippageModel` 是遗留名称的可选 PaperTrading 订单名义金额平方根压力模型：实现不读取 `market_data` 的成交量或成交额，不能称为成交量/流动性滑点模型，也不是当前正式 offline_eval 的成本实现。不得用它的名称或参数宣称已完成成交量校准。
   - "off vs shadow/apply"的对照应从 SSOT 报告读取，而不是手工截图/口头结论
   - team gate 的 diagnostics：resolved current formal team plan 的 `diagnostics.team_gate`（常见文件名固定优先读 `trading_plan_final.json`；历史目录若仍看到 `default`，只表示已退役历史物理文件事实，见 `docs/howto/team_gate_replay.md`）
-  - 正式赚钱结论只认：`offline_eval` 的 `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，再配合 `execution_diagnostics.cost.turnover` 读代价；缺值允许透传为 `None`，禁止在证据/UI 层自己再算一份。
+  - 当前冠军赚钱结论只认同源 fair25d report 的 `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，再配合 `execution_diagnostics.cost.turnover` 读代价；缺值允许透传为 `None`，禁止在证据/UI 层自己再算一份。
   - 同 universe `equal_weight` 默认不再自动生成；需要诊断时必须人工显式启用，产物中的 `baselines.equal_weight.diagnostic_only=true` 不得读成资金权重主证据。
   - `weekly_s1_s3_readonly_probe` 已降级为临时诊断：默认继续看 `trading_plan_brief_last.json` 的 `market_breadth_crosscheck / stable_env_shadow_summary`；只有排查"brief 已新但 weekly 仍旧"时才使用该探针。禁止把它当成正式 weekly 刷新、review_case_pack 上游、UI 长期入口、调参、仓位或模型接线证据。
   - 自 `2026-03-21` 起，若统一评估主链已提供 `profitability_after_fee / turnover_cost_ratio / profitable_month_ratio_20d` 等补充指标，可以作为"更贴真钱的人话读板"参考；但它们仍是对 `offline_eval + promotion_evidence + phase25` 的补强，不替代正式放行结论。
@@ -812,6 +814,7 @@
       - 人话：防止把 `same_pool/new_pool` 诊断配置误当成正式周训练入口，导致夜跑口径脑裂
   - 当前正式优化身份证：`optimization_context / optimization_lane / optimization_pack_id / compare_baseline_run_id / compare_baseline_as_of_date`
     - 正式 `registry_write_gate` 只允许把同一当前窗口 paired replay 的 challenger 与 baseline 比较写入冠军表。incumbent 的训练日期可以更早；若 baseline 仍是旧窗口 summary、sidecar 未执行或 replay 日期不一致，必须阻断并留痕 `compare_baseline_as_of_date_mismatch`
+  - Optuna 研究赢家进入正式 challenger 时，必须用 `--frozen-optuna-summary-path`。入口会读取赢家自己的 training manifest，冻结有效的算法、奖励、训练预算、候选池规模、observation/action/env 契约和 selector 身份；若源 manifest 缺失或不完整则 fail-closed。运行时不得再由正式默认 reward pack 覆盖这份冻结配置，manifest 会记录源路径与 SHA-256，保证研究结果与正式复现可核对。
   - 当前正式同池对照身份证：`selection_reuse_run_id / selection_reuse_required / selection_reuse_summary_line`
     - 人话：以后看正式训练结果，不只知道"这轮是续训还是冷启动"，还要知道"这轮到底属于哪组优化实验、拿谁做对照、是否与 control 复用了同一批候选股票"
   - `shadow_reset_candidate` 只做观察 challenger，不直接覆盖 incumbent registry，且自 `2026-03-24` 起仅允许通过显式诊断工具触发；正式 `config/training_schedule.json` 不再保留 `shadow_reset_*` 开关族

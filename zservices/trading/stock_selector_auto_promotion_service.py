@@ -161,6 +161,38 @@ def _feature_cols_by_trader(payload: Mapping[str, object]) -> JsonDict:
     return {}
 
 
+def _fixed_recipe_semantic_contract(payload: Mapping[str, object]) -> JsonDict:
+    """Extract immutable training semantics without treating rolling dates as a recipe change."""
+    snapshot = _as_dict(payload.get("training_parameter_snapshot"))
+    return {
+        "split_protocol": str(snapshot.get("split_protocol") or payload.get("split_protocol") or "").strip(),
+        "deployment_split_role": str(
+            snapshot.get("deployment_split_role") or payload.get("deployment_split_role") or ""
+        ).strip(),
+    }
+
+
+def _current_metadata_with_manifest_semantics(current_metadata: Mapping[str, object]) -> JsonDict:
+    """Read a legacy registry manifest only when its semantic contract was not persisted yet."""
+    metadata = dict(current_metadata)
+    if all(_fixed_recipe_semantic_contract(metadata).values()):
+        return metadata
+    manifest_path = Path(str(metadata.get("manifest_path") or "").strip())
+    if not manifest_path.is_file():
+        return metadata
+    try:
+        loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return metadata
+    if not isinstance(loaded, dict):
+        return metadata
+    semantics = _fixed_recipe_semantic_contract(loaded)
+    for field, value in semantics.items():
+        if value and not str(metadata.get(field) or "").strip():
+            metadata[field] = value
+    return metadata
+
+
 def _universe_policy_change_gate(
     *,
     manifest: Mapping[str, object],
@@ -259,11 +291,11 @@ def _prequential_oos_gate(
     # Backward-compatible full-pass evidence predates per-trader eligibility.
     if status == "passed" and not eligible:
         eligible = set(REQUIRED_TRADERS)
-    ready = (
-        folds >= 4
-        and status in {"passed", "partial_passed"}
-        and bool(targets)
-        and targets.issubset(eligible)
+    fixed_recipe_retrain = status == "fixed_recipe_retrain_ready"
+    fixed_identity_confirmed = bool(payload.get("fixed_recipe_identity_confirmed"))
+    ready = bool(targets) and targets.issubset(eligible) and (
+        (fixed_recipe_retrain and fixed_identity_confirmed)
+        or (folds >= 4 and status in {"passed", "partial_passed"})
     )
     return {
         "ready": bool(ready),
@@ -272,7 +304,58 @@ def _prequential_oos_gate(
         "evidence_id": str(payload.get("evidence_id") or ""),
         "target_trader_types": sorted(targets),
         "promotion_eligible_traders": sorted(eligible),
-        "reason": "passed" if ready else ("missing" if not payload else "not_passed_or_insufficient_folds_or_targets"),
+        "reason": (
+            "fixed_recipe_retrain_ready"
+            if ready and fixed_recipe_retrain
+            else ("passed" if ready else ("missing" if not payload else "not_passed_or_insufficient_folds_or_targets"))
+        ),
+    }
+
+
+def _fixed_recipe_retrain_contract_gate(
+    *,
+    manifest: Mapping[str, object],
+    current_metadata: Mapping[str, object],
+    evidence: Mapping[str, object] | None,
+) -> JsonDict:
+    payload = _as_dict(evidence)
+    if str(payload.get("status") or "").strip() != "fixed_recipe_retrain_ready":
+        return {"ready": True, "reason": "not_fixed_recipe_retrain", "changed_fields": []}
+
+    fields = (
+        "feature_set_version",
+        "label_family_version",
+        "training_profile_id",
+    )
+    changed = [field for field in fields if manifest.get(field) != current_metadata.get(field)]
+    candidate_semantics = _fixed_recipe_semantic_contract(manifest)
+    incumbent_semantics = _fixed_recipe_semantic_contract(current_metadata)
+    changed.extend(
+        field
+        for field in candidate_semantics
+        if candidate_semantics[field] != incumbent_semantics[field]
+    )
+    model_rows = manifest.get("models")
+    successful_models = {
+        str(model.get("trader_type") or "").strip().lower(): model
+        for model in (model_rows if isinstance(model_rows, (list, tuple)) else [])
+        if isinstance(model, Mapping)
+        and bool(model.get("success"))
+        and str(model.get("trader_type") or "").strip()
+    }
+    for field in ("label_version_by_trader", "feature_scope_by_trader"):
+        candidate_value = manifest.get(field)
+        if not isinstance(candidate_value, Mapping):
+            candidate_value = {
+                trader_type: str(model.get(field.removesuffix("_by_trader")) or "")
+                for trader_type, model in successful_models.items()
+            }
+        if candidate_value != current_metadata.get(field):
+            changed.append(field)
+    return {
+        "ready": not changed,
+        "reason": "unchanged_contract" if not changed else "fixed_recipe_retrain_requires_unchanged_contract",
+        "changed_fields": changed,
     }
 
 
@@ -341,16 +424,22 @@ def auto_promote_stock_selector_manifest(
         prequential_oos_evidence,
         target_trader_types=target_traders or set(REQUIRED_TRADERS),
     )
-    current_metadata = _dict_at(current_before, "metadata")
+    current_metadata = _current_metadata_with_manifest_semantics(_dict_at(current_before, "metadata"))
     universe_policy_gate = _universe_policy_change_gate(
         manifest=manifest_payload,
         current_metadata=current_metadata,
         prequential_oos_evidence=prequential_oos_evidence,
     )
+    fixed_recipe_contract_gate = _fixed_recipe_retrain_contract_gate(
+        manifest=manifest_payload,
+        current_metadata=current_metadata,
+        evidence=prequential_oos_evidence,
+    )
     gate = {
         "structural_ready": not missing_traders,
         "prequential_oos_ready": bool(prequential_gate["ready"]),
         "universe_policy_ready": bool(universe_policy_gate["ready"]),
+        "fixed_recipe_contract_ready": bool(fixed_recipe_contract_gate["ready"]),
         "required_traders": list(required_traders),
         "target_trader_types": sorted(target_traders),
         "successful_traders": successful_traders,
@@ -372,14 +461,23 @@ def auto_promote_stock_selector_manifest(
         "model_dir_argument": str(model_dir),
     }
 
-    if not gate["structural_ready"] or not gate["prequential_oos_ready"] or not gate["universe_policy_ready"]:
+    if (
+        not gate["structural_ready"]
+        or not gate["prequential_oos_ready"]
+        or not gate["universe_policy_ready"]
+        or not gate["fixed_recipe_contract_ready"]
+    ):
         block_reason = (
             "missing_successful_traders"
             if not gate["structural_ready"]
             else (
                 "prequential_oos_evidence_not_ready"
                 if not gate["prequential_oos_ready"]
-                else str(universe_policy_gate["reason"])
+                else (
+                    str(universe_policy_gate["reason"])
+                    if not gate["universe_policy_ready"]
+                    else str(fixed_recipe_contract_gate["reason"])
+                )
             )
         )
         decision = {
@@ -464,6 +562,7 @@ def auto_promote_stock_selector_manifest(
         "prequential_oos_evidence": dict(prequential_oos_evidence or {}),
         "prequential_oos_gate": prequential_gate,
         "universe_policy_gate": universe_policy_gate,
+        "fixed_recipe_contract_gate": fixed_recipe_contract_gate,
         "recent_window": recent_window,
         "version_change": version_change,
         "current_before": current_before,

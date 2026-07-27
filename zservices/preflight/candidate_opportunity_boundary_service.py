@@ -227,17 +227,6 @@ def _blank_plan(*, day: str, trader_type: str, signals: JsonRows, base: Mapping[
     }
 
 
-def _copy_formal_signal_plan(*, base: Mapping[str, object], day: str, trader_type: str) -> JsonDict:
-    signals: JsonRows = []
-    for row in _rows(base.get("signals")):
-        item = _dict(row)
-        symbol = str(item.get("symbol") or "").strip()
-        weight = _float(item.get("target_position"), default=0.0)
-        if symbol and weight > 0.0:
-            signals.append({"symbol": symbol, "target_position": float(weight)})
-    return _blank_plan(day=day, trader_type=trader_type, signals=signals, base=base)
-
-
 def _positive_signal_symbols(plan_payload: Mapping[str, object]) -> list[str]:
     """Return the actual formal selections for one day without reading orders."""
     symbols: list[str] = []
@@ -420,9 +409,8 @@ def generate_candidate_opportunity_boundary_report(
     research_root = Path(output_root) / run_key
     oracle_plan_root = research_root / "oracle_plans"
     formal_selected_fixed_root = research_root / "formal_selected_fixed_hold"
-    formal_plan_root = research_root / "formal_signal_clone"
     report: JsonDict = {
-        "schema_version": "candidate_opportunity_boundary_v2_1",
+        "schema_version": "candidate_opportunity_boundary_v2_2",
         "generated_at": _utc_now_iso(),
         "read_only": True,
         "research_only": True,
@@ -526,30 +514,12 @@ def generate_candidate_opportunity_boundary_report(
             signals=formal_selected_signals,
             base=base,
         )
-        formal_payload = (
-            _copy_formal_signal_plan(base=base, day=day, trader_type=trader)
-            if day in base_by_day
-            else _blank_plan(day=day, trader_type=trader, signals=[], base=base)
-        )
         _write_json(_plan_path(oracle_plan_root, day, trader), oracle_payload)
         _write_json(_plan_path(formal_selected_fixed_root, day, trader), formal_selected_payload)
-        _write_json(_plan_path(formal_plan_root, day, trader), formal_payload)
 
     horizon = len(run_days)
     oracle_eval = generate_trading_plan_offline_evaluation_report(
         plan_root=oracle_plan_root.as_posix(),
-        window_end=f"{run_days[-1][:4]}-{run_days[-1][4:6]}-{run_days[-1][6:]}",
-        trader_types=[trader],
-        horizons=[horizon],
-        initial_capital=float(initial_capital),
-        write=False,
-        write_last=False,
-        write_history=False,
-        cleanup_history=False,
-        alignment_mode="research-opportunity-boundary",
-    )
-    formal_eval = generate_trading_plan_offline_evaluation_report(
-        plan_root=formal_plan_root.as_posix(),
         window_end=f"{run_days[-1][:4]}-{run_days[-1][4:6]}-{run_days[-1][6:]}",
         trader_types=[trader],
         horizons=[horizon],
@@ -573,50 +543,49 @@ def generate_candidate_opportunity_boundary_report(
         alignment_mode="research-opportunity-boundary",
     )
     oracle_metrics = _metrics(oracle_eval, trader, horizon)
-    formal_metrics = _metrics(formal_eval, trader, horizon)
     formal_selected_fixed_metrics = _metrics(formal_selected_fixed_eval, trader, horizon)
     oracle_failure = _evaluation_failure(oracle_metrics)
-    formal_failure = _evaluation_failure(formal_metrics)
     formal_selected_fixed_failure = _evaluation_failure(formal_selected_fixed_metrics)
     oracle_return = _float(oracle_metrics.get("total_return"), default=0.0)
-    formal_return = _float(formal_metrics.get("total_return"), default=0.0)
     formal_selected_fixed_return = _float(formal_selected_fixed_metrics.get("total_return"), default=0.0)
-    formal_execution = _dict(formal_metrics.get("execution_diagnostics"))
-    formal_cash_utilization = _dict(formal_execution.get("cash_utilization"))
-    formal_avg_invested = _float(formal_cash_utilization.get("avg_invested_ratio"), default=0.0)
-    formal_trade_count = int(_float(formal_metrics.get("trade_count"), default=0.0))
+    formal_selected_execution = _dict(formal_selected_fixed_metrics.get("execution_diagnostics"))
+    formal_selected_cash_utilization = _dict(formal_selected_execution.get("cash_utilization"))
+    formal_selected_avg_invested = _float(formal_selected_cash_utilization.get("avg_invested_ratio"), default=0.0)
+    formal_selected_trade_count = int(_float(formal_selected_fixed_metrics.get("trade_count"), default=0.0))
     capture_status = "ready"
-    if oracle_failure or formal_failure or formal_selected_fixed_failure:
+    capture_confidence = "normal"
+    if oracle_failure or formal_selected_fixed_failure:
         capture_status = "evaluation_failed"
-    elif formal_avg_invested < 0.05 or formal_trade_count <= 0:
-        capture_status = "insufficient_formal_deployment"
+    elif formal_selected_trade_count <= 0:
+        capture_status = "insufficient_selected_fixed_hold_deployment"
     elif oracle_return <= 0.0:
         capture_status = "nonpositive_oracle_bound"
-    if oracle_failure or formal_failure or formal_selected_fixed_failure:
+    elif formal_selected_avg_invested < 0.05:
+        # A real but lightly deployed fixed-hold control remains useful as weak evidence.
+        capture_confidence = "low_deployment"
+    if oracle_failure or formal_selected_fixed_failure:
         report["status"] = "evaluation_failed"
     report["result"] = {
         "oracle": oracle_metrics,
         "formal_selected_fixed_hold": formal_selected_fixed_metrics,
-        "formal_signal_clone": formal_metrics,
         "capture_status": capture_status,
+        "capture_confidence": capture_confidence,
         "capture_rate": (
-            formal_return / oracle_return
-            if capture_status == "ready" and oracle_return > 0.0
-            else None
-        ),
-        "selection_capture_rate": (
             formal_selected_fixed_return / oracle_return
             if capture_status == "ready" and oracle_return > 0.0
             else None
         ),
-        "dynamic_execution_retention_rate": (
-            formal_return / formal_selected_fixed_return
-            if capture_status == "ready" and formal_selected_fixed_return > 0.0
-            else None
-        ),
-        "formal_deployment": {
-            "avg_invested_ratio": formal_avg_invested,
-            "trade_count": formal_trade_count,
+        "capture_rate_semantics": "actual_formal_selected_symbols_fixed_hold_div_oracle",
+        "fixed_hold_deployment": {
+            "avg_invested_ratio": formal_selected_avg_invested,
+            "trade_count": formal_selected_trade_count,
+        },
+        "downstream_dynamic_attribution": {
+            "status": "not_evaluated_by_opportunity_boundary",
+            "reason": (
+                "正式动态链路必须从同源 fair25d 的连续账户和订单级结果读取；"
+                "请使用 run_light_formal_vs_raw_compare_standard.py。"
+            ),
         },
         "position_limit_alignment": {
             "status": "ok",
@@ -628,7 +597,6 @@ def generate_candidate_opportunity_boundary_report(
         "evaluation_failures": {
             "oracle": oracle_failure or None,
             "formal_selected_fixed_hold": formal_selected_fixed_failure or None,
-            "formal_signal_clone": formal_failure or None,
         },
         "selected_row_count": len(selected_rows),
         "selected_rows_sample": selected_rows[:30],
@@ -636,7 +604,6 @@ def generate_candidate_opportunity_boundary_report(
         "evaluation_window_end": f"{run_days[-1][:4]}-{run_days[-1][4:6]}-{run_days[-1][6:]}",
         "oracle_plan_root": oracle_plan_root.as_posix(),
         "formal_selected_fixed_hold_root": formal_selected_fixed_root.as_posix(),
-        "formal_signal_clone_root": formal_plan_root.as_posix(),
     }
     _write_json(research_root / "summary.json", report)
     return report

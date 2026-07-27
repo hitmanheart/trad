@@ -721,6 +721,23 @@ def _build_trader_weight_rows(
         }
         perf = _as_dict(performance.get(trader))
         if perf:
+            evidence_status = str(perf.get("effective_25d_evidence_status") or "ok").strip().lower()
+            signal_days = _to_float_or_none(perf.get("days_with_any_signal"))
+            if evidence_status != "ok":
+                evidence_hint = "证据不足"
+                if signal_days is not None:
+                    evidence_hint += f"（{int(signal_days)}/25有效信号日）"
+                row.update(
+                    {
+                        "25d收益": evidence_hint,
+                        "25d回撤": "-",
+                        "25d胜率": "-",
+                        "25d交易数": None,
+                        "训练提醒": evidence_hint,
+                    }
+                )
+                rows.append(row)
+                continue
             total_return = _to_float_or_none(perf.get("total_return"))
             max_drawdown = _to_float_or_none(perf.get("max_drawdown"))
             win_rate = _to_float_or_none(perf.get("win_rate"))
@@ -829,18 +846,25 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
         result = _as_dict(results.get(f"{trader}__25"))
         candidate = _as_dict(result.get("candidate"))
         metrics = _as_dict(candidate.get("metrics"))
-        if not metrics:
-            continue
+        evidence = _as_dict(result.get("effective_25d_evidence"))
         if not window_start:
             window_start = str(result.get("window_start") or "")
         if not window_end:
             window_end = str(result.get("window_end") or "")
+        if not metrics:
+            by_trader[trader] = {
+                "effective_25d_evidence_status": str(evidence.get("status") or "missing"),
+                "days_with_any_signal": evidence.get("days_with_any_signal"),
+            }
+            continue
         by_trader[trader] = {
             "total_return": metrics.get("total_return"),
             "max_drawdown": metrics.get("max_drawdown"),
             "win_rate": metrics.get("win_rate"),
             "sharpe_ratio": metrics.get("sharpe_ratio"),
             "trade_count": metrics.get("trade_count"),
+            "effective_25d_evidence_status": str(evidence.get("status") or "ok"),
+            "days_with_any_signal": evidence.get("days_with_any_signal"),
         }
     alerts = [
         trader
@@ -858,6 +882,34 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
     }
 
 
+def _load_current_champion_fair25d_performance(*, as_of_date: str) -> JsonDict:
+    """Load current-champion performance from the validated fair25d resolver only."""
+    try:
+        from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+            resolve_current_research_fair25d_evidence,
+        )
+
+        source = resolve_current_research_fair25d_evidence(
+            as_of_date=str(as_of_date or ""),
+            trader_types=list(_EXPECTED_TRADER_TYPES),
+            horizon=25,
+            primary_reason="trading_plan_page_current_champion_readout",
+        )
+    except TRADING_PLAN_UI_RECOVERABLE_EXCEPTIONS:
+        return {"status": "missing", "reason": "current_fair25d_resolver_error", "by_trader": {}}
+    if str(source.get("status") or "") != "ok":
+        return {
+            "status": str(source.get("status") or "missing"),
+            "reason": str(source.get("reason") or "current_fair25d_missing"),
+            "by_trader": {},
+            "source": source,
+        }
+    report = _load_fair25d_performance_from_report(str(source.get("offline_eval_report_path") or ""))
+    report["source"] = source
+    report["evidence_source"] = "research_current_incumbents_fair25d"
+    return report
+
+
 def _load_latest_arbitration_weight_snapshot() -> JsonDict:
     payload = _try_read_json_dict(Path("runtime_data") / "trading_plan_arbitration_weights_last.json")
     if not isinstance(payload, dict) or not payload:
@@ -867,7 +919,9 @@ def _load_latest_arbitration_weight_snapshot() -> JsonDict:
         return {}
     meta = _as_dict(payload.get("meta"))
     report_path = str(meta.get("report_path") or "")
-    fair25d = _load_fair25d_performance_from_report(report_path)
+    fair25d = _load_current_champion_fair25d_performance(
+        as_of_date=str(payload.get("as_of_date") or payload.get("window_end") or "")
+    )
     performance_by_trader = _as_dict(fair25d.get("by_trader"))
     return {
         "weights": weights,

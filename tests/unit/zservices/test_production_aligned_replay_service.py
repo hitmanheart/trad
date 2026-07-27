@@ -411,6 +411,13 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
 
     assert report["status"] == "ok"
     results = _require_json_dict(report["results"])
+    frozen_inputs = _require_json_dict(results["frozen_replay_input_digests"])
+    assert _require_json_dict(frozen_inputs["selector_snapshot"])["status"] == "ok"
+    assert _require_json_dict(frozen_inputs["account_seed"])["status"] == "ok"
+    request_payload = _require_json_dict(report["request"])
+    assert request_payload["selector_snapshot_content_digest"]
+    assert request_payload["account_seed_content_digest"]
+    assert report["request_fingerprint"]
     backfill = _require_json_dict(results["backfill"])
     effective_plan_root = str(results["effective_plan_root"])
     assert effective_plan_root.startswith(str(generated_root).replace("\\", "/"))
@@ -724,6 +731,29 @@ def test_production_aligned_replay_rebuild_all_with_frozen_incumbent_overrides(
     cfg = generate_calls[0]["config"]
     assert cfg is not None
     assert str(cfg.trader_rl_serving_registry_path) == str(override_registry_path.as_posix())
+
+
+def test_load_current_incumbents_snapshot_override_accepts_completed_replay_artifact(tmp_path: Path) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    snapshot = {
+        "stock_selector": {"status": "ok", "version_id": "selector_old"},
+        "rl_incumbents": {"status": "ok", "by_trader": {}},
+    }
+    replay_path = tmp_path / "completed_replay.json"
+    replay_path.write_text(
+        json.dumps({"status": "ok", "results": {"current_incumbents_snapshot": snapshot}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    loaded, diagnostic = svc._load_current_incumbents_snapshot_override(
+        override_path=str(replay_path),
+        runtime_channel="research_selector_ab",
+    )
+
+    assert loaded == snapshot
+    assert diagnostic["status"] == "loaded"
+    assert diagnostic["snapshot_source"] == "replay_results"
 
 
 def test_production_aligned_replay_blocks_trading_policy_override_on_official_channel(tmp_path: Path) -> None:
@@ -1479,6 +1509,57 @@ def test_production_aligned_replay_rebuild_all_treats_empty_account_snapshot_as_
     assert report["reason"] == "no_complete_plan_days_in_range"
     assert called == []
     assert _require_json_path(report["results"], "backfill")["days_with_missing_account_snapshot"] == 1
+
+
+def test_production_aligned_replay_reports_missing_selector_snapshots_before_identity_check(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    runtime_dir = tmp_path / "runtime_data"
+    snapshot_root = tmp_path / "missing_snapshots"
+    generated_root = tmp_path / "generated"
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    day = "2026-01-05"
+    write_valid_account_snapshots(runtime_dir, [day])
+
+    class _Calendar:
+        def get_trading_days(self, *, start_date: str, end_date: str):
+            return SimpleNamespace(trading_days=[day], error_message=None)
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _Calendar())
+    monkeypatch.setattr(svc, "RUNTIME_DIR", runtime_dir)
+    monkeypatch.setattr(
+        svc,
+        "_build_current_incumbents_snapshot",
+        lambda trader_types: {
+            "stock_selector": {"status": "ok", "model_paths": {"stable": "ok"}},
+            "rl_incumbents": {"status": "ok", "by_trader": {}},
+        },
+    )
+    monkeypatch.setattr(svc, "_validate_current_incumbents", lambda snapshot: [])
+    monkeypatch.setattr(svc, "LOCK_PATH", tmp_path / "locks" / "production_replay.lock")
+    monkeypatch.setattr(svc, "RUNTIME_STATUS_PATH", tmp_path / "runtime" / "status.json")
+    monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "runtime" / "last.json")
+    monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "runtime" / "history")
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date=day,
+        end_date=day,
+        trader_types=["default", "stable"],
+        replay_mode="rebuild_all_with_current_incumbents",
+        snapshot_root=str(snapshot_root),
+        account_snapshot_root=str(runtime_dir / "accounting"),
+        generated_plan_root_base=str(generated_root),
+        write_reports=False,
+        write_history=False,
+    )
+
+    assert report["status"] == "error"
+    assert report["reason"] == "rebuild_all_selector_snapshots_missing"
+    guard = _require_json_path(report["results"], "rebuild_all_snapshot_guard")
+    assert guard["missing_snapshot_day_count"] == 1
 
 
 def test_production_aligned_replay_marks_incomplete_formal_current_fair25d_as_not_replaceable(

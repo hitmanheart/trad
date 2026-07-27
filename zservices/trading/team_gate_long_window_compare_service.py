@@ -232,9 +232,13 @@ class _SelectionRunnerContext:
     universe: list[str]
     data_manager: _MarketDataManager
     stock_pool: DataFrame | None
+    stock_pool_manager: object | None
+    stock_pool_by_as_of: dict[str, DataFrame]
+    stock_pool_source_by_as_of: dict[str, str]
     selector_cache: JsonDict
     selector_config: JsonDict
     selector_version_id: str
+    candidate_generation_config_override: JsonDict | None
 
 
 def _symbols_from_stock_pool(stock_pool: object | None) -> list[str]:
@@ -289,6 +293,7 @@ def _build_selection_runner_context(
     stock_pool_factory: StockPoolManagerFactoryLike | None = None,
     selector_config_override: Mapping[str, object] | None = None,
     selector_version_id_override: str | None = None,
+    candidate_generation_config_override: Mapping[str, object] | None = None,
 ) -> _SelectionRunnerContext:
     from config import get_config_value
     from share.contracts.symbol_service_contracts import SymbolServiceConfig, SymbolSource
@@ -310,13 +315,17 @@ def _build_selection_runner_context(
     data_manager = dm_factory.get_instance(source="local")
 
     stock_pool = None
+    stock_pool_manager: object | None = None
     try:
         factory = _get_stock_pool_factory(stock_pool_factory)
         spm = factory.get_stock_pool_manager(config_manager=None)
+        stock_pool_manager = spm
         if not spm.is_initialized:
             spm.initialize()
-        stock_pool = spm.get_stock_pool()
         if not universe:
+            # Normal replay obtains its universe from the symbol SSOT. Only the
+            # compatibility fallback needs a current pool before a date is known.
+            stock_pool = spm.build_stock_pool()
             universe = _symbols_from_stock_pool(stock_pool)
     except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as exc:  # pragma: no cover
         logger.warning("Team Gate stock pool 初始化失败，回退到 SSOT universe 截断: %s [trace_id=%s]", exc, trace_id)
@@ -347,9 +356,17 @@ def _build_selection_runner_context(
         universe=universe,
         data_manager=data_manager,
         stock_pool=stock_pool,
+        stock_pool_manager=stock_pool_manager,
+        stock_pool_by_as_of={},
+        stock_pool_source_by_as_of={},
         selector_cache={},
         selector_config=dict(selector_config),
         selector_version_id=str(selector_version_id),
+        candidate_generation_config_override=(
+            dict(candidate_generation_config_override)
+            if isinstance(candidate_generation_config_override, Mapping) and candidate_generation_config_override
+            else None
+        ),
     )
 
 
@@ -364,6 +381,123 @@ def _topk_ssot_stage1(*, trader_type: str) -> int:
     if tt == "explorer":
         return 30
     return 20
+
+
+def _resolve_stock_pool_for_as_of(
+    *,
+    runner_ctx: _SelectionRunnerContext,
+    as_of_date: str,
+) -> object | None:
+    """Build one point-in-time Layer-1 pool per replay day, then reuse it per seat."""
+    key = str(as_of_date)
+    cached = runner_ctx.stock_pool_by_as_of.get(key)
+    if cached is not None:
+        return cached
+    build_pool = getattr(runner_ctx.stock_pool_manager, "build_stock_pool", None)
+    if not callable(build_pool):
+        return None
+    stock_pool = build_pool(as_of_date=key)
+    runner_ctx.stock_pool_by_as_of[key] = stock_pool
+    source_by_as_of = getattr(runner_ctx, "stock_pool_source_by_as_of", None)
+    if isinstance(source_by_as_of, dict):
+        source_by_as_of[key] = "stock_pool_manager.build_stock_pool(as_of_date)"
+    return stock_pool
+
+
+def _build_historical_replay_stock_pool(
+    *,
+    runner_ctx: _SelectionRunnerContext,
+    as_of_date: str,
+) -> tuple[object | None, JsonDict]:
+    """Rebuild a missing historical Layer-1 pool from date-aligned raw facts only."""
+    try:
+        import pandas as pd
+
+        from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
+            SSOTRankerDatasetConfig,
+            _build_historical_stock_pool_evaluator,
+        )
+    except ImportError as exc:  # pragma: no cover
+        return None, {"status": "rejected", "reason": f"historical_pool_import_error:{exc}"}
+
+    manager = runner_ctx.stock_pool_manager
+    yyyymmdd = str(as_of_date).replace("-", "")[:8]
+    if manager is None or len(yyyymmdd) != 8:
+        return None, {"status": "rejected", "reason": "historical_pool_context_unavailable"}
+    try:
+        daily_dir = manager._get_unified_stock_daily_dir()
+        paths = manager._list_snapshot_files(
+            directory=daily_dir,
+            suffix="stock_daily",
+            end_yyyymmdd=yyyymmdd,
+        )
+        current = next((path for path in reversed(paths) if path.name[:8] == yyyymmdd), None)
+        if current is None:
+            return None, {"status": "rejected", "reason": "historical_pool_daily_snapshot_missing"}
+        evaluator, readiness = _build_historical_stock_pool_evaluator(
+            cfg=SSOTRankerDatasetConfig(
+                end_yyyymmdd=yyyymmdd,
+                universe_policy_id="historical_stock_pool_v1",
+            ),
+            daily_paths_before_window=[path for path in paths if path.name < current.name],
+            daily_paths_in_window=[current],
+        )
+        if evaluator is None:
+            return None, {"status": "rejected", "reason": str(readiness.get("reason") or "historical_pool_not_ready")}
+        day_frame = pd.read_csv(current, usecols=["symbol", "amount", "close"])
+        eligible_symbols, membership = evaluator.eligible_symbols(
+            df_day=day_frame,
+            as_of_yyyymmdd=yyyymmdd,
+        )
+        if not eligible_symbols:
+            return None, {"status": "rejected", "reason": "historical_pool_empty", "membership": membership}
+        features = manager._compute_local_market_features(
+            symbols=sorted(eligible_symbols),
+            as_of_yyyymmdd=yyyymmdd,
+        )
+        if features is None or features.empty or "symbol" not in features.columns:
+            return None, {"status": "rejected", "reason": "historical_pool_features_unavailable", "membership": membership}
+        pool = features[features["symbol"].astype(str).isin(eligible_symbols)].copy()
+        if pool.empty:
+            return None, {"status": "rejected", "reason": "historical_pool_features_empty", "membership": membership}
+        stock_behavior_diag: JsonDict = {"status": "not_available"}
+        try:
+            from zservices.data.stock_behavior_runtime import (
+                STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS,
+                load_stock_behavior_daily_frame,
+            )
+
+            behavior_frame, stock_behavior_diag = load_stock_behavior_daily_frame(trade_date=yyyymmdd)
+            if isinstance(behavior_frame, pd.DataFrame) and not behavior_frame.empty and "symbol" in behavior_frame.columns:
+                behavior = behavior_frame.copy()
+                behavior["symbol"] = behavior["symbol"].astype(str)
+                missing_columns = [
+                    column
+                    for column in STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS
+                    if column not in pool.columns and column in behavior.columns
+                ]
+                keep_cols = [
+                    column
+                    for column in ("symbol", *missing_columns)
+                    if column in behavior.columns
+                ]
+                if len(keep_cols) > 1:
+                    pool = pool.merge(behavior.loc[:, keep_cols], on="symbol", how="left")
+        except (ImportError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
+            stock_behavior_diag = {
+                "status": "unavailable",
+                "reason": f"{type(exc).__name__}:{exc}",
+            }
+        return pool, {
+            "status": "ok",
+            "source": "historical_stock_pool_v1_replay_adapter",
+            "policy_version": "historical_stock_pool_v1",
+            "membership": membership,
+            "readiness": readiness,
+            "stock_behavior": stock_behavior_diag,
+        }
+    except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
+        return None, {"status": "rejected", "reason": f"historical_pool_build_error:{type(exc).__name__}"}
 
 
 def _try_get_local_stock_daily_max_date_yyyymmdd() -> str | None:
@@ -407,6 +541,9 @@ def _run_sl_selection(
     try:
         from share.contracts.candidate_generation_contracts import CandidateGenerationRequest
         from strategies.stock_selector import create_stock_selector
+        from zservices.trading.candidate_generation_config.index_service import (
+            load_effective_candidate_generation_config,
+        )
         from zservices.trading.candidate_generation_service import generate_candidates_by_trader
         from zservices.trading.stock_selection_service import (
             build_stock_selection_request,
@@ -431,6 +568,7 @@ def _run_sl_selection(
         return {"success": False, "error": "empty_universe", "selected_symbols": []}
 
     candidate_universe: list[str] = []
+    stock_pool_source = "stock_pool_manager.build_stock_pool(as_of_date)"
     try:
         req_cg = CandidateGenerationRequest(
             as_of_date=str(as_of_date),
@@ -440,20 +578,69 @@ def _run_sl_selection(
             market_env=None,
             trace_id=str(trace_id),
         )
-        if ctx.stock_pool is not None:
-            cg_res = generate_candidates_by_trader(req_cg, stock_pool=ctx.stock_pool, config={})
+        stock_pool = _resolve_stock_pool_for_as_of(
+            runner_ctx=ctx,
+            as_of_date=str(as_of_date),
+        )
+        if stock_pool is None or bool(getattr(stock_pool, "empty", False)):
+            stock_pool, historical_pool_diag = _build_historical_replay_stock_pool(
+                runner_ctx=ctx,
+                as_of_date=str(as_of_date),
+            )
+            if str(historical_pool_diag.get("status") or "") != "ok":
+                return {
+                    "success": False,
+                    "error": str(historical_pool_diag.get("reason") or "historical_pool_unavailable"),
+                    "selected_symbols": [],
+                }
+            stock_pool_source = str(historical_pool_diag.get("source") or stock_pool_source)
+            ctx.stock_pool_by_as_of[str(as_of_date)] = stock_pool
+            source_by_as_of = getattr(ctx, "stock_pool_source_by_as_of", None)
+            if isinstance(source_by_as_of, dict):
+                source_by_as_of[str(as_of_date)] = stock_pool_source
         else:
-            cg_res = None
+            source_by_as_of = getattr(ctx, "stock_pool_source_by_as_of", {})
+            if isinstance(source_by_as_of, dict):
+                stock_pool_source = str(source_by_as_of.get(str(as_of_date)) or stock_pool_source)
+        if stock_pool is None:
+            return {
+                "success": False,
+                "error": "stock_pool_as_of_build_unavailable",
+                "selected_symbols": [],
+            }
+        candidate_config_override = getattr(ctx, "candidate_generation_config_override", None)
+        if isinstance(candidate_config_override, Mapping) and candidate_config_override:
+            candidate_config = dict(candidate_config_override)
+        else:
+            candidate_config, candidate_config_version_id = load_effective_candidate_generation_config(
+                {},
+                env_tag="global",
+            )
+            if candidate_config_version_id:
+                candidate_config = dict(candidate_config)
+                candidate_config["config_version_id"] = str(candidate_config_version_id)
+        cg_res = generate_candidates_by_trader(req_cg, stock_pool=stock_pool, config=candidate_config)
+        candidate_generation_diagnostics = (
+            dict(cg_res.diagnostics) if cg_res is not None and isinstance(cg_res.diagnostics, dict) else {}
+        )
         by_tt = cg_res.candidate_symbols_by_trader if cg_res is not None else None
         if isinstance(by_tt, dict):
             cand = by_tt.get(str(trader_type)) or by_tt.get(str(trader_type).lower())
             if isinstance(cand, list):
                 candidate_universe = [str(x) for x in cand if str(x).strip()]
-    except (RuntimeError, TypeError, ValueError, AttributeError):
-        candidate_universe = []
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
+        return {
+            "success": False,
+            "error": f"candidate_generation_failed:{exc}",
+            "selected_symbols": [],
+        }
 
     if not candidate_universe:
-        candidate_universe = universe[:200]
+        return {
+            "success": False,
+            "error": "candidate_generation_empty_as_of_pool",
+            "selected_symbols": [],
+        }
 
     try:
         market_data = ctx.data_manager.load_equity_market_data(
@@ -525,12 +712,14 @@ def _run_sl_selection(
 
     diagnostics = dict(res.diagnostics or {})
     diagnostics.setdefault("topk_policy", {"source": "fix-xuangu-1.K3", "topk": int(topk), "selected_full": int(len(full_syms))})
+    diagnostics["candidate_generation"] = candidate_generation_diagnostics
 
     return {
         "success": True,
         "as_of_date": str(as_of_date),
         "trader_type": str(trader_type),
         "mode": "sl",
+        "candidate_pool_source": stock_pool_source,
         "universe_size_raw": int(raw_universe_size),
         "universe_excluded_not_tradable": int(max(0, raw_universe_size - len(candidate_universe))),
         "universe_exclusions": dict(universe_exclusions or {}),
@@ -579,6 +768,7 @@ def _replay_stock_selection_history_for_days(
     stage_input_fingerprint: str | None = None,
     selector_config_override: Mapping[str, object] | None = None,
     selector_version_id_override: str | None = None,
+    candidate_generation_config_override: Mapping[str, object] | None = None,
 ) -> JsonDict:
     """在 Team Gate 内部复用正式 SL 选股链写历史快照，避免继续依赖退役 MOE service。"""
     t0 = time.perf_counter()
@@ -589,6 +779,7 @@ def _replay_stock_selection_history_for_days(
         symbol_service_provider=symbol_service_provider,
         selector_config_override=selector_config_override,
         selector_version_id_override=selector_version_id_override,
+        candidate_generation_config_override=candidate_generation_config_override,
     )
     selector_version_id = str(getattr(runner_ctx, "selector_version_id", "") or "")
     errors: list[JsonDict] = []
@@ -631,6 +822,7 @@ def _replay_stock_selection_history_for_days(
         by_trader_sl: JsonDict = {}
         cand_union_raw: list[str] = []
         cand_union_tradable: list[str] = []
+        candidate_pool_sources: set[str] = set()
         day_ok = True
 
         for trader_type in trader_types:
@@ -673,6 +865,12 @@ def _replay_stock_selection_history_for_days(
                 "used_moe": bool(trader_res.get("used_moe", False)),
                 "trace_id": str(trader_res.get("trace_id") or f"{trace_id}:{day}:{trader_type}"),
             }
+            candidate_pool_sources.add(
+                str(
+                    trader_res.get("candidate_pool_source")
+                    or "stock_pool_manager.build_stock_pool(as_of_date)"
+                )
+            )
             candidate_universe = trader_res.get("candidate_universe")
             if isinstance(candidate_universe, list):
                 cand = [str(x) for x in candidate_universe if str(x).strip()]
@@ -693,11 +891,29 @@ def _replay_stock_selection_history_for_days(
             by_trader_sl[str(trader_type)] = row
 
         if by_trader_sl:
+            if len(candidate_pool_sources) != 1:
+                day_ok = False
+                errors.append(
+                    {
+                        "as_of_date": str(day),
+                        "mode": "sl",
+                        "error": "candidate_pool_source_inconsistent",
+                    }
+                )
+                continue
             payload: JsonDict = {
                 "as_of_date": str(day),
                 "generated_at": utc_now_iso(),
                 "trace_id": str(trace_id),
                 "snapshot_schema_version": "v2",
+                "candidate_pool_time_alignment": {
+                    "status": "ok",
+                    "policy_version": "candidate_pool_point_in_time_v1",
+                    "as_of_date": str(day),
+                    "stock_pool_source": next(iter(candidate_pool_sources)),
+                    "reuse_scope": "same_as_of_date_only",
+                    "facts_only": True,
+                },
                 "stock_selector_version_id": selector_version_id,
                 "candidate_universe": _dedup_keep_order(cand_union_raw, cap=600),
                 "candidate_universe_tradable": _dedup_keep_order(cand_union_tradable, cap=600),
@@ -744,6 +960,64 @@ def _replay_stock_selection_history_for_days(
             },
         )
     return res
+
+
+def validate_stock_selection_snapshot_time_alignment(*, snapshot_root: Path) -> JsonDict:
+    """Accept only isolated replay snapshots with explicit point-in-time candidate facts."""
+    try:
+        paths = sorted(snapshot_root.glob("*_stock_selection_by_trader.json"))
+    except (OSError, ValueError) as exc:
+        return {
+            "status": "rejected",
+            "reason": f"candidate_pool_time_alignment_read_error:{type(exc).__name__}",
+        }
+    if not paths:
+        return {
+            "status": "rejected",
+            "reason": "candidate_pool_time_alignment_snapshots_missing",
+        }
+    invalid_dates: list[str] = []
+    for path in paths:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, json.JSONDecodeError):
+            invalid_dates.append(path.name[:10])
+            continue
+        as_of_date = str(payload.get("as_of_date") or "") if isinstance(payload, dict) else ""
+        alignment = _dict_or_empty(payload.get("candidate_pool_time_alignment")) if isinstance(payload, dict) else {}
+        source = str(alignment.get("stock_pool_source") or "").strip()
+        source_is_historical_adapter = source == "historical_stock_pool_v1_replay_adapter"
+        source_is_standard_pool = source == "stock_pool_manager.build_stock_pool(as_of_date)"
+        standard_pool_available = False
+        if source_is_standard_pool:
+            try:
+                from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot
+
+                as_of_yyyymmdd = as_of_date.replace("-", "")[:8]
+                stock_basic, _ = load_latest_stock_basic_snapshot(as_of_yyyymmdd=as_of_yyyymmdd)
+                standard_pool_available = not stock_basic.empty
+            except (ImportError, OSError, RuntimeError, TypeError, ValueError):
+                standard_pool_available = False
+        if (
+            str(alignment.get("status") or "") != "ok"
+            or str(alignment.get("policy_version") or "") != "candidate_pool_point_in_time_v1"
+            or str(alignment.get("as_of_date") or "") != as_of_date
+            or not (source_is_historical_adapter or (source_is_standard_pool and standard_pool_available))
+        ):
+            invalid_dates.append(as_of_date or path.name[:10])
+    if invalid_dates:
+        return {
+            "status": "rejected",
+            "reason": "candidate_pool_time_alignment_invalid",
+            "invalid_snapshot_count": int(len(invalid_dates)),
+            "invalid_dates": invalid_dates[:20],
+        }
+    return {
+        "status": "ok",
+        "policy_version": "candidate_pool_point_in_time_v1",
+        "snapshot_count": int(len(paths)),
+        "facts_only": True,
+    }
 
 
 def _migrate_snapshots_to_v2(

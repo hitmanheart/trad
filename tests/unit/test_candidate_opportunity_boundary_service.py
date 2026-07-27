@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+import zservices.preflight.candidate_opportunity_boundary_service as boundary_service
 from zservices.preflight.candidate_opportunity_boundary_service import (
     _advance_fixed_hold_signals,
     _evaluation_failure,
@@ -224,3 +225,197 @@ def test_opportunity_boundary_accepts_frozen_selector_snapshot_without_legacy_hi
     assert isinstance(inputs, dict)
     assert inputs["candidate_source_kind"] == "frozen_selector_snapshot"
     assert inputs["candidate_symbol_semantics"] == "stock_selection_by_trader.<trader>.selected_symbols"
+
+
+def test_opportunity_boundary_does_not_emit_pseudo_formal_dynamic_clone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw_daily_dir = tmp_path / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    for day in ("20260102", "20260105", "20260106"):
+        (raw_daily_dir / f"{day}_stock_daily.csv").parent.mkdir(parents=True, exist_ok=True)
+        (raw_daily_dir / f"{day}_stock_daily.csv").write_text("symbol,open\nS1,10\n", encoding="utf-8")
+
+    runtime_root = tmp_path / "runtime_data"
+    _write_json(
+        runtime_root / "candidate_history" / "2026-01-02_candidate_symbols_by_trader.json",
+        {"candidate_scores_by_trader": {"trend": [{"symbol": "S1", "score": 1.0}]}},
+    )
+    plan_root = tmp_path / "plans"
+    for day, target in (("2026-01-02", 0.1), ("2026-01-05", 0.2)):
+        _write_json(
+            plan_root / day / "trading_plan_trend.json",
+            {
+                "plan_metadata": {"cost_model": {"commission": 0.00012, "slippage": 0.0002}},
+                "diagnostics": {
+                    "generation_limits": {
+                        "inputs": {"max_position_size": 0.3},
+                        "derived": {
+                            "max_orders_per_trader_effective": 3,
+                            "target_gross_exposure_effective": 0.9,
+                        },
+                    }
+                },
+                "signals": [{"symbol": "S1", "target_position": target, "seat_to_account_position_scale": 0.25}],
+            },
+        )
+
+    def fake_offline_eval(**_kwargs: object) -> dict[str, object]:
+        return {
+            "results": {
+                "trend__2": {
+                    "candidate": {
+                        "metrics": {"total_return": 0.01, "trade_count": 1},
+                        "execution_diagnostics": {"success": True, "cash_utilization": {"avg_invested_ratio": 0.1}},
+                    }
+                }
+            }
+        }
+
+    monkeypatch.setattr(boundary_service, "generate_trading_plan_offline_evaluation_report", fake_offline_eval)
+    report = generate_candidate_opportunity_boundary_report(
+        plan_root=plan_root,
+        runtime_root=runtime_root,
+        unified_root=tmp_path / "unified",
+        output_root=tmp_path / "research",
+        trader_type="trend",
+        signal_window_start="2026-01-02",
+        signal_window_end="2026-01-02",
+        holding_days=1,
+        min_signal_days=1,
+    )
+
+    result = report["result"]
+    assert isinstance(result, dict)
+    assert "formal_signal_clone" not in result
+    assert "formal_signal_clone_root" not in result
+    assert result["capture_rate_semantics"] == "actual_formal_selected_symbols_fixed_hold_div_oracle"
+    downstream = result["downstream_dynamic_attribution"]
+    assert isinstance(downstream, dict)
+    assert downstream["status"] == "not_evaluated_by_opportunity_boundary"
+    assert not (tmp_path / "research" / "trend_20260102_20260102_h1" / "formal_signal_clone").exists()
+
+
+def test_opportunity_boundary_keeps_low_deployment_capture_as_weak_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw_daily_dir = tmp_path / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    for day in ("20260102", "20260105", "20260106"):
+        (raw_daily_dir / f"{day}_stock_daily.csv").parent.mkdir(parents=True, exist_ok=True)
+        (raw_daily_dir / f"{day}_stock_daily.csv").write_text("symbol,open\nS1,10\n", encoding="utf-8")
+
+    runtime_root = tmp_path / "runtime_data"
+    _write_json(
+        runtime_root / "candidate_history" / "2026-01-02_candidate_symbols_by_trader.json",
+        {"candidate_scores_by_trader": {"stable": [{"symbol": "S1", "score": 1.0}]}},
+    )
+    plan_root = tmp_path / "plans"
+    _write_json(
+        plan_root / "2026-01-02" / "trading_plan_stable.json",
+        {
+            "plan_metadata": {"cost_model": {"commission": 0.00012, "slippage": 0.0002}},
+            "diagnostics": {
+                "generation_limits": {
+                    "inputs": {"max_position_size": 0.3},
+                    "derived": {
+                        "max_orders_per_trader_effective": 3,
+                        "target_gross_exposure_effective": 0.9,
+                    },
+                }
+            },
+            "signals": [{"symbol": "S1", "target_position": 0.1, "seat_to_account_position_scale": 0.25}],
+        },
+    )
+
+    def fake_offline_eval(**kwargs: object) -> dict[str, object]:
+        plan_root_arg = str(kwargs["plan_root"])
+        total_return = 0.10 if plan_root_arg.endswith("oracle_plans") else 0.01
+        return {
+            "results": {
+                "stable__2": {
+                    "candidate": {
+                        "metrics": {"total_return": total_return, "trade_count": 1},
+                        "execution_diagnostics": {
+                            "success": True,
+                            "cash_utilization": {"avg_invested_ratio": 0.0294},
+                        },
+                    }
+                }
+            }
+        }
+
+    monkeypatch.setattr(boundary_service, "generate_trading_plan_offline_evaluation_report", fake_offline_eval)
+    report = generate_candidate_opportunity_boundary_report(
+        plan_root=plan_root,
+        runtime_root=runtime_root,
+        unified_root=tmp_path / "unified",
+        output_root=tmp_path / "research",
+        trader_type="stable",
+        signal_window_start="2026-01-02",
+        signal_window_end="2026-01-02",
+        holding_days=1,
+        min_signal_days=1,
+    )
+
+    result = report["result"]
+    assert isinstance(result, dict)
+    assert result["capture_status"] == "ready"
+    assert result["capture_confidence"] == "low_deployment"
+    assert result["capture_rate"] == pytest.approx(0.1)
+
+
+def test_opportunity_boundary_still_rejects_capture_without_fixed_hold_trades(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw_daily_dir = tmp_path / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    for day in ("20260102", "20260105", "20260106"):
+        (raw_daily_dir / f"{day}_stock_daily.csv").parent.mkdir(parents=True, exist_ok=True)
+        (raw_daily_dir / f"{day}_stock_daily.csv").write_text("symbol,open\nS1,10\n", encoding="utf-8")
+
+    runtime_root = tmp_path / "runtime_data"
+    _write_json(
+        runtime_root / "candidate_history" / "2026-01-02_candidate_symbols_by_trader.json",
+        {"candidate_scores_by_trader": {"stable": [{"symbol": "S1", "score": 1.0}]}},
+    )
+    plan_root = tmp_path / "plans"
+    _write_json(
+        plan_root / "2026-01-02" / "trading_plan_stable.json",
+        {
+            "plan_metadata": {"cost_model": {"commission": 0.00012, "slippage": 0.0002}},
+            "signals": [{"seat_to_account_position_scale": 0.25}],
+        },
+    )
+
+    def fake_offline_eval(**kwargs: object) -> dict[str, object]:
+        plan_root_arg = str(kwargs["plan_root"])
+        total_return = 0.10 if plan_root_arg.endswith("oracle_plans") else 0.01
+        return {
+            "results": {
+                "stable__2": {
+                    "candidate": {
+                        "metrics": {"total_return": total_return, "trade_count": 0},
+                        "execution_diagnostics": {
+                            "success": True,
+                            "cash_utilization": {"avg_invested_ratio": 0.0},
+                        },
+                    }
+                }
+            }
+        }
+
+    monkeypatch.setattr(boundary_service, "generate_trading_plan_offline_evaluation_report", fake_offline_eval)
+    report = generate_candidate_opportunity_boundary_report(
+        plan_root=plan_root,
+        runtime_root=runtime_root,
+        unified_root=tmp_path / "unified",
+        output_root=tmp_path / "research",
+        trader_type="stable",
+        signal_window_start="2026-01-02",
+        signal_window_end="2026-01-02",
+        holding_days=1,
+        min_signal_days=1,
+    )
+
+    result = report["result"]
+    assert isinstance(result, dict)
+    assert result["capture_status"] == "insufficient_selected_fixed_hold_deployment"
+    assert result["capture_rate"] is None

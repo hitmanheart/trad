@@ -74,6 +74,26 @@ def _write_research_fair25d_plan_root(*, root: Path, invalid_first_plan: bool) -
             path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
+def _write_point_in_time_snapshot_root(*, root: Path, as_of_date: str) -> None:
+    """Write the minimum valid selector snapshot provenance for a fair25d fixture."""
+    root.mkdir(parents=True, exist_ok=True)
+    (root / f"{as_of_date}_stock_selection_by_trader.json").write_text(
+        json.dumps(
+            {
+                "as_of_date": as_of_date,
+                "candidate_pool_time_alignment": {
+                    "status": "ok",
+                    "policy_version": "candidate_pool_point_in_time_v1",
+                    "as_of_date": as_of_date,
+                    "stock_pool_source": "historical_stock_pool_v1_replay_adapter",
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+
 def test_resolve_offline_eval_horizons_includes_formal_weight_horizon(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -553,6 +573,10 @@ def test_fair25d_baseline_refresh_regenerates_when_research_incumbent_fingerprin
         ),
         encoding="utf-8",
     )
+    _write_point_in_time_snapshot_root(
+        root=runtime_dir / "research_current_selector_snapshots" / "test" / "trace",
+        as_of_date="2026-07-06",
+    )
     replay_last.write_text(
         json.dumps(
             {
@@ -647,6 +671,10 @@ def test_fair25d_baseline_refresh_regenerates_when_research_plan_contract_is_inv
     )
     plan_root = runtime_dir / "research_plans"
     _write_research_fair25d_plan_root(root=plan_root, invalid_first_plan=True)
+    _write_point_in_time_snapshot_root(
+        root=runtime_dir / "research_current_selector_snapshots" / "test" / "trace",
+        as_of_date="2026-07-06",
+    )
     replay_last = runtime_dir / "production_aligned_replay_last__research_current_incumbents_fair25d_20260706_200kacct.json"
     replay_last.write_text(
         json.dumps(
@@ -656,7 +684,13 @@ def test_fair25d_baseline_refresh_regenerates_when_research_plan_contract_is_inv
                     "effective_plan_root": str(plan_root),
                     "backfill": {"rolling_research_account": {"status": "ok", "execution_day_count": 24}},
                     "offline_eval_replay": {
-                        "items": [{"status": "ok", "window_end": "2026-07-06", "artifacts": {"history": str(history_path)}}]
+                        "items": [
+                            {
+                                "status": "ok",
+                                "window_end": "2026-07-06",
+                                "artifacts": {"research_snapshot": str(history_path)},
+                            }
+                        ]
                     },
                 },
             },

@@ -4,8 +4,8 @@
 ## 1. 当前正式语义
 - Bayes/Kelly 是中游证据治理层，负责可信度、调仓证据与仓位缩放。
 - Bayes/Kelly 不替代上游选股，不替代 RL 在 trader 内的局部动作决策，也不是第二套 trader 主脑。
-- 当前默认状态：Bayes/Kelly 自动维护已退役；`scheduled trading_plan_offline_eval`、`backfill_weekly_offline_eval_history.py --refresh-derived` 和 `replay_weekly_offline_eval_history.py --refresh-derived` 不再自动刷新 `position_sizing_posterior_last.json`。
-- 显式研究入口：`tools/refresh_bayes_evidence_closure.py`、`tools/update_position_sizing_posterior_once.py` 以及仓位模式 compare 工具仍可用于人工授权的研究/对照，不得被误读成正式默认仓位链路。
+- 当前默认状态：Bayes/Kelly 自动维护已退役。其历史生产计划 offline-eval 输入与 `refresh_bayes_evidence_closure.py` 已同步退役，不能再被重建为仓位证据。
+- 当前可保留的显式研究入口仅限有独立、可审计输入的仓位模式 compare；`update_position_sizing_posterior_once.py` 不得以已退役历史目录作为默认输入。
 - 默认研究窗口跟随当前公平对比口径：25 个交易日；如需 5/20/60 等旧诊断窗口，必须在显式研究命令中手动传参。
 - 正式闭环产物：
   - `runtime_data/weekly_evidence_progress_last.json`

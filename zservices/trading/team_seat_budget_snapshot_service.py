@@ -143,7 +143,16 @@ def _load_offline_eval_performance_evidence(
     report_path: str | None = None,
     horizons: tuple[int, ...] = (25,),
 ) -> tuple[JsonDict, str | None]:
-    target_path = Path(str(report_path or "").strip() or "runtime_data/trading_plan_offline_eval_last.json")
+    target_path = Path(str(report_path or "").strip())
+    if not str(report_path or "").strip():
+        return {
+            "status": "missing",
+            "reason": "current_fair25d_report_not_supplied",
+            "window_end": None,
+            "generated_at": None,
+            "by_trader": {},
+            "horizons_requested": [int(h) for h in horizons],
+        }, None
     payload = _read_json_dict(target_path)
     if not isinstance(payload, Mapping):
         return {
@@ -695,7 +704,7 @@ def build_and_persist_team_seat_budget_snapshot(
     offline_eval_report_path: str | None = None,
 ) -> JsonDict:
     budget_paths = paths or _resolve_paths_from_account_config(account_config)
-    resolved_offline_eval_report_path = str(offline_eval_report_path or "").strip() or str((budget_paths.base_dir / "trading_plan_offline_eval_last.json").as_posix())
+    resolved_offline_eval_report_path = str(offline_eval_report_path or "").strip() or None
     out = build_team_seat_budget_snapshot(
         as_of_date=str(as_of_date),
         trader_types=list(trader_types) if isinstance(trader_types, list) else None,

@@ -520,6 +520,136 @@ def _as_app_repo_path(path: Path) -> str:
     return f"/app/{relative.as_posix()}"
 
 
+_FROZEN_OPTUNA_EFFECTIVE_CONFIG_KEYS = (
+    "optimization_lane",
+    "optimization_pack_id",
+    "env_family",
+    "action_space_family",
+    "action_space_projection_mode",
+    "buy_execution_projection_mode",
+    "policy_arch",
+    "training_mode",
+    "observation_schema_version",
+    "observation_profile",
+    "seat_symbol_count",
+    "seat_target_position_buckets",
+    "disable_dynamic_risk_scaling",
+    "enable_fundamental",
+    "enable_sector_features",
+    "enable_sector_weak_moneyflow_features",
+    "enable_sector_raw_facts",
+    "enable_cyq_features",
+    "enable_market_env_features",
+    "enable_market_env_probe_features",
+    "enable_market_env_raw_facts",
+    "enable_market_env_raw_breadth",
+    "enable_market_env_global_once",
+    "enable_stock_behavior_features",
+    "enable_distribution_risk_candidate_features",
+    "window_days",
+    "window_size",
+    "min_rows_required",
+    "reward_mode",
+    "turnover_penalty_coef",
+    "invalid_action_penalty",
+    "preferred_holding_count_min",
+    "preferred_holding_count_max",
+    "holding_count_penalty_coef",
+    "risk_pressure_reward_scale",
+    "risk_pressure_semantics",
+    "state_standardization_mode",
+    "reward_shaping_config",
+    "stage1_timesteps",
+    "stage2_timesteps",
+    "continue_stage1_scale",
+    "continue_stage2_scale",
+    "continue_lr_scale",
+    "recent_adaptation_window_days",
+    "current_market_window_days",
+    "max_broad_symbols",
+    "max_fine_symbols",
+    "fine_selection_priority_mode",
+    "fine_selection_priority_ratio",
+    "fine_selection_min_ordered_count",
+    "fine_selection_backfill_shuffle",
+    "formal_repeat_runs",
+    "formal_repeat_selection_mode",
+    "repeat_seed_stride",
+    "compare_score_weights",
+    "min_improvement_threshold",
+    "max_drawdown_degrade_tolerance",
+    "turnover_cost_degrade_tolerance",
+    "eval_episodes",
+    "initial_balance",
+)
+
+
+def _build_frozen_optuna_effective_config(
+    *,
+    best_trial: JsonDict,
+) -> tuple[JsonDict | None, JsonDict | None]:
+    """Read the research winner's runtime-effective configuration for formal reproduction."""
+    manifest_text = str(best_trial.get("training_manifest_path") or "").strip()
+    if not manifest_text:
+        return None, {"status": "blocked", "reason": "frozen_optuna_source_manifest_missing"}
+    try:
+        manifest_path = _resolve_repo_path(manifest_text)
+        manifest = _read_json(manifest_path)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        return None, {
+            "status": "blocked",
+            "reason": "frozen_optuna_source_manifest_unreadable",
+            "detail": str(exc),
+        }
+    source_meta = _as_dict(manifest.get("metadata"))
+    if not source_meta:
+        return None, {"status": "blocked", "reason": "frozen_optuna_source_manifest_metadata_missing"}
+    effective_config = {
+        key: source_meta[key]
+        for key in _FROZEN_OPTUNA_EFFECTIVE_CONFIG_KEYS
+        if key in source_meta
+    }
+    algo_overrides = _as_dict(source_meta.get("algo_overrides_effective")) or _as_dict(
+        source_meta.get("algo_overrides")
+    )
+    if algo_overrides:
+        effective_config["algo_overrides"] = dict(algo_overrides)
+    required = ("optimization_lane", "stage1_timesteps", "stage2_timesteps", "observation_schema_version")
+    missing = [key for key in required if key not in effective_config]
+    if missing:
+        return None, {
+            "status": "blocked",
+            "reason": "frozen_optuna_source_manifest_effective_config_incomplete",
+            "missing_keys": missing,
+        }
+    source_candidate_binding = _as_dict(source_meta.get("formal_candidate_snapshot_binding"))
+    selector_snapshot_root = str(source_candidate_binding.get("source_snapshot_root") or "").strip()
+    if not selector_snapshot_root:
+        return None, {
+            "status": "blocked",
+            "reason": "frozen_optuna_source_selector_snapshot_root_missing",
+        }
+    selector_snapshot_root_path = _resolve_repo_path(selector_snapshot_root)
+    if not selector_snapshot_root_path.is_dir():
+        return None, {
+            "status": "blocked",
+            "reason": "frozen_optuna_source_selector_snapshot_root_unavailable",
+            "selector_snapshot_root": selector_snapshot_root,
+        }
+    selector_snapshot_root_text = _as_app_repo_path(selector_snapshot_root_path)
+    if not selector_snapshot_root_text:
+        return None, {"status": "blocked", "reason": "frozen_optuna_source_selector_snapshot_root_outside_repo"}
+    source_path = _as_app_repo_path(manifest_path)
+    if not source_path:
+        return None, {"status": "blocked", "reason": "frozen_optuna_source_manifest_outside_repo"}
+    return {
+        "source_manifest_path": source_path,
+        "source_manifest_sha256": _sha256_file(manifest_path),
+        "selector_snapshot_root": selector_snapshot_root_text,
+        "effective_config": effective_config,
+    }, None
+
+
 def _build_frozen_optuna_handoff_block(
     *,
     args: argparse.Namespace,
@@ -569,6 +699,11 @@ def _build_frozen_optuna_handoff_block(
     best_trial = _as_dict(summary.get("best_trial"))
     if not best_trial or not bool(best_trial.get("quality_gate_passed")) or not bool(best_trial.get("evidence_gate_passed")):
         return {"status": "blocked", "reason": "frozen_optuna_best_trial_not_quality_and_evidence_ready"}
+    frozen_config, frozen_config_block = _build_frozen_optuna_effective_config(best_trial=best_trial)
+    if frozen_config_block is not None:
+        return frozen_config_block
+    if frozen_config is None:
+        return {"status": "blocked", "reason": "frozen_optuna_source_manifest_effective_config_missing"}
     selection_artifact_path = _resolve_repo_path(str(best_trial.get("selection_artifact_path") or ""))
     candidate_snapshot_path = _resolve_repo_path(str(summary.get("candidate_file") or ""))
     if not selection_artifact_path.is_file() or not candidate_snapshot_path.is_file():
@@ -588,16 +723,36 @@ def _build_frozen_optuna_handoff_block(
             "detail": str(exc),
         }
     snapshot_request = _as_dict(candidate_snapshot.get("request"))
+    selection_by_trader = _as_dict(candidate_snapshot.get("stock_selection_by_trader"))
     selector_version_id = str(
         candidate_snapshot.get("stock_selector_version_id") or snapshot_request.get("stock_selector_version_id") or ""
     ).strip()
+    selector_snapshot = bool(selection_by_trader)
     candidate_as_of_date = str(
-        candidate_snapshot.get("base_trade_date") or snapshot_request.get("as_of_date") or ""
+        candidate_snapshot.get("as_of_date")
+        if selector_snapshot
+        else candidate_snapshot.get("base_trade_date") or snapshot_request.get("as_of_date") or ""
     ).strip()
-    candidate_by_trader = _as_dict(candidate_snapshot.get("candidate_symbols_by_trader"))
-    candidate_symbols = [str(value).strip() for value in list(candidate_by_trader.get(trader_type) or []) if str(value).strip()]
+    if selector_snapshot:
+        selected = _as_dict(selection_by_trader.get(trader_type))
+        candidate_symbols = [
+            str(value).strip()
+            for value in list(selected.get("selected_symbols") or [])
+            if str(value).strip()
+        ]
+    else:
+        candidate_by_trader = _as_dict(candidate_snapshot.get("candidate_symbols_by_trader"))
+        candidate_symbols = [str(value).strip() for value in list(candidate_by_trader.get(trader_type) or []) if str(value).strip()]
     broad_symbols = [str(value).strip() for value in list(selection_artifact.get("broad_symbols") or []) if str(value).strip()]
     fine_symbols = [str(value).strip() for value in list(selection_artifact.get("fine_symbols") or []) if str(value).strip()]
+    candidate_pool_matches = (
+        broad_symbols == candidate_symbols and fine_symbols == candidate_symbols
+        if selector_snapshot
+        else (
+            candidate_symbols[: len(broad_symbols)] == broad_symbols
+            and candidate_symbols[: len(fine_symbols)] == fine_symbols
+        )
+    )
     if (
         str(selection_artifact.get("trader_type") or "").strip().lower() != trader_type
         or not selector_version_id
@@ -605,8 +760,7 @@ def _build_frozen_optuna_handoff_block(
         or not candidate_symbols
         or not broad_symbols
         or not fine_symbols
-        or candidate_symbols[: len(broad_symbols)] != broad_symbols
-        or candidate_symbols[: len(fine_symbols)] != fine_symbols
+        or not candidate_pool_matches
     ):
         return {
             "status": "blocked",
@@ -649,10 +803,12 @@ def _build_frozen_optuna_handoff_block(
     args.as_of_date = as_of_date
     args.formal_candidate_snapshot_path = candidate_snapshot_text
     args.formal_candidate_selector_version_id = selector_version_id
+    args.formal_reference_selector_snapshot_root = str(frozen_config["selector_snapshot_root"])
 
     node = _as_dict(sched.get(trader_type))
     if not node:
         return {"status": "blocked", "reason": "frozen_optuna_trader_schedule_missing"}
+    node.update(_as_dict(frozen_config.get("effective_config")))
     node.update(schedule_overrides)
     if algo_overrides:
         node["algo_overrides"] = dict(algo_overrides)
@@ -671,6 +827,11 @@ def _build_frozen_optuna_handoff_block(
         "study_id": str(summary.get("study_id") or ""),
         "trial_number": int(best_trial.get("trial_number") or 0),
         "source_training_run_id": str(best_trial.get("training_run_id") or ""),
+        "source_training_manifest_path": str(frozen_config["source_manifest_path"]),
+        "source_training_manifest_sha256": str(frozen_config["source_manifest_sha256"]),
+        "selector_snapshot_root": str(frozen_config["selector_snapshot_root"]),
+        "effective_config_keys": sorted(_as_dict(frozen_config.get("effective_config"))),
+        "configuration_lock": True,
         "as_of_date": as_of_date,
         "selector_version_id": selector_version_id,
         "candidate_snapshot_path": candidate_snapshot_text,
@@ -678,6 +839,11 @@ def _build_frozen_optuna_handoff_block(
         "selection_artifact_path": node["selection_artifact_path"],
         "selection_artifact_sha256": _sha256_file(selection_artifact_path),
         "candidate_symbol_count": len(candidate_symbols),
+        "candidate_snapshot_kind": (
+            "formal_selector_snapshot_selected_symbols_v1"
+            if selector_snapshot
+            else "candidate_symbols_snapshot_v1"
+        ),
         "broad_symbol_count": len(broad_symbols),
         "fine_symbol_count": len(fine_symbols),
         "schedule_override_keys": sorted(schedule_overrides),
@@ -944,22 +1110,22 @@ def _build_trader_plan_context(
     meta.setdefault("seed", int(args.seed))
     meta["mode"] = str(mode)
     meta["schedule_mode"] = str(mode)
-    if str(mode) == "formal":
-        explicit_candidate_snapshot_path = str(
-            getattr(args, "formal_candidate_snapshot_path", "") or ""
-        ).strip()
-        explicit_candidate_selector_version_id = str(
-            getattr(args, "formal_candidate_selector_version_id", "") or ""
-        ).strip()
-        explicit_candidate_snapshot_root = str(
-            getattr(args, "formal_reference_selector_snapshot_root", "") or ""
-        ).strip()
-        if bool(explicit_candidate_snapshot_path) != bool(explicit_candidate_selector_version_id):
-            raise ValueError(
-                "formal_candidate_snapshot_path_and_selector_version_must_be_provided_together"
-            )
-        if explicit_candidate_snapshot_root and not explicit_candidate_selector_version_id:
-            raise ValueError("formal_reference_selector_snapshot_root_requires_selector_version")
+    explicit_candidate_snapshot_path = str(
+        getattr(args, "formal_candidate_snapshot_path", "") or ""
+    ).strip()
+    explicit_candidate_selector_version_id = str(
+        getattr(args, "formal_candidate_selector_version_id", "") or ""
+    ).strip()
+    explicit_candidate_snapshot_root = str(
+        getattr(args, "formal_reference_selector_snapshot_root", "") or ""
+    ).strip()
+    if bool(explicit_candidate_snapshot_path) != bool(explicit_candidate_selector_version_id):
+        raise ValueError(
+            "formal_candidate_snapshot_path_and_selector_version_must_be_provided_together"
+        )
+    if explicit_candidate_snapshot_root and not explicit_candidate_selector_version_id:
+        raise ValueError("formal_reference_selector_snapshot_root_requires_selector_version")
+    if str(mode) == "formal" or explicit_candidate_snapshot_path:
         candidate_snapshot_path = (
             Path(explicit_candidate_snapshot_path)
             if explicit_candidate_snapshot_path
@@ -989,6 +1155,16 @@ def _build_trader_plan_context(
             meta["expected_candidate_stock_selector_version_id"] = (
                 explicit_candidate_selector_version_id
             )
+        if explicit_candidate_snapshot_path and candidate_snapshot_path.is_file():
+            try:
+                candidate_snapshot = _read_json(candidate_snapshot_path)
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                candidate_snapshot = {}
+            selected_by_trader = _as_dict(candidate_snapshot.get("stock_selection_by_trader"))
+            selected = _as_dict(selected_by_trader.get(str(trader_type)))
+            selected_symbols = selected.get("selected_symbols")
+            if isinstance(selected_symbols, list) and any(str(symbol).strip() for symbol in selected_symbols):
+                meta["selection_reuse_summary_line"] = "选股池=冻结 current selector selected_symbols"
     if bool(getattr(args, "new_standard_precheck", False)):
         meta["new_standard_precheck"] = True
         meta["new_standard_precheck_summary_line"] = (
@@ -1081,6 +1257,8 @@ def _build_trader_plan_context(
             meta[f"{field}_source"] = "cli_explicit_override"
 
     if str(mode) == "smoke":
+        meta["registry_write_enabled"] = False
+        meta["registry_write_disabled_reason"] = "smoke_mode_no_registry_write"
         try:
             s1 = int(args.smoke_stage1_timesteps)
         except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
@@ -1492,23 +1670,23 @@ def _add_training_schedule_core_args(ap: argparse.ArgumentParser) -> None:
         type=str,
         default="",
         help=(
-            "仅 formal：显式绑定只读候选快照。必须同时提供 selector 版本；"
-            "用于 current-selector 隔离快照，避免覆盖 canonical candidate_history。"
+            "显式绑定只读 current-selector 候选快照。必须同时提供 selector 版本；"
+            "formal 用于公平裁决，smoke 仅验证输入对齐，均不覆盖 canonical candidate_history。"
         ),
     )
     ap.add_argument(
         "--formal-candidate-selector-version-id",
         type=str,
         default="",
-        help="仅 formal：显式候选快照对应的 selector 版本；与 --formal-candidate-snapshot-path 成对使用。",
+        help="显式候选快照对应的 selector 版本；与 --formal-candidate-snapshot-path 成对使用。",
     )
     ap.add_argument(
         "--formal-reference-selector-snapshot-root",
         type=str,
         default="",
         help=(
-            "仅 formal：显式绑定 sidecar 使用的逐日 selector 快照根；必须同时提供 "
-            "--formal-candidate-selector-version-id。用于复用 fair25d 冻结快照，不改变训练候选文件。"
+            "formal：显式绑定 sidecar 使用的逐日 selector 快照根；必须同时提供 "
+            "--formal-candidate-selector-version-id。smoke 会留痕但不执行 sidecar。"
         ),
     )
 
@@ -1704,6 +1882,18 @@ def _build_research_action_space_override_block(
     return None
 
 
+def _uses_explicit_current_selector_snapshot_binding(args: argparse.Namespace) -> bool:
+    """Return whether a challenger has the full immutable selector identity."""
+    return all(
+        str(getattr(args, field, "") or "").strip()
+        for field in (
+            "formal_candidate_snapshot_path",
+            "formal_candidate_selector_version_id",
+            "formal_reference_selector_snapshot_root",
+        )
+    )
+
+
 def _build_training_preflight_or_blocked(
     *,
     args: argparse.Namespace,
@@ -1837,11 +2027,25 @@ def _build_training_preflight_or_blocked(
             sched=sched,
             traders=list(traders),
         )
+        explicit_current_selector_snapshot = _uses_explicit_current_selector_snapshot_binding(args)
         plan_input_consistency_preflight = _ensure_latest_trading_plan_input_consistency(
             trader_types=list(traders),
-            allow_refresh=not bool(args.dry_run),
+            # A frozen current-selector snapshot is the declared source of truth for
+            # this challenger. Rewriting scheduler-owned historical plans cannot make
+            # that evidence more comparable and is intentionally forbidden.
+            allow_refresh=not bool(args.dry_run) and not explicit_current_selector_snapshot,
             as_of_date=str(as_of_date),
         )
+        if explicit_current_selector_snapshot and bool(
+            plan_input_consistency_preflight.get("stale_plan_inputs")
+        ):
+            plan_input_consistency_preflight["refresh_status"] = (
+                "skipped_explicit_current_selector_snapshot"
+            )
+            plan_input_consistency_preflight["summary_line"] = (
+                "正式历史计划输入落后于 current selector；本轮已绑定同日、同版本、"
+                "逐日可校验的冻结 selector 快照，仅作审计提示，不刷新或覆盖正式计划。"
+            )
         stock_selection_quality_quickcheck = _build_stock_selection_quality_quickcheck(
             trader_types=list(traders),
             as_of_date=str(as_of_date),

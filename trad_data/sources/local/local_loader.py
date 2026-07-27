@@ -28,6 +28,7 @@ from zinfra.utils.fallback_evidence import write_fallback_evidence
 
 logger = logging.getLogger(__name__)
 JsonDict = dict[str, object]
+STOCK_BASIC_SNAPSHOT_RETENTION_DAYS = 60
 
 
 def _timestamp_yyyymmdd(value: object) -> str | None:
@@ -715,10 +716,12 @@ class LocalLoader(BaseDataLoader):
         all_files: list[Path],
         latest_file: Path,
     ) -> None:
-        """清理超过 10 天的旧 stock_basic_*.csv（保留最新文件）。"""
+        """清理超过 fair25d 重建保留期的旧 stock_basic_*.csv（保留最新文件）。"""
 
         try:
-            cutoff_timestamp = (datetime.now() - timedelta(days=10)).timestamp()
+            cutoff_timestamp = (
+                datetime.now() - timedelta(days=STOCK_BASIC_SNAPSHOT_RETENTION_DAYS)
+            ).timestamp()
 
             deleted_count = 0
             for file in all_files:
@@ -734,7 +737,11 @@ class LocalLoader(BaseDataLoader):
                     logger.warning("Failed to delete old file %s: %s", file.name, exc)
 
             if deleted_count:
-                logger.info("Cleaned up %s old stock basic files (older than 10 days)", deleted_count)
+                logger.info(
+                    "Cleaned up %s old stock basic files (older than %s days)",
+                    deleted_count,
+                    STOCK_BASIC_SNAPSHOT_RETENTION_DAYS,
+                )
 
         except (OSError, TypeError, ValueError, AttributeError) as exc:
             logger.warning("Failed to cleanup old stock basic files: %s", exc)

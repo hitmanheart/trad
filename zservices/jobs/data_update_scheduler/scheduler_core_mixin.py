@@ -288,12 +288,8 @@ class DataUpdateSchedulerCoreMixin:
         return as_of_date
 
     def _refresh_startup_gap_repair_evidence(self, *, latest_repaired_day: str) -> JsonDict:
-        from zservices.preflight.profit_path_diagnostics_service import generate_profit_path_diagnostics
         from zservices.preflight.trading_plan_briefing_service import generate_trading_plan_briefing_report
         from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
-        from zservices.trading.trading_plan_offline_evaluation_service import (
-            generate_trading_plan_offline_evaluation_report,
-        )
 
         evidence_refresh: JsonDict = {}
         try:
@@ -307,20 +303,6 @@ class DataUpdateSchedulerCoreMixin:
             evidence_refresh["trading_plan_briefing"] = {"status": "error", "error": str(exc)}
 
         try:
-            offline_eval = generate_trading_plan_offline_evaluation_report(
-                plan_root="reports/trader_plans",
-                window_end=latest_repaired_day,
-                write=True,
-            )
-            evidence_refresh["trading_plan_offline_eval"] = {
-                "status": str(offline_eval.get("status") or "ok"),
-                "window_end": str(offline_eval.get("window_end") or latest_repaired_day),
-                "path": "runtime_data/trading_plan_offline_eval_last.json",
-            }
-        except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as exc:
-            evidence_refresh["trading_plan_offline_eval"] = {"status": "error", "error": str(exc)}
-
-        try:
             promotion = generate_promotion_evidence_report(write=True)
             evidence_refresh["promotion_evidence"] = {
                 "status": str(promotion.get("status") or "ok"),
@@ -329,17 +311,6 @@ class DataUpdateSchedulerCoreMixin:
         except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as exc:
             evidence_refresh["promotion_evidence"] = {"status": "error", "error": str(exc)}
 
-        try:
-            diagnostics = generate_profit_path_diagnostics(
-                scene_type="official_offline_eval_latest",
-                write=True,
-            )
-            evidence_refresh["profit_path_diagnostics"] = {
-                "status": str(diagnostics.get("status") or "ok"),
-                "path": "runtime_data/profit_path_diagnostics_scene_last/official_offline_eval_latest.json",
-            }
-        except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as exc:
-            evidence_refresh["profit_path_diagnostics"] = {"status": "error", "error": str(exc)}
         return evidence_refresh
 
     def _repair_recent_trading_plan_chain_gaps_on_startup(
@@ -731,7 +702,6 @@ class DataUpdateSchedulerCoreMixin:
             "weekly_trading_calendar_update": DataUpdateTaskType.TRADING_CALENDAR,
             "monthly_trading_calendar_update": DataUpdateTaskType.TRADING_CALENDAR,
             "candidate_generation_governance": DataUpdateTaskType.CANDIDATE_GENERATION_GOVERNANCE,
-            "trading_plan_offline_eval": DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
             "trading_plan_fair25d_baseline_refresh": DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
             "trade_gate_offline_compare": DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE,
             "team_gate_long_window_compare": DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE,
@@ -798,8 +768,6 @@ class DataUpdateSchedulerCoreMixin:
                     "model_scope": "sector",
                 },
             )
-        elif job_id == "trading_plan_offline_eval":
-            self.create_task(task_type, metadata={"schedule_job_id": str(job_id)})
         elif job_id == "trading_plan_fair25d_baseline_refresh":
             self.create_task(
                 task_type,

@@ -176,6 +176,7 @@
   - 研究隔离补充：
     - `--study-tag <tag>`：把 tag 写进 `study_id`，避免多个研究目录肉眼难区分
     - `--skip-last-pointer`：只写本次 study 目录与 history，不覆盖 `optuna_research_last.json`
+    - `--seed <int>`：同时固定 trial 内 RL 训练 seed 和 Optuna `TPESampler` 的参数采样序列；sampler 名称与 seed 会写入 study 的 summary、manifest 和 SQLite user attributes，便于复现。
   - 默认研究隔离元数据：
     - `schedule_mode=smoke`
     - `registry_write_enabled=False`
@@ -286,6 +287,7 @@
     - 示例：`stable:schedule_overrides_stable_exec_focus_v1,trend:schedule_overrides_trend_exec_focus_v1,opportunistic:schedule_overrides_opportunistic_exec_focus_v1,explorer:schedule_overrides_explorer_exec_focus_v1`
     - 人话：batch 还是 4 trader 并行，但每个 trader 可以复用自己现成的搜索边界，不再被一套通用 section 强行喂同样的 holding / turnover / fine-pool 旋钮范围
   - 当前 runner 会先从 `config/training_schedule.json` seed 对应 trader 的正式训练元数据，再叠加 Optuna 的 research-only 覆盖项；默认会把 `action_space_family / observation_schema_version / env_family` 对齐到正式训练口径，避免研究链无意退回旧 bucketed 分支
+  - 同一个 Optuna study 内固定使用传入的 `--seed`，以便 trial 差异只反映参数；两颗独立 seed 只在后续正式 challenger 的双 seed 确认中使用。
   - 当前 runner 会先把正式 `trader_rl_incumbent_registry.json` seed 到每个 trial 的隔离 runtime，再让共享训练内核按正式 registry current 对齐 incumbent；若 metadata / manifest 里看到历史产物：
     - `incumbent_candidate_source=registry_signature_mismatch_fallback_best_eligible`
     - 人话：正式冠军是存在的，但和本轮训练签名不兼容。当前研究链不再默认允许用兼容 fallback incumbent 续训；应修签名/registry 对齐，或显式关闭 incumbent continue 走 scratch。只有 diagnostic-only 历史复核可读取这类旧证据，不能当成正式研究结论。

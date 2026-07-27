@@ -3,7 +3,7 @@
 文件名：build_stock_selection_quality_snapshot.py
 文件职责：
 - 统一生成 `ICIR / 选股质量` 快照的正式 CLI 入口；
-- 支持 `candidate_history_live` 与 `training_manifest` 两种来源；
+- 支持 `candidate_history_live`、`training_manifest` 与冻结 selector 快照三种来源；
 - 统一落盘到 `runtime_data/stock_selection_quality_history/`，并可选择是否刷新 latest。
 """
 
@@ -21,14 +21,19 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--source",
         default="candidate_history_live",
-        choices=("candidate_history_live", "training_manifest"),
-        help="快照来源：candidate_history_live（推荐，快）或 training_manifest（全特征解释）。",
+        choices=("candidate_history_live", "training_manifest", "frozen_selector_snapshot"),
+        help="快照来源：线上候选、训练 manifest，或仅 history-only 的冻结 selector TopK 后验。",
     )
     parser.add_argument("--as-of-date", default="", help="可选：截至日期（YYYY-MM-DD）")
     parser.add_argument(
         "--selector-version-id",
         default="",
         help="仅 candidate_history_live 使用：指定 selector 版本；默认读取正式 current。",
+    )
+    parser.add_argument(
+        "--frozen-selector-snapshot-root",
+        default="",
+        help="仅 frozen_selector_snapshot 使用：formal-current fair25d 的冻结 selector 快照根目录。",
     )
     parser.add_argument(
         "--recent-mature-signal-days",
@@ -109,6 +114,7 @@ def main() -> int:
     )
     from zservices.training.stock_selection_quality_service import (
         build_stock_selection_quality_snapshot_from_candidate_history,
+        build_stock_selection_quality_snapshot_from_frozen_selector_snapshots,
         build_stock_selection_quality_snapshot_from_training_manifest,
         build_trader_quality_manifest_summary,
         persist_stock_selection_quality_snapshot,
@@ -152,6 +158,26 @@ def main() -> int:
                 "window_by_trader": short_snapshot.metadata.get("recent_mature_window_by_trader") or {},
                 "by_trader": short_snapshot.to_dict().get("by_trader") or {},
             }
+    elif source == "frozen_selector_snapshot":
+        if not bool(args.history_only):
+            raise RuntimeError("frozen_selector_snapshot_requires_history_only")
+        current_selector_version, mature_horizons = _resolve_current_selector_lineage(runtime_dir)
+        requested_selector_version = str(args.selector_version_id or current_selector_version).strip()
+        snapshot_root = Path(str(args.frozen_selector_snapshot_root or "").strip())
+        if not requested_selector_version:
+            raise RuntimeError("frozen_selector_snapshot_requires_current_selector_version")
+        if not str(args.frozen_selector_snapshot_root or "").strip():
+            raise RuntimeError("frozen_selector_snapshot_requires_snapshot_root")
+        snapshot = build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
+            snapshot_root=snapshot_root,
+            as_of_date=(args.as_of_date or None),
+            selector_version_id=requested_selector_version,
+            mature_horizon_days_by_trader=mature_horizons,
+            trader_types=_split_csv(args.trader_types),
+            recent_mature_signal_days=int(args.recent_mature_signal_days),
+            topk=int(args.topk),
+            quality_run_id=(job_id or "frozen_selector_topk_posterior"),
+        )
     else:
         snapshot = build_stock_selection_quality_snapshot_from_training_manifest(
             runtime_dir=runtime_dir,

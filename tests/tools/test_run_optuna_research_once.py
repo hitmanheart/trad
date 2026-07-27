@@ -52,6 +52,22 @@ def test_formal_currentcg_fixed_pool_rejects_smoke_sized_caps() -> None:
     )
 
 
+def test_research_failure_breakdown_does_not_mislabel_secondary_accepted_trial() -> None:
+    breakdown = m._build_trial_failure_breakdown(
+        hard_prune={},
+        secondary_acceptance={"accepted": True},
+        holding_alignment={},
+        drawdown_guard={},
+        quality_metrics={},
+        quality_gate_passed=False,
+        evidence_gate_passed=True,
+    )
+
+    assert breakdown["status"] == "accepted"
+    assert breakdown["primary_reason"] == "accepted"
+    assert breakdown["business_bucket"] == "accepted"
+
+
 def test_formal_current_selector_candidate_binds_sidecar_snapshot(tmp_path: Path) -> None:
     candidate_path = tmp_path / "current_selector_candidate_symbols_by_trader.json"
     _write_json(
@@ -73,6 +89,51 @@ def test_formal_current_selector_candidate_binds_sidecar_snapshot(tmp_path: Path
     assert binding["candidate_snapshot_path"] == candidate_path.as_posix()
     assert binding["expected_stock_selector_version_id"] == "selector_current"
     assert binding["expected_as_of_date"] == "2026-07-17"
+
+
+def test_formal_current_selector_snapshot_binds_its_daily_snapshot_root(tmp_path: Path) -> None:
+    snapshot_root = tmp_path / "current_selector"
+    snapshot_path = snapshot_root / "2026-07-24_stock_selection_by_trader.json"
+    _write_json(
+        snapshot_path,
+        {
+            "as_of_date": "2026-07-24",
+            "stock_selector_version_id": "selector_current",
+            "stock_selection_by_trader": {"opportunistic": {"selected_symbols": ["000001.SZ"]}},
+        },
+    )
+
+    binding = m._build_formal_current_selector_snapshot_binding(
+        schedule_mode="formal",
+        candidate_file=snapshot_path,
+        as_of_date="2026-07-24",
+        source_snapshot_root=snapshot_root,
+    )
+
+    assert binding["candidate_snapshot_path"] == snapshot_path.as_posix()
+    assert binding["source_snapshot_root"] == snapshot_root.as_posix()
+    assert binding["expected_stock_selector_version_id"] == "selector_current"
+
+
+def test_completed_trial_uses_runtime_selection_artifact_from_manifest(tmp_path: Path) -> None:
+    selection_path = tmp_path / "selection_symbols.json"
+    selection_path.write_text("{}\n", encoding="utf-8")
+    manifest_path = tmp_path / "manifest.json"
+    _write_json(
+        manifest_path,
+        {
+            "selection": {
+                "selection_artifact_path": selection_path.as_posix(),
+            }
+        },
+    )
+
+    resolved = m._resolve_completed_selection_artifact_path(
+        result={},
+        manifest_path=manifest_path,
+    )
+
+    assert resolved == selection_path.resolve()
 
 
 class _SecondTrialFailsOutsideObjectiveStudy:
@@ -290,6 +351,7 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
     assert recorded_meta["disable_incumbent_continue"] is True
     assert recorded_meta["training_release_lane"] == "research_only"
     assert recorded_meta["as_of_date"] == "2026-06-22"
+    assert [int(item["seed"]) for item in recorded_metadata] == [123, 123]
 
     assert summary["status"] == "completed"
     assert summary["completed_trial_count"] == 2
@@ -1787,6 +1849,7 @@ def test_run_optuna_research_once_allows_explicit_metadata_to_override_schedule_
     )
 
     captured_meta: dict[str, Any] = {}
+    captured_market_env_judge: object | None = None
 
     def _fake_training_runner(
         *,
@@ -1795,8 +1858,11 @@ def test_run_optuna_research_once_allows_explicit_metadata_to_override_schedule_
         as_of_date: str | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
+        market_env_judge: object | None = None,
     ) -> dict[str, Any]:
+        nonlocal captured_market_env_judge
         del trader_type, window_days, as_of_date, trigger_source
+        captured_market_env_judge = market_env_judge
         meta = dict(extra_metadata or {})
         captured_meta.update(meta)
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
@@ -1851,6 +1917,7 @@ def test_run_optuna_research_once_allows_explicit_metadata_to_override_schedule_
     monkeypatch.setattr(m, "run_scheduled_trader_rl_training_job", _fake_training_runner)
     monkeypatch.setattr(m, "_TRAINING_SCHEDULE_PATH", config_root / "training_schedule.json")
 
+    market_env_judge = object()
     summary = m.run_optuna_research_once(
         config_path=config_root / "optuna_research_config.json",
         base_runtime_root=runtime_root,
@@ -1877,12 +1944,15 @@ def test_run_optuna_research_once_allows_explicit_metadata_to_override_schedule_
             "observation_schema_version": "research_override_obs",
         },
         as_of_date="2026-06-22",
+        market_env_judge=market_env_judge,
     )
 
     assert summary["status"] == "completed"
     assert captured_meta["action_space_family"] == "bucketed_target_position"
     assert captured_meta["observation_schema_version"] == "research_override_obs"
     assert captured_meta["schedule_source"] == "training_schedule.json"
+    assert captured_meta["formal_observation_contract_required"] is True
+    assert captured_market_env_judge is market_env_judge
 
 
 def test_main_supports_json_output(tmp_path: Path, monkeypatch, capsys) -> None:
@@ -1900,8 +1970,13 @@ def test_main_supports_json_output(tmp_path: Path, monkeypatch, capsys) -> None:
         return out_payload
 
     bootstrap_calls: list[bool] = []
+    market_env_judge = object()
     monkeypatch.setattr(m, "run_optuna_research_once", _fake_run_optuna_research_once)
-    monkeypatch.setattr(m, "_bootstrap_research_runtime_dependencies", lambda: bootstrap_calls.append(True))
+    def _bootstrap() -> object:
+        bootstrap_calls.append(True)
+        return market_env_judge
+
+    monkeypatch.setattr(m, "_bootstrap_research_runtime_dependencies", _bootstrap)
     monkeypatch.setattr(
         "sys.argv",
         [
@@ -1917,6 +1992,7 @@ def test_main_supports_json_output(tmp_path: Path, monkeypatch, capsys) -> None:
 
     assert rc == 0
     assert bootstrap_calls == [True]
+    assert captured["market_env_judge"] is market_env_judge
     assert payload["study_id"] == "optuna_stable_demo"
     assert str(captured["config_path"]) == str(Path("/tmp/optuna-config.json").resolve())
 

@@ -80,6 +80,7 @@ def test_replay_weekly_stock_selection_history_main_uses_team_gate_replay_helper
     assert captured.get("snapshot_out_dir") == Path("runtime_data") / "stock_selection_history"
     assert captured.get("selector_config_override") is None
     assert captured.get("selector_version_id_override") is None
+    assert captured.get("candidate_generation_config_override") is None
     out = capsys.readouterr().out
     assert "picked_days=2" in out
     assert '"alignment_mode": "formal-current"' in out
@@ -153,6 +154,27 @@ def test_replay_weekly_stock_selection_history_manifest_override_isolated_and_ve
     }
     assert captured["selector_version_id_override"] == "selector_candidate_v1"
     assert captured["snapshot_out_dir"] == snapshot_root
+
+
+def test_replay_weekly_stock_selection_history_candidate_config_override_is_research_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import zinfra.utils.offline_mode as offline_mode
+    import zservices.preflight.coverage_readiness.index_service as coverage_readiness_service
+    import zservices.trading.team_gate_long_window_compare_service as tg_service
+
+    captured: dict[str, object] = {}
+    monkeypatch.chdir(tmp_path)
+    config_path = tmp_path / "candidate_config.json"
+    config_path.write_text(json.dumps({"config_version_id": "research_cg_v1", "per_trader": {}}), encoding="utf-8")
+    snapshot_root = tmp_path / "research_snapshots"
+    monkeypatch.setattr(offline_mode, "enforce_offline_env", lambda **_: nullcontext())
+    monkeypatch.setattr(coverage_readiness_service, "ensure_coverage_readiness", lambda **_: ["2026-03-06"])
+    monkeypatch.setattr(tg_service, "_replay_stock_selection_history_for_days", lambda **kwargs: captured.update(kwargs) or {"success": True, "failed_days": 0, "written": {"sl": 1}})
+    monkeypatch.setattr("sys.argv", ["replay_weekly_stock_selection_history.py", "--start-day", "2026-03-06", "--end-day", "2026-03-06", "--snapshot-out-dir", str(snapshot_root), "--candidate-generation-config-path", str(config_path)])
+
+    assert m.main() == 0
+    assert captured["candidate_generation_config_override"] == {"config_version_id": "research_cg_v1", "per_trader": {}}
 
 
 def test_replay_weekly_stock_selection_history_manifest_rejects_formal_snapshot_root(

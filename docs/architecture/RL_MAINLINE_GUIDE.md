@@ -4,6 +4,8 @@
 
 # RL 当前主线总文档
 
+> 2026-07-27：旧周末 `trading_plan_offline_eval` 及其历史产物已退役。RL 冠军验收只使用冻结同窗 paired formal compare，不得再引用 `run_weekend_offline_eval_once.py`。
+
 ## 1）结论小结
 - 目标：收口 RL 当前正式主线为单一入口。
 - 收益：减少把历史阶段、训练治理和正式验收看混的风险。
@@ -108,7 +110,7 @@
 ## 6）当前入口与历史关系
 - 当前入口：`README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、本文档及相关 howto。
 - challenger 研究 / 挑战阶段的方法入口：`docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`。
-- 正式训练与验收入口：`tools/run_rl_training_from_schedule.py`、`tools/run_trader_plan_export_once.py`、`tools/run_weekend_offline_eval_once.py`。
+- 正式训练与验收入口：`tools/run_rl_training_from_schedule.py`、`tools/run_trader_plan_export_once.py`；冠军比较使用冻结同窗 paired formal compare。
 - 历史文档：`fix-rl-3.md / fix-rl-4.md` 只作历史背景，不再作为根目录活跃主线。
 
 ## 6.1）恢复 `/goal` 的当前统一口径

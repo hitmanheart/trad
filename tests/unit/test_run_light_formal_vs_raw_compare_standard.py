@@ -35,3 +35,30 @@ def test_standard_entry_rejects_non_temp_parent(tmp_path: Path, monkeypatch: pyt
     monkeypatch.chdir(tmp_path)
     with pytest.raises(SystemExit, match="sandbox-parent"):
         module.main(["--fair25d-replay-report", "reference.json", "--sandbox-parent", "reports"])
+
+
+def test_standard_entry_forwards_research_only_seat_cap_scope(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        module,
+        "generate_fair25d_raw_formal_attribution",
+        lambda **kwargs: calls.append(kwargs) or {"status": "ok"},
+    )
+    monkeypatch.setattr(module, "bootstrap_fair25d_attribution_services", lambda: None)
+
+    assert (
+        module.main(
+            [
+                "--fair25d-replay-report",
+                "reference.json",
+                "--raw-capital-scope",
+                "seat_cap",
+            ]
+        )
+        == 0
+    )
+    assert calls[0]["raw_capital_scope"] == "seat_cap"

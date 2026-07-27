@@ -255,22 +255,16 @@ def _build_next_action(assets: list[EvidenceChainAssetNode], latest_plan_date: s
             "reason": "selector_registry_not_reflected_by_latest_plan_or_selection",
             "command_hint": "只读诊断已发现最新 selector registry 未进入最新计划/选股快照；是否重生成正式计划必须另走正式调度和人工确认。",
         }
-    if stale_or_missing("trading_plan_offline_eval"):
-        return {
-            "action": "refresh_trading_plan_offline_eval",
-            "reason": "offline_eval_not_aligned_with_latest_plan",
-            "command_hint": 'docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_weekend_offline_eval_once.py"',
-        }
     if stale_or_missing("promotion_evidence"):
         return {
             "action": "refresh_promotion_evidence",
-            "reason": "promotion_evidence_not_aligned_with_offline_eval",
-            "command_hint": "由 trading_plan_offline_eval 正式任务联动刷新；若单独处理，需走对应服务的 Docker 验证。",
+            "reason": "promotion_evidence_not_aligned_with_current_evidence",
+            "command_hint": "旧生产历史回放已退役；先确认 current fair25d 是否有效，再决定是否需要显式生成只读晋级证据。",
         }
     if stale_or_missing("profit_path_diagnostics"):
         return {
             "action": "refresh_profit_path_diagnostics",
-            "reason": "profit_path_not_aligned_with_offline_eval",
+            "reason": "profit_path_not_aligned_with_current_evidence",
             "command_hint": (
                 'docker compose exec -T scheduler_iofast sh -lc "cd /app && '
                 "python tools/diagnostics/build_profit_path_diagnostics.py "
@@ -282,7 +276,7 @@ def _build_next_action(assets: list[EvidenceChainAssetNode], latest_plan_date: s
         return {
             "action": "refresh_brief_or_review_case_pack",
             "reason": "readout_not_aligned_with_latest_plan",
-            "command_hint": "优先走正式 trader_plan_export / offline_eval 联动刷新；临时分析可用 cognitive_review_smoke 写 runtime_data/test。",
+            "command_hint": "优先走正式 trader_plan_export；current fair25d 缺失时由 baseline refresh 独立补齐。",
         }
     return {"action": "no_action", "reason": "evidence_chain_windows_aligned", "command_hint": ""}
 
@@ -400,7 +394,6 @@ def generate_evidence_chain_freshness_report(
     latest_selection_selector_version_id = _extract_stock_selection_version(latest_selection_payload)
 
     asset_specs = [
-        ("trading_plan_offline_eval", input_root_path / "trading_plan_offline_eval_last.json", True),
         ("promotion_evidence", input_root_path / "promotion_evidence_last.json", True),
         ("profit_path_diagnostics", input_root_path / PROFIT_PATH_OUT_LAST_RELATIVE_PATH, True),
         ("trading_plan_brief", input_root_path / "trading_plan_brief_last.json", False),

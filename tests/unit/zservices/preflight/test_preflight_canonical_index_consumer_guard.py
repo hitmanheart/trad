@@ -192,21 +192,6 @@ def test_selected_readout_consumers_use_canonical_preflight_entries() -> None:
             {"zservices.preflight.weekly_evidence_progress_service"},
         ),
         (
-            "tools/backfill_weekly_offline_eval_history.py",
-            "zservices.preflight.readout.index_service",
-            {"zservices.preflight.weekly_evidence_progress_service"},
-        ),
-        (
-            "tools/replay_weekly_offline_eval_history.py",
-            "zservices.preflight.readout.index_service",
-            {"zservices.preflight.weekly_evidence_progress_service"},
-        ),
-        (
-            "tools/refresh_bayes_evidence_closure.py",
-            "zservices.preflight.readout.index_service",
-            {"zservices.preflight.weekly_evidence_progress_service"},
-        ),
-        (
             "tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py",
             "zservices.preflight.readout.index_service",
             {"zservices.preflight.rl_step_c_system_review_service"},
@@ -315,6 +300,10 @@ def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted
             "zservices.preflight.held_action_h3_independent_override_readiness_service",
         ),
         (
+            "tools/run_candidate_opportunity_boundary.py",
+            "zservices.preflight.candidate_opportunity_boundary_service",
+        ),
+        (
             "tools/diagnostics/weekly_governance_review.py",
             "zservices.preflight.weekly_governance_review_service",
         ),
@@ -340,6 +329,9 @@ def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted
         ),
         "tools/diagnostics/build_held_action_h3_independent_override_readiness.py": (
             "formal candidate adjacent 入口，迁移前需单独复核 override readiness 语义。"
+        ),
+        "tools/run_candidate_opportunity_boundary.py": (
+            "冻结候选池的只读机会边界诊断，不接入资金、订单、冠军或晋级决策。"
         ),
         "tools/diagnostics/weekly_governance_review.py": (
             "周治理聚合会写 last/history 并触发多项治理产物，暂不纳入普通 readout 收口。"

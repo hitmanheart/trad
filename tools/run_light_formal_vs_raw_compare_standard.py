@@ -37,6 +37,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--sandbox-parent", default="temp/light_formal_vs_raw_compare", help="temp/ 下产物父目录")
     parser.add_argument("--label", default="fair25d_reference", help="本次研究标签")
     parser.add_argument("--trader-types", default=",".join(FORMAL_TRADERS), help="逗号分隔 trader 列表")
+    parser.add_argument(
+        "--raw-capital-scope",
+        choices=("shared", "seat_cap"),
+        default="shared",
+        help="本地意图影子资金语义；仅 research-only。",
+    )
     return parser.parse_args(argv)
 
 
@@ -54,6 +60,7 @@ def main(argv: list[str] | None = None) -> int:
         fair25d_replay_report=str(args.fair25d_replay_report),
         sandbox_root=sandbox_root,
         traders=_parse_traders(str(args.trader_types)),
+        raw_capital_scope=str(args.raw_capital_scope),
         write=True,
     )
     print(json.dumps(output, ensure_ascii=False, indent=2))

@@ -103,6 +103,18 @@ def test_formal_context_binds_explicit_current_selector_candidate_snapshot(monke
 
     selector_version = "lgbm_ranker__current"
     candidate_path = "runtime_data/research/current_selector_candidate.json"
+    candidate_snapshot_path = tmp_path / candidate_path
+    candidate_snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+    candidate_snapshot_path.write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-07-14",
+                "stock_selector_version_id": selector_version,
+                "stock_selection_by_trader": {"stable": {"selected_symbols": ["000001.SZ"]}},
+            }
+        ),
+        encoding="utf-8",
+    )
     meta, _planned, repeat_plan = _build_trader_plan_context(
         trader_type="stable",
         cfg={},
@@ -119,12 +131,38 @@ def test_formal_context_binds_explicit_current_selector_candidate_snapshot(monke
 
     assert meta["candidate_snapshot_path"] == candidate_path
     assert meta["expected_candidate_stock_selector_version_id"] == selector_version
+    assert meta["selection_reuse_summary_line"] == "选股池=冻结 current selector selected_symbols"
     binding = _as_str_object_dict(meta.get("formal_candidate_snapshot_binding"))
     assert binding["source"] == "explicit_readonly_current_selector_snapshot"
     assert binding["expected_stock_selector_version_id"] == selector_version
     for repeat in repeat_plan:
         repeat_meta = _as_str_object_dict(repeat.get("extra_metadata"))
         assert repeat_meta["candidate_snapshot_path"] == candidate_path
+
+
+def test_smoke_context_binds_explicit_current_selector_candidate_snapshot(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    candidate_path = "runtime_data/research/2026-07-24_stock_selection_by_trader.json"
+    meta, _planned, repeat_plan = _build_trader_plan_context(
+        trader_type="trend",
+        cfg={},
+        args=_build_args(
+            formal_candidate_snapshot_path=candidate_path,
+            formal_candidate_selector_version_id="lgbm_ranker__current",
+        ),
+        mode="smoke",
+        batch_id="batch",
+        as_of_date="2026-07-24",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["candidate_snapshot_path"] == candidate_path
+    assert meta["expected_candidate_stock_selector_version_id"] == "lgbm_ranker__current"
+    assert meta["registry_write_enabled"] is False
+    assert meta["registry_write_disabled_reason"] == "smoke_mode_no_registry_write"
+    assert repeat_plan
 
 
 def test_formal_context_rejects_unpaired_explicit_candidate_binding(monkeypatch, tmp_path: Path) -> None:

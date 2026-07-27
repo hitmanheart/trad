@@ -748,6 +748,12 @@ def generate_trading_plan_for_date(
         config if config is not None else _try_build_trading_plan_generation_config_from_ssot(),
     )
 
+    def _load_effective_rl_runtime_plan_metadata(*, trader_type: str | None) -> JsonDict:
+        return _load_rl_runtime_plan_metadata(
+            trader_type=trader_type,
+            registry_path=str(getattr(cfg, "trader_rl_serving_registry_path", "") or ""),
+        )
+
     # account_config 暂作为占位输入：当前阶段以可验证闭环为主，避免引入不确定依赖。
     portfolio_snapshot, shares_by_symbol, portfolio_diag = cast(
         tuple[JsonDict, dict[str, float], JsonDict],
@@ -1363,7 +1369,7 @@ def generate_trading_plan_for_date(
                 snapshot_path=snapshot_path,
                 load_market_env_plan_metadata=_market_env().load_market_env_plan_metadata,
                 load_stock_selection_plan_metadata=_load_stock_selection_plan_metadata,
-                load_rl_runtime_plan_metadata=_load_rl_runtime_plan_metadata,
+                load_rl_runtime_plan_metadata=_load_effective_rl_runtime_plan_metadata,
             )
         )
         plan_generated_at = str(plan_artifact_fields["generated_at"])
@@ -1500,7 +1506,7 @@ def generate_trading_plan_for_date(
                     generated_at=plan_generated_at,
                     market_env_metadata=market_env_metadata,
                     stock_selection_metadata=stock_selection_metadata,
-                    rl_runtime_metadata=_load_rl_runtime_plan_metadata(trader_type=tr_type_label),
+                    rl_runtime_metadata=_load_effective_rl_runtime_plan_metadata(trader_type=tr_type_label),
                     exp_trading_plan=exp_trading_plan,
                     exp_signals=exp_signals,
                     exp_signals_list=exp_signals_list,
@@ -1665,7 +1671,9 @@ def generate_trading_plan_for_date(
                 generated_at=plan_generated_at,
                 market_env_metadata=market_env_metadata,
                 stock_selection_metadata=stock_selection_metadata,
-                rl_runtime_metadata=_load_rl_runtime_plan_metadata(trader_type=str(tr_type) if tr_type else "default"),
+                rl_runtime_metadata=_load_effective_rl_runtime_plan_metadata(
+                    trader_type=str(tr_type) if tr_type else "default"
+                ),
                 gov_plan=gov_plan,
                 gov_signals=gov_signals,
                 gov_signals_list=gov_signals_list,

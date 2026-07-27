@@ -328,6 +328,16 @@ def test_seat_portfolio_env_applies_light_holding_count_penalty_and_records_summ
     assert summary["current_holding_count"] == 0
     assert summary["holding_count_distance"] == 1
     assert abs(_as_float(step_info.get("holding_count_penalty") or 0.0) - 0.01) < 1e-9
+    reconstructed_reward = (
+        _as_float(step_info.get("market_return_reward") or 0.0)
+        - _as_float(step_info.get("fee_reward_penalty") or 0.0)
+        - _as_float(step_info.get("turnover_reward_penalty") or 0.0)
+        - _as_float(step_info.get("invalid_action_reward_penalty") or 0.0)
+        + _as_float(step_info.get("risk_pressure_reward_adjustment") or 0.0)
+        + _as_float(step_info.get("reward_candidate_reward_adjustment") or 0.0)
+        - _as_float(step_info.get("holding_count_penalty") or 0.0)
+    )
+    assert abs(float(reward) - reconstructed_reward) < 1e-12
     assert float(reward) < 0.0
 
 
@@ -368,6 +378,11 @@ def test_seat_portfolio_env_reports_reward_candidate_shaping_details() -> None:
     assert str(shaping.get("pack_id") or "") == "opportunistic_reward_regression_v1"
     assert _as_float(info2.get("reward_candidate_reward_adjustment") or 0.0) != 0.0
     assert _as_float(components.get("multi_horizon_return") or 0.0) != 0.0
+    horizon_sum = sum(
+        _as_float(components.get(key) or 0.0)
+        for key in ("multi_horizon_return_h5", "multi_horizon_return_h10", "multi_horizon_return_h20", "multi_horizon_return_h60")
+    )
+    assert abs(_as_float(components.get("multi_horizon_return") or 0.0) - horizon_sum) < 1e-12
     assert float(reward2) != 0.0
 
 

@@ -13,7 +13,8 @@ import json
 import math
 import pickle
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
+from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING, SupportsFloat, SupportsIndex, TypedDict
 
@@ -30,6 +31,7 @@ from share.contracts.stock_selection_quality_contracts import (
     TopKQualitySummary,
     TraderQualitySnapshot,
 )
+from share.utils.stock_selection_supervised_features import calc_max_intraday_drawdown
 from share.utils.utc_time import utc_now
 
 JsonDict = dict[str, object]
@@ -53,6 +55,7 @@ _QUALITY_DESIGN_VERSION = "stock_selection_quality_service_v1"
 _CANONICAL_HORIZONS = (5, 10, 20, 60)
 _DEFAULT_INCLUDE_SPLITS = ("val",)
 _CANONICAL_CANDIDATE_HISTORY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_candidate_symbols_by_trader\.json$")
+_CANONICAL_SELECTOR_SNAPSHOT_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_stock_selection_by_trader\.json$")
 
 
 def _utc_now_iso() -> str:
@@ -421,6 +424,86 @@ def _load_open_price_map_by_day(*, raw_daily_dir: Path, required_days: set[str])
     return out
 
 
+def _load_ohl_price_map_by_day(
+    *,
+    raw_daily_dir: Path,
+    required_days: set[str],
+) -> dict[str, dict[str, tuple[float, float, float]]]:
+    """Load the small O/H/L fact set needed for frozen TopK posterior readouts."""
+    out: dict[str, dict[str, tuple[float, float, float]]] = {}
+    for ymd in sorted(str(day) for day in required_days if str(day)):
+        path = raw_daily_dir / f"{ymd}_stock_daily.csv"
+        if not path.exists():
+            continue
+        try:
+            df = pd.read_csv(path, usecols=["symbol", "open", "high", "low"])
+        except (OSError, ValueError, TypeError, UnicodeDecodeError):
+            continue
+        day_map: dict[str, tuple[float, float, float]] = {}
+        for row in df.itertuples(index=False):
+            symbol = str(getattr(row, "symbol", "") or "").strip()
+            open_px = _safe_float(getattr(row, "open", None))
+            high_px = _safe_float(getattr(row, "high", None))
+            low_px = _safe_float(getattr(row, "low", None))
+            if not symbol or open_px is None or high_px is None or low_px is None:
+                continue
+            if open_px <= 0.0 or high_px <= 0.0 or low_px <= 0.0:
+                continue
+            day_map[symbol] = (float(open_px), float(high_px), float(low_px))
+        out[str(ymd)] = day_map
+    return out
+
+
+def _resolve_frozen_selector_snapshot_files(
+    *,
+    snapshot_root: Path,
+    as_of_date: str | None = None,
+) -> list[Path]:
+    cutoff = _normalize_yyyymmdd(as_of_date) if str(as_of_date or "").strip() else ""
+    files: list[Path] = []
+    for path in sorted(snapshot_root.glob("*.json")):
+        if not _CANONICAL_SELECTOR_SNAPSHOT_RE.match(path.name):
+            continue
+        file_ymd = path.name[:10].replace("-", "")
+        if cutoff and file_ymd > cutoff:
+            continue
+        files.append(path)
+    return files
+
+
+def _frozen_snapshot_selected_rows(
+    *,
+    payload: Mapping[str, object],
+    trader_type: str,
+) -> list[tuple[str, float]]:
+    by_trader = _dict_or_empty(payload.get("stock_selection_by_trader"))
+    trader_payload = _dict_or_empty(by_trader.get(trader_type))
+    symbols = [str(item or "").strip() for item in _list_or_empty(trader_payload.get("selected_symbols"))]
+    scores = [_safe_float(item) for item in _list_or_empty(trader_payload.get("scores"))]
+    if not symbols or len(symbols) != len(scores):
+        return []
+    rows = [(symbol, float(score)) for symbol, score in zip(symbols, scores, strict=True) if symbol and score is not None]
+    return sorted(rows, key=lambda item: (-item[1], item[0]))
+
+
+def _frozen_topk_drawdown(
+    *,
+    bars_by_day: Mapping[str, Mapping[str, tuple[float, float, float]]],
+    holding_days: list[str],
+    symbol: str,
+) -> float | None:
+    highs: list[float] = []
+    lows: list[float] = []
+    for day in holding_days:
+        bar = (bars_by_day.get(day) or {}).get(symbol)
+        if bar is None:
+            return None
+        _open_px, high_px, low_px = bar
+        highs.append(float(high_px))
+        lows.append(float(low_px))
+    return calc_max_intraday_drawdown(highs=highs, lows=lows) if highs and lows else None
+
+
 def build_stock_selection_quality_snapshot_from_candidate_history(
     *,
     runtime_dir: Path,
@@ -643,6 +726,255 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
             "feature_group_ic_unavailable_reason": "candidate_history_has_scores_but_not_full_feature_matrix",
         },
         topk=int(topk),
+    )
+
+
+def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
+    *,
+    snapshot_root: Path,
+    unified_root: Path | None = None,
+    as_of_date: str | None = None,
+    selector_version_id: str | None = None,
+    mature_horizon_days_by_trader: Mapping[str, int] | None = None,
+    trader_types: Collection[str] | None = None,
+    recent_mature_signal_days: int = 20,
+    topk: int = 10,
+    quality_run_id: str = "frozen_selector_topk_posterior",
+) -> StockSelectionQualitySnapshot:
+    """Build a read-only TopK posterior from a formal-current frozen selector root.
+
+    The frozen root only retains each trader's selected top slice, not the complete ranked universe.
+    It can therefore answer whether the actual selected candidates had posterior value, but
+    deliberately emits no Rank IC/IR, decile, feature-group, or pool-excess statistic.
+    """
+    root = Path(snapshot_root)
+    raw_daily_dir = _resolve_unified_root(unified_root) / "raw" / "stock" / "stock_daily" / "daily"
+    if not root.is_dir():
+        raise FileNotFoundError(f"frozen_selector_snapshot_root_not_found:{root.as_posix()}")
+    if not raw_daily_dir.exists():
+        raise FileNotFoundError(f"stock_daily_dir_not_found:{raw_daily_dir.as_posix()}")
+    files = _resolve_frozen_selector_snapshot_files(snapshot_root=root, as_of_date=as_of_date)
+    if not files:
+        raise ValueError("no_canonical_frozen_selector_snapshot_files")
+    trading_days = _collect_trading_days_from_unified(raw_daily_dir=raw_daily_dir)
+    if not trading_days:
+        raise ValueError("no_stock_daily_snapshots")
+    day_to_index = {day: idx for idx, day in enumerate(trading_days)}
+    target_selector_version = str(selector_version_id or "").strip()
+    parsed_rows: list[tuple[str, int, JsonDict]] = []
+    observed_selector_versions: set[str] = set()
+    observed_feature_sets: set[str] = set()
+    observed_profiles: set[str] = set()
+    fingerprint = sha256()
+    for path in files:
+        iso_date = str(path.name[:10])
+        index = day_to_index.get(iso_date.replace("-", ""))
+        if index is None:
+            continue
+        try:
+            payload_raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+            raise ValueError(f"invalid_frozen_selector_snapshot:{path.as_posix()}") from exc
+        payload = _dict_or_empty(payload_raw)
+        if str(payload.get("as_of_date") or "").strip() != iso_date:
+            raise ValueError(f"frozen_selector_snapshot_as_of_date_mismatch:{path.as_posix()}")
+        version = str(payload.get("stock_selector_version_id") or "").strip()
+        if not version:
+            raise ValueError(f"frozen_selector_snapshot_missing_version:{path.as_posix()}")
+        if target_selector_version and version != target_selector_version:
+            raise ValueError(
+                f"frozen_selector_snapshot_version_mismatch:expected={target_selector_version}:actual={version}:path={path.as_posix()}"
+            )
+        observed_selector_versions.add(version)
+        for trader_payload_raw in _dict_or_empty(payload.get("stock_selection_by_trader")).values():
+            trader_payload = _dict_or_empty(trader_payload_raw)
+            diagnostics = _dict_or_empty(trader_payload.get("diagnostics"))
+            feature_set = str(diagnostics.get("feature_set_version") or "").strip()
+            profile = str(diagnostics.get("training_profile_id") or "").strip()
+            if feature_set:
+                observed_feature_sets.add(feature_set)
+            if profile:
+                observed_profiles.add(profile)
+        fingerprint.update(path.name.encode("utf-8"))
+        fingerprint.update(b"\0")
+        fingerprint.update(path.read_bytes())
+        parsed_rows.append((iso_date, int(index), payload))
+    if not parsed_rows:
+        raise ValueError("frozen_selector_snapshots_have_no_rows_on_trading_calendar")
+    if len(observed_selector_versions) != 1:
+        raise ValueError(f"frozen_selector_snapshot_mixed_selector_versions:{sorted(observed_selector_versions)}")
+
+    requested_days = max(1, int(recent_mature_signal_days))
+    mature_horizons = {
+        str(trader or "").strip().lower(): _safe_int(days, default=0)
+        for trader, days in dict(mature_horizon_days_by_trader or {}).items()
+        if str(trader or "").strip()
+    }
+    requested_traders = {
+        str(trader or "").strip().lower()
+        for trader in (trader_types or ())
+        if str(trader or "").strip()
+    }
+    rows_by_trader: dict[str, list[tuple[str, int, list[tuple[str, float]]]]] = {}
+    for iso_date, index, payload in parsed_rows:
+        for trader_raw in _dict_or_empty(payload.get("stock_selection_by_trader")).keys():
+            trader = str(trader_raw or "").strip().lower()
+            if not trader or (requested_traders and trader not in requested_traders):
+                continue
+            selected = _frozen_snapshot_selected_rows(payload=payload, trader_type=trader)
+            if selected:
+                rows_by_trader.setdefault(trader, []).append((iso_date, index, selected))
+
+    selected_by_trader: dict[str, list[tuple[str, int, list[tuple[str, float]]]]] = {}
+    window_by_trader: JsonDict = {}
+    required_days: set[str] = set()
+    for trader, rows in rows_by_trader.items():
+        maturity_horizon = int(mature_horizons.get(trader, 0))
+        if maturity_horizon <= 0:
+            window_by_trader[trader] = {
+                "status": "maturity_horizon_missing",
+                "mature_signal_days": 0,
+            }
+            continue
+        eligible = [
+            row for row in rows if int(row[1] + 1 + maturity_horizon) < len(trading_days)
+        ]
+        chosen = eligible[-requested_days:]
+        selected_by_trader[trader] = chosen
+        window_by_trader[trader] = {
+            "status": "ready" if chosen else "insufficient_mature_signal_days",
+            "label_maturity_horizon_days": int(maturity_horizon),
+            "requested_signal_days": int(requested_days),
+            "mature_signal_days": int(len(chosen)),
+            "window_start": str(chosen[0][0]) if chosen else "",
+            "window_end": str(chosen[-1][0]) if chosen else "",
+        }
+        measurement_horizons = sorted(set(_CANONICAL_HORIZONS).union({int(maturity_horizon)}))
+        for _date, index, _selected in chosen:
+            for horizon in measurement_horizons:
+                entry_index = int(index + 1)
+                exit_index = int(index + 1 + horizon)
+                if exit_index >= len(trading_days):
+                    continue
+                required_days.update(trading_days[entry_index : exit_index + 1])
+    bars_by_day = _load_ohl_price_map_by_day(raw_daily_dir=raw_daily_dir, required_days=required_days)
+
+    by_trader: dict[str, TraderQualitySnapshot] = {}
+    report_dates: list[str] = []
+    for trader, rows in selected_by_trader.items():
+        if not rows:
+            continue
+        all_selected_sizes = [len(selected) for _date, _index, selected in rows]
+        topk_quality: dict[str, TopKQualitySummary] = {}
+        unavailable_horizons: list[int] = []
+        maturity_horizon = int(mature_horizons.get(trader, 0))
+        measurement_horizons = sorted(set(_CANONICAL_HORIZONS).union({maturity_horizon}))
+        for horizon in measurement_horizons:
+            returns: list[float] = []
+            drawdowns: list[float] = []
+            selections: list[tuple[str, set[str]]] = []
+            for iso_date, index, selected in rows:
+                entry_index = int(index + 1)
+                exit_index = int(index + 1 + horizon)
+                if exit_index >= len(trading_days):
+                    continue
+                entry_day = trading_days[entry_index]
+                exit_day = trading_days[exit_index]
+                holding_days = trading_days[entry_index : exit_index + 1]
+                symbols_for_turnover: set[str] = set()
+                for symbol, _score in selected[: max(1, int(topk))]:
+                    entry_bar = (bars_by_day.get(entry_day) or {}).get(symbol)
+                    exit_bar = (bars_by_day.get(exit_day) or {}).get(symbol)
+                    if entry_bar is None or exit_bar is None:
+                        continue
+                    entry_open = float(entry_bar[0])
+                    exit_open = float(exit_bar[0])
+                    if entry_open <= 0.0 or exit_open <= 0.0:
+                        continue
+                    symbols_for_turnover.add(symbol)
+                    returns.append(float(exit_open / entry_open - 1.0 - 2.0 * (0.00012 + 0.0002)))
+                    drawdown = _frozen_topk_drawdown(
+                        bars_by_day=bars_by_day,
+                        holding_days=holding_days,
+                        symbol=symbol,
+                    )
+                    if drawdown is not None and math.isfinite(float(drawdown)):
+                        drawdowns.append(float(drawdown))
+                if symbols_for_turnover:
+                    selections.append((iso_date, symbols_for_turnover))
+            return_arr = np.asarray(returns, dtype=float)
+            drawdown_arr = np.asarray(drawdowns, dtype=float)
+            if not return_arr.size:
+                unavailable_horizons.append(int(horizon))
+                continue
+            topk_quality[f"{int(horizon)}d"] = TopKQualitySummary(
+                horizon_days=int(horizon),
+                k=int(topk),
+                avg_return=float(np.mean(return_arr)),
+                positive_rate=float(np.mean(return_arr > 0.0)),
+                q10_return=float(np.quantile(return_arr, 0.1)),
+                max_loss=float(np.min(return_arr)),
+                avg_max_drawdown=float(np.mean(drawdown_arr)) if drawdown_arr.size else 0.0,
+                worst_max_drawdown=float(np.max(drawdown_arr)) if drawdown_arr.size else 0.0,
+                excess_vs_candidate_pool=0.0,
+                turnover_rate=_mean_selection_turnover(selections),
+            )
+        report_dates.extend(date for date, _index, _selected in rows)
+        by_trader[trader] = TraderQualitySnapshot(
+            trader_type=trader,
+            candidate_pool_stats=_build_candidate_pool_stats(
+                included_group_sizes=all_selected_sizes,
+                included_dates=[date for date, _index, _selected in rows],
+            ),
+            rank_ic_by_horizon={},
+            decile_spread_by_horizon={},
+            topk_quality_by_horizon=topk_quality,
+            feature_group_ic_by_horizon={},
+            ic_decay_summary="unavailable_frozen_selected_top_slice_only",
+            diagnostics={
+                "metric_scope": "frozen_selected_top_slice_only",
+                "rank_ic_unavailable_reason": "frozen_selector_snapshot_does_not_retain_full_ranked_candidate_universe",
+                "candidate_pool_excess_unavailable_reason": "frozen_selector_snapshot_does_not_retain_full_ranked_candidate_universe",
+                "topk_horizons_unavailable": unavailable_horizons,
+                "primary_label_horizon_days": int(maturity_horizon),
+                "topk_return_semantics": "next_open_to_horizon_open_net_cost_v1",
+                "topk_drawdown_semantics": "entry_to_exit_intraday_max_drawdown_v1",
+                "mature_window": dict(window_by_trader.get(trader) or {}),
+            },
+        )
+    if not by_trader:
+        raise ValueError("frozen_selector_snapshots_have_no_mature_selected_rows")
+    report_dates = sorted(set(report_dates))
+    selector_value = next(iter(observed_selector_versions))
+    feature_set = next(iter(observed_feature_sets)) if len(observed_feature_sets) == 1 else "mixed_or_not_recorded"
+    profile = next(iter(observed_profiles)) if len(observed_profiles) == 1 else "mixed_or_not_recorded"
+    return StockSelectionQualitySnapshot(
+        quality_run_id=str(quality_run_id or "frozen_selector_topk_posterior"),
+        generated_at=_utc_now_iso(),
+        as_of_date=max(date for date, _index, _payload in parsed_rows),
+        window_start=str(report_dates[0]) if report_dates else "",
+        window_end=str(report_dates[-1]) if report_dates else "",
+        design_version=_QUALITY_DESIGN_VERSION,
+        feature_set_version=feature_set,
+        label_family_version="frozen_selector_topk_posterior_v1",
+        training_profile_id=profile,
+        canonical_horizons_days=[int(horizon) for horizon in _CANONICAL_HORIZONS],
+        execution_mode="frozen_selector_snapshot_history_only",
+        source="frozen_selector_snapshot_topk_posterior",
+        by_trader=by_trader,
+        metadata={
+            "frozen_selector_snapshot_root": root.as_posix(),
+            "frozen_snapshot_file_count": int(len(parsed_rows)),
+            "frozen_snapshot_fingerprint_sha256": fingerprint.hexdigest(),
+            "stock_selector_version_id": selector_value,
+            "selector_version_ids_observed": sorted(observed_selector_versions),
+            "feature_set_ids_observed": sorted(observed_feature_sets),
+            "training_profile_ids_observed": sorted(observed_profiles),
+            "recent_mature_signal_days_requested": int(requested_days),
+            "recent_mature_window_by_trader": window_by_trader,
+            "rank_ic_unavailable_reason": "frozen_selector_snapshot_does_not_retain_full_ranked_candidate_universe",
+            "derived_readout_eligible": False,
+        },
     )
 
 
@@ -1322,6 +1654,7 @@ def load_latest_trader_quality_manifest_summary(
 
 __all__ = [
     "build_stock_selection_quality_snapshot_from_candidate_history",
+    "build_stock_selection_quality_snapshot_from_frozen_selector_snapshots",
     "build_stock_selection_quality_snapshot_from_training_manifest",
     "build_stock_selection_quality_snapshot_from_ranker_parts",
     "build_trader_quality_manifest_summary",

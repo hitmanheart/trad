@@ -81,9 +81,9 @@ from zservices.training.lgbm_training_runtime_ranker_config import (
     _default_lgbm_trader_horizon_days,
     _emit_lgbm_ranker_progress,
     _extract_group_market_state,  # noqa: F401 - legacy test/import surface
+    _merge_feature_scope_spec_with_formal_baseline,
     _normalize_feature_scope_items,  # noqa: F401 - legacy test/import surface
     _normalize_feature_scope_spec_by_trader,  # noqa: F401 - legacy test/import surface
-    _merge_feature_scope_spec_with_formal_baseline,
     _prepare_lgbm_ranker_training_inputs,
     _RankerDatasetConfigLike,
     _resolve_anchor_market_state,  # noqa: F401 - legacy test/import surface
@@ -754,6 +754,29 @@ def _normalize_exact_split_date_ranges(value: Mapping[str, object] | None) -> Js
     return normalized
 
 
+def _normalize_exact_split_date_ranges_by_trader(
+    value: Mapping[str, object] | None,
+    *,
+    trader_types: Sequence[str],
+) -> JsonDict:
+    """Validate a complete per-trader deployment split map without changing legacy callers."""
+    raw = _dict_or_empty(value)
+    if not raw:
+        return {}
+    expected = {str(trader).strip().lower() for trader in trader_types if str(trader).strip()}
+    normalized: JsonDict = {}
+    for raw_trader, raw_ranges in raw.items():
+        trader = str(raw_trader).strip().lower()
+        if not trader or trader not in expected:
+            raise ValueError("exact_split_date_ranges_by_trader_unknown_trader")
+        if not isinstance(raw_ranges, Mapping):
+            raise ValueError("exact_split_date_ranges_by_trader_requires_mapping")
+        normalized[trader] = _normalize_exact_split_date_ranges(raw_ranges)
+    if set(normalized) != expected:
+        raise ValueError("exact_split_date_ranges_by_trader_must_cover_requested_traders")
+    return normalized
+
+
 def _apply_exact_split_date_ranges_to_window(
     *,
     window_cfg: Mapping[str, object],
@@ -964,15 +987,15 @@ def _prequential_effective_recipe_signature(recipe: Mapping[str, object]) -> str
         "sample_time_decay_weight_max": float(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MAX),
         "market_state_weight_enabled": bool(STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_ENABLED),
         "market_state_weight_profile": str(STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_PROFILE),
-        "excluded_feature_groups": None,
-        "excluded_features": None,
-        "feature_scope_spec_by_trader": None,
-        "label_spec_overrides_by_trader": None,
+        "excluded_feature_groups": [],
+        "excluded_features": [],
+        "feature_scope_spec_by_trader": {},
+        "label_spec_overrides_by_trader": {},
         "new_feature_coverage_gate_mode": "strict",
         "allow_experimental_research_label_families": False,
         "feature_set_version_override": None,
         "feature_cols_override": None,
-        "lgbm_ranker_overrides": None,
+        "lgbm_ranker_overrides": {},
     }
     # training_profile_id is audit metadata; the runner derives it from the effective inputs.
     effective = {key: raw.get(key, default) for key, default in defaults.items()}
@@ -1402,6 +1425,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     feature_cols_override: list[str] | tuple[str, ...] | None = None,
     lgbm_ranker_overrides: Mapping[str, object] | None = None,
     exact_split_date_ranges: Mapping[str, object] | None = None,
+    exact_split_date_ranges_by_trader: Mapping[str, object] | None = None,
     deployment_refit_all_mature_splits: bool = False,
     shared_dataset_cache_run_id: str | None = None,
     shared_dataset_source_start_yyyymmdd: str | None = None,
@@ -1492,6 +1516,12 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         return {"success": False, "error": "lgbm_training_max_date_missing", "models": []}
     try:
         normalized_exact_split_ranges = _normalize_exact_split_date_ranges(exact_split_date_ranges)
+        normalized_exact_split_ranges_by_trader = _normalize_exact_split_date_ranges_by_trader(
+            exact_split_date_ranges_by_trader,
+            trader_types=trader_types,
+        )
+        if normalized_exact_split_ranges and normalized_exact_split_ranges_by_trader:
+            raise ValueError("exact_split_date_ranges_and_by_trader_are_mutually_exclusive")
         window_cfg: JsonDict = dict(
             _resolve_lgbm_train_window(
                 max_month=int(mx[:6]),
@@ -1508,7 +1538,12 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             )
         source_start = str(shared_dataset_source_start_yyyymmdd or "").strip()
         if source_start:
-            if not normalized_exact_split_ranges or len(source_start) != 8 or not source_start.isdigit():
+            if (
+                not normalized_exact_split_ranges
+                or normalized_exact_split_ranges_by_trader
+                or len(source_start) != 8
+                or not source_start.isdigit()
+            ):
                 raise ValueError("shared_dataset_source_start_requires_exact_split_and_yyyymmdd")
             source_start_iso = date(int(source_start[:4]), int(source_start[4:6]), int(source_start[6:8])).isoformat()
             train_start = str(_dict_or_empty(normalized_exact_split_ranges.get("train")).get("start") or "")
@@ -1604,16 +1639,24 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     training_parameter_snapshot["feature_contract_source"] = str(feature_contract_source)
     training_parameter_snapshot["feature_cols"] = list(feature_cols)
     training_parameter_snapshot["split_protocol"] = (
-        "exact_date_ranges_v1" if normalized_exact_split_ranges else "month_window_v1"
+        "exact_date_ranges_by_trader_v1"
+        if normalized_exact_split_ranges_by_trader
+        else ("exact_date_ranges_v1" if normalized_exact_split_ranges else "month_window_v1")
     )
     if normalized_exact_split_ranges:
         training_parameter_snapshot["exact_split_date_ranges"] = dict(normalized_exact_split_ranges)
+    if normalized_exact_split_ranges_by_trader:
+        training_parameter_snapshot["exact_split_date_ranges_by_trader"] = dict(
+            normalized_exact_split_ranges_by_trader
+        )
     if str(shared_dataset_source_start_yyyymmdd or "").strip():
         training_parameter_snapshot["shared_dataset_source_start_yyyymmdd"] = str(shared_dataset_source_start_yyyymmdd)
     training_parameter_snapshot["deployment_refit_all_mature_splits"] = bool(
         deployment_refit_all_mature_splits
     )
-    if normalized_exact_split_ranges and bool(deployment_refit_all_mature_splits):
+    if (normalized_exact_split_ranges or normalized_exact_split_ranges_by_trader) and bool(
+        deployment_refit_all_mature_splits
+    ):
         training_parameter_snapshot["deployment_split_role"] = "post_oos_latest_mature_refit"
 
     out_dir = model_dir / "stock_selection_lgbm_ranker"
@@ -1813,6 +1856,16 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         effective_label_lookahead_days = int(entry_delay_days + label_maturity_horizon_days)
         embargo_days = int(effective_label_lookahead_days)
 
+        trader_exact_split_ranges = _dict_or_empty(
+            normalized_exact_split_ranges_by_trader.get(str(tt))
+        ) or dict(normalized_exact_split_ranges)
+        trader_window_cfg = dict(window_cfg)
+        if trader_exact_split_ranges:
+            trader_window_cfg = _apply_exact_split_date_ranges_to_window(
+                window_cfg=trader_window_cfg,
+                exact_split_date_ranges=trader_exact_split_ranges,
+            )
+
         # K7 windows (month-based) + test end clamped to local max date.
         feature_scope_details_by_trader = feature_scope_tracking.get("feature_scope_details_by_trader") or {}
         trader_scope = dict(feature_scope_details_by_trader.get(tt) or {})
@@ -1836,28 +1889,28 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             allow_experimental_multi_horizon_label=bool(allow_experimental_research_label_families),
             feature_set_version=feature_set_version,
             feature_cols=tuple(trader_feature_cols),
-            train_month_start=int(window_cfg["train_month_start"]),
-            train_month_end=int(window_cfg["train_month_end"]),
-            val_month_start=int(window_cfg["val_month_start"]),
-            val_month_end=int(window_cfg["val_month_end"]),
-            test_month_start=int(window_cfg["test_month_start"]),
-            test_month_end=int(window_cfg["test_month_end"]),
-            train_window_months=int(window_cfg["train_window_months"]),
-            val_window_months=int(window_cfg["val_window_months"]),
-            test_window_months=int(window_cfg["test_window_months"]),
-            train_date_start=str(_dict_or_empty(normalized_exact_split_ranges.get("train")).get("start") or ""),
-            train_date_end=str(_dict_or_empty(normalized_exact_split_ranges.get("train")).get("end") or ""),
-            val_date_start=str(_dict_or_empty(normalized_exact_split_ranges.get("val")).get("start") or ""),
-            val_date_end=str(_dict_or_empty(normalized_exact_split_ranges.get("val")).get("end") or ""),
-            test_date_start=str(_dict_or_empty(normalized_exact_split_ranges.get("test")).get("start") or ""),
-            test_date_end=str(_dict_or_empty(normalized_exact_split_ranges.get("test")).get("end") or ""),
+            train_month_start=int(trader_window_cfg["train_month_start"]),
+            train_month_end=int(trader_window_cfg["train_month_end"]),
+            val_month_start=int(trader_window_cfg["val_month_start"]),
+            val_month_end=int(trader_window_cfg["val_month_end"]),
+            test_month_start=int(trader_window_cfg["test_month_start"]),
+            test_month_end=int(trader_window_cfg["test_month_end"]),
+            train_window_months=int(trader_window_cfg["train_window_months"]),
+            val_window_months=int(trader_window_cfg["val_window_months"]),
+            test_window_months=int(trader_window_cfg["test_window_months"]),
+            train_date_start=str(_dict_or_empty(trader_exact_split_ranges.get("train")).get("start") or ""),
+            train_date_end=str(_dict_or_empty(trader_exact_split_ranges.get("train")).get("end") or ""),
+            val_date_start=str(_dict_or_empty(trader_exact_split_ranges.get("val")).get("start") or ""),
+            val_date_end=str(_dict_or_empty(trader_exact_split_ranges.get("val")).get("end") or ""),
+            test_date_start=str(_dict_or_empty(trader_exact_split_ranges.get("test")).get("start") or ""),
+            test_date_end=str(_dict_or_empty(trader_exact_split_ranges.get("test")).get("end") or ""),
             feature_warmup_trading_days=max(0, int(feature_warmup_trading_days)),
             embargo_trading_days=_resolve_dataset_embargo_trading_days(
                 embargo_days=int(embargo_days),
-                exact_split_date_ranges=normalized_exact_split_ranges,
+                exact_split_date_ranges=trader_exact_split_ranges,
             ),
-            start_yyyymmdd=str(window_cfg["start_yyyymmdd"]),
-            end_yyyymmdd=str(window_cfg["end_yyyymmdd"]),
+            start_yyyymmdd=str(trader_window_cfg["start_yyyymmdd"]),
+            end_yyyymmdd=str(trader_window_cfg["end_yyyymmdd"]),
         )
         trader_runtime_specs[tt] = {
             "cfg": cfg,
@@ -1868,6 +1921,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             "horizon_days": int(horizon_days),
             "label_maturity_horizon_days": int(label_maturity_horizon_days),
             "effective_label_lookahead_trading_days": int(effective_label_lookahead_days),
+            "exact_split_date_ranges": dict(trader_exact_split_ranges),
             "allow_experimental_multi_horizon_label": bool(allow_experimental_research_label_families),
             "requires_experimental_multi_horizon_label_gate": bool(requires_experimental_label_gate),
             "label_spec": dict(label_spec),
@@ -1902,7 +1956,12 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         )
     training_parameter_snapshot["label_spec_overrides_by_trader"] = dict(normalized_label_spec_overrides_by_trader)
 
-    exact_test_range = _dict_or_empty(normalized_exact_split_ranges.get("test"))
+    exact_test_end_dates = [
+        str(_dict_or_empty(spec.get("exact_split_date_ranges")).get("test", {}).get("end") or "")
+        for spec in trader_runtime_specs.values()
+        if isinstance(spec, Mapping)
+    ]
+    required_test_end_date = max((value for value in exact_test_end_dates if value), default="")
     stock_behavior_preflight = _run_lgbm_stock_behavior_preflight_if_needed(
         job_id=str(job_id),
         as_of_date=str(as_of_date),
@@ -1913,7 +1972,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         stock_behavior_feature_columns=STOCK_BEHAVIOR_FEATURE_COLUMNS,
         ensure_stock_behavior_range_ready=ensure_stock_behavior_range_ready,
         allow_refresh=bool(stock_behavior_allow_refresh),
-        required_end_date_override=str(exact_test_range.get("end") or ""),
+        required_end_date_override=required_test_end_date,
     )
     if stock_behavior_preflight and not bool(stock_behavior_preflight.get("success")):
         return _failure_payload(
@@ -2062,6 +2121,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     def _train_one(*, trader_type: str, trader_index: int) -> tuple[JsonDict, JsonDict | None, JsonDict]:
         tt = str(trader_type or "").lower().strip() or "stable"
         spec = _dict_or_empty(trader_runtime_specs.get(tt))
+        trader_exact_split_ranges = _dict_or_empty(spec.get("exact_split_date_ranges"))
         cfg = cast(_RankerDatasetConfigLike, spec.get("cfg"))
         label_version = str(spec.get("label_version") or "")
         label_family = str(spec.get("label_family") or "raw_return_v1")
@@ -2318,6 +2378,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             "group_count": int(deployment_refit_group_count),
             "evaluation_model_source": "pre_refit_internal_validation",
         }
+        if trader_exact_split_ranges:
+            artifact_payload["exact_split_date_ranges"] = dict(trader_exact_split_ranges)
         with model_path.open("wb") as f:
             pickle.dump(artifact_payload, f)
 
@@ -2361,11 +2423,13 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             effective_feature_cols=list(effective_feature_cols),
         )
         deployment_refit_payload = _dict_or_empty(artifact_payload.get("deployment_refit"))
-        if normalized_exact_split_ranges and bool(deployment_refit_all_mature_splits):
+        if trader_exact_split_ranges and bool(deployment_refit_all_mature_splits):
             deployment_refit_payload["evaluation_model_source"] = (
                 "pre_refit_deployment_diagnostic_not_promotion_evidence"
             )
         model_result["deployment_refit"] = deployment_refit_payload
+        if trader_exact_split_ranges:
+            model_result["exact_split_date_ranges"] = dict(trader_exact_split_ranges)
         return (
             model_result,
             _dict_or_empty(ds_stats) if isinstance(ds_stats, Mapping) else None,
@@ -2452,7 +2516,9 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         shared_dataset_build_reuse=dict(shared_dataset_build_reuse),
         normalized_label_spec_overrides_by_trader=dict(normalized_label_spec_overrides_by_trader),
         quality_inputs_by_trader=cast(JsonDict, dict(quality_inputs_by_trader)),
-        quality_include_splits=("test",) if normalized_exact_split_ranges else ("val",),
+        quality_include_splits=("test",)
+        if (normalized_exact_split_ranges or normalized_exact_split_ranges_by_trader)
+        else ("val",),
         baseline_quality_by_trader=cast(JsonDict, dict(baseline_quality_by_trader)),
         baseline_quality_payload=baseline_quality_payload,
         data_quality_alerts=list(data_quality_alerts),

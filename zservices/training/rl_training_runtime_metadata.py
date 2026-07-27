@@ -666,6 +666,13 @@ def _apply_reward_candidate_pack_overrides(
     meta: MutableMapping[str, object],
     trader_type: str,
 ) -> RewardCandidatePackApplication:
+    frozen_handoff = meta.get("frozen_optuna_handoff")
+    if isinstance(frozen_handoff, Mapping) and bool(frozen_handoff.get("configuration_lock")):
+        return {
+            "status": "skipped_frozen_optuna_configuration",
+            "pack_id": _safe_str(meta.get("optimization_pack_id")),
+            "lane": _normalize_optimization_lane(meta.get("optimization_lane")),
+        }
     lane = _normalize_optimization_lane(meta.get("optimization_lane"))
     pack_id = _safe_str(meta.get("optimization_pack_id"))
     if lane != "reward_candidate" or not pack_id:
@@ -1786,7 +1793,7 @@ def _resolve_optimization_context(
         compare_baseline_run_id=(baseline_run_id or None),
         compare_baseline_artifact_id=(baseline_artifact_id or None),
     )
-    selection_reuse_summary_line = _build_selection_reuse_summary_line(
+    selection_reuse_summary_line = _safe_str(meta.get("selection_reuse_summary_line")) or _build_selection_reuse_summary_line(
         selection_reuse_run_id=(selection_reuse_run_id or None),
         selection_reuse_required=bool(selection_reuse_required),
     )

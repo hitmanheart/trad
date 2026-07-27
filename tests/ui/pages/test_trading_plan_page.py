@@ -672,18 +672,34 @@ def test_load_latest_arbitration_weight_snapshot_adds_fair25d_performance(
         },
     )
 
-    out = _load_latest_arbitration_weight_snapshot()
+    current_champion_fair25d = {
+        "status": "ok",
+        "window_start": "2026-06-22",
+        "window_end": "2026-07-24",
+        "generated_at": "2026-07-27T07:26:37Z",
+        "evidence_source": "research_current_incumbents_fair25d",
+        "by_trader": {
+            "stable": {"total_return": 0.0107059072, "max_drawdown": -0.00475, "trade_count": 67},
+            "trend": {"total_return": 0.0353662656, "max_drawdown": -0.00524, "trade_count": 29},
+            "opportunistic": {"total_return": -0.0022244432, "max_drawdown": -0.01837, "trade_count": 97},
+            "explorer": {"effective_25d_evidence_status": "insufficient", "days_with_any_signal": 18},
+        },
+    }
+    with patch(
+        "zui.pages.trading_plan_page._load_current_champion_fair25d_performance",
+        return_value=current_champion_fair25d,
+    ):
+        out = _load_latest_arbitration_weight_snapshot()
 
     fair25d = _json_object(out, "fair25d")
-    assert fair25d["window_start"] == "2026-05-29"
-    assert fair25d["window_end"] == "2026-07-03"
-    assert fair25d["generated_at"] == "2026-07-06T08:03:21+00:00"
-    assert fair25d["low_return_traders"] == ["stable", "trend"]
+    assert fair25d["window_start"] == "2026-06-22"
+    assert fair25d["window_end"] == "2026-07-24"
+    assert fair25d["generated_at"] == "2026-07-27T07:26:37Z"
     rows = {str(row["Trader"]): row for row in _json_rows(out, "rows")}
-    assert rows["稳健席位"]["25d收益"] == "8.5%"
-    assert rows["趋势席位"]["训练提醒"] == "收益<10%，建议训练/诊断"
-    assert rows["机会席位"]["25d回撤"] == "-5.7%"
-    assert rows["探索席位"]["25d交易数"] == 103
+    assert rows["稳健席位"]["25d收益"] == "1.1%"
+    assert rows["趋势席位"]["25d收益"] == "3.5%"
+    assert rows["机会席位"]["25d回撤"] == "-1.8%"
+    assert rows["探索席位"]["25d收益"] == "证据不足（18/25有效信号日）"
 
 
 def test_trading_plan_page_renders_team_gate_weight_strategy_under_orders() -> None:

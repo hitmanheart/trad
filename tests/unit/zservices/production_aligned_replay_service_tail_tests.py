@@ -109,6 +109,41 @@ def test_production_aligned_replay_request_fingerprint_includes_account_snapshot
     assert fp_formal != fp_research
 
 
+def test_production_aligned_replay_request_fingerprint_includes_frozen_input_content() -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    request_base = {
+        "start_date": "2026-01-05",
+        "end_date": "2026-01-05",
+        "trader_types": ["stable"],
+        "horizons": [25],
+        "replay_mode": "rebuild_all_with_current_incumbents",
+        "window_sampling": "latest_only",
+        "plan_root": "reports/trader_plans",
+        "snapshot_root": "runtime_data/research_current_selector_snapshots/demo",
+        "account_snapshot_root": "runtime_data/research_accounts/demo",
+        "generated_plan_root_base": "runtime_data/production_aligned_replay_generated_plans",
+        "selector_snapshot_content_digest": "snapshot-v1",
+        "account_seed_content_digest": "account-v1",
+    }
+
+    baseline = svc.build_request_fingerprint(
+        request_payload=request_base,
+        current_incumbents_snapshot=None,
+    )
+    changed_selector = svc.build_request_fingerprint(
+        request_payload={**request_base, "selector_snapshot_content_digest": "snapshot-v2"},
+        current_incumbents_snapshot=None,
+    )
+    changed_account = svc.build_request_fingerprint(
+        request_payload={**request_base, "account_seed_content_digest": "account-v2"},
+        current_incumbents_snapshot=None,
+    )
+
+    assert baseline != changed_selector
+    assert baseline != changed_account
+
+
 def test_production_aligned_replay_resume_reuses_previous_window_result(tmp_path: Path, monkeypatch) -> None:
     import zservices.trading.production_aligned_replay_service as svc
 
@@ -250,16 +285,18 @@ def test_production_aligned_replay_research_channel_keeps_profit_diagnostics_off
     monkeypatch.setattr(svc, "RUNTIME_STATUS_PATH", tmp_path / "runtime" / "status.json")
     monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "runtime" / "last.json")
     monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "runtime" / "history")
-    monkeypatch.setattr(
-        svc,
-        "generate_trading_plan_offline_evaluation_report",
-        lambda **kwargs: {
+    eval_calls: list[dict[str, Any]] = []
+
+    def _fake_eval(**kwargs: Any) -> dict[str, object]:
+        eval_calls.append(dict(kwargs))
+        return {
             "status": "ok",
             "summary": "ok",
             "artifacts": {"history": "runtime_data/demo_offline_eval.json"},
             "window_end": kwargs.get("window_end"),
-        },
-    )
+        }
+
+    monkeypatch.setattr(svc, "generate_trading_plan_offline_evaluation_report", _fake_eval)
 
     diag_calls: list[dict] = []
 
@@ -284,12 +321,13 @@ def test_production_aligned_replay_research_channel_keeps_profit_diagnostics_off
         trader_types=["default", "stable"],
         plan_root=str(plan_root),
         write_reports=True,
-        write_history=False,
+        write_history=True,
         refresh_derived=False,
         runtime_channel="research_step_c_selection_scores_raw",
     )
 
     assert report["status"] == "ok"
+    assert eval_calls[-1]["write_history"] is False
     assert diag_calls
     assert diag_calls[-1]["scene_type"] == "production_aligned_replay"
     assert diag_calls[-1]["write_global_last"] is False

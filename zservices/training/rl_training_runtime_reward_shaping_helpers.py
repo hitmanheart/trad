@@ -105,6 +105,7 @@ def build_reward_candidate_shaping(
         reward_shaping_config=cfg,
         slot_action_plans=slot_action_plans,
     )
+    horizon_weighted_return_sums = {"h5": 0.0, "h10": 0.0, "h20": 0.0, "h60": 0.0}
     weighted_return_sum = 0.0
     retrace_penalty_sum = 0.0
     extension_bonus_sum = 0.0
@@ -127,7 +128,13 @@ def build_reward_candidate_shaping(
         ret10 = ((float(future_10) - current_price) / current_price) if future_10 and future_10 > 0.0 else 0.0
         ret20 = ((float(future_20) - current_price) / current_price) if future_20 and future_20 > 0.0 else 0.0
         ret60 = ((float(future_60) - current_price) / current_price) if future_60 and future_60 > 0.0 else 0.0
-        weighted_return = float(h5_w * ret5 + h10_w * ret10 + h20_w * ret20 + h60_w * ret60)
+        horizon_weighted_returns = {
+            "h5": float(h5_w * ret5),
+            "h10": float(h10_w * ret10),
+            "h20": float(h20_w * ret20),
+            "h60": float(h60_w * ret60),
+        }
+        weighted_return = float(sum(horizon_weighted_returns.values()))
         future_candidates = [
             float(x)
             for x in (future_5, future_10, future_20, future_60)
@@ -174,6 +181,8 @@ def build_reward_candidate_shaping(
             ):
                 false_reversal_penalty = _float_or_zero(reversal_cfg.get("penalty"))
         weighted_return_sum += float(weighted_return)
+        for horizon, contribution in horizon_weighted_returns.items():
+            horizon_weighted_return_sums[horizon] += float(contribution)
         retrace_penalty_sum += float(retrace_penalty)
         extension_bonus_sum += float(extension_bonus)
         early_peak_decay_penalty_sum += float(early_peak_decay_penalty)
@@ -217,6 +226,10 @@ def build_reward_candidate_shaping(
         "reward_adjustment": float(reward_adjustment),
         "components": {
             "multi_horizon_return": float(multi_horizon_return),
+            "multi_horizon_return_h5": float(horizon_weighted_return_sums["h5"] / divisor),
+            "multi_horizon_return_h10": float(horizon_weighted_return_sums["h10"] / divisor),
+            "multi_horizon_return_h20": float(horizon_weighted_return_sums["h20"] / divisor),
+            "multi_horizon_return_h60": float(horizon_weighted_return_sums["h60"] / divisor),
             "retrace_penalty": float(retrace_penalty_mean),
             "extension_bonus": float(extension_bonus_mean),
             "early_peak_decay_penalty": float(early_peak_decay_penalty_mean),

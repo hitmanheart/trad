@@ -942,8 +942,11 @@ def _build_formal_candidate_snapshot_alignment(
     as_of_date: str,
 ) -> JsonDict:
     mode = str(meta.get("mode") or meta.get("schedule_mode") or "").strip().lower()
-    if mode != "formal":
-        return {"status": "skipped", "reason": "non_formal_mode"}
+    has_explicit_candidate_binding = bool(
+        str(meta.get("expected_candidate_stock_selector_version_id") or "").strip()
+    )
+    if mode != "formal" and not has_explicit_candidate_binding:
+        return {"status": "skipped", "reason": "non_formal_mode_without_explicit_binding"}
     expected_date = str(as_of_date or "").strip()
     candidate_path_raw = meta.get("candidate_snapshot_path")
     candidate_path = candidate_path_raw if isinstance(candidate_path_raw, str | Path) else None
@@ -967,7 +970,10 @@ def _build_formal_candidate_snapshot_alignment(
     actual_selector_version = str(
         facts.get("candidate_stock_selector_version_id") or ""
     ).strip()
-    if not expected_date or actual_date != expected_date:
+    if mode == "formal" and not expected_selector_version:
+        status = "blocked"
+        reason = "formal_candidate_snapshot_selector_version_required"
+    elif not expected_date or actual_date != expected_date:
         status = "blocked"
         reason = "candidate_snapshot_as_of_date_mismatch"
     elif expected_selector_version and actual_selector_version != expected_selector_version:
@@ -1365,6 +1371,8 @@ def run_scheduled_trader_rl_training_job(
         runtime_dir=runtime_dir,
         stock_pool_symbols=stock_pool_symbols,
         universe_symbols=universe_symbols,
+        candidate_symbols_full=candidate_symbols_full,
+        candidate_snapshot_kind=str(candidate_snapshot_facts.get("candidate_snapshot_kind") or ""),
         max_broad=int(max_broad),
         max_fine=int(max_fine),
         seed=int(seed),
@@ -1763,7 +1771,12 @@ def run_scheduled_trader_rl_training_job(
         incumbent_artifact_id_before_run = (
             str((incumbent_candidate or {}).get("artifact_id") or "").strip() if isinstance(incumbent_candidate, dict) else ""
         )
-        registry_write_enabled = bool(meta.get("registry_write_enabled", True))
+        schedule_mode = str(meta.get("schedule_mode") or meta.get("mode") or "").strip().lower()
+        smoke_mode = schedule_mode == "smoke"
+        registry_write_enabled = bool(meta.get("registry_write_enabled", True)) and not smoke_mode
+        if smoke_mode:
+            meta["registry_write_enabled"] = False
+            meta.setdefault("registry_write_disabled_reason", "smoke_mode_no_registry_write")
         shadow_reset_policy = _resolve_shadow_reset_policy(
             history_path=history_path,
             trader_type=tt,
@@ -1792,8 +1805,6 @@ def run_scheduled_trader_rl_training_job(
         )
         stage1_steps_requested = int(stage1_steps)
         stage2_steps_requested = int(stage2_steps)
-        schedule_mode = str(meta.get("schedule_mode") or meta.get("mode") or "").strip().lower()
-        smoke_mode = schedule_mode == "smoke"
         training_mode_context = _helper_resolve_training_mode_and_budget(
             tt=str(tt),
             meta=meta,

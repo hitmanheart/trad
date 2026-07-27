@@ -728,6 +728,42 @@ def test_prequential_weekly_oos_evidence_blocks_identical_effective_recipe(tmp_p
     assert not (tmp_path / "runtime" / "stock_selector_prequential_oos").exists()
 
 
+def test_prequential_weekly_oos_normalizes_explicit_empty_formal_defaults(tmp_path) -> None:
+    from zservices.training.lgbm_training_runtime import build_prequential_weekly_oos_evidence
+
+    evidence = build_prequential_weekly_oos_evidence(
+        runtime_dir=tmp_path / "runtime",
+        model_dir=tmp_path / "models",
+        evidence_id="preq_explicit_empty_defaults",
+        trading_days=["2026-07-01", "2026-07-02"],
+        label_lookahead_trading_days=1,
+        candidate_recipe={"risk_adjusted_label": True, "industry_neutral_label": True},
+        incumbent_recipe={
+            "risk_adjusted_label": True,
+            "risk_adjusted_epsilon": 0.005,
+            "industry_neutral_label": True,
+            "train_window_months": 6,
+            "val_window_months": 1,
+            "test_window_months": 1,
+            "sample_time_decay_enabled": True,
+            "sample_time_decay_half_life_days": 42,
+            "sample_time_decay_weight_min": 0.35,
+            "sample_time_decay_weight_max": 2.0,
+            "market_state_weight_enabled": True,
+            "market_state_weight_profile": "market_state_soft_v1",
+            "excluded_feature_groups": [],
+            "excluded_features": [],
+            "label_spec_overrides_by_trader": {},
+            "lgbm_ranker_overrides": {},
+        },
+        trader_types=("stable",),
+        max_date_yyyymmdd="20260702",
+    )
+
+    assert evidence["status"] == "blocked"
+    assert evidence["reason"] == "prequential_oos_recipe_identical"
+
+
 def test_resolve_lgbm_ranker_hyperparams_accepts_research_overrides() -> None:
     from zservices.training.lgbm_training_runtime import _resolve_lgbm_ranker_hyperparams
 
@@ -1050,10 +1086,12 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
         as_of_date="2026-03-26",
         job_id="demo_job",
         trader_types=["stable"],
-        exact_split_date_ranges={
-            "train": {"start": "2025-09-01", "end": "2026-03-06"},
-            "val": {"start": "2026-03-09", "end": "2026-03-13"},
-            "test": {"start": "2026-03-16", "end": "2026-03-20"},
+        exact_split_date_ranges_by_trader={
+            "stable": {
+                "train": {"start": "2025-09-01", "end": "2026-03-06"},
+                "val": {"start": "2026-03-09", "end": "2026-03-13"},
+                "test": {"start": "2026-03-16", "end": "2026-03-20"},
+            }
         },
         deployment_refit_all_mature_splits=True,
     )
@@ -1095,6 +1133,19 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
     ]
     assert "formal_v11_1" in str(manifest["scope_decision_note"])
     assert manifest["training_parameter_snapshot"]["sample_time_decay_half_life_days"] == 42
+    assert manifest["training_parameter_snapshot"]["split_protocol"] == "exact_date_ranges_by_trader_v1"
+    assert manifest["training_parameter_snapshot"]["exact_split_date_ranges_by_trader"] == {
+        "stable": {
+            "train": {"start": "2025-09-01", "end": "2026-03-06"},
+            "val": {"start": "2026-03-09", "end": "2026-03-13"},
+            "test": {"start": "2026-03-16", "end": "2026-03-20"},
+        }
+    }
+    assert manifest["models"][0]["exact_split_date_ranges"] == {
+        "train": {"start": "2025-09-01", "end": "2026-03-06"},
+        "val": {"start": "2026-03-09", "end": "2026-03-13"},
+        "test": {"start": "2026-03-16", "end": "2026-03-20"},
+    }
     assert manifest["training_parameter_snapshot"]["deployment_split_role"] == "post_oos_latest_mature_refit"
     assert manifest["models"][0]["deployment_refit"] == {
         "requested": True,

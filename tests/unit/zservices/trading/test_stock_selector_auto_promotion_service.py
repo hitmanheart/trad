@@ -173,6 +173,113 @@ def test_auto_promotion_blocks_without_prequential_oos_evidence(
     assert _require_object(reg.get_current("global"))["version_id"] == "lgbm_ranker__old"
 
 
+def test_fixed_recipe_retrain_requires_unchanged_selector_contract() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import (
+        _fixed_recipe_retrain_contract_gate,
+        _prequential_oos_gate,
+    )
+
+    current = {
+        "feature_set_version": "features_v11",
+        "label_family_version": "labels_v7",
+        "training_profile_id": "profile_6m",
+        "label_version_by_trader": {"stable": "stable_v1"},
+        "feature_scope_by_trader": {"stable": "scope_v1"},
+        "training_parameter_snapshot": {
+            "split_protocol": "exact_date_ranges_by_trader_v1",
+            "deployment_split_role": "post_oos_latest_mature_refit",
+        },
+        "split_protocol": "exact_date_ranges_by_trader_v1",
+        "deployment_split_role": "post_oos_latest_mature_refit",
+    }
+    unchanged = _fixed_recipe_retrain_contract_gate(
+        manifest=current,
+        current_metadata=current,
+        evidence={"status": "fixed_recipe_retrain_ready"},
+    )
+    changed = _fixed_recipe_retrain_contract_gate(
+        manifest={**current, "feature_set_version": "features_v12"},
+        current_metadata=current,
+        evidence={"status": "fixed_recipe_retrain_ready"},
+    )
+    split_changed = _fixed_recipe_retrain_contract_gate(
+        manifest={
+            **current,
+            "training_parameter_snapshot": {
+                "split_protocol": "exact_date_ranges_v1",
+                "deployment_split_role": "post_oos_latest_mature_refit",
+            },
+            "split_protocol": "exact_date_ranges_v1",
+        },
+        current_metadata=current,
+        evidence={"status": "fixed_recipe_retrain_ready"},
+    )
+
+    assert unchanged["ready"] is True
+    assert changed["ready"] is False
+    assert changed["reason"] == "fixed_recipe_retrain_requires_unchanged_contract"
+    assert split_changed["ready"] is False
+    assert "split_protocol" in split_changed["changed_fields"]
+    assert _prequential_oos_gate(
+        {"status": "fixed_recipe_retrain_ready", "fixed_recipe_identity_confirmed": True, "promotion_eligible_traders": ["stable"]},
+        target_trader_types={"stable"},
+    )["ready"] is True
+    assert _prequential_oos_gate(
+        {"status": "fixed_recipe_retrain_ready", "promotion_eligible_traders": ["stable"]},
+        target_trader_types={"stable"},
+    )["ready"] is False
+
+
+def test_fixed_recipe_retrain_derives_per_trader_contract_from_models() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _fixed_recipe_retrain_contract_gate
+
+    current = {
+        "feature_set_version": "features_v11",
+        "label_family_version": "labels_v7",
+        "training_profile_id": "profile_6m",
+        "label_version_by_trader": {"stable": "stable_v1"},
+        "feature_scope_by_trader": {"stable": "scope_v1"},
+    }
+    manifest = {
+        "feature_set_version": "features_v11",
+        "label_family_version": "labels_v7",
+        "training_profile_id": "profile_6m",
+        "models": [
+            {
+                "trader_type": "stable",
+                "success": True,
+                "label_version": "stable_v1",
+                "feature_scope": "scope_v1",
+            }
+        ],
+    }
+
+    gate = _fixed_recipe_retrain_contract_gate(
+        manifest=manifest,
+        current_metadata=current,
+        evidence={"status": "fixed_recipe_retrain_ready"},
+    )
+
+    assert gate["ready"] is True
+    assert gate["changed_fields"] == []
+
+
+def test_current_metadata_reads_missing_semantics_from_its_manifest(tmp_path: Path) -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _current_metadata_with_manifest_semantics
+
+    manifest_path = tmp_path / "current_manifest.json"
+    manifest_path.write_text(
+        '{"training_parameter_snapshot":{"split_protocol":"exact_date_ranges_by_trader_v1",'
+        '"deployment_split_role":"post_oos_latest_mature_refit"}}',
+        encoding="utf-8",
+    )
+
+    enriched = _current_metadata_with_manifest_semantics({"manifest_path": str(manifest_path)})
+
+    assert enriched["split_protocol"] == "exact_date_ranges_by_trader_v1"
+    assert enriched["deployment_split_role"] == "post_oos_latest_mature_refit"
+
+
 def test_auto_promotion_allows_only_prequential_eligible_traders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     import zservices.trading.stock_selector_auto_promotion_service as auto_promotion_service

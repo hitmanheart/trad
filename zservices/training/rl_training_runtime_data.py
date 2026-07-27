@@ -513,9 +513,11 @@ def _load_candidate_pool(
     path = Path(explicit_path) if explicit_path is not None else (runtime_dir / "candidate_symbols_by_trader.json")
     payload = _read_json_dict(path) or {}
     by_trader = payload.get("candidate_symbols_by_trader") if isinstance(payload, dict) else None
-    if not isinstance(by_trader, dict):
-        return []
-    raw_syms = by_trader.get(trader_type)
+    raw_syms: object = by_trader.get(trader_type) if isinstance(by_trader, dict) else None
+    if not isinstance(raw_syms, list):
+        selection_by_trader = _safe_dict(payload.get("stock_selection_by_trader"))
+        selection = _safe_dict(selection_by_trader.get(trader_type))
+        raw_syms = selection.get("selected_symbols")
     if not isinstance(raw_syms, list):
         return []
     out: list[str] = []
@@ -543,6 +545,8 @@ def _load_candidate_snapshot_facts(
     request = _safe_dict(payload.get("request"))
     diagnostics = _safe_dict(payload.get("diagnostics"))
     by_trader = _safe_dict(payload.get("candidate_symbols_by_trader"))
+    selection_by_trader = _safe_dict(payload.get("stock_selection_by_trader"))
+    is_selector_snapshot = bool(selection_by_trader)
     per_trader_diag = _safe_dict(diagnostics.get("per_trader"))
 
     candidate_generation_version_id = _safe_str(payload.get("candidate_generation_version_id"))
@@ -566,9 +570,19 @@ def _load_candidate_snapshot_facts(
         candidate_stock_selector_version_id = _safe_str(request.get("stock_selector_version_id"))
 
     trader_counts: dict[str, int] = {}
-    for trader, symbols in by_trader.items():
-        if isinstance(symbols, list):
-            trader_counts[str(trader)] = int(len([str(symbol).strip() for symbol in symbols if str(symbol).strip()]))
+    if is_selector_snapshot:
+        for trader, selection_raw in selection_by_trader.items():
+            selected_symbols = _safe_dict(selection_raw).get("selected_symbols")
+            if isinstance(selected_symbols, list):
+                trader_counts[str(trader)] = int(
+                    len([str(symbol).strip() for symbol in selected_symbols if str(symbol).strip()])
+                )
+    else:
+        for trader, symbols in by_trader.items():
+            if isinstance(symbols, list):
+                trader_counts[str(trader)] = int(
+                    len([str(symbol).strip() for symbol in symbols if str(symbol).strip()])
+                )
 
     path_name = str(path.name)
     history_suffix = ""
@@ -583,10 +597,21 @@ def _load_candidate_snapshot_facts(
     return {
         "candidate_snapshot_path": str(path.as_posix()),
         "candidate_snapshot_name": str(path.name),
-        "candidate_snapshot_as_of_date": _safe_str(request.get("as_of_date")),
-        "candidate_snapshot_requested_traders": list(trader_types)
-        if isinstance((trader_types := request.get("trader_types")), list)
-        else [],
+        "candidate_snapshot_kind": (
+            "formal_selector_snapshot_selected_symbols_v1"
+            if is_selector_snapshot
+            else "candidate_symbols_snapshot_v1"
+        ),
+        "candidate_snapshot_as_of_date": (
+            _safe_str(payload.get("as_of_date")) if is_selector_snapshot else _safe_str(request.get("as_of_date"))
+        ),
+        "candidate_snapshot_requested_traders": (
+            sorted(str(trader).strip() for trader in selection_by_trader if str(trader).strip())
+            if is_selector_snapshot
+            else list(trader_types)
+            if isinstance((trader_types := request.get("trader_types")), list)
+            else []
+        ),
         "candidate_snapshot_trader_counts": trader_counts,
         "candidate_generation_version_id": candidate_generation_version_id,
         "candidate_stock_selector_version_id": candidate_stock_selector_version_id,

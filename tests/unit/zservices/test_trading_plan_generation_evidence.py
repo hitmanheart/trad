@@ -1077,6 +1077,39 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(
         assert abs(_float_or_zero(gcm.get("slippage")) - 0.00022) < 1e-12
 
 
+def test_rl_runtime_plan_metadata_uses_explicit_serving_registry(tmp_path: Path) -> None:
+    from zservices.trading import trading_plan_generation_shared as shared
+
+    registry_path = tmp_path / "research_rl_registry.json"
+    registry_path.write_text(
+        json.dumps(
+            {
+                "updated_at_utc": "2026-07-27T00:00:00Z",
+                "incumbents": {
+                    "explorer": {
+                        "artifact_id": "research-explorer-artifact",
+                        "run_id": "research-explorer-run",
+                        "manifest_path": "/app/runtime_data/training_runs/research-explorer-run/manifest.json",
+                        "signature": {
+                            "observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts"
+                        },
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    metadata = shared.load_rl_runtime_plan_metadata(
+        trader_type="explorer",
+        registry_path=registry_path,
+    )
+
+    assert metadata["registry_path"] == registry_path.as_posix()
+    assert metadata["source"] == registry_path.as_posix()
+    assert metadata["incumbents_by_trader"]["explorer"]["artifact_id"] == "research-explorer-artifact"
+
+
 def test_load_stock_selection_plan_metadata_exposes_effective_feature_cols(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -98,7 +98,9 @@ def load_latest_stock_basic_snapshot(
         return pd.DataFrame(), diag
 
     try:
-        df = pd.read_csv(best, usecols=["ts_code", "industry"])
+        # Replay consumers also need point-in-time list status/name metadata,
+        # not only industry classification.
+        df = pd.read_csv(best)
     except (OSError, UnicodeDecodeError, pd.errors.ParserError, ValueError):
         return pd.DataFrame(), diag
 

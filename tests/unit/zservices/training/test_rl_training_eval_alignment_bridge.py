@@ -14,6 +14,7 @@ from typing import get_type_hints
 
 import pytest
 
+import zservices.training.rl_training_runtime_eval_flow_helpers as eval_flow_helpers
 from tools.show_rl_training_batch_summary import _load_formal_current_compare_summary
 from zservices.training.rl_training_runtime_eval_diagnostics import (
     _build_post_eval_gate_and_compare_payloads,
@@ -23,6 +24,7 @@ from zservices.training.rl_training_runtime_eval_flow_helpers import (
     _build_formal_reference_compare_summary,
     _build_formal_reference_eval_sidecar_contract,
     _execute_formal_reference_eval_sidecar,
+    _resolve_formal_reference_trading_days,
 )
 from zservices.training.rl_training_runtime_metadata import (
     _apply_completed_manifest_metadata,
@@ -50,6 +52,24 @@ def _require_mapping(value: object) -> dict[str, object]:
 def _require_float(value: object) -> float:
     assert isinstance(value, int | float)
     return float(value)
+
+
+def test_formal_reference_trading_days_falls_back_to_local_calendar_ssot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    calendar_path = tmp_path / "trad_data" / "unified" / "trading_calendar.csv"
+    calendar_path.parent.mkdir(parents=True)
+    rows = ["cal_date,is_open"]
+    for day in range(1, 32):
+        rows.append(f"202607{day:02d},{0 if day in {4, 5, 11, 12, 18, 19, 25, 26} else 1}")
+    calendar_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+    out = _resolve_formal_reference_trading_days(as_of_date="2026-07-31", horizon_days=20)
+
+    assert len(out) == 20
+    assert out[-1] == "2026-07-31"
+    assert "2026-07-25" not in out
 
 
 def test_batch_summary_prefers_matching_sidecar_result(
@@ -285,7 +305,9 @@ def test_artifact_save_metadata_payload_includes_eval_alignment_fields() -> None
     assert payload["evaluation_alignment_review"] == challenger_compare_summary["evaluation_alignment_review"]
 
 
-def test_formal_reference_sidecar_contract_generates_registry_override_and_request(tmp_path: Path) -> None:
+def test_formal_reference_sidecar_contract_generates_registry_override_and_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     runtime_dir = tmp_path / "runtime_data"
     run_dir = runtime_dir / "training_runs" / "demo_run"
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -306,6 +328,28 @@ def test_formal_reference_sidecar_contract_generates_registry_override_and_reque
             indent=2,
         ) + "\n",
         encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_build_current_incumbents_snapshot",
+        lambda *, trader_types: {
+            "stock_selector": {"status": "ok", "model_paths": {"stable": "model.pkl"}},
+            "rl_incumbents": {
+                "status": "ok",
+                "missing_traders": [],
+                "by_trader": {
+                    trader: {
+                        "status": "ok",
+                        "artifact_id": f"{trader}_old",
+                        "run_id": f"{trader}_run",
+                        "manifest_path": f"/models/{trader}.json",
+                        "signature_digest": f"{trader}_sig",
+                    }
+                    for trader in trader_types
+                },
+            },
+            "facts_only": True,
+        },
     )
 
     result = _build_formal_reference_eval_sidecar_contract(
@@ -360,6 +404,18 @@ def test_formal_reference_sidecar_contract_generates_registry_override_and_reque
         Path(str(result["incumbent_registry_override_path"])).read_text(encoding="utf-8")
     )
     assert incumbent_registry_payload["incumbents"]["explorer"]["artifact_id"] == "explorer_old"
+    challenger_snapshot = json.loads(
+        Path(str(result["challenger_current_incumbents_snapshot_path"])).read_text(encoding="utf-8")
+    )
+    incumbent_snapshot = json.loads(
+        Path(str(result["incumbent_current_incumbents_snapshot_path"])).read_text(encoding="utf-8")
+    )
+    assert challenger_snapshot["paired_lane"] == "challenger"
+    assert incumbent_snapshot["paired_lane"] == "incumbent"
+    assert challenger_snapshot["rl_incumbents"]["by_trader"]["explorer"]["artifact_id"] == (
+        "explorer_candidate_artifact"
+    )
+    assert incumbent_snapshot["rl_incumbents"]["by_trader"]["explorer"]["artifact_id"] == "explorer_old"
 
 
 def test_formal_reference_sidecar_contract_reuses_current_fair_account_snapshot_root(
@@ -740,7 +796,7 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
                     "items": [
                         {
                             "artifacts": {
-                                "history": str(offline_eval_history.as_posix()),
+                                "research_snapshot": str(offline_eval_history.as_posix()),
                             }
                         }
                     ]
@@ -1153,7 +1209,7 @@ def test_build_formal_reference_compare_candidate_loads_current_fair_incumbent(t
                         "items": [
                             {
                                 "artifacts": {
-                                    "history": str(offline_eval_history.as_posix()),
+                                    "research_snapshot": str(offline_eval_history.as_posix()),
                                 }
                             }
                         ]

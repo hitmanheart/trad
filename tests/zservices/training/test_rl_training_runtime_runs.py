@@ -56,6 +56,10 @@ from zservices.training.rl_training_runtime_metadata import (
     _remove_optimization_context_compare_baseline,
 )
 from zservices.training.rl_training_runtime import _build_formal_candidate_snapshot_alignment
+from zservices.training.rl_training_runtime_data import (
+    _load_candidate_pool,
+    _load_candidate_snapshot_facts,
+)
 from zservices.training.rl_training_runtime_incumbent import (
     _evaluate_fallback_incumbent_continue_guard,
     _should_exclude_fallback_incumbent_from_compare,
@@ -270,6 +274,58 @@ def test_formal_candidate_snapshot_alignment_requires_explicit_selector_version_
     assert blocked["reason"] == "candidate_snapshot_selector_version_mismatch"
 
 
+def test_formal_selector_snapshot_can_be_training_candidate_pool(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    snapshot_path = runtime_dir / "research" / "2026-07-24_stock_selection_by_trader.json"
+    snapshot_path.parent.mkdir(parents=True)
+    snapshot_path.write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-07-24",
+                "stock_selector_version_id": "selector_current",
+                "stock_selection_by_trader": {
+                    "trend": {"selected_symbols": ["000002.SZ", "000001.SZ", "000002.SZ"]},
+                    "stable": {"selected_symbols": ["000003.SZ"]},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert _load_candidate_pool(
+        runtime_dir=runtime_dir,
+        trader_type="trend",
+        explicit_path=snapshot_path,
+    ) == ["000002.SZ", "000001.SZ"]
+    facts = _load_candidate_snapshot_facts(runtime_dir=runtime_dir, explicit_path=snapshot_path)
+    assert facts["candidate_snapshot_kind"] == "formal_selector_snapshot_selected_symbols_v1"
+    assert facts["candidate_snapshot_as_of_date"] == "2026-07-24"
+    assert facts["candidate_stock_selector_version_id"] == "selector_current"
+    assert facts["candidate_snapshot_trader_counts"] == {"trend": 3, "stable": 1}
+
+    aligned = _build_formal_candidate_snapshot_alignment(
+        meta={
+            "mode": "formal",
+            "candidate_snapshot_path": str(snapshot_path),
+            "expected_candidate_stock_selector_version_id": "selector_current",
+        },
+        runtime_dir=runtime_dir,
+        as_of_date="2026-07-24",
+    )
+    assert aligned["status"] == "ready"
+
+    smoke_aligned = _build_formal_candidate_snapshot_alignment(
+        meta={
+            "mode": "smoke",
+            "candidate_snapshot_path": str(snapshot_path),
+            "expected_candidate_stock_selector_version_id": "selector_current",
+        },
+        runtime_dir=runtime_dir,
+        as_of_date="2026-07-24",
+    )
+    assert smoke_aligned["status"] == "ready"
+
+
 def test_formal_reference_sidecar_requires_bound_current_selector_snapshot_root(tmp_path: Path) -> None:
     runtime_dir = tmp_path / "runtime_data"
     snapshot_root = runtime_dir / "research" / "current_selector" / "batch"
@@ -329,6 +385,36 @@ def test_formal_reference_sidecar_requires_bound_current_selector_snapshot_root(
     )
     assert blocked["status"] == "blocked"
     assert blocked["reason"] == "formal_candidate_snapshot_selector_version_mismatch"
+
+
+def test_formal_reference_sidecar_blocks_required_binding_without_selector_version(tmp_path: Path) -> None:
+    blocked = _resolve_formal_reference_current_selector_snapshot_root(
+        runtime_dir=tmp_path / "runtime_data",
+        formal_candidate_snapshot_binding={
+            "status": "required",
+            "candidate_snapshot_path": "runtime_data/candidate_history/2026-07-24_candidate_symbols_by_trader.json",
+            "expected_as_of_date": "2026-07-24",
+            "expected_stock_selector_version_id": "",
+        },
+        trading_days=["2026-07-24"],
+    )
+
+    assert blocked["status"] == "blocked"
+    assert blocked["reason"] == "formal_candidate_snapshot_selector_version_required"
+
+
+def test_formal_candidate_snapshot_alignment_requires_selector_version(tmp_path: Path) -> None:
+    blocked = _build_formal_candidate_snapshot_alignment(
+        meta={
+            "mode": "formal",
+            "candidate_snapshot_path": "runtime_data/candidate_history/2026-07-24_candidate_symbols_by_trader.json",
+        },
+        runtime_dir=tmp_path / "runtime_data",
+        as_of_date="2026-07-24",
+    )
+
+    assert blocked["status"] == "blocked"
+    assert blocked["reason"] == "formal_candidate_snapshot_selector_version_required"
 
 
 def test_formal_reference_sidecar_accepts_explicit_frozen_snapshot_root(tmp_path: Path) -> None:
@@ -3342,6 +3428,16 @@ def test_rl_training_runtime_records_seat_env_manifest_and_shadow(tmp_path: Path
     reward_params = (meta or {}).get("reward_params_effective") if isinstance(meta, dict) else {}
     assert float((reward_params or {}).get("risk_pressure_reward_scale") or 0.0) == 0.30
     eval_metrics = (manifest.get("metrics") or {}).get("eval") if isinstance(manifest, dict) else {}
+    reward_step_decomposition = _dict_payload((eval_metrics or {}).get("reward_step_decomposition"))
+    assert str(reward_step_decomposition.get("status") or "") == "ready"
+    assert int(reward_step_decomposition.get("step_count") or 0) > 0
+    assert not list(reward_step_decomposition.get("missing_components") or [])
+    reward_step_sums = _dict_payload(reward_step_decomposition.get("component_sums"))
+    assert "market_return_reward" in reward_step_sums
+    assert "total_reward" in reward_step_sums
+    reward_candidate_step_sums = _dict_payload(reward_step_decomposition.get("reward_candidate_component_sums"))
+    assert "multi_horizon_return" in reward_candidate_step_sums
+    assert "multi_horizon_return_h20" in reward_candidate_step_sums
     action_diagnostics = (eval_metrics or {}).get("action_diagnostics") if isinstance(eval_metrics, dict) else {}
     bucket_usage = (action_diagnostics or {}).get("bucket_action_usage") if isinstance(action_diagnostics, dict) else {}
     risk_response_diagnostics = (eval_metrics or {}).get("risk_response_diagnostics") if isinstance(eval_metrics, dict) else {}

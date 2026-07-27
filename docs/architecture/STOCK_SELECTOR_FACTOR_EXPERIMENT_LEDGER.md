@@ -102,6 +102,11 @@
   - 2026-07-23 当前日期短确认 r2：`explorer_short_confirmation_current_20260723_r2` 的 baseline 与 candidate 都被研究编排错误强制为 `shared_scope_all_traders`，使 explorer 错读 `relative_strength_20d / volume_ratio_10d`。其 `-2.19pct` Top10 差值只可保留为非正式范围下的历史诊断，状态为 `invalid_nonformal_feature_scope`，不得否定四折 prequential 正向证据、不得作为不 adopt 或不启动后续同源验证的依据。
   - 2026-07-23 正确口径 r3：`explorer_short_confirmation_current_20260723_r3` 在 `as_of=2026-07-17`、相同 6m/1m/1m 切分、42d 衰减、LGBM 参数和 68 个实际特征列下完成配对。两侧均为 `explorer_v11_1_structure_plus_energy_v1`，且均排除 stable 专用热度字段；唯一变量为标签版本。candidate 的加权 Top10 后验从 `-0.53%` 升至 `+0.43%`，增量 `+0.96pct`；加权综合分从 `-0.47%` 升至 `-0.04%`，增量 `+0.42pct`，均超过材料性阈值。
   - 2026-07-23 r3 同源计划层反证：两侧各用自己的冻结 manifest 重建 `2026-06-12` 至 `2026-07-17` 25 个交易日快照，并用同一冻结 RL registry、20 万研究种子账户、`equal_seat` 和 formal-current 计划链回放。candidate 虽把有效信号日从 baseline 的 `15` 增至 `20`，但费后计划收益为 `-1.53%`、最大回撤 `-1.78%`，差于 baseline 的门禁前原始值 `-1.22%`、`-1.44%`；baseline 因有效信号不足不构成正式赢家，但足以否定 candidate 的正向传导。机会边界同样反对 candidate：oracle 仅作不可交易上界，candidate/baseline 为 `45.31%/48.79%`；formal selected fixed-hold 为 `-11.41%/-6.93%`；formal signal clone 为 `-7.02%/-3.83%`；capture rate 为 `-15.49%/-7.84%`。这表明候选集合本身已变弱，不是单纯下游压制。状态改为 `rejected_same_window_plan_layer`：不得 adopt、写 registry、据此启动 explorer RL 或原样重跑；未来仅在新市场窗口或出现不同机制性假设时，才可再做新的单变量对照。
+- `cg_opportunistic_lowvol_momentum_research_20260726`
+  - 类型：`opportunistic` 候选池 research-only 对照。
+  - 唯一变量：候选生成中的 `return_20d` 与 `volatility_20d` 权重均由正式值改为 `0`；LGBM、特征集、冻结日期和其余候选规则不变。
+  - 证据：以 `2026-07-24` 当前 LGBM、同一 `2026-06-18` 至 `2026-07-16` 的 20 个成熟信号日、相同 25 个候选容量重放。Top10 5 日后验由 current 的 `+4.69% / 59.8%`（平均收益/正收益率）降至 `-3.07% / 36.5%`；10 日为 `-9.79% / 26.7%`，20 日为 `-27.01% / 6.0%`，尾部回撤同步恶化。
+  - 当前状态：`rejected_same_window_selector_quality`。不得进入 fair25d、RL challenger 或正式 `current`；除非提出新的、不同于"同时移除短期动量和波动约束"的机制性假设，不得重复该 preset。
 - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`
 - 当前正式矩阵：`runtime_data/stock_selector_factor_matrix.json`
 - 当前正式版本读法：以 registry 的 `current` 和 metadata 为准，不以旧 manifest 文件存在状态为准。
@@ -125,6 +130,7 @@
 | `selector_explorer_repair_short_confirmation_v1` | `explorer` 更早修复确认 | `research_evidence_positive_not_adopted` | 四折 prequential 显示短中长期后验与 60d 回撤均优于正式标签；仅作为 selector research evidence，未 adopt、未启动生产 RL |
 | `explorer_short_confirmation_current_20260723_r2` | `explorer` 当前日期短确认标签 A/B | `invalid_nonformal_feature_scope` | 两侧错误使用共享 scope；保留追溯，不得用于 adopt、RL 启动或反证 |
 | `explorer_short_confirmation_current_20260723_r3` | `explorer` 当前日期短确认标签 A/B | `rejected_same_window_plan_layer` | Top10 `+0.96pct`、综合分 `+0.42pct` 未传导；同源 formal 25d 与机会边界均差于 baseline，禁止 adopt/RL |
+| `cg_opportunistic_lowvol_momentum_research_20260726` | `opportunistic` 同时移除 `return_20d / volatility_20d` 候选权重 | `rejected_same_window_selector_quality` | 同窗 Top10 5d `+4.69% -> -3.07%`，10d/20d 和尾部也变差；不 adopt、不跑 fair25d/RL |
 | `pair_20260423_selector_stable_compounding_quality_floor_v1_priority_repair` | `stable` 多周期复利收益地板标签 | `per_trader_label_version` | 历史正向；当前正式 stable 已由 S7 替换 |
 | `selector_stable_compounding_consistency_v1` | `stable` 中长复利一致性标签 | `rejected_do_not_adopt` | 不 adopt；不得重复同 preset |
 | `selector_stable_drawdown_aware_compounding_quality_v2` | `stable` 回撤感知复利质量复测 | `mixed_negative_do_not_adopt` | 不 adopt |
@@ -156,6 +162,7 @@
   - `label_o_tail_guard_007`
   - `selector_opportunistic_executable_quality_breakout_v1`
   - `selector_opportunistic_front_row_drawdown_guard_v1`
+  - `cg_opportunistic_lowvol_momentum_research_20260726`：不得以同时清零 `return_20d / volatility_20d` 权重的方式重复
   - `selector_stable_compounding_consistency_v1`
   - `selector_stable_drawdown_aware_compounding_quality_v2`
   - `selector_stable_short_mid_confirmation_floor_v1`

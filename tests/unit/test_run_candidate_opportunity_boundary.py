@@ -43,3 +43,36 @@ def test_run_bootstraps_at_cli_boundary_and_routes_isolated_output(tmp_path: Pat
     assert [str(item["trader_type"]) for item in observed] == ["trend", "explorer"]
     assert all(item["candidate_snapshot_root"] == Path("frozen/selectors") for item in observed)
     assert all(item["output_root"] == tmp_path / "research" for item in observed)
+
+
+def test_run_does_not_advertise_a_summary_path_when_evidence_is_insufficient(tmp_path: Path) -> None:
+    args = Namespace(
+        plan_root="frozen/plans",
+        runtime_root="runtime_data",
+        unified_root="trad_data/unified",
+        output_root=str(tmp_path / "research"),
+        trader_types="trend",
+        signal_window_start="2026-06-12",
+        signal_window_end="2026-06-18",
+        holding_days=20,
+        initial_capital=200000.0,
+        min_signal_days=20,
+        candidate_snapshot_root="frozen/selectors",
+    )
+
+    with patch("tools.run_candidate_opportunity_boundary._bootstrap_research_runtime_dependencies"):
+        with patch(
+            "tools.run_candidate_opportunity_boundary.generate_candidate_opportunity_boundary_report",
+            return_value={"status": "insufficient_mature_signal_days"},
+        ):
+            result = run(args)
+
+    assert result == [
+        {
+            "trader_type": "trend",
+            "status": "insufficient_mature_signal_days",
+            "capture_status": "",
+            "capture_rate": None,
+            "output_path": "",
+        }
+    ]

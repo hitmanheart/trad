@@ -163,9 +163,9 @@
     - 人话：以后默认只围绕正式 `LGBM` 主链工作，不再保留 `SL vs LGBM` 自动 compare 主链，也不再把 `24m` 当作正式默认方案。
   - 晋升证据（facts-only）：`zservices/trading/promotion_evidence_service.py`
   - 当前 `promotion_evidence_last.json` 已继续补最小 `explorer_held_add_gate`（人话：专门整理 explorer 进入 held_add 实验前，样本/治理/风险对照还差什么），仍是 facts-only，不会自动改交易行为。
-  - 若 `runtime_data/trading_plan_offline_eval_last.json::results.explorer__{h}.candidate_held_add_experiment` 已存在，`explorer_held_add_gate` 会继续读取"当前 explorer vs held_add 实验版"的收益/回撤/换手对照；缺失时仍明确标成 `baseline_compare_missing`，禁止假装已完成风险验证。
+  - `explorer_held_add_gate` 的收益/回撤/换手对照只允许来自与当前冠军身份一致的 paired formal research 证据；历史生产计划回放不得再作为该门的输入。缺失时仍明确标成 `baseline_compare_missing`，禁止假装已完成风险验证。
   - 若实验文件已存在，但收益/回撤/换手三件套缺项，正式口径必须写成 `baseline_compare_incomplete`（人话：有实验，但证据还没补全，先别急着说可以加仓）；当前已用自动化测试锁住 `missing / incomplete / pass` 三态。
-  - 当前正式业务评估主链固定读取：`offline_eval` 的 `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，以及 `execution_diagnostics.cost.turnover`（人话：现在看赚钱、回撤、换手、胜率这些，统一都从正式报告读，不再各算各的）。
+  - 当前冠军 / Team Gate 的正式业务评估主链固定读取：经 current-incumbents 身份、同窗、连续账户和执行契约校验的 fair25d `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，以及 `execution_diagnostics.cost.turnover`。历史生产计划回放只回答当时计划的执行复盘，不得评价当前冠军、驱动资金权重或作为 RL 晋级证据。
   - 历史 UI 指标工具 `zui/utils/advanced_metrics_calculator.py`、`zui/utils/model_specific_metrics_calculator.py` 已于 `2026-03-11` 安全删除；后续若要补指标，必须继续走 `PerformanceMetrics -> offline_eval -> promotion_evidence/phase25` 这条主链，禁止再接回旧工具。
   - 调度器（唯一）：`zservices/jobs/data_update_scheduler/scheduler.py`
   - 数据下载（SSOT）：`zservices/data/download_facade.py`（对外 facade）-> `zservices/data/unified_download_service.py`（组合层）-> `zservices/data/core/unified_download_core.py`（Core）
@@ -276,8 +276,8 @@
     - 红线：metadata 修复只能修复/重建索引或做 facts-only 校验，不能补写 raw 数据、改变下载 Core 行为、绕过 SSOT 路径，或把旧扫描器静默恢复成 fallback。
 - 周末/证据链产物（scheduled-only/手动触发；未运行时可能不存在）
   - 离线评估/对照/晋升证据（facts-only）
-    - `runtime_data/trading_plan_offline_eval_last.json`（+ history）
-      - A4 对照摘要（off vs shadow/apply；facts-only）：`inputs.team_arbitration_weight_policy_compare`
+    - 当前冠军 fair25d：由 `production_aligned_replay_runtime__research_current_incumbents_fair25d_*.json` 精确指向隔离 replay 与 `offline_eval_reports/*`。消费者必须通过统一解析器校验 `formal-current + current incumbents + 25d + equal_seat + 20万连续账户`，不得按文件名或 mtime 直接挑报告。
+    - 历史生产计划执行复盘：只允许人工显式运行，不设默认 latest/history 或周期任务；它不进入冠军、资金、席位、RL、UI 当前表现或晋级链。
     - `runtime_data/trade_gate_offline_compare_last.json`（+ history）
     - `runtime_data/promotion_evidence_last.json`（+ history）
     - `runtime_data/trading_policy_tuning_last.json`（+ history，facts-only：综合评分网格调参报告；不自动修改生产参数；paper 也必须在 ack 后才允许落地）
@@ -288,7 +288,7 @@
       - 批量入口：`python tools/submit_trading_policy_tuning_batch_request.py --window-ends-file runtime_data/window_ends_position_sizing_last12.txt`
   - MarketEnv->Trader 权重影响策略（已退役）
     - producer 已删除；`runtime_data/market_env_trader_weight_policy_last.json` / history 若仍存在，只是本地陈旧遗留，不再维护、不再备份、不再作为当前证据输入。
-    - Team Gate/trader 资金或机会分配只读取 fair25d offline_eval / arbitration weights。
+    - Team Gate/trader 资金或机会分配只读取已校验的 current-incumbents fair25d / arbitration weights。
   - 校准层（Score->Return）（facts-only；供 exit_policy/门禁/仓位策略消费）
     - `runtime_data/score_return_calibration_last.json`（+ history）
       - 官方闭环 howto：`docs/howto/bayes_evidence_maintenance.md`
@@ -305,7 +305,7 @@
       - 证据补样本必须走 governed-safe `replay_weekly` 纪律；具体命令与验收顺序统一看 `docs/howto/bayes_evidence_maintenance.md` 和 `tools/readme-tools.md`。
 - Team/default 交易团队权重门控（fair25d-only）
   - 背景：MarketEnv policy producer 已删除，避免绕过 fair25d-only 主权重链。
-    - 正式语义：不读取 `market_env_trader_weight_policy_last.json` 来改变 default/team 信号融合权重；Team Gate/trader 机会分配以 fair25d offline_eval 中各 trader 自身收益/回撤证据为准，不再用 `candidate - equal_weight` 作为默认主信号。
+    - 正式语义：不读取 `market_env_trader_weight_policy_last.json` 来改变 default/team 信号融合权重；Team Gate/trader 机会分配以已校验 current-incumbents fair25d 中各 trader 自身收益/回撤证据为准，不再用 `candidate - equal_weight` 作为默认主信号。
     - 不再提供 `off|shadow|apply` 正式配置开关；旧 `market_env_weight_policy_mode=apply|shadow` 请求统一 no-op。
     - Team Gate 长窗研究固定按 fair25d/current no-op 口径。
   - UI（只读面板）：可在 Web UI 的"交易开关"页面查看当前状态与其影响（避免靠人记开关）。
@@ -340,8 +340,8 @@
     - 本地行情预检：`runtime_data/local_market_data_preflight_last.json`（计划生成过程中写入）
     - 页面/人工读板口径补充：交易计划正式 current / workflow-visible / research-only 文件边界统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`；`data_cache/data_update_history/*trader_plan_export*.json` 只回答“当日日工作流/补跑任务是否成功”。两者必须分开读；若出现“正式 current 计划已存在，但当日日工作流主任务失败”，页面必须明确标成“后补恢复”或“任务失败待核对”，不得直接当成“今日正式计划缺失”。
   - 周末证据链（scheduled-only；未运行时可能不存在）：
-    - 离线评估（sun 04:10）：`runtime_data/trading_plan_offline_eval_last.json`（+ history）；只回放已有正式交易计划并刷新 fair25d 权重证据，不训练 RL，也不重算所有模型；同 universe `equal_weight` 默认不跑，仅人工显式诊断时启用
-    - fair25d 研究基线补洞（tue-sat 03:05）：仅轻量检查生产/研究 current-incumbents fair25d 是否落后最新完成交易日超过 3 个交易日；触发时只补 `research_current_incumbents_fair25d_<YYYYMMDD>_200kacct` 隔离研究链，不训练 RL、不覆盖正式 `trading_plan_offline_eval_last.json`
+    - 旧的周日 04:10 历史生产计划回放已退役：它混入历史 selector / RL 冠军，不能作为当前 fair25d。通用回测器仍保留给 paired formal compare 与人工执行复盘。
+    - fair25d 研究基线补洞（tue-sat 03:05）：仅轻量检查已校验 current-incumbents fair25d 是否落后最新完成交易日超过 3 个交易日；触发时只补 `research_current_incumbents_fair25d_<YYYYMMDD>_200kacct` 隔离研究链，不训练 RL、不覆盖正式资金、订单、冠军或旧历史回放产物。
     - TradeGate 对照（每月 1 日 04:30）：`runtime_data/trade_gate_offline_compare_last.json`（+ history）
     - 晋升证据（通常由离线评估链路派生）：`runtime_data/promotion_evidence_last.json`（+ history）
     - 周评审一键治理产物：默认 cron 已停止；仅人工/研究显式触发时刷新 `runtime_data/weekly_governance_review_last.json`（+ history）

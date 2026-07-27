@@ -960,7 +960,9 @@ def _try_run_candidate_generation(
         spm = factory.get_stock_pool_manager(config_manager=None)
         if not spm.is_initialized:
             spm.initialize()
-        stock_pool = spm.get_stock_pool()
+        # CandidateGeneration must consume today's completed local derived facts, not a
+        # process-local StockPool retained by the general update-frequency cache.
+        stock_pool = spm.build_stock_pool()
 
         env_tag = task.metadata.get("stock_selector_env_tag") or "global"
         cg_registry = get_candidate_generation_config_registry(bootstrap=True)

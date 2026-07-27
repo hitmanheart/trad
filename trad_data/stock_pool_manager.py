@@ -265,7 +265,7 @@ class StockPoolManager(UnifiedBaseManager):
         """
         self.data_loader = data_loader
 
-    def get_all_stocks(self) -> pd.DataFrame:
+    def get_all_stocks(self, *, as_of_date: str | None = None) -> pd.DataFrame:
         """获取所有A股股票基本信息
         优先使用DataLoader，失败时尝试LocalLoader作为备用方案
         当天3次失败后自动使用历史数据
@@ -276,6 +276,31 @@ class StockPoolManager(UnifiedBaseManager):
             self.initialize()
 
         self.logger.info("🔍 [StockPoolManager] get_all_stocks() 被调用")
+
+        if as_of_date:
+            from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot
+
+            as_of_yyyymmdd = "".join(ch for ch in str(as_of_date) if ch.isdigit())[:8]
+            historical, diagnostics = load_latest_stock_basic_snapshot(
+                as_of_yyyymmdd=as_of_yyyymmdd,
+            )
+            if historical.empty:
+                self.logger.warning(
+                    "历史 StockPool 缺少不晚于 %s 的 stock_basic 快照，拒绝使用未来资料: %s",
+                    str(as_of_date),
+                    diagnostics,
+                )
+                return pd.DataFrame()
+            historical = historical.copy()
+            if "symbol" not in historical.columns and "ts_code" in historical.columns:
+                historical["symbol"] = historical["ts_code"].astype(str)
+            self.logger.info(
+                "历史 StockPool 使用点时 stock_basic=%s（as_of=%s，%s 只）",
+                diagnostics.get("snapshot_yyyymmdd"),
+                str(as_of_date),
+                len(historical),
+            )
+            return historical
 
         # 离线优先：本地已有 stock_basic 落盘时，优先使用 LocalLoader，避免业务模块
         # 隐式触发外部请求。
@@ -650,11 +675,13 @@ class StockPoolManager(UnifiedBaseManager):
         if end is None:
             return pd.DataFrame()
 
-        cached = self._local_market_features_cache.get(end)
-        if cached is not None and not cached.empty:
-            # 缓存为“全市场特征”；此处再按 symbols 过滤。
-            sym_set = {str(s) for s in symbols}
-            return cached[cached["symbol"].astype(str).isin(sym_set)].copy()
+        is_point_in_time_replay = as_of_yyyymmdd is not None
+        if not is_point_in_time_replay:
+            cached = self._local_market_features_cache.get(end)
+            if cached is not None and not cached.empty:
+                # 缓存为“全市场特征”；此处再按 symbols 过滤。
+                sym_set = {str(s) for s in symbols}
+                return cached[cached["symbol"].astype(str).isin(sym_set)].copy()
 
         daily_dir = self._get_unified_stock_daily_dir()
         files = self._list_snapshot_files(directory=daily_dir, suffix="stock_daily", end_yyyymmdd=end)
@@ -812,24 +839,36 @@ class StockPoolManager(UnifiedBaseManager):
         except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS as exc:
             self.logger.warning("structure_intent特征合并失败，将继续使用已有股票池字段: %s", exc)
 
-        # 缓存全市场特征，供 UI/工作流复用
-        self._local_market_features_cache[end] = feats.copy()
+        # 历史 replay 的每日期间池只会由当天四席共享；不把 25+ 个全市场
+        # 特征帧长期堆入 manager 缓存。未指定日期的正式日常路径保持原缓存。
+        if not is_point_in_time_replay:
+            self._local_market_features_cache[end] = feats.copy()
 
         sym_set = {str(s) for s in symbols}
         return feats[feats["symbol"].astype(str).isin(sym_set)].copy()
 
-    def filter_junk_stocks(self, stocks: pd.DataFrame) -> pd.DataFrame:
+    def filter_junk_stocks(
+        self,
+        stocks: pd.DataFrame,
+        *,
+        as_of_date: str | None = None,
+    ) -> pd.DataFrame:
         # 核心股票池 Universe 的单一实现
-        filtered, _ = self.filter_junk_stocks_with_report(stocks)
+        filtered, _ = self.filter_junk_stocks_with_report(stocks, as_of_date=as_of_date)
         return filtered
 
     def filter_junk_stocks_with_report(
         self,
         stocks: pd.DataFrame,
+        *,
+        as_of_date: str | None = None,
     ) -> tuple[pd.DataFrame, JsonRows]:
         # 单一 Universe：不再区分轻量/完整模式。
         # 完全离线：不触发外部请求，缺失字段则跳过并在报告中记录原因。
         report: JsonRows = []
+        as_of_yyyymmdd = "".join(ch for ch in str(as_of_date or "") if ch.isdigit())[:8]
+        if len(as_of_yyyymmdd) != 8:
+            as_of_yyyymmdd = None
 
         def _add_step(
             *,
@@ -924,6 +963,7 @@ class StockPoolManager(UnifiedBaseManager):
             try:
                 feats = self._compute_local_market_features(
                     symbols=filtered_stocks["symbol"].astype(str).tolist(),
+                    as_of_yyyymmdd=as_of_yyyymmdd,
                 )
                 if feats is None or feats.empty:
                     skip_reason = "local features empty (no snapshots?)"
@@ -948,6 +988,7 @@ class StockPoolManager(UnifiedBaseManager):
                     details = {
                         "feature_columns": [c for c in cols if c in filtered_stocks.columns],
                         "coverage_ratio": coverage,
+                        "as_of_date": str(as_of_date or ""),
                     }
             except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS as exc:
                 error = str(exc)
@@ -1141,14 +1182,25 @@ class StockPoolManager(UnifiedBaseManager):
         self.logger.info("垃圾股过滤完成，剩余%s只股票", len(filtered_stocks))
         return filtered_stocks
 
-    def build_stock_pool(self) -> pd.DataFrame:
+    def build_stock_pool(self, *, as_of_date: str | None = None) -> pd.DataFrame:
+        """Build the current pool, or an isolated point-in-time pool for replay."""
         self.logger.info("开始构建核心股票池（Universe）")
-        all_stocks = self.get_all_stocks()
+        all_stocks = self.get_all_stocks(as_of_date=as_of_date)
         if all_stocks.empty:
             self.logger.error("无法获取股票基本信息，股票池构建失败")
             return pd.DataFrame()
 
-        self.stock_pool, filter_report = self.filter_junk_stocks_with_report(all_stocks)
+        stock_pool, filter_report = self.filter_junk_stocks_with_report(
+            all_stocks,
+            as_of_date=as_of_date,
+        )
+
+        # Historical replay must never replace the live pool or its cache with a
+        # point-in-time view. The caller owns the isolated replay-day cache.
+        if as_of_date:
+            return stock_pool
+
+        self.stock_pool = stock_pool
         self.last_update_date = datetime.now().strftime("%Y-%m-%d")
 
         self._persist_last_built_stock_pool_meta(

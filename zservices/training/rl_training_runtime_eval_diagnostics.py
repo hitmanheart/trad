@@ -859,12 +859,21 @@ def _build_reward_knob_influence_audit_payload(
     profitability_mean_anchor = _float_or_default(eval_metrics.get("profitability_mean"))
     profitability_mean_abs = float(abs(profitability_mean_anchor))
     ent_coef_eff = _float_or_default(algo_cfg0.get("ent_coef"))
-    turnover_proxy_estimate = _float_or_default(turnover_proxy0.get("executed_total")) * _float_or_default(
+    episode_count = max(
+        len(episode_metrics0),
+        _int_or_default(eval_metrics.get("episodes")),
+        _int_or_default(eval_metrics.get("collected")),
+        1,
+    )
+    turnover_proxy_total_estimate = _float_or_default(turnover_proxy0.get("executed_total")) * _float_or_default(
         turnover_proxy0.get("coef")
     )
-    invalid_action_proxy_estimate = _float_or_default(invalid_proxy0.get("blocked_total")) * _float_or_default(
+    invalid_action_proxy_total_estimate = _float_or_default(invalid_proxy0.get("blocked_total")) * _float_or_default(
         invalid_proxy0.get("coef")
     )
+    # The reward anchor is an episode mean, so aggregate proxy totals must be normalized first.
+    turnover_proxy_estimate = float(turnover_proxy_total_estimate) / float(episode_count)
+    invalid_action_proxy_estimate = float(invalid_action_proxy_total_estimate) / float(episode_count)
     holding_penalty_last_mean = _episode_metric_mean("holding_style_last_penalty")
     risk_pressure_last_reward_adjustment_mean = _episode_metric_mean("risk_pressure_last_reward_adjustment")
     risk_pressure_last_reward_adjustment_raw_mean = _episode_metric_mean("risk_pressure_last_reward_adjustment_raw")
@@ -903,8 +912,8 @@ def _build_reward_knob_influence_audit_payload(
         "computed_at_utc": utc_now_iso_fn(),
         "summary_line": (
             "anchor=|profitability_mean| "
-            f"turnover~{_fmt_ratio(ratio_payload.get('turnover_proxy_estimate_vs_profitability_abs'))} "
-            f"invalid~{_fmt_ratio(ratio_payload.get('invalid_action_proxy_estimate_vs_profitability_abs'))} "
+            f"turnover_episode~{_fmt_ratio(ratio_payload.get('turnover_proxy_estimate_vs_profitability_abs'))} "
+            f"invalid_episode~{_fmt_ratio(ratio_payload.get('invalid_action_proxy_estimate_vs_profitability_abs'))} "
             f"holding_last~{_fmt_ratio(ratio_payload.get('holding_count_penalty_last_mean_vs_profitability_abs'))} "
             f"risk_last~{_fmt_ratio(ratio_payload.get('risk_pressure_last_reward_adjustment_mean_vs_profitability_abs'))} "
             f"ent={ent_coef_eff:.4f}"
@@ -925,7 +934,14 @@ def _build_reward_knob_influence_audit_payload(
         },
         "influence_estimates": {
             "turnover_proxy_estimate": float(turnover_proxy_estimate),
+            "turnover_proxy_total_estimate": float(turnover_proxy_total_estimate),
             "invalid_action_proxy_estimate": float(invalid_action_proxy_estimate),
+            "invalid_action_proxy_total_estimate": float(invalid_action_proxy_total_estimate),
+            "proxy_normalization": {
+                "unit": "mean_per_evaluation_episode",
+                "episode_count": int(episode_count),
+                "reason": "profitability_mean is an episode mean; aggregate proxy totals are normalized before comparison",
+            },
             "holding_count_penalty_last_mean": (
                 float(holding_penalty_last_mean) if holding_penalty_last_mean is not None else None
             ),

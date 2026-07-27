@@ -19,7 +19,7 @@ def get_position_sizing_mode_governance_contract() -> JsonDict:
       同一份历史证据就可能得到两种结论，直接导致真钱仓位忽大忽小。
 
     做完如何判断有没有用（验收）：
-    - weekly_governance_review、refresh_bayes_evidence_closure、policy service
+    - weekly_governance_review、显式 compare、policy service
       读取到的默认参数完全一致。
     """
 

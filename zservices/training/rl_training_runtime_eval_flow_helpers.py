@@ -21,6 +21,9 @@ from stable_baselines3.common.base_class import BaseAlgorithm
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
 )
+from zservices.trading.production_aligned_replay_service import (
+    _build_current_incumbents_snapshot,
+)
 from zservices.trading.replay.index_service import (
     generate_production_aligned_replay_report,
 )
@@ -306,8 +309,50 @@ def _resolve_formal_reference_trading_days(*, as_of_date: str, horizon_days: int
             end_date=str(as_of_date),
         )
     except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
+        trading_days = []
+
+    normalized: list[str] = []
+    for item in trading_days:
+        try:
+            normalized.append(pd.Timestamp(str(item)).date().isoformat())
+        except (TypeError, ValueError):
+            continue
+    normalized = sorted(set(normalized))
+    selected = normalized[-int(horizon_days) :]
+    if len(selected) == int(horizon_days) and selected[-1] == str(as_of_date):
+        return selected
+
+    # The scheduled training CLI intentionally does not construct DI services.
+    # A partially initialized provider can also return an empty result. In either
+    # case, reuse the project trading-calendar SSOT instead of treating a missing
+    # DI result as evidence that the fair window is unavailable.
+    try:
+        calendar_frame = pd.read_csv(Path("trad_data") / "unified" / "trading_calendar.csv", dtype=str)
+        date_column = next(
+            (column for column in ("trade_date", "date", "cal_date") if column in calendar_frame.columns),
+            "",
+        )
+        if not date_column:
+            return []
+        if "is_open" in calendar_frame.columns:
+            calendar_frame = calendar_frame[calendar_frame["is_open"].astype(str).str.strip() == "1"]
+        start_ymd = str(calendar_start).replace("-", "")
+        end_ymd = str(as_of_date).replace("-", "")
+        trading_days = [
+            item
+            for item in calendar_frame[date_column].dropna().astype(str).tolist()
+            if start_ymd <= str(item).replace("-", "")[:8] <= end_ymd
+        ]
+    except (OSError, ValueError, KeyError, TypeError):
         return []
-    normalized = sorted({str(item).strip() for item in trading_days if str(item).strip()})
+
+    normalized = []
+    for item in trading_days:
+        try:
+            normalized.append(pd.Timestamp(str(item)).date().isoformat())
+        except (TypeError, ValueError):
+            continue
+    normalized = sorted(set(normalized))
     selected = normalized[-int(horizon_days) :]
     if len(selected) != int(horizon_days) or selected[-1] != str(as_of_date):
         return []
@@ -457,9 +502,16 @@ def _resolve_formal_reference_current_selector_snapshot_root(
     binding = dict(formal_candidate_snapshot_binding or {})
     candidate_snapshot_path = str(binding.get("candidate_snapshot_path") or "").strip()
     expected_selector_version = str(binding.get("expected_stock_selector_version_id") or "").strip()
-    # Canonical history is the normal formal default. A non-empty expected selector
-    # version is the explicit contract for a frozen current-selector snapshot.
+    binding_required = str(binding.get("status") or "").strip().lower() == "required"
+    # A declared formal binding must identify its selector. Canonical history remains
+    # available only to legacy/non-formal diagnostics that do not declare a binding.
     if not expected_selector_version:
+        if binding_required:
+            return {
+                "status": "blocked",
+                "reason": "formal_candidate_snapshot_selector_version_required",
+                "candidate_snapshot_path": candidate_snapshot_path,
+            }
         return {
             "status": "canonical_history",
             "reason": "canonical_history_default",
@@ -600,6 +652,57 @@ def _build_run_isolated_formal_reference_account(
         fp_sha12=f"formal25_{digest}",
         base_dir=sidecar_dir / "research_accounts",
     )
+
+
+def _build_formal_reference_lane_identity_snapshots(
+    *,
+    sidecar_dir: Path,
+    trader_type: str,
+    run_id: str,
+    artifact_id: str,
+    as_of_date: str,
+    compatibility_signature: Mapping[str, object],
+    expected_traders: Sequence[str],
+) -> tuple[Path, Path]:
+    """Persist lane-specific expected identities for paired research replay."""
+    incumbent_snapshot = _build_current_incumbents_snapshot(
+        trader_types=[str(item) for item in expected_traders]
+    )
+    challenger_snapshot = json.loads(json.dumps(incumbent_snapshot, ensure_ascii=False))
+    challenger_rl = challenger_snapshot.get("rl_incumbents")
+    if not isinstance(challenger_rl, dict):
+        raise ValueError("formal_reference_current_incumbents_snapshot_missing_rl")
+    challenger_by_trader = challenger_rl.get("by_trader")
+    if not isinstance(challenger_by_trader, dict):
+        raise ValueError("formal_reference_current_incumbents_snapshot_missing_traders")
+    signature = dict(compatibility_signature)
+    signature_json = json.dumps(signature, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    challenger_by_trader[str(trader_type)] = {
+        "status": "ok",
+        "artifact_id": str(artifact_id),
+        "run_id": str(run_id),
+        "manifest_path": str((sidecar_dir.parent / "manifest.json").as_posix()),
+        "manifest_exists": True,
+        "signature": signature,
+        "signature_digest": hashlib.sha256(signature_json.encode("utf-8")).hexdigest()[:16],
+        "updated_at_utc": "",
+        "as_of_date": str(as_of_date),
+        "facts_only": True,
+    }
+    missing_traders = [
+        str(item)
+        for item in challenger_rl.get("missing_traders", [])
+        if str(item) != str(trader_type)
+    ]
+    challenger_rl["missing_traders"] = missing_traders
+    challenger_rl["status"] = "ok" if not missing_traders else "error"
+    challenger_snapshot["paired_lane"] = "challenger"
+    incumbent_snapshot["paired_lane"] = "incumbent"
+    incumbent_path = sidecar_dir / "incumbent_current_incumbents_snapshot.json"
+    challenger_path = sidecar_dir / "challenger_current_incumbents_snapshot.json"
+    _write_json(incumbent_path, incumbent_snapshot)
+    _write_json(challenger_path, challenger_snapshot)
+    return incumbent_path, challenger_path
 
 
 def _build_formal_reference_eval_sidecar_contract(
@@ -775,6 +878,18 @@ def _build_formal_reference_eval_sidecar_contract(
     registry_payload["updated_at_utc"] = str(promotion_decision.get("generated_at_utc") or "")
     _write_json(incumbent_registry_override_path, current_registry_payload)
     _write_json(registry_override_path, registry_payload)
+    (
+        incumbent_current_incumbents_snapshot_path,
+        challenger_current_incumbents_snapshot_path,
+    ) = _build_formal_reference_lane_identity_snapshots(
+        sidecar_dir=sidecar_dir,
+        trader_type=str(trader_type),
+        run_id=str(run_id),
+        artifact_id=str(artifact_id),
+        as_of_date=str(as_of_date),
+        compatibility_signature=compatibility_signature,
+        expected_traders=expected_traders,
+    )
 
     missing_expected_traders = [
         trader for trader in expected_traders if str(trader) not in set(registry_incumbents.keys())
@@ -823,7 +938,12 @@ def _build_formal_reference_eval_sidecar_contract(
         ),
         "trader_rl_serving_registry_override_path": str(registry_override_path.as_posix()),
         "trajectory_output_dir": str(trajectory_output_dir.as_posix()),
-        "current_incumbents_snapshot_override_path": "",
+        "current_incumbents_snapshot_override_path": str(
+            challenger_current_incumbents_snapshot_path.as_posix()
+        ),
+        "incumbent_current_incumbents_snapshot_override_path": str(
+            incumbent_current_incumbents_snapshot_path.as_posix()
+        ),
         "write_reports": True,
         "write_last": False,
         "write_history": True,
@@ -837,6 +957,7 @@ def _build_formal_reference_eval_sidecar_contract(
             "research_only_formal_reference_sidecar",
             "do_not_refresh_official_latest",
             "paired_incumbent_and_challenger_registry_overrides",
+            "paired_lane_specific_current_incumbents_snapshots",
             "same_25d_same_200k_account",
             "fixed_equal_seat_capital_for_model_ability_compare",
         ],
@@ -860,6 +981,12 @@ def _build_formal_reference_eval_sidecar_contract(
         "request_path": str(request_path.as_posix()),
         "registry_override_path": str(registry_override_path.as_posix()),
         "incumbent_registry_override_path": str(incumbent_registry_override_path.as_posix()),
+        "incumbent_current_incumbents_snapshot_path": str(
+            incumbent_current_incumbents_snapshot_path.as_posix()
+        ),
+        "challenger_current_incumbents_snapshot_path": str(
+            challenger_current_incumbents_snapshot_path.as_posix()
+        ),
         "generated_plan_root_base": str(generated_plan_root_base.as_posix()),
         "incumbent_generated_plan_root_base": str(incumbent_generated_plan_root_base.as_posix()),
         "account_snapshot_root": str(account_snapshot_root),
@@ -1173,7 +1300,9 @@ def _build_formal_reference_compare_candidate(
                 if not isinstance(item, dict):
                     continue
                 artifacts = _dict_value(item, "artifacts")
-                offline_eval_history_path = str(artifacts.get("history") or "").strip()
+                offline_eval_history_path = str(
+                    artifacts.get("history") or artifacts.get("research_snapshot") or ""
+                ).strip()
                 if offline_eval_history_path:
                     break
         candidate_offline_eval = _read_json_dict(_resolve_existing_path(offline_eval_history_path))
@@ -1233,7 +1362,9 @@ def _extract_replay_offline_eval(
         if not isinstance(item, dict):
             continue
         artifacts = _dict_value(item, "artifacts")
-        offline_eval_history_path = str(artifacts.get("history") or "").strip()
+        offline_eval_history_path = str(
+            artifacts.get("history") or artifacts.get("research_snapshot") or ""
+        ).strip()
         if offline_eval_history_path:
             break
     return (
@@ -1270,6 +1401,7 @@ def _execute_formal_reference_eval_sidecar_impl(
     def _run_replay(
         *,
         registry_override_path: str,
+        current_incumbents_snapshot_override_path: str,
         runtime_channel: str,
         generated_plan_root_base: str,
         trajectory_output_dir: str,
@@ -1307,7 +1439,7 @@ def _execute_formal_reference_eval_sidecar_impl(
             research_experiment_flags=_dict_value(request_payload, "research_experiment_flags"),
             trading_policy_override_path=str(request_payload.get("trading_policy_override_path") or ""),
             current_incumbents_snapshot_override_path=str(
-                request_payload.get("current_incumbents_snapshot_override_path") or ""
+                current_incumbents_snapshot_override_path
             ),
             trader_rl_serving_registry_override_path=str(registry_override_path),
             trajectory_output_dir=str(trajectory_output_dir),
@@ -1323,12 +1455,18 @@ def _execute_formal_reference_eval_sidecar_impl(
         if incumbent_registry_override_path:
             incumbent_replay_report = _run_replay(
                 registry_override_path=str(incumbent_registry_override_path),
+                current_incumbents_snapshot_override_path=str(
+                    request_payload.get("incumbent_current_incumbents_snapshot_override_path") or ""
+                ),
                 runtime_channel=str(request_payload.get("incumbent_runtime_channel") or ""),
                 generated_plan_root_base=str(request_payload.get("incumbent_generated_plan_root_base") or ""),
                 trajectory_output_dir=str(incumbent_trajectory_output_dir),
             )
         replay_report = _run_replay(
             registry_override_path=str(request_payload.get("trader_rl_serving_registry_override_path") or ""),
+            current_incumbents_snapshot_override_path=str(
+                request_payload.get("current_incumbents_snapshot_override_path") or ""
+            ),
             runtime_channel=str(request_payload.get("runtime_channel") or ""),
             generated_plan_root_base=str(request_payload.get("generated_plan_root_base") or ""),
             trajectory_output_dir=str(trajectory_output_dir),
@@ -1644,6 +1782,7 @@ def run_eval_once(
     continuous_action_state = eval_diagnostics_contexts["continuous_action_state"]
     trade_diag = eval_diagnostics_contexts["trade_diag"]
     fee_diag = eval_diagnostics_contexts["fee_diag"]
+    reward_step_state = eval_diagnostics_contexts["reward_step_state"]
     action_diag_context = eval_diagnostics_contexts["action_diag_context"]
     result_action_diag_context = eval_diagnostics_contexts["result_action_diag_context"]
     step_info_diagnostics_context = eval_diagnostics_contexts["step_info_diagnostics_context"]
@@ -1679,6 +1818,8 @@ def run_eval_once(
                     continuous_action_state=continuous_action_state,
                     trade_diag=trade_diag,
                     fee_diag=fee_diag,
+                    reward_step_state=reward_step_state,
+                    reward_value=float(_reward),
                     action_space_family=str(step_info_diagnostics_context["action_space_family"]),
                     bucket_action_space_family_id=str(
                         step_info_diagnostics_context["bucket_action_space_family_id"]
@@ -1725,6 +1866,7 @@ def run_eval_once(
         metrics_list=list(metrics_list),
         initial_balance=float(initial_balance or 0.0),
         fee_diag=dict(fee_diag),
+        reward_step_state=dict(reward_step_state),
         action_counts=dict(action_counts),
         bucket_action_state=dict(bucket_action_state),
         continuous_action_state=dict(continuous_action_state),

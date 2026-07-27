@@ -4,6 +4,13 @@
 > 迁移说明：原 DESIGN.md 中的项目特定内容已按用户口径迁出（2026-01-23）。
 > 本文件作为项目契约索引的 canonical 入口之一；DESIGN.md 仅保留工作规范。
 >
+> **2026-07-27 契约替代声明**：旧生产历史计划回放的
+> `runtime_data/trading_plan_offline_eval_last.json` 与
+> `runtime_data/trading_plan_offline_eval_history/` 已物理退役；相关周末、回填、周度重放及
+> Bayes 闭环工具均已删除。本文其他历史段落若仍提及这些路径，只保留迁移审计价值，不能作为
+> 当前消费者、资金/席位、冠军、晋级、训练或正式收益证据。当前 25d 证据唯一解析入口为
+> `resolve_current_research_fair25d_evidence(...)`；RL challenger 只使用其自身冻结的同窗 paired formal compare。
+>
 > 文档分层补充（2026-04-01）：
 > - 当前正式入口优先级：`README.md` -> `docs/architecture/PROJECT_CONTRACTS.md` -> README 明确点名的当前阶段文档/正式 howto。
 > - 历史长文统一归入 `docs/archive/`；除 README 明确点名者外，不得默认视为当前正式实施入口。
@@ -1985,9 +1992,9 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - 使用规则（强约束，赚钱语义优先）
   - Team Gate 权重计算采用 fair25d-only：只读取 `trading_plan_generation.offline_eval_horizon` 指定的公平对比窗口；scheduled offline-eval 默认也只持续跟踪该窗口。5/20/60 等其他窗口只有在显式诊断任务中才允许临时产出，且不得改变资金分配、席位预算或 trader 进入最终计划的机会。
   - Team Gate 资金/席位权重默认不再要求或消费同 universe `equal_weight` 结果；`equal_weight` 只允许人工显式诊断时生成，并作为 `diagnostic_only` 参照保存。它与研究 fair25d 的 `evaluation_seat_allocation_mode=equal_seat` 不同：前者是股票组合诊断基线，后者是四个 trader 固定等席位资金条件下的模型能力评测，二者不得混读。
-  - fair25d 有效证据门（强约束）：`plan_coverage_ratio=1.0` 只表示计划文件齐，不表示 25d 交易证据充分；正式/研究 fair25d 都必须写 `effective_25d_evidence`。当 `signals_window.days_total < 25`、`days_with_any_signal < 20`、有效信号天数比例 `< 0.80`，或 `effective_25d_evidence.status != ok` 时，该 25d 结果只能作为不足告警/诊断事实，不得用于 Team Gate 权重、席位预算、UI 强弱结论、RL compare baseline 或“是否达到目标”的赚钱结论。
+  - fair25d 有效证据门（强约束）：`plan_coverage_ratio=1.0` 只表示计划文件齐，不表示 25d 交易证据充分；正式/研究 fair25d 都必须写 `effective_25d_evidence`。`signals_window.days_with_any_signal` 统计正目标仓位、明确的 `sell/reduce/exit` 正式动作，及当日最终计划中的有效买卖订单；零目标但明确退出不是空白日，最终风险订单也不能误记为空白。`days_with_explicit_exit_signal / days_with_final_order_action` 分别留痕两类退出，`avg_nonzero_count / avg_sum_target_position` 仍只描述正向仓位暴露。当 `signals_window.days_total < 25`、`days_with_any_signal < 20`、有效信号天数比例 `< 0.80`，或 `effective_25d_evidence.status != ok` 时，该 25d 结果只能作为不足告警/诊断事实，不得用于 Team Gate 权重、席位预算、UI 强弱结论、RL compare baseline 或“是否达到目标”的赚钱结论。
   - `research_current_incumbents_fair25d` 的 latest-only 重建必须生成 `25+1` 个连续交易日计划：末日仅用于使上一计划日成为可执行/可评估的成熟日，最终 fair25d 仍严格只读取其中最近连续 25 个成熟计划日。少生成这一个末日会固定缺首日、`plan_coverage_ratio=0.96`，不得降级为收益结论。
-  - 权重证据读取优先级（强约束，避免生产样本不足误导）：先读生产链 `trading_plan_offline_eval_last/history` 的 fair25d；若生产 fair25d 因计划缺口、有效信号天数不足或 `effective_25d_evidence.status != ok` 不可用，则允许回退读取研究链 `research_current_incumbents_fair25d` 中 `formal-current + current incumbents + 20万账户 + latest_only + horizons=[25] + evaluation_seat_allocation_mode=equal_seat` 的成对 replay/offline_eval。研究回退还必须能从 replay 的 `effective_plan_root` 找到该 25d 四席 canonical 计划，且全部通过当前 `TradingPlanArtifact.validate_minimal()`。它只能用公平等席位结果计算下一阶段生产仲裁权重，禁止倒灌改变该研究窗口内的计划。缺文件、日期不足或任一计划契约失败时，研究报告不可用于资金/席位权重；生产与研究均不可用时才等权保底。
+  - 权重证据读取优先级（强约束，避免历史计划误导）：先读满足 `formal-current + current incumbents` 身份校验的生产 fair25d；生产侧没有这种同源证据时，读取研究链 `research_current_incumbents_fair25d` 中 `formal-current + current incumbents + 20万账户 + latest_only + horizons=[25] + evaluation_seat_allocation_mode=equal_seat` 的成对 replay/offline_eval。旧 `trading_plan_offline_eval_last/history` 是历史生产计划执行复盘，已退役为人工诊断，禁止再作为当前冠军、权重、席位、RL compare 或 UI 强弱结论输入。研究回退还必须能从 replay 的 `effective_plan_root` 找到该 25d 四席 canonical 计划，且全部通过当前 `TradingPlanArtifact.validate_minimal()`。它只能用公平等席位结果计算下一阶段生产仲裁权重，禁止倒灌改变该研究窗口内的计划。缺文件、日期不足或任一计划契约失败时，研究报告不可用于资金/席位权重；生产与研究均不可用时才等权保底。
   - `research_current_incumbents_fair25d` 的“新鲜”不仅看 `window_end` 滞后天数，还必须与当前 stock selector / RL incumbent fingerprint 对齐；若 `trader_rl_incumbent_registry.json` 已晋级新冠军导致 replay `request_fingerprint` 不再匹配，必须视为旧 baseline 过期并重建，避免权重继续消费旧冠军 25d 表现。
   - 若离线评估证据满足新鲜度门槛（默认：`<= 10` 交易日滞后）且质量门槛满足：从该证据源计算权重并写入 weights SSOT，`meta.evidence_source` 必须标明 `production_fair25d` 或 `research_current_incumbents_fair25d`；
     - 质量门槛：effective_25d_evidence / evidence_quality / data_quality / plan_coverage；
@@ -2121,6 +2128,23 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
 - 分层职责（强约束）
   - Layer-1（CandidateGeneration）：只负责 universe 尊重 + 低成本过滤/粗排序 + 按 trader_type
     分流；不得引入学习/模型推理。
+  - Layer-1 每日生成前必须以该交易日已完成的本地事实重建 StockPool；不得复用因
+    `update_frequency` 保留的跨日进程内池。这样已就绪的 `stock_behavior` / structure
+    特征才能进入候选预筛；缺失时按真实缺失留痕，不得伪造字段或静默按旧字段集降级。
+  - 历史 replay 的 Layer-1 必须显式传入该计划日的 `as_of_date`；日线、市值、
+    `stock_behavior` 与 structure 只可读取不晚于该日的本地快照。不得把 replay
+    启动日的最新 StockPool 或未来事实用于较早计划日；四个 trader 可复用同一日
+    已冻结的池，但不得跨日复用。
+  - 历史 replay 的 stock_basic 必须优先存在 `<= as_of_date` 的本地版本；缺失时，
+    禁止用最新 stock_basic、全市场截断或未来快照代替。仅限隔离
+    `research current-incumbents fair25d`，可使用 `historical_stock_pool_v1` 重建
+    Layer-1 成员：它只消费按 `ann_date` 截断的历史 `namechange`、同日
+    `share_capital`、当日及此前原始日线 `amount` 60 日均值和当日价格。该例外
+    必须显式留存 `candidate_pool_time_alignment`、`stock_pool_source` 与 policy
+    version；任一输入缺失、成员重建失败或 provenance 不完整时仍必须失败，使
+    fair25d 不可用。它不得进入日常生产 CandidateGeneration、selector current、
+    资金/订单链或改变训练配方。stock_basic 日版本保留期仍不得短于 60 个自然日，
+    以覆盖未来 25d 公平窗口、非交易日和可重跑余量。
   - Layer-2（StockSelection）：负责最终排序/选股决策；监督学习（SL）优先落在此层；历史研究链仅作为
     Layer-2 的可选实现细节（允许 shadow/灰度）。
 - 选股配额契约（强约束，赚钱语义优先）

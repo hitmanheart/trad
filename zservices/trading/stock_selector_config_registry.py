@@ -863,6 +863,15 @@ class StockSelectorConfigRegistry:
                     "market_state_weight_enabled", manifest.get("market_state_weight_enabled", False)
                 )
             ),
+            "split_protocol": str(
+                training_parameter_snapshot.get("split_protocol", manifest.get("split_protocol", "")) or ""
+            ),
+            "deployment_split_role": str(
+                training_parameter_snapshot.get(
+                    "deployment_split_role", manifest.get("deployment_split_role", "")
+                )
+                or ""
+            ),
             "label_version_by_trader": dict(label_version_by_trader),
             "feature_scope_by_trader": dict(feature_scope_by_trader),
             "feature_scope_signature_by_trader": dict(feature_scope_signature_by_trader),

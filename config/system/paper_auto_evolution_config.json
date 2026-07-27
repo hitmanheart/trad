@@ -2,7 +2,7 @@
   "schema_version": 1,
   "enabled": true,
   "scope": "paper_only",
-  "schedule": "weekly_after_trading_plan_offline_eval",
+  "schedule": "manual_only",
 
   "min_portfolio_days": 20,
   "early_days_threshold": 60,
@@ -16,7 +16,7 @@
   "apply_trading_policy": true,
 
   "notes": [
-    "权重(arbitration weights) 已由既有 offline_eval -> weights_last SSOT 机制自动演进；本配置主要控制 TradingPolicy 在 paper 的自动落地。",
+    "旧生产历史计划 offline_eval 已退役，不再自动触发本 paper-only 策略演进。",
     "本文件是静态配置（git 跟踪），自动进化的 active SSOT 会写入 runtime_data/paper_active/。"
   ]
 }

@@ -69,8 +69,12 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 RUNTIME_DIR = Path("runtime_data")
-OUT_LAST = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
-OUT_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
+# Historical production-plan replay is retired. The reusable evaluator remains a
+# pure calculation engine for explicitly isolated research. It must never recreate
+# the former production-like latest/history paths.
+LEGACY_RESEARCH_EVAL_DIR = RUNTIME_DIR / "retired_legacy_trading_plan_offline_eval"
+OUT_LAST = LEGACY_RESEARCH_EVAL_DIR / "last.json"
+OUT_HIST_DIR = LEGACY_RESEARCH_EVAL_DIR / "history"
 POLICY_TUNING_OUT_LAST = RUNTIME_DIR / "trading_policy_tuning_last.json"
 POLICY_TUNING_OUT_HIST_DIR = RUNTIME_DIR / "trading_policy_tuning_history"
 PAPER_OUT_LAST = RUNTIME_DIR / "paper_trading_last.json"
@@ -79,6 +83,8 @@ ACCOUNTING_DIR = RUNTIME_DIR / "accounting"
 ACCOUNT_EPOCH_PATH = ACCOUNTING_DIR / "account_epoch.json"
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+_ZERO_TARGET_EXIT_ACTIONS = frozenset({"sell", "exit", "held_exit"})
+_ZERO_TARGET_REDUCE_ACTIONS = frozenset({"reduce", "held_reduce"})
 
 
 def _dict_or_empty(value: object) -> JsonDict:
@@ -1169,6 +1175,7 @@ def _extract_execution_diagnostics(
     result: object,
     signals_by_date: Mapping[str, Sequence[Mapping[str, object]]],
     window_end: str,
+    formal_action_days_by_date: Mapping[str, object] | None = None,
 ) -> JsonDict:
     """Thin wrapper: implementation moved to trading_plan_offline_evaluation_service_modules/ (avoid drift)."""
     from .trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_execution_diagnostics import (
@@ -1186,7 +1193,14 @@ def _extract_execution_diagnostics(
         }
 
     signals_payload = {str(day): [dict(row) for row in rows] for day, rows in signals_by_date.items()}
-    return _dict_or_empty(_impl(result=result, signals_by_date=signals_payload, window_end=window_end))
+    return _dict_or_empty(
+        _impl(
+            result=result,
+            signals_by_date=signals_payload,
+            window_end=window_end,
+            formal_action_days_by_date=formal_action_days_by_date,
+        )
+    )
 
 
 def _extract_signals_list(plan_payload: Mapping[str, object]) -> JsonRows:
@@ -1570,9 +1584,16 @@ def _signals_to_engine_format(signals_list: Sequence[Mapping[str, object]]) -> J
         if not sym:
             continue
         w = _float_or_none(row.get("target_position")) or 0.0
-        if w <= 0.0:
+        signal_action = str(row.get("signal_action") or "").strip().lower()
+        is_explicit_zero_exit = signal_action in _ZERO_TARGET_EXIT_ACTIONS or (
+            w <= 0.0 and signal_action in _ZERO_TARGET_REDUCE_ACTIONS
+        )
+        if w <= 0.0 and not is_explicit_zero_exit:
             continue
-        out.append({"symbol": sym, "target_position": w})
+        payload: JsonDict = {"symbol": sym, "target_position": 0.0 if is_explicit_zero_exit else float(w)}
+        if signal_action:
+            payload["signal_action"] = signal_action
+        out.append(payload)
     return out
 
 
@@ -2455,8 +2476,8 @@ def generate_trading_plan_offline_evaluation_report(
     index_symbol: str | None = "000300.SH",
     retention_days: int = 90,
     write: bool = True,
-    write_last: bool = True,
-    write_history: bool = True,
+    write_last: bool = False,
+    write_history: bool = False,
     cleanup_history: bool = True,
     evidence_mode: str | None = None,
     alignment_mode: str | None = None,
@@ -2464,7 +2485,17 @@ def generate_trading_plan_offline_evaluation_report(
     pandera_strictness: str = "warning-only",
     trajectory_output_dir: str | None = None,
 ) -> JsonDict:
-    """Thin wrapper: implementation moved to trading_plan_offline_evaluation_service_modules/ (avoid drift)."""
+    """Generate an in-memory scorecard for an explicitly isolated caller.
+
+    Historical production-plan ``offline_eval`` latest/history artifacts are
+    retired. Current fair25d callers persist their own fingerprinted research
+    snapshot through ``production_aligned_replay_service`` instead.
+    """
+    if write_last or write_history:
+        raise ValueError(
+            "legacy_offline_eval_artifact_write_retired:"
+            "use_production_aligned_replay_research_snapshot"
+        )
     from .trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_report_generators import (
         generate_trading_plan_offline_evaluation_report as _impl,
     )

@@ -70,7 +70,7 @@
   - 生成/导出当天计划（会写入 `reports/` + `runtime_data/`，不要提交到 git）
     - `docker compose exec -T app sh -lc "cd /app && python tools/run_trader_plan_export_once.py --as-of-date 2026-02-14 --plan-mode force_regenerate"`
   - 跑一次"周末离线评估"同路径（生成 offline_eval SSOT）
-    - `docker compose exec -T app sh -lc "cd /app && python tools/run_weekend_offline_eval_once.py"`
+    - 旧周末 offline-eval 已退役；不得用历史生产计划回放替代 current fair25d 或 Team Gate 独立研究 compare。
   - 生成周评审聚合回执（facts-only，不再刷新 MarketEnv policy）
     - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/weekly_governance_review.py"`
 

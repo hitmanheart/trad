@@ -12,6 +12,8 @@ from collections.abc import Mapping
 
 JsonDict = dict[str, object]
 
+_EXPLICIT_EXIT_ACTIONS = frozenset({"sell", "reduce", "exit", "held_exit", "held_reduce"})
+
 
 def _as_dict(value: object) -> JsonDict:
     return dict(value) if isinstance(value, Mapping) else {}
@@ -746,6 +748,7 @@ def extract_execution_diagnostics(
     result: Mapping[str, object],
     signals_by_date: Mapping[str, object],
     window_end: str,
+    formal_action_days_by_date: Mapping[str, object] | None = None,
 ) -> JsonDict:
     """从 engine 输出 + 输入 signals 汇总“可交易性/成本/订单拒绝原因”等事实字段（facts-only）。"""
     portfolio_history = result.get("portfolio_history")
@@ -838,12 +841,18 @@ def extract_execution_diagnostics(
 
     # signals window summary (facts-only)
     per_day_nonzero: list[int] = []
+    per_day_effective_signal: list[bool] = []
+    per_day_explicit_exit: list[bool] = []
+    per_day_final_order_action: list[bool] = []
     per_day_sum_w: list[float] = []
     for _day, sigs in (signals_by_date or {}).items():
         if not isinstance(sigs, list):
             continue
         nonzero = 0
         sum_w = 0.0
+        has_final_order_action = bool((formal_action_days_by_date or {}).get(str(_day)))
+        has_effective_signal = bool(has_final_order_action)
+        has_explicit_exit = False
         for row in sigs:
             if not isinstance(row, Mapping):
                 continue
@@ -854,14 +863,30 @@ def extract_execution_diagnostics(
             if w > 0.0:
                 nonzero += 1
                 sum_w += float(w)
+                has_effective_signal = True
+                continue
+            signal_action = str(row.get("signal_action") or "").strip().lower()
+            if signal_action in _EXPLICIT_EXIT_ACTIONS:
+                has_effective_signal = True
+                has_explicit_exit = True
         per_day_nonzero.append(int(nonzero))
+        per_day_effective_signal.append(bool(has_effective_signal))
+        per_day_explicit_exit.append(bool(has_explicit_exit))
+        per_day_final_order_action.append(bool(has_final_order_action))
         per_day_sum_w.append(float(sum_w))
 
     n = float(max(1, len(per_day_nonzero)))
-    days_with_any_signal = int(sum(1 for x in per_day_nonzero if int(x) > 0))
+    # A zero target with an explicit exit/reduce action is a formal decision, not
+    # an idle day. Keep exposure statistics positive-target-only, but let fair25d
+    # evidence count both entry/hold and explicit risk-exit decisions.
+    days_with_any_signal = int(sum(1 for active in per_day_effective_signal if active))
+    days_with_explicit_exit_signal = int(sum(1 for active in per_day_explicit_exit if active))
+    days_with_final_order_action = int(sum(1 for active in per_day_final_order_action if active))
     signals_window = {
         "days_total": int(len(per_day_nonzero)),
         "days_with_any_signal": int(days_with_any_signal),
+        "days_with_explicit_exit_signal": int(days_with_explicit_exit_signal),
+        "days_with_final_order_action": int(days_with_final_order_action),
         "avg_nonzero_count": float(sum(per_day_nonzero)) / n,
         "avg_sum_target_position": float(sum(per_day_sum_w)) / n,
         "facts_only": True,

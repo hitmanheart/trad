@@ -141,8 +141,7 @@ run_eval_chain() {
   local label="$1"
   log "开始 ${label} 正式读板"
   run_cmd docker compose exec -T app sh -lc "python tools/run_trader_plan_export_once.py --as-of-date ${AS_OF_DATE} --plan-mode force_regenerate" >>"$OUT_DIR/${label}.eval.stdout" 2>&1
-  run_cmd docker compose exec -T app sh -lc "python tools/run_weekend_offline_eval_once.py" >>"$OUT_DIR/${label}.eval.stdout" 2>&1
-  log "${label} 正式读板完成"
+  log "${label} 计划导出完成；旧生产历史回放已退役，证据由 current fair25d 独立解析"
 }
 
 snapshot_eval_artifacts() {
@@ -150,7 +149,6 @@ snapshot_eval_artifacts() {
   if [[ "$DRY_RUN" == "1" ]]; then
     return 0
   fi
-  cp "runtime_data/trading_plan_offline_eval_last.json" "$OUT_DIR/${label}.offline_eval_last.json"
   cp "runtime_data/promotion_evidence_last.json" "$OUT_DIR/${label}.promotion_evidence_last.json"
 }
 

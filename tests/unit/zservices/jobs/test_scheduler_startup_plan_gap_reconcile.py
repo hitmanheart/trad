@@ -91,44 +91,23 @@ def test_scheduler_startup_repairs_recent_plan_chain_gaps_and_refreshes_evidence
         lambda: _Calendar(),
     )
 
-    calls: dict[str, list[dict[str, Any]]] = {"brief": [], "offline_eval": [], "promotion": [], "profit": []}
+    calls: dict[str, list[dict[str, Any]]] = {"brief": [], "promotion": []}
 
     def _generate_brief(**kwargs: Any) -> dict[str, str]:
         calls["brief"].append(dict(kwargs))
         return {"status": "ok"}
 
-    def _generate_offline_eval(**kwargs: Any) -> dict[str, Any]:
-        calls["offline_eval"].append(dict(kwargs))
-        return {"status": "ok", "window_end": kwargs.get("window_end")}
-
     def _generate_promotion(**kwargs: Any) -> dict[str, str]:
         calls["promotion"].append(dict(kwargs))
         return {"status": "ok"}
-
-    def _generate_profit(**kwargs: Any) -> dict[str, Any]:
-        calls["profit"].append(dict(kwargs))
-        return {
-            "status": "ok",
-            "artifacts": {
-                "scene_last_path": "runtime_data/profit_path_diagnostics_scene_last/official_offline_eval_latest.json"
-            },
-        }
 
     monkeypatch.setattr(
         "zservices.preflight.trading_plan_briefing_service.generate_trading_plan_briefing_report",
         _generate_brief,
     )
     monkeypatch.setattr(
-        "zservices.trading.trading_plan_offline_evaluation_service.generate_trading_plan_offline_evaluation_report",
-        _generate_offline_eval,
-    )
-    monkeypatch.setattr(
         "zservices.trading.promotion_evidence_service.generate_promotion_evidence_report",
         _generate_promotion,
-    )
-    monkeypatch.setattr(
-        "zservices.preflight.profit_path_diagnostics_service.generate_profit_path_diagnostics",
-        _generate_profit,
     )
 
     class _Host(m.DataUpdateSchedulerCoreMixin):
@@ -160,8 +139,7 @@ def test_scheduler_startup_repairs_recent_plan_chain_gaps_and_refreshes_evidence
     assert result["status"] == "ok"
     assert result["repaired_days"] == ["2026-04-07", "2026-04-08"]
     assert calls["brief"][-1]["as_of_date"] == "2026-04-08"
-    assert calls["offline_eval"][-1]["window_end"] == "2026-04-08"
-    assert calls["profit"][-1]["scene_type"] == "official_offline_eval_latest"
+    assert calls["promotion"]
     assert (tmp_path / "runtime_data" / "stock_selection_history" / "2026-04-07_stock_selection_by_trader.json").exists()
     assert (tmp_path / "reports" / "trader_plans" / "2026-04-08" / "trading_plan_final.json").exists()
 
@@ -239,15 +217,7 @@ def test_scheduler_startup_gap_repair_skips_days_before_account_epoch_reset(
         lambda **kwargs: {"status": "ok"},
     )
     monkeypatch.setattr(
-        "zservices.trading.trading_plan_offline_evaluation_service.generate_trading_plan_offline_evaluation_report",
-        lambda **kwargs: {"status": "ok", "window_end": kwargs.get("window_end")},
-    )
-    monkeypatch.setattr(
         "zservices.trading.promotion_evidence_service.generate_promotion_evidence_report",
-        lambda **kwargs: {"status": "ok"},
-    )
-    monkeypatch.setattr(
-        "zservices.preflight.profit_path_diagnostics_service.generate_profit_path_diagnostics",
         lambda **kwargs: {"status": "ok"},
     )
 

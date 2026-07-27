@@ -73,7 +73,6 @@ _ALLOWED_REQUEST_TYPES: set[str] = {
     "daily_workflow",
     "weekly_lgbm_training_workflow",
     "trader_plan_export",
-    "trading_plan_offline_eval",
     "trading_plan_fair25d_baseline_refresh",
     "trade_gate_offline_compare",
     "team_gate_long_window_compare",
@@ -1116,28 +1115,6 @@ def process_task_request_inbox(
                         )
                     )
 
-            elif rtype == "trading_plan_offline_eval":
-                force = bool(payload.get("force_rerun", False))
-                md3: JsonDict = {
-                    "force_rerun": force,
-                    "request_id": rid,
-                    "request_source": str(norm.get("source") or ""),
-                }
-                horizons = payload.get("horizons")
-                if isinstance(horizons, list):
-                    md3["horizons"] = horizons
-                trader_types = payload.get("trader_types")
-                if isinstance(trader_types, list):
-                    md3["trader_types"] = trader_types
-
-                created_task_ids.append(
-                    scheduler.create_task(
-                        DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
-                        priority=TaskPriority.LOW,
-                        metadata=md3,
-                    )
-                )
-
             elif rtype == "trading_plan_fair25d_baseline_refresh":
                 md_fair25d: JsonDict = {
                     "schedule_job_id": "trading_plan_fair25d_baseline_refresh",
@@ -1149,6 +1126,14 @@ def process_task_request_inbox(
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
                 }
+                if bool(payload.get("force_rerun", False)):
+                    md_fair25d["force_rerun"] = True
+                as_of_date = str(payload.get("as_of_date") or "").strip()
+                if as_of_date:
+                    md_fair25d["as_of_date"] = as_of_date
+                runtime_channel = str(payload.get("runtime_channel") or "").strip()
+                if runtime_channel:
+                    md_fair25d["runtime_channel"] = runtime_channel
                 created_task_ids.append(
                     scheduler.create_task(
                         DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,

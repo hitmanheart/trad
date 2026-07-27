@@ -119,6 +119,7 @@ class _EvalDiagnosticsContexts(TypedDict):
     continuous_action_state: JsonDict
     trade_diag: JsonDict
     fee_diag: JsonDict
+    reward_step_state: JsonDict
     fee_model_rate_only: _SupportsCalculateFee | None
     fee_model_with_min: _SupportsCalculateFee | None
     order_cls: _OrderFactory | None
@@ -767,6 +768,8 @@ def _record_eval_step_info_diagnostics(
     continuous_action_state: JsonDict,
     trade_diag: JsonDict,
     fee_diag: JsonDict,
+    reward_step_state: JsonDict,
+    reward_value: float,
     action_space_family: str,
     bucket_action_space_family_id: str,
     continuous_action_space_family_id: str,
@@ -778,6 +781,11 @@ def _record_eval_step_info_diagnostics(
     trade_cls: _TradeFactory | None,
     dt_module: _DatetimeModule | None,
 ) -> tuple[bool, bool, list[str]]:
+    _record_eval_reward_step_decomposition(
+        reward_step_state=reward_step_state,
+        info=info,
+        reward_value=float(reward_value),
+    )
     step_non_hold = bool(
         _record_eval_action_count_diagnostics(
             action_counts=action_counts,
@@ -825,6 +833,122 @@ def _record_eval_step_info_diagnostics(
             if sym_trade:
                 traded_symbols.append(str(sym_trade))
     return bool(step_non_hold), bool(step_executed_trade), list(traded_symbols)
+
+
+def _build_eval_reward_step_state() -> JsonDict:
+    component_names = (
+        "market_return_reward",
+        "fee_reward_penalty",
+        "turnover_reward_penalty",
+        "invalid_action_reward_penalty",
+        "risk_pressure_reward_adjustment",
+        "reward_candidate_reward_adjustment",
+        "holding_count_penalty",
+        "total_reward",
+    )
+    return {
+        "step_count": 0,
+        "components": {
+            name: {"sum": 0.0, "observed_count": 0}
+            for name in component_names
+        },
+        "reward_candidate_components": {},
+    }
+
+
+def _record_eval_reward_step_decomposition(
+    *,
+    reward_step_state: JsonDict,
+    info: Mapping[str, object],
+    reward_value: float,
+) -> None:
+    reward_step_state["step_count"] = _int_or_default(reward_step_state.get("step_count")) + 1
+    raw_components = reward_step_state.get("components")
+    components = raw_components if isinstance(raw_components, dict) else {}
+    values: dict[str, object] = {
+        "market_return_reward": info.get("market_return_reward"),
+        "fee_reward_penalty": info.get("fee_reward_penalty"),
+        "turnover_reward_penalty": info.get("turnover_reward_penalty"),
+        "invalid_action_reward_penalty": info.get("invalid_action_reward_penalty"),
+        "risk_pressure_reward_adjustment": info.get("risk_pressure_reward_adjustment"),
+        "reward_candidate_reward_adjustment": info.get("reward_candidate_reward_adjustment"),
+        "holding_count_penalty": info.get("holding_count_penalty"),
+        "total_reward": float(reward_value),
+    }
+    for name, value in values.items():
+        component = components.get(name)
+        if not isinstance(component, dict):
+            continue
+        numeric_value = _float_or_none(value)
+        if numeric_value is None:
+            continue
+        component["sum"] = float(_float_or_none(component.get("sum")) or 0.0) + float(numeric_value)
+        component["observed_count"] = _int_or_default(component.get("observed_count")) + 1
+    raw_shaping = info.get("reward_candidate_shaping")
+    shaping = raw_shaping if isinstance(raw_shaping, Mapping) else {}
+    raw_candidate_components = shaping.get("components")
+    candidate_components = raw_candidate_components if isinstance(raw_candidate_components, Mapping) else {}
+    raw_candidate_state = reward_step_state.get("reward_candidate_components")
+    candidate_state = raw_candidate_state if isinstance(raw_candidate_state, dict) else {}
+    for name, value in candidate_components.items():
+        numeric_value = _float_or_none(value)
+        if numeric_value is None:
+            continue
+        component = candidate_state.get(str(name))
+        if not isinstance(component, dict):
+            component = {"sum": 0.0, "observed_count": 0}
+            candidate_state[str(name)] = component
+        component["sum"] = float(_float_or_none(component.get("sum")) or 0.0) + float(numeric_value)
+        component["observed_count"] = _int_or_default(component.get("observed_count")) + 1
+
+
+def _build_eval_reward_step_decomposition(
+    reward_step_state: Mapping[str, object],
+) -> JsonDict:
+    step_count = _int_or_default(reward_step_state.get("step_count"))
+    raw_components = reward_step_state.get("components")
+    components = raw_components if isinstance(raw_components, Mapping) else {}
+    component_sums: JsonDict = {}
+    component_means: JsonDict = {}
+    missing_components: list[str] = []
+    for name, raw_component in components.items():
+        component = raw_component if isinstance(raw_component, Mapping) else {}
+        observed_count = _int_or_default(component.get("observed_count"))
+        component_sums[str(name)] = _float_or_none(component.get("sum"))
+        component_means[str(name)] = (
+            float(_float_or_none(component.get("sum")) or 0.0) / float(step_count)
+            if observed_count == step_count and step_count > 0
+            else None
+        )
+        if observed_count != step_count:
+            missing_components.append(str(name))
+    raw_candidate_components = reward_step_state.get("reward_candidate_components")
+    candidate_components = raw_candidate_components if isinstance(raw_candidate_components, Mapping) else {}
+    candidate_component_sums: JsonDict = {}
+    candidate_component_means: JsonDict = {}
+    for name, raw_component in candidate_components.items():
+        component = raw_component if isinstance(raw_component, Mapping) else {}
+        observed_count = _int_or_default(component.get("observed_count"))
+        candidate_component_sums[str(name)] = _float_or_none(component.get("sum"))
+        candidate_component_means[str(name)] = (
+            float(_float_or_none(component.get("sum")) or 0.0) / float(step_count)
+            if observed_count == step_count and step_count > 0
+            else None
+        )
+        if observed_count != step_count:
+            missing_components.append(f"reward_candidate.{str(name)}")
+    status = "ready" if step_count > 0 and not missing_components else "partial"
+    return {
+        "facts_only": True,
+        "status": status,
+        "step_count": int(step_count),
+        "component_sums": dict(component_sums),
+        "mean_per_step": dict(component_means),
+        "reward_candidate_component_sums": dict(candidate_component_sums),
+        "reward_candidate_component_mean_per_step": dict(candidate_component_means),
+        "missing_components": list(missing_components),
+        "limits": "逐步训练环境 reward 汇总，仅用于研究诊断；不等同正式 offline_eval 收益，也不参与晋级。",
+    }
 
 
 def _merge_eval_step_diagnostics_outcome(
@@ -914,6 +1038,7 @@ def _build_eval_diagnostics_contexts(
     action_counts, bucket_action_state, continuous_action_state, trade_diag = _build_eval_diagnostics_initial_state(
         seat_target_position_buckets=list(seat_target_position_buckets),
     )
+    reward_step_state = _build_eval_reward_step_state()
     fee_diag, fee_model_rate_only, fee_model_with_min, order_cls, trade_cls, dt_module = (
         _build_eval_fee_diagnostics_context(
             reward_mode_effective=str(reward_mode_effective),
@@ -945,6 +1070,7 @@ def _build_eval_diagnostics_contexts(
         "continuous_action_state": continuous_action_state,
         "trade_diag": trade_diag,
         "fee_diag": fee_diag,
+        "reward_step_state": reward_step_state,
         "fee_model_rate_only": fee_model_rate_only,
         "fee_model_with_min": fee_model_with_min,
         "order_cls": order_cls,
@@ -1837,6 +1963,7 @@ def _build_eval_result_payload_from_state(
     metrics_list: Sequence[Mapping[str, object]],
     initial_balance: float,
     fee_diag: Mapping[str, object],
+    reward_step_state: Mapping[str, object],
     action_rate_summary: Mapping[str, object],
     bucket_action_state: Mapping[str, object],
     continuous_action_state: Mapping[str, object],
@@ -1890,6 +2017,7 @@ def _build_eval_result_payload_from_state(
         eval_episodes=int(eval_episodes),
     )
     risk_response_diagnostics = _build_eval_risk_response_diagnostics(metrics_list)
+    reward_step_decomposition = _build_eval_reward_step_decomposition(reward_step_state)
     _close_eval_env_best_effort(
         env_eval=env_eval,
         diagnostic_exceptions=diagnostic_exceptions,
@@ -1902,6 +2030,7 @@ def _build_eval_result_payload_from_state(
         risk_response_diagnostics=dict(risk_response_diagnostics),
         cost_diagnostics=dict(fee_diag_out),
         action_diagnostics=dict(action_diagnostics),
+        reward_step_decomposition=dict(reward_step_decomposition),
     )
 
 
@@ -1914,6 +2043,7 @@ def _build_eval_result_payload_from_context(
     metrics_list: Sequence[Mapping[str, object]],
     initial_balance: float,
     fee_diag: Mapping[str, object],
+    reward_step_state: Mapping[str, object],
     action_counts: dict[object, int],
     bucket_action_state: Mapping[str, object],
     continuous_action_state: Mapping[str, object],
@@ -1946,6 +2076,7 @@ def _build_eval_result_payload_from_context(
         metrics_list=list(metrics_list),
         initial_balance=float(initial_balance or 0.0),
         fee_diag=dict(fee_diag),
+        reward_step_state=dict(reward_step_state),
         action_rate_summary=dict(action_rate_summary),
         bucket_action_state=dict(bucket_action_state),
         continuous_action_state=dict(continuous_action_state),
@@ -1968,6 +2099,7 @@ def _build_eval_result_payload(
     risk_response_diagnostics: Mapping[str, object],
     cost_diagnostics: Mapping[str, object],
     action_diagnostics: Mapping[str, object],
+    reward_step_decomposition: Mapping[str, object],
 ) -> JsonDict:
     return {
         "schema_version": 1,
@@ -2026,4 +2158,5 @@ def _build_eval_result_payload(
         "risk_response_diagnostics": dict(risk_response_diagnostics),
         "cost_diagnostics": dict(cost_diagnostics),
         "action_diagnostics": dict(action_diagnostics),
+        "reward_step_decomposition": dict(reward_step_decomposition),
     }

@@ -108,11 +108,6 @@
       - 互斥锁：`runtime_data/locks/production_aligned_replay.lock`
       - Web 入口：侧边栏 `生产对齐回放`
     - 参考文档：`docs/howto/evaluation_entrypoints.md`
-  - `tools/refresh_bayes_evidence_closure.py`
-    - 用途：Bayes 证据维护最小闭环正式入口（replay_weekly -> weekly_progress -> calibration -> posterior -> mode_policy）
-    - 推荐容器：`scheduler_iofast`
-    - 结果：`runtime_data/weekly_evidence_progress_last.json`、`runtime_data/score_return_calibration_last.json`、`runtime_data/position_sizing_posterior_last.json`、`runtime_data/position_sizing_mode_policy_last.json`
-    - 参考文档：`docs/howto/bayes_evidence_maintenance.md`
   - `tools/submit_position_sizing_mode_offline_compare_request.py`
     - 用途：`kelly_cap_only vs bayes_kelly` 正式离线对照请求入口
     - 推荐容器：`scheduler_iofast`
@@ -345,8 +340,6 @@
     - 用途：用正式计划主链补齐缺失 trader plan 历史工件
     - 关键边界：只补缺口，不覆盖既有历史计划
     - 账户上下文：需要时必须显式传 `--account-snapshot-root`，不再默认回落到 `runtime_data/accounting`
-  - `tools/backfill_weekly_offline_eval_history.py`
-  - `tools/replay_weekly_offline_eval_history.py`
   - `tools/replay_weekly_stock_selection_history.py`
 
 ### 5.4 研究工具

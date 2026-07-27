@@ -1812,18 +1812,25 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             daily_return = (pv_curr / (pv_prev if pv_prev != 0.0 else 1.0)) - 1.0
             volatility = float(np.std(self._performance_history)) if len(self._performance_history) > 1 else 0.0
             reward = float(daily_return / (volatility + 1e-6))
+        market_return_reward = float(reward)
         estimated_fee_value = 0.0
         estimated_fee_ratio = 0.0
         fee_reward_model = "disabled"
+        fee_reward_penalty = 0.0
         if mode == RL_REWARD_MODE_NET_FEE and pv_prev > 0.0:
             estimated_fee_value = float(_eval_estimate_executed_trade_fees_reward(trades))
             estimated_fee_ratio = float(estimated_fee_value / pv_prev)
             fee_reward_model = "broker_min5_v1"
-            reward -= float(estimated_fee_ratio)
+            fee_reward_penalty = float(estimated_fee_ratio)
+            reward -= float(fee_reward_penalty)
+        turnover_reward_penalty = 0.0
         if float(self._turnover_penalty_coef) > 0.0 and pv_prev > 0.0:
-            reward -= float(self._turnover_penalty_coef) * float(turnover_value / pv_prev)
+            turnover_reward_penalty = float(self._turnover_penalty_coef) * float(turnover_value / pv_prev)
+            reward -= float(turnover_reward_penalty)
+        invalid_action_reward_penalty = 0.0
         if float(self._invalid_action_penalty) > 0.0 and int(invalid_count) > 0:
-            reward -= float(self._invalid_action_penalty) * float(invalid_count)
+            invalid_action_reward_penalty = float(self._invalid_action_penalty) * float(invalid_count)
+            reward -= float(invalid_action_reward_penalty)
         risk_pressure_summary = dict(pre_execution_risk_response_summary)
         risk_pressure_reward_adjustment_raw = float(pre_execution_risk_pressure_reward_adjustment_raw)
         risk_pressure_reward_adjustment = float(
@@ -1866,6 +1873,10 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                 estimated_fee_value=float(estimated_fee_value),
                 estimated_fee_ratio=float(estimated_fee_ratio),
                 fee_reward_model=str(fee_reward_model),
+                market_return_reward=float(market_return_reward),
+                fee_reward_penalty=float(fee_reward_penalty),
+                turnover_reward_penalty=float(turnover_reward_penalty),
+                invalid_action_reward_penalty=float(invalid_action_reward_penalty),
                 slot_action_plans=slot_action_plans,
                 allocation_scale=float(allocation_scale),
                 base_allocation_scale=float(base_allocation_scale),

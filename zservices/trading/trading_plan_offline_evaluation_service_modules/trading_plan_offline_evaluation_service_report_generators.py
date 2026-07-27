@@ -1757,6 +1757,7 @@ def generate_trading_plan_offline_evaluation_report(
             signals_by_date: dict[str, JsonRows] = {}
             signals_by_date_governed: dict[str, JsonRows] = {}
             signals_by_date_held_add_experiment: dict[str, JsonRows] = {}
+            orders_by_plan_day: dict[str, JsonRows] = {}
             execution_meta_by_date: dict[str, JsonDict] = {}
             tracked_symbols_candidate: set[str] = set()
             tracked_symbols_governed: set[str] = set()
@@ -1779,6 +1780,7 @@ def generate_trading_plan_offline_evaluation_report(
                     continue
                 sig_list = _svc_helper("_extract_signals_list")(payload)
                 orders_list = _svc_helper("_extract_orders_list")(payload)
+                orders_by_plan_day[d] = [dict(row) for row in orders_list]
                 s_engine = _svc_helper("_signals_to_engine_format")(sig_list)
                 full_signals, tracked_symbols_candidate = _svc_helper("_expand_replay_signals_with_zero_targets")(
                     engine_signals=s_engine,
@@ -1910,6 +1912,21 @@ def generate_trading_plan_offline_evaluation_report(
                             and str(row.get("symbol") or row.get("asset_id") or "") in kept
                         ],
                     }
+                for plan_day, orders in list(orders_by_plan_day.items()):
+                    orders_by_plan_day[plan_day] = [
+                        dict(row)
+                        for row in orders
+                        if isinstance(row, dict)
+                        and str(row.get("symbol") or row.get("asset_id") or "") in kept
+                    ]
+
+            formal_action_days_by_date = {
+                plan_day: any(
+                    str(row.get("action") or row.get("side") or "").strip().lower() in {"buy", "sell"}
+                    for row in orders_by_plan_day.get(plan_day, [])
+                )
+                for plan_day in days2
+            }
 
             universe = list(filtered_universe)
             if not universe and universe_original:
@@ -2111,6 +2128,7 @@ def generate_trading_plan_offline_evaluation_report(
                 *,
                 sbd: dict[str, JsonRows],
                 execution_meta: Mapping[str, Mapping[str, object]],
+                formal_action_days: Mapping[str, object],
                 trajectory_label: str = "",
                 days_local: tuple[str, ...] = tuple(days2),
                 window_start_local: str = str(window_start),
@@ -2139,6 +2157,7 @@ def generate_trading_plan_offline_evaluation_report(
                         result=replay_result,
                         signals_by_date=sbd,
                         window_end=window_end_local,
+                        formal_action_days_by_date=formal_action_days,
                     )
                     rolling_20d_payload = _svc_helper("_build_rolling_20d_profitability_from_daily_returns")(
                         daily_returns=daily_returns,
@@ -2217,6 +2236,7 @@ def generate_trading_plan_offline_evaluation_report(
                 candidate_payload = _run_formal_current_order_replay(
                     sbd=signals_by_date,
                     execution_meta=execution_meta_by_date,
+                    formal_action_days=formal_action_days_by_date,
                     trajectory_label="candidate",
                 )
             else:

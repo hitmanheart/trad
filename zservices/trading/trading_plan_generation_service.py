@@ -158,7 +158,9 @@ class TradingPlanGenerationConfig:
     local_market_data_max_behind_symbols: int = 2
     # Phase B2: evidence-driven arbitration (local SSOT only).
     enable_offline_eval_weights: bool = True
-    offline_eval_report_path: str = "runtime_data/trading_plan_offline_eval_last.json"
+    # Current fair25d is resolved through the validated current-incumbents resolver.
+    # The retired historical production-plan replay must never be its fallback.
+    offline_eval_report_path: str = ""
     offline_eval_horizon: int = 25
     # If offline-eval evidence is too stale vs the current as_of_date, ignore it (facts-only safeguard).
     offline_eval_max_staleness_trading_days: int = 10

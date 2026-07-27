@@ -50,8 +50,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--min-signal-days", type=int, default=20)
     parser.add_argument(
         "--candidate-snapshot-root",
-        default="",
-        help="Optional frozen selector snapshot root; omit only for legacy candidate history research.",
+        required=True,
+        help="Frozen selector snapshot root from the same research/fair25d plan input.",
     )
     return parser.parse_args(argv)
 
@@ -68,7 +68,9 @@ def run(args: argparse.Namespace) -> list[_RunSummary]:
     traders = _parse_trader_types(str(args.trader_types))
     output_root = Path(str(args.output_root))
     snapshot_value = str(args.candidate_snapshot_root).strip()
-    snapshot_root = Path(snapshot_value) if snapshot_value else None
+    if not snapshot_value:
+        raise ValueError("candidate_snapshot_root_required")
+    snapshot_root = Path(snapshot_value)
     _bootstrap_research_runtime_dependencies()
 
     summaries: list[_RunSummary] = []
@@ -88,6 +90,7 @@ def run(args: argparse.Namespace) -> list[_RunSummary]:
         )
         result = report.get("result")
         result_dict = result if isinstance(result, dict) else {}
+        status = str(report.get("status") or "")
         run_key = (
             f"{trader}_{str(args.signal_window_start).replace('-', '')}_"
             f"{str(args.signal_window_end).replace('-', '')}_h{int(args.holding_days)}"
@@ -95,10 +98,12 @@ def run(args: argparse.Namespace) -> list[_RunSummary]:
         summaries.append(
             {
                 "trader_type": trader,
-                "status": str(report.get("status") or ""),
+                "status": status,
                 "capture_status": str(result_dict.get("capture_status") or ""),
                 "capture_rate": result_dict.get("capture_rate"),
-                "output_path": (output_root / run_key / "summary.json").as_posix(),
+                "output_path": (
+                    (output_root / run_key / "summary.json").as_posix() if status == "ready" else ""
+                ),
             }
         )
     return summaries

@@ -1734,9 +1734,15 @@ def load_stock_selection_plan_metadata(
     }
 
 
-def load_rl_runtime_plan_metadata(*, trader_type: str | None) -> JsonDict:
-    registry_path = Path("runtime_data") / "trader_rl_incumbent_registry.json"
-    registry_payload = try_read_json_dict(registry_path) or {}
+def load_rl_runtime_plan_metadata(
+    *,
+    trader_type: str | None,
+    registry_path: str | Path | None = None,
+) -> JsonDict:
+    resolved_registry_path = Path(
+        str(registry_path or Path("runtime_data") / "trader_rl_incumbent_registry.json")
+    )
+    registry_payload = try_read_json_dict(resolved_registry_path) or {}
     incumbents = dict_or_empty(registry_payload.get("incumbents"))
     wanted_traders = (
         ["stable", "trend", "opportunistic", "explorer"]
@@ -1773,8 +1779,8 @@ def load_rl_runtime_plan_metadata(*, trader_type: str | None) -> JsonDict:
     return {
         "status": "ready" if registry_payload else "missing",
         "incumbent_identity_contract_version": "rl_incumbent_identity_v1",
-        "source": "runtime_data/trader_rl_incumbent_registry.json",
-        "registry_path": norm_path(registry_path),
+        "source": norm_path(resolved_registry_path),
+        "registry_path": norm_path(resolved_registry_path),
         "registry_updated_at": str(registry_payload.get("updated_at_utc") or "").strip() or None,
         "observation_schema_version": unique_obs[0] if len(unique_obs) == 1 else ("mixed" if unique_obs else "unknown"),
         "incumbents_by_trader": by_trader,

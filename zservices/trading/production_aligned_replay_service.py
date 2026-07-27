@@ -757,7 +757,17 @@ def _load_current_incumbents_snapshot_override(
         raise ValueError("official_runtime_channel_cannot_use_current_incumbents_snapshot_override_path")
     path = Path(path_text)
     payload = _read_json_dict(path)
-    snapshot = payload.get("current_incumbents_snapshot") if isinstance(payload.get("current_incumbents_snapshot"), dict) else payload
+    snapshot_source = "standalone_snapshot"
+    if isinstance(payload.get("current_incumbents_snapshot"), dict):
+        snapshot = payload["current_incumbents_snapshot"]
+        snapshot_source = "snapshot_envelope"
+    else:
+        replay_results = _dict_or_empty(payload.get("results"))
+        if isinstance(replay_results.get("current_incumbents_snapshot"), dict):
+            snapshot = replay_results["current_incumbents_snapshot"]
+            snapshot_source = "replay_results"
+        else:
+            snapshot = payload
     if not isinstance(snapshot, dict) or not snapshot:
         raise ValueError(f"invalid_current_incumbents_snapshot_override_path:{path_text}")
     digest = hashlib.sha256(
@@ -767,6 +777,7 @@ def _load_current_incumbents_snapshot_override(
         "status": "loaded",
         "runtime_channel": channel,
         "path": str(path).replace("\\", "/"),
+        "snapshot_source": snapshot_source,
         "content_digest": digest,
         "facts_only": True,
     }
@@ -852,6 +863,10 @@ def build_request_fingerprint(
         "trader_rl_serving_registry_override_digest": str(
             request_payload.get("trader_rl_serving_registry_override_digest") or ""
         ),
+        "selector_snapshot_content_digest": str(
+            request_payload.get("selector_snapshot_content_digest") or ""
+        ),
+        "account_seed_content_digest": str(request_payload.get("account_seed_content_digest") or ""),
     }
     incumbents_digest = None
     if isinstance(current_incumbents_snapshot, Mapping) and current_incumbents_snapshot:
@@ -874,6 +889,87 @@ def build_request_fingerprint(
         }
     body = {"request": compact_request, "incumbents": incumbents_digest}
     return hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+
+
+def _content_digest_for_file_set(*, root: Path, pattern: str, source_kind: str) -> JsonDict:
+    """Fingerprint frozen replay inputs by file content, not only their path."""
+    try:
+        files = sorted(path for path in root.glob(pattern) if path.is_file())
+    except OSError as exc:
+        return {
+            "status": "error",
+            "source_kind": source_kind,
+            "root": str(root).replace("\\", "/"),
+            "reason": f"input_digest_list_error:{type(exc).__name__}",
+            "facts_only": True,
+        }
+    if not files:
+        return {
+            "status": "missing",
+            "source_kind": source_kind,
+            "root": str(root).replace("\\", "/"),
+            "file_count": 0,
+            "facts_only": True,
+        }
+
+    digest = hashlib.sha256()
+    try:
+        for path in files:
+            digest.update(path.name.encode("utf-8"))
+            digest.update(b"\x00")
+            digest.update(path.read_bytes())
+            digest.update(b"\x00")
+    except OSError as exc:
+        return {
+            "status": "error",
+            "source_kind": source_kind,
+            "root": str(root).replace("\\", "/"),
+            "reason": f"input_digest_read_error:{type(exc).__name__}",
+            "facts_only": True,
+        }
+    return {
+        "status": "ok",
+        "source_kind": source_kind,
+        "root": str(root).replace("\\", "/"),
+        "file_count": int(len(files)),
+        "content_digest": digest.hexdigest()[:16],
+        "facts_only": True,
+    }
+
+
+def _build_frozen_replay_input_digests(
+    *,
+    snapshot_root: Path,
+    account_snapshot_root: Path | None,
+) -> JsonDict:
+    account_history_root = (
+        _resolve_account_snapshot_history_dir(account_snapshot_root=account_snapshot_root)
+        if account_snapshot_root is not None
+        else Path()
+    )
+    selector_snapshot = _content_digest_for_file_set(
+        root=snapshot_root,
+        pattern="*_stock_selection_by_trader.json",
+        source_kind="selector_snapshot_root",
+    )
+    account_seed = (
+        _content_digest_for_file_set(
+            root=account_history_root,
+            pattern="*_account_snapshot.json",
+            source_kind="account_snapshot_root",
+        )
+        if account_snapshot_root is not None
+        else {
+            "status": "not_requested",
+            "source_kind": "account_snapshot_root",
+            "facts_only": True,
+        }
+    )
+    return {
+        "selector_snapshot": selector_snapshot,
+        "account_seed": account_seed,
+        "facts_only": True,
+    }
 
 
 def build_plan_inputs_for_snapshot(
@@ -1642,6 +1738,22 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             else _build_current_incumbents_snapshot(trader_types=trader_types)
         )
 
+    frozen_input_digests = _build_frozen_replay_input_digests(
+        snapshot_root=snapshot_root,
+        account_snapshot_root=(
+            Path(str(request.account_snapshot_root))
+            if str(request.account_snapshot_root or "").strip()
+            else None
+        ),
+    )
+    selector_snapshot_digest = _dict_or_empty(frozen_input_digests.get("selector_snapshot"))
+    account_seed_digest = _dict_or_empty(frozen_input_digests.get("account_seed"))
+    request_payload["selector_snapshot_content_digest"] = str(
+        selector_snapshot_digest.get("content_digest") or ""
+    )
+    request_payload["account_seed_content_digest"] = str(account_seed_digest.get("content_digest") or "")
+    results_payload["frozen_replay_input_digests"] = dict(frozen_input_digests)
+
     request_fingerprint = build_request_fingerprint(
         request_payload={
             **asdict(request),
@@ -1650,6 +1762,8 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             "trading_policy_override_digest": trading_policy_override_digest,
             "current_incumbents_snapshot_override_digest": current_incumbents_snapshot_override_digest,
             "trader_rl_serving_registry_override_digest": trader_rl_serving_registry_override_digest,
+            "selector_snapshot_content_digest": request_payload["selector_snapshot_content_digest"],
+            "account_seed_content_digest": request_payload["account_seed_content_digest"],
         },
         current_incumbents_snapshot=current_incumbents_snapshot,
     )
@@ -1818,6 +1932,24 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             }
             _write_report_artifacts(report=out, request=request)
             return out
+        if (
+            replay_mode == "rebuild_all_with_current_incumbents"
+            and _int_or_zero(backfill_summary.get("days_with_missing_snapshot")) > 0
+        ):
+            # A missing selector snapshot means no plan was generated. Report
+            # that root cause before checking identities against absent plans.
+            out["status"] = "error"
+            out["reason"] = "rebuild_all_selector_snapshots_missing"
+            results_payload["rebuild_all_snapshot_guard"] = {
+                "status": "blocked",
+                "reason": "rebuild_all_selector_snapshots_missing",
+                "missing_snapshot_day_count": _int_or_zero(
+                    backfill_summary.get("days_with_missing_snapshot")
+                ),
+                "facts_only": True,
+            }
+            _write_report_artifacts(report=out, request=request)
+            return out
 
         coverage_after = _inspect_plan_coverage(
             plan_root=effective_plan_root,
@@ -1890,7 +2022,6 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             }
         else:
             replay_items: JsonRows = []
-            latest_write_day = selected_window_ends[-1] if selected_window_ends else None
             resumed_items = (
                 _load_resume_items(request_fingerprint=request_fingerprint, history_dir=out_hist_dir)
                 if bool(request.use_resume)
@@ -1940,13 +2071,12 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                         horizons=list(horizons),
                         retention_days=int(request.retention_days),
                         write=bool(request.write_reports),
-                        write_last=bool(
-                            request.write_last
-                            and window_end == latest_write_day
-                            and runtime_channel == DEFAULT_RUNTIME_CHANNEL
-                        ),
-                        write_history=bool(request.write_history),
-                        cleanup_history=bool(request.cleanup_history),
+                        # Global historical-production offline_eval artifacts are
+                        # retired. Every replay owns its fingerprinted scorecard
+                        # below its isolated runtime root instead.
+                        write_last=False,
+                        write_history=False,
+                        cleanup_history=False,
                         evidence_mode="production_aligned_replay",
                         alignment_mode=str(alignment_mode),
                         trajectory_output_dir=trajectory_output_dir or None,
@@ -1954,7 +2084,6 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                     report_artifacts = _dict_or_empty(report.get("artifacts"))
                     if (
                         request.write_reports
-                        and not request.write_history
                         and runtime_channel != DEFAULT_RUNTIME_CHANNEL
                     ):
                         report_artifacts["research_snapshot"] = _write_research_offline_eval_snapshot(

@@ -26,6 +26,7 @@ from tools.run_rl_training_from_schedule import (
     _parse_batch_stdout,
     _prewarm_ohlcv_cache_for_batch,
     _trigger_training_post_eval_cloud_review_for_batch,
+    _uses_explicit_current_selector_snapshot_binding,
 )
 
 
@@ -57,6 +58,27 @@ def test_frozen_optuna_handoff_binds_verified_current_candidate_pool(tmp_path: P
     monkeypatch.chdir(tmp_path)
     inputs = tmp_path / "inputs"
     inputs.mkdir()
+    source_manifest_path = inputs / "source_manifest.json"
+    source_manifest_path.write_text(
+        json.dumps(
+            {
+                "metadata": {
+                    "optimization_lane": "algo_tune",
+                    "optimization_pack_id": "optuna_explorer_v1",
+                    "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+                    "stage1_timesteps": 120000,
+                    "stage2_timesteps": 40000,
+                    "max_broad_symbols": 25,
+                    "max_fine_symbols": 25,
+                    "reward_shaping_config": {"enabled": True, "bonus": 0.001},
+                    "algo_overrides_effective": {"ent_coef": 0.017},
+                    "formal_candidate_snapshot_binding": {"source_snapshot_root": "inputs/selector_history"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (inputs / "selector_history").mkdir()
     candidate_path = inputs / "candidate.json"
     candidate_path.write_text(
         json.dumps(
@@ -96,6 +118,7 @@ def test_frozen_optuna_handoff_binds_verified_current_candidate_pool(tmp_path: P
                     "quality_gate_passed": True,
                     "evidence_gate_passed": True,
                     "training_run_id": "rl_explorer_optuna_3",
+                    "training_manifest_path": "inputs/source_manifest.json",
                     "selection_artifact_path": "inputs/selection.json",
                     "schedule_overrides_effective": {"max_position_size": 0.5},
                 },
@@ -109,6 +132,7 @@ def test_frozen_optuna_handoff_binds_verified_current_candidate_pool(tmp_path: P
         as_of_date="",
         formal_candidate_snapshot_path="",
         formal_candidate_selector_version_id="",
+        formal_reference_selector_snapshot_root="",
     )
     sched = {"explorer": {"max_position_size": 0.8}, "__schedule_meta__": {}}
 
@@ -121,6 +145,120 @@ def test_frozen_optuna_handoff_binds_verified_current_candidate_pool(tmp_path: P
     handoff = sched["explorer"]["frozen_optuna_handoff"]
     assert handoff["candidate_symbol_count"] == 2
     assert handoff["same_pool_required"] is True
+    assert handoff["configuration_lock"] is True
+    assert args.formal_reference_selector_snapshot_root == "/app/inputs/selector_history"
+    assert sched["explorer"]["stage1_timesteps"] == 120000
+    assert sched["explorer"]["algo_overrides"] == {"ent_coef": 0.017}
+
+    context_args = _build_args(
+        mode="formal",
+        frozen_optuna_summary_path="summary.json",
+        as_of_date=args.as_of_date,
+        formal_candidate_snapshot_path=args.formal_candidate_snapshot_path,
+        formal_candidate_selector_version_id=args.formal_candidate_selector_version_id,
+        formal_reference_selector_snapshot_root=args.formal_reference_selector_snapshot_root,
+    )
+    meta, _planned, _repeat_plan = _build_trader_plan_context(
+        trader_type="explorer",
+        cfg=sched["explorer"],
+        args=context_args,
+        mode="formal",
+        batch_id="batch_frozen_optuna_binding",
+        as_of_date="2026-07-17",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    binding = meta["formal_candidate_snapshot_binding"]
+    assert binding["source_snapshot_root"] == "/app/inputs/selector_history"
+
+
+def test_frozen_optuna_handoff_binds_full_selector_snapshot_selected_symbols(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    source_manifest_path = inputs / "source_manifest.json"
+    source_manifest_path.write_text(
+        json.dumps(
+            {
+                "metadata": {
+                    "optimization_lane": "algo_tune",
+                    "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+                    "stage1_timesteps": 120000,
+                    "stage2_timesteps": 40000,
+                    "formal_candidate_snapshot_binding": {"source_snapshot_root": "inputs/selector_history"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (inputs / "selector_history").mkdir()
+    candidate_path = inputs / "selector_snapshot.json"
+    candidate_path.write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-07-24",
+                "stock_selector_version_id": "selector_current_v2",
+                "stock_selection_by_trader": {
+                    "opportunistic": {"selected_symbols": ["000001.SZ", "000002.SZ"]}
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    selection_path = inputs / "selection.json"
+    selection_path.write_text(
+        json.dumps(
+            {
+                "trader_type": "opportunistic",
+                "broad_symbols": ["000001.SZ", "000002.SZ"],
+                "fine_symbols": ["000001.SZ", "000002.SZ"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    summary_path = tmp_path / "summary.json"
+    summary_path.write_text(
+        json.dumps(
+            {
+                "status": "completed",
+                "trader_type": "opportunistic",
+                "as_of_date": "2026-07-24",
+                "study_id": "study_opportunistic_v1",
+                "candidate_file": "inputs/selector_snapshot.json",
+                "compare_baseline_as_of_date": "2026-07-24",
+                "compare_baseline_manifest_path": "/app/runtime_data/training_runs/incumbent/manifest.json",
+                "allowed_keys": ["learning_rate"],
+                "best_trial": {
+                    "trial_number": 0,
+                    "quality_gate_passed": True,
+                    "evidence_gate_passed": True,
+                    "training_run_id": "rl_opportunistic_optuna_0",
+                    "training_manifest_path": "inputs/source_manifest.json",
+                    "selection_artifact_path": "inputs/selection.json",
+                    "algo_overrides_effective": {"learning_rate": 0.0001},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    args = SimpleNamespace(
+        mode="formal",
+        frozen_optuna_summary_path="summary.json",
+        as_of_date="",
+        formal_candidate_snapshot_path="",
+        formal_candidate_selector_version_id="",
+        formal_reference_selector_snapshot_root="",
+    )
+    sched = {"opportunistic": {"max_position_size": 0.8}, "__schedule_meta__": {}}
+
+    block = _build_frozen_optuna_handoff_block(args=args, sched=sched, traders=["opportunistic"])
+
+    assert block is None
+    assert args.as_of_date == "2026-07-24"
+    assert sched["opportunistic"]["frozen_optuna_handoff"]["candidate_snapshot_kind"] == (
+        "formal_selector_snapshot_selected_symbols_v1"
+    )
 
 
 def test_research_action_space_override_allows_explicit_formal_research() -> None:
@@ -139,6 +277,22 @@ def test_research_action_space_override_allows_diagnostic_formal_schedule() -> N
     )
 
     assert out is None
+
+
+def test_explicit_current_selector_snapshot_binding_requires_all_identity_fields() -> None:
+    complete = _build_args(
+        formal_candidate_snapshot_path="runtime_data/research/current.json",
+        formal_candidate_selector_version_id="selector_current_v1",
+        formal_reference_selector_snapshot_root="runtime_data/research/current_root",
+    )
+    incomplete = _build_args(
+        formal_candidate_snapshot_path="runtime_data/research/current.json",
+        formal_candidate_selector_version_id="selector_current_v1",
+        formal_reference_selector_snapshot_root="",
+    )
+
+    assert _uses_explicit_current_selector_snapshot_binding(complete) is True
+    assert _uses_explicit_current_selector_snapshot_binding(incomplete) is False
 
 
 def test_build_trader_plan_context_smoke_clamps_to_small_budgets() -> None:

@@ -179,6 +179,7 @@ def _build_formal_current_selector_snapshot_binding(
     schedule_mode: str,
     candidate_file: Path | None,
     as_of_date: str,
+    source_snapshot_root: Path | None = None,
 ) -> dict[str, str]:
     """Bind an explicit current-selector export to the formal replay sidecar."""
     if str(schedule_mode).strip().lower() != "formal" or candidate_file is None:
@@ -186,6 +187,23 @@ def _build_formal_current_selector_snapshot_binding(
     payload = _read_json(candidate_file)
     if not isinstance(payload, dict):
         return {}
+    selection_by_trader = payload.get("stock_selection_by_trader")
+    if isinstance(selection_by_trader, dict):
+        selector_version = str(payload.get("stock_selector_version_id") or "").strip()
+        snapshot_as_of_date = str(payload.get("as_of_date") or "").strip()
+        if not selector_version:
+            raise ValueError("formal_current_selector_snapshot_missing_selector_version")
+        if snapshot_as_of_date != str(as_of_date):
+            raise ValueError("formal_current_selector_snapshot_as_of_date_mismatch")
+        snapshot_root = source_snapshot_root if source_snapshot_root is not None else candidate_file.parent
+        return {
+            "status": "required",
+            "source": "explicit_readonly_current_selector_snapshot",
+            "candidate_snapshot_path": str(candidate_file.as_posix()),
+            "source_snapshot_root": str(snapshot_root.as_posix()),
+            "expected_as_of_date": str(as_of_date),
+            "expected_stock_selector_version_id": selector_version,
+        }
     diagnostics = payload.get("diagnostics")
     diagnostics_map = diagnostics if isinstance(diagnostics, dict) else {}
     source_snapshot_path = str(diagnostics_map.get("source_snapshot_path") or "").strip()
@@ -228,12 +246,19 @@ _RL_STYLE_BAND_RANGES = {
 }
 
 
-def _bootstrap_research_runtime_dependencies() -> None:
-    """Register the existing DI lifecycle services at the standalone CLI boundary."""
-    from bootstrap_app_services import register_di_lifecycle_services
+def _bootstrap_research_runtime_dependencies() -> object:
+    """Resolve the existing MarketEnv dependency at the standalone CLI boundary."""
+    from bootstrap_app_services import (
+        register_di_lifecycle_services,
+        register_market_env_judge,
+    )
+    from share.interfaces import IMarketEnvJudge
     from zinfra.di.bootstrap import get_container
 
-    register_di_lifecycle_services(get_container())
+    container = get_container()
+    register_di_lifecycle_services(container)
+    register_market_env_judge(container)
+    return container.resolve(IMarketEnvJudge)
 
 
 class _OptunaTrialLike(Protocol):
@@ -859,7 +884,15 @@ def _build_trial_failure_breakdown(
     quality_gate_passed: bool,
     evidence_gate_passed: bool,
 ) -> dict[str, Any]:
-    if not quality_gate_passed:
+    # Optuna research uses ``secondary_acceptance`` as its screening gate.
+    # The training runtime's formal quality gate can be false solely because
+    # this isolated run has no paired incumbent promotion context.  Do not
+    # label an otherwise accepted research trial as a quality failure.
+    if bool(secondary_acceptance.get("accepted")):
+        primary_reason = "accepted"
+        reason_tags = [primary_reason]
+        status = "accepted"
+    elif not quality_gate_passed:
         primary_reason = "quality_gate_failed"
         reason_tags = [primary_reason]
         status = "blocked"
@@ -871,10 +904,6 @@ def _build_trial_failure_breakdown(
         primary_reason = str(hard_prune.get("reason") or hard_prune.get("status") or "hard_pruned")
         reason_tags = [primary_reason]
         status = "hard_pruned"
-    elif bool(secondary_acceptance.get("accepted")):
-        primary_reason = "accepted"
-        reason_tags = [primary_reason]
-        status = "accepted"
     else:
         quality_guard = _as_dict(secondary_acceptance.get("quality_guard"))
         failed_checks = _as_list(quality_guard.get("failed_checks"))
@@ -1594,6 +1623,7 @@ def _build_manifest_payload_from_summary(
         "study_tag": str(normalized_study_tag),
         "write_last_pointer": bool(write_last_pointer),
         "section_seed_trials": list(summary.get("section_seed_trials") or []),
+        "optuna_sampler": dict(summary.get("optuna_sampler") or {}),
         "window_days": int(window_days),
         "window_size": int(window_size),
         "curriculum_alignment": dict(curriculum_alignment),
@@ -2056,6 +2086,35 @@ def _extract_objective_snapshot(
     }
 
 
+def _resolve_completed_selection_artifact_path(
+    *,
+    result: dict[str, Any],
+    manifest_path: Path,
+) -> Path | None:
+    """Return the selection artifact the completed runtime actually consumed."""
+    try:
+        manifest = _read_json(manifest_path)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        manifest = {}
+    metadata = _as_dict(manifest.get("metadata"))
+    selection = _as_dict(manifest.get("selection"))
+    raw_paths = (
+        result.get("selection_artifact_path"),
+        metadata.get("selection_artifact_path"),
+        selection.get("selection_artifact_path"),
+    )
+    for raw_path in raw_paths:
+        text = str(raw_path or "").strip()
+        if text.startswith("/app/"):
+            text = text[len("/app/") :]
+        path = Path(text)
+        if not path.is_absolute():
+            path = _REPO_ROOT / path
+        if path.is_file():
+            return path.resolve()
+    return None
+
+
 def run_optuna_research_once(
     *,
     config_path: Path,
@@ -2091,6 +2150,7 @@ def run_optuna_research_once(
     study_tag: str = "",
     write_last_pointer: bool = True,
     extra_metadata: dict[str, Any] | None = None,
+    market_env_judge: object | None = None,
 ) -> dict[str, Any]:
     config_payload = _load_optuna_config(config_path)
     param_target = _resolve_param_target(
@@ -2213,13 +2273,31 @@ def run_optuna_research_once(
     experiment_root.mkdir(parents=True, exist_ok=True)
 
     optuna = _load_optuna_module()
+    sampler_seed = int(base_seed)
+    sampler_namespace = getattr(optuna, "samplers", None)
+    tpe_sampler_factory = getattr(sampler_namespace, "TPESampler", None)
+    sampler = tpe_sampler_factory(seed=sampler_seed) if callable(tpe_sampler_factory) else None
+    sampler_metadata = {
+        "name": "TPESampler" if sampler is not None else "default_sampler",
+        "seed": sampler_seed if sampler is not None else None,
+    }
     storage_uri = f"sqlite:///{storage_path.resolve().as_posix()}"
+    create_study_kwargs: dict[str, object] = {
+        "study_name": study_id,
+        "direction": direction,
+        "storage": storage_uri,
+        "load_if_exists": False,
+    }
+    if sampler is not None:
+        create_study_kwargs["sampler"] = sampler
     study = optuna.create_study(
-        study_name=study_id,
-        direction=direction,
-        storage=storage_uri,
-        load_if_exists=False,
+        **create_study_kwargs,
     )
+    set_user_attr = getattr(study, "set_user_attr", None)
+    if callable(set_user_attr):
+        set_user_attr("optuna_sampler", str(sampler_metadata["name"]))
+        if sampler_metadata["seed"] is not None:
+            set_user_attr("optuna_sampler_seed", sampler_seed)
     enqueue_trial = getattr(study, "enqueue_trial", None)
     if callable(enqueue_trial):
         for seed_params in section_seed_trials:
@@ -2273,6 +2351,7 @@ def run_optuna_research_once(
             caught_error=str(caught_error or ""),
             abort_reason=str(normalized_abort_reason or ""),
         )
+        summary["optuna_sampler"] = dict(sampler_metadata)
         manifest_payload = _build_manifest_payload_from_summary(
             summary=summary,
             study_id=str(study_id),
@@ -2380,6 +2459,11 @@ def run_optuna_research_once(
                 ),
                 "data_root": str(data_root),
                 "schedule_mode": str(schedule_mode),
+                # A formal-current trial must preserve its requested observation
+                # contract even though Optuna artifacts remain research-only.
+                "formal_observation_contract_required": (
+                    str(schedule_mode).strip().lower() == "formal"
+                ),
                 "registry_write_enabled": False,
                 "disable_incumbent_resolution": True,
                 "disable_incumbent_continue": True,
@@ -2394,7 +2478,10 @@ def run_optuna_research_once(
                 "initial_balance": float(initial_balance),
                 "max_broad_symbols": int(max_broad_symbols),
                 "max_fine_symbols": int(max_fine_symbols),
-                "seed": int(base_seed + int(getattr(trial, "number", 0) or 0)),
+                # Discovery compares parameter choices, so every trial must
+                # hold the training seed constant. Independent seeds belong
+                # to the later formal two-seed challenger confirmation.
+                "seed": int(base_seed),
                 "algo_overrides": dict(algo_overrides),
                 "optuna_study_id": str(study_id),
                 "optuna_trial_number": int(getattr(trial, "number", 0) or 0),
@@ -2427,6 +2514,11 @@ def run_optuna_research_once(
             schedule_mode=str(schedule_mode),
             candidate_file=(Path(str(copied_candidate_path)) if copied_candidate_path else None),
             as_of_date=str(normalized_as_of_date),
+            source_snapshot_root=(
+                Path(str(candidate_source_path)).parent
+                if candidate_source_path and normalized_candidate_file is not None
+                else None
+            ),
         )
         if formal_snapshot_binding:
             meta["candidate_snapshot_path"] = str(
@@ -2440,12 +2532,17 @@ def run_optuna_research_once(
         if symbols:
             meta["universe_symbols"] = list(symbols)
 
+        training_job_kwargs: dict[str, object] = {
+            "trader_type": str(trader_type),
+            "window_days": int(window_days),
+            "as_of_date": (str(normalized_as_of_date) or None),
+            "trigger_source": "optuna_research_runner",
+            "extra_metadata": meta,
+        }
+        if market_env_judge is not None:
+            training_job_kwargs["market_env_judge"] = market_env_judge
         result = run_scheduled_trader_rl_training_job(
-            trader_type=str(trader_type),
-            window_days=int(window_days),
-            as_of_date=(str(normalized_as_of_date) or None),
-            trigger_source="optuna_research_runner",
-            extra_metadata=meta,
+            **training_job_kwargs,
         )
         if not bool(result.get("success")):
             trial_records.append(
@@ -2531,6 +2628,15 @@ def run_optuna_research_once(
             )
             _write_running_artifacts(status="running", caught_error=str(exc))
             raise
+        completed_selection_artifact_path = _resolve_completed_selection_artifact_path(
+            result=result,
+            manifest_path=training_manifest_path,
+        )
+        selection_artifact_for_record = (
+            completed_selection_artifact_path
+            if completed_selection_artifact_path is not None
+            else effective_selection_artifact_path
+        )
         quality_metrics = _as_dict(snapshot.get("quality_metrics"))
         hard_prune_snapshot = _as_dict(snapshot.get("hard_prune"))
         secondary_acceptance_snapshot = _as_dict(snapshot.get("secondary_acceptance"))
@@ -2573,8 +2679,8 @@ def run_optuna_research_once(
             "training_manifest_path": str(result.get("manifest_path") or ""),
             "training_history_path": str(result.get("history_path") or ""),
             "selection_artifact_path": (
-                str(effective_selection_artifact_path.as_posix())
-                if effective_selection_artifact_path is not None
+                str(selection_artifact_for_record.as_posix())
+                if selection_artifact_for_record is not None
                 else ""
             ),
             "quality_metrics": dict(quality_metrics),
@@ -2700,6 +2806,7 @@ def run_optuna_research_once(
         caught_error=str(caught_error or ""),
         abort_reason=str(normalized_abort_reason or ""),
     )
+    summary["optuna_sampler"] = dict(sampler_metadata)
 
     manifest_payload = _build_manifest_payload_from_summary(
         summary=summary,
@@ -2815,7 +2922,7 @@ def main() -> int:
     if int(args.n_trials) < 1:
         parser.error("--n-trials must be >= 1; use JSON parsing or config validation commands for no-train checks")
 
-    _bootstrap_research_runtime_dependencies()
+    market_env_judge = _bootstrap_research_runtime_dependencies()
 
     symbols = [str(item).strip() for item in str(args.symbols or "").split(",") if str(item).strip()]
     summary = run_optuna_research_once(
@@ -2858,6 +2965,7 @@ def main() -> int:
         study_tag=str(args.study_tag or ""),
         write_last_pointer=not bool(args.skip_last_pointer),
         extra_metadata=_parse_extra_metadata(str(args.extra_metadata_json)),
+        market_env_judge=market_env_judge,
     )
     if args.json:
         sys.stdout.write(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")

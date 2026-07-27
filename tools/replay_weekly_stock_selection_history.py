@@ -64,6 +64,7 @@ def main() -> int:
     ap.add_argument("--overwrite", action="store_true", help="Overwrite existing snapshot files (default: off)")
     ap.add_argument("--snapshot-out-dir", default="runtime_data/stock_selection_history", help="快照输出目录；research manifest 必须显式传隔离目录")
     ap.add_argument("--selector-manifest-path", default="", help="research-only 冻结 LGBM manifest；不得替换正式 registry")
+    ap.add_argument("--candidate-generation-config-path", default="", help="research-only 候选配置 JSON；必须输出到隔离目录")
     ap.add_argument("--dry-run", action="store_true", help="Only print weekly window_ends; do not write")
     ap.add_argument(
         "--alignment-mode",
@@ -121,6 +122,19 @@ def main() -> int:
     manifest_raw = str(args.selector_manifest_path or "").strip()
     manifest_path = Path(manifest_raw) if manifest_raw else None
     snapshot_out_dir = Path(str(args.snapshot_out_dir or "").strip())
+    candidate_generation_config_override: dict[str, object] | None = None
+    candidate_config_raw = str(args.candidate_generation_config_path or "").strip()
+    if candidate_config_raw:
+        candidate_config_path = Path(candidate_config_raw)
+        if snapshot_out_dir == Path("runtime_data/stock_selection_history") or not candidate_config_path.exists():
+            raise SystemExit("research_candidate_generation_config_requires_existing_file_and_isolated_snapshot_out_dir")
+        try:
+            candidate_payload = json.loads(candidate_config_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise SystemExit(f"research_candidate_generation_config_unreadable:{exc}") from exc
+        if not isinstance(candidate_payload, dict) or not str(candidate_payload.get("config_version_id") or "").strip():
+            raise SystemExit("research_candidate_generation_config_requires_version_id")
+        candidate_generation_config_override = dict(candidate_payload)
     if manifest_path is not None:
         if not manifest_path.exists() or snapshot_out_dir == Path("runtime_data/stock_selection_history"):
             raise SystemExit("research_selector_manifest_requires_existing_manifest_and_isolated_snapshot_out_dir")
@@ -155,6 +169,7 @@ def main() -> int:
         symbol_service_provider=get_unified_symbol_service,
         selector_config_override=selector_config_override,
         selector_version_id_override=selector_version_id_override or None,
+        candidate_generation_config_override=candidate_generation_config_override,
     )
     ok = bool(res.get("success", False))
     failed = int(res.get("failed_days") or 0)

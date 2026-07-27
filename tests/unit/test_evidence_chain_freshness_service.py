@@ -125,7 +125,7 @@ def test_evidence_chain_freshness_payload_contracts_are_typed(tmp_path: Path) ->
     assert post_adopt["refresh_plan"]["status"] == "not_executed"
 
 
-def test_marks_required_evidence_stale_when_offline_eval_lags_latest_plan(tmp_path: Path) -> None:
+def test_ignores_retired_offline_eval_when_it_lags_latest_plan(tmp_path: Path) -> None:
     _write_plan(tmp_path, "2026-04-23")
     _write_required_evidence(tmp_path, "2026-04-20")
 
@@ -138,10 +138,16 @@ def test_marks_required_evidence_stale_when_offline_eval_lags_latest_plan(tmp_pa
 
     assert report["status"] == "stale_required_evidence"
     assert report["latest_plan_window_end"] == "2026-04-23"
-    assert _asset_by_key(report, "trading_plan_offline_eval")["status"] == "stale_vs_latest_plan"
     summary = _require_object(report["summary"])
-    assert _require_object(summary["next_refresh_action"])["action"] == "refresh_trading_plan_offline_eval"
-    assert "trading_plan_offline_eval_stale_vs_latest_plan" in _require_texts(summary["required_blockers"])
+    assert all(
+        item.get("key") != "trading_plan_offline_eval"
+        for item in _require_object_rows(report["assets"])
+    )
+    assert all(
+        not item.startswith("trading_plan_offline_eval_")
+        for item in _require_texts(summary["required_blockers"])
+    )
+    assert _require_object(summary["next_refresh_action"])["action"] == "refresh_promotion_evidence"
 
 
 def test_reports_ok_when_required_evidence_matches_latest_plan(tmp_path: Path) -> None:

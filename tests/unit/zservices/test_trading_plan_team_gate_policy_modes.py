@@ -82,6 +82,22 @@ def _write_valid_research_fair25d_plan_root(
             _write_json(day / f"trading_plan_{trader}.json", payload)
 
 
+def _write_point_in_time_snapshot_root(*, root: Path, as_of_date: str) -> None:
+    """Write the minimum valid selector snapshot provenance for a fair25d fixture."""
+    _write_json(
+        root / f"{as_of_date}_stock_selection_by_trader.json",
+        {
+            "as_of_date": as_of_date,
+            "candidate_pool_time_alignment": {
+                "status": "ok",
+                "policy_version": "candidate_pool_point_in_time_v1",
+                "as_of_date": as_of_date,
+                "stock_pool_source": "historical_stock_pool_v1_replay_adapter",
+            },
+        },
+    )
+
+
 def _make_policy_payload(
     *,
     env_key: str,
@@ -685,6 +701,10 @@ def test_fair25d_production_insufficient_uses_research_current_incumbents_fallba
         root=research_plan_root,
         traders=["stable", "trend", "opportunistic", "explorer"],
     )
+    research_snapshot_root = (
+        tmp_path / "runtime_data" / "research_current_selector_snapshots" / "unit_test" / "trace"
+    )
+    _write_point_in_time_snapshot_root(root=research_snapshot_root, as_of_date="2026-02-14")
     replay_last_path = (
         tmp_path
         / "runtime_data"
@@ -743,6 +763,7 @@ def test_fair25d_production_insufficient_uses_research_current_incumbents_fallba
                 "alignment_mode": "formal-current",
                 "evaluation_seat_allocation_mode": "equal_seat",
                 "account_snapshot_root": "runtime_data/research_accounts/formal_current_fair25/cash_200000_test",
+                "snapshot_root": str(research_snapshot_root.relative_to(tmp_path).as_posix()),
             },
             "report_last_path": str(replay_last_path.as_posix()),
         },

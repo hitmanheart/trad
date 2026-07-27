@@ -40,7 +40,7 @@ def test_candidate_generation_uses_injected_stock_pool_factory_without_global_lo
     stock_pool = pd.DataFrame({"symbol": ["000001.SZ", "600000.SH"]})
     stock_pool_manager = Mock()
     stock_pool_manager.is_initialized = False
-    stock_pool_manager.get_stock_pool.return_value = stock_pool
+    stock_pool_manager.build_stock_pool.return_value = stock_pool
     stock_pool_factory = Mock()
     stock_pool_factory.get_stock_pool_manager.return_value = stock_pool_manager
     scheduler = SimpleNamespace(
@@ -86,7 +86,9 @@ def test_candidate_generation_uses_injected_stock_pool_factory_without_global_lo
     assert captured["stock_pool"] is stock_pool
     stock_pool_factory.get_stock_pool_manager.assert_called_once_with(config_manager=None)
     stock_pool_manager.initialize.assert_called_once_with()
+    stock_pool_manager.build_stock_pool.assert_called_once_with()
+    stock_pool_manager.get_stock_pool.assert_not_called()
     global_getter.assert_not_called()
     request = captured["request"]
-    assert getattr(request, "stock_selector_version_id") == "selector_demo"
-    assert getattr(request, "prediction_run_id") == "unit-trace"
+    assert request.stock_selector_version_id == "selector_demo"
+    assert request.prediction_run_id == "unit-trace"
