@@ -645,8 +645,9 @@ def _build_current_incumbents_plan_alignment(
     trader_types: list[str],
     current_incumbents_snapshot: Mapping[str, object] | None,
 ) -> JsonDict:
-    """Verify that rebuilt plans loaded the frozen RL incumbent identities."""
+    """Verify rebuilt plans loaded the frozen selector and RL incumbents."""
     snapshot = _dict_or_empty(current_incumbents_snapshot)
+    selector_snapshot = _dict_value_or_empty(snapshot, "stock_selector")
     rl_snapshot = _dict_value_or_empty(snapshot, "rl_incumbents")
     if str(rl_snapshot.get("identity_contract_version") or "") != "rl_incumbent_identity_v1":
         return {
@@ -657,6 +658,7 @@ def _build_current_incumbents_plan_alignment(
         }
 
     expected_by_trader = _dict_value_or_empty(rl_snapshot, "by_trader")
+    expected_selector_version_id = str(selector_snapshot.get("version_id") or "").strip()
     requested = [trader for trader in trader_types if str(trader) != "default"]
     by_trader: JsonDict = {}
     mismatch_samples: JsonRows = []
@@ -670,12 +672,15 @@ def _build_current_incumbents_plan_alignment(
             "signature_digest": str(expected.get("signature_digest") or ""),
         }
         missing_fields = [key for key, value in expected_identity.items() if not value]
+        if not expected_selector_version_id:
+            missing_fields.append("stock_selector_version_id")
         mismatched_fields: set[str] = set()
         checked_plan_count = 0
         for day_str in trading_days:
             plan_path = plan_path_for(plan_root=plan_root, as_of=date.fromisoformat(day_str), trader_type=trader_key)
             payload = _read_json_dict(plan_path)
             plan_metadata = _dict_value_or_empty(payload, "plan_metadata")
+            stock_selection = _dict_value_or_empty(plan_metadata, "stock_selection")
             rl_runtime = _dict_value_or_empty(plan_metadata, "rl_runtime")
             actual_by_trader = _dict_value_or_empty(rl_runtime, "incumbents_by_trader")
             actual = _dict_value_or_empty(actual_by_trader, trader_key)
@@ -689,6 +694,8 @@ def _build_current_incumbents_plan_alignment(
             for field, expected_value in expected_identity.items():
                 if not expected_value or actual_identity[field] != expected_value:
                     mismatched_fields.add(field)
+            if str(stock_selection.get("stock_selector_version_id") or "").strip() != expected_selector_version_id:
+                mismatched_fields.add("stock_selector_version_id")
             if mismatched_fields and len(mismatch_samples) < 8:
                 mismatch_samples.append({
                     "as_of_date": str(day_str),
@@ -700,6 +707,7 @@ def _build_current_incumbents_plan_alignment(
         by_trader[trader_key] = {
             "status": status,
             "expected_identity": expected_identity,
+            "expected_stock_selector_version_id": expected_selector_version_id,
             "checked_plan_count": int(checked_plan_count),
             "missing_expected_fields": missing_fields,
             "mismatch_fields": sorted(mismatched_fields),
@@ -737,6 +745,89 @@ def _apply_incumbent_identity_qualification(
     out["can_be_used_for_replace_decision"] = False
     out["reason"] = "current_fair25d_requires_matched_incumbent_identity"
     out["incumbent_identity_alignment_status"] = str(identity_alignment.get("status") or "mismatch")
+    return out
+
+
+def _summarize_effective_25d_evidence(
+    *,
+    offline_eval_report: Mapping[str, object],
+    trader_types: list[str],
+) -> JsonDict:
+    results = _dict_value_or_empty(offline_eval_report, "results")
+    by_trader: JsonDict = {}
+    insufficient_traders: list[str] = []
+    for trader_type in trader_types:
+        if trader_type == "default":
+            continue
+        row = _dict_value_or_empty(results, f"{trader_type}__25")
+        gate = _dict_value_or_empty(row, "effective_25d_evidence")
+        status = str(gate.get("status") or "missing").strip().lower()
+        by_trader[trader_type] = {
+            "status": status,
+            "reason": str(gate.get("reason") or "missing_effective_25d_evidence"),
+            "days_total": _int_or_zero(gate.get("days_total")),
+            "days_with_any_signal": _int_or_zero(gate.get("days_with_any_signal")),
+            "days_with_non_hold_action": _int_or_zero(
+                gate.get("days_with_non_hold_action", gate.get("days_with_any_signal"))
+            ),
+            "days_with_valid_decision": _int_or_zero(
+                gate.get("days_with_valid_decision", gate.get("days_with_any_signal"))
+            ),
+            "effective_signal_ratio": gate.get("effective_signal_ratio"),
+            "valid_decision_ratio": gate.get("valid_decision_ratio", gate.get("effective_signal_ratio")),
+            "facts_only": True,
+        }
+        if status != "ok":
+            insufficient_traders.append(trader_type)
+    return {
+        "status": "ok" if by_trader and not insufficient_traders else "insufficient",
+        "by_trader": by_trader,
+        "insufficient_traders": insufficient_traders,
+        "facts_only": True,
+    }
+
+
+def _load_effective_25d_evidence_from_replay_item(
+    *,
+    replay_item: Mapping[str, object],
+    trader_types: list[str],
+) -> JsonDict:
+    existing = _dict_value_or_empty(replay_item, "effective_25d_evidence")
+    if _dict_value_or_empty(existing, "by_trader"):
+        return existing
+    artifacts = _dict_value_or_empty(replay_item, "artifacts")
+    for key in ("research_snapshot", "history"):
+        path_text = str(artifacts.get(key) or "").strip()
+        if not path_text:
+            continue
+        report = _read_json_dict(Path(path_text))
+        if report:
+            return _summarize_effective_25d_evidence(
+                offline_eval_report=report,
+                trader_types=trader_types,
+            )
+    return _summarize_effective_25d_evidence(
+        offline_eval_report={},
+        trader_types=trader_types,
+    )
+
+
+def _apply_effective_25d_evidence_qualification(
+    *,
+    qualification: Mapping[str, object],
+    evidence: Mapping[str, object],
+) -> JsonDict:
+    out = dict(qualification)
+    if not bool(out.get("required_for_replace_decision")):
+        return out
+    if not bool(out.get("can_be_used_for_replace_decision")):
+        return out
+    if str(evidence.get("status") or "").strip().lower() == "ok":
+        return out
+    out["status"] = "insufficient_effective_25d_evidence"
+    out["can_be_used_for_replace_decision"] = False
+    out["reason"] = "current_fair25d_requires_effective_25d_evidence"
+    out["effective_25d_evidence"] = dict(evidence)
     return out
 
 
@@ -2043,15 +2134,18 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                 resumed = resumed_items.get(str(window_end))
                 if isinstance(resumed, dict):
                     resume_hits += 1
-                    replay_items.append(
-                        {
-                            "window_end": str(window_end),
-                            "status": str(resumed.get("status") or "ok"),
-                            "summary": resumed.get("summary"),
-                            "artifacts": _dict_or_empty(resumed.get("artifacts")),
-                            "resumed": True,
-                        }
+                    resumed_item: JsonDict = {
+                        "window_end": str(window_end),
+                        "status": str(resumed.get("status") or "ok"),
+                        "summary": resumed.get("summary"),
+                        "artifacts": _dict_or_empty(resumed.get("artifacts")),
+                        "resumed": True,
+                    }
+                    resumed_item["effective_25d_evidence"] = _load_effective_25d_evidence_from_replay_item(
+                        replay_item=resumed_item,
+                        trader_types=trader_types,
                     )
+                    replay_items.append(resumed_item)
                     runtime_state["phase"] = "offline_eval_replay"
                     runtime_state["progress"] = {
                         "completed_windows": int(index),
@@ -2099,6 +2193,10 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                             "status": str(report.get("status") or "ok"),
                             "summary": report.get("summary"),
                             "artifacts": report_artifacts,
+                            "effective_25d_evidence": _summarize_effective_25d_evidence(
+                                offline_eval_report=report,
+                                trader_types=trader_types,
+                            ),
                             "resumed": False,
                         }
                     )
@@ -2131,6 +2229,20 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                 "resume_hits": int(resume_hits),
                 "facts_only": True,
             }
+            current_qualification = _dict_value_or_empty(
+                results_payload,
+                "fairness_window_qualification",
+            )
+            if bool(current_qualification.get("required_for_replace_decision")):
+                latest_item = replay_items[-1] if replay_items else {}
+                latest_evidence = _load_effective_25d_evidence_from_replay_item(
+                    replay_item=latest_item,
+                    trader_types=trader_types,
+                )
+                results_payload["fairness_window_qualification"] = _apply_effective_25d_evidence_qualification(
+                    qualification=current_qualification,
+                    evidence=latest_evidence,
+                )
             if any(str(item.get("status") or "").lower() == "error" for item in replay_items):
                 out["status"] = "partial_error"
             if request.refresh_derived and request.write_reports:

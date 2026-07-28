@@ -32,7 +32,7 @@ from .scheduler_task_registry import SchedulerTaskRegistry
 from .scheduler_task_state_service import SchedulerTaskStateService
 from .scheduler_workflow_factory import SchedulerWorkflowFactory
 from .state_store import DataUpdateTask
-from .task_defs import DataUpdateTaskType, TaskPriority
+from .task_defs import RESEARCH_IOFAST_TASK_METADATA, DataUpdateTaskType, TaskPriority
 
 if TYPE_CHECKING:
     from .scheduler_task_state_service import _SchedulerTaskStateHost
@@ -772,6 +772,7 @@ class DataUpdateSchedulerCoreMixin:
             self.create_task(
                 task_type,
                 metadata={
+                    **RESEARCH_IOFAST_TASK_METADATA,
                     "schedule_job_id": str(job_id),
                     "horizons": [25],
                     "max_stale_trading_days": 3,

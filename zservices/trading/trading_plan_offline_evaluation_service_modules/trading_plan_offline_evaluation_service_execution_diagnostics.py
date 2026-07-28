@@ -749,6 +749,7 @@ def extract_execution_diagnostics(
     signals_by_date: Mapping[str, object],
     window_end: str,
     formal_action_days_by_date: Mapping[str, object] | None = None,
+    valid_decision_days_by_date: Mapping[str, object] | None = None,
 ) -> JsonDict:
     """从 engine 输出 + 输入 signals 汇总“可交易性/成本/订单拒绝原因”等事实字段（facts-only）。"""
     portfolio_history = result.get("portfolio_history")
@@ -841,7 +842,8 @@ def extract_execution_diagnostics(
 
     # signals window summary (facts-only)
     per_day_nonzero: list[int] = []
-    per_day_effective_signal: list[bool] = []
+    per_day_non_hold_action: list[bool] = []
+    per_day_valid_decision: list[bool] = []
     per_day_explicit_exit: list[bool] = []
     per_day_final_order_action: list[bool] = []
     per_day_sum_w: list[float] = []
@@ -851,7 +853,8 @@ def extract_execution_diagnostics(
         nonzero = 0
         sum_w = 0.0
         has_final_order_action = bool((formal_action_days_by_date or {}).get(str(_day)))
-        has_effective_signal = bool(has_final_order_action)
+        has_non_hold_action = bool(has_final_order_action)
+        has_valid_decision = bool((valid_decision_days_by_date or {}).get(str(_day)))
         has_explicit_exit = False
         for row in sigs:
             if not isinstance(row, Mapping):
@@ -863,28 +866,34 @@ def extract_execution_diagnostics(
             if w > 0.0:
                 nonzero += 1
                 sum_w += float(w)
-                has_effective_signal = True
+                has_non_hold_action = True
+                has_valid_decision = True
                 continue
             signal_action = str(row.get("signal_action") or "").strip().lower()
             if signal_action in _EXPLICIT_EXIT_ACTIONS:
-                has_effective_signal = True
+                has_non_hold_action = True
+                has_valid_decision = True
                 has_explicit_exit = True
         per_day_nonzero.append(int(nonzero))
-        per_day_effective_signal.append(bool(has_effective_signal))
+        per_day_non_hold_action.append(bool(has_non_hold_action))
+        per_day_valid_decision.append(bool(has_valid_decision or has_non_hold_action))
         per_day_explicit_exit.append(bool(has_explicit_exit))
         per_day_final_order_action.append(bool(has_final_order_action))
         per_day_sum_w.append(float(sum_w))
 
     n = float(max(1, len(per_day_nonzero)))
-    # A zero target with an explicit exit/reduce action is a formal decision, not
-    # an idle day. Keep exposure statistics positive-target-only, but let fair25d
-    # evidence count both entry/hold and explicit risk-exit decisions.
-    days_with_any_signal = int(sum(1 for active in per_day_effective_signal if active))
+    # Trade activity and model-decision coverage are intentionally distinct. A
+    # ready RL serving pass that chooses all-hold is still an observable decision;
+    # it must not be relabelled as a plan/data gap merely because it emits no order.
+    days_with_any_signal = int(sum(1 for active in per_day_non_hold_action if active))
+    days_with_valid_decision = int(sum(1 for active in per_day_valid_decision if active))
     days_with_explicit_exit_signal = int(sum(1 for active in per_day_explicit_exit if active))
     days_with_final_order_action = int(sum(1 for active in per_day_final_order_action if active))
     signals_window = {
         "days_total": int(len(per_day_nonzero)),
         "days_with_any_signal": int(days_with_any_signal),
+        "days_with_non_hold_action": int(days_with_any_signal),
+        "days_with_valid_decision": int(days_with_valid_decision),
         "days_with_explicit_exit_signal": int(days_with_explicit_exit_signal),
         "days_with_final_order_action": int(days_with_final_order_action),
         "avg_nonzero_count": float(sum(per_day_nonzero)) / n,

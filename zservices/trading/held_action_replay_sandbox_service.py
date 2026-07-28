@@ -152,7 +152,10 @@ def _build_paper_diagnostics_summary(paper_payload: Mapping[str, object]) -> Jso
         root_cause_tags.append("trade_history_empty")
     if portfolio_positions_nonzero_days == 0:
         root_cause_tags.append("portfolio_never_held")
-    if _safe_int(signals_window.get("days_with_any_signal")) <= 1 and (
+    valid_decision_days = _safe_int(
+        signals_window.get("days_with_valid_decision", signals_window.get("days_with_any_signal"))
+    )
+    if _safe_int(signals_window.get("days_with_any_signal")) <= 1 and valid_decision_days <= 1 and (
         int(len(trade_history)) == 0 or portfolio_positions_nonzero_days == 0
     ):
         root_cause_tags.append("signals_concentrated_or_sparse")
@@ -172,6 +175,7 @@ def _build_paper_diagnostics_summary(paper_payload: Mapping[str, object]) -> Jso
         "order_count": int(len(order_history)),
         "signals_days_total": _safe_int(signals_window.get("days_total")),
         "signals_days_with_any_signal": _safe_int(signals_window.get("days_with_any_signal")),
+        "signals_days_with_valid_decision": valid_decision_days,
         "signals_last_day_nonzero_count": _safe_int(signals_last_day.get("nonzero_count")),
         "avg_cash_ratio": _safe_float(cash_utilization.get("avg_cash_ratio"), 0.0),
         "avg_invested_ratio": _safe_float(cash_utilization.get("avg_invested_ratio"), 0.0),
@@ -182,7 +186,7 @@ def _build_paper_diagnostics_summary(paper_payload: Mapping[str, object]) -> Jso
         "headline": (
             f"paper窗口 {str(plan_coverage.get('window_start') or '')}→"
             f"{str(plan_coverage.get('window_end') or str(paper_payload.get('window_end') or ''))}，"
-            f"信号日 {_safe_int(signals_window.get('days_with_any_signal'))}/"
+            f"非hold活跃日 {_safe_int(signals_window.get('days_with_any_signal'))}/"
             f"{_safe_int(signals_window.get('days_total'))}，"
             f"成交 {int(len(trade_history))} 笔，"
             f"持仓非空日 {int(portfolio_positions_nonzero_days)} 天"

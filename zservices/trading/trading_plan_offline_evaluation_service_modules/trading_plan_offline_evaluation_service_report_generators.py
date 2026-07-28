@@ -321,6 +321,26 @@ def _int_or_zero(value: object) -> int:
         return 0
 
 
+def _has_complete_rl_serving_decision(plan_payload: Mapping[str, object]) -> bool:
+    """Return whether a recorded plan proves every selected RL slot received a decision."""
+    diagnostics = _dict_or_empty(plan_payload.get("diagnostics"))
+    trader_diagnostics = _dict_or_empty(diagnostics.get("trader"))
+    serving_summary = _dict_or_empty(trader_diagnostics.get("rl_serving_summary"))
+    action_counts = _dict_or_empty(serving_summary.get("action_counts"))
+    action_row_count = sum(
+        _int_or_zero(action_counts.get(action_name))
+        for action_name in ("buy", "reduce", "sell", "hold")
+    )
+    selected_slot_count = _int_or_zero(
+        _dict_or_empty(serving_summary.get("projection")).get("selected_ranked_symbol_count")
+    )
+    return bool(
+        str(serving_summary.get("status") or "").strip().lower() == "ready"
+        and selected_slot_count > 0
+        and action_row_count >= selected_slot_count
+    )
+
+
 def _build_effective_fair25d_evidence_gate(
     *,
     horizon: int,
@@ -345,12 +365,17 @@ def _build_effective_fair25d_evidence_gate(
     diag = _dict_or_empty(cand.get("execution_diagnostics"))
     signals_window = _dict_or_empty(diag.get("signals_window"))
     days_total = _int_or_zero(signals_window.get("days_total") or diag.get("portfolio_days"))
-    days_with_signal = _int_or_zero(signals_window.get("days_with_any_signal"))
+    days_with_non_hold_action = _int_or_zero(signals_window.get("days_with_any_signal"))
+    days_with_decision = _int_or_zero(
+        signals_window.get("days_with_valid_decision")
+        if "days_with_valid_decision" in signals_window
+        else days_with_non_hold_action
+    )
     min_days = min(int(_FAIR25D_MIN_EFFECTIVE_SIGNAL_DAYS), max(0, days_total))
-    ratio = float(days_with_signal) / float(days_total) if days_total > 0 else 0.0
+    ratio = float(days_with_decision) / float(days_total) if days_total > 0 else 0.0
     coverage = _float_or_none(plan_coverage_ratio)
     coverage_ok = coverage is not None and float(coverage) >= 0.999
-    signal_days_ok = days_total >= 25 and days_with_signal >= min_days
+    signal_days_ok = days_total >= 25 and days_with_decision >= min_days
     signal_ratio_ok = ratio >= float(_FAIR25D_MIN_EFFECTIVE_SIGNAL_RATIO)
 
     status = "ok" if coverage_ok and signal_days_ok and signal_ratio_ok else "insufficient"
@@ -369,8 +394,11 @@ def _build_effective_fair25d_evidence_gate(
         "horizon": int(horizon),
         "plan_coverage_ratio": coverage,
         "days_total": int(days_total),
-        "days_with_any_signal": int(days_with_signal),
+        "days_with_any_signal": int(days_with_non_hold_action),
+        "days_with_non_hold_action": int(days_with_non_hold_action),
+        "days_with_valid_decision": int(days_with_decision),
         "effective_signal_ratio": float(ratio),
+        "valid_decision_ratio": float(ratio),
         "min_effective_signal_days": int(min_days),
         "min_effective_signal_ratio": float(_FAIR25D_MIN_EFFECTIVE_SIGNAL_RATIO),
         "trade_days": diag.get("trade_days"),
@@ -893,6 +921,7 @@ def generate_paper_trading_last_report(
     signals_by_date: dict[str, JsonRows] = {}
     raw_signals_by_date: dict[str, JsonRows] = {}
     execution_meta_by_date: dict[str, JsonDict] = {}
+    valid_decision_days_by_date: dict[str, bool] = {}
     uni_syms: list[str] = []
     missing_days: list[str] = []
     carried_forward_days: list[str] = []
@@ -922,6 +951,7 @@ def generate_paper_trading_last_report(
             continue
         sig_list = _svc_helper("_extract_signals_list")(payload)
         orders_list = _svc_helper("_extract_orders_list")(payload)
+        valid_decision_days_by_date[d] = _has_complete_rl_serving_decision(payload)
         raw_signals_by_date[d] = list(sig_list)
         s_engine = _svc_helper("_signals_to_engine_format")(sig_list)
         full_signals, tracked_symbols = _svc_helper("_expand_replay_signals_with_zero_targets")(
@@ -1759,6 +1789,7 @@ def generate_trading_plan_offline_evaluation_report(
             signals_by_date_held_add_experiment: dict[str, JsonRows] = {}
             orders_by_plan_day: dict[str, JsonRows] = {}
             execution_meta_by_date: dict[str, JsonDict] = {}
+            valid_decision_days_by_date: dict[str, bool] = {}
             tracked_symbols_candidate: set[str] = set()
             tracked_symbols_governed: set[str] = set()
             tracked_symbols_held_add_experiment: set[str] = set()
@@ -1780,6 +1811,7 @@ def generate_trading_plan_offline_evaluation_report(
                     continue
                 sig_list = _svc_helper("_extract_signals_list")(payload)
                 orders_list = _svc_helper("_extract_orders_list")(payload)
+                valid_decision_days_by_date[d] = _has_complete_rl_serving_decision(payload)
                 orders_by_plan_day[d] = [dict(row) for row in orders_list]
                 s_engine = _svc_helper("_signals_to_engine_format")(sig_list)
                 full_signals, tracked_symbols_candidate = _svc_helper("_expand_replay_signals_with_zero_targets")(
@@ -2129,6 +2161,7 @@ def generate_trading_plan_offline_evaluation_report(
                 sbd: dict[str, JsonRows],
                 execution_meta: Mapping[str, Mapping[str, object]],
                 formal_action_days: Mapping[str, object],
+                valid_decision_days: Mapping[str, object],
                 trajectory_label: str = "",
                 days_local: tuple[str, ...] = tuple(days2),
                 window_start_local: str = str(window_start),
@@ -2158,6 +2191,7 @@ def generate_trading_plan_offline_evaluation_report(
                         signals_by_date=sbd,
                         window_end=window_end_local,
                         formal_action_days_by_date=formal_action_days,
+                        valid_decision_days_by_date=valid_decision_days,
                     )
                     rolling_20d_payload = _svc_helper("_build_rolling_20d_profitability_from_daily_returns")(
                         daily_returns=daily_returns,
@@ -2237,6 +2271,7 @@ def generate_trading_plan_offline_evaluation_report(
                     sbd=signals_by_date,
                     execution_meta=execution_meta_by_date,
                     formal_action_days=formal_action_days_by_date,
+                    valid_decision_days=valid_decision_days_by_date,
                     trajectory_label="candidate",
                 )
             else:

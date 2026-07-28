@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, cast
 
@@ -108,6 +109,7 @@ def test_create_scheduled_task_fair25d_baseline_refresh_uses_offline_eval_task(
     from zservices.jobs.data_update_scheduler import scheduler_core_mixin as core_mixin
 
     monkeypatch.setattr(core_mixin, "is_daily_scheduler_enabled", lambda: True)
+    monkeypatch.chdir(tmp_path)
     scheduler = DataUpdateScheduler(
         config=DataUpdateSchedulerConfig(history_dir=str(tmp_path / "history")),
     )
@@ -115,13 +117,19 @@ def test_create_scheduled_task_fair25d_baseline_refresh_uses_offline_eval_task(
     scheduler._create_scheduled_task("trading_plan_fair25d_baseline_refresh")
 
     queue = cast(Any, scheduler).task_queues[TaskPriority.NORMAL]
-    assert len(queue) == 1
-    task = queue[0]
-    assert task.task_type.value == "trading_plan_offline_eval"
-    assert task.metadata["schedule_job_id"] == "trading_plan_fair25d_baseline_refresh"
-    assert task.metadata["horizons"] == [25]
-    assert task.metadata["research_initial_cash"] == 200000.0
-    assert task.metadata["task_timeout_seconds"] == 7200
+    assert not queue
+    job_paths = list((tmp_path / "runtime_data" / "research_runner" / "jobs").glob("*.json"))
+    assert len(job_paths) == 1
+    job = json.loads(job_paths[0].read_text(encoding="utf-8"))
+    task = cast(dict[str, object], job["task"])
+    metadata = cast(dict[str, object], task["metadata"])
+    assert task["task_type"] == "trading_plan_offline_eval"
+    assert metadata["schedule_job_id"] == "trading_plan_fair25d_baseline_refresh"
+    assert metadata["horizons"] == [25]
+    assert metadata["research_initial_cash"] == 200000.0
+    assert metadata["task_timeout_seconds"] == 7200
+    assert metadata["execution_lane"] == "research_iofast"
+    assert metadata["preferred_container"] == "scheduler_iofast"
 
 
 def test_create_scheduled_task_distribution_t_track_pre_open_adjustment_enqueues_formal_active_export(

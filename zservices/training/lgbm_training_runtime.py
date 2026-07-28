@@ -725,7 +725,11 @@ def _build_lgbm_ranker_formal_context() -> JsonDict:
     }
 
 
-def _normalize_exact_split_date_ranges(value: Mapping[str, object] | None) -> JsonDict:
+def _normalize_exact_split_date_ranges(
+    value: Mapping[str, object] | None,
+    *,
+    allow_overlapping_for_fact_cache_seed: bool = False,
+) -> JsonDict:
     if value is None:
         return {}
     raw = _dict_or_empty(value)
@@ -749,7 +753,10 @@ def _normalize_exact_split_date_ranges(value: Mapping[str, object] | None) -> Js
     train = _dict_or_empty(normalized.get("train"))
     val = _dict_or_empty(normalized.get("val"))
     test = _dict_or_empty(normalized.get("test"))
-    if str(train.get("end") or "") >= str(val.get("start") or "") or str(val.get("end") or "") >= str(test.get("start") or ""):
+    if not allow_overlapping_for_fact_cache_seed and (
+        str(train.get("end") or "") >= str(val.get("start") or "")
+        or str(val.get("end") or "") >= str(test.get("start") or "")
+    ):
         raise ValueError("exact_split_date_ranges_must_be_strictly_ordered")
     return normalized
 
@@ -781,9 +788,13 @@ def _apply_exact_split_date_ranges_to_window(
     *,
     window_cfg: Mapping[str, object],
     exact_split_date_ranges: Mapping[str, object],
+    allow_overlapping_for_fact_cache_seed: bool = False,
 ) -> JsonDict:
     out = _dict_or_empty(window_cfg)
-    normalized = _normalize_exact_split_date_ranges(exact_split_date_ranges)
+    normalized = _normalize_exact_split_date_ranges(
+        exact_split_date_ranges,
+        allow_overlapping_for_fact_cache_seed=allow_overlapping_for_fact_cache_seed,
+    )
     if not normalized:
         return out
     for split in ("train", "val", "test"):
@@ -803,9 +814,17 @@ def _resolve_dataset_embargo_trading_days(
     *,
     embargo_days: int,
     exact_split_date_ranges: Mapping[str, object],
+    allow_overlapping_for_fact_cache_seed: bool = False,
 ) -> int:
     """Avoid purging the already-separated validation week a second time."""
-    return 0 if _normalize_exact_split_date_ranges(exact_split_date_ranges) else max(0, int(embargo_days))
+    return (
+        0
+        if _normalize_exact_split_date_ranges(
+            exact_split_date_ranges,
+            allow_overlapping_for_fact_cache_seed=allow_overlapping_for_fact_cache_seed,
+        )
+        else max(0, int(embargo_days))
+    )
 
 
 def _shift_calendar_months(value: date, months: int) -> date:
@@ -1092,6 +1111,100 @@ def _prequential_missing_test_metric_reasons(
     return missing
 
 
+def _build_prequential_weekly_oos_fold_context(
+    *,
+    trading_days: Sequence[str],
+    label_lookahead_trading_days: int,
+    candidate_train_months: int,
+    incumbent_train_months: int,
+    comparison_mode: str,
+) -> tuple[list[JsonDict], list[JsonDict], JsonDict, str] | JsonDict:
+    """Resolve one OOS group's strict folds plus its broader reusable fact range."""
+
+    try:
+        if comparison_mode == _PREQUENTIAL_COMPARISON_MODE_WEEKLY_REFRESH:
+            refresh_plan = _build_prequential_weekly_fold_plan(
+                trading_days=trading_days,
+                label_lookahead_trading_days=int(label_lookahead_trading_days),
+                train_window_months=int(candidate_train_months),
+                fold_count=5,
+            )
+            candidate_fold_plan: list[JsonDict] = []
+            incumbent_fold_plan: list[JsonDict] = []
+            for fold_number, (prior_fold, raw_candidate_fold) in enumerate(
+                zip(refresh_plan[:-1], refresh_plan[1:], strict=True),
+                start=1,
+            ):
+                candidate_fold = dict(raw_candidate_fold)
+                candidate_fold["fold_number"] = int(fold_number)
+                candidate_fold_plan.append(candidate_fold)
+                held_fold = dict(candidate_fold)
+                held_fold["exact_split_date_ranges"] = _build_prior_week_hold_split_ranges(
+                    prior_fold=prior_fold,
+                    candidate_fold=candidate_fold,
+                )
+                held_fold["held_training_anchor"] = {
+                    "fold_number": int(prior_fold.get("fold_number") or 0),
+                    "train_end": str(
+                        _dict_or_empty(
+                            _dict_or_empty(prior_fold.get("exact_split_date_ranges")).get("train")
+                        ).get("end")
+                        or ""
+                    ),
+                }
+                incumbent_fold_plan.append(held_fold)
+        else:
+            candidate_fold_plan = _build_prequential_weekly_fold_plan(
+                trading_days=trading_days,
+                label_lookahead_trading_days=int(label_lookahead_trading_days),
+                train_window_months=int(candidate_train_months),
+            )
+            incumbent_fold_plan = _build_prequential_weekly_fold_plan(
+                trading_days=trading_days,
+                label_lookahead_trading_days=int(label_lookahead_trading_days),
+                train_window_months=int(incumbent_train_months),
+            )
+    except (TypeError, ValueError) as exc:
+        return {"status": "blocked", "reason": f"prequential_oos_fold_plan_invalid:{exc}"}
+    if len(candidate_fold_plan) != len(incumbent_fold_plan):
+        return {"status": "blocked", "reason": "prequential_oos_fold_count_mismatch"}
+
+    canonical_split_ranges_by_fold: list[JsonDict] = []
+    for candidate_fold, incumbent_fold in zip(candidate_fold_plan, incumbent_fold_plan, strict=True):
+        candidate_split_ranges = _dict_or_empty(candidate_fold.get("exact_split_date_ranges"))
+        incumbent_split_ranges = _dict_or_empty(incumbent_fold.get("exact_split_date_ranges"))
+        if not candidate_split_ranges or not incumbent_split_ranges:
+            return {"status": "blocked", "reason": "prequential_oos_fold_payload_invalid"}
+        candidate_val = _dict_or_empty(candidate_split_ranges.get("val"))
+        incumbent_val = _dict_or_empty(incumbent_split_ranges.get("val"))
+        candidate_test = _dict_or_empty(candidate_split_ranges.get("test"))
+        incumbent_test = _dict_or_empty(incumbent_split_ranges.get("test"))
+        same_exam_ranges = candidate_val == incumbent_val and candidate_test == incumbent_test
+        same_training_ranges = _dict_or_empty(candidate_split_ranges.get("train")) == _dict_or_empty(
+            incumbent_split_ranges.get("train")
+        )
+        if not same_exam_ranges or (
+            comparison_mode == _PREQUENTIAL_COMPARISON_MODE_RECIPE_DELTA and not same_training_ranges
+        ):
+            return {"status": "blocked", "reason": "prequential_oos_exam_window_mismatch"}
+        canonical_split_ranges_by_fold.extend([dict(candidate_split_ranges), dict(incumbent_split_ranges)])
+
+    prequential_fact_ranges: JsonDict = {}
+    for split in ("train", "val", "test"):
+        boundaries = [_dict_or_empty(ranges.get(split)) for ranges in canonical_split_ranges_by_fold]
+        starts = [str(boundary.get("start") or "") for boundary in boundaries]
+        ends = [str(boundary.get("end") or "") for boundary in boundaries]
+        if not starts or not ends or any(not value for value in [*starts, *ends]):
+            return {"status": "blocked", "reason": "prequential_oos_fold_payload_invalid"}
+        prequential_fact_ranges[split] = {"start": min(starts), "end": max(ends)}
+    shared_dataset_source_start = str(
+        _dict_or_empty(prequential_fact_ranges.get("train")).get("start") or ""
+    )
+    if not shared_dataset_source_start:
+        return {"status": "blocked", "reason": "prequential_oos_shared_source_start_missing"}
+    return candidate_fold_plan, incumbent_fold_plan, prequential_fact_ranges, shared_dataset_source_start
+
+
 def build_prequential_weekly_oos_evidence(
     *,
     runtime_dir: Path,
@@ -1168,88 +1281,16 @@ def build_prequential_weekly_oos_evidence(
         incumbent.get("train_window_months"),
         int(STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS),
     )
-    try:
-        if resolved_comparison_mode == _PREQUENTIAL_COMPARISON_MODE_WEEKLY_REFRESH:
-            refresh_plan = _build_prequential_weekly_fold_plan(
-                trading_days=trading_days,
-                label_lookahead_trading_days=int(label_lookahead_trading_days),
-                train_window_months=int(candidate_train_months),
-                fold_count=5,
-            )
-            candidate_fold_plan = []
-            incumbent_fold_plan = []
-            for fold_number, (prior_fold, raw_candidate_fold) in enumerate(
-                zip(refresh_plan[:-1], refresh_plan[1:], strict=True),
-                start=1,
-            ):
-                candidate_fold = dict(raw_candidate_fold)
-                candidate_fold["fold_number"] = int(fold_number)
-                candidate_fold_plan.append(candidate_fold)
-                held_fold = dict(candidate_fold)
-                held_fold["exact_split_date_ranges"] = _build_prior_week_hold_split_ranges(
-                    prior_fold=prior_fold,
-                    candidate_fold=candidate_fold,
-                )
-                held_fold["held_training_anchor"] = {
-                    "fold_number": int(prior_fold.get("fold_number") or 0),
-                    "train_end": str(
-                        _dict_or_empty(
-                            _dict_or_empty(prior_fold.get("exact_split_date_ranges")).get("train")
-                        ).get("end")
-                        or ""
-                    ),
-                }
-                incumbent_fold_plan.append(held_fold)
-        else:
-            candidate_fold_plan = _build_prequential_weekly_fold_plan(
-                trading_days=trading_days,
-                label_lookahead_trading_days=int(label_lookahead_trading_days),
-                train_window_months=int(candidate_train_months),
-            )
-            incumbent_fold_plan = _build_prequential_weekly_fold_plan(
-                trading_days=trading_days,
-                label_lookahead_trading_days=int(label_lookahead_trading_days),
-                train_window_months=int(incumbent_train_months),
-            )
-    except (TypeError, ValueError) as exc:
-        return {"status": "blocked", "reason": f"prequential_oos_fold_plan_invalid:{exc}"}
-    if len(candidate_fold_plan) != len(incumbent_fold_plan):
-        return {"status": "blocked", "reason": "prequential_oos_fold_count_mismatch"}
-
-    canonical_split_ranges_by_fold: list[JsonDict] = []
-    for candidate_fold, incumbent_fold in zip(candidate_fold_plan, incumbent_fold_plan, strict=True):
-        candidate_split_ranges = _dict_or_empty(candidate_fold.get("exact_split_date_ranges"))
-        incumbent_split_ranges = _dict_or_empty(incumbent_fold.get("exact_split_date_ranges"))
-        if not candidate_split_ranges or not incumbent_split_ranges:
-            return {"status": "blocked", "reason": "prequential_oos_fold_payload_invalid"}
-        candidate_val = _dict_or_empty(candidate_split_ranges.get("val"))
-        incumbent_val = _dict_or_empty(incumbent_split_ranges.get("val"))
-        candidate_test = _dict_or_empty(candidate_split_ranges.get("test"))
-        incumbent_test = _dict_or_empty(incumbent_split_ranges.get("test"))
-        same_exam_ranges = candidate_val == incumbent_val and candidate_test == incumbent_test
-        same_training_ranges = _dict_or_empty(candidate_split_ranges.get("train")) == _dict_or_empty(
-            incumbent_split_ranges.get("train")
-        )
-        if not same_exam_ranges or (
-            resolved_comparison_mode == _PREQUENTIAL_COMPARISON_MODE_RECIPE_DELTA
-            and not same_training_ranges
-        ):
-            return {"status": "blocked", "reason": "prequential_oos_exam_window_mismatch"}
-        canonical_split_ranges_by_fold.extend([dict(candidate_split_ranges), dict(incumbent_split_ranges)])
-
-    prequential_fact_ranges: JsonDict = {}
-    for split in ("train", "val", "test"):
-        boundaries = [_dict_or_empty(ranges.get(split)) for ranges in canonical_split_ranges_by_fold]
-        starts = [str(boundary.get("start") or "") for boundary in boundaries]
-        ends = [str(boundary.get("end") or "") for boundary in boundaries]
-        if not starts or not ends or any(not value for value in [*starts, *ends]):
-            return {"status": "blocked", "reason": "prequential_oos_fold_payload_invalid"}
-        prequential_fact_ranges[split] = {"start": min(starts), "end": max(ends)}
-    shared_dataset_source_start = str(
-        _dict_or_empty(prequential_fact_ranges.get("train")).get("start") or ""
+    fold_context = _build_prequential_weekly_oos_fold_context(
+        trading_days=trading_days,
+        label_lookahead_trading_days=int(label_lookahead_trading_days),
+        candidate_train_months=int(candidate_train_months),
+        incumbent_train_months=int(incumbent_train_months),
+        comparison_mode=resolved_comparison_mode,
     )
-    if not shared_dataset_source_start:
-        return {"status": "blocked", "reason": "prequential_oos_shared_source_start_missing"}
+    if isinstance(fold_context, dict):
+        return fold_context
+    candidate_fold_plan, incumbent_fold_plan, prequential_fact_ranges, shared_dataset_source_start = fold_context
 
     runner = train_runner or _train_lgbm_ranker_models_from_ssot_daily_snapshots
     evidence_root = Path(runtime_dir) / "stock_selector_prequential_oos" / str(evidence_id)
@@ -1265,9 +1306,11 @@ def build_prequential_weekly_oos_evidence(
         exact_split_date_ranges=dict(prequential_fact_ranges),
         shared_dataset_cache_run_id=fact_cache_seed_run_id,
         shared_dataset_source_start_yyyymmdd=shared_dataset_source_start.replace("-", ""),
+        allow_overlapping_exact_split_ranges_for_fact_cache_seed=True,
         **incumbent,
     )
     if not bool(fact_cache_seed_result.get("success")):
+        fact_cache_seed_error = str(fact_cache_seed_result.get("error") or "fact_cache_seed_failed")
         return {
             "status": "blocked",
             "reason": "prequential_oos_fact_cache_seed_failed",
@@ -1277,6 +1320,7 @@ def build_prequential_weekly_oos_evidence(
                 "exact_split_date_ranges": dict(prequential_fact_ranges),
                 "shared_dataset_source_start": shared_dataset_source_start,
                 "success": False,
+                "error": fact_cache_seed_error,
             },
         }
     fold_rows: JsonRows = []
@@ -1528,6 +1572,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     deployment_refit_all_mature_splits: bool = False,
     shared_dataset_cache_run_id: str | None = None,
     shared_dataset_source_start_yyyymmdd: str | None = None,
+    allow_overlapping_exact_split_ranges_for_fact_cache_seed: bool = False,
     stock_behavior_allow_refresh: bool = True,
 ) -> JsonDict:
     """从 stock_daily/daily SSOT 以唯一正式 6m 配方重建历史截面并训练 LGBMRanker。"""
@@ -1614,7 +1659,12 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     if mx is None:
         return {"success": False, "error": "lgbm_training_max_date_missing", "models": []}
     try:
-        normalized_exact_split_ranges = _normalize_exact_split_date_ranges(exact_split_date_ranges)
+        normalized_exact_split_ranges = _normalize_exact_split_date_ranges(
+            exact_split_date_ranges,
+            allow_overlapping_for_fact_cache_seed=bool(
+                allow_overlapping_exact_split_ranges_for_fact_cache_seed
+            ),
+        )
         normalized_exact_split_ranges_by_trader = _normalize_exact_split_date_ranges_by_trader(
             exact_split_date_ranges_by_trader,
             trader_types=trader_types,
@@ -1634,6 +1684,9 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             window_cfg = _apply_exact_split_date_ranges_to_window(
                 window_cfg=window_cfg,
                 exact_split_date_ranges=normalized_exact_split_ranges,
+                allow_overlapping_for_fact_cache_seed=bool(
+                    allow_overlapping_exact_split_ranges_for_fact_cache_seed
+                ),
             )
         source_start = str(shared_dataset_source_start_yyyymmdd or "").strip()
         if source_start:
@@ -1963,6 +2016,9 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             trader_window_cfg = _apply_exact_split_date_ranges_to_window(
                 window_cfg=trader_window_cfg,
                 exact_split_date_ranges=trader_exact_split_ranges,
+                allow_overlapping_for_fact_cache_seed=bool(
+                    allow_overlapping_exact_split_ranges_for_fact_cache_seed
+                ),
             )
 
         # K7 windows (month-based) + test end clamped to local max date.
@@ -2003,10 +2059,16 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             val_date_end=str(_dict_or_empty(trader_exact_split_ranges.get("val")).get("end") or ""),
             test_date_start=str(_dict_or_empty(trader_exact_split_ranges.get("test")).get("start") or ""),
             test_date_end=str(_dict_or_empty(trader_exact_split_ranges.get("test")).get("end") or ""),
+            allow_overlapping_exact_split_ranges_for_fact_cache_seed=bool(
+                allow_overlapping_exact_split_ranges_for_fact_cache_seed
+            ),
             feature_warmup_trading_days=max(0, int(feature_warmup_trading_days)),
             embargo_trading_days=_resolve_dataset_embargo_trading_days(
                 embargo_days=int(embargo_days),
                 exact_split_date_ranges=trader_exact_split_ranges,
+                allow_overlapping_for_fact_cache_seed=bool(
+                    allow_overlapping_exact_split_ranges_for_fact_cache_seed
+                ),
             ),
             start_yyyymmdd=str(trader_window_cfg["start_yyyymmdd"]),
             end_yyyymmdd=str(trader_window_cfg["end_yyyymmdd"]),

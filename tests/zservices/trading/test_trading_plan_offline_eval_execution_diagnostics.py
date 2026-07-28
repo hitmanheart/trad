@@ -94,6 +94,21 @@ def test_extract_execution_diagnostics_counts_final_order_action_without_relabel
     assert signals_window["days_with_final_order_action"] == 1
 
 
+def test_extract_execution_diagnostics_counts_ready_all_hold_as_valid_decision() -> None:
+    diag = _extract_execution_diagnostics(
+        result={"portfolio_history": [], "trade_history": [], "order_history": []},
+        signals_by_date={"2026-01-01": [], "2026-01-02": []},
+        valid_decision_days_by_date={"2026-01-01": True, "2026-01-02": True},
+        window_end="2026-01-02",
+    )
+
+    signals_window = diag.get("signals_window")
+    assert isinstance(signals_window, dict)
+    assert signals_window["days_with_any_signal"] == 0
+    assert signals_window["days_with_non_hold_action"] == 0
+    assert signals_window["days_with_valid_decision"] == 2
+
+
 def test_extract_execution_diagnostics_surfaces_lifecycle_and_adjustment_facts() -> None:
     result = {
         "portfolio_history": [

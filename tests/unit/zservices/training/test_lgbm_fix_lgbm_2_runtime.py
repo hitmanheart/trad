@@ -216,7 +216,11 @@ def test_exact_split_date_ranges_replace_month_window_dates() -> None:
 
 
 def test_exact_split_date_ranges_reject_missing_or_nonsequential_sections() -> None:
-    from zservices.training.lgbm_training_runtime import _normalize_exact_split_date_ranges
+    from zservices.training.lgbm_training_runtime import (
+        _apply_exact_split_date_ranges_to_window,
+        _normalize_exact_split_date_ranges,
+        _resolve_lgbm_train_window,
+    )
 
     with pytest.raises(ValueError, match="require_train_val_test_start_end"):
         _normalize_exact_split_date_ranges({"train": {"start": "2026-01-02", "end": "2026-06-30"}})
@@ -228,6 +232,28 @@ def test_exact_split_date_ranges_reject_missing_or_nonsequential_sections() -> N
                 "test": {"start": "2026-07-06", "end": "2026-07-10"},
             }
         )
+
+    fact_cache_seed_ranges = _normalize_exact_split_date_ranges(
+        {
+            "train": {"start": "2026-01-02", "end": "2026-06-30"},
+            "val": {"start": "2026-06-15", "end": "2026-07-03"},
+            "test": {"start": "2026-06-29", "end": "2026-07-10"},
+        },
+        allow_overlapping_for_fact_cache_seed=True,
+    )
+    assert fact_cache_seed_ranges["train"]["end"] == "2026-06-30"
+    fact_cache_seed_window = _apply_exact_split_date_ranges_to_window(
+        window_cfg=_resolve_lgbm_train_window(
+            max_month=202607,
+            max_date_yyyymmdd="20260720",
+            train_window_months=6,
+            val_window_months=1,
+            test_window_months=1,
+        ),
+        exact_split_date_ranges=fact_cache_seed_ranges,
+        allow_overlapping_for_fact_cache_seed=True,
+    )
+    assert fact_cache_seed_window["start_yyyymmdd"] == "20260102"
 
 
 def test_exact_prequential_split_does_not_repeat_fold_embargo_in_dataset() -> None:
@@ -404,11 +430,15 @@ def test_prequential_weekly_oos_evidence_marks_only_non_degraded_traders_promoti
     traders = ("stable", "trend", "opportunistic", "explorer")
     seen_cache_run_ids: dict[str, str] = {}
     seen_stock_behavior_allow_refresh: dict[str, bool] = {}
+    seen_seed_overlap_flags: dict[str, bool] = {}
 
     def _fake_train(**kwargs: object) -> dict[str, object]:
         job_id = str(kwargs["job_id"])
         seen_cache_run_ids[job_id] = str(kwargs["shared_dataset_cache_run_id"])
         seen_stock_behavior_allow_refresh[job_id] = bool(kwargs["stock_behavior_allow_refresh"])
+        seen_seed_overlap_flags[job_id] = bool(
+            kwargs.get("allow_overlapping_exact_split_ranges_for_fact_cache_seed", False)
+        )
         is_candidate = job_id.endswith("candidate")
         models: list[dict[str, object]] = []
         for trader in traders:
@@ -472,6 +502,12 @@ def test_prequential_weekly_oos_evidence_marks_only_non_degraded_traders_promoti
     seed_run_id = "preq_test__fact_cache_seed"
     assert seen_cache_run_ids[seed_run_id] == seed_run_id
     assert seen_stock_behavior_allow_refresh[seed_run_id] is False
+    assert seen_seed_overlap_flags[seed_run_id] is True
+    assert all(
+        not enabled
+        for job_id, enabled in seen_seed_overlap_flags.items()
+        if job_id != seed_run_id
+    )
     seed = _require_dict(evidence["prequential_fact_cache_seed"])
     assert seed["job_id"] == seed_run_id
     assert seed["success"] is True
@@ -528,6 +564,39 @@ def test_prequential_weekly_oos_evidence_marks_absent_test_metrics(tmp_path) -> 
     assert stable_summary["incumbent_missing_test_metric_reasons"] == ["missing_test_diagnostics"]
     first_fold = _require_dict(evidence["folds"][0])
     assert _require_dict(first_fold["candidate_missing_test_metrics_by_trader"])["stable"] == "missing_test_diagnostics"
+
+
+def test_prequential_weekly_oos_preserves_fact_cache_seed_error(tmp_path) -> None:
+    from zservices.training.lgbm_training_runtime import build_prequential_weekly_oos_evidence
+
+    trading_days: list[str] = []
+    cursor = date(2025, 10, 1)
+    while cursor <= date(2026, 7, 17):
+        if cursor.weekday() < 5:
+            trading_days.append(cursor.isoformat())
+        cursor += timedelta(days=1)
+
+    def _failed_seed(**kwargs: object) -> dict[str, object]:
+        assert str(kwargs["job_id"]).endswith("__fact_cache_seed")
+        return {"success": False, "error": "seed_dataset_integrity_failed", "models": []}
+
+    evidence = build_prequential_weekly_oos_evidence(
+        runtime_dir=tmp_path / "runtime",
+        model_dir=tmp_path / "models",
+        evidence_id="preq_seed_error",
+        trading_days=trading_days,
+        label_lookahead_trading_days=5,
+        candidate_recipe={"train_window_months": 6, "risk_adjusted_label": True},
+        incumbent_recipe={"train_window_months": 6},
+        trader_types=("stable",),
+        max_date_yyyymmdd="20260717",
+        train_runner=_failed_seed,
+    )
+
+    assert evidence["status"] == "blocked"
+    assert evidence["reason"] == "prequential_oos_fact_cache_seed_failed"
+    seed = _require_dict(evidence["fact_cache_seed"])
+    assert seed["error"] == "seed_dataset_integrity_failed"
 
 
 def test_prequential_weekly_oos_keeps_one_formal_training_window(tmp_path) -> None:

@@ -743,6 +743,9 @@ class SSOTRankerDatasetConfig:
     val_date_end: str = ""
     test_date_start: str = ""
     test_date_end: str = ""
+    # Only the shared fact-cache seed spans the union of fold ranges. Its
+    # temporary labels are discarded; every formal fold rebuilds strict splits.
+    allow_overlapping_exact_split_ranges_for_fact_cache_seed: bool = False
     feature_warmup_trading_days: int = 0
 
     # Purge/embargo around split boundaries (derived from max forward horizon/holding period)
@@ -1434,9 +1437,10 @@ def _explicit_split_date_ranges(cfg: SSOTRankerDatasetConfig) -> dict[str, tuple
     if not all(start and end and start <= end for start, end in ranges.values()):
         raise ValueError("explicit_split_dates_require_complete_non_overlapping_ranges")
     ordered = ("train", "val", "test")
-    for left, right in zip(ordered[:-1], ordered[1:], strict=True):
-        if ranges[left][1] >= ranges[right][0]:
-            raise ValueError("explicit_split_dates_must_be_strictly_ordered")
+    if not bool(cfg.allow_overlapping_exact_split_ranges_for_fact_cache_seed):
+        for left, right in zip(ordered[:-1], ordered[1:], strict=True):
+            if ranges[left][1] >= ranges[right][0]:
+                raise ValueError("explicit_split_dates_must_be_strictly_ordered")
     return ranges
 
 

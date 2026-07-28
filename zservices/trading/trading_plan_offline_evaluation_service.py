@@ -1176,6 +1176,7 @@ def _extract_execution_diagnostics(
     signals_by_date: Mapping[str, Sequence[Mapping[str, object]]],
     window_end: str,
     formal_action_days_by_date: Mapping[str, object] | None = None,
+    valid_decision_days_by_date: Mapping[str, object] | None = None,
 ) -> JsonDict:
     """Thin wrapper: implementation moved to trading_plan_offline_evaluation_service_modules/ (avoid drift)."""
     from .trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_execution_diagnostics import (
@@ -1199,6 +1200,7 @@ def _extract_execution_diagnostics(
             signals_by_date=signals_payload,
             window_end=window_end,
             formal_action_days_by_date=formal_action_days_by_date,
+            valid_decision_days_by_date=valid_decision_days_by_date,
         )
     )
 

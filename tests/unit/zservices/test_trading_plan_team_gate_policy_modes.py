@@ -59,6 +59,51 @@ def _make_ok_metrics(*, total_return: float, max_drawdown: float) -> dict[str, o
     return {"success": True, "total_return": float(total_return), "max_drawdown": float(max_drawdown)}
 
 
+def test_research_fair25d_requires_effective_evidence_for_every_trader() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_arbitration_weights as weights,
+    )
+
+    results: dict[str, object] = {
+        "stable__25": {"effective_25d_evidence": {"status": "ok"}},
+        "explorer__25": {"effective_25d_evidence": {"status": "insufficient"}},
+    }
+
+    assert not weights._has_effective_fair25d_evidence(
+        results=results,
+        trader_types=["stable", "explorer"],
+    )
+    results["explorer__25"] = {"effective_25d_evidence": {"status": "ok"}}
+    assert weights._has_effective_fair25d_evidence(
+        results=results,
+        trader_types=["stable", "explorer"],
+    )
+
+
+def test_research_fair25d_resume_requires_persisted_rolling_account_history(tmp_path: Path) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_arbitration_weights as weights,
+    )
+
+    history_dir = tmp_path / "rolling" / "account_snapshot_history"
+    for day_index in range(25):
+        _write_json(
+            history_dir / f"2026-02-{day_index + 1:02d}_account_snapshot.json",
+            {"status": "ok", "as_of_date": f"2026-02-{day_index + 1:02d}"},
+        )
+
+    assert weights._has_required_rolling_account_evidence(
+        rolling_account={"status": "ok", "account_snapshot_root": str(history_dir.parent)},
+        required_execution_days=24,
+    )
+
+    (history_dir / "2026-02-25_account_snapshot.json").unlink()
+    assert not weights._has_required_rolling_account_evidence(
+        rolling_account={"status": "ok", "account_snapshot_root": str(history_dir.parent)},
+        required_execution_days=24,
+    )
+
+
 def _write_valid_research_fair25d_plan_root(
     *,
     root: Path,

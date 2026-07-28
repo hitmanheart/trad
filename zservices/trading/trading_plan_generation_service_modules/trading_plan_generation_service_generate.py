@@ -85,6 +85,7 @@ _HELD_ACTION_H3_INDEPENDENT_OVERRIDE_READINESS_LAST = (
 )
 _PROMOTION_EVIDENCE_LAST = Path("runtime_data") / "promotion_evidence_last.json"
 _HELD_ACTION_SIGNAL_ACTION_MODES = {"held_keep", "held_reduce", "held_exit", "held_add"}
+_FORMAL_SEAT_TRADERS = {"stable", "trend", "opportunistic", "explorer"}
 JsonDict = dict[str, object]
 SignalsBySymbol = dict[str, JsonDict]
 
@@ -403,6 +404,47 @@ def _try_build_policy_closes_by_symbol(
     except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
         return {}
     return closes_by_symbol
+
+
+def _resolve_order_builder_holdings_scope(
+    *,
+    trader_type: str | None,
+    account_shares_by_symbol: Mapping[str, float],
+    seat_state_snapshot: Mapping[str, object] | None,
+    try_load_json: Callable[[str], object],
+) -> tuple[dict[str, float], JsonDict]:
+    """Resolve the holdings visible to an order builder without crossing seat ownership."""
+    trader = str(trader_type or "").strip()
+    account_shares = {str(symbol): float(shares) for symbol, shares in account_shares_by_symbol.items()}
+    if _is_canonical_default_team_plan(trader_type) or trader not in _FORMAL_SEAT_TRADERS:
+        return account_shares, {
+            "scope": "account_total",
+            "source": "account_snapshot",
+            "trader_type": trader or "default",
+        }
+
+    snapshot = _dict_or_empty(seat_state_snapshot)
+    artifacts = _dict_or_empty(snapshot.get("artifacts"))
+    ledger_path = str(artifacts.get("seat_ledger_last_path") or "").strip()
+    ledger = _dict_or_empty(try_load_json(ledger_path)) if ledger_path else {}
+    seat = _dict_or_empty(_dict_or_empty(ledger.get("seats")).get(trader))
+    positions = _dict_or_empty(seat.get("positions"))
+    owned_shares: dict[str, float] = {}
+    for symbol, raw_position in positions.items():
+        position = _dict_or_empty(raw_position)
+        try:
+            shares = float(position.get("shares_total") or 0.0)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if shares > 0.0:
+            owned_shares[str(symbol)] = shares
+    return owned_shares, {
+        "scope": "seat_owned",
+        "source": "seat_ledger" if ledger_path else "seat_ledger_missing",
+        "trader_type": trader,
+        "seat_ledger_path": ledger_path or None,
+        "owned_symbol_count": len(owned_shares),
+    }
 
 
 def _resolve_per_name_cap_from_risk_hard_limits(
@@ -949,6 +991,12 @@ def generate_trading_plan_for_date(
         )
 
         portfolio = dict(portfolio_snapshot)
+        order_builder_shares_by_symbol = dict(shares_by_symbol)
+        holdings_scope: JsonDict = {
+            "scope": "account_total",
+            "source": "account_snapshot",
+            "trader_type": str(tr_type or "default"),
+        }
         canonical_plan_inputs = _json_dict_or_none(
             _plan_inputs().without_held_add_experiment_flag_for_trader(
                 plan_inputs=plan_inputs if isinstance(plan_inputs, dict) else None,
@@ -1058,6 +1106,16 @@ def generate_trading_plan_for_date(
                         diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
                         load_json=try_load_json,
                     )
+                    order_builder_shares_by_symbol, holdings_scope = _resolve_order_builder_holdings_scope(
+                        trader_type=tr_type,
+                        account_shares_by_symbol=dict(shares_by_symbol),
+                        seat_state_snapshot=(
+                            seat_state_snapshot if isinstance(seat_state_snapshot, Mapping) else None
+                        ),
+                        try_load_json=try_load_json,
+                    )
+                    plan_diagnostics = dict(plan_diagnostics or {})
+                    plan_diagnostics["execution_holdings_scope"] = dict(holdings_scope)
                     plan_diagnostics = _attach_mainline_execution_diagnostics(
                         plan_diagnostics=plan_diagnostics,
                         seat_state_snapshot=seat_state_snapshot,
@@ -1069,7 +1127,7 @@ def generate_trading_plan_for_date(
                             as_of_date=str(as_of_date),
                             cfg=cfg_effective,
                             portfolio=portfolio,
-                            shares_by_symbol=dict(shares_by_symbol),
+                            shares_by_symbol=order_builder_shares_by_symbol,
                             signals=dict(signals or {}),
                             seat_state_snapshot=seat_state_snapshot,
                             risk_hard_limits=risk_hard_limits,
@@ -1172,6 +1230,8 @@ def generate_trading_plan_for_date(
                     plan_diagnostics=plan_diagnostics,
                     risk_hard_limits=risk_hard_limits if isinstance(risk_hard_limits, dict) else None,
                 )
+                gov_plan_diagnostics = dict(plan_diagnostics or {})
+                gov_plan_diagnostics["execution_holdings_scope"] = dict(holdings_scope)
                 if _risk_blocks_all_order_building(risk_hard_limits):
                     risk_hard_limits_dict = risk_hard_limits if isinstance(risk_hard_limits, dict) else {}
                     result = _build_trading_plan_result(
@@ -1229,6 +1289,16 @@ def generate_trading_plan_for_date(
                         diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
                         load_json=try_load_json,
                     )
+                    order_builder_shares_by_symbol, holdings_scope = _resolve_order_builder_holdings_scope(
+                        trader_type=tr_type,
+                        account_shares_by_symbol=dict(shares_by_symbol),
+                        seat_state_snapshot=(
+                            seat_state_snapshot if isinstance(seat_state_snapshot, Mapping) else None
+                        ),
+                        try_load_json=try_load_json,
+                    )
+                    plan_diagnostics = dict(plan_diagnostics or {})
+                    plan_diagnostics["execution_holdings_scope"] = dict(holdings_scope)
                     if _is_canonical_default_team_plan(tr_type):
                         plan_diagnostics = _attach_mainline_execution_diagnostics(
                             plan_diagnostics=plan_diagnostics,
@@ -1241,7 +1311,7 @@ def generate_trading_plan_for_date(
                             as_of_date=str(as_of_date),
                             cfg=cfg_effective,
                             portfolio=portfolio,
-                            shares_by_symbol=dict(shares_by_symbol),
+                            shares_by_symbol=order_builder_shares_by_symbol,
                             signals=dict(signals or {}),
                             seat_state_snapshot=seat_state_snapshot,
                             risk_hard_limits=risk_hard_limits,
@@ -1456,12 +1526,14 @@ def generate_trading_plan_for_date(
                     portfolio_total_value=portfolio.get("total_value"),
                 ))
             else:
+                exp_plan_diagnostics = dict(exp_plan_diagnostics)
+                exp_plan_diagnostics["execution_holdings_scope"] = dict(holdings_scope)
                 exp_orders, exp_exec_diag = _orders_result(
                     _build_executable_orders_from_signals(
                         as_of_date=str(as_of_date),
                         cfg=cfg_effective,
                         portfolio=portfolio,
-                        shares_by_symbol=dict(shares_by_symbol),
+                        shares_by_symbol=order_builder_shares_by_symbol,
                         signals=dict(exp_signals or {}),
                         seat_state_snapshot=_plan_inputs_helper("_build_order_builder_seat_state_snapshot")(
                             plan_inputs_payload=exp_plan_inputs,
@@ -1524,6 +1596,8 @@ def generate_trading_plan_for_date(
 
         governed_full_plan: JsonDict | None = None
         if should_govern:
+            gov_plan_diagnostics = dict(plan_diagnostics or {})
+            gov_plan_diagnostics["execution_holdings_scope"] = dict(holdings_scope)
             gov_cfg = TradingPlanGenerationConfig(
                 total_value_default=float(cfg.total_value_default),
                 max_position_size=float(cfg.max_position_size) * float(cap),
@@ -1606,14 +1680,14 @@ def generate_trading_plan_for_date(
                             as_of_date=str(as_of_date),
                             cfg=gov_cfg,
                             portfolio=portfolio,
-                            shares_by_symbol=dict(shares_by_symbol),
+                            shares_by_symbol=order_builder_shares_by_symbol,
                             signals=dict(gov_signals or {}),
                             seat_state_snapshot=_plan_inputs_helper("_build_order_builder_seat_state_snapshot")(
                                 plan_inputs_payload=plan_inputs_effective,
                                 as_of_date=str(as_of_date),
                                 trader_type=str(tr_type) if tr_type else "default",
                                 account_config=account_config if isinstance(account_config, dict) else None,
-                                diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
+                                diagnostics=gov_plan_diagnostics,
                                 load_json=try_load_json,
                             ),
                             risk_hard_limits=risk_hard_limits,
@@ -1646,7 +1720,7 @@ def generate_trading_plan_for_date(
                         )
 
             governed_diagnostics = _attach_governed_artifact_facts_only_diagnostics(
-                plan_diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
+                plan_diagnostics=gov_plan_diagnostics,
                 gov_signals=dict(gov_signals or {}),
                 gov_exec_diag=gov_exec_diag,
                 trader_type=tr_type,

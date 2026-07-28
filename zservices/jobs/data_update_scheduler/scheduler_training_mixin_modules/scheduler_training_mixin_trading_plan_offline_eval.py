@@ -181,8 +181,12 @@ def _offline_eval_has_required_weight_evidence(
                     != "formal_current_order_based_v1"
                     or str(effective_gate.get("status") or "").strip().lower() != "ok"
                     or _int_or_default(effective_gate.get("days_total")) < 25
-                    or _int_or_default(effective_gate.get("days_with_any_signal")) < 20
-                    or _float_or_default(effective_gate.get("effective_signal_ratio")) < 0.80
+                    or _int_or_default(
+                        effective_gate.get("days_with_valid_decision", effective_gate.get("days_with_any_signal"))
+                    ) < 20
+                    or _float_or_default(
+                        effective_gate.get("valid_decision_ratio", effective_gate.get("effective_signal_ratio"))
+                    ) < 0.80
                     or _float_or_default(
                         effective_gate.get("plan_coverage_ratio", row.get("plan_coverage_ratio", 0.0))
                     ) < 1.0
@@ -288,8 +292,8 @@ def _research_fair25d_payload_has_effective_evidence(payload: Mapping[str, objec
         if (
             str(gate.get("status") or "").strip().lower() != "ok"
             or _int_or_default(gate.get("days_total")) < 25
-            or _int_or_default(gate.get("days_with_any_signal")) < 20
-            or _float_or_default(gate.get("effective_signal_ratio")) < 0.80
+            or _int_or_default(gate.get("days_with_valid_decision", gate.get("days_with_any_signal"))) < 20
+            or _float_or_default(gate.get("valid_decision_ratio", gate.get("effective_signal_ratio"))) < 0.80
             or _float_or_default(gate.get("plan_coverage_ratio", row.get("plan_coverage_ratio", 0.0))) < 1.0
         ):
             return False

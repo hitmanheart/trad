@@ -204,6 +204,33 @@ def test_precheck_rejects_signal_target_position_as_formal_fair25d_evidence(tmp_
     ]
 
 
+def test_precheck_accepts_ready_hold_decisions_as_fair25d_evidence(tmp_path: Path) -> None:
+    """A full RL serving pass may rationally hold; low trade activity is not a data gap."""
+    last_path = tmp_path / "trading_plan_offline_eval_last.json"
+    results = _required_weight_results(horizon=25, effective_status="ok")
+    for row in results.values():
+        evidence = _require_mapping(_require_mapping(row)["effective_25d_evidence"])
+        evidence["days_with_any_signal"] = 17
+        evidence["effective_signal_ratio"] = 0.68
+        evidence["days_with_valid_decision"] = 25
+        evidence["valid_decision_ratio"] = 1.0
+    last_path.write_text(
+        json.dumps({"window_end": "2026-07-03", "results": results}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    precheck, required = _scheduler()._maybe_force_regenerate_for_required_weight_evidence(
+        precheck={"facts_only": True, "should_generate": False, "reason": "window_end_already_evaluated"},
+        offline_eval_last_path=last_path,
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        horizons=[25],
+    )
+
+    assert precheck["should_generate"] is False
+    assert required is not None
+    assert required["ok"] is True
+
+
 def test_refresh_arbitration_weights_skips_when_latest_already_current(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -503,7 +530,7 @@ def test_refresh_arbitration_weights_loads_when_latest_is_stale(
     assert refresh["generated"] is True
 
 
-def test_fair25d_baseline_refresh_skips_when_production_fair25d_is_current(
+def test_fair25d_baseline_refresh_does_not_treat_retired_production_offline_eval_as_current(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -541,8 +568,11 @@ def test_fair25d_baseline_refresh_skips_when_production_fair25d_is_current(
 
     plan = _scheduler()._build_fair25d_baseline_refresh_plan(task=task)
 
-    assert plan["should_generate"] is False
-    assert plan["reason"] == "production_fair25d_current_enough"
+    # Historical production-plan offline_eval is retired and cannot suppress the
+    # current-incumbents research fair25d rebuild.
+    assert plan["should_generate"] is True
+    assert str(plan["reason"]) != "window_end_already_evaluated"
+    assert plan["reason"] == "fair25d_baseline_stale_or_missing"
     assert plan["production_lag_trading_days"] == 0
 
 

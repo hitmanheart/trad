@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -87,6 +88,12 @@ def test_exact_split_dates_reject_incomplete_or_overlapping_ranges() -> None:
     )
     with pytest.raises(ValueError, match="explicit_split_dates_must_be_strictly_ordered"):
         ds._split_of_as_of_date(overlapping, "2026-06-30")
+
+    fact_cache_seed = replace(
+        overlapping,
+        allow_overlapping_exact_split_ranges_for_fact_cache_seed=True,
+    )
+    assert ds._explicit_split_date_ranges(fact_cache_seed) is not None
 
 
 def test_feature_warmup_prepends_only_recent_prior_trading_paths(tmp_path: Path) -> None:

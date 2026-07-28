@@ -722,11 +722,13 @@ def _build_trader_weight_rows(
         perf = _as_dict(performance.get(trader))
         if perf:
             evidence_status = str(perf.get("effective_25d_evidence_status") or "ok").strip().lower()
-            signal_days = _to_float_or_none(perf.get("days_with_any_signal"))
+            decision_days = _to_float_or_none(
+                perf.get("days_with_valid_decision", perf.get("days_with_any_signal"))
+            )
             if evidence_status != "ok":
                 evidence_hint = "证据不足"
-                if signal_days is not None:
-                    evidence_hint += f"（{int(signal_days)}/25有效信号日）"
+                if decision_days is not None:
+                    evidence_hint += f"（{int(decision_days)}/25有效决策日）"
                 row.update(
                     {
                         "25d收益": evidence_hint,
@@ -855,6 +857,9 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
             by_trader[trader] = {
                 "effective_25d_evidence_status": str(evidence.get("status") or "missing"),
                 "days_with_any_signal": evidence.get("days_with_any_signal"),
+                "days_with_valid_decision": evidence.get(
+                    "days_with_valid_decision", evidence.get("days_with_any_signal")
+                ),
             }
             continue
         by_trader[trader] = {
@@ -865,6 +870,9 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
             "trade_count": metrics.get("trade_count"),
             "effective_25d_evidence_status": str(evidence.get("status") or "ok"),
             "days_with_any_signal": evidence.get("days_with_any_signal"),
+            "days_with_valid_decision": evidence.get(
+                "days_with_valid_decision", evidence.get("days_with_any_signal")
+            ),
         }
     alerts = [
         trader

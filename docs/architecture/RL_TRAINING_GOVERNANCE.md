@@ -566,7 +566,7 @@
     - 最近连续交易日 `25d`
     - 同账户快照
     - `plan_coverage_ratio=1.0`
-    - `effective_25d_evidence.status=ok`，且 `days_with_any_signal >= 20`、有效信号天数比例 `>= 0.80`
+    - `effective_25d_evidence.status=ok`，且 `days_with_valid_decision >= 20`、有效决策天数比例 `>= 0.80`；`hold` 是完成 serving 后的明确模型决策，只降低交易活跃度诊断，不得被视为证据缺失
     - replay 与 offline eval 成对可读，且能通过同一个 `plan_root` 对上
   - 该放行只改变“正式挑战时用哪份公平 compare 主证据”，不允许 research 结果直接覆盖正式 registry；formal challenger / model_gate / registry_write_gate 的正式登记与留痕步骤仍必须存在。
   - challenger 尚未进入生产计划时，研究 fallback 必须成对生成 incumbent / challenger 两套计划：二者使用同一批最近连续 25 个交易日、同一份候选池日期语义、同一个隔离 20 万账户快照、同一交易计划生成代码与执行/风控口径；模型能力评测固定使用 `evaluation_seat_allocation_mode=equal_seat`，即四个正式 seat 在全账户 `90%` 风险预算内各占 `22.5%`，不把动态仲裁资金倾斜带入本窗口。只允许 registry override 与隔离输入/输出不同；计划 `plan_metadata.rl_runtime` 与 serving 诊断必须读取同一 override，不得一边实际加载候选模型、一边把正式 current 身份写入计划。不得拿“现任冠军 current-incumbents fair25d”单边报告直接替代 challenger 的成对 compare。
@@ -627,7 +627,7 @@
 
 - 交易日后凌晨轻量检查
   - `trading_plan_fair25d_baseline_refresh`：`03:05 tue-sat`
-  - 只在生产 fair25d 与研究链 current-incumbents fair25d 都落后最新完成交易日超过阈值时，补一份 `20万账户 + formal-current + latest_only + horizons=[25]` 的隔离研究基线；不训练 RL、不覆盖正式 offline_eval latest、不重算所有模型。
+  - 只在生产 fair25d 与研究链 current-incumbents fair25d 都落后最新完成交易日超过阈值时，补一份 `20万账户 + formal-current + latest_only + horizons=[25]` 的隔离研究基线；检查仍由 `scheduler` 创建 canonical task，重建必须交由既有 `scheduler_iofast` runner 执行；不训练 RL、不覆盖正式 offline_eval latest、不重算所有模型。
 
 ### 7.2 RL 训练时间建议
 

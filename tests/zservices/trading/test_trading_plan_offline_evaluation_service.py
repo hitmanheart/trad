@@ -575,6 +575,92 @@ def test_trading_plan_offline_eval_blocks_25d_result_when_effective_signal_days_
     assert _require_json_path(row, "candidate", "raw_metrics_before_effective_25d_gate")["total_return"] == pytest.approx(0.42)
 
 
+def test_trading_plan_offline_eval_counts_ready_all_hold_as_effective_decisions(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+
+    class _CalendarStub:
+        def is_trading_day(self, day: str) -> bool:
+            return True
+
+        def get_trading_days(self, start_date: str, end_date: str) -> SimpleNamespace:
+            start = datetime.fromisoformat(f"{start_date}T00:00:00").date()
+            end = datetime.fromisoformat(f"{end_date}T00:00:00").date()
+            return SimpleNamespace(
+                trading_days=[
+                    (start.fromordinal(start.toordinal() + offset)).isoformat()
+                    for offset in range((end - start).days + 1)
+                ],
+                source=SimpleNamespace(value="stub"),
+                cache_hit=False,
+                error_message=None,
+            )
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _CalendarStub())
+
+    def _fake_run_backtest_via_unified(*_a, config, **_kw):  # noqa: ANN001
+        from share.contracts.evaluation_contracts import EvaluationResult
+        from share.contracts.unified_evaluator_schema import PerformanceMetrics
+
+        return EvaluationResult(
+            evaluator_type=config.evaluator_type,
+            evaluation_mode=config.evaluation_mode,
+            symbol=str(config.symbol or ""),
+            start_date=str(config.start_date or ""),
+            end_date=str(config.end_date or ""),
+            success=True,
+            performance_metrics=PerformanceMetrics(total_return=0.01),
+            portfolio_history=[{"portfolio_value": 100_000.0}, {"portfolio_value": 101_000.0}],
+            trade_history=[],
+            metadata={"engine_facts": {"daily_returns": [0.01] * 24, "order_history": []}},
+        )
+
+    monkeypatch.setattr(svc, "_run_backtest_via_unified", _fake_run_backtest_via_unified)
+
+    plan_root = tmp_path / "plans"
+    for idx in range(25):
+        day = f"2026-03-{idx + 1:02d}"
+        is_hold_day = idx >= 17
+        _write_json(
+            plan_root / day / "trading_plan_explorer.json",
+            {
+                "signals": []
+                if is_hold_day
+                else [{"symbol": "000001.SZ", "target_position": 0.5, "signal_action": "buy"}],
+                "diagnostics": {
+                    "trader": {
+                        "rl_serving_summary": {
+                            "status": "ready",
+                            "projection": {"selected_ranked_symbol_count": 4},
+                            "action_counts": {"hold": 4} if is_hold_day else {"buy": 4},
+                        }
+                    }
+                },
+            },
+        )
+
+    report = svc.generate_trading_plan_offline_evaluation_report(
+        plan_root=str(plan_root),
+        trader_types=["explorer"],
+        horizons=[25],
+        write=False,
+        index_symbol=None,
+        evidence_mode="production_aligned_replay",
+        alignment_mode="formal-current",
+    )
+
+    row = _require_json_dict(_require_json_dict(report["results"])["explorer__25"])
+    gate = _require_json_dict(row["effective_25d_evidence"])
+    assert gate["status"] == "ok"
+    assert gate["days_with_any_signal"] == 17
+    assert gate["days_with_non_hold_action"] == 17
+    assert gate["days_with_valid_decision"] == 25
+    assert gate["valid_decision_ratio"] == pytest.approx(1.0)
+    assert _require_json_path(row, "candidate", "metrics")["success"] is True
+
+
 def test_trading_plan_offline_eval_counts_explicit_exit_days_for_effective_25d_evidence(
     monkeypatch,
     tmp_path: Path,

@@ -1117,6 +1117,7 @@ def process_task_request_inbox(
 
             elif rtype == "trading_plan_fair25d_baseline_refresh":
                 md_fair25d: JsonDict = {
+                    **RESEARCH_IOFAST_TASK_METADATA,
                     "schedule_job_id": "trading_plan_fair25d_baseline_refresh",
                     "horizons": [25],
                     "max_stale_trading_days": 3,

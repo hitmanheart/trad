@@ -338,8 +338,7 @@ def test_auto_promotion_blocks_mixed_universe_and_feature_change(
         runtime_dir=runtime_dir,
         model_dir=model_dir,
         prequential_oos_evidence={
-            "status": "passed",
-            "fold_count": 4,
+            **_valid_weekly_prequential_evidence(),
             "evidence_id": "preq_mixed",
             "change_axis": "universe_policy_only",
         },

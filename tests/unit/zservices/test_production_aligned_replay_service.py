@@ -83,7 +83,7 @@ def test_production_aligned_replay_latest_only_uses_latest_complete_day(tmp_path
     assert _require_json_dict(results["plan_coverage_after"])["missing_days_union_count"] == 0
 
 
-def test_current_incumbents_plan_alignment_requires_frozen_rl_identity(tmp_path: Path) -> None:
+def test_current_incumbents_plan_alignment_requires_frozen_selector_and_rl_identities(tmp_path: Path) -> None:
     import zservices.trading.production_aligned_replay_service as svc
 
     plan_root = tmp_path / "plans"
@@ -94,6 +94,9 @@ def test_current_incumbents_plan_alignment_requires_frozen_rl_identity(tmp_path:
         json.dumps(
             {
                 "plan_metadata": {
+                    "stock_selection": {
+                        "stock_selector_version_id": "selector-current",
+                    },
                     "rl_runtime": {
                         "incumbents_by_trader": {
                             "stable": {
@@ -111,6 +114,7 @@ def test_current_incumbents_plan_alignment_requires_frozen_rl_identity(tmp_path:
         encoding="utf-8",
     )
     snapshot = {
+        "stock_selector": {"version_id": "selector-current"},
         "rl_incumbents": {
             "identity_contract_version": "rl_incumbent_identity_v1",
             "by_trader": {
@@ -133,6 +137,19 @@ def test_current_incumbents_plan_alignment_requires_frozen_rl_identity(tmp_path:
 
     assert alignment["status"] == "ok"
     assert alignment["can_be_used_for_replace_decision"] is True
+
+    selector_mismatch_snapshot = {
+        **snapshot,
+        "stock_selector": {"version_id": "selector-other"},
+    }
+    selector_mismatch = svc._build_current_incumbents_plan_alignment(
+        plan_root=plan_root,
+        trading_days=[day],
+        trader_types=["stable"],
+        current_incumbents_snapshot=selector_mismatch_snapshot,
+    )
+    assert selector_mismatch["status"] == "mismatch"
+    assert selector_mismatch["by_trader"]["stable"]["mismatch_fields"] == ["stock_selector_version_id"]
 
     mismatched_snapshot = dict(snapshot)
     mismatched_snapshot["rl_incumbents"] = {
@@ -164,6 +181,42 @@ def test_current_incumbents_plan_alignment_requires_frozen_rl_identity(tmp_path:
     assert mismatch["by_trader"]["stable"]["mismatch_fields"] == ["artifact_id"]
     assert qualified["status"] == "incumbent_identity_mismatch"
     assert qualified["can_be_used_for_replace_decision"] is False
+
+
+def test_effective_25d_evidence_blocks_fair25d_replace_when_any_trader_is_insufficient() -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    evidence = svc._summarize_effective_25d_evidence(
+        offline_eval_report={
+            "results": {
+                "stable__25": {"effective_25d_evidence": {"status": "ok"}},
+                "explorer__25": {
+                    "effective_25d_evidence": {
+                        "status": "insufficient",
+                        "reason": "insufficient_effective_25d_evidence",
+                        "days_total": 25,
+                        "days_with_any_signal": 18,
+                        "effective_signal_ratio": 0.72,
+                    }
+                },
+            }
+        },
+        trader_types=["stable", "explorer"],
+    )
+
+    qualification = svc._apply_effective_25d_evidence_qualification(
+        qualification={
+            "status": "ok",
+            "can_be_used_for_replace_decision": True,
+            "required_for_replace_decision": True,
+        },
+        evidence=evidence,
+    )
+
+    assert evidence["insufficient_traders"] == ["explorer"]
+    assert qualification["status"] == "insufficient_effective_25d_evidence"
+    assert qualification["can_be_used_for_replace_decision"] is False
+    assert qualification["reason"] == "current_fair25d_requires_effective_25d_evidence"
 
 
 def test_production_aligned_replay_rejects_trajectory_capture_on_official_channel() -> None:

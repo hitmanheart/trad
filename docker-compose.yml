@@ -25,7 +25,6 @@ services:
       - PYTHONUNBUFFERED=1
       - PYTHONPATH=/app
       - PYTHONIOENCODING=utf-8
-      - SCHEDULER_EXECUTION_LANE=research_iofast
       - LANG=zh_CN.UTF-8
       - LC_ALL=zh_CN.UTF-8
       - NVIDIA_VISIBLE_DEVICES=all
@@ -201,6 +200,7 @@ services:
     env_file:
       - .env
     environment:
+      - SCHEDULER_EXECUTION_LANE=research_iofast
       - PYTHONDONTWRITEBYTECODE=1
       - PYTHONUNBUFFERED=1
       - PYTHONPATH=/app

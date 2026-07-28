@@ -205,6 +205,46 @@ def validate_research_fair25d_plan_contracts(
     }
 
 
+def _has_effective_fair25d_evidence(*, results: Mapping[str, object], trader_types: list[str]) -> bool:
+    for trader_type in trader_types:
+        row = _dict_or_empty(results.get(f"{trader_type}__25"))
+        gate = _dict_or_empty(row.get("effective_25d_evidence"))
+        if str(gate.get("status") or "").strip().lower() != "ok":
+            return False
+    return bool(trader_types)
+
+
+def _has_required_rolling_account_evidence(
+    *,
+    rolling_account: Mapping[str, object],
+    required_execution_days: int,
+) -> bool:
+    """Accept a resumed research replay only when its persisted account timeline is complete."""
+    if str(rolling_account.get("status") or "").strip().lower() != "ok":
+        return False
+    if _int_or_default(rolling_account.get("execution_day_count")) >= int(required_execution_days):
+        return True
+
+    account_root_text = str(rolling_account.get("account_snapshot_root") or "").strip()
+    if not account_root_text:
+        return False
+    account_root = Path(account_root_text)
+    history_dir = (
+        account_root
+        if account_root.name == "account_snapshot_history"
+        else account_root / "account_snapshot_history"
+    )
+    try:
+        valid_snapshot_count = sum(
+            1
+            for snapshot_path in history_dir.glob("*_account_snapshot.json")
+            if str(_read_json_dict_readonly(snapshot_path).get("status") or "").strip().lower() == "ok"
+        )
+    except (OSError, ValueError):
+        return False
+    return valid_snapshot_count >= int(required_execution_days) + 1
+
+
 def resolve_current_research_fair25d_evidence(
     *,
     as_of_date: str,
@@ -298,9 +338,9 @@ def resolve_current_research_fair25d_evidence(
         ):
             continue
         rolling_account = _dict_or_empty(_dict_or_empty(replay_results.get("backfill")).get("rolling_research_account"))
-        if (
-            str(rolling_account.get("status") or "").strip().lower() != "ok"
-            or _int_or_default(rolling_account.get("execution_day_count")) < max(0, int(horizon) - 1)
+        if not _has_required_rolling_account_evidence(
+            rolling_account=rolling_account,
+            required_execution_days=max(0, int(horizon) - 1),
         ):
             continue
         raw_items = _dict_or_empty(replay_results.get("offline_eval_replay")).get("items")
@@ -319,6 +359,15 @@ def resolve_current_research_fair25d_evidence(
             report_path = Path(str(artifacts.get("history") or artifacts.get("research_snapshot") or ""))
             report_payload = _read_json_dict_readonly(report_path)
             results = _dict_or_empty(report_payload.get("results") if report_payload else None)
+            if not _has_effective_fair25d_evidence(results=results, trader_types=trader_types):
+                if first_rejection is None:
+                    first_rejection = {
+                        "status": "rejected",
+                        "reason": "research_fair25d_effective_25d_evidence_insufficient",
+                        "runtime_path": runtime_path.as_posix(),
+                        "offline_eval_report_path": report_path.as_posix(),
+                    }
+                continue
             if not report_payload or any(
                 str(_dict_or_empty(_dict_or_empty(results.get(f"{trader}__{int(horizon)}")).get("candidate")).get("replay_mode") or "").strip()
                 != "formal_current_order_based_v1"
@@ -835,9 +884,9 @@ def _load_trader_weights_from_offline_eval(
             backfill = _dict_or_empty(results.get("backfill"))
             rolling_account = _dict_or_empty(backfill.get("rolling_research_account"))
             required_execution_days = max(0, int(preferred_h) - 1)
-            if (
-                str(rolling_account.get("status") or "").strip().lower() != "ok"
-                or _int_or_default(rolling_account.get("execution_day_count")) < required_execution_days
+            if not _has_required_rolling_account_evidence(
+                rolling_account=rolling_account,
+                required_execution_days=required_execution_days,
             ):
                 continue
             offline_replay = _dict_or_empty(results.get("offline_eval_replay"))

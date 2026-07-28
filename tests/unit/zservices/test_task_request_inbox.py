@@ -265,6 +265,8 @@ def test_task_request_inbox_fair25d_baseline_refresh_uses_existing_scheduler_tas
     assert metadata["horizons"] == [25]
     assert metadata["research_initial_cash"] == 200000.0
     assert metadata["task_timeout_seconds"] == 7200
+    assert metadata["execution_lane"] == "research_iofast"
+    assert metadata["preferred_container"] == "scheduler_iofast"
     assert metadata["request_id"] == str(req["request_id"])
 
 

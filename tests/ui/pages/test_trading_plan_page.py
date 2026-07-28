@@ -699,7 +699,7 @@ def test_load_latest_arbitration_weight_snapshot_adds_fair25d_performance(
     assert rows["稳健席位"]["25d收益"] == "1.1%"
     assert rows["趋势席位"]["25d收益"] == "3.5%"
     assert rows["机会席位"]["25d回撤"] == "-1.8%"
-    assert rows["探索席位"]["25d收益"] == "证据不足（18/25有效信号日）"
+    assert rows["探索席位"]["25d收益"] == "证据不足（18/25有效决策日）"
 
 
 def test_trading_plan_page_renders_team_gate_weight_strategy_under_orders() -> None:
