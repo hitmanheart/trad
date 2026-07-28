@@ -69,6 +69,7 @@
 - 研究链二级证据（生产 fair25d 不足时才允许读取）
   - `runtime_data/production_aligned_replay_runtime__research_current_incumbents_fair25d_*_200kacct.json`
   - 对应 replay last 与 `runtime_data/trading_plan_offline_eval_history/*_trading_plan_offline_eval.json`
+  - 新证据通过统一契约校验后，调度只保留当前通道的 runtime / replay last / history；被替代通道立即删除，避免人工按文件名误读旧结果。
 - 仲裁权重 SSOT（记录当前生效权重与 evidence_source，避免证据不足时误用旧收益）
   - `runtime_data/trading_plan_arbitration_weights_last.json`（+ history 目录）
 - MarketEnv→Trader 校准策略

@@ -168,26 +168,27 @@ def _round_trip_cost_rate(plan_payload: Mapping[str, object]) -> float:
     return max(0.0, 2.0 * (commission + slippage))
 
 
-def _candidate_scores(payload: Mapping[str, object], trader_type: str) -> list[str]:
-    by_trader = _dict(payload.get("candidate_scores_by_trader"))
-    rows = _rows(by_trader.get(trader_type))
+def _reachable_rl_serving_symbols(plan_payload: Mapping[str, object]) -> list[str]:
+    """Return only symbols that the frozen incumbent could observe on that day."""
+    diagnostics = _dict(plan_payload.get("diagnostics"))
+    trader = _dict(diagnostics.get("trader"))
+    serving = _dict(trader.get("rl_serving_summary"))
+    projection = _dict(serving.get("projection"))
+    if str(serving.get("status") or "") != "ready" or str(projection.get("status") or "") != "ready":
+        return []
+    slot_count = int(_float(serving.get("seat_symbol_count"), default=0.0))
+    if slot_count <= 0:
+        return []
     symbols: list[str] = []
-    for row in rows:
-        item = _dict(row)
-        symbol = str(item.get("symbol") or "").strip()
-        if symbol:
+    seen: set[str] = set()
+    for value in _rows(serving.get("active_symbols")):
+        symbol = str(value or "").strip()
+        if symbol and symbol not in seen:
             symbols.append(symbol)
-    if symbols:
-        return symbols
-
-    # Fairness replay snapshots preserve the actual per-trader selector output.
-    selected = _dict(payload.get("stock_selection_by_trader"))
-    trader_selection = _dict(selected.get(trader_type))
-    return [
-        str(symbol).strip()
-        for symbol in _rows(trader_selection.get("selected_symbols"))
-        if str(symbol).strip()
-    ]
+            seen.add(symbol)
+        if len(symbols) >= slot_count:
+            break
+    return symbols
 
 
 def _candidate_source_path(
@@ -228,17 +229,24 @@ def _blank_plan(*, day: str, trader_type: str, signals: JsonRows, base: Mapping[
 
 
 def _positive_signal_symbols(plan_payload: Mapping[str, object]) -> list[str]:
-    """Return the actual formal selections for one day without reading orders."""
-    symbols: list[str] = []
-    seen: set[str] = set()
-    for row in _rows(plan_payload.get("signals")):
+    """Return actual formal selections ordered by their strongest target position."""
+    strongest_targets: dict[str, tuple[float, int]] = {}
+    for index, row in enumerate(_rows(plan_payload.get("signals"))):
         item = _dict(row)
         symbol = str(item.get("symbol") or "").strip()
         target = _float(item.get("target_position"), default=0.0)
-        if symbol and target > 0.0 and symbol not in seen:
-            symbols.append(symbol)
-            seen.add(symbol)
-    return symbols
+        if not symbol or target <= 0.0:
+            continue
+        previous = strongest_targets.get(symbol)
+        if previous is None or target > previous[0]:
+            strongest_targets[symbol] = (target, index)
+    return [
+        symbol
+        for symbol, _target in sorted(
+            strongest_targets.items(),
+            key=lambda item: (-item[1][0], item[1][1]),
+        )
+    ]
 
 
 def _advance_fixed_hold_signals(
@@ -355,6 +363,7 @@ def generate_candidate_opportunity_boundary_report(
     missing_plan_days: list[str] = []
     no_maturity_days: list[str] = []
     missing_seat_scale_days: list[str] = []
+    missing_reachable_candidate_days: list[str] = []
     for ymd in signal_days:
         day = f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:]}"
         candidate_path = _candidate_source_path(
@@ -384,9 +393,12 @@ def generate_candidate_opportunity_boundary_report(
         if not entry_prices or not exit_prices:
             no_maturity_days.append(day)
             continue
-        candidate_payload = _read_json(candidate_path)
+        reachable_symbols = _reachable_rl_serving_symbols(base)
+        if not reachable_symbols:
+            missing_reachable_candidate_days.append(day)
+            continue
         net_returns: list[tuple[str, float]] = []
-        for symbol in _candidate_scores(candidate_payload, trader):
+        for symbol in reachable_symbols:
             entry = _float(entry_prices.get(symbol), default=0.0)
             exit_price = _float(exit_prices.get(symbol), default=0.0)
             if entry <= 0.0 or exit_price <= 0.0:
@@ -401,6 +413,8 @@ def generate_candidate_opportunity_boundary_report(
     signal_days_eligible = len(eligible)
     if missing_seat_scale_days:
         status = "insufficient_position_limit_alignment"
+    elif missing_reachable_candidate_days:
+        status = "insufficient_reachable_candidate_alignment"
     elif signal_days_eligible < int(min_signal_days):
         status = "insufficient_mature_signal_days"
     else:
@@ -410,7 +424,7 @@ def generate_candidate_opportunity_boundary_report(
     oracle_plan_root = research_root / "oracle_plans"
     formal_selected_fixed_root = research_root / "formal_selected_fixed_hold"
     report: JsonDict = {
-        "schema_version": "candidate_opportunity_boundary_v2_2",
+        "schema_version": "candidate_opportunity_boundary_v2_4",
         "generated_at": _utc_now_iso(),
         "read_only": True,
         "research_only": True,
@@ -424,17 +438,17 @@ def generate_candidate_opportunity_boundary_report(
             min_signal_days=int(min_signal_days),
         ),
         "inputs": {
-            "candidate_source_kind": (
-                "frozen_selector_snapshot" if frozen_snapshot_root is not None else "candidate_history"
-            ),
+            "candidate_source_kind": "frozen_formal_plan_rl_serving_projection",
             "candidate_source_dir": (
                 frozen_snapshot_root.as_posix() if frozen_snapshot_root is not None else candidate_dir.as_posix()
             ),
-            "candidate_symbol_semantics": (
-                "stock_selection_by_trader.<trader>.selected_symbols"
+            "candidate_snapshot_identity_semantics": (
+                "frozen_selector_snapshot_present"
                 if frozen_snapshot_root is not None
-                else "candidate_scores_by_trader.<trader>.symbol"
+                else "candidate_history_present"
             ),
+            "candidate_symbol_semantics": "diagnostics.trader.rl_serving_summary.active_symbols",
+            "candidate_scope": "rl_serving_reachable_observation_slots_only",
             "plan_root": Path(plan_root).as_posix(),
             "raw_daily_dir": raw_daily_dir.as_posix(),
             "selection_rule": "hindsight_top_return_within_same_day_actual_candidates",
@@ -451,6 +465,7 @@ def generate_candidate_opportunity_boundary_report(
             "missing_plan_days": missing_plan_days,
             "not_mature_days": no_maturity_days,
             "missing_seat_scale_days": missing_seat_scale_days,
+            "missing_reachable_candidate_days": missing_reachable_candidate_days,
         },
     }
     if status != "ready":

@@ -329,29 +329,6 @@ def test_formal_reference_sidecar_contract_generates_registry_override_and_reque
         ) + "\n",
         encoding="utf-8",
     )
-    monkeypatch.setattr(
-        eval_flow_helpers,
-        "_build_current_incumbents_snapshot",
-        lambda *, trader_types: {
-            "stock_selector": {"status": "ok", "model_paths": {"stable": "model.pkl"}},
-            "rl_incumbents": {
-                "status": "ok",
-                "missing_traders": [],
-                "by_trader": {
-                    trader: {
-                        "status": "ok",
-                        "artifact_id": f"{trader}_old",
-                        "run_id": f"{trader}_run",
-                        "manifest_path": f"/models/{trader}.json",
-                        "signature_digest": f"{trader}_sig",
-                    }
-                    for trader in trader_types
-                },
-            },
-            "facts_only": True,
-        },
-    )
-
     result = _build_formal_reference_eval_sidecar_contract(
         run_dir=run_dir,
         run_id="demo_run",
@@ -416,6 +393,161 @@ def test_formal_reference_sidecar_contract_generates_registry_override_and_reque
         "explorer_candidate_artifact"
     )
     assert incumbent_snapshot["rl_incumbents"]["by_trader"]["explorer"]["artifact_id"] == "explorer_old"
+
+
+def test_formal_reference_sidecar_freezes_selector_and_incumbents_for_both_lanes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    run_dir = runtime_dir / "training_runs" / "demo_run"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "manifest.json").write_text("{}", encoding="utf-8")
+    (runtime_dir / "trader_rl_incumbent_registry.json").write_text(
+        json.dumps(
+            {
+                "updated_at_utc": "2026-07-20T00:00:00+00:00",
+                "incumbents": {
+                    trader: {
+                        "artifact_id": f"{trader}_frozen",
+                        "run_id": f"{trader}_frozen_run",
+                        "manifest_path": str(run_dir / "manifest.json"),
+                        "signature": {"schema": "v10", "trader": trader},
+                    }
+                    for trader in ("stable", "trend", "opportunistic", "explorer")
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_resolve_formal_reference_current_selector_snapshot_root",
+        lambda **_: {
+            "status": "ok",
+            "snapshot_root": "runtime_data/research/frozen_selector",
+            "stock_selector_version_id": "selector_frozen_20260720",
+        },
+    )
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_resolve_formal_reference_account_snapshot_root",
+        lambda **_: "",
+    )
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_build_run_isolated_formal_reference_account",
+        lambda **_: {
+            "account_snapshot_root": "runtime_data/research_accounts/demo",
+        },
+    )
+    monkeypatch.setattr(eval_flow_helpers, "_account_snapshot_root_has_days", lambda **_: True)
+
+    result = _build_formal_reference_eval_sidecar_contract(
+        run_dir=run_dir,
+        run_id="demo_run",
+        trader_type="opportunistic",
+        as_of_date="2026-06-22",
+        artifact_id="opportunistic_candidate",
+        challenger_compare_summary={},
+        challenger_compare_score=0.0,
+        promotion_decision={},
+        compatibility_signature={"observation": "v11"},
+        fair25d_trading_days=_fair25_days("2026-06-22"),
+    )
+
+    incumbent = json.loads(
+        Path(str(result["incumbent_current_incumbents_snapshot_path"])).read_text(encoding="utf-8")
+    )
+    challenger = json.loads(
+        Path(str(result["challenger_current_incumbents_snapshot_path"])).read_text(encoding="utf-8")
+    )
+    for snapshot in (incumbent, challenger):
+        assert snapshot["stock_selector"]["version_id"] == "selector_frozen_20260720"
+        assert snapshot["rl_incumbents"]["by_trader"]["stable"]["artifact_id"] == "stable_frozen"
+        assert snapshot["rl_incumbents"]["by_trader"]["trend"]["artifact_id"] == "trend_frozen"
+        assert snapshot["rl_incumbents"]["by_trader"]["explorer"]["artifact_id"] == "explorer_frozen"
+    assert incumbent["rl_incumbents"]["by_trader"]["opportunistic"]["artifact_id"] == (
+        "opportunistic_frozen"
+    )
+    assert challenger["rl_incumbents"]["by_trader"]["opportunistic"]["artifact_id"] == (
+        "opportunistic_candidate"
+    )
+
+
+def test_formal_reference_sidecar_retry_reuses_its_frozen_incumbent_registry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    run_dir = runtime_dir / "training_runs" / "demo_run"
+    sidecar_dir = run_dir / "formal_reference_eval"
+    sidecar_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = run_dir / "manifest.json"
+    manifest_path.write_text("{}", encoding="utf-8")
+    current_registry = {
+        "incumbents": {
+            trader: {
+                "artifact_id": f"{trader}_newer",
+                "run_id": f"{trader}_newer_run",
+                "manifest_path": str(manifest_path),
+                "signature": {"version": "newer"},
+            }
+            for trader in ("stable", "trend", "opportunistic", "explorer")
+        }
+    }
+    frozen_registry = {
+        "incumbents": {
+            trader: {
+                "artifact_id": f"{trader}_frozen",
+                "run_id": f"{trader}_frozen_run",
+                "manifest_path": str(manifest_path),
+                "signature": {"version": "frozen"},
+            }
+            for trader in ("stable", "trend", "opportunistic", "explorer")
+        }
+    }
+    (runtime_dir / "trader_rl_incumbent_registry.json").write_text(
+        json.dumps(current_registry, ensure_ascii=False), encoding="utf-8"
+    )
+    (sidecar_dir / "incumbent_trader_rl_serving_registry_override.json").write_text(
+        json.dumps(frozen_registry, ensure_ascii=False), encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_resolve_formal_reference_current_selector_snapshot_root",
+        lambda **_: {
+            "status": "ok",
+            "snapshot_root": "runtime_data/research/frozen_selector",
+            "stock_selector_version_id": "selector_frozen_20260720",
+        },
+    )
+    monkeypatch.setattr(eval_flow_helpers, "_resolve_formal_reference_account_snapshot_root", lambda **_: "")
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_build_run_isolated_formal_reference_account",
+        lambda **_: {"account_snapshot_root": "runtime_data/research_accounts/demo"},
+    )
+    monkeypatch.setattr(eval_flow_helpers, "_account_snapshot_root_has_days", lambda **_: True)
+
+    result = _build_formal_reference_eval_sidecar_contract(
+        run_dir=run_dir,
+        run_id="demo_run",
+        trader_type="opportunistic",
+        as_of_date="2026-06-22",
+        artifact_id="opportunistic_candidate",
+        challenger_compare_summary={},
+        challenger_compare_score=0.0,
+        promotion_decision={},
+        compatibility_signature={"observation": "v11"},
+        fair25d_trading_days=_fair25_days("2026-06-22"),
+    )
+
+    incumbent = json.loads(
+        Path(str(result["incumbent_current_incumbents_snapshot_path"])).read_text(encoding="utf-8")
+    )
+    assert incumbent["rl_incumbents"]["by_trader"]["opportunistic"]["artifact_id"] == (
+        "opportunistic_frozen"
+    )
 
 
 def test_formal_reference_sidecar_contract_reuses_current_fair_account_snapshot_root(

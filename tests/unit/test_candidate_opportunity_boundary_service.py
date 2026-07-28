@@ -17,6 +17,7 @@ from zservices.preflight.candidate_opportunity_boundary_service import (
     _evaluation_failure,
     _Limits,
     _positive_signal_symbols,
+    _reachable_rl_serving_symbols,
     _resolve_limits,
     _round_trip_cost_rate,
     generate_candidate_opportunity_boundary_report,
@@ -24,6 +25,20 @@ from zservices.preflight.candidate_opportunity_boundary_service import (
 
 
 def _write_json(path: Path, payload: dict[str, object]) -> None:
+    if path.name.startswith("trading_plan_"):
+        diagnostics = payload.setdefault("diagnostics", {})
+        assert isinstance(diagnostics, dict)
+        trader = diagnostics.setdefault("trader", {})
+        assert isinstance(trader, dict)
+        trader.setdefault(
+            "rl_serving_summary",
+            {
+                "status": "ready",
+                "seat_symbol_count": 1,
+                "active_symbols": ["S1"],
+                "projection": {"status": "ready"},
+            },
+        )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload), encoding="utf-8")
 
@@ -46,16 +61,42 @@ def test_evaluation_failure_requires_successful_offline_evaluation() -> None:
     assert _evaluation_failure({"execution_diagnostics": {"success": True}}) == ""
 
 
+def test_opportunity_boundary_uses_only_frozen_rl_reachable_slots() -> None:
+    assert _reachable_rl_serving_symbols(
+        {
+            "diagnostics": {
+                "trader": {
+                    "rl_serving_summary": {
+                        "status": "ready",
+                        "seat_symbol_count": 2,
+                        "active_symbols": ["S1", "S2", "S3"],
+                        "projection": {"status": "ready"},
+                    }
+                }
+            }
+        }
+    ) == ["S1", "S2"]
+    assert _reachable_rl_serving_symbols({"diagnostics": {"trader": {}}}) == []
+
+
 def test_fixed_hold_control_uses_actual_positive_formal_symbols_with_shared_limits() -> None:
     entries = _positive_signal_symbols(
-        {"signals": [{"symbol": "S1", "target_position": 0.2}, {"symbol": "S1", "target_position": 0.1}, {"symbol": "S2", "target_position": 0.0}]}
+        {
+            "signals": [
+                {"symbol": "S1", "target_position": 0.2},
+                {"symbol": "S2", "target_position": 0.4},
+                {"symbol": "S1", "target_position": 0.3},
+                {"symbol": "S3", "target_position": 0.4},
+                {"symbol": "S4", "target_position": 0.0},
+            ]
+        }
     )
-    assert entries == ["S1"]
+    assert entries == ["S2", "S3", "S1"]
     active, signals, accepted = _advance_fixed_hold_signals(
         active=[],
         entries=entries,
         limits=_Limits(
-            max_orders=3,
+            max_orders=2,
             max_position=0.3,
             target_gross_exposure=0.9,
             seat_account_scale=1.0,
@@ -64,9 +105,12 @@ def test_fixed_hold_control_uses_actual_positive_formal_symbols_with_shared_limi
         current_index=10,
         holding_days=20,
     )
-    assert active == [(30, "S1", pytest.approx(0.015))]
-    assert signals == [{"symbol": "S1", "target_position": pytest.approx(0.015)}]
-    assert accepted == ["S1"]
+    assert active == [(30, "S2", pytest.approx(0.0225)), (30, "S3", pytest.approx(0.0225))]
+    assert signals == [
+        {"symbol": "S2", "target_position": pytest.approx(0.0225)},
+        {"symbol": "S3", "target_position": pytest.approx(0.0225)},
+    ]
+    assert accepted == ["S2", "S3"]
 
 
 def test_opportunity_boundary_scales_fixed_hold_limits_to_frozen_seat_account_share() -> None:
@@ -223,8 +267,63 @@ def test_opportunity_boundary_accepts_frozen_selector_snapshot_without_legacy_hi
     assert coverage["not_mature_days"] == ["2026-01-02"]
     inputs = report["inputs"]
     assert isinstance(inputs, dict)
-    assert inputs["candidate_source_kind"] == "frozen_selector_snapshot"
-    assert inputs["candidate_symbol_semantics"] == "stock_selection_by_trader.<trader>.selected_symbols"
+    assert inputs["candidate_source_kind"] == "frozen_formal_plan_rl_serving_projection"
+    assert inputs["candidate_symbol_semantics"] == "diagnostics.trader.rl_serving_summary.active_symbols"
+
+
+def test_opportunity_boundary_excludes_selector_symbols_outside_frozen_rl_slots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw_daily_dir = tmp_path / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    for day, s1, s2 in (("20260102", 10, 10), ("20260105", 10, 10), ("20260106", 12, 15)):
+        (raw_daily_dir / f"{day}_stock_daily.csv").parent.mkdir(parents=True, exist_ok=True)
+        (raw_daily_dir / f"{day}_stock_daily.csv").write_text(
+            f"symbol,open\nS1,{s1}\nS2,{s2}\n", encoding="utf-8"
+        )
+    snapshot_root = tmp_path / "frozen_selector_snapshots"
+    _write_json(
+        snapshot_root / "2026-01-02_stock_selection_by_trader.json",
+        {"stock_selection_by_trader": {"trend": {"selected_symbols": ["S1", "S2"]}}},
+    )
+    plan_root = tmp_path / "plans"
+    _write_json(
+        plan_root / "2026-01-02" / "trading_plan_trend.json",
+        {
+            "plan_metadata": {"cost_model": {"commission": 0.00012, "slippage": 0.0002}},
+            "signals": [{"symbol": "S1", "target_position": 0.1, "seat_to_account_position_scale": 0.25}],
+        },
+    )
+
+    def fake_offline_eval(**_kwargs: object) -> dict[str, object]:
+        return {
+            "results": {
+                "trend__2": {
+                    "candidate": {
+                        "metrics": {"total_return": 0.01, "trade_count": 1},
+                        "execution_diagnostics": {"success": True, "cash_utilization": {"avg_invested_ratio": 0.1}},
+                    }
+                }
+            }
+        }
+
+    monkeypatch.setattr(boundary_service, "generate_trading_plan_offline_evaluation_report", fake_offline_eval)
+    report = generate_candidate_opportunity_boundary_report(
+        plan_root=plan_root,
+        runtime_root=tmp_path / "runtime_data",
+        unified_root=tmp_path / "unified",
+        output_root=tmp_path / "research",
+        trader_type="trend",
+        signal_window_start="2026-01-02",
+        signal_window_end="2026-01-02",
+        holding_days=1,
+        min_signal_days=1,
+        candidate_snapshot_root=snapshot_root,
+    )
+
+    assert report["status"] == "ready"
+    oracle_path = tmp_path / "research" / "trend_20260102_20260102_h1" / "oracle_plans" / "2026-01-02" / "trading_plan_trend.json"
+    oracle = json.loads(oracle_path.read_text(encoding="utf-8"))
+    assert oracle["signals"] == [{"symbol": "S1", "target_position": pytest.approx(0.075)}]
 
 
 def test_opportunity_boundary_does_not_emit_pseudo_formal_dynamic_clone(

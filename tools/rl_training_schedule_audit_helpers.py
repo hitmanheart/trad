@@ -1568,6 +1568,12 @@ def _schedule_allows_shadow_reset_diagnostic(*, sched: dict[str, Any]) -> bool:
     ) == "shadow_reset_diagnostic"
 
 
+def _schedule_allows_nonformal_observation_diagnostic(*, sched: dict[str, Any]) -> bool:
+    """Permit candidate schemas only in an explicitly isolated research schedule."""
+    meta = _extract_schedule_meta(sched)
+    return bool(meta.get("diagnostic_only")) and bool(meta.get("research_only"))
+
+
 def _validate_selected_schedule_entries_for_mode(
     *,
     sched: dict[str, Any],
@@ -1587,7 +1593,7 @@ def _validate_selected_schedule_entries_for_mode(
         for tt, schema in schema_overrides.items()
         if str(schema) != str(RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
     )
-    if mismatched_schema_traders and not _schedule_allows_shadow_reset_diagnostic(sched=sched):
+    if mismatched_schema_traders and not _schedule_allows_nonformal_observation_diagnostic(sched=sched):
         details = ",".join(f"{tt}={schema}" for tt, schema in mismatched_schema_traders)
         raise ValueError(
             "formal_observation_schema_mismatch:"

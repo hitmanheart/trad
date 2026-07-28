@@ -21,9 +21,6 @@ from stable_baselines3.common.base_class import BaseAlgorithm
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
 )
-from zservices.trading.production_aligned_replay_service import (
-    _build_current_incumbents_snapshot,
-)
 from zservices.trading.replay.index_service import (
     generate_production_aligned_replay_report,
 )
@@ -663,11 +660,60 @@ def _build_formal_reference_lane_identity_snapshots(
     as_of_date: str,
     compatibility_signature: Mapping[str, object],
     expected_traders: Sequence[str],
+    frozen_incumbent_registry_payload: Mapping[str, object],
+    expected_stock_selector_version_id: str,
 ) -> tuple[Path, Path]:
-    """Persist lane-specific expected identities for paired research replay."""
-    incumbent_snapshot = _build_current_incumbents_snapshot(
-        trader_types=[str(item) for item in expected_traders]
-    )
+    """Persist immutable lane identities for a paired formal-current replay."""
+    incumbents = _dict_value(frozen_incumbent_registry_payload, "incumbents")
+    by_trader: JsonDict = {}
+    missing_traders: list[str] = []
+    for item in expected_traders:
+        trader = str(item)
+        entry = _dict_value(incumbents, trader)
+        artifact_id_value = str(entry.get("artifact_id") or "").strip()
+        manifest_path = str(entry.get("manifest_path") or "").strip()
+        signature = _dict_value(entry, "signature")
+        signature_json = json.dumps(signature, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        signature_digest = (
+            hashlib.sha256(signature_json.encode("utf-8")).hexdigest()[:16] if signature else ""
+        )
+        run_id_value = str(entry.get("run_id") or "").strip() or (
+            Path(manifest_path).parent.name if manifest_path else ""
+        )
+        manifest_exists = bool(manifest_path and Path(manifest_path).exists())
+        status = "ok" if artifact_id_value and manifest_exists else "missing"
+        if status != "ok":
+            missing_traders.append(trader)
+        by_trader[trader] = {
+            "status": status,
+            "artifact_id": artifact_id_value,
+            "run_id": run_id_value,
+            "manifest_path": manifest_path,
+            "manifest_exists": manifest_exists,
+            "signature": signature,
+            "signature_digest": signature_digest,
+            "updated_at_utc": str(entry.get("updated_at_utc") or ""),
+            "as_of_date": str(entry.get("as_of_date") or ""),
+            "facts_only": True,
+        }
+    incumbent_snapshot: JsonDict = {
+        "stock_selector": {
+            "status": "ok" if expected_stock_selector_version_id else "error",
+            "version_id": str(expected_stock_selector_version_id),
+            "source": "formal_candidate_snapshot_binding",
+            "facts_only": True,
+        },
+        "rl_incumbents": {
+            "status": "ok" if not missing_traders else "error",
+            "identity_contract_version": "rl_incumbent_identity_v1",
+            "registry_path": "frozen_sidecar_registry_payload",
+            "updated_at_utc": str(frozen_incumbent_registry_payload.get("updated_at_utc") or ""),
+            "missing_traders": missing_traders,
+            "by_trader": by_trader,
+            "facts_only": True,
+        },
+        "facts_only": True,
+    }
     challenger_snapshot = json.loads(json.dumps(incumbent_snapshot, ensure_ascii=False))
     challenger_rl = challenger_snapshot.get("rl_incumbents")
     if not isinstance(challenger_rl, dict):
@@ -689,13 +735,13 @@ def _build_formal_reference_lane_identity_snapshots(
         "as_of_date": str(as_of_date),
         "facts_only": True,
     }
-    missing_traders = [
+    challenger_missing_traders = [
         str(item)
         for item in challenger_rl.get("missing_traders", [])
         if str(item) != str(trader_type)
     ]
-    challenger_rl["missing_traders"] = missing_traders
-    challenger_rl["status"] = "ok" if not missing_traders else "error"
+    challenger_rl["missing_traders"] = challenger_missing_traders
+    challenger_rl["status"] = "ok" if not challenger_missing_traders else "error"
     challenger_snapshot["paired_lane"] = "challenger"
     incumbent_snapshot["paired_lane"] = "incumbent"
     incumbent_path = sidecar_dir / "incumbent_current_incumbents_snapshot.json"
@@ -724,11 +770,6 @@ def _build_formal_reference_eval_sidecar_contract(
     runtime_dir = run_dir.parent.parent if len(run_dir.parents) >= 2 else Path("runtime_data")
     current_registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
     current_registry_payload = _read_json_dict(current_registry_path)
-    incumbents = (
-        current_registry_payload.get("incumbents")
-        if isinstance(current_registry_payload.get("incumbents"), dict)
-        else {}
-    )
     sidecar_dir = run_dir / "formal_reference_eval"
     run_channel_suffix = hashlib.sha256(str(run_id).encode("utf-8")).hexdigest()[:8]
     runtime_channel = (
@@ -748,7 +789,18 @@ def _build_formal_reference_eval_sidecar_contract(
     requested_horizons = [25]
     expected_traders = ["stable", "trend", "opportunistic", "explorer"]
 
-    if not incumbents:
+    # A retry must preserve the frozen incumbent set from the original sidecar.
+    # First execution has no such file and therefore freezes the registry read here.
+    existing_frozen_registry_payload = _read_json_dict(incumbent_registry_override_path)
+    frozen_incumbent_registry_payload = (
+        existing_frozen_registry_payload
+        if isinstance(existing_frozen_registry_payload.get("incumbents"), dict)
+        and existing_frozen_registry_payload.get("incumbents")
+        else current_registry_payload
+    )
+    frozen_incumbents = _dict_value(frozen_incumbent_registry_payload, "incumbents")
+
+    if not frozen_incumbents:
         return {
             "status": "blocked",
             "reason": "current_registry_missing_or_empty",
@@ -855,9 +907,9 @@ def _build_formal_reference_eval_sidecar_contract(
             "selected_trading_day_count": int(len(selected_trading_days)),
         }
 
-    registry_payload = dict(current_registry_payload)
+    registry_payload = dict(frozen_incumbent_registry_payload)
     registry_payload["schema_version"] = _int_or_default(registry_payload.get("schema_version"), 1)
-    registry_incumbents = _dict_value(current_registry_payload, "incumbents")
+    registry_incumbents = _dict_value(frozen_incumbent_registry_payload, "incumbents")
     challenger_registry_entry: JsonDict = {
         "artifact_id": str(artifact_id),
         "trader_type": str(trader_type),
@@ -876,7 +928,7 @@ def _build_formal_reference_eval_sidecar_contract(
     registry_incumbents[str(trader_type)] = challenger_registry_entry
     registry_payload["incumbents"] = dict(registry_incumbents)
     registry_payload["updated_at_utc"] = str(promotion_decision.get("generated_at_utc") or "")
-    _write_json(incumbent_registry_override_path, current_registry_payload)
+    _write_json(incumbent_registry_override_path, frozen_incumbent_registry_payload)
     _write_json(registry_override_path, registry_payload)
     (
         incumbent_current_incumbents_snapshot_path,
@@ -889,6 +941,10 @@ def _build_formal_reference_eval_sidecar_contract(
         as_of_date=str(as_of_date),
         compatibility_signature=compatibility_signature,
         expected_traders=expected_traders,
+        frozen_incumbent_registry_payload=frozen_incumbent_registry_payload,
+        expected_stock_selector_version_id=str(
+            selector_snapshot.get("stock_selector_version_id") or ""
+        ).strip(),
     )
 
     missing_expected_traders = [

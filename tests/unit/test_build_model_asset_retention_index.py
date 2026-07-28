@@ -104,3 +104,49 @@ def test_build_index_protects_current_formal_and_shadow_references(tmp_path: Pat
     assert _status("rl_training_runs", "rl_stable_20260401_010000_1") == "unreferenced_cleanup_candidate"
     assert payload["facts_only"] is True
     assert payload["dry_run"] is True
+
+
+def test_build_index_tracks_research_replay_inputs_referenced_by_a_training_run(tmp_path: Path) -> None:
+    run_manifest = tmp_path / "runtime_data" / "training_runs" / "rl_opportunistic_demo" / "manifest.json"
+    selector_snapshot = tmp_path / "runtime_data" / "research_current_selector_snapshots" / "fair25d_demo"
+    account_root = tmp_path / "runtime_data" / "research_accounts" / "cash_200000_demo"
+    replay_history = tmp_path / "runtime_data" / "production_aligned_replay_history__research_demo"
+    generated_plans = tmp_path / "runtime_data" / "production_aligned_replay_generated_plans__research_demo"
+
+    for path in (selector_snapshot, account_root, replay_history, generated_plans):
+        path.mkdir(parents=True, exist_ok=True)
+
+    _write_json(
+        run_manifest,
+        {
+            "selector_snapshot_root": "runtime_data/research_current_selector_snapshots/fair25d_demo",
+            "account_snapshot_root": "runtime_data/research_accounts/cash_200000_demo",
+            "formal_reference_eval": {
+                "history_root": "runtime_data/production_aligned_replay_history__research_demo",
+                "generated_plan_root": "runtime_data/production_aligned_replay_generated_plans__research_demo",
+            },
+        },
+    )
+    _write_json(
+        tmp_path / "runtime_data" / "trader_rl_incumbent_registry.json",
+        {
+            "incumbents": {
+                "opportunistic": {
+                    "manifest_path": "runtime_data/training_runs/rl_opportunistic_demo/manifest.json"
+                }
+            }
+        },
+    )
+
+    payload = build_index(tmp_path)
+
+    def _status(family: str, suffix: str) -> str:
+        for row in payload["families"][family]["assets"]:
+            if row["path"].endswith(suffix):
+                return cast(str, row["status"])
+        raise AssertionError(f"missing asset ending with {suffix}")
+
+    assert _status("research_selector_snapshots", "fair25d_demo") == "current_formal_reference"
+    assert _status("research_accounts", "cash_200000_demo") == "current_formal_reference"
+    assert _status("research_replay_history", "production_aligned_replay_history__research_demo") == "current_formal_reference"
+    assert _status("research_replay_generated_plans", "production_aligned_replay_generated_plans__research_demo") == "current_formal_reference"

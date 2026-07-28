@@ -573,7 +573,7 @@ def test_fair25d_baseline_refresh_does_not_treat_retired_production_offline_eval
     assert plan["should_generate"] is True
     assert str(plan["reason"]) != "window_end_already_evaluated"
     assert plan["reason"] == "fair25d_baseline_stale_or_missing"
-    assert plan["production_lag_trading_days"] == 0
+    assert "production_lag_trading_days" not in plan
 
 
 def test_fair25d_baseline_refresh_regenerates_when_research_incumbent_fingerprint_is_stale(
@@ -967,6 +967,137 @@ def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_sta
     assert replay_kwargs["runtime_channel"] == "research_current_incumbents_fair25d_20260706_200kacct"
     refresh = _require_mapping(task.metadata["trading_plan_fair25d_baseline_refresh"])
     assert refresh["generated"] is True
+
+
+def test_purge_superseded_research_fair25d_artifacts_keeps_only_verified_channel(
+    tmp_path: Path,
+) -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
+        _purge_superseded_research_fair25d_artifacts,
+    )
+
+    runtime_root = tmp_path / "runtime_data"
+    channel = "research_current_incumbents_fair25d_20260728_verified"
+    keep_runtime = runtime_root / f"production_aligned_replay_runtime__{channel}.json"
+    keep_last = runtime_root / f"production_aligned_replay_last__{channel}.json"
+    keep_history = runtime_root / f"production_aligned_replay_history__{channel}"
+    for path in (keep_runtime, keep_last, keep_history / "report.json"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}", encoding="utf-8")
+    old_channel = "research_current_incumbents_fair25d_20260727_stale"
+    for path in (
+        runtime_root / f"production_aligned_replay_runtime__{old_channel}.json",
+        runtime_root / f"production_aligned_replay_last__{old_channel}.json",
+        runtime_root / f"production_aligned_replay_history__{old_channel}" / "report.json",
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}", encoding="utf-8")
+    unrelated = runtime_root / "trading_plan_arbitration_weights_last.json"
+    unrelated.write_text("{}", encoding="utf-8")
+
+    result = _purge_superseded_research_fair25d_artifacts(
+        runtime_root=runtime_root,
+        keep_runtime_path=keep_runtime,
+        keep_replay_last_path=keep_last,
+    )
+
+    assert result["status"] == "ok"
+    assert result["removed_runtime_files"] == 2
+    assert result["removed_history_dirs"] == 1
+    assert keep_runtime.exists()
+    assert keep_last.exists()
+    assert keep_history.exists()
+    assert unrelated.exists()
+    assert not (runtime_root / f"production_aligned_replay_runtime__{old_channel}.json").exists()
+    assert not (runtime_root / f"production_aligned_replay_last__{old_channel}.json").exists()
+    assert not (runtime_root / f"production_aligned_replay_history__{old_channel}").exists()
+
+
+def test_purge_superseded_research_fair25d_artifacts_fails_closed_on_mismatched_keeper(
+    tmp_path: Path,
+) -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
+        _purge_superseded_research_fair25d_artifacts,
+    )
+
+    runtime_root = tmp_path / "runtime_data"
+    channel = "research_current_incumbents_fair25d_20260728_verified"
+    keep_runtime = runtime_root / f"production_aligned_replay_runtime__{channel}.json"
+    unexpected_last = runtime_root / "production_aligned_replay_last__unrelated.json"
+    old_runtime = runtime_root / "production_aligned_replay_runtime__research_current_incumbents_fair25d_old.json"
+    for path in (keep_runtime, unexpected_last, old_runtime):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}", encoding="utf-8")
+
+    result = _purge_superseded_research_fair25d_artifacts(
+        runtime_root=runtime_root,
+        keep_runtime_path=keep_runtime,
+        keep_replay_last_path=unexpected_last,
+    )
+
+    assert result["status"] == "skipped"
+    assert result["reason"] == "keeper_last_path_mismatch"
+    assert old_runtime.exists()
+
+
+def test_purge_superseded_research_fair25d_artifacts_allows_verified_keeper_without_history(
+    tmp_path: Path,
+) -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
+        _purge_superseded_research_fair25d_artifacts,
+    )
+
+    runtime_root = tmp_path / "runtime_data"
+    channel = "research_current_incumbents_fair25d_20260728_verified"
+    keep_runtime = runtime_root / f"production_aligned_replay_runtime__{channel}.json"
+    keep_last = runtime_root / f"production_aligned_replay_last__{channel}.json"
+    old_channel = "research_current_incumbents_fair25d_20260727_stale"
+    old_runtime = runtime_root / f"production_aligned_replay_runtime__{old_channel}.json"
+    old_last = runtime_root / f"production_aligned_replay_last__{old_channel}.json"
+    for path in (keep_runtime, keep_last, old_runtime, old_last):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}", encoding="utf-8")
+
+    result = _purge_superseded_research_fair25d_artifacts(
+        runtime_root=runtime_root,
+        keep_runtime_path=keep_runtime,
+        keep_replay_last_path=keep_last,
+    )
+
+    assert result["status"] == "ok"
+    assert result["keeper_history_present"] is False
+    assert result["removed_runtime_files"] == 2
+    assert result["keeper_history_dir"] == ""
+    assert keep_runtime.exists()
+    assert keep_last.exists()
+    assert not old_runtime.exists()
+    assert not old_last.exists()
+
+
+def test_purge_superseded_research_fair25d_artifacts_fails_closed_when_keeper_missing(
+    tmp_path: Path,
+) -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
+        _purge_superseded_research_fair25d_artifacts,
+    )
+
+    runtime_root = tmp_path / "runtime_data"
+    channel = "research_current_incumbents_fair25d_20260728_verified"
+    missing_runtime = runtime_root / f"production_aligned_replay_runtime__{channel}.json"
+    missing_last = runtime_root / f"production_aligned_replay_last__{channel}.json"
+    old_runtime = runtime_root / "production_aligned_replay_runtime__research_current_incumbents_fair25d_old.json"
+    old_runtime.parent.mkdir(parents=True, exist_ok=True)
+    old_runtime.write_text("{}", encoding="utf-8")
+
+    result = _purge_superseded_research_fair25d_artifacts(
+        runtime_root=runtime_root,
+        keep_runtime_path=missing_runtime,
+        keep_replay_last_path=missing_last,
+    )
+
+    assert result["status"] == "skipped"
+    assert result["reason"] == "keeper_artifact_missing"
+    assert old_runtime.exists()
 
 
 def test_fair25d_baseline_refresh_stops_before_account_or_replay_when_selector_snapshots_fail(

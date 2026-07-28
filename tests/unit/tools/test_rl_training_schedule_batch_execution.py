@@ -2142,6 +2142,41 @@ def test_main_allows_shadow_reset_only_for_explicit_diagnostic_schedule(monkeypa
     assert '"status": "success"' in out
 
 
+def test_main_allows_nonformal_observation_only_for_research_diagnostic_schedule(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    cfg_dir = tmp_path / "runtime_data" / "tmp"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "observation_candidate.json").write_text(
+        (
+            '{"__schedule_meta__":{"diagnostic_only":true,"research_only":true},'
+            '"trend":{"window_days":365,"formal_repeat_runs":1,"repeat_seed_stride":1,'
+            '"stage1_timesteps":1000,"stage2_timesteps":500,'
+            '"observation_schema_version":"d1_observation_v11_global_market_env_candidate"}}\n'
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_rl_training_from_schedule.py",
+            "--schedule-path",
+            "runtime_data/tmp/observation_candidate.json",
+            "--trader-types",
+            "trend",
+            "--allow-diagnostic-schedule",
+            "--dry-run",
+        ],
+    )
+
+    assert mod.main() == 0
+    out = capsys.readouterr().out
+    assert '"status": "success"' in out
+
+
 def test_main_blocks_schedule_when_formal_observation_schema_mismatches(monkeypatch, tmp_path, capsys) -> None:
     from tools import run_rl_training_from_schedule as mod
 

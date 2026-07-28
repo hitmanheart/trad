@@ -214,7 +214,7 @@ def _has_effective_fair25d_evidence(*, results: Mapping[str, object], trader_typ
     return bool(trader_types)
 
 
-def _has_required_rolling_account_evidence(
+def has_required_rolling_account_evidence(
     *,
     rolling_account: Mapping[str, object],
     required_execution_days: int,
@@ -338,7 +338,7 @@ def resolve_current_research_fair25d_evidence(
         ):
             continue
         rolling_account = _dict_or_empty(_dict_or_empty(replay_results.get("backfill")).get("rolling_research_account"))
-        if not _has_required_rolling_account_evidence(
+        if not has_required_rolling_account_evidence(
             rolling_account=rolling_account,
             required_execution_days=max(0, int(horizon) - 1),
         ):
@@ -884,7 +884,7 @@ def _load_trader_weights_from_offline_eval(
             backfill = _dict_or_empty(results.get("backfill"))
             rolling_account = _dict_or_empty(backfill.get("rolling_research_account"))
             required_execution_days = max(0, int(preferred_h) - 1)
-            if not _has_required_rolling_account_evidence(
+            if not has_required_rolling_account_evidence(
                 rolling_account=rolling_account,
                 required_execution_days=required_execution_days,
             ):

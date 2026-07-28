@@ -92,13 +92,13 @@ def test_research_fair25d_resume_requires_persisted_rolling_account_history(tmp_
             {"status": "ok", "as_of_date": f"2026-02-{day_index + 1:02d}"},
         )
 
-    assert weights._has_required_rolling_account_evidence(
+    assert weights.has_required_rolling_account_evidence(
         rolling_account={"status": "ok", "account_snapshot_root": str(history_dir.parent)},
         required_execution_days=24,
     )
 
     (history_dir / "2026-02-25_account_snapshot.json").unlink()
-    assert not weights._has_required_rolling_account_evidence(
+    assert not weights.has_required_rolling_account_evidence(
         rolling_account={"status": "ok", "account_snapshot_root": str(history_dir.parent)},
         required_execution_days=24,
     )

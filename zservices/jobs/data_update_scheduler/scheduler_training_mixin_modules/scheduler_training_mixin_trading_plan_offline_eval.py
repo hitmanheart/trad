@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Callable, Mapping
 from datetime import date, timedelta
 from pathlib import Path
@@ -22,6 +23,9 @@ logger = get_logger(__name__)
 
 _FORMAL_TEAM_TRADER_TYPES = ("stable", "trend", "opportunistic", "explorer")
 JsonDict = dict[str, object]
+_RESEARCH_FAIR25D_RUNTIME_PREFIX = "production_aligned_replay_runtime__research_current_incumbents_fair25d_"
+_RESEARCH_FAIR25D_LAST_PREFIX = "production_aligned_replay_last__research_current_incumbents_fair25d_"
+_RESEARCH_FAIR25D_HISTORY_PREFIX = "production_aligned_replay_history__research_current_incumbents_fair25d_"
 
 BEST_EFFORT_EVIDENCE_EXCEPTIONS = (
     ImportError,
@@ -332,11 +336,93 @@ def _research_current_incumbents_runtime_matches_current_registry(
         return True
 
 
+def _purge_superseded_research_fair25d_artifacts(
+    *,
+    runtime_root: Path,
+    keep_runtime_path: Path,
+    keep_replay_last_path: Path,
+) -> JsonDict:
+    """Remove only superseded fair25d replay artifacts after a new one is verified."""
+    outcome: JsonDict = {
+        "status": "skipped",
+        "reason": "",
+        "removed_runtime_files": 0,
+        "removed_history_dirs": 0,
+        "keeper_history_present": False,
+        "facts_only": True,
+    }
+    try:
+        root = runtime_root.resolve()
+        runtime_path = keep_runtime_path.resolve()
+        replay_last_path = keep_replay_last_path.resolve()
+        if runtime_path.parent != root or replay_last_path.parent != root:
+            outcome["reason"] = "keeper_path_outside_runtime_root"
+            return outcome
+        runtime_name = runtime_path.name
+        if not runtime_name.startswith(_RESEARCH_FAIR25D_RUNTIME_PREFIX) or not runtime_name.endswith(
+            ".json"
+        ):
+            outcome["reason"] = "keeper_runtime_name_invalid"
+            return outcome
+        if not runtime_path.is_file() or not replay_last_path.is_file():
+            outcome["reason"] = "keeper_artifact_missing"
+            return outcome
+        channel = runtime_name[len(_RESEARCH_FAIR25D_RUNTIME_PREFIX) : -len(".json")]
+        expected_last = root / f"{_RESEARCH_FAIR25D_LAST_PREFIX}{channel}.json"
+        if replay_last_path != expected_last:
+            outcome["reason"] = "keeper_last_path_mismatch"
+            return outcome
+        keep_history_dir = root / f"{_RESEARCH_FAIR25D_HISTORY_PREFIX}{channel}"
+        outcome["keeper_history_present"] = keep_history_dir.is_dir()
+
+        removed_runtime_files = 0
+        for prefix, keeper in (
+            (_RESEARCH_FAIR25D_RUNTIME_PREFIX, runtime_path),
+            (_RESEARCH_FAIR25D_LAST_PREFIX, replay_last_path),
+        ):
+            for candidate in root.glob(f"{prefix}*.json"):
+                if candidate.resolve() == keeper:
+                    continue
+                candidate.unlink()
+                removed_runtime_files += 1
+
+        removed_history_dirs = 0
+        for candidate in root.glob(f"{_RESEARCH_FAIR25D_HISTORY_PREFIX}*"):
+            if not candidate.is_dir() or candidate.resolve() == keep_history_dir.resolve():
+                continue
+            shutil.rmtree(candidate)
+            removed_history_dirs += 1
+        outcome.update(
+            {
+                "status": "ok",
+                "reason": "superseded_research_fair25d_artifacts_removed",
+                "removed_runtime_files": removed_runtime_files,
+                "removed_history_dirs": removed_history_dirs,
+                "keeper_runtime_path": str(runtime_path).replace("\\", "/"),
+                "keeper_replay_last_path": str(replay_last_path).replace("\\", "/"),
+                "keeper_history_dir": (
+                    str(keep_history_dir).replace("\\", "/") if keep_history_dir.is_dir() else ""
+                ),
+            }
+        )
+        return outcome
+    except OSError as exc:
+        outcome.update(
+            {
+                "status": "error",
+                "reason": f"superseded_research_fair25d_artifact_cleanup_error:{type(exc).__name__}",
+                "error": str(exc),
+            }
+        )
+        return outcome
+
+
 def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
     try:
         from pathlib import Path
 
         from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+            has_required_rolling_account_evidence,
             validate_research_fair25d_plan_contracts,
         )
 
@@ -416,9 +502,9 @@ def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
             if not effective_plan_root:
                 continue
             rolling_account = _dict_or_empty(_dict_or_empty(replay_results.get("backfill")).get("rolling_research_account"))
-            if (
-                str(rolling_account.get("status") or "").strip().lower() != "ok"
-                or _int_or_default(rolling_account.get("execution_day_count")) < 24
+            if not has_required_rolling_account_evidence(
+                rolling_account=rolling_account,
+                required_execution_days=24,
             ):
                 continue
             offline_replay = _dict_or_empty(replay_results.get("offline_eval_replay"))
@@ -770,6 +856,32 @@ def _execute_trading_plan_fair25d_baseline_refresh(
             }
         )
         if replay_succeeded:
+            verified_research = _find_latest_research_current_incumbents_fair25d()
+            replay_artifacts = _dict_or_empty(replay.get("artifacts"))
+            replay_runtime_path = str(replay_artifacts.get("runtime_status") or "").strip()
+            if replay_runtime_path:
+                expected_runtime_path = Path(replay_runtime_path)
+            else:
+                expected_runtime_path = (
+                    Path("runtime_data")
+                    / f"{_RESEARCH_FAIR25D_RUNTIME_PREFIX}{str(plan.get('runtime_channel') or '')}.json"
+                )
+            verified_runtime_path = str(verified_research.get("runtime_path") or "").replace("\\", "/")
+            if (
+                str(verified_research.get("status") or "") == "ok"
+                and verified_runtime_path == str(expected_runtime_path).replace("\\", "/")
+            ):
+                out["artifact_cleanup"] = _purge_superseded_research_fair25d_artifacts(
+                    runtime_root=Path("runtime_data"),
+                    keep_runtime_path=Path(verified_runtime_path),
+                    keep_replay_last_path=Path(str(verified_research.get("replay_last_path") or "")),
+                )
+            else:
+                out["artifact_cleanup"] = {
+                    "status": "skipped",
+                    "reason": "new_research_fair25d_not_verified_as_current",
+                    "facts_only": True,
+                }
             if _task_was_timed_out(task):
                 out["arbitration_weights_refresh"] = {
                     "generated": False,

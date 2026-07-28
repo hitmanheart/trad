@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -68,6 +69,28 @@ MODEL_FAMILIES: dict[str, dict[str, Any]] = {
         "patterns": ("*",),
         "recent_keep": 5,
     },
+    "research_selector_snapshots": {
+        "kind": "directory",
+        "roots": ("runtime_data/research_current_selector_snapshots",),
+        "patterns": ("*",),
+        "recent_keep": 3,
+    },
+    "research_accounts": {
+        "kind": "directory",
+        "roots": ("runtime_data/research_accounts",),
+        "patterns": ("*",),
+        "recent_keep": 3,
+    },
+    "research_replay_history": {
+        "kind": "directory",
+        "root_globs": ("runtime_data/production_aligned_replay_history__*",),
+        "recent_keep": 3,
+    },
+    "research_replay_generated_plans": {
+        "kind": "directory",
+        "root_globs": ("runtime_data/production_aligned_replay_generated_plans__*",),
+        "recent_keep": 3,
+    },
 }
 
 REFERENCE_JSON_ROOTS = (
@@ -86,7 +109,11 @@ CURRENT_POINTERS = (
     "runtime_data/market_env_daily_facts_last.json",
     "runtime_data/tmp/held_action_shadow_training_last.json",
     "runtime_data/tmp/style_fit_shadow_report_last.json",
+    "runtime_data/tmp/rl_training_batch_last.json",
+    "runtime_data/tmp/active_training_tasks.json",
 )
+
+_RUN_ID_PATTERN = re.compile(r"rl_(stable|trend|opportunistic|explorer)_\d{8}_\d{6}_\d+")
 
 
 def _utc_now_iso() -> str:
@@ -169,7 +196,42 @@ def _collect_current_references(project_root: Path) -> dict[str, list[dict[str, 
                 source_type="current_pointer",
                 project_root=project_root,
             )
+            run_id_match = _RUN_ID_PATTERN.search(str(raw))
+            if run_id_match is not None:
+                _add_reference(
+                    references,
+                    raw_path=f"runtime_data/training_runs/{run_id_match.group(0)}/manifest.json",
+                    source_path=rel_pointer,
+                    source_type="current_run_pointer",
+                    project_root=project_root,
+                )
+    _expand_current_run_manifest_references(project_root=project_root, references=references)
     return references
+
+
+def _expand_current_run_manifest_references(
+    *,
+    project_root: Path,
+    references: dict[str, list[dict[str, str]]],
+) -> None:
+    """Follow only active run manifests; never recursively scan all historical runs."""
+    manifest_paths = sorted(
+        path
+        for path in references
+        if path.startswith("runtime_data/training_runs/") and path.endswith("/manifest.json")
+    )
+    for rel_path in manifest_paths:
+        payload = _read_json(project_root / rel_path)
+        if payload is None:
+            continue
+        for raw in _walk_strings(payload):
+            _add_reference(
+                references,
+                raw_path=raw,
+                source_path=rel_path,
+                source_type="current_run_manifest",
+                project_root=project_root,
+            )
 
 
 def _collect_manifest_references(project_root: Path) -> dict[str, list[dict[str, str]]]:
@@ -205,6 +267,8 @@ def _list_family_assets(project_root: Path, family: str, spec: dict[str, Any]) -
         else:
             for pattern in spec.get("patterns", ("*",)):
                 assets.extend(path for path in root.rglob(str(pattern)) if path.is_file())
+    for root_glob in spec.get("root_globs", ()):
+        assets.extend(path for path in project_root.glob(str(root_glob)) if path.is_dir())
     return sorted(set(assets), key=lambda p: p.as_posix())
 
 
