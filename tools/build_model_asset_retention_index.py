@@ -88,6 +88,7 @@ MODEL_FAMILIES: dict[str, dict[str, Any]] = {
     },
     "research_replay_generated_plans": {
         "kind": "directory",
+        "roots": ("runtime_data/production_aligned_replay_generated_plans",),
         "root_globs": ("runtime_data/production_aligned_replay_generated_plans__*",),
         "recent_keep": 3,
     },
@@ -105,6 +106,7 @@ REFERENCE_JSON_ROOTS = (
 CURRENT_POINTERS = (
     "runtime_data/stock_selector_registry__global.json",
     "runtime_data/trader_rl_incumbent_registry.json",
+    "runtime_data/trading_plan_arbitration_weights_last.json",
     "runtime_data/sector_env_model_last.json",
     "runtime_data/market_env_daily_facts_last.json",
     "runtime_data/tmp/held_action_shadow_training_last.json",
@@ -114,6 +116,13 @@ CURRENT_POINTERS = (
 )
 
 _RUN_ID_PATTERN = re.compile(r"rl_(stable|trend|opportunistic|explorer)_\d{8}_\d{6}_\d+")
+_CURRENT_CLOSURE_JSON_PREFIXES = (
+    "runtime_data/training_runs/",
+    "runtime_data/production_aligned_replay_runtime__research_current_incumbents_fair25d_",
+    "runtime_data/production_aligned_replay_last__research_current_incumbents_fair25d_",
+    "runtime_data/style_fit_shadow_supervised/",
+    "runtime_data/held_action_shadow_supervised/",
+)
 
 
 def _utc_now_iso() -> str:
@@ -205,32 +214,47 @@ def _collect_current_references(project_root: Path) -> dict[str, list[dict[str, 
                     source_type="current_run_pointer",
                     project_root=project_root,
                 )
-    _expand_current_run_manifest_references(project_root=project_root, references=references)
+    _expand_current_reference_closure(project_root=project_root, references=references)
     return references
 
 
-def _expand_current_run_manifest_references(
+def _expand_current_reference_closure(
     *,
     project_root: Path,
     references: dict[str, list[dict[str, str]]],
 ) -> None:
-    """Follow only active run manifests; never recursively scan all historical runs."""
-    manifest_paths = sorted(
+    """Follow only paths reachable from current pointers, never historical roots."""
+    pending = sorted(
         path
         for path in references
-        if path.startswith("runtime_data/training_runs/") and path.endswith("/manifest.json")
+        if path.endswith(".json") and path.startswith(_CURRENT_CLOSURE_JSON_PREFIXES)
     )
-    for rel_path in manifest_paths:
+    visited: set[str] = set()
+    while pending:
+        rel_path = pending.pop()
+        if rel_path in visited:
+            continue
+        visited.add(rel_path)
         payload = _read_json(project_root / rel_path)
         if payload is None:
             continue
         for raw in _walk_strings(payload):
+            before = set(references)
             _add_reference(
                 references,
                 raw_path=raw,
                 source_path=rel_path,
-                source_type="current_run_manifest",
+                source_type="current_reference_closure",
                 project_root=project_root,
+            )
+            pending.extend(
+                candidate
+                for candidate in set(references) - before
+                if (
+                    candidate.endswith(".json")
+                    and candidate.startswith(_CURRENT_CLOSURE_JSON_PREFIXES)
+                    and candidate not in visited
+                )
             )
 
 
@@ -303,21 +327,35 @@ def _classify_asset(
 ) -> tuple[str, list[str], list[dict[str, str]]]:
     refs: list[dict[str, str]] = []
     reasons: list[str] = []
-    if rel_path in current_refs:
-        refs.extend(current_refs[rel_path])
+    current_asset_refs = _references_for_asset(asset_path=rel_path, references=current_refs)
+    if current_asset_refs:
+        refs.extend(current_asset_refs)
         reasons.append("current_pointer_reference")
         if "shadow" in family:
             return "current_shadow_reference", reasons, refs
-        return "current_formal_reference", reasons, refs
-    if rel_path in manifest_refs:
-        refs.extend(manifest_refs[rel_path])
+        return "current_protected_reference", reasons, refs
+    historical_asset_refs = _references_for_asset(asset_path=rel_path, references=manifest_refs)
+    if historical_asset_refs:
+        refs.extend(historical_asset_refs)
         reasons.append("manifest_or_history_reference")
-        return "referenced_history", reasons, refs
+        return "historical_reference_rebuildable", reasons, refs
     if path.as_posix() in recent_paths:
         reasons.append("recent_keep_window")
         return "recent_candidate", reasons, refs
     reasons.append("no_registry_or_manifest_reference_found")
     return "unreferenced_cleanup_candidate", reasons, refs
+
+
+def _references_for_asset(
+    *, asset_path: str, references: dict[str, list[dict[str, str]]]
+) -> list[dict[str, str]]:
+    prefix = f"{asset_path.rstrip('/')}/"
+    return [
+        ref
+        for referenced_path, rows in references.items()
+        if referenced_path == asset_path or referenced_path.startswith(prefix)
+        for ref in rows
+    ]
 
 
 def build_index(project_root: Path) -> dict[str, Any]:
@@ -370,9 +408,9 @@ def build_index(project_root: Path) -> dict[str, Any]:
         "dry_run": True,
         "project_root": project_root.as_posix(),
         "reference_policy": {
-            "current_formal_reference": "被当前正式 registry / incumbent / last 指针引用，禁止自动删除。",
+            "current_protected_reference": "被当前 registry、latest 或冻结任务指针引用；禁止自动删除，正式/候选属性以引用来源和 manifest 为准。",
             "current_shadow_reference": "被当前 shadow metadata 引用，禁止自动删除；只能在对应 shadow 治理中裁剪。",
-            "referenced_history": "被 manifest/history 引用，删除前必须确认历史证据不再需要。",
+            "historical_reference_rebuildable": "仅被历史 manifest/history 引用；不是永久保留理由，确认可重建且无当前消费者后可清理。",
             "recent_candidate": "未发现引用但位于最近保留窗口内，建议暂留。",
             "unreferenced_cleanup_candidate": "未发现引用且不在最近保留窗口；只能进入后续 dry-run 删除候选。",
         },

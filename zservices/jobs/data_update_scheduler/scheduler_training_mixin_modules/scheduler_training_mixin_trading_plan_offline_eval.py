@@ -26,6 +26,9 @@ JsonDict = dict[str, object]
 _RESEARCH_FAIR25D_RUNTIME_PREFIX = "production_aligned_replay_runtime__research_current_incumbents_fair25d_"
 _RESEARCH_FAIR25D_LAST_PREFIX = "production_aligned_replay_last__research_current_incumbents_fair25d_"
 _RESEARCH_FAIR25D_HISTORY_PREFIX = "production_aligned_replay_history__research_current_incumbents_fair25d_"
+_RESEARCH_SELECTOR_SNAPSHOT_ROOT = "research_current_selector_snapshots"
+_RESEARCH_ACCOUNT_ROOT = "research_accounts"
+_RESEARCH_REPLAY_PLAN_ROOT = "production_aligned_replay_generated_plans"
 
 BEST_EFFORT_EVIDENCE_EXCEPTIONS = (
     ImportError,
@@ -336,6 +339,59 @@ def _research_current_incumbents_runtime_matches_current_registry(
         return True
 
 
+def _resolve_research_replay_owned_dir(*, runtime_root: Path, raw_path: object) -> Path | None:
+    """Resolve only replay-owned roots; never accept an arbitrary runtime_data path."""
+    raw = str(raw_path or "").strip().replace("\\", "/")
+    if not raw.startswith("runtime_data/"):
+        return None
+    candidate = (runtime_root / raw.removeprefix("runtime_data/")).resolve()
+    allowed_roots = (
+        (runtime_root / _RESEARCH_SELECTOR_SNAPSHOT_ROOT).resolve(),
+        (runtime_root / _RESEARCH_ACCOUNT_ROOT).resolve(),
+        (runtime_root / _RESEARCH_REPLAY_PLAN_ROOT).resolve(),
+    )
+    for allowed_root in allowed_roots:
+        if candidate != allowed_root and allowed_root in candidate.parents:
+            return candidate
+    return None
+
+
+def _collect_research_replay_owned_dirs(*, runtime_root: Path, payload: Mapping[str, object]) -> set[Path]:
+    """Return replay inputs that can be removed with their superseded channel."""
+    request = _dict_or_empty(payload.get("request"))
+    results = _dict_or_empty(payload.get("results"))
+    backfill = _dict_or_empty(results.get("backfill"))
+    rolling_account = _dict_or_empty(backfill.get("rolling_research_account"))
+    paths = (
+        request.get("snapshot_root"),
+        request.get("account_snapshot_root"),
+        results.get("effective_plan_root"),
+        rolling_account.get("account_snapshot_root"),
+    )
+    return {
+        resolved
+        for raw_path in paths
+        if (resolved := _resolve_research_replay_owned_dir(runtime_root=runtime_root, raw_path=raw_path))
+        is not None
+    }
+
+
+def _remove_empty_research_parent_dirs(*, path: Path, runtime_root: Path) -> None:
+    """Prune empty channel parents without ever walking above their dedicated roots."""
+    allowed_roots = {
+        (runtime_root / _RESEARCH_SELECTOR_SNAPSHOT_ROOT).resolve(),
+        (runtime_root / _RESEARCH_ACCOUNT_ROOT).resolve(),
+        (runtime_root / _RESEARCH_REPLAY_PLAN_ROOT).resolve(),
+    }
+    current = path.parent
+    while current not in allowed_roots:
+        try:
+            current.rmdir()
+        except OSError:
+            return
+        current = current.parent
+
+
 def _purge_superseded_research_fair25d_artifacts(
     *,
     runtime_root: Path,
@@ -348,6 +404,8 @@ def _purge_superseded_research_fair25d_artifacts(
         "reason": "",
         "removed_runtime_files": 0,
         "removed_history_dirs": 0,
+        "removed_owned_input_dirs": 0,
+        "kept_shared_input_dirs": 0,
         "keeper_history_present": False,
         "facts_only": True,
     }
@@ -375,6 +433,23 @@ def _purge_superseded_research_fair25d_artifacts(
         keep_history_dir = root / f"{_RESEARCH_FAIR25D_HISTORY_PREFIX}{channel}"
         outcome["keeper_history_present"] = keep_history_dir.is_dir()
 
+        keeper_payloads = (_try_read_json_dict(runtime_path), _try_read_json_dict(replay_last_path))
+        protected_owned_dirs = {
+            path
+            for payload in keeper_payloads
+            for path in _collect_research_replay_owned_dirs(runtime_root=root, payload=payload)
+        }
+        stale_owned_dirs: set[Path] = set()
+        for candidate in root.glob(f"{_RESEARCH_FAIR25D_RUNTIME_PREFIX}*.json"):
+            if candidate.resolve() == runtime_path:
+                continue
+            stale_owned_dirs.update(
+                _collect_research_replay_owned_dirs(
+                    runtime_root=root,
+                    payload=_try_read_json_dict(candidate),
+                )
+            )
+
         removed_runtime_files = 0
         for prefix, keeper in (
             (_RESEARCH_FAIR25D_RUNTIME_PREFIX, runtime_path),
@@ -392,12 +467,26 @@ def _purge_superseded_research_fair25d_artifacts(
                 continue
             shutil.rmtree(candidate)
             removed_history_dirs += 1
+
+        removed_owned_input_dirs = 0
+        kept_shared_input_dirs = 0
+        for candidate in sorted(stale_owned_dirs, key=lambda path: len(path.parts), reverse=True):
+            if candidate in protected_owned_dirs:
+                kept_shared_input_dirs += 1
+                continue
+            if not candidate.is_dir():
+                continue
+            shutil.rmtree(candidate)
+            _remove_empty_research_parent_dirs(path=candidate, runtime_root=root)
+            removed_owned_input_dirs += 1
         outcome.update(
             {
                 "status": "ok",
                 "reason": "superseded_research_fair25d_artifacts_removed",
                 "removed_runtime_files": removed_runtime_files,
                 "removed_history_dirs": removed_history_dirs,
+                "removed_owned_input_dirs": removed_owned_input_dirs,
+                "kept_shared_input_dirs": kept_shared_input_dirs,
                 "keeper_runtime_path": str(runtime_path).replace("\\", "/"),
                 "keeper_replay_last_path": str(replay_last_path).replace("\\", "/"),
                 "keeper_history_dir": (

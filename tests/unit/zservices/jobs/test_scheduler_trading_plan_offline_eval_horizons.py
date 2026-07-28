@@ -1013,6 +1013,68 @@ def test_purge_superseded_research_fair25d_artifacts_keeps_only_verified_channel
     assert not (runtime_root / f"production_aligned_replay_history__{old_channel}").exists()
 
 
+def test_purge_superseded_research_fair25d_artifacts_removes_only_unshared_owned_inputs(
+    tmp_path: Path,
+) -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
+        _purge_superseded_research_fair25d_artifacts,
+    )
+
+    runtime_root = tmp_path / "runtime_data"
+    channel = "research_current_incumbents_fair25d_20260728_verified"
+    old_channel = "research_current_incumbents_fair25d_20260727_stale"
+    keep_snapshot = runtime_root / "research_current_selector_snapshots" / "current" / "trace"
+    old_snapshot = runtime_root / "research_current_selector_snapshots" / "old" / "trace"
+    shared_account = runtime_root / "research_accounts" / "cash_200000_shared"
+    keep_plans = runtime_root / "production_aligned_replay_generated_plans" / "current-fingerprint"
+    old_plans = runtime_root / "production_aligned_replay_generated_plans" / "old-fingerprint"
+    keep_runtime = runtime_root / f"production_aligned_replay_runtime__{channel}.json"
+    keep_last = runtime_root / f"production_aligned_replay_last__{channel}.json"
+    old_runtime = runtime_root / f"production_aligned_replay_runtime__{old_channel}.json"
+    for path in (
+        keep_snapshot / "plan.json",
+        old_snapshot / "plan.json",
+        shared_account / "seed.json",
+        keep_plans / "plan.json",
+        old_plans / "plan.json",
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}", encoding="utf-8")
+
+    def _payload(snapshot: Path, plans: Path) -> str:
+        return json.dumps(
+            {
+                "request": {
+                    "snapshot_root": f"runtime_data/{snapshot.relative_to(runtime_root).as_posix()}",
+                    "account_snapshot_root": "runtime_data/research_accounts/cash_200000_shared",
+                },
+                "results": {
+                    "effective_plan_root": f"runtime_data/{plans.relative_to(runtime_root).as_posix()}"
+                },
+            }
+        )
+
+    keep_runtime.parent.mkdir(parents=True, exist_ok=True)
+    keep_runtime.write_text(_payload(keep_snapshot, keep_plans), encoding="utf-8")
+    keep_last.write_text(_payload(keep_snapshot, keep_plans), encoding="utf-8")
+    old_runtime.write_text(_payload(old_snapshot, old_plans), encoding="utf-8")
+
+    result = _purge_superseded_research_fair25d_artifacts(
+        runtime_root=runtime_root,
+        keep_runtime_path=keep_runtime,
+        keep_replay_last_path=keep_last,
+    )
+
+    assert result["status"] == "ok"
+    assert result["removed_owned_input_dirs"] == 2
+    assert result["kept_shared_input_dirs"] == 1
+    assert keep_snapshot.exists()
+    assert shared_account.exists()
+    assert keep_plans.exists()
+    assert not old_snapshot.exists()
+    assert not old_plans.exists()
+
+
 def test_purge_superseded_research_fair25d_artifacts_fails_closed_on_mismatched_keeper(
     tmp_path: Path,
 ) -> None:

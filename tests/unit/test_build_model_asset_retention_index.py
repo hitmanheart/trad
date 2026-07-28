@@ -97,10 +97,10 @@ def test_build_index_protects_current_formal_and_shadow_references(tmp_path: Pat
                 return cast(str, row["status"])
         raise AssertionError(f"missing asset ending with {suffix}")
 
-    assert _status("stock_selection_lgbm_ranker", "stable__current.pkl") == "current_formal_reference"
-    assert _status("style_fit_shadow_supervised", "stable__style_current.pkl") == "referenced_history"
-    assert _status("held_action_shadow_supervised", "stable__held_current.pkl") == "referenced_history"
-    assert _status("rl_training_runs", "rl_stable_20260503_010000_1") == "current_formal_reference"
+    assert _status("stock_selection_lgbm_ranker", "stable__current.pkl") == "current_protected_reference"
+    assert _status("style_fit_shadow_supervised", "stable__style_current.pkl") == "current_shadow_reference"
+    assert _status("held_action_shadow_supervised", "stable__held_current.pkl") == "current_shadow_reference"
+    assert _status("rl_training_runs", "rl_stable_20260503_010000_1") == "current_protected_reference"
     assert _status("rl_training_runs", "rl_stable_20260401_010000_1") == "unreferenced_cleanup_candidate"
     assert payload["facts_only"] is True
     assert payload["dry_run"] is True
@@ -146,7 +146,7 @@ def test_build_index_tracks_research_replay_inputs_referenced_by_a_training_run(
                 return cast(str, row["status"])
         raise AssertionError(f"missing asset ending with {suffix}")
 
-    assert _status("research_selector_snapshots", "fair25d_demo") == "current_formal_reference"
-    assert _status("research_accounts", "cash_200000_demo") == "current_formal_reference"
-    assert _status("research_replay_history", "production_aligned_replay_history__research_demo") == "current_formal_reference"
-    assert _status("research_replay_generated_plans", "production_aligned_replay_generated_plans__research_demo") == "current_formal_reference"
+    assert _status("research_selector_snapshots", "fair25d_demo") == "current_protected_reference"
+    assert _status("research_accounts", "cash_200000_demo") == "current_protected_reference"
+    assert _status("research_replay_history", "production_aligned_replay_history__research_demo") == "current_protected_reference"
+    assert _status("research_replay_generated_plans", "production_aligned_replay_generated_plans__research_demo") == "current_protected_reference"
