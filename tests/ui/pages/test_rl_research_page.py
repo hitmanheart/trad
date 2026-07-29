@@ -50,17 +50,6 @@ def test_rl_research_page_renders_distribution_pre_review_sections() -> None:
             "formal_consumers_changed": False,
             "usage_boundary": "shadow_only",
         },
-        "step_c_next_apply_candidate": {
-            "field": "distribution_risk_fact",
-            "status": "pending_review",
-            "apply_path": "readonly_or_zero_behavior",
-            "apply_path_status": "research_only",
-            "headline": "当前只允许研究态观察。",
-            "path_human_read": "不能读作正式交易放行。",
-            "source_of_truth": "runtime_data/research/step_c_next_apply_candidate_last.json",
-        },
-        "step_c_review_rows": [{"field": "distribution_risk_fact", "status": "research_only"}],
-        "offline_compare_cards": [],
         "distribution_phase5_cards": [],
         "distribution_t_track_pre_review_cards": [
             {
@@ -86,10 +75,6 @@ def test_rl_research_page_renders_distribution_pre_review_sections() -> None:
                 "next_actions": ["09:00 自动入口已接上；人工签出提示只服务手动受控入口。"],
             }
         ],
-        "rl_input_boundary": {
-            "removed_now": ["rl_profitability_summary"],
-            "retained_now": ["step_c_shadow_summary"],
-        },
     }
 
     with (

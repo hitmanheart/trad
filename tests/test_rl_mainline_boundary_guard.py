@@ -304,26 +304,14 @@ def test_readme_and_contracts_lock_default_mainline_boundary() -> None:
         "当前正式周训只认 4 个 trader 的 RL/LGBM 主链",
         "`strategies/moe`、历史随机演化训练壳、旧 RL adapter、trader 类内训练入口都已退出正式代码面",
         "正式训练主链的默认优化状态改为",
-        "Step C 正式删除前系统级复核固定入口",
-        "Step C 与五层职责迁移的关系（防误读）",
-        "Step A-D 与 H0-H3 的推进关系",
-        "posterior enforce 分层",
-        "formal_evidence_summary.responsibility_layer_1_completion",
-        "complete_all_five_layers_current_phase_readonly_overview",
-        "formal_rl_mainline_change_allowed",
-        "held_action_h3_independent_override_readiness",
-        "rl_mainline_feedback_allowed=false",
-        "4 个 trader 必须一齐启用或一齐不启用",
-        "业务核心方法、训练入口、服务入口、CLI、读板、测试入口和 gate 口径必须一致",
-        "共享 held 因子 + trader 个性化特征",
-        "Step C 执行者只看 `apply_path`",
         "`apply_path=readonly_or_zero_behavior`",
         "`apply_path=bounded_responsibility_transfer`",
         "`apply_path=capital_behavior_change`",
+        "RL 输入与下游结果边界（强约束）",
+        "训练批次自身冻结的 paired formal compare",
         "不自动触发、不属于正式 scheduler 默认任务",
         "local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders",
         "旧 `trader_intended_target_position / urgency / trader_local_action_intent` 不再作为正式读板 fallback",
-        "历史计划若只有旧字段必须显示为 `legacy_learning_intent_unsupported` 或等价缺口",
     )
     for marker in contracts_markers:
         assert marker in contracts
@@ -345,6 +333,18 @@ def test_readme_and_contracts_lock_default_mainline_boundary() -> None:
         assert marker not in readme
         assert marker not in contracts
         assert marker not in rl_mainline
+
+    retired_stage_markers = (
+        "Step C 正式删除前系统级复核固定入口",
+        "Step C 与五层职责迁移的关系（防误读）",
+        "formal_evidence_summary.responsibility_layer_1_completion",
+        "complete_all_five_layers_current_phase_readonly_overview",
+        "held_action_h3_independent_override_readiness",
+        "rl_step_c_system_reviews",
+        "responsibility_layers_completion_overview",
+    )
+    for marker in retired_stage_markers:
+        assert marker not in contracts
 
     assert "sac_candidate" not in readme
     assert "sac_candidate" not in contracts

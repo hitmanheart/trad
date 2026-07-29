@@ -539,7 +539,6 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
         snapshot_root=str(snapshot_root),
         account_snapshot_root=str(runtime_dir / "accounting"),
         generated_plan_root_base=str(generated_root),
-        readonly_candidate_shadow_field="effective_scores_rank_based",
         offline_eval_report_override_path=str(offline_eval_override_path),
         offline_eval_horizon_override=25,
         runtime_channel="research",
@@ -563,13 +562,9 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     assert effective_plan_root.startswith(str(generated_root).replace("\\", "/"))
     assert backfill["replay_mode"] == "rebuild_all_with_current_incumbents"
     assert backfill["generated_days"] == len(trading_days)
-    assert report["readonly_candidate_shadow_field"] == "effective_scores_rank_based"
-    assert _require_json_dict(report["request"])["readonly_candidate_shadow_field"] == "effective_scores_rank_based"
-    assert backfill["readonly_candidate_shadow_field"] == "effective_scores_rank_based"
     assert generate_calls
     cfg = generate_calls[0]["config"]
     assert cfg is not None
-    assert str(cfg.rl_serving_readonly_candidate_shadow_field) == "effective_scores_rank_based"
     assert int(cfg.offline_eval_horizon) == 25
     assert float(cfg.offline_eval_weight_ema_alpha) == 1.0
     assert float(cfg.offline_eval_weight_max_delta_per_update) == 1.0
@@ -1004,7 +999,6 @@ def test_production_aligned_replay_rebuild_all_freezes_arbitration_weight_smooth
         snapshot_root=str(snapshot_root),
         account_snapshot_root=str(runtime_dir / "accounting"),
         generated_plan_root_base=str(generated_root),
-        readonly_candidate_shadow_field="off",
         write_reports=False,
         write_history=False,
     )
@@ -1012,7 +1006,6 @@ def test_production_aligned_replay_rebuild_all_freezes_arbitration_weight_smooth
     assert report["status"] == "ok"
     cfg = generate_calls[0]["config"]
     assert cfg is not None
-    assert str(cfg.rl_serving_readonly_candidate_shadow_field) == "off"
     assert float(cfg.offline_eval_weight_ema_alpha) == 1.0
     assert float(cfg.offline_eval_weight_max_delta_per_update) == 1.0
 

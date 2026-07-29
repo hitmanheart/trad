@@ -253,11 +253,6 @@ def build_rl_research_view_model() -> JsonDict:
             "usage_boundary": str(stable_shadow.get("usage_boundary") or ""),
             "source_path": str(stable_shadow.get("source_path") or review_case_pack.get("_snapshot_path") or ""),
         },
-        "rl_input_boundary": {
-            "status": "retired_stage_cards_not_a_current_business_contract",
-            "removed_now": [],
-            "retained_now": [],
-        },
     }
 
 

@@ -86,49 +86,6 @@ class RlResearchPage(ZBasePage):
         st.write(f"- **来源车道**：`{str(case_meta.get('source_lane') or '-')}`")
         st.write(f"- **只读事实模式(facts_only)**：`{_bool_text(case_meta.get('facts_only'))}`")
 
-        with st.expander("当前重点之外的研究上下文（需要时再看）", expanded=False):
-            st.caption("下面这些是研究来源、影子上下文和历史排查入口，不是当前主页面要你先做决策的内容。")
-
-            st.markdown("#### 历史同窗对照（offline compare，只读）")
-            offline_compare_cards = _list_value(view, "offline_compare_cards")
-            if offline_compare_cards:
-                for raw_card in offline_compare_cards:
-                    card = _object_dict(raw_card)
-                    st.markdown(f"#### {str(card.get('label') or '-')}")
-                    c1, c2, c3, c4 = st.columns(4)
-                    with c1:
-                        st.metric("读板状态", str(card.get("status") or "-"))
-                    with c2:
-                        st.metric("适用范围", str(card.get("scope") or "-"))
-                    with c3:
-                        st.metric(
-                            "可进入正式候选",
-                            _bool_text(card.get("formal_apply_candidate_allowed")),
-                        )
-                    with c4:
-                        st.metric("当前阶段", str(card.get("current_stage") or "-"))
-                    if str(card.get("headline") or "").strip():
-                        st.write(f"- **摘要**：{str(card.get('headline') or '')}")
-                    st.write(
-                        f"- **结构契约**：`{_bool_text(card.get('structural_contract_ok'))}`"
-                        f"｜**主线语义**：`{_bool_text(card.get('mainline_semantics_ok'))}`"
-                        f"｜**归因可解释**：`{_bool_text(card.get('attribution_explained'))}`"
-                    )
-                    st.write(
-                        f"- **新增执行失败**：`{_bool_text(card.get('new_execution_failures'))}`"
-                        f"｜**新增回撤回归**：`{_bool_text(card.get('new_drawdown_regression'))}`"
-                        f"｜**新增换手成本回归**：`{_bool_text(card.get('new_turnover_cost_regression'))}`"
-                    )
-                    st.write(f"- **风险提示(warning_flags)**：{str(card.get('warning_flags') or '-')}")
-                    st.write(f"- **主要亏损层**：{str(card.get('dominant_loss_layers') or '-')}")
-                    st.write(f"- **允许使用方**：{str(card.get('allowed_consumers') or '-')}")
-                    st.write(f"- **禁止使用方**：{str(card.get('forbidden_consumers') or '-')}")
-                    st.caption(
-                        f"下一阶段(next_stage)={str(card.get('next_stage') or '-')}｜来源文件(source)={str(card.get('source_path') or '-')}"
-                    )
-            else:
-                st.info("当前没有接入研究页的 offline compare 只读对照。")
-
         with st.expander("历史 / 冻结研究明细（仅排查时看）", expanded=False):
             st.caption(
                 "下面开始是原始研究卡和技术字段。S/R/D轨、L2 这类当前不准备接生产或已冻结的内容，"
@@ -240,26 +197,6 @@ class RlResearchPage(ZBasePage):
                             st.write(f"- {item}")
             else:
                 st.info("当前没有接入研究页的 T轨 手动入口边界说明读板。")
-
-            st.markdown("#### RL 输入边界（只读）")
-            rl_input_boundary = _dict_value(view, "rl_input_boundary")
-            removed_now = [str(item) for item in _list_value(rl_input_boundary, "removed_now") if str(item).strip()]
-            retained_now = [str(item) for item in _list_value(rl_input_boundary, "retained_now") if str(item).strip()]
-            b1, b2 = st.columns(2)
-            with b1:
-                st.write("**当前已移出**")
-                if removed_now:
-                    for item in removed_now:
-                        st.write(f"- `{item}`")
-                else:
-                    st.write("- 无")
-            with b2:
-                st.write("**当前保留**")
-                if retained_now:
-                    for item in retained_now:
-                        st.write(f"- `{item}`")
-                else:
-                    st.write("- 无")
 
         with st.expander("研究来源与辅助上下文（只读）", expanded=False):
             st.markdown("#### 显式白名单来源")

@@ -1595,11 +1595,6 @@ def _build_position_sizing_reason_sheet(full_plan: JsonDict | None) -> JsonDict:
     return result if isinstance(result, dict) else {}
 
 
-def _build_h2_soft_gate_ui_readout(full_plan: JsonDict | None) -> JsonDict | None:
-    result = _call_trading_plan_evidence_renderer("_build_h2_soft_gate_ui_readout", full_plan)
-    return result if isinstance(result, dict) else None
-
-
 def render_plan_evidence(*, full_plan: JsonDict, expected_trader_types: tuple[str, ...]) -> None:
     _call_trading_plan_evidence_renderer(
         "render_plan_evidence",

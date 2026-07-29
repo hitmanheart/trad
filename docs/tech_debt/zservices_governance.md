@@ -37,7 +37,6 @@
 - preflight 已完成多批 canonical consumer 收口与防回流护栏。
 - 2026-06-21 追加：`redis_readout_cache_service` 已纳入 `zservices.preflight.readout.index_service` canonical 导出；`zui/services/catalog_cache.py` 与 `tools/diagnostics/read_redis_readout_cache_status.py` 已迁移到 canonical 入口。`zui/pages/system_overview_page.py` 仍保留可选模块级降级导入，原因是页面层依赖 Redis 不可用时的 None 降级语义，后续若迁移必须单独验证 UI fallback。
 - 2026-06-21 追加：`import_surface_audit_service` 已纳入 `zservices.preflight.governance_inventory.index_service` canonical 导出；`tools/checks/no_scripts_imports_gate.py` 已迁移到 canonical 入口，并由 guard 防止回流到底层 service。本批只影响只读检查工具入口。
-- 2026-06-21 追加：`weekly_evidence_progress_service` 已纳入 `zservices.preflight.readout.index_service` canonical 导出；4 个周度证据进度相关工具消费者已迁移到 canonical 入口，并由 guard 防止回流到底层 service。本批只收口 facts-only 读板入口。
 - data/jobs/trading replay 已完成部分 canonical import surface 收口或 guard。
 - 2026-06-22 追加：`tools/rl_training_schedule_audit_helpers.py` 已将 trading-plan backfill 入口从底层 `trading_plan_backfill_service` 收口到 `zservices.trading.replay.index_service`；同文件的 plan generation / offline evaluation 直连仍保留 allowlist，避免触碰训练计划刷新相邻业务语义。
 - 2026-06-22 追加：`trading`、`preflight` 与 `trading/replay` direct service consumer guard 已增加 allowlist reason 校验；保留直连必须写明原因，防止无解释的底层 service 直连回流。
@@ -87,17 +86,15 @@
 | market_env | `validation_report_probability_confidence_migration_helpers.py` | candidate | 无写盘的候选迁移审计构建器。 |
 | market_env | `validation_report_semantic.py` | candidate | 无写盘的语义读板构建器。 |
 | market_env | `validation_report_service.py`、`validation_report_multi_index_axis.py` | candidate | 会写验证产物或临时指针，实施前先做完整影响面分析；前者当前 2,079 行，已改为显式依赖，保留 6 个有测试保护的语义差异 helper。 |
-| preflight | `formal_evidence_summary_layers.py`、`formal_evidence_summary_rl_migration.py` | candidate | 正式 evidence payload 的汇总与迁移语义。 |
 | data | `data_download_web_service.py` | candidate | Web adapter 连接下载行为与运行诊断；2361 行基线包含已授权的组合根 provider 收口与 `GapAnalysisService` 注入，移除模块内缓存单例和直接创建但不改变下载语义。 |
 | trading | `team_gate_long_window_compare_service.py` | candidate | offline compare 被 scheduler/evidence 链消费。 |
 | data | `core/unified_download_core.py` | frozen | 下载 SSOT、schema 与写盘核心；2,819 行基线包含已授权的 `GapAnalysisService` 构造注入，移除 core 内部直接创建但不改变下载、schema 或写盘语义。 |
 | jobs | `data_update_scheduler/scheduler_stock_selection.py`、`data_update_scheduler/scheduler_trader_plan_export.py` | frozen | 正式 scheduler adapter；后者当前 2,232 行基线包含已授权的 `MarketEnvJudge` scheduler 注入与交易计划透传，不改变计划导出业务语义。 |
 | market_env | `training_runtime.py` | frozen | 模型产物与 latest/history/manifest 相邻；2,011 行基线包含已授权的 `MarketEnvJudgeFactory` 注入，未改变 shadow validation 的训练或产物语义。 |
-| preflight | `held_action_h3_independent_override_readiness_service.py` | frozen | formal candidate 相邻且写 last/history。 |
 | trading | `promotion_evidence_service.py`、`trading_plan_generation_shared.py`、`trading_plan_offline_evaluation_service.py`、`trading_plan_offline_evaluation_service_modules/trading_plan_offline_evaluation_service_report_generators.py`、`trading_policy_service.py` | frozen | 正式计划、晋升、策略或离线评估链；其中 `trading_plan_generation_service.py`/`..._generate.py` 当前 1,903/1,679 行基线包含已授权的 MarketEnvJudge runtime 注入和 TradeGate factory 收口，不改变计划生成或订单语义。 |
 | training | `stock_selection_lgbm_ranker_ssot_dataset_service.py`、`lgbm_training_runtime.py`、`rl_training_runtime_eval_flow_helpers.py`、`rl_training_runtime_eval.py`、`rl_training_runtime_metadata.py`、`rl_training_runtime_promotion.py` | frozen | 训练、评估、模型版本与产物治理链；`rl_training_runtime.py` 当前 1,830 行基线包含已授权的 MarketEnvJudge runtime 注入，未改 reward、observation、action 或产物语义。 |
 
-超过 1,500 但不超过 2,000 行的登记项同样由同一 registry 管理：`market_env/validation_report_probability_confidence.py`、`preflight/rl_step_c_system_review_service.py`、`preflight/structure_intent_phase1a_probe_service.py`、`trading/max_position_size_offline_compare_service.py`、`trading/position_sizing_mode_offline_compare_service.py` 为 `candidate`；`accounting/account_snapshot_service.py`、`jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_trading_plan_offline_eval.py`、`trading/production_aligned_replay_service.py`、`trading/trading_plan_generation_service.py`、`trading/trading_plan_generation_service_modules/*`、`training/lgbm_training_runtime_ranker_config.py`、`training/rl_training_runtime.py`、`training/rl_training_runtime_seat_env.py` 为 `frozen`。其中账户快照当前 1,513 行基线包含已授权的组合根 provider 收口；它生成账户 SSOT 并被正式计划消费，不得按行数拆分。具体基线行数、类别和状态以测试 registry 为准，更新时必须同步本节的治理理由。
+超过 1,500 但不超过 2,000 行的登记项同样由同一 registry 管理：`market_env/validation_report_probability_confidence.py`、`preflight/structure_intent_phase1a_probe_service.py`、`trading/max_position_size_offline_compare_service.py`、`trading/position_sizing_mode_offline_compare_service.py` 为 `candidate`；`accounting/account_snapshot_service.py`、`jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_trading_plan_offline_eval.py`、`trading/production_aligned_replay_service.py`、`trading/trading_plan_generation_service.py`、`trading/trading_plan_generation_service_modules/*`、`training/lgbm_training_runtime_ranker_config.py`、`training/rl_training_runtime.py`、`training/rl_training_runtime_seat_env.py` 为 `frozen`。其中账户快照当前 1,513 行基线包含已授权的组合根 provider 收口；它生成账户 SSOT 并被正式计划消费，不得按行数拆分。具体基线行数、类别和状态以测试 registry 为准，更新时必须同步本节的治理理由。
 
 ### 已完成批次：probability/confidence 低置信明细 helper
 
@@ -133,7 +130,6 @@
 
 - `tools/diagnostics/analyze_continuation_shadow_held_windows.py` -> `structure_intent_phase1a_probe_service`：仍消费 phase1a 私有 helper，不扩大 `research_replay_sandbox` 到私有 helper 面。
 - `tools/diagnostics/build_held_action_formal_candidate_evidence.py` -> `held_action_formal_candidate_evidence_service`：formal candidate 证据入口，暂不自动迁移。
-- `tools/diagnostics/build_held_action_h3_independent_override_readiness.py` -> `held_action_h3_independent_override_readiness_service`：formal candidate adjacent 入口，暂不自动迁移。
 - `tools/diagnostics/cognitive_review_smoke.py` 已通过 `zservices.preflight.readout.index_service` 消费交易简报 canonical 入口；仍暂停 `tools/run_distribution_t_track_adjustment_once.py`、`tools/run_trader_plan_export_once.py` -> `trading_plan_briefing_service`，原因是 T 轨 / 交易计划导出 CLI 与正式简报刷新相邻，迁移前需单独复核输出语义。
 - `tools/run_distribution_t_track_adjustment_once.py` -> `distribution_t_track_plan_adjustment_service`：T 轨入口，按当前治理边界暂停。
 - `tools/diagnostics/weekly_governance_review.py` -> `weekly_governance_review_service`：周治理聚合会写 `weekly_governance_review_last/history` 并触发多项治理产物，暂不纳入普通 readout 收口。

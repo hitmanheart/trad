@@ -28,62 +28,6 @@ def _require_object_rows(value: object) -> list[dict[str, object]]:
     return [_require_object(item) for item in value]
 
 
-def _require_text(value: object) -> str:
-    assert isinstance(value, str)
-    return value
-
-
-def _require_text_values(value: object) -> list[str]:
-    assert isinstance(value, list)
-    assert all(isinstance(item, str) for item in value)
-    return [item for item in value if isinstance(item, str)]
-
-
-def test_build_h2_soft_gate_ui_readout_marks_profitability_advisory_as_soft_prompt() -> None:
-    raw_out = page._build_h2_soft_gate_ui_readout(
-        {
-            "held_action_same_direction_assist_gate": {
-                "soft_gate_readout": {
-                    "scope": "h2_same_direction_assist_profitability_advisory_only",
-                    "profitability_gate_decision_level": "advisory",
-                    "profitability_gate_advisory_level": "watch",
-                    "release_mode_guidance": "observe_or_shadow_until_exposure_is_attributable",
-                    "blocks_h2_readonly_assist_evidence": False,
-                    "blocks_layer_2_current_phase_readonly_completion": False,
-                    "must_not_read_as": ["promotion_recommendation_blocked"],
-                }
-            },
-            "held_action_same_direction_assist_apply_candidate_compare": {
-                "soft_gate_readout": {
-                    "scope": "h2_apply_candidate_profitability_advisory_only",
-                    "promotion_pause_is_profitability_advisory": True,
-                    "profitability_gate_decision_level": "advisory",
-                    "profitability_gate_advisory_level": "watch",
-                    "profitability_gate_release_mode_guidance": (
-                        "observe_or_shadow_until_exposure_is_attributable"
-                    ),
-                    "blocks_h2_apply_candidate_by_itself": False,
-                    "blocks_layer_2_current_phase_readonly_completion": False,
-                    "must_not_read_as": ["h2_readonly_completion_failed"],
-                }
-            },
-        }
-    )
-
-    assert raw_out is not None
-    out = _require_object(raw_out)
-    assert "软提醒" in _require_text(out["headline"])
-    assert "不等于 H2 只读辅助失败" in _require_text(out["headline"])
-    rows = _require_object_rows(out["rows"])
-    assert rows[0]["阻断只读证据"] == "否"
-    assert rows[0]["阻断当前阶段完成"] == "否"
-    assert rows[1]["阻断自动接线"] == "否"
-    assert rows[1]["阻断当前阶段完成"] == "否"
-    must_not_read_as = _require_text_values(out["must_not_read_as"])
-    assert "promotion_recommendation_blocked" in must_not_read_as
-    assert "h2_readonly_completion_failed" in must_not_read_as
-
-
 class _FakeStreamlit:
     def __init__(self) -> None:
         self.markdowns: list[str] = []
@@ -350,32 +294,6 @@ def test_render_plan_evidence_keeps_exposure_cash_utilization_readout(
     assert metric_map["预算分配后总仓位"] == "76.0%"
     assert metric_map["未分配预算"] == "6.0%"
     assert any("资金利用率与仓位上限" in item for item in fake_st.markdowns)
-
-
-def test_render_position_sizing_reason_sheet_moves_rl_research_blocks_out_of_trading_plan_page(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    fake_st = _FakeStreamlit()
-    evidence_page = importlib.import_module(
-        "zui.pages.trading_plan_page_modules.trading_plan_page_evidence_renderers"
-    )
-    monkeypatch.setattr(evidence_page, "st", fake_st, raising=True)
-    monkeypatch.setattr(
-        evidence_page,
-        "_build_position_sizing_reason_sheet",
-        lambda _full_plan: {
-            "headline": "test",
-            "portfolio_context_guard": {"summary_line": "should stay off trading plan page"},
-            "step_c_shadow_readout": {"summary_line": "should stay off trading plan page"},
-        },
-        raising=True,
-    )
-
-    evidence_page.render_position_sizing_reason_sheet(full_plan={})
-
-    assert not any("RL 输入边界护栏" in item for item in fake_st.markdowns)
-    assert not any("Step C 局部 shadow 验收" in item for item in fake_st.markdowns)
-    assert any("RL研究专项" in item for item in fake_st.captions)
 
 
 def test_team_and_diagnostics_panel_keeps_readonly_team_and_summary_sections() -> None:
