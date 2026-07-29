@@ -428,6 +428,92 @@ def test_lgbm_ranker_v5_uses_stock_behavior_and_market_env(tmp_path, monkeypatch
     assert diag.get("top_candidate_diagnostics")
 
 
+def test_lgbm_ranker_payload_and_scoring_use_trader_market_env_binding(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    model_path = tmp_path / "bound_model.pkl"
+    model_path.write_bytes(
+        pickle.dumps(
+            {
+                "model": _DummyRanker(),
+                "feature_cols": ["market_env_prob_trend_up"],
+                "feature_set_version": (
+                    "stock_selection_features_v11_1_energy_profile_trader_specific"
+                ),
+                "style_fit_formal_blend_weight": 0.0,
+            }
+        )
+    )
+
+    from strategies.stock_selector_lgbm_ranker import (
+        load_lgbm_ranker_payload,
+        score_candidates_with_lgbm_ranker,
+    )
+    from zservices.trading.lgbm_ranker_runtime_adapters import (
+        create_zservices_lgbm_ranker_runtime_adapters,
+    )
+
+    payload = load_lgbm_ranker_payload(
+        config={
+            "lgbm_ranker_model_paths": {"trend": str(model_path)},
+            "lgbm_ranker_market_env_model_version_ids": {
+                "trend": "market_env_bound_v1"
+            },
+        },
+        trader_type="trend",
+    )
+    assert payload is not None
+    assert payload["_market_env_model_version_id_binding"] == "market_env_bound_v1"
+
+    called: dict[str, object] = {}
+    adapters = create_zservices_lgbm_ranker_runtime_adapters()
+
+    def _load_bound_market_env(**kwargs):
+        called.update(kwargs)
+        return (
+            {
+                "market_env_probability_distribution_json": (
+                    '{"trend_up":0.65,"neutral":0.35}'
+                ),
+                "market_env_confidence": 0.8,
+            },
+            {"status": "ready"},
+        )
+
+    monkeypatch.setattr(
+        adapters.market_env_daily_facts,
+        "load_active",
+        _load_bound_market_env,
+    )
+    dates = pd.date_range("2025-09-01", periods=160, freq="D")
+    data_manager = _StubDataManager(
+        {
+            "AAA": pd.DataFrame(
+                {
+                    "open": np.linspace(10.0, 11.0, len(dates)),
+                    "high": np.linspace(11.0, 12.0, len(dates)),
+                    "low": np.linspace(9.0, 10.0, len(dates)),
+                    "close": np.linspace(10.0, 11.0, len(dates)),
+                    "volume": np.full(len(dates), 1000.0),
+                },
+                index=dates,
+            )
+        }
+    )
+
+    score_candidates_with_lgbm_ranker(
+        data_manager=data_manager,
+        candidates=["AAA"],
+        as_of_date="2026-01-26",
+        payload=payload,
+        trader_type="trend",
+        runtime_adapters=adapters,
+    )
+
+    assert called["model_version_id"] == "market_env_bound_v1"
+
+
 def test_lgbm_ranker_no_longer_infers_archived_marker_cols_when_version_missing(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
 

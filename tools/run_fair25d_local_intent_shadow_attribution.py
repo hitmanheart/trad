@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-文件路径：tools/run_raw_intent_vs_formal_long_window_compare.py
-文件名：run_raw_intent_vs_formal_long_window_compare.py
+文件路径：tools/run_fair25d_local_intent_shadow_attribution.py
+文件名：run_fair25d_local_intent_shadow_attribution.py
 文件职责：基于已冻结 fair25d 证据，生成本地学习意图影子与正式计划的同源研究对照。
 """
 
@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-from tools.diagnostics.build_raw_trader_plan_adapter_smoke import (
-    build_raw_trader_plan_sandbox,
+from tools.diagnostics.build_local_intent_shadow_plan_sandbox import (
+    build_local_intent_shadow_plan_sandbox,
 )
 from zservices.trading.trading_plan_offline_evaluation_service import (
     generate_paper_trading_last_report,
@@ -132,7 +133,7 @@ def _formal_metrics(row: Mapping[str, object]) -> dict[str, object]:
     }
 
 
-def _raw_metrics(report: Mapping[str, object]) -> dict[str, object]:
+def _local_intent_shadow_metrics(report: Mapping[str, object]) -> dict[str, object]:
     result = _dict_or_empty(report.get("result"))
     metrics = _dict_or_empty(result.get("metrics_basic"))
     execution = _dict_or_empty(result.get("execution_diagnostics"))
@@ -150,14 +151,31 @@ def _raw_metrics(report: Mapping[str, object]) -> dict[str, object]:
     }
 
 
-def _compare_metrics(*, raw: Mapping[str, object], formal: Mapping[str, object]) -> dict[str, object]:
+def _compare_metrics(
+    *,
+    local_intent_shadow: Mapping[str, object],
+    formal: Mapping[str, object],
+) -> dict[str, object]:
     return {
-        "total_return_delta_raw_minus_formal": _metric_delta(raw.get("total_return"), formal.get("total_return")),
-        "max_drawdown_delta_raw_minus_formal": _metric_delta(raw.get("max_drawdown"), formal.get("max_drawdown")),
-        "sharpe_ratio_delta_raw_minus_formal": _metric_delta(raw.get("sharpe_ratio"), formal.get("sharpe_ratio")),
-        "trade_count_delta_raw_minus_formal": _metric_delta(raw.get("trade_count"), formal.get("trade_count")),
-        "avg_invested_ratio_delta_raw_minus_formal": _metric_delta(
-            raw.get("avg_invested_ratio"), formal.get("avg_invested_ratio")
+        "total_return_delta_local_intent_shadow_minus_formal": _metric_delta(
+            local_intent_shadow.get("total_return"),
+            formal.get("total_return"),
+        ),
+        "max_drawdown_delta_local_intent_shadow_minus_formal": _metric_delta(
+            local_intent_shadow.get("max_drawdown"),
+            formal.get("max_drawdown"),
+        ),
+        "sharpe_ratio_delta_local_intent_shadow_minus_formal": _metric_delta(
+            local_intent_shadow.get("sharpe_ratio"),
+            formal.get("sharpe_ratio"),
+        ),
+        "trade_count_delta_local_intent_shadow_minus_formal": _metric_delta(
+            local_intent_shadow.get("trade_count"),
+            formal.get("trade_count"),
+        ),
+        "avg_invested_ratio_delta_local_intent_shadow_minus_formal": _metric_delta(
+            local_intent_shadow.get("avg_invested_ratio"),
+            formal.get("avg_invested_ratio"),
         ),
     }
 
@@ -278,6 +296,13 @@ def _load_fair25d_reference(replay_path: Path, traders: list[str]) -> dict[str, 
         evidence = _dict_or_empty(offline_row.get("effective_25d_evidence"))
         if str(evidence.get("status") or "") != "ok":
             raise RuntimeError(f"fair25d_evidence_not_ok:{trader}")
+        if (
+            "days_with_valid_decision" not in evidence
+            or "valid_decision_ratio" not in evidence
+            or _safe_float(evidence.get("days_with_valid_decision")) is None
+            or _safe_float(evidence.get("valid_decision_ratio")) is None
+        ):
+            raise RuntimeError(f"fair25d_valid_decision_evidence_missing:{trader}")
     return {
         "replay_path": replay_path.as_posix(),
         "request_fingerprint": str(replay.get("request_fingerprint") or ""),
@@ -299,12 +324,12 @@ def _load_fair25d_reference(replay_path: Path, traders: list[str]) -> dict[str, 
     }
 
 
-def generate_fair25d_raw_formal_attribution(
+def generate_fair25d_local_intent_shadow_attribution(
     *,
     fair25d_replay_report: str | Path,
     sandbox_root: str | Path,
     traders: list[str] | None = None,
-    raw_capital_scope: str = "shared",
+    capital_scope: str = "shared",
     write: bool = True,
 ) -> dict[str, object]:
     selected = list(FORMAL_TRADERS) if traders is None else _parse_traders(",".join(traders))
@@ -319,18 +344,18 @@ def generate_fair25d_raw_formal_attribution(
         raise RuntimeError("fair25d_reference_plan_days_invalid")
     plan_days = list(plan_days_raw)
     for trader in selected:
-        trader_root = output_root / "raw_intent" / trader
-        adapter = build_raw_trader_plan_sandbox(
+        trader_root = output_root / "local_intent_shadow" / trader
+        adapter = build_local_intent_shadow_plan_sandbox(
             source_plan_root=str(reference["plan_root"]),
             sandbox_plan_root=trader_root.as_posix(),
             start_date=str(reference["window_start"]),
             end_date=str(reference["window_end"]),
             source_trader_type=trader,
-            capital_scope=raw_capital_scope,
+            capital_scope=capital_scope,
         )
         if _safe_float(_dict_or_empty(adapter.get("counts")).get("written")) != float(len(plan_days)):
-            raise RuntimeError(f"raw_adapter_plan_coverage_invalid:{trader}")
-        raw_report = generate_paper_trading_last_report(
+            raise RuntimeError(f"local_intent_shadow_adapter_plan_coverage_invalid:{trader}")
+        shadow_report = generate_paper_trading_last_report(
             plan_root=trader_root.as_posix(),
             trader_type="default",
             window_end=str(reference["window_end"]),
@@ -341,26 +366,30 @@ def generate_fair25d_raw_formal_attribution(
             available_plan_days=plan_days,
             write=False,
         )
-        if str(raw_report.get("status") or "") not in {"ok", "partial_data"}:
-            raise RuntimeError(f"raw_replay_failed:{trader}")
+        if str(shadow_report.get("status") or "") not in {"ok", "partial_data"}:
+            raise RuntimeError(f"local_intent_shadow_replay_failed:{trader}")
         formal_row = _dict_or_empty(_dict_or_empty(offline.get("results")).get(f"{trader}__25"))
         formal = _formal_metrics(formal_row)
-        raw = _raw_metrics(raw_report)
+        local_intent_shadow = _local_intent_shadow_metrics(shadow_report)
         rows[trader] = {
             "formal": formal,
-            "raw": raw,
-            "delta": _compare_metrics(raw=raw, formal=formal),
+            "local_intent_shadow": local_intent_shadow,
+            "delta": _compare_metrics(
+                local_intent_shadow=local_intent_shadow,
+                formal=formal,
+            ),
             "formal_metric_source": "fair25d_offline_eval_exact",
-            "raw_metric_scope": (
+            "local_intent_shadow_metric_scope": (
                 "same_frozen_plan_local_learning_intent_shadow_shared_capital"
-                if raw_capital_scope == "shared"
+                if capital_scope == "shared"
                 else "same_frozen_plan_local_learning_intent_shadow_frozen_seat_cap"
             ),
-            "raw_adapter": adapter,
+            "local_intent_shadow_adapter": adapter,
         }
     output = {
+        "schema_version": "fair25d_local_intent_shadow_attribution_v1",
         "status": "ok",
-        "mode": "fair25d_reference",
+        "mode": "fair25d_local_intent_shadow_reference",
         "facts_only": True,
         "promotion_eligible": False,
         "weight_eligible": False,
@@ -376,11 +405,11 @@ def generate_fair25d_raw_formal_attribution(
                 "formal_current_replacement",
                 "formal_downstream_loss_attribution",
             ],
-            "raw_capital_scope": raw_capital_scope,
+            "capital_scope": capital_scope,
         },
     }
     if write:
-        output_path = output_root / "raw_intent_vs_formal_fair25d_reference_last.json"
+        output_path = output_root / "fair25d_local_intent_shadow_attribution_last.json"
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(json.dumps(output, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         output["artifacts"] = {"last": output_path.as_posix()}
@@ -388,12 +417,12 @@ def generate_fair25d_raw_formal_attribution(
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="fair25d 同源 RAW/formal 下游归因")
+    parser = argparse.ArgumentParser(description="fair25d 本地学习意图影子与正式计划同源归因")
     parser.add_argument("--fair25d-replay-report", required=True, help="已完成 fair25d replay 报告路径")
     parser.add_argument("--sandbox-root", required=True, help="temp/ 下的研究输出目录")
     parser.add_argument("--trader-types", default=",".join(FORMAL_TRADERS), help="逗号分隔 trader 列表")
     parser.add_argument(
-        "--raw-capital-scope",
+        "--capital-scope",
         choices=("shared", "seat_cap"),
         default="shared",
         help="本地意图影子资金语义；仅 research-only。",
@@ -404,14 +433,14 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     bootstrap_fair25d_attribution_services()
-    output = generate_fair25d_raw_formal_attribution(
+    output = generate_fair25d_local_intent_shadow_attribution(
         fair25d_replay_report=str(args.fair25d_replay_report),
         sandbox_root=str(args.sandbox_root),
         traders=_parse_traders(str(args.trader_types)),
-        raw_capital_scope=str(args.raw_capital_scope),
+        capital_scope=str(args.capital_scope),
         write=True,
     )
-    print(json.dumps(output, ensure_ascii=False, indent=2))
+    sys.stdout.write(json.dumps(output, ensure_ascii=False, indent=2) + "\n")
     return 0
 
 

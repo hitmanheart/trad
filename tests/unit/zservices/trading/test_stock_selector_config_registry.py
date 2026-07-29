@@ -11,6 +11,8 @@ import pickle
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 
 def _as_dict(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
@@ -329,6 +331,125 @@ def test_targeted_lgbm_manifest_adopt_preserves_other_trader_models(tmp_path: Pa
     trend_details = _as_dict(details.get("trend"))
     assert trend_details.get("scope_id") == "trend_minus_legacy_noise_keep_core_v1"
     assert trend_details.get("feature_scope_signature") == "trend_noise_sig"
+
+
+def test_targeted_adopt_preserves_other_trader_market_env_bindings(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading.stock_selector_config_registry import (
+        StockSelectorConfigRegistry,
+    )
+
+    traders = ("stable", "trend", "opportunistic", "explorer")
+    reg = StockSelectorConfigRegistry(base_dir=str(tmp_path))
+    reg.ensure_bootstrap_defaults(env_tag="global")
+    old_models = []
+    for trader_type in traders:
+        model_path = f"/models/{trader_type}_old.pkl"
+        _write_selector_model_bundle(
+            tmp_path,
+            model_path,
+            ["market_env_prob_trend_up", f"feature_{trader_type}"],
+        )
+        old_models.append(
+            {
+                "success": True,
+                "trader_type": trader_type,
+                "model_path": model_path,
+                "effective_feature_cols": [
+                    "market_env_prob_trend_up",
+                    f"feature_{trader_type}",
+                ],
+                "market_env_model_version_id": "market_env_old_v1",
+            }
+        )
+    reg.adopt_lgbm_ranker_manifest(
+        env_tag="global",
+        manifest={
+            "as_of_date": "2026-07-20",
+            "job_id": "old_bound",
+            "models": old_models,
+        },
+    )
+
+    new_path = "/models/opportunistic_new.pkl"
+    _write_selector_model_bundle(
+        tmp_path,
+        new_path,
+        ["market_env_prob_trend_up", "feature_opportunistic_new"],
+    )
+    current = reg.adopt_lgbm_ranker_manifest(
+        env_tag="global",
+        manifest={
+            "as_of_date": "2026-07-27",
+            "job_id": "new_bound",
+            "models": [
+                {
+                    "success": True,
+                    "trader_type": "opportunistic",
+                    "model_path": new_path,
+                    "effective_feature_cols": [
+                        "market_env_prob_trend_up",
+                        "feature_opportunistic_new",
+                    ],
+                    "market_env_model_version_id": "market_env_new_v2",
+                }
+            ],
+        },
+        target_trader_types=["opportunistic"],
+    )
+
+    bindings = _as_dict(
+        _as_dict(current.get("config")).get(
+            "lgbm_ranker_market_env_model_version_ids"
+        )
+    )
+    assert bindings == {
+        "stable": "market_env_old_v1",
+        "trend": "market_env_old_v1",
+        "opportunistic": "market_env_new_v2",
+        "explorer": "market_env_old_v1",
+    }
+
+
+def test_adopt_rejects_market_env_features_without_model_version_binding(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading.stock_selector_config_registry import (
+        StockSelectorConfigRegistry,
+    )
+
+    model_path = "/models/stable_unbound.pkl"
+    _write_selector_model_bundle(
+        tmp_path,
+        model_path,
+        ["market_env_prob_trend_up"],
+    )
+    reg = StockSelectorConfigRegistry(base_dir=str(tmp_path))
+    reg.ensure_bootstrap_defaults(env_tag="global")
+
+    with pytest.raises(
+        ValueError,
+        match="manifest_model_missing_market_env_binding:stable",
+    ):
+        reg.adopt_lgbm_ranker_manifest(
+            env_tag="global",
+            manifest={
+                "as_of_date": "2026-07-27",
+                "job_id": "unbound",
+                "models": [
+                    {
+                        "success": True,
+                        "trader_type": "stable",
+                        "model_path": model_path,
+                        "effective_feature_cols": [
+                            "market_env_prob_trend_up",
+                        ],
+                    }
+                ],
+            },
+            target_trader_types=["stable"],
+        )
 
 
 def test_targeted_adopt_keeps_previous_valid_style_fit_shadow_metadata_when_new_manifest_only_has_placeholder(tmp_path: Path) -> None:

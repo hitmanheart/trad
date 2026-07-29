@@ -61,6 +61,52 @@ def test_evaluation_failure_requires_successful_offline_evaluation() -> None:
     assert _evaluation_failure({"execution_diagnostics": {"success": True}}) == ""
 
 
+def test_metrics_reads_preserved_metrics_and_execution_trade_count_after_25d_gate() -> None:
+    report = {
+        "results": {
+            "trend__25": {
+                "candidate": {
+                    "metrics": {
+                        "success": False,
+                        "reason": "insufficient_effective_25d_evidence",
+                    },
+                    "raw_metrics_before_effective_25d_gate": {
+                        "success": True,
+                        "total_return": 0.12,
+                        "max_drawdown": -0.03,
+                        "sharpe_ratio": 1.4,
+                    },
+                    "execution_diagnostics": {
+                        "success": True,
+                        "trade_count": 7,
+                    },
+                }
+            }
+        }
+    }
+
+    metrics = boundary_service._metrics(report, "trend", 25)
+
+    assert metrics["success"] is True
+    assert metrics["metrics_source"] == "candidate.raw_metrics_before_effective_25d_gate"
+    assert metrics["total_return"] == pytest.approx(0.12)
+    assert metrics["max_drawdown"] == pytest.approx(-0.03)
+    assert metrics["sharpe_ratio"] == pytest.approx(1.4)
+    assert metrics["trade_count"] == 7
+    assert _evaluation_failure(metrics) == ""
+
+
+def test_metrics_missing_required_nodes_fails_closed() -> None:
+    metrics = boundary_service._metrics(
+        {"results": {"trend__25": {"candidate": {"execution_diagnostics": {"success": True}}}}},
+        "trend",
+        25,
+    )
+
+    assert metrics["metrics_source"] == "missing"
+    assert _evaluation_failure(metrics) == "offline_evaluation_metrics_missing"
+
+
 def test_opportunity_boundary_uses_only_frozen_rl_reachable_slots() -> None:
     assert _reachable_rl_serving_symbols(
         {
@@ -321,6 +367,7 @@ def test_opportunity_boundary_excludes_selector_symbols_outside_frozen_rl_slots(
     )
 
     assert report["status"] == "ready"
+    assert report["schema_version"] == "candidate_opportunity_boundary_v2_5"
     oracle_path = tmp_path / "research" / "trend_20260102_20260102_h1" / "oracle_plans" / "2026-01-02" / "trading_plan_trend.json"
     oracle = json.loads(oracle_path.read_text(encoding="utf-8"))
     assert oracle["signals"] == [{"symbol": "S1", "target_position": pytest.approx(0.075)}]

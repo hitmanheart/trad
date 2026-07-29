@@ -30,7 +30,7 @@ _STATUS_ARTIFACT_NAME = "rl_optuna_batch_readiness.json"
 _FORMAL_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _CONFLICT_CONTAINERS = ("scheduler_iofast", "app")
 _CONFLICT_PATTERNS = (
-    "run_raw_intent_vs_formal_long_window_compare",
+    "run_fair25d_local_intent_shadow_attribution",
     "run_optuna_research",
     "run_rl_training_from_schedule",
     "run_rl_high_budget_training",

@@ -28,8 +28,10 @@
   - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_team_signals.py`
 - Team 权重落盘：
   - `runtime_data/trading_plan_arbitration_weights_last.json`
-- 离线评估：
-  - `runtime_data/trading_plan_offline_eval_last.json`
+- 当前冠军 fair25d：
+  - 唯一入口：`resolve_current_research_fair25d_evidence(...)`
+  - 运行索引：`runtime_data/production_aligned_replay_runtime__research_current_incumbents_fair25d_*_200kacct.json`
+  - 根目录全局 `trading_plan_offline_eval_last.json/history` 已退役，不得恢复为权重或读板 SSOT。
 
 人话：团队融合必须长在现有赚钱主链上，不得在外面再搭一层新系统。
 

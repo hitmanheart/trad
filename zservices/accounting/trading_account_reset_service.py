@@ -29,8 +29,6 @@ _CORE_RESET_ARCHIVE_TARGETS: tuple[Path, ...] = (
 
 _NON_ACCOUNT_ARTIFACT_TARGETS: tuple[Path, ...] = (
     Path("runtime_data") / "paper_trading_feedback_last.json",
-    Path("runtime_data") / "trading_plan_offline_eval_last.json",
-    Path("runtime_data") / "trading_plan_offline_eval_history",
     Path("runtime_data") / "promotion_evidence_last.json",
     Path("runtime_data") / "profit_path_diagnostics_last.json",
     Path("runtime_data") / "profit_path_diagnostics_scene_last",

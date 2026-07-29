@@ -577,7 +577,6 @@ def _resolve_paths(runtime_dir: Path) -> dict[str, Path]:
         "weekly_rollup": runtime_dir / "stock_selection_quality_weekly_rollup_last.json",
         "factor_governance": runtime_dir / "stock_selection_factor_governance_last.json",
         "promotion_evidence": runtime_dir / "promotion_evidence_last.json",
-        "rootcause": runtime_dir / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
         "repair_last": runtime_dir / "stock_selector_quality_repair_last.json",
         "repair_history": runtime_dir / "stock_selector_quality_repair_history",
         "recent_success_index": runtime_dir / "stock_selector_quality_repair_recent_success_last.json",
@@ -3689,7 +3688,6 @@ def _load_selector_quality_repair_payloads(paths: dict[str, Path]) -> dict[str, 
         "weekly_rollup_payload": _safe_read_json(paths["weekly_rollup"]),
         "factor_governance_payload": _safe_read_json(paths["factor_governance"]),
         "promotion_evidence_payload": _safe_read_json(paths["promotion_evidence"]),
-        "rootcause_payload": _safe_read_json(paths["rootcause"]),
         "factor_matrix_payload": _safe_read_json(paths["factor_matrix"]),
     }
 
@@ -4031,18 +4029,11 @@ def _run_selector_quality_repair_adopt_step(
 
 def _build_selector_quality_repair_report_analysis_fields(
     *,
-    runtime_dir: Path,
-    as_of_date: str,
     retrain_paired_control_run_id: str,
     retrain_exclude_feature_groups: list[str] | None,
     retrain_exclude_features: list[str] | None,
     retrain_context_parts: dict[str, Any],
-    rootcause_payload: dict[str, Any] | None,
-    factor_matrix_payload: dict[str, Any] | None,
-    adopt_readiness: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    from tools.stock_selector_quality_repair_priority_plan_helpers import _build_priority_repair_plan
-
     resolved_label_domain = retrain_context_parts["resolved_label_domain"]
     resolved_feature_set_experiment = retrain_context_parts["resolved_feature_set_experiment"]
     resolved_feature_scope_experiment = retrain_context_parts["resolved_feature_scope_experiment"]
@@ -4067,14 +4058,6 @@ def _build_selector_quality_repair_report_analysis_fields(
             merged_feature_scope_spec=dict(merged_feature_scope_spec or {}),
             effective_feature_scope_spec=dict(effective_feature_scope_spec or {}),
         ),
-        "priority_repair_plan": _build_priority_repair_plan(
-            runtime_dir=runtime_dir,
-            as_of_date=str(as_of_date),
-            rootcause_payload=rootcause_payload,
-            factor_matrix_payload=factor_matrix_payload,
-            current_label_domain_experiment=str(resolved_label_domain.get("experiment_code") or ""),
-            current_adopt_readiness=adopt_readiness,
-        ),
     }
 
 
@@ -4089,7 +4072,6 @@ def _build_selector_quality_repair_report_decision_context(
     refresh_result: dict[str, Any],
     retrain_result: dict[str, Any] | None,
     adopt_result: dict[str, Any] | None,
-    rootcause_payload: dict[str, Any] | None,
     factor_matrix_payload: dict[str, Any] | None,
     profitability_gate: dict[str, Any] | None,
     weak_traders: list[dict[str, Any]],
@@ -4115,15 +4097,10 @@ def _build_selector_quality_repair_report_decision_context(
             adopt_readiness=adopt_readiness,
         ),
         **_build_selector_quality_repair_report_analysis_fields(
-            runtime_dir=runtime_dir,
-            as_of_date=as_of_date,
             retrain_paired_control_run_id=retrain_paired_control_run_id,
             retrain_exclude_feature_groups=retrain_exclude_feature_groups,
             retrain_exclude_features=retrain_exclude_features,
             retrain_context_parts=retrain_context_parts,
-            rootcause_payload=rootcause_payload,
-            factor_matrix_payload=factor_matrix_payload,
-            adopt_readiness=adopt_readiness,
         ),
     }
 
@@ -4421,7 +4398,6 @@ def _build_selector_quality_repair_report_core_fields(
         "decision": decision_context["decision"],
         "reference_classification": decision_context["reference_classification"],
         "experiment_accounting": decision_context["experiment_accounting"],
-        "priority_repair_plan": decision_context["priority_repair_plan"],
         "paired_control_plan": decision_context["paired_control_plan"],
         "acceptance_protocol": _build_selector_acceptance_protocol(),
         "adopt_readiness": adopt_section["adopt_readiness"],
@@ -4491,7 +4467,6 @@ def _build_selector_quality_repair_report(
     quality_payload: dict[str, Any] | None,
     weekly_rollup_payload: dict[str, Any] | None,
     factor_governance_payload: dict[str, Any] | None,
-    rootcause_payload: dict[str, Any] | None,
     factor_matrix_payload: dict[str, Any] | None,
     weak_traders: list[dict[str, Any]],
     global_group_candidates: dict[str, list[dict[str, Any]]],
@@ -4522,7 +4497,6 @@ def _build_selector_quality_repair_report(
         refresh_result=refresh_result,
         retrain_result=retrain_result,
         adopt_result=adopt_result,
-        rootcause_payload=rootcause_payload,
         factor_matrix_payload=factor_matrix_payload,
         profitability_gate=profitability_gate,
         weak_traders=weak_traders,
@@ -4666,7 +4640,6 @@ def _run_stock_selector_quality_repair_with_hooks(
         quality_payload=report_context["quality_payload"],
         weekly_rollup_payload=report_context["weekly_rollup_payload"],
         factor_governance_payload=report_context["factor_governance_payload"],
-        rootcause_payload=report_context["rootcause_payload"],
         factor_matrix_payload=report_context["factor_matrix_payload"],
         weak_traders=report_context["weak_traders"],
         global_group_candidates=report_context["global_group_candidates"],

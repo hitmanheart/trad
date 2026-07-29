@@ -143,6 +143,7 @@ def test_generate_context_hub_manifest_writes_master_and_topic_indexes(tmp_path:
             input_root=input_root.relative_to(tmp_path),
             output_root=output_root.relative_to(tmp_path),
             write=True,
+            resolve_current_fair25d=False,
         )
     finally:
         os.chdir(cwd)

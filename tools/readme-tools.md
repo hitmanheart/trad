@@ -136,23 +136,29 @@
     - 用途：Team Gate 长窗研究正式请求入口
     - 推荐容器：`scheduler_iofast`
     - 参考文档：`README.md`、`docs/architecture/PROJECT_CONTRACTS.md`
-  - `tools/run_light_formal_vs_raw_compare_standard.py`
-    - 用途：基于一份已经完成的 fair25d replay，生成同源 `RAW intent` 与 `formal` 的下游损耗归因。
+  - `tools/run_fair25d_local_intent_shadow_attribution.py`
+    - 用途：基于一份已经完成的 fair25d replay，生成独立本地学习意图影子与 `formal` 的同源行为观察。
     - 推荐容器：`app`；它不重新训练、不重放 formal 计划，也不读取 live registry。
-    - 结果：`temp/light_formal_vs_raw_compare/<label>/raw_intent_vs_formal_fair25d_reference_last.json`
+    - 结果：用户指定的 `temp/<run_id>/fair25d_local_intent_shadow_attribution_last.json`
     - 关键边界：
       - 必须显式传 `--fair25d-replay-report`；缺少 25 个冻结计划日、20 万连续账户 seed、selector/RL 指纹或有效 offline_eval 时拒绝生成。
       - formal 指标直接引用该 fair25d offline_eval，必须可与交易计划页逐项核对。
-      - RAW 结果仅用于定位下游损耗，不能用于冠军晋级、资金权重或正式收益结论。
-      - `--sandbox-parent` 只能写到 `temp/` 下；不得写回 `reports/trader_plans/`、`runtime_data/accounting/`。
+      - `local_intent_shadow` 不是 RL RAW，也不是下游损耗证据，不能用于冠军晋级、资金权重或正式收益结论。
+      - `--sandbox-root` 只能写到 `temp/` 下；不得写回 `reports/trader_plans/`、`runtime_data/accounting/`。
     - 参考文档：`docs/howto/evaluation_entrypoints.md`
 
 - **训练/训练验收**
+  - `tools/build_model_asset_retention_index.py`
+    - 用途：只读建立模型与研究资产保留分类，是物理清理的唯一分类 SSOT。
+  - `tools/cleanup_model_assets.py`
+    - 用途：只消费上述索引；默认 dry-run，`--apply` 前现场重建索引，任何候选状态漂移即整批拒绝。
+    - 边界：不修改 registry、latest/history/manifest，不自行按年龄或文档引用判断保留。
+    - 完成标准：apply 后重新生成索引；旧引用删除后若出现级联候选，继续复用同一 dry-run/apply 流程，直至 `unreferenced_cleanup_candidate=0`。
   - `tools/run_rl_training_from_schedule.py`
     - 用途：RL 正式训练编排外壳
     - 推荐容器：`scheduler_iofast`
-    - 当前正式版本：统一跟随 `share/contracts/model_version_contracts.py::RL_OBSERVATION_SCHEMA_VERSION_FORMAL`
-    - 人话：现在正式 RL 主链默认已经是"当前统一正式版本"；具体值看版本总表，不要在这里重复背具体版本号。
+    - 当前正式版本：按 trader-aware 规则跟随 `share/contracts/model_version_contracts.py` 的正式版本解析；不得在此入口硬编码一个统一 observation 版本。
+    - 人话：不同席位可以有不同正式输入版本，训练、serving、registry 必须使用同一个按席位版本。
     - 当前默认课程：`window_days=80`、`recent_adaptation_window_days=30`、`current_market_window_days=30`
     - 当前默认观测与最小样本：`window_size=20`、`min_rows_required=30`
     - 参考文档：`docs/architecture/RL_MAINLINE_GUIDE.md`
@@ -163,14 +169,15 @@
     - 当前默认口径：
         - `stage1_timesteps=1000000`
         - `stage2_timesteps=400000`
-        - `formal_repeat_runs=1`
+        - `formal_repeat_runs=2`
+        - 单 seed 诊断必须显式禁用 registry 写入，不得作为正式晋级证据
         - 默认 `disable_incumbent_continue=true`（人话：默认从 0 起训，不续旧冠军）
         - 默认 `disable_shadow_reset=true`
     - 当前默认课程：`window_days=80`、`recent_adaptation_window_days=30`、`current_market_window_days=30`
     - 当前默认观测与最小样本：`window_size=20`、`min_rows_required=30`
     - 口径提醒：`25d` 同窗公平确认继续只属于 compare / formal reference，不等于训练课程窗
     - 推荐容器：`scheduler_iofast`
-    - 当前正式版本：统一跟随 `share/contracts/model_version_contracts.py::RL_OBSERVATION_SCHEMA_VERSION_FORMAL`
+    - 当前正式版本：按 trader-aware 规则跟随 `share/contracts/model_version_contracts.py` 的正式版本解析
     - 当前说明：脚本名和部分汇总文件沿用 `high_budget` 只是兼容旧读板；业务语义已经收口为"手工正式训练兼容外壳"，不代表第二条正式训练主链
   - `tools/show_rl_training_batch_summary.py`
     - 用途：训练批量结果读板
@@ -283,14 +290,7 @@
     - 用途：统一评价/解释/长期记忆入口地图
   - `tools/diagnostics/build_profit_path_diagnostics.py`
     - 用途：生成"赚钱链条诊断"只读快照，回答 team 是否真增益、哪一层在吃利润、seat 是否挤占 trader 机会
-  - `tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py`
-    - 用途：生成 RL 职责迁移阶段 1 根因前置复核报告；只读汇总 `stock_selection_quality / rl_training_homogeneity / offline_eval / promotion_evidence / profit_path_diagnostics / posterior / seat_budget`，不重训、不 adopt、不改正式 latest 以外的策略行为
-    - 推荐容器：`app`
-    - 结果：`runtime_data/profit_path_diagnostics_last.json`、`runtime_data/profit_path_diagnostics_history/`
-    - 关键边界：
-      - 只复用正式 `offline_eval / promotion_evidence / reports/trader_plans / production_aligned_replay / team_gate_long_window_compare`
-      - `equal_weight_committee` 若没有研究对照器，只能显式显示缺失
-      - 没有真实执行事实时，只能显示 `missing_execution_fact`
+  - 旧职责迁移 / Step C / H3 阶段卡工具已退役，不再生成运行产物；训练方向直接看 paired formal fair25d、profit-path、selector quality 和 RL promotion evidence。
   - `tools/diagnostics/build_context_hub_manifest.py`
     - 用途：训练 / paper / review / 治理 / 账户 / 市场 的统一资产目录
   - `tools/diagnostics/build_cognitive_asset_manifest.py`
@@ -301,11 +301,6 @@
     - 用途：云端 AI 返回结果本地落盘
   - `tools/diagnostics/build_rl_attribution.py`
     - 用途：生成 RL 归因只读摘要，先回答更像上游选股、执行、治理还是市场环境在拖累结果
-  - `tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py`
-    - 用途：生成 RL Step D candidate lane 隔离证据包，只读汇总 `effective_scores` Step C 复核、`effective_scores_rank_based` 替代来源、historical replay 与 `ranked_symbols` 前置阻断
-    - 推荐容器：`app`
-    - 结果：`runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json`、`runtime_data/tmp/rl_step_d_candidate_lane_evidence_history/`
-    - 关键边界：只读证据包，不新增第二审批卡，不覆盖 formal latest，不允许删除 `effective_scores / ranked_symbols`，不允许改订单、仓位、reward、observation、action_space 或 RL training label
 
 ### 5.3 运维工具
 

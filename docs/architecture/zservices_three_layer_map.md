@@ -10,6 +10,9 @@
 
 ## 当前治理状态
 
+- 2026-07-29：五层职责迁移、Step C / Step D、H2/H3 阶段审批卡及其专用服务/CLI 已退役；
+  当前地图只登记仍有正式或研究消费者的服务。历史记录保留在归档文档，不再指导运行。
+
 - 最新只读规模快照（2026-06-21，北京时间）：排除 tests/runtime_data/trad_data/logs/htmlcov 后，全仓 Python `1172 files / 440624 lines`；`zservices=424 files / 220423 lines`，约占 `50.0%`。
   - `zservices/preflight`：89 files / 46772 lines。已完成多组 canonical index 收口并退役顶层零消费者 shim，后续继续从 readout-only / diagnostics 入口推进。
   - `zservices/trading`：72 files / 50840 lines。核心交易计划生成链仍偏厚，当前只允许 facts-only diagnostics / metadata / artifact 组装壳下沉。
@@ -60,7 +63,7 @@
 - 2026-06-21 追加收口 6：出货风险 `D/R轨` 已完成消费者复核、Git 追踪确认与回滚说明；D轨 producer/backfill/formal pre-review、R轨 producer/runner/readout、手动 runner 与专属测试已物理删除。当前仅保留历史 runtime JSON 与研究卡追溯，不得作为当前入口。
 - 2026-06-21 追加收口 7：`redis_readout_cache_service.py` 已纳入 `readout/index_service.py` canonical 导出；`zui/services/catalog_cache.py` 与 `tools/diagnostics/read_redis_readout_cache_status.py` 已迁移到 canonical 入口，并由 canonical consumer guard 防回流。`zui/pages/system_overview_page.py` 暂保留可选模块级降级导入，避免改变 Redis 不可用时的 UI fallback。
 - 2026-06-21 追加收口 8：`import_surface_audit_service.py` 已纳入 `governance_inventory/index_service.py` canonical 导出；`tools/checks/no_scripts_imports_gate.py` 已迁移到 canonical 入口，并由 canonical consumer guard 防回流。本批仅收口只读检查工具 import surface，不改变扫描口径、输出 schema、写盘语义或正式消费者。
-- 2026-06-21 追加收口 9：`weekly_evidence_progress_service.py` 已纳入 `readout/index_service.py` canonical 导出；`tools/generate_weekly_evidence_progress_once.py`、`tools/backfill_weekly_offline_eval_history.py`、`tools/replay_weekly_offline_eval_history.py` 与 `tools/refresh_bayes_evidence_closure.py` 已迁移到 canonical 入口，并由 canonical consumer guard 防回流。本批只替换 weekly progress 的 facts-only 读板入口，不改变回填/重放、校准、posterior 或 promotion evidence 调用语义。
+- 2026-07-29 退役收口：`weekly_evidence_progress_service.py` 及其 CLI、UI 卡片和调度/replay 刷新已删除。其唯一输入是已物理退役的全局 `trading_plan_offline_eval_history`，继续生成只会制造空值或旧口径误读；当前冠军能力统一读取 current-incumbents fair25d resolver，challenger 晋级读取训练批次自身冻结的 paired formal compare。
 - 2026-06-21 追加护栏：剩余 `tools/zui` 中 7 个 `preflight.*_service` 直连消费者已显式 allowlist，原因集中在 T 轨、formal candidate、交易简报、phase1a 私有 helper 与 weekly governance；新增直连会触发 canonical consumer guard。当前不为追求收口覆盖率强迁这些敏感入口。
 - 2026-07-08 追加收口：`tools/diagnostics/cognitive_review_smoke.py` 的交易简报生成已从底层 `trading_plan_briefing_service` 收口到 `preflight/readout/index_service.py` canonical 出口；该工具默认写 `runtime_data/test`，本批只替换 import surface，不改变简报字段、输出路径或正式 latest/history/manifest。T 轨与交易计划导出 CLI 的简报直连仍保留 allowlist。
 - 2026-06-21 追加护栏：`tools/zui` 中既有 `data.*_service` 直连消费者已显式 allowlist，原因集中在下载 UI/web adapter、data status、gap analysis 与下载 Core 相邻边界；新增直连会触发 data consumer guard。当前不改下载 Core、metadata SSOT、schema、缓存或数据库写入。
@@ -80,7 +83,6 @@
   - `d1_observation_preflight_service.py`
   - `d1d2_evidence_chain_service.py`
   - `evidence_chain_freshness_service.py`
-  - `fix_jiaqiang_stage1_rootcause_service.py`
   - `held_action_score_report_service.py`
   - `held_quality_for_team_gate_shadow_service.py`
   - `paper_trading_feedback_service.py`
@@ -88,14 +90,11 @@
   - `review_case_pack_service.py`
   - `review_memory_service.py`
   - `rl_attribution_service.py`
-  - `rl_step_c_system_review_service.py`
   - `stable_env_shadow_summary.py`
   - `strategy_quality_service.py`
-  - `weekly_evidence_progress_service.py`
   - `weekly_governance_review_service.py`
   - `weekly_s1_s3_readonly_probe_service.py`
 - `offline_eval_compare`
-  - `held_action_same_direction_assist_apply_candidate_compare_service.py`
   - `profit_path_diagnostics_result_builders.py`
   - `profit_path_diagnostics_service.py`
 - `research_replay_sandbox`
@@ -114,7 +113,6 @@
   - `distribution_phase5_gate_review_service.py`
   - `distribution_t_track_formal_pre_review_service.py`
   - `held_action_formal_candidate_evidence_service.py`
-  - `held_action_h3_independent_override_readiness_service.py`
 - `manifest_inventory_coverage`
   - `cache_governance_inventory_service.py`
   - `cognitive_asset_manifest_service.py`
@@ -131,13 +129,9 @@
   - `__init__.py`
   - `formal_evidence_summary_core_compacts.py`
   - `formal_evidence_summary_held_action.py`
-  - `formal_evidence_summary_layers.py`
   - `formal_evidence_summary_payload.py`
   - `formal_evidence_summary_profit.py`
-  - `formal_evidence_summary_rl_mainline_io.py`
-  - `formal_evidence_summary_rl_migration.py`
   - `formal_evidence_summary_service.py`
-  - `formal_evidence_summary_step_c.py`
   - `formal_evidence_summary_team_gate.py`
   - `formal_evidence_summary_utils.py`
   - `trading_plan_briefing_helpers.py`

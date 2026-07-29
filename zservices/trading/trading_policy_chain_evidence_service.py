@@ -20,7 +20,6 @@ RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "trading_policy_chain_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "trading_policy_chain_history"
 
-OFFLINE_EVAL_LAST = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
 POLICY_TUNING_LAST = RUNTIME_DIR / "trading_policy_tuning_last.json"
 ACK_SSOT = RUNTIME_DIR / "manual_review_ack.json"
 
@@ -61,7 +60,11 @@ def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     tmp.replace(path)
 
 
-def generate_trading_policy_chain_evidence_report(*, write: bool = True) -> JsonDict:
+def generate_trading_policy_chain_evidence_report(
+    *,
+    offline_eval_path: str | Path | None = None,
+    write: bool = True,
+) -> JsonDict:
     """Generate facts-only TradingPolicy chain evidence report."""
     # Imports kept inside to avoid unnecessary import costs / cycles.
     try:
@@ -70,7 +73,36 @@ def generate_trading_policy_chain_evidence_report(*, write: bool = True) -> Json
         ACTIVE_POLICY_PATH = RUNTIME_DIR / "paper_active" / "trading_policy_config.json"
         STATE_LAST_PATH = RUNTIME_DIR / "paper_auto_evolution_state_last.json"
 
-    offline = _safe_read_json_dict(OFFLINE_EVAL_LAST)
+    if offline_eval_path is not None:
+        offline_path = Path(str(offline_eval_path))
+        fair25d_source: JsonDict = {
+            "status": "explicit",
+            "reason": "explicit_historical_diagnostic",
+            "offline_eval_report_path": offline_path.as_posix(),
+        }
+    else:
+        try:
+            from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+                resolve_current_research_fair25d_evidence,
+            )
+
+            fair25d_source = resolve_current_research_fair25d_evidence(
+                as_of_date="9999-12-31",
+                trader_types=["stable", "trend", "opportunistic", "explorer"],
+                horizon=25,
+                primary_reason="trading_policy_chain_readonly_summary",
+            )
+        except (ImportError, OSError, RuntimeError, TypeError, ValueError):
+            fair25d_source = {
+                "status": "missing",
+                "reason": "current_fair25d_resolver_error",
+            }
+        offline_path = Path(str(fair25d_source.get("offline_eval_report_path") or ""))
+    offline = (
+        _safe_read_json_dict(offline_path)
+        if str(fair25d_source.get("status") or "") in {"ok", "explicit"}
+        else None
+    )
     tuning = _safe_read_json_dict(POLICY_TUNING_LAST)
     evo = _safe_read_json_dict(Path(str(STATE_LAST_PATH)))
     active = _safe_read_json_dict(Path(str(ACTIVE_POLICY_PATH)))
@@ -96,7 +128,8 @@ def generate_trading_policy_chain_evidence_report(*, write: bool = True) -> Json
         "generated_at": _utc_now_iso(),
         "facts_only": True,
         "inputs": {
-            "offline_eval_last_path": str(OFFLINE_EVAL_LAST).replace("\\", "/"),
+            "offline_eval_last_path": offline_path.as_posix() if offline else None,
+            "offline_eval_source": dict(fair25d_source),
             "policy_tuning_last_path": str(POLICY_TUNING_LAST).replace("\\", "/"),
             "paper_auto_evolution_state_last_path": str(Path(str(STATE_LAST_PATH))).replace("\\", "/"),
             "paper_active_policy_path": str(Path(str(ACTIVE_POLICY_PATH))).replace("\\", "/"),

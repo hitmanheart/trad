@@ -867,16 +867,14 @@ def extract_execution_diagnostics(
                 nonzero += 1
                 sum_w += float(w)
                 has_non_hold_action = True
-                has_valid_decision = True
                 continue
             signal_action = str(row.get("signal_action") or "").strip().lower()
             if signal_action in _EXPLICIT_EXIT_ACTIONS:
                 has_non_hold_action = True
-                has_valid_decision = True
                 has_explicit_exit = True
         per_day_nonzero.append(int(nonzero))
         per_day_non_hold_action.append(bool(has_non_hold_action))
-        per_day_valid_decision.append(bool(has_valid_decision or has_non_hold_action))
+        per_day_valid_decision.append(bool(has_valid_decision))
         per_day_explicit_exit.append(bool(has_explicit_exit))
         per_day_final_order_action.append(bool(has_final_order_action))
         per_day_sum_w.append(float(sum_w))

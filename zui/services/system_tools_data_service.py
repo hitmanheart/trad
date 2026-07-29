@@ -1301,8 +1301,6 @@ def build_stock_selection_quality_view_model() -> JsonDict:
     )
     factor_governance_payload = _read_json_file(factor_governance_path)
     selector_quality_repair_payload = _read_json_file(selector_quality_repair_path)
-    fix_jiaqiang_rootcause_path = _resolve_project_file("runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json")
-    fix_jiaqiang_rootcause_payload = _read_json_file(fix_jiaqiang_rootcause_path)
     factor_governance_human_summary = _build_factor_governance_human_summary(factor_governance_payload)
     intervention_summary = _build_stock_selection_intervention_summary(
         quality_payload=payload,
@@ -1400,29 +1398,6 @@ def build_stock_selection_quality_view_model() -> JsonDict:
         "pruned_shared_dataset_cache_dirs": _as_list(paired_control_retention.get("pruned_shared_dataset_cache_dirs")),
         "kept_paired_control_run_ids": _as_list(paired_control_retention.get("kept_paired_control_run_ids")),
     }
-    fix_jiaqiang_rootcause = _as_dict(fix_jiaqiang_rootcause_payload)
-    homogeneity_section = _as_dict(fix_jiaqiang_rootcause.get("homogeneity_section"))
-    divergence_facts = _as_dict(homogeneity_section.get("trader_style_divergence_facts"))
-    divergence_readiness = _as_dict(homogeneity_section.get("trader_style_divergence_review_readiness"))
-    latest_signal_homogeneity = _as_dict(homogeneity_section.get("latest_signal_homogeneity"))
-    homogeneity_summary = {
-        "path": str(fix_jiaqiang_rootcause_path.as_posix()),
-        "status": str(fix_jiaqiang_rootcause.get("status") or "missing"),
-        "selector_divergence_status": str(divergence_facts.get("selector_divergence_status") or ""),
-        "official_divergence_status": str(divergence_facts.get("official_divergence_status") or ""),
-        "review_readiness_status": str(divergence_readiness.get("status") or ""),
-        "summary_line": str(divergence_readiness.get("summary_line") or ""),
-        "next_focus": str(divergence_readiness.get("next_focus") or ""),
-        "official_latest_symbol_count_total": _safe_int(divergence_readiness.get("official_latest_symbol_count_total")),
-        "latest_informative_sample_as_of_date": str(divergence_readiness.get("latest_informative_sample_as_of_date") or ""),
-        "latest_informative_sample_total_symbol_count": _safe_int(
-            divergence_readiness.get("latest_informative_sample_total_symbol_count")
-        ),
-        "avg_pairwise_jaccard": _safe_float(latest_signal_homogeneity.get("avg_pairwise_jaccard")) or 0.0
-        if latest_signal_homogeneity
-        else 0.0,
-        "trader_count": _safe_int(latest_signal_homogeneity.get("trader_count")),
-    }
 
     def _build_structure_intent_summary(raw: JsonDict | None) -> JsonDict:
         if not isinstance(raw, dict):
@@ -1513,7 +1488,6 @@ def build_stock_selection_quality_view_model() -> JsonDict:
             "selector_scope_rows": _as_list(selector_scope_rows),
             "selector_cache_summary": _as_dict(selector_cache_summary),
             "intervention_summary": intervention_summary,
-            "homogeneity_summary": dict(homogeneity_summary or {}),
         }
 
     by_trader = _as_dict(payload.get("by_trader"))
@@ -1714,7 +1688,6 @@ def build_stock_selection_quality_view_model() -> JsonDict:
         "selector_scope_rows": _as_list(selector_scope_rows),
         "selector_cache_summary": _as_dict(selector_cache_summary),
         "intervention_summary": intervention_summary,
-        "homogeneity_summary": dict(homogeneity_summary or {}),
         "generated_at": str(payload.get("generated_at") or ""),
         "as_of_date": str(payload.get("as_of_date") or ""),
         "window_start": str(payload.get("window_start") or ""),

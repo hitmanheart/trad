@@ -13,7 +13,10 @@ from typing import Protocol
 import pandas as pd
 
 from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
-from zservices.market_env.daily_facts_runtime import load_active_market_env_daily_fact
+from zservices.market_env.daily_facts_runtime import (
+    load_active_market_env_daily_fact,
+    load_market_env_daily_fact_for_model_version,
+)
 from zservices.preflight.structure_intent_phase1a_probe_service import (
     build_structure_intent_row_from_ohlcv,
 )
@@ -129,7 +132,15 @@ class ZServicesMarketEnvDailyFactsAdapter:
         as_of_date: str,
         index_symbol: str,
         lookback_days: int,
+        model_version_id: str | None = None,
     ) -> tuple[JsonDict, JsonDict]:
+        if str(model_version_id or "").strip():
+            context, facts = load_market_env_daily_fact_for_model_version(
+                as_of_date=str(as_of_date),
+                index_symbol=str(index_symbol),
+                model_version_id=str(model_version_id),
+            )
+            return _safe_dict(context), _safe_dict(facts)
         context, facts = load_active_market_env_daily_fact(
             as_of_date=str(as_of_date),
             index_symbol=str(index_symbol),

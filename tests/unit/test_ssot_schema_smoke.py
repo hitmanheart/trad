@@ -68,7 +68,6 @@ def test_promotion_evidence_ssot_minimal_schema_smoke() -> None:
 def test_manual_review_item_id_contract_smoke() -> None:
     from zservices.governance.manual_review_item_ids import (
         promotion_evidence_item_id,
-        rl_step_c_bounded_transfer_item_id,
         stock_selector_auto_promotion_item_id,
         stock_selector_quality_repair_item_id,
     )
@@ -85,13 +84,6 @@ def test_manual_review_item_id_contract_smoke() -> None:
     }
     assert stock_selector_auto_promotion_item_id(payload3) == "stock_selector_auto_promotion:lgbm_ranker__2026-03-27__job_new"
     assert stock_selector_quality_repair_item_id(payload) == "stock_selector_quality_repair:abc"
-    payload4: dict[str, object] = {"field": "effective_scores", "generated_at": "2026-04-26T09:00:00+00:00"}
-    assert (
-        rl_step_c_bounded_transfer_item_id(payload4)
-        == "rl_step_c_bounded_transfer:effective_scores:2026-04-26T09:00:00+00:00"
-    )
-
-
 def test_manual_review_optional_snapshots_includes_d1d2_when_present(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

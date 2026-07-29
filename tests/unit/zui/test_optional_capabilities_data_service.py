@@ -163,7 +163,7 @@ def test_build_optional_capabilities_view_model_reads_latest_artifacts(tmp_path:
             },
             "scheduler_iofast_scan": {
                 "status": "busy",
-                "conflicting_processes": ["python -m tools.run_raw_intent_vs_formal_long_window_compare"],
+                "conflicting_processes": ["python -m tools.run_fair25d_local_intent_shadow_attribution"],
             },
             "blockers": [
                 "scheduler_iofast_busy_with_conflicting_tasks",

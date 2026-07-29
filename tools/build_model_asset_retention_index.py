@@ -45,6 +45,12 @@ MODEL_FAMILIES: dict[str, dict[str, Any]] = {
         "patterns": ("*.pkl",),
         "recent_keep": 5,
     },
+    "market_env_daily_facts": {
+        "kind": "file",
+        "roots": ("runtime_data/market_env_daily_facts",),
+        "patterns": ("*.csv",),
+        "recent_keep": 8,
+    },
     "rl_training_runs": {
         "kind": "directory",
         "roots": ("runtime_data/training_runs",),
@@ -52,9 +58,11 @@ MODEL_FAMILIES: dict[str, dict[str, Any]] = {
         "recent_keep": 3,
     },
     "rl_serving_snapshots": {
-        "kind": "file",
-        "roots": ("serving_model_snapshots/rl_trader", "runtime_data/model_snapshots/rl_trader"),
-        "patterns": ("*",),
+        "kind": "directory",
+        "root_globs": (
+            "serving_model_snapshots/rl_trader/*/*",
+            "runtime_data/model_snapshots/rl_trader/*/*",
+        ),
         "recent_keep": 2,
     },
     "market_env_training_runs": {
@@ -113,6 +121,8 @@ CURRENT_POINTERS = (
     "runtime_data/tmp/style_fit_shadow_report_last.json",
     "runtime_data/tmp/rl_training_batch_last.json",
     "runtime_data/tmp/active_training_tasks.json",
+    "runtime_data/model_snapshots/rl_trader/index.json",
+    "serving_model_snapshots/rl_trader/index.json",
 )
 
 _RUN_ID_PATTERN = re.compile(r"rl_(stable|trend|opportunistic|explorer)_\d{8}_\d{6}_\d+")
@@ -197,6 +207,13 @@ def _collect_current_references(project_root: Path) -> dict[str, list[dict[str, 
         payload = _read_json(pointer)
         if payload is None:
             continue
+        if rel_pointer == "runtime_data/stock_selector_registry__global.json":
+            _add_selector_market_env_binding_references(
+                references=references,
+                payload=payload,
+                source_path=rel_pointer,
+                project_root=project_root,
+            )
         for raw in _walk_strings(payload):
             _add_reference(
                 references,
@@ -216,6 +233,42 @@ def _collect_current_references(project_root: Path) -> dict[str, list[dict[str, 
                 )
     _expand_current_reference_closure(project_root=project_root, references=references)
     return references
+
+
+def _add_selector_market_env_binding_references(
+    *,
+    references: dict[str, list[dict[str, str]]],
+    payload: object,
+    source_path: str,
+    project_root: Path,
+) -> None:
+    registry = payload if isinstance(payload, dict) else {}
+    raw_current = registry.get("current")
+    current = raw_current if isinstance(raw_current, dict) else {}
+    raw_config = current.get("config")
+    config = raw_config if isinstance(raw_config, dict) else {}
+    raw_bindings = config.get("lgbm_ranker_market_env_model_version_ids")
+    bindings = raw_bindings if isinstance(raw_bindings, dict) else {}
+    for raw_version_id in bindings.values():
+        version_id = str(raw_version_id or "").strip()
+        if not version_id:
+            continue
+        _add_reference(
+            references,
+            raw_path=f"models/registry/models/{version_id}.pkl",
+            source_path=source_path,
+            source_type="selector_market_env_binding",
+            project_root=project_root,
+        )
+        facts_root = project_root / "runtime_data" / "market_env_daily_facts"
+        for facts_path in facts_root.glob(f"market_env_daily_facts__*__{version_id}.csv"):
+            _add_reference(
+                references,
+                raw_path=_safe_rel(facts_path, project_root),
+                source_path=source_path,
+                source_type="selector_market_env_binding",
+                project_root=project_root,
+            )
 
 
 def _expand_current_reference_closure(
@@ -297,9 +350,14 @@ def _list_family_assets(project_root: Path, family: str, spec: dict[str, Any]) -
 
 
 def _infer_trader_type(path: Path) -> str:
-    text = path.name.lower()
+    text = path.as_posix().lower()
     for trader in TRADER_TYPES:
-        if text.startswith(f"{trader}__") or text.startswith(f"rl_{trader}_") or f"/{trader}/" in text:
+        name = path.name.lower()
+        if (
+            name.startswith(f"{trader}__")
+            or name.startswith(f"rl_{trader}_")
+            or f"/{trader}/" in text
+        ):
             return trader
     return ""
 

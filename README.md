@@ -17,7 +17,7 @@
 - 当前 `structure_intent` 运行边界：`runtime_data/tmp/structure_intent_fullscope/` 是正式结构特征的上游供给入口，也是 live latest 只读消费者的统一读取入口；`runtime_data/tmp/structure_intent_report_last.json` 及相关 legacy research-only 产物已退出当前运行时写盘与消费路径，只可按历史遗留文件理解，不建议继续按 legacy 口径重建。若需要刷新、补历史覆盖、确认 `symbol_scope` 纪律或查看消费者矩阵，统一看 `docs/architecture/STRUCTURE_INTENT_RUNTIME_GUIDE.md` 与 `docs/architecture/PROJECT_CONTRACTS.md`。
 - 历史版本边界：`v9 / v10.1 / v10.2 / v11` 当前只保留为历史对照和 `research-only` 候选入口，不属于正式 LGBM 口径。README 只保留当前正式口径；旧版本的来路、实验边界和保留原因统一下沉到 `docs/architecture/MODEL_VERSION_REGISTRY.md`、`docs/architecture/PROJECT_CONTRACTS.md` 与相关 archive / ledger。
 - 其他当前主线入口补充：
-  - RL 职责迁移根因复核入口（只读）：`tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py`；分层读法、reentry、market_env、Team Gate 与 signal_homogeneity 细则统一看 `docs/architecture/RL_MAINLINE_GUIDE.md`、`docs/howto/evaluation_entrypoints.md` 与 `docs/architecture/PROJECT_CONTRACTS.md`。
+  - RL 训练与晋级入口：`docs/architecture/RL_MAINLINE_GUIDE.md`、`docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`；历史职责迁移阶段只作归档审计，不是当前运行入口。
   - UI 正式页面口径：`RL训练总览 / 选股信息 / 诊断 / ICIR选股质量 / 赚钱诊断` 只做正式事实读板或只读诊断，不在 UI 内重算第二套训练、选股或赚钱结论；页面分组和读法细节统一看 `docs/howto/evaluation_entrypoints.md` 与 `docs/architecture/PROJECT_CONTRACTS.md`。
   - UI 页面依赖治理：`zui/pages` 不直接 import `zservices.*`；只读展示语义和 UI 操作入口统一走 `zui.services.*` 薄 facade（如 `trading_plan_read_model`、`cloud_review_operations`、`data_download_operations`、`data_management_operations`、`system_overview_operations`、`trading_plan_operations`）。facade 只收口依赖边界，不改变 scheduler request、下载、云端归因、正式计划、账本、订单、仓位或 latest/history/manifest 语义。
   - 红线：根因复核、赚钱诊断、云端归因、策略监控、数据管理和生产对齐回放都不得覆盖正式交易计划、账本、模型 registry/current/serving、订单、仓位或任何 latest/history/manifest。
@@ -104,7 +104,7 @@
 ## 1) 快速开始
 - 启动服务（推荐：后台调度器常驻 + UI 按需）
   - 后台调度器（常驻，负责 daily_workflow 等）：`docker compose up -d scheduler`
-    - 启动补洞：`scheduler` 启动后会先做一次"最近交易日正式链缺口扫描"；若发现最近交易日缺少 `stock_selection_history` 或 `reports/trader_plans/<day>/`，会按正式 handler 口径补最近缺口，再刷新 `trading_plan_brief / offline_eval / promotion_evidence / 赚钱诊断`
+    - 启动补洞：`scheduler` 启动后会先做一次“最近交易日正式链缺口扫描”；若发现最近交易日缺少 `stock_selection_history` 或 `reports/trader_plans/<day>/`，会按正式 handler 口径补最近缺口并刷新 `trading_plan_brief`。current fair25d、promotion evidence 与 RL compare 有各自指纹化重建入口，不随启动补洞隐式刷新。
     - 人话：就算关键交易日错过了 `17:30`，只要你后面把 `scheduler` 拉起来，系统也会优先把最近缺的正式计划链补上，减少证据断档
     - 外部保活脚本：`tools/watchdog/check_and_start_scheduler.ps1`
       - 用途：给宿主机计划任务调用；若 `scheduler` 没在跑，则尝试启动，最多 2 次，失败写告警事实
@@ -148,17 +148,16 @@
   - 交易计划文件读法（重要，防脑裂）
     - 运行时入口矩阵：`docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`
     - 人话：正式 current、workflow-visible、research-only 的边界统一只认这份矩阵；当前 `current formal` 只认 `trading_plan_final.json`，历史样本里若还看到 `trading_plan_default.json`，只能按已退役历史物理文件事实理解，不再是运行时可依赖 readback 能力；README 不再重复维护同一套文件读法。
-  - 组合层证据（facts-only，便于"为什么敢加仓/为什么要收缩仓位"）
-    - Score->Return 校准（把分数对齐到扣费后期望收益 + 不确定性）：`runtime_data/score_return_calibration_last.json`
-      - Horizon 成熟口径：默认跟随 fair25d（25 个交易日）；Bayes/Kelly 显式研究只消费已经走完、样本达标、未过期的历史 horizon，旧 5/20/60 只作为手动传参研究窗口，禁止偷看未来。
-    - PositionSizing 后验（把各 trader_type 的"超额收益/胜率"汇总成后验，供显式研究态 bayes_kelly 缩放用）：`runtime_data/position_sizing_posterior_last.json`
-      - 验收（看哪些字段）：`diagnostics.ready_for_governed_enforce=true` + `governed.window_start/window_end_latest`（人话：用了多久数据）
-    - Bayes / PositionSizing 默认自动维护已退役；需要重新研究 `auto/Bayes` 时，显式维护命令、容器选择、governed-safe replay 和验收顺序统一看 `docs/howto/bayes_evidence_maintenance.md`；README 不再维护一次性生成命令。
+  - 组合层正式证据
+    - 当前仓位行为只使用 `market_regime_position_overlay_v1`；ExitPolicy 明确关闭。
+    - 旧全局 Score->Return calibration、PositionSizing posterior/policy latest/history 已退出正式 SSOT 和默认评审资产。
+    - Bayes/Kelly 算法只保留为显式隔离 compare；产物必须 run-scoped，不得写回全局 latest/history。
   - 门禁对照（facts-only）：`zservices/trading/trade_gate_offline_compare_service.py`
   - 选股正式主链（facts-only）
-    - 当前正式训练主线：`6m LGBM ranker`（`6m` 学习、`1m` 验证、`1m` 检验、`42d` 时间衰减、`80d` 特征 warmup）。已采用的旧 `18m` 模型仅是历史 incumbent；不得再用于训练、OOS 控制组重建或自动周训。
-    - 当前正式训练 manifest：以 `runtime_data/stock_selector_registry__global.json::current.metadata.manifest_path` 为准；当前由 registry 指向最新已 adopt 的 4 trader manifest。
-    - 当前正式绑定注册表：`runtime_data/stock_selector_registry__global.json`
+  - 当前正式训练主线：`6m LGBM ranker`（`6m` 学习、`1m` 验证、`1m` 检验、`42d` 时间衰减、`80d` 特征 warmup）。已采用的旧 `18m` 模型仅是历史 incumbent；不得再用于训练、OOS 控制组重建或自动周训。
+  - 当前正式训练 manifest：以 `runtime_data/stock_selector_registry__global.json::current.metadata.manifest_path` 为准；当前由 registry 指向最新已 adopt 的 4 trader manifest。
+  - 当前正式绑定注册表：`runtime_data/stock_selector_registry__global.json`
+  - selector 使用 MarketEnv 特征时，必须按 `current.config.lgbm_ranker_market_env_model_version_ids` 固定训练时版本；MarketEnv 周训只更新自身 active，不得改变旧 selector 的历史输入。该字段是不可变模型血缘，不是运行开关。
     - 正式切换工具：`tools/adopt_stock_selector_lgbm_candidate.py`
     - 人话：以后默认只围绕正式 `LGBM` 主链工作，不再保留 `SL vs LGBM` 自动 compare 主链，也不再把 `24m` 当作正式默认方案。
   - 晋升证据（facts-only）：`zservices/trading/promotion_evidence_service.py`
@@ -230,7 +229,7 @@
   - RL challenger 研究 / Optuna / fair confirm / promotion 调试方法入口：`docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`
   - 固定理解顺序（避免把所有问题都怪到 RL）
     - 先看：`stock_selection_quality / signal_homogeneity`
-    - 再看：`score_return_calibration / position_sizing_posterior / Team Gate`
+    - 再看：`Team Gate / position_sizing / exit_policy` 的当前计划诊断
     - 再看：`profit_path_diagnostics / review_case_pack / review_memory`
     - 最后才看：RL 本身的局部动作与训练参数
   - 训练字段/契约/快照相关针对性测试（快速子集口径）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && pytest -q -o addopts='' --no-cov tests/unit/zservices/test_trader_prediction_adapter.py tests/unit/zservices/test_phase0_position_sizing_and_rebalance_scheduler.py"`
@@ -289,14 +288,9 @@
   - MarketEnv->Trader 权重影响策略（已退役）
     - producer 已删除；`runtime_data/market_env_trader_weight_policy_last.json` / history 若仍存在，只是本地陈旧遗留，不再维护、不再备份、不再作为当前证据输入。
     - Team Gate/trader 资金或机会分配只读取已校验的 current-incumbents fair25d / arbitration weights。
-  - 校准层（Score->Return）（facts-only；供 exit_policy/门禁/仓位策略消费）
-    - `runtime_data/score_return_calibration_last.json`（+ history）
-      - 官方闭环 howto：`docs/howto/bayes_evidence_maintenance.md`
-      - 统一默认契约：`zservices/trading/position_sizing_mode_governance_contract.py`
-        - 人话：Bayes/Kelly 的 compare 窗口、自动晋级门槛、周频复评节奏，现在都只认这一处默认值。
-      - Bayes/Kelly 自动复评：
-        - 默认已退役；`weekly_governance_review` 不再把 `position_sizing_posterior_last.json` 或 Bayes/Kelly 模式复评作为默认必跑链路
-        - 只有显式研究/人工授权时，才运行 Bayes evidence closure 或仓位模式 compare
+  - 旧校准 / Bayes 层（已退出正式 SSOT）
+    - 不再维护全局 calibration、posterior、policy latest/history，也不再由 scheduler 或评审包默认读取。
+    - 算法仅供显式隔离 compare；任何研究产物必须放入对应 run 根目录。
         - 若未来重新启用 `config/config.json -> trading_plan_generation.position_sizing.mode_requested = auto`，必须先重新跑出模式一致、门槛达标、未过期的 policy 证据
       - UI 通知：
         - 默认周评审不再发送 Bayes/Kelly 自动复评告警

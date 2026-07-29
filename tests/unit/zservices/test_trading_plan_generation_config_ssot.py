@@ -40,7 +40,6 @@ def test_trading_plan_generation_config_reads_b1_fields_from_ssot(monkeypatch) -
         "trading_plan_generation.offline_eval_max_staleness_trading_days": 11,
         "trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days": 33,
         "trading_plan_generation.trader_rl_serving_registry_path": "runtime_data/custom_trader_rl_registry.json",
-        "trading_plan_generation.rl_serving_readonly_candidate_shadow_field": "ranked_symbols",
     }
 
     monkeypatch.setattr(
@@ -71,7 +70,6 @@ def test_trading_plan_generation_config_reads_b1_fields_from_ssot(monkeypatch) -
     assert int(cfg.offline_eval_max_staleness_trading_days) == 11
     assert int(cfg.offline_eval_carry_forward_max_staleness_trading_days) == 33
     assert str(cfg.trader_rl_serving_registry_path) == "runtime_data/custom_trader_rl_registry.json"
-    assert str(cfg.rl_serving_readonly_candidate_shadow_field) == "ranked_symbols"
     assert str(cfg.market_env_weight_policy_mode) == "off"
     assert str(cfg.market_env_weight_policy_path) == str(default_cfg.market_env_weight_policy_path)
     assert int(cfg.market_env_weight_policy_min_samples) == int(default_cfg.market_env_weight_policy_min_samples)
@@ -99,7 +97,6 @@ def test_trading_plan_generation_config_sanitizes_invalid_ssot_values(monkeypatc
         "trading_plan_generation.offline_eval_max_staleness_trading_days": "-1",
         "trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days": "bad",
         "trading_plan_generation.trader_rl_serving_registry_path": "",
-        "trading_plan_generation.rl_serving_readonly_candidate_shadow_field": "weird",
     }
 
     monkeypatch.setattr(
@@ -132,7 +129,6 @@ def test_trading_plan_generation_config_sanitizes_invalid_ssot_values(monkeypatc
         default_cfg.offline_eval_carry_forward_max_staleness_trading_days
     )
     assert str(cfg.trader_rl_serving_registry_path) == str(default_cfg.trader_rl_serving_registry_path)
-    assert str(cfg.rl_serving_readonly_candidate_shadow_field) == "off"
     assert str(cfg.market_env_weight_policy_mode) == "off"
     assert float(cfg.market_env_weight_policy_clip) == float(default_cfg.market_env_weight_policy_clip)
     assert not hasattr(cfg, "team_seat_budget_weight_mode")
@@ -179,8 +175,9 @@ def test_trading_plan_generation_config_no_longer_exposes_trader_rl_mode_switch(
 
     assert not hasattr(cfg, "trader_rl_serving_mode")
     assert str(cfg.trader_rl_serving_registry_path) == "runtime_data/trader_rl_incumbent_registry.json"
-    assert str(cfg.rl_serving_readonly_candidate_shadow_field) == "off"
+    assert not hasattr(cfg, "rl_serving_readonly_candidate_shadow_field")
     assert "trader_rl_serving_mode" not in trading_plan_cfg
+    assert "rl_serving_readonly_candidate_shadow_field" not in trading_plan_cfg
 
 
 def test_trading_plan_generation_config_no_longer_exposes_market_env_weight_policy_mode_ssot() -> None:
@@ -195,54 +192,6 @@ def test_trading_plan_generation_config_no_longer_exposes_market_env_weight_poli
 
     assert str(cfg.market_env_weight_policy_mode) == "off"
     assert "market_env_weight_policy_mode" not in trading_plan_cfg
-
-
-def test_trading_plan_generation_config_reads_legacy_step_c_shadow_key_as_compat(monkeypatch) -> None:
-    values = {
-        "trading_plan_generation.rl_serving_readonly_candidate_shadow_field": None,
-        "trading_plan_generation.rl_serving_selection_scores_raw_shadow_mode": "selection_scores_raw",
-    }
-
-    monkeypatch.setattr(
-        "config.unified_config_v2.get_config_value",
-        lambda path, default=None: values.get(path, default),
-    )
-
-    from zservices.trading.trading_plan_generation_service import (
-        try_build_trading_plan_generation_config_from_ssot,
-    )
-
-    cfg = try_build_trading_plan_generation_config_from_ssot()
-
-    assert str(cfg.rl_serving_readonly_candidate_shadow_field) == "selection_scores_raw"
-
-
-def test_rl_serving_shadow_field_resolver_marks_legacy_compat(monkeypatch) -> None:
-    values = {
-        "trading_plan_generation.rl_serving_readonly_candidate_shadow_field": None,
-        "trading_plan_generation.rl_serving_selection_scores_raw_shadow_mode": "selection_scores_raw",
-    }
-
-    monkeypatch.setattr(
-        "config.unified_config_v2.get_config_value",
-        lambda path, default=None: values.get(path, default),
-    )
-
-    from zservices.trading.trading_plan_generation_service import (
-        TradingPlanGenerationConfig,
-        resolve_rl_serving_readonly_candidate_shadow_field_from_ssot,
-    )
-
-    value, diag = resolve_rl_serving_readonly_candidate_shadow_field_from_ssot(
-        __import__("config.unified_config_v2", fromlist=["get_config_value"]).get_config_value,
-        TradingPlanGenerationConfig(),
-    )
-
-    assert str(value) == "selection_scores_raw"
-    assert diag["source"] == "ssot_legacy_compat"
-    assert diag["legacy_compat_used"] is True
-    assert diag["current_key_present"] is False
-    assert diag["legacy_key_present"] is True
 
 
 def test_trading_plan_generate_duplicate_local_config_helpers_keep_same_behavior(monkeypatch) -> None:
@@ -323,10 +272,7 @@ def test_trading_plan_market_regime_position_overlay_and_static_rebalance_are_fo
         == "static_urgency_v1"
     )
     assert get_config_value("trading_plan_generation.rebalance_scheduler.apply_mode_requested") == "enforce"
-    assert get_config_value("trading_plan_generation.exit_policy.apply_mode_requested") == "enforce"
-    assert get_config_value("trading_plan_generation.exit_policy.horizon_days") == 5
-    assert get_config_value("trading_plan_generation.exit_policy.require_ack") is True
-    assert (
-        get_config_value("trading_plan_generation.exit_policy.calibration_path")
-        == "runtime_data/score_return_calibration_last.json"
-    )
+    assert get_config_value("trading_plan_generation.exit_policy.apply_mode_requested") == "off"
+    assert get_config_value("trading_plan_generation.exit_policy.horizon_days") is None
+    assert get_config_value("trading_plan_generation.exit_policy.require_ack") is None
+    assert get_config_value("trading_plan_generation.exit_policy.calibration_path") is None

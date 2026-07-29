@@ -674,11 +674,39 @@ def _load_scene_inputs(
             "plan_path": plan_path,
         }
 
-    offline_eval_path = scene_path or (input_root / "trading_plan_offline_eval_last.json")
+    resolved_reports_root = reports_root
+    if scene_path is None and input_root == DEFAULT_INPUT_ROOT:
+        try:
+            from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+                resolve_current_research_fair25d_evidence,
+            )
+
+            fair25d_source = resolve_current_research_fair25d_evidence(
+                as_of_date="9999-12-31",
+                trader_types=["stable", "trend", "opportunistic", "explorer"],
+                horizon=25,
+                primary_reason="profit_path_diagnostics",
+            )
+        except (ImportError, OSError, RuntimeError, TypeError, ValueError):
+            fair25d_source = {
+                "status": "missing",
+                "reason": "current_fair25d_resolver_error",
+            }
+        offline_eval_path = Path(
+            str(fair25d_source.get("offline_eval_report_path") or "")
+        )
+        replay_path = Path(str(fair25d_source.get("replay_last_path") or ""))
+        replay_payload = _try_read_json(replay_path)
+        replay_results = _safe_dict(_safe_dict(replay_payload).get("results"))
+        effective_plan_root = str(replay_results.get("effective_plan_root") or "")
+        if effective_plan_root:
+            resolved_reports_root = _extract_path(Path.cwd(), effective_plan_root)
+    else:
+        offline_eval_path = scene_path or (input_root / "trading_plan_offline_eval_last.json")
     offline_eval = _try_read_json(offline_eval_path)
     promotion = _try_read_json(input_root / "promotion_evidence_last.json")
     window_end = str(_safe_dict(offline_eval).get("window_end") or "")
-    plan = _load_formal_plan_readback(reports_root, window_end)
+    plan = _load_formal_plan_readback(resolved_reports_root, window_end)
     return {
         "offline_eval": offline_eval,
         "promotion": promotion,
@@ -687,8 +715,11 @@ def _load_scene_inputs(
         "scene_id": offline_eval_path.stem,
         "scene_ref": offline_eval_path.as_posix(),
         "window_end": window_end,
-        "plan_root": reports_root,
-        "plan_path": _resolve_formal_plan_readback_path(reports_root, window_end),
+        "plan_root": resolved_reports_root,
+        "plan_path": _resolve_formal_plan_readback_path(
+            resolved_reports_root,
+            window_end,
+        ),
     }
 
 

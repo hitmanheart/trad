@@ -9,30 +9,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
 
 from zservices.training.rl_serving_runtime import (
     TraderRlServingRuntimeError,
-    build_effective_scores_rank_based_shadow_summary,
-    build_effective_scores_shadow_summary,
-    build_ranked_symbols_shadow_summary,
-    build_selection_scores_raw_shadow_summary,
-    derive_effective_scores_rank_based_candidate_scores,
-    derive_ranked_symbols_candidate_order,
     sanitize_portfolio_context_for_rl,
 )
-
-_CANDIDATE_PAYLOAD_SIGNAL_FORBIDDEN_KEYS = {
-    "candidate_effective_scores",
-    "candidate_effective_score_count",
-    "effective_scores_rank_based_candidate_adapter_payload",
-    "effective_scores_rank_based_candidate_preview",
-    "rl_candidate_adapter_payload",
-    "rl_rank_based_effective_scores_preview",
-}
 
 _TARGET_POSITION_SIGNAL_SEMANTIC = "stable_signal_field_from_rl_intent_pre_position_sizing"
 _TARGET_POSITION_SIGNAL_ROLE = "compat_signal_field_pre_sizing_not_final_capital_decision"
@@ -126,102 +111,6 @@ def _compute_policy_entry_score(row: JsonDict) -> float:
     return float(_clamp01(0.50 * confidence + 0.30 * selection_component + 0.20 * urgency))
 
 
-def _resolve_readonly_candidate_shadow_field(cfg: object) -> str:
-    raw = getattr(cfg, "rl_serving_readonly_candidate_shadow_field", None)
-    if raw in {None, ""}:
-        raw = getattr(cfg, "rl_serving_selection_scores_raw_shadow_mode", "off")
-    text = str(raw or "").strip().lower()
-    return text if text in {"off", "selection_scores_raw", "effective_scores", "effective_scores_rank_based", "ranked_symbols"} else "off"
-
-
-def _build_candidate_payload_signal_pollution_check(
-    *,
-    signals: Mapping[str, Mapping[str, object]],
-) -> JsonDict:
-    polluted_symbols: list[str] = []
-    polluted_keys_by_symbol: dict[str, list[str]] = {}
-    for symbol, row in dict(signals or {}).items():
-        if not isinstance(row, dict):
-            continue
-        polluted_keys = sorted(str(key) for key in _CANDIDATE_PAYLOAD_SIGNAL_FORBIDDEN_KEYS if key in row)
-        if not polluted_keys:
-            continue
-        polluted_symbols.append(str(symbol))
-        polluted_keys_by_symbol[str(symbol)] = list(polluted_keys)
-    return {
-        "status": "pass" if not polluted_symbols else "blocked_candidate_payload_leaked_into_formal_signal",
-        "diagnostics_only": not polluted_symbols,
-        "checked_signal_count": int(len(dict(signals or {}))),
-        "forbidden_signal_keys": sorted(_CANDIDATE_PAYLOAD_SIGNAL_FORBIDDEN_KEYS),
-        "polluted_symbols": list(polluted_symbols),
-        "polluted_keys_by_symbol": dict(polluted_keys_by_symbol),
-    }
-
-
-def _apply_effective_scores_rank_based_formal_wiring(
-    *,
-    signals: SignalsBySymbol,
-    candidate_effective_scores: dict[str, float],
-) -> JsonDict:
-    applied_symbols: list[str] = []
-    for symbol, row in dict(signals or {}).items():
-        if not isinstance(row, dict) or symbol not in candidate_effective_scores:
-            continue
-        score = float(_clamp01(candidate_effective_scores.get(symbol)))
-        row["team_behavior_confidence"] = float(_clamp01(row.get("confidence")))
-        row["team_behavior_strength"] = float(max(0.0, _float_or_default(row.get("raw_strength"))))
-        row["confidence"] = float(score)
-        row["raw_strength"] = float(score)
-        row["effective_selection_score"] = float(score)
-        row["effective_selection_score_source"] = "rank_based_effective_score_v1"
-        row["effective_scores_strength_consumer_source"] = "effective_scores_rank_based_strength_fields_only"
-        row["effective_scores_strength_consumer_status"] = "rank_based_strength_fields_applied"
-        row["strength_explanation_owner"] = "effective_scores_rank_based_strength_supplier"
-        row["strength_explanation_owner_status"] = "replacement_strength_supplier_fields_retained"
-        row["strength_explanation_source"] = "rank_based_effective_score_v1"
-        applied_symbols.append(str(symbol))
-    return {
-        "status": "applied_formal_wiring" if applied_symbols else "no_matching_formal_signals",
-        "replacement_policy": "rank_based_effective_score_v1",
-        "applied_fields": [
-            "confidence",
-            "raw_strength",
-            "effective_selection_score",
-        ],
-        "behavior_backing_fields": [
-            "team_behavior_confidence",
-            "team_behavior_strength",
-        ],
-        "consumer_read_fields": [
-            "effective_scores_strength_consumer_source",
-            "effective_scores_strength_consumer_status",
-        ],
-        "owner_read_fields": [
-            "strength_explanation_owner",
-            "strength_explanation_owner_status",
-            "strength_explanation_source",
-        ],
-        "consumer_migration_scope": "strength_explanation_fields_only",
-        "field_owner_migration": "confidence_raw_strength_effective_selection_score_replacement_strength_supplier_fields_retained",
-        "applied_symbols": list(applied_symbols),
-        "applied_symbol_count": int(len(applied_symbols)),
-        "kept_unchanged": [
-            "target_position",
-            "action_hint",
-            "projection",
-            "seat_action_mode",
-            "policy_entry_score",
-            "signal_strength",
-            "orders",
-            "positions",
-            "reward",
-            "observation",
-            "action_space",
-            "training_label",
-        ],
-    }
-
-
 def predict_trader_rl_target_rows(**kwargs: object) -> JsonDict:
     import zservices.trading.trading_plan_generation_service as svc
 
@@ -245,23 +134,11 @@ def build_trader_signals_from_rl_serving(
 ) -> tuple[SignalsBySymbol, JsonDict]:
     safe_portfolio_context = sanitize_portfolio_context_for_rl(portfolio_context)
     original_selection_scores_raw = dict(selection_scores_raw or {})
-    original_ranked_symbols = list(ranked_symbols or [])
-    shadow_field = _resolve_readonly_candidate_shadow_field(cfg)
-    ranked_symbols_candidate_order = (
-        derive_ranked_symbols_candidate_order(
-            effective_scores=dict(effective_scores or {}),
-            selection_scores_raw=dict(original_selection_scores_raw),
-            symbol_to_df=dict(symbol_to_df or {}),
-        )
-        if shadow_field == "ranked_symbols"
-        else list(original_ranked_symbols)
-    )
-    ranked_symbols_formal_owner_handoff_applied = bool(shadow_field == "ranked_symbols")
     runtime_selection_scores_raw: dict[str, float] = {}
     result = predict_trader_rl_target_rows(
         trader_type=str(trader_type),
         as_of_date=str(as_of_date),
-        ranked_symbols=list(ranked_symbols_candidate_order),
+        ranked_symbols=list(ranked_symbols or []),
         effective_scores=dict(effective_scores or {}),
         selection_scores_raw=dict(runtime_selection_scores_raw),
         symbol_to_df=dict(symbol_to_df or {}),
@@ -502,55 +379,10 @@ def build_trader_signals_from_rl_serving(
             "rl_manifest_path": str(rl_manifest_path or ""),
             "signature_summary": dict(signature_summary),
             "rl_signature_summary": dict(rl_signature_summary),
-            "zero_behavior_cleaned_input_fields": ["selection_scores_raw"],
             "selection_scores_raw_runtime_input_symbol_count": int(len(runtime_selection_scores_raw)),
             "selection_scores_raw_output_preserved_symbol_count": int(len(original_selection_scores_raw)),
-            "effective_scores_runtime_input_contract": {
-                "status": "shared_contract_keep_for_runtime_candidate_context",
-                "runtime_input_symbol_count": int(len(dict(effective_scores or {}))),
-                "responsibility_owner_for_strength_explanation": "effective_scores_rank_based_strength_supplier",
-                "runtime_input_role": "candidate_context_and_fallback_not_rl_strength_owner",
-                "delete_or_stop_allowed_now": False,
-                "formal_behavior_change_allowed": False,
-                "must_not_read_as": "rl_retains_strength_explanation_owner",
-            },
-            "ranked_symbols_candidate_order_owner": (
-                "deterministic_candidate_order_successor"
-                if ranked_symbols_formal_owner_handoff_applied
-                else "rl_serving_formal_runtime_input"
-            ),
-            "ranked_symbols_candidate_order_owner_status": (
-                "formal_owner_handoff_applied_zero_behavior_guarded"
-                if ranked_symbols_formal_owner_handoff_applied
-                else "formal_runtime_input_retained_shadow_only_not_owner_handoff"
-            ),
-            "ranked_symbols_formal_owner_handoff_applied": bool(ranked_symbols_formal_owner_handoff_applied),
-            "ranked_symbols_successor_order_source": (
-                "effective_scores_then_selection_scores_raw_then_symbol"
-                if ranked_symbols_formal_owner_handoff_applied
-                else ""
-            ),
-            "ranked_symbols_original_runtime_input_symbol_count": int(len(original_ranked_symbols)),
-            "ranked_symbols_runtime_input_symbol_count": int(len(list(ranked_symbols_candidate_order))),
-            "ranked_symbols_runtime_input_contract": {
-                "status": "shared_contract_keep_for_candidate_order_context",
-                "runtime_input_symbol_count": int(len(list(ranked_symbols_candidate_order))),
-                "original_input_symbol_count": int(len(original_ranked_symbols)),
-                "responsibility_owner_for_candidate_order": (
-                    "deterministic_candidate_order_successor"
-                    if ranked_symbols_formal_owner_handoff_applied
-                    else "rl_serving_formal_runtime_input"
-                ),
-                "responsibility_owner_status": (
-                    "formal_owner_handoff_applied_zero_behavior_guarded"
-                    if ranked_symbols_formal_owner_handoff_applied
-                    else "formal_runtime_input_retained_shadow_only_not_owner_handoff"
-                ),
-                "runtime_input_role": "candidate_order_context_and_trace_not_deletable_field",
-                "delete_or_stop_allowed_now": False,
-                "formal_behavior_change_allowed": False,
-                "must_not_read_as": "field_can_be_deleted_or_blank",
-            },
+            "effective_scores_runtime_input_symbol_count": int(len(dict(effective_scores or {}))),
+            "ranked_symbols_runtime_input_symbol_count": int(len(list(ranked_symbols or []))),
             "target_position_action_hint_shared_signal_contract": {
                 "status": "shared_signal_contract_not_rl_only_output",
                 "target_position_semantic": _TARGET_POSITION_SIGNAL_SEMANTIC,
@@ -626,56 +458,6 @@ def build_trader_signals_from_rl_serving(
             },
         }
     )
-    shadow_summary: JsonDict | None = None
-    candidate_preview_payload: JsonDict | None = None
-    candidate_payload_signal_pollution_check: JsonDict | None = None
-    formal_wiring_apply_result: JsonDict | None = None
-    if shadow_field in {"selection_scores_raw", "effective_scores", "effective_scores_rank_based", "ranked_symbols"} and str(result.get("status") or "") == "ready":
-        shadow_builder: Callable[..., JsonDict] = {
-            "selection_scores_raw": build_selection_scores_raw_shadow_summary,
-            "effective_scores": build_effective_scores_shadow_summary,
-            "effective_scores_rank_based": build_effective_scores_rank_based_shadow_summary,
-            "ranked_symbols": build_ranked_symbols_shadow_summary,
-        }[shadow_field]
-        shadow_summary = shadow_builder(
-            trader_type=str(trader_type),
-            as_of_date=str(as_of_date),
-            ranked_symbols=list(original_ranked_symbols),
-            effective_scores=dict(effective_scores or {}),
-            selection_scores_raw=dict(runtime_selection_scores_raw),
-            symbol_to_df=dict(symbol_to_df or {}),
-            portfolio_context=dict(safe_portfolio_context),
-            owned_symbol_positions=dict(owned_symbol_positions or {}),
-            registry_path=str(getattr(cfg, "trader_rl_serving_registry_path", "runtime_data/trader_rl_incumbent_registry.json")),
-            baseline_result=dict(result),
-        )
-        diag["step_c_shadow_summary"] = dict(shadow_summary)
-        if shadow_field == "effective_scores_rank_based":
-            candidate_effective_scores = derive_effective_scores_rank_based_candidate_scores(
-                ranked_symbols=list(ranked_symbols or [])
-            )
-            candidate_payload_signal_pollution_check = _build_candidate_payload_signal_pollution_check(
-                signals=dict(signals)
-            )
-            formal_wiring_apply_result = _apply_effective_scores_rank_based_formal_wiring(
-                signals=signals,
-                candidate_effective_scores=dict(candidate_effective_scores),
-            )
-            candidate_preview_payload = {
-                "status": "applied_rank_based_effective_scores_formal_wiring",
-                "replacement_policy": "rank_based_effective_score_v1",
-                "formal_apply_allowed": True,
-                "formal_behavior_apply": "applied_allowed_strength_fields_only",
-                "candidate_effective_scores": dict(candidate_effective_scores),
-                "candidate_effective_score_count": int(len(candidate_effective_scores)),
-                "adapter_required_for_serving": False,
-                "legacy_adapter_payload_retired_from_serving_path": True,
-                "signal_pollution_check": dict(candidate_payload_signal_pollution_check),
-                "formal_wiring_apply_result": dict(formal_wiring_apply_result),
-            }
-            diag["effective_scores_rank_based_candidate_preview"] = dict(candidate_preview_payload)
-            diag["candidate_payload_signal_pollution_check"] = dict(candidate_payload_signal_pollution_check)
-            diag["effective_scores_rank_based_formal_wiring"] = dict(formal_wiring_apply_result)
     out_diag: JsonDict = {
         "reason": "ok" if signals else "rl_serving_no_actionable_signals",
         "decision_source": "trader_rl_incumbent_serving",
@@ -685,14 +467,6 @@ def build_trader_signals_from_rl_serving(
         "rl_serving_summary": dict(diag),
         "learned_fields_summary": _build_empty_learned_fields_summary(),
     }
-    if isinstance(shadow_summary, dict) and shadow_summary:
-        out_diag["rl_step_c_shadow_summary"] = dict(shadow_summary)
-    if isinstance(candidate_preview_payload, dict) and candidate_preview_payload:
-        out_diag["rl_rank_based_effective_scores_preview"] = dict(candidate_preview_payload)
-    if isinstance(candidate_payload_signal_pollution_check, dict) and candidate_payload_signal_pollution_check:
-        out_diag["candidate_payload_signal_pollution_check"] = dict(candidate_payload_signal_pollution_check)
-    if isinstance(formal_wiring_apply_result, dict) and formal_wiring_apply_result:
-        out_diag["effective_scores_rank_based_formal_wiring"] = dict(formal_wiring_apply_result)
     return signals, out_diag
 
 

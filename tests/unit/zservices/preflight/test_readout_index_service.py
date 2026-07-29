@@ -85,21 +85,3 @@ def test_readout_index_reexports_redis_readout_cache_surface(
     assert callable(index_service.readout_cache_set_json)
     assert callable(index_service.readout_cache_delete)
     assert callable(index_service.probe_readout_cache_keys)
-
-
-def test_readout_index_reexports_weekly_evidence_progress_surface(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls: list[dict[str, Any]] = []
-
-    def _fake_generator(**kwargs: Any) -> dict[str, Any]:
-        calls.append(dict(kwargs))
-        return {"status": "ok", "source": "weekly_progress"}
-
-    monkeypatch.setattr(index_service, "generate_weekly_evidence_progress_report", _fake_generator)
-
-    out = index_service.generate_weekly_evidence_progress_report(min_weeks_target=6, write=False)
-
-    assert out == {"status": "ok", "source": "weekly_progress"}
-    assert calls == [{"min_weeks_target": 6, "write": False}]
-    assert index_service.WEEKLY_EVIDENCE_PROGRESS_OUT_LAST.name == "weekly_evidence_progress_last.json"

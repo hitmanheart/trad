@@ -63,12 +63,6 @@ def paper_risk_management_promotion_item_id(*, window_end: str) -> str:
     return f"paper_risk_management_promotion:{we}"
 
 
-def rl_step_c_bounded_transfer_item_id(payload: JsonDict) -> str:
-    """Step C bounded responsibility transfer manual review item."""
-    field = str(payload.get("field") or "").strip() or "unknown"
-    return f"rl_step_c_bounded_transfer:{field}:{_report_id_from_payload(payload)}"
-
-
 def distribution_t_track_formal_pre_review_item_id(payload: JsonDict) -> str:
     """T-track formal pre-review manual signoff item."""
     return f"distribution_t_track_formal_pre_review:{_report_id_from_payload(payload)}"
@@ -86,7 +80,6 @@ __all__ = [
     "stock_selector_quality_repair_item_id",
     "paper_auto_evolution_item_id",
     "paper_risk_management_promotion_item_id",
-    "rl_step_c_bounded_transfer_item_id",
     "distribution_t_track_formal_pre_review_item_id",
     "distribution_phase5_track_manual_review_item_id",
 ]

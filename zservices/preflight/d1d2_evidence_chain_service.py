@@ -203,7 +203,7 @@ def _write_report(payload: D1D2EvidenceChainReport) -> None:
 def generate_d1d2_evidence_chain_report(
     *,
     plan_root: str = "reports/trader_plans",
-    offline_eval_last: str = "runtime_data/trading_plan_offline_eval_last.json",
+    offline_eval_last: str | None = None,
     as_of_date: str | None = None,
     write: bool = True,
 ) -> D1D2EvidenceChainReport:
@@ -214,9 +214,31 @@ def generate_d1d2_evidence_chain_report(
     - 仅读取 SSOT 文件并输出 facts-only 诊断。
     """
     plan_root_p = Path(str(plan_root))
-    offline_path = Path(str(offline_eval_last))
 
     as_of, res_diag = _resolve_as_of_date(plan_root=plan_root_p, as_of_date=as_of_date)
+    offline_source: JsonObject = {}
+    configured_offline_path = str(offline_eval_last or "").strip()
+    offline_path: Path | None = Path(configured_offline_path) if configured_offline_path else None
+    if offline_path is None and as_of:
+        try:
+            from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+                resolve_current_research_fair25d_evidence,
+            )
+
+            offline_source = resolve_current_research_fair25d_evidence(
+                as_of_date=str(as_of),
+                trader_types=["stable", "trend", "opportunistic", "explorer"],
+                horizon=25,
+                primary_reason="d1d2_evidence_chain",
+            )
+            resolved_path = str(offline_source.get("offline_eval_report_path") or "").strip()
+            if str(offline_source.get("status") or "") == "ok" and resolved_path:
+                offline_path = Path(resolved_path)
+        except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+            offline_source = {
+                "status": "missing",
+                "reason": "current_fair25d_resolver_error",
+            }
     run_id = uuid.uuid4().hex[:12]
     payload: D1D2EvidenceChainReport = {
         "run_id": run_id,
@@ -315,19 +337,24 @@ def generate_d1d2_evidence_chain_report(
         }
 
     # --- offline eval last ---
-    off = _try_read_json_dict(offline_path)
+    off = _try_read_json_dict(offline_path) if offline_path is not None else None
     if isinstance(off, dict):
         inputs = _dict_or_empty(off.get("inputs"))
         pd = _dict_or_empty(inputs.get("plan_diagnostics_window_end"))
         payload["evidence"]["offline_eval_last"] = {
-            "path": str(offline_path.as_posix()),
+            "path": str(offline_path.as_posix()) if offline_path is not None else "",
+            "source": offline_source,
             "window_end": off.get("window_end"),
             "has_plan_diagnostics_window_end": bool(pd),
             "plan_root": inputs.get("plan_root"),
             "window_end_resolution": inputs.get("window_end_resolution"),
         }
     else:
-        payload["evidence"]["offline_eval_last"] = {"path": str(offline_path.as_posix()), "missing": True}
+        payload["evidence"]["offline_eval_last"] = {
+            "path": str(offline_path.as_posix()) if offline_path is not None else "",
+            "source": offline_source,
+            "missing": True,
+        }
 
     # --- checks ---
     checks: JsonObject = {"status": "success"}

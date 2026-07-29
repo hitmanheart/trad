@@ -58,9 +58,8 @@ def execute_d1d2_evidence_check(
     try:
         md = task.metadata or {}
         plan_root = str(md.get("plan_root") or md.get("plan_output_root") or "reports/trader_plans")
-        offline_eval_last = str(
-            md.get("offline_eval_last") or "runtime_data/trading_plan_offline_eval_last.json"
-        )
+        offline_eval_last_raw = str(md.get("offline_eval_last") or "").strip()
+        offline_eval_last = offline_eval_last_raw or None
         as_of_date = str(md.get("as_of_date") or "").strip() or None
 
         report = generate_d1d2_evidence_chain_report(

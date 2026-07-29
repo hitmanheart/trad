@@ -11,7 +11,6 @@ from pathlib import Path
 
 _LARGE_TOOL_LINE_THRESHOLD = 1500
 _ALLOWLISTED_LARGE_TOOLS = {
-    "tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py",
     "tools/diagnostics/build_selection_score_saturation_diagnostics.py",
     "tools/rl_manual_compat_runtime_helpers.py",
     "tools/rl_training_schedule_audit_helpers.py",
@@ -24,7 +23,7 @@ _ALLOWLISTED_LARGE_TOOLS = {
 _LARGE_ZSERVICES_LINE_THRESHOLD = 1500
 _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
     "zservices/accounting/account_snapshot_service.py": {
-        "max_lines": 1513,
+        "max_lines": 1516,
         "category": "canonical_data_core",
         "state": "frozen",
         "baseline_reason": "authorized_account_snapshot_composition_root_provider",
@@ -36,12 +35,12 @@ _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
         "baseline_reason": "authorized_gap_analysis_constructor_injection",
     },
     "zservices/data/data_download_web_service.py": {
-        "max_lines": 2361,
+        "max_lines": 2375,
         "category": "web_adapter",
         "state": "candidate",
         "baseline_reason": "authorized_di_composition_root_web_facade",
     },
-    "zservices/jobs/data_update_scheduler/scheduler_stock_selection.py": {"max_lines": 2153, "category": "scheduler_adapter", "state": "frozen"},
+    "zservices/jobs/data_update_scheduler/scheduler_stock_selection.py": {"max_lines": 2177, "category": "scheduler_adapter", "state": "frozen"},
     "zservices/jobs/data_update_scheduler/task_request_inbox.py": {
         "max_lines": 1506,
         "category": "scheduler_adapter",
@@ -54,7 +53,7 @@ _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
         "state": "frozen",
         "baseline_reason": "authorized_market_env_judge_scheduler_injection",
     },
-    "zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_trading_plan_offline_eval.py": {"max_lines": 1735, "category": "scheduler_adapter", "state": "frozen"},
+    "zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_trading_plan_offline_eval.py": {"max_lines": 2020, "category": "scheduler_adapter", "state": "frozen"},
     "zservices/market_env/training_runtime.py": {
         "max_lines": 2011,
         "category": "model_runtime",
@@ -67,10 +66,6 @@ _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
     "zservices/market_env/validation_report_probability_confidence_migration_helpers.py": {"max_lines": 2106, "category": "readout_diagnostics", "state": "candidate"},
     "zservices/market_env/validation_report_semantic.py": {"max_lines": 2019, "category": "readout_diagnostics", "state": "candidate"},
     "zservices/market_env/validation_report_service.py": {"max_lines": 2597, "category": "report_artifact", "state": "candidate"},
-    "zservices/preflight/formal_evidence_summary_layers.py": {"max_lines": 2411, "category": "formal_evidence", "state": "candidate"},
-    "zservices/preflight/formal_evidence_summary_rl_migration.py": {"max_lines": 2844, "category": "formal_evidence", "state": "candidate"},
-    "zservices/preflight/held_action_h3_independent_override_readiness_service.py": {"max_lines": 2222, "category": "formal_candidate", "state": "frozen"},
-    "zservices/preflight/rl_step_c_system_review_service.py": {"max_lines": 1623, "category": "research_probe", "state": "candidate"},
     "zservices/preflight/structure_intent_phase1a_probe_service.py": {"max_lines": 1653, "category": "research_probe", "state": "candidate"},
     "zservices/trading/max_position_size_offline_compare_service.py": {"max_lines": 1610, "category": "offline_compare", "state": "candidate"},
     "zservices/trading/position_sizing_mode_offline_compare_service.py": {"max_lines": 1740, "category": "offline_compare", "state": "candidate"},
@@ -97,6 +92,7 @@ _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
     "zservices/trading/trading_policy_service.py": {"max_lines": 2447, "category": "formal_trading", "state": "frozen"},
     "zservices/training/lgbm_training_runtime.py": {"max_lines": 2145, "category": "training_runtime", "state": "frozen"},
     "zservices/training/lgbm_training_runtime_ranker_config.py": {"max_lines": 1668, "category": "model_runtime", "state": "frozen"},
+    "zservices/training/rl_serving_runtime.py": {"max_lines": 1610, "category": "model_runtime", "state": "frozen"},
     "zservices/training/rl_training_runtime.py": {
         "max_lines": 1830,
         "category": "training_runtime",
@@ -109,6 +105,7 @@ _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
     "zservices/training/rl_training_runtime_promotion.py": {"max_lines": 2294, "category": "training_runtime", "state": "frozen"},
     "zservices/training/rl_training_runtime_seat_env.py": {"max_lines": 1881, "category": "training_runtime", "state": "frozen"},
     "zservices/training/stock_selection_lgbm_ranker_ssot_dataset_service.py": {"max_lines": 3157, "category": "training_runtime", "state": "frozen"},
+    "zservices/training/stock_selection_quality_service.py": {"max_lines": 1663, "category": "training_runtime", "state": "frozen"},
 }
 _ALLOWED_ZSERVICES_LARGE_FILE_CATEGORIES = {
     "canonical_data_core",

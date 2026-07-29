@@ -14,7 +14,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Protocol
 
-from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+from share.contracts.model_version_contracts import get_formal_rl_observation_schema_version
 from share.types import TaskStatus
 from zinfra.logging import get_logger
 
@@ -285,7 +285,6 @@ class SchedulerWorkflowFactory:
                 "estimated_duration_minutes": 1,
                 "as_of_date": effective_as_of_date,
                 "plan_root": "reports/trader_plans",
-                "offline_eval_last": "runtime_data/trading_plan_offline_eval_last.json",
             },
             depends_on=[task_trader_plan.task_id],
             dependent_tasks=[],
@@ -417,7 +416,7 @@ class SchedulerWorkflowFactory:
                     str(
                         metadata.get("observation_schema_version")
                         or metadata.get("observation_profile")
-                        or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+                        or get_formal_rl_observation_schema_version(trader_type)
                     ),
                 )
                 self._host.create_task(

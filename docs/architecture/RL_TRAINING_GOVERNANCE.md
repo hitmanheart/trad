@@ -95,13 +95,14 @@
 - 这是学习构造器的固定职责，不暴露为用户配置、调度开关或第二条环境链；不得改变市场数据、action、订单、费用、止损、reward、seed、episode 边界或模型产物。
 - 验收必须证明：相同输入/seed/actions 下完整与学习最小模式的 observation、reward、done 和最终 `episode_metrics` 等价；评估路径的逐 step 完整 `info` 保持不变；正式 Docker 回归通过。
 
-### 3.7 trend 非风险减仓连续性候选
+### 3.7 非风险减仓连续性候选
 
 - 背景：`continuous_target_position` 只表示动作可以取连续值，不保证策略输出在相邻交易日连续。若同一持仓在没有正式止损的情况下反复从高目标跳到近零，会增加趋势收益捕获的 seed 方差；仅提高已成交 turnover penalty 无法直接约束尚未成交的目标跳变。
 - 候选字段：`reward_shaping_config.nonrisk_reduce_continuity_penalty`。其 `coef` 默认 `0`，或字段缺失时完全不改变既有 reward、action、订单、仓位、风险规则和正式消费者。
 - 生效范围：仅在训练环境中，对已有持仓且 RL 目标低于当前仓位的非风险减仓，按超过 `free_delta` 的目标比例变化给予软 reward penalty；同一步多个有效持仓按单持仓 penalty 的均值聚合，避免席位数改变奖励尺度。正式 `stop_loss` 路径必须豁免，不得为了持仓连续性而抑制止损。
 - 职责边界：该候选只学习持仓表达的稳定性，不改变 selector 排名、候选池、资金仲裁、seat budget、总敞口、单票上限、费用、滑点、成交或 Team Gate；formal-current replay 仍按正式规则评估。
 - 验收：只允许以同一 selector、同一窗口、同一账户和两个独立 seed 的 paired formal compare 验证。除主指标和回撤外，必须确认连续动作的边界命中率或平均目标变化下降；任一 seed 无方向性改善、正式风险响应变差或回撤越过既有容忍度，即废弃候选，不写入正式默认 pack。
+- stable 结论：`stable_nonrisk_reduce_continuity_candidate_v1` 已完成冻结同窗双 seed 反证并废弃。seed1 虽小幅优于冠军，但 seed2 的 25d 收益、rolling20 p50 与 MDD 同时恶化；减少 reduce/sell 和交易数未形成跨 seed 因果共识。不得原样重跑、补第三 seed、写入正式 reward pack，或把固定 H3/H5 当作 stable 风格。后续只有在新的同源动作归因能提出不同单变量机制时，才可另立候选。
 
 ### 3.8 单环境可交易性市场快照复用
 
@@ -221,7 +222,8 @@
   - 当前默认训练量与训练方式：
     - `stage1_timesteps=1000000`
     - `stage2_timesteps=400000`
-    - `formal_repeat_runs=1`
+    - `formal_repeat_runs=2`
+    - 单 seed 仅允许显式诊断，且必须 `registry_write_enabled=false`，不得形成正式晋级证据
     - 默认 `disable_incumbent_continue=true`
     - 默认 `disable_shadow_reset=true`
     - 如需续训 incumbent，必须显式手动打开
@@ -560,7 +562,7 @@
     - fair_confirm / formal_challenger 仍推荐显式固定 `as_of_date`，并同时核对候选池日期与 compare `window_end`。
   - 历史冠军 run 自带的历史成绩，只能用于解释“它当时为何晋级”或“历史成功结构是什么”。
   - 当前是否允许替换 incumbent，必须看当前近期同窗、同语义、正式 compare 口径下的公平结果；不得把历史冠军旧窗口成绩当永久基线。
-  - 当前公平 compare 的正式基线，默认优先读取当前 `window_end` 对应的 `promotion_evidence_last/history`、`trading_plan_offline_eval_last/history`，以及显式 `alignment_mode=formal-current` 的近期同窗 replay 结果；不得用旧 manifest 里的历史 compare 数值冒充当前基线。
+  - 当前冠军近期能力读板只允许通过 `resolve_current_research_fair25d_evidence(...)` 读取指纹化 research replay 根内的 paired offline-eval；已退役的 global `trading_plan_offline_eval_last/history` 不得恢复。RL challenger 的替换裁决只认本轮冻结 incumbent 与 challenger 自身生成的同窗 paired formal compare；不得用当前冠军单边读板或旧 manifest 历史数值冒充成对晋级证据。
   - 若正式链在最近 `30` 个交易日内，因为计划缺口、账户多次初始化或等价连续性破坏，无法凑齐连续 `25d` 的 current-formal 公平 compare，则允许把研究链满足以下全部条件的 fairness result，作为 formal challenger 的主 compare baseline evidence：
     - `alignment_mode=formal-current`
     - 最近连续交易日 `25d`
@@ -570,17 +572,15 @@
     - replay 与 offline eval 成对可读，且能通过同一个 `plan_root` 对上
   - 该放行只改变“正式挑战时用哪份公平 compare 主证据”，不允许 research 结果直接覆盖正式 registry；formal challenger / model_gate / registry_write_gate 的正式登记与留痕步骤仍必须存在。
   - challenger 尚未进入生产计划时，研究 fallback 必须成对生成 incumbent / challenger 两套计划：二者使用同一批最近连续 25 个交易日、同一份候选池日期语义、同一个隔离 20 万账户快照、同一交易计划生成代码与执行/风控口径；模型能力评测固定使用 `evaluation_seat_allocation_mode=equal_seat`，即四个正式 seat 在全账户 `90%` 风险预算内各占 `22.5%`，不把动态仲裁资金倾斜带入本窗口。只允许 registry override 与隔离输入/输出不同；计划 `plan_metadata.rl_runtime` 与 serving 诊断必须读取同一 override，不得一边实际加载候选模型、一边把正式 current 身份写入计划。不得拿“现任冠军 current-incumbents fair25d”单边报告直接替代 challenger 的成对 compare。
+  - formal 双 seed repeat 可以各自在 run 专属目录保存隔离账户副本，目录路径不同不代表账户输入不同。共识检查必须比较规范化 `account_seed_content_digest`，并忽略仅用于追踪的 run 本地 `seat_ledger_path`；现金、持仓、席位分配或任一真实账户事实变化仍必须阻断。selector 同理比较 `selector_snapshot_content_digest`。旧产物缺少内容摘要时才允许按完全相同路径兼容判断，不得把路径差异误报为账户事实漂移。
   - 训练后 formal-reference sidecar 必须优先复用完整、新鲜的 `cash_200000_*` 研究账户；不存在时在该 training run 目录内生成 25/25 的隔离 20 万账户。禁止回退到 `runtime_data/accounting` 补研究证据，避免计划不完整和 `team_seat_budget_last / team_account_exposure_last` 等正式读口被研究计划刷新。
   - 训练 `as_of_date` 与候选池 / selection artifact 的 `as_of_date` 不一致时，该 run 只能保留为 discovery，不执行 formal-reference sidecar，不得进入 model replacement 判断。
   - formal challenger 的 `formal_candidate_snapshot_binding.status=required` 必须同时带非空 `expected_stock_selector_version_id`、候选快照日期和可读逐日快照根；缺任何一项时 formal-reference sidecar 必须 fail-closed，不得把 canonical `runtime_data/stock_selection_history` 静默当作当前 selector。非 formal 或未声明 binding 的历史诊断才允许读取 canonical history。显式 binding 时，sidecar 必须从 `formal_candidate_snapshot_binding.candidate_snapshot_path` 的 `diagnostics.source_snapshot_path` 或显式 `source_snapshot_root` 解析每日快照根，并逐日校验最近 25d 的 `stock_selector_version_id` 与该 binding 一致；此时不得因 request 缺少 `snapshot_root` 而回退。根目录、任一日快照或版本不完整时，sidecar 必须阻断晋级，只保留训练侧 discovery。
   - Team Gate 仲裁权重也采用同一证据优先级：生产 fair25d 有效时优先用生产；生产 fair25d 样本不足或 `effective_25d_evidence.status != ok` 时，可用满足上述条件、且显式标记 `evaluation_seat_allocation_mode=equal_seat` 的 `research_current_incumbents_fair25d` 作为二级权重证据。它先公平衡量四席模型能力，再只影响未来团队资金/机会倾斜，不把本窗口结果倒灌回本窗口资金。生产与研究均不可用时才等权保底；该规则不代表研究结果已晋级或覆盖正式 incumbent。
   - `research_current_incumbents_fair25d` baseline 是否仍可复用，必须同时检查窗口新鲜度与 current incumbent fingerprint；若当前 `trader_rl_incumbent_registry.json` / selector 快照变化导致旧 replay `request_fingerprint` 不匹配，即使 `window_end` 未超过滞后阈值，也必须重建 baseline 后再刷新 arbitration weights。selector 变化时，重建前必须用当前 selector 对窗口内每个交易日生成隔离候选快照，并把该隔离 `snapshot_root` 传给 replay；不得只更新 fingerprint 却继续消费旧 `stock_selection_history`，也不得覆盖正式历史快照。
-  - 若当前要回答“现任 incumbent 在最近连续交易日 `25d`、`formal-current` 同窗下到底多强”，默认优先读取成对出现的 current-incumbent fairness 产物：
-    - replay：`runtime_data/production_aligned_replay_history__research_current_incumbents_fair25d_<window_end>/...json`
-    - offline eval：`runtime_data/trading_plan_offline_eval_history/<window_end>_*_trading_plan_offline_eval.json`
-    - 两者必须能通过同一个 `plan_root` 对上，且 `alignment_mode=formal-current`、`horizons=[25]` 明确可读；若只有其中之一，或 `plan_root` 对不上，只能按补证未完成处理。
+  - 若当前要回答“现任 incumbent 在最近连续交易日 `25d`、`formal-current` 同窗下到底多强”，唯一入口是 `resolve_current_research_fair25d_evidence(...)`。它必须从同一个指纹化 `production_aligned_replay_history__research_current_incumbents_fair25d_*` 根内解析 replay 与 `offline_eval_reports/*.json`，并核验两者的 `plan_root`、current selector/RL fingerprint、equal-seat 20 万连续账户和 25d 契约；缺任一项只能按补证未完成处理。
     - 若该次 `formal-current + latest_only + horizons=[25]` compare 的 `plan_coverage_ratio` 不是 `1.0`，或 `effective_25d_evidence.status != ok`，只能读成 research / fairness 诊断/数据不足告警，不能用于“当前是否可替换 incumbent”的正式公平结论。
-    - 代码读取 current-incumbent fair25d baseline 时，必须优先使用 `runtime_data/trading_plan_arbitration_weights_last.json` 的 `meta.source_meta.replay_last_path / offline_eval_report_path` 指向的同源证据；其次才允许回退到带 `_200kacct` 的 current-incumbent replay/runtime；最后才是旧无后缀兼容路径。旧无后缀路径若 coverage 不足或 `can_be_used_for_replace_decision != true`，不得作为 formal challenger 的 incumbent baseline。
+    - UI 与资金仲裁可展示 `runtime_data/trading_plan_arbitration_weights_last.json` 记录的 resolver 同源路径，但该文件不是第二套证据解析器。禁止回退 global offline-eval latest/history 或仅凭文件名、更新时间挑选报告；resolver 校验不通过时只能告警数据不足。
   - 上述 current-incumbent `25d` fairness baseline 只用于当前公平 compare，不得包装成正式 adopt、正式晋级已通过，或未来永久基线。
   - 同窗公平 compare 不是只看“都叫 recent”就算成立；至少要同时对齐 3 个时间语义：
     - challenger 训练使用的 `as_of_date`
@@ -869,9 +869,10 @@
   - 后续协作者只看本节，就能知道"统一版本来源在哪里、哪些点必须一起同步、漏同步会怎么炸"。
 
 - 当前正式原则：
-  - RL observation 正式版本的统一来源，以 `share/contracts/model_version_contracts.py::RL_OBSERVATION_SCHEMA_VERSION_FORMAL` 为准。
-  - 正式训练入口、正式 serving、正式 schedule、手工正式训练兼容外壳和正式文档，都应围绕这一个来源折算；不得在多个入口各自保留一份"默认正式版本"硬编码。
-  - 人话：以后升级 RL 输入版本，先改统一来源，再检查正式消费者，不再靠全仓库搜字符串碰运气。
+  - RL observation 正式版本的统一来源，以 `share/contracts/model_version_contracts.py` 的 trader-aware 正式版本解析为准；`RL_OBSERVATION_SCHEMA_VERSION_FORMAL` 只保留 v10.3 兼容/回退语义。
+  - 正式训练入口、正式 serving、正式 schedule、手工正式训练兼容外壳和正式文档，都应围绕这一按席位来源折算；不得在多个入口各自保留一份映射。
+  - 当前 `opportunistic` 正式默认使用 v11；`stable / trend / explorer` 正式默认继续使用 v10.3。单席升级不得迫使其他席位冠军同时迁移。
+  - 人话：以后升级某席 RL 输入版本，先改统一按席位来源，再检查该席正式消费者，不再靠全仓库搜字符串碰运气。
 
 - 当前正式消费者（升级时必须一起核对）：
   - `tools/run_rl_training_from_schedule.py`
@@ -890,7 +891,7 @@
 
 - 完成升级的最小验收：
   - 训练 manifest 的 `observation_schema_version / observation_contract.feature_count` 正确；
-  - 4 个 trader 的 incumbent registry 签名一致；
+  - 4 个 trader 的 incumbent registry 签名分别与其 trader-aware 正式/回退契约一致；
   - `trader plan export` 可成功刷新最新窗口；
   - formal preflight 不再因 stale plan inputs 或 observation 向量合同不匹配而阻断。
   - 若输入已调整并生成新 observation 正式版本，但还没训练出该版本首批正式冠军，也不得宣称升级完成。

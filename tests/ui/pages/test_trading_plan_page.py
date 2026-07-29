@@ -27,6 +27,7 @@ from zui.pages.trading_plan_page import (
     _build_same_day_workflow_plan_compare_readout,
     _build_team_gate_weight_strategy_readout,
     _build_today_workflow_plan_status,
+    _build_trader_weight_rows,
     _humanize_breadth_signal,
     _humanize_distribution_usage_boundary,
     _humanize_market_environment_label,
@@ -679,10 +680,29 @@ def test_load_latest_arbitration_weight_snapshot_adds_fair25d_performance(
         "generated_at": "2026-07-27T07:26:37Z",
         "evidence_source": "research_current_incumbents_fair25d",
         "by_trader": {
-            "stable": {"total_return": 0.0107059072, "max_drawdown": -0.00475, "trade_count": 67},
-            "trend": {"total_return": 0.0353662656, "max_drawdown": -0.00524, "trade_count": 29},
-            "opportunistic": {"total_return": -0.0022244432, "max_drawdown": -0.01837, "trade_count": 97},
-            "explorer": {"effective_25d_evidence_status": "insufficient", "days_with_any_signal": 18},
+            "stable": {
+                "total_return": 0.0107059072,
+                "max_drawdown": -0.00475,
+                "trade_count": 67,
+                "days_with_valid_decision": 25,
+            },
+            "trend": {
+                "total_return": 0.0353662656,
+                "max_drawdown": -0.00524,
+                "trade_count": 29,
+                "days_with_valid_decision": 25,
+            },
+            "opportunistic": {
+                "total_return": -0.0022244432,
+                "max_drawdown": -0.01837,
+                "trade_count": 97,
+                "days_with_valid_decision": 25,
+            },
+            "explorer": {
+                "effective_25d_evidence_status": "insufficient",
+                "days_with_any_signal": 18,
+                "days_with_valid_decision": 18,
+            },
         },
     }
     with patch(
@@ -732,7 +752,7 @@ def test_trading_plan_page_renders_team_gate_weight_strategy_under_orders() -> N
     assert {row["权重"] for row in rows} == {"25.0%"}
 
 
-def test_trading_plan_page_renders_latest_fair25d_training_alert() -> None:
+def test_trading_plan_page_renders_latest_fair25d_evidence_status_without_fixed_return_alert() -> None:
     page = TradingPlanPage()
     full_plan: dict[str, object] = {
         "diagnostics": {
@@ -762,7 +782,7 @@ def test_trading_plan_page_renders_latest_fair25d_training_alert() -> None:
                 "原始值": 0.247231,
                 "25d收益": "8.5%",
                 "25d回撤": "-7.1%",
-                "训练提醒": "收益<10%，建议训练/诊断",
+                "评估状态": "证据有效",
             }
         ],
         "generated_at": "2026-07-07T07:35:56Z",
@@ -772,7 +792,6 @@ def test_trading_plan_page_renders_latest_fair25d_training_alert() -> None:
             "window_start": "2026-05-29",
             "window_end": "2026-07-03",
             "generated_at": "2026-07-06T08:03:21+00:00",
-            "low_return_traders": ["stable", "trend"],
         },
     }
 
@@ -787,12 +806,30 @@ def test_trading_plan_page_renders_latest_fair25d_training_alert() -> None:
     assert mock_st.warning.call_count == 0
     assert any("系统又刷新了最新的 Trader 权重证据" in str(call.args[0]) for call in mock_st.info.call_args_list)
     assert not any("本计划内嵌权重与最新 SSOT 不一致" in str(call.args[0]) for call in mock_st.info.call_args_list)
-    assert not any("训练提醒：" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
+    assert not any("训练提醒" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
     assert mock_st.dataframe.call_count == 1
     rendered = mock_st.dataframe.call_args.args[0]
     rendered_data = getattr(rendered, "data", None)
     assert rendered_data is not None
-    assert "训练提醒" in list(rendered_data.columns)
+    assert "评估状态" in list(rendered_data.columns)
+    assert "训练提醒" not in list(rendered_data.columns)
+
+
+def test_trading_plan_page_does_not_guess_valid_decision_days_from_non_hold_activity() -> None:
+    rows = _build_trader_weight_rows(
+        {"explorer": 0.25},
+        performance_by_trader={
+            "explorer": {
+                "effective_25d_evidence_status": "ok",
+                "days_with_any_signal": 18,
+                "total_return": 0.12,
+            }
+        },
+    )
+
+    explorer = next(row for row in rows if row["Trader"] == "探索席位")
+    assert explorer["25d收益"] == "需重建（旧报告缺有效决策字段）"
+    assert explorer["评估状态"] == "需重建（旧报告缺有效决策字段）"
 
 
 def test_trading_plan_page_group_orders_maps_buy_to_new() -> None:

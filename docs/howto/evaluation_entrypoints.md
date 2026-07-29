@@ -197,41 +197,41 @@
     - 只有 `order_sensitivity` 显示订单有合理变化后，才继续看收益、回撤、换手、费用和平均仓位。
   - 人话：这是 Team Gate 的长期研究能力，不是一次性脚本；但它先证明"调权真的改变买卖"，再讨论"改变后是否更赚钱"。
 
-- **RAW vs light formal 长窗 compare（研究专用）**
+- **本地学习意图影子 vs formal 归因（研究专用）**
   - 入口：
-    - 标准包装入口：`tools/run_light_formal_vs_raw_compare_standard.py`
-    - 底层 compare：`tools/run_raw_intent_vs_formal_long_window_compare.py`
+    - 唯一入口：`tools/run_fair25d_local_intent_shadow_attribution.py`
   - 适用场景：
-    - 只在已完成的 fair25d 冻结证据内，定位同源 RAW 意图经过下游约束后的差异。
+    - 只在已完成的 fair25d 冻结证据内，观察独立本地学习意图影子与 formal 结果的行为差异。
   - 关键边界：
     - 标准入口的当前唯一有效模式是 `fair25d_reference`：必须显式传入一份已完成、`alignment_mode=formal-current`、`fairness_window_qualification.status=ok` 的 fair25d replay 报告。它直接复用该报告冻结的 `effective_plan_root`、`research_accounting` 20 万滚动账户种子、每席 `trading_plan_<trader>.json`、selector 与 RL incumbent 指纹；任一评估日、指纹、账户起点或覆盖率不一致即拒绝生成。计划根可额外含唯一一个与账户种子同日的初始化计划目录；它不属于 25 个 offline_eval 评估日，归因入口必须按 frozen offline_eval 的 `window_start/window_end` 精确过滤，禁止把该种子日误判为第 26 个评估日或接受其他窗口外目录。
-    - `fair25d_reference` 的 formal 指标直接读取该 fair25d 的 offline_eval，因此必须与交易计划页同一证据文件逐项一致；RAW 侧只用于定位“同源原始意图在移除下游约束后”的损耗，仍不是冠军晋级、资金权重或正式收益证据。
-    - 已退役的 direct 长窗模式不再提供 CLI、参数或可读取的长期收益/回撤产物。历史 `temp/light_formal_vs_raw_compare` 产物可由 fair25d 重新生成，完成消费者核验后物理删除；Git 历史只保留迁移审计。
-    - 标准入口默认写 `temp/light_formal_vs_raw_compare/...`；
+    - formal 指标直接读取该 fair25d 的 offline_eval，因此必须与交易计划页同一证据文件逐项一致；`local_intent_shadow` 只观察独立本地学习意图，不是 RL RAW 动作，也不能解释为 formal 下游损耗、冠军晋级、资金权重或正式收益证据。
+    - fair25d 必须显式具备 `days_with_valid_decision` 与 `valid_decision_ratio`；全 HOLD 是有效决策。旧报告缺字段时拒绝生成，不用 `days_with_any_signal` 回退。
+    - 已退役的 direct 长窗、旧 RAW/formal 包装和独立 smoke 不再提供 CLI、参数或可读取的长期收益/回撤产物。历史相关产物可由当前入口重建，完成消费者核验后物理删除；Git 历史只保留迁移审计。
+    - 唯一入口写入用户显式指定的 `temp/<run_id>/`；
     - 新 compare 不读取 live registry、不重建 selector 候选池、不执行 round1/round2 分段回放；它只接受 fair25d replay 已冻结的输入，并对每个 trader 的 25 个计划日核验 selector/RL/账户指纹。
     - `--sandbox-parent` 只能落在 `temp/` 下，禁止传 `reports/trader_plans`、`runtime_data/accounting` 或任何越界路径。
   - 新人最简用法：
-    - 默认只用 `tools/run_light_formal_vs_raw_compare_standard.py` 开新 compare；
+    - 默认只用 `tools/run_fair25d_local_intent_shadow_attribution.py` 开新归因；
     - 启动后先核对输出中的 `fair25d_reference`：replay 报告路径、request_fingerprint、offline_eval 路径、20 万 seed、plan root、selector 与四个 RL artifact 必须齐全。
   - 固定读法：
-    - formal 收益、回撤、交易次数必须直接引用 reference offline_eval，并可与交易计划页逐项核对；RAW 只读作同源意图的下游损耗诊断。
+    - formal 收益、回撤、交易次数必须直接引用 reference offline_eval，并可与交易计划页逐项核对；影子侧只读作独立本地意图行为观察。
     - fair25d 的 25 天指隔离账户的 25 个实际执行日；冻结计划根可额外包含首日 20 万元初始化计划。该种子日必须与账户种子快照同日且没有执行成交，归因工具会校验这一点，不能把任意 26 天计划误读为 fair25d。
-    - RAW 侧以 `signals.target_position` 为准；`trading_plan.orders` 仅是方向预览，不能当成可执行订单或用来统计 RAW 成交。
-    - 归因细节直接读取 `raw_intent_vs_formal_fair25d_reference_last.json::by_trader.<trader>.raw_adapter`、`formal`、`raw` 与 `delta`；不再存在独立 attribution 二次加工脚本，避免再次改变或混读收益口径。
+    - 影子侧仅接受 source 明确为 `learning_intent_independent_producer_shadow_v1` 的 `local_intended_target_position_before_position_sizing`；不得回退到 `policy_original_target_position` 或 formal `target_position`。`trading_plan.orders` 仅是方向预览，不能当成可执行订单。
+    - 归因细节直接读取 `fair25d_local_intent_shadow_attribution_last.json::by_trader.<trader>.local_intent_shadow_adapter`、`formal`、`local_intent_shadow` 与 `delta`；不再存在独立二次加工脚本。
   - 人话：这个入口只服务隔离研究 compare，不能把研究产物写回正式交易计划或正式钱包。
 
 - **候选机会边界（研究专用）**
   - 标准入口：`tools/run_candidate_opportunity_boundary.py`；领域实现：`zservices/preflight/candidate_opportunity_boundary_service.py`。
   - 适用场景：在冻结的某日真实 selector 候选池内，以后验收益构造受单席账户份额、仓位、持有期、费用和滑点约束的理论上界，并与同一日实际 formal 入选股票的同限额固定持有做只读对照。它用于区分“候选池没有足够机会”与“候选机会存在但尚未被策略链抓住”。
   - 固定边界：入口只允许写带运行标识的 research 输出目录，且必须显式传入与冻结计划同源的 `candidate_snapshot_root`；启动时在 CLI 边界装配既有 DI 组合根，再复用正式 offline evaluator。领域服务不得自行 bootstrap；不得写正式计划、账户、offline_eval latest/history、冠军 registry 或任何资金/订单/仓位决策。
-  - 固定读法：只有 `schema_version=candidate_opportunity_boundary_v2_4`、`status=ready` 且 `result.capture_status=ready` 的报告才可读取两组同引擎固定持有结果：`oracle` 是**冻结 formal plan 的 `rl_serving_summary.active_symbols` 实际可达 observation slots**内的后验最优固定持有上界，`formal_selected_fixed_hold` 是当天实际 formal 正目标股票按 `target_position` 从高到低、以相同限额固定持有的对照。它不能再把 selector 的完整排序池误当作 RL 都能行动的股票池，也不能按 held/slot 列表顺序截断实际 RL 目标；同一股票出现多条正目标时只保留最高目标仓位，同值按原始信号顺序稳定排序。若冻结计划缺少可达 slot 留痕，报告以 `insufficient_reachable_candidate_alignment` 拒绝生成，不回退到完整 selector 池。v2.4 优先从冻结计划的 `signals.seat_to_account_position_scale` 继承单席账户比例；无信号日则仅可从同一冻结计划的四席 `seat_state_snapshot` 反推该席账户比例，并把单票、总暴露统一缩放。两处都缺失时报告以 `insufficient_position_limit_alignment` 拒绝生成，不再使用全账户回退。`capture_rate` 的含义固定为实际入选股票固定持有相对同一可达 slot oracle 的选入捕获率；若 `capture_confidence=low_deployment`，表示已有真实成交但平均投入不足 5%，读数只可作为弱诊断，不能单独触发训练、资金、晋级或正式决策。该工具不再生成伪正式 `formal_signal_clone` 或动态持有结论。正式动态链路损耗只能用 `run_light_formal_vs_raw_compare_standard.py`，并直接引用冻结 fair25d 的连续 20 万账户、订单级 formal 结果。v1/v2.1/v2.2/v2.3 结果不再可作为当前 RL 训练优先级、仓位或动态执行结论。两组结果均不是可部署策略或晋级证据。`evaluation_failed`、候选/计划缺失、可达 slot 缺失、成熟日不足、席位尺度缺失或无 fixed-hold 成交都只是证据无效，不能被读为 trader、selector 或 RL 表现为零或不合格。
+  - 固定读法：只有 `schema_version=candidate_opportunity_boundary_v2_5`、`status=ready` 且 `result.capture_status=ready` 的报告才可读取两组同引擎固定持有结果：`oracle` 是**冻结 formal plan 的 `rl_serving_summary.active_symbols` 实际可达 observation slots**内的后验最优固定持有上界，`formal_selected_fixed_hold` 是当天实际 formal 正目标股票按 `target_position` 从高到低、以相同限额固定持有的对照。它不能再把 selector 的完整排序池误当作 RL 都能行动的股票池，也不能按 held/slot 列表顺序截断实际 RL 目标；同一股票出现多条正目标时只保留最高目标仓位，同值按原始信号顺序稳定排序。若冻结计划缺少可达 slot 留痕，报告以 `insufficient_reachable_candidate_alignment` 拒绝生成，不回退到完整 selector 池。v2.5 优先从冻结计划的 `signals.seat_to_account_position_scale` 继承单席账户比例；无信号日则仅可从同一冻结计划的四席 `seat_state_snapshot` 反推该席账户比例，并把单票、总暴露统一缩放。两处都缺失时报告以 `insufficient_position_limit_alignment` 拒绝生成，不再使用全账户回退。v2.5 对 25d 固定持有研究计划读取正式 evaluator 保留的 `raw_metrics_before_effective_25d_gate`，因为这类合成计划没有 RL serving 决策证据；收益、回撤和夏普仍完全来自正式 evaluator，不另算第二套指标。成交数优先读取正式 metrics，缺失时读取同一 candidate 的 `execution_diagnostics.trade_count`；必要收益指标整体缺失时必须 `evaluation_failed`，不能伪装成零成交或零收益。`capture_rate` 的含义固定为实际入选股票固定持有相对同一可达 slot oracle 的选入捕获率；若 `capture_confidence=low_deployment`，表示已有真实成交但平均投入不足 5%，读数只可作为弱诊断，不能单独触发训练、资金、晋级或正式决策。该工具不再生成伪正式 `formal_signal_clone` 或动态持有结论。若需观察独立本地学习意图，只能用 `run_fair25d_local_intent_shadow_attribution.py`；它不是正式动态链路损耗证据。v1/v2.1/v2.2/v2.3/v2.4 结果不再可作为当前 RL 训练优先级、仓位或动态执行结论。两组结果均不是可部署策略或晋级证据。`evaluation_failed`、候选/计划缺失、可达 slot 缺失、成熟日不足、席位尺度缺失或无 fixed-hold 成交都只是证据无效，不能被读为 trader、selector 或 RL 表现为零或不合格。
   - 人话：这不是可执行策略，也不是晋级证据；它只回答现有候选池中理论上是否存在可抓住的收益空间。
 
 - **research local-intent cap（研究专用）**
   - 复用入口：`zservices/trading/position_sizing_mode_offline_compare_service.py` 的 `research_local_intent_cap_v1`。
-  - 适用场景：已由同源 RAW/formal 归因确认 formal 目标经常高于有效 `local_intended_target_position_before_position_sizing` 时，验证这种放大是否伤害费后收益或回撤。
+  - 适用场景：已由 fair25d 同源归因确认 formal 目标经常高于有效的独立本地学习意图影子 `local_intended_target_position_before_position_sizing` 时，验证这种放大是否伤害费后收益或回撤。
   - 行为：从 source formal 计划的既有目标、风险硬线和账户约束开始，只在 formal target 高于同一行有效 local intent 时截回 local intent，然后重建订单。
-  - 边界：不放松止损、总敞口、单票上限、成交、T+1 或 Team Gate；调用方必须把计划根、report last/history 与缓存显式路由到带 run ID 的 `temp/` 目录。它不是生产配置、调度开关或晋级证据；必须在同窗和独立非重叠窗口都改善后，才可讨论正式契约调整。
+  - 边界：不放松止损、总敞口、单票上限、成交、T+1 或 Team Gate；调用方必须把计划根、report last/history 与缓存显式路由到带 run ID 的 `temp/` 目录。该意图不是 RL RAW 动作，本 compare 也不能代表完整下游损耗；它不是生产配置、调度开关或晋级证据。必须在同窗和独立非重叠窗口都改善后，才可讨论正式契约调整。
 
 - **纸面回放**
   - 入口：`generate_paper_trading_last_report(...)`
@@ -346,7 +346,7 @@
   - **新增评估/解释入口**：必须把稳定入口补到本文档，否则视为脑裂风险。
   - **统一入口地图**：若新人或 AI 容易混淆三层资产，先跑 `tools/diagnostics/build_evaluation_asset_manifest.py`；它只做索引，不重算任何指标。
   - **赚钱链条诊断**：若你已经知道"最近不够赚钱"，但还分不清是 team、仓位、执行还是 seat 挤占在吃利润，先跑 `tools/diagnostics/build_profit_path_diagnostics.py`；它只汇总正式事实，不重算第二套收益。
-  - **RL 职责迁移阶段 1 根因复核**：若你要判断"先做监督学习增强还是先做 Bayes/Kelly 扩展"，先跑 `tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py`；它只读正式证据与阶段 1 状态核对表，不重训、不 adopt。
+  - **RL 职责迁移阶段卡**：已退役，不再生成或作为评估输入；需要判断训练方向时，直接查看 paired formal fair25d、profit-path、selector quality 和 RL promotion evidence。
   - **S5 板块内部广度 dry-run**：若你只想用最近 1-2 个交易日观察"板块上涨是不是多数成分股一起涨"，先跑 `tools/diagnostics/build_s5_sector_breadth_ind_dry_run.py --dates <YYYYMMDD,YYYYMMDD> --output runtime_data/tmp/s5_sector_breadth_ind_dry_run_sample.json`；它只读 `ths_member / ths_index / ths_daily / stock_daily`，只输出 research-only 样例，不写正式 latest/history，不接 selector、RL、cap_factor、订单或仓位。人话：这是看板块内部是不是真有合力的小体检，不是新的正式选股因子。
   - **资料总目录**：若后续云端 AI 或人工需要统一收集"训练 / paper / review / 治理 / 账户 / 市场"入口，先跑 `tools/diagnostics/build_context_hub_manifest.py`；它只做统一目录与元数据汇总，不复制正文，也不负责分析。
   - **阅读顺序纪律**：看问题卡片时，先按卡片给出的"先看什么 / 再看什么 / 为什么这样看"走，先确认正式赚钱证据，再看案卷与长期记忆，最后才把训练解释附录当研究线索。
@@ -747,7 +747,7 @@
     - 汇总 SSOT：`runtime_data/max_position_size_offline_compare_batch_last.json`（+ history）
     - 账户输入：默认按 `AccountSnapshotService` 读取当天账户/席位资金；研究扩窗可显式传 `--account-snapshot-root` 指向隔离账户快照根，避免可用资金被空配置误判为 0。
       - 若历史正式账户快照本身是 0 资金，可显式传 `--research-initial-cash 200000`，服务会在 `runtime_data/max_position_size_compare_research_accounts/...` 下生成隔离研究账户快照，再用于计划生成；该路径不得覆盖 `runtime_data/accounting`，也不得冒充 governed-safe。
-      - 若已存在长期研究账户资产，优先复用既有 `account_snapshot_root`，避免每次 compare 重复生成。当前 2024-01-02 至 2026-05-15 可复用示例见 `docs/research/raw_vs_formal_research_account_2024_2026.md`。
+      - 研究账户固定使用 20 万元隔离口径。仅当当前 request 已逐项核验窗口、初始资金、快照 schema、账户指纹和计划身份一致时，才允许复用其绑定的 `account_snapshot_root`；否则必须在新的隔离根重建，禁止复用旧 direct RAW/formal 长窗账户或 10 万元历史账户。
       - 若已确认隔离计划根完整，可显式传 `--skip-plan-generation` 只复用已有 plan root 做离线评估；不得与 `--overwrite-plans` 同时使用。
       - 加速边界：计划生成仍走正式 RL incumbent serving；同一进程内会复用未变化的 serving bundle，避免多窗口/多档研究回放反复从磁盘加载同一模型。该缓存只减少 I/O，不改变模型版本、交易语义、plan root 或 offline-eval 口径。
       - 批量研究加速：可显式传 `--plan-generation-workers 3` 或 `4`，只并行预生成隔离 plan root；默认 `1` 保持旧串行语义，不改变 fingerprint、仓位比较口径或正式计划根。
@@ -762,9 +762,8 @@
   - Phase 0.5（校准层，SSOT；用于后续自动切换/退出策略的数字化证据）：
     - 服务：`zservices/trading/score_return_calibration_service.py`（facts-only；默认随周末 offline-eval 一起生成）
     - 工具脚本：`tools/calibrate_score_return_once.py`
-    - Bayes 最小闭环显式研究入口：`tools/refresh_bayes_evidence_closure.py`
     - 推荐 howto：`docs/howto/bayes_evidence_maintenance.md`
-    - 人话：以后要重新研究 Bayes 是否值得恢复，优先走这一条闭环入口，不要手工拼多条命令再赌自己没漏步骤；它不是默认正式刷新链。
+    - Bayes 自动维护及旧一键闭环入口均已退役。若重新研究 Bayes 是否值得恢复，只允许显式运行有独立输入的仓位模式 compare；不得重建旧 closure 脚本或历史生产计划证据链。
     - 一行摘要：`docker compose exec -T scheduler sh -lc "python tools/show_score_return_calibration.py"`
     - 产物：`runtime_data/score_return_calibration_last.json`（+ history）
     - 判定是否可用于 governed/enforce（生产发布级）：看 `diagnostics.ready_for_governed_enforce`（fail-closed；且要求 evidence_mode==real_weekly）
@@ -801,7 +800,8 @@
     - 两者必须共用同一 repeat 语义；若只改其中一侧，视为训练口径脑裂
     - 当前默认训练入口速记：
       - 自动正式周训：默认 cron 已停止；如需运行，必须人工/任务请求显式触发 `tools/run_rl_training_from_schedule.py`
-      - 手工兼容长训：`1000000 + 400000`，`formal_repeat_runs=1`，默认 `disable_incumbent_continue=true`
+      - 手工兼容长训：`1000000 + 400000`，`formal_repeat_runs=2`，默认 `disable_incumbent_continue=true`
+      - 单 seed 仅允许显式诊断且必须禁用 registry 写入，不能作为正式晋级证据
       - 人工 scratch challenger 兼容入口：`1000000 + 400000`，沿用 base schedule 的 `formal_repeat_runs`（当前正式 schedule 为 `2`；若 base schedule 未配，脚本才兜底为 `1`），默认从零训练；默认 cron 已退休
     - 人话：当前不再靠后台周期周训或 6 周 challenger 维护冠军；需要训练时必须显式发起，并继续由统一冠军替换门决定是否替换 incumbent。
     - 截至 `2026-03-22`，常规 formal repeats 也会优先续当前 batch 内 best-so-far challenger，并补 `repeat_search_reuse_diagnostics`（人话：直接提醒有没有机械重复搜索）

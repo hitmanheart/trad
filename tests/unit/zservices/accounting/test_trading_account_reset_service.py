@@ -262,15 +262,15 @@ def test_execute_non_account_artifact_cleanup_archives_only_non_account_evidence
 
     assert not review_file.exists()
     assert not context_file.exists()
-    assert not offline_eval_file.exists()
+    assert offline_eval_file.exists()
     assert account_file.exists()
     assert "runtime_data/review" in archived_sources
     assert "runtime_data/context_hub" in archived_sources
-    assert "runtime_data/trading_plan_offline_eval_history" in archived_sources
+    assert "runtime_data/trading_plan_offline_eval_history" not in archived_sources
     assert (archive_root / "runtime_data" / "review" / "daily" / "summary.json").exists()
     assert (
         archive_root / "runtime_data" / "context_hub" / "manifest" / "context_hub_last.json"
     ).exists()
-    assert (
+    assert not (
         archive_root / "runtime_data" / "trading_plan_offline_eval_history" / "2026-04-16.json"
     ).exists()

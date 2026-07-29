@@ -61,10 +61,7 @@ NON_PRODUCTION_ROOT_TOOL_NAME_PREFIXES = (
     "show_",
     "submit_",
 )
-NON_PRODUCTION_ROOT_TOOL_NAMES = {
-    "run_light_formal_vs_raw_compare_standard.py",
-    "run_raw_intent_vs_formal_long_window_compare.py",
-}
+NON_PRODUCTION_ROOT_TOOL_NAMES: set[str] = set()
 
 
 def _write_stdout_line(text: str) -> None:

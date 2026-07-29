@@ -1,7 +1,7 @@
 """
-文件路径：tests/tools/test_run_raw_intent_vs_formal_long_window_compare.py
-文件名：test_run_raw_intent_vs_formal_long_window_compare.py
-文件职责：验证 fair25d-reference RAW/formal 归因只接受同源冻结输入。
+文件路径：tests/tools/test_run_fair25d_local_intent_shadow_attribution.py
+文件名：test_run_fair25d_local_intent_shadow_attribution.py
+文件职责：验证 fair25d 本地学习意图影子归因只接受同源冻结输入。
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tools import run_raw_intent_vs_formal_long_window_compare as module
+from tools import run_fair25d_local_intent_shadow_attribution as module
 
 
 def _write_json(path: Path, payload: dict[str, object]) -> None:
@@ -46,7 +46,11 @@ def _build_reference(tmp_path: Path, *, selector_id: str = "selector-current") -
                     "window_start": days[0],
                     "window_end": days[-1],
                     "plan_coverage_ratio": 1.0,
-                    "effective_25d_evidence": {"status": "ok"},
+                    "effective_25d_evidence": {
+                        "status": "ok",
+                        "days_with_valid_decision": 25,
+                        "valid_decision_ratio": 1.0,
+                    },
                     "candidate": {"metrics": {"total_return": 0.01, "max_drawdown": -0.02, "final_value": 202000.0}},
                 }
                 for trader in module.FORMAL_TRADERS
@@ -157,7 +161,7 @@ def test_fair25d_reference_accepts_seed_plan_inside_the_25_execution_day_window(
     calls: dict[str, object] = {}
     monkeypatch.setattr(
         module,
-        "build_raw_trader_plan_sandbox",
+        "build_local_intent_shadow_plan_sandbox",
         lambda **kwargs: calls.update(kwargs) or {"counts": {"written": 26}},
     )
     monkeypatch.setattr(
@@ -165,7 +169,7 @@ def test_fair25d_reference_accepts_seed_plan_inside_the_25_execution_day_window(
         "generate_paper_trading_last_report",
         lambda **_: {"status": "ok", "result": {"metrics_basic": {}}},
     )
-    output = module.generate_fair25d_raw_formal_attribution(
+    output = module.generate_fair25d_local_intent_shadow_attribution(
         fair25d_replay_report=replay_path,
         sandbox_root=tmp_path / "temp" / "fair",
         traders=["trend"],
@@ -183,7 +187,11 @@ def test_fair25d_reference_reuses_exact_formal_metrics_and_200k_seed(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     replay_path = _build_reference(tmp_path)
-    monkeypatch.setattr(module, "build_raw_trader_plan_sandbox", lambda **_: {"counts": {"written": 25}})
+    monkeypatch.setattr(
+        module,
+        "build_local_intent_shadow_plan_sandbox",
+        lambda **_: {"counts": {"written": 25}},
+    )
     monkeypatch.setattr(
         module,
         "generate_paper_trading_last_report",
@@ -193,17 +201,23 @@ def test_fair25d_reference_reuses_exact_formal_metrics_and_200k_seed(
         },
     )
 
-    out = module.generate_fair25d_raw_formal_attribution(
+    out = module.generate_fair25d_local_intent_shadow_attribution(
         fair25d_replay_report=replay_path,
         sandbox_root=tmp_path / "temp" / "fair",
         traders=["stable"],
         write=False,
     )
 
-    assert out["mode"] == "fair25d_reference"
+    assert out["mode"] == "fair25d_local_intent_shadow_reference"
+    assert out["schema_version"] == "fair25d_local_intent_shadow_attribution_v1"
     assert out["reference"]["request_fingerprint"] == "fair-fp"
     assert out["by_trader"]["stable"]["formal"]["total_return"] == 0.01
-    assert out["by_trader"]["stable"]["delta"]["total_return_delta_raw_minus_formal"] == 0.01
+    assert (
+        out["by_trader"]["stable"]["delta"][
+            "total_return_delta_local_intent_shadow_minus_formal"
+        ]
+        == 0.01
+    )
     assert out["promotion_eligible"] is False
 
 
@@ -218,7 +232,11 @@ def test_fair25d_reference_accepts_research_snapshot_offline_artifact(
     artifacts["research_snapshot"] = artifacts.pop("history")
     replay_path.write_text(json.dumps(replay), encoding="utf-8")
 
-    monkeypatch.setattr(module, "build_raw_trader_plan_sandbox", lambda **_: {"counts": {"written": 25}})
+    monkeypatch.setattr(
+        module,
+        "build_local_intent_shadow_plan_sandbox",
+        lambda **_: {"counts": {"written": 25}},
+    )
     monkeypatch.setattr(
         module,
         "generate_paper_trading_last_report",
@@ -228,7 +246,7 @@ def test_fair25d_reference_accepts_research_snapshot_offline_artifact(
         },
     )
 
-    out = module.generate_fair25d_raw_formal_attribution(
+    out = module.generate_fair25d_local_intent_shadow_attribution(
         fair25d_replay_report=replay_path,
         sandbox_root=tmp_path / "temp" / "fair",
         traders=["stable"],
@@ -250,7 +268,30 @@ def test_fair25d_reference_rejects_plan_identity_mismatch(
     bad_plan.write_text(json.dumps(payload), encoding="utf-8")
 
     with pytest.raises(RuntimeError, match="fair25d_plan_identity_mismatch:stable:2026-01-03"):
-        module.generate_fair25d_raw_formal_attribution(
+        module.generate_fair25d_local_intent_shadow_attribution(
+            fair25d_replay_report=replay_path,
+            sandbox_root=tmp_path / "temp" / "fair",
+            traders=["stable"],
+            write=False,
+        )
+
+
+def test_fair25d_reference_rejects_legacy_signal_activity_only_evidence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    replay_path = _build_reference(tmp_path)
+    offline_path = tmp_path / "offline.json"
+    offline = json.loads(offline_path.read_text(encoding="utf-8"))
+    evidence = offline["results"]["stable__25"]["effective_25d_evidence"]
+    evidence.pop("days_with_valid_decision")
+    evidence.pop("valid_decision_ratio")
+    evidence["days_with_any_signal"] = 25
+    offline_path.write_text(json.dumps(offline), encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="fair25d_valid_decision_evidence_missing:stable"):
+        module.generate_fair25d_local_intent_shadow_attribution(
             fair25d_replay_report=replay_path,
             sandbox_root=tmp_path / "temp" / "fair",
             traders=["stable"],

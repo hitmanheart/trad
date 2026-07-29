@@ -167,11 +167,6 @@ def test_selected_readout_consumers_use_canonical_preflight_entries() -> None:
             {"zservices.preflight.d1d2_evidence_chain_service"},
         ),
         (
-            "tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py",
-            "zservices.preflight.readout.index_service",
-            {"zservices.preflight.fix_jiaqiang_stage1_rootcause_service"},
-        ),
-        (
             "tools/diagnostics/build_held_quality_for_team_gate_shadow.py",
             "zservices.preflight.readout.index_service",
             {"zservices.preflight.held_quality_for_team_gate_shadow_service"},
@@ -185,21 +180,6 @@ def test_selected_readout_consumers_use_canonical_preflight_entries() -> None:
             "tools/diagnostics/build_weekly_s1_s3_readonly_probe.py",
             "zservices.preflight.readout.index_service",
             {"zservices.preflight.weekly_s1_s3_readonly_probe_service"},
-        ),
-        (
-            "tools/generate_weekly_evidence_progress_once.py",
-            "zservices.preflight.readout.index_service",
-            {"zservices.preflight.weekly_evidence_progress_service"},
-        ),
-        (
-            "tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py",
-            "zservices.preflight.readout.index_service",
-            {"zservices.preflight.rl_step_c_system_review_service"},
-        ),
-        (
-            "tools/diagnostics/build_rl_step_c_system_review.py",
-            "zservices.preflight.readout.index_service",
-            {"zservices.preflight.rl_step_c_system_review_service"},
         ),
         (
             "tools/diagnostics/build_rl_attribution.py",
@@ -225,11 +205,6 @@ def test_selected_readout_consumers_use_canonical_preflight_entries() -> None:
             "tools/diagnostics/build_profit_path_diagnostics.py",
             "zservices.preflight.offline_eval_compare.index_service",
             {"zservices.preflight.profit_path_diagnostics_service"},
-        ),
-        (
-            "tools/diagnostics/build_held_action_same_direction_assist_apply_candidate_compare.py",
-            "zservices.preflight.offline_eval_compare.index_service",
-            {"zservices.preflight.held_action_same_direction_assist_apply_candidate_compare_service"},
         ),
         (
             "tools/diagnostics/mirror_context_hub_to_mongo.py",
@@ -296,10 +271,6 @@ def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted
             "zservices.preflight.held_action_formal_candidate_evidence_service",
         ),
         (
-            "tools/diagnostics/build_held_action_h3_independent_override_readiness.py",
-            "zservices.preflight.held_action_h3_independent_override_readiness_service",
-        ),
-        (
             "tools/run_candidate_opportunity_boundary.py",
             "zservices.preflight.candidate_opportunity_boundary_service",
         ),
@@ -326,9 +297,6 @@ def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted
         ),
         "tools/diagnostics/build_held_action_formal_candidate_evidence.py": (
             "formal candidate 证据入口，迁移前需单独复核正式候选证据语义。"
-        ),
-        "tools/diagnostics/build_held_action_h3_independent_override_readiness.py": (
-            "formal candidate adjacent 入口，迁移前需单独复核 override readiness 语义。"
         ),
         "tools/run_candidate_opportunity_boundary.py": (
             "冻结候选池的只读机会边界诊断，不接入资金、订单、冠军或晋级决策。"

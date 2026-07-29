@@ -17,7 +17,6 @@ def test_current_formal_consumers_do_not_reference_default_alias_fallback() -> N
         "zservices/preflight/evidence_chain_freshness_service.py",
         "zservices/preflight/paper_trading_feedback_service.py",
         "zservices/preflight/d1d2_evidence_chain_service.py",
-        "zservices/preflight/rl_step_c_system_review_service.py",
         "zservices/jobs/data_update_scheduler/scheduler_core_mixin.py",
         "zservices/jobs/data_update_scheduler/scheduler_selection_mixin.py",
         "zui/pages/trade_switches_page.py",
@@ -48,8 +47,6 @@ def test_replay_consumers_use_explicit_replay_helper_and_official_readback_is_re
         "zservices/review/buy_path_compression_trace_service.py": "resolve_current_formal_team_plan_path",
         "zservices/preflight/review_case_pack_service.py": "resolve_workflow_visible_formal_team_plan_path",
         "zservices/trading/team_gate_long_window_compare_service.py": "resolve_workflow_visible_formal_team_plan_path",
-        "zservices/preflight/fix_jiaqiang_stage1_rootcause_service.py": "resolve_workflow_visible_formal_team_plan_path",
-        "zservices/preflight/held_action_h3_independent_override_readiness_service.py": "resolve_workflow_visible_formal_team_plan_path",
     }
     retired_markers = [
         "resolve_" + "official_" + "historical_" + "team_plan_path",

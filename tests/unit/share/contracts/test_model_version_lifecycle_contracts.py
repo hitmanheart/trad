@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 from share.contracts.model_version_contracts import (
+    get_formal_rl_observation_schema_version,
     get_held_action_rl_feedback_policy_contract,
     get_rl_observation_schema_lifecycle,
+    get_rl_observation_schema_lifecycle_for_trader,
     get_stock_selection_feature_set_lifecycle,
     get_style_fit_shadow_supervised_version_contract,
     validate_held_action_rl_feedback_request,
@@ -93,6 +95,44 @@ def test_rl_observation_schema_lifecycle_marks_v5_history_only_and_v10_3_formal(
         "history_only": False,
         "is_formal": False,
     }
+
+
+def test_rl_observation_formal_schema_is_resolved_per_trader_with_opportunistic_v10_rollback() -> None:
+    assert get_formal_rl_observation_schema_version("stable") == "d1_observation_v10_3_raw_env_sector_facts"
+    assert get_formal_rl_observation_schema_version("trend") == "d1_observation_v10_3_raw_env_sector_facts"
+    assert (
+        get_formal_rl_observation_schema_version("opportunistic")
+        == "d1_observation_v11_global_market_env_candidate"
+    )
+    assert get_formal_rl_observation_schema_version("explorer") == "d1_observation_v10_3_raw_env_sector_facts"
+
+    opportunistic_v11 = get_rl_observation_schema_lifecycle_for_trader(
+        "d1_observation_v11_global_market_env_candidate",
+        trader_type="opportunistic",
+    )
+    assert opportunistic_v11["is_formal"] is True
+    assert opportunistic_v11["formal_scope"] == "current"
+
+    opportunistic_v10_training = get_rl_observation_schema_lifecycle_for_trader(
+        "d1_observation_v10_3_raw_env_sector_facts",
+        trader_type="opportunistic",
+    )
+    assert opportunistic_v10_training["is_formal"] is False
+    assert opportunistic_v10_training["lifecycle"] == "formal_for_other_trader"
+
+    opportunistic_v10_serving = get_rl_observation_schema_lifecycle_for_trader(
+        "d1_observation_v10_3_raw_env_sector_facts",
+        trader_type="opportunistic",
+        allow_formal_rollback=True,
+    )
+    assert opportunistic_v10_serving["is_formal"] is True
+    assert opportunistic_v10_serving["formal_scope"] == "rollback"
+
+    trend_v11 = get_rl_observation_schema_lifecycle_for_trader(
+        "d1_observation_v11_global_market_env_candidate",
+        trader_type="trend",
+    )
+    assert trend_v11["is_formal"] is False
 
 
 def test_style_fit_shadow_version_contract_matches_current_formal_blend_boundary() -> None:

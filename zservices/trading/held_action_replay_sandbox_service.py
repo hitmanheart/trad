@@ -152,11 +152,12 @@ def _build_paper_diagnostics_summary(paper_payload: Mapping[str, object]) -> Jso
         root_cause_tags.append("trade_history_empty")
     if portfolio_positions_nonzero_days == 0:
         root_cause_tags.append("portfolio_never_held")
-    valid_decision_days = _safe_int(
-        signals_window.get("days_with_valid_decision", signals_window.get("days_with_any_signal"))
-    )
-    if _safe_int(signals_window.get("days_with_any_signal")) <= 1 and valid_decision_days <= 1 and (
-        int(len(trade_history)) == 0 or portfolio_positions_nonzero_days == 0
+    valid_decision_days = _optional_int(signals_window.get("days_with_valid_decision"))
+    if (
+        _safe_int(signals_window.get("days_with_any_signal")) <= 1
+        and valid_decision_days is not None
+        and valid_decision_days <= 1
+        and (int(len(trade_history)) == 0 or portfolio_positions_nonzero_days == 0)
     ):
         root_cause_tags.append("signals_concentrated_or_sparse")
     if int(order_history and len(order_history) or 0) == 0 and _safe_int(signals_last_day.get("nonzero_count")) > 0:
@@ -215,6 +216,17 @@ def _safe_int(value: object, default: int = 0) -> int:
         return int(value)
     except (TypeError, ValueError, OverflowError):
         return int(default)
+
+
+def _optional_int(value: object) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        if not isinstance(value, str | bytes | bytearray | int | float):
+            return None
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def _list_formal_named_seats() -> list[str]:

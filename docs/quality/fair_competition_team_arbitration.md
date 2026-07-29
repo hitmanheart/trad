@@ -64,11 +64,11 @@
   - 你关心的字段（示例路径）：
     - `diagnostics.arbitration_weights.weights`：各 trader 的归一化投票份额（总和=1）
     - `diagnostics.trading_policy`：TradingPolicy 的证据、参数与执行结果（facts-only）
-- 离线评估证据（权重的主要证据源）
-  - `runtime_data/trading_plan_offline_eval_last.json`（+ `runtime_data/trading_plan_offline_eval_history/*`）
-- 研究链二级证据（生产 fair25d 不足时才允许读取）
+- 当前冠军 fair25d 证据（唯一解析入口）
+  - `resolve_current_research_fair25d_evidence(...)`
   - `runtime_data/production_aligned_replay_runtime__research_current_incumbents_fair25d_*_200kacct.json`
-  - 对应 replay last 与 `runtime_data/trading_plan_offline_eval_history/*_trading_plan_offline_eval.json`
+  - resolver 校验后返回对应隔离 replay last、冻结计划根和局部 offline-eval history 报告。
+  - 根目录全局 `runtime_data/trading_plan_offline_eval_last.json/history` 已退役，不得作为当前权重或 UI 数字来源。
   - 新证据通过统一契约校验后，调度只保留当前通道的 runtime / replay last / history；被替代通道立即删除，避免人工按文件名误读旧结果。
 - 仲裁权重 SSOT（记录当前生效权重与 evidence_source，避免证据不足时误用旧收益）
   - `runtime_data/trading_plan_arbitration_weights_last.json`（+ history 目录）

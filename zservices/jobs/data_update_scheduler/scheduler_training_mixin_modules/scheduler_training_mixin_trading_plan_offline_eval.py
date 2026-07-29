@@ -188,12 +188,8 @@ def _offline_eval_has_required_weight_evidence(
                     != "formal_current_order_based_v1"
                     or str(effective_gate.get("status") or "").strip().lower() != "ok"
                     or _int_or_default(effective_gate.get("days_total")) < 25
-                    or _int_or_default(
-                        effective_gate.get("days_with_valid_decision", effective_gate.get("days_with_any_signal"))
-                    ) < 20
-                    or _float_or_default(
-                        effective_gate.get("valid_decision_ratio", effective_gate.get("effective_signal_ratio"))
-                    ) < 0.80
+                    or _int_or_default(effective_gate.get("days_with_valid_decision")) < 20
+                    or _float_or_default(effective_gate.get("valid_decision_ratio")) < 0.80
                     or _float_or_default(
                         effective_gate.get("plan_coverage_ratio", row.get("plan_coverage_ratio", 0.0))
                     ) < 1.0
@@ -299,8 +295,8 @@ def _research_fair25d_payload_has_effective_evidence(payload: Mapping[str, objec
         if (
             str(gate.get("status") or "").strip().lower() != "ok"
             or _int_or_default(gate.get("days_total")) < 25
-            or _int_or_default(gate.get("days_with_valid_decision", gate.get("days_with_any_signal"))) < 20
-            or _float_or_default(gate.get("valid_decision_ratio", gate.get("effective_signal_ratio"))) < 0.80
+            or _int_or_default(gate.get("days_with_valid_decision")) < 20
+            or _float_or_default(gate.get("valid_decision_ratio")) < 0.80
             or _float_or_default(gate.get("plan_coverage_ratio", row.get("plan_coverage_ratio", 0.0))) < 1.0
         ):
             return False
@@ -873,8 +869,6 @@ def _execute_trading_plan_fair25d_baseline_refresh(
             build_research_account_snapshots,
         )
         from zservices.trading.replay.index_service import generate_production_aligned_replay_report
-        from zservices.trading.trading_plan_offline_evaluation_service import OUT_LAST
-
         selected_days = [str(x) for x in _list_or_empty(plan.get("selected_days"))]
         if len(selected_days) < 25:
             out["reason"] = "selected_days_insufficient_for_25d"
@@ -979,12 +973,34 @@ def _execute_trading_plan_fair25d_baseline_refresh(
                 }
                 task.metadata["trading_plan_fair25d_baseline_refresh"] = dict(out)
                 return out
-            _refresh_arbitration_weights_after_offline_eval(
-                task=task,
-                report=_try_read_json_dict(OUT_LAST),
-                trace_id=trace_id,
-                trader_types=list(_FORMAL_TEAM_TRADER_TYPES),
-            )
+            replay_results = _dict_or_empty(replay.get("results"))
+            offline_eval_replay = _dict_or_empty(replay_results.get("offline_eval_replay"))
+            fresh_report_path = ""
+            for raw_item in reversed(_list_or_empty(offline_eval_replay.get("items"))):
+                item = _dict_or_empty(raw_item)
+                if str(item.get("status") or "").strip().lower() not in {"ok", "success"}:
+                    continue
+                artifacts = _dict_or_empty(item.get("artifacts"))
+                fresh_report_path = str(
+                    artifacts.get("research_snapshot") or artifacts.get("history") or ""
+                ).strip()
+                if fresh_report_path:
+                    break
+            fresh_report = _try_read_json_dict(fresh_report_path) if fresh_report_path else {}
+            if fresh_report:
+                out["arbitration_weights_refresh"] = _refresh_arbitration_weights_after_offline_eval(
+                    task=task,
+                    report=fresh_report,
+                    trace_id=trace_id,
+                    trader_types=list(_FORMAL_TEAM_TRADER_TYPES),
+                )
+            else:
+                out["arbitration_weights_refresh"] = {
+                    "generated": False,
+                    "reason": "fresh_research_offline_eval_report_missing",
+                    "report_path": fresh_report_path,
+                    "facts_only": True,
+                }
         else:
             # A locked or failed replay produced no fresh fair25d evidence. Keep the
             # existing weight SSOT intact instead of triggering an equal-weight fallback.
@@ -1190,7 +1206,7 @@ def _maybe_backfill_recent_trader_plans_for_offline_eval(
         return diag
 
 
-def _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
+def _refresh_downstream_evidence_after_offline_eval(
     *,
     task: DataUpdateTask,
     trace_id: str,
@@ -1234,37 +1250,6 @@ def _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
         items["profit_path_diagnostics"] = item
 
     try:
-        from zservices.preflight.fix_jiaqiang_stage1_rootcause_service import (
-            generate_fix_jiaqiang_stage1_rootcause_report,
-        )
-
-        rootcause = generate_fix_jiaqiang_stage1_rootcause_report(write=True)
-        artifacts = _dict_or_empty(rootcause.get("artifacts"))
-        homogeneity = _dict_or_empty(rootcause.get("homogeneity_section"))
-        readiness = _dict_or_empty(homogeneity.get("trader_style_divergence_review_readiness"))
-        stage2_split = _dict_or_empty(rootcause.get("stage2_split"))
-        rl_closure_readiness = _dict_or_empty(rootcause.get("rl_closure_readiness"))
-        item = {
-            "generated": True,
-            "status": str(rootcause.get("status") or ""),
-            "output_path": str(
-                artifacts.get("last_path") or "runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json"
-            ),
-            "stage2_split_decision": str(stage2_split.get("decision") or ""),
-            "trader_style_divergence_readiness": str(readiness.get("status") or ""),
-            "official_latest_symbol_count_total": _int_or_default(
-                readiness.get("official_latest_symbol_count_total")
-            ),
-            "rl_closure_readiness_status": str(rl_closure_readiness.get("status") or ""),
-        }
-        task.metadata["fix_jiaqiang_stage1_rootcause"] = item
-        items["fix_jiaqiang_stage1_rootcause"] = item
-    except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - best effort
-        item = {"generated": False, "error": str(exc)}
-        task.metadata["fix_jiaqiang_stage1_rootcause"] = item
-        items["fix_jiaqiang_stage1_rootcause"] = item
-
-    try:
         from zservices.preflight.context_hub_manifest_service import generate_context_hub_manifest
 
         manifest = generate_context_hub_manifest(write=True)
@@ -1282,7 +1267,7 @@ def _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
         task.metadata["context_hub_manifest"] = item
         items["context_hub_manifest"] = item
 
-    task.metadata["fix_jiaqiang_downstream_evidence_refresh"] = summary
+    task.metadata["downstream_evidence_refresh"] = summary
     return summary
 
 
@@ -1300,28 +1285,6 @@ def _record_offline_eval_skipped_metadata(
         "last_offline_eval_window_end": precheck.get("last_offline_eval_window_end"),
         "force_rerun": force_rerun,
     }
-
-
-def _refresh_weekly_evidence_progress_metadata(*, task: DataUpdateTask) -> None:
-    try:
-        from zservices.preflight.weekly_evidence_progress_service import (
-            OUT_LAST as PROGRESS_LAST,
-            generate_weekly_evidence_progress_report,
-        )
-
-        progress = generate_weekly_evidence_progress_report(write=True)
-        summ_p = _dict_or_empty(progress.get("summary"))
-        task.metadata["weekly_evidence_progress"] = {
-            "generated": True,
-            "output_path": str(PROGRESS_LAST).replace("\\", "/"),
-            "unique_window_ends": _int_or_default(summ_p.get("unique_window_ends")),
-            "weeks_remaining": _int_or_default(summ_p.get("weeks_remaining")),
-        }
-    except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
-        task.metadata["weekly_evidence_progress"] = {
-            "generated": False,
-            "error": str(exc),
-        }
 
 
 def _refresh_raw_snapshot_coverage_audit_metadata(*, task: DataUpdateTask) -> None:
@@ -1369,7 +1332,6 @@ def _refresh_d1d2_evidence_chain_metadata(
         as_of = str(as_of_date or "").strip() or None
         d1d2 = generate_d1d2_evidence_chain_report(
             plan_root=str(task.metadata.get("plan_root") or "reports/trader_plans"),
-            offline_eval_last="runtime_data/trading_plan_offline_eval_last.json",
             as_of_date=as_of,
             write=True,
         )
@@ -1397,14 +1359,13 @@ def _refresh_skipped_offline_eval_evidence(
     precheck: Mapping[str, object],
     trace_id: str,
 ) -> None:
-    _refresh_weekly_evidence_progress_metadata(task=task)
     _refresh_raw_snapshot_coverage_audit_metadata(task=task)
     _refresh_d1d2_evidence_chain_metadata(
         task=task,
         as_of_date=precheck.get("latest_plan_window_end"),
         use_list_helper=True,
     )
-    _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
+    _refresh_downstream_evidence_after_offline_eval(
         task=task,
         trace_id=trace_id,
         refresh_context="offline_eval_skipped_same_window",
@@ -1565,29 +1526,12 @@ def _record_retired_maintenance_metadata(*, task: DataUpdateTask) -> None:
 
 
 def _refresh_score_return_calibration_metadata(*, task: DataUpdateTask) -> None:
-    try:
-        from zservices.trading.score_return_calibration_service import (
-            OUT_LAST as SCORE_RET_LAST,
-            generate_score_return_calibration_report,
-        )
-
-        rep = generate_score_return_calibration_report(write=True)
-        diag = _dict_or_empty(rep.get("diagnostics"))
-        task.metadata["score_return_calibration"] = {
-            "generated": True,
-            "output_path": str(SCORE_RET_LAST).replace("\\", "/"),
-            "status": str(diag.get("status") or ""),
-            "reason": str(diag.get("reason") or ""),
-            "window_end": rep.get("window_end"),
-            "n_windows": _int_or_default(diag.get("n_windows")),
-            "n_samples_total": _int_or_default(diag.get("n_samples_total")),
-            "ready_for_governed_enforce": bool(diag.get("ready_for_governed_enforce")),
-        }
-    except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
-        task.metadata["score_return_calibration"] = {
-            "generated": False,
-            "error": str(exc),
-        }
+    task.metadata["score_return_calibration"] = {
+        "generated": False,
+        "status": "skipped",
+        "reason": "global_score_return_calibration_ssot_retired",
+        "explicit_research_scope": "run_scoped_only",
+    }
 
 
 def _apply_paper_auto_evolution_metadata(*, task: DataUpdateTask) -> None:
@@ -1733,8 +1677,7 @@ def _refresh_generated_offline_eval_evidence(
     _refresh_trading_policy_chain_evidence_metadata(task=task)
     _refresh_promotion_evidence_metadata(task=task)
     _apply_paper_risk_management_promotion_metadata(task=task)
-    _refresh_weekly_evidence_progress_metadata(task=task)
-    _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
+    _refresh_downstream_evidence_after_offline_eval(
         task=task,
         trace_id=trace_id,
         refresh_context="offline_eval_generated",

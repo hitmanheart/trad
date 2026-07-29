@@ -1,5 +1,9 @@
 # 技术债清债治理说明（SSOT）
 
+> **2026-07-29 退役声明**：本文中关于五层职责迁移、Step C / Step D、H2/H3 阶段卡及其专用
+> 服务、CLI、runtime 产物的历史记录仅用于审计。它们已退出当前入口和消费者，不得按旧记录恢复、
+> 重建或作为正式交易、训练、晋级证据；当前治理只维护仍有真实消费者的主链。
+
 ## 结论小结
 
 - 本文件只保留当前技术债治理的入口、规则、当前状态和仍被测试依赖的暂停区说明。
@@ -199,7 +203,7 @@
 - 我们想做什么
   - 对 `trading_plan_generation_service_generate.py` 现存剩余块做只读边界复核，明确哪些对象已经不再属于低风险壳逻辑，后续不得为了降行数继续机械下沉。
 - 为什么要做
-  - 当前 `_generate.py` 剩余顶层函数白名单已收敛到 11 个，分别连接 risk hard limits、reentry governance、TradingPolicy、Position Sizing、ExitPolicy、order builder 与主生成流程。继续拆这些块会从“解释壳整理”进入“正式交易行为改动”，必须升级为高风险任务。
+  - 当前 `_generate.py` 剩余顶层函数白名单已收敛到 12 个，分别连接 risk hard limits、reentry governance、TradingPolicy、Position Sizing、ExitPolicy、seat holdings scope、order builder 与主生成流程。继续拆这些块会从“解释壳整理”进入“正式交易行为改动”，必须升级为高风险任务。
 - 当前暂停区
   - reentry governance 裁决本体：
     - `_apply_reentry_governance_to_risk_hard_limits`
@@ -220,9 +224,10 @@
     - `_apply_position_sizing_and_exit_policy_to_canonical_default_team_signals`
     - 暂停原因：连接仓位大小、exit policy、apply mode、position sizing diagnostics；`_signals_diag_tuple_or_raise` 只校验 position sizing 返回的二元组和 signals Mapping 形状。任何进一步拆分都要证明仓位输出完全等价。
   - canonical order builder / executable orders：
+    - `_resolve_order_builder_holdings_scope`
     - `_build_canonical_order_builder_plan_inputs`
     - `generate_trading_plan_for_date` 内 canonical order builder、governed order builder、held_add experiment order builder 调用段。
-    - 暂停原因：连接 seat state、risk hard limits、订单一手规则、订单为空时的正式 reason；不属于低风险壳。
+    - 暂停原因：连接 seat state、单席持仓所有权、risk hard limits、订单一手规则、订单为空时的正式 reason；不属于低风险壳。`_resolve_order_builder_holdings_scope` 防止单 trader order builder 跨 seat 读取或卖出其他席位持仓，不得为了缩短主文件机械下沉或删除。
   - 主函数主体：
     - `generate_trading_plan_for_date`
     - 暂停原因：当前仍承担正式计划分支编排、artifact 写盘顺序、diagnostics 聚合、governed/held_add 分支；若拆，需要先做生产者/消费者/产物路径/回滚方式完整影响面分析。
@@ -5291,7 +5296,7 @@
 - 影响面确认
   - 数据源：`position_sizing_mode_offline_compare_batch_last.json`、position sizing mode governance contract。
   - 生产者：position sizing mode policy SSOT 服务。
-  - 消费者：weekly governance review、`refresh_bayes_evidence_closure.py`、治理/证据读板、显式 `mode_requested=auto` 的 position sizing 证据读取。
+  - 消费者：weekly governance review、治理/证据读板、显式 `mode_requested=auto` 的 position sizing 证据读取；当时存在的 `refresh_bayes_evidence_closure.py` 已随 Bayes 自动维护退役。
   - 不改变正式订单、仓位执行、资金、scheduler 消费、模型产物、latest/history/manifest；当前正式默认仓位模式仍不因本批变更而切到 auto。
 - 当前效果
   - `position_sizing_mode_policy_service.py` 显式 `dict[str, Any]` / `Any` 当前复查计数：0。

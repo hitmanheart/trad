@@ -498,7 +498,7 @@ def test_trading_plan_offline_eval_report_includes_rolling20_payload(monkeypatch
     assert row["rolling_20d_profitability_after_fee_p50"] == pytest.approx(expected)
 
 
-def test_trading_plan_offline_eval_blocks_25d_result_when_effective_signal_days_insufficient(
+def test_trading_plan_offline_eval_blocks_25d_result_when_valid_decision_days_insufficient(
     monkeypatch,
     tmp_path: Path,
 ) -> None:
@@ -661,6 +661,32 @@ def test_trading_plan_offline_eval_counts_ready_all_hold_as_effective_decisions(
     assert _require_json_path(row, "candidate", "metrics")["success"] is True
 
 
+def test_effective_fair25d_gate_requires_explicit_valid_decision_evidence() -> None:
+    from zservices.trading.trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_report_generators import (
+        _build_effective_fair25d_evidence_gate,
+    )
+
+    gate = _build_effective_fair25d_evidence_gate(
+        horizon=25,
+        plan_coverage_ratio=1.0,
+        candidate={
+            "execution_diagnostics": {
+                "signals_window": {
+                    "days_total": 25,
+                    "days_with_any_signal": 25,
+                }
+            }
+        },
+    )
+
+    assert gate["status"] == "insufficient"
+    assert gate["days_with_non_hold_action"] == 25
+    assert gate["days_with_valid_decision"] == 0
+    assert gate["valid_decision_ratio"] is None
+    assert gate["valid_decision_evidence_present"] is False
+    assert "valid_decision_evidence_missing_rebuild_required" in gate["reasons"]
+
+
 def test_trading_plan_offline_eval_counts_explicit_exit_days_for_effective_25d_evidence(
     monkeypatch,
     tmp_path: Path,
@@ -720,6 +746,15 @@ def test_trading_plan_offline_eval_counts_explicit_exit_days_for_effective_25d_e
         else:
             signals = []
             plan_payload = {"signals": signals}
+        plan_payload["diagnostics"] = {
+            "trader": {
+                "rl_serving_summary": {
+                    "status": "ready",
+                    "action_counts": {"hold": 1},
+                    "projection": {"selected_ranked_symbol_count": 1},
+                }
+            }
+        }
         _write_json(plan_root / day / "trading_plan_explorer.json", plan_payload)
 
     report = svc.generate_trading_plan_offline_evaluation_report(
@@ -735,6 +770,7 @@ def test_trading_plan_offline_eval_counts_explicit_exit_days_for_effective_25d_e
     row = _require_json_dict(_require_json_dict(report["results"])["explorer__25"])
     gate = _require_json_dict(row["effective_25d_evidence"])
     assert gate["status"] == "ok"
+    assert gate["days_with_valid_decision"] == 25
     assert gate["days_with_any_signal"] == 21
     assert _require_json_path(row, "candidate", "metrics")["success"] is True
 

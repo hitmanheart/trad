@@ -86,6 +86,16 @@ def _resolve_paths_from_account_config(account_config: object | None) -> TeamAcc
     return TeamAccountExposurePaths(base_dir=parent)
 
 
+def _is_isolated_research_account(account_config: object | None) -> bool:
+    if not isinstance(account_config, dict):
+        return False
+    source = str(account_config.get("source") or "").strip().replace("\\", "/").lower()
+    if not source:
+        return False
+    parts = {part for part in source.split("/") if part}
+    return bool(parts.intersection({"research", "temp", "tmp", "experiments", "shadow_runs"}))
+
+
 def _write_json_atomic(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
@@ -398,12 +408,18 @@ def build_and_persist_team_account_exposure_snapshot(
     signals_list: Sequence[Mapping[str, object]] | None,
     paths: TeamAccountExposurePaths | None = None,
 ) -> JsonDict:
+    exposure_paths = paths or _resolve_paths_from_account_config(account_config)
+    if (
+        paths is None
+        and _is_isolated_research_account(account_config)
+        and exposure_paths == TeamAccountExposurePaths.default()
+    ):
+        raise RuntimeError("research_account_requires_isolated_team_account_exposure_paths")
     out = build_team_account_exposure_snapshot(
         as_of_date=str(as_of_date),
         account_config=account_config,
         signals_list=list(signals_list) if isinstance(signals_list, list) else None,
     )
-    exposure_paths = paths or _resolve_paths_from_account_config(account_config)
     out = dict(out)
     out["artifacts"] = {
         "last_path": str(exposure_paths.last_path.as_posix()),

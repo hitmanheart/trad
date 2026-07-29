@@ -68,8 +68,8 @@ def test_get_tools_readme_snapshot_keeps_fair25d_attribution_entry_visible(tmp_p
             [
                 "# 工具目录",
                 "",
-                "  - `tools/run_light_formal_vs_raw_compare_standard.py`",
-                "    - 用途：fair25d 同源 RAW/formal 下游归因",
+                "  - `tools/run_fair25d_local_intent_shadow_attribution.py`",
+                "    - 用途：fair25d 本地学习意图影子归因",
                 "    - 推荐容器：`app`",
                 "  - `tools/run_rl_training_from_schedule.py`",
                 "    - 用途：正式训练入口",
@@ -82,8 +82,8 @@ def test_get_tools_readme_snapshot_keeps_fair25d_attribution_entry_visible(tmp_p
 
     out = data_service.get_tools_readme_snapshot()
 
-    assert "run_light_formal_vs_raw_compare_standard.py" in out["content"]
-    assert "fair25d 同源 RAW/formal 下游归因" in out["content"]
+    assert "run_fair25d_local_intent_shadow_attribution.py" in out["content"]
+    assert "fair25d 本地学习意图影子归因" in out["content"]
     assert "run_rl_training_from_schedule.py" in out["content"]
 
 

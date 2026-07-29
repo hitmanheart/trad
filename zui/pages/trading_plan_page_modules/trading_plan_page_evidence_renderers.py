@@ -81,42 +81,6 @@ _MARKET_REGIME_POSITION_BUCKET_LABELS: dict[str, str] = {
     "unknown": "未知：指数数据不足或缺失，保持默认上限并留痕",
 }
 
-_STEP_C_SHADOW_ATTRIBUTION_HINT_LABELS: dict[str, str] = {
-    "selection_scores_raw_only_affects_diagnostics": "原始分数只影响说明字段，没有带坏正式骨架",
-    "selection_scores_raw_shadow_difference_requires_rootcause": "原始分数被拿掉后出现非预期差异，需要继续查根因",
-    "effective_scores_affects_post_processing_only": "有效分数只影响强弱说明，没有带坏正式骨架",
-    "effective_scores_shadow_difference_requires_rootcause": "有效分数被拿掉后出现非预期差异，需要继续查根因",
-    "ranked_symbols_replaced_by_deterministic_shadow_order": "候选顺序已换成确定性替代顺序，主链仍稳定",
-    "ranked_symbols_shadow_difference_requires_projection_review": "候选顺序替代后投影异常，需要继续复核",
-}
-
-_STEP_C_FALLBACK_PATH_GUARDRAILS: dict[str, JsonDict] = {
-    "selection_scores_raw": {
-        "path_human_read": "selection_scores_raw 只允许零行为 runtime 入参瘦身，正式 signal 留痕保留",
-        "must_not_read_as": [
-            "rl_mainline_released",
-            "formal_behavior_change_allowed",
-            "all_rl_burden_reduction_completed",
-        ],
-    },
-    "effective_scores": {
-        "path_human_read": "effective_scores 只允许人工评审强弱解释供货方，不允许删除正式 RL serving 输入",
-        "must_not_read_as": [
-            "formal_deletion_allowed",
-            "orders_or_positions_change_allowed",
-            "rl_mainline_released",
-        ],
-    },
-    "ranked_symbols": {
-        "path_human_read": "ranked_symbols 仍是只读 shadow 阻断，不允许删除、不允许迁移、不允许改正式行为",
-        "must_not_read_as": [
-            "candidate_order_can_be_removed",
-            "bounded_transfer_review_allowed",
-            "formal_behavior_change_allowed",
-        ],
-    },
-}
-
 _LEARNING_INTENT_SOURCE_LABELS: dict[str, str] = {
     "learning_intent_successor_v1": "候选学习意图v1（仅隔离对照）",
     "learning_intent_successor_candidate_outputs": "候选学习意图输出（只读）",
@@ -916,112 +880,6 @@ def _build_portfolio_context_guard_readout(full_plan: Mapping[str, object] | Non
     }
 
 
-def _humanize_step_c_shadow_attribution_hint(value: object) -> str:
-    key = str(value or "").strip()
-    return _STEP_C_SHADOW_ATTRIBUTION_HINT_LABELS.get(key, key or "未记录")
-
-
-def _fallback_step_c_path_guardrail(field_name: str) -> JsonDict:
-    return dict(_STEP_C_FALLBACK_PATH_GUARDRAILS.get(field_name, {}))
-
-
-def _build_step_c_path_guardrail(
-    *,
-    payload: Mapping[str, object],
-    field_name: str,
-) -> JsonDict:
-    next_candidate = _dict_child(payload, "rl_step_c_next_apply_candidate")
-    if str(next_candidate.get("field") or "").strip() == field_name:
-        return {
-            "path_human_read": str(next_candidate.get("path_human_read") or "").strip(),
-            "must_not_read_as": _nonempty_str_list(next_candidate.get("must_not_read_as")),
-        }
-
-    overview = _dict_child(payload, "responsibility_layers_completion_overview")
-    step_c_matrix = _dict_child(overview, "step_c_field_matrix")
-    final_status_summary = _dict_child(step_c_matrix, "final_status_summary")
-    field_summary = _dict_child(final_status_summary, field_name)
-    if field_summary:
-        return {
-            "path_human_read": str(field_summary.get("human_read") or "").strip(),
-            "must_not_read_as": _nonempty_str_list(field_summary.get("must_not_read_as")),
-        }
-    return _fallback_step_c_path_guardrail(field_name)
-
-
-def _build_step_c_shadow_readout(full_plan: Mapping[str, object] | None) -> JsonDict | None:
-    payload = full_plan if isinstance(full_plan, dict) else {}
-    diagnostics = _dict_child(payload, "diagnostics")
-    per_trader = _dict_child(diagnostics, "per_trader")
-    if not per_trader:
-        return None
-
-    rows: JsonRows = []
-    field_names: set[str] = set()
-    passed_count = 0
-
-    for trader_name in _ordered_trader_keys(per_trader):
-        diag = _dict_child(per_trader, trader_name)
-        rl_summary = _dict_child(diag, "rl_serving_summary")
-        shadow = _dict_child(rl_summary, "step_c_shadow_summary")
-        if not shadow:
-            shadow = _dict_child(diag, "rl_step_c_shadow_summary")
-        if not shadow:
-            continue
-        field_name = str(shadow.get("field_under_test") or "").strip()
-        if field_name:
-            field_names.add(field_name)
-        local_shadow_passed = bool(shadow.get("local_shadow_passed"))
-        if local_shadow_passed:
-            passed_count += 1
-        difference_symbol_count = _int_or_default(shadow.get("difference_symbol_count"))
-        allowed_difference_symbol_count = _int_or_default(shadow.get("allowed_difference_symbol_count"))
-        unexpected_difference_symbol_count = _int_or_default(shadow.get("unexpected_difference_symbol_count"))
-        diff_summary_parts: list[str] = [f"差异标的={difference_symbol_count}"]
-        if allowed_difference_symbol_count > 0:
-            diff_summary_parts.append(f"允许差异={allowed_difference_symbol_count}")
-        if unexpected_difference_symbol_count > 0:
-            diff_summary_parts.append(f"异常差异={unexpected_difference_symbol_count}")
-        if str(field_name) == "ranked_symbols":
-            source = str(shadow.get("shadow_ranked_symbols_source") or "").strip()
-            if source:
-                diff_summary_parts.append(f"替代顺序={source}")
-        path_guardrail = _build_step_c_path_guardrail(payload=payload, field_name=field_name)
-        must_not_read_as = _nonempty_str_list(path_guardrail.get("must_not_read_as"))
-        skeleton_stable = (
-            bool(shadow.get("row_contract_stable"))
-            and bool(shadow.get("action_counts_stable"))
-            and bool(shadow.get("seat_action_mode_counts_stable"))
-        )
-
-        rows.append(
-            {
-                "席位": _label_trader(trader_name),
-                "测试字段": field_name or "未知",
-                "结果": "通过" if local_shadow_passed else "关注",
-                "骨架稳定": _yes_no(skeleton_stable),
-                "投影稳定": _yes_no(shadow.get("projection_stable")),
-                "差异摘要": "｜".join(diff_summary_parts),
-                "归因提示": _humanize_step_c_shadow_attribution_hint(shadow.get("attribution_hint")),
-                "路径读法": str(path_guardrail.get("path_human_read") or "按当前 Step C 只读证据继续复核"),
-                "禁止误读": " / ".join(must_not_read_as) if must_not_read_as else "不得解读成 RL 主线放权",
-            }
-        )
-
-    if not rows:
-        return None
-
-    summary_bits = [f"已核对 {len(rows)} 个 RL 席位的 Step C 局部 shadow", f"通过={passed_count}"]
-    if field_names:
-        summary_bits.append("字段=" + "、".join(sorted(field_names)))
-
-    return {
-        "summary_line": "｜".join(summary_bits),
-        "note": "人话：这块不是比谁更赚钱，而是看把某项输入缩掉后，RL 主链有没有被带坏，差异能不能清楚归因；页面只展示只读边界，不代表允许删除 RL 输入或改变订单仓位。",
-        "rows": rows,
-    }
-
-
 def _build_position_sizing_reason_sheet(full_plan: Mapping[str, object] | None) -> JsonDict:
     payload = full_plan if isinstance(full_plan, dict) else {}
     diagnostics = _dict_child_value(payload, "diagnostics")
@@ -1217,7 +1075,6 @@ def _build_position_sizing_reason_sheet(full_plan: Mapping[str, object] | None) 
     per_symbol_rows.sort(key=lambda r: (0 if r.get("原始目标仓位") != r.get("最终目标仓位") else 1, str(r.get("标的") or "")))
     rl_signal_rows, rl_signal_summary_line = _build_rl_position_reason_rows(payload)
     portfolio_context_guard = _build_portfolio_context_guard_readout(payload)
-    step_c_shadow_readout = _build_step_c_shadow_readout(payload)
 
     formal_boundary = _dict_child_value(ps, "formal_boundary")
     mode_effective = _humanize_position_sizing_mode(ps.get("mode_effective"), formal_boundary=formal_boundary)
@@ -1242,7 +1099,6 @@ def _build_position_sizing_reason_sheet(full_plan: Mapping[str, object] | None) 
         "rl_signal_rows": rl_signal_rows[:20],
         "rl_signal_summary_line": rl_signal_summary_line,
         "portfolio_context_guard": portfolio_context_guard,
-        "step_c_shadow_readout": step_c_shadow_readout,
         "facts_only": True,
     }
 
@@ -1323,9 +1179,8 @@ def render_position_sizing_reason_sheet(*, full_plan: Mapping[str, object]) -> N
                 st.caption(str(sheet.get("rl_signal_summary_line") or ""))
             st.table(sheet.get("rl_signal_rows"))
     portfolio_context_guard = sheet.get("portfolio_context_guard") if isinstance(sheet.get("portfolio_context_guard"), dict) else {}
-    step_c_shadow_readout = sheet.get("step_c_shadow_readout") if isinstance(sheet.get("step_c_shadow_readout"), dict) else {}
-    if portfolio_context_guard or step_c_shadow_readout:
-        st.caption("RL 输入边界 / Step C 局部 shadow 已迁往 `RL研究专项`，不再混在仓位原因解释里。")
+    if portfolio_context_guard:
+        st.caption("RL 输入边界事实已在研究页单独展示，不混入仓位原因解释。")
     if sheet.get("per_symbol_rows"):
         with st.expander("查看单票缩放过程（最多 12 只）", expanded=False):
             st.table(sheet.get("per_symbol_rows"))
@@ -2334,67 +2189,6 @@ def _build_team_seat_risk_readout(diagnostics: Mapping[str, object] | None) -> J
     }
 
 
-def _build_h2_soft_gate_ui_readout(full_plan: Mapping[str, object] | None) -> JsonDict | None:
-    payload = full_plan if isinstance(full_plan, dict) else {}
-    gate = _dict_child_value(payload, "held_action_same_direction_assist_gate")
-    compare = _dict_child_value(payload, "held_action_same_direction_assist_apply_candidate_compare")
-    gate_soft = _dict_child_value(gate, "soft_gate_readout")
-    compare_soft = _dict_child_value(compare, "soft_gate_readout")
-    if not gate_soft and not compare_soft:
-        return None
-
-    gate_blocks_readonly = bool(gate_soft.get("blocks_h2_readonly_assist_evidence"))
-    gate_blocks_completion = bool(gate_soft.get("blocks_layer_2_current_phase_readonly_completion"))
-    compare_blocks_apply = bool(compare_soft.get("blocks_h2_apply_candidate_by_itself"))
-    compare_blocks_completion = bool(compare_soft.get("blocks_layer_2_current_phase_readonly_completion"))
-    advisory_level = str(
-        gate_soft.get("profitability_gate_advisory_level")
-        or compare_soft.get("profitability_gate_advisory_level")
-        or ""
-    )
-    decision_level = str(
-        gate_soft.get("profitability_gate_decision_level")
-        or compare_soft.get("profitability_gate_decision_level")
-        or ""
-    )
-    release_mode = str(
-        gate_soft.get("release_mode_guidance")
-        or compare_soft.get("profitability_gate_release_mode_guidance")
-        or ""
-    )
-    return {
-        "headline": (
-            "H2 赚钱门禁当前按软提醒展示：提醒谨慎观察，不等于 H2 只读辅助失败。"
-            if not gate_blocks_readonly and not gate_blocks_completion and not compare_blocks_apply and not compare_blocks_completion
-            else "H2 赚钱门禁存在需要人工复核的限制，请先看 gate 明细。"
-        ),
-        "rows": [
-            {
-                "位置": "H2 总 gate",
-                "软门禁等级": advisory_level or "未声明",
-                "decision_level": decision_level or "未声明",
-                "发布建议": release_mode or "未声明",
-                "阻断只读证据": "否" if not gate_blocks_readonly else "是",
-                "阻断当前阶段完成": "否" if not gate_blocks_completion else "是",
-            },
-            {
-                "位置": "H2 compare",
-                "软门禁等级": str(compare_soft.get("profitability_gate_advisory_level") or advisory_level or "未声明"),
-                "decision_level": str(compare_soft.get("profitability_gate_decision_level") or decision_level or "未声明"),
-                "发布建议": str(compare_soft.get("profitability_gate_release_mode_guidance") or release_mode or "未声明"),
-                "阻断自动接线": "否" if not compare_blocks_apply else "是",
-                "阻断当前阶段完成": "否" if not compare_blocks_completion else "是",
-            },
-        ],
-        "must_not_read_as": sorted(
-            set(
-                [str(item or "") for item in _as_list(gate_soft.get("must_not_read_as")) if str(item or "")]
-                + [str(item or "") for item in _as_list(compare_soft.get("must_not_read_as")) if str(item or "")]
-            )
-        ),
-    }
-
-
 def _render_exposure_cash_utilization_summary(diagnostics: Mapping[str, object]) -> None:
     gl = diagnostics.get("generation_limits")
     if isinstance(gl, dict) and gl:
@@ -2465,18 +2259,6 @@ def render_plan_evidence(*, full_plan: Mapping[str, object], expected_trader_typ
         return
 
     with st.expander("🔎 证据与诊断（只读事实，可回放）", expanded=False):
-        h2_soft_gate = _build_h2_soft_gate_ui_readout(full_plan)
-        if isinstance(h2_soft_gate, dict):
-            st.markdown("**H2 同方向辅助｜赚钱软门禁读板**")
-            st.caption("人话：这里是赚钱健康提醒，不是 H2 只读辅助失败；不会改订单、仓位或 held 主裁决。")
-            st.write(str(h2_soft_gate.get("headline") or ""))
-            h2_rows = _list_child_value(h2_soft_gate, "rows")
-            if h2_rows:
-                st.table(h2_rows)
-            must_not = [str(item or "") for item in _list_child_value(h2_soft_gate, "must_not_read_as") if str(item or "")]
-            if must_not:
-                st.caption("不得误读为：" + " / ".join(must_not[:6]))
-
         # --- Contract validation summary (facts-only)
         cv = diagnostics.get("contract_validation")
         if not isinstance(cv, dict):

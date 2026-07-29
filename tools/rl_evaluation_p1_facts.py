@@ -17,8 +17,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-_OFFLINE_EVAL_LAST_PATH = Path("runtime_data/trading_plan_offline_eval_last.json")
-_OFFLINE_EVAL_HISTORY_DIR = Path("runtime_data/trading_plan_offline_eval_history")
 _TRAINING_RUNS_ROOT = Path("runtime_data/training_runs")
 
 _CROSS_SEED_STABLE_THRESHOLDS = {
@@ -41,6 +39,26 @@ def _host_path_from_container_path(raw: str) -> Path:
     if value.startswith("/app/"):
         value = value[len("/app/") :]
     return Path(value)
+
+
+def _resolve_current_fair25d_path() -> Path | None:
+    try:
+        from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+            resolve_current_research_fair25d_evidence,
+        )
+
+        source = resolve_current_research_fair25d_evidence(
+            as_of_date="9999-12-31",
+            trader_types=["stable", "trend", "opportunistic", "explorer"],
+            horizon=25,
+            primary_reason="rl_evaluation_p1_current_fair25d",
+        )
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError):
+        return None
+    if str(source.get("status") or "") != "ok":
+        return None
+    path = Path(str(source.get("offline_eval_report_path") or ""))
+    return path if path.is_file() else None
 
 
 def _coerce_float(value: Any) -> float | None:
@@ -102,14 +120,23 @@ def build_baseline_delta(
     *,
     trader: str,
     result_node: dict[str, Any],
-    offline_eval_last_path: Path = _OFFLINE_EVAL_LAST_PATH,
+    offline_eval_last_path: Path | None = None,
 ) -> dict[str, Any]:
+    explicit_historical_diagnostic = offline_eval_last_path is not None
+    resolved_offline_path = offline_eval_last_path or _resolve_current_fair25d_path()
     result = dict(result_node or {})
     promotion = _as_dict(result.get("promotion_decision"))
     incumbent = _as_dict(promotion.get("incumbent_compare_summary"))
     challenger = _as_dict(promotion.get("challenger_compare_summary"))
     out: dict[str, Any] = {
         "status": "partial",
+        "current_fair25d": {
+            "status": "missing",
+            "window_end": "",
+            "total_return": None,
+            "max_drawdown": None,
+            "summary_line": "当前 current-incumbent fair25d 证据不可用。",
+        },
         "equal_weight": {
             "status": "missing_offline_eval",
             "horizon_days": 20,
@@ -133,9 +160,36 @@ def build_baseline_delta(
         },
     }
 
-    if offline_eval_last_path.exists():
+    if resolved_offline_path is not None and resolved_offline_path.exists():
         try:
-            offline_obj = _read_json(offline_eval_last_path)
+            current_offline_obj = _read_json(resolved_offline_path)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+            current_offline_obj = {}
+        current_node = _as_dict(
+            _as_dict(current_offline_obj.get("results")).get(f"{str(trader)}__25")
+        )
+        current_metrics = _as_dict(_as_dict(current_node.get("candidate")).get("metrics"))
+        current_total_return = _coerce_float(current_metrics.get("total_return"))
+        current_max_drawdown = _coerce_float(current_metrics.get("max_drawdown"))
+        if current_total_return is not None:
+            out["current_fair25d"] = {
+                "status": "ready",
+                "window_end": str(
+                    current_node.get("window_end")
+                    or current_offline_obj.get("window_end")
+                    or ""
+                ),
+                "total_return": current_total_return,
+                "max_drawdown": current_max_drawdown,
+                "summary_line": (
+                    f"当前冠军 fair25d 收益{_fmt_signed(current_total_return, 4)}，"
+                    f"回撤{_fmt_signed(current_max_drawdown, 4)}。"
+                ),
+            }
+
+    if explicit_historical_diagnostic and resolved_offline_path is not None and resolved_offline_path.exists():
+        try:
+            offline_obj = _read_json(resolved_offline_path)
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
             offline_obj = {}
         result_key = f"{str(trader)}__20"
@@ -225,10 +279,23 @@ def build_baseline_delta(
         }
 
     equal_weight_out = _as_dict(out.get("equal_weight"))
+    current_fair25d_out = _as_dict(out.get("current_fair25d"))
     incumbent_out = _as_dict(out.get("incumbent"))
-    statuses = {str(equal_weight_out.get("status")), str(incumbent_out.get("status"))}
+    statuses = {
+        str(current_fair25d_out.get("status")),
+        str(equal_weight_out.get("status")),
+        str(incumbent_out.get("status")),
+    }
     out["status"] = "ready" if "ready" in statuses else "partial"
-    out["summary_line"] = f"{equal_weight_out.get('summary_line', '')} {incumbent_out.get('summary_line', '')}".strip()
+    out["summary_line"] = " ".join(
+        str(item).strip()
+        for item in (
+            current_fair25d_out.get("summary_line"),
+            equal_weight_out.get("summary_line") if explicit_historical_diagnostic else "",
+            incumbent_out.get("summary_line"),
+        )
+        if str(item or "").strip()
+    )
     return out
 
 
@@ -236,8 +303,18 @@ def build_multi_window_consistency(
     *,
     trader: str,
     horizon_days: int = 20,
-    history_dir: Path = _OFFLINE_EVAL_HISTORY_DIR,
+    history_dir: Path | None = None,
 ) -> dict[str, Any]:
+    if history_dir is None:
+        return {
+            "status": "retired_default",
+            "sample_windows": 0,
+            "positive_window_ratio": None,
+            "avg_delta_vs_equal_weight": None,
+            "window_end_min": "",
+            "window_end_max": "",
+            "summary_line": "旧 global offline_eval 多窗口等权诊断已退出默认训练读板。",
+        }
     if not history_dir.exists():
         return {
             "status": "insufficient_windows",
@@ -540,8 +617,8 @@ def build_rl_evaluation_p1_facts(
     trader: str,
     result_node: dict[str, Any],
     manifest_meta: dict[str, Any] | None = None,
-    offline_eval_last_path: Path = _OFFLINE_EVAL_LAST_PATH,
-    history_dir: Path = _OFFLINE_EVAL_HISTORY_DIR,
+    offline_eval_last_path: Path | None = None,
+    history_dir: Path | None = None,
     training_runs_root: Path = _TRAINING_RUNS_ROOT,
 ) -> dict[str, Any]:
     current_result = dict(result_node or {})
@@ -561,10 +638,9 @@ def build_rl_evaluation_p1_facts(
         manifest_meta=current_meta,
         training_runs_root=training_runs_root,
     )
-    derived_root = Path(offline_eval_last_path).parent.parent
     plan_input_consistency = build_plan_input_consistency_facts(
         trader=trader,
-        plan_root=derived_root / "reports" / "trader_plans",
+        plan_root=Path("reports") / "trader_plans",
     )
     market_stage_fit = build_market_stage_fit_facts(
         baseline_delta=baseline_delta,

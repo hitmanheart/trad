@@ -15,6 +15,12 @@ from typing import Any
 import pandas as pd
 import pytest
 
+from zservices.trading.team_account_exposure_service import (
+    build_and_persist_team_account_exposure_snapshot,
+)
+from zservices.trading.team_seat_budget_snapshot_service import (
+    build_and_persist_team_seat_budget_snapshot,
+)
 from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
 from zservices.trading.trading_plan_offline_evaluation_service import (
     _build_window_end_plan_diagnostics_snapshot,
@@ -56,6 +62,34 @@ class _FakeUnifiedDataManager:
                 "close": close,
                 "volume": 1_000_000.0,
             }
+        )
+
+
+def test_research_account_cannot_fall_back_to_formal_team_history_paths() -> None:
+    research_account = {
+        "source": "runtime_data/research/demo/account_snapshot_history/2026-01-08.json",
+    }
+
+    with pytest.raises(
+        RuntimeError,
+        match="research_account_requires_isolated_team_account_exposure_paths",
+    ):
+        build_and_persist_team_account_exposure_snapshot(
+            as_of_date="2026-01-08",
+            account_config=research_account,
+            signals_list=[],
+        )
+
+    with pytest.raises(
+        RuntimeError,
+        match="research_account_requires_isolated_team_seat_budget_paths",
+    ):
+        build_and_persist_team_seat_budget_snapshot(
+            as_of_date="2026-01-08",
+            trader_types=["stable"],
+            signals_list=[],
+            account_config=research_account,
+            cfg=SimpleNamespace(),
         )
 
 
@@ -343,9 +377,9 @@ def test_build_and_persist_team_seat_budget_snapshot_consumes_account_exposure(t
                 "generated_at": "2026-01-09T00:00:00Z",
                 "window_end": "2026-01-08",
                 "results": {
-                    "stable__25": {"candidate": {"metrics": {"success": True, "total_return": 0.10, "max_drawdown": -0.03, "sharpe_ratio": 1.2, "trade_count": 3}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.06}}}, "effective_25d_evidence": {"status": "ok"}},
+                    "stable__25": {"candidate": {"metrics": {"success": True, "total_return": 0.10, "max_drawdown": -0.03, "sharpe_ratio": 1.2, "trade_count": 3}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.06}}}, "effective_25d_evidence": {"status": "ok", "days_with_valid_decision": 25, "valid_decision_ratio": 1.0}},
                     "stable__20": {"candidate": {"metrics": {"success": True, "total_return": 0.20, "max_drawdown": -0.05, "sharpe_ratio": 1.5, "trade_count": 8}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.12}}}},
-                    "trend__25": {"candidate": {"metrics": {"success": True, "total_return": 0.04, "max_drawdown": -0.02, "sharpe_ratio": 0.8, "trade_count": 2}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}}, "effective_25d_evidence": {"status": "ok"}},
+                    "trend__25": {"candidate": {"metrics": {"success": True, "total_return": 0.04, "max_drawdown": -0.02, "sharpe_ratio": 0.8, "trade_count": 2}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}}, "effective_25d_evidence": {"status": "ok", "days_with_valid_decision": 25, "valid_decision_ratio": 1.0}},
                 },
             },
             ensure_ascii=False,
@@ -362,6 +396,7 @@ def test_build_and_persist_team_seat_budget_snapshot_consumes_account_exposure(t
         cfg=cfg,
         account_exposure=account_exposure,
         paths=TeamSeatBudgetPaths(base_dir=runtime_dir),
+        offline_eval_report_path=str(offline_eval_path.as_posix()),
     )
 
     seats = _as_dict(out["seats"])
@@ -612,7 +647,7 @@ def test_default_plan_diagnostics_include_team_account_exposure_and_budget(
                 "generated_at": "2026-01-09T00:00:00Z",
                 "window_end": "2026-01-08",
                 "results": {
-                    "stable__25": {"candidate": {"metrics": {"success": True, "total_return": 0.08, "max_drawdown": -0.03, "sharpe_ratio": 1.0, "trade_count": 2}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}}, "effective_25d_evidence": {"status": "ok"}},
+                        "stable__25": {"candidate": {"metrics": {"success": True, "total_return": 0.08, "max_drawdown": -0.03, "sharpe_ratio": 1.0, "trade_count": 2}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}}, "effective_25d_evidence": {"status": "ok", "days_with_valid_decision": 25, "valid_decision_ratio": 1.0}},
                     "trend__20": {"candidate": {"metrics": {"success": True, "total_return": 0.11, "max_drawdown": -0.04, "sharpe_ratio": 1.1, "trade_count": 5}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.09}}}},
                 },
             },
@@ -660,6 +695,7 @@ def test_default_plan_diagnostics_include_team_account_exposure_and_budget(
         max_orders_per_trader=3,
         enable_offline_eval_weights=False,
         candidate_ohlcv_lookback_days=30,
+        offline_eval_report_path=str(offline_eval_path.as_posix()),
     )
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1461,7 +1497,11 @@ def test_team_seat_budget_performance_evidence_follows_research_arbitration_sour
             "plan_days_present": 25,
             "plan_missing_days_count": 0,
             "plan_coverage_ratio": 1.0,
-            "effective_25d_evidence": {"status": "ok"},
+            "effective_25d_evidence": {
+                "status": "ok",
+                "days_with_valid_decision": 25,
+                "valid_decision_ratio": 1.0,
+            },
         }
     research_report.write_text(
         json.dumps(

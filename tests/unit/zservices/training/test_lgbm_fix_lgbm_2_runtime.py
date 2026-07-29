@@ -483,6 +483,10 @@ def test_prequential_weekly_oos_evidence_marks_only_non_degraded_traders_promoti
     summary = _require_dict(evidence["summary_by_trader"])
     assert float(_require_dict(summary["stable"])["future_return_delta"]) > 0.0
     assert float(_require_dict(summary["explorer"])["future_return_delta"]) < 0.0
+    assert _require_dict(summary["stable"])["fold_win_count"] == 4
+    assert _require_dict(_require_dict(summary["stable"])["latest_fold"])[
+        "both_not_below_incumbent"
+    ] is True
     assert evidence["promotion_eligible_traders"] == ["stable", "trend", "opportunistic"]
     assert evidence["rejected_traders"] == ["explorer"]
     fold_rows = evidence["folds"]
@@ -868,6 +872,68 @@ def test_prequential_weekly_oos_weekly_refresh_compares_prior_week_hold(tmp_path
     )
 
 
+def test_prequential_weekly_oos_blocks_positive_average_when_latest_fold_degrades(tmp_path) -> None:
+    from zservices.training.lgbm_training_runtime import build_prequential_weekly_oos_evidence
+
+    trading_days: list[str] = []
+    cursor = date(2025, 10, 1)
+    while cursor <= date(2026, 7, 17):
+        if cursor.weekday() < 5:
+            trading_days.append(cursor.isoformat())
+        cursor += timedelta(days=1)
+
+    def _fake_train(**kwargs: object) -> dict[str, object]:
+        job_id = str(kwargs["job_id"])
+        is_candidate = job_id.endswith("candidate")
+        fold_number = (
+            int(job_id.split("__fold_")[1][:2]) if "__fold_" in job_id else 0
+        )
+        delta = -0.01 if is_candidate and fold_number == 4 else (0.01 if is_candidate else 0.0)
+        return {
+            "success": True,
+            "models": [
+                {
+                    "trader_type": "opportunistic",
+                    "success": True,
+                    "horizon_days": 5,
+                    "future_return_diagnostics": {
+                        "test": {
+                            "5d": {
+                                "future_return_mean": -0.02 + delta,
+                                "future_excess_return_vs_equal_weight_mean": -0.01 + delta,
+                                "future_return_count": 40,
+                                "valid_group_count": 5,
+                            }
+                        }
+                    },
+                }
+            ],
+        }
+
+    recipe = {"train_window_months": 6, "risk_adjusted_label": True}
+    evidence = build_prequential_weekly_oos_evidence(
+        runtime_dir=tmp_path / "runtime",
+        model_dir=tmp_path / "models",
+        evidence_id="preq_latest_fold_guard",
+        trading_days=trading_days,
+        label_lookahead_trading_days=6,
+        candidate_recipe=recipe,
+        incumbent_recipe=recipe,
+        trader_types=("opportunistic",),
+        max_date_yyyymmdd="20260717",
+        train_runner=_fake_train,
+        comparison_mode="weekly_refresh_vs_prior_week_hold_v1",
+    )
+
+    summary = _require_dict(_require_dict(evidence["summary_by_trader"])["opportunistic"])
+    assert float(summary["future_return_delta"]) > 0.0
+    assert float(summary["future_excess_delta"]) > 0.0
+    assert summary["fold_win_count"] == 3
+    assert _require_dict(summary["latest_fold"])["both_not_below_incumbent"] is False
+    assert evidence["status"] == "failed"
+    assert evidence["promotion_eligible_traders"] == []
+
+
 def test_prequential_weekly_oos_normalizes_explicit_empty_formal_defaults(tmp_path) -> None:
     from zservices.training.lgbm_training_runtime import build_prequential_weekly_oos_evidence
 
@@ -1022,6 +1088,44 @@ def test_build_sample_weights_keeps_time_decay_when_market_state_is_missing() ->
     assert float(weights["train"][0]) < float(weights["train"][1])
     assert float(weights["train"][1]) < float(weights["test"][0])
     assert _require_dict(summary["split_summary"])["train"]["market_state_weight_mean"] == 1.0
+    assert summary["market_state_total_group_count"] == 3
+    assert summary["market_state_effective_group_count"] == 0
+    assert summary["market_state_weight_effective"] is False
+    assert summary["market_state_weight_fallback_reason"] == "training_groups_missing_state"
+
+
+def test_build_sample_weights_marks_partial_market_state_coverage_incomplete() -> None:
+    from zservices.training.lgbm_training_runtime import _build_sample_weights_for_ranker
+
+    feature_cols = list(_MARKET_PROBABILITY_TEST_FEATURES)
+    covered = np.zeros((1, len(feature_cols)), dtype=float)
+    missing = np.zeros((1, len(feature_cols)), dtype=float)
+    _set_market_probability_state(
+        covered,
+        feature_cols,
+        env=1.0,
+        conf=1.0,
+        risk=1.0,
+        trend=1.0,
+    )
+
+    _, summary = _build_sample_weights_for_ranker(
+        group_as_of_dates={"train": ["2026-02-02", "2026-02-03"], "val": [], "test": []},
+        parts_X={"train": [covered, missing], "val": [], "test": []},
+        group_sizes={"train": [1, 1], "val": [], "test": []},
+        feature_cols=feature_cols,
+        sample_time_decay_enabled=True,
+        sample_time_decay_half_life_days=42,
+        sample_time_decay_weight_min=0.35,
+        sample_time_decay_weight_max=2.0,
+        market_state_weight_enabled=True,
+        market_state_weight_profile="market_state_soft_v1",
+    )
+
+    assert summary["market_state_total_group_count"] == 2
+    assert summary["market_state_effective_group_count"] == 1
+    assert summary["market_state_weight_effective"] is True
+    assert summary["market_state_weight_fallback_reason"] == "training_groups_missing_state"
 
 
 def test_validate_shared_dataset_stats_integrity_flags_partial_processed_days() -> None:
@@ -1355,6 +1459,7 @@ def test_train_lgbm_runtime_accepts_research_ranker_overrides(tmp_path, monkeypa
         as_of_date="2026-03-26",
         job_id="demo_job_overrides",
         trader_types=["stable"],
+        market_state_weight_enabled=False,
         lgbm_ranker_overrides={
             "learning_rate": 0.03,
             "num_leaves": 31,
@@ -1449,6 +1554,7 @@ def test_train_lgbm_runtime_persists_label_spec_overrides_by_trader(tmp_path, mo
         as_of_date="2026-03-26",
         job_id="demo_job_label_override",
         trader_types=["stable"],
+        market_state_weight_enabled=False,
         label_spec_overrides_by_trader={
             "stable": {
                 "label_family": "raw_return_v1",
@@ -1624,6 +1730,7 @@ def test_train_lgbm_runtime_allows_formal_multi_horizon_label_by_default(
         as_of_date="2026-03-26",
         job_id="demo_job_multi_horizon_allowed",
         trader_types=["opportunistic"],
+        market_state_weight_enabled=False,
         label_spec_overrides_by_trader={
             "opportunistic": {
                 "label_family": "opportunistic_style_horizon_weighting_v1",
@@ -1758,6 +1865,7 @@ def test_train_lgbm_runtime_allows_formal_stable_multi_horizon_label_by_default(
         as_of_date="2026-03-26",
         job_id="demo_job_stable_multi_horizon_allowed",
         trader_types=["stable"],
+        market_state_weight_enabled=False,
         label_spec_overrides_by_trader={
             "stable": {
                 "label_family": "stable_compounding_consistency_v1",
@@ -1896,6 +2004,7 @@ def test_train_lgbm_runtime_allows_formal_stable_quality_floor_label_by_default(
         as_of_date="2026-03-26",
         job_id="demo_job_stable_quality_floor_allowed",
         trader_types=["stable"],
+        market_state_weight_enabled=False,
         label_spec_overrides_by_trader={
             "stable": {
                 "label_family": "stable_compounding_quality_floor_v1",
@@ -2025,6 +2134,7 @@ def test_train_lgbm_runtime_accepts_formal_explorer_multi_horizon_label_by_defau
         as_of_date="2026-03-26",
         job_id="demo_job_explorer_horizon_confirmation_allowed",
         trader_types=["explorer"],
+        market_state_weight_enabled=False,
         label_spec_overrides_by_trader={
             "explorer": {
                 "label_family": "explorer_repair_horizon_confirmation_v1",
@@ -2748,6 +2858,7 @@ def test_train_lgbm_runtime_supports_explicit_v7_sector_resonance_candidate_feat
         as_of_date="2026-03-26",
         job_id="demo_job_v7_sector_resonance_candidate",
         trader_types=["stable"],
+        market_state_weight_enabled=False,
         feature_set_version_override="stock_selection_features_v7_sector_resonance_candidate",
     )
 
@@ -3082,7 +3193,6 @@ def test_paired_control_shared_dataset_cache_reencodes_multi_horizon_label_witho
         SharedTraderDatasetRequest,
         SSOTRankerDatasetConfig,
     )
-    import zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service as dataset_service
 
     runtime_dir = tmp_path / "runtime_data"
     cache_root = tmp_path / "cache"

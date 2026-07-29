@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import subprocess
 from collections.abc import Mapping
-from datetime import date
 from pathlib import Path
 from typing import Protocol
 
@@ -20,11 +19,6 @@ from ..state_store import DataUpdateTask
 logger = get_logger(__name__)
 
 _PERIODIC_SCRATCH_CHALLENGER_LANE = "periodic_scratch_challenger"
-_PERIODIC_SCRATCH_CHALLENGER_DEFAULT_CADENCE_WEEKS = 6
-_PERIODIC_SCRATCH_CHALLENGER_DEFAULT_ANCHOR_DATE = "2026-05-12"
-_PERIODIC_SCRATCH_CHALLENGER_DEFAULT_STAGE1_TIMESTEPS = 1_000_000
-_PERIODIC_SCRATCH_CHALLENGER_DEFAULT_STAGE2_TIMESTEPS = 400_000
-RL_TRAINING_SCHEDULE_DATE_EXCEPTIONS = (ValueError,)
 RL_TRAINING_CLOUD_REVIEW_EXCEPTIONS = (
     ImportError,
     OSError,
@@ -96,44 +90,9 @@ def _optional_int(value: object) -> int | None:
         return None
 
 
-def _resolve_schedule_date(raw: object) -> date:
-    text = str(raw or "").strip()
-    if len(text) == 10:
-        try:
-            return date.fromisoformat(text)
-        except RL_TRAINING_SCHEDULE_DATE_EXCEPTIONS:
-            pass
-    return date.today()
-
-
 def _read_json_dict(path: Path) -> JsonDict:
     payload = json.loads(path.read_text(encoding="utf-8"))
     return _as_dict(payload)
-
-
-def _build_periodic_scratch_challenger_cycle_id(*, schedule_day: date) -> str:
-    return f"psc_auto_{schedule_day.strftime('%Y%m%d')}"
-
-
-def _is_periodic_scratch_challenger_due(
-    *,
-    schedule_day: date,
-    cadence_weeks: int,
-    anchor_date: str,
-) -> tuple[bool, JsonDict]:
-    cadence = max(1, int(cadence_weeks or 1))
-    anchor_day = _resolve_schedule_date(anchor_date)
-    delta_days = int((schedule_day - anchor_day).days)
-    cadence_days = int(cadence * 7)
-    due = delta_days >= 0 and delta_days % cadence_days == 0
-    return due, {
-        "cadence_weeks": int(cadence),
-        "anchor_date": anchor_day.isoformat(),
-        "schedule_date": schedule_day.isoformat(),
-        "delta_days": int(delta_days),
-        "cadence_days": int(cadence_days),
-        "due": bool(due),
-    }
 
 
 def _maybe_run_training_post_eval_cloud_review(
@@ -178,184 +137,6 @@ def _maybe_run_training_post_eval_cloud_review(
             "error": str(exc),
         }
 
-
-def _execute_periodic_scratch_challenger_schedule_task(
-    self: object,
-    task: DataUpdateTask,
-    trace_id: str,
-) -> bool:
-    meta = dict(task.metadata or {})
-    schedule_day = _resolve_schedule_date(meta.get("schedule_date") or meta.get("as_of_date"))
-    cadence_weeks = max(
-        1,
-        _int_or_zero(
-            meta.get("scratch_challenger_cadence_weeks")
-            or meta.get("cadence_weeks")
-            or _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_CADENCE_WEEKS,
-            _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_CADENCE_WEEKS,
-        ),
-    )
-    anchor_date = str(
-        meta.get("scratch_challenger_cycle_anchor_date") or _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_ANCHOR_DATE
-    ).strip() or _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_ANCHOR_DATE
-    due, cadence_diag = _is_periodic_scratch_challenger_due(
-        schedule_day=schedule_day,
-        cadence_weeks=cadence_weeks,
-        anchor_date=anchor_date,
-    )
-    task.metadata["periodic_scratch_challenger_schedule"] = {
-        **dict(cadence_diag),
-        "training_release_lane": _PERIODIC_SCRATCH_CHALLENGER_LANE,
-        "expected_container": str(meta.get("scratch_challenger_expected_container") or "scheduler_iofast"),
-    }
-    if not due:
-        task.metadata["training_schedule_runner"] = {
-            "ok": True,
-            "status": "skipped",
-            "reason": "cadence_gate",
-            "schedule_variant": "periodic_scratch_challenger",
-            "cadence": dict(cadence_diag),
-        }
-        logger.info(
-            "[%s] periodic scratch challenger 按 cadence 跳过 [schedule_date=%s, anchor=%s, cadence_weeks=%s]",
-            trace_id,
-            cadence_diag["schedule_date"],
-            cadence_diag["anchor_date"],
-            cadence_diag["cadence_weeks"],
-        )
-        return True
-
-    requested_as_of_date = schedule_day.isoformat()
-    command = [
-        "python",
-        "tools/run_rl_periodic_scratch_challenger.py",
-        "--as-of-date",
-        requested_as_of_date,
-        "--cycle-id",
-        _build_periodic_scratch_challenger_cycle_id(schedule_day=schedule_day),
-        "--max-parallel-traders",
-        str(_int_or_zero(meta.get("requested_max_parallel_traders") or meta.get("max_parallel_traders") or 4, 4)),
-        "--expected-container",
-        str(meta.get("scratch_challenger_expected_container") or "scheduler_iofast"),
-        "--stage1-timesteps",
-        str(
-            _int_or_zero(
-                meta.get("scratch_challenger_stage1_timesteps")
-                or _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_STAGE1_TIMESTEPS,
-                _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_STAGE1_TIMESTEPS,
-            )
-        ),
-        "--stage2-timesteps",
-        str(
-            _int_or_zero(
-                meta.get("scratch_challenger_stage2_timesteps")
-                or _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_STAGE2_TIMESTEPS,
-                _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_STAGE2_TIMESTEPS,
-            )
-        ),
-    ]
-    trader_types = meta.get("trader_types")
-    if isinstance(trader_types, list) and trader_types:
-        command.extend(["--trader-types", ",".join(str(x).strip() for x in trader_types if str(x).strip())])
-
-    proc = subprocess.run(command, capture_output=True, text=True, check=False)
-    stdout_raw = str(proc.stdout or "").strip()
-    stdout_json = json.loads(stdout_raw) if stdout_raw else {}
-    report_path = str(stdout_json.get("report_path") or "").strip()
-    report_payload: JsonDict = {}
-    result_path = ""
-    batch_id = ""
-    completed_traders: list[str] = []
-    if report_path:
-        report_file = Path(report_path)
-        if report_file.exists():
-            try:
-                report_payload = _read_json_dict(report_file)
-            except RL_TRAINING_JSON_READ_EXCEPTIONS:
-                report_payload = {}
-    execution = _as_dict(report_payload.get("execution"))
-    execution_stdout = str(execution.get("stdout") or "").strip()
-    execution_stdout_json = json.loads(execution_stdout) if execution_stdout else {}
-    result_path = str(execution_stdout_json.get("result_path") or "").strip()
-    batch_payload: JsonDict = {}
-    if result_path:
-        batch_path = Path(result_path)
-        if batch_path.exists():
-            try:
-                batch_payload = _read_json_dict(batch_path)
-            except RL_TRAINING_JSON_READ_EXCEPTIONS:
-                batch_payload = {}
-    batch_id = str(batch_payload.get("batch_id") or execution_stdout_json.get("batch_id") or "")
-    results_by_trader = _as_dict(batch_payload.get("results_by_trader_type"))
-    completed_traders = sorted(
-        str(tt)
-        for tt, node in results_by_trader.items()
-        if isinstance(node, dict) and str(node.get("status") or "") == "done"
-    )
-    if int(proc.returncode) != 0:
-        msg = f"periodic_scratch_challenger_failed:returncode={int(proc.returncode)}"
-        task.metadata["training_schedule_runner"] = {
-            "ok": False,
-            "status": "failed",
-            "reason": msg,
-            "schedule_variant": "periodic_scratch_challenger",
-            "command": list(command),
-            "returncode": int(proc.returncode),
-            "stdout": stdout_raw,
-            "stderr": str(proc.stderr or "").strip(),
-            "report_path": report_path,
-            "result_path": result_path,
-            "cadence": dict(cadence_diag),
-        }
-        task.error_message = msg
-        return False
-
-    report_status = str(report_payload.get("status") or stdout_json.get("status") or "finished")
-    if report_status in {"failed", "blocked"}:
-        reason = str(report_payload.get("reason") or stdout_json.get("reason") or "report_not_finished")
-        task.metadata["training_schedule_runner"] = {
-            "ok": False,
-            "status": report_status,
-            "reason": reason,
-            "schedule_variant": "periodic_scratch_challenger",
-            "command": list(command),
-            "report_path": report_path,
-            "result_path": result_path,
-            "cadence": dict(cadence_diag),
-        }
-        task.error_message = f"periodic_scratch_challenger_{report_status}:{reason}"
-        return False
-
-    task.metadata["training_schedule_runner"] = {
-        "ok": True,
-        "status": str(report_status),
-        "schedule_variant": "periodic_scratch_challenger",
-        "command": list(command),
-        "returncode": int(proc.returncode),
-        "report_path": report_path,
-        "result_path": result_path,
-        "batch_id": str(batch_id),
-        "as_of_date": requested_as_of_date,
-        "completed_traders": list(completed_traders),
-        "completed_trader_count": int(len(completed_traders)),
-        "cadence": dict(cadence_diag),
-        "training_release_lane": _PERIODIC_SCRATCH_CHALLENGER_LANE,
-    }
-    _maybe_run_training_post_eval_cloud_review(
-        task=task,
-        requested_as_of_date=requested_as_of_date,
-        batch_id=str(batch_id),
-        result_path=result_path,
-        completed_traders=completed_traders,
-    )
-    logger.info(
-        "[%s] periodic scratch challenger 已触发 [schedule_date=%s, batch_id=%s, completed=%s]",
-        trace_id,
-        requested_as_of_date,
-        batch_id,
-        len(completed_traders),
-    )
-    return True
 
 def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, trace_id: str) -> bool:
     """执行 Trader 级 RL 训练任务。

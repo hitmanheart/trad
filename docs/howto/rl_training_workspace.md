@@ -80,9 +80,9 @@
 - RL 归因
   - `runtime_data/rl_attribution_last.json`
 
-- 正式赚钱证据
-  - `runtime_data/trading_plan_offline_eval_last.json`
-  - `runtime_data/promotion_evidence_last.json`
+- 当前冠军赚钱证据
+  - 通过 `resolve_current_research_fair25d_evidence(...)` 解析 current-incumbents fair25d。
+  - challenger 使用训练批次内冻结的 paired formal compare，不读取根目录全局 offline-eval latest。
 
 - 云端训练后复盘
   - `runtime_data/review/cloud_review_scene_last/training_post_eval.json`
@@ -101,7 +101,8 @@
   - 正式主入口：`tools/run_rl_training_from_schedule.py`
   - 兼容外壳：`tools/run_rl_manual_compat_training.py`
   - 默认训练量：`1000000 + 400000`
-  - 默认 repeat：`formal_repeat_runs=1`
+  - 默认 repeat：`formal_repeat_runs=2`
+  - 单 seed 仅用于显式诊断，必须禁用 registry 写入，不能作为正式晋级证据
   - 默认行为：`disable_incumbent_continue=true`
   - 当前课程默认值：`window_days=80`、`recent_adaptation_window_days=30`、`current_market_window_days=30`
   - 当前正式读法：这是 `80+30` 两阶段训练主课程；`current_market_window_days=30` 只用于训练内 current-eval/current-market 切片，不单独算第三段训练

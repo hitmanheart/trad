@@ -38,8 +38,8 @@ JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
 RUNTIME_DIR = Path("runtime_data")
-OFFLINE_EVAL_LAST = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
-OFFLINE_EVAL_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
+LEGACY_OFFLINE_EVAL_LAST = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
+LEGACY_OFFLINE_EVAL_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
 STOCK_SELECTION_QUALITY_LAST = RUNTIME_DIR / "stock_selection_quality_last.json"
 STOCK_SELECTION_QUALITY_WEEKLY_ROLLUP_LAST = RUNTIME_DIR / "stock_selection_quality_weekly_rollup_last.json"
 STOCK_SELECTOR_QUALITY_REPAIR_LAST = RUNTIME_DIR / "stock_selector_quality_repair_last.json"
@@ -84,6 +84,28 @@ def _try_read_json_dict(path: Path) -> JsonDict | None:
         return {str(k): v for k, v in obj.items()} if isinstance(obj, Mapping) else None
     except (OSError, json.JSONDecodeError):
         return None
+
+
+def _resolve_default_current_fair25d_source() -> tuple[Path, JsonDict]:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+        resolve_current_research_fair25d_evidence,
+    )
+
+    source = resolve_current_research_fair25d_evidence(
+        as_of_date="9999-12-31",
+        trader_types=list(_FORMAL_TRADER_TYPES),
+        horizon=25,
+        primary_reason="promotion_evidence_current_fair25d",
+    )
+    if str(source.get("status") or "") != "ok":
+        raise RuntimeError(
+            "current fair25d evidence missing/invalid: "
+            f"{str(source.get('reason') or 'unknown')}"
+        )
+    report_path = Path(str(source.get("offline_eval_report_path") or ""))
+    if not report_path.is_file():
+        raise RuntimeError(f"current fair25d offline eval missing: {report_path}")
+    return report_path, source
 
 
 def _dict_or_empty(value: object) -> JsonDict:
@@ -1597,9 +1619,7 @@ def _compute_execution_sanity_calibration(
     }
 
 
-def _iter_offline_eval_history_reports(
-    *, hist_dir: Path = OFFLINE_EVAL_HIST_DIR
-) -> JsonRows:
+def _iter_offline_eval_history_reports(*, hist_dir: Path) -> JsonRows:
     """Load offline-eval history reports (best-effort, facts-only)."""
     out: JsonRows = []
     try:
@@ -2005,8 +2025,8 @@ def _compute_profitability_gate(
 
 def generate_promotion_evidence_report(
     *,
-    offline_eval_last_path: str | Path = OFFLINE_EVAL_LAST,
-    offline_eval_history_dir: str | Path = OFFLINE_EVAL_HIST_DIR,
+    offline_eval_last_path: str | Path | None = None,
+    offline_eval_history_dir: str | Path | None = None,
     preferred_horizon: int = 60,
     min_traders_with_governed: int = 2,
     profit_gate_min_weeks: int = 4,
@@ -2025,7 +2045,16 @@ def generate_promotion_evidence_report(
     注意：本函数只生成证据与建议（facts-only），不改变任何交易/执行行为。
     """
 
-    src_path = Path(str(offline_eval_last_path))
+    source_meta: JsonDict
+    if offline_eval_last_path is None:
+        src_path, source_meta = _resolve_default_current_fair25d_source()
+    else:
+        src_path = Path(str(offline_eval_last_path))
+        source_meta = {
+            "status": "explicit",
+            "reason": "explicit_offline_eval_path",
+            "offline_eval_report_path": src_path.as_posix(),
+        }
     report = _try_read_json_dict(src_path)
     if report is None:
         raise RuntimeError(f"offline eval last missing/invalid: {src_path}")
@@ -2197,8 +2226,18 @@ def generate_promotion_evidence_report(
 
     # Profitability gate (facts-only): prevent "promote governed" when the whole
     # candidate pipeline underperforms equal_weight for multiple weeks/horizons.
-    hist_dir = Path(str(offline_eval_history_dir))
-    history_reports = _iter_offline_eval_history_reports(hist_dir=hist_dir)
+    hist_dir = (
+        Path(str(offline_eval_history_dir))
+        if offline_eval_history_dir is not None
+        else src_path.parent / "trading_plan_offline_eval_history"
+        if offline_eval_last_path is not None
+        else None
+    )
+    history_reports = (
+        _iter_offline_eval_history_reports(hist_dir=hist_dir)
+        if hist_dir is not None
+        else []
+    )
     last_rep = dict(report)
     last_rep["_path"] = str(src_path).replace("\\", "/")
     if not any(str(r.get("_path") or "") == str(last_rep.get("_path") or "") for r in history_reports):
@@ -2459,7 +2498,10 @@ def generate_promotion_evidence_report(
         "generated_at": _utc_now_iso(),
         "inputs": {
             "offline_eval_last_path": str(src_path).replace("\\", "/"),
-            "offline_eval_history_dir": str(hist_dir).replace("\\", "/"),
+            "offline_eval_history_dir": (
+                str(hist_dir).replace("\\", "/") if hist_dir is not None else None
+            ),
+            "offline_eval_source": dict(source_meta),
             "offline_eval_run_id": run_id,
             "offline_eval_window_end": window_end,
             "preferred_horizon": int(preferred_horizon),

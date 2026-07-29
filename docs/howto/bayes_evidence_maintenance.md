@@ -1,6 +1,6 @@
 # 文件路径：docs/howto/bayes_evidence_maintenance.md
 # 文件名：bayes_evidence_maintenance.md
-# 文件职责：Bayes 仓位证据维护说明书，统一显式研究入口、产物与验收口径。
+# 文件职责：说明 Bayes 仓位证据的退役边界、保留产物与显式研究口径。
 ## 1. 当前正式语义
 - Bayes/Kelly 是中游证据治理层，负责可信度、调仓证据与仓位缩放。
 - Bayes/Kelly 不替代上游选股，不替代 RL 在 trader 内的局部动作决策，也不是第二套 trader 主脑。
@@ -8,7 +8,6 @@
 - 当前可保留的显式研究入口仅限有独立、可审计输入的仓位模式 compare；`update_position_sizing_posterior_once.py` 不得以已退役历史目录作为默认输入。
 - 默认研究窗口跟随当前公平对比口径：25 个交易日；如需 5/20/60 等旧诊断窗口，必须在显式研究命令中手动传参。
 - 正式闭环产物：
-  - `runtime_data/weekly_evidence_progress_last.json`
   - `runtime_data/score_return_calibration_last.json`
   - `runtime_data/position_sizing_posterior_last.json`
   - `runtime_data/position_sizing_mode_policy_last.json`
@@ -57,19 +56,10 @@
   - 不能直接拿来声称"生产证据已成熟"。
 - **人话结论**
   - 以后想补正式 Bayes 证据，优先用 `replay_weekly`，不要拿 `backfill` 冒充正式成熟度。
-## 6. 显式研究入口（一键闭环）
-- **推荐容器**
-  - 长跑统一用：`scheduler_iofast`
-- **研究命令**
-  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/refresh_bayes_evidence_closure.py --start-day <YYYY-MM-DD> --end-day <YYYY-MM-DD> --plan-root reports/trader_plans"`
-- **默认窗口**
-  - 默认使用 fair25d（25 个交易日）；旧 5/20/60 只保留为显式研究参数。
-- **这条命令实际会做 5 件事**
-  - 用 `replay_weekly_offline_eval_history` 补 governed-safe 周度 history
-  - 刷 `weekly_evidence_progress_last.json`
-  - 刷 `score_return_calibration_last.json`
-  - 刷 `position_sizing_posterior_last.json`
-  - 尝试刷新 `position_sizing_mode_policy_last.json`
+## 6. 显式研究边界
+- 旧 `refresh_bayes_evidence_closure.py` 已物理退役，不存在可恢复的一键闭环命令。
+- 若重新评估 Bayes，只能从有独立、可审计输入的 position sizing mode compare 开始；结果保持 research-only，不自动刷新整套 Bayes latest/history，也不改变正式仓位模式。
+- 长跑仍使用 `scheduler_iofast`；研究窗口优先使用当前 fair25d，旧 5/20/60 仅允许作为显式诊断参数。
 ## 6.1 统一门槛来源（以后别再分叉）
 - **正式默认契约**
   - `zservices/trading/position_sizing_mode_governance_contract.py`
@@ -82,7 +72,7 @@
   - 只有当 Bayes 相比 `kelly_cap_only` 在统一窗口里平均多赚至少 `0.1%`，并且平均回撤没有更差，才允许自动晋级。
   - 该门槛用于避免"收益只多一点点，但回撤先变差"的假晋级，减少真钱仓位被噪声放大的风险。
 - **固定一致性检查**
-  - `weekly_governance_review` 和 `refresh_bayes_evidence_closure` 产出的 `position_sizing_mode_policy_last.json`，在同一份 compare 证据下必须给出同一结论。
+  - 任一显式研究入口与 `weekly_governance_review` 若读取同一份 compare 证据，必须调用同一 governance contract 并给出同一结论；不得重建第二套 Bayes policy 算法。
 ## 6.2 当前自动复评状态
 - **频率**
   - 默认自动复评已退役；周治理不再把 Bayes/Kelly 证据维护当成默认必跑链路。
@@ -95,7 +85,7 @@
 - **UI 通知**
   - 默认周治理不再发送 Bayes/Kelly 自动复评告警
   - 显式研究若需要 UI 通知，必须单独设计并通过契约确认
-## 7. 什么时候该跑这条闭环
+## 7. 什么时候值得重新研究
 - **场景 1：Bayes 经常降级**
   - 看到 `missing_score_return_calibration`
   - 或 `insufficient_calibration_data:*`
@@ -103,7 +93,7 @@
 - **场景 2：新补了一批历史计划**
   - 需要把旧计划转成 governed-safe 周度证据。
 - **场景 3：新人 / 新 AI 接手后不确定证据是否过期**
-  - 先跑一次，再读 `*_last.json` 状态，比猜更可靠。
+  - 先只读现有 `*_last.json` 的来源、窗口和新鲜度；证据不足时记录为不足，不得通过恢复旧 closure 脚本补齐。
 ## 8. 什么时候不用急着修
 - **显式长窗口最近几周还是 0**
   - 只要 fair25d 证据足够，这不代表系统坏了。
@@ -114,23 +104,20 @@
   - 人话：Bayes 证据成熟，不等于自动模式选择证据也一定成熟；两条证据要分别看。
 ## 9. 闭环后的验收顺序（推荐）
 - **第 1 看**
-  - `runtime_data/weekly_evidence_progress_last.json`
-  - 看 governed-safe 周度样本是不是变多了。
-- **第 2 看**
   - `runtime_data/score_return_calibration_last.json`
   - 重点看：
     - `diagnostics.status`
     - `diagnostics.reason`
     - `diagnostics.ready_for_governed_enforce`
     - `diagnostics.samples_by_horizon`
-- **第 3 看**
+- **第 2 看**
   - `runtime_data/position_sizing_posterior_last.json`
   - 重点看：
     - `diagnostics.status`
     - `diagnostics.reason`
     - `diagnostics.ready_for_governed_enforce`
     - `governed.window_end_latest`
-- **第 4 看**
+- **第 3 看**
   - `runtime_data/position_sizing_mode_policy_last.json`
   - 重点看：
     - `decision.mode_selected`

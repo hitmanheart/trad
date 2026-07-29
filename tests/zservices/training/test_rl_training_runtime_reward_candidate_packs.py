@@ -87,6 +87,26 @@ def test_apply_reward_candidate_pack_overrides_for_opportunistic_v2a1() -> None:
     }
 
 
+def test_apply_reward_candidate_pack_overrides_for_opportunistic_short_horizon_capture() -> None:
+    meta: dict[str, object] = {
+        "optimization_lane": "reward_candidate",
+        "optimization_pack_id": "opportunistic_short_horizon_capture_candidate_v1",
+    }
+
+    out = _apply_reward_candidate_pack_overrides(meta=meta, trader_type="opportunistic")
+
+    assert out["status"] == "applied"
+    reward_cfg = meta.get("reward_shaping_config")
+    assert isinstance(reward_cfg, dict)
+    assert reward_cfg["pack_style"] == "short_horizon_capture_candidate"
+    assert reward_cfg["multi_horizon_return_weights"] == {
+        "h5": 0.60,
+        "h10": 0.25,
+        "h20": 0.15,
+    }
+    assert reward_cfg["retrace_penalty_coef"] == 0.34
+
+
 def test_apply_reward_candidate_pack_overrides_for_stable_v1() -> None:
     meta: dict[str, object] = {
         "optimization_lane": "reward_candidate",
@@ -436,6 +456,30 @@ def test_apply_reward_candidate_pack_overrides_for_trend_continuity_candidate() 
     reward_cfg = meta.get("reward_shaping_config")
     assert isinstance(reward_cfg, dict)
     assert reward_cfg["pack_id"] == "trend_reward_continuity_candidate_v1"
+    assert reward_cfg["nonrisk_reduce_continuity_penalty"] == {
+        "coef": 0.004,
+        "free_delta": 0.15,
+    }
+
+
+def test_apply_reward_candidate_pack_overrides_for_stable_continuity_candidate() -> None:
+    meta: dict[str, object] = {
+        "optimization_lane": "reward_candidate",
+        "optimization_pack_id": "stable_nonrisk_reduce_continuity_candidate_v1",
+    }
+
+    out = _apply_reward_candidate_pack_overrides(meta=meta, trader_type="stable")
+
+    assert out["status"] == "applied"
+    reward_cfg = meta.get("reward_shaping_config")
+    assert isinstance(reward_cfg, dict)
+    assert reward_cfg["pack_id"] == "stable_nonrisk_reduce_continuity_candidate_v1"
+    assert reward_cfg["multi_horizon_return_weights"] == {
+        "h5": 0.20,
+        "h10": 0.50,
+        "h20": 0.30,
+        "h60": 0.0,
+    }
     assert reward_cfg["nonrisk_reduce_continuity_penalty"] == {
         "coef": 0.004,
         "free_delta": 0.15,

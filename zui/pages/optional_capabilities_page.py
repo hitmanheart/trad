@@ -134,11 +134,6 @@ def _fmt_jsonish(value: object, *, default: str = "-") -> str:
     return str(value)
 
 
-def _is_retired_raw_formal_ui_item(value: object) -> bool:
-    text = str(value or "").strip().lower()
-    return "raw_intent_vs_formal" in text or "light_formal_vs_raw" in text
-
-
 class OptionalCapabilitiesPage(ZBasePage):
     def __init__(self) -> None:
         super().__init__(page_name="optional_capabilities", title="🧩 外挂能力看板")
@@ -243,7 +238,7 @@ class OptionalCapabilitiesPage(ZBasePage):
         conflicting = [
             str(x)
             for x in _list_or_empty(scan.get("conflicting_processes"))
-            if str(x).strip() and not _is_retired_raw_formal_ui_item(x)
+            if str(x).strip()
         ]
         if conflicting:
             st.write("**scheduler_iofast 冲突进程**")

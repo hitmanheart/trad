@@ -4,6 +4,9 @@
 
 # 交易计划运行时入口矩阵
 
+> **2026-07-29 退役说明**：本文中五层职责迁移、Step C / Step D、H2/H3 阶段审批入口均已退役；
+> 相关历史条目不再是当前运行入口。当前正式计划只认统一生成链、正式事实诊断与 fair25d/RL 晋级证据。
+
 ## 结论小结
 
 - 当前交易计划运行时只保留 3 类读法：
@@ -117,7 +120,7 @@
     - `evidence_chain_freshness_service`
     - `paper_trading_feedback_service`
     - `d1d2_evidence_chain_service`
-    - `rl_step_c_system_review_service` 的 smoke 只读样本解析
+    - 历史 `rl_step_c_system_review_service` smoke 入口已退役，不再作为当前 runtime 入口
 
 - 已退役：`official historical readback`
   - `reports/trader_plans/*/trading_plan_default.json` 只保留为历史物理文件事实，不再提供 shared helper、消费者 fallback 或运行时读回能力。

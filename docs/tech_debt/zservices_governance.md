@@ -1,5 +1,9 @@
 # zservices 职责收口专题索引
 
+> **2026-07-29 当前边界**：五层职责迁移、Step C / Step D、H2/H3 阶段完成卡及其专用
+> 服务、CLI、runtime 产物已经退役。本文及其历史表格中出现的旧名称只用于追溯，不是当前
+> consumer、scheduler、训练、晋级或正式交易入口；继续治理只处理仍有真实消费者的代码。
+
 ## 文件职责
 
 - 文件路径：`docs/tech_debt/zservices_governance.md`

@@ -32,48 +32,20 @@
 - 边界：不恢复 AutoGen 建议，不新增第二交易大脑，不把桶位动作拉回正式默认主路；当前 4 个 trader 都只允许读取已批准并已接入正式默认入口的 reward pack，后续新的 `algo_tune / reward_candidate` 仍不得在没有正式证据时升成默认主线。
 - 关系：本文档同时回答`今天正式 RL 主线是什么`和`RL 职责如何有界减负`；根目录专项施工文档不再作为当前入口。
 
-## 3.1）RL 职责迁移当前唯一读法
+## 3.1）已退役的阶段研发链
 
-- 当前唯一主入口：`responsibility_layers_completion_overview`。
-- 读取时只看 `responsibility_layers_completion_overview`、其内嵌的 `rl_responsibility_migration_progress_summary` 和 `step_c_field_matrix`。
-- 不再新增 H2/RL 冲突读板、Step C 新表、Step D 新表或人工 checklist。
-- 人话：以后判断 RL 职责迁移，看一个总览入口即可。
+- “五层职责迁移”、Step C / Step D、H2/H3 阶段完成卡、independent override readiness 和 same-direction assist apply-candidate compare 均已退役。
+- 这些内容没有正式交易、资金、订单、仓位、训练或晋级消费者；历史文档、报告和 runtime 文件不得作为当前契约、晋级证据或正式计划输入。
+- 当前仍保留的业务证据只有：held-action 事实归因、Team Gate held-quality shadow、selector quality、paired formal fair25d、profit-path、RL manifest / registry / 晋级证据。
+- 人话：不再维护“阶段做到了哪一步”的审批展示；只维护能解释真实计划、收益或模型晋级的证据。
 
-### 五层矩阵
-
-- 第 1 层：`selection_scores_raw` 已清零行为输入，`effective_scores / ranked_symbols` 仍保留。
-- 第 2 层：H2 只做同方向辅助，H3 接 held 主裁决 owner；缺候选字段时 no-op。
-- 第 3 层：`position_sizing / bayes_kelly` 默认 auto + fail-safe，证据不足退回 safe baseline/no-op。
-- 第 4 层：Team Gate 只做团队协调、默认权重、席位和风险边界说明；当前正式默认和 Team Gate 长窗研究都不再 apply MarketEnv->Trader policy，`market_env_weight_policy_mode` 不再进入正式配置；席位预算和风险硬线继续受边界保护。
-- 第 5 层：`learning_intent_independent_producer_shadow_v1` 已成为 `position_sizing / rebalance_scheduler` 的默认 governed 行为源。
-
-### 第 5 层学习意图主读口
+### 学习意图主读口
 
 - 当前正式主读字段是 `local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders`。
 - 旧字段 `trader_intended_target_position / urgency / trader_local_action_intent` 只做历史事实留痕，不再作为正式 runtime 输出或读板 fallback。
 - 历史计划若只有旧字段，必须显示为 `legacy_learning_intent_unsupported` 或等价缺口。
 - 不得恢复 legacy fallback。
 - 人话：学习意图已经换成 `local_*`，旧字段不能再当兜底答案。
-
-### H1-H3 状态
-
-- H1：只读 / formal_candidate 证据用于准备职责接班。
-- H2：只做同方向辅助，不覆盖正式 held 主裁决，不改订单、仓位或训练面。
-- H3：已接 held 主裁决 owner，但当前固定为 `no_behavior_delta_owner_handoff`：只保留责任归属、候选动作和 dry-run 留痕，不改正式 `target_position / action_hint / signal_action / seat_action_mode / orders / positions`。
-- 历史订单生成后伪 apply 及其 contract 已退役并进入物理清理；不得再以 `all_held_signals`、单席或其他模式启用 H3 行为改写。未来如需 H3 真正改变 held 动作，必须另立订单生成前的单一行为源、全消费者迁移、同源隔离验证与正式签出，不能复用当前 owner handoff。
-
-### Step A-D 状态
-
-- Step A：边界和职责切分完成。
-- Step B：第 1-4 层只读 / 有界承接地基完成。
-- Step C：字段矩阵收口到 `step_c_field_matrix`；`selection_scores_raw` 只允许零行为清理。
-- Step D：证据包只作历史只读评审准备，不再新增第二张读板或正式接线开关。
-
-### 阶段 1-7 状态
-
-- 阶段 1-4：根因复核、分流、posterior/Bayes-Kelly、Team Gate 证据化已成为后续地基。
-- 阶段 5-6：文档、边界、门槛、契约已完成，但不等于允许无边界真钱发布。
-- 阶段 7：当前阶段已归档；后续只允许在明确新目标下另开独立工作流。
 
 ### 冻结字段和禁止误读
 
@@ -90,8 +62,8 @@
 - H3 扩大行为和 Team Gate 席位 / 风险硬线，都只能另开独立真钱工作流。
 - 旧流水追溯看 Git 历史、runtime JSON、正式 brief/review 和已落盘 reports；本文档不保存逐轮 Docker 命令和单次窗口数字。
 - 若说不清`谁生产、谁消费、谁受影响`，停止高影响编码。
-- 当前唯一允许探索的 observation 结构候选是 `d1_observation_v11_global_market_env_candidate`：它只压缩 v10.3 在 8 个 slot 重复的同日 16 个 raw MarketEnv facts，固定从第一个非补位 active slot 读取一次，维度由 597 降至 485。真实冻结 trend 输入已完成同日对齐审计与共同特征等价验证。v11 是 research-only，必须带 manifest/contract 位置与缺失留痕；schedule 必须位于 `runtime_data/tmp/`，显式传 `--allow-diagnostic-schedule`，并在 `__schedule_meta__` 同时声明 `diagnostic_only=true`、`research_only=true`，运行时才允许非正式 schema 训练。隔离 `formal-current` sidecar 仅在显式 research-only 请求、临时 registry override、以及 manifest 同时证明 research-only candidate 身份时才可加载 v11。正式 serving 继续只接纳 v10.3，任何正式 schema 晋级都须另行完成同窗双 seed formal compare 和独立迁移任务。
-- v11 的前提不是“字段来自同一市场表”，而是每个 active slot 在同一 `current_step` 真正处于同一交易日。训练侧现已在 MarketEnv 接合点按真实市场日历统一各 slot：停牌/缺失日只前填过去已知价格用于估值，强制 `volume=0` 并复用既有可交易性检查阻断成交；不得后填、伪造价格或用未来缺失筛股。每次变更后须以冻结真实输入及确定性 seat 抽样复验同日一致。该独立 observation 等价验证现已完成，v11 可用于 research-only 训练和隔离 sidecar；它仍不得影响正式 serving 或冠军，直到另行完成正式 schema 迁移。
+- `d1_observation_v11_global_market_env_candidate` 只压缩 v10.3 在 8 个 slot 重复的同日 16 个 raw MarketEnv facts，固定从第一个非补位 active slot 读取一次，维度由 597 降至 485。真实冻结输入已完成同日对齐审计与共同特征等价验证；2026-07-28 opportunistic 又完成同 selector、同 25d、同 20 万 equal-seat formal-current replay 的双 seed 结构性胜出，因此 v11 对 opportunistic 转为正式。stable、trend、explorer 仍使用 v10.3；它们若探索 v11，仍须使用 `runtime_data/tmp/` 显式 research-only schedule，不能借 opportunistic 的证据直接晋级。
+- v11 的前提不是“字段来自同一市场表”，而是每个 active slot 在同一 `current_step` 真正处于同一交易日。训练侧已在 MarketEnv 接合点按真实市场日历统一各 slot：停牌/缺失日只前填过去已知价格用于估值，强制 `volume=0` 并复用既有可交易性检查阻断成交；不得后填、伪造价格或用未来缺失筛股。每次变更后须以冻结真实输入及确定性 seat 抽样复验同日一致。正式训练与 serving 必须按 trader-aware 版本解析：opportunistic 接纳 v11 或 registry 中可回退的旧 v10；其他三席当前只接纳 v10。
 - 若只是在补说明、补清单、补读板，却不能产生代码行为、消费者迁移、输入输出调整、配置契约切换或测试验证，停止扩写材料。
 - 若要删除共享字段，必须先证明所有正式消费者已迁移，且 `target_position / action_hint / orders / positions` 等无差异 fixture 通过。
 

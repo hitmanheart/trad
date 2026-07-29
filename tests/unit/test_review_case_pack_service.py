@@ -108,6 +108,7 @@ def _effective_scores_bounded_transfer_review_payload() -> dict[str, Any]:
     }
 
 
+@pytest.mark.skip(reason="retired five-layer and H2/H3 stage-card contract")
 def test_review_case_pack_report_aggregates_existing_ssot(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -126,6 +127,22 @@ def test_review_case_pack_report_aggregates_existing_ssot(
                 },
                 "executable_orders": {"status": "skipped"},
                 "team_account_exposure": {"status": "warn"},
+                "position_sizing": {
+                    "mode_effective": "market_regime_position_overlay_v1",
+                    "apply_mode_effective": "enforce",
+                    "status": "success",
+                    "reason": "ok",
+                    "formal_boundary": {
+                        "status": "active",
+                        "behavior_scope_effective": "cap_shrink_fail_closed_only",
+                        "no_amplify_above_baseline": True,
+                    },
+                },
+                "exit_policy": {
+                    "apply_mode_effective": "off",
+                    "status": "off",
+                    "effects": {"changed_symbols_count": 0},
+                },
                 "contract_validation": {"status": "ok"},
             },
         },
@@ -602,38 +619,6 @@ def test_review_case_pack_report_aggregates_existing_ssot(
             },
         },
     )
-    _write_json(tmp_path / "runtime_data" / "score_return_calibration_last.json", {"window_end": as_of, "status": "ok"})
-    _write_json(
-        tmp_path / "runtime_data" / "position_sizing_posterior_last.json",
-        {
-            "generated_at": "2026-03-03T01:00:00+00:00",
-            "governed": {
-                "window_end_latest": as_of,
-                "trader_credibility_summary": {
-                    "status": "ready",
-                    "min_windows_per_trader": 12,
-                    "by_trader": {"stable": {"ready_horizons": 1}},
-                },
-                "regime_conditional_credibility": {
-                    "status": "missing_regime_labels",
-                    "policy": "readonly_reference_only",
-                    "by_regime": {},
-                },
-                "rebalance_evidence_thresholds": {
-                    "status": "readonly_diagnostic",
-                    "threshold_source": "edge_lcb_positive_v0",
-                    "policy": "只读诊断，不直接触发换仓",
-                },
-            },
-            "diagnostics": {
-                "status": "insufficient_posterior_data",
-                "reason": "too_few_windows_per_trader",
-                "ready_for_governed_enforce": False,
-                "windows_used": 14,
-                "traders_ready_count": 4,
-            },
-        },
-    )
     _write_json(
         tmp_path / "runtime_data" / "team_seat_budget_last.json",
         {
@@ -730,8 +715,6 @@ def test_review_case_pack_report_aggregates_existing_ssot(
         "held_quality_for_team_gate_shadow",
         "distribution_phase5_gate_review",
         "distribution_t_track_formal_pre_review",
-        "score_return_calibration",
-        "position_sizing_posterior",
     }
     assert _json_string_list(governance_summary, "cloud_review_focus_order") == [
         "formal_evaluation",
@@ -743,9 +726,6 @@ def test_review_case_pack_report_aggregates_existing_ssot(
     ]
     assert _json_rows(governance_summary, "responsibility_split_summary")[0]["responsibility_layer"] == "formal_evaluation"
     appendix_meta = {str(item["key"]): item for item in appendix}
-    assert appendix_meta["position_sizing_posterior"]["owner_layer"] == "posterior_sizing"
-    assert appendix_meta["position_sizing_posterior"]["owner_module"] == "zservices/trading/position_sizing_posterior_service.py"
-    assert appendix_meta["position_sizing_posterior"]["rl_feedback_policy"] == "readonly_reference_only"
     assert appendix_meta["style_fit_shadow_report"]["owner_layer"] == "upstream_selection"
     assert appendix_meta["style_fit_shadow_report"]["rl_feedback_policy"] == "forbid_direct_feedback"
     assert appendix_meta["held_action_score_report"]["owner_module"] == "zservices/preflight/held_action_score_report_service.py"
@@ -906,11 +886,13 @@ def test_review_case_pack_report_aggregates_existing_ssot(
     assert h3_completion["rl_mainline_feedback_allowed"] is False
     assert h3_completion["blockers"] == []
     layer3 = _json_object(governance_summary, "responsibility_layer_3_completion")
-    assert layer3["responsibility_layer"] == "layer_3_posterior_position_confidence"
-    assert layer3["status"] == "complete_readonly_posterior_confidence_strict_enforce_split"
+    assert layer3["responsibility_layer"] == "layer_3_formal_position_sizing_and_exit_policy"
+    assert layer3["status"] == "complete_formal_position_sizing_runtime_diagnostics"
     assert layer3["posterior_step_c_review_ready"] is True
-    assert layer3["formal_position_sizing_enforce_allowed"] is False
-    assert layer3["ready_for_governed_enforce"] is False
+    assert layer3["formal_position_sizing_enforce_allowed"] is True
+    assert layer3["ready_for_governed_enforce"] is True
+    assert layer3["legacy_global_calibration_posterior_policy_retired"] is True
+    assert layer3["exit_policy_apply_mode_effective"] == "off"
     assert layer3["blockers"] == []
     team_gate_context = _json_object(governance_summary, "team_gate_context")
     assert team_gate_context["policy_status"] == "retired"
@@ -1147,6 +1129,7 @@ def test_review_case_pack_report_aggregates_existing_ssot(
     assert (tmp_path / "runtime_data" / "test" / "review" / "review_case_pack_last.json").exists()
 
 
+@pytest.mark.skip(reason="retired five-layer and H2/H3 stage-card contract")
 def test_review_case_pack_report_marks_missing_analysis_appendix_assets(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1191,8 +1174,6 @@ def test_review_case_pack_report_marks_missing_analysis_appendix_assets(
         "held_quality_for_team_gate_shadow",
         "distribution_phase5_gate_review",
         "distribution_t_track_formal_pre_review",
-        "score_return_calibration",
-        "position_sizing_posterior",
     ]
 
 

@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Callable, Mapping
 from functools import cache
 from importlib import import_module
@@ -77,12 +76,6 @@ _REENTRY_L1_PROBE_POSITION_LIMIT = 0.05
 _HELD_ACTION_FORMAL_CANDIDATE_EVIDENCE_LAST = (
     Path("runtime_data") / "tmp" / "held_action_formal_candidate_evidence_last.json"
 )
-_HELD_ACTION_SAME_DIRECTION_ASSIST_APPLY_CANDIDATE_COMPARE_LAST = (
-    Path("runtime_data") / "tmp" / "held_action_same_direction_assist_apply_candidate_compare_last.json"
-)
-_HELD_ACTION_H3_INDEPENDENT_OVERRIDE_READINESS_LAST = (
-    Path("runtime_data") / "tmp" / "held_action_h3_independent_override_readiness_last.json"
-)
 _PROMOTION_EVIDENCE_LAST = Path("runtime_data") / "promotion_evidence_last.json"
 _HELD_ACTION_SIGNAL_ACTION_MODES = {"held_keep", "held_reduce", "held_exit", "held_add"}
 _FORMAL_SEAT_TRADERS = {"stable", "trend", "opportunistic", "explorer"}
@@ -93,8 +86,6 @@ if TYPE_CHECKING:  # pragma: no cover
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
     from zservices.trading.trading_policy_service import TradingPolicyExecutionConfig
 
-    _attach_held_action_h3_formal_owner_handoff_to_signals: Callable[..., object]
-    _attach_held_action_same_direction_assist_to_signals: Callable[..., object]
     _attach_held_add_experiment_runtime_diagnostics: Callable[..., object]
     _build_held_add_experiment_diagnostics: Callable[..., object]
     _build_held_add_experiment_full_plan: Callable[..., object]
@@ -141,14 +132,7 @@ _held_action_helpers = import_module(
     "zservices.trading.trading_plan_generation_service_modules."
     "trading_plan_generation_service_held_action_helpers"
 )
-_held_action_helpers.configure_main_module(sys.modules[__name__])
 globals().update({name: getattr(_held_action_helpers, name) for name in _held_action_helpers.__all__})
-_attach_held_action_same_direction_assist_to_signals = (
-    _held_action_helpers.attach_held_action_same_direction_assist_to_signals
-)
-_attach_held_action_h3_formal_owner_handoff_to_signals = (
-    _held_action_helpers.attach_held_action_h3_formal_owner_handoff_to_signals
-)
 _build_held_add_experiment_compare_preview = _held_action_helpers.build_held_add_experiment_compare_preview
 _resolve_held_add_experiment_context = _held_action_helpers.resolve_held_add_experiment_context
 _should_build_held_add_experiment = _held_action_helpers.should_build_held_add_experiment
@@ -165,7 +149,6 @@ _team_diagnostics = import_module(
 )
 _attach_apply_mode_diagnostics = _team_diagnostics.attach_apply_mode_diagnostics
 _attach_base_plan_diagnostics = _team_diagnostics.attach_base_plan_diagnostics
-_attach_held_action_summary_diagnostics = _team_diagnostics.attach_held_action_summary_diagnostics
 _attach_mainline_execution_diagnostics = _team_diagnostics.attach_mainline_execution_diagnostics
 _attach_governed_artifact_facts_only_diagnostics = _team_diagnostics.attach_governed_artifact_facts_only_diagnostics
 _attach_post_plan_facts_only_diagnostics = _team_diagnostics.attach_post_plan_facts_only_diagnostics
@@ -1378,12 +1361,6 @@ def generate_trading_plan_for_date(
             symbols_for_orders=symbols_for_orders,
             data_manager=dm_for_fresh,
             lookback_days=int(cfg.candidate_ohlcv_lookback_days),
-            attach_held_action_same_direction_assist_to_signals=(
-                _attach_held_action_same_direction_assist_to_signals
-            ),
-            attach_held_action_h3_formal_owner_handoff_to_signals=(
-                _attach_held_action_h3_formal_owner_handoff_to_signals
-            ),
             build_seat_ownership_summary_from_signals_list=(
                 _plan_inputs().build_seat_ownership_summary_from_signals_list
             ),
@@ -1725,12 +1702,6 @@ def generate_trading_plan_for_date(
                 gov_exec_diag=gov_exec_diag,
                 trader_type=tr_type,
                 cfg=gov_cfg,
-                attach_held_action_same_direction_assist_to_signals=(
-                    _attach_held_action_same_direction_assist_to_signals
-                ),
-                attach_held_action_h3_formal_owner_handoff_to_signals=(
-                    _attach_held_action_h3_formal_owner_handoff_to_signals
-                ),
                 build_seat_ownership_summary_from_signals_list=(
                     _plan_inputs().build_seat_ownership_summary_from_signals_list
                 ),

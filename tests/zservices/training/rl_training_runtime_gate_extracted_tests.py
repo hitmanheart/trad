@@ -58,11 +58,14 @@ def _relative_consensus_context(
     prior_seed: int = 101,
     current_seed: int = 102,
     account_snapshot_root: str = "/tmp/paired-account",
+    account_seed_content_digest: str = "paired-account-v1",
 ) -> dict[str, object]:
     prior = _relative_consensus_summary(total_return=-0.04, rolling20=-0.03, max_drawdown=-0.10)
     prior["formal_reference_eval"] = {
         "status": "executed",
         "account_snapshot_root": account_snapshot_root,
+        "account_seed_content_digest": account_seed_content_digest,
+        "selector_snapshot_content_digest": "selector-v1",
     }
     return {
         "prior": {
@@ -110,7 +113,9 @@ def test_model_gate_allows_two_seed_formal_relative_consensus_when_absolute_scor
     challenger = _relative_consensus_summary(total_return=-0.035, rolling20=-0.04, max_drawdown=-0.10)
     challenger["formal_reference_eval"] = {
         "status": "executed",
-        "account_snapshot_root": "/tmp/paired-account",
+        "account_snapshot_root": "/tmp/current-run-copy",
+        "account_seed_content_digest": "paired-account-v1",
+        "selector_snapshot_content_digest": "selector-v1",
     }
     incumbent = _relative_consensus_summary(total_return=-0.05, rolling20=-0.05, max_drawdown=-0.09)
     decision = _apply_training_model_gate(
@@ -164,6 +169,8 @@ def test_model_gate_rejects_relative_consensus_when_paired_account_snapshot_diff
     challenger["formal_reference_eval"] = {
         "status": "executed",
         "account_snapshot_root": "/tmp/different-account",
+        "account_seed_content_digest": "different-account-v2",
+        "selector_snapshot_content_digest": "selector-v1",
     }
     incumbent = _relative_consensus_summary(total_return=-0.05, rolling20=-0.05, max_drawdown=-0.09)
     decision = _apply_training_model_gate(
@@ -185,6 +192,8 @@ def test_model_gate_rejects_relative_consensus_when_repeat_seed_is_not_independe
     challenger["formal_reference_eval"] = {
         "status": "executed",
         "account_snapshot_root": "/tmp/paired-account",
+        "account_seed_content_digest": "paired-account-v1",
+        "selector_snapshot_content_digest": "selector-v1",
     }
     incumbent = _relative_consensus_summary(total_return=-0.05, rolling20=-0.05, max_drawdown=-0.09)
     decision = _apply_training_model_gate(

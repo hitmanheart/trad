@@ -880,6 +880,38 @@ def test_build_trader_plan_context_keeps_reward_candidate_pack_metadata_v2a() ->
     assert repeat_plan[0]["extra_metadata"]["optimization_pack_id"] == "opportunistic_reward_regression_v2a"
 
 
+def test_build_trader_plan_context_single_seed_reward_candidate_forbids_registry_write() -> None:
+    args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
+    cfg = {
+        "window_days": 80,
+        "formal_repeat_runs": 1,
+        "repeat_seed_stride": 1,
+        "formal_repeat_selection_mode": "same_pool",
+        "optimization_lane": "reward_candidate",
+        "optimization_pack_id": "stable_nonrisk_reduce_continuity_candidate_v1",
+        "stage1_timesteps": 50000,
+        "stage2_timesteps": 20000,
+    }
+
+    meta, planned, repeat_plan = _build_trader_plan_context(
+        trader_type="stable",
+        cfg=cfg,
+        args=args,
+        mode="formal",
+        batch_id="batch_single_seed_reward_candidate",
+        as_of_date="2026-07-22",
+        reuse_selection_map={"stable": "rl_stable_incumbent"},
+        compare_baseline_map={"stable": "rl_stable_incumbent"},
+    )
+
+    reason = "reward_candidate_requires_cross_seed_confirmation"
+    assert meta["registry_write_enabled"] is False
+    assert meta["registry_write_disabled_reason"] == reason
+    assert planned["meta"]["registry_write_enabled"] is False
+    assert repeat_plan[0]["extra_metadata"]["registry_write_enabled"] is False
+    assert repeat_plan[0]["extra_metadata"]["registry_write_disabled_reason"] == reason
+
+
 def test_trigger_training_post_eval_cloud_review_for_batch_uses_batch_signature(monkeypatch) -> None:
     captured: dict[str, object] = {}
 

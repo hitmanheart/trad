@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from share.contracts.model_version_contracts import get_formal_rl_observation_schema_version
 from zservices.training.rl_training_runtime import _ALGO_OVERRIDE_ALLOWED_KEYS, _select_algo
 from zservices.training.rl_training_runtime_data import _build_curriculum_window_plan
 from zservices.training.rl_training_runtime_metadata import _resolve_fine_selection_policy
@@ -59,6 +60,15 @@ def test_regular_schedule_disables_automatic_rl_training_by_default() -> None:
         node = schedule.get(trader) if isinstance(schedule, dict) else {}
         assert isinstance(node, dict)
         assert node.get("enabled") is False, f"{trader} automatic RL training must stay disabled by default"
+
+
+def test_regular_schedule_uses_trader_aware_formal_observation_schema() -> None:
+    schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
+
+    for trader in ("stable", "trend", "opportunistic", "explorer"):
+        node = schedule.get(trader) if isinstance(schedule, dict) else {}
+        assert isinstance(node, dict)
+        assert node.get("observation_schema_version") == get_formal_rl_observation_schema_version(trader)
 
 
 def test_regular_schedule_does_not_carry_vector_env_switches() -> None:

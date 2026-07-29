@@ -131,20 +131,6 @@ def test_changed_files_hygiene_gate_allows_print_in_changed_root_submit_tool(mon
     assert gate.main([]) == 0
 
 
-def test_changed_files_hygiene_gate_allows_print_in_changed_root_compare_tool(monkeypatch) -> None:
-    monkeypatch.setattr(
-        gate,
-        "_resolve_changed_python_files",
-        lambda **_: ["tools/run_light_formal_vs_raw_compare_standard.py"],
-    )
-    monkeypatch.setattr(
-        gate,
-        "_run_ruff_for_files",
-        lambda **_: ["tools/run_light_formal_vs_raw_compare_standard.py:8:5: T201 `print` found"],
-    )
-    assert gate.main([]) == 0
-
-
 def test_changed_files_hygiene_gate_allows_print_in_changed_research_tool(monkeypatch) -> None:
     monkeypatch.setattr(
         gate,

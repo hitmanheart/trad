@@ -20,6 +20,30 @@ def _require_mapping(value: object) -> dict[str, object]:
     return {key: item for key, item in value.items() if isinstance(key, str)}
 
 
+def test_paper_diagnostics_keeps_legacy_valid_decision_coverage_unknown() -> None:
+    from zservices.trading.held_action_replay_sandbox_service import (
+        _build_paper_diagnostics_summary,
+    )
+
+    summary = _build_paper_diagnostics_summary(
+        {
+            "status": "ok",
+            "inputs": {},
+            "result": {
+                "execution_diagnostics": {
+                    "signals_window": {
+                        "days_total": 25,
+                        "days_with_any_signal": 25,
+                    }
+                }
+            },
+        }
+    )
+
+    assert summary["signals_days_with_any_signal"] == 25
+    assert summary["signals_days_with_valid_decision"] is None
+
+
 def test_build_isolated_account_snapshots_from_portfolio_history_writes_history_and_last(tmp_path: Path) -> None:
     from zservices.trading.held_action_replay_sandbox_service import (
         build_isolated_account_snapshots_from_portfolio_history,

@@ -54,13 +54,13 @@ def test_quality_governance_report_matches_current_mypy_gate_modes() -> None:
     assert mypy["production_strict_island_count"] >= 66
     assert mypy["production_strict_island_minimum"] == 66
     assert mypy["production_strict_island_no_regression"] is True
-    assert mypy["production_true_strict_count"] == 619
+    assert mypy["production_true_strict_count"] == 604
     assert mypy["ci_production_true_strict_mode"] == "hard_gate"
     assert mypy["local_default_strict_module_count"] >= 3
     assert "share.contracts.*" in mypy["local_default_strict_modules"]
     assert "zservices.preflight.*" in mypy["local_default_strict_modules"]
     assert "zservices.training.*" in mypy["local_default_strict_modules"]
-    assert "tools/cleanup_rl_training_artifacts.py" in mypy["production_true_strict_files"]
+    assert "tools/cleanup_model_assets.py" in mypy["production_true_strict_files"]
     assert "tools/diagnostics/formal_fallback_inventory.py" in mypy["production_true_strict_files"]
     assert "tools/optuna_research_runtime_helpers.py" in mypy["production_true_strict_files"]
     assert "tools/rl_manual_compat_registry_helpers.py" in mypy["production_true_strict_files"]
@@ -118,8 +118,7 @@ def test_quality_governance_report_matches_current_mypy_gate_modes() -> None:
     assert "tools/diagnostics/build_cloud_review_payload.py" in mypy["production_true_strict_files"]
     assert "tools/diagnostics/build_cognitive_asset_manifest.py" in mypy["production_true_strict_files"]
     assert "tools/diagnostics/build_held_action_formal_candidate_evidence.py" in mypy["production_true_strict_files"]
-    assert "tools/diagnostics/build_raw_trader_plan_adapter_smoke.py" in mypy["production_true_strict_files"]
-    assert "tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py" in mypy["production_true_strict_files"]
+    assert "tools/diagnostics/build_local_intent_shadow_plan_sandbox.py" in mypy["production_true_strict_files"]
     assert "tools/diagnostics/build_selection_score_saturation_diagnostics.py" in mypy[
         "production_true_strict_files"
     ]
@@ -160,10 +159,8 @@ def test_quality_governance_report_matches_current_mypy_gate_modes() -> None:
     assert "zservices/preflight/distribution_phase5_gate_review_service.py" in mypy["production_true_strict_files"]
     assert "zservices/preflight/distribution_t_track_formal_pre_review_service.py" in mypy["production_true_strict_files"]
     assert "zservices/preflight/cloud_review_payload_service.py" in mypy["production_true_strict_files"]
-    assert "zservices/preflight/fix_jiaqiang_stage1_rootcause_service.py" in mypy["production_true_strict_files"]
     assert "zservices/preflight/profit_path_diagnostics_service.py" in mypy["production_true_strict_files"]
     assert "zservices/preflight/rl_attribution_service.py" in mypy["production_true_strict_files"]
-    assert "zservices/preflight/rl_step_c_system_review_service.py" in mypy["production_true_strict_files"]
     assert "zservices/preflight/review_case_pack_service.py" in mypy["production_true_strict_files"]
     assert "zservices/preflight/review_memory_service.py" in mypy["production_true_strict_files"]
     assert "zservices/preflight/style_fit_shadow_report_service.py" in mypy["production_true_strict_files"]
@@ -172,15 +169,7 @@ def test_quality_governance_report_matches_current_mypy_gate_modes() -> None:
     assert "zservices/preflight/theme_structure_research_readout_service.py" in mypy["production_true_strict_files"]
     assert "zservices/preflight/trading_plan_briefing_helpers.py" in mypy["production_true_strict_files"]
     assert "zservices/preflight/weekly_governance_review_service.py" in mypy["production_true_strict_files"]
-    assert (
-        "zservices/preflight/held_action_same_direction_assist_apply_candidate_compare_service.py"
-        in mypy["production_true_strict_files"]
-    )
     assert "zservices/preflight/held_action_formal_candidate_evidence_service.py" in mypy["production_true_strict_files"]
-    assert (
-        "zservices/preflight/held_action_h3_independent_override_readiness_service.py"
-        in mypy["production_true_strict_files"]
-    )
     assert "zservices/preflight/held_action_score_report_service.py" in mypy["production_true_strict_files"]
     assert "zservices/trading/stock_selector_auto_promotion_service.py" in mypy["production_true_strict_files"]
     assert "zservices/trading/team_seat_budget_snapshot_service.py" in mypy["production_true_strict_files"]
@@ -364,7 +353,6 @@ def test_quality_governance_report_matches_current_mypy_gate_modes() -> None:
     assert "tools/diagnostics/show_rl_optuna_batch_progress.py" in mypy["production_true_strict_files"]
     assert "tools/diagnostics/weekly_governance_review.py" in mypy["production_true_strict_files"]
     assert "tools/run_production_aligned_replay.py" in mypy["production_true_strict_files"]
-    assert "tools/refresh_bayes_evidence_closure.py" in mypy["production_true_strict_files"]
     assert "tools/build_stock_selection_quality_snapshot.py" in mypy["production_true_strict_files"]
     assert "tools/train_stock_selection_lgbm_ranker_ssot_p0.py" in mypy["production_true_strict_files"]
     assert "zui/models/catalog_ui_data_model.py" in mypy["production_true_strict_files"]
@@ -445,7 +433,7 @@ def test_quality_governance_cli_summary_is_machine_readable(capsys) -> None:
     assert payload["mypy_ci_semantics"] == "strict_island_gate"
     assert payload["mypy_production_strict_island_count"] >= 66
     assert payload["mypy_production_strict_no_regression"] is True
-    assert payload["mypy_production_true_strict_count"] == 619
+    assert payload["mypy_production_true_strict_count"] == 604
     assert payload["mypy_production_true_strict_in_ci"] is True
     assert payload["mypy_production_true_strict_mode"] == "hard_gate"
     assert payload["mutation_profile_count"] >= 4
@@ -528,17 +516,11 @@ def test_quality_governance_cli_prints_mypy_production_strict_command(capsys) ->
     assert "zservices/preflight/distribution_t_track_long_window_eval_service.py" in out
     assert "zservices/preflight/evidence_chain_freshness_service.py" in out
     assert "zservices/preflight/evaluation_asset_manifest_service.py" in out
-    assert "zservices/preflight/fix_jiaqiang_stage1_rootcause_service.py" in out
     assert "zservices/preflight/formal_evidence_summary_core_compacts.py" in out
     assert "zservices/preflight/formal_evidence_summary_held_action.py" in out
-    assert "zservices/preflight/formal_evidence_summary_layers.py" in out
     assert "zservices/preflight/formal_evidence_summary_payload.py" in out
     assert "zservices/preflight/formal_evidence_summary_profit.py" in out
-    assert "zservices/preflight/formal_evidence_summary_rl_mainline_io.py" in out
-    assert "zservices/preflight/formal_evidence_summary_rl_migration.py" in out
     assert "zservices/preflight/formal_evidence_summary_service.py" in out
-    assert "zservices/preflight/formal_evidence_summary_step_c_contracts.py" in out
-    assert "zservices/preflight/formal_evidence_summary_step_c.py" in out
     assert "zservices/preflight/formal_evidence_summary_team_gate.py" in out
     assert "zservices/preflight/formal_evidence_summary_utils.py" in out
     assert "zservices/preflight/local_data_coverage_service.py" in out
@@ -556,7 +538,6 @@ def test_quality_governance_cli_prints_mypy_production_strict_command(capsys) ->
     assert "zservices/preflight/structure_intent_phase1a_probe_service.py" in out
     assert "zservices/preflight/strategy_quality_service.py" in out
     assert "zservices/preflight/structure_intent_research_readout_service.py" in out
-    assert "zservices/preflight/weekly_evidence_progress_service.py" in out
     assert "zservices/preflight/weekly_governance_review_service.py" in out
     assert "zservices/preflight/weekly_s1_s3_readonly_probe_service.py" in out
     assert "zservices/preflight/cache_governance_inventory_service.py" in out
@@ -609,7 +590,7 @@ def test_quality_governance_cli_prints_mypy_production_strict_command(capsys) ->
     assert "zservices/training/rl_training_runtime_training_setup_helpers.py" in out
     assert "zservices/training/rl_training_runtime_registry.py" in out
     assert "zservices/jobs/data_update_scheduler/task_defs.py" in out
-    assert "tools/cleanup_rl_training_artifacts.py" in out
+    assert "tools/cleanup_model_assets.py" in out
     assert "tools/diagnostics/formal_fallback_inventory.py" in out
     assert "tools/optuna_research_runtime_helpers.py" in out
     assert "zui/pages/trading_plan_page_modules/trading_plan_page_seat_state_readouts.py" in out

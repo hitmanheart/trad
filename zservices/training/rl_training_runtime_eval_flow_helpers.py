@@ -1491,7 +1491,6 @@ def _execute_formal_reference_eval_sidecar_impl(
             evaluation_seat_allocation_mode=str(
                 request_payload.get("evaluation_seat_allocation_mode") or "equal_seat"
             ),
-            readonly_candidate_shadow_field=str(request_payload.get("readonly_candidate_shadow_field") or "off"),
             research_experiment_flags=_dict_value(request_payload, "research_experiment_flags"),
             trading_policy_override_path=str(request_payload.get("trading_policy_override_path") or ""),
             current_incumbents_snapshot_override_path=str(
@@ -1584,6 +1583,10 @@ def _execute_formal_reference_eval_sidecar_impl(
     candidate_trajectory = (
         dict(candidate_trajectory_raw) if isinstance(candidate_trajectory_raw, dict) else {}
     )
+    replay_results = _dict_value(replay_report, "results")
+    frozen_replay_inputs = _dict_value(replay_results, "frozen_replay_input_digests")
+    selector_snapshot_digest = _dict_value(frozen_replay_inputs, "selector_snapshot")
+    account_seed_digest = _dict_value(frozen_replay_inputs, "account_seed")
     formal_reference_eval: JsonDict = {
         "status": "executed",
         "reason": "formal_reference_replay_completed",
@@ -1595,6 +1598,10 @@ def _execute_formal_reference_eval_sidecar_impl(
         "effective_plan_root": str(_dict_value(replay_report, "results").get("effective_plan_root") or ""),
         "fairness_window_qualification": dict(fairness_window_qualification or {}),
         "account_snapshot_root": str(request_payload.get("account_snapshot_root") or ""),
+        "selector_snapshot_content_digest": str(
+            selector_snapshot_digest.get("content_digest") or ""
+        ),
+        "account_seed_content_digest": str(account_seed_digest.get("content_digest") or ""),
         "runtime_channel": str(request_payload.get("runtime_channel") or ""),
         "trajectory_artifact": dict(candidate_trajectory),
     }
@@ -1667,6 +1674,16 @@ def _execute_formal_reference_eval_sidecar_impl(
     incumbent_trajectory = (
         dict(incumbent_trajectory_raw) if isinstance(incumbent_trajectory_raw, dict) else {}
     )
+    incumbent_replay_results = _dict_value(incumbent_replay_report, "results")
+    incumbent_frozen_replay_inputs = _dict_value(
+        incumbent_replay_results, "frozen_replay_input_digests"
+    )
+    incumbent_selector_snapshot_digest = _dict_value(
+        incumbent_frozen_replay_inputs, "selector_snapshot"
+    )
+    incumbent_account_seed_digest = _dict_value(
+        incumbent_frozen_replay_inputs, "account_seed"
+    )
     incumbent_formal_reference_eval: JsonDict = {
         "status": "executed",
         "reason": "formal_reference_incumbent_replay_completed",
@@ -1680,6 +1697,12 @@ def _execute_formal_reference_eval_sidecar_impl(
         ),
         "fairness_window_qualification": dict(incumbent_fairness_window_qualification or {}),
         "account_snapshot_root": str(request_payload.get("account_snapshot_root") or ""),
+        "selector_snapshot_content_digest": str(
+            incumbent_selector_snapshot_digest.get("content_digest") or ""
+        ),
+        "account_seed_content_digest": str(
+            incumbent_account_seed_digest.get("content_digest") or ""
+        ),
         "runtime_channel": str(request_payload.get("incumbent_runtime_channel") or ""),
         "trajectory_artifact": dict(incumbent_trajectory),
         "compare_window_end": str(incumbent_window_end),
@@ -1864,6 +1887,7 @@ def run_eval_once(
             )
             obs, _reward, terminated, truncated, info = env_eval.step(action)
             if isinstance(info, dict):
+                reward_values = np.asarray(_reward, dtype=np.float64).reshape(-1)
                 step_non_hold, step_executed_trade, step_traded_symbols = _record_eval_step_info_diagnostics(
                     info=info,
                     action_ids=list(action_ids),
@@ -1875,7 +1899,7 @@ def run_eval_once(
                     trade_diag=trade_diag,
                     fee_diag=fee_diag,
                     reward_step_state=reward_step_state,
-                    reward_value=float(_reward),
+                    reward_value=float(reward_values[0]) if reward_values.size else 0.0,
                     action_space_family=str(step_info_diagnostics_context["action_space_family"]),
                     bucket_action_space_family_id=str(
                         step_info_diagnostics_context["bucket_action_space_family_id"]

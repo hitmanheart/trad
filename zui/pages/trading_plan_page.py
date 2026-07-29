@@ -722,11 +722,15 @@ def _build_trader_weight_rows(
         perf = _as_dict(performance.get(trader))
         if perf:
             evidence_status = str(perf.get("effective_25d_evidence_status") or "ok").strip().lower()
-            decision_days = _to_float_or_none(
-                perf.get("days_with_valid_decision", perf.get("days_with_any_signal"))
-            )
+            decision_days = _to_float_or_none(perf.get("days_with_valid_decision"))
+            if decision_days is None:
+                evidence_status = "rebuild_required"
             if evidence_status != "ok":
-                evidence_hint = "证据不足"
+                evidence_hint = (
+                    "需重建（旧报告缺有效决策字段）"
+                    if decision_days is None
+                    else "证据不足"
+                )
                 if decision_days is not None:
                     evidence_hint += f"（{int(decision_days)}/25有效决策日）"
                 row.update(
@@ -735,7 +739,7 @@ def _build_trader_weight_rows(
                         "25d回撤": "-",
                         "25d胜率": "-",
                         "25d交易数": None,
-                        "训练提醒": evidence_hint,
+                        "评估状态": evidence_hint,
                     }
                 )
                 rows.append(row)
@@ -750,29 +754,30 @@ def _build_trader_weight_rows(
                     "25d回撤": _format_ratio_metric(max_drawdown),
                     "25d胜率": _format_ratio_metric(win_rate),
                     "25d交易数": int(trade_count) if trade_count is not None else None,
-                    "训练提醒": "收益<10%，建议训练/诊断" if total_return is not None and total_return < 0.10 else "",
+                    "评估状态": "证据有效",
                 }
             )
         rows.append(row)
     return rows
 
 
-def _style_training_alert_rows(rows: JsonRows) -> pd.DataFrame | Styler:
+def _style_fair25d_evidence_rows(rows: JsonRows) -> pd.DataFrame | Styler:
     df = pd.DataFrame(rows)
-    if df.empty or "训练提醒" not in df.columns:
+    if df.empty or "评估状态" not in df.columns:
         return df
 
     def _style_alert(value: object) -> str:
-        return "color: #dc2626; font-weight: 700;" if str(value or "").strip() else ""
+        text = str(value or "").strip()
+        return "color: #dc2626; font-weight: 700;" if text and text != "证据有效" else ""
 
     styler = df.style
     if hasattr(styler, "map"):
-        return styler.map(_style_alert, subset=["训练提醒"])
+        return styler.map(_style_alert, subset=["评估状态"])
     applymap = getattr(styler, "applymap", None)
     if callable(applymap):
         return cast(_StylerApplyMap, applymap)(
             _style_alert,
-            subset=["训练提醒"],
+            subset=["评估状态"],
         )
     return styler
 
@@ -854,39 +859,44 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
         if not window_end:
             window_end = str(result.get("window_end") or "")
         if not metrics:
+            valid_decision_days = evidence.get("days_with_valid_decision")
             by_trader[trader] = {
-                "effective_25d_evidence_status": str(evidence.get("status") or "missing"),
-                "days_with_any_signal": evidence.get("days_with_any_signal"),
-                "days_with_valid_decision": evidence.get(
-                    "days_with_valid_decision", evidence.get("days_with_any_signal")
+                "effective_25d_evidence_status": (
+                    str(evidence.get("status") or "missing")
+                    if valid_decision_days is not None
+                    else "rebuild_required"
                 ),
+                "days_with_any_signal": evidence.get("days_with_any_signal"),
+                "days_with_non_hold_action": evidence.get(
+                    "days_with_non_hold_action", evidence.get("days_with_any_signal")
+                ),
+                "days_with_valid_decision": valid_decision_days,
             }
             continue
+        valid_decision_days = evidence.get("days_with_valid_decision")
         by_trader[trader] = {
             "total_return": metrics.get("total_return"),
             "max_drawdown": metrics.get("max_drawdown"),
             "win_rate": metrics.get("win_rate"),
             "sharpe_ratio": metrics.get("sharpe_ratio"),
             "trade_count": metrics.get("trade_count"),
-            "effective_25d_evidence_status": str(evidence.get("status") or "ok"),
-            "days_with_any_signal": evidence.get("days_with_any_signal"),
-            "days_with_valid_decision": evidence.get(
-                "days_with_valid_decision", evidence.get("days_with_any_signal")
+            "effective_25d_evidence_status": (
+                str(evidence.get("status") or "ok")
+                if valid_decision_days is not None
+                else "rebuild_required"
             ),
+            "days_with_any_signal": evidence.get("days_with_any_signal"),
+            "days_with_non_hold_action": evidence.get(
+                "days_with_non_hold_action", evidence.get("days_with_any_signal")
+            ),
+            "days_with_valid_decision": valid_decision_days,
         }
-    alerts = [
-        trader
-        for trader, perf in by_trader.items()
-        if (value := _to_float_or_none(_as_dict(perf).get("total_return"))) is not None and value < 0.10
-    ]
     return {
         "status": "ok" if by_trader else "missing",
         "window_start": window_start,
         "window_end": window_end,
         "generated_at": str(payload.get("generated_at") or ""),
         "by_trader": by_trader,
-        "low_return_threshold": 0.10,
-        "low_return_traders": alerts,
     }
 
 
@@ -2721,7 +2731,11 @@ class TradingPlanPage(ZBasePage):
                 f"更新：{_display_text_or_dash(latest.get('generated_at'))}",
             ]
             st.caption("最新 SSOT 权重（" + "；".join(latest_parts) + "）")
-            st.dataframe(_style_training_alert_rows(_as_dict_rows(latest_rows)), use_container_width=True, hide_index=True)
+            st.dataframe(
+                _style_fair25d_evidence_rows(_as_dict_rows(latest_rows)),
+                use_container_width=True,
+                hide_index=True,
+            )
         else:
             plan_rows = _as_dict_rows(readout.get("plan_rows"))
             if plan_rows:

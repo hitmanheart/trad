@@ -75,6 +75,31 @@ class _InitializableSymbolService(Protocol):
     def initialize(self) -> None: ...
 
 
+class _HistoricalStockPoolManager(Protocol):
+    is_initialized: bool
+
+    def initialize(self) -> None: ...
+
+    def build_stock_pool(self, *, as_of_date: str | None = None) -> DataFrame: ...
+
+    def _get_unified_stock_daily_dir(self) -> Path: ...
+
+    def _list_snapshot_files(
+        self,
+        *,
+        directory: Path,
+        suffix: str,
+        end_yyyymmdd: str,
+    ) -> list[Path]: ...
+
+    def _compute_local_market_features(
+        self,
+        *,
+        symbols: list[str],
+        as_of_yyyymmdd: str,
+    ) -> DataFrame: ...
+
+
 RECOVERABLE_TEAM_GATE_COMPARE_EXCEPTIONS = (
     RuntimeError,
     OSError,
@@ -232,7 +257,7 @@ class _SelectionRunnerContext:
     universe: list[str]
     data_manager: _MarketDataManager
     stock_pool: DataFrame | None
-    stock_pool_manager: object | None
+    stock_pool_manager: _HistoricalStockPoolManager | None
     stock_pool_by_as_of: dict[str, DataFrame]
     stock_pool_source_by_as_of: dict[str, str]
     selector_cache: JsonDict
@@ -315,11 +340,11 @@ def _build_selection_runner_context(
     data_manager = dm_factory.get_instance(source="local")
 
     stock_pool = None
-    stock_pool_manager: object | None = None
+    stock_pool_manager: _HistoricalStockPoolManager | None = None
     try:
         factory = _get_stock_pool_factory(stock_pool_factory)
         spm = factory.get_stock_pool_manager(config_manager=None)
-        stock_pool_manager = spm
+        stock_pool_manager = cast(_HistoricalStockPoolManager, spm)
         if not spm.is_initialized:
             spm.initialize()
         if not universe:
@@ -387,7 +412,7 @@ def _resolve_stock_pool_for_as_of(
     *,
     runner_ctx: _SelectionRunnerContext,
     as_of_date: str,
-) -> object | None:
+) -> DataFrame | None:
     """Build one point-in-time Layer-1 pool per replay day, then reuse it per seat."""
     key = str(as_of_date)
     cached = runner_ctx.stock_pool_by_as_of.get(key)
@@ -396,7 +421,7 @@ def _resolve_stock_pool_for_as_of(
     build_pool = getattr(runner_ctx.stock_pool_manager, "build_stock_pool", None)
     if not callable(build_pool):
         return None
-    stock_pool = build_pool(as_of_date=key)
+    stock_pool = cast("DataFrame", build_pool(as_of_date=key))
     runner_ctx.stock_pool_by_as_of[key] = stock_pool
     source_by_as_of = getattr(runner_ctx, "stock_pool_source_by_as_of", None)
     if isinstance(source_by_as_of, dict):
@@ -408,7 +433,7 @@ def _build_historical_replay_stock_pool(
     *,
     runner_ctx: _SelectionRunnerContext,
     as_of_date: str,
-) -> tuple[object | None, JsonDict]:
+) -> tuple[DataFrame | None, JsonDict]:
     """Rebuild a missing historical Layer-1 pool from date-aligned raw facts only."""
     try:
         import pandas as pd
@@ -591,6 +616,12 @@ def _run_sl_selection(
                 return {
                     "success": False,
                     "error": str(historical_pool_diag.get("reason") or "historical_pool_unavailable"),
+                    "selected_symbols": [],
+                }
+            if stock_pool is None:
+                return {
+                    "success": False,
+                    "error": "historical_pool_missing_after_ok",
                     "selected_symbols": [],
                 }
             stock_pool_source = str(historical_pool_diag.get("source") or stock_pool_source)
@@ -1654,6 +1685,7 @@ def _build_inputs_payload(
     request_source: str | None,
     request_purpose: str | None,
     request_preset: str | None,
+    offline_eval_report_path: str | None,
 ) -> JsonDict:
     return {
         "sandbox_root": str(sandbox),
@@ -1671,6 +1703,7 @@ def _build_inputs_payload(
         "request_source": str(request_source or "").strip() or None,
         "request_purpose": str(request_purpose or "").strip() or None,
         "request_preset": str(request_preset or "").strip() or None,
+        "offline_eval_report_path": str(offline_eval_report_path or "").strip() or None,
         "facts_only": True,
     }
 
@@ -1929,9 +1962,10 @@ def _build_decision_fast_report(
     )
 
     focus_trader = _resolve_focus_trader(trader_types=trader_types, request_preset=request_preset)
+    explicit_report_path = str(inputs_payload.get("offline_eval_report_path") or "").strip()
     cfg = TradingPlanGenerationConfig(
-        offline_eval_report_path="runtime_data/trading_plan_offline_eval_last.json",
-        offline_eval_horizon=60,
+        offline_eval_report_path=explicit_report_path,
+        offline_eval_horizon=25,
     )
     offline_verify = load_team_offline_eval_verify_summary(
         cfg=cfg,
@@ -1975,7 +2009,7 @@ def _build_decision_fast_report(
         "inputs": dict(inputs_payload),
         "artifacts": {
             "final_summary_path": str(final_summary_path).replace("\\", "/"),
-            "offline_eval_report_path": "runtime_data/trading_plan_offline_eval_last.json",
+            "offline_eval_report_path": str(offline_verify.get("report_path") or ""),
             "promotion_evidence_path": "runtime_data/promotion_evidence_last.json",
             "paper_trading_path": "runtime_data/paper_trading_last.json",
             "phase25_source_path": phase25_note.get("path"),
@@ -2257,6 +2291,7 @@ def generate_team_gate_long_window_compare_report(
     request_source: str | None = None,
     request_purpose: str | None = None,
     request_preset: str | None = None,
+    offline_eval_report_path: str | None = None,
     symbol_service_provider: Callable[[], IUnifiedSymbolService] | None = None,
 ) -> JsonDict:
     resolved_symbol_service_provider: Callable[[], IUnifiedSymbolService]
@@ -2332,6 +2367,7 @@ def generate_team_gate_long_window_compare_report(
         request_source=request_source,
         request_purpose=request_purpose,
         request_preset=request_preset,
+        offline_eval_report_path=offline_eval_report_path,
     )
 
     if resolved_mode == "summary_only":

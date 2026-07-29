@@ -204,6 +204,7 @@ class _MarketEnvDailyFactsAdapterProtocol(Protocol):
         as_of_date: str,
         index_symbol: str,
         lookback_days: int,
+        model_version_id: str | None = None,
     ) -> tuple[JsonDict, JsonDict]:
         ...
 
@@ -282,6 +283,7 @@ class _NullMarketEnvDailyFactsAdapter:
         as_of_date: str,
         index_symbol: str,
         lookback_days: int,
+        model_version_id: str | None = None,
     ) -> tuple[JsonDict, JsonDict]:
         return {}, {"status": "adapter_not_configured"}
 
@@ -527,6 +529,12 @@ def load_lgbm_ranker_payload(*, config: Mapping[str, object], trader_type: str) 
     out = dict(payload)
     out["_model_path"] = str(path)
     out["_runtime_selector_config"] = dict(config or {})
+    binding_by_trader = _json_dict(config.get("lgbm_ranker_market_env_model_version_ids"))
+    out["_market_env_model_version_id_binding"] = str(
+        payload.get("market_env_model_version_id")
+        or binding_by_trader.get(str(trader_type))
+        or ""
+    ).strip()
     return out
 
 
@@ -720,11 +728,35 @@ def score_candidates_with_lgbm_ranker(
 
     if uses_market_env_and_behavior:
         try:
-            market_env_row, market_env_diag = adapters.market_env_daily_facts.load_active(
-                as_of_date=str(as_of_date),
-                index_symbol=str(payload.get("market_env_index_symbol") or "000001.SH"),
-                lookback_days=_positive_int(payload.get("market_env_lookback_days"), 120),
+            market_env_index_symbol = str(
+                payload.get("market_env_index_symbol") or "000001.SH"
             )
+            market_env_lookback_days = _positive_int(
+                payload.get("market_env_lookback_days"),
+                120,
+            )
+            bound_market_env_version = str(
+                payload.get("_market_env_model_version_id_binding")
+                or payload.get("market_env_model_version_id")
+                or ""
+            ).strip()
+            if bound_market_env_version:
+                market_env_row, market_env_diag = adapters.market_env_daily_facts.load_active(
+                    as_of_date=str(as_of_date),
+                    index_symbol=market_env_index_symbol,
+                    lookback_days=market_env_lookback_days,
+                    model_version_id=bound_market_env_version,
+                )
+            else:
+                market_env_row, market_env_diag = adapters.market_env_daily_facts.load_active(
+                    as_of_date=str(as_of_date),
+                    index_symbol=market_env_index_symbol,
+                    lookback_days=market_env_lookback_days,
+                )
+                market_env_diag = {
+                    **dict(market_env_diag or {}),
+                    "binding_status": "legacy_unbound_active_compat",
+                }
             diag["market_env_daily_facts"] = dict(market_env_diag or {})
         except LGBM_RANKER_MARKET_ENV_READONLY_EXCEPTIONS as exc:
             diag["market_env_daily_facts"] = {"status": "load_failed", "reason": str(exc)}

@@ -204,7 +204,11 @@ def test_load_team_seat_feedback_review_reads_offline_eval(tmp_path: Path, monke
     }
     (runtime_dir / "trading_plan_offline_eval_last.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    out = _as_dict(_load_team_seat_feedback_review())
+    out = _as_dict(
+        _load_team_seat_feedback_review(
+            report_path=runtime_dir / "trading_plan_offline_eval_last.json"
+        )
+    )
     assert out.get("window_end") == "2026-03-07"
     rows = _row_list(out, "trader_feedback_rows")
     assert rows[0]["trader"] == "稳健席位"
@@ -298,7 +302,11 @@ def test_load_team_seat_feedback_review_keeps_shared_reduce_rows_for_core_trader
     }
     (runtime_dir / "trading_plan_offline_eval_last.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    out = _as_dict(_load_team_seat_feedback_review())
+    out = _as_dict(
+        _load_team_seat_feedback_review(
+            report_path=runtime_dir / "trading_plan_offline_eval_last.json"
+        )
+    )
     rows = _row_list(out, "seat_state_action_rows")
     assert len(rows) == 1
     assert rows[0]["trader"] == expected_label
@@ -340,7 +348,11 @@ def test_load_team_seat_feedback_review_surfaces_limited_buy_rows(tmp_path: Path
     }
     (runtime_dir / "trading_plan_offline_eval_last.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    out = _as_dict(_load_team_seat_feedback_review())
+    out = _as_dict(
+        _load_team_seat_feedback_review(
+            report_path=runtime_dir / "trading_plan_offline_eval_last.json"
+        )
+    )
     rows = _row_list(out, "seat_state_action_rows")
     assert len(rows) == 1
     assert rows[0]["trader"] == "趋势席位"
@@ -392,7 +404,11 @@ def test_load_team_seat_feedback_review_surfaces_held_add_row(tmp_path: Path, mo
     (runtime_dir / "trading_plan_offline_eval_last.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     monkeypatch.chdir(tmp_path)
 
-    out = _as_dict(_load_team_seat_feedback_review())
+    out = _as_dict(
+        _load_team_seat_feedback_review(
+            report_path=runtime_dir / "trading_plan_offline_eval_last.json"
+        )
+    )
     rows = _row_list(out, "seat_state_action_rows")
     assert rows[0]["headline"] == "已出现已持仓后保守加仓 1 次"
     assert "持仓保守加仓=1" in str(rows[0].get("summary_line") or "")
@@ -461,7 +477,11 @@ def test_load_team_seat_feedback_review_surfaces_explorer_keep_row(tmp_path: Pat
     }
     (runtime_dir / "trading_plan_offline_eval_last.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    out = _as_dict(_load_team_seat_feedback_review())
+    out = _as_dict(
+        _load_team_seat_feedback_review(
+            report_path=runtime_dir / "trading_plan_offline_eval_last.json"
+        )
+    )
     rows = _row_list(out, "seat_state_action_rows")
     assert len(rows) == 1
     assert rows[0]["trader"] == "探索席位"
@@ -522,7 +542,11 @@ def test_load_team_seat_feedback_review_surfaces_explorer_c2_pass_phase25_row(tm
     }
     (runtime_dir / "trading_plan_offline_eval_last.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    out = _as_dict(_load_team_seat_feedback_review())
+    out = _as_dict(
+        _load_team_seat_feedback_review(
+            report_path=runtime_dir / "trading_plan_offline_eval_last.json"
+        )
+    )
     phase25 = _dict_value(out, "phase25_verify_readout")
     assert phase25.get("headline") == "P2.5 当前已有学习证据，但赚钱性仍未证明不回退"
     assert phase25.get("claim_boundary") == "当前不能宣称 RL 已在业务上证明更赚钱"
@@ -588,7 +612,11 @@ def test_load_team_seat_feedback_review_surfaces_explorer_defer_phase25_row(tmp_
     }
     (runtime_dir / "trading_plan_offline_eval_last.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    out = _as_dict(_load_team_seat_feedback_review())
+    out = _as_dict(
+        _load_team_seat_feedback_review(
+            report_path=runtime_dir / "trading_plan_offline_eval_last.json"
+        )
+    )
     phase25 = _dict_value(out, "phase25_verify_readout")
     assert phase25.get("headline") == "P2.5 当前已有学习证据，但赚钱性仍未证明不回退"
     rows = _row_list(phase25, "rows")
@@ -650,7 +678,11 @@ def test_load_team_seat_feedback_review_surfaces_explorer_c2_defer_phase25_row(t
     }
     (runtime_dir / "trading_plan_offline_eval_last.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    out = _as_dict(_load_team_seat_feedback_review())
+    out = _as_dict(
+        _load_team_seat_feedback_review(
+            report_path=runtime_dir / "trading_plan_offline_eval_last.json"
+        )
+    )
     phase25 = _dict_value(out, "phase25_verify_readout")
     rows = _row_list(phase25, "rows")
     assert rows[0]["trader"] == "探索席位"
@@ -711,7 +743,11 @@ def test_load_team_seat_feedback_review_surfaces_explorer_fail_phase25_row(tmp_p
     }
     (runtime_dir / "trading_plan_offline_eval_last.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    out = _as_dict(_load_team_seat_feedback_review())
+    out = _as_dict(
+        _load_team_seat_feedback_review(
+            report_path=runtime_dir / "trading_plan_offline_eval_last.json"
+        )
+    )
     phase25 = _dict_value(out, "phase25_verify_readout")
     rows = _row_list(phase25, "rows")
     assert rows[0]["trader"] == "探索席位"

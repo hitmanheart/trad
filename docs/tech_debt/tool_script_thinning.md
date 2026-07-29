@@ -1,5 +1,9 @@
 # 工具脚本瘦身专题索引
 
+> **2026-07-29 退役边界**：五层职责迁移、Step C / Step D、H2/H3 阶段卡及其专用工具已
+> 物理退役。历史条目仅供审计，不得恢复或作为当前工具入口；当前只维护 fair25d、profit-path、
+> selector quality、RL manifest 与晋级证据工具。
+
 ## 文件职责
 
 - 文件路径：`docs/tech_debt/tool_script_thinning.md`
@@ -37,7 +41,7 @@
 - `tools/stock_selector_quality_repair_flow_helpers.py`：selector repair flow helper，保留但需瘦身；冻结 retrain / adopt / registry / manifest 边界。
 - `tools/rl_manual_compat_runtime_helpers.py`：手工正式训练兼容 runtime helper，保留但需瘦身；冻结训练参数、registry、manifest/latest/history。
 - `tools/diagnostics/build_selection_score_saturation_diagnostics.py`：selector 分数饱和只读诊断，研究/诊断保留。
-- `tools/run_raw_intent_vs_formal_long_window_compare.py`：fair25d-reference RAW/formal 归因 CLI；旧 direct 长窗回放已退役，工具只复用冻结 fair25d 计划与账户，不得写正式运行态。
+- `tools/run_fair25d_local_intent_shadow_attribution.py`：fair25d-reference 本地学习意图影子归因 CLI；旧 direct 长窗和 RAW/formal 误导入口已退役，工具只复用冻结 fair25d 计划与账户，不得写正式运行态。
 - `tools/rl_training_schedule_audit_helpers.py`：训练 schedule 审计 helper，保留但需瘦身；冻结正式训练调度语义。
 - `tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py`：RL candidate lane 证据只读诊断，研究/诊断保留。
 - `tools/run_optuna_research_once.py`：Optuna research 单次入口，research sandbox 保留；不得接正式训练默认入口。

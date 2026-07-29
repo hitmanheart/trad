@@ -3074,6 +3074,9 @@ def iter_ssot_cross_section_ranker_groups(
         stock_behavior_provider = support_context["stock_behavior_provider"]
         fina_provider = support_context["fina_provider"]
         market_env_frame = support_context["market_env_frame"]
+        stats["market_env_daily_facts_binding"] = dict(
+            support_context["market_env_daily_facts_binding"]
+        )
         sector_summary_frame = support_context["sector_summary_frame"]
         structure_intent_by_date = support_context["structure_intent_by_date"]
 

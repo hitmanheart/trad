@@ -356,8 +356,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="把已有评估事实渲染为 QuantStats 只读报告")
     parser.add_argument(
         "--report-path",
-        default=str((_REPO_ROOT / "runtime_data" / "trading_plan_offline_eval_last.json").as_posix()),
-        help="默认读取 runtime_data/trading_plan_offline_eval_last.json",
+        required=True,
+        help="显式指定已验证的隔离 offline-eval 报告；不再默认读取已退役全局 latest",
     )
     parser.add_argument("--result-key", default="", help="例如 stable__60；留空时自动选单条或 default__60")
     parser.add_argument("--section", default="candidate", help="例如 candidate / candidate_governed / baselines.equal_weight / result")

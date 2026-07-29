@@ -30,8 +30,8 @@ import pandas as pd
 
 from config.path_manager import get_path_manager
 from share.contracts.model_version_contracts import (
-    RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
-    get_rl_observation_schema_lifecycle,
+    get_formal_rl_observation_schema_version,
+    get_rl_observation_schema_lifecycle_for_trader,
 )
 from share.utils.json_mapping import as_json_dict as _json_dict
 from share.utils.runtime_parse_utils import normalize_trader_type, safe_float
@@ -323,6 +323,34 @@ _REWARD_CANDIDATE_PACK_OVERRIDES: dict[str, RewardCandidatePack] = {
             },
         },
     },
+    "opportunistic_short_horizon_capture_candidate_v1": {
+        "target_trader": "opportunistic",
+        "algo_overrides": {
+            "ent_coef": 0.011,
+        },
+        "reward_shaping_config": {
+            "enabled": True,
+            "pack_family": "opportunistic_reward_regression",
+            "pack_style": "short_horizon_capture_candidate",
+            "multi_horizon_return_weights": {
+                "h5": 0.60,
+                "h10": 0.25,
+                "h20": 0.15,
+            },
+            "retrace_penalty_coef": 0.34,
+            "extension_gate": {
+                "min_unrealized_pnl_ratio": 0.06,
+                "min_take_profit_progress_ratio": 0.48,
+                "max_retrace_from_peak_ratio": 0.30,
+                "bonus": 0.012,
+            },
+            "early_peak_decay_guard": {
+                "min_peak_pnl_ratio": 0.06,
+                "min_drawdown_from_peak_ratio": 0.05,
+                "penalty": 0.020,
+            },
+        },
+    },
     "stable_reward_regression_v1": {
         "target_trader": "stable",
         "reward_shaping_config": {
@@ -401,6 +429,39 @@ _REWARD_CANDIDATE_PACK_OVERRIDES: dict[str, RewardCandidatePack] = {
                 "min_peak_pnl_ratio": 0.07,
                 "min_drawdown_from_peak_ratio": 0.06,
                 "penalty": 0.020,
+            },
+        },
+    },
+    "stable_nonrisk_reduce_continuity_candidate_v1": {
+        "target_trader": "stable",
+        "algo_overrides": {
+            "gamma": 0.992,
+        },
+        "reward_shaping_config": {
+            "enabled": True,
+            "pack_family": "stable_reward_regression",
+            "pack_style": "short_horizon_capture_with_nonrisk_reduce_continuity_candidate",
+            "multi_horizon_return_weights": {
+                "h5": 0.20,
+                "h10": 0.50,
+                "h20": 0.30,
+                "h60": 0.0,
+            },
+            "retrace_penalty_coef": 0.20,
+            "extension_gate": {
+                "min_unrealized_pnl_ratio": 0.07,
+                "min_take_profit_progress_ratio": 0.45,
+                "max_retrace_from_peak_ratio": 0.22,
+                "bonus": 0.012,
+            },
+            "early_peak_decay_guard": {
+                "min_peak_pnl_ratio": 0.07,
+                "min_drawdown_from_peak_ratio": 0.06,
+                "penalty": 0.020,
+            },
+            "nonrisk_reduce_continuity_penalty": {
+                "coef": 0.004,
+                "free_delta": 0.15,
             },
         },
     },
@@ -885,19 +946,24 @@ def _assert_formal_schedule_does_not_use_legacy_env_family(
 
 def _initialize_training_runtime_contract_metadata(
     meta: MutableMapping[str, object],
+    *,
+    trader_type: str | None = None,
 ) -> JsonDict:
+    effective_trader_type = normalize_trader_type(trader_type or meta.get("trader_type"))
+    formal_observation_schema_version = get_formal_rl_observation_schema_version(effective_trader_type)
     observation_profile_diag = _json_dict(_resolve_observation_profile(dict(meta)))
     env_family_diag = _json_dict(_resolve_env_family(dict(meta)))
     meta["observation_profile"] = str(
-        observation_profile_diag.get("observation_profile") or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+        observation_profile_diag.get("observation_profile") or formal_observation_schema_version
     )
     meta["observation_schema_version"] = str(
         observation_profile_diag.get("observation_schema_version")
         or meta.get("observation_profile")
-        or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+        or formal_observation_schema_version
     )
-    observation_schema_lifecycle = get_rl_observation_schema_lifecycle(
-        str(meta.get("observation_schema_version") or "")
+    observation_schema_lifecycle = get_rl_observation_schema_lifecycle_for_trader(
+        str(meta.get("observation_schema_version") or ""),
+        trader_type=effective_trader_type,
     )
     meta["observation_schema_lifecycle"] = str(observation_schema_lifecycle.get("lifecycle") or "unknown")
     meta["observation_schema_history_only"] = bool(observation_schema_lifecycle.get("history_only"))

@@ -2206,4 +2206,35 @@ def test_main_blocks_schedule_when_formal_observation_schema_mismatches(monkeypa
     out = capsys.readouterr().out
     assert "formal_observation_schema_mismatch" in out
     assert "stable=d1_observation_v9_sector13" in out
-    assert f"formal_default={RL_OBSERVATION_SCHEMA_VERSION_FORMAL}" in out
+    assert f"formal_compat_default={RL_OBSERVATION_SCHEMA_VERSION_FORMAL}" in out
+
+
+def test_main_accepts_opportunistic_v11_as_trader_formal_schema(monkeypatch, tmp_path, capsys) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "training_schedule.json").write_text(
+        (
+            '{"opportunistic":{"window_days":365,"formal_repeat_runs":1,"repeat_seed_stride":1,'
+            '"stage1_timesteps":1000,"stage2_timesteps":500,'
+            '"observation_schema_version":"d1_observation_v11_global_market_env_candidate"}}\n'
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_rl_training_from_schedule.py",
+            "--schedule-path",
+            "config/training_schedule.json",
+            "--trader-types",
+            "opportunistic",
+            "--dry-run",
+        ],
+    )
+
+    assert mod.main() == 0
+    out = capsys.readouterr().out
+    assert '"status": "success"' in out

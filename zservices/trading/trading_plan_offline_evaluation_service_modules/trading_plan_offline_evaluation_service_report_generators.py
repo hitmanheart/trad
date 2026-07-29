@@ -44,8 +44,8 @@ OFFLINE_REPORT_BEST_EFFORT_EXCEPTIONS = (
 )
 _PANDERA_WARNING_ONLY = "warning-only"
 _PANDERA_FAIL_FAST = "fail-fast"
-_FAIR25D_MIN_EFFECTIVE_SIGNAL_DAYS = 20
-_FAIR25D_MIN_EFFECTIVE_SIGNAL_RATIO = 0.80
+_FAIR25D_MIN_VALID_DECISION_DAYS = 20
+_FAIR25D_MIN_VALID_DECISION_RATIO = 0.80
 logger = get_logger(__name__)
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
@@ -347,12 +347,12 @@ def _build_effective_fair25d_evidence_gate(
     plan_coverage_ratio: object,
     candidate: Mapping[str, object] | None,
 ) -> JsonDict:
-    """Return whether a 25d result has enough effective plan evidence to be money-facing.
+    """Return whether a 25d result has enough complete decision evidence to be money-facing.
 
     `plan_coverage_ratio` only proves plan files exist. A 25d profitability number can
-    still be misleading if most days carry no actionable trader signal. This gate keeps
-    such numbers available for diagnostics while preventing them from driving Team Gate
-    weights, UI strength claims, or formal-current compare conclusions.
+    still be misleading when the recorded plans do not prove that RL serving completed
+    every selected slot. Non-HOLD activity is diagnostic only: an all-HOLD serving pass
+    is a valid decision, while a legacy report without the decision field must be rebuilt.
     """
     if int(horizon) != 25:
         return {
@@ -366,26 +366,40 @@ def _build_effective_fair25d_evidence_gate(
     signals_window = _dict_or_empty(diag.get("signals_window"))
     days_total = _int_or_zero(signals_window.get("days_total") or diag.get("portfolio_days"))
     days_with_non_hold_action = _int_or_zero(signals_window.get("days_with_any_signal"))
-    days_with_decision = _int_or_zero(
-        signals_window.get("days_with_valid_decision")
-        if "days_with_valid_decision" in signals_window
-        else days_with_non_hold_action
+    valid_decision_evidence_present = "days_with_valid_decision" in signals_window
+    days_with_decision = (
+        _int_or_zero(signals_window.get("days_with_valid_decision"))
+        if valid_decision_evidence_present
+        else 0
     )
-    min_days = min(int(_FAIR25D_MIN_EFFECTIVE_SIGNAL_DAYS), max(0, days_total))
-    ratio = float(days_with_decision) / float(days_total) if days_total > 0 else 0.0
+    min_days = min(int(_FAIR25D_MIN_VALID_DECISION_DAYS), max(0, days_total))
+    ratio = (
+        float(days_with_decision) / float(days_total)
+        if valid_decision_evidence_present and days_total > 0
+        else None
+    )
     coverage = _float_or_none(plan_coverage_ratio)
     coverage_ok = coverage is not None and float(coverage) >= 0.999
-    signal_days_ok = days_total >= 25 and days_with_decision >= min_days
-    signal_ratio_ok = ratio >= float(_FAIR25D_MIN_EFFECTIVE_SIGNAL_RATIO)
+    decision_days_ok = (
+        valid_decision_evidence_present
+        and days_total >= 25
+        and days_with_decision >= min_days
+    )
+    decision_ratio_ok = (
+        ratio is not None and ratio >= float(_FAIR25D_MIN_VALID_DECISION_RATIO)
+    )
 
-    status = "ok" if coverage_ok and signal_days_ok and signal_ratio_ok else "insufficient"
+    status = "ok" if coverage_ok and decision_days_ok and decision_ratio_ok else "insufficient"
     reasons: list[str] = []
     if not coverage_ok:
         reasons.append("plan_coverage_below_1")
-    if not signal_days_ok:
-        reasons.append("effective_signal_days_insufficient")
-    if not signal_ratio_ok:
-        reasons.append("effective_signal_ratio_insufficient")
+    if not valid_decision_evidence_present:
+        reasons.append("valid_decision_evidence_missing_rebuild_required")
+    else:
+        if not decision_days_ok:
+            reasons.append("valid_decision_days_insufficient")
+        if not decision_ratio_ok:
+            reasons.append("valid_decision_ratio_insufficient")
 
     return {
         "status": status,
@@ -397,10 +411,13 @@ def _build_effective_fair25d_evidence_gate(
         "days_with_any_signal": int(days_with_non_hold_action),
         "days_with_non_hold_action": int(days_with_non_hold_action),
         "days_with_valid_decision": int(days_with_decision),
-        "effective_signal_ratio": float(ratio),
-        "valid_decision_ratio": float(ratio),
+        "valid_decision_evidence_present": bool(valid_decision_evidence_present),
+        "valid_decision_ratio": ratio,
+        "effective_signal_ratio": ratio,
+        "min_valid_decision_days": int(min_days),
+        "min_valid_decision_ratio": float(_FAIR25D_MIN_VALID_DECISION_RATIO),
         "min_effective_signal_days": int(min_days),
-        "min_effective_signal_ratio": float(_FAIR25D_MIN_EFFECTIVE_SIGNAL_RATIO),
+        "min_effective_signal_ratio": float(_FAIR25D_MIN_VALID_DECISION_RATIO),
         "trade_days": diag.get("trade_days"),
         "idle_days": diag.get("idle_days"),
         "avg_sum_target_position": signals_window.get("avg_sum_target_position"),
@@ -1944,13 +1961,14 @@ def generate_trading_plan_offline_evaluation_report(
                             and str(row.get("symbol") or row.get("asset_id") or "") in kept
                         ],
                     }
-                for plan_day, orders in list(orders_by_plan_day.items()):
-                    orders_by_plan_day[plan_day] = [
+                for plan_day, plan_orders in list(orders_by_plan_day.items()):
+                    filtered_orders: list[dict[str, object]] = [
                         dict(row)
-                        for row in orders
+                        for row in plan_orders
                         if isinstance(row, dict)
                         and str(row.get("symbol") or row.get("asset_id") or "") in kept
                     ]
+                    orders_by_plan_day[plan_day] = filtered_orders
 
             formal_action_days_by_date = {
                 plan_day: any(

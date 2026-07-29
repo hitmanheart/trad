@@ -542,6 +542,10 @@ def _relative_consensus_summary_identity(summary: object) -> JsonDict:
         "window_start": str(diagnostics.get("window_start") or ""),
         "window_end": str(diagnostics.get("window_end") or ""),
         "account_snapshot_root": str(formal.get("account_snapshot_root") or ""),
+        "account_seed_content_digest": str(formal.get("account_seed_content_digest") or ""),
+        "selector_snapshot_content_digest": str(
+            formal.get("selector_snapshot_content_digest") or ""
+        ),
     }
 
 
@@ -603,11 +607,27 @@ def _evaluate_relative_cross_seed_consensus(
             _append_unique_reason(reasons, "formal_plan_coverage_incomplete")
     prior_account = str(prior_formal.get("account_snapshot_root") or "")
     current_account = str(current_formal.get("account_snapshot_root") or "")
-    # Seed independence is established by the training seed and repeat index.
-    # Reusing one rolling isolated account snapshot is required for a fair
-    # paired replay: different snapshots would change cash and holdings.
-    if not prior_account or not current_account or prior_account != current_account:
+    prior_account_digest = str(prior_formal.get("account_seed_content_digest") or "")
+    current_account_digest = str(current_formal.get("account_seed_content_digest") or "")
+    # Run-local paths are expected to differ across independent repeats. The
+    # normalized seed digest proves that cash, holdings and seat allocation are
+    # identical while excluding local ledger-path metadata.
+    if prior_account_digest and current_account_digest:
+        account_snapshot_matches = prior_account_digest == current_account_digest
+    else:
+        account_snapshot_matches = bool(
+            prior_account and current_account and prior_account == current_account
+        )
+    if not account_snapshot_matches:
         _append_unique_reason(reasons, "isolated_account_snapshot_mismatch")
+    prior_selector_digest = str(prior_formal.get("selector_snapshot_content_digest") or "")
+    current_selector_digest = str(current_formal.get("selector_snapshot_content_digest") or "")
+    if (
+        prior_selector_digest
+        and current_selector_digest
+        and prior_selector_digest != current_selector_digest
+    ):
+        _append_unique_reason(reasons, "selector_snapshot_content_mismatch")
     if prior_hard_failures or current_hard_failures:
         _append_unique_reason(reasons, "repeat_hard_failure_present")
     if not bool(prior_drawdown_gate.get("passed")) or not bool(current_drawdown_gate.get("passed")):

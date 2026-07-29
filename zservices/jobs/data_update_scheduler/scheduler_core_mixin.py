@@ -289,7 +289,6 @@ class DataUpdateSchedulerCoreMixin:
 
     def _refresh_startup_gap_repair_evidence(self, *, latest_repaired_day: str) -> JsonDict:
         from zservices.preflight.trading_plan_briefing_service import generate_trading_plan_briefing_report
-        from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
 
         evidence_refresh: JsonDict = {}
         try:
@@ -301,15 +300,6 @@ class DataUpdateSchedulerCoreMixin:
             }
         except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as exc:
             evidence_refresh["trading_plan_briefing"] = {"status": "error", "error": str(exc)}
-
-        try:
-            promotion = generate_promotion_evidence_report(write=True)
-            evidence_refresh["promotion_evidence"] = {
-                "status": str(promotion.get("status") or "ok"),
-                "path": "runtime_data/promotion_evidence_last.json",
-            }
-        except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as exc:
-            evidence_refresh["promotion_evidence"] = {"status": "error", "error": str(exc)}
 
         return evidence_refresh
 

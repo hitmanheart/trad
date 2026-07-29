@@ -151,9 +151,6 @@ class ExecutableOrderRow(TypedDict, total=False):
     seat_id: str
     policy_scope: str
     override_reason: str
-    h3_held_main_decision: dict[str, object]
-    h3_held_main_decision_owner: str
-    h3_held_main_decision_mode: str
 
 
 class ExecutableOrdersDiagnostics(TypedDict, total=False):
@@ -1048,7 +1045,6 @@ def _build_executable_orders_from_signals(
             seat_id = str(signal_meta.get("seat_id") or "").strip()
             policy_scope = str(signal_meta.get("policy_scope") or "").strip()
             override_reason = str(signal_meta.get("override_reason") or "").strip()
-            h3_held_main_decision = _dict_or_empty(signal_meta.get("h3_held_main_decision"))
             order_row: dict[str, object] = {
                 "symbol": sym,
                 "action": action,
@@ -1068,14 +1064,6 @@ def _build_executable_orders_from_signals(
                 order_row["policy_scope"] = str(policy_scope or "seat")
             if override_reason:
                 order_row["override_reason"] = str(override_reason)
-            if h3_held_main_decision:
-                order_row["h3_held_main_decision"] = dict(h3_held_main_decision)
-                order_row["h3_held_main_decision_owner"] = str(
-                    h3_held_main_decision.get("owner") or ""
-                )
-                order_row["h3_held_main_decision_mode"] = str(
-                    h3_held_main_decision.get("mode") or ""
-                )
             orders.append(cast(ExecutableOrderRow, order_row))
         except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS:
             continue

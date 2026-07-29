@@ -13,13 +13,12 @@
 报告聚合的 SSOT 证据包括:
 - 选股快照: runtime_data/stock_selection_history/<as_of>_stock_selection_by_trader.json（含 universe_exclusions）
 - 交易计划: reports/trader_plans/<as_of>/trading_plan_final.json（通过 current formal helper 解析；含 diagnostics.universe_exclusions / executable_orders.summary）
-- 离线评估: runtime_data/trading_plan_offline_eval_last.json（含 inputs.plan_diagnostics_window_end）
+- 当前冠军 fair25d: 默认通过 current-incumbents resolver 解析；隔离排障可显式传入报告。
 """
 
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 
 from zservices.preflight.readout.index_service import (
     D1D2_EVIDENCE_CHAIN_OUT_LAST as OUT_LAST,
@@ -37,8 +36,8 @@ def _parse_args() -> argparse.Namespace:
     )
     p.add_argument(
         "--offline-eval-last",
-        default=str((Path("runtime_data") / "trading_plan_offline_eval_last.json").as_posix()),
-        help="Offline-eval last json path (default: runtime_data/trading_plan_offline_eval_last.json)",
+        default="",
+        help="显式隔离 offline-eval 报告；默认通过 current-incumbents fair25d resolver 解析",
     )
     p.add_argument(
         "--as-of-date",
@@ -52,7 +51,7 @@ def main() -> int:
     args = _parse_args()
     report = generate_d1d2_evidence_chain_report(
         plan_root=str(args.plan_root),
-        offline_eval_last=str(args.offline_eval_last),
+        offline_eval_last=str(args.offline_eval_last or "").strip() or None,
         as_of_date=str(args.as_of_date or "").strip() or None,
         write=True,
     )

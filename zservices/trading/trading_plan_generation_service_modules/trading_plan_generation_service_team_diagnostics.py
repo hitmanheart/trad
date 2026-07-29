@@ -213,6 +213,10 @@ def attach_team_account_exposure_and_seat_budget_diagnostics(
             cfg=cfg,
             risk_hard_limits=_dict_or_empty(risk_hard_limits),
             account_exposure=dict(account_exposure_snapshot or {}),
+            offline_eval_report_path=str(
+                getattr(cfg, "offline_eval_report_path", "") or ""
+            ).strip()
+            or None,
         )
         per_trader_node = plan_diagnostics.get("per_trader")
         if isinstance(per_trader_node, dict):
@@ -623,23 +627,6 @@ def attach_base_plan_diagnostics(
     return out
 
 
-def attach_held_action_summary_diagnostics(
-    *,
-    plan_diagnostics: object,
-    held_action_same_direction_assist_summary: object,
-    held_action_h3_formal_owner_handoff_summary: object,
-) -> None:
-    if isinstance(plan_diagnostics, dict):
-        plan_diagnostics["held_action_same_direction_assist"] = _dict_or_empty(
-            held_action_same_direction_assist_summary
-        )
-        handoff_summary = _dict_or_empty(held_action_h3_formal_owner_handoff_summary)
-        # H3 no longer changes formal behavior. Do not surface retired mode values
-        # in newly generated plan diagnostics.
-        handoff_summary["mode"] = "no_behavior_delta_owner_handoff"
-        plan_diagnostics["held_action_h3_formal_owner_handoff"] = handoff_summary
-
-
 def attach_seat_ownership_summary_diagnostic(
     *,
     plan_diagnostics: object,
@@ -671,8 +658,6 @@ def attach_post_plan_facts_only_diagnostics(
     symbols_for_orders: object,
     data_manager: object,
     lookback_days: int,
-    attach_held_action_same_direction_assist_to_signals: Callable[..., object],
-    attach_held_action_h3_formal_owner_handoff_to_signals: Callable[..., object],
     build_seat_ownership_summary_from_signals_list: Callable[..., object],
     build_trade_gate_fact: Callable[..., object],
     build_signals_summary: Callable[..., object],
@@ -682,20 +667,6 @@ def attach_post_plan_facts_only_diagnostics(
     compute_local_volatility_evidence: Callable[..., object],
 ) -> JsonDict:
     signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (signals or {}).items()]
-    signals_list, held_action_same_direction_assist_summary = _signals_summary_tuple_or_raise(
-        attach_held_action_same_direction_assist_to_signals(
-            signals_list=list(signals_list),
-            trader_type=str(trader_type) if trader_type else "default",
-        )
-    )
-    signals_list, held_action_h3_formal_owner_handoff_summary = _signals_summary_tuple_or_raise(
-        attach_held_action_h3_formal_owner_handoff_to_signals(signals_list=list(signals_list))
-    )
-    attach_held_action_summary_diagnostics(
-        plan_diagnostics=plan_diagnostics,
-        held_action_same_direction_assist_summary=held_action_same_direction_assist_summary,
-        held_action_h3_formal_owner_handoff_summary=held_action_h3_formal_owner_handoff_summary,
-    )
     attach_seat_ownership_summary_diagnostic(
         plan_diagnostics=plan_diagnostics,
         signals_list=list(signals_list),
@@ -768,26 +739,10 @@ def attach_governed_artifact_facts_only_diagnostics(
     gov_exec_diag: object,
     trader_type: object,
     cfg: object,
-    attach_held_action_same_direction_assist_to_signals: Callable[..., object],
-    attach_held_action_h3_formal_owner_handoff_to_signals: Callable[..., object],
     build_seat_ownership_summary_from_signals_list: Callable[..., object],
 ) -> JsonDict:
     gov_signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (gov_signals or {}).items()]
     gov_plan_diagnostics: JsonDict = dict(plan_diagnostics or {})
-    gov_signals_list, gov_held_action_same_direction_assist_summary = _signals_summary_tuple_or_raise(
-        attach_held_action_same_direction_assist_to_signals(
-            signals_list=list(gov_signals_list),
-            trader_type=str(trader_type) if trader_type else "default",
-        )
-    )
-    gov_signals_list, gov_held_action_h3_formal_owner_handoff_summary = _signals_summary_tuple_or_raise(
-        attach_held_action_h3_formal_owner_handoff_to_signals(signals_list=list(gov_signals_list))
-    )
-    attach_held_action_summary_diagnostics(
-        plan_diagnostics=gov_plan_diagnostics,
-        held_action_same_direction_assist_summary=gov_held_action_same_direction_assist_summary,
-        held_action_h3_formal_owner_handoff_summary=gov_held_action_h3_formal_owner_handoff_summary,
-    )
     attach_seat_ownership_summary_diagnostic(
         plan_diagnostics=gov_plan_diagnostics,
         signals_list=list(gov_signals_list),

@@ -60,6 +60,16 @@ def _resolve_paths_from_account_config(account_config: object | None) -> TeamSea
     return TeamSeatBudgetPaths(base_dir=parent)
 
 
+def _is_isolated_research_account(account_config: object | None) -> bool:
+    if not isinstance(account_config, Mapping):
+        return False
+    source = str(account_config.get("source") or "").strip().replace("\\", "/").lower()
+    if not source:
+        return False
+    parts = {part for part in source.split("/") if part}
+    return bool(parts.intersection({"research", "temp", "tmp", "experiments", "shadow_runs"}))
+
+
 def _write_json_atomic(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
@@ -176,7 +186,11 @@ def _load_offline_eval_performance_evidence(
             if int(horizon) == 25:
                 effective_gate = _dict_at(item, "effective_25d_evidence")
                 effective_status = str(effective_gate.get("status") or "").strip().lower()
-                if effective_status != "ok":
+                if (
+                    effective_status != "ok"
+                    or _try_float(effective_gate.get("days_with_valid_decision")) is None
+                    or _try_float(effective_gate.get("valid_decision_ratio")) is None
+                ):
                     continue
             cand = _dict_at(item, "candidate")
             metrics = _dict_at(cand, "metrics")
@@ -192,6 +206,9 @@ def _load_offline_eval_performance_evidence(
                 "trade_count": metrics.get("trade_count"),
                 "effective_25d_evidence_status": effective_status if int(horizon) == 25 else "not_applicable",
             }
+            if int(horizon) == 25:
+                row["days_with_valid_decision"] = effective_gate.get("days_with_valid_decision")
+                row["valid_decision_ratio"] = effective_gate.get("valid_decision_ratio")
             metric_total_return = _try_float(metrics.get("total_return"))
             equal_weight_total_return = _try_float(eq_metrics.get("total_return"))
             if metric_total_return is not None and equal_weight_total_return is not None:
@@ -704,6 +721,12 @@ def build_and_persist_team_seat_budget_snapshot(
     offline_eval_report_path: str | None = None,
 ) -> JsonDict:
     budget_paths = paths or _resolve_paths_from_account_config(account_config)
+    if (
+        paths is None
+        and _is_isolated_research_account(account_config)
+        and budget_paths == TeamSeatBudgetPaths.default()
+    ):
+        raise RuntimeError("research_account_requires_isolated_team_seat_budget_paths")
     resolved_offline_eval_report_path = str(offline_eval_report_path or "").strip() or None
     out = build_team_seat_budget_snapshot(
         as_of_date=str(as_of_date),

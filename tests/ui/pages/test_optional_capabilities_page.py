@@ -63,7 +63,7 @@ def test_optional_capabilities_page_renders_key_sections() -> None:
             },
             "scheduler_iofast_scan": {
                 "status": "busy",
-                "conflicting_processes": ["python -m tools.run_raw_intent_vs_formal_long_window_compare"],
+                "conflicting_processes": ["python -m tools.run_fair25d_local_intent_shadow_attribution"],
             },
             "blockers": [
                 "scheduler_iofast_busy_with_conflicting_tasks",
@@ -284,7 +284,7 @@ def test_optional_capabilities_page_renders_key_sections() -> None:
     assert any("readiness 取样来源" in text for text in write_calls)
     assert any("last_completed_batch" in text for text in write_calls)
     assert any("本次 readiness 实际使用 batch" in text for text in write_calls)
-    assert not any("run_raw_intent_vs_formal_long_window_compare" in text for text in write_calls)
+    assert any("run_fair25d_local_intent_shadow_attribution" in text for text in write_calls)
     assert any("reports/research/quantstats/quantstats_demo/tear_sheet.html" in text for text in write_calls)
     assert any("旧入口已改成 fail-fast" in text for text in write_calls)
     assert any("param_space.env_config 可列为删除候选" in text for text in write_calls)

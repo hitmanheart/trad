@@ -744,8 +744,6 @@ def render_evidence_progress_and_governance_section(
     st: _StreamlitLike,
     local_data_coverage: JsonDict,
     local_data_coverage_path_text: str,
-    weekly_evidence_progress: JsonDict,
-    weekly_evidence_progress_path_text: str,
     weekly_governance_review: JsonDict,
     weekly_governance_review_path_text: str,
     text_or_dash: Callable[[object], str],
@@ -775,29 +773,6 @@ def render_evidence_progress_and_governance_section(
         with rr4:
             st.metric("缺失文件数", str(miss) if miss is not None else "N/A")
     st.caption(f"来源文件(SSOT): `{local_data_coverage_path_text}`")
-
-    st.subheader("📅 周度证据积累进度（只读事实）")
-    st.caption(
-        "说明：基于 trading_plan_offline_eval_history 汇总 unique window_end 计数；"
-        "用于判断 profitability_gate 距离 min_weeks 还差多少周。"
-    )
-    if not weekly_evidence_progress:
-        st.info(f"暂无周度证据进度：{weekly_evidence_progress_path_text}")
-    else:
-        summ_p = _dict_or_empty(weekly_evidence_progress.get("summary"))
-        target = _dict_or_empty(weekly_evidence_progress.get("inputs")).get("min_weeks_target")
-        p1, p2, p3 = st.columns(3)
-        with p1:
-            st.metric("去重窗口终点数", str(summ_p.get("unique_window_ends") or "-"))
-        with p2:
-            st.metric("距目标剩余周数", str(summ_p.get("weeks_remaining") or "-"))
-        with p3:
-            st.metric("目标周数", str(target) if target is not None else "-")
-        st.caption(
-            f"最近窗口终点={summ_p.get('latest_window_end')}，"
-            f"最早窗口终点={summ_p.get('oldest_window_end')}"
-        )
-        st.caption(f"来源文件(SSOT): `{weekly_evidence_progress_path_text}`")
 
     st.subheader("🗓️ 周评审一键治理产物（只读事实）")
     st.caption(
@@ -1014,24 +989,27 @@ def render_trading_plan_offline_eval_section(
     *,
     st: _StreamlitLike,
     tp_eval: JsonDict,
+    source_path: str = "",
     text_or_dash: Callable[[object], str],
     status_text: Callable[[object], str],
     extract_team_seat_readout_from_offline_eval: Callable[[JsonDict | None], JsonDict | None],
 ) -> None:
-    st.subheader("📈 交易计划离线评估摘要（只读事实）")
+    st.subheader("📈 当前冠军公平窗口 25d（只读事实）")
 
     if not tp_eval:
-        st.info("暂无离线评估报告：runtime_data/trading_plan_offline_eval_last.json")
+        st.info("暂无通过 current-incumbents 契约校验的 fair25d 报告。")
         return
 
     gen = text_or_dash(tp_eval.get("generated_at"))
     win_end = text_or_dash(tp_eval.get("window_end"))
     st.caption(f"生成时间（UTC）：{gen}；窗口终点：{win_end}")
+    if str(source_path).strip():
+        st.caption(f"来源：`{str(source_path).replace(chr(92), '/')}`")
 
     results = tp_eval.get("results") if isinstance(tp_eval.get("results"), dict) else {}
     trader_types = ("stable", "trend", "opportunistic", "explorer")
     st.caption(
-        "说明：cand=交易计划信号回放；gov=governed 并行产物回放；eq=同 universe 等权基线；delta=cand-eq。默认展示 horizon=60（不足则回退 20/5）。"
+        "说明：这里只展示通过冻结 selector/RL 指纹、20 万连续隔离账户和正式订单语义校验的当前冠军 25d 证据。"
     )
 
     team_readout = _dict_or_empty(extract_team_seat_readout_from_offline_eval(tp_eval))

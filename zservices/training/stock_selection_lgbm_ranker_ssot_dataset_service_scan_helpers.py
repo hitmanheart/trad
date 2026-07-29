@@ -26,6 +26,9 @@ from share.utils.stock_selection_feature_builders import (
     STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC as _V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
     STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT as _V11_STRUCTURE_STABLE_HEAT,
 )
+from share.utils.structure_intent_runtime_resolver import (
+    select_latest_structure_intent_report_per_snapshot_date,
+)
 from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
 from zservices.trading.stock_selection_service import filter_universe_tradable_as_of_snapshot
 
@@ -115,6 +118,7 @@ class _DatasetSupportContext(TypedDict):
     fina_provider: _FinaProviderLike | None
     market_env_frame: pd.DataFrame
     market_env_row_by_date: JsonRowMap
+    market_env_daily_facts_binding: JsonDict
     sector_summary_frame: pd.DataFrame
     sector_summary_row_by_date: JsonRowMap
     structure_intent_by_date: StructureIntentReadoutMap
@@ -184,7 +188,11 @@ def _load_structure_intent_symbol_readout_by_date(tmp_dir: Path | None = None) -
     for root in _structure_intent_lgbm_roots(tmp_dir=tmp_dir):
         history_dir = root / "structure_intent_report_history"
         if history_dir.exists():
-            candidates.extend(sorted(history_dir.glob("*.json")))
+            candidates.extend(
+                select_latest_structure_intent_report_per_snapshot_date(
+                    history_dir.glob("*.json")
+                )
+            )
         last_path = root / "structure_intent_report_last.json"
         if last_path.exists():
             candidates.append(last_path)
@@ -337,6 +345,7 @@ def _load_dataset_support_context(
     fina_provider = None
     market_env_frame = pd.DataFrame()
     market_env_row_by_date: JsonRowMap = {}
+    market_env_daily_facts_binding: JsonDict = {"status": "not_requested"}
     sector_summary_frame = pd.DataFrame()
     sector_summary_row_by_date: JsonRowMap = {}
     structure_intent_by_date: StructureIntentReadoutMap = (
@@ -396,12 +405,10 @@ def _load_dataset_support_context(
 
             market_ctx = resolve_active_market_env_model_context()
             if str(market_ctx.get("status") or "") == "ready":
-                market_env_frame, _diag = load_market_env_daily_facts_frame(
+                market_env_frame, market_env_daily_facts_binding = load_market_env_daily_facts_frame(
                     index_symbol="000001.SH",
                     model_version_id=str(market_ctx.get("model_version_id") or ""),
                     lookback_days=120,
-                    required_start_date=str(_yyyymmdd_to_iso(start_yyyymmdd)),
-                    required_end_date=str(_yyyymmdd_to_iso(end_yyyymmdd)),
                 )
                 if load_row_maps:
                     market_env_row_by_date = _frame_row_map_by_date(market_env_frame)
@@ -409,6 +416,7 @@ def _load_dataset_support_context(
             sector_provider = None
             market_env_frame = pd.DataFrame()
             market_env_row_by_date = {}
+            market_env_daily_facts_binding = {"status": "load_failed"}
             sector_summary_frame = pd.DataFrame()
             sector_summary_row_by_date = {}
     return {
@@ -417,6 +425,7 @@ def _load_dataset_support_context(
         "fina_provider": fina_provider,
         "market_env_frame": market_env_frame,
         "market_env_row_by_date": market_env_row_by_date,
+        "market_env_daily_facts_binding": market_env_daily_facts_binding,
         "sector_summary_frame": sector_summary_frame,
         "sector_summary_row_by_date": sector_summary_row_by_date,
         "structure_intent_by_date": structure_intent_by_date,

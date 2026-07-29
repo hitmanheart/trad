@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -36,7 +37,6 @@ JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
 PAPER_AUTO_EVOLUTION_LAST = Path("runtime_data/paper_active/paper_auto_evolution_last.json")
-TRADING_PLAN_OFFLINE_EVAL_LAST = Path("runtime_data/trading_plan_offline_eval_last.json")
 REVIEW_ROOT = Path("runtime_data") / "review"
 
 _STATUS_LABELS: dict[str, str] = {
@@ -734,8 +734,29 @@ def _build_review_cognitive_display_blocks(cognitive_summary: JsonDict) -> JsonD
     return blocks
 
 
-def _load_team_seat_feedback_review() -> JsonDict | None:
-    payload = _read_json(TRADING_PLAN_OFFLINE_EVAL_LAST)
+def _load_team_seat_feedback_review(
+    *,
+    report_path: str | Path | None = None,
+) -> JsonDict | None:
+    resolved_path = Path(report_path) if report_path is not None else None
+    if resolved_path is None:
+        try:
+            from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+                resolve_current_research_fair25d_evidence,
+            )
+
+            source = resolve_current_research_fair25d_evidence(
+                as_of_date=datetime.now(timezone.utc).date().isoformat(),
+                trader_types=["stable", "trend", "opportunistic", "explorer"],
+                horizon=25,
+                primary_reason="promotion_review_team_seat_feedback",
+            )
+            source_path = str(source.get("offline_eval_report_path") or "").strip()
+            if str(source.get("status") or "") == "ok" and source_path:
+                resolved_path = Path(source_path)
+        except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+            resolved_path = None
+    payload = _read_json(resolved_path) if resolved_path is not None else None
     if not isinstance(payload, dict) or not payload:
         return None
     try:

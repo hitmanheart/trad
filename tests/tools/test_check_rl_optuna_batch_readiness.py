@@ -86,7 +86,7 @@ def test_build_rl_optuna_batch_readiness_marks_not_ready_for_alignment_and_busy_
         lambda repo_root: {
             "status": "busy",
             "returncode": 0,
-            "conflicting_processes": ["python -m tools.run_raw_intent_vs_formal_long_window_compare"],
+            "conflicting_processes": ["python -m tools.run_fair25d_local_intent_shadow_attribution"],
             "stderr": "",
         },
     )

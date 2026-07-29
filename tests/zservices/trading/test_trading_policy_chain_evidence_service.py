@@ -27,7 +27,10 @@ def test_trading_policy_chain_evidence_missing_inputs_does_not_crash(
         generate_trading_policy_chain_evidence_report,
     )
 
-    rep = generate_trading_policy_chain_evidence_report(write=True)
+    rep = generate_trading_policy_chain_evidence_report(
+        offline_eval_path=tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json",
+        write=True,
+    )
     assert rep.get("facts_only") is True
     assert OUT_LAST.exists()
 
@@ -64,7 +67,10 @@ def test_trading_policy_chain_evidence_happy_path_records_consistency(
         generate_trading_policy_chain_evidence_report,
     )
 
-    rep = generate_trading_policy_chain_evidence_report(write=True)
+    rep = generate_trading_policy_chain_evidence_report(
+        offline_eval_path=tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json",
+        write=True,
+    )
     assert OUT_LAST.exists()
 
     consistency_raw = rep.get("consistency")

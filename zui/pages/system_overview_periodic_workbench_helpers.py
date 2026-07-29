@@ -348,7 +348,7 @@ def summarize_periodic_history_entry(
             )
     if task_type == "trading_plan_offline_eval":
         schedule_job_id = str(metadata.get("schedule_job_id") or "").strip()
-        refresh = _as_dict(metadata.get("fix_jiaqiang_downstream_evidence_refresh"))
+        refresh = _as_dict(metadata.get("downstream_evidence_refresh"))
         refresh_items = _as_dict(refresh.get("items"))
 
         def _refresh_status(item_key: str) -> str:
@@ -369,18 +369,10 @@ def summarize_periodic_history_entry(
                 (
                     "证据刷新="
                     f"profit:{_refresh_status('profit_path_diagnostics')}/"
-                    f"rootcause:{_refresh_status('fix_jiaqiang_stage1_rootcause')}/"
                     f"context:{_refresh_status('context_hub_manifest')}"
                 ),
                 f"context_mongo={format_context_hub_index_readout()}",
             ]
-            rootcause = _as_dict(refresh_items.get("fix_jiaqiang_stage1_rootcause"))
-            split_decision = str(rootcause.get("stage2_split_decision") or "").strip()
-            readiness = str(rootcause.get("trader_style_divergence_readiness") or "").strip()
-            if split_decision:
-                parts.append(f"split={split_decision}")
-            if readiness:
-                parts.append(f"homogeneity={readiness}")
             return "；".join(parts)
     schedule_job_id = str(metadata.get("schedule_job_id") or "").strip()
     if task_type == "stock_price":
@@ -585,7 +577,6 @@ def build_periodic_workbench_rows(
     sector_env_last: Mapping[str, object],
     market_env_pointer: Mapping[str, object],
     sector_env_snapshot: Mapping[str, object],
-    weekly_evidence: Mapping[str, object],
     weekly_governance: Mapping[str, object],
     load_manifest_summary: Callable[[object], Mapping[str, object]],
     normalize_utc_text: Callable[[object], str],
@@ -742,7 +733,6 @@ def build_periodic_workbench_rows(
     latest_lgbm = lgbm_histories[0] if lgbm_histories else {}
     lgbm_meta = history_metadata(latest_lgbm)
     lgbm_train = _as_dict(lgbm_meta.get("lgbm_weekly_training"))
-    weekly_evidence_summary = _as_dict(weekly_evidence.get("summary"))
     rows.append(
         {
             "job_key": "lgbm_weekly_training",
@@ -765,27 +755,6 @@ def build_periodic_workbench_rows(
                     else "data_cache/data_update_history/"
                 )
             ),
-        }
-    )
-
-    rows.append(
-        {
-            "job_key": "weekly_evidence_progress",
-            "job_name_en": "Weekly Evidence Progress",
-            "job_name_zh": "周度证据进度",
-            "business_meaning_zh": "统计周度离线评估证据积累到哪一步，用来判断策略晋升是否已经有足够周数支撑。",
-            "frequency": "每周",
-            "cron": str(schedule.get("trading_plan_offline_eval") or "-"),
-            "last_started_at": "-",
-            "last_finished_at": normalize_utc_text(weekly_evidence.get("generated_at")),
-            "last_status": str(weekly_evidence.get("status") or "N/A"),
-            "last_result_summary": (
-                f"unique_weeks={weekly_evidence_summary.get('unique_window_ends') or '-'}; "
-                f"weeks_remaining={weekly_evidence_summary.get('weeks_remaining') or '-'}"
-            ),
-            "progress_pct": "-",
-            "eta": "-",
-            "artifact_path": "runtime_data/weekly_evidence_progress_last.json",
         }
     )
 

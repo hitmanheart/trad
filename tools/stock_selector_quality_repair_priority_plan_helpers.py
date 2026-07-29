@@ -150,7 +150,7 @@ def _build_priority_repair_plan(
             focus_order.append(focus_trader)
     return {
         "status": _resolve_priority_repair_plan_status(recommendations),
-        "source": "fix_jiaqiang_stage1_rootcause + stock_selector_factor_matrix",
+        "source": "stock_selector_quality + stock_selector_factor_matrix",
         "summary_line": _build_priority_repair_summary_line(recommendations),
         "focus_order": focus_order,
         "recommendations": recommendations,

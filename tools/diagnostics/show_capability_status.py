@@ -495,7 +495,7 @@ def _build_capabilities(repo_root: Path, runtime_root: Path) -> list[dict[str, A
             ],
             "view_commands": [
                 "python tools/diagnostics/show_capability_status.py --capability quantstats_readonly_report --json",
-                "python tools/render_quantstats_report.py --report-path runtime_data/trading_plan_offline_eval_last.json --result-key default__60 --section candidate --json",
+                "python tools/render_quantstats_report.py --report-path <validated-isolated-offline-eval.json> --result-key stable__25 --section candidate --json",
             ],
             "formal_consumers": [
                 "无；当前不得接入正式评估主链",

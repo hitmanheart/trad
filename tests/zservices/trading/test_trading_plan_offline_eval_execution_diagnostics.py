@@ -72,6 +72,7 @@ def test_extract_execution_diagnostics_counts_explicit_exit_as_effective_signal(
     assert isinstance(signals_window, dict)
     assert signals_window["days_total"] == 4
     assert signals_window["days_with_any_signal"] == 2
+    assert signals_window["days_with_valid_decision"] == 0
     assert signals_window["days_with_explicit_exit_signal"] == 1
     assert signals_window["avg_nonzero_count"] == 0.25
 
@@ -90,6 +91,7 @@ def test_extract_execution_diagnostics_counts_final_order_action_without_relabel
     signals_window = diag.get("signals_window")
     assert isinstance(signals_window, dict)
     assert signals_window["days_with_any_signal"] == 1
+    assert signals_window["days_with_valid_decision"] == 0
     assert signals_window["days_with_explicit_exit_signal"] == 0
     assert signals_window["days_with_final_order_action"] == 1
 

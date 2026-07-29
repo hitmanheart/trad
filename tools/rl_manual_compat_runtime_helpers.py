@@ -1554,7 +1554,12 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("--observation-schema-version", default="")
-    parser.add_argument("--formal-repeat-runs", type=int, default=1)
+    parser.add_argument(
+        "--formal-repeat-runs",
+        type=int,
+        default=2,
+        help="正式 challenger 默认使用两个独立 seed；诊断单 seed 必须显式关闭 registry 写入。",
+    )
     parser.add_argument("--stage1-timesteps", type=int, default=1000000)
     parser.add_argument("--stage2-timesteps", type=int, default=400000)
     parser.add_argument("--eval-episodes", type=int, default=20)

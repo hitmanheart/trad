@@ -575,7 +575,7 @@ def _build_formal_evidence_summary(*, input_root: Path) -> tuple[JsonDict, dict[
 def _build_scene_specific_checks(review_scene: str) -> list[str]:
     common = [
         "先看 formal_evidence_summary，再看 artifacts / scene_artifacts；若两者冲突，正式赚钱证据优先。",
-        "若涉及 RL 减负，responsibility_layers_completion_overview / rl_step_c_next_apply_candidate 只作为决策过程和模块分工背景，不作为云端评审门禁。",
+        "若涉及 RL 输入或训练改动，只能根据当前训练 manifest、paired formal fair25d 和 selector quality 讨论，不把阶段性审批卡当作业务证据。",
         "必须区分 real、paper、backfill、replay 的证据强弱，不能把弱证据包装成正式上线依据。",
         "若 formal_evidence_summary 缺失，也必须明确写出缺口，不能假装正式赚钱裁决已经存在。",
     ]
@@ -633,11 +633,13 @@ def _build_responsibility_split_hint(formal_evidence_summary: Mapping[str, objec
             "style_fit_shadow_report",
             "held_action_score_report",
             "held_action_formal_candidate_evidence",
-            "held_action_same_direction_assist_apply_candidate_compare",
-            "held_action_h3_independent_override_readiness",
             "profit_path.aggregate.upstream_selection_loss",
         ],
-        "posterior_sizing": ["position_sizing_posterior", "profit_path.aggregate.posterior_sizing_loss"],
+        "posterior_sizing": [
+            "formal_position_sizing",
+            "formal_exit_policy",
+            "profit_path.aggregate.posterior_sizing_loss",
+        ],
         "team_gate": ["team_gate_context", "held_quality_for_team_gate_shadow", "profit_path.aggregate.team_gate_loss"],
         "execution_constraints": ["promotion_evidence.execution_sanity", "profit_path.aggregate.execution_constraint_loss"],
         "cognitive_review": ["review_case_pack", "review_memory", "strategy_quality"],
@@ -651,22 +653,11 @@ def _build_responsibility_split_hint(formal_evidence_summary: Mapping[str, objec
             or (name == "style_fit_shadow_report" and isinstance(formal_evidence_summary.get("style_fit_shadow_report"), dict))
             or (name == "held_action_score_report" and isinstance(formal_evidence_summary.get("held_action_score_report"), dict))
             or (name == "held_action_formal_candidate_evidence" and isinstance(formal_evidence_summary.get("held_action_formal_candidate_evidence"), dict))
-            or (
-                name == "held_action_same_direction_assist_apply_candidate_compare"
-                and isinstance(
-                    formal_evidence_summary.get("held_action_same_direction_assist_apply_candidate_compare"),
-                    dict,
-                )
-            )
-            or (
-                name == "held_action_h3_independent_override_readiness"
-                and isinstance(
-                    formal_evidence_summary.get("held_action_h3_independent_override_readiness"),
-                    dict,
-                )
-            )
             or (name == "held_quality_for_team_gate_shadow" and isinstance(formal_evidence_summary.get("held_quality_for_team_gate_shadow"), dict))
-            or (name == "position_sizing_posterior" and isinstance(formal_evidence_summary.get("position_sizing_posterior"), dict))
+            or (
+                name in {"formal_position_sizing", "formal_exit_policy"}
+                and isinstance(formal_evidence_summary.get(name), dict)
+            )
             or (name == "team_gate_context" and isinstance(formal_evidence_summary.get("team_gate_context"), dict))
             or (name.startswith("profit_path") and isinstance(formal_evidence_summary.get("profit_path"), dict))
             or name in {"review_case_pack", "review_memory", "strategy_quality"}

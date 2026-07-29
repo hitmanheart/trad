@@ -55,6 +55,8 @@ def _rows(value: object) -> list[object]:
 
 
 def _float(value: object, default: float = 0.0) -> float:
+    if not isinstance(value, (str, bytes, bytearray, int, float)):
+        return float(default)
     try:
         return float(value)
     except (TypeError, ValueError, OverflowError):
@@ -293,14 +295,43 @@ def _metrics(report: Mapping[str, object], trader_type: str, horizon: int) -> Js
     node = _dict(results.get(f"{trader_type}__{horizon}"))
     candidate = _dict(node.get("candidate"))
     metrics = _dict(candidate.get("metrics"))
+    raw_metrics = _dict(candidate.get("raw_metrics_before_effective_25d_gate"))
+    # The formal evaluator deliberately masks 25d profitability when the
+    # recorded plans do not prove complete RL-serving decisions. Opportunity
+    # boundary plans are synthetic fixed-hold research plans, so that gate is
+    # not their evaluation criterion. Reuse the evaluator's preserved metrics
+    # instead of reimplementing backtest math here.
+    metrics_source = metrics
+    if raw_metrics and (
+        not metrics_source
+        or (
+            metrics_source.get("success") is False
+            and str(metrics_source.get("reason") or "") == "insufficient_effective_25d_evidence"
+        )
+    ):
+        metrics_source = raw_metrics
+    metrics_source_name = (
+        "candidate.raw_metrics_before_effective_25d_gate"
+        if metrics_source is raw_metrics and raw_metrics
+        else "candidate.metrics"
+        if metrics
+        else "missing"
+    )
     execution = _dict(candidate.get("execution_diagnostics"))
+    trade_count = metrics_source.get("trade_count")
+    if trade_count is None:
+        trade_count = execution.get("trade_count")
     return {
-        "status": str(candidate.get("status") or node.get("status") or ""),
-        "total_return": metrics.get("total_return"),
-        "max_drawdown": metrics.get("max_drawdown"),
-        "sharpe_ratio": metrics.get("sharpe_ratio"),
-        "trade_count": metrics.get("trade_count"),
+        "status": str(metrics_source.get("status") or candidate.get("status") or node.get("status") or ""),
+        "success": metrics_source.get("success"),
+        "reason": metrics_source.get("reason"),
+        "total_return": metrics_source.get("total_return"),
+        "max_drawdown": metrics_source.get("max_drawdown"),
+        "sharpe_ratio": metrics_source.get("sharpe_ratio"),
+        "trade_count": trade_count,
         "execution_diagnostics": execution,
+        "metrics_source": metrics_source_name,
+        "effective_25d_evidence": _dict(candidate.get("metrics")).get("effective_25d_evidence"),
     }
 
 
@@ -311,6 +342,8 @@ def _evaluation_failure(metrics: Mapping[str, object]) -> str:
         return str(metrics.get("reason") or "offline_evaluation_failed")
     if execution.get("success") is False:
         return str(execution.get("reason") or "offline_evaluation_failed")
+    if metrics.get("metrics_source") == "missing":
+        return "offline_evaluation_metrics_missing"
     return ""
 
 
@@ -424,7 +457,7 @@ def generate_candidate_opportunity_boundary_report(
     oracle_plan_root = research_root / "oracle_plans"
     formal_selected_fixed_root = research_root / "formal_selected_fixed_hold"
     report: JsonDict = {
-        "schema_version": "candidate_opportunity_boundary_v2_4",
+        "schema_version": "candidate_opportunity_boundary_v2_5",
         "generated_at": _utc_now_iso(),
         "read_only": True,
         "research_only": True,
@@ -599,7 +632,7 @@ def generate_candidate_opportunity_boundary_report(
             "status": "not_evaluated_by_opportunity_boundary",
             "reason": (
                 "正式动态链路必须从同源 fair25d 的连续账户和订单级结果读取；"
-                "请使用 run_light_formal_vs_raw_compare_standard.py。"
+                "本地意图影子观察请使用 run_fair25d_local_intent_shadow_attribution.py。"
             ),
         },
         "position_limit_alignment": {

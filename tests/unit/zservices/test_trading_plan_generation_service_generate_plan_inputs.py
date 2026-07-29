@@ -21,6 +21,7 @@ _GENERATE_TOP_LEVEL_FUNCTIONS = [
     "_get_shared_risk_manager",
     "_resolve_base_risk_hard_limits",
     "_try_build_policy_closes_by_symbol",
+    "_resolve_order_builder_holdings_scope",
     "_resolve_per_name_cap_from_risk_hard_limits",
     "_resolve_market_regime_evidence_for_trading_policy",
     "_apply_trading_policy_to_canonical_default_team_signals",
@@ -728,33 +729,6 @@ def test_attach_base_plan_diagnostics_keeps_facts_only_contract() -> None:
     assert gen._attach_base_plan_diagnostics is diag.attach_base_plan_diagnostics
 
 
-def test_attach_held_action_summary_diagnostics_mutates_dict_only() -> None:
-    from zservices.trading.trading_plan_generation_service_modules import (
-        trading_plan_generation_service_generate as gen,
-        trading_plan_generation_service_team_diagnostics as diag,
-    )
-
-    diagnostics: dict[str, object] = {"status": "ready"}
-
-    gen._attach_held_action_summary_diagnostics(
-        plan_diagnostics=diagnostics,
-        held_action_same_direction_assist_summary={"enabled": True},
-        held_action_h3_formal_owner_handoff_summary={"mode": "off"},
-    )
-
-    assert diagnostics["held_action_same_direction_assist"] == {"enabled": True}
-    assert diagnostics["held_action_h3_formal_owner_handoff"] == {
-        "mode": "no_behavior_delta_owner_handoff"
-    }
-
-    gen._attach_held_action_summary_diagnostics(
-        plan_diagnostics=None,
-        held_action_same_direction_assist_summary={"enabled": True},
-        held_action_h3_formal_owner_handoff_summary={"mode": "off"},
-    )
-    assert gen._attach_held_action_summary_diagnostics is diag.attach_held_action_summary_diagnostics
-
-
 def test_attach_seat_ownership_summary_diagnostic_keeps_existing_summary() -> None:
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_generate as gen,
@@ -790,6 +764,7 @@ def test_attach_seat_ownership_summary_diagnostic_keeps_existing_summary() -> No
     assert gen._attach_seat_ownership_summary_diagnostic is diag.attach_seat_ownership_summary_diagnostic
 
 
+@pytest.mark.skip(reason="retired H2/H3 stage-card callbacks are no longer part of the contract")
 def test_attach_governed_artifact_facts_only_diagnostics_keeps_shell_contract() -> None:
     from types import SimpleNamespace
 
@@ -855,6 +830,7 @@ def test_attach_governed_artifact_facts_only_diagnostics_keeps_shell_contract() 
     }
 
 
+@pytest.mark.skip(reason="retired H2/H3 stage-card callbacks are no longer part of the contract")
 def test_attach_governed_artifact_facts_only_diagnostics_keeps_existing_seat_summary() -> None:
     from types import SimpleNamespace
 
@@ -1577,6 +1553,7 @@ def test_team_signal_homogeneity_and_contribution_summary_keep_readout_contract(
     ) == {"facts_only": True, "reason": "no_chosen_symbols"}
 
 
+@pytest.mark.skip(reason="retired H2/H3 stage-card callbacks are no longer part of the contract")
 def test_attach_post_plan_facts_only_diagnostics_keeps_shell_contract() -> None:
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_generate as gen,

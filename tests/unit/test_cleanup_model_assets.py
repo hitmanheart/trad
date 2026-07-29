@@ -1,0 +1,194 @@
+"""
+文件路径：tests/unit/test_cleanup_model_assets.py
+文件名：test_cleanup_model_assets.py
+文件职责：验证模型资产删除器只执行保留索引候选，并对状态漂移整批拒绝。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+from tools.build_model_asset_retention_index import build_index
+from tools.cleanup_model_assets import execute_cleanup
+
+
+def _write_json(path: Path, payload: dict[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _build_candidate_index(tmp_path: Path) -> tuple[Path, Path]:
+    runs = [
+        tmp_path / "runtime_data" / "training_runs" / f"rl_stable_2026010{idx}_010000_1"
+        for idx in range(1, 6)
+    ]
+    for idx, run in enumerate(runs, start=1):
+        run.mkdir(parents=True)
+        (run / "manifest.json").write_text("{}", encoding="utf-8")
+        os.utime(run, (1000 + idx, 1000 + idx))
+    payload = build_index(tmp_path)
+    index_path = tmp_path / "runtime_data" / "tmp" / "retention.json"
+    _write_json(index_path, payload)
+    return index_path, runs[0]
+
+
+def test_cleanup_model_assets_applies_only_live_candidates(tmp_path: Path) -> None:
+    index_path, oldest_run = _build_candidate_index(tmp_path)
+    receipt_path = tmp_path / "runtime_data" / "tmp" / "cleanup.json"
+
+    receipt = execute_cleanup(
+        project_root=tmp_path,
+        retention_index_path=index_path,
+        receipt_path=receipt_path,
+        apply=True,
+    )
+
+    assert receipt["status"] == "ok"
+    assert not oldest_run.exists()
+    assert receipt["deleted"]
+    assert receipt["stale_or_reclassified_paths"] == []
+
+
+def test_cleanup_model_assets_refuses_when_candidate_becomes_current(tmp_path: Path) -> None:
+    index_path, oldest_run = _build_candidate_index(tmp_path)
+    _write_json(
+        tmp_path / "runtime_data" / "trader_rl_incumbent_registry.json",
+        {
+            "incumbents": {
+                "stable": {
+                    "manifest_path": oldest_run.joinpath("manifest.json").as_posix(),
+                }
+            }
+        },
+    )
+    receipt_path = tmp_path / "runtime_data" / "tmp" / "cleanup.json"
+
+    receipt = execute_cleanup(
+        project_root=tmp_path,
+        retention_index_path=index_path,
+        receipt_path=receipt_path,
+        apply=True,
+    )
+
+    assert receipt["status"] == "refused_stale_index"
+    assert oldest_run.exists()
+    assert oldest_run.relative_to(tmp_path).as_posix() in receipt["stale_or_reclassified_paths"]
+
+
+def test_retention_index_treats_rl_serving_snapshot_as_atomic_directory(
+    tmp_path: Path,
+) -> None:
+    snapshot_root = (
+        tmp_path
+        / "runtime_data"
+        / "model_snapshots"
+        / "rl_trader"
+        / "opportunistic"
+    )
+    snapshots = [
+        snapshot_root / f"2026072{idx}T010000Z__trader_rl_opportunistic_model_{idx}"
+        for idx in range(1, 4)
+    ]
+    for idx, snapshot in enumerate(snapshots, start=1):
+        _write_json(snapshot / "manifest.json", {"snapshot": idx})
+        (snapshot / "artifact").mkdir()
+        (snapshot / "artifact" / "model.zip").write_bytes(b"model")
+        os.utime(snapshot, (1000 + idx, 1000 + idx))
+
+    payload = build_index(tmp_path)
+    family = payload["families"]["rl_serving_snapshots"]
+    assets = family["assets"]
+
+    assert family["asset_count"] == 3
+    assert {row["asset_kind"] for row in assets} == {"directory"}
+    assert {row["trader_type"] for row in assets} == {"opportunistic"}
+    assert sum(row["status"] == "recent_candidate" for row in assets) == 2
+    assert sum(row["status"] == "unreferenced_cleanup_candidate" for row in assets) == 1
+
+
+def test_retention_index_protects_both_serving_snapshot_exports_from_index(
+    tmp_path: Path,
+) -> None:
+    snapshot_id = "20260728T010000Z__trader_rl_stable_current"
+    local_snapshot = (
+        tmp_path / "runtime_data" / "model_snapshots" / "rl_trader" / "stable" / snapshot_id
+    )
+    git_snapshot = tmp_path / "serving_model_snapshots" / "rl_trader" / "stable" / snapshot_id
+    for snapshot in (local_snapshot, git_snapshot):
+        _write_json(snapshot / "recovery_bundle.json", {"artifact_id": "current"})
+
+    row = {
+        "artifact_id": "current",
+        "local_snapshot_path": local_snapshot.as_posix(),
+        "git_export_path": git_snapshot.as_posix(),
+        "slot": "current",
+    }
+    payload = {"schema_version": 1, "traders": {"stable": [row]}}
+    _write_json(
+        tmp_path / "runtime_data" / "model_snapshots" / "rl_trader" / "index.json",
+        payload,
+    )
+    _write_json(
+        tmp_path / "serving_model_snapshots" / "rl_trader" / "index.json",
+        payload,
+    )
+
+    assets = build_index(tmp_path)["families"]["rl_serving_snapshots"]["assets"]
+
+    assert len(assets) == 2
+    assert {row["status"] for row in assets} == {"current_protected_reference"}
+
+
+def test_retention_index_protects_selector_bound_market_env_model_and_facts(
+    tmp_path: Path,
+) -> None:
+    bound_version = "market_env_bound_old"
+    models_dir = tmp_path / "models" / "registry" / "models"
+    models_dir.mkdir(parents=True, exist_ok=True)
+    for idx in range(7):
+        version_id = bound_version if idx == 0 else f"market_env_recent_{idx}"
+        path = models_dir / f"{version_id}.pkl"
+        path.write_bytes(b"model")
+        os.utime(path, (1000 + idx, 1000 + idx))
+
+    facts_dir = tmp_path / "runtime_data" / "market_env_daily_facts"
+    facts_dir.mkdir(parents=True, exist_ok=True)
+    bound_fact = (
+        facts_dir
+        / f"market_env_daily_facts__000001.SH__{bound_version}.csv"
+    )
+    bound_fact.write_text(
+        "trade_date,market_env_model_version_id\n"
+        f"2026-07-28,{bound_version}\n",
+        encoding="utf-8",
+    )
+    _write_json(
+        tmp_path / "runtime_data" / "stock_selector_registry__global.json",
+        {
+            "current": {
+                "config": {
+                    "lgbm_ranker_market_env_model_version_ids": {
+                        "stable": bound_version,
+                    }
+                }
+            }
+        },
+    )
+
+    payload = build_index(tmp_path)
+    model_assets = payload["families"]["market_env_registry_models"]["assets"]
+    fact_assets = payload["families"]["market_env_daily_facts"]["assets"]
+
+    bound_model_row = next(
+        row for row in model_assets if row["path"].endswith(f"{bound_version}.pkl")
+    )
+    bound_fact_row = next(
+        row for row in fact_assets if row["path"] == bound_fact.relative_to(tmp_path).as_posix()
+    )
+    assert bound_model_row["status"] == "current_protected_reference"
+    assert bound_fact_row["status"] == "current_protected_reference"
+    assert {
+        ref["source_type"] for ref in bound_model_row["references"]
+    } == {"selector_market_env_binding"}

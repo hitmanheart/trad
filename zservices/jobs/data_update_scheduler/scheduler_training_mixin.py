@@ -320,7 +320,7 @@ class DataUpdateSchedulerTrainingMixin:
 
         return _impl(task=task, precheck=precheck)
 
-    def _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
+    def _refresh_downstream_evidence_after_offline_eval(
         self,
         *,
         task: DataUpdateTask,
@@ -329,7 +329,7 @@ class DataUpdateSchedulerTrainingMixin:
     ) -> dict[str, object]:
         """Thin wrapper for offline-eval helper tests."""
         from .scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
-            _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval as _impl,
+            _refresh_downstream_evidence_after_offline_eval as _impl,
         )
 
         return _impl(task=task, trace_id=trace_id, refresh_context=refresh_context)

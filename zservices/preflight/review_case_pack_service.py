@@ -22,25 +22,7 @@ from zservices.preflight.distribution_t_track_formal_pre_review_service import (
     build_distribution_t_track_formal_pre_review_summary,
 )
 from zservices.preflight.formal_evidence_summary_service import (
-    build_held_action_h3_stage_completion_summary,
-    build_held_action_same_direction_assist_apply_candidate_compare_summary,
-    build_held_action_same_direction_assist_apply_request_summary,
-    build_held_action_same_direction_assist_gate_summary,
-    build_responsibility_layer_1_capability_handoff_summary,
-    build_responsibility_layer_1_completion_summary,
-    build_responsibility_layer_2_completion_summary,
-    build_responsibility_layer_3_completion_summary,
-    build_responsibility_layer_4_completion_summary,
-    build_responsibility_layer_5_completion_summary,
-    build_responsibility_layers_completion_overview,
-    build_rl_step_c_next_apply_candidate_summary,
     build_team_gate_context_summary,
-)
-from zservices.preflight.held_action_formal_candidate_evidence_service import (
-    build_same_direction_assist_consumer_summary,
-)
-from zservices.preflight.held_action_h3_independent_override_readiness_service import (
-    build_h3_independent_override_readiness_summary,
 )
 from zservices.preflight.held_action_score_report_service import (
     OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
@@ -59,12 +41,6 @@ SCHEMA_VERSION = "review_case_pack_v1"
 _RUNTIME_ROOT = Path("runtime_data")
 _RUNTIME_TEST_DIR = "test"
 _RUNTIME_TMP_DIR = "tmp"
-_RUNTIME_REVIEW_DIR = "review"
-_RL_STEP_C_SYSTEM_REVIEW_FIELDS: tuple[str, ...] = (
-    "selection_scores_raw",
-    "effective_scores",
-    "ranked_symbols",
-)
 _CLOUD_REVIEW_FOCUS_ORDER: tuple[str, ...] = (
     "formal_evaluation",
     "upstream_selection",
@@ -88,8 +64,11 @@ _RESPONSIBILITY_SPLIT_SUMMARY: tuple[JsonDict, ...] = (
     },
     {
         "responsibility_layer": "posterior_sizing",
-        "summary": "再看后验与仓位缩放，确认是不是本来有机会，但仓位放缩没跟上。",
-        "primary_sources": ["score_return_calibration", "position_sizing_posterior"],
+        "summary": "再看正式计划内嵌仓位与退出策略诊断，确认下游是否压缩或改变了原始意图。",
+        "primary_sources": [
+            "formal_team_plan.diagnostics.position_sizing",
+            "formal_team_plan.diagnostics.exit_policy",
+        ],
     },
     {
         "responsibility_layer": "team_gate",
@@ -199,16 +178,6 @@ _ANALYSIS_APPENDIX_SPECS: tuple[dict[str, str], ...] = (
         "rl_feedback_policy": "forbid_direct_feedback",
     },
     {
-        "key": "held_action_h3_independent_override_readiness",
-        "relative_path": "tmp/held_action_h3_independent_override_readiness_last.json",
-        "category": "training_explainer",
-        "summary": "H3 independent_override 只读准入研究卡；用于判断 4 个 trader 是否具备一齐启用的讨论资格。",
-        "usage_boundary": "只读研究证据，不得直接替代正式持仓裁决、下单指令、Team Gate 权重或 RL 训练标签。",
-        "owner_layer": "upstream_selection",
-        "owner_module": "zservices/preflight/held_action_h3_independent_override_readiness_service.py",
-        "rl_feedback_policy": "forbid_direct_feedback",
-    },
-    {
         "key": "held_quality_for_team_gate_shadow",
         "relative_path": "tmp/held_quality_for_team_gate_shadow_last.json",
         "category": "training_explainer",
@@ -237,26 +206,6 @@ _ANALYSIS_APPENDIX_SPECS: tuple[dict[str, str], ...] = (
         "owner_layer": "formal_evaluation",
         "owner_module": "zservices/preflight/distribution_t_track_formal_pre_review_service.py",
         "rl_feedback_policy": "forbid_direct_feedback",
-    },
-    {
-        "key": "score_return_calibration",
-        "relative_path": "score_return_calibration_last.json",
-        "category": "training_explainer",
-        "summary": "分数收益校准证据；用于辅助判断分数与真实收益是否仍对得上。",
-        "usage_boundary": "只读研究解释，不得直接替代正式赚钱结论或复盘主因结论。",
-        "owner_layer": "posterior_sizing",
-        "owner_module": "zservices/trading/score_return_calibration_service.py",
-        "rl_feedback_policy": "readonly_reference_only",
-    },
-    {
-        "key": "position_sizing_posterior",
-        "relative_path": "position_sizing_posterior_last.json",
-        "category": "training_explainer",
-        "summary": "仓位后验证据；用于辅助判断仓位缩放证据是否稳定。",
-        "usage_boundary": "只读研究解释，不得直接替代正式赚钱结论或复盘主因结论。",
-        "owner_layer": "posterior_sizing",
-        "owner_module": "zservices/trading/position_sizing_posterior_service.py",
-        "rl_feedback_policy": "readonly_reference_only",
     },
 )
 _RESEARCH_ONLY_LANES = {"backfill", "replay"}
@@ -377,186 +326,6 @@ def _build_focus_targets_from_formal_plan(
         ),
     )
     return ranked[: max(0, int(limit))]
-
-
-def _build_upstream_selection_repair_priority_summary(rootcause: Mapping[str, object] | None) -> JsonDict:
-    rootcause_payload = _as_dict(rootcause)
-    quality_section = _as_dict(rootcause_payload.get("quality_section"))
-    priority = _as_dict(quality_section.get("upstream_selection_repair_priority"))
-    if priority:
-        rows = _as_list(priority.get("priority_rows"))
-        return {
-            "status": str(priority.get("status") or "ready"),
-            "summary_line": str(priority.get("summary_line") or ""),
-            "priority_rule": str(priority.get("priority_rule") or ""),
-            "priority_rows": [
-                {
-                    "trader_type": str(row.get("trader_type") or ""),
-                    "priority_tier": str(row.get("priority_tier") or ""),
-                    "blocking_horizons": _as_list(row.get("blocking_horizons")),
-                    "tail_negative_signal_count": int(row.get("tail_negative_signal_count") or 0),
-                    "tail_negative_weeks": int(row.get("tail_negative_weeks") or 0),
-                    "avg_tail_cand_minus_eq_ret": row.get("avg_tail_cand_minus_eq_ret"),
-                    "weighted_top10_avg_return": row.get("weighted_top10_avg_return"),
-                    "weighted_rank_ic_mean": row.get("weighted_rank_ic_mean"),
-                    "money_first_status": str(row.get("money_first_status") or ""),
-                    "reason": str(row.get("reason") or ""),
-                    "next_focus": str(row.get("next_focus") or ""),
-                    "best_regime_hint": (
-                        dict(row.get("best_regime_hint") or {})
-                        if isinstance(row.get("best_regime_hint"), dict)
-                        else {}
-                    ),
-                }
-                for row in rows[:4]
-                if isinstance(row, dict)
-            ],
-        }
-    return {
-        "status": "missing",
-        "summary_line": "缺少 upstream selection repair priority。",
-        "priority_rule": "",
-        "priority_rows": [],
-    }
-
-
-def _summarize_rl_step_c_system_review(
-    raw: Mapping[str, object] | None,
-    *,
-    field: str,
-) -> JsonDict:
-    if isinstance(raw, dict):
-        apply_path = str(raw.get("apply_path") or "")
-        if not apply_path:
-            if bool(raw.get("zero_behavior_cleanup_allowed", raw.get("zero_behavior_apply_allowed"))):
-                apply_path = "readonly_or_zero_behavior"
-            elif bool(raw.get("formal_behavior_apply_allowed", raw.get("ready_for_formal_deletion"))):
-                apply_path = "capital_behavior_change"
-            elif bool(raw.get("capability_migration_ready", raw.get("ready_for_deletion_discussion"))):
-                apply_path = "bounded_responsibility_transfer"
-            else:
-                apply_path = "readonly_or_zero_behavior"
-        path_blockers = [str(item) for item in (raw.get("path_blockers") or []) if str(item or "").strip()]
-        if not path_blockers:
-            if apply_path == "readonly_or_zero_behavior":
-                path_blockers = [
-                    str(item)
-                    for item in (
-                        raw.get("zero_behavior_cleanup_blockers", raw.get("zero_behavior_blockers")) or []
-                    )
-                    if str(item or "").strip()
-                ]
-            else:
-                path_blockers = [
-                    str(item)
-                    for item in (
-                        raw.get("formal_behavior_blockers")
-                        or raw.get("money_gate_blockers")
-                        or raw.get("compare_failures")
-                        or []
-                    )
-                    if str(item or "").strip()
-                ]
-        apply_path_status = str(raw.get("apply_path_status") or "")
-        if not apply_path_status:
-            if apply_path == "readonly_or_zero_behavior" and bool(
-                raw.get("zero_behavior_cleanup_allowed", raw.get("zero_behavior_apply_allowed"))
-            ):
-                apply_path_status = "ready_for_zero_behavior_cleanup"
-            elif apply_path == "bounded_responsibility_transfer":
-                apply_path_status = "blocked_by_system_evidence" if path_blockers else "ready_for_bounded_transfer_review"
-            elif apply_path == "capital_behavior_change":
-                apply_path_status = (
-                    "ready_for_capital_behavior_review"
-                    if bool(raw.get("formal_behavior_apply_allowed", raw.get("ready_for_formal_deletion")))
-                    else "blocked_by_money_gate"
-                )
-            else:
-                apply_path_status = str(raw.get("system_review_status") or "pending")
-        return {
-            "status": str(raw.get("status") or ""),
-            "field": str(raw.get("field") or field),
-            "apply_path": apply_path,
-            "apply_path_status": apply_path_status,
-            "path_blockers": path_blockers,
-            "capability_scope": str(raw.get("capability_scope") or ""),
-            "replacement_owner_module": str(raw.get("replacement_owner_module") or ""),
-            "field_weight": str(raw.get("field_weight") or ""),
-            "system_review_status": str(raw.get("system_review_status") or ""),
-            "zero_behavior_cleanup_allowed": bool(
-                raw.get("zero_behavior_cleanup_allowed", raw.get("zero_behavior_apply_allowed"))
-            ),
-            "zero_behavior_cleanup_blockers": [
-                str(item)
-                for item in (raw.get("zero_behavior_cleanup_blockers", raw.get("zero_behavior_blockers")) or [])
-                if str(item or "").strip()
-            ],
-            "formal_behavior_apply_allowed": bool(raw.get("formal_behavior_apply_allowed")),
-            "formal_behavior_blockers": [
-                str(item)
-                for item in (raw.get("formal_behavior_blockers") or [])
-                if str(item or "").strip()
-            ],
-            "ready_for_deletion_discussion": bool(raw.get("ready_for_deletion_discussion")),
-            "ready_for_formal_deletion": bool(raw.get("ready_for_formal_deletion")),
-            "blocking_reason": str(raw.get("blocking_reason") or ""),
-            "blocking_scope": str(raw.get("blocking_scope") or ""),
-            "headline": str(raw.get("headline") or ""),
-            "hard_blockers": [
-                str(item)
-                for item in (raw.get("hard_blockers") or [])
-                if str(item or "").strip()
-            ],
-            "compare_failures": [
-                str(item)
-                for item in (raw.get("compare_failures") or [])
-                if str(item or "").strip()
-            ],
-            "soft_warnings": [
-                str(item)
-                for item in (raw.get("soft_warnings") or [])
-                if str(item or "").strip()
-            ],
-            "local_shadow": dict(raw.get("local_shadow") or {})
-            if isinstance(raw.get("local_shadow"), dict)
-            else {},
-            "replacement_source_shadow": dict(raw.get("replacement_source_shadow") or {})
-            if isinstance(raw.get("replacement_source_shadow"), dict)
-            else {},
-            "bounded_transfer_review": dict(raw.get("bounded_transfer_review") or {})
-            if isinstance(raw.get("bounded_transfer_review"), dict)
-            else {},
-            "ranked_symbols_blocking_review": dict(raw.get("ranked_symbols_blocking_review") or {})
-            if isinstance(raw.get("ranked_symbols_blocking_review"), dict)
-            else {},
-            "system_review_gate": dict(raw.get("system_review_gate") or {})
-            if isinstance(raw.get("system_review_gate"), dict)
-            else {},
-        }
-    return {
-        "status": "missing",
-        "field": str(field),
-        "apply_path": "readonly_or_zero_behavior",
-        "apply_path_status": "pending",
-        "path_blockers": [f"rl_step_c_{field}_system_review_not_run"],
-        "capability_scope": "",
-        "replacement_owner_module": "",
-        "field_weight": "",
-        "system_review_status": "pending",
-        "zero_behavior_cleanup_allowed": False,
-        "zero_behavior_cleanup_blockers": [f"rl_step_c_{field}_system_review_not_run"],
-        "formal_behavior_apply_allowed": False,
-        "formal_behavior_blockers": [],
-        "ready_for_deletion_discussion": False,
-        "ready_for_formal_deletion": False,
-        "blocking_reason": f"rl_step_c_{field}_system_review_not_run",
-        "blocking_scope": "zero_behavior",
-        "compare_failures": [],
-        "local_shadow": {},
-        "replacement_source_shadow": {},
-        "bounded_transfer_review": {},
-        "system_review_gate": {},
-    }
 
 
 def _try_read_runtime_json(*, relative_path: Path, preferred_root: Path) -> JsonDict | None:
@@ -944,28 +713,12 @@ def generate_review_case_pack_report(
     promotion_evidence = _try_read_json(_RUNTIME_ROOT / "promotion_evidence_last.json")
     paper_feedback = _try_read_json(_RUNTIME_ROOT / "paper_trading_feedback_last.json")
     weekly_governance = _try_read_json(_RUNTIME_ROOT / "weekly_governance_review_last.json")
-    profit_path_diagnostics = _try_read_runtime_json(
-        relative_path=Path("profit_path_diagnostics_last.json"),
-        preferred_root=out_root,
-    )
     stock_selection_quality = _try_read_runtime_json(
         relative_path=Path("stock_selection_quality_last.json"),
         preferred_root=out_root,
     )
-    stock_selector_factor_matrix = _try_read_runtime_json(
-        relative_path=Path("stock_selector_factor_matrix.json"),
-        preferred_root=out_root,
-    )
-    posterior_evidence = _try_read_runtime_json(
-        relative_path=Path("position_sizing_posterior_last.json"),
-        preferred_root=out_root,
-    )
     team_seat_budget = _try_read_runtime_json(
         relative_path=Path("team_seat_budget_last.json"),
-        preferred_root=out_root,
-    )
-    rootcause_report = _try_read_runtime_json(
-        relative_path=Path("review") / "fix_jiaqiang_stage1_rootcause_last.json",
         preferred_root=out_root,
     )
 
@@ -973,9 +726,10 @@ def generate_review_case_pack_report(
     promotion_evidence_payload = _as_dict(promotion_evidence)
     paper_feedback_payload = _as_dict(paper_feedback)
     weekly_governance_payload = _as_dict(weekly_governance)
-    rootcause_payload = _as_dict(rootcause_report)
     trading_plan = _as_dict(plan_payload.get("trading_plan"))
     diagnostics = _as_dict(plan_payload.get("diagnostics"))
+    formal_position_sizing = _as_dict(diagnostics.get("position_sizing"))
+    formal_exit_policy = _as_dict(diagnostics.get("exit_policy"))
     trader_evidence = _as_dict(plan_payload.get("trader_evidence"))
     trade_gate = _as_dict(plan_payload.get("trade_gate"))
     orders = _as_list(trading_plan.get("orders"))
@@ -999,141 +753,16 @@ def generate_review_case_pack_report(
         relative_path=Path("tmp") / "held_action_formal_candidate_evidence_last.json",
         preferred_root=out_root,
     )
-    held_action_same_direction_assist_apply_candidate_compare = _try_read_runtime_json(
-        relative_path=Path("tmp") / "held_action_same_direction_assist_apply_candidate_compare_last.json",
-        preferred_root=out_root,
-    )
-    held_action_h3_independent_override_readiness_raw = _try_read_runtime_json(
-        relative_path=Path("tmp") / "held_action_h3_independent_override_readiness_last.json",
-        preferred_root=out_root,
-    )
     held_quality_for_team_gate_shadow_raw = _try_read_runtime_json(
         relative_path=Path("tmp") / "held_quality_for_team_gate_shadow_last.json",
         preferred_root=out_root,
     )
-    rl_step_c_system_review_raw_by_field = {
-        field: _try_read_runtime_json(
-            relative_path=Path("tmp") / f"rl_step_c_{field}_system_review_last.json",
-            preferred_root=out_root,
-        )
-        for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS
-    }
-    rl_step_c_system_reviews = {
-        field: _summarize_rl_step_c_system_review(
-            rl_step_c_system_review_raw_by_field.get(field),
-            field=field,
-        )
-        for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS
-    }
-    upstream_selection_repair_priority_summary = _build_upstream_selection_repair_priority_summary(rootcause_report)
-    rl_closure_readiness = _as_dict(rootcause_payload.get("rl_closure_readiness"))
-    held_action_same_direction_assist = build_same_direction_assist_consumer_summary(
-        held_action_formal_candidate_evidence
-    )
-    held_action_same_direction_assist_apply_candidate_compare_summary = (
-        build_held_action_same_direction_assist_apply_candidate_compare_summary(
-            held_action_same_direction_assist_apply_candidate_compare
-        )
-        or {
-            "status": "missing",
-            "system_review_status": "pending",
-            "formal_apply_candidate_allowed": False,
-            "blocking_reason": "same_direction_assist_apply_candidate_compare_not_run",
-        }
-    )
-    held_action_same_direction_assist_gate = build_held_action_same_direction_assist_gate_summary(
-        held_action_formal_candidate_evidence=held_action_same_direction_assist,
-        offline_eval=offline_eval,
-        promotion_evidence=promotion_evidence,
-        profit_path=profit_path_diagnostics,
-        held_action_same_direction_assist_apply_candidate_compare=held_action_same_direction_assist_apply_candidate_compare_summary,
-    )
-    held_action_h3_independent_override_readiness = build_h3_independent_override_readiness_summary(
-        held_action_h3_independent_override_readiness_raw
-    )
     held_quality_for_team_gate_shadow = build_held_quality_for_team_gate_shadow_summary(
         held_quality_for_team_gate_shadow_raw
-    )
-    held_action_same_direction_assist_apply_request = build_held_action_same_direction_assist_apply_request_summary(
-        held_action_same_direction_assist=held_action_same_direction_assist,
-        held_action_same_direction_assist_gate=held_action_same_direction_assist_gate,
-        held_action_same_direction_assist_apply_candidate_compare=held_action_same_direction_assist_apply_candidate_compare_summary,
-    ) or {
-        "request_status": "missing",
-        "current_stage": "",
-        "next_stage": "h2_same_direction_assist",
-        "formal_apply_candidate_allowed": False,
-        "manual_decision_required": False,
-        "auto_apply_enabled": False,
-        "behavior_changed": False,
-        "formal_holding_decision_override": False,
-        "eligible_traders": [],
-        "blocked_traders": [],
-        "compare_system_review_status": "",
-        "blocking_reason": "",
-        "soft_warnings": [],
-        "next_action": "build_apply_candidate_compare_first",
-        "headline": "H2 same_direction_assist 当前仍缺最小自动接线摘要。",
-    }
-    responsibility_layer_1_completion = build_responsibility_layer_1_completion_summary(
-        stock_selection_quality=stock_selection_quality,
-        style_fit_shadow_report=_try_read_runtime_json(
-            relative_path=STYLE_FIT_OUT_LAST_RELATIVE_PATH,
-            preferred_root=out_root,
-        ),
-        upstream_selection_repair_priority=upstream_selection_repair_priority_summary,
-    )
-    responsibility_layer_1_capability_handoff = build_responsibility_layer_1_capability_handoff_summary(
-        stock_selection_quality=stock_selection_quality,
-        style_fit_shadow_report=_try_read_runtime_json(
-            relative_path=STYLE_FIT_OUT_LAST_RELATIVE_PATH,
-            preferred_root=out_root,
-        ),
-        upstream_selection_repair_priority=upstream_selection_repair_priority_summary,
-        responsibility_layer_1_completion=responsibility_layer_1_completion,
-        stock_selector_factor_matrix=stock_selector_factor_matrix,
-        rl_step_c_effective_scores_system_review=rl_step_c_system_reviews.get("effective_scores"),
-        manual_review_ack=_try_read_runtime_json(
-            relative_path=Path("manual_review_ack.json"),
-            preferred_root=out_root,
-        ),
-    )
-    responsibility_layer_2_completion = build_responsibility_layer_2_completion_summary(
-        style_fit_shadow_report=_try_read_runtime_json(
-            relative_path=STYLE_FIT_OUT_LAST_RELATIVE_PATH,
-            preferred_root=out_root,
-        ),
-        held_action_score_report=held_action_score_report,
-        held_action_formal_candidate_evidence=held_action_formal_candidate_evidence,
-        held_action_same_direction_assist_gate=held_action_same_direction_assist_gate,
-        held_action_same_direction_assist_apply_request=held_action_same_direction_assist_apply_request,
-    )
-    held_action_h3_stage_completion = build_held_action_h3_stage_completion_summary(
-        responsibility_layer_2_completion=responsibility_layer_2_completion,
-        held_action_h3_independent_override_readiness=held_action_h3_independent_override_readiness,
-        held_quality_for_team_gate_shadow=held_quality_for_team_gate_shadow,
-    )
-    responsibility_layer_3_completion = build_responsibility_layer_3_completion_summary(
-        position_sizing_posterior=posterior_evidence,
     )
     team_gate_context = build_team_gate_context_summary(
         None,
         team_seat_budget,
-    )
-    responsibility_layer_4_completion = build_responsibility_layer_4_completion_summary(
-        team_gate_context=team_gate_context,
-    )
-    responsibility_layer_5_completion = build_responsibility_layer_5_completion_summary(
-        rl_closure_readiness=rl_closure_readiness,
-    )
-    responsibility_layers_completion_overview = build_responsibility_layers_completion_overview(
-        responsibility_layer_1_completion=responsibility_layer_1_completion,
-        responsibility_layer_2_completion=responsibility_layer_2_completion,
-        responsibility_layer_3_completion=responsibility_layer_3_completion,
-        responsibility_layer_4_completion=responsibility_layer_4_completion,
-        responsibility_layer_5_completion=responsibility_layer_5_completion,
-        held_action_h3_stage_completion=held_action_h3_stage_completion,
-        rl_step_c_system_reviews=rl_step_c_system_reviews,
     )
 
     out: JsonDict = {
@@ -1156,9 +785,14 @@ def generate_review_case_pack_report(
             "promotion_evidence_last": (_RUNTIME_ROOT / "promotion_evidence_last.json").as_posix() if isinstance(promotion_evidence, dict) else None,
             "paper_trading_feedback_last": (_RUNTIME_ROOT / "paper_trading_feedback_last.json").as_posix() if isinstance(paper_feedback, dict) else None,
             "weekly_governance_review_last": (_RUNTIME_ROOT / "weekly_governance_review_last.json").as_posix() if isinstance(weekly_governance, dict) else None,
-            "position_sizing_posterior_last": (
-                (_RUNTIME_ROOT / "position_sizing_posterior_last.json").as_posix()
-                if isinstance(posterior_evidence, dict)
+            "formal_position_sizing_diagnostics": (
+                f"{plan_path.as_posix()}#diagnostics.position_sizing"
+                if formal_position_sizing
+                else None
+            ),
+            "formal_exit_policy_diagnostics": (
+                f"{plan_path.as_posix()}#diagnostics.exit_policy"
+                if formal_exit_policy
                 else None
             ),
             "stock_selection_quality_last": (
@@ -1166,19 +800,9 @@ def generate_review_case_pack_report(
                 if isinstance(stock_selection_quality, dict)
                 else None
             ),
-            "stock_selector_factor_matrix": (
-                (_RUNTIME_ROOT / "stock_selector_factor_matrix.json").as_posix()
-                if isinstance(stock_selector_factor_matrix, dict)
-                else None
-            ),
             "team_seat_budget_last": (
                 (_RUNTIME_ROOT / "team_seat_budget_last.json").as_posix()
                 if isinstance(team_seat_budget, dict)
-                else None
-            ),
-            "fix_jiaqiang_stage1_rootcause_last": (
-                (_RUNTIME_ROOT / _RUNTIME_REVIEW_DIR / "fix_jiaqiang_stage1_rootcause_last.json").as_posix()
-                if isinstance(rootcause_report, dict)
                 else None
             ),
             "distribution_t_track_formal_pre_review_last": (
@@ -1206,24 +830,6 @@ def generate_review_case_pack_report(
                 if isinstance(held_action_formal_candidate_evidence, dict)
                 else None
             ),
-            "held_action_same_direction_assist_apply_candidate_compare_last": (
-                (
-                    _RUNTIME_ROOT
-                    / _RUNTIME_TMP_DIR
-                    / "held_action_same_direction_assist_apply_candidate_compare_last.json"
-                ).as_posix()
-                if isinstance(held_action_same_direction_assist_apply_candidate_compare, dict)
-                else None
-            ),
-            "held_action_h3_independent_override_readiness_last": (
-                (
-                    _RUNTIME_ROOT
-                    / _RUNTIME_TMP_DIR
-                    / "held_action_h3_independent_override_readiness_last.json"
-                ).as_posix()
-                if isinstance(held_action_h3_independent_override_readiness_raw, dict)
-                else None
-            ),
             "held_quality_for_team_gate_shadow_last": (
                 (
                     _RUNTIME_ROOT
@@ -1233,14 +839,6 @@ def generate_review_case_pack_report(
                 if isinstance(held_quality_for_team_gate_shadow_raw, dict)
                 else None
             ),
-            **{
-                f"rl_step_c_{field}_system_review_last": (
-                    (_RUNTIME_ROOT / _RUNTIME_TMP_DIR / f"rl_step_c_{field}_system_review_last.json").as_posix()
-                    if isinstance(rl_step_c_system_review_raw_by_field.get(field), dict)
-                    else None
-                )
-                for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS
-            },
         },
         "market_plan_summary": {
             "market_env": diagnostics.get("market_env") if isinstance(diagnostics.get("market_env"), dict) else {},
@@ -1274,75 +872,14 @@ def generate_review_case_pack_report(
             "cloud_review_focus_order": build_cloud_review_focus_order(),
             "weekly_action_items": _as_list(weekly_results.get("action_items")),
             "trader_style_snapshot": _as_dict(weekly_results.get("trader_style_snapshot")),
-            "upstream_selection_repair_priority_summary": upstream_selection_repair_priority_summary,
             "distribution_phase5_gate_review": build_distribution_phase5_gate_review_summary(
                 distribution_phase5_gate_review
             ),
             "distribution_t_track_formal_pre_review": build_distribution_t_track_formal_pre_review_summary(
                 distribution_t_track_formal_pre_review
             ),
-            "held_action_same_direction_assist": held_action_same_direction_assist,
-            "held_action_same_direction_assist_gate": held_action_same_direction_assist_gate,
-            "held_action_same_direction_assist_apply_candidate_compare": held_action_same_direction_assist_apply_candidate_compare_summary,
-            "held_action_h3_independent_override_readiness": held_action_h3_independent_override_readiness,
             "held_quality_for_team_gate_shadow": held_quality_for_team_gate_shadow,
-            "responsibility_layer_1_completion": responsibility_layer_1_completion,
-            "responsibility_layer_1_capability_handoff": responsibility_layer_1_capability_handoff,
-            "responsibility_layer_2_completion": responsibility_layer_2_completion,
-            "held_action_h3_stage_completion": held_action_h3_stage_completion,
-            "responsibility_layer_3_completion": responsibility_layer_3_completion,
-            "responsibility_layer_4_completion": responsibility_layer_4_completion,
-            "responsibility_layer_5_completion": responsibility_layer_5_completion,
-            "responsibility_layers_completion_overview": responsibility_layers_completion_overview,
             "team_gate_context": team_gate_context if isinstance(team_gate_context, dict) else {"status": "missing"},
-            "rl_step_c_system_reviews": rl_step_c_system_reviews,
-            "rl_step_c_next_apply_candidate": build_rl_step_c_next_apply_candidate_summary(
-                rl_step_c_system_reviews
-            )
-            or {
-                "apply_path": "readonly_or_zero_behavior",
-                "apply_path_status": "missing",
-                "request_status": "missing",
-                "field": "",
-                "capability_scope": "",
-                "replacement_owner_module": "",
-                "field_weight": "",
-                "path_blockers": [],
-                "system_review_status": "",
-                "ready_for_deletion_discussion": False,
-                "ready_for_formal_deletion": False,
-                "blocking_reason": "",
-                "manual_decision_required": False,
-                "why_this_next": "follow_contract_order",
-                "next_action": "inspect_step_c_system_review_first",
-                "same_window_evidence_preparation": {
-                    "status": "missing",
-                    "summary": "缺少 Step C 正式摘要，暂时无法判断同窗口系统证据准备缺口。",
-                    "required_sources": [],
-                    "required_checks": [],
-                    "open_blockers": [],
-                    "local_shadow_ready": False,
-                    "system_gate_snapshot": {},
-                },
-                "candidate_order": list(_RL_STEP_C_SYSTEM_REVIEW_FIELDS),
-                "reviewed_fields": [],
-                "ready_fields": [],
-                "capability_ready_fields": [],
-                "headline": "Step C 下一条正式删除申请候选仍缺正式审批卡。",
-            },
-            "rl_step_c_selection_scores_raw_system_review": _summarize_rl_step_c_system_review(
-                rl_step_c_system_review_raw_by_field.get("selection_scores_raw"),
-                field="selection_scores_raw",
-            ),
-            "rl_step_c_effective_scores_system_review": _summarize_rl_step_c_system_review(
-                rl_step_c_system_review_raw_by_field.get("effective_scores"),
-                field="effective_scores",
-            ),
-            "rl_step_c_ranked_symbols_system_review": _summarize_rl_step_c_system_review(
-                rl_step_c_system_review_raw_by_field.get("ranked_symbols"),
-                field="ranked_symbols",
-            ),
-            "held_action_same_direction_assist_apply_request": held_action_same_direction_assist_apply_request,
             "analysis_appendix_references": analysis_appendix_references,
             "analysis_appendix_missing": analysis_appendix_missing,
         },

@@ -75,7 +75,7 @@ def test_downstream_governance_retires_direct_raw_formal_long_window_evidence() 
         "direct 长窗 RAW/formal 的历史数值已退役",
         "不新建 `raw-only` 正式生成器",
         "任何正式约束调整必须另用同窗 fair25d 证据验证",
-        "当前唯一可用的 RAW/formal 归因入口是 fair25d-reference",
+        "当前唯一保留的本地意图影子归因入口",
     ]
 
     for snippet in required_snippets:
@@ -85,10 +85,10 @@ def test_downstream_governance_retires_direct_raw_formal_long_window_evidence() 
 def test_downstream_governance_records_fair25d_reference_temp_only_guard() -> None:
     doc = _read_doc()
     required_snippets = [
-        "`tools/run_light_formal_vs_raw_compare_standard.py` 只允许 fair25d-reference 模式",
+        "`tools/run_fair25d_local_intent_shadow_attribution.py` 是唯一 CLI",
         "输出只能落在 `temp/` 下",
         "不得触发旧 direct replay、round1/round2 或 live-registry bootstrap",
-        "不再保留二次加工 attribution 脚本或 direct 长窗读板",
+        "旧标准包装、独立 smoke、二次加工 attribution 和 direct 长窗读板均不再保留",
     ]
     for snippet in required_snippets:
         assert snippet in doc
@@ -207,15 +207,14 @@ def test_rebalance_scheduler_apply_callers_stay_within_order_builder_only() -> N
     ]
 
 
-def test_standard_light_formal_compare_entrypoint_stays_temp_only() -> None:
-    source = Path("tools/run_light_formal_vs_raw_compare_standard.py").read_text(encoding="utf-8")
+def test_fair25d_local_intent_shadow_entrypoint_stays_temp_only() -> None:
+    source = Path("tools/run_fair25d_local_intent_shadow_attribution.py").read_text(encoding="utf-8")
     required_snippets = [
-        'def _build_sandbox_root(',
         'root = (Path.cwd() / "temp").resolve(strict=False)',
         'candidate.relative_to(root)',
-        'sandbox-parent 只能写到 temp/',
+        'sandbox_root_must_be_under_temp',
         '--fair25d-replay-report',
-        'generate_fair25d_raw_formal_attribution(',
+        'generate_fair25d_local_intent_shadow_attribution(',
     ]
     forbidden_snippets = [
         'default="reports/trader_plans"',
@@ -231,11 +230,10 @@ def test_standard_light_formal_compare_entrypoint_stays_temp_only() -> None:
 def test_evaluation_entrypoints_lock_fair25d_reference_readout() -> None:
     howto = Path("docs/howto/evaluation_entrypoints.md").read_text(encoding="utf-8")
     required_snippets = [
-        "当前唯一有效模式是 `fair25d_reference`",
         "formal 指标直接读取该 fair25d 的 offline_eval",
         "新 compare 不读取 live registry、不重建 selector 候选池",
-        "raw_intent_vs_formal_fair25d_reference_last.json",
-        "RAW 侧以 `signals.target_position` 为准",
+        "fair25d_local_intent_shadow_attribution_last.json",
+        "不得回退到 `policy_original_target_position` 或 formal `target_position`",
     ]
     for snippet in required_snippets:
         assert snippet in howto
@@ -244,10 +242,10 @@ def test_evaluation_entrypoints_lock_fair25d_reference_readout() -> None:
 def test_tools_readme_locks_standard_light_formal_compare_entry() -> None:
     readme_tools = Path("tools/readme-tools.md").read_text(encoding="utf-8")
     required_snippets = [
-        "`tools/run_light_formal_vs_raw_compare_standard.py`",
+        "`tools/run_fair25d_local_intent_shadow_attribution.py`",
         "基于一份已经完成的 fair25d replay",
-        "raw_intent_vs_formal_fair25d_reference_last.json",
-        "RAW 结果仅用于定位下游损耗",
+        "fair25d_local_intent_shadow_attribution_last.json",
+        "`local_intent_shadow` 不是 RL RAW",
         "不得写回 `reports/trader_plans/`、`runtime_data/accounting/`",
     ]
     for snippet in required_snippets:
@@ -258,9 +256,9 @@ def test_downstream_governance_limits_compare_to_diagnostic_attribution() -> Non
     doc = _read_doc()
     required_snippets = [
         "formal 收益、回撤和交易次数必须逐项引用 fair25d offline_eval",
-        "RAW 只定位同一冻结计划的原始意图与 formal 之间的差异",
+        "`local_intent_shadow` 不是 RL 原始动作",
         "不是正式路线判断或冠军晋级证据",
-        "不再保留二次加工 attribution 脚本或 direct 长窗读板",
+        "旧标准包装、独立 smoke、二次加工 attribution 和 direct 长窗读板均不再保留",
     ]
     for snippet in required_snippets:
         assert snippet in doc

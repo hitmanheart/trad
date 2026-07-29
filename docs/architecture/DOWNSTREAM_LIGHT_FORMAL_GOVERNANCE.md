@@ -34,6 +34,7 @@
 - 当前正式口径是：在现有唯一正式主链里，把 `formal` 保持为可解释、可审计、可回放的薄层。
 - 不新建 `raw-only` 正式生成器；任何正式约束调整必须另用同窗 fair25d 证据验证。
 - direct 长窗 RAW/formal 的历史数值已退役，不能再用于判断正式路线、资金、仓位或训练优先级。
+- `learning_intent_independent_producer_shadow_v1` 产生的是独立本地学习意图影子，不是当前 RL 冠军的 RAW 动作。正式工具、字段、目录和报告禁止再把它简称为 `RAW`。
 
 ## 3. TradingPolicy 正式 apply 边界
 
@@ -95,24 +96,26 @@
   - `apply_rebalance_scheduler()` 当前只允许在 `OrderBuilder` 内消费"上游已治理后的安全 target_position`
   - `target_position_source` 当前固定读成 `upstream_final_target_position`
 
-## 6. compare 主证据与标准入口
+## 6. 本地意图影子归因入口
 
 - 旧 direct 长窗结果已退役，不再是路线判断证据。它们没有复用 fair25d 的冻结计划、连续账户和模型输入，不能用来判断 formal 是否压制 RAW，更不能推导资金、仓位或正式约束调整。
-- 当前唯一可用的 RAW/formal 归因入口是 fair25d-reference：formal 直接读取同一 fair25d offline_eval；RAW 只定位同源 local intent 在下游的变化。该归因不替代冠军晋级或正式资金决策。
+- 当前唯一保留的本地意图影子归因入口是 `tools/run_fair25d_local_intent_shadow_attribution.py`：formal 直接读取同一 fair25d offline_eval；影子侧只观察同一冻结计划中的独立本地学习意图。该工具不是 RL RAW/formal 下游损耗归因，不替代冠军晋级或正式资金决策。
+- 输入 fair25d 必须显式包含 `days_with_valid_decision` 与 `valid_decision_ratio`；全 HOLD 是有效决策。旧报告若只有 `days_with_any_signal`，入口必须拒绝生成，不得猜测或回退。
 
-## 7. 标准 compare 入口的 temp-only 纪律
+## 7. temp-only 纪律
 
-- `tools/run_light_formal_vs_raw_compare_standard.py` 只允许 fair25d-reference 模式。
+- `tools/run_fair25d_local_intent_shadow_attribution.py` 是唯一 CLI。
 - 固定要求：
   - 输出只能落在 `temp/` 下
   - 必须传 fair25d replay 报告
   - 不得触发旧 direct replay、round1/round2 或 live-registry bootstrap
+  - 输出 schema、目录和字段统一使用 `local_intent_shadow`，不得出现可误读的 `raw` 指标名
 - 目的：
-  - 避免误把 2 年对比产物写进正式计划或正式账本目录
-- 当前 attribution 读板只支撑下游损耗定位：
+  - 避免误把历史对比产物写进正式计划或正式账本目录
+- 当前 attribution 读板只支撑影子行为观察：
   - formal 收益、回撤和交易次数必须逐项引用 fair25d offline_eval。
-  - RAW 只定位同一冻结计划的原始意图与 formal 之间的差异，不是正式路线判断或冠军晋级证据。
-  - 不再保留二次加工 attribution 脚本或 direct 长窗读板。
+  - `local_intent_shadow` 不是 RL 原始动作，也不是正式下游损耗，不是正式路线判断或冠军晋级证据。
+  - 旧标准包装、独立 smoke、二次加工 attribution 和 direct 长窗读板均不再保留。
 
 ## 8. 当前完成判定
 

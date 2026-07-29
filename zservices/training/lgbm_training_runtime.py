@@ -1144,7 +1144,7 @@ def _build_prequential_weekly_oos_fold_context(
                     candidate_fold=candidate_fold,
                 )
                 held_fold["held_training_anchor"] = {
-                    "fold_number": int(prior_fold.get("fold_number") or 0),
+                    "fold_number": _int_or_default(prior_fold.get("fold_number"), 0),
                     "train_end": str(
                         _dict_or_empty(
                             _dict_or_empty(prior_fold.get("exact_split_date_ranges")).get("train")
@@ -1292,7 +1292,9 @@ def build_prequential_weekly_oos_evidence(
         return fold_context
     candidate_fold_plan, incumbent_fold_plan, prequential_fact_ranges, shared_dataset_source_start = fold_context
 
-    runner = train_runner or _train_lgbm_ranker_models_from_ssot_daily_snapshots
+    runner: Callable[..., JsonDict] = (
+        train_runner or _train_lgbm_ranker_models_from_ssot_daily_snapshots
+    )
     evidence_root = Path(runtime_dir) / "stock_selector_prequential_oos" / str(evidence_id)
     fact_cache_seed_run_id = f"{evidence_id}__fact_cache_seed"
     fact_cache_seed_result = runner(
@@ -1447,10 +1449,22 @@ def build_prequential_weekly_oos_evidence(
             candidate_metric = _dict_or_empty(candidate_metrics.get(trader))
             incumbent_metric = _dict_or_empty(incumbent_metrics.get(trader))
             bucket = aggregate[trader]
-            bucket["candidate_return_sum"] += float(candidate_metric["future_return_mean"])
-            bucket["incumbent_return_sum"] += float(incumbent_metric["future_return_mean"])
-            bucket["candidate_excess_sum"] += float(candidate_metric["future_excess_return_vs_equal_weight_mean"])
-            bucket["incumbent_excess_sum"] += float(incumbent_metric["future_excess_return_vs_equal_weight_mean"])
+            bucket["candidate_return_sum"] += _float_or_default(
+                candidate_metric.get("future_return_mean"),
+                0.0,
+            )
+            bucket["incumbent_return_sum"] += _float_or_default(
+                incumbent_metric.get("future_return_mean"),
+                0.0,
+            )
+            bucket["candidate_excess_sum"] += _float_or_default(
+                candidate_metric.get("future_excess_return_vs_equal_weight_mean"),
+                0.0,
+            )
+            bucket["incumbent_excess_sum"] += _float_or_default(
+                incumbent_metric.get("future_excess_return_vs_equal_weight_mean"),
+                0.0,
+            )
             bucket["fold_count"] += 1.0
 
     summary: JsonDict = {}
@@ -1482,6 +1496,48 @@ def build_prequential_weekly_oos_evidence(
         incumbent_return = bucket["incumbent_return_sum"] / count
         candidate_excess = bucket["candidate_excess_sum"] / count
         incumbent_excess = bucket["incumbent_excess_sum"] / count
+        fold_deltas: JsonRows = []
+        for raw_fold in fold_rows:
+            fold = _dict_or_empty(raw_fold)
+            if not bool(fold.get("comparable")):
+                continue
+            candidate_metric = _dict_or_empty(
+                _dict_or_empty(fold.get("candidate_by_trader")).get(trader)
+            )
+            incumbent_metric = _dict_or_empty(
+                _dict_or_empty(fold.get("incumbent_by_trader")).get(trader)
+            )
+            if not candidate_metric or not incumbent_metric:
+                continue
+            return_delta = _float_or_default(
+                candidate_metric.get("future_return_mean"),
+                0.0,
+            ) - _float_or_default(
+                incumbent_metric.get("future_return_mean"),
+                0.0,
+            )
+            excess_delta = _float_or_default(
+                candidate_metric.get("future_excess_return_vs_equal_weight_mean"),
+                0.0,
+            ) - _float_or_default(
+                incumbent_metric.get("future_excess_return_vs_equal_weight_mean"),
+                0.0,
+            )
+            fold_deltas.append(
+                {
+                    "fold_number": _int_or_default(fold.get("fold_number"), 0),
+                    "test_week": dict(_dict_or_empty(fold.get("test_week"))),
+                    "future_return_delta": float(return_delta),
+                    "future_excess_delta": float(excess_delta),
+                    "both_not_below_incumbent": bool(
+                        return_delta >= 0.0 and excess_delta >= 0.0
+                    ),
+                }
+            )
+        latest_fold = dict(fold_deltas[-1]) if fold_deltas else {}
+        fold_win_count = sum(
+            1 for fold_delta in fold_deltas if bool(fold_delta["both_not_below_incumbent"])
+        )
         summary[trader] = {
             "status": "ready",
             "fold_count": int(count),
@@ -1491,14 +1547,31 @@ def build_prequential_weekly_oos_evidence(
             "candidate_future_excess_return_mean": float(candidate_excess),
             "incumbent_future_excess_return_mean": float(incumbent_excess),
             "future_excess_delta": float(candidate_excess - incumbent_excess),
+            "fold_win_count": int(fold_win_count),
+            "fold_loss_count": int(len(fold_deltas) - fold_win_count),
+            "latest_fold": latest_fold,
+            "fold_deltas": list(fold_deltas),
         }
     all_comparable = all(_dict_or_empty(summary.get(trader)).get("status") == "ready" for trader in requested_traders)
     promotion_eligible_traders = [
         trader
         for trader in requested_traders
         if _dict_or_empty(summary.get(trader)).get("status") == "ready"
-        and float(_dict_or_empty(summary.get(trader)).get("future_return_delta") or 0.0) >= 0.0
-        and float(_dict_or_empty(summary.get(trader)).get("future_excess_delta") or 0.0) >= 0.0
+        and _float_or_default(
+            _dict_or_empty(summary.get(trader)).get("future_return_delta"),
+            0.0,
+        )
+        >= 0.0
+        and _float_or_default(
+            _dict_or_empty(summary.get(trader)).get("future_excess_delta"),
+            0.0,
+        )
+        >= 0.0
+        and bool(
+            _dict_or_empty(
+                _dict_or_empty(summary.get(trader)).get("latest_fold")
+            ).get("both_not_below_incumbent")
+        )
     ]
     rejected_traders = [trader for trader in requested_traders if trader not in promotion_eligible_traders]
     all_non_degraded = bool(all_comparable and len(promotion_eligible_traders) == len(requested_traders))
@@ -1527,7 +1600,10 @@ def build_prequential_weekly_oos_evidence(
         "summary_by_trader": dict(summary),
         "promotion_eligible_traders": list(promotion_eligible_traders),
         "rejected_traders": list(rejected_traders),
-        "pass_rule": "per_trader_candidate_return_and_excess_not_below_incumbent",
+        "pass_rule": (
+            "per_trader_mean_and_latest_fold_candidate_return_and_excess_"
+            "not_below_incumbent"
+        ),
     }
     evidence_root.mkdir(parents=True, exist_ok=True)
     evidence_path = evidence_root / "prequential_oos_evidence.json"
@@ -1731,7 +1807,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             _merge_feature_scope_spec_with_formal_baseline(
                 trader_types=list(trader_types),
                 formal_baseline=formal_feature_scope,
-                experiment_overlay=feature_scope_spec_by_trader,
+                experiment_overlay=feature_scope_spec_by_trader or {},
             )
             if scope_delta_base == "formal_current"
             else formal_feature_scope
@@ -2044,15 +2120,15 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             allow_experimental_multi_horizon_label=bool(allow_experimental_research_label_families),
             feature_set_version=feature_set_version,
             feature_cols=tuple(trader_feature_cols),
-            train_month_start=int(trader_window_cfg["train_month_start"]),
-            train_month_end=int(trader_window_cfg["train_month_end"]),
-            val_month_start=int(trader_window_cfg["val_month_start"]),
-            val_month_end=int(trader_window_cfg["val_month_end"]),
-            test_month_start=int(trader_window_cfg["test_month_start"]),
-            test_month_end=int(trader_window_cfg["test_month_end"]),
-            train_window_months=int(trader_window_cfg["train_window_months"]),
-            val_window_months=int(trader_window_cfg["val_window_months"]),
-            test_window_months=int(trader_window_cfg["test_window_months"]),
+            train_month_start=_int_or_default(trader_window_cfg.get("train_month_start"), 0),
+            train_month_end=_int_or_default(trader_window_cfg.get("train_month_end"), 0),
+            val_month_start=_int_or_default(trader_window_cfg.get("val_month_start"), 0),
+            val_month_end=_int_or_default(trader_window_cfg.get("val_month_end"), 0),
+            test_month_start=_int_or_default(trader_window_cfg.get("test_month_start"), 0),
+            test_month_end=_int_or_default(trader_window_cfg.get("test_month_end"), 0),
+            train_window_months=_int_or_default(trader_window_cfg.get("train_window_months"), 0),
+            val_window_months=_int_or_default(trader_window_cfg.get("val_window_months"), 0),
+            test_window_months=_int_or_default(trader_window_cfg.get("test_window_months"), 0),
             train_date_start=str(_dict_or_empty(trader_exact_split_ranges.get("train")).get("start") or ""),
             train_date_end=str(_dict_or_empty(trader_exact_split_ranges.get("train")).get("end") or ""),
             val_date_start=str(_dict_or_empty(trader_exact_split_ranges.get("val")).get("start") or ""),
@@ -2117,11 +2193,13 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         )
     training_parameter_snapshot["label_spec_overrides_by_trader"] = dict(normalized_label_spec_overrides_by_trader)
 
-    exact_test_end_dates = [
-        str(_dict_or_empty(spec.get("exact_split_date_ranges")).get("test", {}).get("end") or "")
-        for spec in trader_runtime_specs.values()
-        if isinstance(spec, Mapping)
-    ]
+    exact_test_end_dates = []
+    for spec in trader_runtime_specs.values():
+        if not isinstance(spec, Mapping):
+            continue
+        exact_ranges = _dict_or_empty(spec.get("exact_split_date_ranges"))
+        test_range = _dict_or_empty(exact_ranges.get("test"))
+        exact_test_end_dates.append(str(test_range.get("end") or ""))
     required_test_end_date = max((value for value in exact_test_end_dates if value), default="")
     stock_behavior_preflight = _run_lgbm_stock_behavior_preflight_if_needed(
         job_id=str(job_id),

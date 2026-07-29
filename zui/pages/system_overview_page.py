@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib
 import json
 from collections.abc import Callable, Mapping
+from datetime import date
 from pathlib import Path
 from types import ModuleType
 from typing import Protocol, cast
@@ -869,7 +870,6 @@ def _build_periodic_workbench_rows(*, schedule: dict[str, str], history_entries:
         sector_env_last=_load_latest_sector_env_training_history_entry() or {},
         market_env_pointer=_load_market_env_daily_facts_pointer() or {},
         sector_env_snapshot=_load_sector_env_calibration_snapshot() or {},
-        weekly_evidence=_try_read_json_dict(Path("runtime_data") / "weekly_evidence_progress_last.json") or {},
         weekly_governance=_try_read_json_dict(Path("runtime_data") / "weekly_governance_review_last.json") or {},
         load_manifest_summary=_load_manifest_summary,
         normalize_utc_text=_normalize_utc_text,
@@ -985,10 +985,28 @@ class SystemOverviewPage(ZBasePage):
         )
 
         st.divider()
-        tp_eval = _try_read_json_dict(Path("runtime_data") / "trading_plan_offline_eval_last.json") or {}
+        tp_eval: JsonDict = {}
+        fair25d_source_path = ""
+        try:
+            from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+                resolve_current_research_fair25d_evidence,
+            )
+
+            fair25d_source = resolve_current_research_fair25d_evidence(
+                as_of_date=date.today().isoformat(),
+                trader_types=["stable", "trend", "opportunistic", "explorer"],
+                horizon=25,
+                primary_reason="system_overview_current_champion_readout",
+            )
+            fair25d_source_path = str(fair25d_source.get("offline_eval_report_path") or "").strip()
+            if str(fair25d_source.get("status") or "") == "ok" and fair25d_source_path:
+                tp_eval = _try_read_json_dict(Path(fair25d_source_path)) or {}
+        except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+            tp_eval = {}
         render_trading_plan_offline_eval_section(
             st=st_ui,
             tp_eval=tp_eval,
+            source_path=fair25d_source_path,
             text_or_dash=_text_or_dash,
             status_text=_status_text,
             extract_team_seat_readout_from_offline_eval=_extract_team_seat_readout_from_offline_eval,
@@ -1078,16 +1096,12 @@ class SystemOverviewPage(ZBasePage):
 
         cov_path = Path("runtime_data") / "local_data_coverage_last.json"
         cov = _try_read_json_dict(cov_path) or {}
-        prog_path = Path("runtime_data") / "weekly_evidence_progress_last.json"
-        prog = _try_read_json_dict(prog_path) or {}
         wgr_path = Path("runtime_data") / "weekly_governance_review_last.json"
         wgr = _try_read_json_dict(wgr_path) or {}
         render_evidence_progress_and_governance_section(
             st=st_ui,
             local_data_coverage=cov,
             local_data_coverage_path_text=cov_path.as_posix(),
-            weekly_evidence_progress=prog,
-            weekly_evidence_progress_path_text=prog_path.as_posix(),
             weekly_governance_review=wgr,
             weekly_governance_review_path_text=wgr_path.as_posix(),
             text_or_dash=_text_or_dash,

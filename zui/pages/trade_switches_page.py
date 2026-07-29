@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib
 import json
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Protocol, cast
 
@@ -319,6 +320,7 @@ def _build_runtime_fact_rows(
     policy: JsonDict | None,
     offline_eval: JsonDict | None,
     weights: JsonDict | None,
+    offline_eval_path: str = "",
 ) -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
     rows.append(
@@ -339,8 +341,8 @@ def _build_runtime_fact_rows(
                 "状态": _humanize_runtime_status(offline_eval.get("status")),
                 "关键日期/窗口": str(offline_eval.get("window_end") or offline_eval.get("as_of_date") or "-"),
                 "生成时间": str(offline_eval.get("generated_at") or "-"),
-                "人话说明": "用于回看交易计划在历史窗口中的表现；不是实时下单指令。",
-                "SSOT": "runtime_data/trading_plan_offline_eval_last.json",
+                "人话说明": "当前冠军 fair25d 只读证据；不是实时下单指令。",
+                "SSOT": str(offline_eval_path or "current-incumbents fair25d resolver"),
             }
         )
     else:
@@ -350,8 +352,8 @@ def _build_runtime_fact_rows(
                 "状态": "未生成",
                 "关键日期/窗口": "-",
                 "生成时间": "-",
-                "人话说明": "未找到 offline_eval_last，说明近期没有可展示的离线评估摘要。",
-                "SSOT": "runtime_data/trading_plan_offline_eval_last.json",
+                "人话说明": "未找到通过契约校验的当前冠军 fair25d 证据。",
+                "SSOT": "current-incumbents fair25d resolver",
             }
         )
 
@@ -540,16 +542,38 @@ class TradeSwitchesPage(ZBasePage):
         st.markdown("---")
         st.subheader("运行时事实（用来判断开关是否真在起作用）")
 
-        off = _try_read_json_dict(Path("runtime_data") / "trading_plan_offline_eval_last.json")
+        off: JsonDict | None = None
+        off_path = ""
+        try:
+            from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+                resolve_current_research_fair25d_evidence,
+            )
+
+            source = resolve_current_research_fair25d_evidence(
+                as_of_date=date.today().isoformat(),
+                trader_types=["stable", "trend", "opportunistic", "explorer"],
+                horizon=25,
+                primary_reason="trade_switches_current_champion_readout",
+            )
+            off_path = str(source.get("offline_eval_report_path") or "").strip()
+            if str(source.get("status") or "") == "ok" and off_path:
+                off = _try_read_json_dict(Path(off_path))
+        except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+            off = None
         w = _try_read_json_dict(Path("runtime_data") / "trading_plan_arbitration_weights_last.json")
         off_payload = off if isinstance(off, dict) else {}
         weights_payload = w if isinstance(w, dict) else {}
-        runtime_rows = _build_runtime_fact_rows(policy=None, offline_eval=off, weights=w)
+        runtime_rows = _build_runtime_fact_rows(
+            policy=None,
+            offline_eval=off,
+            weights=w,
+            offline_eval_path=off_path,
+        )
         st.dataframe(pd.DataFrame(runtime_rows), use_container_width=True, hide_index=True)
         with st.expander("开发用原始运行时字段（保留事实追溯）", expanded=False):
             st.json(
                 {
-                    "trading_plan_offline_eval_last": {
+                    "current_champion_fair25d": {
                         k: off_payload.get(k)
                         for k in ["generated_at", "window_end", "as_of_date", "status", "facts_only"]
                         if k in off_payload

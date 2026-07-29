@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import SupportsIndex, SupportsInt
 
 JsonDict = dict[str, object]
 
@@ -52,7 +53,12 @@ def validate_stock_selection_lgbm_formal_recipe(recipe: Mapping[str, object]) ->
             continue
         if isinstance(expected, int):
             try:
-                normalized_actual = int(actual) if actual is not None else int(expected)
+                if actual is None:
+                    normalized_actual = int(expected)
+                elif isinstance(actual, (str, bytes, bytearray, SupportsInt, SupportsIndex)):
+                    normalized_actual = int(actual)
+                else:
+                    normalized_actual = None
             except (TypeError, ValueError):
                 normalized_actual = None
             if normalized_actual != int(expected):
@@ -77,8 +83,6 @@ HELD_ACTION_RL_DIRECT_SOURCE_KEYS = (
     "held_action_score",
     "held_action_score_report",
     "held_action_formal_candidate_evidence",
-    "held_action_same_direction_assist",
-    "held_action_h3_independent_override_readiness",
     "held_quality_for_team_gate_shadow",
     "final_held_decision",
     "team_gate_formal_weight_from_held",
@@ -94,6 +98,15 @@ RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE = "d1_observation_v6_market4_probe"
 RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4 = "d1_observation_v7_behavior5_market4"
 RL_OBSERVATION_SCHEMA_VERSION_FORMAL = "d1_observation_v10_3_raw_env_sector_facts"
 RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE = "d1_observation_v11_global_market_env_candidate"
+RL_OBSERVATION_SCHEMA_VERSION_FORMAL_BY_TRADER: dict[str, str] = {
+    "stable": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    "trend": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    "opportunistic": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
+    "explorer": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+}
+RL_OBSERVATION_SCHEMA_VERSION_FORMAL_ROLLBACK_BY_TRADER: dict[str, tuple[str, ...]] = {
+    "opportunistic": (RL_OBSERVATION_SCHEMA_VERSION_FORMAL,),
+}
 RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS = "d1_observation_v10_raw_env_facts"
 RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH = "d1_observation_v10_1_raw_env_facts"
 RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH_SECTOR_RAW = "d1_observation_v10_2_raw_env_sector_raw"
@@ -163,6 +176,56 @@ def get_rl_observation_schema_lifecycle(schema_version: str | None) -> JsonDict:
         "lifecycle": lifecycle,
         "history_only": bool(lifecycle == "history_only"),
         "is_formal": bool(lifecycle == "formal"),
+    }
+
+
+def get_formal_rl_observation_schema_version(trader_type: str | None) -> str:
+    trader = str(trader_type or "").strip().lower()
+    return str(RL_OBSERVATION_SCHEMA_VERSION_FORMAL_BY_TRADER.get(trader) or RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
+
+
+def get_rl_observation_schema_lifecycle_for_trader(
+    schema_version: str | None,
+    *,
+    trader_type: str | None,
+    allow_formal_rollback: bool = False,
+) -> JsonDict:
+    version = str(schema_version or "").strip()
+    trader = str(trader_type or "").strip().lower()
+    base = get_rl_observation_schema_lifecycle(version)
+    if trader not in RL_OBSERVATION_SCHEMA_VERSION_FORMAL_BY_TRADER:
+        return {
+            **base,
+            "trader_type": trader,
+            "formal_scope": "generic",
+            "formal_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        }
+
+    formal_version = get_formal_rl_observation_schema_version(trader)
+    rollback_versions = tuple(RL_OBSERVATION_SCHEMA_VERSION_FORMAL_ROLLBACK_BY_TRADER.get(trader) or ())
+    if version == formal_version:
+        lifecycle = "formal"
+        is_formal = True
+        formal_scope = "current"
+    elif bool(allow_formal_rollback) and version in rollback_versions:
+        lifecycle = "formal_rollback"
+        is_formal = True
+        formal_scope = "rollback"
+    else:
+        lifecycle = str(base.get("lifecycle") or "unknown")
+        if bool(base.get("is_formal")):
+            lifecycle = "formal_for_other_trader"
+        is_formal = False
+        formal_scope = "not_formal_for_trader"
+    return {
+        "observation_schema_version": version,
+        "lifecycle": lifecycle,
+        "history_only": bool(base.get("history_only")),
+        "is_formal": bool(is_formal),
+        "trader_type": trader,
+        "formal_scope": formal_scope,
+        "formal_schema_version": formal_version,
+        "formal_rollback_schema_versions": list(rollback_versions),
     }
 
 
@@ -334,10 +397,15 @@ def validate_held_action_rl_feedback_request(
 
 def get_rl_observation_version_contract() -> JsonDict:
     return {
-        "status": "formal_plus_candidate",
+        "status": "formal_per_trader_plus_candidate",
         "legacy_schema_version": RL_OBSERVATION_SCHEMA_VERSION_LEGACY,
         "base_schema_version": RL_OBSERVATION_SCHEMA_VERSION_BASE,
         "formal_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        "formal_schema_version_by_trader": dict(RL_OBSERVATION_SCHEMA_VERSION_FORMAL_BY_TRADER),
+        "formal_rollback_schema_versions_by_trader": {
+            trader: list(versions)
+            for trader, versions in RL_OBSERVATION_SCHEMA_VERSION_FORMAL_ROLLBACK_BY_TRADER.items()
+        },
         "stock_behavior_intermediate_schema_version": RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR,
         "raw_env_facts_schema_version": RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS,
         "raw_env_facts_breadth_schema_version": RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH,
@@ -353,6 +421,10 @@ def get_rl_observation_version_contract() -> JsonDict:
                 "保留 stock_behavior 5 维和 sector13 主干，同时把 market_env 主线收束到 raw facts，"
                 "并补入 market_index_volume_ratio_20d、volume_ratio_10d、relative_strength_20d 三个更直接的统计字段；"
                 "v10.2 sector raw no-state 仅保留为 candidate / 历史对照。"
+            ),
+            (
+                "自 2026-07-28 起，opportunistic 在同窗双 seed formal-current 证据通过后正式使用 v11；"
+                "stable/trend/explorer 继续使用 v10.3。v10.3 同时保留为 opportunistic 的 registry 回退版本。"
             ),
             (
                 "v6_market4_probe 只包含 v4 + market4 probe 4 维，明确缺少 v5 的股性 5 维；"
@@ -547,6 +619,8 @@ __all__ = [
     "RL_OBSERVATION_SCHEMA_VERSION_BASE",
     "RL_OBSERVATION_SCHEMA_VERSION_FORMAL",
     "RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE",
+    "RL_OBSERVATION_SCHEMA_VERSION_FORMAL_BY_TRADER",
+    "RL_OBSERVATION_SCHEMA_VERSION_FORMAL_ROLLBACK_BY_TRADER",
     "RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR",
     "RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE",
     "RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4",
@@ -558,6 +632,8 @@ __all__ = [
     "SECTOR_ENV_MANIFEST_SCHEMA_VERSION",
     "get_stock_selection_lgbm_version_contract",
     "get_stock_selection_supervised_version_contract",
+    "get_formal_rl_observation_schema_version",
+    "get_rl_observation_schema_lifecycle_for_trader",
     "get_style_fit_shadow_supervised_version_contract",
     "get_held_action_shadow_supervised_version_contract",
     "get_held_action_rl_feedback_policy_contract",

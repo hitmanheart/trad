@@ -44,17 +44,18 @@
 - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`
 - 当前正式矩阵：`runtime_data/stock_selector_factor_matrix.json`
 - 当前正式 manifest：以 `runtime_data/stock_selector_registry__global.json::current.metadata.manifest_path` 为准。
-- 当前正式 runtime override：以 `runtime_data/stock_selector_registry__global.json::current.config` 中的显式 override 为准；截至 `2026-05-21`，stock selector formal current 不再依赖任何 runtime override，正式版本解释只看 current manifest / model paths / feature scope / label version。
+- 当前正式 runtime 配置：以 `runtime_data/stock_selector_registry__global.json::current.config` 为准。当前没有改变排序公式或特征值的行为 override；`lgbm_ranker_market_env_model_version_ids` 只固定每席 selector 训练时的 MarketEnv 输入血缘，防止 MarketEnv 周训改写旧 selector 的历史候选，不是可切换的调参开关。
 - 生效说明：代码契约与下一轮正式训练默认已切到 v11.1 trader-specific；若 registry `current` 仍指向旧 manifest，则线上 serving 仍按旧 manifest 解释，必须等下一次正式训练/adopt 或 auto-promotion 写入新 manifest 后才算运行时 current 完全切换。
 - 当前 runtime override 边界：
-  - 当前 stock selector formal current 无已启用 runtime override；
+  - 当前 stock selector formal current 无已启用的行为 override；MarketEnv 版本绑定属于模型输入血缘，必须随 current 保存；
   - 若未来新增同类 override，只允许作为一次性正式 current 变更显式挂载，并必须同步 registry、factor matrix、README 与本版本契约。
-- 当前 trader 边界：以 `runtime_data/stock_selector_registry__global.json::current.metadata.feature_scope_by_trader` 和 `label_version_by_trader` 为准；截至 2026-07-20，四席均为已 targeted adopt 的 per-trader scope。
+- 当前 trader 边界：以 `runtime_data/stock_selector_registry__global.json::current.metadata.feature_scope_by_trader`、`label_version_by_trader`、`manifest_path_by_trader` 和 `current.config.lgbm_ranker_market_env_model_version_ids` 为准；截至 2026-07-28，stable/opportunistic/explorer 使用 2026-07-20 selector artifact 并绑定 2026-07-19 MarketEnv，trend 使用 2026-07-27 selector artifact 并绑定 2026-07-26 MarketEnv。
   - `stable`：`stable_v11_1_structure_plus_market_heat_no_energy_v1`，标签 `label_v7_industry_neutral_quality_guard_v2_h12`。
   - `trend`：`trend_v11_1_structure_plus_energy_v1`，标签 `label_v7_industry_neutral_trend_retention_v2_h10`。
   - `opportunistic`：`opportunistic_v11_1_structure_plus_energy_v1`，标签 `label_v7_industry_neutral_asymmetric_offense_v2_h5`。
   - `explorer`：`explorer_v11_1_structure_plus_energy_v1`，标签 `label_v7_industry_neutral_explorer_repair_horizon_confirmation_v1_h5`。
 - 矩阵同步纪律：`stock_selector_factor_matrix.json.current_production` 只读镜像 registry current，供读板和实验归因使用；两者版本、manifest、scope 或标签不一致时，不得将矩阵读数当作当前正式模型结论，须先通过既有 history rebuild 入口修复。
+- MarketEnv 绑定纪律：新 selector artifact 和 manifest model row 必须写 `market_env_model_version_id`；serving/replay 按 registry 的逐席绑定读取版本化 daily facts。新模型使用 `market_env_*` 特征但缺绑定时拒绝 adopt，MarketEnv active pointer 更新不得改变旧 selector 的历史输入。
 - 当前读法：
   - 看`系统现在读哪版`：先看 registry。
   - 看`4 个 trader 各吃哪些因子/标签`：看 factor matrix。
@@ -103,7 +104,9 @@
 ### 2.4 `rl_trader_training`
 
 - 状态：`formal_plus_candidate`
-- 当前统一正式 observation：`d1_observation_v10_3_raw_env_sector_facts`
+- 当前按 trader 正式 observation：
+  - `opportunistic`：`d1_observation_v11_global_market_env_candidate`
+  - `stable / trend / explorer`：`d1_observation_v10_3_raw_env_sector_facts`
 - 上一正式历史版本：`d1_observation_v8_sector10`
 - 历史兼容版本：`d1_observation_v5`、`d1_observation_v3`
 - 历史实验冻结版本：`d1_observation_v7_behavior5_market4`
@@ -111,7 +114,9 @@
 - 当前正式冠军注册表：`runtime_data/trader_rl_incumbent_registry.json`
 - 当前生产消费阶段：`phase2_trader_rl_incumbent_basket_serving`
 - 当前正式读法：
-  - 新训练、新文档、新测试默认按 `d1_observation_v10_3_raw_env_sector_facts`。
+  - 新训练、新文档、新测试必须通过 trader-aware 正式版本解析；不得把某一席版本硬套给全部四席。
+  - opportunistic 新正式训练默认使用 v11；其旧 v10 冠军继续作为 registry/history 可回退产物。
+  - stable、trend、explorer 新正式训练继续使用 v10.3，直到各自完成独立同窗双 seed 证据与正式迁移。
   - 历史 run 不追改名；回放旧产物时按 manifest 原值解释。
   - `d1_observation_v6_market4_probe` 缺少股性字段，只可解释历史 probe。
   - `d1_observation_v7_behavior5_market4` 只可解释历史实验，不得恢复为默认正式。
@@ -179,7 +184,8 @@
   - `d1_observation_v8_sector10`：上一正式历史版本。
   - `d1_observation_v9_sector13`：上一正式主线，加入 Top3 板块资金流字段。
   - `d1_observation_v10_2_raw_env_sector_raw`：candidate 对照线，使用 `market21 + sector7` 连续原始事实，不读取三类 sector 状态码。
-  - `d1_observation_v10_3_raw_env_sector_facts`：当前正式主线，保留 `stock_behavior` 5 维与 `sector13` 主干，并把 market_env 切到 raw facts，同时新增 `market_index_volume_ratio_20d / volume_ratio_10d / relative_strength_20d`。
+  - `d1_observation_v10_3_raw_env_sector_facts`：stable、trend、explorer 当前正式主线，也是 opportunistic 的正式回退版本；保留 `stock_behavior` 5 维与 `sector13` 主干，并把 market_env 切到 raw facts，同时新增 `market_index_volume_ratio_20d / volume_ratio_10d / relative_strength_20d`。
+  - `d1_observation_v11_global_market_env_candidate`：opportunistic 当前正式主线；字段事实与 v10.3 相同，仅把每个 slot 重复的 16 个同日 MarketEnv facts 收敛为 seat 全局一份，维度由 597 降至 485。stable 在 2026-07-29 的同池 seed1 formal-current 25d 中，收益、rolling20、RAR、MDD 和费用均未优于 incumbent，故停止 seed2并保持正式 v10.3；trend 既有双 seed 结果不一致；explorer 尚无正向双 seed 证据。除 opportunistic 外仍只可研究使用。
   - `d1_observation_v6_market4_probe`、`d1_observation_v7_behavior5_market4`：历史实验版本，只用于解释旧 run。
 - market_env profile：
   - `index_core_v2 / v3 / v4`：历史复盘和候选对照。
@@ -194,23 +200,23 @@
 
 - 总原则（RL observation / serving 版本升级，强约束）：
   - 优先使用统一正式版本来源，不允许在训练、serving、registry、周训 schedule、手工正式训练兼容外壳里各自硬编码一份版本号。
-  - 当前 RL observation 的统一正式来源以 `share/contracts/model_version_contracts.py::RL_OBSERVATION_SCHEMA_VERSION_FORMAL` 为准；训练入口、serving 入口、默认 schedule 和文档都应围绕这一来源折算，不应再复制第二套正式默认值。
-  - 人话：以后改 RL 正式输入版本，第一步不是`全仓库搜字符串逐个改`，而是先改统一来源，再检查哪些正式消费者必须一起对齐。
+  - 当前 RL observation 的统一正式来源以 `share/contracts/model_version_contracts.py` 的 trader-aware 正式版本解析为准；`RL_OBSERVATION_SCHEMA_VERSION_FORMAL` 只表示 v10.3 兼容/回退版本，不再代表四席必须同版本。
+  - 人话：以后改某席 RL 正式输入版本，第一步不是`全仓库搜字符串逐个改`，而是先改统一按席位来源，再检查该席正式消费者是否一起对齐。
   - 清单不是主同步机制，只是兜底复核。真正的主同步机制应是：
     - 统一正式版本来源；
     - 训练 / serving / registry / plan export 共用同一版本契约；
     - 契约测试在漏同步时直接 fail-fast。
-  - 若 observation 正式版本已升级，但正式 `runtime_data/trader_rl_incumbent_registry.json`、RL serving 或 `reports/trader_plans/*` 仍引用旧签名，必须视为`主链未完成迁移`，不得宣称升级完成。
+  - 若某 trader 的 observation 正式版本已升级，但正式 `runtime_data/trader_rl_incumbent_registry.json`、RL serving 或 `reports/trader_plans/*` 仍引用该席旧签名，必须视为`该席主链未完成迁移`，不得宣称升级完成。
   - 当前已确认的真实故障模式（必须写进排查心智）：
     - 训练默认版本已切新；
     - 但 incumbent registry / serving 仍保留旧 `observation_schema_version` 与旧 `feature_count`；
     - 结果是 `trader plan export` 或 formal 训练 preflight 在 live observation 注入时触发 `observation_contract_vector_mismatch`，随后 `plan_input_consistency` 阻断 formal 训练。
   - 验收时必须至少补三类核对：
     - 训练产物 manifest：`observation_schema_version / observation_contract.feature_count`
-    - 正式 incumbent registry：4 个 trader 的 `signature.observation_schema_version / observation_feature_count`
+    - 正式 incumbent registry：4 个 trader 各自的 `signature.observation_schema_version / observation_feature_count`
     - 正式 plan / serving 链：最新 `reports/trader_plans/<date>` 不再引用旧 observation 签名，且 `trader_plan_export` 可成功走完整链路
 - RL 正式版本升级完成的最小判断标准：
-  - 只改 `RL_OBSERVATION_SCHEMA_VERSION_FORMAL` 但 registry 仍是旧 observation，视为未完成。
+  - 只改 trader-aware 正式版本映射但 registry 仍是该席旧 observation，视为未完成。
   - 只改训练默认 schedule 但 serving/plan export 仍走旧签名，视为未完成。
   - 只有`训练默认值 + serving + registry + plan export + 契约测试`一起对齐，才算正式完成升级。
   - 若 observation 输入已调整并声明为新的正式版本，但尚未产出该版本的首批正式冠军，也不得宣称`最新版正式冠军已就位`。

@@ -29,6 +29,93 @@ def _require_json_dict(value: object) -> dict[str, object]:
     return {key: item for key, item in value.items() if isinstance(key, str)}
 
 
+def test_load_market_env_daily_fact_for_model_version_reads_only_bound_file(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    facts_dir = tmp_path / "runtime_data" / "market_env_daily_facts"
+    facts_dir.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        [
+            {
+                "trade_date": "2026-07-23",
+                "market_env_model_version_id": "market_env_bound_v1",
+                "market_env_confidence": 0.61,
+            },
+            {
+                "trade_date": "2026-07-24",
+                "market_env_model_version_id": "market_env_bound_v1",
+                "market_env_confidence": 0.73,
+            },
+        ]
+    ).to_csv(
+        facts_dir / "market_env_daily_facts__000001.SH__market_env_bound_v1.csv",
+        index=False,
+    )
+    pd.DataFrame(
+        [
+            {
+                "trade_date": "2026-07-24",
+                "market_env_model_version_id": "market_env_active_v2",
+                "market_env_confidence": 0.99,
+            }
+        ]
+    ).to_csv(
+        facts_dir / "market_env_daily_facts__000001.SH__market_env_active_v2.csv",
+        index=False,
+    )
+
+    from zservices.market_env.daily_facts_runtime import (
+        load_market_env_daily_fact_for_model_version,
+    )
+
+    row, diag = load_market_env_daily_fact_for_model_version(
+        as_of_date="2026-07-24",
+        index_symbol="000001.SH",
+        model_version_id="market_env_bound_v1",
+    )
+
+    assert row["market_env_confidence"] == pytest.approx(0.73)
+    assert row["trade_date"] == "2026-07-24"
+    assert diag["status"] == "ready"
+    assert diag["model_version_id"] == "market_env_bound_v1"
+    assert diag["binding_semantics"] == "immutable_consumer_model_version"
+
+
+def test_load_market_env_daily_fact_for_model_version_rejects_stale_bound_file(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    facts_dir = tmp_path / "runtime_data" / "market_env_daily_facts"
+    facts_dir.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        [
+            {
+                "trade_date": "2026-07-24",
+                "market_env_model_version_id": "market_env_bound_v1",
+                "market_env_confidence": 0.73,
+            }
+        ]
+    ).to_csv(
+        facts_dir / "market_env_daily_facts__000001.SH__market_env_bound_v1.csv",
+        index=False,
+    )
+
+    from zservices.market_env.daily_facts_runtime import (
+        load_market_env_daily_fact_for_model_version,
+    )
+
+    row, diag = load_market_env_daily_fact_for_model_version(
+        as_of_date="2026-07-27",
+        index_symbol="000001.SH",
+        model_version_id="market_env_bound_v1",
+    )
+
+    assert row == {}
+    assert diag["status"] == "bound_range_not_covered_end"
+    assert diag["actual_end_date"] == "2026-07-24"
+
+
 def test_ensure_active_market_env_daily_facts_ready_refreshes_missing_pointer(tmp_path: Path, monkeypatch) -> None:
     src = load_index_daily_sample_path()
     dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"

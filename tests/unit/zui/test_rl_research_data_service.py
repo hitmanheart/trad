@@ -522,7 +522,7 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
 
     formal_only_rows = _require_json_rows(out["formal_only_rows"])
     assert [row["source"] for row in formal_only_rows] == [
-        "runtime_data/trading_plan_offline_eval_last.json",
+        "resolve_current_research_fair25d_evidence(...)",
         "runtime_data/promotion_evidence_last.json",
         "reports/trader_plans/YYYY-MM-DD/trading_plan_final.json",
     ]

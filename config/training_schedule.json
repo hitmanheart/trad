@@ -186,7 +186,7 @@
     "formal_repeat_selection_mode": "same_pool",
     "smoke_repeat_runs": 1,
     "repeat_seed_stride": 1,
-    "observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts",
+    "observation_schema_version": "d1_observation_v11_global_market_env_candidate",
     "env_family": "seat_portfolio_v1",
     "action_space_family": "continuous_target_position",
     "seat_symbol_count": 8,

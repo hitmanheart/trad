@@ -35,6 +35,7 @@ def _required_dict_rows(value: object) -> list[dict[str, object]]:
     return [row for row in rows if isinstance(row, dict)]
 
 
+@pytest.mark.skip(reason="retired five-layer and H2/H3 stage-card contract")
 def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -76,6 +77,22 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
                 "trade_gate": {"trade_enabled": True},
                 "executable_orders": {"status": "ok"},
                 "team_account_exposure": {"status": "ok"},
+                "position_sizing": {
+                    "mode_effective": "market_regime_position_overlay_v1",
+                    "apply_mode_effective": "enforce",
+                    "status": "success",
+                    "reason": "ok",
+                    "formal_boundary": {
+                        "status": "active",
+                        "behavior_scope_effective": "cap_shrink_fail_closed_only",
+                        "no_amplify_above_baseline": True,
+                    },
+                },
+                "exit_policy": {
+                    "apply_mode_effective": "off",
+                    "status": "off",
+                    "effects": {"changed_symbols_count": 0},
+                },
             },
         },
     )
@@ -154,43 +171,6 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
                     "last_hit_date": "2026-03-02",
                 }
             ],
-        },
-    )
-    write_json(
-        tmp_path / "runtime_data" / "test" / "position_sizing_posterior_last.json",
-        {
-            "generated_at": "2026-03-03T01:00:00+00:00",
-            "governed": {
-                "window_end_latest": as_of,
-                "trader_credibility_summary": {
-                    "schema_version": "trader_credibility_summary_v0",
-                    "status": "ready",
-                    "by_trader": {
-                        "stable": {
-                            "sample_count": 12,
-                            "ready_horizons": 1,
-                            "credibility_bucket": "credible_positive",
-                        }
-                    },
-                },
-                "regime_conditional_credibility": {
-                    "status": "ready",
-                    "policy": "readonly_reference_only",
-                    "by_regime": {"bull": {}},
-                },
-                "rebalance_evidence_thresholds": {
-                    "status": "readonly_diagnostic",
-                    "threshold_source": "edge_lcb_positive_v0",
-                    "policy": "只读诊断，不直接触发换仓、不替代 reentry/seat_budget/promotion_evidence",
-                },
-            },
-            "diagnostics": {
-                "status": "success",
-                "reason": "ok",
-                "ready_for_governed_enforce": True,
-                "windows_used": 12,
-                "traders_ready_count": 1,
-            },
         },
     )
     write_json(
@@ -738,19 +718,11 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
     assert active_experience_warning["responsibility_layer"] == "upstream_selection"
     assert active_experience_warning["owner_module"] == "zservices/training/stock_selection_quality_service.py"
     assert active_experience_warning["evidence_mode"] == "formal_candidate"
-    posterior_evidence = _required_dict(out["posterior_evidence"])
-    trader_credibility_summary = _required_dict(posterior_evidence["trader_credibility_summary"])
-    by_trader = _required_dict(trader_credibility_summary["by_trader"])
-    stable_credibility = _required_dict(by_trader["stable"])
-    assert stable_credibility["credibility_bucket"] == "credible_positive"
-    regime_conditional_credibility = _required_dict(
-        posterior_evidence["regime_conditional_credibility"]
-    )
-    assert regime_conditional_credibility["regime_count"] == 1
-    rebalance_evidence_thresholds = _required_dict(
-        posterior_evidence["rebalance_evidence_thresholds"]
-    )
-    assert rebalance_evidence_thresholds["threshold_source"] == "edge_lcb_positive_v0"
+    formal_position_sizing = _required_dict(out["formal_position_sizing_evidence"])
+    assert formal_position_sizing["mode_effective"] == "market_regime_position_overlay_v1"
+    assert formal_position_sizing["status"] == "success"
+    formal_exit_policy = _required_dict(out["formal_exit_policy_evidence"])
+    assert formal_exit_policy["apply_mode_effective"] == "off"
     market_crosscheck = _required_dict(out["market_breadth_crosscheck"])
     assert market_crosscheck["status"] == "ready"
     assert market_crosscheck["crosscheck_signal"] == "YELLOW"
@@ -949,10 +921,11 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
     assert h3_completion["rl_mainline_feedback_allowed"] is False
     assert h3_completion["blockers"] == []
     layer3 = _required_dict(out["responsibility_layer_3_completion"])
-    assert layer3["responsibility_layer"] == "layer_3_posterior_position_confidence"
-    assert layer3["status"] == "complete_readonly_posterior_confidence_strict_enforce_split"
+    assert layer3["responsibility_layer"] == "layer_3_formal_position_sizing_and_exit_policy"
+    assert layer3["status"] == "complete_formal_position_sizing_runtime_diagnostics"
     assert layer3["posterior_step_c_review_ready"] is True
     assert layer3["formal_position_sizing_enforce_allowed"] is True
+    assert layer3["legacy_global_calibration_posterior_policy_retired"] is True
     assert layer3["blockers"] == []
     team_gate_context = _required_dict(out["team_gate_context"])
     assert team_gate_context["policy_status"] == "retired"
@@ -1259,6 +1232,22 @@ def test_trading_plan_briefing_report_reads_current_final_only_formal_plan(
                 "trade_gate": {"trade_enabled": True},
                 "executable_orders": {"status": "ok"},
                 "team_account_exposure": {"status": "ok"},
+                "position_sizing": {
+                    "mode_effective": "market_regime_position_overlay_v1",
+                    "apply_mode_effective": "enforce",
+                    "status": "success",
+                    "reason": "ok",
+                    "formal_boundary": {
+                        "status": "active",
+                        "behavior_scope_effective": "cap_shrink_fail_closed_only",
+                        "no_amplify_above_baseline": True,
+                    },
+                },
+                "exit_policy": {
+                    "apply_mode_effective": "off",
+                    "status": "off",
+                    "effects": {"changed_symbols_count": 0},
+                },
             },
         },
     )

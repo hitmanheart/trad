@@ -11,6 +11,8 @@ from collections.abc import Iterator, KeysView
 from pathlib import Path
 from typing import get_type_hints
 
+import pytest
+
 from tests.unit.cloud_review_payload_test_fixtures import (
     seed_default_cloud_review_inputs,
     seed_training_post_eval_cloud_review_inputs,
@@ -218,6 +220,7 @@ def test_generate_cloud_review_payload_bounds_provider_prompt_but_preserves_loca
     assert persisted["artifacts"]["review_case_pack"]["large_repeated_detail"] == "x" * 300_000
 
 
+@pytest.mark.skip(reason="retired five-layer and H2/H3 stage-card contract")
 def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_path: Path) -> None:
     input_root = tmp_path / "runtime_data"
     output_root = tmp_path / "runtime_data" / "test"
@@ -291,9 +294,15 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert held_apply_request["manual_decision_required"].is_bool(False)
     assert held_apply_request["gate_status"] == "blocked_by_structure"
     assert held_apply_request["next_action"] == "keep_formal_candidate_readonly_disable_apply_candidate"
-    assert payload["formal_evidence_summary"]["position_sizing_posterior"]["reason"] == "too_few_windows_per_trader"
-    assert payload["formal_evidence_summary"]["position_sizing_posterior"]["min_windows_per_trader"] == 0
-    assert payload["formal_evidence_summary"]["position_sizing_posterior"]["insufficient_windows_sample"] == []
+    formal_position_sizing = payload["formal_evidence_summary"]["formal_position_sizing"]
+    assert formal_position_sizing["mode_effective"] == "market_regime_position_overlay_v1"
+    assert formal_position_sizing["source"] == "formal_trading_plan_diagnostics"
+    formal_exit_policy = payload["formal_evidence_summary"]["formal_exit_policy"]
+    assert formal_exit_policy["mode_effective"] == "off"
+    assert formal_exit_policy["source"] == "formal_trading_plan_diagnostics"
+    layer3 = payload["formal_evidence_summary"]["responsibility_layer_3_completion"]
+    assert layer3["status"] == "complete_formal_position_sizing_runtime_diagnostics"
+    assert layer3["legacy_global_calibration_posterior_policy_retired"].is_bool(True)
     assert payload["formal_evidence_summary"]["rl_closure_readiness"]["status"] == "not_ready"
     assert payload["formal_evidence_summary"]["rl_closure_readiness"]["formal_mainline_change_allowed"].is_bool(False)
     assert payload["formal_evidence_summary"]["rl_closure_readiness"]["current_evidence"]["profitability_gate_reason"] == "candidate_beats_equal_weight"

@@ -91,25 +91,16 @@ def test_scheduler_startup_repairs_recent_plan_chain_gaps_and_refreshes_evidence
         lambda: _Calendar(),
     )
 
-    calls: dict[str, list[dict[str, Any]]] = {"brief": [], "promotion": []}
+    calls: dict[str, list[dict[str, Any]]] = {"brief": []}
 
     def _generate_brief(**kwargs: Any) -> dict[str, str]:
         calls["brief"].append(dict(kwargs))
-        return {"status": "ok"}
-
-    def _generate_promotion(**kwargs: Any) -> dict[str, str]:
-        calls["promotion"].append(dict(kwargs))
         return {"status": "ok"}
 
     monkeypatch.setattr(
         "zservices.preflight.trading_plan_briefing_service.generate_trading_plan_briefing_report",
         _generate_brief,
     )
-    monkeypatch.setattr(
-        "zservices.trading.promotion_evidence_service.generate_promotion_evidence_report",
-        _generate_promotion,
-    )
-
     class _Host(m.DataUpdateSchedulerCoreMixin):
         def _execute_stock_selection(self, task: DataUpdateTask, trace_id: str) -> bool:
             _ = trace_id
@@ -139,7 +130,7 @@ def test_scheduler_startup_repairs_recent_plan_chain_gaps_and_refreshes_evidence
     assert result["status"] == "ok"
     assert result["repaired_days"] == ["2026-04-07", "2026-04-08"]
     assert calls["brief"][-1]["as_of_date"] == "2026-04-08"
-    assert calls["promotion"]
+    assert set(result["evidence_refresh"]) == {"trading_plan_briefing"}
     assert (tmp_path / "runtime_data" / "stock_selection_history" / "2026-04-07_stock_selection_by_trader.json").exists()
     assert (tmp_path / "reports" / "trader_plans" / "2026-04-08" / "trading_plan_final.json").exists()
 

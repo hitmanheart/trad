@@ -115,6 +115,13 @@ RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS: tuple[type[BaseException], ...
     AttributeError,
 )
 RL_OBSERVATION_SCHEMA_VERSION_FORMAL = ""
+
+
+def get_formal_rl_observation_schema_version(trader_type: str | None) -> str:
+    _ = trader_type
+    return str(RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
+
+
 _CLOUD_REVIEW_ACCEPTED_STATUSES: set[str] = set()
 _FORMALIZED_REWARD_CANDIDATE_PACK_IDS: set[str] = set()
 _OPTIMIZATION_LANES: set[str] = set()
@@ -213,6 +220,7 @@ def configure_main_module(main_module: object) -> None:
         'RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS',
         'RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS',
         'RL_OBSERVATION_SCHEMA_VERSION_FORMAL',
+        'get_formal_rl_observation_schema_version',
         '_CLOUD_REVIEW_ACCEPTED_STATUSES',
         '_FORMALIZED_REWARD_CANDIDATE_PACK_IDS',
         '_OPTIMIZATION_LANES',
@@ -1589,15 +1597,15 @@ def _validate_selected_schedule_entries_for_mode(
         traders=traders,
     )
     mismatched_schema_traders = sorted(
-        (str(tt), str(schema))
+        (str(tt), str(schema), get_formal_rl_observation_schema_version(str(tt)))
         for tt, schema in schema_overrides.items()
-        if str(schema) != str(RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
+        if str(schema) != get_formal_rl_observation_schema_version(str(tt))
     )
     if mismatched_schema_traders and not _schedule_allows_nonformal_observation_diagnostic(sched=sched):
-        details = ",".join(f"{tt}={schema}" for tt, schema in mismatched_schema_traders)
+        details = ",".join(f"{tt}={schema}:expected={expected}" for tt, schema, expected in mismatched_schema_traders)
         raise ValueError(
             "formal_observation_schema_mismatch:"
-            f" traders={details}; formal_default={RL_OBSERVATION_SCHEMA_VERSION_FORMAL}; "
+            f" traders={details}; formal_compat_default={RL_OBSERVATION_SCHEMA_VERSION_FORMAL}; "
             "fix=config/training_schedule.json 中对应 trader 的 observation_schema_version 改成正式默认值；"
             f"若要做显式候选/诊断，请改用临时 schedule 并加 --allow-diagnostic-schedule。"
         )

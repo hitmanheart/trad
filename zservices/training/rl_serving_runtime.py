@@ -21,7 +21,7 @@ import pandas as pd
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
-    get_rl_observation_schema_lifecycle,
+    get_rl_observation_schema_lifecycle_for_trader,
 )
 from zinfra.persistence.filesystem_model_persistence import FileSystemModelPersistence
 from zinfra.persistence.model_persistence_factory import resolve_model_persistence_factory
@@ -58,7 +58,7 @@ _STRICT_SIGNATURE_KEYS = (
     "seat_symbol_count",
 )
 
-_STEP_C_SHADOW_ROW_COMPARE_FIELDS = (
+_INPUT_ABLATION_ROW_COMPARE_FIELDS = (
     "symbol",
     "slot_index",
     "target_position",
@@ -86,7 +86,7 @@ _STEP_C_SHADOW_ROW_COMPARE_FIELDS = (
     "reasoning",
 )
 
-_STEP_C_SHADOW_ALLOWED_ROW_DIFF_FIELDS: dict[str, set[str]] = {
+_INPUT_ABLATION_ALLOWED_ROW_DIFF_FIELDS: dict[str, set[str]] = {
     "selection_scores_raw": set(),
     "effective_scores": {
         "confidence",
@@ -275,15 +275,15 @@ def build_portfolio_context_guard_summary(
     }
 
 
-def _normalize_step_c_shadow_row(row: Mapping[str, object] | None) -> JsonDict:
+def _normalize_input_ablation_row(row: Mapping[str, object] | None) -> JsonDict:
     payload = dict(row or {}) if isinstance(row, Mapping) else {}
     return {
         str(key): _round_shadow_value(payload.get(key))
-        for key in _STEP_C_SHADOW_ROW_COMPARE_FIELDS
+        for key in _INPUT_ABLATION_ROW_COMPARE_FIELDS
     }
 
 
-def _normalize_step_c_shadow_projection(projection: Mapping[str, object] | None) -> JsonDict:
+def _normalize_input_ablation_projection(projection: Mapping[str, object] | None) -> JsonDict:
     payload = dict(projection or {}) if isinstance(projection, Mapping) else {}
     keys = (
         "status",
@@ -371,15 +371,15 @@ def derive_effective_scores_rank_based_candidate_scores(
     return _derive_rank_based_effective_scores(ranked_symbols=list(ranked_symbols or []))
 
 
-def _diff_step_c_shadow_row_fields(
+def _diff_input_ablation_row_fields(
     left: Mapping[str, object] | None,
     right: Mapping[str, object] | None,
 ) -> list[str]:
-    left_row = _normalize_step_c_shadow_row(left)
-    right_row = _normalize_step_c_shadow_row(right)
+    left_row = _normalize_input_ablation_row(left)
+    right_row = _normalize_input_ablation_row(right)
     return [
         str(key)
-        for key in _STEP_C_SHADOW_ROW_COMPARE_FIELDS
+        for key in _INPUT_ABLATION_ROW_COMPARE_FIELDS
         if left_row.get(str(key)) != right_row.get(str(key))
     ]
 
@@ -719,16 +719,15 @@ def _validate_formal_serving_observation_schema(
     entry: Mapping[str, object] | None = None,
     registry_path: Path | None = None,
     research_experiment_flags: Mapping[str, object] | None = None,
+    trader_type: str | None = None,
 ) -> None:
     effective_schema = str(signature_summary.get("observation_schema_version") or "").strip()
-    lifecycle = get_rl_observation_schema_lifecycle(effective_schema)
-    if effective_schema == str(RL_OBSERVATION_SCHEMA_VERSION_FORMAL):
-        if not bool(lifecycle.get("is_formal")):
-            raise TraderRlServingRuntimeError(
-                "observation_schema_lifecycle_not_formal:"
-                f"{effective_schema or 'missing'}:"
-                f"lifecycle={str(lifecycle.get('lifecycle') or 'unknown')}"
-            )
+    trader_lifecycle = get_rl_observation_schema_lifecycle_for_trader(
+        effective_schema,
+        trader_type=trader_type,
+        allow_formal_rollback=True,
+    )
+    if bool(trader_lifecycle.get("is_formal")):
         return
     safe_meta = _as_dict(meta)
     safe_flags = _as_dict(research_experiment_flags)
@@ -748,7 +747,7 @@ def _validate_formal_serving_observation_schema(
         raise TraderRlServingRuntimeError(
             "unsupported_formal_observation_schema_version:"
             f"{effective_schema or 'missing'}:"
-            f"expected={RL_OBSERVATION_SCHEMA_VERSION_FORMAL}"
+            f"expected={str(trader_lifecycle.get('formal_schema_version') or RL_OBSERVATION_SCHEMA_VERSION_FORMAL)}"
         )
 
 
@@ -782,6 +781,7 @@ def _load_serving_bundle(
         entry=dict(entry),
         registry_path=registry_path,
         research_experiment_flags=research_experiment_flags,
+        trader_type=str(trader_type),
     )
     env_family = str(signature.get("env_family") or meta.get("env_family") or "")
     if env_family != _SEAT_ENV_FAMILY_ID:
@@ -1329,7 +1329,7 @@ def build_readonly_candidate_shadow_summary(
     effective_scores_replacement_policy: str | None = None,
 ) -> JsonDict:
     field_name = str(field_under_test or "").strip().lower()
-    if field_name not in _STEP_C_SHADOW_ALLOWED_ROW_DIFF_FIELDS:
+    if field_name not in _INPUT_ABLATION_ALLOWED_ROW_DIFF_FIELDS:
         raise TraderRlServingRuntimeError(f"unsupported_step_c_shadow_field:{field_name or 'missing'}")
     safe_portfolio_context = sanitize_portfolio_context_for_rl(portfolio_context)
 
@@ -1380,17 +1380,17 @@ def build_readonly_candidate_shadow_summary(
     )
 
     baseline_rows = {
-        str(row.get("symbol") or ""): _normalize_step_c_shadow_row(row)
+        str(row.get("symbol") or ""): _normalize_input_ablation_row(row)
         for row in (_as_dict(item) for item in _list_or_empty(baseline.get("rows")))
         if str(row.get("symbol") or "").strip()
     }
     shadow_rows = {
-        str(row.get("symbol") or ""): _normalize_step_c_shadow_row(row)
+        str(row.get("symbol") or ""): _normalize_input_ablation_row(row)
         for row in (_as_dict(item) for item in _list_or_empty(shadow.get("rows")))
         if str(row.get("symbol") or "").strip()
     }
     all_symbols = sorted(set(baseline_rows.keys()) | set(shadow_rows.keys()))
-    allowed_diff_fields = set(_STEP_C_SHADOW_ALLOWED_ROW_DIFF_FIELDS.get(field_name) or set())
+    allowed_diff_fields = set(_INPUT_ABLATION_ALLOWED_ROW_DIFF_FIELDS.get(field_name) or set())
     differing_symbols: list[str] = []
     allowed_difference_symbols: list[str] = []
     unexpected_difference_symbols: list[str] = []
@@ -1398,7 +1398,7 @@ def build_readonly_candidate_shadow_summary(
     for sym in all_symbols:
         left = baseline_rows.get(sym)
         right = shadow_rows.get(sym)
-        diff_fields = _diff_step_c_shadow_row_fields(left, right)
+        diff_fields = _diff_input_ablation_row_fields(left, right)
         if not diff_fields:
             continue
         differing_symbols.append(str(sym))
@@ -1420,9 +1420,9 @@ def build_readonly_candidate_shadow_summary(
 
     baseline_diag = _as_dict(baseline.get("diagnostics"))
     shadow_diag = _as_dict(shadow.get("diagnostics"))
-    projection_stable = _normalize_step_c_shadow_projection(
+    projection_stable = _normalize_input_ablation_projection(
         _as_dict(baseline_diag.get("projection"))
-    ) == _normalize_step_c_shadow_projection(_as_dict(shadow_diag.get("projection")))
+    ) == _normalize_input_ablation_projection(_as_dict(shadow_diag.get("projection")))
     action_counts_stable = _as_dict(baseline_diag.get("action_counts")) == _as_dict(shadow_diag.get("action_counts"))
     seat_action_mode_counts_stable = _as_dict(baseline_diag.get("seat_action_mode_counts")) == _as_dict(
         shadow_diag.get("seat_action_mode_counts")

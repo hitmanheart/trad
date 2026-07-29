@@ -58,13 +58,6 @@ SUPPORTED_REPLAY_MODES = {
     "rebuild_all_with_current_incumbents",
 }
 SUPPORTED_WINDOW_SAMPLING = {"latest_only", "weekly"}
-SUPPORTED_READONLY_CANDIDATE_SHADOW_FIELDS = {
-    "off",
-    "selection_scores_raw",
-    "effective_scores",
-    "effective_scores_rank_based",
-    "ranked_symbols",
-}
 DEFAULT_RUNTIME_CHANNEL = "official"
 FORMAL_TRADING_PLAN_ROOT = Path("reports/trader_plans")
 FORMAL_ACCOUNTING_ROOT = Path("runtime_data/accounting")
@@ -255,11 +248,6 @@ def _normalize_horizons(horizons: list[int] | None) -> list[int]:
     return sorted(out) or [25]
 
 
-def _normalize_readonly_candidate_shadow_field(raw: str | None) -> str:
-    text = str(raw or "off").strip()
-    return text if text in SUPPORTED_READONLY_CANDIDATE_SHADOW_FIELDS else "off"
-
-
 def _normalize_evaluation_seat_allocation_mode(raw: str | None) -> str:
     text = str(raw or "production").strip().lower()
     if text not in SUPPORTED_EVALUATION_SEAT_ALLOCATION_MODES:
@@ -286,14 +274,12 @@ def _extract_research_max_orders_override(
 
 def _build_replay_plan_generation_config(
     *,
-    readonly_candidate_shadow_field: str,
     offline_eval_horizon_override: int | None = None,
     generated_plan_root: Path | None = None,
     trader_rl_serving_registry_path: str | None = None,
     trading_policy_override: Mapping[str, object] | None = None,
     evaluation_seat_allocation_mode: str = "production",
 ) -> TradingPlanGenerationConfig | None:
-    field = _normalize_readonly_candidate_shadow_field(readonly_candidate_shadow_field)
     try:
         cfg = try_build_trading_plan_generation_config_from_ssot()
     except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
@@ -321,7 +307,6 @@ def _build_replay_plan_generation_config(
             str(trader_rl_serving_registry_path or getattr(cfg, "trader_rl_serving_registry_path", "")).strip()
             or "runtime_data/trader_rl_incumbent_registry.json"
         ),
-        rl_serving_readonly_candidate_shadow_field=field,
         offline_eval_weight_ema_alpha=1.0,
         offline_eval_weight_max_delta_per_update=1.0,
         offline_eval_horizon=int(offline_eval_horizon),
@@ -391,6 +376,28 @@ def _int_or_zero(value: object) -> int:
         except (TypeError, ValueError, OverflowError):
             return 0
     return 0
+
+
+def _int_or_none(value: object) -> int | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, (str, int, float)):
+        try:
+            return int(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+    return None
+
+
+def _float_or_none(value: object) -> float | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, (str, int, float)):
+        try:
+            return float(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+    return None
 
 
 def _inspect_plan_coverage(*, plan_root: Path, trading_days: list[str], trader_types: list[str]) -> JsonDict:
@@ -507,20 +514,6 @@ def _summarize_backfill_result(*, result: object, replay_mode: str, dry_run: boo
 
 def _refresh_derived_reports() -> JsonDict:
     out: JsonDict = {"facts_only": True}
-    try:
-        from zservices.preflight.weekly_evidence_progress_service import (
-            OUT_LAST as WEEKLY_PROGRESS_LAST,
-            generate_weekly_evidence_progress_report,
-        )
-
-        progress = generate_weekly_evidence_progress_report(write=True)
-        out["weekly_evidence_progress"] = {
-            "status": str(progress.get("status") or "ok"),
-            "path": str(WEEKLY_PROGRESS_LAST).replace("\\", "/"),
-        }
-    except DERIVED_REPORT_BEST_EFFORT_EXCEPTIONS as exc:
-        out["weekly_evidence_progress"] = {"status": "error", "error": str(exc)}
-
     try:
         from zservices.trading.promotion_evidence_service import (
             OUT_LAST as PROMOTION_LAST,
@@ -761,20 +754,30 @@ def _summarize_effective_25d_evidence(
             continue
         row = _dict_value_or_empty(results, f"{trader_type}__25")
         gate = _dict_value_or_empty(row, "effective_25d_evidence")
-        status = str(gate.get("status") or "missing").strip().lower()
+        reported_status = str(gate.get("status") or "missing").strip().lower()
+        valid_decision_days = _int_or_none(gate.get("days_with_valid_decision"))
+        valid_decision_ratio = _float_or_none(gate.get("valid_decision_ratio"))
+        canonical_decision_evidence = (
+            valid_decision_days is not None and valid_decision_ratio is not None
+        )
+        status = reported_status if canonical_decision_evidence else "insufficient"
+        reason = (
+            str(gate.get("reason") or "missing_effective_25d_evidence")
+            if canonical_decision_evidence
+            else "valid_decision_evidence_missing_rebuild_required"
+        )
         by_trader[trader_type] = {
             "status": status,
-            "reason": str(gate.get("reason") or "missing_effective_25d_evidence"),
+            "reason": reason,
             "days_total": _int_or_zero(gate.get("days_total")),
             "days_with_any_signal": _int_or_zero(gate.get("days_with_any_signal")),
             "days_with_non_hold_action": _int_or_zero(
                 gate.get("days_with_non_hold_action", gate.get("days_with_any_signal"))
             ),
-            "days_with_valid_decision": _int_or_zero(
-                gate.get("days_with_valid_decision", gate.get("days_with_any_signal"))
-            ),
+            "days_with_valid_decision": valid_decision_days,
             "effective_signal_ratio": gate.get("effective_signal_ratio"),
-            "valid_decision_ratio": gate.get("valid_decision_ratio", gate.get("effective_signal_ratio")),
+            "valid_decision_ratio": valid_decision_ratio,
+            "valid_decision_evidence_present": canonical_decision_evidence,
             "facts_only": True,
         }
         if status != "ok":
@@ -982,7 +985,13 @@ def build_request_fingerprint(
     return hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
-def _content_digest_for_file_set(*, root: Path, pattern: str, source_kind: str) -> JsonDict:
+def _content_digest_for_file_set(
+    *,
+    root: Path,
+    pattern: str,
+    source_kind: str,
+    ignored_json_keys: frozenset[str] = frozenset(),
+) -> JsonDict:
     """Fingerprint frozen replay inputs by file content, not only their path."""
     try:
         files = sorted(path for path in root.glob(pattern) if path.is_file())
@@ -1008,9 +1017,27 @@ def _content_digest_for_file_set(*, root: Path, pattern: str, source_kind: str) 
         for path in files:
             digest.update(path.name.encode("utf-8"))
             digest.update(b"\x00")
-            digest.update(path.read_bytes())
+            if ignored_json_keys:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("digest_json_root_not_mapping")
+                normalized = {
+                    str(key): value
+                    for key, value in payload.items()
+                    if str(key) not in ignored_json_keys
+                }
+                digest.update(
+                    json.dumps(
+                        normalized,
+                        ensure_ascii=False,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ).encode("utf-8")
+                )
+            else:
+                digest.update(path.read_bytes())
             digest.update(b"\x00")
-    except OSError as exc:
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
         return {
             "status": "error",
             "source_kind": source_kind,
@@ -1048,6 +1075,7 @@ def _build_frozen_replay_input_digests(
             root=account_history_root,
             pattern="*_account_snapshot.json",
             source_kind="account_snapshot_root",
+            ignored_json_keys=frozenset({"seat_ledger_path"}),
         )
         if account_snapshot_root is not None
         else {
@@ -1306,7 +1334,6 @@ def _rebuild_all_plans_with_current_incumbents(
     use_resume: bool,
     started_monotonic: float,
     runtime_state: MutableMapping[str, object],
-    readonly_candidate_shadow_field: str = "off",
     research_experiment_flags: Mapping[str, object] | None = None,
     trading_policy_override: Mapping[str, object] | None = None,
     trading_policy_override_source: str | None = None,
@@ -1328,7 +1355,6 @@ def _rebuild_all_plans_with_current_incumbents(
     rolling_account: JsonDict = {}
     rolling_execution_days: JsonRows = []
     replay_plan_generation_config = _build_replay_plan_generation_config(
-        readonly_candidate_shadow_field=readonly_candidate_shadow_field,
         offline_eval_horizon_override=offline_eval_horizon_override,
         generated_plan_root=plan_root,
         trader_rl_serving_registry_path=trader_rl_serving_registry_path,
@@ -1523,9 +1549,6 @@ def _rebuild_all_plans_with_current_incumbents(
         "skipped_complete_days": int(skipped_complete_days),
         "error_samples": list(error_samples),
         "error_type_counts": dict(error_type_counts),
-        "readonly_candidate_shadow_field": _normalize_readonly_candidate_shadow_field(
-            readonly_candidate_shadow_field
-        ),
         "offline_eval_horizon_override": offline_eval_horizon_override,
         "evaluation_seat_allocation_mode": str(evaluation_seat_allocation_mode),
         "offline_eval_seed": dict(offline_eval_seed),
@@ -1580,7 +1603,6 @@ class ProductionAlignedReplayRequest:
     request_source: str = "cli"
     runtime_channel: str = DEFAULT_RUNTIME_CHANNEL
     alignment_mode: str = "historical-baseline"
-    readonly_candidate_shadow_field: str = "off"
     research_experiment_flags: JsonDict | None = None
     trading_policy_override_path: str | None = None
     offline_eval_report_override_path: str | None = None
@@ -1603,9 +1625,6 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
     alignment_mode = _normalize_alignment_mode(request.alignment_mode)
     evaluation_seat_allocation_mode = _normalize_evaluation_seat_allocation_mode(
         request.evaluation_seat_allocation_mode
-    )
-    readonly_candidate_shadow_field = _normalize_readonly_candidate_shadow_field(
-        request.readonly_candidate_shadow_field
     )
     runtime_paths = _resolve_runtime_paths(runtime_channel)
     runtime_status_path = runtime_paths["runtime_status"]
@@ -1651,7 +1670,6 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             "parent_trace_id": str(request.parent_trace_id or "").strip(),
             "runtime_channel": runtime_channel,
             "alignment_mode": alignment_mode,
-            "readonly_candidate_shadow_field": readonly_candidate_shadow_field,
             "offline_eval_horizon_override": request.offline_eval_horizon_override,
             "evaluation_seat_allocation_mode": evaluation_seat_allocation_mode,
             "generated_at": _utc_now_iso(),
@@ -1666,7 +1684,6 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                 "plan_root": str(base_plan_root).replace("\\", "/"),
                 "snapshot_root": str(snapshot_root).replace("\\", "/"),
                 "alignment_mode": alignment_mode,
-                "readonly_candidate_shadow_field": readonly_candidate_shadow_field,
                 "offline_eval_horizon_override": request.offline_eval_horizon_override,
             },
             "artifacts": {
@@ -1713,7 +1730,6 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
         "plan_root": str(base_plan_root).replace("\\", "/"),
         "snapshot_root": str(snapshot_root).replace("\\", "/"),
         "alignment_mode": alignment_mode,
-        "readonly_candidate_shadow_field": readonly_candidate_shadow_field,
         "offline_eval_horizon_override": request.offline_eval_horizon_override,
         "evaluation_seat_allocation_mode": evaluation_seat_allocation_mode,
     }
@@ -1730,7 +1746,6 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
         "parent_trace_id": str(request.parent_trace_id or "").strip(),
         "runtime_channel": runtime_channel,
         "alignment_mode": alignment_mode,
-        "readonly_candidate_shadow_field": readonly_candidate_shadow_field,
         "offline_eval_horizon_override": request.offline_eval_horizon_override,
         "evaluation_seat_allocation_mode": evaluation_seat_allocation_mode,
         "generated_at": _utc_now_iso(),
@@ -1978,7 +1993,6 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                     use_resume=bool(request.use_resume),
                     started_monotonic=started_monotonic,
                     runtime_state=runtime_state,
-                    readonly_candidate_shadow_field=readonly_candidate_shadow_field,
                     research_experiment_flags=(
                         dict(request.research_experiment_flags)
                         if isinstance(request.research_experiment_flags, dict)
@@ -2388,7 +2402,6 @@ def generate_production_aligned_replay_report(**kwargs: object) -> JsonDict:
         "request_source",
         "runtime_channel",
         "alignment_mode",
-        "readonly_candidate_shadow_field",
         "research_experiment_flags",
         "trading_policy_override_path",
         "offline_eval_report_override_path",
@@ -2432,7 +2445,6 @@ def generate_production_aligned_replay_report(**kwargs: object) -> JsonDict:
         request_source=_kwargs_str(kwargs, "request_source", "cli"),
         runtime_channel=_kwargs_str(kwargs, "runtime_channel", DEFAULT_RUNTIME_CHANNEL),
         alignment_mode=_kwargs_str(kwargs, "alignment_mode", "historical-baseline"),
-        readonly_candidate_shadow_field=_kwargs_str(kwargs, "readonly_candidate_shadow_field", "off"),
         research_experiment_flags=_kwargs_optional_dict(kwargs, "research_experiment_flags"),
         trading_policy_override_path=_kwargs_optional_str(kwargs, "trading_policy_override_path"),
         offline_eval_report_override_path=_kwargs_optional_str(kwargs, "offline_eval_report_override_path"),

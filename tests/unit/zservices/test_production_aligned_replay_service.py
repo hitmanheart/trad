@@ -37,6 +37,85 @@ def _require_json_path(value: object, *keys: str) -> dict[str, object]:
     return current
 
 
+def test_frozen_account_digest_ignores_only_run_local_ledger_path(tmp_path: Path) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    first_root = tmp_path / "run_a" / "account_snapshot_history"
+    second_root = tmp_path / "run_b" / "account_snapshot_history"
+    first_root.mkdir(parents=True)
+    second_root.mkdir(parents=True)
+    base = {
+        "schema_version": 1,
+        "as_of_date": "2026-07-22",
+        "cash": 200000.0,
+        "positions": {},
+        "seat_cash_by_id": {"stable": 45000.0},
+    }
+    first = {**base, "seat_ledger_path": "/app/runtime_data/run_a/seat_ledger.json"}
+    second = {**base, "seat_ledger_path": "/app/runtime_data/run_b/seat_ledger.json"}
+    (first_root / "2026-07-22_account_snapshot.json").write_text(
+        json.dumps(first), encoding="utf-8"
+    )
+    (second_root / "2026-07-22_account_snapshot.json").write_text(
+        json.dumps(second), encoding="utf-8"
+    )
+
+    first_digest = svc._content_digest_for_file_set(
+        root=first_root,
+        pattern="*_account_snapshot.json",
+        source_kind="account_snapshot_root",
+        ignored_json_keys=frozenset({"seat_ledger_path"}),
+    )
+    second_digest = svc._content_digest_for_file_set(
+        root=second_root,
+        pattern="*_account_snapshot.json",
+        source_kind="account_snapshot_root",
+        ignored_json_keys=frozenset({"seat_ledger_path"}),
+    )
+    assert first_digest["content_digest"] == second_digest["content_digest"]
+
+    second["cash"] = 199000.0
+    (second_root / "2026-07-22_account_snapshot.json").write_text(
+        json.dumps(second), encoding="utf-8"
+    )
+    changed_digest = svc._content_digest_for_file_set(
+        root=second_root,
+        pattern="*_account_snapshot.json",
+        source_kind="account_snapshot_root",
+        ignored_json_keys=frozenset({"seat_ledger_path"}),
+    )
+    assert first_digest["content_digest"] != changed_digest["content_digest"]
+
+
+def test_replay_summary_does_not_infer_valid_decisions_from_non_hold_activity() -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    report = {
+        "results": {
+            "explorer__25": {
+                "effective_25d_evidence": {
+                    "status": "ok",
+                    "reason": "ok",
+                    "days_total": 25,
+                    "days_with_any_signal": 25,
+                    "effective_signal_ratio": 1.0,
+                }
+            }
+        }
+    }
+
+    summary = svc._summarize_effective_25d_evidence(
+        offline_eval_report=report,
+        trader_types=["explorer"],
+    )
+    explorer = _require_json_path(summary, "by_trader", "explorer")
+    assert summary["status"] == "insufficient"
+    assert explorer["status"] == "insufficient"
+    assert explorer["reason"] == "valid_decision_evidence_missing_rebuild_required"
+    assert explorer["days_with_valid_decision"] is None
+    assert explorer["valid_decision_ratio"] is None
+
+
 def test_production_aligned_replay_latest_only_uses_latest_complete_day(tmp_path: Path, monkeypatch) -> None:
     import zservices.trading.production_aligned_replay_service as svc
 
@@ -188,17 +267,25 @@ def test_effective_25d_evidence_blocks_fair25d_replace_when_any_trader_is_insuff
 
     evidence = svc._summarize_effective_25d_evidence(
         offline_eval_report={
-            "results": {
-                "stable__25": {"effective_25d_evidence": {"status": "ok"}},
-                "explorer__25": {
-                    "effective_25d_evidence": {
-                        "status": "insufficient",
-                        "reason": "insufficient_effective_25d_evidence",
-                        "days_total": 25,
-                        "days_with_any_signal": 18,
-                        "effective_signal_ratio": 0.72,
-                    }
-                },
+                "results": {
+                    "stable__25": {
+                        "effective_25d_evidence": {
+                            "status": "ok",
+                            "days_with_valid_decision": 25,
+                            "valid_decision_ratio": 1.0,
+                        }
+                    },
+                    "explorer__25": {
+                        "effective_25d_evidence": {
+                            "status": "insufficient",
+                            "reason": "insufficient_effective_25d_evidence",
+                            "days_total": 25,
+                            "days_with_any_signal": 18,
+                            "days_with_valid_decision": 18,
+                            "effective_signal_ratio": 0.72,
+                            "valid_decision_ratio": 0.72,
+                        }
+                    },
             }
         },
         trader_types=["stable", "explorer"],

@@ -16,13 +16,6 @@ from zservices.preflight.style_fit_shadow_report_service import (
     OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH,
 )
 
-RL_STEP_C_SYSTEM_REVIEW_FIELDS: tuple[str, ...] = (
-    "selection_scores_raw",
-    "effective_scores",
-    "ranked_symbols",
-)
-
-
 def _try_read_json(path: Path) -> dict[str, object] | None:
     try:
         if not path.exists():
@@ -33,9 +26,49 @@ def _try_read_json(path: Path) -> dict[str, object] | None:
         return None
 
 
+def _latest_formal_team_plan_path() -> Path:
+    from zservices.trading.trading_plan_generation_shared import (
+        resolve_current_formal_team_plan_path,
+    )
+
+    plan_root = Path("reports") / "trader_plans"
+    if not plan_root.is_dir():
+        return plan_root / "current_formal_team_plan_unavailable.json"
+    for day_root in sorted(
+        (path for path in plan_root.iterdir() if path.is_dir()),
+        key=lambda path: path.name,
+        reverse=True,
+    ):
+        resolved = resolve_current_formal_team_plan_path(day_root)
+        if resolved is not None:
+            return resolved
+    return plan_root / "current_formal_team_plan_unavailable.json"
+
+
 def _formal_evidence_paths(input_root: Path) -> dict[str, Path]:
+    offline_eval_path = input_root / "trading_plan_offline_eval_last.json"
+    if input_root == Path("runtime_data"):
+        try:
+            from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+                resolve_current_research_fair25d_evidence,
+            )
+
+            source = resolve_current_research_fair25d_evidence(
+                as_of_date="9999-12-31",
+                trader_types=["stable", "trend", "opportunistic", "explorer"],
+                horizon=25,
+                primary_reason="formal_evidence_summary",
+            )
+            resolved_path = Path(str(source.get("offline_eval_report_path") or ""))
+            offline_eval_path = (
+                resolved_path
+                if str(source.get("status") or "") == "ok" and resolved_path.is_file()
+                else input_root / "current_fair25d_unavailable.json"
+            )
+        except (ImportError, OSError, RuntimeError, TypeError, ValueError):
+            offline_eval_path = input_root / "current_fair25d_unavailable.json"
     paths = {
-        "trading_plan_offline_eval": input_root / "trading_plan_offline_eval_last.json",
+        "trading_plan_offline_eval": offline_eval_path,
         "promotion_evidence": input_root / "promotion_evidence_last.json",
         "stock_selection_quality": input_root / "stock_selection_quality_last.json",
         "stock_selector_factor_matrix": input_root / "stock_selector_factor_matrix.json",
@@ -44,25 +77,13 @@ def _formal_evidence_paths(input_root: Path) -> dict[str, Path]:
         "held_action_formal_candidate_evidence": input_root
         / "tmp"
         / "held_action_formal_candidate_evidence_last.json",
-        "held_action_same_direction_assist_apply_candidate_compare": input_root
-        / "tmp"
-        / "held_action_same_direction_assist_apply_candidate_compare_last.json",
-        "held_action_h3_independent_override_readiness": input_root
-        / "tmp"
-        / "held_action_h3_independent_override_readiness_last.json",
         "held_quality_for_team_gate_shadow": input_root
         / "tmp"
         / "held_quality_for_team_gate_shadow_last.json",
-        "position_sizing_posterior": input_root / "position_sizing_posterior_last.json",
+        "formal_team_plan": _latest_formal_team_plan_path(),
         "profit_path_diagnostics": input_root / "profit_path_diagnostics_last.json",
         "team_seat_budget": input_root / "team_seat_budget_last.json",
-        "fix_jiaqiang_stage1_rootcause": input_root / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
-        "manual_review_ack": input_root / "manual_review_ack.json",
     }
-    for field in RL_STEP_C_SYSTEM_REVIEW_FIELDS:
-        paths[f"rl_step_c_{field}_system_review"] = (
-            input_root / "tmp" / f"rl_step_c_{field}_system_review_last.json"
-        )
     return paths
 
 
@@ -75,22 +96,10 @@ def _load_formal_evidence_raw_inputs(paths: dict[str, Path]) -> dict[str, object
         "style_fit_shadow": _try_read_json(paths["style_fit_shadow_report"]),
         "held_action_score": _try_read_json(paths["held_action_score_report"]),
         "held_action_formal_candidate_evidence": _try_read_json(paths["held_action_formal_candidate_evidence"]),
-        "held_action_same_direction_assist_apply_candidate_compare": _try_read_json(
-            paths["held_action_same_direction_assist_apply_candidate_compare"]
-        ),
-        "held_action_h3_independent_override_readiness": _try_read_json(
-            paths["held_action_h3_independent_override_readiness"]
-        ),
         "held_quality_for_team_gate_shadow": _try_read_json(paths["held_quality_for_team_gate_shadow"]),
-        "position_sizing_posterior": _try_read_json(paths["position_sizing_posterior"]),
+        "formal_team_plan": _try_read_json(paths["formal_team_plan"]),
         "profit_path": _try_read_json(paths["profit_path_diagnostics"]),
         "team_seat_budget": _try_read_json(paths["team_seat_budget"]),
-        "rootcause": _try_read_json(paths["fix_jiaqiang_stage1_rootcause"]),
-        "manual_review_ack": _try_read_json(paths["manual_review_ack"]),
-    }
-    raw_inputs["rl_step_c_system_reviews_by_field"] = {
-        field: _try_read_json(paths[f"rl_step_c_{field}_system_review"])
-        for field in RL_STEP_C_SYSTEM_REVIEW_FIELDS
     }
     return raw_inputs
 
@@ -116,9 +125,9 @@ def _load_formal_evidence_summary_inputs(
 
 SERVICE_EXPORT_NAMES: tuple[str, ...] = (
     "HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH",
-    "RL_STEP_C_SYSTEM_REVIEW_FIELDS",
     "STYLE_FIT_OUT_LAST_RELATIVE_PATH",
     "_try_read_json",
+    "_latest_formal_team_plan_path",
     "_formal_evidence_paths",
     "_load_formal_evidence_raw_inputs",
     "_filter_formal_evidence_summary_sections",

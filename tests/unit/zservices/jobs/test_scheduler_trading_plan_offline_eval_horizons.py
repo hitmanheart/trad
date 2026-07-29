@@ -41,7 +41,9 @@ def _required_weight_results(*, horizon: int = 25, effective_status: str = "ok")
                 "status": str(effective_status),
                 "days_total": 25,
                 "days_with_any_signal": 20,
+                "days_with_valid_decision": 25,
                 "effective_signal_ratio": 0.80,
+                "valid_decision_ratio": 1.0,
                 "plan_coverage_ratio": 1.0,
             },
             "plan_coverage_ratio": 1.0,
@@ -229,6 +231,38 @@ def test_precheck_accepts_ready_hold_decisions_as_fair25d_evidence(tmp_path: Pat
     assert precheck["should_generate"] is False
     assert required is not None
     assert required["ok"] is True
+
+
+def test_precheck_rejects_legacy_activity_only_evidence_until_rebuilt(tmp_path: Path) -> None:
+    last_path = tmp_path / "trading_plan_offline_eval_last.json"
+    results = _required_weight_results(horizon=25, effective_status="ok")
+    for row in results.values():
+        evidence = _require_mapping(_require_mapping(row)["effective_25d_evidence"])
+        evidence.pop("days_with_valid_decision")
+        evidence.pop("valid_decision_ratio")
+        evidence["days_with_any_signal"] = 25
+        evidence["effective_signal_ratio"] = 1.0
+    last_path.write_text(
+        json.dumps({"window_end": "2026-07-03", "results": results}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    precheck, required = _scheduler()._maybe_force_regenerate_for_required_weight_evidence(
+        precheck={"facts_only": True, "should_generate": False, "reason": "window_end_already_evaluated"},
+        offline_eval_last_path=last_path,
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        horizons=[25],
+    )
+
+    assert precheck["should_generate"] is True
+    assert required is not None
+    assert required["ok"] is False
+    assert _require_strings(required["invalid_keys"]) == [
+        "stable__25",
+        "trend__25",
+        "opportunistic__25",
+        "explorer__25",
+    ]
 
 
 def test_refresh_arbitration_weights_skips_when_latest_already_current(
@@ -918,6 +952,19 @@ def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_sta
         }
 
     replay_calls: dict[str, object] = {}
+    fresh_report_path = tmp_path / "runtime_data" / "research_fair25d.json"
+    fresh_report_path.parent.mkdir(parents=True, exist_ok=True)
+    fresh_report_path.write_text(
+        json.dumps(
+            {
+                "run_id": "fresh-research-fair25d",
+                "window_end": "2026-07-06",
+                "results": _required_weight_results(),
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
 
     def _fake_replay(**kwargs: object) -> dict[str, object]:
         replay_calls["kwargs"] = dict(kwargs)
@@ -925,6 +972,18 @@ def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_sta
             "status": "ok",
             "summary": "ok",
             "artifacts": {"last": "runtime_data/production_aligned_replay_last__demo.json"},
+            "results": {
+                "offline_eval_replay": {
+                    "items": [
+                        {
+                            "status": "ok",
+                            "artifacts": {
+                                "research_snapshot": fresh_report_path.as_posix(),
+                            },
+                        }
+                    ]
+                }
+            },
         }
 
     monkeypatch.setattr(
@@ -934,6 +993,22 @@ def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_sta
     monkeypatch.setattr(
         "zservices.trading.replay.index_service.generate_production_aligned_replay_report",
         _fake_replay,
+    )
+    refresh_calls: list[dict[str, object]] = []
+
+    def _fake_refresh(**kwargs: object) -> dict[str, object]:
+        refresh_calls.append(dict(kwargs))
+        return {
+            "generated": True,
+            "window_end": "2026-07-06",
+            "facts_only": True,
+        }
+
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules."
+        "scheduler_training_mixin_trading_plan_offline_eval."
+        "_refresh_arbitration_weights_after_offline_eval",
+        _fake_refresh,
     )
     task = DataUpdateTask(
         task_id="fair25d-generate",
@@ -967,6 +1042,11 @@ def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_sta
     assert replay_kwargs["runtime_channel"] == "research_current_incumbents_fair25d_20260706_200kacct"
     refresh = _require_mapping(task.metadata["trading_plan_fair25d_baseline_refresh"])
     assert refresh["generated"] is True
+    arbitration_refresh = _require_mapping(refresh["arbitration_weights_refresh"])
+    assert arbitration_refresh["generated"] is True
+    assert len(refresh_calls) == 1
+    passed_report = _require_mapping(refresh_calls[0]["report"])
+    assert passed_report["run_id"] == "fresh-research-fair25d"
 
 
 def test_purge_superseded_research_fair25d_artifacts_keeps_only_verified_channel(

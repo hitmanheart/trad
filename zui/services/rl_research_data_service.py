@@ -26,47 +26,7 @@ _WHITELIST_SOURCES: tuple[dict[str, str], ...] = (
         "owner": "zservices/preflight/review_case_pack_service.py",
         "boundary": "research_only",
         "main_metric_allowed": "yes",
-        "purpose": "研究链总案卷；提供 S3 影子、Step C 下一步候选、RL 输入边界摘要。",
-    },
-    {
-        "key": "step_c_selection_scores_raw",
-        "label": "selection_scores_raw system review",
-        "path": "runtime_data/tmp/rl_step_c_selection_scores_raw_system_review_last.json",
-        "history": "runtime_data/tmp/rl_step_c_selection_scores_raw_system_review_history",
-        "owner": "runtime_data/tmp/system_review producer",
-        "boundary": "shadow/system_review",
-        "main_metric_allowed": "yes",
-        "purpose": "Step C 原始分数零行为复核摘要。",
-    },
-    {
-        "key": "step_c_effective_scores",
-        "label": "effective_scores system review",
-        "path": "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json",
-        "history": "runtime_data/tmp/rl_step_c_effective_scores_system_review_history",
-        "owner": "runtime_data/tmp/system_review producer",
-        "boundary": "shadow/system_review",
-        "main_metric_allowed": "yes",
-        "purpose": "Step C 有效分数 bounded transfer 复核摘要。",
-    },
-    {
-        "key": "step_c_ranked_symbols",
-        "label": "ranked_symbols system review",
-        "path": "runtime_data/tmp/rl_step_c_ranked_symbols_system_review_last.json",
-        "history": "runtime_data/tmp/rl_step_c_ranked_symbols_system_review_history",
-        "owner": "runtime_data/tmp/system_review producer",
-        "boundary": "shadow/system_review",
-        "main_metric_allowed": "yes",
-        "purpose": "Step C 候选顺序只读阻断复核摘要。",
-    },
-    {
-        "key": "held_action_same_direction_assist_apply_candidate_compare",
-        "label": "same_direction_assist apply_candidate compare",
-        "path": "runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json",
-        "history": "runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_history",
-        "owner": "zservices/preflight/held_action_same_direction_assist_apply_candidate_compare_service.py",
-        "boundary": "offline_compare",
-        "main_metric_allowed": "yes",
-        "purpose": "H2 同方向辅助 apply_candidate 只读对照；用于研究页展示对照事实，不代表正式持仓主裁决。",
+        "purpose": "研究链总案卷；提供影子事实与 RL 输入边界摘要。",
     },
     {
         "key": "distribution_phase5_gate_review",
@@ -92,8 +52,8 @@ _WHITELIST_SOURCES: tuple[dict[str, str], ...] = (
 
 _FORMAL_ONLY_EXCLUSIONS: tuple[dict[str, str], ...] = (
     {
-        "source": "runtime_data/trading_plan_offline_eval_last.json",
-        "reason": "这是正式赚钱证据，不允许在研究页冒充研究主指标。",
+        "source": "resolve_current_research_fair25d_evidence(...)",
+        "reason": "这是当前冠军 fair25d 的统一解析入口，不允许在研究页冒充 challenger 晋级证据。",
     },
     {
         "source": "runtime_data/promotion_evidence_last.json",
@@ -172,67 +132,9 @@ def _build_whitelist_rows(payloads: dict[str, JsonDict | None]) -> list[dict[str
     return rows
 
 
-def _build_step_c_review_rows(payloads: dict[str, JsonDict | None]) -> list[dict[str, str]]:
-    mapping = (
-        ("step_c_selection_scores_raw", "selection_scores_raw"),
-        ("step_c_effective_scores", "effective_scores"),
-        ("step_c_ranked_symbols", "ranked_symbols"),
-    )
-    rows: list[dict[str, str]] = []
-    for key, label in mapping:
-        payload = _safe_dict(payloads.get(key))
-        local_shadow = _safe_dict(payload.get("local_shadow"))
-        rows.append(
-            {
-                "字段": label,
-                "系统状态": str(payload.get("system_review_status") or payload.get("status") or "missing"),
-                "apply_path": str(payload.get("apply_path") or "-"),
-                "路径状态": str(payload.get("apply_path_status") or "-"),
-                "ready_for_formal_deletion": _yes_no(payload.get("ready_for_formal_deletion")),
-                "局部shadow摘要": str(local_shadow.get("summary_line") or "-"),
-                "边界说明": str(payload.get("path_human_read") or "-"),
-            }
-        )
-    return rows
-
-
 def _join_text_list(values: object) -> str:
     items = [str(item).strip() for item in _safe_list(values) if str(item).strip()]
     return "、".join(items) if items else "-"
-
-
-def _build_offline_compare_cards(payloads: dict[str, JsonDict | None]) -> JsonRows:
-    payload = _safe_dict(payloads.get("held_action_same_direction_assist_apply_candidate_compare"))
-    if not payload:
-        return []
-
-    compare = _safe_dict(payload.get("candidate_compare"))
-    boundaries = _safe_dict(payload.get("consumer_boundaries"))
-    artifacts = _safe_dict(payload.get("artifacts"))
-    gate_snapshot = _safe_dict(payload.get("gate_snapshot"))
-
-    return [
-        {
-            "label": "same_direction_assist apply_candidate compare",
-            "status": str(payload.get("system_review_status") or payload.get("status") or "missing"),
-            "headline": str(payload.get("headline") or ""),
-            "scope": str(compare.get("compare_scope") or "-"),
-            "formal_apply_candidate_allowed": bool(payload.get("formal_apply_candidate_allowed")),
-            "structural_contract_ok": bool(compare.get("structural_contract_ok")),
-            "mainline_semantics_ok": bool(compare.get("mainline_semantics_ok")),
-            "attribution_explained": bool(compare.get("attribution_explained")),
-            "new_execution_failures": bool(compare.get("new_execution_failures")),
-            "new_drawdown_regression": bool(compare.get("new_drawdown_regression")),
-            "new_turnover_cost_regression": bool(compare.get("new_turnover_cost_regression")),
-            "warning_flags": _join_text_list(compare.get("warning_flags")),
-            "dominant_loss_layers": _join_text_list(compare.get("new_dominant_loss_layers")),
-            "allowed_consumers": _join_text_list(boundaries.get("allowed")),
-            "forbidden_consumers": _join_text_list(boundaries.get("forbidden")),
-            "current_stage": str(gate_snapshot.get("current_stage") or "-"),
-            "next_stage": str(gate_snapshot.get("next_stage") or "-"),
-            "source_path": str(artifacts.get("last_path") or ""),
-        }
-    ]
 
 
 def _build_distribution_phase5_cards(payloads: dict[str, JsonDict | None]) -> JsonRows:
@@ -327,10 +229,6 @@ def build_rl_research_view_model() -> JsonDict:
     governance = _safe_dict(review_case_pack.get("governance_summary"))
     market_env = _safe_dict(governance.get("current_market_env_governance_summary"))
     stable_shadow = _safe_dict(market_env.get("stable_env_shadow_summary"))
-    step_c_next = _safe_dict(governance.get("rl_step_c_next_apply_candidate"))
-    held_h3 = _safe_dict(governance.get("held_action_h3_independent_override_readiness"))
-    handoff_contract = _safe_dict(held_h3.get("minimal_responsibility_handoff_static_contract"))
-    rl_io_boundary = _safe_dict(handoff_contract.get("rl_inputs_removed_or_retained"))
     case_meta = _safe_dict(review_case_pack.get("case_meta"))
 
     return {
@@ -344,7 +242,6 @@ def build_rl_research_view_model() -> JsonDict:
         },
         "whitelist_rows": _build_whitelist_rows(payloads),
         "formal_only_rows": [dict(item) for item in _FORMAL_ONLY_EXCLUSIONS],
-        "offline_compare_cards": _build_offline_compare_cards(payloads),
         "distribution_phase5_cards": _build_distribution_phase5_cards(payloads),
         "distribution_t_track_pre_review_cards": _build_distribution_t_track_pre_review_cards(payloads),
         "stable_env_shadow": {
@@ -356,19 +253,10 @@ def build_rl_research_view_model() -> JsonDict:
             "usage_boundary": str(stable_shadow.get("usage_boundary") or ""),
             "source_path": str(stable_shadow.get("source_path") or review_case_pack.get("_snapshot_path") or ""),
         },
-        "step_c_next_apply_candidate": {
-            "field": str(step_c_next.get("field") or ""),
-            "status": str(step_c_next.get("status") or ""),
-            "apply_path": str(step_c_next.get("apply_path") or ""),
-            "apply_path_status": str(step_c_next.get("apply_path_status") or ""),
-            "path_human_read": str(step_c_next.get("path_human_read") or ""),
-            "headline": str(step_c_next.get("headline") or ""),
-            "source_of_truth": str(step_c_next.get("source_of_truth") or ""),
-        },
-        "step_c_review_rows": _build_step_c_review_rows(payloads),
         "rl_input_boundary": {
-            "removed_now": [str(item) for item in _safe_list(rl_io_boundary.get("removed_now")) if str(item).strip()],
-            "retained_now": [str(item) for item in _safe_list(rl_io_boundary.get("retained_now")) if str(item).strip()],
+            "status": "retired_stage_cards_not_a_current_business_contract",
+            "removed_now": [],
+            "retained_now": [],
         },
     }
 

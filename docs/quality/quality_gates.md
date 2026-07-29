@@ -103,7 +103,7 @@
     - `offline_eval_shadow.json`
     - `docs/quality/shadow_baseline.json`
   - 周级：
-    - `runtime_data/trading_plan_offline_eval_last.json`
+    - current-incumbents fair25d resolver 返回的隔离 offline-eval 报告
     - `runtime_data/trade_gate_offline_compare_last.json`
     - `runtime_data/promotion_evidence_last.json`
     - `runtime_data/manual_review_ack.json`

@@ -289,32 +289,6 @@ class RlResearchPage(ZBasePage):
             )
             st.write(f"- **当前使用边界**：{str(stable_shadow.get('usage_boundary') or '-')}")
 
-            st.markdown("#### Step C 下一步候选")
-            next_apply = _dict_value(view, "step_c_next_apply_candidate")
-            n1, n2, n3, n4 = st.columns(4)
-            with n1:
-                st.metric("候选项", str(next_apply.get("field") or "-"))
-            with n2:
-                st.metric("状态", str(next_apply.get("status") or "-"))
-            with n3:
-                st.metric("建议接入路径", str(next_apply.get("apply_path") or "-"))
-            with n4:
-                st.metric("接入状态", str(next_apply.get("apply_path_status") or "-"))
-            if str(next_apply.get("headline") or "").strip():
-                st.write(f"- **摘要**：{str(next_apply.get('headline') or '')}")
-            if str(next_apply.get("path_human_read") or "").strip():
-                st.write(f"- **边界说明**：{str(next_apply.get('path_human_read') or '')}")
-            if str(next_apply.get("source_of_truth") or "").strip():
-                st.caption(f"来源文件: {str(next_apply.get('source_of_truth') or '')}")
-
-            st.markdown("#### Step C 局部影子/系统复核摘要")
-            step_c_rows = _list_value(view, "step_c_review_rows")
-            if step_c_rows:
-                st.dataframe(pd.DataFrame(step_c_rows), use_container_width=True, hide_index=True)
-            else:
-                st.info("当前没有 Step C 局部影子/系统复核结果。")
-
-
 def _bool_text(value: object) -> str:
     if isinstance(value, bool):
         return "是" if value else "否"

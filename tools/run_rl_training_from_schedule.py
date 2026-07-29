@@ -33,7 +33,11 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from config.path_manager import get_path_manager
-from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL, get_rl_observation_schema_lifecycle
+from share.contracts.model_version_contracts import (
+    RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    get_formal_rl_observation_schema_version,
+    get_rl_observation_schema_lifecycle_for_trader,
+)
 from tools import rl_training_schedule_batch_helpers as _rl_training_schedule_batch_helpers
 from tools.rl_formal_batch_runner import ResidualTrainingProcessesError, run_trader_batches
 from tools.rl_training_schedule_audit_helpers import (
@@ -327,6 +331,20 @@ _ROLE_OBSERVATION_FIT_RULES: dict[str, dict[str, Any]] = {
 }
 
 _REWARD_CANDIDATE_PACK_PRESETS: dict[str, dict[str, Any]] = {
+    "stable_nonrisk_reduce_continuity_candidate_v1": {
+        "target_trader": "stable",
+        "goal": "减少稳健腿没有触发正式止损时的大幅减仓跳变，降低短持换票与费用损耗。",
+        "primary_knobs": [
+            "nonrisk_reduce_continuity_penalty.coef",
+            "nonrisk_reduce_continuity_penalty.free_delta",
+        ],
+        "acceptance_focus": [
+            "非止损大幅减仓的平均目标变化下降",
+            "stop_loss 风险响应不恶化",
+            "同窗 rolling20、25d、费用与回撤优于 incumbent",
+        ],
+        "summary_line": "目标=减少稳健腿非止损短持换票｜仅训练期候选，不改变正式止损或交易计划",
+    },
     "trend_stop_loss_decisive_v1": {
         "target_trader": "trend",
         "goal": "让趋势腿在止损区更快去风险，不再拖着亏损单犹豫。",
@@ -1173,19 +1191,23 @@ def _build_trader_plan_context(
         meta["new_standard_precheck_source"] = _NEW_STANDARD_PRECHECK_DOC
     observation_schema_arg = str(args.observation_schema_version or "").strip()
     observation_profile_arg = str(args.observation_profile or "").strip()
+    formal_observation_schema_version = get_formal_rl_observation_schema_version(str(trader_type))
     observation_schema_version = str(
         observation_schema_arg
         or meta.get("observation_schema_version")
         or observation_profile_arg
-        or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
-    ).strip() or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+        or formal_observation_schema_version
+    ).strip() or formal_observation_schema_version
     meta["observation_schema_version"] = observation_schema_version
     meta["observation_profile"] = str(
         observation_profile_arg
         if observation_profile_arg and not observation_schema_arg
         else observation_schema_version
     )
-    observation_lifecycle = get_rl_observation_schema_lifecycle(observation_schema_version)
+    observation_lifecycle = get_rl_observation_schema_lifecycle_for_trader(
+        observation_schema_version,
+        trader_type=str(trader_type),
+    )
     if not bool(observation_lifecycle.get("is_formal", False)):
         # Candidate and historical schemas may train for evidence, but never inherit
         # the formal release lane before the promotion guard has a chance to run.
@@ -1193,7 +1215,7 @@ def _build_trader_plan_context(
         meta["registry_write_enabled"] = False
         meta["disable_incumbent_continue"] = True
         meta["observation_schema_release_guard"] = "non_formal_schema_research_only"
-    if str(mode) == "formal" and observation_schema_version == RL_OBSERVATION_SCHEMA_VERSION_FORMAL:
+    if str(mode) == "formal" and observation_schema_version == formal_observation_schema_version:
         # The formal schema includes MarketEnv facts. A missing DI dependency must not
         # silently produce a model with a different observation signature.
         meta["formal_observation_contract_required"] = True
@@ -1295,6 +1317,25 @@ def _build_trader_plan_context(
         metadata=meta,
         repeat_group_id=f"{batch_id}:{trader_type}:{mode}",
     )
+    if str(mode) == "formal" and len(repeat_plan) < 2:
+        # A single formal seed may establish discovery evidence, but it must
+        # never replace the incumbent. This applies to every formal lane, not
+        # only reward candidates, so compatibility entrypoints cannot bypass
+        # the cross-seed promotion contract.
+        lane = str(meta.get("optimization_lane") or "").strip().lower()
+        reason = (
+            "reward_candidate_requires_cross_seed_confirmation"
+            if lane == "reward_candidate"
+            else "formal_requires_cross_seed_confirmation"
+        )
+        meta["registry_write_enabled"] = False
+        meta["registry_write_disabled_reason"] = reason
+        for repeat_item in repeat_plan:
+            repeat_meta_raw = repeat_item.get("extra_metadata")
+            repeat_meta = dict(repeat_meta_raw) if isinstance(repeat_meta_raw, dict) else {}
+            repeat_meta["registry_write_enabled"] = False
+            repeat_meta["registry_write_disabled_reason"] = reason
+            repeat_item["extra_metadata"] = repeat_meta
     if str(mode) == "formal" and len(repeat_plan) > 1:
         for repeat_item in repeat_plan:
             repeat_meta_raw = repeat_item.get("extra_metadata")
@@ -1757,7 +1798,8 @@ def _add_training_schedule_contract_args(ap: argparse.ArgumentParser) -> None:
         type=str,
         default=RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
         help=(
-            f"统一 observation 输入配方（当前正式默认使用 {RL_OBSERVATION_SCHEMA_VERSION_FORMAL}）。"
+            f"observation 输入配方（未由 schedule 指定时使用兼容默认 {RL_OBSERVATION_SCHEMA_VERSION_FORMAL}；"
+            "正式训练按 trader 解析当前版本）。"
             "人话：先固定训练到底看哪套输入，再谈模型学得好不好。"
         ),
     )

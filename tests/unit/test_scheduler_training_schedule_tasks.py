@@ -10,7 +10,10 @@ import json
 import threading
 from pathlib import Path
 
-from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+from share.contracts.model_version_contracts import (
+    RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
+)
 from zservices.jobs.data_update_scheduler.scheduler_config import DataUpdateSchedulerConfig
 from zservices.jobs.data_update_scheduler.scheduler_core_mixin import DataUpdateSchedulerCoreMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
@@ -76,6 +79,38 @@ def test_create_training_schedule_tasks_sets_formal_observation_schema_version(t
     assert meta["observation_schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert meta["training_schedule_trigger_source"] == "training_schedule_runner"
     assert "observation_profile" not in meta
+
+
+def test_create_training_schedule_tasks_uses_trader_aware_formal_observation_schema(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("config").mkdir(parents=True, exist_ok=True)
+    Path("config/training_schedule.json").write_text(
+        json.dumps(
+            {
+                "opportunistic": {
+                    "enabled": True,
+                    "frequency": "daily",
+                    "window_days": 80,
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    scheduler = _Scheduler()
+    scheduler._create_training_schedule_tasks()
+
+    assert len(scheduler.created) == 1
+    meta = scheduler.created[0]["metadata"]
+    assert isinstance(meta, dict)
+    assert meta["trader_type"] == "opportunistic"
+    assert meta["observation_schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE
 
 
 def test_create_training_schedule_tasks_promotes_legacy_observation_profile_to_schema_version(

@@ -77,7 +77,7 @@ def test_high_budget_build_parser_uses_runtime_helper_and_preserves_core_default
     assert defaults.trader_types == "stable,trend,opportunistic,explorer"
     assert defaults.device == "cpu"
     assert defaults.base_schedule_path == "config/training_schedule.json"
-    assert defaults.formal_repeat_runs == 1
+    assert defaults.formal_repeat_runs == 2
     assert defaults.stage1_timesteps == 1000000
     assert defaults.stage2_timesteps == 400000
     assert defaults.eval_episodes == 20

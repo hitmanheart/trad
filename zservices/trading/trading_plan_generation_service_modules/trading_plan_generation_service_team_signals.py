@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import date
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
@@ -557,7 +558,7 @@ def _load_trader_c2_gate_snapshot(
         "facts_only": True,
         "scope": f"{trader_key}_held_add_c2",
         "report_found": False,
-        "report_path": str(report_path.as_posix()),
+        "report_path": str(report_path.as_posix()) if report_path is not None else "",
         "required_windows": int(required_windows),
         "required_trading_days": int(required_trading_days),
         "observed_project_real_weekly_windows": 0,
@@ -1021,16 +1022,41 @@ def load_team_offline_eval_verify_summary(
     per_trader_diag: Mapping[str, object],
 ) -> JsonDict:
     trader_types = [str(k) for k in (per_trader_diag or {}).keys() if str(k) != "data_manager"]
-    report_path = Path(str(cfg.offline_eval_report_path or "").strip() or "runtime_data/trading_plan_offline_eval_last.json")
-    payload = _read_json_dict(report_path)
-    promotion_evidence_path = _resolve_promotion_evidence_path_from_offline_eval(offline_eval_report_path=report_path)
     preferred_horizon = int(getattr(cfg, "offline_eval_horizon", 60) or 60)
+    configured_report_path = str(cfg.offline_eval_report_path or "").strip()
+    report_path: Path | None = Path(configured_report_path) if configured_report_path else None
+    source_meta: JsonDict = {}
+    if report_path is None:
+        try:
+            from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+                resolve_current_research_fair25d_evidence,
+            )
+
+            source_meta = resolve_current_research_fair25d_evidence(
+                as_of_date=date.today().isoformat(),
+                trader_types=list(trader_types),
+                horizon=int(preferred_horizon),
+                primary_reason="team_offline_eval_verify_summary",
+            )
+            if str(source_meta.get("status") or "") == "ok":
+                resolved_path = str(source_meta.get("offline_eval_report_path") or "").strip()
+                report_path = Path(resolved_path) if resolved_path else None
+        except _RECOVERABLE_TEAM_SIGNAL_DIAGNOSTIC_EXCEPTIONS:
+            source_meta = {
+                "status": "missing",
+                "reason": "current_fair25d_resolver_error",
+            }
+    payload = _read_json_dict(report_path) if report_path is not None else None
+    promotion_evidence_path = _resolve_promotion_evidence_path_from_offline_eval(
+        offline_eval_report_path=report_path or Path("runtime_data/research_current_incumbents_fair25d_missing.json")
+    )
     if not isinstance(payload, dict):
         return {
             "facts_only": True,
             "status": "report_missing",
             "report_found": False,
-            "report_path": str(report_path.as_posix()),
+            "report_path": str(report_path.as_posix()) if report_path is not None else "",
+            "source_meta": source_meta,
             "preferred_horizon": int(preferred_horizon),
             "traders_total": len(trader_types),
             "traders_with_candidate_success": 0,
@@ -1210,7 +1236,7 @@ def load_team_offline_eval_verify_summary(
         "facts_only": True,
         "status": str(status),
         "report_found": True,
-        "report_path": str(report_path.as_posix()),
+        "report_path": str(report_path.as_posix()) if report_path is not None else "",
         "report_generated_at": payload.get("generated_at"),
         "window_end": str(payload.get("window_end") or "") or None,
         "preferred_horizon": int(preferred_horizon),

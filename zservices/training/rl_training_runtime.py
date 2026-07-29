@@ -55,8 +55,8 @@ from stable_baselines3.common.base_class import BaseAlgorithm
 from stable_baselines3.common.vec_env import VecEnv
 
 from share.contracts.model_version_contracts import (
-    RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_REWARD_MODE_FORMAL,
+    get_formal_rl_observation_schema_version,
 )
 from share.utils.runtime_parse_utils import normalize_trader_type, read_json_dict
 from share.utils.tradability_checks import check_tradability_from_snapshot  # noqa: F401 - legacy env monkeypatch surface
@@ -1034,7 +1034,10 @@ def run_scheduled_trader_rl_training_job(
     )
     if isinstance(reward_candidate_pack_application, dict) and reward_candidate_pack_application:
         meta["reward_candidate_pack_application"] = dict(reward_candidate_pack_application)
-    observation_profile_diag = _metadata_initialize_training_runtime_contract_metadata(meta)
+    observation_profile_diag = _metadata_initialize_training_runtime_contract_metadata(
+        meta,
+        trader_type=str(trader_type),
+    )
     runtime_dir, raw_root, data_root = _metadata_resolve_trader_rl_training_runtime_paths(meta)
     basic_params = _metadata_resolve_trader_rl_training_basic_params(
         meta=meta,
@@ -1211,7 +1214,7 @@ def run_scheduled_trader_rl_training_job(
         observation_profile_diag=observation_profile_diag,
         effective_switches=observation_profile_effective_switches,
         build_observation_profile_effective_id_fn=_build_observation_profile_effective_id,
-        formal_observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        formal_observation_schema_version=get_formal_rl_observation_schema_version(tt),
     )
     if (
         bool(meta.get("formal_observation_contract_required"))

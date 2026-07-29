@@ -1287,7 +1287,7 @@ def test_team_gate_long_window_compare_service_supports_decision_fast(tmp_path, 
                 "generated_at": "2026-03-12T01:00:00Z",
                 "window_end": "2026-03-07",
                 "results": {
-                    "opportunistic__60": {
+                    "opportunistic__25": {
                         "window_end": "2026-03-07",
                         "plan_coverage_ratio": 1.0,
                         "candidate": {
@@ -1397,6 +1397,7 @@ def test_team_gate_long_window_compare_service_supports_decision_fast(tmp_path, 
         reuse_existing_artifacts=True,
         request_id="req_fast_1",
         request_preset="opportunistic_held_add_c2",
+        offline_eval_report_path=str(runtime_dir / "trading_plan_offline_eval_last.json"),
     )
 
     final_summary_path = tmp_path / "sandbox" / "runtime_data" / "experiments" / "team_gate_apply_18m" / "final_summary.json"
@@ -1412,7 +1413,7 @@ def test_team_gate_long_window_compare_service_supports_decision_fast(tmp_path, 
     offline_eval_verify = _mapping_or_empty(decision_fast.get("offline_eval_verify"))
     business_readout = _mapping_or_empty(offline_eval_verify.get("business_readout"))
     phase25_by_trader = _mapping_or_empty(decision_fast.get("phase25_by_trader"))
-    assert str(business_readout.get("headline") or "") == "机会席位 在 60 交易日窗口内暂时跑赢 equal_weight"
+    assert str(business_readout.get("headline") or "") == "机会席位 在 25 交易日窗口内暂时跑赢 equal_weight"
     assert str(phase25_by_trader.get("note") or "") == "C2多窗=多窗口对照仍不足，但当前收益为正"
     assert str(results.get("summary_headline") or "") == "机会席位 当前可继续观察"
     assert "C2多窗=多窗口对照仍不足，但当前收益为正" in str(results.get("summary_note") or "")

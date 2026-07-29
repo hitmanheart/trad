@@ -19,13 +19,6 @@ JsonDict = dict[str, object]
 RUNTIME_ROOT = Path("runtime_data")
 RUNTIME_REVIEW_DIR = "review"
 STOCK_SELECTION_HISTORY_DIR = "stock_selection_history"
-RL_STEP_C_SYSTEM_REVIEW_FIELDS: tuple[str, ...] = (
-    "selection_scores_raw",
-    "effective_scores",
-    "ranked_symbols",
-)
-
-
 def _safe_dict(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
@@ -93,110 +86,6 @@ def build_upstream_selection_repair_priority_summary(rootcause: JsonDict | None)
         "summary_line": "缺少 upstream selection repair priority。",
         "priority_rule": "",
         "priority_rows": [],
-    }
-
-
-def summarize_rl_step_c_system_review(
-    raw: JsonDict | None,
-    *,
-    field: str,
-) -> JsonDict:
-    if isinstance(raw, dict):
-        apply_path = str(raw.get("apply_path") or "")
-        if not apply_path:
-            if bool(raw.get("zero_behavior_cleanup_allowed", raw.get("zero_behavior_apply_allowed"))):
-                apply_path = "readonly_or_zero_behavior"
-            elif bool(raw.get("formal_behavior_apply_allowed", raw.get("ready_for_formal_deletion"))):
-                apply_path = "capital_behavior_change"
-            elif bool(raw.get("capability_migration_ready", raw.get("ready_for_deletion_discussion"))):
-                apply_path = "bounded_responsibility_transfer"
-            else:
-                apply_path = "readonly_or_zero_behavior"
-        path_blockers = _string_items(raw.get("path_blockers"))
-        if not path_blockers:
-            if apply_path == "readonly_or_zero_behavior":
-                path_blockers = _string_items(
-                    raw.get("zero_behavior_cleanup_blockers", raw.get("zero_behavior_blockers"))
-                )
-            else:
-                path_blockers = (
-                    _string_items(raw.get("formal_behavior_blockers"))
-                    or _string_items(raw.get("money_gate_blockers"))
-                    or _string_items(raw.get("compare_failures"))
-                )
-        apply_path_status = str(raw.get("apply_path_status") or "")
-        if not apply_path_status:
-            if apply_path == "readonly_or_zero_behavior" and bool(
-                raw.get("zero_behavior_cleanup_allowed", raw.get("zero_behavior_apply_allowed"))
-            ):
-                apply_path_status = "ready_for_zero_behavior_cleanup"
-            elif apply_path == "bounded_responsibility_transfer":
-                apply_path_status = (
-                    "blocked_by_system_evidence" if path_blockers else "ready_for_bounded_transfer_review"
-                )
-            elif apply_path == "capital_behavior_change":
-                apply_path_status = (
-                    "ready_for_capital_behavior_review"
-                    if bool(raw.get("formal_behavior_apply_allowed", raw.get("ready_for_formal_deletion")))
-                    else "blocked_by_money_gate"
-                )
-            else:
-                apply_path_status = str(raw.get("system_review_status") or "pending")
-        return {
-            "status": str(raw.get("status") or ""),
-            "field": str(raw.get("field") or field),
-            "apply_path": apply_path,
-            "apply_path_status": apply_path_status,
-            "path_blockers": path_blockers,
-            "capability_scope": str(raw.get("capability_scope") or ""),
-            "replacement_owner_module": str(raw.get("replacement_owner_module") or ""),
-            "field_weight": str(raw.get("field_weight") or ""),
-            "system_review_status": str(raw.get("system_review_status") or ""),
-            "zero_behavior_cleanup_allowed": bool(
-                raw.get("zero_behavior_cleanup_allowed", raw.get("zero_behavior_apply_allowed"))
-            ),
-            "zero_behavior_cleanup_blockers": _string_items(
-                raw.get("zero_behavior_cleanup_blockers", raw.get("zero_behavior_blockers"))
-            ),
-            "formal_behavior_apply_allowed": bool(raw.get("formal_behavior_apply_allowed")),
-            "formal_behavior_blockers": _string_items(raw.get("formal_behavior_blockers")),
-            "ready_for_deletion_discussion": bool(raw.get("ready_for_deletion_discussion")),
-            "ready_for_formal_deletion": bool(raw.get("ready_for_formal_deletion")),
-            "blocking_reason": str(raw.get("blocking_reason") or ""),
-            "blocking_scope": str(raw.get("blocking_scope") or ""),
-            "headline": str(raw.get("headline") or ""),
-            "hard_blockers": _string_items(raw.get("hard_blockers")),
-            "compare_failures": _string_items(raw.get("compare_failures")),
-            "soft_warnings": _string_items(raw.get("soft_warnings")),
-            "local_shadow": _safe_dict(raw.get("local_shadow")),
-            "replacement_source_shadow": _safe_dict(raw.get("replacement_source_shadow")),
-            "bounded_transfer_review": _safe_dict(raw.get("bounded_transfer_review")),
-            "ranked_symbols_blocking_review": _safe_dict(raw.get("ranked_symbols_blocking_review")),
-            "system_review_gate": _safe_dict(raw.get("system_review_gate")),
-        }
-    return {
-        "status": "missing",
-        "field": str(field),
-        "apply_path": "readonly_or_zero_behavior",
-        "apply_path_status": "pending",
-        "path_blockers": [f"rl_step_c_{field}_system_review_not_run"],
-        "capability_scope": "",
-        "replacement_owner_module": "",
-        "field_weight": "",
-        "system_review_status": "pending",
-        "zero_behavior_cleanup_allowed": False,
-        "zero_behavior_cleanup_blockers": [f"rl_step_c_{field}_system_review_not_run"],
-        "formal_behavior_apply_allowed": False,
-        "formal_behavior_blockers": [],
-        "ready_for_deletion_discussion": False,
-        "ready_for_formal_deletion": False,
-        "blocking_reason": f"rl_step_c_{field}_system_review_not_run",
-        "blocking_scope": "zero_behavior",
-        "compare_failures": [],
-        "local_shadow": {},
-        "replacement_source_shadow": {},
-        "bounded_transfer_review": {},
-        "system_review_gate": {},
     }
 
 

@@ -702,6 +702,7 @@ class StockSelectorConfigRegistry:
 
         adopted_paths: dict[str, str] = {}
         label_version_by_trader: dict[str, str] = {}
+        market_env_model_version_ids: dict[str, str] = {}
         for item in raw_models:
             if not isinstance(item, dict):
                 continue
@@ -715,6 +716,17 @@ class StockSelectorConfigRegistry:
             label_version = str(item.get("label_version") or "").strip()
             if label_version:
                 label_version_by_trader[trader_type] = label_version
+            feature_cols = [str(value) for value in _as_list(item.get("effective_feature_cols"))]
+            uses_market_env = any(value.startswith("market_env_") for value in feature_cols)
+            market_env_model_version_id = str(
+                item.get("market_env_model_version_id") or ""
+            ).strip()
+            if uses_market_env and not market_env_model_version_id:
+                raise ValueError(
+                    f"manifest_model_missing_market_env_binding:{trader_type}"
+                )
+            if market_env_model_version_id:
+                market_env_model_version_ids[trader_type] = market_env_model_version_id
 
         candidate_adopted_paths = dict(adopted_paths)
         if not candidate_adopted_paths:
@@ -725,6 +737,9 @@ class StockSelectorConfigRegistry:
                 raise ValueError(f"targeted_adopt_manifest_missing_trader_models:{','.join(missing_targets)}")
 
             current_paths = _as_dict(current_config.get("lgbm_ranker_model_paths"))
+            current_market_env_ids = _as_dict(
+                current_config.get("lgbm_ranker_market_env_model_version_ids")
+            )
             current_labels = _as_dict(current_metadata.get("label_version_by_trader"))
             for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
                 trader_key = str(trader_type)
@@ -736,6 +751,11 @@ class StockSelectorConfigRegistry:
                 current_label = str(current_labels.get(trader_key) or "").strip()
                 if current_label:
                     label_version_by_trader[trader_key] = current_label
+                current_market_env_id = str(
+                    current_market_env_ids.get(trader_key) or ""
+                ).strip()
+                if current_market_env_id:
+                    market_env_model_version_ids[trader_key] = current_market_env_id
 
         raw_feature_scope_by_trader = manifest.get("feature_scope_by_trader")
         feature_scope_by_trader: dict[str, str] = {}
@@ -803,6 +823,9 @@ class StockSelectorConfigRegistry:
         config = {
             "lgbm_ranker_enabled": True,
             "lgbm_ranker_model_paths": dict(adopted_paths),
+            "lgbm_ranker_market_env_model_version_ids": dict(
+                market_env_model_version_ids
+            ),
         }
         per_trader_lineage = _resolve_per_trader_lineage(
             current_metadata=current_metadata,
@@ -862,6 +885,9 @@ class StockSelectorConfigRegistry:
                 training_parameter_snapshot.get(
                     "market_state_weight_enabled", manifest.get("market_state_weight_enabled", False)
                 )
+            ),
+            "market_env_model_version_id_by_trader": dict(
+                market_env_model_version_ids
             ),
             "split_protocol": str(
                 training_parameter_snapshot.get("split_protocol", manifest.get("split_protocol", "")) or ""

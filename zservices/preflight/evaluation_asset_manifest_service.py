@@ -90,13 +90,6 @@ _ASSET_SPECS: tuple[EvaluationAssetSpec, ...] = (
         "summary": "训练解释报告；看动作、风险响应、学习字段是否真的有用。",
     },
     {
-        "key": "score_return_calibration",
-        "snapshot_path": Path("score_return_calibration_last.json"),
-        "required": False,
-        "category": "training_explainer",
-        "summary": "Score→Return 校准；看分数与真实收益是否仍对得上。",
-    },
-    {
         "key": "stock_selection_quality",
         "snapshot_path": Path("stock_selection_quality_last.json"),
         "required": False,
@@ -151,13 +144,6 @@ _ASSET_SPECS: tuple[EvaluationAssetSpec, ...] = (
         "required": False,
         "category": "training_explainer",
         "summary": "ICIR 特征组治理只读层；看哪些特征组最近更值得继续保留观察。",
-    },
-    {
-        "key": "position_sizing_posterior",
-        "snapshot_path": Path("position_sizing_posterior_last.json"),
-        "required": False,
-        "category": "training_explainer",
-        "summary": "仓位后验摘要；看各类 trader 的仓位缩放证据是否稳定。",
     },
     {
         "key": "paper_trading_last",
@@ -217,14 +203,12 @@ _READ_ORDER = (
     "rl_learning_fields_shadow_report",
     "paper_trading_feedback",
     "paper_trading_last",
-    "score_return_calibration",
     "stock_selection_quality",
     "style_fit_shadow_report",
     "held_action_score_report",
     "stock_selection_quality_weekly_rollup",
     "stock_selection_quality_regime_slice",
     "stock_selection_factor_governance",
-    "position_sizing_posterior",
     "cloud_review",
 )
 
@@ -266,8 +250,6 @@ _QUESTION_GUIDES: tuple[JsonObject, ...] = (
             "stock_selection_factor_governance",
             "rl_training_homogeneity",
             "rl_learning_fields_shadow_report",
-            "score_return_calibration",
-            "position_sizing_posterior",
             "paper_trading_last",
         ],
         "why_this_order": "先看训练侧直接证据，再回到统一案卷核对是否已影响正式业务，最后把附录当补充研究线索。",
@@ -297,8 +279,6 @@ _QUESTION_GUIDES: tuple[JsonObject, ...] = (
                     "stock_selection_factor_governance",
                     "rl_training_homogeneity",
                     "rl_learning_fields_shadow_report",
-                    "score_return_calibration",
-                    "position_sizing_posterior",
                     "paper_trading_last",
                 ],
                 "reason": "这些附录用于补细节和找线索，不直接决定是否放行或晋级。",
@@ -420,6 +400,34 @@ def _try_read_json(path: Path) -> JsonObject | None:
         return obj if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
+
+
+def _resolve_asset_snapshot_path(
+    *,
+    input_root: Path,
+    spec: EvaluationAssetSpec,
+) -> Path:
+    if spec["key"] != "trading_plan_offline_eval" or input_root != DEFAULT_INPUT_ROOT:
+        return input_root / spec["snapshot_path"]
+    try:
+        from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+            resolve_current_research_fair25d_evidence,
+        )
+
+        source = resolve_current_research_fair25d_evidence(
+            as_of_date="9999-12-31",
+            trader_types=["stable", "trend", "opportunistic", "explorer"],
+            horizon=25,
+            primary_reason="evaluation_asset_manifest",
+        )
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError):
+        return input_root / "current_fair25d_unavailable.json"
+    path = Path(str(source.get("offline_eval_report_path") or ""))
+    return (
+        path
+        if str(source.get("status") or "") == "ok" and path.is_file()
+        else input_root / "current_fair25d_unavailable.json"
+    )
 
 
 def _extract_as_of_date(payload: Mapping[str, object] | None) -> str:
@@ -572,7 +580,10 @@ def generate_evaluation_asset_manifest(
     review_case_pack_payload: JsonObject | None = None
 
     for order, spec in enumerate(_ASSET_SPECS, start=1):
-        snapshot_path = input_root_path / spec["snapshot_path"]
+        snapshot_path = _resolve_asset_snapshot_path(
+            input_root=input_root_path,
+            spec=spec,
+        )
         asset_payload = _try_read_json(snapshot_path)
         exists = isinstance(asset_payload, dict)
         if str(spec["key"]) == "review_case_pack" and isinstance(asset_payload, dict):

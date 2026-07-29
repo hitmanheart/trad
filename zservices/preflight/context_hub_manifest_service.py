@@ -225,18 +225,6 @@ _ASSET_SPECS: tuple[ContextHubAssetSpec, ...] = (
         "rootcause_layers": ["team_gate", "posterior_sizing", "cognitive_review"],
     },
     {
-        "key": "weekly_evidence_progress",
-        "topic": "governance",
-        "snapshot_path": Path("weekly_evidence_progress_last.json"),
-        "history_dir": Path("weekly_evidence_progress_history"),
-        "required": False,
-        "priority": 15,
-        "summary": "周度证据推进快照。",
-        "tags": ["governance", "progress", "formal"],
-        "upstream_ssot": ["weekly_evidence_progress"],
-        "rootcause_layers": ["formal_evaluation"],
-    },
-    {
         "key": "walk_forward_governance_report",
         "topic": "governance",
         "snapshot_path": Path("governance") / "walk_forward_governance_report_last.json",
@@ -279,18 +267,6 @@ _ASSET_SPECS: tuple[ContextHubAssetSpec, ...] = (
         "summary": "交易策略链路证据快照。",
         "tags": ["policy", "chain", "formal"],
         "upstream_ssot": ["trading_policy_chain"],
-    },
-    {
-        "key": "position_sizing_mode_policy",
-        "topic": "policy",
-        "snapshot_path": Path("position_sizing_mode_policy_last.json"),
-        "history_dir": Path("position_sizing_mode_policy_history"),
-        "required": False,
-        "priority": 50,
-        "summary": "仓位模式策略快照。",
-        "tags": ["policy", "position_sizing", "formal"],
-        "upstream_ssot": ["position_sizing_mode_policy"],
-        "rootcause_layers": ["posterior_sizing"],
     },
     {
         "key": "position_sizing_rootcause",
@@ -423,30 +399,6 @@ _ASSET_SPECS: tuple[ContextHubAssetSpec, ...] = (
         "tags": ["training", "shadow", "research"],
         "upstream_ssot": ["rl_learning_fields_shadow_report"],
         "rootcause_layers": ["training_behavior"],
-    },
-    {
-        "key": "score_return_calibration",
-        "topic": "training",
-        "snapshot_path": Path("score_return_calibration_last.json"),
-        "history_dir": Path("score_return_calibration_history"),
-        "required": False,
-        "priority": 50,
-        "summary": "分数到收益校准快照。",
-        "tags": ["training", "calibration", "research"],
-        "upstream_ssot": ["score_return_calibration"],
-        "rootcause_layers": ["posterior_sizing"],
-    },
-    {
-        "key": "position_sizing_posterior",
-        "topic": "training",
-        "snapshot_path": Path("position_sizing_posterior_last.json"),
-        "history_dir": Path("position_sizing_posterior_history"),
-        "required": False,
-        "priority": 60,
-        "summary": "仓位后验快照。",
-        "tags": ["training", "position_sizing", "research"],
-        "upstream_ssot": ["position_sizing_posterior"],
-        "rootcause_layers": ["posterior_sizing"],
     },
     {
         "key": "paper_trading",
@@ -895,7 +847,11 @@ def _payload_kind(payload: object | None) -> str:
     return "missing"
 
 
-def _build_assets(input_root: Path) -> tuple[list[ContextHubAssetRow], list[str], dict[str, str | None], str]:
+def _build_assets(
+    input_root: Path,
+    *,
+    resolve_current_fair25d: bool,
+) -> tuple[list[ContextHubAssetRow], list[str], dict[str, str | None], str]:
     assets: list[ContextHubAssetRow] = []
     missing_required_assets: list[str] = []
     input_sources: dict[str, str | None] = {}
@@ -905,6 +861,32 @@ def _build_assets(input_root: Path) -> tuple[list[ContextHubAssetRow], list[str]
         snapshot_path = input_root / spec["snapshot_path"]
         history_spec = spec.get("history_dir")
         history_dir = (input_root / history_spec) if isinstance(history_spec, Path) else None
+        if (
+            resolve_current_fair25d
+            and spec["key"] == "trading_plan_offline_eval"
+            and input_root == DEFAULT_INPUT_ROOT
+        ):
+            try:
+                from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+                    resolve_current_research_fair25d_evidence,
+                )
+
+                source = resolve_current_research_fair25d_evidence(
+                    as_of_date="9999-12-31",
+                    trader_types=["stable", "trend", "opportunistic", "explorer"],
+                    horizon=25,
+                    primary_reason="context_hub_manifest",
+                )
+                resolved_path = Path(str(source.get("offline_eval_report_path") or ""))
+                snapshot_path = (
+                    resolved_path
+                    if str(source.get("status") or "") == "ok" and resolved_path.is_file()
+                    else input_root / "current_fair25d_unavailable.json"
+                )
+                history_dir = None
+            except (ImportError, OSError, RuntimeError, TypeError, ValueError):
+                snapshot_path = input_root / "current_fair25d_unavailable.json"
+                history_dir = None
         payload = _try_read_json(snapshot_path)
         exists = isinstance(payload, (dict, list))
         as_of_date = _extract_as_of_date(payload)
@@ -981,13 +963,17 @@ def generate_context_hub_manifest(
     input_root: str | Path = DEFAULT_INPUT_ROOT,
     output_root: str | Path = DEFAULT_OUTPUT_ROOT,
     write: bool = False,
+    resolve_current_fair25d: bool = True,
 ) -> ContextHubManifestPayload:
     input_root_path = Path(input_root)
     output_root_path = Path(output_root)
     manifest_last = output_root_path / "manifest" / "context_hub_last.json"
     manifest_hist_dir = output_root_path / "manifest" / "context_hub_history"
 
-    assets, missing_required_assets, input_sources, resolved_as_of_date = _build_assets(input_root_path)
+    assets, missing_required_assets, input_sources, resolved_as_of_date = _build_assets(
+        input_root_path,
+        resolve_current_fair25d=bool(resolve_current_fair25d),
+    )
     topic_payloads = _build_topic_payloads(
         assets=assets,
         input_root=input_root_path,

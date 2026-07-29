@@ -7,11 +7,13 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from share.utils.structure_intent_runtime_resolver import (
     load_structure_intent_live_latest,
     resolve_structure_intent_input_root_from_report_path,
+    select_latest_structure_intent_report_per_snapshot_date,
 )
 
 
@@ -29,6 +31,26 @@ def _require_object(value: object) -> dict[str, object]:
 def _require_text(value: object) -> str:
     assert isinstance(value, str)
     return value
+
+
+def test_select_latest_structure_intent_report_per_snapshot_date_keeps_cross_date_history(
+    tmp_path: Path,
+) -> None:
+    old_retry = tmp_path / "2026-07-24_structure_intent_old.json"
+    latest_retry = tmp_path / "2026-07-24_structure_intent_latest.json"
+    prior_day = tmp_path / "2026-07-23_structure_intent.json"
+    undated = tmp_path / "manual_fixture.json"
+    for path in (old_retry, latest_retry, prior_day, undated):
+        path.write_text("{}", encoding="utf-8")
+    old_retry_mtime = latest_retry.stat().st_mtime - 10.0
+    os.utime(old_retry, (old_retry_mtime, old_retry_mtime))
+
+    selected = select_latest_structure_intent_report_per_snapshot_date(
+        [old_retry, latest_retry, prior_day, undated]
+    )
+
+    assert old_retry not in selected
+    assert set(selected) == {latest_retry, prior_day, undated}
 
 
 def test_load_structure_intent_live_latest_reads_fullscope_symbol_map(tmp_path: Path) -> None:

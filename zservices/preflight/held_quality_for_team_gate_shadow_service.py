@@ -2,7 +2,7 @@
 文件路径：zservices/preflight/held_quality_for_team_gate_shadow_service.py
 文件名：held_quality_for_team_gate_shadow_service.py
 文件职责：
-- 生成 H3 Step 3 的 Team Gate held 聚合 shadow 读板；
+- 生成 Team Gate held 聚合 shadow 读板；
 - 只聚合 trader 级 held 稳定度、冲突率、同向率、样本覆盖度；
 - 不输出单票 held 建议，不改变 Team Gate 正式权重、订单、仓位或 RL 标签。
 """
@@ -39,8 +39,6 @@ class HeldQualityTraderRow(TypedDict):
     formal_candidate_allowed_rate: float | None
     sample_count: int
     sample_coverage_rate: float | None
-    h3_candidate: bool
-    h3_primary_block_reason: str
     stability_bucket: str
     team_gate_shadow_usable: bool
 
@@ -76,7 +74,6 @@ class HeldQualityTotals(TypedDict):
 
 class HeldQualityEvidenceRefs(TypedDict):
     held_action_formal_candidate_evidence: str
-    held_action_h3_independent_override_readiness: str
 
 
 class HeldQualityConsumerBoundaries(TypedDict):
@@ -202,7 +199,6 @@ def _build_trader_quality(
     *,
     trader: str,
     formal_row: Mapping[str, object],
-    h3_row: Mapping[str, object],
     max_sample_count: int,
 ) -> HeldQualityTraderRow:
     held_action_count = _coerce_int(formal_row.get("held_action_count"))
@@ -211,7 +207,7 @@ def _build_trader_quality(
     formal_candidate_allowed_count = _coerce_int(formal_row.get("formal_candidate_allowed_count"))
     rule_fallback_count = _coerce_int(formal_row.get("rule_fallback_count"))
     conflict_count = max(0, held_action_count - same_direction_count)
-    sample_count = _coerce_int(h3_row.get("sample_count"))
+    sample_count = held_action_count
     same_direction_rate = _rate(same_direction_count, held_action_count)
     conflict_rate = _rate(conflict_count, held_action_count)
     supervised_action_rate = _rate(supervised_action_count, held_action_count)
@@ -236,8 +232,6 @@ def _build_trader_quality(
         "formal_candidate_allowed_rate": formal_candidate_allowed_rate,
         "sample_count": sample_count,
         "sample_coverage_rate": sample_coverage_rate,
-        "h3_candidate": bool(h3_row.get("h3_candidate")),
-        "h3_primary_block_reason": str(h3_row.get("primary_block_reason") or ""),
         "stability_bucket": stability_bucket,
         "team_gate_shadow_usable": bool(held_action_count > 0 and same_direction_count > 0),
     }
@@ -292,20 +286,17 @@ def generate_held_quality_for_team_gate_shadow(
 ) -> HeldQualityShadowPayload:
     generated_at = _utc_now_iso()
     formal_evidence = _try_read_json(input_root / _RUNTIME_TMP_DIR / "held_action_formal_candidate_evidence_last.json") or {}
-    h3_readiness = _try_read_json(input_root / _RUNTIME_TMP_DIR / "held_action_h3_independent_override_readiness_last.json") or {}
     formal_by_trader = _as_dict(formal_evidence.get("by_trader"))
-    h3_by_trader = _as_dict(h3_readiness.get("by_trader"))
     sample_counts = [
-        _coerce_int(_as_dict(h3_by_trader.get(trader)).get("sample_count"))
+        _coerce_int(_as_dict(formal_by_trader.get(trader)).get("held_action_count"))
         for trader in TRADERS
-        if isinstance(h3_by_trader.get(trader), dict)
+        if isinstance(formal_by_trader.get(trader), dict)
     ]
     max_sample_count = max(sample_counts) if sample_counts else 0
     by_trader: dict[str, HeldQualityTraderRow] = {
         trader: _build_trader_quality(
             trader=trader,
             formal_row=_as_dict(formal_by_trader.get(trader)),
-            h3_row=_as_dict(h3_by_trader.get(trader)),
             max_sample_count=max_sample_count,
         )
         for trader in TRADERS
@@ -323,8 +314,6 @@ def generate_held_quality_for_team_gate_shadow(
     global_blockers: list[str] = []
     if not formal_evidence:
         global_blockers.append("held_action_formal_candidate_evidence_missing")
-    if not h3_readiness:
-        global_blockers.append("held_action_h3_readiness_missing")
     if blocked_traders:
         global_blockers.append("not_all_traders_have_usable_held_quality_shadow")
     global_blockers.append("team_gate_formal_weight_change_forbidden")
@@ -340,7 +329,7 @@ def generate_held_quality_for_team_gate_shadow(
         "generated_at": generated_at,
         "status": "shadow_ready" if usable_traders else "shadow_insufficient_data",
         "producer_task_type": "held_quality_for_team_gate_shadow_refresh",
-        "current_stage": "h3_team_gate_held_shadow",
+        "current_stage": "held_quality_team_gate_shadow",
         "apply_path": "capital_behavior_change",
         "rl_feedback_policy": str(rl_feedback_contract.get("policy_id") or ""),
         "default_rl_feedback_allowed": bool(rl_feedback_contract.get("default_rl_feedback_allowed")),
@@ -389,11 +378,6 @@ def generate_held_quality_for_team_gate_shadow(
             "held_action_formal_candidate_evidence": (
                 (input_root / _RUNTIME_TMP_DIR / "held_action_formal_candidate_evidence_last.json").as_posix()
                 if formal_evidence
-                else ""
-            ),
-            "held_action_h3_independent_override_readiness": (
-                (input_root / _RUNTIME_TMP_DIR / "held_action_h3_independent_override_readiness_last.json").as_posix()
-                if h3_readiness
                 else ""
             ),
         },

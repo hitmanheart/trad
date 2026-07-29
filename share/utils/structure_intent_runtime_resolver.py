@@ -7,7 +7,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+import re
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 DEFAULT_INPUT_ROOT = Path("runtime_data")
@@ -16,6 +17,7 @@ LIVE_LATEST_FALLBACK_POLICY = "fullscope_live_latest_only_no_legacy_fallback"
 LIVE_LATEST_CONSUMER_BOUNDARY = "readonly_live_latest_fullscope_only"
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+_HISTORY_SNAPSHOT_DATE_PATTERN = re.compile(r"^(?P<date>\d{4}-\d{2}-\d{2})_")
 
 
 def _try_read_json(path: Path) -> JsonDict | None:
@@ -43,6 +45,29 @@ def _display_runtime_path(path: Path) -> str:
         if str(part) == "runtime_data":
             return Path(*path.parts[idx:]).as_posix()
     return path.as_posix()
+
+
+def select_latest_structure_intent_report_per_snapshot_date(paths: Iterable[Path]) -> list[Path]:
+    """Keep one retry result per canonical snapshot date while preserving cross-date history."""
+
+    selected: dict[tuple[str, str], tuple[int, str, Path]] = {}
+    passthrough: list[Path] = []
+    for raw_path in paths:
+        path = Path(raw_path)
+        match = _HISTORY_SNAPSHOT_DATE_PATTERN.match(path.name)
+        if match is None:
+            passthrough.append(path)
+            continue
+        try:
+            modified_ns = int(path.stat().st_mtime_ns)
+        except OSError:
+            modified_ns = -1
+        key = (path.parent.as_posix(), str(match.group("date")))
+        candidate = (modified_ns, path.name, path)
+        previous = selected.get(key)
+        if previous is None or candidate[:2] > previous[:2]:
+            selected[key] = candidate
+    return sorted([*passthrough, *(item[2] for item in selected.values())])
 
 
 def resolve_structure_intent_input_root_from_report_path(report_path: Path) -> Path:
@@ -135,4 +160,5 @@ __all__ = [
     "LIVE_LATEST_FALLBACK_POLICY",
     "load_structure_intent_live_latest",
     "resolve_structure_intent_input_root_from_report_path",
+    "select_latest_structure_intent_report_per_snapshot_date",
 ]

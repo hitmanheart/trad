@@ -207,8 +207,8 @@ def test_trading_plan_offline_eval_section_empty_report_shows_empty_state() -> N
         extract_team_seat_readout_from_offline_eval=_extract,
     )
 
-    assert "📈 交易计划离线评估摘要（只读事实）" in fake_st.subheaders
-    assert fake_st.info_messages == ["暂无离线评估报告：runtime_data/trading_plan_offline_eval_last.json"]
+    assert "📈 当前冠军公平窗口 25d（只读事实）" in fake_st.subheaders
+    assert fake_st.info_messages == ["暂无通过 current-incumbents 契约校验的 fair25d 报告。"]
     assert called is False
 
 
@@ -536,8 +536,6 @@ def test_evidence_progress_and_governance_section_empty_reports_show_empty_state
         st=fake_st,
         local_data_coverage={},
         local_data_coverage_path_text="runtime_data/local_data_coverage_last.json",
-        weekly_evidence_progress={},
-        weekly_evidence_progress_path_text="runtime_data/weekly_evidence_progress_last.json",
         weekly_governance_review={},
         weekly_governance_review_path_text="runtime_data/weekly_governance_review_last.json",
         text_or_dash=lambda value: str(value or "-"),
@@ -546,11 +544,9 @@ def test_evidence_progress_and_governance_section_empty_reports_show_empty_state
     )
 
     assert "🧪 本地数据覆盖率预检摘要（只读事实）" in fake_st.subheaders
-    assert "📅 周度证据积累进度（只读事实）" in fake_st.subheaders
     assert "🗓️ 周评审一键治理产物（只读事实）" in fake_st.subheaders
     assert fake_st.info_messages == [
         "暂无覆盖率预检：runtime_data/local_data_coverage_last.json",
-        "暂无周度证据进度：runtime_data/weekly_evidence_progress_last.json",
         "暂无周评审治理回执：runtime_data/weekly_governance_review_last.json",
     ]
 
@@ -562,16 +558,6 @@ def test_evidence_progress_and_governance_section_renders_key_facts() -> None:
         st=fake_st,
         local_data_coverage={"stock_daily": {"ok": True, "stats": {"checked": 10, "ok": 9, "missing_files": 1}}},
         local_data_coverage_path_text="runtime_data/local_data_coverage_last.json",
-        weekly_evidence_progress={
-            "summary": {
-                "unique_window_ends": 3,
-                "weeks_remaining": 1,
-                "latest_window_end": "2026-06-25",
-                "oldest_window_end": "2026-06-01",
-            },
-            "inputs": {"min_weeks_target": 4},
-        },
-        weekly_evidence_progress_path_text="runtime_data/weekly_evidence_progress_last.json",
         weekly_governance_review={
             "status": "ok",
             "window_end": "2026-06-25",
@@ -604,8 +590,6 @@ def test_evidence_progress_and_governance_section_renders_key_facts() -> None:
 
     assert ("是否通过", "是") in fake_st.metrics
     assert ("缺失文件数", "1") in fake_st.metrics
-    assert ("去重窗口终点数", "3") in fake_st.metrics
-    assert ("距目标剩余周数", "1") in fake_st.metrics
     assert ("回执状态", "ok") in fake_st.metrics
     assert ("个股上涨占比", "0.61") in fake_st.metrics
     assert ("S3环境影子", "watch") in fake_st.metrics

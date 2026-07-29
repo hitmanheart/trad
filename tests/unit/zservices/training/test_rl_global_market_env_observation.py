@@ -149,6 +149,58 @@ def test_formal_serving_rejects_candidate_observation_schema() -> None:
         )
 
 
+def test_opportunistic_formal_serving_accepts_v11_and_v10_rollback() -> None:
+    from zservices.training.rl_serving_runtime import _validate_formal_serving_observation_schema
+
+    _validate_formal_serving_observation_schema(
+        signature_summary={
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE
+        },
+        trader_type="opportunistic",
+    )
+    _validate_formal_serving_observation_schema(
+        signature_summary={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+        trader_type="opportunistic",
+    )
+
+
+def test_other_trader_formal_serving_still_rejects_v11() -> None:
+    from zservices.training.rl_serving_runtime import (
+        TraderRlServingRuntimeError,
+        _validate_formal_serving_observation_schema,
+    )
+
+    with pytest.raises(TraderRlServingRuntimeError, match="unsupported_formal_observation_schema_version"):
+        _validate_formal_serving_observation_schema(
+            signature_summary={
+                "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE
+            },
+            trader_type="trend",
+        )
+
+
+def test_training_runtime_resolves_v11_lifecycle_with_explicit_trader_type() -> None:
+    from zservices.training.rl_training_runtime_metadata import _initialize_training_runtime_contract_metadata
+
+    opportunistic_meta: dict[str, object] = {
+        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE
+    }
+    _initialize_training_runtime_contract_metadata(
+        opportunistic_meta,
+        trader_type="opportunistic",
+    )
+    assert opportunistic_meta["observation_schema_lifecycle"] == "formal"
+
+    trend_meta: dict[str, object] = {
+        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE
+    }
+    _initialize_training_runtime_contract_metadata(
+        trend_meta,
+        trader_type="trend",
+    )
+    assert trend_meta["observation_schema_lifecycle"] == "candidate"
+
+
 def test_research_only_sidecar_can_load_candidate_observation_schema() -> None:
     from zservices.training.rl_serving_runtime import _validate_formal_serving_observation_schema
 

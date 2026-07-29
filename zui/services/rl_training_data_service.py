@@ -510,10 +510,9 @@ def _build_workspace_status(
 ) -> str:
     registry_path = runtime_root_path / "trader_rl_incumbent_registry.json"
     history_path = runtime_root_path / "training_history.json"
-    offline_eval_path = runtime_root_path / "trading_plan_offline_eval_last.json"
     has_registry = _path_exists(registry_path) and isinstance(incumbent_registry, dict) and bool(incumbent_registry)
     has_history = _path_exists(history_path) and bool(latest_training_entries)
-    has_offline_eval = _path_exists(offline_eval_path) and isinstance(offline_eval_payload, dict) and bool(offline_eval_payload)
+    has_offline_eval = isinstance(offline_eval_payload, dict) and bool(offline_eval_payload)
     if has_registry and has_history and has_offline_eval:
         return "ready"
     if has_registry or has_history or has_offline_eval:
@@ -529,7 +528,24 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
     latest_batch = _load_latest_rl_training_batch(runtime_root_path) or {}
     latest_batch_payload = _as_dict(latest_batch)
     active_training_tasks = list_active_training_tasks()
-    offline_eval_payload = _read_json_dict(runtime_root_path / "trading_plan_offline_eval_last.json")
+    offline_eval_payload: JsonDict | None = None
+    offline_eval_path = ""
+    try:
+        from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+            resolve_current_research_fair25d_evidence,
+        )
+
+        fair25d_source = resolve_current_research_fair25d_evidence(
+            as_of_date=datetime.now(timezone.utc).date().isoformat(),
+            trader_types=["stable", "trend", "opportunistic", "explorer"],
+            horizon=25,
+            primary_reason="rl_training_workspace_current_champion_readout",
+        )
+        offline_eval_path = str(fair25d_source.get("offline_eval_report_path") or "").strip()
+        if str(fair25d_source.get("status") or "") == "ok" and offline_eval_path:
+            offline_eval_payload = _read_json_dict(Path(offline_eval_path))
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+        offline_eval_payload = None
     promotion_payload = _read_json_dict(runtime_root_path / "promotion_evidence_last.json")
     rl_attribution_payload = _read_json_dict(runtime_root_path / "rl_attribution_last.json")
     training_post_eval_payload = _read_json_dict(review_root / "cloud_review_scene_last" / "training_post_eval.json")
@@ -602,7 +618,7 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
         "active_training_rows": _build_active_training_rows([item for item in active_training_tasks if isinstance(item, dict)]),
         "manual_training": dict(manual_training_summary),
         "offline_eval_rows": _build_offline_eval_rows(offline_eval_payload),
-        "offline_eval_path": str((runtime_root_path / "trading_plan_offline_eval_last.json").as_posix()),
+        "offline_eval_path": offline_eval_path,
         "promotion_summary": {
             "path": str((runtime_root_path / "promotion_evidence_last.json").as_posix()),
             "status": str(promotion_recommendation.get("status") or "missing"),

@@ -19,43 +19,21 @@ from zservices.preflight.distribution_t_track_formal_pre_review_service import (
     build_distribution_t_track_formal_pre_review_summary,
 )
 from zservices.preflight.formal_evidence_summary_service import (
-    build_held_action_h3_stage_completion_summary,
-    build_held_action_same_direction_assist_apply_candidate_compare_summary,
-    build_held_action_same_direction_assist_apply_request_summary,
-    build_held_action_same_direction_assist_gate_summary,
-    build_responsibility_layer_1_capability_handoff_summary,
-    build_responsibility_layer_1_completion_summary,
-    build_responsibility_layer_2_completion_summary,
-    build_responsibility_layer_3_completion_summary,
-    build_responsibility_layer_4_completion_summary,
-    build_responsibility_layer_5_completion_summary,
-    build_responsibility_layers_completion_overview,
-    build_rl_step_c_next_apply_candidate_summary,
     build_team_gate_context_summary,
-)
-from zservices.preflight.held_action_formal_candidate_evidence_service import (
-    build_same_direction_assist_consumer_summary,
-)
-from zservices.preflight.held_action_h3_independent_override_readiness_service import (
-    build_h3_independent_override_readiness_summary,
 )
 from zservices.preflight.held_quality_for_team_gate_shadow_service import (
     build_held_quality_for_team_gate_shadow_summary,
 )
 from zservices.preflight.stable_env_shadow_summary import build_stable_env_shadow_summary
 from zservices.preflight.trading_plan_briefing_helpers import (
-    RL_STEP_C_SYSTEM_REVIEW_FIELDS as _RL_STEP_C_SYSTEM_REVIEW_FIELDS,
     STOCK_SELECTION_HISTORY_DIR as _STOCK_SELECTION_HISTORY_DIR,
     build_active_experience_warnings as _build_active_experience_warnings,
     build_market_breadth_crosscheck_brief as _build_market_breadth_crosscheck_brief,
     build_orders_summary as _build_orders_summary,
-    build_position_sizing_posterior_brief as _build_position_sizing_posterior_brief,
     build_structure_intent_research_summary as _build_structure_intent_research_summary,
     build_team_weights as _build_team_weights,
     build_theme_structure_brief as _build_theme_structure_brief,
-    build_upstream_selection_repair_priority_summary as _build_upstream_selection_repair_priority_summary,
     load_runtime_artifact_snapshot as _load_runtime_artifact_snapshot,
-    summarize_rl_step_c_system_review as _summarize_rl_step_c_system_review,
     try_read_runtime_json as _try_read_runtime_json,
 )
 from zservices.trading.trading_plan_generation_shared import (
@@ -68,7 +46,6 @@ JsonDict = dict[str, object]
 _RUNTIME_ROOT = Path("runtime_data")
 _RUNTIME_TEST_DIR = "test"
 _RUNTIME_TMP_DIR = "tmp"
-_RUNTIME_REVIEW_DIR = "review"
 
 
 def _utc_now_iso() -> str:
@@ -142,6 +119,26 @@ def _load_selection_snapshot(as_of_date: str) -> JsonDict | None:
     return _try_read_json(_RUNTIME_ROOT / _STOCK_SELECTION_HISTORY_DIR / f"{as_of_date}_stock_selection_by_trader.json")
 
 
+def _load_current_fair25d_for_briefing() -> tuple[JsonDict | None, Path | None]:
+    try:
+        from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+            resolve_current_research_fair25d_evidence,
+        )
+
+        source = resolve_current_research_fair25d_evidence(
+            as_of_date="9999-12-31",
+            trader_types=["stable", "trend", "opportunistic", "explorer"],
+            horizon=25,
+            primary_reason="trading_plan_briefing",
+        )
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError):
+        return None, None
+    path = Path(str(source.get("offline_eval_report_path") or ""))
+    if str(source.get("status") or "") != "ok" or not path.is_file():
+        return None, None
+    return _try_read_json(path), path
+
+
 def generate_trading_plan_briefing_report(
     *,
     as_of_date: str | None = None,
@@ -196,13 +193,6 @@ def generate_trading_plan_briefing_report(
         preferred_root=out_root,
         try_read_json=_try_read_json,
     )
-    posterior_evidence, posterior_evidence_path = _load_runtime_artifact_snapshot(
-        relative_last_path=Path("position_sizing_posterior_last.json"),
-        history_dir_name="position_sizing_posterior_history",
-        as_of_date=resolved_as_of,
-        preferred_root=out_root,
-        try_read_json=_try_read_json,
-    )
     distribution_t_track_formal_pre_review, distribution_t_track_formal_pre_review_path = _load_runtime_artifact_snapshot(
         relative_last_path=Path("research") / "distribution_t_track" / "distribution_t_track_formal_pre_review_last.json",
         history_dir_name=str(Path("research") / "distribution_t_track" / "distribution_t_track_formal_pre_review_history"),
@@ -210,11 +200,15 @@ def generate_trading_plan_briefing_report(
         preferred_root=out_root,
         try_read_json=_try_read_json,
     )
-    offline_eval = _try_read_runtime_json(
-        relative_path=Path("trading_plan_offline_eval_last.json"),
-        preferred_root=out_root,
-        try_read_json=_try_read_json,
-    )
+    if out_root == _RUNTIME_ROOT:
+        offline_eval, offline_eval_path = _load_current_fair25d_for_briefing()
+    else:
+        offline_eval = _try_read_runtime_json(
+            relative_path=Path("trading_plan_offline_eval_last.json"),
+            preferred_root=out_root,
+            try_read_json=_try_read_json,
+        )
+        offline_eval_path = out_root / "trading_plan_offline_eval_last.json"
     promotion_evidence = _try_read_runtime_json(
         relative_path=Path("promotion_evidence_last.json"),
         preferred_root=out_root,
@@ -230,23 +224,8 @@ def generate_trading_plan_briefing_report(
         preferred_root=out_root,
         try_read_json=_try_read_json,
     )
-    stock_selector_factor_matrix = _try_read_runtime_json(
-        relative_path=Path("stock_selector_factor_matrix.json"),
-        preferred_root=out_root,
-        try_read_json=_try_read_json,
-    )
     team_seat_budget = _try_read_runtime_json(
         relative_path=Path("team_seat_budget_last.json"),
-        preferred_root=out_root,
-        try_read_json=_try_read_json,
-    )
-    rootcause_report = _try_read_runtime_json(
-        relative_path=Path("review") / "fix_jiaqiang_stage1_rootcause_last.json",
-        preferred_root=out_root,
-        try_read_json=_try_read_json,
-    )
-    held_action_score_report = _try_read_runtime_json(
-        relative_path=Path("tmp") / "held_action_score_report_last.json",
         preferred_root=out_root,
         try_read_json=_try_read_json,
     )
@@ -266,153 +245,17 @@ def generate_trading_plan_briefing_report(
         preferred_root=out_root,
         try_read_json=_try_read_json,
     )
-    held_action_same_direction_assist_apply_candidate_compare = _try_read_runtime_json(
-        relative_path=Path("tmp") / "held_action_same_direction_assist_apply_candidate_compare_last.json",
-        preferred_root=out_root,
-        try_read_json=_try_read_json,
-    )
-    held_action_h3_independent_override_readiness_raw = _try_read_runtime_json(
-        relative_path=Path("tmp") / "held_action_h3_independent_override_readiness_last.json",
-        preferred_root=out_root,
-        try_read_json=_try_read_json,
-    )
     held_quality_for_team_gate_shadow_raw = _try_read_runtime_json(
         relative_path=Path("tmp") / "held_quality_for_team_gate_shadow_last.json",
         preferred_root=out_root,
         try_read_json=_try_read_json,
     )
-    rl_step_c_system_review_raw_by_field = {
-        field: _try_read_runtime_json(
-            relative_path=Path("tmp") / f"rl_step_c_{field}_system_review_last.json",
-            preferred_root=out_root,
-            try_read_json=_try_read_json,
-        )
-        for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS
-    }
-    rl_step_c_system_reviews = {
-        field: _summarize_rl_step_c_system_review(
-            rl_step_c_system_review_raw_by_field.get(field),
-            field=field,
-        )
-        for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS
-    }
-    upstream_selection_repair_priority_summary = _build_upstream_selection_repair_priority_summary(rootcause_report)
-    rl_closure_readiness = (
-        rootcause_report.get("rl_closure_readiness")
-        if isinstance(rootcause_report, dict) and isinstance(rootcause_report.get("rl_closure_readiness"), dict)
-        else {}
-    )
-    held_action_same_direction_assist = build_same_direction_assist_consumer_summary(
-        held_action_formal_candidate_evidence
-    )
-    held_action_same_direction_assist_apply_candidate_compare_summary = (
-        build_held_action_same_direction_assist_apply_candidate_compare_summary(
-            held_action_same_direction_assist_apply_candidate_compare
-        )
-        or {
-            "status": "missing",
-            "system_review_status": "pending",
-            "formal_apply_candidate_allowed": False,
-            "blocking_reason": "same_direction_assist_apply_candidate_compare_not_run",
-        }
-    )
-    held_action_same_direction_assist_gate = build_held_action_same_direction_assist_gate_summary(
-        held_action_formal_candidate_evidence=held_action_same_direction_assist,
-        offline_eval=offline_eval,
-        promotion_evidence=promotion_evidence,
-        profit_path=profit_path_diagnostics,
-        held_action_same_direction_assist_apply_candidate_compare=held_action_same_direction_assist_apply_candidate_compare_summary,
-    )
-    held_action_h3_independent_override_readiness = build_h3_independent_override_readiness_summary(
-        held_action_h3_independent_override_readiness_raw
-    )
     held_quality_for_team_gate_shadow = build_held_quality_for_team_gate_shadow_summary(
         held_quality_for_team_gate_shadow_raw
-    )
-    held_action_same_direction_assist_apply_request = build_held_action_same_direction_assist_apply_request_summary(
-        held_action_same_direction_assist=held_action_same_direction_assist,
-        held_action_same_direction_assist_gate=held_action_same_direction_assist_gate,
-        held_action_same_direction_assist_apply_candidate_compare=held_action_same_direction_assist_apply_candidate_compare_summary,
-    ) or {
-        "request_status": "missing",
-        "current_stage": "",
-        "next_stage": "h2_same_direction_assist",
-        "formal_apply_candidate_allowed": False,
-        "manual_decision_required": False,
-        "auto_apply_enabled": False,
-        "behavior_changed": False,
-        "formal_holding_decision_override": False,
-        "eligible_traders": [],
-        "blocked_traders": [],
-        "compare_system_review_status": "",
-        "blocking_reason": "",
-        "soft_warnings": [],
-        "next_action": "build_apply_candidate_compare_first",
-        "headline": "H2 same_direction_assist 当前仍缺最小自动接线摘要。",
-    }
-    responsibility_layer_1_completion = build_responsibility_layer_1_completion_summary(
-        stock_selection_quality=stock_selection_quality,
-        style_fit_shadow_report=_try_read_runtime_json(
-            relative_path=Path("tmp") / "style_fit_shadow_report_last.json",
-            preferred_root=out_root,
-            try_read_json=_try_read_json,
-        ),
-        upstream_selection_repair_priority=upstream_selection_repair_priority_summary,
-    )
-    responsibility_layer_1_capability_handoff = build_responsibility_layer_1_capability_handoff_summary(
-        stock_selection_quality=stock_selection_quality,
-        style_fit_shadow_report=_try_read_runtime_json(
-            relative_path=Path("tmp") / "style_fit_shadow_report_last.json",
-            preferred_root=out_root,
-            try_read_json=_try_read_json,
-        ),
-        upstream_selection_repair_priority=upstream_selection_repair_priority_summary,
-        responsibility_layer_1_completion=responsibility_layer_1_completion,
-        stock_selector_factor_matrix=stock_selector_factor_matrix,
-        rl_step_c_effective_scores_system_review=rl_step_c_system_reviews.get("effective_scores"),
-        manual_review_ack=_try_read_runtime_json(
-            relative_path=Path("manual_review_ack.json"),
-            preferred_root=out_root,
-            try_read_json=_try_read_json,
-        ),
-    )
-    responsibility_layer_2_completion = build_responsibility_layer_2_completion_summary(
-        style_fit_shadow_report=_try_read_runtime_json(
-            relative_path=Path("tmp") / "style_fit_shadow_report_last.json",
-            preferred_root=out_root,
-            try_read_json=_try_read_json,
-        ),
-        held_action_score_report=held_action_score_report,
-        held_action_formal_candidate_evidence=held_action_formal_candidate_evidence,
-        held_action_same_direction_assist_gate=held_action_same_direction_assist_gate,
-        held_action_same_direction_assist_apply_request=held_action_same_direction_assist_apply_request,
-    )
-    held_action_h3_stage_completion = build_held_action_h3_stage_completion_summary(
-        responsibility_layer_2_completion=responsibility_layer_2_completion,
-        held_action_h3_independent_override_readiness=held_action_h3_independent_override_readiness,
-        held_quality_for_team_gate_shadow=held_quality_for_team_gate_shadow,
-    )
-    responsibility_layer_3_completion = build_responsibility_layer_3_completion_summary(
-        position_sizing_posterior=posterior_evidence,
     )
     team_gate_context = build_team_gate_context_summary(
         None,
         team_seat_budget,
-    )
-    responsibility_layer_4_completion = build_responsibility_layer_4_completion_summary(
-        team_gate_context=team_gate_context,
-    )
-    responsibility_layer_5_completion = build_responsibility_layer_5_completion_summary(
-        rl_closure_readiness=rl_closure_readiness,
-    )
-    responsibility_layers_completion_overview = build_responsibility_layers_completion_overview(
-        responsibility_layer_1_completion=responsibility_layer_1_completion,
-        responsibility_layer_2_completion=responsibility_layer_2_completion,
-        responsibility_layer_3_completion=responsibility_layer_3_completion,
-        responsibility_layer_4_completion=responsibility_layer_4_completion,
-        responsibility_layer_5_completion=responsibility_layer_5_completion,
-        held_action_h3_stage_completion=held_action_h3_stage_completion,
-        rl_step_c_system_reviews=rl_step_c_system_reviews,
     )
     market_breadth_crosscheck = _build_market_breadth_crosscheck_brief(
         market_breadth,
@@ -476,9 +319,14 @@ def generate_trading_plan_briefing_report(
                 if review_memory is not None
                 else None
             ),
-            "position_sizing_posterior": (
-                str(posterior_evidence_path or "")
-                if posterior_evidence is not None
+            "formal_position_sizing_diagnostics": (
+                f"{formal_plan_path.as_posix()}#diagnostics.position_sizing"
+                if isinstance(diagnostics.get("position_sizing"), dict)
+                else None
+            ),
+            "formal_exit_policy_diagnostics": (
+                f"{formal_plan_path.as_posix()}#diagnostics.exit_policy"
+                if isinstance(diagnostics.get("exit_policy"), dict)
                 else None
             ),
             "distribution_t_track_formal_pre_review": (
@@ -487,8 +335,9 @@ def generate_trading_plan_briefing_report(
                 else None
             ),
             "trading_plan_offline_eval": (
-                (_RUNTIME_ROOT / "trading_plan_offline_eval_last.json").as_posix()
+                offline_eval_path.as_posix()
                 if isinstance(offline_eval, dict)
+                and offline_eval_path is not None
                 else None
             ),
             "promotion_evidence": (
@@ -506,19 +355,9 @@ def generate_trading_plan_briefing_report(
                 if isinstance(stock_selection_quality, dict)
                 else None
             ),
-            "stock_selector_factor_matrix": (
-                (_RUNTIME_ROOT / "stock_selector_factor_matrix.json").as_posix()
-                if isinstance(stock_selector_factor_matrix, dict)
-                else None
-            ),
             "team_seat_budget": (
                 (_RUNTIME_ROOT / "team_seat_budget_last.json").as_posix()
                 if isinstance(team_seat_budget, dict)
-                else None
-            ),
-            "fix_jiaqiang_stage1_rootcause": (
-                (_RUNTIME_ROOT / _RUNTIME_REVIEW_DIR / "fix_jiaqiang_stage1_rootcause_last.json").as_posix()
-                if isinstance(rootcause_report, dict)
                 else None
             ),
             "held_action_formal_candidate_evidence": (
@@ -536,24 +375,6 @@ def generate_trading_plan_briefing_report(
                 if isinstance(theme_structure_research_readout, dict)
                 else None
             ),
-            "held_action_same_direction_assist_apply_candidate_compare": (
-                (
-                    _RUNTIME_ROOT
-                    / _RUNTIME_TMP_DIR
-                    / "held_action_same_direction_assist_apply_candidate_compare_last.json"
-                ).as_posix()
-                if isinstance(held_action_same_direction_assist_apply_candidate_compare, dict)
-                else None
-            ),
-            "held_action_h3_independent_override_readiness": (
-                (
-                    _RUNTIME_ROOT
-                    / _RUNTIME_TMP_DIR
-                    / "held_action_h3_independent_override_readiness_last.json"
-                ).as_posix()
-                if isinstance(held_action_h3_independent_override_readiness_raw, dict)
-                else None
-            ),
             "held_quality_for_team_gate_shadow": (
                 (
                     _RUNTIME_ROOT
@@ -563,14 +384,6 @@ def generate_trading_plan_briefing_report(
                 if isinstance(held_quality_for_team_gate_shadow_raw, dict)
                 else None
             ),
-            **{
-                f"rl_step_c_{field}_system_review": (
-                    (_RUNTIME_ROOT / _RUNTIME_TMP_DIR / f"rl_step_c_{field}_system_review_last.json").as_posix()
-                    if isinstance(rl_step_c_system_review_raw_by_field.get(field), dict)
-                    else None
-                )
-                for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS
-            },
         },
         "market_env": diagnostics.get("market_env") if isinstance(diagnostics.get("market_env"), dict) else {"status": "missing"},
         "team_weights": _build_team_weights(formal_plan),
@@ -599,70 +412,10 @@ def generate_trading_plan_briefing_report(
             distribution_t_track_formal_pre_review
         ),
         "active_experience_warnings": _build_active_experience_warnings(review_memory),
-        "posterior_evidence": _build_position_sizing_posterior_brief(posterior_evidence),
+        "formal_position_sizing_evidence": _as_dict(diagnostics.get("position_sizing")),
+        "formal_exit_policy_evidence": _as_dict(diagnostics.get("exit_policy")),
         "team_gate_context": team_gate_context if isinstance(team_gate_context, dict) else {"status": "missing"},
-        "upstream_selection_repair_priority_summary": upstream_selection_repair_priority_summary,
-        "held_action_same_direction_assist": held_action_same_direction_assist,
-        "held_action_same_direction_assist_gate": held_action_same_direction_assist_gate,
-        "held_action_same_direction_assist_apply_candidate_compare": held_action_same_direction_assist_apply_candidate_compare_summary,
-        "held_action_h3_independent_override_readiness": held_action_h3_independent_override_readiness,
         "held_quality_for_team_gate_shadow": held_quality_for_team_gate_shadow,
-        "responsibility_layer_1_completion": responsibility_layer_1_completion,
-        "responsibility_layer_1_capability_handoff": responsibility_layer_1_capability_handoff,
-        "responsibility_layer_2_completion": responsibility_layer_2_completion,
-        "held_action_h3_stage_completion": held_action_h3_stage_completion,
-        "responsibility_layer_3_completion": responsibility_layer_3_completion,
-        "responsibility_layer_4_completion": responsibility_layer_4_completion,
-        "responsibility_layer_5_completion": responsibility_layer_5_completion,
-        "responsibility_layers_completion_overview": responsibility_layers_completion_overview,
-        "rl_step_c_system_reviews": rl_step_c_system_reviews,
-        "rl_step_c_next_apply_candidate": build_rl_step_c_next_apply_candidate_summary(
-            rl_step_c_system_reviews
-        )
-        or {
-            "apply_path": "readonly_or_zero_behavior",
-            "apply_path_status": "missing",
-            "request_status": "missing",
-            "field": "",
-            "capability_scope": "",
-            "replacement_owner_module": "",
-            "field_weight": "",
-            "path_blockers": [],
-            "system_review_status": "",
-            "ready_for_deletion_discussion": False,
-            "ready_for_formal_deletion": False,
-            "blocking_reason": "",
-            "manual_decision_required": False,
-            "why_this_next": "follow_contract_order",
-            "next_action": "inspect_step_c_system_review_first",
-            "same_window_evidence_preparation": {
-                "status": "missing",
-                "summary": "缺少 Step C 正式摘要，暂时无法判断同窗口系统证据准备缺口。",
-                "required_sources": [],
-                "required_checks": [],
-                "open_blockers": [],
-                "local_shadow_ready": False,
-                "system_gate_snapshot": {},
-            },
-            "candidate_order": list(_RL_STEP_C_SYSTEM_REVIEW_FIELDS),
-            "reviewed_fields": [],
-            "ready_fields": [],
-            "capability_ready_fields": [],
-            "headline": "Step C 下一条正式删除申请候选仍缺正式审批卡。",
-        },
-        "rl_step_c_selection_scores_raw_system_review": _summarize_rl_step_c_system_review(
-            rl_step_c_system_review_raw_by_field.get("selection_scores_raw"),
-            field="selection_scores_raw",
-        ),
-        "rl_step_c_effective_scores_system_review": _summarize_rl_step_c_system_review(
-            rl_step_c_system_review_raw_by_field.get("effective_scores"),
-            field="effective_scores",
-        ),
-        "rl_step_c_ranked_symbols_system_review": _summarize_rl_step_c_system_review(
-            rl_step_c_system_review_raw_by_field.get("ranked_symbols"),
-            field="ranked_symbols",
-        ),
-        "held_action_same_direction_assist_apply_request": held_action_same_direction_assist_apply_request,
         "risk_boundary": {
             "trade_gate": diagnostics.get("trade_gate") if isinstance(diagnostics.get("trade_gate"), dict) else {},
             "executable_orders": diagnostics.get("executable_orders") if isinstance(diagnostics.get("executable_orders"), dict) else {},

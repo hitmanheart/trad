@@ -156,6 +156,8 @@ def _build_profitability_soft_gate_readout_fields(
 
 SERVICE_EXPORT_NAMES: tuple[str, ...] = (
     "_as_dict",
+    "_clean_string_list",
+    "_int_value",
     "_build_profitability_gate_compact",
     "_extract_profit_loss_layer_summary",
     "_extract_dominant_loss_layers",

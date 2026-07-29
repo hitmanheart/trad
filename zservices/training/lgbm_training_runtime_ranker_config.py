@@ -635,6 +635,8 @@ def _build_sample_weights_for_ranker(
     feature_index = {str(col): idx for idx, col in enumerate(list(feature_cols or []))}
     weights_by_split: dict[str, np.ndarray] = {}
     split_summary: JsonDict = {}
+    total_group_count = 0
+    effective_market_state_group_count = 0
     for split in ("train", "val", "test"):
         split_weights: list[np.ndarray] = []
         time_terms: list[float] = []
@@ -663,6 +665,9 @@ def _build_sample_weights_for_ranker(
                 profile=str(market_state_weight_profile or ""),
             )
             bucket_counts[str(bucket)] = int(bucket_counts.get(str(bucket), 0)) + 1
+            total_group_count += 1
+            if str(bucket) in {"high", "mid", "low"}:
+                effective_market_state_group_count += 1
             final_weight = float(time_mult * market_mult)
             split_weights.append(np.full(group_size, final_weight, dtype=float))
             time_terms.append(float(time_mult))
@@ -688,6 +693,18 @@ def _build_sample_weights_for_ranker(
         "sample_time_decay_weight_max": float(sample_time_decay_weight_max),
         "market_state_weight_enabled": bool(market_state_weight_enabled),
         "market_state_weight_profile": str(market_state_weight_profile or ""),
+        "market_state_total_group_count": int(total_group_count),
+        "market_state_effective_group_count": int(effective_market_state_group_count),
+        "market_state_weight_effective": bool(
+            market_state_weight_enabled and effective_market_state_group_count > 0
+        ),
+        "market_state_weight_fallback_reason": (
+            "training_groups_missing_state"
+            if market_state_weight_enabled
+            and total_group_count > 0
+            and effective_market_state_group_count < total_group_count
+            else ""
+        ),
         "split_summary": split_summary,
     }
 
@@ -1261,11 +1278,13 @@ def _run_lgbm_stock_behavior_preflight_if_needed(
             "required_end_date": str(range_end),
         }
     )
-    stock_behavior_preflight = ensure_stock_behavior_range_ready(
-        start_date=str(range_start),
-        end_date=str(range_end),
-        allow_refresh=bool(allow_refresh),
-        refresh_reason="lgbm_training_preflight",
+    stock_behavior_preflight = dict(
+        ensure_stock_behavior_range_ready(
+            start_date=str(range_start),
+            end_date=str(range_end),
+            allow_refresh=bool(allow_refresh),
+            refresh_reason="lgbm_training_preflight",
+        )
     )
     stock_behavior_preflight["allow_refresh"] = bool(allow_refresh)
     _emit_lgbm_ranker_progress(
@@ -1358,6 +1377,32 @@ def _prepare_lgbm_ranker_training_inputs(
         market_state_weight_enabled=bool(market_state_weight_enabled),
         market_state_weight_profile=str(market_state_weight_profile or ""),
     )
+    dataset_weight_summary["market_env_daily_facts_binding"] = _json_dict(
+        (ds_stats or {}).get("market_env_daily_facts_binding")
+    )
+    if (
+        bool(market_state_weight_enabled)
+        and _int_or_zero(dataset_weight_summary.get("market_state_total_group_count")) > 0
+        and _int_or_zero(dataset_weight_summary.get("market_state_effective_group_count"))
+        < _int_or_zero(dataset_weight_summary.get("market_state_total_group_count"))
+    ):
+        return {
+            "success": False,
+            "model": {
+                "trader_type": str(trader_type),
+                "success": False,
+                "error": "market_state_weight_enabled_but_training_groups_missing_state",
+                "label_version": str(label_version),
+                "label_family": str(label_family),
+                "horizon_days": int(horizon_days),
+                "train_group_count": int(len(g_train)),
+                "val_group_count": int(len(g_val)),
+                "test_group_count": int(len(group_sizes["test"])),
+                "dataset_weight_summary": dict(dataset_weight_summary),
+            },
+            "ds_stats": _json_dict(ds_stats) if isinstance(ds_stats, Mapping) else None,
+            "quality_inputs": {},
+        }
 
     try:
         dq_train = evaluate_new_feature_coverage_gate(
@@ -1664,6 +1709,7 @@ def _build_lgbm_ranker_model_artifact_payload(
     dataset_weight_summary: Mapping[str, object],
 ) -> JsonDict:
     dataset_config = _json_dict((ds_stats or {}).get("config"))
+    market_env_binding = _json_dict((ds_stats or {}).get("market_env_daily_facts_binding"))
     return {
         "model": model,
         "trader_type": str(trader_type),
@@ -1701,6 +1747,8 @@ def _build_lgbm_ranker_model_artifact_payload(
         "future_return_diagnostics": dict(future_return_diagnostics),
         "data_quality": _json_dict(data_quality),
         "dataset_weight_summary": dict(dataset_weight_summary),
+        "market_env_model_version_id": str(market_env_binding.get("model_version_id") or ""),
+        "market_env_daily_facts_binding": dict(market_env_binding),
     }
 
 
@@ -1744,6 +1792,7 @@ def _build_lgbm_ranker_model_result_payload(
     dataset_weight_summary: Mapping[str, object],
     effective_feature_cols: list[str],
 ) -> JsonDict:
+    market_env_binding = _json_dict(dataset_weight_summary.get("market_env_daily_facts_binding"))
     return {
         "trader_type": str(trader_type),
         "success": True,
@@ -1785,5 +1834,7 @@ def _build_lgbm_ranker_model_result_payload(
         "future_return_diagnostics": dict(future_return_diagnostics),
         "data_quality": _json_dict(data_quality),
         "dataset_weight_summary": dict(dataset_weight_summary),
+        "market_env_model_version_id": str(market_env_binding.get("model_version_id") or ""),
+        "market_env_daily_facts_binding": dict(market_env_binding),
         "effective_feature_cols": list(effective_feature_cols),
     }

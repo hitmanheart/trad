@@ -14,7 +14,10 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
-from share.utils.structure_intent_runtime_resolver import FULLSCOPE_RELATIVE_PATH
+from share.utils.structure_intent_runtime_resolver import (
+    FULLSCOPE_RELATIVE_PATH,
+    select_latest_structure_intent_report_per_snapshot_date,
+)
 
 SCHEMA_VERSION = "distribution_risk_daily_snapshot_v1"
 PRODUCER_VERSION = "distribution_risk_daily_snapshot_service_v1"
@@ -132,7 +135,13 @@ def _iter_report_candidates(root: Path) -> list[Path]:
     paths: list[Path] = []
     history_dir = root / "structure_intent_report_history"
     if history_dir.exists():
-        paths.extend(sorted(history_dir.glob("*.json"), reverse=True))
+        paths.extend(
+            reversed(
+                select_latest_structure_intent_report_per_snapshot_date(
+                    history_dir.glob("*.json")
+                )
+            )
+        )
     last_path = root / "structure_intent_report_last.json"
     if last_path.exists():
         paths.append(last_path)

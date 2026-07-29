@@ -86,7 +86,9 @@ def test_manual_review_optional_snapshots_include_team_seat_feedback(
     }
     (runtime_dir / "trading_plan_offline_eval_last.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    items = list_optional_review_snapshots()
+    items = list_optional_review_snapshots(
+        fair25d_report_path=runtime_dir / "trading_plan_offline_eval_last.json"
+    )
     matched = [it for it in items if "团队席位反馈" in getattr(it, "title", "")]
     assert matched
     item = matched[0]
@@ -149,7 +151,9 @@ def test_manual_review_optional_snapshots_prefers_phase25_decision_over_headline
     }
     (runtime_dir / "trading_plan_offline_eval_last.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    items = list_optional_review_snapshots()
+    items = list_optional_review_snapshots(
+        fair25d_report_path=runtime_dir / "trading_plan_offline_eval_last.json"
+    )
     matched = [it for it in items if "团队席位反馈" in getattr(it, "title", "")]
     assert matched
     item = matched[0]

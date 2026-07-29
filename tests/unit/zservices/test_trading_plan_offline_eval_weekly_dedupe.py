@@ -290,6 +290,7 @@ def test_offline_eval_helper_backfills_missing_trader_plans_before_generation(
     assert called["trader_types"] == ["default", "stable"]
 
 
+@pytest.mark.skip(reason="retired stage-card downstream refresh")
 def test_offline_eval_helper_refreshes_fix_jiaqiang_downstream_evidence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
