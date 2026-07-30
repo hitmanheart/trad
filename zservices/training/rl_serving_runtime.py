@@ -753,12 +753,11 @@ def _validate_formal_serving_observation_schema(
     )
     if is_research_candidate:
         return
-    if effective_schema != str(RL_OBSERVATION_SCHEMA_VERSION_FORMAL):
-        raise TraderRlServingRuntimeError(
-            "unsupported_formal_observation_schema_version:"
-            f"{effective_schema or 'missing'}:"
-            f"expected={str(trader_lifecycle.get('formal_schema_version') or RL_OBSERVATION_SCHEMA_VERSION_FORMAL)}"
-        )
+    raise TraderRlServingRuntimeError(
+        "unsupported_formal_observation_schema_version:"
+        f"{effective_schema or 'missing'}:"
+        f"expected={str(trader_lifecycle.get('formal_schema_version') or RL_OBSERVATION_SCHEMA_VERSION_FORMAL)}"
+    )
 
 
 def _load_serving_bundle(

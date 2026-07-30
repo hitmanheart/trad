@@ -48,8 +48,8 @@
 - 适用范围：`formal_repeat_runs=2` 的同一 challenger 确认；其目的仅是验证独立训练 seed，不是让第一个 challenger 成为第二个 challenger 的冠军或父模型。
 - 批次启动时必须冻结当前 registry incumbent 的 `run_id / artifact_id / manifest_path / as_of_date`；两个 repeat 都必须显式对同一冻结基线做 paired formal compare，并复用同日候选池、同窗、同隔离账户和同一费用/执行语义。
 - `model_compatibility_signature` 只限制是否可加载旧冠军继续训练；scratch candidate 因 observation / env / execution 投影变化而不兼容时，仍必须固定 registry 当前冠军作为 paired formal compare 基线，并在 manifest 标记 `registry_signature_mismatch_compare_only`。不得因不可续训而改用 smoke、历史 best 或 fallback 模型作冠军对照。
-- 唯一例外是一次性、可证明行为等价的 observation 去冗余迁移：源/目标字段必须有完整名称映射，目标只能删除同日同值的重复字段，不得新增事实、改变 reward/action/env/归一化或业务参数；源模型必须是可检查的标准 MLP，且不得带独立 VecNormalize 状态。迁移必须在不训练的前提下折叠第一层权重，并对真实冻结输入逐样本验证 action、value、log-prob、正式 serving 输出、订单和同源 fair25d 等价。v10.3→v11 的权重折叠等价域固定为 8 个真实 active slot；发布证据必须证明当前同源 fair25d 每份计划均为 8 slot。迁移 artifact 若收到不足 8 slot 的 serving 输入必须明确失败并告警，不得近似执行或切旧模型。通过后只允许原子替换 artifact/manifest/signature；源冠军仅保留为不可变恢复证据，禁止 serving、训练或调度静默 fallback。确需恢复时必须人工显式改回 registry 并留痕；迁移产物不得宣称获得新的收益能力。
-- 当前一次性入口固定为 `tools/migrate_rl_incumbents_v10_3_to_v11.py`。它只服务 stable、trend、explorer 的 v10.3→v11 迁移，默认 no-write，写入前必须核对 registry 源 artifact 身份且持有既有 incumbent registry 锁。三席迁移完成并通过生产读取复验后删除该入口；不得把它扩展成长期自动迁移框架。serving 的迁移 artifact 满席保护只保留到三席均被后续原生 v11 训练冠军替代，不得扩展为通用 fallback 系统。
+- 唯一例外是一次性、可证明行为等价的 observation 去冗余迁移：源/目标字段必须有完整名称映射，目标只能删除同日同值的重复字段，不得新增事实、改变 reward/action/env/归一化或业务参数；源模型必须是可检查的标准 MLP，且不得带独立 VecNormalize 状态。迁移必须在不训练的前提下折叠第一层权重，并对真实冻结输入逐样本验证 action、value、log-prob、正式 serving 输出、订单和同源 fair25d 等价。v10.3→v11 的权重折叠等价域固定为 8 个真实 active slot；发布证据必须证明当前同源 fair25d 每份计划均为 8 slot。迁移 artifact 若收到不足 8 slot 的 serving 输入必须明确失败并告警，不得近似执行或切旧模型。通过后只允许原子替换 artifact/manifest/signature；源 artifact 只作不可被消费者索引的历史审计副本，不在 incumbent/bootstrap registry 或正式 serving 白名单。灾难恢复必须显式修改版本契约和 registry 并留痕，禁止自动或静默 fallback；迁移产物不得宣称获得新的收益能力。
+- 2026-07-30 stable、trend、explorer 的一次性 v10.3→v11 迁移已完成：模型重载等价、104 份同源计划业务字段等价、fair25d 指标等价、正式 registry/serving/隔离 smoke 均通过。一次性迁移入口已删除，不得重建成长期框架。serving 的迁移 artifact 满席保护只保留到三席均被后续原生 v11 训练冠军替代，不得扩展为通用恢复系统。
 - 当 formal challenger 已冻结 current selector，但 canonical `stock_selection_history` 在公平窗口内仍保留旧 selector 版本时，sidecar 必须复用现有选股历史重放能力，在本 run 的 `formal_reference_eval/current_selector_snapshot_history/` 重建最近 25 个交易日的隔离快照；不得改写 canonical history、正式 selector 或正式计划。重建后必须逐日核验 `as_of_date` 与冻结 selector version；任何缺日、版本不符或重放失败均 fail-closed，不得退回读取旧快照或将训练侧评估冒充 paired formal evidence。
 - 第一个 repeat 必须 `registry_write_enabled=false`，只能生成候选及 paired evidence；只有当其 paired formal compare 已完整、主指标和 25d fee 后收益均不低于冻结 incumbent、回撤保护通过且无硬失败时，才允许启动第二个 repeat。第二个 repeat 只有在 cross-seed consensus 通过时才能写一次 registry 与 serving snapshot。不得出现第一个 seed 已登记、第二个 seed 又以它为 incumbent 的链式晋级。
 - 若冻结基线不存在、身份不完整、日期不一致，或任一 repeat 的 paired formal evidence 不完整，整组只保留 discovery / 诊断产物，不更新冠军链。不得回退成自动读取循环中已变化的 registry。
@@ -612,6 +612,11 @@
 - 不把 `shadow_reset_candidate` 恢复成默认周训分支。
 - 不把未晋升的 `reward_candidate` 当成默认正式训练模式；当前仅允许读取已批准并已接入正式默认入口的 4 个 pack：`stable_reward_regression_v2 / trend_reward_regression_v1_1 / opportunistic_reward_regression_v2a1 / explorer_reward_regression_v1_2`。
 - 不把 `smoke` 当成正式业务训练。
+- 入场时域分层属于现有 `reward_candidate` 的单层实验能力，不新增训练家族：
+  - 只有同源候选机会与 RL 入场后验明确显示“候选池有机会、入场捕获不足”时，才允许配置 `new_entry_horizon_weights`。
+  - 当天新开仓按动作计划中的 `symbol / current_position_ratio / target_position_ratio` 识别；只有 `current_position_ratio <= 0 < target_position_ratio` 且实际形成持仓的 symbol 使用入场权重，已有持仓继续使用原 `multi_horizon_return_weights`。
+  - symbol 无法对齐、字段缺失或未配置该能力时必须保守回退原权重；每个持仓实际使用的 profile 与权重必须进入 step reward 留痕。
+  - 该能力只能通过未批准 pack 的 `regression` 路径验证，不得加入正式 pack 白名单、不得静默改变当前冠军或 serving；只有 paired formal compare 与双 seed 共识通过后，才能另行更新正式默认 pack。
 
 ## 7）时间排班与资源冲突（当前正式口径）
 
@@ -873,9 +878,9 @@
   - 后续协作者只看本节，就能知道"统一版本来源在哪里、哪些点必须一起同步、漏同步会怎么炸"。
 
 - 当前正式原则：
-  - RL observation 正式版本的统一来源，以 `share/contracts/model_version_contracts.py` 的 trader-aware 正式版本解析为准；`RL_OBSERVATION_SCHEMA_VERSION_FORMAL` 只保留 v10.3 兼容/回退语义。
+  - RL observation 正式版本的统一来源，以 `share/contracts/model_version_contracts.py` 的 trader-aware 正式版本解析为准；`RL_OBSERVATION_SCHEMA_VERSION_FORMAL` 只保留 v10.3 历史常量语义，不再表示可服务回退。
   - 正式训练入口、正式 serving、正式 schedule、手工正式训练兼容外壳和正式文档，都应围绕这一按席位来源折算；不得在多个入口各自保留一份映射。
-  - 当前 `opportunistic` 正式默认使用 v11；`stable / trend / explorer` 正式默认继续使用 v10.3。单席升级不得迫使其他席位冠军同时迁移。
+  - 当前四席正式训练、registry 与 serving 统一使用 v11；v10.3 只解释历史 artifact，正式消费者必须拒绝。
   - 人话：以后升级某席 RL 输入版本，先改统一按席位来源，再检查该席正式消费者，不再靠全仓库搜字符串碰运气。
 
 - 当前正式消费者（升级时必须一起核对）：
@@ -895,7 +900,7 @@
 
 - 完成升级的最小验收：
   - 训练 manifest 的 `observation_schema_version / observation_contract.feature_count` 正确；
-  - 4 个 trader 的 incumbent registry 签名分别与其 trader-aware 正式/回退契约一致；
+  - 4 个 trader 的 incumbent registry 签名分别与其 trader-aware 正式契约一致；
   - `trader plan export` 可成功刷新最新窗口；
   - formal preflight 不再因 stale plan inputs 或 observation 向量合同不匹配而阻断。
   - 若输入已调整并生成新 observation 正式版本，但还没训练出该版本首批正式冠军，也不得宣称升级完成。

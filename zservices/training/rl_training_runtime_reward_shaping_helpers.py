@@ -28,6 +28,18 @@ def _float_or_zero(value: object) -> float:
     raise TypeError(f"expected numeric reward shaping value, got {type(value).__name__}")
 
 
+def _build_action_plan_by_symbol(
+    slot_action_plans: Sequence[Mapping[str, object]] | None,
+) -> dict[str, JsonDict]:
+    plans_by_symbol: dict[str, JsonDict] = {}
+    for raw_plan in list(slot_action_plans or []):
+        plan = _dict_or_empty(raw_plan)
+        symbol = str(plan.get("symbol") or "").strip()
+        if symbol:
+            plans_by_symbol[symbol] = plan
+    return plans_by_symbol
+
+
 def _build_nonrisk_reduce_continuity_summary(
     *,
     reward_shaping_config: Mapping[str, object],
@@ -92,10 +104,24 @@ def build_reward_candidate_shaping(
     if not bool(cfg.get("enabled")):
         return {"enabled": False, "reward_adjustment": 0.0, "components": {}}
     weights = _dict_or_empty(cfg.get("multi_horizon_return_weights"))
-    h5_w = _float_or_zero(weights.get("h5"))
-    h10_w = _float_or_zero(weights.get("h10"))
-    h20_w = _float_or_zero(weights.get("h20"))
-    h60_w = _float_or_zero(weights.get("h60"))
+    default_horizon_weights = {
+        "h5": _float_or_zero(weights.get("h5")),
+        "h10": _float_or_zero(weights.get("h10")),
+        "h20": _float_or_zero(weights.get("h20")),
+        "h60": _float_or_zero(weights.get("h60")),
+    }
+    new_entry_weights_raw = _dict_or_empty(cfg.get("new_entry_horizon_weights"))
+    new_entry_horizon_weights = (
+        {
+            "h5": _float_or_zero(new_entry_weights_raw.get("h5")),
+            "h10": _float_or_zero(new_entry_weights_raw.get("h10")),
+            "h20": _float_or_zero(new_entry_weights_raw.get("h20")),
+            "h60": _float_or_zero(new_entry_weights_raw.get("h60")),
+        }
+        if new_entry_weights_raw
+        else {}
+    )
+    action_plan_by_symbol = _build_action_plan_by_symbol(slot_action_plans)
     multi_horizon_return_aggregation = str(
         cfg.get("multi_horizon_return_aggregation") or "equal_active_v1"
     ).strip()
@@ -133,6 +159,17 @@ def build_reward_candidate_shaping(
         )
     total_position_value = float(sum(item[4] for item in eligible_positions))
     for view, _shares, current_price, symbol, position_value in eligible_positions:
+        action_plan = action_plan_by_symbol.get(symbol)
+        is_new_entry = bool(
+            new_entry_horizon_weights
+            and action_plan is not None
+            and _float_or_zero(action_plan.get("current_position_ratio")) <= 0.0
+            and _float_or_zero(action_plan.get("target_position_ratio")) > 0.0
+        )
+        active_horizon_weights = (
+            new_entry_horizon_weights if is_new_entry else default_horizon_weights
+        )
+        horizon_profile = "new_entry" if is_new_entry else "default"
         pnl_ratio = _float_or_zero(view.get("pnl_ratio"))
         future_5 = lookup_future_price_fn(symbol=symbol, current_step=int(current_step), horizon_days=5)
         future_10 = lookup_future_price_fn(symbol=symbol, current_step=int(current_step), horizon_days=10)
@@ -143,10 +180,10 @@ def build_reward_candidate_shaping(
         ret20 = ((float(future_20) - current_price) / current_price) if future_20 and future_20 > 0.0 else 0.0
         ret60 = ((float(future_60) - current_price) / current_price) if future_60 and future_60 > 0.0 else 0.0
         horizon_weighted_returns = {
-            "h5": float(h5_w * ret5),
-            "h10": float(h10_w * ret10),
-            "h20": float(h20_w * ret20),
-            "h60": float(h60_w * ret60),
+            "h5": float(active_horizon_weights["h5"] * ret5),
+            "h10": float(active_horizon_weights["h10"] * ret10),
+            "h20": float(active_horizon_weights["h20"] * ret20),
+            "h60": float(active_horizon_weights["h60"] * ret60),
         }
         weighted_return = float(sum(horizon_weighted_returns.values()))
         future_candidates = [
@@ -210,6 +247,8 @@ def build_reward_candidate_shaping(
         per_symbol.append(
             {
                 "symbol": symbol,
+                "horizon_profile": horizon_profile,
+                "horizon_weights": dict(active_horizon_weights),
                 "ret5": float(ret5),
                 "ret10": float(ret10),
                 "ret20": float(ret20),

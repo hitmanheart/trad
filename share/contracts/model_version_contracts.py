@@ -105,10 +105,10 @@ RL_OBSERVATION_SCHEMA_VERSION_FORMAL_BY_TRADER: dict[str, str] = {
     "explorer": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
 }
 RL_OBSERVATION_SCHEMA_VERSION_FORMAL_ROLLBACK_BY_TRADER: dict[str, tuple[str, ...]] = {
-    "stable": (RL_OBSERVATION_SCHEMA_VERSION_FORMAL,),
-    "trend": (RL_OBSERVATION_SCHEMA_VERSION_FORMAL,),
-    "opportunistic": (RL_OBSERVATION_SCHEMA_VERSION_FORMAL,),
-    "explorer": (RL_OBSERVATION_SCHEMA_VERSION_FORMAL,),
+    "stable": (),
+    "trend": (),
+    "opportunistic": (),
+    "explorer": (),
 }
 RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS = "d1_observation_v10_raw_env_facts"
 RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH = "d1_observation_v10_1_raw_env_facts"

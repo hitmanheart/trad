@@ -149,8 +149,11 @@ def test_formal_serving_rejects_candidate_observation_schema() -> None:
         )
 
 
-def test_opportunistic_formal_serving_accepts_v11_and_v10_rollback() -> None:
-    from zservices.training.rl_serving_runtime import _validate_formal_serving_observation_schema
+def test_opportunistic_formal_serving_accepts_v11_and_rejects_v10() -> None:
+    from zservices.training.rl_serving_runtime import (
+        TraderRlServingRuntimeError,
+        _validate_formal_serving_observation_schema,
+    )
 
     _validate_formal_serving_observation_schema(
         signature_summary={
@@ -158,14 +161,18 @@ def test_opportunistic_formal_serving_accepts_v11_and_v10_rollback() -> None:
         },
         trader_type="opportunistic",
     )
-    _validate_formal_serving_observation_schema(
-        signature_summary={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
-        trader_type="opportunistic",
+    with pytest.raises(TraderRlServingRuntimeError):
+        _validate_formal_serving_observation_schema(
+            signature_summary={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+            trader_type="opportunistic",
+        )
+
+
+def test_all_traders_formal_serving_accept_v11_and_reject_v10_incumbents() -> None:
+    from zservices.training.rl_serving_runtime import (
+        TraderRlServingRuntimeError,
+        _validate_formal_serving_observation_schema,
     )
-
-
-def test_all_traders_formal_serving_accept_v11_and_v10_incumbents() -> None:
-    from zservices.training.rl_serving_runtime import _validate_formal_serving_observation_schema
 
     for trader_type in ("stable", "trend", "opportunistic", "explorer"):
         _validate_formal_serving_observation_schema(
@@ -174,10 +181,11 @@ def test_all_traders_formal_serving_accept_v11_and_v10_incumbents() -> None:
             },
             trader_type=trader_type,
         )
-        _validate_formal_serving_observation_schema(
-            signature_summary={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
-            trader_type=trader_type,
-        )
+        with pytest.raises(TraderRlServingRuntimeError):
+            _validate_formal_serving_observation_schema(
+                signature_summary={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+                trader_type=trader_type,
+            )
 
 
 def test_training_runtime_resolves_v11_lifecycle_with_explicit_trader_type() -> None:

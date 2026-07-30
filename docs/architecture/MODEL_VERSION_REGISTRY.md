@@ -103,11 +103,10 @@
 
 ### 2.4 `rl_trader_training`
 
-- 状态：`formal_plus_candidate`
+- 状态：`formal`
 - 后续四席 challenger 统一正式 observation：`d1_observation_v11_global_market_env_candidate`
 - 当前冠军实际 observation：
-  - `opportunistic`：`d1_observation_v11_global_market_env_candidate`
-  - `stable / trend / explorer`：`d1_observation_v10_3_raw_env_sector_facts`，继续作为正式可服务兼容结构，直到同席 v11 challenger 晋级
+  - `stable / trend / opportunistic / explorer`：`d1_observation_v11_global_market_env_candidate`
 - 上一正式历史版本：`d1_observation_v8_sector10`
 - 历史兼容版本：`d1_observation_v5`、`d1_observation_v3`
 - 历史实验冻结版本：`d1_observation_v7_behavior5_market4`
@@ -116,8 +115,8 @@
 - 当前生产消费阶段：`phase2_trader_rl_incumbent_basket_serving`
 - 当前正式读法：
   - 新训练、新文档、新测试必须通过 trader-aware 正式版本解析；不得把某一席版本硬套给全部四席。
-  - opportunistic 新正式训练默认使用 v11；其旧 v10 冠军继续作为 registry/history 可回退产物。
-  - stable、trend、explorer 不再通过 scratch 双 seed 判断纯字段去重；按 `RL_TRAINING_GOVERNANCE.md` 执行一次性确定性冠军迁移。迁移未通过全部等价验证前，registry 继续指向各自 v10.3 冠军。
+  - 四席新正式训练与 serving 统一使用 v11。2026-07-30 已完成 stable、trend、explorer 的一次性确定性迁移；104 份同源计划业务字段及 fair25d 指标完全等价，正式 registry 与 serving 复验通过。
+  - v10.3 源 artifact 只作不可被消费者索引的历史审计副本，不在 incumbent/bootstrap registry，也不在正式 serving 白名单。即使 registry 被误指回 v10.3 也必须 fail-closed；灾难恢复需要显式修改版本契约和 registry，不存在自动或静默回退。
   - 历史 run 不追改名；回放旧产物时按 manifest 原值解释。
   - `d1_observation_v6_market4_probe` 缺少股性字段，只可解释历史 probe。
   - `d1_observation_v7_behavior5_market4` 只可解释历史实验，不得恢复为默认正式。
@@ -185,8 +184,8 @@
   - `d1_observation_v8_sector10`：上一正式历史版本。
   - `d1_observation_v9_sector13`：上一正式主线，加入 Top3 板块资金流字段。
   - `d1_observation_v10_2_raw_env_sector_raw`：candidate 对照线，使用 `market21 + sector7` 连续原始事实，不读取三类 sector 状态码。
-  - `d1_observation_v10_3_raw_env_sector_facts`：stable、trend、explorer 当前冠军使用的正式兼容结构，也是 opportunistic 的正式回退结构；保留 `stock_behavior` 5 维与 `sector13` 主干，并把 market_env 切到 raw facts，同时新增 `market_index_volume_ratio_20d / volume_ratio_10d / relative_strength_20d`。
-  - `d1_observation_v11_global_market_env_candidate`：四席统一正式输入结构，opportunistic 当前冠军已使用；字段事实与 v10.3 相同，仅把每个 slot 重复的 16 个同日 MarketEnv facts 收敛为 seat 全局一份，维度由 597 降至 485。stable/trend/explorer 的既有失败 scratch 训练只否定对应随机优化产物，不否定 v11 结构；三席改走一次性确定性权重迁移。迁移不创造新收益证据，必须继承并指向源冠军证据，且通过真实 8-slot 输入、serving、订单与 fair25d 等价验证后才可原子更新 registry。源 v10.3 artifact 只作人工显式恢复证据，正式消费者不得自动 fallback；迁移 artifact 的不足 8-slot 输入必须明确失败。
+  - `d1_observation_v10_3_raw_env_sector_facts`：已退出四席正式 serving，只用于解释历史 artifact；保留 `stock_behavior` 5 维与 `sector13` 主干，并把 market_env 切到 raw facts，同时新增 `market_index_volume_ratio_20d / volume_ratio_10d / relative_strength_20d`。
+  - `d1_observation_v11_global_market_env_candidate`：四席当前统一正式输入结构；字段事实与 v10.3 相同，仅把每个 slot 重复的 16 个同日 MarketEnv facts 收敛为 seat 全局一份，维度由 597 降至 485。2026-07-30 已完成三席确定性权重迁移与正式复验，迁移不创造新收益证据。迁移 artifact 的不足 8-slot 输入必须明确失败，禁止近似执行或切换旧模型。
   - `d1_observation_v6_market4_probe`、`d1_observation_v7_behavior5_market4`：历史实验版本，只用于解释旧 run。
 - market_env profile：
   - `index_core_v2 / v3 / v4`：历史复盘和候选对照。
@@ -201,7 +200,7 @@
 
 - 总原则（RL observation / serving 版本升级，强约束）：
   - 优先使用统一正式版本来源，不允许在训练、serving、registry、周训 schedule、手工正式训练兼容外壳里各自硬编码一份版本号。
-  - 当前 RL observation 的统一正式来源以 `share/contracts/model_version_contracts.py` 的 trader-aware 正式版本解析为准；`RL_OBSERVATION_SCHEMA_VERSION_FORMAL` 只表示 v10.3 兼容/回退版本，不再代表四席必须同版本。
+  - 当前 RL observation 的统一正式来源以 `share/contracts/model_version_contracts.py` 的 trader-aware 正式版本解析为准；`RL_OBSERVATION_SCHEMA_VERSION_FORMAL` 只保留 v10.3 历史常量语义，不代表可服务回退版本。
   - 人话：以后改某席 RL 正式输入版本，第一步不是`全仓库搜字符串逐个改`，而是先改统一按席位来源，再检查该席正式消费者是否一起对齐。
   - 清单不是主同步机制，只是兜底复核。真正的主同步机制应是：
     - 统一正式版本来源；

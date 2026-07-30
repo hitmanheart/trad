@@ -722,6 +722,50 @@ def test_load_latest_arbitration_weight_snapshot_adds_fair25d_performance(
     assert rows["探索席位"]["25d收益"] == "证据不足（18/25有效决策日）"
 
 
+def test_load_latest_arbitration_weight_snapshot_keeps_full_columns_when_current_fair25d_is_rejected(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
+    write_json(
+        weights_path,
+        {
+            "generated_at": "2026-07-30T00:53:36Z",
+            "as_of_date": "2026-07-28",
+            "window_end": "2026-07-28",
+            "mode": "offline_eval_applied",
+            "weights": {
+                "stable": 0.255,
+                "trend": 0.253,
+                "opportunistic": 0.246,
+                "explorer": 0.246,
+            },
+            "meta": {"evidence_source": "research_current_incumbents_fair25d"},
+        },
+    )
+    rejected = {
+        "status": "rejected",
+        "reason": "research_fair25d_current_incumbents_fingerprint_mismatch",
+        "by_trader": {},
+    }
+
+    with patch(
+        "zui.pages.trading_plan_page._load_current_champion_fair25d_performance",
+        return_value=rejected,
+    ):
+        out = _load_latest_arbitration_weight_snapshot()
+
+    rows = _json_rows(out, "rows")
+    assert len(rows) == 4
+    assert all(row["25d收益"] == "-" for row in rows)
+    assert all(
+        row["评估状态"] == "当前冠军已变化，等待fair25d重建"
+        for row in rows
+    )
+    assert all(row["训练提醒"] == "证据不可用：暂不判断" for row in rows)
+
+
 def test_trading_plan_page_renders_team_gate_weight_strategy_under_orders() -> None:
     page = TradingPlanPage()
     full_plan: dict[str, object] = {

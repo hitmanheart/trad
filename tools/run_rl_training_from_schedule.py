@@ -387,6 +387,19 @@ _REWARD_CANDIDATE_PACK_PRESETS: dict[str, dict[str, Any]] = {
         ],
         "summary_line": "目标=减少趋势腿非止损减仓跳变｜仅训练期候选，不改变正式止损或交易计划",
     },
+    "trend_entry_horizon_split_candidate_v1": {
+        "target_trader": "trend",
+        "goal": "只改善趋势腿当天新开仓质量，已有持仓继续按正式中期趋势时域学习。",
+        "primary_knobs": [
+            "new_entry_horizon_weights",
+        ],
+        "acceptance_focus": [
+            "同窗候选机会捕获率与 rolling20 费后收益改善",
+            "已有持仓仍使用正式 H20/H60 时域",
+            "回撤、费用和换手不越过相对 incumbent 安全线",
+        ],
+        "summary_line": "目标=趋势腿先买对再按原风格持有｜仅训练期候选，不改变 selector、风控或正式执行",
+    },
     "opportunistic_controlled_offense_v1": {
         "target_trader": "opportunistic",
         "goal": "让机会腿减少后排乱试，顺风敢拿，逆风更快收手。",

@@ -2512,7 +2512,7 @@ def test_load_serving_bundle_fail_closed_on_signature_mismatch(tmp_path) -> None
 
 
 def test_load_serving_bundle_fail_closed_on_non_current_formal_observation_schema(tmp_path) -> None:
-    from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    from share.contracts.model_version_contracts import get_formal_rl_observation_schema_version
     from zservices.training import rl_serving_runtime as mod
 
     manifest_path = tmp_path / "runtime_data" / "training_runs" / "rl_trend_demo" / "manifest.json"
@@ -2559,11 +2559,35 @@ def test_load_serving_bundle_fail_closed_on_non_current_formal_observation_schem
 
     with pytest.raises(
         mod.TraderRlServingRuntimeError,
-        match=f"unsupported_formal_observation_schema_version:d1_observation_v9_sector13:expected={RL_OBSERVATION_SCHEMA_VERSION_FORMAL}",
+        match=(
+            "unsupported_formal_observation_schema_version:"
+            "d1_observation_v9_sector13:"
+            f"expected={get_formal_rl_observation_schema_version('trend')}"
+        ),
     ):
         mod._load_serving_bundle(
             trader_type="trend",
             registry_path=registry_path,
+        )
+
+
+def test_formal_serving_rejects_retired_v10_even_when_rollback_is_requested() -> None:
+    from share.contracts.model_version_contracts import get_formal_rl_observation_schema_version
+    from zservices.training import rl_serving_runtime as mod
+
+    with pytest.raises(
+        mod.TraderRlServingRuntimeError,
+        match=(
+            "unsupported_formal_observation_schema_version:"
+            "d1_observation_v10_3_raw_env_sector_facts:"
+            f"expected={get_formal_rl_observation_schema_version('trend')}"
+        ),
+    ):
+        mod._validate_formal_serving_observation_schema(
+            signature_summary={
+                "observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts"
+            },
+            trader_type="trend",
         )
 
 

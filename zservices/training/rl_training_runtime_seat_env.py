@@ -1484,6 +1484,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         turnover_value = 0.0
         slot_action_plans: JsonRows = [
             {
+                "symbol": "",
                 "slot_action_kind": "hold",
                 "target_bucket_id": None,
                 "current_position_ratio": 0.0,
@@ -1555,6 +1556,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                 slot_kind = "hold"
             if slot_idx < len(slot_action_plans):
                 slot_action_plans[slot_idx] = {
+                    "symbol": str(sym),
                     "slot_action_kind": str(slot_kind),
                     "target_bucket_id": target_bucket_id,
                     "current_position_ratio": float(current_position_ratio),

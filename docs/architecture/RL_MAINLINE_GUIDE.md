@@ -62,8 +62,8 @@
 - H3 扩大行为和 Team Gate 席位 / 风险硬线，都只能另开独立真钱工作流。
 - 旧流水追溯看 Git 历史、runtime JSON、正式 brief/review 和已落盘 reports；本文档不保存逐轮 Docker 命令和单次窗口数字。
 - 若说不清`谁生产、谁消费、谁受影响`，停止高影响编码。
-- `d1_observation_v11_global_market_env_candidate` 只压缩 v10.3 在 8 个 slot 重复的同日 16 个 raw MarketEnv facts，固定从第一个非补位 active slot 读取一次，维度由 597 降至 485。真实冻结输入已完成同日对齐审计与共同特征等价验证；普通 MLP 第一层的确定性权重折叠进一步证明，完整 8 槽输入上的 v10 action/value 可在浮点精度内迁移到 v11。因此 v11 是四席统一正式输入结构。opportunistic 已通过训练 challenger 晋级；stable、trend、explorer 采用一次性确定性冠军迁移，不再用 scratch seed 方差评价纯结构去重。迁移必须满足 `RL_TRAINING_GOVERNANCE.md` 的字段映射、真实输入、部分 slot 边界、serving、订单和 fair25d 全部等价要求，未通过前原 v10.3 冠军保持不变。
-- v11 的前提不是“字段来自同一市场表”，而是每个 active slot 在同一 `current_step` 真正处于同一交易日。训练侧已在 MarketEnv 接合点按真实市场日历统一各 slot：停牌/缺失日只前填过去已知价格用于估值，强制 `volume=0` 并复用既有可交易性检查阻断成交；不得后填、伪造价格或用未来缺失筛股。每次变更后须以冻结真实输入及确定性 seat 抽样复验同日一致。正式训练与 serving 接纳四席 v11 challenger，并继续接纳 registry 中现有或可回退的 v10.3 冠军；输入结构合法只解决版本兼容，模型是否晋级仍由同席公平比较决定。
+- `d1_observation_v11_global_market_env_candidate` 只压缩 v10.3 在 8 个 slot 重复的同日 16 个 raw MarketEnv facts，固定从第一个非补位 active slot 读取一次，维度由 597 降至 485。真实冻结输入已完成同日对齐审计与共同特征等价验证；普通 MLP 第一层的确定性权重折叠进一步证明，完整 8 槽输入上的 v10 action/value 可在浮点精度内迁移到 v11。2026-07-30 stable、trend、explorer 已完成一次性确定性冠军迁移，四席正式 registry、serving 和训练输入现已统一为 v11；104 份同源计划业务字段与 fair25d 指标完全等价。
+- v11 的前提不是“字段来自同一市场表”，而是每个 active slot 在同一 `current_step` 真正处于同一交易日。训练侧已在 MarketEnv 接合点按真实市场日历统一各 slot：停牌/缺失日只前填过去已知价格用于估值，强制 `volume=0` 并复用既有可交易性检查阻断成交；不得后填、伪造价格或用未来缺失筛股。每次变更后须以冻结真实输入及确定性 seat 抽样复验同日一致。v10.3 已退出正式 serving 白名单；源 artifact 只作历史审计，误写 registry 必须 fail-closed，不得自动或静默回退。
 - 若只是在补说明、补清单、补读板，却不能产生代码行为、消费者迁移、输入输出调整、配置契约切换或测试验证，停止扩写材料。
 - 若要删除共享字段，必须先证明所有正式消费者已迁移，且 `target_position / action_hint / orders / positions` 等无差异 fixture 通过。
 

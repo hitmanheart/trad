@@ -331,7 +331,7 @@
   - `历史基础 = d1_observation_v4`
   - `股性中间候选 = d1_observation_v5`
   - `缺陷历史 probe = d1_observation_v6_market4_probe（缺少 v5 的股性 5 维）`
-  - `当前正式 = d1_observation_v10_3_raw_env_sector_facts`
+  - `当前正式 = d1_observation_v11_global_market_env_candidate`；`d1_observation_v10_3_raw_env_sector_facts` 仅用于历史 artifact 解释
 
 - RL 新输入接入纪律
   - 只要新增 observation 字段，就必须同步：

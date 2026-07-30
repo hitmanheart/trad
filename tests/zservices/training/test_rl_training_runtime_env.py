@@ -386,6 +386,56 @@ def test_seat_portfolio_env_reports_reward_candidate_shaping_details() -> None:
     assert float(reward2) != 0.0
 
 
+def test_seat_portfolio_env_switches_new_entry_to_default_horizon_profile() -> None:
+    import numpy as np
+
+    df = build_env_market_frame(
+        close=np.asarray([10.0] * 25 + [10.5] * 5 + [11.0] * 15 + [11.5] * 40, dtype=float)
+    )
+    env = build_single_symbol_env(
+        df,
+        trader_id="trend_rl_trainer",
+        reward_mode="log_return",
+        reward_shaping_config={
+            "enabled": True,
+            "pack_id": "trend_entry_horizon_split_candidate_v1",
+            "multi_horizon_return_weights": {"h20": 1.0},
+            "new_entry_horizon_weights": {"h5": 1.0},
+            "retrace_penalty_coef": 0.0,
+        },
+    )
+
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    _obs1, _reward1, _terminated1, _truncated1, info1 = env.step(
+        np.asarray([1], dtype=int)
+    )
+    _obs2, _reward2, _terminated2, _truncated2, info2 = env.step(
+        np.asarray([1], dtype=int)
+    )
+
+    first_symbol = _as_dict(
+        _as_list(_as_dict(info1.get("reward_candidate_shaping") or {}).get("per_symbol") or [])[0]
+    )
+    second_symbol = _as_dict(
+        _as_list(_as_dict(info2.get("reward_candidate_shaping") or {}).get("per_symbol") or [])[0]
+    )
+    assert first_symbol["symbol"] == "000001.SZ"
+    assert first_symbol["horizon_profile"] == "new_entry"
+    assert first_symbol["horizon_weights"] == {
+        "h5": 1.0,
+        "h10": 0.0,
+        "h20": 0.0,
+        "h60": 0.0,
+    }
+    assert second_symbol["horizon_profile"] == "default"
+    assert second_symbol["horizon_weights"] == {
+        "h5": 0.0,
+        "h10": 0.0,
+        "h20": 1.0,
+        "h60": 0.0,
+    }
+
+
 def test_seat_portfolio_env_reward_candidate_shaping_supports_h60_and_false_reversal_penalty() -> None:
     import numpy as np
 
@@ -542,6 +592,108 @@ def test_reward_candidate_position_weighted_multi_horizon_return_preserves_defau
     assert _as_float(default_out["reward_adjustment"]) == pytest.approx(0.0)
     assert default_out == explicit_equal_out
     assert _as_float(position_weighted_out["reward_adjustment"]) == pytest.approx(-0.08)
+
+
+def test_reward_candidate_uses_short_horizon_only_for_aligned_new_entries() -> None:
+    future_prices = {
+        ("A", 5): 110.0,
+        ("A", 20): 140.0,
+        ("B", 5): 90.0,
+        ("B", 20): 120.0,
+    }
+
+    def _lookup_future_price_fn(*, symbol: str, current_step: int, horizon_days: int) -> float | None:
+        del current_step
+        return future_prices.get((symbol, horizon_days))
+
+    config = {
+        "enabled": True,
+        "multi_horizon_return_weights": {"h20": 1.0},
+        "new_entry_horizon_weights": {"h5": 1.0},
+        "retrace_penalty_coef": 0.0,
+    }
+    views = [
+        {"symbol": "A", "shares": 1.0, "current_price": 100.0},
+        {"symbol": "B", "shares": 1.0, "current_price": 100.0},
+    ]
+    plans = [
+        {
+            "symbol": "A",
+            "current_position_ratio": 0.0,
+            "target_position_ratio": 0.2,
+        },
+        {
+            "symbol": "B",
+            "current_position_ratio": 0.2,
+            "target_position_ratio": 0.2,
+        },
+    ]
+
+    out = build_reward_candidate_shaping(
+        reward_shaping_config=config,
+        current_step=1,
+        symbol_views=views,
+        slot_action_plans=plans,
+        lookup_future_price_fn=_lookup_future_price_fn,
+    )
+
+    assert _as_float(out["reward_adjustment"]) == pytest.approx(0.15)
+    per_symbol = {
+        str(item.get("symbol")): _as_dict(item)
+        for item in _as_list(out.get("per_symbol") or [])
+        if isinstance(item, dict)
+    }
+    assert per_symbol["A"]["horizon_profile"] == "new_entry"
+    assert per_symbol["A"]["horizon_weights"] == {
+        "h5": 1.0,
+        "h10": 0.0,
+        "h20": 0.0,
+        "h60": 0.0,
+    }
+    assert per_symbol["B"]["horizon_profile"] == "default"
+    assert per_symbol["B"]["horizon_weights"] == {
+        "h5": 0.0,
+        "h10": 0.0,
+        "h20": 1.0,
+        "h60": 0.0,
+    }
+
+
+def test_reward_candidate_new_entry_horizon_falls_back_when_symbol_cannot_align() -> None:
+    def _lookup_future_price_fn(*, symbol: str, current_step: int, horizon_days: int) -> float | None:
+        del symbol, current_step
+        return 110.0 if horizon_days == 5 else 120.0 if horizon_days == 20 else None
+
+    common = {
+        "enabled": True,
+        "multi_horizon_return_weights": {"h20": 1.0},
+        "retrace_penalty_coef": 0.0,
+    }
+    views = [{"symbol": "A", "shares": 1.0, "current_price": 100.0}]
+    baseline = build_reward_candidate_shaping(
+        reward_shaping_config=common,
+        current_step=1,
+        symbol_views=views,
+        lookup_future_price_fn=_lookup_future_price_fn,
+    )
+    unaligned = build_reward_candidate_shaping(
+        reward_shaping_config={**common, "new_entry_horizon_weights": {"h5": 1.0}},
+        current_step=1,
+        symbol_views=views,
+        slot_action_plans=[
+            {
+                "current_position_ratio": 0.0,
+                "target_position_ratio": 0.2,
+            }
+        ],
+        lookup_future_price_fn=_lookup_future_price_fn,
+    )
+
+    assert _as_float(unaligned["reward_adjustment"]) == pytest.approx(
+        _as_float(baseline["reward_adjustment"])
+    )
+    symbol_summary = _as_dict(_as_list(unaligned.get("per_symbol") or [])[0])
+    assert symbol_summary["horizon_profile"] == "default"
 
 
 def test_reward_candidate_position_weighted_multi_horizon_return_handles_equal_values_cash_and_bad_mode() -> None:

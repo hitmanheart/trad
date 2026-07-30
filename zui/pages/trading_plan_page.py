@@ -709,8 +709,20 @@ def _build_trader_weight_rows(
     weights_raw: JsonDict,
     *,
     performance_by_trader: JsonDict | None = None,
+    performance_unavailable_reason: str = "",
 ) -> JsonRows:
     performance = performance_by_trader if isinstance(performance_by_trader, dict) else {}
+    unavailable_hint = {
+        "research_fair25d_current_incumbents_fingerprint_mismatch": (
+            "当前冠军已变化，等待fair25d重建"
+        ),
+        "research_fair25d_current_incumbents_fingerprint_unavailable": (
+            "当前冠军指纹不可用，等待fair25d重建"
+        ),
+    }.get(
+        str(performance_unavailable_reason or "").strip(),
+        "当前fair25d证据不可用",
+    )
     rows: JsonRows = []
     for trader in _EXPECTED_TRADER_TYPES:
         weight = _to_float_or_none(weights_raw.get(trader))
@@ -808,6 +820,19 @@ def _build_trader_weight_rows(
                     "候选机会边界(H5)": opportunity_label,
                     "机会捕获": _format_ratio_metric(opportunity_capture),
                     "训练提醒": training_reminder,
+                }
+            )
+        elif performance_unavailable_reason:
+            row.update(
+                {
+                    "25d收益": "-",
+                    "25d回撤": "-",
+                    "25d胜率": "-",
+                    "25d交易数": None,
+                    "评估状态": unavailable_hint,
+                    "候选机会边界(H5)": "-",
+                    "机会捕获": "-",
+                    "训练提醒": "证据不可用：暂不判断",
                 }
             )
         rows.append(row)
@@ -1052,9 +1077,18 @@ def _load_latest_arbitration_weight_snapshot() -> JsonDict:
         as_of_date=str(payload.get("as_of_date") or payload.get("window_end") or "")
     )
     performance_by_trader = _as_dict(fair25d.get("by_trader"))
+    performance_unavailable_reason = (
+        str(fair25d.get("reason") or "")
+        if str(fair25d.get("status") or "") != "ok"
+        else ""
+    )
     return {
         "weights": weights,
-        "rows": _build_trader_weight_rows(weights, performance_by_trader=performance_by_trader),
+        "rows": _build_trader_weight_rows(
+            weights,
+            performance_by_trader=performance_by_trader,
+            performance_unavailable_reason=performance_unavailable_reason,
+        ),
         "mode": str(payload.get("mode") or ""),
         "mode_label": _humanize_team_weight_source_mode(payload.get("mode")),
         "as_of_date": str(payload.get("as_of_date") or ""),

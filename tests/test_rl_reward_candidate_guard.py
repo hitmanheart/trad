@@ -163,6 +163,27 @@ def test_trend_continuity_reward_candidate_still_requires_regression() -> None:
         raise AssertionError("trend continuity reward_candidate pack should remain regression-only")
 
 
+def test_trend_entry_horizon_split_candidate_still_requires_regression() -> None:
+    module = _load_runner_module()
+    sched = {
+        "trend": {
+            "optimization_lane": "reward_candidate",
+            "optimization_pack_id": "trend_entry_horizon_split_candidate_v1",
+        }
+    }
+    try:
+        module._validate_selected_schedule_entries_for_mode(
+            sched=sched,
+            traders=["trend"],
+            mode="formal",
+            dry_run=False,
+        )
+    except ValueError as exc:
+        assert "reward_candidate_requires_regression_mode" in str(exc)
+    else:
+        raise AssertionError("trend entry horizon candidate should remain regression-only")
+
+
 def test_opportunistic_position_weighted_reward_candidate_still_requires_regression() -> None:
     module = _load_runner_module()
     sched = {

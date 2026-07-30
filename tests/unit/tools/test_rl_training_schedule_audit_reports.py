@@ -35,6 +35,21 @@ def test_build_reward_candidate_pack_summary_marks_formalized_pack_as_formal_def
     assert "已批准并并入正式默认训练入口" in str(out["summary_line"])
 
 
+def test_build_reward_candidate_pack_summary_recognizes_trend_entry_horizon_candidate() -> None:
+    out = _build_reward_candidate_pack_summary(
+        manifest_meta={
+            "optimization_lane": "reward_candidate",
+            "optimization_pack_id": "trend_entry_horizon_split_candidate_v1",
+        },
+        trader_type="trend",
+    )
+
+    assert out is not None
+    assert out["status"] == "preset_registered"
+    assert out["primary_knobs"] == ["new_entry_horizon_weights"]
+    assert "先买对" in str(out["summary_line"])
+
+
 def test_build_training_preflight_summary_uses_market_env_status_ready_when_ready_flag_absent() -> None:
     out = _build_training_preflight_summary(
         {
