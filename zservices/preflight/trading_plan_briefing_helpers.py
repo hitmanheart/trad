@@ -19,6 +19,8 @@ JsonDict = dict[str, object]
 RUNTIME_ROOT = Path("runtime_data")
 RUNTIME_REVIEW_DIR = "review"
 STOCK_SELECTION_HISTORY_DIR = "stock_selection_history"
+
+
 def _safe_dict(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
@@ -51,42 +53,6 @@ def _float_or_zero(value: object) -> float:
         return float(value)
     except (TypeError, ValueError, OverflowError):
         return 0.0
-
-
-def build_upstream_selection_repair_priority_summary(rootcause: JsonDict | None) -> JsonDict:
-    quality_section = _safe_dict(_safe_dict(rootcause).get("quality_section"))
-    priority = _safe_dict(quality_section.get("upstream_selection_repair_priority"))
-    if priority:
-        rows = _safe_list(priority.get("priority_rows"))
-        return {
-            "status": str(priority.get("status") or "ready"),
-            "summary_line": str(priority.get("summary_line") or ""),
-            "priority_rule": str(priority.get("priority_rule") or ""),
-            "priority_rows": [
-                {
-                    "trader_type": str(row.get("trader_type") or ""),
-                    "priority_tier": str(row.get("priority_tier") or ""),
-                    "blocking_horizons": _safe_list(row.get("blocking_horizons")),
-                    "tail_negative_signal_count": int(row.get("tail_negative_signal_count") or 0),
-                    "tail_negative_weeks": int(row.get("tail_negative_weeks") or 0),
-                    "avg_tail_cand_minus_eq_ret": row.get("avg_tail_cand_minus_eq_ret"),
-                    "weighted_top10_avg_return": row.get("weighted_top10_avg_return"),
-                    "weighted_rank_ic_mean": row.get("weighted_rank_ic_mean"),
-                    "money_first_status": str(row.get("money_first_status") or ""),
-                    "reason": str(row.get("reason") or ""),
-                    "next_focus": str(row.get("next_focus") or ""),
-                    "best_regime_hint": _safe_dict(row.get("best_regime_hint")),
-                }
-                for row in rows[:4]
-                if isinstance(row, dict)
-            ],
-        }
-    return {
-        "status": "missing",
-        "summary_line": "缺少 upstream selection repair priority。",
-        "priority_rule": "",
-        "priority_rows": [],
-    }
 
 
 def load_runtime_artifact_snapshot(

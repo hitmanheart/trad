@@ -168,11 +168,19 @@ class ExecutableOrdersDiagnostics(TypedDict, total=False):
     cash_before: float | None
     cash_after: float | None
     decision_value: float
+    decision_value_source: str
+    decision_value_seat_id: str
     buy_order_count: int
     sell_order_count: int
     buy_value_total: float
     sell_value_total: float
     transaction_cost_estimate_total: float
+
+
+class _ExplicitSeatPlanningContext(TypedDict):
+    seat_id: str
+    decision_value: float
+    deployable_cash: float
 
 
 def _safe_float(value: object) -> float | None:
@@ -182,6 +190,43 @@ def _safe_float(value: object) -> float | None:
         return float(value)
     except (TypeError, ValueError, OverflowError):
         return None
+
+
+def _resolve_explicit_seat_planning_context(
+    *,
+    signals: Mapping[str, Mapping[str, object]],
+    seat_state_snapshot: Mapping[str, object] | None,
+) -> _ExplicitSeatPlanningContext | None:
+    snapshot = seat_state_snapshot if isinstance(seat_state_snapshot, Mapping) else {}
+    seats = _dict_or_empty(snapshot.get("seats"))
+    signal_seat_ids = {
+        str(row.get("seat_id") or row.get("owner_trader") or "").strip()
+        for row in signals.values()
+        if isinstance(row, Mapping)
+        and str(row.get("seat_id") or row.get("owner_trader") or "").strip()
+    }
+    if len(signal_seat_ids) != 1:
+        return None
+    seat_id = next(iter(signal_seat_ids))
+    seat = _dict_or_empty(seats.get(seat_id))
+    scale = _safe_float(seat.get("seat_to_account_position_scale"))
+    feature_snapshot = _dict_or_empty(seat.get("feature_snapshot"))
+    seat_capital = _safe_float(feature_snapshot.get("total_capital_estimate"))
+    deployable_cash = _safe_float(seat.get("deployable_cash"))
+    if (
+        scale is None
+        or not 0.0 < scale <= 1.0
+        or seat_capital is None
+        or seat_capital <= 0.0
+        or deployable_cash is None
+        or deployable_cash < 0.0
+    ):
+        return None
+    return {
+        "seat_id": str(seat_id),
+        "decision_value": float(seat_capital / scale),
+        "deployable_cash": float(deployable_cash),
+    }
 
 
 def _build_seat_budget_state(
@@ -444,6 +489,10 @@ def _build_executable_orders_from_signals(
     if dm is None:
         diag["reason"] = "data_manager_missing"
         return [], cast(ExecutableOrdersDiagnostics, diag)
+    explicit_seat_context = _resolve_explicit_seat_planning_context(
+        signals=signals,
+        seat_state_snapshot=seat_state_snapshot,
+    )
 
     # Build latest market snapshot for symbols we may trade (signals + current holdings).
     syms: list[str] = dedup_keep_order(
@@ -464,13 +513,21 @@ def _build_executable_orders_from_signals(
     # Portfolio adapter: shares-based holdings, used for sell/buy difference.
     # IMPORTANT: do not use truthiness-based defaults for numeric cash/total_value.
     # `0.0` is a valid state and must not be replaced by cfg.total_value_default.
-    init_total_value = portfolio.get("total_value")
+    init_total_value = (
+        explicit_seat_context["decision_value"]
+        if explicit_seat_context is not None
+        else portfolio.get("total_value")
+    )
     if init_total_value is None:
         init_total_value = cfg.total_value_default
     pt = PaperTradingPortfolio(
         initial_capital=_safe_float_default(init_total_value, float(cfg.total_value_default))
     )
-    cash_value = portfolio.get("cash")
+    cash_value = (
+        explicit_seat_context["deployable_cash"]
+        if explicit_seat_context is not None
+        else portfolio.get("cash")
+    )
     if cash_value is None:
         cash_value = cfg.total_value_default
     try:
@@ -756,10 +813,16 @@ def _build_executable_orders_from_signals(
     # Generate orders sequentially (sell then buy), simulating fills so buys can use cash
     # released from sells. This avoids "signals exist but zero orders" when cash is low
     # but holdings are available to rotate.
-    try:
-        decision_value = float(converter._get_decision_value(pt, latest_market_data))  # noqa: SLF001
-    except (AttributeError, TypeError, ValueError, OverflowError):
-        decision_value = 0.0
+    if explicit_seat_context is not None:
+        decision_value = float(explicit_seat_context["decision_value"])
+        diag["decision_value_source"] = "explicit_equal_seat_capital_div_position_scale"
+        diag["decision_value_seat_id"] = str(explicit_seat_context["seat_id"])
+    else:
+        try:
+            decision_value = float(converter._get_decision_value(pt, latest_market_data))  # noqa: SLF001
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            decision_value = 0.0
+        diag["decision_value_source"] = "portfolio_cash_plus_visible_holdings"
     if decision_value <= 0.0:
         # Fallback: still allow sell-to-zero orders based on current holdings.
         try:

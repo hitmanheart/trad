@@ -199,10 +199,6 @@ __all__ = [
     '_build_factor_matrix_rebuild_success_result',
     '_build_recent_success_index_entry',
     '_update_recent_success_index',
-    '_priority_repair_trader_summary',
-    '_collect_priority_repair_summary_groups',
-    '_append_priority_repair_summary_part',
-    '_build_priority_repair_summary_line',
     '_run_stock_selector_quality_repair_with_hooks',
     '_persist_selector_quality_repair_report',
     '_build_selector_quality_repair_report',
@@ -1241,110 +1237,6 @@ def _extract_topk_payload_by_horizon(
         _dict_child(topk_map, horizon),
         _dict_child(decile_map, horizon),
     )
-
-
-def _priority_repair_trader_summary(rows: list[dict[str, Any]]) -> str:
-    return "/".join(
-        str(item.get("trader_type") or "")
-        for item in rows
-        if str(item.get("trader_type") or "")
-    )
-
-
-def _collect_priority_repair_summary_groups(
-    recommendations: list[dict[str, Any]],
-) -> dict[str, list[dict[str, Any]]]:
-    return {
-        "ready": [item for item in recommendations if item.get("recommendation_status") == "ready_to_run"],
-        "redesign": [
-            item
-            for item in recommendations
-            if item.get("recommendation_status") == "pending_review_negative_do_not_adopt"
-        ],
-        "pending_review": [item for item in recommendations if item.get("recommendation_status") == "pending_review"],
-        "positive_review": [
-            item
-            for item in recommendations
-            if item.get("recommendation_status") == "pending_review_positive_needs_adopt_review"
-        ],
-        "production_candidate": [
-            item
-            for item in recommendations
-            if item.get("recommendation_status") == "positive_ready_for_production_candidate"
-        ],
-        "weak_observe": [
-            item
-            for item in recommendations
-            if item.get("recommendation_status") == "label_domain_evidence_weak_observe"
-        ],
-        "insufficient": [
-            item
-            for item in recommendations
-            if item.get("recommendation_status") == "old_pending_evidence_insufficient"
-        ],
-        "old_scope_insufficient": [
-            item
-            for item in recommendations
-            if item.get("old_scope_evidence_status") == "old_pending_evidence_insufficient"
-        ],
-        "active": [
-            item
-            for item in recommendations
-            if item.get("recommendation_status") == "already_active_in_production"
-        ],
-    }
-
-
-def _append_priority_repair_summary_part(
-    summary_parts: list[str],
-    *,
-    label: str,
-    rows: list[dict[str, Any]],
-) -> None:
-    if rows:
-        summary_parts.append(f"{label}={_priority_repair_trader_summary(rows)}")
-
-
-def _build_priority_repair_summary_line(recommendations: list[dict[str, Any]]) -> str:
-    summary_groups = _collect_priority_repair_summary_groups(recommendations)
-    summary_parts: list[str] = []
-
-    summary_entries = [
-        ("建议先跑", summary_groups["ready"]),
-        ("旧方案为负需新设计", summary_groups["redesign"]),
-        (
-            "标签新方案待复核",
-            [
-                item
-                for item in summary_groups["redesign"]
-                if str(item.get("alternative_label_domain_experiment") or "").strip()
-            ],
-        ),
-        (
-            "研究标签新方案待复核",
-            [
-                item
-                for item in summary_groups["redesign"]
-                if str(item.get("research_label_domain_experiment") or "").strip()
-            ],
-        ),
-        ("正向待adopt复核", summary_groups["positive_review"]),
-        ("正向可进生产候选", summary_groups["production_candidate"]),
-        ("弱证据观察", summary_groups["weak_observe"]),
-    ]
-    if summary_groups["insufficient"]:
-        summary_entries.append(("旧证据不足", summary_groups["insufficient"]))
-    elif summary_groups["old_scope_insufficient"]:
-        summary_entries.append(("旧scope证据不足", summary_groups["old_scope_insufficient"]))
-    summary_entries.extend(
-        [
-            ("待复核", summary_groups["pending_review"]),
-            ("已进生产", summary_groups["active"]),
-        ]
-    )
-    for label, rows in summary_entries:
-        _append_priority_repair_summary_part(summary_parts, label=label, rows=rows)
-    return "；".join(summary_parts) if summary_parts else "缺少 rootcause priority 或 factor matrix，暂时无法生成正式下一轮修复计划。"
 
 
 _TRADER_WINDOW_WEIGHTS: dict[str, dict[str, float]] = {
@@ -3494,7 +3386,7 @@ def _resolve_research_lgbm_exact_split(
         raise ValueError("research_lgbm_split_no_eligible_snapshot_days")
 
     formal_context = _build_lgbm_ranker_formal_context()
-    entry_delay_days = int(formal_context.get("entry_delay_days") or 1)
+    entry_delay_days = _int_or_none(formal_context.get("entry_delay_days")) or 1
     trader_horizons = _as_dict(formal_context.get("trader_horizon_days"))
     raw_overrides = dict(label_spec_overrides_by_trader or {})
     label_maturity_horizons: dict[str, int] = {}

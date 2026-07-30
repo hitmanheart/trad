@@ -580,11 +580,33 @@ def build_team_seat_budget_snapshot(
         if any(str(sym) in crowded_theme_symbols for sym in seat_symbol_union):
             constraints.append("theme_crowding")
 
-        seat_budget_value = float(total_value * seat_nav_target_ratio) if total_value is not None else None
-        deployable_cash_limit_value = 0.0 if status == "frozen" else (seat_budget_value if seat_budget_value is not None else None)
         current_cash = _to_float(seat_row.get("cash"), 0.0) if seat_row else 0.0
         current_reserved_cash = _to_float(seat_row.get("reserved_cash"), 0.0) if seat_row else 0.0
         current_deployable_cash = _to_float(seat_row.get("deployable_cash"), 0.0) if seat_row else 0.0
+        seat_budget_value: float | None
+        if (
+            str(getattr(cfg, "evaluation_seat_allocation_mode", "production") or "production")
+            == "equal_seat"
+            and seat_row
+        ):
+            position_cost_value = sum(
+                max(0.0, _to_float(position_row.get("shares_total"), 0.0))
+                * max(0.0, _to_float(position_row.get("avg_cost"), 0.0))
+                for position_row in positions.values()
+                if isinstance(position_row, Mapping)
+            )
+            seat_budget_value = float(
+                max(0.0, current_cash + current_reserved_cash + position_cost_value)
+            )
+        else:
+            seat_budget_value = (
+                float(total_value * seat_nav_target_ratio) if total_value is not None else None
+            )
+        deployable_cash_limit_value = (
+            0.0
+            if status == "frozen"
+            else (seat_budget_value if seat_budget_value is not None else None)
+        )
 
         seat_perf = _dict_at(performance_evidence, "by_trader").get(str(seat_id))
         status_reason = str(constraints[0] if constraints else "equal_weight_hard_limits")

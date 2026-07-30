@@ -658,9 +658,13 @@ def test_facade_facts_helpers_keep_json_like_contracts() -> None:
         diagnostics=MappingProxyType(
             {
                 "team_seat_budget": {
+                    "arbitration_weights": {
+                        "evaluation_seat_allocation_mode": "equal_seat",
+                    },
                     "seats": {
                         "stable": {
                             "status": "active",
+                            "nav_target_ratio": 0.225,
                             "deployable_cash": 1000.0,
                             "reserved_cash": 0.0,
                             "performance_evidence": {"status": "ok"},
@@ -687,6 +691,7 @@ def test_facade_facts_helpers_keep_json_like_contracts() -> None:
     seats = _object_dict(seat_snapshot.get("seats"))
     stable = _object_dict(seats.get("stable"))
     assert stable["status"] == "active"
+    assert stable["seat_to_account_position_scale"] == pytest.approx(0.225)
 
     weights, weights_diag = svc.load_trader_weights_from_offline_eval(
         cfg=svc.TradingPlanGenerationConfig(enable_offline_eval_weights=False),
@@ -762,107 +767,6 @@ def test_attach_seat_ownership_summary_diagnostic_keeps_existing_summary() -> No
     assert diagnostics_with_existing["seat_ownership_summary"] == {"seat_count": 9}
     assert len(calls) == 1
     assert gen._attach_seat_ownership_summary_diagnostic is diag.attach_seat_ownership_summary_diagnostic
-
-
-@pytest.mark.skip(reason="retired H2/H3 stage-card callbacks are no longer part of the contract")
-def test_attach_governed_artifact_facts_only_diagnostics_keeps_shell_contract() -> None:
-    from types import SimpleNamespace
-
-    from zservices.trading.trading_plan_generation_service_modules import (
-        trading_plan_generation_service_generate as gen,
-        trading_plan_generation_service_team_diagnostics as diag,
-    )
-
-    calls: dict[str, object] = {}
-
-    def _same_direction(*, signals_list: list[dict[str, object]], trader_type: str):
-        calls["same_direction"] = {"signals": list(signals_list), "trader_type": trader_type}
-        return [dict(row, same_direction=True) for row in signals_list], {"enabled": True}
-
-    def _h3_handoff(*, signals_list: list[dict[str, object]]):
-        calls["h3_handoff"] = {"signals": list(signals_list)}
-        return [dict(row, h3=True) for row in signals_list], {"mode": "no_behavior_delta_owner_handoff"}
-
-    def _seat_summary(signals_list: list[dict[str, object]]) -> dict[str, object]:
-        calls["seat_summary"] = list(signals_list)
-        return {"seat_count": len(signals_list)}
-
-    out = gen._attach_governed_artifact_facts_only_diagnostics(
-        plan_diagnostics={"status": "ready"},
-        gov_signals={
-            "000001.SZ": {"target_position": 0.1},
-            "000002.SZ": {"target_position": 0.2},
-        },
-        gov_exec_diag={"status": "ready", "order_count": 2},
-        trader_type="stable",
-        cfg=SimpleNamespace(),
-        attach_held_action_same_direction_assist_to_signals=_same_direction,
-        attach_held_action_h3_formal_owner_handoff_to_signals=_h3_handoff,
-        build_seat_ownership_summary_from_signals_list=_seat_summary,
-    )
-
-    assert gen._attach_governed_artifact_facts_only_diagnostics is (
-        diag.attach_governed_artifact_facts_only_diagnostics
-    )
-    assert [row["symbol"] for row in out["signals_list"]] == ["000001.SZ", "000002.SZ"]
-    assert out["signals_list"][0]["same_direction"] is True
-    assert out["signals_list"][0]["h3"] is True
-    assert out["plan_diagnostics"]["status"] == "ready"
-    assert out["plan_diagnostics"]["held_action_same_direction_assist"] == {"enabled": True}
-    assert out["plan_diagnostics"]["held_action_h3_formal_owner_handoff"] == {
-        "mode": "no_behavior_delta_owner_handoff"
-    }
-    assert out["plan_diagnostics"]["seat_ownership_summary"] == {"seat_count": 2}
-    assert out["plan_diagnostics"]["executable_orders"] == {"status": "ready", "order_count": 2}
-    assert out["plan_diagnostics"]["governed"] is True
-    assert calls["same_direction"] == {
-        "signals": [
-            {"symbol": "000001.SZ", "target_position": 0.1},
-            {"symbol": "000002.SZ", "target_position": 0.2},
-        ],
-        "trader_type": "stable",
-    }
-    assert calls["h3_handoff"] == {
-        "signals": [
-            {"symbol": "000001.SZ", "target_position": 0.1, "same_direction": True},
-            {"symbol": "000002.SZ", "target_position": 0.2, "same_direction": True},
-        ],
-    }
-
-
-@pytest.mark.skip(reason="retired H2/H3 stage-card callbacks are no longer part of the contract")
-def test_attach_governed_artifact_facts_only_diagnostics_keeps_existing_seat_summary() -> None:
-    from types import SimpleNamespace
-
-    from zservices.trading.trading_plan_generation_service_modules import (
-        trading_plan_generation_service_generate as gen,
-    )
-
-    calls: list[object] = []
-
-    def _same_direction(*, signals_list: list[dict[str, object]], trader_type: str):
-        return list(signals_list), {}
-
-    def _h3_handoff(*, signals_list: list[dict[str, object]]):
-        return list(signals_list), {}
-
-    def _seat_summary(signals_list: list[dict[str, object]]) -> dict[str, object]:
-        calls.append(list(signals_list))
-        return {"seat_count": 1}
-
-    out = gen._attach_governed_artifact_facts_only_diagnostics(
-        plan_diagnostics={"seat_ownership_summary": {"seat_count": 9}},
-        gov_signals={"000001.SZ": {"target_position": 0.1}},
-        gov_exec_diag={"status": "ready"},
-        trader_type=None,
-        cfg=SimpleNamespace(),
-        attach_held_action_same_direction_assist_to_signals=_same_direction,
-        attach_held_action_h3_formal_owner_handoff_to_signals=_h3_handoff,
-        build_seat_ownership_summary_from_signals_list=_seat_summary,
-    )
-
-    assert out["plan_diagnostics"]["seat_ownership_summary"] == {"seat_count": 9}
-    assert calls == []
 
 
 def test_build_team_account_exposure_error_diagnostic_keeps_contract() -> None:
@@ -1551,80 +1455,6 @@ def test_team_signal_homogeneity_and_contribution_summary_keep_readout_contract(
         chosen=[],
         weights_by_trader={"stable": 0.6},
     ) == {"facts_only": True, "reason": "no_chosen_symbols"}
-
-
-@pytest.mark.skip(reason="retired H2/H3 stage-card callbacks are no longer part of the contract")
-def test_attach_post_plan_facts_only_diagnostics_keeps_shell_contract() -> None:
-    from zservices.trading.trading_plan_generation_service_modules import (
-        trading_plan_generation_service_generate as gen,
-        trading_plan_generation_service_team_diagnostics as diag,
-    )
-
-    cfg = type("Cfg", (), {})()
-
-    def _same_direction(**kwargs: object) -> tuple[list[dict[str, object]], dict[str, object]]:
-        rows = _object_list(kwargs["signals_list"])
-        rows.append({"symbol": "000002.SZ", "held_action": "assist"})
-        return rows, {"enabled": True}
-
-    def _h3_handoff(**kwargs: object) -> tuple[list[dict[str, object]], dict[str, object]]:
-        return _object_list(kwargs["signals_list"]), {"mode": "no_behavior_delta_owner_handoff"}
-
-    def _seat_summary(rows: list[dict[str, object]]) -> dict[str, object]:
-        return {"seat_count": len(rows)}
-
-    def _trade_gate(**kwargs: object) -> dict[str, object]:
-        return {"gate_version_id": "gate_v0", "kwargs": dict(kwargs)}
-
-    out = gen._attach_post_plan_facts_only_diagnostics(
-        plan_diagnostics={"status": "ready"},
-        signals={"000001.SZ": {"target_position": 0.1}},
-        trading_plan={"orders": [{"symbol": "000001.SZ"}], "status": "success"},
-        account_config=None,
-        trader_type=None,
-        as_of_date="2026-01-02",
-        trader_types=["stable"],
-        cfg=cfg,
-        risk_hard_limits={"status": "ok", "evidence": {"thresholds": {"max_position_size": 0.2}}},
-        generation_limits_diag={"status": "ready"},
-        market_env_evidence={"bucket": "normal"},
-        market_env_trader_suggestions={"stable": {"cap_factor": 1.0}},
-        market_env_cap_factor=0.8,
-        shares_by_symbol={"000003.SZ": 100},
-        symbols_for_orders=["000004.SZ"],
-        data_manager=object(),
-        lookback_days=20,
-        attach_held_action_same_direction_assist_to_signals=_same_direction,
-        attach_held_action_h3_formal_owner_handoff_to_signals=_h3_handoff,
-        build_seat_ownership_summary_from_signals_list=_seat_summary,
-        build_trade_gate_fact=_trade_gate,
-        build_signals_summary=lambda signals: {"symbol_count": len(signals)},
-        build_plan_summary=lambda plan: {"status": plan.get("status")},
-        dedup_keep_order_func=lambda rows: list(dict.fromkeys(rows)),
-        compute_local_ohlcv_freshness=lambda **kwargs: {"status": "success", "symbols": kwargs["symbols"]},
-        compute_local_volatility_evidence=lambda **kwargs: {
-            "status": "success",
-            "symbol_count": len(kwargs["symbols"]),
-        },
-    )
-
-    assert gen._attach_post_plan_facts_only_diagnostics is diag.attach_post_plan_facts_only_diagnostics
-    assert out["signals_list"] == [
-        {"symbol": "000001.SZ", "target_position": 0.1},
-        {"symbol": "000002.SZ", "held_action": "assist"},
-    ]
-    diagnostics = out["plan_diagnostics"]
-    assert diagnostics["held_action_same_direction_assist"] == {"enabled": True}
-    assert diagnostics["held_action_h3_formal_owner_handoff"] == {
-        "mode": "no_behavior_delta_owner_handoff"
-    }
-    assert diagnostics["seat_ownership_summary"] == {"seat_count": 2}
-    assert diagnostics["trade_gate"]["gate_version_id"] == "gate_v0"
-    assert diagnostics["generation_limits"] == {"status": "ready"}
-    assert diagnostics["risk_recommendations"]["effective_max_position_size_after_cap"] == 0.16000000000000003
-    assert diagnostics["data_freshness"]["status"] == "success"
-    assert diagnostics["position_sizing_preview"] == {"status": "success", "symbol_count": 1}
-    assert out["trade_gate"]["kwargs"]["selected_symbols"] == ["000001.SZ"]
 
 
 def test_build_official_full_plan_keeps_shell_contract() -> None:

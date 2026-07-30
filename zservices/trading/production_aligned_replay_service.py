@@ -2281,6 +2281,11 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                 profit_diag = generate_profit_path_diagnostics(
                     scene_type="production_aligned_replay",
                     scene_path=out_last_path,
+                    artifact_scope=(
+                        "production_aligned_replay"
+                        if runtime_channel == DEFAULT_RUNTIME_CHANNEL
+                        else f"production_aligned_replay__{runtime_channel}"
+                    ),
                     write=True,
                     write_global_last=(runtime_channel == DEFAULT_RUNTIME_CHANNEL),
                 )

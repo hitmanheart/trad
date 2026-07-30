@@ -17,6 +17,7 @@ from share.contracts.model_version_contracts import (
 from tools.run_rl_training_from_schedule import (
     _build_curriculum_window_design_preflight,
     _build_frozen_optuna_handoff_block,
+    _build_parser,
     _build_prewarm_trader_symbol_inputs,
     _build_research_action_space_override_block,
     _build_stock_selection_quality_quickcheck,
@@ -52,6 +53,39 @@ def _build_args(**overrides: object) -> Namespace:
     }
     payload.update(overrides)
     return Namespace(**payload)
+
+
+def test_parser_does_not_override_schedule_observation_schema_with_compat_profile() -> None:
+    args = _build_parser().parse_args([])
+
+    assert args.observation_profile == ""
+
+
+def test_build_trader_plan_context_uses_schedule_v11_without_alias_conflict() -> None:
+    args = _build_args(observation_profile="")
+    cfg = {
+        "window_days": 80,
+        "formal_repeat_runs": 1,
+        "repeat_seed_stride": 1,
+        "formal_repeat_selection_mode": "same_pool",
+        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
+        "stage1_timesteps": 50000,
+        "stage2_timesteps": 20000,
+    }
+
+    meta, _planned, _repeat_plan = _build_trader_plan_context(
+        trader_type="opportunistic",
+        cfg=cfg,
+        args=args,
+        mode="smoke",
+        batch_id="batch_v11_alias",
+        as_of_date="2026-07-28",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["observation_schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE
+    assert meta["observation_profile"] == RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE
 
 
 def test_frozen_optuna_handoff_binds_verified_current_candidate_pool(tmp_path: Path, monkeypatch) -> None:

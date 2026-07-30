@@ -356,6 +356,35 @@ def _resolve_formal_reference_trading_days(*, as_of_date: str, horizon_days: int
     return selected
 
 
+def _resolve_formal_reference_replay_trading_days(
+    *,
+    evaluation_trading_days: Sequence[str],
+) -> list[str]:
+    evaluation_days = [str(item).strip() for item in evaluation_trading_days if str(item).strip()]
+    if len(evaluation_days) != 25 or evaluation_days != sorted(set(evaluation_days)):
+        return []
+    resolved = _resolve_formal_reference_trading_days(
+        as_of_date=evaluation_days[-1],
+        horizon_days=26,
+    )
+    if len(resolved) == 26 and resolved[1:] == evaluation_days:
+        return resolved
+
+    try:
+        first_evaluation_day = date.fromisoformat(evaluation_days[0])
+    except ValueError:
+        return []
+    for offset in range(1, 11):
+        candidate = (first_evaluation_day - timedelta(days=offset)).isoformat()
+        previous = _resolve_formal_reference_trading_days(
+            as_of_date=candidate,
+            horizon_days=1,
+        )
+        if previous == [candidate]:
+            return [candidate, *evaluation_days]
+    return []
+
+
 def _account_snapshot_root_has_days(*, account_snapshot_root: str, trading_days: Sequence[str]) -> bool:
     root_text = str(account_snapshot_root or "").strip()
     required_days = [str(item).strip() for item in trading_days if str(item).strip()]
@@ -772,8 +801,10 @@ def _build_formal_reference_eval_sidecar_contract(
     current_registry_payload = _read_json_dict(current_registry_path)
     sidecar_dir = run_dir / "formal_reference_eval"
     run_channel_suffix = hashlib.sha256(str(run_id).encode("utf-8")).hexdigest()[:8]
+    # Keep room for the paired ``_incumbent`` suffix before replay normalizes
+    # channels to 64 characters.  The run digest preserves cross-run identity.
     runtime_channel = (
-        f"research_formal_reference_{str(trader_type)[:12]}_{str(run_id)[:16]}_{run_channel_suffix}"
+        f"research_formal_ref_{str(trader_type)[:8]}_{str(run_id)[:12]}_{run_channel_suffix}"
     )
     request_path = sidecar_dir / "formal_reference_eval_request.json"
     incumbent_registry_override_path = sidecar_dir / "incumbent_trader_rl_serving_registry_override.json"
@@ -826,12 +857,12 @@ def _build_formal_reference_eval_sidecar_contract(
             "selection_as_of_date": str(normalized_selection_as_of_date),
         }
 
-    selected_trading_days = (
+    evaluation_trading_days = (
         [str(item).strip() for item in fair25d_trading_days if str(item).strip()]
         if fair25d_trading_days is not None
         else _resolve_formal_reference_trading_days(as_of_date=str(as_of_date), horizon_days=25)
     )
-    if len(selected_trading_days) != 25 or selected_trading_days[-1] != str(as_of_date):
+    if len(evaluation_trading_days) != 25 or evaluation_trading_days[-1] != str(as_of_date):
         return {
             "status": "blocked",
             "reason": "formal_reference_fair25d_trading_days_not_ready",
@@ -841,13 +872,29 @@ def _build_formal_reference_eval_sidecar_contract(
             "request_path": "",
             "runtime_channel": str(runtime_channel),
             "as_of_date": str(as_of_date),
-            "selected_trading_day_count": int(len(selected_trading_days)),
+            "selected_trading_day_count": int(len(evaluation_trading_days)),
+        }
+    replay_trading_days = _resolve_formal_reference_replay_trading_days(
+        evaluation_trading_days=evaluation_trading_days,
+    )
+    if len(replay_trading_days) != 26 or replay_trading_days[1:] != evaluation_trading_days:
+        return {
+            "status": "blocked",
+            "reason": "formal_reference_preroll_trading_day_not_ready",
+            "engine_family": "unified_training_evaluator_real_daily_backtest",
+            "source": "research_only_formal_reference_sidecar_contract",
+            "facts_only": True,
+            "request_path": "",
+            "runtime_channel": str(runtime_channel),
+            "as_of_date": str(as_of_date),
+            "selected_trading_day_count": int(len(evaluation_trading_days)),
+            "replay_trading_day_count": int(len(replay_trading_days)),
         }
 
     selector_snapshot = _resolve_formal_reference_current_selector_snapshot_root(
         runtime_dir=runtime_dir,
         formal_candidate_snapshot_binding=formal_candidate_snapshot_binding,
-        trading_days=selected_trading_days,
+        trading_days=replay_trading_days,
         isolated_snapshot_root=sidecar_dir / "current_selector_snapshot_history",
     )
     selector_snapshot_status = str(selector_snapshot.get("status") or "")
@@ -866,7 +913,7 @@ def _build_formal_reference_eval_sidecar_contract(
     account_snapshot_root = _resolve_formal_reference_account_snapshot_root(
         runtime_dir=runtime_dir,
         as_of_date=str(as_of_date),
-        trading_days=selected_trading_days,
+        trading_days=replay_trading_days,
     )
     account_snapshot_source = "research_current_incumbents_fair25d_reuse"
     account_snapshots: JsonDict = {}
@@ -876,7 +923,7 @@ def _build_formal_reference_eval_sidecar_contract(
                 sidecar_dir=sidecar_dir,
                 run_id=str(run_id),
                 as_of_date=str(as_of_date),
-                trading_days=selected_trading_days,
+                trading_days=replay_trading_days,
             )
         except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError) as exc:
             return {
@@ -893,7 +940,7 @@ def _build_formal_reference_eval_sidecar_contract(
         account_snapshot_source = "run_isolated_research_200k_generated"
     if not account_snapshot_root or not _account_snapshot_root_has_days(
         account_snapshot_root=account_snapshot_root,
-        trading_days=selected_trading_days,
+        trading_days=replay_trading_days,
     ):
         return {
             "status": "blocked",
@@ -904,7 +951,8 @@ def _build_formal_reference_eval_sidecar_contract(
             "request_path": "",
             "runtime_channel": str(runtime_channel),
             "account_snapshot_root": str(account_snapshot_root),
-            "selected_trading_day_count": int(len(selected_trading_days)),
+            "selected_trading_day_count": int(len(evaluation_trading_days)),
+            "replay_trading_day_count": int(len(replay_trading_days)),
         }
 
     registry_payload = dict(frozen_incumbent_registry_payload)
@@ -968,9 +1016,14 @@ def _build_formal_reference_eval_sidecar_contract(
         "artifact_id": str(artifact_id),
         "as_of_date": str(as_of_date),
         "selection_as_of_date": str(normalized_selection_as_of_date or as_of_date),
-        "start_date": str(selected_trading_days[0]),
+        "start_date": str(replay_trading_days[0]),
         "end_date": str(as_of_date),
-        "selected_trading_days": list(selected_trading_days),
+        "selected_trading_days": list(evaluation_trading_days),
+        "evaluation_trading_days": list(evaluation_trading_days),
+        "replay_trading_days": list(replay_trading_days),
+        "replay_preroll_date": str(replay_trading_days[0]),
+        "evaluation_window_start": str(evaluation_trading_days[0]),
+        "evaluation_window_end": str(evaluation_trading_days[-1]),
         "snapshot_root": str(selector_snapshot.get("snapshot_root") or ""),
         "selector_snapshot": dict(selector_snapshot),
         "trader_types": ["default", "stable", "trend", "opportunistic", "explorer"],
@@ -980,7 +1033,7 @@ def _build_formal_reference_eval_sidecar_contract(
         "alignment_mode": "formal-current",
         "evaluation_seat_allocation_mode": "equal_seat",
         "research_experiment_flags": dict(research_experiment_flags),
-        "fair_compare_window_policy": "latest_continuous_trading_days_25",
+        "fair_compare_window_policy": "latest_continuous_trading_days_25_with_one_day_preroll",
         "runtime_channel": str(runtime_channel),
         "incumbent_runtime_channel": f"{str(runtime_channel)}_incumbent",
         "generated_plan_root_base": str(generated_plan_root_base.as_posix()),
@@ -1014,7 +1067,7 @@ def _build_formal_reference_eval_sidecar_contract(
             "do_not_refresh_official_latest",
             "paired_incumbent_and_challenger_registry_overrides",
             "paired_lane_specific_current_incumbents_snapshots",
-            "same_25d_same_200k_account",
+            "same_25d_same_200k_account_with_one_day_preroll",
             "fixed_equal_seat_capital_for_model_ability_compare",
         ],
         "current_registry_path": str(current_registry_path.as_posix()),
@@ -1051,7 +1104,12 @@ def _build_formal_reference_eval_sidecar_contract(
         "runtime_channel": str(runtime_channel),
         "evaluation_seat_allocation_mode": "equal_seat",
         "requested_horizons": list(requested_horizons),
-        "selected_trading_days": list(selected_trading_days),
+        "selected_trading_days": list(evaluation_trading_days),
+        "evaluation_trading_days": list(evaluation_trading_days),
+        "replay_trading_days": list(replay_trading_days),
+        "replay_preroll_date": str(replay_trading_days[0]),
+        "evaluation_window_start": str(evaluation_trading_days[0]),
+        "evaluation_window_end": str(evaluation_trading_days[-1]),
         "snapshot_root": str(selector_snapshot.get("snapshot_root") or ""),
         "selector_snapshot": dict(selector_snapshot),
         "start_date": str(request_payload.get("start_date") or ""),
@@ -1430,6 +1488,49 @@ def _extract_replay_offline_eval(
     )
 
 
+def _validate_formal_reference_paired_input_digests(
+    *,
+    challenger_frozen_inputs: Mapping[str, object],
+    incumbent_frozen_inputs: Mapping[str, object],
+) -> JsonDict:
+    challenger_selector = _dict_value(challenger_frozen_inputs, "selector_snapshot")
+    incumbent_selector = _dict_value(incumbent_frozen_inputs, "selector_snapshot")
+    challenger_account = _dict_value(challenger_frozen_inputs, "account_seed")
+    incumbent_account = _dict_value(incumbent_frozen_inputs, "account_seed")
+    challenger_selector_digest = str(challenger_selector.get("content_digest") or "")
+    incumbent_selector_digest = str(incumbent_selector.get("content_digest") or "")
+    challenger_account_digest = str(challenger_account.get("content_digest") or "")
+    incumbent_account_digest = str(incumbent_account.get("content_digest") or "")
+    out: JsonDict = {
+        "status": "ok",
+        "selector_snapshot_content_digest": challenger_selector_digest,
+        "account_seed_content_digest": challenger_account_digest,
+        "challenger_selector_snapshot_content_digest": challenger_selector_digest,
+        "incumbent_selector_snapshot_content_digest": incumbent_selector_digest,
+        "challenger_account_seed_content_digest": challenger_account_digest,
+        "incumbent_account_seed_content_digest": incumbent_account_digest,
+        "facts_only": True,
+    }
+    if not all(
+        (
+            challenger_selector_digest,
+            incumbent_selector_digest,
+            challenger_account_digest,
+            incumbent_account_digest,
+        )
+    ):
+        out["status"] = "error"
+        out["reason"] = "formal_reference_paired_input_digest_missing"
+        return out
+    if (
+        challenger_selector_digest != incumbent_selector_digest
+        or challenger_account_digest != incumbent_account_digest
+    ):
+        out["status"] = "error"
+        out["reason"] = "formal_reference_paired_input_digest_mismatch"
+    return out
+
+
 def _execute_formal_reference_eval_sidecar_impl(
     *,
     runtime_dir: Path,
@@ -1443,6 +1544,34 @@ def _execute_formal_reference_eval_sidecar_impl(
             "status": "blocked",
             "reason": "formal_reference_request_missing_or_invalid",
             "request_path": str(request_path.as_posix()),
+        }
+    evaluation_trading_days = [
+        str(item).strip()
+        for item in _list_value(request_payload, "evaluation_trading_days")
+        if str(item).strip()
+    ]
+    replay_trading_days = [
+        str(item).strip()
+        for item in _list_value(request_payload, "replay_trading_days")
+        if str(item).strip()
+    ]
+    if (
+        len(evaluation_trading_days) != 25
+        or len(replay_trading_days) != 26
+        or replay_trading_days[1:] != evaluation_trading_days
+        or str(request_payload.get("start_date") or "") != replay_trading_days[0]
+        or str(request_payload.get("end_date") or "") != evaluation_trading_days[-1]
+        or str(request_payload.get("evaluation_window_start") or "")
+        != evaluation_trading_days[0]
+        or str(request_payload.get("evaluation_window_end") or "")
+        != evaluation_trading_days[-1]
+    ):
+        return {
+            "status": "error",
+            "reason": "formal_reference_replay_window_contract_invalid",
+            "request_path": str(request_path.as_posix()),
+            "evaluation_trading_day_count": int(len(evaluation_trading_days)),
+            "replay_trading_day_count": int(len(replay_trading_days)),
         }
     sidecar_dir = request_path.parent
     trajectory_output_dir = str(
@@ -1566,13 +1695,22 @@ def _execute_formal_reference_eval_sidecar_impl(
         else nested_result_payload_raw if isinstance(nested_result_payload_raw, dict) else {}
     )
     requested_window_end = str(request_payload.get("end_date") or "").strip()
+    requested_window_start = str(request_payload.get("evaluation_window_start") or "").strip()
+    compare_window_start = str(
+        result_payload.get("window_start") or offline_eval_payload.get("window_start") or ""
+    ).strip()
     compare_window_end = str(result_payload.get("window_end") or offline_eval_payload.get("window_end") or "").strip()
-    if requested_window_end and compare_window_end != requested_window_end:
+    if (
+        (requested_window_start and compare_window_start != requested_window_start)
+        or (requested_window_end and compare_window_end != requested_window_end)
+    ):
         return {
             "status": "error",
             "reason": "formal_reference_offline_eval_window_mismatch",
             "request_path": str(request_path.as_posix()),
             "offline_eval_history_path": str(offline_eval_history_path),
+            "requested_window_start": str(requested_window_start),
+            "compare_window_start": str(compare_window_start),
             "requested_window_end": str(requested_window_end),
             "compare_window_end": str(compare_window_end),
             "replay_report": replay_report,
@@ -1604,6 +1742,8 @@ def _execute_formal_reference_eval_sidecar_impl(
         "account_seed_content_digest": str(account_seed_digest.get("content_digest") or ""),
         "runtime_channel": str(request_payload.get("runtime_channel") or ""),
         "trajectory_artifact": dict(candidate_trajectory),
+        "replay_preroll_date": str(replay_trading_days[0]),
+        "compare_window_start": str(compare_window_start),
     }
     compare_summary = _build_formal_reference_compare_summary(
         offline_eval_payload=offline_eval_payload,
@@ -1658,11 +1798,23 @@ def _execute_formal_reference_eval_sidecar_impl(
     incumbent_window_end = str(
         incumbent_result.get("window_end") or incumbent_offline_eval_payload.get("window_end") or ""
     ).strip()
-    if incumbent_window_end != str(formal_reference_eval.get("compare_window_end") or ""):
+    incumbent_window_start = str(
+        incumbent_result.get("window_start")
+        or incumbent_offline_eval_payload.get("window_start")
+        or ""
+    ).strip()
+    if (
+        incumbent_window_start != str(formal_reference_eval.get("compare_window_start") or "")
+        or incumbent_window_end != str(formal_reference_eval.get("compare_window_end") or "")
+    ):
         return {
             "status": "error",
             "reason": "formal_reference_paired_window_mismatch",
             "request_path": str(request_path.as_posix()),
+            "challenger_window_start": str(
+                formal_reference_eval.get("compare_window_start") or ""
+            ),
+            "incumbent_window_start": str(incumbent_window_start),
             "challenger_window_end": str(formal_reference_eval.get("compare_window_end") or ""),
             "incumbent_window_end": str(incumbent_window_end),
         }
@@ -1678,6 +1830,20 @@ def _execute_formal_reference_eval_sidecar_impl(
     incumbent_frozen_replay_inputs = _dict_value(
         incumbent_replay_results, "frozen_replay_input_digests"
     )
+    paired_input_digest_validation = _validate_formal_reference_paired_input_digests(
+        challenger_frozen_inputs=frozen_replay_inputs,
+        incumbent_frozen_inputs=incumbent_frozen_replay_inputs,
+    )
+    if str(paired_input_digest_validation.get("status") or "") != "ok":
+        return {
+            "status": "error",
+            "reason": str(
+                paired_input_digest_validation.get("reason")
+                or "formal_reference_paired_input_digest_invalid"
+            ),
+            "request_path": str(request_path.as_posix()),
+            "paired_input_digest_validation": dict(paired_input_digest_validation),
+        }
     incumbent_selector_snapshot_digest = _dict_value(
         incumbent_frozen_replay_inputs, "selector_snapshot"
     )
@@ -1705,6 +1871,8 @@ def _execute_formal_reference_eval_sidecar_impl(
         ),
         "runtime_channel": str(request_payload.get("incumbent_runtime_channel") or ""),
         "trajectory_artifact": dict(incumbent_trajectory),
+        "replay_preroll_date": str(replay_trading_days[0]),
+        "compare_window_start": str(incumbent_window_start),
         "compare_window_end": str(incumbent_window_end),
     }
     incumbent_compare_summary = _build_formal_reference_compare_summary(
@@ -1718,6 +1886,7 @@ def _execute_formal_reference_eval_sidecar_impl(
     result.update(
         {
             "evidence_source": "research_paired_fair25d_fallback",
+            "paired_input_digest_validation": dict(paired_input_digest_validation),
             "incumbent_formal_reference_eval": dict(incumbent_formal_reference_eval),
             "incumbent_replay_report": incumbent_replay_report,
             "incumbent_compare_candidate": {

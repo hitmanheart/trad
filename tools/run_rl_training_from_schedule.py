@@ -1796,10 +1796,10 @@ def _add_training_schedule_contract_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument(
         "--observation-profile",
         type=str,
-        default=RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        default="",
         help=(
-            f"observation 输入配方（未由 schedule 指定时使用兼容默认 {RL_OBSERVATION_SCHEMA_VERSION_FORMAL}；"
-            "正式训练按 trader 解析当前版本）。"
+            f"observation 输入配方兼容别名（未指定时不覆盖 schedule；schedule 也未指定时"
+            f"按 trader 解析正式版本，兼容默认 {RL_OBSERVATION_SCHEMA_VERSION_FORMAL}）。"
             "人话：先固定训练到底看哪套输入，再谈模型学得好不好。"
         ),
     )

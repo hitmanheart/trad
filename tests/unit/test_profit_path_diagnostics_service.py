@@ -706,7 +706,14 @@ def test_generate_profit_path_diagnostics_retains_only_recent_five_histories(tmp
     history_dir = input_root / "profit_path_diagnostics_history"
     history_dir.mkdir(parents=True, exist_ok=True)
     for idx in range(6):
-        _write_json(history_dir / f"2026-04-0{idx+1}_profit_path_diagnostics__demo_{idx}.json", {"idx": idx})
+        _write_json(
+            history_dir / f"2026-04-0{idx+1}_profit_path_diagnostics__official_offline_eval_latest.json",
+            {"idx": idx},
+        )
+    _write_json(
+        history_dir / "2026-04-01_profit_path_diagnostics__unrelated_research.json",
+        {"unrelated": True},
+    )
 
     generate_profit_path_diagnostics(
         input_root=input_root,
@@ -715,7 +722,36 @@ def test_generate_profit_path_diagnostics_retains_only_recent_five_histories(tmp
         write=True,
     )
 
-    assert len(list(history_dir.glob("*.json"))) == 5
+    assert len(list(history_dir.glob("*__official_offline_eval_latest.json"))) == 5
+    assert (history_dir / "2026-04-01_profit_path_diagnostics__unrelated_research.json").exists()
+
+
+def test_generate_profit_path_diagnostics_artifact_scope_isolates_research_outputs(
+    tmp_path: Path,
+) -> None:
+    input_root = tmp_path / "runtime_data"
+    reports_root = tmp_path / "reports" / "trader_plans"
+    window_end = "2026-04-03"
+    _write_json(input_root / "trading_plan_offline_eval_last.json", {"window_end": window_end, "results": {}})
+    _write_json(input_root / "promotion_evidence_last.json", {"as_of_date": window_end})
+    _write_json(reports_root / window_end / "trading_plan_final.json", {"signals": []})
+
+    payload = generate_profit_path_diagnostics(
+        input_root=input_root,
+        output_root=input_root,
+        reports_root=reports_root,
+        artifact_scope="production_aligned_replay__diagnostic/demo",
+        write=True,
+        write_global_last=False,
+    )
+
+    artifacts = _json_object(payload, "artifacts")
+    assert artifacts["global_last_written"] is False
+    assert artifacts["last_path"] is None
+    assert str(artifacts["scene_last_path"]).endswith(
+        "profit_path_diagnostics_scene_last/production_aligned_replay__diagnostic_demo.json"
+    )
+    assert not (input_root / "profit_path_diagnostics_last.json").exists()
 
 
 def test_generate_profit_path_diagnostics_replay_scene_prefers_replay_plan_root_and_plan_fallbacks(

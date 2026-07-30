@@ -59,6 +59,145 @@ def _make_ok_metrics(*, total_return: float, max_drawdown: float) -> dict[str, o
     return {"success": True, "total_return": float(total_return), "max_drawdown": float(max_drawdown)}
 
 
+def _make_effective_25d_row(*, total_return: float, max_drawdown: float) -> dict[str, object]:
+    return {
+        "candidate": {
+            "metrics": _make_ok_metrics(
+                total_return=total_return,
+                max_drawdown=max_drawdown,
+            )
+        },
+        "baselines": {},
+        "universe_drop_ratio": 0.0,
+        "plan_coverage_ratio": 1.0,
+        "effective_25d_evidence": {
+            "status": "ok",
+            "days_total": 25,
+            "days_with_valid_decision": 25,
+            "valid_decision_ratio": 1.0,
+        },
+    }
+
+
+def test_weight_smoothing_resets_from_equal_when_previous_ssot_lost_a_seat(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import trading_plan_generation_service as service
+
+    monkeypatch.chdir(tmp_path)
+    report_path = tmp_path / "offline_eval.json"
+    traders = ["stable", "trend", "opportunistic", "explorer"]
+    _write_json(
+        report_path,
+        _make_offline_eval_payload(
+            window_end="2026-07-28",
+            results={
+                f"{trader}__25": _make_effective_25d_row(
+                    total_return=0.04 if trader == "opportunistic" else 0.0,
+                    max_drawdown=-0.01,
+                )
+                for trader in traders
+            },
+        ),
+    )
+    _write_json(
+        tmp_path / "runtime_data/trading_plan_arbitration_weights_last.json",
+        {
+            "mode": "offline_eval_applied",
+            "window_end": "2026-07-27",
+            "weights": {
+                "stable": 0.33,
+                "trend": 0.33,
+                "explorer": 0.34,
+            },
+            "meta": {
+                "report_path": "old.json",
+                "trader_types": ["stable", "trend", "explorer"],
+                "evidence_source": "production_fair25d",
+            },
+        },
+    )
+    cfg = service.TradingPlanGenerationConfig(
+        enable_offline_eval_weights=True,
+        offline_eval_report_path=str(report_path),
+        offline_eval_horizon=25,
+        offline_eval_max_staleness_trading_days=3650,
+        offline_eval_min_evidence_quality=0.0,
+        offline_eval_min_data_quality=0.0,
+        offline_eval_min_plan_coverage=0.0,
+        offline_eval_max_low_quality_traders=0,
+        offline_eval_weight_ema_alpha=0.2,
+        offline_eval_weight_max_delta_per_update=0.1,
+    )
+
+    weights, diag = service.load_trader_weights_from_offline_eval(
+        cfg=cfg,
+        trader_types=traders,
+        as_of_date="2026-07-29",
+    )
+
+    assert str(diag.get("smoothing_reset_reason") or "") == "previous_weight_trader_set_mismatch"
+    assert set(weights) == set(traders)
+    assert all(0.20 < weight < 0.30 for weight in weights.values())
+    assert abs(sum(weights.values()) - 1.0) < 1e-12
+
+
+def test_same_fair25d_evidence_updates_weight_ssot_only_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import trading_plan_generation_service as service
+
+    monkeypatch.chdir(tmp_path)
+    report_path = tmp_path / "offline_eval.json"
+    traders = ["stable", "trend", "opportunistic", "explorer"]
+    _write_json(
+        report_path,
+        _make_offline_eval_payload(
+            window_end="2026-07-28",
+            results={
+                f"{trader}__25": _make_effective_25d_row(
+                    total_return=0.03 if trader == "explorer" else 0.0,
+                    max_drawdown=-0.01,
+                )
+                for trader in traders
+            },
+        ),
+    )
+    cfg = service.TradingPlanGenerationConfig(
+        enable_offline_eval_weights=True,
+        offline_eval_report_path=str(report_path),
+        offline_eval_horizon=25,
+        offline_eval_max_staleness_trading_days=3650,
+        offline_eval_min_evidence_quality=0.0,
+        offline_eval_min_data_quality=0.0,
+        offline_eval_min_plan_coverage=0.0,
+        offline_eval_max_low_quality_traders=0,
+        offline_eval_weight_ema_alpha=0.2,
+        offline_eval_weight_max_delta_per_update=0.1,
+    )
+
+    first_weights, first_diag = service.load_trader_weights_from_offline_eval(
+        cfg=cfg,
+        trader_types=traders,
+        as_of_date="2026-07-29",
+    )
+    first_history = list((tmp_path / "runtime_data/trading_plan_arbitration_weights_history").glob("*.json"))
+    second_weights, second_diag = service.load_trader_weights_from_offline_eval(
+        cfg=cfg,
+        trader_types=traders,
+        as_of_date="2026-07-30",
+    )
+    second_history = list((tmp_path / "runtime_data/trading_plan_arbitration_weights_history").glob("*.json"))
+
+    assert not bool(first_diag.get("idempotent_weight_reuse"))
+    assert bool(second_diag.get("idempotent_weight_reuse"))
+    assert first_weights == second_weights
+    assert len(first_history) == 1
+    assert len(second_history) == 1
+
+
 def test_research_fair25d_requires_effective_evidence_for_every_trader() -> None:
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_arbitration_weights as weights,
@@ -138,6 +277,7 @@ def _write_point_in_time_snapshot_root(*, root: Path, as_of_date: str) -> None:
                 "policy_version": "candidate_pool_point_in_time_v1",
                 "as_of_date": as_of_date,
                 "stock_pool_source": "historical_stock_pool_v1_replay_adapter",
+                "universe_source": "stock_pool_as_of_symbols",
             },
         },
     )

@@ -403,6 +403,53 @@ def test_task_request_inbox_dedupes_recent_payload(tmp_path: Path, monkeypatch: 
     assert receipt3 and receipt3.get('status') == 'accepted'
 
 
+def test_task_request_inbox_force_rerun_bypasses_recent_payload_dedupe(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    scheduler = _FakeScheduler()
+    payload = {"force_rerun": True, "as_of_date": "2026-07-28"}
+
+    first = submit_task_request(
+        request_type="trading_plan_fair25d_baseline_refresh",
+        payload=payload,
+        source="test",
+        paths=paths,
+    )
+    process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=600,
+    )
+    second = submit_task_request(
+        request_type="trading_plan_fair25d_baseline_refresh",
+        payload=payload,
+        source="test",
+        paths=paths,
+    )
+    process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=600,
+    )
+
+    assert len(scheduler.created) == 2
+    first_receipt = try_read_task_request_receipt(
+        request_id=str(first["request_id"]),
+        paths=paths,
+    )
+    second_receipt = try_read_task_request_receipt(
+        request_id=str(second["request_id"]),
+        paths=paths,
+    )
+    assert first_receipt and first_receipt["status"] == "accepted"
+    assert second_receipt and second_receipt["status"] == "accepted"
+
+
 def test_task_request_inbox_defers_not_before_data_download(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 

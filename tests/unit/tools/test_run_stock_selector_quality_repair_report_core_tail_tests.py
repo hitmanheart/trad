@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from tests.unit.tools.stock_selector_quality_repair_test_helpers import _write_json, _write_priority_rootcause
+from tests.unit.tools.stock_selector_quality_repair_test_helpers import _write_json
 
 
 def test_build_report_adopt_readiness_returns_not_paired_control_candidate_when_pair_identity_missing() -> None:
@@ -209,53 +209,6 @@ def test_build_selector_quality_repair_report_inputs_groups_path_and_retrain_fie
     assert out["retrain_sample_time_decay_half_life_days"] == 42
     assert out["retrain_paired_control_run_id"] == "pair_demo_001"
     assert out["retrain_paired_control_role"] == "stable_only_delta"
-
-
-def test_build_selector_quality_repair_report_analysis_fields_groups_summary_outputs(tmp_path: Path) -> None:
-    import tools.run_stock_selector_quality_repair as repair_tool
-
-    runtime_dir = tmp_path / "runtime_data"
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    rootcause_payload = _write_priority_rootcause(
-        runtime_dir,
-        trader_type="stable",
-        weighted_top10_avg_return=-0.02,
-        reason="stable 前排收益偏弱，需要先看输入范围是否拖累。",
-    )
-    factor_matrix_payload = {
-        "current_production": {"feature_scope_by_trader": {"stable": "shared_scope_all_traders"}},
-        "pending_review_experiments": [],
-        "experiment_records": [],
-    }
-    context_parts = {
-        "resolved_label_domain": {},
-        "resolved_feature_set_experiment": {},
-        "resolved_feature_scope_experiment": {},
-        "merged_feature_scope_spec": {},
-        "effective_feature_scope_spec": {},
-        "resolved_paired_control_role": "",
-        "paired_control_plan": {},
-    }
-
-    out = repair_tool._build_selector_quality_repair_report_analysis_fields(
-        runtime_dir=runtime_dir,
-        as_of_date="2026-04-23",
-        retrain_paired_control_run_id="",
-        retrain_exclude_feature_groups=["grp_a"],
-        retrain_exclude_features=["feat_b"],
-        retrain_context_parts=context_parts,
-        rootcause_payload=rootcause_payload,
-        factor_matrix_payload=factor_matrix_payload,
-        adopt_readiness=None,
-    )
-
-    assert "reference_classification" in out
-    assert "experiment_accounting" in out
-    assert "priority_repair_plan" in out
-    assert out["reference_classification"]["reference_kind"] == "legacy_non_paired_reference"
-    assert out["reference_classification"]["can_support_formal_adopt"] is False
-    assert out["experiment_accounting"]["feature_delta_summary"]["excluded_feature_groups"] == ["grp_a"]
-    assert isinstance(out["priority_repair_plan"]["recommendations"], list)
 
 
 def test_build_selector_quality_repair_acceptance_summary_payload_uses_training_failed_summary(tmp_path: Path) -> None:

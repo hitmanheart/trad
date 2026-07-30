@@ -1371,7 +1371,11 @@ def _apply_observation_profile_effective_metadata(
     ignored_compat_only_keys = _str_list(observation_profile_diag.get("ignored_compat_only_keys"))
     if ignored_compat_only_keys:
         observation_profile_status_parts.append("compat_only_override_ignored")
-    if effective_switches != requested_switches:
+    effective_requested_switches = {
+        key: bool(effective_switches.get(key, False))
+        for key in requested_switches
+    }
+    if effective_requested_switches != requested_switches:
         observation_profile_status_parts.append("runtime_degraded")
 
     meta["observation_profile_effective_switches"] = dict(effective_switches)

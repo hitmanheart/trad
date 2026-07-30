@@ -127,6 +127,11 @@ def build_plan_input_seat_state_snapshot(
     budget = _dict_or_empty(diagnostics_payload.get("team_seat_budget"))
     exposure = _dict_or_empty(diagnostics_payload.get("team_account_exposure"))
     seats_budget = _dict_or_empty(budget.get("seats"))
+    budget_arbitration = _dict_or_empty(budget.get("arbitration_weights"))
+    equal_seat_evaluation = (
+        str(budget_arbitration.get("evaluation_seat_allocation_mode") or "").strip()
+        == "equal_seat"
+    )
 
     seat_ledger_meta = _dict_or_empty(account_config.get("seat_ledger"))
     seat_ledger_path = str(seat_ledger_meta.get("path") or "").strip()
@@ -211,6 +216,10 @@ def build_plan_input_seat_state_snapshot(
         account_exposure_evidence = _dict_or_empty(evidence.get("account_exposure"))
         performance_evidence = _dict_or_empty(evidence.get("performance_evidence"))
         risk_hard_limits_evidence = _dict_or_empty(evidence.get("risk_hard_limits"))
+        seat_to_account_position_scale = _float_or_default(
+            budget_row.get("nav_target_ratio"),
+            -1.0,
+        )
 
         seats_out[str(seat_id)] = {
             "owner_trader": str(owner_trader or seat_id),
@@ -236,6 +245,15 @@ def build_plan_input_seat_state_snapshot(
                 "sellable_symbol_count": int(sellable_symbol_count),
                 "locked_symbol_count": int(locked_symbol_count),
             },
+            **(
+                {
+                    "seat_to_account_position_scale": float(
+                        min(1.0, max(0.0, seat_to_account_position_scale))
+                    )
+                }
+                if equal_seat_evaluation and seat_to_account_position_scale > 0.0
+                else {}
+            ),
             "feature_snapshot": {
                 "status": str(budget_row.get("status") or "missing"),
                 "total_capital_estimate": float(total_capital_estimate),

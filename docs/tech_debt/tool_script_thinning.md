@@ -43,7 +43,6 @@
 - `tools/diagnostics/build_selection_score_saturation_diagnostics.py`：selector 分数饱和只读诊断，研究/诊断保留。
 - `tools/run_fair25d_local_intent_shadow_attribution.py`：fair25d-reference 本地学习意图影子归因 CLI；旧 direct 长窗和 RAW/formal 误导入口已退役，工具只复用冻结 fair25d 计划与账户，不得写正式运行态。
 - `tools/rl_training_schedule_audit_helpers.py`：训练 schedule 审计 helper，保留但需瘦身；冻结正式训练调度语义。
-- `tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py`：RL candidate lane 证据只读诊断，研究/诊断保留。
 - `tools/run_optuna_research_once.py`：Optuna research 单次入口，research sandbox 保留；不得接正式训练默认入口。
 - `tools/rl_training_schedule_batch_helpers.py`：训练 batch helper，保留但需瘦身；冻结训练 subprocess、产物与 registry 边界。
 - `tools/run_rl_training_from_schedule.py`：正式训练 schedule CLI 入口，保留；只允许治理 args / payload / report 壳层，冻结训练调度语义。

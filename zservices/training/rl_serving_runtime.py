@@ -417,6 +417,16 @@ def _resolve_seat_to_account_position_scale(
     )
     if named_capital <= 0.0:
         named_capital = float(max(0.0, seat_total_capital_estimate))
+    explicit_scale = _safe_float(
+        named_seat.get("seat_to_account_position_scale"),
+        -1.0,
+    )
+    if 0.0 < explicit_scale <= 1.0 and named_capital > 0.0:
+        return (
+            float(explicit_scale),
+            float(named_capital / explicit_scale),
+            "seat_snapshot_explicit_position_scale",
+        )
 
     seat_capitals = [
         float(max(0.0, _safe_float(_as_dict(value.get("feature_snapshot")).get("total_capital_estimate"), 0.0)))

@@ -310,6 +310,73 @@ def test_order_builder_caps_buys_by_seat_budget(monkeypatch: pytest.MonkeyPatch)
     assert _int_or_zero(diag.get("seat_budget_buy_qty_adjusted_count")) >= 1
 
 
+def test_equal_seat_order_sizing_does_not_depend_on_team_cash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(
+        m,
+        "try_get_last_close_price",
+        lambda data_manager, symbol, as_of_date: 133.48,
+    )
+    cfg = m.TradingPlanGenerationConfig(
+        enable_offline_eval_weights=False,
+        enable_local_market_data_preflight=False,
+    )
+    signals = {
+        "300395.SZ": {
+            "target_position": 0.09,
+            "owner_trader": "explorer",
+            "seat_id": "explorer",
+        }
+    }
+    seat_state_snapshot = {
+        "seats": {
+            "explorer": {
+                "owner_trader": "explorer",
+                "status": "active",
+                "approved_buying_power": 45_000.0,
+                "deployable_cash": 45_000.0,
+                "reserved_cash": 0.0,
+                "seat_to_account_position_scale": 0.225,
+                "feature_snapshot": {"total_capital_estimate": 45_000.0},
+            }
+        }
+    }
+
+    high_cash_orders, high_cash_diag = m.build_executable_orders_from_signals(
+        as_of_date="2026-06-24",
+        cfg=cfg,
+        portfolio={"cash": 152_305.0, "total_value": 198_793.0},
+        shares_by_symbol={},
+        signals=signals,
+        seat_state_snapshot=seat_state_snapshot,
+        enable_rebalance=False,
+    )
+    low_cash_orders, low_cash_diag = m.build_executable_orders_from_signals(
+        as_of_date="2026-06-24",
+        cfg=cfg,
+        portfolio={"cash": 1_000.0, "total_value": 199_059.0},
+        shares_by_symbol={},
+        signals=signals,
+        seat_state_snapshot=seat_state_snapshot,
+        enable_rebalance=False,
+    )
+
+    assert high_cash_orders == low_cash_orders
+    assert len(low_cash_orders) == 1
+    assert int(low_cash_orders[0]["quantity"]) == 100
+    assert low_cash_diag["cash_before"] == pytest.approx(45_000.0)
+    assert low_cash_diag["decision_value"] == pytest.approx(200_000.0)
+    assert (
+        low_cash_diag["decision_value_source"]
+        == "explicit_equal_seat_capital_div_position_scale"
+    )
+    assert high_cash_diag["decision_value"] == pytest.approx(200_000.0)
+
+
 def test_order_builder_allows_sell_then_buy_with_same_seat_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
@@ -593,4 +660,3 @@ def test_order_builder_blocks_buy_when_snapshot_budget_is_zero_even_if_signal_ha
     assert _int_or_zero(diag.get("seat_budget_buy_qty_blocked_count")) == 1
     assert "seat_budget_signal_fallback_count" not in diag
     assert "seat_budget_signal_fallback_preview" not in diag
-

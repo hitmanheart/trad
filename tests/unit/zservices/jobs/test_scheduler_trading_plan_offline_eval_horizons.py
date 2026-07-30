@@ -88,6 +88,7 @@ def _write_point_in_time_snapshot_root(*, root: Path, as_of_date: str) -> None:
                     "policy_version": "candidate_pool_point_in_time_v1",
                     "as_of_date": as_of_date,
                     "stock_pool_source": "historical_stock_pool_v1_replay_adapter",
+                    "universe_source": "stock_pool_as_of_symbols",
                 },
             },
             ensure_ascii=False,
@@ -1093,7 +1094,7 @@ def test_purge_superseded_research_fair25d_artifacts_keeps_only_verified_channel
     assert not (runtime_root / f"production_aligned_replay_history__{old_channel}").exists()
 
 
-def test_purge_superseded_research_fair25d_artifacts_removes_only_unshared_owned_inputs(
+def test_purge_superseded_research_fair25d_artifacts_preserves_evidence_input_dirs(
     tmp_path: Path,
 ) -> None:
     from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
@@ -1146,13 +1147,13 @@ def test_purge_superseded_research_fair25d_artifacts_removes_only_unshared_owned
     )
 
     assert result["status"] == "ok"
-    assert result["removed_owned_input_dirs"] == 2
-    assert result["kept_shared_input_dirs"] == 1
+    assert result["removed_owned_input_dirs"] == 0
+    assert result["kept_shared_input_dirs"] == 0
     assert keep_snapshot.exists()
     assert shared_account.exists()
     assert keep_plans.exists()
-    assert not old_snapshot.exists()
-    assert not old_plans.exists()
+    assert old_snapshot.exists()
+    assert old_plans.exists()
 
 
 def test_purge_superseded_research_fair25d_artifacts_fails_closed_on_mismatched_keeper(

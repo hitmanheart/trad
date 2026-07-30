@@ -588,21 +588,9 @@ def _run_sl_selection(
         )
     else:
         ctx = runner_ctx
-    universe = list(ctx.universe or [])
-    if not universe:
-        return {"success": False, "error": "empty_universe", "selected_symbols": []}
-
     candidate_universe: list[str] = []
     stock_pool_source = "stock_pool_manager.build_stock_pool(as_of_date)"
     try:
-        req_cg = CandidateGenerationRequest(
-            as_of_date=str(as_of_date),
-            universe_symbols=list(universe),
-            trader_types=[str(trader_type)],
-            max_candidates_by_trader={str(trader_type): 200},
-            market_env=None,
-            trace_id=str(trace_id),
-        )
         stock_pool = _resolve_stock_pool_for_as_of(
             runner_ctx=ctx,
             as_of_date=str(as_of_date),
@@ -639,6 +627,21 @@ def _run_sl_selection(
                 "error": "stock_pool_as_of_build_unavailable",
                 "selected_symbols": [],
             }
+        point_in_time_universe = _symbols_from_stock_pool(stock_pool)
+        if not point_in_time_universe:
+            return {
+                "success": False,
+                "error": "stock_pool_as_of_universe_empty",
+                "selected_symbols": [],
+            }
+        req_cg = CandidateGenerationRequest(
+            as_of_date=str(as_of_date),
+            universe_symbols=point_in_time_universe,
+            trader_types=[str(trader_type)],
+            max_candidates_by_trader={str(trader_type): 200},
+            market_env=None,
+            trace_id=str(trace_id),
+        )
         candidate_config_override = getattr(ctx, "candidate_generation_config_override", None)
         if isinstance(candidate_config_override, Mapping) and candidate_config_override:
             candidate_config = dict(candidate_config_override)
@@ -751,6 +754,7 @@ def _run_sl_selection(
         "trader_type": str(trader_type),
         "mode": "sl",
         "candidate_pool_source": stock_pool_source,
+        "candidate_universe_source": "stock_pool_as_of_symbols",
         "universe_size_raw": int(raw_universe_size),
         "universe_excluded_not_tradable": int(max(0, raw_universe_size - len(candidate_universe))),
         "universe_exclusions": dict(universe_exclusions or {}),
@@ -854,6 +858,7 @@ def _replay_stock_selection_history_for_days(
         cand_union_raw: list[str] = []
         cand_union_tradable: list[str] = []
         candidate_pool_sources: set[str] = set()
+        candidate_universe_sources: set[str] = set()
         day_ok = True
 
         for trader_type in trader_types:
@@ -902,6 +907,7 @@ def _replay_stock_selection_history_for_days(
                     or "stock_pool_manager.build_stock_pool(as_of_date)"
                 )
             )
+            candidate_universe_sources.add(str(trader_res.get("candidate_universe_source") or ""))
             candidate_universe = trader_res.get("candidate_universe")
             if isinstance(candidate_universe, list):
                 cand = [str(x) for x in candidate_universe if str(x).strip()]
@@ -922,13 +928,13 @@ def _replay_stock_selection_history_for_days(
             by_trader_sl[str(trader_type)] = row
 
         if by_trader_sl:
-            if len(candidate_pool_sources) != 1:
+            if len(candidate_pool_sources) != 1 or candidate_universe_sources != {"stock_pool_as_of_symbols"}:
                 day_ok = False
                 errors.append(
                     {
                         "as_of_date": str(day),
                         "mode": "sl",
-                        "error": "candidate_pool_source_inconsistent",
+                        "error": "candidate_pool_provenance_inconsistent",
                     }
                 )
                 continue
@@ -942,6 +948,7 @@ def _replay_stock_selection_history_for_days(
                     "policy_version": "candidate_pool_point_in_time_v1",
                     "as_of_date": str(day),
                     "stock_pool_source": next(iter(candidate_pool_sources)),
+                    "universe_source": "stock_pool_as_of_symbols",
                     "reuse_scope": "same_as_of_date_only",
                     "facts_only": True,
                 },
@@ -1017,6 +1024,7 @@ def validate_stock_selection_snapshot_time_alignment(*, snapshot_root: Path) -> 
         as_of_date = str(payload.get("as_of_date") or "") if isinstance(payload, dict) else ""
         alignment = _dict_or_empty(payload.get("candidate_pool_time_alignment")) if isinstance(payload, dict) else {}
         source = str(alignment.get("stock_pool_source") or "").strip()
+        universe_source = str(alignment.get("universe_source") or "").strip()
         source_is_historical_adapter = source == "historical_stock_pool_v1_replay_adapter"
         source_is_standard_pool = source == "stock_pool_manager.build_stock_pool(as_of_date)"
         standard_pool_available = False
@@ -1033,6 +1041,7 @@ def validate_stock_selection_snapshot_time_alignment(*, snapshot_root: Path) -> 
             str(alignment.get("status") or "") != "ok"
             or str(alignment.get("policy_version") or "") != "candidate_pool_point_in_time_v1"
             or str(alignment.get("as_of_date") or "") != as_of_date
+            or universe_source != "stock_pool_as_of_symbols"
             or not (source_is_historical_adapter or (source_is_standard_pool and standard_pool_available))
         ):
             invalid_dates.append(as_of_date or path.name[:10])

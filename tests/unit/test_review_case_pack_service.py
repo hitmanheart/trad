@@ -13,11 +13,7 @@ from typing import Any, TypeGuard
 
 import pytest
 
-from zservices.preflight.held_action_score_report_service import (
-    OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
-)
 from zservices.preflight.review_case_pack_service import generate_review_case_pack_report
-from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -51,61 +47,6 @@ def _json_string_list(parent: Mapping[str, object], key: str) -> list[str]:
     return value
 
 
-def _effective_scores_bounded_transfer_review_payload() -> dict[str, Any]:
-    return {
-        "status": "ok",
-        "field": "effective_scores",
-        "apply_path": "bounded_responsibility_transfer",
-        "apply_path_status": "ready_for_bounded_transfer_review",
-        "system_review_status": "blocked",
-        "ready_for_deletion_discussion": True,
-        "ready_for_formal_deletion": False,
-        "formal_behavior_apply_allowed": False,
-        "blocking_reason": "formal_behavior_blocked_but_bounded_transfer_review_allowed",
-        "headline": "Step C 系统级复核：effective_scores 当前为 blocked，ready_for_deletion_discussion=yes，ready_for_formal_deletion=no",
-        "hard_blockers": ["rl_closure_readiness_not_ready"],
-        "path_blockers": [],
-        "soft_warnings": [
-            "effective_scores_replacement_source_shadow_ready",
-            "effective_scores_explicit_bounded_transfer_contract_ready",
-        ],
-        "bounded_transfer_review": {
-            "owner_module": "StockSelector effective scoring + RL post-processing diagnostics",
-            "source_of_truth": "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json",
-            "replacement_source": "effective_scores_rank_based",
-            "replacement_policy": "rank_based_effective_score_v1",
-            "behavior_delta_scope": {
-                "allowed_changes": [
-                    "confidence",
-                    "raw_strength",
-                    "effective_selection_score",
-                ],
-                "forbidden_changes": [
-                    "target_position",
-                    "action_hint",
-                    "projection",
-                    "seat_action_mode",
-                    "orders",
-                    "positions",
-                    "reward",
-                    "observation",
-                    "action_space",
-                    "rl_training_label",
-                ],
-            },
-            "risk_bounds": [
-                "no_order_or_position_change",
-                "formal_rl_mainline_change_allowed_must_remain_false",
-                "ready_for_formal_deletion_must_remain_false",
-            ],
-            "rollback_plan": "restore_effective_scores_runtime_input_keep_rank_based_shadow_audit_only",
-            "system_evidence_status": "review_ready_but_formal_behavior_blocked",
-            "manual_review_required": True,
-            "formal_deletion_allowed": False,
-            "formal_behavior_apply_allowed": False,
-            "ready_for_formal_deletion": False,
-        },
-    }
 
 
 

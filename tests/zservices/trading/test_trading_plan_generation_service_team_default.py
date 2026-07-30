@@ -688,6 +688,84 @@ def test_team_fusion_keeps_rank_based_effective_score_out_of_behavior_inputs(
     assert abs(_as_float(bbb_signal.get("signal_strength")) - (0.60 / 1.30)) < 1e-9
 
 
+def test_team_weights_keep_all_snapshot_seats_when_one_seat_has_no_signals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.trading.trading_plan_generation_service as svc
+    from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_team_signals as mod
+
+    snapshot: dict[str, object] = {
+        "stock_selection_by_trader": {
+            "stable": {"selected_symbols": ["AAA.SZ"], "scores": [0.9]},
+            "trend": {"selected_symbols": ["BBB.SZ"], "scores": [0.8]},
+            "opportunistic": {"selected_symbols": ["CCC.SZ"], "scores": [0.7]},
+            "explorer": {"selected_symbols": ["DDD.SZ"], "scores": [0.6]},
+        }
+    }
+    captured: dict[str, list[str]] = {}
+
+    def _fake_build(snapshot, *, trader_type, **kwargs):  # noqa: ANN001
+        _ = (snapshot, kwargs)
+        if trader_type != "stable":
+            return {}, {
+                "reason": "hold",
+                "decision_source": "trader_rl_incumbent_serving",
+                "rl_serving_summary": {"status": "ready"},
+            }
+        return {
+            "AAA.SZ": {
+                "target_position": 0.10,
+                "signal_action": "buy",
+                "raw_strength": 1.0,
+                "confidence": 1.0,
+                "team_behavior_strength": 1.0,
+                "owner_trader": "stable",
+                "source_traders": ["stable"],
+                "seat_action_mode": "active_buy",
+            }
+        }, {
+            "reason": "ok",
+            "decision_source": "trader_rl_incumbent_serving",
+            "rl_serving_summary": {"status": "ready"},
+        }
+
+    def _capture_weights(**kwargs):  # noqa: ANN001
+        trader_types = [str(item) for item in kwargs.get("trader_types") or []]
+        captured["trader_types"] = trader_types
+        return {trader: 0.25 for trader in trader_types}, {
+            "mode": "offline_eval_applied",
+            "weights": {trader: 0.25 for trader in trader_types},
+        }
+
+    monkeypatch.setattr(svc, "get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(svc, "build_trader_signals_from_stock_selection_snapshot", _fake_build)
+    monkeypatch.setattr(svc, "load_trader_weights_from_offline_eval", _capture_weights)
+    monkeypatch.setattr(
+        svc,
+        "redistribute_target_positions",
+        lambda **kwargs: ({"AAA.SZ": 0.10}, {"allocation_mode": "captured"}),
+    )
+    monkeypatch.setattr(svc, "compute_team_contribution_summary", lambda **kwargs: {"facts_only": True})
+    monkeypatch.setattr(svc, "compute_team_signal_homogeneity", lambda **kwargs: {"facts_only": True})
+
+    signals, diag = mod._build_team_signals_from_trader_models(
+        snapshot,
+        as_of_date="2026-07-29",
+        cfg=TradingPlanGenerationConfig(max_orders_per_trader=5),
+        plan_inputs={},
+        account_config=None,
+    )
+
+    assert captured["trader_types"] == ["explorer", "opportunistic", "stable", "trend"]
+    assert set(_as_dict(_as_dict(diag.get("arbitration_weights")).get("weights"))) == {
+        "stable",
+        "trend",
+        "opportunistic",
+        "explorer",
+    }
+    assert "AAA.SZ" in signals
+
+
 def test_summarize_training_evidence_surfaces_bucket_contract_identity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 
@@ -753,8 +831,8 @@ def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
 
     import pandas as pd
 
-    import zservices.trading.trading_plan_generation_service as tpg
     import zservices.trading.trade_gate_service as trade_gate_service
+    import zservices.trading.trading_plan_generation_service as tpg
     from bootstrap_app_services import register_di_lifecycle_services
     from zinfra.di.container import Container
     rl_mod = importlib.import_module(

@@ -258,25 +258,41 @@ def _advance_fixed_hold_signals(
     limits: _Limits,
     current_index: int,
     holding_days: int,
+    entry_prices: Mapping[str, float] | None = None,
+    initial_capital: float = 0.0,
 ) -> tuple[list[tuple[int, str, float]], JsonRows, list[str]]:
     """Apply identical fixed-hold sizing to oracle and actual formal selections."""
     retained = [row for row in active if row[0] > current_index]
-    per_symbol = min(
+    base_per_symbol = min(
         limits.max_position,
         limits.target_gross_exposure / float(max(1, int(holding_days)) * limits.max_orders),
     )
     active_weight: dict[str, float] = {}
     for _expiry, symbol, weight in retained:
         active_weight[symbol] = active_weight.get(symbol, 0.0) + weight
+    gross_weight = sum(active_weight.values())
     chosen = 0
     accepted: list[str] = []
     for symbol in entries:
         if chosen >= limits.max_orders:
             break
-        if active_weight.get(symbol, 0.0) + per_symbol > limits.max_position + 1e-12:
+        current_weight = active_weight.get(symbol, 0.0)
+        entry_weight = base_per_symbol
+        if entry_prices is not None and current_weight <= 0.0:
+            price = _float(entry_prices.get(symbol), default=0.0)
+            if price <= 0.0 or initial_capital <= 0.0:
+                continue
+            # A-share buys execute in 100-share lots. A fixed-hold opportunity
+            # must allocate enough target value for one lot or it is not
+            # achievable under the frozen account and position limits.
+            entry_weight = max(entry_weight, (price * 100.0 / initial_capital) + 1e-12)
+        if current_weight + entry_weight > limits.max_position + 1e-9:
             continue
-        retained.append((current_index + int(holding_days), symbol, per_symbol))
-        active_weight[symbol] = active_weight.get(symbol, 0.0) + per_symbol
+        if gross_weight + entry_weight > limits.target_gross_exposure + 1e-9:
+            continue
+        retained.append((current_index + int(holding_days), symbol, entry_weight))
+        active_weight[symbol] = current_weight + entry_weight
+        gross_weight += entry_weight
         chosen += 1
         accepted.append(symbol)
     aggregate: dict[str, float] = {}
@@ -391,7 +407,16 @@ def generate_candidate_opportunity_boundary_report(
             price_cache[ymd] = _load_open_prices(raw_daily_dir / f"{ymd}_stock_daily.csv")
         return price_cache[ymd]
 
-    eligible: list[tuple[str, JsonDict, _Limits, float, list[tuple[str, float]]]] = []
+    eligible: list[
+        tuple[
+            str,
+            JsonDict,
+            _Limits,
+            float,
+            list[tuple[str, float]],
+            dict[str, float],
+        ]
+    ] = []
     missing_candidate_days: list[str] = []
     missing_plan_days: list[str] = []
     no_maturity_days: list[str] = []
@@ -441,7 +466,16 @@ def generate_candidate_opportunity_boundary_report(
             net_returns.append(
                 (symbol, float(exit_price / entry - 1.0 - _round_trip_cost_rate(base)))
             )
-        eligible.append((day, base, limits, _round_trip_cost_rate(base), net_returns))
+        eligible.append(
+            (
+                day,
+                base,
+                limits,
+                _round_trip_cost_rate(base),
+                net_returns,
+                {symbol: entry_prices[symbol] for symbol, _value in net_returns},
+            )
+        )
 
     signal_days_eligible = len(eligible)
     if missing_seat_scale_days:
@@ -457,7 +491,7 @@ def generate_candidate_opportunity_boundary_report(
     oracle_plan_root = research_root / "oracle_plans"
     formal_selected_fixed_root = research_root / "formal_selected_fixed_hold"
     report: JsonDict = {
-        "schema_version": "candidate_opportunity_boundary_v2_5",
+        "schema_version": "candidate_opportunity_boundary_v2_6",
         "generated_at": _utc_now_iso(),
         "read_only": True,
         "research_only": True,
@@ -481,13 +515,14 @@ def generate_candidate_opportunity_boundary_report(
                 else "candidate_history_present"
             ),
             "candidate_symbol_semantics": "diagnostics.trader.rl_serving_summary.active_symbols",
-            "candidate_scope": "rl_serving_reachable_observation_slots_only",
+            "candidate_scope": "rl_serving_observation_slots_with_executable_one_lot_sizing",
             "plan_root": Path(plan_root).as_posix(),
             "raw_daily_dir": raw_daily_dir.as_posix(),
             "selection_rule": "hindsight_top_return_within_same_day_actual_candidates",
             "execution_rule": "formal_offline_evaluator_t_plus_1_open_cost_model",
             "position_limit_semantics": (
-                "per_trader_limits_scaled_by_frozen_plan_signal_or_seat_snapshot_account_share"
+                "per_trader_limits_scaled_by_frozen_plan_signal_or_seat_snapshot_account_share;"
+                "new_symbol_target_covers_one_a_share_lot_without_exceeding_single_or_gross_limits"
             ),
             "must_not_read_as": "可交易策略、正式交易计划、正式模型晋级或资金调整依据",
         },
@@ -508,15 +543,27 @@ def generate_candidate_opportunity_boundary_report(
     last_signal_index = day_to_index[last_signal_day.replace("-", "")]
     final_plan_index = last_signal_index + int(holding_days)
     run_days = trading_days[day_to_index[start.replace("-", "")] : final_plan_index + 1]
-    base_by_day = {day: base for day, base, _limits, _cost, _returns in eligible}
-    oracle_by_day = {day: (limits, returns) for day, _base, limits, _cost, returns in eligible}
-    formal_selected_by_day = {
-        day: (limits, _positive_signal_symbols(base))
-        for day, base, limits, _cost, _returns in eligible
+    base_by_day = {
+        day: base
+        for day, base, _limits, _cost, _returns, _entry_prices in eligible
     }
-    seat_scales = [limits.seat_account_scale for _day, _base, limits, _cost, _returns in eligible]
+    oracle_by_day = {
+        day: (limits, returns, entry_prices)
+        for day, _base, limits, _cost, returns, entry_prices in eligible
+    }
+    formal_selected_by_day = {
+        day: (limits, _positive_signal_symbols(base), entry_prices)
+        for day, base, limits, _cost, _returns, entry_prices in eligible
+    }
+    seat_scales = [
+        limits.seat_account_scale
+        for _day, _base, limits, _cost, _returns, _entry_prices in eligible
+    ]
     seat_scale_sources = sorted(
-        {limits.seat_account_scale_source for _day, _base, limits, _cost, _returns in eligible}
+        {
+            limits.seat_account_scale_source
+            for _day, _base, limits, _cost, _returns, _entry_prices in eligible
+        }
     )
     active: list[tuple[int, str, float]] = []
     formal_selected_active: list[tuple[int, str, float]] = []
@@ -525,7 +572,7 @@ def generate_candidate_opportunity_boundary_report(
         day = f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:]}"
         base = base_by_day.get(day) or _base_plan_or_empty(Path(plan_root), day, trader)
         if day in oracle_by_day:
-            limits, returns = oracle_by_day[day]
+            limits, returns, entry_prices = oracle_by_day[day]
             oracle_entries = [symbol for symbol, net_return in sorted(returns, key=lambda row: row[1], reverse=True) if net_return > 0.0]
             active, oracle_signals, accepted_oracle_symbols = _advance_fixed_hold_signals(
                 active=active,
@@ -533,6 +580,8 @@ def generate_candidate_opportunity_boundary_report(
                 limits=limits,
                 current_index=index,
                 holding_days=int(holding_days),
+                entry_prices=entry_prices,
+                initial_capital=float(initial_capital),
             )
             for symbol in accepted_oracle_symbols:
                 net_return = next((value for candidate, value in returns if candidate == symbol), 0.0)
@@ -547,13 +596,18 @@ def generate_candidate_opportunity_boundary_report(
                 current_index=index,
                 holding_days=int(holding_days),
             )
-        formal_limits, formal_entries = formal_selected_by_day.get(day, (_resolve_limits(base, trader), []))
+        formal_limits, formal_entries, formal_entry_prices = formal_selected_by_day.get(
+            day,
+            (_resolve_limits(base, trader), [], {}),
+        )
         formal_selected_active, formal_selected_signals, _ = _advance_fixed_hold_signals(
             active=formal_selected_active,
             entries=formal_entries,
             limits=formal_limits,
             current_index=index,
             holding_days=int(holding_days),
+            entry_prices=formal_entry_prices,
+            initial_capital=float(initial_capital),
         )
         oracle_payload = _blank_plan(day=day, trader_type=trader, signals=oracle_signals, base=base)
         formal_selected_payload = _blank_plan(
@@ -640,7 +694,10 @@ def generate_candidate_opportunity_boundary_report(
             "seat_account_scale_min": min(seat_scales),
             "seat_account_scale_max": max(seat_scales),
             "seat_account_scale_sources": seat_scale_sources,
-            "semantics": "fixed_hold_oracle_and_formal_selected_use_same_per_seat_account_limits",
+            "semantics": (
+                "fixed_hold_oracle_and_formal_selected_use_same_per_seat_account_limits;"
+                "new_positions_require_executable_one_lot_target"
+            ),
         },
         "evaluation_failures": {
             "oracle": oracle_failure or None,

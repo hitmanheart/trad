@@ -1424,17 +1424,56 @@ def _load_trader_weights_from_offline_eval(
     )
     prev_mode = str((last_payload or {}).get("mode") or "").strip() if isinstance(last_payload, dict) else ""
     prev_meta = _dict_or_empty((last_payload or {}).get("meta")) if isinstance(last_payload, dict) else {}
-    prev_norm = (
-        _normalize_weights_for_traders(prev_raw, traders=trader_types)
-        if isinstance(prev_raw, dict)
+    prev_eligible = bool(
+        isinstance(prev_raw, dict)
         and trader_types
         and prev_mode == "offline_eval_applied"
         and not bool(prev_meta.get("blocked"))
-        else {}
     )
+    current_trader_set = {str(trader) for trader in trader_types}
+    prev_trader_types_raw = prev_meta.get("trader_types")
+    prev_trader_set = (
+        {str(trader) for trader in prev_trader_types_raw}
+        if isinstance(prev_trader_types_raw, list)
+        else {str(trader) for trader in prev_raw}
+        if isinstance(prev_raw, dict)
+        else set()
+    )
+    trader_set_matches = bool(prev_eligible and prev_trader_set == current_trader_set)
+    current_report_path = str(path).replace("\\", "/")
+    previous_report_path = str(prev_meta.get("report_path") or "").replace("\\", "/")
+    same_evidence_identity = bool(
+        trader_set_matches
+        and str((last_payload or {}).get("window_end") or "") == str(rep_end or "")
+        and previous_report_path == current_report_path
+        and str(prev_meta.get("evidence_source") or "") == str(_evidence_source or "production_fair25d")
+    )
+    if same_evidence_identity:
+        prev_norm = {
+            str(trader): float(prev_raw.get(str(trader), 0.0))
+            for trader in trader_types
+        }
+    elif prev_eligible and not trader_set_matches:
+        seat_count = len(trader_types)
+        prev_norm = {
+            str(trader): 1.0 / float(seat_count)
+            for trader in trader_types
+        }
+        out_diag["smoothing_reset_reason"] = "previous_weight_trader_set_mismatch"
+    else:
+        prev_norm = (
+            _normalize_weights_for_traders(prev_raw, traders=trader_types)
+            if trader_set_matches
+            else {}
+        )
     alpha = float(cfg.offline_eval_weight_ema_alpha)
     alpha = float(max(0.0, min(1.0, alpha)))
-    if prev_norm and alpha < 1.0:
+    if same_evidence_identity:
+        weights = dict(prev_norm)
+        out_diag["smoothing_applied"] = False
+        out_diag["idempotent_weight_reuse"] = True
+        out_diag["prev_weights_source"] = str(WEIGHTS_LAST).replace("\\", "/")
+    elif prev_norm and alpha < 1.0:
         new_norm = _normalize_weights_for_traders(weights_new, traders=trader_types)
         blended = {
             tr: float(alpha * new_norm.get(tr, 0.0) + (1.0 - alpha) * prev_norm.get(tr, 0.0))
@@ -1479,19 +1518,25 @@ def _load_trader_weights_from_offline_eval(
     # same-run safety behavior and must not overwrite the formal weight history.
     try:
         mode = "offline_eval_applied"
-        artifacts = _persist_weights(
-            mode=str(mode),
-            window_end=str(rep_end or ""),
-            weights=weights,
-            meta={
-                "report_path": str(path).replace("\\", "/"),
-                "staleness_trading_days": gap,
-                "trader_types": list(trader_types),
-                "evidence_source": str(_evidence_source or "production_fair25d"),
-                "source_meta": dict(_source_meta or {}),
-            },
-        )
-        out_diag["artifacts"] = dict(artifacts)
+        if same_evidence_identity:
+            out_diag["artifacts"] = {
+                "last": str(WEIGHTS_LAST).replace("\\", "/"),
+                "reused": True,
+            }
+        else:
+            artifacts = _persist_weights(
+                mode=str(mode),
+                window_end=str(rep_end or ""),
+                weights=weights,
+                meta={
+                    "report_path": current_report_path,
+                    "staleness_trading_days": gap,
+                    "trader_types": list(trader_types),
+                    "evidence_source": str(_evidence_source or "production_fair25d"),
+                    "source_meta": dict(_source_meta or {}),
+                },
+            )
+            out_diag["artifacts"] = dict(artifacts)
     except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS as exc:
         out_diag["weights_persist_error"] = str(exc)
 

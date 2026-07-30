@@ -795,8 +795,11 @@ def process_task_request_inbox(
             continue
 
         last_seen = float(recent_hashes.get(payload_hash, 0.0) or 0.0)
-        if payload_hash and dedupe_ttl_seconds > 0 and (now_ts - last_seen) < float(
-            dedupe_ttl_seconds
+        if (
+            not bool(payload.get("force_rerun"))
+            and payload_hash
+            and dedupe_ttl_seconds > 0
+            and (now_ts - last_seen) < float(dedupe_ttl_seconds)
         ):
             skipped += 1
             _write_receipt(

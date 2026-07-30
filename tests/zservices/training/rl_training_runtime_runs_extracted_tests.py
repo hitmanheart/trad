@@ -14,10 +14,14 @@ from typing import Any
 
 import pandas as pd
 import pytest
+from share.contracts.model_version_contracts import (
+    RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
+)
 
 # ruff: noqa: F403,F405,I001
 from tests.zservices.rl_training_runtime_test_support import *
 from zservices.training.rl_training_runtime_metadata import (
+    _apply_observation_profile_effective_metadata,
     _apply_completed_manifest_metadata,
     _apply_completed_vector_runtime_timing_metadata,
     _apply_serving_model_snapshots_metadata,
@@ -51,6 +55,10 @@ from zservices.training.rl_training_runtime_metadata import (
     _resolve_trader_rl_training_basic_params,
     _update_observation_and_vector_env_consistency,
 )
+from zservices.training.rl_training_runtime_observation import (
+    _build_observation_profile_effective_id,
+    _resolve_observation_profile,
+)
 from zservices.training.rl_training_runtime_incumbent_runtime_helpers import (
     _resolve_explicit_compare_baseline_candidate,
     resolve_training_mode_and_budget,
@@ -67,6 +75,33 @@ def _require_mapping(value: object) -> dict[str, object]:
 def _require_float(value: object) -> float:
     assert isinstance(value, str | int | float)
     return float(value)
+
+
+def test_v11_global_once_layout_does_not_report_runtime_degraded() -> None:
+    diag = _resolve_observation_profile(
+        {
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
+            "observation_profile": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
+        }
+    )
+    meta: dict[str, object] = {
+        "observation_profile": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
+    }
+    effective_switches = {
+        **_require_mapping(diag["requested_switches"]),
+        "enable_market_env_global_once": True,
+    }
+
+    _apply_observation_profile_effective_metadata(
+        meta=meta,
+        observation_profile_diag=diag,
+        effective_switches={key: bool(value) for key, value in effective_switches.items()},
+        build_observation_profile_effective_id_fn=_build_observation_profile_effective_id,
+        formal_observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
+    )
+
+    assert meta["observation_profile_status"] == "exact"
+    assert meta["observation_profile_effective"] == RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE
 
 
 def test_artifact_save_metadata_payload_preserves_contract_shape(tmp_path: Path) -> None:

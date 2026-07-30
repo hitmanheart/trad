@@ -25,6 +25,7 @@ from zservices.training.rl_training_runtime_eval_flow_helpers import (
     _build_formal_reference_eval_sidecar_contract,
     _execute_formal_reference_eval_sidecar,
     _resolve_formal_reference_trading_days,
+    _validate_formal_reference_paired_input_digests,
 )
 from zservices.training.rl_training_runtime_metadata import (
     _apply_completed_manifest_metadata,
@@ -41,6 +42,41 @@ from zservices.training.rl_training_runtime_promotion import (
 def _fair25_days(window_end: str) -> list[str]:
     end_day = date.fromisoformat(str(window_end))
     return [(end_day - timedelta(days=offset)).isoformat() for offset in range(24, -1, -1)]
+
+
+def _fair_replay_days(window_end: str) -> list[str]:
+    evaluation_days = _fair25_days(window_end)
+    preroll_day = (date.fromisoformat(evaluation_days[0]) - timedelta(days=1)).isoformat()
+    return [preroll_day, *evaluation_days]
+
+
+def _formal_reference_window_fields(window_end: str) -> dict[str, object]:
+    evaluation_days = _fair25_days(window_end)
+    replay_days = _fair_replay_days(window_end)
+    return {
+        "start_date": replay_days[0],
+        "end_date": evaluation_days[-1],
+        "selected_trading_days": evaluation_days,
+        "evaluation_trading_days": evaluation_days,
+        "replay_trading_days": replay_days,
+        "replay_preroll_date": replay_days[0],
+        "evaluation_window_start": evaluation_days[0],
+        "evaluation_window_end": evaluation_days[-1],
+    }
+
+
+def _patch_formal_reference_preroll(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_resolve_formal_reference_replay_trading_days",
+        lambda *, evaluation_trading_days: [
+            (
+                date.fromisoformat(str(evaluation_trading_days[0]))
+                - timedelta(days=1)
+            ).isoformat(),
+            *[str(item) for item in evaluation_trading_days],
+        ],
+    )
 
 
 def _require_mapping(value: object) -> dict[str, object]:
@@ -70,6 +106,44 @@ def test_formal_reference_trading_days_falls_back_to_local_calendar_ssot(
     assert len(out) == 20
     assert out[-1] == "2026-07-31"
     assert "2026-07-25" not in out
+
+
+@pytest.mark.parametrize(
+    ("challenger_selector", "incumbent_selector", "challenger_account", "incumbent_account", "status", "reason"),
+    [
+        ("selector", "selector", "account", "account", "ok", ""),
+        ("", "selector", "account", "account", "error", "formal_reference_paired_input_digest_missing"),
+        (
+            "selector_a",
+            "selector_b",
+            "account",
+            "account",
+            "error",
+            "formal_reference_paired_input_digest_mismatch",
+        ),
+    ],
+)
+def test_formal_reference_paired_input_digests_fail_closed(
+    challenger_selector: str,
+    incumbent_selector: str,
+    challenger_account: str,
+    incumbent_account: str,
+    status: str,
+    reason: str,
+) -> None:
+    result = _validate_formal_reference_paired_input_digests(
+        challenger_frozen_inputs={
+            "selector_snapshot": {"content_digest": challenger_selector},
+            "account_seed": {"content_digest": challenger_account},
+        },
+        incumbent_frozen_inputs={
+            "selector_snapshot": {"content_digest": incumbent_selector},
+            "account_seed": {"content_digest": incumbent_account},
+        },
+    )
+
+    assert result["status"] == status
+    assert str(result.get("reason") or "") == reason
 
 
 def test_batch_summary_prefers_matching_sidecar_result(
@@ -308,6 +382,7 @@ def test_artifact_save_metadata_payload_includes_eval_alignment_fields() -> None
 def test_formal_reference_sidecar_contract_generates_registry_override_and_request(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _patch_formal_reference_preroll(monkeypatch)
     runtime_dir = tmp_path / "runtime_data"
     run_dir = runtime_dir / "training_runs" / "demo_run"
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -359,8 +434,13 @@ def test_formal_reference_sidecar_contract_generates_registry_override_and_reque
         "research_only_observation_schema_version": "d1_observation_v11_global_market_env_candidate"
     }
     assert request_payload["horizons"] == [25]
-    assert request_payload["start_date"] == _fair25_days("2026-06-22")[0]
+    assert request_payload["start_date"] == _fair_replay_days("2026-06-22")[0]
     assert request_payload["selected_trading_days"] == _fair25_days("2026-06-22")
+    assert request_payload["evaluation_trading_days"] == _fair25_days("2026-06-22")
+    assert request_payload["replay_trading_days"] == _fair_replay_days("2026-06-22")
+    assert request_payload["replay_preroll_date"] == _fair_replay_days("2026-06-22")[0]
+    assert request_payload["evaluation_window_start"] == _fair25_days("2026-06-22")[0]
+    assert request_payload["evaluation_window_end"] == "2026-06-22"
     assert request_payload["research_initial_cash"] == 200000.0
     assert request_payload["account_snapshot_source"] == "run_isolated_research_200k_generated"
     assert request_payload["trajectory_output_dir"] == str(
@@ -398,6 +478,7 @@ def test_formal_reference_sidecar_contract_generates_registry_override_and_reque
 def test_formal_reference_sidecar_freezes_selector_and_incumbents_for_both_lanes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _patch_formal_reference_preroll(monkeypatch)
     runtime_dir = tmp_path / "runtime_data"
     run_dir = runtime_dir / "training_runs" / "demo_run"
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -478,6 +559,7 @@ def test_formal_reference_sidecar_freezes_selector_and_incumbents_for_both_lanes
 def test_formal_reference_sidecar_retry_reuses_its_frozen_incumbent_registry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _patch_formal_reference_preroll(monkeypatch)
     runtime_dir = tmp_path / "runtime_data"
     run_dir = runtime_dir / "training_runs" / "demo_run"
     sidecar_dir = run_dir / "formal_reference_eval"
@@ -553,6 +635,7 @@ def test_formal_reference_sidecar_retry_reuses_its_frozen_incumbent_registry(
 def test_formal_reference_sidecar_contract_reuses_current_fair_account_snapshot_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _patch_formal_reference_preroll(monkeypatch)
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     run_dir = runtime_dir / "training_runs" / "demo_run"
@@ -588,7 +671,7 @@ def test_formal_reference_sidecar_contract_reuses_current_fair_account_snapshot_
     )
     snapshot_dir = runtime_dir / "research_accounts" / "cash_200000_demo" / "account_snapshot_history"
     snapshot_dir.mkdir(parents=True, exist_ok=True)
-    for day in _fair25_days("2026-06-22"):
+    for day in _fair_replay_days("2026-06-22"):
         (snapshot_dir / f"{day}_account_snapshot.json").write_text("{}", encoding="utf-8")
 
     result = _build_formal_reference_eval_sidecar_contract(
@@ -649,6 +732,7 @@ def test_formal_reference_sidecar_contract_blocks_selection_date_mismatch(tmp_pa
 def test_formal_reference_sidecar_contract_skips_stale_account_snapshot_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _patch_formal_reference_preroll(monkeypatch)
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     run_dir = runtime_dir / "training_runs" / "demo_run"
@@ -709,6 +793,7 @@ def test_formal_reference_sidecar_contract_skips_stale_account_snapshot_root(
 def test_formal_reference_sidecar_contract_reuses_global_fair_account_snapshot_root_for_isolated_trial(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _patch_formal_reference_preroll(monkeypatch)
     monkeypatch.chdir(tmp_path)
     global_runtime_dir = tmp_path / "runtime_data"
     trial_runtime_dir = (
@@ -759,7 +844,7 @@ def test_formal_reference_sidecar_contract_reuses_global_fair_account_snapshot_r
         global_runtime_dir / "research_accounts" / "cash_200000_global_demo" / "account_snapshot_history"
     )
     snapshot_dir.mkdir(parents=True, exist_ok=True)
-    for day in _fair25_days("2026-06-26"):
+    for day in _fair_replay_days("2026-06-26"):
         (snapshot_dir / f"{day}_account_snapshot.json").write_text("{}", encoding="utf-8")
 
     result = _build_formal_reference_eval_sidecar_contract(
@@ -779,7 +864,11 @@ def test_formal_reference_sidecar_contract_reuses_global_fair_account_snapshot_r
     assert request_payload["account_snapshot_root"] == "runtime_data/research_accounts/cash_200000_global_demo"
 
 
-def test_formal_reference_sidecar_contract_runtime_channel_is_unique_per_run_id(tmp_path: Path) -> None:
+def test_formal_reference_sidecar_contract_runtime_channel_is_unique_per_run_id(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_formal_reference_preroll(monkeypatch)
     runtime_dir = tmp_path / "runtime_data"
     run_dir_a = runtime_dir / "training_runs" / "rl_trend_20260701_093615_44727"
     run_dir_b = runtime_dir / "training_runs" / "rl_trend_20260701_123425_44727"
@@ -836,6 +925,12 @@ def test_formal_reference_sidecar_contract_runtime_channel_is_unique_per_run_id(
         )
     )
     assert request_payload["evaluation_seat_allocation_mode"] == "equal_seat"
+    assert len(str(request_payload["runtime_channel"])) <= 64
+    assert len(str(request_payload["incumbent_runtime_channel"])) <= 64
+    assert (
+        str(request_payload["runtime_channel"])[:64]
+        != str(request_payload["incumbent_runtime_channel"])[:64]
+    )
 
 
 def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
@@ -853,7 +948,7 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
             {
                 "window_end": "2026-06-22",
                 "explorer__25": {
-                    "window_start": "2026-05-19",
+                    "window_start": _fair25_days("2026-06-22")[0],
                     "window_end": "2026-06-22",
                     "horizon": 25,
                     "plan_coverage_ratio": 1.0,
@@ -881,8 +976,7 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
     request_path.write_text(
         json.dumps(
             {
-                "start_date": "2026-05-19",
-                "end_date": "2026-06-22",
+                **_formal_reference_window_fields("2026-06-22"),
                 "trader_types": ["default", "stable", "trend", "opportunistic", "explorer"],
                 "horizons": [25],
                 "replay_mode": "rebuild_all_with_current_incumbents",
@@ -996,7 +1090,7 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
                 {
                     "window_end": "2026-06-22",
                     "trend__25": {
-                        "window_start": "2026-05-19",
+                        "window_start": _fair25_days("2026-06-22")[0],
                         "window_end": "2026-06-22",
                         "horizon": 25,
                         "plan_coverage_ratio": 1.0,
@@ -1026,8 +1120,7 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
     request_path.write_text(
         json.dumps(
             {
-                "start_date": "2026-05-19",
-                "end_date": "2026-06-22",
+                **_formal_reference_window_fields("2026-06-22"),
                 "trader_types": ["default", "stable", "trend", "opportunistic", "explorer"],
                 "horizons": [25],
                 "replay_mode": "rebuild_all_with_current_incumbents",
@@ -1064,6 +1157,16 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
                     "status": "ok",
                     "can_be_used_for_replace_decision": True,
                     "required_for_replace_decision": True,
+                },
+                "frozen_replay_input_digests": {
+                    "selector_snapshot": {
+                        "status": "ok",
+                        "content_digest": "selector_same",
+                    },
+                    "account_seed": {
+                        "status": "ok",
+                        "content_digest": "account_same",
+                    },
                 },
                 "offline_eval_replay": {
                     "items": [{"artifacts": {"history": str(eval_path.as_posix())}}]
@@ -1140,8 +1243,7 @@ def test_execute_formal_reference_eval_sidecar_rejects_window_mismatch(
     request_path.write_text(
         json.dumps(
             {
-                "start_date": "2026-03-05",
-                "end_date": "2026-07-03",
+                **_formal_reference_window_fields("2026-07-03"),
                 "trader_types": ["default", "stable", "trend", "opportunistic", "explorer"],
                 "horizons": [25],
                 "replay_mode": "rebuild_all_with_current_incumbents",
@@ -1222,8 +1324,7 @@ def test_execute_formal_reference_eval_sidecar_surfaces_replay_failure_reason(
     request_path.write_text(
         json.dumps(
             {
-                "start_date": "2026-05-19",
-                "end_date": "2026-06-22",
+                **_formal_reference_window_fields("2026-06-22"),
                 "trader_types": ["default", "stable", "trend", "opportunistic", "explorer"],
                 "horizons": [25],
                 "replay_mode": "rebuild_all_with_current_incumbents",

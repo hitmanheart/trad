@@ -159,6 +159,53 @@ def test_fixed_hold_control_uses_actual_positive_formal_symbols_with_shared_limi
     assert accepted == ["S2", "S3"]
 
 
+def test_fixed_hold_skips_one_lot_unaffordable_symbol_and_uses_next_candidate() -> None:
+    active, signals, accepted = _advance_fixed_hold_signals(
+        active=[],
+        entries=["EXPENSIVE", "EXECUTABLE"],
+        limits=_Limits(
+            max_orders=1,
+            max_position=0.075,
+            target_gross_exposure=0.225,
+            seat_account_scale=0.25,
+            seat_account_scale_source="test",
+        ),
+        current_index=10,
+        holding_days=10,
+        entry_prices={"EXPENSIVE": 200.0, "EXECUTABLE": 100.0},
+        initial_capital=200000.0,
+    )
+
+    assert accepted == ["EXECUTABLE"]
+    assert len(active) == 1
+    assert active[0][1] == "EXECUTABLE"
+    assert active[0][2] == pytest.approx(0.05)
+    assert signals == [{"symbol": "EXECUTABLE", "target_position": pytest.approx(0.05)}]
+
+
+def test_fixed_hold_one_lot_sizing_still_respects_total_gross_limit() -> None:
+    active, signals, accepted = _advance_fixed_hold_signals(
+        active=[],
+        entries=["S1", "S2", "S3"],
+        limits=_Limits(
+            max_orders=3,
+            max_position=0.075,
+            target_gross_exposure=0.10,
+            seat_account_scale=0.25,
+            seat_account_scale_source="test",
+        ),
+        current_index=10,
+        holding_days=10,
+        entry_prices={"S1": 120.0, "S2": 80.0, "S3": 20.0},
+        initial_capital=200000.0,
+    )
+
+    assert accepted == ["S1", "S2"]
+    assert sum(float(row["target_position"]) for row in signals) == pytest.approx(0.10)
+    assert all(float(row["target_position"]) <= 0.075 for row in signals)
+    assert len(active) == 2
+
+
 def test_opportunity_boundary_scales_fixed_hold_limits_to_frozen_seat_account_share() -> None:
     limits = _resolve_limits(
         {
@@ -367,7 +414,7 @@ def test_opportunity_boundary_excludes_selector_symbols_outside_frozen_rl_slots(
     )
 
     assert report["status"] == "ready"
-    assert report["schema_version"] == "candidate_opportunity_boundary_v2_5"
+    assert report["schema_version"] == "candidate_opportunity_boundary_v2_6"
     oracle_path = tmp_path / "research" / "trend_20260102_20260102_h1" / "oracle_plans" / "2026-01-02" / "trading_plan_trend.json"
     oracle = json.loads(oracle_path.read_text(encoding="utf-8"))
     assert oracle["signals"] == [{"symbol": "S1", "target_position": pytest.approx(0.075)}]

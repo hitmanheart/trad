@@ -69,18 +69,6 @@ def test_generate_held_quality_shadow_aggregates_trader_level_only(tmp_path: Pat
             }
         },
     )
-    _write_json(
-        runtime / "tmp" / "held_action_h3_independent_override_readiness_last.json",
-        {
-            "by_trader": {
-                "stable": {"sample_count": 20, "h3_candidate": False, "primary_block_reason": "h3_compare_not_ready"},
-                "trend": {"sample_count": 10, "h3_candidate": False, "primary_block_reason": "h3_compare_not_ready"},
-                "opportunistic": {"sample_count": 0, "h3_candidate": False, "primary_block_reason": "no_held_actions"},
-                "explorer": {"sample_count": 5, "h3_candidate": False, "primary_block_reason": "h3_compare_not_ready"},
-            }
-        },
-    )
-
     out = generate_held_quality_for_team_gate_shadow(input_root=runtime, output_root=runtime, write=True)
 
     assert out["status"] == "shadow_ready"

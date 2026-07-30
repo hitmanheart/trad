@@ -550,6 +550,40 @@ def test_rl_serving_runtime_converts_seat_local_targets_to_account_ratios_and_li
     assert str(constrained_row["seat_action_mode"]) == "limited_buy"
 
 
+def test_equal_seat_explicit_position_scale_is_independent_of_other_seats() -> None:
+    from zservices.training import rl_serving_runtime as mod
+
+    context = {
+        "seat_state_snapshot": {
+            "seats": {
+                "stable": {
+                    "seat_to_account_position_scale": 0.225,
+                    "feature_snapshot": {"total_capital_estimate": 45_000.0},
+                },
+                "trend": {
+                    "feature_snapshot": {"total_capital_estimate": 10_000.0},
+                },
+                "opportunistic": {
+                    "feature_snapshot": {"total_capital_estimate": 80_000.0},
+                },
+                "explorer": {
+                    "feature_snapshot": {"total_capital_estimate": 20_000.0},
+                },
+            }
+        }
+    }
+
+    scale, account_total, source = mod._resolve_seat_to_account_position_scale(
+        portfolio_context=context,
+        trader_type="stable",
+        seat_total_capital_estimate=45_000.0,
+    )
+
+    assert scale == pytest.approx(0.225)
+    assert account_total == pytest.approx(200_000.0)
+    assert source == "seat_snapshot_explicit_position_scale"
+
+
 def test_seat_local_reduce_cannot_reverse_to_account_rebalance_buy(monkeypatch) -> None:
     """同一标的在统一比例换算后，rebalancer 不得把席位减仓反向为全账户买入。"""
     from zservices.trading.trading_plan_generation_service_modules import (

@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
@@ -92,8 +93,12 @@ def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _safe_artifact_scope(value: str) -> str:
+    return re.sub(r"[^0-9A-Za-z_.-]+", "_", str(value or "unknown")).strip("._") or "unknown"
+
+
 def _scene_last_path(*, output_root: Path, scene_type: str) -> Path:
-    safe_scene = str(scene_type or "unknown").replace("/", "_")
+    safe_scene = _safe_artifact_scope(scene_type)
     return output_root / "profit_path_diagnostics_scene_last" / f"{safe_scene}.json"
 
 
@@ -730,6 +735,7 @@ def generate_profit_path_diagnostics(
     output_root: Path = DEFAULT_OUTPUT_ROOT,
     reports_root: Path = DEFAULT_REPORTS_ROOT,
     scene_path: Path | None = None,
+    artifact_scope: str | None = None,
     write: bool = True,
     write_global_last: bool = True,
 ) -> JsonDict:
@@ -882,16 +888,21 @@ def generate_profit_path_diagnostics(
 
     if write:
         out_last = output_root / OUT_LAST_RELATIVE_PATH
-        out_scene_last = _scene_last_path(output_root=output_root, scene_type=scene_type)
+        artifact_key = _safe_artifact_scope(artifact_scope or scene_type)
+        out_scene_last = _scene_last_path(output_root=output_root, scene_type=artifact_key)
         hist_dir = output_root / OUT_HISTORY_DIR_RELATIVE_PATH
-        scene_tag = str(scene_type or "unknown").replace("/", "_")
+        scene_tag = str(artifact_key)
         date_tag = window_end or as_of_date or datetime.now(tz=timezone.utc).date().isoformat()
         out_hist = hist_dir / f"{date_tag}_profit_path_diagnostics__{scene_tag}.json"
         if bool(write_global_last):
             _safe_write_json(out_last, payload)
         _safe_write_json(out_scene_last, payload)
         _safe_write_json(out_hist, payload)
-        history_files = sorted(hist_dir.glob("*.json"), key=lambda item: item.stat().st_mtime, reverse=True)
+        history_files = sorted(
+            hist_dir.glob(f"*_profit_path_diagnostics__{scene_tag}.json"),
+            key=lambda item: item.stat().st_mtime,
+            reverse=True,
+        )
         for old_path in history_files[5:]:
             try:
                 old_path.unlink()

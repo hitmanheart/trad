@@ -100,7 +100,6 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
     structure_intent_path = tmp_path / "runtime_data" / FULLSCOPE_RELATIVE_PATH
     factor_governance_path = tmp_path / "runtime_data" / "stock_selection_factor_governance_last.json"
     selector_quality_repair_path = tmp_path / "runtime_data" / "stock_selector_quality_repair_last.json"
-    fix_jiaqiang_rootcause_path = tmp_path / "runtime_data" / "review" / "fix_jiaqiang_stage1_rootcause_last.json"
     write_json_test_file(
         snapshot_path,
         {
@@ -382,31 +381,6 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
                 },
         },
     )
-    write_json_test_file(
-        fix_jiaqiang_rootcause_path,
-        {
-            "status": "ok",
-            "homogeneity_section": {
-                "trader_style_divergence_facts": {
-                    "selector_divergence_status": "diverged",
-                    "official_divergence_status": "partially_diverged",
-                },
-                "trader_style_divergence_review_readiness": {
-                    "status": "blocked_latest_official_sample_without_symbols",
-                    "summary_line": "latest official 当前无票可比；最近一次 informative 样本只作为历史参考。",
-                    "next_focus": "wait_next_official_signal",
-                    "official_latest_symbol_count_total": 0,
-                    "latest_informative_sample_role": "historical_reference_only",
-                    "latest_informative_sample_as_of_date": "2026-04-03",
-                    "latest_informative_sample_total_symbol_count": 7,
-                },
-                "latest_signal_homogeneity": {
-                    "avg_pairwise_jaccard": 0.0356,
-                    "trader_count": 4,
-                },
-            },
-        },
-    )
     cache_root = tmp_path / "runtime_data" / "tmp" / "selector_quality_repair" / "shared_dataset_build_cache"
     cache_dir = cache_root / "pair_demo__12345678"
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -418,8 +392,6 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
         if "stock_selector_quality_repair" in str(_path)
         else structure_intent_path
         if FULLSCOPE_RELATIVE_PATH.as_posix() in str(_path).replace("\\", "/")
-        else fix_jiaqiang_rootcause_path
-        if "fix_jiaqiang_stage1_rootcause_last" in str(_path)
         else factor_governance_path
         if "factor_governance" in str(_path)
         else regime_slice_path
@@ -497,10 +469,6 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
     intervention_title = intervention_summary["title"]
     assert isinstance(intervention_title, str)
     assert "人工介入修 selector" in intervention_title
-    homogeneity_summary = _json_object(out, "homogeneity_summary")
-    assert homogeneity_summary["review_readiness_status"] == "blocked_latest_official_sample_without_symbols"
-    assert homogeneity_summary["selector_divergence_status"] == "diverged"
-    assert homogeneity_summary["latest_informative_sample_as_of_date"] == "2026-04-03"
 
 
 def test_factor_governance_hides_missing_market_context_without_affecting_groups() -> None:

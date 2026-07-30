@@ -84,8 +84,7 @@
       - `python tools/checks/run_test_profile.py <smoke|next-day-plan|unit-core|unit-fast|service-heavy|full-collect|all-no-cov>` = 分层快速反馈入口；其中 `next-day-plan` 固定覆盖数据就绪、计划产物、T+1 开盘回测、费用/滑点执行诊断和产物契约。默认关闭 coverage，不能冒充正式全量质量门禁
       - `pytest -m unit/integration/e2e` = 辅助筛选：marker 由 `tests/conftest.py` 按测试文件目录自动派生，只用于快速缩小范围；`unit` 覆盖 `tests/unit` 和 contracts/core/tools/ui/strategies/news/services 以及部分 zservices 白名单目录，正式默认验收和推荐分层入口仍以上面两条为准
   - `market12 / market4_probe` 决策结论、当前 LGBM 阶段收口与相关历史追溯，统一看上面的"归档追溯入口"；这里仅保留当前正式口径与版本纪律
-  - 当前交易能力增强与 RL 职责收口入口：`docs/architecture/RL_MAINLINE_GUIDE.md` 中的 `RL 职责迁移当前唯一读法`
-  - RL 职责迁移状态核对表（重要，避免把只读诊断误当正式能力）：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
+  - 当前交易能力增强与 RL 职责边界入口：`docs/architecture/RL_MAINLINE_GUIDE.md`
   - 当前 RL 角色契约、训练治理与去同质化设计（重要）：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
     - RL challenger 研究 / 挑战阶段的方法、规则、经验教训与更新纪律：`docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`
     - 当前长期目标结构（必须记住，不代表今天立刻改生产默认）：监督学习更负责找机会 / 风格适配 / 动作评分；Bayes/Kelly 更负责可信度 / 调仓证据 / 仓位缩放；Team Gate 更负责团队调权；RL 逐步收口到 trader 内局部动态决策。
@@ -222,8 +221,7 @@
   - 若文档、测试或读板仍要求恢复旧字段 fallback、旧训练壳、旧策略入口或第二套 RL 主脑，应先按"历史口径误读"处理，不能直接恢复实现。
 - 新人接手前建议先看
   - 当前主线方案与证据路径：`docs/architecture/RL_MAINLINE_GUIDE.md`
-  - 当前增强主线入口：`docs/architecture/RL_MAINLINE_GUIDE.md` 中的 `RL 职责迁移当前唯一读法`
-  - 当前增强主线阶段 1 状态边界：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
+  - 当前增强主线与职责边界：`docs/architecture/RL_MAINLINE_GUIDE.md`
   - 最小稳定契约：`docs/architecture/PROJECT_CONTRACTS.md`
   - 当前 RL 角色契约与最小去同质化设计（4 trader 当前正式定位唯一入口）：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
   - RL challenger 研究 / Optuna / fair confirm / promotion 调试方法入口：`docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`

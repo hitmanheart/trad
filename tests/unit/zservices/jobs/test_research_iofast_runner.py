@@ -38,6 +38,19 @@ def _research_task(task_id: str = "research-task") -> DataUpdateTask:
     )
 
 
+def _fair25d_research_task(task_id: str = "fair25d-research-task") -> DataUpdateTask:
+    return DataUpdateTask(
+        task_id=task_id,
+        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
+        priority=TaskPriority.LOW,
+        metadata={
+            "execution_lane": "research_iofast",
+            "preferred_container": "scheduler_iofast",
+            "schedule_job_id": "trading_plan_fair25d_baseline_refresh",
+        },
+    )
+
+
 def test_research_job_store_dedupes_semantically_identical_tasks(tmp_path: Path) -> None:
     store = ResearchJobStore(root=tmp_path / "jobs")
 
@@ -52,6 +65,29 @@ def test_research_job_store_dedupes_semantically_identical_tasks(tmp_path: Path)
         "idempotency_key": first["idempotency_key"],
     }
     assert len(list((tmp_path / "jobs").glob("*.json"))) == 1
+
+
+def test_research_job_store_force_rerun_is_idempotent_per_request(tmp_path: Path) -> None:
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    first_task = _research_task("first")
+    first_task.metadata.update({"force_rerun": True, "request_id": "request-a"})
+    second_task = _research_task("second")
+    second_task.metadata.update({"force_rerun": True, "request_id": "request-b"})
+
+    first = store.submit(first_task)
+    second = store.submit(second_task)
+    repeated_second = store.submit(second_task)
+
+    assert first["created"] is True
+    assert second["created"] is True
+    assert second["job_id"] == "second"
+    assert repeated_second == {
+        "job_id": "second",
+        "created": False,
+        "status": "ready",
+        "idempotency_key": second["idempotency_key"],
+    }
+    assert len(list((tmp_path / "jobs").glob("*.json"))) == 2
 
 
 def test_research_job_store_recovers_expired_lease_and_applies_retry_backoff(tmp_path: Path) -> None:
@@ -119,7 +155,7 @@ def test_scheduler_state_creates_research_job_without_formal_queue(
     )
 
     assert job_id
-    assert all(not queue for queue in host.task_queues.values())  # type: ignore[union-attr]
+    assert all(not queue for queue in host.task_queues.values())  # type: ignore[attr-defined]
     assert store.next_claimable_job_id() == job_id
     assert len(list(history_dir.glob("*.json"))) == 1
 
@@ -145,6 +181,16 @@ class _RunnerScheduler:
 
     def persist_task_history(self, _task: DataUpdateTask) -> None:
         return None
+
+
+class _Fair25dRunnerScheduler(_RunnerScheduler):
+    def __init__(self, result: dict[str, object]) -> None:
+        super().__init__([])
+
+        def _handle(task: DataUpdateTask, _context: object) -> None:
+            task.metadata["trading_plan_fair25d_baseline_refresh"] = dict(result)
+
+        self._handlers[DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL] = _handle
 
 
 def test_explicit_runner_executes_claimed_job_without_request_inbox(
@@ -187,3 +233,64 @@ def test_explicit_runner_uses_composition_root_by_default(tmp_path: Path, monkey
 
     assert result == {"status": "succeeded", "job_id": "research-task"}
     assert handled == ["research-task"]
+
+
+def test_explicit_runner_marks_failed_fair25d_business_result_as_failed_job(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    store.submit(_fair25d_research_task())
+    monkeypatch.setattr(scheduler_runner, "run_data_update_task_preflight", lambda **_kwargs: None)
+
+    result = run_research_job_once(
+        job_id="fair25d-research-task",
+        runner_id="runner-test",
+        store=store,
+        scheduler_factory=lambda: _Fair25dRunnerScheduler(
+            {
+                "generated": False,
+                "status": "error",
+                "reason": "rebuild_all_plan_generation_errors",
+            }
+        ),
+    )
+
+    assert result == {"status": "failed", "job_id": "fair25d-research-task"}
+    persisted = store._read("fair25d-research-task")
+    assert persisted is not None
+    persisted_task = persisted.get("task")
+    assert isinstance(persisted_task, dict)
+    assert persisted_task["error_message"] == (
+        "fair25d_business_result_failed:rebuild_all_plan_generation_errors"
+    )
+
+
+@pytest.mark.parametrize(
+    "business_result",
+    [
+        {"generated": True, "status": "ok", "reason": ""},
+        {
+            "generated": False,
+            "skipped": True,
+            "reason": "research_current_incumbents_fair25d_current_enough",
+        },
+    ],
+)
+def test_explicit_runner_accepts_valid_or_current_fair25d_business_result(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    business_result: dict[str, object],
+) -> None:
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    store.submit(_fair25d_research_task())
+    monkeypatch.setattr(scheduler_runner, "run_data_update_task_preflight", lambda **_kwargs: None)
+
+    result = run_research_job_once(
+        job_id="fair25d-research-task",
+        runner_id="runner-test",
+        store=store,
+        scheduler_factory=lambda: _Fair25dRunnerScheduler(business_result),
+    )
+
+    assert result == {"status": "succeeded", "job_id": "fair25d-research-task"}

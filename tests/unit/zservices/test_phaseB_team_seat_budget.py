@@ -1470,6 +1470,68 @@ def test_team_seat_budget_uses_fixed_equal_seats_for_research_fair25d(tmp_path: 
     assert arb.get("evaluation_seat_allocation_mode") == "equal_seat"
 
 
+def test_research_equal_seat_budget_follows_own_ledger_not_team_nav(tmp_path: Path) -> None:
+    from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
+
+    seat_ledger_path = tmp_path / "research_accounting" / "seat_ledger_last.json"
+    seat_ledger_path.parent.mkdir(parents=True)
+    seat_ledger_path.write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "seats": {
+                    "stable": {
+                        "cash": 20000.0,
+                        "reserved_cash": 1000.0,
+                        "deployable_cash": 19000.0,
+                        "positions": {
+                            "000001.SZ": {
+                                "shares_total": 100.0,
+                                "avg_cost": 100.0,
+                            }
+                        },
+                    },
+                    "trend": {
+                        "cash": 50000.0,
+                        "reserved_cash": 0.0,
+                        "deployable_cash": 50000.0,
+                        "positions": {},
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    cfg = SimpleNamespace(
+        target_gross_exposure=1.0,
+        exposure_cap=0.9,
+        max_position_size=0.3,
+        max_orders_per_trader=3,
+        evaluation_seat_allocation_mode="equal_seat",
+    )
+
+    out = build_team_seat_budget_snapshot(
+        as_of_date="2026-07-03",
+        trader_types=["stable", "trend"],
+        signals_list=[
+            {"symbol": "000001.SZ", "owner_trader": "stable", "seat_id": "stable"},
+            {"symbol": "000002.SZ", "owner_trader": "trend", "seat_id": "trend"},
+        ],
+        account_config={
+            "source": "research",
+            "total_value": 200000.0,
+            "available_cash": 200000.0,
+            "seat_ledger": {"path": str(seat_ledger_path)},
+        },
+        cfg=cfg,
+        account_exposure={},
+    )
+
+    seats = _as_dict(out.get("seats"))
+    assert _as_float(_as_dict(seats.get("stable")).get("deployable_cash_limit_value")) == 31000.0
+    assert _as_float(_as_dict(seats.get("trend")).get("deployable_cash_limit_value")) == 50000.0
+
+
 def test_team_seat_budget_performance_evidence_follows_research_arbitration_source(tmp_path: Path) -> None:
     from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
 

@@ -1112,61 +1112,6 @@ def test_build_periodic_non_training_workbench_rows_uses_history_facts() -> None
     assert all(row["job_key"] != "daily_fundamental_analysis" for row in rows)
 
 
-def test_build_periodic_non_training_workbench_rows_surfaces_offline_eval_downstream_refresh(monkeypatch) -> None:
-    monkeypatch.setattr(
-        page,
-        "_load_context_hub_index_readout",
-        lambda: {
-            "source": "mongo",
-            "status": "ok",
-            "asset_count": 61,
-            "topic_count": 10,
-            "missing_required_count": 0,
-        },
-    )
-    rows = page._build_periodic_non_training_workbench_rows(
-        schedule={
-            "trading_plan_offline_eval": "10 4 * * sun",
-        },
-        history_entries=[
-            {
-                "task_type": "trading_plan_offline_eval",
-                "status": "completed",
-                "started_at": "2026-04-18T04:10:05",
-                "completed_at": "2026-04-18T04:54:59",
-                "task_id": "offline_eval_2",
-                "_file": "offline_eval_2.json",
-                "metadata": {
-                    "schedule_job_id": "trading_plan_offline_eval",
-                    "fix_jiaqiang_downstream_evidence_refresh": {
-                        "generated": True,
-                        "refresh_context": "offline_eval_generated",
-                        "items": {
-                            "profit_path_diagnostics": {"generated": True, "status": "ok"},
-                            "fix_jiaqiang_stage1_rootcause": {
-                                "generated": True,
-                                "status": "ok",
-                                "stage2_split_decision": "prefer_3B_supervised",
-                                "trader_style_divergence_readiness": "blocked_latest_official_sample_without_symbols",
-                            },
-                            "context_hub_manifest": {"generated": True, "status": "ok"},
-                        },
-                    },
-                },
-            },
-        ],
-    )
-
-    offline_eval = next(row for row in rows if row["job_key"] == "trading_plan_offline_eval")
-    _assert_summary_contains(
-        offline_eval,
-        "证据刷新=profit:ok/rootcause:ok/context:ok",
-        "context_mongo=mongo/ok/assets=61/topics=10/missing_required=0",
-        "split=prefer_3B_supervised",
-        "homogeneity=blocked_latest_official_sample_without_symbols",
-    )
-
-
 def test_format_context_hub_index_readout_file_fallback_summary() -> None:
     out = page._format_context_hub_index_readout(
         {

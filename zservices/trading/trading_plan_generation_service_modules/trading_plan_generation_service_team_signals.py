@@ -1522,7 +1522,9 @@ def _build_team_signals_from_trader_models(
             "fail_fast": True,
         }
 
-    trader_types = sorted(per_trader_signals.keys())
+    # Seat identity comes from the daily selector snapshot. A HOLD, empty action
+    # set, or serving error must not remove that seat from the durable weight SSOT.
+    trader_types = sorted(str(trader_type) for trader_type in by_trader)
     weights_by_trader, weights_diag = _load_trader_weights_from_offline_eval(
         cfg=cfg,
         trader_types=trader_types,
