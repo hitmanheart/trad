@@ -919,6 +919,15 @@ def _predict_live_target_position_ratios(
 ) -> JsonDict:
     seat_symbol_count = _safe_int_or_default(bundle.get("seat_symbol_count"), _DEFAULT_SEAT_SYMBOL_COUNT)
     entry = _as_dict(bundle.get("entry"))
+    migration = _as_dict(_as_dict(bundle.get("meta")).get("deterministic_observation_migration"))
+    if (
+        bool(migration.get("requires_full_active_slots"))
+        and len(active_symbols) != int(seat_symbol_count)
+    ):
+        raise TraderRlServingRuntimeError(
+            "deterministic_observation_migration_requires_full_active_slots:"
+            f"actual={len(active_symbols)}:expected={int(seat_symbol_count)}"
+        )
     observation_contract = _as_dict(bundle.get("observation_contract"))
     env = _build_runtime_env(
         bundle=dict(bundle),

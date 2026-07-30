@@ -907,6 +907,26 @@ def _execute_trading_plan_fair25d_baseline_refresh(
                     break
             fresh_report = _try_read_json_dict(fresh_report_path) if fresh_report_path else {}
             if fresh_report:
+                try:
+                    from zservices.preflight.candidate_opportunity_boundary_service import (
+                        generate_current_fair25d_opportunity_boundary_bundle,
+                    )
+
+                    opportunity_bundle = generate_current_fair25d_opportunity_boundary_bundle(
+                        offline_eval_report_path=Path(fresh_report_path),
+                    )
+                    out["candidate_opportunity_boundary"] = {
+                        "status": str(opportunity_bundle.get("status") or ""),
+                        "artifact_path": str(opportunity_bundle.get("artifact_path") or ""),
+                        "window": dict(_dict_or_empty(opportunity_bundle.get("window"))),
+                        "facts_only": True,
+                    }
+                except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:
+                    out["candidate_opportunity_boundary"] = {
+                        "status": "error",
+                        "reason": f"opportunity_boundary_refresh_error:{type(exc).__name__}",
+                        "facts_only": True,
+                    }
                 out["arbitration_weights_refresh"] = _refresh_arbitration_weights_after_offline_eval(
                     task=task,
                     report=fresh_report,

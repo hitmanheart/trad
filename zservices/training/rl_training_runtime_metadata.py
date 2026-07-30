@@ -323,6 +323,35 @@ _REWARD_CANDIDATE_PACK_OVERRIDES: dict[str, RewardCandidatePack] = {
             },
         },
     },
+    "opportunistic_position_weighted_return_candidate_v1": {
+        "target_trader": "opportunistic",
+        "algo_overrides": {
+            "ent_coef": 0.011,
+        },
+        "reward_shaping_config": {
+            "enabled": True,
+            "pack_family": "opportunistic_reward_regression",
+            "pack_style": "position_weighted_multi_horizon_return_candidate",
+            "multi_horizon_return_aggregation": "position_weighted_v1",
+            "multi_horizon_return_weights": {
+                "h5": 0.25,
+                "h10": 0.60,
+                "h20": 0.15,
+            },
+            "retrace_penalty_coef": 0.34,
+            "extension_gate": {
+                "min_unrealized_pnl_ratio": 0.06,
+                "min_take_profit_progress_ratio": 0.48,
+                "max_retrace_from_peak_ratio": 0.30,
+                "bonus": 0.012,
+            },
+            "early_peak_decay_guard": {
+                "min_peak_pnl_ratio": 0.06,
+                "min_drawdown_from_peak_ratio": 0.05,
+                "penalty": 0.020,
+            },
+        },
+    },
     "opportunistic_short_horizon_capture_candidate_v1": {
         "target_trader": "opportunistic",
         "algo_overrides": {

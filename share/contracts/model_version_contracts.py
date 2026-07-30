@@ -99,13 +99,16 @@ RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4 = "d1_observation_v7_behavior5_ma
 RL_OBSERVATION_SCHEMA_VERSION_FORMAL = "d1_observation_v10_3_raw_env_sector_facts"
 RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE = "d1_observation_v11_global_market_env_candidate"
 RL_OBSERVATION_SCHEMA_VERSION_FORMAL_BY_TRADER: dict[str, str] = {
-    "stable": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
-    "trend": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    "stable": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
+    "trend": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
     "opportunistic": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
-    "explorer": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    "explorer": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
 }
 RL_OBSERVATION_SCHEMA_VERSION_FORMAL_ROLLBACK_BY_TRADER: dict[str, tuple[str, ...]] = {
+    "stable": (RL_OBSERVATION_SCHEMA_VERSION_FORMAL,),
+    "trend": (RL_OBSERVATION_SCHEMA_VERSION_FORMAL,),
     "opportunistic": (RL_OBSERVATION_SCHEMA_VERSION_FORMAL,),
+    "explorer": (RL_OBSERVATION_SCHEMA_VERSION_FORMAL,),
 }
 RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS = "d1_observation_v10_raw_env_facts"
 RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH = "d1_observation_v10_1_raw_env_facts"
@@ -423,8 +426,8 @@ def get_rl_observation_version_contract() -> JsonDict:
                 "v10.2 sector raw no-state 仅保留为 candidate / 历史对照。"
             ),
             (
-                "自 2026-07-28 起，opportunistic 在同窗双 seed formal-current 证据通过后正式使用 v11；"
-                "stable/trend/explorer 继续使用 v10.3。v10.3 同时保留为 opportunistic 的 registry 回退版本。"
+                "自 2026-07-30 起，v11 作为四席后续 challenger 的统一正式输入结构；"
+                "当前 registry 中仍使用 v10.3 的冠军继续合法服务，直到同席 v11 challenger 通过公平比较。"
             ),
             (
                 "v6_market4_probe 只包含 v4 + market4 probe 4 维，明确缺少 v5 的股性 5 维；"

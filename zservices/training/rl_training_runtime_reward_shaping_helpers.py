@@ -96,6 +96,14 @@ def build_reward_candidate_shaping(
     h10_w = _float_or_zero(weights.get("h10"))
     h20_w = _float_or_zero(weights.get("h20"))
     h60_w = _float_or_zero(weights.get("h60"))
+    multi_horizon_return_aggregation = str(
+        cfg.get("multi_horizon_return_aggregation") or "equal_active_v1"
+    ).strip()
+    if multi_horizon_return_aggregation not in {"equal_active_v1", "position_weighted_v1"}:
+        raise ValueError(
+            "unsupported_multi_horizon_return_aggregation:"
+            f"{multi_horizon_return_aggregation or 'missing'}"
+        )
     retrace_penalty_coef = float(max(0.0, _float_or_zero(cfg.get("retrace_penalty_coef"))))
     extension_gate = _dict_or_empty(cfg.get("extension_gate"))
     early_peak_decay_guard = _dict_or_empty(cfg.get("early_peak_decay_guard"))
@@ -113,13 +121,19 @@ def build_reward_candidate_shaping(
     false_reversal_penalty_sum = 0.0
     active_count = 0
     per_symbol: list[JsonDict] = []
+    eligible_positions: list[tuple[Mapping[str, object], float, float, str, float]] = []
     for view in list(symbol_views or []):
         shares = _float_or_zero(view.get("shares"))
         current_price = _float_or_zero(view.get("current_price"))
-        pnl_ratio = _float_or_zero(view.get("pnl_ratio"))
         symbol = str(view.get("symbol") or "")
         if shares <= 0.0 or current_price <= 0.0 or not symbol:
             continue
+        eligible_positions.append(
+            (view, float(shares), float(current_price), symbol, float(shares * current_price))
+        )
+    total_position_value = float(sum(item[4] for item in eligible_positions))
+    for view, _shares, current_price, symbol, position_value in eligible_positions:
+        pnl_ratio = _float_or_zero(view.get("pnl_ratio"))
         future_5 = lookup_future_price_fn(symbol=symbol, current_step=int(current_step), horizon_days=5)
         future_10 = lookup_future_price_fn(symbol=symbol, current_step=int(current_step), horizon_days=10)
         future_20 = lookup_future_price_fn(symbol=symbol, current_step=int(current_step), horizon_days=20)
@@ -180,9 +194,14 @@ def build_reward_candidate_shaping(
                 and _float_or_zero(view.get("take_profit_progress_ratio")) < 1.0
             ):
                 false_reversal_penalty = _float_or_zero(reversal_cfg.get("penalty"))
-        weighted_return_sum += float(weighted_return)
+        aggregation_weight = (
+            float(position_value)
+            if multi_horizon_return_aggregation == "position_weighted_v1"
+            else 1.0
+        )
+        weighted_return_sum += float(weighted_return) * float(aggregation_weight)
         for horizon, contribution in horizon_weighted_returns.items():
-            horizon_weighted_return_sums[horizon] += float(contribution)
+            horizon_weighted_return_sums[horizon] += float(contribution) * float(aggregation_weight)
         retrace_penalty_sum += float(retrace_penalty)
         extension_bonus_sum += float(extension_bonus)
         early_peak_decay_penalty_sum += float(early_peak_decay_penalty)
@@ -204,12 +223,17 @@ def build_reward_candidate_shaping(
                 "false_reversal_penalty": float(false_reversal_penalty),
             }
         )
-    divisor = float(max(1, active_count))
-    multi_horizon_return = float(weighted_return_sum / divisor)
-    retrace_penalty_mean = float(retrace_penalty_sum / divisor)
-    extension_bonus_mean = float(extension_bonus_sum / divisor)
-    early_peak_decay_penalty_mean = float(early_peak_decay_penalty_sum / divisor)
-    false_reversal_penalty_mean = float(false_reversal_penalty_sum / divisor)
+    active_divisor = float(max(1, active_count))
+    return_divisor = (
+        float(total_position_value)
+        if multi_horizon_return_aggregation == "position_weighted_v1" and total_position_value > 0.0
+        else active_divisor
+    )
+    multi_horizon_return = float(weighted_return_sum / return_divisor)
+    retrace_penalty_mean = float(retrace_penalty_sum / active_divisor)
+    extension_bonus_mean = float(extension_bonus_sum / active_divisor)
+    early_peak_decay_penalty_mean = float(early_peak_decay_penalty_sum / active_divisor)
+    false_reversal_penalty_mean = float(false_reversal_penalty_sum / active_divisor)
     nonrisk_reduce_continuity_penalty = _float_or_zero(nonrisk_reduce_continuity.get("penalty"))
     reward_adjustment = float(
         multi_horizon_return
@@ -226,10 +250,10 @@ def build_reward_candidate_shaping(
         "reward_adjustment": float(reward_adjustment),
         "components": {
             "multi_horizon_return": float(multi_horizon_return),
-            "multi_horizon_return_h5": float(horizon_weighted_return_sums["h5"] / divisor),
-            "multi_horizon_return_h10": float(horizon_weighted_return_sums["h10"] / divisor),
-            "multi_horizon_return_h20": float(horizon_weighted_return_sums["h20"] / divisor),
-            "multi_horizon_return_h60": float(horizon_weighted_return_sums["h60"] / divisor),
+            "multi_horizon_return_h5": float(horizon_weighted_return_sums["h5"] / return_divisor),
+            "multi_horizon_return_h10": float(horizon_weighted_return_sums["h10"] / return_divisor),
+            "multi_horizon_return_h20": float(horizon_weighted_return_sums["h20"] / return_divisor),
+            "multi_horizon_return_h60": float(horizon_weighted_return_sums["h60"] / return_divisor),
             "retrace_penalty": float(retrace_penalty_mean),
             "extension_bonus": float(extension_bonus_mean),
             "early_peak_decay_penalty": float(early_peak_decay_penalty_mean),

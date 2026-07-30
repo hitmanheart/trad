@@ -97,14 +97,12 @@ def test_rl_observation_schema_lifecycle_marks_v5_history_only_and_v10_3_formal(
     }
 
 
-def test_rl_observation_formal_schema_is_resolved_per_trader_with_opportunistic_v10_rollback() -> None:
-    assert get_formal_rl_observation_schema_version("stable") == "d1_observation_v10_3_raw_env_sector_facts"
-    assert get_formal_rl_observation_schema_version("trend") == "d1_observation_v10_3_raw_env_sector_facts"
-    assert (
-        get_formal_rl_observation_schema_version("opportunistic")
-        == "d1_observation_v11_global_market_env_candidate"
-    )
-    assert get_formal_rl_observation_schema_version("explorer") == "d1_observation_v10_3_raw_env_sector_facts"
+def test_rl_observation_formal_schema_is_v11_for_all_traders_with_v10_rollback() -> None:
+    for trader_type in ("stable", "trend", "opportunistic", "explorer"):
+        assert (
+            get_formal_rl_observation_schema_version(trader_type)
+            == "d1_observation_v11_global_market_env_candidate"
+        )
 
     opportunistic_v11 = get_rl_observation_schema_lifecycle_for_trader(
         "d1_observation_v11_global_market_env_candidate",
@@ -128,11 +126,21 @@ def test_rl_observation_formal_schema_is_resolved_per_trader_with_opportunistic_
     assert opportunistic_v10_serving["is_formal"] is True
     assert opportunistic_v10_serving["formal_scope"] == "rollback"
 
-    trend_v11 = get_rl_observation_schema_lifecycle_for_trader(
-        "d1_observation_v11_global_market_env_candidate",
-        trader_type="trend",
-    )
-    assert trend_v11["is_formal"] is False
+    for trader_type in ("stable", "trend", "explorer"):
+        v11 = get_rl_observation_schema_lifecycle_for_trader(
+            "d1_observation_v11_global_market_env_candidate",
+            trader_type=trader_type,
+        )
+        assert v11["is_formal"] is True
+        assert v11["formal_scope"] == "current"
+
+        v10_serving = get_rl_observation_schema_lifecycle_for_trader(
+            "d1_observation_v10_3_raw_env_sector_facts",
+            trader_type=trader_type,
+            allow_formal_rollback=True,
+        )
+        assert v10_serving["is_formal"] is True
+        assert v10_serving["formal_scope"] == "rollback"
 
 
 def test_style_fit_shadow_version_contract_matches_current_formal_blend_boundary() -> None:

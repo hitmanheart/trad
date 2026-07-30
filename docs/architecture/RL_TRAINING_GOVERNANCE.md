@@ -48,6 +48,8 @@
 - 适用范围：`formal_repeat_runs=2` 的同一 challenger 确认；其目的仅是验证独立训练 seed，不是让第一个 challenger 成为第二个 challenger 的冠军或父模型。
 - 批次启动时必须冻结当前 registry incumbent 的 `run_id / artifact_id / manifest_path / as_of_date`；两个 repeat 都必须显式对同一冻结基线做 paired formal compare，并复用同日候选池、同窗、同隔离账户和同一费用/执行语义。
 - `model_compatibility_signature` 只限制是否可加载旧冠军继续训练；scratch candidate 因 observation / env / execution 投影变化而不兼容时，仍必须固定 registry 当前冠军作为 paired formal compare 基线，并在 manifest 标记 `registry_signature_mismatch_compare_only`。不得因不可续训而改用 smoke、历史 best 或 fallback 模型作冠军对照。
+- 唯一例外是一次性、可证明行为等价的 observation 去冗余迁移：源/目标字段必须有完整名称映射，目标只能删除同日同值的重复字段，不得新增事实、改变 reward/action/env/归一化或业务参数；源模型必须是可检查的标准 MLP，且不得带独立 VecNormalize 状态。迁移必须在不训练的前提下折叠第一层权重，并对真实冻结输入逐样本验证 action、value、log-prob、正式 serving 输出、订单和同源 fair25d 等价。v10.3→v11 的权重折叠等价域固定为 8 个真实 active slot；发布证据必须证明当前同源 fair25d 每份计划均为 8 slot。迁移 artifact 若收到不足 8 slot 的 serving 输入必须明确失败并告警，不得近似执行或切旧模型。通过后只允许原子替换 artifact/manifest/signature；源冠军仅保留为不可变恢复证据，禁止 serving、训练或调度静默 fallback。确需恢复时必须人工显式改回 registry 并留痕；迁移产物不得宣称获得新的收益能力。
+- 当前一次性入口固定为 `tools/migrate_rl_incumbents_v10_3_to_v11.py`。它只服务 stable、trend、explorer 的 v10.3→v11 迁移，默认 no-write，写入前必须核对 registry 源 artifact 身份且持有既有 incumbent registry 锁。三席迁移完成并通过生产读取复验后删除该入口；不得把它扩展成长期自动迁移框架。serving 的迁移 artifact 满席保护只保留到三席均被后续原生 v11 训练冠军替代，不得扩展为通用 fallback 系统。
 - 当 formal challenger 已冻结 current selector，但 canonical `stock_selection_history` 在公平窗口内仍保留旧 selector 版本时，sidecar 必须复用现有选股历史重放能力，在本 run 的 `formal_reference_eval/current_selector_snapshot_history/` 重建最近 25 个交易日的隔离快照；不得改写 canonical history、正式 selector 或正式计划。重建后必须逐日核验 `as_of_date` 与冻结 selector version；任何缺日、版本不符或重放失败均 fail-closed，不得退回读取旧快照或将训练侧评估冒充 paired formal evidence。
 - 第一个 repeat 必须 `registry_write_enabled=false`，只能生成候选及 paired evidence；只有当其 paired formal compare 已完整、主指标和 25d fee 后收益均不低于冻结 incumbent、回撤保护通过且无硬失败时，才允许启动第二个 repeat。第二个 repeat 只有在 cross-seed consensus 通过时才能写一次 registry 与 serving snapshot。不得出现第一个 seed 已登记、第二个 seed 又以它为 incumbent 的链式晋级。
 - 若冻结基线不存在、身份不完整、日期不一致，或任一 repeat 的 paired formal evidence 不完整，整组只保留 discovery / 诊断产物，不更新冠军链。不得回退成自动读取循环中已变化的 registry。
@@ -99,6 +101,8 @@
 
 - 背景：`continuous_target_position` 只表示动作可以取连续值，不保证策略输出在相邻交易日连续。若同一持仓在没有正式止损的情况下反复从高目标跳到近零，会增加趋势收益捕获的 seed 方差；仅提高已成交 turnover penalty 无法直接约束尚未成交的目标跳变。
 - 候选字段：`reward_shaping_config.nonrisk_reduce_continuity_penalty`。其 `coef` 默认 `0`，或字段缺失时完全不改变既有 reward、action、订单、仓位、风险规则和正式消费者。
+- 多周期收益聚合默认固定为 `reward_shaping_config.multi_horizon_return_aggregation=equal_active_v1`，字段缺失时必须保持历史等权语义。`position_weighted_v1` 仅允许作为显式 research-only reward candidate：按执行后持仓市值占全部持仓市值的比例聚合各持仓未来多周期收益，只改变 `multi_horizon_return*`，不得改变基础 portfolio reward、现金/总仓位学习、retrace/extension/false-reversal/nonrisk-reduce 项、风险、费用、动作或正式消费者。全现金/无持仓返回 0；等市值持仓必须与 `equal_active_v1` 一致；未知聚合值必须拒绝，禁止静默回退。
+- `opportunistic_position_weighted_return_candidate_v1` 只在 `opportunistic_reward_regression_v2a1` 基础上增加 `position_weighted_v1`，其 H5/H10/H20 权重、PPO 参数、费用、风控和 observation 均保持不变。该 pack 未获正式批准，只能走 regression/research-only；seed1 未在冻结同窗 paired formal compare 中结构性优于 incumbent 即关闭，禁止写 registry 或启动 seed2。
 - 生效范围：仅在训练环境中，对已有持仓且 RL 目标低于当前仓位的非风险减仓，按超过 `free_delta` 的目标比例变化给予软 reward penalty；同一步多个有效持仓按单持仓 penalty 的均值聚合，避免席位数改变奖励尺度。正式 `stop_loss` 路径必须豁免，不得为了持仓连续性而抑制止损。
 - 职责边界：该候选只学习持仓表达的稳定性，不改变 selector 排名、候选池、资金仲裁、seat budget、总敞口、单票上限、费用、滑点、成交或 Team Gate；formal-current replay 仍按正式规则评估。
 - 验收：只允许以同一 selector、同一窗口、同一账户和两个独立 seed 的 paired formal compare 验证。除主指标和回撤外，必须确认连续动作的边界命中率或平均目标变化下降；任一 seed 无方向性改善、正式风险响应变差或回撤越过既有容忍度，即废弃候选，不写入正式默认 pack。

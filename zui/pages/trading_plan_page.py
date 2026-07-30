@@ -721,6 +721,22 @@ def _build_trader_weight_rows(
         }
         perf = _as_dict(performance.get(trader))
         if perf:
+            opportunity_status = str(perf.get("opportunity_boundary_status") or "").strip()
+            opportunity_return = _to_float_or_none(
+                perf.get("opportunity_boundary_total_return")
+            )
+            mature_signal_days = _to_float_or_none(
+                perf.get("opportunity_boundary_mature_signal_days")
+            )
+            opportunity_label = (
+                _format_ratio_metric(opportunity_return)
+                if opportunity_status == "ready" and opportunity_return is not None
+                else (
+                    f"证据不足（{int(mature_signal_days)}/20成熟日）"
+                    if mature_signal_days is not None
+                    else "证据不足"
+                )
+            )
             evidence_status = str(perf.get("effective_25d_evidence_status") or "ok").strip().lower()
             decision_days = _to_float_or_none(perf.get("days_with_valid_decision"))
             if decision_days is None:
@@ -740,6 +756,9 @@ def _build_trader_weight_rows(
                         "25d胜率": "-",
                         "25d交易数": None,
                         "评估状态": evidence_hint,
+                        "候选机会边界(H5)": opportunity_label,
+                        "机会捕获": "-",
+                        "训练提醒": "证据不足：暂不判断",
                     }
                 )
                 rows.append(row)
@@ -748,6 +767,37 @@ def _build_trader_weight_rows(
             max_drawdown = _to_float_or_none(perf.get("max_drawdown"))
             win_rate = _to_float_or_none(perf.get("win_rate"))
             trade_count = _to_float_or_none(perf.get("trade_count"))
+            opportunity_capture = (
+                float(total_return) / float(opportunity_return)
+                if total_return is not None
+                and opportunity_return is not None
+                and opportunity_return > 0.0
+                else None
+            )
+            benchmark_return = _to_float_or_none(perf.get("benchmark_total_return"))
+            average_exposure = _to_float_or_none(perf.get("average_target_exposure"))
+            exposure_adjusted_benchmark = (
+                float(benchmark_return) * float(average_exposure)
+                if benchmark_return is not None and average_exposure is not None
+                else None
+            )
+            fixed_hold_return = _to_float_or_none(
+                perf.get("formal_selected_fixed_hold_total_return")
+            )
+            if opportunity_status != "ready" or opportunity_return is None:
+                training_reminder = "证据不足：暂不判断"
+            elif opportunity_return <= max(0.0, float(exposure_adjusted_benchmark or 0.0)):
+                training_reminder = "选股需要优化：候选机会不足"
+            elif fixed_hold_return is None:
+                training_reminder = "证据不足：缺少同窗入选归因"
+            elif fixed_hold_return <= 0.0:
+                training_reminder = "RL入场需诊断：未选中候选机会"
+            elif total_return is None or total_return <= max(
+                0.0, float(exposure_adjusted_benchmark or 0.0)
+            ):
+                training_reminder = "持有/下游需诊断：机会未兑现"
+            else:
+                training_reminder = "继续观察：当前表现优于市场"
             row.update(
                 {
                     "25d收益": _format_ratio_metric(total_return),
@@ -755,6 +805,9 @@ def _build_trader_weight_rows(
                     "25d胜率": _format_ratio_metric(win_rate),
                     "25d交易数": int(trade_count) if trade_count is not None else None,
                     "评估状态": "证据有效",
+                    "候选机会边界(H5)": opportunity_label,
+                    "机会捕获": _format_ratio_metric(opportunity_capture),
+                    "训练提醒": training_reminder,
                 }
             )
         rows.append(row)
@@ -772,7 +825,17 @@ def _style_fair25d_evidence_rows(rows: JsonRows) -> pd.DataFrame | Styler:
 
     styler = df.style
     if hasattr(styler, "map"):
-        return styler.map(_style_alert, subset=["评估状态"])
+        styler = styler.map(_style_alert, subset=["评估状态"])
+        if "训练提醒" in df.columns:
+            styler = styler.map(
+                lambda value: (
+                    "color: #dc2626; font-weight: 700;"
+                    if any(marker in str(value or "") for marker in ("优化", "诊断", "证据不足"))
+                    else ""
+                ),
+                subset=["训练提醒"],
+            )
+        return styler
     applymap = getattr(styler, "applymap", None)
     if callable(applymap):
         return cast(_StylerApplyMap, applymap)(
@@ -846,6 +909,27 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
     if not isinstance(payload, dict) or not payload:
         return {}
     results = _as_dict(payload.get("results"))
+    opportunity_bundle: JsonDict = {}
+    try:
+        from zservices.preflight.candidate_opportunity_boundary_service import (
+            current_fair25d_opportunity_boundary_bundle_path,
+        )
+
+        bundle_path = current_fair25d_opportunity_boundary_bundle_path(Path(path_text))
+        candidate_payload = _try_read_json_dict(bundle_path)
+        candidate_bundle = candidate_payload if isinstance(candidate_payload, dict) else {}
+        source = _as_dict(candidate_bundle.get("source"))
+        window = _as_dict(candidate_bundle.get("window"))
+        source_report_path = str(source.get("offline_eval_report_path") or "").replace("\\", "/")
+        if (
+            str(candidate_bundle.get("status") or "") in {"ready", "partial"}
+            and source_report_path == str(Path(path_text)).replace("\\", "/")
+            and str(window.get("window_end") or "") == str(payload.get("window_end") or "")
+        ):
+            opportunity_bundle = candidate_bundle
+    except TRADING_PLAN_UI_RECOVERABLE_EXCEPTIONS:
+        opportunity_bundle = {}
+    opportunity_by_trader = _as_dict(opportunity_bundle.get("by_trader"))
     by_trader: JsonDict = {}
     window_start = ""
     window_end = str(payload.get("window_end") or "")
@@ -854,6 +938,10 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
         candidate = _as_dict(result.get("candidate"))
         metrics = _as_dict(candidate.get("metrics"))
         evidence = _as_dict(result.get("effective_25d_evidence"))
+        baselines = _as_dict(result.get("baselines"))
+        index_baseline = _as_dict(baselines.get("index"))
+        benchmark_metrics = _as_dict(index_baseline.get("metrics"))
+        opportunity = _as_dict(opportunity_by_trader.get(trader))
         if not window_start:
             window_start = str(result.get("window_start") or "")
         if not window_end:
@@ -871,6 +959,10 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
                     "days_with_non_hold_action", evidence.get("days_with_any_signal")
                 ),
                 "days_with_valid_decision": valid_decision_days,
+                "opportunity_boundary_status": opportunity.get("status"),
+                "opportunity_boundary_mature_signal_days": opportunity.get(
+                    "mature_signal_days"
+                ),
             }
             continue
         valid_decision_days = evidence.get("days_with_valid_decision")
@@ -890,6 +982,24 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
                 "days_with_non_hold_action", evidence.get("days_with_any_signal")
             ),
             "days_with_valid_decision": valid_decision_days,
+            "benchmark_total_return": benchmark_metrics.get("total_return"),
+            "average_target_exposure": evidence.get("avg_sum_target_position"),
+            "opportunity_boundary_status": opportunity.get("status"),
+            "opportunity_boundary_mature_signal_days": opportunity.get(
+                "mature_signal_days"
+            ),
+            "opportunity_boundary_total_return": opportunity.get(
+                "opportunity_boundary_total_return"
+            ),
+            "opportunity_boundary_max_drawdown": opportunity.get(
+                "opportunity_boundary_max_drawdown"
+            ),
+            "formal_selected_fixed_hold_total_return": opportunity.get(
+                "formal_selected_fixed_hold_total_return"
+            ),
+            "formal_selected_fixed_hold_capture_rate": opportunity.get(
+                "formal_selected_fixed_hold_capture_rate"
+            ),
         }
     return {
         "status": "ok" if by_trader else "missing",
@@ -897,6 +1007,7 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
         "window_end": window_end,
         "generated_at": str(payload.get("generated_at") or ""),
         "by_trader": by_trader,
+        "opportunity_boundary": opportunity_bundle,
     }
 
 
@@ -2726,6 +2837,12 @@ class TradingPlanPage(ZBasePage):
                 f"更新：{_display_text_or_dash(latest.get('generated_at'))}",
             ]
             st.caption("最新 SSOT 权重（" + "；".join(latest_parts) + "）")
+            st.caption(
+                "候选机会边界(H5)使用同一 fair25d 冻结计划、每日 RL 实际可见候选、"
+                "20万元等席位账户和正式费用，按事后最优固定持有5日计算；"
+                "它只用于判断机会是否存在。训练提醒用于分流选股、RL入场或持有/下游诊断，"
+                "不会自动改权重、下单或启动训练。"
+            )
             st.dataframe(
                 _style_fair25d_evidence_rows(_as_dict_rows(latest_rows)),
                 use_container_width=True,

@@ -504,6 +504,92 @@ def test_reward_candidate_nonrisk_reduce_continuity_penalty_preserves_default_an
     assert _as_float(small_reduce_out.get("reward_adjustment") or 0.0) == 0.0
 
 
+def test_reward_candidate_position_weighted_multi_horizon_return_preserves_default_and_scales_by_value() -> None:
+    future_h5 = {"A": 110.0, "B": 90.0}
+
+    def _lookup_future_price_fn(*, symbol: str, current_step: int, horizon_days: int) -> float | None:
+        del current_step
+        return future_h5.get(symbol) if horizon_days == 5 else None
+
+    views = [
+        {"symbol": "A", "shares": 1.0, "current_price": 100.0},
+        {"symbol": "B", "shares": 9.0, "current_price": 100.0},
+    ]
+    common = {
+        "enabled": True,
+        "multi_horizon_return_weights": {"h5": 1.0},
+        "retrace_penalty_coef": 0.0,
+    }
+    default_out = build_reward_candidate_shaping(
+        reward_shaping_config=common,
+        current_step=1,
+        symbol_views=views,
+        lookup_future_price_fn=_lookup_future_price_fn,
+    )
+    explicit_equal_out = build_reward_candidate_shaping(
+        reward_shaping_config={**common, "multi_horizon_return_aggregation": "equal_active_v1"},
+        current_step=1,
+        symbol_views=views,
+        lookup_future_price_fn=_lookup_future_price_fn,
+    )
+    position_weighted_out = build_reward_candidate_shaping(
+        reward_shaping_config={**common, "multi_horizon_return_aggregation": "position_weighted_v1"},
+        current_step=1,
+        symbol_views=views,
+        lookup_future_price_fn=_lookup_future_price_fn,
+    )
+
+    assert _as_float(default_out["reward_adjustment"]) == pytest.approx(0.0)
+    assert default_out == explicit_equal_out
+    assert _as_float(position_weighted_out["reward_adjustment"]) == pytest.approx(-0.08)
+
+
+def test_reward_candidate_position_weighted_multi_horizon_return_handles_equal_values_cash_and_bad_mode() -> None:
+    def _lookup_future_price_fn(*, symbol: str, current_step: int, horizon_days: int) -> float | None:
+        del current_step
+        if horizon_days != 5:
+            return None
+        return {"A": 110.0, "B": 45.0}.get(symbol)
+
+    common = {
+        "enabled": True,
+        "multi_horizon_return_weights": {"h5": 1.0},
+        "retrace_penalty_coef": 0.0,
+    }
+    equal_value_views = [
+        {"symbol": "A", "shares": 1.0, "current_price": 100.0},
+        {"symbol": "B", "shares": 2.0, "current_price": 50.0},
+    ]
+    equal_out = build_reward_candidate_shaping(
+        reward_shaping_config={**common, "multi_horizon_return_aggregation": "equal_active_v1"},
+        current_step=1,
+        symbol_views=equal_value_views,
+        lookup_future_price_fn=_lookup_future_price_fn,
+    )
+    weighted_out = build_reward_candidate_shaping(
+        reward_shaping_config={**common, "multi_horizon_return_aggregation": "position_weighted_v1"},
+        current_step=1,
+        symbol_views=equal_value_views,
+        lookup_future_price_fn=_lookup_future_price_fn,
+    )
+    cash_out = build_reward_candidate_shaping(
+        reward_shaping_config={**common, "multi_horizon_return_aggregation": "position_weighted_v1"},
+        current_step=1,
+        symbol_views=[{"symbol": "A", "shares": 0.0, "current_price": 100.0}],
+        lookup_future_price_fn=_lookup_future_price_fn,
+    )
+
+    assert weighted_out == equal_out
+    assert _as_float(cash_out["reward_adjustment"]) == 0.0
+    with pytest.raises(ValueError, match="unsupported_multi_horizon_return_aggregation"):
+        build_reward_candidate_shaping(
+            reward_shaping_config={**common, "multi_horizon_return_aggregation": "unknown"},
+            current_step=1,
+            symbol_views=equal_value_views,
+            lookup_future_price_fn=_lookup_future_price_fn,
+        )
+
+
 def test_seat_portfolio_env_uses_precomputed_market_matrix_and_preserves_fallback_cache(monkeypatch) -> None:
     import numpy as np
 

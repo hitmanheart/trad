@@ -1887,6 +1887,29 @@ def test_predict_live_target_position_ratios_uses_runtime_max_position_size(monk
     assert abs(_require_float(row["target_position"]) - (0.35 * 0.4)) < 1e-6
 
 
+def test_deterministically_migrated_model_rejects_partial_active_slots() -> None:
+    from zservices.training import rl_serving_runtime as mod
+
+    with pytest.raises(
+        mod.TraderRlServingRuntimeError,
+        match="deterministic_observation_migration_requires_full_active_slots:actual=7:expected=8",
+    ):
+        mod._predict_live_target_position_ratios(
+            bundle={
+                "entry": {"trader_type": "stable"},
+                "meta": {
+                    "deterministic_observation_migration": {
+                        "requires_full_active_slots": True,
+                    }
+                },
+                "seat_symbol_count": 8,
+            },
+            active_symbols=[f"{index:06d}.SZ" for index in range(7)],
+            live_state={},
+            symbol_to_df={},
+        )
+
+
 def test_predict_trader_rl_target_rows_attaches_distribution_risk_candidate_features(monkeypatch) -> None:
     from zservices.training import rl_serving_runtime as mod
 

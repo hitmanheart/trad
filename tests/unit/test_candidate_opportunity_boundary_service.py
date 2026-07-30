@@ -20,7 +20,9 @@ from zservices.preflight.candidate_opportunity_boundary_service import (
     _reachable_rl_serving_symbols,
     _resolve_limits,
     _round_trip_cost_rate,
+    current_fair25d_opportunity_boundary_bundle_path,
     generate_candidate_opportunity_boundary_report,
+    generate_current_fair25d_opportunity_boundary_bundle,
 )
 
 
@@ -612,3 +614,77 @@ def test_opportunity_boundary_still_rejects_capture_without_fixed_hold_trades(
     assert isinstance(result, dict)
     assert result["capture_status"] == "insufficient_selected_fixed_hold_deployment"
     assert result["capture_rate"] is None
+
+
+def test_current_fair25d_bundle_is_colocated_and_uses_all_four_traders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan_root = tmp_path / "generated_plans" / "abc123"
+    plan_root.mkdir(parents=True)
+    snapshot_root = tmp_path / "selector_snapshots" / "batch"
+    snapshot_root.mkdir(parents=True)
+    report_path = tmp_path / "fair_root" / "offline_eval_reports" / "fair25d.json"
+    trader_evidence = {
+        trader: {
+            "stock_selection_snapshot_path": (
+                snapshot_root / "2026-07-28_stock_selection_by_trader.json"
+            ).as_posix()
+        }
+        for trader in ("stable", "trend", "opportunistic", "explorer")
+    }
+    results = {
+        f"{trader}__25": {
+            "window_start": "2026-06-24",
+            "window_end": "2026-07-28",
+        }
+        for trader in ("stable", "trend", "opportunistic", "explorer")
+    }
+    _write_json(
+        report_path,
+        {
+            "inputs": {
+                "alignment_mode": "formal-current",
+                "plan_root": plan_root.as_posix(),
+                "trader_evidence_window_end": trader_evidence,
+            },
+            "config": {"initial_capital": 200000.0, "horizons": [25]},
+            "results": results,
+        },
+    )
+    called: list[str] = []
+
+    def fake_boundary(**kwargs: object) -> dict[str, object]:
+        trader = str(kwargs["trader_type"])
+        called.append(trader)
+        return {
+            "status": "ready",
+            "coverage": {"signal_days_eligible": 20, "signal_days_total": 25},
+            "result": {
+                "oracle": {"total_return": 0.04, "max_drawdown": -0.01},
+                "formal_selected_fixed_hold": {
+                    "total_return": 0.01,
+                    "max_drawdown": -0.02,
+                },
+                "capture_rate": 0.25,
+            },
+        }
+
+    monkeypatch.setattr(
+        boundary_service,
+        "generate_candidate_opportunity_boundary_report",
+        fake_boundary,
+    )
+    bundle = generate_current_fair25d_opportunity_boundary_bundle(
+        offline_eval_report_path=report_path,
+        runtime_root=tmp_path / "runtime",
+        unified_root=tmp_path / "unified",
+    )
+
+    assert bundle["status"] == "ready"
+    assert called == ["stable", "trend", "opportunistic", "explorer"]
+    expected_path = current_fair25d_opportunity_boundary_bundle_path(report_path)
+    assert bundle["artifact_path"] == expected_path.as_posix()
+    persisted = json.loads(expected_path.read_text(encoding="utf-8"))
+    assert persisted["source"]["request_fingerprint"] == "abc123"
+    assert persisted["window"]["opportunity_holding_days"] == 5
+    assert persisted["by_trader"]["trend"]["mature_signal_days"] == 20

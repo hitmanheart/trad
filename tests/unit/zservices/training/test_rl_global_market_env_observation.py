@@ -164,18 +164,19 @@ def test_opportunistic_formal_serving_accepts_v11_and_v10_rollback() -> None:
     )
 
 
-def test_other_trader_formal_serving_still_rejects_v11() -> None:
-    from zservices.training.rl_serving_runtime import (
-        TraderRlServingRuntimeError,
-        _validate_formal_serving_observation_schema,
-    )
+def test_all_traders_formal_serving_accept_v11_and_v10_incumbents() -> None:
+    from zservices.training.rl_serving_runtime import _validate_formal_serving_observation_schema
 
-    with pytest.raises(TraderRlServingRuntimeError, match="unsupported_formal_observation_schema_version"):
+    for trader_type in ("stable", "trend", "opportunistic", "explorer"):
         _validate_formal_serving_observation_schema(
             signature_summary={
                 "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE
             },
-            trader_type="trend",
+            trader_type=trader_type,
+        )
+        _validate_formal_serving_observation_schema(
+            signature_summary={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+            trader_type=trader_type,
         )
 
 
@@ -198,7 +199,7 @@ def test_training_runtime_resolves_v11_lifecycle_with_explicit_trader_type() -> 
         trend_meta,
         trader_type="trend",
     )
-    assert trend_meta["observation_schema_lifecycle"] == "candidate"
+    assert trend_meta["observation_schema_lifecycle"] == "formal"
 
 
 def test_research_only_sidecar_can_load_candidate_observation_schema() -> None:

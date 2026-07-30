@@ -25,6 +25,8 @@ JsonRows = list[JsonDict]
 
 _CANDIDATE_FILE_SUFFIX = "_candidate_symbols_by_trader.json"
 _FROZEN_SELECTOR_SNAPSHOT_SUFFIX = "_stock_selection_by_trader.json"
+_CURRENT_FAIR25D_TRADERS = ("stable", "trend", "opportunistic", "explorer")
+_CURRENT_FAIR25D_OPPORTUNITY_HOLDING_DAYS = 5
 
 
 class OpportunityBoundaryConfig(TypedDict):
@@ -77,6 +79,20 @@ def _write_json(path: Path, payload: Mapping[str, object]) -> None:
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def current_fair25d_opportunity_boundary_bundle_path(
+    offline_eval_report_path: Path,
+    *,
+    holding_days: int = _CURRENT_FAIR25D_OPPORTUNITY_HOLDING_DAYS,
+) -> Path:
+    """Keep the derived boundary beside its immutable fair25d evidence root."""
+    report_path = Path(offline_eval_report_path)
+    return (
+        report_path.parent.parent
+        / "candidate_opportunity_boundary_reports"
+        / f"{report_path.stem}__h{int(holding_days)}.json"
+    )
 
 
 def _trading_days(raw_daily_dir: Path) -> list[str]:
@@ -714,4 +730,154 @@ def generate_candidate_opportunity_boundary_report(
     return report
 
 
-__all__ = ["generate_candidate_opportunity_boundary_report"]
+def generate_current_fair25d_opportunity_boundary_bundle(
+    *,
+    offline_eval_report_path: Path,
+    runtime_root: Path = Path("runtime_data"),
+    unified_root: Path = Path("trad_data/unified"),
+    holding_days: int = _CURRENT_FAIR25D_OPPORTUNITY_HOLDING_DAYS,
+) -> JsonDict:
+    """Derive four-seat H5 opportunity facts from one validated fair25d report.
+
+    The bundle is colocated with the fingerprinted replay evidence. It is a
+    read-only UI/training diagnostic and never becomes a second fair25d resolver.
+    """
+    report_path = Path(offline_eval_report_path)
+    fair25d = _read_json(report_path)
+    inputs = _dict(fair25d.get("inputs"))
+    config = _dict(fair25d.get("config"))
+    results = _dict(fair25d.get("results"))
+    if str(inputs.get("alignment_mode") or "") != "formal-current":
+        raise ValueError("fair25d_formal_current_alignment_required")
+    if int(_float(config.get("initial_capital"), default=0.0)) != 200000:
+        raise ValueError("fair25d_200k_initial_capital_required")
+    horizons = {int(_float(value, default=0.0)) for value in _rows(config.get("horizons"))}
+    if 25 not in horizons:
+        raise ValueError("fair25d_horizon_required")
+
+    plan_root = Path(str(inputs.get("plan_root") or ""))
+    if not plan_root.exists():
+        raise ValueError("fair25d_plan_root_missing")
+    request_fingerprint = plan_root.name
+    if not request_fingerprint:
+        raise ValueError("fair25d_request_fingerprint_missing")
+
+    window_pairs: set[tuple[str, str]] = set()
+    snapshot_roots: set[Path] = set()
+    trader_evidence = _dict(inputs.get("trader_evidence_window_end"))
+    for trader in _CURRENT_FAIR25D_TRADERS:
+        result = _dict(results.get(f"{trader}__25"))
+        window_pairs.add(
+            (
+                str(result.get("window_start") or ""),
+                str(result.get("window_end") or ""),
+            )
+        )
+        evidence = _dict(trader_evidence.get(trader))
+        snapshot_path = Path(str(evidence.get("stock_selection_snapshot_path") or ""))
+        if snapshot_path.name:
+            snapshot_roots.add(snapshot_path.parent)
+    if len(window_pairs) != 1:
+        raise ValueError("fair25d_trader_windows_not_aligned")
+    window_start, window_end = next(iter(window_pairs))
+    if not window_start or not window_end:
+        raise ValueError("fair25d_window_missing")
+    if len(snapshot_roots) != 1:
+        raise ValueError("fair25d_selector_snapshot_root_not_unique")
+    selector_snapshot_root = next(iter(snapshot_roots))
+    if not selector_snapshot_root.exists():
+        raise ValueError("fair25d_selector_snapshot_root_missing")
+
+    bundle_path = current_fair25d_opportunity_boundary_bundle_path(
+        report_path,
+        holding_days=int(holding_days),
+    )
+    artifact_root = bundle_path.parent / bundle_path.stem
+    by_trader: JsonDict = {}
+    all_ready = True
+    for trader in _CURRENT_FAIR25D_TRADERS:
+        boundary = generate_candidate_opportunity_boundary_report(
+            plan_root=plan_root,
+            runtime_root=Path(runtime_root),
+            unified_root=Path(unified_root),
+            output_root=artifact_root,
+            trader_type=trader,
+            signal_window_start=window_start,
+            signal_window_end=window_end,
+            holding_days=int(holding_days),
+            initial_capital=200000.0,
+            min_signal_days=max(1, 25 - int(holding_days)),
+            candidate_snapshot_root=selector_snapshot_root,
+        )
+        result = _dict(boundary.get("result"))
+        oracle = _dict(result.get("oracle"))
+        fixed_hold = _dict(result.get("formal_selected_fixed_hold"))
+        coverage = _dict(boundary.get("coverage"))
+        status = str(boundary.get("status") or "missing")
+        if status != "ready":
+            all_ready = False
+        by_trader[trader] = {
+            "status": status,
+            "holding_days": int(holding_days),
+            "mature_signal_days": int(
+                _float(coverage.get("signal_days_eligible"), default=0.0)
+            ),
+            "signal_days_total": int(
+                _float(coverage.get("signal_days_total"), default=0.0)
+            ),
+            "opportunity_boundary_total_return": oracle.get("total_return"),
+            "opportunity_boundary_max_drawdown": oracle.get("max_drawdown"),
+            "formal_selected_fixed_hold_total_return": fixed_hold.get("total_return"),
+            "formal_selected_fixed_hold_max_drawdown": fixed_hold.get("max_drawdown"),
+            "formal_selected_fixed_hold_capture_rate": result.get("capture_rate"),
+            "summary_path": (
+                artifact_root
+                / f"{trader}_{window_start.replace('-', '')}_{window_end.replace('-', '')}_h{int(holding_days)}"
+                / "summary.json"
+            ).as_posix(),
+        }
+
+    bundle: JsonDict = {
+        "schema_version": "current_fair25d_opportunity_boundary_bundle_v1",
+        "generated_at": _utc_now_iso(),
+        "read_only": True,
+        "research_only": True,
+        "status": "ready" if all_ready else "partial",
+        "source": {
+            "offline_eval_report_path": report_path.as_posix(),
+            "request_fingerprint": request_fingerprint,
+            "plan_root": plan_root.as_posix(),
+            "selector_snapshot_root": selector_snapshot_root.as_posix(),
+            "alignment_mode": "formal-current",
+            "initial_capital": 200000.0,
+            "evaluation_seat_allocation_mode": "equal_seat",
+        },
+        "window": {
+            "window_start": window_start,
+            "window_end": window_end,
+            "fair25d_horizon": 25,
+            "opportunity_holding_days": int(holding_days),
+        },
+        "semantics": {
+            "name": "候选机会边界（事后）",
+            "description": (
+                "仅在每日真实 RL 可见候选槽位内使用未来 H5 费后收益排序，"
+                "用于判断候选池是否存在可捕获机会；不可视为可交易策略或晋级证据。"
+            ),
+            "formal_selected_fixed_hold_role": (
+                "用同一固定 H5 和仓位约束衡量实际正式入选股票是否捕获候选机会，"
+                "不替代动态 formal fair25d。"
+            ),
+        },
+        "by_trader": by_trader,
+    }
+    _write_json(bundle_path, bundle)
+    bundle["artifact_path"] = bundle_path.as_posix()
+    return bundle
+
+
+__all__ = [
+    "current_fair25d_opportunity_boundary_bundle_path",
+    "generate_candidate_opportunity_boundary_report",
+    "generate_current_fair25d_opportunity_boundary_bundle",
+]
