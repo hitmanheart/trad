@@ -400,6 +400,32 @@ _REWARD_CANDIDATE_PACK_PRESETS: dict[str, dict[str, Any]] = {
         ],
         "summary_line": "目标=趋势腿先买对再按原风格持有｜仅训练期候选，不改变 selector、风控或正式执行",
     },
+    "trend_reward_horizon_maturity_candidate_v1": {
+        "target_trader": "trend",
+        "goal": "消除课程末端把不足期 H10/H20/H60 静默夹成片段末日收益的标签失真。",
+        "primary_knobs": [
+            "future_horizon_maturity_mode",
+        ],
+        "acceptance_focus": [
+            "越界 horizon 返回缺失而非片段末日",
+            "仅在真实成熟 horizon 间归一化，基础 reward 不变",
+            "同窗 rolling20、25d、回撤和执行质量结构性优于 incumbent",
+        ],
+        "summary_line": "目标=让趋势腿只学习真实足期收益标签｜research-only 单变量，不改变 selector、PPO、资金或正式执行",
+    },
+    "trend_portfolio_exposure_reward_candidate_v1": {
+        "target_trader": "trend",
+        "goal": "让未来收益 shaping 按 RL 实际承担的账户敞口计入，堵住极小仓位获取完整奖励的激励漏洞。",
+        "primary_knobs": [
+            "multi_horizon_return_aggregation",
+        ],
+        "acceptance_focus": [
+            "reward candidate 与其他 reward 分量的尺度显著收敛",
+            "近零动作占比和平均目标仓位不继续恶化",
+            "同窗 rolling20、25d、回撤和执行质量结构性优于 incumbent",
+        ],
+        "summary_line": "目标=趋势腿未来收益奖励与真实账户敞口对齐｜research-only，不改变 selector、风控、资金或正式执行",
+    },
     "opportunistic_controlled_offense_v1": {
         "target_trader": "opportunistic",
         "goal": "让机会腿减少后排乱试，顺风敢拿，逆风更快收手。",
@@ -1276,6 +1302,37 @@ def _build_trader_plan_context(
         meta["training_release_lane"] = "research_only"
         meta["registry_write_enabled"] = False
         meta["disable_incumbent_continue"] = True
+    research_continuous_action_mean_init = getattr(
+        args,
+        "research_continuous_action_mean_init",
+        None,
+    )
+    if research_continuous_action_mean_init is not None:
+        requested_mean = float(research_continuous_action_mean_init)
+        if str(trader_type) != "explorer":
+            raise ValueError("research_continuous_action_mean_init_explorer_only")
+        if str(meta.get("action_space_family") or "") != "continuous_target_position":
+            raise ValueError(
+                "research_continuous_action_mean_init_requires_continuous_action"
+            )
+        if not 0.0 <= requested_mean <= 1.0:
+            raise ValueError("research_continuous_action_mean_init_out_of_range")
+        meta["research_continuous_action_mean_init"] = float(requested_mean)
+        meta["training_release_lane"] = "research_only"
+        meta["registry_write_enabled"] = False
+        meta["disable_incumbent_continue"] = True
+    research_continuous_action_log_std_init = getattr(
+        args,
+        "research_continuous_action_log_std_init",
+        None,
+    )
+    if research_continuous_action_log_std_init is not None:
+        if research_continuous_action_mean_init is None:
+            raise ValueError("research_continuous_action_log_std_init_requires_mean")
+        requested_log_std = float(research_continuous_action_log_std_init)
+        if not -5.0 <= requested_log_std <= 1.0:
+            raise ValueError("research_continuous_action_log_std_init_out_of_range")
+        meta["research_continuous_action_log_std_init"] = float(requested_log_std)
 
     # Keep narrow formal confirms on the main entry while preserving the
     # schedule as the default source of truth for every unprovided setting.
@@ -1456,6 +1513,30 @@ def _build_parallel_child_command(
         command.extend(["--formal-reference-selector-snapshot-root", explicit_candidate_snapshot_root])
     if str(getattr(args, "research_action_space_family", "") or "").strip():
         command.extend(["--research-action-space-family", str(args.research_action_space_family).strip()])
+    research_continuous_action_mean_init = getattr(
+        args,
+        "research_continuous_action_mean_init",
+        None,
+    )
+    if research_continuous_action_mean_init is not None:
+        command.extend(
+            [
+                "--research-continuous-action-mean-init",
+                str(float(research_continuous_action_mean_init)),
+            ]
+        )
+    research_continuous_action_log_std_init = getattr(
+        args,
+        "research_continuous_action_log_std_init",
+        None,
+    )
+    if research_continuous_action_log_std_init is not None:
+        command.extend(
+            [
+                "--research-continuous-action-log-std-init",
+                str(float(research_continuous_action_log_std_init)),
+            ]
+        )
     if bool(args.force_disable_fundamental):
         command.append("--force-disable-fundamental")
     if str(args.observation_profile or "").strip():
@@ -1850,6 +1931,24 @@ def _add_training_schedule_runtime_args(ap: argparse.ArgumentParser) -> None:
         ),
     )
     ap.add_argument(
+        "--research-continuous-action-mean-init",
+        type=float,
+        default=None,
+        help=(
+            "仅 Explorer research-only：在全新 PPO 模型 learn 前把连续动作 actor "
+            "输出 bias 初始化到 [0,1] 内指定值；不传则保持 SB3 默认初始化。"
+        ),
+    )
+    ap.add_argument(
+        "--research-continuous-action-log-std-init",
+        type=float,
+        default=None,
+        help=(
+            "仅与 --research-continuous-action-mean-init 同时使用：初始化 Explorer "
+            "research-only PPO 的 log_std，允许范围 [-5,1]。"
+        ),
+    )
+    ap.add_argument(
         "--allow-diagnostic-schedule",
         action="store_true",
         help=(
@@ -1924,16 +2023,62 @@ def _build_research_action_space_override_block(
     sched: dict[str, Any],
 ) -> dict[str, Any] | None:
     requested = str(getattr(args, "research_action_space_family", "") or "").strip().lower()
-    if not requested:
-        return None
     allowed = {"continuous_target_position", "bucketed_target_position"}
-    if requested not in allowed:
+    if requested and requested not in allowed:
         return {
             "status": "blocked",
             "reason": "invalid_research_action_space_family",
             "requested_action_space_family": requested,
             "allowed_action_space_families": sorted(allowed),
         }
+    requested_mean = getattr(args, "research_continuous_action_mean_init", None)
+    requested_log_std = getattr(
+        args,
+        "research_continuous_action_log_std_init",
+        None,
+    )
+    if requested_mean is None and requested_log_std is None:
+        return None
+    if requested_mean is None:
+        return {
+            "status": "blocked",
+            "reason": "research_continuous_action_log_std_init_requires_mean",
+        }
+    try:
+        resolved_mean = float(requested_mean)
+    except (TypeError, ValueError, OverflowError):
+        return {
+            "status": "blocked",
+            "reason": "invalid_research_continuous_action_mean_init",
+            "requested_value": requested_mean,
+        }
+    if not 0.0 <= resolved_mean <= 1.0:
+        return {
+            "status": "blocked",
+            "reason": "research_continuous_action_mean_init_out_of_range",
+            "requested_value": requested_mean,
+        }
+    if requested and requested != "continuous_target_position":
+        return {
+            "status": "blocked",
+            "reason": "research_continuous_action_mean_init_requires_continuous_action",
+            "requested_action_space_family": requested,
+        }
+    if requested_log_std is not None:
+        try:
+            resolved_log_std = float(requested_log_std)
+        except (TypeError, ValueError, OverflowError):
+            return {
+                "status": "blocked",
+                "reason": "invalid_research_continuous_action_log_std_init",
+                "requested_value": requested_log_std,
+            }
+        if not -5.0 <= resolved_log_std <= 1.0:
+            return {
+                "status": "blocked",
+                "reason": "research_continuous_action_log_std_init_out_of_range",
+                "requested_value": requested_log_std,
+            }
     return None
 
 

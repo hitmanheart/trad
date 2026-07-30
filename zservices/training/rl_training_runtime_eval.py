@@ -853,6 +853,18 @@ def _build_eval_reward_step_state() -> JsonDict:
             for name in component_names
         },
         "reward_candidate_components": {},
+        "reward_candidate_events": {
+            "active_symbol_observation_count": 0,
+            "early_peak_decay_trigger_count": 0,
+            "early_peak_decay_trigger_current_pnl_observed_count": 0,
+            "early_peak_decay_trigger_current_pnl_sum": 0.0,
+            "early_peak_decay_trigger_current_pnl_min": None,
+            "early_peak_decay_trigger_current_pnl_max": None,
+            "early_peak_decay_trigger_current_pnl_positive_count": 0,
+            "early_peak_decay_trigger_current_pnl_flat_count": 0,
+            "early_peak_decay_trigger_current_pnl_negative_count": 0,
+            "early_peak_decay_trigger_action_kind_counts": {},
+        },
     }
 
 
@@ -900,6 +912,60 @@ def _record_eval_reward_step_decomposition(
             candidate_state[str(name)] = component
         component["sum"] = float(_float_or_none(component.get("sum")) or 0.0) + float(numeric_value)
         component["observed_count"] = _int_or_default(component.get("observed_count")) + 1
+    raw_event_state = reward_step_state.get("reward_candidate_events")
+    event_state = raw_event_state if isinstance(raw_event_state, dict) else {}
+    raw_per_symbol = shaping.get("per_symbol")
+    per_symbol = raw_per_symbol if isinstance(raw_per_symbol, list) else []
+    for raw_row in per_symbol:
+        if not isinstance(raw_row, Mapping):
+            continue
+        event_state["active_symbol_observation_count"] = (
+            _int_or_default(event_state.get("active_symbol_observation_count")) + 1
+        )
+        penalty = _float_or_none(raw_row.get("early_peak_decay_penalty"))
+        if penalty is None or float(penalty) <= 0.0:
+            continue
+        event_state["early_peak_decay_trigger_count"] = (
+            _int_or_default(event_state.get("early_peak_decay_trigger_count")) + 1
+        )
+        action_kind = str(raw_row.get("slot_action_kind") or "unknown")
+        raw_action_counts = event_state.get("early_peak_decay_trigger_action_kind_counts")
+        action_counts = raw_action_counts if isinstance(raw_action_counts, dict) else {}
+        action_counts[action_kind] = _int_or_default(action_counts.get(action_kind)) + 1
+        event_state["early_peak_decay_trigger_action_kind_counts"] = action_counts
+        pnl_ratio = _float_or_none(raw_row.get("current_pnl_ratio"))
+        if pnl_ratio is None:
+            continue
+        pnl_value = float(pnl_ratio)
+        observed_count = (
+            _int_or_default(
+                event_state.get("early_peak_decay_trigger_current_pnl_observed_count")
+            )
+            + 1
+        )
+        event_state["early_peak_decay_trigger_current_pnl_observed_count"] = observed_count
+        event_state["early_peak_decay_trigger_current_pnl_sum"] = float(
+            _float_or_none(event_state.get("early_peak_decay_trigger_current_pnl_sum")) or 0.0
+        ) + pnl_value
+        current_min = _float_or_none(
+            event_state.get("early_peak_decay_trigger_current_pnl_min")
+        )
+        current_max = _float_or_none(
+            event_state.get("early_peak_decay_trigger_current_pnl_max")
+        )
+        event_state["early_peak_decay_trigger_current_pnl_min"] = (
+            pnl_value if current_min is None else min(float(current_min), pnl_value)
+        )
+        event_state["early_peak_decay_trigger_current_pnl_max"] = (
+            pnl_value if current_max is None else max(float(current_max), pnl_value)
+        )
+        if pnl_value > 1e-12:
+            bucket_key = "early_peak_decay_trigger_current_pnl_positive_count"
+        elif pnl_value < -1e-12:
+            bucket_key = "early_peak_decay_trigger_current_pnl_negative_count"
+        else:
+            bucket_key = "early_peak_decay_trigger_current_pnl_flat_count"
+        event_state[bucket_key] = _int_or_default(event_state.get(bucket_key)) + 1
 
 
 def _build_eval_reward_step_decomposition(
@@ -938,6 +1004,27 @@ def _build_eval_reward_step_decomposition(
         if observed_count != step_count:
             missing_components.append(f"reward_candidate.{str(name)}")
     status = "ready" if step_count > 0 and not missing_components else "partial"
+    raw_event_state = reward_step_state.get("reward_candidate_events")
+    event_state = raw_event_state if isinstance(raw_event_state, Mapping) else {}
+    active_symbol_observation_count = _int_or_default(
+        event_state.get("active_symbol_observation_count")
+    )
+    early_peak_decay_trigger_count = _int_or_default(
+        event_state.get("early_peak_decay_trigger_count")
+    )
+    current_pnl_observed_count = _int_or_default(
+        event_state.get("early_peak_decay_trigger_current_pnl_observed_count")
+    )
+    current_pnl_sum = (
+        _float_or_none(event_state.get("early_peak_decay_trigger_current_pnl_sum"))
+        or 0.0
+    )
+    raw_action_counts = event_state.get("early_peak_decay_trigger_action_kind_counts")
+    action_kind_counts = (
+        {str(key): _int_or_default(value) for key, value in raw_action_counts.items()}
+        if isinstance(raw_action_counts, Mapping)
+        else {}
+    )
     return {
         "facts_only": True,
         "status": status,
@@ -946,6 +1033,50 @@ def _build_eval_reward_step_decomposition(
         "mean_per_step": dict(component_means),
         "reward_candidate_component_sums": dict(candidate_component_sums),
         "reward_candidate_component_mean_per_step": dict(candidate_component_means),
+        "reward_candidate_event_diagnostics": {
+            "facts_only": True,
+            "status": (
+                "ready"
+                if active_symbol_observation_count > 0
+                else "not_available"
+            ),
+            "active_symbol_observation_count": int(active_symbol_observation_count),
+            "early_peak_decay_trigger_count": int(early_peak_decay_trigger_count),
+            "early_peak_decay_trigger_rate": (
+                float(early_peak_decay_trigger_count)
+                / float(active_symbol_observation_count)
+                if active_symbol_observation_count > 0
+                else None
+            ),
+            "early_peak_decay_trigger_current_pnl_observed_count": int(
+                current_pnl_observed_count
+            ),
+            "early_peak_decay_trigger_current_pnl_mean": (
+                float(current_pnl_sum) / float(current_pnl_observed_count)
+                if current_pnl_observed_count > 0
+                else None
+            ),
+            "early_peak_decay_trigger_current_pnl_min": _float_or_none(
+                event_state.get("early_peak_decay_trigger_current_pnl_min")
+            ),
+            "early_peak_decay_trigger_current_pnl_max": _float_or_none(
+                event_state.get("early_peak_decay_trigger_current_pnl_max")
+            ),
+            "early_peak_decay_trigger_current_pnl_positive_count": _int_or_default(
+                event_state.get("early_peak_decay_trigger_current_pnl_positive_count")
+            ),
+            "early_peak_decay_trigger_current_pnl_flat_count": _int_or_default(
+                event_state.get("early_peak_decay_trigger_current_pnl_flat_count")
+            ),
+            "early_peak_decay_trigger_current_pnl_negative_count": _int_or_default(
+                event_state.get("early_peak_decay_trigger_current_pnl_negative_count")
+            ),
+            "early_peak_decay_trigger_action_kind_counts": dict(action_kind_counts),
+            "limits": (
+                "基于 post-action 仍持有股票的 eval step facts；完整卖出股票不会进入"
+                "当步 reward_candidate_shaping.per_symbol。"
+            ),
+        },
         "missing_components": list(missing_components),
         "limits": "逐步训练环境 reward 汇总，仅用于研究诊断；不等同正式 offline_eval 收益，也不参与晋级。",
     }

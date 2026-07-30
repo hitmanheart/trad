@@ -65,6 +65,7 @@ def collect_state_symbol_views(
     risk_manager: object,
     resolve_symbol_risk_threshold_fn: StateCallback,
     resolve_risk_signal_fn: StateCallback | None = None,
+    get_holding_age_ratio_fn: StateCallback | None = None,
 ) -> list[JsonDict]:
     cache_key = (int(current_step), bool(for_trade))
     cached = step_symbol_views_cache.get(cache_key)
@@ -91,6 +92,7 @@ def collect_state_symbol_views(
         formal_stop_loss: JsonDict = {}
         risk_pressure_semantics = ""
         suppress_take_profit_pressure = False
+        holding_age_ratio_20d = 0.0
         if shares > 0.0 and current_price > 0.0:
             sellable_shares = _float_or_zero(
                 get_sellable_shares_fn(
@@ -151,6 +153,13 @@ def collect_state_symbol_views(
                 take_profit_progress_ratio = float(
                     max(0.0, min(2.0, max(0.0, float(pnl_ratio)) / float(take_profit_threshold)))
                 )
+        if shares > 0.0 and callable(get_holding_age_ratio_fn):
+            holding_age_ratio_20d = _float_or_zero(
+                get_holding_age_ratio_fn(
+                    symbol=str(sym),
+                    current_date=_timestamp_or_none(current_date),
+                )
+            )
         views.append(
             {
                 "symbol": str(sym),
@@ -172,6 +181,9 @@ def collect_state_symbol_views(
                 "runtime_risk_meta": dict(runtime_risk_meta),
                 "formal_stop_loss": dict(formal_stop_loss),
                 "risk_pressure_semantics": str(risk_pressure_semantics),
+                "holding_age_ratio_20d": float(
+                    max(0.0, min(1.0, holding_age_ratio_20d))
+                ),
             }
         )
     step_symbol_views_cache[cache_key] = (

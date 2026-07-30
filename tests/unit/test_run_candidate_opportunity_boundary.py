@@ -23,7 +23,7 @@ def test_run_bootstraps_at_cli_boundary_and_routes_isolated_output(tmp_path: Pat
         signal_window_start="2026-06-12",
         signal_window_end="2026-06-18",
         holding_days=20,
-        initial_capital=200000.0,
+        initial_capital=50000.0,
         min_signal_days=5,
         candidate_snapshot_root="frozen/selectors",
     )
@@ -31,7 +31,16 @@ def test_run_bootstraps_at_cli_boundary_and_routes_isolated_output(tmp_path: Pat
 
     def fake_report(**kwargs: object) -> dict[str, object]:
         observed.append(kwargs)
-        return {"status": "ready", "result": {"capture_status": "ready", "capture_rate": 0.4}}
+        return {
+            "status": "ready",
+            "result": {
+                "projection_capture_status": "ready",
+                "rl_selection_capture_status": "ready",
+                "projection_capture_rate": 0.8,
+                "rl_selection_capture_rate": 0.5,
+                "total_capture_rate": 0.4,
+            },
+        }
 
     with patch("tools.run_candidate_opportunity_boundary._bootstrap_research_runtime_dependencies") as bootstrap:
         with patch("tools.run_candidate_opportunity_boundary.generate_candidate_opportunity_boundary_report", side_effect=fake_report):
@@ -55,7 +64,7 @@ def test_run_does_not_advertise_a_summary_path_when_evidence_is_insufficient(tmp
         signal_window_start="2026-06-12",
         signal_window_end="2026-06-18",
         holding_days=20,
-        initial_capital=200000.0,
+        initial_capital=50000.0,
         min_signal_days=20,
         candidate_snapshot_root="frozen/selectors",
     )
@@ -71,8 +80,11 @@ def test_run_does_not_advertise_a_summary_path_when_evidence_is_insufficient(tmp
         {
             "trader_type": "trend",
             "status": "insufficient_mature_signal_days",
-            "capture_status": "",
-            "capture_rate": None,
+            "projection_capture_status": "",
+            "rl_selection_capture_status": "",
+            "projection_capture_rate": None,
+            "rl_selection_capture_rate": None,
+            "total_capture_rate": None,
             "output_path": "",
         }
     ]

@@ -125,10 +125,25 @@ def build_reward_candidate_shaping(
     multi_horizon_return_aggregation = str(
         cfg.get("multi_horizon_return_aggregation") or "equal_active_v1"
     ).strip()
-    if multi_horizon_return_aggregation not in {"equal_active_v1", "position_weighted_v1"}:
+    if multi_horizon_return_aggregation not in {
+        "equal_active_v1",
+        "position_weighted_v1",
+        "portfolio_exposure_weighted_v1",
+    }:
         raise ValueError(
             "unsupported_multi_horizon_return_aggregation:"
             f"{multi_horizon_return_aggregation or 'missing'}"
+        )
+    future_horizon_maturity_mode = str(
+        cfg.get("future_horizon_maturity_mode") or "legacy_terminal_clamp_v1"
+    ).strip()
+    if future_horizon_maturity_mode not in {
+        "legacy_terminal_clamp_v1",
+        "strict_available_renormalized_v1",
+    }:
+        raise ValueError(
+            "unsupported_future_horizon_maturity_mode:"
+            f"{future_horizon_maturity_mode or 'missing'}"
         )
     retrace_penalty_coef = float(max(0.0, _float_or_zero(cfg.get("retrace_penalty_coef"))))
     extension_gate = _dict_or_empty(cfg.get("extension_gate"))
@@ -158,8 +173,31 @@ def build_reward_candidate_shaping(
             (view, float(shares), float(current_price), symbol, float(shares * current_price))
         )
     total_position_value = float(sum(item[4] for item in eligible_positions))
+    total_portfolio_value = 0.0
+    if (
+        multi_horizon_return_aggregation == "portfolio_exposure_weighted_v1"
+        and eligible_positions
+    ):
+        portfolio_values = [
+            _float_or_zero(view.get("total_portfolio_value"))
+            for view, _shares, _current_price, _symbol, _position_value in eligible_positions
+        ]
+        if any(value <= 0.0 for value in portfolio_values):
+            raise ValueError(
+                "portfolio_exposure_weighted_v1_requires_positive_total_portfolio_value"
+            )
+        total_portfolio_value = float(portfolio_values[0])
+        if any(
+            abs(float(value) - total_portfolio_value)
+            > max(1e-6, abs(total_portfolio_value) * 1e-9)
+            for value in portfolio_values[1:]
+        ):
+            raise ValueError(
+                "portfolio_exposure_weighted_v1_requires_aligned_total_portfolio_value"
+            )
     for view, _shares, current_price, symbol, position_value in eligible_positions:
         action_plan = action_plan_by_symbol.get(symbol)
+        slot_action_kind = str((action_plan or {}).get("slot_action_kind") or "unknown")
         is_new_entry = bool(
             new_entry_horizon_weights
             and action_plan is not None
@@ -171,19 +209,59 @@ def build_reward_candidate_shaping(
         )
         horizon_profile = "new_entry" if is_new_entry else "default"
         pnl_ratio = _float_or_zero(view.get("pnl_ratio"))
+        take_profit_progress_ratio = _float_or_zero(view.get("take_profit_progress_ratio"))
         future_5 = lookup_future_price_fn(symbol=symbol, current_step=int(current_step), horizon_days=5)
         future_10 = lookup_future_price_fn(symbol=symbol, current_step=int(current_step), horizon_days=10)
         future_20 = lookup_future_price_fn(symbol=symbol, current_step=int(current_step), horizon_days=20)
         future_60 = lookup_future_price_fn(symbol=symbol, current_step=int(current_step), horizon_days=60)
-        ret5 = ((float(future_5) - current_price) / current_price) if future_5 and future_5 > 0.0 else 0.0
-        ret10 = ((float(future_10) - current_price) / current_price) if future_10 and future_10 > 0.0 else 0.0
-        ret20 = ((float(future_20) - current_price) / current_price) if future_20 and future_20 > 0.0 else 0.0
-        ret60 = ((float(future_60) - current_price) / current_price) if future_60 and future_60 > 0.0 else 0.0
+        future_prices = {
+            "h5": future_5,
+            "h10": future_10,
+            "h20": future_20,
+            "h60": future_60,
+        }
+        horizon_returns = {
+            horizon: (
+                (float(future_price) - current_price) / current_price
+                if isinstance(future_price, (int, float)) and float(future_price) > 0.0
+                else 0.0
+            )
+            for horizon, future_price in future_prices.items()
+        }
+        effective_horizon_weights = dict(active_horizon_weights)
+        missing_horizons: list[str] = []
+        if future_horizon_maturity_mode == "strict_available_renormalized_v1":
+            available_weight = 0.0
+            available_horizons: set[str] = set()
+            for horizon, configured_weight in active_horizon_weights.items():
+                future_price = future_prices[horizon]
+                if (
+                    float(configured_weight) > 0.0
+                    and isinstance(future_price, (int, float))
+                    and float(future_price) > 0.0
+                ):
+                    available_weight += float(configured_weight)
+                    available_horizons.add(str(horizon))
+                elif float(configured_weight) > 0.0:
+                    missing_horizons.append(str(horizon))
+            effective_horizon_weights = {
+                horizon: (
+                    float(configured_weight) / available_weight
+                    if available_weight > 0.0
+                    and horizon in available_horizons
+                    else 0.0
+                )
+                for horizon, configured_weight in active_horizon_weights.items()
+            }
+        ret5 = float(horizon_returns["h5"])
+        ret10 = float(horizon_returns["h10"])
+        ret20 = float(horizon_returns["h20"])
+        ret60 = float(horizon_returns["h60"])
         horizon_weighted_returns = {
-            "h5": float(active_horizon_weights["h5"] * ret5),
-            "h10": float(active_horizon_weights["h10"] * ret10),
-            "h20": float(active_horizon_weights["h20"] * ret20),
-            "h60": float(active_horizon_weights["h60"] * ret60),
+            "h5": float(effective_horizon_weights["h5"] * ret5),
+            "h10": float(effective_horizon_weights["h10"] * ret10),
+            "h20": float(effective_horizon_weights["h20"] * ret20),
+            "h60": float(effective_horizon_weights["h60"] * ret60),
         }
         weighted_return = float(sum(horizon_weighted_returns.values()))
         future_candidates = [
@@ -201,7 +279,7 @@ def build_reward_candidate_shaping(
         extension_bonus = 0.0
         if (
             pnl_ratio >= _float_or_zero(extension_gate.get("min_unrealized_pnl_ratio"))
-            and _float_or_zero(view.get("take_profit_progress_ratio"))
+            and take_profit_progress_ratio
             >= _float_or_zero(extension_gate.get("min_take_profit_progress_ratio"))
             and retrace_from_peak_ratio <= _float_or_zero(extension_gate.get("max_retrace_from_peak_ratio"))
         ):
@@ -210,7 +288,7 @@ def build_reward_candidate_shaping(
         if (
             peak_pnl_ratio >= _float_or_zero(early_peak_decay_guard.get("min_peak_pnl_ratio"))
             and retrace_from_peak_ratio >= _float_or_zero(early_peak_decay_guard.get("min_drawdown_from_peak_ratio"))
-            and _float_or_zero(view.get("take_profit_progress_ratio")) < 1.0
+            and take_profit_progress_ratio < 1.0
         ):
             early_peak_decay_penalty = _float_or_zero(early_peak_decay_guard.get("penalty"))
         false_reversal_penalty = 0.0
@@ -228,12 +306,13 @@ def build_reward_candidate_shaping(
             if (
                 peak_pnl_ratio >= min_peak_pnl_ratio
                 and retrace_from_peak_ratio >= min_drawdown_from_peak_ratio
-                and _float_or_zero(view.get("take_profit_progress_ratio")) < 1.0
+                and take_profit_progress_ratio < 1.0
             ):
                 false_reversal_penalty = _float_or_zero(reversal_cfg.get("penalty"))
         aggregation_weight = (
             float(position_value)
-            if multi_horizon_return_aggregation == "position_weighted_v1"
+            if multi_horizon_return_aggregation
+            in {"position_weighted_v1", "portfolio_exposure_weighted_v1"}
             else 1.0
         )
         weighted_return_sum += float(weighted_return) * float(aggregation_weight)
@@ -247,8 +326,14 @@ def build_reward_candidate_shaping(
         per_symbol.append(
             {
                 "symbol": symbol,
+                "slot_action_kind": slot_action_kind,
                 "horizon_profile": horizon_profile,
                 "horizon_weights": dict(active_horizon_weights),
+                "effective_horizon_weights": dict(effective_horizon_weights),
+                "future_horizon_maturity_mode": future_horizon_maturity_mode,
+                "missing_horizons": list(missing_horizons),
+                "current_pnl_ratio": float(pnl_ratio),
+                "take_profit_progress_ratio": float(take_profit_progress_ratio),
                 "ret5": float(ret5),
                 "ret10": float(ret10),
                 "ret20": float(ret20),
@@ -266,7 +351,12 @@ def build_reward_candidate_shaping(
     return_divisor = (
         float(total_position_value)
         if multi_horizon_return_aggregation == "position_weighted_v1" and total_position_value > 0.0
-        else active_divisor
+        else (
+            float(total_portfolio_value)
+            if multi_horizon_return_aggregation == "portfolio_exposure_weighted_v1"
+            and total_portfolio_value > 0.0
+            else active_divisor
+        )
     )
     multi_horizon_return = float(weighted_return_sum / return_divisor)
     retrace_penalty_mean = float(retrace_penalty_sum / active_divisor)
@@ -285,6 +375,7 @@ def build_reward_candidate_shaping(
     return {
         "enabled": True,
         "pack_id": str(cfg.get("pack_id") or ""),
+        "future_horizon_maturity_mode": future_horizon_maturity_mode,
         "active_symbol_count": int(active_count),
         "reward_adjustment": float(reward_adjustment),
         "components": {

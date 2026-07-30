@@ -6,13 +6,17 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 
 from share.contracts.model_version_contracts import get_formal_rl_observation_schema_version
 from zservices.training.rl_training_runtime import _ALGO_OVERRIDE_ALLOWED_KEYS, _select_algo
 from zservices.training.rl_training_runtime_data import _build_curriculum_window_plan
-from zservices.training.rl_training_runtime_metadata import _resolve_fine_selection_policy
+from zservices.training.rl_training_runtime_metadata import (
+    _apply_reward_candidate_pack_overrides,
+    _resolve_fine_selection_policy,
+)
 from zservices.training.rl_training_runtime_promotion import _resolve_compare_config
 from zservices.training.rl_training_runtime_reward_shaping_helpers import build_reward_candidate_shaping
 from zservices.training.rl_training_runtime_schedule import build_training_repeat_plan
@@ -121,6 +125,37 @@ def test_regular_schedule_uses_approved_reward_candidate_packs_for_all_four_trad
         assert isinstance(node, dict)
         assert str(node.get("optimization_lane") or "") == "reward_candidate"
         assert str(node.get("optimization_pack_id") or "") == pack_id
+
+
+def test_regular_schedule_duplicate_pack_fields_match_runtime_pack_values() -> None:
+    schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
+
+    for trader in ("stable", "trend", "opportunistic", "explorer"):
+        node = schedule.get(trader) if isinstance(schedule, dict) else {}
+        assert isinstance(node, dict)
+        before = copy.deepcopy(node)
+        after = copy.deepcopy(node)
+
+        result = _apply_reward_candidate_pack_overrides(meta=after, trader_type=trader)
+
+        assert result["status"] == "applied"
+        before_reward = _require_object(before.get("reward_shaping_config"))
+        after_reward = _require_object(after.get("reward_shaping_config"))
+        for key in result.get("applied_reward_shaping_keys") or []:
+            if key in before_reward:
+                assert before_reward[key] == after_reward[key], (
+                    f"{trader} schedule reward field {key} conflicts with "
+                    f"pack {node.get('optimization_pack_id')}"
+                )
+
+        before_algo = _require_object(before.get("algo_overrides") or {})
+        after_algo = _require_object(after.get("algo_overrides") or {})
+        for key in result.get("applied_algo_override_keys") or []:
+            if key in before_algo:
+                assert before_algo[key] == after_algo[key], (
+                    f"{trader} schedule algo field {key} conflicts with "
+                    f"pack {node.get('optimization_pack_id')}"
+                )
 
 
 def test_regular_schedule_reward_reversal_penalty_keys_are_consumed_by_helper() -> None:

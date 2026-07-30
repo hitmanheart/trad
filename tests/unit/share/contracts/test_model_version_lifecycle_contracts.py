@@ -143,6 +143,17 @@ def test_rl_observation_formal_schema_is_v11_for_all_traders_without_v10_rollbac
         assert v10_serving["formal_scope"] == "not_formal_for_trader"
 
 
+def test_rl_observation_v12_holding_age_is_candidate_for_all_traders() -> None:
+    for trader_type in ("stable", "trend", "opportunistic", "explorer"):
+        lifecycle = get_rl_observation_schema_lifecycle_for_trader(
+            "d1_observation_v12_holding_age_candidate",
+            trader_type=trader_type,
+        )
+        assert lifecycle["lifecycle"] == "candidate"
+        assert lifecycle["is_formal"] is False
+        assert lifecycle["formal_scope"] == "not_formal_for_trader"
+
+
 def test_style_fit_shadow_version_contract_matches_current_formal_blend_boundary() -> None:
     contract = get_style_fit_shadow_supervised_version_contract()
 

@@ -21,6 +21,7 @@ import pandas as pd
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
+    RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE,
     get_rl_observation_schema_lifecycle_for_trader,
 )
 from zinfra.persistence.filesystem_model_persistence import FileSystemModelPersistence
@@ -628,6 +629,7 @@ def _resolve_observation_contract(*, meta: Mapping[str, object], signature: Mapp
         enable_market_env_raw_facts=bool(profile.get("enable_market_env_raw_facts")),
         enable_market_env_raw_breadth=bool(profile.get("enable_market_env_raw_breadth")),
         enable_market_env_global_once=bool(profile.get("enable_market_env_global_once")),
+        enable_holding_age_context=bool(profile.get("enable_holding_age_context")),
         enable_stock_behavior_features=bool(profile.get("enable_stock_behavior_features")),
         enable_distribution_risk_candidate_features=bool(
             profile.get("enable_distribution_risk_candidate_features")
@@ -672,6 +674,10 @@ def _resolve_serving_observation_switches(
         "enable_market_env_raw_facts": _contract_or_profile_bool("enable_market_env_raw_facts"),
         "enable_market_env_raw_breadth": _contract_or_profile_bool("enable_market_env_raw_breadth"),
         "enable_market_env_global_once": _contract_or_profile_bool("enable_market_env_global_once"),
+        "enable_holding_age_context": _contract_or_profile_bool(
+            "enable_holding_age_context",
+            group_count_key="seat_holding_age_context",
+        ),
         "enable_stock_behavior_features": _contract_or_profile_bool(
             "enable_stock_behavior_features",
             group_count_key="stock_behavior",
@@ -743,7 +749,11 @@ def _validate_formal_serving_observation_schema(
     safe_flags = _as_dict(research_experiment_flags)
     authorized_schema = str(safe_flags.get(_RESEARCH_ONLY_OBSERVATION_SCHEMA_FLAG) or "").strip()
     is_research_candidate = (
-        effective_schema == str(RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE)
+        effective_schema
+        in {
+            str(RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE),
+            str(RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE),
+        }
         and authorized_schema == effective_schema
         and str(safe_meta.get("training_release_lane") or "").strip().lower() == "research_only"
         and safe_meta.get("registry_write_enabled") is False
@@ -894,6 +904,7 @@ def _build_runtime_env(
         enable_market_env_raw_facts=bool(observation_switches.get("enable_market_env_raw_facts")),
         enable_market_env_raw_breadth=bool(observation_switches.get("enable_market_env_raw_breadth")),
         enable_market_env_global_once=bool(observation_switches.get("enable_market_env_global_once")),
+        enable_holding_age_context=bool(observation_switches.get("enable_holding_age_context")),
         enable_stock_behavior_features=bool(observation_switches.get("enable_stock_behavior_features")),
         enable_distribution_risk_candidate_features=bool(
             observation_switches.get("enable_distribution_risk_candidate_features")

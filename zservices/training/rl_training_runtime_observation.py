@@ -20,6 +20,7 @@ from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4,
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
+    RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE,
     RL_OBSERVATION_SCHEMA_VERSION_LEGACY,
     RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE,
     RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS,
@@ -66,6 +67,9 @@ _SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES: tuple[str, ...] = (
     "slot_stop_loss_progress_ratio",
     "slot_take_profit_progress_ratio",
 )
+_SEAT_SLOT_HOLDING_AGE_FEATURE_NAMES: tuple[str, ...] = (
+    "slot_holding_age_ratio_20d",
+)
 _OBSERVATION_PROFILE_SWITCH_KEYS = (
     "enable_fundamental",
     "enable_sector_features",
@@ -78,6 +82,7 @@ _OBSERVATION_PROFILE_SWITCH_KEYS = (
     "enable_market_env_raw_breadth",
     "enable_stock_behavior_features",
     "enable_distribution_risk_candidate_features",
+    "enable_holding_age_context",
 )
 _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
     "d1_observation_v1": {
@@ -149,6 +154,20 @@ _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
         "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": True,
         "enable_distribution_risk_candidate_features": False,
+    },
+    RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE: {
+        "enable_fundamental": False,
+        "enable_sector_features": True,
+        "enable_sector_weak_moneyflow_features": False,
+        "enable_sector_raw_facts": False,
+        "enable_cyq_features": True,
+        "enable_market_env_features": True,
+        "enable_market_env_probe_features": False,
+        "enable_market_env_raw_facts": True,
+        "enable_market_env_raw_breadth": False,
+        "enable_stock_behavior_features": True,
+        "enable_distribution_risk_candidate_features": False,
+        "enable_holding_age_context": True,
     },
     RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR: {
         "enable_fundamental": False,
@@ -257,6 +276,7 @@ _ACTION_SPACE_FAMILY_ALIASES = {
 }
 _OBSERVATION_PROFILE_MARKET_ENV_PLACEMENT = {
     RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE: "seat_global_once_v1",
+    RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE: "seat_global_once_v1",
 }
 
 
@@ -649,6 +669,7 @@ def _build_runtime_observation_contract(
     enable_stock_behavior_features: bool = False,
     enable_distribution_risk_candidate_features: bool = False,
     enable_market_env_global_once: bool = False,
+    enable_holding_age_context: bool = False,
     env_family: str | None = None,
     seat_symbol_count: int | None = None,
     seat_target_position_buckets: list[float] | tuple[float, ...] | None = None,
@@ -680,9 +701,12 @@ def _build_runtime_observation_contract(
     out = dict(contract)
     if env_family_effective == _SEAT_ENV_FAMILY_ID:
         feature_names = out.get("feature_names")
+        slot_position_context_names = list(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES)
+        if bool(enable_holding_age_context):
+            slot_position_context_names.extend(_SEAT_SLOT_HOLDING_AGE_FEATURE_NAMES)
         per_symbol_names = (
             list(feature_names) if isinstance(feature_names, list) else []
-        ) + list(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES)
+        ) + slot_position_context_names
         expanded_names: list[str] = []
         for idx in range(seat_slots):
             expanded_names.extend([f"slot{idx}.{name}" for name in per_symbol_names])
@@ -709,7 +733,12 @@ def _build_runtime_observation_contract(
                 (dict(feature_group_counts).get("market_env") if isinstance(feature_group_counts, dict) else 0) or 0
             ),
             "seat_global_market_env": int(len(global_market_names)),
-            "seat_position_context": int(len(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES)),
+            "seat_position_context": int(len(slot_position_context_names)),
+            "seat_holding_age_context": int(
+                len(_SEAT_SLOT_HOLDING_AGE_FEATURE_NAMES)
+                if bool(enable_holding_age_context)
+                else 0
+            ),
             "seat_summary": int(len(_SEAT_SUMMARY_FEATURE_NAMES)),
             "seat_slots": int(seat_slots),
             "per_symbol_feature_count": int(len(per_symbol_names)),
@@ -719,7 +748,7 @@ def _build_runtime_observation_contract(
             f"{str(out.get('feature_set_id') or '')}"
             f"__env{_SEAT_ENV_FAMILY_ID}"
             f"__slots{int(seat_slots)}"
-            f"__slotctx{len(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES)}"
+            f"__slotctx{len(slot_position_context_names)}"
             f"__summary{len(_SEAT_SUMMARY_FEATURE_NAMES)}"
             f"__tb{len(target_buckets)}"
         )
@@ -731,6 +760,11 @@ def _build_runtime_observation_contract(
             out["market_env_global_source"] = "first_active_slot_v1"
             out["market_env_global_missing_policy"] = "zeros_if_no_active_slot_v1"
             out["enable_market_env_global_once"] = True
+        out["enable_holding_age_context"] = bool(enable_holding_age_context)
+        if bool(enable_holding_age_context):
+            out["schema_version"] = str(RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE)
+            out["holding_age_semantics"] = "quantity_weighted_trading_days_capped_20d_v1"
+            out["holding_age_missing_policy"] = "zero_without_trusted_purchase_lot_date_v1"
         out["observation_builder_id"] = str(_SEAT_OBS_BUILDER_ID)
     else:
         out["observation_builder_id"] = str(_OBS_BUILDER_ID)

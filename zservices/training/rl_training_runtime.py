@@ -530,6 +530,7 @@ def _build_latest_seat_shadow_observation(
     enable_market_env_raw_facts: bool = False,
     enable_market_env_raw_breadth: bool = False,
     enable_market_env_global_once: bool = False,
+    enable_holding_age_context: bool = False,
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool = False,
     fundamental_analyzer: object | None,
@@ -557,6 +558,7 @@ def _build_latest_seat_shadow_observation(
         enable_market_env_raw_facts=enable_market_env_raw_facts,
         enable_market_env_raw_breadth=enable_market_env_raw_breadth,
         enable_market_env_global_once=enable_market_env_global_once,
+        enable_holding_age_context=enable_holding_age_context,
         enable_stock_behavior_features=enable_stock_behavior_features,
         enable_distribution_risk_candidate_features=enable_distribution_risk_candidate_features,
         fundamental_analyzer=fundamental_analyzer,
@@ -590,6 +592,7 @@ def _build_learning_fields_shadow_artifact(
     enable_market_env_raw_facts: bool = False,
     enable_market_env_raw_breadth: bool = False,
     enable_market_env_global_once: bool = False,
+    enable_holding_age_context: bool = False,
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool = False,
     fundamental_analyzer: object | None,
@@ -625,6 +628,7 @@ def _build_learning_fields_shadow_artifact(
         enable_market_env_raw_facts=enable_market_env_raw_facts,
         enable_market_env_raw_breadth=enable_market_env_raw_breadth,
         enable_market_env_global_once=enable_market_env_global_once,
+        enable_holding_age_context=enable_holding_age_context,
         enable_stock_behavior_features=enable_stock_behavior_features,
         enable_distribution_risk_candidate_features=enable_distribution_risk_candidate_features,
         fundamental_analyzer=fundamental_analyzer,
@@ -682,6 +686,7 @@ def _build_training_env_kwargs(
     enable_market_env_raw_facts: bool = False,
     enable_market_env_raw_breadth: bool = False,
     enable_market_env_global_once: bool = False,
+    enable_holding_age_context: bool = False,
     enable_stock_behavior_features: bool = False,
     enable_distribution_risk_candidate_features: bool = False,
     fundamental_analyzer: object | None = None,
@@ -723,6 +728,7 @@ def _build_training_env_kwargs(
         enable_market_env_raw_facts=enable_market_env_raw_facts,
         enable_market_env_raw_breadth=enable_market_env_raw_breadth,
         enable_market_env_global_once=enable_market_env_global_once,
+        enable_holding_age_context=enable_holding_age_context,
         enable_stock_behavior_features=enable_stock_behavior_features,
         enable_distribution_risk_candidate_features=enable_distribution_risk_candidate_features,
         fundamental_analyzer=fundamental_analyzer,
@@ -794,6 +800,7 @@ def _build_training_env(
     enable_market_env_raw_facts: bool = False,
     enable_market_env_raw_breadth: bool = False,
     enable_market_env_global_once: bool = False,
+    enable_holding_age_context: bool = False,
     enable_stock_behavior_features: bool = False,
     enable_distribution_risk_candidate_features: bool = False,
     fundamental_analyzer: object | None = None,
@@ -843,6 +850,7 @@ def _build_training_env(
         enable_market_env_raw_facts=enable_market_env_raw_facts,
         enable_market_env_raw_breadth=enable_market_env_raw_breadth,
         enable_market_env_global_once=enable_market_env_global_once,
+        enable_holding_age_context=enable_holding_age_context,
         enable_stock_behavior_features=enable_stock_behavior_features,
         enable_distribution_risk_candidate_features=enable_distribution_risk_candidate_features,
         fundamental_analyzer=fundamental_analyzer,
@@ -942,8 +950,16 @@ def _build_formal_candidate_snapshot_alignment(
     as_of_date: str,
 ) -> JsonDict:
     mode = str(meta.get("mode") or meta.get("schedule_mode") or "").strip().lower()
+    raw_binding = meta.get("formal_candidate_snapshot_binding")
+    binding_required = bool(
+        isinstance(raw_binding, Mapping)
+        and str(raw_binding.get("status") or "").strip().lower() == "required"
+    )
+    expected_selector_version = str(
+        meta.get("expected_candidate_stock_selector_version_id") or ""
+    ).strip()
     has_explicit_candidate_binding = bool(
-        str(meta.get("expected_candidate_stock_selector_version_id") or "").strip()
+        binding_required or expected_selector_version
     )
     if mode != "formal" and not has_explicit_candidate_binding:
         return {"status": "skipped", "reason": "non_formal_mode_without_explicit_binding"}
@@ -964,13 +980,10 @@ def _build_formal_candidate_snapshot_alignment(
         selection_reuse_effective_path=selection_artifact_path,
     )
     actual_date = str(facts.get("candidate_snapshot_as_of_date") or "").strip()
-    expected_selector_version = str(
-        meta.get("expected_candidate_stock_selector_version_id") or ""
-    ).strip()
     actual_selector_version = str(
         facts.get("candidate_stock_selector_version_id") or ""
     ).strip()
-    if mode == "formal" and not expected_selector_version:
+    if binding_required and not expected_selector_version:
         status = "blocked"
         reason = "formal_candidate_snapshot_selector_version_required"
     elif not expected_date or actual_date != expected_date:
@@ -1195,6 +1208,10 @@ def run_scheduled_trader_rl_training_job(
         observation_profile_diag.get("market_env_placement") or "slot_repeated_v1"
     )
     meta["enable_market_env_global_once"] = bool(enable_market_env_global_once)
+    enable_holding_age_context = bool(
+        observation_profile_diag.get("enable_holding_age_context", False)
+    )
+    meta["enable_holding_age_context"] = bool(enable_holding_age_context)
     observation_profile_effective_switches = {
         "enable_fundamental": bool(enable_fundamental),
         "enable_sector_features": bool(enable_sector_features),
@@ -1206,6 +1223,7 @@ def run_scheduled_trader_rl_training_job(
         "enable_market_env_raw_facts": bool(enable_market_env_raw_facts),
         "enable_market_env_raw_breadth": bool(enable_market_env_raw_breadth),
         "enable_market_env_global_once": bool(enable_market_env_global_once),
+        "enable_holding_age_context": bool(enable_holding_age_context),
         "enable_stock_behavior_features": bool(enable_stock_behavior_features),
         "enable_distribution_risk_candidate_features": bool(enable_distribution_risk_candidate_features),
     }
@@ -1637,6 +1655,7 @@ def run_scheduled_trader_rl_training_job(
         enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
         enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
         enable_market_env_global_once=bool(enable_market_env_global_once),
+        enable_holding_age_context=bool(enable_holding_age_context),
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
         enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
         universe_source=universe_source,
@@ -1882,6 +1901,7 @@ def run_scheduled_trader_rl_training_job(
             enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
             enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
             enable_market_env_global_once=bool(enable_market_env_global_once),
+            enable_holding_age_context=bool(enable_holding_age_context),
             enable_stock_behavior_features=bool(enable_stock_behavior_features),
             enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
             fundamental_analyzer=fundamental_analyzer,

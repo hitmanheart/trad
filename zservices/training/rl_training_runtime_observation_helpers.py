@@ -50,6 +50,7 @@ def build_slot_position_context_features_from_view(
     symbol_view: Mapping[str, object],
     total_portfolio_value: float,
     slot_position_context_feature_count: int,
+    include_holding_age_context: bool = False,
 ) -> np.ndarray:
     view = dict(symbol_view or {})
     shares = _float_or_zero(view.get("shares"))
@@ -67,18 +68,25 @@ def build_slot_position_context_features_from_view(
     signal = str(view.get("signal") or "hold")
     stop_loss_progress_ratio = _float_or_zero(view.get("stop_loss_progress_ratio"))
     take_profit_progress_ratio = _float_or_zero(view.get("take_profit_progress_ratio"))
-    return np.asarray(
-        [
-            float(max(0.0, min(1.0, sellable_position_ratio))),
-            float(max(0.0, min(1.0, locked_position_ratio))),
-            float(unrealized_pnl_ratio),
-            float(1.0 if str(signal) == "stop_loss" else 0.0),
-            float(1.0 if str(signal) == "take_profit" else 0.0),
-            float(stop_loss_progress_ratio),
-            float(take_profit_progress_ratio),
-        ],
-        dtype=np.float32,
-    )
+    values = [
+        float(max(0.0, min(1.0, sellable_position_ratio))),
+        float(max(0.0, min(1.0, locked_position_ratio))),
+        float(unrealized_pnl_ratio),
+        float(1.0 if str(signal) == "stop_loss" else 0.0),
+        float(1.0 if str(signal) == "take_profit" else 0.0),
+        float(stop_loss_progress_ratio),
+        float(take_profit_progress_ratio),
+    ]
+    if bool(include_holding_age_context):
+        values.append(
+            float(
+                max(
+                    0.0,
+                    min(1.0, _float_or_zero(view.get("holding_age_ratio_20d"))),
+                )
+            )
+        )
+    return np.asarray(values, dtype=np.float32)
 
 
 def build_slot_position_context_features(
@@ -97,6 +105,8 @@ def build_slot_position_context_features(
     resolve_symbol_risk_threshold_fn: ObservationCallback,
     resolve_risk_signal_fn: ObservationCallback | None = None,
     slot_position_context_feature_count: int,
+    include_holding_age_context: bool = False,
+    get_holding_age_ratio_fn: ObservationCallback | None = None,
 ) -> np.ndarray:
     sym = str(symbol)
     shares = float(positions.get(sym, 0.0) or 0.0)
@@ -172,18 +182,28 @@ def build_slot_position_context_features(
             take_profit_progress_ratio = float(
                 max(0.0, min(2.0, max(0.0, float(unrealized_pnl_ratio)) / float(take_profit_threshold)))
             )
-    return np.asarray(
-        [
-            float(max(0.0, min(1.0, sellable_position_ratio))),
-            float(max(0.0, min(1.0, locked_position_ratio))),
-            float(unrealized_pnl_ratio),
-            float(1.0 if str(signal) == "stop_loss" else 0.0),
-            float(1.0 if str(signal) == "take_profit" else 0.0),
-            float(stop_loss_progress_ratio),
-            float(take_profit_progress_ratio),
-        ],
-        dtype=np.float32,
-    )
+    values = [
+        float(max(0.0, min(1.0, sellable_position_ratio))),
+        float(max(0.0, min(1.0, locked_position_ratio))),
+        float(unrealized_pnl_ratio),
+        float(1.0 if str(signal) == "stop_loss" else 0.0),
+        float(1.0 if str(signal) == "take_profit" else 0.0),
+        float(stop_loss_progress_ratio),
+        float(take_profit_progress_ratio),
+    ]
+    if bool(include_holding_age_context):
+        holding_age_ratio = (
+            _float_or_zero(
+                get_holding_age_ratio_fn(
+                    symbol=str(sym),
+                    current_date=_timestamp_or_none(current_date),
+                )
+            )
+            if callable(get_holding_age_ratio_fn)
+            else 0.0
+        )
+        values.append(float(max(0.0, min(1.0, holding_age_ratio))))
+    return np.asarray(values, dtype=np.float32)
 
 
 def build_symbol_block(

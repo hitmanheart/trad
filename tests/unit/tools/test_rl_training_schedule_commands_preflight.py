@@ -9,9 +9,12 @@ from argparse import Namespace
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
+    RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE,
     RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS,
 )
 from tools.run_rl_training_from_schedule import (
@@ -41,6 +44,8 @@ def _build_args(**overrides: object) -> Namespace:
         "observation_profile": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
         "observation_schema_version": "",
         "research_action_space_family": "",
+        "research_continuous_action_mean_init": None,
+        "research_continuous_action_log_std_init": None,
         "allow_diagnostic_schedule": False,
         "smoke_eval_episodes": 1,
         "smoke_stage1_timesteps": 512,
@@ -313,6 +318,41 @@ def test_research_action_space_override_allows_diagnostic_formal_schedule() -> N
     assert out is None
 
 
+def test_research_continuous_action_mean_init_rejects_bucketed_action() -> None:
+    out = _build_research_action_space_override_block(
+        args=_build_args(
+            research_action_space_family="bucketed_target_position",
+            research_continuous_action_mean_init=0.5,
+        ),
+        sched={"__schedule_meta__": {"diagnostic_only": True}},
+    )
+
+    assert isinstance(out, dict)
+    assert out["reason"] == (
+        "research_continuous_action_mean_init_requires_continuous_action"
+    )
+
+
+def test_research_continuous_action_mean_init_rejects_out_of_range_value() -> None:
+    out = _build_research_action_space_override_block(
+        args=_build_args(research_continuous_action_mean_init=1.1),
+        sched={"__schedule_meta__": {}},
+    )
+
+    assert isinstance(out, dict)
+    assert out["reason"] == "research_continuous_action_mean_init_out_of_range"
+
+
+def test_research_continuous_action_log_std_init_requires_mean() -> None:
+    out = _build_research_action_space_override_block(
+        args=_build_args(research_continuous_action_log_std_init=-1.0),
+        sched={"__schedule_meta__": {}},
+    )
+
+    assert isinstance(out, dict)
+    assert out["reason"] == "research_continuous_action_log_std_init_requires_mean"
+
+
 def test_explicit_current_selector_snapshot_binding_requires_all_identity_fields() -> None:
     complete = _build_args(
         formal_candidate_snapshot_path="runtime_data/research/current.json",
@@ -401,7 +441,54 @@ def test_build_trader_plan_context_records_research_action_space_override() -> N
     assert planned["meta"]["action_space_family_source"] == "cli_research_override"
 
 
-def test_build_trader_plan_context_forces_candidate_observation_to_research_only() -> None:
+def test_build_trader_plan_context_records_explorer_action_mean_init() -> None:
+    args = _build_args(
+        research_continuous_action_mean_init=0.25,
+        research_continuous_action_log_std_init=-1.3862943611198906,
+    )
+    cfg = {"action_space_family": "continuous_target_position"}
+
+    meta, planned, _repeat_plan = _build_trader_plan_context(
+        trader_type="explorer",
+        cfg=cfg,
+        args=args,
+        mode="smoke",
+        batch_id="batch_explorer_action_mean_init",
+        as_of_date="2026-07-28",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["research_continuous_action_mean_init"] == 0.25
+    assert meta["research_continuous_action_log_std_init"] == pytest.approx(
+        -1.3862943611198906
+    )
+    assert meta["training_release_lane"] == "research_only"
+    assert meta["registry_write_enabled"] is False
+    assert meta["disable_incumbent_continue"] is True
+    assert planned["meta"]["research_continuous_action_mean_init"] == 0.25
+
+
+def test_build_trader_plan_context_rejects_action_mean_init_for_non_explorer() -> None:
+    args = _build_args(research_continuous_action_mean_init=0.5)
+
+    with pytest.raises(
+        ValueError,
+        match="research_continuous_action_mean_init_explorer_only",
+    ):
+        _build_trader_plan_context(
+            trader_type="trend",
+            cfg={"action_space_family": "continuous_target_position"},
+            args=args,
+            mode="smoke",
+            batch_id="batch_trend_action_mean_init",
+            as_of_date="2026-07-28",
+            reuse_selection_map={},
+            compare_baseline_map={},
+        )
+
+
+def test_build_trader_plan_context_accepts_promoted_v11_observation_as_formal() -> None:
     args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE)
 
     meta, planned, repeat_plan = _build_trader_plan_context(
@@ -415,11 +502,43 @@ def test_build_trader_plan_context_forces_candidate_observation_to_research_only
         compare_baseline_map={},
     )
 
+    assert (
+        meta["observation_schema_version"]
+        == RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE
+    )
+    assert "observation_schema_release_guard" not in meta
+    assert meta.get("training_release_lane") != "research_only"
+    assert planned["meta"].get("training_release_lane") != "research_only"
+    assert repeat_plan[0]["extra_metadata"].get("training_release_lane") != "research_only"
+
+
+def test_build_trader_plan_context_forces_v12_observation_to_research_only() -> None:
+    args = _build_args(
+        observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE
+    )
+
+    meta, planned, repeat_plan = _build_trader_plan_context(
+        trader_type="trend",
+        cfg={"action_space_family": "continuous_target_position"},
+        args=args,
+        mode="smoke",
+        batch_id="batch_v12_holding_age_candidate",
+        as_of_date="2026-07-17",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert (
+        meta["observation_schema_version"]
+        == RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE
+    )
     assert meta["training_release_lane"] == "research_only"
     assert meta["registry_write_enabled"] is False
     assert meta["disable_incumbent_continue"] is True
     assert meta["observation_schema_release_guard"] == "non_formal_schema_research_only"
+    assert planned["meta"]["training_release_lane"] == "research_only"
     assert planned["meta"]["registry_write_enabled"] is False
+    assert repeat_plan[0]["extra_metadata"]["training_release_lane"] == "research_only"
     assert repeat_plan[0]["extra_metadata"]["registry_write_enabled"] is False
 
 
@@ -1235,10 +1354,18 @@ def test_build_curriculum_window_design_preflight_warns_when_reward_horizon_exce
     assert out["warning_traders"] == ["explorer"]
     explorer = out["by_trader"]["explorer"]
     assert explorer["effective_recent_steps"] == 15
-    assert any("reward_horizon_60d_exceeds_effective_recent_window_45d" == item for item in explorer["warning_reasons"])
+    assert any(
+        "reward_horizons_h20_h60_have_zero_mature_steps_in_stage2_15_steps" == item
+        for item in explorer["warning_reasons"]
+    )
+    stage1 = explorer["reward_horizon_maturity"]["stage1"]
+    assert stage1["action_steps"] == 50
+    assert stage1["by_horizon"]["h20"]["mature_steps"] == 30
+    assert stage1["by_horizon"]["h60"]["mature_steps"] == 0
+    assert stage1["weighted_mature_ratio"] == pytest.approx(3.0 / 7.0)
 
 
-def test_build_curriculum_window_design_preflight_accepts_aligned_current_schedule_window() -> None:
+def test_build_curriculum_window_design_preflight_warns_when_recent_stage_has_no_h10_h20_labels() -> None:
     out = _build_curriculum_window_design_preflight(
         sched={
             "stable": {
@@ -1255,12 +1382,20 @@ def test_build_curriculum_window_design_preflight_accepts_aligned_current_schedu
         traders=["stable"],
     )
 
-    assert out["status"] == "ready"
+    assert out["status"] == "attention"
     stable = out["by_trader"]["stable"]
     assert stable["effective_current_market_window_days"] == 30
     assert stable["effective_current_steps"] == 10
     assert stable["blocking_reasons"] == []
-    assert stable["warning_reasons"] == []
+    assert any(
+        "reward_horizons_h10_h20_have_zero_mature_steps_in_stage2_10_steps" == item
+        for item in stable["warning_reasons"]
+    )
+    stage2 = stable["reward_horizon_maturity"]["stage2"]
+    assert stage2["by_horizon"]["h5"]["mature_steps"] == 5
+    assert stage2["by_horizon"]["h10"]["mature_steps"] == 0
+    assert stage2["by_horizon"]["h20"]["mature_steps"] == 0
+    assert stage2["weighted_mature_ratio"] == pytest.approx(0.5 * (0.1 / 0.85))
 
 
 def test_build_stock_selection_quality_quickcheck_recommends_pause_when_two_traders_are_persistently_negative(tmp_path: Path) -> None:

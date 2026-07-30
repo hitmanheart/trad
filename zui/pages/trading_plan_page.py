@@ -734,15 +734,28 @@ def _build_trader_weight_rows(
         perf = _as_dict(performance.get(trader))
         if perf:
             opportunity_status = str(perf.get("opportunity_boundary_status") or "").strip()
-            opportunity_return = _to_float_or_none(
-                perf.get("opportunity_boundary_total_return")
+            selector_opportunity_return = _to_float_or_none(
+                perf.get("selector_opportunity_boundary_total_return")
+            )
+            rl_reachable_opportunity_return = _to_float_or_none(
+                perf.get("rl_reachable_opportunity_boundary_total_return")
             )
             mature_signal_days = _to_float_or_none(
                 perf.get("opportunity_boundary_mature_signal_days")
             )
-            opportunity_label = (
-                _format_ratio_metric(opportunity_return)
-                if opportunity_status == "ready" and opportunity_return is not None
+            selector_opportunity_label = (
+                _format_ratio_metric(selector_opportunity_return)
+                if opportunity_status == "ready" and selector_opportunity_return is not None
+                else (
+                    f"证据不足（{int(mature_signal_days)}/20成熟日）"
+                    if mature_signal_days is not None
+                    else "证据不足"
+                )
+            )
+            rl_reachable_opportunity_label = (
+                _format_ratio_metric(rl_reachable_opportunity_return)
+                if opportunity_status == "ready"
+                and rl_reachable_opportunity_return is not None
                 else (
                     f"证据不足（{int(mature_signal_days)}/20成熟日）"
                     if mature_signal_days is not None
@@ -768,8 +781,10 @@ def _build_trader_weight_rows(
                         "25d胜率": "-",
                         "25d交易数": None,
                         "评估状态": evidence_hint,
-                        "候选机会边界(H5)": opportunity_label,
-                        "机会捕获": "-",
+                        "选股可执行机会边界(H5·5万)": selector_opportunity_label,
+                        "RL槽位可执行机会边界(H5·5万)": rl_reachable_opportunity_label,
+                        "RL槽位机会覆盖(H5)": "-",
+                        "RL选股捕获(H5)": "-",
                         "训练提醒": "证据不足：暂不判断",
                     }
                 )
@@ -779,33 +794,48 @@ def _build_trader_weight_rows(
             max_drawdown = _to_float_or_none(perf.get("max_drawdown"))
             win_rate = _to_float_or_none(perf.get("win_rate"))
             trade_count = _to_float_or_none(perf.get("trade_count"))
-            opportunity_capture = (
-                float(total_return) / float(opportunity_return)
-                if total_return is not None
-                and opportunity_return is not None
-                and opportunity_return > 0.0
-                else None
+            projection_capture = _to_float_or_none(perf.get("projection_capture_rate"))
+            rl_selection_capture = _to_float_or_none(
+                perf.get("rl_selection_capture_rate")
             )
             benchmark_return = _to_float_or_none(perf.get("benchmark_total_return"))
             average_exposure = _to_float_or_none(perf.get("average_target_exposure"))
-            exposure_adjusted_benchmark = (
+            formal_exposure_adjusted_benchmark = (
                 float(benchmark_return) * float(average_exposure)
                 if benchmark_return is not None and average_exposure is not None
                 else None
             )
-            fixed_hold_return = _to_float_or_none(
-                perf.get("formal_selected_fixed_hold_total_return")
+            selector_opportunity_exposure = _to_float_or_none(
+                perf.get("selector_opportunity_boundary_average_invested_ratio")
             )
-            if opportunity_status != "ready" or opportunity_return is None:
+            selector_exposure_adjusted_benchmark = (
+                float(benchmark_return) * float(selector_opportunity_exposure)
+                if benchmark_return is not None
+                and selector_opportunity_exposure is not None
+                else None
+            )
+            rl_selected_fixed_hold_return = _to_float_or_none(
+                perf.get("rl_selected_fixed_hold_total_return")
+            )
+            if opportunity_status != "ready" or selector_opportunity_return is None:
                 training_reminder = "证据不足：暂不判断"
-            elif opportunity_return <= max(0.0, float(exposure_adjusted_benchmark or 0.0)):
+            elif selector_opportunity_return <= max(
+                0.0,
+                float(selector_exposure_adjusted_benchmark or 0.0),
+            ):
                 training_reminder = "选股需要优化：候选机会不足"
-            elif fixed_hold_return is None:
+            elif (
+                rl_reachable_opportunity_return is None
+                or projection_capture is None
+                or projection_capture < 0.50
+            ):
+                training_reminder = "机会覆盖差异：先核验selector排序与槽位容量"
+            elif rl_selected_fixed_hold_return is None:
                 training_reminder = "证据不足：缺少同窗入选归因"
-            elif fixed_hold_return <= 0.0:
-                training_reminder = "RL入场需诊断：未选中候选机会"
+            elif rl_selected_fixed_hold_return <= 0.0:
+                training_reminder = "候选排序/RL入场需联合诊断：事后机会未被捕获"
             elif total_return is None or total_return <= max(
-                0.0, float(exposure_adjusted_benchmark or 0.0)
+                0.0, float(formal_exposure_adjusted_benchmark or 0.0)
             ):
                 training_reminder = "持有/下游需诊断：机会未兑现"
             else:
@@ -817,8 +847,10 @@ def _build_trader_weight_rows(
                     "25d胜率": _format_ratio_metric(win_rate),
                     "25d交易数": int(trade_count) if trade_count is not None else None,
                     "评估状态": "证据有效",
-                    "候选机会边界(H5)": opportunity_label,
-                    "机会捕获": _format_ratio_metric(opportunity_capture),
+                    "选股可执行机会边界(H5·5万)": selector_opportunity_label,
+                    "RL槽位可执行机会边界(H5·5万)": rl_reachable_opportunity_label,
+                    "RL槽位机会覆盖(H5)": _format_ratio_metric(projection_capture),
+                    "RL选股捕获(H5)": _format_ratio_metric(rl_selection_capture),
                     "训练提醒": training_reminder,
                 }
             )
@@ -830,8 +862,10 @@ def _build_trader_weight_rows(
                     "25d胜率": "-",
                     "25d交易数": None,
                     "评估状态": unavailable_hint,
-                    "候选机会边界(H5)": "-",
-                    "机会捕获": "-",
+                    "选股可执行机会边界(H5·5万)": "-",
+                    "RL槽位可执行机会边界(H5·5万)": "-",
+                    "RL槽位机会覆盖(H5)": "-",
+                    "RL选股捕获(H5)": "-",
                     "训练提醒": "证据不可用：暂不判断",
                 }
             )
@@ -948,6 +982,8 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
         source_report_path = str(source.get("offline_eval_report_path") or "").replace("\\", "/")
         if (
             str(candidate_bundle.get("status") or "") in {"ready", "partial"}
+            and str(candidate_bundle.get("schema_version") or "")
+            == "current_fair25d_opportunity_boundary_bundle_v3"
             and source_report_path == str(Path(path_text)).replace("\\", "/")
             and str(window.get("window_end") or "") == str(payload.get("window_end") or "")
         ):
@@ -1013,18 +1049,30 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
             "opportunity_boundary_mature_signal_days": opportunity.get(
                 "mature_signal_days"
             ),
-            "opportunity_boundary_total_return": opportunity.get(
-                "opportunity_boundary_total_return"
+            "selector_opportunity_boundary_total_return": opportunity.get(
+                "selector_opportunity_boundary_total_return"
             ),
-            "opportunity_boundary_max_drawdown": opportunity.get(
-                "opportunity_boundary_max_drawdown"
+            "selector_opportunity_boundary_max_drawdown": opportunity.get(
+                "selector_opportunity_boundary_max_drawdown"
             ),
-            "formal_selected_fixed_hold_total_return": opportunity.get(
-                "formal_selected_fixed_hold_total_return"
+            "selector_opportunity_boundary_average_invested_ratio": opportunity.get(
+                "selector_opportunity_boundary_average_invested_ratio"
             ),
-            "formal_selected_fixed_hold_capture_rate": opportunity.get(
-                "formal_selected_fixed_hold_capture_rate"
+            "rl_reachable_opportunity_boundary_total_return": opportunity.get(
+                "rl_reachable_opportunity_boundary_total_return"
             ),
+            "rl_reachable_opportunity_boundary_max_drawdown": opportunity.get(
+                "rl_reachable_opportunity_boundary_max_drawdown"
+            ),
+            "rl_reachable_opportunity_boundary_average_invested_ratio": opportunity.get(
+                "rl_reachable_opportunity_boundary_average_invested_ratio"
+            ),
+            "rl_selected_fixed_hold_total_return": opportunity.get(
+                "rl_selected_fixed_hold_total_return"
+            ),
+            "projection_capture_rate": opportunity.get("projection_capture_rate"),
+            "rl_selection_capture_rate": opportunity.get("rl_selection_capture_rate"),
+            "total_capture_rate": opportunity.get("total_capture_rate"),
         }
     return {
         "status": "ok" if by_trader else "missing",
@@ -2872,9 +2920,17 @@ class TradingPlanPage(ZBasePage):
             ]
             st.caption("最新 SSOT 权重（" + "；".join(latest_parts) + "）")
             st.caption(
-                "候选机会边界(H5)使用同一 fair25d 冻结计划、每日 RL 实际可见候选、"
-                "20万元等席位账户和正式费用，按事后最优固定持有5日计算；"
-                "它只用于判断机会是否存在。训练提醒用于分流选股、RL入场或持有/下游诊断，"
+                "选股可执行机会边界(H5·5万)使用每日真实 selector 输出；"
+                "RL槽位可执行机会边界(H5·5万)只使用同日"
+                "模型实际看见的槽位。两者均复用同一 fair25d 冻结身份，并按每个 trader"
+                "独立5万元标准席位、正式单票/总敞口/一手/费用约束和事后最优固定持有5日计算。"
+                "RL槽位机会覆盖(H5)只描述较小槽位池覆盖了多少事后oracle机会，"
+                "低值不能单独证明投影错误或应该扩槽，必须结合rank IC、TopK和排名分段收益。"
+                "RL选股捕获(H5)"
+                "用于识别正式RL serving的正目标股票是否选中了可达机会。"
+                "该边界不读取生产动态权重，也不证明当时能够"
+                "识别赢家，也不代表RL可学习收益。训练提醒只做选股、候选投影、"
+                "候选排序/RL入场或持有/下游分流，"
                 "不会自动改权重、下单或启动训练。"
             )
             st.dataframe(

@@ -16,9 +16,9 @@ from zservices.preflight.candidate_opportunity_boundary_service import (
     _advance_fixed_hold_signals,
     _evaluation_failure,
     _Limits,
-    _positive_signal_symbols,
     _reachable_rl_serving_symbols,
     _resolve_limits,
+    _rl_positive_target_symbols,
     _round_trip_cost_rate,
     current_fair25d_opportunity_boundary_bundle_path,
     generate_candidate_opportunity_boundary_report,
@@ -128,7 +128,7 @@ def test_opportunity_boundary_uses_only_frozen_rl_reachable_slots() -> None:
 
 
 def test_fixed_hold_control_uses_actual_positive_formal_symbols_with_shared_limits() -> None:
-    entries = _positive_signal_symbols(
+    entries = _rl_positive_target_symbols(
         {
             "signals": [
                 {"symbol": "S1", "target_position": 0.2},
@@ -147,8 +147,6 @@ def test_fixed_hold_control_uses_actual_positive_formal_symbols_with_shared_limi
             max_orders=2,
             max_position=0.3,
             target_gross_exposure=0.9,
-            seat_account_scale=1.0,
-            seat_account_scale_source="test",
         ),
         current_index=10,
         holding_days=20,
@@ -169,8 +167,6 @@ def test_fixed_hold_skips_one_lot_unaffordable_symbol_and_uses_next_candidate() 
             max_orders=1,
             max_position=0.075,
             target_gross_exposure=0.225,
-            seat_account_scale=0.25,
-            seat_account_scale_source="test",
         ),
         current_index=10,
         holding_days=10,
@@ -193,8 +189,6 @@ def test_fixed_hold_one_lot_sizing_still_respects_total_gross_limit() -> None:
             max_orders=3,
             max_position=0.075,
             target_gross_exposure=0.10,
-            seat_account_scale=0.25,
-            seat_account_scale_source="test",
         ),
         current_index=10,
         holding_days=10,
@@ -208,7 +202,7 @@ def test_fixed_hold_one_lot_sizing_still_respects_total_gross_limit() -> None:
     assert len(active) == 2
 
 
-def test_opportunity_boundary_scales_fixed_hold_limits_to_frozen_seat_account_share() -> None:
+def test_opportunity_boundary_normalizes_limits_to_independent_seat_account() -> None:
     limits = _resolve_limits(
         {
             "diagnostics": {
@@ -225,13 +219,11 @@ def test_opportunity_boundary_scales_fixed_hold_limits_to_frozen_seat_account_sh
     )
 
     assert limits.max_orders == 3
-    assert limits.max_position == pytest.approx(0.075)
-    assert limits.target_gross_exposure == pytest.approx(0.225)
-    assert limits.seat_account_scale == pytest.approx(0.25)
-    assert limits.seat_account_scale_source == "signals.seat_to_account_position_scale"
+    assert limits.max_position == pytest.approx(0.30)
+    assert limits.target_gross_exposure == pytest.approx(0.90)
 
 
-def test_opportunity_boundary_uses_frozen_plan_snapshot_when_no_signal_has_a_scale() -> None:
+def test_opportunity_boundary_does_not_require_frozen_seat_account_scale() -> None:
     limits = _resolve_limits(
         {
             "diagnostics": {
@@ -244,40 +236,19 @@ def test_opportunity_boundary_uses_frozen_plan_snapshot_when_no_signal_has_a_sca
                 }
             },
             "signals": [],
-            "plan_inputs": {
-                "default": {
-                    "portfolio_context": {
-                        "seat_state_snapshot": {
-                            "seats": {
-                                "stable": {"feature_snapshot": {"total_capital_estimate": 45000.0}},
-                                "trend": {"feature_snapshot": {"total_capital_estimate": 45000.0}},
-                                "opportunistic": {"feature_snapshot": {"total_capital_estimate": 45000.0}},
-                                "explorer": {"feature_snapshot": {"total_capital_estimate": 45000.0}},
-                            }
-                        }
-                    }
-                }
-            },
-        },
-        trader_type="explorer",
+        }
     )
 
-    assert limits.position_limit_alignment_ok is True
-    assert limits.max_position == pytest.approx(0.075)
-    assert limits.target_gross_exposure == pytest.approx(0.225)
-    assert limits.seat_account_scale == pytest.approx(0.25)
-    assert (
-        limits.seat_account_scale_source
-        == "plan_inputs.default.portfolio_context.seat_state_snapshot.seats.feature_snapshot.total_capital_estimate"
-    )
+    assert limits.max_position == pytest.approx(0.30)
+    assert limits.target_gross_exposure == pytest.approx(0.90)
 
 
-def test_opportunity_boundary_rejects_unaligned_limits_without_legacy_full_account_fallback() -> None:
-    limits = _resolve_limits({"signals": []}, trader_type="explorer")
+def test_opportunity_boundary_uses_safe_standard_limits_when_plan_limits_are_missing() -> None:
+    limits = _resolve_limits({"signals": []})
 
-    assert limits.position_limit_alignment_ok is False
-    assert limits.seat_account_scale == 0.0
-    assert limits.seat_account_scale_source == "unavailable"
+    assert limits.max_orders == 3
+    assert limits.max_position == pytest.approx(0.30)
+    assert limits.target_gross_exposure == pytest.approx(0.90)
 
 
 def test_opportunity_boundary_reports_not_mature_without_writing_research_plans(tmp_path: Path) -> None:
@@ -362,11 +333,21 @@ def test_opportunity_boundary_accepts_frozen_selector_snapshot_without_legacy_hi
     assert coverage["not_mature_days"] == ["2026-01-02"]
     inputs = report["inputs"]
     assert isinstance(inputs, dict)
-    assert inputs["candidate_source_kind"] == "frozen_formal_plan_rl_serving_projection"
-    assert inputs["candidate_symbol_semantics"] == "diagnostics.trader.rl_serving_summary.active_symbols"
+    assert (
+        inputs["candidate_source_kind"]
+        == "frozen_selector_and_formal_rl_serving_projection"
+    )
+    assert (
+        inputs["selector_candidate_symbol_semantics"]
+        == "stock_selection_by_trader.<trader>.selected_symbols"
+    )
+    assert (
+        inputs["rl_reachable_symbol_semantics"]
+        == "diagnostics.trader.rl_serving_summary.active_symbols"
+    )
 
 
-def test_opportunity_boundary_excludes_selector_symbols_outside_frozen_rl_slots(
+def test_opportunity_boundary_separates_selector_pool_from_frozen_rl_slots(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     raw_daily_dir = tmp_path / "unified" / "raw" / "stock" / "stock_daily" / "daily"
@@ -385,7 +366,13 @@ def test_opportunity_boundary_excludes_selector_symbols_outside_frozen_rl_slots(
         plan_root / "2026-01-02" / "trading_plan_trend.json",
         {
             "plan_metadata": {"cost_model": {"commission": 0.00012, "slippage": 0.0002}},
-            "signals": [{"symbol": "S1", "target_position": 0.1, "seat_to_account_position_scale": 0.25}],
+            "signals": [
+                {
+                    "symbol": "S2",
+                    "target_position": 0.1,
+                    "seat_to_account_position_scale": 0.25,
+                }
+            ],
         },
     )
 
@@ -416,10 +403,42 @@ def test_opportunity_boundary_excludes_selector_symbols_outside_frozen_rl_slots(
     )
 
     assert report["status"] == "ready"
-    assert report["schema_version"] == "candidate_opportunity_boundary_v2_6"
-    oracle_path = tmp_path / "research" / "trend_20260102_20260102_h1" / "oracle_plans" / "2026-01-02" / "trading_plan_trend.json"
-    oracle = json.loads(oracle_path.read_text(encoding="utf-8"))
-    assert oracle["signals"] == [{"symbol": "S1", "target_position": pytest.approx(0.075)}]
+    assert report["schema_version"] == "candidate_opportunity_boundary_v2_9"
+    run_root = tmp_path / "research" / "trend_20260102_20260102_h1"
+    selector_oracle = json.loads(
+        (
+            run_root
+            / "selector_oracle_plans"
+            / "2026-01-02"
+            / "trading_plan_trend.json"
+        ).read_text(encoding="utf-8")
+    )
+    rl_reachable_oracle = json.loads(
+        (
+            run_root
+            / "rl_reachable_oracle_plans"
+            / "2026-01-02"
+            / "trading_plan_trend.json"
+        ).read_text(encoding="utf-8")
+    )
+    rl_selected_fixed = json.loads(
+        (
+            run_root
+            / "rl_selected_fixed_hold"
+            / "2026-01-02"
+            / "trading_plan_trend.json"
+        ).read_text(encoding="utf-8")
+    )
+    assert selector_oracle["signals"] == [
+        {"symbol": "S1", "target_position": pytest.approx(0.30)},
+        {"symbol": "S2", "target_position": pytest.approx(0.30)},
+    ]
+    assert rl_reachable_oracle["signals"] == [
+        {"symbol": "S1", "target_position": pytest.approx(0.30)}
+    ]
+    assert rl_selected_fixed["signals"] == [
+        {"symbol": "S2", "target_position": pytest.approx(0.30)}
+    ]
 
 
 def test_opportunity_boundary_does_not_emit_pseudo_formal_dynamic_clone(
@@ -483,7 +502,15 @@ def test_opportunity_boundary_does_not_emit_pseudo_formal_dynamic_clone(
     assert isinstance(result, dict)
     assert "formal_signal_clone" not in result
     assert "formal_signal_clone_root" not in result
-    assert result["capture_rate_semantics"] == "actual_formal_selected_symbols_fixed_hold_div_oracle"
+    semantics = result["capture_rate_semantics"]
+    assert isinstance(semantics, dict)
+    assert (
+        semantics["projection_capture_rate"]
+        == (
+            "rl_reachable_boundary_div_selector_boundary;"
+            "hindsight_opportunity_coverage_only_not_projection_quality"
+        )
+    )
     downstream = result["downstream_dynamic_attribution"]
     assert isinstance(downstream, dict)
     assert downstream["status"] == "not_evaluated_by_opportunity_boundary"
@@ -553,9 +580,12 @@ def test_opportunity_boundary_keeps_low_deployment_capture_as_weak_evidence(
 
     result = report["result"]
     assert isinstance(result, dict)
-    assert result["capture_status"] == "ready"
+    assert result["projection_capture_status"] == "ready"
+    assert result["rl_selection_capture_status"] == "ready"
     assert result["capture_confidence"] == "low_deployment"
-    assert result["capture_rate"] == pytest.approx(0.1)
+    assert result["projection_capture_rate"] == pytest.approx(1.0)
+    assert result["rl_selection_capture_rate"] == pytest.approx(0.1)
+    assert result["total_capture_rate"] == pytest.approx(0.1)
 
 
 def test_opportunity_boundary_still_rejects_capture_without_fixed_hold_trades(
@@ -612,8 +642,12 @@ def test_opportunity_boundary_still_rejects_capture_without_fixed_hold_trades(
 
     result = report["result"]
     assert isinstance(result, dict)
-    assert result["capture_status"] == "insufficient_selected_fixed_hold_deployment"
-    assert result["capture_rate"] is None
+    assert result["projection_capture_status"] == "ready"
+    assert (
+        result["rl_selection_capture_status"]
+        == "insufficient_selected_fixed_hold_deployment"
+    )
+    assert result["rl_selection_capture_rate"] is None
 
 
 def test_current_fair25d_bundle_is_colocated_and_uses_all_four_traders(
@@ -660,12 +694,27 @@ def test_current_fair25d_bundle_is_colocated_and_uses_all_four_traders(
             "status": "ready",
             "coverage": {"signal_days_eligible": 20, "signal_days_total": 25},
             "result": {
-                "oracle": {"total_return": 0.04, "max_drawdown": -0.01},
-                "formal_selected_fixed_hold": {
+                "selector_opportunity_boundary": {
+                    "total_return": 0.08,
+                    "max_drawdown": -0.015,
+                    "execution_diagnostics": {
+                        "cash_utilization": {"avg_invested_ratio": 0.18}
+                    },
+                },
+                "rl_reachable_opportunity_boundary": {
+                    "total_return": 0.04,
+                    "max_drawdown": -0.01,
+                    "execution_diagnostics": {
+                        "cash_utilization": {"avg_invested_ratio": 0.12}
+                    },
+                },
+                "rl_selected_fixed_hold": {
                     "total_return": 0.01,
                     "max_drawdown": -0.02,
                 },
-                "capture_rate": 0.25,
+                "projection_capture_rate": 0.5,
+                "rl_selection_capture_rate": 0.25,
+                "total_capture_rate": 0.125,
             },
         }
 
@@ -685,6 +734,35 @@ def test_current_fair25d_bundle_is_colocated_and_uses_all_four_traders(
     expected_path = current_fair25d_opportunity_boundary_bundle_path(report_path)
     assert bundle["artifact_path"] == expected_path.as_posix()
     persisted = json.loads(expected_path.read_text(encoding="utf-8"))
+    assert persisted["schema_version"] == "current_fair25d_opportunity_boundary_bundle_v3"
     assert persisted["source"]["request_fingerprint"] == "abc123"
+    assert persisted["source"]["source_fair25d_initial_capital"] == pytest.approx(
+        200000.0
+    )
+    assert persisted["source"][
+        "opportunity_standard_seat_initial_capital"
+    ] == pytest.approx(50000.0)
     assert persisted["window"]["opportunity_holding_days"] == 5
     assert persisted["by_trader"]["trend"]["mature_signal_days"] == 20
+    assert (
+        persisted["by_trader"]["trend"]["selector_opportunity_boundary_total_return"]
+        == pytest.approx(0.08)
+    )
+    assert (
+        persisted["by_trader"]["trend"][
+            "rl_reachable_opportunity_boundary_total_return"
+        ]
+        == pytest.approx(0.04)
+    )
+    assert (
+        persisted["by_trader"]["trend"][
+            "selector_opportunity_boundary_average_invested_ratio"
+        ]
+        == pytest.approx(0.18)
+    )
+    assert (
+        persisted["by_trader"]["trend"][
+            "rl_reachable_opportunity_boundary_average_invested_ratio"
+        ]
+        == pytest.approx(0.12)
+    )

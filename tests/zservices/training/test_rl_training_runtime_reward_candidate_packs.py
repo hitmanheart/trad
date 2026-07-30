@@ -109,6 +109,45 @@ def test_apply_reward_candidate_pack_overrides_for_opportunistic_position_weight
     assert reward_cfg["retrace_penalty_coef"] == 0.34
 
 
+def test_apply_reward_candidate_pack_overrides_for_opportunistic_future_peak_guard_off() -> None:
+    meta: dict[str, object] = {
+        "optimization_lane": "reward_candidate",
+        "optimization_pack_id": "opportunistic_future_peak_guard_off_candidate_v1",
+        "reward_shaping_config": {
+            "early_peak_decay_guard": {
+                "min_peak_pnl_ratio": 0.06,
+                "min_drawdown_from_peak_ratio": 0.05,
+                "penalty": 0.020,
+            },
+            "false_breakout_penalty": {
+                "min_peak_pnl_ratio": 0.08,
+                "min_drawdown_from_peak_ratio": 0.06,
+                "penalty": 0.0024,
+            },
+        },
+    }
+
+    out = _apply_reward_candidate_pack_overrides(meta=meta, trader_type="opportunistic")
+
+    assert out["status"] == "applied"
+    reward_cfg = meta.get("reward_shaping_config")
+    assert isinstance(reward_cfg, dict)
+    assert reward_cfg["pack_id"] == "opportunistic_future_peak_guard_off_candidate_v1"
+    assert reward_cfg["pack_style"] == "future_peak_guard_off_candidate"
+    assert reward_cfg["multi_horizon_return_weights"] == {
+        "h5": 0.25,
+        "h10": 0.60,
+        "h20": 0.15,
+    }
+    assert reward_cfg["retrace_penalty_coef"] == 0.34
+    assert reward_cfg["early_peak_decay_guard"] == {}
+    assert reward_cfg["false_breakout_penalty"] == {
+        "min_peak_pnl_ratio": 0.08,
+        "min_drawdown_from_peak_ratio": 0.06,
+        "penalty": 0.0024,
+    }
+
+
 def test_apply_reward_candidate_pack_overrides_for_opportunistic_short_horizon_capture() -> None:
     meta: dict[str, object] = {
         "optimization_lane": "reward_candidate",
@@ -451,6 +490,52 @@ def test_apply_reward_candidate_pack_overrides_for_trend_v1_1() -> None:
         "min_drawdown_from_peak_ratio": 0.03,
         "penalty": 0.034,
     }
+
+
+def test_apply_reward_candidate_pack_overrides_for_trend_horizon_maturity_candidate() -> None:
+    meta: dict[str, object] = {
+        "optimization_lane": "reward_candidate",
+        "optimization_pack_id": "trend_reward_horizon_maturity_candidate_v1",
+    }
+
+    out = _apply_reward_candidate_pack_overrides(meta=meta, trader_type="trend")
+
+    assert out["status"] == "applied"
+    reward_cfg = meta.get("reward_shaping_config")
+    assert isinstance(reward_cfg, dict)
+    assert reward_cfg["pack_id"] == "trend_reward_horizon_maturity_candidate_v1"
+    assert (
+        reward_cfg["future_horizon_maturity_mode"]
+        == "strict_available_renormalized_v1"
+    )
+    assert reward_cfg["multi_horizon_return_weights"] == {
+        "h5": 0.05,
+        "h10": 0.20,
+        "h20": 0.45,
+        "h60": 0.30,
+    }
+
+
+def test_apply_reward_candidate_pack_overrides_for_trend_portfolio_exposure_candidate() -> None:
+    meta: dict[str, object] = {
+        "optimization_lane": "reward_candidate",
+        "optimization_pack_id": "trend_portfolio_exposure_reward_candidate_v1",
+    }
+
+    out = _apply_reward_candidate_pack_overrides(meta=meta, trader_type="trend")
+
+    assert out["status"] == "applied"
+    reward_cfg = meta.get("reward_shaping_config")
+    assert isinstance(reward_cfg, dict)
+    assert reward_cfg["pack_id"] == "trend_portfolio_exposure_reward_candidate_v1"
+    assert (
+        reward_cfg["future_horizon_maturity_mode"]
+        == "strict_available_renormalized_v1"
+    )
+    assert (
+        reward_cfg["multi_horizon_return_aggregation"]
+        == "portfolio_exposure_weighted_v1"
+    )
 
 
 def test_apply_reward_candidate_pack_overrides_trend_v1_1_respects_target_trader() -> None:

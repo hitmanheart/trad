@@ -9,10 +9,12 @@ from __future__ import annotations
 # ruff: noqa: F403,F405,I001
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pandas as pd
 import pytest
+import torch
 from tests.zservices.rl_training_runtime_test_support import (
     _FastFakeAlgo,
     _acquire_runtime_process_lock_with_retry,
@@ -48,12 +50,18 @@ from tests.zservices.rl_training_runtime_test_support import (
     run_scheduled_trader_rl_training_job,
 )
 from tests.zservices.training import rl_training_runtime_runs_extracted_tests as extracted_tests
-from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+from share.contracts.model_version_contracts import (
+    RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    get_formal_rl_observation_schema_version,
+)
 from zinfra.persistence.model_artifact_store import ModelArtifactStore
 from zservices.training.rl_training_runtime_metadata import (
     _resolve_optimization_context,
     _resolve_trader_rl_training_basic_params,
     _remove_optimization_context_compare_baseline,
+)
+from zservices.training.rl_training_runtime_training_flow_helpers import (
+    _apply_research_continuous_action_mean_initialization,
 )
 from zservices.training.rl_training_runtime import _build_formal_candidate_snapshot_alignment
 from zservices.training.rl_training_runtime_data import (
@@ -74,6 +82,83 @@ RL_TRAINING_RUNTIME_RUNS_CALLBACK_EXCEPTIONS = (
     TypeError,
     ValueError,
 )
+
+
+def test_research_continuous_action_mean_initialization_defaults_to_noop() -> None:
+    action_net = torch.nn.Linear(3, 2)
+    before = action_net.bias.detach().clone()
+    meta: dict[str, object] = {}
+
+    _apply_research_continuous_action_mean_initialization(
+        model=SimpleNamespace(policy=SimpleNamespace(action_net=action_net)),
+        meta=meta,
+        trader_type="explorer",
+        action_space_family="continuous_target_position",
+        training_mode="scratch_no_continue",
+        algo_name="PPO",
+    )
+
+    assert torch.equal(action_net.bias.detach(), before)
+    assert "policy_action_mean_initialization" not in meta
+
+
+def test_research_continuous_action_mean_initialization_applies_and_records() -> None:
+    action_net = torch.nn.Linear(3, 2)
+    log_std = torch.nn.Parameter(torch.zeros(2))
+    meta: dict[str, object] = {
+        "research_continuous_action_mean_init": 0.25,
+        "research_continuous_action_log_std_init": -1.3862943611198906,
+        "training_release_lane": "research_only",
+        "registry_write_enabled": False,
+        "disable_incumbent_continue": True,
+    }
+
+    _apply_research_continuous_action_mean_initialization(
+        model=SimpleNamespace(
+            policy=SimpleNamespace(action_net=action_net, log_std=log_std)
+        ),
+        meta=meta,
+        trader_type="explorer",
+        action_space_family="continuous_target_position",
+        training_mode="scratch_no_continue",
+        algo_name="PPO",
+    )
+
+    assert torch.allclose(action_net.bias.detach(), torch.full((2,), 0.25))
+    assert torch.allclose(
+        log_std.detach(),
+        torch.full((2,), -1.3862943611198906),
+    )
+    evidence = _dict_payload(meta.get("policy_action_mean_initialization"))
+    assert evidence["status"] == "applied"
+    assert evidence["requested_bias"] == 0.25
+    assert evidence["requested_log_std"] == pytest.approx(-1.3862943611198906)
+    assert evidence["action_dimension"] == 2
+    assert evidence["bias_after_mean"] == 0.25
+    assert evidence["log_std_after_mean"] == pytest.approx(-1.3862943611198906)
+
+
+def test_research_continuous_action_mean_initialization_rejects_warm_start() -> None:
+    action_net = torch.nn.Linear(3, 2)
+    meta: dict[str, object] = {
+        "research_continuous_action_mean_init": 0.5,
+        "training_release_lane": "research_only",
+        "registry_write_enabled": False,
+        "disable_incumbent_continue": True,
+    }
+
+    with pytest.raises(
+        ValueError,
+        match="research_continuous_action_mean_init_requires_scratch",
+    ):
+        _apply_research_continuous_action_mean_initialization(
+            model=SimpleNamespace(policy=SimpleNamespace(action_net=action_net)),
+            meta=meta,
+            trader_type="explorer",
+            action_space_family="continuous_target_position",
+            training_mode="self_bootstrap_continue",
+            algo_name="PPO",
+        )
 
 
 def _dict_payload(value: Any) -> dict[str, Any]:
@@ -149,6 +234,7 @@ globals().update(
 
 
 def _assert_formal_observation_manifest_contract(meta: dict, eval_metrics: dict, quality_gate: dict) -> None:
+    formal_observation_schema = get_formal_rl_observation_schema_version("stable")
     observation_contract = (meta or {}).get("observation_contract") if isinstance(meta, dict) else {}
     observation_runtime_consistency = (
         (meta or {}).get("observation_runtime_consistency") if isinstance(meta, dict) else {}
@@ -171,24 +257,31 @@ def _assert_formal_observation_manifest_contract(meta: dict, eval_metrics: dict,
     assert str((meta or {}).get("optimization_pack_id") or "").startswith("baseline__stable__")
     assert str((meta or {}).get("compare_baseline_source") or "") != ""
     assert str((meta or {}).get("optimization_summary_line") or "").startswith("优化类型=基线续训｜")
-    assert str((meta or {}).get("observation_profile") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
-    assert str((meta or {}).get("observation_profile_effective") or "") == f"custom_from_{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}"
+    assert str((meta or {}).get("observation_profile") or "") == formal_observation_schema
+    assert str((meta or {}).get("observation_profile_effective") or "") == f"custom_from_{formal_observation_schema}"
     observation_profile_status = str((meta or {}).get("observation_profile_status") or "")
     assert "explicit_flag_override" in observation_profile_status.split("__and__")
-    assert str((meta or {}).get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    assert str((meta or {}).get("observation_schema_version") or "") == formal_observation_schema
     assert str((meta or {}).get("observation_schema_lifecycle") or "") == "formal"
     assert bool((meta or {}).get("observation_schema_history_only")) is False
     feature_set_id = str((meta or {}).get("feature_set_id") or "")
     assert feature_set_id.startswith(
-        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech23__fund0__sector0__cyq0__market"
+        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech23__fund0__sector0__cyq0__market0"
     )
+    assert "__seatmarket16" in feature_set_id
     assert str((meta or {}).get("observation_builder_id") or "") == "seat_portfolio_env_v1"
     assert isinstance(observation_contract, dict)
     assert int(observation_contract.get("feature_count") or 0) >= 37
     assert int((observation_contract.get("feature_group_counts") or {}).get("technical") or 0) >= 21
-    market_env_count = int((observation_contract.get("feature_group_counts") or {}).get("market_env") or 0)
+    feature_group_counts = _dict_payload(observation_contract.get("feature_group_counts"))
+    market_env_count = int(feature_group_counts.get("market_env") or 0)
+    seat_global_market_env_count = int(feature_group_counts.get("seat_global_market_env") or 0)
     assert market_env_count >= 0
-    assert f"__market{market_env_count}__" in feature_set_id
+    if seat_global_market_env_count > 0:
+        assert "__market0__" in feature_set_id
+        assert f"__seatmarket{seat_global_market_env_count}" in feature_set_id
+    else:
+        assert f"__market{market_env_count}__" in feature_set_id
     assert int((observation_contract.get("feature_group_counts") or {}).get("market_env_probe") or 0) == 0
     assert int((observation_contract.get("feature_group_counts") or {}).get("stock_behavior") or 0) >= 5
     assert int((observation_contract.get("feature_group_counts") or {}).get("portfolio") or 0) >= 5
@@ -408,6 +501,7 @@ def test_formal_candidate_snapshot_alignment_requires_selector_version(tmp_path:
         meta={
             "mode": "formal",
             "candidate_snapshot_path": "runtime_data/candidate_history/2026-07-24_candidate_symbols_by_trader.json",
+            "formal_candidate_snapshot_binding": {"status": "required"},
         },
         runtime_dir=tmp_path / "runtime_data",
         as_of_date="2026-07-24",
@@ -615,6 +709,9 @@ def _assert_manifest_history_contract(*, history_path: Path, manifest_path: Path
 
 
 def _assert_learning_fields_shadow_contract(*, shadow_path: Path, manifest: dict) -> None:
+    manifest_meta = _manifest_metadata(manifest)
+    expected_schema = str(manifest_meta.get("observation_schema_version") or "")
+    expected_feature_set_id = str(manifest_meta.get("feature_set_id") or "")
     shadow = json.loads(shadow_path.read_text(encoding="utf-8"))
     assert shadow.get("mode") == "shadow"
     assert shadow.get("trader_type") == "stable"
@@ -627,10 +724,8 @@ def _assert_learning_fields_shadow_contract(*, shadow_path: Path, manifest: dict
     assert isinstance(first, dict)
     assert "local_intended_target_position_before_position_sizing" in first
     assert "local_urgency_before_rebalance_scheduler" in first
-    assert str(first.get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
-    assert str(first.get("feature_set_id") or "").startswith(
-        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech23__fund0__sector0__cyq0__market"
-    )
+    assert str(first.get("observation_schema_version") or "") == expected_schema
+    assert str(first.get("feature_set_id") or "") == expected_feature_set_id
 
 
 def _assert_risk_pressure_reward_scale_contract(
@@ -672,6 +767,10 @@ def _run_training_fixture(
     if candidate_map is None and write_default_candidate_symbols:
         candidate_map = {trader_type: symbols_eff}
     metadata_extra = dict(extra_metadata or {})
+    metadata_extra.setdefault(
+        "observation_schema_version",
+        get_formal_rl_observation_schema_version(trader_type),
+    )
     candidate_snapshot_as_of_date = str(metadata_extra.get("as_of_date") or "2026-04-18")
     data_root, runtime_dir, symbols_eff = _prepare_training_runtime_fixture(
         tmp_path,
@@ -697,6 +796,7 @@ def _run_training_fixture(
         trader_type=trader_type,
         window_days=90,
         trigger_source="test",
+        market_env_judge=object(),
         extra_metadata=metadata,
     )
     assert res.get("success") is True
@@ -763,7 +863,9 @@ def test_rl_training_runtime_persists_distribution_risk_candidate_contract(tmp_p
     contract = dict(meta.get("observation_contract") or {})
     signature = dict(meta.get("model_compatibility_signature") or {})
 
-    assert str(meta.get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    assert str(meta.get("observation_schema_version") or "") == (
+        get_formal_rl_observation_schema_version("stable")
+    )
     assert "__drisk6__" in str(meta.get("feature_set_id") or "")
     assert str(signature.get("feature_set_id") or "") == str(meta.get("feature_set_id") or "")
     assert bool(contract.get("enable_distribution_risk_candidate_features")) is True
@@ -1279,6 +1381,7 @@ def test_acquire_runtime_process_lock_with_retry_retries_until_available(monkeyp
 
 def test_rl_training_runtime_reuses_incumbent_with_continue_settings(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
+    formal_observation_schema = get_formal_rl_observation_schema_version("stable")
 
     data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
         tmp_path,
@@ -1291,6 +1394,7 @@ def test_rl_training_runtime_reuses_incumbent_with_continue_settings(tmp_path: P
         universe_symbols=symbols,
         seed=11,
         include_manifest_path=True,
+        extra_metadata={"observation_schema_version": formal_observation_schema},
         promotion_decision={
             "decision": "promote_initial_incumbent",
             "promoted": True,
@@ -1302,12 +1406,14 @@ def test_rl_training_runtime_reuses_incumbent_with_continue_settings(tmp_path: P
         trader_type="stable",
         window_days=90,
         trigger_source="test",
+        market_env_judge=object(),
         extra_metadata=_build_training_runtime_metadata(
             runtime_dir=runtime_dir,
             data_root=data_root,
             universe_symbols=symbols,
             seed=12,
             extra_metadata={
+                "observation_schema_version": formal_observation_schema,
                 "continue_stage1_scale": 0.5,
                 "continue_stage2_scale": 0.5,
                 "continue_lr_scale": 0.25,
@@ -1327,6 +1433,8 @@ def test_rl_training_runtime_reuses_incumbent_with_continue_settings(tmp_path: P
     assert str((meta or {}).get("compare_baseline_run_id") or "") == str(first_manifest.get("run_id") or "")
     assert str((meta or {}).get("compare_baseline_source") or "") == "registry"
     assert str((meta or {}).get("optimization_summary_line") or "").startswith("优化类型=基线续训｜")
+    self_bootstrap = (meta or {}).get("self_bootstrap") if isinstance(meta, dict) else {}
+    assert str((self_bootstrap or {}).get("load_status") or "") == "loaded"
     assert int((meta or {}).get("stage1_timesteps_effective") or 0) == 12
     assert int((meta or {}).get("stage2_timesteps_effective") or 0) == 6
     assert float((meta or {}).get("continue_lr_scale") or 0.0) == pytest.approx(0.25)
@@ -1344,6 +1452,7 @@ def test_rl_training_runtime_self_bootstrap_load_failure_does_not_fallback_to_sc
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
+    formal_observation_schema = get_formal_rl_observation_schema_version("stable")
     frame = pd.DataFrame(
         {
             "open": [10.0] * 30,
@@ -1374,6 +1483,7 @@ def test_rl_training_runtime_self_bootstrap_load_failure_does_not_fallback_to_sc
         seed=21,
         stage1_timesteps=24,
         stage2_timesteps=12,
+        extra_metadata={"observation_schema_version": formal_observation_schema},
         promotion_decision={
             "decision": "promote_initial_incumbent",
             "promoted": True,
@@ -1393,6 +1503,7 @@ def test_rl_training_runtime_self_bootstrap_load_failure_does_not_fallback_to_sc
         universe_symbols=symbols,
         seed=22,
         extra_metadata={
+            "observation_schema_version": formal_observation_schema,
             "continue_stage1_scale": 0.5,
             "continue_stage2_scale": 0.5,
             "continue_lr_scale": 0.25,
@@ -3436,8 +3547,7 @@ def test_rl_training_runtime_records_seat_env_manifest_and_shadow(tmp_path: Path
     assert "market_return_reward" in reward_step_sums
     assert "total_reward" in reward_step_sums
     reward_candidate_step_sums = _dict_payload(reward_step_decomposition.get("reward_candidate_component_sums"))
-    assert "multi_horizon_return" in reward_candidate_step_sums
-    assert "multi_horizon_return_h20" in reward_candidate_step_sums
+    assert reward_candidate_step_sums == {}
     action_diagnostics = (eval_metrics or {}).get("action_diagnostics") if isinstance(eval_metrics, dict) else {}
     bucket_usage = (action_diagnostics or {}).get("bucket_action_usage") if isinstance(action_diagnostics, dict) else {}
     risk_response_diagnostics = (eval_metrics or {}).get("risk_response_diagnostics") if isinstance(eval_metrics, dict) else {}

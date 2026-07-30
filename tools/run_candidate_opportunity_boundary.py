@@ -21,8 +21,11 @@ from zservices.preflight.candidate_opportunity_boundary_service import (
 class _RunSummary(TypedDict):
     trader_type: str
     status: str
-    capture_status: str
-    capture_rate: object
+    projection_capture_status: str
+    rl_selection_capture_status: str
+    projection_capture_rate: object
+    rl_selection_capture_rate: object
+    total_capture_rate: object
     output_path: str
 
 
@@ -46,7 +49,12 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--signal-window-start", required=True, help="Inclusive signal day, YYYY-MM-DD")
     parser.add_argument("--signal-window-end", required=True, help="Inclusive signal day, YYYY-MM-DD")
     parser.add_argument("--holding-days", type=int, required=True)
-    parser.add_argument("--initial-capital", type=float, default=200000.0)
+    parser.add_argument(
+        "--initial-capital",
+        type=float,
+        default=50000.0,
+        help="Independent standard seat capital; current fair25d convention is 50000",
+    )
     parser.add_argument("--min-signal-days", type=int, default=20)
     parser.add_argument(
         "--candidate-snapshot-root",
@@ -99,8 +107,17 @@ def run(args: argparse.Namespace) -> list[_RunSummary]:
             {
                 "trader_type": trader,
                 "status": status,
-                "capture_status": str(result_dict.get("capture_status") or ""),
-                "capture_rate": result_dict.get("capture_rate"),
+                "projection_capture_status": str(
+                    result_dict.get("projection_capture_status") or ""
+                ),
+                "rl_selection_capture_status": str(
+                    result_dict.get("rl_selection_capture_status") or ""
+                ),
+                "projection_capture_rate": result_dict.get("projection_capture_rate"),
+                "rl_selection_capture_rate": result_dict.get(
+                    "rl_selection_capture_rate"
+                ),
+                "total_capture_rate": result_dict.get("total_capture_rate"),
                 "output_path": (
                     (output_root / run_key / "summary.json").as_posix() if status == "ready" else ""
                 ),

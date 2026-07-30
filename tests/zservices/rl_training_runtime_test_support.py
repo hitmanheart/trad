@@ -24,6 +24,7 @@ from share.contracts.model_version_contracts import (
     RL_REWARD_MODE_FORMAL,
     RL_REWARD_MODE_LOG_RETURN,
     RL_REWARD_MODE_NET_FEE,
+    get_formal_rl_observation_schema_version,
 )
 from zservices.training.rl_training_runtime import (
     _acquire_runtime_process_lock_with_retry,
@@ -270,10 +271,16 @@ def _run_training_runtime_job(
     seed: int = 123,
     extra_metadata: dict | None = None,
 ) -> dict:
+    metadata_extra = dict(extra_metadata or {})
+    metadata_extra.setdefault(
+        "observation_schema_version",
+        get_formal_rl_observation_schema_version(trader_type),
+    )
     return run_scheduled_trader_rl_training_job(
         trader_type=trader_type,
         window_days=int(window_days),
         trigger_source=trigger_source,
+        market_env_judge=object(),
         extra_metadata=_build_training_runtime_metadata(
             runtime_dir=runtime_dir,
             data_root=data_root,
@@ -284,7 +291,7 @@ def _run_training_runtime_job(
             window_size=window_size,
             initial_balance=initial_balance,
             seed=seed,
-            extra_metadata=extra_metadata,
+            extra_metadata=metadata_extra,
         ),
     )
 

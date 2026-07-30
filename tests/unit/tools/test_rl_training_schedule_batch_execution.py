@@ -40,6 +40,8 @@ def _build_args(**overrides: object) -> Namespace:
         "observation_profile": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
         "observation_schema_version": "",
         "research_action_space_family": "",
+        "research_continuous_action_mean_init": None,
+        "research_continuous_action_log_std_init": None,
         "allow_diagnostic_schedule": False,
         "smoke_eval_episodes": 1,
         "smoke_stage1_timesteps": 512,
@@ -274,6 +276,25 @@ def test_build_parallel_child_command_propagates_research_action_space_family() 
     )
 
     assert out[out.index("--research-action-space-family") + 1] == "bucketed_target_position"
+
+
+def test_build_parallel_child_command_propagates_research_action_mean_init() -> None:
+    args = _build_args(
+        research_continuous_action_mean_init=0.25,
+        research_continuous_action_log_std_init=-1.3862943611198906,
+    )
+
+    out = _build_parallel_child_command(
+        args=args,
+        sched_path=Path("runtime_data/tmp/diagnostic_schedule.json"),
+        as_of_date="2026-07-28",
+        mode="smoke",
+    )
+
+    assert out[out.index("--research-continuous-action-mean-init") + 1] == "0.25"
+    assert float(
+        out[out.index("--research-continuous-action-log-std-init") + 1]
+    ) == -1.3862943611198906
 
 
 def test_build_active_task_payload_from_parallel_event_marks_remaining_wave_traders_active() -> None:

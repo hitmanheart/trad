@@ -11,8 +11,8 @@ import threading
 from pathlib import Path
 
 from share.contracts.model_version_contracts import (
-    RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
+    get_formal_rl_observation_schema_version,
 )
 from zservices.jobs.data_update_scheduler.scheduler_config import DataUpdateSchedulerConfig
 from zservices.jobs.data_update_scheduler.scheduler_core_mixin import DataUpdateSchedulerCoreMixin
@@ -76,7 +76,9 @@ def test_create_training_schedule_tasks_sets_formal_observation_schema_version(t
     assert meta["trader_type"] == "stable"
     assert meta["schedule_source"] == "training_schedule.json"
     assert meta["schedule_mode"] == "formal"
-    assert meta["observation_schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    assert meta["observation_schema_version"] == get_formal_rl_observation_schema_version(
+        "stable"
+    )
     assert meta["training_schedule_trigger_source"] == "training_schedule_runner"
     assert "observation_profile" not in meta
 

@@ -876,6 +876,35 @@ def test_trading_plan_page_does_not_guess_valid_decision_days_from_non_hold_acti
     assert explorer["评估状态"] == "需重建（旧报告缺有效决策字段）"
 
 
+def test_trader_weight_rows_compare_selector_bound_with_its_own_exposure() -> None:
+    rows = _build_trader_weight_rows(
+        {"trend": 0.25},
+        performance_by_trader={
+            "trend": {
+                "effective_25d_evidence_status": "ok",
+                "days_with_valid_decision": 25,
+                "total_return": 0.01,
+                "max_drawdown": -0.01,
+                "benchmark_total_return": 0.10,
+                "average_target_exposure": 0.05,
+                "opportunity_boundary_status": "ready",
+                "opportunity_boundary_mature_signal_days": 20,
+                "selector_opportunity_boundary_total_return": 0.015,
+                "selector_opportunity_boundary_average_invested_ratio": 0.20,
+                "rl_reachable_opportunity_boundary_total_return": 0.012,
+                "projection_capture_rate": 0.80,
+                "rl_selected_fixed_hold_total_return": 0.01,
+                "rl_selection_capture_rate": 0.83,
+            }
+        },
+    )
+
+    trend = next(row for row in rows if row["Trader"] == "趋势席位")
+    assert trend["选股可执行机会边界(H5·5万)"] == "1.5%"
+    assert trend["RL槽位可执行机会边界(H5·5万)"] == "1.2%"
+    assert trend["训练提醒"] == "选股需要优化：候选机会不足"
+
+
 def test_trading_plan_page_group_orders_maps_buy_to_new() -> None:
     page = TradingPlanPage()
     grouped = page._group_orders_by_action([{"symbol": "000725.SZ", "action": "buy"}])

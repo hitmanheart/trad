@@ -36,6 +36,7 @@ class _LiveStateSeatEnv(Protocol):
         positions: dict[str, float],
         avg_costs: dict[str, float],
         purchase_dates: dict[str, list[object]],
+        purchase_date_evidence: dict[str, bool] | None,
         current_step: int,
     ) -> None: ...
 
@@ -93,7 +94,7 @@ def _build_purchase_lots(
     purchase_lots: list[object] | None = None,
     sellable_shares: float,
     locked_shares_today: float,
-) -> list[tuple[pd.Timestamp, float]]:
+) -> tuple[list[tuple[pd.Timestamp, float]], bool]:
     normalized_lots: list[tuple[pd.Timestamp, float]] = []
     if isinstance(purchase_lots, list) and purchase_lots:
         for lot in purchase_lots:
@@ -110,7 +111,7 @@ def _build_purchase_lots(
                 continue
             normalized_lots.append((buy_ts.normalize(), float(qty)))
         if normalized_lots:
-            return normalized_lots
+            return normalized_lots, True
     lots: list[tuple[pd.Timestamp, float]] = []
     base_ts = pd.Timestamp(str(as_of_date))
     sellable_qty = float(max(0.0, float(sellable_shares or 0.0)))
@@ -119,7 +120,7 @@ def _build_purchase_lots(
         lots.append((pd.Timestamp(base_ts - timedelta(days=5)), float(sellable_qty)))
     if locked_qty > 0.0:
         lots.append((pd.Timestamp(base_ts), float(locked_qty)))
-    return lots
+    return lots, False
 
 
 def _project_active_symbols(
@@ -262,7 +263,7 @@ def build_live_seat_runtime_state(
         }
 
     balance_cash = float(max(0.0, deployable_cash + reserved_cash))
-    purchase_dates = {
+    purchase_lot_results = {
         str(sym): _build_purchase_lots(
             as_of_date=str(as_of_date),
             purchase_lots=(
@@ -277,6 +278,14 @@ def build_live_seat_runtime_state(
             ),
         )
         for sym in active_symbols
+    }
+    purchase_dates = {
+        str(sym): list(result[0])
+        for sym, result in purchase_lot_results.items()
+    }
+    purchase_date_evidence = {
+        str(sym): bool(result[1])
+        for sym, result in purchase_lot_results.items()
     }
     return {
         "status": "ready",
@@ -298,6 +307,7 @@ def build_live_seat_runtime_state(
             for sym in active_symbols
         },
         "purchase_dates": dict(purchase_dates),
+        "purchase_date_evidence": dict(purchase_date_evidence),
         "position_rows": {str(sym): dict(normalized_positions.get(str(sym)) or {}) for sym in active_symbols},
     }
 
@@ -325,6 +335,12 @@ def apply_live_state_to_seat_env(*, env: _LiveStateSeatEnv, live_state: Mapping[
         purchase_dates={
             str(sym): list(lots if isinstance(lots, list) else [])
             for sym, lots in _as_dict(live_state.get("purchase_dates")).items()
+        },
+        purchase_date_evidence={
+            str(sym): bool(has_evidence)
+            for sym, has_evidence in _as_dict(
+                live_state.get("purchase_date_evidence")
+            ).items()
         },
         current_step=0,
     )

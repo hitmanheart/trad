@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Protocol, SupportsFloat, SupportsIndex, TypedDict, cast
 
 import pandas as pd
+import torch
 from stable_baselines3.common.base_class import BaseAlgorithm
 from stable_baselines3.common.type_aliases import GymEnv
 
@@ -75,6 +76,96 @@ def _float_or_default(value: object, default: float) -> float:
         except (TypeError, ValueError, OverflowError):
             return float(default)
     return float(default)
+
+
+def _apply_research_continuous_action_mean_initialization(
+    *,
+    model: BaseAlgorithm,
+    meta: JsonDict,
+    trader_type: str,
+    action_space_family: str,
+    training_mode: str,
+    algo_name: str,
+) -> None:
+    raw = meta.get("research_continuous_action_mean_init")
+    raw_log_std = meta.get("research_continuous_action_log_std_init")
+    if raw is None and raw_log_std is None:
+        return
+    if raw is None:
+        raise ValueError("research_continuous_action_log_std_init_requires_mean")
+    requested = _float_or_default(raw, float("nan"))
+    if not 0.0 <= requested <= 1.0:
+        raise ValueError("research_continuous_action_mean_init_out_of_range")
+    if str(trader_type) != "explorer":
+        raise ValueError("research_continuous_action_mean_init_explorer_only")
+    if str(action_space_family) != "continuous_target_position":
+        raise ValueError("research_continuous_action_mean_init_requires_continuous_action")
+    if str(algo_name).upper() != "PPO":
+        raise ValueError("research_continuous_action_mean_init_requires_ppo")
+    if str(training_mode) == "self_bootstrap_continue":
+        raise ValueError("research_continuous_action_mean_init_requires_scratch")
+    if str(meta.get("training_release_lane") or "") != "research_only":
+        raise ValueError("research_continuous_action_mean_init_requires_research_only")
+    if bool(meta.get("registry_write_enabled", False)):
+        raise ValueError("research_continuous_action_mean_init_registry_write_forbidden")
+    if not bool(meta.get("disable_incumbent_continue", False)):
+        raise ValueError("research_continuous_action_mean_init_requires_continue_disabled")
+
+    policy = getattr(model, "policy", None)
+    action_net = getattr(policy, "action_net", None)
+    bias = getattr(action_net, "bias", None)
+    if not isinstance(bias, torch.Tensor) or int(bias.numel()) <= 0:
+        raise RuntimeError("research_continuous_action_mean_init_action_bias_missing")
+    log_std = getattr(policy, "log_std", None)
+    if raw_log_std is not None and (
+        not isinstance(log_std, torch.Tensor) or int(log_std.numel()) <= 0
+    ):
+        raise RuntimeError("research_continuous_action_log_std_init_missing")
+    requested_log_std = (
+        _float_or_default(raw_log_std, float("nan"))
+        if raw_log_std is not None
+        else None
+    )
+    if requested_log_std is not None and not -5.0 <= requested_log_std <= 1.0:
+        raise ValueError("research_continuous_action_log_std_init_out_of_range")
+    before = [float(value) for value in bias.detach().cpu().reshape(-1).tolist()]
+    log_std_before = (
+        [float(value) for value in log_std.detach().cpu().reshape(-1).tolist()]
+        if isinstance(log_std, torch.Tensor)
+        else []
+    )
+    with torch.no_grad():
+        bias.fill_(float(requested))
+        if requested_log_std is not None and isinstance(log_std, torch.Tensor):
+            log_std.fill_(float(requested_log_std))
+    after = [float(value) for value in bias.detach().cpu().reshape(-1).tolist()]
+    log_std_after = (
+        [float(value) for value in log_std.detach().cpu().reshape(-1).tolist()]
+        if isinstance(log_std, torch.Tensor)
+        else []
+    )
+    meta["policy_action_mean_initialization"] = {
+        "schema_version": 1,
+        "status": "applied",
+        "source": "cli_research_override",
+        "requested_bias": float(requested),
+        "action_dimension": int(bias.numel()),
+        "bias_before_mean": float(sum(before) / len(before)),
+        "bias_after_mean": float(sum(after) / len(after)),
+        "requested_log_std": requested_log_std,
+        "log_std_before_mean": (
+            float(sum(log_std_before) / len(log_std_before))
+            if log_std_before
+            else None
+        ),
+        "log_std_after_mean": (
+            float(sum(log_std_after) / len(log_std_after))
+            if log_std_after
+            else None
+        ),
+        "default_behavior_unchanged_when_absent": True,
+        "facts_only": True,
+    }
 
 
 def _resolve_risk_params_override(
@@ -150,6 +241,7 @@ def run_training_flow(
     enable_market_env_raw_facts: bool,
     enable_market_env_raw_breadth: bool,
     enable_market_env_global_once: bool,
+    enable_holding_age_context: bool,
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool,
     fundamental_analyzer: object | None,
@@ -225,6 +317,7 @@ def run_training_flow(
         enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
         enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
         enable_market_env_global_once=bool(enable_market_env_global_once),
+        enable_holding_age_context=bool(enable_holding_age_context),
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
         enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
         fundamental_analyzer=fundamental_analyzer,
@@ -305,6 +398,7 @@ def run_training_flow(
             model = algo_factory("MlpPolicy", env1, verbose=0, seed=seed, device=device, **dict(algo_cfg_effective))
             copy_policy_state_fn(incumbent_model, model)
             self_bootstrap["load_status"] = "loaded"
+            meta["self_bootstrap"] = dict(self_bootstrap)
         except Exception as exc:
             self_bootstrap["load_status"] = "failed"
             self_bootstrap["load_error"] = str(exc)
@@ -314,6 +408,14 @@ def run_training_flow(
     if model is None:
         algo_factory = cast(Callable[..., BaseAlgorithm], algo_cls)
         model = algo_factory("MlpPolicy", env1, verbose=0, seed=seed, device=device, **dict(algo_cfg_effective))
+    _apply_research_continuous_action_mean_initialization(
+        model=model,
+        meta=meta,
+        trader_type=str(tt),
+        action_space_family=str(action_space_family),
+        training_mode=str(training_mode),
+        algo_name=str(algo_cls.__name__),
+    )
 
     record_timing(
         "warm_start_total",

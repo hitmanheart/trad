@@ -1914,6 +1914,26 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
     _write_runtime_state(runtime_state)
 
     try:
+        if (
+            replay_mode == "rebuild_all_with_current_incumbents"
+            and not bool(request.dry_run)
+            and not bool(request.use_resume)
+            and effective_plan_root.exists()
+            and (not effective_plan_root.is_dir() or any(effective_plan_root.iterdir()))
+        ):
+            out["status"] = "error"
+            out["reason"] = "existing_fingerprinted_plan_root_requires_resume_or_new_base"
+            results_payload["effective_plan_root_guard"] = {
+                "status": "blocked",
+                "effective_plan_root": str(effective_plan_root).replace("\\", "/"),
+                "request_fingerprint": str(request_fingerprint),
+                "use_resume": False,
+                "required_action": "use_resume_or_new_generated_plan_root_base",
+                "facts_only": True,
+            }
+            _write_report_artifacts(report=out, request=request)
+            return out
+
         trading_days = _load_trading_days(start_date=str(request.start_date), end_date=str(request.end_date))
         results_payload["trading_days"] = {
             "count": int(len(trading_days)),

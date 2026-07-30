@@ -591,6 +591,118 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     assert str(offline_eval_seed["path"]).startswith(effective_plan_root)
 
 
+def test_production_aligned_replay_rebuild_all_without_resume_rejects_existing_fingerprinted_root(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    snapshot_root = tmp_path / "snapshots"
+    generated_root = tmp_path / "generated"
+    runtime_dir = tmp_path / "runtime_data"
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    trading_days = ["2026-01-05"]
+    (snapshot_root / "2026-01-05_stock_selection_by_trader.json").write_text(
+        "{}",
+        encoding="utf-8",
+    )
+    write_valid_account_snapshots(runtime_dir, trading_days)
+
+    class _Calendar:
+        def get_trading_days(self, *, start_date: str, end_date: str):
+            return SimpleNamespace(trading_days=list(trading_days), error_message=None)
+
+    incumbents = {
+        "stock_selector": {"status": "ok", "model_paths": {"stable": "ok"}},
+        "rl_incumbents": {"status": "ok", "by_trader": {}},
+    }
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _Calendar())
+    monkeypatch.setattr(
+        svc,
+        "_build_current_incumbents_snapshot",
+        lambda trader_types: incumbents,
+    )
+    monkeypatch.setattr(svc, "_validate_current_incumbents", lambda snapshot: [])
+    monkeypatch.setattr(svc, "RUNTIME_DIR", runtime_dir)
+    monkeypatch.setattr(svc, "LOCK_PATH", tmp_path / "locks" / "production_replay.lock")
+    monkeypatch.setattr(svc, "RUNTIME_STATUS_PATH", tmp_path / "runtime" / "status.json")
+    monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "runtime" / "last.json")
+    monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "runtime" / "history")
+
+    request_payload = {
+        **asdict(
+            svc.ProductionAlignedReplayRequest(
+                start_date="2026-01-05",
+                end_date="2026-01-05",
+                trader_types=("stable",),
+                replay_mode="rebuild_all_with_current_incumbents",
+                snapshot_root=str(snapshot_root),
+                account_snapshot_root=str(runtime_dir / "accounting"),
+                generated_plan_root_base=str(generated_root),
+                runtime_channel="research",
+                alignment_mode="formal-current",
+                use_resume=False,
+                write_reports=False,
+                write_history=False,
+            )
+        ),
+        "trader_types": ["stable"],
+        "horizons": [25],
+        "trading_policy_override_digest": "",
+        "current_incumbents_snapshot_override_digest": "",
+        "trader_rl_serving_registry_override_digest": "",
+        "selector_snapshot_content_digest": svc._build_frozen_replay_input_digests(
+            snapshot_root=snapshot_root,
+            account_snapshot_root=runtime_dir / "accounting",
+        )["selector_snapshot"]["content_digest"],
+        "account_seed_content_digest": svc._build_frozen_replay_input_digests(
+            snapshot_root=snapshot_root,
+            account_snapshot_root=runtime_dir / "accounting",
+        )["account_seed"]["content_digest"],
+    }
+    fingerprint = svc.build_request_fingerprint(
+        request_payload=request_payload,
+        current_incumbents_snapshot=incumbents,
+    )
+    existing_root = generated_root / fingerprint
+    existing_root.mkdir(parents=True)
+    sentinel = existing_root / "frozen_plan.json"
+    sentinel.write_text('{"frozen": true}', encoding="utf-8")
+
+    generate_calls = 0
+
+    def _unexpected_generate(**kwargs):
+        nonlocal generate_calls
+        generate_calls += 1
+
+    monkeypatch.setattr(svc, "generate_trading_plan_for_date", _unexpected_generate)
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-05",
+        trader_types=["stable"],
+        horizons=[25],
+        replay_mode="rebuild_all_with_current_incumbents",
+        snapshot_root=str(snapshot_root),
+        account_snapshot_root=str(runtime_dir / "accounting"),
+        generated_plan_root_base=str(generated_root),
+        runtime_channel="research",
+        alignment_mode="formal-current",
+        use_resume=False,
+        write_reports=False,
+        write_history=False,
+    )
+
+    assert report["status"] == "error"
+    assert report["reason"] == "existing_fingerprinted_plan_root_requires_resume_or_new_base"
+    guard = _require_json_path(report["results"], "effective_plan_root_guard")
+    assert guard["status"] == "blocked"
+    assert guard["effective_plan_root"] == str(existing_root).replace("\\", "/")
+    assert guard["request_fingerprint"] == fingerprint
+    assert generate_calls == 0
+    assert sentinel.read_text(encoding="utf-8") == '{"frozen": true}'
+
+
 def test_production_aligned_replay_blocks_offline_eval_override_on_official_channel(tmp_path: Path) -> None:
     import zservices.trading.production_aligned_replay_service as svc
 

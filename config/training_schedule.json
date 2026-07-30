@@ -66,22 +66,22 @@
     "reward_shaping_config": {
       "enabled": true,
       "multi_horizon_return_weights": {
-        "h5": 0.10,
-        "h10": 0.25,
-        "h20": 0.50,
-        "h60": 0.0
+        "h5": 0.05,
+        "h10": 0.20,
+        "h20": 0.65,
+        "h60": 0.10
       },
-      "retrace_penalty_coef": 0.18,
+      "retrace_penalty_coef": 0.20,
       "extension_gate": {
-        "min_unrealized_pnl_ratio": 0.04,
-        "min_take_profit_progress_ratio": 0.55,
-        "max_retrace_from_peak_ratio": 0.12,
-        "bonus": 0.0018
+        "min_unrealized_pnl_ratio": 0.07,
+        "min_take_profit_progress_ratio": 0.45,
+        "max_retrace_from_peak_ratio": 0.22,
+        "bonus": 0.012
       },
       "early_peak_decay_guard": {
         "min_peak_pnl_ratio": 0.07,
-        "min_drawdown_from_peak_ratio": 0.04,
-        "penalty": 0.0025
+        "min_drawdown_from_peak_ratio": 0.06,
+        "penalty": 0.020
       },
       "false_breakout_penalty": {
         "min_peak_pnl_ratio": 0.06,
@@ -152,17 +152,17 @@
     "reward_shaping_config": {
       "enabled": true,
       "multi_horizon_return_weights": {
-        "h5": 0.15,
-        "h10": 0.35,
-        "h20": 0.35,
-        "h60": 0.0
+        "h5": 0.05,
+        "h10": 0.20,
+        "h20": 0.45,
+        "h60": 0.30
       },
-      "retrace_penalty_coef": 0.22,
+      "retrace_penalty_coef": 0.36,
       "extension_gate": {
         "min_unrealized_pnl_ratio": 0.05,
         "min_take_profit_progress_ratio": 0.50,
-        "max_retrace_from_peak_ratio": 0.10,
-        "bonus": 0.0016
+        "max_retrace_from_peak_ratio": 0.18,
+        "bonus": 0.008
       },
       "early_peak_decay_guard": {
         "min_peak_pnl_ratio": 0.08,
@@ -170,9 +170,9 @@
         "penalty": 0.0028
       },
       "false_breakout_penalty": {
-        "min_peak_pnl_ratio": 0.07,
-        "min_drawdown_from_peak_ratio": 0.05,
-        "penalty": 0.0026
+        "min_peak_pnl_ratio": 0.05,
+        "min_drawdown_from_peak_ratio": 0.03,
+        "penalty": 0.034
       }
     }
   },
@@ -241,22 +241,21 @@
     "reward_shaping_config": {
       "enabled": true,
       "multi_horizon_return_weights": {
-        "h5": 0.30,
-        "h10": 0.45,
-        "h20": 0.20,
-        "h60": 0.0
+        "h5": 0.25,
+        "h10": 0.60,
+        "h20": 0.15
       },
-      "retrace_penalty_coef": 0.12,
+      "retrace_penalty_coef": 0.34,
       "extension_gate": {
         "min_unrealized_pnl_ratio": 0.06,
-        "min_take_profit_progress_ratio": 0.60,
-        "max_retrace_from_peak_ratio": 0.16,
-        "bonus": 0.0012
+        "min_take_profit_progress_ratio": 0.48,
+        "max_retrace_from_peak_ratio": 0.30,
+        "bonus": 0.012
       },
       "early_peak_decay_guard": {
-        "min_peak_pnl_ratio": 0.09,
-        "min_drawdown_from_peak_ratio": 0.06,
-        "penalty": 0.0020
+        "min_peak_pnl_ratio": 0.06,
+        "min_drawdown_from_peak_ratio": 0.05,
+        "penalty": 0.020
       },
       "false_breakout_penalty": {
         "min_peak_pnl_ratio": 0.08,
@@ -327,17 +326,17 @@
     "reward_shaping_config": {
       "enabled": true,
       "multi_horizon_return_weights": {
-        "h5": 0.10,
-        "h10": 0.25,
-        "h20": 0.45,
-        "h60": 0.0
+        "h5": 0.05,
+        "h10": 0.35,
+        "h20": 0.50,
+        "h60": 0.10
       },
-      "retrace_penalty_coef": 0.20,
+      "retrace_penalty_coef": 0.24,
       "extension_gate": {
-        "min_unrealized_pnl_ratio": 0.04,
+        "min_unrealized_pnl_ratio": 0.06,
         "min_take_profit_progress_ratio": 0.45,
-        "max_retrace_from_peak_ratio": 0.14,
-        "bonus": 0.0018
+        "max_retrace_from_peak_ratio": 0.22,
+        "bonus": 0.007
       },
       "early_peak_decay_guard": {
         "min_peak_pnl_ratio": 0.07,
@@ -345,9 +344,9 @@
         "penalty": 0.0023
       },
       "false_repair_penalty": {
-        "min_peak_pnl_ratio": 0.06,
+        "min_peak_pnl_ratio": 0.05,
         "min_drawdown_from_peak_ratio": 0.05,
-        "penalty": 0.0021
+        "penalty": 0.018
       }
     }
   }

@@ -69,6 +69,7 @@ from zservices.training.rl_training_runtime_observation import (
     _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID,
     _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID,
     _SEAT_ENV_FAMILY_ID,
+    _SEAT_SLOT_HOLDING_AGE_FEATURE_NAMES,
     _SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES,
     _SEAT_SUMMARY_FEATURE_NAMES,
     _normalize_action_space_family_id,
@@ -123,7 +124,6 @@ from zservices.training.rl_training_runtime_step_helpers import (
     execute_buy_requests as _helper_execute_buy_requests,
     execute_sell_requests as _helper_execute_sell_requests,
     normalize_buy_execution_projection_mode as _helper_normalize_buy_execution_projection_mode,
-    prune_continuous_weak_buy_requests as _helper_prune_continuous_weak_buy_requests,
 )
 from zservices.training.rl_training_runtime_symbol_view_helpers import _SeatSymbolRuntimeView
 from zservices.training.rl_training_runtime_tradability_helpers import (
@@ -265,6 +265,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         enable_market_env_raw_facts: bool = False,
         enable_market_env_raw_breadth: bool = False,
         enable_market_env_global_once: bool = False,
+        enable_holding_age_context: bool = False,
         enable_stock_behavior_features: bool = False,
         enable_distribution_risk_candidate_features: bool = False,
         fundamental_analyzer: object | None = None,
@@ -339,6 +340,14 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         self._enable_market_env_global_once = bool(
             enable_market_env_global_once and self._enable_market_env_features
         )
+        self._enable_holding_age_context = bool(enable_holding_age_context)
+        self._slot_position_context_feature_names = list(
+            _SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES
+        )
+        if self._enable_holding_age_context:
+            self._slot_position_context_feature_names.extend(
+                _SEAT_SLOT_HOLDING_AGE_FEATURE_NAMES
+            )
         self._enable_stock_behavior_features = bool(enable_stock_behavior_features)
         self._enable_distribution_risk_candidate_features = bool(enable_distribution_risk_candidate_features)
         (
@@ -358,6 +367,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         self._positions: dict[str, float] = {}
         self._avg_costs: dict[str, float] = {}
         self._purchase_dates: dict[str, list[PurchaseLot]] = {}
+        self._live_purchase_date_evidence: dict[str, bool] | None = None
         self._current_step = 0
         self._episode_count = 0
         self._episode_max_steps = 0
@@ -449,6 +459,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         positions: dict[str, float],
         avg_costs: dict[str, float],
         purchase_dates: dict[str, list[object]],
+        purchase_date_evidence: dict[str, bool] | None = None,
         current_step: int,
     ) -> None:
         """Inject a serving live-state snapshot into the seat environment."""
@@ -466,6 +477,10 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         self._purchase_dates = {
             str(sym): _purchase_lots_or_empty(lots)
             for sym, lots in purchase_dates.items()
+        }
+        self._live_purchase_date_evidence = {
+            str(sym): bool(has_evidence)
+            for sym, has_evidence in dict(purchase_date_evidence or {}).items()
         }
         self._current_step = int(max(0, int(current_step or 0)))
 
@@ -506,6 +521,65 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             if (current_ts - lot_ts).days >= 1:
                 sellable += float(lot_shares)
         return float(max(0.0, min(float(shares), float(sellable))))
+
+    def _get_holding_age_ratio(
+        self,
+        *,
+        symbol: str,
+        current_date: pd.Timestamp | None,
+    ) -> float:
+        sym = str(symbol)
+        shares = float(self._positions.get(sym, 0.0) or 0.0)
+        if shares <= 0.0 or current_date is None:
+            return 0.0
+        if (
+            self._live_purchase_date_evidence is not None
+            and not bool(self._live_purchase_date_evidence.get(sym, False))
+        ):
+            return 0.0
+        lots = list(self._purchase_dates.get(sym) or [])
+        if not lots:
+            return 0.0
+        env = self._get_or_create_symbol_env(sym)
+        data = getattr(env, "data", None)
+        if not isinstance(data, pd.DataFrame) or data.empty:
+            return 0.0
+        raw_dates = (
+            data["date"].tolist()
+            if "date" in data.columns
+            else list(data.index)
+        )
+        normalized_dates: list[pd.Timestamp] = []
+        for value in raw_dates:
+            parsed = pd.to_datetime(value, errors="coerce")
+            if pd.isna(parsed):
+                continue
+            normalized_dates.append(pd.Timestamp(parsed).normalize())
+        trading_dates = pd.DatetimeIndex(normalized_dates)
+        if trading_dates.empty:
+            return 0.0
+        current_ts = pd.Timestamp(current_date).normalize()
+        weighted_age = 0.0
+        weighted_shares = 0.0
+        for raw_lot_date, raw_lot_shares in lots:
+            lot_shares = float(raw_lot_shares or 0.0)
+            if lot_shares <= 0.0:
+                continue
+            try:
+                lot_ts = pd.Timestamp(raw_lot_date).normalize()
+            except (TypeError, ValueError):
+                continue
+            if pd.isna(lot_ts) or lot_ts > current_ts:
+                continue
+            age_days = int(
+                ((trading_dates > lot_ts) & (trading_dates <= current_ts)).sum()
+            )
+            weighted_age += float(max(0, age_days)) * lot_shares
+            weighted_shares += lot_shares
+        if weighted_shares <= 0.0:
+            return 0.0
+        average_age = float(weighted_age / weighted_shares)
+        return float(max(0.0, min(1.0, average_age / 20.0)))
 
     def _consume_sellable_lots(
         self,
@@ -567,7 +641,17 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         if data is None or len(getattr(data, "index", [])) <= 0:
             return None
         offset = int(self._window_size)
-        idx = int(max(0, min(int(future_step) + int(offset), int(len(data.index)) - 1)))
+        raw_idx = int(future_step) + int(offset)
+        maturity_mode = str(
+            self._reward_shaping_config.get("future_horizon_maturity_mode")
+            or "legacy_terminal_clamp_v1"
+        ).strip()
+        if (
+            maturity_mode == "strict_available_renormalized_v1"
+            and raw_idx >= int(len(data.index))
+        ):
+            return None
+        idx = int(max(0, min(raw_idx, int(len(data.index)) - 1)))
         try:
             close_values = getattr(env, "_seat_cached_close_values", None)
             if isinstance(close_values, np.ndarray) and int(idx) < int(len(close_values)):
@@ -774,25 +858,6 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         shares = float(max(0.0, float(raw_shares or 0.0)))
         lot = int(max(1, int(_A_SHARE_BUY_LOT_SIZE)))
         return float(int(shares // lot) * lot)
-
-    def _apply_min_executable_buy_value_guard(
-        self,
-        *,
-        requested_value: float,
-        current_price: float,
-        total_portfolio_value: float,
-    ) -> float:
-        requested = float(max(0.0, float(requested_value or 0.0)))
-        price = float(max(0.0, float(current_price or 0.0)))
-        portfolio_value = float(max(0.0, float(total_portfolio_value or 0.0)))
-        if requested <= 0.0 or price <= 0.0 or portfolio_value <= 0.0:
-            return requested
-        if self._uses_bucket_action_space():
-            return requested
-        min_trade_value = float(int(max(1, int(_A_SHARE_BUY_LOT_SIZE))) * price)
-        if min_trade_value <= 0.0 or requested >= min_trade_value or portfolio_value < min_trade_value:
-            return requested
-        return float(min_trade_value)
 
     def _build_tradability_market_facts(
         self,
@@ -1261,7 +1326,8 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         return _helper_build_slot_position_context_features_from_view(
             symbol_view=symbol_view,
             total_portfolio_value=float(total_portfolio_value),
-            slot_position_context_feature_count=len(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES),
+            slot_position_context_feature_count=len(self._slot_position_context_feature_names),
+            include_holding_age_context=bool(self._enable_holding_age_context),
         )
 
     def _build_slot_position_context_features(
@@ -1286,7 +1352,9 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             risk_manager=self._risk_manager,
             resolve_symbol_risk_threshold_fn=self._resolve_symbol_risk_threshold,
             resolve_risk_signal_fn=self._resolve_risk_signal,
-            slot_position_context_feature_count=len(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES),
+            slot_position_context_feature_count=len(self._slot_position_context_feature_names),
+            include_holding_age_context=bool(self._enable_holding_age_context),
+            get_holding_age_ratio_fn=self._get_holding_age_ratio,
         )
 
     def _build_live_risk_pressure_summary(
@@ -1326,6 +1394,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             risk_manager=self._risk_manager,
             resolve_symbol_risk_threshold_fn=self._resolve_symbol_risk_threshold,
             resolve_risk_signal_fn=self._resolve_risk_signal,
+            get_holding_age_ratio_fn=self._get_holding_age_ratio,
         )
 
     def _build_live_risk_pressure_summary_from_symbol_views(
@@ -1384,6 +1453,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
     def reset(self, seed: int | None = None, options: JsonDict | None = None) -> tuple[np.ndarray, JsonDict]:
         super().reset(seed=seed)
         self._episode_count += 1
+        self._live_purchase_date_evidence = None
         self._clear_episode_dynamic_caches()
         self._active_symbols = self._select_active_symbols(seed=seed, options=options)
         self._last_active_symbols_snapshot = list(self._active_symbols)
@@ -1678,7 +1748,6 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                     )
                     continue
                 target_value_to_buy = float(max(0.0, total_pv * max(0.0, ratio_delta)))
-                target_value_to_buy_before_min_trade_guard = float(target_value_to_buy)
                 if ratio_delta <= 0.0:
                     invalid_count += 1
                     self._record_trade(
@@ -1705,11 +1774,6 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                         target_position_ratio=float(desired_target_ratio),
                     )
                     continue
-                target_value_to_buy = self._apply_min_executable_buy_value_guard(
-                    requested_value=float(target_value_to_buy),
-                    current_price=float(current_price),
-                    total_portfolio_value=float(total_pv),
-                )
                 tradability = self._check_symbol_tradability(
                     symbol=str(sym),
                     side="buy",
@@ -1740,20 +1804,12 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                         "target_bucket_id": target_bucket_id,
                         "target_position_ratio": float(desired_target_ratio),
                         "requested_value": float(target_value_to_buy),
-                        "requested_value_before_min_trade_guard": float(
-                            target_value_to_buy_before_min_trade_guard
-                        ),
                         "current_price": float(current_price),
                         "current_date": pd.Timestamp(current_date) if current_date is not None else None,
                     }
                 )
 
         lot_size = int(max(1, int(_A_SHARE_BUY_LOT_SIZE)))
-        if not self._uses_bucket_action_space():
-            buy_requests = _helper_prune_continuous_weak_buy_requests(
-                buy_requests=buy_requests,
-                lot_size=int(lot_size),
-            )
         for req in buy_requests:
             req["buy_diag_index"] = int(
                 self._record_buy_execution_request(

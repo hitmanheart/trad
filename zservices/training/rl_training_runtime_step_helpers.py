@@ -184,57 +184,6 @@ def build_buy_side_risk_controls(
     }
 
 
-def prune_continuous_weak_buy_requests(
-    *,
-    buy_requests: JsonRows,
-    lot_size: int,
-) -> JsonRows:
-    requests = list(buy_requests)
-    if len(requests) <= 1:
-        return requests
-
-    lot = int(max(1, int(lot_size)))
-
-    def _original_requested_value(item: JsonDict) -> float:
-        return _float_or_default(
-            item.get("requested_value_before_min_trade_guard")
-            or item.get("requested_value")
-        )
-
-    def _guarded_requested_value(item: JsonDict) -> float:
-        return _float_or_default(item.get("requested_value"))
-
-    def _is_guarded_sub_lot_request(item: JsonDict) -> bool:
-        current_price = _float_or_default(item.get("current_price"))
-        lot_value = float(max(0.0, current_price * float(lot)))
-        if current_price <= 0.0 or lot_value <= 0.0:
-            return False
-        original_requested_value = _original_requested_value(item)
-        guarded_requested_value = _guarded_requested_value(item)
-        return bool(
-            original_requested_value + 1e-9 < lot_value
-            and guarded_requested_value + 1e-9 >= lot_value
-        )
-
-    weak_requests = [item for item in requests if _is_guarded_sub_lot_request(item)]
-    if not weak_requests:
-        return requests
-
-    if any(not _is_guarded_sub_lot_request(item) for item in requests):
-        return [item for item in requests if not _is_guarded_sub_lot_request(item)]
-
-    strongest_weak_request = max(
-        weak_requests,
-        key=lambda item: (
-            _original_requested_value(item),
-            _guarded_requested_value(item),
-            -_int_or_default(item.get("slot_index")),
-            str(item.get("symbol") or ""),
-        ),
-    )
-    return [item for item in requests if (item is strongest_weak_request or not _is_guarded_sub_lot_request(item))]
-
-
 def execute_sell_requests(
     *,
     env: _StepExecutionEnvLike,
@@ -311,10 +260,6 @@ def execute_buy_requests(
     buy_requests_sorted = sorted(
         list(buy_requests),
         key=lambda item: (
-            -_float_or_default(
-                item.get("requested_value_before_min_trade_guard")
-                or item.get("requested_value")
-            ),
             -_float_or_default(item.get("requested_value")),
             _int_or_default(item.get("slot_index")),
             str(item.get("symbol") or ""),
@@ -367,21 +312,8 @@ def execute_buy_requests(
         sym = str(req.get("symbol") or "")
         current_price = _float_or_default(req.get("current_price"))
         requested_value = _float_or_default(req.get("requested_value"))
-        requested_value_before_min_trade_guard = _float_or_default(
-            req.get("requested_value_before_min_trade_guard")
-            or requested_value
-        )
         buy_diag_index = _int_or_default(req.get("buy_diag_index"))
         value_to_buy = float(min(_remaining_buy_cash(), requested_value * allocation_scale))
-        lot_value = float(max(0.0, float(current_price) * float(lot_size)))
-        if (
-            current_price > 0.0
-            and lot_value > 0.0
-            and requested_value_before_min_trade_guard + 1e-9 < requested_value
-            and value_to_buy + 1e-9 < lot_value
-            and _remaining_buy_cash() + 1e-9 >= lot_value
-        ):
-            value_to_buy = float(lot_value)
         requested_shares = float(value_to_buy / current_price) if current_price > 0.0 else 0.0
         shares_to_buy = env._round_down_buy_shares_to_lot_size(requested_shares)
         executed_buy_value = (
@@ -497,10 +429,6 @@ def execute_buy_requests(
                     "request": req,
                     "lot_value": float(lot_value),
                     "remaining_value": float(remaining_value),
-                    "requested_value_before_min_trade_guard": _float_or_default(
-                        req.get("requested_value_before_min_trade_guard")
-                        or req.get("requested_value")
-                    ),
                     "buy_diag_index": int(buy_diag_index),
                 }
             )
@@ -509,7 +437,6 @@ def execute_buy_requests(
         chosen = sorted(
             candidates,
             key=lambda item: (
-                -_float_or_default(item.get("requested_value_before_min_trade_guard")),
                 -_float_or_default(item.get("remaining_value")),
                 -_float_or_default(item.get("lot_value")),
                 _int_or_default(_as_dict(item.get("request")).get("slot_index")),

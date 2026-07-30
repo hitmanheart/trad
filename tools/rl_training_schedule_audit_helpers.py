@@ -426,10 +426,12 @@ def _build_ohlcv_prewarm_summary_fields(payload: object) -> dict[str, Any]:
     }
 
 
-def _extract_positive_reward_horizons(reward_shaping_config: object) -> list[int]:
+def _extract_positive_reward_horizon_weights(
+    reward_shaping_config: object,
+) -> dict[int, float]:
     cfg = reward_shaping_config if isinstance(reward_shaping_config, dict) else {}
     raw_weights = _as_dict(cfg.get("multi_horizon_return_weights"))
-    out: list[int] = []
+    out: dict[int, float] = {}
     for key, raw_val in raw_weights.items():
         key_text = str(key or "").strip().lower()
         if not key_text.startswith("h"):
@@ -440,8 +442,35 @@ def _extract_positive_reward_horizons(reward_shaping_config: object) -> list[int
         except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
             continue
         if horizon > 0 and weight > 0.0:
-            out.append(int(horizon))
-    return sorted(set(out))
+            out[int(horizon)] = float(weight)
+    return dict(sorted(out.items()))
+
+
+def _build_reward_horizon_maturity_profile(
+    *,
+    action_steps: int,
+    horizon_weights: dict[int, float],
+) -> dict[str, Any]:
+    steps = max(0, int(action_steps))
+    total_weight = float(sum(max(0.0, float(weight)) for weight in horizon_weights.values()))
+    by_horizon: dict[str, Any] = {}
+    weighted_mature_ratio = 0.0
+    for horizon, weight in sorted(horizon_weights.items()):
+        mature_steps = max(0, int(steps) - int(horizon))
+        mature_ratio = float(mature_steps / steps) if steps > 0 else 0.0
+        if total_weight > 0.0:
+            weighted_mature_ratio += float(weight / total_weight) * mature_ratio
+        by_horizon[f"h{int(horizon)}"] = {
+            "weight": float(weight),
+            "mature_steps": int(mature_steps),
+            "action_steps": int(steps),
+            "mature_ratio": float(mature_ratio),
+        }
+    return {
+        "action_steps": int(steps),
+        "weighted_mature_ratio": float(weighted_mature_ratio),
+        "by_horizon": by_horizon,
+    }
 
 
 def _build_curriculum_window_design_preflight(
@@ -473,8 +502,25 @@ def _build_curriculum_window_design_preflight(
         )
         effective_recent_steps = max(0, int(effective_recent_window) - int(window_size))
         effective_current_steps = max(0, int(effective_current_window) - int(window_size))
-        reward_horizons = _extract_positive_reward_horizons(cfg.get("reward_shaping_config"))
-        max_reward_horizon = max(reward_horizons) if reward_horizons else 0
+        effective_total_steps = max(0, int(effective_total_window) - int(window_size))
+        reward_horizon_weights = _extract_positive_reward_horizon_weights(
+            cfg.get("reward_shaping_config")
+        )
+        reward_horizons = sorted(reward_horizon_weights)
+        reward_horizon_maturity = {
+            "stage1": _build_reward_horizon_maturity_profile(
+                action_steps=int(effective_total_steps),
+                horizon_weights=reward_horizon_weights,
+            ),
+            "stage2": _build_reward_horizon_maturity_profile(
+                action_steps=int(effective_recent_steps),
+                horizon_weights=reward_horizon_weights,
+            ),
+            "current_eval": _build_reward_horizon_maturity_profile(
+                action_steps=int(effective_current_steps),
+                horizon_weights=reward_horizon_weights,
+            ),
+        }
 
         blocking_reasons: list[str] = []
         warning_reasons: list[str] = []
@@ -506,14 +552,21 @@ def _build_curriculum_window_design_preflight(
             warning_reasons.append(f"effective_recent_steps_only_{int(effective_recent_steps)}")
         if int(effective_current_steps) < 10:
             warning_reasons.append(f"effective_current_steps_only_{int(effective_current_steps)}")
-        if int(max_reward_horizon) > 0 and int(effective_recent_window) < int(max_reward_horizon):
-            warning_reasons.append(
-                f"reward_horizon_{int(max_reward_horizon)}d_exceeds_effective_recent_window_{int(effective_recent_window)}d"
-            )
-        if int(max_reward_horizon) > 0 and int(effective_current_window) < int(max_reward_horizon):
-            warning_reasons.append(
-                f"reward_horizon_{int(max_reward_horizon)}d_exceeds_effective_current_window_{int(effective_current_window)}d"
-            )
+        for stage_name, action_steps in (
+            ("stage1", effective_total_steps),
+            ("stage2", effective_recent_steps),
+            ("current_eval", effective_current_steps),
+        ):
+            zero_maturity_horizons = [
+                horizon
+                for horizon in reward_horizons
+                if int(action_steps) <= int(horizon)
+            ]
+            if zero_maturity_horizons:
+                horizon_text = "_".join(f"h{int(horizon)}" for horizon in zero_maturity_horizons)
+                warning_reasons.append(
+                    f"reward_horizons_{horizon_text}_have_zero_mature_steps_in_{stage_name}_{int(action_steps)}_steps"
+                )
 
         status = "ready"
         if blocking_reasons:
@@ -530,11 +583,13 @@ def _build_curriculum_window_design_preflight(
             "window_size": int(window_size),
             "min_rows_required": int(min_rows_required),
             "effective_window_days": int(effective_total_window),
+            "effective_total_steps": int(effective_total_steps),
             "effective_recent_adaptation_window_days": int(effective_recent_window),
             "effective_current_market_window_days": int(effective_current_window),
             "effective_recent_steps": int(effective_recent_steps),
             "effective_current_steps": int(effective_current_steps),
             "reward_horizons": list(reward_horizons),
+            "reward_horizon_maturity": reward_horizon_maturity,
             "blocking_reasons": list(blocking_reasons),
             "warning_reasons": list(warning_reasons),
         }
@@ -550,8 +605,8 @@ def _build_curriculum_window_design_preflight(
     elif warning_traders:
         status = "attention"
         summary_line = (
-            f"课程窗口设计提示：{','.join(warning_traders)} 存在窗口被 min_rows_required 放大或 reward horizon 超窗，"
-            "建议先收口课程设计再开长跑。"
+            f"课程窗口设计提示：{','.join(warning_traders)} 存在窗口被 min_rows_required 放大、"
+            "动作步不足或 reward horizon 没有真实足期标签，建议先收口课程与 reward 时域再开长跑。"
         )
     return {
         "facts_only": True,
@@ -1616,12 +1671,17 @@ def _validate_selected_schedule_entries_for_mode(
             f" traders={joined}; regular formal/high_budget lanes must not auto-enter shadow reset; "
             "use tools/run_rl_shadow_reset_diagnostic.py to run observation-only reset diagnostics"
         )
-    if reward_candidate_traders and str(mode) != "regression" and not bool(dry_run) and not bool(inner_child_run):
+    if (
+        reward_candidate_traders
+        and str(mode) not in {"smoke", "regression"}
+        and not bool(dry_run)
+        and not bool(inner_child_run)
+    ):
         joined = ",".join(reward_candidate_traders)
         raise ValueError(
             "reward_candidate_requires_regression_mode:"
-            f" traders={joined}; use --mode regression, because reward changes must "
-            "first go through smoke+formal regression evidence instead of direct formal/smoke runs"
+            f" traders={joined}; use --mode smoke for the required research-only precheck "
+            "or --mode regression for smoke+formal evidence; direct formal is forbidden"
         )
 
 

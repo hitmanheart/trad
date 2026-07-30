@@ -27,6 +27,7 @@ _CANDIDATE_FILE_SUFFIX = "_candidate_symbols_by_trader.json"
 _FROZEN_SELECTOR_SNAPSHOT_SUFFIX = "_stock_selection_by_trader.json"
 _CURRENT_FAIR25D_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _CURRENT_FAIR25D_OPPORTUNITY_HOLDING_DAYS = 5
+_CURRENT_FAIR25D_OPPORTUNITY_SEAT_INITIAL_CAPITAL = 50000.0
 
 
 class OpportunityBoundaryConfig(TypedDict):
@@ -43,9 +44,16 @@ class _Limits:
     max_orders: int
     max_position: float
     target_gross_exposure: float
-    seat_account_scale: float
-    seat_account_scale_source: str
-    position_limit_alignment_ok: bool = True
+
+
+@dataclass(frozen=True)
+class _OpportunityDay:
+    day: str
+    base_plan: JsonDict
+    limits: _Limits
+    selector_net_returns: list[tuple[str, float]]
+    rl_reachable_net_returns: list[tuple[str, float]]
+    entry_prices: dict[str, float]
 
 
 def _dict(value: object) -> JsonDict:
@@ -115,32 +123,7 @@ def _load_open_prices(path: Path) -> dict[str, float]:
     return prices
 
 
-def _snapshot_seat_to_account_scale(
-    plan_payload: Mapping[str, object],
-    trader_type: str,
-) -> tuple[float, str]:
-    """Recover the named-seat account share from the frozen plan input snapshot."""
-    plan_inputs = _dict(plan_payload.get("plan_inputs"))
-    default_inputs = _dict(plan_inputs.get("default"))
-    portfolio_context = _dict(default_inputs.get("portfolio_context"))
-    seat_snapshot = _dict(portfolio_context.get("seat_state_snapshot"))
-    seats = _dict(seat_snapshot.get("seats"))
-    named_feature_snapshot = _dict(_dict(seats.get(trader_type)).get("feature_snapshot"))
-    named_capital = _float(named_feature_snapshot.get("total_capital_estimate"), default=0.0)
-    seat_capitals = [
-        _float(_dict(_dict(seat).get("feature_snapshot")).get("total_capital_estimate"), default=0.0)
-        for seat in seats.values()
-    ]
-    account_capital = sum(capital for capital in seat_capitals if capital > 0.0)
-    if named_capital <= 0.0 or account_capital <= 0.0 or len([capital for capital in seat_capitals if capital > 0.0]) < 2:
-        return 0.0, "unavailable"
-    return (
-        min(1.0, named_capital / account_capital),
-        "plan_inputs.default.portfolio_context.seat_state_snapshot.seats.feature_snapshot.total_capital_estimate",
-    )
-
-
-def _resolve_limits(plan_payload: Mapping[str, object], trader_type: str = "") -> _Limits:
+def _resolve_limits(plan_payload: Mapping[str, object]) -> _Limits:
     diagnostics = _dict(plan_payload.get("diagnostics"))
     generation = _dict(diagnostics.get("generation_limits"))
     derived = _dict(generation.get("derived"))
@@ -154,27 +137,10 @@ def _resolve_limits(plan_payload: Mapping[str, object], trader_type: str = "") -
         max_position = 0.30
     if target_gross <= 0.0:
         target_gross = min(0.90, max_position * float(max_orders))
-    seat_scales = [
-        _float(_dict(row).get("seat_to_account_position_scale"), default=0.0)
-        for row in _rows(plan_payload.get("signals"))
-    ]
-    valid_seat_scales = [scale for scale in seat_scales if 0.0 < scale <= 1.0]
-    if valid_seat_scales:
-        seat_account_scale = min(valid_seat_scales)
-        seat_account_scale_source = "signals.seat_to_account_position_scale"
-    else:
-        seat_account_scale, seat_account_scale_source = _snapshot_seat_to_account_scale(
-            plan_payload,
-            trader_type,
-        )
-    alignment_ok = seat_account_scale > 0.0
     return _Limits(
         max_orders=max(1, max_orders),
-        max_position=max(0.0, min(1.0, max_position * seat_account_scale)),
-        target_gross_exposure=max(0.0, min(1.0, target_gross * seat_account_scale)),
-        seat_account_scale=seat_account_scale,
-        seat_account_scale_source=seat_account_scale_source,
-        position_limit_alignment_ok=alignment_ok,
+        max_position=max(0.0, min(1.0, max_position)),
+        target_gross_exposure=max(0.0, min(1.0, target_gross)),
     )
 
 
@@ -220,6 +186,25 @@ def _candidate_source_path(
     return candidate_history_dir / f"{day}{_CANDIDATE_FILE_SUFFIX}"
 
 
+def _selector_candidate_symbols(path: Path, trader_type: str) -> list[str]:
+    """Read the trader's actual ranked selector output from the frozen daily snapshot."""
+    payload = _read_json(path)
+    by_trader = _dict(payload.get("stock_selection_by_trader"))
+    trader_row = _dict(by_trader.get(trader_type))
+    raw_symbols = _rows(trader_row.get("selected_symbols"))
+    if not raw_symbols:
+        legacy_by_trader = _dict(payload.get("candidate_scores_by_trader"))
+        raw_symbols = _rows(legacy_by_trader.get(trader_type))
+    symbols: list[str] = []
+    seen: set[str] = set()
+    for value in raw_symbols:
+        symbol = str(_dict(value).get("symbol") if isinstance(value, Mapping) else value or "").strip()
+        if symbol and symbol not in seen:
+            symbols.append(symbol)
+            seen.add(symbol)
+    return symbols
+
+
 def _plan_path(plan_root: Path, day: str, trader_type: str) -> Path:
     return plan_root / day / f"trading_plan_{trader_type}.json"
 
@@ -246,8 +231,8 @@ def _blank_plan(*, day: str, trader_type: str, signals: JsonRows, base: Mapping[
     }
 
 
-def _positive_signal_symbols(plan_payload: Mapping[str, object]) -> list[str]:
-    """Return actual formal selections ordered by their strongest target position."""
+def _rl_positive_target_symbols(plan_payload: Mapping[str, object]) -> list[str]:
+    """Return RL-serving positive targets ordered by their strongest target position."""
     strongest_targets: dict[str, tuple[float, int]] = {}
     for index, row in enumerate(_rows(plan_payload.get("signals"))):
         item = _dict(row)
@@ -265,6 +250,28 @@ def _positive_signal_symbols(plan_payload: Mapping[str, object]) -> list[str]:
             key=lambda item: (-item[1][0], item[1][1]),
         )
     ]
+
+
+def _hindsight_net_returns(
+    *,
+    symbols: list[str],
+    entry_prices: Mapping[str, float],
+    exit_prices: Mapping[str, float],
+    round_trip_cost_rate: float,
+) -> list[tuple[str, float]]:
+    out: list[tuple[str, float]] = []
+    for symbol in symbols:
+        entry = _float(entry_prices.get(symbol), default=0.0)
+        exit_price = _float(exit_prices.get(symbol), default=0.0)
+        if entry <= 0.0 or exit_price <= 0.0:
+            continue
+        out.append(
+            (
+                symbol,
+                float(exit_price / entry - 1.0 - float(round_trip_cost_rate)),
+            )
+        )
+    return out
 
 
 def _advance_fixed_hold_signals(
@@ -322,6 +329,63 @@ def _advance_fixed_hold_signals(
     return retained, signals, accepted
 
 
+def _advance_oracle_for_day(
+    *,
+    day: str,
+    current_index: int,
+    active: list[tuple[int, str, float]],
+    rows_by_day: Mapping[
+        str,
+        tuple[_Limits, list[tuple[str, float]], dict[str, float]],
+    ],
+    fallback_limits: _Limits,
+    holding_days: int,
+    initial_capital: float,
+    selected_rows: JsonRows,
+) -> tuple[list[tuple[int, str, float]], JsonRows]:
+    if day not in rows_by_day:
+        next_active, signals, _accepted = _advance_fixed_hold_signals(
+            active=active,
+            entries=[],
+            limits=fallback_limits,
+            current_index=current_index,
+            holding_days=int(holding_days),
+        )
+        return next_active, signals
+    limits, returns, entry_prices = rows_by_day[day]
+    entries = [
+        symbol
+        for symbol, net_return in sorted(
+            returns,
+            key=lambda row: row[1],
+            reverse=True,
+        )
+        if net_return > 0.0
+    ]
+    next_active, signals, accepted_symbols = _advance_fixed_hold_signals(
+        active=active,
+        entries=entries,
+        limits=limits,
+        current_index=current_index,
+        holding_days=int(holding_days),
+        entry_prices=entry_prices,
+        initial_capital=float(initial_capital),
+    )
+    for symbol in accepted_symbols:
+        net_return = next(
+            (value for candidate, value in returns if candidate == symbol),
+            0.0,
+        )
+        selected_rows.append(
+            {
+                "signal_day": day,
+                "symbol": symbol,
+                "net_return_at_horizon": net_return,
+            }
+        )
+    return next_active, signals
+
+
 def _metrics(report: Mapping[str, object], trader_type: str, horizon: int) -> JsonDict:
     results = _dict(report.get("results"))
     node = _dict(results.get(f"{trader_type}__{horizon}"))
@@ -367,6 +431,12 @@ def _metrics(report: Mapping[str, object], trader_type: str, horizon: int) -> Js
     }
 
 
+def _average_invested_ratio(metrics: Mapping[str, object]) -> object:
+    execution = _dict(metrics.get("execution_diagnostics"))
+    cash_utilization = _dict(execution.get("cash_utilization"))
+    return cash_utilization.get("avg_invested_ratio")
+
+
 def _evaluation_failure(metrics: Mapping[str, object]) -> str:
     """Return the evaluator failure reason instead of treating empty metrics as evidence."""
     execution = _dict(metrics.get("execution_diagnostics"))
@@ -389,11 +459,11 @@ def generate_candidate_opportunity_boundary_report(
     signal_window_start: str,
     signal_window_end: str,
     holding_days: int,
-    initial_capital: float = 200000.0,
+    initial_capital: float = _CURRENT_FAIR25D_OPPORTUNITY_SEAT_INITIAL_CAPITAL,
     min_signal_days: int = 20,
     candidate_snapshot_root: Path | None = None,
 ) -> JsonDict:
-    """Build one research-only, fixed-holding oracle bound against formal signals.
+    """Build one research-only, seat-normalized fixed-holding opportunity bound.
 
     The oracle may use future returns only to rank stocks already present in each
     day's actual candidate pool. It never changes a formal plan and must not be
@@ -423,20 +493,10 @@ def generate_candidate_opportunity_boundary_report(
             price_cache[ymd] = _load_open_prices(raw_daily_dir / f"{ymd}_stock_daily.csv")
         return price_cache[ymd]
 
-    eligible: list[
-        tuple[
-            str,
-            JsonDict,
-            _Limits,
-            float,
-            list[tuple[str, float]],
-            dict[str, float],
-        ]
-    ] = []
+    eligible: list[_OpportunityDay] = []
     missing_candidate_days: list[str] = []
     missing_plan_days: list[str] = []
     no_maturity_days: list[str] = []
-    missing_seat_scale_days: list[str] = []
     missing_reachable_candidate_days: list[str] = []
     for ymd in signal_days:
         day = f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:]}"
@@ -452,10 +512,7 @@ def generate_candidate_opportunity_boundary_report(
         if not base:
             missing_plan_days.append(day)
             continue
-        limits = _resolve_limits(base, trader)
-        if not limits.position_limit_alignment_ok:
-            missing_seat_scale_days.append(day)
-            continue
+        limits = _resolve_limits(base)
         index = day_to_index[ymd]
         entry_index = index + 1
         exit_index = index + 1 + int(holding_days)
@@ -467,36 +524,46 @@ def generate_candidate_opportunity_boundary_report(
         if not entry_prices or not exit_prices:
             no_maturity_days.append(day)
             continue
+        selector_symbols = _selector_candidate_symbols(candidate_path, trader)
+        if not selector_symbols:
+            missing_candidate_days.append(day)
+            continue
         reachable_symbols = _reachable_rl_serving_symbols(base)
         if not reachable_symbols:
             missing_reachable_candidate_days.append(day)
             continue
-        net_returns: list[tuple[str, float]] = []
-        for symbol in reachable_symbols:
-            entry = _float(entry_prices.get(symbol), default=0.0)
-            exit_price = _float(exit_prices.get(symbol), default=0.0)
-            if entry <= 0.0 or exit_price <= 0.0:
-                continue
-            # The final account result is still produced by the formal evaluator;
-            # this cost is used only for same-day hindsight ranking.
-            net_returns.append(
-                (symbol, float(exit_price / entry - 1.0 - _round_trip_cost_rate(base)))
-            )
+
+        relevant_symbols = set(selector_symbols) | set(reachable_symbols) | set(
+            _rl_positive_target_symbols(base)
+        )
+        round_trip_cost_rate = _round_trip_cost_rate(base)
         eligible.append(
-            (
-                day,
-                base,
-                limits,
-                _round_trip_cost_rate(base),
-                net_returns,
-                {symbol: entry_prices[symbol] for symbol, _value in net_returns},
+            _OpportunityDay(
+                day=day,
+                base_plan=base,
+                limits=limits,
+                selector_net_returns=_hindsight_net_returns(
+                    symbols=selector_symbols,
+                    entry_prices=entry_prices,
+                    exit_prices=exit_prices,
+                    round_trip_cost_rate=round_trip_cost_rate,
+                ),
+                rl_reachable_net_returns=_hindsight_net_returns(
+                    symbols=reachable_symbols,
+                    entry_prices=entry_prices,
+                    exit_prices=exit_prices,
+                    round_trip_cost_rate=round_trip_cost_rate,
+                ),
+                entry_prices={
+                    symbol: float(entry_prices[symbol])
+                    for symbol in relevant_symbols
+                    if _float(entry_prices.get(symbol), default=0.0) > 0.0
+                },
             )
         )
 
     signal_days_eligible = len(eligible)
-    if missing_seat_scale_days:
-        status = "insufficient_position_limit_alignment"
-    elif missing_reachable_candidate_days:
+    if missing_reachable_candidate_days:
         status = "insufficient_reachable_candidate_alignment"
     elif signal_days_eligible < int(min_signal_days):
         status = "insufficient_mature_signal_days"
@@ -504,10 +571,11 @@ def generate_candidate_opportunity_boundary_report(
         status = "ready"
     run_key = f"{trader}_{start.replace('-', '')}_{end.replace('-', '')}_h{int(holding_days)}"
     research_root = Path(output_root) / run_key
-    oracle_plan_root = research_root / "oracle_plans"
-    formal_selected_fixed_root = research_root / "formal_selected_fixed_hold"
+    selector_oracle_plan_root = research_root / "selector_oracle_plans"
+    rl_reachable_oracle_plan_root = research_root / "rl_reachable_oracle_plans"
+    rl_selected_fixed_root = research_root / "rl_selected_fixed_hold"
     report: JsonDict = {
-        "schema_version": "candidate_opportunity_boundary_v2_6",
+        "schema_version": "candidate_opportunity_boundary_v2_9",
         "generated_at": _utc_now_iso(),
         "read_only": True,
         "research_only": True,
@@ -521,7 +589,7 @@ def generate_candidate_opportunity_boundary_report(
             min_signal_days=int(min_signal_days),
         ),
         "inputs": {
-            "candidate_source_kind": "frozen_formal_plan_rl_serving_projection",
+            "candidate_source_kind": "frozen_selector_and_formal_rl_serving_projection",
             "candidate_source_dir": (
                 frozen_snapshot_root.as_posix() if frozen_snapshot_root is not None else candidate_dir.as_posix()
             ),
@@ -530,14 +598,23 @@ def generate_candidate_opportunity_boundary_report(
                 if frozen_snapshot_root is not None
                 else "candidate_history_present"
             ),
-            "candidate_symbol_semantics": "diagnostics.trader.rl_serving_summary.active_symbols",
-            "candidate_scope": "rl_serving_observation_slots_with_executable_one_lot_sizing",
+            "selector_candidate_symbol_semantics": (
+                "stock_selection_by_trader.<trader>.selected_symbols"
+            ),
+            "rl_reachable_symbol_semantics": (
+                "diagnostics.trader.rl_serving_summary.active_symbols"
+            ),
+            "candidate_scope": (
+                "selector_ranked_output_and_rl_serving_observation_slots;"
+                "both_use_identical_executable_one_lot_sizing"
+            ),
             "plan_root": Path(plan_root).as_posix(),
             "raw_daily_dir": raw_daily_dir.as_posix(),
             "selection_rule": "hindsight_top_return_within_same_day_actual_candidates",
             "execution_rule": "formal_offline_evaluator_t_plus_1_open_cost_model",
             "position_limit_semantics": (
-                "per_trader_limits_scaled_by_frozen_plan_signal_or_seat_snapshot_account_share;"
+                "independent_standard_seat_account_uses_unscaled_per_trader_single_and_gross_limits;"
+                "frozen_equal_seat_scale_only_proves_source_identity;"
                 "new_symbol_target_covers_one_a_share_lot_without_exceeding_single_or_gross_limits"
             ),
             "must_not_read_as": "可交易策略、正式交易计划、正式模型晋级或资金调整依据",
@@ -548,96 +625,106 @@ def generate_candidate_opportunity_boundary_report(
             "missing_candidate_days": missing_candidate_days,
             "missing_plan_days": missing_plan_days,
             "not_mature_days": no_maturity_days,
-            "missing_seat_scale_days": missing_seat_scale_days,
             "missing_reachable_candidate_days": missing_reachable_candidate_days,
         },
     }
     if status != "ready":
         return report
 
-    last_signal_day = eligible[-1][0]
+    last_signal_day = eligible[-1].day
     last_signal_index = day_to_index[last_signal_day.replace("-", "")]
     final_plan_index = last_signal_index + int(holding_days)
     run_days = trading_days[day_to_index[start.replace("-", "")] : final_plan_index + 1]
-    base_by_day = {
-        day: base
-        for day, base, _limits, _cost, _returns, _entry_prices in eligible
+    base_by_day = {row.day: row.base_plan for row in eligible}
+    selector_oracle_by_day = {
+        row.day: (row.limits, row.selector_net_returns, row.entry_prices)
+        for row in eligible
     }
-    oracle_by_day = {
-        day: (limits, returns, entry_prices)
-        for day, _base, limits, _cost, returns, entry_prices in eligible
+    rl_reachable_oracle_by_day = {
+        row.day: (row.limits, row.rl_reachable_net_returns, row.entry_prices)
+        for row in eligible
     }
-    formal_selected_by_day = {
-        day: (limits, _positive_signal_symbols(base), entry_prices)
-        for day, base, limits, _cost, _returns, entry_prices in eligible
+    rl_selected_by_day = {
+        row.day: (
+            row.limits,
+            _rl_positive_target_symbols(row.base_plan),
+            row.entry_prices,
+        )
+        for row in eligible
     }
-    seat_scales = [
-        limits.seat_account_scale
-        for _day, _base, limits, _cost, _returns, _entry_prices in eligible
-    ]
-    seat_scale_sources = sorted(
-        {
-            limits.seat_account_scale_source
-            for _day, _base, limits, _cost, _returns, _entry_prices in eligible
-        }
-    )
-    active: list[tuple[int, str, float]] = []
-    formal_selected_active: list[tuple[int, str, float]] = []
-    selected_rows: JsonRows = []
+    selector_active: list[tuple[int, str, float]] = []
+    rl_reachable_active: list[tuple[int, str, float]] = []
+    rl_selected_active: list[tuple[int, str, float]] = []
+    selector_selected_rows: JsonRows = []
+    rl_reachable_selected_rows: JsonRows = []
     for index, ymd in enumerate(run_days, start=day_to_index[start.replace("-", "")]):
         day = f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:]}"
         base = base_by_day.get(day) or _base_plan_or_empty(Path(plan_root), day, trader)
-        if day in oracle_by_day:
-            limits, returns, entry_prices = oracle_by_day[day]
-            oracle_entries = [symbol for symbol, net_return in sorted(returns, key=lambda row: row[1], reverse=True) if net_return > 0.0]
-            active, oracle_signals, accepted_oracle_symbols = _advance_fixed_hold_signals(
-                active=active,
-                entries=oracle_entries,
-                limits=limits,
-                current_index=index,
-                holding_days=int(holding_days),
-                entry_prices=entry_prices,
-                initial_capital=float(initial_capital),
-            )
-            for symbol in accepted_oracle_symbols:
-                net_return = next((value for candidate, value in returns if candidate == symbol), 0.0)
-                selected_rows.append(
-                    {"signal_day": day, "symbol": symbol, "net_return_at_horizon": net_return}
-                )
-        else:
-            active, oracle_signals, _ = _advance_fixed_hold_signals(
-                active=active,
-                entries=[],
-                limits=_resolve_limits(base, trader),
-                current_index=index,
-                holding_days=int(holding_days),
-            )
-        formal_limits, formal_entries, formal_entry_prices = formal_selected_by_day.get(
-            day,
-            (_resolve_limits(base, trader), [], {}),
+        fallback_limits = _resolve_limits(base)
+        selector_active, selector_oracle_signals = _advance_oracle_for_day(
+            day=day,
+            current_index=index,
+            active=selector_active,
+            rows_by_day=selector_oracle_by_day,
+            fallback_limits=fallback_limits,
+            holding_days=int(holding_days),
+            initial_capital=float(initial_capital),
+            selected_rows=selector_selected_rows,
         )
-        formal_selected_active, formal_selected_signals, _ = _advance_fixed_hold_signals(
-            active=formal_selected_active,
-            entries=formal_entries,
-            limits=formal_limits,
+        rl_reachable_active, rl_reachable_oracle_signals = _advance_oracle_for_day(
+            day=day,
+            current_index=index,
+            active=rl_reachable_active,
+            rows_by_day=rl_reachable_oracle_by_day,
+            fallback_limits=fallback_limits,
+            holding_days=int(holding_days),
+            initial_capital=float(initial_capital),
+            selected_rows=rl_reachable_selected_rows,
+        )
+        rl_selected_limits, rl_selected_entries, rl_selected_entry_prices = rl_selected_by_day.get(
+            day,
+            (fallback_limits, [], {}),
+        )
+        rl_selected_active, rl_selected_signals, _ = _advance_fixed_hold_signals(
+            active=rl_selected_active,
+            entries=rl_selected_entries,
+            limits=rl_selected_limits,
             current_index=index,
             holding_days=int(holding_days),
-            entry_prices=formal_entry_prices,
+            entry_prices=rl_selected_entry_prices,
             initial_capital=float(initial_capital),
         )
-        oracle_payload = _blank_plan(day=day, trader_type=trader, signals=oracle_signals, base=base)
-        formal_selected_payload = _blank_plan(
+        selector_oracle_payload = _blank_plan(
             day=day,
             trader_type=trader,
-            signals=formal_selected_signals,
+            signals=selector_oracle_signals,
             base=base,
         )
-        _write_json(_plan_path(oracle_plan_root, day, trader), oracle_payload)
-        _write_json(_plan_path(formal_selected_fixed_root, day, trader), formal_selected_payload)
+        rl_reachable_oracle_payload = _blank_plan(
+            day=day,
+            trader_type=trader,
+            signals=rl_reachable_oracle_signals,
+            base=base,
+        )
+        rl_selected_payload = _blank_plan(
+            day=day,
+            trader_type=trader,
+            signals=rl_selected_signals,
+            base=base,
+        )
+        _write_json(
+            _plan_path(selector_oracle_plan_root, day, trader),
+            selector_oracle_payload,
+        )
+        _write_json(
+            _plan_path(rl_reachable_oracle_plan_root, day, trader),
+            rl_reachable_oracle_payload,
+        )
+        _write_json(_plan_path(rl_selected_fixed_root, day, trader), rl_selected_payload)
 
     horizon = len(run_days)
-    oracle_eval = generate_trading_plan_offline_evaluation_report(
-        plan_root=oracle_plan_root.as_posix(),
+    selector_oracle_eval = generate_trading_plan_offline_evaluation_report(
+        plan_root=selector_oracle_plan_root.as_posix(),
         window_end=f"{run_days[-1][:4]}-{run_days[-1][4:6]}-{run_days[-1][6:]}",
         trader_types=[trader],
         horizons=[horizon],
@@ -648,8 +735,8 @@ def generate_candidate_opportunity_boundary_report(
         cleanup_history=False,
         alignment_mode="research-opportunity-boundary",
     )
-    formal_selected_fixed_eval = generate_trading_plan_offline_evaluation_report(
-        plan_root=formal_selected_fixed_root.as_posix(),
+    rl_reachable_oracle_eval = generate_trading_plan_offline_evaluation_report(
+        plan_root=rl_reachable_oracle_plan_root.as_posix(),
         window_end=f"{run_days[-1][:4]}-{run_days[-1][4:6]}-{run_days[-1][6:]}",
         trader_types=[trader],
         horizons=[horizon],
@@ -660,43 +747,99 @@ def generate_candidate_opportunity_boundary_report(
         cleanup_history=False,
         alignment_mode="research-opportunity-boundary",
     )
-    oracle_metrics = _metrics(oracle_eval, trader, horizon)
-    formal_selected_fixed_metrics = _metrics(formal_selected_fixed_eval, trader, horizon)
-    oracle_failure = _evaluation_failure(oracle_metrics)
-    formal_selected_fixed_failure = _evaluation_failure(formal_selected_fixed_metrics)
-    oracle_return = _float(oracle_metrics.get("total_return"), default=0.0)
-    formal_selected_fixed_return = _float(formal_selected_fixed_metrics.get("total_return"), default=0.0)
-    formal_selected_execution = _dict(formal_selected_fixed_metrics.get("execution_diagnostics"))
-    formal_selected_cash_utilization = _dict(formal_selected_execution.get("cash_utilization"))
-    formal_selected_avg_invested = _float(formal_selected_cash_utilization.get("avg_invested_ratio"), default=0.0)
-    formal_selected_trade_count = int(_float(formal_selected_fixed_metrics.get("trade_count"), default=0.0))
-    capture_status = "ready"
+    rl_selected_fixed_eval = generate_trading_plan_offline_evaluation_report(
+        plan_root=rl_selected_fixed_root.as_posix(),
+        window_end=f"{run_days[-1][:4]}-{run_days[-1][4:6]}-{run_days[-1][6:]}",
+        trader_types=[trader],
+        horizons=[horizon],
+        initial_capital=float(initial_capital),
+        write=False,
+        write_last=False,
+        write_history=False,
+        cleanup_history=False,
+        alignment_mode="research-opportunity-boundary",
+    )
+    selector_oracle_metrics = _metrics(selector_oracle_eval, trader, horizon)
+    rl_reachable_oracle_metrics = _metrics(rl_reachable_oracle_eval, trader, horizon)
+    rl_selected_fixed_metrics = _metrics(rl_selected_fixed_eval, trader, horizon)
+    selector_oracle_failure = _evaluation_failure(selector_oracle_metrics)
+    rl_reachable_oracle_failure = _evaluation_failure(rl_reachable_oracle_metrics)
+    rl_selected_fixed_failure = _evaluation_failure(rl_selected_fixed_metrics)
+    selector_oracle_return = _float(selector_oracle_metrics.get("total_return"), default=0.0)
+    rl_reachable_oracle_return = _float(
+        rl_reachable_oracle_metrics.get("total_return"),
+        default=0.0,
+    )
+    rl_selected_fixed_return = _float(
+        rl_selected_fixed_metrics.get("total_return"),
+        default=0.0,
+    )
+    rl_selected_execution = _dict(rl_selected_fixed_metrics.get("execution_diagnostics"))
+    rl_selected_cash_utilization = _dict(rl_selected_execution.get("cash_utilization"))
+    rl_selected_avg_invested = _float(
+        rl_selected_cash_utilization.get("avg_invested_ratio"),
+        default=0.0,
+    )
+    rl_selected_trade_count = int(
+        _float(rl_selected_fixed_metrics.get("trade_count"), default=0.0)
+    )
+    projection_capture_status = "ready"
+    rl_selection_capture_status = "ready"
     capture_confidence = "normal"
-    if oracle_failure or formal_selected_fixed_failure:
-        capture_status = "evaluation_failed"
-    elif formal_selected_trade_count <= 0:
-        capture_status = "insufficient_selected_fixed_hold_deployment"
-    elif oracle_return <= 0.0:
-        capture_status = "nonpositive_oracle_bound"
-    elif formal_selected_avg_invested < 0.05:
+    if selector_oracle_failure or rl_reachable_oracle_failure:
+        projection_capture_status = "evaluation_failed"
+    elif selector_oracle_return <= 0.0:
+        projection_capture_status = "nonpositive_selector_opportunity_bound"
+    if rl_reachable_oracle_failure or rl_selected_fixed_failure:
+        rl_selection_capture_status = "evaluation_failed"
+    elif rl_selected_trade_count <= 0:
+        rl_selection_capture_status = "insufficient_selected_fixed_hold_deployment"
+    elif rl_reachable_oracle_return <= 0.0:
+        rl_selection_capture_status = "nonpositive_rl_reachable_opportunity_bound"
+    elif rl_selected_avg_invested < 0.05:
         # A real but lightly deployed fixed-hold control remains useful as weak evidence.
         capture_confidence = "low_deployment"
-    if oracle_failure or formal_selected_fixed_failure:
+    if selector_oracle_failure or rl_reachable_oracle_failure or rl_selected_fixed_failure:
         report["status"] = "evaluation_failed"
     report["result"] = {
-        "oracle": oracle_metrics,
-        "formal_selected_fixed_hold": formal_selected_fixed_metrics,
-        "capture_status": capture_status,
+        "selector_opportunity_boundary": selector_oracle_metrics,
+        "rl_reachable_opportunity_boundary": rl_reachable_oracle_metrics,
+        "rl_selected_fixed_hold": rl_selected_fixed_metrics,
+        "projection_capture_status": projection_capture_status,
+        "rl_selection_capture_status": rl_selection_capture_status,
         "capture_confidence": capture_confidence,
-        "capture_rate": (
-            formal_selected_fixed_return / oracle_return
-            if capture_status == "ready" and oracle_return > 0.0
+        "projection_capture_rate": (
+            rl_reachable_oracle_return / selector_oracle_return
+            if projection_capture_status == "ready" and selector_oracle_return > 0.0
             else None
         ),
-        "capture_rate_semantics": "actual_formal_selected_symbols_fixed_hold_div_oracle",
+        "rl_selection_capture_rate": (
+            rl_selected_fixed_return / rl_reachable_oracle_return
+            if rl_selection_capture_status == "ready" and rl_reachable_oracle_return > 0.0
+            else None
+        ),
+        "total_capture_rate": (
+            rl_selected_fixed_return / selector_oracle_return
+            if projection_capture_status == "ready"
+            and rl_selection_capture_status == "ready"
+            and selector_oracle_return > 0.0
+            else None
+        ),
+        "capture_rate_semantics": {
+            "projection_capture_rate": (
+                "rl_reachable_boundary_div_selector_boundary;"
+                "hindsight_opportunity_coverage_only_not_projection_quality"
+            ),
+            "rl_selection_capture_rate": (
+                "rl_serving_positive_target_symbols_fixed_hold_div_rl_reachable_boundary"
+            ),
+            "total_capture_rate": (
+                "rl_serving_positive_target_symbols_fixed_hold_div_selector_boundary"
+            ),
+        },
         "fixed_hold_deployment": {
-            "avg_invested_ratio": formal_selected_avg_invested,
-            "trade_count": formal_selected_trade_count,
+            "avg_invested_ratio": rl_selected_avg_invested,
+            "trade_count": rl_selected_trade_count,
         },
         "downstream_dynamic_attribution": {
             "status": "not_evaluated_by_opportunity_boundary",
@@ -705,26 +848,20 @@ def generate_candidate_opportunity_boundary_report(
                 "本地意图影子观察请使用 run_fair25d_local_intent_shadow_attribution.py。"
             ),
         },
-        "position_limit_alignment": {
-            "status": "ok",
-            "seat_account_scale_min": min(seat_scales),
-            "seat_account_scale_max": max(seat_scales),
-            "seat_account_scale_sources": seat_scale_sources,
-            "semantics": (
-                "fixed_hold_oracle_and_formal_selected_use_same_per_seat_account_limits;"
-                "new_positions_require_executable_one_lot_target"
-            ),
-        },
         "evaluation_failures": {
-            "oracle": oracle_failure or None,
-            "formal_selected_fixed_hold": formal_selected_fixed_failure or None,
+            "selector_opportunity_boundary": selector_oracle_failure or None,
+            "rl_reachable_opportunity_boundary": rl_reachable_oracle_failure or None,
+            "rl_selected_fixed_hold": rl_selected_fixed_failure or None,
         },
-        "selected_row_count": len(selected_rows),
-        "selected_rows_sample": selected_rows[:30],
+        "selector_selected_row_count": len(selector_selected_rows),
+        "selector_selected_rows_sample": selector_selected_rows[:30],
+        "rl_reachable_selected_row_count": len(rl_reachable_selected_rows),
+        "rl_reachable_selected_rows_sample": rl_reachable_selected_rows[:30],
         "evaluation_window_start": f"{run_days[0][:4]}-{run_days[0][4:6]}-{run_days[0][6:]}",
         "evaluation_window_end": f"{run_days[-1][:4]}-{run_days[-1][4:6]}-{run_days[-1][6:]}",
-        "oracle_plan_root": oracle_plan_root.as_posix(),
-        "formal_selected_fixed_hold_root": formal_selected_fixed_root.as_posix(),
+        "selector_oracle_plan_root": selector_oracle_plan_root.as_posix(),
+        "rl_reachable_oracle_plan_root": rl_reachable_oracle_plan_root.as_posix(),
+        "rl_selected_fixed_hold_root": rl_selected_fixed_root.as_posix(),
     }
     _write_json(research_root / "summary.json", report)
     return report
@@ -805,13 +942,14 @@ def generate_current_fair25d_opportunity_boundary_bundle(
             signal_window_start=window_start,
             signal_window_end=window_end,
             holding_days=int(holding_days),
-            initial_capital=200000.0,
+            initial_capital=_CURRENT_FAIR25D_OPPORTUNITY_SEAT_INITIAL_CAPITAL,
             min_signal_days=max(1, 25 - int(holding_days)),
             candidate_snapshot_root=selector_snapshot_root,
         )
         result = _dict(boundary.get("result"))
-        oracle = _dict(result.get("oracle"))
-        fixed_hold = _dict(result.get("formal_selected_fixed_hold"))
+        selector_boundary = _dict(result.get("selector_opportunity_boundary"))
+        rl_reachable_boundary = _dict(result.get("rl_reachable_opportunity_boundary"))
+        fixed_hold = _dict(result.get("rl_selected_fixed_hold"))
         coverage = _dict(boundary.get("coverage"))
         status = str(boundary.get("status") or "missing")
         if status != "ready":
@@ -825,11 +963,29 @@ def generate_current_fair25d_opportunity_boundary_bundle(
             "signal_days_total": int(
                 _float(coverage.get("signal_days_total"), default=0.0)
             ),
-            "opportunity_boundary_total_return": oracle.get("total_return"),
-            "opportunity_boundary_max_drawdown": oracle.get("max_drawdown"),
-            "formal_selected_fixed_hold_total_return": fixed_hold.get("total_return"),
-            "formal_selected_fixed_hold_max_drawdown": fixed_hold.get("max_drawdown"),
-            "formal_selected_fixed_hold_capture_rate": result.get("capture_rate"),
+            "selector_opportunity_boundary_total_return": selector_boundary.get(
+                "total_return"
+            ),
+            "selector_opportunity_boundary_max_drawdown": selector_boundary.get(
+                "max_drawdown"
+            ),
+            "selector_opportunity_boundary_average_invested_ratio": (
+                _average_invested_ratio(selector_boundary)
+            ),
+            "rl_reachable_opportunity_boundary_total_return": rl_reachable_boundary.get(
+                "total_return"
+            ),
+            "rl_reachable_opportunity_boundary_max_drawdown": rl_reachable_boundary.get(
+                "max_drawdown"
+            ),
+            "rl_reachable_opportunity_boundary_average_invested_ratio": (
+                _average_invested_ratio(rl_reachable_boundary)
+            ),
+            "rl_selected_fixed_hold_total_return": fixed_hold.get("total_return"),
+            "rl_selected_fixed_hold_max_drawdown": fixed_hold.get("max_drawdown"),
+            "projection_capture_rate": result.get("projection_capture_rate"),
+            "rl_selection_capture_rate": result.get("rl_selection_capture_rate"),
+            "total_capture_rate": result.get("total_capture_rate"),
             "summary_path": (
                 artifact_root
                 / f"{trader}_{window_start.replace('-', '')}_{window_end.replace('-', '')}_h{int(holding_days)}"
@@ -838,7 +994,7 @@ def generate_current_fair25d_opportunity_boundary_bundle(
         }
 
     bundle: JsonDict = {
-        "schema_version": "current_fair25d_opportunity_boundary_bundle_v1",
+        "schema_version": "current_fair25d_opportunity_boundary_bundle_v3",
         "generated_at": _utc_now_iso(),
         "read_only": True,
         "research_only": True,
@@ -849,8 +1005,11 @@ def generate_current_fair25d_opportunity_boundary_bundle(
             "plan_root": plan_root.as_posix(),
             "selector_snapshot_root": selector_snapshot_root.as_posix(),
             "alignment_mode": "formal-current",
-            "initial_capital": 200000.0,
-            "evaluation_seat_allocation_mode": "equal_seat",
+            "source_fair25d_initial_capital": 200000.0,
+            "source_evaluation_seat_allocation_mode": "equal_seat",
+            "opportunity_standard_seat_initial_capital": (
+                _CURRENT_FAIR25D_OPPORTUNITY_SEAT_INITIAL_CAPITAL
+            ),
         },
         "window": {
             "window_start": window_start,
@@ -859,14 +1018,27 @@ def generate_current_fair25d_opportunity_boundary_bundle(
             "opportunity_holding_days": int(holding_days),
         },
         "semantics": {
-            "name": "候选机会边界（事后）",
-            "description": (
-                "仅在每日真实 RL 可见候选槽位内使用未来 H5 费后收益排序，"
-                "用于判断候选池是否存在可捕获机会；不可视为可交易策略或晋级证据。"
+            "name": "选股机会与 RL 可达机会边界（事后）",
+            "selector_opportunity_description": (
+                "仅在每日该 trader 真实 selector 排名输出内使用未来 H5 费后收益排序，"
+                "回答候选集合是否曾包含可赚钱机会；不证明当时 selector 分数能够识别赢家。"
             ),
-            "formal_selected_fixed_hold_role": (
-                "用同一固定 H5 和仓位约束衡量实际正式入选股票是否捕获候选机会，"
-                "不替代动态 formal fair25d。"
+            "rl_reachable_opportunity_description": (
+                "仅在同日 RL 实际 observation slots 内使用相同 H5、仓位和执行约束，"
+                "回答 selector 机会有多少真正进入模型可行动范围。"
+            ),
+            "rl_selected_fixed_hold_role": (
+                "用同一固定 H5 和仓位约束衡量正式 RL serving 的正目标股票是否捕获"
+                " RL 可达机会；只评价选股，不等同 RAW 或 formal 动态策略。"
+            ),
+            "capital_role": (
+                "每个 trader 使用独立5万元标准席位账户，保留正式单票、总敞口、"
+                "最多下单数、一手、费用和滑点约束；20万元 equal-seat fair25d"
+                " 只提供同源冻结身份，不读取生产动态仲裁权重。"
+            ),
+            "must_not_read_as": (
+                "可交易策略、RL可学习收益目标、投影质量、扩槽依据、"
+                "正式模型晋级或资金调整依据"
             ),
         },
         "by_trader": by_trader,
