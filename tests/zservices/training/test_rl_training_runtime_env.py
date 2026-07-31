@@ -390,6 +390,58 @@ def test_seat_portfolio_env_reports_reward_candidate_shaping_details() -> None:
     assert float(reward2) != 0.0
 
 
+def test_reward_candidate_strict_peak_maturity_skips_incomplete_weighted_horizons() -> None:
+    def _lookup_future_price_fn(
+        *, symbol: str, current_step: int, horizon_days: int
+    ) -> float | None:
+        del symbol, current_step
+        return {5: 12.0, 10: 11.0}.get(horizon_days)
+
+    views = [
+        {
+            "symbol": "000001.SZ",
+            "shares": 100.0,
+            "current_price": 10.0,
+            "pnl_ratio": 0.10,
+            "take_profit_progress_ratio": 0.5,
+        }
+    ]
+    base_config = {
+        "enabled": True,
+        "multi_horizon_return_weights": {"h5": 0.25, "h10": 0.60, "h20": 0.15},
+        "retrace_penalty_coef": 0.34,
+        "extension_gate": {
+            "min_unrealized_pnl_ratio": 0.0,
+            "min_take_profit_progress_ratio": 0.0,
+            "max_retrace_from_peak_ratio": 1.0,
+            "bonus": 0.01,
+        },
+    }
+    legacy = build_reward_candidate_shaping(
+        reward_shaping_config=base_config,
+        current_step=0,
+        symbol_views=views,
+        lookup_future_price_fn=_lookup_future_price_fn,
+    )
+    strict_config = dict(base_config)
+    strict_config["future_peak_maturity_mode"] = "strict_weighted_horizons_v1"
+    strict = build_reward_candidate_shaping(
+        reward_shaping_config=strict_config,
+        current_step=0,
+        symbol_views=views,
+        lookup_future_price_fn=_lookup_future_price_fn,
+    )
+
+    legacy_row = _as_dict(_as_list(legacy["per_symbol"])[0])
+    strict_row = _as_dict(_as_list(strict["per_symbol"])[0])
+    assert legacy_row["peak_retrace_maturity_status"] == "mature"
+    assert _as_float(legacy_row["retrace_penalty"]) > 0.0
+    assert strict_row["peak_retrace_maturity_status"] == "insufficient_future_horizon"
+    assert strict_row["peak_retrace_missing_horizons"] == ["h20"]
+    assert _as_float(strict_row["retrace_penalty"]) == 0.0
+    assert _as_float(strict_row["extension_bonus"]) == 0.0
+
+
 def test_eval_reward_decomposition_reports_early_peak_event_facts() -> None:
     from zservices.training.rl_training_runtime_eval import (
         _build_eval_reward_step_decomposition,

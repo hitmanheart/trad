@@ -153,7 +153,7 @@ def _restore_training_signal_handlers(previous: list[tuple[int, Any]]) -> None:
 _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _OPTIMIZATION_LANES = {"baseline", "algo_tune", "reward_candidate"}
 _FORMALIZED_REWARD_CANDIDATE_PACK_IDS = {
-    "stable_reward_regression_v2",
+    "stable_short_horizon_capture_candidate_v1",
     "trend_reward_regression_v1_1",
     "opportunistic_reward_regression_v2a1",
     "explorer_reward_regression_v1_2",
@@ -1375,8 +1375,10 @@ def _build_trader_plan_context(
                 coef = float(max(0.0, min(0.05, coef)))
                 meta["invalid_action_penalty"] = float(coef)
                 meta.setdefault("invalid_action_penalty_note", "overridden_by_cli_smoke")
-        meta["max_broad_symbols"] = min(int(meta.get("max_broad_symbols", 20)), 20)
-        meta["max_fine_symbols"] = min(int(meta.get("max_fine_symbols", 20)), 20)
+        for field in ("max_broad_symbols", "max_fine_symbols"):
+            if str(meta.get(f"{field}_source") or "") == "cli_explicit_override":
+                continue
+            meta[field] = min(int(meta.get(field, 20)), 20)
         meta["window_size"] = 20
         meta["min_rows_required"] = 30
 

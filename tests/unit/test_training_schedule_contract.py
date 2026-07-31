@@ -115,7 +115,7 @@ def test_regular_schedule_uses_approved_reward_candidate_packs_for_all_four_trad
     schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
 
     expected = {
-        "stable": "stable_reward_regression_v2",
+        "stable": "stable_short_horizon_capture_candidate_v1",
         "trend": "trend_reward_regression_v1_1",
         "opportunistic": "opportunistic_reward_regression_v2a1",
         "explorer": "explorer_reward_regression_v1_2",
@@ -125,6 +125,38 @@ def test_regular_schedule_uses_approved_reward_candidate_packs_for_all_four_trad
         assert isinstance(node, dict)
         assert str(node.get("optimization_lane") or "") == "reward_candidate"
         assert str(node.get("optimization_pack_id") or "") == pack_id
+
+
+def test_explorer_schedule_keeps_current_incumbent_style_controls() -> None:
+    schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
+
+    explorer = schedule.get("explorer") if isinstance(schedule, dict) else {}
+    assert isinstance(explorer, dict)
+    assert int(explorer.get("preferred_holding_count_min") or 0) == 6
+    assert int(explorer.get("preferred_holding_count_max") or 0) == 7
+    assert float(explorer.get("risk_pressure_reward_scale") or 0.0) == 0.0
+    assert float(explorer.get("fine_selection_priority_ratio") or 0.0) == 0.3
+
+
+def test_stable_schedule_keeps_current_incumbent_reward_controls() -> None:
+    schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
+
+    stable = schedule.get("stable") if isinstance(schedule, dict) else {}
+    assert isinstance(stable, dict)
+    reward = _require_object(stable.get("reward_shaping_config"))
+    assert set(reward) == {
+        "enabled",
+        "multi_horizon_return_weights",
+        "retrace_penalty_coef",
+        "extension_gate",
+        "early_peak_decay_guard",
+    }
+    assert reward["multi_horizon_return_weights"] == {
+        "h5": 0.20,
+        "h10": 0.50,
+        "h20": 0.30,
+        "h60": 0.0,
+    }
 
 
 def test_regular_schedule_duplicate_pack_fields_match_runtime_pack_values() -> None:
@@ -162,13 +194,19 @@ def test_regular_schedule_reward_reversal_penalty_keys_are_consumed_by_helper() 
     schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
 
     supported_reversal_keys = {"false_repair_penalty", "false_breakout_penalty"}
+    expected_reversal_keys = {
+        "stable": set(),
+        "trend": {"false_breakout_penalty"},
+        "opportunistic": {"false_breakout_penalty"},
+        "explorer": {"false_repair_penalty"},
+    }
     for trader in ("stable", "trend", "opportunistic", "explorer"):
         node = schedule.get(trader) if isinstance(schedule, dict) else {}
         assert isinstance(node, dict)
         reward_cfg = node.get("reward_shaping_config")
         assert isinstance(reward_cfg, dict)
         present = supported_reversal_keys.intersection(reward_cfg)
-        assert len(present) == 1, f"{trader} must configure exactly one supported reversal penalty key"
+        assert present == expected_reversal_keys[trader]
 
     explorer_cfg = schedule["explorer"]["reward_shaping_config"]
 

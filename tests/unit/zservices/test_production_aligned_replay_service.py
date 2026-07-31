@@ -630,7 +630,7 @@ def test_production_aligned_replay_rebuild_all_without_resume_rejects_existing_f
     monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "runtime" / "history")
 
     request_payload = {
-        **asdict(
+        **svc.asdict(
             svc.ProductionAlignedReplayRequest(
                 start_date="2026-01-05",
                 end_date="2026-01-05",

@@ -400,7 +400,7 @@ def test_training_entry_no_longer_accepts_sac_candidate_lane() -> None:
 def test_default_training_schedule_keeps_four_traders_on_continuous_mainline() -> None:
     obj = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
     approved_reward_packs = {
-        "stable": "stable_reward_regression_v2",
+        "stable": "stable_short_horizon_capture_candidate_v1",
         "trend": "trend_reward_regression_v1_1",
         "opportunistic": "opportunistic_reward_regression_v2a1",
         "explorer": "explorer_reward_regression_v1_2",

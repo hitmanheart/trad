@@ -23,7 +23,7 @@ def test_build_reward_candidate_pack_summary_marks_formalized_pack_as_formal_def
     out = _build_reward_candidate_pack_summary(
         manifest_meta={
             "optimization_lane": "reward_candidate",
-            "optimization_pack_id": "stable_reward_regression_v2",
+            "optimization_pack_id": "stable_short_horizon_capture_candidate_v1",
             "compare_baseline_run_id": "rl_stable_baseline_001",
         },
         trader_type="stable",
@@ -31,7 +31,7 @@ def test_build_reward_candidate_pack_summary_marks_formalized_pack_as_formal_def
 
     assert out is not None
     assert out["status"] == "formalized_default_pack"
-    assert out["pack_id"] == "stable_reward_regression_v2"
+    assert out["pack_id"] == "stable_short_horizon_capture_candidate_v1"
     assert "已批准并并入正式默认训练入口" in str(out["summary_line"])
 
 

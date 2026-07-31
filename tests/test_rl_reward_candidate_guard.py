@@ -98,7 +98,7 @@ def test_formalized_reward_candidate_pack_allows_formal_run() -> None:
     sched = {
         "stable": {
             "optimization_lane": "reward_candidate",
-            "optimization_pack_id": "stable_reward_regression_v2",
+            "optimization_pack_id": "stable_short_horizon_capture_candidate_v1",
         },
         "trend": {
             "optimization_lane": "reward_candidate",
@@ -140,6 +140,27 @@ def test_non_formalized_reward_candidate_pack_still_requires_regression() -> Non
         assert "reward_candidate_requires_regression_mode" in str(exc)
     else:
         raise AssertionError("non-formalized reward_candidate pack should remain blocked")
+
+
+def test_retired_stable_v2_cannot_run_as_regular_formal_continuation() -> None:
+    module = _load_runner_module()
+    sched = {
+        "stable": {
+            "optimization_lane": "reward_candidate",
+            "optimization_pack_id": "stable_reward_regression_v2",
+        }
+    }
+    try:
+        module._validate_selected_schedule_entries_for_mode(
+            sched=sched,
+            traders=["stable"],
+            mode="formal",
+            dry_run=False,
+        )
+    except ValueError as exc:
+        assert "reward_candidate_requires_regression_mode" in str(exc)
+    else:
+        raise AssertionError("retired stable v2 must not remain a formal continuation pack")
 
 
 def test_trend_continuity_reward_candidate_still_requires_regression() -> None:
@@ -262,6 +283,48 @@ def test_opportunistic_position_weighted_reward_candidate_still_requires_regress
         assert "reward_candidate_requires_regression_mode" in str(exc)
     else:
         raise AssertionError("position-weighted reward_candidate should remain regression-only")
+
+
+def test_opportunistic_position_weighted_guard_scale_candidate_rejects_direct_formal() -> None:
+    module = _load_runner_module()
+    sched = {
+        "opportunistic": {
+            "optimization_lane": "reward_candidate",
+            "optimization_pack_id": (
+                "opportunistic_position_weighted_guard_scale_candidate_v1"
+            ),
+        }
+    }
+    try:
+        module._validate_selected_schedule_entries_for_mode(
+            sched=sched,
+            traders=["opportunistic"],
+            mode="formal",
+            dry_run=False,
+        )
+    except ValueError as exc:
+        assert "reward_candidate_requires_regression_mode" in str(exc)
+    else:
+        raise AssertionError("guard-scale candidate must reject direct formal")
+
+
+def test_opportunistic_position_weighted_guard_scale_candidate_allows_smoke() -> None:
+    module = _load_runner_module()
+    sched = {
+        "opportunistic": {
+            "optimization_lane": "reward_candidate",
+            "optimization_pack_id": (
+                "opportunistic_position_weighted_guard_scale_candidate_v1"
+            ),
+        }
+    }
+
+    module._validate_selected_schedule_entries_for_mode(
+        sched=sched,
+        traders=["opportunistic"],
+        mode="smoke",
+        dry_run=False,
+    )
 
 
 def test_opportunistic_future_peak_guard_off_candidate_rejects_direct_formal() -> None:

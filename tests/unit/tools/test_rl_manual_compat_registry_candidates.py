@@ -116,7 +116,7 @@ def test_build_high_budget_inner_training_command_keeps_formal_for_formalized_re
         derived_schedule={
             "stable": {
                 "optimization_lane": "reward_candidate",
-                "optimization_pack_id": "stable_reward_regression_v2",
+                "optimization_pack_id": "stable_short_horizon_capture_candidate_v1",
             },
             "opportunistic": {
                 "optimization_lane": "reward_candidate",

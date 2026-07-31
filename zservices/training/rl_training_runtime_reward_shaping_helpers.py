@@ -145,6 +145,17 @@ def build_reward_candidate_shaping(
             "unsupported_future_horizon_maturity_mode:"
             f"{future_horizon_maturity_mode or 'missing'}"
         )
+    future_peak_maturity_mode = str(
+        cfg.get("future_peak_maturity_mode") or "legacy_available_v1"
+    ).strip()
+    if future_peak_maturity_mode not in {
+        "legacy_available_v1",
+        "strict_weighted_horizons_v1",
+    }:
+        raise ValueError(
+            "unsupported_future_peak_maturity_mode:"
+            f"{future_peak_maturity_mode or 'missing'}"
+        )
     retrace_penalty_coef = float(max(0.0, _float_or_zero(cfg.get("retrace_penalty_coef"))))
     extension_gate = _dict_or_empty(cfg.get("extension_gate"))
     early_peak_decay_guard = _dict_or_empty(cfg.get("early_peak_decay_guard"))
@@ -264,11 +275,43 @@ def build_reward_candidate_shaping(
             "h60": float(effective_horizon_weights["h60"] * ret60),
         }
         weighted_return = float(sum(horizon_weighted_returns.values()))
-        future_candidates = [
-            float(x)
-            for x in (future_5, future_10, future_20, future_60)
-            if isinstance(x, (int, float)) and float(x) > 0.0
+        future_price_by_horizon = {
+            "h5": future_5,
+            "h10": future_10,
+            "h20": future_20,
+            "h60": future_60,
+        }
+        weighted_horizons = [
+            horizon
+            for horizon, configured_weight in active_horizon_weights.items()
+            if float(configured_weight) > 0.0
         ]
+        peak_maturity_missing_horizons = [
+            horizon
+            for horizon in weighted_horizons
+            if not (
+                isinstance(future_price_by_horizon.get(horizon), (int, float))
+                and float(future_price_by_horizon[horizon]) > 0.0
+            )
+        ]
+        peak_retrace_mature = (
+            future_peak_maturity_mode == "legacy_available_v1"
+            or not peak_maturity_missing_horizons
+        )
+        future_candidates = (
+            [
+                float(future_price_by_horizon[horizon])
+                for horizon in (
+                    weighted_horizons
+                    if future_peak_maturity_mode == "strict_weighted_horizons_v1"
+                    else ("h5", "h10", "h20", "h60")
+                )
+                if isinstance(future_price_by_horizon.get(horizon), (int, float))
+                and float(future_price_by_horizon[horizon]) > 0.0
+            ]
+            if peak_retrace_mature
+            else []
+        )
         peak_price = max([current_price] + future_candidates) if future_candidates else current_price
         peak_pnl_ratio = float((peak_price - current_price) / current_price) if current_price > 0.0 else 0.0
         retrace_from_peak_ratio = 0.0
@@ -278,6 +321,8 @@ def build_reward_candidate_shaping(
         retrace_penalty = float(max(0.0, pnl_ratio) * retrace_from_peak_ratio * retrace_penalty_coef)
         extension_bonus = 0.0
         if (
+            peak_retrace_mature
+            and
             pnl_ratio >= _float_or_zero(extension_gate.get("min_unrealized_pnl_ratio"))
             and take_profit_progress_ratio
             >= _float_or_zero(extension_gate.get("min_take_profit_progress_ratio"))
@@ -331,6 +376,11 @@ def build_reward_candidate_shaping(
                 "horizon_weights": dict(active_horizon_weights),
                 "effective_horizon_weights": dict(effective_horizon_weights),
                 "future_horizon_maturity_mode": future_horizon_maturity_mode,
+                "future_peak_maturity_mode": future_peak_maturity_mode,
+                "peak_retrace_maturity_status": (
+                    "mature" if peak_retrace_mature else "insufficient_future_horizon"
+                ),
+                "peak_retrace_missing_horizons": list(peak_maturity_missing_horizons),
                 "missing_horizons": list(missing_horizons),
                 "current_pnl_ratio": float(pnl_ratio),
                 "take_profit_progress_ratio": float(take_profit_progress_ratio),
@@ -376,6 +426,7 @@ def build_reward_candidate_shaping(
         "enabled": True,
         "pack_id": str(cfg.get("pack_id") or ""),
         "future_horizon_maturity_mode": future_horizon_maturity_mode,
+        "future_peak_maturity_mode": future_peak_maturity_mode,
         "active_symbol_count": int(active_count),
         "reward_adjustment": float(reward_adjustment),
         "components": {

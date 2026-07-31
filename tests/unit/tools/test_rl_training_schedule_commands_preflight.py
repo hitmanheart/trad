@@ -397,6 +397,28 @@ def test_build_trader_plan_context_smoke_clamps_to_small_budgets() -> None:
     assert planned["meta"]["stage2_timesteps"] == 256
 
 
+def test_build_trader_plan_context_smoke_preserves_explicit_pool_limits() -> None:
+    args = _build_args(max_broad_symbols=20, max_fine_symbols=120)
+    cfg = {"max_broad_symbols": 240, "max_fine_symbols": 360}
+
+    meta, planned, _repeat_plan = _build_trader_plan_context(
+        trader_type="stable",
+        cfg=cfg,
+        args=args,
+        mode="smoke",
+        batch_id="batch_smoke_pool_override",
+        as_of_date="2026-07-30",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["max_broad_symbols"] == 20
+    assert meta["max_fine_symbols"] == 120
+    assert meta["max_broad_symbols_source"] == "cli_explicit_override"
+    assert meta["max_fine_symbols_source"] == "cli_explicit_override"
+    assert planned["meta"]["max_fine_symbols"] == 120
+
+
 def test_build_trader_plan_context_records_explicit_formal_pool_limits() -> None:
     args = _build_args(max_broad_symbols=24, max_fine_symbols=48)
     cfg = {"max_broad_symbols": 240, "max_fine_symbols": 360}
