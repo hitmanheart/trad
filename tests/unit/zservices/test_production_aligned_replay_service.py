@@ -15,6 +15,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from tests.unit.zservices.production_aligned_replay_test_helpers import (
     write_plan_file,
     write_valid_account_snapshots,
@@ -1426,11 +1428,29 @@ def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
 
     class _DataManager:
         def get_stock_data(self, *args: object, **kwargs: object) -> pd.DataFrame:
-            return pd.DataFrame({"close": [10.0]}, index=pd.to_datetime(["2026-01-06"]))
+            return pd.DataFrame(
+                {
+                    "open": [11.0],
+                    "high": [11.2],
+                    "low": [10.8],
+                    "close": [11.0],
+                    "volume": [100000.0],
+                    "pre_close": [10.0],
+                },
+                index=pd.to_datetime(["2026-01-06"]),
+            )
 
     monkeypatch.setattr(
         "zinfra.persistence.unified_data_manager.get_unified_data_manager",
         lambda: _DataManager(),
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.get_local_unified_data_manager",
+        lambda: _DataManager(),
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.load_stk_limit_snapshot",
+        lambda _day: {"000001.SZ": {"up_limit": 12.0, "down_limit": 8.0}},
     )
     seed_root = tmp_path / "research_accounts" / "cash_200000_seed"
     seed_history = seed_root / "account_snapshot_history"
@@ -1515,7 +1535,7 @@ def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
 
     assert summary["appended_fill_count"] == 1
     assert summary["blocked_buy_count"] == 0
-    assert float(account_config["cash"]) == 189990.0
+    assert float(account_config["cash"]) == pytest.approx(188996.4797)
     assert account_config["account_recovery_evidence_history_dir"] == str(
         rolling_root / "account_snapshot_history"
     ).replace("\\", "/")
@@ -1527,6 +1547,15 @@ def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
     assert float(stable_position["shares_total"]) == 1000.0
     assert float(stable_position["sellable_shares"]) == 0.0
     assert float(stable_position["locked_shares_today"]) == 1000.0
+    events = [
+        json.loads(line)
+        for line in (rolling_root / "account_events.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    fill_payload = _require_json_dict(events[-1]["payload"])
+    assert float(fill_payload["planned_price"]) == 10.0
+    assert float(fill_payload["price"]) == pytest.approx(11.0022)
+    assert float(fill_payload["fees_total"]) == pytest.approx(1.3203)
 
     resumed_config, resumed_summary = append_prior_plan_fills_and_build_next_account_config(
         account_root=rolling_root,
@@ -1537,7 +1566,7 @@ def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
     )
 
     assert resumed_summary["appended_fill_count"] == 1
-    assert float(resumed_config["cash"]) == 189990.0
+    assert float(resumed_config["cash"]) == pytest.approx(188996.4797)
     resumed_positions = _require_json_dict(resumed_config["positions"])
     assert float(_require_json_dict(resumed_positions["000001.SZ"])["shares"]) == 1000.0
 
@@ -1556,12 +1585,23 @@ def test_rolling_research_account_cannot_sell_another_seat_position(
     class _DataManager:
         def get_stock_data(self, *args: object, **kwargs: object) -> pd.DataFrame:
             return pd.DataFrame(
-                {"close": [10.0, 10.0]},
+                {
+                    "open": [10.0, 10.0],
+                    "high": [10.2, 10.2],
+                    "low": [9.8, 9.8],
+                    "close": [10.0, 10.0],
+                    "volume": [100000.0, 100000.0],
+                    "pre_close": [10.0, 10.0],
+                },
                 index=pd.to_datetime(["2026-01-06", "2026-01-07"]),
             )
 
     monkeypatch.setattr(
         "zinfra.persistence.unified_data_manager.get_unified_data_manager",
+        lambda: _DataManager(),
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.get_local_unified_data_manager",
         lambda: _DataManager(),
     )
     seed_root = tmp_path / "research_accounts" / "cash_200000_seed"
@@ -1638,12 +1678,13 @@ def test_rolling_research_account_cannot_sell_another_seat_position(
         trader_types=["stable"],
     )
 
-    assert summary["appended_fill_count"] == 1
+    assert summary["appended_fill_count"] == 0
+    assert summary["skipped_sell_count"] == 1
     positions = _require_json_dict(account_config["positions"])
-    assert float(_require_json_dict(positions["000001.SZ"])["shares"]) == 800.0
+    assert float(_require_json_dict(positions["000001.SZ"])["shares"]) == 1000.0
     seat_ledger = _require_json_dict(account_config["seat_ledger"])
     ledger_payload = json.loads(Path(str(seat_ledger["path"])).read_text(encoding="utf-8"))
-    assert "000001.SZ" not in ledger_payload["seats"]["stable"]["positions"]
+    assert float(ledger_payload["seats"]["stable"]["positions"]["000001.SZ"]["shares_total"]) == 200.0
     assert float(ledger_payload["seats"]["trend"]["positions"]["000001.SZ"]["shares_total"]) == 800.0
 
 

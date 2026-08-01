@@ -1222,7 +1222,8 @@ def test_default_order_builder_live_team_budget_can_apply_arbitration_weights(
                 "generated_at": "2026-04-17T00:00:00Z",
                 "as_of_date": "2026-04-17",
                 "window_end": "2026-04-17",
-                "mode": "test_apply",
+                "mode": "offline_eval_applied",
+                "execution_semantics": "named_seat_t1_open_paper_venue_v1",
                 "weights": {
                     "stable": 0.10,
                     "trend": 0.10,
@@ -1389,7 +1390,8 @@ def test_team_seat_budget_uses_arbitration_weights_by_default(tmp_path: Path) ->
                 "generated_at": "2026-07-03T00:00:00Z",
                 "as_of_date": "2026-07-03",
                 "window_end": "2026-07-03",
-                "mode": "fair25d",
+                "mode": "offline_eval_applied",
+                "execution_semantics": "named_seat_t1_open_paper_venue_v1",
                 "weights": {
                     "stable": 0.10,
                     "trend": 0.10,
@@ -1652,7 +1654,8 @@ def test_team_seat_budget_apply_uses_same_arbitration_weights_for_budget(tmp_pat
                 "generated_at": "2026-07-03T00:00:00Z",
                 "as_of_date": "2026-07-03",
                 "window_end": "2026-07-03",
-                "mode": "fair25d_apply",
+                "mode": "offline_eval_applied",
+                "execution_semantics": "named_seat_t1_open_paper_venue_v1",
                 "weights": {
                     "stable": 0.10,
                     "trend": 0.10,
@@ -1697,6 +1700,59 @@ def test_team_seat_budget_apply_uses_same_arbitration_weights_for_budget(tmp_pat
     arb = _as_dict(out.get("arbitration_weights"))
     assert str(arb.get("mode_effective")) == "apply"
     assert str(arb.get("weights_source")) == "trading_plan_arbitration_weights_last"
+
+
+def test_team_seat_budget_rejects_stale_arbitration_execution_semantics(tmp_path: Path) -> None:
+    from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
+
+    weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
+    weights_path.parent.mkdir(parents=True, exist_ok=True)
+    weights_path.write_text(
+        json.dumps(
+            {
+                "generated_at": "2026-07-03T00:00:00Z",
+                "as_of_date": "2026-07-03",
+                "window_end": "2026-07-03",
+                "mode": "offline_eval_applied",
+                "weights": {
+                    "stable": 0.10,
+                    "trend": 0.10,
+                    "opportunistic": 0.45,
+                    "explorer": 0.35,
+                },
+                "facts_only": True,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    cfg = SimpleNamespace(
+        target_gross_exposure=1.0,
+        exposure_cap=0.9,
+        max_position_size=0.3,
+        max_orders_per_trader=3,
+        arbitration_weights_last_path_override=str(weights_path.as_posix()),
+    )
+
+    out = build_team_seat_budget_snapshot(
+        as_of_date="2026-07-03",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        signals_list=[],
+        account_config={"source": "research", "total_value": 200000.0, "available_cash": 200000.0},
+        cfg=cfg,
+        account_exposure={},
+    )
+
+    arb = _as_dict(out.get("arbitration_weights"))
+    assert str(arb.get("mode_effective")) == "equal"
+    assert str(arb.get("reason")) == "arbitration_weights_execution_semantics_stale"
+    assert _as_dict(arb.get("weights_candidate")) == {
+        "stable": 0.25,
+        "trend": 0.25,
+        "opportunistic": 0.25,
+        "explorer": 0.25,
+    }
 
 
 def test_team_seat_budget_treats_blocked_arbitration_weights_as_equal_fallback(tmp_path: Path) -> None:

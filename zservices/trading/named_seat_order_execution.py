@@ -1,0 +1,360 @@
+"""
+文件路径：zservices/trading/named_seat_order_execution.py
+文件名：named_seat_order_execution.py
+文件职责：以正式 PaperTradingVenue 统一执行研究链 named-seat canonical orders，并返回可复放成交事实。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from datetime import date, datetime
+from typing import cast
+
+import pandas as pd
+
+from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
+from zcore.execution.paper_trading import PaperTradingOrder, PaperTradingVenue
+from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+NAMED_SEAT_EXECUTION_SEMANTICS = "named_seat_t1_open_paper_venue_v1"
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _list_of_dicts(value: object) -> JsonRows:
+    if not isinstance(value, list):
+        return []
+    return [dict(row) for row in value if isinstance(row, dict)]
+
+
+def _float_or_zero(value: object) -> float:
+    try:
+        return float(cast(str | int | float, value)) if value is not None else 0.0
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+
+
+def _normalise_market_frame(frame: pd.DataFrame) -> pd.DataFrame:
+    data = frame.copy()
+    if "date" in data.columns:
+        data["date"] = pd.to_datetime(data["date"], errors="coerce")
+        data = data.dropna(subset=["date"]).set_index("date")
+    elif "trade_date" in data.columns:
+        data["trade_date"] = pd.to_datetime(data["trade_date"], errors="coerce")
+        data = data.dropna(subset=["trade_date"]).set_index("trade_date")
+    elif not isinstance(data.index, pd.DatetimeIndex):
+        raise ValueError("named_seat_execution_market_date_missing")
+    data.index = pd.to_datetime(data.index, errors="coerce").normalize()
+    return data.loc[data.index.notna()].sort_index()
+
+
+def _scalar_float(row: pd.Series, key: str, *, default: float = 0.0) -> float:
+    value = row.get(key, default)
+    if isinstance(value, pd.Series):
+        value = value.iloc[0] if not value.empty else default
+    parsed = _float_or_zero(value)
+    return float(parsed if parsed > 0.0 else default)
+
+
+def _load_execution_market_context(
+    *,
+    symbols: Sequence[str],
+    plan_date: str,
+    execution_date: str,
+) -> dict[str, JsonDict]:
+    manager = get_local_unified_data_manager()
+    execution_ts = pd.Timestamp(str(execution_date)).normalize()
+    plan_ts = pd.Timestamp(str(plan_date)).normalize()
+    contexts: dict[str, JsonDict] = {}
+    for symbol in sorted({str(value).strip() for value in symbols if str(value).strip()}):
+        frame = manager.get_stock_data(
+            symbol=symbol,
+            start_date=str(plan_date),
+            end_date=str(execution_date),
+            with_indicators=False,
+        )
+        if not isinstance(frame, pd.DataFrame) or frame.empty:
+            raise ValueError(f"named_seat_execution_market_data_missing:{symbol}:{execution_date}")
+        data = _normalise_market_frame(frame)
+        if execution_ts not in data.index:
+            raise ValueError(f"named_seat_execution_open_missing:{symbol}:{execution_date}")
+        execution_row = data.loc[execution_ts]
+        if isinstance(execution_row, pd.DataFrame):
+            execution_row = execution_row.iloc[0]
+        open_price = _scalar_float(execution_row, "open")
+        if open_price <= 0.0:
+            raise ValueError(f"named_seat_execution_open_invalid:{symbol}:{execution_date}")
+        previous_close = _scalar_float(execution_row, "pre_close")
+        if previous_close <= 0.0 and plan_ts in data.index:
+            plan_row = data.loc[plan_ts]
+            if isinstance(plan_row, pd.DataFrame):
+                plan_row = plan_row.iloc[-1]
+            previous_close = _scalar_float(plan_row, "close")
+        contexts[symbol] = {
+            "symbol": symbol,
+            "open": float(open_price),
+            "high": _scalar_float(execution_row, "high", default=open_price),
+            "low": _scalar_float(execution_row, "low", default=open_price),
+            "close": _scalar_float(execution_row, "close", default=open_price),
+            "volume": _scalar_float(execution_row, "volume", default=0.0),
+            "previous_close": float(previous_close),
+        }
+    return contexts
+
+
+def _seed_venue_from_snapshot(
+    *,
+    seat_id: str,
+    snapshot: Mapping[str, object],
+    commission: float,
+    slippage: float,
+) -> PaperTradingVenue:
+    seat_cash = _dict_or_empty(snapshot.get("seat_cash_by_id"))
+    cash = _float_or_zero(seat_cash.get(str(seat_id)))
+    venue = PaperTradingVenue(
+        name=f"named_seat_replay:{seat_id}",
+        config={
+            "initial_capital": float(cash),
+            "fee": {"model": "ConstantFeeModel", "params": {"fee_rate": float(commission)}},
+            "slippage": {
+                "model": "ConstantSlippageModel",
+                "params": {"slippage_bps": float(slippage) * 10000.0},
+            },
+        },
+    )
+    venue.portfolio.set_cash(float(cash))
+    for symbol, position_raw in _dict_or_empty(snapshot.get("positions")).items():
+        position = _dict_or_empty(position_raw)
+        for holding in _list_of_dicts(position.get("seat_holdings")):
+            holding_seat = str(holding.get("seat_id") or holding.get("owner_trader") or "").strip()
+            if holding_seat != str(seat_id):
+                continue
+            lots = _list_of_dicts(holding.get("purchase_lots"))
+            shares_total = _float_or_zero(holding.get("shares_total"))
+            if shares_total > 0.0 and not lots:
+                raise ValueError(f"named_seat_execution_purchase_lots_missing:{seat_id}:{symbol}")
+            seeded = 0.0
+            for lot in lots:
+                quantity = _float_or_zero(lot.get("quantity"))
+                cost_price = _float_or_zero(lot.get("cost_price"))
+                buy_date_text = str(lot.get("buy_date") or "").strip()
+                if quantity <= 0.0 or cost_price <= 0.0 or not buy_date_text:
+                    raise ValueError(f"named_seat_execution_purchase_lot_invalid:{seat_id}:{symbol}")
+                try:
+                    purchase_date = date.fromisoformat(buy_date_text[:10])
+                except ValueError as exc:
+                    raise ValueError(
+                        f"named_seat_execution_purchase_lot_date_invalid:{seat_id}:{symbol}"
+                    ) from exc
+                venue.portfolio.add_position_lot(
+                    asset_id=str(symbol),
+                    quantity=float(quantity),
+                    cost_price=float(cost_price),
+                    purchase_date=purchase_date,
+                )
+                seeded += float(quantity)
+            if abs(float(seeded) - float(shares_total)) > 1e-6:
+                raise ValueError(f"named_seat_execution_purchase_lot_quantity_mismatch:{seat_id}:{symbol}")
+    return venue
+
+
+def _build_account_state(
+    *,
+    venues: Mapping[str, PaperTradingVenue],
+    execution_date: str,
+) -> JsonDict:
+    positions: JsonDict = {}
+    seat_cash_by_id: dict[str, float] = {}
+    for seat_id, venue in sorted(venues.items()):
+        seat_cash_by_id[str(seat_id)] = float(venue.portfolio.get_cash())
+        for symbol, lots in sorted(venue.portfolio.positions.items()):
+            purchase_lots: JsonRows = []
+            total_quantity = 0.0
+            total_cost = 0.0
+            sellable = 0.0
+            locked = 0.0
+            for lot in lots:
+                quantity = float(lot.quantity)
+                if quantity <= 0.0:
+                    continue
+                total_quantity += quantity
+                total_cost += quantity * float(lot.cost_price)
+                if lot.purchase_date < date.fromisoformat(str(execution_date)):
+                    sellable += quantity
+                else:
+                    locked += quantity
+                purchase_lots.append(
+                    {
+                        "owner_trader": str(seat_id),
+                        "seat_id": str(seat_id),
+                        "quantity": float(quantity),
+                        "cost_price": float(lot.cost_price),
+                        "buy_date": str(lot.purchase_date.isoformat()),
+                    }
+                )
+            if total_quantity <= 0.0:
+                continue
+            position = _dict_or_empty(positions.get(str(symbol)))
+            holdings = _list_of_dicts(position.get("seat_holdings"))
+            holdings.append(
+                {
+                    "owner_trader": str(seat_id),
+                    "seat_id": str(seat_id),
+                    "shares_total": float(total_quantity),
+                    "sellable_shares": float(sellable),
+                    "locked_shares_today": float(locked),
+                    "avg_cost": float(total_cost / total_quantity),
+                    "purchase_lots": purchase_lots,
+                }
+            )
+            aggregate_shares = _float_or_zero(position.get("shares")) + total_quantity
+            aggregate_cost = _float_or_zero(position.get("cost_price")) * _float_or_zero(
+                position.get("shares")
+            ) + total_cost
+            positions[str(symbol)] = {
+                "shares": float(aggregate_shares),
+                "cost_price": float(aggregate_cost / aggregate_shares),
+                "seat_holdings": holdings,
+            }
+    return {
+        "as_of_date": str(execution_date),
+        "seat_cash_by_id": seat_cash_by_id,
+        "positions": positions,
+    }
+
+
+def execute_named_seat_orders_at_open(
+    *,
+    prior_snapshot: Mapping[str, object],
+    orders: Sequence[Mapping[str, object]],
+    plan_date: str,
+    execution_date: str,
+    commission: float,
+    slippage: float,
+) -> JsonDict:
+    """Execute plan-day quantities at the next trading day's real open via PaperTradingVenue."""
+    parsed_orders: JsonRows = []
+    for index, row_raw in enumerate(orders):
+        row = dict(row_raw)
+        symbol = str(row.get("symbol") or row.get("asset_id") or "").strip()
+        side = str(row.get("action") or row.get("action_type") or row.get("side") or "").strip().lower()
+        seat_id = str(row.get("seat_id") or row.get("owner_trader") or "").strip()
+        quantity = _float_or_zero(row.get("quantity"))
+        if not symbol or side not in {"buy", "sell"} or not seat_id or quantity <= 0.0:
+            continue
+        parsed_orders.append(
+            {
+                **row,
+                "symbol": symbol,
+                "side": side,
+                "seat_id": seat_id,
+                "owner_trader": str(row.get("owner_trader") or seat_id),
+                "quantity": float(quantity),
+                "source_index": int(index),
+            }
+        )
+
+    seat_cash = _dict_or_empty(prior_snapshot.get("seat_cash_by_id"))
+    seat_ids = sorted(
+        {str(value).strip() for value in seat_cash if str(value).strip()}
+        | {str(row.get("seat_id") or "").strip() for row in parsed_orders}
+    )
+    venues = {
+        seat_id: _seed_venue_from_snapshot(
+            seat_id=seat_id,
+            snapshot=prior_snapshot,
+            commission=float(commission),
+            slippage=float(slippage),
+        )
+        for seat_id in seat_ids
+    }
+    market_context = _load_execution_market_context(
+        symbols=[str(row.get("symbol") or "") for row in parsed_orders],
+        plan_date=str(plan_date),
+        execution_date=str(execution_date),
+    )
+    yyyymmdd = str(execution_date).replace("-", "")
+    limits = load_stk_limit_snapshot(yyyymmdd)
+    suspended = load_suspend_snapshot(yyyymmdd)
+    execution_time = datetime.fromisoformat(f"{execution_date}T09:30:00")
+    fills: JsonRows = []
+    order_results: JsonRows = []
+
+    for seat_id, venue in venues.items():
+        venue.set_time(execution_time)
+        venue.set_previous_close_prices(
+            {
+                symbol: _float_or_zero(context.get("previous_close"))
+                for symbol, context in market_context.items()
+                if _float_or_zero(context.get("previous_close")) > 0.0
+            }
+        )
+        venue.update_price_limits(limits)
+        venue.update_suspended_stocks(suspended)
+        for row in [item for item in parsed_orders if str(item.get("seat_id")) == seat_id]:
+            symbol = str(row.get("symbol"))
+            context = _dict_or_empty(market_context.get(symbol))
+            venue.update_market_data(context)
+            source_index = int(_float_or_zero(row.get("source_index")))
+            order_id = f"named_seat_{execution_date}_{seat_id}_{source_index}_{symbol}_{row.get('side')}"
+            order = PaperTradingOrder(
+                asset_id=symbol,
+                quantity=_float_or_zero(row.get("quantity")),
+                limit_price=_float_or_zero(context.get("open")),
+                order_type="limit",
+                side=str(row.get("side")),
+                timestamp=execution_time,
+                order_id=order_id,
+                tags={
+                    "source": "named_seat_t1_open_execution_v1",
+                    "plan_date": str(plan_date),
+                    "execution_date": str(execution_date),
+                    "planned_price": _float_or_zero(row.get("price")),
+                    "owner_trader": str(row.get("owner_trader") or seat_id),
+                    "seat_id": str(seat_id),
+                },
+            )
+            venue.send_order(order)
+            order_row = order.to_dict()
+            order_row["owner_trader"] = str(row.get("owner_trader") or seat_id)
+            order_row["seat_id"] = str(seat_id)
+            order_results.append(order_row)
+            if order.executed_quantity <= 0.0:
+                continue
+            trade = venue.trades[-1]
+            fills.append(
+                {
+                    "event_id": str(order_id),
+                    "symbol": symbol,
+                    "side": str(row.get("side")),
+                    "quantity": float(order.executed_quantity),
+                    "price": float(order.executed_price),
+                    "fees_total": float(order.fee),
+                    "slippage": float(trade.slippage),
+                    "owner_trader": str(row.get("owner_trader") or seat_id),
+                    "seat_id": str(seat_id),
+                    "policy_scope": "seat",
+                    "execution_time": execution_time.isoformat(),
+                    "planned_price": _float_or_zero(row.get("price")),
+                }
+            )
+
+    return {
+        "status": "ok",
+        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+        "plan_date": str(plan_date),
+        "execution_date": str(execution_date),
+        "commission": float(commission),
+        "slippage": float(slippage),
+        "fills": fills,
+        "orders": order_results,
+        "account_state": _build_account_state(venues=venues, execution_date=str(execution_date)),
+        "facts_only": True,
+    }
+
+
+__all__ = ["NAMED_SEAT_EXECUTION_SEMANTICS", "execute_named_seat_orders_at_open"]

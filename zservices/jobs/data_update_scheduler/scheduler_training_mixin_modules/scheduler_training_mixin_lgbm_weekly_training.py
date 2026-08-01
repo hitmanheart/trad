@@ -418,6 +418,18 @@ def _manifest_has_required_feature_warmup(manifest: Mapping[str, object]) -> boo
     return _int_metadata_or_default(snapshot.get("feature_warmup_trading_days"), 0) >= 80
 
 
+def _manifest_has_required_market_env_bindings(manifest: Mapping[str, object]) -> bool:
+    for model in _as_list(manifest.get("models")):
+        if not isinstance(model, dict) or not bool(model.get("success")):
+            continue
+        feature_cols = [str(value) for value in _as_list(model.get("effective_feature_cols"))]
+        if any(value.startswith("market_env_") for value in feature_cols) and not str(
+            model.get("market_env_model_version_id") or ""
+        ).strip():
+            return False
+    return True
+
+
 def _reconcile_trad_data_asset_index_best_effort() -> JsonDict:
     try:
         from zservices.data.trad_data_asset_index.index_service import (
@@ -593,7 +605,9 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
             and str(previous_oos_evidence.get("maturity_partitioning") or "") == "per_trader_v1"
         )
         reused_completed_training = bool(
-            reused_oos_evidence and _manifest_has_required_feature_warmup(previous_manifest)
+            reused_oos_evidence
+            and _manifest_has_required_feature_warmup(previous_manifest)
+            and _manifest_has_required_market_env_bindings(previous_manifest)
         )
         if reused_completed_training:
             result: JsonDict = dict(previous_manifest)
@@ -690,8 +704,12 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
             candidate_recipe["exact_split_date_ranges_by_trader"] = {
                 trader: build_post_oos_deployment_split_ranges(
                     trading_days=available_trading_days,
-                    label_lookahead_trading_days=int(deployment_lookahead_by_trader[trader]),
-                    train_window_months=int(candidate_recipe["train_window_months"]),
+                    label_lookahead_trading_days=_int_metadata_or_default(
+                        deployment_lookahead_by_trader[trader], 0
+                    ),
+                    train_window_months=_int_metadata_or_default(
+                        candidate_recipe["train_window_months"], 0
+                    ),
                 )
                 for trader in deployment_trader_scope
             }
@@ -744,6 +762,12 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
             "retry_reused_completed_training": bool(reused_completed_training),
             "stock_behavior_preflight": _as_dict(result.get("stock_behavior_preflight")),
         }
+        if prequential_oos_evidence is not None:
+            train_meta["prequential_oos_evidence"] = prequential_oos_evidence
+        # Persist the expensive deterministic stages before registry adoption.
+        # A promotion-only failure can then retry without rebuilding valid OOS
+        # and model artifacts; invalid lineage is rejected by the reuse guards.
+        task.metadata["lgbm_weekly_training"] = train_meta
         auto_promotion_meta: JsonDict | None = None
         style_fit_shadow_maintenance: JsonDict | None = None
         successful_deployment_scope_ready = int(success_trader_count) >= int(len(deployment_trader_scope))
@@ -806,8 +830,6 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
                 }
         if auto_promotion_meta is not None:
             train_meta["auto_promotion"] = auto_promotion_meta
-        if prequential_oos_evidence is not None:
-            train_meta["prequential_oos_evidence"] = prequential_oos_evidence
         style_fit_source_mode = str(train_meta.get("style_fit_source_mode") or "").strip()
         if (
             is_full_formal_scope

@@ -13,8 +13,12 @@ from typing import NoReturn
 import pytest
 
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
+from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
+    _research_fair25d_payload_has_effective_evidence,
+)
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
+from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
 
 
 def _require_mapping(value: object) -> dict[str, object]:
@@ -50,9 +54,20 @@ def _required_weight_results(*, horizon: int = 25, effective_status: str = "ok")
             "candidate": {
                 "metrics": {"success": True, "total_return": 0.01},
                 "replay_mode": "formal_current_order_based_v1",
+                "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
             },
         }
     return results
+
+
+def test_research_fair25d_effective_evidence_rejects_stale_execution_semantics() -> None:
+    payload = {"results": _required_weight_results()}
+    assert _research_fair25d_payload_has_effective_evidence(payload) is True
+
+    stable = _require_mapping(_require_mapping(payload["results"])["stable__25"])
+    _require_mapping(stable["candidate"]).pop("execution_semantics")
+
+    assert _research_fair25d_payload_has_effective_evidence(payload) is False
 
 
 def _write_research_fair25d_plan_root(*, root: Path, invalid_first_plan: bool) -> None:

@@ -1181,14 +1181,15 @@ def test_build_ssot_ranker_datasets_shared_scan_reuses_shared_loads_for_two_trad
             pd.DataFrame(
                 {
                     "market_env_probability_distribution_json": [_MARKET_ENV_PROBABILITY_JSON] * len(idx),
-                    "market_env_confidence": [0.7] * len(idx),
+                    "market_env_probability_top1": np.linspace(0.2, 0.9, len(idx)),
+                    "market_env_confidence": np.linspace(0.2, 0.9, len(idx)),
                     "market_trend_direction": ["up"] * len(idx),
                     "market_trend_strength": [0.6] * len(idx),
                     "market_volatility_state": ["low"] * len(idx),
                 },
                 index=idx.normalize(),
             ),
-            {"status": "ready"},
+            {"status": "ready", "model_version_id": "mv_test"},
         )
 
     monkeypatch.setattr(
@@ -1296,7 +1297,7 @@ def test_build_ssot_ranker_datasets_shared_scan_reuses_shared_loads_for_two_trad
         "ma_spread_5_20",
         "sector_pct_change",
         "sector_heat_strength",
-        "market_env_confidence",
+        "market_env_probability_top1",
         "amplitude_mean_20d",
     )
     cfg_stable = ds.SSOTRankerDatasetConfig(
@@ -1358,6 +1359,22 @@ def test_build_ssot_ranker_datasets_shared_scan_reuses_shared_loads_for_two_trad
     assert len(_sequence_or_empty(trend_parts_x.get("train"))) >= 1
     assert np.asarray(_sequence_or_empty(stable_parts_x.get("train"))[0]).shape[1] == len(feature_cols)
     assert np.asarray(_sequence_or_empty(trend_parts_x.get("train"))[0]).shape[1] == len(feature_cols[:-2])
+    assert stats_by_trader["stable"]["market_env_daily_facts_binding"] == {
+        "status": "ready",
+        "model_version_id": "mv_test",
+    }
+    assert stats_by_trader["trend"]["market_env_daily_facts_binding"] == {
+        "status": "ready",
+        "model_version_id": "mv_test",
+    }
+    stable_market_env_values = np.concatenate(
+        [
+            np.asarray(part)[:, feature_cols.index("market_env_probability_top1")]
+            for part in _sequence_or_empty(stable_parts_x.get("train"))
+        ]
+    )
+    assert np.isfinite(stable_market_env_values).all()
+    assert np.unique(stable_market_env_values).size > 1
     assert _FakeFinaProvider.init_count == 1
     assert _FakeSectorFeatureProvider.init_count == 1
     assert _FakeSectorFeatureProvider.summary_count == 1
@@ -1446,6 +1463,17 @@ def test_dataset_support_context_keeps_stock_behavior_when_udm_setup_fails(monke
         "zservices.providers.stock_behavior_provider.StockBehaviorProvider",
         _FakeStockBehaviorProvider,
     )
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.resolve_active_market_env_model_context",
+        lambda: {"status": "ready", "model_version_id": "market-env-v1"},
+    )
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.load_market_env_daily_facts_frame",
+        lambda **_kwargs: (
+            pd.DataFrame([{"trade_date": "2026-01-02", "market_env_probability_top1": 0.8}]),
+            {"status": "ready", "model_version_id": "market-env-v1"},
+        ),
+    )
 
     context = helpers._load_dataset_support_context(
         start_yyyymmdd="20260102",
@@ -1466,6 +1494,11 @@ def test_dataset_support_context_keeps_stock_behavior_when_udm_setup_fails(monke
 
     assert isinstance(context["stock_behavior_provider"], _FakeStockBehaviorProvider)
     assert context["sector_provider"] is None
+    assert len(context["market_env_frame"]) == 1
+    assert context["market_env_daily_facts_binding"] == {
+        "status": "ready",
+        "model_version_id": "market-env-v1",
+    }
 
 
 def test_daily_aux_keeps_stock_behavior_when_sector_warmup_fails(monkeypatch, tmp_path) -> None:

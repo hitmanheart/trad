@@ -578,6 +578,31 @@ _REWARD_CANDIDATE_PACK_OVERRIDES: dict[str, RewardCandidatePack] = {
             },
         },
     },
+    "stable_future_peak_guard_off_candidate_v1": {
+        "target_trader": "stable",
+        "algo_overrides": {
+            "gamma": 0.992,
+        },
+        "reward_shaping_config": {
+            "enabled": True,
+            "pack_family": "stable_reward_regression",
+            "pack_style": "short_horizon_capture_without_future_peak_guard_candidate",
+            "multi_horizon_return_weights": {
+                "h5": 0.20,
+                "h10": 0.50,
+                "h20": 0.30,
+                "h60": 0.0,
+            },
+            "retrace_penalty_coef": 0.20,
+            "extension_gate": {
+                "min_unrealized_pnl_ratio": 0.07,
+                "min_take_profit_progress_ratio": 0.45,
+                "max_retrace_from_peak_ratio": 0.22,
+                "bonus": 0.012,
+            },
+            "early_peak_decay_guard": {},
+        },
+    },
     "stable_nonrisk_reduce_continuity_candidate_v1": {
         "target_trader": "stable",
         "algo_overrides": {

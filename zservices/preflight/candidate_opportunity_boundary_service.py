@@ -123,6 +123,22 @@ def _load_open_prices(path: Path) -> dict[str, float]:
     return prices
 
 
+def _load_adj_factors(path: Path) -> dict[str, float]:
+    import pandas as pd
+
+    try:
+        frame = pd.read_csv(path, usecols=["symbol", "adj_factor"])
+    except (OSError, ValueError, UnicodeDecodeError):
+        return {}
+    factors: dict[str, float] = {}
+    for row in frame.itertuples(index=False):
+        symbol = str(getattr(row, "symbol", "") or "").strip()
+        factor = _float(getattr(row, "adj_factor", None), default=0.0)
+        if symbol and factor > 0.0:
+            factors[symbol] = factor
+    return factors
+
+
 def _resolve_limits(plan_payload: Mapping[str, object]) -> _Limits:
     diagnostics = _dict(plan_payload.get("diagnostics"))
     generation = _dict(diagnostics.get("generation_limits"))
@@ -257,18 +273,26 @@ def _hindsight_net_returns(
     symbols: list[str],
     entry_prices: Mapping[str, float],
     exit_prices: Mapping[str, float],
+    entry_adj_factors: Mapping[str, float],
+    exit_adj_factors: Mapping[str, float],
     round_trip_cost_rate: float,
 ) -> list[tuple[str, float]]:
     out: list[tuple[str, float]] = []
     for symbol in symbols:
         entry = _float(entry_prices.get(symbol), default=0.0)
         exit_price = _float(exit_prices.get(symbol), default=0.0)
-        if entry <= 0.0 or exit_price <= 0.0:
+        entry_factor = _float(entry_adj_factors.get(symbol), default=0.0)
+        exit_factor = _float(exit_adj_factors.get(symbol), default=0.0)
+        if entry <= 0.0 or exit_price <= 0.0 or entry_factor <= 0.0 or exit_factor <= 0.0:
             continue
         out.append(
             (
                 symbol,
-                float(exit_price / entry - 1.0 - float(round_trip_cost_rate)),
+                float(
+                    (exit_price * exit_factor) / (entry * entry_factor)
+                    - 1.0
+                    - float(round_trip_cost_rate)
+                ),
             )
         )
     return out
@@ -478,6 +502,7 @@ def generate_candidate_opportunity_boundary_report(
         raise ValueError("holding_days_must_be_positive")
 
     raw_daily_dir = Path(unified_root) / "raw" / "stock" / "stock_daily" / "daily"
+    adj_factor_dir = Path(unified_root) / "raw" / "stock" / "adj_factor" / "daily"
     candidate_dir = Path(runtime_root) / "candidate_history"
     frozen_snapshot_root = Path(candidate_snapshot_root) if candidate_snapshot_root is not None else None
     trading_days = _trading_days(raw_daily_dir)
@@ -487,16 +512,26 @@ def generate_candidate_opportunity_boundary_report(
         raise ValueError("signal_window_has_no_trading_days")
 
     price_cache: dict[str, dict[str, float]] = {}
+    factor_cache: dict[str, dict[str, float]] = {}
 
     def prices(ymd: str) -> dict[str, float]:
         if ymd not in price_cache:
             price_cache[ymd] = _load_open_prices(raw_daily_dir / f"{ymd}_stock_daily.csv")
         return price_cache[ymd]
 
+    def factors(ymd: str) -> dict[str, float]:
+        if ymd not in factor_cache:
+            factor_cache[ymd] = _load_adj_factors(
+                adj_factor_dir / f"{ymd}_adj_factor.csv"
+            )
+        return factor_cache[ymd]
+
     eligible: list[_OpportunityDay] = []
     missing_candidate_days: list[str] = []
     missing_plan_days: list[str] = []
     no_maturity_days: list[str] = []
+    missing_adjustment_days: list[str] = []
+    missing_adjustment_symbols_by_day: JsonDict = {}
     missing_reachable_candidate_days: list[str] = []
     for ymd in signal_days:
         day = f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:]}"
@@ -524,6 +559,11 @@ def generate_candidate_opportunity_boundary_report(
         if not entry_prices or not exit_prices:
             no_maturity_days.append(day)
             continue
+        entry_factors = factors(trading_days[entry_index])
+        exit_factors = factors(trading_days[exit_index])
+        if not entry_factors or not exit_factors:
+            missing_adjustment_days.append(day)
+            continue
         selector_symbols = _selector_candidate_symbols(candidate_path, trader)
         if not selector_symbols:
             missing_candidate_days.append(day)
@@ -536,6 +576,16 @@ def generate_candidate_opportunity_boundary_report(
         relevant_symbols = set(selector_symbols) | set(reachable_symbols) | set(
             _rl_positive_target_symbols(base)
         )
+        missing_factor_symbols = sorted(
+            symbol
+            for symbol in relevant_symbols
+            if _float(entry_factors.get(symbol), default=0.0) <= 0.0
+            or _float(exit_factors.get(symbol), default=0.0) <= 0.0
+        )
+        if missing_factor_symbols:
+            missing_adjustment_days.append(day)
+            missing_adjustment_symbols_by_day[day] = missing_factor_symbols[:20]
+            continue
         round_trip_cost_rate = _round_trip_cost_rate(base)
         eligible.append(
             _OpportunityDay(
@@ -546,12 +596,16 @@ def generate_candidate_opportunity_boundary_report(
                     symbols=selector_symbols,
                     entry_prices=entry_prices,
                     exit_prices=exit_prices,
+                    entry_adj_factors=entry_factors,
+                    exit_adj_factors=exit_factors,
                     round_trip_cost_rate=round_trip_cost_rate,
                 ),
                 rl_reachable_net_returns=_hindsight_net_returns(
                     symbols=reachable_symbols,
                     entry_prices=entry_prices,
                     exit_prices=exit_prices,
+                    entry_adj_factors=entry_factors,
+                    exit_adj_factors=exit_factors,
                     round_trip_cost_rate=round_trip_cost_rate,
                 ),
                 entry_prices={
@@ -563,7 +617,9 @@ def generate_candidate_opportunity_boundary_report(
         )
 
     signal_days_eligible = len(eligible)
-    if missing_reachable_candidate_days:
+    if missing_adjustment_days:
+        status = "insufficient_adjustment_alignment"
+    elif missing_reachable_candidate_days:
         status = "insufficient_reachable_candidate_alignment"
     elif signal_days_eligible < int(min_signal_days):
         status = "insufficient_mature_signal_days"
@@ -575,7 +631,7 @@ def generate_candidate_opportunity_boundary_report(
     rl_reachable_oracle_plan_root = research_root / "rl_reachable_oracle_plans"
     rl_selected_fixed_root = research_root / "rl_selected_fixed_hold"
     report: JsonDict = {
-        "schema_version": "candidate_opportunity_boundary_v2_9",
+        "schema_version": "candidate_opportunity_boundary_v3_0",
         "generated_at": _utc_now_iso(),
         "read_only": True,
         "research_only": True,
@@ -610,8 +666,13 @@ def generate_candidate_opportunity_boundary_report(
             ),
             "plan_root": Path(plan_root).as_posix(),
             "raw_daily_dir": raw_daily_dir.as_posix(),
+            "adj_factor_dir": adj_factor_dir.as_posix(),
             "selection_rule": "hindsight_top_return_within_same_day_actual_candidates",
-            "execution_rule": "formal_offline_evaluator_t_plus_1_open_cost_model",
+            "execution_rule": (
+                "formal_offline_evaluator_t_plus_1_open_cost_model;"
+                "forward_adjusted_open_for_hindsight_return;"
+                "raw_open_for_one_lot_executability"
+            ),
             "position_limit_semantics": (
                 "independent_standard_seat_account_uses_unscaled_per_trader_single_and_gross_limits;"
                 "frozen_equal_seat_scale_only_proves_source_identity;"
@@ -625,6 +686,8 @@ def generate_candidate_opportunity_boundary_report(
             "missing_candidate_days": missing_candidate_days,
             "missing_plan_days": missing_plan_days,
             "not_mature_days": no_maturity_days,
+            "missing_adjustment_days": missing_adjustment_days,
+            "missing_adjustment_symbols_by_day": missing_adjustment_symbols_by_day,
             "missing_reachable_candidate_days": missing_reachable_candidate_days,
         },
     }
@@ -943,7 +1006,7 @@ def generate_current_fair25d_opportunity_boundary_bundle(
             signal_window_end=window_end,
             holding_days=int(holding_days),
             initial_capital=_CURRENT_FAIR25D_OPPORTUNITY_SEAT_INITIAL_CAPITAL,
-            min_signal_days=max(1, 25 - int(holding_days)),
+            min_signal_days=max(1, 25 - (1 + int(holding_days))),
             candidate_snapshot_root=selector_snapshot_root,
         )
         result = _dict(boundary.get("result"))
@@ -994,7 +1057,7 @@ def generate_current_fair25d_opportunity_boundary_bundle(
         }
 
     bundle: JsonDict = {
-        "schema_version": "current_fair25d_opportunity_boundary_bundle_v3",
+        "schema_version": "current_fair25d_opportunity_boundary_bundle_v5",
         "generated_at": _utc_now_iso(),
         "read_only": True,
         "research_only": True,

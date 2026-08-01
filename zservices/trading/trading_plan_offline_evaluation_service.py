@@ -26,6 +26,10 @@ from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from zinfra.logging import get_logger
 from zservices.trading.calendar_service import get_calendar_service
+from zservices.trading.named_seat_order_execution import (
+    NAMED_SEAT_EXECUTION_SEMANTICS,
+    execute_named_seat_orders_at_open,
+)
 from zservices.trading.trade_gate_offline_compare_service import (
     ReplaySignalsStrategy,
     compute_basic_metrics,
@@ -1373,6 +1377,8 @@ def _build_official_order_based_paper_replay(
     execution_meta_by_date: Mapping[str, Mapping[str, object]],
     days: list[str],
     initial_capital: float,
+    commission: float,
+    slippage: float,
 ) -> JsonDict:
     try:
         from zservices.accounting.account_snapshot_service import _build_reset_formal_seat_cash_seed
@@ -1392,10 +1398,14 @@ def _build_official_order_based_paper_replay(
     trade_history: JsonRows = []
     order_history: JsonRows = []
     daily_returns: list[float] = []
-    current_cash = float(initial_capital)
-    positions: dict[str, float] = {}
     prev_value: float | None = None
     seat_cash_by_id, _seed_evidence = _build_reset_formal_seat_cash_seed(total_value=float(initial_capital))
+    unassigned_cash = float(max(0.0, float(initial_capital) - sum(seat_cash_by_id.values())))
+    account_state: JsonDict = {
+        "as_of_date": str(days[0]) if days else "",
+        "seat_cash_by_id": dict(seat_cash_by_id),
+        "positions": {},
+    }
     close_price_cache: dict[str, dict[str, float]] = {}
     blocked_orders: JsonRows = []
 
@@ -1417,99 +1427,64 @@ def _build_official_order_based_paper_replay(
     for day in days:
         payload = _dict_or_empty(execution_meta_by_date.get(str(day)))
         orders_rows = _list_or_empty(payload.get("orders"))
-        for row in orders_rows:
-            if not isinstance(row, dict):
-                continue
-            symbol = str(row.get("symbol") or row.get("asset_id") or "").strip()
-            side = str(row.get("action") or row.get("action_type") or row.get("side") or "").strip().lower()
-            seat_id = str(row.get("seat_id") or row.get("owner_trader") or "").strip()
-            owner_trader = str(row.get("owner_trader") or seat_id or "").strip()
-            if not symbol or side not in {"buy", "sell"}:
-                continue
-            try:
-                quantity = float(row.get("quantity") or 0.0)
-                price = float(row.get("price") or 0.0)
-            except (TypeError, ValueError):
-                continue
-            if quantity <= 0.0 or price <= 0.0:
-                continue
-            try:
-                fees = float(
-                    row.get("transaction_cost_estimate")
-                    or row.get("fees")
-                    or row.get("fee")
-                    or 0.0
+        plan_day = str(payload.get("plan_day") or "").strip()
+        if orders_rows:
+            if not plan_day:
+                raise ValueError(f"official_order_replay_plan_day_missing:{day}")
+            replay = execute_named_seat_orders_at_open(
+                prior_snapshot=account_state,
+                orders=[dict(row) for row in orders_rows if isinstance(row, Mapping)],
+                plan_date=plan_day,
+                execution_date=str(day),
+                commission=float(commission),
+                slippage=float(slippage),
+            )
+            account_state = _dict_or_empty(replay.get("account_state"))
+            for fill_raw in _list_or_empty(replay.get("fills")):
+                fill = _dict_or_empty(fill_raw)
+                execution_ts = str(fill.get("execution_time") or f"{day}T09:30:00")
+                trade_history.append(
+                    {
+                        "asset_id": str(fill.get("symbol") or ""),
+                        "executed_quantity": float(_float_or_none(fill.get("quantity")) or 0.0),
+                        "executed_price": float(_float_or_none(fill.get("price")) or 0.0),
+                        "execution_time": execution_ts,
+                        "timestamp": execution_ts,
+                        "fees": float(_float_or_none(fill.get("fees_total")) or 0.0),
+                        "slippage": float(_float_or_none(fill.get("slippage")) or 0.0),
+                        "action": str(fill.get("side") or ""),
+                        "tags": {
+                            "source": "named_seat_t1_open_execution_v1",
+                            "owner_trader": str(fill.get("owner_trader") or ""),
+                            "seat_id": str(fill.get("seat_id") or ""),
+                            "planned_price": _float_or_none(fill.get("planned_price")),
+                        },
+                    }
                 )
-            except (TypeError, ValueError):
-                fees = 0.0
-
-            gross = float(quantity) * float(price)
-            if side == "buy":
-                seat_cash_before = float(seat_cash_by_id.get(seat_id, 0.0))
-                required_cash = float(gross + fees)
-                if seat_id and seat_cash_before + 1e-6 < required_cash:
+            for order_raw in _list_or_empty(replay.get("orders")):
+                order = _dict_or_empty(order_raw)
+                order_history.append(dict(order))
+                if str(order.get("status") or "").upper() == "REJECTED":
                     blocked_orders.append(
                         {
                             "date": str(day),
-                            "symbol": symbol,
-                            "side": side,
-                            "seat_id": seat_id,
-                            "owner_trader": owner_trader,
-                            "required_cash": float(required_cash),
-                            "seat_cash_before": float(seat_cash_before),
+                            "symbol": str(order.get("asset_id") or ""),
+                            "side": str(order.get("side") or ""),
+                            "seat_id": str(order.get("seat_id") or ""),
+                            "owner_trader": str(order.get("owner_trader") or ""),
+                            "reason": str(_dict_or_empty(order.get("tags")).get("rejection_reason") or ""),
                         }
                     )
-                    continue
-                current_cash -= float(required_cash)
-                positions[symbol] = float(positions.get(symbol, 0.0) + quantity)
-                if seat_id:
-                    seat_cash_by_id[seat_id] = float(seat_cash_before - required_cash)
-            else:
-                sellable = float(positions.get(symbol, 0.0))
-                executed_qty = min(float(quantity), float(max(0.0, sellable)))
-                if executed_qty <= 0.0:
-                    continue
-                gross = float(executed_qty) * float(price)
-                current_cash += float(gross - fees)
-                remaining = float(max(0.0, sellable - executed_qty))
-                if remaining > 0.0:
-                    positions[symbol] = float(remaining)
-                else:
-                    positions.pop(symbol, None)
-                if seat_id:
-                    seat_cash_before = float(seat_cash_by_id.get(seat_id, 0.0))
-                    seat_cash_by_id[seat_id] = float(seat_cash_before + gross - fees)
-                quantity = float(executed_qty)
 
-            execution_ts = f"{day}T09:30:00"
-            trade_history.append(
-                {
-                    "asset_id": symbol,
-                    "executed_quantity": float(quantity),
-                    "executed_price": float(price),
-                    "execution_time": execution_ts,
-                    "timestamp": execution_ts,
-                    "fees": float(fees),
-                    "action": side,
-                }
-            )
-            order_history.append(
-                {
-                    "asset_id": symbol,
-                    "quantity": float(quantity),
-                    "executed_quantity": float(quantity),
-                    "executed_price": float(price),
-                    "side": side,
-                    "timestamp": execution_ts,
-                    "status": "FILLED",
-                    "fee": float(fees),
-                    "tags": {
-                        "source": "official_order_based_replay",
-                        "owner_trader": owner_trader,
-                        "seat_id": seat_id,
-                    },
-                }
-            )
+        seat_cash_by_id = {
+            str(seat_id): float(_float_or_none(value) or 0.0)
+            for seat_id, value in _dict_or_empty(account_state.get("seat_cash_by_id")).items()
+        }
+        current_cash = float(unassigned_cash + sum(seat_cash_by_id.values()))
+        positions = {
+            str(symbol): float(_float_or_none(_dict_or_empty(row).get("shares")) or 0.0)
+            for symbol, row in _dict_or_empty(account_state.get("positions")).items()
+        }
 
         close_value = 0.0
         position_snapshot: dict[str, float] = {}
@@ -1551,6 +1526,7 @@ def _build_official_order_based_paper_replay(
         "daily_returns": daily_returns,
         "blocked_order_count": int(len(blocked_orders)),
         "blocked_orders": list(blocked_orders[:20]),
+        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
     }
 
 

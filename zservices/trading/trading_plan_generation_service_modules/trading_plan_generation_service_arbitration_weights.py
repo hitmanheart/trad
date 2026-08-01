@@ -18,6 +18,7 @@ from typing import Protocol, cast
 import pandas as pd
 
 from share.utils.utc_time import utc_now
+from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
 
 ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS = (
     ImportError,
@@ -31,6 +32,8 @@ ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS = (
 )
 
 JsonDict = dict[str, object]
+FORMAL_CURRENT_ORDER_REPLAY_MODE = "formal_current_order_based_v1"
+FORMAL_CURRENT_EXECUTION_SEMANTICS = NAMED_SEAT_EXECUTION_SEMANTICS
 
 
 def _current_research_fair25d_request_fingerprint(*, request: Mapping[str, object]) -> str | None:
@@ -92,6 +95,15 @@ def _dict_or_empty(value: object) -> JsonDict:
     if not isinstance(value, dict):
         return {}
     return dict(value)
+
+
+def _has_current_formal_execution_semantics(value: object) -> bool:
+    candidate = _dict_or_empty(value)
+    return (
+        str(candidate.get("replay_mode") or "").strip() == FORMAL_CURRENT_ORDER_REPLAY_MODE
+        and str(candidate.get("execution_semantics") or "").strip()
+        == FORMAL_CURRENT_EXECUTION_SEMANTICS
+    )
 
 
 def _as_yyyymmdd(v: object) -> str:
@@ -369,10 +381,18 @@ def resolve_current_research_fair25d_evidence(
                     }
                 continue
             if not report_payload or any(
-                str(_dict_or_empty(_dict_or_empty(results.get(f"{trader}__{int(horizon)}")).get("candidate")).get("replay_mode") or "").strip()
-                != "formal_current_order_based_v1"
+                not _has_current_formal_execution_semantics(
+                    _dict_or_empty(results.get(f"{trader}__{int(horizon)}")).get("candidate")
+                )
                 for trader in trader_types
             ):
+                if first_rejection is None:
+                    first_rejection = {
+                        "status": "rejected",
+                        "reason": "research_fair25d_execution_semantics_stale",
+                        "runtime_path": runtime_path.as_posix(),
+                        "offline_eval_report_path": report_path.as_posix(),
+                    }
                 continue
             plan_contract = validate_research_fair25d_plan_contracts(
                 plan_root=Path(effective_plan_root),
@@ -393,7 +413,8 @@ def resolve_current_research_fair25d_evidence(
                 "alignment_mode": "formal-current",
                 "account_snapshot_root": str(rolling_account.get("account_snapshot_root") or account_root),
                 "rolling_execution_day_count": _int_or_default(rolling_account.get("execution_day_count")),
-                "replay_mode": "formal_current_order_based_v1",
+                "replay_mode": FORMAL_CURRENT_ORDER_REPLAY_MODE,
+                "execution_semantics": FORMAL_CURRENT_EXECUTION_SEMANTICS,
                 "plan_contract": plan_contract,
                 "request_fingerprint": recorded_fingerprint,
             }
@@ -639,6 +660,9 @@ def _load_trader_weights_from_offline_eval(
             "as_of_date": str(as_of_date),
             "window_end": str(window_end or ""),
             "mode": str(mode),
+            "execution_semantics": (
+                FORMAL_CURRENT_EXECUTION_SEMANTICS if str(mode) == "offline_eval_applied" else ""
+            ),
             "weights": dict(weights),
             "meta": dict(meta),
             "facts_only": True,
@@ -916,12 +940,9 @@ def _load_trader_weights_from_offline_eval(
                     offline_eval_payload.get("results") if isinstance(offline_eval_payload, dict) else None
                 )
                 if any(
-                    str(
-                        _dict_or_empty(_dict_or_empty(offline_results.get(f"{trader}__{preferred_h}")).get("candidate"))
-                        .get("replay_mode")
-                        or ""
-                    ).strip()
-                    != "formal_current_order_based_v1"
+                    not _has_current_formal_execution_semantics(
+                        _dict_or_empty(offline_results.get(f"{trader}__{preferred_h}")).get("candidate")
+                    )
                     for trader in trader_types
                 ):
                     continue
@@ -952,7 +973,8 @@ def _load_trader_weights_from_offline_eval(
                     "alignment_mode": str(alignment_mode),
                     "account_snapshot_root": str(rolling_account.get("account_snapshot_root") or account_root),
                     "rolling_execution_day_count": _int_or_default(rolling_account.get("execution_day_count")),
-                    "replay_mode": "formal_current_order_based_v1",
+                    "replay_mode": FORMAL_CURRENT_ORDER_REPLAY_MODE,
+                    "execution_semantics": FORMAL_CURRENT_EXECUTION_SEMANTICS,
                     "plan_contract": dict(plan_contract),
                     "account_hint": "200kacct" if "200000" in account_root or "200kacct" in runtime_path.name else "",
                     "request_fingerprint": recorded_fingerprint,
@@ -1108,11 +1130,7 @@ def _load_trader_weights_from_offline_eval(
     def _effective_25d_ok(per: object) -> bool:
         status = _effective_25d_status(per)
         candidate = _dict_or_empty(_dict_or_empty(per).get("candidate"))
-        return (
-            status == "ok"
-            and str(candidate.get("replay_mode") or "").strip()
-            == "formal_current_order_based_v1"
-        )
+        return status == "ok" and _has_current_formal_execution_semantics(candidate)
 
     # MarketEnv suggestions are still recorded for explainability.
     # NOTE: applying any MarketEnv->weight bias must be evidence-driven and gated.
@@ -1423,11 +1441,17 @@ def _load_trader_weights_from_offline_eval(
         else None
     )
     prev_mode = str((last_payload or {}).get("mode") or "").strip() if isinstance(last_payload, dict) else ""
+    prev_execution_semantics = (
+        str((last_payload or {}).get("execution_semantics") or "").strip()
+        if isinstance(last_payload, dict)
+        else ""
+    )
     prev_meta = _dict_or_empty((last_payload or {}).get("meta")) if isinstance(last_payload, dict) else {}
     prev_eligible = bool(
         isinstance(prev_raw, dict)
         and trader_types
         and prev_mode == "offline_eval_applied"
+        and prev_execution_semantics == FORMAL_CURRENT_EXECUTION_SEMANTICS
         and not bool(prev_meta.get("blocked"))
     )
     current_trader_set = {str(trader) for trader in trader_types}

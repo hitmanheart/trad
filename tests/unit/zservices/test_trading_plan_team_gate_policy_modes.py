@@ -21,6 +21,8 @@ from pathlib import Path
 
 import pytest
 
+from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
+
 
 def _require_mapping(value: object) -> dict[str, object]:
     assert isinstance(value, dict)
@@ -105,6 +107,7 @@ def test_weight_smoothing_resets_from_equal_when_previous_ssot_lost_a_seat(
         tmp_path / "runtime_data/trading_plan_arbitration_weights_last.json",
         {
             "mode": "offline_eval_applied",
+            "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
             "window_end": "2026-07-27",
             "weights": {
                 "stable": 0.33,
@@ -438,7 +441,9 @@ def test_offline_eval_team_gate_weights_use_fair25d_only(
     )
     for trader in ["stable", "trend"]:
         row = _require_mapping(_require_mapping(offline["results"])[f"{trader}__25"])
-        _require_mapping(row["candidate"])["replay_mode"] = "formal_current_order_based_v1"
+        candidate = _require_mapping(row["candidate"])
+        candidate["replay_mode"] = "formal_current_order_based_v1"
+        candidate["execution_semantics"] = NAMED_SEAT_EXECUTION_SEMANTICS
         _require_mapping(row["effective_25d_evidence"]).update(
             {
                 "days_total": 25,
@@ -863,6 +868,7 @@ def test_fair25d_production_insufficient_uses_research_current_incumbents_fallba
     for row in research_results.values():
         candidate = _require_mapping(row.get("candidate"))
         candidate["replay_mode"] = "formal_current_order_based_v1"
+        candidate["execution_semantics"] = NAMED_SEAT_EXECUTION_SEMANTICS
         _require_mapping(row.get("effective_25d_evidence")).update(
             {
                 "days_total": 25,
@@ -986,6 +992,7 @@ def test_fair25d_production_insufficient_uses_research_current_incumbents_fallba
     assert float(weights["opportunistic"]) > float(weights["explorer"]) > float(weights["stable"]) > float(weights["trend"])
     persisted = json.loads(weights_last_path.read_text(encoding="utf-8"))
     assert persisted["mode"] == "offline_eval_applied"
+    assert persisted["execution_semantics"] == NAMED_SEAT_EXECUTION_SEMANTICS
     assert persisted["meta"]["evidence_source"] == "research_current_incumbents_fair25d"
     assert persisted["meta"]["source_meta"]["offline_eval_report_path"] == str(research_offline_path.as_posix())
     assert persisted["meta"]["source_meta"]["request_fingerprint"] == "current-fingerprint"

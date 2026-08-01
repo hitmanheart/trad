@@ -51,7 +51,7 @@
 - 唯一例外是一次性、可证明行为等价的 observation 去冗余迁移：源/目标字段必须有完整名称映射，目标只能删除同日同值的重复字段，不得新增事实、改变 reward/action/env/归一化或业务参数；源模型必须是可检查的标准 MLP，且不得带独立 VecNormalize 状态。迁移必须在不训练的前提下折叠第一层权重，并对真实冻结输入逐样本验证 action、value、log-prob、正式 serving 输出、订单和同源 fair25d 等价。v10.3→v11 的权重折叠等价域固定为 8 个真实 active slot；发布证据必须证明当前同源 fair25d 每份计划均为 8 slot。迁移 artifact 若收到不足 8 slot 的 serving 输入必须明确失败并告警，不得近似执行或切旧模型。通过后只允许原子替换 artifact/manifest/signature；源 artifact 只作不可被消费者索引的历史审计副本，不在 incumbent/bootstrap registry 或正式 serving 白名单。灾难恢复必须显式修改版本契约和 registry 并留痕，禁止自动或静默 fallback；迁移产物不得宣称获得新的收益能力。
 - 2026-07-30 stable、trend、explorer 的一次性 v10.3→v11 迁移已完成：模型重载等价、104 份同源计划业务字段等价、fair25d 指标等价、正式 registry/serving/隔离 smoke 均通过。一次性迁移入口已删除，不得重建成长期框架。serving 的迁移 artifact 满席保护只保留到三席均被后续原生 v11 训练冠军替代，不得扩展为通用恢复系统。
 - 当 formal challenger 已冻结 current selector，但 canonical `stock_selection_history` 在公平窗口内仍保留旧 selector 版本时，sidecar 必须复用现有选股历史重放能力，在本 run 的 `formal_reference_eval/current_selector_snapshot_history/` 重建最近 25 个交易日的隔离快照；不得改写 canonical history、正式 selector 或正式计划。重建后必须逐日核验 `as_of_date` 与冻结 selector version；任何缺日、版本不符或重放失败均 fail-closed，不得退回读取旧快照或将训练侧评估冒充 paired formal evidence。
-- 第一个 repeat 必须 `registry_write_enabled=false`，只能生成候选及 paired evidence；只有当其 paired formal compare 已完整、主指标和 25d fee 后收益均不低于冻结 incumbent、回撤保护通过且无硬失败时，才允许启动第二个 repeat。第二个 repeat 只有在 cross-seed consensus 通过时才能写一次 registry 与 serving snapshot。不得出现第一个 seed 已登记、第二个 seed 又以它为 incumbent 的链式晋级。
+- 第一个 repeat 必须 `registry_write_enabled=false`，只能生成候选及 paired evidence；只有当其 paired formal compare 已完整、主指标和 25d fee 后收益均不低于冻结 incumbent、回撤保护通过且无非预期硬失败时，才允许启动第二个 repeat。唯一研究例外是 `research_current_overlap`：它仍必须阻断晋级和 registry 写入，但若覆盖、paired 收益增量与回撤保护均通过，允许启动 seed2，只用于验证方向的跨 seed 稳定性。第二个 repeat 只有在 temporal OOS 与 cross-seed consensus 均通过时才能写一次 registry 与 serving snapshot。不得出现第一个 seed 已登记、第二个 seed 又以它为 incumbent 的链式晋级。
 - 若冻结基线不存在、身份不完整、日期不一致，或任一 repeat 的 paired formal evidence 不完整，整组只保留 discovery / 诊断产物，不更新冠军链。不得回退成自动读取循环中已变化的 registry。
 - 该规则不新增训练入口、配置开关或第二套 registry；它只是收紧已有 formal repeat 的执行时序。验收必须覆盖：repeat 1 不写 registry、repeat 2 仍读取原 incumbent、只有一致性通过时发生一次最终写入。
 
@@ -108,13 +108,15 @@
 - `opportunistic_future_peak_guard_off_candidate_v1` 只在 `opportunistic_reward_regression_v2a1` 基础上关闭 `early_peak_decay_guard`，其 H5/H10/H20、普通 retrace、extension、PPO、selector、V11 observation、费用、风控、动作和执行均保持不变。原因是原 guard 使用从当前 step 往后的未来峰值及尾部回落惩罚继续持有，不是保护已经获得的浮盈。该候选已完成两个独立 continuation seed 的同一 current fair25d、同一 selector、同一20万元 equal-seat 账户 paired compare：seed1 结构性胜出，seed2 明显落后，`cross_seed_consensus_failed`。候选生命周期已关闭，禁止写 registry、挑选强 seed、追加第三 seed或原样复跑；后续只能基于新的降方差机制或因果 reward 假设重新立项。
 - explorer 的严格 horizon 成熟性研究已关闭：纠正主 schedule 漂移后，以同一 seed、同一26只股票、同一 v11、持仓目标 `6-7`、`risk_pressure_reward_scale=0` 对 `explorer_reward_regression_v1_2` 与 strict-maturity 做配对 smoke；strict 候选的费后收益、rolling20、RAR、MDD 和交易胜率均不优。专属 `explorer_reward_horizon_maturity_candidate_v1` 已退出可执行 pack 注册，不得原样重跑或进入 formal；通用成熟 horizon 实现仍保留给已有其他研究消费者。
 - explorer 的正式 schedule 已按现任冠军配方收口为并发持仓目标 `6-7`、`risk_pressure_reward_scale=0`、`fine_selection_priority_ratio=0.3`。`2026-07-31` 的 continuation formal 在把这三项静默改成 `3-5 / 0.3 / 0.2` 后，challenger 的 rolling20、25d、RAR、MDD 和费用均弱于同窗 incumbent，因此该漂移组合不得继续作为 explorer 默认续训配方；以后若要改变其中任一项，必须作为显式单变量研究假设，而不是普通 formal 的隐含默认值。
-- Explorer 连续动作初始化候选只修正新 PPO actor 的初始分布：正式动作仍为 `[0,1]` 连续目标仓位，候选仅在全新 research-only 模型 learn 前设置 `action_net.bias / policy.log_std`。它不改变 reward、observation、selector、候选池、风险、费用、仓位上限、动作投影或 serving，也不允许 warm-start。默认缺失参数时必须与当前 Stable-Baselines3 初始化完全等价。mean-only 的 `0.5` 将贴0率约从 `77.1%` 降到 `37.5%`，但 MDD 约从 `-0.86%` 扩到 `-5.54%`、买卖数从 `76` 增至 `129`；`0.25` 的 rolling20/RAR 仍改善，但 MDD 约 `-2.89%`、买卖数 `140`，同样不进入 formal。模型参数核验显示三轮训练后的 std 都约 `1.02`，mean `0.25` 对应约四成负采样，与实测贴0率 `39.6%` 一致。mean-only 假设关闭；只允许一次 `mean=0.25 / log_std=ln(0.25)` 的完整分布 smoke，失败后不得继续枚举。
+- Explorer 连续动作初始化方向已关闭。mean-only `0.5/0.25` 虽降低贴0，但扩大回撤和交易；最终允许的 `mean=0.25 / log_std=ln(0.25)` 完整分布 smoke 费后估算约 `+1.57%`、rolling20 p50 约 `+0.09%`、MDD 约 `-3.23%`、成交 `116` 次，未同时守住既有 control 的风险调整收益、回撤和换手，且短 smoke control 自身方差明显。不得进入 formal、继续枚举初始化参数或扩大预算；底层显式 research-only 初始化能力只保留历史复现，不是当前候选入口。
+- Explorer 账户敞口加权 reward 方向已关闭。`rl_explorer_20260801_050306_3890` control 与 `rl_explorer_20260801_050550_3932` candidate 使用同 seed `14278`、同一 `2026-07-31` selector 冻结快照、相同 broad/fine hash、V11 和 `20k+10k` 预算。候选虽把 shaping/market 绝对比从约 `21.79x` 降至 `6.36x`，但费后、MDD、RAR 和贴0率同时恶化，仅 rolling20 小幅改善，不满足预注册标准。专属 pack 已物理退役；不得进入 seed1、formal、registry，也不得原样复跑或枚举相邻权重。该结果说明 reward 尺度失衡是真问题，但单纯按账户敞口缩放不是 explorer 的盈利解法；下一轮必须回到 selector 可学习排序、动作方差或候选池到 RL 槽位的跨层归因。
 - `trend_portfolio_exposure_reward_candidate_v1` 复用 `trend_reward_horizon_maturity_candidate_v1` 的真实成熟 horizon 语义，只增加 `portfolio_exposure_weighted_v1`。它验证的是“未来收益 shaping 是否应与 RL 实际承担的账户敞口一致”，不得解释为放大仓位、降低风险约束或改变 trend 风格。统一 schedule 入口允许未批准 reward candidate 单独走 research-only `smoke`，仍禁止直接 `formal`；smoke 必须先证明 reward 尺度和近零动作没有继续恶化，通过后才允许 `regression` 生成 seed1 paired formal compare，seed1 不明确胜出不得启动 seed2。
 - trend 敞口候选结论：该候选已完成 smoke 与 seed1 paired formal compare。`portfolio_exposure_weighted_v1` 将未来收益 shaping 从极小仓位可获得完整奖励修正为按席位账户真实敞口贡献，全现金/无持仓语义与输入完整性检查有效；但 seed1 在同一 `2026-06-22` 至 `2026-07-24` 窗口的 rolling20 p50、RAR 和综合分均低于冻结冠军，仅 25d 端点收益、回撤和费用有极小改善。按先筛后确认规则关闭该 pack：不启动 seed2、不晋级、不原样复跑，也不写入正式默认 reward；底层聚合能力仅保留为显式 research-only 工具，未来重开必须有不同机制假设或新市场窗口。
 - 生效范围：仅在训练环境中，对已有持仓且 RL 目标低于当前仓位的非风险减仓，按超过 `free_delta` 的目标比例变化给予软 reward penalty；同一步多个有效持仓按单持仓 penalty 的均值聚合，避免席位数改变奖励尺度。正式 `stop_loss` 路径必须豁免，不得为了持仓连续性而抑制止损。
 - 职责边界：该候选只学习持仓表达的稳定性，不改变 selector 排名、候选池、资金仲裁、seat budget、总敞口、单票上限、费用、滑点、成交或 Team Gate；formal-current replay 仍按正式规则评估。
 - 验收：只允许以同一 selector、同一窗口、同一账户和两个独立 seed 的 paired formal compare 验证。除主指标和回撤外，必须确认连续动作的边界命中率或平均目标变化下降；任一 seed 无方向性改善、正式风险响应变差或回撤越过既有容忍度，即废弃候选，不写入正式默认 pack。
 - stable 结论：`stable_nonrisk_reduce_continuity_candidate_v1` 已完成冻结同窗双 seed 反证并废弃。seed1 虽小幅优于冠军，但 seed2 的 25d 收益、rolling20 p50 与 MDD 同时恶化；减少 reduce/sell 和交易数未形成跨 seed 因果共识。不得原样重跑、补第三 seed、写入正式 reward pack，或把固定 H3/H5 当作 stable 风格。后续只有在新的同源动作归因能提出不同单变量机制时，才可另立候选。
+- stable 当前 research-only 单变量候选：`stable_future_peak_guard_off_candidate_v1`。批次 `23859705986a` 的 seed `15402/15403` 曾在 `2026-06-26` 至 `2026-07-30` 旧 formal-current 报告中同时优于冻结冠军，但后续审计确认研究账户与 offline evaluator 都把计划日收盘估价直接写成 T+1 fill，绕过真实开盘、滑点重算和正式撮合约束；该批次全部收益、回撤、RAR 与 cross-seed consensus 现只作错误执行价口径诊断，不再是正向研究证据，也不得补 temporal OOS 后直接晋级。registry 与 serving 从未写入，现任 stable 冠军保持冻结。下一步必须先以 `named_seat_t1_open_paper_venue_v1` 在新隔离根重建 current fair25d，再决定该单变量是否仍值得重新训练；禁止追加第三 seed、挑选强 seed或复用旧 paired sidecar。
 
 ### 3.8 单环境可交易性市场快照复用
 
@@ -156,6 +158,14 @@
 - 仅 `_build_learning_env` 构造的训练环境，可将已经由本 run 的只读 OHLCV 行确定的 `symbol / bar_date / open / high / low / close / volume` 作为单行事实对象传给正式 `check_tradability_from_snapshot`。该函数必须继续是停牌、成交日对齐、涨跌停与 `volume<=0` 判断的唯一业务规则；DataFrame 消费者继续使用既有接口并收敛到同一判断核心。
 - 该快路径只消除每个 step 为单个 symbol 重复构造和读取 pandas 单行 DataFrame 的临时对象；不得缓存跨 step、跨日期、跨方向或跨 episode 的可交易性结论。停牌 / 涨跌停快照仍按当前交易日读取，T+1、订单、reward、observation、风险信号与 formal compare 语义不变。
 - 不新增用户配置、调度开关、持久化目录或第二条可交易性主链。验收必须覆盖 DataFrame 与事实对象在正常、缺 bar、日期不对齐、停牌、无量、涨停买入和跌停卖出下的完全相同结果，并证明固定 seed / action 下训练环境的 observation、reward、done、info、成交与 episode 指标等价；只有真实 8 席位无写基准的 `steps_per_sec` 有可重复改善时才保留。
+
+### 3.14 RL 晋级时间样本外资格
+
+- `formal-current` 的同窗、同 selector、同账户、同费用与完整计划覆盖，只能证明 replay 可比，不能证明 challenger 没看过评价行情。
+- challenger manifest 的训练 `as_of_date` 是训练数据截止日；只有 `compare_window_start > as_of_date` 时，paired formal 证据才可标记 `temporal_oos_status=ok` 并申请 registry 写入。
+- `compare_window_start <= as_of_date` 的当前 fair25d 固定标记 `research_current_overlap`：继续输出收益、回撤、RAR、费用和轨迹，服务方向筛选、行为归因与双 seed 稳定性判断，但必须把 `can_be_used_for_replace_decision` 收紧为 `false`。跨 seed 共识可忽略仅由该 overlap 状态派生的 compare/quality/evidence 三项替换阻断，但不得忽略收益、回撤、覆盖、指纹或其他硬失败，也不得据此晋级。
+- 缺少训练截止日、比较起止日或日期不可解析时 fail-closed。不得用双 seed、计划覆盖率、当前 selector 身份或旧冠军模型年龄替代时间样本外证据。
+- 本规则复用现有 manifest、formal sidecar、paired registry override、计划生成器和 equal-seat 账户，不新增第二套回测/交易链。未来短窗 OOS 只允许累计训练后真实交易日；不得回填 challenger 已看过的历史行情冒充 shadow。
 
 ## 4）吸收范围
 

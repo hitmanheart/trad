@@ -519,6 +519,20 @@ TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
     ),
 }
 RESEARCH_ONLY_TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
+    "selector_explorer_repair_max20_confirmation_v1": _build_trader_label_domain_experiment_preset(
+        paired_control_role="explorer_label_only_delta",
+        trader_type="explorer",
+        trader_overrides={"label_family": "explorer_repair_max20_confirmation_v1"},
+        sample_time_decay_half_life_days=42,
+        experiment_note=(
+            "Research-Only Selector-Hyp-E4: explorer 保留正式标签 5d/10d/20d 各项的相对权重，"
+            "完整移除 60d 收益、回撤、终点亏损和硬风险语义；最长成熟时域收敛为 20d。"
+            "特征、数据窗口、42d 衰减和训练参数保持不变；只允许 paired-control 研究，"
+            "不允许正式 adopt 或 registry 变更。"
+        ),
+        allow_experimental_research_label_families=True,
+        evidence_strength="research_only",
+    ),
     "selector_explorer_repair_short_confirmation_v1": _build_trader_label_domain_experiment_preset(
         paired_control_role="explorer_label_only_delta",
         trader_type="explorer",

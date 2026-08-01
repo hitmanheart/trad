@@ -639,7 +639,13 @@ def _build_relative_cross_seed_prior(*, result: dict[str, Any]) -> dict[str, Any
 
 
 def _primary_formal_repeat_preliminary_passed(*, result: dict[str, Any]) -> bool:
-    """Return whether repeat 1 earned the cost of an independent seed confirmation."""
+    """Return whether repeat 1 earned an independent seed confirmation.
+
+    A current-window research compare may be structurally strong while remaining
+    ineligible for promotion because its fair25d overlaps training data.  That
+    temporal block must still prevent registry writes, but it must not suppress
+    the second seed needed to measure whether the research direction is stable.
+    """
     if result.get("success") is not True:
         return False
     raw_promotion = result.get("promotion_decision")
@@ -654,6 +660,10 @@ def _primary_formal_repeat_preliminary_passed(*, result: dict[str, Any]) -> bool
     drawdown_gate: dict[str, Any] = dict(raw_drawdown_gate) if isinstance(raw_drawdown_gate, dict) else {}
     raw_formal = summary.get("formal_reference_eval")
     formal: dict[str, Any] = dict(raw_formal) if isinstance(raw_formal, dict) else {}
+    raw_fairness = formal.get("fairness_window_qualification")
+    fairness: dict[str, Any] = dict(raw_fairness) if isinstance(raw_fairness, dict) else {}
+    raw_temporal = fairness.get("temporal_oos_qualification")
+    temporal: dict[str, Any] = dict(raw_temporal) if isinstance(raw_temporal, dict) else {}
     raw_failures = breakdown.get("hard_failures")
     failures = [str(item) for item in raw_failures] if isinstance(raw_failures, list) else []
     try:
@@ -661,12 +671,26 @@ def _primary_formal_repeat_preliminary_passed(*, result: dict[str, Any]) -> bool
         total_return_delta = float(deltas.get("profitability_after_fee"))
     except (TypeError, ValueError):
         return False
-    return bool(
+    standard_formal_ready = bool(
         summary.get("quality_gate_passed") is True
         and summary.get("evidence_gate_passed") is True
+        and not failures
+    )
+    temporal_status = str(fairness.get("temporal_oos_status") or temporal.get("status") or "")
+    overlap_only_failures = {
+        "challenger_compare_summary_not_ready",
+        "challenger_quality_gate_failed",
+        "challenger_evidence_gate_failed",
+    }
+    research_overlap_ready = bool(
+        temporal_status == "research_current_overlap"
+        and fairness.get("can_be_used_for_replace_decision") is False
+        and set(failures).issubset(overlap_only_failures)
+    )
+    return bool(
+        (standard_formal_ready or research_overlap_ready)
         and str(summary.get("effective_25d_evidence_status") or "") == "ok"
         and str(formal.get("status") or "") == "executed"
-        and not failures
         and rolling_delta >= 0.0
         and total_return_delta >= 0.0
         and drawdown_gate.get("passed") is True

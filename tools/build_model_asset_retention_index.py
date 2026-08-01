@@ -27,6 +27,12 @@ MODEL_FAMILIES: dict[str, dict[str, Any]] = {
         "patterns": ("*.pkl",),
         "recent_keep": 5,
     },
+    "stock_selector_prequential_oos": {
+        "kind": "directory",
+        "roots": ("runtime_data/stock_selector_prequential_oos",),
+        # One weekly batch currently emits four maturity-group evidence roots.
+        "recent_keep": 4,
+    },
     "style_fit_shadow_supervised": {
         "kind": "file",
         "roots": ("models/style_fit_shadow_supervised",),

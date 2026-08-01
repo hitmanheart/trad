@@ -13,6 +13,7 @@ from pathlib import Path
 from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
 from zservices.accounting.account_snapshot_service import AccountSnapshotPaths, AccountSnapshotService
 from zservices.accounting.seat_ledger_service import SeatLedgerPaths, SeatLedgerService
+from zservices.trading.named_seat_order_execution import execute_named_seat_orders_at_open
 
 JsonDict = dict[str, object]
 
@@ -45,6 +46,25 @@ def _float_or_zero(value: object) -> float:
         return float(value)
     except (TypeError, ValueError):
         return 0.0
+
+
+def _resolve_plan_cost_model(plan_payloads: Sequence[Mapping[str, object]]) -> tuple[float, float]:
+    observed: set[tuple[float, float]] = set()
+    for payload in plan_payloads:
+        metadata = _dict_or_empty(payload.get("plan_metadata"))
+        cost_model = _dict_or_empty(metadata.get("cost_model"))
+        commission = _float_or_zero(cost_model.get("commission"))
+        slippage = _float_or_zero(cost_model.get("slippage"))
+        if commission >= 0.0 and slippage >= 0.0 and cost_model:
+            observed.add((float(commission), float(slippage)))
+    if len(observed) > 1:
+        raise ValueError("rolling_research_account_plan_cost_model_mismatch")
+    if observed:
+        return next(iter(observed))
+    from config.unified_config_v2 import get_backtest_config
+
+    config = get_backtest_config()
+    return float(config.commission), float(config.slippage)
 
 
 def _snapshot_history_dir(account_root: Path) -> Path:
@@ -228,87 +248,62 @@ def append_prior_plan_fills_and_build_next_account_config(
     )
     if str(prior_snapshot.get("status") or "").strip().lower() != "ok":
         raise ValueError("rolling_research_account_prior_snapshot_missing")
-    seat_cash = {
-        str(seat_id): _float_or_zero(value)
-        for seat_id, value in _dict_or_empty(prior_snapshot.get("seat_cash_by_id")).items()
-    }
-    positions = {
-        str(symbol): _float_or_zero(_dict_or_empty(row).get("shares"))
-        for symbol, row in _dict_or_empty(prior_snapshot.get("positions")).items()
-    }
-    seat_positions: dict[str, dict[str, float]] = {}
-    for symbol, row in _dict_or_empty(prior_snapshot.get("positions")).items():
-        position_row = _dict_or_empty(row)
-        for holding_raw in position_row.get("seat_holdings", []):
-            holding = _dict_or_empty(holding_raw)
-            seat_id = str(holding.get("seat_id") or holding.get("owner_trader") or "").strip()
-            shares = _float_or_zero(holding.get("shares_total"))
-            if seat_id and shares > 0.0:
-                seat_positions.setdefault(seat_id, {})[str(symbol)] = float(shares)
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=account_root))
-    appended = 0
-    blocked_buy = 0
-    skipped_sell = 0
+    plan_payloads: list[JsonDict] = []
+    canonical_orders: list[JsonDict] = []
     for trader_type in trader_types:
         if str(trader_type) == "default":
             continue
         plan_payload = _read_json_dict(prior_plan_day_root / f"trading_plan_{trader_type}.json")
+        if not plan_payload:
+            continue
+        plan_payloads.append(plan_payload)
         trading_plan = _dict_or_empty(plan_payload.get("trading_plan"))
         orders = trading_plan.get("orders")
         if not isinstance(orders, list):
             continue
-        for index, row in enumerate(orders):
+        for row in orders:
             if not isinstance(row, dict):
                 continue
-            symbol = str(row.get("symbol") or "").strip()
-            side = str(row.get("action") or row.get("action_type") or "").strip().lower()
-            seat_id = str(row.get("seat_id") or row.get("owner_trader") or trader_type).strip()
-            quantity = _float_or_zero(row.get("quantity"))
-            price = _float_or_zero(row.get("price"))
-            fees = _float_or_zero(row.get("transaction_cost_estimate") or row.get("fees"))
-            if not symbol or side not in {"buy", "sell"} or quantity <= 0.0 or price <= 0.0:
-                continue
-            gross = float(quantity * price)
-            if side == "buy":
-                if seat_cash.get(seat_id, 0.0) + 1e-6 < gross + fees:
-                    blocked_buy += 1
-                    continue
-                seat_cash[seat_id] = float(seat_cash.get(seat_id, 0.0) - gross - fees)
-                positions[symbol] = float(positions.get(symbol, 0.0) + quantity)
-                seat_positions.setdefault(seat_id, {})[symbol] = float(
-                    seat_positions.get(seat_id, {}).get(symbol, 0.0) + quantity
-                )
-            else:
-                seat_held = float(seat_positions.get(seat_id, {}).get(symbol, 0.0))
-                executed_quantity = min(float(quantity), max(0.0, seat_held))
-                if executed_quantity <= 0.0:
-                    skipped_sell += 1
-                    continue
-                quantity = float(executed_quantity)
-                gross = float(quantity * price)
-                positions[symbol] = float(max(0.0, float(positions.get(symbol, 0.0)) - quantity))
-                seat_positions.setdefault(seat_id, {})[symbol] = float(
-                    max(0.0, seat_held - quantity)
-                )
-                seat_cash[seat_id] = float(seat_cash.get(seat_id, 0.0) + gross - fees)
-            ledger.append_event(
+            canonical_orders.append(
                 {
-                    "event_id": f"rolling_replay_{execution_date}_{trader_type}_{index}_{symbol}_{side}",
-                    "event_time": f"{execution_date}T09:30:00+08:00",
-                    "type": "fill",
-                    "payload": {
-                        "symbol": symbol,
-                        "side": side,
-                        "quantity": float(quantity),
-                        "price": float(price),
-                        "fees_total": float(fees),
-                        "owner_trader": seat_id,
-                        "seat_id": seat_id,
-                        "policy_scope": "seat",
-                    },
+                    **dict(row),
+                    "owner_trader": str(row.get("owner_trader") or trader_type),
+                    "seat_id": str(row.get("seat_id") or row.get("owner_trader") or trader_type),
                 }
             )
-            appended += 1
+
+    commission, slippage = _resolve_plan_cost_model(plan_payloads)
+    execution = execute_named_seat_orders_at_open(
+        prior_snapshot=prior_snapshot,
+        orders=canonical_orders,
+        plan_date=str(prior_snapshot_date),
+        execution_date=str(execution_date),
+        commission=float(commission),
+        slippage=float(slippage),
+    )
+    fills = [dict(row) for row in execution.get("fills", []) if isinstance(row, dict)]
+    order_results = [dict(row) for row in execution.get("orders", []) if isinstance(row, dict)]
+    for fill in fills:
+        ledger.append_event(
+            {
+                "event_id": str(fill.get("event_id") or ""),
+                "event_time": f"{execution_date}T09:30:00+08:00",
+                "type": "fill",
+                "payload": {
+                    "symbol": str(fill.get("symbol") or ""),
+                    "side": str(fill.get("side") or ""),
+                    "quantity": _float_or_zero(fill.get("quantity")),
+                    "price": _float_or_zero(fill.get("price")),
+                    "fees_total": _float_or_zero(fill.get("fees_total")),
+                    "owner_trader": str(fill.get("owner_trader") or ""),
+                    "seat_id": str(fill.get("seat_id") or ""),
+                    "policy_scope": "seat",
+                    "execution_semantics": str(execution.get("execution_semantics") or ""),
+                    "planned_price": _float_or_zero(fill.get("planned_price")),
+                },
+            }
+        )
 
     snapshot_service = AccountSnapshotService(
         ledger=ledger,
@@ -326,9 +321,30 @@ def append_prior_plan_fills_and_build_next_account_config(
     ).replace("\\", "/")
     return next_account_config, {
         "execution_date": str(execution_date),
-        "appended_fill_count": int(appended),
-        "blocked_buy_count": int(blocked_buy),
-        "skipped_sell_count": int(skipped_sell),
+        "execution_semantics": str(execution.get("execution_semantics") or ""),
+        "appended_fill_count": int(len(fills)),
+        "blocked_buy_count": int(
+            sum(
+                1
+                for row in order_results
+                if str(row.get("side") or "").lower() == "buy"
+                and str(row.get("status") or "").upper() == "REJECTED"
+            )
+        ),
+        "skipped_sell_count": int(
+            sum(
+                1
+                for row in order_results
+                if str(row.get("side") or "").lower() == "sell"
+                and str(row.get("status") or "").upper() == "REJECTED"
+            )
+        ),
+        "partial_fill_count": int(
+            sum(1 for row in order_results if str(row.get("status") or "").upper() == "PARTIALLY_FILLED")
+        ),
+        "rejected_order_count": int(
+            sum(1 for row in order_results if str(row.get("status") or "").upper() == "REJECTED")
+        ),
         "facts_only": True,
     }
 

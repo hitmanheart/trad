@@ -127,7 +127,49 @@ def _extract_base_promotion_decision(promotion_decision: dict[str, Any]) -> dict
     return base
 
 
-def _build_incumbent_candidate(compare: dict[str, Any], promotion_decision: dict[str, Any]) -> dict[str, Any] | None:
+def _build_relative_cross_seed_context(
+    *,
+    metadata: dict[str, Any],
+    promotion_decision: dict[str, Any],
+    trader_type: str,
+) -> dict[str, Any]:
+    prior = _as_dict(metadata.get("relative_cross_seed_prior"))
+    confirmation_required = bool(metadata.get("formal_repeat_confirmation_required"))
+    if not prior and not confirmation_required:
+        return {}
+    return {
+        "prior": dict(prior),
+        "current": {
+            "trader_type": str(trader_type or metadata.get("trader_type") or ""),
+            "schedule_mode": str(metadata.get("schedule_mode") or ""),
+            "as_of_date": str(metadata.get("as_of_date") or ""),
+            "seed": metadata.get("seed"),
+            "repeat_group_id": str(metadata.get("repeat_group_id") or ""),
+            "repeat_index": metadata.get("repeat_index"),
+            "candidate_snapshot_path": str(metadata.get("candidate_snapshot_path") or ""),
+            "candidate_snapshot_as_of_date": str(metadata.get("candidate_snapshot_as_of_date") or ""),
+            "incumbent_artifact_id": str(promotion_decision.get("incumbent_artifact_id") or ""),
+        },
+        "confirmation_required": confirmation_required,
+        "promotion_final": bool(metadata.get("formal_repeat_promotion_final")),
+    }
+
+
+def _build_incumbent_candidate(
+    compare: dict[str, Any],
+    promotion_decision: dict[str, Any],
+    *,
+    manifest_path: Path,
+) -> dict[str, Any] | None:
+    formal_result_path = manifest_path.parent / "formal_reference_eval" / "formal_reference_eval_result.json"
+    if formal_result_path.is_file():
+        try:
+            formal_result = _read_json(formal_result_path)
+        except (OSError, UnicodeDecodeError, ValueError):
+            formal_result = {}
+        formal_incumbent = _as_dict(formal_result.get("incumbent_compare_candidate"))
+        if _as_dict(formal_incumbent.get("summary")):
+            return formal_incumbent
     incumbent_candidate = _as_dict(compare.get("incumbent_candidate"))
     if not incumbent_candidate:
         incumbent_summary = _as_dict(promotion_decision.get("incumbent_compare_summary"))
@@ -157,7 +199,11 @@ def replay_manifest(manifest_path: Path) -> dict[str, Any]:
     manifest_trader_type = str(manifest.get("trader_type") or "").strip()
     if manifest_trader_type and not str(challenger_summary.get("trader_type") or "").strip():
         challenger_summary["trader_type"] = manifest_trader_type
-    incumbent_candidate = _build_incumbent_candidate(compare, promotion_decision)
+    incumbent_candidate = _build_incumbent_candidate(
+        compare,
+        promotion_decision,
+        manifest_path=manifest_path,
+    )
     compare_cfg = _extract_compare_cfg(metadata, promotion_decision)
     optimization_context = _as_dict(compare.get("optimization_context"))
     training_release_lane = str(
@@ -173,6 +219,11 @@ def replay_manifest(manifest_path: Path) -> dict[str, Any]:
         or ""
     ).strip()
     base_promotion_decision = _extract_base_promotion_decision(promotion_decision)
+    relative_cross_seed_context = _build_relative_cross_seed_context(
+        metadata=metadata,
+        promotion_decision=promotion_decision,
+        trader_type=manifest_trader_type,
+    )
     replayed = _apply_training_model_gate(
         promotion_decision=base_promotion_decision,
         challenger_summary=dict(challenger_summary or {}),
@@ -180,6 +231,7 @@ def replay_manifest(manifest_path: Path) -> dict[str, Any]:
         compare_cfg=dict(compare_cfg or {}),
         training_release_lane=training_release_lane,
         release_gate_version=release_gate_version,
+        relative_cross_seed_context=relative_cross_seed_context,
     )
     old_gate_score = promotion_decision.get("model_gate_score")
     old_gate_score_delta = promotion_decision.get("model_gate_score_delta")
@@ -247,6 +299,9 @@ def replay_manifest(manifest_path: Path) -> dict[str, Any]:
             ),
             "interpretability": _as_dict(
                 _as_dict(replayed.get("model_gate_metric_breakdown")).get("interpretability_metrics")
+            ),
+            "relative_cross_seed_consensus": _as_dict(
+                _as_dict(replayed.get("model_gate_metric_breakdown")).get("relative_cross_seed_consensus")
             ),
         },
     }

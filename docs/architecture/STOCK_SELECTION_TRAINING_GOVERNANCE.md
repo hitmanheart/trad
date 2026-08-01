@@ -17,6 +17,7 @@
   - 开盘到开盘的 forward return 语义
   - 允许 trader 分 horizon
   - manifest 中必须显式记录 `label_version`；多周期标签还必须记录最长后验 horizon 与实际 `label_lookahead_trading_days`。信号日只能在入场延迟加全部被消费 horizon 中最长者成熟后进入数据集；不得用 trader 名义持有期代替多周期标签成熟期。
+  - 已注册多周期标签族只允许消费自身明确声明的收益、回撤、终点亏损和硬风险 horizon；聚合器不得向该标签族暗中补入通用更长 horizon。research-only 的短时域候选必须完整退出更长 horizon 的全部组成项，且由最长实际消费 horizon 决定成熟期。
 
 ## 2. K7 时间切分规则
 
@@ -59,6 +60,7 @@
 ## 5. 评估与留痕
 
 - 默认晋级必须包含候选与 incumbent 的同窗滚动预序 OOS 对比；收益差为主指标，回撤、尾部损失、覆盖率、换手和集中度为安全与诊断指标。
+- `runtime_data/stock_selector_prequential_oos/<evidence_id>` 是可重建的 run-scoped 证据，不是永久历史库。当前 registry、正式 manifest、active task 或其他 current 指针仍引用的目录必须保留；未被引用的目录仅保留最近一组四席成熟期批次，其余失败、无效或过期目录可由统一模型资产 retention 索引复核后物理删除。禁止另写按文件名猜测的清理脚本，也不得在训练运行中删除本批次目录。
 - 等权候选池基线仅允许人工诊断触发，不得成为默认周训、自动晋级或资金裁决输入。
 - 可选包含沪深 300 等市场基线
 - manifest 至少应记录：

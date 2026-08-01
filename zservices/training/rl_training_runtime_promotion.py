@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from datetime import date
 from typing import SupportsFloat, SupportsIndex
 
+from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
 from zservices.training.rl_training_runtime_eval import (
     _normalize_rolling_20d_profitability_after_fee_summary,
 )
@@ -533,10 +534,15 @@ def _append_unique_reason(reasons: list[str], reason: str) -> None:
 def _relative_consensus_summary_identity(summary: object) -> JsonDict:
     node = _as_dict(summary)
     formal = _as_dict(node.get("formal_reference_eval"))
+    fairness = _as_dict(formal.get("fairness_window_qualification"))
+    temporal = _as_dict(fairness.get("temporal_oos_qualification"))
     diagnostics = _as_dict(node.get("diagnostics_state"))
     evidence = _as_dict(node.get("effective_25d_evidence"))
     return {
         "formal_reference_status": str(formal.get("status") or ""),
+        "execution_semantics": str(formal.get("execution_semantics") or ""),
+        "temporal_oos_status": str(fairness.get("temporal_oos_status") or temporal.get("status") or ""),
+        "can_be_used_for_replace_decision": fairness.get("can_be_used_for_replace_decision"),
         "effective_25d_evidence_status": str(node.get("effective_25d_evidence_status") or ""),
         "plan_coverage_ratio": _safe_float(evidence.get("plan_coverage_ratio"), 0.0),
         "window_start": str(diagnostics.get("window_start") or ""),
@@ -593,14 +599,26 @@ def _evaluate_relative_cross_seed_consensus(
 
     prior_formal = _relative_consensus_summary_identity(prior_summary)
     current_formal = _relative_consensus_summary_identity(challenger_summary)
-    for key in ("formal_reference_status", "effective_25d_evidence_status", "window_start", "window_end"):
+    for key in (
+        "formal_reference_status",
+        "execution_semantics",
+        "effective_25d_evidence_status",
+        "window_start",
+        "window_end",
+    ):
         prior_value = str(prior_formal.get(key) or "")
         current_value = str(current_formal.get(key) or "")
         if not prior_value or prior_value != current_value:
             _append_unique_reason(reasons, f"formal_{key}_mismatch")
+    prior_temporal_status = str(prior_formal.get("temporal_oos_status") or "")
+    current_temporal_status = str(current_formal.get("temporal_oos_status") or "")
+    if (prior_temporal_status or current_temporal_status) and prior_temporal_status != current_temporal_status:
+        _append_unique_reason(reasons, "formal_temporal_oos_status_mismatch")
     for identity in (prior_formal, current_formal):
         if str(identity.get("formal_reference_status") or "") != "executed":
             _append_unique_reason(reasons, "formal_reference_not_executed")
+        if str(identity.get("execution_semantics") or "") != NAMED_SEAT_EXECUTION_SEMANTICS:
+            _append_unique_reason(reasons, "formal_reference_execution_semantics_stale")
         if str(identity.get("effective_25d_evidence_status") or "") != "ok":
             _append_unique_reason(reasons, "effective_25d_evidence_not_ok")
         if _safe_float(identity.get("plan_coverage_ratio"), 0.0) < 1.0:
@@ -628,10 +646,34 @@ def _evaluate_relative_cross_seed_consensus(
         and prior_selector_digest != current_selector_digest
     ):
         _append_unique_reason(reasons, "selector_snapshot_content_mismatch")
-    if prior_hard_failures or current_hard_failures:
+    overlap_only_failures = {
+        "challenger_compare_summary_not_ready",
+        "challenger_quality_gate_failed",
+        "challenger_evidence_gate_failed",
+    }
+
+    def unexpected_failures(failures: list[str], formal_identity: Mapping[str, object]) -> list[str]:
+        if (
+            str(formal_identity.get("temporal_oos_status") or "") == "research_current_overlap"
+            and formal_identity.get("can_be_used_for_replace_decision") is False
+        ):
+            return [reason for reason in failures if reason not in overlap_only_failures]
+        return list(failures)
+
+    if unexpected_failures(prior_hard_failures, prior_formal) or unexpected_failures(
+        current_hard_failures,
+        current_formal,
+    ):
         _append_unique_reason(reasons, "repeat_hard_failure_present")
     if not bool(prior_drawdown_gate.get("passed")) or not bool(current_drawdown_gate.get("passed")):
         _append_unique_reason(reasons, "repeat_drawdown_gate_failed")
+
+    if (
+        not prior_incumbent_summary
+        and incumbent_artifact_id
+        and str(prior_identity.get("incumbent_artifact_id") or "") == incumbent_artifact_id
+    ):
+        prior_incumbent_summary = dict(incumbent_summary)
 
     for candidate_summary, reference_summary, label in (
         (prior_summary, prior_incumbent_summary, "prior"),
@@ -2348,6 +2390,13 @@ def _evaluate_registry_write_gate(
     formal_reference_eval = _as_dict(challenger_summary.get("formal_reference_eval"))
     formal_reference_status = str(formal_reference_eval.get("status") or "").strip().lower()
     formal_reference_source = str(formal_reference_eval.get("evidence_source") or "").strip().lower()
+    formal_reference_execution_semantics = str(
+        formal_reference_eval.get("execution_semantics") or ""
+    ).strip()
+    temporal_oos = _as_dict(formal_reference_eval.get("temporal_oos_qualification"))
+    temporal_oos_status = str(
+        temporal_oos.get("status") or formal_reference_eval.get("temporal_oos_status") or "missing"
+    ).strip().lower()
     paired_incumbent = _as_dict(formal_reference_eval.get("incumbent_compare_candidate"))
     paired_incumbent_summary = _as_dict(paired_incumbent.get("summary"))
     challenger_effective_evidence_status = str(
@@ -2387,6 +2436,20 @@ def _evaluate_registry_write_gate(
             "request_purpose": str(request_purpose),
             "diagnostic_only": bool(diagnostic_only),
         }
+    if (
+        formal_reference_status == "executed"
+        and formal_reference_execution_semantics != NAMED_SEAT_EXECUTION_SEMANTICS
+    ):
+        return {
+            "allowed": False,
+            "status": "blocked",
+            "reason": "formal_reference_execution_semantics_stale",
+            "compare_summary_status": str(compare_status or "unknown"),
+            "execution_semantics": str(formal_reference_execution_semantics or "missing"),
+            "training_release_lane": str(training_release_lane),
+            "request_purpose": str(request_purpose),
+            "diagnostic_only": bool(diagnostic_only),
+        }
     if formal_reference_status == "executed" and (
         challenger_effective_evidence_status != "ok" or incumbent_effective_evidence_status != "ok"
     ):
@@ -2416,6 +2479,17 @@ def _evaluate_registry_write_gate(
             "diagnostic_only": bool(diagnostic_only),
             "formal_reference_eval_status": formal_reference_status or "missing",
             "formal_reference_evidence_source": formal_reference_source or "missing",
+        }
+    if formal_challenger and temporal_oos_status != "ok":
+        return {
+            "allowed": False,
+            "status": "blocked",
+            "reason": "formal_challenger_requires_temporal_oos_evidence",
+            "compare_summary_status": str(compare_status or "ready"),
+            "training_release_lane": str(training_release_lane),
+            "request_purpose": str(request_purpose),
+            "diagnostic_only": bool(diagnostic_only),
+            "temporal_oos_status": str(temporal_oos_status),
         }
     if (
         has_compare_baseline_identity

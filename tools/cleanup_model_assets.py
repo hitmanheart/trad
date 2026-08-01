@@ -71,17 +71,19 @@ def _safe_target(project_root: Path, relative_path: str) -> Path:
 
 
 def _size_bytes(path: Path) -> int:
-    if path.is_file():
-        return int(path.stat().st_size)
-    if not path.is_dir():
-        return 0
     total = 0
-    for child in path.rglob("*"):
-        try:
+    try:
+        if path.is_file():
+            return int(path.stat().st_size)
+        if not path.is_dir():
+            return 0
+        for child in path.rglob("*"):
             if child.is_file():
                 total += int(child.stat().st_size)
-        except OSError:
-            continue
+    except OSError:
+        # Another maintenance pass may remove an already-unreferenced candidate
+        # while this best-effort size read is walking it.
+        return total
     return total
 
 

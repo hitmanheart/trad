@@ -331,6 +331,19 @@ _ROLE_OBSERVATION_FIT_RULES: dict[str, dict[str, Any]] = {
 }
 
 _REWARD_CANDIDATE_PACK_PRESETS: dict[str, dict[str, Any]] = {
+    "stable_future_peak_guard_off_candidate_v1": {
+        "target_trader": "stable",
+        "goal": "移除对当前稳健持仓施加的未来峰值衰减惩罚，让已选中的 H7-H10 机会有时间成熟。",
+        "primary_knobs": [
+            "early_peak_decay_guard",
+        ],
+        "acceptance_focus": [
+            "同池平均持有期与 H7-H10 机会成熟度改善",
+            "费后收益和风险调整收益改善",
+            "最大回撤、费用与正式止损响应不出现结构性恶化",
+        ],
+        "summary_line": "目标=解除稳健腿未来峰值惩罚｜仅训练期候选，不改变正式止损或交易计划",
+    },
     "stable_nonrisk_reduce_continuity_candidate_v1": {
         "target_trader": "stable",
         "goal": "减少稳健腿没有触发正式止损时的大幅减仓跳变，降低短持换票与费用损耗。",

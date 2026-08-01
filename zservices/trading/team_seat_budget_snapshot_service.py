@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from zservices.accounting.seat_ledger_service import LEGACY_UNASSIGNED_SEAT
+from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
 
 JsonDict = dict[str, object]
 
@@ -329,6 +330,15 @@ def _load_team_budget_arbitration_weights(
     if payload_mode == "offline_eval_evidence_insufficient_equal_fallback" or bool(payload_meta.get("blocked")):
         diag["status"] = "evidence_insufficient"
         diag["reason"] = "arbitration_weights_evidence_insufficient_equal_fallback"
+        diag["weights_source"] = "equal_weight"
+        diag["weights_candidate"] = dict(equal)
+        return equal, diag
+    if (
+        payload_mode != "offline_eval_applied"
+        or str(payload.get("execution_semantics") or "").strip() != NAMED_SEAT_EXECUTION_SEMANTICS
+    ):
+        diag["status"] = "evidence_insufficient"
+        diag["reason"] = "arbitration_weights_execution_semantics_stale"
         diag["weights_source"] = "equal_weight"
         diag["weights_candidate"] = dict(equal)
         return equal, diag

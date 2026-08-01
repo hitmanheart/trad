@@ -319,6 +319,7 @@ MULTI_HORIZON_RANKER_LABEL_FAMILIES: frozenset[str] = frozenset(
         "opportunistic_style_horizon_weighting_v1",
         "explorer_repair_horizon_confirmation_v1",
         "explorer_repair_short_confirmation_v1",
+        "explorer_repair_max20_confirmation_v1",
         "stable_compounding_consistency_v1",
         "stable_compounding_quality_floor_v1",
         "stable_short_mid_confirmation_floor_v1",
@@ -383,6 +384,23 @@ MULTI_HORIZON_RANKER_LABEL_DEFAULTS: dict[str, JsonDict] = {
             "10d_max_drawdown_ceiling": 0.16,
             "20d_max_drawdown_ceiling": 0.18,
             "60d_max_drawdown_ceiling": 0.28,
+        },
+    },
+    # Research-only paired control. It preserves the formal explorer label's
+    # relative 5d/10d/20d emphasis while removing every 60d outcome term.
+    "explorer_repair_max20_confirmation_v1": {
+        "return_horizon_weights": {
+            "5d": 0.058823529411764705,
+            "10d": 0.4117647058823529,
+            "20d": 0.5294117647058824,
+        },
+        "drawdown_penalty_weights": {"10d": 0.20, "20d": 0.80},
+        "terminal_loss_penalty_weights": {"10d": 0.1875, "20d": 0.8125},
+        "hard_risk_guards": {
+            "10d_return_floor": -0.02,
+            "20d_return_floor": -0.02,
+            "10d_max_drawdown_ceiling": 0.16,
+            "20d_max_drawdown_ceiling": 0.18,
         },
     },
     "stable_compounding_consistency_v1": {
@@ -945,16 +963,18 @@ def build_ranker_label_from_multi_horizon_outcomes(
         if _normalize_horizon_key(key) and parsed is not None
     }
 
-    guards = {
+    fallback_guards = {
         "20d_return_floor": -0.12,
         "60d_return_floor": -0.20,
         "20d_max_drawdown_ceiling": 0.25,
         "60d_max_drawdown_ceiling": 0.35,
     }
+    family_guard_defaults = _json_dict(family_defaults.get("hard_risk_guards"))
+    guards = dict(family_guard_defaults if family_defaults else fallback_guards)
     guards.update(
         {
             str(key): parsed
-            for key, val in _json_dict(family_defaults.get("hard_risk_guards")).items()
+            for key, val in family_guard_defaults.items()
             for parsed in [_numeric(val)]
             if str(key or "").strip() and parsed is not None
         }

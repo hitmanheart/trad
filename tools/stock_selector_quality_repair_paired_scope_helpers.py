@@ -114,7 +114,7 @@ def _build_paired_control_scope_audit(
         "warning": (
             "baseline_shared 会忽略所有 by_trader 定制项；"
             "factor delta 角色只允许目标 trader 保留输入范围差异；"
-            "label delta 角色会强制所有 trader 继续使用 shared scope，只保留目标 trader 的标签差异。"
+            "label delta 角色会继承所有 trader 的 formal_current scope，只保留目标 trader 的标签差异。"
             if enabled and ignored_override_traders
             else ""
         ),

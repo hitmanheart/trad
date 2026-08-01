@@ -192,6 +192,12 @@ def test_run_stock_selector_quality_repair_applies_trader_label_domain_experimen
         paired_control_run_id="pair_demo_label_e_001",
         baseline_trader_types=("explorer",),
         training_profile_id="profile_demo__trader_label_domain",
+        baseline_feature_scope_by_trader={
+            "stable": "stable_v11_1_structure_plus_market_heat_no_energy_v1",
+            "trend": "trend_v11_1_structure_plus_energy_v1",
+            "opportunistic": "opportunistic_v11_1_structure_plus_energy_v1",
+            "explorer": "explorer_v11_1_structure_plus_energy_v1",
+        },
     )
 
     assert captured["sample_time_decay_half_life_days"] == 84
@@ -206,7 +212,10 @@ def test_run_stock_selector_quality_repair_applies_trader_label_domain_experimen
     assert out["inputs"]["retrain_paired_control_role"] == "explorer_label_only_delta"
     assert out["reference_classification"]["reference_kind"] == "paired_control_formal_reference"
     assert out["paired_control_plan"]["target_traders"] == ["explorer"]
-    assert out["paired_control_plan"]["effective_scope_ids_by_trader"]["explorer"] == "shared_scope_all_traders"
+    assert (
+        out["paired_control_plan"]["effective_scope_ids_by_trader"]["explorer"]
+        == "explorer_v11_1_structure_plus_energy_v1"
+    )
     assert out["experiment_accounting"]["experiment_domain"] == "label_domain"
     assert out["experiment_accounting"]["label_domain_experiment"] == "label_e_repair_tail_guard_008"
     assert out["experiment_accounting"]["label_domain_experiment_kind"] == "per_trader_label_domain"
@@ -325,6 +334,39 @@ def test_run_stock_selector_quality_repair_applies_explorer_short_confirmation_a
     assert out["experiment_accounting"]["research_only_label_domain_experiment"] == (
         "selector_explorer_repair_short_confirmation_v1"
     )
+    assert out["paired_control_plan"]["target_traders"] == ["explorer"]
+
+
+def test_run_stock_selector_quality_repair_applies_explorer_max20_confirmation_as_research_only(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    out, captured = _run_research_only_label_domain_preset_case(
+        repair_tool,
+        tmp_path,
+        monkeypatch,
+        experiment_code="selector_explorer_repair_max20_confirmation_v1",
+        paired_control_run_id="pair_demo_research_e_max20_001",
+        baseline_trader_types=("explorer",),
+        training_profile_id="profile_demo__research_only_explorer_max20_confirmation",
+    )
+
+    overrides = _as_object_dict(captured["label_spec_overrides_by_trader"])
+    explorer_overrides = _as_object_dict(overrides["explorer"])
+    assert list(overrides.keys()) == ["explorer"]
+    assert explorer_overrides["label_family"] == "explorer_repair_max20_confirmation_v1"
+    assert captured["sample_time_decay_half_life_days"] == 42
+    assert captured["allow_experimental_research_label_families"] is True
+    assert out["reference_classification"]["reference_kind"] == "paired_control_research_only_reference"
+    assert out["reference_classification"]["can_support_formal_adopt"] is False
+    assert out["experiment_accounting"]["research_only_label_domain_experiment"] == (
+        "selector_explorer_repair_max20_confirmation_v1"
+    )
+    assert out["experiment_accounting"]["experiment_domain"] == "label_domain"
+    assert out["experiment_accounting"]["has_factor_domain_delta"] is False
+    assert out["experiment_accounting"]["feature_delta_summary"]["effective_scope_delta_traders"] == []
     assert out["paired_control_plan"]["target_traders"] == ["explorer"]
 
 

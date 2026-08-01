@@ -11,6 +11,7 @@ import pytest
 # ruff: noqa: F403,F405
 from tests.zservices.rl_training_runtime_test_support import *
 from tests.zservices.training import test_rl_training_runtime as main_tests
+from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
 from zservices.training.rl_training_runtime_promotion import _resolve_model_gate_profile
 
 _apply_training_model_gate = main_tests._apply_training_model_gate
@@ -47,6 +48,7 @@ def _relative_consensus_summary(*, total_return: float, rolling20: float, max_dr
         "turnover_cost_ratio": 0.001,
         "formal_reference_eval": {
             "status": "executed",
+            "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
             "account_snapshot_root": "",
         },
         "diagnostics_state": {"window_start": "2026-06-11", "window_end": "2026-07-16"},
@@ -63,6 +65,7 @@ def _relative_consensus_context(
     prior = _relative_consensus_summary(total_return=-0.04, rolling20=-0.03, max_drawdown=-0.10)
     prior["formal_reference_eval"] = {
         "status": "executed",
+        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
         "account_snapshot_root": account_snapshot_root,
         "account_seed_content_digest": account_seed_content_digest,
         "selector_snapshot_content_digest": "selector-v1",
@@ -113,6 +116,7 @@ def test_model_gate_allows_two_seed_formal_relative_consensus_when_absolute_scor
     challenger = _relative_consensus_summary(total_return=-0.035, rolling20=-0.04, max_drawdown=-0.10)
     challenger["formal_reference_eval"] = {
         "status": "executed",
+        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
         "account_snapshot_root": "/tmp/current-run-copy",
         "account_seed_content_digest": "paired-account-v1",
         "selector_snapshot_content_digest": "selector-v1",
@@ -135,7 +139,77 @@ def test_model_gate_allows_two_seed_formal_relative_consensus_when_absolute_scor
     assert bool(decision.get("promoted")) is True
     assert str(decision.get("reason") or "") == "relative_cross_seed_consensus_passed"
     consensus = ((decision.get("model_gate_metric_breakdown") or {}).get("relative_cross_seed_consensus") or {})
+    assert list(consensus.get("reasons") or []) == []
     assert bool(consensus.get("passed")) is True
+
+
+def test_model_gate_reports_overlap_only_cross_seed_consensus_without_promoting() -> None:
+    challenger = _relative_consensus_summary(total_return=0.011, rolling20=0.007, max_drawdown=-0.002)
+    incumbent = _relative_consensus_summary(total_return=0.004, rolling20=0.001, max_drawdown=-0.005)
+    overlap_fairness = {
+        "temporal_oos_status": "research_current_overlap",
+        "can_be_used_for_replace_decision": False,
+    }
+    challenger.update({"status": "degraded", "quality_gate_passed": False, "evidence_gate_passed": False})
+    challenger["formal_reference_eval"] = {
+        "status": "executed",
+        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+        "account_seed_content_digest": "paired-account-v1",
+        "selector_snapshot_content_digest": "selector-v1",
+        "fairness_window_qualification": overlap_fairness,
+    }
+    context = _relative_consensus_context()
+    prior = _require_mapping(context["prior"])
+    prior_summary = _require_mapping(prior["challenger_compare_summary"])
+    prior_summary.update(
+        {
+            "status": "degraded",
+            "quality_gate_passed": False,
+            "evidence_gate_passed": False,
+            "profitability_after_fee": 0.005,
+            "recent_profitability_after_fee": 0.005,
+            "rolling_20d_profitability_after_fee_p50": 0.003,
+        }
+    )
+    prior_summary["formal_reference_eval"] = {
+        "status": "executed",
+        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+        "account_seed_content_digest": "paired-account-v1",
+        "selector_snapshot_content_digest": "selector-v1",
+        "fairness_window_qualification": overlap_fairness,
+    }
+    prior_decision = _require_mapping(prior["promotion_decision"])
+    prior_decision.pop("incumbent_compare_summary")
+    prior_decision["model_gate_metric_breakdown"] = {
+        "hard_failures": [
+            "challenger_compare_summary_not_ready",
+            "challenger_quality_gate_failed",
+            "challenger_evidence_gate_failed",
+        ],
+        "max_drawdown_gate": {"passed": True},
+    }
+    prior["challenger_compare_summary"] = prior_summary
+    prior["promotion_decision"] = prior_decision
+    context["prior"] = prior
+    context.update({"confirmation_required": True, "promotion_final": True})
+
+    decision = _apply_training_model_gate(
+        promotion_decision={"decision": "keep_incumbent", "promoted": False, "reason": "challenger_compare_summary_not_ready"},
+        challenger_summary=challenger,
+        incumbent_candidate={"artifact_id": "incumbent-artifact", "summary": incumbent},
+        compare_cfg={"max_drawdown_degrade_tolerance": 0.03, "turnover_cost_degrade_tolerance": 0.003},
+        training_release_lane="research_only",
+        release_gate_version="unified_champion_replace_gate_v1",
+        relative_cross_seed_context=context,
+    )
+
+    assert bool(decision.get("promoted")) is False
+    consensus = _require_mapping(
+        _require_mapping(decision["model_gate_metric_breakdown"])["relative_cross_seed_consensus"]
+    )
+    assert list(consensus.get("reasons") or []) == []
+    assert bool(consensus.get("passed")) is True
+    assert str(consensus.get("reason") or "") == "relative_cross_seed_consensus_passed"
 
 
 def test_model_gate_blocks_first_formal_repeat_even_when_its_single_seed_score_is_strong() -> None:

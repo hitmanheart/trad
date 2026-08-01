@@ -75,6 +75,92 @@ def test_build_rolling_20d_profitability_from_daily_returns() -> None:
     assert payload["p75"] == pytest.approx(expected)
 
 
+def test_official_order_replay_matches_named_seat_t1_open_execution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pandas as pd
+
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+    from zservices.trading.named_seat_order_execution import execute_named_seat_orders_at_open
+
+    class _DataManager:
+        def get_stock_data(self, *args: object, **kwargs: object) -> pd.DataFrame:
+            return pd.DataFrame(
+                {
+                    "open": [11.0],
+                    "high": [11.2],
+                    "low": [10.8],
+                    "close": [11.0],
+                    "volume": [100000.0],
+                    "pre_close": [10.0],
+                },
+                index=pd.to_datetime(["2026-01-06"]),
+            )
+
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.get_local_unified_data_manager",
+        lambda: _DataManager(),
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.load_stk_limit_snapshot",
+        lambda _day: {"000001.SZ": {"up_limit": 12.0, "down_limit": 8.0}},
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.load_suspend_snapshot",
+        lambda _day: set(),
+    )
+    monkeypatch.setattr(
+        svc,
+        "_load_close_price_map_for_symbol",
+        lambda **_kwargs: {"2026-01-05": 10.0, "2026-01-06": 11.0},
+    )
+    orders = [
+        {
+            "symbol": "000001.SZ",
+            "action": "buy",
+            "quantity": 100.0,
+            "price": 10.0,
+            "owner_trader": "stable",
+            "seat_id": "stable",
+        }
+    ]
+    prior_snapshot = {
+        "as_of_date": "2026-01-05",
+        "seat_cash_by_id": {
+            "stable": 45000.0,
+            "trend": 45000.0,
+            "opportunistic": 45000.0,
+            "explorer": 45000.0,
+        },
+        "positions": {},
+    }
+    shared = execute_named_seat_orders_at_open(
+        prior_snapshot=prior_snapshot,
+        orders=orders,
+        plan_date="2026-01-05",
+        execution_date="2026-01-06",
+        commission=0.00012,
+        slippage=0.0002,
+    )
+    offline = svc._build_official_order_based_paper_replay(
+        execution_meta_by_date={
+            "2026-01-06": {"plan_day": "2026-01-05", "orders": orders}
+        },
+        days=["2026-01-05", "2026-01-06"],
+        initial_capital=200000.0,
+        commission=0.00012,
+        slippage=0.0002,
+    )
+
+    shared_fill = _require_json_rows(shared["fills"])[0]
+    offline_trade = _require_json_rows(offline["trade_history"])[0]
+    assert float(shared_fill["planned_price"]) == 10.0
+    assert float(shared_fill["price"]) == pytest.approx(11.0022)
+    assert float(offline_trade["executed_price"]) == pytest.approx(float(shared_fill["price"]))
+    assert float(offline_trade["executed_quantity"]) == float(shared_fill["quantity"])
+    assert float(offline_trade["fees"]) == pytest.approx(float(shared_fill["fees_total"]))
+
+
 def test_governed_plan_path_for_default_reads_governed_final(tmp_path: Path) -> None:
     from zservices.trading import trading_plan_offline_evaluation_service as svc
 

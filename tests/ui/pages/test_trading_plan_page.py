@@ -36,6 +36,7 @@ from zui.pages.trading_plan_page import (
     _humanize_sector_state_code,
     _load_account_snapshot_summary_readout,
     _load_current_holdings_readout,
+    _load_fair25d_performance_from_report,
     _load_latest_arbitration_weight_snapshot,
     _resolve_next_trading_day_for_display,
     _sort_rows_by_trader_type,
@@ -766,6 +767,68 @@ def test_load_latest_arbitration_weight_snapshot_keeps_full_columns_when_current
     assert all(row["训练提醒"] == "证据不可用：暂不判断" for row in rows)
 
 
+def test_load_fair25d_performance_accepts_current_opportunity_bundle_v5(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from zservices.preflight.candidate_opportunity_boundary_service import (
+        current_fair25d_opportunity_boundary_bundle_path,
+    )
+
+    report_path = tmp_path / "offline_eval_reports" / "fair25d.json"
+    write_json(
+        report_path,
+        {
+            "window_end": "2026-07-31",
+            "results": {
+                "trend__25": {
+                    "window_start": "2026-06-29",
+                    "window_end": "2026-07-31",
+                    "candidate": {
+                        "metrics": {
+                            "total_return": 0.01,
+                            "max_drawdown": -0.01,
+                            "trade_count": 10,
+                        }
+                    },
+                    "effective_25d_evidence": {
+                        "status": "ok",
+                        "days_with_valid_decision": 25,
+                    },
+                }
+            },
+        },
+    )
+    write_json(
+        current_fair25d_opportunity_boundary_bundle_path(report_path),
+        {
+            "schema_version": "current_fair25d_opportunity_boundary_bundle_v5",
+            "status": "ready",
+            "source": {"offline_eval_report_path": report_path.as_posix()},
+            "window": {"window_end": "2026-07-31"},
+            "by_trader": {
+                "trend": {
+                    "status": "ready",
+                    "mature_signal_days": 19,
+                    "selector_opportunity_boundary_total_return": 0.12,
+                    "rl_reachable_opportunity_boundary_total_return": 0.06,
+                    "projection_capture_rate": 0.5,
+                }
+            },
+        },
+    )
+
+    monkeypatch.chdir(tmp_path)
+    loaded = _load_fair25d_performance_from_report(
+        report_path.relative_to(tmp_path).as_posix()
+    )
+
+    trend = _json_object(_json_object(loaded, "by_trader"), "trend")
+    assert trend["opportunity_boundary_status"] == "ready"
+    assert trend["opportunity_boundary_mature_signal_days"] == 19
+    assert trend["selector_opportunity_boundary_total_return"] == 0.12
+
+
 def test_trading_plan_page_renders_team_gate_weight_strategy_under_orders() -> None:
     page = TradingPlanPage()
     full_plan: dict[str, object] = {
@@ -903,6 +966,33 @@ def test_trader_weight_rows_compare_selector_bound_with_its_own_exposure() -> No
     assert trend["选股可执行机会边界(H5·5万)"] == "1.5%"
     assert trend["RL槽位可执行机会边界(H5·5万)"] == "1.2%"
     assert trend["训练提醒"] == "选股需要优化：候选机会不足"
+
+
+def test_trader_weight_rows_prioritize_negative_rl_capture_over_slot_coverage() -> None:
+    rows = _build_trader_weight_rows(
+        {"opportunistic": 0.25},
+        performance_by_trader={
+            "opportunistic": {
+                "effective_25d_evidence_status": "ok",
+                "days_with_valid_decision": 25,
+                "total_return": 0.008,
+                "max_drawdown": -0.014,
+                "benchmark_total_return": 0.01,
+                "average_target_exposure": 0.20,
+                "opportunity_boundary_status": "ready",
+                "opportunity_boundary_mature_signal_days": 19,
+                "selector_opportunity_boundary_total_return": 0.42,
+                "selector_opportunity_boundary_average_invested_ratio": 0.57,
+                "rl_reachable_opportunity_boundary_total_return": 0.20,
+                "projection_capture_rate": 0.49,
+                "rl_selected_fixed_hold_total_return": -0.07,
+                "rl_selection_capture_rate": -0.35,
+            }
+        },
+    )
+
+    opportunistic = next(row for row in rows if row["Trader"] == "机会席位")
+    assert opportunistic["训练提醒"] == "RL入选/入场需要优化：可达机会未被捕获"
 
 
 def test_trading_plan_page_group_orders_maps_buy_to_new() -> None:

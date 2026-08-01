@@ -89,6 +89,9 @@ _STRUCTURE_INTENT_LGBM_CONTRACT_VERSION = _scan_helpers._STRUCTURE_INTENT_LGBM_C
 _STRUCTURE_INTENT_LGBM_ALLOWED_FEATURES = _scan_helpers._STRUCTURE_INTENT_LGBM_ALLOWED_FEATURES
 _STRUCTURE_INTENT_LGBM_CONSUMER = _scan_helpers._STRUCTURE_INTENT_LGBM_CONSUMER
 _LEGACY_FULLSCOPE_STRUCTURE_INTENT_SCHEMA_VERSION = _scan_helpers._LEGACY_FULLSCOPE_STRUCTURE_INTENT_SCHEMA_VERSION
+select_latest_structure_intent_report_per_snapshot_date = (
+    _scan_helpers.select_latest_structure_intent_report_per_snapshot_date
+)
 _is_lgbm_selector_structure_report_allowed = _bind_service_export(
     cast(FunctionType, _scan_helpers._is_lgbm_selector_structure_report_allowed)
 )
@@ -2147,6 +2150,14 @@ def build_ssot_ranker_datasets_shared_scan(
     stock_behavior_provider = support_context["stock_behavior_provider"]
     fina_provider = support_context["fina_provider"]
     market_env_row_by_date = support_context["market_env_row_by_date"]
+    market_env_daily_facts_binding = dict(
+        support_context["market_env_daily_facts_binding"]
+    )
+    for stats in stats_by_trader.values():
+        if isinstance(stats, dict):
+            stats["market_env_daily_facts_binding"] = dict(
+                market_env_daily_facts_binding
+            )
     sector_summary_frame = support_context["sector_summary_frame"]
     sector_summary_row_by_date = support_context["sector_summary_row_by_date"]
     structure_intent_by_date = support_context["structure_intent_by_date"]

@@ -261,12 +261,14 @@ def _run_label_domain_preset_retrain_case(
     training_profile_id: str,
     as_of_date: str = "2026-04-21",
     retrain_extra: dict[str, object] | None = None,
+    baseline_feature_scope_by_trader: dict[str, str] | None = None,
 ) -> tuple[dict, dict[str, object]]:
     runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
     _write_paired_control_baseline_record(
         runtime_dir,
         paired_control_run_id=paired_control_run_id,
         trader_types=baseline_trader_types,
+        feature_scope_by_trader=baseline_feature_scope_by_trader,
     )
     captured: dict[str, object] = {}
 
@@ -316,6 +318,12 @@ def _run_research_only_label_domain_preset_case(
         runtime_dir,
         paired_control_run_id=paired_control_run_id,
         trader_types=baseline_trader_types,
+        feature_scope_by_trader={
+            "stable": "stable_v11_1_structure_plus_market_heat_no_energy_v1",
+            "trend": "trend_v11_1_structure_plus_energy_v1",
+            "opportunistic": "opportunistic_v11_1_structure_plus_energy_v1",
+            "explorer": "explorer_v11_1_structure_plus_energy_v1",
+        },
     )
     captured: dict[str, object] = {}
 
@@ -394,12 +402,20 @@ def _write_paired_control_baseline_record(
     *,
     paired_control_run_id: str,
     trader_types: tuple[str, ...] = ("stable",),
+    feature_scope_by_trader: dict[str, str] | None = None,
 ) -> None:
     baseline_manifest_path = (
         runtime_dir / "stock_selection_lgbm_ranker" / f"2026-04-13_lgbm_ranker_manifest__{paired_control_run_id}.json"
     )
     baseline_quality_path = runtime_dir / "stock_selection_quality_history" / f"{paired_control_run_id}__baseline.json"
-    _write_json(baseline_manifest_path, {"as_of_date": "2026-04-13", "models": []})
+    _write_json(
+        baseline_manifest_path,
+        {
+            "as_of_date": "2026-04-13",
+            "models": [],
+            "feature_scope_by_trader": dict(feature_scope_by_trader or {}),
+        },
+    )
     _write_json(
         baseline_quality_path,
         {

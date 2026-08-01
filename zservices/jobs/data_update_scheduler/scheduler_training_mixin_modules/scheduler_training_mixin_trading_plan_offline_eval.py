@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Protocol, cast
 
 from zinfra.logging import get_logger
+from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
 
 from ..state_store import DataUpdateTask
 from ..task_defs import DataUpdateTaskType, TaskPriority
@@ -288,6 +289,8 @@ def _research_fair25d_payload_has_effective_evidence(payload: Mapping[str, objec
             return False
         if str(candidate.get("replay_mode") or "").strip() != "formal_current_order_based_v1":
             return False
+        if str(candidate.get("execution_semantics") or "").strip() != NAMED_SEAT_EXECUTION_SEMANTICS:
+            return False
         gate = _dict_or_empty(row.get("effective_25d_evidence"))
         if (
             str(gate.get("status") or "").strip().lower() != "ok"
@@ -556,6 +559,7 @@ def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
                         rolling_account.get("account_snapshot_root") or request.get("account_snapshot_root") or ""
                     ),
                     "replay_mode": "formal_current_order_based_v1",
+                    "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
                     "plan_contract": dict(plan_contract),
                 }
     except TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS:

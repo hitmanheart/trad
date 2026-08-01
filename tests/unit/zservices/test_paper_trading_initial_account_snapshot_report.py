@@ -80,6 +80,28 @@ def _official_orders_payload(
     }
 
 
+def _fake_official_order_replay(**kwargs: object) -> dict[str, object]:
+    days = [str(day) for day in kwargs.get("days", [])]
+    initial_capital = float(kwargs.get("initial_capital") or 0.0)
+    return {
+        "status": "ok",
+        "portfolio_history": [
+            {
+                "date": day,
+                "portfolio_value": initial_capital,
+                "cash": initial_capital,
+                "positions": {},
+            }
+            for day in days
+        ],
+        "trade_history": [],
+        "order_history": [],
+        "daily_returns": [0.0 for _ in days[1:]],
+        "blocked_order_count": 0,
+        "blocked_orders": [],
+    }
+
+
 def test_generate_paper_trading_last_report_forwards_initial_account_snapshot(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -387,6 +409,7 @@ def test_generate_paper_trading_last_report_official_team_replay_forbids_externa
     )
     monkeypatch.setattr(cfg_mod, "get_backtest_config", lambda: SimpleNamespace(initial_capital=100000.0))
     monkeypatch.setattr(svc, "UnifiedTrainingEvaluator", lambda: object())
+    monkeypatch.setattr(svc, "_build_official_order_based_paper_replay", _fake_official_order_replay)
     monkeypatch.setattr(
         svc,
         "_plan_path_for",
@@ -616,6 +639,7 @@ def test_generate_paper_trading_last_report_long_horizon_uses_plan_window_for_ca
     )
     monkeypatch.setattr(cfg_mod, "get_backtest_config", lambda: SimpleNamespace(initial_capital=100000.0))
     monkeypatch.setattr(svc, "UnifiedTrainingEvaluator", lambda: object())
+    monkeypatch.setattr(svc, "_build_official_order_based_paper_replay", _fake_official_order_replay)
     monkeypatch.setattr(
         svc,
         "_plan_path_for",
@@ -683,6 +707,7 @@ def test_generate_paper_trading_last_report_lightweight_skips_heavy_diagnostics(
     )
     monkeypatch.setattr(cfg_mod, "get_backtest_config", lambda: SimpleNamespace(initial_capital=100000.0))
     monkeypatch.setattr(svc, "UnifiedTrainingEvaluator", lambda: object())
+    monkeypatch.setattr(svc, "_build_official_order_based_paper_replay", _fake_official_order_replay)
     monkeypatch.setattr(
         svc,
         "_plan_path_for",

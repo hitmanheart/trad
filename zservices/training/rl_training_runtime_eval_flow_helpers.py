@@ -21,9 +21,8 @@ from stable_baselines3.common.base_class import BaseAlgorithm
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
 )
-from zservices.trading.replay.index_service import (
-    generate_production_aligned_replay_report,
-)
+from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
+from zservices.trading.replay.index_service import generate_production_aligned_replay_report
 from zservices.training.rl_training_runtime_eval import (
     _build_eval_diagnostics_contexts,
     _build_eval_result_payload_from_context,
@@ -73,6 +72,7 @@ from zservices.training.rl_training_runtime_promotion import (
 
 JsonDict = dict[str, object]
 FrameMap = Mapping[str, pd.DataFrame]
+FORMAL_CURRENT_ORDER_REPLAY_MODE = "formal_current_order_based_v1"
 
 
 class _TrainingManifest(Protocol):
@@ -1156,6 +1156,62 @@ def _build_formal_reference_band_summary(
     return payload
 
 
+def _apply_temporal_oos_qualification(
+    *,
+    fairness_window_qualification: Mapping[str, object] | None,
+    challenger_training_as_of_date: str,
+    compare_window_start: str,
+    compare_window_end: str,
+) -> JsonDict:
+    out = dict(fairness_window_qualification or {})
+    training_as_of_text = str(challenger_training_as_of_date or "").strip()
+    window_start_text = str(compare_window_start or "").strip()
+    window_end_text = str(compare_window_end or "").strip()
+    temporal: JsonDict = {
+        "status": "missing_temporal_oos_evidence",
+        "reason": "missing_or_invalid_temporal_oos_dates",
+        "challenger_training_as_of_date": training_as_of_text,
+        "compare_window_start": window_start_text,
+        "compare_window_end": window_end_text,
+        "facts_only": True,
+    }
+    try:
+        training_as_of = date.fromisoformat(training_as_of_text)
+        window_start = date.fromisoformat(window_start_text)
+        window_end = date.fromisoformat(window_end_text)
+        if window_end < window_start:
+            raise ValueError("compare_window_end_before_start")
+    except ValueError:
+        pass
+    else:
+        if window_start > training_as_of:
+            temporal.update(
+                {
+                    "status": "ok",
+                    "reason": "strict_post_training_window",
+                    "can_be_used_for_replace_decision": True,
+                }
+            )
+        else:
+            temporal.update(
+                {
+                    "status": "research_current_overlap",
+                    "reason": "compare_window_overlaps_challenger_training_data",
+                    "can_be_used_for_replace_decision": False,
+                }
+            )
+    out["temporal_oos_status"] = str(temporal["status"])
+    out["temporal_oos_qualification"] = temporal
+    if not bool(out.get("required_for_replace_decision")):
+        return out
+    if str(temporal.get("status") or "") == "ok":
+        return out
+    out["status"] = str(temporal["status"])
+    out["can_be_used_for_replace_decision"] = False
+    out["reason"] = str(temporal["reason"])
+    return out
+
+
 def _build_formal_reference_compare_summary(
     *,
     offline_eval_payload: Mapping[str, object],
@@ -1193,10 +1249,20 @@ def _build_formal_reference_compare_summary(
     effective_evidence = _dict_value(result_payload, "effective_25d_evidence")
     effective_evidence_status = str(effective_evidence.get("status") or "missing").strip().lower()
     effective_evidence_ok = effective_evidence_status == "ok"
+    execution_semantics_ok = (
+        str(candidate_payload.get("replay_mode") or "").strip()
+        == FORMAL_CURRENT_ORDER_REPLAY_MODE
+        and str(candidate_payload.get("execution_semantics") or "").strip()
+        == NAMED_SEAT_EXECUTION_SEMANTICS
+    )
     # Full plan-file coverage is necessary but not sufficient. The offline evaluator
     # intentionally removes return metrics when the 25d signal evidence is weak;
     # never turn that diagnostic placeholder into a zero-return promotion baseline.
-    can_replace = bool(fairness.get("can_be_used_for_replace_decision")) and effective_evidence_ok
+    can_replace = (
+        bool(fairness.get("can_be_used_for_replace_decision"))
+        and effective_evidence_ok
+        and execution_semantics_ok
+    )
     trade_count = candidate_metrics.get("trade_count")
     turnover_cost_ratio: float | None = None
     try:
@@ -1225,6 +1291,9 @@ def _build_formal_reference_compare_summary(
         "evidence_gate_passed": bool(can_replace),
         "effective_25d_evidence_status": str(effective_evidence_status),
         "effective_25d_evidence": dict(effective_evidence),
+        "replay_mode": str(candidate_payload.get("replay_mode") or ""),
+        "execution_semantics": str(candidate_payload.get("execution_semantics") or ""),
+        "execution_semantics_ok": bool(execution_semantics_ok),
         "profitability_mean": (
             float(total_return) if isinstance(total_return, (int, float)) else 0.0
         ),
@@ -1717,7 +1786,14 @@ def _execute_formal_reference_eval_sidecar_impl(
             "replay_report_status": str(replay_report.get("status") or ""),
             "replay_report_reason": str(replay_reason),
         }
-    candidate_trajectory_raw = _dict_value(result_payload, "candidate").get("trajectory_artifact")
+    fairness_window_qualification = _apply_temporal_oos_qualification(
+        fairness_window_qualification=fairness_window_qualification,
+        challenger_training_as_of_date=str(request_payload.get("as_of_date") or ""),
+        compare_window_start=str(compare_window_start),
+        compare_window_end=str(compare_window_end),
+    )
+    candidate_result_payload = _dict_value(result_payload, "candidate")
+    candidate_trajectory_raw = candidate_result_payload.get("trajectory_artifact")
     candidate_trajectory = (
         dict(candidate_trajectory_raw) if isinstance(candidate_trajectory_raw, dict) else {}
     )
@@ -1741,6 +1817,8 @@ def _execute_formal_reference_eval_sidecar_impl(
         ),
         "account_seed_content_digest": str(account_seed_digest.get("content_digest") or ""),
         "runtime_channel": str(request_payload.get("runtime_channel") or ""),
+        "replay_mode": str(candidate_result_payload.get("replay_mode") or ""),
+        "execution_semantics": str(candidate_result_payload.get("execution_semantics") or ""),
         "trajectory_artifact": dict(candidate_trajectory),
         "replay_preroll_date": str(replay_trading_days[0]),
         "compare_window_start": str(compare_window_start),
@@ -1822,7 +1900,8 @@ def _execute_formal_reference_eval_sidecar_impl(
     incumbent_entry_raw = _dict_value(incumbent_registry_payload, "incumbents").get(str(trader_type))
     incumbent_entry = incumbent_entry_raw if isinstance(incumbent_entry_raw, dict) else {}
     incumbent_artifact_id = str(incumbent_entry.get("artifact_id") or "")
-    incumbent_trajectory_raw = _dict_value(incumbent_result, "candidate").get("trajectory_artifact")
+    incumbent_candidate_payload = _dict_value(incumbent_result, "candidate")
+    incumbent_trajectory_raw = incumbent_candidate_payload.get("trajectory_artifact")
     incumbent_trajectory = (
         dict(incumbent_trajectory_raw) if isinstance(incumbent_trajectory_raw, dict) else {}
     )
@@ -1870,6 +1949,8 @@ def _execute_formal_reference_eval_sidecar_impl(
             incumbent_account_seed_digest.get("content_digest") or ""
         ),
         "runtime_channel": str(request_payload.get("incumbent_runtime_channel") or ""),
+        "replay_mode": str(incumbent_candidate_payload.get("replay_mode") or ""),
+        "execution_semantics": str(incumbent_candidate_payload.get("execution_semantics") or ""),
         "trajectory_artifact": dict(incumbent_trajectory),
         "replay_preroll_date": str(replay_trading_days[0]),
         "compare_window_start": str(incumbent_window_start),

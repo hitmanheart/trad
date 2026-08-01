@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 
 from tools.build_model_asset_retention_index import build_index
-from tools.cleanup_model_assets import execute_cleanup
+from tools.cleanup_model_assets import _size_bytes, execute_cleanup
 
 
 def _write_json(path: Path, payload: dict[str, object]) -> None:
@@ -75,6 +75,21 @@ def test_cleanup_model_assets_refuses_when_candidate_becomes_current(tmp_path: P
     assert receipt["status"] == "refused_stale_index"
     assert oldest_run.exists()
     assert oldest_run.relative_to(tmp_path).as_posix() in receipt["stale_or_reclassified_paths"]
+
+
+def test_cleanup_size_read_tolerates_candidate_disappearing_during_walk(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    candidate = tmp_path / "runtime_data" / "training_runs" / "candidate"
+    candidate.mkdir(parents=True)
+
+    def _raise_disappeared(_self: Path, _pattern: str):
+        raise FileNotFoundError(candidate)
+
+    monkeypatch.setattr(Path, "rglob", _raise_disappeared)
+
+    assert _size_bytes(candidate) == 0
 
 
 def test_retention_index_treats_rl_serving_snapshot_as_atomic_directory(
@@ -192,3 +207,37 @@ def test_retention_index_protects_selector_bound_market_env_model_and_facts(
     assert {
         ref["source_type"] for ref in bound_model_row["references"]
     } == {"selector_market_env_binding"}
+
+
+def test_retention_index_classifies_prequential_oos_as_run_scoped_directories(
+    tmp_path: Path,
+) -> None:
+    oos_root = tmp_path / "runtime_data" / "stock_selector_prequential_oos"
+    evidence_dirs = [oos_root / f"weekly_batch_{idx}" for idx in range(6)]
+    for idx, evidence_dir in enumerate(evidence_dirs):
+        _write_json(evidence_dir / "prequential_oos_evidence.json", {"batch": idx})
+        os.utime(evidence_dir, (1000 + idx, 1000 + idx))
+
+    _write_json(
+        tmp_path / "runtime_data" / "stock_selector_registry__global.json",
+        {
+            "current": {
+                "metadata": {
+                    "prequential_oos_evidence_path": evidence_dirs[0]
+                    .joinpath("prequential_oos_evidence.json")
+                    .as_posix(),
+                }
+            }
+        },
+    )
+
+    assets = build_index(tmp_path)["families"]["stock_selector_prequential_oos"]["assets"]
+
+    assert len(assets) == 6
+    assert {row["asset_kind"] for row in assets} == {"directory"}
+    statuses = {Path(str(row["path"])).name: row["status"] for row in assets}
+    assert statuses["weekly_batch_0"] == "current_protected_reference"
+    assert statuses["weekly_batch_1"] == "unreferenced_cleanup_candidate"
+    assert {
+        statuses[f"weekly_batch_{idx}"] for idx in range(2, 6)
+    } == {"recent_candidate"}

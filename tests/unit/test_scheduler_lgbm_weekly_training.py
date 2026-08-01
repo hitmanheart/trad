@@ -299,6 +299,9 @@ def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, 
     auto_promotion_captured: dict[str, object] = {}
 
     def _fake_auto_promote(**kwargs):  # noqa: ANN003
+        checkpoint = _require_json_dict(task.metadata["lgbm_weekly_training"])
+        assert checkpoint["manifest_path"] == "runtime_data/stock_selection_lgbm_ranker/demo.json"
+        assert isinstance(checkpoint.get("prequential_oos_evidence"), dict)
         auto_promotion_captured.update(kwargs)
         return {
             "status": "success",
@@ -578,6 +581,22 @@ def test_execute_lgbm_weekly_training_retry_reuses_completed_manifest(
     assert captured_promotion["target_trader_types"] == ["explorer", "opportunistic", "stable", "trend"]
     train_meta = _require_json_dict(task.metadata["lgbm_weekly_training"])
     assert train_meta["retry_reused_completed_training"] is True
+
+
+def test_completed_manifest_reuse_rejects_missing_market_env_binding() -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
+        _manifest_has_required_market_env_bindings,
+    )
+
+    model = {
+        "trader_type": "trend",
+        "success": True,
+        "effective_feature_cols": ["return_5d", "market_env_probability_top1"],
+        "market_env_model_version_id": "",
+    }
+    assert _manifest_has_required_market_env_bindings({"models": [model]}) is False
+    model["market_env_model_version_id"] = "market-env-v1"
+    assert _manifest_has_required_market_env_bindings({"models": [model]}) is True
 
 
 def test_execute_lgbm_weekly_training_completes_without_promotion_when_prequential_oos_fails(

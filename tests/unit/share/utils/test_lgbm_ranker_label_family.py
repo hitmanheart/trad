@@ -35,9 +35,34 @@ def test_multi_horizon_label_maturity_uses_the_longest_consumed_outcome() -> Non
         fallback_horizon_days=5,
     ) == 60
     assert resolve_ranker_label_maturity_horizon_days(
+        label_family="explorer_repair_max20_confirmation_v1",
+        fallback_horizon_days=5,
+    ) == 20
+    assert resolve_ranker_label_maturity_horizon_days(
         label_family="trend_retention_v2",
         fallback_horizon_days=10,
     ) == 10
+
+
+def test_explorer_max20_label_does_not_consume_60d_outcomes() -> None:
+    common_returns = {"5d": 0.01, "10d": 0.03, "20d": 0.06}
+    common_drawdowns = {"10d": 0.04, "20d": 0.07}
+    without_60d = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="explorer_repair_max20_confirmation_v1",
+        future_returns_by_horizon=common_returns,
+        future_max_drawdowns_by_horizon=common_drawdowns,
+    )
+    with_adverse_60d = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="explorer_repair_max20_confirmation_v1",
+        future_returns_by_horizon={**common_returns, "60d": -0.80},
+        future_max_drawdowns_by_horizon={**common_drawdowns, "60d": 0.95},
+    )
+
+    assert without_60d is not None
+    assert with_adverse_60d == without_60d
+    assert requires_experimental_multi_horizon_label_gate(
+        "explorer_repair_max20_confirmation_v1"
+    ) is True
 
 
 def test_quality_guard_penalizes_same_return_with_higher_drawdown() -> None:

@@ -613,11 +613,13 @@ def _build_experiment_accounting(
     effective_by_trader = _dict_child(effective_scope, "by_trader")
 
     raw_scope_delta_traders = _collect_scope_delta_traders(dict(raw_by_trader))
-    effective_scope_delta_traders = _collect_scope_delta_traders(dict(effective_by_trader))
+    # Formal-current trader scopes are the baseline for label-only experiments,
+    # not a factor change introduced by the experiment itself.
+    accounted_scope_delta_traders = list(raw_scope_delta_traders)
     feature_scope_hypothesis_by_trader = _build_feature_scope_hypothesis_by_trader(
         raw_by_trader=dict(raw_by_trader),
         effective_by_trader=dict(effective_by_trader),
-        effective_scope_delta_traders=list(effective_scope_delta_traders),
+        effective_scope_delta_traders=list(accounted_scope_delta_traders),
     )
 
     change_items = _build_experiment_accounting_change_items(
@@ -629,7 +631,7 @@ def _build_experiment_accounting(
         feature_groups=list(feature_groups),
         feature_names=list(feature_names),
         effective_by_trader=dict(effective_by_trader),
-        effective_scope_delta_traders=list(effective_scope_delta_traders),
+        effective_scope_delta_traders=list(accounted_scope_delta_traders),
         feature_scope_experiment_code=feature_scope_experiment_code,
         feature_scope_experiment_note=feature_scope_experiment_note,
         feature_set_experiment_code=feature_set_experiment_code,
@@ -638,7 +640,13 @@ def _build_experiment_accounting(
     )
 
     has_label_domain_delta = bool(label_experiment_code or label_overrides or sample_half_life is not None)
-    has_factor_domain_delta = bool(feature_groups or feature_names or effective_scope_delta_traders or feature_set_version)
+    has_factor_domain_delta = bool(
+        feature_groups
+        or feature_names
+        or accounted_scope_delta_traders
+        or feature_scope_experiment_code
+        or feature_set_version
+    )
     experiment_domain, accounting_note = _build_experiment_accounting_domain_note(
         has_label_domain_delta=has_label_domain_delta,
         has_factor_domain_delta=has_factor_domain_delta,
@@ -667,7 +675,7 @@ def _build_experiment_accounting(
             "excluded_feature_groups": list(feature_groups),
             "excluded_features": list(feature_names),
             "raw_scope_delta_traders": list(raw_scope_delta_traders),
-            "effective_scope_delta_traders": list(effective_scope_delta_traders),
+            "effective_scope_delta_traders": list(accounted_scope_delta_traders),
         },
         "feature_scope_hypothesis_by_trader": feature_scope_hypothesis_by_trader,
         "change_items": change_items,

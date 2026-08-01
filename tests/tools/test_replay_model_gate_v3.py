@@ -9,7 +9,72 @@ from __future__ import annotations
 from pathlib import Path
 
 from tests.fixtures.common import write_json_test_file
-from tools.replay_model_gate_v3 import replay_manifest
+from tools.replay_model_gate_v3 import (
+    _build_incumbent_candidate,
+    _build_relative_cross_seed_context,
+    replay_manifest,
+)
+
+
+def test_build_incumbent_candidate_prefers_paired_formal_sidecar(tmp_path: Path) -> None:
+    manifest_path = tmp_path / "run" / "manifest.json"
+    sidecar_path = manifest_path.parent / "formal_reference_eval" / "formal_reference_eval_result.json"
+    write_json_test_file(manifest_path, {})
+    write_json_test_file(
+        sidecar_path,
+        {
+            "incumbent_compare_candidate": {
+                "artifact_id": "formal-incumbent",
+                "summary": {"rolling_20d_profitability_after_fee_p50": 0.001},
+            }
+        },
+    )
+
+    candidate = _build_incumbent_candidate(
+        {"incumbent_candidate": {"artifact_id": "training-side", "summary": {"marker": "stale"}}},
+        {},
+        manifest_path=manifest_path,
+    )
+
+    assert candidate == {
+        "artifact_id": "formal-incumbent",
+        "summary": {"rolling_20d_profitability_after_fee_p50": 0.001},
+    }
+
+
+def test_build_relative_cross_seed_context_restores_manifest_repeat_identity() -> None:
+    context = _build_relative_cross_seed_context(
+        metadata={
+            "trader_type": "stable",
+            "schedule_mode": "formal",
+            "as_of_date": "2026-07-30",
+            "seed": 15403,
+            "repeat_group_id": "batch:stable:formal",
+            "repeat_index": 2,
+            "candidate_snapshot_path": "runtime_data/candidates.json",
+            "candidate_snapshot_as_of_date": "2026-07-30",
+            "formal_repeat_confirmation_required": True,
+            "formal_repeat_promotion_final": True,
+            "relative_cross_seed_prior": {"provenance": "batch_formal_repeat_result_v1"},
+        },
+        promotion_decision={"incumbent_artifact_id": "stable-incumbent"},
+        trader_type="stable",
+    )
+
+    assert context["confirmation_required"] is True
+    assert context["promotion_final"] is True
+    assert context["prior"] == {"provenance": "batch_formal_repeat_result_v1"}
+    assert context["current"] == {
+        "trader_type": "stable",
+        "schedule_mode": "formal",
+        "as_of_date": "2026-07-30",
+        "seed": 15403,
+        "repeat_group_id": "batch:stable:formal",
+        "repeat_index": 2,
+        "candidate_snapshot_path": "runtime_data/candidates.json",
+        "candidate_snapshot_as_of_date": "2026-07-30",
+        "incumbent_artifact_id": "stable-incumbent",
+    }
 
 
 def test_replay_manifest_falls_back_to_manifest_trader_type_for_gate_profile(tmp_path: Path) -> None:

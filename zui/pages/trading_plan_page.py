@@ -824,16 +824,14 @@ def _build_trader_weight_rows(
                 float(selector_exposure_adjusted_benchmark or 0.0),
             ):
                 training_reminder = "选股需要优化：候选机会不足"
-            elif (
-                rl_reachable_opportunity_return is None
-                or projection_capture is None
-                or projection_capture < 0.50
-            ):
-                training_reminder = "机会覆盖差异：先核验selector排序与槽位容量"
+            elif rl_reachable_opportunity_return is None:
+                training_reminder = "证据不足：缺少RL槽位机会边界"
             elif rl_selected_fixed_hold_return is None:
                 training_reminder = "证据不足：缺少同窗入选归因"
             elif rl_selected_fixed_hold_return <= 0.0:
-                training_reminder = "候选排序/RL入场需联合诊断：事后机会未被捕获"
+                training_reminder = "RL入选/入场需要优化：可达机会未被捕获"
+            elif projection_capture is None or projection_capture < 0.50:
+                training_reminder = "机会覆盖差异：先核验selector排序与槽位容量"
             elif total_return is None or total_return <= max(
                 0.0, float(formal_exposure_adjusted_benchmark or 0.0)
             ):
@@ -980,11 +978,14 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
         source = _as_dict(candidate_bundle.get("source"))
         window = _as_dict(candidate_bundle.get("window"))
         source_report_path = str(source.get("offline_eval_report_path") or "").replace("\\", "/")
+        source_report_matches = bool(source_report_path) and (
+            Path(source_report_path).resolve() == Path(path_text).resolve()
+        )
         if (
             str(candidate_bundle.get("status") or "") in {"ready", "partial"}
             and str(candidate_bundle.get("schema_version") or "")
-            == "current_fair25d_opportunity_boundary_bundle_v3"
-            and source_report_path == str(Path(path_text)).replace("\\", "/")
+            == "current_fair25d_opportunity_boundary_bundle_v5"
+            and source_report_matches
             and str(window.get("window_end") or "") == str(payload.get("window_end") or "")
         ):
             opportunity_bundle = candidate_bundle

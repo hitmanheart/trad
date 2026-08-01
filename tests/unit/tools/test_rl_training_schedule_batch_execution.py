@@ -1119,6 +1119,46 @@ def test_run_serial_trader_training_batches_skips_confirmation_seed_when_primary
     assert skipped.get("skip_reason") == "primary_paired_formal_compare_not_passed"
 
 
+def test_primary_formal_repeat_allows_research_overlap_confirmation_only_for_expected_failures() -> None:
+    from tools import rl_training_schedule_batch_helpers as helpers
+
+    result = {
+        "success": True,
+        "promotion_decision": {
+            "challenger_compare_summary": {
+                "quality_gate_passed": False,
+                "evidence_gate_passed": False,
+                "effective_25d_evidence_status": "ok",
+                "formal_reference_eval": {
+                    "status": "executed",
+                    "fairness_window_qualification": {
+                        "can_be_used_for_replace_decision": False,
+                        "temporal_oos_status": "research_current_overlap",
+                    },
+                },
+            },
+            "model_gate_metric_breakdown": {
+                "hard_failures": [
+                    "challenger_compare_summary_not_ready",
+                    "challenger_quality_gate_failed",
+                    "challenger_evidence_gate_failed",
+                ],
+                "deltas": {
+                    "rolling_20d_profitability_after_fee": 0.01,
+                    "profitability_after_fee": 0.005,
+                },
+                "max_drawdown_gate": {"passed": True},
+            },
+        },
+    }
+
+    assert helpers._primary_formal_repeat_preliminary_passed(result=result) is True
+    result["promotion_decision"]["model_gate_metric_breakdown"]["hard_failures"].append(
+        "formal_plan_coverage_incomplete"
+    )
+    assert helpers._primary_formal_repeat_preliminary_passed(result=result) is False
+
+
 def test_resolve_batch_input_context_merges_schedule_compare_baseline_map(monkeypatch) -> None:
     from tools import rl_training_schedule_batch_helpers as helpers
 

@@ -1167,6 +1167,8 @@ def generate_paper_trading_last_report(
             execution_meta_by_date=execution_meta_by_date,
             days=list(days2),
             initial_capital=_safe_float_for_snapshot_seed(inputs.get("initial_capital")),
+            commission=float(cost.commission),
+            slippage=float(cost.slippage),
         )
         portfolio_history = _json_rows_or_empty(replay.get("portfolio_history"))
         trade_history = _json_rows_or_empty(replay.get("trade_history"))
@@ -1191,6 +1193,7 @@ def generate_paper_trading_last_report(
             "order_history": order_history,
             "facts_only": True,
             "replay_mode": "official_order_based_v1",
+            "execution_semantics": str(replay.get("execution_semantics") or ""),
             "blocked_order_count": _int_or_zero(replay.get("blocked_order_count")),
             "blocked_orders_preview": _list_or_empty(replay.get("blocked_orders"))[:10],
         }
@@ -2192,6 +2195,8 @@ def generate_trading_plan_offline_evaluation_report(
                         execution_meta_by_date=execution_meta,
                         days=list(days_local),
                         initial_capital=float(initial_capital),
+                        commission=float(cost.commission),
+                        slippage=float(cost.slippage),
                     )
                     portfolio_history = _json_rows_or_empty(replay.get("portfolio_history"))
                     trade_history = _json_rows_or_empty(replay.get("trade_history"))
@@ -2246,6 +2251,7 @@ def generate_trading_plan_offline_evaluation_report(
                         ),
                         "trajectory_artifact": trajectory_artifact,
                         "replay_mode": "formal_current_order_based_v1",
+                        "execution_semantics": str(replay.get("execution_semantics") or ""),
                         "blocked_order_count": _int_or_zero(replay.get("blocked_order_count")),
                         "blocked_orders_preview": _list_or_empty(replay.get("blocked_orders"))[:10],
                     }

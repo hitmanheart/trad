@@ -16,10 +16,12 @@ import pytest
 
 import zservices.training.rl_training_runtime_eval_flow_helpers as eval_flow_helpers
 from tools.show_rl_training_batch_summary import _load_formal_current_compare_summary
+from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
 from zservices.training.rl_training_runtime_eval_diagnostics import (
     _build_post_eval_gate_and_compare_payloads,
 )
 from zservices.training.rl_training_runtime_eval_flow_helpers import (
+    _apply_temporal_oos_qualification,
     _build_formal_reference_compare_candidate,
     _build_formal_reference_compare_summary,
     _build_formal_reference_eval_sidecar_contract,
@@ -954,6 +956,8 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
                     "plan_coverage_ratio": 1.0,
                     "effective_25d_evidence": {"status": "ok"},
                     "candidate": {
+                        "replay_mode": "formal_current_order_based_v1",
+                        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
                         "metrics": {
                             "total_return": 0.12,
                             "max_drawdown": -0.05,
@@ -977,6 +981,7 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
         json.dumps(
             {
                 **_formal_reference_window_fields("2026-06-22"),
+                "as_of_date": "2026-05-18",
                 "trader_types": ["default", "stable", "trend", "opportunistic", "explorer"],
                 "horizons": [25],
                 "replay_mode": "rebuild_all_with_current_incumbents",
@@ -1044,6 +1049,8 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
     assert result["status"] == "executed"
     compare_summary = _require_mapping(result["compare_summary"])
     assert compare_summary["status"] == "ready"
+    fairness = _require_mapping(result["fairness_window_qualification"])
+    assert fairness["temporal_oos_status"] == "ok"
     assert compare_summary["profitability_after_fee"] == 0.12
     assert compare_summary["rolling_20d_profitability_after_fee_p50"] == 0.10
     assert compare_summary["quality_gate_passed"] is True
@@ -1631,6 +1638,8 @@ def test_build_formal_reference_compare_summary_reads_results_wrapped_payload() 
                 "plan_coverage_ratio": 1.0,
                 "effective_25d_evidence": {"status": "ok"},
                 "candidate": {
+                    "replay_mode": "formal_current_order_based_v1",
+                    "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
                     "metrics": {
                         "total_return": 0.12,
                         "max_drawdown": -0.05,
@@ -1672,6 +1681,40 @@ def test_build_formal_reference_compare_summary_reads_results_wrapped_payload() 
         summary["turnover_cost_ratio_source"]
         == "offline_eval.candidate.execution_diagnostics.cost.fees_total/final_value"
     )
+
+
+def test_temporal_oos_qualification_keeps_overlap_diagnostic_only() -> None:
+    qualification = _apply_temporal_oos_qualification(
+        fairness_window_qualification={
+            "status": "ok",
+            "can_be_used_for_replace_decision": True,
+            "required_for_replace_decision": True,
+        },
+        challenger_training_as_of_date="2026-07-30",
+        compare_window_start="2026-06-26",
+        compare_window_end="2026-07-30",
+    )
+
+    assert qualification["status"] == "research_current_overlap"
+    assert qualification["can_be_used_for_replace_decision"] is False
+    assert qualification["temporal_oos_status"] == "research_current_overlap"
+
+
+def test_temporal_oos_qualification_accepts_strict_post_training_window() -> None:
+    qualification = _apply_temporal_oos_qualification(
+        fairness_window_qualification={
+            "status": "ok",
+            "can_be_used_for_replace_decision": True,
+            "required_for_replace_decision": True,
+        },
+        challenger_training_as_of_date="2026-07-24",
+        compare_window_start="2026-07-27",
+        compare_window_end="2026-07-31",
+    )
+
+    assert qualification["status"] == "ok"
+    assert qualification["can_be_used_for_replace_decision"] is True
+    assert qualification["temporal_oos_status"] == "ok"
 
 
 def test_formal_reference_compare_summary_keeps_missing_win_metrics_unknown() -> None:
@@ -1932,6 +1975,8 @@ def test_registry_write_gate_allows_formal_current_fair_winner() -> None:
         "formal_reference_eval": {
             "status": "executed",
             "evidence_source": "research_paired_fair25d_fallback",
+            "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+            "temporal_oos_qualification": {"status": "ok"},
             "incumbent_compare_candidate": {
                 "artifact_id": "incumbent_artifact",
                 "summary": {"effective_25d_evidence_status": "ok"},
@@ -1967,6 +2012,34 @@ def test_registry_write_gate_allows_formal_current_fair_winner() -> None:
     assert bool(gate.get("diagnostic_only")) is False
 
 
+def test_registry_write_gate_blocks_training_window_overlap() -> None:
+    gate = _evaluate_registry_write_gate(
+        promotion_decision={"promoted": True, "reason": "model_gate_passed"},
+        challenger_summary={
+            "status": "ready",
+            "effective_25d_evidence_status": "ok",
+            "formal_reference_eval": {
+                "status": "executed",
+                "evidence_source": "research_paired_fair25d_fallback",
+                "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+                "temporal_oos_qualification": {"status": "research_current_overlap"},
+                "incumbent_compare_candidate": {
+                    "artifact_id": "incumbent_artifact",
+                    "summary": {"effective_25d_evidence_status": "ok"},
+                },
+            },
+        },
+        runtime_metadata={
+            "training_release_lane": "formal_challenger",
+            "request_purpose": "formal_challenger",
+        },
+    )
+
+    assert gate["allowed"] is False
+    assert gate["reason"] == "formal_challenger_requires_temporal_oos_evidence"
+    assert gate["temporal_oos_status"] == "research_current_overlap"
+
+
 def test_registry_write_gate_blocks_paired_formal_evidence_with_insufficient_incumbent() -> None:
     gate = _evaluate_registry_write_gate(
         promotion_decision={"promoted": True, "reason": "promote"},
@@ -1976,6 +2049,7 @@ def test_registry_write_gate_blocks_paired_formal_evidence_with_insufficient_inc
             "formal_reference_eval": {
                 "status": "executed",
                 "evidence_source": "research_paired_fair25d_fallback",
+                "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
                 "incumbent_compare_candidate": {
                     "artifact_id": "incumbent_artifact",
                     "summary": {"effective_25d_evidence_status": "insufficient"},
@@ -1988,6 +2062,31 @@ def test_registry_write_gate_blocks_paired_formal_evidence_with_insufficient_inc
     assert bool(gate.get("allowed")) is False
     assert str(gate.get("reason") or "") == "paired_formal_effective_25d_evidence_not_ok"
     assert str(gate.get("incumbent_effective_25d_evidence_status") or "") == "insufficient"
+
+
+def test_registry_write_gate_blocks_stale_formal_execution_semantics() -> None:
+    gate = _evaluate_registry_write_gate(
+        promotion_decision={"promoted": True, "reason": "model_gate_passed"},
+        challenger_summary={
+            "status": "ready",
+            "effective_25d_evidence_status": "ok",
+            "formal_reference_eval": {
+                "status": "executed",
+                "evidence_source": "research_paired_fair25d_fallback",
+                "incumbent_compare_candidate": {
+                    "artifact_id": "incumbent_artifact",
+                    "summary": {"effective_25d_evidence_status": "ok"},
+                },
+            },
+        },
+        runtime_metadata={
+            "training_release_lane": "formal_challenger",
+            "request_purpose": "formal_challenger",
+        },
+    )
+
+    assert gate["allowed"] is False
+    assert gate["reason"] == "formal_reference_execution_semantics_stale"
 
 
 def test_registry_write_gate_blocks_diagnostic_only_even_when_promoted() -> None:

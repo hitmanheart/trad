@@ -102,6 +102,11 @@
   - 2026-07-23 当前日期短确认 r2：`explorer_short_confirmation_current_20260723_r2` 的 baseline 与 candidate 都被研究编排错误强制为 `shared_scope_all_traders`，使 explorer 错读 `relative_strength_20d / volume_ratio_10d`。其 `-2.19pct` Top10 差值只可保留为非正式范围下的历史诊断，状态为 `invalid_nonformal_feature_scope`，不得否定四折 prequential 正向证据、不得作为不 adopt 或不启动后续同源验证的依据。
   - 2026-07-23 正确口径 r3：`explorer_short_confirmation_current_20260723_r3` 在 `as_of=2026-07-17`、相同 6m/1m/1m 切分、42d 衰减、LGBM 参数和 68 个实际特征列下完成配对。两侧均为 `explorer_v11_1_structure_plus_energy_v1`，且均排除 stable 专用热度字段；唯一变量为标签版本。candidate 的加权 Top10 后验从 `-0.53%` 升至 `+0.43%`，增量 `+0.96pct`；加权综合分从 `-0.47%` 升至 `-0.04%`，增量 `+0.42pct`，均超过材料性阈值。
   - 2026-07-23 r3 同源计划层反证：两侧各用自己的冻结 manifest 重建 `2026-06-12` 至 `2026-07-17` 25 个交易日快照，并用同一冻结 RL registry、20 万研究种子账户、`equal_seat` 和 formal-current 计划链回放。candidate 虽把非 HOLD 活跃日从 baseline 的 `15` 增至 `20`，但双方其余 HOLD 日仍是有效策略决策；费后计划收益为 `-1.53%`、最大回撤 `-1.78%`，差于 baseline 的 `-1.22%`、`-1.44%`，因此 baseline 可作为同窗正式对照，足以否定 candidate 的正向传导。机会边界同样反对 candidate：oracle 仅作不可交易上界，candidate/baseline 为 `45.31%/48.79%`；formal selected fixed-hold 为 `-11.41%/-6.93%`；formal signal clone 为 `-7.02%/-3.83%`；capture rate 为 `-15.49%/-7.84%`。这表明候选集合本身已变弱，不是单纯下游压制。状态改为 `rejected_same_window_plan_layer`：不得 adopt、写 registry、据此启动 explorer RL 或原样重跑；未来仅在新市场窗口或出现不同机制性假设时，才可再做新的单变量对照。
+- `selector_explorer_repair_max20_confirmation_v1`
+  - 类型：`explorer` research-only 最大20日标签候选；不属于旧短标签的原样重跑。
+  - 唯一机制变化：正式标签的 5d/10d/20d 收益、10d/20d 回撤、终点亏损和硬风险项按原相对比例保留，60d 的全部组成项退出；特征、6个月滚动窗、42交易日衰减、LGBM 参数和候选池口径不变，最长标签 horizon 为20日。
+  - 先行 no-write 线索：同一批18个成熟交易日、3,547条 explorer 真实候选上，移除60日语义后标签对 H5/H20 的日内排序相关性与前排 H5 正收益率明显改善；该结果只支持进入四折 prequential paired-control，不构成 adopt、registry 写入或 RL 启动证据。
+  - 当前状态：`research_hypothesis_pending_prequential_oos`。必须使用现有 research-only preset 入口，`auto_adopt=false`；只有 selector OOS 结构性通过后，才允许冻结双方各自同源候选池进入 formal 计划层传导验证。
 - `cg_opportunistic_lowvol_momentum_research_20260726`
   - 类型：`opportunistic` 候选池 research-only 对照。
   - 唯一变量：候选生成中的 `return_20d` 与 `volatility_20d` 权重均由正式值改为 `0`；LGBM、特征集、冻结日期和其余候选规则不变。
