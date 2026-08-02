@@ -10,8 +10,10 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 from datetime import datetime
+from pathlib import Path
 from typing import Protocol
 
 from zinfra.logging import get_logger
@@ -79,6 +81,68 @@ def _string_list(value: object) -> list[str]:
     if isinstance(value, Iterable):
         return [str(s).strip() for s in value if str(s).strip()]
     return []
+
+
+def _load_selector_bound_market_env_version_ids(
+    registry_path: Path = Path("runtime_data") / "stock_selector_registry__global.json",
+) -> list[str]:
+    if not registry_path.exists():
+        return []
+    try:
+        raw_payload = json.loads(registry_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return []
+    payload = _as_dict(raw_payload)
+    current = _as_dict(payload.get("current"))
+    config = _as_dict(current.get("config"))
+    bindings = _as_dict(config.get("lgbm_ranker_market_env_model_version_ids"))
+    return sorted(
+        {
+            str(version_id).strip()
+            for version_id in bindings.values()
+            if str(version_id or "").strip()
+        }
+    )
+
+
+def _refresh_selector_bound_market_env_daily_facts(
+    *,
+    active_model_version_id: str,
+    index_symbols: list[str],
+    as_of_date: str | None,
+    lookback_days: int,
+) -> JsonDict:
+    from zservices.market_env.daily_facts_runtime import (
+        ensure_market_env_daily_facts_ready_for_model_version,
+    )
+
+    bound_versions = _load_selector_bound_market_env_version_ids()
+    versions_to_refresh = [
+        version_id
+        for version_id in bound_versions
+        if version_id != str(active_model_version_id or "").strip()
+    ]
+    results: dict[str, object] = {}
+    failed_versions: list[str] = []
+    for version_id in versions_to_refresh:
+        result = ensure_market_env_daily_facts_ready_for_model_version(
+            model_version_id=version_id,
+            index_symbols=list(index_symbols),
+            as_of_date=as_of_date,
+            lookback_days=int(lookback_days),
+        )
+        results[version_id] = result
+        if not bool(result.get("success")):
+            failed_versions.append(version_id)
+    return {
+        "status": "ready" if not failed_versions else "attention",
+        "success": not failed_versions,
+        "bound_model_version_ids": bound_versions,
+        "refreshed_model_version_ids": versions_to_refresh,
+        "failed_model_version_ids": failed_versions,
+        "results_by_model_version_id": results,
+        "active_pointer_updated": False,
+    }
 
 
 def _refresh_market_breadth_daily_facts(*, as_of_date: object) -> JsonDict:
@@ -181,6 +245,19 @@ def _execute_market_env_training_task(
                 "decision": "completed" if ok else "skipped",
                 "reason": "" if ok else str(result.get("status") or "refresh_failed"),
             }
+            bound_refresh = _refresh_selector_bound_market_env_daily_facts(
+                active_model_version_id=str(result.get("model_version_id") or ""),
+                index_symbols=list(refresh_index_universe),
+                as_of_date=refresh_as_of_date,
+                lookback_days=int(refresh_lookback_days),
+            )
+            task.metadata["selector_bound_market_env_daily_facts_refresh"] = bound_refresh
+            if not bool(bound_refresh.get("success")):
+                logger.warning(
+                    "[%s] selector 绑定的 MarketEnv 日级事实刷新未完成，但不阻断 daily_workflow: %s",
+                    trace_id,
+                    bound_refresh,
+                )
             if not ok:
                 logger.warning("[%s] MarketEnv 日级事实刷新未完成，但不阻断 daily_workflow: %s", trace_id, result)
                 return True

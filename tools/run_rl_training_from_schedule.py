@@ -597,6 +597,7 @@ _FROZEN_OPTUNA_EFFECTIVE_CONFIG_KEYS = (
     "action_space_family",
     "action_space_projection_mode",
     "buy_execution_projection_mode",
+    "active_symbol_permutation_policy",
     "policy_arch",
     "training_mode",
     "observation_schema_version",
@@ -2254,9 +2255,12 @@ def _build_training_preflight_or_blocked(
         if explicit_current_selector_snapshot and bool(
             plan_input_consistency_preflight.get("stale_plan_inputs")
         ):
+            plan_input_consistency_preflight["status"] = "attention"
             plan_input_consistency_preflight["refresh_status"] = (
                 "skipped_explicit_current_selector_snapshot"
             )
+            plan_input_consistency_preflight["blocked"] = False
+            plan_input_consistency_preflight["reason"] = ""
             plan_input_consistency_preflight["summary_line"] = (
                 "正式历史计划输入落后于 current selector；本轮已绑定同日、同版本、"
                 "逐日可校验的冻结 selector 快照，仅作审计提示，不刷新或覆盖正式计划。"

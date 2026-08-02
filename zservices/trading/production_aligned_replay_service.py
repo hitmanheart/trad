@@ -652,6 +652,10 @@ def _build_current_incumbents_plan_alignment(
 
     expected_by_trader = _dict_value_or_empty(rl_snapshot, "by_trader")
     expected_selector_version_id = str(selector_snapshot.get("version_id") or "").strip()
+    expected_selector_model_path_by_trader = _dict_value_or_empty(
+        selector_snapshot,
+        "model_path_by_trader",
+    )
     requested = [trader for trader in trader_types if str(trader) != "default"]
     by_trader: JsonDict = {}
     mismatch_samples: JsonRows = []
@@ -664,8 +668,11 @@ def _build_current_incumbents_plan_alignment(
             "manifest_path": str(expected.get("manifest_path") or ""),
             "signature_digest": str(expected.get("signature_digest") or ""),
         }
+        expected_selector_model_path = str(
+            expected_selector_model_path_by_trader.get(trader_key) or ""
+        ).strip().replace("\\", "/")
         missing_fields = [key for key, value in expected_identity.items() if not value]
-        if not expected_selector_version_id:
+        if not expected_selector_model_path and not expected_selector_version_id:
             missing_fields.append("stock_selector_version_id")
         mismatched_fields: set[str] = set()
         checked_plan_count = 0
@@ -687,7 +694,24 @@ def _build_current_incumbents_plan_alignment(
             for field, expected_value in expected_identity.items():
                 if not expected_value or actual_identity[field] != expected_value:
                     mismatched_fields.add(field)
-            if str(stock_selection.get("stock_selector_version_id") or "").strip() != expected_selector_version_id:
+            if expected_selector_model_path:
+                selector_snapshot_path = Path(str(stock_selection.get("snapshot_path") or ""))
+                selector_payload = _read_json_dict(selector_snapshot_path)
+                selection_by_trader = _dict_value_or_empty(
+                    selector_payload,
+                    "stock_selection_by_trader",
+                )
+                trader_selection = _dict_value_or_empty(selection_by_trader, trader_key)
+                diagnostics = _dict_value_or_empty(trader_selection, "diagnostics")
+                actual_selector_model_path = str(
+                    diagnostics.get("model_path") or ""
+                ).strip().replace("\\", "/")
+                if actual_selector_model_path != expected_selector_model_path:
+                    mismatched_fields.add("stock_selector_model_path")
+            elif (
+                str(stock_selection.get("stock_selector_version_id") or "").strip()
+                != expected_selector_version_id
+            ):
                 mismatched_fields.add("stock_selector_version_id")
             if mismatched_fields and len(mismatch_samples) < 8:
                 mismatch_samples.append({
@@ -701,6 +725,7 @@ def _build_current_incumbents_plan_alignment(
             "status": status,
             "expected_identity": expected_identity,
             "expected_stock_selector_version_id": expected_selector_version_id,
+            "expected_stock_selector_model_path": expected_selector_model_path,
             "checked_plan_count": int(checked_plan_count),
             "missing_expected_fields": missing_fields,
             "mismatch_fields": sorted(mismatched_fields),

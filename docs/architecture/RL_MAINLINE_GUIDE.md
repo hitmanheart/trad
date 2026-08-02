@@ -81,6 +81,7 @@
 - 可优先进入候选白名单：多周期收益项、防大亏轻量代理项、真实成本代理项。
 - 明确不进 reward：固定买卖节奏、固定持有天数、目标仓位桶、分批买卖、市况阶段、选股提示/显式仓位建议、直接把整体统计值硬塞进 step reward。
 - 升级条件：正式默认主链稳定、`algo_tune` 已冻结或降级、`reward_candidate` 的 regression 纪律已接好，且学法新增价值明显变弱或大亏控制问题持续存在。当前该条件已支持把 `stable_short_horizon_capture_candidate_v1`、`trend_reward_regression_v1_1`、`opportunistic_reward_regression_v2a1`、`explorer_reward_regression_v1_2` 吸收为对应 trader 的正式默认训练配方。
+- 已关闭候选：`explorer_short_horizon_capture_candidate_v1` 的同池 smoke 虽提高费后收益和持有持续性，但扩大回撤与费用且未改善平均仓位，已退出可执行 pack；不得原样重跑或枚举相邻时域权重。
 
 ## 6）当前入口与历史关系
 - 当前入口：`README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、本文档及相关 howto。

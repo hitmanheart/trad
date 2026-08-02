@@ -106,7 +106,22 @@
   - 类型：`explorer` research-only 最大20日标签候选；不属于旧短标签的原样重跑。
   - 唯一机制变化：正式标签的 5d/10d/20d 收益、10d/20d 回撤、终点亏损和硬风险项按原相对比例保留，60d 的全部组成项退出；特征、6个月滚动窗、42交易日衰减、LGBM 参数和候选池口径不变，最长标签 horizon 为20日。
   - 先行 no-write 线索：同一批18个成熟交易日、3,547条 explorer 真实候选上，移除60日语义后标签对 H5/H20 的日内排序相关性与前排 H5 正收益率明显改善；该结果只支持进入四折 prequential paired-control，不构成 adopt、registry 写入或 RL 启动证据。
-  - 当前状态：`research_hypothesis_pending_prequential_oos`。必须使用现有 research-only preset 入口，`auto_adopt=false`；只有 selector OOS 结构性通过后，才允许冻结双方各自同源候选池进入 formal 计划层传导验证。
+  - 四折 OOS：`explorer_max20_prequential_20260801_v1` 为 `passed`，四折 3 胜 1 负；candidate 前20%平均 5d 后验收益 `1.70%`，baseline `1.48%`，增量约 `+0.22pct`，最新折增量约 `+0.47pct`。该幅度只支持继续做当前同窗验证，不足以单独 adopt。
+  - 当前日期 paired-control：首次 `20260801_214106` baseline 错用 `baseline_shared`，包含 explorer 正式排除的 stable 专用字段，状态固定为 `invalid_nonformal_feature_scope`，不得消费。修正为 `scope_delta_base=formal_current` 后，candidate 的 Top10 后验比 baseline 低约 `4.92pct`，综合分低约 `0.23pct`，机器矩阵已记为拒绝。
+  - 同源 formal 25d：双方冻结各自 selector manifest、同一 explorer RL incumbent、同一 20 万研究账户、`equal_seat` 与 `2026-06-29` 至 `2026-07-31` 正式链路。candidate 费后收益/rolling20 p50/MDD 为 `+0.18%/+0.15%/-0.008%`，优于 baseline 的 `-1.03%/-0.95%/-1.14%`；但 candidate 仅 3 笔成交、平均投入约 `0.31%`，主要是低暴露防守，不能单独证明 selector 变强。
+  - 机会边界反证：19 个成熟信号日中，candidate/baseline 的 selector H5 可实现边界为 `25.78%/37.22%`，RL 可达边界为 `4.20%/19.31%`，projection capture 为 `16.28%/51.88%`；candidate 的题库机会与进入 RL 槽位后的机会均明显变弱。
+  - 当前状态：`rejected_same_window_selector_quality_and_opportunity`。不 adopt、不写 registry、不据此启动 explorer RL，也不得原样重跑；formal 正收益只保留为“低暴露防守”诊断。后续优先解释正式 explorer selector 机会到 RL 可达槽位及 RL 正目标选股的损耗，而不是继续删除标签时域或改8槽数量。
+- `cg_explorer_volatility_cap_035_research_20260801`
+  - 类型：`explorer` CandidateGeneration 单变量 research-only 对照；固定 v11/485维/8槽，不改变 selector 模型、RL 冠军、reward、仓位或正式下游规则。
+  - 唯一变量：在完整复制当前正式 explorer CandidateGeneration 配置后，仅将 `max_volatility_20d` 从 `0.055` 收紧至 `0.035`；baseline 与 candidate 均冻结 2026-07-20 explorer selector、同一真实点时 StockPool 和 `2026-06-29` 至 `2026-07-31` 的25个交易日。
+  - Top8 成熟后验：19个可成熟信号日中，H5 平均费后收益由 `-4.58%` 改善至 `-0.96%`，正收益率由 `33.55%` 升至 `48.68%`，平均最大回撤由 `15.17%` 降至 `8.81%`；H10/H20 由 `-12.21%/-18.91%` 改善至 `-2.86%/-4.19%`。候选日均数量由 `29.37` 降至 `13.37`，最低9只，25日均可填满8槽。H5 同窗沪深300均值约 `-1.50%`，candidate Top8 由显著跑输转为略跑赢。
+  - 同源 formal 25d：双方使用同一 explorer v11 incumbent、同一20万元研究账户种子、`equal_seat`、同一费用/滑点/风控与连续账户。candidate/baseline 的费后收益为 `-0.04%/-1.03%`，rolling20 p50 为 `-0.04%/-0.95%`，MDD 为 `-0.14%/-1.14%`；交易数 `22/23`，平均投入 `2.16%/1.79%`。candidate 的改善不是靠减少到极少成交或更低暴露。
+  - 机会边界：19个成熟日中，selector H5 边界由 `37.22%` 降至 `18.48%`，但 RL 8槽可达边界仍有 `14.33%`（baseline `19.31%`），projection capture 由 `51.88%` 升至 `77.56%`；当前 RL 固定H5选入结果由 `-3.47%` 改善至 `+0.38%`。结论是删减了大量高波动坏题，同时保留了足够的可学习机会，和 max20 将 RL 可达边界压至 `4.20%` 的失败不同。
+  - 持有时域诊断：在同一冻结 candidate 计划根、selector 快照、v11/485维/8槽与5万元独立席位口径下，RL 已选股票固定持有 H1/H2/H3/H5 的费后收益分别为 `-3.43%/+0.62%/+1.21%/+0.38%`，Sharpe 分别为 `-3.56/0.85/1.39/0.37`，MDD 分别为 `-3.70%/-2.84%/-2.15%/-3.20%`。当前 formal 连续账户11个已闭合持仓批次的持有期 p50 为1个交易日，8/11仅1日、全部不超过2日；证据支持下一轮优先验证 RL 持有持续性或短时域 reward，不支持继续调整8槽，也不支持新增未经验证的 H3 reward 机制。
+  - 语义审计：T+1 当日不可卖且 RL 目标已降为0的持仓会输出 `signal_action=hold / seat_action_mode=held_keep`，但正式订单仍按目标仓位0生成下一交易日卖单。该标签会把“待执行退出”误读为“继续持有”，须与收益优化分开治理；它不是本窗口短持的根因，短持根因仍是 RL 次日目标归零。
+  - 下游单变量反证：在 candidate 计划根上保持 selector、RL、v11/485维/8槽、连续账户和正式执行不变，仅将 `max_orders_per_trader` 从 `3` 放至 `8`。25日选中买入从 `25` 墠至 `33`，成交从 `22` 增至 `27`，平均投入从 `2.16%` 增至 `2.83%`；费后总收益仅由 `-0.0411%` 微升至 `-0.0272%`，主指标 rolling20 p50 反而由 `-0.0422%` 降至 `-0.0644%`，MDD 均为 `-0.1421%`。状态为 `rejected_simple_buy_cap_8_no_structural_gain`：预算缩放后再截断确有闲置，但粗放增加买入数只增加交易和费用，不应进入正式配置，也不否定上游 `0.035` 候选池证据。
+  - 2026-08-02 同源复验：CandidateGeneration 永久退出同日不可用 structure 字段并更新配置身份后，以同一 2026-07-20 explorer selector、同一点时 StockPool 和同一 25d 重建。Top8 H5 仍为 baseline/candidate `-4.58%/-0.96%`，正收益率 `33.55%/48.68%`，平均最大回撤 `15.17%/8.81%`。formal 25d 的费后收益、rolling20 p50、MDD 为 `-0.77%/-0.91%/-1.02%` 对 `-0.23%/-0.04%/-0.29%`；candidate 平均投入 `2.41%` 高于 baseline `1.95%`，成交 `22/23` 接近，改善不是低暴露或少成交假象。
+  - 当前状态：`targeted_adopted_20260802`。正式 CandidateGeneration current 仅把 explorer `max_volatility_20d` 收紧为 `0.035` 并更新配置身份；selector、RL、其他 trader、订单上限和正式历史计划均未改变。
 - `cg_opportunistic_lowvol_momentum_research_20260726`
   - 类型：`opportunistic` 候选池 research-only 对照。
   - 唯一变量：候选生成中的 `return_20d` 与 `volatility_20d` 权重均由正式值改为 `0`；LGBM、特征集、冻结日期和其余候选规则不变。
@@ -135,6 +150,8 @@
 | `selector_explorer_repair_short_confirmation_v1` | `explorer` 更早修复确认 | `research_evidence_positive_not_adopted` | 四折 prequential 显示短中长期后验与 60d 回撤均优于正式标签；仅作为 selector research evidence，未 adopt、未启动生产 RL |
 | `explorer_short_confirmation_current_20260723_r2` | `explorer` 当前日期短确认标签 A/B | `invalid_nonformal_feature_scope` | 两侧错误使用共享 scope；保留追溯，不得用于 adopt、RL 启动或反证 |
 | `explorer_short_confirmation_current_20260723_r3` | `explorer` 当前日期短确认标签 A/B | `rejected_same_window_plan_layer` | Top10 `+0.96pct`、综合分 `+0.42pct` 未传导；同源 formal 25d 与机会边界均差于 baseline，禁止 adopt/RL |
+| `selector_explorer_repair_max20_confirmation_v1` | `explorer` 完整移除60日标签语义 | `rejected_same_window_selector_quality_and_opportunity` | 四折 OOS 小幅正向，但当前 Top10、selector H5 边界与 RL 可达边界均明显变弱；formal 正收益来自极低暴露，不 adopt、不启动 RL、不原样重跑 |
+| `cg_explorer_volatility_cap_035_research_20260801` | `explorer` 候选池20日波动率上限 `0.055 -> 0.035` | `targeted_adopted_20260802` | 结构字段退役后的同源 Top8 与 formal 25d 复验仍胜出；只更新 explorer CandidateGeneration current，不改 selector/RL |
 | `cg_opportunistic_lowvol_momentum_research_20260726` | `opportunistic` 同时移除 `return_20d / volatility_20d` 候选权重 | `rejected_same_window_selector_quality` | 同窗 Top10 5d `+4.69% -> -3.07%`，10d/20d 和尾部也变差；不 adopt、不跑 fair25d/RL |
 | `pair_20260423_selector_stable_compounding_quality_floor_v1_priority_repair` | `stable` 多周期复利收益地板标签 | `per_trader_label_version` | 历史正向；当前正式 stable 已由 S7 替换 |
 | `selector_stable_compounding_consistency_v1` | `stable` 中长复利一致性标签 | `rejected_do_not_adopt` | 不 adopt；不得重复同 preset |
@@ -174,6 +191,8 @@
   - `selector_stable_high_certainty_trade_quality_v1`
   - `selector_stable_positive_rate_return_floor_v1`
   - `selector_explorer_repair_short_confirmation_v1`
+  - `selector_explorer_repair_max20_confirmation_v1`：不得以完整删除60日标签语义的方式重复
+  - `cg_explorer_volatility_cap_035_research_20260801` 下的 `max_orders_per_trader=8`：不得把简单放宽买入数包装成资金利用修复；下一步应研究 RL 对可达机会的选择、动作尺度或持有质量
   - `v7_sector_resonance_candidate`
   - `pair_s4_large_order_flow_stable_s7_pure_v1_20260423`
 - 工程未完成不等于业务证伪：

@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -26,7 +27,6 @@ JsonRows = list[JsonDict]
 _CANDIDATE_FILE_SUFFIX = "_candidate_symbols_by_trader.json"
 _FROZEN_SELECTOR_SNAPSHOT_SUFFIX = "_stock_selection_by_trader.json"
 _CURRENT_FAIR25D_TRADERS = ("stable", "trend", "opportunistic", "explorer")
-_CURRENT_FAIR25D_OPPORTUNITY_HOLDING_DAYS = 5
 _CURRENT_FAIR25D_OPPORTUNITY_SEAT_INITIAL_CAPITAL = 50000.0
 
 
@@ -54,6 +54,13 @@ class _OpportunityDay:
     selector_net_returns: list[tuple[str, float]]
     rl_reachable_net_returns: list[tuple[str, float]]
     entry_prices: dict[str, float]
+
+
+@dataclass(frozen=True)
+class _SelectorHorizonContract:
+    label_version: str
+    holding_days: int
+    snapshot_count: int
 
 
 def _dict(value: object) -> JsonDict:
@@ -91,16 +98,51 @@ def _utc_now_iso() -> str:
 
 def current_fair25d_opportunity_boundary_bundle_path(
     offline_eval_report_path: Path,
-    *,
-    holding_days: int = _CURRENT_FAIR25D_OPPORTUNITY_HOLDING_DAYS,
 ) -> Path:
     """Keep the derived boundary beside its immutable fair25d evidence root."""
     report_path = Path(offline_eval_report_path)
-    return (
-        report_path.parent.parent
-        / "candidate_opportunity_boundary_reports"
-        / f"{report_path.stem}__h{int(holding_days)}.json"
-    )
+    return report_path.parent.parent / "candidate_opportunity_boundary_reports" / f"{report_path.stem}__trader_label_horizon.json"
+
+
+def _selector_horizon_contracts(
+    *,
+    snapshot_root: Path,
+    window_start: str,
+    window_end: str,
+) -> dict[str, _SelectorHorizonContract]:
+    versions_by_trader: dict[str, set[str]] = {trader: set() for trader in _CURRENT_FAIR25D_TRADERS}
+    snapshot_count = 0
+    for path in sorted(snapshot_root.glob("*_stock_selection_by_trader.json")):
+        day = path.name[:10]
+        if not (window_start <= day <= window_end):
+            continue
+        snapshot_count += 1
+        payload = _read_json(path)
+        by_trader = _dict(payload.get("stock_selection_by_trader"))
+        for trader in _CURRENT_FAIR25D_TRADERS:
+            row = _dict(by_trader.get(trader))
+            diagnostics = _dict(row.get("diagnostics"))
+            label_version = str(diagnostics.get("label_version") or "").strip()
+            if not label_version:
+                raise ValueError(f"selector_label_version_missing:{day}:{trader}")
+            versions_by_trader[trader].add(label_version)
+    if snapshot_count != 25:
+        raise ValueError(f"fair25d_selector_snapshot_count_invalid:{snapshot_count}")
+
+    contracts: dict[str, _SelectorHorizonContract] = {}
+    for trader, versions in versions_by_trader.items():
+        if len(versions) != 1:
+            raise ValueError(f"selector_label_version_not_unique:{trader}")
+        label_version = next(iter(versions))
+        match = re.search(r"_h([1-9][0-9]*)(?:_|$)", label_version)
+        if match is None:
+            raise ValueError(f"selector_label_horizon_unparseable:{trader}:{label_version}")
+        contracts[trader] = _SelectorHorizonContract(
+            label_version=label_version,
+            holding_days=int(match.group(1)),
+            snapshot_count=snapshot_count,
+        )
+    return contracts
 
 
 def _trading_days(raw_daily_dir: Path) -> list[str]:
@@ -288,11 +330,7 @@ def _hindsight_net_returns(
         out.append(
             (
                 symbol,
-                float(
-                    (exit_price * exit_factor) / (entry * entry_factor)
-                    - 1.0
-                    - float(round_trip_cost_rate)
-                ),
+                float((exit_price * exit_factor) / (entry * entry_factor) - 1.0 - float(round_trip_cost_rate)),
             )
         )
     return out
@@ -345,11 +383,7 @@ def _advance_fixed_hold_signals(
     aggregate: dict[str, float] = {}
     for _expiry, symbol, weight in retained:
         aggregate[symbol] = aggregate.get(symbol, 0.0) + weight
-    signals = [
-        {"symbol": symbol, "target_position": float(min(weight, 1.0))}
-        for symbol, weight in sorted(aggregate.items())
-        if weight > 0.0
-    ]
+    signals = [{"symbol": symbol, "target_position": float(min(weight, 1.0))} for symbol, weight in sorted(aggregate.items()) if weight > 0.0]
     return retained, signals, accepted
 
 
@@ -422,21 +456,9 @@ def _metrics(report: Mapping[str, object], trader_type: str, horizon: int) -> Js
     # not their evaluation criterion. Reuse the evaluator's preserved metrics
     # instead of reimplementing backtest math here.
     metrics_source = metrics
-    if raw_metrics and (
-        not metrics_source
-        or (
-            metrics_source.get("success") is False
-            and str(metrics_source.get("reason") or "") == "insufficient_effective_25d_evidence"
-        )
-    ):
+    if raw_metrics and (not metrics_source or (metrics_source.get("success") is False and str(metrics_source.get("reason") or "") == "insufficient_effective_25d_evidence")):
         metrics_source = raw_metrics
-    metrics_source_name = (
-        "candidate.raw_metrics_before_effective_25d_gate"
-        if metrics_source is raw_metrics and raw_metrics
-        else "candidate.metrics"
-        if metrics
-        else "missing"
-    )
+    metrics_source_name = "candidate.raw_metrics_before_effective_25d_gate" if metrics_source is raw_metrics and raw_metrics else "candidate.metrics" if metrics else "missing"
     execution = _dict(candidate.get("execution_diagnostics"))
     trade_count = metrics_source.get("trade_count")
     if trade_count is None:
@@ -521,9 +543,7 @@ def generate_candidate_opportunity_boundary_report(
 
     def factors(ymd: str) -> dict[str, float]:
         if ymd not in factor_cache:
-            factor_cache[ymd] = _load_adj_factors(
-                adj_factor_dir / f"{ymd}_adj_factor.csv"
-            )
+            factor_cache[ymd] = _load_adj_factors(adj_factor_dir / f"{ymd}_adj_factor.csv")
         return factor_cache[ymd]
 
     eligible: list[_OpportunityDay] = []
@@ -573,15 +593,8 @@ def generate_candidate_opportunity_boundary_report(
             missing_reachable_candidate_days.append(day)
             continue
 
-        relevant_symbols = set(selector_symbols) | set(reachable_symbols) | set(
-            _rl_positive_target_symbols(base)
-        )
-        missing_factor_symbols = sorted(
-            symbol
-            for symbol in relevant_symbols
-            if _float(entry_factors.get(symbol), default=0.0) <= 0.0
-            or _float(exit_factors.get(symbol), default=0.0) <= 0.0
-        )
+        relevant_symbols = set(selector_symbols) | set(reachable_symbols) | set(_rl_positive_target_symbols(base))
+        missing_factor_symbols = sorted(symbol for symbol in relevant_symbols if _float(entry_factors.get(symbol), default=0.0) <= 0.0 or _float(exit_factors.get(symbol), default=0.0) <= 0.0)
         if missing_factor_symbols:
             missing_adjustment_days.append(day)
             missing_adjustment_symbols_by_day[day] = missing_factor_symbols[:20]
@@ -608,11 +621,7 @@ def generate_candidate_opportunity_boundary_report(
                     exit_adj_factors=exit_factors,
                     round_trip_cost_rate=round_trip_cost_rate,
                 ),
-                entry_prices={
-                    symbol: float(entry_prices[symbol])
-                    for symbol in relevant_symbols
-                    if _float(entry_prices.get(symbol), default=0.0) > 0.0
-                },
+                entry_prices={symbol: float(entry_prices[symbol]) for symbol in relevant_symbols if _float(entry_prices.get(symbol), default=0.0) > 0.0},
             )
         )
 
@@ -646,33 +655,16 @@ def generate_candidate_opportunity_boundary_report(
         ),
         "inputs": {
             "candidate_source_kind": "frozen_selector_and_formal_rl_serving_projection",
-            "candidate_source_dir": (
-                frozen_snapshot_root.as_posix() if frozen_snapshot_root is not None else candidate_dir.as_posix()
-            ),
-            "candidate_snapshot_identity_semantics": (
-                "frozen_selector_snapshot_present"
-                if frozen_snapshot_root is not None
-                else "candidate_history_present"
-            ),
-            "selector_candidate_symbol_semantics": (
-                "stock_selection_by_trader.<trader>.selected_symbols"
-            ),
-            "rl_reachable_symbol_semantics": (
-                "diagnostics.trader.rl_serving_summary.active_symbols"
-            ),
-            "candidate_scope": (
-                "selector_ranked_output_and_rl_serving_observation_slots;"
-                "both_use_identical_executable_one_lot_sizing"
-            ),
+            "candidate_source_dir": (frozen_snapshot_root.as_posix() if frozen_snapshot_root is not None else candidate_dir.as_posix()),
+            "candidate_snapshot_identity_semantics": ("frozen_selector_snapshot_present" if frozen_snapshot_root is not None else "candidate_history_present"),
+            "selector_candidate_symbol_semantics": ("stock_selection_by_trader.<trader>.selected_symbols"),
+            "rl_reachable_symbol_semantics": ("diagnostics.trader.rl_serving_summary.active_symbols"),
+            "candidate_scope": ("selector_ranked_output_and_rl_serving_observation_slots;both_use_identical_executable_one_lot_sizing"),
             "plan_root": Path(plan_root).as_posix(),
             "raw_daily_dir": raw_daily_dir.as_posix(),
             "adj_factor_dir": adj_factor_dir.as_posix(),
             "selection_rule": "hindsight_top_return_within_same_day_actual_candidates",
-            "execution_rule": (
-                "formal_offline_evaluator_t_plus_1_open_cost_model;"
-                "forward_adjusted_open_for_hindsight_return;"
-                "raw_open_for_one_lot_executability"
-            ),
+            "execution_rule": ("formal_offline_evaluator_t_plus_1_open_cost_model;forward_adjusted_open_for_hindsight_return;raw_open_for_one_lot_executability"),
             "position_limit_semantics": (
                 "independent_standard_seat_account_uses_unscaled_per_trader_single_and_gross_limits;"
                 "frozen_equal_seat_scale_only_proves_source_identity;"
@@ -699,14 +691,8 @@ def generate_candidate_opportunity_boundary_report(
     final_plan_index = last_signal_index + int(holding_days)
     run_days = trading_days[day_to_index[start.replace("-", "")] : final_plan_index + 1]
     base_by_day = {row.day: row.base_plan for row in eligible}
-    selector_oracle_by_day = {
-        row.day: (row.limits, row.selector_net_returns, row.entry_prices)
-        for row in eligible
-    }
-    rl_reachable_oracle_by_day = {
-        row.day: (row.limits, row.rl_reachable_net_returns, row.entry_prices)
-        for row in eligible
-    }
+    selector_oracle_by_day = {row.day: (row.limits, row.selector_net_returns, row.entry_prices) for row in eligible}
+    rl_reachable_oracle_by_day = {row.day: (row.limits, row.rl_reachable_net_returns, row.entry_prices) for row in eligible}
     rl_selected_by_day = {
         row.day: (
             row.limits,
@@ -843,9 +829,7 @@ def generate_candidate_opportunity_boundary_report(
         rl_selected_cash_utilization.get("avg_invested_ratio"),
         default=0.0,
     )
-    rl_selected_trade_count = int(
-        _float(rl_selected_fixed_metrics.get("trade_count"), default=0.0)
-    )
+    rl_selected_trade_count = int(_float(rl_selected_fixed_metrics.get("trade_count"), default=0.0))
     projection_capture_status = "ready"
     rl_selection_capture_status = "ready"
     capture_confidence = "normal"
@@ -871,34 +855,15 @@ def generate_candidate_opportunity_boundary_report(
         "projection_capture_status": projection_capture_status,
         "rl_selection_capture_status": rl_selection_capture_status,
         "capture_confidence": capture_confidence,
-        "projection_capture_rate": (
-            rl_reachable_oracle_return / selector_oracle_return
-            if projection_capture_status == "ready" and selector_oracle_return > 0.0
-            else None
-        ),
-        "rl_selection_capture_rate": (
-            rl_selected_fixed_return / rl_reachable_oracle_return
-            if rl_selection_capture_status == "ready" and rl_reachable_oracle_return > 0.0
-            else None
-        ),
+        "projection_capture_rate": (rl_reachable_oracle_return / selector_oracle_return if projection_capture_status == "ready" and selector_oracle_return > 0.0 else None),
+        "rl_selection_capture_rate": (rl_selected_fixed_return / rl_reachable_oracle_return if rl_selection_capture_status == "ready" and rl_reachable_oracle_return > 0.0 else None),
         "total_capture_rate": (
-            rl_selected_fixed_return / selector_oracle_return
-            if projection_capture_status == "ready"
-            and rl_selection_capture_status == "ready"
-            and selector_oracle_return > 0.0
-            else None
+            rl_selected_fixed_return / selector_oracle_return if projection_capture_status == "ready" and rl_selection_capture_status == "ready" and selector_oracle_return > 0.0 else None
         ),
         "capture_rate_semantics": {
-            "projection_capture_rate": (
-                "rl_reachable_boundary_div_selector_boundary;"
-                "hindsight_opportunity_coverage_only_not_projection_quality"
-            ),
-            "rl_selection_capture_rate": (
-                "rl_serving_positive_target_symbols_fixed_hold_div_rl_reachable_boundary"
-            ),
-            "total_capture_rate": (
-                "rl_serving_positive_target_symbols_fixed_hold_div_selector_boundary"
-            ),
+            "projection_capture_rate": ("rl_reachable_boundary_div_selector_boundary;hindsight_opportunity_coverage_only_not_projection_quality"),
+            "rl_selection_capture_rate": ("rl_serving_positive_target_symbols_fixed_hold_div_rl_reachable_boundary"),
+            "total_capture_rate": ("rl_serving_positive_target_symbols_fixed_hold_div_selector_boundary"),
         },
         "fixed_hold_deployment": {
             "avg_invested_ratio": rl_selected_avg_invested,
@@ -906,10 +871,7 @@ def generate_candidate_opportunity_boundary_report(
         },
         "downstream_dynamic_attribution": {
             "status": "not_evaluated_by_opportunity_boundary",
-            "reason": (
-                "正式动态链路必须从同源 fair25d 的连续账户和订单级结果读取；"
-                "本地意图影子观察请使用 run_fair25d_local_intent_shadow_attribution.py。"
-            ),
+            "reason": ("正式动态链路必须从同源 fair25d 的连续账户和订单级结果读取；本地意图影子观察请使用 run_fair25d_local_intent_shadow_attribution.py。"),
         },
         "evaluation_failures": {
             "selector_opportunity_boundary": selector_oracle_failure or None,
@@ -935,9 +897,8 @@ def generate_current_fair25d_opportunity_boundary_bundle(
     offline_eval_report_path: Path,
     runtime_root: Path = Path("runtime_data"),
     unified_root: Path = Path("trad_data/unified"),
-    holding_days: int = _CURRENT_FAIR25D_OPPORTUNITY_HOLDING_DAYS,
 ) -> JsonDict:
-    """Derive four-seat H5 opportunity facts from one validated fair25d report.
+    """Derive style-horizon opportunity facts from one validated fair25d report.
 
     The bundle is colocated with the fingerprinted replay evidence. It is a
     read-only UI/training diagnostic and never becomes a second fair25d resolver.
@@ -987,15 +948,20 @@ def generate_current_fair25d_opportunity_boundary_bundle(
     selector_snapshot_root = next(iter(snapshot_roots))
     if not selector_snapshot_root.exists():
         raise ValueError("fair25d_selector_snapshot_root_missing")
-
-    bundle_path = current_fair25d_opportunity_boundary_bundle_path(
-        report_path,
-        holding_days=int(holding_days),
+    horizon_contracts = _selector_horizon_contracts(
+        snapshot_root=selector_snapshot_root,
+        window_start=window_start,
+        window_end=window_end,
     )
+
+    bundle_path = current_fair25d_opportunity_boundary_bundle_path(report_path)
     artifact_root = bundle_path.parent / bundle_path.stem
     by_trader: JsonDict = {}
     all_ready = True
     for trader in _CURRENT_FAIR25D_TRADERS:
+        horizon_contract = horizon_contracts[trader]
+        holding_days = horizon_contract.holding_days
+        required_mature_signal_days = max(1, 25 - (1 + int(holding_days)))
         boundary = generate_candidate_opportunity_boundary_report(
             plan_root=plan_root,
             runtime_root=Path(runtime_root),
@@ -1020,44 +986,26 @@ def generate_current_fair25d_opportunity_boundary_bundle(
         by_trader[trader] = {
             "status": status,
             "holding_days": int(holding_days),
-            "mature_signal_days": int(
-                _float(coverage.get("signal_days_eligible"), default=0.0)
-            ),
-            "signal_days_total": int(
-                _float(coverage.get("signal_days_total"), default=0.0)
-            ),
-            "selector_opportunity_boundary_total_return": selector_boundary.get(
-                "total_return"
-            ),
-            "selector_opportunity_boundary_max_drawdown": selector_boundary.get(
-                "max_drawdown"
-            ),
-            "selector_opportunity_boundary_average_invested_ratio": (
-                _average_invested_ratio(selector_boundary)
-            ),
-            "rl_reachable_opportunity_boundary_total_return": rl_reachable_boundary.get(
-                "total_return"
-            ),
-            "rl_reachable_opportunity_boundary_max_drawdown": rl_reachable_boundary.get(
-                "max_drawdown"
-            ),
-            "rl_reachable_opportunity_boundary_average_invested_ratio": (
-                _average_invested_ratio(rl_reachable_boundary)
-            ),
+            "selector_label_version": horizon_contract.label_version,
+            "mature_signal_days": int(_float(coverage.get("signal_days_eligible"), default=0.0)),
+            "required_mature_signal_days": required_mature_signal_days,
+            "signal_days_total": int(_float(coverage.get("signal_days_total"), default=0.0)),
+            "selector_opportunity_boundary_total_return": selector_boundary.get("total_return"),
+            "selector_opportunity_boundary_max_drawdown": selector_boundary.get("max_drawdown"),
+            "selector_opportunity_boundary_average_invested_ratio": (_average_invested_ratio(selector_boundary)),
+            "rl_reachable_opportunity_boundary_total_return": rl_reachable_boundary.get("total_return"),
+            "rl_reachable_opportunity_boundary_max_drawdown": rl_reachable_boundary.get("max_drawdown"),
+            "rl_reachable_opportunity_boundary_average_invested_ratio": (_average_invested_ratio(rl_reachable_boundary)),
             "rl_selected_fixed_hold_total_return": fixed_hold.get("total_return"),
             "rl_selected_fixed_hold_max_drawdown": fixed_hold.get("max_drawdown"),
             "projection_capture_rate": result.get("projection_capture_rate"),
             "rl_selection_capture_rate": result.get("rl_selection_capture_rate"),
             "total_capture_rate": result.get("total_capture_rate"),
-            "summary_path": (
-                artifact_root
-                / f"{trader}_{window_start.replace('-', '')}_{window_end.replace('-', '')}_h{int(holding_days)}"
-                / "summary.json"
-            ).as_posix(),
+            "summary_path": (artifact_root / f"{trader}_{window_start.replace('-', '')}_{window_end.replace('-', '')}_h{int(holding_days)}" / "summary.json").as_posix(),
         }
 
     bundle: JsonDict = {
-        "schema_version": "current_fair25d_opportunity_boundary_bundle_v5",
+        "schema_version": "current_fair25d_opportunity_boundary_bundle_v6",
         "generated_at": _utc_now_iso(),
         "read_only": True,
         "research_only": True,
@@ -1070,39 +1018,25 @@ def generate_current_fair25d_opportunity_boundary_bundle(
             "alignment_mode": "formal-current",
             "source_fair25d_initial_capital": 200000.0,
             "source_evaluation_seat_allocation_mode": "equal_seat",
-            "opportunity_standard_seat_initial_capital": (
-                _CURRENT_FAIR25D_OPPORTUNITY_SEAT_INITIAL_CAPITAL
-            ),
+            "opportunity_standard_seat_initial_capital": (_CURRENT_FAIR25D_OPPORTUNITY_SEAT_INITIAL_CAPITAL),
+            "selector_label_version_by_trader": {trader: contract.label_version for trader, contract in horizon_contracts.items()},
+            "selector_snapshot_count": next(iter(horizon_contracts.values())).snapshot_count,
         },
         "window": {
             "window_start": window_start,
             "window_end": window_end,
             "fair25d_horizon": 25,
-            "opportunity_holding_days": int(holding_days),
+            "opportunity_holding_days_by_trader": {trader: contract.holding_days for trader, contract in horizon_contracts.items()},
         },
         "semantics": {
             "name": "选股机会与 RL 可达机会边界（事后）",
             "selector_opportunity_description": (
-                "仅在每日该 trader 真实 selector 排名输出内使用未来 H5 费后收益排序，"
-                "回答候选集合是否曾包含可赚钱机会；不证明当时 selector 分数能够识别赢家。"
+                "仅在每日该 trader 真实 selector 排名输出内使用其冻结 label 对应持有期的费后收益排序，回答候选集合是否曾包含可赚钱机会；不证明当时 selector 分数能够识别赢家。"
             ),
-            "rl_reachable_opportunity_description": (
-                "仅在同日 RL 实际 observation slots 内使用相同 H5、仓位和执行约束，"
-                "回答 selector 机会有多少真正进入模型可行动范围。"
-            ),
-            "rl_selected_fixed_hold_role": (
-                "用同一固定 H5 和仓位约束衡量正式 RL serving 的正目标股票是否捕获"
-                " RL 可达机会；只评价选股，不等同 RAW 或 formal 动态策略。"
-            ),
-            "capital_role": (
-                "每个 trader 使用独立5万元标准席位账户，保留正式单票、总敞口、"
-                "最多下单数、一手、费用和滑点约束；20万元 equal-seat fair25d"
-                " 只提供同源冻结身份，不读取生产动态仲裁权重。"
-            ),
-            "must_not_read_as": (
-                "可交易策略、RL可学习收益目标、投影质量、扩槽依据、"
-                "正式模型晋级或资金调整依据"
-            ),
+            "rl_reachable_opportunity_description": ("仅在同日 RL 实际 observation slots 内使用同一 trader 风格期、仓位和执行约束，回答 selector 机会有多少真正进入模型可行动范围。"),
+            "rl_selected_fixed_hold_role": ("用同一 trader 风格期和仓位约束衡量正式 RL serving 的正目标股票是否捕获 RL 可达机会；只评价选股，不等同 RAW 或 formal 动态策略。"),
+            "capital_role": ("每个 trader 使用独立5万元标准席位账户，保留正式单票、总敞口、最多下单数、一手、费用和滑点约束；20万元 equal-seat fair25d 只提供同源冻结身份，不读取生产动态仲裁权重。"),
+            "must_not_read_as": ("可交易策略、RL可学习收益目标、投影质量、扩槽依据、正式模型晋级或资金调整依据"),
         },
         "by_trader": by_trader,
     }

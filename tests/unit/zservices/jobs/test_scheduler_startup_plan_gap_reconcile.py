@@ -101,6 +101,10 @@ def test_scheduler_startup_repairs_recent_plan_chain_gaps_and_refreshes_evidence
         "zservices.preflight.trading_plan_briefing_service.generate_trading_plan_briefing_report",
         _generate_brief,
     )
+    monkeypatch.setattr(
+        "zservices.data.stock_behavior_runtime.ensure_stock_behavior_ready",
+        lambda **_kwargs: {"status": "ready", "success": True},
+    )
     class _Host(m.DataUpdateSchedulerCoreMixin):
         def _execute_stock_selection(self, task: DataUpdateTask, trace_id: str) -> bool:
             _ = trace_id
@@ -211,6 +215,10 @@ def test_scheduler_startup_gap_repair_skips_days_before_account_epoch_reset(
         "zservices.trading.promotion_evidence_service.generate_promotion_evidence_report",
         lambda **kwargs: {"status": "ok"},
     )
+    monkeypatch.setattr(
+        "zservices.data.stock_behavior_runtime.ensure_stock_behavior_ready",
+        lambda **_kwargs: {"status": "ready", "success": True},
+    )
 
     called_days: list[str] = []
 
@@ -243,6 +251,46 @@ def test_scheduler_startup_gap_repair_skips_days_before_account_epoch_reset(
     assert result["repaired_days"] == ["2026-04-08"]
     assert called_days == ["2026-04-08"]
     assert not (tmp_path / "reports" / "trader_plans" / "2026-04-07").exists()
+
+
+def test_scheduler_startup_gap_repair_stops_before_selection_when_stock_behavior_is_not_ready(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.jobs.data_update_scheduler.scheduler_core_mixin as m
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "zservices.data.stock_behavior_runtime.ensure_stock_behavior_ready",
+        lambda **_kwargs: {"status": "missing_stock_daily_snapshot", "success": False},
+    )
+
+    selection_called = False
+
+    class _Host(m.DataUpdateSchedulerCoreMixin):
+        def _execute_stock_selection(self, task: DataUpdateTask, trace_id: str) -> bool:
+            nonlocal selection_called
+            _ = (task, trace_id)
+            selection_called = True
+            return True
+
+    host = object.__new__(_Host)
+    failed_days: list[dict[str, object]] = []
+
+    repaired = host._repair_single_startup_plan_gap_day(
+        gap={"as_of_date": "2026-07-31"},
+        failed_days=failed_days,
+    )
+
+    assert repaired is None
+    assert selection_called is False
+    assert failed_days == [
+        {
+            "as_of_date": "2026-07-31",
+            "stage": "stock_behavior_readiness",
+            "error": "missing_stock_daily_snapshot",
+        }
+    ]
 
 
 def test_create_scheduled_task_runs_periodic_trading_plan_gap_repair(monkeypatch: pytest.MonkeyPatch) -> None:

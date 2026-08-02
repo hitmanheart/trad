@@ -270,6 +270,15 @@ def test_model_compatibility_signature_preserves_contract_shape() -> None:
     )
     assert candidate_payload["buy_execution_projection_mode"] == "risk_reserve_shared_projection_candidate_v1"
 
+    permutation_payload = _build_model_compatibility_signature(
+        trader_type="explorer",
+        observation_contract={},
+        action_space_identity={},
+        algo_name="PPO",
+        active_symbol_permutation_policy="step_cyclic_v1",
+    )
+    assert permutation_payload["active_symbol_permutation_policy"] == "step_cyclic_v1"
+
 
 def test_training_runtime_contract_and_feature_metadata_initializers_preserve_shape() -> None:
     meta: dict[str, Any] = {

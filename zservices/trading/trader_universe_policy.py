@@ -14,6 +14,13 @@ import pandas as pd
 
 JsonDict = dict[str, object]
 
+_CANDIDATE_GENERATION_FORBIDDEN_STRUCTURE_FIELDS = frozenset(
+    {
+        "structure_pullback_quality",
+        "structure_distribution_risk_score",
+    }
+)
+
 
 @dataclass(frozen=True)
 class TraderUniversePolicyDecision:
@@ -330,10 +337,14 @@ def rank_universe_for_trader(
         weights = {"avg_amount_60d": 0.30, "return_20d": -0.25, "volatility_20d": 0.60}
         score_field = "policy_score_explorer"
 
+    degrade_reasons: list[str] = []
     user_weights = cfg.get("policy_weights")
     if isinstance(user_weights, dict):
         for k, v in user_weights.items():
             key = str(k)
+            if key in _CANDIDATE_GENERATION_FORBIDDEN_STRUCTURE_FIELDS:
+                degrade_reasons.append(f"unsupported_policy_weight:{key}")
+                continue
             try:
                 weights[key] = float(v)
             except (TypeError, ValueError, OverflowError):
@@ -344,8 +355,6 @@ def rank_universe_for_trader(
         for k, w in weights.items()
         if isinstance(w, (int, float)) and float(w) != 0.0
     ]
-
-    degrade_reasons: list[str] = []
 
     # 阈值过滤（可选）：缺字段则忽略并记录 degrade_reason
     thresholds: list[tuple[str, str, float]] = []

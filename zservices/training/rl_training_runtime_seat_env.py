@@ -140,6 +140,18 @@ except Exception as exc:  # pragma: no cover
 
 logger = get_logger(__name__)
 _A_SHARE_BUY_LOT_SIZE = 100
+ACTIVE_SYMBOL_PERMUTATION_EPISODE_STATIC = "episode_static_v1"
+ACTIVE_SYMBOL_PERMUTATION_STEP_CYCLIC = "step_cyclic_v1"
+
+
+def _normalize_active_symbol_permutation_policy(value: object) -> str:
+    policy = str(value or ACTIVE_SYMBOL_PERMUTATION_EPISODE_STATIC).strip().lower()
+    if policy in {
+        ACTIVE_SYMBOL_PERMUTATION_EPISODE_STATIC,
+        ACTIVE_SYMBOL_PERMUTATION_STEP_CYCLIC,
+    }:
+        return policy
+    raise ValueError(f"unsupported_active_symbol_permutation_policy:{policy}")
 
 RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS = (
     ImportError,
@@ -282,6 +294,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         state_standardization_mode: str = "window",
         reward_shaping_config: JsonDict | None = None,
         buy_execution_projection_mode: str = "training_cash_only_v1",
+        active_symbol_permutation_policy: str = ACTIVE_SYMBOL_PERMUTATION_EPISODE_STATIC,
         emit_step_info: bool = True,
     ) -> None:
         super().__init__()
@@ -326,6 +339,9 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         self._reward_shaping_config = dict(reward_shaping_config or {})
         self._buy_execution_projection_mode = _helper_normalize_buy_execution_projection_mode(
             buy_execution_projection_mode
+        )
+        self._active_symbol_permutation_policy = _normalize_active_symbol_permutation_policy(
+            active_symbol_permutation_policy
         )
         self._emit_step_info = bool(emit_step_info)
         self._enable_fundamental = bool(enable_fundamental)
@@ -1959,6 +1975,13 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             info = {"episode_metrics": dict(episode_metrics_payload)}
         else:
             info = {}
+        if (
+            not done
+            and self._active_symbol_permutation_policy == ACTIVE_SYMBOL_PERMUTATION_STEP_CYCLIC
+            and len(self._active_symbols) > 1
+        ):
+            self._active_symbols = self._active_symbols[1:] + self._active_symbols[:1]
+            self._last_active_symbols_snapshot = list(self._active_symbols)
         return self._build_state(), float(reward), bool(done), False, info
 
     def get_performance_metrics(self) -> JsonDict:

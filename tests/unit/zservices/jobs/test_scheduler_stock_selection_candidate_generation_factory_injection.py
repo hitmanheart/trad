@@ -86,9 +86,45 @@ def test_candidate_generation_uses_injected_stock_pool_factory_without_global_lo
     assert captured["stock_pool"] is stock_pool
     stock_pool_factory.get_stock_pool_manager.assert_called_once_with(config_manager=None)
     stock_pool_manager.initialize.assert_called_once_with()
-    stock_pool_manager.build_stock_pool.assert_called_once_with()
+    stock_pool_manager.build_stock_pool.assert_called_once_with(as_of_date="2026-07-08")
     stock_pool_manager.get_stock_pool.assert_not_called()
     global_getter.assert_not_called()
     request = captured["request"]
     assert request.stock_selector_version_id == "selector_demo"
     assert request.prediction_run_id == "unit-trace"
+
+
+def test_candidate_generation_reports_point_in_time_stock_pool_not_ready(tmp_path) -> None:
+    stock_pool_manager = Mock()
+    stock_pool_manager.is_initialized = True
+    stock_pool_manager.build_stock_pool.return_value = pd.DataFrame()
+    stock_pool_factory = Mock()
+    stock_pool_factory.get_stock_pool_manager.return_value = stock_pool_manager
+    scheduler = SimpleNamespace(
+        stock_pool_factory=stock_pool_factory,
+        config=SimpleNamespace(history_dir=str(tmp_path / "runtime_data")),
+    )
+    task = DataUpdateTask(
+        task_id="stock-selection-candidate-generation-not-ready",
+        task_type=DataUpdateTaskType.STOCK_SELECTION,
+        metadata={"trader_type": "stable"},
+    )
+    generate_candidates = Mock()
+
+    outputs = _try_run_candidate_generation(
+        scheduler=scheduler,
+        task=task,
+        trace_id="unit-not-ready",
+        logger=Mock(),
+        as_of_date="2026-07-08",
+        universe=["000001.SZ"],
+        normalized_trader_types=["stable"],
+        generate_candidates_by_trader=generate_candidates,
+        write_candidate_generation_snapshot=Mock(),
+        get_candidate_generation_config_registry=lambda *, bootstrap: _CandidateGenerationConfigRegistry(),
+        load_effective_candidate_generation_config=lambda base_config, *, env_tag: ({}, "cg_v1"),
+    )
+
+    assert outputs.universe_by_trader is None
+    assert outputs.error == "RuntimeError:candidate_generation_stock_pool_not_ready:2026-07-08"
+    generate_candidates.assert_not_called()

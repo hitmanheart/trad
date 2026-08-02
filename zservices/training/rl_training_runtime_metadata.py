@@ -1829,6 +1829,7 @@ def _build_model_compatibility_signature(
     algo_name: str,
     policy_arch: str = "MlpPolicy",
     buy_execution_projection_mode: str = "training_cash_only_v1",
+    active_symbol_permutation_policy: str = "episode_static_v1",
 ) -> JsonDict:
     signature: JsonDict = {
         "trader_type": str(trader_type),
@@ -1845,6 +1846,8 @@ def _build_model_compatibility_signature(
     }
     if str(buy_execution_projection_mode) != "training_cash_only_v1":
         signature["buy_execution_projection_mode"] = str(buy_execution_projection_mode)
+    if str(active_symbol_permutation_policy) != "episode_static_v1":
+        signature["active_symbol_permutation_policy"] = str(active_symbol_permutation_policy)
     return signature
 
 

@@ -258,8 +258,7 @@ def build_reward_candidate_shaping(
             effective_horizon_weights = {
                 horizon: (
                     float(configured_weight) / available_weight
-                    if available_weight > 0.0
-                    and horizon in available_horizons
+                    if available_weight > 0.0 and horizon in available_horizons
                     else 0.0
                 )
                 for horizon, configured_weight in active_horizon_weights.items()

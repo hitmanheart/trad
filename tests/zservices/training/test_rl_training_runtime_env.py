@@ -784,7 +784,8 @@ def test_reward_candidate_strict_horizon_maturity_returns_zero_when_no_label_is_
     }
 
 
-def test_seat_portfolio_env_strict_horizon_maturity_does_not_clamp_to_terminal_price() -> None:
+def test_seat_portfolio_env_strict_horizon_maturity_does_not_clamp_to_terminal_price(
+) -> None:
     import numpy as np
 
     df = build_env_market_frame(close=np.asarray([10.0] * 29 + [20.0], dtype=float))
@@ -4315,4 +4316,44 @@ def test_seat_portfolio_env_reports_cash_reserve_hint_when_stop_loss_pressure_bl
     assert reserved_cash_target > 0.0
     assert float(candidate_env._balance) + 1e-6 >= reserved_cash_target
     assert float(candidate_env._balance) > float(env._balance)
+
+
+def test_step_cyclic_active_symbol_permutation_rotates_only_after_action() -> None:
+    frames = {
+        "000001.SZ": build_env_market_frame(close=np.full(60, 10.0), symbol="000001.SZ"),
+        "000002.SZ": build_env_market_frame(close=np.full(60, 11.0), symbol="000002.SZ"),
+    }
+    fixed_symbols = ["000001.SZ", "000002.SZ"]
+    action = np.asarray([0.0, 0.0], dtype=np.float32)
+
+    static_env = _SeatPortfolioEnv(
+        symbol_to_df=frames,
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="explorer_rl_trainer",
+        seed=42,
+        seat_symbol_count=2,
+        action_space_family="continuous_target_position",
+    )
+    static_env.reset(seed=1, options={"fixed_active_symbols": fixed_symbols})
+    static_env.step(action)
+    assert static_env._active_symbols == fixed_symbols
+
+    cyclic_env = _SeatPortfolioEnv(
+        symbol_to_df=frames,
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="explorer_rl_trainer",
+        seed=42,
+        seat_symbol_count=2,
+        action_space_family="continuous_target_position",
+        active_symbol_permutation_policy="step_cyclic_v1",
+    )
+    _obs, reset_info = cyclic_env.reset(seed=1, options={"fixed_active_symbols": fixed_symbols})
+    assert reset_info["symbols"] == fixed_symbols
+
+    cyclic_env.step(action)
+    assert cyclic_env._active_symbols == list(reversed(fixed_symbols))
+    cyclic_env.step(action)
+    assert cyclic_env._active_symbols == fixed_symbols
 

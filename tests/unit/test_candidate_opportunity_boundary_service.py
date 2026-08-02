@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -57,18 +58,10 @@ def _write_market_day(
     daily_path.parent.mkdir(parents=True, exist_ok=True)
     daily_path.write_text(csv_text, encoding="utf-8")
     symbols = [line.split(",", 1)[0] for line in csv_text.strip().splitlines()[1:]]
-    factor_path = (
-        raw_daily_dir.parent.parent
-        / "adj_factor"
-        / "daily"
-        / f"{day}_adj_factor.csv"
-    )
+    factor_path = raw_daily_dir.parent.parent / "adj_factor" / "daily" / f"{day}_adj_factor.csv"
     factor_path.parent.mkdir(parents=True, exist_ok=True)
     factor_rows = ["symbol,date,adj_factor"]
-    factor_rows.extend(
-        f"{symbol},{day},{float((factors or {}).get(symbol, 1.0))}"
-        for symbol in symbols
-    )
+    factor_rows.extend(f"{symbol},{day},{float((factors or {}).get(symbol, 1.0))}" for symbol in symbols)
     factor_path.write_text("\n".join(factor_rows) + "\n", encoding="utf-8")
 
 
@@ -94,15 +87,7 @@ def test_opportunity_boundary_fails_closed_when_symbol_adjustment_is_missing(
     raw_daily_dir = tmp_path / "unified" / "raw" / "stock" / "stock_daily" / "daily"
     for day in ("20260102", "20260105", "20260106"):
         _write_market_day(raw_daily_dir, day, "symbol,open\nS1,10\nS2,10\n")
-    missing_factor_path = (
-        tmp_path
-        / "unified"
-        / "raw"
-        / "stock"
-        / "adj_factor"
-        / "daily"
-        / "20260105_adj_factor.csv"
-    )
+    missing_factor_path = tmp_path / "unified" / "raw" / "stock" / "adj_factor" / "daily" / "20260105_adj_factor.csv"
     missing_factor_path.write_text(
         "symbol,date,adj_factor\nS1,20260105,1.0\n",
         encoding="utf-8",
@@ -143,20 +128,21 @@ def test_opportunity_boundary_fails_closed_when_symbol_adjustment_is_missing(
 
 
 def test_round_trip_cost_rate_reads_formal_plan_metadata() -> None:
-    assert _round_trip_cost_rate(
-        {"plan_metadata": {"cost_model": {"commission": 0.0001, "slippage": 0.0003}}}
-    ) == pytest.approx(0.0008)
+    assert _round_trip_cost_rate({"plan_metadata": {"cost_model": {"commission": 0.0001, "slippage": 0.0003}}}) == pytest.approx(0.0008)
 
 
 def test_evaluation_failure_requires_successful_offline_evaluation() -> None:
-    assert _evaluation_failure(
-        {
-            "execution_diagnostics": {
-                "success": False,
-                "reason": "composition_root_missing",
+    assert (
+        _evaluation_failure(
+            {
+                "execution_diagnostics": {
+                    "success": False,
+                    "reason": "composition_root_missing",
+                }
             }
-        }
-    ) == "composition_root_missing"
+        )
+        == "composition_root_missing"
+    )
     assert _evaluation_failure({"execution_diagnostics": {"success": True}}) == ""
 
 
@@ -428,23 +414,12 @@ def test_opportunity_boundary_accepts_frozen_selector_snapshot_without_legacy_hi
     assert coverage["not_mature_days"] == ["2026-01-02"]
     inputs = report["inputs"]
     assert isinstance(inputs, dict)
-    assert (
-        inputs["candidate_source_kind"]
-        == "frozen_selector_and_formal_rl_serving_projection"
-    )
-    assert (
-        inputs["selector_candidate_symbol_semantics"]
-        == "stock_selection_by_trader.<trader>.selected_symbols"
-    )
-    assert (
-        inputs["rl_reachable_symbol_semantics"]
-        == "diagnostics.trader.rl_serving_summary.active_symbols"
-    )
+    assert inputs["candidate_source_kind"] == "frozen_selector_and_formal_rl_serving_projection"
+    assert inputs["selector_candidate_symbol_semantics"] == "stock_selection_by_trader.<trader>.selected_symbols"
+    assert inputs["rl_reachable_symbol_semantics"] == "diagnostics.trader.rl_serving_summary.active_symbols"
 
 
-def test_opportunity_boundary_separates_selector_pool_from_frozen_rl_slots(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_opportunity_boundary_separates_selector_pool_from_frozen_rl_slots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     raw_daily_dir = tmp_path / "unified" / "raw" / "stock" / "stock_daily" / "daily"
     for day, s1, s2 in (("20260102", 10, 10), ("20260105", 10, 10), ("20260106", 12, 15)):
         _write_market_day(raw_daily_dir, day, f"symbol,open\nS1,{s1}\nS2,{s2}\n")
@@ -497,45 +472,18 @@ def test_opportunity_boundary_separates_selector_pool_from_frozen_rl_slots(
     assert report["status"] == "ready"
     assert report["schema_version"] == "candidate_opportunity_boundary_v3_0"
     run_root = tmp_path / "research" / "trend_20260102_20260102_h1"
-    selector_oracle = json.loads(
-        (
-            run_root
-            / "selector_oracle_plans"
-            / "2026-01-02"
-            / "trading_plan_trend.json"
-        ).read_text(encoding="utf-8")
-    )
-    rl_reachable_oracle = json.loads(
-        (
-            run_root
-            / "rl_reachable_oracle_plans"
-            / "2026-01-02"
-            / "trading_plan_trend.json"
-        ).read_text(encoding="utf-8")
-    )
-    rl_selected_fixed = json.loads(
-        (
-            run_root
-            / "rl_selected_fixed_hold"
-            / "2026-01-02"
-            / "trading_plan_trend.json"
-        ).read_text(encoding="utf-8")
-    )
+    selector_oracle = json.loads((run_root / "selector_oracle_plans" / "2026-01-02" / "trading_plan_trend.json").read_text(encoding="utf-8"))
+    rl_reachable_oracle = json.loads((run_root / "rl_reachable_oracle_plans" / "2026-01-02" / "trading_plan_trend.json").read_text(encoding="utf-8"))
+    rl_selected_fixed = json.loads((run_root / "rl_selected_fixed_hold" / "2026-01-02" / "trading_plan_trend.json").read_text(encoding="utf-8"))
     assert selector_oracle["signals"] == [
         {"symbol": "S1", "target_position": pytest.approx(0.30)},
         {"symbol": "S2", "target_position": pytest.approx(0.30)},
     ]
-    assert rl_reachable_oracle["signals"] == [
-        {"symbol": "S1", "target_position": pytest.approx(0.30)}
-    ]
-    assert rl_selected_fixed["signals"] == [
-        {"symbol": "S2", "target_position": pytest.approx(0.30)}
-    ]
+    assert rl_reachable_oracle["signals"] == [{"symbol": "S1", "target_position": pytest.approx(0.30)}]
+    assert rl_selected_fixed["signals"] == [{"symbol": "S2", "target_position": pytest.approx(0.30)}]
 
 
-def test_opportunity_boundary_does_not_emit_pseudo_formal_dynamic_clone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_opportunity_boundary_does_not_emit_pseudo_formal_dynamic_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     raw_daily_dir = tmp_path / "unified" / "raw" / "stock" / "stock_daily" / "daily"
     for day in ("20260102", "20260105", "20260106"):
         _write_market_day(raw_daily_dir, day, "symbol,open\nS1,10\n")
@@ -595,22 +543,14 @@ def test_opportunity_boundary_does_not_emit_pseudo_formal_dynamic_clone(
     assert "formal_signal_clone_root" not in result
     semantics = result["capture_rate_semantics"]
     assert isinstance(semantics, dict)
-    assert (
-        semantics["projection_capture_rate"]
-        == (
-            "rl_reachable_boundary_div_selector_boundary;"
-            "hindsight_opportunity_coverage_only_not_projection_quality"
-        )
-    )
+    assert semantics["projection_capture_rate"] == ("rl_reachable_boundary_div_selector_boundary;hindsight_opportunity_coverage_only_not_projection_quality")
     downstream = result["downstream_dynamic_attribution"]
     assert isinstance(downstream, dict)
     assert downstream["status"] == "not_evaluated_by_opportunity_boundary"
     assert not (tmp_path / "research" / "trend_20260102_20260102_h1" / "formal_signal_clone").exists()
 
 
-def test_opportunity_boundary_keeps_low_deployment_capture_as_weak_evidence(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_opportunity_boundary_keeps_low_deployment_capture_as_weak_evidence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     raw_daily_dir = tmp_path / "unified" / "raw" / "stock" / "stock_daily" / "daily"
     for day in ("20260102", "20260105", "20260106"):
         _write_market_day(raw_daily_dir, day, "symbol,open\nS1,10\n")
@@ -678,9 +618,7 @@ def test_opportunity_boundary_keeps_low_deployment_capture_as_weak_evidence(
     assert result["total_capture_rate"] == pytest.approx(0.1)
 
 
-def test_opportunity_boundary_still_rejects_capture_without_fixed_hold_trades(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_opportunity_boundary_still_rejects_capture_without_fixed_hold_trades(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     raw_daily_dir = tmp_path / "unified" / "raw" / "stock" / "stock_daily" / "daily"
     for day in ("20260102", "20260105", "20260106"):
         _write_market_day(raw_daily_dir, day, "symbol,open\nS1,10\n")
@@ -732,28 +670,34 @@ def test_opportunity_boundary_still_rejects_capture_without_fixed_hold_trades(
     result = report["result"]
     assert isinstance(result, dict)
     assert result["projection_capture_status"] == "ready"
-    assert (
-        result["rl_selection_capture_status"]
-        == "insufficient_selected_fixed_hold_deployment"
-    )
+    assert result["rl_selection_capture_status"] == "insufficient_selected_fixed_hold_deployment"
     assert result["rl_selection_capture_rate"] is None
 
 
-def test_current_fair25d_bundle_is_colocated_and_uses_all_four_traders(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_current_fair25d_bundle_is_colocated_and_uses_all_four_traders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     plan_root = tmp_path / "generated_plans" / "abc123"
     plan_root.mkdir(parents=True)
     snapshot_root = tmp_path / "selector_snapshots" / "batch"
     snapshot_root.mkdir(parents=True)
+    label_versions = {
+        "stable": "label_v7_industry_neutral_quality_guard_v2_h12",
+        "trend": "label_v7_industry_neutral_trend_retention_v2_h10",
+        "opportunistic": "label_v7_industry_neutral_asymmetric_offense_v2_h5",
+        "explorer": "label_v7_industry_neutral_explorer_repair_horizon_confirmation_v1_h5",
+    }
+    snapshot_day = date(2026, 6, 24)
+    written_snapshots = 0
+    while written_snapshots < 25:
+        if snapshot_day.weekday() < 5:
+            _write_json(
+                snapshot_root / f"{snapshot_day.isoformat()}_stock_selection_by_trader.json",
+                {"stock_selection_by_trader": {trader: {"diagnostics": {"label_version": label_version}} for trader, label_version in label_versions.items()}},
+            )
+            written_snapshots += 1
+        snapshot_day += timedelta(days=1)
     report_path = tmp_path / "fair_root" / "offline_eval_reports" / "fair25d.json"
     trader_evidence = {
-        trader: {
-            "stock_selection_snapshot_path": (
-                snapshot_root / "2026-07-28_stock_selection_by_trader.json"
-            ).as_posix()
-        }
-        for trader in ("stable", "trend", "opportunistic", "explorer")
+        trader: {"stock_selection_snapshot_path": (snapshot_root / "2026-07-28_stock_selection_by_trader.json").as_posix()} for trader in ("stable", "trend", "opportunistic", "explorer")
     }
     results = {
         f"{trader}__25": {
@@ -776,11 +720,13 @@ def test_current_fair25d_bundle_is_colocated_and_uses_all_four_traders(
     )
     called: list[str] = []
     minimum_signal_days: list[int] = []
+    holding_days_by_call: list[int] = []
 
     def fake_boundary(**kwargs: object) -> dict[str, object]:
         trader = str(kwargs["trader_type"])
         called.append(trader)
         minimum_signal_days.append(int(kwargs["min_signal_days"]))
+        holding_days_by_call.append(int(kwargs["holding_days"]))
         return {
             "status": "ready",
             "coverage": {"signal_days_eligible": 19, "signal_days_total": 25},
@@ -788,16 +734,12 @@ def test_current_fair25d_bundle_is_colocated_and_uses_all_four_traders(
                 "selector_opportunity_boundary": {
                     "total_return": 0.08,
                     "max_drawdown": -0.015,
-                    "execution_diagnostics": {
-                        "cash_utilization": {"avg_invested_ratio": 0.18}
-                    },
+                    "execution_diagnostics": {"cash_utilization": {"avg_invested_ratio": 0.18}},
                 },
                 "rl_reachable_opportunity_boundary": {
                     "total_return": 0.04,
                     "max_drawdown": -0.01,
-                    "execution_diagnostics": {
-                        "cash_utilization": {"avg_invested_ratio": 0.12}
-                    },
+                    "execution_diagnostics": {"cash_utilization": {"avg_invested_ratio": 0.12}},
                 },
                 "rl_selected_fixed_hold": {
                     "total_return": 0.01,
@@ -822,39 +764,27 @@ def test_current_fair25d_bundle_is_colocated_and_uses_all_four_traders(
 
     assert bundle["status"] == "ready"
     assert called == ["stable", "trend", "opportunistic", "explorer"]
-    assert minimum_signal_days == [19, 19, 19, 19]
+    assert holding_days_by_call == [12, 10, 5, 5]
+    assert minimum_signal_days == [12, 14, 19, 19]
     expected_path = current_fair25d_opportunity_boundary_bundle_path(report_path)
     assert bundle["artifact_path"] == expected_path.as_posix()
     persisted = json.loads(expected_path.read_text(encoding="utf-8"))
-    assert persisted["schema_version"] == "current_fair25d_opportunity_boundary_bundle_v5"
+    assert persisted["schema_version"] == "current_fair25d_opportunity_boundary_bundle_v6"
     assert persisted["source"]["request_fingerprint"] == "abc123"
-    assert persisted["source"]["source_fair25d_initial_capital"] == pytest.approx(
-        200000.0
-    )
-    assert persisted["source"][
-        "opportunity_standard_seat_initial_capital"
-    ] == pytest.approx(50000.0)
-    assert persisted["window"]["opportunity_holding_days"] == 5
+    assert persisted["source"]["source_fair25d_initial_capital"] == pytest.approx(200000.0)
+    assert persisted["source"]["opportunity_standard_seat_initial_capital"] == pytest.approx(50000.0)
+    assert persisted["window"]["opportunity_holding_days_by_trader"] == {
+        "stable": 12,
+        "trend": 10,
+        "opportunistic": 5,
+        "explorer": 5,
+    }
+    assert persisted["source"]["selector_label_version_by_trader"] == label_versions
+    assert persisted["source"]["selector_snapshot_count"] == 25
+    assert persisted["by_trader"]["trend"]["holding_days"] == 10
+    assert persisted["by_trader"]["trend"]["required_mature_signal_days"] == 14
     assert persisted["by_trader"]["trend"]["mature_signal_days"] == 19
-    assert (
-        persisted["by_trader"]["trend"]["selector_opportunity_boundary_total_return"]
-        == pytest.approx(0.08)
-    )
-    assert (
-        persisted["by_trader"]["trend"][
-            "rl_reachable_opportunity_boundary_total_return"
-        ]
-        == pytest.approx(0.04)
-    )
-    assert (
-        persisted["by_trader"]["trend"][
-            "selector_opportunity_boundary_average_invested_ratio"
-        ]
-        == pytest.approx(0.18)
-    )
-    assert (
-        persisted["by_trader"]["trend"][
-            "rl_reachable_opportunity_boundary_average_invested_ratio"
-        ]
-        == pytest.approx(0.12)
-    )
+    assert persisted["by_trader"]["trend"]["selector_opportunity_boundary_total_return"] == pytest.approx(0.08)
+    assert persisted["by_trader"]["trend"]["rl_reachable_opportunity_boundary_total_return"] == pytest.approx(0.04)
+    assert persisted["by_trader"]["trend"]["selector_opportunity_boundary_average_invested_ratio"] == pytest.approx(0.18)
+    assert persisted["by_trader"]["trend"]["rl_reachable_opportunity_boundary_average_invested_ratio"] == pytest.approx(0.12)

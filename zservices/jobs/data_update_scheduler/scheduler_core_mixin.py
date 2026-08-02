@@ -216,6 +216,25 @@ class DataUpdateSchedulerCoreMixin:
         snapshot_path = self._startup_gap_snapshot_path(as_of_date=as_of_date)
         snapshot_paths: dict[str, str] | None = None
         if not snapshot_path.exists():
+            from zservices.data.stock_behavior_runtime import ensure_stock_behavior_ready
+
+            stock_behavior_readiness = ensure_stock_behavior_ready(
+                required_end_date=as_of_date,
+                allow_refresh=True,
+                refresh_reason="startup_gap_repair",
+            )
+            if not bool(stock_behavior_readiness.get("success")):
+                failed_days.append(
+                    {
+                        "as_of_date": as_of_date,
+                        "stage": "stock_behavior_readiness",
+                        "error": str(
+                            stock_behavior_readiness.get("status")
+                            or "stock_behavior_not_ready"
+                        ),
+                    }
+                )
+                return None
             selection_task = DataUpdateTask(
                 task_id=f"{workflow_id}_stock_selection_{uuid.uuid4().hex[:6]}",
                 task_type=DataUpdateTaskType.STOCK_SELECTION,
@@ -239,6 +258,7 @@ class DataUpdateSchedulerCoreMixin:
                     },
                     "startup_gap_repair": True,
                     "startup_gap_repair_reason": "scheduler_startup_recent_plan_gap",
+                    "stock_behavior_readiness": dict(stock_behavior_readiness),
                 },
             )
             if not bool(self._execute_stock_selection(selection_task, trace_id)):

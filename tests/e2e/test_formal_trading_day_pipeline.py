@@ -17,11 +17,11 @@ import pandas as pd
 import pytest
 
 from share.types import TaskStatus
+from zservices.jobs.data_update_scheduler.context_utils import CompletedTaskLike
+from zservices.jobs.data_update_scheduler.scheduler_config import DataUpdateSchedulerConfig
 from zservices.jobs.data_update_scheduler.scheduler_selection_mixin import (
     DataUpdateSchedulerSelectionMixin,
 )
-from zservices.jobs.data_update_scheduler.context_utils import CompletedTaskLike
-from zservices.jobs.data_update_scheduler.scheduler_config import DataUpdateSchedulerConfig
 from zservices.jobs.data_update_scheduler.scheduler_stock_selection import (
     CandidateGenerationOutputs,
     execute_stock_selection,
@@ -138,7 +138,16 @@ def _write_plan(path: Path, *, as_of_date: str, trader_type: str) -> None:
     payload = {
         "plan_metadata": {"as_of_date": as_of_date, "trader_type": trader_type},
         "trading_plan": {"status": "ok", "orders": [], "total_value": 100000.0},
-        "signals": [{"symbol": SYMBOL, "target_position": 0.1}],
+        "signals": [{"symbol": SYMBOL, "target_position": 0.1, "signal_action": "buy"}],
+        "diagnostics": {
+            "trader": {
+                "rl_serving_summary": {
+                    "status": "ready",
+                    "projection": {"selected_ranked_symbol_count": 1},
+                    "action_counts": {"buy": 1},
+                }
+            }
+        },
     }
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
@@ -180,6 +189,39 @@ def _patch_selection_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
         "get_trade_gate_service_factory",
         lambda: SimpleNamespace(create=lambda **_kwargs: _TradeGate()),
     )
+
+
+@pytest.mark.e2e
+def test_formal_selection_stops_when_candidate_generation_is_not_ready(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    import zservices.jobs.data_update_scheduler.scheduler_stock_selection as selection_module
+
+    _patch_selection_boundaries(monkeypatch)
+    monkeypatch.setattr(
+        selection_module,
+        "_try_run_candidate_generation",
+        lambda **_kwargs: CandidateGenerationOutputs(error="RuntimeError:point_in_time_pool_missing"),
+    )
+    scheduler = _Scheduler()
+    task = DataUpdateTask(
+        task_id="daily_20260130_selection_candidate_not_ready",
+        task_type=DataUpdateTaskType.STOCK_SELECTION,
+        priority=TaskPriority.NORMAL,
+        metadata={
+            "workflow_id": "daily_20260130",
+            "as_of_date": AS_OF_DATE,
+            "trader_types": ["stable"],
+            "max_selections": 1,
+            "max_selections_by_trader": {"stable": 1},
+        },
+    )
+
+    assert execute_stock_selection(scheduler, task, "e2e-candidate-not-ready") is False
+    assert task.metadata["candidate_generation_error"] == "RuntimeError:point_in_time_pool_missing"
+    assert "CandidateGeneration 数据未就绪" in str(task.error_message)
 
 
 @pytest.mark.e2e
@@ -365,6 +407,12 @@ def test_formal_offline_eval_runs_real_25_day_replay(
     assert result.get("plan_coverage_ratio") == pytest.approx(1.0)
     candidate = result.get("candidate")
     assert isinstance(candidate, dict)
+    effective_evidence = result.get("effective_25d_evidence")
+    assert isinstance(effective_evidence, dict)
+    assert effective_evidence.get("status") == "ok", json.dumps(
+        effective_evidence, ensure_ascii=False, sort_keys=True
+    )
     metrics = candidate.get("metrics")
     assert isinstance(metrics, dict)
     assert metrics.get("success") is True
+    assert effective_evidence.get("days_with_valid_decision") == 25

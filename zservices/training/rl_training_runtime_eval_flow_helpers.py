@@ -413,11 +413,23 @@ def _is_isolated_research_200k_account_root(account_snapshot_root: str) -> bool:
     return str(account_name).startswith("cash_200000_")
 
 
+def _selector_model_path_for_trader(snapshot: Mapping[str, object], trader_type: str) -> str:
+    trader_key = str(trader_type or "").strip()
+    if not trader_key:
+        return ""
+    selection_by_trader = _dict_value(snapshot, "stock_selection_by_trader")
+    trader_selection = _dict_value(selection_by_trader, trader_key)
+    diagnostics = _dict_value(trader_selection, "diagnostics")
+    return str(diagnostics.get("model_path") or "").strip().replace("\\", "/")
+
+
 def _validate_formal_reference_selector_snapshot_root(
     *,
     snapshot_root: Path,
     trading_days: Sequence[str],
     expected_selector_version: str,
+    trader_type: str = "",
+    expected_selector_model_path: str = "",
 ) -> JsonDict:
     """Validate a frozen selector snapshot set without reading formal runtime state."""
     for trading_day in trading_days:
@@ -439,7 +451,19 @@ def _validate_formal_reference_selector_snapshot_root(
                 "mismatched_day": day,
             }
         actual_selector_version = str(snapshot.get("stock_selector_version_id") or "").strip()
-        if actual_selector_version != expected_selector_version:
+        actual_selector_model_path = _selector_model_path_for_trader(snapshot, trader_type)
+        normalized_expected_model_path = str(expected_selector_model_path or "").strip().replace("\\", "/")
+        if normalized_expected_model_path and actual_selector_model_path != normalized_expected_model_path:
+            return {
+                "status": "blocked",
+                "reason": "formal_candidate_snapshot_trader_model_path_mismatch",
+                "snapshot_root": str(snapshot_root.as_posix()),
+                "mismatched_day": day,
+                "trader_type": str(trader_type),
+                "expected_stock_selector_model_path": normalized_expected_model_path,
+                "actual_stock_selector_model_path": actual_selector_model_path,
+            }
+        if not normalized_expected_model_path and actual_selector_version != expected_selector_version:
             return {
                 "status": "blocked",
                 "reason": "formal_candidate_snapshot_selector_version_mismatch",
@@ -452,6 +476,11 @@ def _validate_formal_reference_selector_snapshot_root(
         "status": "ok",
         "snapshot_root": str(snapshot_root.as_posix()),
         "stock_selector_version_id": expected_selector_version,
+        "selector_identity_scope": (
+            "trader_model_path" if str(expected_selector_model_path or "").strip() else "aggregate_version"
+        ),
+        "trader_type": str(trader_type or ""),
+        "stock_selector_model_path": str(expected_selector_model_path or "").strip().replace("\\", "/"),
     }
 
 
@@ -460,12 +489,16 @@ def _build_isolated_formal_reference_selector_snapshots(
     snapshot_root: Path,
     trading_days: Sequence[str],
     expected_selector_version: str,
+    trader_type: str = "",
+    expected_selector_model_path: str = "",
 ) -> JsonDict:
     """Rebuild current-selector snapshots in a run-only directory for formal replay."""
     existing = _validate_formal_reference_selector_snapshot_root(
         snapshot_root=snapshot_root,
         trading_days=trading_days,
         expected_selector_version=expected_selector_version,
+        trader_type=trader_type,
+        expected_selector_model_path=expected_selector_model_path,
     )
     if str(existing.get("status") or "") == "ok":
         return {**existing, "source": "run_isolated_current_selector_snapshot_reuse"}
@@ -500,6 +533,8 @@ def _build_isolated_formal_reference_selector_snapshots(
         snapshot_root=snapshot_root,
         trading_days=trading_days,
         expected_selector_version=expected_selector_version,
+        trader_type=trader_type,
+        expected_selector_model_path=expected_selector_model_path,
     )
     if str(validated.get("status") or "") != "ok":
         return {
@@ -524,6 +559,7 @@ def _resolve_formal_reference_current_selector_snapshot_root(
     formal_candidate_snapshot_binding: Mapping[str, object] | None,
     trading_days: Sequence[str],
     isolated_snapshot_root: Path | None = None,
+    trader_type: str = "",
 ) -> JsonDict:
     binding = dict(formal_candidate_snapshot_binding or {})
     candidate_snapshot_path = str(binding.get("candidate_snapshot_path") or "").strip()
@@ -552,6 +588,13 @@ def _resolve_formal_reference_current_selector_snapshot_root(
     candidate_path = Path(candidate_snapshot_path)
     if not candidate_path.is_absolute() and not candidate_path.exists():
         candidate_path = runtime_dir.parent / candidate_path
+    candidate_payload = _read_json_dict(candidate_path)
+    expected_selector_model_path = _selector_model_path_for_trader(candidate_payload, trader_type)
+    expected_selector_model_path_by_trader = {
+        item: model_path
+        for item in ("stable", "trend", "opportunistic", "explorer")
+        if (model_path := _selector_model_path_for_trader(candidate_payload, item))
+    }
     explicit_snapshot_root_text = str(binding.get("source_snapshot_root") or "").strip()
     if explicit_snapshot_root_text:
         snapshot_root = Path(explicit_snapshot_root_text)
@@ -584,6 +627,8 @@ def _resolve_formal_reference_current_selector_snapshot_root(
             snapshot_root=snapshot_root,
             trading_days=trading_days,
             expected_selector_version=expected_selector_version,
+            trader_type=trader_type,
+            expected_selector_model_path=expected_selector_model_path,
         )
     if str(canonical_validation.get("status") or "") != "ok":
         if isolated_snapshot_root is None:
@@ -592,6 +637,8 @@ def _resolve_formal_reference_current_selector_snapshot_root(
             snapshot_root=isolated_snapshot_root,
             trading_days=trading_days,
             expected_selector_version=expected_selector_version,
+            trader_type=trader_type,
+            expected_selector_model_path=expected_selector_model_path,
         )
         if str(rebuilt.get("status") or "") != "ok":
             return rebuilt
@@ -606,6 +653,12 @@ def _resolve_formal_reference_current_selector_snapshot_root(
         "snapshot_root": str(snapshot_root.as_posix()),
         "source_snapshot_path": str(source_snapshot_path.as_posix()),
         "stock_selector_version_id": expected_selector_version,
+        "selector_identity_scope": (
+            "trader_model_path" if expected_selector_model_path else "aggregate_version"
+        ),
+        "trader_type": str(trader_type or ""),
+        "stock_selector_model_path": expected_selector_model_path,
+        "stock_selector_model_path_by_trader": expected_selector_model_path_by_trader,
         "candidate_snapshot_path": str(candidate_path.as_posix()),
     }
 
@@ -691,6 +744,8 @@ def _build_formal_reference_lane_identity_snapshots(
     expected_traders: Sequence[str],
     frozen_incumbent_registry_payload: Mapping[str, object],
     expected_stock_selector_version_id: str,
+    expected_stock_selector_model_path_by_trader: Mapping[str, object],
+    challenger_manifest_path: Path,
 ) -> tuple[Path, Path]:
     """Persist immutable lane identities for a paired formal-current replay."""
     incumbents = _dict_value(frozen_incumbent_registry_payload, "incumbents")
@@ -727,8 +782,17 @@ def _build_formal_reference_lane_identity_snapshots(
         }
     incumbent_snapshot: JsonDict = {
         "stock_selector": {
-            "status": "ok" if expected_stock_selector_version_id else "error",
+            "status": (
+                "ok"
+                if expected_stock_selector_version_id or expected_stock_selector_model_path_by_trader
+                else "error"
+            ),
             "version_id": str(expected_stock_selector_version_id),
+            "model_path_by_trader": {
+                str(key): str(value).strip().replace("\\", "/")
+                for key, value in expected_stock_selector_model_path_by_trader.items()
+                if str(key).strip() and str(value).strip()
+            },
             "source": "formal_candidate_snapshot_binding",
             "facts_only": True,
         },
@@ -756,8 +820,8 @@ def _build_formal_reference_lane_identity_snapshots(
         "status": "ok",
         "artifact_id": str(artifact_id),
         "run_id": str(run_id),
-        "manifest_path": str((sidecar_dir.parent / "manifest.json").as_posix()),
-        "manifest_exists": True,
+        "manifest_path": str(challenger_manifest_path.as_posix()),
+        "manifest_exists": bool(challenger_manifest_path.exists()),
         "signature": signature,
         "signature_digest": hashlib.sha256(signature_json.encode("utf-8")).hexdigest()[:16],
         "updated_at_utc": "",
@@ -795,11 +859,12 @@ def _build_formal_reference_eval_sidecar_contract(
     fair25d_trading_days: Sequence[str] | None = None,
     model_artifact_store_base_dir: str = "",
     formal_candidate_snapshot_binding: Mapping[str, object] | None = None,
+    sidecar_dir_override: Path | None = None,
 ) -> JsonDict:
     runtime_dir = run_dir.parent.parent if len(run_dir.parents) >= 2 else Path("runtime_data")
     current_registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
     current_registry_payload = _read_json_dict(current_registry_path)
-    sidecar_dir = run_dir / "formal_reference_eval"
+    sidecar_dir = sidecar_dir_override or (run_dir / "formal_reference_eval")
     run_channel_suffix = hashlib.sha256(str(run_id).encode("utf-8")).hexdigest()[:8]
     # Keep room for the paired ``_incumbent`` suffix before replay normalizes
     # channels to 64 characters.  The run digest preserves cross-run identity.
@@ -896,6 +961,7 @@ def _build_formal_reference_eval_sidecar_contract(
         formal_candidate_snapshot_binding=formal_candidate_snapshot_binding,
         trading_days=replay_trading_days,
         isolated_snapshot_root=sidecar_dir / "current_selector_snapshot_history",
+        trader_type=str(trader_type),
     )
     selector_snapshot_status = str(selector_snapshot.get("status") or "")
     if selector_snapshot_status not in {"ok", "canonical_history"}:
@@ -993,6 +1059,11 @@ def _build_formal_reference_eval_sidecar_contract(
         expected_stock_selector_version_id=str(
             selector_snapshot.get("stock_selector_version_id") or ""
         ).strip(),
+        expected_stock_selector_model_path_by_trader=_dict_value(
+            selector_snapshot,
+            "stock_selector_model_path_by_trader",
+        ),
+        challenger_manifest_path=run_dir / "manifest.json",
     )
 
     missing_expected_traders = [

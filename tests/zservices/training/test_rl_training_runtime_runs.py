@@ -496,6 +496,68 @@ def test_formal_reference_sidecar_blocks_required_binding_without_selector_versi
     assert blocked["reason"] == "formal_candidate_snapshot_selector_version_required"
 
 
+def test_formal_reference_uses_trader_model_identity_for_mixed_selector_registry(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    snapshot_root = runtime_dir / "research" / "mixed_selector"
+    snapshot_root.mkdir(parents=True)
+    trading_days = ["2026-07-13", "2026-07-14"]
+    explorer_model_path = "/app/models/stock_selection_lgbm_ranker/explorer__v1.pkl"
+    for trading_day in trading_days:
+        (snapshot_root / f"{trading_day}_stock_selection_by_trader.json").write_text(
+            json.dumps(
+                {
+                    "as_of_date": trading_day,
+                    "stock_selector_version_id": "aggregate_selector_v2",
+                    "stock_selection_by_trader": {
+                        "explorer": {"diagnostics": {"model_path": explorer_model_path}}
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+    candidate_path = snapshot_root / "2026-07-14_stock_selection_by_trader.json"
+    candidate_payload = json.loads(candidate_path.read_text(encoding="utf-8"))
+    candidate_payload["stock_selector_version_id"] = "explorer_selector_v1"
+    candidate_path.write_text(json.dumps(candidate_payload), encoding="utf-8")
+
+    ready = _resolve_formal_reference_current_selector_snapshot_root(
+        runtime_dir=runtime_dir,
+        formal_candidate_snapshot_binding={
+            "candidate_snapshot_path": str(candidate_path),
+            "source_snapshot_root": str(snapshot_root),
+            "expected_stock_selector_version_id": "explorer_selector_v1",
+        },
+        trading_days=trading_days,
+        trader_type="explorer",
+    )
+    assert ready["status"] == "ok"
+    assert ready["selector_identity_scope"] == "trader_model_path"
+    assert ready["stock_selector_model_path"] == explorer_model_path
+
+    stale_payload = json.loads(
+        (snapshot_root / "2026-07-13_stock_selection_by_trader.json").read_text(encoding="utf-8")
+    )
+    stale_payload["stock_selection_by_trader"]["explorer"]["diagnostics"]["model_path"] = (
+        "/app/models/stock_selection_lgbm_ranker/explorer__v2.pkl"
+    )
+    (snapshot_root / "2026-07-13_stock_selection_by_trader.json").write_text(
+        json.dumps(stale_payload),
+        encoding="utf-8",
+    )
+    blocked = _resolve_formal_reference_current_selector_snapshot_root(
+        runtime_dir=runtime_dir,
+        formal_candidate_snapshot_binding={
+            "candidate_snapshot_path": str(candidate_path),
+            "source_snapshot_root": str(snapshot_root),
+            "expected_stock_selector_version_id": "explorer_selector_v1",
+        },
+        trading_days=trading_days,
+        trader_type="explorer",
+    )
+    assert blocked["status"] == "blocked"
+    assert blocked["reason"] == "formal_candidate_snapshot_trader_model_path_mismatch"
+
+
 def test_formal_candidate_snapshot_alignment_requires_selector_version(tmp_path: Path) -> None:
     blocked = _build_formal_candidate_snapshot_alignment(
         meta={
@@ -871,6 +933,21 @@ def test_rl_training_runtime_persists_distribution_risk_candidate_contract(tmp_p
     assert bool(contract.get("enable_distribution_risk_candidate_features")) is True
     assert int((contract.get("feature_group_counts") or {}).get("distribution_risk_candidate") or 0) == 6
     assert "distribution_risk_score" in list((contract.get("feature_groups") or {}).get("distribution_risk_candidate") or [])
+
+
+def test_rl_training_runtime_persists_step_cyclic_permutation_identity(tmp_path: Path) -> None:
+    _data_root, _runtime_dir, _symbols, res = _run_training_fixture(
+        tmp_path,
+        extra_metadata={"active_symbol_permutation_policy": "step_cyclic_v1"},
+    )
+
+    _manifest_path, manifest = _load_manifest_from_result(res)
+    meta = _manifest_metadata(manifest)
+    signature = dict(meta.get("model_compatibility_signature") or {})
+
+    assert meta["active_symbol_permutation_policy_requested"] == "step_cyclic_v1"
+    assert meta["active_symbol_permutation_policy_effective"] == "step_cyclic_v1"
+    assert signature["active_symbol_permutation_policy"] == "step_cyclic_v1"
 
 
 def _load_shadow_artifact_from_manifest(manifest: dict) -> dict:

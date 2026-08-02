@@ -703,6 +703,7 @@ def _build_training_env_kwargs(
     state_standardization_mode: str = "window",
     reward_shaping_config: Mapping[str, object] | None = None,
     buy_execution_projection_mode: str = "training_cash_only_v1",
+    active_symbol_permutation_policy: str = "episode_static_v1",
     emit_step_info: bool = True,
 ) -> tuple[str, JsonDict]:
     return _env_build_training_env_kwargs(
@@ -745,6 +746,7 @@ def _build_training_env_kwargs(
         state_standardization_mode=state_standardization_mode,
         reward_shaping_config=reward_shaping_config,
         buy_execution_projection_mode=buy_execution_projection_mode,
+        active_symbol_permutation_policy=active_symbol_permutation_policy,
         emit_step_info=emit_step_info,
         normalize_env_family_id_fn=_normalize_env_family_id,
         normalize_reward_mode_fn=_normalize_reward_mode,
@@ -817,6 +819,7 @@ def _build_training_env(
     state_standardization_mode: str = "window",
     reward_shaping_config: Mapping[str, object] | None = None,
     buy_execution_projection_mode: str = "training_cash_only_v1",
+    active_symbol_permutation_policy: str = "episode_static_v1",
     emit_step_info: bool = True,
     instantiate_env_from_factory_config_fn: Callable[[TrainingEnvFactoryConfig], TrainingGymEnv] | None = None,
     build_training_env_kwargs_fn: Callable[..., tuple[str, JsonDict]] | None = None,
@@ -867,6 +870,7 @@ def _build_training_env(
         state_standardization_mode=state_standardization_mode,
         reward_shaping_config=reward_shaping_config,
         buy_execution_projection_mode=buy_execution_projection_mode,
+        active_symbol_permutation_policy=active_symbol_permutation_policy,
         emit_step_info=emit_step_info,
     )
 
@@ -1294,6 +1298,32 @@ def run_scheduled_trader_rl_training_job(
     meta["buy_execution_projection_mode_effective"] = str(buy_execution_projection_mode_eff)
     meta["buy_execution_projection_identity"] = {
         "mode": str(buy_execution_projection_mode_eff),
+        "scope": "training_environment_only",
+        "serving_behavior_changed": False,
+    }
+    active_symbol_permutation_policy_requested = str(
+        meta.get("active_symbol_permutation_policy") or "episode_static_v1"
+    ).strip().lower()
+    if active_symbol_permutation_policy_requested not in {
+        "episode_static_v1",
+        "step_cyclic_v1",
+    }:
+        return {
+            "success": False,
+            "error": (
+                "unsupported_active_symbol_permutation_policy:"
+                f"{active_symbol_permutation_policy_requested}"
+            ),
+            "trader_type": str(tt),
+            "trigger_source": str(trigger),
+            "as_of_date": str(as_of_date),
+            "metadata": dict(meta),
+        }
+    active_symbol_permutation_policy_eff = active_symbol_permutation_policy_requested
+    meta["active_symbol_permutation_policy_requested"] = active_symbol_permutation_policy_requested
+    meta["active_symbol_permutation_policy_effective"] = active_symbol_permutation_policy_eff
+    meta["active_symbol_permutation_identity"] = {
+        "policy": active_symbol_permutation_policy_eff,
         "scope": "training_environment_only",
         "serving_behavior_changed": False,
     }
@@ -1741,6 +1771,7 @@ def run_scheduled_trader_rl_training_job(
             algo_name=str(getattr(algo_cls, "__name__", "")),
             policy_arch="MlpPolicy",
             buy_execution_projection_mode=str(buy_execution_projection_mode_eff),
+            active_symbol_permutation_policy=str(active_symbol_permutation_policy_eff),
         )
         meta["policy_arch"] = "MlpPolicy"
         meta["model_compatibility_signature"] = dict(compatibility_signature)
@@ -1918,6 +1949,7 @@ def run_scheduled_trader_rl_training_job(
             state_std_eff=str(state_std_eff),
             reward_shaping_config_eff=dict(reward_shaping_config_eff),
             buy_execution_projection_mode_eff=str(buy_execution_projection_mode_eff),
+            active_symbol_permutation_policy_eff=str(active_symbol_permutation_policy_eff),
             fine_selection_policy=dict(fine_selection_policy),
             continue_stage1_scale=float(continue_stage1_scale),
             continue_stage2_scale=float(continue_stage2_scale),

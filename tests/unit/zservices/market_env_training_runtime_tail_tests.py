@@ -299,6 +299,74 @@ def test_refresh_market_env_daily_facts_can_write_custom_pointer_path(tmp_path: 
     assert not (tmp_path / "runtime_data" / "market_env_daily_facts_last.json").exists()
 
 
+def test_refresh_bound_market_env_daily_facts_does_not_update_active_pointer(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    from zservices.market_env import daily_facts_runtime as mod
+
+    class _FakeService:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def load_model(self, *args, **kwargs) -> bool:
+            return True
+
+    active_pointer = tmp_path / "runtime_data" / "market_env_daily_facts_last.json"
+    active_pointer.parent.mkdir(parents=True, exist_ok=True)
+    active_payload = '{"model_version_id":"active_v2","status":"ready"}\n'
+    active_pointer.write_text(active_payload, encoding="utf-8")
+    monkeypatch.setattr(
+        "zservices.market_env.market_env_judge_service.MarketEnvJudgeService",
+        _FakeService,
+    )
+    monkeypatch.setattr(
+        mod,
+        "_load_index_daily_csv",
+        lambda symbol, as_of_date=None: pd.DataFrame(
+            {
+                "date": ["2026-07-30", "2026-07-31"],
+                "close": [10.0, 10.1],
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        mod,
+        "build_market_env_daily_facts_frame",
+        lambda **kwargs: pd.DataFrame(
+            {
+                "trade_date": ["2026-07-30", "2026-07-31"],
+                "market_env_model_version_id": ["bound_v1", "bound_v1"],
+                "market_env_probability_distribution_json": [market_env_probability_json()] * 2,
+            }
+        ),
+    )
+
+    out = mod.refresh_market_env_daily_facts_for_model(
+        model_version_id="bound_v1",
+        model_path="models/registry/models/bound_v1.pkl",
+        index_symbols=["000001.SH"],
+        as_of_date="2026-07-31",
+        lookback_days=120,
+        model_feature_profile="index_core_v5",
+        model_feature_count=16,
+        update_pointer=False,
+    )
+
+    assert out["success"] is True
+    assert out["pointer_updated"] is False
+    assert out["pointer_path"] == ""
+    assert active_pointer.read_text(encoding="utf-8") == active_payload
+    assert (
+        tmp_path
+        / "runtime_data"
+        / "market_env_daily_facts"
+        / "market_env_daily_facts__000001.SH__bound_v1.csv"
+    ).exists()
+
+
 def test_refresh_market_env_daily_facts_preserves_other_indices_for_same_model(
     tmp_path: Path,
     monkeypatch,

@@ -3,7 +3,8 @@
 文件名：test_rl_reward_candidate_guard.py
 主要功能/职责：
 - 锁住 reward_candidate（奖励候选）实验的最小正式纪律：
-  - 未批准的新 reward_candidate 真正执行时，必须走 `regression`，不能直接跑 `smoke/formal`
+  - 未批准的新 reward_candidate 允许先跑 research smoke，但不能直接跑 formal
+  - smoke 通过后才允许进入 regression 或后续 paired formal 证据链
   - 已批准并收口到正式默认训练入口的 pack，允许直接走 `formal`
   - `dry-run` 只做计划预览，允许放行
 """
@@ -43,7 +44,7 @@ def _load_runner_module() -> _RunnerModule:
     return cast(_RunnerModule, module)
 
 
-def test_reward_candidate_requires_regression_mode_for_real_runs() -> None:
+def test_reward_candidate_rejects_direct_formal_for_real_runs() -> None:
     module = _load_runner_module()
     sched = {"stable": {"optimization_lane": "reward_candidate"}}
     try:
@@ -57,6 +58,17 @@ def test_reward_candidate_requires_regression_mode_for_real_runs() -> None:
         assert "reward_candidate_requires_regression_mode" in str(exc)
     else:
         raise AssertionError("reward_candidate formal run should be blocked")
+
+
+def test_reward_candidate_allows_research_smoke_precheck() -> None:
+    module = _load_runner_module()
+    sched = {"stable": {"optimization_lane": "reward_candidate"}}
+    module._validate_selected_schedule_entries_for_mode(
+        sched=sched,
+        traders=["stable"],
+        mode="smoke",
+        dry_run=False,
+    )
 
 
 def test_reward_candidate_allows_regression_mode() -> None:
@@ -121,7 +133,7 @@ def test_formalized_reward_candidate_pack_allows_formal_run() -> None:
     )
 
 
-def test_non_formalized_reward_candidate_pack_still_requires_regression() -> None:
+def test_non_formalized_reward_candidate_pack_rejects_direct_formal() -> None:
     module = _load_runner_module()
     sched = {
         "explorer": {

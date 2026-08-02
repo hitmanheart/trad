@@ -2095,6 +2095,7 @@ def generate_trading_plan_offline_evaluation_report(
                 name: str,
                 sbd: dict[str, JsonRows],
                 *,
+                valid_decision_days: Mapping[str, object] | None = None,
                 cfg_local: EvaluationConfig = cfg,
                 window_start_local: str = window_start,
                 window_end_local: str = window_end2,
@@ -2128,6 +2129,7 @@ def generate_trading_plan_offline_evaluation_report(
                         result=res,
                         signals_by_date=sbd,
                         window_end=window_end_local,
+                        valid_decision_days_by_date=valid_decision_days,
                     )
                     trajectory_artifact = _write_candidate_trajectory(
                         trajectory_label=trajectory_label,
@@ -2302,6 +2304,7 @@ def generate_trading_plan_offline_evaluation_report(
                 candidate_payload = _run_safe(
                     "TradingPlanSignals",
                     signals_by_date,
+                    valid_decision_days=valid_decision_days_by_date,
                     trajectory_label="candidate",
                 )
             per["candidate"] = candidate_payload

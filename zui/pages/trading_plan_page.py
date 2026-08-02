@@ -99,11 +99,7 @@ def _as_dict_rows(value: object) -> JsonRows:
 
 
 def _as_str_dict_rows(value: object) -> list[dict[str, str]]:
-    return [
-        {str(key): str(cell) for key, cell in item.items()}
-        for item in _as_list(value)
-        if isinstance(item, dict)
-    ]
+    return [{str(key): str(cell) for key, cell in item.items()} for item in _as_list(value) if isinstance(item, dict)]
 
 
 def _float_or_none(value: object) -> float | None:
@@ -277,10 +273,8 @@ def _format_trading_plan_warning_line(item: JsonDict) -> str:
     hit_count = _int_or_default(item.get("hit_count"))
     last_hit_date = str(item.get("last_hit_date") or "")
     research_candidate = bool(item.get("research_candidate"))
-    return (
-        f"  - {summary_text}｜范围={scope}｜来源={_humanize_cognitive_source_lane(source_lane)}"
-        f"｜性质={'研究候选' if research_candidate else '正式优先'}｜命中={hit_count}"
-        + (f"｜最近={last_hit_date}" if last_hit_date else "")
+    return f"  - {summary_text}｜范围={scope}｜来源={_humanize_cognitive_source_lane(source_lane)}｜性质={'研究候选' if research_candidate else '正式优先'}｜命中={hit_count}" + (
+        f"｜最近={last_hit_date}" if last_hit_date else ""
     )
 
 
@@ -318,11 +312,7 @@ def _build_trading_plan_experience_display(full_plan: JsonDict) -> JsonDict:
     if strategy_quality_path:
         path_bits.append(f"quality=`{strategy_quality_path}`")
     primary_focus_summary = str(summary.get("primary_focus_summary") or "").strip()
-    priority_order = (
-        review_memory_summary.get("source_lane_priority_order")
-        if isinstance(review_memory_summary.get("source_lane_priority_order"), list)
-        else summary.get("source_lane_priority_order")
-    )
+    priority_order = review_memory_summary.get("source_lane_priority_order") if isinstance(review_memory_summary.get("source_lane_priority_order"), list) else summary.get("source_lane_priority_order")
     return {
         "lane_priority_line": _build_cognitive_lane_priority_line(priority_order if isinstance(priority_order, list) else []),
         "primary_focus_line": f"- 当前最该优先修： {primary_focus_summary}" if primary_focus_summary else "",
@@ -658,23 +648,14 @@ def _resolve_plan_stock_selection_snapshot(full_plan: JsonDict) -> JsonDict:
     """Resolve the candidate snapshot date from the plan artifact itself."""
     source = _as_dict(full_plan.get("_source"))
     plan_metadata = _as_dict(full_plan.get("plan_metadata"))
-    directory_as_of_date = str(
-        full_plan.get("source_as_of_date")
-        or full_plan.get("date")
-        or source.get("as_of_date")
-        or ""
-    ).strip()
+    directory_as_of_date = str(full_plan.get("source_as_of_date") or full_plan.get("date") or source.get("as_of_date") or "").strip()
     plan_metadata_as_of_date = str(plan_metadata.get("as_of_date") or "").strip()
     effective_as_of_date = plan_metadata_as_of_date or directory_as_of_date
     return {
         "as_of_date": effective_as_of_date,
         "directory_as_of_date": directory_as_of_date,
         "plan_metadata_as_of_date": plan_metadata_as_of_date,
-        "has_date_mismatch": bool(
-            directory_as_of_date
-            and plan_metadata_as_of_date
-            and directory_as_of_date != plan_metadata_as_of_date
-        ),
+        "has_date_mismatch": bool(directory_as_of_date and plan_metadata_as_of_date and directory_as_of_date != plan_metadata_as_of_date),
     }
 
 
@@ -713,12 +694,8 @@ def _build_trader_weight_rows(
 ) -> JsonRows:
     performance = performance_by_trader if isinstance(performance_by_trader, dict) else {}
     unavailable_hint = {
-        "research_fair25d_current_incumbents_fingerprint_mismatch": (
-            "当前冠军已变化，等待fair25d重建"
-        ),
-        "research_fair25d_current_incumbents_fingerprint_unavailable": (
-            "当前冠军指纹不可用，等待fair25d重建"
-        ),
+        "research_fair25d_current_incumbents_fingerprint_mismatch": ("当前冠军已变化，等待fair25d重建"),
+        "research_fair25d_current_incumbents_fingerprint_unavailable": ("当前冠军指纹不可用，等待fair25d重建"),
     }.get(
         str(performance_unavailable_reason or "").strip(),
         "当前fair25d证据不可用",
@@ -734,44 +711,29 @@ def _build_trader_weight_rows(
         perf = _as_dict(performance.get(trader))
         if perf:
             opportunity_status = str(perf.get("opportunity_boundary_status") or "").strip()
-            selector_opportunity_return = _to_float_or_none(
-                perf.get("selector_opportunity_boundary_total_return")
-            )
-            rl_reachable_opportunity_return = _to_float_or_none(
-                perf.get("rl_reachable_opportunity_boundary_total_return")
-            )
-            mature_signal_days = _to_float_or_none(
-                perf.get("opportunity_boundary_mature_signal_days")
-            )
+            selector_opportunity_return = _to_float_or_none(perf.get("selector_opportunity_boundary_total_return"))
+            rl_reachable_opportunity_return = _to_float_or_none(perf.get("rl_reachable_opportunity_boundary_total_return"))
+            mature_signal_days = _to_float_or_none(perf.get("opportunity_boundary_mature_signal_days"))
+            required_mature_signal_days = _to_float_or_none(perf.get("opportunity_boundary_required_mature_signal_days"))
+            opportunity_holding_days = _to_float_or_none(perf.get("opportunity_boundary_holding_days"))
+            maturity_denominator = int(required_mature_signal_days or 0)
+            opportunity_horizon_label = f"H{int(opportunity_holding_days)}" if opportunity_holding_days is not None else "-"
             selector_opportunity_label = (
                 _format_ratio_metric(selector_opportunity_return)
                 if opportunity_status == "ready" and selector_opportunity_return is not None
-                else (
-                    f"证据不足（{int(mature_signal_days)}/20成熟日）"
-                    if mature_signal_days is not None
-                    else "证据不足"
-                )
+                else (f"证据不足（{int(mature_signal_days)}/{maturity_denominator}成熟日）" if mature_signal_days is not None and maturity_denominator > 0 else "证据不足")
             )
             rl_reachable_opportunity_label = (
                 _format_ratio_metric(rl_reachable_opportunity_return)
-                if opportunity_status == "ready"
-                and rl_reachable_opportunity_return is not None
-                else (
-                    f"证据不足（{int(mature_signal_days)}/20成熟日）"
-                    if mature_signal_days is not None
-                    else "证据不足"
-                )
+                if opportunity_status == "ready" and rl_reachable_opportunity_return is not None
+                else (f"证据不足（{int(mature_signal_days)}/{maturity_denominator}成熟日）" if mature_signal_days is not None and maturity_denominator > 0 else "证据不足")
             )
             evidence_status = str(perf.get("effective_25d_evidence_status") or "ok").strip().lower()
             decision_days = _to_float_or_none(perf.get("days_with_valid_decision"))
             if decision_days is None:
                 evidence_status = "rebuild_required"
             if evidence_status != "ok":
-                evidence_hint = (
-                    "需重建（旧报告缺有效决策字段）"
-                    if decision_days is None
-                    else "证据不足"
-                )
+                evidence_hint = "需重建（旧报告缺有效决策字段）" if decision_days is None else "证据不足"
                 if decision_days is not None:
                     evidence_hint += f"（{int(decision_days)}/25有效决策日）"
                 row.update(
@@ -781,10 +743,11 @@ def _build_trader_weight_rows(
                         "25d胜率": "-",
                         "25d交易数": None,
                         "评估状态": evidence_hint,
-                        "选股可执行机会边界(H5·5万)": selector_opportunity_label,
-                        "RL槽位可执行机会边界(H5·5万)": rl_reachable_opportunity_label,
-                        "RL槽位机会覆盖(H5)": "-",
-                        "RL选股捕获(H5)": "-",
+                        "机会边界持有期": opportunity_horizon_label,
+                        "选股可执行机会边界(风格期·5万)": selector_opportunity_label,
+                        "RL槽位可执行机会边界(风格期·5万)": rl_reachable_opportunity_label,
+                        "RL槽位机会覆盖": "-",
+                        "RL选股捕获": "-",
                         "训练提醒": "证据不足：暂不判断",
                     }
                 )
@@ -795,28 +758,15 @@ def _build_trader_weight_rows(
             win_rate = _to_float_or_none(perf.get("win_rate"))
             trade_count = _to_float_or_none(perf.get("trade_count"))
             projection_capture = _to_float_or_none(perf.get("projection_capture_rate"))
-            rl_selection_capture = _to_float_or_none(
-                perf.get("rl_selection_capture_rate")
-            )
+            rl_selection_capture = _to_float_or_none(perf.get("rl_selection_capture_rate"))
             benchmark_return = _to_float_or_none(perf.get("benchmark_total_return"))
             average_exposure = _to_float_or_none(perf.get("average_target_exposure"))
-            formal_exposure_adjusted_benchmark = (
-                float(benchmark_return) * float(average_exposure)
-                if benchmark_return is not None and average_exposure is not None
-                else None
-            )
-            selector_opportunity_exposure = _to_float_or_none(
-                perf.get("selector_opportunity_boundary_average_invested_ratio")
-            )
+            formal_exposure_adjusted_benchmark = float(benchmark_return) * float(average_exposure) if benchmark_return is not None and average_exposure is not None else None
+            selector_opportunity_exposure = _to_float_or_none(perf.get("selector_opportunity_boundary_average_invested_ratio"))
             selector_exposure_adjusted_benchmark = (
-                float(benchmark_return) * float(selector_opportunity_exposure)
-                if benchmark_return is not None
-                and selector_opportunity_exposure is not None
-                else None
+                float(benchmark_return) * float(selector_opportunity_exposure) if benchmark_return is not None and selector_opportunity_exposure is not None else None
             )
-            rl_selected_fixed_hold_return = _to_float_or_none(
-                perf.get("rl_selected_fixed_hold_total_return")
-            )
+            rl_selected_fixed_hold_return = _to_float_or_none(perf.get("rl_selected_fixed_hold_total_return"))
             if opportunity_status != "ready" or selector_opportunity_return is None:
                 training_reminder = "证据不足：暂不判断"
             elif selector_opportunity_return <= max(
@@ -832,9 +782,7 @@ def _build_trader_weight_rows(
                 training_reminder = "RL入选/入场需要优化：可达机会未被捕获"
             elif projection_capture is None or projection_capture < 0.50:
                 training_reminder = "机会覆盖差异：先核验selector排序与槽位容量"
-            elif total_return is None or total_return <= max(
-                0.0, float(formal_exposure_adjusted_benchmark or 0.0)
-            ):
+            elif total_return is None or total_return <= max(0.0, float(formal_exposure_adjusted_benchmark or 0.0)):
                 training_reminder = "持有/下游需诊断：机会未兑现"
             else:
                 training_reminder = "继续观察：当前表现优于市场"
@@ -845,10 +793,11 @@ def _build_trader_weight_rows(
                     "25d胜率": _format_ratio_metric(win_rate),
                     "25d交易数": int(trade_count) if trade_count is not None else None,
                     "评估状态": "证据有效",
-                    "选股可执行机会边界(H5·5万)": selector_opportunity_label,
-                    "RL槽位可执行机会边界(H5·5万)": rl_reachable_opportunity_label,
-                    "RL槽位机会覆盖(H5)": _format_ratio_metric(projection_capture),
-                    "RL选股捕获(H5)": _format_ratio_metric(rl_selection_capture),
+                    "机会边界持有期": opportunity_horizon_label,
+                    "选股可执行机会边界(风格期·5万)": selector_opportunity_label,
+                    "RL槽位可执行机会边界(风格期·5万)": rl_reachable_opportunity_label,
+                    "RL槽位机会覆盖": _format_ratio_metric(projection_capture),
+                    "RL选股捕获": _format_ratio_metric(rl_selection_capture),
                     "训练提醒": training_reminder,
                 }
             )
@@ -860,10 +809,11 @@ def _build_trader_weight_rows(
                     "25d胜率": "-",
                     "25d交易数": None,
                     "评估状态": unavailable_hint,
-                    "选股可执行机会边界(H5·5万)": "-",
-                    "RL槽位可执行机会边界(H5·5万)": "-",
-                    "RL槽位机会覆盖(H5)": "-",
-                    "RL选股捕获(H5)": "-",
+                    "机会边界持有期": "-",
+                    "选股可执行机会边界(风格期·5万)": "-",
+                    "RL槽位可执行机会边界(风格期·5万)": "-",
+                    "RL槽位机会覆盖": "-",
+                    "RL选股捕获": "-",
                     "训练提醒": "证据不可用：暂不判断",
                 }
             )
@@ -885,11 +835,7 @@ def _style_fair25d_evidence_rows(rows: JsonRows) -> pd.DataFrame | Styler:
         styler = styler.map(_style_alert, subset=["评估状态"])
         if "训练提醒" in df.columns:
             styler = styler.map(
-                lambda value: (
-                    "color: #dc2626; font-weight: 700;"
-                    if any(marker in str(value or "") for marker in ("优化", "诊断", "证据不足"))
-                    else ""
-                ),
+                lambda value: "color: #dc2626; font-weight: 700;" if any(marker in str(value or "") for marker in ("优化", "诊断", "证据不足")) else "",
                 subset=["训练提醒"],
             )
         return styler
@@ -978,13 +924,10 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
         source = _as_dict(candidate_bundle.get("source"))
         window = _as_dict(candidate_bundle.get("window"))
         source_report_path = str(source.get("offline_eval_report_path") or "").replace("\\", "/")
-        source_report_matches = bool(source_report_path) and (
-            Path(source_report_path).resolve() == Path(path_text).resolve()
-        )
+        source_report_matches = bool(source_report_path) and (Path(source_report_path).resolve() == Path(path_text).resolve())
         if (
             str(candidate_bundle.get("status") or "") in {"ready", "partial"}
-            and str(candidate_bundle.get("schema_version") or "")
-            == "current_fair25d_opportunity_boundary_bundle_v5"
+            and str(candidate_bundle.get("schema_version") or "") == "current_fair25d_opportunity_boundary_bundle_v6"
             and source_report_matches
             and str(window.get("window_end") or "") == str(payload.get("window_end") or "")
         ):
@@ -1011,20 +954,14 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
         if not metrics:
             valid_decision_days = evidence.get("days_with_valid_decision")
             by_trader[trader] = {
-                "effective_25d_evidence_status": (
-                    str(evidence.get("status") or "missing")
-                    if valid_decision_days is not None
-                    else "rebuild_required"
-                ),
+                "effective_25d_evidence_status": (str(evidence.get("status") or "missing") if valid_decision_days is not None else "rebuild_required"),
                 "days_with_any_signal": evidence.get("days_with_any_signal"),
-                "days_with_non_hold_action": evidence.get(
-                    "days_with_non_hold_action", evidence.get("days_with_any_signal")
-                ),
+                "days_with_non_hold_action": evidence.get("days_with_non_hold_action", evidence.get("days_with_any_signal")),
                 "days_with_valid_decision": valid_decision_days,
                 "opportunity_boundary_status": opportunity.get("status"),
-                "opportunity_boundary_mature_signal_days": opportunity.get(
-                    "mature_signal_days"
-                ),
+                "opportunity_boundary_mature_signal_days": opportunity.get("mature_signal_days"),
+                "opportunity_boundary_required_mature_signal_days": opportunity.get("required_mature_signal_days"),
+                "opportunity_boundary_holding_days": opportunity.get("holding_days"),
             }
             continue
         valid_decision_days = evidence.get("days_with_valid_decision")
@@ -1034,43 +971,23 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
             "win_rate": metrics.get("win_rate"),
             "sharpe_ratio": metrics.get("sharpe_ratio"),
             "trade_count": metrics.get("trade_count"),
-            "effective_25d_evidence_status": (
-                str(evidence.get("status") or "ok")
-                if valid_decision_days is not None
-                else "rebuild_required"
-            ),
+            "effective_25d_evidence_status": (str(evidence.get("status") or "ok") if valid_decision_days is not None else "rebuild_required"),
             "days_with_any_signal": evidence.get("days_with_any_signal"),
-            "days_with_non_hold_action": evidence.get(
-                "days_with_non_hold_action", evidence.get("days_with_any_signal")
-            ),
+            "days_with_non_hold_action": evidence.get("days_with_non_hold_action", evidence.get("days_with_any_signal")),
             "days_with_valid_decision": valid_decision_days,
             "benchmark_total_return": benchmark_metrics.get("total_return"),
             "average_target_exposure": evidence.get("avg_sum_target_position"),
             "opportunity_boundary_status": opportunity.get("status"),
-            "opportunity_boundary_mature_signal_days": opportunity.get(
-                "mature_signal_days"
-            ),
-            "selector_opportunity_boundary_total_return": opportunity.get(
-                "selector_opportunity_boundary_total_return"
-            ),
-            "selector_opportunity_boundary_max_drawdown": opportunity.get(
-                "selector_opportunity_boundary_max_drawdown"
-            ),
-            "selector_opportunity_boundary_average_invested_ratio": opportunity.get(
-                "selector_opportunity_boundary_average_invested_ratio"
-            ),
-            "rl_reachable_opportunity_boundary_total_return": opportunity.get(
-                "rl_reachable_opportunity_boundary_total_return"
-            ),
-            "rl_reachable_opportunity_boundary_max_drawdown": opportunity.get(
-                "rl_reachable_opportunity_boundary_max_drawdown"
-            ),
-            "rl_reachable_opportunity_boundary_average_invested_ratio": opportunity.get(
-                "rl_reachable_opportunity_boundary_average_invested_ratio"
-            ),
-            "rl_selected_fixed_hold_total_return": opportunity.get(
-                "rl_selected_fixed_hold_total_return"
-            ),
+            "opportunity_boundary_mature_signal_days": opportunity.get("mature_signal_days"),
+            "opportunity_boundary_required_mature_signal_days": opportunity.get("required_mature_signal_days"),
+            "opportunity_boundary_holding_days": opportunity.get("holding_days"),
+            "selector_opportunity_boundary_total_return": opportunity.get("selector_opportunity_boundary_total_return"),
+            "selector_opportunity_boundary_max_drawdown": opportunity.get("selector_opportunity_boundary_max_drawdown"),
+            "selector_opportunity_boundary_average_invested_ratio": opportunity.get("selector_opportunity_boundary_average_invested_ratio"),
+            "rl_reachable_opportunity_boundary_total_return": opportunity.get("rl_reachable_opportunity_boundary_total_return"),
+            "rl_reachable_opportunity_boundary_max_drawdown": opportunity.get("rl_reachable_opportunity_boundary_max_drawdown"),
+            "rl_reachable_opportunity_boundary_average_invested_ratio": opportunity.get("rl_reachable_opportunity_boundary_average_invested_ratio"),
+            "rl_selected_fixed_hold_total_return": opportunity.get("rl_selected_fixed_hold_total_return"),
             "projection_capture_rate": opportunity.get("projection_capture_rate"),
             "rl_selection_capture_rate": opportunity.get("rl_selection_capture_rate"),
             "total_capture_rate": opportunity.get("total_capture_rate"),
@@ -1122,15 +1039,9 @@ def _load_latest_arbitration_weight_snapshot() -> JsonDict:
         return {}
     meta = _as_dict(payload.get("meta"))
     report_path = str(meta.get("report_path") or "")
-    fair25d = _load_current_champion_fair25d_performance(
-        as_of_date=str(payload.get("as_of_date") or payload.get("window_end") or "")
-    )
+    fair25d = _load_current_champion_fair25d_performance(as_of_date=str(payload.get("as_of_date") or payload.get("window_end") or ""))
     performance_by_trader = _as_dict(fair25d.get("by_trader"))
-    performance_unavailable_reason = (
-        str(fair25d.get("reason") or "")
-        if str(fair25d.get("status") or "") != "ok"
-        else ""
-    )
+    performance_unavailable_reason = str(fair25d.get("reason") or "") if str(fair25d.get("status") or "") != "ok" else ""
     return {
         "weights": weights,
         "rows": _build_trader_weight_rows(
@@ -1208,12 +1119,7 @@ def _build_team_gate_weight_strategy_readout(full_plan: JsonDict) -> JsonDict:
     has_latest = bool(latest_weights)
     is_stale_or_mismatch = bool(has_latest and _weights_differ(weights_raw, latest_weights))
     plan_metadata = _as_dict(full_plan.get("plan_metadata"))
-    plan_generated_at = str(
-        plan_metadata.get("generated_at")
-        or full_plan.get("generated_at")
-        or full_plan.get("created_at")
-        or ""
-    )
+    plan_generated_at = str(plan_metadata.get("generated_at") or full_plan.get("generated_at") or full_plan.get("created_at") or "")
 
     return {
         "available": True,
@@ -1319,21 +1225,10 @@ def _build_same_day_workflow_plan_compare_readout(
 
 
 def _format_readonly_source_caption(payload: JsonDict, *, label: str) -> str:
-    source_date = (
-        payload.get("source_trade_date")
-        or payload.get("as_of_date")
-        or payload.get("window_end")
-        or payload.get("generated_at")
-        or payload.get("generated_at_utc")
-        or "-"
-    )
+    source_date = payload.get("source_trade_date") or payload.get("as_of_date") or payload.get("window_end") or payload.get("generated_at") or payload.get("generated_at_utc") or "-"
     source_path = str(payload.get("source_path") or "-")
     no_behavior_change = payload.get("no_behavior_change", True)
-    return (
-        f"{label}来源日期={source_date}；"
-        f"不改变交易行为={_humanize_yes_no(no_behavior_change)}；"
-        f"事实来源文件={source_path}"
-    )
+    return f"{label}来源日期={source_date}；不改变交易行为={_humanize_yes_no(no_behavior_change)}；事实来源文件={source_path}"
 
 
 def _load_market_breadth_crosscheck_for_display() -> JsonDict:
@@ -1366,8 +1261,7 @@ def _load_market_breadth_crosscheck_for_display() -> JsonDict:
                 "index_direction": str(raw_crosscheck.get("index_direction") or ""),
                 "sector_direction": str(raw_crosscheck.get("sector_direction") or ""),
                 "stock_direction": str(raw_crosscheck.get("stock_direction") or ""),
-                "no_behavior_change": bool(payload.get("no_behavior_change", True))
-                and bool(raw_crosscheck.get("no_behavior_change", True)),
+                "no_behavior_change": bool(payload.get("no_behavior_change", True)) and bool(raw_crosscheck.get("no_behavior_change", True)),
                 "source_path": path.as_posix(),
             }
     return {}
@@ -1426,8 +1320,7 @@ def _build_sector_env_status_readout(sector_env_validation: JsonDict | None) -> 
         "sector_resonance_read_as": "continuous_fact_only",
         "legacy_state_fields_display": "retired",
         "source_path": str(payload.get("source_path") or "runtime_data/sector_env_validation_last.json"),
-        "no_behavior_change": bool(payload.get("no_behavior_change", True))
-        and bool(resonance.get("no_behavior_change", True)),
+        "no_behavior_change": bool(payload.get("no_behavior_change", True)) and bool(resonance.get("no_behavior_change", True)),
     }
 
 
@@ -1615,11 +1508,7 @@ def _build_opening_overview_readout(
     seat_state_readout = _build_seat_state_snapshot_readout(trader_evidence)
     seat_rows = _as_list(seat_state_readout.get("rows")) if isinstance(seat_state_readout, dict) else []
     sector_env = _build_sector_env_status_readout(sector_env_validation)
-    market_env = (
-        market_env_raw
-        if isinstance(market_env_raw, dict) and str(market_env_raw.get("status") or "").strip()
-        else _market_env_display_from_diagnostics(diagnostics)
-    )
+    market_env = market_env_raw if isinstance(market_env_raw, dict) and str(market_env_raw.get("status") or "").strip() else _market_env_display_from_diagnostics(diagnostics)
 
     trader_rows_out: list[dict[str, str]] = []
     for row in seat_rows:
@@ -1757,10 +1646,7 @@ def _humanize_override_reason_counts(
     if not isinstance(result, tuple) or len(result) != 2:
         return {}, ""
     counts_raw, label_raw = result
-    counts = {
-        str(key): _int_or_default(value)
-        for key, value in counts_raw.items()
-    } if isinstance(counts_raw, dict) else {}
+    counts = {str(key): _int_or_default(value) for key, value in counts_raw.items()} if isinstance(counts_raw, dict) else {}
     return counts, str(label_raw or "")
 
 
@@ -1964,10 +1850,7 @@ class TradingPlanPage(ZBasePage):
             f"状态：{_humanize_common_status(summary.get('status'))}｜来源：`{summary.get('source_path') or ''}`"
         )
         if summary.get("paper_window_end"):
-            st.caption(
-                f"上游 paper 窗口终点：{summary.get('paper_window_end')}｜"
-                f"paper 状态：{_humanize_common_status(summary.get('paper_trading_status'))}"
-            )
+            st.caption(f"上游 paper 窗口终点：{summary.get('paper_window_end')}｜paper 状态：{_humanize_common_status(summary.get('paper_trading_status'))}")
         if summary.get("has_zero_asset_anomaly"):
             st.warning(str(summary.get("anomaly_message") or ""))
         st.markdown("---")
@@ -2004,10 +1887,7 @@ class TradingPlanPage(ZBasePage):
             plan_date = st.date_input(
                 "📅 计划快照日（最新快照）",
                 value=default_plan_date,
-                help=(
-                    "生产口径：计划生成以最新 stock_selection 快照日期为准；"
-                    "UI 不建议手工指定未来日期（避免污染 reports/trader_plans 的评估窗口）。"
-                ),
+                help=("生产口径：计划生成以最新 stock_selection 快照日期为准；UI 不建议手工指定未来日期（避免污染 reports/trader_plans 的评估窗口）。"),
                 disabled=True,
             )
 
@@ -2026,10 +1906,7 @@ class TradingPlanPage(ZBasePage):
 
         render_paper_lane_status_panel(
             st=as_streamlit_like(st),
-            paper_auto_evolution_payload=_try_read_json_dict(
-                Path("runtime_data") / "paper_active" / "paper_auto_evolution_last.json"
-            )
-            or {},
+            paper_auto_evolution_payload=_try_read_json_dict(Path("runtime_data") / "paper_active" / "paper_auto_evolution_last.json") or {},
             humanize_common_status=_humanize_common_status,
         )
 
@@ -2087,9 +1964,7 @@ class TradingPlanPage(ZBasePage):
         - 计划生成的资金/持仓以 accounting SSOT 为准：accounting/account_snapshot_*.json / seat_ledger_*.json
         - UI 不再提供"手填总资产/现金/持仓明细"的入口；只允许通过"出入金事件/初始化重置"改变 SSOT。
         """
-        st.caption(
-            "说明：本区展示并管理模拟盘资金 SSOT；它会驱动次日计划的仓位/金额（不再固定 100000）。"
-        )
+        st.caption("说明：本区展示并管理模拟盘资金 SSOT；它会驱动次日计划的仓位/金额（不再固定 100000）。")
 
         # Best-effort infer current as_of_date from latest stock_selection snapshot filename.
         inferred_as_of_date = datetime.now().date().isoformat()
@@ -2126,15 +2001,10 @@ class TradingPlanPage(ZBasePage):
         with c5:
             st.metric("持仓市值", _format_money_metric(summary.get("holding_value")) if status == "ok" else "-")
 
-        st.caption(
-            f"持仓股票数：{position_count}｜持仓更新时间：{snap_updated_at}｜快照文件：{snap_path.as_posix()}"
-        )
+        st.caption(f"持仓股票数：{position_count}｜持仓更新时间：{snap_updated_at}｜快照文件：{snap_path.as_posix()}")
 
         if snap_as_of and snap_as_of != inferred_as_of_date:
-            st.info(
-                f"账户快照日期（{snap_as_of}）与当前计划日（{inferred_as_of_date}）不一致。"
-                "说明：它会在 scheduler 执行 TRADER_PLAN_EXPORT 时自动刷新。"
-            )
+            st.info(f"账户快照日期（{snap_as_of}）与当前计划日（{inferred_as_of_date}）不一致。说明：它会在 scheduler 执行 TRADER_PLAN_EXPORT 时自动刷新。")
         if status != "ok":
             reasons_text = "、".join([str(item) for item in reasons if str(item).strip()]) or "未提供"
             st.warning(f"当前账户快照不可用：状态={_humanize_common_status(status)}；原因={reasons_text}")
@@ -2147,14 +2017,8 @@ class TradingPlanPage(ZBasePage):
             epoch_initial = _float_or_none(epoch.get("initial_capital")) or 100000.0
             reset_password_secret = _read_trading_account_reset_password()
 
-            st.info(
-                "这里管理的是正式模拟账户。日常正式回放只继承这份正式账户状态，"
-                "不接受研究用临时账户快照。"
-            )
-            st.caption(
-                "如果只是做研究/沙盒/生产对齐回放，请走独立研究入口；"
-                "不要用这里给正式链临时换钱包。"
-            )
+            st.info("这里管理的是正式模拟账户。日常正式回放只继承这份正式账户状态，不接受研究用临时账户快照。")
+            st.caption("如果只是做研究/沙盒/生产对齐回放，请走独立研究入口；不要用这里给正式链临时换钱包。")
 
             col_a, col_b, col_c = st.columns([2, 2, 1])
             with col_a:
@@ -2194,10 +2058,7 @@ class TradingPlanPage(ZBasePage):
                 key="trading_account_reset_password_input",
             )
             if not reset_password_secret:
-                st.error(
-                    f"未配置 `{_RESET_PASSWORD_ENV}`，已禁用完整重置。"
-                    "请在项目 `.env` 中添加该变量；本地开发环境会从 `.env` 读取。"
-                )
+                st.error(f"未配置 `{_RESET_PASSWORD_ENV}`，已禁用完整重置。请在项目 `.env` 中添加该变量；本地开发环境会从 `.env` 读取。")
             confirm_ok = str(confirm_text or "").strip() == _RESET_CONFIRM_TEXT
             password_ok = bool(reset_password_secret) and hmac.compare_digest(
                 str(reset_password_input or "").strip(),
@@ -2216,10 +2077,7 @@ class TradingPlanPage(ZBasePage):
                         submit_task_request,
                     )
 
-                    reason = (
-                        "ui_trading_plan_page_full_account_reset"
-                        f"; previous_snapshot_status={status}; previous_snapshot_date={snap_as_of or '-'}"
-                    )
+                    reason = f"ui_trading_plan_page_full_account_reset; previous_snapshot_status={status}; previous_snapshot_date={snap_as_of or '-'}"
                     request_id = uuid.uuid4().hex
                     auth_proof = _build_trading_account_reset_auth_proof(
                         request_id=request_id,
@@ -2298,10 +2156,7 @@ class TradingPlanPage(ZBasePage):
                                         },
                                     }
                                 )
-                            if (
-                                str(task_history.get("status") or "") == "completed"
-                                and str(st.session_state.get("trading_account_reset_done_rerun") or "") != reset_task_id
-                            ):
+                            if str(task_history.get("status") or "") == "completed" and str(st.session_state.get("trading_account_reset_done_rerun") or "") != reset_task_id:
                                 st.session_state["trading_account_reset_done_rerun"] = reset_task_id
                                 st.rerun()
                         else:
@@ -2336,9 +2191,7 @@ class TradingPlanPage(ZBasePage):
                             tz_name = "Asia/Shanghai"
 
                         # Apply on the selected trading date (00:00 local time).
-                        event_time = datetime.combine(event_day, datetime.min.time()).replace(
-                            tzinfo=ZoneInfo(tz_name)
-                        )
+                        event_time = datetime.combine(event_day, datetime.min.time()).replace(tzinfo=ZoneInfo(tz_name))
                         from zui.services.trading_plan_operations import submit_task_request
 
                         request_id = uuid.uuid4().hex
@@ -2394,10 +2247,7 @@ class TradingPlanPage(ZBasePage):
                                     "error_message": task_history.get("error_message"),
                                 }
                             )
-                            if (
-                                str(task_history.get("status") or "") == "completed"
-                                and str(st.session_state.get("trading_account_cash_event_done_rerun") or "") != cash_task_id
-                            ):
+                            if str(task_history.get("status") or "") == "completed" and str(st.session_state.get("trading_account_cash_event_done_rerun") or "") != cash_task_id:
                                 st.session_state["trading_account_cash_event_done_rerun"] = cash_task_id
                                 st.rerun()
                         else:
@@ -2492,7 +2342,7 @@ class TradingPlanPage(ZBasePage):
                     continue
             except ValueError:
                 continue
-            for f in sorted([x for x in date_dir.iterdir() if x.is_file() and x.suffix.lower() == '.json']):
+            for f in sorted([x for x in date_dir.iterdir() if x.is_file() and x.suffix.lower() == ".json"]):
                 desc = describe_workflow_plan_file(f.name)
                 plans.append(
                     {
@@ -2569,10 +2419,7 @@ class TradingPlanPage(ZBasePage):
                 "trader_types": ["stable", "trend", "opportunistic", "explorer"],
             }
             if bool(st.session_state.get("distribution_t_track_adjustment_enabled_ui", False)):
-                selected_boundary = (
-                    str(st.session_state.get("distribution_t_track_usage_boundary_ui") or "research_only").strip()
-                    or "research_only"
-                )
+                selected_boundary = str(st.session_state.get("distribution_t_track_usage_boundary_ui") or "research_only").strip() or "research_only"
                 payload["distribution_t_track_adjustment_enabled"] = True
                 payload["distribution_t_track_usage_boundary"] = selected_boundary
                 payload["distribution_t_track_formal_active_manual_signoff_approved"] = (
@@ -2585,12 +2432,8 @@ class TradingPlanPage(ZBasePage):
                     if selected_boundary == "formal_active"
                     else False
                 )
-                payload["distribution_t_track_refresh_trading_plan_brief"] = bool(
-                    st.session_state.get("distribution_t_track_refresh_trading_plan_brief_ui", False)
-                )
-                payload["distribution_t_track_refresh_daily_signals"] = bool(
-                    st.session_state.get("distribution_t_track_refresh_daily_signals_ui", False)
-                )
+                payload["distribution_t_track_refresh_trading_plan_brief"] = bool(st.session_state.get("distribution_t_track_refresh_trading_plan_brief_ui", False))
+                payload["distribution_t_track_refresh_daily_signals"] = bool(st.session_state.get("distribution_t_track_refresh_daily_signals_ui", False))
 
             with st.spinner("🧾 正在提交后台计划生成请求..."):
                 req = submit_task_request(
@@ -2604,10 +2447,7 @@ class TradingPlanPage(ZBasePage):
                 st.session_state["trader_plan_export_request_id"] = rid
 
             st.success(f"✅ 已提交后台任务请求（request_id={rid}）")
-            st.caption(
-                "说明：计划生成由独立 scheduler 容器执行；"
-                "如 scheduler 未运行，请先 `docker compose up -d scheduler`。"
-            )
+            st.caption("说明：计划生成由独立 scheduler 容器执行；如 scheduler 未运行，请先 `docker compose up -d scheduler`。")
 
             # 1) 展示回执（如已生成）
             receipt = try_read_task_request_receipt(request_id=rid) if rid else None
@@ -2615,10 +2455,7 @@ class TradingPlanPage(ZBasePage):
             st.markdown("---")
             st.subheader("📬 请求回执（SSOT）")
             if receipt is None:
-                st.info(
-                    "尚未收到回执（可能 scheduler 尚未消费 inbox 或尚未启动）。"
-                    "可稍后点击页面刷新。"
-                )
+                st.info("尚未收到回执（可能 scheduler 尚未消费 inbox 或尚未启动）。可稍后点击页面刷新。")
             else:
                 st.write(
                     {
@@ -2631,28 +2468,20 @@ class TradingPlanPage(ZBasePage):
 
             # 2) 尝试读取当前 latest_snapshot 对应日期的落盘计划（若已存在则直接展示）
             out_dir = self._workflow_plan_root() / inferred_as_of_date
-            plan_path = resolve_current_formal_team_plan_path(out_dir) or (
-                out_dir / FORMAL_FINAL_PLAN_FILE
-            )
+            plan_path = resolve_current_formal_team_plan_path(out_dir) or (out_dir / FORMAL_FINAL_PLAN_FILE)
 
             # Fact rewrite risk: make plan_generation.mode explicit (especially force_regenerate).
-            resolved = receipt.get('resolved') if isinstance(receipt, dict) else {}
-            pg = resolved.get('plan_generation') if isinstance(resolved, dict) else {}
-            plan_mode = str((pg or {}).get('mode') or '').strip()
-            if plan_mode == 'force_regenerate':
-                msg = (
-                    "⚠️ 危险：该请求为 force_regenerate，会覆盖已存在的计划文件；"
-                    "可能污染 paper trading / 离线评估的历史可比性。"
-                )
+            resolved = receipt.get("resolved") if isinstance(receipt, dict) else {}
+            pg = resolved.get("plan_generation") if isinstance(resolved, dict) else {}
+            plan_mode = str((pg or {}).get("mode") or "").strip()
+            if plan_mode == "force_regenerate":
+                msg = "⚠️ 危险：该请求为 force_regenerate，会覆盖已存在的计划文件；可能污染 paper trading / 离线评估的历史可比性。"
                 st.error(msg)
             elif plan_mode:
-                st.caption('计划生成模式: ' + plan_mode)
+                st.caption("计划生成模式: " + plan_mode)
             raw_plan = _try_read_json_dict(plan_path)
             if raw_plan is None:
-                st.info(
-                    "尚未发现落盘计划文件（等待后台生成）。"
-                    f"期望路径：{plan_path.as_posix()}"
-                )
+                st.info(f"尚未发现落盘计划文件（等待后台生成）。期望路径：{plan_path.as_posix()}")
                 return
 
             view_plan = _build_view_plan_from_raw_plan(
@@ -2664,10 +2493,7 @@ class TradingPlanPage(ZBasePage):
             st.session_state.current_plan = view_plan
 
             st.success(f"✅ 已读取落盘计划({plan_path.name})")
-            st.caption(
-                "说明：本页仅展示 production 落盘计划；"
-                "计划文件由 scheduler 生成并写入 reports/trader_plans。"
-            )
+            st.caption("说明：本页仅展示 production 落盘计划；计划文件由 scheduler 生成并写入 reports/trader_plans。")
             st.markdown("---")
             self._render_plan(view_plan)
 
@@ -2817,18 +2643,12 @@ class TradingPlanPage(ZBasePage):
         with left:
             st.markdown(f"#### 当前持仓-{holdings_count}只")
             if holdings.get("status") != "ok":
-                st.warning(
-                    f"当前持仓快照不可用：状态={_humanize_common_status(holdings.get('status') or 'missing')}"
-                )
+                st.warning(f"当前持仓快照不可用：状态={_humanize_common_status(holdings.get('status') or 'missing')}")
             elif holdings_rows:
                 st.dataframe(
                     [
                         {
-                            "股票": (
-                                (str(row.get("name") or "").strip() + " ")
-                                if str(row.get("name") or "").strip()
-                                else ""
-                            ) + str(row.get("symbol") or ""),
+                            "股票": ((str(row.get("name") or "").strip() + " ") if str(row.get("name") or "").strip() else "") + str(row.get("symbol") or ""),
                             "持股(股)": _int_or_default(row.get("shares")),
                             "可卖(股)": _int_or_default(row.get("sellable_shares")),
                             "席位": _humanize_trader_label(row.get("owner_trader") or "-"),
@@ -2851,11 +2671,7 @@ class TradingPlanPage(ZBasePage):
                 display_rows = [
                     {
                         "计划动作": str(row.get("action") or "待定"),
-                        "股票": (
-                            (str(row.get("name") or "").strip() + " ")
-                            if str(row.get("name") or "").strip()
-                            else ""
-                        ) + str(row.get("symbol") or ""),
+                        "股票": ((str(row.get("name") or "").strip() + " ") if str(row.get("name") or "").strip() else "") + str(row.get("symbol") or ""),
                         "股数": _int_or_default(row.get("quantity")) if row.get("quantity") not in {None, ""} else 0,
                         "计划金额": _format_money_metric(row.get("value")),
                         "席位": _humanize_trader_label(row.get("owner_trader") or "-"),
@@ -2884,10 +2700,7 @@ class TradingPlanPage(ZBasePage):
         if bool(readout.get("regularized")):
             original_top = str(readout.get("original_top") or "").strip()
             regularized_to = str(readout.get("regularized_to") or "").strip()
-            st.caption(
-                f"这份计划里发现旧权重过度集中{('（' + original_top + '）') if original_top else ''}，"
-                f"正则化为 {regularized_to or 'equal_weight'}。"
-            )
+            st.caption(f"这份计划里发现旧权重过度集中{('（' + original_top + '）') if original_top else ''}，正则化为 {regularized_to or 'equal_weight'}。")
 
         if bool(readout.get("is_stale_or_mismatch")):
             latest = _as_dict(readout.get("latest"))
@@ -2908,12 +2721,7 @@ class TradingPlanPage(ZBasePage):
             fair25d_generated_at = str(fair25d.get("generated_at") or "").strip()
             fair25d_source = _humanize_fair25d_evidence_source(latest.get("evidence_source"))
             if fair25d_window_start or fair25d_window_end or fair25d_generated_at:
-                st.caption(
-                    "最新公平窗口25d："
-                    f"{fair25d_window_start or '-'} 至 {fair25d_window_end or '-'}；"
-                    f"生成：{fair25d_generated_at or '-'}；"
-                    f"来源：{fair25d_source}。"
-                )
+                st.caption(f"最新公平窗口25d：{fair25d_window_start or '-'} 至 {fair25d_window_end or '-'}；生成：{fair25d_generated_at or '-'}；来源：{fair25d_source}。")
             latest_parts = [
                 f"来源：{_display_text_or_dash(latest.get('evidence_source'))}",
                 f"窗口：{_display_text_or_dash(latest.get('window_end'))}",
@@ -2921,13 +2729,13 @@ class TradingPlanPage(ZBasePage):
             ]
             st.caption("最新 SSOT 权重（" + "；".join(latest_parts) + "）")
             st.caption(
-                "选股可执行机会边界(H5·5万)使用每日真实 selector 输出；"
-                "RL槽位可执行机会边界(H5·5万)只使用同日"
+                "选股可执行机会边界(风格期·5万)使用每日真实 selector 输出；"
+                "RL槽位可执行机会边界(风格期·5万)只使用同日"
                 "模型实际看见的槽位。两者均复用同一 fair25d 冻结身份，并按每个 trader"
-                "独立5万元标准席位、正式单票/总敞口/一手/费用约束和事后最优固定持有5日计算。"
-                "RL槽位机会覆盖(H5)只描述较小槽位池覆盖了多少事后oracle机会，"
+                "独立5万元标准席位、正式单票/总敞口/一手/费用约束，以及冻结 selector"
+                "标签对应的持有期计算。RL槽位机会覆盖只描述较小槽位池覆盖了多少事后oracle机会，"
                 "低值不能单独证明投影错误或应该扩槽，必须结合rank IC、TopK和排名分段收益。"
-                "RL选股捕获(H5)"
+                "RL选股捕获"
                 "用于识别正式RL serving的正目标股票是否选中了可达机会。"
                 "该边界不读取生产动态权重，也不证明当时能够"
                 "识别赢家，也不代表RL可学习收益。训练提醒只做选股、候选投影、"
@@ -2951,9 +2759,7 @@ class TradingPlanPage(ZBasePage):
             st.markdown("### 💰 资金状况")
         with note_col:
             st.markdown(
-                "<div style='font-size:0.85rem;color:#6b7280;padding-top:0.55rem;'>"
-                "左边是 4 个 Trader 的原始计划意图，只做对照；右边是当前正式系统实际采用的账户资金与计划。"
-                "</div>",
+                "<div style='font-size:0.85rem;color:#6b7280;padding-top:0.55rem;'>左边是 4 个 Trader 的原始计划意图，只做对照；右边是当前正式系统实际采用的账户资金与计划。</div>",
                 unsafe_allow_html=True,
             )
         portfolio = _as_dict(full_plan.get("portfolio"))
@@ -3041,14 +2847,11 @@ class TradingPlanPage(ZBasePage):
                     [
                         {
                             "股票": (
-                                (str(_lookup_stock_name_for_ui(row.get("symbol"), name_map) or "").strip() + " ")
-                                if str(_lookup_stock_name_for_ui(row.get("symbol"), name_map) or "").strip()
-                                else ""
-                            ) + str(row.get("symbol") or ""),
+                                (str(_lookup_stock_name_for_ui(row.get("symbol"), name_map) or "").strip() + " ") if str(_lookup_stock_name_for_ui(row.get("symbol"), name_map) or "").strip() else ""
+                            )
+                            + str(row.get("symbol") or ""),
                             "归属席位": str(row.get("owner_trader_human") or row.get("owner_trader") or ""),
-                            "信号来源席位": str(
-                                row.get("source_traders_human") or row.get("source_traders") or ""
-                            ),
+                            "信号来源席位": str(row.get("source_traders_human") or row.get("source_traders") or ""),
                             "采纳情况": _humanize_plan_adoption_status(
                                 raw_target=row.get("raw_target_position"),
                                 formal_target=row.get("formal_target_position"),
@@ -3056,9 +2859,7 @@ class TradingPlanPage(ZBasePage):
                             "原始计划仓位": _format_ratio_metric(row.get("raw_target_position")),
                             "最终采用仓位": _format_ratio_metric(row.get("formal_target_position")),
                             "计划金额": _format_money_metric(row.get("implied_value")),
-                            "调整原因": str(
-                                row.get("override_reason_human") or row.get("override_reason") or ""
-                            ),
+                            "调整原因": str(row.get("override_reason_human") or row.get("override_reason") or ""),
                         }
                         for row in ordered_raw_rows
                     ]
@@ -3207,20 +3008,11 @@ class TradingPlanPage(ZBasePage):
         with c4:
             st.metric("板块共振", _humanize_sector_resonance(market.get("sector_resonance")))
 
-        st.write(
-            "市场方向（指数/行业/个股）="
-            + str(market.get("directions") or "-/-/-")
-            + "；个股上涨占比="
-            + str(market.get("breadth") or "-")
-        )
+        st.write("市场方向（指数/行业/个股）=" + str(market.get("directions") or "-/-/-") + "；个股上涨占比=" + str(market.get("breadth") or "-"))
         market_status = str(market.get("status") or "").strip().lower()
         market_reason = str(market.get("reason") or "").strip()
         if market_status and market_status != "success":
-            st.warning(
-                f"市场环境主证据不可用：状态={_humanize_common_status(market_status)}"
-                + (f"；原因={market_reason}" if market_reason else "")
-                + "。这不是震荡/中性，而是缺证据或失败。"
-            )
+            st.warning(f"市场环境主证据不可用：状态={_humanize_common_status(market_status)}" + (f"；原因={market_reason}" if market_reason else "") + "。这不是震荡/中性，而是缺证据或失败。")
 
         b1, b2, b3 = st.columns(3)
         with b1:
@@ -3229,14 +3021,8 @@ class TradingPlanPage(ZBasePage):
             st.metric("计划预算后仓位", str(budget.get("total_exposure_after") or "-"))
         with b3:
             st.metric("未分配仓位", str(budget.get("remaining_unallocated") or "-"))
-        st.caption(
-            '说明：这里的仓位是"今天计划想把组合调到多少"，不是"当前已经持有多少"。'
-            '当前真实持仓请看上面的"当前持仓"区块。'
-        )
-        st.caption(
-            '说明：下表里的"今日归属信号"表示今天哪些候选/信号被分给该 Trader 负责，'
-            '不等于账户已经持有这些股票；真实持股请只看"当前持仓数"和上方"当前持仓"区块。'
-        )
+        st.caption('说明：这里的仓位是"今天计划想把组合调到多少"，不是"当前已经持有多少"。当前真实持仓请看上面的"当前持仓"区块。')
+        st.caption('说明：下表里的"今日归属信号"表示今天哪些候选/信号被分给该 Trader 负责，不等于账户已经持有这些股票；真实持股请只看"当前持仓数"和上方"当前持仓"区块。')
 
         if trader_rows:
             st.markdown("**Trader 今日可用席位**")
@@ -3264,9 +3050,7 @@ class TradingPlanPage(ZBasePage):
             with c3:
                 st.metric(
                     "当前首要修复点",
-                    _display_text_or_dash(
-                        summary.get("primary_focus_summary") or summary.get("primary_focus_code")
-                    ),
+                    _display_text_or_dash(summary.get("primary_focus_summary") or summary.get("primary_focus_code")),
                 )
         if str(display.get("lane_priority_line") or "").strip():
             st.write(str(display.get("lane_priority_line") or ""))
@@ -3349,9 +3133,7 @@ class TradingPlanPage(ZBasePage):
 
         return _impl(full_plan=full_plan)
 
-    def _group_orders_by_action(
-        self, orders: JsonRows
-    ) -> dict[str, JsonRows]:
+    def _group_orders_by_action(self, orders: JsonRows) -> dict[str, JsonRows]:
         """按操作类型分组订单
 
         Args:
@@ -3529,7 +3311,6 @@ class TradingPlanPage(ZBasePage):
             snapshot=_load_stock_selection_snapshot_for_date(as_of_date) or {},
             load_stock_name_map_for_ui=_load_stock_name_map_for_ui,
         )
-
 
 
 # 页面工厂函数

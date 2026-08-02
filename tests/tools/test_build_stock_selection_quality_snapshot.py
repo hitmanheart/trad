@@ -90,3 +90,38 @@ def test_current_selector_lineage_uses_longest_multi_horizon_label_maturity(tmp_
 
     assert version_id == "selector_demo"
     assert maturity_horizons == {"explorer": 60}
+
+
+def test_current_selector_lineage_resolves_each_trader_manifest_in_mixed_registry(tmp_path: Path) -> None:
+    module = importlib.import_module("tools.build_stock_selection_quality_snapshot")
+    trend_manifest = tmp_path / "trend_manifest.json"
+    trend_manifest.write_text(
+        '{"models":[{"trader_type":"trend","label_family":"trend_retention_v2","horizon_days":10}]}',
+        encoding="utf-8",
+    )
+    opportunistic_manifest = tmp_path / "opportunistic_manifest.json"
+    opportunistic_manifest.write_text(
+        '{"models":[{"trader_type":"opportunistic","label_family":"asymmetric_offense_v2","horizon_days":5}]}',
+        encoding="utf-8",
+    )
+    registry = {
+        "current": {
+            "version_id": "selector_mixed_demo",
+            "metadata": {
+                "manifest_path": str(trend_manifest),
+                "manifest_path_by_trader": {
+                    "trend": str(trend_manifest),
+                    "opportunistic": str(opportunistic_manifest),
+                },
+            },
+        }
+    }
+    (tmp_path / "stock_selector_registry__global.json").write_text(
+        __import__("json").dumps(registry),
+        encoding="utf-8",
+    )
+
+    version_id, maturity_horizons = module._resolve_current_selector_lineage(tmp_path)
+
+    assert version_id == "selector_mixed_demo"
+    assert maturity_horizons == {"trend": 10, "opportunistic": 5}

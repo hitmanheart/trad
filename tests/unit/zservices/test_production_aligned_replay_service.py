@@ -232,6 +232,54 @@ def test_current_incumbents_plan_alignment_requires_frozen_selector_and_rl_ident
     assert selector_mismatch["status"] == "mismatch"
     assert selector_mismatch["by_trader"]["stable"]["mismatch_fields"] == ["stock_selector_version_id"]
 
+    selector_snapshot_path = tmp_path / "selector_snapshot.json"
+    selector_snapshot_path.write_text(
+        json.dumps(
+            {
+                "stock_selection_by_trader": {
+                    "stable": {"diagnostics": {"model_path": "/app/models/stable.pkl"}}
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    plan_payload = json.loads(plan_path.read_text(encoding="utf-8"))
+    plan_payload["plan_metadata"]["stock_selection"]["snapshot_path"] = str(
+        selector_snapshot_path.as_posix()
+    )
+    plan_path.write_text(json.dumps(plan_payload, ensure_ascii=False), encoding="utf-8")
+    per_trader_selector_snapshot = {
+        **snapshot,
+        "stock_selector": {
+            "version_id": "different-aggregate-version",
+            "model_path_by_trader": {"stable": "/app/models/stable.pkl"},
+        },
+    }
+    per_trader_alignment = svc._build_current_incumbents_plan_alignment(
+        plan_root=plan_root,
+        trading_days=[day],
+        trader_types=["stable"],
+        current_incumbents_snapshot=per_trader_selector_snapshot,
+    )
+    assert per_trader_alignment["status"] == "ok"
+    assert per_trader_alignment["by_trader"]["stable"]["expected_stock_selector_model_path"] == (
+        "/app/models/stable.pkl"
+    )
+
+    per_trader_selector_snapshot["stock_selector"]["model_path_by_trader"]["stable"] = (
+        "/app/models/other.pkl"
+    )
+    per_trader_mismatch = svc._build_current_incumbents_plan_alignment(
+        plan_root=plan_root,
+        trading_days=[day],
+        trader_types=["stable"],
+        current_incumbents_snapshot=per_trader_selector_snapshot,
+    )
+    assert per_trader_mismatch["by_trader"]["stable"]["mismatch_fields"] == [
+        "stock_selector_model_path"
+    ]
+
     mismatched_snapshot = dict(snapshot)
     mismatched_snapshot["rl_incumbents"] = {
         **_require_json_dict(snapshot["rl_incumbents"]),

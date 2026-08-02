@@ -760,14 +760,11 @@ def test_load_latest_arbitration_weight_snapshot_keeps_full_columns_when_current
     rows = _json_rows(out, "rows")
     assert len(rows) == 4
     assert all(row["25d收益"] == "-" for row in rows)
-    assert all(
-        row["评估状态"] == "当前冠军已变化，等待fair25d重建"
-        for row in rows
-    )
+    assert all(row["评估状态"] == "当前冠军已变化，等待fair25d重建" for row in rows)
     assert all(row["训练提醒"] == "证据不可用：暂不判断" for row in rows)
 
 
-def test_load_fair25d_performance_accepts_current_opportunity_bundle_v5(
+def test_load_fair25d_performance_accepts_current_opportunity_bundle_v6(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
@@ -802,7 +799,7 @@ def test_load_fair25d_performance_accepts_current_opportunity_bundle_v5(
     write_json(
         current_fair25d_opportunity_boundary_bundle_path(report_path),
         {
-            "schema_version": "current_fair25d_opportunity_boundary_bundle_v5",
+            "schema_version": "current_fair25d_opportunity_boundary_bundle_v6",
             "status": "ready",
             "source": {"offline_eval_report_path": report_path.as_posix()},
             "window": {"window_end": "2026-07-31"},
@@ -810,6 +807,8 @@ def test_load_fair25d_performance_accepts_current_opportunity_bundle_v5(
                 "trend": {
                     "status": "ready",
                     "mature_signal_days": 19,
+                    "required_mature_signal_days": 14,
+                    "holding_days": 10,
                     "selector_opportunity_boundary_total_return": 0.12,
                     "rl_reachable_opportunity_boundary_total_return": 0.06,
                     "projection_capture_rate": 0.5,
@@ -819,13 +818,13 @@ def test_load_fair25d_performance_accepts_current_opportunity_bundle_v5(
     )
 
     monkeypatch.chdir(tmp_path)
-    loaded = _load_fair25d_performance_from_report(
-        report_path.relative_to(tmp_path).as_posix()
-    )
+    loaded = _load_fair25d_performance_from_report(report_path.relative_to(tmp_path).as_posix())
 
     trend = _json_object(_json_object(loaded, "by_trader"), "trend")
     assert trend["opportunity_boundary_status"] == "ready"
     assert trend["opportunity_boundary_mature_signal_days"] == 19
+    assert trend["opportunity_boundary_required_mature_signal_days"] == 14
+    assert trend["opportunity_boundary_holding_days"] == 10
     assert trend["selector_opportunity_boundary_total_return"] == 0.12
 
 
@@ -952,6 +951,8 @@ def test_trader_weight_rows_compare_selector_bound_with_its_own_exposure() -> No
                 "average_target_exposure": 0.05,
                 "opportunity_boundary_status": "ready",
                 "opportunity_boundary_mature_signal_days": 20,
+                "opportunity_boundary_required_mature_signal_days": 14,
+                "opportunity_boundary_holding_days": 10,
                 "selector_opportunity_boundary_total_return": 0.015,
                 "selector_opportunity_boundary_average_invested_ratio": 0.20,
                 "rl_reachable_opportunity_boundary_total_return": 0.012,
@@ -963,8 +964,9 @@ def test_trader_weight_rows_compare_selector_bound_with_its_own_exposure() -> No
     )
 
     trend = next(row for row in rows if row["Trader"] == "趋势席位")
-    assert trend["选股可执行机会边界(H5·5万)"] == "1.5%"
-    assert trend["RL槽位可执行机会边界(H5·5万)"] == "1.2%"
+    assert trend["机会边界持有期"] == "H10"
+    assert trend["选股可执行机会边界(风格期·5万)"] == "1.5%"
+    assert trend["RL槽位可执行机会边界(风格期·5万)"] == "1.2%"
     assert trend["训练提醒"] == "选股需要优化：候选机会不足"
 
 
@@ -981,6 +983,8 @@ def test_trader_weight_rows_prioritize_negative_rl_capture_over_slot_coverage() 
                 "average_target_exposure": 0.20,
                 "opportunity_boundary_status": "ready",
                 "opportunity_boundary_mature_signal_days": 19,
+                "opportunity_boundary_required_mature_signal_days": 19,
+                "opportunity_boundary_holding_days": 5,
                 "selector_opportunity_boundary_total_return": 0.42,
                 "selector_opportunity_boundary_average_invested_ratio": 0.57,
                 "rl_reachable_opportunity_boundary_total_return": 0.20,
@@ -1296,7 +1300,7 @@ def test_trading_plan_page_generate_can_submit_distribution_t_track_controls(
                             },
                         )
 
-                        payload = (mock_submit.call_args.kwargs.get("payload") or {})
+                        payload = mock_submit.call_args.kwargs.get("payload") or {}
                         assert payload.get("distribution_t_track_adjustment_enabled") is True
                         assert payload.get("distribution_t_track_usage_boundary") == "formal_candidate"
                         assert payload.get("distribution_t_track_refresh_trading_plan_brief") is True
@@ -1352,7 +1356,7 @@ def test_trading_plan_page_generate_can_submit_distribution_t_track_formal_activ
                             },
                         )
 
-                        payload = (mock_submit.call_args.kwargs.get("payload") or {})
+                        payload = mock_submit.call_args.kwargs.get("payload") or {}
                         assert payload.get("distribution_t_track_adjustment_enabled") is True
                         assert payload.get("distribution_t_track_usage_boundary") == "formal_active"
                         assert payload.get("distribution_t_track_formal_active_manual_signoff_approved") is True
@@ -1435,11 +1439,7 @@ def test_trading_plan_page_pending_research_sections_use_readonly_label_and_redi
         mock_st.metric.return_value = None
         mock_st.write.return_value = None
         page._render_pending_research_sections(
-            full_plan={
-                "active_experience_warnings": [
-                    {"summary": "提醒", "scope": "team", "source_lane": "real", "hit_count": 1}
-                ]
-            },
+            full_plan={"active_experience_warnings": [{"summary": "提醒", "scope": "team", "source_lane": "real", "hit_count": 1}]},
             stable_env_shadow={},
         )
 
@@ -1765,10 +1765,13 @@ def test_trading_plan_page_workflow_history_section_uses_warning_banner_for_reco
 
     with (
         patch("zui.pages.trading_plan_page.st") as mock_st,
-        patch("zui.pages.trading_plan_page._build_today_workflow_plan_status", return_value={
-            "today_formal_plan_banner_text": "今日正式计划已存在，但当日日工作流主任务曾失败；当前文件属于后补恢复，使用前应先核对任务历史。",
-            "today_formal_plan_banner_level": "warning",
-        }),
+        patch(
+            "zui.pages.trading_plan_page._build_today_workflow_plan_status",
+            return_value={
+                "today_formal_plan_banner_text": "今日正式计划已存在，但当日日工作流主任务曾失败；当前文件属于后补恢复，使用前应先核对任务历史。",
+                "today_formal_plan_banner_level": "warning",
+            },
+        ),
         patch.object(page, "_load_workflow_plans_index", return_value=[]),
     ):
         page._render_workflow_history_section()
@@ -1803,12 +1806,8 @@ def test_build_distribution_plan_adjustment_readout_extracts_diff_summary() -> N
             "blocked_symbols": ["002407.SZ"],
             "reason_summary": ["dragon_tiger_ready", "blocked_new_buy:1", "reduced_held:1"],
             "diff_summary": {
-                "blocked_buy_rows": [
-                    {"symbol": "002407.SZ", "before_target_position": 0.3, "after_target_position": 0.0}
-                ],
-                "reduced_held_rows": [
-                    {"symbol": "688347.SH", "before_target_position": 0.5, "after_target_position": 0.425}
-                ],
+                "blocked_buy_rows": [{"symbol": "002407.SZ", "before_target_position": 0.3, "after_target_position": 0.0}],
+                "reduced_held_rows": [{"symbol": "688347.SH", "before_target_position": 0.5, "after_target_position": 0.425}],
                 "removed_order_symbols": ["002407.SZ"],
             },
         },
@@ -1857,10 +1856,7 @@ def test_build_distribution_t_track_formal_pre_review_readout_extracts_summary()
     payload: dict[str, object] = {
         "as_of_date": "2026-05-30",
         "generated_at": "2026-05-30T08:55:00+08:00",
-        "_snapshot_path": (
-            "runtime_data/research/distribution_t_track/"
-            "distribution_t_track_formal_pre_review_history/2026-05-30__demo.json"
-        ),
+        "_snapshot_path": ("runtime_data/research/distribution_t_track/distribution_t_track_formal_pre_review_history/2026-05-30__demo.json"),
         "review_summary": {
             "review_status": "ready_for_manual_formal_candidate_review",
             "recommended_usage_boundary": "formal_candidate",
@@ -1935,12 +1931,8 @@ def test_build_same_day_workflow_plan_compare_readout_builds_plan_rows_and_symbo
     adjustment_payload: dict[str, object] = {
         "distribution_plan_adjustment": {
             "diff_summary": {
-                "blocked_buy_rows": [
-                    {"symbol": "002407.SZ", "before_target_position": 0.3, "after_target_position": 0.0}
-                ],
-                "reduced_held_rows": [
-                    {"symbol": "688347.SH", "before_target_position": 0.5, "after_target_position": 0.425}
-                ],
+                "blocked_buy_rows": [{"symbol": "002407.SZ", "before_target_position": 0.3, "after_target_position": 0.0}],
+                "reduced_held_rows": [{"symbol": "688347.SH", "before_target_position": 0.5, "after_target_position": 0.425}],
                 "removed_order_symbols": ["002407.SZ"],
             }
         }

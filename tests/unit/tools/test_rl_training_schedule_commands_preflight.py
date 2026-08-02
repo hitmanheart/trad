@@ -864,6 +864,91 @@ def test_build_training_preflight_or_blocked_allows_older_model_for_current_repl
     assert training_preflight["status"] != "blocked"
 
 
+def test_build_training_preflight_treats_stale_plans_as_advisory_for_explicit_snapshot(
+    tmp_path, monkeypatch
+) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        mod,
+        "ensure_active_market_env_daily_facts_ready",
+        lambda **kwargs: {"status": "ready", "ready": True, "effective_source": "cache"},
+    )
+    monkeypatch.setattr(
+        mod,
+        "_ensure_latest_trading_plan_input_consistency",
+        lambda **kwargs: {
+            "status": "blocked",
+            "latest_plan_window_end": "2026-07-24",
+            "stale_plan_inputs": True,
+            "stale_traders": ["trend"],
+            "refresh_status": "blocked_formal_plan_refresh",
+            "blocked": True,
+            "reason": "formal_plan_refresh_requires_scheduler_export",
+            "summary_line": "stale formal plan",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_build_stock_selection_quality_quickcheck",
+        lambda **kwargs: {
+            "status": "insufficient",
+            "recommended_action": "collect_selector_evidence_before_high_budget",
+            "stop_training_recommended": False,
+            "severe_traders": [],
+            "warning_traders": [],
+            "summary_line": "",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_prewarm_ohlcv_cache_for_batch",
+        lambda **kwargs: {
+            "status": "skipped",
+            "requested_symbols": 0,
+            "loaded_symbols": 0,
+            "missing_symbols": 0,
+            "wall_seconds": 0.0,
+            "per_trader": {},
+        },
+    )
+
+    args = _build_args(
+        dry_run=False,
+        mode="smoke",
+        inner_child_run=False,
+        formal_candidate_snapshot_path="runtime_data/research_snapshot/2026-07-24.json",
+        formal_candidate_selector_version_id="selector_v1",
+        formal_reference_selector_snapshot_root="runtime_data/research_snapshot",
+    )
+    training_preflight, blocked = mod._build_training_preflight_or_blocked(
+        args=args,
+        sched={
+            "trend": {
+                "window_days": 80,
+                "recent_adaptation_window_days": 30,
+                "current_market_window_days": 30,
+                "window_size": 20,
+            }
+        },
+        sched_path=Path("runtime_data/tmp/trend_candidate.json"),
+        traders=["trend"],
+        batch_id="batch_explicit_snapshot",
+        as_of_date="2026-07-24",
+        reuse_selection_map={"trend": "rl_trend_control"},
+        compare_baseline_map={},
+    )
+
+    plan_check = training_preflight["plan_input_consistency"]
+    assert blocked is None
+    assert plan_check["status"] == "attention"
+    assert plan_check["stale_plan_inputs"] is True
+    assert plan_check["refresh_status"] == "skipped_explicit_current_selector_snapshot"
+    assert plan_check["blocked"] is False
+    assert plan_check["reason"] == ""
+
+
 def test_build_training_preflight_or_blocked_blocks_invalid_curriculum_window_design(
     tmp_path, monkeypatch
 ) -> None:

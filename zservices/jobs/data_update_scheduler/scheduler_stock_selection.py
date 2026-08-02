@@ -761,6 +761,7 @@ class CandidateGenerationOutputs:
     universe_by_trader: dict[str, list[str]] | None = None
     result: JsonDict | None = None
     version_id: str | None = None
+    error: str | None = None
 
     challenger_universe_by_trader: dict[str, list[str]] | None = None
     challenger_result: JsonDict | None = None
@@ -962,7 +963,9 @@ def _try_run_candidate_generation(
             spm.initialize()
         # CandidateGeneration must consume today's completed local derived facts, not a
         # process-local StockPool retained by the general update-frequency cache.
-        stock_pool = spm.build_stock_pool()
+        stock_pool = spm.build_stock_pool(as_of_date=as_of_date)
+        if stock_pool is None or bool(getattr(stock_pool, "empty", True)):
+            raise RuntimeError(f"candidate_generation_stock_pool_not_ready:{as_of_date}")
 
         env_tag = task.metadata.get("stock_selector_env_tag") or "global"
         cg_registry = get_candidate_generation_config_registry(bootstrap=True)
@@ -1029,6 +1032,15 @@ def _try_run_candidate_generation(
         )
         universe_by_trader = cg_res.candidate_symbols_by_trader
         result = _dict_or_empty(cg_res.to_dict())
+        empty_traders = [
+            trader_type
+            for trader_type in normalized_trader_types
+            if not list(universe_by_trader.get(trader_type) or [])
+        ]
+        if empty_traders:
+            raise RuntimeError(
+                "candidate_generation_empty_for_traders:" + ",".join(empty_traders)
+            )
 
         runtime_dir = get_runtime_dir(scheduler.config.history_dir)
         if universe_by_trader:
@@ -1108,7 +1120,7 @@ def _try_run_candidate_generation(
             exc,
             exc_info=True,
         )
-        return CandidateGenerationOutputs()
+        return CandidateGenerationOutputs(error=f"{type(exc).__name__}:{exc}")
 
 
 def _run_selection_for_traders(
@@ -1972,6 +1984,12 @@ def execute_stock_selection(scheduler: object, task: DataUpdateTask, trace_id: s
             stock_selector_manifest_path=str(_dict_or_empty(task.metadata.get("stock_selector_config")).get("manifest_path") or ""),
             feature_set_id=str(_dict_or_empty(task.metadata.get("stock_selector_config")).get("feature_set_version") or ""),
         )
+        if cg_outputs.error:
+            msg = f"CandidateGeneration 数据未就绪，已停止正式选股: {cg_outputs.error}"
+            logger.error("[%s] %s", trace_id, msg)
+            task.error_message = msg
+            task.metadata["candidate_generation_error"] = str(cg_outputs.error)
+            return False
         candidate_universe_by_trader = cg_outputs.universe_by_trader
         candidate_generation_result = cg_outputs.result
         candidate_generation_version_id = cg_outputs.version_id

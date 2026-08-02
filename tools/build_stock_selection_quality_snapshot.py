@@ -28,7 +28,10 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--selector-version-id",
         default="",
-        help="仅 candidate_history_live 使用：指定 selector 版本；默认读取正式 current。",
+        help=(
+            "candidate_history_live 或 frozen_selector_snapshot 使用：指定 selector 版本；"
+            "正式 current 可省略，隔离冻结快照应显式传入其实际版本。"
+        ),
     )
     parser.add_argument(
         "--frozen-selector-snapshot-root",
@@ -70,6 +73,44 @@ def _split_csv(text: str) -> list[str]:
 def _resolve_current_selector_lineage(runtime_dir: Path) -> tuple[str, dict[str, int]]:
     from share.utils.stock_selection_supervised_features import resolve_ranker_label_maturity_horizon_days
 
+    def _resolve_manifest_path(raw_path: object) -> Path | None:
+        manifest_text = str(raw_path or "").strip().replace("\\", "/")
+        if not manifest_text:
+            return None
+        if manifest_text.startswith("/app/"):
+            manifest_text = manifest_text[len("/app/") :]
+        manifest_path = Path(manifest_text)
+        if not manifest_path.is_absolute() and not manifest_path.exists():
+            repo_relative = runtime_dir.parent / manifest_path
+            if repo_relative.exists():
+                manifest_path = repo_relative
+        return manifest_path
+
+    def _merge_manifest_horizons(
+        *,
+        manifest_path: Path | None,
+        horizons: dict[str, int],
+        trader_filter: str = "",
+    ) -> None:
+        if manifest_path is None or not manifest_path.exists():
+            return
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        models = manifest.get("models") if isinstance(manifest, dict) else []
+        if not isinstance(models, list):
+            return
+        for model in models:
+            if not isinstance(model, dict):
+                continue
+            trader = str(model.get("trader_type") or "").strip().lower()
+            if not trader or (trader_filter and trader != trader_filter):
+                continue
+            horizon = model.get("horizon_days")
+            if isinstance(horizon, int | float) and int(horizon) > 0:
+                horizons[trader] = resolve_ranker_label_maturity_horizon_days(
+                    label_family=str(model.get("label_family") or ""),
+                    fallback_horizon_days=int(horizon),
+                )
+
     registry_path = runtime_dir / "stock_selector_registry__global.json"
     if not registry_path.exists():
         return "", {}
@@ -80,26 +121,22 @@ def _resolve_current_selector_lineage(runtime_dir: Path) -> tuple[str, dict[str,
     version_id = str(current.get("version_id") or "").strip()
     metadata = current.get("metadata")
     manifest_raw = metadata.get("manifest_path") if isinstance(metadata, dict) else ""
-    manifest_text = str(manifest_raw or "").strip().replace("\\", "/")
-    if manifest_text.startswith("/app/"):
-        manifest_text = manifest_text[len("/app/") :]
-    manifest_path = Path(manifest_text)
-    if not manifest_path.exists():
-        return version_id, {}
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    models = manifest.get("models") if isinstance(manifest, dict) else []
     horizons: dict[str, int] = {}
-    if isinstance(models, list):
-        for model in models:
-            if not isinstance(model, dict):
+    _merge_manifest_horizons(
+        manifest_path=_resolve_manifest_path(manifest_raw),
+        horizons=horizons,
+    )
+    manifest_paths_by_trader = metadata.get("manifest_path_by_trader") if isinstance(metadata, dict) else None
+    if isinstance(manifest_paths_by_trader, dict):
+        for trader_raw, trader_manifest_raw in manifest_paths_by_trader.items():
+            trader = str(trader_raw or "").strip().lower()
+            if not trader:
                 continue
-            trader = str(model.get("trader_type") or "").strip().lower()
-            horizon = model.get("horizon_days")
-            if trader and isinstance(horizon, int | float) and int(horizon) > 0:
-                horizons[trader] = resolve_ranker_label_maturity_horizon_days(
-                    label_family=str(model.get("label_family") or ""),
-                    fallback_horizon_days=int(horizon),
-                )
+            _merge_manifest_horizons(
+                manifest_path=_resolve_manifest_path(trader_manifest_raw),
+                horizons=horizons,
+                trader_filter=trader,
+            )
     return version_id, horizons
 
 

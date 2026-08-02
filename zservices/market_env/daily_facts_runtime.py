@@ -172,6 +172,51 @@ def _build_active_context_from_pointer_payload(pointer_payload: dict[str, object
     }
 
 
+def resolve_market_env_model_context(model_version_id: str) -> dict[str, object]:
+    """Resolve one immutable MarketEnv model version without consulting active state."""
+
+    from zservices.market_env.model_management import ModelRegistry
+
+    version_id = str(model_version_id or "").strip()
+    if not version_id:
+        return {"status": "model_version_id_missing"}
+    version = ModelRegistry("models/registry").get_version(version_id)
+    if version is None:
+        return {"status": "model_version_missing", "model_version_id": version_id}
+    tags = [str(item) for item in (version.tags or []) if str(item)]
+    if "market_env" not in tags:
+        return {
+            "status": "model_version_not_market_env",
+            "model_version_id": version_id,
+            "tags": tags,
+        }
+    performance = version.performance_metrics if isinstance(version.performance_metrics, dict) else {}
+    raw_feature_names = performance.get("feature_names")
+    feature_names = raw_feature_names if isinstance(raw_feature_names, list) else []
+    feature_profile = str(
+        performance.get("model_feature_profile") or MARKET_ENV_ACTIVE_FEATURE_PROFILE
+    )
+    model_path = Path("models/registry") / "models" / f"{version_id}.pkl"
+    if not model_path.exists():
+        return {
+            "status": "model_file_missing",
+            "model_version_id": version_id,
+            "model_path": str(model_path).replace("\\", "/"),
+        }
+    return {
+        "status": "ready",
+        "model_version_id": version_id,
+        "model_path": str(model_path).replace("\\", "/"),
+        "model_feature_profile": feature_profile,
+        "model_feature_count": int(
+            len(feature_names)
+            or len(get_market_env_model_feature_names(profile=feature_profile))
+        ),
+        "tags": tags,
+        "source": "registry_bound_version",
+    }
+
+
 def _log_index_ohlcv_pandera_validation_result(
     data: pd.DataFrame,
     *,
@@ -580,13 +625,15 @@ def refresh_market_env_daily_facts_for_model(
     model_feature_profile: str,
     model_feature_count: int,
     pointer_path: str | Path | None = None,
+    update_pointer: bool = True,
     pandera_enabled: bool | None = None,
 ) -> dict[str, object]:
     from zservices.market_env.market_env_judge_service import MarketEnvJudgeFactory
 
     _ensure_dir(MARKET_ENV_DAILY_FACTS_DIR)
     resolved_pointer_path = _resolve_pointer_path(pointer_path)
-    _ensure_dir(resolved_pointer_path.parent)
+    if update_pointer:
+        _ensure_dir(resolved_pointer_path.parent)
 
     svc = cast(
         _MarketEnvDailyFactsServiceProtocol,
@@ -598,7 +645,25 @@ def refresh_market_env_daily_facts_for_model(
     if not ok:
         raise RuntimeError(f"market_env_daily_facts_load_model_failed:{model_version_id}")
 
-    pointer_payload = _load_pointer_payload(resolved_pointer_path)
+    requested_symbols = [str(x).strip() for x in (index_symbols or []) if str(x).strip()]
+    pointer_payload = _load_pointer_payload(resolved_pointer_path) if update_pointer else {
+        "status": "ready",
+        "model_version_id": str(model_version_id),
+        "lookback_days": int(lookback_days),
+        "files_by_index_symbol": {
+            symbol: {
+                "path": str(
+                    MARKET_ENV_DAILY_FACTS_DIR
+                    / f"market_env_daily_facts__{symbol}__{model_version_id}.csv"
+                ).replace("\\", "/")
+            }
+            for symbol in requested_symbols
+            if (
+                MARKET_ENV_DAILY_FACTS_DIR
+                / f"market_env_daily_facts__{symbol}__{model_version_id}.csv"
+            ).exists()
+        },
+    }
     pointer_ready = str(pointer_payload.get("status") or "").lower() == "ready"
     pointer_same_model = str(pointer_payload.get("model_version_id") or "") == str(model_version_id or "")
     pointer_same_lookback = _coerce_int(pointer_payload.get("lookback_days"), 0) == int(lookback_days)
@@ -614,7 +679,6 @@ def refresh_market_env_daily_facts_for_model(
         if str(symbol).strip()
     }
 
-    requested_symbols = [str(x).strip() for x in (index_symbols or []) if str(x).strip()]
     preserve_previous_symbols = bool(pointer_ready and pointer_same_model and pointer_same_lookback)
     files_by_index_symbol: dict[str, object] = (
         {
@@ -775,15 +839,17 @@ def refresh_market_env_daily_facts_for_model(
         "preserved_index_symbols": list(preserved_index_symbols),
         "files_by_index_symbol": files_by_index_symbol,
     }
-    resolved_pointer_path.write_text(
-        json.dumps(last_payload, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    if update_pointer:
+        resolved_pointer_path.write_text(
+            json.dumps(last_payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
     return {
         "status": "ready" if overall_ready else "attention",
         "success": bool(overall_ready),
         "schema_version": str(MARKET_ENV_DAILY_FACTS_SCHEMA_VERSION),
-        "pointer_path": str(resolved_pointer_path).replace("\\", "/"),
+        "pointer_path": str(resolved_pointer_path).replace("\\", "/") if update_pointer else "",
+        "pointer_updated": bool(update_pointer),
         "model_version_id": str(model_version_id),
         "model_feature_profile": str(model_feature_profile),
         "model_feature_count": int(model_feature_count),
@@ -793,6 +859,38 @@ def refresh_market_env_daily_facts_for_model(
         "files_by_index_symbol": files_by_index_symbol,
         "refreshed_any": bool(refreshed_any),
         "refresh_mode": "incremental_or_rebuild",
+    }
+
+
+def ensure_market_env_daily_facts_ready_for_model_version(
+    *,
+    model_version_id: str,
+    index_symbols: list[str],
+    as_of_date: str | None,
+    lookback_days: int,
+) -> dict[str, object]:
+    """Refresh facts for a selector-bound version without changing the active pointer."""
+
+    context = resolve_market_env_model_context(model_version_id)
+    if str(context.get("status") or "") != "ready":
+        return {"success": False, **context}
+    refreshed = refresh_market_env_daily_facts_for_model(
+        model_version_id=str(context.get("model_version_id") or ""),
+        model_path=str(context.get("model_path") or ""),
+        index_symbols=list(index_symbols),
+        as_of_date=as_of_date,
+        lookback_days=int(lookback_days),
+        model_feature_profile=str(
+            context.get("model_feature_profile") or MARKET_ENV_ACTIVE_FEATURE_PROFILE
+        ),
+        model_feature_count=_coerce_int(context.get("model_feature_count"), 0),
+        update_pointer=False,
+    )
+    return {
+        **context,
+        **refreshed,
+        "source": "registry_bound_version_refresh",
+        "pointer_updated": False,
     }
 
 

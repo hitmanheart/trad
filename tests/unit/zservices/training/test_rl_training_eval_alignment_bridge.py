@@ -510,6 +510,10 @@ def test_formal_reference_sidecar_freezes_selector_and_incumbents_for_both_lanes
             "status": "ok",
             "snapshot_root": "runtime_data/research/frozen_selector",
             "stock_selector_version_id": "selector_frozen_20260720",
+            "stock_selector_model_path_by_trader": {
+                trader: f"/app/models/stock_selection_lgbm_ranker/{trader}.pkl"
+                for trader in ("stable", "trend", "opportunistic", "explorer")
+            },
         },
     )
     monkeypatch.setattr(
@@ -526,6 +530,7 @@ def test_formal_reference_sidecar_freezes_selector_and_incumbents_for_both_lanes
     )
     monkeypatch.setattr(eval_flow_helpers, "_account_snapshot_root_has_days", lambda **_: True)
 
+    recovery_dir = run_dir / "formal_reference_eval" / "recovery_attempts" / "recovery_001"
     result = _build_formal_reference_eval_sidecar_contract(
         run_dir=run_dir,
         run_id="demo_run",
@@ -537,8 +542,17 @@ def test_formal_reference_sidecar_freezes_selector_and_incumbents_for_both_lanes
         promotion_decision={},
         compatibility_signature={"observation": "v11"},
         fair25d_trading_days=_fair25_days("2026-06-22"),
+        sidecar_dir_override=recovery_dir,
     )
 
+    assert Path(str(result["request_path"])).parent == recovery_dir
+    assert not (run_dir / "formal_reference_eval" / "formal_reference_eval_request.json").exists()
+    challenger_registry = json.loads(
+        Path(str(result["registry_override_path"])).read_text(encoding="utf-8")
+    )
+    assert challenger_registry["incumbents"]["opportunistic"]["manifest_path"] == str(
+        (run_dir / "manifest.json").as_posix()
+    )
     incumbent = json.loads(
         Path(str(result["incumbent_current_incumbents_snapshot_path"])).read_text(encoding="utf-8")
     )
@@ -547,6 +561,9 @@ def test_formal_reference_sidecar_freezes_selector_and_incumbents_for_both_lanes
     )
     for snapshot in (incumbent, challenger):
         assert snapshot["stock_selector"]["version_id"] == "selector_frozen_20260720"
+        assert snapshot["stock_selector"]["model_path_by_trader"]["opportunistic"] == (
+            "/app/models/stock_selection_lgbm_ranker/opportunistic.pkl"
+        )
         assert snapshot["rl_incumbents"]["by_trader"]["stable"]["artifact_id"] == "stable_frozen"
         assert snapshot["rl_incumbents"]["by_trader"]["trend"]["artifact_id"] == "trend_frozen"
         assert snapshot["rl_incumbents"]["by_trader"]["explorer"]["artifact_id"] == "explorer_frozen"

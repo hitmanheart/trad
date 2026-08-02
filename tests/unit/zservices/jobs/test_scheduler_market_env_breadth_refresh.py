@@ -23,6 +23,7 @@ def _require_mapping(value: object) -> dict[str, object]:
 
 
 def test_market_env_facts_refresh_also_refreshes_market_breadth(monkeypatch: pytest.MonkeyPatch) -> None:
+    import zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_market_env_training as scheduler_market_env
     import zservices.market_env.daily_facts_runtime as daily_facts_runtime
     import zservices.market_env.market_breadth_service as market_breadth_service
     import zservices.sector.sector_resonance_daily_service as sector_resonance_daily_service
@@ -70,6 +71,16 @@ def test_market_env_facts_refresh_also_refreshes_market_breadth(monkeypatch: pyt
         _fake_ensure_active_market_env_daily_facts_ready,
     )
     monkeypatch.setattr(
+        scheduler_market_env,
+        "_refresh_selector_bound_market_env_daily_facts",
+        lambda **kwargs: {
+            "status": "ready",
+            "success": True,
+            "refreshed_model_version_ids": [],
+            "active_pointer_updated": False,
+        },
+    )
+    monkeypatch.setattr(
         market_breadth_service,
         "generate_market_breadth_daily_report",
         _fake_generate_market_breadth_daily_report,
@@ -106,3 +117,115 @@ def test_market_env_facts_refresh_also_refreshes_market_breadth(monkeypatch: pyt
     assert sector_refresh["generated"] is True
     assert sector_refresh["source_trade_date"] == "2026-05-13"
     assert sector_refresh["no_behavior_change"] is True
+
+
+def test_selector_bound_market_env_refresh_deduplicates_and_skips_active(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_market_env_training as mod
+    import zservices.market_env.daily_facts_runtime as daily_facts_runtime
+
+    monkeypatch.chdir(tmp_path)
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "stock_selector_registry__global.json").write_text(
+        """{
+  "current": {
+    "config": {
+      "lgbm_ranker_market_env_model_version_ids": {
+        "stable": "bound_v1",
+        "trend": "active_v2",
+        "opportunistic": "bound_v1",
+        "explorer": "bound_v1"
+      }
+    }
+  }
+}
+""",
+        encoding="utf-8",
+    )
+    calls: list[dict[str, object]] = []
+
+    def _fake_ensure(**kwargs: object) -> dict[str, object]:
+        calls.append(dict(kwargs))
+        return {"success": True, "model_version_id": kwargs["model_version_id"]}
+
+    monkeypatch.setattr(
+        daily_facts_runtime,
+        "ensure_market_env_daily_facts_ready_for_model_version",
+        _fake_ensure,
+    )
+
+    out = mod._refresh_selector_bound_market_env_daily_facts(
+        active_model_version_id="active_v2",
+        index_symbols=["000001.SH"],
+        as_of_date="2026-07-31",
+        lookback_days=120,
+    )
+
+    assert out["success"] is True
+    assert out["bound_model_version_ids"] == ["active_v2", "bound_v1"]
+    assert out["refreshed_model_version_ids"] == ["bound_v1"]
+    assert calls == [
+        {
+            "model_version_id": "bound_v1",
+            "index_symbols": ["000001.SH"],
+            "as_of_date": "2026-07-31",
+            "lookback_days": 120,
+        }
+    ]
+
+
+def test_selector_bound_market_env_refresh_runs_when_active_refresh_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_market_env_training as scheduler_market_env
+    import zservices.market_env.daily_facts_runtime as daily_facts_runtime
+
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        daily_facts_runtime,
+        "ensure_active_market_env_daily_facts_ready",
+        lambda **kwargs: {
+            "success": False,
+            "status": "active_refresh_failed",
+            "model_version_id": "active_v2",
+        },
+    )
+
+    def _fake_bound_refresh(**kwargs: object) -> dict[str, object]:
+        calls.append(dict(kwargs))
+        return {"status": "ready", "success": True, "active_pointer_updated": False}
+
+    monkeypatch.setattr(
+        scheduler_market_env,
+        "_refresh_selector_bound_market_env_daily_facts",
+        _fake_bound_refresh,
+    )
+    task = DataUpdateTask(
+        task_id="daily_workflow_test_bound_refresh_after_active_failure",
+        task_type=DataUpdateTaskType.MARKET_ENV_TRAINING,
+        metadata={
+            "facts_refresh_only": True,
+            "as_of_date": "2026-07-31",
+            "market_env_lookback_days": 120,
+            "index_universe": ["000001.SH"],
+        },
+    )
+
+    ok = _Host()._execute_market_env_training_task(task, "trace-active-failure")
+
+    assert ok is True
+    assert calls == [
+        {
+            "active_model_version_id": "active_v2",
+            "index_symbols": ["000001.SH"],
+            "as_of_date": "2026-07-31",
+            "lookback_days": 120,
+        }
+    ]
+    bound_meta = _require_mapping(
+        task.metadata["selector_bound_market_env_daily_facts_refresh"]
+    )
+    assert bound_meta["success"] is True

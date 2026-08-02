@@ -303,7 +303,7 @@ def test_readme_and_contracts_lock_default_mainline_boundary() -> None:
         "历史 probe / 一次性夜跑脚本不得恢复为允许入口",
         "当前正式周训只认 4 个 trader 的 RL/LGBM 主链",
         "`strategies/moe`、历史随机演化训练壳、旧 RL adapter、trader 类内训练入口都已退出正式代码面",
-        "正式训练主链的默认优化状态改为",
+        "正式训练主链固定按\"4 trader 各自当前冠军已验证 pack\"读取默认训练配方",
         "`apply_path=readonly_or_zero_behavior`",
         "`apply_path=bounded_responsibility_transfer`",
         "`apply_path=capital_behavior_change`",
