@@ -277,7 +277,7 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
                             "challenger_score": float(1.0 + len(recorded_runtime_dirs)),
                             "promotion_decision": {
                                 "challenger_compare_summary": {
-                                    "rolling_20d_profitability_after_fee_p50": rolling_20d_p50,
+                                    "profitability_after_fee": rolling_20d_p50,
                                     "trader_window_band_eval_summaries": {
                                         "band_20d": {
                                             "min_window_days": 18,
@@ -338,7 +338,7 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
         max_fine_symbols=2,
         base_seed=123,
         symbols=["000001.SZ", "000002.SZ"],
-        objective_mode="formal_anchor_v1",
+        objective_mode="formal_money_primary_v1",
         secondary_acceptance_mode="holding_band_guard_v1",
         study_tag="rl_band",
         extra_metadata={"enable_sector_features": False, "enable_cyq_features": False},
@@ -355,10 +355,10 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
 
     assert summary["status"] == "completed"
     assert summary["completed_trial_count"] == 2
-    assert summary["objective_mode"] == "formal_anchor_v1"
+    assert summary["objective_mode"] == "formal_money_primary_v1"
     assert summary["secondary_acceptance_mode"] == "holding_band_guard_v1"
     assert summary["study_tag"] == "rl_band"
-    assert summary["best_value"] == 0.2
+    assert summary["best_value"] == 20.0
     assert summary["best_trial_selection_reason"] == "secondary_acceptance_preferred"
     assert summary["as_of_date"] == "2026-06-22"
     assert summary["curriculum_alignment"]["status"] == "diverged_from_base_schedule"
@@ -401,23 +401,26 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
     trials = json.loads(trials_path.read_text(encoding="utf-8"))
     assert manifest["schema_version"] == "optuna_research_manifest_v1"
     assert manifest["completed_trial_count"] == 2
-    assert manifest["objective_mode"] == "formal_anchor_v1"
+    assert manifest["objective_mode"] == "formal_money_primary_v1"
     assert manifest["secondary_acceptance_mode"] == "holding_band_guard_v1"
     assert manifest["study_tag"] == "rl_band"
     assert manifest["write_last_pointer"] is True
     assert manifest["as_of_date"] == "2026-06-22"
     assert manifest["curriculum_alignment"]["status"] == "diverged_from_base_schedule"
-    assert manifest["compare_contract"]["money_primary_metric"] == "rolling_20d_profitability_after_fee_p50"
+    assert manifest["compare_contract"]["money_primary_metric"] == "profitability_after_fee"
     assert manifest["artifact_namespace"]["scope"] == "optuna_study"
     assert "curriculum_diverged_from_base_schedule" in list(manifest["notes"] or [])
     assert manifest["trial_failure_breakdown_summary"]["dominant_business_bucket"] == "accepted"
     assert len(trials) == 2
     assert all("training_manifest_path" in row for row in trials)
-    assert trials[0]["objective_source"].endswith("rolling_20d_profitability_after_fee_p50")
+    assert (
+        trials[0]["objective_source"]
+        == "profitability_after_fee_primary_with_recent_rar_drawdown_and_execution_penalty"
+    )
     assert trials[0]["holding_alignment"]["status"] == "aligned"
     assert trials[0]["secondary_acceptance"]["accepted"] is True
     assert trials[0]["artifact_namespace"]["scope"] == "optuna_trial"
-    assert trials[0]["compare_contract"]["money_secondary_metric"] == "25d_total_return"
+    assert trials[0]["compare_contract"]["promotion_authority"] == "paired_policy_raw_fair25d"
     assert trials[0]["failure_breakdown"]["business_bucket"] == "accepted"
 
 
@@ -467,7 +470,7 @@ def test_run_optuna_research_once_backfills_optuna_failed_trials(tmp_path: Path,
                         "challenger_score": 1.0,
                         "promotion_decision": {
                             "challenger_compare_summary": {
-                                "rolling_20d_profitability_after_fee_p50": 0.12,
+                                "profitability_after_fee": 0.12,
                                 "trader_window_band_eval_summaries": {
                                     "band_20d": {
                                         "min_window_days": 18,
@@ -512,7 +515,7 @@ def test_run_optuna_research_once_backfills_optuna_failed_trials(tmp_path: Path,
         max_fine_symbols=2,
         base_seed=123,
         symbols=[],
-        objective_mode="formal_anchor_v1",
+        objective_mode="formal_money_primary_v1",
         secondary_acceptance_mode="holding_band_guard_v1",
         as_of_date="2026-06-22",
     )
@@ -581,7 +584,7 @@ def test_run_optuna_research_once_writes_running_summary_during_active_study(tmp
                         "challenger_score": 1.0 + trial_number,
                         "promotion_decision": {
                             "challenger_compare_summary": {
-                                "rolling_20d_profitability_after_fee_p50": 0.05 + 0.01 * trial_number,
+                                "profitability_after_fee": 0.05 + 0.01 * trial_number,
                                 "trader_window_band_eval_summaries": {
                                     "band_20d": {
                                         "min_window_days": 18,
@@ -627,7 +630,7 @@ def test_run_optuna_research_once_writes_running_summary_during_active_study(tmp
         max_fine_symbols=2,
         base_seed=123,
         symbols=[],
-        objective_mode="formal_anchor_v1",
+        objective_mode="formal_money_primary_v1",
         secondary_acceptance_mode="holding_band_guard_v1",
         as_of_date="2026-06-22",
     )
@@ -707,7 +710,7 @@ def test_run_optuna_research_once_prefers_explicit_candidate_file(tmp_path: Path
                         "challenger_score": 1.0,
                         "promotion_decision": {
                             "challenger_compare_summary": {
-                                "rolling_20d_profitability_after_fee_p50": 0.05,
+                                "profitability_after_fee": 0.05,
                                 "trader_window_band_eval_summaries": {
                                     "band_20d": {
                                         "min_window_days": 18,
@@ -818,7 +821,7 @@ def test_run_optuna_research_once_passes_selection_artifact_path(tmp_path: Path,
                         "challenger_score": 1.0,
                         "promotion_decision": {
                             "challenger_compare_summary": {
-                                "rolling_20d_profitability_after_fee_p50": 0.05,
+                                "profitability_after_fee": 0.05,
                                 "trader_window_band_eval_summaries": {
                                     "band_20d": {
                                         "min_window_days": 18,
@@ -923,7 +926,7 @@ def test_run_optuna_research_once_passes_compare_baseline_metadata(tmp_path: Pat
                         "challenger_score": 1.0,
                         "promotion_decision": {
                             "challenger_compare_summary": {
-                                "rolling_20d_profitability_after_fee_p50": 0.05,
+                                "profitability_after_fee": 0.05,
                                 "trader_window_band_eval_summaries": {
                                     "band_20d": {
                                         "min_window_days": 18,
@@ -1059,7 +1062,7 @@ def test_run_optuna_research_once_materializes_selection_artifact_from_candidate
                         "challenger_score": 1.0,
                         "promotion_decision": {
                             "challenger_compare_summary": {
-                                "rolling_20d_profitability_after_fee_p50": 0.05,
+                                "profitability_after_fee": 0.05,
                                 "trader_window_band_eval_summaries": {
                                     "band_20d": {
                                         "min_window_days": 18,
@@ -1185,7 +1188,7 @@ def test_run_optuna_research_once_supports_schedule_override_param_target(tmp_pa
                             "challenger_score": 1.0,
                             "promotion_decision": {
                                 "challenger_compare_summary": {
-                                    "rolling_20d_profitability_after_fee_p50": 0.08,
+                                    "profitability_after_fee": 0.08,
                                     "trader_window_band_eval_summaries": {
                                         "band_20d": {
                                             "min_window_days": 18,
@@ -1245,7 +1248,7 @@ def test_run_optuna_research_once_supports_schedule_override_param_target(tmp_pa
         max_fine_symbols=2,
         base_seed=123,
         symbols=[],
-        objective_mode="formal_anchor_v1",
+        objective_mode="formal_money_primary_v1",
         as_of_date="2026-06-22",
     )
 
@@ -1337,7 +1340,7 @@ def test_run_optuna_research_once_supports_action_space_and_bucket_schedule_over
                             "challenger_score": 1.0,
                             "promotion_decision": {
                                 "challenger_compare_summary": {
-                                    "rolling_20d_profitability_after_fee_p50": 0.08,
+                                    "profitability_after_fee": 0.08,
                                     "trader_window_band_eval_summaries": {
                                         "band_20d": {
                                             "min_window_days": 18,
@@ -1397,7 +1400,7 @@ def test_run_optuna_research_once_supports_action_space_and_bucket_schedule_over
         max_fine_symbols=2,
         base_seed=123,
         symbols=[],
-        objective_mode="formal_anchor_v1",
+        objective_mode="formal_money_primary_v1",
         as_of_date="2026-06-22",
     )
 
@@ -1487,7 +1490,7 @@ def test_run_optuna_research_once_prunes_inert_continuous_action_space_schedule_
                             "challenger_score": 1.0,
                             "promotion_decision": {
                                 "challenger_compare_summary": {
-                                    "rolling_20d_profitability_after_fee_p50": 0.08,
+                                    "profitability_after_fee": 0.08,
                                     "trader_window_band_eval_summaries": {
                                         "band_20d": {
                                             "min_window_days": 18,
@@ -1547,7 +1550,7 @@ def test_run_optuna_research_once_prunes_inert_continuous_action_space_schedule_
         max_fine_symbols=2,
         base_seed=123,
         symbols=[],
-        objective_mode="formal_anchor_v1",
+        objective_mode="formal_money_primary_v1",
         as_of_date="2026-06-22",
     )
 
@@ -1595,7 +1598,7 @@ def test_run_optuna_research_once_creates_storage_parent_before_create_study(
                             "challenger_score": 1.0,
                             "promotion_decision": {
                                 "challenger_compare_summary": {
-                                    "rolling_20d_profitability_after_fee_p50": 0.11,
+                                    "profitability_after_fee": 0.11,
                                     "trader_window_band_eval_summaries": {
                                         "band_20d": {
                                             "min_window_days": 18,
@@ -1648,7 +1651,7 @@ def test_run_optuna_research_once_creates_storage_parent_before_create_study(
         max_fine_symbols=2,
         base_seed=123,
         symbols=["000001.SZ", "000002.SZ"],
-        objective_mode="formal_anchor_v1",
+        objective_mode="formal_money_primary_v1",
         extra_metadata=None,
         as_of_date="2026-06-22",
     )
@@ -1742,7 +1745,7 @@ def test_run_optuna_research_once_enqueues_section_seed_trials_before_sampling(
                         "compare": {
                             "promotion_decision": {
                                 "challenger_compare_summary": {
-                                    "rolling_20d_profitability_after_fee_p50": 0.11,
+                                    "profitability_after_fee": 0.11,
                                     "trader_window_band_eval_summaries": {
                                         "band_20d": {
                                             "min_window_days": 18,
@@ -1808,7 +1811,7 @@ def test_run_optuna_research_once_enqueues_section_seed_trials_before_sampling(
         max_fine_symbols=2,
         base_seed=123,
         symbols=[],
-        objective_mode="formal_anchor_v1",
+        objective_mode="formal_money_primary_v1",
         as_of_date="2026-06-22",
     )
 
@@ -1883,7 +1886,7 @@ def test_run_optuna_research_once_allows_explicit_metadata_to_override_schedule_
                         "compare": {
                             "promotion_decision": {
                                 "challenger_compare_summary": {
-                                    "rolling_20d_profitability_after_fee_p50": 0.11,
+                                    "profitability_after_fee": 0.11,
                                     "trader_window_band_eval_summaries": {
                                         "band_20d": {
                                             "min_window_days": 18,
@@ -1938,7 +1941,7 @@ def test_run_optuna_research_once_allows_explicit_metadata_to_override_schedule_
         max_fine_symbols=2,
         base_seed=123,
         symbols=[],
-        objective_mode="formal_anchor_v1",
+        objective_mode="formal_money_primary_v1",
         extra_metadata={
             "action_space_family": "bucketed_target_position",
             "observation_schema_version": "research_override_obs",

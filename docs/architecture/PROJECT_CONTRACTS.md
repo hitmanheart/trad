@@ -2076,16 +2076,12 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
           - 正式训练主链固定按"4 trader 各自当前冠军已验证 pack"读取默认训练配方；当前默认为：`stable -> reward_candidate + stable_short_horizon_capture_candidate_v1`、`trend -> reward_candidate + trend_reward_regression_v1_1`、`opportunistic -> reward_candidate + opportunistic_reward_regression_v2a1`、`explorer -> reward_candidate + explorer_reward_regression_v1_2`。其中 stable 的 pack id 保留历史 candidate 命名，但它已于 `2026-07-23` 通过双 seed paired formal compare 晋级并由当前 v11 冠军继续使用，因此自 `2026-07-31` 起属于正式续训基线；旧 `stable_reward_regression_v2` 不得再作为普通 formal continuation 的默认配方。后续手工正式训练兼容壳或正式 challenger 必须以当前默认入口产出新模型，禁止普通续训静默更换冠军 reward 时域。人话：不是额外开第二条研究主线，而是每个 trader 下一次续训先保持当前冠军已经验证过的性格。
           - 自 `2026-08-03` 起，正式 RL 候选的冠军替换契约收口为：
             - 最终 `promotion_decision` 只读取 run 内 paired policy RAW fair25d 与双 seed 共识；两个 seed 必须分别胜过同一冻结 incumbent
-            - `business_advisory`、rolling20、formal 收益/回撤和 temporal overlap 只做诊断，不阻断 RAW 胜者
+            - `business_advisory`、formal 收益/回撤和 temporal overlap 只做诊断，不阻断 RAW 胜者；rolling20 已整体退役，不再生成或消费
             - registry write gate 继续检查模型/selector/账户/窗口身份、产物完整性与生产接线安全，不得重新计算模型强弱
             - 历史 `model_gate_v2 / release_gate_* / compare_score` 只作旧产物兼容和审计，不定义当前冠军门
           - 当前统一训练课程仍按 `window_days=80`、`recent_adaptation_window_days=30`、`current_market_window_days=30` 理解；这些训练窗口参数不改变最近连续 25d paired policy RAW 的冠军比较口径。
             - 历史 `730d long horizon` 只允许按旧 run manifest metadata 追溯理解，不再进入正式 `model_gate`，也不得再被表述成当前训练页主表或当前训练课程 reference
-            - 但仍只允许使用现有稳定管线字段：
-              - `rolling_20d_profitability_after_fee_p50`
-              - 最大回撤
-              - 胜率
-              - 风险调整收益
+            - 当前稳定读板只使用 paired policy RAW fair25d 的费后收益、每日 NAV/return、最大回撤、胜率、风险调整收益、费用、换手和动作事实；不得恢复 rolling20 字段。
               - 交易成本 / 换手
             - 自 `2026-05-26` 起，`V3-card-1` 已并入该默认实现：
               - `primary / secondary / tertiary` 窗口收益改读 trader-aware `window_score_ranges`
@@ -2243,10 +2239,11 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
     - batch 结果保留旧 `result` 字段，同时允许补 `repeat_results / repeat_summary / rl_training_repeats / rl_training_repeat_summary`。
       - 当存在 repeat 结果时，`result` 必须对齐当前 batch 的 canonical repeat result，默认取 `repeat_summary.best_repeat_run_id` 对应的那条 `repeat_results[*].result`；只有缺少 best repeat 证据时，才允许回退 primary repeat。人话：batch 主读口要代表“这批里最该拿来继续判断/交接的那次结果”，不能永远卡在第 1 次 repeat。
   - RL 晋级比较口径补充（2026-08-03 收敛）
-    - 模型冠军只比较同窗 paired policy RAW `profitability_after_fee`；旧 `compare_score_weights`、rolling20、formal 总收益、formal 回撤和 temporal OOS 仅保留历史/诊断价值，不得参与双 seed 晋级裁决。
+    - 模型冠军只比较同窗 paired policy RAW `profitability_after_fee`；旧 `compare_score_weights`、formal 总收益、formal 回撤和 temporal OOS 仅保留历史诊断价值，不得参与双 seed 晋级裁决。rolling20 只允许存在于不可变历史产物和带日期审计记录，不再生成、展示或消费。
     - `optimization_context` / manifest metadata 需同时记录 `compare_baseline_run_id` 与 `compare_baseline_as_of_date`。incumbent 的训练 `as_of_date` 可以早于 challenger；它只标识模型产物年龄，不是公平评估日期。只有 policy RAW sidecar 以同一当前窗口重放双方后，才可把 `compare_baseline_as_of_date` 写为该窗口日期并申请 registry 写入；sidecar 未执行、缺身份或日期不一致时必须阻断并留痕 `compare_baseline_as_of_date_mismatch`。
     - 若 `optimization_context` / metadata 已显式提供 `compare_baseline_manifest_path`，则 compare incumbent 必须优先解析该 explicit baseline，不得静默回退成 registry current incumbent；但 warm-start / continue lineage 仍按 `incumbent_artifact_id_before_run` 记录真实父模型。人话：同一天公平对照时，“拿谁来比”和“从谁开始练”可以不是同一个对象，但 compare 那条线必须先尊重显式 baseline。
       - policy RAW sidecar 必须在评价窗前额外生成一个真实交易日作为账户预滚动日：replay 共覆盖连续 `26` 个交易日，只评价末尾连续 `25` 日。incumbent/challenger 必须从同一个隔离 20 万空仓 seed、同一预滚动日和同一 selector 快照集合开始；两侧 selector 与 account seed content digest 必须非空且相等，否则 fail-closed。
+      - `evaluation_target_source=policy_raw_seat_local` 必须从同一次 RL serving 的完整 active-slot target rows 构造 RAW 轨迹；目标为 0 的空仓观望也是有效决策，不得因正式 actionable `signals` 为空而判成缺证。完整 target rows 只在该显式研究请求的计划诊断中落盘，不进入正式 signals、Team Gate、资金或订单主链；RAW 执行副本必须移除 formal `no_owned_signals_today` 等下游 seat 限制，恢复被评估席位为 equal-seat active，但继续使用该席真实 4.5 万元 deployable cash、20 万账户尺度、费用、一手和 T+1。RAW adapter 必须核验 active symbols 一一对应且持仓股票与席位账本完整一致，缺行、重复 symbol、漏持仓或身份不符继续 fail-closed。
       - 训练日期与评价窗口重叠只留作过拟合诊断，不影响 RAW 晋级；窗口日期本身缺失仍拒绝报告。两个 seed 必须使用不同训练 `seed` 和 `repeat_index`，同时复用同一 selection、`as_of_date`、incumbent、窗口和隔离账户事实；run 本地目录允许不同，内容 digest 不一致必须阻断。
       - `max_position_size_offline_compare.research_initial_cash` 产生的逐日静态初始资金快照，仅可用于仓位上限等独立研究，不得作为 `formal-current` 回放或 challenger 晋级证据。该类快照每天都是同一空仓 seed，无法表达前一日订单、持仓和 seat 现金对下一日计划的影响；服务必须 fail closed，并等待真正逐日滚动的隔离账户轨迹。
       - research `formal-current` 成对重建的账户轨迹固定复用 `AccountLedger -> AccountSnapshotService -> SeatLedgerService`：只允许首日写入一次隔离 20 万账户 seed；计划日 `T` 的 named-seat canonical orders 在 `T+1` 记入该隔离账本，随后必须由同一账本派生 `T+1` 的 `account_snapshot_history / seat_ledger_history`，再生成 `T+1` 计划。每个 lane 使用自己的隔离账本目录；不得写正式 accounting，也不得用静态初始资金快照跳过任一日的持仓、可卖数量或 seat 现金传递。

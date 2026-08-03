@@ -6,6 +6,7 @@
 
 ## 结论小结
 
+- 2026-08-03 起，rolling20 已从生产者、UI、Optuna、门禁、双种子与晋级中整体退役。本文后续带日期实验记录中的 rolling20 数字仅用于历史审计，不是当前字段、当前阈值或可执行入口。
 - 目标：把 RL 怎么训、怎么留痕、怎么加速、怎么做手工正式训练兼容长训、怎么处理 shadow reset、怎么解释 trader 角色和训练归因，收口成一个治理母文档。
 - 为什么要做：如果 RL 训练治理散在多篇文档里，最直接的后果就是训练参数、角色边界、加速规则和归因解释各说各话，影响训练证据和后续赚钱判断。
 - 做完如何判断有没有用：后续协作者只看本文，就能知道 RL 训练的正式治理边界、允许的外壳、必须的留痕和不能越过的职责边界。
@@ -60,6 +61,7 @@
 
 - 训练诊断先比较 challenger 与冻结 incumbent 的 RL policy RAW 动态策略：固定同一 selector、窗口、真实行情、费用/滑点和账户约束，只读取模型原始目标仓位/动作轨迹，评价费后收益、回撤、风险调整收益、换手和持有行为，回答“模型自身是否变强”。
 - paired policy RAW 是 challenger 与 incumbent 模型能力晋级的唯一主证据；RAW 胜出即完成模型冠军晋级。formal 收益不得反向否决模型晋级。
+- policy RAW replay 必须消费同一次 RL serving 产生的完整 active-slot 目标仓位轨迹，包括目标为 0 的空仓观望槽位；正式计划为避免下游噪音可以不把这些 0 目标写成 actionable signals，但显式 `evaluation_target_source=policy_raw_seat_local` 的研究请求必须在计划诊断中保留该轨迹。适配器不得用正式 `signals` 列表替代完整轨迹，也不得把“8 槽均明确观望”误判为信号缺失；执行副本必须排除 formal `no_owned_signals_today` 等下游 seat 状态，但仍保留 equal-seat 4.5 万元预算、真实现金、费用、一手和 T+1。持仓股票仍必须与席位账本逐一核对，真正缺轨迹或漏持仓时 fail-closed。
 - 之后才做 paired formal/downstream 检查，并将 `RAW -> formal` 的收益与风险变化单独归因到 sizing、Team Gate、risk、执行和资金映射。formal 只阻断资金、订单、仓位、数据契约或执行安全异常；收益较弱只形成独立下游优化债，不得把更强 RAW 模型判为失败。
 - 固定持有后验只评价“RL 选中了什么”，不是动态 policy RAW；`learning_intent_independent_producer_shadow_v1` 只是本地学习意图影子，也不是 policy RAW。当前入口若无法生成同源 policy RAW，必须明确标为缺证，不得用二者替代。
 - 当前代码迁移完成前，缺少 paired policy RAW 的 run 不得新增冠军写入；不得继续沿用 formal 收益门冒充模型能力门。
@@ -314,11 +316,11 @@
     - `business_advisory`
       - 只做只读解释，不阻断接班
 
-- 第 1 层：`model_gate` 硬门槛（`V1` 正式口径）
+- 第 1 层：当前冠军替换硬门槛
   - `quality_gate_passed=true`
   - `compare_summary.status=ready`
   - `evidence_gate_passed=true`
-  - `rolling_20d_profitability_after_fee_delta >= 0`
+  - paired policy RAW fair25d 的 `profitability_after_fee` 必须优于冻结 incumbent
   - `max_drawdown` 不得恶化超过容忍线
   - `turnover_cost` 不得恶化超过容忍线
   - `win_rate_mean_delta > -0.03`
@@ -357,13 +359,13 @@
     - 而是继续做 `score_delta_min` 重标定、`recent_cliff_floor` 是否重接主门、以及补偿带第二轮增强
 
 - 当前运行发布线：
-  - `candidate_total_score >= 56`
-  - 且 `candidate_total_score - incumbent_total_score` 达到对应 trader profile 的 `score_delta_min`
+  - 两个预注册独立 seed 分别在同一冻结窗口、selector、账户和 incumbent 下取得 policy RAW fair25d 费后收益优势；
+  - 旧绝对分、综合分和 formal/downstream 指标不得反向否决 RAW 胜者。
 
-- 同窗相对优势确认例外：
-  - 固定绝对分仍是单次 formal challenger 的默认发布线；它不应在同窗整体逆风时变成对“相对 incumbent 已显著更优”候选的绝对收益否决。
+- 同窗双种子确认：
+  - 固定绝对分不再是发布线；市场逆风时仍按同窗相对 incumbent 的 policy RAW 费后收益判断模型强弱。
   - 仅当当前 run 与一份先前 formal repeat 同属一个 `repeat_group_id`、种子不同、均未加载对方模型权重、复用同一候选池，并在同一 incumbent / `as_of_date` / recent fair25d 窗口上成对比较时，允许这两个已确认的相对优势结果共同覆盖绝对分不足。
-  - 两个 run 都必须使主指标 `rolling_20d_profitability_after_fee_p50` 与辅助 `25d total_return` 不低于同窗 incumbent，且继续通过既有证据、回撤、费用、成交和暴露保护；任一项缺失、退化或未确认时，仍按默认绝对分门保留 incumbent。
+  - 两个 run 都必须使 policy RAW fair25d `profitability_after_fee` 高于同窗 incumbent；回撤、费用、成交和暴露作为解释与安全事实，不再组成另一套模型强弱裁决。
   - 这不是第二条 promotion pipeline，也不引入 shadow / apply 开关；它是同一个 `model_gate` 内对已确认相对优势的单一裁决语义。
   - 实现纪律：batch 只把前一独立 seed 的压缩 formal 证据传给同组第二个 repeat；第二个 repeat 仍由原有 `model_gate -> registry_write_gate -> registry` 完成唯一一次写入。证据必须逐项核对 trader、`repeat_group_id`、不同 seed、`as_of_date`、同一不可变候选快照身份、incumbent artifact、25d 起止日、隔离 20 万账户和有效证据状态；不得从训练侧总分、历史 latest 或人工摘要补齐。
 
@@ -403,8 +405,8 @@
 当前统一纪律：
 
 - 自 `2026-05-25` 起，正式 `model_gate` 默认口径切到 `rl_model_gate_v2`：
-  - 主门优先消费 `rolling_20d_profitability_after_fee_p50`，且研究链与正式链统一按最近连续交易日 `40d` 内滚动 `20d` 费后收益分布的 `p50` 计算
-  - 若 `rolling_20d_profitability_after_fee`、`profitability_after_fee` 或窗口级 `profitability_after_fee` 缺失，必须按缺证据处理；禁止退读 `profitability_mean` 或输出 `*_degraded_read` 作为正式晋级比较指标。人话：没有扣费后真实收益证据，就不能用弱收益口径把候选抬上去。
+  - 模型冠军只消费同窗 paired policy RAW fair25d `profitability_after_fee`；rolling20 已退役，不得生产、展示或参与 Optuna、门禁、双种子与晋级。
+  - policy RAW 费后收益、完整目标仓位轨迹或公平身份缺失时必须按缺证据处理；禁止退读训练均值、formal/downstream 或不同窗口指标。
   - 自 `2026-06-20` 起，formal training-side acceptance 额外加一条最小 hard floor：
     - 若 `profitability_after_fee < 0`
     - 且 `recent_profitability_after_fee < recent_severe_floor`（当前默认 `-0.10`）
@@ -495,9 +497,9 @@
     - 当前默认目标与二级验收：
       - 默认主线已切到：`objective_mode=formal_money_primary_v1`
       - 宽覆盖阶段默认二级验收已切到：`secondary_acceptance_mode=formal_quality_guard_v2_wide_v1`
-      - 主目标默认先按 `profitability_after_fee` 排序，再参考 `recent / rolling20 / RAR / drawdown / execution_friction`；`formal_model_gate_margin_v1` 改为显式可选研究模式
+      - 主目标默认先按 `profitability_after_fee` 排序，再参考 `recent / RAR / drawdown / execution_friction`；`formal_model_gate_margin_v1` 改为显式可选研究模式
       - 若本轮明确还要把 holding 风格对齐前置进排序，可显式改用 `formal_money_hold_primary_v1`
-      - 人话：当前 research-only Optuna 默认先找“真钱更可能转正、滚动 20 日也不差”的方向，再把更严 confirm 留到下一层
+      - 人话：当前 research-only Optuna 默认先找费后收益更可能转正且风险、成交质量可解释的方向，再把冠军裁决留给 paired policy RAW fair25d。
     - 默认研究隔离元数据固定包含：
       - `schedule_mode=smoke`
       - `registry_write_enabled=False`
@@ -515,7 +517,7 @@
     - batch 级目录固定按 `runtime_data/experiments/optuna_batch/<batch_id>/` 隔离；`batch_id` 必须继续作为目录名的一部分，避免不同批次研究互相污染。
     - `optuna/` 与 `optuna_batch/` 都属于 research-only 研究根；二者都不得写入正式 `training_runs/` 冠军链。
     - 每个 study / trial / batch 都必须继续带 `artifact_namespace`，最少说明 `scope / as_of_date / study_id 或 batch_id / trader_type 或 trial_number`。
-    - 每个 study / trial / batch 都必须继续带 `compare_contract`，但只记录最小可执行身份：`evaluation_target_source=policy_raw_seat_local`、`fairness_window_days=25`、冻结 incumbent/selector、账户 seed digest、费用/滑点和双 seed 要求。formal/rolling20 可作为诊断字段，不得写成晋级门。
+    - 每个 study / trial / batch 都必须继续带 `compare_contract`，但只记录最小可执行身份：`evaluation_target_source=policy_raw_seat_local`、`fairness_window_days=25`、冻结 incumbent/selector、账户 seed digest、费用/滑点和双 seed 要求。formal 只作下游归因；rolling20 不再生成。
     - 每个 trial 至少要写 `failure_breakdown`；study / batch 至少要写聚合后的失败归因摘要，供 AI 直接基于现有 JSON 做“失败拆原因”分析，不再额外造一套长期 dashboard。
     - study / batch 汇总应直接给出 dominant failure primary reason / bucket，避免后续还要人工翻每条 trial 或 child study 才知道本批次最主要的失败类型。
   - 人话：

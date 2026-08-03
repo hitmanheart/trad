@@ -48,7 +48,7 @@ def test_build_incumbent_rows_reads_core_registry_fields() -> None:
     assert stable["状态"] == "ready"
     assert stable["观察版本"] == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert stable["收益均值"] == "3.10%"
-    assert stable["滚动20日真钱能力（中位）"] == "-"
+    assert "滚动20日真钱能力（中位）" not in stable
     assert stable["最大回撤均值"] == "-8.20%"
     assert stable["训练晋级综合分（仅同trader横向比较）"] == "0.1234"
     assert trend["状态"] == "缺失"
@@ -183,8 +183,6 @@ def test_build_rl_training_workspace_view_model_exposes_latest_training_rows(
                             "challenger_summary": {
                                 "profitability_mean": 0.45,
                                 "profitability_after_fee": 0.24,
-                                "rolling_20d_profitability_after_fee_p50": 0.014,
-                                "rolling_20d_profitability_after_fee": {"sample_count": 7},
                                 "position_holding_days": {"p50": 6.0, "mean": 7.5},
                             }
                         }
@@ -198,7 +196,8 @@ def test_build_rl_training_workspace_view_model_exposes_latest_training_rows(
     view = build_rl_training_workspace_view_model(runtime_root=runtime_root)
 
     latest_row = next(item for item in _require_mapping_rows(view["latest_training_rows"]) if item["Trader"] == "stable")
-    assert latest_row["滚动20日真钱能力（中位）"] == "1.40%"
+    assert "滚动20日真钱能力（中位）" not in latest_row
+    assert latest_row["实际持仓中位数"] == "6.00天"
     assert "training_window_rows" not in view
 
 

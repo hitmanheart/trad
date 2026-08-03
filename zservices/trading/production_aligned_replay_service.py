@@ -276,8 +276,18 @@ def _build_policy_raw_signals(
     plan_payload: Mapping[str, object],
     trader_type: str,
 ) -> tuple[dict[str, JsonDict], dict[str, float]]:
-    raw_signals = plan_payload.get("signals")
-    signal_rows = raw_signals if isinstance(raw_signals, list) else []
+    diagnostics = _dict_value_or_empty(plan_payload, "diagnostics")
+    trader_diagnostics = _dict_value_or_empty(diagnostics, "trader")
+    serving_summary = _dict_value_or_empty(trader_diagnostics, "rl_serving_summary")
+    raw_target_rows = serving_summary.get("policy_raw_target_rows")
+    signal_rows = raw_target_rows if isinstance(raw_target_rows, list) else []
+    active_symbols = {
+        str(symbol).strip()
+        for symbol in serving_summary.get("active_symbols", [])
+        if str(symbol).strip()
+    } if isinstance(serving_summary.get("active_symbols"), list) else set()
+    if not signal_rows or not active_symbols:
+        raise ValueError(f"policy_raw_target_rows_missing:{trader_type}")
     signals: dict[str, JsonDict] = {}
     shares_by_symbol: dict[str, float] = {}
     for item in signal_rows:
@@ -300,7 +310,64 @@ def _build_policy_raw_signals(
         row["seat_id"] = str(row.get("seat_id") or trader_type)
         row["policy_scope"] = "seat"
         signals[symbol] = row
+    if set(signals) != active_symbols or len(signals) != len(signal_rows):
+        raise ValueError(
+            f"policy_raw_target_rows_incomplete:{trader_type}:"
+            f"expected={len(active_symbols)}:actual={len(signals)}"
+        )
     return signals, shares_by_symbol
+
+
+def _attach_policy_raw_owned_positions(
+    *,
+    signals: dict[str, JsonDict],
+    shares_by_symbol: dict[str, float],
+    account_config: Mapping[str, object],
+    trader_type: str,
+) -> None:
+    seat_ledger_ref = _dict_value_or_empty(account_config, "seat_ledger")
+    seat_ledger_path_text = str(seat_ledger_ref.get("path") or "").strip()
+    if not seat_ledger_path_text:
+        return
+    seat_ledger_path = Path(seat_ledger_path_text)
+    if not seat_ledger_path.exists():
+        return
+    seat_ledger = _read_json_dict(seat_ledger_path)
+    ledger_seats = _dict_value_or_empty(seat_ledger, "seats")
+    ledger_seat = _dict_value_or_empty(ledger_seats, str(trader_type))
+    ledger_positions = _dict_value_or_empty(ledger_seat, "positions")
+    for symbol, value in ledger_positions.items():
+        row = dict(value) if isinstance(value, Mapping) else {"shares_total": value}
+        shares = _to_float(row.get("shares_total"), 0.0)
+        if shares <= 0.0:
+            continue
+        if str(symbol) not in signals:
+            continue
+        signals[str(symbol)]["current_symbol_position"] = dict(row)
+        shares_by_symbol[str(symbol)] = float(shares)
+
+
+def _build_policy_raw_execution_seat_snapshot(
+    *,
+    seat_state_snapshot: Mapping[str, object],
+    trader_type: str,
+) -> JsonDict:
+    snapshot = dict(seat_state_snapshot)
+    seats = _dict_value_or_empty(snapshot, "seats")
+    seat = _dict_value_or_empty(seats, str(trader_type))
+    if not seat:
+        raise ValueError(f"policy_raw_seat_state_missing:{trader_type}")
+    seat["status"] = "active"
+    constraints = seat.get("constraints_applied")
+    seat["constraints_applied"] = [
+        value
+        for value in constraints
+        if str(value) != "no_owned_signals_today"
+    ] if isinstance(constraints, list) else []
+    seat["policy_raw_execution_semantic"] = "equal_seat_pre_downstream_status_v1"
+    seats[str(trader_type)] = seat
+    snapshot["seats"] = seats
+    return snapshot
 
 
 def _validate_policy_raw_position_coverage(
@@ -383,12 +450,20 @@ def _replace_generated_plan_orders_with_policy_raw(
         plan_payload=payload,
         trader_type=str(trader_type),
     )
-    if not signals:
-        raise ValueError(f"policy_raw_signals_missing:{trader_type}:{as_of_date}")
+    _attach_policy_raw_owned_positions(
+        signals=signals,
+        shares_by_symbol=shares_by_symbol,
+        account_config=account_config,
+        trader_type=str(trader_type),
+    )
     seat_state_snapshot = _extract_policy_raw_seat_snapshot(payload)
+    raw_execution_seat_snapshot = _build_policy_raw_execution_seat_snapshot(
+        seat_state_snapshot=seat_state_snapshot,
+        trader_type=str(trader_type),
+    )
     position_coverage = _validate_policy_raw_position_coverage(
         account_config=account_config,
-        seat_state_snapshot=seat_state_snapshot,
+        seat_state_snapshot=raw_execution_seat_snapshot,
         trader_type=str(trader_type),
         shares_by_symbol=shares_by_symbol,
     )
@@ -409,7 +484,7 @@ def _replace_generated_plan_orders_with_policy_raw(
         },
         shares_by_symbol=shares_by_symbol,
         signals=signals,
-        seat_state_snapshot=seat_state_snapshot,
+        seat_state_snapshot=raw_execution_seat_snapshot,
         risk_hard_limits=None,
         enable_rebalance=False,
     )
@@ -433,6 +508,7 @@ def _replace_generated_plan_orders_with_policy_raw(
         "signal_count": int(len(signals)),
         "order_count": int(len(orders)),
         "position_coverage": dict(position_coverage),
+        "seat_status_semantic": "equal_seat_pre_downstream_status_v1",
         "excluded_layers": [
             "position_sizing",
             "strategy_arbitration",
@@ -1730,7 +1806,14 @@ def _rebuild_all_plans_with_current_incumbents(
                 plan_inputs=build_plan_inputs_for_snapshot(
                     snapshot_path,
                     trader_types,
-                    research_experiment_flags=research_experiment_flags,
+                    research_experiment_flags={
+                        **(
+                            dict(research_experiment_flags)
+                            if isinstance(research_experiment_flags, Mapping)
+                            else {}
+                        ),
+                        "evaluation_target_source": str(evaluation_target_source),
+                    },
                 ),
                 config=replay_plan_generation_config,
                 prefer_governed_output=False,

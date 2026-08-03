@@ -711,7 +711,7 @@ def test_apply_training_release_gate_strips_legacy_release_gate_fields_from_upst
     assert str(decision.get("reason") or "") == "model_gate_passed"
 
 
-def test_apply_training_release_gate_v1_keeps_recent_profitability_hard_floor() -> None:
+def test_apply_training_release_gate_v1_keeps_recent_profitability_as_advisory() -> None:
     decision = _apply_training_release_gate(
         promotion_decision={
             "decision": "promote",
@@ -947,7 +947,7 @@ def test_apply_training_release_gate_v2_keeps_win_rate_and_turnover_as_diagnosti
     assert "turnover_cost_degraded_too_much" in diagnostic_flags
 
 
-def test_apply_training_release_gate_v2_no_longer_hard_blocks_when_only_root_profitability_after_fee_delta_is_negative() -> None:
+def test_apply_training_release_gate_v2_blocks_negative_profitability_after_fee_delta() -> None:
     decision = _apply_training_release_gate(
         promotion_decision={
             "decision": "keep_incumbent",
@@ -1013,8 +1013,10 @@ def test_apply_training_release_gate_v2_no_longer_hard_blocks_when_only_root_pro
         release_gate_version="unified_champion_replace_gate_v1",
     )
 
-    assert bool(decision.get("model_gate_passed")) is True
-    assert str(decision.get("model_gate_reason") or "") == "model_gate_passed"
+    assert bool(decision.get("model_gate_passed")) is False
+    hard_failures = list(((decision.get("model_gate_metric_breakdown") or {}).get("hard_failures")) or [])
+    assert "profitability_after_fee_delta_negative" in hard_failures
+    assert str(decision.get("model_gate_reason") or "") == "profitability_after_fee_delta_negative"
     model_breakdown = decision.get("model_gate_metric_breakdown") or {}
     assert "fixed_window_profitability_after_fee_20d_delta_negative" not in list(model_breakdown.get("hard_failures") or [])
     interpret = model_breakdown.get("interpretability_metrics") or {}
@@ -1100,12 +1102,11 @@ def test_apply_training_release_gate_v2_drops_fixed_window_profitability_after_f
     assert "legacy_compat_metrics" not in model_breakdown
 
 
-def test_build_model_gate_metric_breakdown_v2_uses_rolling20_as_primary_profitability_anchor() -> None:
+def test_build_model_gate_metric_breakdown_v2_uses_after_fee_as_primary_profitability_anchor() -> None:
     breakdown, challenger_total, incumbent_total, gate_profile = _build_model_gate_metric_breakdown(
         challenger_summary={
             "trader_type": "trend",
-            "rolling_20d_profitability_after_fee_p50": 0.028,
-            "profitability_after_fee": 0.45,
+            "profitability_after_fee": 0.028,
             "recent_profitability_after_fee": 0.10,
             "max_drawdown_mean": -0.12,
             "risk_adjusted_return_mean": 1.00,
@@ -1120,8 +1121,7 @@ def test_build_model_gate_metric_breakdown_v2_uses_rolling20_as_primary_profitab
         },
         incumbent_summary={
             "trader_type": "trend",
-            "rolling_20d_profitability_after_fee_p50": 0.020,
-            "profitability_after_fee": 0.40,
+            "profitability_after_fee": 0.020,
             "recent_profitability_after_fee": 0.09,
             "max_drawdown_mean": -0.12,
             "risk_adjusted_return_mean": 0.95,
@@ -1152,7 +1152,7 @@ def test_build_model_gate_metric_breakdown_v2_uses_rolling20_as_primary_profitab
     assert float(primary_score["max_score"] or 0.0) == pytest.approx(0.0)
     assert float(secondary_score["max_score"] or 0.0) == pytest.approx(0.0)
     assert float(tertiary_score["max_score"] or 0.0) == pytest.approx(0.0)
-    assert str(long_score.get("challenger_source") or "") == "rolling_20d_profitability_after_fee_p50"
+    assert str(long_score.get("challenger_source") or "") == "profitability_after_fee"
     assert str(recent_score.get("challenger_source") or "") == "recent_profitability_after_fee"
     assert float(recent_score["max_score"] or 0.0) == pytest.approx(0.0)
     assert float(long_score["challenger_score"]) > float(long_score["incumbent_score"])

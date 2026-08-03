@@ -354,7 +354,7 @@ _REWARD_CANDIDATE_PACK_PRESETS: dict[str, dict[str, Any]] = {
         "acceptance_focus": [
             "非止损大幅减仓的平均目标变化下降",
             "stop_loss 风险响应不恶化",
-            "同窗 rolling20、25d、费用与回撤优于 incumbent",
+            "同窗 policy RAW fair25d 费后收益优于 incumbent，费用与回撤可解释",
         ],
         "summary_line": "目标=减少稳健腿非止损短持换票｜仅训练期候选，不改变正式止损或交易计划",
     },
@@ -396,7 +396,7 @@ _REWARD_CANDIDATE_PACK_PRESETS: dict[str, dict[str, Any]] = {
         "acceptance_focus": [
             "非止损大幅减仓的平均目标变化下降",
             "stop_loss 风险响应不恶化",
-            "同窗 rolling20、25d 与回撤不劣于 incumbent",
+            "同窗 policy RAW fair25d 费后收益优于 incumbent，回撤不出现不可接受恶化",
         ],
         "summary_line": "目标=减少趋势腿非止损减仓跳变｜仅训练期候选，不改变正式止损或交易计划",
     },
@@ -407,7 +407,7 @@ _REWARD_CANDIDATE_PACK_PRESETS: dict[str, dict[str, Any]] = {
             "new_entry_horizon_weights",
         ],
         "acceptance_focus": [
-            "同窗候选机会捕获率与 rolling20 费后收益改善",
+            "同窗候选机会捕获率与 policy RAW fair25d 费后收益改善",
             "已有持仓仍使用正式 H20/H60 时域",
             "回撤、费用和换手不越过相对 incumbent 安全线",
         ],
@@ -422,7 +422,7 @@ _REWARD_CANDIDATE_PACK_PRESETS: dict[str, dict[str, Any]] = {
         "acceptance_focus": [
             "越界 horizon 返回缺失而非片段末日",
             "仅在真实成熟 horizon 间归一化，基础 reward 不变",
-            "同窗 rolling20、25d、回撤和执行质量结构性优于 incumbent",
+            "同窗 policy RAW fair25d 费后收益结构性优于 incumbent，回撤和执行质量可解释",
         ],
         "summary_line": "目标=让趋势腿只学习真实足期收益标签｜research-only 单变量，不改变 selector、PPO、资金或正式执行",
     },
@@ -435,7 +435,7 @@ _REWARD_CANDIDATE_PACK_PRESETS: dict[str, dict[str, Any]] = {
         "acceptance_focus": [
             "reward candidate 与其他 reward 分量的尺度显著收敛",
             "近零动作占比和平均目标仓位不继续恶化",
-            "同窗 rolling20、25d、回撤和执行质量结构性优于 incumbent",
+            "同窗 policy RAW fair25d 费后收益结构性优于 incumbent，回撤和执行质量可解释",
         ],
         "summary_line": "目标=趋势腿未来收益奖励与真实账户敞口对齐｜research-only，不改变 selector、风控、资金或正式执行",
     },

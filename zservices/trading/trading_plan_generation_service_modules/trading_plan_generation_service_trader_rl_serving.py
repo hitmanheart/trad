@@ -157,6 +157,9 @@ def build_trader_signals_from_rl_serving(
         if isinstance(item, Mapping)
     ]
     diag = _as_json_dict(result.get("diagnostics"))
+    if str((research_experiment_flags or {}).get("evaluation_target_source") or "") == "policy_raw_seat_local":
+        diag["policy_raw_target_rows"] = [dict(row) for row in rows]
+        diag["policy_raw_target_rows_status"] = "complete_serving_rows"
     training_run_id = str(diag.get("training_run_id") or "").strip()
     training_manifest_path = str(diag.get("manifest_path") or "").strip()
     rl_manifest_path = str(diag.get("rl_manifest_path") or training_manifest_path or "").strip()

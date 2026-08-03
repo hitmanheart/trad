@@ -82,7 +82,6 @@ def test_run_optuna_research_once_formal_quality_modes_keep_after_fee_as_diagnos
                                 "model_gate_score_delta": 2.0,
                                 "release_gate_score_delta": -3.0 if trial_number == 0 else 12.0,
                                 "challenger_compare_summary": {
-                                    "rolling_20d_profitability_after_fee_p50": objective,
                                     "profitability_after_fee": after_fee,
                                     "risk_adjusted_return": 0.10,
                                     "trader_window_band_eval_summaries": {
@@ -245,7 +244,6 @@ def test_run_optuna_research_once_formal_money_primary_prefers_less_negative_aft
                         "compare": {
                             "promotion_decision": {
                                 "challenger_compare_summary": {
-                                    "rolling_20d_profitability_after_fee_p50": roll20,
                                     "profitability_after_fee": after_fee,
                                     "recent_profitability_after_fee": recent_after_fee,
                                     "risk_adjusted_return_mean": rar,
@@ -405,7 +403,6 @@ def test_run_optuna_research_once_formal_money_hold_primary_penalizes_holding_mi
                         "compare": {
                             "promotion_decision": {
                                 "challenger_compare_summary": {
-                                    "rolling_20d_profitability_after_fee_p50": roll20,
                                     "profitability_after_fee": after_fee,
                                     "recent_profitability_after_fee": recent_after_fee,
                                     "risk_adjusted_return_mean": rar,
@@ -550,7 +547,6 @@ def test_run_optuna_research_once_formal_money_primary_uses_v2_after_fee_floor(
                         "compare": {
                             "promotion_decision": {
                                 "challenger_compare_summary": {
-                                    "rolling_20d_profitability_after_fee_p50": roll20,
                                     "profitability_after_fee": after_fee,
                                     "recent_profitability_after_fee": 0.0,
                                     "risk_adjusted_return_mean": 0.5,
@@ -723,7 +719,6 @@ def test_run_optuna_research_once_compare_ready_precheck_prunes_not_ready_collap
                                 "release_gate_score_delta": 1.0,
                                 "challenger_compare_summary": {
                                     "status": compare_status,
-                                    "rolling_20d_profitability_after_fee_p50": objective,
                                     "profitability_after_fee": 0.0,
                                     "risk_adjusted_return": 0.05,
                                     "quality_gate_passed": compare_status == "ready",
@@ -897,7 +892,6 @@ def test_run_optuna_research_once_formal_model_gate_margin_prefers_stronger_mode
                                 "model_gate_score_delta": model_delta,
                                 "release_gate_score_delta": release_delta,
                                 "challenger_compare_summary": {
-                                    "rolling_20d_profitability_after_fee_p50": 0.02,
                                     "recent_profitability_after_fee": 0.015,
                                     "profitability_after_fee": -0.01,
                                     "risk_adjusted_return_mean": 0.8,
@@ -995,7 +989,7 @@ def test_run_optuna_research_once_formal_model_gate_margin_prefers_stronger_mode
     assert summary["best_trial"]["trial_number"] == 0
     assert summary["best_trial"]["objective_mode"] == "formal_money_primary_v1"
     assert summary["best_trial"]["objective_source"] == (
-        "profitability_after_fee_primary_with_recent_roll20_rar_drawdown_and_execution_penalty"
+        "profitability_after_fee_primary_with_recent_rar_drawdown_and_execution_penalty"
     )
 
 
@@ -1038,12 +1032,12 @@ def test_run_optuna_research_once_formal_money_primary_prunes_severe_after_fee_f
         if trial_number == 0:
             root_after_fee = -0.28
             recent_after_fee = -0.12
-            roll20_p50 = 0.014
+            band_after_fee = 0.014
             fill_ratio = 0.41
         else:
             root_after_fee = -0.01
             recent_after_fee = 0.012
-            roll20_p50 = 0.021
+            band_after_fee = 0.021
             fill_ratio = 0.72
         manifest_path.write_text(
             json.dumps(
@@ -1056,7 +1050,6 @@ def test_run_optuna_research_once_formal_money_primary_prunes_severe_after_fee_f
                         "compare": {
                             "promotion_decision": {
                                 "challenger_compare_summary": {
-                                    "rolling_20d_profitability_after_fee_p50": roll20_p50,
                                     "recent_profitability_after_fee": recent_after_fee,
                                     "profitability_after_fee": root_after_fee,
                                     "risk_adjusted_return_mean": 0.8,
@@ -1066,10 +1059,10 @@ def test_run_optuna_research_once_formal_money_primary_prunes_severe_after_fee_f
                                         "band_20d": {
                                             "min_window_days": 18,
                                             "max_window_days": 22,
-                                            "profitability_after_fee": roll20_p50,
+                                            "profitability_after_fee": band_after_fee,
                                         }
                                     },
-                                    "profitability_mean": roll20_p50,
+                                    "profitability_mean": band_after_fee,
                                 }
                             }
                         },
@@ -1090,9 +1083,6 @@ def test_run_optuna_research_once_formal_money_primary_prunes_severe_after_fee_f
             "history_path": history_path.as_posix(),
             "metrics": {
                 "eval": {
-                    "rolling_20d_profitability_after_fee": {
-                        "p50": roll20_p50,
-                    },
                     "profitability_after_fee": root_after_fee,
                     "recent_profitability_after_fee": recent_after_fee,
                     "risk_adjusted_return_mean": 0.8,
@@ -1143,7 +1133,7 @@ def test_run_optuna_research_once_formal_money_primary_prunes_severe_after_fee_f
     assert summary["trials"][0]["hard_prune"]["observed"]["profitability_after_fee"] == pytest.approx(-0.28)
 
 
-def test_run_optuna_research_once_formal_money_primary_prunes_persistent_negative_after_fee_roll20_low_fill(
+def test_run_optuna_research_once_formal_money_primary_prunes_persistent_negative_after_fee_low_fill(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
@@ -1182,12 +1172,12 @@ def test_run_optuna_research_once_formal_money_primary_prunes_persistent_negativ
         if trial_number == 0:
             root_after_fee = -0.12
             recent_after_fee = 0.004
-            roll20_p50 = -0.05
+            band_after_fee = -0.05
             fill_ratio = 0.31
         else:
             root_after_fee = -0.01
             recent_after_fee = 0.012
-            roll20_p50 = 0.021
+            band_after_fee = 0.021
             fill_ratio = 0.72
         manifest_path.write_text(
             json.dumps(
@@ -1200,7 +1190,6 @@ def test_run_optuna_research_once_formal_money_primary_prunes_persistent_negativ
                         "compare": {
                             "promotion_decision": {
                                 "challenger_compare_summary": {
-                                    "rolling_20d_profitability_after_fee_p50": roll20_p50,
                                     "recent_profitability_after_fee": recent_after_fee,
                                     "profitability_after_fee": root_after_fee,
                                     "risk_adjusted_return_mean": 0.6,
@@ -1210,10 +1199,10 @@ def test_run_optuna_research_once_formal_money_primary_prunes_persistent_negativ
                                         "band_20d": {
                                             "min_window_days": 18,
                                             "max_window_days": 22,
-                                            "profitability_after_fee": roll20_p50,
+                                            "profitability_after_fee": band_after_fee,
                                         }
                                     },
-                                    "profitability_mean": roll20_p50,
+                                    "profitability_mean": band_after_fee,
                                 }
                             }
                         },
@@ -1234,9 +1223,6 @@ def test_run_optuna_research_once_formal_money_primary_prunes_persistent_negativ
             "history_path": history_path.as_posix(),
             "metrics": {
                 "eval": {
-                    "rolling_20d_profitability_after_fee": {
-                        "p50": roll20_p50,
-                    },
                     "profitability_after_fee": root_after_fee,
                     "recent_profitability_after_fee": recent_after_fee,
                     "risk_adjusted_return_mean": 0.6,
@@ -1283,9 +1269,8 @@ def test_run_optuna_research_once_formal_money_primary_prunes_persistent_negativ
     assert summary["pruned_trial_count"] == 1
     assert summary["best_trial"]["trial_number"] == 1
     assert summary["trials"][0]["status"] == "pruned"
-    assert summary["trials"][0]["prune_reason"] == "persistent_after_fee_roll20_fill_collapse_hard_pruned"
+    assert summary["trials"][0]["prune_reason"] == "persistent_after_fee_fill_collapse_hard_pruned"
     assert summary["trials"][0]["hard_prune"]["observed"]["profitability_after_fee"] == pytest.approx(-0.12)
-    assert summary["trials"][0]["hard_prune"]["observed"]["rolling_20d_profitability_after_fee"] == pytest.approx(-0.05)
 
 
 def test_run_optuna_research_once_prefers_manifest_eval_for_hard_prune_when_result_eval_is_incomplete(
@@ -1327,12 +1312,12 @@ def test_run_optuna_research_once_prefers_manifest_eval_for_hard_prune_when_resu
         if trial_number == 0:
             root_after_fee = -0.15
             recent_after_fee = 0.004
-            roll20_p50 = -0.06
+            band_after_fee = -0.06
             fill_ratio = 0.30
         else:
             root_after_fee = 0.01
             recent_after_fee = 0.015
-            roll20_p50 = 0.025
+            band_after_fee = 0.025
             fill_ratio = 0.72
         manifest_path.write_text(
             json.dumps(
@@ -1343,9 +1328,6 @@ def test_run_optuna_research_once_prefers_manifest_eval_for_hard_prune_when_resu
                         "quality_gate": {"passed": True},
                         "evidence_gate": {"passed": True},
                         "eval": {
-                            "rolling_20d_profitability_after_fee": {
-                                "p50": roll20_p50,
-                            },
                             "profitability_after_fee_estimate": {
                                 "realistic_with_min_commission": root_after_fee
                             },
@@ -1361,7 +1343,6 @@ def test_run_optuna_research_once_prefers_manifest_eval_for_hard_prune_when_resu
                         "compare": {
                             "promotion_decision": {
                                 "challenger_compare_summary": {
-                                    "rolling_20d_profitability_after_fee_p50": roll20_p50,
                                     "recent_profitability_after_fee": recent_after_fee,
                                     "profitability_after_fee": root_after_fee,
                                     "risk_adjusted_return": 0.6,
@@ -1371,10 +1352,10 @@ def test_run_optuna_research_once_prefers_manifest_eval_for_hard_prune_when_resu
                                         "band_20d": {
                                             "min_window_days": 18,
                                             "max_window_days": 22,
-                                            "profitability_after_fee": roll20_p50,
+                                            "profitability_after_fee": band_after_fee,
                                         }
                                     },
-                                    "profitability_mean": roll20_p50,
+                                    "profitability_mean": band_after_fee,
                                 }
                             }
                         },
@@ -1395,9 +1376,6 @@ def test_run_optuna_research_once_prefers_manifest_eval_for_hard_prune_when_resu
             "history_path": history_path.as_posix(),
             "metrics": {
                 "eval": {
-                    "rolling_20d_profitability_after_fee": {
-                        "p50": roll20_p50,
-                    },
                     "risk_adjusted_return_mean": 0.6,
                 }
             },
@@ -1434,5 +1412,5 @@ def test_run_optuna_research_once_prefers_manifest_eval_for_hard_prune_when_resu
     assert summary["completed_trial_count"] == 1
     assert summary["pruned_trial_count"] == 1
     assert summary["trials"][0]["status"] == "pruned"
-    assert summary["trials"][0]["prune_reason"] == "persistent_after_fee_roll20_fill_collapse_hard_pruned"
+    assert summary["trials"][0]["prune_reason"] == "persistent_after_fee_fill_collapse_hard_pruned"
     assert summary["trials"][0]["hard_prune"]["observed"]["buy_fill_ratio_total_mean"] == pytest.approx(0.30)

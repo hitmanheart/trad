@@ -95,8 +95,8 @@
 - 当前恢复 `/goal` 时，至少要同步 6 条事实：
   - 主研究目标先收口到“先做出同窗、同语义、相对 incumbent 结构性更优、可晋级的 challenger”，`3.5%` 仍保留为中期 research 目标，不再压过 challenger-first 主目标。
   - 现任冠军与 challenger 的模型能力 compare，统一使用最近连续交易日 `25d`、同一冻结 selector / 账户 / 费用 / 滑点的 `policy_raw_seat_local` 动态策略回放。
-  - 晋级主指标是同窗 policy RAW `profitability_after_fee` 的 challenger-incumbent 差值；rolling20、回撤、formal 收益与 temporal overlap 保留为诊断，不得反向否决两个独立 seed 的 RAW 胜出。
-  - `rolling_20d_profitability_after_fee.mean` 已退役，不再作为主读法、常规读板或默认 compare 指标。
+  - 晋级主指标是同窗 policy RAW `profitability_after_fee` 的 challenger-incumbent 差值；回撤、formal 收益与 temporal overlap 只作独立诊断，不得反向否决两个独立 seed 的 RAW 胜出。
+  - rolling20 整体已退役，不再生产、展示或参与 Optuna、诊断、门禁、双种子和晋级；旧产物中的相关字段只作历史审计。
   - `20d total_return` 已退出主读法，不再把 incumbent 历史 `20d` 结果当永久公平基线。
   - `explorer` 是当前 4 个 trader 里的最弱项，恢复 `/goal` 时默认优先聚焦 `explorer challenger-first` 研究。
 - 当前 active run 若已处于 `stale_running_without_active_task` 或等价悬挂状态，只能作为中断事实，不得再当作有效进行中的 active evidence。

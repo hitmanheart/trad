@@ -44,16 +44,23 @@ def test_build_policy_raw_signals_uses_pre_budget_seat_target() -> None:
 
     signals, shares = svc._build_policy_raw_signals(
         plan_payload={
-            "signals": [
-                {
-                    "symbol": "000001.SZ",
-                    "target_position": 0.01,
-                    "rl_target_position_seat_local": 0.20,
-                    "rl_target_position_seat_local_after_budget": 0.05,
-                    "seat_to_account_position_scale": 0.25,
-                    "current_symbol_position": {"shares_total": 300},
+            "diagnostics": {
+                "trader": {
+                    "rl_serving_summary": {
+                        "active_symbols": ["000001.SZ"],
+                        "policy_raw_target_rows": [
+                            {
+                                "symbol": "000001.SZ",
+                                "target_position": 0.01,
+                                "rl_target_position_seat_local": 0.20,
+                                "rl_target_position_seat_local_after_budget": 0.05,
+                                "seat_to_account_position_scale": 0.25,
+                                "current_symbol_position": {"shares_total": 300},
+                            }
+                        ],
+                    }
                 }
-            ]
+            }
         },
         trader_type="trend",
     )
@@ -91,28 +98,38 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
             {
                 "plan_metadata": {},
                 "trading_plan": {"orders": [{"symbol": "old"}]},
-                "signals": [
-                    {
-                        "symbol": "000001.SZ",
-                        "rl_target_position_seat_local": 0.20,
-                        "seat_to_account_position_scale": 0.25,
-                        "current_symbol_position": {"shares_total": 100},
-                    }
-                ],
+                "signals": [],
                 "plan_inputs": {
                     "default": {
                         "portfolio_context": {
                             "seat_state_snapshot": {
                                 "seats": {
-                                    "trend": {
-                                        "positions_summary": {"symbol_count": 1}
+                            "trend": {
+                                        "status": "limited",
+                                        "constraints_applied": ["no_owned_signals_today"],
+                                        "positions_summary": {"symbol_count": 1},
+                                        "deployable_cash": 45000.0,
+                                        "approved_buying_power": 45000.0,
                                     }
                                 }
                             }
                         }
                     }
                 },
-                "diagnostics": {},
+                "diagnostics": {
+                    "trader": {
+                        "rl_serving_summary": {
+                            "active_symbols": ["000001.SZ"],
+                            "policy_raw_target_rows": [
+                                {
+                                    "symbol": "000001.SZ",
+                                    "rl_target_position_seat_local": 0.20,
+                                    "seat_to_account_position_scale": 0.25,
+                                }
+                            ],
+                        }
+                    }
+                },
             }
         ),
         encoding="utf-8",
@@ -139,6 +156,12 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
     assert result["status"] == "ok"
     assert captured["risk_hard_limits"] is None
     assert captured["enable_rebalance"] is False
+    raw_seat_snapshot = _require_json_dict(captured["seat_state_snapshot"])
+    raw_seats = _require_json_dict(raw_seat_snapshot["seats"])
+    raw_trend_seat = _require_json_dict(raw_seats["trend"])
+    assert raw_trend_seat["status"] == "active"
+    assert raw_trend_seat["constraints_applied"] == []
+    assert raw_trend_seat["deployable_cash"] == 45000.0
     raw_cfg = captured["cfg"]
     assert raw_cfg.max_position_size == 1.0
     assert raw_cfg.rebalance_scheduler_mode_requested_override == "off"
@@ -151,6 +174,89 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
     assert "position_sizing" in adapter["excluded_layers"]
     assert "cash" in adapter["retained_execution_constraints"]
     assert adapter["position_coverage"]["status"] == "ok"
+
+
+def test_policy_raw_positive_target_executes_with_equal_seat_cash_cap(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from zservices.trading import (
+        production_aligned_replay_service as svc,
+        trading_plan_generation_service as plan_svc,
+    )
+
+    plan_path = tmp_path / "trading_plan_trend.json"
+    seat_ledger_path = tmp_path / "seat_ledger.json"
+    seat_ledger_path.write_text(json.dumps({"seats": {"trend": {"positions": {}}}}), encoding="utf-8")
+    plan_path.write_text(
+        json.dumps(
+            {
+                "plan_metadata": {},
+                "trading_plan": {"orders": []},
+                "signals": [],
+                "plan_inputs": {
+                    "default": {
+                        "portfolio_context": {
+                            "seat_state_snapshot": {
+                                "seats": {
+                                    "trend": {
+                                        "owner_trader": "trend",
+                                        "status": "limited",
+                                        "constraints_applied": ["no_owned_signals_today"],
+                                        "approved_buying_power": 45000.0,
+                                        "deployable_cash": 45000.0,
+                                        "cash": 45000.0,
+                                        "seat_to_account_position_scale": 0.225,
+                                        "feature_snapshot": {"total_capital_estimate": 45000.0},
+                                        "positions_summary": {"symbol_count": 0},
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "diagnostics": {
+                    "trader": {
+                        "rl_serving_summary": {
+                            "active_symbols": ["000001.SZ"],
+                            "policy_raw_target_rows": [
+                                {
+                                    "symbol": "000001.SZ",
+                                    "action_hint": "buy",
+                                    "rl_target_position_seat_local": 0.50,
+                                    "seat_to_account_position_scale": 0.225,
+                                }
+                            ],
+                        }
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(plan_svc, "get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(plan_svc, "try_get_last_close_price", lambda **kwargs: 10.0)
+
+    result = svc._replace_generated_plan_orders_with_policy_raw(
+        plan_path=plan_path,
+        trader_type="trend",
+        as_of_date="2026-07-31",
+        account_config={
+            "total_value": 200000.0,
+            "cash": 200000.0,
+            "seat_ledger": {"path": str(seat_ledger_path)},
+        },
+        generation_config=svc.TradingPlanGenerationConfig(),
+    )
+
+    assert result["order_count"] == 1
+    written = json.loads(plan_path.read_text(encoding="utf-8"))
+    adapter = written["diagnostics"]["policy_raw_order_adapter"]
+    order_builder = adapter["order_builder"]
+    trend_budget = order_builder["seat_budget_guard"]["seats"]["trend"]
+    assert trend_budget["status"] == "active"
+    assert trend_budget["initial_budget"] == 45000.0
+    assert written["trading_plan"]["orders"][0]["value"] <= 45000.0
 
 
 def test_replace_generated_plan_orders_with_policy_raw_rejects_missing_held_symbol(
@@ -177,13 +283,7 @@ def test_replace_generated_plan_orders_with_policy_raw_rejects_missing_held_symb
     plan_path.write_text(
         json.dumps(
             {
-                "signals": [
-                    {
-                        "symbol": "000001.SZ",
-                        "rl_target_position_seat_local": 0.2,
-                        "seat_to_account_position_scale": 0.25,
-                    }
-                ],
+                "signals": [],
                 "plan_inputs": {
                     "default": {
                         "portfolio_context": {
@@ -194,6 +294,20 @@ def test_replace_generated_plan_orders_with_policy_raw_rejects_missing_held_symb
                                     }
                                 }
                             }
+                        }
+                    }
+                },
+                "diagnostics": {
+                    "trader": {
+                        "rl_serving_summary": {
+                            "active_symbols": ["000001.SZ"],
+                            "policy_raw_target_rows": [
+                                {
+                                    "symbol": "000001.SZ",
+                                    "rl_target_position_seat_local": 0.2,
+                                    "seat_to_account_position_scale": 0.25,
+                                }
+                            ],
                         }
                     }
                 },

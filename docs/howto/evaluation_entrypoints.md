@@ -669,11 +669,7 @@
   - 同 universe `equal_weight` 默认不再自动生成；需要诊断时必须人工显式启用，产物中的 `baselines.equal_weight.diagnostic_only=true` 不得读成资金权重主证据。
   - `weekly_s1_s3_readonly_probe` 已降级为临时诊断：默认继续看 `trading_plan_brief_last.json` 的 `market_breadth_crosscheck / stable_env_shadow_summary`；只有排查"brief 已新但 weekly 仍旧"时才使用该探针。禁止把它当成正式 weekly 刷新、review_case_pack 上游、UI 长期入口、调参、仓位或模型接线证据。
   - 自 `2026-03-21` 起，若统一评估主链已提供 `profitability_after_fee / turnover_cost_ratio / profitable_month_ratio_20d` 等补充指标，可以作为"更贴真钱的人话读板"参考；但它们仍是对 `offline_eval + promotion_evidence + phase25` 的补强，不替代正式放行结论。
-  - 自 `2026-05-28` 起，训练 compare/model gate 的正式主收益锚优先改为 `rolling_20d_profitability_after_fee`：
-    - 语义：研究链与正式链统一按最近连续交易日 `40d` 内，滚动计算 `20d` 费后收益分布；正式主读法只认其中的 `p50`；
-    - 人话：先看这位 trader 在最近 `40d` 市场里，按 `20d` 滚动后到底稳不稳地赚钱，再用中位数看近期同语义下的稳定赚钱能力；
-    - `challenger_compare_summary.recent_horizon_window_days` 当前固定表示这条 `rolling20 p50` 主门使用的 `40d` 观察窗，不再跟训练课程里的 `current_market_window_days` 绑定；
-    - 当前正式门禁只认 `rolling_20d_profitability_after_fee_p50`；`rolling_20d_profitability_after_fee.mean` 与 `eval_profitability_after_fee_20d_equivalent` 已退役，不再进入门禁、摘要或 UI 主链。
+  - 自 `2026-08-03` 起，RL 模型冠军比较唯一读取同窗 paired policy RAW fair25d 的 `profitability_after_fee`。rolling20 已整体退役，不再生产、展示或参与 Optuna、门禁、双种子和晋级；formal/downstream 只作独立执行归因。
   - 自 `2026-05-28` 起，训练 compare/model gate 的正式辅助窗口口径改为"邻域聚合窗口（approx / band windows）"：
     - `band_5d = 4-6d`
     - `band_10d = 8-12d`
@@ -690,9 +686,10 @@
   - `fixed_window_profitability_after_fee_20d` 已退出现行写链，只保留为旧产物兼容痕迹：
     - 语义：旧版"固定 20 日窗口收益"代理值；
     - 历史 manifest / history / replay 里可能仍能看到，但当前 compare / promotion / UI 主链不再新写出；
-    - 当前正式 UI、摘要和文档口径应优先读：
-      - `rolling_20d_profitability_after_fee_p50`
-      - `approx_window_profitability_after_fee_20d`
+    - 当前 RL 冠军比较与摘要应读取 paired policy RAW fair25d：
+      - `profitability_after_fee`
+      - `max_drawdown`
+      - `risk_adjusted_return`
     - 它不再承担 RL model gate 主收益、现行辅助窗口说明、`model_gate_metric_breakdown` 默认解释层、RL 训练总览读板或 compare summary 输出职责。
   - `avg_monthly_return_20d` 已退役：
     - 不再作为训练 compare/model gate 或 UI 摘要的现行字段名；

@@ -64,7 +64,7 @@ def test_run_optuna_research_once_prefers_aligned_trial_when_secondary_acceptanc
                         "compare": {
                             "promotion_decision": {
                                 "challenger_compare_summary": {
-                                    "rolling_20d_profitability_after_fee_p50": objective,
+                                    "profitability_after_fee": objective,
                                     "trader_window_band_eval_summaries": {
                                         "band_20d": {
                                             "min_window_days": 18,
@@ -124,7 +124,7 @@ def test_run_optuna_research_once_prefers_aligned_trial_when_secondary_acceptanc
         max_fine_symbols=2,
         base_seed=123,
         symbols=[],
-        objective_mode="formal_anchor_v1",
+        objective_mode="formal_money_primary_v1",
         secondary_acceptance_mode="holding_band_guard_v1",
         as_of_date="2026-06-22",
     )
@@ -132,12 +132,12 @@ def test_run_optuna_research_once_prefers_aligned_trial_when_secondary_acceptanc
     assert summary["best_objective_trial"]["trial_number"] == 0
     assert summary["best_trial"]["trial_number"] == 1
     assert summary["best_trial_selection_reason"] == "secondary_acceptance_preferred"
-    assert summary["best_value"] == 0.15
+    assert summary["best_value"] == 15.0
     assert summary["best_trial"]["secondary_acceptance"]["accepted"] is True
     assert summary["best_objective_trial"]["secondary_acceptance"]["accepted"] is False
 
 
-def test_run_optuna_research_once_formal_delta_anchor_prefers_positive_incumbent_delta(
+def test_run_optuna_research_once_rejects_retired_formal_delta_anchor(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
@@ -180,7 +180,7 @@ def test_run_optuna_research_once_formal_delta_anchor_prefers_positive_incumbent
                         "compare": {
                             "promotion_decision": {
                                 "challenger_compare_summary": {
-                                    "rolling_20d_profitability_after_fee_p50": challenger_abs,
+                                    "profitability_after_fee": challenger_abs,
                                     "trader_window_band_eval_summaries": {
                                         "band_20d": {
                                             "min_window_days": 18,
@@ -192,7 +192,7 @@ def test_run_optuna_research_once_formal_delta_anchor_prefers_positive_incumbent
                                     "profitability_mean": challenger_abs,
                                 },
                                 "incumbent_compare_summary": {
-                                    "rolling_20d_profitability_after_fee_p50": 0.18,
+                                    "profitability_after_fee": 0.18,
                                 },
                                 "model_gate_score_delta": -1.0 if trial_number == 0 else 1.5,
                                 "model_gate_metric_breakdown": {
@@ -253,12 +253,10 @@ def test_run_optuna_research_once_formal_delta_anchor_prefers_positive_incumbent
         as_of_date="2026-06-22",
     )
 
-    assert summary["best_objective_trial"]["trial_number"] == 1
-    assert summary["best_trial"]["trial_number"] == 1
-    assert summary["best_value"] == 0.02
-    assert summary["best_trial"]["objective_source"].endswith(
-        "model_gate_metric_breakdown.deltas.rolling_20d_profitability_after_fee"
-    )
+    assert summary["completed_trial_count"] == 0
+    assert summary["failed_trial_count"] == 1
+    assert summary["best_value"] is None
+    assert summary["caught_error"] == "unsupported_objective_mode:formal_delta_anchor_v1"
 
 
 def test_run_optuna_research_once_prefers_drawdown_guard_passed_trial_when_enabled(
@@ -305,7 +303,7 @@ def test_run_optuna_research_once_prefers_drawdown_guard_passed_trial_when_enabl
                         "compare": {
                             "promotion_decision": {
                                 "challenger_compare_summary": {
-                                    "rolling_20d_profitability_after_fee_p50": objective,
+                                    "profitability_after_fee": objective,
                                     "trader_window_band_eval_summaries": {
                                         "band_20d": {
                                             "min_window_days": 18,
@@ -318,7 +316,7 @@ def test_run_optuna_research_once_prefers_drawdown_guard_passed_trial_when_enabl
                                     "profitability_mean": objective,
                                 },
                                 "incumbent_compare_summary": {
-                                    "rolling_20d_profitability_after_fee_p50": 0.14,
+                                    "profitability_after_fee": 0.14,
                                     "max_drawdown_mean": -0.08,
                                 },
                                 "model_gate_metric_breakdown": {
@@ -381,7 +379,7 @@ def test_run_optuna_research_once_prefers_drawdown_guard_passed_trial_when_enabl
         max_fine_symbols=2,
         base_seed=123,
         symbols=[],
-        objective_mode="formal_anchor_v1",
+        objective_mode="formal_money_primary_v1",
         secondary_acceptance_mode="holding_drawdown_guard_v1",
         as_of_date="2026-06-22",
     )
@@ -438,7 +436,7 @@ def test_run_optuna_research_once_prefers_secondary_proxy_trial_when_no_full_pas
                         "compare": {
                             "promotion_decision": {
                                 "challenger_compare_summary": {
-                                    "rolling_20d_profitability_after_fee_p50": 0.18 if trial_number == 0 else 0.17,
+                                    "profitability_after_fee": 0.18 if trial_number == 0 else 0.17,
                                     "trader_window_band_eval_summaries": {
                                         "band_20d": {
                                             "min_window_days": 18,
@@ -451,7 +449,7 @@ def test_run_optuna_research_once_prefers_secondary_proxy_trial_when_no_full_pas
                                     "profitability_mean": 0.16 if trial_number == 0 else 0.15,
                                 },
                                 "incumbent_compare_summary": {
-                                    "rolling_20d_profitability_after_fee_p50": 0.19,
+                                    "profitability_after_fee": 0.19,
                                     "max_drawdown_mean": -0.09,
                                 },
                                 "model_gate_metric_breakdown": {
@@ -517,14 +515,14 @@ def test_run_optuna_research_once_prefers_secondary_proxy_trial_when_no_full_pas
         max_fine_symbols=2,
         base_seed=123,
         symbols=[],
-        objective_mode="formal_delta_anchor_v1",
+        objective_mode="formal_money_primary_v1",
         secondary_acceptance_mode="holding_drawdown_guard_v1",
         as_of_date="2026-06-22",
     )
 
     assert summary["best_objective_trial"]["trial_number"] == 0
-    assert summary["best_trial"]["trial_number"] == 1
-    assert summary["best_trial_selection_reason"] == "secondary_proxy_preferred_no_full_pass"
+    assert summary["best_trial"]["trial_number"] == 0
+    assert summary["best_trial_selection_reason"] == "objective_only_no_secondary_acceptance_pass"
     assert summary["best_trial"]["secondary_acceptance"]["accepted"] is False
     assert summary["best_trial"]["secondary_acceptance"]["status"] == "holding_alignment_mismatch"
 
@@ -575,7 +573,6 @@ def test_run_optuna_research_once_secondary_proxy_penalizes_formal_quality_failu
                         "compare": {
                             "promotion_decision": {
                                 "challenger_compare_summary": {
-                                    "rolling_20d_profitability_after_fee_p50": objective,
                                     "profitability_after_fee": after_fee,
                                     "trader_window_band_eval_summaries": {
                                         "band_20d": {
@@ -655,31 +652,22 @@ def test_run_optuna_research_once_secondary_proxy_penalizes_formal_quality_failu
         max_fine_symbols=2,
         base_seed=123,
         symbols=[],
-        objective_mode="formal_anchor_v1",
+        objective_mode="formal_money_primary_v1",
         secondary_acceptance_mode="formal_quality_guard_v2",
         as_of_date="2026-06-22",
     )
 
-    assert summary["best_objective_trial"]["trial_number"] == 0
+    assert summary["best_objective_trial"]["trial_number"] == 1
     assert summary["best_trial"]["trial_number"] == 1
     assert summary["best_trial_selection_reason"] == "secondary_acceptance_preferred"
     assert summary["best_trial"]["secondary_acceptance"]["accepted"] is True
     assert summary["best_trial"]["secondary_acceptance"]["status"] == "accepted_with_holding_alignment_warning"
     assert summary["best_trial"]["secondary_acceptance"]["holding_alignment_soft_warning"] is True
-    assert (
-        summary["best_objective_trial"]["secondary_acceptance"]["quality_guard"]["failed_checks"]
-        == [
-            "profitability_after_fee_too_low",
-            "buy_fill_ratio_too_low",
-            "buy_blocked_ratio_too_high",
-            "buy_lot_size_blocked_ratio_too_high",
-        ]
-    )
     assert summary["best_trial"]["secondary_acceptance"]["quality_guard"]["failed_checks"] == []
     assert summary["pruned_trial_count"] == 0
 
 
-def test_resolve_secondary_acceptance_formal_quality_guard_v2_wide_softens_roll20_only() -> None:
+def test_resolve_secondary_acceptance_v2_modes_ignore_retired_rolling20() -> None:
     drawdown_guard = {
         "available": True,
         "accepted": True,
@@ -695,7 +683,6 @@ def test_resolve_secondary_acceptance_formal_quality_guard_v2_wide_softens_roll2
         "status": "shorter_than_style_band",
     }
     quality_metrics = {
-        "rolling_20d_profitability_after_fee": 0.0042,
         "profitability_after_fee": 0.02,
         "buy_fill_ratio_total_mean": 0.88,
         "buy_blocked_ratio": 0.0,
@@ -715,13 +702,12 @@ def test_resolve_secondary_acceptance_formal_quality_guard_v2_wide_softens_roll2
         quality_metrics=quality_metrics,
     )
 
-    assert strict["accepted"] is False
-    assert strict["status"] == "rolling_20d_profitability_after_fee_too_low"
-    assert strict["quality_guard"]["thresholds"]["rolling_20d_profitability_after_fee_min"] == 0.005
+    assert strict["accepted"] is True
+    assert strict["status"] == "accepted_with_holding_alignment_warning"
     assert wide["accepted"] is True
     assert wide["status"] == "accepted_with_holding_alignment_warning"
     assert wide["holding_alignment_soft_warning"] is True
-    assert wide["quality_guard"]["thresholds"]["rolling_20d_profitability_after_fee_min"] == 0.003
+    assert "rolling_20d_profitability_after_fee_min" not in wide["quality_guard"]["thresholds"]
 
 
 def test_resolve_secondary_acceptance_formal_quality_guard_v1_rejects_too_negative_after_fee() -> None:
@@ -735,7 +721,6 @@ def test_resolve_secondary_acceptance_formal_quality_guard_v1_rejects_too_negati
             "reason": "drawdown_gate_passed",
         },
         quality_metrics={
-            "rolling_20d_profitability_after_fee": 0.02,
             "profitability_after_fee": -0.12,
             "buy_fill_ratio_total_mean": 0.80,
             "buy_blocked_ratio": 0.10,
@@ -760,7 +745,6 @@ def test_resolve_secondary_acceptance_formal_quality_guard_v2_wide_rejects_too_n
             "reason": "drawdown_gate_passed",
         },
         quality_metrics={
-            "rolling_20d_profitability_after_fee": 0.02,
             "profitability_after_fee": -0.06,
             "buy_fill_ratio_total_mean": 0.80,
             "buy_blocked_ratio": 0.10,
@@ -785,7 +769,6 @@ def test_resolve_secondary_acceptance_formal_quality_guard_v2_wide_prefers_quali
             "reason": "drawdown_summary_missing",
         },
         quality_metrics={
-            "rolling_20d_profitability_after_fee": 0.02,
             "profitability_after_fee": -0.06,
             "buy_fill_ratio_total_mean": 0.80,
             "buy_blocked_ratio": 0.10,
@@ -821,7 +804,6 @@ def test_resolve_formal_after_fee_hard_prune_keeps_mild_after_fee_decline_search
     out = m._resolve_formal_after_fee_hard_prune(
         {
             "profitability_after_fee": -0.08,
-            "rolling_20d_profitability_after_fee": -0.01,
             "buy_fill_ratio_total_mean": 0.42,
         },
         objective_mode="formal_money_primary_v1",
@@ -831,23 +813,20 @@ def test_resolve_formal_after_fee_hard_prune_keeps_mild_after_fee_decline_search
     assert out == {}
 
 
-def test_resolve_formal_after_fee_hard_prune_prunes_persistent_negative_after_fee_roll20_low_fill() -> None:
+def test_resolve_formal_after_fee_hard_prune_prunes_persistent_negative_after_fee_low_fill() -> None:
     out = m._resolve_formal_after_fee_hard_prune(
         {
             "profitability_after_fee": -0.12,
-            "rolling_20d_profitability_after_fee": -0.05,
             "buy_fill_ratio_total_mean": 0.31,
         },
         objective_mode="formal_money_primary_v1",
         secondary_acceptance_mode="formal_quality_guard_v2_wide_v1",
     )
 
-    assert out["status"] == "persistent_after_fee_roll20_fill_collapse_hard_pruned"
+    assert out["status"] == "persistent_after_fee_fill_collapse_hard_pruned"
     assert out["observed"]["profitability_after_fee"] == pytest.approx(-0.12)
-    assert out["observed"]["rolling_20d_profitability_after_fee"] == pytest.approx(-0.05)
     assert out["observed"]["buy_fill_ratio_total_mean"] == pytest.approx(0.31)
     assert out["thresholds"]["profitability_after_fee_max"] == -0.10
-    assert out["thresholds"]["rolling_20d_profitability_after_fee_max"] == -0.03
     assert out["thresholds"]["buy_fill_ratio_total_mean_max_for_prune"] == 0.35
 
 

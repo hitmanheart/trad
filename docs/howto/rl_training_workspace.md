@@ -10,7 +10,7 @@
 
 - Web `RL训练总览` 页只聚合已有 RL 正式事实，不新增第二套训练评估中心。
 - 固定读法：当前正式冠军 -> 最近训练 -> 正式赚钱证据 -> 分层辅助证据 -> RL 归因 -> 云端训练后复盘。
-- 训练结果窗口读法：训练内 `40d` 与 rolling20 只作筛选；判断当前模型是否值得替换冠军，唯一读取训练 run 内冻结的近期连续 `25d` paired policy RAW compare。formal-current 继续服务生产权重与下游归因，不再决定 RL 模型强弱。
+- 训练结果窗口读法：训练内指标只作研究筛选；判断当前模型是否值得替换冠军，唯一读取训练 run 内冻结的近期连续 `25d` paired policy RAW compare。formal-current 继续服务生产权重与下游归因，不再决定 RL 模型强弱。
 - 本页用于判断"最近 RL 是否更强、问题更像在哪层"，不负责触发训练、晋升冠军或重算赚钱指标。
 
 ## 0.1）与 `RL_MAINLINE_GUIDE.md` 的关系（当前必须记住）
@@ -161,12 +161,8 @@
   - 看 `runtime_data/tmp/rl_training_batch_last.json`
     - 当前允许留痕：`promotion_decision.challenger_profitability_metric_used`
     - 当前允许留痕：`promotion_decision.incumbent_profitability_metric_used`
-  - 正式期望值
-    - 优先应看到：`rolling_20d_profitability_after_fee_p50`
-    - 若缺失，应直接视为缺证，不再回退 `rolling_20d_profitability_after_fee.mean`
-    - 也不再回退：`profitability_after_fee`
-    - 也不再回退：`profitability_mean`
-  - 人话：正式主门和 compare 解释层都应先看"20 个交易日滚动后的费后收益"，避免被整窗总收益掩盖掉近期真实晋级质量。
+  - 正式期望值：`promotion_decision.policy_raw_compare` 指向冻结同窗 paired policy RAW fair25d，主指标为 `profitability_after_fee`。
+  - 缺失 RAW 轨迹、身份或费后收益时直接视为缺证，不得回退 formal、训练均值或旧窗口指标。
 
 - 观察点 3：训练后复盘闭环
   - 看 `runtime_data/tmp/rl_training_batch_last.json`

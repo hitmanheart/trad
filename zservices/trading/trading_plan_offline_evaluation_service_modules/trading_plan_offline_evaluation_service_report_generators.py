@@ -2149,16 +2149,6 @@ def generate_trading_plan_offline_evaluation_report(
                         "raw": {},
                         "metrics": {"success": False, "reason": str(exc)},
                         "execution_diagnostics": {"success": False, "reason": str(exc), "facts_only": True},
-                        "rolling_20d_profitability_after_fee": {
-                            "window_days": 20,
-                            "sample_count": 0,
-                            "p25": None,
-                            "p50": None,
-                            "p75": None,
-                            "source": "offline_eval.candidate.raw.daily_returns",
-                            "status": "missing",
-                        },
-                        "rolling_20d_profitability_after_fee_p50": None,
                     }
 
             def _run_formal_current_order_replay(

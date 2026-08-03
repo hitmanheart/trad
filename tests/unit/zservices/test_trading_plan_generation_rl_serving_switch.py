@@ -297,14 +297,14 @@ def test_trader_rl_serving_preserves_held_position_snapshot_from_seat_ledger(mon
 
 def test_rl_serving_runtime_reuses_unchanged_serving_bundle(tmp_path, monkeypatch) -> None:
     runtime = importlib.import_module("zservices.training.rl_serving_runtime")
-    from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    from share.contracts.model_version_contracts import get_formal_rl_observation_schema_version
 
     registry_path = tmp_path / "trader_rl_incumbent_registry.json"
     manifest_path = tmp_path / "training_runs" / "run_001" / "manifest.json"
     manifest_path.parent.mkdir(parents=True)
     artifact_id = "artifact-demo-cache"
     signature = {
-        "observation_schema_version": str(RL_OBSERVATION_SCHEMA_VERSION_FORMAL),
+        "observation_schema_version": get_formal_rl_observation_schema_version("explorer"),
         "feature_set_id": "demo_feature_set",
         "env_family": "seat_portfolio_v1",
         "action_space_family": "continuous_target_position",
@@ -778,6 +778,55 @@ def test_trader_rl_serving_strips_terminal_fields_before_runtime_call(monkeypatc
     assert "team_gate" not in safe_ctx
     assert "promotion_evidence" not in safe_ctx
     assert "capital_scale_hint" not in safe_ctx
+
+
+def test_trader_rl_serving_keeps_zero_target_rows_only_for_policy_raw_research(monkeypatch) -> None:
+    rl_mod = importlib.import_module(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
+    )
+    raw_row = {
+        "symbol": "AAA.SZ",
+        "action_hint": "hold",
+        "has_position": False,
+        "rl_target_position_seat_local": 0.0,
+        "seat_to_account_position_scale": 0.225,
+    }
+    monkeypatch.setattr(
+        rl_mod,
+        "predict_trader_rl_target_rows",
+        lambda **kwargs: {
+            "status": "ready",
+            "rows": [dict(raw_row)],
+            "diagnostics": {
+                "status": "ready",
+                "decision_source": "trader_rl_incumbent_serving",
+                "active_symbols": ["AAA.SZ"],
+            },
+        },
+    )
+
+    class _Cfg:
+        trader_rl_serving_registry_path = "runtime_data/trader_rl_incumbent_registry.json"
+        max_orders_per_trader = 3
+
+    signals, diag = rl_mod.build_trader_signals_from_rl_serving(
+        trader_type="trend",
+        as_of_date="2026-07-31",
+        cfg=_Cfg(),
+        ranked_symbols=["AAA.SZ"],
+        selection_scores_raw={"AAA.SZ": 0.2},
+        effective_scores={"AAA.SZ": 0.8},
+        symbol_to_df={"AAA.SZ": build_df()},
+        portfolio_context={"seat_state_snapshot": {"seats": {"trend": {}}}},
+        owned_symbol_positions={},
+        research_experiment_flags={"evaluation_target_source": "policy_raw_seat_local"},
+    )
+
+    assert signals == {}
+    summary = diag["rl_serving_summary"]
+    assert isinstance(summary, dict)
+    assert summary["policy_raw_target_rows"] == [raw_row]
+    assert summary["policy_raw_target_rows_status"] == "complete_serving_rows"
 
 
 def test_trader_rl_serving_surfaces_portfolio_context_guard_summary(monkeypatch) -> None:

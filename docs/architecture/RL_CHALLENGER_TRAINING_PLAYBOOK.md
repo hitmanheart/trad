@@ -11,6 +11,7 @@
 
 ## 结论小结
 
+- 2026-08-03 起，rolling20 已整体退役。本文带日期历史实验中的旧数值只说明当时判断，不得被当前代码、Optuna、门禁、双种子、晋级或 UI 重新消费。
 - 本文只记录“什么方法更容易做出可晋级 challenger”。
 - 本文不记录具体调试过程、单次实验过程、阶段流水或临时结论。
 - 新窗口 AI 进入 RL 研究时，应先继承本文经验，再读取当前窗口事实。
@@ -67,17 +68,17 @@
 - 规则 3：research objective 默认先贴真钱 after-fee 语义。
   - 默认优先 `formal_money_primary_v1`。
   - `formal_money_hold_primary_v1` 只在真钱可行性已经成立后，再用于 holding 风格专项优化。
-- 规则 3.1：research 与 formal 共用同一条主收益门口径。
-  - 主门统一读 `rolling_20d_profitability_after_fee_p50`。
-  - 该值统一解释为：最近连续交易日 `40d` 内，滚动计算 `20d` 费后收益分布的 `p50`。
-  - `25d total_return` 只负责当前 incumbent 替换前的同窗公平 compare，不替代这条主门。
+- 规则 3.1：research 发现与冠军晋级分工明确。
+  - Optuna / discovery 使用训练侧费后收益寻找方向，不得直接晋级。
+  - 冠军晋级只读取同窗 paired policy RAW fair25d 的 `profitability_after_fee`。
+  - rolling20 整体已退役；旧 run 中的相关字段只作历史审计，不得重新进入当前读板或判断。
 - `smoke_precheck` 只验证训练输入、环境和最小 rollout 是否可运行，固定不可作为晋级或赚钱结论；它不得默认跑多窗口读板或 fair25d formal replay。smoke 未显式覆盖时 broad/fine 池仍各自限制为最多 20 只；为验证池规模假设而显式传入 `--max-broad-symbols` / `--max-fine-symbols` 时，CLI 值必须原样进入 planned meta 与 manifest，不得再被 smoke 默认上限覆盖。只有进入正式 challenger 的候选，才运行成本较高的同窗证据。
 - 规则 4：quality guard 的作用是保护真钱质量，不是提前否定整条研究链。
   - 默认优先 `formal_quality_guard_v2_wide_v1`。
 - 规则 5：出现系统性 execution / fill collapse 时，先改结构，不机械加预算。
 - 规则 5.1：训练量升级要排在“结构已成立”之后。
-  - 只有当 same-window / same-semantic / fixed-artifact 下，`after_fee` 已转正、`rolling20` 已转正、`fill` 未塌，但只是还没稳定打赢 incumbent 时，才优先考虑把研究量升级到更高 timesteps。
-  - 若当前仍表现为负 `after_fee`、负 `rolling20`、低 `fill`、高 `blocked`，第一决策应是改 `objective / reward / selection artifact / execution semantics`，不是先加 timesteps。
+  - 只有当 same-window / same-semantic / fixed-artifact 下，费后收益方向成立、fill 未塌，但只是还没稳定打赢 incumbent 时，才优先考虑把研究量升级到更高 timesteps。
+  - 若当前仍表现为负费后收益、低 fill、高 blocked，第一决策应是改 `objective / reward / selection artifact / execution semantics`，不是先加 timesteps。
 - 规则 6：正式晋级继续看 relative incumbent 的结构性改进。
   - 若 challenger 在同窗、同语义下已结构性打赢 incumbent，不应被绝对收益阈值机械卡死。
 - 规则 7：同一个 `optimization_pack_id`，不等于同一套训练语义。
@@ -98,7 +99,6 @@
 - same-pool repeat 语义可以共享。
 - challenger 的验收视角可以共享：
   - after-fee
-  - rolling20
   - drawdown
   - fill / blocked / friction
 

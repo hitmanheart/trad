@@ -1,9 +1,7 @@
 """
 文件路径：tests/tools/test_run_optuna_research_once_fallback_delta_alignment.py
 文件名：test_run_optuna_research_once_fallback_delta_alignment.py
-文件职责：
-- 锁住 `formal_delta_anchor_v1` 缺少正式 `model_gate_metric_breakdown.deltas` 时的 fail-fast 语义；
-- 防止 Optuna 研究链自行重算 fallback delta，避免研究 objective 与正式 promotion gate 脑裂。
+文件职责：验证已退役的 formal delta objective 不会被重新启用。
 """
 
 from __future__ import annotations
@@ -180,6 +178,6 @@ def test_formal_delta_anchor_fails_when_formal_delta_missing(tmp_path: Path, mon
     assert summary["completed_trial_count"] == 0
     assert summary["failed_trial_count"] == 1
     assert summary["best_value"] is None
-    assert summary["caught_error"] == "formal_delta_anchor_missing"
+    assert summary["caught_error"] == "unsupported_objective_mode:formal_delta_anchor_v1"
     assert summary["trials"][0]["status"] == "failed"
-    assert summary["trials"][0]["error"] == "formal_delta_anchor_missing"
+    assert summary["trials"][0]["error"] == "unsupported_objective_mode:formal_delta_anchor_v1"

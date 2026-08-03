@@ -57,24 +57,6 @@ def _require_float(value: object) -> float:
     return float(value)
 
 
-def test_build_rolling_20d_profitability_from_daily_returns() -> None:
-    from zservices.trading import trading_plan_offline_evaluation_service as svc
-
-    daily_returns = [0.01] * 24
-    payload = svc._build_rolling_20d_profitability_from_daily_returns(
-        daily_returns=daily_returns,
-        rolling_window_days=20,
-    )
-
-    expected = (1.01**20) - 1.0
-    assert payload["status"] == "ready"
-    assert payload["window_days"] == 20
-    assert payload["sample_count"] == 5
-    assert payload["p25"] == pytest.approx(expected)
-    assert payload["p50"] == pytest.approx(expected)
-    assert payload["p75"] == pytest.approx(expected)
-
-
 def test_official_order_replay_matches_named_seat_t1_open_execution(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -513,7 +495,7 @@ def test_trading_plan_offline_eval_disables_equal_weight_by_default(
     assert eq_metrics["reason"] == "equal_weight_diagnostic_disabled"
 
 
-def test_trading_plan_offline_eval_report_includes_rolling20_payload(monkeypatch, tmp_path: Path) -> None:
+def test_trading_plan_offline_eval_report_keeps_daily_returns_without_rolling20(monkeypatch, tmp_path: Path) -> None:
     from zservices.trading import trading_plan_offline_evaluation_service as svc
 
     daily_returns = [0.01] * 24
@@ -576,12 +558,9 @@ def test_trading_plan_offline_eval_report_includes_rolling20_payload(monkeypatch
     )
 
     row = _require_json_path(report["results"], "explorer__25", "candidate")
-    rolling_payload = _require_json_dict(row["rolling_20d_profitability_after_fee"])
-    expected = (1.01**20) - 1.0
-    assert rolling_payload["status"] == "ready"
-    assert rolling_payload["sample_count"] == 5
-    assert rolling_payload["p50"] == pytest.approx(expected)
-    assert row["rolling_20d_profitability_after_fee_p50"] == pytest.approx(expected)
+    assert row["raw"]["daily_returns"] == daily_returns
+    assert "rolling_20d_profitability_after_fee" not in row
+    assert "rolling_20d_profitability_after_fee_p50" not in row
 
 
 def test_trading_plan_offline_eval_blocks_25d_result_when_valid_decision_days_insufficient(

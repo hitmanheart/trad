@@ -124,11 +124,10 @@ def test_build_rl_optuna_batch_progress_reads_live_studies(
                 "compare": {
                     "challenger_score": 0.42,
                     "promotion_decision": {
-                        "challenger_profitability_metric_used": "rolling_20d_profitability_after_fee_p50",
+                        "challenger_profitability_metric_used": "profitability_after_fee",
                         "challenger_compare_summary": {
                             "recent_profitability_after_fee": -0.03,
-                            "rolling_20d_profitability_after_fee_p50": 0.08,
-                            "rolling_20d_profitability_after_fee_source": "episode_metrics.daily_profitability_after_fee_path",
+                            "profitability_after_fee": 0.08,
                         },
                     },
                 },
@@ -150,11 +149,10 @@ def test_build_rl_optuna_batch_progress_reads_live_studies(
                 "compare": {
                     "challenger_score": 0.36,
                     "promotion_decision": {
-                        "challenger_profitability_metric_used": "rolling_20d_profitability_after_fee_p50",
+                        "challenger_profitability_metric_used": "profitability_after_fee",
                         "challenger_compare_summary": {
                             "recent_profitability_after_fee": -0.01,
-                            "rolling_20d_profitability_after_fee_p50": 0.12,
-                            "rolling_20d_profitability_after_fee_source": "episode_metrics.daily_profitability_after_fee_path",
+                            "profitability_after_fee": 0.12,
                         },
                     },
                 },
@@ -200,7 +198,6 @@ def test_build_rl_optuna_batch_progress_reads_live_studies(
     assert out["diagnostics"]["max_progress_file_age_sec"] >= 0
     assert out["leaderboard"][0]["trader_type"] == "stable"
     assert out["leaderboard"][0]["best_completed_value"] == 0.12
-    assert out["leaderboard"][0]["best_completed_rolling_20d_profitability_after_fee_p50"] == 0.12
     stable = next(item for item in out["studies"] if item["trader_type"] == "stable")
     trend = next(item for item in out["studies"] if item["trader_type"] == "trend")
     assert stable["trial_count_semantics"] == "sqlite_materialized_trials"
@@ -219,10 +216,8 @@ def test_build_rl_optuna_batch_progress_reads_live_studies(
     assert stable["challenger_score"] == 0.42
     assert stable["profitability_after_fee_root"] == -0.02
     assert stable["recent_profitability_after_fee"] == -0.03
-    assert stable["rolling_20d_profitability_after_fee_p50"] == 0.08
     assert stable["best_completed_profitability_after_fee_root"] == -0.01
     assert stable["best_completed_recent_profitability_after_fee"] == -0.01
-    assert stable["best_completed_rolling_20d_profitability_after_fee_p50"] == 0.12
     assert stable["best_completed_quality_gate_passed"] is None
     assert stable["best_completed_model_gate_reason"] is None
     assert stable["progress_file_age_sec"] >= 0
@@ -279,12 +274,12 @@ def test_build_rl_optuna_batch_progress_exposes_preferred_best_and_quality_flags
                     "challenger_score": -0.61,
                     "promotion_decision": {
                         "reason": "challenger_quality_gate_failed",
-                        "challenger_profitability_metric_used": "rolling_20d_profitability_after_fee_p50",
+                        "challenger_profitability_metric_used": "profitability_after_fee",
                         "challenger_compare_summary": {
                             "quality_gate_passed": False,
                             "evidence_gate_passed": True,
                             "recent_profitability_after_fee": 0.008,
-                            "rolling_20d_profitability_after_fee_p50": -0.079,
+                            "profitability_after_fee": -0.079,
                         },
                     },
                 },
@@ -386,7 +381,6 @@ def test_build_rl_optuna_batch_progress_infers_preferred_best_without_summary_be
                             "quality_gate_passed": False,
                             "evidence_gate_passed": True,
                             "recent_profitability_after_fee": 0.008,
-                            "rolling_20d_profitability_after_fee_p50": -0.079,
                             "profitability_after_fee": -0.16,
                             "risk_adjusted_return": 0.2,
                             "max_drawdown_mean": -0.15,
@@ -427,7 +421,6 @@ def test_build_rl_optuna_batch_progress_infers_preferred_best_without_summary_be
                             "quality_gate_passed": False,
                             "evidence_gate_passed": True,
                             "recent_profitability_after_fee": 0.004,
-                            "rolling_20d_profitability_after_fee_p50": -0.12,
                             "profitability_after_fee": -0.26,
                             "risk_adjusted_return": 0.1,
                             "max_drawdown_mean": -0.16,
@@ -468,7 +461,6 @@ def test_build_rl_optuna_batch_progress_infers_preferred_best_without_summary_be
                             "quality_gate_passed": False,
                             "evidence_gate_passed": True,
                             "recent_profitability_after_fee": -0.02,
-                            "rolling_20d_profitability_after_fee_p50": -0.11,
                             "profitability_after_fee": -0.22,
                             "risk_adjusted_return": -0.1,
                             "max_drawdown_mean": -0.20,

@@ -293,7 +293,6 @@ def test_batch_summary_prefers_matching_sidecar_result(
                 "status": "executed",
                 "compare_summary": {
                     "recent_profitability_after_fee": 0.12,
-                    "rolling_20d_profitability_after_fee_p50": 0.10,
                     "diagnostics_state": {
                         "window_start": "2026-05-22",
                         "window_end": "2026-06-26",
@@ -304,7 +303,6 @@ def test_batch_summary_prefers_matching_sidecar_result(
                 "incumbent_compare_candidate": {
                     "summary": {
                         "recent_profitability_after_fee": 0.05,
-                        "rolling_20d_profitability_after_fee_p50": 0.04,
                         "diagnostics_state": {
                             "window_start": "2026-05-22",
                             "window_end": "2026-06-26",
@@ -1218,7 +1216,6 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
                             "fees_total": 120.0,
                             "trade_count": 7,
                         },
-                        "rolling_20d_profitability_after_fee_p50": 0.10,
                     },
                 },
             },
@@ -1302,7 +1299,7 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
     fairness = _require_mapping(result["fairness_window_qualification"])
     assert fairness["temporal_oos_status"] == "ok"
     assert compare_summary["profitability_after_fee"] == 0.12
-    assert compare_summary["rolling_20d_profitability_after_fee_p50"] == 0.10
+    assert "rolling_20d_profitability_after_fee_p50" not in compare_summary
     assert compare_summary["quality_gate_passed"] is True
     assert replay_calls[0]["trajectory_output_dir"] == str(
         (request_path.parent / "trajectories" / "challenger").as_posix()
@@ -1340,7 +1337,7 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
     )
     challenger_registry_path.write_text(json.dumps({"incumbents": {"trend": {}}}), encoding="utf-8")
 
-    def _write_eval(path: Path, *, total_return: float, rolling20: float) -> None:
+    def _write_eval(path: Path, *, total_return: float) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
             json.dumps(
@@ -1362,7 +1359,6 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
                                 "fees_total": 120.0,
                                 "trade_count": 7,
                             },
-                            "rolling_20d_profitability_after_fee_p50": rolling20,
                         },
                     },
                 }
@@ -1372,8 +1368,8 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
 
     incumbent_eval_path = runtime_dir / "trading_plan_offline_eval_history" / "incumbent.json"
     challenger_eval_path = runtime_dir / "trading_plan_offline_eval_history" / "challenger.json"
-    _write_eval(incumbent_eval_path, total_return=0.05, rolling20=0.04)
-    _write_eval(challenger_eval_path, total_return=0.12, rolling20=0.10)
+    _write_eval(incumbent_eval_path, total_return=0.05)
+    _write_eval(challenger_eval_path, total_return=0.12)
     request_path.write_text(
         json.dumps(
             {
@@ -1487,7 +1483,6 @@ def test_execute_formal_reference_eval_sidecar_rejects_window_mismatch(
                             "fees_total": 120.0,
                             "trade_count": 7,
                         },
-                        "rolling_20d_profitability_after_fee_p50": 0.04,
                     },
                 },
             },
@@ -1674,7 +1669,6 @@ def test_build_formal_reference_compare_candidate_loads_current_fair_incumbent(t
                             "fees_total": 100.0,
                             "trade_count": 5,
                         },
-                        "rolling_20d_profitability_after_fee_p50": 0.08,
                     },
                 },
             },
@@ -1729,7 +1723,7 @@ def test_build_formal_reference_compare_candidate_loads_current_fair_incumbent(t
     candidate_summary = _require_mapping(candidate["summary"])
     assert candidate["artifact_id"] == "explorer_incumbent_artifact"
     assert candidate_summary["profitability_after_fee"] == 0.09
-    assert candidate_summary["rolling_20d_profitability_after_fee_p50"] == 0.08
+    assert "rolling_20d_profitability_after_fee_p50" not in candidate_summary
 
 
 def test_build_formal_reference_compare_candidate_prefers_weights_ssot_200kacct(tmp_path: Path) -> None:
@@ -1763,7 +1757,7 @@ def test_build_formal_reference_compare_candidate_prefers_weights_ssot_200kacct(
     fresh_offline_eval = runtime_dir / "trading_plan_offline_eval_history" / "fresh_200k.json"
     stale_offline_eval.parent.mkdir(parents=True, exist_ok=True)
 
-    def write_offline_eval(path: Path, *, total_return: float, rolling_p50: float, coverage: float) -> None:
+    def write_offline_eval(path: Path, *, total_return: float, coverage: float) -> None:
         path.write_text(
             json.dumps(
                 {
@@ -1785,7 +1779,6 @@ def test_build_formal_reference_compare_candidate_prefers_weights_ssot_200kacct(
                                     "fees_total": 100.0,
                                     "trade_count": 5,
                                 },
-                                "rolling_20d_profitability_after_fee_p50": rolling_p50,
                             },
                         },
                     },
@@ -1829,14 +1822,14 @@ def test_build_formal_reference_compare_candidate_prefers_weights_ssot_200kacct(
             encoding="utf-8",
         )
 
-    write_offline_eval(stale_offline_eval, total_return=-0.03, rolling_p50=0.007, coverage=0.36)
+    write_offline_eval(stale_offline_eval, total_return=-0.03, coverage=0.36)
     write_replay(stale_report_last_path, stale_offline_eval, can_replace=False)
     (runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_fair25d_20260703.json").write_text(
         json.dumps({"report_last_path": str(stale_report_last_path.as_posix())}) + "\n",
         encoding="utf-8",
     )
 
-    write_offline_eval(fresh_offline_eval, total_return=0.0518, rolling_p50=0.0562, coverage=1.0)
+    write_offline_eval(fresh_offline_eval, total_return=0.0518, coverage=1.0)
     write_replay(fresh_report_last_path, fresh_offline_eval, can_replace=True)
     fresh_runtime_path.write_text(
         json.dumps({"report_last_path": str(fresh_report_last_path.as_posix())}) + "\n",
@@ -1874,7 +1867,7 @@ def test_build_formal_reference_compare_candidate_prefers_weights_ssot_200kacct(
     candidate_summary = _require_mapping(candidate["summary"])
     assert candidate["artifact_id"] == "trend_incumbent_artifact"
     assert candidate_summary["profitability_after_fee"] == 0.0518
-    assert candidate_summary["rolling_20d_profitability_after_fee_p50"] == 0.0562
+    assert "rolling_20d_profitability_after_fee_p50" not in candidate_summary
 
 
 def test_build_formal_reference_compare_summary_reads_results_wrapped_payload() -> None:
@@ -1900,7 +1893,6 @@ def test_build_formal_reference_compare_summary_reads_results_wrapped_payload() 
                         "trade_count": 7,
                     },
                     "execution_diagnostics": {"cost": {"fees_total": 120.0}},
-                    "rolling_20d_profitability_after_fee_p50": 0.10,
                 },
             }
         },
@@ -1925,7 +1917,7 @@ def test_build_formal_reference_compare_summary_reads_results_wrapped_payload() 
 
     assert summary["status"] == "ready"
     assert summary["profitability_after_fee"] == 0.12
-    assert summary["rolling_20d_profitability_after_fee_p50"] == 0.10
+    assert "rolling_20d_profitability_after_fee_p50" not in summary
     assert summary["turnover_cost_ratio"] == pytest.approx(120.0 / 112000.0)
     assert (
         summary["turnover_cost_ratio_source"]
@@ -1983,7 +1975,6 @@ def test_formal_reference_compare_summary_keeps_missing_win_metrics_unknown() ->
                             "final_value": 112000.0,
                         },
                         "execution_diagnostics": {"cost": {"fees_total": 120.0}},
-                        "rolling_20d_profitability_after_fee_p50": 0.10,
                     },
                 }
             }
@@ -2056,8 +2047,6 @@ def test_formal_current_compare_summary_can_drive_promote_decision() -> None:
         "trade_win_rate_mean": 0.5833333333333334,
         "turnover_cost_ratio": 0.0,
         "turnover_cost_ratio_source": "offline_eval.candidate.execution_diagnostics.cost.fees_total/final_value",
-        "rolling_20d_profitability_after_fee_p50": 0.1036183367233956,
-        "rolling_20d_profitability_after_fee_source": "offline_eval.candidate.rolling_20d_profitability_after_fee_p50",
         "recent_horizon_window_days": 25,
         "recent_profitability_mean": 0.12134106300000025,
         "recent_profitability_after_fee": 0.12134106300000025,
@@ -2128,8 +2117,6 @@ def test_formal_current_compare_summary_can_drive_promote_decision() -> None:
             "trade_win_rate_mean": 0.5,
             "turnover_cost_ratio": 0.0,
             "turnover_cost_ratio_source": "offline_eval.candidate.execution_diagnostics.cost.fees_total/final_value",
-            "rolling_20d_profitability_after_fee_p50": 0.07732089552153454,
-            "rolling_20d_profitability_after_fee_source": "offline_eval.candidate.rolling_20d_profitability_after_fee_p50",
             "recent_horizon_window_days": 25,
             "recent_profitability_mean": 0.09925318200000044,
             "recent_profitability_after_fee": 0.09925318200000044,
@@ -2219,7 +2206,6 @@ def test_registry_write_gate_allows_formal_current_fair_winner() -> None:
         "status": "ready",
         "trader_type": "explorer",
         "artifact_id": "challenger_artifact",
-        "rolling_20d_profitability_after_fee_p50": 0.1036,
         "recent_profitability_after_fee": 0.1213,
         "policy_raw_compare": {"status": "ready", "winner": "challenger"},
         "effective_25d_evidence_status": "ok",

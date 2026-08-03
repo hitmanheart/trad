@@ -53,11 +53,6 @@ from zservices.training.rl_training_runtime import (
     run_scheduled_trader_rl_training_job,
 )
 from zservices.training.rl_training_runtime_env import _normalize_action_ids as _env_normalize_action_ids
-from zservices.training.rl_training_runtime_eval import (
-    _build_rolling_20d_profitability_after_fee_payload,
-    _normalize_rolling_20d_profitability_after_fee_summary,
-)
-from zservices.training.rl_training_runtime_incumbent import _hydrate_incumbent_candidate
 from zservices.training.rl_training_runtime_metadata import _apply_completed_manifest_metadata
 from zservices.training.rl_training_runtime_observation import _normalize_env_family_id
 from zservices.training.rl_training_runtime_promotion import (
@@ -65,7 +60,6 @@ from zservices.training.rl_training_runtime_promotion import (
     _build_model_gate_metric_breakdown as _build_model_gate_metric_breakdown_impl,
     _evaluate_promotion_decision as _evaluate_promotion_decision_impl,
     _resolve_compare_profitability_metric,
-    _resolve_gate_rolling_20d_profitability_after_fee,
     _resolve_recent_profitability_metric,
     _resolve_window_eval_summary,
 )
@@ -97,21 +91,8 @@ def test_training_policy_config_snapshot_records_canonical_config(monkeypatch: p
     assert snapshot["policy_version"] == "policy_test_v7"
 
 
-def _ensure_gate_rolling_20d(summary: dict[str, Any] | None) -> dict[str, Any]:
+def _normalize_gate_summary(summary: dict[str, Any] | None) -> dict[str, Any]:
     out = dict(summary or {})
-    rolling_p50 = out.get("rolling_20d_profitability_after_fee_p50")
-    rolling_ready = isinstance(rolling_p50, (int, float))
-    if not rolling_ready:
-        trader_windows = out.get("trader_window_eval_summaries")
-        window_20d = trader_windows.get("window_20d") if isinstance(trader_windows, dict) else {}
-        window_20d_profitability = (
-            window_20d.get("profitability_after_fee") if isinstance(window_20d, dict) else None
-        )
-        if not isinstance(window_20d_profitability, (int, float)):
-            window_20d_profitability = out.get("profitability_after_fee")
-        if isinstance(window_20d_profitability, (int, float)):
-            value = float(window_20d_profitability)
-            out["rolling_20d_profitability_after_fee_p50"] = value
     trader_windows = out.get("trader_window_eval_summaries")
     if isinstance(trader_windows, dict) and not isinstance(out.get("trader_window_band_eval_summaries"), dict):
         band_summaries: dict[str, dict[str, Any]] = {}
@@ -176,12 +157,12 @@ def _as_object_dict(value: object) -> dict[str, object]:
 def _apply_training_model_gate(**kwargs: Any) -> dict[str, Any]:
     # Unit fixtures here use compact legacy window summaries; normalize them so
     # production gate code remains strict about current artifact fields.
-    challenger_summary = _ensure_gate_rolling_20d(kwargs.get("challenger_summary"))
+    challenger_summary = _normalize_gate_summary(kwargs.get("challenger_summary"))
     incumbent_candidate = kwargs.get("incumbent_candidate")
     if isinstance(incumbent_candidate, dict):
         incumbent_candidate = dict(incumbent_candidate)
         incumbent_summary = incumbent_candidate.get("summary")
-        incumbent_candidate["summary"] = _ensure_gate_rolling_20d(
+        incumbent_candidate["summary"] = _normalize_gate_summary(
             incumbent_summary if isinstance(incumbent_summary, dict) else {}
         )
     kwargs["challenger_summary"] = challenger_summary
@@ -198,21 +179,21 @@ def _normalize_incumbent_candidate(candidate: dict[str, Any] | None) -> dict[str
         return candidate
     out = dict(candidate)
     incumbent_summary = out.get("summary")
-    out["summary"] = _ensure_gate_rolling_20d(incumbent_summary if isinstance(incumbent_summary, dict) else {})
+    out["summary"] = _normalize_gate_summary(incumbent_summary if isinstance(incumbent_summary, dict) else {})
     return out
 
 
 def _build_model_gate_metric_breakdown(**kwargs: Any) -> tuple[dict[str, Any], float, float, dict[str, Any]]:
-    kwargs["challenger_summary"] = _ensure_gate_rolling_20d(kwargs.get("challenger_summary"))
+    kwargs["challenger_summary"] = _normalize_gate_summary(kwargs.get("challenger_summary"))
     incumbent_summary = kwargs.get("incumbent_summary")
-    kwargs["incumbent_summary"] = _ensure_gate_rolling_20d(
+    kwargs["incumbent_summary"] = _normalize_gate_summary(
         incumbent_summary if isinstance(incumbent_summary, dict) else {}
     )
     return _build_model_gate_metric_breakdown_impl(**kwargs)
 
 
 def _evaluate_promotion_decision(**kwargs: Any) -> dict[str, Any]:
-    kwargs["challenger_summary"] = _ensure_gate_rolling_20d(kwargs.get("challenger_summary"))
+    kwargs["challenger_summary"] = _normalize_gate_summary(kwargs.get("challenger_summary"))
     kwargs["incumbent_candidate"] = _normalize_incumbent_candidate(kwargs.get("incumbent_candidate"))
     return _evaluate_promotion_decision_impl(**kwargs)
 
@@ -665,7 +646,7 @@ def test_build_eval_compare_summary_keeps_ready_when_no_trade_eval_has_zero_cost
     assert "turnover_cost_ratio_missing_from_cost_diagnostics" not in _as_object_list(out.get("errors") or [])
 
 
-def test_compute_compare_score_requires_rolling_20d_profitability_after_fee() -> None:
+def test_compute_compare_score_uses_profitability_after_fee() -> None:
     weights = {
         "weights": {
             "profitability": 1.0,
@@ -685,37 +666,12 @@ def test_compute_compare_score_requires_rolling_20d_profitability_after_fee() ->
         weights,
     )
 
-    assert score == pytest.approx(0.0)
-
-
-def test_compute_compare_score_prefers_rolling_20d_profitability_after_fee_when_available() -> None:
-    weights = {
-        "weights": {
-            "profitability": 1.0,
-            "risk_adjusted_return": 0.0,
-            "max_drawdown": 0.0,
-            "win_rate": 0.0,
-            "trade_win_rate": 0.0,
-            "turnover_cost": 0.0,
-        }
-    }
-
-    score = _compute_compare_score(
-        {
-            "profitability_mean": 0.2,
-            "profitability_after_fee": 0.03,
-            "rolling_20d_profitability_after_fee_p50": 0.07,
-        },
-        weights,
-    )
-
-    assert score == pytest.approx(0.07)
+    assert score == pytest.approx(0.03)
 
 
 def test_rl_promotion_profitability_metrics_do_not_degrade_to_profitability_mean() -> None:
     summary = {
         "profitability_mean": 0.40,
-        "rolling_20d_profitability_after_fee_p50": 0.30,
         "trader_window_eval_summaries": {
             "window_20d": {"profitability_mean": 0.25},
         },
@@ -723,15 +679,12 @@ def test_rl_promotion_profitability_metrics_do_not_degrade_to_profitability_mean
 
     compare_value, compare_source = _resolve_compare_profitability_metric(summary)
     recent_value, recent_source = _resolve_recent_profitability_metric(summary)
-    rolling_value, rolling_source = _resolve_gate_rolling_20d_profitability_after_fee(summary)
     window_value, window_source, _payload = _resolve_window_eval_summary(summary, "window_20d")
 
     assert compare_value == 0.0
     assert compare_source == "profitability_after_fee_missing"
     assert recent_value == 0.0
     assert recent_source == "recent_profitability_after_fee_missing"
-    assert rolling_value == 0.30
-    assert rolling_source == "rolling_20d_profitability_after_fee_p50"
     assert window_value is None
     assert window_source == "window_20d_missing"
 
@@ -757,7 +710,6 @@ def test_evaluate_promotion_decision_records_profitability_metric_used() -> None
             "evidence_gate_passed": True,
             "profitability_mean": 0.02,
             "profitability_after_fee": 0.18,
-            "rolling_20d_profitability_after_fee_p50": 0.28,
             "risk_adjusted_return_mean": 1.05,
             "max_drawdown_mean": -0.08,
             "win_rate_mean": 0.60,
@@ -785,7 +737,6 @@ def test_evaluate_promotion_decision_records_profitability_metric_used() -> None
                 "evidence_gate_passed": True,
                 "profitability_mean": 0.09,
                 "profitability_after_fee": 0.01,
-                "rolling_20d_profitability_after_fee_p50": 0.01,
                 "risk_adjusted_return_mean": 0.72,
                 "max_drawdown_mean": -0.09,
                 "win_rate_mean": 0.55,
@@ -820,8 +771,8 @@ def test_evaluate_promotion_decision_records_profitability_metric_used() -> None
     )
 
     assert bool(decision["promoted"]) is True
-    assert str(decision.get("challenger_profitability_metric_used") or "") == "rolling_20d_profitability_after_fee_p50"
-    assert str(decision.get("incumbent_profitability_metric_used") or "") == "rolling_20d_profitability_after_fee_p50"
+    assert str(decision.get("challenger_profitability_metric_used") or "") == "profitability_after_fee"
+    assert str(decision.get("incumbent_profitability_metric_used") or "") == "profitability_after_fee"
 
 
 def test_evaluate_registry_write_gate_blocks_promoted_result_when_compare_summary_not_ready() -> None:
@@ -958,117 +909,7 @@ def test_evaluate_registry_write_gate_allows_formal_challenger_with_paired_forma
     assert str(out.get("reason") or "") == "promotion_and_compare_summary_ready"
 
 
-def test_resolve_gate_rolling_20d_profitability_after_fee_ignores_legacy_eq20() -> None:
-    value, source = _resolve_gate_rolling_20d_profitability_after_fee(
-        {
-            "eval_profitability_after_fee_20d_equivalent": 0.018,
-            "eval_profitability_after_fee_20d_equivalent_source": "legacy_fallback",
-        }
-    )
-
-    assert value is None
-    assert source == "rolling_20d_profitability_after_fee_missing"
-
-
-def test_build_rolling_20d_profitability_after_fee_payload_uses_recent_40d_horizon() -> None:
-    daily_path = [0.0] * 20 + [0.01] * 20 + [0.02] * 20
-    payload = _build_rolling_20d_profitability_after_fee_payload(
-        metrics_list=[{"daily_profitability_after_fee_path": daily_path}]
-    )
-
-    assert payload["window_days"] == 20
-    assert payload["recent_horizon_window_days"] == 40
-    assert payload["sample_count"] == 21
-    assert payload["p50"] == pytest.approx(0.00990099009900991)
-    assert payload["p75"] == pytest.approx(0.00990099009900991)
-
-
-def test_normalize_rolling_20d_profitability_after_fee_summary_recomputes_legacy_long_horizon_payload() -> None:
-    legacy_summary = {
-        "rolling_20d_profitability_after_fee": {
-            "window_days": 20,
-            "sample_count": 41,
-            "p50": 0.0,
-            "source": "episode_metrics.daily_profitability_after_fee_path",
-            "status": "ready",
-        },
-        "rolling_20d_profitability_after_fee_p50": 0.0,
-        "episode_metrics": [
-            {
-                "daily_profitability_after_fee_path": [0.0] * 20 + [0.01] * 20 + [0.02] * 20,
-            }
-        ],
-    }
-
-    normalized = _normalize_rolling_20d_profitability_after_fee_summary(summary=legacy_summary)
-
-    payload = normalized.get("rolling_20d_profitability_after_fee")
-    assert isinstance(payload, dict)
-    assert payload["recent_horizon_window_days"] == 40
-    assert payload["sample_count"] == 21
-    assert normalized["rolling_20d_profitability_after_fee_p50"] == pytest.approx(0.00990099009900991)
-    assert normalized["rolling_20d_profitability_after_fee_source"] == "episode_metrics.daily_profitability_after_fee_path"
-
-
-def test_hydrate_incumbent_candidate_recomputes_recent_40d_p50_from_eval_metrics() -> None:
-    manifest: dict[str, object] = {
-        "metrics": {
-            "compare": {
-                "challenger_summary": {
-                    "rolling_20d_profitability_after_fee": {
-                        "window_days": 20,
-                        "sample_count": 41,
-                        "p50": 0.0,
-                        "source": "episode_metrics.daily_profitability_after_fee_path",
-                        "status": "ready",
-                    },
-                    "rolling_20d_profitability_after_fee_p50": 0.0,
-                }
-            },
-            "eval": {
-                "episode_metrics": [
-                    {
-                        "daily_profitability_after_fee_path": [0.0] * 20 + [0.01] * 20 + [0.02] * 20,
-                    }
-                ]
-            },
-        }
-    }
-
-    def _read_manifest(path: str | Path) -> dict[str, object] | None:
-        _ = path
-        return manifest
-
-    hydrated = _hydrate_incumbent_candidate(
-        {
-            "artifact_id": "rl_explorer_legacy",
-            "manifest_path": "ignored.json",
-            "summary": {
-                "rolling_20d_profitability_after_fee": {
-                    "window_days": 20,
-                    "sample_count": 41,
-                    "p50": 0.0,
-                    "source": "episode_metrics.daily_profitability_after_fee_path",
-                    "status": "ready",
-                },
-                "rolling_20d_profitability_after_fee_p50": 0.0,
-            },
-        },
-        read_json_dict_fn=_read_manifest,
-        diagnostic_exceptions=(),
-    )
-
-    assert hydrated is not None
-    summary = hydrated.get("summary")
-    assert isinstance(summary, dict)
-    payload = summary.get("rolling_20d_profitability_after_fee")
-    assert isinstance(payload, dict)
-    assert payload["recent_horizon_window_days"] == 40
-    assert payload["sample_count"] == 21
-    assert summary.get("rolling_20d_profitability_after_fee_p50") == pytest.approx(0.00990099009900991)
-
-
-def test_build_post_eval_gate_and_compare_payloads_includes_recent_horizon_fields() -> None:
+def test_build_post_eval_gate_and_compare_payloads_includes_recent_profitability_fields() -> None:
     (
         quality_passed,
         quality_reasons,
@@ -1197,12 +1038,11 @@ def test_build_post_eval_gate_and_compare_payloads_includes_recent_horizon_field
     assert challenger_compare_summary["approx_window_profitability_after_fee_20d"] is None
     assert challenger_compare_summary["approx_window_profitability_after_fee_20d_window_min_days"] == 18
     assert challenger_compare_summary["approx_window_profitability_after_fee_20d_window_max_days"] == 22
-    assert challenger_compare_summary["rolling_20d_profitability_after_fee"] == {}
+    assert "rolling_20d_profitability_after_fee" not in challenger_compare_summary
     assert challenger_compare_summary["position_holding_days"] == {}
     assert challenger_compare_summary["trader_window_band_eval_summaries"] == {}
     assert "avg_monthly_return_20d" not in challenger_compare_summary
     assert "long_horizon_window_days" not in challenger_compare_summary
-    assert challenger_compare_summary["recent_horizon_window_days"] == 40
     assert challenger_compare_summary["recent_compare_status"] == "ready"
     trader_window_summaries = _as_object_dict(challenger_compare_summary.get("trader_window_eval_summaries"))
     window_10d = _as_object_dict(trader_window_summaries.get("window_10d"))
@@ -1306,7 +1146,7 @@ def test_build_post_eval_gate_and_compare_payloads_propagates_trader_type_and_wi
     assert "eval_profitability_after_fee_20d_equivalent_base_trading_days" not in challenger_compare_summary
     assert "fixed_window_profitability_after_fee_20d" not in challenger_compare_summary
     assert "fixed_window_profitability_after_fee_20d_window_days" not in challenger_compare_summary
-    assert challenger_compare_summary["rolling_20d_profitability_after_fee"] == {}
+    assert "rolling_20d_profitability_after_fee" not in challenger_compare_summary
     assert challenger_compare_summary["position_holding_days"] == {}
     assert challenger_compare_summary["trader_window_band_eval_summaries"] == {}
     assert "avg_monthly_return_20d" not in challenger_compare_summary
@@ -1491,7 +1331,7 @@ def test_build_post_eval_gate_and_compare_payloads_band_summary_uses_after_fee_a
     )
 
 
-def test_build_post_eval_gate_and_compare_payloads_populates_rolling20_and_holding_days_from_episode_metrics() -> None:
+def test_build_post_eval_gate_and_compare_payloads_populates_holding_days_from_episode_metrics() -> None:
     (
         _quality_passed,
         _quality_reasons,
@@ -1563,11 +1403,7 @@ def test_build_post_eval_gate_and_compare_payloads_populates_rolling20_and_holdi
         },
     )
 
-    rolling20 = _as_object_dict(challenger_compare_summary.get("rolling_20d_profitability_after_fee"))
-    assert rolling20.get("status") == "ready"
-    assert rolling20.get("window_days") == 20
-    assert _as_int(rolling20.get("sample_count")) == 9
-    assert rolling20.get("source") == "episode_metrics.daily_profitability_after_fee_path"
+    assert "rolling_20d_profitability_after_fee" not in challenger_compare_summary
     holding_days = _as_object_dict(challenger_compare_summary.get("position_holding_days"))
     assert holding_days.get("status") == "ready"
     assert _as_int(holding_days.get("sample_count")) == 2
