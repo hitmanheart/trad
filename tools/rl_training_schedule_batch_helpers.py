@@ -591,9 +591,13 @@ def _build_relative_cross_seed_prior(*, result: dict[str, Any]) -> dict[str, Any
     binding: dict[str, Any] = dict(raw_binding) if isinstance(raw_binding, dict) else {}
     raw_promotion = result.get("promotion_decision")
     promotion: dict[str, Any] = dict(raw_promotion) if isinstance(raw_promotion, dict) else {}
-    raw_summary = promotion.get("challenger_compare_summary")
+    raw_summary = metadata.get("compare_summary")
     summary: dict[str, Any] = dict(raw_summary) if isinstance(raw_summary, dict) else {}
-    if not manifest_path or not promotion or not summary:
+    raw_policy_raw_compare = promotion.get("policy_raw_compare")
+    policy_raw_compare: dict[str, Any] = (
+        dict(raw_policy_raw_compare) if isinstance(raw_policy_raw_compare, dict) else {}
+    )
+    if not manifest_path or not promotion or not summary or not policy_raw_compare:
         return {}
     identity = {
         "trader_type": str(result.get("trader_type") or metadata.get("trader_type") or ""),
@@ -620,20 +624,16 @@ def _build_relative_cross_seed_prior(*, result: dict[str, Any]) -> dict[str, Any
         for key in ("trader_type", "as_of_date", "repeat_group_id", "candidate_snapshot_path", "candidate_snapshot_as_of_date", "incumbent_artifact_id")
     ):
         return {}
-    raw_incumbent_summary = promotion.get("incumbent_compare_summary")
-    incumbent_summary = dict(raw_incumbent_summary) if isinstance(raw_incumbent_summary, dict) else {}
-    raw_model_gate_breakdown = promotion.get("model_gate_metric_breakdown")
-    model_gate_breakdown = dict(raw_model_gate_breakdown) if isinstance(raw_model_gate_breakdown, dict) else {}
     return {
-        "provenance": "batch_formal_repeat_result_v1",
+        "provenance": "batch_policy_raw_repeat_result_v2",
         "run_id": str(result.get("run_id") or ""),
         "artifact_id": str(result.get("artifact_id") or ""),
         "manifest_path": manifest_path,
         "identity": identity,
         "challenger_compare_summary": dict(summary),
+        "policy_raw_compare": dict(policy_raw_compare),
         "promotion_decision": {
-            "incumbent_compare_summary": incumbent_summary,
-            "model_gate_metric_breakdown": model_gate_breakdown,
+            "policy_raw_compare": dict(policy_raw_compare),
         },
     }
 
@@ -650,50 +650,13 @@ def _primary_formal_repeat_preliminary_passed(*, result: dict[str, Any]) -> bool
         return False
     raw_promotion = result.get("promotion_decision")
     promotion: dict[str, Any] = dict(raw_promotion) if isinstance(raw_promotion, dict) else {}
-    raw_summary = promotion.get("challenger_compare_summary")
-    summary: dict[str, Any] = dict(raw_summary) if isinstance(raw_summary, dict) else {}
-    raw_breakdown = promotion.get("model_gate_metric_breakdown")
-    breakdown: dict[str, Any] = dict(raw_breakdown) if isinstance(raw_breakdown, dict) else {}
-    raw_deltas = breakdown.get("deltas")
-    deltas: dict[str, Any] = dict(raw_deltas) if isinstance(raw_deltas, dict) else {}
-    raw_drawdown_gate = breakdown.get("max_drawdown_gate")
-    drawdown_gate: dict[str, Any] = dict(raw_drawdown_gate) if isinstance(raw_drawdown_gate, dict) else {}
-    raw_formal = summary.get("formal_reference_eval")
-    formal: dict[str, Any] = dict(raw_formal) if isinstance(raw_formal, dict) else {}
-    raw_fairness = formal.get("fairness_window_qualification")
-    fairness: dict[str, Any] = dict(raw_fairness) if isinstance(raw_fairness, dict) else {}
-    raw_temporal = fairness.get("temporal_oos_qualification")
-    temporal: dict[str, Any] = dict(raw_temporal) if isinstance(raw_temporal, dict) else {}
-    raw_failures = breakdown.get("hard_failures")
-    failures = [str(item) for item in raw_failures] if isinstance(raw_failures, list) else []
-    try:
-        rolling_delta = float(deltas.get("rolling_20d_profitability_after_fee"))
-        total_return_delta = float(deltas.get("profitability_after_fee"))
-    except (TypeError, ValueError):
-        return False
-    standard_formal_ready = bool(
-        summary.get("quality_gate_passed") is True
-        and summary.get("evidence_gate_passed") is True
-        and not failures
-    )
-    temporal_status = str(fairness.get("temporal_oos_status") or temporal.get("status") or "")
-    overlap_only_failures = {
-        "challenger_compare_summary_not_ready",
-        "challenger_quality_gate_failed",
-        "challenger_evidence_gate_failed",
-    }
-    research_overlap_ready = bool(
-        temporal_status == "research_current_overlap"
-        and fairness.get("can_be_used_for_replace_decision") is False
-        and set(failures).issubset(overlap_only_failures)
+    raw_policy_raw_compare = promotion.get("policy_raw_compare")
+    policy_raw_compare = (
+        dict(raw_policy_raw_compare) if isinstance(raw_policy_raw_compare, dict) else {}
     )
     return bool(
-        (standard_formal_ready or research_overlap_ready)
-        and str(summary.get("effective_25d_evidence_status") or "") == "ok"
-        and str(formal.get("status") or "") == "executed"
-        and rolling_delta >= 0.0
-        and total_return_delta >= 0.0
-        and drawdown_gate.get("passed") is True
+        str(policy_raw_compare.get("status") or "") == "ready"
+        and str(policy_raw_compare.get("winner") or "") == "challenger"
     )
 
 

@@ -313,8 +313,8 @@ def _rehydrate_result_from_manifest(result: Mapping[str, object] | None) -> Json
         evidence_gate = _dict_at(manifest_metrics, "evidence_gate")
         if isinstance(evidence_gate, dict):
             payload["evidence_gate"] = dict(evidence_gate)
-    if isinstance(metadata.get("formal_reference_eval"), dict):
-        payload["formal_reference_eval"] = _dict_at(metadata, "formal_reference_eval")
+    if isinstance(metadata.get("policy_raw_compare"), dict):
+        payload["policy_raw_compare"] = _dict_at(metadata, "policy_raw_compare")
     if isinstance(metadata.get("evaluation_alignment_review"), dict):
         payload["evaluation_alignment_review"] = _dict_at(metadata, "evaluation_alignment_review")
     return payload
