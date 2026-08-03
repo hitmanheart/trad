@@ -1332,6 +1332,41 @@ def _apply_temporal_oos_qualification(
         "compare_window_end": window_end_text,
         "facts_only": True,
     }
+    try:
+        training_as_of = date.fromisoformat(training_as_of_text)
+        window_start = date.fromisoformat(window_start_text)
+        window_end = date.fromisoformat(window_end_text)
+        if window_end < window_start:
+            raise ValueError("compare_window_end_before_start")
+    except ValueError:
+        pass
+    else:
+        if window_start > training_as_of:
+            temporal.update(
+                {
+                    "status": "ok",
+                    "reason": "strict_post_training_window",
+                    "can_be_used_for_replace_decision": True,
+                }
+            )
+        else:
+            temporal.update(
+                {
+                    "status": "research_current_overlap",
+                    "reason": "compare_window_overlaps_challenger_training_data",
+                    "can_be_used_for_replace_decision": False,
+                }
+            )
+    out["temporal_oos_status"] = str(temporal["status"])
+    out["temporal_oos_qualification"] = temporal
+    if not bool(out.get("required_for_replace_decision")):
+        return out
+    if str(temporal.get("status") or "") == "ok":
+        return out
+    out["status"] = str(temporal["status"])
+    out["can_be_used_for_replace_decision"] = False
+    out["reason"] = str(temporal["reason"])
+    return out
 
 
 def _build_policy_raw_compare_sidecar_contract(
@@ -1371,41 +1406,6 @@ def _build_policy_raw_compare_sidecar_contract(
         "source": "research_only_policy_raw_compare_sidecar_contract",
         "evaluation_target_source": "policy_raw_seat_local",
     }
-    try:
-        training_as_of = date.fromisoformat(training_as_of_text)
-        window_start = date.fromisoformat(window_start_text)
-        window_end = date.fromisoformat(window_end_text)
-        if window_end < window_start:
-            raise ValueError("compare_window_end_before_start")
-    except ValueError:
-        pass
-    else:
-        if window_start > training_as_of:
-            temporal.update(
-                {
-                    "status": "ok",
-                    "reason": "strict_post_training_window",
-                    "can_be_used_for_replace_decision": True,
-                }
-            )
-        else:
-            temporal.update(
-                {
-                    "status": "research_current_overlap",
-                    "reason": "compare_window_overlaps_challenger_training_data",
-                    "can_be_used_for_replace_decision": False,
-                }
-            )
-    out["temporal_oos_status"] = str(temporal["status"])
-    out["temporal_oos_qualification"] = temporal
-    if not bool(out.get("required_for_replace_decision")):
-        return out
-    if str(temporal.get("status") or "") == "ok":
-        return out
-    out["status"] = str(temporal["status"])
-    out["can_be_used_for_replace_decision"] = False
-    out["reason"] = str(temporal["reason"])
-    return out
 
 
 def _build_formal_reference_compare_summary(
