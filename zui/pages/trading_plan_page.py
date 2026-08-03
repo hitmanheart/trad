@@ -94,6 +94,13 @@ def _load_workflow_plan_json_cached(path: str, mtime_ns: int, size: int) -> Json
     return _as_dict(raw) if isinstance(raw, dict) else None
 
 
+@st.cache_data(show_spinner=False, max_entries=16)
+def _load_rl_manifest_finished_at_cached(path: str, mtime_ns: int, size: int) -> str:
+    del mtime_ns, size
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    return str(raw.get("finished_at_utc") or "").strip() if isinstance(raw, dict) else ""
+
+
 def _as_dict_rows(value: object) -> JsonRows:
     return [_as_dict(item) for item in _as_list(value) if isinstance(item, dict)]
 
@@ -686,13 +693,71 @@ def _humanize_arbitration_reason(value: object) -> str:
     return mapping.get(key, _display_text_or_dash(value))
 
 
+def _resolve_local_artifact_path(value: object) -> Path | None:
+    path_text = str(value or "").strip().replace("\\", "/")
+    if not path_text:
+        return None
+    direct = Path(path_text)
+    if direct.exists():
+        return direct
+    if path_text.startswith("/app/"):
+        repository_relative = Path(path_text.removeprefix("/app/"))
+        if repository_relative.exists():
+            return repository_relative
+    return None
+
+
+def _format_beijing_datetime(value: object) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return "-"
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=ZoneInfo("UTC"))
+        return parsed.astimezone(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M")
+    except (TypeError, ValueError, OverflowError):
+        return "-"
+
+
+def _load_current_rl_champion_promotion_times(
+    *,
+    registry_path: Path = Path("runtime_data") / "trader_rl_incumbent_registry.json",
+) -> dict[str, str]:
+    """Resolve capability-promotion time without mistaking migration/recovery time for it."""
+    registry = _try_read_json_dict(registry_path)
+    incumbents = _as_dict((registry or {}).get("incumbents"))
+    promotion_times: dict[str, str] = {}
+    for trader in _EXPECTED_TRADER_TYPES:
+        entry = _as_dict(incumbents.get(trader))
+        migration = _as_dict(entry.get("deterministic_observation_migration"))
+        manifest_path = _resolve_local_artifact_path(
+            migration.get("source_manifest_path") or entry.get("manifest_path")
+        )
+        finished_at = ""
+        if manifest_path is not None:
+            try:
+                stat = manifest_path.stat()
+                finished_at = _load_rl_manifest_finished_at_cached(
+                    str(manifest_path),
+                    stat.st_mtime_ns,
+                    stat.st_size,
+                )
+            except (OSError, RuntimeError, TypeError, ValueError, json.JSONDecodeError):
+                finished_at = ""
+        promotion_times[trader] = _format_beijing_datetime(finished_at)
+    return promotion_times
+
+
 def _build_trader_weight_rows(
     weights_raw: JsonDict,
     *,
     performance_by_trader: JsonDict | None = None,
     performance_unavailable_reason: str = "",
+    champion_promotion_times: dict[str, str] | None = None,
 ) -> JsonRows:
     performance = performance_by_trader if isinstance(performance_by_trader, dict) else {}
+    promotion_times = champion_promotion_times or {}
     unavailable_hint = {
         "research_fair25d_current_incumbents_fingerprint_mismatch": ("当前冠军已变化，等待fair25d重建"),
         "research_fair25d_current_incumbents_fingerprint_unavailable": ("当前冠军指纹不可用，等待fair25d重建"),
@@ -707,6 +772,7 @@ def _build_trader_weight_rows(
             "Trader": _humanize_trader_label(trader),
             "权重": _format_ratio_metric(weight),
             "原始值": round(float(weight), 6) if weight is not None else None,
+            "当前冠军晋级时间": str(promotion_times.get(trader) or "-"),
         }
         perf = _as_dict(performance.get(trader))
         if perf:
@@ -747,7 +813,7 @@ def _build_trader_weight_rows(
                         "选股可执行机会边界(风格期·5万)": selector_opportunity_label,
                         "RL槽位可执行机会边界(风格期·5万)": rl_reachable_opportunity_label,
                         "RL槽位机会覆盖": "-",
-                        "RL选股捕获": "-",
+                        "RL入选固定持有收益": "-",
                         "训练提醒": "证据不足：暂不判断",
                     }
                 )
@@ -758,7 +824,6 @@ def _build_trader_weight_rows(
             win_rate = _to_float_or_none(perf.get("win_rate"))
             trade_count = _to_float_or_none(perf.get("trade_count"))
             projection_capture = _to_float_or_none(perf.get("projection_capture_rate"))
-            rl_selection_capture = _to_float_or_none(perf.get("rl_selection_capture_rate"))
             benchmark_return = _to_float_or_none(perf.get("benchmark_total_return"))
             average_exposure = _to_float_or_none(perf.get("average_target_exposure"))
             formal_exposure_adjusted_benchmark = float(benchmark_return) * float(average_exposure) if benchmark_return is not None and average_exposure is not None else None
@@ -779,7 +844,7 @@ def _build_trader_weight_rows(
             elif rl_selected_fixed_hold_return is None:
                 training_reminder = "证据不足：缺少同窗入选归因"
             elif rl_selected_fixed_hold_return <= 0.0:
-                training_reminder = "RL入选/入场需要优化：可达机会未被捕获"
+                training_reminder = "归因待确认：固定持有为负，需比较同窗市场"
             elif projection_capture is None or projection_capture < 0.50:
                 training_reminder = "机会覆盖差异：先核验selector排序与槽位容量"
             elif total_return is None or total_return <= max(0.0, float(formal_exposure_adjusted_benchmark or 0.0)):
@@ -797,7 +862,7 @@ def _build_trader_weight_rows(
                     "选股可执行机会边界(风格期·5万)": selector_opportunity_label,
                     "RL槽位可执行机会边界(风格期·5万)": rl_reachable_opportunity_label,
                     "RL槽位机会覆盖": _format_ratio_metric(projection_capture),
-                    "RL选股捕获": _format_ratio_metric(rl_selection_capture),
+                    "RL入选固定持有收益": _format_ratio_metric(rl_selected_fixed_hold_return),
                     "训练提醒": training_reminder,
                 }
             )
@@ -813,7 +878,7 @@ def _build_trader_weight_rows(
                     "选股可执行机会边界(风格期·5万)": "-",
                     "RL槽位可执行机会边界(风格期·5万)": "-",
                     "RL槽位机会覆盖": "-",
-                    "RL选股捕获": "-",
+                    "RL入选固定持有收益": "-",
                     "训练提醒": "证据不可用：暂不判断",
                 }
             )
@@ -1042,12 +1107,14 @@ def _load_latest_arbitration_weight_snapshot() -> JsonDict:
     fair25d = _load_current_champion_fair25d_performance(as_of_date=str(payload.get("as_of_date") or payload.get("window_end") or ""))
     performance_by_trader = _as_dict(fair25d.get("by_trader"))
     performance_unavailable_reason = str(fair25d.get("reason") or "") if str(fair25d.get("status") or "") != "ok" else ""
+    champion_promotion_times = _load_current_rl_champion_promotion_times()
     return {
         "weights": weights,
         "rows": _build_trader_weight_rows(
             weights,
             performance_by_trader=performance_by_trader,
             performance_unavailable_reason=performance_unavailable_reason,
+            champion_promotion_times=champion_promotion_times,
         ),
         "mode": str(payload.get("mode") or ""),
         "mode_label": _humanize_team_weight_source_mode(payload.get("mode")),
@@ -2735,8 +2802,11 @@ class TradingPlanPage(ZBasePage):
                 "独立5万元标准席位、正式单票/总敞口/一手/费用约束，以及冻结 selector"
                 "标签对应的持有期计算。RL槽位机会覆盖只描述较小槽位池覆盖了多少事后oracle机会，"
                 "低值不能单独证明投影错误或应该扩槽，必须结合rank IC、TopK和排名分段收益。"
-                "RL选股捕获"
-                "用于识别正式RL serving的正目标股票是否选中了可达机会。"
+                "RL入选固定持有收益用于展示正式RL serving正目标股票按同一风格期"
+                "固定持有后的费后结果，可直接与旁边的RL槽位可执行机会边界比较。"
+                "绝对收益为负不能单独判断选股或RL需要优化；只有在同日、同持有期、"
+                "同可交易范围下弱于市场/候选池基准，才支持对应优化结论。"
+                "当前冠军晋级时间追溯能力冠军的原始训练manifest；V11等价迁移或恢复时间不冒充晋级时间。"
                 "该边界不读取生产动态权重，也不证明当时能够"
                 "识别赢家，也不代表RL可学习收益。训练提醒只做选股、候选投影、"
                 "候选排序/RL入场或持有/下游分流，"

@@ -31,6 +31,12 @@
 
 ## 2）稳定方法规则
 
+- 规则 0：先证实 RL policy RAW 动态策略变强，再独立验证 formal 生产可用性。
+  - RAW 比较固定 selector、窗口、真实行情、费用/滑点和账户约束，只比较模型原始目标仓位/动作轨迹的收益、回撤、风险调整收益、换手和持有行为。
+  - paired RAW 是模型冠军晋级依据；formal 不参与模型强弱判定，只检查生产接线安全，并把 `RAW -> formal` 的变化归因给 sizing、Team Gate、risk、执行或资金映射。
+  - RAW 胜、formal 收益弱时仍晋级模型；formal 只有出现资金、订单、仓位、数据契约或执行安全异常时才阻止生产接线，且不得否认 RAW 冠军身份。
+  - 固定持有后验只回答“选中了什么”，本地学习意图影子只回答独立 producer 的行为；二者都不是动态 policy RAW。
+
 - 规则 1：研究阶段先追“可晋级 challenger”，不是先追某个绝对收益数字。
   - 关键问题是：在同窗、同语义、相对 incumbent 下，是否已经出现结构性更优 challenger。
 - 规则 2：所有赚钱对比必须同窗。
@@ -211,6 +217,8 @@
 - 2026-08-02 explorer 最新数据普通续训关闭：`rl_explorer_20260802_130849_747` 不改正式 `explorer_reward_regression_v1_2`、PPO、v11、8槽、费用、风控或持仓目标，只复用 `2026-07-31` current explorer selector 的19只冻结股票，以 seed `14278` continuation `220k+200k` 验证“旧冠军只需适应最新市场”。训练侧费后约 `-0.81%`、rolling20 p50 `-0.51%`、RAR `-1.10`、MDD `-1.42%`，quality gate 失败，因此不启动 seed2、不写 registry、不原样增加预算。formal sidecar 首次被 `formal_current_selector_snapshot_rebuild_incomplete` 阻断，根因是混合 selector registry 顶层聚合版本已随 trend 更新到7月31日，而 explorer 实际模型仍为7月20日；26日快照内 explorer `diagnostics.model_path` 始终一致。validator 已改为单 trader 优先核验既有席位模型路径、路径缺失才回退顶层版本，并保持任一日模型漂移 fail-closed；Docker 相关测试与真实26日 no-write 身份校验通过。原 run 保留当时 blocked 审计，不伪造补写 formal 结果。
 - 2026-08-02 explorer continuation 恢复对照补证：独立 recovery attempt 复用同一 `2026-06-29` 至 `2026-07-31` 计划窗、6月26日 preroll、20万元 equal-seat 账户、selector digest `e1e11de9f0b03cae` 与账户 digest `5e6ed3ef690249cf`，双方 coverage=1.0。恢复过程进一步发现计划身份门仍把混合 registry 顶层聚合 selector 版本当成所有席位身份，且嵌套 recovery 曾错误按输出目录反推 challenger manifest；现已统一为分席 `diagnostics.model_path` 优先、聚合版本仅作旧快照 fallback，并固定引用原训练 run manifest。真实52日计划 no-write 身份复核双方四席均通过。challenger/incumbent 的 rolling20 p50 约 `-1.98%/-0.91%`、25d 费后收益 `-2.27%/-0.77%`、RAR `-4.95/-4.30`、MDD `-2.84%/-1.02%`；候选交易更多、平均投入更高但收益和风险全面退化。身份修复不改变计划或收益，因此不为同一失败方向重复重放、不启动 seed2；“新池后仅普通 continuation”假设关闭。
 - 2026-08-02 explorer 槽位敏感性诊断：同一 `2026-06-29` 至 `2026-07-31` 冻结 selector、当前冠军、20万元 equal-seat 滚动账户及同一 8 只 active symbols，仅反转槽位顺序时，约 `8.5%` 的股票日发生买入/观望翻转，原始目标仓位绝对差 P95 约 `0.664`、最大 `1.0`，证明 MLP 未充分学到排列一致性。正式端 8 个循环排列平均的 no-write 候选反而使 rolling20 p50 约从 `-0.04%` 退化到 `-0.16%`、25d 从 `-0.23%` 退化到 `-0.25%`、Sharpe 从 `-2.42` 退化到 `-5.54`，仅 MDD 从约 `-0.29%` 小幅改善到 `-0.26%`；因此 serving ensemble 方向关闭，不进入正式代码。下一单变量候选只允许训练侧 `active_symbol_permutation_policy=step_cyclic_v1`，正式 serving 仍单次推理；先做单 seed discovery，未改善即关闭。
+- 2026-08-02 最新同源可学习性与执行归因：以 `2026-06-29` 至 `2026-07-31`、fingerprint `2f96765b0bf2390f` 的冻结 selector、正式计划和各席真实标签时域重算，selector 分数与成熟后验的逐日日内 Spearman 均值为 stable H12 `+0.108`、trend H10 `+0.136`、opportunistic H5 `+0.009`、explorer H5 `-0.140`；8槽顺序对应值为 `+0.163/-0.053/-0.077/-0.066`，RL 目标仓位对应值为 `+0.180/+0.199/-0.029/-0.127`。因此事后机会边界为正不等于赢家可学习，尤其 opportunistic/explorer 不能把 oracle 差额全部归因给 RL，也不支持直接新增 selector 分数或排名 observation。对同一100份计划使用现有 evaluator `write=False` 比较 `signals_target_position_v1` 与正式订单重放，25d 收益差异仅约 stable `+0.31pct`、trend `-0.03pct`、opportunistic `+0.01pct`、explorer `0.00pct`；当前不存在四席普遍性的下游执行压制。后续不得以旧 RAW/formal 长窗结论直接弱化下游，也不得据当前 oracle 边界盲训；先形成能解释 selector 排序可学习性或 RL 种子方差的单变量机制假设。
+- 2026-08-02 RL serving 现金预缩放连续账户消融：复用同一 `2026-06-29` 至 `2026-07-31` selector、四席 V11 冠军、20万元 equal-seat 连续账户、正式 order builder、T+1 open、费用和滑点，只在隔离进程关闭 `_derive_seat_buy_delta_scale`，其余资金硬约束保留。正式/候选25d收益为 stable `+0.97%/+1.17%`、trend `-0.55%/-4.18%`、opportunistic `-1.01%/-3.09%`、explorer `-0.23%/-0.65%`；stable 候选虽多赚约 `0.20pct`，MDD 却从 `-0.30%` 恶化到 `-1.87%`、Sharpe 从 `4.32` 降到 `2.07`。候选连续账户最低现金约 `3.19万元`，说明结果不是透支伪收益；trend 另增至28笔拒单。结论：预缩放不是可直接删除的重复限制，它对三席收益和 stable 风险调整表现均有正价值；关闭预缩放方向冻结，不改正式逻辑。若未来研究资金压制，只允许提出不同的单变量分配机制并继续保留 seat cap、现金、order builder 和连续账户语义。
 - 2026-07-27 本地意图影子语义收口：唯一入口改为 `run_fair25d_local_intent_shadow_attribution.py`，读取 `learning_intent_independent_producer_shadow_v1` 的 `local_*` 字段；当前正式计划仍由 `trader_rl_incumbent_serving` 产生，二者可出现动作方向不同。因此该对照只用于影子行为观察，禁止简称为 RAW，禁止解释为 RL 原始动作、正式下游损耗、放松风控或晋级证据。旧 RAW/formal 包装、direct 长窗、独立 smoke/analysis 入口与误导性产物均退役。后续若要归因 RL 到正式链的变化，必须从同一 RL action / target 的正式前后字段构造对照，且保持冻结席位上限。
 
 ### 5.3 explorer
@@ -237,6 +245,7 @@
   - after-fee 与 rolling20 更容易转正
 - 经验含义：
 - explorer 的进步通常先来自 execution / fill 友好的研究结构，而不是先来自 holding 修形。
+- 2026-08-02 槽位轮换反证：`step_cyclic_v1` 在同一 `2026-07-31` selector、V11、seed1 和 `220k+200k` 下，paired formal-current 的 rolling20 p50、25d、MDD、费用和交易数全部弱于 incumbent。它把 selector 排名顺序当成可随意轮换的位置，实际抹掉了前排优先信息；该方向关闭，不做 seed2、不晋级、不原样增加预算，serving 保持原顺序单次推理。
 - 当前数据复核补充：若 explorer 的每日候选池本身 20d 中位收益偏弱，下一轮优先修候选池 / LGBM 标签语义，而不是只加 RL timesteps；默认应从宽泛 `structural_repair_v1` 收窄到 `explorer_repair_horizon_confirmation_v1` 这类强修复确认语义。
 - 2026-07-03 上帝视角复盘补充：2026-05-22 至 2026-06-26 同窗内，explorer selector 前排后验收益显著弱于 trend/opportunistic，10d p50 约 `-2.25%`、20d p50 约 `-2.90%`，且 top5 的 10d p50 约 `-4.39%`，反而弱于低排名组。该证据支持“explorer 当前主要 blocker 是候选池 / LGBM 个性标签语义或排序方向，而不是单纯 RL timesteps 不足”；正式 adopt 前仍只能用 `explorer_repair_horizon_confirmation_v1` 候选池做隔离 fixed-pool RL 验证，不得把 research selector 直接写 current。
 - 2026-07-21 复核补充：当前 registry explorer current 仍可读到 `structural_repair_v1`，与强修复确认目标口径不一致。`pair_20260716_explorer_horizon_label_current_asof20260715` 的 baseline 与 candidate 最终标签语义相同，不能作为 `explorer_label_only_delta` 正向证据；后续 paired-control 必须显式核验最终 label family、industry neutral、epsilon、tail threshold 的有效差异。未形成真实标签 A/B 前，不得 adopt，也不得据此启动 explorer RL challenger。

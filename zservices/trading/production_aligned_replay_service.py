@@ -35,6 +35,7 @@ from zservices.trading.trading_plan_backfill_service import (
 )
 from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
+    build_executable_orders_from_signals,
     generate_trading_plan_for_date,
     try_build_trading_plan_generation_config_from_ssot,
 )
@@ -84,6 +85,7 @@ SUPPORTED_ALIGNMENT_MODES = {
     "research-compare",
 }
 SUPPORTED_EVALUATION_SEAT_ALLOCATION_MODES = {"production", "equal_seat"}
+SUPPORTED_EVALUATION_TARGET_SOURCES = {"formal_current", "policy_raw_seat_local"}
 
 
 def _utc_now_iso() -> str:
@@ -255,6 +257,136 @@ def _normalize_evaluation_seat_allocation_mode(raw: str | None) -> str:
     return text
 
 
+def _normalize_evaluation_target_source(raw: str | None) -> str:
+    text = str(raw or "formal_current").strip().lower()
+    if text not in SUPPORTED_EVALUATION_TARGET_SOURCES:
+        raise ValueError(f"unsupported_evaluation_target_source:{text}")
+    return text
+
+
+def _extract_policy_raw_seat_snapshot(plan_payload: Mapping[str, object]) -> JsonDict:
+    plan_inputs = _dict_value_or_empty(plan_payload, "plan_inputs")
+    default_inputs = _dict_value_or_empty(plan_inputs, "default")
+    portfolio_context = _dict_value_or_empty(default_inputs, "portfolio_context")
+    return _dict_value_or_empty(portfolio_context, "seat_state_snapshot")
+
+
+def _build_policy_raw_signals(
+    *,
+    plan_payload: Mapping[str, object],
+    trader_type: str,
+) -> tuple[dict[str, JsonDict], dict[str, float]]:
+    raw_signals = plan_payload.get("signals")
+    signal_rows = raw_signals if isinstance(raw_signals, list) else []
+    signals: dict[str, JsonDict] = {}
+    shares_by_symbol: dict[str, float] = {}
+    for item in signal_rows:
+        if not isinstance(item, Mapping):
+            continue
+        row = dict(item)
+        symbol = str(row.get("symbol") or "").strip()
+        raw_target = _float_or_none(row.get("rl_target_position_seat_local"))
+        account_scale = _float_or_none(row.get("seat_to_account_position_scale"))
+        if not symbol or raw_target is None or account_scale is None or not 0.0 < account_scale <= 1.0:
+            continue
+        current_symbol_position = _dict_value_or_empty(row, "current_symbol_position")
+        current_shares = _float_or_none(current_symbol_position.get("shares_total"))
+        if current_shares is not None and current_shares > 0.0:
+            shares_by_symbol[symbol] = float(current_shares)
+        row["target_position"] = float(max(0.0, min(1.0, raw_target)) * account_scale)
+        row["target_position_semantic"] = "policy_raw_seat_local_scaled_to_account_for_execution_v1"
+        row["target_position_role"] = "paired_policy_raw_fair25d_execution_only"
+        row["owner_trader"] = str(row.get("owner_trader") or trader_type)
+        row["seat_id"] = str(row.get("seat_id") or trader_type)
+        row["policy_scope"] = "seat"
+        signals[symbol] = row
+    return signals, shares_by_symbol
+
+
+def _replace_generated_plan_orders_with_policy_raw(
+    *,
+    plan_path: Path,
+    trader_type: str,
+    as_of_date: str,
+    account_config: Mapping[str, object],
+    generation_config: TradingPlanGenerationConfig,
+) -> JsonDict:
+    payload = _read_json_dict(plan_path)
+    signals, shares_by_symbol = _build_policy_raw_signals(
+        plan_payload=payload,
+        trader_type=str(trader_type),
+    )
+    if not signals:
+        raise ValueError(f"policy_raw_signals_missing:{trader_type}:{as_of_date}")
+    raw_order_config = replace(
+        generation_config,
+        max_position_size=1.0,
+        max_orders_per_trader=max(8, int(generation_config.max_orders_per_trader)),
+        max_orders_per_trader_cap=max(8, int(generation_config.max_orders_per_trader_cap)),
+        rebalance_scheduler_mode_requested_override="off",
+        rebalance_scheduler_apply_mode_requested_override="shadow",
+    )
+    orders, order_diagnostics = build_executable_orders_from_signals(
+        as_of_date=str(as_of_date),
+        cfg=raw_order_config,
+        portfolio={
+            "total_value": account_config.get("total_value"),
+            "cash": account_config.get("cash"),
+        },
+        shares_by_symbol=shares_by_symbol,
+        signals=signals,
+        seat_state_snapshot=_extract_policy_raw_seat_snapshot(payload),
+        risk_hard_limits=None,
+        enable_rebalance=False,
+    )
+    trading_plan = _dict_value_or_empty(payload, "trading_plan")
+    trading_plan["orders"] = [dict(row) for row in orders]
+    trading_plan["status"] = "success" if orders else "no_orders"
+    trading_plan["source"] = "policy_raw_signal_converter_v1"
+    payload["trading_plan"] = trading_plan
+    payload["signals"] = [dict(row) for row in signals.values()]
+    plan_metadata = _dict_value_or_empty(payload, "plan_metadata")
+    plan_metadata["evaluation_target_source"] = "policy_raw_seat_local"
+    plan_metadata["evaluation_target_semantics"] = (
+        "rl_target_position_seat_local_before_budget_sizing_arbitration_and_scheduler"
+    )
+    payload["plan_metadata"] = plan_metadata
+    diagnostics = _dict_value_or_empty(payload, "diagnostics")
+    diagnostics["policy_raw_order_adapter"] = {
+        "status": "ok",
+        "source_field": "rl_target_position_seat_local",
+        "account_scale_field": "seat_to_account_position_scale",
+        "signal_count": int(len(signals)),
+        "order_count": int(len(orders)),
+        "excluded_layers": [
+            "position_sizing",
+            "strategy_arbitration",
+            "team_gate",
+            "rebalance_scheduler",
+            "formal_risk_target_transform",
+        ],
+        "retained_execution_constraints": [
+            "cash",
+            "a_share_lot_size",
+            "t_plus_one",
+            "commission",
+            "slippage",
+        ],
+        "order_builder": dict(order_diagnostics),
+        "facts_only": True,
+    }
+    payload["diagnostics"] = diagnostics
+    _safe_write_json(plan_path, payload)
+    return {
+        "status": "ok",
+        "trader_type": str(trader_type),
+        "plan_path": str(plan_path).replace("\\", "/"),
+        "signal_count": int(len(signals)),
+        "order_count": int(len(orders)),
+        "facts_only": True,
+    }
+
+
 def _extract_research_max_orders_override(
     trading_policy_override: Mapping[str, object] | None,
 ) -> int | None:
@@ -279,6 +411,7 @@ def _build_replay_plan_generation_config(
     trader_rl_serving_registry_path: str | None = None,
     trading_policy_override: Mapping[str, object] | None = None,
     evaluation_seat_allocation_mode: str = "production",
+    evaluation_target_source: str = "formal_current",
 ) -> TradingPlanGenerationConfig | None:
     try:
         cfg = try_build_trading_plan_generation_config_from_ssot()
@@ -296,12 +429,19 @@ def _build_replay_plan_generation_config(
             offline_eval_horizon = max(1, int(offline_eval_horizon_override))
         except (TypeError, ValueError, OverflowError):
             offline_eval_horizon = int(getattr(cfg, "offline_eval_horizon", 60) or 60)
+    max_orders_per_trader = (
+        int(research_max_orders_override)
+        if research_max_orders_override is not None
+        else int(getattr(cfg, "max_orders_per_trader", 3) or 3)
+    )
+    if evaluation_target_source == "policy_raw_seat_local":
+        max_orders_per_trader = max(8, max_orders_per_trader)
     return replace(
         cfg,
-        max_orders_per_trader=(
-            int(research_max_orders_override)
-            if research_max_orders_override is not None
-            else int(getattr(cfg, "max_orders_per_trader", 3) or 3)
+        max_orders_per_trader=int(max_orders_per_trader),
+        max_orders_per_trader_cap=max(
+            int(max_orders_per_trader),
+            int(getattr(cfg, "max_orders_per_trader_cap", 15) or 15),
         ),
         trader_rl_serving_registry_path=(
             str(trader_rl_serving_registry_path or getattr(cfg, "trader_rl_serving_registry_path", "")).strip()
@@ -986,6 +1126,7 @@ def build_request_fingerprint(
             request_payload.get("selector_snapshot_content_digest") or ""
         ),
         "account_seed_content_digest": str(request_payload.get("account_seed_content_digest") or ""),
+        "evaluation_target_source": str(request_payload.get("evaluation_target_source") or ""),
     }
     incumbents_digest = None
     if isinstance(current_incumbents_snapshot, Mapping) and current_incumbents_snapshot:
@@ -1367,6 +1508,7 @@ def _rebuild_all_plans_with_current_incumbents(
     offline_eval_horizon_override: int | None = None,
     rolling_research_seed_account_root: Path | None = None,
     evaluation_seat_allocation_mode: str = "production",
+    evaluation_target_source: str = "formal_current",
 ) -> JsonDict:
     files_written = 0
     days_with_missing_snapshot = 0
@@ -1379,12 +1521,14 @@ def _rebuild_all_plans_with_current_incumbents(
     error_samples: JsonRows = []
     rolling_account: JsonDict = {}
     rolling_execution_days: JsonRows = []
+    policy_raw_adapter_days: JsonRows = []
     replay_plan_generation_config = _build_replay_plan_generation_config(
         offline_eval_horizon_override=offline_eval_horizon_override,
         generated_plan_root=plan_root,
         trader_rl_serving_registry_path=trader_rl_serving_registry_path,
         trading_policy_override=trading_policy_override,
         evaluation_seat_allocation_mode=evaluation_seat_allocation_mode,
+        evaluation_target_source=evaluation_target_source,
     )
     offline_eval_seed = _seed_replay_offline_eval_report(
         plan_root=plan_root,
@@ -1522,6 +1666,23 @@ def _rebuild_all_plans_with_current_incumbents(
                     str(trading_policy_override_source or "") if trading_policy_override is not None else None
                 ),
             )
+            if evaluation_target_source == "policy_raw_seat_local":
+                for trader_type in trader_types:
+                    if str(trader_type) == "default":
+                        continue
+                    policy_raw_adapter_days.append(
+                        _replace_generated_plan_orders_with_policy_raw(
+                            plan_path=plan_path_for(
+                                plan_root=plan_root,
+                                as_of=day,
+                                trader_type=str(trader_type),
+                            ),
+                            trader_type=str(trader_type),
+                            as_of_date=day.isoformat(),
+                            account_config=account_config,
+                            generation_config=replay_plan_generation_config,
+                        )
+                    )
             generated_days += 1
             for trader_type in trader_types:
                 written_path = plan_path_for(plan_root=plan_root, as_of=day, trader_type=trader_type)
@@ -1576,6 +1737,8 @@ def _rebuild_all_plans_with_current_incumbents(
         "error_type_counts": dict(error_type_counts),
         "offline_eval_horizon_override": offline_eval_horizon_override,
         "evaluation_seat_allocation_mode": str(evaluation_seat_allocation_mode),
+        "evaluation_target_source": str(evaluation_target_source),
+        "policy_raw_order_adapter_days": list(policy_raw_adapter_days),
         "offline_eval_seed": dict(offline_eval_seed),
         "rolling_research_account": {
             **dict(rolling_account),
@@ -1633,6 +1796,7 @@ class ProductionAlignedReplayRequest:
     offline_eval_report_override_path: str | None = None
     offline_eval_horizon_override: int | None = None
     evaluation_seat_allocation_mode: str = "production"
+    evaluation_target_source: str = "formal_current"
     current_incumbents_snapshot_override_path: str | None = None
     trader_rl_serving_registry_override_path: str | None = None
     trajectory_output_dir: str | None = None
@@ -1651,6 +1815,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
     evaluation_seat_allocation_mode = _normalize_evaluation_seat_allocation_mode(
         request.evaluation_seat_allocation_mode
     )
+    evaluation_target_source = _normalize_evaluation_target_source(request.evaluation_target_source)
     runtime_paths = _resolve_runtime_paths(runtime_channel)
     runtime_status_path = runtime_paths["runtime_status"]
     lock_path = runtime_paths["lock"]
@@ -1688,6 +1853,12 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             raise ValueError("official_runtime_channel_cannot_use_research_equal_seat_allocation")
         if evaluation_seat_allocation_mode != "production" and alignment_mode != "formal-current":
             raise ValueError("research_equal_seat_requires_formal_current_alignment")
+        if evaluation_target_source != "formal_current" and runtime_channel == DEFAULT_RUNTIME_CHANNEL:
+            raise ValueError("official_runtime_channel_cannot_use_policy_raw_target_source")
+        if evaluation_target_source == "policy_raw_seat_local" and (
+            alignment_mode != "formal-current" or evaluation_seat_allocation_mode != "equal_seat"
+        ):
+            raise ValueError("policy_raw_target_source_requires_research_equal_seat_formal_current")
     except ValueError as exc:
         return {
             "run_id": f"production_aligned_replay_{uuid.uuid4().hex[:12]}",
@@ -1697,6 +1868,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             "alignment_mode": alignment_mode,
             "offline_eval_horizon_override": request.offline_eval_horizon_override,
             "evaluation_seat_allocation_mode": evaluation_seat_allocation_mode,
+            "evaluation_target_source": evaluation_target_source,
             "generated_at": _utc_now_iso(),
             "status": "error",
             "reason": "invalid_research_override_request",
@@ -1757,6 +1929,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
         "alignment_mode": alignment_mode,
         "offline_eval_horizon_override": request.offline_eval_horizon_override,
         "evaluation_seat_allocation_mode": evaluation_seat_allocation_mode,
+        "evaluation_target_source": evaluation_target_source,
     }
     artifacts_payload: JsonDict = {
         "runtime_status": str(runtime_status_path).replace("\\", "/"),
@@ -2060,6 +2233,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                     offline_eval_horizon_override=request.offline_eval_horizon_override,
                     rolling_research_seed_account_root=rolling_research_seed_account_root,
                     evaluation_seat_allocation_mode=evaluation_seat_allocation_mode,
+                    evaluation_target_source=evaluation_target_source,
                 )
         else:
             backfill_summary = _summarize_backfill_result(
@@ -2457,6 +2631,7 @@ def generate_production_aligned_replay_report(**kwargs: object) -> JsonDict:
         "offline_eval_report_override_path",
         "offline_eval_horizon_override",
         "evaluation_seat_allocation_mode",
+        "evaluation_target_source",
         "current_incumbents_snapshot_override_path",
         "trader_rl_serving_registry_override_path",
         "trajectory_output_dir",
@@ -2507,6 +2682,11 @@ def generate_production_aligned_replay_report(**kwargs: object) -> JsonDict:
             kwargs,
             "evaluation_seat_allocation_mode",
             "production",
+        ),
+        evaluation_target_source=_kwargs_str(
+            kwargs,
+            "evaluation_target_source",
+            "formal_current",
         ),
         current_incumbents_snapshot_override_path=_kwargs_optional_str(
             kwargs,

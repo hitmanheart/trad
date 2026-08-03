@@ -575,6 +575,115 @@ def test_formal_reference_sidecar_freezes_selector_and_incumbents_for_both_lanes
     )
 
 
+def test_rebuilt_formal_reference_selector_root_keeps_per_trader_model_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    candidate_path = tmp_path / "candidate.json"
+    model_paths = {
+        trader: f"/app/models/stock_selection_lgbm_ranker/{trader}.pkl"
+        for trader in ("stable", "trend", "opportunistic", "explorer")
+    }
+    candidate_path.write_text(
+        json.dumps(
+            {
+                "stock_selection_by_trader": {
+                    trader: {"diagnostics": {"model_path": model_path}}
+                    for trader, model_path in model_paths.items()
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_build_isolated_formal_reference_selector_snapshots",
+        lambda **_: {
+            "status": "ok",
+            "snapshot_root": str((tmp_path / "rebuilt").as_posix()),
+            "stock_selector_version_id": "selector-v1",
+            "selector_identity_scope": "trader_model_path",
+            "stock_selector_model_path": model_paths["explorer"],
+            "stock_selector_model_path_by_trader": model_paths,
+        },
+    )
+
+    result = eval_flow_helpers._resolve_formal_reference_current_selector_snapshot_root(
+        runtime_dir=tmp_path,
+        formal_candidate_snapshot_binding={
+            "status": "required",
+            "candidate_snapshot_path": str(candidate_path.as_posix()),
+            "expected_stock_selector_version_id": "selector-v1",
+            "source_snapshot_root": str((tmp_path / "missing").as_posix()),
+        },
+        trading_days=["2026-07-31"],
+        isolated_snapshot_root=tmp_path / "rebuilt",
+        trader_type="explorer",
+    )
+
+    assert result["status"] == "ok"
+    assert result["stock_selector_model_path_by_trader"] == model_paths
+
+
+def test_rebuilt_formal_reference_selector_root_blocks_non_target_model_path_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    expected_model_paths = {
+        trader: f"/app/models/stock_selection_lgbm_ranker/{trader}.pkl"
+        for trader in ("stable", "trend", "opportunistic", "explorer")
+    }
+    candidate_path = tmp_path / "candidate.json"
+    candidate_path.write_text(
+        json.dumps(
+            {
+                "stock_selection_by_trader": {
+                    trader: {"diagnostics": {"model_path": model_path}}
+                    for trader, model_path in expected_model_paths.items()
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    actual_model_paths = {
+        **expected_model_paths,
+        "trend": "/app/models/stock_selection_lgbm_ranker/trend_stale.pkl",
+    }
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_build_isolated_formal_reference_selector_snapshots",
+        lambda **_: {
+            "status": "ok",
+            "snapshot_root": str((tmp_path / "rebuilt").as_posix()),
+            "stock_selector_version_id": "selector-v1",
+            "selector_identity_scope": "trader_model_path",
+            "stock_selector_model_path": actual_model_paths["explorer"],
+            "stock_selector_model_path_by_trader": actual_model_paths,
+        },
+    )
+
+    result = eval_flow_helpers._resolve_formal_reference_current_selector_snapshot_root(
+        runtime_dir=tmp_path,
+        formal_candidate_snapshot_binding={
+            "status": "required",
+            "candidate_snapshot_path": str(candidate_path.as_posix()),
+            "expected_stock_selector_version_id": "selector-v1",
+            "source_snapshot_root": str((tmp_path / "missing").as_posix()),
+        },
+        trading_days=["2026-07-31"],
+        isolated_snapshot_root=tmp_path / "rebuilt",
+        trader_type="explorer",
+    )
+
+    assert result["status"] == "blocked"
+    assert result["reason"] == "formal_reference_selector_model_path_mismatch_by_trader"
+    assert result["mismatches_by_trader"] == {
+        "trend": {
+            "expected_stock_selector_model_path": expected_model_paths["trend"],
+            "actual_stock_selector_model_path": actual_model_paths["trend"],
+        }
+    }
+
+
 def test_formal_reference_sidecar_retry_reuses_its_frozen_incumbent_registry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1988,6 +2097,7 @@ def test_registry_write_gate_allows_formal_current_fair_winner() -> None:
         "artifact_id": "challenger_artifact",
         "rolling_20d_profitability_after_fee_p50": 0.1036,
         "recent_profitability_after_fee": 0.1213,
+        "policy_raw_compare": {"status": "ready", "winner": "challenger"},
         "effective_25d_evidence_status": "ok",
         "formal_reference_eval": {
             "status": "executed",
@@ -2034,6 +2144,7 @@ def test_registry_write_gate_blocks_training_window_overlap() -> None:
         promotion_decision={"promoted": True, "reason": "model_gate_passed"},
         challenger_summary={
             "status": "ready",
+            "policy_raw_compare": {"status": "ready", "winner": "challenger"},
             "effective_25d_evidence_status": "ok",
             "formal_reference_eval": {
                 "status": "executed",

@@ -24,6 +24,7 @@
 - 正式周训以最新完整交易日为数据截至日；无需等待当日盘后数据。每个 trader 使用按其自身标签成熟日对齐的最近 6 个月滚动学习窗，标签未成熟的信号日不得进入训练、验证或评估。不得因 explorer 等长标签席位而把 stable、trend、opportunistic 的成熟截止日一并提前。
 - 参数配方固定时，部署模型用当前完整 6 个月成熟数据重新拟合；内部诊断切分只用于训练质量读板，不能作为自动晋级证据，且其分区样本不得长期被排除在部署拟合之外。manifest 必须记录 `deployment_refit`，区分诊断模型与最终落盘模型。
 - 自动晋级证据采用最近 4 个历史周的滚动预序 OOS：每折仅可使用该考试周开始前已成熟的数据训练，并只用随后一周已成熟标签考试。固定配方周训比较的是明确的训练时效策略：候选按该折最新成熟训练截止日重训，对照按该折前一周的训练截止日持有；双方使用同一考试周、验证周、标签成熟截止日、股票池、特征、标签和成本口径。配方研究时才比较不同配方，四折合计约 20 个交易日。自动晋级既要求四折平均收益和相对候选池超额不弱于对照，也要求最新一折两项均不弱于对照；回执必须记录逐折胜负数与最新一折差值，避免旧折平均掩盖近期刷新退化。
+- 预序 OOS 的 raw LGBM 主门固定评价历史 `all_tradable_v1` 可交易全集中每日模型 Top20 的同窗费后后验；Top20 与正式 `max_selections_by_trader=20` 配额一致，但不包含 CandidateGeneration、style-fit、Team Gate、RL 或交易执行，因此只能证明 LGBM 排序层能力。每日 Top20% 相对横截面均值仅保留为排序广度诊断，不得参与自动晋级。缺少 Top20 节点的旧 OOS 回执必须 fail-closed，不能按 Top20% 旧口径复用。CandidateGeneration 到最终 Top20 的集成效果继续使用冻结快照独立诊断，不得倒灌为 raw LGBM 日常晋级门。
 - 旧“四席共用最长 lookahead”OOS 回执只保留为历史读板，不得复用为按席位成熟期训练的部署或自动晋级证据。
 - 预序 OOS 通过后，最终部署使用每个通过 trader 截至其最新成熟标签日的连续精确 `train / val / test` 日期范围：最后两个 5 日段只用于部署前诊断，随后把三段全部 refit 为最终模型。该切分不重复月度 embargo，避免长标签 horizon 把静态月度验证/测试样本清空；它不是第二次晋级考试，晋级证据仍只认既有四折预序 OOS。manifest 必须标记 `deployment_split_role=post_oos_latest_mature_refit`、`evaluation_model_source=pre_refit_deployment_diagnostic_not_promotion_evidence`，并按 trader 留存 `label_lookahead_trading_days` 与精确日期范围。
 - 正式训练配方固定为 `6m/1m/1m + 42d + 80d warmup`。已采用的旧 `18m/84d` incumbent 可以保留为历史读板和已完成 OOS 的对照对象，但禁止为它再次构建标签、特征事实或预序控制组。

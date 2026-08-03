@@ -208,7 +208,7 @@ class ServingModelSnapshotsMetadata(TypedDict):
 class EvaluationAlignmentMetadata(TypedDict):
     evaluation_engine_family: str
     production_reference_engine_family: str
-    formal_reference_eval: dict[str, object]
+    policy_raw_compare: dict[str, object]
     evaluation_alignment_review: dict[str, object]
 
 
@@ -2218,15 +2218,15 @@ def _apply_optimization_context_metadata(
 def _extract_evaluation_alignment_metadata(
     challenger_compare_summary: Mapping[str, object],
 ) -> EvaluationAlignmentMetadata:
-    raw_formal_reference_eval = challenger_compare_summary.get("formal_reference_eval")
+    raw_policy_raw_compare = challenger_compare_summary.get("policy_raw_compare")
     raw_evaluation_alignment_review = challenger_compare_summary.get("evaluation_alignment_review")
     return {
         "evaluation_engine_family": str(challenger_compare_summary.get("evaluation_engine_family") or ""),
         "production_reference_engine_family": str(
             challenger_compare_summary.get("production_reference_engine_family") or ""
         ),
-        "formal_reference_eval": (
-            dict(raw_formal_reference_eval) if isinstance(raw_formal_reference_eval, dict) else {}
+        "policy_raw_compare": (
+            dict(raw_policy_raw_compare) if isinstance(raw_policy_raw_compare, dict) else {}
         ),
         "evaluation_alignment_review": (
             dict(raw_evaluation_alignment_review)
@@ -2484,7 +2484,7 @@ def _build_artifact_save_metadata_payload(
         "compare_score": float(challenger_compare_score),
         "evaluation_engine_family": evaluation_alignment["evaluation_engine_family"],
         "production_reference_engine_family": evaluation_alignment["production_reference_engine_family"],
-        "formal_reference_eval": evaluation_alignment["formal_reference_eval"],
+        "policy_raw_compare": evaluation_alignment["policy_raw_compare"],
         "evaluation_alignment_review": evaluation_alignment["evaluation_alignment_review"],
         "compare_score_formula": dict(compare_score_formula),
         "promotion_decision": dict(promotion_decision),

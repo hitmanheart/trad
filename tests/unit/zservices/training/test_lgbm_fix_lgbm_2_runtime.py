@@ -28,6 +28,52 @@ _MARKET_PROBABILITY_TEST_FEATURES = (
 )
 
 
+def _promotion_test_diagnostics(
+    *,
+    horizon_key: str,
+    future_return: float,
+    future_excess: float,
+    count: int = 40,
+    groups: int = 5,
+) -> dict[str, object]:
+    return {
+        "test": {
+            "promotion_metric": {
+                "selection_policy": "pred_topk_vs_equal_weight_group_mean",
+                "topk": 20,
+                "by_horizon": {
+                    horizon_key: {
+                        "future_return_mean": future_return,
+                        "future_excess_return_vs_equal_weight_mean": future_excess,
+                        "future_return_count": count,
+                        "valid_group_count": groups,
+                    }
+                },
+            }
+        }
+    }
+
+
+def test_future_return_diagnostics_keeps_breadth_separate_from_promotion_top20() -> None:
+    from zservices.training.lgbm_training_runtime import _compute_ranker_future_return_diagnostics
+
+    scores = np.arange(50, 0, -1, dtype=float)
+    future_returns = np.asarray([0.10] * 10 + [-0.10] * 10 + [0.0] * 30, dtype=float)
+
+    diagnostics = _compute_ranker_future_return_diagnostics(
+        scores=scores,
+        group_sizes=[50],
+        future_return_parts={"5d": [future_returns]},
+    )
+
+    assert _require_dict(diagnostics["5d"])["future_return_mean"] == pytest.approx(0.10)
+    promotion = _require_dict(diagnostics["promotion_metric"])
+    assert promotion["topk"] == 20
+    promotion_h5 = _require_dict(_require_dict(promotion["by_horizon"])["5d"])
+    assert promotion_h5["future_return_mean"] == pytest.approx(0.0)
+    assert promotion_h5["future_return_count"] == 20
+
+
 def _set_market_probability_state(
     arr: np.ndarray,
     feature_cols: list[str],
@@ -451,16 +497,11 @@ def test_prequential_weekly_oos_evidence_marks_only_non_degraded_traders_promoti
                     "trader_type": trader,
                     "success": True,
                     "horizon_days": 5,
-                    "future_return_diagnostics": {
-                        "test": {
-                            "5d": {
-                                "future_return_mean": base + delta,
-                                "future_excess_return_vs_equal_weight_mean": 0.001 + delta,
-                                "future_return_count": 40,
-                                "valid_group_count": 5,
-                            }
-                        }
-                    },
+                    "future_return_diagnostics": _promotion_test_diagnostics(
+                        horizon_key="5d",
+                        future_return=base + delta,
+                        future_excess=0.001 + delta,
+                    ),
                 }
             )
         return {"success": True, "models": models}
@@ -570,6 +611,32 @@ def test_prequential_weekly_oos_evidence_marks_absent_test_metrics(tmp_path) -> 
     assert _require_dict(first_fold["candidate_missing_test_metrics_by_trader"])["stable"] == "missing_test_diagnostics"
 
 
+def test_prequential_weekly_oos_rejects_legacy_top20pct_as_promotion_metric() -> None:
+    from zservices.training.lgbm_training_runtime import _prequential_missing_test_metric_reasons
+
+    result = {
+        "models": [
+            {
+                "trader_type": "stable",
+                "success": True,
+                "horizon_days": 5,
+                "future_return_diagnostics": {
+                    "test": {
+                        "5d": {
+                            "future_return_mean": 0.20,
+                            "future_excess_return_vs_equal_weight_mean": 0.10,
+                        }
+                    }
+                },
+            }
+        ]
+    }
+
+    reasons = _prequential_missing_test_metric_reasons(result, trader_types=("stable",))
+
+    assert reasons == {"stable": "missing_promotion_topk_metric"}
+
+
 def test_prequential_weekly_oos_preserves_fact_cache_seed_error(tmp_path) -> None:
     from zservices.training.lgbm_training_runtime import build_prequential_weekly_oos_evidence
 
@@ -623,16 +690,11 @@ def test_prequential_weekly_oos_keeps_one_formal_training_window(tmp_path) -> No
                     "trader_type": "trend",
                     "success": True,
                     "horizon_days": 10,
-                    "future_return_diagnostics": {
-                        "test": {
-                            "10d": {
-                                "future_return_mean": 0.01,
-                                "future_excess_return_vs_equal_weight_mean": 0.002,
-                                "future_return_count": 40,
-                                "valid_group_count": 5,
-                            }
-                        }
-                    },
+                    "future_return_diagnostics": _promotion_test_diagnostics(
+                        horizon_key="10d",
+                        future_return=0.01,
+                        future_excess=0.002,
+                    ),
                 }
             ],
         }
@@ -650,7 +712,8 @@ def test_prequential_weekly_oos_keeps_one_formal_training_window(tmp_path) -> No
         train_runner=_fake_train,
     )
 
-    assert evidence["schema_version"] == "stock_selector_prequential_oos_v2"
+    assert evidence["schema_version"] == "stock_selector_prequential_oos_v3_topk20"
+    assert evidence["promotion_topk"] == 20
     first_fold = _require_dict(evidence["folds"][0])
     candidate_ranges = _require_dict(first_fold["candidate_exact_split_date_ranges"])
     incumbent_ranges = _require_dict(first_fold["incumbent_exact_split_date_ranges"])
@@ -726,16 +789,11 @@ def test_prequential_weekly_oos_evidence_uses_exact_stable_12d_metric(tmp_path) 
                     "trader_type": "stable",
                     "success": True,
                     "horizon_days": 12,
-                    "future_return_diagnostics": {
-                        "test": {
-                            "12d": {
-                                "future_return_mean": 0.02 if is_candidate else 0.01,
-                                "future_excess_return_vs_equal_weight_mean": 0.01 if is_candidate else 0.005,
-                                "future_return_count": 40,
-                                "valid_group_count": 5,
-                            }
-                        }
-                    },
+                    "future_return_diagnostics": _promotion_test_diagnostics(
+                        horizon_key="12d",
+                        future_return=0.02 if is_candidate else 0.01,
+                        future_excess=0.01 if is_candidate else 0.005,
+                    ),
                 }
             ],
         }
@@ -820,14 +878,11 @@ def test_prequential_weekly_oos_weekly_refresh_compares_prior_week_hold(tmp_path
                     "trader_type": "stable",
                     "success": True,
                     "horizon_days": 12,
-                    "future_return_diagnostics": {
-                        "test": {
-                            "12d": {
-                                "future_return_mean": 0.02 if is_candidate else 0.01,
-                                "future_excess_return_vs_equal_weight_mean": 0.01 if is_candidate else 0.005,
-                            }
-                        }
-                    },
+                    "future_return_diagnostics": _promotion_test_diagnostics(
+                        horizon_key="12d",
+                        future_return=0.02 if is_candidate else 0.01,
+                        future_excess=0.01 if is_candidate else 0.005,
+                    ),
                 }
             ],
         }
@@ -896,16 +951,11 @@ def test_prequential_weekly_oos_blocks_positive_average_when_latest_fold_degrade
                     "trader_type": "opportunistic",
                     "success": True,
                     "horizon_days": 5,
-                    "future_return_diagnostics": {
-                        "test": {
-                            "5d": {
-                                "future_return_mean": -0.02 + delta,
-                                "future_excess_return_vs_equal_weight_mean": -0.01 + delta,
-                                "future_return_count": 40,
-                                "valid_group_count": 5,
-                            }
-                        }
-                    },
+                    "future_return_diagnostics": _promotion_test_diagnostics(
+                        horizon_key="5d",
+                        future_return=-0.02 + delta,
+                        future_excess=-0.01 + delta,
+                    ),
                 }
             ],
         }

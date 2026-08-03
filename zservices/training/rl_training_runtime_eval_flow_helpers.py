@@ -167,6 +167,23 @@ def _list_value(payload: Mapping[str, object], key: str) -> list[object]:
     return list(value) if isinstance(value, list) else []
 
 
+def _safe_float_or_none(value: object) -> float | None:
+    if not isinstance(value, (int, float, str)):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _optional_metric_delta(challenger: object, incumbent: object) -> float | None:
+    challenger_value = _safe_float_or_none(challenger)
+    incumbent_value = _safe_float_or_none(incumbent)
+    if challenger_value is None or incumbent_value is None:
+        return None
+    return float(challenger_value - incumbent_value)
+
+
 def _build_relative_cross_seed_context(
     *,
     meta: Mapping[str, object],
@@ -423,6 +440,31 @@ def _selector_model_path_for_trader(snapshot: Mapping[str, object], trader_type:
     return str(diagnostics.get("model_path") or "").strip().replace("\\", "/")
 
 
+def _selector_model_paths_by_trader(snapshot: Mapping[str, object]) -> dict[str, str]:
+    return {
+        trader: model_path
+        for trader in ("stable", "trend", "opportunistic", "explorer")
+        if (model_path := _selector_model_path_for_trader(snapshot, trader))
+    }
+
+
+def _selector_model_path_mismatches(
+    *,
+    actual: Mapping[str, object],
+    expected: Mapping[str, object],
+) -> dict[str, JsonDict]:
+    mismatches: dict[str, JsonDict] = {}
+    for trader, raw_expected_path in expected.items():
+        expected_path = str(raw_expected_path or "").strip().replace("\\", "/")
+        actual_path = str(actual.get(trader) or "").strip().replace("\\", "/")
+        if expected_path and actual_path != expected_path:
+            mismatches[str(trader)] = {
+                "expected_stock_selector_model_path": expected_path,
+                "actual_stock_selector_model_path": actual_path,
+            }
+    return mismatches
+
+
 def _validate_formal_reference_selector_snapshot_root(
     *,
     snapshot_root: Path,
@@ -430,8 +472,10 @@ def _validate_formal_reference_selector_snapshot_root(
     expected_selector_version: str,
     trader_type: str = "",
     expected_selector_model_path: str = "",
+    expected_selector_model_path_by_trader: Mapping[str, object] | None = None,
 ) -> JsonDict:
     """Validate a frozen selector snapshot set without reading formal runtime state."""
+    frozen_model_paths_by_trader: dict[str, str] | None = None
     for trading_day in trading_days:
         day = str(trading_day).strip()
         snapshot_path = snapshot_root / f"{day}_stock_selection_by_trader.json"
@@ -452,6 +496,16 @@ def _validate_formal_reference_selector_snapshot_root(
             }
         actual_selector_version = str(snapshot.get("stock_selector_version_id") or "").strip()
         actual_selector_model_path = _selector_model_path_for_trader(snapshot, trader_type)
+        actual_model_paths_by_trader = _selector_model_paths_by_trader(snapshot)
+        if frozen_model_paths_by_trader is None:
+            frozen_model_paths_by_trader = actual_model_paths_by_trader
+        elif actual_model_paths_by_trader != frozen_model_paths_by_trader:
+            return {
+                "status": "blocked",
+                "reason": "formal_candidate_snapshot_model_path_drift",
+                "snapshot_root": str(snapshot_root.as_posix()),
+                "mismatched_day": day,
+            }
         normalized_expected_model_path = str(expected_selector_model_path or "").strip().replace("\\", "/")
         if normalized_expected_model_path and actual_selector_model_path != normalized_expected_model_path:
             return {
@@ -462,6 +516,18 @@ def _validate_formal_reference_selector_snapshot_root(
                 "trader_type": str(trader_type),
                 "expected_stock_selector_model_path": normalized_expected_model_path,
                 "actual_stock_selector_model_path": actual_selector_model_path,
+            }
+        model_path_mismatches = _selector_model_path_mismatches(
+            actual=actual_model_paths_by_trader,
+            expected=expected_selector_model_path_by_trader or {},
+        )
+        if model_path_mismatches:
+            return {
+                "status": "blocked",
+                "reason": "formal_candidate_snapshot_model_path_mismatch_by_trader",
+                "snapshot_root": str(snapshot_root.as_posix()),
+                "mismatched_day": day,
+                "mismatches_by_trader": model_path_mismatches,
             }
         if not normalized_expected_model_path and actual_selector_version != expected_selector_version:
             return {
@@ -481,6 +547,7 @@ def _validate_formal_reference_selector_snapshot_root(
         ),
         "trader_type": str(trader_type or ""),
         "stock_selector_model_path": str(expected_selector_model_path or "").strip().replace("\\", "/"),
+        "stock_selector_model_path_by_trader": dict(frozen_model_paths_by_trader or {}),
     }
 
 
@@ -491,6 +558,7 @@ def _build_isolated_formal_reference_selector_snapshots(
     expected_selector_version: str,
     trader_type: str = "",
     expected_selector_model_path: str = "",
+    expected_selector_model_path_by_trader: Mapping[str, object] | None = None,
 ) -> JsonDict:
     """Rebuild current-selector snapshots in a run-only directory for formal replay."""
     existing = _validate_formal_reference_selector_snapshot_root(
@@ -499,6 +567,7 @@ def _build_isolated_formal_reference_selector_snapshots(
         expected_selector_version=expected_selector_version,
         trader_type=trader_type,
         expected_selector_model_path=expected_selector_model_path,
+        expected_selector_model_path_by_trader=expected_selector_model_path_by_trader,
     )
     if str(existing.get("status") or "") == "ok":
         return {**existing, "source": "run_isolated_current_selector_snapshot_reuse"}
@@ -535,6 +604,7 @@ def _build_isolated_formal_reference_selector_snapshots(
         expected_selector_version=expected_selector_version,
         trader_type=trader_type,
         expected_selector_model_path=expected_selector_model_path,
+        expected_selector_model_path_by_trader=expected_selector_model_path_by_trader,
     )
     if str(validated.get("status") or "") != "ok":
         return {
@@ -629,6 +699,7 @@ def _resolve_formal_reference_current_selector_snapshot_root(
             expected_selector_version=expected_selector_version,
             trader_type=trader_type,
             expected_selector_model_path=expected_selector_model_path,
+            expected_selector_model_path_by_trader=expected_selector_model_path_by_trader,
         )
     if str(canonical_validation.get("status") or "") != "ok":
         if isolated_snapshot_root is None:
@@ -639,9 +710,22 @@ def _resolve_formal_reference_current_selector_snapshot_root(
             expected_selector_version=expected_selector_version,
             trader_type=trader_type,
             expected_selector_model_path=expected_selector_model_path,
+            expected_selector_model_path_by_trader=expected_selector_model_path_by_trader,
         )
         if str(rebuilt.get("status") or "") != "ok":
             return rebuilt
+        rebuilt_model_paths = _dict_value(rebuilt, "stock_selector_model_path_by_trader")
+        rebuilt_mismatches = _selector_model_path_mismatches(
+            actual=rebuilt_model_paths,
+            expected=expected_selector_model_path_by_trader,
+        )
+        if rebuilt_mismatches:
+            return {
+                "status": "blocked",
+                "reason": "formal_reference_selector_model_path_mismatch_by_trader",
+                "snapshot_root": str(rebuilt.get("snapshot_root") or ""),
+                "mismatches_by_trader": rebuilt_mismatches,
+            }
         return {
             **rebuilt,
             "candidate_snapshot_path": str(candidate_path.as_posix()),
@@ -658,7 +742,9 @@ def _resolve_formal_reference_current_selector_snapshot_root(
         ),
         "trader_type": str(trader_type or ""),
         "stock_selector_model_path": expected_selector_model_path,
-        "stock_selector_model_path_by_trader": expected_selector_model_path_by_trader,
+        "stock_selector_model_path_by_trader": _dict_value(
+            canonical_validation, "stock_selector_model_path_by_trader"
+        ),
         "candidate_snapshot_path": str(candidate_path.as_posix()),
     }
 
@@ -1246,6 +1332,45 @@ def _apply_temporal_oos_qualification(
         "compare_window_end": window_end_text,
         "facts_only": True,
     }
+
+
+def _build_policy_raw_compare_sidecar_contract(
+    **kwargs: object,
+) -> JsonDict:
+    run_dir_raw = kwargs.get("run_dir")
+    if not isinstance(run_dir_raw, Path):
+        raise TypeError("policy_raw_compare_run_dir_required")
+    forwarded = dict(kwargs)
+    forwarded["sidecar_dir_override"] = run_dir_raw / "policy_raw_compare"
+    result = _build_formal_reference_eval_sidecar_contract(**forwarded)
+    request_path = _resolve_existing_path(str(result.get("request_path") or ""))
+    if not isinstance(request_path, Path):
+        return {
+            **dict(result),
+            "source": "research_only_policy_raw_compare_sidecar_contract",
+        }
+    request_payload = _read_json_dict(request_path)
+    request_payload.update(
+        {
+            "request_kind": "paired_policy_raw_fair25d",
+            "request_source": "rl_training_post_eval_policy_raw_sidecar_contract",
+            "evaluation_target_source": "policy_raw_seat_local",
+        }
+    )
+    notes = [str(item) for item in _list_value(request_payload, "notes") if str(item)]
+    notes.extend(
+        [
+            "paired_policy_raw_is_model_promotion_authority",
+            "formal_profitability_is_not_model_promotion_evidence",
+        ]
+    )
+    request_payload["notes"] = list(dict.fromkeys(notes))
+    _write_json(request_path, request_payload)
+    return {
+        **dict(result),
+        "source": "research_only_policy_raw_compare_sidecar_contract",
+        "evaluation_target_source": "policy_raw_seat_local",
+    }
     try:
         training_as_of = date.fromisoformat(training_as_of_text)
         window_start = date.fromisoformat(window_start_text)
@@ -1760,6 +1885,9 @@ def _execute_formal_reference_eval_sidecar_impl(
             evaluation_seat_allocation_mode=str(
                 request_payload.get("evaluation_seat_allocation_mode") or "equal_seat"
             ),
+            evaluation_target_source=str(
+                request_payload.get("evaluation_target_source") or "formal_current"
+            ),
             research_experiment_flags=_dict_value(request_payload, "research_experiment_flags"),
             trading_policy_override_path=str(request_payload.get("trading_policy_override_path") or ""),
             current_incumbents_snapshot_override_path=str(
@@ -2101,6 +2229,178 @@ def _execute_formal_reference_eval_sidecar(
         request_path=request_path,
         outcome=outcome,
     )
+
+
+def _execute_policy_raw_compare_sidecar(
+    *,
+    runtime_dir: Path,
+    request_path: Path,
+    trader_type: str,
+    artifact_id: str,
+) -> JsonDict:
+    request_payload = _read_json_dict(request_path)
+    if str(request_payload.get("evaluation_target_source") or "") != "policy_raw_seat_local":
+        return {
+            "status": "error",
+            "reason": "policy_raw_compare_target_source_mismatch",
+            "request_path": str(request_path.as_posix()),
+            "facts_only": True,
+        }
+    outcome = _execute_formal_reference_eval_sidecar(
+        runtime_dir=runtime_dir,
+        request_path=request_path,
+        trader_type=str(trader_type),
+        artifact_id=str(artifact_id),
+    )
+    challenger_summary = _dict_value(outcome, "compare_summary")
+    challenger_execution_evidence = _dict_value(challenger_summary, "formal_reference_eval")
+    challenger_summary.pop("formal_reference_eval", None)
+    challenger_summary["policy_raw_execution_evidence"] = dict(challenger_execution_evidence)
+    incumbent_candidate = _dict_value(outcome, "incumbent_compare_candidate")
+    incumbent_summary = _dict_value(incumbent_candidate, "summary")
+    incumbent_execution_evidence = _dict_value(incumbent_summary, "formal_reference_eval")
+    incumbent_summary.pop("formal_reference_eval", None)
+    incumbent_summary["policy_raw_execution_evidence"] = dict(incumbent_execution_evidence)
+    incumbent_candidate["summary"] = dict(incumbent_summary)
+    outcome["compare_summary"] = dict(challenger_summary)
+    outcome["incumbent_compare_candidate"] = dict(incumbent_candidate)
+    if (
+        str(outcome.get("status") or "") != "executed"
+        or str(challenger_summary.get("status") or "") != "ready"
+        or str(incumbent_summary.get("status") or "") != "ready"
+    ):
+        return {
+            **dict(outcome),
+            "status": "error",
+            "reason": str(outcome.get("reason") or "policy_raw_compare_evidence_not_ready"),
+            "evaluation_target_source": "policy_raw_seat_local",
+            "facts_only": True,
+        }
+    challenger_return = _safe_float_or_none(challenger_summary.get("profitability_after_fee"))
+    incumbent_return = _safe_float_or_none(incumbent_summary.get("profitability_after_fee"))
+    if challenger_return is None or incumbent_return is None:
+        return {
+            **dict(outcome),
+            "status": "error",
+            "reason": "policy_raw_compare_profitability_missing",
+            "evaluation_target_source": "policy_raw_seat_local",
+            "facts_only": True,
+        }
+    return_delta = float(challenger_return - incumbent_return)
+    winner = "challenger" if return_delta > 0.0 else "incumbent" if return_delta < 0.0 else "tie"
+    return {
+        **dict(outcome),
+        "status": "ready",
+        "reason": f"policy_raw_{winner}_wins" if winner != "tie" else "policy_raw_tie",
+        "source": "research_only_paired_policy_raw_fair25d",
+        "evaluation_target_source": "policy_raw_seat_local",
+        "winner": str(winner),
+        "primary_metric": "profitability_after_fee",
+        "challenger_artifact_id": str(artifact_id),
+        "incumbent_artifact_id": str(incumbent_candidate.get("artifact_id") or ""),
+        "challenger": {
+            "profitability_after_fee": float(challenger_return),
+            "rolling_20d_profitability_after_fee_p50": challenger_summary.get(
+                "rolling_20d_profitability_after_fee_p50"
+            ),
+            "risk_adjusted_return": challenger_summary.get("risk_adjusted_return_mean"),
+            "max_drawdown": challenger_summary.get("max_drawdown_mean"),
+            "turnover_cost_ratio": challenger_summary.get("turnover_cost_ratio"),
+        },
+        "incumbent": {
+            "profitability_after_fee": float(incumbent_return),
+            "rolling_20d_profitability_after_fee_p50": incumbent_summary.get(
+                "rolling_20d_profitability_after_fee_p50"
+            ),
+            "risk_adjusted_return": incumbent_summary.get("risk_adjusted_return_mean"),
+            "max_drawdown": incumbent_summary.get("max_drawdown_mean"),
+            "turnover_cost_ratio": incumbent_summary.get("turnover_cost_ratio"),
+        },
+        "deltas": {
+            "profitability_after_fee": float(return_delta),
+            "rolling_20d_profitability_after_fee_p50": _optional_metric_delta(
+                challenger_summary.get("rolling_20d_profitability_after_fee_p50"),
+                incumbent_summary.get("rolling_20d_profitability_after_fee_p50"),
+            ),
+            "risk_adjusted_return": _optional_metric_delta(
+                challenger_summary.get("risk_adjusted_return_mean"),
+                incumbent_summary.get("risk_adjusted_return_mean"),
+            ),
+            "max_drawdown": _optional_metric_delta(
+                challenger_summary.get("max_drawdown_mean"),
+                incumbent_summary.get("max_drawdown_mean"),
+            ),
+            "turnover_cost_ratio": _optional_metric_delta(
+                challenger_summary.get("turnover_cost_ratio"),
+                incumbent_summary.get("turnover_cost_ratio"),
+            ),
+        },
+        "facts_only": True,
+    }
+
+
+def _evaluate_policy_raw_promotion_decision(
+    *,
+    challenger_artifact_id: str,
+    policy_raw_compare: Mapping[str, object],
+    relative_cross_seed_context: Mapping[str, object] | None,
+) -> JsonDict:
+    compare = dict(policy_raw_compare)
+    incumbent_artifact_id = str(compare.get("incumbent_artifact_id") or "")
+    reasons: list[str] = []
+    if str(compare.get("status") or "") != "ready":
+        reasons.append("policy_raw_compare_not_ready")
+    if str(compare.get("winner") or "") != "challenger":
+        reasons.append("policy_raw_challenger_not_winner")
+
+    repeat_context = _dict_value(relative_cross_seed_context or {}, "current")
+    prior_context = _dict_value(relative_cross_seed_context or {}, "prior")
+    confirmation_required = bool((relative_cross_seed_context or {}).get("confirmation_required"))
+    promotion_final = bool((relative_cross_seed_context or {}).get("promotion_final"))
+    prior_compare = _dict_value(prior_context, "policy_raw_compare")
+    if not prior_compare:
+        prior_decision = _dict_value(prior_context, "promotion_decision")
+        prior_compare = _dict_value(prior_decision, "policy_raw_compare")
+    if confirmation_required:
+        if str(prior_compare.get("status") or "") != "ready":
+            reasons.append("prior_policy_raw_compare_not_ready")
+        elif str(prior_compare.get("winner") or "") != "challenger":
+            reasons.append("prior_policy_raw_challenger_not_winner")
+        for key in (
+            "incumbent_artifact_id",
+            "compare_window_start",
+            "compare_window_end",
+            "selector_snapshot_content_digest",
+            "account_seed_content_digest",
+        ):
+            prior_value = str(prior_compare.get(key) or "")
+            current_value = str(compare.get(key) or "")
+            if not prior_value or prior_value != current_value:
+                reasons.append(f"policy_raw_cross_seed_{key}_mismatch")
+        prior_identity = _dict_value(prior_context, "identity")
+        if int(_safe_float_or_none(prior_identity.get("seed")) or -1) == int(
+            _safe_float_or_none(repeat_context.get("seed")) or -1
+        ):
+            reasons.append("policy_raw_cross_seed_not_independent")
+        if not promotion_final:
+            reasons.append("policy_raw_repeat_not_final")
+
+    promoted = not reasons
+    reason = "policy_raw_challenger_wins" if promoted else str(reasons[0])
+    return {
+        "decision": "promote" if promoted else "keep_incumbent",
+        "promoted": bool(promoted),
+        "reason": str(reason),
+        "decision_reasons": list(reasons or [reason]),
+        "challenger_artifact_id": str(challenger_artifact_id),
+        "incumbent_artifact_id": str(incumbent_artifact_id),
+        "policy_raw_compare": dict(compare),
+        "promotion_authority": "paired_policy_raw_fair25d",
+        "formal_profitability_authority": False,
+        "model_gate_passed": bool(promoted),
+        "model_gate_reason": str(reason),
+        "rollback_ready": True,
+    }
 
 
 def run_eval_once(
@@ -2673,13 +2973,13 @@ def run_post_training_eval_flow(
     record_timing("artifact_save", artifact_save_started)
     promotion_decision["challenger_artifact_id"] = str(artifact_id)
     bootstrap_incumbent_decision["challenger_artifact_id"] = str(artifact_id)
-    formal_reference_eval_sidecar: JsonDict = {
+    policy_raw_compare_sidecar: JsonDict = {
         "status": "not_run",
         "reason": "smoke_precheck_not_promotion_evidence",
         "facts_only": True,
     }
     if not is_smoke_precheck:
-        formal_reference_eval_sidecar = _build_formal_reference_eval_sidecar_contract(
+        policy_raw_compare_sidecar = _build_policy_raw_compare_sidecar_contract(
             run_dir=run_dir,
             run_id=str(run_id),
             trader_type=str(tt),
@@ -2695,26 +2995,25 @@ def run_post_training_eval_flow(
                 _dict_value(meta, "formal_candidate_snapshot_binding")
             ),
         )
-        sidecar_request_path = _resolve_existing_path(str(formal_reference_eval_sidecar.get("request_path") or ""))
+        sidecar_request_path = _resolve_existing_path(
+            str(policy_raw_compare_sidecar.get("request_path") or "")
+        )
         if isinstance(sidecar_request_path, Path):
-            executed_formal_reference_eval = _execute_formal_reference_eval_sidecar(
+            executed_policy_raw_compare = _execute_policy_raw_compare_sidecar(
                 runtime_dir=run_dir.parent.parent if len(run_dir.parents) >= 2 else Path("runtime_data"),
                 request_path=sidecar_request_path,
                 trader_type=str(tt),
                 artifact_id=str(artifact_id),
             )
-            if str(executed_formal_reference_eval.get("status") or "") == "executed":
-                paired_incumbent_raw = executed_formal_reference_eval.get("incumbent_compare_candidate")
+            policy_raw_compare_sidecar = dict(executed_policy_raw_compare)
+            if str(executed_policy_raw_compare.get("status") or "") == "ready":
+                paired_incumbent_raw = executed_policy_raw_compare.get("incumbent_compare_candidate")
                 current_fair_incumbent_candidate = (
                     dict(paired_incumbent_raw)
                     if isinstance(paired_incumbent_raw, dict)
-                    else _build_formal_reference_compare_candidate(
-                        runtime_dir=run_dir.parent.parent if len(run_dir.parents) >= 2 else Path("runtime_data"),
-                        trader_type=str(tt),
-                        as_of_date=str(as_of_date),
-                    )
+                    else None
                 )
-                compare_summary_raw = executed_formal_reference_eval.get("compare_summary")
+                compare_summary_raw = executed_policy_raw_compare.get("compare_summary")
                 challenger_compare_summary = dict(
                     compare_summary_raw if isinstance(compare_summary_raw, dict) else challenger_compare_summary
                 )
@@ -2726,12 +3025,9 @@ def run_post_training_eval_flow(
                 if isinstance(effective_compare_incumbent_candidate, dict):
                     optimization_context = dict(optimization_context or {})
                     optimization_context["compare_baseline_as_of_date"] = str(
-                        executed_formal_reference_eval.get("compare_window_end") or as_of_date
+                        executed_policy_raw_compare.get("compare_window_end") or as_of_date
                     )
-                    optimization_context["compare_baseline_source"] = str(
-                        executed_formal_reference_eval.get("evidence_source")
-                        or "formal_current_fairness_replay"
-                    )
+                    optimization_context["compare_baseline_source"] = "paired_policy_raw_fair25d"
                     optimization_context["compare_baseline_artifact_id"] = str(
                         effective_compare_incumbent_candidate.get("artifact_id") or ""
                     )
@@ -2748,13 +3044,9 @@ def run_post_training_eval_flow(
                             str(optimization_context.get("compare_baseline_artifact_id") or "") or None
                         ),
                     )
-                promotion_decision = _evaluate_promotion_decision(
-                    challenger_artifact_id=str(model_key),
-                    challenger_summary=dict(challenger_compare_summary),
-                    incumbent_candidate=effective_compare_incumbent_candidate,
-                    compare_cfg=compare_cfg,
-                    training_release_lane=str(meta.get("training_release_lane") or ""),
-                    release_gate_version=str(meta.get("scratch_challenger_replace_gate_version") or ""),
+                promotion_decision = _evaluate_policy_raw_promotion_decision(
+                    challenger_artifact_id=str(artifact_id),
+                    policy_raw_compare=dict(executed_policy_raw_compare),
                     relative_cross_seed_context=_build_relative_cross_seed_context(
                         meta=meta,
                         trader_type=str(tt),
@@ -2763,29 +3055,40 @@ def run_post_training_eval_flow(
                         incumbent_candidate=effective_compare_incumbent_candidate,
                     ),
                 )
-                promotion_decision["formal_reference_eval_recomputed"] = True
-                promotion_decision["formal_reference_eval_compare_window_end"] = str(
-                    executed_formal_reference_eval.get("compare_window_end") or ""
+                promotion_decision = _apply_observation_schema_lifecycle_promotion_guard(
+                    promotion_decision=dict(promotion_decision),
+                    observation_schema_lifecycle=str(meta.get("observation_schema_lifecycle") or ""),
                 )
-                formal_reference_eval_sidecar = dict(executed_formal_reference_eval)
-    challenger_compare_summary["formal_reference_eval"] = dict(formal_reference_eval_sidecar)
+            else:
+                promotion_decision = _evaluate_policy_raw_promotion_decision(
+                    challenger_artifact_id=str(artifact_id),
+                    policy_raw_compare=dict(executed_policy_raw_compare),
+                    relative_cross_seed_context=_build_relative_cross_seed_context(
+                        meta=meta,
+                        trader_type=str(tt),
+                        as_of_date=str(as_of_date),
+                        seed=int(seed),
+                        incumbent_candidate=effective_compare_incumbent_candidate,
+                    ),
+                )
+    challenger_compare_summary["policy_raw_compare"] = dict(policy_raw_compare_sidecar)
     raw_evaluation_alignment_review = challenger_compare_summary.get("evaluation_alignment_review")
     evaluation_alignment_review = (
         dict(raw_evaluation_alignment_review)
         if isinstance(raw_evaluation_alignment_review, dict)
         else {}
     )
-    evaluation_alignment_review["formal_reference_eval_status"] = str(
-        formal_reference_eval_sidecar.get("status") or ""
+    evaluation_alignment_review["policy_raw_compare_status"] = str(
+        policy_raw_compare_sidecar.get("status") or ""
     )
-    evaluation_alignment_review["formal_reference_eval_reason"] = str(
-        formal_reference_eval_sidecar.get("reason") or ""
+    evaluation_alignment_review["policy_raw_compare_reason"] = str(
+        policy_raw_compare_sidecar.get("reason") or ""
     )
-    evaluation_alignment_review["formal_reference_eval_request_path"] = str(
-        formal_reference_eval_sidecar.get("request_path") or ""
+    evaluation_alignment_review["policy_raw_compare_request_path"] = str(
+        policy_raw_compare_sidecar.get("request_path") or ""
     )
-    evaluation_alignment_review["formal_reference_eval_runtime_channel"] = str(
-        formal_reference_eval_sidecar.get("runtime_channel") or ""
+    evaluation_alignment_review["policy_raw_compare_runtime_channel"] = str(
+        policy_raw_compare_sidecar.get("runtime_channel") or ""
     )
     challenger_compare_summary["evaluation_alignment_review"] = dict(evaluation_alignment_review)
 

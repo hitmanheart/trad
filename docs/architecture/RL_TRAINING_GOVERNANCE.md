@@ -55,6 +55,14 @@
 - 若冻结基线不存在、身份不完整、日期不一致，或任一 repeat 的 paired formal evidence 不完整，整组只保留 discovery / 诊断产物，不更新冠军链。不得回退成自动读取循环中已变化的 registry。
 - 该规则不新增训练入口、配置开关或第二套 registry；它只是收紧已有 formal repeat 的执行时序。验收必须覆盖：repeat 1 不写 registry、repeat 2 仍读取原 incumbent、只有一致性通过时发生一次最终写入。
 
+### 3.1A RL 自身能力与正式链效果分层
+
+- 训练诊断先比较 challenger 与冻结 incumbent 的 RL policy RAW 动态策略：固定同一 selector、窗口、真实行情、费用/滑点和账户约束，只读取模型原始目标仓位/动作轨迹，评价费后收益、回撤、风险调整收益、换手和持有行为，回答“模型自身是否变强”。
+- paired policy RAW 是 challenger 与 incumbent 模型能力晋级的唯一主证据；RAW 胜出即完成模型冠军晋级。formal 收益不得反向否决模型晋级。
+- 之后才做 paired formal/downstream 检查，并将 `RAW -> formal` 的收益与风险变化单独归因到 sizing、Team Gate、risk、执行和资金映射。formal 只阻断资金、订单、仓位、数据契约或执行安全异常；收益较弱只形成独立下游优化债，不得把更强 RAW 模型判为失败。
+- 固定持有后验只评价“RL 选中了什么”，不是动态 policy RAW；`learning_intent_independent_producer_shadow_v1` 只是本地学习意图影子，也不是 policy RAW。当前入口若无法生成同源 policy RAW，必须明确标为缺证，不得用二者替代。
+- 当前代码迁移完成前，缺少 paired policy RAW 的 run 不得新增冠军写入；不得继续沿用 formal 收益门冒充模型能力门。
+
 ### 3.2 训练期 TradingPolicy 配置快照
 
 - 训练环境使用 `TradingPolicy.stop_loss_policy` 时，必须在一个 RL run 启动后只读取一次正式策略配置，并将同一份内存快照传给 stage1、stage2 与训练内 eval 环境的全部止损调用路径，包括动作执行、状态构造和风险压力汇总。
@@ -110,7 +118,9 @@
 - Explorer 短时域候选 `explorer_short_horizon_capture_candidate_v1` 已完成同池 smoke 并关闭。candidate/control 固定 seed `14278`、同一 `2026-07-31` selector、同一19只 broad/fine 股票、v11 与 `20k+10k / 5 episodes`：费后估算约 `+2.16%/+0.67%`、rolling20 p50 约 `-0.03%/-0.18%`、RAR 约 `3.55/2.33`、平均持有约 `3.27/2.97` 天，但 MDD 从约 `-0.70%` 扩至 `-1.09%`，费用约从 `3397` 增至 `4161`，平均目标仓位没有改善。它未满足预注册的“收益、持有持续性改善且回撤不扩大”，不得进入 formal seed1、写 registry、原样重跑或枚举相邻时域权重；专属可执行 pack 已删除，正式 explorer reward 继续使用 `explorer_reward_regression_v1_2`。
 - explorer 的正式 schedule 已按现任冠军配方收口为并发持仓目标 `6-7`、`risk_pressure_reward_scale=0`、`fine_selection_priority_ratio=0.3`。`2026-07-31` 的 continuation formal 在把这三项静默改成 `3-5 / 0.3 / 0.2` 后，challenger 的 rolling20、25d、RAR、MDD 和费用均弱于同窗 incumbent，因此该漂移组合不得继续作为 explorer 默认续训配方；以后若要改变其中任一项，必须作为显式单变量研究假设，而不是普通 formal 的隐含默认值。
 - Explorer 连续动作初始化方向已关闭。mean-only `0.5/0.25` 虽降低贴0，但扩大回撤和交易；最终允许的 `mean=0.25 / log_std=ln(0.25)` 完整分布 smoke 费后估算约 `+1.57%`、rolling20 p50 约 `+0.09%`、MDD 约 `-3.23%`、成交 `116` 次，未同时守住既有 control 的风险调整收益、回撤和换手，且短 smoke control 自身方差明显。不得进入 formal、继续枚举初始化参数或扩大预算；底层显式 research-only 初始化能力只保留历史复现，不是当前候选入口。
+- Explorer `gsde_squashed_v1` 动作分布方向已关闭并退出可执行入口。同 seed `14278`、同一 `2026-07-31` 冻结 selector、19 只股票、V11 与 `20k+10k` smoke 中，候选费后收益、rolling20、RAR 和贴0率均明显改善；但放大到单 seed `400k+160k` 时，stage1 完成 40 万步后策略网络在切入 stage2 时输出全 `NaN`，证明该配置不具备正式训练量数值稳定性。不得晋级、启动第二 seed、枚举 gSDE 频率/学习率或恢复专属入口；正式连续动作路径保持不变。
 - Explorer 账户敞口加权 reward 方向已关闭。`rl_explorer_20260801_050306_3890` control 与 `rl_explorer_20260801_050550_3932` candidate 使用同 seed `14278`、同一 `2026-07-31` selector 冻结快照、相同 broad/fine hash、V11 和 `20k+10k` 预算。候选虽把 shaping/market 绝对比从约 `21.79x` 降至 `6.36x`，但费后、MDD、RAR 和贴0率同时恶化，仅 rolling20 小幅改善，不满足预注册标准。专属 pack 已物理退役；不得进入 seed1、formal、registry，也不得原样复跑或枚举相邻权重。该结果说明 reward 尺度失衡是真问题，但单纯按账户敞口缩放不是 explorer 的盈利解法；下一轮必须回到 selector 可学习排序、动作方差或候选池到 RL 槽位的跨层归因。
+- Explorer `step_cyclic_v1` 槽位轮换方向已关闭。`rl_explorer_20260802_185359_2401` seed1 使用同一 `2026-07-31` current selector、V11、`220k+200k`，且 registry 禁写；同窗 `2026-06-29` 至 `2026-07-31` paired formal-current 中，challenger/incumbent 的 rolling20 p50 为约 `-0.76%/-0.04%`，25d 为 `-0.56%/-0.23%`，MDD 为 `-1.35%/-0.29%`，交易数为 `55/22`。轮换虽降低短测槽位翻转，却破坏 slot 顺序中隐含的 selector 排名信息并增加交易摩擦；不得启动 seed2、晋级、原样加训练量或把轮换接入 serving，正式推理继续使用原顺序单次动作。
 - `trend_portfolio_exposure_reward_candidate_v1` 复用 `trend_reward_horizon_maturity_candidate_v1` 的真实成熟 horizon 语义，只增加 `portfolio_exposure_weighted_v1`。它验证的是“未来收益 shaping 是否应与 RL 实际承担的账户敞口一致”，不得解释为放大仓位、降低风险约束或改变 trend 风格。统一 schedule 入口允许未批准 reward candidate 单独走 research-only `smoke`，仍禁止直接 `formal`；smoke 必须先证明 reward 尺度和近零动作没有继续恶化，通过后才允许 `regression` 生成 seed1 paired formal compare，seed1 不明确胜出不得启动 seed2。
 - trend 敞口候选结论：该候选已完成 smoke 与 seed1 paired formal compare。`portfolio_exposure_weighted_v1` 将未来收益 shaping 从极小仓位可获得完整奖励修正为按席位账户真实敞口贡献，全现金/无持仓语义与输入完整性检查有效；但 seed1 在同一 `2026-06-22` 至 `2026-07-24` 窗口的 rolling20 p50、RAR 和综合分均低于冻结冠军，仅 25d 端点收益、回撤和费用有极小改善。按先筛后确认规则关闭该 pack：不启动 seed2、不晋级、不原样复跑，也不写入正式默认 reward；底层聚合能力仅保留为显式 research-only 工具，未来重开必须有不同机制假设或新市场窗口。
 - 生效范围：仅在训练环境中，对已有持仓且 RL 目标低于当前仓位的非风险减仓，按超过 `free_delta` 的目标比例变化给予软 reward penalty；同一步多个有效持仓按单持仓 penalty 的均值聚合，避免席位数改变奖励尺度。正式 `stop_loss` 路径必须豁免，不得为了持仓连续性而抑制止损。
@@ -131,6 +141,7 @@
 - 显式 current-selector 候选快照允许直接复用冻结的 `*_stock_selection_by_trader.json`：训练池只读取对应 trader 的 `selected_symbols`，并以顶层 `as_of_date / stock_selector_version_id` 作为日期和版本事实。它不是新的候选生成器，也不得把分数、Team Gate、资金或订单结果倒灌进 RL；快照缺少该 trader、日期、版本或 `selected_symbols` 时必须 fail-closed，不得静默退回 canonical `candidate_history`。该适配解决的是“训练实际看到的候选集合”与 serving selector TopK 一致性，训练策略仍须经既有同窗 paired formal compare 才能晋级。
 - 显式 current-selector 绑定也允许用于 `smoke`，用途仅为验证“训练候选输入、日期和 selector 指纹”确已贯通，并将事实写入 manifest；没有显式绑定的 smoke 继续跳过该校验。训练内核强制 `smoke => registry_write_enabled=false`；smoke 不执行 formal-reference sidecar、不生成晋级证据、不写 registry，不能因输入校验通过而误读为 formal challenger。
 - 当命令同时提供显式候选快照、预期 selector 版本和逐日冻结快照根时，正式训练 preflight 中发现的 `reports/trader_plans` 历史输入落后只能作为只读审计提示；不得为了消除提示而重写 scheduler-owned 正式历史计划，也不得因此阻止该冻结输入的 challenger。缺少任一身份字段时不适用此例外，仍按原有正式计划一致性规则处理。
+- 显式候选快照包含逐 trader selector 模型路径时，formal-reference 无论直接复用还是在 run 隔离目录重建逐日快照，都必须把同一份逐 trader 路径映射带入 paired 身份门禁；不得因重建分支漏传映射而退化为聚合 selector 版本比较，避免单席 selector 更新误伤其他席位的公平证据。
 - 训练 runtime 的 formal pre-training guard 必须在启动特征加载、训练或生成候选产物前核对：输入快照的内嵌 `request.as_of_date` 必须等于训练 `as_of_date`；若使用显式 current-selector 快照，其内嵌 selector 版本还必须等于命令声明的预期版本。任一条件不满足必须 fail-closed，并说明缺失或错配事实；外层 dry-run、诊断和受父进程保护的 child 不另建重复硬门。
 - runtime 保留同一 formal 对齐校验作为纵深防御，防止直接调用训练内核或将来入口漏接 preflight；已有 post-training formal sidecar 日期校验继续保留，不得以此取代前置阻断。
 - 本约束只把 canonical 默认候选池收紧到 formal schedule；research / smoke 没有显式绑定时仍保持既有 latest fallback 语义。research / smoke 一旦显式声明 current-selector 绑定，也必须校验同日和 selector 版本，但只用于输入真实性验证；复用 selection artifact 时仍以 artifact 已留痕的候选池身份为准，并在 formal compare 前要求其 `as_of_date` 同日。

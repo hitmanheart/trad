@@ -23,6 +23,7 @@ from share.contracts.model_version_contracts import (
     RL_REWARD_MODE_NET_FEE,
 )
 from tests.zservices.rl_training_runtime_test_support import *
+from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
 from zservices.training.rl_training_runtime import (
     _SEAT_ENV_FAMILY_ID,
     _apply_observation_schema_lifecycle_promotion_guard,
@@ -905,7 +906,10 @@ def test_evaluate_registry_write_gate_blocks_missing_compare_baseline_window() -
 def test_evaluate_registry_write_gate_requires_paired_formal_reference_for_formal_challenger() -> None:
     out = _evaluate_registry_write_gate(
         promotion_decision={"promoted": True, "reason": "model_gate_passed"},
-        challenger_summary={"status": "ready"},
+        challenger_summary={
+            "status": "ready",
+            "policy_raw_compare": {"status": "ready", "winner": "challenger"},
+        },
         runtime_metadata={"training_release_lane": "formal_challenger"},
     )
 
@@ -913,15 +917,29 @@ def test_evaluate_registry_write_gate_requires_paired_formal_reference_for_forma
     assert str(out.get("reason") or "") == "formal_challenger_requires_paired_formal_reference_evidence"
 
 
+def test_evaluate_registry_write_gate_requires_paired_policy_raw_winner_for_formal_challenger() -> None:
+    out = _evaluate_registry_write_gate(
+        promotion_decision={"promoted": True, "reason": "model_gate_passed"},
+        challenger_summary={"status": "ready"},
+        runtime_metadata={"training_release_lane": "formal_challenger"},
+    )
+
+    assert bool(out.get("allowed")) is False
+    assert str(out.get("reason") or "") == "formal_challenger_requires_paired_policy_raw_winner"
+
+
 def test_evaluate_registry_write_gate_allows_formal_challenger_with_paired_formal_reference() -> None:
     out = _evaluate_registry_write_gate(
         promotion_decision={"promoted": True, "reason": "model_gate_passed"},
         challenger_summary={
             "status": "ready",
+            "policy_raw_compare": {"status": "ready", "winner": "challenger"},
             "effective_25d_evidence_status": "ok",
             "formal_reference_eval": {
                 "status": "executed",
                 "evidence_source": "research_paired_fair25d_fallback",
+                "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+                "temporal_oos_qualification": {"status": "ok"},
                 "incumbent_compare_candidate": {
                     "artifact_id": "incumbent_artifact",
                     "summary": {"effective_25d_evidence_status": "ok"},

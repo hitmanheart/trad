@@ -200,9 +200,9 @@ def _build_post_eval_gate_and_compare_payloads(
     challenger_compare_summary["production_reference_engine_family"] = (
         "unified_training_evaluator_real_daily_backtest"
     )
-    challenger_compare_summary["formal_reference_eval"] = {
+    challenger_compare_summary["policy_raw_compare"] = {
         "status": "pending_contract_generation",
-        "reason": "research_only_formal_reference_sidecar_contract_pending",
+        "reason": "research_only_policy_raw_compare_sidecar_contract_pending",
         "engine_family": "unified_training_evaluator_real_daily_backtest",
         "source": "pending_sidecar_contract",
         "facts_only": True,
@@ -216,10 +216,10 @@ def _build_post_eval_gate_and_compare_payloads(
         "production_reference_engine_family": "unified_training_evaluator_real_daily_backtest",
         "production_reference_engine_scope": "formal_offline_eval_and_production_aligned_replay",
         "production_reference_engine_detail": "UnifiedTrainingEvaluator(EvaluationRequest) + real_daily_backtest(T+1 open)",
-        "formal_reference_eval_status": "pending_contract_generation",
-        "formal_reference_eval_reason": "research_only_formal_reference_sidecar_contract_pending",
-        "sorting_guidance": "do_not_read_sb3_rollout_compare_score_as_formal_money_equivalent",
-        "next_action": "generate_and_execute_research_only_formal_reference_sidecar",
+        "policy_raw_compare_status": "pending_contract_generation",
+        "policy_raw_compare_reason": "research_only_policy_raw_compare_sidecar_contract_pending",
+        "sorting_guidance": "do_not_read_sb3_rollout_compare_score_as_policy_raw_money_equivalent",
+        "next_action": "generate_and_execute_research_only_policy_raw_compare_sidecar",
     }
     challenger_compare_summary["trader_type"] = str(trader_type or meta.get("trader_type") or "")
     recent_compare_summary = build_eval_compare_summary_fn(

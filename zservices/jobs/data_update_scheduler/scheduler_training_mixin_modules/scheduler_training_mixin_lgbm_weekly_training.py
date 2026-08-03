@@ -20,6 +20,8 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS,
     STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS,
     STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS,
+    STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION,
+    STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK,
     STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
     validate_stock_selection_lgbm_formal_recipe,
 )
@@ -224,12 +226,15 @@ def _load_reusable_prequential_oos_evidence(*, runtime_dir: Path, raw_path: obje
     evidence = _as_dict(payload)
     candidate = _as_dict(evidence.get("candidate_recipe"))
     if (
-        str(evidence.get("schema_version") or "") != "stock_selector_prequential_oos_v2"
+        str(evidence.get("schema_version") or "")
+        != STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION
         or str(evidence.get("scope") or "") != "selector_raw_posterior_only"
         or str(evidence.get("comparison_mode") or "")
         != "weekly_refresh_vs_prior_week_hold_v1"
         or str(evidence.get("status") or "") not in {"passed", "partial_passed"}
         or _int_metadata_or_default(evidence.get("fold_count"), 0) != 4
+        or _int_metadata_or_default(evidence.get("promotion_topk"), 0)
+        != int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK)
         or _int_metadata_or_default(candidate.get("train_window_months"), 0)
         != int(STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS)
         or _int_metadata_or_default(candidate.get("val_window_months"), 0)
@@ -304,6 +309,18 @@ def _build_per_trader_prequential_oos_evidence(
         )
         evidence = _as_dict(scoped_evidence)
         status = str(evidence.get("status") or "blocked")
+        if (
+            str(evidence.get("schema_version") or "")
+            != STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION
+            or _int_metadata_or_default(evidence.get("promotion_topk"), 0)
+            != int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK)
+        ):
+            status = "blocked"
+            evidence = {
+                **evidence,
+                "status": "blocked",
+                "reason": "prequential_oos_promotion_metric_contract_invalid",
+            }
         eligible = {
             str(item).strip().lower()
             for item in _as_list(evidence.get("promotion_eligible_traders"))
@@ -311,6 +328,8 @@ def _build_per_trader_prequential_oos_evidence(
         }
         if status == "passed" and not eligible:
             eligible = set(scope)
+        if status not in {"passed", "partial_passed"}:
+            eligible = set()
         promotion_eligible.update(eligible)
         if status not in {"passed", "partial_passed"} or not eligible:
             blocked_reasons[str(lookahead)] = str(evidence.get("reason") or status)
@@ -324,7 +343,7 @@ def _build_per_trader_prequential_oos_evidence(
         "partial_passed" if promotion_eligible else "blocked"
     )
     return {
-        "schema_version": "stock_selector_prequential_oos_v2",
+        "schema_version": STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION,
         "scope": "selector_raw_posterior_only",
         "comparison_mode": comparison_mode,
         "status": status,
@@ -334,6 +353,8 @@ def _build_per_trader_prequential_oos_evidence(
         "evidence_id": evidence_id,
         "fold_count": 4,
         "maturity_partitioning": "per_trader_v1",
+        "promotion_metric_policy": "all_tradable_raw_lgbm_topk20_v1",
+        "promotion_topk": int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK),
         "label_lookahead_trading_days_by_trader": dict(lookahead_by_trader),
         "promotion_eligible_traders": sorted(promotion_eligible),
         "blocked_reasons_by_lookahead": blocked_reasons,
@@ -603,6 +624,10 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
             and previous_oos_evidence
             and str(previous_manifest.get("job_id") or "").strip() == str(job_id)
             and str(previous_oos_evidence.get("maturity_partitioning") or "") == "per_trader_v1"
+            and str(previous_oos_evidence.get("schema_version") or "")
+            == STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION
+            and _int_metadata_or_default(previous_oos_evidence.get("promotion_topk"), 0)
+            == int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK)
         )
         reused_completed_training = bool(
             reused_oos_evidence

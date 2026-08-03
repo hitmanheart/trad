@@ -35,12 +35,13 @@ def _require_texts(value: object) -> list[str]:
 
 def _valid_weekly_prequential_evidence(*, status: str = "passed") -> dict[str, object]:
     return {
-        "schema_version": "stock_selector_prequential_oos_v2",
+        "schema_version": "stock_selector_prequential_oos_v3_topk20",
         "scope": "selector_raw_posterior_only",
         "comparison_mode": "weekly_refresh_vs_prior_week_hold_v1",
         "maturity_partitioning": "per_trader_v1",
         "status": status,
         "fold_count": 4,
+        "promotion_topk": 20,
         "evidence_id": "preq_demo",
     }
 
@@ -200,7 +201,7 @@ def test_fixed_recipe_refresh_can_never_authorize_promotion() -> None:
     assert gate["ready"] is False
 
 
-def test_auto_promotion_rejects_old_oos_receipt_without_weekly_refresh_contract() -> None:
+def test_auto_promotion_rejects_old_oos_receipt_schema() -> None:
     from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
 
     gate = _prequential_oos_gate(
@@ -215,7 +216,19 @@ def test_auto_promotion_rejects_old_oos_receipt_without_weekly_refresh_contract(
     )
 
     assert gate["ready"] is False
-    assert gate["reason"] == "comparison_mode_invalid"
+    assert gate["reason"] == "schema_version_invalid"
+
+
+def test_auto_promotion_rejects_v3_receipt_without_top20_contract() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
+
+    evidence = _valid_weekly_prequential_evidence()
+    evidence.pop("promotion_topk")
+
+    gate = _prequential_oos_gate(evidence, target_trader_types={"stable"})
+
+    assert gate["ready"] is False
+    assert gate["reason"] == "promotion_topk_invalid"
 
 
 def test_current_metadata_reads_missing_semantics_from_its_manifest(tmp_path: Path) -> None:

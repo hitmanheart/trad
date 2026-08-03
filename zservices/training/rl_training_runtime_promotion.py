@@ -2405,6 +2405,9 @@ def _evaluate_registry_write_gate(
     incumbent_effective_evidence_status = str(
         paired_incumbent_summary.get("effective_25d_evidence_status") or "missing"
     ).strip().lower()
+    policy_raw_compare = _as_dict(challenger_summary.get("policy_raw_compare"))
+    policy_raw_status = str(policy_raw_compare.get("status") or "missing").strip().lower()
+    policy_raw_winner = str(policy_raw_compare.get("winner") or "").strip().lower()
     formal_challenger = training_release_lane == _FORMAL_CHALLENGER_LANE
     if training_release_lane == "research_only":
         return {
@@ -2463,6 +2466,20 @@ def _evaluate_registry_write_gate(
             "training_release_lane": str(training_release_lane),
             "request_purpose": str(request_purpose),
             "diagnostic_only": bool(diagnostic_only),
+        }
+    if formal_challenger and not (
+        policy_raw_status == "ready" and policy_raw_winner == "challenger"
+    ):
+        return {
+            "allowed": False,
+            "status": "blocked",
+            "reason": "formal_challenger_requires_paired_policy_raw_winner",
+            "compare_summary_status": str(compare_status or "ready"),
+            "training_release_lane": str(training_release_lane),
+            "request_purpose": str(request_purpose),
+            "diagnostic_only": bool(diagnostic_only),
+            "policy_raw_compare_status": str(policy_raw_status),
+            "policy_raw_compare_winner": str(policy_raw_winner or "missing"),
         }
     if formal_challenger and not (
         formal_reference_status == "executed"

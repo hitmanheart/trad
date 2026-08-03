@@ -15,13 +15,17 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
+from share.contracts.model_version_contracts import (
+    STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION,
+    STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK,
+)
 from zservices.trading.stock_selector_config_registry import get_stock_selector_config_registry
 
 REQUIRED_TRADERS: tuple[str, ...] = ("stable", "trend", "opportunistic", "explorer")
 OUT_LAST = Path("runtime_data/stock_selector_auto_promotion_last.json")
 OUT_HISTORY_DIR = Path("runtime_data/stock_selector_auto_promotion_history")
 MAX_HISTORY_REPORTS = 52
-_PREQUENTIAL_OOS_SCHEMA_VERSION = "stock_selector_prequential_oos_v2"
+_PREQUENTIAL_OOS_SCHEMA_VERSION = STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION
 _PREQUENTIAL_OOS_SCOPE = "selector_raw_posterior_only"
 _PREQUENTIAL_OOS_COMPARISON_MODE = "weekly_refresh_vs_prior_week_hold_v1"
 _PREQUENTIAL_OOS_MATURITY_PARTITIONING = "per_trader_v1"
@@ -290,6 +294,11 @@ def _prequential_oos_gate(
     scope = str(payload.get("scope") or "").strip()
     comparison_mode = str(payload.get("comparison_mode") or "").strip()
     maturity_partitioning = str(payload.get("maturity_partitioning") or "").strip()
+    promotion_topk = payload.get("promotion_topk")
+    try:
+        resolved_promotion_topk = int(promotion_topk) if promotion_topk is not None else 0
+    except (TypeError, ValueError):
+        resolved_promotion_topk = 0
     targets = set(target_trader_types or set(REQUIRED_TRADERS))
     eligible = {
         str(item).strip().lower()
@@ -308,6 +317,8 @@ def _prequential_oos_gate(
         contract_reason = "comparison_mode_invalid"
     elif maturity_partitioning != _PREQUENTIAL_OOS_MATURITY_PARTITIONING:
         contract_reason = "maturity_partitioning_invalid"
+    elif resolved_promotion_topk != int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK):
+        contract_reason = "promotion_topk_invalid"
     ready = bool(
         not contract_reason
         and targets
@@ -323,6 +334,7 @@ def _prequential_oos_gate(
         "scope": scope,
         "comparison_mode": comparison_mode,
         "maturity_partitioning": maturity_partitioning,
+        "promotion_topk": int(resolved_promotion_topk),
         "evidence_id": str(payload.get("evidence_id") or ""),
         "target_trader_types": sorted(targets),
         "promotion_eligible_traders": sorted(eligible),

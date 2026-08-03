@@ -65,10 +65,12 @@ def _stub_prequential_oos_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "zservices.training.lgbm_training_runtime.build_prequential_weekly_oos_evidence",
         lambda **kwargs: {
+            "schema_version": "stock_selector_prequential_oos_v3_topk20",
             "status": "passed",
             "evidence_id": str(kwargs.get("evidence_id") or "preq_test"),
             "fold_count": 4,
             "scope": "selector_raw_posterior_only",
+            "promotion_topk": 20,
         },
     )
     monkeypatch.setattr(
@@ -112,8 +114,10 @@ def test_per_trader_prequential_oos_partitions_by_label_maturity_without_cross_s
         scope = kwargs["trader_types"]
         assert isinstance(scope, list)
         return {
+            "schema_version": "stock_selector_prequential_oos_v3_topk20",
             "status": "passed",
             "fold_count": 4,
+            "promotion_topk": 20,
             "promotion_eligible_traders": list(scope),
         }
 
@@ -148,9 +152,11 @@ def test_identical_recipe_oos_remains_blocked_and_cannot_authorize_promotion(tmp
 
     def _identical_recipe(**kwargs: object) -> dict[str, object]:
         return {
+            "schema_version": "stock_selector_prequential_oos_v3_topk20",
             "status": "blocked",
             "reason": "prequential_oos_recipe_identical",
             "fold_count": 4,
+            "promotion_topk": 20,
         }
 
     evidence = _build_per_trader_prequential_oos_evidence(
@@ -170,6 +176,39 @@ def test_identical_recipe_oos_remains_blocked_and_cannot_authorize_promotion(tmp
     assert evidence["promotion_eligible_traders"] == []
 
 
+def test_per_trader_wrapper_cannot_launder_legacy_inner_eligibility(tmp_path: Path) -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
+        _build_per_trader_prequential_oos_evidence,
+    )
+
+    def _legacy_evidence(**kwargs: object) -> dict[str, object]:
+        return {
+            "schema_version": "stock_selector_prequential_oos_v2",
+            "status": "passed",
+            "fold_count": 4,
+            "promotion_eligible_traders": list(kwargs["trader_types"]),
+        }
+
+    evidence = _build_per_trader_prequential_oos_evidence(
+        build_evidence=_legacy_evidence,
+        runtime_dir=tmp_path / "runtime_data",
+        model_dir=tmp_path / "models",
+        evidence_id="legacy_inner",
+        trading_days=["2026-07-20"],
+        lookahead_by_trader={"stable": 13},
+        candidate_recipe={"train_window_months": 6},
+        incumbent_recipe={"train_window_months": 6},
+        trader_types=["stable"],
+        max_date_yyyymmdd="20260724",
+    )
+
+    assert evidence["status"] == "blocked"
+    assert evidence["promotion_eligible_traders"] == []
+    assert evidence["blocked_reasons_by_lookahead"] == {
+        "13": "prequential_oos_promotion_metric_contract_invalid"
+    }
+
+
 def test_completed_6m_oos_receipt_can_be_reused_without_rebuilding_control(tmp_path) -> None:
     from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
         _load_reusable_prequential_oos_evidence,
@@ -181,7 +220,8 @@ def test_completed_6m_oos_receipt_can_be_reused_without_rebuilding_control(tmp_p
     evidence_path.write_text(
         json.dumps(
             {
-                "schema_version": "stock_selector_prequential_oos_v2",
+                "schema_version": "stock_selector_prequential_oos_v3_topk20",
+                "promotion_topk": 20,
                 "status": "passed",
                 "scope": "selector_raw_posterior_only",
                 "comparison_mode": "weekly_refresh_vs_prior_week_hold_v1",
@@ -204,6 +244,41 @@ def test_completed_6m_oos_receipt_can_be_reused_without_rebuilding_control(tmp_p
 
     assert result["reuse_mode"] == "completed_formal_prequential_oos"
     assert result["evidence_path"] == evidence_path.as_posix()
+
+
+def test_legacy_top20pct_oos_receipt_cannot_be_reused(tmp_path) -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
+        _load_reusable_prequential_oos_evidence,
+    )
+
+    runtime_dir = tmp_path / "runtime_data"
+    evidence_path = runtime_dir / "stock_selector_prequential_oos" / "legacy" / "prequential_oos_evidence.json"
+    evidence_path.parent.mkdir(parents=True, exist_ok=True)
+    evidence_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "stock_selector_prequential_oos_v2",
+                "status": "passed",
+                "scope": "selector_raw_posterior_only",
+                "comparison_mode": "weekly_refresh_vs_prior_week_hold_v1",
+                "fold_count": 4,
+                "candidate_recipe": {
+                    "train_window_months": 6,
+                    "val_window_months": 1,
+                    "test_window_months": 1,
+                    "sample_time_decay_half_life_days": 42,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = _load_reusable_prequential_oos_evidence(
+        runtime_dir=runtime_dir,
+        raw_path="stock_selector_prequential_oos/legacy/prequential_oos_evidence.json",
+    )
+
+    assert result == {}
 
 
 def test_execute_stock_behavior_weekly_prepare_uses_recent_snapshot_window(tmp_path, monkeypatch) -> None:
@@ -423,9 +498,11 @@ def test_execute_lgbm_weekly_training_partial_oos_trains_and_promotes_only_eligi
     monkeypatch.setattr(
         "zservices.training.lgbm_training_runtime.build_prequential_weekly_oos_evidence",
         lambda **kwargs: {
+            "schema_version": "stock_selector_prequential_oos_v3_topk20",
             "status": "partial_passed",
             "evidence_id": "preq_partial",
             "fold_count": 4,
+            "promotion_topk": 20,
             "promotion_eligible_traders": ["stable", "explorer"],
         },
     )
@@ -572,6 +649,8 @@ def test_execute_lgbm_weekly_training_retry_reuses_completed_manifest(
                     "status": "passed",
                     "fold_count": 4,
                     "maturity_partitioning": "per_trader_v1",
+                    "schema_version": "stock_selector_prequential_oos_v3_topk20",
+                    "promotion_topk": 20,
                 },
             }
         },

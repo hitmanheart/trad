@@ -39,6 +39,8 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS,
     STOCK_SELECTION_LGBM_DESIGN_VERSION,
     STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION,
+    STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION,
+    STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK,
     STOCK_SELECTION_SUPERVISED_DESIGN_VERSION,
     STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION,
     STOCK_SELECTION_SUPERVISED_LABEL_VERSION,
@@ -303,6 +305,7 @@ def _compute_ranker_future_return_diagnostics(
         "selection_policy": "pred_top20pct_vs_equal_weight_group_mean",
         "selection_ratio": float(selection_ratio),
     }
+    promotion_by_horizon: JsonDict = {}
     market_state_lookup = _load_market_state_slice_lookup(
         runtime_dir=runtime_dir,
         group_as_of_dates=list(group_as_of_dates or []),
@@ -312,11 +315,14 @@ def _compute_ranker_future_return_diagnostics(
             continue
         picked_returns: list[float] = []
         picked_excess_returns: list[float] = []
+        promotion_returns: list[float] = []
+        promotion_excess_returns: list[float] = []
         slice_acc: dict[str, dict[str, _FutureReturnSliceBucket]] = {
             "market_env_probability_top1": {},
             "market_env_probability_confidence_bucket": {},
         }
         valid_groups = 0
+        promotion_valid_groups = 0
         local_idx = 0
         for group_index, group_size in enumerate(group_sizes):
             sz = int(group_size)
@@ -339,6 +345,16 @@ def _compute_ranker_future_return_diagnostics(
             top_idx = np.argsort(-group_scores)[:top_n]
             selected = group_future[top_idx]
             selected = selected[np.isfinite(selected)]
+            promotion_top_n = min(int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK), sz)
+            promotion_idx = np.argsort(-group_scores)[:promotion_top_n]
+            promotion_selected = group_future[promotion_idx]
+            promotion_selected = promotion_selected[np.isfinite(promotion_selected)]
+            if promotion_selected.size > 0:
+                promotion_valid_groups += 1
+                promotion_returns.extend(float(x) for x in promotion_selected.tolist())
+                promotion_excess_returns.extend(
+                    float(x - group_mean) for x in promotion_selected.tolist()
+                )
             if selected.size <= 0:
                 continue
             valid_groups += 1
@@ -395,6 +411,20 @@ def _compute_ranker_future_return_diagnostics(
                 rows.sort(key=lambda item: str(item.get("slice_value") or ""))
                 horizon_payload[f"by_{slice_kind}"] = rows
             out[str(horizon_key)] = horizon_payload
+        if promotion_returns:
+            promotion_by_horizon[str(horizon_key)] = {
+                "future_return_mean": float(sum(promotion_returns) / len(promotion_returns)),
+                "future_return_count": int(len(promotion_returns)),
+                "future_excess_return_vs_equal_weight_mean": float(
+                    sum(promotion_excess_returns) / len(promotion_excess_returns)
+                ),
+                "valid_group_count": int(promotion_valid_groups),
+            }
+    out["promotion_metric"] = {
+        "selection_policy": "pred_topk_vs_equal_weight_group_mean",
+        "topk": int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK),
+        "by_horizon": promotion_by_horizon,
+    }
     return out
 
 
@@ -1046,7 +1076,7 @@ def _build_prior_week_hold_split_ranges(
 
 
 def _prequential_test_metric_by_trader(result: Mapping[str, object]) -> JsonDict:
-    """Extract the raw-selector OOS metric already emitted by the ranker runtime."""
+    """Extract only the fixed-TopK raw-selector metric used for promotion."""
     metrics: JsonDict = {}
     for raw_model in _list_or_empty(result.get("models")):
         model = _dict_or_empty(raw_model)
@@ -1055,7 +1085,14 @@ def _prequential_test_metric_by_trader(result: Mapping[str, object]) -> JsonDict
             continue
         horizon_key = f"{_int_or_default(model.get('horizon_days'), 0)}d"
         test = _dict_or_empty(_dict_or_empty(model.get("future_return_diagnostics")).get("test"))
-        horizon = _dict_or_empty(test.get(horizon_key))
+        promotion_metric = _dict_or_empty(test.get("promotion_metric"))
+        if _int_or_default(promotion_metric.get("topk"), 0) != int(
+            STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK
+        ):
+            continue
+        horizon = _dict_or_empty(
+            _dict_or_empty(promotion_metric.get("by_horizon")).get(horizon_key)
+        )
         future_return = horizon.get("future_return_mean")
         future_excess = horizon.get("future_excess_return_vs_equal_weight_mean")
         count = _int_or_default(horizon.get("future_return_count"), 0)
@@ -1098,8 +1135,19 @@ def _prequential_missing_test_metric_reasons(
         if not test:
             missing[trader_type] = "missing_test_diagnostics"
             continue
+        promotion_metric = _dict_or_empty(test.get("promotion_metric"))
+        if not promotion_metric:
+            missing[trader_type] = "missing_promotion_topk_metric"
+            continue
+        if _int_or_default(promotion_metric.get("topk"), 0) != int(
+            STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK
+        ):
+            missing[trader_type] = "promotion_topk_mismatch"
+            continue
         horizon_key = f"{_int_or_default(model.get('horizon_days'), 0)}d"
-        horizon = _dict_or_empty(test.get(horizon_key))
+        horizon = _dict_or_empty(
+            _dict_or_empty(promotion_metric.get("by_horizon")).get(horizon_key)
+        )
         if not horizon:
             missing[trader_type] = "missing_test_horizon_diagnostics"
             continue
@@ -1581,10 +1629,12 @@ def build_prequential_weekly_oos_evidence(
         else ("partial_passed" if promotion_eligible_traders else "failed")
     )
     evidence: JsonDict = {
-        "schema_version": "stock_selector_prequential_oos_v2",
+        "schema_version": STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION,
         "evidence_id": str(evidence_id),
         "status": status,
         "scope": "selector_raw_posterior_only",
+        "promotion_metric_policy": "all_tradable_raw_lgbm_topk20_v1",
+        "promotion_topk": int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK),
         "comparison_mode": resolved_comparison_mode,
         "fold_count": int(len(candidate_fold_plan)),
         "label_lookahead_trading_days": int(label_lookahead_trading_days),

@@ -39,6 +39,112 @@ def _require_json_path(value: object, *keys: str) -> dict[str, object]:
     return current
 
 
+def test_build_policy_raw_signals_uses_pre_budget_seat_target() -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    signals, shares = svc._build_policy_raw_signals(
+        plan_payload={
+            "signals": [
+                {
+                    "symbol": "000001.SZ",
+                    "target_position": 0.01,
+                    "rl_target_position_seat_local": 0.20,
+                    "rl_target_position_seat_local_after_budget": 0.05,
+                    "seat_to_account_position_scale": 0.25,
+                    "current_symbol_position": {"shares_total": 300},
+                }
+            ]
+        },
+        trader_type="trend",
+    )
+
+    assert signals["000001.SZ"]["target_position"] == pytest.approx(0.05)
+    assert signals["000001.SZ"]["target_position_role"] == "paired_policy_raw_fair25d_execution_only"
+    assert signals["000001.SZ"]["owner_trader"] == "trend"
+    assert shares == {"000001.SZ": 300.0}
+
+
+def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layers(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    plan_path = tmp_path / "trading_plan_trend.json"
+    plan_path.write_text(
+        json.dumps(
+            {
+                "plan_metadata": {},
+                "trading_plan": {"orders": [{"symbol": "old"}]},
+                "signals": [
+                    {
+                        "symbol": "000001.SZ",
+                        "rl_target_position_seat_local": 0.20,
+                        "seat_to_account_position_scale": 0.25,
+                        "current_symbol_position": {"shares_total": 100},
+                    }
+                ],
+                "plan_inputs": {
+                    "default": {
+                        "portfolio_context": {
+                            "seat_state_snapshot": {"seats": {"trend": {}}}
+                        }
+                    }
+                },
+                "diagnostics": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    captured: dict[str, object] = {}
+
+    def _fake_build_orders(**kwargs):
+        captured.update(kwargs)
+        return ([{"symbol": "000001.SZ", "action": "buy", "quantity": 100}], {"status": "success"})
+
+    monkeypatch.setattr(svc, "build_executable_orders_from_signals", _fake_build_orders)
+    result = svc._replace_generated_plan_orders_with_policy_raw(
+        plan_path=plan_path,
+        trader_type="trend",
+        as_of_date="2026-07-31",
+        account_config={"total_value": 200000.0, "cash": 50000.0},
+        generation_config=svc.TradingPlanGenerationConfig(),
+    )
+
+    assert result["status"] == "ok"
+    assert captured["risk_hard_limits"] is None
+    assert captured["enable_rebalance"] is False
+    raw_cfg = captured["cfg"]
+    assert raw_cfg.max_position_size == 1.0
+    assert raw_cfg.rebalance_scheduler_mode_requested_override == "off"
+    raw_signals = _require_json_dict(captured["signals"])
+    assert _require_json_dict(raw_signals["000001.SZ"])["target_position"] == pytest.approx(0.05)
+    written = json.loads(plan_path.read_text(encoding="utf-8"))
+    assert written["plan_metadata"]["evaluation_target_source"] == "policy_raw_seat_local"
+    assert written["trading_plan"]["source"] == "policy_raw_signal_converter_v1"
+    adapter = written["diagnostics"]["policy_raw_order_adapter"]
+    assert "position_sizing" in adapter["excluded_layers"]
+    assert "cash" in adapter["retained_execution_constraints"]
+
+
+def test_policy_raw_target_source_is_research_equal_seat_only() -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    report = svc.run_production_aligned_replay(
+        svc.ProductionAlignedReplayRequest(
+            start_date="2026-07-01",
+            end_date="2026-07-31",
+            runtime_channel="official",
+            alignment_mode="formal-current",
+            evaluation_seat_allocation_mode="production",
+            evaluation_target_source="policy_raw_seat_local",
+        )
+    )
+
+    assert report["status"] == "error"
+    assert report["error"] == "official_runtime_channel_cannot_use_policy_raw_target_source"
+
+
 def test_frozen_account_digest_ignores_only_run_local_ledger_path(tmp_path: Path) -> None:
     from zservices.trading import production_aligned_replay_service as svc
 

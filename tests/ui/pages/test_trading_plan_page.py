@@ -36,6 +36,7 @@ from zui.pages.trading_plan_page import (
     _humanize_sector_state_code,
     _load_account_snapshot_summary_readout,
     _load_current_holdings_readout,
+    _load_current_rl_champion_promotion_times,
     _load_fair25d_performance_from_report,
     _load_latest_arbitration_weight_snapshot,
     _resolve_next_trading_day_for_display,
@@ -967,6 +968,7 @@ def test_trader_weight_rows_compare_selector_bound_with_its_own_exposure() -> No
     assert trend["机会边界持有期"] == "H10"
     assert trend["选股可执行机会边界(风格期·5万)"] == "1.5%"
     assert trend["RL槽位可执行机会边界(风格期·5万)"] == "1.2%"
+    assert trend["RL入选固定持有收益"] == "1.0%"
     assert trend["训练提醒"] == "选股需要优化：候选机会不足"
 
 
@@ -996,7 +998,41 @@ def test_trader_weight_rows_prioritize_negative_rl_capture_over_slot_coverage() 
     )
 
     opportunistic = next(row for row in rows if row["Trader"] == "机会席位")
-    assert opportunistic["训练提醒"] == "RL入选/入场需要优化：可达机会未被捕获"
+    assert opportunistic["RL入选固定持有收益"] == "-7.0%"
+    assert opportunistic["训练提醒"] == "归因待确认：固定持有为负，需比较同窗市场"
+
+
+def test_current_rl_champion_promotion_times_use_source_manifest_before_migration_time(tmp_path: Path) -> None:
+    source_manifest = tmp_path / "source_manifest.json"
+    current_manifest = tmp_path / "current_manifest.json"
+    registry_path = tmp_path / "registry.json"
+    write_json(source_manifest, {"finished_at_utc": "2026-07-23T09:25:27Z"})
+    write_json(current_manifest, {"finished_at_utc": "2026-07-30T06:55:19Z"})
+    write_json(
+        registry_path,
+        {
+            "incumbents": {
+                "stable": {
+                    "manifest_path": str(current_manifest),
+                    "updated_at_utc": "2026-07-30T06:55:19Z",
+                    "deterministic_observation_migration": {
+                        "source_manifest_path": str(source_manifest),
+                        "applied_at_utc": "2026-07-30T06:55:19Z",
+                    },
+                },
+                "opportunistic": {
+                    "manifest_path": str(current_manifest),
+                    "updated_at_utc": "2026-07-30T06:55:19Z",
+                },
+            }
+        },
+    )
+
+    promotion_times = _load_current_rl_champion_promotion_times(registry_path=registry_path)
+
+    assert promotion_times["stable"] == "2026-07-23 17:25"
+    assert promotion_times["opportunistic"] == "2026-07-30 14:55"
+    assert promotion_times["trend"] == "-"
 
 
 def test_trading_plan_page_group_orders_maps_buy_to_new() -> None:
