@@ -34,8 +34,6 @@ from tools.run_optuna_research_once import (
     _RESEARCH_COMPARE_FAIRNESS_WINDOW_DAYS,
     _RESEARCH_COMPARE_PLAN_COVERAGE_REQUIRED,
     _RESEARCH_COMPARE_REPLAY_MODE,
-    _RESEARCH_COMPARE_ROLLING_RECENT_WINDOW_DAYS,
-    _RESEARCH_COMPARE_ROLLING_WINDOW_DAYS,
     _RESEARCH_COMPARE_WINDOW_SAMPLING,
     _resolve_research_as_of_date,
 )
@@ -591,12 +589,9 @@ def _build_batch_compare_contract(
         "fairness_window_sampling": _RESEARCH_COMPARE_WINDOW_SAMPLING,
         "fairness_replay_mode": _RESEARCH_COMPARE_REPLAY_MODE,
         "plan_coverage_ratio_required": float(_RESEARCH_COMPARE_PLAN_COVERAGE_REQUIRED),
-        "money_primary_metric": "rolling_20d_profitability_after_fee_p50",
-        "money_primary_metric_semantics": "recent_40d_rolling_20d_after_fee_p50",
-        "money_primary_recent_window_days": int(_RESEARCH_COMPARE_ROLLING_RECENT_WINDOW_DAYS),
-        "money_primary_rolling_window_days": int(_RESEARCH_COMPARE_ROLLING_WINDOW_DAYS),
-        "money_secondary_metric": "25d_total_return",
-        "money_secondary_window_days": int(_RESEARCH_COMPARE_FAIRNESS_WINDOW_DAYS),
+        "money_primary_metric": "profitability_after_fee",
+        "money_primary_metric_semantics": "training_side_after_fee_research_ranking",
+        "promotion_authority": "paired_policy_raw_fair25d",
         "window_end": str(as_of_date or ""),
         "compare_baseline_run_id": str(compare_baseline_run_id or ""),
         "compare_baseline_manifest_path": str(compare_baseline_manifest_path or ""),
@@ -1585,7 +1580,7 @@ def main() -> int:
         "--objective-mode",
         default=_DEFAULT_OBJECTIVE_MODE,
         help=(
-            "当前默认 formal_money_primary_v1，先按真钱 after-fee 排序，再参考 recent/rolling20/RAR/drawdown/执行摩擦；"
+            "当前默认 formal_money_primary_v1，按训练侧费后收益排序，再参考 RAR/drawdown/执行摩擦；"
             "formal_model_gate_margin_v1 可显式用于贴近正式 model gate margin 的研究排序；"
             "formal_gate_margin_v1 已收口为 legacy 别名，同样只按 model gate margin 与执行摩擦排序；"
             "formal_gate_margin_hold_v1 会进一步把 holding gap 计入排序；"

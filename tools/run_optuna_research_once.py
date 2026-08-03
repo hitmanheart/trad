@@ -134,11 +134,8 @@ _FORMAL_GATE_MARGIN_V3_AFTER_FEE_PENALTY_SCALE = 90.0
 _FORMAL_GATE_MARGIN_V3_NEGATIVE_RAR_PENALTY_SCALE = 5.0
 _FORMAL_MONEY_PRIMARY_AFTER_FEE_WEIGHT = 100.0
 _FORMAL_MONEY_PRIMARY_RECENT_AFTER_FEE_WEIGHT = 30.0
-_FORMAL_MONEY_PRIMARY_ROLL20_WEIGHT = 20.0
 _FORMAL_MONEY_PRIMARY_RAR_WEIGHT = 2.0
 _FORMAL_MONEY_PRIMARY_DRAWDOWN_WEIGHT = 15.0
-_FORMAL_QUALITY_GUARD_ROLL20_FLOOR = 0.005
-_FORMAL_QUALITY_GUARD_V2_WIDE_V1_ROLL20_FLOOR = 0.003
 _FORMAL_QUALITY_GUARD_FILL_RATIO_FLOOR = 0.35
 _FORMAL_QUALITY_GUARD_BLOCKED_RATIO_CEILING = 0.70
 _FORMAL_QUALITY_GUARD_AFTER_FEE_FLOOR = -0.10
@@ -149,7 +146,6 @@ _FORMAL_QUALITY_GUARD_V2_AFTER_FEE_FLOOR = -0.05
 _FORMAL_MONEY_PRIMARY_SEVERE_AFTER_FEE_PRUNE_FLOOR = -0.20
 _FORMAL_MONEY_PRIMARY_SEVERE_FILL_RATIO_PRUNE_FLOOR = 0.45
 _FORMAL_MONEY_PRIMARY_PERSISTENT_AFTER_FEE_PRUNE_FLOOR = -0.10
-_FORMAL_MONEY_PRIMARY_PERSISTENT_ROLL20_PRUNE_FLOOR = -0.03
 _FORMAL_MONEY_PRIMARY_PERSISTENT_FILL_RATIO_PRUNE_FLOOR = 0.35
 
 
@@ -236,8 +232,6 @@ _RESEARCH_COMPARE_ALIGNMENT_MODE = "formal-current"
 _RESEARCH_COMPARE_FAIRNESS_WINDOW_DAYS = 25
 _RESEARCH_COMPARE_WINDOW_SAMPLING = "latest_only"
 _RESEARCH_COMPARE_REPLAY_MODE = "rebuild_all_with_current_incumbents"
-_RESEARCH_COMPARE_ROLLING_RECENT_WINDOW_DAYS = 40
-_RESEARCH_COMPARE_ROLLING_WINDOW_DAYS = 20
 _RESEARCH_COMPARE_PLAN_COVERAGE_REQUIRED = 1.0
 _RL_STYLE_BAND_RANGES = {
     "band_10d": (8, 12),
@@ -390,13 +384,6 @@ def _resolve_section_seed_trials(
             normalized_item = _normalize_schedule_override_sampled_params(normalized_item)
         out.append(normalized_item)
     return out
-
-
-def _resolve_rolling_20d_metric(summary: dict[str, Any], *, prefer_p50: bool) -> tuple[float | None, str]:
-    p50 = summary.get("rolling_20d_profitability_after_fee_p50")
-    if isinstance(p50, (int, float)):
-        return float(p50), "rolling_20d_profitability_after_fee_p50"
-    return None, ""
 
 
 def _resolve_holding_alignment(compare_summary: dict[str, Any], trader_type: str) -> dict[str, Any]:
@@ -713,22 +700,6 @@ def _resolve_formal_quality_metrics(
     challenger_summary: dict[str, Any],
     eval_metrics: dict[str, Any],
 ) -> dict[str, Any]:
-    # RL research and formal promotion now share one main profitability read:
-    # recent 40 trading days -> rolling 20d after-fee distribution -> p50.
-    rolling_20d, rolling_20d_source = _resolve_rolling_20d_metric(
-        dict(challenger_summary or {}),
-        prefer_p50=False,
-    )
-    rolling_20d_recent_horizon_window_days = None
-    if rolling_20d is None:
-        rolling_payload = _as_dict(eval_metrics.get("rolling_20d_profitability_after_fee"))
-        p50 = rolling_payload.get("p50")
-        recent_horizon_window_days = rolling_payload.get("recent_horizon_window_days")
-        if isinstance(recent_horizon_window_days, (int, float)):
-            rolling_20d_recent_horizon_window_days = int(recent_horizon_window_days)
-        if isinstance(p50, (int, float)):
-            rolling_20d = float(p50)
-            rolling_20d_source = "result.metrics.eval.rolling_20d_profitability_after_fee.p50"
     profitability_after_fee = _safe_float_or_none(challenger_summary.get("profitability_after_fee"))
     profitability_after_fee_source = "challenger_compare_summary.profitability_after_fee"
     if profitability_after_fee is None:
@@ -755,14 +726,6 @@ def _resolve_formal_quality_metrics(
     partial_fill_ratio = _safe_ratio(partial_fill_count, request_count)
     lot_blocked_ratio = _safe_ratio(lot_blocked_count, request_count)
     return {
-        "rolling_20d_profitability_after_fee": rolling_20d,
-        "rolling_20d_source": str(rolling_20d_source or ""),
-        "rolling_20d_metric_semantics": "recent_40d_rolling_20d_after_fee_p50",
-        "rolling_20d_recent_horizon_window_days": (
-            int(rolling_20d_recent_horizon_window_days)
-            if isinstance(rolling_20d_recent_horizon_window_days, int)
-            else None
-        ),
         "profitability_after_fee": profitability_after_fee,
         "profitability_after_fee_source": str(profitability_after_fee_source or ""),
         "risk_adjusted_return": risk_adjusted_return,
@@ -794,12 +757,9 @@ def _build_compare_contract(
         "fairness_window_sampling": _RESEARCH_COMPARE_WINDOW_SAMPLING,
         "fairness_replay_mode": _RESEARCH_COMPARE_REPLAY_MODE,
         "plan_coverage_ratio_required": float(_RESEARCH_COMPARE_PLAN_COVERAGE_REQUIRED),
-        "money_primary_metric": "rolling_20d_profitability_after_fee_p50",
-        "money_primary_metric_semantics": "recent_40d_rolling_20d_after_fee_p50",
-        "money_primary_recent_window_days": int(_RESEARCH_COMPARE_ROLLING_RECENT_WINDOW_DAYS),
-        "money_primary_rolling_window_days": int(_RESEARCH_COMPARE_ROLLING_WINDOW_DAYS),
-        "money_secondary_metric": "25d_total_return",
-        "money_secondary_window_days": int(_RESEARCH_COMPARE_FAIRNESS_WINDOW_DAYS),
+        "money_primary_metric": "profitability_after_fee",
+        "money_primary_metric_semantics": "training_side_after_fee_research_ranking",
+        "promotion_authority": "paired_policy_raw_fair25d",
         "window_end": str(as_of_date or ""),
         "compare_baseline_run_id": str(compare_baseline_run_id or ""),
         "compare_baseline_manifest_path": str(compare_baseline_manifest_path or ""),
@@ -852,7 +812,6 @@ def _classify_failure_bucket(reason: str) -> str:
     if (
         "profitability" in normalized
         or "after_fee" in normalized
-        or "rolling_20d" in normalized
         or "risk_adjusted_return" in normalized
     ):
         return "money_quality"
@@ -921,15 +880,12 @@ def _build_trial_failure_breakdown(
         fill_ratio = _safe_float_or_none(quality_metrics.get("buy_fill_ratio_total_mean"))
         blocked_ratio = _safe_float_or_none(quality_metrics.get("buy_blocked_ratio"))
         profitability_after_fee = _safe_float_or_none(quality_metrics.get("profitability_after_fee"))
-        rolling_20d = _safe_float_or_none(quality_metrics.get("rolling_20d_profitability_after_fee"))
         if fill_ratio is not None and fill_ratio < _FORMAL_GATE_MARGIN_V3_FILL_RATIO_FLOOR:
             reason_tags.append("low_fill_ratio")
         if blocked_ratio is not None and blocked_ratio > _FORMAL_QUALITY_GUARD_V2_BLOCKED_RATIO_CEILING:
             reason_tags.append("high_blocked_ratio")
         if profitability_after_fee is not None and profitability_after_fee < 0.0:
             reason_tags.append("after_fee_negative")
-        if rolling_20d is not None and rolling_20d < 0.0:
-            reason_tags.append("rolling20_negative")
         reason_tags = _dedupe_reason_tags(reason_tags)
         primary_reason = reason_tags[0] if reason_tags else "secondary_acceptance_not_passed"
         status = "blocked"
@@ -941,9 +897,6 @@ def _build_trial_failure_breakdown(
         "reason_tags": reason_tags,
         "observed": {
             "profitability_after_fee": _safe_float_or_none(quality_metrics.get("profitability_after_fee")),
-            "rolling_20d_profitability_after_fee": _safe_float_or_none(
-                quality_metrics.get("rolling_20d_profitability_after_fee")
-            ),
             "buy_fill_ratio_total_mean": _safe_float_or_none(quality_metrics.get("buy_fill_ratio_total_mean")),
             "buy_blocked_ratio": _safe_float_or_none(quality_metrics.get("buy_blocked_ratio")),
         },
@@ -997,17 +950,11 @@ def _resolve_formal_quality_guard(
     mode: str = "formal_quality_guard_v1",
 ) -> dict[str, Any]:
     normalized_mode = str(mode or "formal_quality_guard_v1").strip().lower() or "formal_quality_guard_v1"
-    roll20 = _safe_float_or_none(quality_metrics.get("rolling_20d_profitability_after_fee"))
     profitability_after_fee = _safe_float_or_none(quality_metrics.get("profitability_after_fee"))
     fill_ratio = _safe_float_or_none(quality_metrics.get("buy_fill_ratio_total_mean"))
     blocked_ratio = _safe_float_or_none(quality_metrics.get("buy_blocked_ratio"))
     lot_blocked_ratio = _safe_float_or_none(quality_metrics.get("buy_lot_size_blocked_ratio"))
     v2_like_mode = normalized_mode in {"formal_quality_guard_v2", "formal_quality_guard_v2_wide_v1"}
-    roll20_floor = (
-        _FORMAL_QUALITY_GUARD_V2_WIDE_V1_ROLL20_FLOOR
-        if normalized_mode == "formal_quality_guard_v2_wide_v1"
-        else _FORMAL_QUALITY_GUARD_ROLL20_FLOOR
-    )
     after_fee_floor = (
         _FORMAL_QUALITY_GUARD_V2_AFTER_FEE_FLOOR
         if v2_like_mode
@@ -1018,10 +965,6 @@ def _resolve_formal_quality_guard(
         _FORMAL_QUALITY_GUARD_V2_BLOCKED_RATIO_CEILING if v2_like_mode else _FORMAL_QUALITY_GUARD_BLOCKED_RATIO_CEILING
     )
     failed_checks: list[str] = []
-    if roll20 is None:
-        failed_checks.append("rolling_20d_profitability_after_fee_missing")
-    elif roll20 < roll20_floor:
-        failed_checks.append("rolling_20d_profitability_after_fee_too_low")
     if profitability_after_fee is None:
         failed_checks.append("profitability_after_fee_missing")
     elif profitability_after_fee < after_fee_floor:
@@ -1046,7 +989,6 @@ def _resolve_formal_quality_guard(
         "reason": "formal_quality_guard_passed" if accepted else str(failed_checks[0]),
         "failed_checks": list(failed_checks),
         "thresholds": {
-            "rolling_20d_profitability_after_fee_min": float(roll20_floor),
             "profitability_after_fee_min": float(after_fee_floor),
             "buy_fill_ratio_total_mean_min": float(fill_ratio_floor),
             "buy_blocked_ratio_max": float(blocked_ratio_ceiling),
@@ -1057,7 +999,6 @@ def _resolve_formal_quality_guard(
             ),
         },
         "observed": {
-            "rolling_20d_profitability_after_fee": roll20,
             "profitability_after_fee": profitability_after_fee,
             "buy_fill_ratio_total_mean": fill_ratio,
             "buy_blocked_ratio": blocked_ratio,
@@ -1090,25 +1031,20 @@ def _resolve_formal_after_fee_hard_prune(
         profitability_after_fee > _FORMAL_MONEY_PRIMARY_SEVERE_AFTER_FEE_PRUNE_FLOOR
         or fill_ratio >= _FORMAL_MONEY_PRIMARY_SEVERE_FILL_RATIO_PRUNE_FLOOR
     ):
-        rolling_20d = _safe_float_or_none(quality_metrics.get("rolling_20d_profitability_after_fee"))
         if (
-            rolling_20d is None
-            or profitability_after_fee > _FORMAL_MONEY_PRIMARY_PERSISTENT_AFTER_FEE_PRUNE_FLOOR
-            or rolling_20d > _FORMAL_MONEY_PRIMARY_PERSISTENT_ROLL20_PRUNE_FLOOR
+            profitability_after_fee > _FORMAL_MONEY_PRIMARY_PERSISTENT_AFTER_FEE_PRUNE_FLOOR
             or fill_ratio >= _FORMAL_MONEY_PRIMARY_PERSISTENT_FILL_RATIO_PRUNE_FLOOR
         ):
             return {}
         return {
-            "status": "persistent_after_fee_roll20_fill_collapse_hard_pruned",
-            "reason": "persistent_after_fee_roll20_fill_collapse_hard_pruned",
+            "status": "persistent_after_fee_fill_collapse_hard_pruned",
+            "reason": "persistent_after_fee_fill_collapse_hard_pruned",
             "observed": {
                 "profitability_after_fee": profitability_after_fee,
-                "rolling_20d_profitability_after_fee": rolling_20d,
                 "buy_fill_ratio_total_mean": fill_ratio,
             },
             "thresholds": {
                 "profitability_after_fee_max": float(_FORMAL_MONEY_PRIMARY_PERSISTENT_AFTER_FEE_PRUNE_FLOOR),
-                "rolling_20d_profitability_after_fee_max": float(_FORMAL_MONEY_PRIMARY_PERSISTENT_ROLL20_PRUNE_FLOOR),
                 "buy_fill_ratio_total_mean_max_for_prune": float(
                     _FORMAL_MONEY_PRIMARY_PERSISTENT_FILL_RATIO_PRUNE_FLOOR
                 ),
@@ -1704,39 +1640,10 @@ def _extract_objective_snapshot(
     objective_value: Any = None
     objective_source = ""
     objective_components: dict[str, Any] = {}
-    if normalized_mode == "formal_anchor_v1":
-        objective_value = challenger_summary.get("rolling_20d_profitability_after_fee_p50")
-        objective_source = "manifest.metrics.compare.promotion_decision.challenger_compare_summary.rolling_20d_profitability_after_fee_p50"
-        band_summaries = _as_dict(challenger_summary.get("trader_window_band_eval_summaries"))
-        band_20d = _as_dict(band_summaries.get("band_20d"))
-        if not isinstance(objective_value, (int, float)):
-            objective_value = band_20d.get("profitability_after_fee")
-            objective_source = "manifest.metrics.compare.promotion_decision.challenger_compare_summary.trader_window_band_eval_summaries.band_20d.profitability_after_fee"
-        if not isinstance(objective_value, (int, float)):
-            rolling_20d_payload = _as_dict(eval_metrics.get("rolling_20d_profitability_after_fee"))
-            objective_value = rolling_20d_payload.get("p50")
-            objective_source = "result.metrics.eval.rolling_20d_profitability_after_fee.p50"
-        if not isinstance(objective_value, (int, float)):
-            rolling_20d_payload = _as_dict(eval_metrics.get("rolling_20d_profitability_after_fee"))
-            objective_value = rolling_20d_payload.get("p50")
-            objective_source = "result.metrics.eval.rolling_20d_profitability_after_fee.p50"
-    elif normalized_mode == "formal_delta_anchor_v1":
-        model_gate_breakdown = _as_dict(promotion_decision.get("model_gate_metric_breakdown"))
-        model_gate_deltas = _as_dict(model_gate_breakdown.get("deltas"))
-        objective_value = model_gate_deltas.get("rolling_20d_profitability_after_fee")
-        objective_source = (
-            "manifest.metrics.compare.promotion_decision.model_gate_metric_breakdown.deltas."
-            "rolling_20d_profitability_after_fee"
-        )
-        if not isinstance(objective_value, (int, float)):
-            raise RuntimeError("formal_delta_anchor_missing")
-    elif normalized_mode in {"formal_money_primary_v1", "formal_money_hold_primary_v1"}:
+    if normalized_mode in {"formal_money_primary_v1", "formal_money_hold_primary_v1"}:
         profitability_after_fee = _safe_float_or_none(quality_metrics.get("profitability_after_fee"))
         recent_profitability_after_fee = _safe_float_or_none(
             challenger_summary.get("recent_profitability_after_fee")
-        )
-        rolling_20d_profitability_after_fee = _safe_float_or_none(
-            quality_metrics.get("rolling_20d_profitability_after_fee")
         )
         risk_adjusted_return = _safe_float_or_none(quality_metrics.get("risk_adjusted_return"))
         max_drawdown = _safe_float_or_none(challenger_summary.get("max_drawdown_mean"))
@@ -1756,11 +1663,6 @@ def _extract_objective_snapshot(
             if recent_profitability_after_fee is not None
             else 0.0
         )
-        roll20_component = (
-            float(rolling_20d_profitability_after_fee) * _FORMAL_MONEY_PRIMARY_ROLL20_WEIGHT
-            if rolling_20d_profitability_after_fee is not None
-            else 0.0
-        )
         rar_component = (
             min(float(risk_adjusted_return), 3.0) * _FORMAL_MONEY_PRIMARY_RAR_WEIGHT
             if risk_adjusted_return is not None
@@ -1778,13 +1680,12 @@ def _extract_objective_snapshot(
                 dict(holding_alignment)
             )
         objective_value += recent_component
-        objective_value += roll20_component
         objective_value += rar_component
         objective_value += drawdown_component
         objective_value -= float(friction_penalty)
         objective_value -= float(holding_penalty)
         objective_source = (
-            "profitability_after_fee_primary_with_recent_roll20_rar_drawdown_and_execution_penalty"
+            "profitability_after_fee_primary_with_recent_rar_drawdown_and_execution_penalty"
             + (
                 "_with_holding_penalty"
                 if normalized_mode == "formal_money_hold_primary_v1"
@@ -1797,14 +1698,6 @@ def _extract_objective_snapshot(
             * _FORMAL_MONEY_PRIMARY_AFTER_FEE_WEIGHT,
             "recent_profitability_after_fee": recent_profitability_after_fee,
             "recent_component": float(recent_component),
-            "rolling_20d_profitability_after_fee": rolling_20d_profitability_after_fee,
-            "rolling_20d_metric_semantics": str(
-                quality_metrics.get("rolling_20d_metric_semantics") or "recent_40d_rolling_20d_after_fee_p50"
-            ),
-            "rolling_20d_recent_horizon_window_days": quality_metrics.get(
-                "rolling_20d_recent_horizon_window_days"
-            ),
-            "roll20_component": float(roll20_component),
             "risk_adjusted_return": risk_adjusted_return,
             "rar_component": float(rar_component),
             "max_drawdown": max_drawdown,
@@ -1921,7 +1814,7 @@ def _extract_objective_snapshot(
         quality_penalty = 0.0
         quality_penalty_components: dict[str, Any] = {}
         if normalized_mode in {"formal_gate_margin_hold_quality_v2", "formal_gate_margin_hold_quality_v3"}:
-            recent_profitability = _safe_float_or_none(quality_metrics.get("rolling_20d_profitability_after_fee"))
+            recent_profitability = _safe_float_or_none(challenger_summary.get("recent_profitability_after_fee"))
             profitability_after_fee = _safe_float_or_none(quality_metrics.get("profitability_after_fee"))
             risk_adjusted_return = _safe_float_or_none(quality_metrics.get("risk_adjusted_return"))
             recent_profitability_floor = (
@@ -1966,10 +1859,10 @@ def _extract_objective_snapshot(
             )
             quality_penalty = float(recent_shortfall_penalty + after_fee_penalty + negative_rar_penalty)
             quality_penalty_components = {
-                "rolling_20d_profitability_after_fee": recent_profitability,
+                "recent_profitability_after_fee": recent_profitability,
                 "profitability_after_fee": profitability_after_fee,
                 "risk_adjusted_return": risk_adjusted_return,
-                "rolling_20d_shortfall_penalty": float(recent_shortfall_penalty),
+                "recent_profitability_shortfall_penalty": float(recent_shortfall_penalty),
                 "profitability_after_fee_penalty": float(after_fee_penalty),
                 "negative_risk_adjusted_return_penalty": float(negative_rar_penalty),
                 "total_penalty": float(quality_penalty),
@@ -2015,8 +1908,6 @@ def _extract_objective_snapshot(
         objective_source = "manifest.metrics.compare.challenger_score"
     else:
         raise ValueError(f"unsupported_objective_mode:{objective_mode}")
-    if normalized_mode == "formal_delta_anchor_v1" and not isinstance(objective_value, (int, float)):
-        raise RuntimeError("formal_delta_anchor_missing")
     if normalized_mode == "formal_model_gate_margin_v1" and not isinstance(objective_value, (int, float)):
         raise RuntimeError("formal_model_gate_margin_missing")
     if not isinstance(objective_value, (int, float)):
@@ -2880,7 +2771,7 @@ def main() -> int:
         default=_DEFAULT_OBJECTIVE_MODE,
         help=(
             "research-only objective 口径；默认 formal_money_primary_v1，先按真钱 after-fee "
-            "排序，再用 recent/rolling20/RAR/drawdown/execution 做辅助；formal_model_gate_margin_v1 "
+            "排序，再用 recent/RAR/drawdown/execution 做辅助；formal_model_gate_margin_v1 "
             "可显式用于贴近正式 model gate score margin 的研究排序；formal_gate_margin_v1 已收口为 "
             "legacy 别名，同样只按 model gate margin 排序并叠加执行摩擦；formal_gate_margin_hold_v1 会进一步把 "
             "holding gap 计入排序；formal_gate_margin_hold_quality_v2 会再把 recent/after-fee/RAR 的"

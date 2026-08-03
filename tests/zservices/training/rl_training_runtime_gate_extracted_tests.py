@@ -31,6 +31,23 @@ def _require_float(value: object) -> float:
     return float(value)
 
 
+def _policy_raw_compare(
+    *,
+    account_seed_content_digest: str = "paired-account-v1",
+    selector_snapshot_content_digest: str = "selector-v1",
+) -> dict[str, object]:
+    return {
+        "status": "ready",
+        "winner": "challenger",
+        "evaluation_target_source": "policy_raw_seat_local",
+        "incumbent_artifact_id": "incumbent-artifact",
+        "compare_window_start": "2026-06-11",
+        "compare_window_end": "2026-07-16",
+        "account_seed_content_digest": account_seed_content_digest,
+        "selector_snapshot_content_digest": selector_snapshot_content_digest,
+    }
+
+
 def _relative_consensus_summary(*, total_return: float, rolling20: float, max_drawdown: float) -> dict[str, object]:
     return {
         "trader_type": "trend",
@@ -46,6 +63,7 @@ def _relative_consensus_summary(*, total_return: float, rolling20: float, max_dr
         "risk_adjusted_return_mean": -0.5,
         "win_rate_mean": 0.45,
         "turnover_cost_ratio": 0.001,
+        "policy_raw_compare": _policy_raw_compare(),
         "formal_reference_eval": {
             "status": "executed",
             "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
@@ -72,7 +90,7 @@ def _relative_consensus_context(
     }
     return {
         "prior": {
-            "provenance": "batch_formal_repeat_result_v1",
+            "provenance": "batch_policy_raw_repeat_result_v2",
             "run_id": "prior-run",
             "artifact_id": "prior-artifact",
             "identity": {
@@ -86,6 +104,9 @@ def _relative_consensus_context(
                 "incumbent_artifact_id": "incumbent-artifact",
             },
             "challenger_compare_summary": prior,
+            "policy_raw_compare": _policy_raw_compare(
+                account_seed_content_digest=account_seed_content_digest,
+            ),
             "promotion_decision": {
                 "incumbent_compare_summary": _relative_consensus_summary(
                     total_return=-0.05,
@@ -137,13 +158,13 @@ def test_model_gate_allows_two_seed_formal_relative_consensus_when_absolute_scor
     )
 
     assert bool(decision.get("promoted")) is True
-    assert str(decision.get("reason") or "") == "relative_cross_seed_consensus_passed"
+    assert str(decision.get("reason") or "") == "policy_raw_cross_seed_consensus_passed"
     consensus = ((decision.get("model_gate_metric_breakdown") or {}).get("relative_cross_seed_consensus") or {})
     assert list(consensus.get("reasons") or []) == []
     assert bool(consensus.get("passed")) is True
 
 
-def test_model_gate_reports_overlap_only_cross_seed_consensus_without_promoting() -> None:
+def test_model_gate_ignores_formal_overlap_and_failures_when_policy_raw_consensus_passes() -> None:
     challenger = _relative_consensus_summary(total_return=0.011, rolling20=0.007, max_drawdown=-0.002)
     incumbent = _relative_consensus_summary(total_return=0.004, rolling20=0.001, max_drawdown=-0.005)
     overlap_fairness = {
@@ -203,13 +224,14 @@ def test_model_gate_reports_overlap_only_cross_seed_consensus_without_promoting(
         relative_cross_seed_context=context,
     )
 
-    assert bool(decision.get("promoted")) is False
+    assert bool(decision.get("promoted")) is True
     consensus = _require_mapping(
         _require_mapping(decision["model_gate_metric_breakdown"])["relative_cross_seed_consensus"]
     )
     assert list(consensus.get("reasons") or []) == []
     assert bool(consensus.get("passed")) is True
-    assert str(consensus.get("reason") or "") == "relative_cross_seed_consensus_passed"
+    assert str(consensus.get("reason") or "") == "policy_raw_cross_seed_consensus_passed"
+    assert consensus.get("formal_profitability_authority") is False
 
 
 def test_model_gate_blocks_first_formal_repeat_even_when_its_single_seed_score_is_strong() -> None:
@@ -235,17 +257,14 @@ def test_model_gate_blocks_first_formal_repeat_even_when_its_single_seed_score_i
     )
 
     assert bool(decision.get("promoted")) is False
-    assert str(decision.get("reason") or "") == "formal_repeat_cross_seed_consensus_required"
+    assert str(decision.get("reason") or "") == "policy_raw_repeat_cross_seed_consensus_required"
 
 
 def test_model_gate_rejects_relative_consensus_when_paired_account_snapshot_differs() -> None:
     challenger = _relative_consensus_summary(total_return=-0.035, rolling20=-0.04, max_drawdown=-0.10)
-    challenger["formal_reference_eval"] = {
-        "status": "executed",
-        "account_snapshot_root": "/tmp/different-account",
-        "account_seed_content_digest": "different-account-v2",
-        "selector_snapshot_content_digest": "selector-v1",
-    }
+    challenger["policy_raw_compare"] = _policy_raw_compare(
+        account_seed_content_digest="different-account-v2",
+    )
     incumbent = _relative_consensus_summary(total_return=-0.05, rolling20=-0.05, max_drawdown=-0.09)
     decision = _apply_training_model_gate(
         promotion_decision={"decision": "keep_incumbent", "promoted": False, "reason": "model_gate_score_below_threshold"},
@@ -258,7 +277,9 @@ def test_model_gate_rejects_relative_consensus_when_paired_account_snapshot_diff
     )
 
     consensus = ((decision.get("model_gate_metric_breakdown") or {}).get("relative_cross_seed_consensus") or {})
-    assert "isolated_account_snapshot_mismatch" in list(consensus.get("reasons") or [])
+    assert "policy_raw_cross_seed_account_seed_content_digest_mismatch" in list(
+        consensus.get("reasons") or []
+    )
 
 
 def test_model_gate_rejects_relative_consensus_when_repeat_seed_is_not_independent() -> None:

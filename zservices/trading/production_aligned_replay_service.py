@@ -303,6 +303,73 @@ def _build_policy_raw_signals(
     return signals, shares_by_symbol
 
 
+def _validate_policy_raw_position_coverage(
+    *,
+    account_config: Mapping[str, object],
+    seat_state_snapshot: Mapping[str, object],
+    trader_type: str,
+    shares_by_symbol: Mapping[str, float],
+) -> JsonDict:
+    seats = _dict_value_or_empty(seat_state_snapshot, "seats")
+    seat_row = _dict_value_or_empty(seats, str(trader_type))
+    positions_summary = _dict_value_or_empty(seat_row, "positions_summary")
+    expected_count = int(_to_float(positions_summary.get("symbol_count"), 0.0))
+    actual_symbols = {
+        str(symbol)
+        for symbol, shares in shares_by_symbol.items()
+        if str(symbol).strip() and float(shares) > 0.0
+    }
+
+    seat_ledger_ref = _dict_value_or_empty(account_config, "seat_ledger")
+    seat_ledger_path_text = str(seat_ledger_ref.get("path") or "").strip()
+    seat_ledger_path = Path(seat_ledger_path_text) if seat_ledger_path_text else None
+    if not isinstance(seat_ledger_path, Path) or not seat_ledger_path.exists():
+        if expected_count > 0 or actual_symbols:
+            raise ValueError(f"policy_raw_seat_positions_unresolved:{trader_type}")
+        return {
+            "status": "ok",
+            "source": "empty_seat_position_summary",
+            "expected_position_count": 0,
+            "signal_position_count": 0,
+            "facts_only": True,
+        }
+
+    seat_ledger = _read_json_dict(seat_ledger_path)
+    ledger_seats = _dict_value_or_empty(seat_ledger, "seats")
+    ledger_seat = _dict_value_or_empty(ledger_seats, str(trader_type))
+    ledger_positions = _dict_value_or_empty(ledger_seat, "positions")
+    expected_symbols = {
+        str(symbol)
+        for symbol, row in ledger_positions.items()
+        if str(symbol).strip()
+        and _to_float(
+            row.get("shares_total") if isinstance(row, Mapping) else row,
+            0.0,
+        )
+        > 0.0
+    }
+    missing_symbols = sorted(expected_symbols - actual_symbols)
+    unexpected_symbols = sorted(actual_symbols - expected_symbols)
+    if expected_count != len(expected_symbols):
+        raise ValueError(
+            f"policy_raw_seat_position_count_mismatch:{trader_type}:"
+            f"snapshot={expected_count}:ledger={len(expected_symbols)}"
+        )
+    if missing_symbols or unexpected_symbols:
+        raise ValueError(
+            f"policy_raw_signal_position_coverage_mismatch:{trader_type}:"
+            f"missing={','.join(missing_symbols)}:unexpected={','.join(unexpected_symbols)}"
+        )
+    return {
+        "status": "ok",
+        "source": "seat_ledger_positions",
+        "seat_ledger_path": str(seat_ledger_path).replace("\\", "/"),
+        "expected_position_count": int(len(expected_symbols)),
+        "signal_position_count": int(len(actual_symbols)),
+        "facts_only": True,
+    }
+
+
 def _replace_generated_plan_orders_with_policy_raw(
     *,
     plan_path: Path,
@@ -318,6 +385,13 @@ def _replace_generated_plan_orders_with_policy_raw(
     )
     if not signals:
         raise ValueError(f"policy_raw_signals_missing:{trader_type}:{as_of_date}")
+    seat_state_snapshot = _extract_policy_raw_seat_snapshot(payload)
+    position_coverage = _validate_policy_raw_position_coverage(
+        account_config=account_config,
+        seat_state_snapshot=seat_state_snapshot,
+        trader_type=str(trader_type),
+        shares_by_symbol=shares_by_symbol,
+    )
     raw_order_config = replace(
         generation_config,
         max_position_size=1.0,
@@ -335,7 +409,7 @@ def _replace_generated_plan_orders_with_policy_raw(
         },
         shares_by_symbol=shares_by_symbol,
         signals=signals,
-        seat_state_snapshot=_extract_policy_raw_seat_snapshot(payload),
+        seat_state_snapshot=seat_state_snapshot,
         risk_hard_limits=None,
         enable_rebalance=False,
     )
@@ -358,6 +432,7 @@ def _replace_generated_plan_orders_with_policy_raw(
         "account_scale_field": "seat_to_account_position_scale",
         "signal_count": int(len(signals)),
         "order_count": int(len(orders)),
+        "position_coverage": dict(position_coverage),
         "excluded_layers": [
             "position_sizing",
             "strategy_arbitration",

@@ -10,7 +10,7 @@
 
 - Web `RL训练总览` 页只聚合已有 RL 正式事实，不新增第二套训练评估中心。
 - 固定读法：当前正式冠军 -> 最近训练 -> 正式赚钱证据 -> 分层辅助证据 -> RL 归因 -> 云端训练后复盘。
-- 训练结果窗口读法：主结果只看最近连续交易日 `40d` 内的 `滚动20日真钱能力（中位）`；若要判断当前模型是否值得替换正式冠军，必须继续去看近期连续交易日 `25d` 同窗的 `formal-current` 公平 compare，不再把 `最近20交易日正式离线收益` 当主读法。
+- 训练结果窗口读法：训练内 `40d` 与 rolling20 只作筛选；判断当前模型是否值得替换冠军，唯一读取训练 run 内冻结的近期连续 `25d` paired policy RAW compare。formal-current 继续服务生产权重与下游归因，不再决定 RL 模型强弱。
 - 本页用于判断"最近 RL 是否更强、问题更像在哪层"，不负责触发训练、晋升冠军或重算赚钱指标。
 
 ## 0.1）与 `RL_MAINLINE_GUIDE.md` 的关系（当前必须记住）
@@ -82,7 +82,7 @@
 
 - 当前冠军赚钱证据
   - 通过 `resolve_current_research_fair25d_evidence(...)` 解析 current-incumbents fair25d。
-  - challenger 使用训练批次内冻结的 paired formal compare，不读取根目录全局 offline-eval latest。
+  - challenger 使用训练批次内冻结的 paired policy RAW compare，不读取根目录全局 offline-eval latest；现行门禁细则只链接 `RL_TRAINING_GOVERNANCE.md`，本页不复制。
 
 - 云端训练后复盘
   - `runtime_data/review/cloud_review_scene_last/training_post_eval.json`

@@ -308,7 +308,7 @@ def test_readme_and_contracts_lock_default_mainline_boundary() -> None:
         "`apply_path=bounded_responsibility_transfer`",
         "`apply_path=capital_behavior_change`",
         "RL 输入与下游结果边界（强约束）",
-        "训练批次自身冻结的 paired formal compare",
+        "训练批次自身冻结的 paired policy RAW compare",
         "不自动触发、不属于正式 scheduler 默认任务",
         "local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders",
         "旧 `trader_intended_target_position / urgency / trader_local_action_intent` 不再作为正式读板 fallback",

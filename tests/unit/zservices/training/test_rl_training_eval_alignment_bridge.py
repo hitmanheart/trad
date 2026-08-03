@@ -25,7 +25,9 @@ from zservices.training.rl_training_runtime_eval_flow_helpers import (
     _build_formal_reference_compare_candidate,
     _build_formal_reference_compare_summary,
     _build_formal_reference_eval_sidecar_contract,
+    _evaluate_policy_raw_promotion_decision,
     _execute_formal_reference_eval_sidecar,
+    _execute_policy_raw_compare_sidecar,
     _resolve_formal_reference_trading_days,
     _validate_formal_reference_paired_input_digests,
 )
@@ -79,6 +81,128 @@ def _patch_formal_reference_preroll(monkeypatch: pytest.MonkeyPatch) -> None:
             *[str(item) for item in evaluation_trading_days],
         ],
     )
+
+
+def test_execute_policy_raw_compare_sidecar_uses_raw_return_and_policy_named_result(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    request_path = tmp_path / "policy_raw_compare_request.json"
+    request_path.write_text(
+        json.dumps({"evaluation_target_source": "policy_raw_seat_local"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_execute_formal_reference_eval_sidecar_impl",
+        lambda **_kwargs: {
+            "status": "executed",
+            "reason": "formal_reference_replay_completed",
+            "compare_window_start": "2026-07-01",
+            "compare_window_end": "2026-07-31",
+            "paired_input_digest_validation": {"status": "ok"},
+            "compare_summary": {
+                "status": "degraded",
+                "effective_25d_evidence_status": "ok",
+                "profitability_after_fee": 0.04,
+                "formal_reference_eval": {"status": "executed"},
+            },
+            "incumbent_formal_reference_eval": {"status": "executed"},
+            "incumbent_compare_candidate": {
+                "artifact_id": "incumbent-artifact",
+                "summary": {
+                    "status": "degraded",
+                    "effective_25d_evidence_status": "ok",
+                    "profitability_after_fee": 0.01,
+                    "formal_reference_eval": {"status": "executed"},
+                },
+            },
+        },
+    )
+
+    out = _execute_policy_raw_compare_sidecar(
+        runtime_dir=tmp_path,
+        request_path=request_path,
+        trader_type="trend",
+        artifact_id="challenger-artifact",
+    )
+
+    assert out["status"] == "ready"
+    assert out["winner"] == "challenger"
+    assert out["deltas"]["profitability_after_fee"] == pytest.approx(0.03)
+    assert "incumbent_formal_reference_eval" not in out
+    result_path = tmp_path / "policy_raw_compare_result.json"
+    persisted = json.loads(result_path.read_text(encoding="utf-8"))
+    assert persisted["record_type"] == "research_only_policy_raw_compare_result"
+    assert not (tmp_path / "formal_reference_eval_result.json").exists()
+
+
+def test_policy_raw_promotion_requires_matching_independent_second_seed() -> None:
+    compare = {
+        "status": "ready",
+        "winner": "challenger",
+        "incumbent_artifact_id": "incumbent-artifact",
+        "compare_window_start": "2026-07-01",
+        "compare_window_end": "2026-07-31",
+        "selector_snapshot_content_digest": "selector-digest",
+        "account_seed_content_digest": "account-digest",
+    }
+    prior_identity = {
+        "trader_type": "trend",
+        "as_of_date": "2026-07-16",
+        "seed": 101,
+        "repeat_group_id": "batch:trend:formal",
+        "candidate_snapshot_path": "candidate.json",
+        "candidate_snapshot_as_of_date": "2026-07-16",
+        "incumbent_artifact_id": "incumbent-artifact",
+    }
+    current_identity = {**prior_identity, "seed": 102}
+    first = _evaluate_policy_raw_promotion_decision(
+        challenger_artifact_id="candidate-seed-1",
+        policy_raw_compare=compare,
+        relative_cross_seed_context={
+            "confirmation_required": True,
+            "promotion_final": False,
+            "current": {**current_identity, "seed": 101},
+        },
+    )
+    assert first["promoted"] is False
+
+    second = _evaluate_policy_raw_promotion_decision(
+        challenger_artifact_id="candidate-seed-2",
+        policy_raw_compare=compare,
+        relative_cross_seed_context={
+            "confirmation_required": True,
+            "promotion_final": True,
+            "current": current_identity,
+            "prior": {
+                "provenance": "batch_policy_raw_repeat_result_v2",
+                "identity": prior_identity,
+                "policy_raw_compare": dict(compare),
+            },
+        },
+    )
+    assert second["promoted"] is True
+    assert second["promotion_authority"] == "paired_policy_raw_fair25d"
+
+    mismatched = dict(compare)
+    mismatched["account_seed_content_digest"] = "other-account"
+    blocked = _evaluate_policy_raw_promotion_decision(
+        challenger_artifact_id="candidate-seed-2",
+        policy_raw_compare=mismatched,
+        relative_cross_seed_context={
+            "confirmation_required": True,
+            "promotion_final": True,
+            "current": current_identity,
+            "prior": {
+                "provenance": "batch_policy_raw_repeat_result_v2",
+                "identity": prior_identity,
+                "policy_raw_compare": dict(compare),
+            },
+        },
+    )
+    assert blocked["promoted"] is False
+    assert "policy_raw_cross_seed_account_seed_content_digest_mismatch" in blocked["decision_reasons"]
 
 
 def _require_mapping(value: object) -> dict[str, object]:
@@ -207,7 +331,7 @@ def test_batch_summary_prefers_matching_sidecar_result(
     assert _require_float(_require_mapping(out["incumbent"])["total_return"]) == 0.05
 
 
-def test_post_eval_compare_summary_marks_engine_family_and_formal_reference_pending() -> None:
+def test_post_eval_compare_summary_marks_engine_family_and_policy_raw_pending() -> None:
     eval_metrics = {
         "profitability_mean": 0.12,
         "profitability_after_fee": 0.08,
@@ -246,22 +370,22 @@ def test_post_eval_compare_summary_marks_engine_family_and_formal_reference_pend
     )
 
     challenger_compare_summary = _require_mapping(result[6])
-    formal_reference_eval = _require_mapping(challenger_compare_summary["formal_reference_eval"])
+    policy_raw_compare = _require_mapping(challenger_compare_summary["policy_raw_compare"])
     evaluation_alignment_review = _require_mapping(challenger_compare_summary["evaluation_alignment_review"])
     assert challenger_compare_summary["evaluation_engine_family"] == "sb3_rollout_env"
     assert (
         challenger_compare_summary["production_reference_engine_family"]
         == "unified_training_evaluator_real_daily_backtest"
     )
-    assert formal_reference_eval["status"] == "pending_contract_generation"
+    assert policy_raw_compare["status"] == "pending_contract_generation"
     assert (
-        formal_reference_eval["reason"]
-        == "research_only_formal_reference_sidecar_contract_pending"
+        policy_raw_compare["reason"]
+        == "research_only_policy_raw_compare_sidecar_contract_pending"
     )
     assert evaluation_alignment_review["status"] == "production_reference_pending"
     assert (
         evaluation_alignment_review["sorting_guidance"]
-        == "do_not_read_sb3_rollout_compare_score_as_formal_money_equivalent"
+        == "do_not_read_sb3_rollout_compare_score_as_policy_raw_money_equivalent"
     )
 
 
@@ -271,9 +395,9 @@ def test_apply_completed_manifest_metadata_mirrors_eval_alignment_fields() -> No
     challenger_compare_summary = {
         "evaluation_engine_family": "sb3_rollout_env",
         "production_reference_engine_family": "unified_training_evaluator_real_daily_backtest",
-        "formal_reference_eval": {
+        "policy_raw_compare": {
             "status": "pending_contract_generation",
-            "reason": "research_only_formal_reference_sidecar_contract_pending",
+            "reason": "research_only_policy_raw_compare_sidecar_contract_pending",
         },
         "evaluation_alignment_review": {
             "status": "production_reference_pending",
@@ -305,7 +429,7 @@ def test_apply_completed_manifest_metadata_mirrors_eval_alignment_fields() -> No
         manifest_metadata["production_reference_engine_family"]
         == "unified_training_evaluator_real_daily_backtest"
     )
-    assert manifest_metadata["formal_reference_eval"] == challenger_compare_summary["formal_reference_eval"]
+    assert manifest_metadata["policy_raw_compare"] == challenger_compare_summary["policy_raw_compare"]
     assert runtime_metadata["evaluation_alignment_review"] == challenger_compare_summary["evaluation_alignment_review"]
 
 
@@ -315,7 +439,7 @@ def test_extract_evaluation_alignment_metadata_contract_is_typed() -> None:
         {
             "evaluation_engine_family": "sb3_rollout_env",
             "production_reference_engine_family": "unified_training_evaluator_real_daily_backtest",
-            "formal_reference_eval": {"status": "pending_contract_generation"},
+            "policy_raw_compare": {"status": "pending_contract_generation"},
             "evaluation_alignment_review": {"status": "production_reference_pending"},
         }
     )
@@ -324,7 +448,7 @@ def test_extract_evaluation_alignment_metadata_contract_is_typed() -> None:
     assert out == {
         "evaluation_engine_family": "sb3_rollout_env",
         "production_reference_engine_family": "unified_training_evaluator_real_daily_backtest",
-        "formal_reference_eval": {"status": "pending_contract_generation"},
+        "policy_raw_compare": {"status": "pending_contract_generation"},
         "evaluation_alignment_review": {"status": "production_reference_pending"},
     }
 
@@ -333,9 +457,9 @@ def test_artifact_save_metadata_payload_includes_eval_alignment_fields() -> None
     challenger_compare_summary = {
         "evaluation_engine_family": "sb3_rollout_env",
         "production_reference_engine_family": "unified_training_evaluator_real_daily_backtest",
-        "formal_reference_eval": {
+        "policy_raw_compare": {
             "status": "pending_contract_generation",
-            "reason": "research_only_formal_reference_sidecar_contract_pending",
+            "reason": "research_only_policy_raw_compare_sidecar_contract_pending",
         },
         "evaluation_alignment_review": {
             "status": "production_reference_pending",
@@ -377,7 +501,7 @@ def test_artifact_save_metadata_payload_includes_eval_alignment_fields() -> None
 
     assert payload["evaluation_engine_family"] == "sb3_rollout_env"
     assert payload["production_reference_engine_family"] == "unified_training_evaluator_real_daily_backtest"
-    assert payload["formal_reference_eval"] == challenger_compare_summary["formal_reference_eval"]
+    assert payload["policy_raw_compare"] == challenger_compare_summary["policy_raw_compare"]
     assert payload["evaluation_alignment_review"] == challenger_compare_summary["evaluation_alignment_review"]
 
 
@@ -2139,7 +2263,7 @@ def test_registry_write_gate_allows_formal_current_fair_winner() -> None:
     assert bool(gate.get("diagnostic_only")) is False
 
 
-def test_registry_write_gate_blocks_training_window_overlap() -> None:
+def test_registry_write_gate_does_not_use_formal_training_overlap_to_reject_raw_winner() -> None:
     gate = _evaluate_registry_write_gate(
         promotion_decision={"promoted": True, "reason": "model_gate_passed"},
         challenger_summary={
@@ -2163,12 +2287,11 @@ def test_registry_write_gate_blocks_training_window_overlap() -> None:
         },
     )
 
-    assert gate["allowed"] is False
-    assert gate["reason"] == "formal_challenger_requires_temporal_oos_evidence"
-    assert gate["temporal_oos_status"] == "research_current_overlap"
+    assert gate["allowed"] is True
+    assert gate["reason"] == "promotion_and_compare_summary_ready"
 
 
-def test_registry_write_gate_blocks_paired_formal_evidence_with_insufficient_incumbent() -> None:
+def test_registry_write_gate_ignores_formal_profitability_evidence_for_non_formal_lane() -> None:
     gate = _evaluate_registry_write_gate(
         promotion_decision={"promoted": True, "reason": "promote"},
         challenger_summary={
@@ -2187,9 +2310,8 @@ def test_registry_write_gate_blocks_paired_formal_evidence_with_insufficient_inc
         runtime_metadata={},
     )
 
-    assert bool(gate.get("allowed")) is False
-    assert str(gate.get("reason") or "") == "paired_formal_effective_25d_evidence_not_ok"
-    assert str(gate.get("incumbent_effective_25d_evidence_status") or "") == "insufficient"
+    assert bool(gate.get("allowed")) is True
+    assert str(gate.get("reason") or "") == "promotion_and_compare_summary_ready"
 
 
 def test_registry_write_gate_blocks_stale_formal_execution_semantics() -> None:

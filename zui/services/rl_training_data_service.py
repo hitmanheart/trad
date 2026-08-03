@@ -274,7 +274,6 @@ def _build_incumbent_rows(registry_payload: JsonDict | None) -> JsonRows:
             continue
         signature = _as_dict(node.get("signature"))
         summary = _as_dict(node.get("summary"))
-        rolling_after_fee = _as_dict(summary.get("rolling_20d_profitability_after_fee"))
         position_holding = _as_dict(summary.get("position_holding_days"))
         rows.append(
             {
@@ -282,8 +281,6 @@ def _build_incumbent_rows(registry_payload: JsonDict | None) -> JsonRows:
                 "状态": str(summary.get("status") or "未知"),
                 "观察版本": str(signature.get("observation_schema_version") or "-"),
                 "收益均值": _format_pct(summary.get("profitability_mean")),
-                "滚动20日真钱能力（中位）": _format_pct(summary.get("rolling_20d_profitability_after_fee_p50")),
-                "滚动20日样本数": _safe_int(rolling_after_fee.get("sample_count")) if rolling_after_fee else "-",
                 "实际持仓中位数": _format_days(position_holding.get("p50")),
                 "实际持仓均值": _format_days(position_holding.get("mean")),
                 "最大回撤均值": _format_pct(summary.get("max_drawdown_mean")),
@@ -312,7 +309,6 @@ def _build_latest_training_rows(entries: dict[str, JsonDict]) -> JsonRows:
                 "run_id": str(node_payload.get("run_id") or "-"),
                 "观察版本": str(metadata.get("observation_schema_version") or "-"),
                 "生命周期": str(metadata.get("observation_schema_lifecycle") or "-"),
-                "滚动20日真钱能力（中位）": _format_pct(compare_summary.get("rolling_20d_profitability_after_fee_p50")),
                 "实际持仓中位数": _format_days(position_holding.get("p50")),
                 "实际持仓均值": _format_days(position_holding.get("mean")),
             }
@@ -329,32 +325,19 @@ def _extract_compare_summary_from_training_entry(entry: JsonDict | None) -> Json
     if challenger_summary:
         summary = dict(challenger_summary)
         evalm = _as_dict(metrics.get("eval"))
-        rolling = _as_dict(evalm.get("rolling_20d_profitability_after_fee"))
-        if "rolling_20d_profitability_after_fee" not in summary and rolling:
-            summary["rolling_20d_profitability_after_fee"] = dict(rolling)
-        rolling_p50 = _safe_float(rolling.get("p50"))
-        if summary.get("rolling_20d_profitability_after_fee_p50") is None and rolling_p50 is not None:
-            summary["rolling_20d_profitability_after_fee_p50"] = rolling_p50
-        if not str(summary.get("rolling_20d_profitability_after_fee_source") or "").strip():
-            summary["rolling_20d_profitability_after_fee_source"] = str(rolling.get("source") or "")
         holding = _as_dict(evalm.get("position_holding_days"))
         if "position_holding_days" not in summary and holding:
             summary["position_holding_days"] = dict(holding)
         return summary
     evalm = _as_dict(metrics.get("eval"))
     profitability_after_fee = _as_dict(evalm.get("profitability_after_fee_estimate"))
-    rolling = _as_dict(evalm.get("rolling_20d_profitability_after_fee"))
     holding = _as_dict(evalm.get("position_holding_days"))
     return {
         "profitability_mean": evalm.get("profitability_mean"),
         "profitability_after_fee": profitability_after_fee.get("realistic_with_min_commission"),
         "recent_profitability_mean": None,
         "recent_profitability_after_fee": None,
-        "rolling_20d_profitability_after_fee": dict(rolling),
-        "rolling_20d_profitability_after_fee_p50": _safe_float(rolling.get("p50")),
-        "rolling_20d_profitability_after_fee_source": str(rolling.get("source") or ""),
         "position_holding_days": dict(holding),
-        # 当前读板统一展示滚动20日真钱能力；旧的近似窗口字段不再进入默认 UI 聚合层。
         "approx_window_profitability_after_fee_20d": None,
         "approx_window_profitability_after_fee_20d_source": "",
         "approx_window_profitability_after_fee_20d_window_min_days": 18,

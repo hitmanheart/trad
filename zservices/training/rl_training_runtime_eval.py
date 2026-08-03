@@ -25,8 +25,6 @@ from share.contracts.cost_assumptions_contract import (
 )
 from share.utils.utc_time import utc_now
 
-_ROLLING_20D_WINDOW_TRADING_DAYS = 20
-_ROLLING_20D_RECENT_HORIZON_TRADING_DAYS = 40
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
@@ -157,107 +155,6 @@ def _quantile_eval_metric(metrics_list: Sequence[Mapping[str, object]], key: str
         return float(np.quantile(np.asarray(vals, dtype=float), float(q)))
     except (TypeError, ValueError, OverflowError):
         return None
-
-
-def _build_rolling_20d_profitability_after_fee_payload(
-    *,
-    metrics_list: Sequence[Mapping[str, object]],
-    recent_horizon_window_days: int = _ROLLING_20D_RECENT_HORIZON_TRADING_DAYS,
-) -> JsonDict:
-    rolling_window_days = _ROLLING_20D_WINDOW_TRADING_DAYS
-    recent_horizon_window_days = max(
-        int(rolling_window_days),
-        int(recent_horizon_window_days or _ROLLING_20D_RECENT_HORIZON_TRADING_DAYS),
-    )
-    net_returns: list[float] = []
-    for m in metrics_list:
-        daily_path = m.get("daily_profitability_after_fee_path")
-        if isinstance(daily_path, list):
-            path_vals: list[float] = []
-            for raw in daily_path:
-                try:
-                    value0 = float(raw)
-                except (TypeError, ValueError, OverflowError):
-                    continue
-                if value0 <= -1.0:
-                    continue
-                path_vals.append(value0)
-            if len(path_vals) >= rolling_window_days:
-                if len(path_vals) > recent_horizon_window_days:
-                    path_vals = path_vals[-recent_horizon_window_days:]
-                for idx in range(rolling_window_days - 1, len(path_vals)):
-                    end_v = float(path_vals[idx])
-                    start_v = float(path_vals[idx - (rolling_window_days - 1)])
-                    gross = (1.0 + end_v) / max(1e-12, (1.0 + start_v))
-                    net_returns.append(float(gross - 1.0))
-                continue
-        raw_payload = m.get("profitability_after_fee_estimate")
-        payload = dict(raw_payload) if isinstance(raw_payload, Mapping) else {}
-        value = payload.get("realistic_with_min_commission")
-        estimate_value = _float_or_none(value)
-        if estimate_value is None:
-            continue
-        if estimate_value <= -1.0:
-            continue
-        net_returns.append(estimate_value)
-    if not net_returns:
-        return {
-            "window_days": int(rolling_window_days),
-            "recent_horizon_window_days": int(recent_horizon_window_days),
-            "sample_count": 0,
-            "p25": None,
-            "p50": None,
-            "p75": None,
-            "source": "episode_metrics.daily_profitability_after_fee_path",
-            "status": "missing",
-        }
-    values = np.asarray(net_returns, dtype=float)
-    return {
-        "window_days": int(rolling_window_days),
-        "recent_horizon_window_days": int(recent_horizon_window_days),
-        "sample_count": int(values.size),
-        "p25": float(np.quantile(values, 0.25)),
-        "p50": float(np.quantile(values, 0.50)),
-        "p75": float(np.quantile(values, 0.75)),
-        "source": "episode_metrics.daily_profitability_after_fee_path",
-        "status": "ready",
-    }
-
-
-def _normalize_rolling_20d_profitability_after_fee_summary(
-    *,
-    summary: Mapping[str, object],
-    recent_horizon_window_days: int = _ROLLING_20D_RECENT_HORIZON_TRADING_DAYS,
-) -> JsonDict:
-    out = dict(summary or {})
-    raw_rolling_20d_payload = out.get("rolling_20d_profitability_after_fee")
-    rolling_20d_payload = (
-        dict(raw_rolling_20d_payload) if isinstance(raw_rolling_20d_payload, Mapping) else {}
-    )
-    target_recent_horizon_window_days = max(
-        int(_ROLLING_20D_WINDOW_TRADING_DAYS),
-        int(recent_horizon_window_days or _ROLLING_20D_RECENT_HORIZON_TRADING_DAYS),
-    )
-    needs_refresh = not rolling_20d_payload or int(
-        rolling_20d_payload.get("recent_horizon_window_days") or 0
-    ) != target_recent_horizon_window_days
-    if needs_refresh:
-        episode_metrics = out.get("episode_metrics")
-        if isinstance(episode_metrics, list):
-            rebuilt_payload = _build_rolling_20d_profitability_after_fee_payload(
-                metrics_list=[dict(item) for item in episode_metrics if isinstance(item, Mapping)],
-                recent_horizon_window_days=target_recent_horizon_window_days,
-            )
-            rolling_20d_payload = dict(rebuilt_payload or {})
-    if rolling_20d_payload:
-        out["rolling_20d_profitability_after_fee"] = dict(rolling_20d_payload)
-        rolling_20d_p50 = rolling_20d_payload.get("p50")
-        if isinstance(rolling_20d_p50, (int, float)):
-            out["rolling_20d_profitability_after_fee_p50"] = float(rolling_20d_p50)
-        out["rolling_20d_profitability_after_fee_source"] = str(
-            rolling_20d_payload.get("source") or ""
-        )
-    return out
 
 
 def _build_position_holding_days_payload(
@@ -2281,9 +2178,6 @@ def _build_eval_result_payload(
             "sell_take_profit_realized_pnl_ratio_mean": _mean_eval_metric(metrics_list, "sell_take_profit_realized_pnl_ratio_mean"),
             "sell_rebalance_realized_pnl_ratio_mean": _mean_eval_metric(metrics_list, "sell_rebalance_realized_pnl_ratio_mean"),
         },
-        "rolling_20d_profitability_after_fee": _build_rolling_20d_profitability_after_fee_payload(
-            metrics_list=metrics_list
-        ),
         "position_holding_days": _build_position_holding_days_payload(metrics_list=metrics_list),
         "episode_metrics": list(metrics_list),
         "risk_response_diagnostics": dict(risk_response_diagnostics),

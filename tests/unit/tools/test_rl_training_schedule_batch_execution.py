@@ -214,7 +214,10 @@ def test_relative_cross_seed_prior_recovers_legacy_candidate_snapshot_date_from_
             "manifest_path": str(manifest_path),
             "promotion_decision": {
                 "incumbent_artifact_id": "incumbent-artifact",
-                "challenger_compare_summary": {"status": "ready"},
+                "policy_raw_compare": {
+                    "status": "ready",
+                    "winner": "challenger",
+                },
             },
         }
     )
@@ -1044,19 +1047,9 @@ def test_run_serial_trader_training_batches_skips_confirmation_seed_when_primary
             "artifact_id": "artifact_for_rl_stable_repeat_1",
             "manifest_path": "runtime_data/training_runs/rl_stable_repeat_1/manifest.json",
             "promotion_decision": {
-                "challenger_compare_summary": {
-                    "quality_gate_passed": True,
-                    "evidence_gate_passed": True,
-                    "effective_25d_evidence_status": "ok",
-                    "formal_reference_eval": {"status": "executed"},
-                },
-                "model_gate_metric_breakdown": {
-                    "hard_failures": ["rolling_20d_profitability_after_fee_delta_negative"],
-                    "deltas": {
-                        "rolling_20d_profitability_after_fee": -0.01,
-                        "profitability_after_fee": -0.01,
-                    },
-                    "max_drawdown_gate": {"passed": True},
+                "policy_raw_compare": {
+                    "status": "ready",
+                    "winner": "incumbent",
                 },
             },
         }
@@ -1116,47 +1109,25 @@ def test_run_serial_trader_training_batches_skips_confirmation_seed_when_primary
     assert isinstance(repeat_results, list)
     skipped = _as_str_object_dict(repeat_results[1])
     assert skipped.get("status") == "skipped"
-    assert skipped.get("skip_reason") == "primary_paired_formal_compare_not_passed"
+    assert skipped.get("skip_reason") == "primary_paired_policy_raw_compare_not_passed"
 
 
-def test_primary_formal_repeat_allows_research_overlap_confirmation_only_for_expected_failures() -> None:
+def test_primary_formal_repeat_requires_policy_raw_challenger_winner() -> None:
     from tools import rl_training_schedule_batch_helpers as helpers
 
     result = {
         "success": True,
         "promotion_decision": {
-            "challenger_compare_summary": {
-                "quality_gate_passed": False,
-                "evidence_gate_passed": False,
-                "effective_25d_evidence_status": "ok",
-                "formal_reference_eval": {
-                    "status": "executed",
-                    "fairness_window_qualification": {
-                        "can_be_used_for_replace_decision": False,
-                        "temporal_oos_status": "research_current_overlap",
-                    },
-                },
-            },
-            "model_gate_metric_breakdown": {
-                "hard_failures": [
-                    "challenger_compare_summary_not_ready",
-                    "challenger_quality_gate_failed",
-                    "challenger_evidence_gate_failed",
-                ],
-                "deltas": {
-                    "rolling_20d_profitability_after_fee": 0.01,
-                    "profitability_after_fee": 0.005,
-                },
-                "max_drawdown_gate": {"passed": True},
+            "policy_raw_compare": {
+                "status": "ready",
+                "winner": "challenger",
             },
         },
     }
 
-    assert helpers._primary_formal_repeat_preliminary_passed(result=result) is True
-    result["promotion_decision"]["model_gate_metric_breakdown"]["hard_failures"].append(
-        "formal_plan_coverage_incomplete"
-    )
-    assert helpers._primary_formal_repeat_preliminary_passed(result=result) is False
+    assert helpers._primary_policy_raw_repeat_preliminary_passed(result=result) is True
+    result["promotion_decision"]["policy_raw_compare"]["winner"] = "incumbent"
+    assert helpers._primary_policy_raw_repeat_preliminary_passed(result=result) is False
 
 
 def test_resolve_batch_input_context_merges_schedule_compare_baseline_map(monkeypatch) -> None:
@@ -1330,19 +1301,10 @@ def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypat
             "evidence_gate": {"passed": True},
             "promotion_decision": {
                 "decision": "keep_incumbent",
-                "challenger_compare_summary": {
-                    "quality_gate_passed": True,
-                    "evidence_gate_passed": True,
-                    "effective_25d_evidence_status": "ok",
-                    "formal_reference_eval": {"status": "executed"},
-                },
-                "model_gate_metric_breakdown": {
-                    "hard_failures": [],
-                    "deltas": {
-                        "rolling_20d_profitability_after_fee": 0.01,
-                        "profitability_after_fee": 0.01,
-                    },
-                    "max_drawdown_gate": {"passed": True},
+                "incumbent_artifact_id": "incumbent-artifact",
+                "policy_raw_compare": {
+                    "status": "ready",
+                    "winner": "challenger",
                 },
             },
         }
@@ -1481,19 +1443,10 @@ def test_main_current_formal_baseline_align_repeat_stays_same_pool_but_does_not_
             "evidence_gate": {"passed": True},
             "promotion_decision": {
                 "decision": "keep_incumbent",
-                "challenger_compare_summary": {
-                    "quality_gate_passed": True,
-                    "evidence_gate_passed": True,
-                    "effective_25d_evidence_status": "ok",
-                    "formal_reference_eval": {"status": "executed"},
-                },
-                "model_gate_metric_breakdown": {
-                    "hard_failures": [],
-                    "deltas": {
-                        "rolling_20d_profitability_after_fee": 0.01,
-                        "profitability_after_fee": 0.01,
-                    },
-                    "max_drawdown_gate": {"passed": True},
+                "incumbent_artifact_id": "incumbent-artifact",
+                "policy_raw_compare": {
+                    "status": "ready",
+                    "winner": "challenger",
                 },
             },
         }

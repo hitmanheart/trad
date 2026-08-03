@@ -575,7 +575,7 @@ def _build_formal_evidence_summary(*, input_root: Path) -> tuple[JsonDict, dict[
 def _build_scene_specific_checks(review_scene: str) -> list[str]:
     common = [
         "先看 formal_evidence_summary，再看 artifacts / scene_artifacts；若两者冲突，正式赚钱证据优先。",
-        "若涉及 RL 输入或训练改动，只能根据当前训练 manifest、paired formal fair25d 和 selector quality 讨论，不把阶段性审批卡当作业务证据。",
+        "若涉及 RL 输入或训练改动，模型能力只根据当前训练 manifest 与 paired policy RAW fair25d 讨论；formal fair25d 仅作下游归因，selector quality 单独判断，不把阶段性审批卡当作业务证据。",
         "必须区分 real、paper、backfill、replay 的证据强弱，不能把弱证据包装成正式上线依据。",
         "若 formal_evidence_summary 缺失，也必须明确写出缺口，不能假装正式赚钱裁决已经存在。",
     ]

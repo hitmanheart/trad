@@ -903,7 +903,7 @@ def test_evaluate_registry_write_gate_blocks_missing_compare_baseline_window() -
     assert str(out.get("current_as_of_date") or "") == "2026-06-16"
 
 
-def test_evaluate_registry_write_gate_requires_paired_formal_reference_for_formal_challenger() -> None:
+def test_evaluate_registry_write_gate_does_not_require_formal_profitability_for_raw_winner() -> None:
     out = _evaluate_registry_write_gate(
         promotion_decision={"promoted": True, "reason": "model_gate_passed"},
         challenger_summary={
@@ -913,8 +913,8 @@ def test_evaluate_registry_write_gate_requires_paired_formal_reference_for_forma
         runtime_metadata={"training_release_lane": "formal_challenger"},
     )
 
-    assert bool(out.get("allowed")) is False
-    assert str(out.get("reason") or "") == "formal_challenger_requires_paired_formal_reference_evidence"
+    assert bool(out.get("allowed")) is True
+    assert str(out.get("reason") or "") == "promotion_and_compare_summary_ready"
 
 
 def test_evaluate_registry_write_gate_requires_paired_policy_raw_winner_for_formal_challenger() -> None:
@@ -1844,6 +1844,7 @@ def test_resolve_observation_profile_defaults_to_frozen_d1_profile() -> None:
         "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": True,
         "enable_distribution_risk_candidate_features": False,
+        "enable_holding_age_context": False,
     }
 
 
@@ -1900,6 +1901,7 @@ def test_resolve_observation_profile_marks_explicit_flag_override() -> None:
         "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": False,
         "enable_distribution_risk_candidate_features": False,
+        "enable_holding_age_context": False,
     }
 
 
@@ -1929,6 +1931,7 @@ def test_resolve_observation_profile_ignores_external_weak_moneyflow_override() 
         "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": True,
         "enable_distribution_risk_candidate_features": False,
+        "enable_holding_age_context": False,
     }
 
 

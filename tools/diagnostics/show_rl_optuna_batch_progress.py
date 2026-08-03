@@ -287,8 +287,6 @@ def _extract_compare_manifest_metrics(
         f"{metric_prefix}win_rate_mean": eval_metrics.get("win_rate_mean"),
         f"{metric_prefix}profitability_after_fee_root": profitability_after_fee_estimate.get("realistic_with_min_commission"),
         f"{metric_prefix}recent_profitability_after_fee": challenger_summary.get("recent_profitability_after_fee"),
-        f"{metric_prefix}rolling_20d_profitability_after_fee_p50": challenger_summary.get("rolling_20d_profitability_after_fee_p50"),
-        f"{metric_prefix}rolling_20d_profitability_after_fee_source": challenger_summary.get("rolling_20d_profitability_after_fee_source"),
         f"{metric_prefix}challenger_profitability_metric_used": promotion.get("challenger_profitability_metric_used"),
         f"{metric_prefix}quality_gate_passed": challenger_summary.get("quality_gate_passed"),
         f"{metric_prefix}evidence_gate_passed": challenger_summary.get("evidence_gate_passed"),
@@ -653,9 +651,6 @@ def build_rl_optuna_batch_progress(
             "best_completed_params": _dict_or_empty(item.get("best_completed_params")),
             "best_completed_profitability_after_fee_root": item.get("best_completed_profitability_after_fee_root"),
             "best_completed_recent_profitability_after_fee": item.get("best_completed_recent_profitability_after_fee"),
-            "best_completed_rolling_20d_profitability_after_fee_p50": item.get(
-                "best_completed_rolling_20d_profitability_after_fee_p50"
-            ),
             "best_completed_challenger_profitability_metric_used": item.get(
                 "best_completed_challenger_profitability_metric_used"
             ),
@@ -780,8 +775,7 @@ def _print_human_summary(payload: dict[str, Any]) -> None:
             f"stage_pct={item.get('stage_percent')}, "
             f"eta_sec={item.get('eta_sec')}, "
             f"root_after_fee={item.get('profitability_after_fee_root')}, "
-            f"recent_after_fee={item.get('recent_profitability_after_fee')}, "
-            f"roll20_p50={item.get('rolling_20d_profitability_after_fee_p50')}"
+            f"recent_after_fee={item.get('recent_profitability_after_fee')}"
         )
 
 

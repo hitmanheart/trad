@@ -531,27 +531,19 @@ def _append_unique_reason(reasons: list[str], reason: str) -> None:
         reasons.append(value)
 
 
-def _relative_consensus_summary_identity(summary: object) -> JsonDict:
+def _policy_raw_consensus_identity(summary: object) -> JsonDict:
     node = _as_dict(summary)
-    formal = _as_dict(node.get("formal_reference_eval"))
-    fairness = _as_dict(formal.get("fairness_window_qualification"))
-    temporal = _as_dict(fairness.get("temporal_oos_qualification"))
-    diagnostics = _as_dict(node.get("diagnostics_state"))
-    evidence = _as_dict(node.get("effective_25d_evidence"))
+    compare = _as_dict(node.get("policy_raw_compare"))
+    if not compare and str(node.get("evaluation_target_source") or "") == "policy_raw_seat_local":
+        compare = node
     return {
-        "formal_reference_status": str(formal.get("status") or ""),
-        "execution_semantics": str(formal.get("execution_semantics") or ""),
-        "temporal_oos_status": str(fairness.get("temporal_oos_status") or temporal.get("status") or ""),
-        "can_be_used_for_replace_decision": fairness.get("can_be_used_for_replace_decision"),
-        "effective_25d_evidence_status": str(node.get("effective_25d_evidence_status") or ""),
-        "plan_coverage_ratio": _safe_float(evidence.get("plan_coverage_ratio"), 0.0),
-        "window_start": str(diagnostics.get("window_start") or ""),
-        "window_end": str(diagnostics.get("window_end") or ""),
-        "account_snapshot_root": str(formal.get("account_snapshot_root") or ""),
-        "account_seed_content_digest": str(formal.get("account_seed_content_digest") or ""),
-        "selector_snapshot_content_digest": str(
-            formal.get("selector_snapshot_content_digest") or ""
-        ),
+        "status": str(compare.get("status") or ""),
+        "winner": str(compare.get("winner") or ""),
+        "incumbent_artifact_id": str(compare.get("incumbent_artifact_id") or ""),
+        "window_start": str(compare.get("compare_window_start") or ""),
+        "window_end": str(compare.get("compare_window_end") or ""),
+        "account_seed_content_digest": str(compare.get("account_seed_content_digest") or ""),
+        "selector_snapshot_content_digest": str(compare.get("selector_snapshot_content_digest") or ""),
     }
 
 
@@ -560,25 +552,16 @@ def _evaluate_relative_cross_seed_consensus(
     context: Mapping[str, object] | None,
     challenger_summary: Mapping[str, object],
     incumbent_candidate: Mapping[str, object] | None,
-    current_hard_failures: list[str],
-    current_drawdown_gate: Mapping[str, object],
 ) -> JsonDict:
-    """Allow only two independently confirmed formal relative wins to cover an absolute-score miss."""
+    """Require two independent paired policy RAW wins against one incumbent."""
     raw = _as_dict(context)
     prior = _as_dict(raw.get("prior"))
     current = _as_dict(raw.get("current"))
     reasons: list[str] = []
-    if str(prior.get("provenance") or "") != "batch_formal_repeat_result_v1":
+    if str(prior.get("provenance") or "") != "batch_policy_raw_repeat_result_v2":
         _append_unique_reason(reasons, "prior_repeat_provenance_missing")
     prior_identity = _as_dict(prior.get("identity"))
     current_identity = _as_dict(current)
-    prior_summary = _as_dict(prior.get("challenger_compare_summary"))
-    prior_decision = _as_dict(prior.get("promotion_decision"))
-    prior_breakdown = _as_dict(prior_decision.get("model_gate_metric_breakdown"))
-    prior_hard_failures = [str(item) for item in _list_or_empty(prior_breakdown.get("hard_failures")) if str(item)]
-    prior_drawdown_gate = _as_dict(prior_breakdown.get("max_drawdown_gate"))
-    incumbent_summary = _as_dict((incumbent_candidate or {}).get("summary"))
-    prior_incumbent_summary = _as_dict(prior_decision.get("incumbent_compare_summary"))
     incumbent_artifact_id = str((incumbent_candidate or {}).get("artifact_id") or "")
 
     for key in ("trader_type", "repeat_group_id", "as_of_date", "candidate_snapshot_path", "candidate_snapshot_as_of_date"):
@@ -597,103 +580,33 @@ def _evaluate_relative_cross_seed_consensus(
     if str(prior_identity.get("incumbent_artifact_id") or "") != incumbent_artifact_id or not incumbent_artifact_id:
         _append_unique_reason(reasons, "incumbent_artifact_mismatch")
 
-    prior_formal = _relative_consensus_summary_identity(prior_summary)
-    current_formal = _relative_consensus_summary_identity(challenger_summary)
+    prior_policy_raw = _policy_raw_consensus_identity(prior)
+    current_policy_raw = _policy_raw_consensus_identity(challenger_summary)
+    for label, identity in (("prior", prior_policy_raw), ("current", current_policy_raw)):
+        if str(identity.get("status") or "") != "ready":
+            _append_unique_reason(reasons, f"{label}_policy_raw_compare_not_ready")
+        if str(identity.get("winner") or "") != "challenger":
+            _append_unique_reason(reasons, f"{label}_policy_raw_challenger_not_winner")
+        if str(identity.get("incumbent_artifact_id") or "") != incumbent_artifact_id:
+            _append_unique_reason(reasons, f"{label}_policy_raw_incumbent_mismatch")
     for key in (
-        "formal_reference_status",
-        "execution_semantics",
-        "effective_25d_evidence_status",
+        "incumbent_artifact_id",
         "window_start",
         "window_end",
+        "account_seed_content_digest",
+        "selector_snapshot_content_digest",
     ):
-        prior_value = str(prior_formal.get(key) or "")
-        current_value = str(current_formal.get(key) or "")
+        prior_value = str(prior_policy_raw.get(key) or "")
+        current_value = str(current_policy_raw.get(key) or "")
         if not prior_value or prior_value != current_value:
-            _append_unique_reason(reasons, f"formal_{key}_mismatch")
-    prior_temporal_status = str(prior_formal.get("temporal_oos_status") or "")
-    current_temporal_status = str(current_formal.get("temporal_oos_status") or "")
-    if (prior_temporal_status or current_temporal_status) and prior_temporal_status != current_temporal_status:
-        _append_unique_reason(reasons, "formal_temporal_oos_status_mismatch")
-    for identity in (prior_formal, current_formal):
-        if str(identity.get("formal_reference_status") or "") != "executed":
-            _append_unique_reason(reasons, "formal_reference_not_executed")
-        if str(identity.get("execution_semantics") or "") != NAMED_SEAT_EXECUTION_SEMANTICS:
-            _append_unique_reason(reasons, "formal_reference_execution_semantics_stale")
-        if str(identity.get("effective_25d_evidence_status") or "") != "ok":
-            _append_unique_reason(reasons, "effective_25d_evidence_not_ok")
-        if _safe_float(identity.get("plan_coverage_ratio"), 0.0) < 1.0:
-            _append_unique_reason(reasons, "formal_plan_coverage_incomplete")
-    prior_account = str(prior_formal.get("account_snapshot_root") or "")
-    current_account = str(current_formal.get("account_snapshot_root") or "")
-    prior_account_digest = str(prior_formal.get("account_seed_content_digest") or "")
-    current_account_digest = str(current_formal.get("account_seed_content_digest") or "")
-    # Run-local paths are expected to differ across independent repeats. The
-    # normalized seed digest proves that cash, holdings and seat allocation are
-    # identical while excluding local ledger-path metadata.
-    if prior_account_digest and current_account_digest:
-        account_snapshot_matches = prior_account_digest == current_account_digest
-    else:
-        account_snapshot_matches = bool(
-            prior_account and current_account and prior_account == current_account
-        )
-    if not account_snapshot_matches:
-        _append_unique_reason(reasons, "isolated_account_snapshot_mismatch")
-    prior_selector_digest = str(prior_formal.get("selector_snapshot_content_digest") or "")
-    current_selector_digest = str(current_formal.get("selector_snapshot_content_digest") or "")
-    if (
-        prior_selector_digest
-        and current_selector_digest
-        and prior_selector_digest != current_selector_digest
-    ):
-        _append_unique_reason(reasons, "selector_snapshot_content_mismatch")
-    overlap_only_failures = {
-        "challenger_compare_summary_not_ready",
-        "challenger_quality_gate_failed",
-        "challenger_evidence_gate_failed",
-    }
-
-    def unexpected_failures(failures: list[str], formal_identity: Mapping[str, object]) -> list[str]:
-        if (
-            str(formal_identity.get("temporal_oos_status") or "") == "research_current_overlap"
-            and formal_identity.get("can_be_used_for_replace_decision") is False
-        ):
-            return [reason for reason in failures if reason not in overlap_only_failures]
-        return list(failures)
-
-    if unexpected_failures(prior_hard_failures, prior_formal) or unexpected_failures(
-        current_hard_failures,
-        current_formal,
-    ):
-        _append_unique_reason(reasons, "repeat_hard_failure_present")
-    if not bool(prior_drawdown_gate.get("passed")) or not bool(current_drawdown_gate.get("passed")):
-        _append_unique_reason(reasons, "repeat_drawdown_gate_failed")
-
-    if (
-        not prior_incumbent_summary
-        and incumbent_artifact_id
-        and str(prior_identity.get("incumbent_artifact_id") or "") == incumbent_artifact_id
-    ):
-        prior_incumbent_summary = dict(incumbent_summary)
-
-    for candidate_summary, reference_summary, label in (
-        (prior_summary, prior_incumbent_summary, "prior"),
-        (_as_dict(challenger_summary), incumbent_summary, "current"),
-    ):
-        candidate_return, _ = _resolve_compare_profitability_metric(candidate_summary)
-        incumbent_return, _ = _resolve_compare_profitability_metric(reference_summary)
-        candidate_p50, _ = _resolve_gate_rolling_20d_profitability_after_fee(candidate_summary)
-        incumbent_p50, _ = _resolve_gate_rolling_20d_profitability_after_fee(reference_summary)
-        if candidate_return < incumbent_return:
-            _append_unique_reason(reasons, f"{label}_total_return_delta_negative")
-        if not isinstance(candidate_p50, (int, float)) or not isinstance(incumbent_p50, (int, float)):
-            _append_unique_reason(reasons, f"{label}_rolling20_p50_missing")
-        elif float(candidate_p50) < float(incumbent_p50):
-            _append_unique_reason(reasons, f"{label}_rolling20_p50_delta_negative")
+            _append_unique_reason(reasons, f"policy_raw_cross_seed_{key}_mismatch")
 
     return {
         "passed": not reasons,
-        "reason": "relative_cross_seed_consensus_passed" if not reasons else str(reasons[0]),
+        "reason": "policy_raw_cross_seed_consensus_passed" if not reasons else str(reasons[0]),
         "reasons": list(reasons),
+        "promotion_authority": "paired_policy_raw_fair25d",
+        "formal_profitability_authority": False,
         "prior_run_id": str(prior.get("run_id") or ""),
         "prior_artifact_id": str(prior.get("artifact_id") or ""),
         "current_repeat_index": int(_safe_float(current_identity.get("repeat_index"), 0.0)),
@@ -1969,36 +1882,32 @@ def _apply_training_model_gate(
         context=relative_cross_seed_context,
         challenger_summary=challenger_summary,
         incumbent_candidate=incumbent_candidate,
-        current_hard_failures=list(hard_failures),
-        current_drawdown_gate=dict(drawdown_gate),
     )
     relative_cross_seed_passed = bool(relative_cross_seed_consensus.get("passed"))
     repeat_context = _as_dict(relative_cross_seed_context)
     cross_seed_confirmation_required = bool(repeat_context.get("confirmation_required"))
     repeat_promotion_final = bool(repeat_context.get("promotion_final"))
     model_gate_passed = bool(
-        hard_passed
-        and (
-            relative_cross_seed_passed
-            if cross_seed_confirmation_required
-            else (model_gate_score_passed or relative_cross_seed_passed)
-        )
-        and (repeat_promotion_final if cross_seed_confirmation_required else True)
+        relative_cross_seed_passed and repeat_promotion_final
+        if cross_seed_confirmation_required
+        else hard_passed and (model_gate_score_passed or relative_cross_seed_passed)
     )
     model_gate_reason = (
-        "relative_cross_seed_consensus_passed"
+        "policy_raw_cross_seed_consensus_passed"
+        if relative_cross_seed_passed and cross_seed_confirmation_required
+        else "policy_raw_cross_seed_consensus_passed"
         if hard_passed and relative_cross_seed_passed and not model_gate_score_passed
         else "model_gate_passed"
         if model_gate_passed
         else str(
-            hard_failures[0]
+            "policy_raw_repeat_cross_seed_consensus_required"
+            if cross_seed_confirmation_required and not relative_cross_seed_passed
+            else "policy_raw_repeat_not_final_repeat"
+            if cross_seed_confirmation_required and not repeat_promotion_final
+            else hard_failures[0]
             if hard_failures
             else (
-                "formal_repeat_cross_seed_consensus_required"
-                if cross_seed_confirmation_required and not relative_cross_seed_passed
-                else "formal_repeat_not_final_repeat"
-                if cross_seed_confirmation_required and not repeat_promotion_final
-                else "relative_cross_seed_consensus_passed"
+                "policy_raw_cross_seed_consensus_passed"
                 if relative_cross_seed_passed
                 else "model_gate_score_below_threshold"
                 if not model_gate_score_passed
@@ -2389,22 +2298,9 @@ def _evaluate_registry_write_gate(
     )
     formal_reference_eval = _as_dict(challenger_summary.get("formal_reference_eval"))
     formal_reference_status = str(formal_reference_eval.get("status") or "").strip().lower()
-    formal_reference_source = str(formal_reference_eval.get("evidence_source") or "").strip().lower()
     formal_reference_execution_semantics = str(
         formal_reference_eval.get("execution_semantics") or ""
     ).strip()
-    temporal_oos = _as_dict(formal_reference_eval.get("temporal_oos_qualification"))
-    temporal_oos_status = str(
-        temporal_oos.get("status") or formal_reference_eval.get("temporal_oos_status") or "missing"
-    ).strip().lower()
-    paired_incumbent = _as_dict(formal_reference_eval.get("incumbent_compare_candidate"))
-    paired_incumbent_summary = _as_dict(paired_incumbent.get("summary"))
-    challenger_effective_evidence_status = str(
-        challenger_summary.get("effective_25d_evidence_status") or "missing"
-    ).strip().lower()
-    incumbent_effective_evidence_status = str(
-        paired_incumbent_summary.get("effective_25d_evidence_status") or "missing"
-    ).strip().lower()
     policy_raw_compare = _as_dict(challenger_summary.get("policy_raw_compare"))
     policy_raw_status = str(policy_raw_compare.get("status") or "missing").strip().lower()
     policy_raw_winner = str(policy_raw_compare.get("winner") or "").strip().lower()
@@ -2453,20 +2349,6 @@ def _evaluate_registry_write_gate(
             "request_purpose": str(request_purpose),
             "diagnostic_only": bool(diagnostic_only),
         }
-    if formal_reference_status == "executed" and (
-        challenger_effective_evidence_status != "ok" or incumbent_effective_evidence_status != "ok"
-    ):
-        return {
-            "allowed": False,
-            "status": "blocked",
-            "reason": "paired_formal_effective_25d_evidence_not_ok",
-            "compare_summary_status": str(compare_status or "unknown"),
-            "challenger_effective_25d_evidence_status": str(challenger_effective_evidence_status),
-            "incumbent_effective_25d_evidence_status": str(incumbent_effective_evidence_status),
-            "training_release_lane": str(training_release_lane),
-            "request_purpose": str(request_purpose),
-            "diagnostic_only": bool(diagnostic_only),
-        }
     if formal_challenger and not (
         policy_raw_status == "ready" and policy_raw_winner == "challenger"
     ):
@@ -2480,33 +2362,6 @@ def _evaluate_registry_write_gate(
             "diagnostic_only": bool(diagnostic_only),
             "policy_raw_compare_status": str(policy_raw_status),
             "policy_raw_compare_winner": str(policy_raw_winner or "missing"),
-        }
-    if formal_challenger and not (
-        formal_reference_status == "executed"
-        and formal_reference_source == "research_paired_fair25d_fallback"
-        and bool(str(paired_incumbent.get("artifact_id") or "").strip())
-    ):
-        return {
-            "allowed": False,
-            "status": "blocked",
-            "reason": "formal_challenger_requires_paired_formal_reference_evidence",
-            "compare_summary_status": str(compare_status or "ready"),
-            "training_release_lane": str(training_release_lane),
-            "request_purpose": str(request_purpose),
-            "diagnostic_only": bool(diagnostic_only),
-            "formal_reference_eval_status": formal_reference_status or "missing",
-            "formal_reference_evidence_source": formal_reference_source or "missing",
-        }
-    if formal_challenger and temporal_oos_status != "ok":
-        return {
-            "allowed": False,
-            "status": "blocked",
-            "reason": "formal_challenger_requires_temporal_oos_evidence",
-            "compare_summary_status": str(compare_status or "ready"),
-            "training_release_lane": str(training_release_lane),
-            "request_purpose": str(request_purpose),
-            "diagnostic_only": bool(diagnostic_only),
-            "temporal_oos_status": str(temporal_oos_status),
         }
     if (
         has_compare_baseline_identity

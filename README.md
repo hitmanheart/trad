@@ -332,7 +332,7 @@
     - 本地行情预检：`runtime_data/local_market_data_preflight_last.json`（计划生成过程中写入）
     - 页面/人工读板口径补充：交易计划正式 current / workflow-visible / research-only 文件边界统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`；`data_cache/data_update_history/*trader_plan_export*.json` 只回答“当日日工作流/补跑任务是否成功”。两者必须分开读；若出现“正式 current 计划已存在，但当日日工作流主任务失败”，页面必须明确标成“后补恢复”或“任务失败待核对”，不得直接当成“今日正式计划缺失”。
   - 周末证据链（scheduled-only；未运行时可能不存在）：
-    - 旧的周日 04:10 历史生产计划回放已退役：它混入历史 selector / RL 冠军，不能作为当前 fair25d。通用回测器仍保留给 paired formal compare 与人工执行复盘。
+    - 旧的周日 04:10 历史生产计划回放已退役：它混入历史 selector / RL 冠军，不能作为当前 fair25d。通用回测器只保留给 current-incumbents 读板、下游执行归因和显式研究；RL 冠军晋级只读 run 内 paired policy RAW compare。
     - fair25d 研究基线补洞（tue-sat 03:05）：仅轻量检查已校验 current-incumbents fair25d 是否落后最新完成交易日超过 3 个交易日；触发时由 `scheduler` 创建任务、由 `scheduler_iofast` 执行重建，只补 `research_current_incumbents_fair25d_<YYYYMMDD>_200kacct` 隔离研究链，不训练 RL、不覆盖正式资金、订单、冠军或旧历史回放产物。
     - TradeGate 对照（每月 1 日 04:30）：`runtime_data/trade_gate_offline_compare_last.json`（+ history）
     - 晋升证据（通常由离线评估链路派生）：`runtime_data/promotion_evidence_last.json`（+ history）

@@ -17,10 +17,7 @@ import numpy as np
 
 from share.utils.json_mapping import as_json_dict as _json_dict
 from zservices.training.rl_training_runtime_eval import (
-    _ROLLING_20D_RECENT_HORIZON_TRADING_DAYS,
     _build_position_holding_days_payload,
-    _build_rolling_20d_profitability_after_fee_payload,
-    _normalize_rolling_20d_profitability_after_fee_summary,
 )
 
 JsonDict = dict[str, object]
@@ -227,9 +224,6 @@ def _build_post_eval_gate_and_compare_payloads(
         quality_passed=bool(quality_passed),
         evidence_gate=dict(evidence_gate),
     )
-    challenger_compare_summary["recent_horizon_window_days"] = int(
-        _ROLLING_20D_RECENT_HORIZON_TRADING_DAYS
-    )
     challenger_compare_summary["recent_profitability_mean"] = recent_compare_summary.get("profitability_mean")
     challenger_compare_summary["recent_profitability_after_fee"] = recent_compare_summary.get("profitability_after_fee")
     challenger_compare_summary["recent_profitability_after_fee_source"] = str(
@@ -289,28 +283,6 @@ def _build_post_eval_gate_and_compare_payloads(
     )
     challenger_compare_summary["approx_window_profitability_after_fee_20d_window_max_days"] = int(
         band_20d_summary.get("max_window_days") or 22
-    )
-    raw_rolling_20d_payload = eval_metrics.get("rolling_20d_profitability_after_fee")
-    rolling_20d_payload = (
-        dict(raw_rolling_20d_payload)
-        if isinstance(raw_rolling_20d_payload, Mapping)
-        else {}
-    )
-    if not rolling_20d_payload:
-        episode_metrics = eval_metrics.get("episode_metrics")
-        if isinstance(episode_metrics, list):
-            rolling_20d_payload = _build_rolling_20d_profitability_after_fee_payload(
-                metrics_list=[_json_dict(item) for item in episode_metrics if isinstance(item, Mapping)]
-            )
-    challenger_compare_summary["rolling_20d_profitability_after_fee"] = dict(rolling_20d_payload or {})
-    rolling_20d_p50 = rolling_20d_payload.get("p50")
-    if isinstance(rolling_20d_p50, (int, float)):
-        challenger_compare_summary["rolling_20d_profitability_after_fee_p50"] = float(rolling_20d_p50)
-    challenger_compare_summary["rolling_20d_profitability_after_fee_source"] = str(
-        rolling_20d_payload.get("source") or ""
-    )
-    challenger_compare_summary = _normalize_rolling_20d_profitability_after_fee_summary(
-        summary=challenger_compare_summary
     )
     position_holding_days_payload = (
         eval_metrics.get("position_holding_days")

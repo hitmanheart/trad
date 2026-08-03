@@ -577,7 +577,7 @@ def _select_canonical_repeat_result(
 
 
 def _build_relative_cross_seed_prior(*, result: dict[str, Any]) -> dict[str, Any]:
-    """Keep only verified first-repeat facts needed by the second formal repeat's model gate."""
+    """Keep verified first-seed policy RAW facts for the second-seed consensus check."""
     manifest_path = str(result.get("manifest_path") or "").strip()
     host_manifest_path = _host_path_from_container_path(manifest_path)
     resolved_manifest_path = Path(host_manifest_path) if host_manifest_path else None
@@ -597,7 +597,7 @@ def _build_relative_cross_seed_prior(*, result: dict[str, Any]) -> dict[str, Any
     policy_raw_compare: dict[str, Any] = (
         dict(raw_policy_raw_compare) if isinstance(raw_policy_raw_compare, dict) else {}
     )
-    if not manifest_path or not promotion or not summary or not policy_raw_compare:
+    if not manifest_path or not promotion or not policy_raw_compare:
         return {}
     identity = {
         "trader_type": str(result.get("trader_type") or metadata.get("trader_type") or ""),
@@ -638,13 +638,11 @@ def _build_relative_cross_seed_prior(*, result: dict[str, Any]) -> dict[str, Any
     }
 
 
-def _primary_formal_repeat_preliminary_passed(*, result: dict[str, Any]) -> bool:
+def _primary_policy_raw_repeat_preliminary_passed(*, result: dict[str, Any]) -> bool:
     """Return whether repeat 1 earned an independent seed confirmation.
 
-    A current-window research compare may be structurally strong while remaining
-    ineligible for promotion because its fair25d overlaps training data.  That
-    temporal block must still prevent registry writes, but it must not suppress
-    the second seed needed to measure whether the research direction is stable.
+    Model promotion is decided by paired policy RAW evidence. Formal/downstream
+    profitability and temporal-overlap diagnostics do not suppress seed 2.
     """
     if result.get("success") is not True:
         return False
@@ -709,13 +707,13 @@ def _run_serial_trader_training_batches(
                 and bool(repeat_meta.get("formal_repeat_confirmation_required"))
                 and repeat_index >= 2
                 and primary_result is not None
-                and not _primary_formal_repeat_preliminary_passed(result=primary_result)
+                and not _primary_policy_raw_repeat_preliminary_passed(result=primary_result)
             ):
                 skipped_entry = _build_skipped_repeat_result_entry(
                     repeat_item=repeat_item,
                     trader_type=str(tt),
                     repeat_search_signature={"status": "not_run"},
-                    reason="primary_paired_formal_compare_not_passed",
+                    reason="primary_paired_policy_raw_compare_not_passed",
                 )
                 repeat_results.append(skipped_entry)
                 repeat_summary = _summarize_training_repeat_results(
@@ -747,7 +745,7 @@ def _run_serial_trader_training_batches(
                             "trader": str(tt),
                             "repeat_index": repeat_index,
                             "repeat_total": int(len(repeat_plan)),
-                            "skip_reason": "primary_paired_formal_compare_not_passed",
+                            "skip_reason": "primary_paired_policy_raw_compare_not_passed",
                             "completed_repeats": int(len(repeat_results)),
                             "remaining_repeats": max(int(len(repeat_plan)) - int(len(repeat_results)), 0),
                         },

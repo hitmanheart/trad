@@ -71,6 +71,21 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
     from zservices.trading import production_aligned_replay_service as svc
 
     plan_path = tmp_path / "trading_plan_trend.json"
+    seat_ledger_path = tmp_path / "seat_ledger.json"
+    seat_ledger_path.write_text(
+        json.dumps(
+            {
+                "seats": {
+                    "trend": {
+                        "positions": {
+                            "000001.SZ": {"shares_total": 100},
+                        }
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
     plan_path.write_text(
         json.dumps(
             {
@@ -87,7 +102,13 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
                 "plan_inputs": {
                     "default": {
                         "portfolio_context": {
-                            "seat_state_snapshot": {"seats": {"trend": {}}}
+                            "seat_state_snapshot": {
+                                "seats": {
+                                    "trend": {
+                                        "positions_summary": {"symbol_count": 1}
+                                    }
+                                }
+                            }
                         }
                     }
                 },
@@ -107,7 +128,11 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
         plan_path=plan_path,
         trader_type="trend",
         as_of_date="2026-07-31",
-        account_config={"total_value": 200000.0, "cash": 50000.0},
+        account_config={
+            "total_value": 200000.0,
+            "cash": 50000.0,
+            "seat_ledger": {"path": str(seat_ledger_path)},
+        },
         generation_config=svc.TradingPlanGenerationConfig(),
     )
 
@@ -125,6 +150,70 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
     adapter = written["diagnostics"]["policy_raw_order_adapter"]
     assert "position_sizing" in adapter["excluded_layers"]
     assert "cash" in adapter["retained_execution_constraints"]
+    assert adapter["position_coverage"]["status"] == "ok"
+
+
+def test_replace_generated_plan_orders_with_policy_raw_rejects_missing_held_symbol(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    plan_path = tmp_path / "trading_plan_trend.json"
+    seat_ledger_path = tmp_path / "seat_ledger.json"
+    seat_ledger_path.write_text(
+        json.dumps(
+            {
+                "seats": {
+                    "trend": {
+                        "positions": {
+                            "000002.SZ": {"shares_total": 100},
+                        }
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    plan_path.write_text(
+        json.dumps(
+            {
+                "signals": [
+                    {
+                        "symbol": "000001.SZ",
+                        "rl_target_position_seat_local": 0.2,
+                        "seat_to_account_position_scale": 0.25,
+                    }
+                ],
+                "plan_inputs": {
+                    "default": {
+                        "portfolio_context": {
+                            "seat_state_snapshot": {
+                                "seats": {
+                                    "trend": {
+                                        "positions_summary": {"symbol_count": 1}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="policy_raw_signal_position_coverage_mismatch"):
+        svc._replace_generated_plan_orders_with_policy_raw(
+            plan_path=plan_path,
+            trader_type="trend",
+            as_of_date="2026-07-31",
+            account_config={
+                "total_value": 200000.0,
+                "cash": 50000.0,
+                "seat_ledger": {"path": str(seat_ledger_path)},
+            },
+            generation_config=svc.TradingPlanGenerationConfig(),
+        )
 
 
 def test_policy_raw_target_source_is_research_equal_seat_only() -> None:

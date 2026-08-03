@@ -12,11 +12,6 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Protocol
 
-from zservices.training.rl_training_runtime_eval import (
-    _normalize_rolling_20d_profitability_after_fee_summary,
-)
-
-
 class _ReadJsonDictFn(Protocol):
     def __call__(self, path: str | Path) -> JsonDict | None: ...
 
@@ -539,7 +534,6 @@ def _hydrate_incumbent_candidate(
         eval_summary = _dict_or_empty(eval_metrics.get("eval"))
         if eval_summary:
             merged_summary = _merge_missing_summary_fields(merged_summary, eval_summary)
-        merged_summary = _normalize_rolling_20d_profitability_after_fee_summary(summary=merged_summary)
         out["summary"] = dict(merged_summary)
     if not str(out.get("trader_type") or "").strip():
         trader_type = str(manifest.get("trader_type") or "").strip()
@@ -589,7 +583,7 @@ def _resolve_incumbent_candidate(
             )
         if has_artifact_id and formal_eligible and bool(allow_registry_signature_mismatch_for_compare):
             # Scratch candidates may intentionally change the model contract. Keep the
-            # registry champion for paired formal evaluation, but never load it to continue training.
+            # Registry champion remains the paired policy RAW baseline, but is never loaded for continuation.
             return (
                 _hydrate_incumbent_candidate(
                     dict(current),

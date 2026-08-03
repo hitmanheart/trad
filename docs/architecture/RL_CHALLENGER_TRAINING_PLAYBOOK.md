@@ -36,18 +36,20 @@
   - paired RAW 是模型冠军晋级依据；formal 不参与模型强弱判定，只检查生产接线安全，并把 `RAW -> formal` 的变化归因给 sizing、Team Gate、risk、执行或资金映射。
   - RAW 胜、formal 收益弱时仍晋级模型；formal 只有出现资金、订单、仓位、数据契约或执行安全异常时才阻止生产接线，且不得否认 RAW 冠军身份。
   - 固定持有后验只回答“选中了什么”，本地学习意图影子只回答独立 producer 的行为；二者都不是动态 policy RAW。
+  - policy RAW 回放只读取 `rl_target_position_seat_local`，按 `seat_to_account_position_scale` 转成账户目标后复用同一个 A 股订单转换与 T+1 撮合；保留现金、整手、费用和滑点，排除 sizing、仲裁、Team Gate、rebalance scheduler 与 formal risk target transform。当前持仓必须由 RL serving 显式输出目标仓位；目标不变是有效 `hold`，若席位账本持仓未出现在 RAW signals 中则证据不完整，拒绝报告但不判模型失败。
+  - sidecar 请求与结果固定写在 run 内 `policy_raw_compare/`，文件名分别为 `policy_raw_compare_request.json` 与 `policy_raw_compare_result.json`；不得再生成会被误读为晋级证据的 formal 命名 RAW 产物。
 
 - 规则 1：研究阶段先追“可晋级 challenger”，不是先追某个绝对收益数字。
   - 关键问题是：在同窗、同语义、相对 incumbent 下，是否已经出现结构性更优 challenger。
 - 规则 2：所有赚钱对比必须同窗。
   - 不允许拿新模型的近期表现去对比 incumbent 的历史表现。
   - 历史冠军自己的旧窗口成绩，不得当作未来每一轮研究的永久基线。
-  - 当前 challenger 是否更强，默认必须回到当前近期同窗、同语义、正式 fairness compare 口径重新判断。
+  - 当前 challenger 是否更强，默认必须回到当前近期同窗、同语义的 paired policy RAW fairness compare 重新判断。
   - 若生产计划不足而使用研究链补证，必须在同一隔离 20 万账户、同一最近连续 25d、同一 selection 日期语义下，成对重建 incumbent 与 challenger 计划；模型能力 compare 固定 `evaluation_seat_allocation_mode=equal_seat`，即四个 seat 各占全账户 22.5% 风险预算，消除资金倾斜噪音。研究链只替代公平证据来源，不替代正式 model gate、registry write gate 与冠军登记留痕。
   - `equal_seat` 只是一致的 trader 资金条件，不是股票 `equal_weight` 基线，也不表示生产计划放弃动态仲裁。生产会以已成熟的等席位 fair25d 能力结果计算下一阶段资金权重；本窗口结果不得反向参与本窗口资金分配。
   - 研究 fallback 的账户与派生产物必须留在 run / research 专属目录；不得用正式 `runtime_data/accounting` 充当研究账户，也不得刷新正式 latest。现任冠军的普通 current-incumbents fair25d 只能回答“冠军当前多强”，不能单边证明 challenger 可晋级。
-  - paired formal sidecar 除汇总指标外，必须为 challenger 与 incumbent 分别保留同一 replay 产生的轨迹引用：逐日组合净值、成交、订单和费用事实。轨迹只用于归因，不改变 model gate、registry write gate 或正式交易行为。
-  - paired formal sidecar 的 replay 必须覆盖“评价窗前 1 个真实交易日 + 最近连续 25 个评价交易日”；预滚动日只用于把首批计划订单带入评价首日账户，offline eval 不得把它计入 25d 收益。双 lane 的 selector snapshot 与 20 万账户 seed 内容摘要必须非空且一致，不一致即拒绝 compare。
+  - paired policy RAW sidecar 除汇总指标外，必须为 challenger 与 incumbent 分别保留同一 replay 产生的轨迹引用：逐日组合净值、成交、订单和费用事实。轨迹只用于模型能力归因，不改变 registry write gate 或正式交易行为。
+  - paired policy RAW sidecar 的 replay 必须覆盖“评价窗前 1 个真实交易日 + 最近连续 25 个评价交易日”；预滚动日只用于把首批目标仓位订单带入评价首日账户，offline eval 不得把它计入 25d 收益。双 lane 的 selector snapshot 与 20 万账户 seed 内容摘要必须非空且一致，不一致即拒绝 compare。
   - 轨迹产物必须随 training run 落在 `formal_reference_eval/trajectories/<lane>/`，并带 `run_id / trader_type / horizon / plan_root / window`；不得复用全局 `paper_trading_last`，也不得写入正式 `runtime_data/accounting/*`。
   - 研究 sidecar 中断后，原 attempt 的 request、结果和计划根目录必须保留；恢复仅可复用同一冻结输入下已经完整的计划与滚动账户快照。不得因轨迹文件尚未生成而关闭请求已声明的 `use_resume`，更不得重复追加已结算的历史成交。若滚动账户快照已损坏或无法由同一账本恢复，应显式失败并以新的、可追溯 attempt 重建，不能把残缺窗口包装成公平证据。
   - `equal_seat` 滚动研究账户的卖出必须按 `seat_id + symbol` 的该席实际持仓上限执行；不得用全账户同票总持仓替代。其他席的股票和卖出回款不得转移给发出订单的席位；席位内可卖数量不足时只允许部分成交或跳过。

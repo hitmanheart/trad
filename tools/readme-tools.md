@@ -290,7 +290,7 @@
     - 用途：统一评价/解释/长期记忆入口地图
   - `tools/diagnostics/build_profit_path_diagnostics.py`
     - 用途：生成"赚钱链条诊断"只读快照，回答 team 是否真增益、哪一层在吃利润、seat 是否挤占 trader 机会
-  - 旧职责迁移 / Step C / H3 阶段卡工具已退役，不再生成运行产物；训练方向直接看 paired formal fair25d、profit-path、selector quality 和 RL promotion evidence。
+  - 旧职责迁移 / Step C / H3 阶段卡工具已退役，不再生成运行产物；模型晋级看 paired policy RAW fair25d，formal profit-path 只看下游效果，selector 单独看 selector quality。
   - `tools/diagnostics/build_context_hub_manifest.py`
     - 用途：训练 / paper / review / 治理 / 账户 / 市场 的统一资产目录
   - `tools/diagnostics/build_cognitive_asset_manifest.py`

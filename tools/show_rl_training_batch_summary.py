@@ -270,9 +270,6 @@ def _extract_offline_eval_current25_summary(*, payload: JsonDict, trader: str) -
         "window_end": str(node.get("window_end") or payload.get("window_end") or "").strip(),
         "plan_coverage_ratio": _coerce_float(node.get("plan_coverage_ratio")),
         "total_return": _coerce_float(metrics.get("total_return")),
-        "rolling_20d_profitability_after_fee_p50": _coerce_float(
-            candidate.get("rolling_20d_profitability_after_fee_p50")
-        ),
         "trade_count": _coerce_float(metrics.get("trade_count")),
         "win_rate": _coerce_float(metrics.get("win_rate")),
         "max_drawdown": _coerce_float(metrics.get("max_drawdown")),
@@ -434,9 +431,6 @@ def _load_recovery_formal_current_compare_summary(
                 "window_end": str(challenger_diag.get("window_end") or "").strip(),
                 "plan_coverage_ratio": _coerce_float(challenger_diag.get("plan_coverage_ratio")),
                 "total_return": _coerce_float(challenger.get("recent_profitability_after_fee")),
-                "rolling_20d_profitability_after_fee_p50": _coerce_float(
-                    challenger.get("rolling_20d_profitability_after_fee_p50")
-                ),
                 "trade_count": _coerce_float(challenger_diag.get("trade_count")),
             },
             "incumbent": {
@@ -444,9 +438,6 @@ def _load_recovery_formal_current_compare_summary(
                 "window_end": str(incumbent_diag.get("window_end") or "").strip(),
                 "plan_coverage_ratio": _coerce_float(incumbent_diag.get("plan_coverage_ratio")),
                 "total_return": _coerce_float(incumbent.get("recent_profitability_after_fee")),
-                "rolling_20d_profitability_after_fee_p50": _coerce_float(
-                    incumbent.get("rolling_20d_profitability_after_fee_p50")
-                ),
                 "trade_count": _coerce_float(incumbent_diag.get("trade_count")),
             },
         }
@@ -540,9 +531,6 @@ def _load_formal_current_compare_summary(*, result_node: JsonDict) -> JsonDict:
                 "window_end": str(_safe_get(challenger, "diagnostics_state", "window_end") or "").strip(),
                 "plan_coverage_ratio": _coerce_float(_safe_get(challenger, "diagnostics_state", "plan_coverage_ratio")),
                 "total_return": _coerce_float(challenger.get("recent_profitability_after_fee")),
-                "rolling_20d_profitability_after_fee_p50": _coerce_float(
-                    challenger.get("rolling_20d_profitability_after_fee_p50")
-                ),
                 "trade_count": _coerce_float(_safe_get(challenger, "diagnostics_state", "trade_count")),
             },
             "incumbent": {
@@ -550,9 +538,6 @@ def _load_formal_current_compare_summary(*, result_node: JsonDict) -> JsonDict:
                 "window_end": str(_safe_get(incumbent, "diagnostics_state", "window_end") or "").strip(),
                 "plan_coverage_ratio": _coerce_float(_safe_get(incumbent, "diagnostics_state", "plan_coverage_ratio")),
                 "total_return": _coerce_float(incumbent.get("recent_profitability_after_fee")),
-                "rolling_20d_profitability_after_fee_p50": _coerce_float(
-                    incumbent.get("rolling_20d_profitability_after_fee_p50")
-                ),
                 "trade_count": _coerce_float(_safe_get(incumbent, "diagnostics_state", "trade_count")),
             },
         }
@@ -597,9 +582,6 @@ def _load_formal_current_compare_summary(*, result_node: JsonDict) -> JsonDict:
                         "window_end": str(challenger_diag.get("window_end") or "").strip(),
                         "plan_coverage_ratio": _coerce_float(challenger_diag.get("plan_coverage_ratio")),
                         "total_return": _coerce_float(challenger.get("recent_profitability_after_fee")),
-                        "rolling_20d_profitability_after_fee_p50": _coerce_float(
-                            challenger.get("rolling_20d_profitability_after_fee_p50")
-                        ),
                         "trade_count": _coerce_float(challenger_diag.get("trade_count")),
                     },
                     "incumbent": {
@@ -607,9 +589,6 @@ def _load_formal_current_compare_summary(*, result_node: JsonDict) -> JsonDict:
                         "window_end": str(incumbent_diag.get("window_end") or "").strip(),
                         "plan_coverage_ratio": _coerce_float(incumbent_diag.get("plan_coverage_ratio")),
                         "total_return": _coerce_float(incumbent.get("recent_profitability_after_fee")),
-                        "rolling_20d_profitability_after_fee_p50": _coerce_float(
-                            incumbent.get("rolling_20d_profitability_after_fee_p50")
-                        ),
                         "trade_count": _coerce_float(incumbent_diag.get("trade_count")),
                     },
                 }
@@ -1229,8 +1208,6 @@ def main() -> int:
                     f" cov={_fmt_float(challenger.get('plan_coverage_ratio'), 4)} "
                     f"challenger25={_fmt_float(challenger.get('total_return'), 6)} "
                     f"incumbent25={_fmt_float(incumbent.get('total_return'), 6)} "
-                    f"challenger_p50={_fmt_float(challenger.get('rolling_20d_profitability_after_fee_p50'), 6)} "
-                    f"incumbent_p50={_fmt_float(incumbent.get('rolling_20d_profitability_after_fee_p50'), 6)} "
                     f"decision={str(formal_current.get('decision') or '-') or '-'} "
                     f"reason={str(formal_current.get('reason') or '-') or '-'}"
                 )
@@ -1319,8 +1296,6 @@ def main() -> int:
                 f" cov={_fmt_float(challenger.get('plan_coverage_ratio'), 4)} "
                 f"challenger25={_fmt_float(challenger.get('total_return'), 6)} "
                 f"incumbent25={_fmt_float(incumbent.get('total_return'), 6)} "
-                f"challenger_p50={_fmt_float(challenger.get('rolling_20d_profitability_after_fee_p50'), 6)} "
-                f"incumbent_p50={_fmt_float(incumbent.get('rolling_20d_profitability_after_fee_p50'), 6)} "
                 f"decision={str(formal_current.get('decision') or '-') or '-'} "
                 f"reason={str(formal_current.get('reason') or '-') or '-'}"
             )

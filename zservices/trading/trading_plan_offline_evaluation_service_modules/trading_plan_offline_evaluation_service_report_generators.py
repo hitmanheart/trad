@@ -256,7 +256,6 @@ def _svc_helper(
         "_build_paper_fill_source_context",
         "_build_plan_fs_diagnostics",
         "_build_policy_override_from_base",
-        "_build_rolling_20d_profitability_from_daily_returns",
         "_build_trader_plan_export_history_diagnostics",
         "_build_window_end_plan_diagnostics_snapshot",
         "_build_window_end_plan_input_consistency_snapshot",
@@ -2113,17 +2112,6 @@ def generate_trading_plan_offline_evaluation_report(
                         ),
                     )
                     ef = _svc_helper("_extract_engine_facts")(res)
-                    rolling_20d_payload = _svc_helper(
-                        "_build_rolling_20d_profitability_from_daily_returns"
-                    )(
-                        daily_returns=ef.get("daily_returns"),
-                        rolling_window_days=20,
-                    )
-                    rolling_20d_p50 = (
-                        rolling_20d_payload.get("p50")
-                        if isinstance(rolling_20d_payload, dict)
-                        else None
-                    )
                     metrics = compute_basic_metrics(res)
                     execution_diagnostics = _svc_helper("_extract_execution_diagnostics")(
                         result=res,
@@ -2154,12 +2142,6 @@ def generate_trading_plan_offline_evaluation_report(
                         "metrics": metrics,
                         "execution_diagnostics": execution_diagnostics,
                         "replay_mode": "signals_target_position_v1",
-                        "rolling_20d_profitability_after_fee": rolling_20d_payload,
-                        "rolling_20d_profitability_after_fee_p50": (
-                            float(rolling_20d_p50)
-                            if isinstance(rolling_20d_p50, (int, float))
-                            else None
-                        ),
                         "trajectory_artifact": trajectory_artifact,
                     }
                 except OFFLINE_REPORT_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover
@@ -2218,13 +2200,6 @@ def generate_trading_plan_offline_evaluation_report(
                         formal_action_days_by_date=formal_action_days,
                         valid_decision_days_by_date=valid_decision_days,
                     )
-                    rolling_20d_payload = _svc_helper("_build_rolling_20d_profitability_from_daily_returns")(
-                        daily_returns=daily_returns,
-                        rolling_window_days=20,
-                    )
-                    rolling_20d_p50 = (
-                        rolling_20d_payload.get("p50") if isinstance(rolling_20d_payload, dict) else None
-                    )
                     trajectory_artifact = _write_candidate_trajectory(
                         trajectory_label=trajectory_label,
                         trajectory_trader_type=trader_type_local,
@@ -2247,10 +2222,6 @@ def generate_trading_plan_offline_evaluation_report(
                         },
                         "metrics": metrics,
                         "execution_diagnostics": execution_diagnostics,
-                        "rolling_20d_profitability_after_fee": rolling_20d_payload,
-                        "rolling_20d_profitability_after_fee_p50": (
-                            float(rolling_20d_p50) if isinstance(rolling_20d_p50, (int, float)) else None
-                        ),
                         "trajectory_artifact": trajectory_artifact,
                         "replay_mode": "formal_current_order_based_v1",
                         "execution_semantics": str(replay.get("execution_semantics") or ""),
@@ -2262,16 +2233,6 @@ def generate_trading_plan_offline_evaluation_report(
                         "raw": {},
                         "metrics": {"success": False, "reason": str(exc)},
                         "execution_diagnostics": {"success": False, "reason": str(exc), "facts_only": True},
-                        "rolling_20d_profitability_after_fee": {
-                            "window_days": 20,
-                            "sample_count": 0,
-                            "p25": None,
-                            "p50": None,
-                            "p75": None,
-                            "source": "offline_eval.candidate.raw.daily_returns",
-                            "status": "missing",
-                        },
-                        "rolling_20d_profitability_after_fee_p50": None,
                         "replay_mode": "formal_current_order_based_v1",
                     }
 
@@ -2308,15 +2269,6 @@ def generate_trading_plan_offline_evaluation_report(
                     trajectory_label="candidate",
                 )
             per["candidate"] = candidate_payload
-            candidate_metrics_raw = candidate_payload.get("metrics")
-            if isinstance(candidate_metrics_raw, dict):
-                candidate_metrics = cast(JsonDict, candidate_metrics_raw)
-                candidate_metrics["rolling_20d_profitability_after_fee"] = candidate_payload.get(
-                    "rolling_20d_profitability_after_fee"
-                )
-                candidate_metrics["rolling_20d_profitability_after_fee_p50"] = candidate_payload.get(
-                    "rolling_20d_profitability_after_fee_p50"
-                )
             _apply_effective_fair25d_evidence_gate(per=per, horizon=int(horizon))
 
             if governed_days_present > 0:

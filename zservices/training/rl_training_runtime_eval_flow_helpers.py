@@ -946,6 +946,7 @@ def _build_formal_reference_eval_sidecar_contract(
     model_artifact_store_base_dir: str = "",
     formal_candidate_snapshot_binding: Mapping[str, object] | None = None,
     sidecar_dir_override: Path | None = None,
+    request_filename: str = "formal_reference_eval_request.json",
 ) -> JsonDict:
     runtime_dir = run_dir.parent.parent if len(run_dir.parents) >= 2 else Path("runtime_data")
     current_registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
@@ -957,7 +958,7 @@ def _build_formal_reference_eval_sidecar_contract(
     runtime_channel = (
         f"research_formal_ref_{str(trader_type)[:8]}_{str(run_id)[:12]}_{run_channel_suffix}"
     )
-    request_path = sidecar_dir / "formal_reference_eval_request.json"
+    request_path = sidecar_dir / str(request_filename)
     incumbent_registry_override_path = sidecar_dir / "incumbent_trader_rl_serving_registry_override.json"
     registry_override_path = sidecar_dir / "trader_rl_serving_registry_override.json"
     incumbent_generated_plan_root_base = sidecar_dir / "generated_plans" / "incumbent"
@@ -1377,6 +1378,7 @@ def _build_policy_raw_compare_sidecar_contract(
         raise TypeError("policy_raw_compare_run_dir_required")
     forwarded = dict(kwargs)
     forwarded["sidecar_dir_override"] = run_dir_raw / "policy_raw_compare"
+    forwarded["request_filename"] = "policy_raw_compare_request.json"
     result = _build_formal_reference_eval_sidecar_contract(**forwarded)
     request_path = _resolve_existing_path(str(result.get("request_path") or ""))
     if not isinstance(request_path, Path):
@@ -1437,7 +1439,6 @@ def _build_formal_reference_compare_summary(
     win_rate = candidate_metrics.get("win_rate")
     profit_factor = candidate_metrics.get("profit_factor")
     sharpe_ratio = candidate_metrics.get("sharpe_ratio")
-    rolling_p50 = candidate_payload.get("rolling_20d_profitability_after_fee_p50")
     window_start = str(result_payload.get("window_start") or "")
     window_end = str(result_payload.get("window_end") or offline_eval_payload.get("window_end") or "")
     plan_coverage_ratio = result_payload.get("plan_coverage_ratio")
@@ -1472,11 +1473,7 @@ def _build_formal_reference_compare_summary(
         turnover_value = cost_diag.get("turnover")
         if isinstance(turnover_value, (int, float)):
             turnover_cost_ratio = 0.0
-    band_20_profitability = (
-        float(rolling_p50)
-        if isinstance(rolling_p50, (int, float))
-        else (float(total_return) if isinstance(total_return, (int, float)) else None)
-    )
+    band_20_profitability = float(total_return) if isinstance(total_return, (int, float)) else None
     secondary_profitability = float(total_return) if isinstance(total_return, (int, float)) else band_20_profitability
     replay_results = _dict_value(replay_report, "results")
     summary: JsonDict = {
@@ -1511,12 +1508,6 @@ def _build_formal_reference_compare_summary(
         "trade_win_rate_mean": float(win_rate) if isinstance(win_rate, (int, float)) else None,
         "turnover_cost_ratio": float(turnover_cost_ratio or 0.0),
         "turnover_cost_ratio_source": "offline_eval.candidate.execution_diagnostics.cost.fees_total/final_value",
-        "rolling_20d_profitability_after_fee_p50": (
-            float(rolling_p50) if isinstance(rolling_p50, (int, float)) else None
-        ),
-        "rolling_20d_profitability_after_fee_source": (
-            "offline_eval.candidate.rolling_20d_profitability_after_fee_p50"
-        ),
         "recent_horizon_window_days": int(result_payload.get("horizon") or 25),
         "recent_profitability_mean": (
             float(total_return) if isinstance(total_return, (int, float)) else 0.0
@@ -2212,6 +2203,38 @@ def _persist_formal_reference_eval_result(
     return outcome_payload
 
 
+def _persist_policy_raw_compare_result(
+    *,
+    request_path: Path,
+    outcome: Mapping[str, object],
+) -> JsonDict:
+    request_payload = _read_json_dict(request_path)
+    try:
+        request_sha256 = hashlib.sha256(
+            json.dumps(request_payload, ensure_ascii=True, sort_keys=True).encode("utf-8")
+        ).hexdigest()
+    except (TypeError, ValueError):
+        request_sha256 = ""
+
+    outcome_payload: JsonDict = dict(outcome)
+    result_payload: JsonDict = {
+        "schema_version": 1,
+        "record_type": "research_only_policy_raw_compare_result",
+        "request_path": str(request_path.as_posix()),
+        "request_sha256": request_sha256,
+        "facts_only": True,
+        **outcome_payload,
+    }
+    result_path = request_path.parent / "policy_raw_compare_result.json"
+    try:
+        _write_json(result_path, result_payload)
+    except (OSError, TypeError, ValueError):
+        return outcome_payload
+
+    outcome_payload["result_path"] = str(result_path.as_posix())
+    return outcome_payload
+
+
 def _execute_formal_reference_eval_sidecar(
     *,
     runtime_dir: Path,
@@ -2240,13 +2263,13 @@ def _execute_policy_raw_compare_sidecar(
 ) -> JsonDict:
     request_payload = _read_json_dict(request_path)
     if str(request_payload.get("evaluation_target_source") or "") != "policy_raw_seat_local":
-        return {
+        return _persist_policy_raw_compare_result(request_path=request_path, outcome={
             "status": "error",
             "reason": "policy_raw_compare_target_source_mismatch",
             "request_path": str(request_path.as_posix()),
             "facts_only": True,
-        }
-    outcome = _execute_formal_reference_eval_sidecar(
+        })
+    outcome = _execute_formal_reference_eval_sidecar_impl(
         runtime_dir=runtime_dir,
         request_path=request_path,
         trader_type=str(trader_type),
@@ -2254,41 +2277,71 @@ def _execute_policy_raw_compare_sidecar(
     )
     challenger_summary = _dict_value(outcome, "compare_summary")
     challenger_execution_evidence = _dict_value(challenger_summary, "formal_reference_eval")
+    challenger_temporal_diagnostic = _dict_value(
+        _dict_value(challenger_execution_evidence, "fairness_window_qualification"),
+        "temporal_oos_qualification",
+    )
     challenger_summary.pop("formal_reference_eval", None)
+    challenger_execution_evidence.pop("fairness_window_qualification", None)
     challenger_summary["policy_raw_execution_evidence"] = dict(challenger_execution_evidence)
+    challenger_summary["temporal_overlap_diagnostic"] = dict(challenger_temporal_diagnostic)
     incumbent_candidate = _dict_value(outcome, "incumbent_compare_candidate")
     incumbent_summary = _dict_value(incumbent_candidate, "summary")
     incumbent_execution_evidence = _dict_value(incumbent_summary, "formal_reference_eval")
+    incumbent_temporal_diagnostic = _dict_value(
+        _dict_value(incumbent_execution_evidence, "fairness_window_qualification"),
+        "temporal_oos_qualification",
+    )
     incumbent_summary.pop("formal_reference_eval", None)
+    incumbent_execution_evidence.pop("fairness_window_qualification", None)
     incumbent_summary["policy_raw_execution_evidence"] = dict(incumbent_execution_evidence)
+    incumbent_summary["temporal_overlap_diagnostic"] = dict(incumbent_temporal_diagnostic)
     incumbent_candidate["summary"] = dict(incumbent_summary)
+    incumbent_policy_raw_execution = _dict_value(outcome, "incumbent_formal_reference_eval")
+    outcome.pop("incumbent_formal_reference_eval", None)
+    outcome["incumbent_policy_raw_execution_evidence"] = dict(incumbent_policy_raw_execution)
     outcome["compare_summary"] = dict(challenger_summary)
     outcome["incumbent_compare_candidate"] = dict(incumbent_candidate)
+    paired_digest_validation = _dict_value(outcome, "paired_input_digest_validation")
     if (
         str(outcome.get("status") or "") != "executed"
-        or str(challenger_summary.get("status") or "") != "ready"
-        or str(incumbent_summary.get("status") or "") != "ready"
+        or str(challenger_summary.get("effective_25d_evidence_status") or "") != "ok"
+        or str(incumbent_summary.get("effective_25d_evidence_status") or "") != "ok"
+        or str(paired_digest_validation.get("status") or "") != "ok"
     ):
-        return {
+        outcome_reason = str(outcome.get("reason") or "")
+        policy_reason = (
+            outcome_reason.replace("formal_reference_", "policy_raw_", 1)
+            if outcome_reason.startswith("formal_reference_")
+            else outcome_reason
+        )
+        return _persist_policy_raw_compare_result(request_path=request_path, outcome={
             **dict(outcome),
             "status": "error",
-            "reason": str(outcome.get("reason") or "policy_raw_compare_evidence_not_ready"),
+            "reason": str(policy_reason or "policy_raw_compare_evidence_not_ready"),
             "evaluation_target_source": "policy_raw_seat_local",
             "facts_only": True,
-        }
+        })
     challenger_return = _safe_float_or_none(challenger_summary.get("profitability_after_fee"))
     incumbent_return = _safe_float_or_none(incumbent_summary.get("profitability_after_fee"))
     if challenger_return is None or incumbent_return is None:
-        return {
+        return _persist_policy_raw_compare_result(request_path=request_path, outcome={
             **dict(outcome),
             "status": "error",
             "reason": "policy_raw_compare_profitability_missing",
             "evaluation_target_source": "policy_raw_seat_local",
             "facts_only": True,
-        }
+        })
     return_delta = float(challenger_return - incumbent_return)
     winner = "challenger" if return_delta > 0.0 else "incumbent" if return_delta < 0.0 else "tie"
-    return {
+    challenger_summary["status"] = "ready"
+    challenger_summary["quality_gate_passed"] = True
+    challenger_summary["evidence_gate_passed"] = True
+    incumbent_summary["status"] = "ready"
+    incumbent_summary["quality_gate_passed"] = True
+    incumbent_summary["evidence_gate_passed"] = True
+    incumbent_candidate["summary"] = dict(incumbent_summary)
+    result: JsonDict = {
         **dict(outcome),
         "status": "ready",
         "reason": f"policy_raw_{winner}_wins" if winner != "tie" else "policy_raw_tie",
@@ -2296,32 +2349,35 @@ def _execute_policy_raw_compare_sidecar(
         "evaluation_target_source": "policy_raw_seat_local",
         "winner": str(winner),
         "primary_metric": "profitability_after_fee",
+        "policy_raw_fairness_qualification": {
+            "status": "ok",
+            "can_be_used_for_model_promotion": True,
+            "required_evidence": [
+                "paired_same_window",
+                "paired_same_selector_snapshot",
+                "paired_same_account_seed",
+                "effective_25d_evidence",
+                "policy_raw_target_source",
+            ],
+            "temporal_overlap_is_diagnostic_only": True,
+            "facts_only": True,
+        },
         "challenger_artifact_id": str(artifact_id),
         "incumbent_artifact_id": str(incumbent_candidate.get("artifact_id") or ""),
         "challenger": {
             "profitability_after_fee": float(challenger_return),
-            "rolling_20d_profitability_after_fee_p50": challenger_summary.get(
-                "rolling_20d_profitability_after_fee_p50"
-            ),
             "risk_adjusted_return": challenger_summary.get("risk_adjusted_return_mean"),
             "max_drawdown": challenger_summary.get("max_drawdown_mean"),
             "turnover_cost_ratio": challenger_summary.get("turnover_cost_ratio"),
         },
         "incumbent": {
             "profitability_after_fee": float(incumbent_return),
-            "rolling_20d_profitability_after_fee_p50": incumbent_summary.get(
-                "rolling_20d_profitability_after_fee_p50"
-            ),
             "risk_adjusted_return": incumbent_summary.get("risk_adjusted_return_mean"),
             "max_drawdown": incumbent_summary.get("max_drawdown_mean"),
             "turnover_cost_ratio": incumbent_summary.get("turnover_cost_ratio"),
         },
         "deltas": {
             "profitability_after_fee": float(return_delta),
-            "rolling_20d_profitability_after_fee_p50": _optional_metric_delta(
-                challenger_summary.get("rolling_20d_profitability_after_fee_p50"),
-                incumbent_summary.get("rolling_20d_profitability_after_fee_p50"),
-            ),
             "risk_adjusted_return": _optional_metric_delta(
                 challenger_summary.get("risk_adjusted_return_mean"),
                 incumbent_summary.get("risk_adjusted_return_mean"),
@@ -2337,6 +2393,9 @@ def _execute_policy_raw_compare_sidecar(
         },
         "facts_only": True,
     }
+    result["compare_summary"] = dict(challenger_summary)
+    result["incumbent_compare_candidate"] = dict(incumbent_candidate)
+    return _persist_policy_raw_compare_result(request_path=request_path, outcome=result)
 
 
 def _evaluate_policy_raw_promotion_decision(
@@ -2362,6 +2421,8 @@ def _evaluate_policy_raw_promotion_decision(
         prior_decision = _dict_value(prior_context, "promotion_decision")
         prior_compare = _dict_value(prior_decision, "policy_raw_compare")
     if confirmation_required:
+        if str(prior_context.get("provenance") or "") != "batch_policy_raw_repeat_result_v2":
+            reasons.append("prior_policy_raw_repeat_provenance_invalid")
         if str(prior_compare.get("status") or "") != "ready":
             reasons.append("prior_policy_raw_compare_not_ready")
         elif str(prior_compare.get("winner") or "") != "challenger":
@@ -2378,6 +2439,18 @@ def _evaluate_policy_raw_promotion_decision(
             if not prior_value or prior_value != current_value:
                 reasons.append(f"policy_raw_cross_seed_{key}_mismatch")
         prior_identity = _dict_value(prior_context, "identity")
+        for key in (
+            "trader_type",
+            "as_of_date",
+            "repeat_group_id",
+            "candidate_snapshot_path",
+            "candidate_snapshot_as_of_date",
+            "incumbent_artifact_id",
+        ):
+            prior_value = str(prior_identity.get(key) or "")
+            current_value = str(repeat_context.get(key) or "")
+            if not prior_value or prior_value != current_value:
+                reasons.append(f"policy_raw_cross_seed_{key}_mismatch")
         if int(_safe_float_or_none(prior_identity.get("seed")) or -1) == int(
             _safe_float_or_none(repeat_context.get("seed")) or -1
         ):
