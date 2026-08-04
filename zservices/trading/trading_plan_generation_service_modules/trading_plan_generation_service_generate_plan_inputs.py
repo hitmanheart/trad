@@ -128,6 +128,9 @@ def build_plan_input_seat_state_snapshot(
     exposure = _dict_or_empty(diagnostics_payload.get("team_account_exposure"))
     seats_budget = _dict_or_empty(budget.get("seats"))
     budget_arbitration = _dict_or_empty(budget.get("arbitration_weights"))
+    production_equal_seat_budget = (
+        str(budget.get("mode") or "").strip() == "production_equal_seat_budget_v1"
+    )
     equal_seat_evaluation = (
         str(budget_arbitration.get("evaluation_seat_allocation_mode") or "").strip()
         == "equal_seat"
@@ -189,8 +192,15 @@ def build_plan_input_seat_state_snapshot(
         )
         if ledger_row:
             cash = _float_or_default(ledger_row.get("cash"), budget_deployable_cash)
-            deployable_cash = _float_or_default(ledger_row.get("deployable_cash"), budget_deployable_cash)
-            deployable_cash_source = "seat_ledger.deployable_cash"
+            if production_equal_seat_budget and budget_deployable_cash_limit >= 0.0:
+                deployable_cash = float(budget_deployable_cash_limit)
+                deployable_cash_source = "production_shared_cash_gap_allocation"
+            else:
+                deployable_cash = _float_or_default(
+                    ledger_row.get("deployable_cash"),
+                    budget_deployable_cash,
+                )
+                deployable_cash_source = "seat_ledger.deployable_cash"
         else:
             cash = _float_or_default(
                 budget_row.get("cash"),
@@ -202,7 +212,18 @@ def build_plan_input_seat_state_snapshot(
             )
             deployable_cash_source = "seat_ledger_named_seat_missing_budget_limit_fallback"
         approved_buying_power = float(max(0.0, approved_buying_power))
-        total_capital_estimate = float(max(1.0, committed_capital + deployable_cash + reserved_cash, approved_buying_power))
+        production_seat_cap = _float_or_default(
+            budget_row.get("reserved_cash_cap_value"),
+            -1.0,
+        )
+        total_capital_estimate = float(
+            max(
+                1.0,
+                production_seat_cap if production_equal_seat_budget else 0.0,
+                committed_capital + deployable_cash + reserved_cash,
+                approved_buying_power,
+            )
+        )
         constraints_applied = _list_or_empty(budget_row.get("constraints_applied"))
         if not ledger_row:
             constraints_applied = list(

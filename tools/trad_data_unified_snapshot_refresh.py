@@ -53,6 +53,10 @@ def main() -> int:
         refresh_reason="manual_cli_refresh",
         force_refresh=True,
     )
+    status = str(out.get("status") or "")
+    if status not in {"ready", "ready_after_wait", "ready_after_refresh"}:
+        print(f"blocked: unified snapshot refresh status={status or 'unknown'}")
+        return 2
     snapshot = out.get("snapshot")
     snapshot_dict = snapshot if isinstance(snapshot, dict) else {}
     stock_daily = snapshot_dict.get("stock_daily")

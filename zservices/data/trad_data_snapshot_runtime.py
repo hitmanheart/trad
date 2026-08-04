@@ -17,6 +17,8 @@ import json
 import shutil
 import subprocess
 import time
+import uuid
+from contextlib import contextmanager
 from datetime import date as _date
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,6 +30,7 @@ HOST_UNIFIED_ROOT = Path("/app/trad_data/unified")
 SNAPSHOT_UNIFIED_ROOT = Path("/snapshot_unified")
 SNAPSHOT_STATUS_LAST_PATH = Path("runtime_data/tmp/trad_data_snapshot_status_last.json")
 SNAPSHOT_REFRESH_LOCK_PATH = "runtime_data/tmp/locks/trad_data_unified_snapshot_refresh.lock"
+SNAPSHOT_READER_LOCK_DIR = Path("runtime_data/tmp/locks/trad_data_unified_snapshot_readers")
 DEFAULT_WAIT_TIMEOUT_SECONDS = 15 * 60
 DEFAULT_WAIT_POLL_SECONDS = 3.0
 JsonDict = dict[str, object]
@@ -290,6 +293,68 @@ def _wipe_dir_contents(dst: Path) -> JsonDict:
     return {"removed_entries": int(removed_entries)}
 
 
+def _active_snapshot_reader_locks() -> list[str]:
+    if not SNAPSHOT_READER_LOCK_DIR.exists():
+        return []
+    active: list[str] = []
+    for path in sorted(SNAPSHOT_READER_LOCK_DIR.glob("*.lock")):
+        probe = try_acquire_process_lock(path=str(path.as_posix()))
+        if probe is None:
+            active.append(str(path.as_posix()))
+            continue
+        try:
+            probe.release()
+        finally:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+    return active
+
+
+@contextmanager
+def hold_unified_snapshot_read_lease(
+    *,
+    purpose: str,
+    wait_timeout_seconds: int = DEFAULT_WAIT_TIMEOUT_SECONDS,
+    wait_poll_seconds: float = DEFAULT_WAIT_POLL_SECONDS,
+):
+    """Prevent an in-place snapshot refresh while a long reader is active."""
+    deadline = time.time() + max(int(wait_timeout_seconds), 1)
+    refresh_barrier = None
+    while time.time() < deadline:
+        refresh_barrier = try_acquire_process_lock(path=SNAPSHOT_REFRESH_LOCK_PATH)
+        if refresh_barrier is not None:
+            break
+        time.sleep(max(float(wait_poll_seconds), 0.2))
+    if refresh_barrier is None:
+        raise RuntimeError("snapshot_refresh_busy_before_reader_start")
+
+    safe_purpose = "".join(ch if ch.isalnum() or ch in {"-", "_"} else "_" for ch in str(purpose))[:80]
+    lease_path = SNAPSHOT_READER_LOCK_DIR / f"{safe_purpose or 'reader'}__{uuid.uuid4().hex}.lock"
+    reader_lock = None
+    try:
+        reader_lock = try_acquire_process_lock(path=str(lease_path.as_posix()))
+        if reader_lock is None:
+            raise RuntimeError("snapshot_reader_lease_unavailable")
+    finally:
+        refresh_barrier.release()
+
+    try:
+        yield {
+            "status": "active",
+            "purpose": str(purpose),
+            "lease_path": str(lease_path.as_posix()),
+        }
+    finally:
+        if reader_lock is not None:
+            reader_lock.release()
+        try:
+            lease_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def refresh_unified_snapshot(
     *,
     source_root: Path = HOST_UNIFIED_ROOT,
@@ -459,6 +524,16 @@ def ensure_snapshot_ready(
         return out
 
     try:
+        active_readers = _active_snapshot_reader_locks()
+        if active_readers:
+            out = {
+                **dict(status),
+                "status": "snapshot_in_use",
+                "active_reader_count": int(len(active_readers)),
+                "active_reader_locks": list(active_readers[:10]),
+            }
+            _write_json(SNAPSHOT_STATUS_LAST_PATH, out)
+            return out
         refreshed = refresh_unified_snapshot(
             source_root=host_root,
             snapshot_root=snapshot_root,
@@ -500,5 +575,6 @@ __all__ = [
     "build_snapshot_status",
     "collect_unified_data_latest_dates",
     "ensure_snapshot_ready",
+    "hold_unified_snapshot_read_lease",
     "refresh_unified_snapshot",
 ]

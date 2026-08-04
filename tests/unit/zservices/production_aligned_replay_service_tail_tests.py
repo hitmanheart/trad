@@ -478,3 +478,6 @@ def test_build_plan_inputs_for_snapshot_includes_research_flags_only_when_provid
     assert flagged["opportunistic"]["research_experiment_flags"] == {
         "opportunistic_research_candidate_a": True
     }
+    assert flagged["default"]["research_experiment_flags"] == {
+        "opportunistic_research_candidate_a": True
+    }

@@ -15,6 +15,9 @@ from typing import get_type_hints
 import pytest
 
 import zservices.training.rl_training_runtime_eval_flow_helpers as eval_flow_helpers
+from share.contracts.model_version_contracts import (
+    POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+)
 from tools.show_rl_training_batch_summary import _load_formal_current_compare_summary
 from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
 from zservices.training.rl_training_runtime_eval_diagnostics import (
@@ -25,6 +28,7 @@ from zservices.training.rl_training_runtime_eval_flow_helpers import (
     _build_formal_reference_compare_candidate,
     _build_formal_reference_compare_summary,
     _build_formal_reference_eval_sidecar_contract,
+    _build_policy_raw_compare_sidecar_contract,
     _evaluate_policy_raw_promotion_decision,
     _execute_formal_reference_eval_sidecar,
     _execute_policy_raw_compare_sidecar,
@@ -100,7 +104,10 @@ def test_execute_policy_raw_compare_sidecar_uses_raw_return_and_policy_named_res
             "reason": "formal_reference_replay_completed",
             "compare_window_start": "2026-07-01",
             "compare_window_end": "2026-07-31",
-            "paired_input_digest_validation": {"status": "ok"},
+            "paired_input_digest_validation": {
+                "status": "ok",
+                "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+            },
             "compare_summary": {
                 "status": "degraded",
                 "effective_25d_evidence_status": "ok",
@@ -129,6 +136,10 @@ def test_execute_policy_raw_compare_sidecar_uses_raw_return_and_policy_named_res
 
     assert out["status"] == "ready"
     assert out["winner"] == "challenger"
+    assert (
+        out["account_seed_contract_version"]
+        == POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
+    )
     assert out["deltas"]["profitability_after_fee"] == pytest.approx(0.03)
     assert "incumbent_formal_reference_eval" not in out
     result_path = tmp_path / "policy_raw_compare_result.json"
@@ -146,6 +157,7 @@ def test_policy_raw_promotion_requires_matching_independent_second_seed() -> Non
         "compare_window_end": "2026-07-31",
         "selector_snapshot_content_digest": "selector-digest",
         "account_seed_content_digest": "account-digest",
+        "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
     }
     prior_identity = {
         "trader_type": "trend",
@@ -203,6 +215,22 @@ def test_policy_raw_promotion_requires_matching_independent_second_seed() -> Non
     )
     assert blocked["promoted"] is False
     assert "policy_raw_cross_seed_account_seed_content_digest_mismatch" in blocked["decision_reasons"]
+
+
+def test_policy_raw_promotion_rejects_single_seed_even_when_raw_winner() -> None:
+    decision = _evaluate_policy_raw_promotion_decision(
+        challenger_artifact_id="candidate-seed-1",
+        policy_raw_compare={
+            "status": "ready",
+            "winner": "challenger",
+            "incumbent_artifact_id": "incumbent-artifact",
+            "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+        },
+        relative_cross_seed_context=None,
+    )
+
+    assert decision["promoted"] is False
+    assert "policy_raw_cross_seed_confirmation_required" in decision["decision_reasons"]
 
 
 def _require_mapping(value: object) -> dict[str, object]:
@@ -265,6 +293,14 @@ def test_formal_reference_paired_input_digests_fail_closed(
         incumbent_frozen_inputs={
             "selector_snapshot": {"content_digest": incumbent_selector},
             "account_seed": {"content_digest": incumbent_account},
+        },
+        challenger_account_contract={
+            "status": "ok",
+            "contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+        },
+        incumbent_account_contract={
+            "status": "ok",
+            "contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
         },
     )
 
@@ -882,6 +918,86 @@ def test_formal_reference_sidecar_retry_reuses_its_frozen_incumbent_registry(
     )
 
 
+def test_formal_reference_sidecar_preserves_artifact_date_on_newer_eval_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_formal_reference_preroll(monkeypatch)
+    runtime_dir = tmp_path / "runtime_data"
+    run_dir = runtime_dir / "training_runs" / "demo_run"
+    run_dir.mkdir(parents=True)
+    manifest_path = run_dir / "manifest.json"
+    manifest_path.write_text(
+        json.dumps({"as_of_date": "2026-07-31"}),
+        encoding="utf-8",
+    )
+    registry = {
+        "incumbents": {
+            trader: {
+                "artifact_id": f"{trader}_incumbent",
+                "run_id": f"{trader}_run",
+                "manifest_path": str(manifest_path),
+                "signature": {"version": "v11"},
+            }
+            for trader in ("stable", "trend", "opportunistic", "explorer")
+        }
+    }
+    (runtime_dir / "trader_rl_incumbent_registry.json").write_text(
+        json.dumps(registry), encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_resolve_formal_reference_current_selector_snapshot_root",
+        lambda **_: {
+            "status": "ok",
+            "snapshot_root": "runtime_data/research/frozen_selector",
+            "stock_selector_version_id": "selector_20260803",
+        },
+    )
+    monkeypatch.setattr(eval_flow_helpers, "_resolve_formal_reference_account_snapshot_root", lambda **_: "")
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_build_run_isolated_formal_reference_account",
+        lambda **_: {"account_snapshot_root": "runtime_data/research_accounts/demo"},
+    )
+    monkeypatch.setattr(eval_flow_helpers, "_account_snapshot_root_has_days", lambda **_: True)
+
+    sidecar_dir = run_dir / "policy_raw_compare" / "recheck_20260803"
+    result = _build_policy_raw_compare_sidecar_contract(
+        run_dir=run_dir,
+        run_id="demo_run",
+        trader_type="trend",
+        as_of_date="2026-08-03",
+        artifact_id="trend_candidate",
+        challenger_compare_summary={},
+        challenger_compare_score=0.0,
+        promotion_decision={},
+        compatibility_signature={"observation": "v11"},
+        selection_as_of_date="2026-08-03",
+        fair25d_trading_days=_fair25_days("2026-08-03"),
+        sidecar_dir_override=sidecar_dir,
+    )
+
+    request = json.loads(Path(str(result["request_path"])).read_text(encoding="utf-8"))
+    assert Path(str(result["request_path"])).parent == sidecar_dir
+    assert request["request_kind"] == "paired_policy_raw_fair25d"
+    assert request["runtime_channel"].startswith("research_recheck_trend_")
+    assert request["incumbent_runtime_channel"] == f"{request['runtime_channel']}_incumbent"
+    override = json.loads(
+        Path(str(request["trader_rl_serving_registry_override_path"])).read_text(
+            encoding="utf-8"
+        )
+    )
+    snapshot = json.loads(
+        Path(str(request["current_incumbents_snapshot_override_path"])).read_text(
+            encoding="utf-8"
+        )
+    )
+    assert request["as_of_date"] == "2026-08-03"
+    assert request["artifact_as_of_date"] == "2026-07-31"
+    assert override["incumbents"]["trend"]["as_of_date"] == "2026-07-31"
+    assert snapshot["rl_incumbents"]["by_trader"]["trend"]["as_of_date"] == "2026-07-31"
+
+
 def test_formal_reference_sidecar_contract_reuses_current_fair_account_snapshot_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1420,6 +1536,10 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
                         "status": "ok",
                         "content_digest": "account_same",
                     },
+                },
+                "policy_raw_equal_seat_account_contract": {
+                    "status": "ok",
+                    "contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
                 },
                 "offline_eval_replay": {
                     "items": [{"artifacts": {"history": str(eval_path.as_posix())}}]
@@ -2207,7 +2327,11 @@ def test_registry_write_gate_allows_formal_current_fair_winner() -> None:
         "trader_type": "explorer",
         "artifact_id": "challenger_artifact",
         "recent_profitability_after_fee": 0.1213,
-        "policy_raw_compare": {"status": "ready", "winner": "challenger"},
+        "policy_raw_compare": {
+            "status": "ready",
+            "winner": "challenger",
+            "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+        },
         "effective_25d_evidence_status": "ok",
         "formal_reference_eval": {
             "status": "executed",
@@ -2224,6 +2348,9 @@ def test_registry_write_gate_allows_formal_current_fair_winner() -> None:
         "decision": "promote",
         "promoted": True,
         "reason": "model_gate_passed",
+        "cross_seed_confirmation_required": True,
+        "cross_seed_promotion_final": True,
+        "cross_seed_prior_run_id": "seed1-run",
     }
     runtime_metadata = {
         "training_release_lane": "formal_challenger",
@@ -2251,10 +2378,20 @@ def test_registry_write_gate_allows_formal_current_fair_winner() -> None:
 
 def test_registry_write_gate_does_not_use_formal_training_overlap_to_reject_raw_winner() -> None:
     gate = _evaluate_registry_write_gate(
-        promotion_decision={"promoted": True, "reason": "model_gate_passed"},
+        promotion_decision={
+            "promoted": True,
+            "reason": "model_gate_passed",
+            "cross_seed_confirmation_required": True,
+            "cross_seed_promotion_final": True,
+            "cross_seed_prior_run_id": "seed1-run",
+        },
         challenger_summary={
             "status": "ready",
-            "policy_raw_compare": {"status": "ready", "winner": "challenger"},
+            "policy_raw_compare": {
+                "status": "ready",
+                "winner": "challenger",
+                "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+            },
             "effective_25d_evidence_status": "ok",
             "formal_reference_eval": {
                 "status": "executed",
@@ -2275,6 +2412,51 @@ def test_registry_write_gate_does_not_use_formal_training_overlap_to_reject_raw_
 
     assert gate["allowed"] is True
     assert gate["reason"] == "promotion_and_compare_summary_ready"
+
+
+def test_registry_write_gate_rejects_legacy_45k_policy_raw_evidence() -> None:
+    gate = _evaluate_registry_write_gate(
+        promotion_decision={"promoted": True, "reason": "model_gate_passed"},
+        challenger_summary={
+            "status": "ready",
+            "policy_raw_compare": {
+                "status": "ready",
+                "winner": "challenger",
+                "account_seed_content_digest": "legacy-45k-seed-digest",
+            },
+        },
+        runtime_metadata={
+            "training_release_lane": "formal_challenger",
+            "request_purpose": "formal_challenger",
+        },
+    )
+
+    assert gate["allowed"] is False
+    assert (
+        gate["reason"]
+        == "formal_challenger_policy_raw_equal_seat_account_contract_invalid"
+    )
+
+
+def test_registry_write_gate_rejects_policy_raw_single_seed_winner() -> None:
+    gate = _evaluate_registry_write_gate(
+        promotion_decision={"promoted": True, "reason": "policy_raw_challenger_wins"},
+        challenger_summary={
+            "status": "ready",
+            "policy_raw_compare": {
+                "status": "ready",
+                "winner": "challenger",
+                "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+            },
+        },
+        runtime_metadata={
+            "training_release_lane": "formal_challenger",
+            "request_purpose": "formal_challenger",
+        },
+    )
+
+    assert gate["allowed"] is False
+    assert gate["reason"] == "formal_challenger_requires_completed_cross_seed_confirmation"
 
 
 def test_registry_write_gate_ignores_formal_profitability_evidence_for_non_formal_lane() -> None:

@@ -9,7 +9,10 @@
 > `runtime_data/trading_plan_offline_eval_history/` 已物理退役；相关周末、回填、周度重放及
 > 默认 Bayes 闭环已退出正式维护。本文其他历史段落若仍提及这些路径，只保留迁移审计价值，不能作为
 > 当前消费者、资金/席位、冠军、晋级、训练或正式收益证据。当前 25d 证据唯一解析入口为
-> `resolve_current_research_fair25d_evidence(...)`；RL challenger 只使用其自身冻结的同窗 paired policy RAW compare。
+> `resolve_current_research_fair25d_evidence(...)`；调用方必须显式区分 `formal_current` 与
+> `policy_raw_seat_local`。当前冠军模型能力读板只读 current-incumbents policy RAW fair25d；
+> formal-current 只服务执行效果、下游归因与未来资金公式研究，当前生产固定等权不消费其动态权重。RL challenger 仍只使用其自身冻结的同窗
+> paired policy RAW compare。
 > `score_return_calibration_last/history`、`position_sizing_posterior_last/history` 与
 > `position_sizing_mode_policy_last/history` 同时退出正式 SSOT 和默认评审资产；正式仓位只使用
 > `market_regime_position_overlay_v1`，正式 ExitPolicy 明确关闭。相关算法代码仅供显式隔离研究 compare，
@@ -1160,7 +1163,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `team_weight / capital_scale_hint / seat_budget / reentry / promotion_evidence / profitability_gate / execution enforce` 属下游裁决或结果，不得回灌 RL reward、observation、training label 或 serving 输入。
     - `style_fit / held_action_score / trader_posterior / regime_posterior / crowding / scarcity` 只有经过同窗消融证明稳定增益，并完成版本与消费者契约后，才可作为候选只读输入；默认不得接入正式 RL。
     - `selection_scores_raw` 只保留 signal 审计留痕，不再作为 RL runtime 输入；`effective_scores / ranked_symbols` 继续按当前正式 serving 契约消费，不允许通过已退役阶段开关改写正式信号强弱、候选顺序、订单或仓位。
-    - 真实能力评价分层读取：selector 看 selector quality，RL 冠军看训练批次自身冻结的 paired policy RAW compare，current-incumbents fair25d 与 profit-path 只看正式组合和下游效果；不再生成五层完成卡、Step C/Step D、H2/H3 readiness 或阶段 7 审批材料。
+  - 真实能力评价分层读取：selector 看 selector quality；RL challenger 晋级看训练批次自身冻结的 paired policy RAW compare；当前四席冠军的近期能力读板看 current-incumbents policy RAW fair25d；current-incumbents formal fair25d 与 profit-path 只看正式组合、生产权重和下游效果。不再生成五层完成卡、Step C/Step D、H2/H3 readiness 或阶段 7 审批材料。
   - 云端 AI 复盘链（`cloud_review`）强约束
     - `training_post_eval` 场景必须固定按以下顺序判断：
       - 先看 `stock_selection_quality / stock_selection_quality_weekly_rollup / stock_selection_quality_regime_slice`
@@ -1578,7 +1581,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - 计划生成（as_of_date=D）使用的资金/持仓快照：以 D 日收盘后的模拟盘状态为准（不会偷看 D+1 数据）
 - 重置/出入金语义（强约束）
   - 重置（epoch）：以 `account_epoch.reset_at` 为新起点，忽略该日期之前的回放历史与出入金事件；持仓清零；现金=initial_capital
-  - 重置冷启动席位预算：reset seed 账户快照在空仓现金场景必须按正式 4 个 Trader（`stable/trend/opportunistic/explorer`）和当前 `trading_plan_generation` 总暴露/单票/订单上限配置，写出 `seat_cash_by_id / seat_deployable_cash_by_id`，由 `seat_ledger_last.json` 自然形成 named seats；未分配现金保留在 `legacy_unassigned` 作为 reserve。人话：重置后可以没有持仓归属，但不能让正式计划靠计划层/订单层 fallback 猜每个席位今天能用多少钱。
+  - 重置冷启动席位资本：reset seed 账户快照在空仓现金场景必须把总资本平均归属正式 4 个 Trader（`stable/trend/opportunistic/explorer`），20 万元即每席 5 万元，并写出 `seat_cash_by_id / seat_deployable_cash_by_id`。`90%` 总敞口、单票和订单上限由下游 seat budget 约束，每席最多把 4.5 万元投入股票，剩余 5000 元保留为本席现金；不得把正常现金缓冲伪装成 `legacy_unassigned` 第五席。
   - 出入金事件：仅允许 `deposit/withdraw`（不允许通过 UI 手填仓位/总资产）；事件按日期生效并被回放/快照纳入
 - 调度器行为（强约束）
   - `TRADER_PLAN_EXPORT` 在生成计划前必须确保 `account_config` 可用（默认优先使用 PaperTrading 派生快照）；缺失时 fail-fast，禁止静默回退为默认资金值。
@@ -1592,9 +1595,10 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - 校验：所有 key 必须来自 `zservices/preflight/raw_snapshot_coverage_audit_service.DATASETS_DEFAULT`（未知 key 必须 fail-fast）。
     - 硬阻断口径：只允许使用 `raw_snapshot_coverage_audit.summary.missing_required_latest_expected_total` / `datasets_missing_latest_expected` 判断当前 `as_of_date` 是否缺少可交易性快照；历史窗口总缺口 `missing_required_total` 只能作为治理/回补证据，不得直接阻断当日计划。
     - 近端观察口径：`missing_required_tail5_total` / `datasets_missing_tail5` 只用于提示最近 5 个开市日是否有尾端缺口；除非最新应开市日也缺失，否则不得把旧尾端缺口升级为当日硬阻断。
-2.2 仲裁权重 SSOT（离线评估驱动 + carry-forward，强约束）
+2.2 团队席位资金分配（生产等权，强约束）
 - 目标（赚钱语义优先）
-  - 团队正式计划（current formal canonical 为 `trading_plan_final.json`）的 trader 权重必须"证据驱动、可回放、可回退"，禁止把未经验证的映射表静默注入生产语义。
+  - 团队正式计划（current formal canonical 为 `trading_plan_final.json`）当前固定使用四席等权融合和等权未来预算。历史席位现金、持仓与盈亏继续独立归因，但不自动形成下一阶段永久资金特权。
+  - 总账户净值变化后，下一阶段预算按四席各 25% 计算；既有持仓不因预算重算被强制卖出，等权主要约束后续新增风险。未来动态分配只有通过“过去窗口定权、随后窗口验收”的前瞻滚动验证后，才允许通过代码发布转正。
 - 核心 SSOT
   - offline-eval（证据输入）：`runtime_data/trading_plan_offline_eval_last.json`（+ history）
   - 仲裁权重（输出，供计划生成读取）：`runtime_data/trading_plan_arbitration_weights_last.json`（+ history）
@@ -1619,7 +1623,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `trading_plan_generation.offline_eval_max_staleness_trading_days`：offline-eval 新鲜度门禁（默认 `10` 交易日）
     - `trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days`：兼容残留字段；当前正式权重证据缺失/过期/质量不足时直接等权 fallback，不再沿用旧权重
     - 不再提供 `trading_plan_generation.market_env_weight_policy_mode` 或 MarketEnv policy 参数正式配置开关：producer 已删除；正式默认固定 no-op；Team Gate 长窗研究也固定 no-op，不再跑 `off/shadow/apply` 对照。
-    - 团队席位预算不提供 `equal|shadow|apply` 人工模式开关：正式链固定读取同一份 `trading_plan_arbitration_weights_last.json`；证据可用则用于预算倾斜，证据缺失/过期/质量不足则等权保底并写 diagnostics。
+    - 团队席位预算不提供 `equal|shadow|apply` 人工模式开关：正式链固定执行 `production_equal_seat_budget_v1`。历史 `trading_plan_arbitration_weights_last.json` 不再改变 Team Signals 或 seat budget，只保留动态公式退出前的历史诊断事实。
   - 默认策略（单一路径）
     - 当 SSOT 未配置 mode 时，系统默认受门禁 `apply`；正式配置面不再允许通过 mode 切换为 `off/shadow`。
   - 本仓库当前配置（已决策，紧贴赚钱业务）
@@ -1631,44 +1635,41 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `config/config.json::trading_plan_generation.max_candidate_eval_per_trader = 60`
     - `config/config.json::trading_plan_generation.candidate_ohlcv_lookback_days = 180`
     - `config/config.json::trading_plan_generation.enable_local_market_data_preflight = true`（当前视为生产底线护栏；缺数据宁可 fail-fast，也不生成误导性计划）
-    - `config/config.json::trading_plan_generation.enable_offline_eval_weights = true`
-    - `config/config.json::trading_plan_generation.offline_eval_horizon = 25`（fair25d 当前强弱判断主窗口；Team Gate 资金权重、席位预算与 trader 进入最终计划的机会倾斜只读取该窗口；scheduled offline-eval 默认也只持续跟踪该窗口）
+    - `config/config.json::trading_plan_generation.enable_offline_eval_weights = true`（兼容字段；当前生产等权策略不消费其动态权重结果）
+    - `config/config.json::trading_plan_generation.offline_eval_horizon = 25`（fair25d 当前强弱与诊断主窗口；当前不直接改变生产资金预算）
     - `config/config.json::trading_plan_generation.offline_eval_max_staleness_trading_days = 10`
     - `config/config.json::trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days = 30`（兼容残留；当前正式 fallback 不使用旧权重 carry-forward）
   - 固定语义（防止把代码配置误解成"人工开关"）
     - `off|shadow|apply` 这类模式轴允许继续存在，但主要用于离线回放/测试/证据对照；不应被理解成生产运行时让人手动切换的入口。
     - Web `trade_switches` 页面只做 SSOT 只读展示，不提供写配置/改模式入口；若未来某个模式已不再需要，应通过文档+代码发布级收口，而不是继续保留人工切换心智。
-目标：在"团队最终计划（current formal team plan）"的信号融合中，使用**可回放的证据**驱动权重，
-同时避免因离线评估缺失/过旧导致的"每天权重口径漂移或回退为等权"。
+目标：在"团队最终计划（current formal team plan）"中固定使用四席等权融合和等权未来预算，
+同时保留席位独立盈亏归因，避免未经前瞻验证的动态公式造成难以解释的近似等权结果。
 - 事实来源（SSOT）
   - 离线评估证据（输入）：`runtime_data/trading_plan_offline_eval_last.json`（+ history）
   - 仲裁权重（输出，供计划生成读取）：`runtime_data/trading_plan_arbitration_weights_last.json`（+ history）
     - history：`runtime_data/trading_plan_arbitration_weights_history/*.json`
   - 使用规则（强约束，赚钱语义优先）
-  - Team Gate 权重计算采用 fair25d-only：只读取 `trading_plan_generation.offline_eval_horizon` 指定的公平对比窗口；scheduled offline-eval 默认也只持续跟踪该窗口。5/20/60 等其他窗口只有在显式诊断任务中才允许临时产出，且不得改变资金分配、席位预算或 trader 进入最终计划的机会。
+  - 当前 Team Gate 和 seat budget 固定四席等权。fair25d 继续分别服务 current-incumbents RAW 能力读板与 formal 下游诊断，但在新的动态分配公式通过前瞻滚动验证前，不得改变资金分配、席位预算或 trader 进入最终计划的机会。
   - Team Gate 资金/席位权重默认不再要求或消费同 universe `equal_weight` 结果；`equal_weight` 只允许人工显式诊断时生成，并作为 `diagnostic_only` 参照保存。它与研究 fair25d 的 `evaluation_seat_allocation_mode=equal_seat` 不同：前者是股票组合诊断基线，后者是四个 trader 固定等席位资金条件下的模型能力评测，二者不得混读。
   - fair25d 有效证据门（强约束）：`plan_coverage_ratio=1.0` 只表示计划文件齐，不表示 25d 决策证据充分；正式/研究 fair25d 都必须写 `effective_25d_evidence`。`signals_window.days_with_valid_decision` 只在计划文件存在、RL serving 为 `ready`、候选 slot 完整且每个 slot 都有 `buy/reduce/sell/hold` 明确动作时计入；全 `hold` 是模型的有效观望决策，不能被误记为无信号或数据缺口。`days_with_any_signal` 与同义别名 `days_with_non_hold_action` 只统计正目标仓位、明确的 `sell/reduce/exit` 正式动作和最终有效买卖订单，专供交易活跃度/过度观望诊断，不能阻断 fair25d。`days_with_explicit_exit_signal / days_with_final_order_action` 分别留痕两类退出，`avg_nonzero_count / avg_sum_target_position` 仍只描述正向仓位暴露。当 `signals_window.days_total < 25`、`days_with_valid_decision < 20`、有效决策天数比例 `< 0.80`，或 `effective_25d_evidence.status != ok` 时，该 25d 结果只能作为不足告警/诊断事实，不得用于 Team Gate 权重、席位预算、UI 强弱结论、RL compare baseline 或“是否达到目标”的赚钱结论。
   - `research_current_incumbents_fair25d` 的 latest-only 重建必须生成 `25+1` 个连续交易日计划：末日仅用于使上一计划日成为可执行/可评估的成熟日，最终 fair25d 仍严格只读取其中最近连续 25 个成熟计划日。少生成这一个末日会固定缺首日、`plan_coverage_ratio=0.96`，不得降级为收益结论。
-  - 权重证据读取优先级（强约束，避免历史计划误导）：先读满足 `formal-current + current incumbents` 身份校验的生产 fair25d；生产侧没有这种同源证据时，读取研究链 `research_current_incumbents_fair25d` 中 `formal-current + current incumbents + 20万账户 + latest_only + horizons=[25] + evaluation_seat_allocation_mode=equal_seat` 的成对 replay/offline_eval。研究 equal-seat 初始总风险固定为 90%、四席各 22.5%；首日后每席绝对预算必须只随本席 ledger 的现金、保留资金和持仓成本变化，不得继续按团队总净值乘 22.5% 计算。RL seat-local 仓位换算为全账户比例时也必须固定使用本席 `nav_target_ratio=22.5%`，不得用四席实时资本合计反推比例；订单层必须用“本席资本 / 22.5%”作为目标仓位决策净值、本席 deployable cash 作为可用现金，不得把团队剩余现金与本席持仓拼成混合净值。否则其他 trader 的盈亏会污染本席目标仓位、整数手成交和能力评价。生产动态仲裁仍按正式账户总净值与权重执行，不受该研究隔离语义影响。旧 `trading_plan_offline_eval_last/history` 是历史生产计划执行复盘，已退役为人工诊断，禁止再作为当前冠军、权重、席位、RL compare 或 UI 强弱结论输入。研究回退还必须能从 replay 的 `effective_plan_root` 找到该 25d 四席 canonical 计划，且全部通过当前 `TradingPlanArtifact.validate_minimal()`。它只能用公平等席位结果计算下一阶段生产仲裁权重，禁止倒灌改变该研究窗口内的计划。缺文件、日期不足或任一计划契约失败时，研究报告不可用于资金/席位权重；生产与研究均不可用时才等权保底。
-  - current fair25d 的候选机会诊断固定使用 `candidate_opportunity_boundary_v3_0`，聚合 bundle 使用 `current_fair25d_opportunity_boundary_bundle_v6`：`selector_opportunity_boundary` 读取同源冻结 selector 全部排名输出，`rl_reachable_opportunity_boundary` 读取同日 RL 实际 observation slots，`rl_selected_fixed_hold` 读取计划中由正式 RL serving 产生的正目标股票；三层逐席使用冻结 selector `diagnostics.label_version` 解析出的同一风格期、成熟后验、T+1 开盘、费用/滑点和可执行约束。当前冻结模型对应 stable H12、trend H10、opportunistic H5、explorer H5；整个 25d 窗口的逐席 label 必须完整且唯一。后验与 oracle 排序必须使用和正式回测一致的前复权开盘价；一手可买性与目标金额仍使用当日原始开盘价。缺少任一成熟日复权快照时 fail-closed，不得用未复权收益排序后再让正式 evaluator 以复权价格计价。最新 25 个信号日的理论成熟上限为 `25-(1+H)`，即 H12/H10/H5 分别为 12/14/19 日；成熟门槛必须按逐席可实现上限计算。机会诊断将每个 trader 归一化为独立 5 万元席位账户，保留该席正式单票上限、总敞口、最多下单数与一手约束，收益以该席账户净值为分母；20 万元 equal-seat fair25d 仅提供同源冻结候选、RL 槽位、计划身份和正式约束，不得把生产动态仲裁权重或整户收益分母带入机会质量。`projection_capture_rate` 只能称为 RL 槽位对 selector 事后 oracle 的机会覆盖率；完整候选池股票更多，天然更容易被上帝视角挑出少数赢家，因此低覆盖率不能单独证明投影错误、应扩槽或应训练。`rl_selection_capture_rate / total_capture_rate` 分别回答 RL 正目标选股和全链选股的风格期固定持有捕获。该边界只回答候选集合是否曾包含盈利机会，不证明 selector 当时分数能够识别赢家，也不得当作 RL 可学习收益目标；`rl_selected_fixed_hold` 只比较 RL 选中了哪些股票，不等同 RAW 动态持仓策略或 formal 动态执行。若 selector 排名 IC、TopK 后验、排名分段收益或跨窗方向没有支持，禁止仅凭边界或覆盖率把损耗归因给投影或 RL；模型冠军只看训练 run 内 paired policy RAW fair25d，formal fair25d 只看正式组合和下游效果。
+  - 研究 equal-seat 与生产 equal-seat 的账户和产物必须继续隔离。研究 fair25d 的20万元初始资本固定四席各5万元、每席独立连续 ledger、不得跨席借款或转移盈利；当前风险上限仍为每席净值的90%，初始最多投入4.5万元股票。逐席收益以本席初始5万元为分母，避免资金权重噪音；生产则按当前正式总净值和共享现金缺口重新计算预算。研究结果不得写生产账户、订单或预算。
+  - paired policy RAW 晋级证据必须由 replay 源头验证 `policy_raw_equal_seat_200k_four_50k_v1`：每个冻结种子快照总现金20万元、四个正式席位各5万元且空仓起步。只证明 challenger/incumbent 或两个 seed 的账户摘要相同仍不充分；缺少该契约版本、四席各4.5万元并另留2万元无归属现金、或任何席位本金不等于5万元的历史证据，一律只作审计，不得进入双 seed 共识和 registry write gate。
+  - current fair25d 的候选机会诊断固定使用 `candidate_opportunity_boundary_v3_0`，聚合 bundle 使用 `current_fair25d_opportunity_boundary_bundle_v6`：`selector_opportunity_boundary` 读取同源冻结 selector 全部排名输出，`rl_reachable_opportunity_boundary` 读取同日 RL 实际 observation slots，`rl_selected_fixed_hold` 读取计划中由正式 RL serving 产生的正目标股票；三层逐席使用冻结 selector `diagnostics.label_version` 解析出的同一风格期、成熟后验、T+1 开盘、费用/滑点和可执行约束。当前冻结模型对应 stable H12、trend H10、opportunistic H5、explorer H5；整个 25d 窗口的逐席 label 必须完整且唯一。后验与 oracle 排序必须使用和正式回测一致的前复权开盘价；一手可买性与目标金额仍使用当日原始开盘价。缺少任一成熟日复权快照时 fail-closed，不得用未复权收益排序后再让正式 evaluator 以复权价格计价。最新 25 个信号日的理论成熟上限为 `25-(1+H)`，即 H12/H10/H5 分别为 12/14/19 日；成熟门槛必须按逐席可实现上限计算。机会诊断将每个 trader 归一化为独立 5 万元席位账户，保留该席正式单票上限、总敞口、最多下单数与一手约束，收益以该席账户净值为分母；20 万元 equal-seat fair25d 仅提供同源冻结候选、RL 槽位、计划身份和正式约束，不得把历史生产动态仲裁权重或整户收益分母带入机会质量。`projection_capture_rate` 只能称为 RL 槽位对 selector 事后 oracle 的机会覆盖率；完整候选池股票更多，天然更容易被上帝视角挑出少数赢家，因此低覆盖率不能单独证明投影错误、应扩槽或应训练。`rl_selection_capture_rate / total_capture_rate` 分别回答 RL 正目标选股和全链选股的风格期固定持有捕获。该边界只回答候选集合是否曾包含盈利机会，不证明 selector 当时分数能够识别赢家，也不得当作 RL 可学习收益目标；`rl_selected_fixed_hold` 只比较 RL 选中了哪些股票，不等同 RAW 动态持仓策略或 formal 动态执行。若 selector 排名 IC、TopK 后验、排名分段收益或跨窗方向没有支持，禁止仅凭边界或覆盖率把损耗归因给投影或 RL；challenger 晋级只看训练 run 内 paired policy RAW fair25d，当前冠军近期能力只看 current-incumbents policy RAW fair25d，formal fair25d 只看正式组合与下游兑现效果。
   - Team Signals 调用权重解析器时，`trader_types` 必须来自同日 `stock_selection_by_trader` 快照中的席位集合，不得从当天非空信号或最终订单反推。全 `hold`、无可操作订单或单席 serving 异常只能影响该席当日动作，不得把席位从仲裁权重 SSOT、后续 fair25d 请求或 UI 权重读板中删除；未出手席位对应资金保持现金，不得向其他席位伪造再分配。
-  - 仲裁权重更新必须按 fair25d 证据身份幂等：同一 `report_path + window_end + evidence_source + trader_types` 被 team/final、重复导出或次日沿用再次读取时，必须复用已落盘权重，不得重复执行 EMA/限幅或新增 history。权重 SSOT 必须写 `execution_semantics=named_seat_t1_open_paper_venue_v1`；缺失或旧语义的权重不得被团队席位预算应用，也不得作为新权重 EMA/限幅的起点，只能等权保底并显式留痕。旧 SSOT 的席位集合与当前快照不一致时，该旧权重不得把缺席席位解释为 0；只允许以当前席位等权作为一次性平滑起点，再向本轮证据目标移动一次。这里的等权仅是污染旧状态失效后的平滑起点，不是收益证据或正式评估基线。
+  - 生产等权必须由同日 selector 快照中的完整正式席位集合确定并归一化为 1；任一席全 `hold`、无订单或暂时没有持仓都不得把其预算伪分配给其他席。历史动态权重 SSOT、EMA 和单次限幅不得继续影响生产行为。
   - `research_current_incumbents_fair25d` 的“新鲜”不仅看 `window_end` 滞后天数，还必须与当前 stock selector / RL incumbent fingerprint 对齐；若 `trader_rl_incumbent_registry.json` 已晋级新冠军导致 replay `request_fingerprint` 不再匹配，必须视为旧 baseline 过期并重建，避免权重继续消费旧冠军 25d 表现。
   - `research_iofast` 的 fair25d job 只有在内部 refresh 明确 `generated=true` 且 replay `status=ok/success`，或明确因已有同源证据足够新鲜而跳过时，才允许记为 `succeeded`；进程正常退出但内部 replay/error、计划生成失败或结果缺失时必须记为 `failed`，禁止外层成功掩盖业务失败。
   - 当新的 `research_current_incumbents_fair25d` 已由统一解析器验证为当前有效证据后，刷新链只清理被替代通道的 runtime 指针与可再生 history。刷新链禁止删除 selector 快照、研究账户或冻结计划根：旧 current 指针失效不能证明训练 manifest、paired compare 或其他权威报告已停止引用这些输入；此类输入只能由 model asset retention 在全局引用扫描确认无消费者后单独清理。
   - 研究 fair25d 在复用同一冻结计划根时，`backfill.rolling_research_account.execution_day_count=0` 仅表示本次没有重复执行已存在的订单，不能单独否定账户连续性；消费者必须优先核验已冻结 `account_snapshot_history` 至少含 `horizon` 个状态为 `ok` 的快照。快照不足、不可读或账户状态异常时仍拒绝该证据，禁止以 resume 名义放宽连续账户要求。
-  - 若离线评估证据满足新鲜度门槛（默认：`<= 10` 交易日滞后）且质量门槛满足：从该证据源计算权重并写入 weights SSOT，`meta.evidence_source` 必须标明 `production_fair25d` 或 `research_current_incumbents_fair25d`；
-    - 质量门槛：effective_25d_evidence / evidence_quality / data_quality / plan_coverage；
-    - 任一正式 trader 的 `effective_25d_evidence.status != ok` 都视为整份 fair25d 质量不足：不可用于资金权重、席位预算、训练优先级或晋级；不足席位是未知，不得被转换为低权重或弱能力结论。
-  - 若生产与研究 fair25d 均缺失/过旧/质量不足：使用四个正式 Trader 等权 fallback，并在 diagnostics 中显式标记 `equal_weight_fallback` 与具体原因；不得沿用上一期旧权重。
-- 平滑与限幅（强约束，降低换手与成本）
-  - EMA 平滑：`w = 0.2 * w_new + 0.8 * w_prev`（默认 alpha=0.2）
-  - 单次更新限幅：每个 trader 权重变化绝对值 `<= 0.1`（默认 max_delta=0.1）
-  - 平滑/限幅后必须归一化（sum=1.0），保证 deterministic。
+  - 历史 fair25d 动态评分、EMA 与单次限幅仅保留退出审计，不再写入或刷新生产权重。若未来恢复动态资金分配，必须先证明其后续窗口费后收益或回撤优于当前等权基线，并在同一次发布中替换本契约和正式消费者。
 - 影响范围（边界）
-  - 影响"team plan 信号融合（arbitration_weights）"与团队席位预算的资金倾斜，不改变各 trader 自身计划的生成逻辑；
+  - 当前等权同时作用于 team plan 信号融合与团队席位预算，不改变各 trader 自身计划的生成逻辑；
   - MarketEnv->Trader policy 不再作为正式权重链上的默认二次调整；Team Gate 长窗研究也不再消费它，不得改变当前 Team Gate/trader 机会分配；
-  - 团队席位预算固定读取同源 arbitration weights：有证据则应用到 `nav_target_ratio / max_new_risk_this_cycle / deployable_cash_limit_value`，无证据则等权保底并在 `diagnostics.team_seat_budget.arbitration_weights` 留痕；不得再恢复 `equal/shadow/apply` 运行时开关。
+  - 团队席位预算固定执行等权：四席各拥有当前总账户净值 `25%` 的资本份额；在当前全账户 `90%` 总敞口上限下，每席最大股票敞口为总净值的 `22.5%`，剩余 `10%` 是团队共享现金缓冲，不属于第五个交易席位。
+  - 生产新增买入额度固定按当前价缺口计算：`席位敞口缺口 = max(0, 总净值 * 22.5% - 席位持仓当前市值)`；再将本次共享可用现金按四席敞口缺口比例分配并以缺口为上限。不得使用持仓成本、历史席位现金余额或旧动态权重代替当前市值缺口。
+  - 任一席全 `hold`、无订单或暂时无可买机会时，其本次额度保持现金，不得向其他席伪造再分配；席位已超配时不强制卖出，但新增买入额度为零。计划生成期间只使用同一冻结账户快照，卖出回款不触发盘中重新定权；同计划显式卖出后的同席换仓继续由订单层按现金和费用约束处理，下一次计划再按最新总净值与持仓市值重算。
+  - 席位账本必须以账户快照已使用的同日价格记录逐席持仓当前市值；任一持仓缺少可信价格时，该席新增买入 fail-closed，禁止用平均成本静默估值。正式 diagnostics 留痕 `production_equal_seat_budget_v1`；不得恢复运行时模式开关。
   - `production_aligned_replay` 研究通道允许显式传入 `offline_eval_report_override_path`，服务必须先把该报告复制到隔离 `generated_plan_root/runtime_data/trading_plan_offline_eval_last.json`，再调用正式 `generate_trading_plan_for_date()`；若验证 fair25d 模型能力，必须显式传入 `evaluation_seat_allocation_mode=equal_seat`，使 Team Signals 和 seat budget 在隔离 20 万账户内统一固定四席等权，不读取、不写正式仲裁权重 SSOT。该研究输入必须进入 request、runtime、plan diagnostics 和 offline-eval 证据；official 通道禁止该 override。`offline_eval_horizon_override=25` 仍只用于显式研究报告消费口径，避免正式 runtime_data 或权重证据被隔离实验污染。
   - `production_aligned_replay(rebuild_all_with_current_incumbents)` 的 fingerprint 计划根是冻结证据，不是可覆盖缓存。非 dry-run 请求若设置 `use_resume=false`，且计算出的 `effective_plan_root=<generated_plan_root_base>/<request_fingerprint>` 已存在任何内容，服务必须 fail-closed，禁止再次生成、追加研究账户事件或覆盖计划；调用方必须改用新的显式 `generated_plan_root_base` 形成独立 attempt。`use_resume=true` 只允许复用同 fingerprint 已完整生成的计划与可恢复的连续账户状态，不得把 resume 降级为覆盖重建。
   - 任何权重生效/沿用/回退都必须写入计划 diagnostics（可读、可回放、可审计）。
@@ -2243,7 +2244,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
     - `optimization_context` / manifest metadata 需同时记录 `compare_baseline_run_id` 与 `compare_baseline_as_of_date`。incumbent 的训练 `as_of_date` 可以早于 challenger；它只标识模型产物年龄，不是公平评估日期。只有 policy RAW sidecar 以同一当前窗口重放双方后，才可把 `compare_baseline_as_of_date` 写为该窗口日期并申请 registry 写入；sidecar 未执行、缺身份或日期不一致时必须阻断并留痕 `compare_baseline_as_of_date_mismatch`。
     - 若 `optimization_context` / metadata 已显式提供 `compare_baseline_manifest_path`，则 compare incumbent 必须优先解析该 explicit baseline，不得静默回退成 registry current incumbent；但 warm-start / continue lineage 仍按 `incumbent_artifact_id_before_run` 记录真实父模型。人话：同一天公平对照时，“拿谁来比”和“从谁开始练”可以不是同一个对象，但 compare 那条线必须先尊重显式 baseline。
       - policy RAW sidecar 必须在评价窗前额外生成一个真实交易日作为账户预滚动日：replay 共覆盖连续 `26` 个交易日，只评价末尾连续 `25` 日。incumbent/challenger 必须从同一个隔离 20 万空仓 seed、同一预滚动日和同一 selector 快照集合开始；两侧 selector 与 account seed content digest 必须非空且相等，否则 fail-closed。
-      - `evaluation_target_source=policy_raw_seat_local` 必须从同一次 RL serving 的完整 active-slot target rows 构造 RAW 轨迹；目标为 0 的空仓观望也是有效决策，不得因正式 actionable `signals` 为空而判成缺证。完整 target rows 只在该显式研究请求的计划诊断中落盘，不进入正式 signals、Team Gate、资金或订单主链；RAW 执行副本必须移除 formal `no_owned_signals_today` 等下游 seat 限制，恢复被评估席位为 equal-seat active，但继续使用该席真实 4.5 万元 deployable cash、20 万账户尺度、费用、一手和 T+1。RAW adapter 必须核验 active symbols 一一对应且持仓股票与席位账本完整一致，缺行、重复 symbol、漏持仓或身份不符继续 fail-closed。
+      - `evaluation_target_source=policy_raw_seat_local` 必须从同一次 RL serving 的完整 active-slot target rows 构造 RAW 轨迹；目标为 0 的空仓观望也是有效决策，不得因正式 actionable `signals` 为空而判成缺证。完整 target rows 只在该显式研究请求的计划诊断中落盘，不进入正式 signals、Team Gate、资金或订单主链；RAW 执行副本必须移除 formal `no_owned_signals_today` 等下游 seat 限制，恢复被评估席位为 equal-seat active，并继续使用该席独立5万元资本、90%最大股票敞口、真实现金、费用、一手和 T+1。RAW adapter 必须核验 active symbols 一一对应且持仓股票与席位账本完整一致，缺行、重复 symbol、漏持仓或身份不符继续 fail-closed。
       - 训练日期与评价窗口重叠只留作过拟合诊断，不影响 RAW 晋级；窗口日期本身缺失仍拒绝报告。两个 seed 必须使用不同训练 `seed` 和 `repeat_index`，同时复用同一 selection、`as_of_date`、incumbent、窗口和隔离账户事实；run 本地目录允许不同，内容 digest 不一致必须阻断。
       - `max_position_size_offline_compare.research_initial_cash` 产生的逐日静态初始资金快照，仅可用于仓位上限等独立研究，不得作为 `formal-current` 回放或 challenger 晋级证据。该类快照每天都是同一空仓 seed，无法表达前一日订单、持仓和 seat 现金对下一日计划的影响；服务必须 fail closed，并等待真正逐日滚动的隔离账户轨迹。
       - research `formal-current` 成对重建的账户轨迹固定复用 `AccountLedger -> AccountSnapshotService -> SeatLedgerService`：只允许首日写入一次隔离 20 万账户 seed；计划日 `T` 的 named-seat canonical orders 在 `T+1` 记入该隔离账本，随后必须由同一账本派生 `T+1` 的 `account_snapshot_history / seat_ledger_history`，再生成 `T+1` 计划。每个 lane 使用自己的隔离账本目录；不得写正式 accounting，也不得用静态初始资金快照跳过任一日的持仓、可卖数量或 seat 现金传递。
@@ -2251,7 +2252,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
       - 该 `formal-current` 隔离成对证据的 candidate replay 必须复放每个 canonical `trading_plan.orders`，并按“计划日 T -> 下一个交易日 T+1”执行；不得把 `signals.target_position` 直接当作已成交目标仓位。普通历史离线评估、cash/equal-weight 诊断和非 `formal-current` production-aligned replay 继续使用各自既有口径。报告必须显式写出 `replay_mode=formal_current_order_based_v1`，使订单事实与信号诊断不被混读。
       - canonical order 的 `price` 只是在计划日按已知收盘价估算下单数量和成本的参考价，不是成交事实。`formal-current` 研究账户滚动与对应 offline evaluator 必须共用同一个基于 `PaperTradingVenue` 的 named-seat 执行适配：在 T+1 读取真实 open/high/low/close、前收盘、停牌与涨跌停快照，以 T+1 open 作为订单基价，统一应用计划留痕的 commission/slippage、A 股买入整手、现金不足部分成交、seat 现金/持仓所有权和 T+1 可卖 lot；实际成交价、数量、费用及拒单原因只能取该适配返回的撮合回执。任何直接把计划 `price` 或 `transaction_cost_estimate` 写成 fill 的旧回放均为错误执行价口径，不得用于 fair25d、机会边界、仲裁权重或 RL 晋级；修复后必须在新隔离根重建，旧产物确认无有效消费者后物理删除。
       - fair25d 机会边界必须使用同一冻结 selector 快照内逐 trader 的 `diagnostics.label_version` 解析目标持有期，并在整个窗口校验版本一致；当前口径随冻结模型分别为 stable H12、trend H10、opportunistic H5、explorer H5，不得再用统一 H5 冒充四席风格期。缺任一天 label、同席版本混杂或 horizon 无法解析时必须拒绝生成。机会边界仍是事后 research-only 诊断：只能回答真实候选池、RL 可见槽位和正目标股票在对应风格期内的可实现差距，不证明 selector 能事前挑中赢家，也不得替代 paired policy RAW 晋级证据。
-  - 旧全局离线评估报告 `runtime_data/trading_plan_offline_eval_last.json` 及 history 已物理退役，不是当前 SSOT；现任冠军读板走 current-incumbents resolver，challenger 晋级走 run 内 policy RAW sidecar。
+  - 旧全局离线评估报告 `runtime_data/trading_plan_offline_eval_last.json` 及 history 已物理退役，不是当前 SSOT；现任冠军能力读板通过 current-incumbents resolver 显式请求 `policy_raw_seat_local`，下游归因显式请求 `formal_current`，当前生产固定等权不消费动态 fair25d 权重，challenger 晋级走 run 内 paired policy RAW sidecar。禁止省略 RAW/formal 限定后把两类数值混称为“当前冠军 fair25d”。
     - 正式回放固定 `official`，研究回放必须用独立 `runtime_channel`；`trace_id / parent_trace_id` 原样保留，避免研究任务和正式任务混串。
     - A4 / Phase B / Raw snapshot 只保留事实摘要和硬门禁用途：`inputs.team_arbitration_weight_policy_compare`、`inputs.plan_diagnostics_window_end.by_trader.default.diagnostics.team_account_exposure_summary`、`runtime_data/raw_snapshot_coverage_last.json` 等字段只做读板与门禁，不回写交易语义。
   - TradingPolicy 调参报告：runtime_data/trading_policy_tuning_last.json（+ history，facts-only：综合评分网格扫描；不自动修改生产参数）。默认派生刷新已停止；仅允许显式人工/研究入口刷新。

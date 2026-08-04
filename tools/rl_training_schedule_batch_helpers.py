@@ -12,6 +12,9 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Protocol
 
+from share.contracts.model_version_contracts import (
+    POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+)
 from tools.rl_training_schedule_audit_helpers import (
     _apply_style_divergence_manifest_metadata,
     _host_path_from_container_path,
@@ -655,6 +658,8 @@ def _primary_policy_raw_repeat_preliminary_passed(*, result: dict[str, Any]) -> 
     return bool(
         str(policy_raw_compare.get("status") or "") == "ready"
         and str(policy_raw_compare.get("winner") or "") == "challenger"
+        and str(policy_raw_compare.get("account_seed_contract_version") or "")
+        == POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
     )
 
 

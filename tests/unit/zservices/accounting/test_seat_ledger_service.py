@@ -69,6 +69,7 @@ def test_build_seat_ledger_preserves_t1_and_multi_seat_symbol(tmp_path: Path) ->
             "status": "ok",
             "cash": 20000.0,
             "seat_cash_by_id": {"stable": 12000.0, "trend": 8000.0},
+            "evidence": {"prices_used": {"AAA": 12.0, "BBB": 15.0}},
             "positions": {
                 "AAA": {
                     "seat_holdings": [
@@ -124,6 +125,38 @@ def test_build_seat_ledger_preserves_t1_and_multi_seat_symbol(tmp_path: Path) ->
     assert summary.get("owned_symbols") == ["BBB"]
     assert summary.get("legacy_unassigned_symbols") == []
     assert set(symbol_ownership_aaa) == {"stable", "trend"}
+    assert float(_require_number(stable_aaa.get("market_value"))) == 1200.0
+    assert float(_require_number(trend_aaa.get("market_value"))) == 2400.0
+    assert float(_require_number(stable.get("position_market_value"))) == 1950.0
+    assert stable.get("position_market_value_status") == "ok"
+
+
+def test_build_seat_ledger_marks_missing_market_price_instead_of_using_cost(tmp_path: Path) -> None:
+    svc = SeatLedgerService(paths=SeatLedgerPaths(base_dir=tmp_path / "accounting"))
+
+    ledger = svc.build_from_snapshot(
+        as_of_date="2025-01-03",
+        snapshot={
+            "status": "ok",
+            "cash": 10000.0,
+            "seat_cash_by_id": {"stable": 10000.0},
+            "positions": {
+                "AAA": {
+                    "owner_trader": "stable",
+                    "seat_id": "stable",
+                    "shares": 100.0,
+                    "cost_price": 10.0,
+                }
+            },
+        },
+    )
+
+    stable = _require_object(_require_object(ledger.get("seats")).get("stable"))
+    position = _require_object(_require_object(stable.get("positions")).get("AAA"))
+    assert position.get("market_value") is None
+    assert position.get("market_value_status") == "missing_price"
+    assert stable.get("position_market_value") is None
+    assert stable.get("position_market_value_status") == "missing_price"
 
 
 def test_build_and_persist_does_not_overwrite_newer_seat_ledger_last_with_older_day(tmp_path: Path) -> None:

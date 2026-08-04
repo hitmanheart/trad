@@ -718,10 +718,10 @@ def test_load_latest_arbitration_weight_snapshot_adds_fair25d_performance(
     assert fair25d["window_end"] == "2026-07-24"
     assert fair25d["generated_at"] == "2026-07-27T07:26:37Z"
     rows = {str(row["Trader"]): row for row in _json_rows(out, "rows")}
-    assert rows["稳健席位"]["25d收益"] == "1.1%"
-    assert rows["趋势席位"]["25d收益"] == "3.5%"
-    assert rows["机会席位"]["25d回撤"] == "-1.8%"
-    assert rows["探索席位"]["25d收益"] == "证据不足（18/25有效决策日）"
+    assert rows["稳健席位"]["RAW 25d收益"] == "1.1%"
+    assert rows["趋势席位"]["RAW 25d收益"] == "3.5%"
+    assert rows["机会席位"]["RAW 25d回撤"] == "-1.8%"
+    assert rows["探索席位"]["RAW 25d收益"] == "证据不足（18/25有效决策日）"
 
 
 def test_load_latest_arbitration_weight_snapshot_keeps_full_columns_when_current_fair25d_is_rejected(
@@ -760,7 +760,7 @@ def test_load_latest_arbitration_weight_snapshot_keeps_full_columns_when_current
 
     rows = _json_rows(out, "rows")
     assert len(rows) == 4
-    assert all(row["25d收益"] == "-" for row in rows)
+    assert all(row["RAW 25d收益"] == "-" for row in rows)
     assert all(row["评估状态"] == "当前冠军已变化，等待fair25d重建" for row in rows)
     assert all(row["训练提醒"] == "证据不可用：暂不判断" for row in rows)
 
@@ -887,8 +887,8 @@ def test_trading_plan_page_renders_latest_fair25d_evidence_status_without_fixed_
                 "Trader": "稳健席位",
                 "权重": "24.7%",
                 "原始值": 0.247231,
-                "25d收益": "8.5%",
-                "25d回撤": "-7.1%",
+                "RAW 25d收益": "8.5%",
+                "RAW 25d回撤": "-7.1%",
                 "评估状态": "证据有效",
             }
         ],
@@ -935,7 +935,7 @@ def test_trading_plan_page_does_not_guess_valid_decision_days_from_non_hold_acti
     )
 
     explorer = next(row for row in rows if row["Trader"] == "探索席位")
-    assert explorer["25d收益"] == "需重建（旧报告缺有效决策字段）"
+    assert explorer["RAW 25d收益"] == "需重建（旧报告缺有效决策字段）"
     assert explorer["评估状态"] == "需重建（旧报告缺有效决策字段）"
 
 

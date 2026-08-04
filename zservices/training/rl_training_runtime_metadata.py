@@ -848,6 +848,8 @@ _REWARD_CANDIDATE_PACK_OVERRIDES: dict[str, RewardCandidatePack] = {
             "enabled": True,
             "pack_family": "trend_reward_regression",
             "pack_style": "new_entry_horizon_split_candidate",
+            "future_horizon_maturity_mode": "strict_available_renormalized_v1",
+            "multi_horizon_return_aggregation": "portfolio_exposure_weighted_v1",
             "multi_horizon_return_weights": {
                 "h5": 0.05,
                 "h10": 0.20,

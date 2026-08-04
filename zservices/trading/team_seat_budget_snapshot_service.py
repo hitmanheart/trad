@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -14,7 +13,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from zservices.accounting.seat_ledger_service import LEGACY_UNASSIGNED_SEAT
-from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
 
 JsonDict = dict[str, object]
 
@@ -238,11 +236,6 @@ def _load_offline_eval_performance_evidence(
     }, str(target_path.as_posix())
 
 
-def _arbitration_weights_last_path(cfg: object) -> Path:
-    override = str(getattr(cfg, "arbitration_weights_last_path_override", "") or "").strip()
-    return Path(override) if override else Path("runtime_data") / "trading_plan_arbitration_weights_last.json"
-
-
 def _normalize_weight_map(raw: object, *, seat_ids: list[str]) -> dict[str, float]:
     weights: dict[str, float] = {}
     raw_dict = _as_dict(raw)
@@ -253,14 +246,6 @@ def _normalize_weight_map(raw: object, *, seat_ids: list[str]) -> dict[str, floa
         n = max(1, len(seat_ids))
         return {str(seat_id): 1.0 / float(n) for seat_id in seat_ids}
     return {str(seat_id): float(value) / total for seat_id, value in weights.items()}
-
-
-def _payload_digest(payload: Mapping[str, object]) -> str:
-    try:
-        body = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
-        return hashlib.sha256(body).hexdigest()[:16]
-    except (TypeError, ValueError, OverflowError):
-        return ""
 
 
 def _load_team_budget_arbitration_weights(
@@ -281,70 +266,17 @@ def _load_team_budget_arbitration_weights(
             "weights_source": "research_equal_seat",
             "facts_only": True,
         }
-    path = _arbitration_weights_last_path(cfg)
-    diag: JsonDict = {
+    return equal, {
         "mode_effective": "equal",
-        "status": "missing",
-        "path": str(path.as_posix()),
+        "status": "ok",
+        "reason": "production_fixed_equal_seat",
         "as_of_date": str(as_of_date),
         "weights_equal": dict(equal),
-        "weights_source": "equal_weight",
+        "weights_candidate": dict(equal),
+        "weights_source": "production_equal_seat",
+        "production_budget_version": "production_equal_seat_budget_v1",
         "facts_only": True,
     }
-
-    payload = _read_json_dict(path)
-    if not isinstance(payload, Mapping) or not payload:
-        diag["reason"] = "arbitration_weights_last_missing"
-        return equal, diag
-
-    payload_as_of = str(payload.get("as_of_date") or "").strip()
-    payload_weights = _as_dict(payload.get("weights"))
-    normalized = _normalize_weight_map(payload_weights, seat_ids=seat_ids)
-    missing = [str(seat_id) for seat_id in seat_ids if str(seat_id) not in payload_weights]
-    digest = _payload_digest(payload)
-    diag.update(
-        {
-            "status": "ok",
-            "payload_as_of_date": payload_as_of,
-            "payload_window_end": payload.get("window_end"),
-            "payload_mode": payload.get("mode"),
-            "payload_generated_at": payload.get("generated_at"),
-            "payload_evidence_id": digest,
-            "payload_meta": dict(_as_dict(payload.get("meta"))),
-            "payload_evidence_source": _as_dict(payload.get("meta")).get("evidence_source"),
-            "weights_source": "trading_plan_arbitration_weights_last",
-            "weights_candidate": dict(normalized),
-            "missing_seat_weights": list(missing),
-        }
-    )
-    if payload_as_of and payload_as_of != str(as_of_date):
-        diag["status"] = "stale_or_mismatched"
-        diag["reason"] = "arbitration_weights_as_of_mismatch"
-        return equal, diag
-    if missing:
-        diag["status"] = "partial"
-        diag["reason"] = "arbitration_weights_missing_some_seats"
-
-    payload_mode = str(payload.get("mode") or "").strip()
-    payload_meta = _as_dict(payload.get("meta"))
-    if payload_mode == "offline_eval_evidence_insufficient_equal_fallback" or bool(payload_meta.get("blocked")):
-        diag["status"] = "evidence_insufficient"
-        diag["reason"] = "arbitration_weights_evidence_insufficient_equal_fallback"
-        diag["weights_source"] = "equal_weight"
-        diag["weights_candidate"] = dict(equal)
-        return equal, diag
-    if (
-        payload_mode != "offline_eval_applied"
-        or str(payload.get("execution_semantics") or "").strip() != NAMED_SEAT_EXECUTION_SEMANTICS
-    ):
-        diag["status"] = "evidence_insufficient"
-        diag["reason"] = "arbitration_weights_execution_semantics_stale"
-        diag["weights_source"] = "equal_weight"
-        diag["weights_candidate"] = dict(equal)
-        return equal, diag
-
-    diag["mode_effective"] = "apply"
-    return normalized, diag
 
 
 def _collect_signal_facts(
@@ -546,6 +478,58 @@ def build_team_seat_budget_snapshot(
         report_path=performance_report_path,
     )
 
+    equal_seat_evaluation = (
+        str(getattr(cfg, "evaluation_seat_allocation_mode", "production") or "production")
+        == "equal_seat"
+    )
+    position_market_value_by_seat: dict[str, float] = {}
+    position_market_value_ready_by_seat: dict[str, bool] = {}
+    exposure_headroom_by_seat: dict[str, float] = {}
+    cash_allocation_by_seat: dict[str, float] = {}
+    shared_deployable_cash = 0.0
+    total_reserved_cash = 0.0
+    for seat_id in seat_ids:
+        seat_row = _dict_at(ledger_seats, str(seat_id))
+        positions = _dict_at(seat_row, "positions")
+        if not equal_seat_evaluation:
+            total_reserved_cash += max(0.0, _to_float(seat_row.get("reserved_cash"), 0.0))
+        position_market_value = 0.0
+        market_value_ready = True
+        for position_row in positions.values():
+            position = _as_dict(position_row)
+            value = _try_float(position.get("market_value"))
+            if value is None or value < 0.0:
+                market_value_ready = False
+                break
+            position_market_value += float(value)
+        position_market_value_by_seat[str(seat_id)] = float(position_market_value)
+        position_market_value_ready_by_seat[str(seat_id)] = bool(market_value_ready)
+        if not equal_seat_evaluation:
+            gross_cap_value = (
+                float(total_value * per_seat_gross_cap_by_seat.get(str(seat_id), 0.0))
+                if total_value is not None and market_value_ready
+                else 0.0
+            )
+            exposure_headroom_by_seat[str(seat_id)] = float(
+                max(0.0, gross_cap_value - position_market_value)
+            )
+
+    if not equal_seat_evaluation:
+        shared_deployable_cash = max(
+            0.0,
+            float(available_cash or 0.0) - float(total_reserved_cash),
+        )
+        total_headroom = float(sum(exposure_headroom_by_seat.values()))
+        for seat_id in seat_ids:
+            headroom = float(exposure_headroom_by_seat.get(str(seat_id), 0.0))
+            if total_headroom <= 0.0 or shared_deployable_cash <= 0.0:
+                allocation = 0.0
+            elif shared_deployable_cash >= total_headroom:
+                allocation = headroom
+            else:
+                allocation = shared_deployable_cash * headroom / total_headroom
+            cash_allocation_by_seat[str(seat_id)] = float(min(headroom, max(0.0, allocation)))
+
     seats_out: JsonDict = {}
     status_reason_counts: dict[str, int] = {}
     constraint_reason_counts: dict[str, int] = {}
@@ -594,29 +578,62 @@ def build_team_seat_budget_snapshot(
         current_reserved_cash = _to_float(seat_row.get("reserved_cash"), 0.0) if seat_row else 0.0
         current_deployable_cash = _to_float(seat_row.get("deployable_cash"), 0.0) if seat_row else 0.0
         seat_budget_value: float | None
-        if (
-            str(getattr(cfg, "evaluation_seat_allocation_mode", "production") or "production")
-            == "equal_seat"
-            and seat_row
-        ):
-            position_cost_value = sum(
-                max(0.0, _to_float(position_row.get("shares_total"), 0.0))
-                * max(0.0, _to_float(position_row.get("avg_cost"), 0.0))
-                for position_row in positions.values()
-                if isinstance(position_row, Mapping)
-            )
-            seat_budget_value = float(
-                max(0.0, current_cash + current_reserved_cash + position_cost_value)
+        market_value_ready = bool(
+            position_market_value_ready_by_seat.get(str(seat_id), False)
+        )
+        position_market_value = float(
+            position_market_value_by_seat.get(str(seat_id), 0.0)
+        )
+        if equal_seat_evaluation:
+            seat_budget_value = (
+                float(max(0.0, current_cash + current_reserved_cash + position_market_value))
+                if seat_row and market_value_ready
+                else None
             )
         else:
             seat_budget_value = (
                 float(total_value * seat_nav_target_ratio) if total_value is not None else None
             )
-        deployable_cash_limit_value = (
-            0.0
-            if status == "frozen"
-            else (seat_budget_value if seat_budget_value is not None else None)
-        )
+        if equal_seat_evaluation:
+            if not market_value_ready:
+                status = "limited" if status != "frozen" else status
+                constraints.append("position_market_value_missing")
+            research_gross_cap_value = (
+                float(seat_budget_value * total_gross_budget)
+                if seat_budget_value is not None and market_value_ready
+                else 0.0
+            )
+            research_headroom = max(
+                0.0,
+                research_gross_cap_value - position_market_value,
+            )
+            deployable_cash_limit_value = min(
+                max(0.0, current_deployable_cash),
+                research_headroom,
+            )
+            if status == "frozen":
+                deployable_cash_limit_value = 0.0
+            max_new_risk = (
+                float(deployable_cash_limit_value)
+                if market_value_ready
+                and status != "frozen"
+                and (owned_symbols or shared_only_team_opportunity)
+                else 0.0
+            )
+            exposure_headroom_by_seat[str(seat_id)] = float(research_headroom)
+        else:
+            if not market_value_ready:
+                status = "limited" if status != "frozen" else status
+                constraints.append("position_market_value_missing")
+            allocated_cash = float(cash_allocation_by_seat.get(str(seat_id), 0.0))
+            deployable_cash_limit_value = 0.0 if status == "frozen" else allocated_cash
+            max_new_risk = (
+                allocated_cash
+                if market_value_ready
+                and status != "frozen"
+                and (owned_symbols or shared_only_team_opportunity)
+                else 0.0
+            )
 
         seat_perf = _dict_at(performance_evidence, "by_trader").get(str(seat_id))
         status_reason = str(constraints[0] if constraints else "equal_weight_hard_limits")
@@ -640,6 +657,19 @@ def build_team_seat_budget_snapshot(
             "seat_cash": float(current_cash),
             "reserved_cash": float(current_reserved_cash),
             "deployable_cash": float(current_deployable_cash),
+            "current_position_market_value": (
+                None
+                if not position_market_value_ready_by_seat.get(str(seat_id), False)
+                else float(position_market_value_by_seat.get(str(seat_id), 0.0))
+            ),
+            "position_market_value_status": (
+                "ok"
+                if position_market_value_ready_by_seat.get(str(seat_id), False)
+                else "missing_price"
+            ),
+            "gross_exposure_headroom_value": (
+                float(exposure_headroom_by_seat.get(str(seat_id), 0.0))
+            ),
             "constraints_applied": list(dict.fromkeys(constraints)),
             "performance_evidence": _as_dict(seat_perf)
             if isinstance(seat_perf, Mapping)
@@ -694,9 +724,9 @@ def build_team_seat_budget_snapshot(
         "apply_mode_requested": "preview",
         "apply_mode_effective": "preview",
         "mode": (
-            "arbitration_weighted_hard_limits_v1"
-            if str(weights_diag.get("mode_effective") or "") == "apply"
-            else "equal_weight_hard_limits_v1"
+            "research_equal_seat_budget_v1"
+            if equal_seat_evaluation
+            else "production_equal_seat_budget_v1"
         ),
         "as_of_date": str(as_of_date),
         "generated_at": _utc_now_iso(),
@@ -708,6 +738,9 @@ def build_team_seat_budget_snapshot(
             "seat_ledger_path": seat_ledger_path,
             "total_value": float(total_value) if total_value is not None else None,
             "available_cash": float(available_cash) if available_cash is not None else None,
+            "shared_deployable_cash": float(shared_deployable_cash)
+            if not equal_seat_evaluation
+            else None,
             "account_exposure_version": str(account_exposure_row.get("exposure_version") or "") or None,
             "offline_eval_report_path": str(offline_eval_report_path or "") or None,
             "performance_evidence_window_end": performance_evidence.get("window_end"),

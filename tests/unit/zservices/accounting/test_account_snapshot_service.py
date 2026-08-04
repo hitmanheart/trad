@@ -521,13 +521,13 @@ def test_event_ledger_snapshot_starts_from_account_epoch_initial_capital(
     seed = snap_last["evidence"]["account_epoch_initial_capital_seed"]
     assert seed["initial_capital"] == 200000.0
     assert seed["reset_at"] == "2025-01-01"
-    assert snap_last["seat_cash_by_id"]["stable"] == pytest.approx(43999.88)
-    assert snap_last["seat_cash_by_id"]["explorer"] == pytest.approx(45000.0)
-    assert snap_last["seat_deployable_cash_by_id"]["stable"] == pytest.approx(43999.88)
+    assert snap_last["seat_cash_by_id"]["stable"] == pytest.approx(48999.88)
+    assert snap_last["seat_cash_by_id"]["explorer"] == pytest.approx(50000.0)
+    assert snap_last["seat_deployable_cash_by_id"]["stable"] == pytest.approx(48999.88)
     seat_ledger = json.loads((base_dir / "seat_ledger_last.json").read_text(encoding="utf-8"))
-    assert seat_ledger["seats"]["stable"]["cash"] == pytest.approx(43999.88)
-    assert seat_ledger["seats"]["explorer"]["cash"] == pytest.approx(45000.0)
-    assert seat_ledger["seats"]["legacy_unassigned"]["cash"] == pytest.approx(20000.0)
+    assert seat_ledger["seats"]["stable"]["cash"] == pytest.approx(48999.88)
+    assert seat_ledger["seats"]["explorer"]["cash"] == pytest.approx(50000.0)
+    assert "legacy_unassigned" not in seat_ledger["seats"]
 
 
 def test_event_ledger_snapshot_replays_fills_by_event_time(
@@ -955,22 +955,22 @@ def test_build_account_config_from_epoch_initial_account_state(
     assert snap_last["status"] == "ok"
     assert snap_last["evidence"]["paper_trading_status"] == "ok"
     assert snap_last["seat_cash_by_id"] == {
-        "stable": 45000.0,
-        "trend": 45000.0,
-        "opportunistic": 45000.0,
-        "explorer": 45000.0,
+        "stable": 50000.0,
+        "trend": 50000.0,
+        "opportunistic": 50000.0,
+        "explorer": 50000.0,
     }
     seat_seed = snap_last["evidence"]["formal_seat_cash_seed"]
     assert seat_seed["source"] == "account_epoch_reset_initial_capital"
-    assert seat_seed["unassigned_cash"] == 20000.0
+    assert seat_seed["unassigned_cash"] == 0.0
 
     seat_ledger = json.loads((accounting_dir / "seat_ledger_last.json").read_text(encoding="utf-8"))
     seats = seat_ledger.get("seats") or {}
-    assert float((seats.get("stable") or {}).get("deployable_cash") or 0.0) == 45000.0
-    assert float((seats.get("trend") or {}).get("deployable_cash") or 0.0) == 45000.0
-    assert float((seats.get("opportunistic") or {}).get("deployable_cash") or 0.0) == 45000.0
-    assert float((seats.get("explorer") or {}).get("deployable_cash") or 0.0) == 45000.0
-    assert float((seats.get("legacy_unassigned") or {}).get("cash") or 0.0) == 20000.0
+    assert float((seats.get("stable") or {}).get("deployable_cash") or 0.0) == 50000.0
+    assert float((seats.get("trend") or {}).get("deployable_cash") or 0.0) == 50000.0
+    assert float((seats.get("opportunistic") or {}).get("deployable_cash") or 0.0) == 50000.0
+    assert float((seats.get("explorer") or {}).get("deployable_cash") or 0.0) == 50000.0
+    assert "legacy_unassigned" not in seats
 
 
 def test_epoch_cold_start_seed_expires_after_reset_day(
@@ -1118,10 +1118,10 @@ def test_formal_seat_cash_is_carried_forward_for_empty_cash_only_snapshot(
     assert isinstance(account_config, dict)
     snap_last = json.loads((accounting_dir / "account_snapshot_last.json").read_text(encoding="utf-8"))
     assert snap_last["seat_cash_by_id"] == {
-        "stable": 45000.0,
-        "trend": 45000.0,
-        "opportunistic": 45000.0,
-        "explorer": 45000.0,
+        "stable": 50000.0,
+        "trend": 50000.0,
+        "opportunistic": 50000.0,
+        "explorer": 50000.0,
     }
     evidence = snap_last.get("evidence") if isinstance(snap_last.get("evidence"), dict) else {}
     carry = (
@@ -1135,8 +1135,8 @@ def test_formal_seat_cash_is_carried_forward_for_empty_cash_only_snapshot(
         assert carry_meta["mode"] == "empty_cash_only_snapshot_carry_forward_v1"
     seat_ledger = json.loads((accounting_dir / "seat_ledger_last.json").read_text(encoding="utf-8"))
     seats = seat_ledger.get("seats") or {}
-    assert float((seats.get("explorer") or {}).get("deployable_cash") or 0.0) == 45000.0
-    assert float((seats.get("legacy_unassigned") or {}).get("cash") or 0.0) == 20000.0
+    assert float((seats.get("explorer") or {}).get("deployable_cash") or 0.0) == 50000.0
+    assert "legacy_unassigned" not in seats
 
 
 def test_account_config_can_carry_forward_latest_cash_only_snapshot_without_new_events(
@@ -1604,13 +1604,16 @@ def test_account_config_rebalances_negative_formal_seat_cash_when_total_cash_is_
     seat_cash_by_id = snap_last["seat_cash_by_id"]
     assert float(seat_cash_by_id["stable"]) == pytest.approx(0.0)
     assert all(float(seat_cash_by_id[seat_id]) >= -1e-9 for seat_id in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
-    assert float(sum(float(seat_cash_by_id[seat_id]) for seat_id in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)) == pytest.approx(
-        83771.2339
-    )
+    assert float(
+        sum(
+            float(seat_cash_by_id[seat_id])
+            for seat_id in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+        )
+    ) == pytest.approx(float(snap_last["cash"]))
     rebalance = snap_last["evidence"]["formal_seat_cash_rebalanced"]
     assert rebalance["mode"] == "non_negative_formal_seat_cash_rebalance_v1"
     assert rebalance["negative_seat_ids"] == ["stable"]
-    assert float(rebalance["deficit_total"]) == pytest.approx(51228.7661)
+    assert float(rebalance["deficit_total"]) == pytest.approx(46228.7661)
 
 
 def test_pre_reset_snapshot_request_does_not_overwrite_newer_snapshot_last(

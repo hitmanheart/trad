@@ -683,6 +683,8 @@ def test_apply_reward_candidate_pack_overrides_for_trend_entry_horizon_split() -
     reward_cfg = meta.get("reward_shaping_config")
     assert isinstance(reward_cfg, dict)
     assert reward_cfg["pack_id"] == "trend_entry_horizon_split_candidate_v1"
+    assert reward_cfg["future_horizon_maturity_mode"] == "strict_available_renormalized_v1"
+    assert reward_cfg["multi_horizon_return_aggregation"] == "portfolio_exposure_weighted_v1"
     assert reward_cfg["multi_horizon_return_weights"] == {
         "h5": 0.05,
         "h10": 0.20,

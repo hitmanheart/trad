@@ -186,7 +186,10 @@ def _build_reset_formal_seat_cash_seed(*, total_value: float) -> tuple[dict[str,
     total_gross_budget = min(target_gross_exposure, exposure_cap)
     base_nav_target_ratio = float(total_gross_budget) / float(seat_count)
     per_seat_gross_cap = min(base_nav_target_ratio, max_position_size * float(max_orders_per_trader))
-    per_seat_cash = min(float(total_value) / float(seat_count), float(total_value) * per_seat_gross_cap)
+    # Capital ownership and investable exposure are different concerns. Each
+    # formal seat owns one equal capital sleeve; the downstream seat budget
+    # applies the 90% gross-exposure cap and keeps the remaining cash in-seat.
+    per_seat_cash = float(total_value) / float(seat_count)
     per_seat_cash = max(0.0, float(per_seat_cash))
     if per_seat_cash <= 0.0:
         return {}, {}
@@ -196,7 +199,7 @@ def _build_reset_formal_seat_cash_seed(*, total_value: float) -> tuple[dict[str,
     evidence = {
         "source": "account_epoch_reset_initial_capital",
         "trader_types": list(formal_traders),
-        "mode": "equal_weight_hard_limits_v1",
+        "mode": "equal_capital_sleeves_with_downstream_exposure_cap_v1",
         "target_gross_exposure": float(target_gross_exposure),
         "exposure_cap": float(exposure_cap),
         "max_position_size": float(max_position_size),

@@ -19,6 +19,7 @@ import pandas as pd
 from stable_baselines3.common.base_class import BaseAlgorithm
 
 from share.contracts.model_version_contracts import (
+    POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
     RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
 )
 from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
@@ -958,6 +959,15 @@ def _build_formal_reference_eval_sidecar_contract(
     runtime_channel = (
         f"research_formal_ref_{str(trader_type)[:8]}_{str(run_id)[:12]}_{run_channel_suffix}"
     )
+    default_sidecar_dirs = {
+        run_dir / "formal_reference_eval",
+        run_dir / "policy_raw_compare",
+    }
+    if sidecar_dir not in default_sidecar_dirs:
+        recheck_suffix = hashlib.sha256(str(sidecar_dir.as_posix()).encode("utf-8")).hexdigest()[:8]
+        runtime_channel = (
+            f"research_recheck_{str(trader_type)[:8]}_{str(run_id)[-8:]}_{recheck_suffix}"
+        )
     request_path = sidecar_dir / str(request_filename)
     incumbent_registry_override_path = sidecar_dir / "incumbent_trader_rl_serving_registry_override.json"
     registry_override_path = sidecar_dir / "trader_rl_serving_registry_override.json"
@@ -1108,14 +1118,20 @@ def _build_formal_reference_eval_sidecar_contract(
             "replay_trading_day_count": int(len(replay_trading_days)),
         }
 
+    challenger_manifest_path = run_dir / "manifest.json"
+    challenger_manifest = _read_json_dict(challenger_manifest_path)
+    challenger_artifact_as_of_date = str(
+        challenger_manifest.get("as_of_date") or as_of_date
+    ).strip()
+
     registry_payload = dict(frozen_incumbent_registry_payload)
     registry_payload["schema_version"] = _int_or_default(registry_payload.get("schema_version"), 1)
     registry_incumbents = _dict_value(frozen_incumbent_registry_payload, "incumbents")
     challenger_registry_entry: JsonDict = {
         "artifact_id": str(artifact_id),
         "trader_type": str(trader_type),
-        "as_of_date": str(as_of_date),
-        "manifest_path": str((run_dir / "manifest.json").as_posix()),
+        "as_of_date": str(challenger_artifact_as_of_date),
+        "manifest_path": str(challenger_manifest_path.as_posix()),
         "signature": dict(compatibility_signature),
         "summary": dict(challenger_compare_summary),
         "compare_score": float(challenger_compare_score),
@@ -1139,7 +1155,7 @@ def _build_formal_reference_eval_sidecar_contract(
         trader_type=str(trader_type),
         run_id=str(run_id),
         artifact_id=str(artifact_id),
-        as_of_date=str(as_of_date),
+        as_of_date=str(challenger_artifact_as_of_date),
         compatibility_signature=compatibility_signature,
         expected_traders=expected_traders,
         frozen_incumbent_registry_payload=frozen_incumbent_registry_payload,
@@ -1150,7 +1166,7 @@ def _build_formal_reference_eval_sidecar_contract(
             selector_snapshot,
             "stock_selector_model_path_by_trader",
         ),
-        challenger_manifest_path=run_dir / "manifest.json",
+        challenger_manifest_path=challenger_manifest_path,
     )
 
     missing_expected_traders = [
@@ -1172,6 +1188,7 @@ def _build_formal_reference_eval_sidecar_contract(
         "run_id": str(run_id),
         "trader_type": str(trader_type),
         "artifact_id": str(artifact_id),
+        "artifact_as_of_date": str(challenger_artifact_as_of_date),
         "as_of_date": str(as_of_date),
         "selection_as_of_date": str(normalized_selection_as_of_date or as_of_date),
         "start_date": str(replay_trading_days[0]),
@@ -1377,7 +1394,12 @@ def _build_policy_raw_compare_sidecar_contract(
     if not isinstance(run_dir_raw, Path):
         raise TypeError("policy_raw_compare_run_dir_required")
     forwarded = dict(kwargs)
-    forwarded["sidecar_dir_override"] = run_dir_raw / "policy_raw_compare"
+    sidecar_dir_override = forwarded.get("sidecar_dir_override")
+    forwarded["sidecar_dir_override"] = (
+        sidecar_dir_override
+        if isinstance(sidecar_dir_override, Path)
+        else run_dir_raw / "policy_raw_compare"
+    )
     forwarded["request_filename"] = "policy_raw_compare_request.json"
     result = _build_formal_reference_eval_sidecar_contract(**forwarded)
     request_path = _resolve_existing_path(str(result.get("request_path") or ""))
@@ -1748,6 +1770,8 @@ def _validate_formal_reference_paired_input_digests(
     *,
     challenger_frozen_inputs: Mapping[str, object],
     incumbent_frozen_inputs: Mapping[str, object],
+    challenger_account_contract: Mapping[str, object],
+    incumbent_account_contract: Mapping[str, object],
 ) -> JsonDict:
     challenger_selector = _dict_value(challenger_frozen_inputs, "selector_snapshot")
     incumbent_selector = _dict_value(incumbent_frozen_inputs, "selector_snapshot")
@@ -1757,6 +1781,12 @@ def _validate_formal_reference_paired_input_digests(
     incumbent_selector_digest = str(incumbent_selector.get("content_digest") or "")
     challenger_account_digest = str(challenger_account.get("content_digest") or "")
     incumbent_account_digest = str(incumbent_account.get("content_digest") or "")
+    challenger_contract_version = str(
+        challenger_account_contract.get("contract_version") or ""
+    )
+    incumbent_contract_version = str(
+        incumbent_account_contract.get("contract_version") or ""
+    )
     out: JsonDict = {
         "status": "ok",
         "selector_snapshot_content_digest": challenger_selector_digest,
@@ -1765,8 +1795,20 @@ def _validate_formal_reference_paired_input_digests(
         "incumbent_selector_snapshot_content_digest": incumbent_selector_digest,
         "challenger_account_seed_content_digest": challenger_account_digest,
         "incumbent_account_seed_content_digest": incumbent_account_digest,
+        "account_seed_contract_version": challenger_contract_version,
+        "challenger_account_seed_contract_version": challenger_contract_version,
+        "incumbent_account_seed_contract_version": incumbent_contract_version,
         "facts_only": True,
     }
+    if (
+        str(challenger_account_contract.get("status") or "") != "ok"
+        or str(incumbent_account_contract.get("status") or "") != "ok"
+        or challenger_contract_version != POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
+        or incumbent_contract_version != POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
+    ):
+        out["status"] = "error"
+        out["reason"] = "formal_reference_equal_seat_account_contract_invalid"
+        return out
     if not all(
         (
             challenger_selector_digest,
@@ -1989,6 +2031,9 @@ def _execute_formal_reference_eval_sidecar_impl(
     )
     replay_results = _dict_value(replay_report, "results")
     frozen_replay_inputs = _dict_value(replay_results, "frozen_replay_input_digests")
+    account_seed_contract = _dict_value(
+        replay_results, "policy_raw_equal_seat_account_contract"
+    )
     selector_snapshot_digest = _dict_value(frozen_replay_inputs, "selector_snapshot")
     account_seed_digest = _dict_value(frozen_replay_inputs, "account_seed")
     formal_reference_eval: JsonDict = {
@@ -2006,6 +2051,9 @@ def _execute_formal_reference_eval_sidecar_impl(
             selector_snapshot_digest.get("content_digest") or ""
         ),
         "account_seed_content_digest": str(account_seed_digest.get("content_digest") or ""),
+        "account_seed_contract_version": str(
+            account_seed_contract.get("contract_version") or ""
+        ),
         "runtime_channel": str(request_payload.get("runtime_channel") or ""),
         "replay_mode": str(candidate_result_payload.get("replay_mode") or ""),
         "execution_semantics": str(candidate_result_payload.get("execution_semantics") or ""),
@@ -2099,9 +2147,14 @@ def _execute_formal_reference_eval_sidecar_impl(
     incumbent_frozen_replay_inputs = _dict_value(
         incumbent_replay_results, "frozen_replay_input_digests"
     )
+    incumbent_account_seed_contract = _dict_value(
+        incumbent_replay_results, "policy_raw_equal_seat_account_contract"
+    )
     paired_input_digest_validation = _validate_formal_reference_paired_input_digests(
         challenger_frozen_inputs=frozen_replay_inputs,
         incumbent_frozen_inputs=incumbent_frozen_replay_inputs,
+        challenger_account_contract=account_seed_contract,
+        incumbent_account_contract=incumbent_account_seed_contract,
     )
     if str(paired_input_digest_validation.get("status") or "") != "ok":
         return {
@@ -2137,6 +2190,9 @@ def _execute_formal_reference_eval_sidecar_impl(
         ),
         "account_seed_content_digest": str(
             incumbent_account_seed_digest.get("content_digest") or ""
+        ),
+        "account_seed_contract_version": str(
+            incumbent_account_seed_contract.get("contract_version") or ""
         ),
         "runtime_channel": str(request_payload.get("incumbent_runtime_channel") or ""),
         "replay_mode": str(incumbent_candidate_payload.get("replay_mode") or ""),
@@ -2347,6 +2403,9 @@ def _execute_policy_raw_compare_sidecar(
         "reason": f"policy_raw_{winner}_wins" if winner != "tie" else "policy_raw_tie",
         "source": "research_only_paired_policy_raw_fair25d",
         "evaluation_target_source": "policy_raw_seat_local",
+        "account_seed_contract_version": str(
+            paired_digest_validation.get("account_seed_contract_version") or ""
+        ),
         "winner": str(winner),
         "primary_metric": "profitability_after_fee",
         "policy_raw_fairness_qualification": {
@@ -2356,6 +2415,7 @@ def _execute_policy_raw_compare_sidecar(
                 "paired_same_window",
                 "paired_same_selector_snapshot",
                 "paired_same_account_seed",
+                "policy_raw_equal_seat_200k_four_50k_account_contract",
                 "effective_25d_evidence",
                 "policy_raw_target_source",
             ],
@@ -2411,6 +2471,11 @@ def _evaluate_policy_raw_promotion_decision(
         reasons.append("policy_raw_compare_not_ready")
     if str(compare.get("winner") or "") != "challenger":
         reasons.append("policy_raw_challenger_not_winner")
+    if (
+        str(compare.get("account_seed_contract_version") or "")
+        != POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
+    ):
+        reasons.append("policy_raw_equal_seat_account_contract_invalid")
 
     repeat_context = _dict_value(relative_cross_seed_context or {}, "current")
     prior_context = _dict_value(relative_cross_seed_context or {}, "prior")
@@ -2420,7 +2485,9 @@ def _evaluate_policy_raw_promotion_decision(
     if not prior_compare:
         prior_decision = _dict_value(prior_context, "promotion_decision")
         prior_compare = _dict_value(prior_decision, "policy_raw_compare")
-    if confirmation_required:
+    if not confirmation_required:
+        reasons.append("policy_raw_cross_seed_confirmation_required")
+    else:
         if str(prior_context.get("provenance") or "") != "batch_policy_raw_repeat_result_v2":
             reasons.append("prior_policy_raw_repeat_provenance_invalid")
         if str(prior_compare.get("status") or "") != "ready":
@@ -2433,6 +2500,7 @@ def _evaluate_policy_raw_promotion_decision(
             "compare_window_end",
             "selector_snapshot_content_digest",
             "account_seed_content_digest",
+            "account_seed_contract_version",
         ):
             prior_value = str(prior_compare.get(key) or "")
             current_value = str(compare.get(key) or "")
@@ -2470,6 +2538,9 @@ def _evaluate_policy_raw_promotion_decision(
         "policy_raw_compare": dict(compare),
         "promotion_authority": "paired_policy_raw_fair25d",
         "formal_profitability_authority": False,
+        "cross_seed_confirmation_required": bool(confirmation_required),
+        "cross_seed_promotion_final": bool(promotion_final),
+        "cross_seed_prior_run_id": str(prior_context.get("run_id") or ""),
         "model_gate_passed": bool(promoted),
         "model_gate_reason": str(reason),
         "rollback_ready": True,

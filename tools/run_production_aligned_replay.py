@@ -120,6 +120,12 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         help="研究 fair25d 的四席资金条件；equal_seat 仅允许 research + formal-current",
     )
     parser.add_argument(
+        "--evaluation-target-source",
+        default="formal_current",
+        choices=["formal_current", "policy_raw_seat_local"],
+        help="评估目标：正式下游计划，或同席位账户上的 RL RAW 目标仓位",
+    )
+    parser.add_argument(
         "--trajectory-output-dir",
         default="",
         help="可选：仅研究通道写入逐日账户轨迹；official 通道会拒绝该请求",
@@ -165,6 +171,7 @@ def main() -> int:
         ),
         alignment_mode=str(args.alignment_mode),
         evaluation_seat_allocation_mode=str(args.evaluation_seat_allocation_mode),
+        evaluation_target_source=str(args.evaluation_target_source),
         trajectory_output_dir=str(args.trajectory_output_dir or ""),
         trace_id=str(args.trace_id),
         parent_trace_id=str(args.parent_trace_id),

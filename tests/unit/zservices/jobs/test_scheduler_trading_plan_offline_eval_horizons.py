@@ -636,11 +636,11 @@ def test_fair25d_baseline_refresh_regenerates_when_research_incumbent_fingerprin
     eval_dir.mkdir(parents=True)
     replay_last = (
         runtime_dir
-        / "production_aligned_replay_last__research_current_incumbents_fair25d_20260706_200kacct.json"
+        / "production_aligned_replay_last__research_current_incumbents_policy_raw_fair25d_20260706_200kacct.json"
     )
     runtime_path = (
         runtime_dir
-        / "production_aligned_replay_runtime__research_current_incumbents_fair25d_20260706_200kacct.json"
+        / "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_20260706_200kacct.json"
     )
     history_path = eval_dir / "2026-07-06_demo_trading_plan_offline_eval.json"
     history_path.write_text(
@@ -694,6 +694,7 @@ def test_fair25d_baseline_refresh_regenerates_when_research_incumbent_fingerprin
                     "window_sampling": "latest_only",
                     "alignment_mode": "formal-current",
                     "evaluation_seat_allocation_mode": "equal_seat",
+                    "evaluation_target_source": "policy_raw_seat_local",
                     "snapshot_root": "runtime_data/research_current_selector_snapshots/test/trace",
                 },
             },
@@ -755,7 +756,7 @@ def test_fair25d_baseline_refresh_regenerates_when_research_plan_contract_is_inv
         root=runtime_dir / "research_current_selector_snapshots" / "test" / "trace",
         as_of_date="2026-07-06",
     )
-    replay_last = runtime_dir / "production_aligned_replay_last__research_current_incumbents_fair25d_20260706_200kacct.json"
+    replay_last = runtime_dir / "production_aligned_replay_last__research_current_incumbents_policy_raw_fair25d_20260706_200kacct.json"
     replay_last.write_text(
         json.dumps(
             {
@@ -778,7 +779,7 @@ def test_fair25d_baseline_refresh_regenerates_when_research_plan_contract_is_inv
         ),
         encoding="utf-8",
     )
-    runtime_path = runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_fair25d_20260706_200kacct.json"
+    runtime_path = runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_20260706_200kacct.json"
     runtime_path.write_text(
         json.dumps(
             {
@@ -793,6 +794,7 @@ def test_fair25d_baseline_refresh_regenerates_when_research_plan_contract_is_inv
                     "window_sampling": "latest_only",
                     "alignment_mode": "formal-current",
                     "evaluation_seat_allocation_mode": "equal_seat",
+                    "evaluation_target_source": "policy_raw_seat_local",
                     "snapshot_root": "runtime_data/research_current_selector_snapshots/test/trace",
                 },
             },
@@ -831,7 +833,7 @@ def test_fair25d_baseline_refresh_regenerates_when_fresh_research_lacks_equal_se
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir()
-    runtime_path = runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_fair25d_20260706_200kacct.json"
+    runtime_path = runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_20260706_200kacct.json"
     runtime_path.write_text(
         json.dumps(
             {
@@ -880,7 +882,7 @@ def test_fair25d_baseline_refresh_regenerates_when_research_uses_formal_history_
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir()
-    runtime_path = runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_fair25d_20260706_200kacct.json"
+    runtime_path = runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_20260706_200kacct.json"
     runtime_path.write_text(
         json.dumps(
             {
@@ -894,6 +896,7 @@ def test_fair25d_baseline_refresh_regenerates_when_research_uses_formal_history_
                     "window_sampling": "latest_only",
                     "alignment_mode": "formal-current",
                     "evaluation_seat_allocation_mode": "equal_seat",
+                    "evaluation_target_source": "policy_raw_seat_local",
                     "snapshot_root": "runtime_data/stock_selection_history",
                 },
             },
@@ -1010,22 +1013,6 @@ def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_sta
         "zservices.trading.replay.index_service.generate_production_aligned_replay_report",
         _fake_replay,
     )
-    refresh_calls: list[dict[str, object]] = []
-
-    def _fake_refresh(**kwargs: object) -> dict[str, object]:
-        refresh_calls.append(dict(kwargs))
-        return {
-            "generated": True,
-            "window_end": "2026-07-06",
-            "facts_only": True,
-        }
-
-    monkeypatch.setattr(
-        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules."
-        "scheduler_training_mixin_trading_plan_offline_eval."
-        "_refresh_arbitration_weights_after_offline_eval",
-        _fake_refresh,
-    )
     task = DataUpdateTask(
         task_id="fair25d-generate",
         task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
@@ -1051,18 +1038,15 @@ def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_sta
     assert replay_kwargs["replay_mode"] == "rebuild_all_with_current_incumbents"
     assert replay_kwargs["alignment_mode"] == "formal-current"
     assert replay_kwargs["evaluation_seat_allocation_mode"] == "equal_seat"
+    assert replay_kwargs["evaluation_target_source"] == "policy_raw_seat_local"
     assert replay_kwargs["window_sampling"] == "latest_only"
     assert replay_kwargs["horizons"] == [25]
     assert replay_kwargs["write_last"] is False
     assert replay_kwargs["snapshot_root"] == "runtime_data/research_current_selector_snapshots/test"
-    assert replay_kwargs["runtime_channel"] == "research_current_incumbents_fair25d_20260706_200kacct"
+    assert replay_kwargs["runtime_channel"] == "research_current_incumbents_policy_raw_fair25d_20260706_200kacct"
     refresh = _require_mapping(task.metadata["trading_plan_fair25d_baseline_refresh"])
     assert refresh["generated"] is True
-    arbitration_refresh = _require_mapping(refresh["arbitration_weights_refresh"])
-    assert arbitration_refresh["generated"] is True
-    assert len(refresh_calls) == 1
-    passed_report = _require_mapping(refresh_calls[0]["report"])
-    assert passed_report["run_id"] == "fresh-research-fair25d"
+    assert "arbitration_weights_refresh" not in refresh
 
 
 def test_purge_superseded_research_fair25d_artifacts_keeps_only_verified_channel(
@@ -1073,14 +1057,14 @@ def test_purge_superseded_research_fair25d_artifacts_keeps_only_verified_channel
     )
 
     runtime_root = tmp_path / "runtime_data"
-    channel = "research_current_incumbents_fair25d_20260728_verified"
+    channel = "research_current_incumbents_policy_raw_fair25d_20260728_verified"
     keep_runtime = runtime_root / f"production_aligned_replay_runtime__{channel}.json"
     keep_last = runtime_root / f"production_aligned_replay_last__{channel}.json"
     keep_history = runtime_root / f"production_aligned_replay_history__{channel}"
     for path in (keep_runtime, keep_last, keep_history / "report.json"):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("{}", encoding="utf-8")
-    old_channel = "research_current_incumbents_fair25d_20260727_stale"
+    old_channel = "research_current_incumbents_policy_raw_fair25d_20260727_stale"
     for path in (
         runtime_root / f"production_aligned_replay_runtime__{old_channel}.json",
         runtime_root / f"production_aligned_replay_last__{old_channel}.json",
@@ -1117,8 +1101,8 @@ def test_purge_superseded_research_fair25d_artifacts_preserves_evidence_input_di
     )
 
     runtime_root = tmp_path / "runtime_data"
-    channel = "research_current_incumbents_fair25d_20260728_verified"
-    old_channel = "research_current_incumbents_fair25d_20260727_stale"
+    channel = "research_current_incumbents_policy_raw_fair25d_20260728_verified"
+    old_channel = "research_current_incumbents_policy_raw_fair25d_20260727_stale"
     keep_snapshot = runtime_root / "research_current_selector_snapshots" / "current" / "trace"
     old_snapshot = runtime_root / "research_current_selector_snapshots" / "old" / "trace"
     shared_account = runtime_root / "research_accounts" / "cash_200000_shared"
@@ -1179,10 +1163,10 @@ def test_purge_superseded_research_fair25d_artifacts_fails_closed_on_mismatched_
     )
 
     runtime_root = tmp_path / "runtime_data"
-    channel = "research_current_incumbents_fair25d_20260728_verified"
+    channel = "research_current_incumbents_policy_raw_fair25d_20260728_verified"
     keep_runtime = runtime_root / f"production_aligned_replay_runtime__{channel}.json"
     unexpected_last = runtime_root / "production_aligned_replay_last__unrelated.json"
-    old_runtime = runtime_root / "production_aligned_replay_runtime__research_current_incumbents_fair25d_old.json"
+    old_runtime = runtime_root / "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_old.json"
     for path in (keep_runtime, unexpected_last, old_runtime):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("{}", encoding="utf-8")
@@ -1206,10 +1190,10 @@ def test_purge_superseded_research_fair25d_artifacts_allows_verified_keeper_with
     )
 
     runtime_root = tmp_path / "runtime_data"
-    channel = "research_current_incumbents_fair25d_20260728_verified"
+    channel = "research_current_incumbents_policy_raw_fair25d_20260728_verified"
     keep_runtime = runtime_root / f"production_aligned_replay_runtime__{channel}.json"
     keep_last = runtime_root / f"production_aligned_replay_last__{channel}.json"
-    old_channel = "research_current_incumbents_fair25d_20260727_stale"
+    old_channel = "research_current_incumbents_policy_raw_fair25d_20260727_stale"
     old_runtime = runtime_root / f"production_aligned_replay_runtime__{old_channel}.json"
     old_last = runtime_root / f"production_aligned_replay_last__{old_channel}.json"
     for path in (keep_runtime, keep_last, old_runtime, old_last):
@@ -1240,10 +1224,10 @@ def test_purge_superseded_research_fair25d_artifacts_fails_closed_when_keeper_mi
     )
 
     runtime_root = tmp_path / "runtime_data"
-    channel = "research_current_incumbents_fair25d_20260728_verified"
+    channel = "research_current_incumbents_policy_raw_fair25d_20260728_verified"
     missing_runtime = runtime_root / f"production_aligned_replay_runtime__{channel}.json"
     missing_last = runtime_root / f"production_aligned_replay_last__{channel}.json"
-    old_runtime = runtime_root / "production_aligned_replay_runtime__research_current_incumbents_fair25d_old.json"
+    old_runtime = runtime_root / "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_old.json"
     old_runtime.parent.mkdir(parents=True, exist_ok=True)
     old_runtime.write_text("{}", encoding="utf-8")
 
@@ -1321,11 +1305,11 @@ def test_fair25d_baseline_refresh_stops_before_account_or_replay_when_selector_s
     assert refresh["generated"] is False
 
 
-def test_fair25d_baseline_refresh_busy_does_not_refresh_weights(
+def test_fair25d_baseline_refresh_busy_does_not_publish_current_raw_baseline(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A replay lock is not evidence and must not downgrade an existing weight SSOT."""
+    """A replay lock is not evidence and must not publish a RAW baseline."""
     monkeypatch.chdir(tmp_path)
 
     class _Calendar:
@@ -1359,15 +1343,6 @@ def test_fair25d_baseline_refresh_busy_does_not_refresh_weights(
         lambda **kwargs: {"status": "busy", "reason": "replay_lock_held"},
     )
 
-    def _unexpected_refresh(**kwargs: object) -> NoReturn:
-        raise AssertionError("busy replay must not refresh arbitration weights")
-
-    monkeypatch.setattr(
-        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules."
-        "scheduler_training_mixin_trading_plan_offline_eval."
-        "_refresh_arbitration_weights_after_offline_eval",
-        _unexpected_refresh,
-    )
     task = DataUpdateTask(
         task_id="fair25d-busy",
         task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
@@ -1382,15 +1357,14 @@ def test_fair25d_baseline_refresh_busy_does_not_refresh_weights(
 
     assert out["generated"] is False
     assert out["status"] == "busy"
-    refresh = _require_mapping(out["arbitration_weights_refresh"])
-    assert refresh["reason"] == "replay_not_successful:busy"
+    assert "arbitration_weights_refresh" not in out
 
 
-def test_fair25d_baseline_refresh_timeout_does_not_refresh_weights(
+def test_fair25d_baseline_refresh_timeout_does_not_add_downstream_refresh(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A replay may finish late, but a scheduler timeout must block downstream weights."""
+    """The RAW baseline task has no downstream weight refresh to trigger."""
     monkeypatch.chdir(tmp_path)
 
     class _Calendar:
@@ -1416,13 +1390,6 @@ def test_fair25d_baseline_refresh_timeout_does_not_refresh_weights(
         "zservices.trading.replay.index_service.generate_production_aligned_replay_report",
         lambda **kwargs: {"status": "ok", "summary": "ok", "artifacts": {"last": "runtime_data/replay.json"}},
     )
-    refresh_calls: list[dict[str, object]] = []
-    monkeypatch.setattr(
-        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules."
-        "scheduler_training_mixin_trading_plan_offline_eval."
-        "_refresh_arbitration_weights_after_offline_eval",
-        lambda **kwargs: refresh_calls.append(dict(kwargs)),
-    )
     task = DataUpdateTask(
         task_id="fair25d-timeout",
         task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
@@ -1437,5 +1404,4 @@ def test_fair25d_baseline_refresh_timeout_does_not_refresh_weights(
     out = _scheduler()._execute_trading_plan_fair25d_baseline_refresh(task=task, trace_id="trace-timeout")
 
     assert out["generated"] is True
-    assert _require_mapping(out["arbitration_weights_refresh"])["reason"] == "scheduler_timeout_before_downstream_refresh"
-    assert refresh_calls == []
+    assert "arbitration_weights_refresh" not in out

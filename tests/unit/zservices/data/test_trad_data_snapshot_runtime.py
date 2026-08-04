@@ -12,7 +12,11 @@ from typing import Any, cast
 
 import pytest
 
-from zservices.data.trad_data_snapshot_runtime import build_snapshot_status, ensure_snapshot_ready
+from zservices.data.trad_data_snapshot_runtime import (
+    build_snapshot_status,
+    ensure_snapshot_ready,
+    hold_unified_snapshot_read_lease,
+)
 
 
 def _write_daily_file(path: Path, name: str) -> None:
@@ -123,6 +127,45 @@ def test_ensure_snapshot_ready_reports_host_not_ready(
     )
 
     assert out["status"] == "host_not_ready"
+
+
+def test_snapshot_refresh_refuses_to_wipe_while_reader_lease_is_active(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    host = tmp_path / "host"
+    snapshot = tmp_path / "snapshot"
+    status_path = tmp_path / "runtime_data" / "tmp" / "trad_data_snapshot_status_last.json"
+    lock_root = tmp_path / "runtime_data" / "tmp" / "locks"
+    _write_daily_file(host / "raw" / "stock" / "stock_daily" / "daily", "20260323_stock_daily.csv")
+    _write_daily_file(host / "raw" / "index" / "daily", "20260323_index_daily.csv")
+    _write_daily_file(snapshot / "raw" / "stock" / "stock_daily" / "daily", "20260313_stock_daily.csv")
+    _write_daily_file(snapshot / "raw" / "index" / "daily", "20260313_index_daily.csv")
+    _write_trading_calendar(host / "trading_calendar.csv", ["2026-03-20", "2026-03-23"])
+    _write_trading_calendar(snapshot / "trading_calendar.csv", ["2026-03-10", "2026-03-13"])
+    monkeypatch.setattr("zservices.data.trad_data_snapshot_runtime.SNAPSHOT_STATUS_LAST_PATH", status_path)
+    monkeypatch.setattr(
+        "zservices.data.trad_data_snapshot_runtime.SNAPSHOT_REFRESH_LOCK_PATH",
+        str(lock_root / "refresh.lock"),
+    )
+    monkeypatch.setattr(
+        "zservices.data.trad_data_snapshot_runtime.SNAPSHOT_READER_LOCK_DIR",
+        lock_root / "readers",
+    )
+
+    with hold_unified_snapshot_read_lease(purpose="unit_test_reader"):
+        out = ensure_snapshot_ready(
+            required_end_date="2026-03-23",
+            refresh_reason="unit_test_refresh",
+            host_root=host,
+            snapshot_root=snapshot,
+            wait_timeout_seconds=1,
+            wait_poll_seconds=0.1,
+        )
+
+    assert out["status"] == "snapshot_in_use"
+    assert out["active_reader_count"] == 1
+    assert (snapshot / "raw" / "stock" / "stock_daily" / "daily" / "20260313_stock_daily.csv").exists()
 
 
 def test_build_snapshot_status_marks_snapshot_stale_when_only_calendar_differs(tmp_path: Path) -> None:

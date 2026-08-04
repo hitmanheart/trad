@@ -804,10 +804,10 @@ def _build_trader_weight_rows(
                     evidence_hint += f"（{int(decision_days)}/25有效决策日）"
                 row.update(
                     {
-                        "25d收益": evidence_hint,
-                        "25d回撤": "-",
-                        "25d胜率": "-",
-                        "25d交易数": None,
+                        "RAW 25d收益": evidence_hint,
+                        "RAW 25d回撤": "-",
+                        "RAW 25d胜率": "-",
+                        "RAW 25d交易数": None,
                         "评估状态": evidence_hint,
                         "机会边界持有期": opportunity_horizon_label,
                         "选股可执行机会边界(风格期·5万)": selector_opportunity_label,
@@ -826,7 +826,7 @@ def _build_trader_weight_rows(
             projection_capture = _to_float_or_none(perf.get("projection_capture_rate"))
             benchmark_return = _to_float_or_none(perf.get("benchmark_total_return"))
             average_exposure = _to_float_or_none(perf.get("average_target_exposure"))
-            formal_exposure_adjusted_benchmark = float(benchmark_return) * float(average_exposure) if benchmark_return is not None and average_exposure is not None else None
+            raw_exposure_adjusted_benchmark = float(benchmark_return) * float(average_exposure) if benchmark_return is not None and average_exposure is not None else None
             selector_opportunity_exposure = _to_float_or_none(perf.get("selector_opportunity_boundary_average_invested_ratio"))
             selector_exposure_adjusted_benchmark = (
                 float(benchmark_return) * float(selector_opportunity_exposure) if benchmark_return is not None and selector_opportunity_exposure is not None else None
@@ -847,16 +847,16 @@ def _build_trader_weight_rows(
                 training_reminder = "归因待确认：固定持有为负，需比较同窗市场"
             elif projection_capture is None or projection_capture < 0.50:
                 training_reminder = "机会覆盖差异：先核验selector排序与槽位容量"
-            elif total_return is None or total_return <= max(0.0, float(formal_exposure_adjusted_benchmark or 0.0)):
-                training_reminder = "持有/下游需诊断：机会未兑现"
+            elif total_return is None or total_return <= max(0.0, float(raw_exposure_adjusted_benchmark or 0.0)):
+                training_reminder = "RL策略需优化：可达机会未兑现"
             else:
                 training_reminder = "继续观察：当前表现优于市场"
             row.update(
                 {
-                    "25d收益": _format_ratio_metric(total_return),
-                    "25d回撤": _format_ratio_metric(max_drawdown),
-                    "25d胜率": _format_ratio_metric(win_rate),
-                    "25d交易数": int(trade_count) if trade_count is not None else None,
+                    "RAW 25d收益": _format_ratio_metric(total_return),
+                    "RAW 25d回撤": _format_ratio_metric(max_drawdown),
+                    "RAW 25d胜率": _format_ratio_metric(win_rate),
+                    "RAW 25d交易数": int(trade_count) if trade_count is not None else None,
                     "评估状态": "证据有效",
                     "机会边界持有期": opportunity_horizon_label,
                     "选股可执行机会边界(风格期·5万)": selector_opportunity_label,
@@ -869,10 +869,10 @@ def _build_trader_weight_rows(
         elif performance_unavailable_reason:
             row.update(
                 {
-                    "25d收益": "-",
-                    "25d回撤": "-",
-                    "25d胜率": "-",
-                    "25d交易数": None,
+                    "RAW 25d收益": "-",
+                    "RAW 25d回撤": "-",
+                    "RAW 25d胜率": "-",
+                    "RAW 25d交易数": None,
                     "评估状态": unavailable_hint,
                     "机会边界持有期": "-",
                     "选股可执行机会边界(风格期·5万)": "-",
@@ -1068,7 +1068,7 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
 
 
 def _load_current_champion_fair25d_performance(*, as_of_date: str) -> JsonDict:
-    """Load current-champion performance from the validated fair25d resolver only."""
+    """Load current-champion policy RAW performance from the validated resolver."""
     try:
         from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
             resolve_current_research_fair25d_evidence,
@@ -1079,6 +1079,7 @@ def _load_current_champion_fair25d_performance(*, as_of_date: str) -> JsonDict:
             trader_types=list(_EXPECTED_TRADER_TYPES),
             horizon=25,
             primary_reason="trading_plan_page_current_champion_readout",
+            evaluation_target_source="policy_raw_seat_local",
         )
     except TRADING_PLAN_UI_RECOVERABLE_EXCEPTIONS:
         return {"status": "missing", "reason": "current_fair25d_resolver_error", "by_trader": {}}
@@ -1091,7 +1092,7 @@ def _load_current_champion_fair25d_performance(*, as_of_date: str) -> JsonDict:
         }
     report = _load_fair25d_performance_from_report(str(source.get("offline_eval_report_path") or ""))
     report["source"] = source
-    report["evidence_source"] = "research_current_incumbents_fair25d"
+    report["evidence_source"] = "research_current_incumbents_policy_raw_fair25d"
     return report
 
 

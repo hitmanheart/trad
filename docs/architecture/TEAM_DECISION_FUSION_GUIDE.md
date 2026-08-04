@@ -4,10 +4,7 @@
 
 - 本文档是当前 **4 Trader 团队交易决策融合** 的正式说明入口。
 - 目标不是改选股层，而是回答一个更靠近赚钱的问题：在不同市场环境下，`stable / trend / opportunistic / explorer` 这 4 个 Trader 的观点该如何融合，才能让**团队正式计划**更赚钱、更稳。
-- 当前推荐路线固定为：
-  - 先做 **可解释、可回放、可回退** 的权重/门控研究；
-  - 再决定是否把研究结果推进到会影响团队正式计划的 apply 口径；
-  - 不得新建第二套交易计划、第二套评估口径、第二套 Team 决策主链。
+- 当前正式路线固定为四席等权；动态权重只允许在隔离研究中做前瞻验证，不得读取历史动态 SSOT 改变生产计划。
 
 ## 1. 适用范围
 
@@ -26,8 +23,7 @@
 - 交易计划生成：
   - `zservices/trading/trading_plan_generation_service.py`
   - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_team_signals.py`
-- Team 权重落盘：
-  - `runtime_data/trading_plan_arbitration_weights_last.json`
+- 生产 Team 权重：由同日正式四席集合直接归一化为各 `25%`，不依赖运行态权重文件。
 - 当前冠军 fair25d：
   - 唯一入口：`resolve_current_research_fair25d_evidence(...)`
   - 运行索引：`runtime_data/production_aligned_replay_runtime__research_current_incumbents_fair25d_*_200kacct.json`
@@ -39,20 +35,20 @@
 
 - 不新增第二套回测/评估口径；所有赚钱证据都必须复用 `RealDailyBacktestEngine` 的 T+1 开盘执行语义。
 - 不改变选股层 recommendation 规则。
-- 默认行为不变：不开启 apply 时，团队正式计划不应被静默改写。
+- 生产不存在 `off/shadow/apply` 权重开关，正式行为只有固定等权。
 - 计划生成与离线评估必须 filesystem-only + local SSOT，禁止隐式下载。
-- 所有动态权重方案都必须支持一键回退到静态权重。
-- 当 offline-eval 因计划覆盖率、数据质量、证据质量、缺失或过期而不能产出正式权重时，团队正式计划应直接回退到四个正式 Trader 等权；不得沿用旧窗口权重继续驱动当天计划。人话：证据不稳时用简单等权，不用旧权重冒充稳健。
+- 动态权重研究只有在“过去窗口定权、随后未见窗口验收”证明费后收益或回撤优于等权后，才能通过代码发布替换本契约；不得靠运行时开关切换。
+- 生产资本份额固定每席 `25%`；在 `90%` 总敞口上限下，每席最大股票敞口为总净值 `22.5%`。共享现金按席位当前市值相对敞口目标的缺口分配，超配不强卖、无机会不跨席挪用。
 
 ## 4. 当前推荐路线
 
-### 4.1 先做的路线
+### 4.1 可继续研究的路线
 
 - **Contextual Bandit / 规则权重研究**
   - 根据市场环境和近期表现动态调整 4 个 Trader 的权重
   - 必须可解释、可回放、可离线对照
 
-### 4.2 后做的路线
+### 4.2 暂不推进的路线
 
 - **RL Gate**
   - 把`何时听谁/听多少`作为策略学习问题处理
@@ -63,7 +59,7 @@
 - 任何 Team Gate / Trader 权重策略：
   - 只能增强现有 `TeamDecisionCoordinator`
   - 不能替代现有正式交易计划主链
-- 团队正式计划可以被 gate/apply 研究影响
+- 团队正式计划当前不得被动态 gate/apply 研究影响
 - 单 Trader 计划只作为：
   - 原始观点
   - 复盘证据
@@ -71,8 +67,8 @@
 
 ## 6. 证据与产物
 
-- 权重事实：
-  - `runtime_data/trading_plan_arbitration_weights_last.json`
+- 正式权重事实：
+  - 同日 selector 快照中的四个正式席位各 `25%`；计划 diagnostics 必须记录实际使用值。
 - 门控/长窗研究建议使用：
   - sandbox root
   - 独立 `runtime_data/reports`

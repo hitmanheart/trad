@@ -13,6 +13,9 @@ from collections.abc import Mapping
 from datetime import date
 from typing import SupportsFloat, SupportsIndex
 
+from share.contracts.model_version_contracts import (
+    POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+)
 from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
 
 _FORMAL_CHALLENGER_LANE = "formal_challenger"
@@ -527,6 +530,9 @@ def _policy_raw_consensus_identity(summary: object) -> JsonDict:
         "window_start": str(compare.get("compare_window_start") or ""),
         "window_end": str(compare.get("compare_window_end") or ""),
         "account_seed_content_digest": str(compare.get("account_seed_content_digest") or ""),
+        "account_seed_contract_version": str(
+            compare.get("account_seed_contract_version") or ""
+        ),
         "selector_snapshot_content_digest": str(compare.get("selector_snapshot_content_digest") or ""),
     }
 
@@ -573,11 +579,19 @@ def _evaluate_relative_cross_seed_consensus(
             _append_unique_reason(reasons, f"{label}_policy_raw_challenger_not_winner")
         if str(identity.get("incumbent_artifact_id") or "") != incumbent_artifact_id:
             _append_unique_reason(reasons, f"{label}_policy_raw_incumbent_mismatch")
+        if (
+            str(identity.get("account_seed_contract_version") or "")
+            != POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
+        ):
+            _append_unique_reason(
+                reasons, f"{label}_policy_raw_equal_seat_account_contract_invalid"
+            )
     for key in (
         "incumbent_artifact_id",
         "window_start",
         "window_end",
         "account_seed_content_digest",
+        "account_seed_contract_version",
         "selector_snapshot_content_digest",
     ):
         prior_value = str(prior_policy_raw.get(key) or "")
@@ -2237,6 +2251,9 @@ def _evaluate_registry_write_gate(
     policy_raw_compare = _as_dict(challenger_summary.get("policy_raw_compare"))
     policy_raw_status = str(policy_raw_compare.get("status") or "missing").strip().lower()
     policy_raw_winner = str(policy_raw_compare.get("winner") or "").strip().lower()
+    policy_raw_account_contract = str(
+        policy_raw_compare.get("account_seed_contract_version") or ""
+    ).strip()
     formal_challenger = training_release_lane == _FORMAL_CHALLENGER_LANE
     if training_release_lane == "research_only":
         return {
@@ -2295,6 +2312,37 @@ def _evaluate_registry_write_gate(
             "diagnostic_only": bool(diagnostic_only),
             "policy_raw_compare_status": str(policy_raw_status),
             "policy_raw_compare_winner": str(policy_raw_winner or "missing"),
+        }
+    if (
+        formal_challenger
+        and policy_raw_account_contract
+        != POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
+    ):
+        return {
+            "allowed": False,
+            "status": "blocked",
+            "reason": "formal_challenger_policy_raw_equal_seat_account_contract_invalid",
+            "compare_summary_status": str(compare_status or "ready"),
+            "training_release_lane": str(training_release_lane),
+            "request_purpose": str(request_purpose),
+            "diagnostic_only": bool(diagnostic_only),
+            "policy_raw_account_seed_contract_version": str(
+                policy_raw_account_contract or "missing"
+            ),
+        }
+    if formal_challenger and not (
+        bool(promotion_decision.get("cross_seed_confirmation_required"))
+        and bool(promotion_decision.get("cross_seed_promotion_final"))
+        and str(promotion_decision.get("cross_seed_prior_run_id") or "").strip()
+    ):
+        return {
+            "allowed": False,
+            "status": "blocked",
+            "reason": "formal_challenger_requires_completed_cross_seed_confirmation",
+            "compare_summary_status": str(compare_status or "ready"),
+            "training_release_lane": str(training_release_lane),
+            "request_purpose": str(request_purpose),
+            "diagnostic_only": bool(diagnostic_only),
         }
     if (
         has_compare_baseline_identity

@@ -1125,7 +1125,7 @@ def process_task_request_inbox(
                     "horizons": [25],
                     "max_stale_trading_days": 3,
                     "research_initial_cash": 200000.0,
-                    "runtime_channel_prefix": "research_current_incumbents_fair25d",
+                    "runtime_channel_prefix": "research_current_incumbents_policy_raw_fair25d",
                     "task_timeout_seconds": 7200,
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),

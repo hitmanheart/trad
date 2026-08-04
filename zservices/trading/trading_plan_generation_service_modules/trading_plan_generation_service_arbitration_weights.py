@@ -34,6 +34,8 @@ ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS = (
 JsonDict = dict[str, object]
 FORMAL_CURRENT_ORDER_REPLAY_MODE = "formal_current_order_based_v1"
 FORMAL_CURRENT_EXECUTION_SEMANTICS = NAMED_SEAT_EXECUTION_SEMANTICS
+FORMAL_CURRENT_TARGET_SOURCE = "formal_current"
+POLICY_RAW_TARGET_SOURCE = "policy_raw_seat_local"
 
 
 def _current_research_fair25d_request_fingerprint(*, request: Mapping[str, object]) -> str | None:
@@ -263,22 +265,38 @@ def resolve_current_research_fair25d_evidence(
     trader_types: list[str],
     horizon: int = 25,
     primary_reason: str = "",
+    evaluation_target_source: str = FORMAL_CURRENT_TARGET_SOURCE,
 ) -> JsonDict:
-    """Resolve the only research fair25d source valid for current champions.
+    """Resolve a fingerprinted current-incumbents fair25d evidence channel.
 
-    Historical production-plan replay is intentionally excluded.  This resolver is
-    shared by money-impacting readers and UI readouts so they cannot select reports
-    merely by filename or timestamp.
+    Formal-current remains the production-weight/downstream channel. Policy RAW is
+    the current champion capability readout. Both reuse the same replay engine and
+    identity checks, but callers must choose the business semantic explicitly.
     """
+    target_source = str(evaluation_target_source or FORMAL_CURRENT_TARGET_SOURCE).strip().lower()
+    if target_source not in {FORMAL_CURRENT_TARGET_SOURCE, POLICY_RAW_TARGET_SOURCE}:
+        return {
+            "status": "rejected",
+            "reason": "research_fair25d_evaluation_target_source_unsupported",
+            "evaluation_target_source": target_source,
+        }
     runtime_root = Path("runtime_data")
     if not runtime_root.exists():
         return {"status": "missing", "reason": "research_fair25d_runtime_missing"}
 
     candidate_mtimes: dict[Path, float] = {}
-    for pattern in (
-        "production_aligned_replay_runtime__research_current_incumbents_fair25d_*_200kacct.json",
-        "production_aligned_replay_runtime__research_current_incumbents_fair25d_*.json",
-    ):
+    patterns = (
+        (
+            "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*_200kacct.json",
+            "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*.json",
+        )
+        if target_source == POLICY_RAW_TARGET_SOURCE
+        else (
+            "production_aligned_replay_runtime__research_current_incumbents_fair25d_*_200kacct.json",
+            "production_aligned_replay_runtime__research_current_incumbents_fair25d_*.json",
+        )
+    )
+    for pattern in patterns:
         try:
             for item in runtime_root.glob(pattern):
                 candidate_mtimes[item] = item.stat().st_mtime
@@ -296,6 +314,11 @@ def resolve_current_research_fair25d_evidence(
         if str(runtime_payload.get("phase") or "").strip().lower() not in {"finished", "done", ""}:
             continue
         request = _dict_or_empty(runtime_payload.get("request"))
+        request_target_source = str(
+            request.get("evaluation_target_source") or FORMAL_CURRENT_TARGET_SOURCE
+        ).strip().lower()
+        if request_target_source != target_source:
+            continue
         if str(runtime_payload.get("alignment_mode") or request.get("alignment_mode") or "").strip() != "formal-current":
             continue
         if str(request.get("evaluation_seat_allocation_mode") or "").strip() != "equal_seat":
@@ -411,6 +434,7 @@ def resolve_current_research_fair25d_evidence(
                 "offline_eval_report_path": report_path.as_posix(),
                 "window_end": window_end,
                 "alignment_mode": "formal-current",
+                "evaluation_target_source": target_source,
                 "account_snapshot_root": str(rolling_account.get("account_snapshot_root") or account_root),
                 "rolling_execution_day_count": _int_or_default(rolling_account.get("execution_day_count")),
                 "replay_mode": FORMAL_CURRENT_ORDER_REPLAY_MODE,
@@ -418,7 +442,16 @@ def resolve_current_research_fair25d_evidence(
                 "plan_contract": plan_contract,
                 "request_fingerprint": recorded_fingerprint,
             }
-    return first_rejection or {"status": "missing", "reason": "research_current_incumbents_fair25d_missing"}
+    missing_reason = (
+        "research_current_incumbents_policy_raw_fair25d_missing"
+        if target_source == POLICY_RAW_TARGET_SOURCE
+        else "research_current_incumbents_fair25d_missing"
+    )
+    return first_rejection or {
+        "status": "missing",
+        "reason": missing_reason,
+        "evaluation_target_source": target_source,
+    }
 
 
 def _validate_research_fair25d_plan_payload(
@@ -521,6 +554,25 @@ def _load_trader_weights_from_offline_eval(
             }
         )
         return weights, out_diag
+    seat_count = int(len(trader_types))
+    weights = (
+        {str(trader): 1.0 / float(seat_count) for trader in trader_types}
+        if seat_count
+        else {}
+    )
+    out_diag.update(
+        {
+            "mode": "production_equal_seat",
+            "reason": "production_fixed_equal_seat",
+            "weights": dict(weights),
+            "persisted": False,
+            "production_budget_version": "production_equal_seat_budget_v1",
+        }
+    )
+    return weights, out_diag
+
+    # Historical dynamic-weight derivation remains below only until its explicit
+    # research consumers are migrated. It is unreachable from production.
     if not cfg.enable_offline_eval_weights:
         out_diag["mode"] = "disabled"
         return {}, out_diag

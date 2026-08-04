@@ -700,9 +700,9 @@ def test_facade_facts_helpers_keep_json_like_contracts() -> None:
         market_env_trader_suggestions=MappingProxyType({"stable": {"suggested_weight": 0.7}}),
     )
 
-    assert weights == {}
+    assert weights == {"stable": 0.5, "trend": 0.5}
     assert weights_diag["enabled"] is False
-    assert weights_diag["mode"] == "disabled"
+    assert weights_diag["mode"] == "production_equal_seat"
 
 
 def test_attach_base_plan_diagnostics_keeps_facts_only_contract() -> None:

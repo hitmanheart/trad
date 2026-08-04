@@ -1182,7 +1182,7 @@ def test_default_order_builder_uses_live_team_budget_snapshot(
     assert explorer_row.get("status") == "active"
 
 
-def test_default_order_builder_live_team_budget_can_apply_arbitration_weights(
+def test_default_order_builder_live_team_budget_ignores_retired_arbitration_weights(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1335,8 +1335,8 @@ def test_default_order_builder_live_team_budget_can_apply_arbitration_weights(
     stable_row = _as_dict(seats.get("stable"))
     opportunistic_row = _as_dict(seats.get("opportunistic"))
     explorer_row = _as_dict(seats.get("explorer"))
-    assert _as_float(opportunistic_row.get("approved_buying_power")) > _as_float(stable_row.get("approved_buying_power"))
-    assert _as_float(explorer_row.get("approved_buying_power")) > _as_float(stable_row.get("approved_buying_power"))
+    assert _as_float(opportunistic_row.get("approved_buying_power")) == _as_float(stable_row.get("approved_buying_power"))
+    assert _as_float(explorer_row.get("approved_buying_power")) == _as_float(stable_row.get("approved_buying_power"))
     assert str(opportunistic_row.get("status")) == "active"
 
 
@@ -1379,7 +1379,7 @@ def test_team_seat_budget_shared_only_team_opportunity_keeps_new_risk_budget(tmp
     assert _as_float(trend_row.get("max_new_risk_this_cycle")) > 0.0
 
 
-def test_team_seat_budget_uses_arbitration_weights_by_default(tmp_path: Path) -> None:
+def test_team_seat_budget_ignores_retired_arbitration_weights_by_default(tmp_path: Path) -> None:
     from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
 
     weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
@@ -1428,11 +1428,15 @@ def test_team_seat_budget_uses_arbitration_weights_by_default(tmp_path: Path) ->
     )
 
     seats = _as_dict(out.get("seats"))
-    assert str(out.get("mode")) == "arbitration_weighted_hard_limits_v1"
-    assert round(_as_float(_as_dict(seats.get("opportunistic")).get("nav_target_ratio")), 3) == 0.405
+    assert str(out.get("mode")) == "production_equal_seat_budget_v1"
+    assert all(
+        round(_as_float(_as_dict(seats.get(trader)).get("nav_target_ratio")), 3)
+        == 0.225
+        for trader in ("stable", "trend", "opportunistic", "explorer")
+    )
     arb = _as_dict(out.get("arbitration_weights"))
-    assert str(arb.get("mode_effective")) == "apply"
-    assert str(arb.get("weights_source")) == "trading_plan_arbitration_weights_last"
+    assert str(arb.get("mode_effective")) == "equal"
+    assert str(arb.get("weights_source")) == "production_equal_seat"
 
 
 def test_team_seat_budget_uses_fixed_equal_seats_for_research_fair25d(tmp_path: Path) -> None:
@@ -1490,6 +1494,8 @@ def test_research_equal_seat_budget_follows_own_ledger_not_team_nav(tmp_path: Pa
                             "000001.SZ": {
                                 "shares_total": 100.0,
                                 "avg_cost": 100.0,
+                                "market_value": 10000.0,
+                                "market_value_status": "ok",
                             }
                         },
                     },
@@ -1530,8 +1536,94 @@ def test_research_equal_seat_budget_follows_own_ledger_not_team_nav(tmp_path: Pa
     )
 
     seats = _as_dict(out.get("seats"))
-    assert _as_float(_as_dict(seats.get("stable")).get("deployable_cash_limit_value")) == 31000.0
-    assert _as_float(_as_dict(seats.get("trend")).get("deployable_cash_limit_value")) == 50000.0
+    assert _as_float(_as_dict(seats.get("stable")).get("deployable_cash_limit_value")) == 17900.0
+    assert _as_float(_as_dict(seats.get("trend")).get("deployable_cash_limit_value")) == 45000.0
+
+
+def test_production_equal_seat_budget_allocates_shared_cash_by_market_value_gap(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
+
+    market_values = {
+        "stable": 60000.0,
+        "trend": 50000.0,
+        "opportunistic": 40000.0,
+        "explorer": 50000.0,
+    }
+    seat_ledger_path = tmp_path / "accounting" / "seat_ledger_last.json"
+    seat_ledger_path.parent.mkdir(parents=True)
+    seat_ledger_path.write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "seats": {
+                    trader: {
+                        "cash": 0.0,
+                        "reserved_cash": 0.0,
+                        "deployable_cash": 0.0,
+                        "positions": {
+                            f"{index:06d}.SZ": {
+                                "shares_total": 100.0,
+                                "market_value": market_value,
+                                "market_value_status": "ok",
+                            }
+                        },
+                    }
+                    for index, (trader, market_value) in enumerate(
+                        market_values.items(),
+                        start=1,
+                    )
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    signals = [
+        {
+            "symbol": f"{index:06d}.SZ",
+            "owner_trader": trader,
+            "seat_id": trader,
+        }
+        for index, trader in enumerate(market_values, start=1)
+    ]
+
+    out = build_team_seat_budget_snapshot(
+        as_of_date="2026-07-03",
+        trader_types=list(market_values),
+        signals_list=signals,
+        account_config={
+            "source": "ssot(runtime_data/accounting)",
+            "total_value": 280000.0,
+            "available_cash": 80000.0,
+            "seat_ledger": {"path": str(seat_ledger_path)},
+        },
+        cfg=SimpleNamespace(
+            target_gross_exposure=1.0,
+            exposure_cap=0.9,
+            max_position_size=0.3,
+            max_orders_per_trader=3,
+        ),
+        account_exposure={},
+    )
+
+    seats = _as_dict(out.get("seats"))
+    expected_headroom = {
+        "stable": 3000.0,
+        "trend": 13000.0,
+        "opportunistic": 23000.0,
+        "explorer": 13000.0,
+    }
+    assert out.get("mode") == "production_equal_seat_budget_v1"
+    for trader, expected in expected_headroom.items():
+        row = _as_dict(seats.get(trader))
+        assert _as_float(row.get("current_position_market_value")) == market_values[trader]
+        assert _as_float(row.get("gross_exposure_headroom_value")) == expected
+        assert _as_float(row.get("max_new_risk_this_cycle")) == expected
+        assert _as_float(row.get("deployable_cash_limit_value")) == expected
+    inputs = _as_dict(out.get("inputs"))
+    assert _as_float(inputs.get("shared_deployable_cash")) == 80000.0
+    assert sum(expected_headroom.values()) == 52000.0
 
 
 def test_team_seat_budget_performance_evidence_follows_research_arbitration_source(tmp_path: Path) -> None:
@@ -1627,7 +1719,7 @@ def test_team_seat_budget_performance_evidence_follows_research_arbitration_sour
         account_config={"source": "research", "total_value": 200000.0, "available_cash": 200000.0},
         cfg=cfg,
         account_exposure={},
-        offline_eval_report_path=str((tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json").as_posix()),
+        offline_eval_report_path=str(research_report.as_posix()),
     )
 
     perf = _as_dict(out.get("performance_evidence"))
@@ -1643,7 +1735,7 @@ def test_team_seat_budget_performance_evidence_follows_research_arbitration_sour
     )
 
 
-def test_team_seat_budget_apply_uses_same_arbitration_weights_for_budget(tmp_path: Path) -> None:
+def test_team_seat_budget_does_not_apply_retired_arbitration_weights(tmp_path: Path) -> None:
     from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
 
     weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
@@ -1692,17 +1784,19 @@ def test_team_seat_budget_apply_uses_same_arbitration_weights_for_budget(tmp_pat
     )
 
     seats = _as_dict(out.get("seats"))
-    assert str(out.get("mode")) == "arbitration_weighted_hard_limits_v1"
-    assert round(_as_float(_as_dict(seats.get("opportunistic")).get("nav_target_ratio")), 3) == 0.405
-    assert round(_as_float(_as_dict(seats.get("explorer")).get("nav_target_ratio")), 3) == 0.315
-    assert round(_as_float(_as_dict(seats.get("stable")).get("nav_target_ratio")), 3) == 0.09
-    assert round(_as_float(_as_dict(seats.get("opportunistic")).get("reserved_cash_cap_value")), 0) == 81000.0
+    assert str(out.get("mode")) == "production_equal_seat_budget_v1"
+    assert all(
+        round(_as_float(_as_dict(seats.get(trader)).get("nav_target_ratio")), 3)
+        == 0.225
+        for trader in ("stable", "trend", "opportunistic", "explorer")
+    )
+    assert round(_as_float(_as_dict(seats.get("opportunistic")).get("reserved_cash_cap_value")), 0) == 45000.0
     arb = _as_dict(out.get("arbitration_weights"))
-    assert str(arb.get("mode_effective")) == "apply"
-    assert str(arb.get("weights_source")) == "trading_plan_arbitration_weights_last"
+    assert str(arb.get("mode_effective")) == "equal"
+    assert str(arb.get("weights_source")) == "production_equal_seat"
 
 
-def test_team_seat_budget_rejects_stale_arbitration_execution_semantics(tmp_path: Path) -> None:
+def test_team_seat_budget_ignores_stale_retired_arbitration_artifact(tmp_path: Path) -> None:
     from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
 
     weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
@@ -1746,7 +1840,7 @@ def test_team_seat_budget_rejects_stale_arbitration_execution_semantics(tmp_path
 
     arb = _as_dict(out.get("arbitration_weights"))
     assert str(arb.get("mode_effective")) == "equal"
-    assert str(arb.get("reason")) == "arbitration_weights_execution_semantics_stale"
+    assert str(arb.get("reason")) == "production_fixed_equal_seat"
     assert _as_dict(arb.get("weights_candidate")) == {
         "stable": 0.25,
         "trend": 0.25,
@@ -1755,7 +1849,7 @@ def test_team_seat_budget_rejects_stale_arbitration_execution_semantics(tmp_path
     }
 
 
-def test_team_seat_budget_treats_blocked_arbitration_weights_as_equal_fallback(tmp_path: Path) -> None:
+def test_team_seat_budget_ignores_blocked_retired_arbitration_artifact(tmp_path: Path) -> None:
     from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
 
     weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
@@ -1805,8 +1899,8 @@ def test_team_seat_budget_treats_blocked_arbitration_weights_as_equal_fallback(t
 
     arb = _as_dict(out.get("arbitration_weights"))
     assert str(arb.get("mode_effective")) == "equal"
-    assert str(arb.get("status")) == "evidence_insufficient"
-    assert str(arb.get("reason")) == "arbitration_weights_evidence_insufficient_equal_fallback"
+    assert str(arb.get("status")) == "ok"
+    assert str(arb.get("reason")) == "production_fixed_equal_seat"
     seats = _as_dict(out.get("seats"))
     assert round(_as_float(_as_dict(seats.get("stable")).get("nav_target_ratio")), 3) == 0.225
     assert round(_as_float(_as_dict(seats.get("explorer")).get("nav_target_ratio")), 3) == 0.225

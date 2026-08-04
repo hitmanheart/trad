@@ -109,10 +109,10 @@ def test_official_order_replay_matches_named_seat_t1_open_execution(
     prior_snapshot = {
         "as_of_date": "2026-01-05",
         "seat_cash_by_id": {
-            "stable": 45000.0,
-            "trend": 45000.0,
-            "opportunistic": 45000.0,
-            "explorer": 45000.0,
+            "stable": 50000.0,
+            "trend": 50000.0,
+            "opportunistic": 50000.0,
+            "explorer": 50000.0,
         },
         "positions": {},
     }
@@ -132,6 +132,7 @@ def test_official_order_replay_matches_named_seat_t1_open_execution(
         initial_capital=200000.0,
         commission=0.00012,
         slippage=0.0002,
+        evaluation_seat_id="stable",
     )
 
     shared_fill = _require_json_rows(shared["fills"])[0]
@@ -141,6 +142,13 @@ def test_official_order_replay_matches_named_seat_t1_open_execution(
     assert float(offline_trade["executed_price"]) == pytest.approx(float(shared_fill["price"]))
     assert float(offline_trade["executed_quantity"]) == float(shared_fill["quantity"])
     assert float(offline_trade["fees"]) == pytest.approx(float(shared_fill["fees_total"]))
+    assert offline["capital_scope"] == "named_seat"
+    assert offline["evaluation_seat_id"] == "stable"
+    assert offline["evaluation_initial_capital"] == pytest.approx(50000.0)
+    assert all(
+        float(row["portfolio_value"]) < 60000.0
+        for row in _require_json_rows(offline["portfolio_history"])
+    )
 
 
 def test_governed_plan_path_for_default_reads_governed_final(tmp_path: Path) -> None:
@@ -376,6 +384,9 @@ def test_formal_current_production_aligned_candidate_replays_orders_not_signals(
             "daily_returns": [0.0],
             "blocked_order_count": 0,
             "blocked_orders": [],
+            "capital_scope": "named_seat",
+            "evaluation_seat_id": "stable",
+            "evaluation_initial_capital": 50000.0,
         }
 
     def _fake_run_backtest_via_unified(*_a: object, config: Any, strategy_instance: Any, **_kw: object) -> EvaluationResult:
@@ -426,9 +437,14 @@ def test_formal_current_production_aligned_candidate_replays_orders_not_signals(
     execution_meta = _require_json_dict(captured["execution_meta_by_date"])
     assert _require_json_dict(execution_meta["2026-01-03"])["orders"] == []
     assert _require_json_dict(execution_meta["2026-01-03"])["plan_day"] == "2026-01-02"
+    assert captured["evaluation_seat_id"] == "stable"
+    assert candidate["capital_scope"] == "named_seat"
+    assert candidate["evaluation_initial_capital"] == pytest.approx(50000.0)
     trajectory_path = Path(str(_require_json_path(candidate, "trajectory_artifact")["path"]))
     trajectory = _require_json_dict(json.loads(trajectory_path.read_text(encoding="utf-8")))
     assert trajectory["replay_mode"] == "formal_current_order_based_v1"
+    assert trajectory["capital_scope"] == "named_seat"
+    assert trajectory["initial_capital"] == pytest.approx(50000.0)
 
 
 def test_trading_plan_offline_eval_disables_equal_weight_by_default(

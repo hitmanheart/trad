@@ -8,13 +8,16 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Protocol, cast
 
 from zinfra.logging import get_logger
+from zservices.data.trad_data_snapshot_runtime import hold_unified_snapshot_read_lease
 from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
 
 from ..state_store import DataUpdateTask
@@ -24,9 +27,16 @@ logger = get_logger(__name__)
 
 _FORMAL_TEAM_TRADER_TYPES = ("stable", "trend", "opportunistic", "explorer")
 JsonDict = dict[str, object]
-_RESEARCH_FAIR25D_RUNTIME_PREFIX = "production_aligned_replay_runtime__research_current_incumbents_fair25d_"
-_RESEARCH_FAIR25D_LAST_PREFIX = "production_aligned_replay_last__research_current_incumbents_fair25d_"
-_RESEARCH_FAIR25D_HISTORY_PREFIX = "production_aligned_replay_history__research_current_incumbents_fair25d_"
+_RESEARCH_FAIR25D_RUNTIME_PREFIX = (
+    "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_"
+)
+_RESEARCH_FAIR25D_LAST_PREFIX = (
+    "production_aligned_replay_last__research_current_incumbents_policy_raw_fair25d_"
+)
+_RESEARCH_FAIR25D_HISTORY_PREFIX = (
+    "production_aligned_replay_history__research_current_incumbents_policy_raw_fair25d_"
+)
+_POLICY_RAW_TARGET_SOURCE = "policy_raw_seat_local"
 
 BEST_EFFORT_EVIDENCE_EXCEPTIONS = (
     ImportError,
@@ -437,8 +447,8 @@ def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
         first_rejection: JsonDict | None = None
         candidates: list[Path] = []
         for pattern in (
-            "production_aligned_replay_runtime__research_current_incumbents_fair25d_*_200kacct.json",
-            "production_aligned_replay_runtime__research_current_incumbents_fair25d_*.json",
+            "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*_200kacct.json",
+            "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*.json",
         ):
             for item in sorted(runtime_root.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True):
                 if item not in candidates:
@@ -459,6 +469,8 @@ def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
                         "reason": "research_fair25d_requires_equal_seat_allocation",
                         "runtime_path": str(runtime_path).replace("\\", "/"),
                     }
+                continue
+            if str(request.get("evaluation_target_source") or "").strip() != _POLICY_RAW_TARGET_SOURCE:
                 continue
             if str(request.get("replay_mode") or "").strip() != "rebuild_all_with_current_incumbents":
                 continue
@@ -572,16 +584,13 @@ def _build_fair25d_generate_plan_payload(
     task: DataUpdateTask,
     latest_completed_day: str,
     selected_days: list[str],
-    production_window_end: str,
-    production_lag: int | None,
-    production_required: Mapping[str, object],
     research: Mapping[str, object],
     research_lag: int | None,
     max_stale: int,
 ) -> JsonDict:
     runtime_channel = str(
         task.metadata.get("runtime_channel")
-        or f"{task.metadata.get('runtime_channel_prefix') or 'research_current_incumbents_fair25d'}_"
+        or f"{task.metadata.get('runtime_channel_prefix') or 'research_current_incumbents_policy_raw_fair25d'}_"
         f"{latest_completed_day.replace('-', '')}_200kacct"
     )
     return {
@@ -595,12 +604,6 @@ def _build_fair25d_generate_plan_payload(
         "runtime_channel": runtime_channel,
         "research_initial_cash": _float_or_default(task.metadata.get("research_initial_cash"), 200000.0),
         "max_stale_trading_days": int(max_stale),
-        "primary_production_fair25d": {
-            "status": "insufficient_or_stale",
-            "window_end": production_window_end,
-            "lag_trading_days": production_lag,
-            "required_weight_evidence": dict(production_required),
-        },
         "latest_research_current_incumbents_fair25d": dict(research),
         "latest_research_lag_trading_days": research_lag,
         "facts_only": True,
@@ -672,7 +675,6 @@ def _rebuild_current_selector_snapshots_for_fair25d(
 def _build_fair25d_baseline_refresh_plan(*, task: DataUpdateTask) -> JsonDict:
     try:
         from zservices.trading.calendar_service import get_calendar_service
-        from zservices.trading.trading_plan_offline_evaluation_service import OUT_LAST
 
         explicit_as_of = _parse_iso_date(task.metadata.get("as_of_date"))
         reference_day = explicit_as_of or date.today()
@@ -697,35 +699,7 @@ def _build_fair25d_baseline_refresh_plan(*, task: DataUpdateTask) -> JsonDict:
         selected_days = list(trading_days[-required_generation_days:])
         max_stale = _int_or_default(task.metadata.get("max_stale_trading_days"), 3)
 
-        production_payload = _try_read_json_dict(OUT_LAST)
-        production_required = _offline_eval_has_required_weight_evidence(
-            payload=production_payload,
-            trader_types=list(_FORMAL_TEAM_TRADER_TYPES),
-            horizons=[25],
-        )
-        production_window_end = str(production_payload.get("window_end") or "")
-        production_lag = _evidence_window_lag_trading_days(
-            trading_days=trading_days,
-            latest_completed_day=latest_completed_day,
-            window_end=production_window_end,
-        )
         force_rerun = bool(task.metadata.get("force_rerun", False))
-        if (
-            not force_rerun
-            and bool(production_required.get("ok"))
-            and production_lag is not None
-            and production_lag <= max_stale
-        ):
-            return {
-                "should_generate": False,
-                "reason": "production_fair25d_current_enough",
-                "latest_completed_trading_day": latest_completed_day,
-                "production_window_end": production_window_end,
-                "production_lag_trading_days": int(production_lag),
-                "max_stale_trading_days": int(max_stale),
-                "facts_only": True,
-            }
-
         research = _find_latest_research_current_incumbents_fair25d()
         research_usable = str(research.get("status") or "") == "ok"
         research_window_end = str(research.get("window_end") or "")
@@ -737,18 +711,12 @@ def _build_fair25d_baseline_refresh_plan(*, task: DataUpdateTask) -> JsonDict:
         if not force_rerun and research_usable and research_lag is not None and research_lag <= max_stale:
             return {
                 "should_generate": False,
-                "reason": "research_current_incumbents_fair25d_current_enough",
+                "reason": "research_current_incumbents_policy_raw_fair25d_current_enough",
                 "latest_completed_trading_day": latest_completed_day,
                 "research_window_end": research_window_end,
                 "research_lag_trading_days": int(research_lag),
                 "max_stale_trading_days": int(max_stale),
                 "research": dict(research),
-                "primary_production_fair25d": {
-                    "status": "insufficient_or_stale",
-                    "window_end": production_window_end,
-                    "lag_trading_days": production_lag,
-                    "required_weight_evidence": dict(production_required),
-                },
                 "facts_only": True,
             }
 
@@ -756,9 +724,6 @@ def _build_fair25d_baseline_refresh_plan(*, task: DataUpdateTask) -> JsonDict:
             task=task,
             latest_completed_day=latest_completed_day,
             selected_days=selected_days,
-            production_window_end=production_window_end,
-            production_lag=production_lag,
-            production_required=production_required,
             research=research,
             research_lag=research_lag,
             max_stale=max_stale,
@@ -772,7 +737,7 @@ def _build_fair25d_baseline_refresh_plan(*, task: DataUpdateTask) -> JsonDict:
         }
 
 
-def _execute_trading_plan_fair25d_baseline_refresh(
+def _execute_trading_plan_fair25d_baseline_refresh_unleased(
     *, task: DataUpdateTask, trace_id: str
 ) -> JsonDict:
     plan = _build_fair25d_baseline_refresh_plan(task=task)
@@ -786,7 +751,6 @@ def _execute_trading_plan_fair25d_baseline_refresh(
         out["reason"] = str(plan.get("reason") or "")
         task.metadata["trading_plan_fair25d_baseline_refresh"] = dict(out)
         return out
-
     try:
         from zservices.trading.max_position_size_offline_compare_service import (
             build_research_account_snapshots,
@@ -845,6 +809,7 @@ def _execute_trading_plan_fair25d_baseline_refresh(
             runtime_channel=str(plan.get("runtime_channel") or ""),
             alignment_mode="formal-current",
             evaluation_seat_allocation_mode="equal_seat",
+            evaluation_target_source=_POLICY_RAW_TARGET_SOURCE,
             trace_id=str(trace_id),
         )
         status = str(replay.get("status") or "").strip().lower()
@@ -888,14 +853,6 @@ def _execute_trading_plan_fair25d_baseline_refresh(
                     "reason": "new_research_fair25d_not_verified_as_current",
                     "facts_only": True,
                 }
-            if _task_was_timed_out(task):
-                out["arbitration_weights_refresh"] = {
-                    "generated": False,
-                    "reason": "scheduler_timeout_before_downstream_refresh",
-                    "facts_only": True,
-                }
-                task.metadata["trading_plan_fair25d_baseline_refresh"] = dict(out)
-                return out
             replay_results = _dict_or_empty(replay.get("results"))
             offline_eval_replay = _dict_or_empty(replay_results.get("offline_eval_replay"))
             fresh_report_path = ""
@@ -931,27 +888,6 @@ def _execute_trading_plan_fair25d_baseline_refresh(
                         "reason": f"opportunity_boundary_refresh_error:{type(exc).__name__}",
                         "facts_only": True,
                     }
-                out["arbitration_weights_refresh"] = _refresh_arbitration_weights_after_offline_eval(
-                    task=task,
-                    report=fresh_report,
-                    trace_id=trace_id,
-                    trader_types=list(_FORMAL_TEAM_TRADER_TYPES),
-                )
-            else:
-                out["arbitration_weights_refresh"] = {
-                    "generated": False,
-                    "reason": "fresh_research_offline_eval_report_missing",
-                    "report_path": fresh_report_path,
-                    "facts_only": True,
-                }
-        else:
-            # A locked or failed replay produced no fresh fair25d evidence. Keep the
-            # existing weight SSOT intact instead of triggering an equal-weight fallback.
-            out["arbitration_weights_refresh"] = {
-                "generated": False,
-                "reason": f"replay_not_successful:{status or 'unknown'}",
-                "facts_only": True,
-            }
         task.metadata["trading_plan_fair25d_baseline_refresh"] = dict(out)
         return out
     except TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS as exc:
@@ -964,6 +900,24 @@ def _execute_trading_plan_fair25d_baseline_refresh(
         )
         task.metadata["trading_plan_fair25d_baseline_refresh"] = dict(out)
         return out
+
+
+def _execute_trading_plan_fair25d_baseline_refresh(
+    *, task: DataUpdateTask, trace_id: str
+) -> JsonDict:
+    is_snapshot_reader = str(os.environ.get("SCHEDULER_EXECUTION_LANE") or "").strip() == "research_iofast"
+    lease = (
+        hold_unified_snapshot_read_lease(
+            purpose=f"fair25d_baseline_refresh__{trace_id}"
+        )
+        if is_snapshot_reader
+        else nullcontext()
+    )
+    with lease:
+        return _execute_trading_plan_fair25d_baseline_refresh_unleased(
+            task=task,
+            trace_id=trace_id,
+        )
 
 
 def _refresh_arbitration_weights_after_offline_eval(

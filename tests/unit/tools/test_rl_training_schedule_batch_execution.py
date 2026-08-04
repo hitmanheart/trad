@@ -8,7 +8,10 @@ import json
 from argparse import Namespace
 from pathlib import Path
 
-from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+from share.contracts.model_version_contracts import (
+    POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+    RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+)
 from tools.rl_training_schedule_audit_helpers import _latest_snapshot_trade_date_ymd_from_receipts
 from tools.run_rl_training_from_schedule import (
     _build_active_task_payload_from_parallel_event,
@@ -217,6 +220,9 @@ def test_relative_cross_seed_prior_recovers_legacy_candidate_snapshot_date_from_
                 "policy_raw_compare": {
                     "status": "ready",
                     "winner": "challenger",
+                    "account_seed_contract_version": (
+                        POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
+                    ),
                 },
             },
         }
@@ -1112,7 +1118,7 @@ def test_run_serial_trader_training_batches_skips_confirmation_seed_when_primary
     assert skipped.get("skip_reason") == "primary_paired_policy_raw_compare_not_passed"
 
 
-def test_primary_formal_repeat_requires_policy_raw_challenger_winner() -> None:
+def test_primary_formal_repeat_requires_policy_raw_challenger_winner_and_account_contract() -> None:
     from tools import rl_training_schedule_batch_helpers as helpers
 
     result = {
@@ -1121,11 +1127,19 @@ def test_primary_formal_repeat_requires_policy_raw_challenger_winner() -> None:
             "policy_raw_compare": {
                 "status": "ready",
                 "winner": "challenger",
+                "account_seed_contract_version": (
+                    POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
+                ),
             },
         },
     }
 
     assert helpers._primary_policy_raw_repeat_preliminary_passed(result=result) is True
+    result["promotion_decision"]["policy_raw_compare"]["account_seed_contract_version"] = ""
+    assert helpers._primary_policy_raw_repeat_preliminary_passed(result=result) is False
+    result["promotion_decision"]["policy_raw_compare"][
+        "account_seed_contract_version"
+    ] = POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
     result["promotion_decision"]["policy_raw_compare"]["winner"] = "incumbent"
     assert helpers._primary_policy_raw_repeat_preliminary_passed(result=result) is False
 
@@ -1305,6 +1319,9 @@ def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypat
                 "policy_raw_compare": {
                     "status": "ready",
                     "winner": "challenger",
+                    "account_seed_contract_version": (
+                        POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
+                    ),
                 },
             },
         }
@@ -1447,6 +1464,9 @@ def test_main_current_formal_baseline_align_repeat_stays_same_pool_but_does_not_
                 "policy_raw_compare": {
                     "status": "ready",
                     "winner": "challenger",
+                    "account_seed_contract_version": (
+                        POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
+                    ),
                 },
             },
         }

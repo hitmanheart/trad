@@ -2047,6 +2047,8 @@ def generate_trading_plan_offline_evaluation_report(
                 order_history: JsonRows,
                 execution_diagnostics: Mapping[str, object],
                 replay_mode: str,
+                trajectory_initial_capital: float = float(initial_capital),
+                capital_scope: str = "team_account",
             ) -> JsonDict:
                 if trajectory_dir is None or not trajectory_label:
                     return {"status": "not_requested", "facts_only": True}
@@ -2066,7 +2068,8 @@ def generate_trading_plan_offline_evaluation_report(
                     "window_start": str(window_start_local),
                     "window_end": str(window_end_local),
                     "plan_root": str(plan_root_path).replace("\\", "/"),
-                    "initial_capital": float(initial_capital),
+                    "initial_capital": float(trajectory_initial_capital),
+                    "capital_scope": str(capital_scope),
                     "cost_model": {"commission": float(cost.commission), "slippage": float(cost.slippage)},
                     "raw": {"daily_returns": daily_returns if isinstance(daily_returns, list) else []},
                     "metrics": dict(metrics),
@@ -2171,6 +2174,9 @@ def generate_trading_plan_offline_evaluation_report(
                         initial_capital=float(initial_capital),
                         commission=float(cost.commission),
                         slippage=float(cost.slippage),
+                        evaluation_seat_id=(
+                            "" if trader_type_local == "default" else trader_type_local
+                        ),
                     )
                     portfolio_history = _json_rows_or_empty(replay.get("portfolio_history"))
                     trade_history = _json_rows_or_empty(replay.get("trade_history"))
@@ -2203,6 +2209,13 @@ def generate_trading_plan_offline_evaluation_report(
                         order_history=order_history,
                         execution_diagnostics=execution_diagnostics,
                         replay_mode="formal_current_order_based_v1",
+                        trajectory_initial_capital=float(
+                            _safe_float_for_snapshot_seed(
+                                replay.get("evaluation_initial_capital")
+                            )
+                            or initial_capital
+                        ),
+                        capital_scope=str(replay.get("capital_scope") or "team_account"),
                     )
                     return {
                         "raw": {
@@ -2215,6 +2228,9 @@ def generate_trading_plan_offline_evaluation_report(
                         "trajectory_artifact": trajectory_artifact,
                         "replay_mode": "formal_current_order_based_v1",
                         "execution_semantics": str(replay.get("execution_semantics") or ""),
+                        "capital_scope": str(replay.get("capital_scope") or "team_account"),
+                        "evaluation_seat_id": replay.get("evaluation_seat_id"),
+                        "evaluation_initial_capital": replay.get("evaluation_initial_capital"),
                         "blocked_order_count": _int_or_zero(replay.get("blocked_order_count")),
                         "blocked_orders_preview": _list_or_empty(replay.get("blocked_orders"))[:10],
                     }

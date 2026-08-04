@@ -17,6 +17,7 @@ import zservices.training.rl_training_runtime as rl_runtime
 
 # ruff: noqa: F403,F405
 from share.contracts.model_version_contracts import (
+    POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_REWARD_MODE_FORMAL,
     RL_REWARD_MODE_LOG_RETURN,
@@ -798,7 +799,13 @@ def test_evaluate_registry_write_gate_blocks_compare_not_ready_even_when_promoti
 
 def test_evaluate_registry_write_gate_blocks_research_only_lane_even_when_promoted() -> None:
     out = _evaluate_registry_write_gate(
-        promotion_decision={"promoted": True, "reason": "model_gate_passed"},
+        promotion_decision={
+            "promoted": True,
+            "reason": "model_gate_passed",
+            "cross_seed_confirmation_required": True,
+            "cross_seed_promotion_final": True,
+            "cross_seed_prior_run_id": "seed1-run",
+        },
         challenger_summary={"status": "ready"},
         runtime_metadata={"training_release_lane": "research_only", "request_purpose": "diagnostic_only"},
     )
@@ -810,7 +817,13 @@ def test_evaluate_registry_write_gate_blocks_research_only_lane_even_when_promot
 
 def test_evaluate_registry_write_gate_blocks_schedule_marked_diagnostic_only() -> None:
     out = _evaluate_registry_write_gate(
-        promotion_decision={"promoted": True, "reason": "model_gate_passed"},
+        promotion_decision={
+            "promoted": True,
+            "reason": "model_gate_passed",
+            "cross_seed_confirmation_required": True,
+            "cross_seed_promotion_final": True,
+            "cross_seed_prior_run_id": "seed1-run",
+        },
         challenger_summary={"status": "ready"},
         runtime_metadata={"__schedule_meta__": {"diagnostic_only": True, "diagnostic_kind": "same_pool_paired_control"}},
     )
@@ -856,10 +869,20 @@ def test_evaluate_registry_write_gate_blocks_missing_compare_baseline_window() -
 
 def test_evaluate_registry_write_gate_does_not_require_formal_profitability_for_raw_winner() -> None:
     out = _evaluate_registry_write_gate(
-        promotion_decision={"promoted": True, "reason": "model_gate_passed"},
+        promotion_decision={
+            "promoted": True,
+            "reason": "model_gate_passed",
+            "cross_seed_confirmation_required": True,
+            "cross_seed_promotion_final": True,
+            "cross_seed_prior_run_id": "seed1-run",
+        },
         challenger_summary={
             "status": "ready",
-            "policy_raw_compare": {"status": "ready", "winner": "challenger"},
+            "policy_raw_compare": {
+                "status": "ready",
+                "winner": "challenger",
+                "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+            },
         },
         runtime_metadata={"training_release_lane": "formal_challenger"},
     )
@@ -881,10 +904,20 @@ def test_evaluate_registry_write_gate_requires_paired_policy_raw_winner_for_form
 
 def test_evaluate_registry_write_gate_allows_formal_challenger_with_paired_formal_reference() -> None:
     out = _evaluate_registry_write_gate(
-        promotion_decision={"promoted": True, "reason": "model_gate_passed"},
+        promotion_decision={
+            "promoted": True,
+            "reason": "model_gate_passed",
+            "cross_seed_confirmation_required": True,
+            "cross_seed_promotion_final": True,
+            "cross_seed_prior_run_id": "seed1-run",
+        },
         challenger_summary={
             "status": "ready",
-            "policy_raw_compare": {"status": "ready", "winner": "challenger"},
+            "policy_raw_compare": {
+                "status": "ready",
+                "winner": "challenger",
+                "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+            },
             "effective_25d_evidence_status": "ok",
             "formal_reference_eval": {
                 "status": "executed",

@@ -273,7 +273,7 @@ def test_explicit_runner_marks_failed_fair25d_business_result_as_failed_job(
         {
             "generated": False,
             "skipped": True,
-            "reason": "research_current_incumbents_fair25d_current_enough",
+            "reason": "research_current_incumbents_policy_raw_fair25d_current_enough",
         },
     ],
 )

@@ -1298,6 +1298,7 @@ def _build_official_order_based_paper_replay(
     initial_capital: float,
     commission: float,
     slippage: float,
+    evaluation_seat_id: str = "",
 ) -> JsonDict:
     try:
         from zservices.accounting.account_snapshot_service import _build_reset_formal_seat_cash_seed
@@ -1320,6 +1321,24 @@ def _build_official_order_based_paper_replay(
     prev_value: float | None = None
     seat_cash_by_id, _seed_evidence = _build_reset_formal_seat_cash_seed(total_value=float(initial_capital))
     unassigned_cash = float(max(0.0, float(initial_capital) - sum(seat_cash_by_id.values())))
+    selected_seat_id = str(evaluation_seat_id or "").strip()
+    evaluation_initial_capital = (
+        float(seat_cash_by_id.get(selected_seat_id, 0.0))
+        if selected_seat_id
+        else float(initial_capital)
+    )
+    if selected_seat_id and evaluation_initial_capital <= 0.0:
+        return {
+            "status": "error",
+            "reason": "evaluation_seat_initial_capital_missing",
+            "evaluation_seat_id": selected_seat_id,
+            "portfolio_history": [],
+            "trade_history": [],
+            "order_history": [],
+            "daily_returns": [],
+            "blocked_order_count": 0,
+            "blocked_orders": [],
+        }
     account_state: JsonDict = {
         "as_of_date": str(days[0]) if days else "",
         "seat_cash_by_id": dict(seat_cash_by_id),
@@ -1399,11 +1418,33 @@ def _build_official_order_based_paper_replay(
             str(seat_id): float(_float_or_none(value) or 0.0)
             for seat_id, value in _dict_or_empty(account_state.get("seat_cash_by_id")).items()
         }
-        current_cash = float(unassigned_cash + sum(seat_cash_by_id.values()))
-        positions = {
-            str(symbol): float(_float_or_none(_dict_or_empty(row).get("shares")) or 0.0)
-            for symbol, row in _dict_or_empty(account_state.get("positions")).items()
-        }
+        current_cash = (
+            float(seat_cash_by_id.get(selected_seat_id, 0.0))
+            if selected_seat_id
+            else float(unassigned_cash + sum(seat_cash_by_id.values()))
+        )
+        positions: dict[str, float] = {}
+        for symbol, raw_position in _dict_or_empty(account_state.get("positions")).items():
+            position = _dict_or_empty(raw_position)
+            if not selected_seat_id:
+                positions[str(symbol)] = float(_float_or_none(position.get("shares")) or 0.0)
+                continue
+            seat_holdings = [
+                _dict_or_empty(item)
+                for item in _list_or_empty(position.get("seat_holdings"))
+                if isinstance(item, Mapping)
+            ]
+            if not seat_holdings and float(_float_or_none(position.get("shares")) or 0.0) > 0.0:
+                raise ValueError(
+                    f"evaluation_seat_position_ownership_missing:{selected_seat_id}:{symbol}"
+                )
+            seat_quantity = sum(
+                float(_float_or_none(item.get("shares_total")) or 0.0)
+                for item in seat_holdings
+                if str(item.get("seat_id") or item.get("owner_trader") or "").strip()
+                == selected_seat_id
+            )
+            positions[str(symbol)] = float(max(0.0, seat_quantity))
 
         close_value = 0.0
         position_snapshot: dict[str, float] = {}
@@ -1446,6 +1487,9 @@ def _build_official_order_based_paper_replay(
         "blocked_order_count": int(len(blocked_orders)),
         "blocked_orders": list(blocked_orders[:20]),
         "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+        "capital_scope": "named_seat" if selected_seat_id else "team_account",
+        "evaluation_seat_id": selected_seat_id or None,
+        "evaluation_initial_capital": float(evaluation_initial_capital),
     }
 
 

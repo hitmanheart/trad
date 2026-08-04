@@ -11,14 +11,22 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import time
 import uuid
 from collections.abc import Mapping, MutableMapping
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+from share.contracts.model_version_contracts import (
+    POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+    POLICY_RAW_EQUAL_SEAT_TOTAL_CAPITAL,
+    STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
+)
 from zinfra.utils.process_lock import try_acquire_process_lock
+from zservices.data.trad_data_snapshot_runtime import hold_unified_snapshot_read_lease
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.production_aligned_replay_account_timeline import (
     append_prior_plan_fills_and_build_next_account_config,
@@ -1277,6 +1285,9 @@ def build_request_fingerprint(
             request_payload.get("selector_snapshot_content_digest") or ""
         ),
         "account_seed_content_digest": str(request_payload.get("account_seed_content_digest") or ""),
+        "account_seed_contract_version": str(
+            request_payload.get("account_seed_contract_version") or ""
+        ),
         "evaluation_target_source": str(request_payload.get("evaluation_target_source") or ""),
     }
     incumbents_digest = None
@@ -1408,6 +1419,56 @@ def _build_frozen_replay_input_digests(
     }
 
 
+def _validate_policy_raw_equal_seat_account_seed(*, account_snapshot_root: Path) -> JsonDict:
+    """Validate the fixed-capital research seed used by policy RAW promotion."""
+    history_root = _resolve_account_snapshot_history_dir(
+        account_snapshot_root=account_snapshot_root
+    )
+    expected_seats = tuple(
+        str(item) for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES if str(item)
+    )
+    expected_per_seat = POLICY_RAW_EQUAL_SEAT_TOTAL_CAPITAL / float(len(expected_seats))
+    files = sorted(history_root.glob("*_account_snapshot.json"))
+    issues: list[str] = []
+    if not expected_seats:
+        issues.append("formal_trader_types_missing")
+    if not files:
+        issues.append("account_seed_snapshots_missing")
+
+    for path in files:
+        try:
+            payload = _read_json_dict(path)
+            seat_cash = _dict_or_empty(payload.get("seat_cash_by_id"))
+            if set(seat_cash) != set(expected_seats):
+                issues.append(f"seat_identity_mismatch:{path.name}")
+                continue
+            for seat_id in expected_seats:
+                value = _float_or_none(seat_cash.get(seat_id))
+                if value is None or abs(value - expected_per_seat) > 1e-6:
+                    issues.append(f"seat_initial_capital_mismatch:{path.name}:{seat_id}")
+            cash = _float_or_none(payload.get("cash"))
+            if cash is None or abs(cash - POLICY_RAW_EQUAL_SEAT_TOTAL_CAPITAL) > 1e-6:
+                issues.append(f"team_initial_capital_mismatch:{path.name}")
+            if _dict_or_empty(payload.get("positions")):
+                issues.append(f"seed_positions_not_empty:{path.name}")
+        except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+            issues.append(f"account_seed_read_error:{path.name}:{type(exc).__name__}")
+
+    unique_issues = list(dict.fromkeys(issues))
+    return {
+        "status": "ok" if not unique_issues else "error",
+        "reason": "ok" if not unique_issues else str(unique_issues[0]),
+        "contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+        "account_snapshot_root": str(account_snapshot_root).replace("\\", "/"),
+        "snapshot_count": int(len(files)),
+        "total_initial_capital": float(POLICY_RAW_EQUAL_SEAT_TOTAL_CAPITAL),
+        "per_seat_initial_capital": float(expected_per_seat),
+        "seat_ids": list(expected_seats),
+        "issues": unique_issues,
+        "facts_only": True,
+    }
+
+
 def build_plan_inputs_for_snapshot(
     snapshot_path: Path,
     trader_types: list[str],
@@ -1425,7 +1486,13 @@ def build_plan_inputs_for_snapshot(
         payload["research_experiment_flags"] = {
             str(key): value for key, value in research_experiment_flags.items()
         }
-    return {str(trader_type): dict(payload) for trader_type in trader_types}
+    out = {str(trader_type): dict(payload) for trader_type in trader_types}
+    if isinstance(research_experiment_flags, Mapping) and research_experiment_flags:
+        # RL serving reads shared research semantics from the default plan context.
+        out.setdefault("default", {})["research_experiment_flags"] = {
+            str(key): value for key, value in research_experiment_flags.items()
+        }
+    return out
 
 
 def _resolve_accounting_dir(*, account_snapshot_root: Path | None = None) -> Path:
@@ -2215,6 +2282,21 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
     )
     request_payload["account_seed_content_digest"] = str(account_seed_digest.get("content_digest") or "")
     results_payload["frozen_replay_input_digests"] = dict(frozen_input_digests)
+    if evaluation_target_source == "policy_raw_seat_local":
+        account_seed_contract = _validate_policy_raw_equal_seat_account_seed(
+            account_snapshot_root=Path(str(request.account_snapshot_root))
+        )
+        results_payload["policy_raw_equal_seat_account_contract"] = dict(
+            account_seed_contract
+        )
+        request_payload["account_seed_contract_version"] = str(
+            account_seed_contract.get("contract_version") or ""
+        )
+        if str(account_seed_contract.get("status") or "") != "ok":
+            out["status"] = "error"
+            out["reason"] = "policy_raw_equal_seat_account_seed_invalid"
+            _write_report_artifacts(report=out, request=request)
+            return out
 
     request_fingerprint = build_request_fingerprint(
         request_payload={
@@ -2226,6 +2308,9 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             "trader_rl_serving_registry_override_digest": trader_rl_serving_registry_override_digest,
             "selector_snapshot_content_digest": request_payload["selector_snapshot_content_digest"],
             "account_seed_content_digest": request_payload["account_seed_content_digest"],
+            "account_seed_contract_version": str(
+                request_payload.get("account_seed_contract_version") or ""
+            ),
         },
         current_incumbents_snapshot=current_incumbents_snapshot,
     )
@@ -2858,7 +2943,16 @@ def generate_production_aligned_replay_report(**kwargs: object) -> JsonDict:
         trace_id=_kwargs_str(kwargs, "trace_id"),
         parent_trace_id=_kwargs_str(kwargs, "parent_trace_id"),
     )
-    return run_production_aligned_replay(request)
+    is_snapshot_reader = str(os.environ.get("SCHEDULER_EXECUTION_LANE") or "").strip() == "research_iofast"
+    lease = (
+        hold_unified_snapshot_read_lease(
+            purpose=f"production_aligned_replay__{request.runtime_channel}"
+        )
+        if is_snapshot_reader
+        else nullcontext()
+    )
+    with lease:
+        return run_production_aligned_replay(request)
 
 
 __all__ = [

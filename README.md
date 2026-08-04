@@ -273,7 +273,7 @@
     - 红线：metadata 修复只能修复/重建索引或做 facts-only 校验，不能补写 raw 数据、改变下载 Core 行为、绕过 SSOT 路径，或把旧扫描器静默恢复成 fallback。
 - 周末/证据链产物（scheduled-only/手动触发；未运行时可能不存在）
   - 离线评估/对照/晋升证据（facts-only）
-    - 当前冠军 fair25d：由 `production_aligned_replay_runtime__research_current_incumbents_fair25d_*.json` 精确指向隔离 replay 与 `offline_eval_reports/*`。消费者必须通过统一解析器校验 `formal-current + current incumbents + 25d + equal_seat + 20万连续账户`，不得按文件名或 mtime 直接挑报告。
+    - 当前冠军模型能力 fair25d：由 `production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*.json` 精确指向隔离 policy RAW replay 与 `offline_eval_reports/*`；`research_current_incumbents_fair25d_*` formal-current 通道只用于下游兑现归因和未来资金公式研究，当前生产固定等权，不消费其动态权重。消费者必须通过统一解析器显式指定 `evaluation_target_source`，并校验 current incumbents、连续 25d、equal-seat、20 万连续账户和请求指纹，不得按文件名或 mtime 直接挑报告，也不得省略 RAW/formal 限定混称“当前冠军 fair25d”。
     - 历史生产计划执行复盘：只允许人工显式运行，不设默认 latest/history 或周期任务；它不进入冠军、资金、席位、RL、UI 当前表现或晋级链。
     - `runtime_data/trade_gate_offline_compare_last.json`（+ history）
     - `runtime_data/promotion_evidence_last.json`（+ history）
@@ -285,7 +285,7 @@
       - 批量入口：`python tools/submit_trading_policy_tuning_batch_request.py --window-ends-file runtime_data/window_ends_position_sizing_last12.txt`
   - MarketEnv->Trader 权重影响策略（已退役）
     - producer 已删除；`runtime_data/market_env_trader_weight_policy_last.json` / history 若仍存在，只是本地陈旧遗留，不再维护、不再备份、不再作为当前证据输入。
-    - Team Gate/trader 资金或机会分配只读取已校验的 current-incumbents fair25d / arbitration weights。
+    - Team Gate/trader 当前固定四席等权融合。生产资金按当前总净值给四席各 `25%` 资本份额，在 `90%` 总敞口上限下形成每席 `22.5%` 最大股票敞口；共享现金按“敞口目标减当前市值”的缺口分配，超配不强卖、无机会不挪给其他席。current-incumbents fair25d 只用于 RAW 能力读板、formal 下游诊断和未来动态公式研究，不直接改变生产资金。
   - 旧校准 / Bayes 层（已退出正式 SSOT）
     - 不再维护全局 calibration、posterior、policy latest/history，也不再由 scheduler 或评审包默认读取。
     - 算法仅供显式隔离 compare；任何研究产物必须放入对应 run 根目录。

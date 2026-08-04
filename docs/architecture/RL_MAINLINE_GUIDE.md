@@ -19,7 +19,7 @@
 - 当前正式生产接管：第二阶段默认由 `RL incumbent basket serving` 生成 4 个 trader 的正式建议；第一阶段 learning-fields 继续优先接管已持仓调仓动作。
 - 当前模型能力验收链：`formal training -> paired policy RAW fair25d -> 双 seed 共识 -> registry`。formal/downstream 回放另行检查生产接线安全和量化下游损耗，不参与模型强弱裁决。
 - challenger 训练日期与 fair25d 窗口重叠只标记为过拟合风险诊断，不再阻断 RAW 胜者晋级；窗口、selector、账户、模型身份或 RAW 决策轨迹缺失仍必须拒绝报告。
-- formal-current 订单回放只接受 `execution_semantics=named_seat_t1_open_paper_venue_v1`：canonical order 的计划 `price` 仅用于 T 日估算数量，T+1 fill 必须由真实 open 和 `PaperTradingVenue` 生成。它用于 current-incumbents 读板、生产资金权重、执行安全和下游归因，不替代 paired policy RAW 模型晋级证据。
+- formal-current 订单回放只接受 `execution_semantics=named_seat_t1_open_paper_venue_v1`：canonical order 的计划 `price` 仅用于 T 日估算数量，T+1 fill 必须由真实 open 和 `PaperTradingVenue` 生成。它用于执行安全、下游归因和未来资金公式研究，不得显示为当前冠军模型能力，也不驱动当前生产固定等权；current-incumbents 模型能力读板使用同源 `policy_raw_seat_local`，challenger 晋级仍只认 run 内 paired policy RAW 证据。
 - 当前正式 `model_gate` 入口仍在 `zservices/training/rl_training_runtime_promotion.py`，默认 `model_gate_version=rl_model_gate_v2`；自 `2026-05-26` 起，该实现已吸收 `V3-card-1`：
   - trader-aware `window_score_ranges`
   - `max_drawdown / win_rate / RAR / turnover_cost` 也按 trader `primary window` 读取

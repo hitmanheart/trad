@@ -37,6 +37,8 @@ def test_run_production_aligned_replay_forwards_research_override_paths(monkeypa
             "runtime_data/tmp/pre_pollution_registry.json",
             "--trajectory-output-dir",
             "runtime_data/research/demo/trajectories",
+            "--evaluation-target-source",
+            "policy_raw_seat_local",
         ],
     )
 
@@ -50,6 +52,7 @@ def test_run_production_aligned_replay_forwards_research_override_paths(monkeypa
     assert captured["current_incumbents_snapshot_override_path"] == "runtime_data/tmp/pre_pollution_snapshot.json"
     assert captured["trader_rl_serving_registry_override_path"] == "runtime_data/tmp/pre_pollution_registry.json"
     assert captured["trajectory_output_dir"] == "runtime_data/research/demo/trajectories"
+    assert captured["evaluation_target_source"] == "policy_raw_seat_local"
 
 
 def test_run_production_aligned_replay_defaults_account_snapshot_root_to_empty(monkeypatch) -> None:
@@ -79,3 +82,4 @@ def test_run_production_aligned_replay_defaults_account_snapshot_root_to_empty(m
     assert captured["bootstrapped"] is True
     assert captured["account_snapshot_root"] == ""
     assert captured["trajectory_output_dir"] == ""
+    assert captured["evaluation_target_source"] == "formal_current"

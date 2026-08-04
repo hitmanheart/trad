@@ -9,6 +9,9 @@ from __future__ import annotations
 import pytest
 
 # ruff: noqa: F403,F405
+from share.contracts.model_version_contracts import (
+    POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+)
 from tests.zservices.rl_training_runtime_test_support import *
 from tests.zservices.training import test_rl_training_runtime as main_tests
 from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
@@ -44,6 +47,7 @@ def _policy_raw_compare(
         "compare_window_start": "2026-06-11",
         "compare_window_end": "2026-07-16",
         "account_seed_content_digest": account_seed_content_digest,
+        "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
         "selector_snapshot_content_digest": selector_snapshot_content_digest,
     }
 

@@ -104,6 +104,8 @@ class SeatLedgerService:
     def build_from_snapshot(self, *, as_of_date: str, snapshot: Mapping[str, object]) -> JsonDict:
         cash = _to_float(snapshot.get("cash"))
         positions_raw = _as_dict(snapshot.get("positions"))
+        snapshot_evidence = _as_dict(snapshot.get("evidence"))
+        prices_used = _as_dict(snapshot_evidence.get("prices_used"))
         seat_cash_by_id = _as_dict(snapshot.get("seat_cash_by_id"))
         seat_reserved_cash_by_id = _as_dict(snapshot.get("seat_reserved_cash_by_id"))
         seat_deployable_cash_by_id = _as_dict(snapshot.get("seat_deployable_cash_by_id"))
@@ -113,6 +115,7 @@ class SeatLedgerService:
 
         for sym, row in positions_raw.items():
             symbol = str(sym)
+            last_price = _to_float(prices_used.get(symbol), 0.0)
             for holding in self._expand_position_holding_rows(symbol=symbol, row=row):
                 seat_id = str(holding.get("seat_id") or LEGACY_UNASSIGNED_SEAT)
                 owner_trader = str(holding.get("owner_trader") or seat_id)
@@ -150,6 +153,14 @@ class SeatLedgerService:
                     _to_float(pos_row.get("locked_shares_today")) + locked_shares_today
                 )
                 pos_row["avg_cost"] = float(weighted_cost / new_total_shares) if new_total_shares > 0 else 0.0
+                if last_price > 0.0:
+                    pos_row["last_price"] = float(last_price)
+                    pos_row["market_value"] = float(new_total_shares * last_price)
+                    pos_row["market_value_status"] = "ok"
+                else:
+                    pos_row["last_price"] = None
+                    pos_row["market_value"] = None
+                    pos_row["market_value_status"] = "missing_price"
                 purchase_lots = holding.get("purchase_lots")
                 if isinstance(purchase_lots, list) and purchase_lots:
                     existing_lots = _as_list(pos_row.get("purchase_lots"))
@@ -176,6 +187,8 @@ class SeatLedgerService:
                     "shares_total": float(_to_float(pos_row.get("shares_total"))),
                     "sellable_shares": float(_to_float(pos_row.get("sellable_shares"))),
                     "locked_shares_today": float(_to_float(pos_row.get("locked_shares_today"))),
+                    "market_value": pos_row.get("market_value"),
+                    "market_value_status": pos_row.get("market_value_status"),
                 }
 
         all_cash_seats = {str(k) for k in seat_cash_by_id.keys()} | {str(k) for k in seat_reserved_cash_by_id.keys()} | {str(k) for k in seat_deployable_cash_by_id.keys()}
@@ -202,6 +215,23 @@ class SeatLedgerService:
                 seat_row["deployable_cash"] = float(_to_float(seat_row.get("cash")) - _to_float(seat_row.get("reserved_cash")))
             if _to_float(seat_row.get("deployable_cash")) < 0.0:
                 seat_row["deployable_cash"] = 0.0
+            seat_positions = _as_dict(seat_row.get("positions"))
+            position_market_value = 0.0
+            missing_market_value_symbols: list[str] = []
+            for symbol, position_row in seat_positions.items():
+                position = _as_dict(position_row)
+                value = position.get("market_value")
+                if not isinstance(value, (int, float)) or float(value) < 0.0:
+                    missing_market_value_symbols.append(str(symbol))
+                    continue
+                position_market_value += float(value)
+            seat_row["position_market_value"] = (
+                float(position_market_value) if not missing_market_value_symbols else None
+            )
+            seat_row["position_market_value_status"] = (
+                "ok" if not missing_market_value_symbols else "missing_price"
+            )
+            seat_row["position_market_value_missing_symbols"] = missing_market_value_symbols
 
         for seat_id in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
             seat_id_s = str(seat_id or "").strip()

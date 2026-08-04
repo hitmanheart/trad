@@ -113,8 +113,7 @@ def _apply_research_business_result_status(task: DataUpdateTask) -> None:
     generated = bool(result.get("generated"))
     skipped = bool(result.get("skipped"))
     accepted_skip_reasons = {
-        "production_fair25d_current_enough",
-        "research_current_incumbents_fair25d_current_enough",
+        "research_current_incumbents_policy_raw_fair25d_current_enough",
     }
     if (generated and status in {"ok", "success"}) or (
         skipped and reason in accepted_skip_reasons

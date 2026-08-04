@@ -398,6 +398,50 @@ def test_frozen_account_digest_ignores_only_run_local_ledger_path(tmp_path: Path
     assert first_digest["content_digest"] != changed_digest["content_digest"]
 
 
+def test_policy_raw_equal_seat_account_seed_requires_four_full_50k_sleeves(
+    tmp_path: Path,
+) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    account_root = tmp_path / "research_account"
+    history_root = account_root / "account_snapshot_history"
+    history_root.mkdir(parents=True)
+
+    def _write_seed(*, per_seat_cash: float) -> None:
+        (history_root / "2026-07-01_account_snapshot.json").write_text(
+            json.dumps(
+                {
+                    "as_of_date": "2026-07-01",
+                    "cash": 200000.0,
+                    "positions": {},
+                    "seat_cash_by_id": {
+                        "stable": per_seat_cash,
+                        "trend": per_seat_cash,
+                        "opportunistic": per_seat_cash,
+                        "explorer": per_seat_cash,
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    _write_seed(per_seat_cash=45000.0)
+    invalid = svc._validate_policy_raw_equal_seat_account_seed(
+        account_snapshot_root=account_root
+    )
+    assert invalid["status"] == "error"
+    assert str(invalid["reason"]).startswith("seat_initial_capital_mismatch")
+
+    _write_seed(per_seat_cash=50000.0)
+    valid = svc._validate_policy_raw_equal_seat_account_seed(
+        account_snapshot_root=account_root
+    )
+    assert valid["status"] == "ok"
+    assert valid["contract_version"] == svc.POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
+    assert valid["total_initial_capital"] == pytest.approx(200000.0)
+    assert valid["per_seat_initial_capital"] == pytest.approx(50000.0)
+
+
 def test_replay_summary_does_not_infer_valid_decisions_from_non_hold_activity() -> None:
     import zservices.trading.production_aligned_replay_service as svc
 
@@ -2455,3 +2499,33 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_supports_
     assert account_config["positions_schema_version"] == "account_positions_v1"
     assert float(account_config["available_cash"]) == 76000.0
     assert account_config["positions"]["000001.SZ"]["shares"] == 800.0
+
+
+def test_generate_report_holds_snapshot_lease_in_iofast(monkeypatch: pytest.MonkeyPatch) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    events: list[str] = []
+
+    class _Lease:
+        def __enter__(self) -> None:
+            events.append("lease_enter")
+
+        def __exit__(self, *_args: object) -> None:
+            events.append("lease_exit")
+
+    def _run(_request: svc.ProductionAlignedReplayRequest) -> dict[str, object]:
+        events.append("run")
+        return {"status": "ok"}
+
+    monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
+    monkeypatch.setattr(svc, "run_production_aligned_replay", _run)
+    monkeypatch.setattr(svc, "hold_unified_snapshot_read_lease", lambda **_kwargs: _Lease())
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-06",
+        runtime_channel="research_unit",
+    )
+
+    assert report["status"] == "ok"
+    assert events == ["lease_enter", "run", "lease_exit"]
