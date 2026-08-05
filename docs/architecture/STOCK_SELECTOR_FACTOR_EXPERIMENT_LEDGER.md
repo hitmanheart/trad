@@ -127,6 +127,10 @@
   - 唯一变量：候选生成中的 `return_20d` 与 `volatility_20d` 权重均由正式值改为 `0`；LGBM、特征集、冻结日期和其余候选规则不变。
   - 证据：以 `2026-07-24` 当前 LGBM、同一 `2026-06-18` 至 `2026-07-16` 的 20 个成熟信号日、相同 25 个候选容量重放。Top10 5 日后验由 current 的 `+4.69% / 59.8%`（平均收益/正收益率）降至 `-3.07% / 36.5%`；10 日为 `-9.79% / 26.7%`，20 日为 `-27.01% / 6.0%`，尾部回撤同步恶化。
   - 当前状态：`rejected_same_window_selector_quality`。不得进入 fair25d、RL challenger 或正式 `current`；除非提出新的、不同于"同时移除短期动量和波动约束"的机制性假设，不得重复该 preset。
+- `research_trend_selector_capacity_200_vs_400_20260805`
+  - 类型：`trend` selector 输出容量 research-only 对照；固定同一 selector/RL 冠军、8槽、20万元 equal-seat 账户、费用和 policy RAW 执行，只将 selector 输出上限由正式 `200` 放宽到 `400`。
+  - 双窗证据：当前窗 `2026-07-01` 至 `2026-08-04` 的 cap200/cap400 RAW 收益为 `-9.03%/-5.63%`、MDD 为 `-17.13%/-11.83%`，cap400 改善约 `+3.40pct`；独立上一窗 `2026-05-25` 至 `2026-06-29` 的 RAW 收益为 `+4.36%/-3.07%`、MDD 为 `-16.45%/-9.54%`，cap400 反而落后约 `-7.43pct`。两窗 Top20、8槽和 RL 正目标成员的日均 Jaccard 仅约 `0.29~0.36 / 0.22~0.24 / 0.14~0.15`，说明放宽容量引起大范围成员与动态路径变化，当前窗改善不具备跨窗稳定性。
+  - 当前状态：`rejected_cross_window_direction_reversal`。保持正式 `trend=200`，不 adopt、不据此训练 RL、不原样重跑；只有新机制假设能够解释成员路径为何会稳定改善时才允许重新立题。
 - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`
 - 当前正式矩阵：`runtime_data/stock_selector_factor_matrix.json`
 - 当前正式版本读法：以 registry 的 `current` 和 metadata 为准，不以旧 manifest 文件存在状态为准。
@@ -153,6 +157,7 @@
 | `selector_explorer_repair_max20_confirmation_v1` | `explorer` 完整移除60日标签语义 | `rejected_same_window_selector_quality_and_opportunity` | 四折 OOS 小幅正向，但当前 Top10、selector H5 边界与 RL 可达边界均明显变弱；formal 正收益来自极低暴露，不 adopt、不启动 RL、不原样重跑 |
 | `cg_explorer_volatility_cap_035_research_20260801` | `explorer` 候选池20日波动率上限 `0.055 -> 0.035` | `targeted_adopted_20260802` | 结构字段退役后的同源 Top8 与 formal 25d 复验仍胜出；只更新 explorer CandidateGeneration current，不改 selector/RL |
 | `cg_opportunistic_lowvol_momentum_research_20260726` | `opportunistic` 同时移除 `return_20d / volatility_20d` 候选权重 | `rejected_same_window_selector_quality` | 同窗 Top10 5d `+4.69% -> -3.07%`，10d/20d 和尾部也变差；不 adopt、不跑 fair25d/RL |
+| `research_trend_selector_capacity_200_vs_400_20260805` | `trend` selector 输出上限 `200 -> 400` | `rejected_cross_window_direction_reversal` | 当前窗改善 `+3.40pct`，上一独立窗恶化 `-7.43pct`；保持正式 `200`，不 adopt、不训练 RL、不原样重跑 |
 | `research_opportunistic_selector_td42_vs_nodecay_20260804T2129` | `opportunistic` 42日时间衰减对关闭衰减 | `mixed_keep_formal_no_positive_claim` | 四折 Top20 H5 平均改善 `+1.71pct`，但仅2胜2负且最新折退化 `-3.09pct`；不据此改正式42日配置，也不得宣称时间衰减已形成稳定增益或据此启动 RL |
 | `research_opportunistic_selector_marketstate_vs_off_20260804T2200` | `opportunistic` `market_state_soft_v1` 对关闭市场状态权重 | `positive_keep_formal` | 同窗四折 Top20 H5 平均收益及候选池超额均改善 `+2.30pct`，3胜1负、最新折 `+1.05pct`；保留当前正式市场状态权重，不新增配方、不单独触发 RL |
 | `pair_20260423_selector_stable_compounding_quality_floor_v1_priority_repair` | `stable` 多周期复利收益地板标签 | `per_trader_label_version` | 历史正向；当前正式 stable 已由 S7 替换 |
@@ -187,6 +192,7 @@
   - `selector_opportunistic_executable_quality_breakout_v1`
   - `selector_opportunistic_front_row_drawdown_guard_v1`
   - `cg_opportunistic_lowvol_momentum_research_20260726`：不得以同时清零 `return_20d / volatility_20d` 权重的方式重复
+  - `research_trend_selector_capacity_200_vs_400_20260805`：不得把 selector 输出上限从 `200` 放宽到 `400` 原样重跑或据此启动 RL；双窗方向相反且成员路径大幅变化
   - `selector_stable_compounding_consistency_v1`
   - `selector_stable_drawdown_aware_compounding_quality_v2`
   - `selector_stable_short_mid_confirmation_floor_v1`

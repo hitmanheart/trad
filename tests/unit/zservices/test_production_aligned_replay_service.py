@@ -665,6 +665,98 @@ def test_current_incumbents_plan_alignment_requires_frozen_selector_and_rl_ident
     assert qualified["can_be_used_for_replace_decision"] is False
 
 
+def test_stock_selector_snapshot_wires_per_trader_model_paths_into_plan_alignment(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    model_path = tmp_path / "trend.pkl"
+    model_path.write_bytes(b"model")
+    manifest_path = tmp_path / "selector_manifest.json"
+    manifest_path.write_text("{}", encoding="utf-8")
+
+    class _Registry:
+        def get_current(self, env_tag: str) -> dict[str, object]:
+            assert env_tag == "global"
+            return {
+                "version_id": "aggregate-current",
+                "config": {"lgbm_ranker_model_paths": {"trend": model_path.as_posix()}},
+                "metadata": {"manifest_path": manifest_path.as_posix()},
+            }
+
+    monkeypatch.setattr(
+        svc,
+        "get_stock_selector_config_registry",
+        lambda *, bootstrap: _Registry(),
+    )
+    selector_snapshot = svc._build_stock_selector_snapshot()
+    assert selector_snapshot["model_paths"] == {"trend": model_path.as_posix()}
+    assert selector_snapshot["model_path_by_trader"] == {"trend": model_path.as_posix()}
+
+    day = "2026-01-05"
+    frozen_selector_path = tmp_path / "frozen_selector.json"
+    frozen_selector_path.write_text(
+        json.dumps(
+            {
+                "stock_selection_by_trader": {
+                    "trend": {"diagnostics": {"model_path": model_path.as_posix()}}
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    plan_root = tmp_path / "plans"
+    plan_path = plan_root / day / "trading_plan_trend.json"
+    plan_path.parent.mkdir(parents=True)
+    plan_path.write_text(
+        json.dumps(
+            {
+                "plan_metadata": {
+                    "stock_selection": {
+                        "stock_selector_version_id": "older-aggregate-version",
+                        "snapshot_path": frozen_selector_path.as_posix(),
+                    },
+                    "rl_runtime": {
+                        "incumbents_by_trader": {
+                            "trend": {
+                                "artifact_id": "trend-artifact",
+                                "run_id": "trend-run",
+                                "manifest_path": "/app/trend/manifest.json",
+                                "signature_digest": "trend-signature",
+                            }
+                        }
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    alignment = svc._build_current_incumbents_plan_alignment(
+        plan_root=plan_root,
+        trading_days=[day],
+        trader_types=["trend"],
+        current_incumbents_snapshot={
+            "stock_selector": selector_snapshot,
+            "rl_incumbents": {
+                "identity_contract_version": "rl_incumbent_identity_v1",
+                "by_trader": {
+                    "trend": {
+                        "artifact_id": "trend-artifact",
+                        "run_id": "trend-run",
+                        "manifest_path": "/app/trend/manifest.json",
+                        "signature_digest": "trend-signature",
+                    }
+                },
+            },
+        },
+    )
+    assert alignment["status"] == "ok"
+    assert alignment["by_trader"]["trend"]["expected_stock_selector_model_path"] == (
+        model_path.as_posix()
+    )
+
+
 def test_effective_25d_evidence_blocks_fair25d_replace_when_any_trader_is_insufficient() -> None:
     import zservices.trading.production_aligned_replay_service as svc
 
@@ -1404,6 +1496,41 @@ def test_load_current_incumbents_snapshot_override_accepts_completed_replay_arti
     assert loaded == snapshot
     assert diagnostic["status"] == "loaded"
     assert diagnostic["snapshot_source"] == "replay_results"
+
+
+def test_load_current_incumbents_snapshot_override_rejects_selector_model_path_alias_conflict(
+    tmp_path: Path,
+) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    replay_path = tmp_path / "conflicting_replay.json"
+    replay_path.write_text(
+        json.dumps(
+            {
+                "results": {
+                    "current_incumbents_snapshot": {
+                        "stock_selector": {
+                            "model_paths": {"trend": "/app/models/trend-a.pkl"},
+                            "model_path_by_trader": {
+                                "trend": "/app/models/trend-b.pkl"
+                            },
+                        },
+                        "rl_incumbents": {"status": "ok", "by_trader": {}},
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="current_incumbents_snapshot_override_selector_model_path_alias_conflict",
+    ):
+        svc._load_current_incumbents_snapshot_override(
+            override_path=str(replay_path),
+            runtime_channel="research_selector_ab",
+        )
 
 
 def test_production_aligned_replay_blocks_trading_policy_override_on_official_channel(tmp_path: Path) -> None:

@@ -874,6 +874,7 @@ def _build_stock_selector_snapshot() -> JsonDict:
         "feature_set_version": str(metadata.get("feature_set_version") or ""),
         "training_profile_id": str(metadata.get("training_profile_id") or ""),
         "model_paths": existing_model_paths,
+        "model_path_by_trader": existing_model_paths,
         "missing_model_paths": missing_model_paths,
         "facts_only": True,
     }
@@ -1190,6 +1191,27 @@ def _load_current_incumbents_snapshot_override(
             snapshot = payload
     if not isinstance(snapshot, dict) or not snapshot:
         raise ValueError(f"invalid_current_incumbents_snapshot_override_path:{path_text}")
+    stock_selector = _dict_value_or_empty(snapshot, "stock_selector")
+    model_paths = {
+        str(trader_type): str(model_path or "").strip().replace("\\", "/")
+        for trader_type, model_path in _dict_value_or_empty(
+            stock_selector,
+            "model_paths",
+        ).items()
+        if str(model_path or "").strip()
+    }
+    model_path_by_trader = {
+        str(trader_type): str(model_path or "").strip().replace("\\", "/")
+        for trader_type, model_path in _dict_value_or_empty(
+            stock_selector,
+            "model_path_by_trader",
+        ).items()
+        if str(model_path or "").strip()
+    }
+    if model_paths and model_path_by_trader and model_paths != model_path_by_trader:
+        raise ValueError(
+            "current_incumbents_snapshot_override_selector_model_path_alias_conflict"
+        )
     digest = hashlib.sha256(
         json.dumps(snapshot, ensure_ascii=False, sort_keys=True).encode("utf-8")
     ).hexdigest()[:16]
