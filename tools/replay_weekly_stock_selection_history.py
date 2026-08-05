@@ -65,6 +65,11 @@ def main() -> int:
     ap.add_argument("--snapshot-out-dir", default="runtime_data/stock_selection_history", help="快照输出目录；research manifest 必须显式传隔离目录")
     ap.add_argument("--selector-manifest-path", default="", help="research-only 冻结 LGBM manifest；不得替换正式 registry")
     ap.add_argument("--candidate-generation-config-path", default="", help="research-only 候选配置 JSON；必须输出到隔离目录")
+    ap.add_argument(
+        "--max-candidates-by-trader-json",
+        default="",
+        help='research-only 候选上限 JSON，例如 {"trend":400}；仅允许 research-compare 隔离输出',
+    )
     ap.add_argument("--dry-run", action="store_true", help="Only print weekly window_ends; do not write")
     ap.add_argument(
         "--alignment-mode",
@@ -123,6 +128,7 @@ def main() -> int:
     manifest_path = Path(manifest_raw) if manifest_raw else None
     snapshot_out_dir = Path(str(args.snapshot_out_dir or "").strip())
     candidate_generation_config_override: dict[str, object] | None = None
+    max_candidates_by_trader: dict[str, int] | None = None
     candidate_config_raw = str(args.candidate_generation_config_path or "").strip()
     if candidate_config_raw:
         candidate_config_path = Path(candidate_config_raw)
@@ -135,6 +141,35 @@ def main() -> int:
         if not isinstance(candidate_payload, dict) or not str(candidate_payload.get("config_version_id") or "").strip():
             raise SystemExit("research_candidate_generation_config_requires_version_id")
         candidate_generation_config_override = dict(candidate_payload)
+    raw_candidate_limits = str(args.max_candidates_by_trader_json or "").strip()
+    if raw_candidate_limits:
+        if (
+            snapshot_out_dir == Path("runtime_data/stock_selection_history")
+            or str(args.alignment_mode) != "research-compare"
+        ):
+            raise SystemExit(
+                "research_candidate_limits_require_research_compare_and_isolated_snapshot_out_dir"
+            )
+        try:
+            parsed_candidate_limits = json.loads(raw_candidate_limits)
+        except json.JSONDecodeError as exc:
+            raise SystemExit(f"research_candidate_limits_invalid_json:{exc}") from exc
+        allowed_traders = {"stable", "trend", "opportunistic", "explorer"}
+        if not isinstance(parsed_candidate_limits, dict) or not parsed_candidate_limits:
+            raise SystemExit("research_candidate_limits_require_nonempty_object")
+        normalized_limits: dict[str, int] = {}
+        for raw_trader, raw_limit in parsed_candidate_limits.items():
+            trader = str(raw_trader).strip().lower()
+            if trader not in allowed_traders or isinstance(raw_limit, bool):
+                raise SystemExit(f"research_candidate_limit_invalid:{trader or 'unknown'}")
+            try:
+                limit = int(raw_limit)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise SystemExit(f"research_candidate_limit_invalid:{trader}") from exc
+            if limit <= 0 or limit > 1200:
+                raise SystemExit(f"research_candidate_limit_invalid:{trader}")
+            normalized_limits[trader] = int(limit)
+        max_candidates_by_trader = normalized_limits
     if manifest_path is not None:
         if not manifest_path.exists() or snapshot_out_dir == Path("runtime_data/stock_selection_history"):
             raise SystemExit("research_selector_manifest_requires_existing_manifest_and_isolated_snapshot_out_dir")
@@ -170,6 +205,7 @@ def main() -> int:
         selector_config_override=selector_config_override,
         selector_version_id_override=selector_version_id_override or None,
         candidate_generation_config_override=candidate_generation_config_override,
+        max_candidates_by_trader=max_candidates_by_trader,
     )
     ok = bool(res.get("success", False))
     failed = int(res.get("failed_days") or 0)
@@ -182,6 +218,7 @@ def main() -> int:
         "success": bool(ok),
         "failed_days": int(failed),
         "written_sl": written.get("sl"),
+        "max_candidates_by_trader": dict(max_candidates_by_trader or {}),
     }
     print("replay_done " + json.dumps(summary, ensure_ascii=False, sort_keys=True))
     if ok and failed == 0 and manifest_path is not None and selector_version_id_override:

@@ -1265,7 +1265,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                         updated += 1
                         continue
 
-            if target_path.exists():
+            if target_path.exists() and target_path.stat().st_size > 0:
                 existing = pd.read_csv(target_path)
             else:
                 existing = pd.DataFrame()
@@ -1450,7 +1450,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 target_path = self.data_root / target_rel_path
                 target_path.parent.mkdir(parents=True, exist_ok=True)
 
-                if target_path.exists():
+                if target_path.exists() and target_path.stat().st_size > 0:
                     existing = pd.read_csv(target_path)
                 else:
                     existing = pd.DataFrame()

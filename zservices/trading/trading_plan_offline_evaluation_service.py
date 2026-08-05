@@ -1299,6 +1299,7 @@ def _build_official_order_based_paper_replay(
     commission: float,
     slippage: float,
     evaluation_seat_id: str = "",
+    required_preroll_plan_day: str = "",
 ) -> JsonDict:
     try:
         from zservices.accounting.account_snapshot_service import _build_reset_formal_seat_cash_seed
@@ -1339,6 +1340,9 @@ def _build_official_order_based_paper_replay(
             "blocked_order_count": 0,
             "blocked_orders": [],
         }
+    # The first evaluation day is part of fair25d, so its PnL starts from the
+    # pre-window seat capital rather than from that day's closing value.
+    prev_value = float(evaluation_initial_capital)
     account_state: JsonDict = {
         "as_of_date": str(days[0]) if days else "",
         "seat_cash_by_id": dict(seat_cash_by_id),
@@ -1358,6 +1362,18 @@ def _build_official_order_based_paper_replay(
             "blocked_order_count": 0,
             "blocked_orders": [],
         }
+
+    required_preroll = str(required_preroll_plan_day or "").strip()
+    if required_preroll:
+        first_execution_day = str(days[0])
+        first_execution_meta = _dict_or_empty(execution_meta_by_date.get(first_execution_day))
+        actual_preroll = str(first_execution_meta.get("plan_day") or "").strip()
+        if actual_preroll != required_preroll:
+            raise ValueError(
+                "order_replay_preroll_mismatch:"
+                f"expected={required_preroll}:actual={actual_preroll or 'missing'}:"
+                f"execution_day={first_execution_day}"
+            )
 
     window_start = str(days[0])
     window_end = str(days[-1])
@@ -1490,6 +1506,7 @@ def _build_official_order_based_paper_replay(
         "capital_scope": "named_seat" if selected_seat_id else "team_account",
         "evaluation_seat_id": selected_seat_id or None,
         "evaluation_initial_capital": float(evaluation_initial_capital),
+        "replay_preroll_date": required_preroll or None,
     }
 
 
@@ -2422,6 +2439,7 @@ def generate_trading_plan_offline_evaluation_report(
     cleanup_history: bool = True,
     evidence_mode: str | None = None,
     alignment_mode: str | None = None,
+    evaluation_target_source: str = "formal_current",
     pandera_enabled: bool | None = None,
     pandera_strictness: str = "warning-only",
     trajectory_output_dir: str | None = None,
@@ -2458,6 +2476,7 @@ def generate_trading_plan_offline_evaluation_report(
         cleanup_history=cleanup_history,
         evidence_mode=evidence_mode,
         alignment_mode=alignment_mode,
+        evaluation_target_source=evaluation_target_source,
         pandera_enabled=pandera_enabled,
         pandera_strictness=pandera_strictness,
         trajectory_output_dir=trajectory_output_dir,

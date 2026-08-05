@@ -17,7 +17,11 @@ from typing import Literal, Protocol, SupportsFloat, SupportsIndex, TypedDict, c
 import pandas as pd
 
 import zservices.trading.trading_plan_offline_evaluation_service as svc
-from share.contracts.evaluation_contracts import EvaluationConfig
+from share.contracts.evaluation_contracts import (
+    FORMAL_CURRENT_ORDER_REPLAY_MODE,
+    POLICY_RAW_ORDER_REPLAY_MODE,
+    EvaluationConfig,
+)
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
 from share.validation import (
     append_pandera_readonly_alert,
@@ -540,16 +544,21 @@ def _is_official_team_paper_replay(*, plan_root: Path, trader_type: str) -> bool
     return normalized_plan_root == official_plan_root
 
 
-def _is_formal_current_order_ssot_replay(
+def _resolve_order_ssot_replay_mode(
     *,
     evidence_mode: str | None,
     alignment_mode: str | None,
-) -> bool:
-    """Return whether an isolated formal-current candidate must replay canonical orders."""
-    return bool(
+    evaluation_target_source: str | None,
+) -> str | None:
+    """Resolve the business replay label while sharing the same order engine."""
+    if not (
         str(evidence_mode or "").strip().lower() == "production_aligned_replay"
         and str(alignment_mode or "").strip().lower() == "formal-current"
-    )
+    ):
+        return None
+    if str(evaluation_target_source or "").strip().lower() == "policy_raw_seat_local":
+        return POLICY_RAW_ORDER_REPLAY_MODE
+    return FORMAL_CURRENT_ORDER_REPLAY_MODE
 
 
 def _build_offline_eval_result_rows(results: Mapping[str, object]) -> JsonRows:
@@ -1497,6 +1506,7 @@ def generate_trading_plan_offline_evaluation_report(
     cleanup_history: bool = True,
     evidence_mode: str | None = None,
     alignment_mode: str | None = None,
+    evaluation_target_source: str = "formal_current",
     pandera_enabled: bool | None = None,
     pandera_strictness: str = _PANDERA_WARNING_ONLY,
     trajectory_output_dir: str | None = None,
@@ -1733,7 +1743,7 @@ def generate_trading_plan_offline_evaluation_report(
     inputs["plan_input_consistency_window_end"] = _svc_helper("_build_window_end_plan_input_consistency_snapshot")(
         plan_root=plan_root_path,
         window_end_day=window_end_day,
-        trader_types=["default", *trader_types_norm],
+        trader_types=trader_types_norm,
     )
 
     # Prefer calendar-trading-day windows when available, but fall back to plan-day windows
@@ -1773,6 +1783,17 @@ def generate_trading_plan_offline_evaluation_report(
             window_mode = "plan_days_fallback_calendar_unavailable"
         window_start = days2[0]
         window_end2 = days2[-1]
+        plan_days_iso = [d.isoformat() for d in days if d.isoformat() <= window_end]
+        if trading_days:
+            window_start_index = trading_days.index(window_start)
+            replay_preroll_day = (
+                str(trading_days[window_start_index - 1]) if window_start_index > 0 else ""
+            )
+        else:
+            window_start_index = plan_days_iso.index(window_start)
+            replay_preroll_day = (
+                str(plan_days_iso[window_start_index - 1]) if window_start_index > 0 else ""
+            )
 
         for trader_type in trader_types_norm:
             key = f"{trader_type}__{horizon}"
@@ -1816,6 +1837,32 @@ def generate_trading_plan_offline_evaluation_report(
             held_add_experiment_days_present = 0
             held_add_compare_preview_latest: JsonRows = []
             uni_syms: list[str] = []
+            order_replay_mode = _resolve_order_ssot_replay_mode(
+                evidence_mode=evidence_mode,
+                alignment_mode=alignment_mode,
+                evaluation_target_source=evaluation_target_source,
+            )
+            if order_replay_mode is not None and replay_preroll_day:
+                preroll_path = _svc_helper("_plan_path_for")(
+                    plan_root=plan_root_path,
+                    as_of=date.fromisoformat(replay_preroll_day),
+                    trader_type=trader_type,
+                )
+                preroll_payload = _svc_helper("_try_read_json_dict")(preroll_path)
+                if preroll_payload is not None:
+                    preroll_orders = _svc_helper("_extract_orders_list")(preroll_payload)
+                    execution_meta_by_date[window_start] = {
+                        "signals": list(_svc_helper("_extract_signals_list")(preroll_payload)),
+                        "orders": list(preroll_orders),
+                        "plan_day": str(replay_preroll_day),
+                    }
+                    uni_syms.extend(
+                        [
+                            str(row.get("symbol") or row.get("asset_id") or "")
+                            for row in preroll_orders
+                            if isinstance(row, dict)
+                        ]
+                    )
             next_trading_day_by_plan_day = {
                 str(plan_day): str(days2[idx + 1]) for idx, plan_day in enumerate(days2[:-1])
             }
@@ -2154,18 +2201,20 @@ def generate_trading_plan_offline_evaluation_report(
                         "execution_diagnostics": {"success": False, "reason": str(exc), "facts_only": True},
                     }
 
-            def _run_formal_current_order_replay(
+            def _run_order_ssot_replay(
                 *,
                 sbd: dict[str, JsonRows],
                 execution_meta: Mapping[str, Mapping[str, object]],
                 formal_action_days: Mapping[str, object],
                 valid_decision_days: Mapping[str, object],
+                replay_mode: str,
                 trajectory_label: str = "",
                 days_local: tuple[str, ...] = tuple(days2),
                 window_start_local: str = str(window_start),
                 window_end_local: str = str(window_end2),
                 trader_type_local: str = str(trader_type),
                 horizon_local: int = int(horizon),
+                replay_preroll_day_local: str = str(replay_preroll_day),
             ) -> JsonDict:
                 try:
                     replay = _svc_helper("_build_official_order_based_paper_replay")(
@@ -2177,6 +2226,7 @@ def generate_trading_plan_offline_evaluation_report(
                         evaluation_seat_id=(
                             "" if trader_type_local == "default" else trader_type_local
                         ),
+                        required_preroll_plan_day=str(replay_preroll_day_local),
                     )
                     portfolio_history = _json_rows_or_empty(replay.get("portfolio_history"))
                     trade_history = _json_rows_or_empty(replay.get("trade_history"))
@@ -2188,7 +2238,18 @@ def generate_trading_plan_offline_evaluation_report(
                         "order_history": order_history,
                         "engine_facts": {"daily_returns": daily_returns},
                     }
-                    metrics = compute_basic_metrics(replay_result)
+                    metric_initial_capital = float(
+                        _safe_float_for_snapshot_seed(
+                            replay.get("evaluation_initial_capital")
+                        )
+                        or initial_capital
+                    )
+                    metric_replay_result = dict(replay_result)
+                    metric_replay_result["portfolio_history"] = [
+                        {"portfolio_value": metric_initial_capital},
+                        *portfolio_history,
+                    ]
+                    metrics = compute_basic_metrics(metric_replay_result)
                     execution_diagnostics = _svc_helper("_extract_execution_diagnostics")(
                         result=replay_result,
                         signals_by_date=sbd,
@@ -2208,13 +2269,8 @@ def generate_trading_plan_offline_evaluation_report(
                         trade_history=trade_history,
                         order_history=order_history,
                         execution_diagnostics=execution_diagnostics,
-                        replay_mode="formal_current_order_based_v1",
-                        trajectory_initial_capital=float(
-                            _safe_float_for_snapshot_seed(
-                                replay.get("evaluation_initial_capital")
-                            )
-                            or initial_capital
-                        ),
+                        replay_mode=str(replay_mode),
+                        trajectory_initial_capital=metric_initial_capital,
                         capital_scope=str(replay.get("capital_scope") or "team_account"),
                     )
                     return {
@@ -2226,11 +2282,12 @@ def generate_trading_plan_offline_evaluation_report(
                         "metrics": metrics,
                         "execution_diagnostics": execution_diagnostics,
                         "trajectory_artifact": trajectory_artifact,
-                        "replay_mode": "formal_current_order_based_v1",
+                        "replay_mode": str(replay_mode),
                         "execution_semantics": str(replay.get("execution_semantics") or ""),
                         "capital_scope": str(replay.get("capital_scope") or "team_account"),
                         "evaluation_seat_id": replay.get("evaluation_seat_id"),
                         "evaluation_initial_capital": replay.get("evaluation_initial_capital"),
+                        "replay_preroll_date": replay.get("replay_preroll_date"),
                         "blocked_order_count": _int_or_zero(replay.get("blocked_order_count")),
                         "blocked_orders_preview": _list_or_empty(replay.get("blocked_orders"))[:10],
                     }
@@ -2239,7 +2296,7 @@ def generate_trading_plan_offline_evaluation_report(
                         "raw": {},
                         "metrics": {"success": False, "reason": str(exc)},
                         "execution_diagnostics": {"success": False, "reason": str(exc), "facts_only": True},
-                        "replay_mode": "formal_current_order_based_v1",
+                        "replay_mode": str(replay_mode),
                     }
 
             baselines_payload["cash"] = _run_safe("CashBaseline", cash_by_date)
@@ -2256,15 +2313,13 @@ def generate_trading_plan_offline_evaluation_report(
                         "reason": "equal_weight_diagnostic_disabled",
                     },
                 }
-            if _is_formal_current_order_ssot_replay(
-                evidence_mode=evidence_mode,
-                alignment_mode=alignment_mode,
-            ):
-                candidate_payload = _run_formal_current_order_replay(
+            if order_replay_mode is not None:
+                candidate_payload = _run_order_ssot_replay(
                     sbd=signals_by_date,
                     execution_meta=execution_meta_by_date,
                     formal_action_days=formal_action_days_by_date,
                     valid_decision_days=valid_decision_days_by_date,
+                    replay_mode=order_replay_mode,
                     trajectory_label="candidate",
                 )
             else:

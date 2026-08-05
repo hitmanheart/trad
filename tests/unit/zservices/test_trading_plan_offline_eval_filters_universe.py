@@ -109,6 +109,20 @@ def test_offline_eval_filters_missing_bar_symbol_to_avoid_full_window_failure(
     assert float(item.get("universe_drop_ratio") or 0.0) > 0.0
     assert int(item.get("universe_dropped_count") or 0) == 1
 
+    inputs = cast(dict[str, Any], report.get("inputs") if isinstance(report.get("inputs"), dict) else {})
+    consistency = cast(
+        dict[str, Any],
+        inputs.get("plan_input_consistency_window_end")
+        if isinstance(inputs.get("plan_input_consistency_window_end"), dict)
+        else {},
+    )
+    assert consistency.get("stale_traders") == ["explorer"]
+    by_trader = cast(
+        dict[str, Any],
+        consistency.get("by_trader") if isinstance(consistency.get("by_trader"), dict) else {},
+    )
+    assert "default" not in by_trader
+
     cand = cast(dict[str, Any], item.get("candidate") if isinstance(item.get("candidate"), dict) else {})
     cm = cast(dict[str, Any], cand.get("metrics") if isinstance(cand.get("metrics"), dict) else {})
     assert cm.get("success") is True

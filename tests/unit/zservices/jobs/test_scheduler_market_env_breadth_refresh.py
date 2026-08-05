@@ -177,7 +177,7 @@ def test_selector_bound_market_env_refresh_deduplicates_and_skips_active(
     ]
 
 
-def test_selector_bound_market_env_refresh_runs_when_active_refresh_fails(
+def test_selector_bound_market_env_refresh_blocks_when_active_refresh_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_market_env_training as scheduler_market_env
@@ -216,7 +216,7 @@ def test_selector_bound_market_env_refresh_runs_when_active_refresh_fails(
 
     ok = _Host()._execute_market_env_training_task(task, "trace-active-failure")
 
-    assert ok is True
+    assert ok is False
     assert calls == [
         {
             "active_model_version_id": "active_v2",
@@ -229,3 +229,53 @@ def test_selector_bound_market_env_refresh_runs_when_active_refresh_fails(
         task.metadata["selector_bound_market_env_daily_facts_refresh"]
     )
     assert bound_meta["success"] is True
+    handling = _require_mapping(task.metadata["market_env_training_handling"])
+    assert handling == {
+        "ok": False,
+        "decision": "failed",
+        "reason": "active_refresh_failed",
+    }
+    assert task.error_message == "active_refresh_failed"
+
+
+def test_selector_bound_market_env_refresh_failure_blocks_daily_workflow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_market_env_training as scheduler_market_env
+    import zservices.market_env.daily_facts_runtime as daily_facts_runtime
+
+    monkeypatch.setattr(
+        daily_facts_runtime,
+        "ensure_active_market_env_daily_facts_ready",
+        lambda **kwargs: {
+            "success": True,
+            "status": "ready",
+            "model_version_id": "active_v2",
+        },
+    )
+    monkeypatch.setattr(
+        scheduler_market_env,
+        "_refresh_selector_bound_market_env_daily_facts",
+        lambda **kwargs: {
+            "status": "attention",
+            "success": False,
+            "failed_model_version_ids": ["bound_v1"],
+        },
+    )
+    task = DataUpdateTask(
+        task_id="daily_workflow_test_bound_refresh_failure",
+        task_type=DataUpdateTaskType.MARKET_ENV_TRAINING,
+        metadata={
+            "facts_refresh_only": True,
+            "as_of_date": "2026-07-31",
+            "market_env_lookback_days": 120,
+            "index_universe": ["000001.SH"],
+        },
+    )
+
+    ok = _Host()._execute_market_env_training_task(task, "trace-bound-failure")
+
+    assert ok is False
+    assert task.error_message == "attention"
+    handling = _require_mapping(task.metadata["market_env_training_handling"])
+    assert handling["decision"] == "failed"

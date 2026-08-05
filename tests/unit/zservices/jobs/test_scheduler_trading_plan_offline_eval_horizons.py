@@ -37,7 +37,12 @@ def _scheduler() -> DataUpdateSchedulerTrainingMixin:
     return DataUpdateSchedulerTrainingMixin()
 
 
-def _required_weight_results(*, horizon: int = 25, effective_status: str = "ok") -> dict[str, object]:
+def _required_weight_results(
+    *,
+    horizon: int = 25,
+    effective_status: str = "ok",
+    replay_mode: str = "formal_current_order_based_v1",
+) -> dict[str, object]:
     results: dict[str, object] = {}
     for trader in ["stable", "trend", "opportunistic", "explorer"]:
         results[f"{trader}__{int(horizon)}"] = {
@@ -53,7 +58,7 @@ def _required_weight_results(*, horizon: int = 25, effective_status: str = "ok")
             "plan_coverage_ratio": 1.0,
             "candidate": {
                 "metrics": {"success": True, "total_return": 0.01},
-                "replay_mode": "formal_current_order_based_v1",
+                "replay_mode": str(replay_mode),
                 "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
             },
         }
@@ -61,7 +66,9 @@ def _required_weight_results(*, horizon: int = 25, effective_status: str = "ok")
 
 
 def test_research_fair25d_effective_evidence_rejects_stale_execution_semantics() -> None:
-    payload = {"results": _required_weight_results()}
+    payload = {
+        "results": _required_weight_results(replay_mode="policy_raw_order_based_v1")
+    }
     assert _research_fair25d_payload_has_effective_evidence(payload) is True
 
     stable = _require_mapping(_require_mapping(payload["results"])["stable__25"])
@@ -104,6 +111,17 @@ def _write_point_in_time_snapshot_root(*, root: Path, as_of_date: str) -> None:
                     "as_of_date": as_of_date,
                     "stock_pool_source": "historical_stock_pool_v1_replay_adapter",
                     "universe_source": "stock_pool_as_of_symbols",
+                },
+                "stock_selection_by_trader": {
+                    trader: {
+                        "diagnostics": {
+                            "topk_policy": {
+                                "source": "model_version_contracts.STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK",
+                                "topk": 20,
+                            }
+                        }
+                    }
+                    for trader in ("stable", "trend", "opportunistic", "explorer")
                 },
             },
             ensure_ascii=False,
@@ -591,7 +609,11 @@ def test_fair25d_baseline_refresh_does_not_treat_retired_production_offline_eval
         json.dumps(
             {
                 "window_end": "2026-07-06",
-                "results": _required_weight_results(horizon=25, effective_status="ok"),
+                "results": _required_weight_results(
+                    horizon=25,
+                    effective_status="ok",
+                    replay_mode="policy_raw_order_based_v1",
+                ),
             },
             ensure_ascii=False,
         ),
@@ -747,7 +769,15 @@ def test_fair25d_baseline_refresh_regenerates_when_research_plan_contract_is_inv
     eval_dir.mkdir(parents=True)
     history_path = eval_dir / "2026-07-06_demo_trading_plan_offline_eval.json"
     history_path.write_text(
-        json.dumps({"window_end": "2026-07-06", "results": _required_weight_results()}, ensure_ascii=False),
+        json.dumps(
+            {
+                "window_end": "2026-07-06",
+                "results": _required_weight_results(
+                    replay_mode="policy_raw_order_based_v1"
+                ),
+            },
+            ensure_ascii=False,
+        ),
         encoding="utf-8",
     )
     plan_root = runtime_dir / "research_plans"
@@ -978,7 +1008,9 @@ def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_sta
             {
                 "run_id": "fresh-research-fair25d",
                 "window_end": "2026-07-06",
-                "results": _required_weight_results(),
+                "results": _required_weight_results(
+                    replay_mode="policy_raw_order_based_v1"
+                ),
             },
             ensure_ascii=False,
         ),

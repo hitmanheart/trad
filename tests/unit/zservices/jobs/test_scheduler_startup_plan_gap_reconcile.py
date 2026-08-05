@@ -106,6 +106,10 @@ def test_scheduler_startup_repairs_recent_plan_chain_gaps_and_refreshes_evidence
         lambda **_kwargs: {"status": "ready", "success": True},
     )
     class _Host(m.DataUpdateSchedulerCoreMixin):
+        def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str) -> bool:
+            _ = (task, trace_id)
+            return True
+
         def _execute_stock_selection(self, task: DataUpdateTask, trace_id: str) -> bool:
             _ = trace_id
             _write_stock_selection_snapshot(tmp_path, task)
@@ -223,6 +227,10 @@ def test_scheduler_startup_gap_repair_skips_days_before_account_epoch_reset(
     called_days: list[str] = []
 
     class _Host(m.DataUpdateSchedulerCoreMixin):
+        def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str) -> bool:
+            _ = (task, trace_id)
+            return True
+
         def _execute_stock_selection(self, task: DataUpdateTask, trace_id: str) -> bool:
             _ = trace_id
             called_days.append(str(task.metadata.get("as_of_date") or ""))
@@ -268,6 +276,10 @@ def test_scheduler_startup_gap_repair_stops_before_selection_when_stock_behavior
     selection_called = False
 
     class _Host(m.DataUpdateSchedulerCoreMixin):
+        def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str) -> bool:
+            _ = (task, trace_id)
+            return True
+
         def _execute_stock_selection(self, task: DataUpdateTask, trace_id: str) -> bool:
             nonlocal selection_called
             _ = (task, trace_id)
@@ -289,6 +301,46 @@ def test_scheduler_startup_gap_repair_stops_before_selection_when_stock_behavior
             "as_of_date": "2026-07-31",
             "stage": "stock_behavior_readiness",
             "error": "missing_stock_daily_snapshot",
+        }
+    ]
+
+
+def test_scheduler_startup_gap_repair_stops_before_selection_when_market_env_is_not_ready(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.jobs.data_update_scheduler.scheduler_core_mixin as m
+
+    monkeypatch.chdir(tmp_path)
+    selection_called = False
+
+    class _Host(m.DataUpdateSchedulerCoreMixin):
+        def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str) -> bool:
+            _ = trace_id
+            task.error_message = "selector_bound_market_env_daily_facts_refresh_failed"
+            return False
+
+        def _execute_stock_selection(self, task: DataUpdateTask, trace_id: str) -> bool:
+            nonlocal selection_called
+            _ = (task, trace_id)
+            selection_called = True
+            return True
+
+    host = object.__new__(_Host)
+    failed_days: list[dict[str, object]] = []
+
+    repaired = host._repair_single_startup_plan_gap_day(
+        gap={"as_of_date": "2026-07-31"},
+        failed_days=failed_days,
+    )
+
+    assert repaired is None
+    assert selection_called is False
+    assert failed_days == [
+        {
+            "as_of_date": "2026-07-31",
+            "stage": "market_env_daily_facts_readiness",
+            "error": "selector_bound_market_env_daily_facts_refresh_failed",
         }
     ]
 

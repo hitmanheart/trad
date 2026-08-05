@@ -752,6 +752,15 @@ class StockSelector:
                 trader_type=str(trader_type),
                 runtime_adapters=cast(LGBMRankerRuntimeAdapters | None, self.lgbm_ranker_runtime_adapters),
             )
+            self._pending_diagnostics = dict(diag or {})
+            if str(self._pending_diagnostics.get("status") or "") == "error":
+                logger.error(
+                    "LGBMRanker 正式评分被数据契约阻断: %s [trader_type=%s, trace_id=%s]",
+                    self._pending_diagnostics.get("reason"),
+                    trader_type,
+                    trace_id,
+                )
+                return None
         except SELECTOR_LGBM_SCORING_EXCEPTIONS as exc:
             logger.info("LGBMRanker 评分失败: %s [trace_id=%s]", exc, trace_id)
             return None

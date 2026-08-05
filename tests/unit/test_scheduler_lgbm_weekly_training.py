@@ -65,7 +65,7 @@ def _stub_prequential_oos_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "zservices.training.lgbm_training_runtime.build_prequential_weekly_oos_evidence",
         lambda **kwargs: {
-            "schema_version": "stock_selector_prequential_oos_v3_topk20",
+            "schema_version": "stock_selector_prequential_oos_v4_trader_horizon_topk20",
             "status": "passed",
             "evidence_id": str(kwargs.get("evidence_id") or "preq_test"),
             "fold_count": 4,
@@ -114,7 +114,7 @@ def test_per_trader_prequential_oos_partitions_by_label_maturity_without_cross_s
         scope = kwargs["trader_types"]
         assert isinstance(scope, list)
         return {
-            "schema_version": "stock_selector_prequential_oos_v3_topk20",
+            "schema_version": "stock_selector_prequential_oos_v4_trader_horizon_topk20",
             "status": "passed",
             "fold_count": 4,
             "promotion_topk": 20,
@@ -137,6 +137,12 @@ def test_per_trader_prequential_oos_partitions_by_label_maturity_without_cross_s
     assert result["status"] == "passed"
     assert result["maturity_partitioning"] == "per_trader_v1"
     assert result["promotion_eligible_traders"] == ["explorer", "opportunistic", "stable", "trend"]
+    assert result["promotion_horizon_days_by_trader"] == {
+        "stable": 12,
+        "trend": 10,
+        "opportunistic": 5,
+        "explorer": 20,
+    }
     assert {(call["label_lookahead_trading_days"], tuple(call["trader_types"])) for call in calls} == {
         (6, ("opportunistic",)),
         (11, ("trend",)),
@@ -152,7 +158,7 @@ def test_identical_recipe_oos_remains_blocked_and_cannot_authorize_promotion(tmp
 
     def _identical_recipe(**kwargs: object) -> dict[str, object]:
         return {
-            "schema_version": "stock_selector_prequential_oos_v3_topk20",
+            "schema_version": "stock_selector_prequential_oos_v4_trader_horizon_topk20",
             "status": "blocked",
             "reason": "prequential_oos_recipe_identical",
             "fold_count": 4,
@@ -220,7 +226,7 @@ def test_completed_6m_oos_receipt_can_be_reused_without_rebuilding_control(tmp_p
     evidence_path.write_text(
         json.dumps(
             {
-                "schema_version": "stock_selector_prequential_oos_v3_topk20",
+                "schema_version": "stock_selector_prequential_oos_v4_trader_horizon_topk20",
                 "promotion_topk": 20,
                 "status": "passed",
                 "scope": "selector_raw_posterior_only",
@@ -498,7 +504,7 @@ def test_execute_lgbm_weekly_training_partial_oos_trains_and_promotes_only_eligi
     monkeypatch.setattr(
         "zservices.training.lgbm_training_runtime.build_prequential_weekly_oos_evidence",
         lambda **kwargs: {
-            "schema_version": "stock_selector_prequential_oos_v3_topk20",
+            "schema_version": "stock_selector_prequential_oos_v4_trader_horizon_topk20",
             "status": "partial_passed",
             "evidence_id": "preq_partial",
             "fold_count": 4,
@@ -649,7 +655,7 @@ def test_execute_lgbm_weekly_training_retry_reuses_completed_manifest(
                     "status": "passed",
                     "fold_count": 4,
                     "maturity_partitioning": "per_trader_v1",
-                    "schema_version": "stock_selector_prequential_oos_v3_topk20",
+                    "schema_version": "stock_selector_prequential_oos_v4_trader_horizon_topk20",
                     "promotion_topk": 20,
                 },
             }

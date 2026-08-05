@@ -54,6 +54,48 @@ def _promotion_test_diagnostics(
     }
 
 
+def test_prequential_metric_uses_trader_business_horizon_not_model_fallback() -> None:
+    from zservices.training.lgbm_training_runtime import (
+        _prequential_missing_test_metric_reasons,
+        _prequential_test_metric_by_trader,
+    )
+
+    diagnostics = _promotion_test_diagnostics(
+        horizon_key="5d",
+        future_return=-0.03,
+        future_excess=-0.02,
+    )
+    test_diagnostics = _require_dict(diagnostics["test"])
+    promotion_metric = _require_dict(test_diagnostics["promotion_metric"])
+    by_horizon = _require_dict(promotion_metric["by_horizon"])
+    by_horizon["20d"] = {
+        "future_return_mean": 0.06,
+        "future_excess_return_vs_equal_weight_mean": 0.04,
+        "future_return_count": 40,
+        "valid_group_count": 5,
+    }
+    result = {
+        "models": [
+            {
+                "trader_type": "explorer",
+                "success": True,
+                "horizon_days": 5,
+                "future_return_diagnostics": diagnostics,
+            }
+        ]
+    }
+
+    metrics = _prequential_test_metric_by_trader(result)
+    explorer = _require_dict(metrics["explorer"])
+    assert explorer["model_horizon_days"] == 5
+    assert explorer["horizon_days"] == 20
+    assert explorer["future_return_mean"] == pytest.approx(0.06)
+    assert _prequential_missing_test_metric_reasons(
+        result,
+        trader_types=("explorer",),
+    ) == {}
+
+
 def test_future_return_diagnostics_keeps_breadth_separate_from_promotion_top20() -> None:
     from zservices.training.lgbm_training_runtime import _compute_ranker_future_return_diagnostics
 
@@ -487,21 +529,24 @@ def test_prequential_weekly_oos_evidence_marks_only_non_degraded_traders_promoti
         )
         is_candidate = job_id.endswith("candidate")
         models: list[dict[str, object]] = []
+        model_horizons = {"stable": 12, "trend": 10, "opportunistic": 5, "explorer": 5}
+        promotion_horizons = {"stable": 12, "trend": 10, "opportunistic": 5, "explorer": 20}
         for trader in traders:
             base = 0.01
             delta = 0.002 if is_candidate else 0.0
             if is_candidate and trader == "explorer":
                 delta = -0.002
+            diagnostics = _promotion_test_diagnostics(
+                horizon_key=f"{promotion_horizons[trader]}d",
+                future_return=base + delta,
+                future_excess=0.001 + delta,
+            )
             models.append(
                 {
                     "trader_type": trader,
                     "success": True,
-                    "horizon_days": 5,
-                    "future_return_diagnostics": _promotion_test_diagnostics(
-                        horizon_key="5d",
-                        future_return=base + delta,
-                        future_excess=0.001 + delta,
-                    ),
+                    "horizon_days": model_horizons[trader],
+                    "future_return_diagnostics": diagnostics,
                 }
             )
         return {"success": True, "models": models}
@@ -712,7 +757,7 @@ def test_prequential_weekly_oos_keeps_one_formal_training_window(tmp_path) -> No
         train_runner=_fake_train,
     )
 
-    assert evidence["schema_version"] == "stock_selector_prequential_oos_v3_topk20"
+    assert evidence["schema_version"] == "stock_selector_prequential_oos_v4_trader_horizon_topk20"
     assert evidence["promotion_topk"] == 20
     first_fold = _require_dict(evidence["folds"][0])
     candidate_ranges = _require_dict(first_fold["candidate_exact_split_date_ranges"])

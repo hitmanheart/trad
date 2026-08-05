@@ -26,6 +26,8 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
 )
 from zinfra.utils.process_lock import try_acquire_process_lock
+from zservices.accounting.account_snapshot_service import ACCOUNT_EVENT_ORDERING_SEMANTICS
+from zservices.accounting.seat_ledger_service import SEAT_POSITION_ORDERING_SEMANTICS
 from zservices.data.trad_data_snapshot_runtime import hold_unified_snapshot_read_lease
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.production_aligned_replay_account_timeline import (
@@ -1288,6 +1290,14 @@ def build_request_fingerprint(
         "account_seed_contract_version": str(
             request_payload.get("account_seed_contract_version") or ""
         ),
+        "account_event_ordering_semantics": str(
+            request_payload.get("account_event_ordering_semantics")
+            or ACCOUNT_EVENT_ORDERING_SEMANTICS
+        ),
+        "seat_position_ordering_semantics": str(
+            request_payload.get("seat_position_ordering_semantics")
+            or SEAT_POSITION_ORDERING_SEMANTICS
+        ),
         "evaluation_target_source": str(request_payload.get("evaluation_target_source") or ""),
     }
     incumbents_digest = None
@@ -2155,6 +2165,8 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
         "offline_eval_horizon_override": request.offline_eval_horizon_override,
         "evaluation_seat_allocation_mode": evaluation_seat_allocation_mode,
         "evaluation_target_source": evaluation_target_source,
+        "account_event_ordering_semantics": ACCOUNT_EVENT_ORDERING_SEMANTICS,
+        "seat_position_ordering_semantics": SEAT_POSITION_ORDERING_SEMANTICS,
     }
     artifacts_payload: JsonDict = {
         "runtime_status": str(runtime_status_path).replace("\\", "/"),
@@ -2311,6 +2323,8 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             "account_seed_contract_version": str(
                 request_payload.get("account_seed_contract_version") or ""
             ),
+            "account_event_ordering_semantics": ACCOUNT_EVENT_ORDERING_SEMANTICS,
+            "seat_position_ordering_semantics": SEAT_POSITION_ORDERING_SEMANTICS,
         },
         current_incumbents_snapshot=current_incumbents_snapshot,
     )
@@ -2649,6 +2663,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                         cleanup_history=False,
                         evidence_mode="production_aligned_replay",
                         alignment_mode=str(alignment_mode),
+                        evaluation_target_source=str(evaluation_target_source),
                         trajectory_output_dir=trajectory_output_dir or None,
                     )
                     report_artifacts = _dict_or_empty(report.get("artifacts"))

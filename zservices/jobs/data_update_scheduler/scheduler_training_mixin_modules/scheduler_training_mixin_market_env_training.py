@@ -239,12 +239,7 @@ def _execute_market_env_training_task(
                 allow_refresh=True,
             )
             task.metadata["market_env_daily_facts_refresh"] = result
-            ok = bool(result.get("success"))
-            task.metadata["market_env_training_handling"] = {
-                "ok": bool(ok),
-                "decision": "completed" if ok else "skipped",
-                "reason": "" if ok else str(result.get("status") or "refresh_failed"),
-            }
+            active_ready = bool(result.get("success"))
             bound_refresh = _refresh_selector_bound_market_env_daily_facts(
                 active_model_version_id=str(result.get("model_version_id") or ""),
                 index_symbols=list(refresh_index_universe),
@@ -252,15 +247,35 @@ def _execute_market_env_training_task(
                 lookback_days=int(refresh_lookback_days),
             )
             task.metadata["selector_bound_market_env_daily_facts_refresh"] = bound_refresh
-            if not bool(bound_refresh.get("success")):
-                logger.warning(
-                    "[%s] selector 绑定的 MarketEnv 日级事实刷新未完成，但不阻断 daily_workflow: %s",
-                    trace_id,
-                    bound_refresh,
+            bound_ready = bool(bound_refresh.get("success"))
+            selector_facts_ready = bool(active_ready and bound_ready)
+            failure_reason = (
+                ""
+                if selector_facts_ready
+                else (
+                    str(result.get("status") or "active_market_env_daily_facts_refresh_failed")
+                    if not active_ready
+                    else str(
+                        bound_refresh.get("status")
+                        or "selector_bound_market_env_daily_facts_refresh_failed"
+                    )
                 )
-            if not ok:
-                logger.warning("[%s] MarketEnv 日级事实刷新未完成，但不阻断 daily_workflow: %s", trace_id, result)
-                return True
+            )
+            task.metadata["market_env_training_handling"] = {
+                "ok": selector_facts_ready,
+                "decision": "completed" if selector_facts_ready else "failed",
+                "reason": failure_reason,
+            }
+            if not selector_facts_ready:
+                task.error_message = failure_reason
+                logger.error(
+                    "[%s] MarketEnv 日级事实未覆盖正式 selector 目标日，阻断后续选股: "
+                    "active_ready=%s, bound_ready=%s",
+                    trace_id,
+                    active_ready,
+                    bound_ready,
+                )
+                return False
             breadth_refresh = _refresh_market_breadth_daily_facts(as_of_date=refresh_as_of_date)
             task.metadata["market_breadth_daily_refresh"] = breadth_refresh
             if bool(breadth_refresh.get("generated")):

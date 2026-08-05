@@ -273,7 +273,7 @@
     - 红线：metadata 修复只能修复/重建索引或做 facts-only 校验，不能补写 raw 数据、改变下载 Core 行为、绕过 SSOT 路径，或把旧扫描器静默恢复成 fallback。
 - 周末/证据链产物（scheduled-only/手动触发；未运行时可能不存在）
   - 离线评估/对照/晋升证据（facts-only）
-    - 当前冠军模型能力 fair25d：由 `production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*.json` 精确指向隔离 policy RAW replay 与 `offline_eval_reports/*`；`research_current_incumbents_fair25d_*` formal-current 通道只用于下游兑现归因和未来资金公式研究，当前生产固定等权，不消费其动态权重。消费者必须通过统一解析器显式指定 `evaluation_target_source`，并校验 current incumbents、连续 25d、equal-seat、20 万连续账户和请求指纹，不得按文件名或 mtime 直接挑报告，也不得省略 RAW/formal 限定混称“当前冠军 fair25d”。
+    - 当前冠军模型能力 fair25d：由 `production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*.json` 精确指向隔离 policy RAW replay 与 `offline_eval_reports/*`，其候选回放标记为 `policy_raw_order_based_v1`；`research_current_incumbents_fair25d_*` formal-current 通道只用于下游兑现归因并标记为 `formal_current_order_based_v1`，当前生产固定等权，不消费其动态权重。消费者必须通过统一解析器显式指定 `evaluation_target_source`，并校验 current incumbents、连续 25d、equal-seat、20 万连续账户和请求指纹，不得按文件名或 mtime 直接挑报告，也不得省略 RAW/formal 限定混称“当前冠军 fair25d”。
     - 历史生产计划执行复盘：只允许人工显式运行，不设默认 latest/history 或周期任务；它不进入冠军、资金、席位、RL、UI 当前表现或晋级链。
     - `runtime_data/trade_gate_offline_compare_last.json`（+ history）
     - `runtime_data/promotion_evidence_last.json`（+ history）

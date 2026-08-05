@@ -18,6 +18,10 @@ import numpy as np
 import pandas as pd
 from stable_baselines3.common.base_class import BaseAlgorithm
 
+from share.contracts.evaluation_contracts import (
+    FORMAL_CURRENT_ORDER_REPLAY_MODE,
+    POLICY_RAW_ORDER_REPLAY_MODE,
+)
 from share.contracts.model_version_contracts import (
     POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
     RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
@@ -73,7 +77,6 @@ from zservices.training.rl_training_runtime_promotion import (
 
 JsonDict = dict[str, object]
 FrameMap = Mapping[str, pd.DataFrame]
-FORMAL_CURRENT_ORDER_REPLAY_MODE = "formal_current_order_based_v1"
 
 
 class _TrainingManifest(Protocol):
@@ -1468,9 +1471,17 @@ def _build_formal_reference_compare_summary(
     effective_evidence = _dict_value(result_payload, "effective_25d_evidence")
     effective_evidence_status = str(effective_evidence.get("status") or "missing").strip().lower()
     effective_evidence_ok = effective_evidence_status == "ok"
+    evaluation_target_source = str(
+        formal_reference_eval.get("evaluation_target_source") or "formal_current"
+    ).strip().lower()
+    expected_replay_mode = (
+        POLICY_RAW_ORDER_REPLAY_MODE
+        if evaluation_target_source == "policy_raw_seat_local"
+        else FORMAL_CURRENT_ORDER_REPLAY_MODE
+    )
     execution_semantics_ok = (
         str(candidate_payload.get("replay_mode") or "").strip()
-        == FORMAL_CURRENT_ORDER_REPLAY_MODE
+        == expected_replay_mode
         and str(candidate_payload.get("execution_semantics") or "").strip()
         == NAMED_SEAT_EXECUTION_SEMANTICS
     )
@@ -1507,6 +1518,7 @@ def _build_formal_reference_compare_summary(
         "effective_25d_evidence_status": str(effective_evidence_status),
         "effective_25d_evidence": dict(effective_evidence),
         "replay_mode": str(candidate_payload.get("replay_mode") or ""),
+        "evaluation_target_source": evaluation_target_source,
         "execution_semantics": str(candidate_payload.get("execution_semantics") or ""),
         "execution_semantics_ok": bool(execution_semantics_ok),
         "profitability_mean": (
@@ -2055,6 +2067,9 @@ def _execute_formal_reference_eval_sidecar_impl(
             account_seed_contract.get("contract_version") or ""
         ),
         "runtime_channel": str(request_payload.get("runtime_channel") or ""),
+        "evaluation_target_source": str(
+            request_payload.get("evaluation_target_source") or "formal_current"
+        ),
         "replay_mode": str(candidate_result_payload.get("replay_mode") or ""),
         "execution_semantics": str(candidate_result_payload.get("execution_semantics") or ""),
         "trajectory_artifact": dict(candidate_trajectory),

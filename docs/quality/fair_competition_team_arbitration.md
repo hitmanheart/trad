@@ -70,24 +70,22 @@
   - resolver 校验后返回对应隔离 replay last、冻结计划根和局部 offline-eval history 报告。
   - 根目录全局 `runtime_data/trading_plan_offline_eval_last.json/history` 已退役，不得作为当前权重或 UI 数字来源。
   - 新证据通过统一契约校验后，调度只保留当前通道的 runtime / replay last / history；被替代通道立即删除，避免人工按文件名误读旧结果。
-- 仲裁权重 SSOT（记录当前生效权重与 evidence_source，避免证据不足时误用旧收益）
-  - `runtime_data/trading_plan_arbitration_weights_last.json`（+ history 目录）
+- 正式资金权重契约
+  - 生产固定执行 `production_equal_seat_budget_v1`，四席各 25%；历史 `trading_plan_arbitration_weights_last.json` 及 history 已退出生产与 UI 读取。
 - MarketEnv→Trader 校准策略
   - producer 已删除；历史 `runtime_data/market_env_trader_weight_policy_last.json`（+ history）若仍存在，只是本地陈旧遗留，不再维护、不再作为当前证据输入。
 
 ## 4) “两天策略变化大怎么调仓？”（现状回答，不发明新机制）
 
-- 生产侧已具备“抑制剧烈变化”的两道护栏：
-  - 护栏 A：仲裁权重更新是“平滑 + 单次变动上限”，防止权重一天内跳变过大。
-  - 护栏 B：default/team plan 会应用 TradingPolicy（换手/预算/风控），避免机械清仓与全仓换股。
+- 生产侧按固定四席等权分配新增风险；default/team plan 继续应用 TradingPolicy（换手/预算/风控），避免机械清仓与全仓换股。
 - 这意味着：
-  - 不是“今天冠军接管 → 明天换另一套全仓”，而是“多 trader 融合 + 平滑迁移”。
+  - 不是“今天冠军接管、明天全仓切换”，而是四席独立账本、等权新增预算与既有持仓连续管理。
 
 ## 5) MarketEnv 与历史 AutoGen：如何不破坏“公平竞争”
 
 - MarketEnv
   - 现状：校准 policy producer 已删除；生产链和 Team Gate 长窗研究不读取该 policy 改权重。
-  - 理由：固定 multiplier 容易抬权无证据 trader，降低整体可控性；当前统一用 fair25d offline_eval / arbitration weights 做资金和机会分配。
+  - 理由：固定 multiplier 容易抬权无证据 trader，降低整体可控性；当前 fair25d 只读模型能力，资金固定四席等权。
 - 历史 AutoGen champions
   - 当前口径：该链路已从正式主链删除，不再给不同 trader_type 推送冠军策略。
   - 当前影响：公平竞争只比较 `trader RL` 自己的信号质量与离线证据，不再需要额外处理 AutoGen 的策略源干预。

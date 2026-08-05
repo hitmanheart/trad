@@ -17,6 +17,10 @@ from typing import Protocol, cast
 
 import pandas as pd
 
+from share.contracts.evaluation_contracts import (
+    FORMAL_CURRENT_ORDER_REPLAY_MODE,
+    POLICY_RAW_ORDER_REPLAY_MODE,
+)
 from share.utils.utc_time import utc_now
 from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
 
@@ -32,7 +36,6 @@ ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS = (
 )
 
 JsonDict = dict[str, object]
-FORMAL_CURRENT_ORDER_REPLAY_MODE = "formal_current_order_based_v1"
 FORMAL_CURRENT_EXECUTION_SEMANTICS = NAMED_SEAT_EXECUTION_SEMANTICS
 FORMAL_CURRENT_TARGET_SOURCE = "formal_current"
 POLICY_RAW_TARGET_SOURCE = "policy_raw_seat_local"
@@ -103,6 +106,24 @@ def _has_current_formal_execution_semantics(value: object) -> bool:
     candidate = _dict_or_empty(value)
     return (
         str(candidate.get("replay_mode") or "").strip() == FORMAL_CURRENT_ORDER_REPLAY_MODE
+        and str(candidate.get("execution_semantics") or "").strip()
+        == FORMAL_CURRENT_EXECUTION_SEMANTICS
+    )
+
+
+def _has_expected_order_execution_semantics(
+    value: object,
+    *,
+    evaluation_target_source: str,
+) -> bool:
+    candidate = _dict_or_empty(value)
+    expected_replay_mode = (
+        POLICY_RAW_ORDER_REPLAY_MODE
+        if str(evaluation_target_source).strip().lower() == POLICY_RAW_TARGET_SOURCE
+        else FORMAL_CURRENT_ORDER_REPLAY_MODE
+    )
+    return (
+        str(candidate.get("replay_mode") or "").strip() == expected_replay_mode
         and str(candidate.get("execution_semantics") or "").strip()
         == FORMAL_CURRENT_EXECUTION_SEMANTICS
     )
@@ -404,8 +425,9 @@ def resolve_current_research_fair25d_evidence(
                     }
                 continue
             if not report_payload or any(
-                not _has_current_formal_execution_semantics(
-                    _dict_or_empty(results.get(f"{trader}__{int(horizon)}")).get("candidate")
+                not _has_expected_order_execution_semantics(
+                    _dict_or_empty(results.get(f"{trader}__{int(horizon)}")).get("candidate"),
+                    evaluation_target_source=target_source,
                 )
                 for trader in trader_types
             ):
@@ -437,7 +459,11 @@ def resolve_current_research_fair25d_evidence(
                 "evaluation_target_source": target_source,
                 "account_snapshot_root": str(rolling_account.get("account_snapshot_root") or account_root),
                 "rolling_execution_day_count": _int_or_default(rolling_account.get("execution_day_count")),
-                "replay_mode": FORMAL_CURRENT_ORDER_REPLAY_MODE,
+                "replay_mode": (
+                    POLICY_RAW_ORDER_REPLAY_MODE
+                    if target_source == POLICY_RAW_TARGET_SOURCE
+                    else FORMAL_CURRENT_ORDER_REPLAY_MODE
+                ),
                 "execution_semantics": FORMAL_CURRENT_EXECUTION_SEMANTICS,
                 "plan_contract": plan_contract,
                 "request_fingerprint": recorded_fingerprint,

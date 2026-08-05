@@ -357,28 +357,16 @@ def _build_runtime_fact_rows(
             }
         )
 
-    if isinstance(weights, dict):
-        rows.append(
-            {
-                "事实项": "当前融合权重",
-                "状态": _humanize_runtime_status(weights.get("status")),
-                "关键日期/窗口": str(weights.get("window_end") or weights.get("as_of_date") or "-"),
-                "生成时间": str(weights.get("generated_at") or "-"),
-                "人话说明": "展示最近一次团队融合权重快照；用于解释正式团队计划的信号融合口径。",
-                "SSOT": "runtime_data/trading_plan_arbitration_weights_last.json",
-            }
-        )
-    else:
-        rows.append(
-            {
-                "事实项": "当前融合权重",
-                "状态": "未生成",
-                "关键日期/窗口": "-",
-                "生成时间": "-",
-                "人话说明": "未找到 weights_last，页面只能显示配置和计划文件里已有的权重字段。",
-                "SSOT": "runtime_data/trading_plan_arbitration_weights_last.json",
-            }
-        )
+    rows.append(
+        {
+            "事实项": "当前融合权重",
+            "状态": "正式四席等权",
+            "关键日期/窗口": "长期正式契约",
+            "生成时间": "-",
+            "人话说明": "生产固定四席各25%；fair25d只展示模型能力，不改写资金权重。",
+            "SSOT": "production_equal_seat_budget_v1",
+        }
+    )
     return rows
 
 
@@ -560,13 +548,11 @@ class TradeSwitchesPage(ZBasePage):
                 off = _try_read_json_dict(Path(off_path))
         except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
             off = None
-        w = _try_read_json_dict(Path("runtime_data") / "trading_plan_arbitration_weights_last.json")
         off_payload = off if isinstance(off, dict) else {}
-        weights_payload = w if isinstance(w, dict) else {}
         runtime_rows = _build_runtime_fact_rows(
             policy=None,
             offline_eval=off,
-            weights=w,
+            weights=None,
             offline_eval_path=off_path,
         )
         st.dataframe(pd.DataFrame(runtime_rows), use_container_width=True, hide_index=True)
@@ -578,10 +564,14 @@ class TradeSwitchesPage(ZBasePage):
                         for k in ["generated_at", "window_end", "as_of_date", "status", "facts_only"]
                         if k in off_payload
                     },
-                    "trading_plan_arbitration_weights_last": {
-                        k: weights_payload.get(k)
-                        for k in ["generated_at", "window_end", "as_of_date", "status", "facts_only"]
-                        if k in weights_payload
+                    "production_weight_contract": {
+                        "mode": "production_equal_seat_budget_v1",
+                        "weights": {
+                            "stable": 0.25,
+                            "trend": 0.25,
+                            "opportunistic": 0.25,
+                            "explorer": 0.25,
+                        },
                     },
                 }
             )

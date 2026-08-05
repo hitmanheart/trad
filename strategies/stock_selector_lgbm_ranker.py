@@ -553,6 +553,19 @@ def score_candidates_with_lgbm_ranker(
     Returns (scored_sorted, diagnostics).
     """
     feature_set_version, feature_set_version_source = _resolve_feature_set_version_from_payload(payload)
+    training_parameter_snapshot = _json_dict(payload.get("training_parameter_snapshot"))
+    train_window_months = training_parameter_snapshot.get(
+        "train_window_months",
+        payload.get("train_window_months"),
+    )
+    sample_time_decay_enabled = training_parameter_snapshot.get(
+        "sample_time_decay_enabled",
+        payload.get("sample_time_decay_enabled"),
+    )
+    market_state_weight_enabled = training_parameter_snapshot.get(
+        "market_state_weight_enabled",
+        payload.get("market_state_weight_enabled"),
+    )
     diag: JsonDict = {
         "mode": "lgbm_ranker",
         "as_of_date": str(as_of_date),
@@ -565,9 +578,13 @@ def score_candidates_with_lgbm_ranker(
         "label_version": str(payload.get("label_version") or ""),
         "feature_set_version": str(feature_set_version or ""),
         "feature_set_version_source": str(feature_set_version_source),
-        "train_window_months": payload.get("train_window_months"),
-        "sample_time_decay_enabled": bool(payload.get("sample_time_decay_enabled", False)),
-        "market_state_weight_enabled": bool(payload.get("market_state_weight_enabled", False)),
+        "train_window_months": train_window_months,
+        "sample_time_decay_enabled": (
+            sample_time_decay_enabled if isinstance(sample_time_decay_enabled, bool) else None
+        ),
+        "market_state_weight_enabled": (
+            market_state_weight_enabled if isinstance(market_state_weight_enabled, bool) else None
+        ),
         "feature_cols": _str_list(payload.get("feature_cols")),
         "trader_type": str(trader_type or ""),
     }
@@ -758,6 +775,15 @@ def score_candidates_with_lgbm_ranker(
                     "binding_status": "legacy_unbound_active_compat",
                 }
             diag["market_env_daily_facts"] = dict(market_env_diag or {})
+            if bound_market_env_version and str(market_env_diag.get("status") or "") != "ready":
+                return [], {
+                    **diag,
+                    "status": "error",
+                    "reason": (
+                        "selector_bound_market_env_daily_facts_not_ready:"
+                        f"{str(market_env_diag.get('status') or 'unknown')}"
+                    ),
+                }
         except LGBM_RANKER_MARKET_ENV_READONLY_EXCEPTIONS as exc:
             diag["market_env_daily_facts"] = {"status": "load_failed", "reason": str(exc)}
             market_env_row = {}

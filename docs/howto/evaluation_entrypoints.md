@@ -23,7 +23,7 @@
 - **统一评估器（训练域）**：`strategies/ai_traders/unified_training_evaluator.py`
 - **禁止静默降级**：缺依赖/缺数据必须显式失败或输出 facts-only diagnostics（见 `docs/architecture/PROJECT_CONTRACTS.md`）
 - **当前冠军 fair25d 解析入口**：`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_arbitration_weights.py::resolve_current_research_fair25d_evidence`。模型能力必须显式读取 `policy_raw_seat_local + current incumbents + 25d + equal_seat + 20万连续账户` 的已配对研究 replay/offline_eval；`formal_current` 只用于下游兑现归因。旧 `trading_plan_offline_eval_last/history` 已退出当前冠军、资金和晋级证据链。
-- `tools/run_production_aligned_replay.py` 通过 `--evaluation-target-source` 显式区分两种同源证据：`policy_raw_seat_local` 只评估 RL 模型自身目标仓位，`formal_current` 评估下游正式链兑现效果。两者不得混称；不传参数时保持 `formal_current`，模型能力研究必须显式传 `policy_raw_seat_local`。
+- `tools/run_production_aligned_replay.py` 通过 `--evaluation-target-source` 显式区分两种同源证据：`policy_raw_seat_local` 只评估 RL 模型自身目标仓位，报告标记 `replay_mode=policy_raw_order_based_v1`；`formal_current` 评估下游正式链兑现效果，报告标记 `replay_mode=formal_current_order_based_v1`。两者复用同一 T+1、费用、滑点订单执行引擎，但输入订单业务语义不同，不得混称；不传参数时保持 `formal_current`，模型能力研究必须显式传 `policy_raw_seat_local`。
 
 ## 0.1 评估产物目录（避免重建旧根目录）
 
@@ -110,7 +110,7 @@
   - 正式证据、生产对齐回放、周度重放、纸面回放、RL 训练环境是不同工具，不得混成同一种赚钱证据。
   - 训练快验、历史计划回放、正式赚钱证据混用，会把"研究里看起来强"误判成"真钱里更会赚钱"。
 - 固定验收：
-  - 看当前冠军 fair25d：进入 `resolve_current_research_fair25d_evidence(..., evaluation_target_source="policy_raw_seat_local")`，它返回已配对的 policy RAW、当前冠军、25d、equal-seat、20 万连续研究账户证据。
+  - 看当前冠军 fair25d：从 `zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights` 调用 `resolve_current_research_fair25d_evidence(..., evaluation_target_source="policy_raw_seat_local")`，它返回已配对的 policy RAW、当前冠军、25d、equal-seat、20 万连续研究账户证据。
   - 重放历史生产链：进入 `production_aligned_replay_service.py` / `tools/run_production_aligned_replay.py`。
   - 快速观察 RL 策略表现：进入 `zservices/training/rl_training_runtime.py`。
 

@@ -654,27 +654,6 @@ def test_load_latest_arbitration_weight_snapshot_adds_fair25d_performance(
             },
         },
     )
-    weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
-    write_json(
-        weights_path,
-        {
-            "generated_at": "2026-07-07T07:35:56Z",
-            "as_of_date": "2026-07-06",
-            "window_end": "2026-07-03",
-            "mode": "offline_eval_applied",
-            "weights": {
-                "stable": 0.2472307356,
-                "trend": 0.1803574031,
-                "opportunistic": 0.2603515077,
-                "explorer": 0.3120603536,
-            },
-            "meta": {
-                "evidence_source": "research_current_incumbents_fair25d",
-                "report_path": str(report_path),
-            },
-        },
-    )
-
     current_champion_fair25d = {
         "status": "ok",
         "window_start": "2026-06-22",
@@ -710,8 +689,10 @@ def test_load_latest_arbitration_weight_snapshot_adds_fair25d_performance(
     with patch(
         "zui.pages.trading_plan_page._load_current_champion_fair25d_performance",
         return_value=current_champion_fair25d,
-    ):
+    ) as fair25d_loader:
         out = _load_latest_arbitration_weight_snapshot()
+
+    fair25d_loader.assert_called_once_with(as_of_date="")
 
     fair25d = _json_object(out, "fair25d")
     assert fair25d["window_start"] == "2026-06-22"
@@ -722,6 +703,8 @@ def test_load_latest_arbitration_weight_snapshot_adds_fair25d_performance(
     assert rows["趋势席位"]["RAW 25d收益"] == "3.5%"
     assert rows["机会席位"]["RAW 25d回撤"] == "-1.8%"
     assert rows["探索席位"]["RAW 25d收益"] == "证据不足（18/25有效决策日）"
+    assert out["mode"] == "production_equal_seat"
+    assert set(out["weights"].values()) == {0.25}
 
 
 def test_load_latest_arbitration_weight_snapshot_keeps_full_columns_when_current_fair25d_is_rejected(
@@ -729,23 +712,6 @@ def test_load_latest_arbitration_weight_snapshot_keeps_full_columns_when_current
     monkeypatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
-    write_json(
-        weights_path,
-        {
-            "generated_at": "2026-07-30T00:53:36Z",
-            "as_of_date": "2026-07-28",
-            "window_end": "2026-07-28",
-            "mode": "offline_eval_applied",
-            "weights": {
-                "stable": 0.255,
-                "trend": 0.253,
-                "opportunistic": 0.246,
-                "explorer": 0.246,
-            },
-            "meta": {"evidence_source": "research_current_incumbents_fair25d"},
-        },
-    )
     rejected = {
         "status": "rejected",
         "reason": "research_fair25d_current_incumbents_fingerprint_mismatch",
@@ -939,7 +905,7 @@ def test_trading_plan_page_does_not_guess_valid_decision_days_from_non_hold_acti
     assert explorer["评估状态"] == "需重建（旧报告缺有效决策字段）"
 
 
-def test_trader_weight_rows_compare_selector_bound_with_its_own_exposure() -> None:
+def test_trader_weight_rows_do_not_use_hindsight_boundary_to_blame_selector() -> None:
     rows = _build_trader_weight_rows(
         {"trend": 0.25},
         performance_by_trader={
@@ -969,10 +935,10 @@ def test_trader_weight_rows_compare_selector_bound_with_its_own_exposure() -> No
     assert trend["选股可执行机会边界(风格期·5万)"] == "1.5%"
     assert trend["RL槽位可执行机会边界(风格期·5万)"] == "1.2%"
     assert trend["RL入选固定持有收益"] == "1.0%"
-    assert trend["训练提醒"] == "选股需要优化：候选机会不足"
+    assert trend["训练提醒"] == "继续观察：RAW不弱于敞口调整市场"
 
 
-def test_trader_weight_rows_prioritize_negative_rl_capture_over_slot_coverage() -> None:
+def test_trader_weight_rows_do_not_use_negative_fixed_hold_to_blame_rl() -> None:
     rows = _build_trader_weight_rows(
         {"opportunistic": 0.25},
         performance_by_trader={
@@ -999,7 +965,34 @@ def test_trader_weight_rows_prioritize_negative_rl_capture_over_slot_coverage() 
 
     opportunistic = next(row for row in rows if row["Trader"] == "机会席位")
     assert opportunistic["RL入选固定持有收益"] == "-7.0%"
-    assert opportunistic["训练提醒"] == "归因待确认：固定持有为负，需比较同窗市场"
+    assert opportunistic["训练提醒"] == "继续观察：RAW不弱于敞口调整市场"
+
+
+def test_trader_weight_rows_request_layered_attribution_when_raw_lags_exposure_adjusted_market() -> None:
+    rows = _build_trader_weight_rows(
+        {"trend": 0.25},
+        performance_by_trader={
+            "trend": {
+                "effective_25d_evidence_status": "ok",
+                "days_with_valid_decision": 25,
+                "total_return": -0.03,
+                "max_drawdown": -0.05,
+                "benchmark_total_return": -0.04,
+                "average_target_exposure": 0.50,
+                "opportunity_boundary_status": "ready",
+                "opportunity_boundary_mature_signal_days": 14,
+                "opportunity_boundary_required_mature_signal_days": 14,
+                "opportunity_boundary_holding_days": 10,
+                "selector_opportunity_boundary_total_return": 0.20,
+                "rl_reachable_opportunity_boundary_total_return": 0.10,
+                "projection_capture_rate": 0.50,
+                "rl_selected_fixed_hold_total_return": 0.05,
+            }
+        },
+    )
+
+    trend = next(row for row in rows if row["Trader"] == "趋势席位")
+    assert trend["训练提醒"] == "需要分层归因：RAW弱于敞口调整市场"
 
 
 def test_current_rl_champion_promotion_times_use_source_manifest_before_migration_time(tmp_path: Path) -> None:

@@ -153,6 +153,8 @@
 | `selector_explorer_repair_max20_confirmation_v1` | `explorer` 完整移除60日标签语义 | `rejected_same_window_selector_quality_and_opportunity` | 四折 OOS 小幅正向，但当前 Top10、selector H5 边界与 RL 可达边界均明显变弱；formal 正收益来自极低暴露，不 adopt、不启动 RL、不原样重跑 |
 | `cg_explorer_volatility_cap_035_research_20260801` | `explorer` 候选池20日波动率上限 `0.055 -> 0.035` | `targeted_adopted_20260802` | 结构字段退役后的同源 Top8 与 formal 25d 复验仍胜出；只更新 explorer CandidateGeneration current，不改 selector/RL |
 | `cg_opportunistic_lowvol_momentum_research_20260726` | `opportunistic` 同时移除 `return_20d / volatility_20d` 候选权重 | `rejected_same_window_selector_quality` | 同窗 Top10 5d `+4.69% -> -3.07%`，10d/20d 和尾部也变差；不 adopt、不跑 fair25d/RL |
+| `research_opportunistic_selector_td42_vs_nodecay_20260804T2129` | `opportunistic` 42日时间衰减对关闭衰减 | `mixed_keep_formal_no_positive_claim` | 四折 Top20 H5 平均改善 `+1.71pct`，但仅2胜2负且最新折退化 `-3.09pct`；不据此改正式42日配置，也不得宣称时间衰减已形成稳定增益或据此启动 RL |
+| `research_opportunistic_selector_marketstate_vs_off_20260804T2200` | `opportunistic` `market_state_soft_v1` 对关闭市场状态权重 | `positive_keep_formal` | 同窗四折 Top20 H5 平均收益及候选池超额均改善 `+2.30pct`，3胜1负、最新折 `+1.05pct`；保留当前正式市场状态权重，不新增配方、不单独触发 RL |
 | `pair_20260423_selector_stable_compounding_quality_floor_v1_priority_repair` | `stable` 多周期复利收益地板标签 | `per_trader_label_version` | 历史正向；当前正式 stable 已由 S7 替换 |
 | `selector_stable_compounding_consistency_v1` | `stable` 中长复利一致性标签 | `rejected_do_not_adopt` | 不 adopt；不得重复同 preset |
 | `selector_stable_drawdown_aware_compounding_quality_v2` | `stable` 回撤感知复利质量复测 | `mixed_negative_do_not_adopt` | 不 adopt |

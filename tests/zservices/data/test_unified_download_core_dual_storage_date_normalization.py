@@ -106,6 +106,61 @@ def test_convert_date_snapshots_to_symbol_store_batch_overwrite_normalizes_times
     assert meta["record_count"] == 2
 
 
+def test_convert_date_snapshot_to_symbol_store_rebuilds_zero_byte_symbol_file(tmp_path: Path) -> None:
+    from zservices.data.core.metadata_manager import MetadataManager
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path
+    core.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+
+    snapshot_path = tmp_path / "stock/share_capital/daily/20260804_share_capital.csv"
+    symbol_path = tmp_path / "stock/share_capital/symbol/603278.SH_share_capital.csv"
+    _write_csv(
+        snapshot_path,
+        [{"symbol": "603278.SH", "date": "20260804", "total_shares": 1000000.0}],
+    )
+    symbol_path.parent.mkdir(parents=True, exist_ok=True)
+    symbol_path.write_bytes(b"")
+
+    out = core.convert_date_snapshot_to_symbol_store(DataType.SHARE_CAPITAL, trade_date="20260804")
+
+    rebuilt = pd.read_csv(symbol_path)
+    assert out["status"] == "success"
+    assert rebuilt.to_dict(orient="records") == [
+        {"symbol": "603278.SH", "date": 20260804, "total_shares": 1000000.0}
+    ]
+
+
+def test_convert_date_snapshots_to_symbol_store_batch_rebuilds_zero_byte_symbol_file(tmp_path: Path) -> None:
+    from zservices.data.core.metadata_manager import MetadataManager
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path
+    core.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+
+    _write_csv(
+        tmp_path / "stock/share_capital/daily/20260804_share_capital.csv",
+        [{"symbol": "603278.SH", "date": "20260804", "total_shares": 1000000.0}],
+    )
+    symbol_path = tmp_path / "stock/share_capital/symbol/603278.SH_share_capital.csv"
+    symbol_path.parent.mkdir(parents=True, exist_ok=True)
+    symbol_path.write_bytes(b"")
+
+    out = core.convert_date_snapshots_to_symbol_store(
+        DataType.SHARE_CAPITAL,
+        start_date="2026-08-04",
+        end_date="2026-08-04",
+    )
+
+    rebuilt = pd.read_csv(symbol_path)
+    assert out["status"] == "success"
+    assert rebuilt.to_dict(orient="records") == [
+        {"symbol": "603278.SH", "date": "2026-08-04", "total_shares": 1000000.0}
+    ]
+
+
 def test_convert_index_daily_snapshot_to_symbol_store(tmp_path: Path) -> None:
     from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
 

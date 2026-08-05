@@ -14,7 +14,10 @@ from pathlib import Path
 from threading import Lock
 from typing import Protocol
 
-from share.contracts.model_version_contracts import get_formal_rl_observation_schema_version
+from share.contracts.model_version_contracts import (
+    STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK,
+    get_formal_rl_observation_schema_version,
+)
 from share.types import TaskStatus
 from zinfra.logging import get_logger
 
@@ -210,13 +213,13 @@ class SchedulerWorkflowFactory:
                 "step_name": "智能选股",
                 "estimated_duration_minutes": 5,
                 "as_of_date": effective_as_of_date,
-                "max_selections": 20,
+                "max_selections": STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK,
                 "trader_types": ["stable", "trend", "opportunistic", "explorer"],
                 "max_selections_by_trader": {
-                    "stable": 20,
-                    "trend": 20,
-                    "opportunistic": 20,
-                    "explorer": 20,
+                    "stable": STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK,
+                    "trend": STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK,
+                    "opportunistic": STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK,
+                    "explorer": STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK,
                 },
                 "max_candidate_symbols": 200,
                 "max_candidates_by_trader": {

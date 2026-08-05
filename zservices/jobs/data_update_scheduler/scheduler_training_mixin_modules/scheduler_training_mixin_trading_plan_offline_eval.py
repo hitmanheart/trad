@@ -16,6 +16,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Protocol, cast
 
+from share.contracts.evaluation_contracts import POLICY_RAW_ORDER_REPLAY_MODE
 from zinfra.logging import get_logger
 from zservices.data.trad_data_snapshot_runtime import hold_unified_snapshot_read_lease
 from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
@@ -297,7 +298,7 @@ def _research_fair25d_payload_has_effective_evidence(payload: Mapping[str, objec
         candidate_metrics = _dict_or_empty(candidate.get("metrics"))
         if not bool(candidate_metrics.get("success")):
             return False
-        if str(candidate.get("replay_mode") or "").strip() != "formal_current_order_based_v1":
+        if str(candidate.get("replay_mode") or "").strip() != POLICY_RAW_ORDER_REPLAY_MODE:
             return False
         if str(candidate.get("execution_semantics") or "").strip() != NAMED_SEAT_EXECUTION_SEMANTICS:
             return False
@@ -570,7 +571,7 @@ def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
                     "account_snapshot_root": str(
                         rolling_account.get("account_snapshot_root") or request.get("account_snapshot_root") or ""
                     ),
-                    "replay_mode": "formal_current_order_based_v1",
+                    "replay_mode": POLICY_RAW_ORDER_REPLAY_MODE,
                     "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
                     "plan_contract": dict(plan_contract),
                 }

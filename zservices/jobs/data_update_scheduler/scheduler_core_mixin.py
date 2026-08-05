@@ -216,6 +216,32 @@ class DataUpdateSchedulerCoreMixin:
         snapshot_path = self._startup_gap_snapshot_path(as_of_date=as_of_date)
         snapshot_paths: dict[str, str] | None = None
         if not snapshot_path.exists():
+            market_env_task = DataUpdateTask(
+                task_id=f"{workflow_id}_market_env_daily_facts_{uuid.uuid4().hex[:6]}",
+                task_type=DataUpdateTaskType.MARKET_ENV_TRAINING,
+                priority=TaskPriority.HIGH,
+                max_retries=1,
+                metadata={
+                    "workflow_id": workflow_id,
+                    "as_of_date": as_of_date,
+                    "facts_refresh_only": True,
+                    "market_env_lookback_days": 120,
+                    "index_universe": ["000300.SH", "000905.SH", "000001.SH", "000852.SH"],
+                    "training_chain_source": "startup_gap_repair_market_env_daily_facts",
+                },
+            )
+            if not bool(self._execute_market_env_training_task(market_env_task, trace_id)):
+                failed_days.append(
+                    {
+                        "as_of_date": as_of_date,
+                        "stage": "market_env_daily_facts_readiness",
+                        "error": str(
+                            market_env_task.error_message
+                            or "market_env_daily_facts_not_ready"
+                        ),
+                    }
+                )
+                return None
             from zservices.data.stock_behavior_runtime import ensure_stock_behavior_ready
 
             stock_behavior_readiness = ensure_stock_behavior_ready(

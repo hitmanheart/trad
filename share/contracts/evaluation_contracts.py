@@ -27,6 +27,8 @@ from .unified_evaluator_schema import MetricValue, PerformanceMetrics
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+FORMAL_CURRENT_ORDER_REPLAY_MODE = "formal_current_order_based_v1"
+POLICY_RAW_ORDER_REPLAY_MODE = "policy_raw_order_based_v1"
 
 
 def _coerce_performance_metrics(value: object) -> PerformanceMetrics | None:
@@ -461,5 +463,7 @@ __all__ = [
     "EvaluatorType",
     "MetricType",
     "NoveltyMetrics",
+    "FORMAL_CURRENT_ORDER_REPLAY_MODE",
+    "POLICY_RAW_ORDER_REPLAY_MODE",
     "RLEvaluationConfig",
 ]

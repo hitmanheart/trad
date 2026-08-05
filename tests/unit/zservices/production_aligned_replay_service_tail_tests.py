@@ -144,6 +144,54 @@ def test_production_aligned_replay_request_fingerprint_includes_frozen_input_con
     assert baseline != changed_account
 
 
+def test_production_aligned_replay_request_fingerprint_includes_account_and_seat_ordering() -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    request_base = {
+        "start_date": "2026-01-05",
+        "end_date": "2026-01-05",
+        "trader_types": ["stable"],
+        "horizons": [25],
+        "replay_mode": "rebuild_all_with_current_incumbents",
+        "window_sampling": "latest_only",
+        "plan_root": "reports/trader_plans",
+        "snapshot_root": "runtime_data/stock_selection_history",
+        "account_snapshot_root": "runtime_data/research_accounts/demo",
+        "generated_plan_root_base": "runtime_data/production_aligned_replay_generated_plans",
+    }
+
+    old_ordering = svc.build_request_fingerprint(
+        request_payload={**request_base, "account_event_ordering_semantics": "event_id_lexical_v0"},
+        current_incumbents_snapshot=None,
+    )
+    stable_ledger_ordering = svc.build_request_fingerprint(
+        request_payload={
+            **request_base,
+            "account_event_ordering_semantics": "event_time_stable_ledger_order_v1",
+        },
+        current_incumbents_snapshot=None,
+    )
+
+    assert old_ordering != stable_ledger_ordering
+
+    old_seat_ordering = svc.build_request_fingerprint(
+        request_payload={
+            **request_base,
+            "seat_position_ordering_semantics": "global_snapshot_insertion_order_v0",
+        },
+        current_incumbents_snapshot=None,
+    )
+    stable_seat_ordering = svc.build_request_fingerprint(
+        request_payload={
+            **request_base,
+            "seat_position_ordering_semantics": "earliest_open_lot_date_then_symbol_v1",
+        },
+        current_incumbents_snapshot=None,
+    )
+
+    assert old_seat_ordering != stable_seat_ordering
+
+
 def test_production_aligned_replay_resume_reuses_previous_window_result(tmp_path: Path, monkeypatch) -> None:
     import zservices.trading.production_aligned_replay_service as svc
 

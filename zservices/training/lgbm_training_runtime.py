@@ -40,6 +40,7 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_DESIGN_VERSION,
     STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION,
     STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION,
+    STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_HORIZON_DAYS_BY_TRADER,
     STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK,
     STOCK_SELECTION_SUPERVISED_DESIGN_VERSION,
     STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION,
@@ -1083,7 +1084,14 @@ def _prequential_test_metric_by_trader(result: Mapping[str, object]) -> JsonDict
         trader_type = str(model.get("trader_type") or "").strip().lower()
         if not trader_type or not bool(model.get("success")):
             continue
-        horizon_key = f"{_int_or_default(model.get('horizon_days'), 0)}d"
+        model_horizon_days = _int_or_default(model.get("horizon_days"), 0)
+        promotion_horizon_days = int(
+            STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_HORIZON_DAYS_BY_TRADER.get(
+                trader_type,
+                model_horizon_days,
+            )
+        )
+        horizon_key = f"{promotion_horizon_days}d"
         test = _dict_or_empty(_dict_or_empty(model.get("future_return_diagnostics")).get("test"))
         promotion_metric = _dict_or_empty(test.get("promotion_metric"))
         if _int_or_default(promotion_metric.get("topk"), 0) != int(
@@ -1100,7 +1108,8 @@ def _prequential_test_metric_by_trader(result: Mapping[str, object]) -> JsonDict
         if not isinstance(future_return, (int, float)) or not isinstance(future_excess, (int, float)):
             continue
         metrics[trader_type] = {
-            "horizon_days": _int_or_default(model.get("horizon_days"), 0),
+            "horizon_days": int(promotion_horizon_days),
+            "model_horizon_days": int(model_horizon_days),
             "future_return_mean": float(future_return),
             "future_excess_return_vs_equal_weight_mean": float(future_excess),
             "future_return_count": int(count),
@@ -1144,12 +1153,21 @@ def _prequential_missing_test_metric_reasons(
         ):
             missing[trader_type] = "promotion_topk_mismatch"
             continue
-        horizon_key = f"{_int_or_default(model.get('horizon_days'), 0)}d"
+        model_horizon_days = _int_or_default(model.get("horizon_days"), 0)
+        promotion_horizon_days = int(
+            STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_HORIZON_DAYS_BY_TRADER.get(
+                trader_type,
+                model_horizon_days,
+            )
+        )
+        horizon_key = f"{promotion_horizon_days}d"
         horizon = _dict_or_empty(
             _dict_or_empty(promotion_metric.get("by_horizon")).get(horizon_key)
         )
         if not horizon:
-            missing[trader_type] = "missing_test_horizon_diagnostics"
+            missing[trader_type] = (
+                f"missing_test_promotion_horizon_diagnostics:{promotion_horizon_days}d"
+            )
             continue
         if not isinstance(horizon.get("future_return_mean"), (int, float)) or not isinstance(
             horizon.get("future_excess_return_vs_equal_weight_mean"),
@@ -1545,6 +1563,7 @@ def build_prequential_weekly_oos_evidence(
         candidate_excess = bucket["candidate_excess_sum"] / count
         incumbent_excess = bucket["incumbent_excess_sum"] / count
         fold_deltas: JsonRows = []
+        promotion_horizon_days = 0
         for raw_fold in fold_rows:
             fold = _dict_or_empty(raw_fold)
             if not bool(fold.get("comparable")):
@@ -1557,6 +1576,11 @@ def build_prequential_weekly_oos_evidence(
             )
             if not candidate_metric or not incumbent_metric:
                 continue
+            if promotion_horizon_days <= 0:
+                promotion_horizon_days = _int_or_default(
+                    candidate_metric.get("horizon_days"),
+                    0,
+                )
             return_delta = _float_or_default(
                 candidate_metric.get("future_return_mean"),
                 0.0,
@@ -1589,6 +1613,7 @@ def build_prequential_weekly_oos_evidence(
         summary[trader] = {
             "status": "ready",
             "fold_count": int(count),
+            "promotion_horizon_days": int(promotion_horizon_days),
             "candidate_future_return_mean": float(candidate_return),
             "incumbent_future_return_mean": float(incumbent_return),
             "future_return_delta": float(candidate_return - incumbent_return),
@@ -1633,8 +1658,17 @@ def build_prequential_weekly_oos_evidence(
         "evidence_id": str(evidence_id),
         "status": status,
         "scope": "selector_raw_posterior_only",
-        "promotion_metric_policy": "all_tradable_raw_lgbm_topk20_v1",
+        "promotion_metric_policy": "all_tradable_raw_lgbm_trader_horizon_topk20_v2",
         "promotion_topk": int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK),
+        "promotion_horizon_days_by_trader": {
+            trader: int(
+                STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_HORIZON_DAYS_BY_TRADER.get(
+                    trader,
+                    0,
+                )
+            )
+            for trader in requested_traders
+        },
         "comparison_mode": resolved_comparison_mode,
         "fold_count": int(len(candidate_fold_plan)),
         "label_lookahead_trading_days": int(label_lookahead_trading_days),

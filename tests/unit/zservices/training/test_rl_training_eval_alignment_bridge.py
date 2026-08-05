@@ -2482,7 +2482,7 @@ def test_registry_write_gate_ignores_formal_profitability_evidence_for_non_forma
     assert str(gate.get("reason") or "") == "promotion_and_compare_summary_ready"
 
 
-def test_registry_write_gate_blocks_stale_formal_execution_semantics() -> None:
+def test_registry_write_gate_ignores_stale_formal_semantics_but_still_requires_policy_raw() -> None:
     gate = _evaluate_registry_write_gate(
         promotion_decision={"promoted": True, "reason": "model_gate_passed"},
         challenger_summary={
@@ -2504,7 +2504,42 @@ def test_registry_write_gate_blocks_stale_formal_execution_semantics() -> None:
     )
 
     assert gate["allowed"] is False
-    assert gate["reason"] == "formal_reference_execution_semantics_stale"
+    assert gate["reason"] == "formal_challenger_requires_paired_policy_raw_winner"
+
+
+def test_registry_write_gate_does_not_let_formal_or_legacy_baseline_veto_raw_consensus() -> None:
+    gate = _evaluate_registry_write_gate(
+        promotion_decision={
+            "promoted": True,
+            "reason": "policy_raw_challenger_wins",
+            "cross_seed_confirmation_required": True,
+            "cross_seed_promotion_final": True,
+            "cross_seed_prior_run_id": "seed1-run",
+        },
+        challenger_summary={
+            "status": "ready",
+            "policy_raw_compare": {
+                "status": "ready",
+                "winner": "challenger",
+                "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+            },
+            "formal_reference_eval": {
+                "status": "executed",
+                "execution_semantics": "legacy_formal_semantics",
+            },
+        },
+        runtime_metadata={
+            "training_release_lane": "formal_challenger",
+            "request_purpose": "formal_challenger",
+            "as_of_date": "2026-08-04",
+            "compare_baseline_run_id": "legacy-formal-baseline",
+            "compare_baseline_as_of_date": "2026-07-31",
+            "compare_baseline_source": "legacy_formal_compare",
+        },
+    )
+
+    assert gate["allowed"] is True
+    assert gate["reason"] == "promotion_and_compare_summary_ready"
 
 
 def test_registry_write_gate_blocks_diagnostic_only_even_when_promoted() -> None:

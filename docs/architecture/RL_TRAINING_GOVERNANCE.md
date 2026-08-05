@@ -61,7 +61,7 @@
 
 - 训练诊断先比较 challenger 与冻结 incumbent 的 RL policy RAW 动态策略：固定同一 selector、窗口、真实行情、费用/滑点和账户约束，只读取模型原始目标仓位/动作轨迹，评价费后收益、回撤、风险调整收益、换手和持有行为，回答“模型自身是否变强”。
 - paired policy RAW 是 challenger 与 incumbent 模型能力晋级的唯一主证据；RAW 胜出即完成模型冠军晋级。formal 收益不得反向否决模型晋级。
-- policy RAW replay 必须消费同一次 RL serving 产生的完整 active-slot 目标仓位轨迹，包括目标为 0 的空仓观望槽位；正式计划为避免下游噪音可以不把这些 0 目标写成 actionable signals，但显式 `evaluation_target_source=policy_raw_seat_local` 的研究请求必须在计划诊断中保留该轨迹。适配器不得用正式 `signals` 列表替代完整轨迹，也不得把“8 槽均明确观望”误判为信号缺失；执行副本必须排除 formal `no_owned_signals_today` 等下游 seat 状态，但仍保留 equal-seat 每席独立5万元资本、90%最大股票敞口、真实现金、费用、一手和 T+1。持仓股票仍必须与席位账本逐一核对，真正缺轨迹或漏持仓时 fail-closed。
+- policy RAW replay 必须消费同一次 RL serving 产生的完整 active-slot 目标仓位轨迹，包括目标为 0 的空仓观望槽位；正式计划为避免下游噪音可以不把这些 0 目标写成 actionable signals，但显式 `evaluation_target_source=policy_raw_seat_local` 的研究请求必须在计划诊断中保留该轨迹。适配器不得用正式 `signals` 列表替代完整轨迹，也不得把“8 槽均明确观望”误判为信号缺失；执行副本必须排除 formal `no_owned_signals_today` 等下游 seat 状态，但仍保留 equal-seat 每席独立5万元资本、90%最大股票敞口、真实现金、费用、一手和 T+1。持仓股票仍必须与席位账本逐一核对，真正缺轨迹或漏持仓时 fail-closed。报告 replay mode 固定为 `policy_raw_order_based_v1`；`formal_current_order_based_v1` 只属于下游正式链兑现归因。
 - 之后才做 paired formal/downstream 检查，并将 `RAW -> formal` 的收益与风险变化单独归因到 sizing、Team Gate、risk、执行和资金映射。formal 只阻断资金、订单、仓位、数据契约或执行安全异常；收益较弱只形成独立下游优化债，不得把更强 RAW 模型判为失败。
 - 固定持有后验只评价“RL 选中了什么”，不是动态 policy RAW；`learning_intent_independent_producer_shadow_v1` 只是本地学习意图影子，也不是 policy RAW。当前入口若无法生成同源 policy RAW，必须明确标为缺证，不得用二者替代。
 - 当前代码迁移完成前，缺少 paired policy RAW 的 run 不得新增冠军写入；不得继续沿用 formal 收益门冒充模型能力门。

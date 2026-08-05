@@ -20,6 +20,9 @@ from pathlib import Path
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
 
 LEGACY_UNASSIGNED_SEAT = "legacy_unassigned"
+SEAT_POSITION_ORDERING_SEMANTICS = "earliest_open_lot_date_then_symbol_v1"
+# Amounts below this level are binary floating-point residue, not usable cash.
+UNASSIGNED_CASH_TOLERANCE = 1e-6
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
@@ -91,6 +94,20 @@ def _extract_ledger_as_of_day(ledger: Mapping[str, object] | None) -> date | Non
     if not isinstance(ledger, dict):
         return None
     return _try_parse_date(str(ledger.get("as_of_date") or ""))
+
+
+def _seat_position_sort_key(item: tuple[str, object]) -> tuple[bool, date, str]:
+    symbol, raw_position = item
+    position = _as_dict(raw_position)
+    lot_days = [
+        parsed
+        for lot in _as_list(position.get("purchase_lots"))
+        if isinstance(lot, dict)
+        and _to_float(lot.get("quantity")) > 0.0
+        and (parsed := _try_parse_date(str(lot.get("buy_date") or ""))) is not None
+    ]
+    earliest_open_lot_day = min(lot_days) if lot_days else date.max
+    return not bool(lot_days), earliest_open_lot_day, str(symbol)
 
 
 class SeatLedgerService:
@@ -203,7 +220,12 @@ class SeatLedgerService:
                 seat_row["deployable_cash"] = float(_to_float(seat_deployable_cash_by_id.get(seat_id)))
             explicit_cash_total += float(_to_float(seat_row.get("cash")))
 
-        remaining_cash = float(max(0.0, cash - explicit_cash_total))
+        raw_remaining_cash = float(cash - explicit_cash_total)
+        remaining_cash = (
+            float(raw_remaining_cash)
+            if raw_remaining_cash > float(UNASSIGNED_CASH_TOLERANCE)
+            else 0.0
+        )
         if remaining_cash > 0.0 or not seats:
             legacy_row = self._ensure_seat(seats, seat_id=LEGACY_UNASSIGNED_SEAT)
             legacy_row["cash"] = float(_to_float(legacy_row.get("cash")) + remaining_cash)
@@ -215,7 +237,13 @@ class SeatLedgerService:
                 seat_row["deployable_cash"] = float(_to_float(seat_row.get("cash")) - _to_float(seat_row.get("reserved_cash")))
             if _to_float(seat_row.get("deployable_cash")) < 0.0:
                 seat_row["deployable_cash"] = 0.0
-            seat_positions = _as_dict(seat_row.get("positions"))
+            seat_positions = dict(
+                sorted(
+                    _as_dict(seat_row.get("positions")).items(),
+                    key=_seat_position_sort_key,
+                )
+            )
+            seat_row["positions"] = seat_positions
             position_market_value = 0.0
             missing_market_value_symbols: list[str] = []
             for symbol, position_row in seat_positions.items():
@@ -354,4 +382,10 @@ class SeatLedgerService:
         return candidate_day >= current_day
 
 
-__all__ = ["LEGACY_UNASSIGNED_SEAT", "SeatLedgerPaths", "SeatLedgerService"]
+__all__ = [
+    "LEGACY_UNASSIGNED_SEAT",
+    "SEAT_POSITION_ORDERING_SEMANTICS",
+    "UNASSIGNED_CASH_TOLERANCE",
+    "SeatLedgerPaths",
+    "SeatLedgerService",
+]

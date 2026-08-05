@@ -128,8 +128,9 @@ def test_runtime_fact_rows_are_chinese_and_include_ssot_paths() -> None:
     assert "fair25d" in rows[0]["人话说明"]
     assert rows[1]["状态"] == "已完成"
     assert rows[2]["事实项"] == "当前融合权重"
-    assert rows[2]["状态"] == "未生成"
-    assert rows[2]["SSOT"] == "runtime_data/trading_plan_arbitration_weights_last.json"
+    assert rows[2]["状态"] == "正式四席等权"
+    assert rows[2]["SSOT"] == "production_equal_seat_budget_v1"
+    assert rows[2]["状态"] == "正式四席等权"
 
 
 def test_get_raw_config_logs_warning_and_falls_back_on_failure() -> None:

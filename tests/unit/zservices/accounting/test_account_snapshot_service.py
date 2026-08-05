@@ -15,6 +15,7 @@ from zservices.accounting.account_snapshot_service import (
     AccountSnapshotService,
     _apply_fill_to_seat_cash,
     _build_seat_holdings_from_events,
+    _events_in_time_order,
 )
 from zservices.trading.trading_plan_offline_evaluation_service import _append_paper_trade_fills_to_account_ledger
 
@@ -28,6 +29,45 @@ def _require_object(value: object) -> dict[str, object]:
 def _require_number(value: object) -> int | float:
     assert isinstance(value, (int, float))
     return value
+
+
+def _named_seat_fill_event(*, source_index: int, symbol: str) -> dict[str, object]:
+    return {
+        "event_id": f"named_seat_2026-07-06_opportunistic_{source_index}_{symbol}_buy",
+        "event_time": "2026-07-06T09:30:00+08:00",
+        "type": "fill",
+        "payload": {
+            "symbol": symbol,
+            "side": "buy",
+            "quantity": 100.0,
+            "price": 10.0,
+            "fees_total": 1.0,
+            "owner_trader": "opportunistic",
+            "seat_id": "opportunistic",
+        },
+    }
+
+
+def test_same_time_named_seat_events_preserve_ledger_append_order() -> None:
+    events = [
+        _named_seat_fill_event(source_index=9, symbol="002674.SZ"),
+        _named_seat_fill_event(source_index=10, symbol="000938.SZ"),
+        _named_seat_fill_event(source_index=11, symbol="000100.SZ"),
+    ]
+
+    ordered = _events_in_time_order(events)
+    event_ids = [str(row.get("event_id") or "") for row in ordered]
+
+    assert [event_id.rsplit("_", 3)[1] for event_id in event_ids] == ["9", "10", "11"]
+
+
+def test_non_named_seat_same_time_events_preserve_ledger_append_order() -> None:
+    events = [
+        {"event_id": "z-fill", "event_time": "2026-07-06T09:30:00+08:00", "type": "fill", "payload": {}},
+        {"event_id": "a-fill", "event_time": "2026-07-06T09:30:00+08:00", "type": "fill", "payload": {}},
+    ]
+
+    assert [row.get("event_id") for row in _events_in_time_order(events)] == ["z-fill", "a-fill"]
 
 
 @given(

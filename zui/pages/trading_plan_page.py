@@ -673,6 +673,7 @@ def _plan_stock_selection_as_of_date(full_plan: JsonDict) -> str:
 def _humanize_team_weight_source_mode(value: object) -> str:
     key = str(value or "").strip().lower()
     mapping = {
+        "production_equal_seat": "正式四席等权",
         "offline_eval_applied": "正式离线评估权重",
         "offline_eval_applied_market_env_policy": "正式离线评估权重 + MarketEnv策略",
         "equal_weight_fallback": "等权兜底",
@@ -827,30 +828,13 @@ def _build_trader_weight_rows(
             benchmark_return = _to_float_or_none(perf.get("benchmark_total_return"))
             average_exposure = _to_float_or_none(perf.get("average_target_exposure"))
             raw_exposure_adjusted_benchmark = float(benchmark_return) * float(average_exposure) if benchmark_return is not None and average_exposure is not None else None
-            selector_opportunity_exposure = _to_float_or_none(perf.get("selector_opportunity_boundary_average_invested_ratio"))
-            selector_exposure_adjusted_benchmark = (
-                float(benchmark_return) * float(selector_opportunity_exposure) if benchmark_return is not None and selector_opportunity_exposure is not None else None
-            )
             rl_selected_fixed_hold_return = _to_float_or_none(perf.get("rl_selected_fixed_hold_total_return"))
-            if opportunity_status != "ready" or selector_opportunity_return is None:
-                training_reminder = "证据不足：暂不判断"
-            elif selector_opportunity_return <= max(
-                0.0,
-                float(selector_exposure_adjusted_benchmark or 0.0),
-            ):
-                training_reminder = "选股需要优化：候选机会不足"
-            elif rl_reachable_opportunity_return is None:
-                training_reminder = "证据不足：缺少RL槽位机会边界"
-            elif rl_selected_fixed_hold_return is None:
-                training_reminder = "证据不足：缺少同窗入选归因"
-            elif rl_selected_fixed_hold_return <= 0.0:
-                training_reminder = "归因待确认：固定持有为负，需比较同窗市场"
-            elif projection_capture is None or projection_capture < 0.50:
-                training_reminder = "机会覆盖差异：先核验selector排序与槽位容量"
-            elif total_return is None or total_return <= max(0.0, float(raw_exposure_adjusted_benchmark or 0.0)):
-                training_reminder = "RL策略需优化：可达机会未兑现"
+            if total_return is None or raw_exposure_adjusted_benchmark is None:
+                training_reminder = "证据不足：缺少RAW或敞口调整市场基准"
+            elif total_return >= raw_exposure_adjusted_benchmark:
+                training_reminder = "继续观察：RAW不弱于敞口调整市场"
             else:
-                training_reminder = "继续观察：当前表现优于市场"
+                training_reminder = "需要分层归因：RAW弱于敞口调整市场"
             row.update(
                 {
                     "RAW 25d收益": _format_ratio_metric(total_return),
@@ -1097,15 +1081,11 @@ def _load_current_champion_fair25d_performance(*, as_of_date: str) -> JsonDict:
 
 
 def _load_latest_arbitration_weight_snapshot() -> JsonDict:
-    payload = _try_read_json_dict(Path("runtime_data") / "trading_plan_arbitration_weights_last.json")
-    if not isinstance(payload, dict) or not payload:
-        return {}
-    weights = payload.get("weights")
-    if not isinstance(weights, dict) or not weights:
-        return {}
-    meta = _as_dict(payload.get("meta"))
-    report_path = str(meta.get("report_path") or "")
-    fair25d = _load_current_champion_fair25d_performance(as_of_date=str(payload.get("as_of_date") or payload.get("window_end") or ""))
+    # Production capital is fixed equal-seat. Do not revive the retired dynamic
+    # arbitration snapshot merely to render the page; RAW fair25d has its own
+    # validated resolver and independent refresh clock.
+    weights = {trader: 1.0 / float(len(_EXPECTED_TRADER_TYPES)) for trader in _EXPECTED_TRADER_TYPES}
+    fair25d = _load_current_champion_fair25d_performance(as_of_date="")
     performance_by_trader = _as_dict(fair25d.get("by_trader"))
     performance_unavailable_reason = str(fair25d.get("reason") or "") if str(fair25d.get("status") or "") != "ok" else ""
     champion_promotion_times = _load_current_rl_champion_promotion_times()
@@ -1117,13 +1097,13 @@ def _load_latest_arbitration_weight_snapshot() -> JsonDict:
             performance_unavailable_reason=performance_unavailable_reason,
             champion_promotion_times=champion_promotion_times,
         ),
-        "mode": str(payload.get("mode") or ""),
-        "mode_label": _humanize_team_weight_source_mode(payload.get("mode")),
-        "as_of_date": str(payload.get("as_of_date") or ""),
-        "window_end": str(payload.get("window_end") or ""),
-        "generated_at": str(payload.get("generated_at") or ""),
-        "evidence_source": str(meta.get("evidence_source") or ""),
-        "report_path": report_path,
+        "mode": "production_equal_seat",
+        "mode_label": _humanize_team_weight_source_mode("production_equal_seat"),
+        "as_of_date": str(fair25d.get("window_end") or ""),
+        "window_end": str(fair25d.get("window_end") or ""),
+        "generated_at": str(fair25d.get("generated_at") or ""),
+        "evidence_source": str(fair25d.get("evidence_source") or ""),
+        "report_path": str(_as_dict(fair25d.get("source")).get("offline_eval_report_path") or ""),
         "fair25d": fair25d,
     }
 
@@ -2810,7 +2790,8 @@ class TradingPlanPage(ZBasePage):
                 "当前冠军晋级时间追溯能力冠军的原始训练manifest；V11等价迁移或恢复时间不冒充晋级时间。"
                 "该边界不读取生产动态权重，也不证明当时能够"
                 "识别赢家，也不代表RL可学习收益。训练提醒只做选股、候选投影、"
-                "候选排序/RL入场或持有/下游分流，"
+                "是否进入分层归因；事后机会边界、固定持有和槽位覆盖只展示诊断，"
+                "不得单独把责任归给selector或RL，"
                 "不会自动改权重、下单或启动训练。"
             )
             st.dataframe(

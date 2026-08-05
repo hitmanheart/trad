@@ -120,7 +120,6 @@ REFERENCE_JSON_ROOTS = (
 CURRENT_POINTERS = (
     "runtime_data/stock_selector_registry__global.json",
     "runtime_data/trader_rl_incumbent_registry.json",
-    "runtime_data/trading_plan_arbitration_weights_last.json",
     "runtime_data/sector_env_model_last.json",
     "runtime_data/market_env_daily_facts_last.json",
     "runtime_data/tmp/held_action_shadow_training_last.json",
@@ -131,11 +130,18 @@ CURRENT_POINTERS = (
     "serving_model_snapshots/rl_trader/index.json",
 )
 
+CURRENT_POINTER_GLOBS = (
+    "runtime_data/production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*.json",
+    "runtime_data/production_aligned_replay_last__research_current_incumbents_policy_raw_fair25d_*.json",
+)
+
 _RUN_ID_PATTERN = re.compile(r"rl_(stable|trend|opportunistic|explorer)_\d{8}_\d{6}_\d+")
 _CURRENT_CLOSURE_JSON_PREFIXES = (
     "runtime_data/training_runs/",
     "runtime_data/production_aligned_replay_runtime__research_current_incumbents_fair25d_",
     "runtime_data/production_aligned_replay_last__research_current_incumbents_fair25d_",
+    "runtime_data/production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_",
+    "runtime_data/production_aligned_replay_last__research_current_incumbents_policy_raw_fair25d_",
     "runtime_data/style_fit_shadow_supervised/",
     "runtime_data/held_action_shadow_supervised/",
 )
@@ -208,8 +214,11 @@ def _add_reference(
 
 def _collect_current_references(project_root: Path) -> dict[str, list[dict[str, str]]]:
     references: dict[str, list[dict[str, str]]] = defaultdict(list)
-    for rel_pointer in CURRENT_POINTERS:
-        pointer = project_root / rel_pointer
+    pointer_paths = [project_root / rel_pointer for rel_pointer in CURRENT_POINTERS]
+    for pattern in CURRENT_POINTER_GLOBS:
+        pointer_paths.extend(path for path in project_root.glob(pattern) if path.is_file())
+    for pointer in sorted(set(pointer_paths), key=lambda path: path.as_posix()):
+        rel_pointer = _safe_rel(pointer, project_root)
         payload = _read_json(pointer)
         if payload is None:
             continue

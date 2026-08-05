@@ -36,6 +36,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, SupportsFloat, SupportsIndex, cast
 
+from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK
 from zinfra.di.bootstrap import initialize_services
 from zinfra.logging import get_logger
 from zservices.trading.team_gate_long_window_compare_summary.index_service import (
@@ -395,19 +396,6 @@ def _build_selection_runner_context(
     )
 
 
-def _topk_ssot_stage1(*, trader_type: str) -> int:
-    tt = str(trader_type or "").lower().strip()
-    if tt == "stable":
-        return 12
-    if tt == "trend":
-        return 18
-    if tt == "opportunistic":
-        return 25
-    if tt == "explorer":
-        return 30
-    return 20
-
-
 def _resolve_stock_pool_for_as_of(
     *,
     runner_ctx: _SelectionRunnerContext,
@@ -561,6 +549,7 @@ def _run_sl_selection(
     trace_id: str,
     runner_ctx: _SelectionRunnerContext | None = None,
     symbol_service_provider: Callable[[], IUnifiedSymbolService] | None = None,
+    max_candidates_by_trader: Mapping[str, object] | None = None,
 ) -> JsonDict:
     """复用正式 SL 选股链生成可回放快照，避免 Team Gate 继续依赖退役 MOE service。"""
     try:
@@ -634,11 +623,22 @@ def _run_sl_selection(
                 "error": "stock_pool_as_of_universe_empty",
                 "selected_symbols": [],
             }
+        candidate_limit = 200
+        if isinstance(max_candidates_by_trader, Mapping) and str(trader_type) in max_candidates_by_trader:
+            raw_candidate_limit = max_candidates_by_trader[str(trader_type)]
+            if isinstance(raw_candidate_limit, bool):
+                raise ValueError(f"invalid_replay_candidate_limit:{trader_type}")
+            try:
+                candidate_limit = int(raw_candidate_limit)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f"invalid_replay_candidate_limit:{trader_type}") from exc
+            if candidate_limit <= 0 or candidate_limit > 1200:
+                raise ValueError(f"invalid_replay_candidate_limit:{trader_type}")
         req_cg = CandidateGenerationRequest(
             as_of_date=str(as_of_date),
             universe_symbols=point_in_time_universe,
             trader_types=[str(trader_type)],
-            max_candidates_by_trader={str(trader_type): 200},
+            max_candidates_by_trader={str(trader_type): int(candidate_limit)},
             market_env=None,
             trace_id=str(trace_id),
         )
@@ -735,17 +735,26 @@ def _run_sl_selection(
 
     full_syms = list(res.selected_symbols or [])
     full_scores = list(res.scores or [])
-    topk = max(1, min(_topk_ssot_stage1(trader_type=str(trader_type)), len(full_syms)))
-    selected = full_syms[:topk]
+    requested_topk = int(STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK)
+    effective_topk = max(1, min(requested_topk, len(full_syms)))
+    selected = full_syms[:effective_topk]
     scores: list[float] = []
     if full_scores and len(full_scores) == len(full_syms):
         try:
-            scores = [float(x) for x in full_scores[:topk]]
+            scores = [float(x) for x in full_scores[:effective_topk]]
         except (TypeError, ValueError, OverflowError):
             scores = []
 
     diagnostics = dict(res.diagnostics or {})
-    diagnostics.setdefault("topk_policy", {"source": "fix-xuangu-1.K3", "topk": int(topk), "selected_full": int(len(full_syms))})
+    diagnostics.setdefault(
+        "topk_policy",
+        {
+            "source": "model_version_contracts.STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK",
+            "topk": requested_topk,
+            "effective_topk": effective_topk,
+            "selected_full": int(len(full_syms)),
+        },
+    )
     diagnostics["candidate_generation"] = candidate_generation_diagnostics
 
     return {
@@ -755,6 +764,7 @@ def _run_sl_selection(
         "mode": "sl",
         "candidate_pool_source": stock_pool_source,
         "candidate_universe_source": "stock_pool_as_of_symbols",
+        "candidate_limit_requested": int(candidate_limit),
         "universe_size_raw": int(raw_universe_size),
         "universe_excluded_not_tradable": int(max(0, raw_universe_size - len(candidate_universe))),
         "universe_exclusions": dict(universe_exclusions or {}),
@@ -804,6 +814,7 @@ def _replay_stock_selection_history_for_days(
     selector_config_override: Mapping[str, object] | None = None,
     selector_version_id_override: str | None = None,
     candidate_generation_config_override: Mapping[str, object] | None = None,
+    max_candidates_by_trader: Mapping[str, object] | None = None,
 ) -> JsonDict:
     """在 Team Gate 内部复用正式 SL 选股链写历史快照，避免继续依赖退役 MOE service。"""
     t0 = time.perf_counter()
@@ -868,6 +879,7 @@ def _replay_stock_selection_history_for_days(
                     trader_type=str(trader_type),
                     trace_id=f"{trace_id}:{day}:{trader_type}:sl",
                     runner_ctx=runner_ctx,
+                    max_candidates_by_trader=max_candidates_by_trader,
                 )
             except RECOVERABLE_TEAM_GATE_COMPARE_EXCEPTIONS as exc:  # noqa: BLE001
                 trader_res = {"success": False, "error": f"runner_exception:{exc}", "selected_symbols": []}
@@ -924,6 +936,10 @@ def _replay_stock_selection_history_for_days(
                 row["universe_excluded_not_tradable"] = _to_int(trader_res.get("universe_excluded_not_tradable"))
             if "universe_exclusions" in trader_res and isinstance(trader_res.get("universe_exclusions"), dict):
                 row["universe_exclusions"] = _dict_or_empty(trader_res.get("universe_exclusions"))
+            if "candidate_limit_requested" in trader_res:
+                row["candidate_limit_requested"] = _to_int(
+                    trader_res.get("candidate_limit_requested")
+                )
 
             by_trader_sl[str(trader_type)] = row
 
@@ -956,7 +972,24 @@ def _replay_stock_selection_history_for_days(
                 "candidate_universe": _dedup_keep_order(cand_union_raw, cap=600),
                 "candidate_universe_tradable": _dedup_keep_order(cand_union_tradable, cap=600),
                 "stock_selection_by_trader": by_trader_sl,
-                "replay": {"mode": "sl", "trader_types": list(trader_types)},
+                "replay": {
+                    "mode": "sl",
+                    "trader_types": list(trader_types),
+                    **(
+                        {
+                            "max_candidates_by_trader": {
+                                trader: _to_int(
+                                    _dict_or_empty(by_trader_sl.get(trader)).get(
+                                        "candidate_limit_requested"
+                                    )
+                                )
+                                for trader in trader_types
+                            }
+                        }
+                        if isinstance(max_candidates_by_trader, Mapping)
+                        else {}
+                    ),
+                },
             }
             try:
                 ue_by_trader: JsonDict = {}
@@ -1001,7 +1034,7 @@ def _replay_stock_selection_history_for_days(
 
 
 def validate_stock_selection_snapshot_time_alignment(*, snapshot_root: Path) -> JsonDict:
-    """Accept only isolated replay snapshots with explicit point-in-time candidate facts."""
+    """Accept only point-in-time snapshots using the current formal selection quota."""
     try:
         paths = sorted(snapshot_root.glob("*_stock_selection_by_trader.json"))
     except (OSError, ValueError) as exc:
@@ -1015,6 +1048,7 @@ def validate_stock_selection_snapshot_time_alignment(*, snapshot_root: Path) -> 
             "reason": "candidate_pool_time_alignment_snapshots_missing",
         }
     invalid_dates: list[str] = []
+    invalid_topk_dates: list[str] = []
     for path in paths:
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
@@ -1023,6 +1057,7 @@ def validate_stock_selection_snapshot_time_alignment(*, snapshot_root: Path) -> 
             continue
         as_of_date = str(payload.get("as_of_date") or "") if isinstance(payload, dict) else ""
         alignment = _dict_or_empty(payload.get("candidate_pool_time_alignment")) if isinstance(payload, dict) else {}
+        by_trader = _dict_or_empty(payload.get("stock_selection_by_trader")) if isinstance(payload, dict) else {}
         source = str(alignment.get("stock_pool_source") or "").strip()
         universe_source = str(alignment.get("universe_source") or "").strip()
         source_is_historical_adapter = source == "historical_stock_pool_v1_replay_adapter"
@@ -1045,6 +1080,17 @@ def validate_stock_selection_snapshot_time_alignment(*, snapshot_root: Path) -> 
             or not (source_is_historical_adapter or (source_is_standard_pool and standard_pool_available))
         ):
             invalid_dates.append(as_of_date or path.name[:10])
+        topk_contract_ready = bool(by_trader) and all(
+            str(_dict_or_empty(_dict_or_empty(row).get("diagnostics")).get("topk_policy", {}).get("source") or "")
+            == "model_version_contracts.STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK"
+            and _to_int(
+                _dict_or_empty(_dict_or_empty(row).get("diagnostics")).get("topk_policy", {}).get("topk")
+            )
+            == int(STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK)
+            for row in by_trader.values()
+        )
+        if not topk_contract_ready:
+            invalid_topk_dates.append(as_of_date or path.name[:10])
     if invalid_dates:
         return {
             "status": "rejected",
@@ -1052,9 +1098,18 @@ def validate_stock_selection_snapshot_time_alignment(*, snapshot_root: Path) -> 
             "invalid_snapshot_count": int(len(invalid_dates)),
             "invalid_dates": invalid_dates[:20],
         }
+    if invalid_topk_dates:
+        return {
+            "status": "rejected",
+            "reason": "formal_selection_topk_invalid",
+            "invalid_snapshot_count": int(len(invalid_topk_dates)),
+            "invalid_dates": invalid_topk_dates[:20],
+            "required_topk": int(STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK),
+        }
     return {
         "status": "ok",
         "policy_version": "candidate_pool_point_in_time_v1",
+        "formal_selection_topk": int(STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK),
         "snapshot_count": int(len(paths)),
         "facts_only": True,
     }

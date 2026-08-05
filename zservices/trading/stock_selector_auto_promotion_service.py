@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION,
+    STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_HORIZON_DAYS_BY_TRADER,
     STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK,
 )
 from zservices.trading.stock_selector_config_registry import get_stock_selector_config_registry
@@ -299,6 +300,20 @@ def _prequential_oos_gate(
         resolved_promotion_topk = int(promotion_topk) if promotion_topk is not None else 0
     except (TypeError, ValueError):
         resolved_promotion_topk = 0
+    raw_promotion_horizons = _as_dict(payload.get("promotion_horizon_days_by_trader"))
+    expected_promotion_horizons = {
+        trader: int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_HORIZON_DAYS_BY_TRADER[trader])
+        for trader in REQUIRED_TRADERS
+    }
+    promotion_horizons_valid = bool(
+        set(raw_promotion_horizons) == set(expected_promotion_horizons)
+        and all(
+            isinstance(raw_promotion_horizons.get(trader), int)
+            and not isinstance(raw_promotion_horizons.get(trader), bool)
+            and raw_promotion_horizons.get(trader) == expected_days
+            for trader, expected_days in expected_promotion_horizons.items()
+        )
+    )
     targets = set(target_trader_types or set(REQUIRED_TRADERS))
     eligible = {
         str(item).strip().lower()
@@ -319,6 +334,8 @@ def _prequential_oos_gate(
         contract_reason = "maturity_partitioning_invalid"
     elif resolved_promotion_topk != int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK):
         contract_reason = "promotion_topk_invalid"
+    elif not promotion_horizons_valid:
+        contract_reason = "promotion_horizon_days_by_trader_invalid"
     ready = bool(
         not contract_reason
         and targets
@@ -461,9 +478,8 @@ def auto_promote_stock_selector_manifest(
         decision = {
             "status": "blocked",
             "reason": block_reason,
-            "recent_weeks": int(recent_weeks),
-            "compare_window_policy": "recent_8w_primary",
-            "long_window_compare_policy": "research_only_12m",
+            "promotion_compare_policy": "prequential_4fold_mean_and_latest_raw_top20_v2",
+            "recent_window_diagnostic_weeks": int(recent_weeks),
             "auto_adopted": False,
             "event_id": event_id,
             "version_id_before": str(current_before.get("version_id") or ""),
@@ -494,9 +510,8 @@ def auto_promote_stock_selector_manifest(
         decision = {
             "status": "success",
             "reason": "paired_prequential_oos_auto_promotion",
-            "recent_weeks": int(recent_weeks),
-            "compare_window_policy": "recent_8w_primary",
-            "long_window_compare_policy": "research_only_12m",
+            "promotion_compare_policy": "prequential_4fold_mean_and_latest_raw_top20_v2",
+            "recent_window_diagnostic_weeks": int(recent_weeks),
             "auto_adopted": True,
             "event_id": event_id,
             "version_id_before": str(current_before.get("version_id") or ""),

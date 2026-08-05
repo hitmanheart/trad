@@ -95,6 +95,53 @@ def test_select_stocks_fail_fast_when_formal_lgbm_unavailable_by_default(
     assert selector.performance_stats["error_count"] == 1
 
 
+def test_select_stocks_fail_fast_when_lgbm_scoring_reports_data_contract_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import strategies.stock_selector_lgbm_ranker as ranker
+
+    class _DataManager:
+        def get_stock_data(self, symbol: str) -> pd.DataFrame:
+            _ = symbol
+            return pd.DataFrame()
+
+    selector = StockSelector({"lgbm_ranker_enabled": True})
+    selector.data_manager = _DataManager()
+    selector.set_stock_pool(["000001.SZ"])
+    selector.set_as_of_date("2026-07-31")
+    monkeypatch.setattr(
+        selector,
+        "_load_lgbm_ranker_model",
+        lambda trader_type: {"model": object()},
+    )
+    monkeypatch.setattr(
+        selector,
+        "_get_candidate_stocks",
+        lambda market_data, trace_id: ["000001.SZ"],
+    )
+    monkeypatch.setattr(
+        ranker,
+        "score_candidates_with_lgbm_ranker",
+        lambda **kwargs: (
+            [],
+            {
+                "status": "error",
+                "reason": "selector_bound_market_env_daily_facts_not_ready",
+            },
+        ),
+    )
+    market_data = pd.DataFrame(
+        [{"symbol": "000001.SZ", "open": 10.0, "close": 10.0, "volume": 1000.0}]
+    ).set_index("symbol")
+
+    with pytest.raises(RuntimeError, match="formal_lgbm_ranker_unavailable"):
+        selector.select_stocks(market_data, trader_type="stable")
+
+    diag = selector._pending_diagnostics or {}
+    assert diag["reason"] == "selector_bound_market_env_daily_facts_not_ready"
+    assert diag["formal_lgbm_unavailable_blocked"] is True
+
+
 def test_select_stocks_fail_fast_when_formal_stock_pool_missing() -> None:
     selector = StockSelector({"lgbm_ranker_enabled": True})
     market_data = pd.DataFrame(

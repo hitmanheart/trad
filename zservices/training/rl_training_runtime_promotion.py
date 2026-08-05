@@ -16,7 +16,6 @@ from typing import SupportsFloat, SupportsIndex
 from share.contracts.model_version_contracts import (
     POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
 )
-from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
 
 _FORMAL_CHALLENGER_LANE = "formal_challenger"
 _UNIFIED_CHAMPION_REPLACE_GATE_VERSION = "unified_champion_replace_gate_v1"
@@ -2243,11 +2242,6 @@ def _evaluate_registry_write_gate(
     has_compare_baseline_identity = bool(
         has_compare_baseline_identity or (baseline_source and baseline_source not in {"none", "disabled_by_metadata"})
     )
-    formal_reference_eval = _as_dict(challenger_summary.get("formal_reference_eval"))
-    formal_reference_status = str(formal_reference_eval.get("status") or "").strip().lower()
-    formal_reference_execution_semantics = str(
-        formal_reference_eval.get("execution_semantics") or ""
-    ).strip()
     policy_raw_compare = _as_dict(challenger_summary.get("policy_raw_compare"))
     policy_raw_status = str(policy_raw_compare.get("status") or "missing").strip().lower()
     policy_raw_winner = str(policy_raw_compare.get("winner") or "").strip().lower()
@@ -2281,20 +2275,6 @@ def _evaluate_registry_write_gate(
             "status": "blocked",
             "reason": "compare_summary_not_ready",
             "compare_summary_status": str(compare_status or "unknown"),
-            "training_release_lane": str(training_release_lane),
-            "request_purpose": str(request_purpose),
-            "diagnostic_only": bool(diagnostic_only),
-        }
-    if (
-        formal_reference_status == "executed"
-        and formal_reference_execution_semantics != NAMED_SEAT_EXECUTION_SEMANTICS
-    ):
-        return {
-            "allowed": False,
-            "status": "blocked",
-            "reason": "formal_reference_execution_semantics_stale",
-            "compare_summary_status": str(compare_status or "unknown"),
-            "execution_semantics": str(formal_reference_execution_semantics or "missing"),
             "training_release_lane": str(training_release_lane),
             "request_purpose": str(request_purpose),
             "diagnostic_only": bool(diagnostic_only),
@@ -2345,7 +2325,8 @@ def _evaluate_registry_write_gate(
             "diagnostic_only": bool(diagnostic_only),
         }
     if (
-        has_compare_baseline_identity
+        not formal_challenger
+        and has_compare_baseline_identity
         and current_as_of_date is not None
         and baseline_as_of_date is None
     ):
@@ -2360,7 +2341,8 @@ def _evaluate_registry_write_gate(
             "current_as_of_date": current_as_of_date.isoformat(),
         }
     if (
-        baseline_as_of_date is not None
+        not formal_challenger
+        and baseline_as_of_date is not None
         and current_as_of_date is not None
         and baseline_as_of_date != current_as_of_date
     ):

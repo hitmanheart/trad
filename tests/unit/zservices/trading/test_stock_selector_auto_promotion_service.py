@@ -35,13 +35,19 @@ def _require_texts(value: object) -> list[str]:
 
 def _valid_weekly_prequential_evidence(*, status: str = "passed") -> dict[str, object]:
     return {
-        "schema_version": "stock_selector_prequential_oos_v3_topk20",
+        "schema_version": "stock_selector_prequential_oos_v4_trader_horizon_topk20",
         "scope": "selector_raw_posterior_only",
         "comparison_mode": "weekly_refresh_vs_prior_week_hold_v1",
         "maturity_partitioning": "per_trader_v1",
         "status": status,
         "fold_count": 4,
         "promotion_topk": 20,
+        "promotion_horizon_days_by_trader": {
+            "stable": 12,
+            "trend": 10,
+            "opportunistic": 5,
+            "explorer": 20,
+        },
         "evidence_id": "preq_demo",
     }
 
@@ -128,6 +134,10 @@ def test_auto_promote_manifest_updates_registry_and_cleanup(
     assert report["status"] == "success"
     decision = _require_object(report["decision"])
     assert decision["auto_adopted"] is True
+    assert decision["promotion_compare_policy"] == "prequential_4fold_mean_and_latest_raw_top20_v2"
+    assert decision["recent_window_diagnostic_weeks"] == 8
+    assert "compare_window_policy" not in decision
+    assert "long_window_compare_policy" not in decision
     assert str(decision["event_id"]).startswith("selector_weekly_auto_adopt__2026-03-27__job_new")
     version_change = _require_object(report["version_change"])
     assert "label_family_version" in _require_texts(version_change["changed_fields"])
@@ -229,6 +239,32 @@ def test_auto_promotion_rejects_v3_receipt_without_top20_contract() -> None:
 
     assert gate["ready"] is False
     assert gate["reason"] == "promotion_topk_invalid"
+
+
+@pytest.mark.parametrize(
+    "promotion_horizons",
+    [
+        None,
+        {"stable": 12, "trend": 10, "opportunistic": 5},
+        {"stable": 12, "trend": 10, "opportunistic": 5, "explorer": 5},
+        {"stable": 12, "trend": 10, "opportunistic": 5, "explorer": 20, "legacy": 5},
+    ],
+)
+def test_auto_promotion_rejects_wrong_trader_promotion_horizons(
+    promotion_horizons: object,
+) -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
+
+    evidence = _valid_weekly_prequential_evidence()
+    if promotion_horizons is None:
+        evidence.pop("promotion_horizon_days_by_trader")
+    else:
+        evidence["promotion_horizon_days_by_trader"] = promotion_horizons
+
+    gate = _prequential_oos_gate(evidence, target_trader_types={"explorer"})
+
+    assert gate["ready"] is False
+    assert gate["reason"] == "promotion_horizon_days_by_trader_invalid"
 
 
 def test_current_metadata_reads_missing_semantics_from_its_manifest(tmp_path: Path) -> None:

@@ -36,6 +36,45 @@ class _StubDataManager:
         return self._data.get(str(symbol), pd.DataFrame())
 
 
+def test_lgbm_ranker_diagnostics_read_nested_training_parameter_snapshot() -> None:
+    from strategies.stock_selector_lgbm_ranker import score_candidates_with_lgbm_ranker
+
+    _, diagnostics = score_candidates_with_lgbm_ranker(
+        data_manager=object(),
+        candidates=[],
+        as_of_date="2026-08-04",
+        payload={
+            "feature_set_version": "stock_selection_features_v11_1_energy_profile_trader_specific",
+            "training_parameter_snapshot": {
+                "train_window_months": 6,
+                "sample_time_decay_enabled": True,
+                "market_state_weight_enabled": True,
+            },
+        },
+    )
+
+    assert diagnostics["train_window_months"] == 6
+    assert diagnostics["sample_time_decay_enabled"] is True
+    assert diagnostics["market_state_weight_enabled"] is True
+
+
+def test_lgbm_ranker_diagnostics_do_not_report_missing_parameters_as_disabled() -> None:
+    from strategies.stock_selector_lgbm_ranker import score_candidates_with_lgbm_ranker
+
+    _, diagnostics = score_candidates_with_lgbm_ranker(
+        data_manager=object(),
+        candidates=[],
+        as_of_date="2026-08-04",
+        payload={
+            "feature_set_version": "stock_selection_features_v11_1_energy_profile_trader_specific",
+        },
+    )
+
+    assert diagnostics["train_window_months"] is None
+    assert diagnostics["sample_time_decay_enabled"] is None
+    assert diagnostics["market_state_weight_enabled"] is None
+
+
 def test_lgbm_ranker_path_scores_and_orders_symbols(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
 
@@ -835,6 +874,69 @@ def test_lgbm_ranker_rejects_missing_feature_set_version_when_no_unique_marker_c
     assert scored == []
     assert diag.get("status") == "error"
     assert diag.get("reason") == "missing_feature_set_version_no_unique_marker_cols"
+
+
+def test_lgbm_ranker_rejects_missing_bound_market_env_fact(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    from zservices.trading.lgbm_ranker_runtime_adapters import (
+        create_zservices_lgbm_ranker_runtime_adapters,
+    )
+
+    adapters = create_zservices_lgbm_ranker_runtime_adapters()
+    monkeypatch.setattr(
+        adapters.market_env_daily_facts,
+        "load_active",
+        lambda **kwargs: (
+            {},
+            {
+                "status": "bound_range_not_covered_end",
+                "model_version_id": kwargs["model_version_id"],
+                "required_as_of_date": kwargs["as_of_date"],
+                "actual_end_date": "2026-01-23",
+            },
+        ),
+    )
+    dates = pd.date_range("2025-09-01", periods=160, freq="D")
+    dm = _StubDataManager(
+        {
+            "AAA": pd.DataFrame(
+                {
+                    "open": np.full(len(dates), 10.0),
+                    "high": np.full(len(dates), 11.0),
+                    "low": np.full(len(dates), 9.0),
+                    "close": np.full(len(dates), 10.0),
+                    "volume": np.full(len(dates), 1000.0),
+                },
+                index=dates,
+            )
+        }
+    )
+
+    from strategies.stock_selector_lgbm_ranker import score_candidates_with_lgbm_ranker
+
+    scored, diag = score_candidates_with_lgbm_ranker(
+        data_manager=dm,
+        candidates=["AAA"],
+        as_of_date="2026-01-26",
+        payload={
+            "model": _DummyRanker(),
+            "feature_cols": ["market_env_prob_trend_up"],
+            "feature_set_version": "stock_selection_features_v11_1_energy_profile_trader_specific",
+            "_market_env_model_version_id_binding": "bound_v1",
+            "style_fit_formal_blend_weight": 0.0,
+        },
+        trader_type="stable",
+        runtime_adapters=adapters,
+    )
+
+    assert scored == []
+    assert diag["status"] == "error"
+    assert diag["reason"] == (
+        "selector_bound_market_env_daily_facts_not_ready:bound_range_not_covered_end"
+    )
 
 
 def test_lgbm_ranker_blends_supervised_style_fit_into_formal_score(tmp_path, monkeypatch) -> None:

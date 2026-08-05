@@ -359,9 +359,18 @@ def test_trading_plan_offline_eval_writes_candidate_trajectory_only_when_report_
     assert len(payload["order_history"]) == 1
 
 
-def test_formal_current_production_aligned_candidate_replays_orders_not_signals(
+@pytest.mark.parametrize(
+    ("evaluation_target_source", "expected_replay_mode"),
+    [
+        ("formal_current", "formal_current_order_based_v1"),
+        ("policy_raw_seat_local", "policy_raw_order_based_v1"),
+    ],
+)
+def test_production_aligned_candidate_replays_orders_with_target_specific_semantics(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    evaluation_target_source: str,
+    expected_replay_mode: str,
 ) -> None:
     from share.contracts.evaluation_contracts import EvaluationResult
     from share.contracts.unified_evaluator_schema import PerformanceMetrics
@@ -376,12 +385,12 @@ def test_formal_current_production_aligned_candidate_replays_orders_not_signals(
         return {
             "status": "ok",
             "portfolio_history": [
-                {"date": "2026-01-02", "portfolio_value": 200_000.0, "cash": 200_000.0, "positions": {}},
-                {"date": "2026-01-03", "portfolio_value": 200_000.0, "cash": 200_000.0, "positions": {}},
+                {"date": "2026-01-02", "portfolio_value": 55_000.0, "cash": 55_000.0, "positions": {}},
+                {"date": "2026-01-03", "portfolio_value": 55_000.0, "cash": 55_000.0, "positions": {}},
             ],
             "trade_history": [],
             "order_history": [],
-            "daily_returns": [0.0],
+            "daily_returns": [0.1, 0.0],
             "blocked_order_count": 0,
             "blocked_orders": [],
             "capital_scope": "named_seat",
@@ -407,7 +416,7 @@ def test_formal_current_production_aligned_candidate_replays_orders_not_signals(
     monkeypatch.setattr(svc, "_build_official_order_based_paper_replay", _fake_order_replay)
     monkeypatch.setattr(svc, "_run_backtest_via_unified", _fake_run_backtest_via_unified)
     plan_root = tmp_path / "production_aligned_generated_plans"
-    for day in ["2026-01-02", "2026-01-03"]:
+    for day in ["2026-01-01", "2026-01-02", "2026-01-03"]:
         _write_json(
             plan_root / day / "trading_plan_stable.json",
             {
@@ -428,23 +437,45 @@ def test_formal_current_production_aligned_candidate_replays_orders_not_signals(
         cleanup_history=False,
         evidence_mode="production_aligned_replay",
         alignment_mode="formal-current",
+        evaluation_target_source=evaluation_target_source,
         trajectory_output_dir=str(trajectory_dir),
     )
 
     candidate = _require_json_path(report["results"], "stable__2", "candidate")
-    assert candidate["replay_mode"] == "formal_current_order_based_v1"
-    assert _require_json_dict(candidate["raw"])["daily_returns"] == [0.0]
+    assert candidate["replay_mode"] == expected_replay_mode
+    assert _require_json_dict(candidate["raw"])["daily_returns"] == [0.1, 0.0]
+    assert _require_json_dict(candidate["metrics"])["total_return"] == pytest.approx(0.1)
+    assert _require_json_dict(candidate["metrics"])["max_drawdown"] == pytest.approx(0.0)
     execution_meta = _require_json_dict(captured["execution_meta_by_date"])
+    assert _require_json_dict(execution_meta["2026-01-02"])["plan_day"] == "2026-01-01"
     assert _require_json_dict(execution_meta["2026-01-03"])["orders"] == []
     assert _require_json_dict(execution_meta["2026-01-03"])["plan_day"] == "2026-01-02"
+    assert captured["required_preroll_plan_day"] == "2026-01-01"
     assert captured["evaluation_seat_id"] == "stable"
     assert candidate["capital_scope"] == "named_seat"
     assert candidate["evaluation_initial_capital"] == pytest.approx(50000.0)
     trajectory_path = Path(str(_require_json_path(candidate, "trajectory_artifact")["path"]))
     trajectory = _require_json_dict(json.loads(trajectory_path.read_text(encoding="utf-8")))
-    assert trajectory["replay_mode"] == "formal_current_order_based_v1"
+    assert trajectory["replay_mode"] == expected_replay_mode
     assert trajectory["capital_scope"] == "named_seat"
     assert trajectory["initial_capital"] == pytest.approx(50000.0)
+
+
+def test_order_replay_rejects_missing_required_preroll() -> None:
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+
+    with pytest.raises(ValueError, match="order_replay_preroll_mismatch"):
+        svc._build_official_order_based_paper_replay(
+            execution_meta_by_date={
+                "2026-01-03": {"plan_day": "2026-01-02", "orders": []}
+            },
+            days=["2026-01-02", "2026-01-03"],
+            initial_capital=200000.0,
+            commission=0.00012,
+            slippage=0.0002,
+            evaluation_seat_id="stable",
+            required_preroll_plan_day="2026-01-01",
+        )
 
 
 def test_trading_plan_offline_eval_disables_equal_weight_by_default(
@@ -701,6 +732,10 @@ def test_trading_plan_offline_eval_counts_ready_all_hold_as_effective_decisions(
     monkeypatch.setattr(svc, "_run_backtest_via_unified", _fake_run_backtest_via_unified)
 
     plan_root = tmp_path / "plans"
+    _write_json(
+        plan_root / "2026-02-28" / "trading_plan_explorer.json",
+        {"signals": [], "trading_plan": {"orders": []}},
+    )
     for idx in range(25):
         day = f"2026-03-{idx + 1:02d}"
         is_hold_day = idx >= 17
@@ -813,6 +848,10 @@ def test_trading_plan_offline_eval_counts_explicit_exit_days_for_effective_25d_e
     monkeypatch.setattr(svc, "_run_backtest_via_unified", _fake_run_backtest_via_unified)
 
     plan_root = tmp_path / "plans"
+    _write_json(
+        plan_root / "2026-01-31" / "trading_plan_explorer.json",
+        {"signals": [], "trading_plan": {"orders": []}},
+    )
     for idx in range(25):
         day = f"2026-02-{idx + 1:02d}"
         if idx < 17:

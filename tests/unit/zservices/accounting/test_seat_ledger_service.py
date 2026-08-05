@@ -131,6 +131,104 @@ def test_build_seat_ledger_preserves_t1_and_multi_seat_symbol(tmp_path: Path) ->
     assert stable.get("position_market_value_status") == "ok"
 
 
+def test_seat_position_order_is_independent_from_other_seats_and_uses_open_lot_age(
+    tmp_path: Path,
+) -> None:
+    svc = SeatLedgerService(paths=SeatLedgerPaths(base_dir=tmp_path / "accounting"))
+
+    def _build(position_symbols: list[str]) -> list[str]:
+        rows = {
+            "OLD": {
+                "owner_trader": "stable",
+                "seat_id": "stable",
+                "shares": 100.0,
+                "purchase_lots": [
+                    {"buy_date": "2026-07-01", "quantity": 100.0, "cost_price": 10.0}
+                ],
+            },
+            "NEW": {
+                "owner_trader": "stable",
+                "seat_id": "stable",
+                "shares": 100.0,
+                "purchase_lots": [
+                    {"buy_date": "2026-07-20", "quantity": 100.0, "cost_price": 11.0}
+                ],
+            },
+            "UNKNOWN": {
+                "owner_trader": "stable",
+                "seat_id": "stable",
+                "shares": 100.0,
+            },
+            "TREND": {
+                "owner_trader": "trend",
+                "seat_id": "trend",
+                "shares": 100.0,
+                "purchase_lots": [
+                    {"buy_date": "2026-06-01", "quantity": 100.0, "cost_price": 9.0}
+                ],
+            },
+        }
+        snapshot_positions = {symbol: rows[symbol] for symbol in position_symbols}
+        ledger = svc.build_from_snapshot(
+            as_of_date="2026-08-04",
+            snapshot={"cash": 0.0, "positions": snapshot_positions},
+        )
+        seats = _require_object(ledger.get("seats"))
+        stable = _require_object(seats.get("stable"))
+        return list(_require_object(stable.get("positions")))
+
+    assert _build(["TREND", "UNKNOWN", "NEW", "OLD"]) == ["OLD", "NEW", "UNKNOWN"]
+    assert _build(["OLD", "NEW", "UNKNOWN", "TREND"]) == ["OLD", "NEW", "UNKNOWN"]
+
+
+def test_build_seat_ledger_ignores_sub_precision_unassigned_cash_residue(tmp_path: Path) -> None:
+    svc = SeatLedgerService(paths=SeatLedgerPaths(base_dir=tmp_path / "accounting"))
+
+    ledger = svc.build_from_snapshot(
+        as_of_date="2026-08-03",
+        snapshot={
+            "cash": 200000.00000000003,
+            "positions": {},
+            "seat_cash_by_id": {
+                "stable": 50000.0,
+                "trend": 50000.0,
+                "opportunistic": 50000.0,
+                "explorer": 50000.0,
+            },
+        },
+    )
+
+    seats = _require_object(ledger.get("seats"))
+    summary = _require_object(ledger.get("summary"))
+    assert set(seats) == {"stable", "trend", "opportunistic", "explorer"}
+    assert LEGACY_UNASSIGNED_SEAT not in seats
+    assert summary.get("seat_count") == 4
+
+
+def test_build_seat_ledger_preserves_material_unassigned_cash(tmp_path: Path) -> None:
+    svc = SeatLedgerService(paths=SeatLedgerPaths(base_dir=tmp_path / "accounting"))
+
+    ledger = svc.build_from_snapshot(
+        as_of_date="2026-08-03",
+        snapshot={
+            "cash": 200000.01,
+            "positions": {},
+            "seat_cash_by_id": {
+                "stable": 50000.0,
+                "trend": 50000.0,
+                "opportunistic": 50000.0,
+                "explorer": 50000.0,
+            },
+        },
+    )
+
+    seats = _require_object(ledger.get("seats"))
+    legacy = _require_object(seats.get(LEGACY_UNASSIGNED_SEAT))
+    summary = _require_object(ledger.get("summary"))
+    assert abs(float(_require_number(legacy.get("cash"))) - 0.01) < 1e-9
+    assert summary.get("seat_count") == 5
+
+
 def test_build_seat_ledger_marks_missing_market_price_instead_of_using_cost(tmp_path: Path) -> None:
     svc = SeatLedgerService(paths=SeatLedgerPaths(base_dir=tmp_path / "accounting"))
 

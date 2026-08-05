@@ -28,21 +28,24 @@ JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 SeatLotsBySymbol = dict[str, dict[str, JsonRows]]
 SeatHoldingsBySymbol = dict[str, JsonRows]
+ACCOUNT_EVENT_ORDERING_SEMANTICS = "event_time_stable_ledger_order_v1"
 
 _ACCOUNT_SNAPSHOT_SERVICE_LOCK = RLock()
 _configured_account_snapshot_service_provider: Callable[[], AccountSnapshotService] | None = None
 
 
-def _event_sort_key(event: Mapping[str, object]) -> tuple[datetime, str]:
+def _event_sort_key(event: Mapping[str, object]) -> datetime:
     event_time_text = str(event.get("event_time") or "")
     try:
         event_time = datetime.fromisoformat(event_time_text.replace("Z", "+00:00"))
     except ValueError:
         event_time = datetime.max
-    return event_time, str(event.get("event_id") or "")
+    return event_time
 
 
 def _events_in_time_order(events: Sequence[Mapping[str, object]]) -> list[Mapping[str, object]]:
+    # Python's sort is stable: the append-only ledger line order is the canonical
+    # tie-breaker for fills sharing one exchange timestamp.
     return sorted(list(events or []), key=_event_sort_key)
 
 

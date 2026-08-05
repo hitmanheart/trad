@@ -21,6 +21,7 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS,
     STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS,
     STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION,
+    STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_HORIZON_DAYS_BY_TRADER,
     STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK,
     STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
     validate_stock_selection_lgbm_formal_recipe,
@@ -353,8 +354,14 @@ def _build_per_trader_prequential_oos_evidence(
         "evidence_id": evidence_id,
         "fold_count": 4,
         "maturity_partitioning": "per_trader_v1",
-        "promotion_metric_policy": "all_tradable_raw_lgbm_topk20_v1",
+        "promotion_metric_policy": "all_tradable_raw_lgbm_trader_horizon_topk20_v2",
         "promotion_topk": int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK),
+        "promotion_horizon_days_by_trader": {
+            trader: int(
+                STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_HORIZON_DAYS_BY_TRADER[trader]
+            )
+            for trader in trader_types
+        },
         "label_lookahead_trading_days_by_trader": dict(lookahead_by_trader),
         "promotion_eligible_traders": sorted(promotion_eligible),
         "blocked_reasons_by_lookahead": blocked_reasons,
