@@ -216,6 +216,39 @@ class DataUpdateSchedulerCoreMixin:
         snapshot_path = self._startup_gap_snapshot_path(as_of_date=as_of_date)
         snapshot_paths: dict[str, str] | None = None
         if not snapshot_path.exists():
+            try:
+                required_data_readiness = self._repair_required_open_day_snapshots_for_plan_gap(
+                    as_of_date=as_of_date,
+                    trace_id=trace_id,
+                )
+            except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as exc:
+                failed_days.append(
+                    {
+                        "as_of_date": as_of_date,
+                        "stage": "required_open_day_data_readiness",
+                        "error": f"repair_exception:{type(exc).__name__}:{exc}",
+                    }
+                )
+                return None
+            readiness_status = str(required_data_readiness.get("status") or "").strip()
+            raw_missing_keys = required_data_readiness.get("missing_required_end_day_keys")
+            missing_keys = (
+                sorted(str(item) for item in raw_missing_keys if str(item).strip())
+                if isinstance(raw_missing_keys, list)
+                else []
+            )
+            if readiness_status != "success" or missing_keys:
+                failed_days.append(
+                    {
+                        "as_of_date": as_of_date,
+                        "stage": "required_open_day_data_readiness",
+                        "error": (
+                            f"status={readiness_status or 'unknown'};"
+                            f" missing_required_end_day_keys={missing_keys}"
+                        ),
+                    }
+                )
+                return None
             market_env_task = DataUpdateTask(
                 task_id=f"{workflow_id}_market_env_daily_facts_{uuid.uuid4().hex[:6]}",
                 task_type=DataUpdateTaskType.MARKET_ENV_TRAINING,
@@ -332,6 +365,26 @@ class DataUpdateSchedulerCoreMixin:
             )
             return None
         return as_of_date
+
+    @staticmethod
+    def _repair_required_open_day_snapshots_for_plan_gap(
+        *,
+        as_of_date: str,
+        trace_id: str,
+    ) -> JsonDict:
+        from zservices.data.data_download_web_service import get_web_service
+
+        service = get_web_service()
+        return _as_dict(
+            service.repair_recent_required_open_day_snapshot_gaps(
+                end_date=str(as_of_date),
+                lookback_years=0.2,
+                max_repair_days=3,
+                force=False,
+                trace_id=str(trace_id),
+                write_alerts=True,
+            )
+        )
 
     def _refresh_startup_gap_repair_evidence(self, *, latest_repaired_day: str) -> JsonDict:
         from zservices.preflight.trading_plan_briefing_service import generate_trading_plan_briefing_report

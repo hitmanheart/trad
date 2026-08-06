@@ -9,7 +9,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from zservices.jobs.data_update_scheduler.__main__ import _recover_interrupted_task_histories
+from zservices.jobs.data_update_scheduler.__main__ import (
+    _recover_interrupted_task_histories,
+    _scheduler_source_fingerprint,
+    _write_scheduler_heartbeat,
+)
 
 
 def _write_history(path: Path, payload: dict[str, object]) -> None:
@@ -45,3 +49,28 @@ def test_recover_interrupted_task_histories_only_closes_formal_running_tasks(tmp
     }
     assert json.loads(iofast.read_text(encoding="utf-8"))["status"] == "running"
     assert json.loads(completed.read_text(encoding="utf-8"))["status"] == "completed"
+
+
+def test_scheduler_heartbeat_marks_source_drift_as_reload_required(
+    tmp_path: Path,
+) -> None:
+    source_root = tmp_path / "scheduler_source"
+    source_root.mkdir()
+    source_file = source_root / "worker.py"
+    source_file.write_text("VALUE = 1\n", encoding="utf-8")
+    loaded_fingerprint, _ = _scheduler_source_fingerprint(source_root=source_root)
+
+    runtime_root = tmp_path / "runtime_data" / "background_services"
+    source_file.write_text("VALUE = 2\n", encoding="utf-8")
+    _write_scheduler_heartbeat(
+        started_at_utc="2026-08-06T00:00:00+00:00",
+        boot_id="boot-test",
+        loaded_source_fingerprint=loaded_fingerprint,
+        source_root=source_root,
+        heartbeat_root=runtime_root,
+    )
+
+    payload = json.loads((runtime_root / "scheduler.json").read_text(encoding="utf-8"))
+    assert payload["status"] == "reload_required"
+    assert payload["reload_required"] is True
+    assert payload["loaded_source_fingerprint"] != payload["current_source_fingerprint"]

@@ -103,8 +103,9 @@
 ## 1) 快速开始
 - 启动服务（推荐：后台调度器常驻 + UI 按需）
   - 后台调度器（常驻，负责 daily_workflow 等）：`docker compose up -d scheduler`
-    - 启动补洞：`scheduler` 启动后会先做一次“最近交易日正式链缺口扫描”；若发现最近交易日缺少 `stock_selection_history` 或 `reports/trader_plans/<day>/`，会按正式 handler 口径补最近缺口并刷新 `trading_plan_brief`。current fair25d、promotion evidence 与 RL compare 有各自指纹化重建入口，不随启动补洞隐式刷新。
+    - 启动补洞：`scheduler` 启动后会先做一次“最近交易日正式链缺口扫描”；若发现最近交易日缺少 `stock_selection_history` 或 `reports/trader_plans/<day>/`，会先补并复核目标交易日必需原始快照，再按正式 `MarketEnv -> stock_behavior -> stock_selection -> trader_plan_export` handler 口径补最近缺口并刷新 `trading_plan_brief`。必需快照仍缺失时会明确停止，不生成输入不完整的计划。current fair25d、promotion evidence 与 RL compare 有各自指纹化重建入口，不随启动补洞隐式刷新。
     - 人话：就算关键交易日错过了 `17:30`，只要你后面把 `scheduler` 拉起来，系统也会优先把最近缺的正式计划链补上，减少证据断档
+    - 代码加载保护：scheduler 心跳会对比启动时加载的 scheduler 源码与磁盘当前源码；发现代码已更新但常驻进程尚未重载时，后台服务状态显示 `reload_required`，不再把旧代码进程误报为健康。系统不会自动强杀正在执行的正式任务，发布完成后应在任务空闲时受控重启唯一 `scheduler` 容器。
     - 外部保活脚本：`tools/watchdog/check_and_start_scheduler.ps1`
       - 用途：给宿主机计划任务调用；若 `scheduler` 没在跑，则尝试启动，最多 2 次，失败写告警事实
       - 注意：这是宿主机补强，不是容器内自启动；容器没起来时，只能靠宿主机调度器拉起它

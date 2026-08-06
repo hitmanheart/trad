@@ -1318,6 +1318,27 @@ class AccountSnapshotService:
             if isinstance(row, dict):
                 row["seat_holdings"] = list(seat_rows)
 
+        # Cash, quantities, and named-seat ownership are fully replayable from
+        # the ledger even when the optional market-data valuation step fails.
+        # Preserve those facts in no_data diagnostics for read-only integrity
+        # checks; current/peak valuation remains unavailable until prices load.
+        out["cash"] = float(pt.cash)
+        out["positions"] = dict(positions)
+        if epoch_seed_evidence:
+            evidence["account_epoch_initial_capital_seed"] = dict(epoch_seed_evidence)
+        if seat_cash_by_id:
+            out["seat_cash_by_id"] = dict(seat_cash_by_id)
+            out["seat_deployable_cash_by_id"] = {
+                str(seat_id): float(max(0.0, cash_v))
+                for seat_id, cash_v in seat_cash_by_id.items()
+                if str(seat_id) != LEGACY_UNASSIGNED_SEAT
+            }
+            evidence["formal_seat_cash_from_events"] = {
+                "source": "ssot(runtime_data/accounting/account_events.jsonl)",
+                "mode": "event_ledger_named_seat_cash_v1",
+                "seed": dict(seat_seed_evidence),
+            }
+
         # Fast path: cash-only portfolio does not require market data.
         # This keeps the UI/manual-ledger workflow usable even when local OHLCV
         # data is not available yet.
@@ -1354,28 +1375,12 @@ class AccountSnapshotService:
                 peak = max(prev_peak, current_value)
 
             out["status"] = "ok"
-            out["cash"] = float(pt.cash)
-            out["positions"] = dict(positions)
             out["current_portfolio_value"] = float(current_value)
             out["day_start_portfolio_value"] = float(day_start)
             out["peak_portfolio_value"] = float(peak)
             out["intraday_peak_portfolio_value"] = float(intraday_peak)
             evidence["prices_used"] = {}
             evidence["holding_symbols"] = []
-            if epoch_seed_evidence:
-                evidence["account_epoch_initial_capital_seed"] = dict(epoch_seed_evidence)
-            if seat_cash_by_id:
-                out["seat_cash_by_id"] = dict(seat_cash_by_id)
-                out["seat_deployable_cash_by_id"] = {
-                    str(seat_id): float(max(0.0, cash_v))
-                    for seat_id, cash_v in seat_cash_by_id.items()
-                    if str(seat_id) != LEGACY_UNASSIGNED_SEAT
-                }
-                evidence["formal_seat_cash_from_events"] = {
-                    "source": "ssot(runtime_data/accounting/account_events.jsonl)",
-                    "mode": "event_ledger_named_seat_cash_v1",
-                    "seed": dict(seat_seed_evidence),
-                }
             return out
 
         # Price snapshot for valuation (local SSOT only).

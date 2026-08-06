@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import socket
@@ -32,25 +33,58 @@ logger = get_logger(__name__)
 SCHEDULER_TCP_PROBE_EXCEPTIONS = (OSError,)
 SCHEDULER_HEARTBEAT_EXCEPTIONS = (OSError, TypeError, ValueError, RuntimeError)
 SCHEDULER_WORKSPACE_PURGE_EXCEPTIONS = (OSError, TypeError, ValueError, RuntimeError)
+_SCHEDULER_SOURCE_ROOT = Path(__file__).resolve().parent
 
 
 def _iso_utc_now() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _write_scheduler_heartbeat(*, started_at_utc: str, boot_id: str) -> None:
+def _scheduler_source_fingerprint(*, source_root: Path = _SCHEDULER_SOURCE_ROOT) -> tuple[str, int]:
+    digest = hashlib.sha256()
+    file_count = 0
+    for path in sorted(source_root.rglob("*.py")):
+        try:
+            relative = path.relative_to(source_root).as_posix()
+            digest.update(relative.encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(path.read_bytes())
+            digest.update(b"\0")
+            file_count += 1
+        except OSError:
+            continue
+    return digest.hexdigest(), file_count
+
+
+def _write_scheduler_heartbeat(
+    *,
+    started_at_utc: str,
+    boot_id: str,
+    loaded_source_fingerprint: str,
+    source_root: Path = _SCHEDULER_SOURCE_ROOT,
+    heartbeat_root: Path | None = None,
+) -> None:
     """落盘后台调度器心跳 SSOT（供 UI 读取，避免"看起来在跑但无证据"）。"""
-    root = Path("/app/runtime_data/background_services")
+    root = heartbeat_root or Path("/app/runtime_data/background_services")
     root.mkdir(parents=True, exist_ok=True)
+    current_source_fingerprint, source_file_count = _scheduler_source_fingerprint(
+        source_root=source_root,
+    )
+    reload_required = current_source_fingerprint != str(loaded_source_fingerprint)
     payload = {
         "service_id": "scheduler",
         "display_name": "调度器（scheduler 容器）",
-        "status": "running",
+        "status": "reload_required" if reload_required else "running",
         "pid": os.getpid(),
         "boot_id": str(boot_id or ""),
         "started_at_utc": started_at_utc,
         "last_heartbeat_utc": _iso_utc_now(),
         "component": "zservices.jobs.data_update_scheduler",
+        "source_fingerprint_algorithm": "scheduler_py_content_sha256_v1",
+        "loaded_source_fingerprint": str(loaded_source_fingerprint),
+        "current_source_fingerprint": current_source_fingerprint,
+        "source_file_count": source_file_count,
+        "reload_required": reload_required,
     }
     AtomicFileWriter.write_text(
         root / "scheduler.json",
@@ -169,6 +203,7 @@ def _recover_interrupted_task_histories(*, history_dir: Path, recovered_at_utc: 
 
 
 def main() -> int:
+    loaded_source_fingerprint, _ = _scheduler_source_fingerprint()
     from bootstrap_app_services import build_data_update_scheduler
 
     config = DataUpdateSchedulerConfig()
@@ -195,6 +230,7 @@ def main() -> int:
                 _write_scheduler_heartbeat(
                     started_at_utc=str(getattr(scheduler, "scheduler_started_at_utc", started) or started),
                     boot_id=str(getattr(scheduler, "scheduler_boot_id", "") or ""),
+                    loaded_source_fingerprint=loaded_source_fingerprint,
                 )
             except SCHEDULER_HEARTBEAT_EXCEPTIONS:
                 # 只影响可观测性，不影响调度器主语义

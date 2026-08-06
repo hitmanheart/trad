@@ -1037,6 +1037,128 @@ def test_reward_candidate_portfolio_exposure_weighted_return_all_cash_is_zero() 
     assert _as_int(out["active_symbol_count"]) == 0
 
 
+def test_reward_candidate_cross_sectional_excess_rewards_relative_winner() -> None:
+    def _lookup_future_price_fn(*, symbol: str, current_step: int, horizon_days: int) -> float | None:
+        del current_step
+        if horizon_days != 5:
+            return None
+        return {"A": 110.0, "B": 90.0}.get(symbol)
+
+    common = {
+        "enabled": True,
+        "multi_horizon_return_weights": {"h5": 1.0},
+        "multi_horizon_return_aggregation": "portfolio_exposure_weighted_cross_sectional_v1",
+        "future_horizon_maturity_mode": "strict_available_renormalized_v1",
+        "retrace_penalty_coef": 0.0,
+    }
+    slot_plans = [
+        {"symbol": "A", "current_price": 100.0},
+        {"symbol": "B", "current_price": 100.0},
+    ]
+    winner = build_reward_candidate_shaping(
+        reward_shaping_config=common,
+        current_step=1,
+        symbol_views=[
+            {
+                "symbol": "A",
+                "shares": 10.0,
+                "current_price": 100.0,
+                "total_portfolio_value": 10_000.0,
+            }
+        ],
+        slot_action_plans=slot_plans,
+        lookup_future_price_fn=_lookup_future_price_fn,
+    )
+    loser = build_reward_candidate_shaping(
+        reward_shaping_config=common,
+        current_step=1,
+        symbol_views=[
+            {
+                "symbol": "B",
+                "shares": 10.0,
+                "current_price": 100.0,
+                "total_portfolio_value": 10_000.0,
+            }
+        ],
+        slot_action_plans=slot_plans,
+        lookup_future_price_fn=_lookup_future_price_fn,
+    )
+
+    assert _as_float(winner["cross_sectional_reference_return"]) == pytest.approx(0.0)
+    assert _as_float(winner["reward_adjustment"]) == pytest.approx(0.01)
+    assert _as_float(loser["reward_adjustment"]) == pytest.approx(-0.01)
+
+
+def test_reward_candidate_cross_sectional_excess_all_cash_is_zero() -> None:
+    out = build_reward_candidate_shaping(
+        reward_shaping_config={
+            "enabled": True,
+            "multi_horizon_return_weights": {"h5": 1.0},
+            "multi_horizon_return_aggregation": (
+                "portfolio_exposure_weighted_cross_sectional_v1"
+            ),
+            "future_horizon_maturity_mode": "strict_available_renormalized_v1",
+        },
+        current_step=1,
+        symbol_views=[],
+        slot_action_plans=[{"symbol": "A", "current_price": 100.0}],
+        lookup_future_price_fn=lambda **_kwargs: 110.0,
+    )
+
+    assert _as_float(out["reward_adjustment"]) == 0.0
+    assert _as_int(out["active_symbol_count"]) == 0
+    assert _as_int(out["cross_sectional_reference_count"]) == 1
+
+
+def test_reward_candidate_cross_sectional_excess_immature_tail_is_zero() -> None:
+    out = build_reward_candidate_shaping(
+        reward_shaping_config={
+            "enabled": True,
+            "multi_horizon_return_weights": {"h5": 1.0},
+            "multi_horizon_return_aggregation": (
+                "portfolio_exposure_weighted_cross_sectional_v1"
+            ),
+            "future_horizon_maturity_mode": "strict_available_renormalized_v1",
+        },
+        current_step=1,
+        symbol_views=[
+            {
+                "symbol": "A",
+                "shares": 10.0,
+                "current_price": 100.0,
+                "total_portfolio_value": 10_000.0,
+            }
+        ],
+        slot_action_plans=[{"symbol": "A", "current_price": 100.0}],
+        lookup_future_price_fn=lambda **_kwargs: None,
+    )
+
+    assert _as_float(out["reward_adjustment"]) == 0.0
+    assert _as_int(out["active_symbol_count"]) == 1
+    assert _as_int(out["cross_sectional_reference_count"]) == 0
+
+
+def test_reward_candidate_cross_sectional_excess_rejects_missing_slot_prices() -> None:
+    with pytest.raises(
+        ValueError,
+        match="portfolio_exposure_weighted_cross_sectional_v1_requires_active_slot_prices",
+    ):
+        build_reward_candidate_shaping(
+            reward_shaping_config={
+                "enabled": True,
+                "multi_horizon_return_weights": {"h5": 1.0},
+                "multi_horizon_return_aggregation": (
+                    "portfolio_exposure_weighted_cross_sectional_v1"
+                ),
+                "future_horizon_maturity_mode": "strict_available_renormalized_v1",
+            },
+            current_step=1,
+            symbol_views=[],
+            slot_action_plans=[{"symbol": "A"}],
+            lookup_future_price_fn=lambda **_kwargs: 110.0,
+        )
+
+
 def test_seat_portfolio_env_uses_precomputed_market_matrix_and_preserves_fallback_cache(monkeypatch) -> None:
     import numpy as np
 

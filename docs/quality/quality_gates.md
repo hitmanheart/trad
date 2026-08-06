@@ -54,7 +54,7 @@
 - 生产核心 no-regression：`quality_governance_gate` 会单独统计生产代码 strict island，当前最低线为 `66` 个生产模块，避免只用 tests/tools strict 数量冒充生产类型治理进展。
 - 生产核心 true-strict：当前硬门禁范围为 621 个现有且唯一的接口、契约、生产模块与治理工具文件。CI 通过 `python tools/checks/quality_governance_gate.py --mypy-production-strict-command` 生成可执行命令，并沿用 `mypy.ini` 的项目级配置；门禁不得靠缩小文件清单、`Any` 或无解释 ignore 维持通过。
 - 局部目录默认 strict：`share.contracts.*`、`zservices.preflight.*`、`zservices.training.*` 已在 `mypy.ini` 中显式保持 `ignore_errors=False`，目录级 mypy 会真实检查这些生产包，不再只依赖逐文件白名单。
-- 正式账户健康检查：`python tools/checks/accounting_health_check.py --json` 只读检查 `account_epoch` 初始资金、`account_events` 正式物理成交去重、`account_snapshot_last` 的现金/总资产/持仓市值自洽，以及 `seat_ledger_last` 是否保留正式 4 个 named seats。
+- 正式账户健康检查：`python tools/checks/accounting_health_check.py --json` 只读检查 `account_epoch` 初始资金、`account_events` 正式物理成交去重、`account_snapshot_last` 的现金/总资产/持仓市值自洽，以及 `seat_ledger_last` 是否保留正式 4 个 named seats。该门禁还会按日用 `account_epoch + account_events` 重放正式 `account_snapshot_history / seat_ledger_history`，硬校验可独立重建的现金、持仓数量和席位持仓数量；reset 至首个事件前必须是初始资金空仓、正式四席等分。历史价格估值、峰值和日初净值不参与该一致性判定，避免把不可独立重建字段误报为账本漂移。
 - 推进方式：继续治理 `annotation-unchecked`、第三方边界、可空 JSON / dict 读取和未声明接口；strict island 仍用于跟踪更高强度 `--strict` 覆盖面，但不再作为默认 mypy 是否真实检查的替代。
 - 禁止事项：不得为了 mypy 通过而改业务语义、滥用 `Any`、新增无解释 ignore，或把全仓 strict 直接升级为当前硬门禁。
 

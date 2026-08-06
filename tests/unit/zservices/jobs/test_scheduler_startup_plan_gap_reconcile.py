@@ -44,6 +44,17 @@ class _CalendarResult:
         self.error_message = None
 
 
+class _RequiredDataReadyMixin:
+    @staticmethod
+    def _repair_required_open_day_snapshots_for_plan_gap(
+        *,
+        as_of_date: str,
+        trace_id: str,
+    ) -> dict[str, object]:
+        _ = (as_of_date, trace_id)
+        return {"status": "success", "missing_required_end_day_keys": []}
+
+
 def _write_stock_selection_snapshot(tmp_path: Path, task: DataUpdateTask) -> None:
     as_of_date = str(task.metadata.get("as_of_date") or "")
     path = tmp_path / "runtime_data" / "stock_selection_history" / f"{as_of_date}_stock_selection_by_trader.json"
@@ -105,7 +116,7 @@ def test_scheduler_startup_repairs_recent_plan_chain_gaps_and_refreshes_evidence
         "zservices.data.stock_behavior_runtime.ensure_stock_behavior_ready",
         lambda **_kwargs: {"status": "ready", "success": True},
     )
-    class _Host(m.DataUpdateSchedulerCoreMixin):
+    class _Host(_RequiredDataReadyMixin, m.DataUpdateSchedulerCoreMixin):
         def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str) -> bool:
             _ = (task, trace_id)
             return True
@@ -226,7 +237,7 @@ def test_scheduler_startup_gap_repair_skips_days_before_account_epoch_reset(
 
     called_days: list[str] = []
 
-    class _Host(m.DataUpdateSchedulerCoreMixin):
+    class _Host(_RequiredDataReadyMixin, m.DataUpdateSchedulerCoreMixin):
         def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str) -> bool:
             _ = (task, trace_id)
             return True
@@ -275,7 +286,7 @@ def test_scheduler_startup_gap_repair_stops_before_selection_when_stock_behavior
 
     selection_called = False
 
-    class _Host(m.DataUpdateSchedulerCoreMixin):
+    class _Host(_RequiredDataReadyMixin, m.DataUpdateSchedulerCoreMixin):
         def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str) -> bool:
             _ = (task, trace_id)
             return True
@@ -341,6 +352,68 @@ def test_scheduler_startup_gap_repair_stops_before_selection_when_market_env_is_
             "as_of_date": "2026-07-31",
             "stage": "market_env_daily_facts_readiness",
             "error": "selector_bound_market_env_daily_facts_refresh_failed",
+        }
+    ]
+
+
+def test_scheduler_startup_gap_repair_stops_before_market_env_when_required_data_is_not_ready(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.jobs.data_update_scheduler.scheduler_core_mixin as m
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "zservices.data.stock_behavior_runtime.ensure_stock_behavior_ready",
+        lambda **_kwargs: {"status": "ready", "success": True},
+    )
+    market_env_called = False
+    selection_called = False
+
+    class _Host(m.DataUpdateSchedulerCoreMixin):
+        @staticmethod
+        def _repair_required_open_day_snapshots_for_plan_gap(
+            *,
+            as_of_date: str,
+            trace_id: str,
+        ) -> dict[str, object]:
+            _ = (as_of_date, trace_id)
+            return {
+                "status": "partial",
+                "missing_required_end_day_keys": ["ths_industry_moneyflow_snapshot"],
+            }
+
+        def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str) -> bool:
+            nonlocal market_env_called
+            _ = (task, trace_id)
+            market_env_called = True
+            return True
+
+        def _execute_stock_selection(self, task: DataUpdateTask, trace_id: str) -> bool:
+            nonlocal selection_called
+            _ = (task, trace_id)
+            selection_called = True
+            return True
+
+    host = object.__new__(_Host)
+    failed_days: list[dict[str, object]] = []
+
+    repaired = host._repair_single_startup_plan_gap_day(
+        gap={"as_of_date": "2026-08-05"},
+        failed_days=failed_days,
+    )
+
+    assert repaired is None
+    assert market_env_called is False
+    assert selection_called is False
+    assert failed_days == [
+        {
+            "as_of_date": "2026-08-05",
+            "stage": "required_open_day_data_readiness",
+            "error": (
+                "status=partial; missing_required_end_day_keys="
+                "['ths_industry_moneyflow_snapshot']"
+            ),
         }
     ]
 

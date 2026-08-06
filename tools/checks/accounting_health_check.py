@@ -14,6 +14,12 @@ from pathlib import Path
 from typing import Any
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
+from zservices.accounting.account_snapshot_service import (
+    AccountSnapshotPaths,
+    AccountSnapshotService,
+)
+from zservices.accounting.seat_ledger_service import SeatLedgerPaths, SeatLedgerService
 
 JsonObject = dict[str, Any]
 TOLERANCE = 0.05
@@ -210,6 +216,243 @@ def _formal_seat_negative_cash_streaks(
     return streaks
 
 
+def _position_shares(snapshot: JsonObject) -> dict[str, float]:
+    positions = _as_json_object(snapshot.get("positions"))
+    return {
+        str(symbol): _to_float(_as_json_object(row).get("shares"))
+        for symbol, row in positions.items()
+        if _to_float(_as_json_object(row).get("shares")) > TOLERANCE
+    }
+
+
+def _seat_ledger_position_shares(ledger: JsonObject) -> dict[str, dict[str, float]]:
+    result: dict[str, dict[str, float]] = {}
+    for seat_id, raw_seat in _as_json_object(ledger.get("seats")).items():
+        positions = _as_json_object(_as_json_object(raw_seat).get("positions"))
+        shares = {
+            str(symbol): _to_float(_as_json_object(row).get("shares_total"))
+            for symbol, row in positions.items()
+            if _to_float(_as_json_object(row).get("shares_total")) > TOLERANCE
+        }
+        if shares:
+            result[str(seat_id)] = shares
+    return result
+
+
+def _float_map_differences(
+    actual: dict[str, float],
+    expected: dict[str, float],
+) -> list[JsonObject]:
+    differences: list[JsonObject] = []
+    for key in sorted(set(actual) | set(expected)):
+        actual_value = float(actual.get(key, 0.0))
+        expected_value = float(expected.get(key, 0.0))
+        if abs(actual_value - expected_value) <= TOLERANCE:
+            continue
+        differences.append(
+            {
+                "key": key,
+                "actual": actual_value,
+                "expected": expected_value,
+            }
+        )
+    return differences
+
+
+def _nested_float_map_differences(
+    actual: dict[str, dict[str, float]],
+    expected: dict[str, dict[str, float]],
+) -> list[JsonObject]:
+    differences: list[JsonObject] = []
+    for outer_key in sorted(set(actual) | set(expected)):
+        for difference in _float_map_differences(
+            actual.get(outer_key, {}),
+            expected.get(outer_key, {}),
+        ):
+            differences.append({"seat_id": outer_key, **difference})
+    return differences
+
+
+def _history_replay_consistency(
+    *,
+    accounting_dir: Path,
+    epoch: JsonObject,
+    events: list[JsonObject],
+) -> JsonObject:
+    history_dir = accounting_dir / "account_snapshot_history"
+    reset_at = _parse_date_text(epoch.get("reset_at"))
+    initial_capital = _to_float(epoch.get("initial_capital"))
+    if not history_dir.exists() or not reset_at or initial_capital <= 0.0:
+        return {
+            "status": "not_checked",
+            "checked_date_count": 0,
+            "mismatch_date_count": 0,
+            "unverifiable_date_count": 0,
+            "mismatches": [],
+            "unverifiable": [],
+        }
+
+    ledger_paths = AccountLedgerPaths(base_dir=accounting_dir)
+    snapshot_paths = AccountSnapshotPaths(base_dir=accounting_dir)
+    seat_paths = SeatLedgerPaths(base_dir=accounting_dir)
+    seat_service = SeatLedgerService(paths=seat_paths)
+    snapshot_service = AccountSnapshotService(
+        ledger=AccountLedger(paths=ledger_paths),
+        snapshot_paths=snapshot_paths,
+        seat_ledger_service=seat_service,
+        timezone="Asia/Shanghai",
+    )
+    effective_event_dates = sorted(
+        event_date
+        for event in events
+        if (event_date := _parse_date_text(event.get("event_time"))) >= reset_at
+    )
+    first_event_date = effective_event_dates[0] if effective_event_dates else ""
+
+    checked_date_count = 0
+    mismatches: list[JsonObject] = []
+    unverifiable: list[JsonObject] = []
+    for snapshot_path in sorted(history_dir.glob("*_account_snapshot.json")):
+        historical = _read_json(snapshot_path)
+        as_of_date = _parse_date_text(historical.get("as_of_date"))
+        if not as_of_date or as_of_date < reset_at:
+            continue
+
+        is_pre_event_seed_day = not first_event_date or as_of_date < first_event_date
+        if is_pre_event_seed_day:
+            per_seat_cash = float(initial_capital) / float(
+                len(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
+            )
+            replayed: JsonObject = {
+                "as_of_date": as_of_date,
+                "status": "ok",
+                "cash": float(initial_capital),
+                "current_portfolio_value": float(initial_capital),
+                "positions": {},
+                "seat_cash_by_id": {
+                    str(seat_id): per_seat_cash
+                    for seat_id in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+                },
+                "seat_deployable_cash_by_id": {
+                    str(seat_id): per_seat_cash
+                    for seat_id in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+                },
+                "evidence": {"prices_used": {}},
+            }
+            replay_status = "ok"
+            replay_reasons: list[str] = []
+            replay_is_verifiable = True
+        else:
+            # Reuse the formal producer's read-only replay path. It may consult
+            # local prices, but only cash/quantity/seat facts are compared.
+            replayed = snapshot_service._try_build_snapshot(as_of_date=as_of_date)
+            replay_reasons_raw = replayed.get("reasons")
+            replay_reasons = (
+                [str(item) for item in replay_reasons_raw if str(item)]
+                if isinstance(replay_reasons_raw, list)
+                else []
+            )
+            replay_status = str(replayed.get("status") or "").strip().lower()
+            valuation_only_reasons = (
+                replay_reasons == ["missing_local_prices"]
+                or (
+                    len(replay_reasons) == 1
+                    and replay_reasons[0].startswith("data_manager_missing:")
+                )
+            )
+            replay_is_verifiable = replay_status == "ok" or (
+                replay_status == "no_data" and valuation_only_reasons
+            )
+        if not replay_is_verifiable:
+            unverifiable.append(
+                {
+                    "as_of_date": as_of_date,
+                    "snapshot_path": snapshot_path.as_posix(),
+                    "replay_status": replay_status or "missing",
+                    "replay_reasons": replay_reasons,
+                }
+            )
+            continue
+
+        checked_date_count += 1
+        difference: JsonObject = {
+            "as_of_date": as_of_date,
+            "snapshot_path": snapshot_path.as_posix(),
+        }
+        if str(historical.get("status") or "").strip().lower() != "ok":
+            difference["snapshot_status"] = {
+                "actual": str(historical.get("status") or "missing"),
+                "expected": "ok",
+            }
+        if abs(_to_float(historical.get("cash")) - _to_float(replayed.get("cash"))) > TOLERANCE:
+            difference["cash"] = {
+                "actual": _to_float(historical.get("cash")),
+                "expected": _to_float(replayed.get("cash")),
+            }
+        if is_pre_event_seed_day and abs(
+            _to_float(historical.get("current_portfolio_value"))
+            - _to_float(replayed.get("current_portfolio_value"))
+        ) > TOLERANCE:
+            difference["current_portfolio_value"] = {
+                "actual": _to_float(historical.get("current_portfolio_value")),
+                "expected": _to_float(replayed.get("current_portfolio_value")),
+            }
+        position_differences = _float_map_differences(
+            _position_shares(historical),
+            _position_shares(replayed),
+        )
+        if position_differences:
+            difference["position_shares"] = position_differences
+        if is_pre_event_seed_day:
+            seat_cash_differences = _float_map_differences(
+                {
+                    str(seat_id): _to_float(value)
+                    for seat_id, value in _as_json_object(
+                        historical.get("seat_cash_by_id")
+                    ).items()
+                },
+                {
+                    str(seat_id): _to_float(value)
+                    for seat_id, value in _as_json_object(
+                        replayed.get("seat_cash_by_id")
+                    ).items()
+                },
+            )
+            if seat_cash_differences:
+                difference["seat_cash_by_id"] = seat_cash_differences
+        seat_history_path = seat_paths.history_path(as_of_date=as_of_date)
+        historical_seat = _read_json(seat_history_path)
+        expected_seat = seat_service.build_from_snapshot(
+            as_of_date=as_of_date,
+            snapshot=replayed,
+        )
+        if not historical_seat:
+            difference["seat_ledger"] = {
+                "actual": "missing_or_invalid",
+                "expected": "replayable",
+                "path": seat_history_path.as_posix(),
+            }
+        else:
+            seat_position_differences = _nested_float_map_differences(
+                _seat_ledger_position_shares(historical_seat),
+                _seat_ledger_position_shares(expected_seat),
+            )
+            if seat_position_differences:
+                difference["seat_position_shares"] = seat_position_differences
+
+        if len(difference) > 2:
+            mismatches.append(difference)
+
+    return {
+        "status": "fail" if mismatches else "ok",
+        "checked_date_count": checked_date_count,
+        "mismatch_date_count": len(mismatches),
+        "unverifiable_date_count": len(unverifiable),
+        "mismatches": mismatches[:50],
+        "unverifiable": unverifiable[:50],
+    }
+
+
 def build_accounting_health_report(root: Path) -> JsonObject:
     accounting_dir = root / "runtime_data" / "accounting"
     snapshot_path = accounting_dir / "account_snapshot_last.json"
@@ -251,6 +494,11 @@ def build_accounting_health_report(root: Path) -> JsonObject:
         for seat_id in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
         if _to_float(snapshot_seat_cash_by_id.get(str(seat_id))) < -TOLERANCE
     ]
+    history_consistency = _history_replay_consistency(
+        accounting_dir=accounting_dir,
+        epoch=epoch,
+        events=events,
+    )
 
     if not snapshot:
         failures.append("account_snapshot_last_missing_or_invalid")
@@ -277,6 +525,11 @@ def build_accounting_health_report(root: Path) -> JsonObject:
         failures.append("duplicate_official_physical_fills")
     if oversells:
         failures.append("official_fill_oversell_detected")
+    if int(history_consistency.get("mismatch_date_count") or 0) > 0:
+        failures.append(
+            "accounting_history_replay_mismatch:"
+            + str(history_consistency.get("mismatch_date_count") or 0)
+        )
 
     seats = _as_json_object(seat_ledger.get("seats"))
     missing_formal_seats = [
@@ -344,10 +597,20 @@ def build_accounting_health_report(root: Path) -> JsonObject:
             "account_snapshot_has_seat_cash_by_id": isinstance(snapshot.get("seat_cash_by_id"), dict),
             "formal_seat_negative_cash_count": len(currently_negative_formal_seats),
             "formal_seat_persistently_negative_cash_count": len(persistently_negative_formal_seats),
+            "history_replay_checked_date_count": int(
+                history_consistency.get("checked_date_count") or 0
+            ),
+            "history_replay_mismatch_date_count": int(
+                history_consistency.get("mismatch_date_count") or 0
+            ),
+            "history_replay_unverifiable_date_count": int(
+                history_consistency.get("unverifiable_date_count") or 0
+            ),
         },
         "duplicates": duplicates[:20],
         "oversells": oversells[:20],
         "formal_seat_negative_cash_streaks": negative_formal_seat_cash_streaks,
+        "history_replay_consistency": history_consistency,
     }
 
 

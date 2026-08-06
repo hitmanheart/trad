@@ -826,7 +826,7 @@ def _build_trader_weight_rows(
             trade_count = _to_float_or_none(perf.get("trade_count"))
             projection_capture = _to_float_or_none(perf.get("projection_capture_rate"))
             benchmark_return = _to_float_or_none(perf.get("benchmark_total_return"))
-            average_exposure = _to_float_or_none(perf.get("average_target_exposure"))
+            average_exposure = _to_float_or_none(perf.get("average_invested_ratio"))
             raw_exposure_adjusted_benchmark = float(benchmark_return) * float(average_exposure) if benchmark_return is not None and average_exposure is not None else None
             rl_selected_fixed_hold_return = _to_float_or_none(perf.get("rl_selected_fixed_hold_total_return"))
             if total_return is None or raw_exposure_adjusted_benchmark is None:
@@ -991,6 +991,8 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
         result = _as_dict(results.get(f"{trader}__25"))
         candidate = _as_dict(result.get("candidate"))
         metrics = _as_dict(candidate.get("metrics"))
+        execution_diagnostics = _as_dict(candidate.get("execution_diagnostics"))
+        cash_utilization = _as_dict(execution_diagnostics.get("cash_utilization"))
         evidence = _as_dict(result.get("effective_25d_evidence"))
         baselines = _as_dict(result.get("baselines"))
         index_baseline = _as_dict(baselines.get("index"))
@@ -1025,7 +1027,7 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
             "days_with_non_hold_action": evidence.get("days_with_non_hold_action", evidence.get("days_with_any_signal")),
             "days_with_valid_decision": valid_decision_days,
             "benchmark_total_return": benchmark_metrics.get("total_return"),
-            "average_target_exposure": evidence.get("avg_sum_target_position"),
+            "average_invested_ratio": cash_utilization.get("avg_invested_ratio"),
             "opportunity_boundary_status": opportunity.get("status"),
             "opportunity_boundary_mature_signal_days": opportunity.get("mature_signal_days"),
             "opportunity_boundary_required_mature_signal_days": opportunity.get("required_mature_signal_days"),

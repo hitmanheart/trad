@@ -753,11 +753,15 @@ def test_load_fair25d_performance_accepts_current_opportunity_bundle_v6(
                             "total_return": 0.01,
                             "max_drawdown": -0.01,
                             "trade_count": 10,
-                        }
+                        },
+                        "execution_diagnostics": {
+                            "cash_utilization": {"avg_invested_ratio": 0.55}
+                        },
                     },
                     "effective_25d_evidence": {
                         "status": "ok",
                         "days_with_valid_decision": 25,
+                        "avg_sum_target_position": 0.20,
                     },
                 }
             },
@@ -793,6 +797,7 @@ def test_load_fair25d_performance_accepts_current_opportunity_bundle_v6(
     assert trend["opportunity_boundary_required_mature_signal_days"] == 14
     assert trend["opportunity_boundary_holding_days"] == 10
     assert trend["selector_opportunity_boundary_total_return"] == 0.12
+    assert trend["average_invested_ratio"] == 0.55
 
 
 def test_trading_plan_page_renders_team_gate_weight_strategy_under_orders() -> None:
@@ -915,7 +920,7 @@ def test_trader_weight_rows_do_not_use_hindsight_boundary_to_blame_selector() ->
                 "total_return": 0.01,
                 "max_drawdown": -0.01,
                 "benchmark_total_return": 0.10,
-                "average_target_exposure": 0.05,
+                "average_invested_ratio": 0.05,
                 "opportunity_boundary_status": "ready",
                 "opportunity_boundary_mature_signal_days": 20,
                 "opportunity_boundary_required_mature_signal_days": 14,
@@ -948,7 +953,7 @@ def test_trader_weight_rows_do_not_use_negative_fixed_hold_to_blame_rl() -> None
                 "total_return": 0.008,
                 "max_drawdown": -0.014,
                 "benchmark_total_return": 0.01,
-                "average_target_exposure": 0.20,
+                "average_invested_ratio": 0.20,
                 "opportunity_boundary_status": "ready",
                 "opportunity_boundary_mature_signal_days": 19,
                 "opportunity_boundary_required_mature_signal_days": 19,
@@ -978,7 +983,7 @@ def test_trader_weight_rows_request_layered_attribution_when_raw_lags_exposure_a
                 "total_return": -0.03,
                 "max_drawdown": -0.05,
                 "benchmark_total_return": -0.04,
-                "average_target_exposure": 0.50,
+                "average_invested_ratio": 0.50,
                 "opportunity_boundary_status": "ready",
                 "opportunity_boundary_mature_signal_days": 14,
                 "opportunity_boundary_required_mature_signal_days": 14,

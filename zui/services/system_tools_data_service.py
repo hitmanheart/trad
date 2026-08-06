@@ -374,6 +374,13 @@ def get_background_services_status() -> list[ServiceStatusRow]:
 
             status = "running"
             err: str | None = None
+            runtime_status = str(raw.get("status") or "running").strip()
+            if runtime_status == "reload_required" or raw.get("reload_required") is True:
+                status = "reload_required"
+                err = "scheduler source changed after process start; controlled restart required"
+            elif runtime_status != "running":
+                status = "error"
+                err = f"scheduler heartbeat status: {runtime_status or 'unknown'}"
             if last:
                 try:
                     ts = datetime.fromisoformat(last.replace("Z", "+00:00"))

@@ -640,6 +640,24 @@ def test_apply_reward_candidate_pack_overrides_for_trend_portfolio_exposure_cand
     )
 
 
+def test_apply_reward_candidate_pack_overrides_for_trend_cross_sectional_excess_candidate() -> None:
+    meta: dict[str, object] = {
+        "optimization_lane": "reward_candidate",
+        "optimization_pack_id": "trend_cross_sectional_excess_reward_candidate_v1",
+    }
+
+    out = _apply_reward_candidate_pack_overrides(meta=meta, trader_type="trend")
+
+    assert out["status"] == "applied"
+    reward_cfg = meta.get("reward_shaping_config")
+    assert isinstance(reward_cfg, dict)
+    assert reward_cfg["pack_id"] == "trend_cross_sectional_excess_reward_candidate_v1"
+    assert (
+        reward_cfg["multi_horizon_return_aggregation"]
+        == "portfolio_exposure_weighted_cross_sectional_v1"
+    )
+
+
 def test_apply_reward_candidate_pack_overrides_trend_v1_1_respects_target_trader() -> None:
     meta: dict[str, object] = {
         "optimization_lane": "reward_candidate",

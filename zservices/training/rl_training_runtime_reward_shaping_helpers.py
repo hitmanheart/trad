@@ -129,6 +129,7 @@ def build_reward_candidate_shaping(
         "equal_active_v1",
         "position_weighted_v1",
         "portfolio_exposure_weighted_v1",
+        "portfolio_exposure_weighted_cross_sectional_v1",
     }:
         raise ValueError(
             "unsupported_multi_horizon_return_aggregation:"
@@ -165,6 +166,71 @@ def build_reward_candidate_shaping(
         reward_shaping_config=cfg,
         slot_action_plans=slot_action_plans,
     )
+    future_price_cache: dict[tuple[str, int], float | None] = {}
+
+    def _future_price(*, symbol: str, horizon_days: int) -> float | None:
+        key = (str(symbol), int(horizon_days))
+        if key not in future_price_cache:
+            future_price_cache[key] = lookup_future_price_fn(
+                symbol=str(symbol),
+                current_step=int(current_step),
+                horizon_days=int(horizon_days),
+            )
+        return future_price_cache[key]
+
+    cross_sectional_reference_by_horizon = {
+        "h5": 0.0,
+        "h10": 0.0,
+        "h20": 0.0,
+        "h60": 0.0,
+    }
+    cross_sectional_reference_count = 0
+    if multi_horizon_return_aggregation == "portfolio_exposure_weighted_cross_sectional_v1":
+        cross_sectional_sums = dict(cross_sectional_reference_by_horizon)
+        raw_slot_plans = list(slot_action_plans or [])
+        valid_slot_price_count = 0
+        for raw_plan in raw_slot_plans:
+            plan = _dict_or_empty(raw_plan)
+            symbol = str(plan.get("symbol") or "").strip()
+            current_price = _float_or_zero(plan.get("current_price"))
+            if not symbol or current_price <= 0.0:
+                continue
+            valid_slot_price_count += 1
+            future_prices = {
+                "h5": _future_price(symbol=symbol, horizon_days=5),
+                "h10": _future_price(symbol=symbol, horizon_days=10),
+                "h20": _future_price(symbol=symbol, horizon_days=20),
+                "h60": _future_price(symbol=symbol, horizon_days=60),
+            }
+            available_weight = sum(
+                float(configured_weight)
+                for horizon, configured_weight in default_horizon_weights.items()
+                if float(configured_weight) > 0.0
+                and isinstance(future_prices[horizon], (int, float))
+                and float(future_prices[horizon]) > 0.0
+            )
+            if future_horizon_maturity_mode == "strict_available_renormalized_v1" and available_weight <= 0.0:
+                continue
+            for horizon, configured_weight in default_horizon_weights.items():
+                future_price = future_prices[horizon]
+                if not isinstance(future_price, (int, float)) or float(future_price) <= 0.0:
+                    continue
+                effective_weight = float(configured_weight)
+                if future_horizon_maturity_mode == "strict_available_renormalized_v1":
+                    effective_weight = float(configured_weight) / float(available_weight)
+                cross_sectional_sums[horizon] += float(
+                    effective_weight * ((float(future_price) - current_price) / current_price)
+                )
+            cross_sectional_reference_count += 1
+        if valid_slot_price_count <= 0:
+            raise ValueError(
+                "portfolio_exposure_weighted_cross_sectional_v1_requires_active_slot_prices"
+            )
+        if cross_sectional_reference_count > 0:
+            cross_sectional_reference_by_horizon = {
+                horizon: float(value / float(cross_sectional_reference_count))
+                for horizon, value in cross_sectional_sums.items()
+            }
     horizon_weighted_return_sums = {"h5": 0.0, "h10": 0.0, "h20": 0.0, "h60": 0.0}
     weighted_return_sum = 0.0
     retrace_penalty_sum = 0.0
@@ -186,7 +252,11 @@ def build_reward_candidate_shaping(
     total_position_value = float(sum(item[4] for item in eligible_positions))
     total_portfolio_value = 0.0
     if (
-        multi_horizon_return_aggregation == "portfolio_exposure_weighted_v1"
+        multi_horizon_return_aggregation
+        in {
+            "portfolio_exposure_weighted_v1",
+            "portfolio_exposure_weighted_cross_sectional_v1",
+        }
         and eligible_positions
     ):
         portfolio_values = [
@@ -221,10 +291,10 @@ def build_reward_candidate_shaping(
         horizon_profile = "new_entry" if is_new_entry else "default"
         pnl_ratio = _float_or_zero(view.get("pnl_ratio"))
         take_profit_progress_ratio = _float_or_zero(view.get("take_profit_progress_ratio"))
-        future_5 = lookup_future_price_fn(symbol=symbol, current_step=int(current_step), horizon_days=5)
-        future_10 = lookup_future_price_fn(symbol=symbol, current_step=int(current_step), horizon_days=10)
-        future_20 = lookup_future_price_fn(symbol=symbol, current_step=int(current_step), horizon_days=20)
-        future_60 = lookup_future_price_fn(symbol=symbol, current_step=int(current_step), horizon_days=60)
+        future_5 = _future_price(symbol=symbol, horizon_days=5)
+        future_10 = _future_price(symbol=symbol, horizon_days=10)
+        future_20 = _future_price(symbol=symbol, horizon_days=20)
+        future_60 = _future_price(symbol=symbol, horizon_days=60)
         future_prices = {
             "h5": future_5,
             "h10": future_10,
@@ -273,6 +343,11 @@ def build_reward_candidate_shaping(
             "h20": float(effective_horizon_weights["h20"] * ret20),
             "h60": float(effective_horizon_weights["h60"] * ret60),
         }
+        if multi_horizon_return_aggregation == "portfolio_exposure_weighted_cross_sectional_v1":
+            horizon_weighted_returns = {
+                horizon: float(contribution - cross_sectional_reference_by_horizon[horizon])
+                for horizon, contribution in horizon_weighted_returns.items()
+            }
         weighted_return = float(sum(horizon_weighted_returns.values()))
         future_price_by_horizon = {
             "h5": future_5,
@@ -356,7 +431,11 @@ def build_reward_candidate_shaping(
         aggregation_weight = (
             float(position_value)
             if multi_horizon_return_aggregation
-            in {"position_weighted_v1", "portfolio_exposure_weighted_v1"}
+            in {
+                "position_weighted_v1",
+                "portfolio_exposure_weighted_v1",
+                "portfolio_exposure_weighted_cross_sectional_v1",
+            }
             else 1.0
         )
         weighted_return_sum += float(weighted_return) * float(aggregation_weight)
@@ -402,7 +481,11 @@ def build_reward_candidate_shaping(
         if multi_horizon_return_aggregation == "position_weighted_v1" and total_position_value > 0.0
         else (
             float(total_portfolio_value)
-            if multi_horizon_return_aggregation == "portfolio_exposure_weighted_v1"
+            if multi_horizon_return_aggregation
+            in {
+                "portfolio_exposure_weighted_v1",
+                "portfolio_exposure_weighted_cross_sectional_v1",
+            }
             and total_portfolio_value > 0.0
             else active_divisor
         )
@@ -427,6 +510,10 @@ def build_reward_candidate_shaping(
         "future_horizon_maturity_mode": future_horizon_maturity_mode,
         "future_peak_maturity_mode": future_peak_maturity_mode,
         "active_symbol_count": int(active_count),
+        "cross_sectional_reference_count": int(cross_sectional_reference_count),
+        "cross_sectional_reference_return": float(
+            sum(cross_sectional_reference_by_horizon.values())
+        ),
         "reward_adjustment": float(reward_adjustment),
         "components": {
             "multi_horizon_return": float(multi_horizon_return),

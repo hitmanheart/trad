@@ -122,6 +122,7 @@ _DIR_CHECK_COLUMN_LABELS: dict[str, str] = {
 
 _STATUS_LABELS: dict[str, str] = {
     "running": "运行中",
+    "reload_required": "需要受控重启",
     "ready": "就绪",
     "ok": "正常",
     "healthy": "健康",

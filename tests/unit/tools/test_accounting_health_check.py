@@ -123,3 +123,213 @@ def test_build_accounting_health_report_fails_on_missing_or_duplicate_event_id(t
     assert "account_events_event_id_missing" in report["failures"]
     assert report["summary"]["duplicate_event_id_count"] == 1
     assert report["summary"]["missing_event_id_count"] == 1
+
+
+def _write_replayable_cash_history(*, accounting_dir: Path, historical_cash: float) -> None:
+    as_of_date = "2026-06-26"
+    snapshot = _base_snapshot(as_of_date=as_of_date, stable_cash=50000.0)
+    snapshot["cash"] = historical_cash
+    snapshot["current_portfolio_value"] = historical_cash
+    snapshot["seat_cash_by_id"] = {
+        "stable": 50000.0,
+        "trend": 50000.0,
+        "opportunistic": 50000.0,
+        "explorer": 50000.0,
+    }
+    snapshot["evidence"] = {
+        "account_epoch_initial_capital_seed": {"initial_capital": 200000.0}
+    }
+    _write_json(accounting_dir / "account_snapshot_last.json", snapshot)
+    _write_json(
+        accounting_dir / "account_snapshot_history" / f"{as_of_date}_account_snapshot.json",
+        snapshot,
+    )
+    _write_json(accounting_dir / "seat_ledger_last.json", _base_seat_ledger(as_of_date))
+    _write_json(accounting_dir / "seat_ledger_history" / f"{as_of_date}_seat_ledger.json", _base_seat_ledger(as_of_date))
+    _write_json(
+        accounting_dir / "account_epoch.json",
+        {
+            "reset_at": "2026-06-18",
+            "initial_capital": 200000.0,
+            "epoch_id": "epoch_test",
+        },
+    )
+    (accounting_dir / "account_events.jsonl").write_text(
+        json.dumps(
+            {
+                "event_id": "deposit_1",
+                "event_time": "2026-06-26T09:00:00+08:00",
+                "type": "deposit",
+                "payload": {"amount": 100.0},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
+def test_build_accounting_health_report_accepts_history_matching_ledger_replay(
+    tmp_path: Path,
+) -> None:
+    accounting_dir = tmp_path / "runtime_data" / "accounting"
+    _write_replayable_cash_history(accounting_dir=accounting_dir, historical_cash=200100.0)
+
+    report = build_accounting_health_report(tmp_path)
+
+    assert report["status"] == "ok"
+    assert report["summary"]["history_replay_checked_date_count"] == 1
+    assert report["summary"]["history_replay_mismatch_date_count"] == 0
+    assert report["history_replay_consistency"]["mismatches"] == []
+
+
+def test_build_accounting_health_report_fails_when_history_drifted_from_ledger_replay(
+    tmp_path: Path,
+) -> None:
+    accounting_dir = tmp_path / "runtime_data" / "accounting"
+    _write_replayable_cash_history(accounting_dir=accounting_dir, historical_cash=200000.0)
+    latest = _base_snapshot(as_of_date="2026-06-26", stable_cash=50000.0)
+    latest["cash"] = 200100.0
+    latest["current_portfolio_value"] = 200100.0
+    latest["seat_cash_by_id"] = {
+        "stable": 50000.0,
+        "trend": 50000.0,
+        "opportunistic": 50000.0,
+        "explorer": 50000.0,
+    }
+    latest["evidence"] = {
+        "account_epoch_initial_capital_seed": {"initial_capital": 200000.0}
+    }
+    _write_json(accounting_dir / "account_snapshot_last.json", latest)
+
+    report = build_accounting_health_report(tmp_path)
+
+    assert report["status"] == "fail"
+    assert "accounting_history_replay_mismatch:1" in report["failures"]
+    assert report["summary"]["history_replay_mismatch_date_count"] == 1
+    mismatch = report["history_replay_consistency"]["mismatches"][0]
+    assert mismatch["as_of_date"] == "2026-06-26"
+    assert mismatch["cash"] == {"actual": 200000.0, "expected": 200100.0}
+
+
+def test_build_accounting_health_report_fails_when_history_position_quantity_drifted(
+    tmp_path: Path,
+) -> None:
+    accounting_dir = tmp_path / "runtime_data" / "accounting"
+    as_of_date = "2026-06-26"
+    correct_snapshot = _base_snapshot(as_of_date=as_of_date, stable_cash=48999.0)
+    correct_snapshot.update(
+        {
+            "cash": 198999.0,
+            "current_portfolio_value": 199999.0,
+            "positions": {"AAA": {"shares": 100.0}},
+            "seat_cash_by_id": {
+                "stable": 48999.0,
+                "trend": 50000.0,
+                "opportunistic": 50000.0,
+                "explorer": 50000.0,
+            },
+            "evidence": {
+                "prices_used": {"AAA": 10.0},
+                "account_epoch_initial_capital_seed": {"initial_capital": 200000.0},
+            },
+        }
+    )
+    stale_history = dict(correct_snapshot)
+    stale_history["positions"] = {"AAA": {"shares": 200.0}}
+    _write_json(accounting_dir / "account_snapshot_last.json", correct_snapshot)
+    _write_json(
+        accounting_dir / "account_snapshot_history" / f"{as_of_date}_account_snapshot.json",
+        stale_history,
+    )
+    _write_json(accounting_dir / "seat_ledger_last.json", _base_seat_ledger(as_of_date))
+    _write_json(
+        accounting_dir / "seat_ledger_history" / f"{as_of_date}_seat_ledger.json",
+        _base_seat_ledger(as_of_date),
+    )
+    _write_json(
+        accounting_dir / "account_epoch.json",
+        {"reset_at": "2026-06-18", "initial_capital": 200000.0, "epoch_id": "epoch_test"},
+    )
+    (accounting_dir / "account_events.jsonl").write_text(
+        json.dumps(
+            {
+                "event_id": "fill_1",
+                "event_time": "2026-06-26T09:30:00+08:00",
+                "type": "fill",
+                "payload": {
+                    "symbol": "AAA",
+                    "side": "buy",
+                    "quantity": 100.0,
+                    "price": 10.0,
+                    "fees_total": 1.0,
+                    "owner_trader": "stable",
+                    "seat_id": "stable",
+                },
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    report = build_accounting_health_report(tmp_path)
+
+    assert "accounting_history_replay_mismatch:1" in report["failures"]
+    mismatch = report["history_replay_consistency"]["mismatches"][0]
+    assert mismatch["position_shares"] == [
+        {"key": "AAA", "actual": 200.0, "expected": 100.0}
+    ]
+
+
+def test_build_accounting_health_report_checks_pre_event_reset_seed_history(
+    tmp_path: Path,
+) -> None:
+    accounting_dir = tmp_path / "runtime_data" / "accounting"
+    as_of_date = "2026-06-18"
+    latest = _base_snapshot(as_of_date=as_of_date, stable_cash=50000.0)
+    latest.update(
+        {
+            "cash": 200000.0,
+            "current_portfolio_value": 200000.0,
+            "seat_cash_by_id": {
+                "stable": 50000.0,
+                "trend": 50000.0,
+                "opportunistic": 50000.0,
+                "explorer": 50000.0,
+            },
+            "evidence": {
+                "account_epoch_initial_capital_seed": {"initial_capital": 200000.0}
+            },
+        }
+    )
+    stale_history = {
+        "as_of_date": as_of_date,
+        "status": "no_data",
+        "cash": 0.0,
+        "current_portfolio_value": 0.0,
+        "positions": {"AAA": {"shares": 100.0}},
+        "seat_cash_by_id": {},
+        "evidence": {},
+    }
+    _write_json(accounting_dir / "account_snapshot_last.json", latest)
+    _write_json(
+        accounting_dir / "account_snapshot_history" / f"{as_of_date}_account_snapshot.json",
+        stale_history,
+    )
+    _write_json(accounting_dir / "seat_ledger_last.json", _base_seat_ledger(as_of_date))
+    _write_json(
+        accounting_dir / "account_epoch.json",
+        {"reset_at": as_of_date, "initial_capital": 200000.0, "epoch_id": "epoch_test"},
+    )
+    (accounting_dir / "account_events.jsonl").write_text("", encoding="utf-8")
+
+    report = build_accounting_health_report(tmp_path)
+
+    assert "accounting_history_replay_mismatch:1" in report["failures"]
+    mismatch = report["history_replay_consistency"]["mismatches"][0]
+    assert mismatch["snapshot_status"] == {"actual": "no_data", "expected": "ok"}
+    assert mismatch["cash"] == {"actual": 0.0, "expected": 200000.0}
+    assert mismatch["current_portfolio_value"] == {
+        "actual": 0.0,
+        "expected": 200000.0,
+    }
+    assert len(mismatch["seat_cash_by_id"]) == 4

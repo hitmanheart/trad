@@ -97,6 +97,7 @@ _redis_readout_cache_service = _optional_module("zservices.preflight.redis_reado
 logger = get_logger(__name__)
 
 _STATUS_LABELS: dict[str, str] = {
+    "reload_required": "需要受控重启",
     "ok": "正常",
     "ready": "已就绪",
     "success": "成功",

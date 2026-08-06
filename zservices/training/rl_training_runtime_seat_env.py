@@ -1643,6 +1643,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             if slot_idx < len(slot_action_plans):
                 slot_action_plans[slot_idx] = {
                     "symbol": str(sym),
+                    "current_price": float(current_price),
                     "slot_action_kind": str(slot_kind),
                     "target_bucket_id": target_bucket_id,
                     "current_position_ratio": float(current_position_ratio),
