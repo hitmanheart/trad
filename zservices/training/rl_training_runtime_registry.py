@@ -133,6 +133,8 @@ def _emit_registry_write_gate_audit(
     if str(gate.get("reason") or "") not in {
         "compare_summary_not_ready",
         "compare_baseline_as_of_date_mismatch",
+        "formal_registry_expected_incumbent_missing",
+        "formal_registry_incumbent_changed_before_publish",
     }:
         return
     promotion_decision = promotion_decision if isinstance(promotion_decision, dict) else {}
@@ -169,6 +171,44 @@ def _release_lock_best_effort(
         lock.release()
     except diagnostic_exceptions:
         return
+
+
+def _validate_formal_registry_incumbent_before_publish(
+    *,
+    registry_payload: Mapping[str, object],
+    trader_type: str,
+    promotion_decision: Mapping[str, object],
+    runtime_metadata: Mapping[str, object],
+) -> JsonDict:
+    if str(runtime_metadata.get("training_release_lane") or "").strip().lower() != "formal_challenger":
+        return {"status": "not_applicable", "allowed": True}
+    expected_artifact_id = str(promotion_decision.get("incumbent_artifact_id") or "").strip()
+    incumbents = _safe_dict(registry_payload.get("incumbents"))
+    current = _safe_dict(incumbents.get(str(trader_type)))
+    current_artifact_id = str(current.get("artifact_id") or "").strip()
+    if not expected_artifact_id:
+        return {
+            "status": "blocked",
+            "allowed": False,
+            "reason": "formal_registry_expected_incumbent_missing",
+            "expected_incumbent_artifact_id": "",
+            "current_incumbent_artifact_id": str(current_artifact_id),
+        }
+    if current_artifact_id != expected_artifact_id:
+        return {
+            "status": "blocked",
+            "allowed": False,
+            "reason": "formal_registry_incumbent_changed_before_publish",
+            "expected_incumbent_artifact_id": str(expected_artifact_id),
+            "current_incumbent_artifact_id": str(current_artifact_id),
+        }
+    return {
+        "status": "ready",
+        "allowed": True,
+        "reason": "formal_registry_incumbent_unchanged",
+        "expected_incumbent_artifact_id": str(expected_artifact_id),
+        "current_incumbent_artifact_id": str(current_artifact_id),
+    }
 
 
 def _publish_completed_incumbent_and_serving_snapshots(
@@ -213,48 +253,65 @@ def _publish_completed_incumbent_and_serving_snapshots(
 
     registry_path = build_incumbent_registry_path_fn(runtime_dir)
     bootstrap_registry_path = build_bootstrap_incumbent_registry_path_fn(runtime_dir)
+    registry_write_applied = False
     if bool(registry_write_enabled) and bool(registry_write_gate.get("allowed")):
-        for metadata in (manifest.metadata, runtime_metadata):
-            metadata.pop("registry_write_skipped", None)
-            metadata.pop("registry_write_skip_reason", None)
         registry_lock = acquire_runtime_process_lock_with_retry_fn(
             path=build_incumbent_registry_lock_path_fn(runtime_dir)
         )
         try:
             registry_payload = load_incumbent_registry_fn(registry_path)
-            incumbents = _safe_dict(registry_payload.get("incumbents"))
-            incumbents[str(trader_type)] = build_incumbent_registry_entry_payload_fn(
-                artifact_id=str(artifact_id),
+            compare_and_swap = _validate_formal_registry_incumbent_before_publish(
+                registry_payload=registry_payload,
                 trader_type=str(trader_type),
-                as_of_date=str(as_of_date),
-                manifest_path=run_dir / "manifest.json",
-                signature=dict(compatibility_signature),
-                summary=dict(challenger_compare_summary),
-                compare_score=float(challenger_compare_score),
-                promotion_decision=dict(promotion_decision),
-                updated_at_utc=str(manifest.finished_at_utc or utc_now_iso_fn()),
+                promotion_decision=promotion_decision,
+                runtime_metadata=runtime_metadata,
             )
-            registry_payload["incumbents"] = dict(incumbents)
-            registry_payload["updated_at_utc"] = str(manifest.finished_at_utc or utc_now_iso_fn())
-            write_incumbent_registry_fn(registry_path, registry_payload)
+            if compare_and_swap.get("allowed") is not True:
+                registry_write_gate = {
+                    **dict(registry_write_gate),
+                    **dict(compare_and_swap),
+                }
+                manifest.metadata["registry_write_gate"] = dict(registry_write_gate)
+                runtime_metadata["registry_write_gate"] = dict(registry_write_gate)
+            else:
+                incumbents = _safe_dict(registry_payload.get("incumbents"))
+                incumbents[str(trader_type)] = build_incumbent_registry_entry_payload_fn(
+                    artifact_id=str(artifact_id),
+                    trader_type=str(trader_type),
+                    as_of_date=str(as_of_date),
+                    manifest_path=run_dir / "manifest.json",
+                    signature=dict(compatibility_signature),
+                    summary=dict(challenger_compare_summary),
+                    compare_score=float(challenger_compare_score),
+                    promotion_decision=dict(promotion_decision),
+                    updated_at_utc=str(manifest.finished_at_utc or utc_now_iso_fn()),
+                )
+                registry_payload["incumbents"] = dict(incumbents)
+                registry_payload["updated_at_utc"] = str(manifest.finished_at_utc or utc_now_iso_fn())
+                write_incumbent_registry_fn(registry_path, registry_payload)
+                registry_write_applied = True
         finally:
             _release_lock_best_effort(registry_lock, diagnostic_exceptions=diagnostic_exceptions)
-        manifest.metadata["incumbent_registry_path"] = str(registry_path.as_posix())
-        runtime_metadata["incumbent_registry_path"] = str(registry_path.as_posix())
-        bootstrap_lock = acquire_runtime_process_lock_with_retry_fn(
-            path=build_bootstrap_incumbent_registry_lock_path_fn(runtime_dir)
-        )
-        try:
-            bootstrap_payload = load_bootstrap_incumbent_registry_fn(bootstrap_registry_path)
-            bootstrap_incumbents = _safe_dict(bootstrap_payload.get("incumbents"))
-            if str(trader_type) in bootstrap_incumbents:
-                bootstrap_incumbents.pop(str(trader_type), None)
-                bootstrap_payload["incumbents"] = dict(bootstrap_incumbents)
-                bootstrap_payload["updated_at_utc"] = str(manifest.finished_at_utc or utc_now_iso_fn())
-                write_bootstrap_incumbent_registry_fn(bootstrap_registry_path, bootstrap_payload)
-        finally:
-            _release_lock_best_effort(bootstrap_lock, diagnostic_exceptions=diagnostic_exceptions)
-    else:
+        if registry_write_applied:
+            for metadata in (manifest.metadata, runtime_metadata):
+                metadata.pop("registry_write_skipped", None)
+                metadata.pop("registry_write_skip_reason", None)
+            manifest.metadata["incumbent_registry_path"] = str(registry_path.as_posix())
+            runtime_metadata["incumbent_registry_path"] = str(registry_path.as_posix())
+            bootstrap_lock = acquire_runtime_process_lock_with_retry_fn(
+                path=build_bootstrap_incumbent_registry_lock_path_fn(runtime_dir)
+            )
+            try:
+                bootstrap_payload = load_bootstrap_incumbent_registry_fn(bootstrap_registry_path)
+                bootstrap_incumbents = _safe_dict(bootstrap_payload.get("incumbents"))
+                if str(trader_type) in bootstrap_incumbents:
+                    bootstrap_incumbents.pop(str(trader_type), None)
+                    bootstrap_payload["incumbents"] = dict(bootstrap_incumbents)
+                    bootstrap_payload["updated_at_utc"] = str(manifest.finished_at_utc or utc_now_iso_fn())
+                    write_bootstrap_incumbent_registry_fn(bootstrap_registry_path, bootstrap_payload)
+            finally:
+                _release_lock_best_effort(bootstrap_lock, diagnostic_exceptions=diagnostic_exceptions)
+    if not registry_write_applied:
         skip_reason = (
             "registry_write_disabled"
             if not bool(registry_write_enabled)
@@ -275,7 +332,7 @@ def _publish_completed_incumbent_and_serving_snapshots(
                 registry_write_gate=dict(registry_write_gate),
             )
 
-    if bool(registry_write_enabled) and bool(registry_write_gate.get("allowed")):
+    if bool(registry_write_enabled) and bool(registry_write_applied):
         try:
             snapshot_sync_result = sync_rl_serving_model_snapshots_for_trader_fn(
                 trader_type=str(trader_type),

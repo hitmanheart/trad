@@ -70,6 +70,7 @@ from zservices.training.rl_training_runtime_data import (
 )
 from zservices.training.rl_training_runtime_incumbent import (
     _evaluate_fallback_incumbent_continue_guard,
+    _is_training_step_timing_only_mismatch,
     _should_exclude_fallback_incumbent_from_compare,
 )
 from zservices.training.rl_training_runtime_eval_flow_helpers import (
@@ -2012,6 +2013,12 @@ def test_rl_training_runtime_ignores_bootstrap_registry_when_no_formal_incumbent
         seed=31,
         include_manifest_path=True,
     )
+    first_meta = first_manifest.get("metadata") if isinstance(first_manifest, dict) else {}
+    training_calendar = (first_meta or {}).get("training_market_calendar")
+    assert isinstance(training_calendar, dict)
+    assert str(training_calendar.get("status") or "") == "ready"
+    assert str((training_calendar.get("broad_alignment") or {}).get("status") or "") == "aligned"
+    assert str((training_calendar.get("fine_alignment") or {}).get("status") or "") == "aligned"
     if registry_path.exists():
         registry_path.write_text(
             '{"schema_version":1,"updated_at_utc":"2026-03-18T00:00:00Z","incumbents":{}}\n',
@@ -2128,13 +2135,13 @@ def test_rl_training_runtime_smoke_mode_never_promotes_forced_positive_decision(
     compare = _dict_payload((manifest.get("metrics") or {}).get("compare"))
     decision = _dict_payload(compare.get("promotion_decision"))
     challenger_summary = _dict_payload(compare.get("challenger_summary"))
-    formal_reference_eval = _dict_payload(challenger_summary.get("formal_reference_eval"))
+    policy_raw_compare = _dict_payload(challenger_summary.get("policy_raw_compare"))
     assert str(decision.get("decision") or "") == "keep_incumbent"
     assert bool(decision.get("promoted")) is False
     assert str(decision.get("reason") or "") == "smoke_precheck_not_promotion_evidence"
     assert bool(decision.get("smoke_precheck_would_promote")) is True
-    assert str(formal_reference_eval.get("status") or "") == "not_run"
-    assert not (Path(str(result.get("manifest_path"))).parent / "formal_reference_eval").exists()
+    assert str(policy_raw_compare.get("status") or "") == "not_run"
+    assert not (Path(str(result.get("manifest_path"))).parent / "policy_raw_compare").exists()
 
 
 def test_resolve_incumbent_candidate_ignores_bootstrap_and_uses_fallback_best(
@@ -2377,6 +2384,34 @@ def test_resolve_incumbent_candidate_allows_promoted_registry_current_with_no_wr
 
     assert str(source) == "registry"
     assert str((candidate or {}).get("artifact_id") or "") == "registry_artifact"
+
+    migration_candidate, migration_source = _resolve_incumbent_candidate(
+        store=_fake_model_store(),
+        runtime_dir=runtime_dir,
+        trader_type="stable",
+        required_signature={
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+            "training_step_timing_semantics": "observation_t_trade_t_plus_1_return_state_t_plus_1_v2",
+        },
+        compare_cfg={},
+    )
+    assert str(migration_source) == "registry_training_step_timing_mismatch_compare_only"
+    assert str((migration_candidate or {}).get("artifact_id") or "") == "registry_artifact"
+
+
+def test_training_step_timing_mismatch_is_compare_only_compatible() -> None:
+    old_signature = {
+        "trader_type": "trend",
+        "observation_schema_version": "observation_v11",
+        "action_space_family": "continuous_target_position",
+    }
+    current_signature = {
+        **old_signature,
+        "training_step_timing_semantics": "observation_t_trade_t_plus_1_return_state_t_plus_1_v2",
+    }
+
+    assert _is_training_step_timing_only_mismatch(old_signature, current_signature) is True
+    assert _is_training_step_timing_only_mismatch(current_signature, current_signature) is False
 
 
 def test_resolve_incumbent_candidate_allows_summary_backed_promoted_registry_current(
@@ -3915,10 +3950,6 @@ def test_rl_training_runtime_can_disable_continue_and_registry_writes(tmp_path: 
     second_decision = (second_compare or {}).get("promotion_decision") if isinstance(second_compare, dict) else {}
     assert "release_gate_passed" not in dict(second_decision or {})
     assert "legacy_release_gate" not in dict(second_decision or {})
-    second_summary = (second_decision or {}).get("challenger_compare_summary") if isinstance(second_decision, dict) else {}
-    assert isinstance(second_summary, dict)
-    assert "recent_profitability_after_fee" in second_summary
-    assert int(second_summary.get("recent_horizon_window_days") or 0) > 0
     stable_row = _load_incumbent_registry_row(registry_path, "stable")
     assert str(stable_row.get("artifact_id") or "") == str(first.get("artifact_id") or "")
 

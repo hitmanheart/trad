@@ -344,8 +344,21 @@ def _resolve_formal_reference_trading_days(*, as_of_date: str, horizon_days: int
     # A partially initialized provider can also return an empty result. In either
     # case, reuse the project trading-calendar SSOT instead of treating a missing
     # DI result as evidence that the fair window is unavailable.
+    relative_calendar_path = Path("trad_data") / "unified" / "trading_calendar.csv"
+    repository_calendar_path = Path(__file__).resolve().parents[2] / relative_calendar_path
+    calendar_paths = list(dict.fromkeys((relative_calendar_path, repository_calendar_path)))
+    calendar_frame: pd.DataFrame | None = None
+    for calendar_path in calendar_paths:
+        try:
+            candidate_frame = pd.read_csv(calendar_path, dtype=str)
+        except (OSError, ValueError, TypeError):
+            continue
+        if not candidate_frame.empty:
+            calendar_frame = candidate_frame
+            break
+    if calendar_frame is None:
+        return []
     try:
-        calendar_frame = pd.read_csv(Path("trad_data") / "unified" / "trading_calendar.csv", dtype=str)
         date_column = next(
             (column for column in ("trade_date", "date", "cal_date") if column in calendar_frame.columns),
             "",
@@ -949,12 +962,30 @@ def _build_formal_reference_eval_sidecar_contract(
     fair25d_trading_days: Sequence[str] | None = None,
     model_artifact_store_base_dir: str = "",
     formal_candidate_snapshot_binding: Mapping[str, object] | None = None,
+    frozen_incumbent_registry_path: str = "",
     sidecar_dir_override: Path | None = None,
     request_filename: str = "formal_reference_eval_request.json",
 ) -> JsonDict:
     runtime_dir = run_dir.parent.parent if len(run_dir.parents) >= 2 else Path("runtime_data")
     current_registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
-    current_registry_payload = _read_json_dict(current_registry_path)
+    requested_frozen_registry_path = _resolve_existing_path(frozen_incumbent_registry_path)
+    current_registry_payload = (
+        _read_json_dict(requested_frozen_registry_path)
+        if str(frozen_incumbent_registry_path or "").strip()
+        else _read_json_dict(current_registry_path)
+    )
+    if str(frozen_incumbent_registry_path or "").strip() and not _dict_value(
+        current_registry_payload, "incumbents"
+    ):
+        return {
+            "status": "blocked",
+            "reason": "frozen_incumbent_registry_missing_or_empty",
+            "engine_family": "unified_training_evaluator_real_daily_backtest",
+            "source": "research_only_formal_reference_sidecar_contract",
+            "facts_only": True,
+            "request_path": "",
+            "frozen_incumbent_registry_path": str(frozen_incumbent_registry_path),
+        }
     sidecar_dir = sidecar_dir_override or (run_dir / "formal_reference_eval")
     run_channel_suffix = hashlib.sha256(str(run_id).encode("utf-8")).hexdigest()[:8]
     # Keep room for the paired ``_incumbent`` suffix before replay normalizes
@@ -2210,6 +2241,9 @@ def _execute_formal_reference_eval_sidecar_impl(
             incumbent_account_seed_contract.get("contract_version") or ""
         ),
         "runtime_channel": str(request_payload.get("incumbent_runtime_channel") or ""),
+        "evaluation_target_source": str(
+            request_payload.get("evaluation_target_source") or "formal_current"
+        ),
         "replay_mode": str(incumbent_candidate_payload.get("replay_mode") or ""),
         "execution_semantics": str(incumbent_candidate_payload.get("execution_semantics") or ""),
         "trajectory_artifact": dict(incumbent_trajectory),
@@ -2375,6 +2409,30 @@ def _execute_policy_raw_compare_sidecar(
     outcome["incumbent_compare_candidate"] = dict(incumbent_candidate)
     paired_digest_validation = _dict_value(outcome, "paired_input_digest_validation")
     if (
+        str(challenger_summary.get("evaluation_target_source") or "")
+        != "policy_raw_seat_local"
+        or str(incumbent_summary.get("evaluation_target_source") or "")
+        != "policy_raw_seat_local"
+    ):
+        return _persist_policy_raw_compare_result(request_path=request_path, outcome={
+            **dict(outcome),
+            "status": "error",
+            "reason": "policy_raw_compare_target_source_mismatch",
+            "evaluation_target_source": "policy_raw_seat_local",
+            "facts_only": True,
+        })
+    if (
+        challenger_summary.get("execution_semantics_ok") is not True
+        or incumbent_summary.get("execution_semantics_ok") is not True
+    ):
+        return _persist_policy_raw_compare_result(request_path=request_path, outcome={
+            **dict(outcome),
+            "status": "error",
+            "reason": "policy_raw_compare_execution_semantics_mismatch",
+            "evaluation_target_source": "policy_raw_seat_local",
+            "facts_only": True,
+        })
+    if (
         str(outcome.get("status") or "") != "executed"
         or str(challenger_summary.get("effective_25d_evidence_status") or "") != "ok"
         or str(incumbent_summary.get("effective_25d_evidence_status") or "") != "ok"
@@ -2502,6 +2560,10 @@ def _evaluate_policy_raw_promotion_decision(
         prior_compare = _dict_value(prior_decision, "policy_raw_compare")
     if not confirmation_required:
         reasons.append("policy_raw_cross_seed_confirmation_required")
+    elif not promotion_final:
+        # Repeat 1 only earns the independent confirmation run. It has no prior
+        # repeat to validate and is intentionally not promotion-authoritative.
+        reasons.append("policy_raw_repeat_not_final")
     else:
         if str(prior_context.get("provenance") or "") != "batch_policy_raw_repeat_result_v2":
             reasons.append("prior_policy_raw_repeat_provenance_invalid")
@@ -2538,9 +2600,6 @@ def _evaluate_policy_raw_promotion_decision(
             _safe_float_or_none(repeat_context.get("seed")) or -1
         ):
             reasons.append("policy_raw_cross_seed_not_independent")
-        if not promotion_final:
-            reasons.append("policy_raw_repeat_not_final")
-
     promoted = not reasons
     reason = "policy_raw_challenger_wins" if promoted else str(reasons[0])
     return {
@@ -3152,6 +3211,9 @@ def run_post_training_eval_flow(
             model_artifact_store_base_dir=str(meta.get("model_artifact_store_base_dir") or ""),
             formal_candidate_snapshot_binding=(
                 _dict_value(meta, "formal_candidate_snapshot_binding")
+            ),
+            frozen_incumbent_registry_path=str(
+                meta.get("frozen_incumbent_registry_path") or ""
             ),
         )
         sidecar_request_path = _resolve_existing_path(

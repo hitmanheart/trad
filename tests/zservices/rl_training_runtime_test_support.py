@@ -211,6 +211,14 @@ def _prepare_training_runtime_fixture(
     symbols_eff = list(symbols or ["000001.SZ", "000002.SZ"])
     data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
     runtime_dir = tmp_path / "runtime_data"
+    calendar_path = tmp_path / "trad_data" / "unified" / "trading_calendar.csv"
+    calendar_path.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        {
+            "cal_date": pd.date_range("2025-01-01", periods=220, freq="D").strftime("%Y%m%d"),
+            "is_open": 1,
+        }
+    ).to_csv(calendar_path, index=False)
     for sym in symbols_eff:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
     if candidate_symbols_by_trader is not None:

@@ -509,6 +509,16 @@ def resolve_canonical_repeat_result(
     result = _dict_at(node, "result")
     repeat_summary = _dict_at(node, "repeat_summary")
     repeat_results = _list_at(node, "repeat_results")
+    for item in reversed(repeat_results):
+        if not isinstance(item, Mapping):
+            continue
+        repeat_result = _repeat_result_payload(item)
+        promotion = _dict_at(repeat_result, "promotion_decision")
+        if (
+            promotion.get("cross_seed_confirmation_required") is True
+            and promotion.get("cross_seed_promotion_final") is True
+        ):
+            return dict(repeat_result)
     best_repeat_run_id = str(repeat_summary.get("best_repeat_run_id") or "").strip()
     if best_repeat_run_id:
         for item in repeat_results:

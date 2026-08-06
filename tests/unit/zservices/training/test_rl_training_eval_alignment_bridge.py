@@ -111,15 +111,22 @@ def test_execute_policy_raw_compare_sidecar_uses_raw_return_and_policy_named_res
             "compare_summary": {
                 "status": "degraded",
                 "effective_25d_evidence_status": "ok",
+                "evaluation_target_source": "policy_raw_seat_local",
+                "execution_semantics_ok": True,
                 "profitability_after_fee": 0.04,
                 "formal_reference_eval": {"status": "executed"},
             },
-            "incumbent_formal_reference_eval": {"status": "executed"},
+            "incumbent_formal_reference_eval": {
+                "status": "executed",
+                "evaluation_target_source": "policy_raw_seat_local",
+            },
             "incumbent_compare_candidate": {
                 "artifact_id": "incumbent-artifact",
                 "summary": {
                     "status": "degraded",
                     "effective_25d_evidence_status": "ok",
+                    "evaluation_target_source": "policy_raw_seat_local",
+                    "execution_semantics_ok": True,
                     "profitability_after_fee": 0.01,
                     "formal_reference_eval": {"status": "executed"},
                 },
@@ -146,6 +153,81 @@ def test_execute_policy_raw_compare_sidecar_uses_raw_return_and_policy_named_res
     persisted = json.loads(result_path.read_text(encoding="utf-8"))
     assert persisted["record_type"] == "research_only_policy_raw_compare_result"
     assert not (tmp_path / "formal_reference_eval_result.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("challenger_source", "incumbent_source", "challenger_execution_ok", "incumbent_execution_ok", "reason"),
+    [
+        (
+            "policy_raw_seat_local",
+            "formal_current",
+            True,
+            False,
+            "policy_raw_compare_target_source_mismatch",
+        ),
+        (
+            "policy_raw_seat_local",
+            "policy_raw_seat_local",
+            True,
+            False,
+            "policy_raw_compare_execution_semantics_mismatch",
+        ),
+    ],
+)
+def test_policy_raw_compare_fails_closed_on_asymmetric_semantics(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    challenger_source: str,
+    incumbent_source: str,
+    challenger_execution_ok: bool,
+    incumbent_execution_ok: bool,
+    reason: str,
+) -> None:
+    request_path = tmp_path / "policy_raw_compare_request.json"
+    request_path.write_text(
+        json.dumps({"evaluation_target_source": "policy_raw_seat_local"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_execute_formal_reference_eval_sidecar_impl",
+        lambda **_kwargs: {
+            "status": "executed",
+            "paired_input_digest_validation": {
+                "status": "ok",
+                "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+            },
+            "compare_summary": {
+                "effective_25d_evidence_status": "ok",
+                "evaluation_target_source": challenger_source,
+                "execution_semantics_ok": challenger_execution_ok,
+                "profitability_after_fee": 0.04,
+                "formal_reference_eval": {"status": "executed"},
+            },
+            "incumbent_formal_reference_eval": {"status": "executed"},
+            "incumbent_compare_candidate": {
+                "artifact_id": "incumbent-artifact",
+                "summary": {
+                    "effective_25d_evidence_status": "ok",
+                    "evaluation_target_source": incumbent_source,
+                    "execution_semantics_ok": incumbent_execution_ok,
+                    "profitability_after_fee": 0.01,
+                    "formal_reference_eval": {"status": "executed"},
+                },
+            },
+        },
+    )
+
+    out = _execute_policy_raw_compare_sidecar(
+        runtime_dir=tmp_path,
+        request_path=request_path,
+        trader_type="trend",
+        artifact_id="challenger-artifact",
+    )
+
+    assert out["status"] == "error"
+    assert out["reason"] == reason
+    assert "winner" not in out
 
 
 def test_policy_raw_promotion_requires_matching_independent_second_seed() -> None:
@@ -179,6 +261,8 @@ def test_policy_raw_promotion_requires_matching_independent_second_seed() -> Non
         },
     )
     assert first["promoted"] is False
+    assert first["reason"] == "policy_raw_repeat_not_final"
+    assert first["decision_reasons"] == ["policy_raw_repeat_not_final"]
 
     second = _evaluate_policy_raw_promotion_decision(
         challenger_artifact_id="candidate-seed-2",
@@ -260,6 +344,29 @@ def test_formal_reference_trading_days_falls_back_to_local_calendar_ssot(
     assert len(out) == 20
     assert out[-1] == "2026-07-31"
     assert "2026-07-25" not in out
+
+
+def test_formal_reference_trading_days_resolves_repository_calendar_outside_repo_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repository_root = tmp_path / "repository"
+    fake_module_path = repository_root / "zservices" / "training" / "runtime.py"
+    fake_module_path.parent.mkdir(parents=True)
+    calendar_path = repository_root / "trad_data" / "unified" / "trading_calendar.csv"
+    calendar_path.parent.mkdir(parents=True)
+    rows = ["cal_date,is_open"]
+    for day in range(1, 32):
+        rows.append(f"202607{day:02d},{0 if day in {4, 5, 11, 12, 18, 19, 25, 26} else 1}")
+    calendar_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    outside_cwd = tmp_path / "outside"
+    outside_cwd.mkdir()
+    monkeypatch.chdir(outside_cwd)
+    monkeypatch.setattr(eval_flow_helpers, "__file__", str(fake_module_path))
+
+    out = _resolve_formal_reference_trading_days(as_of_date="2026-07-31", horizon_days=20)
+
+    assert len(out) == 20
+    assert out[-1] == "2026-07-31"
 
 
 @pytest.mark.parametrize(
@@ -944,6 +1051,10 @@ def test_formal_reference_sidecar_preserves_artifact_date_on_newer_eval_window(
     (runtime_dir / "trader_rl_incumbent_registry.json").write_text(
         json.dumps(registry), encoding="utf-8"
     )
+    frozen_registry = json.loads(json.dumps(registry))
+    frozen_registry["incumbents"]["trend"]["artifact_id"] = "trend_frozen_for_batch"
+    frozen_registry_path = runtime_dir / "frozen_batch_registry.json"
+    frozen_registry_path.write_text(json.dumps(frozen_registry), encoding="utf-8")
     monkeypatch.setattr(
         eval_flow_helpers,
         "_resolve_formal_reference_current_selector_snapshot_root",
@@ -974,6 +1085,7 @@ def test_formal_reference_sidecar_preserves_artifact_date_on_newer_eval_window(
         compatibility_signature={"observation": "v11"},
         selection_as_of_date="2026-08-03",
         fair25d_trading_days=_fair25_days("2026-08-03"),
+        frozen_incumbent_registry_path=str(frozen_registry_path),
         sidecar_dir_override=sidecar_dir,
     )
 
@@ -996,6 +1108,12 @@ def test_formal_reference_sidecar_preserves_artifact_date_on_newer_eval_window(
     assert request["artifact_as_of_date"] == "2026-07-31"
     assert override["incumbents"]["trend"]["as_of_date"] == "2026-07-31"
     assert snapshot["rl_incumbents"]["by_trader"]["trend"]["as_of_date"] == "2026-07-31"
+    incumbent_override = json.loads(
+        Path(str(request["incumbent_trader_rl_serving_registry_override_path"])).read_text(
+            encoding="utf-8"
+        )
+    )
+    assert incumbent_override["incumbents"]["trend"]["artifact_id"] == "trend_frozen_for_batch"
 
 
 def test_formal_reference_sidecar_contract_reuses_current_fair_account_snapshot_root(
@@ -1503,6 +1621,7 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
                 "runtime_channel": "research_challenger",
                 "incumbent_runtime_channel": "research_incumbent",
                 "alignment_mode": "formal-current",
+                "evaluation_target_source": "policy_raw_seat_local",
                 "trader_rl_serving_registry_override_path": str(challenger_registry_path.as_posix()),
                 "incumbent_trader_rl_serving_registry_override_path": str(
                     incumbent_registry_path.as_posix()
@@ -1564,9 +1683,11 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
     compare_summary = _require_mapping(result["compare_summary"])
     incumbent_candidate = _require_mapping(result["incumbent_compare_candidate"])
     incumbent_summary = _require_mapping(incumbent_candidate["summary"])
+    incumbent_execution = _require_mapping(result["incumbent_formal_reference_eval"])
     assert compare_summary["profitability_after_fee"] == 0.12
     assert incumbent_candidate["artifact_id"] == "incumbent_artifact"
     assert incumbent_summary["profitability_after_fee"] == 0.05
+    assert incumbent_execution["evaluation_target_source"] == "policy_raw_seat_local"
     assert {str(call["trajectory_output_dir"]) for call in replay_calls} == {
         str((sidecar_dir / "trajectories" / "challenger").as_posix()),
         str((sidecar_dir / "trajectories" / "incumbent").as_posix()),

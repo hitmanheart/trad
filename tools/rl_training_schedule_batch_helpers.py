@@ -21,7 +21,10 @@ from tools.rl_training_schedule_audit_helpers import (
     _trigger_training_post_eval_cloud_review_for_batch,
     _validate_selected_schedule_entries_for_mode,
 )
-from zservices.training.rl_training_runtime_schedule import normalize_repeat_selection_mode
+from zservices.training.rl_training_runtime_schedule import (
+    normalize_repeat_selection_mode,
+    resolve_canonical_repeat_result,
+)
 
 __all__ = [
     '_resolve_batch_input_context',
@@ -408,10 +411,62 @@ def _prepare_trader_plan_contexts(
     compare_baseline_map: dict[str, str],
     results: dict[str, Any],
 ) -> dict[str, dict[str, Any]]:
+    frozen_registry_path = ""
+    frozen_registry_payload: dict[str, Any] = {}
+    repeat_freeze_required = False
+    if str(mode).strip().lower() == "formal":
+        for trader in traders:
+            trader_cfg = sched.get(str(trader))
+            if not isinstance(trader_cfg, dict):
+                continue
+            try:
+                repeat_runs = int(trader_cfg.get("formal_repeat_runs") or 1)
+            except (TypeError, ValueError):
+                repeat_runs = 1
+            if repeat_runs > 1:
+                repeat_freeze_required = True
+                break
+    if repeat_freeze_required and not bool(getattr(args, "dry_run", False)):
+        source_path = Path("runtime_data") / "trader_rl_incumbent_registry.json"
+        raw_registry = _read_json(source_path) if source_path.exists() else {}
+        frozen_registry_payload = dict(raw_registry) if isinstance(raw_registry, dict) else {}
+        incumbents = frozen_registry_payload.get("incumbents")
+        if not isinstance(incumbents, dict) or not incumbents:
+            raise RuntimeError("formal_batch_incumbent_registry_missing_or_empty")
+        snapshot_path = Path(_RL_TRAINING_BATCH_DIR) / f"{bid}_incumbent_registry_snapshot.json"
+        snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+        frozen_registry_payload["frozen_for_batch_id"] = str(bid)
+        frozen_registry_payload["frozen_source_path"] = str(source_path.as_posix())
+        snapshot_path.write_text(
+            json.dumps(frozen_registry_payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        frozen_registry_path = str(snapshot_path.as_posix())
+        results["frozen_incumbent_registry"] = {
+            "status": "ready",
+            "path": frozen_registry_path,
+            "source_path": str(source_path.as_posix()),
+            "batch_id": str(bid),
+        }
+
     trader_plan_contexts: dict[str, dict[str, Any]] = {}
     for tt in traders:
         cfg = sched.get(tt, {})
-        cfg = cfg if isinstance(cfg, dict) else {}
+        cfg = dict(cfg) if isinstance(cfg, dict) else {}
+        if frozen_registry_path:
+            incumbents = frozen_registry_payload.get("incumbents")
+            frozen_node = incumbents.get(str(tt)) if isinstance(incumbents, dict) else None
+            frozen_node = frozen_node if isinstance(frozen_node, dict) else {}
+            frozen_manifest_path = str(frozen_node.get("manifest_path") or "").strip()
+            frozen_run_id = Path(frozen_manifest_path).parent.name if frozen_manifest_path else ""
+            expected_run_id = str(compare_baseline_map.get(str(tt)) or "").strip()
+            if expected_run_id and frozen_run_id != expected_run_id:
+                raise RuntimeError(
+                    "formal_batch_compare_baseline_mismatch:"
+                    f"{tt}:expected={expected_run_id}:frozen={frozen_run_id or 'missing'}"
+                )
+            cfg["frozen_incumbent_registry_path"] = frozen_registry_path
+            cfg["frozen_incumbent_registry_batch_id"] = str(bid)
         meta, planned, repeat_plan = _build_trader_plan_context(
             trader_type=str(tt),
             cfg=cfg,
@@ -565,18 +620,15 @@ def _select_canonical_repeat_result(
     repeat_summary: dict[str, Any],
     primary_result: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    best_repeat_run_id = str(repeat_summary.get("best_repeat_run_id") or "").strip()
-    if best_repeat_run_id:
-        for item in repeat_results:
-            if not isinstance(item, dict):
-                continue
-            raw_result = item.get("result")
-            result = raw_result if isinstance(raw_result, dict) else {}
-            if str(result.get("run_id") or "").strip() == best_repeat_run_id:
-                return dict(result)
-    if isinstance(primary_result, dict):
-        return dict(primary_result)
-    return {}
+    return dict(
+        resolve_canonical_repeat_result(
+            batch_node={
+                "result": dict(primary_result) if isinstance(primary_result, dict) else {},
+                "repeat_results": list(repeat_results),
+                "repeat_summary": dict(repeat_summary),
+            }
+        )
+    )
 
 
 def _build_relative_cross_seed_prior(*, result: dict[str, Any]) -> dict[str, Any]:

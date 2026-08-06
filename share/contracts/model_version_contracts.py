@@ -131,6 +131,7 @@ RL_REWARD_MODE_LOG_RETURN = "log_return"
 RL_REWARD_MODE_FORMAL = "log_return_net_fee"
 RL_REWARD_MODE_NET_FEE = RL_REWARD_MODE_FORMAL
 RL_REWARD_MODE_LEGACY = "legacy_sharpe_like"
+RL_TRAINING_STEP_TIMING_SEMANTICS = "observation_t_trade_t_plus_1_return_state_t_plus_1_v2"
 
 MARKET_ENV_MODEL_FAMILY_VERSION = "market_env_kmeans_transformer_v1"
 MARKET_ENV_FEATURE_PROFILE_VERSION = "market_env_feature_profile_v4"

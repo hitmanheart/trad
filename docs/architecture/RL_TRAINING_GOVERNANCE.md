@@ -35,6 +35,7 @@
 ## 3）固定边界
 
 - 不新增第二条正式训练主链。
+- broad/fine 行情的统一交易日轴属于训练数据基础职责，必须在任何可选 observation 特征挂接之前读取项目交易日历 SSOT 并 fail-closed 对齐；MarketEnv 只附加特征，不得再隐式决定训练日期轴或在附加失败后放行未对齐训练。
 - 不把运行期外壳、研究入口、诊断 howto 再各自写成独立治理主文档。
 - challenger 研究 / 挑战阶段的方法、经验教训与更新纪律，统一沉淀到 `docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`；它只负责方法手册，不替代本文治理红线。
 - RL 训练参数、归因、角色边界若未来变动，先更新本文和正式契约，再改代码。
@@ -49,6 +50,7 @@
 
 - 适用范围：`formal_repeat_runs=2` 的同一 challenger 确认；其目的仅是验证独立训练 seed，不是让第一个 challenger 成为第二个 challenger 的冠军或父模型。
 - 批次启动时必须冻结当前 registry incumbent 的 `run_id / artifact_id / manifest_path / as_of_date`；两个 repeat 都必须显式对同一冻结基线做 paired policy RAW compare，并复用同日候选池、同窗、同隔离账户和同一费用/滑点语义。
+- 冻结实现必须只读复制一次 `trader_rl_incumbent_registry.json`，同一批次所有 repeat 的 policy RAW sidecar 只使用该批次快照，并在各自 run 内复制留痕，不得逐轮重读实时 registry。显式 `compare_baseline_run_id` 与冻结席位 manifest 的 run_id 不一致时必须在训练前拒绝；最终发布还必须在 registry 文件锁内核对当前席位 artifact 仍等于冻结 incumbent，若中途已变化则拒绝旧批次覆盖，避免两 seed 比较不同冠军、白跑或并发回退。
 - `model_compatibility_signature` 只限制是否可加载旧冠军继续训练；scratch candidate 因 observation / env / execution 投影变化而不兼容时，仍必须固定 registry 当前冠军作为 paired policy RAW compare 基线，并在 manifest 标记 `registry_signature_mismatch_compare_only`。不得因不可续训而改用 smoke、历史 best 或 fallback 模型作冠军对照。
 - 唯一例外是一次性、可证明行为等价的 observation 去冗余迁移：源/目标字段必须有完整名称映射，目标只能删除同日同值的重复字段，不得新增事实、改变 reward/action/env/归一化或业务参数；源模型必须是可检查的标准 MLP，且不得带独立 VecNormalize 状态。迁移必须在不训练的前提下折叠第一层权重，并对真实冻结输入逐样本验证 action、value、log-prob、正式 serving 输出、订单和同源 fair25d 等价。v10.3→v11 的权重折叠等价域固定为 8 个真实 active slot；发布证据必须证明当前同源 fair25d 每份计划均为 8 slot。迁移 artifact 若收到不足 8 slot 的 serving 输入必须明确失败并告警，不得近似执行或切旧模型。通过后只允许原子替换 artifact/manifest/signature；源 artifact 只作不可被消费者索引的历史审计副本，不在 incumbent/bootstrap registry 或正式 serving 白名单。灾难恢复必须显式修改版本契约和 registry 并留痕，禁止自动或静默 fallback；迁移产物不得宣称获得新的收益能力。
 - 2026-07-30 stable、trend、explorer 的一次性 v10.3→v11 迁移已完成：模型重载等价、104 份同源计划业务字段等价、fair25d 指标等价、正式 registry/serving/隔离 smoke 均通过。一次性迁移入口已删除，不得重建成长期框架。serving 的迁移 artifact 满席保护只保留到三席均被后续原生 v11 训练冠军替代，不得扩展为通用恢复系统。
@@ -77,9 +79,10 @@
 ### 3.2A 训练端风险留现共享买入投影候选
 
 - 当前默认 `buy_execution_projection_mode=training_cash_only_v1` 保持既有行为：训练环境用当步现金对全部买入请求做共享缩放；`cash_reserve_ratio` 只保留诊断含义，不改变默认训练或任何正式消费者。
-- 唯一允许的候选为 `risk_reserve_shared_projection_candidate_v1`：复用训练环境已计算的正式风险压力与同一步全部买入请求，将可成交现金收敛为 `pre_buy_balance * (1 - cash_reserve_ratio)`，再对正向买入请求施加同一比例缩放；卖出、单票上限、费用、滑点、候选池、资金仲裁、正式 serving 与 replay 均不变。
+- 已完成验证的候选 `risk_reserve_shared_projection_candidate_v1` 复用训练环境已计算的正式风险压力与同一步全部买入请求，将可成交现金收敛为 `pre_buy_balance * (1 - cash_reserve_ratio)`，再对正向买入请求施加同一比例缩放；卖出、单票上限、费用、滑点、候选池、资金仲裁、正式 serving 与 replay 均不变。
 - 该候选仅消除“训练看见留现风险、成交却仍可花尽现金”的训练内语义差异，不把生产 `approved_buying_power`、动态 trader 权重或 Team Gate 倒灌进 RL。其身份、有效模式与共享缩放/留现诊断必须写入 manifest，默认模式缺失时一律回退既有行为。
 - 验收先覆盖默认等价、候选保留现金、同一步买入同比例缩放与卖出不变；只有 smoke 显示训练/执行质量存在明确正向方向时，才允许进入同窗双 seed formal challenger。候选失败不得修改默认模式、正式服务端或 incumbent。
+- 2026-08-05 trend Seed1 `rl_trend_20260805_153340_11981` 在 smoke 正向后进入冻结同窗 paired policy RAW fair25d，但 challenger/incumbent 费后收益约为 `-18.69%/-7.24%`，MDD 约为 `-23.20%/-14.40%`，Seed1 明确失败，Seed2 不启动，正式默认继续使用 `training_cash_only_v1`。初始结果曾因 incumbent 摘要漏传 `evaluation_target_source` 而错误显示 `formal_current`；只读核验确认两侧各 26 份计划均为 `policy_raw_seat_local`、RAW 适配器均为 `ok`，收益数值未混入 formal。sidecar 已改为两侧来源和执行语义任一不一致即拒绝 winner。该假设在当前窗口关闭，不得原样复跑；只有新市场窗口或不同机制性假设才可重开。
 
 ### 3.3 只读训练快照的本地数据缓存
 
@@ -181,6 +184,12 @@
 - challenger 训练 `as_of_date` 与 fair25d 窗口的重叠关系继续留痕，用于解释过拟合风险和后续真实样本观察，不再决定模型晋级。
 - 模型晋级只看同一冻结 selector、窗口、账户、费用/滑点与执行约束下的 paired policy RAW 相对结果及双 seed 共识；不得因 `research_current_overlap`、缺 temporal OOS 或 formal 收益较弱否决 RAW 胜者。
 - 时间字段缺失只降低诊断完整性；窗口、selector、账户、模型身份或 RAW 决策轨迹缺失仍必须拒绝报告。不得伪造训练后行情，也不得恢复等待数周 OOS 才允许晋级的旧流程。
+
+### 3.15 席位环境单步时间语义
+
+- 唯一步进语义为 `observation T -> T+1 成交 -> observation T+1`；成交、估值、reward、持仓批次和成交后视图必须同日，不得跳过首个可成交日或重复末日。
+- 新训练 manifest 的 compatibility signature 必须记录当前步进语义。旧冠军不受 serving 影响，仍可作为 paired policy RAW 对照，但跨语义时必须 scratch，禁止静默 continuation。
+- 本修复不改变 observation/action shape、selector、reward 公式、正式交易链或 calendar ffill；验收只用确定性日期轨迹、T+1 批次和 episode 全覆盖证明状态机正确，再决定是否恢复 challenger。
 
 ## 4）吸收范围
 

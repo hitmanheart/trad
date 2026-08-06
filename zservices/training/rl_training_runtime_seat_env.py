@@ -1563,8 +1563,8 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                 action,
                 expected_len=int(self._seat_symbol_count),
             )
-        self._current_step += 1
-        done = bool(self._current_step >= int(self._episode_max_steps))
+        next_step = int(self._current_step) + 1
+        done = bool(next_step >= int(self._episode_max_steps))
         trades: JsonRows = []
         invalid_count = 0
         turnover_value = 0.0
@@ -1914,7 +1914,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         self._last_risk_pressure_reward_adjustment_raw = float(risk_pressure_reward_adjustment_raw)
         self._last_risk_pressure_reward_adjustment = float(risk_pressure_reward_adjustment)
         reward += float(risk_pressure_reward_adjustment)
-        current_symbol_views = self._collect_state_symbol_views(current_step=int(self._current_step), for_trade=False)
+        current_symbol_views = self._collect_state_symbol_views(current_step=int(self._current_step), for_trade=True)
         holding_style_summary = self._build_holding_style_summary_from_symbol_views(current_symbol_views)
         reward_candidate_shaping = self._build_reward_candidate_shaping(
             current_step=int(self._current_step),
@@ -1975,6 +1975,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             info = {"episode_metrics": dict(episode_metrics_payload)}
         else:
             info = {}
+        self._current_step = int(next_step)
         if (
             not done
             and self._active_symbol_permutation_policy == ACTIVE_SYMBOL_PERMUTATION_STEP_CYCLIC

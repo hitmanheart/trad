@@ -338,6 +338,42 @@ def test_resolve_canonical_repeat_result_prefers_best_repeat_run_id() -> None:
     assert out["manifest_path"] == "/tmp/best.json"
 
 
+def test_resolve_canonical_repeat_result_prefers_atomic_cross_seed_final() -> None:
+    out = resolve_canonical_repeat_result(
+        batch_node={
+            "result": {"run_id": "run_seed_1"},
+            "repeat_summary": {"best_repeat_run_id": "run_seed_1"},
+            "repeat_results": [
+                {
+                    "repeat_index": 1,
+                    "result": {
+                        "run_id": "run_seed_1",
+                        "promotion_decision": {
+                            "cross_seed_confirmation_required": True,
+                            "cross_seed_promotion_final": False,
+                        },
+                    },
+                },
+                {
+                    "repeat_index": 2,
+                    "result": {
+                        "run_id": "run_seed_2",
+                        "promotion_decision": {
+                            "decision": "keep_incumbent",
+                            "reason": "policy_raw_challenger_not_winner",
+                            "cross_seed_confirmation_required": True,
+                            "cross_seed_promotion_final": True,
+                        },
+                    },
+                },
+            ],
+        }
+    )
+
+    assert out["run_id"] == "run_seed_2"
+    assert out["promotion_decision"]["reason"] == "policy_raw_challenger_not_winner"
+
+
 def test_resolve_canonical_repeat_result_falls_back_to_result_when_best_missing() -> None:
     out = resolve_canonical_repeat_result(
         batch_node={

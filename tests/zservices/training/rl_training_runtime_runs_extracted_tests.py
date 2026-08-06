@@ -155,7 +155,7 @@ def test_artifact_save_metadata_payload_preserves_contract_shape(tmp_path: Path)
         "compare_baseline_artifact_id compare_baseline_source optimization_summary_line selection_reuse_run_id "
         "selection_reuse_required selection_reuse_summary_line model_compatibility_signature shadow_reset_policy "
         "training_budget_effective curriculum_window_plan compare_summary compare_score evaluation_engine_family "
-        "production_reference_engine_family formal_reference_eval evaluation_alignment_review compare_score_formula "
+        "production_reference_engine_family policy_raw_compare evaluation_alignment_review compare_score_formula "
         "promotion_decision quality_gate evidence_gate warm_start disable_incumbent_resolution"
     ).split()
     assert payload["manifest_path"] == manifest_path.as_posix()
@@ -259,6 +259,7 @@ def test_model_compatibility_signature_preserves_contract_shape() -> None:
         "action_space_projection_mode": "bucket",
         "policy_arch": "MlpPolicy",
         "algo": "PPO",
+        "training_step_timing_semantics": "observation_t_trade_t_plus_1_return_state_t_plus_1_v2",
     }
 
     candidate_payload = _build_model_compatibility_signature(

@@ -17,6 +17,7 @@ from tools.run_rl_training_from_schedule import (
     _build_active_task_payload_from_parallel_event,
     _build_parallel_child_command,
     _build_trader_plan_context,
+    _prepare_trader_plan_contexts,
 )
 
 
@@ -31,6 +32,27 @@ def _patch_scheduled_training_job(monkeypatch, mod: object, fake_job: object) ->
 
     monkeypatch.setattr(mod, "run_scheduled_trader_rl_training_job", fake_job)
     monkeypatch.setattr(helpers, "run_scheduled_trader_rl_training_job", fake_job)
+
+
+def _write_test_incumbent_registry(tmp_path: Path, traders: list[str]) -> None:
+    registry_path = tmp_path / "runtime_data" / "trader_rl_incumbent_registry.json"
+    registry_path.parent.mkdir(parents=True, exist_ok=True)
+    registry_path.write_text(
+        json.dumps(
+            {
+                "incumbents": {
+                    trader: {
+                        "artifact_id": f"{trader}-incumbent-artifact",
+                        "manifest_path": (
+                            f"/app/runtime_data/training_runs/{trader}_incumbent_run/manifest.json"
+                        ),
+                    }
+                    for trader in traders
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
 
 
 def _build_args(**overrides: object) -> Namespace:
@@ -56,9 +78,90 @@ def _build_args(**overrides: object) -> Namespace:
         "max_fine_symbols": None,
         "formal_candidate_snapshot_path": "",
         "formal_candidate_selector_version_id": "",
+        "dry_run": False,
     }
     payload.update(overrides)
     return Namespace(**payload)
+
+
+def test_prepare_formal_batch_freezes_one_incumbent_registry_for_all_repeats(
+    monkeypatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    registry_path = tmp_path / "runtime_data" / "trader_rl_incumbent_registry.json"
+    registry_path.parent.mkdir(parents=True)
+    registry_path.write_text(
+        json.dumps(
+            {
+                "incumbents": {
+                    "stable": {
+                        "artifact_id": "stable-artifact",
+                        "manifest_path": "/app/runtime_data/training_runs/stable_run/manifest.json",
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    results: dict[str, object] = {"results_by_trader_type": {}}
+
+    contexts = _prepare_trader_plan_contexts(
+        sched={"stable": {"formal_repeat_runs": 2, "formal_repeat_selection_mode": "same_pool"}},
+        args=_build_args(trader_types="stable"),
+        mode="formal",
+        bid="batch_freeze",
+        as_of_date="2026-07-31",
+        traders=["stable"],
+        reuse_selection_map={},
+        compare_baseline_map={"stable": "stable_run"},
+        results=results,
+    )
+
+    frozen = _as_str_object_dict(results.get("frozen_incumbent_registry"))
+    frozen_path = Path(str(frozen["path"]))
+    assert frozen_path.exists()
+    repeat_plan = contexts["stable"]["repeat_plan"]
+    assert len(repeat_plan) == 2
+    for repeat in repeat_plan:
+        repeat_meta = _as_str_object_dict(repeat.get("extra_metadata"))
+        assert repeat_meta["frozen_incumbent_registry_path"] == frozen_path.as_posix()
+        assert repeat_meta["frozen_incumbent_registry_batch_id"] == "batch_freeze"
+
+
+def test_prepare_formal_batch_rejects_explicit_baseline_not_in_frozen_registry(
+    monkeypatch, tmp_path: Path
+) -> None:
+    import pytest
+
+    monkeypatch.chdir(tmp_path)
+    registry_path = tmp_path / "runtime_data" / "trader_rl_incumbent_registry.json"
+    registry_path.parent.mkdir(parents=True)
+    registry_path.write_text(
+        json.dumps(
+            {
+                "incumbents": {
+                    "stable": {
+                        "artifact_id": "stable-artifact",
+                        "manifest_path": "/app/runtime_data/training_runs/current_run/manifest.json",
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(RuntimeError, match="formal_batch_compare_baseline_mismatch"):
+        _prepare_trader_plan_contexts(
+            sched={"stable": {"formal_repeat_runs": 2}},
+            args=_build_args(trader_types="stable"),
+            mode="formal",
+            bid="batch_mismatch",
+            as_of_date="2026-07-31",
+            traders=["stable"],
+            reuse_selection_map={},
+            compare_baseline_map={"stable": "different_run"},
+            results={"results_by_trader_type": {}},
+        )
 
 
 def test_build_parallel_child_command_forces_single_trader_inner_run() -> None:
@@ -342,6 +445,7 @@ def test_main_parallel_parent_publishes_live_active_task_updates(monkeypatch, tm
         ),
         encoding="utf-8",
     )
+    _write_test_incumbent_registry(tmp_path, ["stable", "trend"])
 
     upserts: list[dict[str, object]] = []
     removes: list[dict[str, object]] = []
@@ -1249,6 +1353,7 @@ def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypat
         ),
         encoding="utf-8",
     )
+    _write_test_incumbent_registry(tmp_path, ["stable"])
 
     upserts: list[dict[str, object]] = []
     removes: list[dict[str, object]] = []
@@ -1407,6 +1512,19 @@ def test_main_current_formal_baseline_align_repeat_stays_same_pool_but_does_not_
             },
             ensure_ascii=False,
             indent=2,
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "runtime_data" / "trader_rl_incumbent_registry.json").write_text(
+        json.dumps(
+            {
+                "incumbents": {
+                    "explorer": {
+                        "artifact_id": "incumbent-artifact",
+                        "manifest_path": f"/app/{baseline_manifest.relative_to(tmp_path).as_posix()}",
+                    }
+                }
+            }
         ),
         encoding="utf-8",
     )

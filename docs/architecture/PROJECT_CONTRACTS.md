@@ -2544,7 +2544,10 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
     - `per_symbol: {symbol: {loss_pct, severity, sell_fraction, trend_evidence, reason}}`
     - `data_warnings: list[str]`
 - RL 训练环境对齐边界（稳定契约）
-  - `zservices/training/rl_training_runtime_market_env.py::_align_symbol_map_to_market_calendar(...)` 是训练侧唯一的 seat 时间轴对齐实现：以已加载的 MarketEnv 真实交易日为日历，起点取所有已加载标的最晚首个真实 bar；中间或末尾缺失 bar 只可前填过去已知价格用于估值，并写 `rl_real_trading_bar=false / rl_calendar_stale_days`、强制 `volume=0`。不得后填、伪造可成交 bar、改原始 OHLCV 缓存或另建平行 calendar 对齐链；既有 `check_tradability_from_snapshot(...)` 的 `volume<=0` 规则负责阻断合成行成交。
+  - 席位环境的单步时间语义固定为 `observation T -> action 在紧邻真实交易日 T+1 成交 -> 返回 observation T+1`。动作定价、可交易性、T+1 批次、成交后估值、reward 与成交后持仓视图必须引用同一个 `T+1`；禁止先推进内部 step，导致按 `T+2` 成交后再返回 `T+1` 状态。
+  - 对长度为 `N`、观察窗口为 `W` 的已对齐行情，episode 必须恰好覆盖 `N-W` 个可成交日，依次使用索引 `W...N-1`，不得跳过第一个可成交日、重复最后一个交易日或依赖越界裁剪掩盖时序错误。synthetic 停牌行继续复用既有 calendar 对齐与不可交易规则，不因本条另建执行分支。
+  - 该训练步进语义必须写入模型 compatibility signature。旧语义冠军可继续被正式 serving 加载，并可作为同窗 paired policy RAW incumbent；但不得作为新语义训练的 continuation 起点。首次跨语义训练必须自动收敛为 scratch challenger，并显式留痕 compare-only 原因。
+  - `zservices/training/rl_training_runtime_market_env.py::_align_symbol_map_to_market_calendar(...)` 是训练侧唯一的 seat 时间轴对齐实现：日历必须无条件读取项目 `trading_calendar.csv` SSOT，不能依赖可选 MarketEnv observation 特征是否启用、模型是否可用或特征挂接是否成功。broad/fine 行情必须先对齐并核验为同一日期轴，随后才允许附加 MarketEnv 或其他特征；空日历、无重叠、未对齐标的或日期轴残留不一致必须在训练前 fail-closed。起点取所有已加载标的最晚首个真实 bar；中间或末尾缺失 bar 只可前填过去已知价格用于估值，并写 `rl_real_trading_bar=false / rl_calendar_stale_days`、强制 `volume=0`。不得后填、伪造可成交 bar、改原始 OHLCV 缓存或另建平行 calendar 对齐链；既有 `check_tradability_from_snapshot(...)` 的 `volume<=0` 规则负责阻断合成行成交。
   - `zservices/training/rl_training_runtime_seat_env.py::_SeatPortfolioEnv` 只能复用 `evaluate_stop_loss_signal(...)` 的只读单票事实，不得复制阈值梯度、不得搬入 `apply_trading_policy` 的完整计划裁剪、订单构建或任何 latest/history 写盘逻辑。
   - 对已有成本价和持仓的席位，若该事实返回 `signal=stop_loss` 与有效 `sell_fraction`，训练环境必须在构造买卖请求前把有效目标仓位限制为：`effective_target_position_ratio <= current_position_ratio * (1 - sell_fraction)`。RL 可以主动减仓到更低目标，但不得在该止损事实下持有超过上限或继续加仓。
   - 训练环境仍须经过既有涨跌停、停牌、T+1、现金和整手约束；受这些执行约束阻断时不得伪造已卖出，但同一步也不得因此重新生成加仓请求。

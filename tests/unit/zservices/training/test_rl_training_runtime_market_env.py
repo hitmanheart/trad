@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -254,8 +255,12 @@ def test_attach_market_env_feature_frame_aligns_suspended_symbol_without_future_
         ),
     }
 
-    out_map, diag = mod._attach_market_env_feature_frame_to_symbol_map(
+    aligned_map, alignment_diag = mod._align_symbol_map_to_market_calendar(
         symbol_map=symbol_map,
+        market_env_frame=frame,
+    )
+    out_map, diag = mod._attach_market_env_feature_frame_to_symbol_map(
+        symbol_map=aligned_map,
         market_env_frame=frame,
         probe_feature_names=None,
     )
@@ -271,7 +276,77 @@ def test_attach_market_env_feature_frame_aligns_suspended_symbol_without_future_
     assert float(suspended.loc[pd.Timestamp("2026-01-13"), "close"]) == 22.0
     assert float(suspended.loc[pd.Timestamp("2026-01-13"), "volume"]) == 0.0
     assert list(active["market_env_probability_missing_flag"]) == list(suspended["market_env_probability_missing_flag"])
-    assert str(diag["calendar_alignment"]["status"]) == "aligned"
+    assert str(alignment_diag["status"]) == "aligned"
+    assert "calendar_alignment" not in diag
+
+
+def test_build_training_market_calendar_frame_is_independent_of_market_env_features(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.training import rl_training_runtime_market_env as mod
+
+    calls: list[tuple[str, str]] = []
+
+    class _CalendarService:
+        def get_trading_days(self, *, start_date: str, end_date: str) -> SimpleNamespace:
+            calls.append((start_date, end_date))
+            return SimpleNamespace(
+                trading_days=["2026-01-09", "2026-01-12", "2026-01-13"],
+                source=SimpleNamespace(value="local_file"),
+                cache_hit=False,
+                error_message=None,
+            )
+
+    monkeypatch.setattr(
+        "zservices.trading.calendar_service.get_calendar_service",
+        lambda: _CalendarService(),
+    )
+    symbol_map = {
+        "active": pd.DataFrame(
+            {"close": [10.0, 11.0, 12.0], "volume": [100.0, 100.0, 100.0]},
+            index=pd.to_datetime(["2026-01-09", "2026-01-12", "2026-01-13"]),
+        ),
+        "suspended": pd.DataFrame(
+            {"close": [20.0, 22.0], "volume": [100.0, 100.0]},
+            index=pd.to_datetime(["2026-01-09", "2026-01-13"]),
+        ),
+    }
+
+    frame, diag = mod._build_training_market_calendar_frame(symbol_map=symbol_map)
+    aligned, alignment_diag = mod._align_symbol_map_to_market_calendar(
+        symbol_map=symbol_map,
+        market_env_frame=frame,
+    )
+
+    assert calls == [("2026-01-09", "2026-01-13")]
+    assert str(diag["status"]) == "ready"
+    assert list(frame.index) == list(pd.to_datetime(["2026-01-09", "2026-01-12", "2026-01-13"]))
+    assert str(alignment_diag["status"]) == "aligned"
+    assert aligned["active"].index.equals(aligned["suspended"].index)
+    assert float(aligned["suspended"].loc[pd.Timestamp("2026-01-12"), "volume"]) == 0.0
+
+
+def test_market_calendar_alignment_blocks_symbol_without_calendar_overlap() -> None:
+    from zservices.training import rl_training_runtime_market_env as mod
+
+    aligned, diag = mod._align_symbol_map_to_market_calendar(
+        symbol_map={
+            "in_range": pd.DataFrame(
+                {"close": [10.0], "volume": [100.0]},
+                index=pd.to_datetime(["2026-01-12"]),
+            ),
+            "outside": pd.DataFrame(
+                {"close": [20.0], "volume": [100.0]},
+                index=pd.to_datetime(["2025-12-01"]),
+            ),
+        },
+        market_env_frame=pd.DataFrame(index=pd.to_datetime(["2026-01-12"])),
+    )
+
+    assert "outside" in aligned
+    assert str(diag["status"]) == "blocked"
+    assert str(diag["reason"]) == "symbol_calendar_alignment_incomplete"
+    assert int(diag["unaligned_symbol_count"]) == 1
 
 
 def test_market_calendar_alignment_drops_leading_dates_instead_of_backfilling() -> None:

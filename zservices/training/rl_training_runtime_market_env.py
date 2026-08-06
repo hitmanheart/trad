@@ -727,7 +727,7 @@ def _align_symbol_map_to_market_calendar(
     forward-filled from already-known facts for mark-to-market only and have zero volume,
     so the canonical tradability check rejects them.
     """
-    if not isinstance(market_env_frame, pd.DataFrame) or market_env_frame.empty:
+    if not isinstance(market_env_frame, pd.DataFrame) or len(market_env_frame.index) == 0:
         return dict(symbol_map), {"status": "skipped", "reason": "market_calendar_empty"}
 
     try:
@@ -753,12 +753,14 @@ def _align_symbol_map_to_market_calendar(
         return dict(symbol_map), {"status": "skipped", "reason": "market_calendar_no_overlap"}
 
     out_map: dict[str, pd.DataFrame] = {}
+    unaligned_symbols: list[str] = []
     synthetic_rows = 0
     stale_symbols = 0
     max_stale_days = 0
     for sym, raw_df in symbol_map.items():
         if not isinstance(raw_df, pd.DataFrame) or raw_df.empty:
             out_map[str(sym)] = raw_df
+            unaligned_symbols.append(str(sym))
             continue
         df = raw_df.copy()
         if not isinstance(df.index, pd.DatetimeIndex):
@@ -769,6 +771,7 @@ def _align_symbol_map_to_market_calendar(
         real_index = df.index.intersection(calendar)
         if real_index.empty:
             out_map[str(sym)] = raw_df
+            unaligned_symbols.append(str(sym))
             continue
 
         aligned = df.reindex(calendar)
@@ -790,8 +793,24 @@ def _align_symbol_map_to_market_calendar(
         stale_symbols += int(synthesized > 0)
         max_stale_days = max(max_stale_days, int(stale_days.max()) if len(stale_days) else 0)
 
+    aligned_indexes = [
+        df.index
+        for df in out_map.values()
+        if isinstance(df, pd.DataFrame) and not df.empty and isinstance(df.index, pd.DatetimeIndex)
+    ]
+    reference_index = aligned_indexes[0] if aligned_indexes else pd.DatetimeIndex([])
+    index_mismatch_symbols = [
+        str(sym)
+        for sym, df in out_map.items()
+        if not isinstance(df, pd.DataFrame)
+        or df.empty
+        or not isinstance(df.index, pd.DatetimeIndex)
+        or not df.index.equals(reference_index)
+    ]
+    incomplete_symbols = sorted(set(unaligned_symbols + index_mismatch_symbols))
     return out_map, {
-        "status": "aligned",
+        "status": "aligned" if not incomplete_symbols else "blocked",
+        "reason": "" if not incomplete_symbols else "symbol_calendar_alignment_incomplete",
         "alignment_version": "market_calendar_ffill_no_backfill_v1",
         "calendar_start": str(calendar.min().date()),
         "calendar_end": str(calendar.max().date()),
@@ -800,6 +819,57 @@ def _align_symbol_map_to_market_calendar(
         "synthetic_rows": int(synthetic_rows),
         "stale_symbol_count": int(stale_symbols),
         "max_calendar_stale_days": int(max_stale_days),
+        "unaligned_symbol_count": int(len(incomplete_symbols)),
+        "unaligned_symbols_sample": incomplete_symbols[:10],
+    }
+
+
+def _build_training_market_calendar_frame(
+    *,
+    symbol_map: dict[str, pd.DataFrame],
+) -> tuple[pd.DataFrame, JsonDict]:
+    """Load the canonical open-day axis independently of optional MarketEnv features."""
+    valid_frames = [
+        df
+        for df in symbol_map.values()
+        if isinstance(df, pd.DataFrame) and not df.empty and isinstance(df.index, pd.DatetimeIndex)
+    ]
+    if not valid_frames:
+        return pd.DataFrame(), {"status": "blocked", "reason": "symbol_map_empty"}
+    start_date = min(pd.Timestamp(df.index.min()).normalize() for df in valid_frames).date().isoformat()
+    end_date = max(pd.Timestamp(df.index.max()).normalize() for df in valid_frames).date().isoformat()
+    try:
+        from zservices.trading.calendar_service import get_calendar_service
+
+        result = get_calendar_service().get_trading_days(
+            start_date=str(start_date),
+            end_date=str(end_date),
+        )
+    except READONLY_MARKET_ENV_EXCEPTIONS as exc:
+        return pd.DataFrame(), {
+            "status": "blocked",
+            "reason": f"trading_calendar_load_failed:{exc}",
+            "range_start": str(start_date),
+            "range_end": str(end_date),
+        }
+    calendar = pd.DatetimeIndex(pd.to_datetime(result.trading_days, errors="coerce"))
+    calendar = calendar[~calendar.isna()].normalize().drop_duplicates().sort_values()
+    if calendar.empty:
+        return pd.DataFrame(), {
+            "status": "blocked",
+            "reason": str(result.error_message or "trading_calendar_empty"),
+            "range_start": str(start_date),
+            "range_end": str(end_date),
+        }
+    return pd.DataFrame(index=calendar), {
+        "status": "ready",
+        "source": str(result.source.value),
+        "cache_hit": bool(result.cache_hit),
+        "range_start": str(start_date),
+        "range_end": str(end_date),
+        "calendar_start": str(calendar.min().date()),
+        "calendar_end": str(calendar.max().date()),
+        "calendar_rows": int(len(calendar)),
     }
 
 
@@ -818,10 +888,6 @@ def _attach_market_env_feature_frame_to_symbol_map(
     )
 
     market_env_frame = _ensure_market_env_probability_feature_columns(market_env_frame)
-    symbol_map, calendar_alignment_diag = _align_symbol_map_to_market_calendar(
-        symbol_map=symbol_map,
-        market_env_frame=market_env_frame,
-    )
     if bool(enable_market_env_raw_facts):
         market_env_frame = _ensure_raw_market_feature_columns(market_env_frame)
     raw_breadth_diag: JsonDict = {}
@@ -889,7 +955,6 @@ def _attach_market_env_feature_frame_to_symbol_map(
         "raw_breadth_history_status": str(raw_breadth_diag.get("status") or "") if bool(enable_market_env_raw_breadth) else "",
         "probe_feature_count": int(len(probe_cols)),
         "probe_nonnull_ratio": float(probe_nonnull_rows / (total_rows * len(probe_cols))) if total_rows > 0 and probe_cols else 0.0,
-        "calendar_alignment": dict(calendar_alignment_diag),
         **dict(raw_breadth_diag),
     }
 

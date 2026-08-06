@@ -175,9 +175,11 @@ from zservices.training.rl_training_runtime_incumbent_runtime_helpers import (
     resolve_training_mode_and_budget as _helper_resolve_training_mode_and_budget,
 )
 from zservices.training.rl_training_runtime_market_env import (
+    _align_symbol_map_to_market_calendar,
     _attach_market_env_feature_frame_to_symbol_map,
     _build_market_env_feature_frame_for_symbol_map,
     _build_market_env_preflight_summary,
+    _build_training_market_calendar_frame,
     _reconcile_market_env_preflight_effective_state,
     _resolve_fine_market_env_feature_frame as _market_env_resolve_fine_market_env_feature_frame,
 )
@@ -1465,6 +1467,26 @@ def run_scheduled_trader_rl_training_job(
     if not broad_map:
         raise RuntimeError("no_broad_ohlcv_loaded")
 
+    training_market_calendar, training_market_calendar_diag = _build_training_market_calendar_frame(
+        symbol_map=broad_map,
+    )
+    meta["training_market_calendar"] = dict(training_market_calendar_diag)
+    if str(training_market_calendar_diag.get("status") or "") != "ready":
+        raise RuntimeError(
+            "training_market_calendar_not_ready:"
+            f"{str(training_market_calendar_diag.get('reason') or 'unknown')}"
+        )
+    broad_map, broad_calendar_alignment = _align_symbol_map_to_market_calendar(
+        symbol_map=broad_map,
+        market_env_frame=training_market_calendar,
+    )
+    meta["training_market_calendar"]["broad_alignment"] = dict(broad_calendar_alignment)
+    if str(broad_calendar_alignment.get("status") or "") != "aligned":
+        raise RuntimeError(
+            "broad_training_calendar_alignment_blocked:"
+            f"{str(broad_calendar_alignment.get('reason') or 'unknown')}"
+        )
+
     broad_attach_result = _helper_attach_broad_feature_layers(
         broad_map=dict(broad_map),
         meta=meta,
@@ -1555,6 +1577,17 @@ def run_scheduled_trader_rl_training_job(
 
         if not fine_map:
             raise RuntimeError("no_fine_ohlcv_loaded")
+
+    fine_map, fine_calendar_alignment = _align_symbol_map_to_market_calendar(
+        symbol_map=fine_map,
+        market_env_frame=training_market_calendar,
+    )
+    meta["training_market_calendar"]["fine_alignment"] = dict(fine_calendar_alignment)
+    if str(fine_calendar_alignment.get("status") or "") != "aligned":
+        raise RuntimeError(
+            "fine_training_calendar_alignment_blocked:"
+            f"{str(fine_calendar_alignment.get('reason') or 'unknown')}"
+        )
 
     fine_map = _helper_attach_fine_feature_layers(
         fine_map=fine_map,
@@ -1806,6 +1839,14 @@ def run_scheduled_trader_rl_training_job(
                 compare_cfg=compare_cfg,
                 allow_registry_signature_mismatch_for_compare=bool(disable_incumbent_continue),
             )
+        if str(incumbent_source) == "registry_training_step_timing_mismatch_compare_only":
+            disable_incumbent_continue = True
+            meta["disable_incumbent_continue"] = True
+            meta["training_step_timing_migration"] = {
+                "status": "scratch_required",
+                "reason": "incumbent_training_step_timing_semantics_mismatch",
+                "incumbent_use": "paired_compare_only",
+            }
         forced_continue_candidate, forced_continue_source = _resolve_forced_continue_candidate(
             meta=meta,
             required_signature=compatibility_signature,

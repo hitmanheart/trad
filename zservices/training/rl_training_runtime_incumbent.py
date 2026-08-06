@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Protocol
 
+
 class _ReadJsonDictFn(Protocol):
     def __call__(self, path: str | Path) -> JsonDict | None: ...
 
@@ -120,6 +121,22 @@ def _signature_matches(candidate: Mapping[str, object], required_signature: Mapp
         if candidate.get(key) != expected:
             return False
     return True
+
+
+def _is_training_step_timing_only_mismatch(
+    candidate: Mapping[str, object],
+    required_signature: Mapping[str, object],
+) -> bool:
+    key = "training_step_timing_semantics"
+    expected = required_signature.get(key)
+    if expected in (None, "") or candidate.get(key) == expected:
+        return False
+    required_without_timing = {
+        str(name): value
+        for name, value in required_signature.items()
+        if str(name) != key
+    }
+    return _signature_matches(candidate, required_without_timing)
 
 
 def _evaluate_fallback_incumbent_continue_guard(
@@ -580,6 +597,19 @@ def _resolve_incumbent_candidate(
                     diagnostic_exceptions=diagnostic_exceptions,
                 ),
                 "registry",
+            )
+        if (
+            has_artifact_id
+            and formal_eligible
+            and _is_training_step_timing_only_mismatch(signature, required_signature)
+        ):
+            return (
+                _hydrate_incumbent_candidate(
+                    dict(current),
+                    read_json_dict_fn=read_json_dict_fn,
+                    diagnostic_exceptions=diagnostic_exceptions,
+                ),
+                "registry_training_step_timing_mismatch_compare_only",
             )
         if has_artifact_id and formal_eligible and bool(allow_registry_signature_mismatch_for_compare):
             # Scratch candidates may intentionally change the model contract. Keep the

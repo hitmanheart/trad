@@ -30,6 +30,7 @@ import pandas as pd
 
 from config.path_manager import get_path_manager
 from share.contracts.model_version_contracts import (
+    RL_TRAINING_STEP_TIMING_SEMANTICS,
     get_formal_rl_observation_schema_version,
     get_rl_observation_schema_lifecycle_for_trader,
 )
@@ -1845,6 +1846,7 @@ def _build_model_compatibility_signature(
         "action_space_projection_mode": str(action_space_identity.get("projection_mode") or ""),
         "policy_arch": str(policy_arch),
         "algo": str(algo_name or ""),
+        "training_step_timing_semantics": str(RL_TRAINING_STEP_TIMING_SEMANTICS),
     }
     if str(buy_execution_projection_mode) != "training_cash_only_v1":
         signature["buy_execution_projection_mode"] = str(buy_execution_projection_mode)

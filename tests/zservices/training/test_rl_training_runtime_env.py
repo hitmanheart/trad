@@ -1263,6 +1263,55 @@ def test_seat_portfolio_env_price_date_fast_view_preserves_offsets_and_cache() -
     assert _require_timestamp(env._get_step_date(env=symbol_env, current_step=2, for_trade=False)) == pd.Timestamp(dates[4])
 
 
+def test_seat_portfolio_env_steps_observation_t_to_trade_and_state_t_plus_1() -> None:
+    close = np.asarray([10.0 + index * 0.1 for index in range(30)], dtype=float)
+    df = build_env_market_frame(close=close)
+    env = build_single_symbol_env(df)
+    _initial_obs, _reset_info = env.reset(
+        seed=1,
+        options={"fixed_active_symbols": ["000001.SZ"]},
+    )
+    symbol_env = env._get_or_create_symbol_env("000001.SZ")
+    dates = list(pd.to_datetime(df["date"]))
+
+    assert env._current_step == 0
+    assert _require_timestamp(
+        env._get_step_date(env=symbol_env, current_step=env._current_step, for_trade=False)
+    ) == pd.Timestamp(dates[19])
+
+    expected_trade_dates: list[pd.Timestamp] = []
+    terminated = False
+    first_step_info: dict[str, object] = {}
+    first_purchase_date: pd.Timestamp | None = None
+    while not terminated:
+        expected_trade_dates.append(
+            _require_timestamp(
+                env._get_step_date(env=symbol_env, current_step=env._current_step, for_trade=True)
+            )
+        )
+        _obs, _reward, terminated, _truncated, info = env.step(np.asarray([4], dtype=int))
+        if len(expected_trade_dates) == 1:
+            first_step_info = dict(info)
+            purchase_lots = env._purchase_dates.get("000001.SZ") or []
+            assert purchase_lots
+            first_purchase_date = pd.Timestamp(purchase_lots[0][0])
+            assert env._current_step == 1
+            assert _require_timestamp(
+                env._get_step_date(env=symbol_env, current_step=env._current_step, for_trade=False)
+            ) == pd.Timestamp(dates[20])
+
+    assert expected_trade_dates == [pd.Timestamp(value) for value in dates[20:30]]
+    assert len(set(expected_trade_dates)) == 10
+    buy_trades = [
+        row
+        for row in _as_list(first_step_info.get("trades") or [])
+        if isinstance(row, dict) and row.get("action") == "buy" and bool(row.get("executed"))
+    ]
+    assert len(buy_trades) == 1
+    assert _as_float(buy_trades[0].get("price")) == pytest.approx(float(close[20]))
+    assert first_purchase_date == pd.Timestamp(dates[20])
+
+
 def test_tradability_market_snapshot_reuses_frame_without_stale_values() -> None:
     import numpy as np
 
@@ -1922,7 +1971,7 @@ def test_seat_portfolio_env_tracks_avg_cost_and_stop_loss_pressure() -> None:
     import numpy as np
 
     dates = pd.date_range("2025-01-01", periods=60, freq="D")
-    close = np.asarray([10.0] * 22 + [9.49] * (len(dates) - 22), dtype=float)
+    close = np.asarray([10.0] * 21 + [9.49] * (len(dates) - 21), dtype=float)
     df = pd.DataFrame(
         {
             "symbol": ["000001.SZ"] * len(dates),
@@ -2002,7 +2051,7 @@ def test_seat_portfolio_env_formal_risk_pressure_uses_trading_policy_stop_loss_t
     import numpy as np
 
     dates = pd.date_range("2025-01-01", periods=60, freq="D")
-    close = np.asarray([10.0] * 22 + [9.49] * (len(dates) - 22), dtype=float)
+    close = np.asarray([10.0] * 21 + [9.49] * (len(dates) - 21), dtype=float)
     df = pd.DataFrame(
         {
             "symbol": ["000001.SZ"] * len(dates),
@@ -2084,7 +2133,7 @@ def test_seat_portfolio_env_legacy_risk_pressure_alias_is_rejected() -> None:
 def test_seat_portfolio_env_default_risk_pressure_semantics_is_formal() -> None:
     import numpy as np
 
-    close = np.asarray([10.0] * 22 + [9.49] * 38, dtype=float)
+    close = np.asarray([10.0] * 21 + [9.49] * 39, dtype=float)
     env = _SeatPortfolioEnv(
         symbol_to_df={"000001.SZ": build_env_market_frame(close=close)},
         window_size=20,
@@ -2944,7 +2993,7 @@ def test_seat_portfolio_env_rewards_de_risking_under_stop_loss_pressure() -> Non
     import numpy as np
 
     dates = pd.date_range("2025-01-01", periods=60, freq="D")
-    close = np.asarray([10.0] * 22 + [8.0] * (len(dates) - 22), dtype=float)
+    close = np.asarray([10.0] * 21 + [8.0] * (len(dates) - 21), dtype=float)
     df = pd.DataFrame(
         {
             "symbol": ["000001.SZ"] * len(dates),
@@ -3183,7 +3232,7 @@ def test_seat_portfolio_env_prevents_adding_risk_under_formal_stop_loss_pressure
     import numpy as np
 
     dates = pd.date_range("2025-01-01", periods=60, freq="D")
-    close = np.asarray([10.0] * 22 + [8.0] * (len(dates) - 22), dtype=float)
+    close = np.asarray([10.0] * 21 + [8.0] * (len(dates) - 21), dtype=float)
     df = pd.DataFrame(
         {
             "symbol": ["000001.SZ"] * len(dates),
@@ -4256,7 +4305,7 @@ def test_seat_portfolio_env_reports_cash_reserve_hint_when_stop_loss_pressure_bl
         "000001.SZ": [(pd.Timestamp("2025-01-23"), 100.0)],
         "000002.SZ": [],
     }
-    env._current_step = 1
+    env._current_step = 2
 
     _obs, _reward, _terminated, _truncated, info = env.step(np.asarray([0, 4], dtype=int))
     controls = info.get("buy_side_risk_controls") if isinstance(info, dict) else {}
@@ -4305,7 +4354,7 @@ def test_seat_portfolio_env_reports_cash_reserve_hint_when_stop_loss_pressure_bl
         "000001.SZ": [(pd.Timestamp("2025-01-23"), 100.0)],
         "000002.SZ": [],
     }
-    candidate_env._current_step = 1
+    candidate_env._current_step = 2
 
     _obs, _reward, _terminated, _truncated, candidate_info = candidate_env.step(np.asarray([0, 4], dtype=int))
     candidate_controls = candidate_info.get("buy_side_risk_controls") if isinstance(candidate_info, dict) else {}
