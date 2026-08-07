@@ -206,9 +206,9 @@ def test_reward_candidate_pack_summary_reads_formalized_pack_as_formal_default()
     meta: dict[str, object] = {
         "reward_candidate_pack_summary": {
             "status": "formalized_default_pack",
-            "pack_id": "trend_reward_regression_v1_1",
+            "pack_id": "trend_cross_sectional_excess_reward_candidate_v1",
             "summary_line": (
-                "reward_candidate 已批准并并入正式默认训练入口 pack=trend_reward_regression_v1_1；"
+                "reward_candidate 已批准并并入正式默认训练入口 pack=trend_cross_sectional_excess_reward_candidate_v1；"
                 "当前应回到统一 formal/challenger 证据链，重点看 promotion gate 与多窗口真钱表现。"
             ),
         }
@@ -218,7 +218,7 @@ def test_reward_candidate_pack_summary_reads_formalized_pack_as_formal_default()
     handoff_text = build_handoff_reward_candidate_pack_summary(meta)
 
     assert "status=formalized_default_pack" in batch_text
-    assert "trend_reward_regression_v1_1" in batch_text
+    assert "trend_cross_sectional_excess_reward_candidate_v1" in batch_text
     assert "已批准并并入正式默认训练入口" in handoff_text
 
 

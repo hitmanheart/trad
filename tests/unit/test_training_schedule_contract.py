@@ -116,7 +116,7 @@ def test_regular_schedule_uses_approved_reward_candidate_packs_for_all_four_trad
 
     expected = {
         "stable": "stable_short_horizon_capture_candidate_v1",
-        "trend": "trend_reward_regression_v1_1",
+        "trend": "trend_cross_sectional_excess_reward_candidate_v1",
         "opportunistic": "opportunistic_reward_regression_v2a1",
         "explorer": "explorer_reward_regression_v1_2",
     }

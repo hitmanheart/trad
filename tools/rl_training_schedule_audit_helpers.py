@@ -1224,6 +1224,27 @@ def _build_reward_candidate_pack_summary(*, manifest_meta: dict[str, Any], trade
                 "当前应回到统一 formal/challenger 证据链，重点看 promotion gate 与多窗口真钱表现。"
             ),
         }
+    pack_application = _as_dict(manifest_meta.get("reward_candidate_pack_application"))
+    applied_pack_id = str(pack_application.get("pack_id") or "").strip()
+    if str(pack_application.get("status") or "").strip().lower() == "applied" and applied_pack_id == pack_id:
+        primary_knobs = [
+            str(item)
+            for item in list(pack_application.get("applied_reward_shaping_keys") or [])
+            if str(item).strip()
+        ]
+        return {
+            "status": "preset_registered",
+            "target_trader": str(pack_application.get("target_trader") or trader_type).strip().lower(),
+            "pack_id": pack_id,
+            "compare_baseline_run_id": compare_baseline_run_id,
+            "goal": str(preset.get("goal") or ""),
+            "primary_knobs": primary_knobs,
+            "acceptance_focus": list(preset.get("acceptance_focus") or []),
+            "summary_line": (
+                f"reward_candidate 已由训练执行 registry 应用 pack={pack_id or '-'}；"
+                "manifest 中的实际应用回执是注册状态的权威证据。"
+            ),
+        }
     if not preset:
         return {
             "status": "custom_or_unknown_pack",

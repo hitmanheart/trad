@@ -154,7 +154,7 @@ _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _OPTIMIZATION_LANES = {"baseline", "algo_tune", "reward_candidate"}
 _FORMALIZED_REWARD_CANDIDATE_PACK_IDS = {
     "stable_short_horizon_capture_candidate_v1",
-    "trend_reward_regression_v1_1",
+    "trend_cross_sectional_excess_reward_candidate_v1",
     "opportunistic_reward_regression_v2a1",
     "explorer_reward_regression_v1_2",
 }

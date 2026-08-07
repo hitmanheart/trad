@@ -50,6 +50,33 @@ def test_build_reward_candidate_pack_summary_recognizes_trend_entry_horizon_cand
     assert "先买对" in str(out["summary_line"])
 
 
+def test_build_reward_candidate_pack_summary_trusts_applied_registry_receipt() -> None:
+    out = _build_reward_candidate_pack_summary(
+        manifest_meta={
+            "optimization_lane": "reward_candidate",
+            "optimization_pack_id": "runtime_only_pack_v1",
+            "reward_candidate_pack_application": {
+                "status": "applied",
+                "pack_id": "runtime_only_pack_v1",
+                "target_trader": "trend",
+                "applied_reward_shaping_keys": [
+                    "future_horizon_maturity_mode",
+                    "multi_horizon_return_aggregation",
+                ],
+            },
+        },
+        trader_type="trend",
+    )
+
+    assert out is not None
+    assert out["status"] == "preset_registered"
+    assert out["primary_knobs"] == [
+        "future_horizon_maturity_mode",
+        "multi_horizon_return_aggregation",
+    ]
+    assert "实际应用回执" in str(out["summary_line"])
+
+
 def test_build_training_preflight_summary_uses_market_env_status_ready_when_ready_flag_absent() -> None:
     out = _build_training_preflight_summary(
         {

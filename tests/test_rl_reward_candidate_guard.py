@@ -114,7 +114,7 @@ def test_formalized_reward_candidate_pack_allows_formal_run() -> None:
         },
         "trend": {
             "optimization_lane": "reward_candidate",
-            "optimization_pack_id": "trend_reward_regression_v1_1",
+            "optimization_pack_id": "trend_cross_sectional_excess_reward_candidate_v1",
         },
         "opportunistic": {
             "optimization_lane": "reward_candidate",

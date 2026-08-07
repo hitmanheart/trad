@@ -556,7 +556,7 @@ def test_apply_reward_candidate_pack_overrides_trend_v1_respects_target_trader()
     assert "reward_shaping_config" not in meta
 
 
-def test_apply_reward_candidate_pack_overrides_for_trend_v1_1() -> None:
+def test_retired_trend_reward_pack_is_not_executable() -> None:
     meta: dict[str, object] = {
         "optimization_lane": "reward_candidate",
         "optimization_pack_id": "trend_reward_regression_v1_1",
@@ -564,34 +564,10 @@ def test_apply_reward_candidate_pack_overrides_for_trend_v1_1() -> None:
 
     out = _apply_reward_candidate_pack_overrides(meta=meta, trader_type="trend")
 
-    assert out["status"] == "applied"
+    assert out["status"] == "unregistered_pack"
     assert out["pack_id"] == "trend_reward_regression_v1_1"
-    algo = meta.get("algo_overrides")
-    assert isinstance(algo, dict)
-    assert algo["ent_coef"] == 0.0105
-    reward_cfg = meta.get("reward_shaping_config")
-    assert isinstance(reward_cfg, dict)
-    assert reward_cfg["pack_id"] == "trend_reward_regression_v1_1"
-    assert reward_cfg["lane"] == "reward_candidate"
-    assert reward_cfg["target_trader"] == "trend"
-    assert reward_cfg["multi_horizon_return_weights"] == {
-        "h5": 0.05,
-        "h10": 0.20,
-        "h20": 0.45,
-        "h60": 0.30,
-    }
-    assert reward_cfg["retrace_penalty_coef"] == 0.36
-    assert reward_cfg["extension_gate"] == {
-        "min_unrealized_pnl_ratio": 0.05,
-        "min_take_profit_progress_ratio": 0.50,
-        "max_retrace_from_peak_ratio": 0.18,
-        "bonus": 0.008,
-    }
-    assert reward_cfg["false_breakout_penalty"] == {
-        "min_peak_pnl_ratio": 0.05,
-        "min_drawdown_from_peak_ratio": 0.03,
-        "penalty": 0.034,
-    }
+    assert "algo_overrides" not in meta
+    assert "reward_shaping_config" not in meta
 
 
 def test_apply_reward_candidate_pack_overrides_for_trend_horizon_maturity_candidate() -> None:
@@ -661,7 +637,7 @@ def test_apply_reward_candidate_pack_overrides_for_trend_cross_sectional_excess_
 def test_apply_reward_candidate_pack_overrides_trend_v1_1_respects_target_trader() -> None:
     meta: dict[str, object] = {
         "optimization_lane": "reward_candidate",
-        "optimization_pack_id": "trend_reward_regression_v1_1",
+        "optimization_pack_id": "trend_cross_sectional_excess_reward_candidate_v1",
     }
 
     out = _apply_reward_candidate_pack_overrides(meta=meta, trader_type="stable")

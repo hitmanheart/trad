@@ -131,6 +131,7 @@
 - `trend_portfolio_exposure_reward_candidate_v1` 复用 `trend_reward_horizon_maturity_candidate_v1` 的真实成熟 horizon 语义，只增加 `portfolio_exposure_weighted_v1`。它验证的是“未来收益 shaping 是否应与 RL 实际承担的账户敞口一致”，不得解释为放大仓位、降低风险约束或改变 trend 风格。该 pack 已完成 smoke、双 seed paired policy RAW compare 与一次冠军晋级；它不是周期性复训入口，也不得因当前绝对收益为负原样重跑。底层聚合能力继续只供显式候选复用，新的 challenger 仍须先提出不同单变量假设并从 seed1 开始。
 - trend 敞口候选结论：`trend_portfolio_exposure_reward_candidate_v1` 将未来收益 shaping 从极小仓位可获得完整奖励修正为按席位账户真实敞口贡献，全现金/无持仓语义与输入完整性检查有效。旧 formal/rolling20 读板曾把 seed746/747 误判为分歧；改按唯一晋级口径重建同窗 paired policy RAW fair25d 后，两个预注册 seed 均战胜同一冻结冠军：在 `2026-06-30` 至 `2026-08-03`、selector digest `76b2bde3371ba602`、20万元 equal-seat 账户 seed digest `dbec5e6dfddc7aff` 下，seed746/747 的费后收益约为 `-11.79%/-7.39%`，旧冠军均为 `-27.52%`。seed747 已按双 seed 共识成为正式 trend 冠军；formal、temporal overlap 和 rolling20 旧结论仅作历史诊断，不得据此回退冠军或复写失败结论。该 pack 已完成一次晋级，不因当前绝对亏损原样复训；后续只有新窗口或新的单变量机制假设才可再开 challenger。
 - trend 入场时域候选结论：`trend_entry_horizon_split_candidate_v1` 完整继承现任冠军的 `strict_available_renormalized_v1 + portfolio_exposure_weighted_v1`，仅对当天新开仓使用 H5/H10/H20/H60=`0.30/0.45/0.25/0.00`，已有持仓继续使用 `0.05/0.20/0.45/0.30`。seed748 虽通过同池 smoke 和截至 `2026-07-31` 的初始 sidecar，但更新到最新完整 `2026-06-30` 至 `2026-08-03` 同窗、预滚动 `2026-06-29` 后，paired policy RAW 费后收益为 `-23.50%`，现任 seed747 为 `-7.39%`，差约 `-16.11pct`；双方 selector digest=`16d22f0615a53665`、账户 seed digest=`dbec5e6dfddc7aff`，四席各5万元账户契约和25日有效决策证据均为 `ok`。seed1 明确失败，seed749 不启动、不补第三 seed，该入场时域假设关闭。旧窗口与新窗口因预滚动起点和连续账户路径不同，不得把旧初始 sidecar 的正值当成最新窗口反证。
+- trend 桶位动作边界候选已关闭：seed1 `rl_trend_20260806_161115_14650` 仅将 `continuous_target_position` 改为现有五档 `bucketed_target_position`，reward pack、selector、候选池、账户和执行语义均未改变；同一 `2026-07-01` 至 `2026-08-04` policy RAW fair25d 中 challenger/incumbent 费后收益为 `-4.54%/-1.16%`，MDD 为 `-13.91%/-11.12%`，RAR 为 `-1.36/-0.13`，费用率为 `0.205%/0.180%`。双方 selector digest=`9b95d640fa1527fe`、账户 digest=`a12e1e7e21010ed8`，25/25 成熟决策日，证据完整；桶位五档均被使用且边缘桶占比 `50.4%`，未见动作塌缩，但收益和风险均退化。结论：桶位动作不是当前 trend 的盈利修复；不启动 seed2、不晋级、不原样重跑，正式主路继续使用连续动作。现有 research-only 动作覆盖仅保留为历史/后续不同机制的诊断工具，不新增 reward pack。
 - 生效范围：仅在训练环境中，对已有持仓且 RL 目标低于当前仓位的非风险减仓，按超过 `free_delta` 的目标比例变化给予软 reward penalty；同一步多个有效持仓按单持仓 penalty 的均值聚合，避免席位数改变奖励尺度。正式 `stop_loss` 路径必须豁免，不得为了持仓连续性而抑制止损。
 - 职责边界：该候选只学习持仓表达的稳定性，不改变 selector 排名、候选池、资金仲裁、seat budget、总敞口、单票上限、费用、滑点、成交或 Team Gate；formal-current replay 仍按正式规则评估。
 - 验收：模型能力只允许以同一 selector、同一窗口、同一账户和两个独立 seed 的 paired policy RAW compare 验证；连续动作边界命中率、平均目标变化、回撤与 formal 风险响应只作机制和安全诊断，不得把 formal 盈利混入冠军裁决。
@@ -231,7 +232,7 @@
     - 需要人工明确发起时，仍按统一冠军替换门决定是否刷新 incumbent（当前正式冠军）链。
   - 当前默认优化口径：
     - `stable`：`optimization_lane=reward_candidate`，`optimization_pack_id=stable_short_horizon_capture_candidate_v1`（历史命名保留；已由当前冠军双 seed 正式晋级，现为正式续训基线）
-    - `trend`：`optimization_lane=reward_candidate`，`optimization_pack_id=trend_reward_regression_v1_1`
+    - `trend`：`optimization_lane=reward_candidate`，`optimization_pack_id=trend_cross_sectional_excess_reward_candidate_v1`
     - `opportunistic`：`optimization_lane=reward_candidate`，`optimization_pack_id=opportunistic_reward_regression_v2a1`
     - `explorer`：`optimization_lane=reward_candidate`，`optimization_pack_id=explorer_reward_regression_v1_2`
     - 正式 pack 拥有的 `algo_overrides` 与 `reward_shaping_config` 字段以代码内已注册 pack 为运行时 SSOT；`training_schedule.json` 若为可读性重复写出同名字段，取值必须与 pack 完全一致，并由契约测试阻止漂移。schedule 中 pack 未定义的字段仍是有效训练输入，不得把整段 schedule 误读为纯说明，也不得用同名不同值制造“文件一套、实际训练另一套”的隐性配置。
@@ -647,7 +648,7 @@
 
 - 不新增第四条正式 RL 训练主链。
 - 不把 `shadow_reset_candidate` 恢复成默认周训分支。
-- 不把未晋升的 `reward_candidate` 当成默认正式训练模式；当前仅允许读取已批准并已接入正式默认入口的 4 个 pack：`stable_short_horizon_capture_candidate_v1 / trend_reward_regression_v1_1 / opportunistic_reward_regression_v2a1 / explorer_reward_regression_v1_2`。stable 的 pack id 虽保留历史 candidate 命名，但已通过双 seed 正式晋级并由当前 v11 冠军使用；旧 `stable_reward_regression_v2` 只保留历史/研究复现，不得作为普通 formal continuation。
+- 不把未晋升的 `reward_candidate` 当成默认正式训练模式；当前仅允许读取已批准并已接入正式默认入口的 4 个 pack：`stable_short_horizon_capture_candidate_v1 / trend_cross_sectional_excess_reward_candidate_v1 / opportunistic_reward_regression_v2a1 / explorer_reward_regression_v1_2`。stable 的 pack id 虽保留历史 candidate 命名，但已通过双 seed 正式晋级并由当前 v11 冠军使用；旧 trend pack 只保留历史 manifest 事实，不再保留可执行 registry 入口。
 - 不把 `smoke` 当成正式业务训练。
 - 入场时域分层属于现有 `reward_candidate` 的单层实验能力，不新增训练家族：
   - 只有同源候选机会与 RL 入场后验明确显示“候选池有机会、入场捕获不足”时，才允许配置 `new_entry_horizon_weights`。

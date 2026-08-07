@@ -4,7 +4,8 @@
 文件职责：
 - 为 D1 训练提供 observation 级 preflight；
 - 负责选择"多源都齐的最新交易日（latest_complete_trade_date）"；
-- 若板块资金流 / 筹码特征 / trade_date / ts_code 对齐失败，必须 fail-closed。
+- 若板块资金流 / 筹码特征 / trade_date / ts_code 真实冲突，必须 fail-closed；
+- 周中新增板块尚未进入最近一次全量板块快照时，按当时可得信息缺省，不得拖旧全市场交易日。
 """
 
 from __future__ import annotations
@@ -226,10 +227,18 @@ def _check_sector_mapping_for_trade_date(
             diag["industry_ignored_invalid_ts_code_sample"] = list(ind_invalid_sample)
             diag["concept_ignored_invalid_ts_code_count"] = int(cnt_invalid_count)
             diag["concept_ignored_invalid_ts_code_sample"] = list(cnt_invalid_sample)
-            ind_missing = [code for code in sorted(ind_codes) if index_map.get(code) != "I"]
-            cnt_missing = [code for code in sorted(cnt_codes) if index_map.get(code) != "N"]
-            missing_sector_codes = list(ind_missing[:10]) + list(cnt_missing[:10])
-            return (not ind_missing and not cnt_missing), missing_sector_codes, diag
+            # Daily money-flow facts can introduce a new sector before the weekly
+            # global index snapshot. Only a known code with a conflicting type is
+            # corrupt input; an unknown code was not available to that day's
+            # member snapshot and must not invalidate every stock observation.
+            ind_conflicts = [
+                code for code in sorted(ind_codes) if code in index_map and index_map.get(code) != "I"
+            ]
+            cnt_conflicts = [
+                code for code in sorted(cnt_codes) if code in index_map and index_map.get(code) != "N"
+            ]
+            conflicting_sector_codes = list(ind_conflicts[:10]) + list(cnt_conflicts[:10])
+            return (not ind_conflicts and not cnt_conflicts), conflicting_sector_codes, diag
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         diag["error"] = str(exc)
         pass
