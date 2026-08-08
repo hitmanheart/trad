@@ -139,6 +139,46 @@ def _is_training_step_timing_only_mismatch(
     return _signature_matches(candidate, required_without_timing)
 
 
+def _is_reward_contract_only_mismatch(
+    candidate: Mapping[str, object],
+    required_signature: Mapping[str, object],
+) -> bool:
+    key = "reward_contract_version"
+    expected = required_signature.get(key)
+    if expected in (None, "") or candidate.get(key) == expected:
+        return False
+    required_without_reward = {
+        str(name): value
+        for name, value in required_signature.items()
+        if str(name) != key
+    }
+    return _signature_matches(candidate, required_without_reward)
+
+
+def _is_known_execution_contract_mismatch(
+    candidate: Mapping[str, object],
+    required_signature: Mapping[str, object],
+) -> bool:
+    migration_keys = {
+        "training_step_timing_semantics",
+        "reward_contract_version",
+    }
+    mismatched_keys = {
+        key
+        for key in migration_keys
+        if required_signature.get(key) not in (None, "")
+        and candidate.get(key) != required_signature.get(key)
+    }
+    if len(mismatched_keys) < 2:
+        return False
+    required_without_migration = {
+        str(name): value
+        for name, value in required_signature.items()
+        if str(name) not in migration_keys
+    }
+    return _signature_matches(candidate, required_without_migration)
+
+
 def _evaluate_fallback_incumbent_continue_guard(
     *,
     meta: Mapping[str, object],
@@ -601,6 +641,19 @@ def _resolve_incumbent_candidate(
         if (
             has_artifact_id
             and formal_eligible
+            and _is_known_execution_contract_mismatch(signature, required_signature)
+        ):
+            return (
+                _hydrate_incumbent_candidate(
+                    dict(current),
+                    read_json_dict_fn=read_json_dict_fn,
+                    diagnostic_exceptions=diagnostic_exceptions,
+                ),
+                "registry_execution_contract_mismatch_compare_only",
+            )
+        if (
+            has_artifact_id
+            and formal_eligible
             and _is_training_step_timing_only_mismatch(signature, required_signature)
         ):
             return (
@@ -611,9 +664,22 @@ def _resolve_incumbent_candidate(
                 ),
                 "registry_training_step_timing_mismatch_compare_only",
             )
+        if (
+            has_artifact_id
+            and formal_eligible
+            and _is_reward_contract_only_mismatch(signature, required_signature)
+        ):
+            return (
+                _hydrate_incumbent_candidate(
+                    dict(current),
+                    read_json_dict_fn=read_json_dict_fn,
+                    diagnostic_exceptions=diagnostic_exceptions,
+                ),
+                "registry_reward_contract_mismatch_compare_only",
+            )
         if has_artifact_id and formal_eligible and bool(allow_registry_signature_mismatch_for_compare):
             # Scratch candidates may intentionally change the model contract. Keep the
-            # Registry champion remains the paired policy RAW baseline, but is never loaded for continuation.
+            # registry champion as the paired policy RAW baseline, but never load it for continuation.
             return (
                 _hydrate_incumbent_candidate(
                     dict(current),
@@ -672,22 +738,72 @@ def _resolve_forced_continue_candidate(
     manifest_path = safe_str_fn(meta.get("force_continue_manifest_path"))
     source = safe_str_fn(meta.get("force_continue_source")) or "forced_continue_artifact"
     manifest = read_json_dict_fn(Path(manifest_path)) if manifest_path else None
-    signature = _dict_or_empty(meta.get("force_continue_signature"))
+    if not isinstance(manifest, Mapping):
+        return None, "forced_continue_manifest_missing"
     manifest_metadata = _dict_or_empty(manifest.get("metadata")) if isinstance(manifest, Mapping) else {}
-    if not signature and isinstance(manifest, Mapping):
-        signature = _dict_or_empty(manifest_metadata.get("model_compatibility_signature"))
+    signature = _dict_or_empty(manifest_metadata.get("model_compatibility_signature"))
+    if required_signature and not signature:
+        return None, "forced_continue_signature_missing"
     if signature and not _signature_matches(signature, required_signature):
         return None, "forced_continue_incompatible"
+
+    stages = _dict_or_empty(manifest.get("stages"))
+    artifact_node = _dict_or_empty(stages.get("artifact"))
+    manifest_artifact_id = safe_str_fn(artifact_node.get("artifact_id"))
+    if not manifest_artifact_id:
+        return None, "forced_continue_artifact_identity_missing"
+    artifact_identity_values = [manifest_artifact_id]
+    top_level_artifact_id = safe_str_fn(manifest.get("artifact_id"))
+    if top_level_artifact_id:
+        artifact_identity_values.append(top_level_artifact_id)
+    metrics = _dict_or_empty(manifest.get("metrics"))
+    compare = _dict_or_empty(metrics.get("compare"))
+    for promotion in (
+        _dict_or_empty(compare.get("promotion_decision")),
+        _dict_or_empty(manifest_metadata.get("promotion_decision")),
+    ):
+        mirrored_artifact_id = safe_str_fn(promotion.get("challenger_artifact_id"))
+        if mirrored_artifact_id:
+            artifact_identity_values.append(mirrored_artifact_id)
+    if any(value != artifact_id for value in artifact_identity_values):
+        return None, "forced_continue_artifact_id_mismatch"
+
+    manifest_run_id = safe_str_fn(manifest.get("run_id"))
+    if not manifest_run_id:
+        return None, "forced_continue_run_identity_missing"
+    run_identity_values = [Path(manifest_path).parent.name]
+    metadata_run_id = safe_str_fn(manifest_metadata.get("run_id"))
+    if metadata_run_id:
+        run_identity_values.append(metadata_run_id)
+    if any(value != manifest_run_id for value in run_identity_values):
+        return None, "forced_continue_run_id_mismatch"
+
+    expected_trader_type = safe_str_fn(required_signature.get("trader_type"))
+    manifest_trader_type = safe_str_fn(manifest.get("trader_type"))
+    if not expected_trader_type or not manifest_trader_type:
+        return None, "forced_continue_trader_identity_missing"
+    trader_identity_values = [manifest_trader_type]
+    for mirrored_trader_type in (
+        safe_str_fn(manifest_metadata.get("trader_type")),
+        safe_str_fn(signature.get("trader_type")),
+    ):
+        if mirrored_trader_type:
+            trader_identity_values.append(mirrored_trader_type)
+    if any(value != expected_trader_type for value in trader_identity_values):
+        return None, "forced_continue_trader_mismatch"
+
     compare_meta = manifest_metadata
-    challenger_summary = _extract_candidate_summary_from_manifest(manifest if isinstance(manifest, Mapping) else {})
+    challenger_summary = _extract_candidate_summary_from_manifest(manifest)
     compare_score = _coerce_float_or_none(compare_meta.get("compare_score"))
     candidate = {
-            "artifact_id": str(artifact_id),
-            "manifest_path": str(manifest_path),
-            "signature": dict(signature or {}),
-            "summary": dict(challenger_summary or {}),
-            "compare_score": float(compare_score or 0.0),
-        }
+        "artifact_id": str(artifact_id),
+        "run_id": str(manifest_run_id),
+        "trader_type": str(manifest_trader_type),
+        "manifest_path": str(manifest_path),
+        "signature": dict(signature or {}),
+        "summary": dict(challenger_summary or {}),
+        "compare_score": float(compare_score or 0.0),
+    }
     hydrated = _hydrate_incumbent_candidate(
         candidate,
         read_json_dict_fn=read_json_dict_fn,

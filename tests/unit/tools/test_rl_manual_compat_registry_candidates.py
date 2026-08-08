@@ -11,7 +11,11 @@ import json
 from pathlib import Path
 
 import tools.run_rl_manual_compat_training as high_budget_tool_mod
-from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+from share.contracts.model_version_contracts import (
+    RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    RL_REWARD_CONTRACT_VERSION,
+    RL_TRAINING_STEP_TIMING_SEMANTICS,
+)
 from tools import rl_manual_compat_runtime_helpers as manual_runtime_helpers
 from tools.run_rl_manual_compat_training import (
     _build_continue_overrides_from_continue_source_snapshot,
@@ -29,8 +33,6 @@ from tools.run_rl_manual_compat_training import (
     _merge_best_trader_reports,
     _select_screening_candidates_from_batch,
 )
-from tools.show_rl_training_batch_summary import _build_reward_candidate_pack_summary as build_batch_reward_candidate_pack_summary
-from tools.write_rl_training_handoff import _build_reward_candidate_pack_summary as build_handoff_reward_candidate_pack_summary
 
 
 def _require_object_dict(value: object) -> dict[str, object]:
@@ -97,37 +99,6 @@ def test_build_high_budget_inner_training_command_uses_regression_for_non_formal
         seed=42,
     )
     assert command[3] == "regression"
-
-
-def test_build_high_budget_inner_training_command_keeps_formal_for_formalized_reward_candidate() -> None:
-    args = type(
-        "Args",
-        (),
-        {
-            "device": "cpu",
-            "as_of_date": "",
-            "observation_schema_version": "",
-            "max_parallel_traders": 4,
-            "dry_run": False,
-        },
-    )()
-    command = _build_high_budget_inner_training_command(
-        args=args,
-        derived_schedule={
-            "stable": {
-                "optimization_lane": "reward_candidate",
-                "optimization_pack_id": "stable_short_horizon_capture_candidate_v1",
-            },
-            "opportunistic": {
-                "optimization_lane": "reward_candidate",
-                "optimization_pack_id": "opportunistic_reward_regression_v2a1",
-            },
-        },
-        generated_schedule_path=Path("runtime_data/tmp/demo.json"),
-        traders=["stable", "opportunistic"],
-        seed=42,
-    )
-    assert command[3] == "formal"
 
 
 def test_run_paired_same_pool_diagnostic_stage_can_keep_continue_source_when_explicitly_allowed() -> None:
@@ -202,26 +173,6 @@ def test_run_paired_same_pool_diagnostic_stage_can_keep_continue_source_when_exp
     assert stable_payload["force_continue_artifact_id"] == "artifact_s"
 
 
-def test_reward_candidate_pack_summary_reads_formalized_pack_as_formal_default() -> None:
-    meta: dict[str, object] = {
-        "reward_candidate_pack_summary": {
-            "status": "formalized_default_pack",
-            "pack_id": "trend_cross_sectional_excess_reward_candidate_v1",
-            "summary_line": (
-                "reward_candidate 已批准并并入正式默认训练入口 pack=trend_cross_sectional_excess_reward_candidate_v1；"
-                "当前应回到统一 formal/challenger 证据链，重点看 promotion gate 与多窗口真钱表现。"
-            ),
-        }
-    }
-
-    batch_text = build_batch_reward_candidate_pack_summary(meta)
-    handoff_text = build_handoff_reward_candidate_pack_summary(meta)
-
-    assert "status=formalized_default_pack" in batch_text
-    assert "trend_cross_sectional_excess_reward_candidate_v1" in batch_text
-    assert "已批准并并入正式默认训练入口" in handoff_text
-
-
 def test_build_same_pool_paired_diagnostic_schedule_disables_registry_write() -> None:
     base = {
         "stable": {
@@ -292,12 +243,17 @@ def test_build_continue_source_snapshot_reads_registry_and_bootstrap() -> None:
 
     assert manual_tool._build_continue_source_snapshot is registry_helpers._build_continue_source_snapshot
 
+    compatible_signature = {
+        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        "training_step_timing_semantics": RL_TRAINING_STEP_TIMING_SEMANTICS,
+        "reward_contract_version": RL_REWARD_CONTRACT_VERSION,
+    }
     registry = {
         "incumbents": {
             "stable": {
                 "artifact_id": "stable_a",
                 "manifest_path": "/tmp/stable.json",
-                "signature": {"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+                "signature": dict(compatible_signature),
             }
         }
     }
@@ -306,7 +262,7 @@ def test_build_continue_source_snapshot_reads_registry_and_bootstrap() -> None:
             "opportunistic": {
                 "artifact_id": "opp_b",
                 "manifest_path": "/tmp/opp.json",
-                "signature": {"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+                "signature": dict(compatible_signature),
             }
         }
     }
@@ -323,6 +279,28 @@ def test_build_continue_source_snapshot_reads_registry_and_bootstrap() -> None:
     assert out["opportunistic"]["compatible"] is True
     assert out["opportunistic"]["source"] == "bootstrap_registry"
     assert out["trend"]["compatible"] is False
+
+
+def test_build_continue_source_snapshot_rejects_old_execution_contract() -> None:
+    out = _build_continue_source_snapshot(
+        registry={
+            "incumbents": {
+                "stable": {
+                    "artifact_id": "stable_old",
+                    "manifest_path": "/tmp/stable-old.json",
+                    "signature": {
+                        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+                    },
+                }
+            }
+        },
+        bootstrap_registry={},
+        traders=["stable"],
+        observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    )
+
+    assert out["stable"]["available"] is True
+    assert out["stable"]["compatible"] is False
 
 
 def test_build_continue_overrides_from_continue_source_snapshot_uses_registry_helper() -> None:

@@ -42,6 +42,10 @@ STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_HORIZON_DAYS_BY_TRADER = {
 }
 POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION = "policy_raw_equal_seat_200k_four_50k_v1"
 POLICY_RAW_EQUAL_SEAT_TOTAL_CAPITAL = 200_000.0
+POLICY_RAW_EQUAL_SEAT_PER_SEAT_CAPITAL = (
+    POLICY_RAW_EQUAL_SEAT_TOTAL_CAPITAL
+    / float(len(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES))
+)
 
 
 def get_stock_selection_lgbm_formal_recipe() -> JsonDict:
@@ -131,7 +135,45 @@ RL_REWARD_MODE_LOG_RETURN = "log_return"
 RL_REWARD_MODE_FORMAL = "log_return_net_fee"
 RL_REWARD_MODE_NET_FEE = RL_REWARD_MODE_FORMAL
 RL_REWARD_MODE_LEGACY = "legacy_sharpe_like"
-RL_TRAINING_STEP_TIMING_SEMANTICS = "observation_t_trade_t_plus_1_return_state_t_plus_1_v2"
+RL_TRAINING_STEP_TIMING_SEMANTICS = "observation_t_close_trade_t_plus_1_open_mtm_t_plus_1_close_v3"
+RL_REWARD_CONTRACT_VERSION = "causal_daily_mtm_net_fee_cash_accounted_v4"
+RL_RETIRED_NONCAUSAL_REWARD_PACK_IDS = frozenset(
+    {
+        "explorer_portfolio_exposure_reward_candidate_v1",
+        "explorer_reward_regression_v1",
+        "explorer_reward_regression_v1_1",
+        "explorer_reward_regression_v1_2",
+        "explorer_short_horizon_capture_candidate_v1",
+        "opportunistic_future_peak_guard_off_candidate_v1",
+        "opportunistic_future_peak_retrace_maturity_candidate_v1",
+        "opportunistic_no_multihorizon_shaping_candidate_v1",
+        "opportunistic_portfolio_exposure_return_candidate_v1",
+        "opportunistic_position_weighted_guard_scale_candidate_v1",
+        "opportunistic_position_weighted_return_candidate_v1",
+        "opportunistic_reward_regression_v1",
+        "opportunistic_reward_regression_v2a",
+        "opportunistic_reward_regression_v2a1",
+        "opportunistic_shaping_scale_010_candidate_v1",
+        "opportunistic_short_horizon_capture_candidate_v1",
+        "stable_future_peak_guard_off_candidate_v1",
+        "stable_nonrisk_reduce_continuity_candidate_v1",
+        "stable_reward_regression_v1",
+        "stable_reward_regression_v2",
+        "stable_short_horizon_capture_candidate_v1",
+        "trend_cross_sectional_excess_reward_candidate_v1",
+        "trend_entry_horizon_split_candidate_v1",
+        "trend_portfolio_exposure_reward_candidate_v1",
+        "trend_reward_continuity_candidate_v1",
+        "trend_reward_horizon_maturity_candidate_v1",
+        "trend_reward_regression_v1",
+        "trend_shaping_scale_010_candidate_v1",
+        "trend_strict_horizon_maturity_candidate_v1",
+        "trend_strict_horizon_maturity_clean_seed1_20260802",
+        "trend_strict_horizon_maturity_clean_smoke_20260802",
+        "trend_strict_horizon_preserve_mass_candidate_v1",
+        "trend_strict_horizon_scale010_candidate_v1",
+    }
+)
 
 MARKET_ENV_MODEL_FAMILY_VERSION = "market_env_kmeans_transformer_v1"
 MARKET_ENV_FEATURE_PROFILE_VERSION = "market_env_feature_profile_v4"
@@ -417,6 +459,7 @@ def validate_held_action_rl_feedback_request(
 def get_rl_observation_version_contract() -> JsonDict:
     return {
         "status": "formal_per_trader_plus_candidate",
+        "reward_contract_version": RL_REWARD_CONTRACT_VERSION,
         "legacy_schema_version": RL_OBSERVATION_SCHEMA_VERSION_LEGACY,
         "base_schema_version": RL_OBSERVATION_SCHEMA_VERSION_BASE,
         "formal_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
@@ -610,6 +653,7 @@ __all__ = [
     "STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK",
     "POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION",
     "POLICY_RAW_EQUAL_SEAT_TOTAL_CAPITAL",
+    "POLICY_RAW_EQUAL_SEAT_PER_SEAT_CAPITAL",
     "STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID",
     "STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS",
     "STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS",
@@ -648,6 +692,8 @@ __all__ = [
     "RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR",
     "RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE",
     "RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4",
+    "RL_REWARD_CONTRACT_VERSION",
+    "RL_RETIRED_NONCAUSAL_REWARD_PACK_IDS",
     "MARKET_ENV_MODEL_FAMILY_VERSION",
     "MARKET_ENV_FEATURE_PROFILE_VERSION",
     "MARKET_ENV_MANIFEST_SCHEMA_VERSION",

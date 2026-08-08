@@ -19,6 +19,7 @@ import pytest
 import zservices.training.rl_training_runtime as rl_runtime
 
 from share.contracts.model_version_contracts import (
+    POLICY_RAW_EQUAL_SEAT_PER_SEAT_CAPITAL,
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_LEGACY,
     RL_REWARD_MODE_FORMAL,
@@ -239,7 +240,7 @@ def _build_training_runtime_metadata(
     stage2_timesteps: int = 12,
     eval_episodes: int = 1,
     window_size: int = 20,
-    initial_balance: float = 10_000.0,
+    initial_balance: float = POLICY_RAW_EQUAL_SEAT_PER_SEAT_CAPITAL,
     seed: int = 123,
     extra_metadata: dict | None = None,
 ) -> dict:
@@ -275,7 +276,7 @@ def _run_training_runtime_job(
     stage2_timesteps: int = 12,
     eval_episodes: int = 1,
     window_size: int = 20,
-    initial_balance: float = 10_000.0,
+    initial_balance: float = POLICY_RAW_EQUAL_SEAT_PER_SEAT_CAPITAL,
     seed: int = 123,
     extra_metadata: dict | None = None,
 ) -> dict:
@@ -410,7 +411,7 @@ def _run_training_and_seed_incumbent_registry(
     stage2_timesteps: int = 12,
     eval_episodes: int = 1,
     window_size: int = 20,
-    initial_balance: float = 10_000.0,
+    initial_balance: float = POLICY_RAW_EQUAL_SEAT_PER_SEAT_CAPITAL,
     seed: int = 123,
     extra_metadata: dict | None = None,
     registry_as_of_date: str = "2026-03-17",

@@ -6,7 +6,7 @@
 
 ## 结论小结（北京时间 2026-05-26 23:02）
 
-1. 本文当前定位为历史研究评审包和只读追溯材料，不是新的正式训练入口、参数变更入口或 gate 变更入口；当前实施入口以 `README.md`、`docs/architecture/RL_MAINLINE_GUIDE.md`、`docs/architecture/RL_TRAINING_GOVERNANCE.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md` 与实际代码为准。
+1. 本文是 2026-05 旧 future-shaping reward pack 的历史研究评审包，仅供只读追溯；下文所有“当前”“正式默认”“已接线”均是当时状态，相关 pack 和 `reward_shaping_config` 已退役且不可执行。当前实施入口以 `README.md`、`docs/architecture/RL_MAINLINE_GUIDE.md`、`docs/architecture/RL_TRAINING_GOVERNANCE.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md` 与实际代码为准。
 2. 当前最合理的推进方式，不是继续逐个 trader 边做边评审，而是先把 4 个 trader 的实施卡一次补齐，再统一评审、统一实施、统一重训。
 3. 这 4 个 trader 当前都已接入正式默认训练入口，但收口状态不完全一样：
    - `stable / opportunistic`

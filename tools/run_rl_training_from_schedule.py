@@ -34,6 +34,7 @@ from typing import Any, Protocol
 
 from config.path_manager import get_path_manager
 from share.contracts.model_version_contracts import (
+    POLICY_RAW_EQUAL_SEAT_PER_SEAT_CAPITAL,
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     get_formal_rl_observation_schema_version,
     get_rl_observation_schema_lifecycle_for_trader,
@@ -105,6 +106,11 @@ from zservices.training.rl_training_runtime_data import (
     _resolve_symbol_daily_dir,
     _restrict_symbols_to_formal_universe,
 )
+from zservices.training.rl_training_runtime_eval_flow_helpers import (
+    _resolve_formal_reference_current_selector_snapshot_root,
+    _resolve_formal_reference_replay_trading_days,
+    _resolve_formal_reference_trading_days,
+)
 from zservices.training.rl_training_runtime_observation import (
     _resolve_observation_profile,
 )
@@ -152,12 +158,6 @@ def _restore_training_signal_handlers(previous: list[tuple[int, Any]]) -> None:
 
 _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _OPTIMIZATION_LANES = {"baseline", "algo_tune", "reward_candidate"}
-_FORMALIZED_REWARD_CANDIDATE_PACK_IDS = {
-    "stable_short_horizon_capture_candidate_v1",
-    "trend_cross_sectional_excess_reward_candidate_v1",
-    "opportunistic_reward_regression_v2a1",
-    "explorer_reward_regression_v1_2",
-}
 
 upsert_active_training_task = _upsert_active_training_task
 
@@ -330,180 +330,6 @@ _ROLE_OBSERVATION_FIT_RULES: dict[str, dict[str, Any]] = {
     },
 }
 
-_REWARD_CANDIDATE_PACK_PRESETS: dict[str, dict[str, Any]] = {
-    "stable_future_peak_guard_off_candidate_v1": {
-        "target_trader": "stable",
-        "goal": "移除对当前稳健持仓施加的未来峰值衰减惩罚，让已选中的 H7-H10 机会有时间成熟。",
-        "primary_knobs": [
-            "early_peak_decay_guard",
-        ],
-        "acceptance_focus": [
-            "同池平均持有期与 H7-H10 机会成熟度改善",
-            "费后收益和风险调整收益改善",
-            "最大回撤、费用与正式止损响应不出现结构性恶化",
-        ],
-        "summary_line": "目标=解除稳健腿未来峰值惩罚｜仅训练期候选，不改变正式止损或交易计划",
-    },
-    "stable_nonrisk_reduce_continuity_candidate_v1": {
-        "target_trader": "stable",
-        "goal": "减少稳健腿没有触发正式止损时的大幅减仓跳变，降低短持换票与费用损耗。",
-        "primary_knobs": [
-            "nonrisk_reduce_continuity_penalty.coef",
-            "nonrisk_reduce_continuity_penalty.free_delta",
-        ],
-        "acceptance_focus": [
-            "非止损大幅减仓的平均目标变化下降",
-            "stop_loss 风险响应不恶化",
-            "同窗 policy RAW fair25d 费后收益优于 incumbent，费用与回撤可解释",
-        ],
-        "summary_line": "目标=减少稳健腿非止损短持换票｜仅训练期候选，不改变正式止损或交易计划",
-    },
-    "trend_stop_loss_decisive_v1": {
-        "target_trader": "trend",
-        "goal": "让趋势腿在止损区更快去风险，不再拖着亏损单犹豫。",
-        "primary_knobs": [
-            "risk_pressure_reward_scale",
-            "holding_count_penalty_coef",
-        ],
-        "acceptance_focus": [
-            "stop_loss_de_risk_rate 上升",
-            "stop_loss_adding_risk_rate 下降",
-            "20d/60d 费后真钱不恶化",
-        ],
-        "summary_line": "目标=趋势腿止损更果断｜先看止损区去风险是否变快，再看20d/60d真钱是否守住",
-    },
-    "trend_reward_candidate_v1": {
-        "target_trader": "trend",
-        "goal": "趋势腿 reward 候选起步包，优先验证止损去风险是否更果断。",
-        "primary_knobs": [
-            "risk_pressure_reward_scale",
-            "holding_count_penalty_coef",
-        ],
-        "acceptance_focus": [
-            "stop_loss_de_risk_rate 上升",
-            "stop_loss_adding_risk_rate 下降",
-            "20d/60d 费后真钱不恶化",
-        ],
-        "summary_line": "目标=趋势腿止损更果断｜当前是 reward 候选研究，不是正式默认值",
-    },
-    "trend_reward_continuity_candidate_v1": {
-        "target_trader": "trend",
-        "goal": "降低非止损的大幅目标减仓跳变，减少连续动作在不同种子间的分叉。",
-        "primary_knobs": [
-            "nonrisk_reduce_continuity_penalty.coef",
-            "nonrisk_reduce_continuity_penalty.free_delta",
-        ],
-        "acceptance_focus": [
-            "非止损大幅减仓的平均目标变化下降",
-            "stop_loss 风险响应不恶化",
-            "同窗 policy RAW fair25d 费后收益优于 incumbent，回撤不出现不可接受恶化",
-        ],
-        "summary_line": "目标=减少趋势腿非止损减仓跳变｜仅训练期候选，不改变正式止损或交易计划",
-    },
-    "trend_entry_horizon_split_candidate_v1": {
-        "target_trader": "trend",
-        "goal": "只改善趋势腿当天新开仓质量，已有持仓继续按正式中期趋势时域学习。",
-        "primary_knobs": [
-            "new_entry_horizon_weights",
-        ],
-        "acceptance_focus": [
-            "同窗候选机会捕获率与 policy RAW fair25d 费后收益改善",
-            "已有持仓仍使用正式 H20/H60 时域",
-            "回撤、费用和换手不越过相对 incumbent 安全线",
-        ],
-        "summary_line": "目标=趋势腿先买对再按原风格持有｜仅训练期候选，不改变 selector、风控或正式执行",
-    },
-    "trend_reward_horizon_maturity_candidate_v1": {
-        "target_trader": "trend",
-        "goal": "消除课程末端把不足期 H10/H20/H60 静默夹成片段末日收益的标签失真。",
-        "primary_knobs": [
-            "future_horizon_maturity_mode",
-        ],
-        "acceptance_focus": [
-            "越界 horizon 返回缺失而非片段末日",
-            "仅在真实成熟 horizon 间归一化，基础 reward 不变",
-            "同窗 policy RAW fair25d 费后收益结构性优于 incumbent，回撤和执行质量可解释",
-        ],
-        "summary_line": "目标=让趋势腿只学习真实足期收益标签｜research-only 单变量，不改变 selector、PPO、资金或正式执行",
-    },
-    "trend_portfolio_exposure_reward_candidate_v1": {
-        "target_trader": "trend",
-        "goal": "让未来收益 shaping 按 RL 实际承担的账户敞口计入，堵住极小仓位获取完整奖励的激励漏洞。",
-        "primary_knobs": [
-            "multi_horizon_return_aggregation",
-        ],
-        "acceptance_focus": [
-            "reward candidate 与其他 reward 分量的尺度显著收敛",
-            "近零动作占比和平均目标仓位不继续恶化",
-            "同窗 policy RAW fair25d 费后收益结构性优于 incumbent，回撤和执行质量可解释",
-        ],
-        "summary_line": "目标=趋势腿未来收益奖励与真实账户敞口对齐｜research-only，不改变 selector、风控、资金或正式执行",
-    },
-    "opportunistic_controlled_offense_v1": {
-        "target_trader": "opportunistic",
-        "goal": "让机会腿减少后排乱试，顺风敢拿，逆风更快收手。",
-        "primary_knobs": [
-            "risk_pressure_reward_scale",
-            "turnover_penalty_coef",
-            "holding_count_penalty_coef",
-        ],
-        "acceptance_focus": [
-            "stop_loss_adding_risk_rate 下降",
-            "trade_win_rate_mean 不恶化",
-            "20d/60d 费后真钱改善",
-        ],
-        "summary_line": "目标=机会腿更像少出手看准再打｜先控后排乱试，再看20d/60d真钱是否改善",
-    },
-    "opportunistic_reward_regression_v1": {
-        "target_trader": "opportunistic",
-        "goal": "让机会腿在已买到前排强票后，更会拉开短中期收益、控制回吐，并只在高置信续航时少一点过早兑现。",
-        "primary_knobs": [
-            "multi_horizon_return",
-            "retrace_penalty",
-            "extension_gate",
-            "early_peak_decay_guard",
-            "ent_coef",
-        ],
-        "acceptance_focus": [
-            "profitability_after_fee_estimate.net5 改善",
-            "profitability_mean 改善且交易不更乱",
-            "20d/60d 费后真钱证据不明显恶化",
-        ],
-        "summary_line": "目标=机会腿更会拿住爆发并少吃回吐｜当前是 reward 候选研究，不是正式默认值",
-    },
-    "opportunistic_reward_regression_v2a": {
-        "target_trader": "opportunistic",
-        "goal": "让机会腿减少中等机会参与和后排乱试，只在更像前排强票时少一点过早兑现。",
-        "primary_knobs": [
-            "multi_horizon_return",
-            "retrace_penalty",
-            "extension_gate",
-            "early_peak_decay_guard",
-            "ent_coef",
-        ],
-        "acceptance_focus": [
-            "profitability_after_fee_estimate.net5 稳定改善",
-            "buy_rate / executed_total 不再明显抬升",
-            "20d/60d 费后真钱证据不明显恶化",
-        ],
-        "summary_line": "目标=机会腿更挑机会少乱试｜先压无效参与，再看net5稳定性和20d/60d护栏",
-    },
-    "explorer_repair_risk_control_v1": {
-        "target_trader": "explorer",
-        "goal": "让修复探索腿更早放弃假修复，保住结构修复确认节奏。",
-        "primary_knobs": [
-            "risk_pressure_reward_scale",
-            "holding_count_penalty_coef",
-            "invalid_action_penalty",
-        ],
-        "acceptance_focus": [
-            "stop_loss_adding_risk_rate 下降",
-            "假修复试错成本下降",
-            "20d/60d 费后真钱改善",
-        ],
-        "summary_line": "目标=修复探索腿更快放弃假修复｜先控假修复乱试，再看20d/60d真钱是否改善",
-    },
-}
 
 
 class _RunOneBatchFn(Protocol):
@@ -629,7 +455,6 @@ _FROZEN_OPTUNA_EFFECTIVE_CONFIG_KEYS = (
     "risk_pressure_reward_scale",
     "risk_pressure_semantics",
     "state_standardization_mode",
-    "reward_shaping_config",
     "stage1_timesteps",
     "stage2_timesteps",
     "continue_stage1_scale",
@@ -685,13 +510,33 @@ def _build_frozen_optuna_effective_config(
     )
     if algo_overrides:
         effective_config["algo_overrides"] = dict(algo_overrides)
-    required = ("optimization_lane", "stage1_timesteps", "stage2_timesteps", "observation_schema_version")
+    required = (
+        "optimization_lane",
+        "stage1_timesteps",
+        "stage2_timesteps",
+        "observation_schema_version",
+        "initial_balance",
+    )
     missing = [key for key in required if key not in effective_config]
     if missing:
         return None, {
             "status": "blocked",
             "reason": "frozen_optuna_source_manifest_effective_config_incomplete",
             "missing_keys": missing,
+        }
+    try:
+        source_initial_balance = float(effective_config["initial_balance"])
+    except (TypeError, ValueError, OverflowError):
+        return None, {
+            "status": "blocked",
+            "reason": "frozen_optuna_source_initial_balance_invalid",
+        }
+    if abs(source_initial_balance - float(POLICY_RAW_EQUAL_SEAT_PER_SEAT_CAPITAL)) > 1e-6:
+        return None, {
+            "status": "blocked",
+            "reason": "frozen_optuna_source_initial_balance_contract_mismatch",
+            "source_initial_balance": float(source_initial_balance),
+            "expected_initial_balance": float(POLICY_RAW_EQUAL_SEAT_PER_SEAT_CAPITAL),
         }
     source_candidate_binding = _as_dict(source_meta.get("formal_candidate_snapshot_binding"))
     selector_snapshot_root = str(source_candidate_binding.get("source_snapshot_root") or "").strip()
@@ -1127,7 +972,6 @@ _build_plan_input_consistency_diag_base = _rl_training_schedule_audit_helpers._b
 _build_plan_input_consistency_missing_window_payload = (
     _rl_training_schedule_audit_helpers._build_plan_input_consistency_missing_window_payload
 )
-_build_reward_candidate_pack_summary = _rl_training_schedule_audit_helpers._build_reward_candidate_pack_summary
 _validate_selected_schedule_entries_for_mode = (
     _rl_training_schedule_audit_helpers._validate_selected_schedule_entries_for_mode
 )
@@ -2110,6 +1954,93 @@ def _uses_explicit_current_selector_snapshot_binding(args: argparse.Namespace) -
     )
 
 
+def _build_formal_reference_selector_snapshot_preflight_block(
+    *,
+    args: argparse.Namespace,
+    traders: list[str],
+    as_of_date: str,
+) -> JsonDict | None:
+    """Reject incomplete formal-current selector evidence before long training."""
+    if str(getattr(args, "mode", "") or "").strip().lower() != "formal":
+        return None
+
+    binding_fields = {
+        "formal_candidate_snapshot_path": str(
+            getattr(args, "formal_candidate_snapshot_path", "") or ""
+        ).strip(),
+        "formal_candidate_selector_version_id": str(
+            getattr(args, "formal_candidate_selector_version_id", "") or ""
+        ).strip(),
+        "formal_reference_selector_snapshot_root": str(
+            getattr(args, "formal_reference_selector_snapshot_root", "") or ""
+        ).strip(),
+    }
+    if not any(binding_fields.values()):
+        return None
+    missing_fields = sorted(key for key, value in binding_fields.items() if not value)
+    if missing_fields:
+        return {
+            "status": "blocked",
+            "reason": "formal_current_selector_snapshot_binding_incomplete",
+            "missing_fields": missing_fields,
+        }
+
+    trading_days = _resolve_formal_reference_trading_days(
+        as_of_date=str(as_of_date),
+        horizon_days=25,
+    )
+    if len(trading_days) != 25 or trading_days[-1] != str(as_of_date):
+        return {
+            "status": "blocked",
+            "reason": "formal_reference_trading_days_unavailable",
+            "as_of_date": str(as_of_date),
+            "resolved_trading_day_count": len(trading_days),
+        }
+    replay_trading_days = _resolve_formal_reference_replay_trading_days(
+        evaluation_trading_days=trading_days,
+    )
+    if len(replay_trading_days) != 26 or replay_trading_days[1:] != trading_days:
+        return {
+            "status": "blocked",
+            "reason": "formal_reference_preroll_trading_day_not_ready",
+            "as_of_date": str(as_of_date),
+            "resolved_replay_trading_day_count": len(replay_trading_days),
+        }
+
+    binding: JsonDict = {
+        "status": "required",
+        "candidate_snapshot_path": binding_fields["formal_candidate_snapshot_path"],
+        "expected_stock_selector_version_id": binding_fields[
+            "formal_candidate_selector_version_id"
+        ],
+        "source_snapshot_root": binding_fields[
+            "formal_reference_selector_snapshot_root"
+        ],
+    }
+    validation_by_trader: JsonDict = {}
+    for trader in traders:
+        validation = _resolve_formal_reference_current_selector_snapshot_root(
+            runtime_dir=Path("runtime_data"),
+            formal_candidate_snapshot_binding=binding,
+            trading_days=replay_trading_days,
+            isolated_snapshot_root=None,
+            trader_type=str(trader),
+        )
+        if str(validation.get("status") or "") != "ok":
+            validation_by_trader[str(trader)] = dict(validation)
+    if validation_by_trader:
+        first_failure = next(iter(validation_by_trader.values()))
+        return {
+            "status": "blocked",
+            "reason": str(
+                first_failure.get("reason")
+                or "formal_reference_selector_snapshot_preflight_failed"
+            ),
+            "validation_by_trader": validation_by_trader,
+        }
+    return None
+
+
 def _build_training_preflight_or_blocked(
     *,
     args: argparse.Namespace,
@@ -2121,6 +2052,24 @@ def _build_training_preflight_or_blocked(
     reuse_selection_map: dict[str, str],
     compare_baseline_map: dict[str, str],
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    try:
+        selector_snapshot_block = _build_formal_reference_selector_snapshot_preflight_block(
+            args=args,
+            traders=list(traders),
+            as_of_date=str(as_of_date),
+        )
+    except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS as exc:
+        selector_snapshot_block = {
+            "status": "blocked",
+            "reason": "formal_reference_selector_snapshot_preflight_exception",
+            "error": f"{type(exc).__name__}:{exc}",
+        }
+    if isinstance(selector_snapshot_block, dict):
+        return {
+            "facts_only": True,
+            "status": "blocked",
+            "reason": str(selector_snapshot_block.get("reason") or ""),
+        }, selector_snapshot_block
     try:
         schedule_meta = _as_dict(sched.get("__schedule_meta__"))
         baseline_preflight_block = _build_compare_baseline_current_window_preflight(
@@ -2499,6 +2448,7 @@ def main() -> int:
         manual_compat_child_formal_batch = bool(manual_compat_meta.get("enabled"))
         publish_last = (
             not bool(args.inner_child_run)
+            and not bool(args.dry_run)
             and not bool(schedule_meta.get("diagnostic_only"))
             and not bool(evidence_only_formal_batch)
             and not bool(manual_compat_child_formal_batch)
@@ -2587,6 +2537,35 @@ def main() -> int:
                     payload={
                         "batch_id": str(bid),
                         "reason": "interrupted_by_signal_or_keyboard_interrupt",
+                        "message": message,
+                    },
+                )
+
+            def _mark_failed_from_exception(exc: Exception) -> None:
+                if str(results.get("status") or "").strip().lower() != "running":
+                    return
+                message = str(exc) or type(exc).__name__
+                _mark_batch_terminal(
+                    results=results,
+                    status="failed",
+                    reason=message,
+                )
+                _write_results()
+                _publish_active_training_task(
+                    status="failed",
+                    completed_units=0,
+                    active_traders=[],
+                    last_event="batch_failed",
+                    last_event_detail={"message": message},
+                )
+                best_effort_write_run_receipt(
+                    tool="run_rl_training_from_schedule",
+                    kind="rl_training_batch",
+                    stage="exception",
+                    receipt_id=str(bid),
+                    payload={
+                        "batch_id": str(bid),
+                        "reason": message,
                         "message": message,
                     },
                 )
@@ -2724,6 +2703,9 @@ def main() -> int:
                 return results
             except KeyboardInterrupt as exc:
                 _mark_interrupted(exc)
+                raise
+            except Exception as exc:
+                _mark_failed_from_exception(exc)
                 raise
             finally:
                 if should_publish_active_training_task:

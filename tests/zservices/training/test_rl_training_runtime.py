@@ -54,6 +54,11 @@ from zservices.training.rl_training_runtime import (
     run_scheduled_trader_rl_training_job,
 )
 from zservices.training.rl_training_runtime_env import _normalize_action_ids as _env_normalize_action_ids
+from zservices.training.rl_training_runtime_eval import (
+    _apply_eval_fee_impact_diagnostics,
+    _build_eval_summary_payload,
+    _estimate_executed_trade_fees_reward,
+)
 from zservices.training.rl_training_runtime_metadata import _apply_completed_manifest_metadata
 from zservices.training.rl_training_runtime_observation import _normalize_env_family_id
 from zservices.training.rl_training_runtime_promotion import (
@@ -615,6 +620,139 @@ def test_build_eval_compare_summary_exposes_profitability_after_fee_from_estimat
     assert (
         str(out.get("profitability_after_fee_source") or "")
         == "eval_metrics.profitability_after_fee_estimate.realistic_with_min_commission"
+    )
+
+
+def _assert_fee_accounted_nav_reaches_promotion_unchanged(
+    *,
+    trades: list[dict[str, object]],
+    profitability_from_nav: float,
+    expected_fee: float,
+) -> None:
+    accounted_fee = _estimate_executed_trade_fees_reward(trades)
+    assert accounted_fee == pytest.approx(expected_fee)
+    notional_total = sum(float(trade.get("value") or 0.0) for trade in trades)
+    cost_diagnostics, profitability_after_fee = _apply_eval_fee_impact_diagnostics(
+        fee_diag={
+            "executed": {"notional_total": notional_total},
+            "estimated_fees_abs": {
+                "rate_only_min0": accounted_fee,
+                "realistic_with_min_commission": accounted_fee,
+            },
+        },
+        eval_episodes=1,
+        initial_balance=100_000.0,
+        profitability_mean=profitability_from_nav,
+    )
+
+    fee_impact = _as_object_dict(
+        cost_diagnostics["estimated_fee_impact_on_profitability"]
+    )
+    assert fee_impact["realistic_with_min_commission"] == pytest.approx(
+        accounted_fee / 100_000.0
+    )
+    assert profitability_after_fee["realistic_with_min_commission"] == pytest.approx(
+        profitability_from_nav
+    )
+
+    eval_metrics = {
+        "status": "ready",
+        "profitability_mean": profitability_from_nav,
+        "profitability_after_fee_estimate": profitability_after_fee,
+        "risk_adjusted_return_mean": 0.0,
+        "max_drawdown_mean": min(profitability_from_nav, 0.0),
+        "win_rate_mean": 0.0,
+        "trade_win_rate_mean": 0.0,
+        "cost_diagnostics": cost_diagnostics,
+        "action_diagnostics": {"status": "ready"},
+    }
+    window_summary = _build_eval_summary_payload(
+        eval_metrics=eval_metrics,
+        window_days=25,
+        label="policy_raw",
+    )
+    assert window_summary["profitability_after_fee"] == pytest.approx(
+        profitability_from_nav
+    )
+    promotion_summary = _build_eval_compare_summary(
+        eval_metrics=eval_metrics,
+        quality_passed=True,
+        evidence_gate={"passed": True},
+    )
+    assert promotion_summary["profitability_after_fee"] == pytest.approx(
+        profitability_from_nav
+    )
+
+
+def test_eval_single_buy_does_not_deduct_fee_twice_from_fee_accounted_nav() -> None:
+    _assert_fee_accounted_nav_reaches_promotion_unchanged(
+        trades=[
+            {
+                "executed": True,
+                "symbol": "000001.SZ",
+                "action": "buy",
+                "value": 10_000.0,
+                "transaction_fee": 5.0,
+            }
+        ],
+        profitability_from_nav=-5.0 / 100_000.0,
+        expected_fee=5.0,
+    )
+    assert _estimate_executed_trade_fees_reward(
+        [
+            {
+                "executed": True,
+                "symbol": "000001.SZ",
+                "action": "buy",
+                "value": 10_000.0,
+            }
+        ]
+    ) == pytest.approx(5.0)
+
+
+def test_eval_multi_fill_buy_keeps_one_minimum_commission_and_no_double_deduction() -> None:
+    _assert_fee_accounted_nav_reaches_promotion_unchanged(
+        trades=[
+            {
+                "executed": True,
+                "symbol": "000001.SZ",
+                "action": "buy",
+                "value": 9_000.0,
+                "transaction_fee": 5.0,
+            },
+            {
+                "executed": True,
+                "symbol": "000001.SZ",
+                "action": "buy",
+                "value": 1_000.0,
+                "transaction_fee": 0.0,
+            },
+        ],
+        profitability_from_nav=-5.0 / 100_000.0,
+        expected_fee=5.0,
+    )
+
+
+def test_eval_round_trip_does_not_deduct_buy_and_sell_fees_twice_from_nav() -> None:
+    _assert_fee_accounted_nav_reaches_promotion_unchanged(
+        trades=[
+            {
+                "executed": True,
+                "symbol": "600000.SH",
+                "action": "buy",
+                "value": 10_000.0,
+                "transaction_fee": 5.0,
+            },
+            {
+                "executed": True,
+                "symbol": "600000.SH",
+                "action": "sell",
+                "value": 11_000.0,
+                "transaction_fee": 16.0,
+            },
+        ],
+        profitability_from_nav=(100_000.0 + 1_000.0 - 21.0) / 100_000.0 - 1.0,
+        expected_fee=21.0,
     )
 
 
@@ -1385,11 +1523,9 @@ def test_build_post_eval_gate_and_compare_payloads_populates_holding_days_from_e
             "episode_metrics": [
                 {
                     "avg_holding_period": 4.0,
-                    "daily_profitability_after_fee_path": [0.001 * float(i) for i in range(25)],
                 },
                 {
                     "avg_holding_period": 6.0,
-                    "daily_profitability_after_fee_path": [0.0005 * float(i) for i in range(22)],
                 },
             ],
             "cost_diagnostics": {

@@ -8,6 +8,8 @@ import json
 from argparse import Namespace
 from pathlib import Path
 
+import pytest
+
 from share.contracts.model_version_contracts import (
     POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
@@ -1805,6 +1807,75 @@ def test_main_marks_started_batch_interrupted_and_clears_active_task(monkeypatch
     assert event_payloads[-1]["status"] == "interrupted"
 
 
+def test_main_marks_started_batch_failed_on_runtime_error_and_clears_active_task(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "training_schedule.json").write_text(
+        (
+            '{"stable":{"window_days":365,"formal_repeat_runs":1,"repeat_seed_stride":1,'
+            '"stage1_timesteps":1000,"stage2_timesteps":500}}\n'
+        ),
+        encoding="utf-8",
+    )
+    upserts: list[dict[str, object]] = []
+    removes: list[dict[str, object]] = []
+
+    def _fake_upsert_active_training_task(**kwargs: object) -> dict[str, object]:
+        item = _as_str_object_dict(kwargs)
+        upserts.append(item)
+        return _as_str_object_dict(item.get("payload"))
+
+    def _fake_remove_active_training_task(**kwargs: object) -> None:
+        removes.append(_as_str_object_dict(kwargs))
+
+    def _raise_runtime_error(**_kwargs: object) -> object:
+        raise RuntimeError("formal_candidate_snapshot_selector_version_required")
+
+    monkeypatch.setattr(mod, "upsert_active_training_task", _fake_upsert_active_training_task)
+    monkeypatch.setattr(mod, "remove_active_training_task", _fake_remove_active_training_task)
+    monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
+    monkeypatch.setattr(mod, "_acquire_outer_trader_locks", lambda **kwargs: ([], {}, None))
+    _patch_scheduled_training_job(monkeypatch, mod, _raise_runtime_error)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_rl_training_from_schedule.py",
+            "--schedule-path",
+            "config/training_schedule.json",
+            "--trader-types",
+            "stable",
+            "--max-parallel-traders",
+            "1",
+        ],
+    )
+
+    with pytest.raises(RuntimeError, match="formal_candidate_snapshot_selector_version_required"):
+        mod.main()
+
+    batch_files = sorted((tmp_path / "runtime_data" / "tmp" / "rl_training_batch").glob("*.json"))
+    assert len(batch_files) == 1
+    payload = json.loads(batch_files[0].read_text(encoding="utf-8"))
+    assert payload["status"] == "failed"
+    assert payload["reason"] == "formal_candidate_snapshot_selector_version_required"
+    assert isinstance(payload.get("finished_at_utc"), str)
+    assert payload["finished_at_utc"].endswith("Z")
+    assert len(removes) == 1
+    event_payloads = [_as_str_object_dict(item.get("payload")) for item in upserts]
+    assert event_payloads[-1]["status"] == "failed"
+
+    last_payload = json.loads(
+        (tmp_path / "runtime_data" / "tmp" / "rl_training_batch_last.json").read_text(encoding="utf-8")
+    )
+    assert last_payload["status"] == "failed"
+    assert last_payload["reason"] == "formal_candidate_snapshot_selector_version_required"
+
+
 def test_main_inner_child_run_does_not_overwrite_batch_last(monkeypatch, tmp_path, capsys) -> None:
     from tools import run_rl_training_from_schedule as mod
 
@@ -2375,6 +2446,9 @@ def test_main_accepts_opportunistic_v11_as_trader_formal_schema(monkeypatch, tmp
         ),
         encoding="utf-8",
     )
+    last_path = tmp_path / "runtime_data" / "tmp" / "rl_training_batch_last.json"
+    last_path.parent.mkdir(parents=True, exist_ok=True)
+    last_path.write_text('{"batch_id":"existing_formal","status":"finished"}\n', encoding="utf-8")
     monkeypatch.setattr(
         "sys.argv",
         [
@@ -2390,3 +2464,7 @@ def test_main_accepts_opportunistic_v11_as_trader_formal_schema(monkeypatch, tmp
     assert mod.main() == 0
     out = capsys.readouterr().out
     assert '"status": "success"' in out
+    assert json.loads(last_path.read_text(encoding="utf-8")) == {
+        "batch_id": "existing_formal",
+        "status": "finished",
+    }

@@ -13,7 +13,7 @@
 
 ## 2）当前正式主线
 - 当前正式训练大脑：只有 `trader RL`，不恢复 AutoGen 交易指挥，不新增第二个训练大脑。
-- 当前正式训练主链：`zservices/training/rl_training_runtime.py`，默认 `seat_portfolio_v1`、`continuous_target_position`，并按 trader 读取正式默认训练配方：`stable -> reward_candidate + stable_short_horizon_capture_candidate_v1`、`trend -> reward_candidate + trend_cross_sectional_excess_reward_candidate_v1`、`opportunistic -> reward_candidate + opportunistic_reward_regression_v2a1`、`explorer -> reward_candidate + explorer_reward_regression_v1_2`。stable 的 pack id 保留历史 candidate 命名，但它已通过双 seed paired formal compare 晋级并由当前 v11 冠军使用；旧 pack 只作历史/研究复现，不再是普通 formal continuation 默认值。
+- 当前正式训练主链：`zservices/training/rl_training_runtime.py`，默认 `seat_portfolio_v1`、`continuous_target_position` 和 `reward_contract_version=causal_daily_mtm_net_fee_cash_accounted_v4`。四席统一按 `T` 日收盘 observation、`T+1` 开盘成交并扣除 `broker_min5_v1` 费用、`T+1` 收盘估值，学习费后账户 MTM 对数收益；止损事实只作输入、轻量奖惩和诊断，不替模型裁剪目标仓位。A 股一手舍入造成的买入未成交只保留诊断，不计为无效策略动作；真实不可交易、价格异常或资金不足仍处罚。旧 future-shaping pack 的配置、注册和执行入口已退役；旧冠军与 v2/v3 causal 产物继续 serving 或 paired RAW 对比，但不能按 v4 reward/动作语义合同续训，v4 challenger 必须 scratch。
 - 训练日期解析：未显式传 `as_of_date` 时，训练入口继续优先读取真实 unified snapshot 刷新回执，再回退最新选股历史；带 `unit_test_refresh` 或 `pytest` 路径的测试回执不得参与自动日期解析，避免测试临时文件污染正式或研究训练窗口。
 - 动作空间研究边界：`bucketed_target_position` 只能通过现有 `tools/run_rl_training_from_schedule.py` 的显式 research-only 覆盖发起，用于验证连续动作边界饱和或种子方差；该覆盖会强制 `training_release_lane=research_only`、`registry_write_enabled=false`、`disable_incumbent_continue=true`，可使用 smoke 或 formal 长度的研究预算，必须在 manifest 写明 `action_space_family_source=cli_research_override`。普通 formal 默认入口不接收该覆盖；研究产物不写入冠军 registry、正式 latest 或资金/订单/仓位链；若有正向结果，仍须对冻结 incumbent 完成 paired policy RAW fair25d 和双种子确认。
 - 当前正式生产接管：第二阶段默认由 `RL incumbent basket serving` 生成 4 个 trader 的正式建议；第一阶段 learning-fields 继续优先接管已持仓调仓动作。
@@ -31,7 +31,7 @@
 
 ## 3）当前结构与边界
 - 现状：RL 已具备 self-bootstrap、shadow reset、incumbent/challenger 对照与晋升留痕。
-- 边界：不恢复 AutoGen 建议，不新增第二交易大脑，不把桶位动作拉回正式默认主路；当前 4 个 trader 都只允许读取已批准并已接入正式默认入口的 reward pack，后续新的 `algo_tune / reward_candidate` 仍不得在没有正式证据时升成默认主线。
+- 边界：不恢复 AutoGen 建议，不新增第二交易大脑、第二套训练环境或 reward pack registry，不把桶位动作拉回正式默认主路；`algo_tune / reward_candidate` 只保留实验身份，未完成因果反例和 paired policy RAW 证据不得升成默认主线。
 - 关系：本文档同时回答`今天正式 RL 主线是什么`和`RL 职责如何有界减负`；根目录专项施工文档不再作为当前入口。
 
 ## 3.1）已退役的阶段研发链
@@ -78,9 +78,11 @@
 - 生产接管阶段：第一阶段保留 learning-fields 优先接管持仓后的 `held_add / held_reduce / held_exit`；第二阶段默认在 `trader snapshot` 层接入 `per-trader RL incumbent basket serving`，正式路径只认冠军注册表。
 
 ## 5）reward 边界
-- 可优先进入候选白名单：多周期收益项、防大亏轻量代理项、真实成本代理项。
+- 正式 step reward 只读取 T+1 时已经发生或可知的逐日费后账户净值、换手、真实无效动作、持仓数与风险事实；成交费用已进入现金和购买力，不再从 reward 重复扣除。`buy:lot_size_blocked` 属于一手舍入后的执行未成交，只保留诊断，不计入无效动作惩罚。多日价值由 `gamma + GAE` 累积。
+- H5/H10/H20/H60 未来收益、未来峰值和未来回撤只用于 research-only 后验、机会边界和参数假设，不得进入 observation、reward、action 或 serving。
+- 可优先进入候选白名单：使用当时已知事实的防大亏轻量代理项、真实成本代理项。
 - 明确不进 reward：固定买卖节奏、固定持有天数、目标仓位桶、分批买卖、市况阶段、选股提示/显式仓位建议、直接把整体统计值硬塞进 step reward。
-- 升级条件：正式默认主链稳定、`algo_tune` 已冻结或降级、`reward_candidate` 的 regression 纪律已接好，且学法新增价值明显变弱或大亏控制问题持续存在。当前该条件已支持把 `stable_short_horizon_capture_candidate_v1`、`trend_cross_sectional_excess_reward_candidate_v1`、`opportunistic_reward_regression_v2a1`、`explorer_reward_regression_v1_2` 吸收为对应 trader 的正式默认训练配方。
+- 升级条件：单变量、scratch、因果反例通过，并在同窗 paired policy RAW 与双 seed 共识中战胜同一冻结 incumbent；训练 reward 变大不算晋级证据。
 - 已关闭候选：`explorer_short_horizon_capture_candidate_v1` 的同池 smoke 虽提高费后收益和持有持续性，但扩大回撤与费用且未改善平均仓位，已退出可执行 pack；不得原样重跑或枚举相邻时域权重。
 
 ## 6）当前入口与历史关系

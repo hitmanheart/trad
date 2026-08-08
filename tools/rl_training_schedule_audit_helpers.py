@@ -13,13 +13,13 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Protocol, SupportsFloat, SupportsIndex
 
+from share.contracts.model_version_contracts import RL_RETIRED_NONCAUSAL_REWARD_PACK_IDS
 from share.utils.utc_time import utc_now
 from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
 
 __all__ = [
     '_role_contract_fields_for_trader',
     '_build_role_observation_fit_audit',
-    '_build_reward_candidate_pack_summary',
     '_build_execution_friction_summary',
     '_normalize_compare_score_weights',
     '_build_compare_score_weight_audit',
@@ -123,9 +123,7 @@ def get_formal_rl_observation_schema_version(trader_type: str | None) -> str:
 
 
 _CLOUD_REVIEW_ACCEPTED_STATUSES: set[str] = set()
-_FORMALIZED_REWARD_CANDIDATE_PACK_IDS: set[str] = set()
 _OPTIMIZATION_LANES: set[str] = set()
-_REWARD_CANDIDATE_PACK_PRESETS: dict[str, dict[str, Any]] = {}
 _ROLE_CONTRACT_FIELDS: dict[str, dict[str, Any]] = {}
 _ROLE_CONTRACT_SOURCE_DOC = ""
 _ROLE_OBSERVATION_FIT_RULES: dict[str, dict[str, Any]] = {}
@@ -222,9 +220,7 @@ def configure_main_module(main_module: object) -> None:
         'RL_OBSERVATION_SCHEMA_VERSION_FORMAL',
         'get_formal_rl_observation_schema_version',
         '_CLOUD_REVIEW_ACCEPTED_STATUSES',
-        '_FORMALIZED_REWARD_CANDIDATE_PACK_IDS',
         '_OPTIMIZATION_LANES',
-        '_REWARD_CANDIDATE_PACK_PRESETS',
         '_ROLE_CONTRACT_FIELDS',
         '_ROLE_CONTRACT_SOURCE_DOC',
         '_ROLE_OBSERVATION_FIT_RULES',
@@ -426,53 +422,6 @@ def _build_ohlcv_prewarm_summary_fields(payload: object) -> dict[str, Any]:
     }
 
 
-def _extract_positive_reward_horizon_weights(
-    reward_shaping_config: object,
-) -> dict[int, float]:
-    cfg = reward_shaping_config if isinstance(reward_shaping_config, dict) else {}
-    raw_weights = _as_dict(cfg.get("multi_horizon_return_weights"))
-    out: dict[int, float] = {}
-    for key, raw_val in raw_weights.items():
-        key_text = str(key or "").strip().lower()
-        if not key_text.startswith("h"):
-            continue
-        try:
-            horizon = int(key_text[1:])
-            weight = float(raw_val or 0.0)
-        except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
-            continue
-        if horizon > 0 and weight > 0.0:
-            out[int(horizon)] = float(weight)
-    return dict(sorted(out.items()))
-
-
-def _build_reward_horizon_maturity_profile(
-    *,
-    action_steps: int,
-    horizon_weights: dict[int, float],
-) -> dict[str, Any]:
-    steps = max(0, int(action_steps))
-    total_weight = float(sum(max(0.0, float(weight)) for weight in horizon_weights.values()))
-    by_horizon: dict[str, Any] = {}
-    weighted_mature_ratio = 0.0
-    for horizon, weight in sorted(horizon_weights.items()):
-        mature_steps = max(0, int(steps) - int(horizon))
-        mature_ratio = float(mature_steps / steps) if steps > 0 else 0.0
-        if total_weight > 0.0:
-            weighted_mature_ratio += float(weight / total_weight) * mature_ratio
-        by_horizon[f"h{int(horizon)}"] = {
-            "weight": float(weight),
-            "mature_steps": int(mature_steps),
-            "action_steps": int(steps),
-            "mature_ratio": float(mature_ratio),
-        }
-    return {
-        "action_steps": int(steps),
-        "weighted_mature_ratio": float(weighted_mature_ratio),
-        "by_horizon": by_horizon,
-    }
-
-
 def _build_curriculum_window_design_preflight(
     *,
     sched: dict[str, Any],
@@ -503,25 +452,6 @@ def _build_curriculum_window_design_preflight(
         effective_recent_steps = max(0, int(effective_recent_window) - int(window_size))
         effective_current_steps = max(0, int(effective_current_window) - int(window_size))
         effective_total_steps = max(0, int(effective_total_window) - int(window_size))
-        reward_horizon_weights = _extract_positive_reward_horizon_weights(
-            cfg.get("reward_shaping_config")
-        )
-        reward_horizons = sorted(reward_horizon_weights)
-        reward_horizon_maturity = {
-            "stage1": _build_reward_horizon_maturity_profile(
-                action_steps=int(effective_total_steps),
-                horizon_weights=reward_horizon_weights,
-            ),
-            "stage2": _build_reward_horizon_maturity_profile(
-                action_steps=int(effective_recent_steps),
-                horizon_weights=reward_horizon_weights,
-            ),
-            "current_eval": _build_reward_horizon_maturity_profile(
-                action_steps=int(effective_current_steps),
-                horizon_weights=reward_horizon_weights,
-            ),
-        }
-
         blocking_reasons: list[str] = []
         warning_reasons: list[str] = []
         if int(configured_recent_window) <= int(window_size):
@@ -552,22 +482,6 @@ def _build_curriculum_window_design_preflight(
             warning_reasons.append(f"effective_recent_steps_only_{int(effective_recent_steps)}")
         if int(effective_current_steps) < 10:
             warning_reasons.append(f"effective_current_steps_only_{int(effective_current_steps)}")
-        for stage_name, action_steps in (
-            ("stage1", effective_total_steps),
-            ("stage2", effective_recent_steps),
-            ("current_eval", effective_current_steps),
-        ):
-            zero_maturity_horizons = [
-                horizon
-                for horizon in reward_horizons
-                if int(action_steps) <= int(horizon)
-            ]
-            if zero_maturity_horizons:
-                horizon_text = "_".join(f"h{int(horizon)}" for horizon in zero_maturity_horizons)
-                warning_reasons.append(
-                    f"reward_horizons_{horizon_text}_have_zero_mature_steps_in_{stage_name}_{int(action_steps)}_steps"
-                )
-
         status = "ready"
         if blocking_reasons:
             status = "blocked"
@@ -588,8 +502,6 @@ def _build_curriculum_window_design_preflight(
             "effective_current_market_window_days": int(effective_current_window),
             "effective_recent_steps": int(effective_recent_steps),
             "effective_current_steps": int(effective_current_steps),
-            "reward_horizons": list(reward_horizons),
-            "reward_horizon_maturity": reward_horizon_maturity,
             "blocking_reasons": list(blocking_reasons),
             "warning_reasons": list(warning_reasons),
         }
@@ -606,7 +518,7 @@ def _build_curriculum_window_design_preflight(
         status = "attention"
         summary_line = (
             f"课程窗口设计提示：{','.join(warning_traders)} 存在窗口被 min_rows_required 放大、"
-            "动作步不足或 reward horizon 没有真实足期标签，建议先收口课程与 reward 时域再开长跑。"
+            "或动作步不足，建议先收口课程窗口再开长跑。"
         )
     return {
         "facts_only": True,
@@ -1206,68 +1118,6 @@ def _build_role_observation_fit_audit(*, trader_type: str, manifest_meta: dict[s
     }
 
 
-def _build_reward_candidate_pack_summary(*, manifest_meta: dict[str, Any], trader_type: str) -> dict[str, Any] | None:
-    lane = _normalize_optimization_lane(manifest_meta.get("optimization_lane"))
-    if str(lane) != "reward_candidate":
-        return None
-    pack_id = str(manifest_meta.get("optimization_pack_id") or "").strip()
-    preset = dict(_REWARD_CANDIDATE_PACK_PRESETS.get(pack_id) or {})
-    compare_baseline_run_id = str(manifest_meta.get("compare_baseline_run_id") or "").strip()
-    if pack_id in _FORMALIZED_REWARD_CANDIDATE_PACK_IDS:
-        return {
-            "status": "formalized_default_pack",
-            "target_trader": str(trader_type or "").strip().lower(),
-            "pack_id": pack_id,
-            "compare_baseline_run_id": compare_baseline_run_id,
-            "summary_line": (
-                f"reward_candidate 已批准并并入正式默认训练入口 pack={pack_id or '-'}；"
-                "当前应回到统一 formal/challenger 证据链，重点看 promotion gate 与多窗口真钱表现。"
-            ),
-        }
-    pack_application = _as_dict(manifest_meta.get("reward_candidate_pack_application"))
-    applied_pack_id = str(pack_application.get("pack_id") or "").strip()
-    if str(pack_application.get("status") or "").strip().lower() == "applied" and applied_pack_id == pack_id:
-        primary_knobs = [
-            str(item)
-            for item in list(pack_application.get("applied_reward_shaping_keys") or [])
-            if str(item).strip()
-        ]
-        return {
-            "status": "preset_registered",
-            "target_trader": str(pack_application.get("target_trader") or trader_type).strip().lower(),
-            "pack_id": pack_id,
-            "compare_baseline_run_id": compare_baseline_run_id,
-            "goal": str(preset.get("goal") or ""),
-            "primary_knobs": primary_knobs,
-            "acceptance_focus": list(preset.get("acceptance_focus") or []),
-            "summary_line": (
-                f"reward_candidate 已由训练执行 registry 应用 pack={pack_id or '-'}；"
-                "manifest 中的实际应用回执是注册状态的权威证据。"
-            ),
-        }
-    if not preset:
-        return {
-            "status": "custom_or_unknown_pack",
-            "target_trader": str(trader_type or "").strip().lower(),
-            "pack_id": pack_id,
-            "compare_baseline_run_id": compare_baseline_run_id,
-            "summary_line": (
-                f"reward_candidate 未注册预设 pack={pack_id or '-'}；"
-                "当前仍应先看 smoke+formal regression 与 20d/60d 真钱证据。"
-            ),
-        }
-    return {
-        "status": "preset_registered",
-        "target_trader": str(preset.get("target_trader") or str(trader_type or "").strip().lower()),
-        "pack_id": pack_id,
-        "compare_baseline_run_id": compare_baseline_run_id,
-        "goal": str(preset.get("goal") or ""),
-        "primary_knobs": list(preset.get("primary_knobs") or []),
-        "acceptance_focus": list(preset.get("acceptance_focus") or []),
-        "summary_line": str(preset.get("summary_line") or ""),
-    }
-
-
 def _build_execution_friction_summary(*, result_node: dict[str, Any]) -> dict[str, Any]:
     result = result_node if isinstance(result_node, dict) else {}
     evalm = _as_dict(_as_dict(result.get("metrics")).get("eval"))
@@ -1617,9 +1467,6 @@ def _selected_reward_candidate_traders_requiring_regression(
         lane = _normalize_optimization_lane(cfg.get("optimization_lane"))
         if str(lane) != "reward_candidate":
             continue
-        pack_id = str(cfg.get("optimization_pack_id") or "").strip()
-        if pack_id in _FORMALIZED_REWARD_CANDIDATE_PACK_IDS:
-            continue
         out.append(str(tt))
     return sorted(out)
 
@@ -1666,6 +1513,26 @@ def _validate_selected_schedule_entries_for_mode(
     dry_run: bool,
     inner_child_run: bool = False,
 ) -> None:
+    retired_pack_requests: list[str] = []
+    retired_shaping_config_requests: list[str] = []
+    for trader in _normalized_trader_list(traders):
+        cfg_raw = sched.get(trader)
+        cfg = cfg_raw if isinstance(cfg_raw, dict) else {}
+        if "reward_shaping_config" in cfg:
+            retired_shaping_config_requests.append(str(trader))
+        pack_id = str(cfg.get("optimization_pack_id") or "").strip()
+        if pack_id in RL_RETIRED_NONCAUSAL_REWARD_PACK_IDS:
+            retired_pack_requests.append(f"{trader}={pack_id}")
+    if retired_shaping_config_requests:
+        raise ValueError(
+            "retired_noncausal_reward_shaping_config:"
+            + ",".join(retired_shaping_config_requests)
+        )
+    if retired_pack_requests:
+        raise ValueError(
+            "retired_noncausal_reward_pack:" + ",".join(retired_pack_requests)
+        )
+
     shadow_reset_enabled_traders = _selected_shadow_reset_enabled_traders(sched=sched, traders=traders)
     schema_overrides = _selected_observation_schema_overrides(sched=sched, traders=traders)
     reward_candidate_traders = _selected_reward_candidate_traders_requiring_regression(
@@ -2645,12 +2512,6 @@ def _apply_style_divergence_manifest_metadata(
         trader_type=str(trader_type),
         manifest_meta=meta0,
     )
-    reward_pack_summary = _build_reward_candidate_pack_summary(
-        manifest_meta=meta0,
-        trader_type=str(trader_type),
-    )
-    if isinstance(reward_pack_summary, dict):
-        meta0["reward_candidate_pack_summary"] = reward_pack_summary
     execution_friction_summary = _build_execution_friction_summary(
         result_node=dict(result_node or {}) if isinstance(result_node, dict) else {},
     )

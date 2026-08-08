@@ -818,7 +818,7 @@
       - 人话：防止把 `same_pool/new_pool` 诊断配置误当成正式周训练入口，导致夜跑口径脑裂
   - 当前正式优化身份证：`optimization_context / optimization_lane / optimization_pack_id / compare_baseline_run_id / compare_baseline_as_of_date`
     - 正式 `registry_write_gate` 只允许把同一当前窗口 paired replay 的 challenger 与 baseline 比较写入冠军表。incumbent 的训练日期可以更早；若 baseline 仍是旧窗口 summary、sidecar 未执行或 replay 日期不一致，必须阻断并留痕 `compare_baseline_as_of_date_mismatch`
-  - Optuna 研究赢家进入正式 challenger 时，必须用 `--frozen-optuna-summary-path`。入口会读取赢家自己的 training manifest，冻结有效的算法、奖励、训练预算、候选池规模、observation/action/env 契约和 selector 身份；若源 manifest 缺失或不完整则 fail-closed。运行时不得再由正式默认 reward pack 覆盖这份冻结配置，manifest 会记录源路径与 SHA-256，保证研究结果与正式复现可核对。
+  - Optuna 研究赢家进入正式 challenger 时，必须用 `--frozen-optuna-summary-path`。入口会读取赢家自己的 training manifest，冻结仍受当前合同支持的算法、训练预算、候选池规模、observation/action/env 契约和 selector 身份；若源 manifest 缺失或不完整则 fail-closed。旧 manifest 中的 `reward_shaping_config` 不得复制到新 schedule，任何旧 future-shaping pack 请求均由 CLI、scheduler 和 runtime 明确拒绝；manifest 会记录源路径与 SHA-256，保证研究结果与正式复现可核对。
   - 当前正式同池对照身份证：`selection_reuse_run_id / selection_reuse_required / selection_reuse_summary_line`
     - 人话：以后看正式训练结果，不只知道"这轮是续训还是冷启动"，还要知道"这轮到底属于哪组优化实验、拿谁做对照、是否与 control 复用了同一批候选股票"
   - `shadow_reset_candidate` 只做观察 challenger，不直接覆盖 incumbent registry，且自 `2026-03-24` 起仅允许通过显式诊断工具触发；正式 `config/training_schedule.json` 不再保留 `shadow_reset_*` 开关族

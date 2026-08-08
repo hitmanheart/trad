@@ -11,70 +11,11 @@ from tools.run_rl_training_from_schedule import (
     _build_behavior_profile_from_style_metrics,
     _build_behavior_profile_summary_line,
     _build_compare_score_weight_audit,
-    _build_reward_candidate_pack_summary,
     _build_style_divergence_report,
     _build_training_preflight_summary,
     _build_training_schedule_profile_audit,
     _role_contract_fields_for_trader,
 )
-
-
-def test_build_reward_candidate_pack_summary_marks_formalized_pack_as_formal_default() -> None:
-    out = _build_reward_candidate_pack_summary(
-        manifest_meta={
-            "optimization_lane": "reward_candidate",
-            "optimization_pack_id": "stable_short_horizon_capture_candidate_v1",
-            "compare_baseline_run_id": "rl_stable_baseline_001",
-        },
-        trader_type="stable",
-    )
-
-    assert out is not None
-    assert out["status"] == "formalized_default_pack"
-    assert out["pack_id"] == "stable_short_horizon_capture_candidate_v1"
-    assert "已批准并并入正式默认训练入口" in str(out["summary_line"])
-
-
-def test_build_reward_candidate_pack_summary_recognizes_trend_entry_horizon_candidate() -> None:
-    out = _build_reward_candidate_pack_summary(
-        manifest_meta={
-            "optimization_lane": "reward_candidate",
-            "optimization_pack_id": "trend_entry_horizon_split_candidate_v1",
-        },
-        trader_type="trend",
-    )
-
-    assert out is not None
-    assert out["status"] == "preset_registered"
-    assert out["primary_knobs"] == ["new_entry_horizon_weights"]
-    assert "先买对" in str(out["summary_line"])
-
-
-def test_build_reward_candidate_pack_summary_trusts_applied_registry_receipt() -> None:
-    out = _build_reward_candidate_pack_summary(
-        manifest_meta={
-            "optimization_lane": "reward_candidate",
-            "optimization_pack_id": "runtime_only_pack_v1",
-            "reward_candidate_pack_application": {
-                "status": "applied",
-                "pack_id": "runtime_only_pack_v1",
-                "target_trader": "trend",
-                "applied_reward_shaping_keys": [
-                    "future_horizon_maturity_mode",
-                    "multi_horizon_return_aggregation",
-                ],
-            },
-        },
-        trader_type="trend",
-    )
-
-    assert out is not None
-    assert out["status"] == "preset_registered"
-    assert out["primary_knobs"] == [
-        "future_horizon_maturity_mode",
-        "multi_horizon_return_aggregation",
-    ]
-    assert "实际应用回执" in str(out["summary_line"])
 
 
 def test_build_training_preflight_summary_uses_market_env_status_ready_when_ready_flag_absent() -> None:

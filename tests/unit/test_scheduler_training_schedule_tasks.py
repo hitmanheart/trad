@@ -227,10 +227,6 @@ def test_create_training_schedule_tasks_carries_training_parameters_to_metadata(
                     "smoke_repeat_runs": 1,
                     "repeat_seed_stride": 3,
                     "algo_overrides": {"ent_coef": 0.0035},
-                    "reward_shaping_config": {
-                        "enabled": True,
-                        "false_breakout_penalty": {"penalty": 0.01},
-                    },
                 }
             },
             ensure_ascii=False,
@@ -251,12 +247,51 @@ def test_create_training_schedule_tasks_carries_training_parameters_to_metadata(
     assert meta["smoke_repeat_runs"] == 1
     assert meta["repeat_seed_stride"] == 3
     assert meta["algo_overrides"] == {"ent_coef": 0.0035}
-    assert meta["reward_shaping_config"] == {
-        "enabled": True,
-        "false_breakout_penalty": {"penalty": 0.01},
-    }
     assert "frequency" not in meta
     assert "day_of_week" not in meta
+
+
+def test_create_training_schedule_tasks_rejects_retired_reward_shaping_config(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("config").mkdir(parents=True, exist_ok=True)
+    Path("config/training_schedule.json").write_text(
+        json.dumps(
+            {
+                "stable": {
+                    "enabled": True,
+                    "frequency": "daily",
+                    "reward_shaping_config": {"enabled": False},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    scheduler = _Scheduler()
+    assert scheduler._create_training_schedule_tasks(as_of_date="2026-03-23") == 0
+    assert scheduler.created == []
+
+
+def test_create_training_schedule_tasks_rejects_retired_reward_pack(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("config").mkdir(parents=True, exist_ok=True)
+    Path("config/training_schedule.json").write_text(
+        json.dumps(
+            {
+                "trend": {
+                    "enabled": True,
+                    "frequency": "daily",
+                    "optimization_lane": "reward_candidate",
+                    "optimization_pack_id": "trend_cross_sectional_excess_reward_candidate_v1",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    scheduler = _Scheduler()
+    assert scheduler._create_training_schedule_tasks(as_of_date="2026-03-23") == 0
+    assert scheduler.created == []
 
 
 def test_create_training_schedule_tasks_skips_retired_moe_selector(tmp_path, monkeypatch) -> None:

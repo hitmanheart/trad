@@ -314,20 +314,6 @@ def _build_observation_fit_summary(meta: dict[str, object]) -> str:
     return f"status={status}｜{summary_line}"
 
 
-def _build_reward_candidate_pack_summary(meta: dict[str, object]) -> str:
-    if not isinstance(meta, dict):
-        return "-"
-    pack = _as_dict(meta.get("reward_candidate_pack_summary"))
-    if not pack:
-        return "-"
-    pack_id = str(pack.get("pack_id") or "-").strip() or "-"
-    status = str(pack.get("status") or "-").strip() or "-"
-    summary_line = str(pack.get("summary_line") or "").strip()
-    if not summary_line:
-        return f"pack={pack_id}｜status={status}"
-    return f"pack={pack_id}｜status={status}｜{summary_line}"
-
-
 def _build_new_standard_precheck_summary(meta: dict[str, object]) -> str:
     if not isinstance(meta, dict):
         return "-"
@@ -647,22 +633,31 @@ def main() -> int:
     if str(args.auto_mode or "").strip():
         batch_dir = Path("runtime_data/tmp/rl_training_batch")
         mode = str(args.auto_mode).strip()
-        cands: list[tuple[Path, int]] = []
-        if batch_dir.exists():
-            for p in batch_dir.glob("*.json"):
-                try:
-                    obj = _read_json(p)
-                except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
-                    continue
-                if str(obj.get("mode") or "") != mode:
-                    continue
-                cands.append((p, _auto_mode_formal_priority(obj)))
-        if not cands:
-            print(f"未找到 mode={mode} 的 batch 文件：{batch_dir.as_posix()}")
-            return 2
-        target = list(cands)
-        target.sort(key=lambda item: (item[1], -item[0].stat().st_mtime))
-        batch_path = target[0][0]
+        latest_pointer = _load_latest_batch_pointer_summary()
+        latest_batch_id = str(latest_pointer.get("batch_id") or "").strip()
+        pointed_batch = batch_dir / f"{latest_batch_id}.json" if latest_batch_id else None
+        if (
+            str(latest_pointer.get("mode") or "").strip() == mode
+            and pointed_batch is not None
+            and pointed_batch.exists()
+        ):
+            batch_path = pointed_batch
+        else:
+            cands: list[tuple[Path, int]] = []
+            if batch_dir.exists():
+                for p in batch_dir.glob("*.json"):
+                    try:
+                        obj = _read_json(p)
+                    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                        continue
+                    if str(obj.get("mode") or "") != mode:
+                        continue
+                    cands.append((p, _auto_mode_formal_priority(obj)))
+            if not cands:
+                print(f"未找到 mode={mode} 的 batch 文件：{batch_dir.as_posix()}")
+                return 2
+            cands.sort(key=lambda item: (item[1], -item[0].stat().st_mtime))
+            batch_path = cands[0][0]
     else:
         batch_path = Path(str(args.batch))
     if not batch_path.exists():
@@ -835,23 +830,6 @@ def main() -> int:
                 [
                     f.trader,
                     _build_observation_fit_summary(meta),
-                ]
-            )
-            + " |"
-        )
-    lines.append("")
-    lines.append("## Reward 候选包（当前这轮到底在试什么）")
-    lines.append("")
-    lines.append("| trader | reward_candidate_pack |")
-    lines.append("|---|---|")
-    for f in facts:
-        meta = _load_manifest_meta_for_handoff(f.manifest_path)
-        lines.append(
-            "| "
-            + " | ".join(
-                [
-                    f.trader,
-                    _build_reward_candidate_pack_summary(meta),
                 ]
             )
             + " |"

@@ -259,7 +259,8 @@ def test_model_compatibility_signature_preserves_contract_shape() -> None:
         "action_space_projection_mode": "bucket",
         "policy_arch": "MlpPolicy",
         "algo": "PPO",
-        "training_step_timing_semantics": "observation_t_trade_t_plus_1_return_state_t_plus_1_v2",
+        "training_step_timing_semantics": "observation_t_close_trade_t_plus_1_open_mtm_t_plus_1_close_v3",
+        "reward_contract_version": "causal_daily_mtm_net_fee_cash_accounted_v4",
     }
 
     candidate_payload = _build_model_compatibility_signature(
@@ -759,7 +760,7 @@ def test_training_basic_params_and_policy_payloads_preserve_contract_shape(tmp_p
         "window_size": 20,
         "min_rows_required": 30,
         "eval_episodes": 15,
-        "initial_balance": 200000.0,
+        "initial_balance": 50000.0,
         "device": "cpu",
     }
     assert meta["as_of_date_source"] == "latest_stock_selection_history"
@@ -1054,6 +1055,7 @@ def test_resolve_training_mode_and_budget_uses_explicit_compare_baseline_without
         incumbent_source="registry",
         incumbent_artifact_id_before_run="artifact_registry_current",
         disable_incumbent_continue=True,
+        incumbent_continue_disabled_before_migration=True,
         disable_incumbent_resolution=False,
         registry_write_enabled=False,
         shadow_reset_policy={},
@@ -1089,6 +1091,132 @@ def test_resolve_training_mode_and_budget_uses_explicit_compare_baseline_without
     assert str(out.get("training_mode") or "") == "scratch_no_continue"
     assert str((out.get("meta") or {}).get("incumbent_candidate_source") or "") == "registry"
     assert str((out.get("meta") or {}).get("incumbent_artifact_id_before_run") or "") == "artifact_registry_current"
+
+
+def _resolve_forced_continue_training_mode(
+    *,
+    tmp_path: Path,
+    meta: dict[str, object],
+    incumbent_continue_disabled_before_migration: bool = False,
+) -> Mapping[str, object]:
+    manifest = SimpleNamespace(metadata={})
+    forced_candidate = {
+        "artifact_id": "artifact_forced",
+        "manifest_path": "runtime_data/training_runs/forced_run/manifest.json",
+        "signature": {"trader_type": "trend"},
+        "compare_score": 1.0,
+    }
+    return resolve_training_mode_and_budget(
+        tt="trend",
+        meta=meta,
+        manifest=manifest,
+        run_dir=tmp_path / "runtime_data" / "training_runs" / "new_run",
+        smoke_mode=False,
+        algo_cls=object,
+        algo_cfg={},
+        incumbent_candidate=forced_candidate,
+        incumbent_source="forced_continue_artifact",
+        incumbent_artifact_id_before_run="artifact_forced",
+        disable_incumbent_continue=True,
+        incumbent_continue_disabled_before_migration=bool(
+            incumbent_continue_disabled_before_migration
+        ),
+        disable_incumbent_resolution=False,
+        registry_write_enabled=False,
+        shadow_reset_policy={},
+        continue_lr_scale=0.2,
+        continue_stage1_scale=0.5,
+        continue_stage2_scale=0.5,
+        cold_start_stage1_steps=100,
+        cold_start_stage2_steps=50,
+        shadow_reset_stage1_steps=120,
+        shadow_reset_stage2_steps=60,
+        stage1_steps_requested=100,
+        stage2_steps_requested=50,
+        compare_cfg={},
+        optimization_context={},
+        evaluate_fallback_incumbent_continue_guard_fn=lambda **kwargs: {"blocked": False, "reason": ""},
+        should_exclude_fallback_incumbent_from_compare_fn=lambda **kwargs: {"excluded": False, "reason": ""},
+        remove_optimization_context_compare_baseline_fn=lambda optimization_context, reason: dict(
+            optimization_context
+        ),
+        apply_optimization_context_metadata_fn=lambda target_meta, optimization_context: target_meta,
+        build_compare_formula_payload_fn=lambda compare_cfg: dict(compare_cfg),
+        build_training_budget_effective_metadata_fn=lambda **kwargs: {
+            "training_mode": kwargs.get("training_mode")
+        },
+        write_training_run_manifest_fn=lambda **kwargs: None,
+    )
+
+
+def test_forced_continue_overrides_only_automatic_contract_migration_disable(tmp_path: Path) -> None:
+    out = _resolve_forced_continue_training_mode(
+        tmp_path=tmp_path,
+        meta={
+            "force_continue_artifact_id": "artifact_forced",
+            "force_continue_manifest_path": "runtime_data/training_runs/forced_run/manifest.json",
+            "execution_contract_migration": {
+                "status": "scratch_required",
+                "reason": "incumbent_timing_and_reward_contract_mismatch",
+                "incumbent_use": "paired_compare_only",
+            },
+        },
+    )
+
+    out_meta = _require_mapping(out.get("meta"))
+    migration = _require_mapping(out_meta.get("execution_contract_migration"))
+    assert str(out.get("training_mode") or "") == "self_bootstrap_continue"
+    assert out_meta.get("disable_incumbent_continue") is False
+    assert migration.get("status") == "continued_from_validated_forced_artifact"
+    assert migration.get("incumbent_use") == "forced_continue_parent"
+
+
+def test_forced_continue_preserves_explicit_user_disable(tmp_path: Path) -> None:
+    out = _resolve_forced_continue_training_mode(
+        tmp_path=tmp_path,
+        incumbent_continue_disabled_before_migration=True,
+        meta={
+            "disable_incumbent_continue": True,
+            "training_release_lane": "research_only",
+            "force_continue_artifact_id": "artifact_forced",
+            "force_continue_manifest_path": "runtime_data/training_runs/forced_run/manifest.json",
+            "execution_contract_migration": {
+                "status": "scratch_required",
+                "reason": "incumbent_timing_and_reward_contract_mismatch",
+                "incumbent_use": "paired_compare_only",
+            },
+        },
+    )
+
+    out_meta = _require_mapping(out.get("meta"))
+    migration = _require_mapping(out_meta.get("execution_contract_migration"))
+    assert str(out.get("training_mode") or "") == "scratch_no_continue"
+    assert out_meta.get("disable_incumbent_continue") is True
+    assert migration.get("status") == "scratch_required"
+
+
+def test_rejected_forced_continue_cannot_reenable_matching_registry_candidate(tmp_path: Path) -> None:
+    out = _resolve_forced_continue_training_mode(
+        tmp_path=tmp_path,
+        meta={
+            "force_continue_artifact_id": "artifact_forced",
+            "force_continue_manifest_path": "runtime_data/training_runs/forced_run/manifest.json",
+            "forced_continue_rejection": {
+                "status": "scratch_required",
+                "reason": "forced_continue_artifact_id_mismatch",
+                "incumbent_use": "paired_compare_only",
+            },
+            "execution_contract_migration": {
+                "status": "scratch_required",
+                "reason": "incumbent_timing_and_reward_contract_mismatch",
+                "incumbent_use": "paired_compare_only",
+            },
+        },
+    )
+
+    out_meta = _require_mapping(out.get("meta"))
+    assert str(out.get("training_mode") or "") == "scratch_no_continue"
+    assert out_meta.get("disable_incumbent_continue") is True
 
 
 def test_training_progress_payloads_preserve_contract_shape(tmp_path: Path) -> None:

@@ -833,7 +833,7 @@ def test_show_rl_training_batch_summary_prints_cross_seed_and_stage_fit(monkeypa
     assert "turnover~0.120x" in out
 
 
-def test_show_rl_training_batch_summary_prints_reward_candidate_context(monkeypatch, tmp_path: Path, capsys) -> None:
+def test_show_rl_training_batch_summary_prints_reward_candidate_identity(monkeypatch, tmp_path: Path, capsys) -> None:
     manifest_path = tmp_path / "trend_manifest.json"
     manifest_path.write_text(
         json_dumps(
@@ -853,11 +853,6 @@ def test_show_rl_training_batch_summary_prints_reward_candidate_context(monkeypa
                     "role_observation_fit_audit": {
                         "status": "fit",
                         "summary_line": "当前输入已基本覆盖趋势延续腿；近期更应先修止损果断性而不是 observation。",
-                    },
-                    "reward_candidate_pack_summary": {
-                        "status": "preset_registered",
-                        "pack_id": "trend_reward_candidate_v1",
-                        "summary_line": "目标=趋势腿止损更果断｜当前是 reward 候选研究，不是正式默认值",
                     },
                     "execution_friction_summary": {
                         "status": "friction_visible",
@@ -922,7 +917,6 @@ def test_show_rl_training_batch_summary_prints_reward_candidate_context(monkeypa
     assert "role_note=趋势跟随" in out
     assert "style_card=赚趋势延续的钱" in out
     assert "research.trend obs_fit=fit 当前输入已基本覆盖趋势延续腿" in out
-    assert "reward_pack=trend_reward_candidate_v1 status=preset_registered" in out
     assert "exec=friction_visible 执行摩擦可见：blocked=2" in out
 
 
@@ -1493,7 +1487,7 @@ def test_show_rl_training_batch_summary_default_prefers_mainline_batch_over_evid
     assert "evidence-batch" not in out
 
 
-def test_show_rl_training_batch_summary_prints_formal_current_fair25_from_sidecar(
+def test_show_rl_training_batch_summary_omits_retired_rolling20_from_formal_current_sidecar(
     monkeypatch, tmp_path: Path, capsys
 ) -> None:
     runtime_dir = tmp_path / "runtime_data"
@@ -1654,8 +1648,8 @@ def test_show_rl_training_batch_summary_prints_formal_current_fair25_from_sideca
     assert "window=2026-05-22->2026-06-26" in out
     assert "challenger25=0.133878" in out
     assert "incumbent25=0.066666" in out
-    assert "challenger_p50=0.059923" in out
-    assert "incumbent_p50=0.108455" in out
+    assert "challenger_p50=" not in out
+    assert "incumbent_p50=" not in out
     assert "decision=keep_incumbent" in out
     assert "reason=max_drawdown_compensation_requirements_not_met" in out
 

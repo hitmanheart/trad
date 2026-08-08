@@ -21,6 +21,7 @@ Notes:
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import time
@@ -55,6 +56,9 @@ from stable_baselines3.common.base_class import BaseAlgorithm
 from stable_baselines3.common.vec_env import VecEnv
 
 from share.contracts.model_version_contracts import (
+    POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+    POLICY_RAW_EQUAL_SEAT_PER_SEAT_CAPITAL,
+    RL_RETIRED_NONCAUSAL_REWARD_PACK_IDS,
     RL_REWARD_MODE_FORMAL,
     get_formal_rl_observation_schema_version,
 )
@@ -189,7 +193,6 @@ from zservices.training.rl_training_runtime_metadata import (
     _apply_completed_vector_runtime_timing_metadata,  # noqa: F401 - indirectly passed via runtime_context
     _apply_observation_profile_effective_metadata as _metadata_apply_observation_profile_effective_metadata,
     _apply_optimization_context_metadata,
-    _apply_reward_candidate_pack_overrides as _metadata_apply_reward_candidate_pack_overrides,
     _apply_serving_model_snapshots_metadata,  # noqa: F401 - indirectly passed via runtime_context
     _assert_formal_schedule_does_not_use_legacy_env_family as _metadata_assert_formal_schedule_does_not_use_legacy_env_family,
     _attach_cyq_features_to_fine_map as _metadata_attach_cyq_features_to_fine_map,
@@ -332,8 +335,6 @@ _OPTIMIZATION_LANE_LABELS = {
     "algo_tune": "算法调优",
     "reward_candidate": "奖励候选",
 }
-
-
 def _normalize_reward_mode_for_metadata(raw: object) -> str:
     return _normalize_reward_mode(raw)
 
@@ -703,7 +704,6 @@ def _build_training_env_kwargs(
     holding_count_penalty_coef: float = 0.0,
     target_position_buckets: list[float] | tuple[float, ...] | None = None,
     state_standardization_mode: str = "window",
-    reward_shaping_config: Mapping[str, object] | None = None,
     buy_execution_projection_mode: str = "training_cash_only_v1",
     active_symbol_permutation_policy: str = "episode_static_v1",
     emit_step_info: bool = True,
@@ -746,7 +746,6 @@ def _build_training_env_kwargs(
         holding_count_penalty_coef=holding_count_penalty_coef,
         target_position_buckets=target_position_buckets,
         state_standardization_mode=state_standardization_mode,
-        reward_shaping_config=reward_shaping_config,
         buy_execution_projection_mode=buy_execution_projection_mode,
         active_symbol_permutation_policy=active_symbol_permutation_policy,
         emit_step_info=emit_step_info,
@@ -819,7 +818,6 @@ def _build_training_env(
     holding_count_penalty_coef: float = 0.0,
     target_position_buckets: list[float] | tuple[float, ...] | None = None,
     state_standardization_mode: str = "window",
-    reward_shaping_config: Mapping[str, object] | None = None,
     buy_execution_projection_mode: str = "training_cash_only_v1",
     active_symbol_permutation_policy: str = "episode_static_v1",
     emit_step_info: bool = True,
@@ -870,7 +868,6 @@ def _build_training_env(
         holding_count_penalty_coef=holding_count_penalty_coef,
         target_position_buckets=target_position_buckets,
         state_standardization_mode=state_standardization_mode,
-        reward_shaping_config=reward_shaping_config,
         buy_execution_projection_mode=buy_execution_projection_mode,
         active_symbol_permutation_policy=active_symbol_permutation_policy,
         emit_step_info=emit_step_info,
@@ -1047,12 +1044,17 @@ def run_scheduled_trader_rl_training_job(
     meta = dict(extra_metadata or {})
     if str(as_of_date or "").strip():
         meta["as_of_date"] = str(as_of_date).strip()
-    reward_candidate_pack_application = _metadata_apply_reward_candidate_pack_overrides(
-        meta=meta,
-        trader_type=trader_type,
-    )
-    if isinstance(reward_candidate_pack_application, dict) and reward_candidate_pack_application:
-        meta["reward_candidate_pack_application"] = dict(reward_candidate_pack_application)
+    if "reward_shaping_config" in meta:
+        raise ValueError("retired_noncausal_reward_shaping_config")
+    optimization_pack_id = str(meta.get("optimization_pack_id") or "").strip()
+    if optimization_pack_id in RL_RETIRED_NONCAUSAL_REWARD_PACK_IDS:
+        raise ValueError(f"retired_noncausal_reward_pack:{optimization_pack_id}")
+    reward_mode_requested = _normalize_reward_mode_for_metadata(meta.get("reward_mode"))
+    if reward_mode_requested != RL_REWARD_MODE_FORMAL:
+        raise ValueError(
+            "unsupported_causal_reward_contract_mode:"
+            f"{reward_mode_requested};required={RL_REWARD_MODE_FORMAL}"
+        )
     observation_profile_diag = _metadata_initialize_training_runtime_contract_metadata(
         meta,
         trader_type=str(trader_type),
@@ -1103,6 +1105,33 @@ def run_scheduled_trader_rl_training_job(
     device = str(basic_params["device"])
     meta.setdefault("schedule_mode", "formal")
     meta.setdefault("mode", str(meta.get("schedule_mode") or "formal"))
+    schedule_mode = str(meta.get("schedule_mode") or "formal").strip().lower()
+    training_release_lane_requested = str(meta.get("training_release_lane") or "").strip().lower()
+    if (
+        schedule_mode == "formal"
+        and training_release_lane_requested != "research_only"
+        and not math.isclose(
+            float(initial_balance),
+            float(POLICY_RAW_EQUAL_SEAT_PER_SEAT_CAPITAL),
+            rel_tol=0.0,
+            abs_tol=1e-6,
+        )
+    ):
+        raise ValueError(
+            "formal_training_initial_balance_contract_mismatch:"
+            f"{initial_balance};expected={POLICY_RAW_EQUAL_SEAT_PER_SEAT_CAPITAL}"
+        )
+    meta["initial_balance"] = float(initial_balance)
+    meta["initial_balance_contract_version"] = (
+        POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
+        if math.isclose(
+            float(initial_balance),
+            float(POLICY_RAW_EQUAL_SEAT_PER_SEAT_CAPITAL),
+            rel_tol=0.0,
+            abs_tol=1e-6,
+        )
+        else "research_custom_initial_balance"
+    )
     env_family = str(meta.get("env_family") or _SEAT_ENV_FAMILY_ID)
     seat_symbol_count = _safe_int(meta.get("seat_symbol_count"), _DEFAULT_SEAT_SYMBOL_COUNT)
     action_space_family = str(
@@ -1286,12 +1315,6 @@ def run_scheduled_trader_rl_training_job(
     risk_pressure_reward_scale_eff = float(reward_state["risk_pressure_reward_scale_eff"])
     risk_pressure_semantics_eff = str(reward_state["risk_pressure_semantics_eff"])
     state_std_eff = str(reward_state["state_std_eff"])
-    reward_shaping_config_raw = meta.get("reward_shaping_config")
-    reward_shaping_config_eff = (
-        dict(reward_shaping_config_raw)
-        if isinstance(reward_shaping_config_raw, Mapping)
-        else {}
-    )
     buy_execution_projection_mode_requested = str(meta.get("buy_execution_projection_mode") or "").strip()
     buy_execution_projection_mode_eff = _normalize_buy_execution_projection_mode(
         buy_execution_projection_mode_requested
@@ -1346,6 +1369,23 @@ def run_scheduled_trader_rl_training_job(
     run_id = f"rl_{tt}_{ts}_{pid}"
     run_dir = runtime_dir / "training_runs" / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
+
+    training_release_lane = str(meta.get("training_release_lane") or "").strip().lower()
+    if training_release_lane == "research_only":
+        artifact_store_base_dir = str(meta.get("model_artifact_store_base_dir") or "").strip()
+        if not artifact_store_base_dir:
+            artifact_store_base_dir = str((run_dir / "model_artifacts").resolve())
+            meta["model_artifact_store_base_dir"] = artifact_store_base_dir
+            meta["model_artifact_store_base_dir_source"] = "research_run_default"
+        # A research run may compare with the formal incumbent, but must not
+        # continue training from an artifact owned by the formal store.
+        meta["disable_incumbent_continue"] = True
+        meta["research_model_artifact_isolation"] = {
+            "status": "enabled",
+            "base_dir": artifact_store_base_dir,
+            "formal_store_write_allowed": False,
+            "formal_incumbent_compare_allowed": True,
+        }
 
     # Use a wall-clock timestamp for receipts/duration; keep ISO string for manifest/progress readability.
     started_at_dt = utc_now()
@@ -1470,7 +1510,8 @@ def run_scheduled_trader_rl_training_job(
     training_market_calendar, training_market_calendar_diag = _build_training_market_calendar_frame(
         symbol_map=broad_map,
     )
-    meta["training_market_calendar"] = dict(training_market_calendar_diag)
+    training_market_calendar_meta: JsonDict = dict(training_market_calendar_diag)
+    meta["training_market_calendar"] = dict(training_market_calendar_meta)
     if str(training_market_calendar_diag.get("status") or "") != "ready":
         raise RuntimeError(
             "training_market_calendar_not_ready:"
@@ -1480,7 +1521,8 @@ def run_scheduled_trader_rl_training_job(
         symbol_map=broad_map,
         market_env_frame=training_market_calendar,
     )
-    meta["training_market_calendar"]["broad_alignment"] = dict(broad_calendar_alignment)
+    training_market_calendar_meta["broad_alignment"] = dict(broad_calendar_alignment)
+    meta["training_market_calendar"] = dict(training_market_calendar_meta)
     if str(broad_calendar_alignment.get("status") or "") != "aligned":
         raise RuntimeError(
             "broad_training_calendar_alignment_blocked:"
@@ -1582,7 +1624,8 @@ def run_scheduled_trader_rl_training_job(
         symbol_map=fine_map,
         market_env_frame=training_market_calendar,
     )
-    meta["training_market_calendar"]["fine_alignment"] = dict(fine_calendar_alignment)
+    training_market_calendar_meta["fine_alignment"] = dict(fine_calendar_alignment)
+    meta["training_market_calendar"] = dict(training_market_calendar_meta)
     if str(fine_calendar_alignment.get("status") or "") != "aligned":
         raise RuntimeError(
             "fine_training_calendar_alignment_blocked:"
@@ -1819,7 +1862,11 @@ def run_scheduled_trader_rl_training_job(
             "persistence_type": "filesystem",
             "base_dir": artifact_store_base_dir,
             "instance_name": artifact_store_instance_name,
-            "scope": "run_isolated" if artifact_store_base_dir else "formal_default",
+            "scope": (
+                "run_isolated_research"
+                if training_release_lane == "research_only"
+                else ("run_isolated" if artifact_store_base_dir else "formal_default")
+            ),
         }
         store = ModelArtifactStore(
             persistence_type="filesystem",
@@ -1828,6 +1875,7 @@ def run_scheduled_trader_rl_training_job(
         )
         disable_incumbent_resolution = bool(meta.get("disable_incumbent_resolution", False))
         disable_incumbent_continue = bool(meta.get("disable_incumbent_continue", False))
+        incumbent_continue_disabled_before_migration = bool(disable_incumbent_continue)
         if bool(disable_incumbent_resolution):
             incumbent_candidate, incumbent_source = (None, "disabled_by_metadata")
         else:
@@ -1847,6 +1895,22 @@ def run_scheduled_trader_rl_training_job(
                 "reason": "incumbent_training_step_timing_semantics_mismatch",
                 "incumbent_use": "paired_compare_only",
             }
+        if str(incumbent_source) == "registry_reward_contract_mismatch_compare_only":
+            disable_incumbent_continue = True
+            meta["disable_incumbent_continue"] = True
+            meta["reward_contract_migration"] = {
+                "status": "scratch_required",
+                "reason": "incumbent_reward_contract_version_mismatch",
+                "incumbent_use": "paired_compare_only",
+            }
+        if str(incumbent_source) == "registry_execution_contract_mismatch_compare_only":
+            disable_incumbent_continue = True
+            meta["disable_incumbent_continue"] = True
+            meta["execution_contract_migration"] = {
+                "status": "scratch_required",
+                "reason": "incumbent_timing_and_reward_contract_mismatch",
+                "incumbent_use": "paired_compare_only",
+            }
         forced_continue_candidate, forced_continue_source = _resolve_forced_continue_candidate(
             meta=meta,
             required_signature=compatibility_signature,
@@ -1854,6 +1918,14 @@ def run_scheduled_trader_rl_training_job(
         if isinstance(forced_continue_candidate, dict):
             incumbent_candidate = dict(forced_continue_candidate)
             incumbent_source = str(forced_continue_source or "forced_continue_artifact")
+        elif str(meta.get("force_continue_artifact_id") or "").strip():
+            disable_incumbent_continue = True
+            meta["disable_incumbent_continue"] = True
+            meta["forced_continue_rejection"] = {
+                "status": "scratch_required",
+                "reason": str(forced_continue_source or "forced_continue_rejected"),
+                "incumbent_use": "paired_compare_only",
+            }
         optimization_context = _resolve_optimization_context(
             meta=meta,
             trader_type=tt,
@@ -1911,6 +1983,9 @@ def run_scheduled_trader_rl_training_job(
             incumbent_source=str(incumbent_source),
             incumbent_artifact_id_before_run=str(incumbent_artifact_id_before_run or ""),
             disable_incumbent_continue=bool(disable_incumbent_continue),
+            incumbent_continue_disabled_before_migration=bool(
+                incumbent_continue_disabled_before_migration
+            ),
             disable_incumbent_resolution=bool(disable_incumbent_resolution),
             registry_write_enabled=bool(registry_write_enabled),
             shadow_reset_policy=dict(shadow_reset_policy),
@@ -1988,7 +2063,6 @@ def run_scheduled_trader_rl_training_job(
             holding_count_penalty_coef_eff=float(holding_count_penalty_coef_eff),
             seat_target_position_buckets_eff=[float(x) for x in seat_target_position_buckets_eff],
             state_std_eff=str(state_std_eff),
-            reward_shaping_config_eff=dict(reward_shaping_config_eff),
             buy_execution_projection_mode_eff=str(buy_execution_projection_mode_eff),
             active_symbol_permutation_policy_eff=str(active_symbol_permutation_policy_eff),
             fine_selection_policy=dict(fine_selection_policy),

@@ -37,6 +37,12 @@ def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, Mapping) else {}
 
 
+def _market_fact_float(value: object) -> float:
+    if isinstance(value, (int, float, np.integer, np.floating)):
+        return float(value)
+    return 0.0
+
+
 def _build_tradability_market_facts(
     *,
     symbol: str,
@@ -150,8 +156,9 @@ def build_tradability_market_snapshot(
                 index=pd.Index([sym], name="symbol"),
             )
             market_snapshot_cache[sym] = cached
-        for column in columns:
-            cached.at[sym, column] = payload.get(column, "" if column == "bar_date" else 0.0)
+        cached.at[sym, "bar_date"] = str(payload.get("bar_date") or "")
+        for column in columns[1:]:
+            cached.at[sym, column] = _market_fact_float(payload.get(column))
         return cached
     return pd.DataFrame([{column: payload.get(column, "" if column == "bar_date" else 0.0) for column in columns}], index=pd.Index([sym], name="symbol"))
 
@@ -210,7 +217,7 @@ def check_symbol_tradability(
         suspended=tradability_bundle.get("suspended"),
         stk_limit=tradability_bundle.get("stk_limit"),
         side=str(side),
-        price_field="close",
+        price_field="open" if bool(for_trade) else "close",
         require_bar_date_match=True,
     )
     return {

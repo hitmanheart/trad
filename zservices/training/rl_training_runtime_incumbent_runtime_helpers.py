@@ -99,6 +99,53 @@ def _list_value(value: object) -> list[object]:
     return list(value) if isinstance(value, Sequence) else []
 
 
+_INCUMBENT_CONTRACT_MIGRATION_KEYS = (
+    "training_step_timing_migration",
+    "reward_contract_migration",
+    "execution_contract_migration",
+)
+
+
+def _resolve_effective_incumbent_continue_disabled(
+    *,
+    meta: MutableMapping[str, object],
+    incumbent_candidate: Mapping[str, object] | None,
+    disable_incumbent_continue: bool,
+    incumbent_continue_disabled_before_migration: bool,
+) -> bool:
+    if bool(incumbent_continue_disabled_before_migration):
+        return True
+    if not bool(disable_incumbent_continue):
+        return False
+
+    forced_artifact_id = str(meta.get("force_continue_artifact_id") or "").strip()
+    forced_manifest_path = str(meta.get("force_continue_manifest_path") or "").strip()
+    candidate_artifact_id = str((incumbent_candidate or {}).get("artifact_id") or "").strip()
+    candidate_manifest_path = str((incumbent_candidate or {}).get("manifest_path") or "").strip()
+    forced_rejection = _dict_value(meta, "forced_continue_rejection")
+    validated_forced_candidate = bool(
+        forced_artifact_id
+        and forced_manifest_path
+        and candidate_artifact_id == forced_artifact_id
+        and candidate_manifest_path == forced_manifest_path
+        and not forced_rejection
+    )
+    migration_keys = [
+        key
+        for key in _INCUMBENT_CONTRACT_MIGRATION_KEYS
+        if str(_dict_value(meta, key).get("status") or "") == "scratch_required"
+    ]
+    if not validated_forced_candidate or not migration_keys:
+        return True
+
+    for key in migration_keys:
+        migration = _dict_value(meta, key)
+        migration["status"] = "continued_from_validated_forced_artifact"
+        migration["incumbent_use"] = "forced_continue_parent"
+        meta[key] = migration
+    return False
+
+
 def _resolve_explicit_compare_baseline_candidate(
     *,
     trader_type: str,
@@ -326,6 +373,7 @@ def resolve_training_mode_and_budget(
     incumbent_source: str,
     incumbent_artifact_id_before_run: str,
     disable_incumbent_continue: bool,
+    incumbent_continue_disabled_before_migration: bool,
     disable_incumbent_resolution: bool,
     registry_write_enabled: bool,
     shadow_reset_policy: Mapping[str, object],
@@ -348,6 +396,14 @@ def resolve_training_mode_and_budget(
     build_training_budget_effective_metadata_fn: TrainingBudgetMetadataBuilder,
     write_training_run_manifest_fn: TrainingRunManifestWriter,
 ) -> TrainingModeContext:
+    disable_incumbent_continue = _resolve_effective_incumbent_continue_disabled(
+        meta=meta,
+        incumbent_candidate=incumbent_candidate,
+        disable_incumbent_continue=bool(disable_incumbent_continue),
+        incumbent_continue_disabled_before_migration=bool(
+            incumbent_continue_disabled_before_migration
+        ),
+    )
     training_mode = "smoke_precheck" if bool(smoke_mode) else "scratch"
     parent_artifact_id: str | None = None
     parent_trader_type: str | None = None

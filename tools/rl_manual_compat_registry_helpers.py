@@ -8,6 +8,10 @@ import json
 from pathlib import Path
 from typing import Any
 
+from share.contracts.model_version_contracts import (
+    RL_REWARD_CONTRACT_VERSION,
+    RL_TRAINING_STEP_TIMING_SEMANTICS,
+)
 from zservices.training.rl_training_runtime_schedule import (
     build_continue_overrides_from_candidate_reports as _shared_build_continue_overrides_from_candidate_reports,
 )
@@ -86,7 +90,14 @@ def _build_continue_source_snapshot(
         signature = row.get("signature") if isinstance(row, dict) and isinstance(row.get("signature"), dict) else {}
         artifact_id = str((row or {}).get("artifact_id") or "")
         obs = str((signature or {}).get("observation_schema_version") or "")
-        compatible = bool(artifact_id) and (not observation_schema_version or obs == observation_schema_version)
+        timing = str((signature or {}).get("training_step_timing_semantics") or "")
+        reward_contract = str((signature or {}).get("reward_contract_version") or "")
+        compatible = (
+            bool(artifact_id)
+            and (not observation_schema_version or obs == observation_schema_version)
+            and timing == RL_TRAINING_STEP_TIMING_SEMANTICS
+            and reward_contract == RL_REWARD_CONTRACT_VERSION
+        )
         out[str(trader)] = {
             "available": bool(artifact_id),
             "compatible": bool(compatible),

@@ -19,6 +19,8 @@ from share.contracts.model_version_contracts import (
 )
 from tools.run_rl_training_from_schedule import (
     _build_curriculum_window_design_preflight,
+    _build_formal_reference_selector_snapshot_preflight_block,
+    _build_frozen_optuna_effective_config,
     _build_frozen_optuna_handoff_block,
     _build_parser,
     _build_prewarm_trader_symbol_inputs,
@@ -107,6 +109,7 @@ def test_frozen_optuna_handoff_binds_verified_current_candidate_pool(tmp_path: P
                     "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
                     "stage1_timesteps": 120000,
                     "stage2_timesteps": 40000,
+                    "initial_balance": 50000.0,
                     "max_broad_symbols": 25,
                     "max_fine_symbols": 25,
                     "reward_shaping_config": {"enabled": True, "bonus": 0.001},
@@ -188,6 +191,7 @@ def test_frozen_optuna_handoff_binds_verified_current_candidate_pool(tmp_path: P
     assert args.formal_reference_selector_snapshot_root == "/app/inputs/selector_history"
     assert sched["explorer"]["stage1_timesteps"] == 120000
     assert sched["explorer"]["algo_overrides"] == {"ent_coef": 0.017}
+    assert "reward_shaping_config" not in sched["explorer"]
 
     context_args = _build_args(
         mode="formal",
@@ -225,6 +229,7 @@ def test_frozen_optuna_handoff_binds_full_selector_snapshot_selected_symbols(tmp
                     "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
                     "stage1_timesteps": 120000,
                     "stage2_timesteps": 40000,
+                    "initial_balance": 50000.0,
                     "formal_candidate_snapshot_binding": {"source_snapshot_root": "inputs/selector_history"},
                 }
             }
@@ -300,6 +305,45 @@ def test_frozen_optuna_handoff_binds_full_selector_snapshot_selected_symbols(tmp
     )
 
 
+@pytest.mark.parametrize(
+    ("source_initial_balance", "expected_reason"),
+    [
+        (None, "frozen_optuna_source_manifest_effective_config_incomplete"),
+        (200000.0, "frozen_optuna_source_initial_balance_contract_mismatch"),
+    ],
+)
+def test_frozen_optuna_effective_config_rejects_noncomparable_account_scale(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source_initial_balance: float | None,
+    expected_reason: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    selector_root = tmp_path / "inputs" / "selector_history"
+    selector_root.mkdir(parents=True)
+    metadata: dict[str, object] = {
+        "optimization_lane": "algo_tune",
+        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        "stage1_timesteps": 120000,
+        "stage2_timesteps": 40000,
+        "formal_candidate_snapshot_binding": {
+            "source_snapshot_root": "inputs/selector_history"
+        },
+    }
+    if source_initial_balance is not None:
+        metadata["initial_balance"] = float(source_initial_balance)
+    manifest_path = tmp_path / "inputs" / "source_manifest.json"
+    manifest_path.write_text(json.dumps({"metadata": metadata}), encoding="utf-8")
+
+    frozen, blocked = _build_frozen_optuna_effective_config(
+        best_trial={"training_manifest_path": "inputs/source_manifest.json"}
+    )
+
+    assert frozen is None
+    assert isinstance(blocked, dict)
+    assert blocked["reason"] == expected_reason
+
+
 def test_research_action_space_override_allows_explicit_formal_research() -> None:
     out = _build_research_action_space_override_block(
         args=_build_args(mode="formal", research_action_space_family="bucketed_target_position"),
@@ -367,6 +411,139 @@ def test_explicit_current_selector_snapshot_binding_requires_all_identity_fields
 
     assert _uses_explicit_current_selector_snapshot_binding(complete) is True
     assert _uses_explicit_current_selector_snapshot_binding(incomplete) is False
+
+
+def test_formal_reference_selector_snapshot_preflight_blocks_missing_root() -> None:
+    block = _build_formal_reference_selector_snapshot_preflight_block(
+        args=_build_args(
+            mode="formal",
+            formal_candidate_snapshot_path="runtime_data/research/current.json",
+            formal_candidate_selector_version_id="selector_current_v1",
+            formal_reference_selector_snapshot_root="",
+        ),
+        traders=["trend"],
+        as_of_date="2026-08-04",
+    )
+
+    assert isinstance(block, dict)
+    assert block["reason"] == "formal_current_selector_snapshot_binding_incomplete"
+    assert block["missing_fields"] == ["formal_reference_selector_snapshot_root"]
+
+
+def test_formal_reference_selector_snapshot_preflight_reuses_runtime_validation(
+    monkeypatch,
+) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    trading_days = [f"2026-07-{day:02d}" for day in range(1, 25)] + ["2026-08-04"]
+    replay_trading_days = ["2026-06-30", *trading_days]
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        mod,
+        "_resolve_formal_reference_trading_days",
+        lambda **kwargs: list(trading_days),
+    )
+    monkeypatch.setattr(
+        mod,
+        "_resolve_formal_reference_replay_trading_days",
+        lambda **kwargs: list(replay_trading_days),
+    )
+
+    def _validate(**kwargs: object) -> dict[str, object]:
+        calls.append(dict(kwargs))
+        return {"status": "ok", "snapshot_root": "runtime_data/research/current_root"}
+
+    monkeypatch.setattr(
+        mod,
+        "_resolve_formal_reference_current_selector_snapshot_root",
+        _validate,
+    )
+
+    block = mod._build_formal_reference_selector_snapshot_preflight_block(
+        args=_build_args(
+            mode="formal",
+            formal_candidate_snapshot_path="runtime_data/research/current.json",
+            formal_candidate_selector_version_id="selector_current_v1",
+            formal_reference_selector_snapshot_root="runtime_data/research/current_root",
+        ),
+        traders=["trend", "explorer"],
+        as_of_date="2026-08-04",
+    )
+
+    assert block is None
+    assert [str(call["trader_type"]) for call in calls] == ["trend", "explorer"]
+    assert all(call["trading_days"] == replay_trading_days for call in calls)
+
+
+def test_formal_reference_selector_snapshot_preflight_propagates_runtime_failure(
+    monkeypatch,
+) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    trading_days = [f"2026-07-{day:02d}" for day in range(1, 25)] + ["2026-08-04"]
+    replay_trading_days = ["2026-06-30", *trading_days]
+    monkeypatch.setattr(
+        mod,
+        "_resolve_formal_reference_trading_days",
+        lambda **kwargs: list(trading_days),
+    )
+    monkeypatch.setattr(
+        mod,
+        "_resolve_formal_reference_replay_trading_days",
+        lambda **kwargs: list(replay_trading_days),
+    )
+    monkeypatch.setattr(
+        mod,
+        "_resolve_formal_reference_current_selector_snapshot_root",
+        lambda **kwargs: {
+            "status": "blocked",
+            "reason": "formal_candidate_snapshot_day_missing",
+            "missing_day": "2026-07-18",
+        },
+    )
+
+    block = mod._build_formal_reference_selector_snapshot_preflight_block(
+        args=_build_args(
+            mode="formal",
+            formal_candidate_snapshot_path="runtime_data/research/current.json",
+            formal_candidate_selector_version_id="selector_current_v1",
+            formal_reference_selector_snapshot_root="runtime_data/research/current_root",
+        ),
+        traders=["trend"],
+        as_of_date="2026-08-04",
+    )
+
+    assert isinstance(block, dict)
+    assert block["reason"] == "formal_candidate_snapshot_day_missing"
+    assert block["validation_by_trader"]["trend"]["missing_day"] == "2026-07-18"
+
+
+def test_training_preflight_fails_closed_when_selector_snapshot_validation_raises(
+    monkeypatch,
+) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.setattr(
+        mod,
+        "_build_formal_reference_selector_snapshot_preflight_block",
+        lambda **kwargs: (_ for _ in ()).throw(RuntimeError("snapshot_read_failed")),
+    )
+
+    training_preflight, blocked = mod._build_training_preflight_or_blocked(
+        args=_build_args(mode="formal"),
+        sched={},
+        sched_path=Path("config/training_schedule.json"),
+        traders=["trend"],
+        batch_id="batch_preflight_exception",
+        as_of_date="2026-08-04",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert training_preflight["status"] == "blocked"
+    assert isinstance(blocked, dict)
+    assert blocked["reason"] == "formal_reference_selector_snapshot_preflight_exception"
+    assert blocked["error"] == "RuntimeError:snapshot_read_failed"
 
 
 def test_build_trader_plan_context_smoke_clamps_to_small_budgets() -> None:
@@ -1439,18 +1616,15 @@ def test_build_curriculum_window_design_preflight_blocks_tiny_recent_window() ->
     assert any("configured_recent_window_30d_not_larger_than_window_size_30d" == item for item in stable["blocking_reasons"])
 
 
-def test_build_curriculum_window_design_preflight_warns_when_reward_horizon_exceeds_effective_window() -> None:
+def test_build_curriculum_window_design_preflight_warns_when_recent_action_steps_are_small() -> None:
     out = _build_curriculum_window_design_preflight(
         sched={
             "explorer": {
                 "window_days": 80,
-                "recent_adaptation_window_days": 45,
-                "current_market_window_days": 45,
+                "recent_adaptation_window_days": 38,
+                "current_market_window_days": 38,
                 "window_size": 30,
                 "min_rows_required": 32,
-                "reward_shaping_config": {
-                    "multi_horizon_return_weights": {"h20": 0.5, "h60": 0.2},
-                },
             }
         },
         traders=["explorer"],
@@ -1460,30 +1634,22 @@ def test_build_curriculum_window_design_preflight_warns_when_reward_horizon_exce
     assert out["blocked"] is False
     assert out["warning_traders"] == ["explorer"]
     explorer = out["by_trader"]["explorer"]
-    assert explorer["effective_recent_steps"] == 15
-    assert any(
-        "reward_horizons_h20_h60_have_zero_mature_steps_in_stage2_15_steps" == item
-        for item in explorer["warning_reasons"]
-    )
-    stage1 = explorer["reward_horizon_maturity"]["stage1"]
-    assert stage1["action_steps"] == 50
-    assert stage1["by_horizon"]["h20"]["mature_steps"] == 30
-    assert stage1["by_horizon"]["h60"]["mature_steps"] == 0
-    assert stage1["weighted_mature_ratio"] == pytest.approx(3.0 / 7.0)
+    assert explorer["effective_recent_steps"] == 8
+    assert explorer["effective_current_steps"] == 8
+    assert "effective_recent_steps_only_8" in explorer["warning_reasons"]
+    assert "effective_current_steps_only_8" in explorer["warning_reasons"]
+    assert "reward_horizon_maturity" not in explorer
 
 
-def test_build_curriculum_window_design_preflight_warns_when_recent_stage_has_no_h10_h20_labels() -> None:
+def test_build_curriculum_window_design_preflight_warns_when_current_window_is_clamped() -> None:
     out = _build_curriculum_window_design_preflight(
         sched={
             "stable": {
                 "window_days": 80,
                 "recent_adaptation_window_days": 30,
-                "current_market_window_days": 30,
+                "current_market_window_days": 25,
                 "window_size": 20,
                 "min_rows_required": 30,
-                "reward_shaping_config": {
-                    "multi_horizon_return_weights": {"h5": 0.1, "h10": 0.25, "h20": 0.5, "h60": 0.0},
-                },
             }
         },
         traders=["stable"],
@@ -1495,14 +1661,10 @@ def test_build_curriculum_window_design_preflight_warns_when_recent_stage_has_no
     assert stable["effective_current_steps"] == 10
     assert stable["blocking_reasons"] == []
     assert any(
-        "reward_horizons_h10_h20_have_zero_mature_steps_in_stage2_10_steps" == item
+        "configured_current_window_25d_below_min_rows_required_30d_effective_30d" == item
         for item in stable["warning_reasons"]
     )
-    stage2 = stable["reward_horizon_maturity"]["stage2"]
-    assert stage2["by_horizon"]["h5"]["mature_steps"] == 5
-    assert stage2["by_horizon"]["h10"]["mature_steps"] == 0
-    assert stage2["by_horizon"]["h20"]["mature_steps"] == 0
-    assert stage2["weighted_mature_ratio"] == pytest.approx(0.5 * (0.1 / 0.85))
+    assert "reward_horizon_maturity" not in stable
 
 
 def test_build_stock_selection_quality_quickcheck_recommends_pause_when_two_traders_are_persistently_negative(tmp_path: Path) -> None:

@@ -846,20 +846,6 @@ def _build_observation_fit_summary(meta: JsonDict) -> str:
     return f"obs_fit={status} {summary_line}"
 
 
-def _build_reward_candidate_pack_summary(meta: JsonDict) -> str:
-    if not isinstance(meta, dict):
-        return "reward_pack=-"
-    pack = _as_dict(meta.get("reward_candidate_pack_summary"))
-    if not pack:
-        return "reward_pack=-"
-    pack_id = str(pack.get("pack_id") or "-").strip() or "-"
-    status = str(pack.get("status") or "-").strip() or "-"
-    summary_line = str(pack.get("summary_line") or "").strip()
-    if not summary_line:
-        return f"reward_pack={pack_id} status={status}"
-    return f"reward_pack={pack_id} status={status} {summary_line}"
-
-
 def _build_new_standard_precheck_summary(meta: JsonDict) -> str:
     if not isinstance(meta, dict):
         return "new_standard_precheck=-"
@@ -1272,7 +1258,6 @@ def main() -> int:
             f"{tt} "
             f"{_build_observation_fit_summary(meta)} "
             f"{_build_new_standard_precheck_summary(meta)} "
-            f"{_build_reward_candidate_pack_summary(meta)} "
             f"{_build_execution_friction_summary(meta)}"
         )
         print(

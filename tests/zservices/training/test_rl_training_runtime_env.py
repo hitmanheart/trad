@@ -32,8 +32,12 @@ from zservices.training.rl_training_runtime import (
     _SeatPortfolioEnv,
 )
 from zservices.training.rl_training_runtime_env import EnvFactoryConfig, TrainingGymEnv
-from zservices.training.rl_training_runtime_reward_shaping_helpers import build_reward_candidate_shaping
-from zservices.training.rl_training_runtime_step_helpers import _float_or_default, _int_or_default
+from zservices.training.rl_training_runtime_eval import _estimate_executed_trade_fees_reward
+from zservices.training.rl_training_runtime_step_helpers import (
+    _float_or_default,
+    _int_or_default,
+    execute_sell_requests,
+)
 from zservices.training.rl_training_runtime_tradability_helpers import (
     build_tradability_market_facts,
     build_tradability_market_snapshot,
@@ -99,7 +103,7 @@ def test_step_helper_float_fast_path_preserves_decimal_text_conversion() -> None
     assert _float_or_default("4.25") == pytest.approx(4.25)
 
 
-def test_seat_portfolio_env_net_fee_reward_subtracts_rate_only_fee() -> None:
+def test_seat_portfolio_env_net_fee_is_accounted_in_cash_and_not_double_subtracted() -> None:
     import numpy as np
 
     df = build_env_market_frame(close=np.full(60, 10.0))
@@ -118,10 +122,279 @@ def test_seat_portfolio_env_net_fee_reward_subtracts_rate_only_fee() -> None:
     assert len(trades) == 1
     executed_value = _as_float(trades[0].get("value") or 0.0)
     expected_fee = max(executed_value * 0.00018, 5.0)
+    shares = _as_float(trades[0].get("shares") or 0.0)
     assert str(step_info.get("fee_reward_model") or "") == "broker_min5_v1"
     assert abs(_as_float(step_info.get("estimated_fee_value") or 0.0) - expected_fee) < 1e-9
     assert abs(_as_float(step_info.get("estimated_fee_ratio") or 0.0) - (expected_fee / 10_000.0)) < 1e-12
-    assert abs(float(reward) - (-(expected_fee / 10_000.0))) < 1e-12
+    assert _as_float(step_info.get("fee_reward_penalty") or 0.0) == 0.0
+    assert env._balance == pytest.approx(10_000.0 - executed_value - expected_fee)
+    expected_nav = float(env._balance + shares * 10.0)
+    expected_reward = float(np.log(expected_nav / 10_000.0))
+    assert float(reward) == pytest.approx(expected_reward, abs=1e-12)
+    assert _as_float(step_info.get("market_return_reward") or 0.0) == pytest.approx(expected_reward, abs=1e-12)
+
+
+def test_seat_portfolio_env_trades_at_t_plus_1_open_and_marks_at_t_plus_1_close() -> None:
+    close = np.full(60, 10.0)
+    open_ = close.copy()
+    open_[20] = 12.0
+    env = build_single_symbol_env(
+        build_env_market_frame(close=close, open_=open_),
+        reward_mode="log_return_net_fee",
+        turnover_penalty_coef=0.0,
+        invalid_action_penalty=0.0,
+    )
+
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    _obs, reward, _terminated, _truncated, info = env.step(np.asarray([2], dtype=int))
+
+    trades = [trade for trade in _as_list(info.get("trades") or []) if isinstance(trade, dict) and trade.get("executed")]
+    assert len(trades) == 1
+    trade = trades[0]
+    assert _as_float(trade.get("price") or 0.0) == pytest.approx(12.0)
+    shares = _as_float(trade.get("shares") or 0.0)
+    fee = _as_float(trade.get("transaction_fee") or 0.0)
+    expected_nav = float(10_000.0 - shares * 12.0 - fee + shares * 10.0)
+    assert env._performance_history[-1] == pytest.approx(expected_nav)
+    assert float(reward) == pytest.approx(np.log(expected_nav / 10_000.0), abs=1e-12)
+
+
+def test_seat_portfolio_env_missing_t_plus_1_open_does_not_fake_close_execution() -> None:
+    close = np.full(60, 10.0)
+    open_ = close.copy()
+    open_[20] = np.nan
+    env = build_single_symbol_env(
+        build_env_market_frame(close=close, open_=open_),
+        reward_mode="log_return_net_fee",
+        turnover_penalty_coef=0.0,
+        invalid_action_penalty=0.0,
+    )
+
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    _obs, _reward, _terminated, _truncated, info = env.step(np.asarray([1], dtype=int))
+
+    executed = [trade for trade in _as_list(info.get("trades") or []) if isinstance(trade, dict) and trade.get("executed")]
+    assert executed == []
+    assert env._positions["000001.SZ"] == 0.0
+    assert env._balance == pytest.approx(10_000.0)
+
+
+def test_missing_t_plus_1_open_preserves_existing_position_and_records_sell_intent() -> None:
+    close = np.full(60, 10.0)
+    open_ = close.copy()
+    open_[20] = np.nan
+    env = build_single_symbol_env(
+        build_env_market_frame(close=close, open_=open_),
+        reward_mode="log_return_net_fee",
+        turnover_penalty_coef=0.0,
+        invalid_action_penalty=0.0,
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    env._balance = 9_000.0
+    env._positions["000001.SZ"] = 100.0
+    env._avg_costs["000001.SZ"] = 10.0
+    env._purchase_dates["000001.SZ"] = [(pd.Timestamp("2025-01-01"), 100.0)]
+
+    _obs, _reward, _terminated, _truncated, info = env.step(np.asarray([0], dtype=int))
+
+    sell_attempts = [
+        trade
+        for trade in _as_list(info.get("trades") or [])
+        if isinstance(trade, dict) and str(trade.get("action") or "") == "sell"
+    ]
+    assert len(sell_attempts) == 1
+    assert sell_attempts[0].get("executed") is False
+    assert str(sell_attempts[0].get("reason") or "") == "invalid_price"
+    assert env._positions["000001.SZ"] == pytest.approx(100.0)
+
+
+def test_new_position_requires_t_plus_1_close_for_causal_valuation() -> None:
+    close = np.full(60, 10.0)
+    close[20] = 0.0
+    env = build_single_symbol_env(
+        build_env_market_frame(close=close, open_=np.full(60, 10.0)),
+        reward_mode="log_return_net_fee",
+        turnover_penalty_coef=0.0,
+        invalid_action_penalty=0.0,
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+
+    with pytest.raises(RuntimeError, match="new_position_valuation_close_missing:000001.SZ"):
+        env.step(np.asarray([1], dtype=int))
+
+    assert env._balance == pytest.approx(10_000.0)
+    assert env._positions["000001.SZ"] == 0.0
+
+
+def test_t_plus_1_open_risk_uses_only_t_close_history_and_market_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    close = np.full(60, 10.0)
+    close[20] = 1.0
+    open_ = np.full(60, 9.0)
+    frame = build_env_market_frame(close=close, open_=open_)
+    frame["market_env_prob_trend_up"] = 0.0
+    frame["market_env_prob_trend_down"] = 0.0
+    frame.loc[19, "market_env_prob_trend_up"] = 0.9
+    frame.loc[20, "market_env_prob_trend_down"] = 0.9
+    seen: list[tuple[float, float, str]] = []
+
+    def _capture_policy_signal(**kwargs: object) -> dict[str, object]:
+        closes = kwargs.get("closes")
+        assert isinstance(closes, list)
+        seen.append(
+            (
+                _as_float(kwargs.get("current_price") or 0.0),
+                _as_float(closes[-1]),
+                str(kwargs.get("market_env") or ""),
+            )
+        )
+        return {"signal": "hold", "sell_fraction": 0.0}
+
+    monkeypatch.setattr(seat_env_mod, "_evaluate_trading_policy_stop_loss_signal", _capture_policy_signal)
+    env = build_single_symbol_env(
+        frame,
+        reward_mode="log_return_net_fee",
+        turnover_penalty_coef=0.0,
+        invalid_action_penalty=0.0,
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    env._balance = 9_000.0
+    env._positions["000001.SZ"] = 100.0
+    env._avg_costs["000001.SZ"] = 10.0
+    env._purchase_dates["000001.SZ"] = [(pd.Timestamp("2025-01-01"), 100.0)]
+
+    env.step(np.asarray([1], dtype=int))
+
+    assert seen
+    opening_risk_checks = [item for item in seen if item[0] == pytest.approx(9.0)]
+    assert opening_risk_checks
+    assert all(last_close == pytest.approx(10.0) for _current_price, last_close, _market_env in opening_risk_checks)
+    assert all(market_env == "trend_up" for _current_price, _last_close, market_env in opening_risk_checks)
+
+
+def test_missing_t_plus_1_close_keeps_existing_holding_at_last_known_close() -> None:
+    close = np.full(60, 10.0)
+    close[20] = 0.0
+    open_ = np.full(60, 10.0)
+    env = build_single_symbol_env(
+        build_env_market_frame(close=close, open_=open_),
+        reward_mode="log_return_net_fee",
+        turnover_penalty_coef=0.0,
+        invalid_action_penalty=0.0,
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    env._balance = 9_000.0
+    env._positions["000001.SZ"] = 100.0
+    env._avg_costs["000001.SZ"] = 10.0
+    env._purchase_dates["000001.SZ"] = [(pd.Timestamp("2025-01-01"), 100.0)]
+
+    _obs, _reward, _terminated, _truncated, _info = env.step(np.asarray([1], dtype=int))
+
+    assert env._performance_history[-1] == pytest.approx(10_000.0)
+    assert env._positions["000001.SZ"] == pytest.approx(100.0)
+
+
+def test_performance_metrics_include_initial_balance_anchor() -> None:
+    env = build_single_symbol_env(build_env_market_frame(close=np.full(60, 10.0)))
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    env._performance_history = [9_000.0]
+
+    metrics = env.get_performance_metrics()
+
+    assert _as_float(metrics.get("profitability") or 0.0) == pytest.approx(-0.10)
+    assert _as_float(metrics.get("max_drawdown") or 0.0) == pytest.approx(-0.10)
+    assert _as_float(metrics.get("positive_day_rate") or 0.0) == pytest.approx(0.0)
+
+
+def test_sell_execution_rounds_partial_exit_to_lot_and_allows_full_odd_lot_exit() -> None:
+    symbol = "000001.SZ"
+    env = build_single_symbol_env(
+        build_env_market_frame(close=np.full(60, 10.0), symbol=symbol),
+        symbol=symbol,
+        reward_mode="log_return_net_fee",
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": [symbol]})
+    trade_date = env._get_step_date(
+        env=env._get_or_create_symbol_env(symbol),
+        current_step=0,
+        for_trade=True,
+    )
+    assert trade_date is not None
+    env._balance = 0.0
+    env._positions[symbol] = 137.0
+    env._avg_costs[symbol] = 9.98
+    env._purchase_dates[symbol] = [(pd.Timestamp("2025-01-01"), 137.0)]
+    trades: list[dict[str, object]] = []
+
+    execute_sell_requests(
+        env=env,
+        sell_requests_sorted=[
+            {
+                "symbol": symbol,
+                "current_price": 10.0,
+                "shares": 137.0,
+                "sellable_shares": 137.0,
+                "trade_value": 375.0,
+                "current_date": pd.Timestamp(trade_date),
+                "target_position_ratio": 0.5,
+            }
+        ],
+        trades=trades,
+        turnover_value=0.0,
+        lot_size=100,
+    )
+    assert env._positions[symbol] == pytest.approx(137.0)
+    assert str(trades[-1].get("reason") or "") == "sell_lot_size_blocked"
+
+    execute_sell_requests(
+        env=env,
+        sell_requests_sorted=[
+            {
+                "symbol": symbol,
+                "current_price": 10.0,
+                "shares": 137.0,
+                "sellable_shares": 137.0,
+                "trade_value": 1_370.0,
+                "current_date": pd.Timestamp(trade_date),
+                "target_position_ratio": 0.0,
+                "signal": "rebalance",
+            }
+        ],
+        trades=trades,
+        turnover_value=0.0,
+        lot_size=100,
+    )
+    assert env._positions[symbol] == 0.0
+    assert _as_float(trades[-1].get("shares") or 0.0) == pytest.approx(137.0)
+    assert _as_float(trades[-1].get("realized_pnl_ratio") or 0.0) < 0.0
+    sell_summary = env._build_sell_execution_summary()
+    assert _as_float(sell_summary.get("trade_win_rate") or 0.0) == 0.0
+
+
+def test_seat_portfolio_env_sell_proceeds_are_net_of_broker_fee() -> None:
+    symbol = "600000.SH"
+    env = build_single_symbol_env(
+        build_env_market_frame(close=np.full(60, 10.0), symbol=symbol),
+        symbol=symbol,
+        reward_mode="log_return_net_fee",
+        turnover_penalty_coef=0.0,
+        invalid_action_penalty=0.0,
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": [symbol]})
+    env._balance = 9_000.0
+    env._positions[symbol] = 100.0
+    env._avg_costs[symbol] = 10.0
+    env._purchase_dates[symbol] = [(pd.Timestamp("2025-01-01"), 100.0)]
+
+    _obs, reward, _terminated, _truncated, info = env.step(np.asarray([0], dtype=int))
+
+    trades = [trade for trade in _as_list(info.get("trades") or []) if isinstance(trade, dict) and trade.get("executed")]
+    assert len(trades) == 1
+    fee = _as_float(trades[0].get("transaction_fee") or 0.0)
+    assert fee == pytest.approx(6.02)
+    assert env._balance == pytest.approx(9_993.98)
+    assert float(reward) == pytest.approx(np.log(9_993.98 / 10_000.0), abs=1e-12)
 
 
 def test_seat_portfolio_env_log_return_reward_is_zero_when_value_unchanged() -> None:
@@ -140,6 +413,27 @@ def test_seat_portfolio_env_log_return_reward_is_zero_when_value_unchanged() -> 
     assert _as_int(info.get("invalid_action_count") or 0) == 0
     assert abs(_as_float(info.get("turnover_value") or 0.0)) < 1e-12
     assert abs(float(reward)) < 1e-12
+
+
+def test_step_reward_does_not_change_when_prices_diverge_after_t_plus_1() -> None:
+    shared = np.full(60, 10.0)
+    divergent = shared.copy()
+    divergent[22:] = 99.0
+    rewards: list[float] = []
+    next_observations: list[np.ndarray] = []
+
+    for close in (shared, divergent):
+        env = build_single_symbol_env(
+            build_env_market_frame(close=close),
+            reward_mode="log_return",
+        )
+        env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+        next_obs, reward, _terminated, _truncated, _info = env.step(np.asarray([1], dtype=int))
+        rewards.append(float(reward))
+        next_observations.append(np.asarray(next_obs, dtype=float))
+
+    assert rewards[0] == pytest.approx(rewards[1], abs=1e-12)
+    np.testing.assert_allclose(next_observations[0], next_observations[1], atol=0.0, rtol=0.0)
 
 
 def test_learning_env_forces_minimal_step_info_without_exposing_a_schedule_switch() -> None:
@@ -334,830 +628,10 @@ def test_seat_portfolio_env_applies_light_holding_count_penalty_and_records_summ
         - _as_float(step_info.get("turnover_reward_penalty") or 0.0)
         - _as_float(step_info.get("invalid_action_reward_penalty") or 0.0)
         + _as_float(step_info.get("risk_pressure_reward_adjustment") or 0.0)
-        + _as_float(step_info.get("reward_candidate_reward_adjustment") or 0.0)
         - _as_float(step_info.get("holding_count_penalty") or 0.0)
     )
     assert abs(float(reward) - reconstructed_reward) < 1e-12
     assert float(reward) < 0.0
-
-
-def test_seat_portfolio_env_reports_reward_candidate_shaping_details() -> None:
-    import numpy as np
-
-    df = build_env_market_frame(close=np.asarray([10.0] * 25 + [10.8] * 10 + [11.2] * 10 + [10.9] * 35, dtype=float))
-    env = build_single_symbol_env(
-        df,
-        trader_id="opportunistic_rl_trainer",
-        reward_mode="log_return",
-        reward_shaping_config={
-            "enabled": True,
-            "pack_id": "opportunistic_reward_regression_v1",
-            "multi_horizon_return_weights": {"h5": 0.4, "h10": 0.45, "h20": 0.15},
-            "retrace_penalty_coef": 0.35,
-            "extension_gate": {
-                "min_unrealized_pnl_ratio": 0.0,
-                "min_take_profit_progress_ratio": 0.0,
-                "max_retrace_from_peak_ratio": 1.0,
-                "bonus": 0.01,
-            },
-            "early_peak_decay_guard": {
-                "min_peak_pnl_ratio": 0.0,
-                "min_drawdown_from_peak_ratio": 0.0,
-                "penalty": 0.0,
-            },
-        },
-    )
-
-    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
-    _obs1, _reward1, _terminated1, _truncated1, _info1 = env.step(np.asarray([1], dtype=int))
-    _obs2, reward2, _terminated2, _truncated2, info2 = env.step(np.asarray([1], dtype=int))
-
-    shaping = _as_dict(info2.get("reward_candidate_shaping") or {})
-    components = _as_dict(shaping.get("components") or {})
-    assert bool(shaping.get("enabled")) is True
-    assert str(shaping.get("pack_id") or "") == "opportunistic_reward_regression_v1"
-    assert _as_float(info2.get("reward_candidate_reward_adjustment") or 0.0) != 0.0
-    assert _as_float(components.get("multi_horizon_return") or 0.0) != 0.0
-    horizon_sum = sum(
-        _as_float(components.get(key) or 0.0)
-        for key in ("multi_horizon_return_h5", "multi_horizon_return_h10", "multi_horizon_return_h20", "multi_horizon_return_h60")
-    )
-    assert abs(_as_float(components.get("multi_horizon_return") or 0.0) - horizon_sum) < 1e-12
-    per_symbol = _as_dict(_as_list(shaping.get("per_symbol") or [])[0])
-    assert per_symbol["slot_action_kind"] in {"buy", "hold"}
-    assert "current_pnl_ratio" in per_symbol
-    assert "take_profit_progress_ratio" in per_symbol
-    assert float(reward2) != 0.0
-
-
-def test_reward_candidate_strict_peak_maturity_skips_incomplete_weighted_horizons() -> None:
-    def _lookup_future_price_fn(
-        *, symbol: str, current_step: int, horizon_days: int
-    ) -> float | None:
-        del symbol, current_step
-        return {5: 12.0, 10: 11.0}.get(horizon_days)
-
-    views = [
-        {
-            "symbol": "000001.SZ",
-            "shares": 100.0,
-            "current_price": 10.0,
-            "pnl_ratio": 0.10,
-            "take_profit_progress_ratio": 0.5,
-        }
-    ]
-    base_config = {
-        "enabled": True,
-        "multi_horizon_return_weights": {"h5": 0.25, "h10": 0.60, "h20": 0.15},
-        "retrace_penalty_coef": 0.34,
-        "extension_gate": {
-            "min_unrealized_pnl_ratio": 0.0,
-            "min_take_profit_progress_ratio": 0.0,
-            "max_retrace_from_peak_ratio": 1.0,
-            "bonus": 0.01,
-        },
-    }
-    legacy = build_reward_candidate_shaping(
-        reward_shaping_config=base_config,
-        current_step=0,
-        symbol_views=views,
-        lookup_future_price_fn=_lookup_future_price_fn,
-    )
-    strict_config = dict(base_config)
-    strict_config["future_peak_maturity_mode"] = "strict_weighted_horizons_v1"
-    strict = build_reward_candidate_shaping(
-        reward_shaping_config=strict_config,
-        current_step=0,
-        symbol_views=views,
-        lookup_future_price_fn=_lookup_future_price_fn,
-    )
-
-    legacy_row = _as_dict(_as_list(legacy["per_symbol"])[0])
-    strict_row = _as_dict(_as_list(strict["per_symbol"])[0])
-    assert legacy_row["peak_retrace_maturity_status"] == "mature"
-    assert _as_float(legacy_row["retrace_penalty"]) > 0.0
-    assert strict_row["peak_retrace_maturity_status"] == "insufficient_future_horizon"
-    assert strict_row["peak_retrace_missing_horizons"] == ["h20"]
-    assert _as_float(strict_row["retrace_penalty"]) == 0.0
-    assert _as_float(strict_row["extension_bonus"]) == 0.0
-
-
-def test_eval_reward_decomposition_reports_early_peak_event_facts() -> None:
-    from zservices.training.rl_training_runtime_eval import (
-        _build_eval_reward_step_decomposition,
-        _build_eval_reward_step_state,
-        _record_eval_reward_step_decomposition,
-    )
-
-    state = _build_eval_reward_step_state()
-    _record_eval_reward_step_decomposition(
-        reward_step_state=state,
-        info={
-            "market_return_reward": 0.001,
-            "fee_reward_penalty": 0.0,
-            "turnover_reward_penalty": 0.0,
-            "invalid_action_reward_penalty": 0.0,
-            "risk_pressure_reward_adjustment": 0.0,
-            "reward_candidate_reward_adjustment": -0.02,
-            "holding_count_penalty": 0.0,
-            "reward_candidate_shaping": {
-                "components": {"early_peak_decay_penalty": 0.01},
-                "per_symbol": [
-                    {
-                        "slot_action_kind": "hold",
-                        "current_pnl_ratio": 0.03,
-                        "early_peak_decay_penalty": 0.02,
-                    },
-                    {
-                        "slot_action_kind": "sell",
-                        "current_pnl_ratio": -0.01,
-                        "early_peak_decay_penalty": 0.02,
-                    },
-                    {
-                        "slot_action_kind": "hold",
-                        "current_pnl_ratio": 0.0,
-                        "early_peak_decay_penalty": 0.0,
-                    },
-                ],
-            },
-        },
-        reward_value=-0.019,
-    )
-
-    out = _build_eval_reward_step_decomposition(state)
-    events = _as_dict(out.get("reward_candidate_event_diagnostics") or {})
-    assert events["status"] == "ready"
-    assert events["active_symbol_observation_count"] == 3
-    assert events["early_peak_decay_trigger_count"] == 2
-    assert abs(_as_float(events["early_peak_decay_trigger_rate"]) - (2.0 / 3.0)) < 1e-12
-    assert abs(_as_float(events["early_peak_decay_trigger_current_pnl_mean"]) - 0.01) < 1e-12
-    assert events["early_peak_decay_trigger_current_pnl_positive_count"] == 1
-    assert events["early_peak_decay_trigger_current_pnl_negative_count"] == 1
-    assert events["early_peak_decay_trigger_current_pnl_flat_count"] == 0
-    assert events["early_peak_decay_trigger_action_kind_counts"] == {
-        "hold": 1,
-        "sell": 1,
-    }
-
-
-def test_seat_portfolio_env_switches_new_entry_to_default_horizon_profile() -> None:
-    import numpy as np
-
-    df = build_env_market_frame(
-        close=np.asarray([10.0] * 25 + [10.5] * 5 + [11.0] * 15 + [11.5] * 40, dtype=float)
-    )
-    env = build_single_symbol_env(
-        df,
-        trader_id="trend_rl_trainer",
-        reward_mode="log_return",
-        reward_shaping_config={
-            "enabled": True,
-            "pack_id": "trend_entry_horizon_split_candidate_v1",
-            "multi_horizon_return_weights": {"h20": 1.0},
-            "new_entry_horizon_weights": {"h5": 1.0},
-            "retrace_penalty_coef": 0.0,
-        },
-    )
-
-    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
-    _obs1, _reward1, _terminated1, _truncated1, info1 = env.step(
-        np.asarray([1], dtype=int)
-    )
-    _obs2, _reward2, _terminated2, _truncated2, info2 = env.step(
-        np.asarray([1], dtype=int)
-    )
-
-    first_symbol = _as_dict(
-        _as_list(_as_dict(info1.get("reward_candidate_shaping") or {}).get("per_symbol") or [])[0]
-    )
-    second_symbol = _as_dict(
-        _as_list(_as_dict(info2.get("reward_candidate_shaping") or {}).get("per_symbol") or [])[0]
-    )
-    assert first_symbol["symbol"] == "000001.SZ"
-    assert first_symbol["horizon_profile"] == "new_entry"
-    assert first_symbol["horizon_weights"] == {
-        "h5": 1.0,
-        "h10": 0.0,
-        "h20": 0.0,
-        "h60": 0.0,
-    }
-    assert second_symbol["horizon_profile"] == "default"
-    assert second_symbol["horizon_weights"] == {
-        "h5": 0.0,
-        "h10": 0.0,
-        "h20": 1.0,
-        "h60": 0.0,
-    }
-
-
-def test_seat_portfolio_env_reward_candidate_shaping_supports_h60_and_false_reversal_penalty() -> None:
-    import numpy as np
-
-    df = build_env_market_frame(close=np.asarray([10.0] * 25 + [13.0] * 20 + [11.5] * 75, dtype=float))
-    env = build_single_symbol_env(
-        df,
-        trader_id="explorer_rl_trainer",
-        reward_mode="log_return",
-        reward_shaping_config={
-            "enabled": True,
-            "pack_id": "explorer_reward_regression_v1",
-            "multi_horizon_return_weights": {"h5": 0.0, "h10": 0.0, "h20": 0.0, "h60": 1.0},
-            "retrace_penalty_coef": 0.0,
-            "extension_gate": {
-                "min_unrealized_pnl_ratio": 0.0,
-                "min_take_profit_progress_ratio": 2.0,
-                "max_retrace_from_peak_ratio": 0.0,
-                "bonus": 0.0,
-            },
-            "false_repair_penalty": {
-                "min_peak_pnl_ratio": 0.05,
-                "decay_confirm_window": "short",
-                "penalty": 0.02,
-            },
-        },
-    )
-
-    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
-    _obs1, _reward1, _terminated1, _truncated1, _info1 = env.step(np.asarray([1], dtype=int))
-    _obs2, reward2, _terminated2, _truncated2, info2 = env.step(np.asarray([1], dtype=int))
-
-    shaping = _as_dict(info2.get("reward_candidate_shaping") or {})
-    components = _as_dict(shaping.get("components") or {})
-    per_symbol = _as_list(shaping.get("per_symbol") or [])
-    assert bool(shaping.get("enabled")) is True
-    assert str(shaping.get("pack_id") or "") == "explorer_reward_regression_v1"
-    assert _as_float(components.get("multi_horizon_return") or 0.0) > 0.0
-    assert _as_float(components.get("false_reversal_penalty") or 0.0) > 0.0
-    assert len(per_symbol) == 1
-    symbol_summary = _as_dict(per_symbol[0])
-    assert _as_float(symbol_summary.get("ret60") or 0.0) > 0.0
-    assert _as_float(symbol_summary.get("false_reversal_penalty") or 0.0) > 0.0
-    assert _as_float(info2.get("reward_candidate_reward_adjustment") or 0.0) > 0.0
-    assert float(reward2) != 0.0
-
-
-def test_reward_candidate_nonrisk_reduce_continuity_penalty_preserves_default_and_exempts_stop_loss() -> None:
-    def _lookup_future_price_fn(*, symbol: str, current_step: int, horizon_days: int) -> float | None:
-        del symbol, current_step, horizon_days
-        return None
-
-    common = {"enabled": True, "multi_horizon_return_weights": {}}
-    plans = [
-        {
-            "current_position_ratio": 0.60,
-            "target_position_ratio": 0.20,
-            "signal": "hold",
-        }
-    ]
-    default_out = build_reward_candidate_shaping(
-        reward_shaping_config=common,
-        current_step=1,
-        symbol_views=[],
-        slot_action_plans=plans,
-        lookup_future_price_fn=_lookup_future_price_fn,
-    )
-    default_summary = _as_dict(default_out.get("nonrisk_reduce_continuity") or {})
-    assert bool(default_summary.get("enabled")) is False
-    assert _as_float(default_out.get("reward_adjustment") or 0.0) == 0.0
-
-    candidate_config = {
-        **common,
-        "nonrisk_reduce_continuity_penalty": {"coef": 0.004, "free_delta": 0.15},
-    }
-    candidate_out = build_reward_candidate_shaping(
-        reward_shaping_config=candidate_config,
-        current_step=1,
-        symbol_views=[],
-        slot_action_plans=plans,
-        lookup_future_price_fn=_lookup_future_price_fn,
-    )
-    candidate_components = _as_dict(candidate_out.get("components") or {})
-    candidate_summary = _as_dict(candidate_out.get("nonrisk_reduce_continuity") or {})
-    assert _as_int(candidate_summary.get("qualifying_position_count") or 0) == 1
-    assert _as_float(candidate_components.get("nonrisk_reduce_continuity_penalty") or 0.0) == pytest.approx(
-        0.001
-    )
-    assert _as_float(candidate_out.get("reward_adjustment") or 0.0) == pytest.approx(-0.001)
-
-    stop_loss_out = build_reward_candidate_shaping(
-        reward_shaping_config=candidate_config,
-        current_step=1,
-        symbol_views=[],
-        slot_action_plans=[{**plans[0], "signal": "stop_loss"}],
-        lookup_future_price_fn=_lookup_future_price_fn,
-    )
-    stop_loss_summary = _as_dict(stop_loss_out.get("nonrisk_reduce_continuity") or {})
-    assert _as_int(stop_loss_summary.get("qualifying_position_count") or 0) == 0
-    assert _as_float(stop_loss_out.get("reward_adjustment") or 0.0) == 0.0
-
-    small_reduce_out = build_reward_candidate_shaping(
-        reward_shaping_config=candidate_config,
-        current_step=1,
-        symbol_views=[],
-        slot_action_plans=[
-            {
-                "current_position_ratio": 0.60,
-                "target_position_ratio": 0.50,
-                "signal": "hold",
-            }
-        ],
-        lookup_future_price_fn=_lookup_future_price_fn,
-    )
-    small_reduce_summary = _as_dict(small_reduce_out.get("nonrisk_reduce_continuity") or {})
-    assert _as_int(small_reduce_summary.get("qualifying_position_count") or 0) == 0
-    assert _as_float(small_reduce_out.get("reward_adjustment") or 0.0) == 0.0
-
-
-def test_reward_candidate_position_weighted_multi_horizon_return_preserves_default_and_scales_by_value() -> None:
-    future_h5 = {"A": 110.0, "B": 90.0}
-
-    def _lookup_future_price_fn(*, symbol: str, current_step: int, horizon_days: int) -> float | None:
-        del current_step
-        return future_h5.get(symbol) if horizon_days == 5 else None
-
-    views = [
-        {"symbol": "A", "shares": 1.0, "current_price": 100.0},
-        {"symbol": "B", "shares": 9.0, "current_price": 100.0},
-    ]
-    common = {
-        "enabled": True,
-        "multi_horizon_return_weights": {"h5": 1.0},
-        "retrace_penalty_coef": 0.0,
-    }
-    default_out = build_reward_candidate_shaping(
-        reward_shaping_config=common,
-        current_step=1,
-        symbol_views=views,
-        lookup_future_price_fn=_lookup_future_price_fn,
-    )
-    explicit_equal_out = build_reward_candidate_shaping(
-        reward_shaping_config={**common, "multi_horizon_return_aggregation": "equal_active_v1"},
-        current_step=1,
-        symbol_views=views,
-        lookup_future_price_fn=_lookup_future_price_fn,
-    )
-    position_weighted_out = build_reward_candidate_shaping(
-        reward_shaping_config={**common, "multi_horizon_return_aggregation": "position_weighted_v1"},
-        current_step=1,
-        symbol_views=views,
-        lookup_future_price_fn=_lookup_future_price_fn,
-    )
-
-    assert _as_float(default_out["reward_adjustment"]) == pytest.approx(0.0)
-    assert default_out == explicit_equal_out
-    assert _as_float(position_weighted_out["reward_adjustment"]) == pytest.approx(-0.08)
-
-
-def test_reward_candidate_strict_horizon_maturity_renormalizes_only_available_labels() -> None:
-    future_prices = {
-        ("A", 5): 110.0,
-        ("A", 10): 120.0,
-    }
-
-    def _lookup_future_price_fn(*, symbol: str, current_step: int, horizon_days: int) -> float | None:
-        del current_step
-        return future_prices.get((symbol, horizon_days))
-
-    out = build_reward_candidate_shaping(
-        reward_shaping_config={
-            "enabled": True,
-            "future_horizon_maturity_mode": "strict_available_renormalized_v1",
-            "multi_horizon_return_weights": {
-                "h5": 0.05,
-                "h10": 0.20,
-                "h20": 0.45,
-                "h60": 0.30,
-            },
-            "retrace_penalty_coef": 0.0,
-        },
-        current_step=1,
-        symbol_views=[{"symbol": "A", "shares": 1.0, "current_price": 100.0}],
-        lookup_future_price_fn=_lookup_future_price_fn,
-    )
-
-    assert _as_float(out["reward_adjustment"]) == pytest.approx(0.18)
-    symbol_summary = _as_dict(_as_list(out.get("per_symbol") or [])[0])
-    assert symbol_summary["missing_horizons"] == ["h20", "h60"]
-    assert symbol_summary["effective_horizon_weights"] == {
-        "h5": pytest.approx(0.2),
-        "h10": pytest.approx(0.8),
-        "h20": 0.0,
-        "h60": 0.0,
-    }
-
-
-def test_reward_candidate_strict_horizon_maturity_returns_zero_when_no_label_is_mature() -> None:
-    def _lookup_future_price_fn(
-        *,
-        symbol: str,
-        current_step: int,
-        horizon_days: int,
-    ) -> float | None:
-        del symbol, current_step, horizon_days
-        return None
-
-    out = build_reward_candidate_shaping(
-        reward_shaping_config={
-            "enabled": True,
-            "future_horizon_maturity_mode": "strict_available_renormalized_v1",
-            "multi_horizon_return_weights": {
-                "h5": 0.05,
-                "h10": 0.35,
-                "h20": 0.50,
-                "h60": 0.10,
-            },
-            "retrace_penalty_coef": 0.0,
-        },
-        current_step=1,
-        symbol_views=[{"symbol": "A", "shares": 1.0, "current_price": 100.0}],
-        lookup_future_price_fn=_lookup_future_price_fn,
-    )
-
-    assert _as_float(out["reward_adjustment"]) == pytest.approx(0.0)
-    symbol_summary = _as_dict(_as_list(out.get("per_symbol") or [])[0])
-    assert symbol_summary["missing_horizons"] == ["h5", "h10", "h20", "h60"]
-    assert symbol_summary["effective_horizon_weights"] == {
-        "h5": 0.0,
-        "h10": 0.0,
-        "h20": 0.0,
-        "h60": 0.0,
-    }
-
-
-def test_seat_portfolio_env_strict_horizon_maturity_does_not_clamp_to_terminal_price(
-) -> None:
-    import numpy as np
-
-    df = build_env_market_frame(close=np.asarray([10.0] * 29 + [20.0], dtype=float))
-    env = build_single_symbol_env(
-        df,
-        trader_id="trend_rl_trainer",
-        reward_mode="log_return",
-        reward_shaping_config={
-            "enabled": True,
-            "future_horizon_maturity_mode": "strict_available_renormalized_v1",
-            "multi_horizon_return_weights": {"h5": 0.5, "h10": 0.5},
-            "retrace_penalty_coef": 0.0,
-        },
-    )
-
-    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
-    assert env._lookup_future_price(  # noqa: SLF001
-        symbol="000001.SZ",
-        current_step=5,
-        horizon_days=5,
-    ) is None
-
-
-def test_reward_candidate_uses_short_horizon_only_for_aligned_new_entries() -> None:
-    future_prices = {
-        ("A", 5): 110.0,
-        ("A", 20): 140.0,
-        ("B", 5): 90.0,
-        ("B", 20): 120.0,
-    }
-
-    def _lookup_future_price_fn(*, symbol: str, current_step: int, horizon_days: int) -> float | None:
-        del current_step
-        return future_prices.get((symbol, horizon_days))
-
-    config = {
-        "enabled": True,
-        "multi_horizon_return_weights": {"h20": 1.0},
-        "new_entry_horizon_weights": {"h5": 1.0},
-        "retrace_penalty_coef": 0.0,
-    }
-    views = [
-        {"symbol": "A", "shares": 1.0, "current_price": 100.0},
-        {"symbol": "B", "shares": 1.0, "current_price": 100.0},
-    ]
-    plans = [
-        {
-            "symbol": "A",
-            "current_position_ratio": 0.0,
-            "target_position_ratio": 0.2,
-        },
-        {
-            "symbol": "B",
-            "current_position_ratio": 0.2,
-            "target_position_ratio": 0.2,
-        },
-    ]
-
-    out = build_reward_candidate_shaping(
-        reward_shaping_config=config,
-        current_step=1,
-        symbol_views=views,
-        slot_action_plans=plans,
-        lookup_future_price_fn=_lookup_future_price_fn,
-    )
-
-    assert _as_float(out["reward_adjustment"]) == pytest.approx(0.15)
-    per_symbol = {
-        str(item.get("symbol")): _as_dict(item)
-        for item in _as_list(out.get("per_symbol") or [])
-        if isinstance(item, dict)
-    }
-    assert per_symbol["A"]["horizon_profile"] == "new_entry"
-    assert per_symbol["A"]["horizon_weights"] == {
-        "h5": 1.0,
-        "h10": 0.0,
-        "h20": 0.0,
-        "h60": 0.0,
-    }
-    assert per_symbol["B"]["horizon_profile"] == "default"
-    assert per_symbol["B"]["horizon_weights"] == {
-        "h5": 0.0,
-        "h10": 0.0,
-        "h20": 1.0,
-        "h60": 0.0,
-    }
-
-
-def test_reward_candidate_new_entry_horizon_falls_back_when_symbol_cannot_align() -> None:
-    def _lookup_future_price_fn(*, symbol: str, current_step: int, horizon_days: int) -> float | None:
-        del symbol, current_step
-        return 110.0 if horizon_days == 5 else 120.0 if horizon_days == 20 else None
-
-    common = {
-        "enabled": True,
-        "multi_horizon_return_weights": {"h20": 1.0},
-        "retrace_penalty_coef": 0.0,
-    }
-    views = [{"symbol": "A", "shares": 1.0, "current_price": 100.0}]
-    baseline = build_reward_candidate_shaping(
-        reward_shaping_config=common,
-        current_step=1,
-        symbol_views=views,
-        lookup_future_price_fn=_lookup_future_price_fn,
-    )
-    unaligned = build_reward_candidate_shaping(
-        reward_shaping_config={**common, "new_entry_horizon_weights": {"h5": 1.0}},
-        current_step=1,
-        symbol_views=views,
-        slot_action_plans=[
-            {
-                "current_position_ratio": 0.0,
-                "target_position_ratio": 0.2,
-            }
-        ],
-        lookup_future_price_fn=_lookup_future_price_fn,
-    )
-
-    assert _as_float(unaligned["reward_adjustment"]) == pytest.approx(
-        _as_float(baseline["reward_adjustment"])
-    )
-    symbol_summary = _as_dict(_as_list(unaligned.get("per_symbol") or [])[0])
-    assert symbol_summary["horizon_profile"] == "default"
-
-
-def test_reward_candidate_position_weighted_multi_horizon_return_handles_equal_values_cash_and_bad_mode() -> None:
-    def _lookup_future_price_fn(*, symbol: str, current_step: int, horizon_days: int) -> float | None:
-        del current_step
-        if horizon_days != 5:
-            return None
-        return {"A": 110.0, "B": 45.0}.get(symbol)
-
-    common = {
-        "enabled": True,
-        "multi_horizon_return_weights": {"h5": 1.0},
-        "retrace_penalty_coef": 0.0,
-    }
-    equal_value_views = [
-        {"symbol": "A", "shares": 1.0, "current_price": 100.0},
-        {"symbol": "B", "shares": 2.0, "current_price": 50.0},
-    ]
-    equal_out = build_reward_candidate_shaping(
-        reward_shaping_config={**common, "multi_horizon_return_aggregation": "equal_active_v1"},
-        current_step=1,
-        symbol_views=equal_value_views,
-        lookup_future_price_fn=_lookup_future_price_fn,
-    )
-    weighted_out = build_reward_candidate_shaping(
-        reward_shaping_config={**common, "multi_horizon_return_aggregation": "position_weighted_v1"},
-        current_step=1,
-        symbol_views=equal_value_views,
-        lookup_future_price_fn=_lookup_future_price_fn,
-    )
-    cash_out = build_reward_candidate_shaping(
-        reward_shaping_config={**common, "multi_horizon_return_aggregation": "position_weighted_v1"},
-        current_step=1,
-        symbol_views=[{"symbol": "A", "shares": 0.0, "current_price": 100.0}],
-        lookup_future_price_fn=_lookup_future_price_fn,
-    )
-
-    assert weighted_out == equal_out
-    assert _as_float(cash_out["reward_adjustment"]) == 0.0
-    with pytest.raises(ValueError, match="unsupported_multi_horizon_return_aggregation"):
-        build_reward_candidate_shaping(
-            reward_shaping_config={**common, "multi_horizon_return_aggregation": "unknown"},
-            current_step=1,
-            symbol_views=equal_value_views,
-            lookup_future_price_fn=_lookup_future_price_fn,
-        )
-
-
-def test_reward_candidate_portfolio_exposure_weighted_return_scales_by_account_exposure() -> None:
-    def _lookup_future_price_fn(*, symbol: str, current_step: int, horizon_days: int) -> float | None:
-        del current_step
-        if horizon_days != 5:
-            return None
-        return {"A": 110.0, "B": 90.0}.get(symbol)
-
-    common = {
-        "enabled": True,
-        "multi_horizon_return_weights": {"h5": 1.0},
-        "retrace_penalty_coef": 0.0,
-    }
-    views = [
-        {
-            "symbol": "A",
-            "shares": 1.0,
-            "current_price": 100.0,
-            "total_portfolio_value": 10000.0,
-        },
-        {
-            "symbol": "B",
-            "shares": 9.0,
-            "current_price": 100.0,
-            "total_portfolio_value": 10000.0,
-        },
-    ]
-
-    out = build_reward_candidate_shaping(
-        reward_shaping_config={
-            **common,
-            "multi_horizon_return_aggregation": "portfolio_exposure_weighted_v1",
-        },
-        current_step=1,
-        symbol_views=views,
-        lookup_future_price_fn=_lookup_future_price_fn,
-    )
-
-    assert _as_float(out["reward_adjustment"]) == pytest.approx(-0.008)
-
-
-def test_reward_candidate_portfolio_exposure_weighted_return_rejects_missing_account_value() -> None:
-    with pytest.raises(
-        ValueError,
-        match="portfolio_exposure_weighted_v1_requires_positive_total_portfolio_value",
-    ):
-        build_reward_candidate_shaping(
-            reward_shaping_config={
-                "enabled": True,
-                "multi_horizon_return_weights": {"h5": 1.0},
-                "multi_horizon_return_aggregation": "portfolio_exposure_weighted_v1",
-            },
-            current_step=1,
-            symbol_views=[{"symbol": "A", "shares": 1.0, "current_price": 100.0}],
-            lookup_future_price_fn=lambda **_kwargs: 110.0,
-        )
-
-
-def test_reward_candidate_portfolio_exposure_weighted_return_all_cash_is_zero() -> None:
-    out = build_reward_candidate_shaping(
-        reward_shaping_config={
-            "enabled": True,
-            "multi_horizon_return_weights": {"h5": 1.0},
-            "multi_horizon_return_aggregation": "portfolio_exposure_weighted_v1",
-        },
-        current_step=1,
-        symbol_views=[
-            {
-                "symbol": "A",
-                "shares": 0.0,
-                "current_price": 100.0,
-                "total_portfolio_value": 10_000.0,
-            }
-        ],
-        lookup_future_price_fn=lambda **_kwargs: 110.0,
-    )
-
-    assert _as_float(out["reward_adjustment"]) == 0.0
-    assert _as_int(out["active_symbol_count"]) == 0
-
-
-def test_reward_candidate_cross_sectional_excess_rewards_relative_winner() -> None:
-    def _lookup_future_price_fn(*, symbol: str, current_step: int, horizon_days: int) -> float | None:
-        del current_step
-        if horizon_days != 5:
-            return None
-        return {"A": 110.0, "B": 90.0}.get(symbol)
-
-    common = {
-        "enabled": True,
-        "multi_horizon_return_weights": {"h5": 1.0},
-        "multi_horizon_return_aggregation": "portfolio_exposure_weighted_cross_sectional_v1",
-        "future_horizon_maturity_mode": "strict_available_renormalized_v1",
-        "retrace_penalty_coef": 0.0,
-    }
-    slot_plans = [
-        {"symbol": "A", "current_price": 100.0},
-        {"symbol": "B", "current_price": 100.0},
-    ]
-    winner = build_reward_candidate_shaping(
-        reward_shaping_config=common,
-        current_step=1,
-        symbol_views=[
-            {
-                "symbol": "A",
-                "shares": 10.0,
-                "current_price": 100.0,
-                "total_portfolio_value": 10_000.0,
-            }
-        ],
-        slot_action_plans=slot_plans,
-        lookup_future_price_fn=_lookup_future_price_fn,
-    )
-    loser = build_reward_candidate_shaping(
-        reward_shaping_config=common,
-        current_step=1,
-        symbol_views=[
-            {
-                "symbol": "B",
-                "shares": 10.0,
-                "current_price": 100.0,
-                "total_portfolio_value": 10_000.0,
-            }
-        ],
-        slot_action_plans=slot_plans,
-        lookup_future_price_fn=_lookup_future_price_fn,
-    )
-
-    assert _as_float(winner["cross_sectional_reference_return"]) == pytest.approx(0.0)
-    assert _as_float(winner["reward_adjustment"]) == pytest.approx(0.01)
-    assert _as_float(loser["reward_adjustment"]) == pytest.approx(-0.01)
-
-
-def test_reward_candidate_cross_sectional_excess_all_cash_is_zero() -> None:
-    out = build_reward_candidate_shaping(
-        reward_shaping_config={
-            "enabled": True,
-            "multi_horizon_return_weights": {"h5": 1.0},
-            "multi_horizon_return_aggregation": (
-                "portfolio_exposure_weighted_cross_sectional_v1"
-            ),
-            "future_horizon_maturity_mode": "strict_available_renormalized_v1",
-        },
-        current_step=1,
-        symbol_views=[],
-        slot_action_plans=[{"symbol": "A", "current_price": 100.0}],
-        lookup_future_price_fn=lambda **_kwargs: 110.0,
-    )
-
-    assert _as_float(out["reward_adjustment"]) == 0.0
-    assert _as_int(out["active_symbol_count"]) == 0
-    assert _as_int(out["cross_sectional_reference_count"]) == 1
-
-
-def test_reward_candidate_cross_sectional_excess_immature_tail_is_zero() -> None:
-    out = build_reward_candidate_shaping(
-        reward_shaping_config={
-            "enabled": True,
-            "multi_horizon_return_weights": {"h5": 1.0},
-            "multi_horizon_return_aggregation": (
-                "portfolio_exposure_weighted_cross_sectional_v1"
-            ),
-            "future_horizon_maturity_mode": "strict_available_renormalized_v1",
-        },
-        current_step=1,
-        symbol_views=[
-            {
-                "symbol": "A",
-                "shares": 10.0,
-                "current_price": 100.0,
-                "total_portfolio_value": 10_000.0,
-            }
-        ],
-        slot_action_plans=[{"symbol": "A", "current_price": 100.0}],
-        lookup_future_price_fn=lambda **_kwargs: None,
-    )
-
-    assert _as_float(out["reward_adjustment"]) == 0.0
-    assert _as_int(out["active_symbol_count"]) == 1
-    assert _as_int(out["cross_sectional_reference_count"]) == 0
-
-
-def test_reward_candidate_cross_sectional_excess_rejects_missing_slot_prices() -> None:
-    with pytest.raises(
-        ValueError,
-        match="portfolio_exposure_weighted_cross_sectional_v1_requires_active_slot_prices",
-    ):
-        build_reward_candidate_shaping(
-            reward_shaping_config={
-                "enabled": True,
-                "multi_horizon_return_weights": {"h5": 1.0},
-                "multi_horizon_return_aggregation": (
-                    "portfolio_exposure_weighted_cross_sectional_v1"
-                ),
-                "future_horizon_maturity_mode": "strict_available_renormalized_v1",
-            },
-            current_step=1,
-            symbol_views=[],
-            slot_action_plans=[{"symbol": "A"}],
-            lookup_future_price_fn=lambda **_kwargs: 110.0,
-        )
-
 
 def test_seat_portfolio_env_uses_precomputed_market_matrix_and_preserves_fallback_cache(monkeypatch) -> None:
     import numpy as np
@@ -2074,7 +1548,7 @@ def test_seat_portfolio_env_allocates_cash_proportionally_across_buy_requests() 
     assert len(trades) == 2
     values = sorted(float(t.get("value") or 0.0) for t in trades)
     assert abs(_as_float(step_info.get("buy_allocation_scale") or 0.0) - 0.625) < 1e-6
-    assert abs(values[0] - 5000.0) < 1e-6
+    assert abs(values[0] - 4000.0) < 1e-6
     assert abs(values[1] - 5000.0) < 1e-6
     buy_summary = step_info.get("buy_execution_summary") if isinstance(step_info, dict) else {}
     assert isinstance(buy_summary, dict)
@@ -2082,11 +1556,11 @@ def test_seat_portfolio_env_allocates_cash_proportionally_across_buy_requests() 
     assert int(buy_summary.get("buy_trade_count") or 0) == 2
     assert int(buy_summary.get("buy_partial_fill_count") or 0) == 2
     assert int(buy_summary.get("buy_zero_fill_count") or 0) == 0
-    assert int(buy_summary.get("buy_lot_size_adjusted_count") or 0) == 0
+    assert int(buy_summary.get("buy_lot_size_adjusted_count") or 0) == 1
     assert int(buy_summary.get("buy_lot_size_blocked_count") or 0) == 0
     assert abs(float(buy_summary.get("requested_value_total") or 0.0) - 16000.0) < 1e-6
-    assert abs(float(buy_summary.get("executed_value_total") or 0.0) - 10000.0) < 1e-6
-    assert abs(float(buy_summary.get("fill_ratio_total") or 0.0) - 0.625) < 1e-6
+    assert abs(float(buy_summary.get("executed_value_total") or 0.0) - 9000.0) < 1e-6
+    assert abs(float(buy_summary.get("fill_ratio_total") or 0.0) - 0.5625) < 1e-6
 
 
 def test_seat_portfolio_env_tracks_avg_cost_and_stop_loss_pressure() -> None:
@@ -2141,7 +1615,10 @@ def test_seat_portfolio_env_tracks_avg_cost_and_stop_loss_pressure() -> None:
     _obs1, _reward1, _terminated1, _truncated1, info1 = env.step(np.asarray([4], dtype=int))
     trades1 = [t for t in _as_list(info1.get("trades") or []) if isinstance(t, dict) and bool(t.get("executed"))]
     assert trades1
-    assert abs(float(env._avg_costs.get("000001.SZ") or 0.0) - 10.0) < 1e-6
+    buy_fee = sum(_as_float(trade.get("transaction_fee") or 0.0) for trade in trades1)
+    bought_shares = sum(_as_float(trade.get("shares") or 0.0) for trade in trades1)
+    expected_avg_cost = float(10.0 + buy_fee / bought_shares)
+    assert float(env._avg_costs.get("000001.SZ") or 0.0) == pytest.approx(expected_avg_cost)
 
     _obs2, reward2, _terminated2, _truncated2, info2 = env.step(np.asarray([4], dtype=int))
     risk_pressure = _as_dict(info2.get("risk_pressure_summary") or {})
@@ -2150,8 +1627,9 @@ def test_seat_portfolio_env_tracks_avg_cost_and_stop_loss_pressure() -> None:
     row = _as_dict(per_symbol.get("000001.SZ") or {})
     assert bool(runtime_state.get("has_error")) is False
     assert str(row.get("signal") or "") == "stop_loss"
-    assert 0.0 < _as_float(row.get("avg_cost") or 0.0) <= 10.0
-    assert _as_float(info2.get("risk_pressure_reward_adjustment") or 0.0) > 0.0
+    assert _as_float(row.get("avg_cost") or 0.0) == pytest.approx(expected_avg_cost)
+    assert str(row.get("response_quality") or "") == "adding_risk"
+    assert _as_float(info2.get("risk_pressure_reward_adjustment") or 0.0) < 0.0
     assert float(reward2) < 0.0
     env._current_step += 1
     obs3 = env._build_state()
@@ -3334,9 +2812,7 @@ def test_seat_portfolio_env_reports_sell_execution_summary_and_episode_metrics()
     assert float(episode_metrics.get("sell_rebalance_realized_pnl_ratio_mean") or 0.0) > 0.0
     assert float(episode_metrics.get("avg_holding_period") or 0.0) > 0.0
     assert int(episode_metrics.get("position_holding_days_sample_count") or 0) >= 2
-    daily_path = episode_metrics.get("daily_profitability_after_fee_path")
-    assert isinstance(daily_path, list)
-    assert len(daily_path) >= 1
+    assert "daily_profitability_after_fee_path" not in episode_metrics
     risk_response = _as_dict(info.get("risk_response_summary") if isinstance(info, dict) else {})
     by_signal_response = _as_dict(risk_response.get("by_signal"))
     stop_loss_response = _as_dict(by_signal_response.get("stop_loss"))
@@ -3350,7 +2826,7 @@ def test_seat_portfolio_env_reports_sell_execution_summary_and_episode_metrics()
     assert _as_int(episode_take_profit_response.get("seen_count") or 0) == 0
 
 
-def test_seat_portfolio_env_prevents_adding_risk_under_formal_stop_loss_pressure() -> None:
+def test_seat_portfolio_env_preserves_and_penalizes_adding_risk_under_formal_stop_loss_pressure() -> None:
     import numpy as np
 
     dates = pd.date_range("2025-01-01", periods=60, freq="D")
@@ -3395,16 +2871,16 @@ def test_seat_portfolio_env_prevents_adding_risk_under_formal_stop_loss_pressure
         enable_fundamental=False,
         enable_sector_features=False,
         enable_cyq_features=False,
-        risk_pressure_reward_scale=0.0,
+        risk_pressure_reward_scale=1.0,
     )
     env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
     env.step(np.asarray([4], dtype=int))
     env._purchase_dates = {"000001.SZ": [(pd.Timestamp("2024-12-20"), float(env._positions.get("000001.SZ") or 0.0))]}
     _obs2, _reward2, _terminated2, _truncated2, info2 = env.step(np.asarray([4], dtype=int))
-    buy_trades = [
+    buy_attempts = [
         trade
         for trade in _as_list(info2.get("trades") or [])
-        if isinstance(trade, dict) and str(trade.get("action") or "") == "buy" and bool(trade.get("executed"))
+        if isinstance(trade, dict) and str(trade.get("action") or "") == "buy"
     ]
     sell_trades = [
         trade
@@ -3414,11 +2890,17 @@ def test_seat_portfolio_env_prevents_adding_risk_under_formal_stop_loss_pressure
     risk_response = info2.get("risk_response_summary") if isinstance(info2, dict) else {}
     by_signal = risk_response.get("by_signal") if isinstance(risk_response, dict) else {}
     stop_loss_summary = by_signal.get("stop_loss") if isinstance(by_signal, dict) else {}
+    risk_pressure = _as_dict(info2.get("risk_pressure_summary"))
+    symbol_pressure = _as_dict(_as_dict(risk_pressure.get("per_symbol")).get("000001.SZ"))
     assert int((stop_loss_summary or {}).get("seen_count") or 0) == 1
-    assert int((stop_loss_summary or {}).get("de_risking_count") or 0) == 1
-    assert int((stop_loss_summary or {}).get("adding_risk_count") or 0) == 0
-    assert buy_trades == []
-    assert len(sell_trades) == 1
+    assert int((stop_loss_summary or {}).get("de_risking_count") or 0) == 0
+    assert int((stop_loss_summary or {}).get("adding_risk_count") or 0) == 1
+    assert _as_float(symbol_pressure.get("target_position_ratio")) > _as_float(
+        symbol_pressure.get("current_position_ratio")
+    )
+    assert len(buy_attempts) == 1
+    assert sell_trades == []
+    assert _as_float(info2.get("risk_pressure_reward_adjustment") or 0.0) < 0.0
 
 
 def test_seat_portfolio_env_keeps_buy_action_without_formal_stop_loss_pressure() -> None:
@@ -3519,11 +3001,11 @@ def test_seat_portfolio_env_reports_buy_execution_summary_in_episode_metrics() -
     assert int(episode_metrics.get("buy_trade_count") or 0) == 2
     assert int(episode_metrics.get("buy_partial_fill_count") or 0) == 2
     assert int(episode_metrics.get("buy_zero_fill_count") or 0) == 0
-    assert int(episode_metrics.get("buy_lot_size_adjusted_count") or 0) == 0
+    assert int(episode_metrics.get("buy_lot_size_adjusted_count") or 0) == 1
     assert int(episode_metrics.get("buy_lot_size_blocked_count") or 0) == 0
     assert abs(float(episode_metrics.get("buy_requested_value_total") or 0.0) - 16000.0) < 1e-6
-    assert abs(float(episode_metrics.get("buy_executed_value_total") or 0.0) - 10000.0) < 1e-6
-    assert abs(float(episode_metrics.get("buy_fill_ratio_total") or 0.0) - 0.625) < 1e-6
+    assert abs(float(episode_metrics.get("buy_executed_value_total") or 0.0) - 9000.0) < 1e-6
+    assert abs(float(episode_metrics.get("buy_fill_ratio_total") or 0.0) - 0.5625) < 1e-6
 
 
 def test_seat_portfolio_env_reports_bucket_action_summary_in_info_and_episode_metrics() -> None:
@@ -3732,6 +3214,7 @@ def test_seat_portfolio_env_continuous_buy_blocks_sub_lot_request() -> None:
         symbol_to_df={"000001.SZ": df},
         window_size=20,
         initial_balance=10_000.0,
+        invalid_action_penalty=0.001,
         trader_id="explorer_rl_trainer",
         seed=42,
         seat_symbol_count=1,
@@ -3756,6 +3239,8 @@ def test_seat_portfolio_env_continuous_buy_blocks_sub_lot_request() -> None:
     assert abs(float(buy_trades[0].get("requested_buy_shares") or 0.0) - 20.0) < 1e-5
     assert abs(float(env._positions.get("000001.SZ") or 0.0)) < 1e-6
     assert abs(float(env._balance) - 10_000.0) < 1e-6
+    assert int(info.get("invalid_action_count") or 0) == 0
+    assert abs(float(info.get("invalid_action_reward_penalty") or 0.0)) < 1e-12
 
     buy_summary = info.get("buy_execution_summary") if isinstance(info, dict) else {}
     assert isinstance(buy_summary, dict)
@@ -3850,7 +3335,7 @@ def test_seat_portfolio_env_buy_rounds_down_to_a_share_lot_size() -> None:
     assert float(buy_trades[0].get("shares") or 0.0) == 100.0
     assert int(buy_trades[0].get("buy_lot_size") or 0) == 100
     assert abs(float(env._positions.get("000001.SZ") or 0.0) - 100.0) < 1e-6
-    assert abs(float(env._balance) - 500.0) < 1e-6
+    assert abs(float(env._balance) - 495.0) < 1e-6
 
     buy_summary = info.get("buy_execution_summary") if isinstance(info, dict) else {}
     assert isinstance(buy_summary, dict)
@@ -3992,7 +3477,10 @@ def test_seat_portfolio_env_reallocates_leftover_cash_after_lot_rounding() -> No
     assert float(reallocated[0].get("value") or 0.0) == 100.0
     assert abs(float(env._positions.get("000001.SZ") or 0.0) - 200.0) < 1e-6
     assert abs(float(env._positions.get("000002.SZ") or 0.0) - 100.0) < 1e-6
-    assert abs(float(env._balance) - 50.0) < 1e-6
+    assert abs(float(env._balance) - 40.0) < 1e-6
+    assert sum(_as_float(trade.get("transaction_fee") or 0.0) for trade in trades) == pytest.approx(10.0)
+    assert _estimate_executed_trade_fees_reward(trades) == pytest.approx(10.0)
+    assert _as_float(info.get("estimated_fee_value") or 0.0) == pytest.approx(10.0)
 
     buy_summary = info.get("buy_execution_summary") if isinstance(info, dict) else {}
     assert isinstance(buy_summary, dict)
@@ -4134,6 +3622,7 @@ def test_seat_portfolio_env_blocks_buy_when_limit_up(monkeypatch) -> None:
         symbol_to_df={"000001.SZ": df},
         window_size=20,
         initial_balance=10_000.0,
+        invalid_action_penalty=0.001,
         trader_id="stable_rl_trainer",
         seed=42,
         seat_symbol_count=1,
@@ -4154,6 +3643,8 @@ def test_seat_portfolio_env_blocks_buy_when_limit_up(monkeypatch) -> None:
     assert bool(buy_trades[0].get("executed")) is False
     assert str(buy_trades[0].get("reason") or "") == "limit_up_block_buy"
     assert abs(float(env._positions.get("000001.SZ") or 0.0)) < 1e-6
+    assert int(info.get("invalid_action_count") or 0) == 1
+    assert float(info.get("invalid_action_reward_penalty") or 0.0) > 0.0
 
 
 def test_seat_portfolio_env_reuses_tradability_snapshot_cache_across_reset(monkeypatch) -> None:

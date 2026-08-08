@@ -256,7 +256,6 @@ def run_training_flow(
     holding_count_penalty_coef_eff: float,
     seat_target_position_buckets_eff: list[float],
     state_std_eff: str,
-    reward_shaping_config_eff: JsonDict,
     fine_selection_policy: Mapping[str, object],
     continue_stage1_scale: float,
     continue_stage2_scale: float,
@@ -333,7 +332,6 @@ def run_training_flow(
         holding_count_penalty_coef=float(holding_count_penalty_coef_eff),
         target_position_buckets=list(seat_target_position_buckets_eff),
         state_standardization_mode=str(state_std_eff),
-        reward_shaping_config=dict(reward_shaping_config_eff),
         buy_execution_projection_mode=str(buy_execution_projection_mode_eff),
         active_symbol_permutation_policy=str(active_symbol_permutation_policy_eff),
     )

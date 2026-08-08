@@ -538,7 +538,6 @@ MYPY_PRODUCTION_TRUE_STRICT_FILES = (
     "zservices/training/rl_training_runtime_reset_helpers.py",
     "zservices/training/rl_training_runtime_risk_helpers.py",
     "zservices/training/rl_training_runtime_risk_pressure_helpers.py",
-    "zservices/training/rl_training_runtime_reward_shaping_helpers.py",
     "zservices/training/rl_training_runtime_run_context_helpers.py",
     "zservices/training/rl_training_runtime_schedule.py",
     "zservices/training/rl_training_runtime_selection_helpers.py",

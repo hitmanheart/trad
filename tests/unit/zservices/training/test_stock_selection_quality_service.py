@@ -409,6 +409,60 @@ def test_frozen_selector_snapshot_quality_is_topk_only_and_keeps_lineage(tmp_pat
     assert payload["metadata"]["recent_mature_window_by_trader"]["stable"]["mature_signal_days"] == 2
 
 
+def test_frozen_selector_snapshot_quality_zero_uses_all_mature_days(tmp_path) -> None:
+    root = tmp_path / "frozen_selector"
+    root.mkdir(parents=True, exist_ok=True)
+    raw_daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    raw_daily_dir.mkdir(parents=True, exist_ok=True)
+    trading_days = [
+        "20260102", "20260105", "20260106", "20260107", "20260108", "20260109", "20260112", "20260113",
+        "20260114", "20260115", "20260116", "20260119",
+    ]
+    for index, ymd in enumerate(trading_days, start=1):
+        (raw_daily_dir / f"{ymd}_stock_daily.csv").write_text(
+            "symbol,open,high,low\n"
+            f"S1,{100 + index},{101 + index},{99 + index}\n"
+            f"S2,{100 - index},{101 - index},{99 - index}\n",
+            encoding="utf-8",
+        )
+    for iso_date in ("2026-01-02", "2026-01-05", "2026-01-06"):
+        (root / f"{iso_date}_stock_selection_by_trader.json").write_text(
+            json.dumps(
+                {
+                    "as_of_date": iso_date,
+                    "stock_selector_version_id": "lgbm_ranker__frozen_demo",
+                    "stock_selection_by_trader": {
+                        "stable": {
+                            "selected_symbols": ["S1", "S2"],
+                            "scores": [2.0, 1.0],
+                            "diagnostics": {
+                                "feature_set_version": "feature_set_demo",
+                                "training_profile_id": "profile_demo",
+                            },
+                        }
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    snapshot = build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
+        snapshot_root=root,
+        unified_root=tmp_path / "trad_data" / "unified",
+        selector_version_id="lgbm_ranker__frozen_demo",
+        mature_horizon_days_by_trader={"stable": 5},
+        recent_mature_signal_days=0,
+        topk=1,
+    )
+
+    payload = snapshot.to_dict()
+    mature_window = payload["metadata"]["recent_mature_window_by_trader"]["stable"]
+    assert payload["metadata"]["recent_mature_signal_days_requested"] == 0
+    assert mature_window["requested_signal_days"] == 0
+    assert mature_window["mature_signal_days"] == 3
+    assert payload["by_trader"]["stable"]["candidate_pool_stats"]["coverage_days"] == 3
+
+
 def test_build_stock_selection_quality_snapshot_from_training_manifest(tmp_path, monkeypatch) -> None:
     runtime_dir = tmp_path / "runtime_data"
     manifest_dir = runtime_dir / "stock_selection_lgbm_ranker"

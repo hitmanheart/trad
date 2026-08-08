@@ -18,6 +18,7 @@ from zservices.training.rl_training_runtime import _SeatPortfolioEnv
 def build_env_market_frame(
     *,
     close: Sequence[float] | np.ndarray,
+    open_: Sequence[float] | np.ndarray | None = None,
     symbol: str = "000001.SZ",
     start: str = "2025-01-01",
     high_offset: float = 0.0,
@@ -25,13 +26,16 @@ def build_env_market_frame(
     macd: Sequence[float] | np.ndarray | None = None,
 ) -> pd.DataFrame:
     close_array = np.asarray(close, dtype=float)
+    open_array = np.asarray(open_, dtype=float) if open_ is not None else close_array
+    if len(open_array) != len(close_array):
+        raise ValueError("open_close_length_mismatch")
     dates = pd.date_range(start, periods=len(close_array), freq="D")
     zeros = np.zeros(len(close_array), dtype=float)
     return pd.DataFrame(
         {
             "symbol": [symbol] * len(dates),
             "date": dates,
-            "open": close_array,
+            "open": open_array,
             "high": close_array + float(high_offset),
             "low": close_array - float(low_offset),
             "close": close_array,

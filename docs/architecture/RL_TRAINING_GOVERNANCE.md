@@ -56,6 +56,7 @@
 - 2026-07-30 stable、trend、explorer 的一次性 v10.3→v11 迁移已完成：模型重载等价、104 份同源计划业务字段等价、fair25d 指标等价、正式 registry/serving/隔离 smoke 均通过。一次性迁移入口已删除，不得重建成长期框架。serving 的迁移 artifact 满席保护只保留到三席均被后续原生 v11 训练冠军替代，不得扩展为通用恢复系统。
 - 当 challenger 已冻结 current selector，但 canonical `stock_selection_history` 在公平窗口内仍保留旧 selector 版本时，sidecar 必须复用现有选股历史重放能力，在本 run 的 `policy_raw_compare/current_selector_snapshot_history/` 重建最近 25 个交易日的隔离快照；不得改写 canonical history、正式 selector 或正式计划。重建后必须逐日核验 `as_of_date` 与冻结 selector 身份。registry 允许四席定向晋级，因此顶层 `stock_selector_version_id` 可能只是混合 registry 的聚合版本：单 trader challenger 必须优先比较该 trader 既有 `stock_selection_by_trader.<trader>.diagnostics.model_path`，不能拿其他席位更新形成的顶层版本号误判本席模型漂移；旧快照缺少席位模型路径时才回退严格比较顶层版本。任何缺日、被评估席位模型路径不符、旧口径顶层版本不符或重放失败均 fail-closed，不得退回读取旧快照或将训练侧评估冒充 paired policy RAW evidence。
 - 第一个 repeat 必须 `registry_write_enabled=false`，只能生成候选及 paired policy RAW evidence；只有当其同窗 25d fee 后 RAW 收益高于冻结 incumbent，且输入、窗口、账户和执行证据完整，并显式携带当前 `policy_raw_equal_seat_200k_four_50k_v1` 账户契约时，才允许启动第二个 repeat。缺契约或历史四席各4.5万元的结果即使写有 `winner=challenger`，也不得触发第二个 seed。第二个 repeat 必须使用不同 seed、复用同一冻结 selector/账户/窗口，并再次胜过同一冻结 incumbent；两种子共识通过后才写一次 registry 与 serving snapshot。训练窗口重叠和 formal 收益只作诊断，不得否决 RAW 胜者；不得出现第一个 seed 已登记、第二个 seed 又以它为 incumbent 的链式晋级。
+- 单个 trader 的训练环境默认本金固定为 5 万元，与上述 20 万四席 equal-seat 账户中的单席尺度一致；20 万是四席合计，不得整笔赋给单个 trader。该尺度必须写入 schedule/manifest，确保最低佣金、100 股整手、现金和目标仓位误差与 paired policy RAW 评估处于同一量级。
 - 若冻结基线不存在、身份不完整、日期不一致，或任一 repeat 的 paired policy RAW evidence 不完整，整组只保留 discovery / 诊断产物，不更新冠军链。不得回退成自动读取循环中已变化的 registry。
 - 该规则不新增训练入口、配置开关或第二套 registry；它只是收紧已有 formal repeat 的执行时序。验收必须覆盖：repeat 1 不写 registry、repeat 2 仍读取原 incumbent、只有一致性通过时发生一次最终写入。
 
@@ -66,11 +67,11 @@
 - policy RAW replay 必须消费同一次 RL serving 产生的完整 active-slot 目标仓位轨迹，包括目标为 0 的空仓观望槽位；正式计划为避免下游噪音可以不把这些 0 目标写成 actionable signals，但显式 `evaluation_target_source=policy_raw_seat_local` 的研究请求必须在计划诊断中保留该轨迹。适配器不得用正式 `signals` 列表替代完整轨迹，也不得把“8 槽均明确观望”误判为信号缺失；执行副本必须排除 formal `no_owned_signals_today` 等下游 seat 状态，但仍保留 equal-seat 每席独立5万元资本、90%最大股票敞口、真实现金、费用、一手和 T+1。持仓股票仍必须与席位账本逐一核对，真正缺轨迹或漏持仓时 fail-closed。报告 replay mode 固定为 `policy_raw_order_based_v1`；`formal_current_order_based_v1` 只属于下游正式链兑现归因。
 - 之后才做 paired formal/downstream 检查，并将 `RAW -> formal` 的收益与风险变化单独归因到 sizing、Team Gate、risk、执行和资金映射。formal 只阻断资金、订单、仓位、数据契约或执行安全异常；收益较弱只形成独立下游优化债，不得把更强 RAW 模型判为失败。
 - 固定持有后验只评价“RL 选中了什么”，不是动态 policy RAW；`learning_intent_independent_producer_shadow_v1` 只是本地学习意图影子，也不是 policy RAW。当前入口若无法生成同源 policy RAW，必须明确标为缺证，不得用二者替代。
-- 当前代码迁移完成前，缺少 paired policy RAW 的 run 不得新增冠军写入；不得继续沿用 formal 收益门冒充模型能力门。
+- 新 run 缺少 paired policy RAW 时不得新增冠军写入；不得继续沿用 formal 收益门冒充模型能力门。
 
 ### 3.2 训练期 TradingPolicy 配置快照
 
-- 训练环境使用 `TradingPolicy.stop_loss_policy` 时，必须在一个 RL run 启动后只读取一次正式策略配置，并将同一份内存快照传给 stage1、stage2 与训练内 eval 环境的全部止损调用路径，包括动作执行、状态构造和风险压力汇总。
+- 训练环境使用 `TradingPolicy.stop_loss_policy` 时，必须在一个 RL run 启动后只读取一次正式策略配置，并将同一份内存快照传给 stage1、stage2 与训练内 eval 环境的状态构造、风险压力汇总和只读执行诊断。止损事实不得裁剪模型原始目标仓位；训练成交只执行 RL 自己给出的买入、持有、减仓、卖出或观望决策。
 - `manifest.metadata.training_policy_config_snapshot` 必须留痕：配置来源、读取状态、`schema_version`、`policy_version`、规范化内容哈希及完整配置快照。这样历史模型可以说明训练时实际使用了哪套止损规则，而不是依赖后来被改写的配置文件。
 - 该快照只属于训练环境，不改变正式交易计划、formal-current replay、offline eval 或生产 TradingPolicy 的配置读取方式；这些正式消费者继续按各自运行时的正式配置执行，并由成对公平 compare 检验模型在当前正式规则下的实际能力。
 - 若配置文件缺失或读取失败，训练沿用 TradingPolicy 既有内置默认配置的 fail-safe 语义，并把降级原因和默认快照写入 manifest；不得静默清空或跳过止损判断。
@@ -98,45 +99,26 @@
 
 ### 3.5 单环境正式止损单步结果缓存
 
-- SeatPortfolioEnv 对同一 episode 内相同 `symbol + step + for_trade + avg_cost + current_price` 的正式止损结果只计算一次，供订单决策和 risk-pressure reward 共同读取；缓存必须在 `reset()` 与 serving live-state 注入时清空。
+- SeatPortfolioEnv 对同一 episode 内相同 `symbol + step + for_trade + avg_cost + current_price` 的正式止损结果只计算一次，供 observation、risk-pressure reward 和 facts-only 执行诊断共同读取；缓存必须在 `reset()` 与 serving live-state 注入时清空。缓存结果不得成为目标仓位上限或替 RL 强制减仓。
 - 缓存只复用 TradingPolicy 的确定性只读结果，不缓存跨 step、跨价格、跨成本、跨 episode 或跨策略配置的结果；不得落盘、不得新增开关、不得改变止损阈值、action、reward、订单、风控或正式消费者语义。
-- 验收必须证明：相同输入只调用一次正式止损计算；reset 后重新计算；risk-pressure 汇总、动作、订单、reward 和 observation 既有契约保持一致。
+- 验收必须证明：相同输入只调用一次正式止损计算；reset 后重新计算；risk-pressure 汇总、reward 和 observation 读取同一事实；模型原始动作、目标仓位和由其生成的订单不被止损缓存改写。
 
 ### 3.6 学习阶段最小 step 信息
 
 - 单环境 PPO/A2C 学习阶段的非终局 `step()` 不得重复构造交易、执行摩擦、风险压力和持仓风格的完整诊断 `info`；Stable-Baselines 的 rollout 只消费 observation、reward、done 与超时语义，这些诊断不参与梯度、成交、reward 或 observation。
-- `eval` 阶段可复用既有 `step()` 的 facts-only `info`，在 `metrics.eval.reward_step_decomposition` 汇总市场收益、费用、换手、无效动作、风险压力、候选 reward（含既有 shaping 子项）与持仓数惩罚。它只用于定位 reward/执行损耗，不进入 promotion score、不改变 reward、动作、订单、仓位或 registry；字段缺失时必须显式标注，不得以零值伪造历史精确分解。
+- `eval` 阶段可复用既有 `step()` 的 facts-only `info`，在 `metrics.eval.reward_step_decomposition` 汇总账户收益、费用、换手、无效动作、风险压力与持仓数惩罚。它只用于定位 reward/执行损耗，不进入 promotion score、不改变 reward、动作、订单、仓位或 registry；字段缺失时必须显式标注，不得以零值伪造历史精确分解。
 - `reward_knob_influence_audit` 如以 `profitability_mean` 为锚点，换手和无效动作的汇总代理必须先折算为每个评估 episode 均值；总额仅作追溯，禁止与单 episode 平均收益直接比较。
 - 学习环境非终局只返回空 `info`；终局保留 `episode_metrics`，保证训练汇总和早停读数完整。评估、formal-current compare、replay 和生产相关环境继续返回完整 `info`，以保留逐日轨迹、交易和风险诊断。
 - 这是学习构造器的固定职责，不暴露为用户配置、调度开关或第二条环境链；不得改变市场数据、action、订单、费用、止损、reward、seed、episode 边界或模型产物。
 - 验收必须证明：相同输入/seed/actions 下完整与学习最小模式的 observation、reward、done 和最终 `episode_metrics` 等价；评估路径的逐 step 完整 `info` 保持不变；正式 Docker 回归通过。
 
-### 3.7 非风险减仓连续性候选
 
-- 背景：`continuous_target_position` 只表示动作可以取连续值，不保证策略输出在相邻交易日连续。若同一持仓在没有正式止损的情况下反复从高目标跳到近零，会增加趋势收益捕获的 seed 方差；仅提高已成交 turnover penalty 无法直接约束尚未成交的目标跳变。
-- 候选字段：`reward_shaping_config.nonrisk_reduce_continuity_penalty`。其 `coef` 默认 `0`，或字段缺失时完全不改变既有 reward、action、订单、仓位、风险规则和正式消费者。
-- 多周期收益聚合默认固定为 `reward_shaping_config.multi_horizon_return_aggregation=equal_active_v1`，字段缺失时必须保持历史等权语义。`position_weighted_v1` 仅允许作为显式 research-only reward candidate：按执行后持仓市值占全部持仓市值的比例聚合各持仓未来多周期收益。`portfolio_exposure_weighted_v1` 同样只允许 research-only：按单票市值占整个席位账户净值的比例计算未来收益贡献，避免极小仓位仍获得完整未来收益 shaping；缺少正的 `total_portfolio_value` 必须拒绝，不得静默退回其他聚合。两种候选都只改变 `multi_horizon_return*`，不得改变基础 portfolio reward、retrace/extension/false-reversal/nonrisk-reduce 项、风险、费用、动作或正式消费者。全现金/无持仓返回 0；未知聚合值必须拒绝，禁止静默回退。
-- `opportunistic_position_weighted_return_candidate_v1` 只在 `opportunistic_reward_regression_v2a1` 基础上增加 `position_weighted_v1`，其 H5/H10/H20 权重、PPO 参数、费用、风控和 observation 均保持不变。该 pack 未获正式批准，只能走 regression/research-only；seed1 未在冻结同窗 paired policy RAW compare 中优于 incumbent 即关闭，禁止写 registry 或启动 seed2。
-- `opportunistic_position_weighted_guard_scale_candidate_v1` 已完成并关闭。它以 position-weighted 候选为严格 control，只把 `early_peak_decay_guard.penalty` 从 `0.020` 缩到 `0.004`；同 seed `17032`、同一 v11、同一 `2026-07-28` selector、同一 25 只 broad / 20 只 fine / 5 只 holdout 股票及 `20k+10k` smoke 预算。candidate/control 的费后估算约为 `+8.92%/+6.01%`，rolling20 p50 约为 `+4.98%/+0.40%`，RAR 约为 `3.31/2.75`；但 MDD 从约 `-4.00%` 扩至 `-4.76%`，平均持有从约 `4.29` 天缩至 `3.91` 天，买卖成交与费用同时增加。结果未满足预注册的“持有连续性改善且风险不恶化”因果标准，说明收益改善来自更高敞口和换手，而非缓解提前退出。不得进入 paired formal seed1、不得写 registry、不得原样枚举其他 guard 数值；pack 仅保留为已有 research-only 证据的可复现实现。
-- `opportunistic_shaping_scale_010_candidate_v1` 已完成并退出可执行 pack。它只把 `opportunistic_reward_regression_v2a1` 的 H5/H10/H20 权重、retrace 系数、extension bonus、early-peak penalty 和 false-breakout penalty 统一乘以 `0.10`，触发阈值、PPO、selector、v11、费用、风控和执行均不变。同 seed `17032`、同一 `2026-07-28` selector、同一 `25/20/5` 股票池及 `20k+10k` smoke 中，candidate/control 的费后估算约为 `+8.67%/+7.72%`、rolling20 p50 为 `+8.57%/+4.75%`；但 RAR 从 `4.25` 降到 `3.93`，MDD 从 `-2.03%` 扩到 `-2.98%`，正式费用估算从约 `1156` 增到 `1447`，平均持有从 `4.04` 天缩到 `3.38` 天，交易胜率下降。shaping/market 从约 `25.2x` 降到 `2.34x`，证明尺度缩小生效，但没有提高风险调整质量。不得进入 paired formal seed1、写 registry、枚举其他 scale 或恢复该 pack；代码只保留通用现有 reward 能力，不为该失败候选增加永久开关。
-- `opportunistic_future_peak_guard_off_candidate_v1` 只在 `opportunistic_reward_regression_v2a1` 基础上关闭 `early_peak_decay_guard`，其 H5/H10/H20、普通 retrace、extension、PPO、selector、V11 observation、费用、风控、动作和执行均保持不变。原因是原 guard 使用从当前 step 往后的未来峰值及尾部回落惩罚继续持有，不是保护已经获得的浮盈。该候选已完成两个独立 continuation seed 的同一 current fair25d、同一 selector、同一20万元 equal-seat 账户 paired compare：seed1 结构性胜出，seed2 明显落后，`cross_seed_consensus_failed`。候选生命周期已关闭，禁止写 registry、挑选强 seed、追加第三 seed或原样复跑；后续只能基于新的降方差机制或因果 reward 假设重新立项。
-- Opportunistic 当前窗口的盲目 RL 重训方向已关闭。`2026-08-03` current-incumbents policy RAW fair25d 的同源冻结快照中，剔除预滚动日后共有 `2026-06-30` 至 `2026-07-24` 的 19 个成熟 H5 信号日：200只候选池、Top25、Top10 的平均费滑点后固定持有收益分别约为 `-6.07%/-4.75%/-4.37%`，Top25/Top10 相对候选池有 `+1.31/+1.69` 个百分点粗筛超额；但 Top25 内 selector score 的逐日 Spearman 均值仅约 `+0.011`，8槽内 RL 正目标股票相对零目标股票均值约 `-0.16` 个百分点。同期 policy RAW 动态收益 `-8.57%` 仍优于已选股票固定 H5 的 `-11.22%`。这说明 selector 粗筛有价值，但细排序和 RL 入选识别证据不足，且 RL 动态退出并非当前主要损失来源；在新的冻结窗口证明可学习排序改善，或出现不同的单变量 RL 机制假设前，不启动 opportunistic seed1，不得把事后 oracle 上界当成可学目标。
-- explorer 的严格 horizon 成熟性研究已关闭：纠正主 schedule 漂移后，以同一 seed、同一26只股票、同一 v11、持仓目标 `6-7`、`risk_pressure_reward_scale=0` 对 `explorer_reward_regression_v1_2` 与 strict-maturity 做配对 smoke；strict 候选的费后收益、rolling20、RAR、MDD 和交易胜率均不优。专属 `explorer_reward_horizon_maturity_candidate_v1` 已退出可执行 pack 注册，不得原样重跑或进入 formal；通用成熟 horizon 实现仍保留给已有其他研究消费者。
-- Explorer 短时域候选 `explorer_short_horizon_capture_candidate_v1` 已完成同池 smoke 并关闭。candidate/control 固定 seed `14278`、同一 `2026-07-31` selector、同一19只 broad/fine 股票、v11 与 `20k+10k / 5 episodes`：费后估算约 `+2.16%/+0.67%`、rolling20 p50 约 `-0.03%/-0.18%`、RAR 约 `3.55/2.33`、平均持有约 `3.27/2.97` 天，但 MDD 从约 `-0.70%` 扩至 `-1.09%`，费用约从 `3397` 增至 `4161`，平均目标仓位没有改善。它未满足预注册的“收益、持有持续性改善且回撤不扩大”，不得进入 formal seed1、写 registry、原样重跑或枚举相邻时域权重；专属可执行 pack 已删除，正式 explorer reward 继续使用 `explorer_reward_regression_v1_2`。
-- explorer 的正式 schedule 已按现任冠军配方收口为并发持仓目标 `6-7`、`risk_pressure_reward_scale=0`、`fine_selection_priority_ratio=0.3`。`2026-07-31` 的 continuation formal 在把这三项静默改成 `3-5 / 0.3 / 0.2` 后，challenger 的 rolling20、25d、RAR、MDD 和费用均弱于同窗 incumbent，因此该漂移组合不得继续作为 explorer 默认续训配方；以后若要改变其中任一项，必须作为显式单变量研究假设，而不是普通 formal 的隐含默认值。
-- Explorer 连续动作初始化方向已关闭。mean-only `0.5/0.25` 虽降低贴0，但扩大回撤和交易；最终允许的 `mean=0.25 / log_std=ln(0.25)` 完整分布 smoke 费后估算约 `+1.57%`、rolling20 p50 约 `+0.09%`、MDD 约 `-3.23%`、成交 `116` 次，未同时守住既有 control 的风险调整收益、回撤和换手，且短 smoke control 自身方差明显。不得进入 formal、继续枚举初始化参数或扩大预算；底层显式 research-only 初始化能力只保留历史复现，不是当前候选入口。
-- Explorer `gsde_squashed_v1` 动作分布方向已关闭并退出可执行入口。同 seed `14278`、同一 `2026-07-31` 冻结 selector、19 只股票、V11 与 `20k+10k` smoke 中，候选费后收益、rolling20、RAR 和贴0率均明显改善；但放大到单 seed `400k+160k` 时，stage1 完成 40 万步后策略网络在切入 stage2 时输出全 `NaN`，证明该配置不具备正式训练量数值稳定性。不得晋级、启动第二 seed、枚举 gSDE 频率/学习率或恢复专属入口；正式连续动作路径保持不变。
-- Explorer 账户敞口加权 reward 方向已关闭。`rl_explorer_20260801_050306_3890` control 与 `rl_explorer_20260801_050550_3932` candidate 使用同 seed `14278`、同一 `2026-07-31` selector 冻结快照、相同 broad/fine hash、V11 和 `20k+10k` 预算。候选虽把 shaping/market 绝对比从约 `21.79x` 降至 `6.36x`，但费后、MDD、RAR 和贴0率同时恶化，仅 rolling20 小幅改善，不满足预注册标准。专属 pack 已物理退役；不得进入 seed1、formal、registry，也不得原样复跑或枚举相邻权重。该结果说明 reward 尺度失衡是真问题，但单纯按账户敞口缩放不是 explorer 的盈利解法；下一轮必须回到 selector 可学习排序、动作方差或候选池到 RL 槽位的跨层归因。
-- Explorer `step_cyclic_v1` 槽位轮换方向已关闭。2026-08-04 按同一 `2026-06-29` 至 `2026-07-31` selector、四席各5万元、`policy_raw_seat_local` 语义复验后，seed1 `14278` 的25d费后收益为 `+16.36%`，seed2 `14279` 为 `-9.06%`，incumbent 为 `-2.12%`；一强一弱，双 seed 共识失败。旧四席各4.5万元 compare 和混入 formal 的结果只作历史审计，不得参与晋级；不得增加第三 seed、原样加训练量或把轮换接入 serving，正式推理继续使用原顺序单次动作。
-- `trend_portfolio_exposure_reward_candidate_v1` 复用 `trend_reward_horizon_maturity_candidate_v1` 的真实成熟 horizon 语义，只增加 `portfolio_exposure_weighted_v1`。它验证的是“未来收益 shaping 是否应与 RL 实际承担的账户敞口一致”，不得解释为放大仓位、降低风险约束或改变 trend 风格。该 pack 已完成 smoke、双 seed paired policy RAW compare 与一次冠军晋级；它不是周期性复训入口，也不得因当前绝对收益为负原样重跑。底层聚合能力继续只供显式候选复用，新的 challenger 仍须先提出不同单变量假设并从 seed1 开始。
-- trend 敞口候选结论：`trend_portfolio_exposure_reward_candidate_v1` 将未来收益 shaping 从极小仓位可获得完整奖励修正为按席位账户真实敞口贡献，全现金/无持仓语义与输入完整性检查有效。旧 formal/rolling20 读板曾把 seed746/747 误判为分歧；改按唯一晋级口径重建同窗 paired policy RAW fair25d 后，两个预注册 seed 均战胜同一冻结冠军：在 `2026-06-30` 至 `2026-08-03`、selector digest `76b2bde3371ba602`、20万元 equal-seat 账户 seed digest `dbec5e6dfddc7aff` 下，seed746/747 的费后收益约为 `-11.79%/-7.39%`，旧冠军均为 `-27.52%`。seed747 已按双 seed 共识成为正式 trend 冠军；formal、temporal overlap 和 rolling20 旧结论仅作历史诊断，不得据此回退冠军或复写失败结论。该 pack 已完成一次晋级，不因当前绝对亏损原样复训；后续只有新窗口或新的单变量机制假设才可再开 challenger。
-- trend 入场时域候选结论：`trend_entry_horizon_split_candidate_v1` 完整继承现任冠军的 `strict_available_renormalized_v1 + portfolio_exposure_weighted_v1`，仅对当天新开仓使用 H5/H10/H20/H60=`0.30/0.45/0.25/0.00`，已有持仓继续使用 `0.05/0.20/0.45/0.30`。seed748 虽通过同池 smoke 和截至 `2026-07-31` 的初始 sidecar，但更新到最新完整 `2026-06-30` 至 `2026-08-03` 同窗、预滚动 `2026-06-29` 后，paired policy RAW 费后收益为 `-23.50%`，现任 seed747 为 `-7.39%`，差约 `-16.11pct`；双方 selector digest=`16d22f0615a53665`、账户 seed digest=`dbec5e6dfddc7aff`，四席各5万元账户契约和25日有效决策证据均为 `ok`。seed1 明确失败，seed749 不启动、不补第三 seed，该入场时域假设关闭。旧窗口与新窗口因预滚动起点和连续账户路径不同，不得把旧初始 sidecar 的正值当成最新窗口反证。
-- trend 桶位动作边界候选已关闭：seed1 `rl_trend_20260806_161115_14650` 仅将 `continuous_target_position` 改为现有五档 `bucketed_target_position`，reward pack、selector、候选池、账户和执行语义均未改变；同一 `2026-07-01` 至 `2026-08-04` policy RAW fair25d 中 challenger/incumbent 费后收益为 `-4.54%/-1.16%`，MDD 为 `-13.91%/-11.12%`，RAR 为 `-1.36/-0.13`，费用率为 `0.205%/0.180%`。双方 selector digest=`9b95d640fa1527fe`、账户 digest=`a12e1e7e21010ed8`，25/25 成熟决策日，证据完整；桶位五档均被使用且边缘桶占比 `50.4%`，未见动作塌缩，但收益和风险均退化。结论：桶位动作不是当前 trend 的盈利修复；不启动 seed2、不晋级、不原样重跑，正式主路继续使用连续动作。现有 research-only 动作覆盖仅保留为历史/后续不同机制的诊断工具，不新增 reward pack。
-- 生效范围：仅在训练环境中，对已有持仓且 RL 目标低于当前仓位的非风险减仓，按超过 `free_delta` 的目标比例变化给予软 reward penalty；同一步多个有效持仓按单持仓 penalty 的均值聚合，避免席位数改变奖励尺度。正式 `stop_loss` 路径必须豁免，不得为了持仓连续性而抑制止损。
-- 职责边界：该候选只学习持仓表达的稳定性，不改变 selector 排名、候选池、资金仲裁、seat budget、总敞口、单票上限、费用、滑点、成交或 Team Gate；formal-current replay 仍按正式规则评估。
-- 验收：模型能力只允许以同一 selector、同一窗口、同一账户和两个独立 seed 的 paired policy RAW compare 验证；连续动作边界命中率、平均目标变化、回撤与 formal 风险响应只作机制和安全诊断，不得把 formal 盈利混入冠军裁决。
-- stable 结论：`stable_nonrisk_reduce_continuity_candidate_v1` 已完成冻结同窗双 seed 反证并废弃。seed1 虽小幅优于冠军，但 seed2 的 25d 收益、rolling20 p50 与 MDD 同时恶化；减少 reduce/sell 和交易数未形成跨 seed 因果共识。不得原样重跑、补第三 seed、写入正式 reward pack，或把固定 H3/H5 当作 stable 风格。后续只有在新的同源动作归因能提出不同单变量机制时，才可另立候选。
-- stable 当前 research-only 单变量候选：`stable_future_peak_guard_off_candidate_v1`。批次 `23859705986a` 的 seed `15402/15403` 曾在 `2026-06-26` 至 `2026-07-30` 旧 formal-current 报告中同时优于冻结冠军，但后续审计确认研究账户与 offline evaluator 都把计划日收盘估价直接写成 T+1 fill，绕过真实开盘、滑点重算和正式撮合约束；该批次全部收益、回撤、RAR 与 cross-seed consensus 现只作错误执行价口径诊断，不再是正向研究证据，也不得补 temporal OOS 后直接晋级。registry 与 serving 从未写入，现任 stable 冠军保持冻结。下一步必须先以 `named_seat_t1_open_paper_venue_v1` 在新隔离根重建 current fair25d，再决定该单变量是否仍值得重新训练；禁止追加第三 seed、挑选强 seed或复用旧 paired sidecar。
+### 3.7 未来塑形历史实验边界
+
+- 2026-08-07 起，所有 H5/H10/H20/H60、未来峰值、未来回撤及非风险减仓 future-shaping pack 均退出可执行训练入口；历史实验数字只存在于旧 manifest、Git 与带日期 playbook 中，不再由治理主文档维护可执行参数。
+- 仍有价值的结论仅用于提出因果的单变量参数假设；不得恢复 `reward_shaping_config`、未来价格读取、pack registry 或 step reward 注入。
+- 正式训练只保留逐日 MTM 费后账户 reward、已有因果轻量惩罚和通用 `reward_candidate` 实验身份。
+
 
 ### 3.8 单环境可交易性市场快照复用
 
@@ -150,6 +132,7 @@
 - 显式 current-selector 候选快照允许直接复用冻结的 `*_stock_selection_by_trader.json`：训练池只读取对应 trader 的 `selected_symbols`，并以顶层 `as_of_date / stock_selector_version_id` 作为日期和版本事实。它不是新的候选生成器，也不得把分数、Team Gate、资金或订单结果倒灌进 RL；快照缺少该 trader、日期、版本或 `selected_symbols` 时必须 fail-closed，不得静默退回 canonical `candidate_history`。该适配解决的是“训练实际看到的候选集合”与 serving selector TopK 一致性，训练策略仍须经既有同窗 paired policy RAW compare 才能晋级。
 - 显式 current-selector 绑定也允许用于 `smoke`，用途仅为验证“训练候选输入、日期和 selector 指纹”确已贯通，并将事实写入 manifest；没有显式绑定的 smoke 继续跳过该校验。训练内核强制 `smoke => registry_write_enabled=false`；smoke 不执行 formal-reference sidecar、不生成晋级证据、不写 registry，不能因输入校验通过而误读为 formal challenger。
 - 当命令同时提供显式候选快照、预期 selector 版本和逐日冻结快照根时，正式训练 preflight 中发现的 `reports/trader_plans` 历史输入落后只能作为只读审计提示；不得为了消除提示而重写 scheduler-owned 正式历史计划，也不得因此阻止该冻结输入的 challenger。缺少任一身份字段时不适用此例外，仍按原有正式计划一致性规则处理。
+- 正式 current-selector challenger 必须把显式候选快照、预期 selector 版本和逐日冻结快照根作为不可拆分的输入三元组；正式训练 preflight 必须在特征加载和训练前复用同一 formal-reference resolver，只读验证最近 25 个评价交易日及 1 个前置交易日的文件、日期、selector 身份与逐席模型路径。任一字段缺失、覆盖不完整、身份漂移或校验异常均须 fail-closed；不得在训练后才发现，也不得从其他候选目录静默猜测或重建评价 root。smoke 不执行该 RAW sidecar 门禁。
 - 显式候选快照包含逐 trader selector 模型路径时，formal-reference 无论直接复用还是在 run 隔离目录重建逐日快照，都必须把同一份逐 trader 路径映射带入 paired 身份门禁；不得因重建分支漏传映射而退化为聚合 selector 版本比较，避免单席 selector 更新误伤其他席位的公平证据。
 - 训练 runtime 的 formal pre-training guard 必须在启动特征加载、训练或生成候选产物前核对：输入快照的内嵌 `request.as_of_date` 必须等于训练 `as_of_date`；若使用显式 current-selector 快照，其内嵌 selector 版本还必须等于命令声明的预期版本。任一条件不满足必须 fail-closed，并说明缺失或错配事实；外层 dry-run、诊断和受父进程保护的 child 不另建重复硬门。
 - runtime 保留同一 formal 对齐校验作为纵深防御，防止直接调用训练内核或将来入口漏接 preflight；已有 post-training formal sidecar 日期校验继续保留，不得以此取代前置阻断。
@@ -188,7 +171,7 @@
 
 ### 3.15 席位环境单步时间语义
 
-- 唯一步进语义为 `observation T -> T+1 成交 -> observation T+1`；成交、估值、reward、持仓批次和成交后视图必须同日，不得跳过首个可成交日或重复末日。
+- 唯一步进语义为 `observation T close -> T+1 open 成交并扣费 -> T+1 close 估值与 observation`；成交、估值、reward、持仓批次和成交后视图必须引用同一 T+1 交易日，不得把 T+1 close 当成交价、跳过首个可成交日或重复末日。T+1 开盘缺失时不得用收盘价伪造成交，已有持仓估值保守沿用最近已知收盘价。
 - 新训练 manifest 的 compatibility signature 必须记录当前步进语义。旧冠军不受 serving 影响，仍可作为 paired policy RAW 对照，但跨语义时必须 scratch，禁止静默 continuation。
 - 本修复不改变 observation/action shape、selector、reward 公式、正式交易链或 calendar ffill；验收只用确定性日期轨迹、T+1 批次和 episode 全覆盖证明状态机正确，再决定是否恢复 challenger。
 
@@ -230,14 +213,9 @@
   - 当前业务意义：
     - 保留可复用的正式训练参数基线；
     - 需要人工明确发起时，仍按统一冠军替换门决定是否刷新 incumbent（当前正式冠军）链。
-  - 当前默认优化口径：
-    - `stable`：`optimization_lane=reward_candidate`，`optimization_pack_id=stable_short_horizon_capture_candidate_v1`（历史命名保留；已由当前冠军双 seed 正式晋级，现为正式续训基线）
-    - `trend`：`optimization_lane=reward_candidate`，`optimization_pack_id=trend_cross_sectional_excess_reward_candidate_v1`
-    - `opportunistic`：`optimization_lane=reward_candidate`，`optimization_pack_id=opportunistic_reward_regression_v2a1`
-    - `explorer`：`optimization_lane=reward_candidate`，`optimization_pack_id=explorer_reward_regression_v1_2`
-    - 正式 pack 拥有的 `algo_overrides` 与 `reward_shaping_config` 字段以代码内已注册 pack 为运行时 SSOT；`training_schedule.json` 若为可读性重复写出同名字段，取值必须与 pack 完全一致，并由契约测试阻止漂移。schedule 中 pack 未定义的字段仍是有效训练输入，不得把整段 schedule 误读为纯说明，也不得用同名不同值制造“文件一套、实际训练另一套”的隐性配置。
+  - 当前默认优化口径：四席均为 `optimization_lane=baseline`，不配置 `optimization_pack_id` 或 `reward_shaping_config`；原 pack 中仍有效的 PPO 超参数已显式写回同一 `training_schedule.json`。
   - 人话：
-    - 正式训练仍只有一条主线，但默认不再每周自动训练；4 个 trader 当前都保留批准后的 reward pack 默认配方，不再存在 `2` 个 baseline、`2` 个 reward_candidate 的过渡态。
+    - 正式训练仍只有一条主线，但默认不再每周自动训练；4 个 trader 统一使用 `causal_daily_mtm_net_fee_cash_accounted_v4`，按 T+1 开盘成交、费用进入现金、T+1 收盘计价账户净值并包含持仓浮盈浮亏，保留 RL 原始目标仓位接受 reward 与 RAW 评价，不再读取 future-shaping reward pack。A 股一手舍入导致的买入未成交只保留执行诊断，不增加无效动作惩罚；真实无效请求仍按原系数处罚。
   - 当前窗口口径：
     - `window_days=80`
     - `recent_adaptation_window_days=30`
@@ -248,9 +226,7 @@
     - 当前正式读法应统一理解为：`80+30` 两阶段训练主课程；其中 `current_market_window_days=30` 只负责 current-eval/current-market 切片，不单独算第三段训练
     - `25d` 公平确认窗继续只属于 compare / formal reference，不等于训练课程里的 `current_market_window_days`
     - 若要缩短课程，`recent_adaptation_window_days` 与 `current_market_window_days` 必须大于 `window_size`
-    - reward horizon 是否可读必须按 `有效动作步数=数据行数-window_size` 判断，不能拿数据总行数直接和 H5/H10/H20/H60 比较；预检只做事实提示，不自动改 pack 或形成赚钱硬门
-    - 当前已批准 pack 的真实代码中，stable 与 opportunistic 的 H60 为 `0.0`，trend 为 `0.30`、explorer 为 `0.10`。在当前真实课程中，stage1 每股约 55-57 行、stage2 每股 30 行、`window_size=20`，因此 trend/explorer 的 H60 没有足期动作步，stage2 的 H10/H20 也没有足期动作步；不得把截断片段误读为真实成熟标签。
-    - 当前 `_lookup_future_price` 会把越界 horizon 夹到片段末日，且 reward 会把缺失未来价解释成 0 收益；在完成同窗研究验证前，不得把这种截断结果解释为真实 H10/H20/H60 标签，也不得静默修改既有批准 pack。下一候选只能单变量验证“越界返回缺失、仅在真实成熟 horizon 间归一化”，通过 paired policy RAW compare 后再决定是否版本化转正。
+    - H5/H10/H20/H60 成熟性只属于离线后验分析；训练环境不再读取未来 horizon。后验分析必须按真实成熟日拒绝缺失，不得把片段末日夹值当作成熟结果，也不得把后验值回灌 RL 决策闭环。
   - 当前默认训练量：
     - `stage1_timesteps=400000`
     - `stage2_timesteps=160000`
@@ -458,10 +434,9 @@
     - 不得因为是 regression 就无声漂移到其他 observation 版本。
   - 人话：
     - 这是"研究奖励函数"的专用通道，不是"顺手换输入版本"的通道。
-  - pack 语义：
-    - `optimization_pack_id` 不能只当留痕标签；
-    - 若某张 `reward_candidate` 卡声明了专属 pack，则该 pack 对应的 reward / algo 候选参数必须真实注入训练 metadata，并在 manifest 中留下有效参数快照；
-    - 未注册的 pack 只能视为自定义研究标签，不得冒充"已实现的候选卡"。
+  - 实验身份语义：
+    - `optimization_pack_id` 只用于标识本轮单变量实验和产物血缘，不再承担配置注入；实际候选参数必须通过现有 schedule/CLI 白名单字段显式进入 metadata 与 manifest。
+    - 旧 future-shaping pack ID 与任何 `reward_shaping_config` 在 scheduler 和 runtime 两层均 fail-closed；不得恢复 pack registry 或按 ID 注入参数。
 
 ### 6.3 诊断/验通路入口（保留，但降级理解）
 
@@ -648,13 +623,9 @@
 
 - 不新增第四条正式 RL 训练主链。
 - 不把 `shadow_reset_candidate` 恢复成默认周训分支。
-- 不把未晋升的 `reward_candidate` 当成默认正式训练模式；当前仅允许读取已批准并已接入正式默认入口的 4 个 pack：`stable_short_horizon_capture_candidate_v1 / trend_cross_sectional_excess_reward_candidate_v1 / opportunistic_reward_regression_v2a1 / explorer_reward_regression_v1_2`。stable 的 pack id 虽保留历史 candidate 命名，但已通过双 seed 正式晋级并由当前 v11 冠军使用；旧 trend pack 只保留历史 manifest 事实，不再保留可执行 registry 入口。
+- 不把 `reward_candidate` 当成默认正式训练模式；该 lane 仅保留为实验身份，不再拥有配置式 pack 注入能力。旧 future-shaping pack、`reward_shaping_config` 及未来价格读取入口均已退役；历史 manifest 只作审计，不能复现执行。
 - 不把 `smoke` 当成正式业务训练。
-- 入场时域分层属于现有 `reward_candidate` 的单层实验能力，不新增训练家族：
-  - 只有同源候选机会与 RL 入场后验明确显示“候选池有机会、入场捕获不足”时，才允许配置 `new_entry_horizon_weights`。
-  - 当天新开仓按动作计划中的 `symbol / current_position_ratio / target_position_ratio` 识别；只有 `current_position_ratio <= 0 < target_position_ratio` 且实际形成持仓的 symbol 使用入场权重，已有持仓继续使用原 `multi_horizon_return_weights`。
-  - symbol 无法对齐、字段缺失或未配置该能力时必须保守回退原权重；每个持仓实际使用的 profile 与权重必须进入 step reward 留痕。
-  - 该能力只能通过未批准 pack 的 `regression` 路径验证，不得加入正式 pack 白名单、不得静默改变当前冠军或 serving；只有 paired policy RAW compare 与双 seed 共识通过后，才能另行更新正式默认 pack。
+- 持有时域和入场时域只允许从离线成熟后验生成参数假设；若要调整 `gamma / gae_lambda / 惩罚 / trader 风格`，必须分别作为单变量 causal challenger 验证，不得恢复 horizon reward。
 
 ## 7）时间排班与资源冲突（当前正式口径）
 
@@ -966,7 +937,8 @@
 - 当前正式冲突处理：
   - 若 RL 动作与止盈止损风控信号冲突，风控层优先。
   - `risk_pressure` 保留为 observation + 轻量 reward shaping + facts-only 诊断证据；但当正式 StopLoss 事实已经触发时，训练动作必须先服从同一风险上限，不能先加仓、事后只扣 reward。
-  - 当 `risk_pressure_semantics=formal_trading_policy_v1` 时，训练环境复用 TradingPolicy 的只读单票 `evaluate_stop_loss_signal(...)`：对已有持仓，将有效目标仓位限制为 `current_position_ratio * (1 - sell_fraction)`；RL 仍可输出更低仓位。该限制必须发生在买卖请求构造前，并保留既有涨跌停、停牌、T+1、现金和整手执行约束。
+  - 当 `risk_pressure_semantics=formal_trading_policy_v1` 时，训练环境只复用 TradingPolicy 的只读单票 `evaluate_stop_loss_signal(...)` 作为当时可得风险事实。该事实可进入 observation、轻量 reward 和诊断，但不得限制或改写 RL 目标仓位；涨跌停、停牌、T+1、现金和整手等真实执行约束保持不变。
+  - `risk_response_summary` 必须基于模型原始目标仓位判断主动降仓、持有风险或逆势加仓。训练环境不得替模型减仓后再把结果记成模型的止损能力；正式下游风控仍可独立裁决，但不参与 policy RAW 晋级主证据。
   - 不得把 TradingPolicy 的完整计划裁剪、订单、仓位发布或 latest 写盘逻辑搬进训练环境，也不得新增另一套阈值、开关或 legacy 止盈语义。
   - 人话：模型可以想拿住，但如果正式风控判断已经到了该降风险的时候，最终还是先降风险。
 

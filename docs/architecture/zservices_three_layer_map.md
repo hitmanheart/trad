@@ -236,7 +236,6 @@
   - `rl_training_runtime_observation_helpers.py`
   - `rl_training_runtime_promotion.py`
   - `rl_training_runtime_reset_helpers.py`
-  - `rl_training_runtime_reward_shaping_helpers.py`
   - `rl_training_runtime_risk_helpers.py`
   - `rl_training_runtime_risk_pressure_helpers.py`
   - `rl_training_runtime_run_context_helpers.py`

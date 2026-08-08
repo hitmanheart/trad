@@ -804,7 +804,11 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
     if len(observed_selector_versions) != 1:
         raise ValueError(f"frozen_selector_snapshot_mixed_selector_versions:{sorted(observed_selector_versions)}")
 
-    requested_days = max(1, int(recent_mature_signal_days))
+    requested_days_raw = int(recent_mature_signal_days)
+    use_all_mature_days = requested_days_raw == 0
+    # Keep the CLI contract: zero means do not truncate the mature history.
+    # Preserve the old defensive behavior for invalid negative values.
+    requested_days = max(1, requested_days_raw)
     mature_horizons = {
         str(trader or "").strip().lower(): _safe_int(days, default=0)
         for trader, days in dict(mature_horizon_days_by_trader or {}).items()
@@ -839,12 +843,12 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
         eligible = [
             row for row in rows if int(row[1] + 1 + maturity_horizon) < len(trading_days)
         ]
-        chosen = eligible[-requested_days:]
+        chosen = eligible if use_all_mature_days else eligible[-requested_days:]
         selected_by_trader[trader] = chosen
         window_by_trader[trader] = {
             "status": "ready" if chosen else "insufficient_mature_signal_days",
             "label_maturity_horizon_days": int(maturity_horizon),
-            "requested_signal_days": int(requested_days),
+            "requested_signal_days": 0 if use_all_mature_days else int(requested_days),
             "mature_signal_days": int(len(chosen)),
             "window_start": str(chosen[0][0]) if chosen else "",
             "window_end": str(chosen[-1][0]) if chosen else "",
@@ -970,7 +974,7 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
             "selector_version_ids_observed": sorted(observed_selector_versions),
             "feature_set_ids_observed": sorted(observed_feature_sets),
             "training_profile_ids_observed": sorted(observed_profiles),
-            "recent_mature_signal_days_requested": int(requested_days),
+            "recent_mature_signal_days_requested": 0 if use_all_mature_days else int(requested_days),
             "recent_mature_window_by_trader": window_by_trader,
             "rank_ic_unavailable_reason": "frozen_selector_snapshot_does_not_retain_full_ranked_candidate_universe",
             "derived_readout_eligible": False,

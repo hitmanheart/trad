@@ -11,6 +11,8 @@
 
 ## 结论小结
 
+- 2026-08-08 起，正式 reward/动作兼容合同已迁移为 `causal_daily_mtm_net_fee_cash_accounted_v4`。本文所有涉及 H5/H10/H20/H60、未来峰值、未来回撤、旧 v2/v3 causal 或旧 reward pack 的带日期记录仅用于解释历史决策、冻结 incumbent 对比和提出因果参数假设；它们不是当前配置、白名单或可执行入口，不得复制回 schedule/runtime/env。
+- 下文旧记录中的“当前基线”“允许启动”“进入下一 seed”等主动语态均以当时日期为准，现已失效；当前执行资格只看现行 schedule、共享 retired-pack 契约和 runtime fail-closed。
 - 2026-08-03 起，rolling20 已整体退役。本文带日期历史实验中的旧数值只说明当时判断，不得被当前代码、Optuna、门禁、双种子、晋级或 UI 重新消费。
 - 本文只记录“什么方法更容易做出可晋级 challenger”。
 - 本文不记录具体调试过程、单次实验过程、阶段流水或临时结论。
@@ -46,18 +48,18 @@
   - 不允许拿新模型的近期表现去对比 incumbent 的历史表现。
   - 历史冠军自己的旧窗口成绩，不得当作未来每一轮研究的永久基线。
   - 当前 challenger 是否更强，默认必须回到当前近期同窗、同语义的 paired policy RAW fairness compare 重新判断。
-  - 若生产计划不足而使用研究链补证，必须在同一隔离 20 万账户、同一最近连续 25d、同一 selection 日期语义下，成对重建 incumbent 与 challenger 计划；模型能力 compare 固定 `evaluation_seat_allocation_mode=equal_seat`，即四个 seat 各占全账户 22.5% 风险预算，消除资金倾斜噪音。研究链只替代公平证据来源，不替代正式 model gate、registry write gate 与冠军登记留痕。
+  - 若生产计划不足而使用研究链补证，必须在同一隔离 20 万账户、同一最近连续 25d、同一 selection 日期语义下，成对重建 incumbent 与 challenger 计划；模型能力 compare 固定 `evaluation_seat_allocation_mode=equal_seat`，即四个 seat 各占全账户 25%（每席 5 万元），消除资金倾斜噪音。研究链只替代公平证据来源，不替代正式 model gate、registry write gate 与冠军登记留痕。
   - `equal_seat` 只是一致的 trader 资金条件，不是股票 `equal_weight` 基线。研究固定 20 万初始资本、四席各自独立 5 万元权益且盈亏不跨席；生产当前也固定四席等权，但按真实账户净值和共享现金计算预算。fair25d 结果不得反向参与本窗口资金分配，也不驱动当前生产资金。
   - 研究 fallback 的账户与派生产物必须留在 run / research 专属目录；不得用正式 `runtime_data/accounting` 充当研究账户，也不得刷新正式 latest。现任冠军的普通 current-incumbents fair25d 只能回答“冠军当前多强”，不能单边证明 challenger 可晋级。
   - paired policy RAW sidecar 除汇总指标外，必须为 challenger 与 incumbent 分别保留同一 replay 产生的轨迹引用：逐日组合净值、成交、订单和费用事实。轨迹只用于模型能力归因，不改变 registry write gate 或正式交易行为。
   - paired policy RAW sidecar 的 replay 必须覆盖“评价窗前 1 个真实交易日 + 最近连续 25 个评价交易日”；预滚动日只用于把首批目标仓位订单带入评价首日账户，offline eval 不得把它计入 25d 收益。双 lane 的 selector snapshot 与 20 万账户 seed 内容摘要必须非空且一致，不一致即拒绝 compare。
   - paired policy RAW 晋级及 seed2 启动都必须携带 `policy_raw_equal_seat_200k_four_50k_v1`：总本金20万元、四席各自独立5万元且空仓起步。缺契约或历史四席各4.5万元的 compare 只能审计，不能触发额外训练或 registry 写入。
-  - 轨迹产物必须随 training run 落在 `formal_reference_eval/trajectories/<lane>/`，并带 `run_id / trader_type / horizon / plan_root / window`；不得复用全局 `paper_trading_last`，也不得写入正式 `runtime_data/accounting/*`。
+  - 轨迹产物必须随 training run 落在 `policy_raw_compare/trajectories/<lane>/`，并带 `run_id / trader_type / horizon / plan_root / window`；不得复用全局 `paper_trading_last`，也不得写入正式 `runtime_data/accounting/*`。
   - 研究 sidecar 中断后，原 attempt 的 request、结果和计划根目录必须保留；恢复仅可复用同一冻结输入下已经完整的计划与滚动账户快照。不得因轨迹文件尚未生成而关闭请求已声明的 `use_resume`，更不得重复追加已结算的历史成交。若滚动账户快照已损坏或无法由同一账本恢复，应显式失败并以新的、可追溯 attempt 重建，不能把残缺窗口包装成公平证据。
   - `equal_seat` 滚动研究账户的卖出必须按 `seat_id + symbol` 的该席实际持仓上限执行；不得用全账户同票总持仓替代。其他席的股票和卖出回款不得转移给发出订单的席位；席位内可卖数量不足时只允许部分成交或跳过。
   - `rebuild_all_with_current_incumbents` 任何计划生成异常都必须 fail-closed：报告写为 `status=error / reason=rebuild_all_plan_generation_errors`，不得继续生成 offline eval，或成为 current fair25d、权重、训练、晋级证据。
   - 若数值来自 training manifest 内部的 `compare_baseline_source=explicit_metadata`、`compare` 摘要或类似训练侧对照卡，只能当训练侧诊断摘要，不能直接当当前 formal-current 公平基线。
-  - 当前是否可替换 incumbent，只认本轮 training run 内 challenger/incumbent 成对生成的 formal-reference compare；训练 manifest 的早期摘要只负责解释，不得替代最终 paired evidence。
+  - 当前是否可替换 incumbent，只认本轮 training run 内 challenger/incumbent 成对生成的 paired policy RAW compare；训练 manifest 的早期摘要只负责解释，不得替代最终 paired evidence。
   - 若当前问题是“现任 incumbent 自己在最近连续交易日 `25d`、`formal-current` 下表现如何”，唯一入口是 `resolve_current_research_fair25d_evidence(...)`。它从同一个指纹化 replay 根解析 replay 与 `offline_eval_reports/*.json`，并核验 `plan_root`、current selector/RL 身份、equal-seat 20 万连续账户和 25d 契约；调用方不得自行按文件名或更新时间挑报告。
     - `formal-current` 重建还必须冻结并透传 selector 版本/manifest 与每席 RL 的 `artifact_id / run_id / manifest / signature_digest`；回放身份还必须纳入逐日 selector 快照和研究账户种子的内容摘要，不能只比较路径或模型名。回放必须逐日核验计划内实际加载身份。任一缺失或不一致时，报告只可作诊断，`can_be_used_for_replace_decision=false`，不得作为训练优先级、挑战者晋级或资金权重证据。
     - research replay 为避免污染正式 history 写出的 `artifacts.research_snapshot` 与既有 `artifacts.history` 都是同一 offline-eval 的可追溯载体；权重消费者只可读取通过上述身份核验且 fair25d qualification 为 `ok` 的任一载体，禁止为了兼容旧读法复制或覆盖正式 history。
@@ -83,7 +85,7 @@
 - 规则 6：正式晋级继续看 relative incumbent 的结构性改进。
   - 若 challenger 在同窗、同语义下已结构性打赢 incumbent，不应被绝对收益阈值机械卡死。
 - 规则 7：同一个 `optimization_pack_id`，不等于同一套训练语义。
-  - 若当前 base schedule / reward shaping / action bucket / holding 偏好，已经和历史强冠军 manifest 不一致，本轮不得口头称为“复现历史强结构”。
+  - 若当前 base schedule / reward contract / action bucket / holding 偏好，已经和历史强冠军 manifest 不一致，本轮不得口头称为“复现历史强结构”。
   - 进入 explorer 研究前，至少应比对 4 组事实：
     - `reward_params_effective`
     - `seat_target_position_buckets_effective`
@@ -132,7 +134,7 @@
 - 当 4 个 trader 里只有 1 个 trader 明显偏弱时，优先策略通常是 weakest-trader-first。
   - 经验含义：研究资源应先打主矛盾，不要平均摊薄。
 - 能稳定产出强冠军的 trader，通常不是靠“更多随机搜索”赢出来的，而是靠“共享课程正确 + 个性参数贴合 trader 风格”。
-- 当近期弱 trader 的 research run 已经出现系统性负 `after_fee`、负 `rolling20`、低 `fill` 时，优先复盘失败结构，再决定是否值得追加百万步以上训练量。
+- 当近期弱 trader 的 research run 已经出现系统性负 `after_fee`、低 `fill` 或 paired policy RAW 明显落后时，优先复盘失败结构，再决定是否值得追加百万步以上训练量。
   - 经验含义：训练量是放大器，不是纠偏器；方向错了，先烧更多 budget 往往只会更稳定地失败。
 - selector 周度质量快检只有在每个声称的 4/12 周窗口具备至少 4 个成熟周样本时，才能输出“未见持续性偏弱”。正收益但只有部分周样本必须标为 `insufficient`，并先补成熟后验或做定向诊断；未来 replay 行必须排除。该快检是训练优先级证据，不是正式晋级门禁。
 
@@ -201,7 +203,7 @@
 - 2026-08-03 trend 双 seed 最终结论：旧 formal/rolling20 读板曾把 seed746/747 写成 `cross_seed_consensus_failed`，该裁决口径现已退役。对实际运行的 `trend_portfolio_exposure_reward_candidate_v1` 以同一 `2026-06-30` 至 `2026-08-03`、同一 selector digest `76b2bde3371ba602`、同一20万元 equal-seat 账户 seed digest `dbec5e6dfddc7aff` 和同一冻结旧冠军重建 paired policy RAW fair25d 后，seed746/747 分别取得约 `-11.79%/-7.39%`，均优于旧冠军 `-27.52%`。双 seed 共识成立，seed747 已正式晋级；不得再用旧 formal、temporal overlap 或 rolling20 结果否决或回退该冠军。该候选生命周期已完成，未来重开必须有新窗口或新的单变量机制假设，不得原样复跑。
 - 2026-07-30 trend reward 敞口机制归因：post-eval 曾显示未来收益 shaping 单步均值远高于真实账户 market-return reward，且历史 `equal_active_v1` 允许极小仓位获得完整未来收益 shaping。`trend_portfolio_exposure_reward_candidate_v1` 改为按单票市值占席位账户净值计算未来收益贡献，smoke 将 shaping/market 单步均值比从数百倍收敛到约 `16.5x`，全现金首步返回0，账户净值缺失或不一致仍 fail-closed。早期旧窗口 formal/rolling20 对该机制的否定已由上条同窗双 seed policy RAW 结果取代；保留本段只解释候选因果来源，不再作为生命周期或晋级裁决。
 - 2026-07-30 explorer v11 严格同配方反证：固定当前 explorer 冠军的 seed14278、560k timesteps、`gamma=0.992`、`ent_coef=0.024`、reward 时域、并发持仓目标、最新点时 selector 快照、20 万 equal-seat 账户及 `2026-06-24` 至 `2026-07-28` formal-current 窗口，只把 observation 从 597 维 v10.3 改成 485 维 v11。challenger / incumbent 的 25d、rolling20 p50、RAR、MDD 约为 `-1.65%/+0.21%`、`-1.47%/-0.09%`、`-4.17/+0.72`、`-2.37%/-0.75%`；交易笔数为 `40/26`，平均目标投入约为 `12.34%/3.62%`。双方 selector、账户种子、coverage、窗口与指纹一致，25/25 均有有效策略决策。结论：v11 对 explorer 明显放大交易和敞口但未改善选择，不运行第二 seed、不晋级；此前 220k 短训因配方不同只保留诊断，不再用于判断 v11 对冠军的相对能力。
-- 2026-07-30 explorer strict horizon maturity 候选关闭：首次 smoke 曾因临时 schedule 把原冠军持仓数量目标 `6-7` 改为 `3-5`、把 `risk_pressure_reward_scale=0` 改为 `0.3` 而产生伪改善，已在 formal 早期审计时中止，产物只作无效实验审计。纠偏后 control `rl_explorer_20260731_045144_7405` 与 candidate `rl_explorer_20260731_044643_7320` 固定 seed14278、同一26只股票、v11、原 explorer v1.2 PPO/reward/仓位参数，唯一变化为 `future_horizon_maturity_mode=strict_available_renormalized_v1`。control/candidate 的费后收益约 `+0.246%/-0.323%`，rolling20 p50 `-0.019%/-0.240%`，RAR `1.280/-0.005`，MDD `-0.860%/-0.988%`，交易胜率 `42.86%/40.91%`，strict 候选全面不优。结论：不进入 seed1 formal、不晋级、不原样重跑；专属 explorer pack 退出可执行注册，通用 maturity 实现不受影响。稳定经验：versioned 单变量候选必须冻结顶层 reward 参数，不能只比较嵌套 shaping 配置。
+- 2026-07-30 explorer strict horizon maturity 候选关闭：首次 smoke 曾因临时 schedule 把原冠军持仓数量目标 `6-7` 改为 `3-5`、把 `risk_pressure_reward_scale=0` 改为 `0.3` 而产生伪改善，已在 formal 早期审计时中止，产物只作无效实验审计。纠偏后 control `rl_explorer_20260731_045144_7405` 与 candidate `rl_explorer_20260731_044643_7320` 固定 seed14278、同一26只股票、v11、原 explorer v1.2 PPO/reward/仓位参数，唯一变化为 `future_horizon_maturity_mode=strict_available_renormalized_v1`。control/candidate 的费后收益约 `+0.246%/-0.323%`，rolling20 p50 `-0.019%/-0.240%`，RAR `1.280/-0.005`，MDD `-0.860%/-0.988%`，交易胜率 `42.86%/40.91%`，strict 候选全面不优。结论：不进入 seed1 formal、不晋级、不原样重跑；当时保留的通用 maturity 实现已于 2026-08-07 随 future-shaping 执行入口一并退役。稳定经验：versioned 单变量候选必须冻结顶层 reward 参数，不能只比较嵌套 shaping 配置。
 - 2026-07-31 explorer 默认续训配方反证：`rl_explorer_20260731_084419_173` 从现任冠军继续训练，但 schedule 同时把并发持仓目标、风险弱引导和候选顺序优先比例从冠军的 `6-7 / 0 / 0.3` 改成 `3-5 / 0.3 / 0.2`。同一 `2026-06-24` 至 `2026-07-28` formal-current 25d 中，challenger / incumbent 的 rolling20 p50 约 `-0.312%/-0.094%`、25d 约 `-0.327%/+0.212%`、RAR 约 `-0.87/+0.72`、MDD 约 `-0.88%/-0.75%`，费用也更高。seed1 明确失败，不启动 seed2、不晋级。方法结论：普通 continuation 必须先保持现任冠军的已验证风格控制；若要改其中一项，单独立假设，不得把三项漂移混成默认 formal。
 - 2026-08-01 explorer 新执行价同源归因：`2026-06-29` 至 `2026-07-31`、fingerprint `932d0d7b2a9bbce4` 的 `named_seat_t1_open_paper_venue_v1` fair25d 中，formal 收益/MDD/rolling20 p50 约为 `-1.03%/-1.14%/-0.95%`，固定 H5 入选约 `-3.47%/-3.74%`，平均独立席位投入约 `13.90%`。19 个成熟 H5 日里，RL 正目标股票后验均值约 `-3.90%`，未选可达槽约 `-5.07%`，说明已有弱相对排序但未捕获足够正机会；不能先放大仓位或归咎订单层。随后同 seed、同 selector 冻结快照、同 broad/fine hash 的 `20k+10k` control/candidate smoke 验证了账户敞口加权 reward：shaping/market 绝对比从约 `21.79x` 收敛到 `6.36x`，但费后 `-11.47% -> -13.69%`、MDD `-15.50% -> -17.60%`、RAR `-2.13 -> -2.75`、贴0率 `72.4% -> 74.0%`，未通过预注册标准。`explorer_portfolio_exposure_reward_candidate_v1` 已关闭并退出可执行 pack，不进 seed1/formal，不得原样复跑；下一轮转查 selector 排序可学习性、动作种子方差和候选池到 RL 槽位损耗。
 - 2026-07-30 opportunistic 仓位尺度 reward 假设关闭：同源动作归因显示，160 个 active slot 中 RL 正目标股票 H5 均值约 `-2.76%`、未选槽约 `-4.69%`，但 raw target 与 H5 后验 Spearman 仅约 `0.05`；后 10 个成熟日的加仓前平均已有浮盈约 `+4.13%`，加仓后 H5 约 `-9.08%`。`opportunistic_position_weighted_return_candidate_v1` 固定冠军 seed `17032`、原 25 只训练池、v11、120k+40k、v2a1 时域/PPO/费用/风控，只把多周期收益聚合改为执行后持仓市值加权。`2026-06-22` 至 `2026-07-24` paired formal-current 中，challenger/incumbent 的 25d 为约 `+3.64%/+3.23%`，但主指标 rolling20 为 `+3.32%/+3.85%`、RAR `4.64/4.94`、MDD `-1.06%/-0.67%`、费用率 `0.0706%/0.0580%`。候选仅提高窗口端点收益，稳定性、回撤和费用同时变差；不晋级、不跑 seed2、不补最新窗口，也不增加静态加仓禁令。
@@ -226,6 +228,7 @@
 - 2026-08-02 最新同源可学习性与执行归因：以 `2026-06-29` 至 `2026-07-31`、fingerprint `2f96765b0bf2390f` 的冻结 selector、正式计划和各席真实标签时域重算，selector 分数与成熟后验的逐日日内 Spearman 均值为 stable H12 `+0.108`、trend H10 `+0.136`、opportunistic H5 `+0.009`、explorer H5 `-0.140`；8槽顺序对应值为 `+0.163/-0.053/-0.077/-0.066`，RL 目标仓位对应值为 `+0.180/+0.199/-0.029/-0.127`。因此事后机会边界为正不等于赢家可学习，尤其 opportunistic/explorer 不能把 oracle 差额全部归因给 RL，也不支持直接新增 selector 分数或排名 observation。对同一100份计划使用现有 evaluator `write=False` 比较 `signals_target_position_v1` 与正式订单重放，25d 收益差异仅约 stable `+0.31pct`、trend `-0.03pct`、opportunistic `+0.01pct`、explorer `0.00pct`；当前不存在四席普遍性的下游执行压制。后续不得以旧 RAW/formal 长窗结论直接弱化下游，也不得据当前 oracle 边界盲训；先形成能解释 selector 排序可学习性或 RL 种子方差的单变量机制假设。
 - 2026-08-04 explorer selector 周训回执纠偏：8月3日候选曾由旧 `stock_selector_prequential_oos_v3_topk20` 回执按模型 fallback H5 聚合并定向晋级，回执缺少四席 `promotion_horizon_days_by_trader`，不得再作为新晋级或复用证据。冻结四折并未缺失预注册的 explorer 20d Top20 后验；在不重训、不改 registry 的只读重算中，candidate/incumbent 四折平均收益约为 `+4.34%/+1.22%`，平均超额约为 `+1.68%/-1.43%`，最新一折收益与超额均领先约 `+2.95pct`，按当前 v4 规则仍满足晋级条件。因此保留当前 explorer selector，不因旧 schema 机械回退；后续周训必须原生生成 `stock_selector_prequential_oos_v4_trader_horizon_topk20`，自动晋级消费者必须拒绝 v3、缺时域映射或 explorer 仍按 H5 的回执，不为该一次历史纠偏新增长期迁移入口。
 - 2026-08-04 current-incumbents 观察结论：当前 selector 定向更新后已用同一冻结 selector、四席 V11 冠军、`2026-06-30` 至 `2026-08-03`、20万元四席各5万元连续账户重建 policy RAW fair25d，stable/trend/opportunistic/explorer 费后收益约为 `+2.36%/-7.39%/-8.57%/-3.52%`，同期沪深300约 `-8.76%`。同源风格期机会边界显示 stable 动态 RAW 相对已选股票固定持有改善约 `+14.20pct`，trend/opportunistic/explorer 分别约 `-0.89/+2.64/-2.95pct`。对同一批每日 Top25 按各席真实 H12/H10/H5/H5 成熟后验重算，selector 分数日内 Spearman 均值约为 `+0.085/+0.172/+0.011/+0.047`；进入8槽的新候选相对被持仓占槽后丢弃候选的逐日后验差均值约为 `+3.12/+5.10/+0.71/+1.24pct`，bootstrap 95% 区间分别为 `[-1.48,+8.09]/[+0.61,+9.70]/[-2.00,+3.16]/[-0.26,+2.81]pct`。因此只有 trend 的排序与投影在当前窗有明确正证据；opportunistic 排序接近随机且区间跨0，下一步归 selector 层，不得继续用 reward/PPO 补救；stable/explorer 的投影差异也不足以单独立项。进一步按日比较未持仓槽位中 RL 正目标与零目标股票的后验差，四席 bootstrap 95% 区间同样均跨0，不能声称存在稳定的“低质量槽位被过度分配”机制。stable 不训练，trend 新冠军继续观察，opportunistic 已关闭的短时域/波动率过滤/循环槽位假设不重开并等待 selector 新证据，explorer 等待更多卖出重入样本；当前无满足单变量和可证伪要求的新 RL 假设，进入观察而非宣布目标完成。
+- 2026-08-08 trend 离散目标仓位假设关闭：旧 v2 formal 的 5 桶候选 `rl_trend_20260806_161115_14650` 已在 paired policy RAW 中落后冻结 incumbent；迁移到无未来塑形、止损不代劳的 v3 后，又以 seed42、同一 selection 和 `4096+2048 / 5 episodes` 对照连续动作 `rl_trend_20260808_072523_1046` 与 5 桶动作 `rl_trend_20260808_084802_1143`。桶位费后均值虽由约 `-0.18%` 变为 `+0.56%`，但 MDD 从约 `-4.27%` 恶化到 `-22.50%`，blocked 从 `637` 增至 `954`，买入完成率从约 `22.0%` 降至 `16.6%`，止损压力下 adding-risk rate 从约 `37.0%` 升至 `70.7%`。结论：粗化目标仓位没有解决 5 万元账户的一手摩擦，反而放大仓位跳变和逆势风险；不进入 formal，不再把 bucketed action 当作 lot-size 修复。后续若研究无效动作，只能直接归因连续动作投影与惩罚尺度，不枚举更多桶数。
 - 2026-08-02 RL serving 现金预缩放连续账户消融：复用同一 `2026-06-29` 至 `2026-07-31` selector、四席 V11 冠军、20万元 equal-seat 连续账户、正式 order builder、T+1 open、费用和滑点，只在隔离进程关闭 `_derive_seat_buy_delta_scale`，其余资金硬约束保留。正式/候选25d收益为 stable `+0.97%/+1.17%`、trend `-0.55%/-4.18%`、opportunistic `-1.01%/-3.09%`、explorer `-0.23%/-0.65%`；stable 候选虽多赚约 `0.20pct`，MDD 却从 `-0.30%` 恶化到 `-1.87%`、Sharpe 从 `4.32` 降到 `2.07`。候选连续账户最低现金约 `3.19万元`，说明结果不是透支伪收益；trend 另增至28笔拒单。结论：预缩放不是可直接删除的重复限制，它对三席收益和 stable 风险调整表现均有正价值；关闭预缩放方向冻结，不改正式逻辑。若未来研究资金压制，只允许提出不同的单变量分配机制并继续保留 seat cap、现金、order builder 和连续账户语义。
 - 2026-07-27 本地意图影子语义收口：唯一入口改为 `run_fair25d_local_intent_shadow_attribution.py`，读取 `learning_intent_independent_producer_shadow_v1` 的 `local_*` 字段；当前正式计划仍由 `trader_rl_incumbent_serving` 产生，二者可出现动作方向不同。因此该对照只用于影子行为观察，禁止简称为 RAW，禁止解释为 RL 原始动作、正式下游损耗、放松风控或晋级证据。旧 RAW/formal 包装、direct 长窗、独立 smoke/analysis 入口与误导性产物均退役。后续若要归因 RL 到正式链的变化，必须从同一 RL action / target 的正式前后字段构造对照，且保持冻结席位上限。
 
@@ -244,7 +247,7 @@
   - 还必须同时核对：
     - `seat_target_position_buckets`
     - `preferred_holding_count_*`
-    - `reward_shaping_config`
+    - `reward_contract_version` 与因果 reward 参数
     - continuation scales
   - 人话： explorer 很容易出现“表面像旧冠军，动作语义其实已经换了”，这类半复现常会导致 buy request / fill 断崖式塌缩。
 - 这类成功带的共同特征不是“holding 更长”，而是：

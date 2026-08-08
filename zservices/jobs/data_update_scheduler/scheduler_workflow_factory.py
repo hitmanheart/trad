@@ -15,6 +15,7 @@ from threading import Lock
 from typing import Protocol
 
 from share.contracts.model_version_contracts import (
+    RL_RETIRED_NONCAUSAL_REWARD_PACK_IDS,
     STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK,
     get_formal_rl_observation_schema_version,
 )
@@ -394,6 +395,12 @@ class SchedulerWorkflowFactory:
                         continue
                 elif frequency != "daily":
                     continue
+
+                if "reward_shaping_config" in cfg:
+                    raise ValueError("retired_noncausal_reward_shaping_config")
+                optimization_pack_id = str(cfg.get("optimization_pack_id") or "").strip()
+                if optimization_pack_id in RL_RETIRED_NONCAUSAL_REWARD_PACK_IDS:
+                    raise ValueError(f"retired_noncausal_reward_pack:{optimization_pack_id}")
 
                 metadata: JsonDict = dict(base_metadata or {})
                 metadata["schedule_source"] = "training_schedule.json"

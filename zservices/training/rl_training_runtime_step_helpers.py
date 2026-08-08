@@ -13,6 +13,8 @@ from typing import Protocol, SupportsFloat, SupportsIndex, TypedDict
 import numpy as np
 import pandas as pd
 
+from share.contracts.cost_assumptions_contract import estimate_a_share_trade_fee_reward
+
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 PurchaseLot = tuple[pd.Timestamp, float]
@@ -52,6 +54,7 @@ class _StepExecutionEnvLike(Protocol):
     _action_space_family: str
     _risk_pressure_reward_scale: float
     _buy_execution_projection_mode: str
+    _reward_mode: str
 
     def _consume_sellable_lots(
         self,
@@ -139,6 +142,48 @@ def _timestamp_or_none(value: object) -> pd.Timestamp | None:
         return None
 
 
+def _cash_fee_accounting_enabled(env: _StepExecutionEnvLike) -> bool:
+    return str(env._reward_mode or "").strip().lower() == "log_return_net_fee"
+
+
+def _trade_fee(
+    *,
+    env: _StepExecutionEnvLike,
+    symbol: str,
+    side: str,
+    trade_value: float,
+) -> float:
+    if not _cash_fee_accounting_enabled(env):
+        return 0.0
+    return float(
+        estimate_a_share_trade_fee_reward(
+            symbol=str(symbol),
+            side=str(side),
+            trade_value=float(trade_value),
+        )
+    )
+
+
+def _fit_affordable_buy(
+    *,
+    env: _StepExecutionEnvLike,
+    symbol: str,
+    current_price: float,
+    raw_shares: float,
+    available_cash: float,
+    lot_size: int,
+) -> tuple[float, float, float]:
+    shares = float(env._round_down_buy_shares_to_lot_size(float(raw_shares)))
+    lot = float(max(1, int(lot_size)))
+    while shares > 0.0:
+        trade_value = float(shares * float(current_price))
+        fee = _trade_fee(env=env, symbol=str(symbol), side="buy", trade_value=float(trade_value))
+        if trade_value + fee <= float(available_cash) + 1e-9:
+            return float(shares), float(trade_value), float(fee)
+        shares = float(max(0.0, shares - lot))
+    return 0.0, 0.0, 0.0
+
+
 def build_sell_priority_sort_key(
     *,
     signal: str,
@@ -190,6 +235,7 @@ def execute_sell_requests(
     sell_requests_sorted: JsonRows,
     trades: JsonRows,
     turnover_value: float,
+    lot_size: int,
 ) -> float:
     updated_turnover_value = float(turnover_value)
     for sell_rank, req in enumerate(sell_requests_sorted):
@@ -207,7 +253,31 @@ def execute_sell_requests(
         )
         if current_price <= 0.0 or shares <= 0.0 or trade_value <= 0.0 or sellable_shares <= 0.0:
             continue
-        requested_shares_to_sell = float(min(shares, sellable_shares, trade_value / current_price))
+        max_sellable_shares = float(min(shares, sellable_shares))
+        requested_shares_to_sell = float(min(max_sellable_shares, trade_value / current_price))
+        target_position_ratio = _float_or_default(req.get("target_position_ratio"))
+        full_liquidation = bool(
+            target_position_ratio <= 1e-9
+            and sellable_shares >= shares - 1e-9
+            and requested_shares_to_sell >= shares - 1e-9
+        )
+        if full_liquidation:
+            requested_shares_to_sell = float(max(0, int(np.floor(requested_shares_to_sell + 1e-9))))
+        else:
+            lot = float(max(1, int(lot_size)))
+            requested_shares_to_sell = float(np.floor(requested_shares_to_sell / lot) * lot)
+        if requested_shares_to_sell <= 0.0:
+            env._record_trade(
+                trades=trades,
+                side="sell",
+                symbol=sym,
+                executed=False,
+                reason="sell_lot_size_blocked",
+                target_position_ratio=float(target_position_ratio),
+                requested_sell_shares=float(min(max_sellable_shares, trade_value / current_price)),
+                sell_lot_size=int(lot_size),
+            )
+            continue
         shares_to_sell = env._consume_sellable_lots(
             symbol=str(sym),
             shares_to_sell=float(requested_shares_to_sell),
@@ -216,7 +286,20 @@ def execute_sell_requests(
         if shares_to_sell <= 0.0:
             continue
         trade_value = float(shares_to_sell * current_price)
-        env._balance += trade_value
+        transaction_fee = _trade_fee(
+            env=env,
+            symbol=str(sym),
+            side="sell",
+            trade_value=float(trade_value),
+        )
+        env._balance += float(trade_value - transaction_fee)
+        avg_cost = _float_or_default(env._avg_costs.get(sym))
+        net_proceeds_per_share = float((trade_value - transaction_fee) / shares_to_sell)
+        realized_pnl_ratio = (
+            float((net_proceeds_per_share - avg_cost) / avg_cost)
+            if avg_cost > 0.0
+            else 0.0
+        )
         updated_turnover_value += abs(trade_value)
         env._positions[sym] = float(max(0.0, shares - shares_to_sell))
         if float(env._positions.get(sym, 0.0) or 0.0) <= 1e-12:
@@ -231,18 +314,23 @@ def execute_sell_requests(
             shares=float(shares_to_sell),
             price=float(current_price),
             value=float(trade_value),
+            **(
+                {"transaction_fee": float(transaction_fee)}
+                if _cash_fee_accounting_enabled(env)
+                else {}
+            ),
             slot_index=_int_or_default(req.get("slot_index")),
             target_bucket_id=req.get("target_bucket_id"),
-            target_position_ratio=_float_or_default(req.get("target_position_ratio")),
+            target_position_ratio=float(target_position_ratio),
             sellable_shares=float(sellable_shares),
             sell_priority_signal=str(req.get("signal") or "hold"),
             sell_priority_rank=int(sell_rank),
             sell_priority_key=list(_as_list(req.get("priority_key"))),
-            realized_pnl_ratio=_float_or_default(req.get("pnl_ratio")),
+            realized_pnl_ratio=float(realized_pnl_ratio),
         )
         env._record_sell_execution_diagnostic(
             signal=str(req.get("signal") or "hold"),
-            pnl_ratio=_float_or_default(req.get("pnl_ratio")),
+            pnl_ratio=float(realized_pnl_ratio),
         )
     return float(updated_turnover_value)
 
@@ -302,6 +390,7 @@ def execute_buy_requests(
     allocation_scale = float(base_allocation_scale)
     updated_invalid_count = int(invalid_count)
     updated_turnover_value = float(turnover_value)
+    cumulative_buy_fee_by_request: dict[int, float] = {}
 
     def _remaining_buy_cash() -> float:
         if projection_mode != BUY_EXECUTION_PROJECTION_RISK_RESERVE_SHARED_CANDIDATE_V1:
@@ -315,11 +404,13 @@ def execute_buy_requests(
         buy_diag_index = _int_or_default(req.get("buy_diag_index"))
         value_to_buy = float(min(_remaining_buy_cash(), requested_value * allocation_scale))
         requested_shares = float(value_to_buy / current_price) if current_price > 0.0 else 0.0
-        shares_to_buy = env._round_down_buy_shares_to_lot_size(requested_shares)
-        executed_buy_value = (
-            float(shares_to_buy * current_price)
-            if shares_to_buy > 0.0 and current_price > 0.0
-            else 0.0
+        shares_to_buy, executed_buy_value, transaction_fee = _fit_affordable_buy(
+            env=env,
+            symbol=str(sym),
+            current_price=float(current_price),
+            raw_shares=float(requested_shares),
+            available_cash=float(_remaining_buy_cash()),
+            lot_size=int(lot_size),
         )
         if current_price <= 0.0 or value_to_buy <= 0.0:
             env._record_buy_execution_first_pass(
@@ -345,19 +436,25 @@ def execute_buy_requests(
             )
             continue
         if shares_to_buy <= 0.0 or executed_buy_value <= 0.0:
+            block_reason = (
+                "insufficient_cash_with_fee"
+                if requested_shares >= float(lot_size) and _cash_fee_accounting_enabled(env)
+                else "lot_size_blocked"
+            )
             env._record_buy_execution_first_pass(
                 request_index=int(buy_diag_index),
                 requested_shares=float(requested_shares),
                 executed_shares=0.0,
                 executed_value=0.0,
             )
-            updated_invalid_count += 1
+            if block_reason != "lot_size_blocked":
+                updated_invalid_count += 1
             env._record_trade(
                 trades=trades,
                 side="buy",
                 symbol=sym,
                 executed=False,
-                reason="lot_size_blocked",
+                reason=block_reason,
                 slot_index=_int_or_default(req.get("slot_index")),
                 target_bucket_id=req.get("target_bucket_id"),
                 target_position_ratio=_float_or_default(req.get("target_position_ratio")),
@@ -370,12 +467,16 @@ def execute_buy_requests(
             )
             continue
         shares = float(env._positions.get(sym, 0.0) or 0.0)
-        env._balance -= float(executed_buy_value)
+        env._balance -= float(executed_buy_value + transaction_fee)
+        env._balance = float(max(0.0, env._balance))
         old_position_value = float(shares * float(env._avg_costs.get(sym, 0.0) or 0.0))
         env._positions[sym] = float(shares + shares_to_buy)
         total_shares = float(env._positions[sym] or 0.0)
         if total_shares > 0.0:
-            env._avg_costs[sym] = float((old_position_value + float(executed_buy_value)) / total_shares)
+            env._avg_costs[sym] = float(
+                (old_position_value + float(executed_buy_value) + float(transaction_fee)) / total_shares
+            )
+        cumulative_buy_fee_by_request[int(buy_diag_index)] = float(transaction_fee)
         current_date = _timestamp_or_none(req.get("current_date"))
         if current_date is not None:
             env._purchase_dates.setdefault(sym, []).append((current_date, float(shares_to_buy)))
@@ -394,6 +495,11 @@ def execute_buy_requests(
             shares=float(shares_to_buy),
             price=float(current_price),
             value=float(executed_buy_value),
+            **(
+                {"transaction_fee": float(transaction_fee)}
+                if _cash_fee_accounting_enabled(env)
+                else {}
+            ),
             slot_index=_int_or_default(req.get("slot_index")),
             target_bucket_id=req.get("target_bucket_id"),
             target_position_ratio=_float_or_default(req.get("target_position_ratio")),
@@ -415,12 +521,20 @@ def execute_buy_requests(
             if current_price <= 0.0:
                 continue
             lot_value = float(current_price * float(lot_size))
-            if lot_value <= 0.0 or lot_value > _remaining_buy_cash() + 1e-9:
-                continue
             stats = _as_dict(env._episode_buy_diagnostics)
             rows = _as_list(stats.get("requests"))
             row = _as_dict(rows[buy_diag_index]) if 0 <= buy_diag_index < len(rows) else {}
             executed_value = _float_or_default(row.get("executed_value"))
+            existing_fee = float(cumulative_buy_fee_by_request.get(int(buy_diag_index), 0.0))
+            new_total_fee = _trade_fee(
+                env=env,
+                symbol=str(req.get("symbol") or ""),
+                side="buy",
+                trade_value=float(executed_value + lot_value),
+            )
+            incremental_fee = float(max(0.0, new_total_fee - existing_fee))
+            if lot_value <= 0.0 or lot_value + incremental_fee > _remaining_buy_cash() + 1e-9:
+                continue
             remaining_value = float(max(0.0, requested_value - executed_value))
             if remaining_value + 1e-9 < lot_value:
                 continue
@@ -430,6 +544,8 @@ def execute_buy_requests(
                     "lot_value": float(lot_value),
                     "remaining_value": float(remaining_value),
                     "buy_diag_index": int(buy_diag_index),
+                    "incremental_fee": float(incremental_fee),
+                    "new_total_fee": float(new_total_fee),
                 }
             )
         if not candidates:
@@ -447,16 +563,28 @@ def execute_buy_requests(
         sym = str(req.get("symbol") or "")
         current_price = _float_or_default(req.get("current_price"))
         lot_value = _float_or_default(chosen.get("lot_value"))
-        if not sym or current_price <= 0.0 or lot_value <= 0.0 or lot_value > _remaining_buy_cash() + 1e-9:
+        incremental_fee = _float_or_default(chosen.get("incremental_fee"))
+        if (
+            not sym
+            or current_price <= 0.0
+            or lot_value <= 0.0
+            or lot_value + incremental_fee > _remaining_buy_cash() + 1e-9
+        ):
             break
         shares = float(env._positions.get(sym, 0.0) or 0.0)
         shares_to_buy = float(lot_size)
-        env._balance -= float(lot_value)
+        env._balance -= float(lot_value + incremental_fee)
+        env._balance = float(max(0.0, env._balance))
         old_position_value = float(shares * float(env._avg_costs.get(sym, 0.0) or 0.0))
         env._positions[sym] = float(shares + shares_to_buy)
         total_shares = float(env._positions[sym] or 0.0)
         if total_shares > 0.0:
-            env._avg_costs[sym] = float((old_position_value + float(lot_value)) / total_shares)
+            env._avg_costs[sym] = float(
+                (old_position_value + float(lot_value) + float(incremental_fee)) / total_shares
+            )
+        cumulative_buy_fee_by_request[_int_or_default(chosen.get("buy_diag_index"))] = _float_or_default(
+            chosen.get("new_total_fee")
+        )
         current_date = _timestamp_or_none(req.get("current_date"))
         if current_date is not None:
             env._purchase_dates.setdefault(sym, []).append((current_date, float(shares_to_buy)))
@@ -474,6 +602,11 @@ def execute_buy_requests(
             shares=float(shares_to_buy),
             price=float(current_price),
             value=float(lot_value),
+            **(
+                {"transaction_fee": float(incremental_fee)}
+                if _cash_fee_accounting_enabled(env)
+                else {}
+            ),
             slot_index=_int_or_default(req.get("slot_index")),
             target_bucket_id=req.get("target_bucket_id"),
             target_position_ratio=_float_or_default(req.get("target_position_ratio")),
@@ -528,8 +661,6 @@ def build_step_info_payload(
     risk_pressure_summary: JsonDict,
     risk_pressure_reward_adjustment_raw: float,
     risk_pressure_reward_adjustment: float,
-    reward_candidate_shaping: JsonDict,
-    reward_candidate_adjustment: float,
     holding_style_summary: JsonDict,
     holding_count_penalty: float,
     done: bool,
@@ -608,8 +739,6 @@ def build_step_info_payload(
         "risk_pressure_reward_scale": float(env._risk_pressure_reward_scale),
         "risk_pressure_reward_adjustment_raw": float(risk_pressure_reward_adjustment_raw),
         "risk_pressure_reward_adjustment": float(risk_pressure_reward_adjustment),
-        "reward_candidate_shaping": dict(reward_candidate_shaping),
-        "reward_candidate_reward_adjustment": float(reward_candidate_adjustment),
         "holding_style_summary": dict(holding_style_summary),
         "holding_count_penalty": float(holding_count_penalty),
     }

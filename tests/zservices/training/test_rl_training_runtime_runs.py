@@ -70,6 +70,7 @@ from zservices.training.rl_training_runtime_data import (
 )
 from zservices.training.rl_training_runtime_incumbent import (
     _evaluate_fallback_incumbent_continue_guard,
+    _is_reward_contract_only_mismatch,
     _is_training_step_timing_only_mismatch,
     _should_exclude_fallback_incumbent_from_compare,
 )
@@ -1674,37 +1675,23 @@ def test_rl_training_runtime_records_explicit_optimization_context(tmp_path: Pat
     assert str(((compare or {}).get("optimization_context") or {}).get("compare_baseline_run_id") or "") == "rl_stable_baseline_manual"
 
 
-def test_rl_training_runtime_applies_opportunistic_reward_candidate_pack(tmp_path: Path) -> None:
-    _data_root, _runtime_dir, _symbols, res = _run_training_fixture(
-        tmp_path,
-        trader_type="opportunistic",
-        extra_metadata={
-            "stage1_timesteps": 16,
-            "stage2_timesteps": 8,
-            "schedule_mode": "regression",
-            "mode": "regression",
-            "optimization_lane": "reward_candidate",
-            "optimization_pack_id": "opportunistic_reward_regression_v1",
-        },
-    )
-
-    assert res.get("success") is True
-    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
-    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
-    reward_params = dict((meta or {}).get("reward_params_effective") or {})
-    pack_application = dict((meta or {}).get("reward_candidate_pack_application") or {})
-    shaping = dict(reward_params.get("reward_shaping_config") or {})
-    assert str((meta or {}).get("optimization_lane") or "") == "reward_candidate"
-    assert str((meta or {}).get("optimization_pack_id") or "") == "opportunistic_reward_regression_v1"
-    assert str(pack_application.get("status") or "") == "applied"
-    assert "ent_coef" in list(pack_application.get("applied_algo_override_keys") or [])
-    assert bool(shaping.get("enabled")) is True
-    assert str(shaping.get("pack_id") or "") == "opportunistic_reward_regression_v1"
-    weights = dict(shaping.get("multi_horizon_return_weights") or {})
-    assert abs(float(weights.get("h10") or 0.0) - 0.45) < 1e-9
+def test_rl_training_runtime_rejects_retired_noncausal_reward_pack(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="retired_noncausal_reward_pack"):
+        _run_training_fixture(
+            tmp_path,
+            trader_type="opportunistic",
+            extra_metadata={
+                "stage1_timesteps": 16,
+                "stage2_timesteps": 8,
+                "schedule_mode": "regression",
+                "mode": "regression",
+                "optimization_lane": "reward_candidate",
+                "optimization_pack_id": "opportunistic_reward_regression_v1",
+            },
+        )
 
 
-def test_rl_training_runtime_baseline_run_keeps_reward_candidate_shaping_disabled(tmp_path: Path) -> None:
+def test_rl_training_runtime_baseline_persists_causal_reward_contract(tmp_path: Path) -> None:
     _data_root, _runtime_dir, _symbols, res = _run_training_fixture(
         tmp_path,
         trader_type="opportunistic",
@@ -1719,9 +1706,40 @@ def test_rl_training_runtime_baseline_run_keeps_reward_candidate_shaping_disable
     manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
     meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
     reward_params = dict((meta or {}).get("reward_params_effective") or {})
-    shaping = dict(reward_params.get("reward_shaping_config") or {})
-    assert not shaping
-    assert str(((meta or {}).get("reward_candidate_pack_application") or {}).get("status") or "") in {"", "inactive"}
+    assert str(reward_params.get("reward_contract_version") or "") == "causal_daily_mtm_net_fee_cash_accounted_v4"
+    assert str((meta or {}).get("reward_contract_version") or "") == "causal_daily_mtm_net_fee_cash_accounted_v4"
+    assert "reward_shaping_config" not in reward_params
+
+
+def test_rl_training_runtime_rejects_reward_shaping_config(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="retired_noncausal_reward_shaping_config"):
+        _run_training_fixture(
+            tmp_path,
+            trader_type="stable",
+            extra_metadata={"reward_shaping_config": {"enabled": False}},
+        )
+
+
+def test_formal_training_rejects_non_equal_seat_initial_balance(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="formal_training_initial_balance_contract_mismatch"):
+        _run_training_fixture(
+            tmp_path,
+            trader_type="stable",
+            extra_metadata={"initial_balance": 200000.0},
+        )
+
+
+@pytest.mark.parametrize("reward_mode", ["log_return", "legacy_sharpe_like"])
+def test_rl_training_runtime_rejects_non_fee_accounted_reward_contract(
+    tmp_path: Path,
+    reward_mode: str,
+) -> None:
+    with pytest.raises(ValueError, match="unsupported_causal_reward_contract_mode"):
+        _run_training_fixture(
+            tmp_path,
+            trader_type="stable",
+            extra_metadata={"reward_mode": reward_mode},
+        )
 
 
 def test_resolve_shadow_reset_policy_triggers_on_streak_and_drift(tmp_path: Path) -> None:
@@ -2391,13 +2409,39 @@ def test_resolve_incumbent_candidate_allows_promoted_registry_current_with_no_wr
         trader_type="stable",
         required_signature={
             "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
-            "training_step_timing_semantics": "observation_t_trade_t_plus_1_return_state_t_plus_1_v2",
+            "training_step_timing_semantics": "observation_t_close_trade_t_plus_1_open_mtm_t_plus_1_close_v3",
         },
         compare_cfg={},
     )
     assert str(migration_source) == "registry_training_step_timing_mismatch_compare_only"
     assert str((migration_candidate or {}).get("artifact_id") or "") == "registry_artifact"
 
+    reward_migration_candidate, reward_migration_source = _resolve_incumbent_candidate(
+        store=_fake_model_store(),
+        runtime_dir=runtime_dir,
+        trader_type="stable",
+        required_signature={
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+            "reward_contract_version": "causal_daily_mtm_net_fee_cash_accounted_v4",
+        },
+        compare_cfg={},
+    )
+    assert str(reward_migration_source) == "registry_reward_contract_mismatch_compare_only"
+    assert str((reward_migration_candidate or {}).get("artifact_id") or "") == "registry_artifact"
+
+    execution_migration_candidate, execution_migration_source = _resolve_incumbent_candidate(
+        store=_fake_model_store(),
+        runtime_dir=runtime_dir,
+        trader_type="stable",
+        required_signature={
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+            "training_step_timing_semantics": "observation_t_close_trade_t_plus_1_open_mtm_t_plus_1_close_v3",
+            "reward_contract_version": "causal_daily_mtm_net_fee_cash_accounted_v4",
+        },
+        compare_cfg={},
+    )
+    assert str(execution_migration_source) == "registry_execution_contract_mismatch_compare_only"
+    assert str((execution_migration_candidate or {}).get("artifact_id") or "") == "registry_artifact"
 
 def test_training_step_timing_mismatch_is_compare_only_compatible() -> None:
     old_signature = {
@@ -2407,11 +2451,27 @@ def test_training_step_timing_mismatch_is_compare_only_compatible() -> None:
     }
     current_signature = {
         **old_signature,
-        "training_step_timing_semantics": "observation_t_trade_t_plus_1_return_state_t_plus_1_v2",
+        "training_step_timing_semantics": "observation_t_close_trade_t_plus_1_open_mtm_t_plus_1_close_v3",
     }
 
     assert _is_training_step_timing_only_mismatch(old_signature, current_signature) is True
     assert _is_training_step_timing_only_mismatch(current_signature, current_signature) is False
+
+
+def test_reward_contract_mismatch_is_compare_only_compatible() -> None:
+    old_signature = {
+        "trader_type": "trend",
+        "observation_schema_version": "observation_v11",
+        "action_space_family": "continuous_target_position",
+        "reward_contract_version": "causal_daily_mtm_net_fee_cash_accounted_v2",
+    }
+    current_signature = {
+        **old_signature,
+        "reward_contract_version": "causal_daily_mtm_net_fee_cash_accounted_v4",
+    }
+
+    assert _is_reward_contract_only_mismatch(old_signature, current_signature) is True
+    assert _is_reward_contract_only_mismatch(current_signature, current_signature) is False
 
 
 def test_resolve_incumbent_candidate_allows_summary_backed_promoted_registry_current(
@@ -2855,10 +2915,15 @@ def test_resolve_incumbent_candidate_backfills_band_windows_from_raw_windows_onl
 
 
 def test_resolve_forced_continue_candidate_reads_manifest_signature(tmp_path: Path) -> None:
-    manifest_path = tmp_path / "manifest.json"
+    run_id = "rl_stable_forced_source"
+    manifest_path = tmp_path / run_id / "manifest.json"
+    manifest_path.parent.mkdir(parents=True)
     manifest_path.write_text(
         json.dumps(
             {
+                "run_id": run_id,
+                "trader_type": "stable",
+                "stages": {"artifact": {"artifact_id": "artifact_x"}},
                 "metadata": {
                     "model_compatibility_signature": {
                         "trader_type": "stable",
@@ -2898,7 +2963,67 @@ def test_resolve_forced_continue_candidate_reads_manifest_signature(tmp_path: Pa
     assert source == "forced_continue_artifact"
     assert isinstance(candidate, dict)
     assert str(candidate.get("artifact_id") or "") == "artifact_x"
+    assert str(candidate.get("run_id") or "") == run_id
+    assert str(candidate.get("trader_type") or "") == "stable"
     assert _require_float(candidate.get("compare_score")) == pytest.approx(1.23)
+
+
+@pytest.mark.parametrize(
+    ("artifact_id", "run_id", "trader_type", "mirrored_artifact_id", "expected_reason"),
+    [
+        ("artifact_other", "rl_stable_forced_source", "stable", "", "forced_continue_artifact_id_mismatch"),
+        ("artifact_x", "rl_stable_other", "stable", "", "forced_continue_run_id_mismatch"),
+        ("artifact_x", "rl_stable_forced_source", "trend", "", "forced_continue_trader_mismatch"),
+        ("artifact_x", "rl_stable_forced_source", "stable", "artifact_other", "forced_continue_artifact_id_mismatch"),
+    ],
+)
+def test_resolve_forced_continue_candidate_rejects_manifest_identity_mismatch(
+    tmp_path: Path,
+    artifact_id: str,
+    run_id: str,
+    trader_type: str,
+    mirrored_artifact_id: str,
+    expected_reason: str,
+) -> None:
+    manifest_path = tmp_path / "rl_stable_forced_source" / "manifest.json"
+    manifest_path.parent.mkdir(parents=True)
+    metadata: dict[str, object] = {
+        "model_compatibility_signature": {
+            "trader_type": "stable",
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        }
+    }
+    if mirrored_artifact_id:
+        metadata["promotion_decision"] = {
+            "challenger_artifact_id": mirrored_artifact_id,
+        }
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "run_id": run_id,
+                "trader_type": trader_type,
+                "stages": {"artifact": {"artifact_id": artifact_id}},
+                "metadata": metadata,
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    candidate, source = _resolve_forced_continue_candidate(
+        meta={
+            "force_continue_artifact_id": "artifact_x",
+            "force_continue_manifest_path": str(manifest_path),
+        },
+        required_signature={
+            "trader_type": "stable",
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        },
+    )
+
+    assert candidate is None
+    assert source == expected_reason
 
 
 def test_resolve_forced_continue_candidate_rejects_incompatible_signature(tmp_path: Path) -> None:
@@ -3014,6 +3139,61 @@ def test_resolve_forced_continue_candidate_rejects_incompatible_signature(tmp_pa
     assert abs(_require_float(algo_cfg5['gamma']) - 0.99) < 1e-9
     assert abs(_require_float(algo_cfg5['ent_coef']) - 0.02) < 1e-9
     assert str(meta5.get("algo_family_effective") or "") == "ppo"
+
+
+def test_resolve_forced_continue_candidate_rejects_self_reported_signature_without_manifest() -> None:
+    candidate, source = _resolve_forced_continue_candidate(
+        meta={
+            "force_continue_artifact_id": "artifact_without_contract",
+            "force_continue_signature": {
+                "reward_contract_version": "causal_daily_mtm_net_fee_cash_accounted_v4"
+            },
+        },
+        required_signature={"reward_contract_version": "causal_daily_mtm_net_fee_cash_accounted_v4"},
+    )
+
+    assert candidate is None
+    assert source == "forced_continue_manifest_missing"
+
+
+def test_resolve_forced_continue_candidate_rejects_manifest_without_signature(tmp_path: Path) -> None:
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text('{"metadata":{}}\n', encoding="utf-8")
+
+    candidate, source = _resolve_forced_continue_candidate(
+        meta={
+            "force_continue_artifact_id": "artifact_without_contract",
+            "force_continue_manifest_path": str(manifest_path),
+        },
+        required_signature={"reward_contract_version": "causal_daily_mtm_net_fee_cash_accounted_v4"},
+    )
+
+    assert candidate is None
+    assert source == "forced_continue_signature_missing"
+
+
+def test_resolve_forced_continue_candidate_uses_manifest_signature_over_requested_override(
+    tmp_path: Path,
+) -> None:
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(
+        '{"metadata":{"model_compatibility_signature":{"reward_contract_version":"legacy_future_shaping_v1"}}}\n',
+        encoding="utf-8",
+    )
+
+    candidate, source = _resolve_forced_continue_candidate(
+        meta={
+            "force_continue_artifact_id": "legacy_future_shaping_artifact",
+            "force_continue_manifest_path": str(manifest_path),
+            "force_continue_signature": {
+                "reward_contract_version": "causal_daily_mtm_net_fee_cash_accounted_v4"
+            },
+        },
+        required_signature={"reward_contract_version": "causal_daily_mtm_net_fee_cash_accounted_v4"},
+    )
+
+    assert candidate is None
+    assert source == "forced_continue_incompatible"
 
 
 def test_rl_training_runtime_defaults_universe_to_stock_pool_and_restricts_candidates(
@@ -3954,6 +4134,64 @@ def test_rl_training_runtime_can_disable_continue_and_registry_writes(tmp_path: 
     assert str(stable_row.get("artifact_id") or "") == str(first.get("artifact_id") or "")
 
 
+def test_runtime_explicit_disable_wins_over_valid_forced_continue_and_contract_migration(
+    tmp_path: Path,
+) -> None:
+    symbols = ["000001.SZ", "000002.SZ"]
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        symbols=symbols,
+        candidate_symbols_by_trader={"trend": symbols},
+    )
+    first, first_manifest_path, _first_manifest, registry_path = _run_training_and_seed_incumbent_registry(
+        trader_type="trend",
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=31,
+        extra_metadata={"schedule_mode": "regression", "mode": "regression"},
+        include_manifest_path=True,
+    )
+    registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    incumbents = _dict_payload(registry.get("incumbents"))
+    trend_row = _dict_payload(incumbents.get("trend"))
+    old_signature = _dict_payload(trend_row.get("signature"))
+    old_signature.pop("training_step_timing_semantics", None)
+    old_signature.pop("reward_contract_version", None)
+    trend_row["signature"] = old_signature
+    incumbents["trend"] = trend_row
+    registry["incumbents"] = incumbents
+    registry_path.write_text(
+        json.dumps(registry, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    second = _run_training_runtime_job(
+        trader_type="trend",
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=32,
+        extra_metadata={
+            "schedule_mode": "regression",
+            "mode": "regression",
+            "disable_incumbent_continue": True,
+            "registry_write_enabled": False,
+            "force_continue_artifact_id": str(first.get("artifact_id") or ""),
+            "force_continue_manifest_path": str(first_manifest_path),
+        },
+    )
+
+    assert second.get("success") is True
+    second_manifest = json.loads(Path(str(second.get("manifest_path"))).read_text(encoding="utf-8"))
+    second_meta = _dict_payload(second_manifest.get("metadata"))
+    migration = _dict_payload(second_meta.get("execution_contract_migration"))
+    assert str(second_meta.get("training_mode") or "") == "scratch_no_continue"
+    assert second_meta.get("disable_incumbent_continue") is True
+    assert str(second_meta.get("parent_artifact_id") or "") == ""
+    assert migration.get("status") == "scratch_required"
+
+
 def test_rl_training_runtime_blocks_registry_write_for_research_only_diagnostic_run(
     tmp_path: Path,
     monkeypatch,
@@ -4012,12 +4250,23 @@ def test_rl_training_runtime_blocks_registry_write_for_research_only_diagnostic_
             extra_metadata={
                 "training_release_lane": "research_only",
                 "request_purpose": "diagnostic_only",
+                "initial_balance": 10000.0,
             },
         ),
     )
     assert second.get("success") is True
     second_manifest = json.loads(Path(str(second.get("manifest_path"))).read_text(encoding="utf-8"))
     second_meta = second_manifest.get("metadata") if isinstance(second_manifest, dict) else {}
+    second_run_dir = Path(str(second.get("manifest_path"))).parent
+    artifact_store = (second_meta or {}).get("model_artifact_store") if isinstance(second_meta, dict) else {}
+    artifact_store_base_dir = Path(str((artifact_store or {}).get("base_dir") or ""))
+    assert artifact_store_base_dir == (second_run_dir / "model_artifacts").resolve()
+    assert str((artifact_store or {}).get("scope") or "") == "run_isolated_research"
+    assert bool((second_meta or {}).get("disable_incumbent_continue")) is True
+    assert float((second_meta or {}).get("initial_balance") or 0.0) == 10000.0
+    assert str((second_meta or {}).get("initial_balance_contract_version") or "") == (
+        "research_custom_initial_balance"
+    )
     registry_gate = (second_meta or {}).get("registry_write_gate") if isinstance(second_meta, dict) else {}
     assert bool((second_meta or {}).get("registry_write_enabled")) is True
     assert bool((registry_gate or {}).get("allowed")) is False

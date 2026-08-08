@@ -303,7 +303,7 @@ def test_readme_and_contracts_lock_default_mainline_boundary() -> None:
         "历史 probe / 一次性夜跑脚本不得恢复为允许入口",
         "当前正式周训只认 4 个 trader 的 RL/LGBM 主链",
         "`strategies/moe`、历史随机演化训练壳、旧 RL adapter、trader 类内训练入口都已退出正式代码面",
-        "正式训练主链固定按\"4 trader 各自当前冠军已验证 pack\"读取默认训练配方",
+        "四席正式训练统一使用 `reward_contract_version=causal_daily_mtm_net_fee_cash_accounted_v4`",
         "`apply_path=readonly_or_zero_behavior`",
         "`apply_path=bounded_responsibility_transfer`",
         "`apply_path=capital_behavior_change`",
@@ -399,19 +399,14 @@ def test_training_entry_no_longer_accepts_sac_candidate_lane() -> None:
 
 def test_default_training_schedule_keeps_four_traders_on_continuous_mainline() -> None:
     obj = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
-    approved_reward_packs = {
-        "stable": "stable_short_horizon_capture_candidate_v1",
-        "trend": "trend_cross_sectional_excess_reward_candidate_v1",
-        "opportunistic": "opportunistic_reward_regression_v2a1",
-        "explorer": "explorer_reward_regression_v1_2",
-    }
     for trader in _DEFAULT_TRADERS:
         node = obj.get(trader)
         assert isinstance(node, dict), f"missing default trader config: {trader}"
         assert str(node.get("action_space_family") or "") == "continuous_target_position"
         assert str(node.get("env_family") or "") == "seat_portfolio_v1"
-        assert str(node.get("optimization_lane") or "") == "reward_candidate"
-        assert str(node.get("optimization_pack_id") or "") == approved_reward_packs[trader]
+        assert str(node.get("optimization_lane") or "") == "baseline"
+        assert "optimization_pack_id" not in node
+        assert "reward_shaping_config" not in node
 
 
 def test_opportunistic_rl_mainline_is_locked_to_ppo() -> None:

@@ -42,7 +42,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--recent-mature-signal-days",
         type=int,
         default=20,
-        help="仅 candidate_history_live 使用：每个 trader 最近成熟信号日数量；0 表示不截断。",
+        help="candidate_history_live 和 frozen_selector_snapshot 使用：每个 trader 最近成熟信号日数量；0 表示不截断。",
     )
     parser.add_argument(
         "--short-mature-signal-days",

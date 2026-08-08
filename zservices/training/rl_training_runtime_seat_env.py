@@ -84,9 +84,6 @@ from zservices.training.rl_training_runtime_reset_helpers import (
     clear_runtime_observation_caches as _helper_clear_runtime_observation_caches,
     reset_runtime_episode_state as _helper_reset_runtime_episode_state,
 )
-from zservices.training.rl_training_runtime_reward_shaping_helpers import (
-    build_reward_candidate_shaping as _helper_build_reward_candidate_shaping,
-)
 from zservices.training.rl_training_runtime_risk_helpers import (
     refresh_symbol_env_runtime_state as _helper_refresh_symbol_env_runtime_state,
     resolve_runtime_risk_params as _helper_resolve_runtime_risk_params,
@@ -292,7 +289,6 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         holding_count_penalty_coef: float = 0.0,
         target_position_buckets: list[float] | tuple[float, ...] | None = None,
         state_standardization_mode: str = "window",
-        reward_shaping_config: JsonDict | None = None,
         buy_execution_projection_mode: str = "training_cash_only_v1",
         active_symbol_permutation_policy: str = ACTIVE_SYMBOL_PERMUTATION_EPISODE_STATIC,
         emit_step_info: bool = True,
@@ -336,7 +332,6 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         self._holding_count_penalty_coef = float(max(0.0, float(holding_count_penalty_coef or 0.0)))
         self._state_standardization_mode = str(state_standardization_mode or "window").strip() or "window"
         self._target_buckets = _normalize_seat_target_position_buckets(target_position_buckets)
-        self._reward_shaping_config = dict(reward_shaping_config or {})
         self._buy_execution_projection_mode = _helper_normalize_buy_execution_projection_mode(
             buy_execution_projection_mode
         )
@@ -400,7 +395,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         self._last_risk_pressure_reward_adjustment = 0.0
         self._last_active_symbols_snapshot: list[str] = []
         self._market_state_cache: dict[tuple[str, int], np.ndarray] = {}
-        self._step_price_cache: dict[tuple[int, int, bool], float] = {}
+        self._step_price_cache: dict[tuple[int, int, str], float] = {}
         self._step_date_cache: dict[tuple[int, int, bool], pd.Timestamp | None] = {}
         self._tradability_snapshot_cache: dict[str, JsonDict] = {}
         self._tradability_result_cache: dict[tuple[str, int, str, bool, str], JsonDict] = {}
@@ -521,20 +516,20 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             return 0.0
         lots = list(self._purchase_dates.get(str(symbol)) or [])
         if not lots:
-            return float(shares)
+            return 0.0
         if current_date is None:
-            return float(shares)
-        current_ts = pd.Timestamp(current_date)
+            return 0.0
+        current_ts = pd.Timestamp(current_date).normalize()
         sellable = 0.0
         for raw_lot_date, raw_lot_shares in lots:
             try:
-                lot_ts = pd.Timestamp(raw_lot_date)
+                lot_ts = pd.Timestamp(raw_lot_date).normalize()
             except (TypeError, ValueError):
                 continue
             lot_shares = float(raw_lot_shares or 0.0)
             if lot_shares <= 0.0:
                 continue
-            if (current_ts - lot_ts).days >= 1:
+            if lot_ts < current_ts:
                 sellable += float(lot_shares)
         return float(max(0.0, min(float(shares), float(sellable))))
 
@@ -610,22 +605,22 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         sym = str(symbol)
         lots = list(self._purchase_dates.get(sym) or [])
         if not lots:
-            return float(min(float(self._positions.get(sym, 0.0) or 0.0), sell_qty))
+            return 0.0
         if current_date is None:
             return 0.0
-        current_ts = pd.Timestamp(current_date)
+        current_ts = pd.Timestamp(current_date).normalize()
         remaining = float(sell_qty)
         consumed = 0.0
         updated_lots: list[tuple[pd.Timestamp, float]] = []
         for raw_lot_date, raw_lot_shares in lots:
             try:
-                lot_ts = pd.Timestamp(raw_lot_date)
+                lot_ts = pd.Timestamp(raw_lot_date).normalize()
             except (TypeError, ValueError):
                 continue
             lot_shares = float(raw_lot_shares or 0.0)
             if lot_shares <= 0.0:
                 continue
-            lot_sellable = bool((current_ts - lot_ts).days >= 1)
+            lot_sellable = bool(lot_ts < current_ts)
             if lot_sellable and remaining > 0.0:
                 used = float(min(lot_shares, remaining))
                 if used > 0.0:
@@ -639,43 +634,6 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         self._purchase_dates[sym] = list(updated_lots)
         return float(consumed)
 
-    def _lookup_future_price(
-        self,
-        *,
-        symbol: str,
-        current_step: int,
-        horizon_days: int,
-    ) -> float | None:
-        if int(horizon_days) <= 0:
-            return None
-        sym = str(symbol)
-        if sym not in self._symbol_to_df:
-            return None
-        env = self._get_or_create_symbol_env(sym)
-        future_step = int(current_step) + int(horizon_days)
-        data = getattr(env, "data", None)
-        if data is None or len(getattr(data, "index", [])) <= 0:
-            return None
-        offset = int(self._window_size)
-        raw_idx = int(future_step) + int(offset)
-        maturity_mode = str(
-            self._reward_shaping_config.get("future_horizon_maturity_mode")
-            or "legacy_terminal_clamp_v1"
-        ).strip()
-        if (
-            maturity_mode == "strict_available_renormalized_v1"
-            and raw_idx >= int(len(data.index))
-        ):
-            return None
-        idx = int(max(0, min(raw_idx, int(len(data.index)) - 1)))
-        try:
-            close_values = getattr(env, "_seat_cached_close_values", None)
-            if isinstance(close_values, np.ndarray) and int(idx) < int(len(close_values)):
-                return float(close_values[int(idx)] or 0.0)
-            return float(data.iloc[idx]["close"])
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
-            return None
-
     def _get_current_step_date(self) -> pd.Timestamp | None:
         active_symbols = list(self._active_symbols)
         if not active_symbols:
@@ -685,21 +643,6 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             return None
         env = self._get_or_create_symbol_env(sym)
         return self._get_step_date(env=env, current_step=int(self._current_step), for_trade=True)
-
-    def _build_reward_candidate_shaping(
-        self,
-        *,
-        current_step: int,
-        symbol_views: JsonRows,
-        slot_action_plans: JsonRows,
-    ) -> JsonDict:
-        return _helper_build_reward_candidate_shaping(
-            reward_shaping_config=self._reward_shaping_config,
-            current_step=current_step,
-            symbol_views=symbol_views,
-            slot_action_plans=slot_action_plans,
-            lookup_future_price_fn=self._lookup_future_price,
-        )
 
     def _refresh_symbol_env_runtime_state(self, env: _SeatSymbolRuntimeView) -> _SeatSymbolRuntimeView:
         return _helper_refresh_symbol_env_runtime_state(
@@ -1101,24 +1044,62 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         idx = rng.choice(len(self._symbols), size=int(self._seat_symbol_count), replace=False)
         return [self._symbols[int(i)] for i in np.asarray(idx).reshape(-1).tolist()]
 
-    def _get_step_price(self, *, env: _SeatSymbolRuntimeView, current_step: int, for_trade: bool) -> float:
+    def _get_step_price(
+        self,
+        *,
+        env: _SeatSymbolRuntimeView,
+        current_step: int,
+        for_trade: bool,
+        price_field: str | None = None,
+    ) -> float:
         env = self._prepare_symbol_env_fast_views(env)
         offset = int(self._window_size) if bool(for_trade) else int(self._window_size) - 1
-        idx = max(0, min(int(current_step) + int(offset), int(len(env.data)) - 1))
-        cache_key = (id(env), int(idx), bool(for_trade))
+        raw_idx = int(current_step) + int(offset)
+        if raw_idx < 0 or raw_idx >= int(len(env.data)):
+            return 0.0
+        idx = int(raw_idx)
+        field = str(price_field or ("open" if bool(for_trade) else "close")).strip().lower()
+        if field not in {"open", "close"}:
+            raise ValueError(f"unsupported_step_price_field:{field}")
+        cache_key = (id(env), int(idx), str(field))
         cached = self._step_price_cache.get(cache_key)
         if cached is not None:
             return float(cached)
         try:
-            close_values = getattr(env, "_seat_cached_close_values", None)
-            if isinstance(close_values, np.ndarray) and int(idx) < int(len(close_values)):
-                out = float(close_values[int(idx)] or 0.0)
+            cached_values = getattr(env, f"_seat_cached_{field}_values", None)
+            if isinstance(cached_values, np.ndarray) and int(idx) < int(len(cached_values)):
+                out = float(cached_values[int(idx)] or 0.0)
             else:
-                out = float(env.data.iloc[idx]["close"])
+                out = float(env.data.iloc[idx][field])
+            if not math.isfinite(out) or out <= 0.0:
+                return 0.0
             self._step_price_cache[cache_key] = float(out)
             return float(out)
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
+        except (KeyError, TypeError, ValueError, IndexError, OverflowError):
             return 0.0
+
+    def _get_valuation_price(
+        self,
+        *,
+        env: _SeatSymbolRuntimeView,
+        current_step: int,
+        for_trade: bool,
+        price_field: str,
+    ) -> float:
+        price = self._get_step_price(
+            env=env,
+            current_step=int(current_step),
+            for_trade=bool(for_trade),
+            price_field=str(price_field),
+        )
+        if price > 0.0:
+            return float(price)
+        return self._get_step_price(
+            env=env,
+            current_step=int(current_step),
+            for_trade=False,
+            price_field="close",
+        )
 
     def _get_step_date(
         self,
@@ -1132,7 +1113,10 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         data = getattr(env, "data", None)
         if data is None:
             return None
-        idx = max(0, min(int(current_step) + int(offset), int(len(data.index)) - 1))
+        raw_idx = int(current_step) + int(offset)
+        if raw_idx < 0 or raw_idx >= int(len(data.index)):
+            return None
+        idx = int(raw_idx)
         cache_key = (id(env), int(idx), bool(for_trade))
         if cache_key in self._step_date_cache:
             return self._step_date_cache.get(cache_key)
@@ -1163,7 +1147,8 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         lookback_days: int,
     ) -> list[float]:
         env = self._prepare_symbol_env_fast_views(env)
-        offset = int(self._window_size) if bool(for_trade) else int(self._window_size) - 1
+        # At T+1 open, only closes through observation day T are causal.
+        offset = int(self._window_size) - 1
         data = getattr(env, "data", None)
         if data is None:
             return []
@@ -1213,7 +1198,8 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         data = getattr(env, "data", None)
         if data is None:
             return "unknown"
-        offset = int(self._window_size) if bool(for_trade) else int(self._window_size) - 1
+        # Market-state inputs remain frozen at observation day T for a T+1 open trade.
+        offset = int(self._window_size) - 1
         idx = max(0, min(int(current_step) + int(offset), int(len(data.index)) - 1))
         frozen_labels = self._frozen_training_market_env_labels
         if frozen_labels is not None:
@@ -1276,14 +1262,29 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             "risk_pressure_semantics": str(resolved["risk_pressure_semantics"]),
         }
 
-    def _get_total_portfolio_value(self, *, current_step: int, for_trade: bool) -> float:
+    def _get_total_portfolio_value(
+        self,
+        *,
+        current_step: int,
+        for_trade: bool,
+        price_field: str | None = None,
+    ) -> float:
         total = float(self._balance)
+        field = str(price_field or ("open" if bool(for_trade) else "close"))
         for sym in self._active_symbols:
             shares = float(self._positions.get(sym, 0.0) or 0.0)
             if shares <= 0.0:
                 continue
             env = self._get_or_create_symbol_env(sym)
-            total += float(shares * self._get_step_price(env=env, current_step=current_step, for_trade=for_trade))
+            total += float(
+                shares
+                * self._get_valuation_price(
+                    env=env,
+                    current_step=int(current_step),
+                    for_trade=bool(for_trade),
+                    price_field=str(field),
+                )
+            )
         return float(max(0.0, total))
 
     def _build_symbol_block(
@@ -1594,7 +1595,13 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             env, current_price, current_date = _current_trade_price(sym)
             shares = float(self._positions.get(sym, 0.0) or 0.0)
             total_pv = float(total_pv_for_trade)
-            current_position_value = float(shares * current_price) if current_price > 0.0 else 0.0
+            valuation_price = self._get_valuation_price(
+                env=env,
+                current_step=int(self._current_step),
+                for_trade=True,
+                price_field="open",
+            )
+            current_position_value = float(shares * valuation_price) if valuation_price > 0.0 else 0.0
             current_position_ratio = float(current_position_value / total_pv) if total_pv > 0.0 else 0.0
             runtime_risk_meta = _extract_runtime_risk_meta_from_env(env)
             max_position_size = _safe_float_default(runtime_risk_meta.get("max_position_size"), 0.8)
@@ -1626,13 +1633,6 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                 else {}
             )
             signal = str(resolved_risk_signal.get("signal") or "hold")
-            formal_stop_loss = _dict_or_empty(resolved_risk_signal.get("formal_stop_loss"))
-            sell_fraction = float(
-                max(0.0, min(1.0, _safe_float_default(formal_stop_loss.get("sell_fraction"), 0.0)))
-            )
-            if signal == "stop_loss" and sell_fraction > 0.0:
-                stop_loss_target_cap = float(current_position_ratio) * float(1.0 - sell_fraction)
-                desired_target_ratio = float(min(desired_target_ratio, max(0.0, stop_loss_target_cap)))
             ratio_delta = float(desired_target_ratio - current_position_ratio)
             if ratio_delta > 1e-6:
                 slot_kind = "buy"
@@ -1828,6 +1828,17 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
 
         lot_size = int(max(1, int(_A_SHARE_BUY_LOT_SIZE)))
         for req in buy_requests:
+            sym = str(req.get("symbol") or "")
+            env = self._get_or_create_symbol_env(sym)
+            close_price = self._get_step_price(
+                env=env,
+                current_step=int(self._current_step),
+                for_trade=True,
+                price_field="close",
+            )
+            if close_price <= 0.0:
+                raise RuntimeError(f"new_position_valuation_close_missing:{sym}")
+        for req in buy_requests:
             req["buy_diag_index"] = int(
                 self._record_buy_execution_request(
                     requested_value=_safe_float_default(req.get("requested_value"), 0.0)
@@ -1850,6 +1861,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             sell_requests_sorted=sell_requests_sorted,
             trades=trades,
             turnover_value=float(turnover_value),
+            lot_size=int(lot_size),
         )
 
         buy_execution_result = _helper_execute_buy_requests(
@@ -1871,7 +1883,11 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         pre_buy_balance = _safe_float_default(buy_execution_result.get("pre_buy_balance"), 0.0)
         buy_side_risk_controls = _dict_or_empty(buy_execution_result.get("buy_side_risk_controls"))
 
-        portfolio_value = self._get_total_portfolio_value(current_step=int(self._current_step), for_trade=True)
+        portfolio_value = self._get_total_portfolio_value(
+            current_step=int(self._current_step),
+            for_trade=True,
+            price_field="close",
+        )
         self._performance_history.append(float(portfolio_value))
         pv_prev = (
             float(self._performance_history[-2])
@@ -1896,8 +1912,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             estimated_fee_value = float(_eval_estimate_executed_trade_fees_reward(trades))
             estimated_fee_ratio = float(estimated_fee_value / pv_prev)
             fee_reward_model = "broker_min5_v1"
-            fee_reward_penalty = float(estimated_fee_ratio)
-            reward -= float(fee_reward_penalty)
+            fee_reward_penalty = 0.0
         turnover_reward_penalty = 0.0
         if float(self._turnover_penalty_coef) > 0.0 and pv_prev > 0.0:
             turnover_reward_penalty = float(self._turnover_penalty_coef) * float(turnover_value / pv_prev)
@@ -1917,13 +1932,6 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         reward += float(risk_pressure_reward_adjustment)
         current_symbol_views = self._collect_state_symbol_views(current_step=int(self._current_step), for_trade=True)
         holding_style_summary = self._build_holding_style_summary_from_symbol_views(current_symbol_views)
-        reward_candidate_shaping = self._build_reward_candidate_shaping(
-            current_step=int(self._current_step),
-            symbol_views=current_symbol_views,
-            slot_action_plans=slot_action_plans,
-        )
-        reward_candidate_adjustment = _safe_float_default(reward_candidate_shaping.get("reward_adjustment"), 0.0)
-        reward += float(reward_candidate_adjustment)
         self._last_holding_style_summary = dict(holding_style_summary)
         holding_count_penalty = _safe_float_default(holding_style_summary.get("holding_count_penalty"), 0.0)
         if holding_count_penalty > 0.0:
@@ -1965,8 +1973,6 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                 risk_pressure_summary=dict(risk_pressure_summary),
                 risk_pressure_reward_adjustment_raw=float(risk_pressure_reward_adjustment_raw),
                 risk_pressure_reward_adjustment=float(risk_pressure_reward_adjustment),
-                reward_candidate_shaping=dict(reward_candidate_shaping),
-                reward_candidate_adjustment=float(reward_candidate_adjustment),
                 holding_style_summary=dict(holding_style_summary),
                 holding_count_penalty=float(holding_count_penalty),
                 done=bool(done),
@@ -1994,12 +2000,13 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                 "risk_adjusted_return": 0.0,
                 "win_rate": 0.0,
             }
-        returns = pd.Series(self._performance_history).pct_change().dropna()
+        performance_curve = [float(self._initial_balance), *[float(v) for v in self._performance_history]]
+        returns = pd.Series(performance_curve, dtype=float).pct_change().dropna()
         profitability = (float(self._performance_history[-1]) / float(self._initial_balance)) - 1.0
         sharpe_ratio = (
             returns.mean() / (returns.std() + 1e-6) * np.sqrt(252) if returns.std() > 0 else 0.0
         )
-        cumulative = pd.Series(self._performance_history)
+        cumulative = pd.Series(performance_curve, dtype=float)
         peak = cumulative.cummax()
         drawdown = (cumulative - peak) / peak
         max_drawdown = float(drawdown.min()) if not drawdown.empty else 0.0
@@ -2037,12 +2044,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         position_holding_days_p95 = (
             float(np.quantile(np.asarray(holding_periods_days, dtype=float), 0.95)) if holding_periods_days else 0.0
         )
-        portfolio_value_history = [float(v) for v in list(self._performance_history)]
-        daily_profitability_after_fee_path: list[float] = []
-        if portfolio_value_history:
-            initial_balance = float(self._initial_balance) if float(self._initial_balance or 0.0) > 0.0 else 1.0
-            for value in portfolio_value_history:
-                daily_profitability_after_fee_path.append(float(float(value) / initial_balance - 1.0))
+        portfolio_value_history = [float(v) for v in self._performance_history]
         sell_by_signal = _dict_or_empty(sell_summary.get("by_signal"))
         out: JsonDict = {
             "profitability": float(profitability),
@@ -2086,7 +2088,6 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             "position_holding_days_p75": float(position_holding_days_p75),
             "position_holding_days_p95": float(position_holding_days_p95),
             "position_holding_days_sample_count": int(len(holding_periods_days)),
-            "daily_profitability_after_fee_path": list(daily_profitability_after_fee_path),
             "portfolio_value_history": list(portfolio_value_history),
             "risk_response_summary": dict(risk_response_summary),
             "risk_manager_runtime_state": dict(self._build_runtime_risk_manager_state_summary()),
