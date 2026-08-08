@@ -65,8 +65,13 @@ from zservices.training.rl_training_runtime_training_flow_helpers import (
 )
 from zservices.training.rl_training_runtime import _build_formal_candidate_snapshot_alignment
 from zservices.training.rl_training_runtime_data import (
+    _load_daily_selector_rankings,
     _load_candidate_pool,
     _load_candidate_snapshot_facts,
+    _resolve_stage2_action_dates_from_market_calendar,
+    _validate_stage2_daily_selector_projection,
+    _validate_stage2_selector_model_time_boundary,
+    _validate_stage2_selection_snapshot_alignment,
 )
 from zservices.training.rl_training_runtime_incumbent import (
     _evaluate_fallback_incumbent_continue_guard,
@@ -78,6 +83,355 @@ from zservices.training.rl_training_runtime_eval_flow_helpers import (
     _resolve_formal_reference_current_selector_snapshot_root,
 )
 import zservices.training.rl_training_runtime_eval_flow_helpers as eval_flow_helpers
+
+
+def test_stage2_daily_selector_projection_loads_pit_rankings_and_validates_dates(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "frozen_selector"
+    root.mkdir()
+    decision_dates = pd.date_range("2025-01-20", periods=10, freq="D")
+    for day in decision_dates:
+        date_key = day.strftime("%Y-%m-%d")
+        (root / f"{date_key}_stock_selection_by_trader.json").write_text(
+            json.dumps(
+                {
+                    "as_of_date": date_key,
+                    "stock_selector_version_id": "selector-v1",
+                    "stock_selection_by_trader": {
+                        "trend": {
+                            "trader_type": "trend",
+                            "selected_symbols": ["AAA.SZ", "BBB.SZ"],
+                            "scores": [0.9, 0.8],
+                            "score_schema_version": "v2_float_aligned",
+                            "diagnostics": {
+                                "model_path": "/app/models/trend.pkl",
+                                "label_version": "trend-label-v1",
+                            },
+                        }
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    loaded = _load_daily_selector_rankings(
+        snapshot_root=root,
+        trader_type="trend",
+        required_dates=[day.strftime("%Y-%m-%d") for day in decision_dates],
+    )
+    frame_dates = pd.date_range("2025-01-01", periods=30, freq="D")
+    validated = _validate_stage2_daily_selector_projection(
+        rankings_by_date=loaded["rankings_by_date"],
+        fine_map={
+            "AAA.SZ": pd.DataFrame({"date": frame_dates}),
+            "BBB.SZ": pd.DataFrame({"date": frame_dates}),
+        },
+        window_size=20,
+        seat_symbol_count=2,
+    )
+
+    assert loaded["diagnostics"]["date_count"] == 10
+    assert validated["diagnostics"]["stage2_action_step_count"] == 10
+    assert list(validated["rankings_by_date"]) == [day.strftime("%Y-%m-%d") for day in decision_dates]
+
+    drift_path = root / "2025-01-21_stock_selection_by_trader.json"
+    drift_payload = json.loads(drift_path.read_text(encoding="utf-8"))
+    drift_payload["stock_selection_by_trader"]["trend"]["diagnostics"]["model_path"] = "/app/models/trend-drifted.pkl"
+    drift_payload["stock_selector_version_id"] = "selector-v2"
+    drift_payload["stock_selection_by_trader"]["trend"]["score_schema_version"] = "selector_score_return_blend_v1"
+    drift_path.write_text(json.dumps(drift_payload), encoding="utf-8")
+    reloaded = _load_daily_selector_rankings(
+        snapshot_root=root,
+        trader_type="trend",
+        required_dates=[day.strftime("%Y-%m-%d") for day in decision_dates],
+    )
+    assert reloaded["diagnostics"]["stock_selector_version_ids"] == [
+        "selector-v1",
+        "selector-v2",
+    ]
+    assert reloaded["diagnostics"]["score_schema_versions"] == [
+        "selector_score_return_blend_v1",
+        "v2_float_aligned",
+    ]
+
+
+def test_daily_selector_rankings_reject_missing_selector_version(tmp_path: Path) -> None:
+    root = tmp_path / "frozen_selector"
+    root.mkdir()
+    (root / "2025-01-20_stock_selection_by_trader.json").write_text(
+        json.dumps(
+            {
+                "as_of_date": "2025-01-20",
+                "stock_selector_version_id": "",
+                "stock_selection_by_trader": {
+                    "trend": {
+                        "trader_type": "trend",
+                        "selected_symbols": ["AAA.SZ"],
+                        "scores": [0.9],
+                        "score_schema_version": "v2_float_aligned",
+                        "diagnostics": {
+                            "model_path": "/app/models/trend.pkl",
+                            "label_version": "trend-label-v1",
+                        },
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(RuntimeError, match="daily_selector_version_missing"):
+        _load_daily_selector_rankings(
+            snapshot_root=root,
+            trader_type="trend",
+            required_dates=["2025-01-20"],
+        )
+
+
+def test_daily_selector_rankings_ignore_unconsumed_legacy_snapshot(tmp_path: Path) -> None:
+    root = tmp_path / "frozen_selector"
+    root.mkdir()
+    for date_key, version in (
+        ("2025-01-19", "selector-old"),
+        ("2025-01-20", "selector-current"),
+    ):
+        (root / f"{date_key}_stock_selection_by_trader.json").write_text(
+            json.dumps(
+                {
+                    "as_of_date": date_key,
+                    "stock_selector_version_id": version,
+                    "stock_selection_by_trader": {
+                        "trend": {
+                            "trader_type": "trend",
+                            "selected_symbols": ["AAA.SZ"],
+                            "scores": [0.9],
+                            "score_schema_version": "v2_float_aligned",
+                            "diagnostics": {
+                                "model_path": "/app/models/trend.pkl",
+                                "label_version": "trend-label-v1",
+                            },
+                        }
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    loaded = _load_daily_selector_rankings(
+        snapshot_root=root,
+        trader_type="trend",
+        required_dates=["2025-01-20"],
+    )
+
+    assert list(loaded["rankings_by_date"]) == ["2025-01-20"]
+    assert loaded["diagnostics"]["source_file_count"] == 1
+
+
+def test_stage2_daily_selector_projection_rejects_terminal_pool_survivor_filter() -> None:
+    frame_dates = pd.date_range("2025-01-01", periods=30, freq="D")
+    action_dates = _resolve_stage2_action_dates_from_market_calendar(
+        market_calendar=pd.DataFrame(index=frame_dates),
+        keep_days=30,
+        window_size=20,
+    )
+    required_dates = list(action_dates["required_state_dates"])
+    rankings = {str(date_key): ["AAA.SZ", "BBB.SZ"] for date_key in required_dates}
+    rankings[str(required_dates[0])] = ["AAA.SZ", "ENTERED_EARLY.SZ"]
+
+    with pytest.raises(RuntimeError, match="stage2_daily_selector_candidate_data_missing"):
+        _validate_stage2_daily_selector_projection(
+            rankings_by_date=rankings,
+            fine_map={
+                "AAA.SZ": pd.DataFrame({"date": frame_dates}),
+                "BBB.SZ": pd.DataFrame({"date": frame_dates}),
+            },
+            window_size=20,
+            seat_symbol_count=2,
+        )
+
+
+def test_stage2_selection_snapshot_alignment_rejects_ordered_candidate_drift(
+    tmp_path: Path,
+) -> None:
+    artifact_snapshot = tmp_path / "artifact_snapshot.json"
+    binding_snapshot = tmp_path / "binding_snapshot.json"
+    selection_artifact = tmp_path / "selection_symbols.json"
+    common = {
+        "as_of_date": "2026-08-04",
+        "stock_selection_by_trader": {
+            "trend": {
+                "selected_symbols": ["AAA.SZ", "BBB.SZ"],
+            }
+        },
+    }
+    artifact_snapshot.write_text(json.dumps(common), encoding="utf-8")
+    binding_payload = json.loads(json.dumps(common))
+    binding_payload["stock_selection_by_trader"]["trend"]["selected_symbols"] = [
+        "AAA.SZ",
+        "CCC.SZ",
+    ]
+    binding_snapshot.write_text(json.dumps(binding_payload), encoding="utf-8")
+    selection_artifact.write_text(
+        json.dumps({"candidate_snapshot_path": artifact_snapshot.as_posix()}),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="stage2_selection_snapshot_selected_symbols_mismatch",
+    ):
+        _validate_stage2_selection_snapshot_alignment(
+            runtime_dir=tmp_path,
+            trader_type="trend",
+            selection_artifact_path=selection_artifact,
+            binding_snapshot_path=binding_snapshot,
+        )
+
+    binding_snapshot.write_text(json.dumps(common), encoding="utf-8")
+    _validate_stage2_selection_snapshot_alignment(
+        runtime_dir=tmp_path,
+        trader_type="trend",
+        selection_artifact_path=selection_artifact,
+        binding_snapshot_path=binding_snapshot,
+    )
+
+
+def test_rl_training_runtime_rejects_stage2_selection_snapshot_drift_before_training(
+    tmp_path: Path,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True)
+    artifact_snapshot = runtime_dir / "artifact_snapshot.json"
+    binding_snapshot = runtime_dir / "binding_snapshot.json"
+    selection_artifact = runtime_dir / "selection_symbols.json"
+    artifact_snapshot.write_text(
+        json.dumps(
+            {
+                "as_of_date": "2025-08-07",
+                "stock_selector_version_id": "selector-v1",
+                "stock_selection_by_trader": {
+                    "stable": {
+                        "trader_type": "stable",
+                        "selected_symbols": ["000001.SZ", "000002.SZ"],
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    binding_payload = {
+        "as_of_date": "2025-08-07",
+        "stock_selector_version_id": "selector-v1",
+        "stock_selection_by_trader": {
+            "stable": {
+                "trader_type": "stable",
+                "selected_symbols": ["000001.SZ", "000003.SZ"],
+            }
+        },
+    }
+    selection_artifact.write_text(
+        json.dumps(
+            {
+                "trader_type": "stable",
+                "candidate_snapshot_path": artifact_snapshot.as_posix(),
+                "broad_symbols": ["000001.SZ", "000002.SZ"],
+                "broad_train_symbols": ["000001.SZ", "000002.SZ"],
+                "holdout_symbols": [],
+                "fine_symbols": ["000001.SZ", "000002.SZ"],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="stage2_selection_snapshot_selected_symbols_mismatch",
+    ):
+        _run_training_fixture(
+            tmp_path,
+            symbols=["000001.SZ", "000002.SZ", "000003.SZ"],
+            extra_metadata={
+                **_seat_env_training_metadata(action_space_family="continuous_target_position"),
+                "as_of_date": "2025-08-07",
+                "active_symbol_permutation_policy": "selector_daily_held_first_v1",
+                "selection_artifact_path": selection_artifact.as_posix(),
+                "formal_candidate_snapshot_binding": {
+                    "source_snapshot_root": runtime_dir.as_posix(),
+                    "candidate_snapshot_path": binding_snapshot.as_posix(),
+                    "expected_stock_selector_version_id": "selector-v1",
+                },
+                "expected_candidate_stock_selector_version_id": "selector-v1",
+            },
+            candidate_snapshot_payload=binding_payload,
+            candidate_snapshot_name=binding_snapshot.name,
+        )
+
+
+def test_stage2_selector_model_time_boundary_requires_data_not_later_than_decision(
+    tmp_path: Path,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir()
+    model_path = "/app/models/stock_selection_lgbm_ranker/trend.pkl"
+    manifest_path = runtime_dir / "trend_manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-07-10",
+                "models": [
+                    {
+                        "trader_type": "trend",
+                        "model_path": model_path,
+                        "label_version": "trend-label-v1",
+                    }
+                ],
+                "dataset_stats_by_trader": {"trend": {"config": {"end_yyyymmdd": "20260710"}}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (runtime_dir / "stock_selector_registry__global.json").write_text(
+        json.dumps(
+            {
+                "current": {
+                    "version_id": "selector-v1",
+                    "config": {
+                        "lgbm_ranker_model_paths": {"trend": model_path},
+                    },
+                    "metadata": {
+                        "manifest_path_by_trader": {"trend": manifest_path.as_posix()},
+                        "manifest_as_of_date_by_trader": {"trend": "2026-07-10"},
+                    },
+                },
+                "history": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    ready = _validate_stage2_selector_model_time_boundary(
+        runtime_dir=runtime_dir,
+        trader_type="trend",
+        model_path=model_path,
+        selector_version_id="selector-v1",
+        expected_label_version="trend-label-v1",
+        decision_date="2026-07-10",
+    )
+    assert ready["not_later_than_decision_date"] is True
+    assert ready["data_knowable_cutoff_date"] == "2026-07-10"
+
+    with pytest.raises(RuntimeError, match="stage2_selector_future_data_leakage"):
+        _validate_stage2_selector_model_time_boundary(
+            runtime_dir=runtime_dir,
+            trader_type="trend",
+            model_path=model_path,
+            selector_version_id="selector-v1",
+            expected_label_version="trend-label-v1",
+            decision_date="2026-07-09",
+        )
+
+
 RL_TRAINING_RUNTIME_RUNS_CALLBACK_EXCEPTIONS = (
     AttributeError,
     RuntimeError,
@@ -116,9 +470,7 @@ def test_research_continuous_action_mean_initialization_applies_and_records() ->
     }
 
     _apply_research_continuous_action_mean_initialization(
-        model=SimpleNamespace(
-            policy=SimpleNamespace(action_net=action_net, log_std=log_std)
-        ),
+        model=SimpleNamespace(policy=SimpleNamespace(action_net=action_net, log_std=log_std)),
         meta=meta,
         trader_type="explorer",
         action_space_family="continuous_target_position",
@@ -230,17 +582,13 @@ def _fast_training_runtime(monkeypatch, tmp_path: Path) -> None:
     )
 
 
-globals().update(
-    {name: getattr(extracted_tests, name) for name in dir(extracted_tests) if name.startswith("test_")}
-)
+globals().update({name: getattr(extracted_tests, name) for name in dir(extracted_tests) if name.startswith("test_")})
 
 
 def _assert_formal_observation_manifest_contract(meta: dict, eval_metrics: dict, quality_gate: dict) -> None:
     formal_observation_schema = get_formal_rl_observation_schema_version("stable")
     observation_contract = (meta or {}).get("observation_contract") if isinstance(meta, dict) else {}
-    observation_runtime_consistency = (
-        (meta or {}).get("observation_runtime_consistency") if isinstance(meta, dict) else {}
-    )
+    observation_runtime_consistency = (meta or {}).get("observation_runtime_consistency") if isinstance(meta, dict) else {}
     assert isinstance(quality_gate, dict)
     assert "passed" in quality_gate
     assert "reasons" in quality_gate
@@ -267,9 +615,7 @@ def _assert_formal_observation_manifest_contract(meta: dict, eval_metrics: dict,
     assert str((meta or {}).get("observation_schema_lifecycle") or "") == "formal"
     assert bool((meta or {}).get("observation_schema_history_only")) is False
     feature_set_id = str((meta or {}).get("feature_set_id") or "")
-    assert feature_set_id.startswith(
-        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech23__fund0__sector0__cyq0__market0"
-    )
+    assert feature_set_id.startswith(f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech23__fund0__sector0__cyq0__market0")
     assert "__seatmarket16" in feature_set_id
     assert str((meta or {}).get("observation_builder_id") or "") == "seat_portfolio_env_v1"
     assert isinstance(observation_contract, dict)
@@ -438,15 +784,7 @@ def test_formal_reference_sidecar_requires_bound_current_selector_snapshot_root(
         )
     candidate_path = runtime_dir / "research" / "candidate_symbols.json"
     candidate_path.write_text(
-        json.dumps(
-            {
-                "diagnostics": {
-                    "source_snapshot_path": str(
-                        snapshot_root / "2026-07-14_stock_selection_by_trader.json"
-                    )
-                }
-            }
-        ),
+        json.dumps({"diagnostics": {"source_snapshot_path": str(snapshot_root / "2026-07-14_stock_selection_by_trader.json")}}),
         encoding="utf-8",
     )
 
@@ -510,9 +848,7 @@ def test_formal_reference_uses_trader_model_identity_for_mixed_selector_registry
                 {
                     "as_of_date": trading_day,
                     "stock_selector_version_id": "aggregate_selector_v2",
-                    "stock_selection_by_trader": {
-                        "explorer": {"diagnostics": {"model_path": explorer_model_path}}
-                    },
+                    "stock_selection_by_trader": {"explorer": {"diagnostics": {"model_path": explorer_model_path}}},
                 }
             ),
             encoding="utf-8",
@@ -536,12 +872,8 @@ def test_formal_reference_uses_trader_model_identity_for_mixed_selector_registry
     assert ready["selector_identity_scope"] == "trader_model_path"
     assert ready["stock_selector_model_path"] == explorer_model_path
 
-    stale_payload = json.loads(
-        (snapshot_root / "2026-07-13_stock_selection_by_trader.json").read_text(encoding="utf-8")
-    )
-    stale_payload["stock_selection_by_trader"]["explorer"]["diagnostics"]["model_path"] = (
-        "/app/models/stock_selection_lgbm_ranker/explorer__v2.pkl"
-    )
+    stale_payload = json.loads((snapshot_root / "2026-07-13_stock_selection_by_trader.json").read_text(encoding="utf-8"))
+    stale_payload["stock_selection_by_trader"]["explorer"]["diagnostics"]["model_path"] = "/app/models/stock_selection_lgbm_ranker/explorer__v2.pkl"
     (snapshot_root / "2026-07-13_stock_selection_by_trader.json").write_text(
         json.dumps(stale_payload),
         encoding="utf-8",
@@ -748,22 +1080,15 @@ def _assert_runtime_timing_contract(meta: dict) -> None:
         assert float(seg.get("seconds") or 0.0) >= 0.0
     assert int((segments.get("stage1_rollout_collection") or {}).get("rollout_count") or 0) >= 0
     assert int((segments.get("stage2_rollout_collection") or {}).get("rollout_count") or 0) >= 0
-    assert str((segments.get("stage1_policy_update_approx") or {}).get("method") or "") == (
-        "learn_total_minus_rollout_minus_progress_write"
-    )
-    assert str((segments.get("stage2_policy_update_approx") or {}).get("method") or "") == (
-        "learn_total_minus_rollout_minus_progress_write"
-    )
+    assert str((segments.get("stage1_policy_update_approx") or {}).get("method") or "") == ("learn_total_minus_rollout_minus_progress_write")
+    assert str((segments.get("stage2_policy_update_approx") or {}).get("method") or "") == ("learn_total_minus_rollout_minus_progress_write")
 
 
 def _assert_manifest_history_contract(*, history_path: Path, manifest_path: Path) -> None:
     history = json.loads(history_path.read_text(encoding="utf-8"))
     assert isinstance(history, list)
     latest_history = history[-1]
-    assert list(latest_history.keys()) == (
-        "timestamp status trainer trader_type window_days as_of_date run_id run_dir "
-        "manifest_path artifact_id metrics selection metadata"
-    ).split()
+    assert list(latest_history.keys()) == ("timestamp status trainer trader_type window_days as_of_date run_id run_dir manifest_path artifact_id metrics selection metadata").split()
     assert latest_history["status"] == "completed"
     assert latest_history["trainer"] == "trader_rl_runtime"
     assert latest_history["manifest_path"] == manifest_path.as_posix()
@@ -927,9 +1252,7 @@ def test_rl_training_runtime_persists_distribution_risk_candidate_contract(tmp_p
     contract = dict(meta.get("observation_contract") or {})
     signature = dict(meta.get("model_compatibility_signature") or {})
 
-    assert str(meta.get("observation_schema_version") or "") == (
-        get_formal_rl_observation_schema_version("stable")
-    )
+    assert str(meta.get("observation_schema_version") or "") == (get_formal_rl_observation_schema_version("stable"))
     assert "__drisk6__" in str(meta.get("feature_set_id") or "")
     assert str(signature.get("feature_set_id") or "") == str(meta.get("feature_set_id") or "")
     assert bool(contract.get("enable_distribution_risk_candidate_features")) is True
@@ -950,6 +1273,127 @@ def test_rl_training_runtime_persists_step_cyclic_permutation_identity(tmp_path:
     assert meta["active_symbol_permutation_policy_requested"] == "step_cyclic_v1"
     assert meta["active_symbol_permutation_policy_effective"] == "step_cyclic_v1"
     assert signature["active_symbol_permutation_policy"] == "step_cyclic_v1"
+
+
+def test_rl_training_runtime_applies_daily_selector_projection_to_stage2_only(
+    tmp_path: Path,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    snapshot_root = runtime_dir / "stock_selection_history"
+    snapshot_root.mkdir(parents=True)
+    formal_snapshot_root = tmp_path / "frozen_current_selector"
+    formal_snapshot_root.mkdir()
+    latest_snapshot_payload: dict[str, object] = {}
+    for index, day in enumerate(pd.date_range("2025-07-03", periods=36, freq="D")):
+        date_key = day.strftime("%Y-%m-%d")
+        selected_symbols = ["000003.SZ", "000001.SZ"] if index == 15 else ["000001.SZ", "000002.SZ"]
+        latest_snapshot_payload = {
+            "as_of_date": date_key,
+            "stock_selector_version_id": "selector-v1",
+            "stock_selection_by_trader": {
+                "stable": {
+                    "trader_type": "stable",
+                    "selected_symbols": selected_symbols,
+                    "scores": [0.9, 0.8],
+                    "score_schema_version": "v2_float_aligned",
+                    "diagnostics": {
+                        "model_path": "/app/models/stable.pkl",
+                        "label_version": "stable-label-v1",
+                    },
+                }
+            },
+        }
+        (snapshot_root / f"{date_key}_stock_selection_by_trader.json").write_text(
+            json.dumps(latest_snapshot_payload),
+            encoding="utf-8",
+        )
+
+    formal_candidate_payload = json.loads(json.dumps(latest_snapshot_payload))
+    formal_candidate_payload["as_of_date"] = "2025-08-07"
+    formal_candidate_path = formal_snapshot_root / "2025-08-07_stock_selection_by_trader.json"
+    formal_candidate_path.write_text(json.dumps(formal_candidate_payload), encoding="utf-8")
+    selector_manifest_path = runtime_dir / "stable_selector_manifest.json"
+    selector_manifest_path.write_text(
+        json.dumps(
+            {
+                "as_of_date": "2025-07-02",
+                "models": [
+                    {
+                        "trader_type": "stable",
+                        "model_path": "/app/models/stable.pkl",
+                        "label_version": "stable-label-v1",
+                    }
+                ],
+                "dataset_stats_by_trader": {"stable": {"config": {"end_yyyymmdd": "20250702"}}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (runtime_dir / "stock_selector_registry__global.json").write_text(
+        json.dumps(
+            {
+                "current": {
+                    "version_id": "selector-v1",
+                    "config": {
+                        "lgbm_ranker_model_paths": {
+                            "stable": "/app/models/stable.pkl",
+                        }
+                    },
+                    "metadata": {
+                        "manifest_path_by_trader": {
+                            "stable": selector_manifest_path.as_posix(),
+                        },
+                        "manifest_as_of_date_by_trader": {
+                            "stable": "2025-07-02",
+                        },
+                    },
+                },
+                "history": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    _data_root, _runtime_dir, _symbols, res = _run_training_fixture(
+        tmp_path,
+        symbols=["000001.SZ", "000002.SZ", "000003.SZ"],
+        extra_metadata={
+            **_seat_env_training_metadata(action_space_family="continuous_target_position"),
+            "as_of_date": "2025-08-07",
+            "recent_adaptation_window_days": 45,
+            "active_symbol_permutation_policy": "selector_daily_held_first_v1",
+            "formal_candidate_snapshot_binding": {
+                "source_snapshot_root": formal_snapshot_root.as_posix(),
+                "candidate_snapshot_path": formal_candidate_path.as_posix(),
+                "expected_stock_selector_version_id": "selector-v1",
+            },
+            "expected_candidate_stock_selector_version_id": "selector-v1",
+        },
+        candidate_snapshot_payload=formal_candidate_payload,
+        candidate_snapshot_name="2025-08-07_stock_selection_by_trader.json",
+    )
+
+    _manifest_path, manifest = _load_manifest_from_result(res)
+    meta = _manifest_metadata(manifest)
+    projection = dict(meta.get("stage2_daily_selector_projection") or {})
+    validation = dict(projection.get("validation") or {})
+    data_scope = dict(meta.get("stage2_daily_selector_data_scope") or {})
+    signature = dict(meta.get("model_compatibility_signature") or {})
+
+    assert projection["status"] == "ready"
+    assert projection["stage1_policy"] == "episode_static_v1"
+    assert projection["stage2_policy"] == "selector_daily_held_first_v1"
+    assert validation["stage2_action_step_count"] == 25
+    assert data_scope["terminal_snapshot_pool_used"] is False
+    assert data_scope["training_snapshot_root"] == snapshot_root.as_posix()
+    assert data_scope["paired_raw_snapshot_root_unchanged"] == formal_snapshot_root.as_posix()
+    assert data_scope["candidate_union_symbols"] == [
+        "000001.SZ",
+        "000002.SZ",
+        "000003.SZ",
+    ]
+    assert signature["active_symbol_permutation_policy"] == "selector_daily_held_first_v1"
+    assert meta["post_training_eval_semantics"]["authority"] == "diagnostic_only"
 
 
 def _load_shadow_artifact_from_manifest(manifest: dict) -> dict:
@@ -1403,9 +1847,7 @@ def test_rl_training_runtime_promotes_initial_incumbent_and_writes_registry(tmp_
     assert str(registry_path).strip()
     assert registry_path.is_file()
     stable_row = _load_incumbent_registry_row(registry_path, "stable")
-    assert list(stable_row.keys()) == (
-        "artifact_id trader_type as_of_date manifest_path signature summary compare_score promotion_decision updated_at_utc"
-    ).split()
+    assert list(stable_row.keys()) == ("artifact_id trader_type as_of_date manifest_path signature summary compare_score promotion_decision updated_at_utc").split()
     assert str(stable_row.get("artifact_id") or "") == str(res.get("artifact_id") or "")
     assert str(stable_row.get("trader_type") or "") == "stable"
     assert str(stable_row.get("manifest_path") or "") == Path(str(res.get("manifest_path"))).as_posix()
@@ -1421,12 +1863,8 @@ def test_rl_training_runtime_promotes_initial_incumbent_and_writes_registry(tmp_
 
 def test_runtime_registry_lock_paths_are_stable(tmp_path: Path) -> None:
     runtime_dir = tmp_path / "runtime_data"
-    assert _build_incumbent_registry_lock_path(runtime_dir).as_posix().endswith(
-        "runtime_data/tmp/locks/trader_rl_incumbent_registry.lock"
-    )
-    assert _build_bootstrap_incumbent_registry_lock_path(runtime_dir).as_posix().endswith(
-        "runtime_data/tmp/locks/trader_rl_bootstrap_incumbent_registry.lock"
-    )
+    assert _build_incumbent_registry_lock_path(runtime_dir).as_posix().endswith("runtime_data/tmp/locks/trader_rl_incumbent_registry.lock")
+    assert _build_bootstrap_incumbent_registry_lock_path(runtime_dir).as_posix().endswith("runtime_data/tmp/locks/trader_rl_bootstrap_incumbent_registry.lock")
 
 
 def test_acquire_runtime_process_lock_with_retry_retries_until_available(monkeypatch, tmp_path: Path) -> None:
@@ -1877,7 +2315,7 @@ def test_rl_training_runtime_uses_shadow_reset_candidate_without_overwriting_reg
     assert second.get("success") is True
     second_manifest = json.loads(Path(str(second.get("manifest_path"))).read_text(encoding="utf-8"))
     second_meta = second_manifest.get("metadata") if isinstance(second_manifest, dict) else {}
-    second_decision = (((second_manifest.get("metrics") or {}).get("compare") or {}).get("promotion_decision") or {})
+    second_decision = ((second_manifest.get("metrics") or {}).get("compare") or {}).get("promotion_decision") or {}
     assert str((second_meta or {}).get("training_mode") or "") == "shadow_reset_candidate"
     assert int((second_meta or {}).get("stage1_timesteps_effective") or 0) == 30
     assert int((second_meta or {}).get("stage2_timesteps_effective") or 0) == 14
@@ -1949,8 +2387,7 @@ def test_rl_training_runtime_blocks_formal_fallback_incumbent_continue(
         include_manifest_path=True,
     )
     registry_path.write_text(
-        json.dumps({"schema_version": 1, "updated_at_utc": "2026-03-18T00:00:00Z", "incumbents": {}}, ensure_ascii=False)
-        + "\n",
+        json.dumps({"schema_version": 1, "updated_at_utc": "2026-03-18T00:00:00Z", "incumbents": {}}, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
     fallback_candidate = _build_fallback_incumbent_candidate(
@@ -2443,6 +2880,7 @@ def test_resolve_incumbent_candidate_allows_promoted_registry_current_with_no_wr
     assert str(execution_migration_source) == "registry_execution_contract_mismatch_compare_only"
     assert str((execution_migration_candidate or {}).get("artifact_id") or "") == "registry_artifact"
 
+
 def test_training_step_timing_mismatch_is_compare_only_compatible() -> None:
     old_signature = {
         "trader_type": "trend",
@@ -2505,10 +2943,7 @@ def test_resolve_incumbent_candidate_allows_summary_backed_promoted_registry_cur
                             "plan_coverage_ratio": 1.0,
                             "window_start": "2026-06-02",
                             "window_end": "2026-07-07",
-                            "formal_reference_eval_report_path": (
-                                "runtime_data/trading_plan_offline_eval_history/"
-                                "2026-07-07_summary_backed_trading_plan_offline_eval.json"
-                            ),
+                            "formal_reference_eval_report_path": ("runtime_data/trading_plan_offline_eval_history/2026-07-07_summary_backed_trading_plan_offline_eval.json"),
                         },
                         "promotion_decision": {
                             "promoted": True,
@@ -2734,9 +3169,7 @@ def test_rl_training_runtime_excludes_fallback_incumbent_from_compare_metadata(
     second_meta = second_manifest.get("metadata") if isinstance(second_manifest, dict) else {}
     compare_guard = (second_meta or {}).get("compare_incumbent_guard") if isinstance(second_meta, dict) else {}
     promotion_decision = (second_meta or {}).get("promotion_decision") if isinstance(second_meta, dict) else {}
-    compare_metrics = (
-        ((second_manifest.get("metrics") or {}).get("compare") or {}) if isinstance(second_manifest, dict) else {}
-    )
+    compare_metrics = ((second_manifest.get("metrics") or {}).get("compare") or {}) if isinstance(second_manifest, dict) else {}
 
     assert str((second_meta or {}).get("incumbent_candidate_source") or "") == "fallback_best_eligible"
     assert str((second_meta or {}).get("compare_baseline_source") or "") == "none"
@@ -3045,33 +3478,33 @@ def test_resolve_forced_continue_candidate_rejects_incompatible_signature(tmp_pa
     assert source == "forced_continue_incompatible"
 
     meta2: dict[str, object] = {
-        'algo_overrides': {
-            'gamma': 0.995,
-            'ent_coef': 0.01,
-            'learning_rate': 0.0002,
-            'gae_lambda': 0.92,
-            'vf_coef': 0.7,
-            'max_grad_norm': 0.8,
-            'clip_range': 0.15,
-            'n_epochs': 8,
-            'n_steps': 1024,
-            'batch_size': 128,
+        "algo_overrides": {
+            "gamma": 0.995,
+            "ent_coef": 0.01,
+            "learning_rate": 0.0002,
+            "gae_lambda": 0.92,
+            "vf_coef": 0.7,
+            "max_grad_norm": 0.8,
+            "clip_range": 0.15,
+            "n_epochs": 8,
+            "n_steps": 1024,
+            "batch_size": 128,
         }
     }
     _algo_cls2, algo_cfg2 = _select_algo(
-        'stable',
+        "stable",
         meta=meta2,
     )
-    assert abs(_require_float(algo_cfg2['gamma']) - 0.995) < 1e-9
-    assert abs(_require_float(algo_cfg2['ent_coef']) - 0.01) < 1e-9
-    assert abs(_require_float(algo_cfg2['learning_rate']) - 0.0002) < 1e-12
-    assert abs(_require_float(algo_cfg2['gae_lambda']) - 0.92) < 1e-9
-    assert abs(_require_float(algo_cfg2['vf_coef']) - 0.7) < 1e-9
-    assert abs(_require_float(algo_cfg2['max_grad_norm']) - 0.8) < 1e-9
-    assert abs(_require_float(algo_cfg2['clip_range']) - 0.15) < 1e-9
-    assert _require_int(algo_cfg2['n_epochs']) == 8
-    assert _require_int(algo_cfg2['n_steps']) == 1024
-    assert _require_int(algo_cfg2['batch_size']) == 128
+    assert abs(_require_float(algo_cfg2["gamma"]) - 0.995) < 1e-9
+    assert abs(_require_float(algo_cfg2["ent_coef"]) - 0.01) < 1e-9
+    assert abs(_require_float(algo_cfg2["learning_rate"]) - 0.0002) < 1e-12
+    assert abs(_require_float(algo_cfg2["gae_lambda"]) - 0.92) < 1e-9
+    assert abs(_require_float(algo_cfg2["vf_coef"]) - 0.7) < 1e-9
+    assert abs(_require_float(algo_cfg2["max_grad_norm"]) - 0.8) < 1e-9
+    assert abs(_require_float(algo_cfg2["clip_range"]) - 0.15) < 1e-9
+    assert _require_int(algo_cfg2["n_epochs"]) == 8
+    assert _require_int(algo_cfg2["n_steps"]) == 1024
+    assert _require_int(algo_cfg2["batch_size"]) == 128
     contract2 = _dict_payload(meta2.get("algo_override_contract"))
     assert str(contract2.get("status") or "") == "all_accepted"
     accepted_keys2 = contract2.get("accepted_keys")
@@ -3080,34 +3513,34 @@ def test_resolve_forced_continue_candidate_rejects_incompatible_signature(tmp_pa
     assert "n_epochs" in accepted_keys2
 
     meta3: dict[str, object] = {
-        'algo_overrides': {
-            'gamma': 1.2,
-            'ent_coef': -0.1,
-            'learning_rate': 0.0,
-            'gae_lambda': 1.5,
-            'vf_coef': -1,
-            'max_grad_norm': 0.0,
-            'clip_range': 2.0,
-            'n_epochs': 0,
-            'n_steps': 1,
-            'batch_size': 2,
-            'policy_kwargs': {'net_arch': [64, 64]},
+        "algo_overrides": {
+            "gamma": 1.2,
+            "ent_coef": -0.1,
+            "learning_rate": 0.0,
+            "gae_lambda": 1.5,
+            "vf_coef": -1,
+            "max_grad_norm": 0.0,
+            "clip_range": 2.0,
+            "n_epochs": 0,
+            "n_steps": 1,
+            "batch_size": 2,
+            "policy_kwargs": {"net_arch": [64, 64]},
         }
     }
     _algo_cls3, algo_cfg3 = _select_algo(
-        'stable',
+        "stable",
         meta=meta3,
     )
-    assert abs(_require_float(algo_cfg3['gamma']) - 0.99) < 1e-9
-    assert abs(_require_float(algo_cfg3['ent_coef']) - 0.005) < 1e-9
-    assert 'learning_rate' not in algo_cfg3
-    assert 'gae_lambda' not in algo_cfg3
-    assert 'vf_coef' not in algo_cfg3
-    assert 'max_grad_norm' not in algo_cfg3
-    assert 'clip_range' not in algo_cfg3
-    assert 'n_epochs' not in algo_cfg3
-    assert 'n_steps' not in algo_cfg3
-    assert 'batch_size' not in algo_cfg3
+    assert abs(_require_float(algo_cfg3["gamma"]) - 0.99) < 1e-9
+    assert abs(_require_float(algo_cfg3["ent_coef"]) - 0.005) < 1e-9
+    assert "learning_rate" not in algo_cfg3
+    assert "gae_lambda" not in algo_cfg3
+    assert "vf_coef" not in algo_cfg3
+    assert "max_grad_norm" not in algo_cfg3
+    assert "clip_range" not in algo_cfg3
+    assert "n_epochs" not in algo_cfg3
+    assert "n_steps" not in algo_cfg3
+    assert "batch_size" not in algo_cfg3
     contract3 = _dict_payload(meta3.get("algo_override_contract"))
     assert str(contract3.get("status") or "") == "all_rejected"
     rejected_overrides3 = _dict_payload(contract3.get("rejected_overrides"))
@@ -3115,15 +3548,15 @@ def test_resolve_forced_continue_candidate_rejects_incompatible_signature(tmp_pa
     assert "policy_kwargs" in rejected_overrides3
     assert str(policy_kwargs_rejection.get("reason") or "") == "not_in_formal_allowlist"
 
-    meta4: dict[str, object] = {'algo_overrides': {'clip_range': 0.1, 'n_steps': 64, 'learning_rate': 0.0003}}
+    meta4: dict[str, object] = {"algo_overrides": {"clip_range": 0.1, "n_steps": 64, "learning_rate": 0.0003}}
     algo_cls4, algo_cfg4 = _select_algo(
-        'opportunistic',
+        "opportunistic",
         meta=meta4,
     )
-    assert algo_cls4.__name__ == 'PPO'
-    assert abs(_require_float(algo_cfg4['clip_range']) - 0.1) < 1e-9
-    assert _require_int(algo_cfg4['n_steps']) == 64
-    assert abs(_require_float(algo_cfg4['learning_rate']) - 0.0003) < 1e-12
+    assert algo_cls4.__name__ == "PPO"
+    assert abs(_require_float(algo_cfg4["clip_range"]) - 0.1) < 1e-9
+    assert _require_int(algo_cfg4["n_steps"]) == 64
+    assert abs(_require_float(algo_cfg4["learning_rate"]) - 0.0003) < 1e-12
     contract4 = _dict_payload(meta4.get("algo_override_contract"))
     assert str(contract4.get("status") or "") == "all_accepted"
     accepted_keys4 = contract4.get("accepted_keys")
@@ -3132,12 +3565,12 @@ def test_resolve_forced_continue_candidate_rejects_incompatible_signature(tmp_pa
 
     meta5: dict[str, object] = {"algo_family_override": "ppo"}
     algo_cls5, algo_cfg5 = _select_algo(
-        'opportunistic',
+        "opportunistic",
         meta=meta5,
     )
-    assert algo_cls5.__name__ == 'PPO'
-    assert abs(_require_float(algo_cfg5['gamma']) - 0.99) < 1e-9
-    assert abs(_require_float(algo_cfg5['ent_coef']) - 0.02) < 1e-9
+    assert algo_cls5.__name__ == "PPO"
+    assert abs(_require_float(algo_cfg5["gamma"]) - 0.99) < 1e-9
+    assert abs(_require_float(algo_cfg5["ent_coef"]) - 0.02) < 1e-9
     assert str(meta5.get("algo_family_effective") or "") == "ppo"
 
 
@@ -3145,9 +3578,7 @@ def test_resolve_forced_continue_candidate_rejects_self_reported_signature_witho
     candidate, source = _resolve_forced_continue_candidate(
         meta={
             "force_continue_artifact_id": "artifact_without_contract",
-            "force_continue_signature": {
-                "reward_contract_version": "causal_daily_mtm_net_fee_cash_accounted_v4"
-            },
+            "force_continue_signature": {"reward_contract_version": "causal_daily_mtm_net_fee_cash_accounted_v4"},
         },
         required_signature={"reward_contract_version": "causal_daily_mtm_net_fee_cash_accounted_v4"},
     )
@@ -3185,9 +3616,7 @@ def test_resolve_forced_continue_candidate_uses_manifest_signature_over_requeste
         meta={
             "force_continue_artifact_id": "legacy_future_shaping_artifact",
             "force_continue_manifest_path": str(manifest_path),
-            "force_continue_signature": {
-                "reward_contract_version": "causal_daily_mtm_net_fee_cash_accounted_v4"
-            },
+            "force_continue_signature": {"reward_contract_version": "causal_daily_mtm_net_fee_cash_accounted_v4"},
         },
         required_signature={"reward_contract_version": "causal_daily_mtm_net_fee_cash_accounted_v4"},
     )
@@ -3428,15 +3857,11 @@ def test_rl_training_runtime_can_reuse_selection_artifact_for_pure_seed_compare(
     assert "选股池=复用" in str(meta_b.get("selection_reuse_summary_line") or "")
     assert str(meta_b.get("compare_baseline_run_id") or "") == run_id_a
     assert str(meta_b.get("compare_baseline_source") or "") == "selection_reuse_control"
-    assert str(meta_b.get("compare_baseline_manifest_path") or "").endswith(
-        f"runtime_data/training_runs/{run_id_a}/manifest.json"
-    )
+    assert str(meta_b.get("compare_baseline_manifest_path") or "").endswith(f"runtime_data/training_runs/{run_id_a}/manifest.json")
     assert str(meta_b.get("compare_baseline_as_of_date") or "") == "2026-04-18"
     assert str(optimization_context_b.get("selection_reuse_run_id") or "") == run_id_a
     assert bool(optimization_context_b.get("selection_reuse_required")) is True
-    assert str(optimization_context_b.get("compare_baseline_manifest_path") or "").endswith(
-        f"runtime_data/training_runs/{run_id_a}/manifest.json"
-    )
+    assert str(optimization_context_b.get("compare_baseline_manifest_path") or "").endswith(f"runtime_data/training_runs/{run_id_a}/manifest.json")
     assert str(optimization_context_b.get("compare_baseline_as_of_date") or "") == "2026-04-18"
 
 
@@ -3978,20 +4403,10 @@ def test_rl_training_runtime_marks_action_diagnostics_degraded_when_action_space
     eval_metrics = (manifest.get("metrics") or {}).get("eval") if isinstance(manifest, dict) else {}
     action_diagnostics = (eval_metrics or {}).get("action_diagnostics") if isinstance(eval_metrics, dict) else {}
     assert str((action_diagnostics or {}).get("status") or "") == "degraded"
-    assert "action_space_summary_build_failed:simulated_action_space_summary_failure" in list(
-        (action_diagnostics or {}).get("errors") or []
-    )
-    diag_state = (
-        (action_diagnostics or {}).get("diagnostics_state")
-        if isinstance((action_diagnostics or {}).get("diagnostics_state"), dict)
-        else {}
-    )
+    assert "action_space_summary_build_failed:simulated_action_space_summary_failure" in list((action_diagnostics or {}).get("errors") or [])
+    diag_state = (action_diagnostics or {}).get("diagnostics_state") if isinstance((action_diagnostics or {}).get("diagnostics_state"), dict) else {}
     components = (diag_state or {}).get("components") if isinstance((diag_state or {}).get("components"), dict) else {}
-    action_space_state = (
-        (components or {}).get("action_space_summary")
-        if isinstance((components or {}).get("action_space_summary"), dict)
-        else {}
-    )
+    action_space_state = (components or {}).get("action_space_summary") if isinstance((components or {}).get("action_space_summary"), dict) else {}
     assert str((action_space_state or {}).get("status") or "") == "error"
     metadata_payload = _dict_payload(manifest.get("metadata") if isinstance(manifest, dict) else {})
     reward_report = _dict_payload(metadata_payload.get("reward_decomposition_report"))
@@ -4059,11 +4474,7 @@ def test_rl_training_runtime_audits_registry_gate_block_when_compare_summary_not
         monkeypatch=monkeypatch,
     )
 
-    matched = [
-        row
-        for row in audit_events
-        if str((row.get("kwargs") or {}).get("resource") or "") == "rl_training_registry_write_gate"
-    ]
+    matched = [row for row in audit_events if str((row.get("kwargs") or {}).get("resource") or "") == "rl_training_registry_write_gate"]
     assert matched
     details = (matched[-1].get("kwargs") or {}).get("details") if isinstance((matched[-1].get("kwargs") or {}).get("details"), dict) else {}
     assert str((details or {}).get("event") or "") == "registry_write_gate_blocked"
@@ -4264,9 +4675,7 @@ def test_rl_training_runtime_blocks_registry_write_for_research_only_diagnostic_
     assert str((artifact_store or {}).get("scope") or "") == "run_isolated_research"
     assert bool((second_meta or {}).get("disable_incumbent_continue")) is True
     assert float((second_meta or {}).get("initial_balance") or 0.0) == 10000.0
-    assert str((second_meta or {}).get("initial_balance_contract_version") or "") == (
-        "research_custom_initial_balance"
-    )
+    assert str((second_meta or {}).get("initial_balance_contract_version") or "") == ("research_custom_initial_balance")
     registry_gate = (second_meta or {}).get("registry_write_gate") if isinstance(second_meta, dict) else {}
     assert bool((second_meta or {}).get("registry_write_enabled")) is True
     assert bool((registry_gate or {}).get("allowed")) is False

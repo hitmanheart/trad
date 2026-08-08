@@ -104,7 +104,7 @@
   - 默认 repeat：`formal_repeat_runs=2`
   - 单 seed 仅用于显式诊断，必须禁用 registry 写入，不能作为正式晋级证据
   - 默认行为：`disable_incumbent_continue=true`
-  - 当前课程默认值：`window_days=80`、`recent_adaptation_window_days=30`、`current_market_window_days=30`
+  - 当前课程默认值：`window_days=80`、`recent_adaptation_window_days=45`、`current_market_window_days=30`；stage2 为 20 行 observation warmup 加 25 个真实决策步
   - 当前正式读法：这是 `80+30` 两阶段训练主课程；`current_market_window_days=30` 只用于训练内 current-eval/current-market 切片，不单独算第三段训练
   - 当前默认观测与最小样本：`window_size=20`、`min_rows_required=30`
   - 缩窗注意：`25d` 是公平确认窗，不是训练课程窗；当前 formal / research 共用基线已经按 `20d` observation + `30d` recent/current 收口，若再缩课程，`recent/current` 仍必须大于 `window_size`

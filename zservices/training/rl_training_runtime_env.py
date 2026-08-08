@@ -397,6 +397,7 @@ def _build_training_env_kwargs(
     state_standardization_mode: str = "window",
     buy_execution_projection_mode: str = "training_cash_only_v1",
     active_symbol_permutation_policy: str = "episode_static_v1",
+    ranked_symbols_by_date: Mapping[str, list[str]] | None = None,
     emit_step_info: bool = True,
     normalize_env_family_id_fn: Callable[[object], str] | None = None,
     normalize_reward_mode_fn: Callable[[object], str] | None = None,
@@ -440,6 +441,10 @@ def _build_training_env_kwargs(
         active_symbol_permutation_policy=str(
             active_symbol_permutation_policy or "episode_static_v1"
         ),
+        ranked_symbols_by_date={
+            str(date_key): [str(symbol) for symbol in symbols]
+            for date_key, symbols in dict(ranked_symbols_by_date or {}).items()
+        },
         emit_step_info=bool(emit_step_info),
     )
     if family == _SEAT_ENV_FAMILY_ID:

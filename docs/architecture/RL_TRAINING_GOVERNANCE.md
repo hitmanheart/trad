@@ -175,6 +175,14 @@
 - 新训练 manifest 的 compatibility signature 必须记录当前步进语义。旧冠军不受 serving 影响，仍可作为 paired policy RAW 对照，但跨语义时必须 scratch，禁止静默 continuation。
 - 本修复不改变 observation/action shape、selector、reward 公式、正式交易链或 calendar ffill；验收只用确定性日期轨迹、T+1 批次和 episode 全覆盖证明状态机正确，再决定是否恢复 challenger。
 
+### 3.16 stage2 每日候选投影
+
+- 默认 `episode_static_v1` 保持历史训练行为。`selector_daily_held_first_v1` 只允许作为 stage2 近期适配实验：stage1 仍为静态抽样，stage2 每个决策日复用本批次已冻结的 selector `selected_symbols`；已有持仓按存续 purchase lot 最早买入日、同日按 symbol 排序，其后按当日排名补满剩余槽位，与正式 serving 的候选投影职责一致。
+- 该模式必须读取 canonical `runtime_data/stock_selection_history` 中每个决策日当时真实可得的 selector 排名，按实际市场日历和近期窗口精确推导 `required_state_dates / required_trade_dates`。逐日 selector 版本、模型和已正式签出的 `v2_float_aligned / selector_score_return_blend_v1` schema 可以随历史事实变化，但每一天都必须按快照里的 selector 版本和 trader 模型路径闭合 registry/manifest 血缘，且模型数据截止日不得晚于该决策日。缺日、血缘冲突、未来泄漏、日期轴错位、候选不足或任何已持仓股票可能被移出 active slots 时 fail-closed，不得退回随机候选或冻结 current-selector 根。
+- stage2 fine 数据域必须取 required state dates 的逐日 TopK，按“日期升序、日内排名”去重形成有序并集；不得用 binding/as-of 终点快照的 `selected_symbols` 做存活过滤。复用 selection artifact 时，仍必须比较其候选快照与 binding 快照中当前 trader 的有序 `selected_symbols`，不一致即拒绝；该比较只防止两份终点候选身份混用，不得成为逐日并集过滤器。`formal_candidate_snapshot_binding.source_snapshot_root` 继续只服务冻结 current-selector 的 paired RAW，不参与 stage2 PIT 训练。最后训练信号日不等于标签已知日，禁止用它证明无未来泄漏。
+- 该模式不新增环境、selector、reward pack 或持久化产物，不把 selector 分数输入 RL，也不改变 observation、reward、PPO、正式 serving、账户或 paired policy RAW。manifest 必须记录逐日输入根、版本、精确日期覆盖、内容摘要、`terminal_snapshot_pool_used=false` 及 `stage1/stage2` 的有效策略。
+- 旧 symbol holdout/window sweep 没有同窗逐日 selector 快照，只保留 `episode_static_v1` 诊断语义且不得参与晋级；smoke 只验证接线与持仓连续性。只有同一冻结 incumbent 的 seed1 paired policy RAW 胜出才运行 seed2，两 seed 均胜才允许晋级；失败后保持现有冠军，不以训练内 eval 替代 RAW 结果。
+
 ## 4）吸收范围
 
 - 本文已吸收并替代：
@@ -218,7 +226,7 @@
     - 正式训练仍只有一条主线，但默认不再每周自动训练；4 个 trader 统一使用 `causal_daily_mtm_net_fee_cash_accounted_v4`，按 T+1 开盘成交、费用进入现金、T+1 收盘计价账户净值并包含持仓浮盈浮亏，保留 RL 原始目标仓位接受 reward 与 RAW 评价，不再读取 future-shaping reward pack。A 股一手舍入导致的买入未成交只保留执行诊断，不增加无效动作惩罚；真实无效请求仍按原系数处罚。
   - 当前窗口口径：
     - `window_days=80`
-    - `recent_adaptation_window_days=30`
+    - `recent_adaptation_window_days=45`（20 行 observation warmup + 25 个真实决策步）
     - `current_market_window_days=30`
     - `window_size=20`
     - `min_rows_required=30`
@@ -258,7 +266,7 @@
     - 旧 observation 冠军不得继续表述成"最新版正式冠军"。
   - 当前窗口口径：
     - 默认复用正式 `config/training_schedule.json`
-    - 当前默认课程：`window_days=80`、`recent_adaptation_window_days=30`、`current_market_window_days=30`
+    - 当前默认课程：`window_days=80`、`recent_adaptation_window_days=45`、`current_market_window_days=30`
     - 当前正式读法：这是 `80+30` 两阶段训练主课程；`current_market_window_days=30` 只用于训练内 current-eval/current-market 切片，不单独算第三段训练
     - 当前默认观测与最小样本：`window_size=20`、`min_rows_required=30`
   - 人话：
@@ -402,7 +410,7 @@
     - 人话：防止“整体扣费后仍为负、近期还在塌”的候选，仅靠其它项勉强过中间 acceptance。
   - `5d / 10d / 20d / 60d` 邻域窗口只保留为 trader 风格辅助解释，不再承担赚钱硬门
   - 旧 `120d recent market window` 只保留在 `business_advisory`
-  - 当前统一训练课程按 `window_days=80`、`recent_adaptation_window_days=30`、`current_market_window_days=30`
+  - 当前统一训练课程按 `window_days=80`、`recent_adaptation_window_days=45`、`current_market_window_days=30`
   - 当前正式读法应统一理解为：`80+30` 两阶段训练主课程；`current_market_window_days=30` 只负责训练内 current-eval/current-market 切片，不单独算第三段训练
   - `25d` 同窗公平确认继续只属于 compare / formal reference，不得混写成训练课程窗；默认取最近可获得的连续交易日 `25d` 窗口
   - 历史 `730d long horizon` 只保留为旧 run manifest metadata 追溯字段，不再参与正式 `model_gate` 计分或硬阻断，也不再作为当前训练页主表字段

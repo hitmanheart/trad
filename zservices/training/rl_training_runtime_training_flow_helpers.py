@@ -59,7 +59,7 @@ class TrainingFlowResult(TypedDict):
     meta: JsonDict
     manifest: object
     risk_params_override: JsonDict
-    training_env_common_kwargs: JsonDict
+    post_training_eval_env_kwargs: JsonDict
     model: BaseAlgorithm
     env1: GymEnv
     env2: GymEnv
@@ -293,6 +293,7 @@ def run_training_flow(
     copy_policy_state_fn: Callable[[BaseAlgorithm, BaseAlgorithm], None],
     buy_execution_projection_mode_eff: str = "training_cash_only_v1",
     active_symbol_permutation_policy_eff: str = "episode_static_v1",
+    stage2_ranked_symbols_by_date: Mapping[str, list[str]] | None = None,
 ) -> TrainingFlowResult:
     risk_params_override = _resolve_risk_params_override(tt, meta=meta)
     policy_config_override, policy_config_snapshot = _resolve_training_policy_config_snapshot()
@@ -335,6 +336,20 @@ def run_training_flow(
         buy_execution_projection_mode=str(buy_execution_projection_mode_eff),
         active_symbol_permutation_policy=str(active_symbol_permutation_policy_eff),
     )
+    stage1_env_kwargs = dict(training_env_common_kwargs)
+    stage2_env_kwargs = dict(training_env_common_kwargs)
+    if str(active_symbol_permutation_policy_eff) == "selector_daily_held_first_v1":
+        stage1_env_kwargs["active_symbol_permutation_policy"] = "episode_static_v1"
+        stage1_env_kwargs["ranked_symbols_by_date"] = {}
+        stage2_env_kwargs["ranked_symbols_by_date"] = {
+            str(date_key): [str(symbol) for symbol in symbols]
+            for date_key, symbols in dict(stage2_ranked_symbols_by_date or {}).items()
+        }
+        meta["post_training_eval_semantics"] = {
+            "active_symbol_permutation_policy": "episode_static_v1",
+            "authority": "diagnostic_only",
+            "reason": "legacy_symbol_holdout_sweeps_lack_same_window_daily_selector_snapshots",
+        }
     trader_style_profile = _build_trader_style_profile(
         trader_type=str(tt),
         algo_cls=algo_cls,
@@ -354,7 +369,7 @@ def run_training_flow(
         vector_env_config=vector_env_config,
         symbol_to_df=broad_train_map_effective,
         seed=seed,
-        **training_env_common_kwargs,
+        **stage1_env_kwargs,
     )
     record_vector_env_stage(
         "stage1",
@@ -435,7 +450,7 @@ def run_training_flow(
         vector_env_config=vector_env_config,
         symbol_to_df=fine_map_effective,
         seed=seed + 7,
-        **training_env_common_kwargs,
+        **stage2_env_kwargs,
     )
     record_timing(
         "stage2_env_build",
@@ -534,7 +549,7 @@ def run_training_flow(
         "meta": dict(meta),
         "manifest": manifest,
         "risk_params_override": dict(risk_params_override),
-        "training_env_common_kwargs": dict(training_env_common_kwargs),
+        "post_training_eval_env_kwargs": dict(stage1_env_kwargs),
         "model": model,
         "env1": env1,
         "env2": env2,

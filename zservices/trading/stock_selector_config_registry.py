@@ -47,11 +47,7 @@ JsonDict = dict[str, object]
 
 def _is_valid_style_fit_shadow_status(status: str | None) -> bool:
     text = str(status or "").strip()
-    return bool(text) and (
-        text.startswith("supervised_shadow")
-        or text == "stale_previous_version_kept"
-        or text == "supervised_shadow_train_failed_keep_current"
-    )
+    return bool(text) and (text.startswith("supervised_shadow") or text == "stale_previous_version_kept" or text == "supervised_shadow_train_failed_keep_current")
 
 
 def _extract_valid_style_fit_shadow_metadata(metadata: Mapping[str, object] | None) -> dict[str, str] | None:
@@ -69,15 +65,11 @@ def _extract_valid_style_fit_shadow_metadata(metadata: Mapping[str, object] | No
     return {
         "style_fit_source_mode": "supervised",
         "style_fit_shadow_version_id": version_id,
-        "style_fit_shadow_label_version": str(
-            meta.get("style_fit_shadow_label_version") or _STYLE_FIT_SHADOW_DEFAULT_LABEL_VERSION
-        ).strip(),
+        "style_fit_shadow_label_version": str(meta.get("style_fit_shadow_label_version") or _STYLE_FIT_SHADOW_DEFAULT_LABEL_VERSION).strip(),
         "style_fit_shadow_artifact_path": artifact_path,
         "style_fit_shadow_trained_at": str(meta.get("style_fit_shadow_trained_at") or "").strip(),
         "style_fit_shadow_status": status,
-        "style_fit_shadow_refreshed_at": str(
-            meta.get("style_fit_shadow_refreshed_at") or meta.get("style_fit_shadow_trained_at") or ""
-        ).strip(),
+        "style_fit_shadow_refreshed_at": str(meta.get("style_fit_shadow_refreshed_at") or meta.get("style_fit_shadow_trained_at") or "").strip(),
     }
 
 
@@ -155,38 +147,44 @@ def _runtime_relative_path(*, base_dir: str | Path, path: Path) -> str:
         return path.as_posix()
 
 
+def _normalize_model_path_identity(value: object) -> str:
+    text = str(value or "").strip().replace("\\", "/")
+    if text.startswith("/app/"):
+        text = text[len("/app/") :]
+    return text.casefold()
+
+
+def _yyyymmdd_to_iso_date(value: object) -> str:
+    text = str(value or "").strip()
+    if len(text) != 8 or not text.isdigit():
+        return ""
+    try:
+        return datetime.strptime(text, "%Y%m%d").date().isoformat()
+    except ValueError:
+        return ""
+
+
 def _resolve_style_fit_shadow_metadata(*, manifest: Mapping[str, object], selector_version_id: str) -> dict[str, str]:
     source_mode = str(manifest.get("style_fit_source_mode") or _STYLE_FIT_SHADOW_DEFAULT_SOURCE_MODE).strip().lower() or _STYLE_FIT_SHADOW_DEFAULT_SOURCE_MODE
     if source_mode != "supervised":
         source_mode = _STYLE_FIT_SHADOW_DEFAULT_SOURCE_MODE
     fallback_now = datetime.now().isoformat()
-    trained_at = str(
-        manifest.get("style_fit_shadow_trained_at")
-        or manifest.get("timestamp")
-        or manifest.get("generated_at")
-        or fallback_now
-    ).strip()
+    trained_at = str(manifest.get("style_fit_shadow_trained_at") or manifest.get("timestamp") or manifest.get("generated_at") or fallback_now).strip()
     refreshed_at = str(manifest.get("style_fit_shadow_refreshed_at") or trained_at).strip()
     version_id = str(manifest.get("style_fit_shadow_version_id") or "").strip()
     if not version_id or not version_id.startswith("supervised_shadow::"):
         version_id = f"{source_mode}_shadow::{selector_version_id}"
-    label_version = str(
-        manifest.get("style_fit_shadow_label_version") or _STYLE_FIT_SHADOW_DEFAULT_LABEL_VERSION
-    ).strip()
+    label_version = str(manifest.get("style_fit_shadow_label_version") or _STYLE_FIT_SHADOW_DEFAULT_LABEL_VERSION).strip()
     if label_version != _STYLE_FIT_SHADOW_DEFAULT_LABEL_VERSION:
         label_version = _STYLE_FIT_SHADOW_DEFAULT_LABEL_VERSION
-    status = str(
-        manifest.get("style_fit_shadow_status") or _STYLE_FIT_SHADOW_DEFAULT_STATUS
-    ).strip()
+    status = str(manifest.get("style_fit_shadow_status") or _STYLE_FIT_SHADOW_DEFAULT_STATUS).strip()
     if not _is_valid_style_fit_shadow_status(status):
         status = _STYLE_FIT_SHADOW_DEFAULT_STATUS
     return {
         "style_fit_source_mode": str(source_mode),
         "style_fit_shadow_version_id": str(version_id).strip(),
         "style_fit_shadow_label_version": str(label_version).strip(),
-        "style_fit_shadow_artifact_path": str(
-            manifest.get("style_fit_shadow_artifact_path") or _STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH
-        ).strip(),
+        "style_fit_shadow_artifact_path": str(manifest.get("style_fit_shadow_artifact_path") or _STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH).strip(),
         "style_fit_shadow_trained_at": str(trained_at),
         "style_fit_shadow_status": str(status).strip(),
         "style_fit_shadow_refreshed_at": str(refreshed_at),
@@ -198,11 +196,7 @@ def _style_fit_shadow_metadata_complete(metadata: Mapping[str, object]) -> bool:
 
 
 def _selector_model_matrix_metadata_complete(metadata: Mapping[str, object]) -> bool:
-    return (
-        isinstance(metadata.get("shared_selector_base"), dict)
-        and isinstance(metadata.get("per_trader_overrides"), dict)
-        and isinstance(metadata.get("selector_model_matrix_by_trader"), dict)
-    )
+    return isinstance(metadata.get("shared_selector_base"), dict) and isinstance(metadata.get("per_trader_overrides"), dict) and isinstance(metadata.get("selector_model_matrix_by_trader"), dict)
 
 
 def _selector_explanation_metadata_complete(metadata: Mapping[str, object]) -> bool:
@@ -265,28 +259,12 @@ def _build_selector_explanation_metadata(
         if not feature_cols:
             feature_cols = [str(col) for col in _as_list(detail.get("feature_cols")) if str(col)]
         if not feature_cols:
-            feature_cols = [
-                str(col)
-                for col in _as_list(current_effective.get(trader_key))
-                if str(col)
-            ]
-        detail["scope_id"] = str(
-            feature_scope_by_trader.get(trader_key) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
-        )
-        detail["feature_scope_signature"] = str(
-            feature_scope_signature_by_trader.get(trader_key)
-            or feature_scope_by_trader.get(trader_key)
-            or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
-        )
-        detail["excluded_feature_groups"] = [
-            str(item) for item in _as_list(detail.get("excluded_feature_groups")) if str(item)
-        ]
-        detail["excluded_features"] = [
-            str(item) for item in _as_list(detail.get("excluded_features")) if str(item)
-        ]
-        detail["resolved_excluded_feature_names"] = [
-            str(item) for item in _as_list(detail.get("resolved_excluded_feature_names")) if str(item)
-        ]
+            feature_cols = [str(col) for col in _as_list(current_effective.get(trader_key)) if str(col)]
+        detail["scope_id"] = str(feature_scope_by_trader.get(trader_key) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
+        detail["feature_scope_signature"] = str(feature_scope_signature_by_trader.get(trader_key) or feature_scope_by_trader.get(trader_key) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
+        detail["excluded_feature_groups"] = [str(item) for item in _as_list(detail.get("excluded_feature_groups")) if str(item)]
+        detail["excluded_features"] = [str(item) for item in _as_list(detail.get("excluded_features")) if str(item)]
+        detail["resolved_excluded_feature_names"] = [str(item) for item in _as_list(detail.get("resolved_excluded_feature_names")) if str(item)]
         detail["feature_cols"] = list(feature_cols)
         detail["fit_reason"] = str(detail.get("fit_reason") or "").strip()
         detail["expected_money_improvement"] = str(detail.get("expected_money_improvement") or "").strip()
@@ -382,11 +360,7 @@ def _resolve_per_trader_lineage(
         values: JsonDict = {}
         for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
             trader_key = str(trader_type)
-            values[trader_key] = (
-                candidate_value
-                if not target_traders or trader_key in target_traders
-                else current_by_trader.get(trader_key, fallback)
-            )
+            values[trader_key] = candidate_value if not target_traders or trader_key in target_traders else current_by_trader.get(trader_key, fallback)
         result[f"{field}_by_trader"] = values
     return result
 
@@ -420,9 +394,7 @@ def _discover_matching_supervised_shadow_metadata(
         return {
             "style_fit_source_mode": "supervised",
             "style_fit_shadow_version_id": f"supervised_shadow::{selector_key}",
-            "style_fit_shadow_label_version": str(
-                payload.get("label_version") or STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION
-            ).strip(),
+            "style_fit_shadow_label_version": str(payload.get("label_version") or STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION).strip(),
             "style_fit_shadow_artifact_path": str(artifact_rel),
             "style_fit_shadow_trained_at": str(trained_at),
             "style_fit_shadow_status": "supervised_shadow_trained",
@@ -559,18 +531,13 @@ class StockSelectorConfigRegistry:
         if isinstance(current, dict):
             metadata = _as_dict(current.get("metadata"))
             history_raw = data.get("history")
-            history: list[JsonDict] = [
-                dict(row) for row in history_raw if isinstance(row, dict)
-            ] if isinstance(history_raw, list) else []
+            history: list[JsonDict] = [dict(row) for row in history_raw if isinstance(row, dict)] if isinstance(history_raw, list) else []
             resolved_shadow = _resolve_current_style_fit_shadow_metadata(
                 current,
                 base_dir=self.base_dir,
                 history=history,
             )
-            if (
-                not _style_fit_shadow_metadata_complete(metadata)
-                or any(str(metadata.get(key) or "").strip() != str(resolved_shadow.get(key) or "").strip() for key in _STYLE_FIT_SHADOW_METADATA_KEYS)
-            ):
+            if not _style_fit_shadow_metadata_complete(metadata) or any(str(metadata.get(key) or "").strip() != str(resolved_shadow.get(key) or "").strip() for key in _STYLE_FIT_SHADOW_METADATA_KEYS):
                 current["metadata"] = {
                     **dict(metadata),
                     **resolved_shadow,
@@ -644,6 +611,125 @@ class StockSelectorConfigRegistry:
             return []
         return [dict(item) for item in history if isinstance(item, dict)]
 
+    def resolve_model_manifest_lineage(
+        self,
+        *,
+        env_tag: str,
+        trader_type: str,
+        model_path: str,
+        selector_version_id: str = "",
+    ) -> JsonDict:
+        trader_key = str(trader_type or "").strip()
+        target_model = _normalize_model_path_identity(model_path)
+        target_selector_version = str(selector_version_id or "").strip()
+        if not trader_key or not target_model:
+            return {"status": "blocked", "reason": "selector_model_identity_missing"}
+
+        current = self.get_current(env_tag)
+        entries = ([dict(current)] if isinstance(current, dict) else []) + list(reversed(self.get_history(env_tag)))
+        base_path = Path(self.base_dir)
+        runtime_root = base_path if base_path.name == "runtime_data" else base_path / "runtime_data"
+        manifest_root = runtime_root / "stock_selection_lgbm_ranker"
+        discovered_manifest_paths = sorted(manifest_root.glob("*manifest*.json")) if manifest_root.is_dir() else []
+        last_reason = "selector_model_registry_entry_not_found"
+        for entry in entries:
+            entry_version = str(entry.get("version_id") or "").strip()
+            if target_selector_version and entry_version != target_selector_version:
+                continue
+            config = _as_dict(entry.get("config"))
+            metadata = _as_dict(entry.get("metadata"))
+            matrix_row = _as_dict(_as_dict(metadata.get("selector_model_matrix_by_trader")).get(trader_key))
+            entry_model_path = str(_as_dict(config.get("lgbm_ranker_model_paths")).get(trader_key) or matrix_row.get("model_path") or "").strip()
+            if _normalize_model_path_identity(entry_model_path) != target_model:
+                continue
+
+            manifest_paths = _as_dict(metadata.get("manifest_path_by_trader"))
+            override_row = _as_dict(_as_dict(metadata.get("per_trader_overrides")).get(trader_key))
+            manifest_raw = str(manifest_paths.get(trader_key) or matrix_row.get("manifest_path") or override_row.get("manifest_path") or metadata.get("manifest_path") or "").strip()
+            explicit_manifest_path = _resolve_path_from_base(
+                base_dir=self.base_dir,
+                raw=manifest_raw,
+            )
+            candidate_paths: list[Path] = []
+            if explicit_manifest_path is not None:
+                candidate_paths.append(explicit_manifest_path)
+            candidate_paths.extend(path for path in discovered_manifest_paths if path not in candidate_paths)
+            registry_date = str(
+                _as_dict(metadata.get("manifest_as_of_date_by_trader")).get(trader_key) or matrix_row.get("manifest_as_of_date") or override_row.get("manifest_as_of_date") or ""
+            ).strip()
+            valid_lineages: list[JsonDict] = []
+            for manifest_path in candidate_paths:
+                manifest = _read_json_dict(manifest_path)
+                if not manifest:
+                    last_reason = "selector_model_manifest_missing"
+                    continue
+                model_rows = [
+                    _as_dict(row)
+                    for row in _as_list(manifest.get("models"))
+                    if isinstance(row, dict) and str(row.get("trader_type") or "").strip() == trader_key and _normalize_model_path_identity(row.get("model_path")) == target_model
+                ]
+                if len(model_rows) != 1:
+                    last_reason = "selector_model_manifest_identity_mismatch"
+                    continue
+
+                manifest_date = str(manifest.get("as_of_date") or "").strip()
+                dataset_stats = _as_dict(_as_dict(manifest.get("dataset_stats_by_trader")).get(trader_key))
+                dataset_date = _yyyymmdd_to_iso_date(_as_dict(dataset_stats.get("config")).get("end_yyyymmdd"))
+                if not manifest_date or not dataset_date:
+                    last_reason = "selector_model_data_cutoff_missing"
+                    continue
+                if manifest_date != dataset_date or (registry_date and registry_date != manifest_date):
+                    last_reason = "selector_model_data_cutoff_mismatch"
+                    continue
+                model_row = model_rows[0]
+                lineage: JsonDict = {
+                    "manifest_path": manifest_path.as_posix(),
+                    "manifest_version_id": str(manifest.get("version_id") or ""),
+                    "label_version": str(model_row.get("label_version") or ""),
+                    "data_knowable_cutoff_date": manifest_date,
+                }
+                if manifest_raw and manifest_path == explicit_manifest_path:
+                    return {
+                        "status": "ready",
+                        "reason": "",
+                        "selector_version_id": entry_version,
+                        "trader_type": trader_key,
+                        "model_path": entry_model_path,
+                        **lineage,
+                        "registry_cutoff_present": bool(registry_date),
+                    }
+                valid_lineages.append(lineage)
+            if not valid_lineages:
+                continue
+            selectable = valid_lineages
+            lineage_identities = {
+                (
+                    str(row.get("data_knowable_cutoff_date") or ""),
+                    str(row.get("label_version") or ""),
+                )
+                for row in selectable
+            }
+            if len(lineage_identities) != 1:
+                last_reason = "selector_model_manifest_lineage_ambiguous"
+                continue
+            selected = sorted(
+                selectable,
+                key=lambda row: str(row.get("manifest_path") or ""),
+            )[0]
+            return {
+                "status": "ready",
+                "reason": "",
+                "selector_version_id": entry_version,
+                "trader_type": trader_key,
+                "model_path": entry_model_path,
+                **selected,
+                "registry_cutoff_present": bool(registry_date),
+            }
+        return {
+            "status": "blocked",
+            "reason": last_reason,
+        }
+
     def set_current(
         self,
         *,
@@ -688,11 +774,7 @@ class StockSelectorConfigRegistry:
         if not isinstance(raw_models, list):
             raise ValueError("invalid_manifest:no_models")
 
-        target_traders = {
-            str(item or "").strip().lower()
-            for item in list(target_trader_types or [])
-            if str(item or "").strip()
-        }
+        target_traders = {str(item or "").strip().lower() for item in list(target_trader_types or []) if str(item or "").strip()}
         unknown_targets = sorted(target_traders.difference({str(item) for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES}))
         if unknown_targets:
             raise ValueError(f"invalid_target_trader_types:{','.join(unknown_targets)}")
@@ -718,13 +800,9 @@ class StockSelectorConfigRegistry:
                 label_version_by_trader[trader_type] = label_version
             feature_cols = [str(value) for value in _as_list(item.get("effective_feature_cols"))]
             uses_market_env = any(value.startswith("market_env_") for value in feature_cols)
-            market_env_model_version_id = str(
-                item.get("market_env_model_version_id") or ""
-            ).strip()
+            market_env_model_version_id = str(item.get("market_env_model_version_id") or "").strip()
             if uses_market_env and not market_env_model_version_id:
-                raise ValueError(
-                    f"manifest_model_missing_market_env_binding:{trader_type}"
-                )
+                raise ValueError(f"manifest_model_missing_market_env_binding:{trader_type}")
             if market_env_model_version_id:
                 market_env_model_version_ids[trader_type] = market_env_model_version_id
 
@@ -737,9 +815,7 @@ class StockSelectorConfigRegistry:
                 raise ValueError(f"targeted_adopt_manifest_missing_trader_models:{','.join(missing_targets)}")
 
             current_paths = _as_dict(current_config.get("lgbm_ranker_model_paths"))
-            current_market_env_ids = _as_dict(
-                current_config.get("lgbm_ranker_market_env_model_version_ids")
-            )
+            current_market_env_ids = _as_dict(current_config.get("lgbm_ranker_market_env_model_version_ids"))
             current_labels = _as_dict(current_metadata.get("label_version_by_trader"))
             for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
                 trader_key = str(trader_type)
@@ -751,9 +827,7 @@ class StockSelectorConfigRegistry:
                 current_label = str(current_labels.get(trader_key) or "").strip()
                 if current_label:
                     label_version_by_trader[trader_key] = current_label
-                current_market_env_id = str(
-                    current_market_env_ids.get(trader_key) or ""
-                ).strip()
+                current_market_env_id = str(current_market_env_ids.get(trader_key) or "").strip()
                 if current_market_env_id:
                     market_env_model_version_ids[trader_key] = current_market_env_id
 
@@ -761,38 +835,27 @@ class StockSelectorConfigRegistry:
         feature_scope_by_trader: dict[str, str] = {}
         if isinstance(raw_feature_scope_by_trader, dict):
             for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
-                feature_scope_by_trader[str(trader_type)] = (
-                    str(raw_feature_scope_by_trader.get(trader_type) or "").strip()
-                    or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
-                )
+                feature_scope_by_trader[str(trader_type)] = str(raw_feature_scope_by_trader.get(trader_type) or "").strip() or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
         else:
-            feature_scope_by_trader = {
-                str(trader_type): STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
-                for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
-            }
+            feature_scope_by_trader = {str(trader_type): STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES}
         if target_traders:
             current_scopes = _as_dict(current_metadata.get("feature_scope_by_trader"))
             for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
                 trader_key = str(trader_type)
                 if trader_key in target_traders:
                     continue
-                feature_scope_by_trader[trader_key] = (
-                    str(current_scopes.get(trader_key) or "").strip()
-                    or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
-                )
+                feature_scope_by_trader[trader_key] = str(current_scopes.get(trader_key) or "").strip() or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
 
         raw_feature_scope_signature_by_trader = manifest.get("feature_scope_signature_by_trader")
         feature_scope_signature_by_trader: dict[str, str] = {}
         if isinstance(raw_feature_scope_signature_by_trader, dict):
             for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
-                feature_scope_signature_by_trader[str(trader_type)] = (
-                    str(raw_feature_scope_signature_by_trader.get(trader_type) or "").strip()
-                    or str(feature_scope_by_trader.get(trader_type) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
+                feature_scope_signature_by_trader[str(trader_type)] = str(raw_feature_scope_signature_by_trader.get(trader_type) or "").strip() or str(
+                    feature_scope_by_trader.get(trader_type) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
                 )
         else:
             feature_scope_signature_by_trader = {
-                str(trader_type): str(feature_scope_by_trader.get(trader_type) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
-                for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+                str(trader_type): str(feature_scope_by_trader.get(trader_type) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID) for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
             }
         if target_traders:
             current_signatures = _as_dict(current_metadata.get("feature_scope_signature_by_trader"))
@@ -800,32 +863,21 @@ class StockSelectorConfigRegistry:
                 trader_key = str(trader_type)
                 if trader_key in target_traders:
                     continue
-                feature_scope_signature_by_trader[trader_key] = (
-                    str(current_signatures.get(trader_key) or "").strip()
-                    or str(feature_scope_by_trader.get(trader_key) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
+                feature_scope_signature_by_trader[trader_key] = str(current_signatures.get(trader_key) or "").strip() or str(
+                    feature_scope_by_trader.get(trader_key) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
                 )
 
         raw_scope_evidence_run_ids = manifest.get("scope_evidence_run_ids")
-        scope_evidence_run_ids = [
-            str(item).strip()
-            for item in list(raw_scope_evidence_run_ids or [])
-            if str(item).strip()
-        ] if isinstance(raw_scope_evidence_run_ids, list) else []
+        scope_evidence_run_ids = [str(item).strip() for item in list(raw_scope_evidence_run_ids or []) if str(item).strip()] if isinstance(raw_scope_evidence_run_ids, list) else []
         scope_decision_note = str(manifest.get("scope_decision_note") or "").strip()
         if not scope_decision_note:
             scope_decision_note = "compat_default_shared_scope_all_traders"
 
-        resolved_version_id = str(
-            version_id
-            or manifest.get("version_id")
-            or f"lgbm_ranker__{str(manifest.get('as_of_date') or 'unknown')}__{str(manifest.get('job_id') or 'manual')}"
-        )
+        resolved_version_id = str(version_id or manifest.get("version_id") or f"lgbm_ranker__{str(manifest.get('as_of_date') or 'unknown')}__{str(manifest.get('job_id') or 'manual')}")
         config = {
             "lgbm_ranker_enabled": True,
             "lgbm_ranker_model_paths": dict(adopted_paths),
-            "lgbm_ranker_market_env_model_version_ids": dict(
-                market_env_model_version_ids
-            ),
+            "lgbm_ranker_market_env_model_version_ids": dict(market_env_model_version_ids),
         }
         per_trader_lineage = _resolve_per_trader_lineage(
             current_metadata=current_metadata,
@@ -870,34 +922,15 @@ class StockSelectorConfigRegistry:
             "training_profile_id": str(manifest.get("training_profile_id") or ""),
             "training_profile_id_by_trader": _as_dict(per_trader_lineage.get("training_profile_id_by_trader")),
             "universe_policy": dict(universe_policy),
-            "train_window_months": training_parameter_snapshot.get(
-                "train_window_months", manifest.get("train_window_months")
-            ),
+            "train_window_months": training_parameter_snapshot.get("train_window_months", manifest.get("train_window_months")),
             "train_window_months_by_trader": _as_dict(per_trader_lineage.get("train_window_months_by_trader")),
             "manifest_path_by_trader": _as_dict(per_trader_lineage.get("manifest_path_by_trader")),
             "manifest_as_of_date_by_trader": _as_dict(per_trader_lineage.get("manifest_as_of_date_by_trader")),
-            "sample_time_decay_enabled": bool(
-                training_parameter_snapshot.get(
-                    "sample_time_decay_enabled", manifest.get("sample_time_decay_enabled", False)
-                )
-            ),
-            "market_state_weight_enabled": bool(
-                training_parameter_snapshot.get(
-                    "market_state_weight_enabled", manifest.get("market_state_weight_enabled", False)
-                )
-            ),
-            "market_env_model_version_id_by_trader": dict(
-                market_env_model_version_ids
-            ),
-            "split_protocol": str(
-                training_parameter_snapshot.get("split_protocol", manifest.get("split_protocol", "")) or ""
-            ),
-            "deployment_split_role": str(
-                training_parameter_snapshot.get(
-                    "deployment_split_role", manifest.get("deployment_split_role", "")
-                )
-                or ""
-            ),
+            "sample_time_decay_enabled": bool(training_parameter_snapshot.get("sample_time_decay_enabled", manifest.get("sample_time_decay_enabled", False))),
+            "market_state_weight_enabled": bool(training_parameter_snapshot.get("market_state_weight_enabled", manifest.get("market_state_weight_enabled", False))),
+            "market_env_model_version_id_by_trader": dict(market_env_model_version_ids),
+            "split_protocol": str(training_parameter_snapshot.get("split_protocol", manifest.get("split_protocol", "")) or ""),
+            "deployment_split_role": str(training_parameter_snapshot.get("deployment_split_role", manifest.get("deployment_split_role", "")) or ""),
             "label_version_by_trader": dict(label_version_by_trader),
             "feature_scope_by_trader": dict(feature_scope_by_trader),
             "feature_scope_signature_by_trader": dict(feature_scope_signature_by_trader),
@@ -945,9 +978,7 @@ def get_stock_selector_config_registry(*, bootstrap: bool = False) -> StockSelec
     return registry
 
 
-def load_effective_stock_selector_config(
-    base_config: Mapping[str, object], *, env_tag: str | None = None
-) -> tuple[JsonDict, str | None]:
+def load_effective_stock_selector_config(base_config: Mapping[str, object], *, env_tag: str | None = None) -> tuple[JsonDict, str | None]:
     reg = get_stock_selector_config_registry(bootstrap=True)
     tag = str(env_tag or "global")
     reg.ensure_bootstrap_defaults(env_tag=tag)

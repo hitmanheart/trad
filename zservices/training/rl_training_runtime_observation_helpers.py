@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from datetime import date, datetime
+from typing import SupportsFloat, SupportsIndex
 
 import numpy as np
 import pandas as pd
@@ -20,8 +21,107 @@ PortfolioFeatureBuilder = Callable[..., object]
 SlotPositionContextBuilder = Callable[..., np.ndarray]
 
 
+def order_held_symbols_by_open_lots(
+    *,
+    held_symbols: list[str],
+    purchase_lots_by_symbol: Mapping[str, object],
+) -> list[str]:
+    """Order holdings by earliest open lot, with symbol as the stable fallback."""
+
+    def _sort_key(symbol: str) -> tuple[bool, pd.Timestamp, str]:
+        lot_dates: list[pd.Timestamp] = []
+        raw_lots = purchase_lots_by_symbol.get(symbol)
+        if isinstance(raw_lots, list | tuple):
+            for raw_lot in raw_lots:
+                raw_date: object | None = None
+                raw_shares: object | None = None
+                if isinstance(raw_lot, Mapping):
+                    raw_date = raw_lot.get("buy_date")
+                    raw_shares = raw_lot.get("quantity")
+                elif isinstance(raw_lot, list | tuple) and len(raw_lot) >= 2:
+                    raw_date = raw_lot[0]
+                    raw_shares = raw_lot[1]
+                try:
+                    shares = _float_or_zero(raw_shares)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if shares <= 0.0:
+                    continue
+                parsed = _timestamp_or_none(raw_date)
+                if parsed is not None and not pd.isna(parsed):
+                    lot_dates.append(parsed.normalize())
+        return not bool(lot_dates), min(lot_dates) if lot_dates else pd.Timestamp.max, symbol
+
+    normalized = list(dict.fromkeys(str(symbol) for symbol in held_symbols if str(symbol)))
+    return sorted(normalized, key=_sort_key)
+
+
+def project_held_first_active_symbols(
+    *,
+    ranked_symbols: list[str],
+    held_symbols: list[str],
+    available_symbols: set[str],
+    seat_symbol_count: int,
+) -> tuple[list[str], JsonDict]:
+    """Project ordered holdings first, then fill remaining slots by selector rank."""
+    held = list(
+        dict.fromkeys(
+            str(symbol)
+            for symbol in held_symbols
+            if str(symbol) in available_symbols
+        )
+    )
+    ranked_available: list[str] = []
+    seen_ranked: set[str] = set()
+    for symbol in ranked_symbols:
+        symbol0 = str(symbol)
+        if symbol0 in seen_ranked or symbol0 not in available_symbols or symbol0 in held:
+            continue
+        seen_ranked.add(symbol0)
+        ranked_available.append(symbol0)
+    if len(held) > int(seat_symbol_count):
+        return [], {
+            "status": "error",
+            "reason": "held_symbols_exceed_seat_capacity",
+            "held_symbol_count": int(len(held)),
+            "seat_symbol_count": int(seat_symbol_count),
+            "held_symbols": list(held),
+            "ranked_symbol_count": int(len(ranked_available)),
+            "new_candidate_slots_available": 0,
+            "dropped_ranked_symbol_count": int(len(ranked_available)),
+            "dropped_ranked_symbols_sample": list(ranked_available[:5]),
+            "projection_loss_status": "held_symbols_exceed_seat_capacity",
+        }
+
+    projected = list(held)
+    selected_ranked: list[str] = []
+    for symbol in ranked_available:
+        projected.append(symbol)
+        selected_ranked.append(symbol)
+        if len(projected) >= int(seat_symbol_count):
+            break
+    selected_ranked_set = set(selected_ranked)
+    dropped_ranked = [symbol for symbol in ranked_available if symbol not in selected_ranked_set]
+    return projected[: int(seat_symbol_count)], {
+        "status": "ready",
+        "held_symbol_count": int(len(held)),
+        "projected_symbol_count": int(min(len(projected), int(seat_symbol_count))),
+        "seat_symbol_count": int(seat_symbol_count),
+        "held_symbols": list(held),
+        "ranked_symbol_count": int(len(ranked_available)),
+        "new_candidate_slots_available": int(max(0, int(seat_symbol_count) - len(held))),
+        "selected_ranked_symbol_count": int(len(selected_ranked)),
+        "dropped_ranked_symbol_count": int(len(dropped_ranked)),
+        "dropped_ranked_symbols": list(dropped_ranked),
+        "dropped_ranked_symbols_sample": list(dropped_ranked[:5]),
+        "projection_loss_status": "seat_blocking_new_candidates" if dropped_ranked else "no_ranked_projection_loss",
+    }
+
+
 def _float_or_zero(value: object) -> float:
     raw = value or 0.0
+    if not isinstance(raw, str | bytes | bytearray | SupportsFloat | SupportsIndex):
+        raise TypeError(f"expected numeric observation value, got {type(value).__name__}")
     try:
         return float(raw)
     except (TypeError, ValueError, OverflowError) as exc:

@@ -277,7 +277,12 @@ def test_targeted_lgbm_manifest_adopt_preserves_other_trader_models(tmp_path: Pa
             "models": [
                 {"success": True, "trader_type": "stable", "model_path": "/models/stable_candidate_should_not_apply.pkl", "label_version": "label_v7_quality_guard_v9"},
                 {"success": True, "trader_type": "trend", "model_path": "/models/trend_candidate_should_not_apply.pkl", "label_version": "label_v7_trend_noise_v9"},
-                {"success": True, "trader_type": "opportunistic", "model_path": "/models/opportunistic_new.pkl", "label_version": "label_v7_industry_neutral_opportunistic_style_horizon_weighting_v1_h5"},
+                {
+                    "success": True,
+                    "trader_type": "opportunistic",
+                    "model_path": "/models/opportunistic_new.pkl",
+                    "label_version": "label_v7_industry_neutral_opportunistic_style_horizon_weighting_v1_h5",
+                },
                 {"success": True, "trader_type": "explorer", "model_path": "/models/explorer_candidate_should_not_apply.pkl", "label_version": "label_v7_explorer_v9"},
             ],
             "feature_scope_by_trader": {
@@ -399,11 +404,7 @@ def test_targeted_adopt_preserves_other_trader_market_env_bindings(
         target_trader_types=["opportunistic"],
     )
 
-    bindings = _as_dict(
-        _as_dict(current.get("config")).get(
-            "lgbm_ranker_market_env_model_version_ids"
-        )
-    )
+    bindings = _as_dict(_as_dict(current.get("config")).get("lgbm_ranker_market_env_model_version_ids"))
     assert bindings == {
         "stable": "market_env_old_v1",
         "trend": "market_env_old_v1",
@@ -674,3 +675,179 @@ def test_ensure_bootstrap_defaults_recovers_previous_valid_style_fit_shadow_meta
     assert meta.get("style_fit_shadow_version_id") == "supervised_shadow::selector_prev"
     assert meta.get("style_fit_shadow_artifact_path") == "runtime_data/style_fit_shadow_supervised/prev_shadow.json"
     assert meta.get("style_fit_shadow_status") == "stale_previous_version_kept"
+
+
+def test_resolve_model_manifest_lineage_uses_trader_model_path_and_cross_checks_cutoff(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir()
+    model_path = "/app/models/stock_selection_lgbm_ranker/trend_target.pkl"
+    manifest_path = runtime_dir / "trend_manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-07-10",
+                "models": [
+                    {
+                        "trader_type": "trend",
+                        "model_path": model_path,
+                    }
+                ],
+                "dataset_stats_by_trader": {
+                    "trend": {
+                        "config": {
+                            "end_yyyymmdd": "20260710",
+                        }
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    registry_path = runtime_dir / "stock_selector_registry__global.json"
+    target_entry = {
+        "version_id": "selector-target",
+        "config": {
+            "lgbm_ranker_model_paths": {
+                "trend": model_path,
+            }
+        },
+        "metadata": {
+            "manifest_path_by_trader": {
+                "trend": manifest_path.as_posix(),
+            },
+            "manifest_as_of_date_by_trader": {
+                "trend": "2026-07-10",
+            },
+        },
+    }
+    registry_path.write_text(
+        json.dumps(
+            {
+                "current": {
+                    "version_id": "selector-current-other",
+                    "config": {
+                        "lgbm_ranker_model_paths": {
+                            "trend": "/app/models/stock_selection_lgbm_ranker/trend_other.pkl",
+                        }
+                    },
+                },
+                "history": [target_entry],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    registry = StockSelectorConfigRegistry(base_dir=str(runtime_dir))
+    ready = registry.resolve_model_manifest_lineage(
+        env_tag="global",
+        trader_type="trend",
+        model_path=model_path,
+    )
+
+    assert ready["status"] == "ready"
+    assert ready["selector_version_id"] == "selector-target"
+    assert ready["data_knowable_cutoff_date"] == "2026-07-10"
+
+    target_metadata = _as_dict(target_entry["metadata"])
+    target_dates = _as_dict(target_metadata["manifest_as_of_date_by_trader"])
+    target_dates["trend"] = "2026-07-09"
+    registry_path.write_text(
+        json.dumps({"current": target_entry, "history": []}),
+        encoding="utf-8",
+    )
+    blocked = registry.resolve_model_manifest_lineage(
+        env_tag="global",
+        trader_type="trend",
+        model_path=model_path,
+    )
+    assert blocked["status"] == "blocked"
+    assert blocked["reason"] == "selector_model_data_cutoff_mismatch"
+
+
+def test_resolve_model_manifest_lineage_discovers_legacy_manifest_by_exact_model(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    runtime_dir = tmp_path / "runtime_data"
+    manifest_dir = runtime_dir / "stock_selection_lgbm_ranker"
+    manifest_dir.mkdir(parents=True)
+    model_path = "/app/models/stock_selection_lgbm_ranker/opportunistic_legacy.pkl"
+    (manifest_dir / "2026-07-03_lgbm_ranker_manifest__legacy.json").write_text(
+        json.dumps(
+            {
+                "version_id": "model-manifest-v1",
+                "as_of_date": "2026-07-03",
+                "models": [
+                    {
+                        "trader_type": "opportunistic",
+                        "model_path": model_path,
+                        "label_version": "label-v1",
+                    }
+                ],
+                "dataset_stats_by_trader": {"opportunistic": {"config": {"end_yyyymmdd": "20260703"}}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (runtime_dir / "stock_selector_registry__global.json").write_text(
+        json.dumps(
+            {
+                "current": {
+                    "version_id": "selector-pit-v1",
+                    "config": {"lgbm_ranker_model_paths": {"opportunistic": model_path}},
+                    "metadata": {"manifest_path_by_trader": {"opportunistic": "runtime_data/missing_manifest.json"}},
+                },
+                "history": [
+                    {
+                        "version_id": "selector-pit-v1",
+                        "config": {"lgbm_ranker_model_paths": {"opportunistic": model_path}},
+                        "metadata": {},
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    resolved = StockSelectorConfigRegistry(base_dir=str(runtime_dir)).resolve_model_manifest_lineage(
+        env_tag="global",
+        trader_type="opportunistic",
+        model_path=model_path,
+        selector_version_id="selector-pit-v1",
+    )
+
+    assert resolved["status"] == "ready"
+    assert resolved["selector_version_id"] == "selector-pit-v1"
+    assert resolved["data_knowable_cutoff_date"] == "2026-07-03"
+    assert resolved["registry_cutoff_present"] is False
+
+    (manifest_dir / "2026-07-04_lgbm_ranker_manifest__ambiguous.json").write_text(
+        json.dumps(
+            {
+                "version_id": "model-manifest-v2",
+                "as_of_date": "2026-07-04",
+                "models": [
+                    {
+                        "trader_type": "opportunistic",
+                        "model_path": model_path,
+                        "label_version": "label-v1",
+                    }
+                ],
+                "dataset_stats_by_trader": {"opportunistic": {"config": {"end_yyyymmdd": "20260704"}}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    blocked = StockSelectorConfigRegistry(base_dir=str(runtime_dir)).resolve_model_manifest_lineage(
+        env_tag="global",
+        trader_type="opportunistic",
+        model_path=model_path,
+        selector_version_id="selector-pit-v1",
+    )
+    assert blocked["status"] == "blocked"
+    assert blocked["reason"] == "selector_model_manifest_lineage_ambiguous"

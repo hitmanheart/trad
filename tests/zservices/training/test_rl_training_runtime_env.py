@@ -4019,3 +4019,87 @@ def test_step_cyclic_active_symbol_permutation_rotates_only_after_action() -> No
     cyclic_env.step(action)
     assert cyclic_env._active_symbols == fixed_symbols
 
+
+def test_selector_daily_held_first_projection_preserves_holdings_and_rotates_candidates() -> None:
+    symbols = ["000001.SZ", "000002.SZ", "000003.SZ"]
+    frames = {
+        symbol: build_env_market_frame(close=np.full(60, 10.0), symbol=symbol)
+        for symbol in symbols
+    }
+    env = _SeatPortfolioEnv(
+        symbol_to_df=frames,
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="trend_rl_trainer",
+        seed=42,
+        seat_symbol_count=2,
+        action_space_family="continuous_target_position",
+        disable_dynamic_risk_scaling=True,
+        active_symbol_permutation_policy="selector_daily_held_first_v1",
+        ranked_symbols_by_date={
+            "2025-01-20": ["000001.SZ", "000002.SZ", "000003.SZ"],
+            "2025-01-21": ["000003.SZ", "000002.SZ", "000001.SZ"],
+            "2025-01-22": ["000002.SZ", "000003.SZ", "000001.SZ"],
+        },
+    )
+
+    _obs, reset_info = env.reset(seed=1)
+    assert reset_info["symbols"] == ["000001.SZ", "000002.SZ"]
+
+    env.step(np.asarray([0.5, 0.0], dtype=np.float32))
+    assert env._positions["000001.SZ"] > 0.0
+    assert env._active_symbols == ["000001.SZ", "000003.SZ"]
+
+    env.step(np.asarray([0.0, 0.0], dtype=np.float32))
+    assert env._positions["000001.SZ"] == 0.0
+    assert env._active_symbols == ["000002.SZ", "000003.SZ"]
+
+
+def test_selector_daily_projection_fails_closed_when_required_date_is_missing() -> None:
+    symbol = "000001.SZ"
+    env = _SeatPortfolioEnv(
+        symbol_to_df={
+            symbol: build_env_market_frame(close=np.full(60, 10.0), symbol=symbol)
+        },
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="trend_rl_trainer",
+        seed=42,
+        seat_symbol_count=1,
+        action_space_family="continuous_target_position",
+        active_symbol_permutation_policy="selector_daily_held_first_v1",
+        ranked_symbols_by_date={"2025-01-19": [symbol]},
+    )
+
+    with pytest.raises(RuntimeError, match="daily_selector_projection_rankings_missing:2025-01-20"):
+        env.reset(seed=1)
+
+
+def test_selector_daily_projection_orders_holdings_by_earliest_open_lot() -> None:
+    symbols = ["000001.SZ", "000002.SZ", "000003.SZ"]
+    env = _SeatPortfolioEnv(
+        symbol_to_df={
+            symbol: build_env_market_frame(close=np.full(60, 10.0), symbol=symbol)
+            for symbol in symbols
+        },
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="trend_rl_trainer",
+        seed=42,
+        seat_symbol_count=2,
+        action_space_family="continuous_target_position",
+        active_symbol_permutation_policy="selector_daily_held_first_v1",
+        ranked_symbols_by_date={"2025-01-20": symbols},
+    )
+    env.reset(seed=1)
+    env._positions = {"000001.SZ": 100.0, "000002.SZ": 100.0}
+    env._purchase_dates = {
+        "000001.SZ": [(pd.Timestamp("2025-01-19"), 100.0)],
+        "000002.SZ": [(pd.Timestamp("2025-01-18"), 100.0)],
+    }
+
+    assert env._project_daily_selector_active_symbols(current_step=0) == [
+        "000002.SZ",
+        "000001.SZ",
+    ]
+

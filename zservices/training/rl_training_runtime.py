@@ -104,6 +104,7 @@ from zservices.training.rl_training_runtime_data import (
     _resolve_symbol_daily_dir,  # noqa: F401
     _resolve_training_selection_pools,
     _restrict_symbols_to_formal_universe,
+    _validate_stage2_selection_snapshot_alignment,
 )
 from zservices.training.rl_training_runtime_env import (
     TrainingGymEnv,
@@ -335,6 +336,8 @@ _OPTIMIZATION_LANE_LABELS = {
     "algo_tune": "算法调优",
     "reward_candidate": "奖励候选",
 }
+
+
 def _normalize_reward_mode_for_metadata(raw: object) -> str:
     return _normalize_reward_mode(raw)
 
@@ -706,6 +709,7 @@ def _build_training_env_kwargs(
     state_standardization_mode: str = "window",
     buy_execution_projection_mode: str = "training_cash_only_v1",
     active_symbol_permutation_policy: str = "episode_static_v1",
+    ranked_symbols_by_date: Mapping[str, list[str]] | None = None,
     emit_step_info: bool = True,
 ) -> tuple[str, JsonDict]:
     return _env_build_training_env_kwargs(
@@ -748,6 +752,7 @@ def _build_training_env_kwargs(
         state_standardization_mode=state_standardization_mode,
         buy_execution_projection_mode=buy_execution_projection_mode,
         active_symbol_permutation_policy=active_symbol_permutation_policy,
+        ranked_symbols_by_date=ranked_symbols_by_date,
         emit_step_info=emit_step_info,
         normalize_env_family_id_fn=_normalize_env_family_id,
         normalize_reward_mode_fn=_normalize_reward_mode,
@@ -820,15 +825,14 @@ def _build_training_env(
     state_standardization_mode: str = "window",
     buy_execution_projection_mode: str = "training_cash_only_v1",
     active_symbol_permutation_policy: str = "episode_static_v1",
+    ranked_symbols_by_date: Mapping[str, list[str]] | None = None,
     emit_step_info: bool = True,
     instantiate_env_from_factory_config_fn: Callable[[TrainingEnvFactoryConfig], TrainingGymEnv] | None = None,
     build_training_env_kwargs_fn: Callable[..., tuple[str, JsonDict]] | None = None,
     build_training_env_factory_config_fn: Callable[..., TrainingEnvFactoryConfig] | None = None,
 ) -> TrainingGymEnv:
     return _env_build_training_env(
-        instantiate_env_from_factory_config_fn=(
-            instantiate_env_from_factory_config_fn or _instantiate_training_env_from_factory_config
-        ),
+        instantiate_env_from_factory_config_fn=(instantiate_env_from_factory_config_fn or _instantiate_training_env_from_factory_config),
         build_training_env_kwargs_fn=build_training_env_kwargs_fn or _build_training_env_kwargs,
         build_training_env_factory_config_fn=(build_training_env_factory_config_fn or _build_training_env_factory_config),
         env_family=env_family,
@@ -870,6 +874,7 @@ def _build_training_env(
         state_standardization_mode=state_standardization_mode,
         buy_execution_projection_mode=buy_execution_projection_mode,
         active_symbol_permutation_policy=active_symbol_permutation_policy,
+        ranked_symbols_by_date=ranked_symbols_by_date,
         emit_step_info=emit_step_info,
     )
 
@@ -954,16 +959,9 @@ def _build_formal_candidate_snapshot_alignment(
 ) -> JsonDict:
     mode = str(meta.get("mode") or meta.get("schedule_mode") or "").strip().lower()
     raw_binding = meta.get("formal_candidate_snapshot_binding")
-    binding_required = bool(
-        isinstance(raw_binding, Mapping)
-        and str(raw_binding.get("status") or "").strip().lower() == "required"
-    )
-    expected_selector_version = str(
-        meta.get("expected_candidate_stock_selector_version_id") or ""
-    ).strip()
-    has_explicit_candidate_binding = bool(
-        binding_required or expected_selector_version
-    )
+    binding_required = bool(isinstance(raw_binding, Mapping) and str(raw_binding.get("status") or "").strip().lower() == "required")
+    expected_selector_version = str(meta.get("expected_candidate_stock_selector_version_id") or "").strip()
+    has_explicit_candidate_binding = bool(binding_required or expected_selector_version)
     if mode != "formal" and not has_explicit_candidate_binding:
         return {"status": "skipped", "reason": "non_formal_mode_without_explicit_binding"}
     expected_date = str(as_of_date or "").strip()
@@ -983,9 +981,7 @@ def _build_formal_candidate_snapshot_alignment(
         selection_reuse_effective_path=selection_artifact_path,
     )
     actual_date = str(facts.get("candidate_snapshot_as_of_date") or "").strip()
-    actual_selector_version = str(
-        facts.get("candidate_stock_selector_version_id") or ""
-    ).strip()
+    actual_selector_version = str(facts.get("candidate_stock_selector_version_id") or "").strip()
     if binding_required and not expected_selector_version:
         status = "blocked"
         reason = "formal_candidate_snapshot_selector_version_required"
@@ -1051,10 +1047,7 @@ def run_scheduled_trader_rl_training_job(
         raise ValueError(f"retired_noncausal_reward_pack:{optimization_pack_id}")
     reward_mode_requested = _normalize_reward_mode_for_metadata(meta.get("reward_mode"))
     if reward_mode_requested != RL_REWARD_MODE_FORMAL:
-        raise ValueError(
-            "unsupported_causal_reward_contract_mode:"
-            f"{reward_mode_requested};required={RL_REWARD_MODE_FORMAL}"
-        )
+        raise ValueError(f"unsupported_causal_reward_contract_mode:{reward_mode_requested};required={RL_REWARD_MODE_FORMAL}")
     observation_profile_diag = _metadata_initialize_training_runtime_contract_metadata(
         meta,
         trader_type=str(trader_type),
@@ -1086,8 +1079,7 @@ def run_scheduled_trader_rl_training_job(
     if str(candidate_snapshot_alignment.get("status") or "") == "blocked":
         return {
             "success": False,
-            "error": "formal_candidate_snapshot_alignment_blocked:"
-            f"{str(candidate_snapshot_alignment.get('reason') or 'unknown')}",
+            "error": f"formal_candidate_snapshot_alignment_blocked:{str(candidate_snapshot_alignment.get('reason') or 'unknown')}",
             "trader_type": str(tt),
             "trigger_source": str(trigger),
             "as_of_date": str(as_of_date),
@@ -1117,10 +1109,7 @@ def run_scheduled_trader_rl_training_job(
             abs_tol=1e-6,
         )
     ):
-        raise ValueError(
-            "formal_training_initial_balance_contract_mismatch:"
-            f"{initial_balance};expected={POLICY_RAW_EQUAL_SEAT_PER_SEAT_CAPITAL}"
-        )
+        raise ValueError(f"formal_training_initial_balance_contract_mismatch:{initial_balance};expected={POLICY_RAW_EQUAL_SEAT_PER_SEAT_CAPITAL}")
     meta["initial_balance"] = float(initial_balance)
     meta["initial_balance_contract_version"] = (
         POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
@@ -1134,9 +1123,7 @@ def run_scheduled_trader_rl_training_job(
     )
     env_family = str(meta.get("env_family") or _SEAT_ENV_FAMILY_ID)
     seat_symbol_count = _safe_int(meta.get("seat_symbol_count"), _DEFAULT_SEAT_SYMBOL_COUNT)
-    action_space_family = str(
-        _normalize_action_space_family_id(meta.get("action_space_family"), env_family=env_family)
-    )
+    action_space_family = str(_normalize_action_space_family_id(meta.get("action_space_family"), env_family=env_family))
     seat_target_position_buckets_eff = _normalize_seat_target_position_buckets(meta.get("seat_target_position_buckets"))
     disable_dynamic_risk_scaling = bool(meta.get("disable_dynamic_risk_scaling", False))
     # Persist effective training-env toggle for replayability (facts-only).
@@ -1190,12 +1177,8 @@ def run_scheduled_trader_rl_training_job(
     )
 
     raw_observation_requested_switches = observation_profile_diag.get("requested_switches")
-    observation_requested_switches = (
-        dict(raw_observation_requested_switches) if isinstance(raw_observation_requested_switches, dict) else {}
-    )
-    enable_distribution_risk_candidate_features_requested = bool(
-        observation_requested_switches.get("enable_distribution_risk_candidate_features", False)
-    )
+    observation_requested_switches = dict(raw_observation_requested_switches) if isinstance(raw_observation_requested_switches, dict) else {}
+    enable_distribution_risk_candidate_features_requested = bool(observation_requested_switches.get("enable_distribution_risk_candidate_features", False))
     (
         enable_distribution_risk_candidate_features,
         distribution_risk_feature_provider,
@@ -1235,17 +1218,10 @@ def run_scheduled_trader_rl_training_job(
         observation_profile_diag=observation_profile_diag,
         market_env_judge=market_env_judge,
     )
-    enable_market_env_global_once = bool(
-        observation_profile_diag.get("enable_market_env_global_once", False)
-        and enable_market_env_features
-    )
-    meta["market_env_placement"] = str(
-        observation_profile_diag.get("market_env_placement") or "slot_repeated_v1"
-    )
+    enable_market_env_global_once = bool(observation_profile_diag.get("enable_market_env_global_once", False) and enable_market_env_features)
+    meta["market_env_placement"] = str(observation_profile_diag.get("market_env_placement") or "slot_repeated_v1")
     meta["enable_market_env_global_once"] = bool(enable_market_env_global_once)
-    enable_holding_age_context = bool(
-        observation_profile_diag.get("enable_holding_age_context", False)
-    )
+    enable_holding_age_context = bool(observation_profile_diag.get("enable_holding_age_context", False))
     meta["enable_holding_age_context"] = bool(enable_holding_age_context)
     observation_profile_effective_switches = {
         "enable_fundamental": bool(enable_fundamental),
@@ -1269,15 +1245,10 @@ def run_scheduled_trader_rl_training_job(
         build_observation_profile_effective_id_fn=_build_observation_profile_effective_id,
         formal_observation_schema_version=get_formal_rl_observation_schema_version(tt),
     )
-    if (
-        bool(meta.get("formal_observation_contract_required"))
-        and bool(enable_market_env_features_requested)
-        and not bool(enable_market_env_features)
-    ):
+    if bool(meta.get("formal_observation_contract_required")) and bool(enable_market_env_features_requested) and not bool(enable_market_env_features):
         return {
             "success": False,
-            "error": "formal_observation_market_env_features_not_ready:"
-            f"{str(market_env_disabled_reason or 'unknown')}",
+            "error": f"formal_observation_market_env_features_not_ready:{str(market_env_disabled_reason or 'unknown')}",
             "trader_type": str(tt),
             "trigger_source": str(trigger),
             "as_of_date": str(as_of_date),
@@ -1316,9 +1287,7 @@ def run_scheduled_trader_rl_training_job(
     risk_pressure_semantics_eff = str(reward_state["risk_pressure_semantics_eff"])
     state_std_eff = str(reward_state["state_std_eff"])
     buy_execution_projection_mode_requested = str(meta.get("buy_execution_projection_mode") or "").strip()
-    buy_execution_projection_mode_eff = _normalize_buy_execution_projection_mode(
-        buy_execution_projection_mode_requested
-    )
+    buy_execution_projection_mode_eff = _normalize_buy_execution_projection_mode(buy_execution_projection_mode_requested)
     meta["buy_execution_projection_mode_requested"] = buy_execution_projection_mode_requested
     meta["buy_execution_projection_mode_effective"] = str(buy_execution_projection_mode_eff)
     meta["buy_execution_projection_identity"] = {
@@ -1326,19 +1295,15 @@ def run_scheduled_trader_rl_training_job(
         "scope": "training_environment_only",
         "serving_behavior_changed": False,
     }
-    active_symbol_permutation_policy_requested = str(
-        meta.get("active_symbol_permutation_policy") or "episode_static_v1"
-    ).strip().lower()
+    active_symbol_permutation_policy_requested = str(meta.get("active_symbol_permutation_policy") or "episode_static_v1").strip().lower()
     if active_symbol_permutation_policy_requested not in {
         "episode_static_v1",
         "step_cyclic_v1",
+        "selector_daily_held_first_v1",
     }:
         return {
             "success": False,
-            "error": (
-                "unsupported_active_symbol_permutation_policy:"
-                f"{active_symbol_permutation_policy_requested}"
-            ),
+            "error": (f"unsupported_active_symbol_permutation_policy:{active_symbol_permutation_policy_requested}"),
             "trader_type": str(tt),
             "trigger_source": str(trigger),
             "as_of_date": str(as_of_date),
@@ -1349,7 +1314,7 @@ def run_scheduled_trader_rl_training_job(
     meta["active_symbol_permutation_policy_effective"] = active_symbol_permutation_policy_eff
     meta["active_symbol_permutation_identity"] = {
         "policy": active_symbol_permutation_policy_eff,
-        "scope": "training_environment_only",
+        "scope": ("stage2_training_environment_only" if active_symbol_permutation_policy_eff == "selector_daily_held_first_v1" else "training_environment_only"),
         "serving_behavior_changed": False,
     }
     vector_env_config = _resolve_vector_env_runtime_config(
@@ -1457,6 +1422,21 @@ def run_scheduled_trader_rl_training_job(
     candidate_symbols_full = list(selection_pools["candidate_symbols_full"])
     pool_filters = dict(selection_pools["pool_filters"])
     meta["selection_pool_filters"] = dict(pool_filters)
+    stage2_binding: JsonDict = {}
+    if active_symbol_permutation_policy_eff == "selector_daily_held_first_v1":
+        binding_raw = meta.get("formal_candidate_snapshot_binding")
+        stage2_binding = dict(binding_raw) if isinstance(binding_raw, Mapping) else {}
+        selection_reuse_path = _resolve_selection_artifact_path(
+            selection_artifact_hint=str(meta.get("selection_artifact_path") or "").strip(),
+            selection_reuse_run_id=str(meta.get("selection_reuse_run_id") or "").strip(),
+            runtime_dir=runtime_dir,
+        )
+        _validate_stage2_selection_snapshot_alignment(
+            runtime_dir=runtime_dir,
+            trader_type=str(tt),
+            selection_artifact_path=selection_reuse_path,
+            binding_snapshot_path=str(stage2_binding.get("candidate_snapshot_path") or ""),
+        )
     selection_total_started = time.perf_counter()
     selection_runtime = _helper_resolve_selection_and_broad_load(
         trader_type=tt,
@@ -1513,10 +1493,7 @@ def run_scheduled_trader_rl_training_job(
     training_market_calendar_meta: JsonDict = dict(training_market_calendar_diag)
     meta["training_market_calendar"] = dict(training_market_calendar_meta)
     if str(training_market_calendar_diag.get("status") or "") != "ready":
-        raise RuntimeError(
-            "training_market_calendar_not_ready:"
-            f"{str(training_market_calendar_diag.get('reason') or 'unknown')}"
-        )
+        raise RuntimeError(f"training_market_calendar_not_ready:{str(training_market_calendar_diag.get('reason') or 'unknown')}")
     broad_map, broad_calendar_alignment = _align_symbol_map_to_market_calendar(
         symbol_map=broad_map,
         market_env_frame=training_market_calendar,
@@ -1524,10 +1501,7 @@ def run_scheduled_trader_rl_training_job(
     training_market_calendar_meta["broad_alignment"] = dict(broad_calendar_alignment)
     meta["training_market_calendar"] = dict(training_market_calendar_meta)
     if str(broad_calendar_alignment.get("status") or "") != "aligned":
-        raise RuntimeError(
-            "broad_training_calendar_alignment_blocked:"
-            f"{str(broad_calendar_alignment.get('reason') or 'unknown')}"
-        )
+        raise RuntimeError(f"broad_training_calendar_alignment_blocked:{str(broad_calendar_alignment.get('reason') or 'unknown')}")
 
     broad_attach_result = _helper_attach_broad_feature_layers(
         broad_map=dict(broad_map),
@@ -1620,6 +1594,110 @@ def run_scheduled_trader_rl_training_job(
         if not fine_map:
             raise RuntimeError("no_fine_ohlcv_loaded")
 
+    stage2_loaded_projection: JsonDict = {}
+    stage2_action_dates: JsonDict = {}
+    stage2_selector_time_boundary: JsonDict = {}
+    if active_symbol_permutation_policy_eff == "selector_daily_held_first_v1":
+        curriculum_preview = _build_curriculum_window_plan(
+            meta=meta,
+            window_days=int(window),
+            min_rows_required=int(min_rows_required),
+        )
+        stage2_action_dates = _runtime_data_helpers._resolve_stage2_action_dates_from_market_calendar(
+            market_calendar=training_market_calendar,
+            keep_days=_safe_int(curriculum_preview.get("recent_adaptation_window_days"), int(window)),
+            window_size=int(window_size),
+        )
+        required_state_dates_raw = stage2_action_dates.get("required_state_dates")
+        required_state_dates = [str(value) for value in required_state_dates_raw] if isinstance(required_state_dates_raw, list) else []
+        if not required_state_dates:
+            raise RuntimeError("stage2_daily_selector_required_state_dates_missing")
+        stage2_training_snapshot_root = runtime_dir / "stock_selection_history"
+        stage2_loaded_projection = dict(
+            _runtime_data_helpers._load_daily_selector_rankings(
+                snapshot_root=stage2_training_snapshot_root,
+                trader_type=str(tt),
+                required_dates=list(required_state_dates),
+            )
+        )
+        projection_diagnostics_raw = stage2_loaded_projection.get("diagnostics")
+        projection_diagnostics = dict(projection_diagnostics_raw) if isinstance(projection_diagnostics_raw, Mapping) else {}
+        identities_raw = projection_diagnostics.get("selector_identity_by_date")
+        identities_by_date = dict(identities_raw) if isinstance(identities_raw, Mapping) else {}
+        lineage_by_date: JsonDict = {}
+        lineage_by_identity: dict[tuple[str, str, str], JsonDict] = {}
+        for date_key in required_state_dates:
+            identity_raw = identities_by_date.get(date_key)
+            identity = dict(identity_raw) if isinstance(identity_raw, Mapping) else {}
+            identity_key = (
+                str(identity.get("stock_selector_version_id") or ""),
+                str(identity.get("stock_selector_model_path") or ""),
+                str(identity.get("label_version") or ""),
+            )
+            if identity_key not in lineage_by_identity:
+                lineage_by_identity[identity_key] = _runtime_data_helpers._validate_stage2_selector_model_time_boundary(
+                    runtime_dir=runtime_dir,
+                    trader_type=str(tt),
+                    model_path=identity_key[1],
+                    selector_version_id=identity_key[0],
+                    expected_label_version=identity_key[2],
+                    decision_date=date_key,
+                )
+            lineage_by_date[date_key] = {
+                **lineage_by_identity[identity_key],
+                "decision_date": date_key,
+            }
+        stage2_selector_time_boundary = {
+            "status": "ready",
+            "policy": "point_in_time_daily_lineage_v1",
+            "date_count": len(lineage_by_date),
+            "lineage_by_date": lineage_by_date,
+        }
+        rankings_raw = stage2_loaded_projection.get("rankings_by_date")
+        rankings_by_date = dict(rankings_raw) if isinstance(rankings_raw, Mapping) else {}
+        daily_union_symbols: list[str] = []
+        for date_key in required_state_dates:
+            ranked_raw = rankings_by_date.get(date_key)
+            if not isinstance(ranked_raw, list):
+                raise RuntimeError(f"stage2_daily_selector_required_date_missing:{date_key}")
+            for symbol in ranked_raw:
+                symbol0 = str(symbol or "").strip()
+                if symbol0 and symbol0 not in daily_union_symbols:
+                    daily_union_symbols.append(symbol0)
+        if not daily_union_symbols:
+            raise RuntimeError("stage2_daily_selector_candidate_union_empty")
+        if len(daily_union_symbols) > int(max_fine):
+            raise RuntimeError(f"stage2_daily_selector_candidate_union_exceeds_max_fine:union={len(daily_union_symbols)}:max_fine={int(max_fine)}")
+        daily_union_load_started = time.perf_counter()
+        fine_symbols, fine_map, fine_stats = _load_fixed_symbols_with_data(
+            symbols=list(daily_union_symbols),
+            label="stage2_daily_selector_candidate_union",
+            min_rows_required=int(min_rows_required),
+            load_symbol_window=_load_symbol_window_with_session_cache,
+        )
+        _record_timing(
+            "stage2_daily_selector_candidate_union_load",
+            daily_union_load_started,
+            selection_mode=str(selection_mode),
+            fine_loaded=int(len(fine_map)),
+        )
+        required_trade_dates_raw = stage2_action_dates.get("required_trade_dates")
+        required_trade_dates = [str(value) for value in required_trade_dates_raw] if isinstance(required_trade_dates_raw, list) else []
+        meta["stage2_daily_selector_data_scope"] = {
+            "status": "ready",
+            "policy": "required_daily_candidate_union_v1",
+            "required_state_dates": list(required_state_dates),
+            "required_trade_dates": list(required_trade_dates),
+            "candidate_union_symbol_count": int(len(daily_union_symbols)),
+            "candidate_union_symbols": list(daily_union_symbols),
+            "load_stats": dict(fine_stats),
+            "training_snapshot_root": stage2_training_snapshot_root.as_posix(),
+            "training_snapshot_semantics": "canonical_point_in_time_history",
+            "paired_raw_snapshot_root_unchanged": str(stage2_binding.get("source_snapshot_root") or "").strip(),
+            "terminal_snapshot_pool_used": False,
+            "facts_only": True,
+        }
+
     fine_map, fine_calendar_alignment = _align_symbol_map_to_market_calendar(
         symbol_map=fine_map,
         market_env_frame=training_market_calendar,
@@ -1627,10 +1705,7 @@ def run_scheduled_trader_rl_training_job(
     training_market_calendar_meta["fine_alignment"] = dict(fine_calendar_alignment)
     meta["training_market_calendar"] = dict(training_market_calendar_meta)
     if str(fine_calendar_alignment.get("status") or "") != "aligned":
-        raise RuntimeError(
-            "fine_training_calendar_alignment_blocked:"
-            f"{str(fine_calendar_alignment.get('reason') or 'unknown')}"
-        )
+        raise RuntimeError(f"fine_training_calendar_alignment_blocked:{str(fine_calendar_alignment.get('reason') or 'unknown')}")
 
     fine_map = _helper_attach_fine_feature_layers(
         fine_map=fine_map,
@@ -1677,10 +1752,7 @@ def run_scheduled_trader_rl_training_job(
             )
             meta["observation_preflight"] = dict(observation_preflight)
             if str(observation_preflight.get("status") or "").strip().lower() != "success":
-                raise RuntimeError(
-                    "d1_observation_preflight_blocked:"
-                    f"{observation_preflight.get('reason') or 'unknown'}"
-                )
+                raise RuntimeError(f"d1_observation_preflight_blocked:{observation_preflight.get('reason') or 'unknown'}")
             meta["latest_complete_trade_date"] = str(observation_preflight.get("latest_complete_trade_date") or "")
         except Exception as exc:
             if not isinstance(meta.get("observation_preflight"), dict):
@@ -1735,9 +1807,7 @@ def run_scheduled_trader_rl_training_job(
     meta["selection_artifact_path"] = str(selection_artifact_path.as_posix())
     meta["selection_mode"] = str(selection_mode)
     meta["selection_reuse_run_id"] = selection_reuse_run_id or None
-    meta["selection_reuse_artifact_path"] = (
-        str(selection_reuse_effective_path.as_posix()) if selection_reuse_effective_path is not None else ""
-    )
+    meta["selection_reuse_artifact_path"] = str(selection_reuse_effective_path.as_posix()) if selection_reuse_effective_path is not None else ""
     meta["selection_control"] = {
         "mode": selection_mode,
         "selection_reuse_run_id": selection_reuse_run_id or None,
@@ -1808,6 +1878,48 @@ def run_scheduled_trader_rl_training_job(
     broad_train_map_effective = dict(setup_context["broad_train_map_effective"])
     fine_map_effective = dict(setup_context["fine_map_effective"])
     holdout_map_effective = dict(setup_context["holdout_map_effective"])
+    stage2_ranked_symbols_by_date: dict[str, list[str]] = {}
+    if active_symbol_permutation_policy_eff == "selector_daily_held_first_v1":
+        validated_projection = _runtime_data_helpers._validate_stage2_daily_selector_projection(
+            rankings_by_date=cast(
+                Mapping[str, list[str]],
+                stage2_loaded_projection.get("rankings_by_date") or {},
+            ),
+            fine_map=cast(Mapping[str, pd.DataFrame], fine_map_effective),
+            window_size=int(window_size),
+            seat_symbol_count=int(seat_symbol_count),
+        )
+        required_state_dates_raw = validated_projection["diagnostics"].get("required_state_dates")
+        required_state_dates = [str(value) for value in required_state_dates_raw] if isinstance(required_state_dates_raw, list) else []
+        if not required_state_dates:
+            raise RuntimeError("stage2_daily_selector_required_state_dates_missing")
+        expected_required_state_dates_raw = stage2_action_dates.get("required_state_dates")
+        expected_required_state_dates = [str(value) for value in expected_required_state_dates_raw] if isinstance(expected_required_state_dates_raw, list) else []
+        if required_state_dates != expected_required_state_dates:
+            raise RuntimeError("stage2_daily_selector_calendar_scope_drift")
+        stage2_ranked_symbols_by_date = dict(validated_projection["rankings_by_date"])
+        loaded_diagnostics_raw = stage2_loaded_projection.get("diagnostics")
+        loaded_diagnostics = dict(loaded_diagnostics_raw) if isinstance(loaded_diagnostics_raw, Mapping) else {}
+        meta["stage2_daily_selector_projection"] = {
+            "status": "ready",
+            "source": {
+                **dict(loaded_diagnostics),
+                "model_time_boundary": dict(stage2_selector_time_boundary),
+            },
+            "validation": dict(validated_projection["diagnostics"]),
+            "serving_projection_semantics": "held_first_then_daily_ranked_fill_v1",
+            "stage1_policy": "episode_static_v1",
+            "stage2_policy": "selector_daily_held_first_v1",
+            "facts_only": True,
+        }
+    else:
+        meta["stage2_daily_selector_projection"] = {
+            "status": "disabled",
+            "reason": "active_symbol_permutation_policy_not_requested",
+            "stage1_policy": str(active_symbol_permutation_policy_eff),
+            "stage2_policy": str(active_symbol_permutation_policy_eff),
+            "facts_only": True,
+        }
     manifest = TraderRLTrainingRunManifest(
         run_id=run_id,
         created_at_utc=started_at,
@@ -1862,11 +1974,7 @@ def run_scheduled_trader_rl_training_job(
             "persistence_type": "filesystem",
             "base_dir": artifact_store_base_dir,
             "instance_name": artifact_store_instance_name,
-            "scope": (
-                "run_isolated_research"
-                if training_release_lane == "research_only"
-                else ("run_isolated" if artifact_store_base_dir else "formal_default")
-            ),
+            "scope": ("run_isolated_research" if training_release_lane == "research_only" else ("run_isolated" if artifact_store_base_dir else "formal_default")),
         }
         store = ModelArtifactStore(
             persistence_type="filesystem",
@@ -1934,9 +2042,7 @@ def run_scheduled_trader_rl_training_job(
             incumbent_source=incumbent_source,
         )
         _apply_optimization_context_metadata(meta, optimization_context)
-        incumbent_artifact_id_before_run = (
-            str((incumbent_candidate or {}).get("artifact_id") or "").strip() if isinstance(incumbent_candidate, dict) else ""
-        )
+        incumbent_artifact_id_before_run = str((incumbent_candidate or {}).get("artifact_id") or "").strip() if isinstance(incumbent_candidate, dict) else ""
         schedule_mode = str(meta.get("schedule_mode") or meta.get("mode") or "").strip().lower()
         smoke_mode = schedule_mode == "smoke"
         registry_write_enabled = bool(meta.get("registry_write_enabled", True)) and not smoke_mode
@@ -1983,9 +2089,7 @@ def run_scheduled_trader_rl_training_job(
             incumbent_source=str(incumbent_source),
             incumbent_artifact_id_before_run=str(incumbent_artifact_id_before_run or ""),
             disable_incumbent_continue=bool(disable_incumbent_continue),
-            incumbent_continue_disabled_before_migration=bool(
-                incumbent_continue_disabled_before_migration
-            ),
+            incumbent_continue_disabled_before_migration=bool(incumbent_continue_disabled_before_migration),
             disable_incumbent_resolution=bool(disable_incumbent_resolution),
             registry_write_enabled=bool(registry_write_enabled),
             shadow_reset_policy=dict(shadow_reset_policy),
@@ -2065,6 +2169,7 @@ def run_scheduled_trader_rl_training_job(
             state_std_eff=str(state_std_eff),
             buy_execution_projection_mode_eff=str(buy_execution_projection_mode_eff),
             active_symbol_permutation_policy_eff=str(active_symbol_permutation_policy_eff),
+            stage2_ranked_symbols_by_date=dict(stage2_ranked_symbols_by_date),
             fine_selection_policy=dict(fine_selection_policy),
             continue_stage1_scale=float(continue_stage1_scale),
             continue_stage2_scale=float(continue_stage2_scale),
@@ -2104,7 +2209,7 @@ def run_scheduled_trader_rl_training_job(
         meta = dict(training_flow_result["meta"])
         manifest = cast(TraderRLTrainingRunManifest, training_flow_result["manifest"])
         risk_params_override = dict(training_flow_result["risk_params_override"])
-        training_env_common_kwargs = dict(training_flow_result["training_env_common_kwargs"])
+        training_env_common_kwargs = dict(training_flow_result["post_training_eval_env_kwargs"])
         model = training_flow_result["model"]
         env1 = training_flow_result["env1"]
         env2 = training_flow_result["env2"]
@@ -2113,9 +2218,7 @@ def run_scheduled_trader_rl_training_job(
         stage1_budget_steps = int(training_flow_result["stage1_budget_steps"])
         stage2_budget_steps = int(training_flow_result["stage2_budget_steps"])
 
-        eval_flow_result = _helper_run_post_training_eval_flow_from_runtime_context(
-            runtime_context={**globals(), **locals()}
-        )
+        eval_flow_result = _helper_run_post_training_eval_flow_from_runtime_context(runtime_context={**globals(), **locals()})
         meta = dict(eval_flow_result["meta"])
         manifest.metadata = dict(meta)
         eval_metrics = dict(eval_flow_result["eval_metrics"])
@@ -2126,11 +2229,7 @@ def run_scheduled_trader_rl_training_job(
         challenger_compare_score = float(eval_flow_result["challenger_compare_score"])
         optimization_context = dict(eval_flow_result.get("optimization_context") or optimization_context)
         eval_compare_incumbent_candidate = eval_flow_result["compare_incumbent_candidate"]
-        compare_incumbent_candidate = (
-            dict(eval_compare_incumbent_candidate)
-            if isinstance(eval_compare_incumbent_candidate, dict)
-            else compare_incumbent_candidate
-        )
+        compare_incumbent_candidate = dict(eval_compare_incumbent_candidate) if isinstance(eval_compare_incumbent_candidate, dict) else compare_incumbent_candidate
         promotion_decision = dict(eval_flow_result["promotion_decision"])
         bootstrap_incumbent_decision = dict(eval_flow_result["bootstrap_incumbent_decision"])
         artifact_id = str(eval_flow_result["artifact_id"])

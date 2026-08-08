@@ -206,6 +206,81 @@ def test_live_seat_runtime_state_ignores_terminal_fields_in_owned_positions() ->
     assert out["avg_costs"] == {"AAA.SZ": 9.0}
 
 
+def test_live_seat_runtime_state_fails_closed_when_held_symbol_market_data_missing() -> None:
+    from zservices.training.rl_serving_runtime_observation import build_live_seat_runtime_state
+
+    out = build_live_seat_runtime_state(
+        trader_type="stable",
+        as_of_date="2026-04-03",
+        symbol_to_df={"BBB.SZ": _build_price_df([20.0] * 80)},
+        ranked_symbols=["BBB.SZ"],
+        owned_symbol_positions={
+            "AAA.SZ": {
+                "shares_total": 100.0,
+                "sellable_shares": 100.0,
+                "locked_shares_today": 0.0,
+                "avg_cost": 9.0,
+            }
+        },
+        portfolio_context={},
+        seat_symbol_count=2,
+    )
+
+    assert out == {
+        "status": "error",
+        "reason": "held_symbol_market_data_missing",
+        "held_symbols_missing_market_data": ["AAA.SZ"],
+    }
+
+
+def test_live_seat_runtime_state_orders_holdings_by_earliest_open_lot() -> None:
+    from zservices.training.rl_serving_runtime_observation import build_live_seat_runtime_state
+
+    out = build_live_seat_runtime_state(
+        trader_type="trend",
+        as_of_date="2026-08-04",
+        symbol_to_df={
+            "000001.SZ": _build_price_df([10.0] * 80),
+            "000002.SZ": _build_price_df([20.0] * 80),
+        },
+        ranked_symbols=["000001.SZ", "000002.SZ"],
+        owned_symbol_positions={
+            "000001.SZ": {
+                "shares_total": 100.0,
+                "sellable_shares": 100.0,
+                "avg_cost": 9.0,
+                "purchase_lots": [{"buy_date": "2026-08-03", "quantity": 100.0}],
+            },
+            "000002.SZ": {
+                "shares_total": 100.0,
+                "sellable_shares": 100.0,
+                "avg_cost": 18.0,
+                "purchase_lots": [{"buy_date": "2026-07-30", "quantity": 100.0}],
+            },
+        },
+        portfolio_context={
+            "seat_state_snapshot": {
+                "seats": {
+                    "trend": {
+                        "deployable_cash": 10_000.0,
+                        "reserved_cash": 0.0,
+                        "approved_buying_power": 10_000.0,
+                        "committed_capital": 3_000.0,
+                    }
+                }
+            }
+        },
+        seat_symbol_count=2,
+    )
+
+    assert out["status"] == "ready"
+    assert out["active_symbols"] == ["000002.SZ", "000001.SZ"]
+    assert _require_json_dict(out.get("projection"))["held_symbols"] == [
+        "000002.SZ",
+        "000001.SZ",
+    ]
+
+
 def test_rl_serving_runtime_fail_closed_when_held_symbols_exceed_seat_capacity(monkeypatch) -> None:
     from zservices.training import rl_serving_runtime as mod
 

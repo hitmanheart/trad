@@ -79,6 +79,8 @@ from zservices.training.rl_training_runtime_observation_helpers import (
     build_slot_position_context_features as _helper_build_slot_position_context_features,
     build_slot_position_context_features_from_view as _helper_build_slot_position_context_features_from_view,
     build_symbol_block as _helper_build_symbol_block,
+    order_held_symbols_by_open_lots as _helper_order_held_symbols_by_open_lots,
+    project_held_first_active_symbols as _helper_project_held_first_active_symbols,
 )
 from zservices.training.rl_training_runtime_reset_helpers import (
     clear_runtime_observation_caches as _helper_clear_runtime_observation_caches,
@@ -139,6 +141,7 @@ logger = get_logger(__name__)
 _A_SHARE_BUY_LOT_SIZE = 100
 ACTIVE_SYMBOL_PERMUTATION_EPISODE_STATIC = "episode_static_v1"
 ACTIVE_SYMBOL_PERMUTATION_STEP_CYCLIC = "step_cyclic_v1"
+ACTIVE_SYMBOL_PERMUTATION_SELECTOR_DAILY_HELD_FIRST = "selector_daily_held_first_v1"
 
 
 def _normalize_active_symbol_permutation_policy(value: object) -> str:
@@ -146,6 +149,7 @@ def _normalize_active_symbol_permutation_policy(value: object) -> str:
     if policy in {
         ACTIVE_SYMBOL_PERMUTATION_EPISODE_STATIC,
         ACTIVE_SYMBOL_PERMUTATION_STEP_CYCLIC,
+        ACTIVE_SYMBOL_PERMUTATION_SELECTOR_DAILY_HELD_FIRST,
     }:
         return policy
     raise ValueError(f"unsupported_active_symbol_permutation_policy:{policy}")
@@ -291,6 +295,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         state_standardization_mode: str = "window",
         buy_execution_projection_mode: str = "training_cash_only_v1",
         active_symbol_permutation_policy: str = ACTIVE_SYMBOL_PERMUTATION_EPISODE_STATIC,
+        ranked_symbols_by_date: Mapping[str, list[str]] | None = None,
         emit_step_info: bool = True,
     ) -> None:
         super().__init__()
@@ -338,6 +343,27 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         self._active_symbol_permutation_policy = _normalize_active_symbol_permutation_policy(
             active_symbol_permutation_policy
         )
+        self._ranked_symbols_by_date: dict[str, list[str]] = {}
+        for raw_date, raw_symbols in dict(ranked_symbols_by_date or {}).items():
+            parsed_date = pd.to_datetime(raw_date, errors="coerce")
+            if pd.isna(parsed_date):
+                raise ValueError(f"daily_selector_rank_date_invalid:{raw_date}")
+            if not isinstance(raw_symbols, list):
+                raise ValueError(f"daily_selector_rank_symbols_invalid:{raw_date}")
+            date_key = pd.Timestamp(parsed_date).normalize().strftime("%Y-%m-%d")
+            selected: list[str] = []
+            for value in raw_symbols:
+                symbol = str(value or "").strip()
+                if symbol in self._symbol_to_df and symbol not in selected:
+                    selected.append(symbol)
+            if selected:
+                self._ranked_symbols_by_date[date_key] = selected
+        if (
+            self._active_symbol_permutation_policy
+            == ACTIVE_SYMBOL_PERMUTATION_SELECTOR_DAILY_HELD_FIRST
+            and not self._ranked_symbols_by_date
+        ):
+            raise ValueError("daily_selector_rankings_required")
         self._emit_step_info = bool(emit_step_info)
         self._enable_fundamental = bool(enable_fundamental)
         self._enable_sector_features = bool(enable_sector_features)
@@ -1044,6 +1070,65 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         idx = rng.choice(len(self._symbols), size=int(self._seat_symbol_count), replace=False)
         return [self._symbols[int(i)] for i in np.asarray(idx).reshape(-1).tolist()]
 
+    def _project_daily_selector_active_symbols(self, *, current_step: int) -> list[str]:
+        anchor_symbol = str(self._symbols[0])
+        anchor_env = self._get_or_create_symbol_env(anchor_symbol)
+        current_date = self._get_step_date(
+            env=anchor_env,
+            current_step=int(current_step),
+            for_trade=False,
+        )
+        if current_date is None:
+            raise RuntimeError(f"daily_selector_projection_date_missing:step={int(current_step)}")
+        date_key = pd.Timestamp(current_date).normalize().strftime("%Y-%m-%d")
+        ranked = self._ranked_symbols_by_date.get(date_key)
+        if not ranked:
+            raise RuntimeError(f"daily_selector_projection_rankings_missing:{date_key}")
+
+        projected, projection = _helper_project_held_first_active_symbols(
+            ranked_symbols=list(ranked),
+            held_symbols=self._ordered_held_symbols(),
+            available_symbols=set(self._symbol_to_df),
+            seat_symbol_count=int(self._seat_symbol_count),
+        )
+        if str(projection.get("status") or "") != "ready":
+            raise RuntimeError(
+                "daily_selector_projection_failed:"
+                f"date={date_key}:reason={str(projection.get('reason') or 'unknown')}"
+            )
+        if len(projected) < int(self._seat_symbol_count):
+            raise RuntimeError(
+                "daily_selector_projection_insufficient_symbols:"
+                f"date={date_key}:projected={len(projected)}:required={int(self._seat_symbol_count)}"
+            )
+        projected = projected[: int(self._seat_symbol_count)]
+        missing_held = [
+            symbol
+            for symbol, shares in self._positions.items()
+            if float(shares or 0.0) > 1e-12 and symbol not in projected
+        ]
+        if missing_held:
+            raise RuntimeError(
+                "daily_selector_projection_dropped_held_symbols:"
+                f"date={date_key}:symbols={','.join(sorted(missing_held))}"
+            )
+        for symbol in projected:
+            self._positions.setdefault(symbol, 0.0)
+            self._avg_costs.setdefault(symbol, 0.0)
+            self._purchase_dates.setdefault(symbol, [])
+        return projected
+
+    def _ordered_held_symbols(self) -> list[str]:
+        held = [
+            str(symbol)
+            for symbol, shares in self._positions.items()
+            if str(symbol) in self._symbol_to_df and float(shares or 0.0) > 1e-12
+        ]
+        return _helper_order_held_symbols_by_open_lots(
+            held_symbols=held,
+            purchase_lots_by_symbol=self._purchase_dates,
+        )
+
     def _get_step_price(
         self,
         *,
@@ -1472,7 +1557,20 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         self._episode_count += 1
         self._live_purchase_date_evidence = None
         self._clear_episode_dynamic_caches()
-        self._active_symbols = self._select_active_symbols(seed=seed, options=options)
+        options0 = options if isinstance(options, dict) else {}
+        has_fixed_symbols = isinstance(options0.get("fixed_active_symbols"), (list, tuple))
+        if (
+            self._active_symbol_permutation_policy
+            == ACTIVE_SYMBOL_PERMUTATION_SELECTOR_DAILY_HELD_FIRST
+            and not has_fixed_symbols
+        ):
+            self._current_step = 0
+            self._positions = {}
+            self._avg_costs = {}
+            self._purchase_dates = {}
+            self._active_symbols = self._project_daily_selector_active_symbols(current_step=0)
+        else:
+            self._active_symbols = self._select_active_symbols(seed=seed, options=options0)
         self._last_active_symbols_snapshot = list(self._active_symbols)
         _helper_reset_runtime_episode_state(
             env=self,
@@ -1496,6 +1594,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             "episode": int(self._episode_count),
             "env_family": _SEAT_ENV_FAMILY_ID,
             "action_space_family": str(self._action_space_family),
+            "active_symbol_permutation_policy": str(self._active_symbol_permutation_policy),
         }
 
     def _record_trade(self, *, trades: JsonRows, side: str, symbol: str, executed: bool, **kwargs: object) -> None:
@@ -1990,6 +2089,16 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         ):
             self._active_symbols = self._active_symbols[1:] + self._active_symbols[:1]
             self._last_active_symbols_snapshot = list(self._active_symbols)
+        elif (
+            not done
+            and self._active_symbol_permutation_policy
+            == ACTIVE_SYMBOL_PERMUTATION_SELECTOR_DAILY_HELD_FIRST
+        ):
+            self._active_symbols = self._project_daily_selector_active_symbols(
+                current_step=int(self._current_step)
+            )
+            self._last_active_symbols_snapshot = list(self._active_symbols)
+            self._clear_episode_dynamic_caches()
         return self._build_state(), float(reward), bool(done), False, info
 
     def get_performance_metrics(self) -> JsonDict:

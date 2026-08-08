@@ -25,7 +25,7 @@
   - `max_drawdown / win_rate / RAR / turnover_cost` 也按 trader `primary window` 读取
   - `soft_tol + hard_cap + compensation` 回撤联动门
   - 旧 `120d recent market window` 已退役为历史口径，只允许按 `business_advisory` 只读提示理解，不再作为正式硬门
-  - 当前训练课程统一按 `window_days=80`、`recent_adaptation_window_days=30`、`current_market_window_days=30`；`25d` 同窗公平确认单独属于 compare / formal reference，且默认取最近可获得的连续交易日 `25d` 窗口
+  - 当前训练课程统一按 `window_days=80`、`recent_adaptation_window_days=45`、`current_market_window_days=30`；45 行 stage2 包含 20 行 observation warmup 与 25 个真实决策步。`25d` 同窗公平确认单独属于 compare / formal reference，且默认取最近可获得的连续交易日 `25d` 窗口
   - 历史 `730d long horizon` 只允许按旧 run 的 manifest metadata 追溯理解，不得再当成当前训练课程 reference
   - 对历史 run 的只读重判统一走 `tools/replay_model_gate_v3.py`
 

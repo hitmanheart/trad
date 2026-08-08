@@ -41,6 +41,11 @@ class _TrainingSelectionPools(TypedDict):
     pool_filters: JsonDict
 
 
+class _Stage2DailySelectorProjection(TypedDict):
+    rankings_by_date: dict[str, list[str]]
+    diagnostics: JsonDict
+
+
 _RL_TRAINING_PREPARED_CACHE_MAX_SIZE_MB = {
     "ohlcv_parsed": 256,
     "ohlcv_window": 512,
@@ -348,11 +353,7 @@ def _append_history(*, history_path: Path, entry: Mapping[str, object], max_keep
                 history = [x for x in obj if isinstance(x, dict)]
         except (OSError, json.JSONDecodeError):
             history = []
-    history = [
-        x
-        for x in history
-        if str(x.get("trainer") or "").strip() or str(x.get("run_id") or "").strip()
-    ]
+    history = [x for x in history if str(x.get("trainer") or "").strip() or str(x.get("run_id") or "").strip()]
     history.append(dict(entry))
     if len(history) > int(max_keep):
         history = history[-int(max_keep) :]
@@ -377,11 +378,7 @@ def _filter_history_by_trader(history: list[JsonDict], trader_type: str) -> Json
     out: JsonRows = []
     for row in history:
         metadata = _safe_dict(row.get("metadata"))
-        row_tt = str(
-            row.get("trader_type")
-            or metadata.get("trader_type")
-            or ""
-        ).strip().lower()
+        row_tt = str(row.get("trader_type") or metadata.get("trader_type") or "").strip().lower()
         if row_tt == tt:
             out.append(dict(row))
     return out
@@ -574,15 +571,11 @@ def _load_candidate_snapshot_facts(
         for trader, selection_raw in selection_by_trader.items():
             selected_symbols = _safe_dict(selection_raw).get("selected_symbols")
             if isinstance(selected_symbols, list):
-                trader_counts[str(trader)] = int(
-                    len([str(symbol).strip() for symbol in selected_symbols if str(symbol).strip()])
-                )
+                trader_counts[str(trader)] = int(len([str(symbol).strip() for symbol in selected_symbols if str(symbol).strip()]))
     else:
         for trader, symbols in by_trader.items():
             if isinstance(symbols, list):
-                trader_counts[str(trader)] = int(
-                    len([str(symbol).strip() for symbol in symbols if str(symbol).strip()])
-                )
+                trader_counts[str(trader)] = int(len([str(symbol).strip() for symbol in symbols if str(symbol).strip()]))
 
     path_name = str(path.name)
     history_suffix = ""
@@ -597,14 +590,8 @@ def _load_candidate_snapshot_facts(
     return {
         "candidate_snapshot_path": str(path.as_posix()),
         "candidate_snapshot_name": str(path.name),
-        "candidate_snapshot_kind": (
-            "formal_selector_snapshot_selected_symbols_v1"
-            if is_selector_snapshot
-            else "candidate_symbols_snapshot_v1"
-        ),
-        "candidate_snapshot_as_of_date": (
-            _safe_str(payload.get("as_of_date")) if is_selector_snapshot else _safe_str(request.get("as_of_date"))
-        ),
+        "candidate_snapshot_kind": ("formal_selector_snapshot_selected_symbols_v1" if is_selector_snapshot else "candidate_symbols_snapshot_v1"),
+        "candidate_snapshot_as_of_date": (_safe_str(payload.get("as_of_date")) if is_selector_snapshot else _safe_str(request.get("as_of_date"))),
         "candidate_snapshot_requested_traders": (
             sorted(str(trader).strip() for trader in selection_by_trader if str(trader).strip())
             if is_selector_snapshot
@@ -617,6 +604,262 @@ def _load_candidate_snapshot_facts(
         "candidate_stock_selector_version_id": candidate_stock_selector_version_id,
         "candidate_snapshot_history_suffix": history_suffix,
         "candidate_snapshot_is_partial": bool(is_partial),
+    }
+
+
+def _load_daily_selector_rankings(
+    *,
+    snapshot_root: str | Path,
+    trader_type: str,
+    required_dates: list[str],
+) -> _Stage2DailySelectorProjection:
+    root = Path(snapshot_root)
+    if not root.is_dir():
+        raise RuntimeError(f"daily_selector_snapshot_root_missing:{root.as_posix()}")
+
+    normalized_required_dates: list[str] = []
+    for raw_date in required_dates:
+        parsed_date = pd.to_datetime(str(raw_date or ""), errors="coerce")
+        if pd.isna(parsed_date):
+            raise RuntimeError("daily_selector_required_date_invalid")
+        date_key = pd.Timestamp(parsed_date).normalize().strftime("%Y-%m-%d")
+        if date_key not in normalized_required_dates:
+            normalized_required_dates.append(date_key)
+    if not normalized_required_dates:
+        raise RuntimeError("daily_selector_required_dates_missing")
+
+    rankings_by_date: dict[str, list[str]] = {}
+    source_files: list[str] = []
+    selector_identity_by_date: dict[str, JsonDict] = {}
+    allowed_score_schemas = {"v2_float_aligned", "selector_score_return_blend_v1"}
+
+    for required_date in normalized_required_dates:
+        path = root / f"{required_date}_stock_selection_by_trader.json"
+        if not path.is_file():
+            raise RuntimeError(f"daily_selector_required_snapshot_missing:{required_date}")
+        payload = _read_json_dict(path) or {}
+        raw_date = _safe_str(payload.get("as_of_date"))
+        parsed_date = pd.to_datetime(raw_date, errors="coerce")
+        if pd.isna(parsed_date):
+            raise RuntimeError(f"daily_selector_snapshot_date_invalid:{path.as_posix()}")
+        date_key = pd.Timestamp(parsed_date).normalize().strftime("%Y-%m-%d")
+        if date_key != required_date:
+            raise RuntimeError(f"daily_selector_snapshot_required_date_mismatch:{path.as_posix()}")
+        if not path.name.startswith(f"{date_key}_"):
+            raise RuntimeError(f"daily_selector_snapshot_filename_date_mismatch:{path.as_posix()}")
+
+        observed_version = _safe_str(payload.get("stock_selector_version_id"))
+        if not observed_version:
+            raise RuntimeError(f"daily_selector_version_missing:{date_key}")
+        selections = _safe_dict(payload.get("stock_selection_by_trader"))
+        trader_selection = _safe_dict(selections.get(str(trader_type)))
+        if _safe_str(trader_selection.get("trader_type")) != str(trader_type):
+            raise RuntimeError(f"daily_selector_trader_identity_mismatch:{date_key}:{trader_type}")
+        diagnostics = _safe_dict(trader_selection.get("diagnostics"))
+        model_path = _safe_str(diagnostics.get("model_path")).replace("\\", "/")
+        label_version = _safe_str(diagnostics.get("label_version"))
+        score_schema = _safe_str(trader_selection.get("score_schema_version"))
+        if not model_path or not label_version:
+            raise RuntimeError(f"daily_selector_model_identity_missing:{date_key}:{trader_type}")
+        if score_schema not in allowed_score_schemas:
+            raise RuntimeError(f"daily_selector_score_schema_mismatch:{date_key}:{trader_type}")
+        selected_raw = trader_selection.get("selected_symbols")
+        scores_raw = trader_selection.get("scores")
+        if not isinstance(selected_raw, list):
+            raise RuntimeError(f"daily_selector_selected_symbols_missing:{date_key}:{trader_type}")
+        if not isinstance(scores_raw, list) or len(scores_raw) != len(selected_raw):
+            raise RuntimeError(f"daily_selector_scores_not_aligned:{date_key}:{trader_type}")
+        scores: list[float] = []
+        for value in scores_raw:
+            try:
+                score = float(value)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise RuntimeError(f"daily_selector_score_invalid:{date_key}:{trader_type}") from exc
+            if not np.isfinite(score):
+                raise RuntimeError(f"daily_selector_score_invalid:{date_key}:{trader_type}")
+            scores.append(score)
+        if any(left < right for left, right in zip(scores, scores[1:], strict=False)):
+            raise RuntimeError(f"daily_selector_scores_not_descending:{date_key}:{trader_type}")
+        selected: list[str] = []
+        seen: set[str] = set()
+        for value in selected_raw:
+            symbol = str(value or "").strip()
+            if not symbol:
+                raise RuntimeError(f"daily_selector_symbol_empty:{date_key}:{trader_type}")
+            if symbol in seen:
+                raise RuntimeError(f"daily_selector_symbol_duplicate:{date_key}:{trader_type}:{symbol}")
+            seen.add(symbol)
+            selected.append(symbol)
+        if not selected:
+            raise RuntimeError(f"daily_selector_selected_symbols_empty:{date_key}:{trader_type}")
+        if date_key in rankings_by_date:
+            raise RuntimeError(f"daily_selector_duplicate_date:{date_key}")
+        rankings_by_date[date_key] = selected
+        selector_identity_by_date[date_key] = {
+            "stock_selector_version_id": observed_version,
+            "stock_selector_model_path": model_path,
+            "label_version": label_version,
+            "score_schema_version": score_schema,
+        }
+        source_files.append(path.as_posix())
+
+    if not rankings_by_date:
+        raise RuntimeError(f"daily_selector_snapshots_empty:{root.as_posix()}")
+    missing_dates = [date_key for date_key in normalized_required_dates if date_key not in rankings_by_date]
+    if missing_dates:
+        raise RuntimeError(f"daily_selector_required_snapshot_missing:{missing_dates[0]}")
+    dates = sorted(rankings_by_date)
+    return {
+        "rankings_by_date": rankings_by_date,
+        "diagnostics": {
+            "status": "ready",
+            "policy": "selector_daily_held_first_v1",
+            "snapshot_root": root.as_posix(),
+            "trader_type": str(trader_type),
+            "input_semantics": "point_in_time_daily_selector_history",
+            "selector_identity_by_date": selector_identity_by_date,
+            "stock_selector_version_ids": sorted({str(row["stock_selector_version_id"]) for row in selector_identity_by_date.values()}),
+            "stock_selector_model_paths": sorted({str(row["stock_selector_model_path"]) for row in selector_identity_by_date.values()}),
+            "score_schema_versions": sorted({str(row["score_schema_version"]) for row in selector_identity_by_date.values()}),
+            "date_count": int(len(dates)),
+            "date_min": str(dates[0]),
+            "date_max": str(dates[-1]),
+            "required_dates": list(normalized_required_dates),
+            "source_file_count": int(len(source_files)),
+            "facts_only": True,
+        },
+    }
+
+
+def _resolve_stage2_action_dates_from_market_calendar(
+    *,
+    market_calendar: pd.DataFrame,
+    keep_days: int,
+    window_size: int,
+) -> JsonDict:
+    if not isinstance(market_calendar, pd.DataFrame) or len(market_calendar.index) == 0:
+        raise RuntimeError("stage2_daily_selector_market_calendar_empty")
+    dates = pd.DatetimeIndex(pd.to_datetime(market_calendar.index, errors="coerce"))
+    if bool(np.asarray(pd.isna(dates), dtype=bool).any()):
+        raise RuntimeError("stage2_daily_selector_market_calendar_invalid")
+    dates = dates.normalize().drop_duplicates().sort_values()
+    if int(keep_days) > 0 and len(dates) > int(keep_days):
+        dates = dates[-int(keep_days) :]
+    steps = int(len(dates)) - int(window_size)
+    if steps <= 0:
+        raise RuntimeError("stage2_daily_selector_no_action_steps")
+    state_dates = dates[int(window_size) - 1 : int(window_size) - 1 + int(steps)]
+    trade_dates = dates[int(window_size) : int(window_size) + int(steps)]
+    return {
+        "required_state_dates": [pd.Timestamp(value).strftime("%Y-%m-%d") for value in state_dates],
+        "required_trade_dates": [pd.Timestamp(value).strftime("%Y-%m-%d") for value in trade_dates],
+        "stage2_action_step_count": int(steps),
+        "calendar_rows": int(len(dates)),
+        "keep_days": int(keep_days),
+        "window_size": int(window_size),
+        "facts_only": True,
+    }
+
+
+def _validate_stage2_daily_selector_projection(
+    *,
+    rankings_by_date: Mapping[str, list[str]],
+    fine_map: Mapping[str, pd.DataFrame],
+    window_size: int,
+    seat_symbol_count: int,
+) -> _Stage2DailySelectorProjection:
+    if not fine_map:
+        raise RuntimeError("stage2_daily_selector_fine_map_empty")
+    steps = min(max(0, int(len(frame)) - int(window_size)) for frame in fine_map.values())
+    if steps <= 0:
+        raise RuntimeError("stage2_daily_selector_no_action_steps")
+
+    reference_state_dates: list[str] | None = None
+    reference_trade_dates: list[str] | None = None
+    for symbol, frame in fine_map.items():
+        raw_dates = frame["date"] if "date" in frame.columns else frame.index
+        dates = pd.to_datetime(raw_dates, errors="coerce")
+        if bool(pd.isna(dates).any()):
+            raise RuntimeError(f"stage2_daily_selector_invalid_frame_date:{symbol}")
+        normalized = [pd.Timestamp(value).normalize().strftime("%Y-%m-%d") for value in dates]
+        state_dates = normalized[int(window_size) - 1 : int(window_size) - 1 + int(steps)]
+        trade_dates = normalized[int(window_size) : int(window_size) + int(steps)]
+        if len(state_dates) != int(steps) or len(trade_dates) != int(steps):
+            raise RuntimeError(f"stage2_daily_selector_frame_too_short:{symbol}")
+        if reference_state_dates is None:
+            reference_state_dates = state_dates
+            reference_trade_dates = trade_dates
+            continue
+        if state_dates != reference_state_dates or trade_dates != reference_trade_dates:
+            raise RuntimeError(f"stage2_daily_selector_action_date_mismatch:{symbol}")
+
+    required_dates = list(reference_state_dates or [])
+    available = set(str(symbol) for symbol in fine_map)
+    filtered: dict[str, list[str]] = {}
+    for date_key in required_dates:
+        ranked = rankings_by_date.get(date_key)
+        if not isinstance(ranked, list):
+            raise RuntimeError(f"stage2_daily_selector_required_date_missing:{date_key}")
+        missing_symbols = [str(symbol) for symbol in ranked if str(symbol) not in available]
+        if missing_symbols:
+            raise RuntimeError(f"stage2_daily_selector_candidate_data_missing:date={date_key}:symbols={','.join(missing_symbols[:10])}")
+        selected = list(dict.fromkeys(str(symbol) for symbol in ranked))
+        if len(selected) < int(seat_symbol_count):
+            raise RuntimeError(f"stage2_daily_selector_insufficient_available_symbols:date={date_key}:available={len(selected)}:required={int(seat_symbol_count)}")
+        filtered[date_key] = selected
+
+    canonical = json.dumps(filtered, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    return {
+        "rankings_by_date": filtered,
+        "diagnostics": {
+            "status": "ready",
+            "policy": "selector_daily_held_first_v1",
+            "stage2_action_step_count": int(steps),
+            "required_state_dates": required_dates,
+            "required_trade_dates": list(reference_trade_dates or []),
+            "fine_symbol_count": int(len(available)),
+            "seat_symbol_count": int(seat_symbol_count),
+            "dropped_unavailable_symbol_count": 0,
+            "dropped_unavailable_symbols": [],
+            "content_digest": hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16],
+            "facts_only": True,
+        },
+    }
+
+
+def _validate_stage2_selector_model_time_boundary(
+    *,
+    runtime_dir: Path,
+    trader_type: str,
+    model_path: str,
+    selector_version_id: str,
+    expected_label_version: str,
+    decision_date: str,
+) -> JsonDict:
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    lineage = StockSelectorConfigRegistry(base_dir=str(runtime_dir)).resolve_model_manifest_lineage(
+        env_tag="global",
+        trader_type=str(trader_type),
+        model_path=str(model_path),
+        selector_version_id=str(selector_version_id),
+    )
+    if str(lineage.get("status") or "") != "ready":
+        raise RuntimeError(f"stage2_selector_model_lineage_invalid:{str(lineage.get('reason') or 'unknown')}")
+    cutoff_raw = _safe_str(lineage.get("data_knowable_cutoff_date"))
+    cutoff = pd.to_datetime(cutoff_raw, errors="coerce")
+    decision = pd.to_datetime(str(decision_date or ""), errors="coerce")
+    if pd.isna(cutoff) or pd.isna(decision):
+        raise RuntimeError("stage2_selector_model_time_boundary_date_invalid")
+    if pd.Timestamp(cutoff).normalize() > pd.Timestamp(decision).normalize():
+        raise RuntimeError(f"stage2_selector_future_data_leakage:cutoff={cutoff_raw}:decision={str(decision_date)}")
+    lineage_label = _safe_str(lineage.get("label_version"))
+    if not lineage_label or lineage_label != str(expected_label_version or "").strip():
+        raise RuntimeError("stage2_selector_model_label_version_mismatch")
+    return {
+        **dict(lineage),
+        "decision_date": pd.Timestamp(decision).normalize().strftime("%Y-%m-%d"),
+        "not_later_than_decision_date": True,
     }
 
 
@@ -663,6 +906,41 @@ def _inherit_candidate_snapshot_facts_from_selection_artifact(
     if "candidate_snapshot_is_partial" in artifact:
         facts["candidate_snapshot_is_partial"] = bool(artifact.get("candidate_snapshot_is_partial"))
     return facts
+
+
+def _validate_stage2_selection_snapshot_alignment(
+    *,
+    runtime_dir: Path,
+    trader_type: str,
+    selection_artifact_path: Path | None,
+    binding_snapshot_path: str | Path,
+) -> None:
+    if selection_artifact_path is None:
+        return
+    artifact = _read_json_dict(selection_artifact_path) or {}
+    artifact_snapshot_raw = _safe_str(artifact.get("candidate_snapshot_path"))
+    if not artifact_snapshot_raw:
+        raise RuntimeError("stage2_selection_artifact_candidate_snapshot_path_missing")
+    binding_snapshot_raw = str(binding_snapshot_path or "").strip()
+    if not binding_snapshot_raw:
+        raise RuntimeError("stage2_binding_candidate_snapshot_path_missing")
+
+    artifact_symbols = _load_candidate_pool(
+        runtime_dir=runtime_dir,
+        trader_type=str(trader_type),
+        explicit_path=artifact_snapshot_raw,
+    )
+    binding_symbols = _load_candidate_pool(
+        runtime_dir=runtime_dir,
+        trader_type=str(trader_type),
+        explicit_path=binding_snapshot_raw,
+    )
+    if not artifact_symbols:
+        raise RuntimeError("stage2_selection_artifact_selected_symbols_missing")
+    if not binding_symbols:
+        raise RuntimeError("stage2_binding_selected_symbols_missing")
+    if artifact_symbols != binding_symbols:
+        raise RuntimeError("stage2_selection_snapshot_selected_symbols_mismatch")
 
 
 def _get_stock_pool_factory(
@@ -1067,22 +1345,26 @@ def _pick_symbols_with_data(
 ) -> tuple[list[str], dict[str, pd.DataFrame], JsonDict]:
     ordered = list(dict.fromkeys(str(s).strip() for s in pool if str(s).strip()))
     if not ordered:
-        return [], {}, {
-            "pool_size": 0,
-            "scanned": 0,
-            "loaded": 0,
-            "missing": 0,
-            "invalid": 0,
-            "too_short": 0,
-            "priority_mode": "empty_pool",
-            "preserve_candidate_order": bool(preserve_candidate_order),
-            "ordered_prefix_target": int(ordered_prefix_target),
-            "ordered_prefix_loaded": 0,
-            "ordered_scan_count": 0,
-            "backfill_shuffle": bool(backfill_shuffle),
-            "backfill_used": False,
-            "backfill_loaded": 0,
-        }
+        return (
+            [],
+            {},
+            {
+                "pool_size": 0,
+                "scanned": 0,
+                "loaded": 0,
+                "missing": 0,
+                "invalid": 0,
+                "too_short": 0,
+                "priority_mode": "empty_pool",
+                "preserve_candidate_order": bool(preserve_candidate_order),
+                "ordered_prefix_target": int(ordered_prefix_target),
+                "ordered_prefix_loaded": 0,
+                "ordered_scan_count": 0,
+                "backfill_shuffle": bool(backfill_shuffle),
+                "backfill_used": False,
+                "backfill_loaded": 0,
+            },
+        )
 
     picked: list[str] = []
     loaded: dict[str, pd.DataFrame] = {}
@@ -1170,14 +1452,18 @@ def _load_fixed_symbols_with_data(
 ) -> tuple[list[str], dict[str, pd.DataFrame], JsonDict]:
     ordered = [str(s).strip() for s in symbols if str(s).strip()]
     if not ordered:
-        return [], {}, {
-            "pool_size": 0,
-            "loaded": 0,
-            "missing": 0,
-            "invalid": 0,
-            "too_short": 0,
-            "selection_mode": "reused_artifact",
-        }
+        return (
+            [],
+            {},
+            {
+                "pool_size": 0,
+                "loaded": 0,
+                "missing": 0,
+                "invalid": 0,
+                "too_short": 0,
+                "selection_mode": "reused_artifact",
+            },
+        )
     picked: list[str] = []
     loaded: dict[str, pd.DataFrame] = {}
     missing_syms: list[str] = []

@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from datetime import timedelta
 from typing import Protocol
@@ -16,6 +17,10 @@ from typing import Protocol
 import pandas as pd
 
 from zservices.training.rl_training_runtime_observation import _DEFAULT_SEAT_SYMBOL_COUNT
+from zservices.training.rl_training_runtime_observation_helpers import (
+    order_held_symbols_by_open_lots as _order_held_symbols_by_open_lots,
+    project_held_first_active_symbols as _project_active_symbols,
+)
 
 READONLY_SERVING_OBSERVATION_EXCEPTIONS = (
     TypeError,
@@ -123,62 +128,6 @@ def _build_purchase_lots(
     return lots, False
 
 
-def _project_active_symbols(
-    *,
-    ranked_symbols: list[str],
-    held_symbols: list[str],
-    available_symbols: set[str],
-    seat_symbol_count: int,
-) -> tuple[list[str], JsonDict]:
-    held = [str(sym) for sym in held_symbols if str(sym) in available_symbols]
-    ranked_available: list[str] = []
-    seen_ranked: set[str] = set()
-    for sym in ranked_symbols:
-        sym0 = str(sym)
-        if sym0 in seen_ranked or sym0 not in available_symbols or sym0 in held:
-            continue
-        seen_ranked.add(sym0)
-        ranked_available.append(sym0)
-    if len(held) > int(seat_symbol_count):
-        return [], {
-            "status": "error",
-            "reason": "held_symbols_exceed_seat_capacity",
-            "held_symbol_count": int(len(held)),
-            "seat_symbol_count": int(seat_symbol_count),
-            "held_symbols": list(held),
-            "ranked_symbol_count": int(len(ranked_available)),
-            "new_candidate_slots_available": 0,
-            "dropped_ranked_symbol_count": int(len(ranked_available)),
-            "dropped_ranked_symbols_sample": list(ranked_available[:5]),
-            "projection_loss_status": "held_symbols_exceed_seat_capacity",
-        }
-    projected: list[str] = list(dict.fromkeys(held))
-    selected_ranked: list[str] = []
-    for sym in ranked_symbols:
-        sym0 = str(sym)
-        if sym0 not in available_symbols or sym0 in projected:
-            continue
-        projected.append(sym0)
-        selected_ranked.append(sym0)
-        if len(projected) >= int(seat_symbol_count):
-            break
-    dropped_ranked = [sym for sym in ranked_available if sym not in set(selected_ranked)]
-    return projected[: int(seat_symbol_count)], {
-        "status": "ready",
-        "held_symbol_count": int(len(held)),
-        "projected_symbol_count": int(min(len(projected), int(seat_symbol_count))),
-        "seat_symbol_count": int(seat_symbol_count),
-        "held_symbols": list(held),
-        "ranked_symbol_count": int(len(ranked_available)),
-        "new_candidate_slots_available": int(max(0, int(seat_symbol_count) - len(held))),
-        "selected_ranked_symbol_count": int(len(selected_ranked)),
-        "dropped_ranked_symbol_count": int(len(dropped_ranked)),
-        "dropped_ranked_symbols": list(dropped_ranked),
-        "dropped_ranked_symbols_sample": list(dropped_ranked[:5]),
-        "projection_loss_status": "seat_blocking_new_candidates" if dropped_ranked else "no_ranked_projection_loss",
-    }
-
-
 def _extract_named_seat_state(portfolio_context: Mapping[str, object] | None, seat_id: str) -> JsonDict:
     payload = _as_dict(portfolio_context)
     snapshot = _as_dict(payload.get("seat_state_snapshot"))
@@ -217,6 +166,23 @@ def build_live_seat_runtime_state(
         except READONLY_SERVING_OBSERVATION_EXCEPTIONS:
             last_prices[str(sym)] = 0.0
 
+    held_symbols_missing_market_data = sorted(
+        str(sym)
+        for sym, row in position_rows_raw.items()
+        if float(max(0.0, _safe_float(row.get("shares_total"), 0.0))) > 0.0
+        and (
+            str(sym) not in available_symbols
+            or not math.isfinite(float(last_prices.get(str(sym), 0.0)))
+            or float(last_prices.get(str(sym), 0.0)) <= 0.0
+        )
+    )
+    if held_symbols_missing_market_data:
+        return {
+            "status": "error",
+            "reason": "held_symbol_market_data_missing",
+            "held_symbols_missing_market_data": held_symbols_missing_market_data,
+        }
+
     held_market_value = 0.0
     for sym, row in position_rows_raw.items():
         shares_total = float(max(0.0, _safe_float((row or {}).get("shares_total"), 0.0)))
@@ -242,7 +208,30 @@ def build_live_seat_runtime_state(
             total_capital_estimate=float(total_capital_estimate),
         )
 
-    held_symbols = [str(sym) for sym, row in normalized_positions.items() if bool(row.get("has_position"))]
+    normalized_purchase_lot_results = {
+        str(sym): _build_purchase_lots(
+            as_of_date=str(as_of_date),
+            purchase_lots=(
+                list(raw_lots)
+                if isinstance(raw_lots := row.get("purchase_lots"), list)
+                else None
+            ),
+            sellable_shares=_safe_float(row.get("sellable_shares"), 0.0),
+            locked_shares_today=_safe_float(row.get("locked_shares_today"), 0.0),
+        )
+        for sym, row in normalized_positions.items()
+    }
+    held_symbols = _order_held_symbols_by_open_lots(
+        held_symbols=[
+            str(sym)
+            for sym, row in normalized_positions.items()
+            if bool(row.get("has_position"))
+        ],
+        purchase_lots_by_symbol={
+            str(sym): list(result[0])
+            for sym, result in normalized_purchase_lot_results.items()
+        },
+    )
     active_symbols, projection_diag = _project_active_symbols(
         ranked_symbols=[str(sym) for sym in list(ranked_symbols or [])],
         held_symbols=list(held_symbols),
@@ -264,18 +253,12 @@ def build_live_seat_runtime_state(
 
     balance_cash = float(max(0.0, deployable_cash + reserved_cash))
     purchase_lot_results = {
-        str(sym): _build_purchase_lots(
+        str(sym): normalized_purchase_lot_results.get(str(sym))
+        or _build_purchase_lots(
             as_of_date=str(as_of_date),
-            purchase_lots=(
-                list(raw_lots)
-                if isinstance(raw_lots := (normalized_positions.get(str(sym)) or {}).get("purchase_lots"), list)
-                else None
-            ),
-            sellable_shares=_safe_float((normalized_positions.get(str(sym)) or {}).get("sellable_shares"), 0.0),
-            locked_shares_today=_safe_float(
-                (normalized_positions.get(str(sym)) or {}).get("locked_shares_today"),
-                0.0,
-            ),
+            purchase_lots=None,
+            sellable_shares=0.0,
+            locked_shares_today=0.0,
         )
         for sym in active_symbols
     }
