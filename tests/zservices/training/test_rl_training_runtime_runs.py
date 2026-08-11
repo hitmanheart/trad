@@ -1275,6 +1275,75 @@ def test_rl_training_runtime_persists_step_cyclic_permutation_identity(tmp_path:
     assert signature["active_symbol_permutation_policy"] == "step_cyclic_v1"
 
 
+def test_rl_training_runtime_applies_seeded_random_start_to_stage1_only(
+    tmp_path: Path,
+) -> None:
+    _data_root, _runtime_dir, _symbols, res = _run_training_fixture(
+        tmp_path,
+        extra_metadata={
+            "schedule_mode": "smoke",
+            "episode_start_policy": "seeded_random_start_v1",
+            "disable_incumbent_continue": True,
+        },
+    )
+
+    _manifest_path, manifest = _load_manifest_from_result(res)
+    meta = _manifest_metadata(manifest)
+    sampling = dict(meta.get("episode_start_sampling") or {})
+    stage1 = dict(sampling.get("stage1") or {})
+    stage2 = dict(sampling.get("stage2") or {})
+    stage1_envs = [dict(row) for row in list(stage1.get("envs") or []) if isinstance(row, dict)]
+    stage2_envs = [dict(row) for row in list(stage2.get("envs") or []) if isinstance(row, dict)]
+
+    assert sampling["status"] == "observed"
+    assert sampling["scope"] == "stage1_training_environment_only"
+    assert sampling["stage1_policy"] == "seeded_random_start_v1"
+    assert sampling["stage2_policy"] == "fixed_zero_v1"
+    assert sampling["post_training_eval_policy"] == "fixed_zero_v1"
+    assert stage1_envs
+    assert stage2_envs
+    assert {str(row.get("policy") or "") for row in stage1_envs} == {
+        "seeded_random_start_v1"
+    }
+    assert {str(row.get("policy") or "") for row in stage2_envs} == {"fixed_zero_v1"}
+    assert all(
+        all(
+            0 <= int(value) <= int(row.get("max_start_step") or 0)
+            for value in list(row.get("unique_start_steps") or [])
+        )
+        for row in stage1_envs
+    )
+    assert all(
+        set(int(value) for value in list(row.get("unique_start_steps") or [])).issubset({0})
+        for row in stage2_envs
+    )
+    eval_metrics = dict((manifest.get("metrics") or {}).get("eval") or {})
+    reward_decomposition = dict(eval_metrics.get("reward_step_decomposition") or {})
+    assert int(reward_decomposition.get("step_count") or 0) > 0
+
+
+def test_rl_training_runtime_blocks_seeded_random_start_registry_write(
+    tmp_path: Path,
+) -> None:
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        candidate_symbols_by_trader={"stable": ["000001.SZ", "000002.SZ"]},
+    )
+    res = _run_training_runtime_job(
+        trader_type="stable",
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        extra_metadata={
+            "episode_start_policy": "seeded_random_start_v1",
+            "registry_write_enabled": True,
+        },
+    )
+
+    assert res.get("success") is False
+    assert res.get("error") == "seeded_random_start_registry_write_forbidden"
+
+
 def test_rl_training_runtime_does_not_repeat_static_holdout_that_fits_seat(
     tmp_path: Path,
 ) -> None:

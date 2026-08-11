@@ -78,6 +78,28 @@ def _float_or_default(value: object, default: float) -> float:
     return float(default)
 
 
+def _collect_episode_start_sampling_diagnostics(env_obj: object) -> JsonDict:
+    rows: list[JsonDict] = []
+    env_method = getattr(env_obj, "env_method", None)
+    if callable(env_method):
+        raw_rows = env_method("get_episode_start_sampling_diagnostics")
+        if isinstance(raw_rows, list):
+            rows = [dict(row) for row in raw_rows if isinstance(row, Mapping)]
+    else:
+        diagnostics_fn = getattr(env_obj, "get_episode_start_sampling_diagnostics", None)
+        if callable(diagnostics_fn):
+            raw = diagnostics_fn()
+            if isinstance(raw, Mapping):
+                rows = [dict(raw)]
+    if not rows:
+        raise RuntimeError("episode_start_sampling_diagnostics_missing")
+    return {
+        "env_count": int(len(rows)),
+        "envs": rows,
+        "facts_only": True,
+    }
+
+
 def _apply_research_continuous_action_mean_initialization(
     *,
     model: BaseAlgorithm,
@@ -293,6 +315,7 @@ def run_training_flow(
     copy_policy_state_fn: Callable[[BaseAlgorithm, BaseAlgorithm], None],
     buy_execution_projection_mode_eff: str = "training_cash_only_v1",
     active_symbol_permutation_policy_eff: str = "episode_static_v1",
+    stage1_episode_start_policy_eff: str = "fixed_zero_v1",
     stage2_ranked_symbols_by_date: Mapping[str, list[str]] | None = None,
 ) -> TrainingFlowResult:
     risk_params_override = _resolve_risk_params_override(tt, meta=meta)
@@ -335,9 +358,14 @@ def run_training_flow(
         state_standardization_mode=str(state_std_eff),
         buy_execution_projection_mode=str(buy_execution_projection_mode_eff),
         active_symbol_permutation_policy=str(active_symbol_permutation_policy_eff),
+        episode_start_policy="fixed_zero_v1",
     )
     stage1_env_kwargs = dict(training_env_common_kwargs)
     stage2_env_kwargs = dict(training_env_common_kwargs)
+    post_training_eval_env_kwargs = dict(training_env_common_kwargs)
+    stage1_env_kwargs["episode_start_policy"] = str(stage1_episode_start_policy_eff)
+    stage2_env_kwargs["episode_start_policy"] = "fixed_zero_v1"
+    post_training_eval_env_kwargs["episode_start_policy"] = "fixed_zero_v1"
     if str(active_symbol_permutation_policy_eff) == "selector_daily_held_first_v1":
         stage1_env_kwargs["active_symbol_permutation_policy"] = "episode_static_v1"
         stage1_env_kwargs["ranked_symbols_by_date"] = {}
@@ -541,6 +569,13 @@ def run_training_flow(
         progress_callback_factory=progress_callback_factory,
         reset_num_timesteps=False,
     )
+    if str(stage1_episode_start_policy_eff) == "seeded_random_start_v1":
+        raw_sampling = meta.get("episode_start_sampling")
+        sampling = dict(raw_sampling) if isinstance(raw_sampling, Mapping) else {}
+        sampling["status"] = "observed"
+        sampling["stage1"] = _collect_episode_start_sampling_diagnostics(env1)
+        sampling["stage2"] = _collect_episode_start_sampling_diagnostics(env2)
+        meta["episode_start_sampling"] = sampling
     meta["training_early_stop"] = dict(early_stop_state)
     manifest.metadata = dict(meta)
     write_training_run_manifest_fn(manifest=manifest, manifest_path=run_dir / "manifest.json")
@@ -549,7 +584,7 @@ def run_training_flow(
         "meta": dict(meta),
         "manifest": manifest,
         "risk_params_override": dict(risk_params_override),
-        "post_training_eval_env_kwargs": dict(stage1_env_kwargs),
+        "post_training_eval_env_kwargs": dict(post_training_eval_env_kwargs),
         "model": model,
         "env1": env1,
         "env2": env2,

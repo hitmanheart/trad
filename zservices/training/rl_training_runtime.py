@@ -666,7 +666,12 @@ def _build_learning_fields_shadow_artifact(
     )
 
 
-from zservices.training.rl_training_runtime_seat_env import _SeatPortfolioEnv
+from zservices.training.rl_training_runtime_seat_env import (
+    EPISODE_START_FIXED_ZERO,
+    EPISODE_START_RANDOM_MIN_REMAINING_STEPS,
+    EPISODE_START_SEEDED_RANDOM,
+    _SeatPortfolioEnv,
+)
 
 
 def _build_training_env_kwargs(
@@ -710,6 +715,7 @@ def _build_training_env_kwargs(
     state_standardization_mode: str = "window",
     buy_execution_projection_mode: str = "training_cash_only_v1",
     active_symbol_permutation_policy: str = "episode_static_v1",
+    episode_start_policy: str = "fixed_zero_v1",
     ranked_symbols_by_date: Mapping[str, list[str]] | None = None,
     emit_step_info: bool = True,
 ) -> tuple[str, JsonDict]:
@@ -753,6 +759,7 @@ def _build_training_env_kwargs(
         state_standardization_mode=state_standardization_mode,
         buy_execution_projection_mode=buy_execution_projection_mode,
         active_symbol_permutation_policy=active_symbol_permutation_policy,
+        episode_start_policy=episode_start_policy,
         ranked_symbols_by_date=ranked_symbols_by_date,
         emit_step_info=emit_step_info,
         normalize_env_family_id_fn=_normalize_env_family_id,
@@ -826,6 +833,7 @@ def _build_training_env(
     state_standardization_mode: str = "window",
     buy_execution_projection_mode: str = "training_cash_only_v1",
     active_symbol_permutation_policy: str = "episode_static_v1",
+    episode_start_policy: str = "fixed_zero_v1",
     ranked_symbols_by_date: Mapping[str, list[str]] | None = None,
     emit_step_info: bool = True,
     instantiate_env_from_factory_config_fn: Callable[[TrainingEnvFactoryConfig], TrainingGymEnv] | None = None,
@@ -875,6 +883,7 @@ def _build_training_env(
         state_standardization_mode=state_standardization_mode,
         buy_execution_projection_mode=buy_execution_projection_mode,
         active_symbol_permutation_policy=active_symbol_permutation_policy,
+        episode_start_policy=episode_start_policy,
         ranked_symbols_by_date=ranked_symbols_by_date,
         emit_step_info=emit_step_info,
     )
@@ -1338,6 +1347,49 @@ def run_scheduled_trader_rl_training_job(
         "scope": ("stage2_training_environment_only" if active_symbol_permutation_policy_eff == "selector_daily_held_first_v1" else "training_environment_only"),
         "serving_behavior_changed": False,
     }
+    episode_start_policy_requested = str(
+        meta.get("episode_start_policy") or EPISODE_START_FIXED_ZERO
+    ).strip().lower()
+    if episode_start_policy_requested not in {
+        EPISODE_START_FIXED_ZERO,
+        EPISODE_START_SEEDED_RANDOM,
+    }:
+        return {
+            "success": False,
+            "error": f"unsupported_episode_start_policy:{episode_start_policy_requested}",
+            "trader_type": str(tt),
+            "trigger_source": str(trigger),
+            "as_of_date": str(as_of_date),
+            "metadata": dict(meta),
+        }
+    if (
+        episode_start_policy_requested == EPISODE_START_SEEDED_RANDOM
+        and schedule_mode != "smoke"
+        and bool(meta.get("registry_write_enabled", True))
+    ):
+        return {
+            "success": False,
+            "error": "seeded_random_start_registry_write_forbidden",
+            "trader_type": str(tt),
+            "trigger_source": str(trigger),
+            "as_of_date": str(as_of_date),
+            "metadata": dict(meta),
+        }
+    episode_start_policy_eff = episode_start_policy_requested
+    if episode_start_policy_eff == EPISODE_START_SEEDED_RANDOM:
+        meta["episode_start_sampling"] = {
+            "schema_version": 1,
+            "status": "configured",
+            "scope": "stage1_training_environment_only",
+            "stage1_policy": str(EPISODE_START_SEEDED_RANDOM),
+            "stage2_policy": str(EPISODE_START_FIXED_ZERO),
+            "post_training_eval_policy": str(EPISODE_START_FIXED_ZERO),
+            "min_remaining_steps": int(EPISODE_START_RANDOM_MIN_REMAINING_STEPS),
+            "seed_derivation": "numpy_seed_sequence_run_seed_stream_1_v1",
+            "serving_behavior_changed": False,
+            "registry_write_allowed": False,
+            "facts_only": True,
+        }
     vector_env_config = _resolve_vector_env_runtime_config(
         meta=meta,
         env_family=str(env_family),
@@ -2207,6 +2259,7 @@ def run_scheduled_trader_rl_training_job(
             state_std_eff=str(state_std_eff),
             buy_execution_projection_mode_eff=str(buy_execution_projection_mode_eff),
             active_symbol_permutation_policy_eff=str(active_symbol_permutation_policy_eff),
+            stage1_episode_start_policy_eff=str(episode_start_policy_eff),
             stage2_ranked_symbols_by_date=dict(stage2_ranked_symbols_by_date),
             fine_selection_policy=dict(fine_selection_policy),
             continue_stage1_scale=float(continue_stage1_scale),

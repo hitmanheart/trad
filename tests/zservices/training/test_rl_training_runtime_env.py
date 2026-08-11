@@ -908,6 +908,63 @@ def test_seat_portfolio_env_steps_observation_t_to_trade_and_state_t_plus_1() ->
     assert first_purchase_date == pd.Timestamp(dates[20])
 
 
+def test_seat_portfolio_env_seeded_random_start_is_bounded_and_reproducible() -> None:
+    df = build_env_market_frame(close=np.linspace(10.0, 15.7, 58))
+
+    def build(seed: int) -> _SeatPortfolioEnv:
+        return build_single_symbol_env(
+            df,
+            seed=seed,
+            episode_start_policy="seeded_random_start_v1",
+        )
+
+    env_a = build(202608111)
+    env_b = build(202608111)
+    env_c = build(202608112)
+    options: dict[str, object] = {"fixed_active_symbols": ["000001.SZ"]}
+
+    def collect(env: _SeatPortfolioEnv) -> list[int]:
+        starts: list[int] = []
+        for index in range(12):
+            _obs, info = env.reset(
+                seed=17 if index == 0 else None,
+                options=options,
+            )
+            start = _as_int(info.get("episode_start_step"))
+            episode_max_steps = _as_int(info.get("episode_max_steps"))
+            assert str(info.get("episode_start_policy") or "") == "seeded_random_start_v1"
+            assert 0 <= start <= 13
+            assert episode_max_steps - start >= 25
+            assert env._positions == {"000001.SZ": 0.0}
+            starts.append(start)
+        return starts
+
+    starts_a = collect(env_a)
+    starts_b = collect(env_b)
+    starts_c = collect(env_c)
+
+    assert starts_a == starts_b
+    assert starts_a != starts_c
+    diagnostics = env_a.get_episode_start_sampling_diagnostics()
+    assert diagnostics["start_steps"] == starts_a
+    assert diagnostics["unique_start_steps"] == sorted(set(starts_a))
+    assert diagnostics["seed_derivation"] == "numpy_seed_sequence_run_seed_stream_1_v1"
+
+
+def test_seat_portfolio_env_default_episode_start_remains_zero() -> None:
+    df = build_env_market_frame(close=np.linspace(10.0, 15.7, 58))
+    env = build_single_symbol_env(df)
+
+    for index in range(3):
+        _obs, info = env.reset(
+            seed=17 if index == 0 else None,
+            options={"fixed_active_symbols": ["000001.SZ"]},
+        )
+        assert env._current_step == 0
+        assert info["episode_start_policy"] == "fixed_zero_v1"
+        assert info["episode_start_step"] == 0
+
+
 def test_tradability_market_snapshot_reuses_frame_without_stale_values() -> None:
     import numpy as np
 

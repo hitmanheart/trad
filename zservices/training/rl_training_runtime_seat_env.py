@@ -142,6 +142,9 @@ _A_SHARE_BUY_LOT_SIZE = 100
 ACTIVE_SYMBOL_PERMUTATION_EPISODE_STATIC = "episode_static_v1"
 ACTIVE_SYMBOL_PERMUTATION_STEP_CYCLIC = "step_cyclic_v1"
 ACTIVE_SYMBOL_PERMUTATION_SELECTOR_DAILY_HELD_FIRST = "selector_daily_held_first_v1"
+EPISODE_START_FIXED_ZERO = "fixed_zero_v1"
+EPISODE_START_SEEDED_RANDOM = "seeded_random_start_v1"
+EPISODE_START_RANDOM_MIN_REMAINING_STEPS = 25
 
 
 def _normalize_active_symbol_permutation_policy(value: object) -> str:
@@ -153,6 +156,13 @@ def _normalize_active_symbol_permutation_policy(value: object) -> str:
     }:
         return policy
     raise ValueError(f"unsupported_active_symbol_permutation_policy:{policy}")
+
+
+def _normalize_episode_start_policy(value: object) -> str:
+    policy = str(value or EPISODE_START_FIXED_ZERO).strip().lower()
+    if policy in {EPISODE_START_FIXED_ZERO, EPISODE_START_SEEDED_RANDOM}:
+        return policy
+    raise ValueError(f"unsupported_episode_start_policy:{policy}")
 
 RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS = (
     ImportError,
@@ -295,6 +305,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         state_standardization_mode: str = "window",
         buy_execution_projection_mode: str = "training_cash_only_v1",
         active_symbol_permutation_policy: str = ACTIVE_SYMBOL_PERMUTATION_EPISODE_STATIC,
+        episode_start_policy: str = EPISODE_START_FIXED_ZERO,
         ranked_symbols_by_date: Mapping[str, list[str]] | None = None,
         emit_step_info: bool = True,
     ) -> None:
@@ -343,6 +354,12 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         self._active_symbol_permutation_policy = _normalize_active_symbol_permutation_policy(
             active_symbol_permutation_policy
         )
+        self._episode_start_policy = _normalize_episode_start_policy(episode_start_policy)
+        self._episode_start_seed = int(seed)
+        self._episode_start_rng = np.random.default_rng(
+            np.random.SeedSequence([int(seed) % (2**32), 1])
+        )
+        self._episode_start_steps: list[int] = []
         self._ranked_symbols_by_date: dict[str, list[str]] = {}
         for raw_date, raw_symbols in dict(ranked_symbols_by_date or {}).items():
             parsed_date = pd.to_datetime(raw_date, errors="coerce")
@@ -1070,6 +1087,38 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         idx = rng.choice(len(self._symbols), size=int(self._seat_symbol_count), replace=False)
         return [self._symbols[int(i)] for i in np.asarray(idx).reshape(-1).tolist()]
 
+    def _resolve_episode_start_step(self, *, episode_max_steps: int) -> int:
+        if self._episode_start_policy != EPISODE_START_SEEDED_RANDOM:
+            return 0
+        max_start = max(
+            0,
+            int(episode_max_steps) - int(EPISODE_START_RANDOM_MIN_REMAINING_STEPS),
+        )
+        if max_start <= 0:
+            return 0
+        return int(self._episode_start_rng.integers(0, int(max_start) + 1))
+
+    def get_episode_start_sampling_diagnostics(self) -> JsonDict:
+        starts = [int(value) for value in self._episode_start_steps]
+        episode_max_steps = int(self._episode_max_steps)
+        max_start_step = max(
+            0,
+            int(episode_max_steps) - int(EPISODE_START_RANDOM_MIN_REMAINING_STEPS),
+        )
+        return {
+            "schema_version": 1,
+            "policy": str(self._episode_start_policy),
+            "seed": int(self._episode_start_seed),
+            "seed_derivation": "numpy_seed_sequence_run_seed_stream_1_v1",
+            "min_remaining_steps": int(EPISODE_START_RANDOM_MIN_REMAINING_STEPS),
+            "episode_max_steps": int(episode_max_steps),
+            "max_start_step": int(max_start_step),
+            "episode_count": int(len(starts)),
+            "start_steps": starts,
+            "unique_start_steps": sorted(set(starts)),
+            "facts_only": True,
+        }
+
     def _project_daily_selector_active_symbols(self, *, current_step: int) -> list[str]:
         anchor_symbol = str(self._symbols[0])
         anchor_env = self._get_or_create_symbol_env(anchor_symbol)
@@ -1589,12 +1638,20 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                 for sym in self._active_symbols
             ),
         )
+        self._current_step = self._resolve_episode_start_step(
+            episode_max_steps=int(self._episode_max_steps)
+        )
+        self._episode_start_steps.append(int(self._current_step))
         return self._build_state(), {
             "symbols": list(self._active_symbols),
             "episode": int(self._episode_count),
             "env_family": _SEAT_ENV_FAMILY_ID,
             "action_space_family": str(self._action_space_family),
             "active_symbol_permutation_policy": str(self._active_symbol_permutation_policy),
+            "episode_start_policy": str(self._episode_start_policy),
+            "episode_start_step": int(self._current_step),
+            "episode_max_steps": int(self._episode_max_steps),
+            "episode_min_remaining_steps": int(EPISODE_START_RANDOM_MIN_REMAINING_STEPS),
         }
 
     def _record_trade(self, *, trades: JsonRows, side: str, symbol: str, executed: bool, **kwargs: object) -> None:
