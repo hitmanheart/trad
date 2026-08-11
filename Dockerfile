@@ -83,12 +83,15 @@ COPY --from=builder /usr/include/ta-lib/* /usr/include/ta-lib/
 RUN mkdir -p /usr/local/share/nltk_data && \
     python -c "import nltk; nltk.download('vader_lexicon', download_dir='/usr/local/share/nltk_data')"
 
-# Copy project code
-COPY . .
+# Copy project code into an image-owned release directory. The formal
+# scheduler mounts runtime state separately and never imports from that mount.
+COPY . /opt/trad_release
+
+RUN mkdir -p /app
 
 # Set environment variables
 ENV PATH=/usr/local/bin:/usr/local/sbin:$PATH \
-    PYTHONPATH=/app \
+    PYTHONPATH=/opt/trad_release:/app \
     PYTHONUNBUFFERED=1 \
     PYTHONIOENCODING=utf-8 \
     LANG=zh_CN.UTF-8 \
@@ -108,4 +111,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
 EXPOSE 8501
 
 # Run application
-CMD ["python", "app.py", "--web"]
+CMD ["python", "/opt/trad_release/app.py", "--web"]

@@ -82,12 +82,13 @@ services:
 
   scheduler:
     build: .
-    # Canonical entrypoint (avoid a second, drifting entrypoint)
-    command: ['python', '-m', 'zservices.jobs.data_update_scheduler']
+    # Canonical immutable-image entrypoint; -P prevents imports from state.
+    command: ['python', '-P', '-m', 'zservices.jobs.data_update_scheduler']
     logging: *logging_defaults
     volumes:
+      # The bind mount preserves existing runtime SSOT paths. -P plus the
+      # image-first PYTHONPATH prevents its mutable source files being imported.
       - .:/app
-      - ./docker_data:/app/docker_data
       - trad_data_unified_snapshot:/snapshot_unified
     # 正式 LGBM 周训由本服务消费 request；共享数据集缓存必须与训练入口同源。
     # 该目录仅存可重建的内容寻址中间数据，不承载模型或晋级证据。
@@ -103,7 +104,7 @@ services:
     environment:
       - PYTHONDONTWRITEBYTECODE=1
       - PYTHONUNBUFFERED=1
-      - PYTHONPATH=/app
+      - PYTHONPATH=/opt/trad_release
       - PYTHONIOENCODING=utf-8
       - LANG=zh_CN.UTF-8
       - LC_ALL=zh_CN.UTF-8

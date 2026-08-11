@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import os
 import socket
@@ -34,6 +35,26 @@ SCHEDULER_TCP_PROBE_EXCEPTIONS = (OSError,)
 SCHEDULER_HEARTBEAT_EXCEPTIONS = (OSError, TypeError, ValueError, RuntimeError)
 SCHEDULER_WORKSPACE_PURGE_EXCEPTIONS = (OSError, TypeError, ValueError, RuntimeError)
 _SCHEDULER_SOURCE_ROOT = Path(__file__).resolve().parent
+_SCHEDULER_WORKSPACE_SOURCE_ROOT = Path("/app/zservices/jobs/data_update_scheduler")
+
+_SCHEDULER_IMPORT_CONTRACT: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "zservices.market_env.daily_facts_runtime",
+        ("load_bound_market_env_daily_facts_frame",),
+    ),
+    (
+        "zservices.training.rl_training_runtime_market_env",
+        ("_build_market_env_preflight_summary",),
+    ),
+    (
+        "zservices.training.rl_serving_runtime",
+        ("predict_trader_rl_target_rows",),
+    ),
+    (
+        "zservices.preflight.scheduler_preflight_guard.index_service",
+        ("run_data_update_task_preflight",),
+    ),
+)
 
 
 def _iso_utc_now() -> str:
@@ -56,19 +77,42 @@ def _scheduler_source_fingerprint(*, source_root: Path = _SCHEDULER_SOURCE_ROOT)
     return digest.hexdigest(), file_count
 
 
+def _validate_scheduler_import_contract() -> None:
+    """Fail before scheduling if the formal plan import graph is incomplete."""
+    missing: list[str] = []
+    for module_name, required_symbols in _SCHEDULER_IMPORT_CONTRACT:
+        try:
+            module = importlib.import_module(module_name)
+        except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
+            missing.append(f"{module_name}: {type(exc).__name__}: {exc}")
+            continue
+        for symbol in required_symbols:
+            if not callable(getattr(module, symbol, None)):
+                missing.append(f"{module_name}.{symbol}: missing_or_not_callable")
+    if missing:
+        detail = "; ".join(missing)
+        logger.critical("scheduler import contract failed; refusing to start: %s", detail)
+        raise RuntimeError(f"scheduler_import_contract_failed: {detail}")
+
+
 def _write_scheduler_heartbeat(
     *,
     started_at_utc: str,
     boot_id: str,
     loaded_source_fingerprint: str,
-    source_root: Path = _SCHEDULER_SOURCE_ROOT,
+    source_root: Path | None = None,
     heartbeat_root: Path | None = None,
 ) -> None:
     """落盘后台调度器心跳 SSOT（供 UI 读取，避免"看起来在跑但无证据"）。"""
     root = heartbeat_root or Path("/app/runtime_data/background_services")
     root.mkdir(parents=True, exist_ok=True)
+    observed_source_root = source_root or (
+        _SCHEDULER_WORKSPACE_SOURCE_ROOT
+        if _SCHEDULER_WORKSPACE_SOURCE_ROOT.is_dir()
+        else _SCHEDULER_SOURCE_ROOT
+    )
     current_source_fingerprint, source_file_count = _scheduler_source_fingerprint(
-        source_root=source_root,
+        source_root=observed_source_root,
     )
     reload_required = current_source_fingerprint != str(loaded_source_fingerprint)
     payload = {
@@ -81,6 +125,8 @@ def _write_scheduler_heartbeat(
         "last_heartbeat_utc": _iso_utc_now(),
         "component": "zservices.jobs.data_update_scheduler",
         "source_fingerprint_algorithm": "scheduler_py_content_sha256_v1",
+        "loaded_source_root": str(_SCHEDULER_SOURCE_ROOT),
+        "observed_source_root": str(observed_source_root),
         "loaded_source_fingerprint": str(loaded_source_fingerprint),
         "current_source_fingerprint": current_source_fingerprint,
         "source_file_count": source_file_count,
@@ -204,6 +250,7 @@ def _recover_interrupted_task_histories(*, history_dir: Path, recovered_at_utc: 
 
 def main() -> int:
     loaded_source_fingerprint, _ = _scheduler_source_fingerprint()
+    _validate_scheduler_import_contract()
     from bootstrap_app_services import build_data_update_scheduler
 
     config = DataUpdateSchedulerConfig()

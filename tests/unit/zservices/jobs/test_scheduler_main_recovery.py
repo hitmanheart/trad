@@ -9,6 +9,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
+import zservices.jobs.data_update_scheduler.__main__ as scheduler_main
 from zservices.jobs.data_update_scheduler.__main__ import (
     _recover_interrupted_task_histories,
     _scheduler_source_fingerprint,
@@ -73,4 +76,25 @@ def test_scheduler_heartbeat_marks_source_drift_as_reload_required(
     payload = json.loads((runtime_root / "scheduler.json").read_text(encoding="utf-8"))
     assert payload["status"] == "reload_required"
     assert payload["reload_required"] is True
+    assert payload["observed_source_root"] == str(source_root)
     assert payload["loaded_source_fingerprint"] != payload["current_source_fingerprint"]
+
+
+def test_scheduler_import_contract_accepts_required_symbols(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Module:
+        def __getattr__(self, name: str) -> object:
+            return lambda: None
+
+    monkeypatch.setattr(scheduler_main.importlib, "import_module", lambda _name: _Module())
+    scheduler_main._validate_scheduler_import_contract()
+
+
+def test_scheduler_import_contract_fails_closed_on_import_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _raise(_name: str) -> object:
+        raise ImportError("stale module")
+
+    monkeypatch.setattr(scheduler_main.importlib, "import_module", _raise)
+    with pytest.raises(RuntimeError, match="scheduler_import_contract_failed"):
+        scheduler_main._validate_scheduler_import_contract()

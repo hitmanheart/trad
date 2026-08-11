@@ -548,7 +548,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
 - 调度器运行形态（强约束）
   - 生产调度器唯一进程：使用独立 `scheduler` 容器常驻运行（`python -m zservices.jobs.data_update_scheduler`）。
   - Web/UI 禁止内嵌启动 `DataUpdateScheduler`；UI 只读展示与触发稳定入口，不得启动第二个调度器进程污染 SSOT。
-  - 心跳 SSOT：`runtime_data/background_services/scheduler.json`。`last_heartbeat_utc` 仅代表进程存活；心跳还必须记录 scheduler 启动时加载的源码指纹与当前磁盘源码指纹。两者不一致时必须标记 `reload_required`，禁止继续展示为健康运行。该状态只负责告警和阻止错误健康结论，不得自动中断正在执行的正式任务；代码发布后由运维在无正式任务运行时受控重启唯一 `scheduler` 容器。
+  - 心跳 SSOT：`runtime_data/background_services/scheduler.json`。`last_heartbeat_utc` 仅代表进程存活；心跳还必须记录 scheduler 启动时加载的镜像源码指纹、镜像源码根，以及只读观察到的宿主候选源码指纹与源码根。正式 scheduler 必须从镜像内 `/opt/trad_release` 加载代码；宿主工作区继续挂载到 `/app` 以保持既有 SSOT 路径和产物持久化，但启动命令必须使用 `python -P`，且正式 `PYTHONPATH` 只允许包含 `/opt/trad_release`，避免从可变工作区导入源码。启动 `scheduler.initialize()` 前必须完成正式计划关键导入契约检查；检查失败必须以非零状态退出，不得进入任务调度，由容器重启策略拉起一致进程。宿主候选源码与已加载镜像不一致时仍标记 `reload_required`，禁止继续展示为健康运行，但宿主源码不得被导入，也不得自动中断正在执行的正式任务；代码发布后仍需在无正式任务运行时重建并受控重启唯一 `scheduler` 容器。
 - Web/UI 只读计划读模型边界（强约束）
   - 页面层需要展示正式计划文件语义、当前正式团队计划路径或 workflow-visible 计划路径时，优先消费 `zui.services.trading_plan_read_model`。
   - `zui.services.trading_plan_read_model` 只允许薄转发 `zservices.trading.trading_plan_generation_shared` 中的稳定只读 helper，不得生成交易计划、提交任务、写入 SSOT、改订单、改仓位或改 latest/history/manifest。

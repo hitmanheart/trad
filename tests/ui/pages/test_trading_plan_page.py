@@ -1802,7 +1802,7 @@ def test_trading_plan_page_workflow_history_section_uses_warning_banner_for_reco
         patch(
             "zui.pages.trading_plan_page._build_today_workflow_plan_status",
             return_value={
-                "today_formal_plan_banner_text": "今日正式计划已存在，但当日日工作流主任务曾失败；当前文件属于后补恢复，使用前应先核对任务历史。",
+                "today_formal_plan_banner_text": "今日正式计划已存在，但当日日工作流的 Trader 计划导出步骤曾失败；当前文件由后补恢复生成，使用前应核对失败原因、恢复时间和任务历史。",
                 "today_formal_plan_banner_level": "warning",
             },
         ),

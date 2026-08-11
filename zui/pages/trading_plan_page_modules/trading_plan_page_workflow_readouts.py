@@ -339,7 +339,7 @@ def _build_today_formal_plan_history_status(
     elif recovered_after_failed_daily:
         status_kind = "recovered_after_failed_daily_workflow"
         banner_level = "warning"
-        banner_text = "今日正式计划已存在，但当日日工作流主任务曾失败；当前文件属于后补恢复，使用前应先核对任务历史。"
+        banner_text = "今日正式计划已存在，但当日日工作流的 Trader 计划导出步骤曾失败；当前文件由后补恢复生成，使用前应核对失败原因、恢复时间和任务历史。"
     elif daily_status == "failed":
         status_kind = "formal_exists_but_daily_workflow_failed"
         banner_level = "warning"
