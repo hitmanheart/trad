@@ -130,6 +130,7 @@ def build_trader_signals_from_rl_serving(
     symbol_to_df: Mapping[str, object],
     portfolio_context: Mapping[str, object] | None,
     owned_symbol_positions: Mapping[str, Mapping[str, object]] | None,
+    data_manager: object | None = None,
     research_experiment_flags: Mapping[str, object] | None = None,
 ) -> tuple[SignalsBySymbol, JsonDict]:
     safe_portfolio_context = sanitize_portfolio_context_for_rl(portfolio_context)
@@ -144,6 +145,7 @@ def build_trader_signals_from_rl_serving(
         symbol_to_df=dict(symbol_to_df or {}),
         portfolio_context=dict(safe_portfolio_context),
         owned_symbol_positions=dict(owned_symbol_positions or {}),
+        data_manager=data_manager,
         research_experiment_flags=(
             dict(research_experiment_flags) if isinstance(research_experiment_flags, Mapping) else None
         ),
@@ -484,6 +486,7 @@ def try_build_trader_signals_from_rl_serving(
     symbol_to_df: Mapping[str, object],
     portfolio_context: Mapping[str, object] | None,
     owned_symbol_positions: Mapping[str, Mapping[str, object]] | None,
+    data_manager: object | None = None,
     research_experiment_flags: Mapping[str, object] | None = None,
 ) -> tuple[SignalsBySymbol, JsonDict]:
     try:
@@ -501,6 +504,7 @@ def try_build_trader_signals_from_rl_serving(
                 if isinstance(owned_symbol_positions, Mapping)
                 else None
             ),
+            data_manager=data_manager,
             research_experiment_flags=(
                 dict(research_experiment_flags) if isinstance(research_experiment_flags, Mapping) else None
             ),

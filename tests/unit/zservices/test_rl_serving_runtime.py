@@ -1012,6 +1012,212 @@ def test_rl_serving_runtime_does_not_mutate_input_symbol_frames(monkeypatch) -> 
     assert "gap_up_freq_20d" not in input_df.columns
 
 
+def test_rl_serving_attaches_manifest_bound_market_env_without_mutating_input(monkeypatch) -> None:
+    from share.contracts.market_env_contracts import D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES
+    from zservices.training import rl_serving_runtime as mod
+
+    input_df = _build_price_df([10.0] * 5)
+    original_columns = list(input_df.columns)
+    trade_dates = pd.DatetimeIndex(pd.to_datetime(input_df["date"])).normalize()
+    market_env_frame = pd.DataFrame(
+        {
+            **{name: [0.25] * len(trade_dates) for name in D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES},
+            "market_env_model_version_id": ["market-v1"] * len(trade_dates),
+        },
+        index=trade_dates,
+    )
+    captured: dict[str, object] = {}
+
+    def _load_bound(**kwargs: object) -> tuple[pd.DataFrame, JsonDict]:
+        captured.update(kwargs)
+        return market_env_frame, {
+            "status": "ready",
+            "model_version_id": "market-v1",
+            "path": "runtime_data/market_env_daily_facts/market-v1.csv",
+        }
+
+    monkeypatch.setattr(mod, "_build_market_env_feature_frame_for_symbol_map", _load_bound)
+    attached, diag = mod._attach_manifest_bound_market_env_features_for_serving(
+        bundle={
+            "meta": {
+                "enable_market_env_features": True,
+                "market_env_model_version_id": "market-v1",
+                "market_env_features": {
+                    "enabled_effective": True,
+                    "index_symbol": "000001.SH",
+                    "lookback_days": 120,
+                },
+            }
+        },
+        data_manager=object(),
+        symbol_to_df={"AAA.SZ": input_df},
+        observation_switches={
+            "enable_market_env_features": True,
+            "enable_market_env_raw_facts": True,
+            "enable_market_env_raw_breadth": False,
+            "enable_market_env_probe_features": False,
+        },
+    )
+
+    assert list(input_df.columns) == original_columns
+    assert all(name in attached["AAA.SZ"].columns for name in D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES)
+    assert all(float(attached["AAA.SZ"][name].iloc[-1]) == 0.25 for name in D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES)
+    assert diag["status"] == "ready"
+    assert diag["model_version_id"] == "market-v1"
+    assert captured["market_env_model_version_id"] == "market-v1"
+
+
+def test_rl_serving_market_env_fails_closed_without_manifest_version() -> None:
+    from zservices.training import rl_serving_runtime as mod
+
+    with pytest.raises(mod.TraderRlServingRuntimeError, match="market_env_model_version_id_missing"):
+        mod._attach_manifest_bound_market_env_features_for_serving(
+            bundle={
+                "meta": {
+                    "enable_market_env_features": True,
+                    "market_env_features": {
+                        "enabled_effective": True,
+                        "index_symbol": "000001.SH",
+                        "lookback_days": 120,
+                    }
+                }
+            },
+            data_manager=object(),
+            symbol_to_df={"AAA.SZ": _build_price_df([10.0] * 5)},
+            observation_switches={"enable_market_env_features": True},
+        )
+
+
+def test_rl_serving_market_env_fails_closed_when_bound_range_is_not_ready(monkeypatch) -> None:
+    from zservices.training import rl_serving_runtime as mod
+
+    monkeypatch.setattr(
+        mod,
+        "_build_market_env_feature_frame_for_symbol_map",
+        lambda **kwargs: (
+            pd.DataFrame(),
+            {"status": "bound_range_not_covered_end", "model_version_id": "market-v1"},
+        ),
+    )
+
+    with pytest.raises(
+        mod.TraderRlServingRuntimeError,
+        match="market_env_bound_facts_not_ready:bound_range_not_covered_end",
+    ):
+        mod._attach_manifest_bound_market_env_features_for_serving(
+            bundle={
+                "meta": {
+                    "enable_market_env_features": True,
+                    "market_env_model_version_id": "market-v1",
+                    "market_env_features": {
+                        "enabled_effective": True,
+                        "index_symbol": "000001.SH",
+                        "lookback_days": 120,
+                    },
+                }
+            },
+            data_manager=object(),
+            symbol_to_df={"AAA.SZ": _build_price_df([10.0] * 5)},
+            observation_switches={"enable_market_env_features": True},
+        )
+
+
+def test_rl_serving_market_env_fails_closed_when_bound_middle_date_is_missing(monkeypatch) -> None:
+    from share.contracts.market_env_contracts import D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES
+    from zservices.training import rl_serving_runtime as mod
+
+    input_df = _build_price_df([10.0] * 5)
+    trade_dates = pd.DatetimeIndex(pd.to_datetime(input_df["date"])).normalize()
+    market_env_frame = pd.DataFrame(
+        {
+            **{name: [0.25] * 4 for name in D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES},
+            "market_env_model_version_id": ["market-v1"] * 4,
+        },
+        index=trade_dates.delete(2),
+    )
+    monkeypatch.setattr(
+        mod,
+        "_build_market_env_feature_frame_for_symbol_map",
+        lambda **kwargs: (
+            market_env_frame,
+            {"status": "ready", "model_version_id": "market-v1", "path": "market-v1.csv"},
+        ),
+    )
+
+    with pytest.raises(
+        mod.TraderRlServingRuntimeError,
+        match="market_env_bound_facts_dates_missing:AAA.SZ:2026-01-05",
+    ):
+        mod._attach_manifest_bound_market_env_features_for_serving(
+            bundle={
+                "meta": {
+                    "enable_market_env_features": True,
+                    "market_env_model_version_id": "market-v1",
+                    "market_env_features": {
+                        "enabled_effective": True,
+                        "index_symbol": "000001.SH",
+                        "lookback_days": 120,
+                    },
+                }
+            },
+            data_manager=object(),
+            symbol_to_df={"AAA.SZ": input_df},
+            observation_switches={
+                "enable_market_env_features": True,
+                "enable_market_env_raw_facts": True,
+            },
+        )
+
+
+def test_rl_serving_market_env_fails_closed_when_required_feature_is_missing(monkeypatch) -> None:
+    from share.contracts.market_env_contracts import D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES
+    from zservices.training import rl_serving_runtime as mod
+
+    input_df = _build_price_df([10.0] * 5)
+    trade_dates = pd.DatetimeIndex(pd.to_datetime(input_df["date"])).normalize()
+    missing_feature = D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES[-1]
+    market_env_frame = pd.DataFrame(
+        {
+            **{
+                name: [0.25] * len(trade_dates)
+                for name in D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES
+                if name != missing_feature
+            },
+            "market_env_model_version_id": ["market-v1"] * len(trade_dates),
+        },
+        index=trade_dates,
+    )
+    monkeypatch.setattr(
+        mod,
+        "_build_market_env_feature_frame_for_symbol_map",
+        lambda **kwargs: (
+            market_env_frame,
+            {"status": "ready", "model_version_id": "market-v1", "path": "market-v1.csv"},
+        ),
+    )
+
+    with pytest.raises(mod.TraderRlServingRuntimeError, match=f"features_missing:{missing_feature}"):
+        mod._attach_manifest_bound_market_env_features_for_serving(
+            bundle={
+                "meta": {
+                    "enable_market_env_features": True,
+                    "market_env_model_version_id": "market-v1",
+                    "market_env_features": {
+                        "enabled_effective": True,
+                        "index_symbol": "000001.SH",
+                        "lookback_days": 120,
+                    },
+                }
+            },
+            data_manager=object(),
+            symbol_to_df={"AAA.SZ": input_df},
+            observation_switches={
+                "enable_market_env_features": True,
+                "enable_market_env_raw_facts": True,
+            },
+        )
+
+
 def test_rl_serving_runtime_sanitizes_portfolio_context_before_live_state(monkeypatch) -> None:
     from zservices.training import rl_serving_runtime as mod
 

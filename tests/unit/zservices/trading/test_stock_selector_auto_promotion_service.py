@@ -33,11 +33,21 @@ def _require_texts(value: object) -> list[str]:
     return [item for item in value if isinstance(item, str)]
 
 
-def _valid_weekly_prequential_evidence(*, status: str = "passed") -> dict[str, object]:
+def _valid_weekly_prequential_evidence(
+    *,
+    status: str = "passed",
+    comparison_mode: str = "weekly_refresh_vs_prior_week_hold_v1",
+) -> dict[str, object]:
+    lookahead_by_trader = {
+        "stable": 13,
+        "trend": 11,
+        "opportunistic": 6,
+        "explorer": 61,
+    }
     return {
         "schema_version": "stock_selector_prequential_oos_v4_trader_horizon_topk20",
         "scope": "selector_raw_posterior_only",
-        "comparison_mode": "weekly_refresh_vs_prior_week_hold_v1",
+        "comparison_mode": comparison_mode,
         "maturity_partitioning": "per_trader_v1",
         "status": status,
         "fold_count": 4,
@@ -47,6 +57,19 @@ def _valid_weekly_prequential_evidence(*, status: str = "passed") -> dict[str, o
             "trend": 10,
             "opportunistic": 5,
             "explorer": 20,
+        },
+        "label_lookahead_trading_days_by_trader": lookahead_by_trader,
+        "evidence_by_lookahead": {
+            str(lookahead): {
+                "trader_types": [trader],
+                "label_lookahead_trading_days": lookahead,
+                "evidence": {
+                    "label_lookahead_trading_days": lookahead,
+                    "fold_count": 4,
+                    "folds": [{"embargo_trading_days": lookahead} for _ in range(4)],
+                },
+            }
+            for trader, lookahead in lookahead_by_trader.items()
         },
         "evidence_id": "preq_demo",
     }
@@ -211,6 +234,28 @@ def test_fixed_recipe_refresh_can_never_authorize_promotion() -> None:
     assert gate["ready"] is False
 
 
+def test_recipe_delta_prequential_evidence_can_authorize_targeted_promotion() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
+
+    evidence = _valid_weekly_prequential_evidence(
+        comparison_mode="recipe_delta_paired_v1"
+    )
+    evidence["promotion_eligible_traders"] = ["opportunistic"]
+    evidence["promotion_horizon_days_by_trader"] = {"opportunistic": 5}
+    evidence["label_lookahead_trading_days_by_trader"] = {"opportunistic": 6}
+    by_lookahead = evidence["evidence_by_lookahead"]
+    assert isinstance(by_lookahead, dict)
+    evidence["evidence_by_lookahead"] = {"6": by_lookahead["6"]}
+
+    gate = _prequential_oos_gate(
+        evidence,
+        target_trader_types={"opportunistic"},
+    )
+
+    assert gate["ready"] is True
+    assert gate["comparison_mode"] == "recipe_delta_paired_v1"
+
+
 def test_auto_promotion_rejects_old_oos_receipt_schema() -> None:
     from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
 
@@ -265,6 +310,59 @@ def test_auto_promotion_rejects_wrong_trader_promotion_horizons(
 
     assert gate["ready"] is False
     assert gate["reason"] == "promotion_horizon_days_by_trader_invalid"
+
+
+def test_auto_promotion_rejects_missing_fold_embargo_evidence() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
+
+    evidence = _valid_weekly_prequential_evidence()
+    by_lookahead = evidence["evidence_by_lookahead"]
+    assert isinstance(by_lookahead, dict)
+    stable_node = by_lookahead["13"]
+    assert isinstance(stable_node, dict)
+    stable_evidence = stable_node["evidence"]
+    assert isinstance(stable_evidence, dict)
+    stable_folds = stable_evidence["folds"]
+    assert isinstance(stable_folds, list)
+    assert isinstance(stable_folds[0], dict)
+    stable_folds[0].pop("embargo_trading_days")
+
+    gate = _prequential_oos_gate(evidence, target_trader_types={"stable"})
+
+    assert gate["ready"] is False
+    assert gate["embargo_evidence_valid"] is False
+    assert gate["reason"] == "embargo_evidence_invalid"
+
+
+def test_auto_promotion_rejects_non_four_fold_contract() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
+
+    evidence = _valid_weekly_prequential_evidence()
+    evidence["fold_count"] = 5
+
+    gate = _prequential_oos_gate(evidence, target_trader_types={"stable"})
+
+    assert gate["ready"] is False
+    assert gate["reason"] == "fold_count_invalid"
+
+
+def test_auto_promotion_rejects_scoped_non_four_fold_contract() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
+
+    evidence = _valid_weekly_prequential_evidence()
+    by_lookahead = evidence["evidence_by_lookahead"]
+    assert isinstance(by_lookahead, dict)
+    stable_node = by_lookahead["13"]
+    assert isinstance(stable_node, dict)
+    stable_evidence = stable_node["evidence"]
+    assert isinstance(stable_evidence, dict)
+    stable_evidence["fold_count"] = 5
+    stable_evidence["folds"] = [{"embargo_trading_days": 13} for _ in range(5)]
+
+    gate = _prequential_oos_gate(evidence, target_trader_types={"stable"})
+
+    assert gate["ready"] is False
+    assert gate["reason"] == "embargo_evidence_invalid"
 
 
 def test_current_metadata_reads_missing_semantics_from_its_manifest(tmp_path: Path) -> None:

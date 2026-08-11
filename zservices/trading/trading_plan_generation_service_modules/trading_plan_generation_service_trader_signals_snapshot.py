@@ -1012,6 +1012,7 @@ def _build_trader_signals_from_stock_selection_snapshot(
         symbol_to_df=dict(rl_symbol_to_df),
         portfolio_context=(dict(portfolio_context) if isinstance(portfolio_context, dict) else None),
         owned_symbol_positions=dict(owned_symbol_positions or {}),
+        data_manager=data_manager,
         research_experiment_flags=(
             dict(research_experiment_flags) if isinstance(research_experiment_flags, dict) else None
         ),

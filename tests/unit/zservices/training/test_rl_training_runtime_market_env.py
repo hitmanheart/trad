@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/training/test_rl_training_runtime_market_env.py
 文件名：test_rl_training_runtime_market_env.py
-文件职责：验证 RL 训练侧 market_env 挂接只使用当前 active 模型，避免正式主链出现历史多版本脑裂。
+文件职责：验证 RL 训练侧 MarketEnv 挂接按训练版本绑定读取，避免 active 指针改写历史输入。
 """
 
 from __future__ import annotations
@@ -123,6 +123,87 @@ def test_build_market_env_feature_frame_for_symbol_map_prefers_cached_daily_fact
     assert str(diag.get("cache_source") or "") == "market_env_daily_facts"
     assert str(diag.get("cache_source_semantics") or "") == "formal_daily_facts_cache_read"
     assert str(diag.get("model_version_id") or "") == "market_env_v_active_01"
+
+
+def test_build_market_env_feature_frame_for_symbol_map_uses_explicit_bound_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.training import rl_training_runtime_market_env as mod
+
+    sym_map = {
+        "000001": pd.DataFrame(
+            {"close": [1.0, 2.0, 3.0]},
+            index=pd.to_datetime(["2026-01-10", "2026-01-11", "2026-01-12"]),
+        )
+    }
+    cached_frame = pd.DataFrame(
+        {
+            "market_env_model_version_id": ["market_env_v_frozen_01"] * 3,
+            "market_env_confidence": [0.8, 0.8, 0.8],
+            "market_trend_direction": ["upward", "upward", "upward"],
+            "market_volatility_state": ["low", "low", "low"],
+            "market_env_probability_distribution_json": ["{}", "{}", "{}"],
+        },
+        index=pd.to_datetime(["2026-01-10", "2026-01-11", "2026-01-12"]),
+    )
+    load_calls = {"count": 0}
+
+    monkeypatch.setattr(
+        mod,
+        "_resolve_active_market_env_version_id",
+        lambda: (_ for _ in ()).throw(AssertionError("bound read must not resolve active pointer")),
+    )
+    monkeypatch.setattr(
+        mod,
+        "load_bound_market_env_daily_facts_frame",
+        lambda **kwargs: (cached_frame, {"status": "ready", "path": "runtime_data/market_env_daily_facts/frozen.csv"}),
+    )
+
+    frame, diag = mod._build_market_env_feature_frame_for_symbol_map(
+        symbol_map=sym_map,
+        data_manager=_NoLoadDataManager(load_calls),
+        market_env_service=_StubMarketEnvService(),
+        index_symbol="000001.SH",
+        lookback_days=120,
+        market_env_model_version_id="market_env_v_frozen_01",
+    )
+
+    assert not frame.empty
+    assert load_calls["count"] == 0
+    assert str(diag.get("cache_source") or "") == "bound_market_env_daily_facts"
+    assert str(diag.get("model_version_id") or "") == "market_env_v_frozen_01"
+
+
+def test_bound_market_env_frame_does_not_fallback_to_runtime_recompute(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.training import rl_training_runtime_market_env as mod
+
+    sym_map = {
+        "000001": pd.DataFrame(
+            {"close": [1.0, 2.0, 3.0]},
+            index=pd.to_datetime(["2026-01-10", "2026-01-11", "2026-01-12"]),
+        )
+    }
+    load_calls = {"count": 0}
+    monkeypatch.setattr(
+        mod,
+        "load_bound_market_env_daily_facts_frame",
+        lambda **kwargs: (pd.DataFrame(), {"status": "bound_range_not_covered_end"}),
+    )
+
+    frame, diag = mod._build_market_env_feature_frame_for_symbol_map(
+        symbol_map=sym_map,
+        data_manager=_NoLoadDataManager(load_calls),
+        market_env_service=_StubMarketEnvService(),
+        index_symbol="000001.SH",
+        lookback_days=120,
+        market_env_model_version_id="market_env_v_frozen_01",
+    )
+
+    assert frame.empty
+    assert load_calls["count"] == 0
+    assert str(diag.get("reason") or "") == "bound_range_not_covered_end"
 
 
 def test_build_market_env_feature_frame_uses_single_active_model_and_records_fallback(

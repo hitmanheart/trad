@@ -65,10 +65,12 @@ def _load_execution_market_context(
     symbols: Sequence[str],
     plan_date: str,
     execution_date: str,
+    suspended_symbols: set[str] | None = None,
 ) -> dict[str, JsonDict]:
     manager = get_local_unified_data_manager()
     execution_ts = pd.Timestamp(str(execution_date)).normalize()
     plan_ts = pd.Timestamp(str(plan_date)).normalize()
+    suspended = {str(symbol).strip() for symbol in (suspended_symbols or set()) if str(symbol).strip()}
     contexts: dict[str, JsonDict] = {}
     for symbol in sorted({str(value).strip() for value in symbols if str(value).strip()}):
         frame = manager.get_stock_data(
@@ -78,9 +80,40 @@ def _load_execution_market_context(
             with_indicators=False,
         )
         if not isinstance(frame, pd.DataFrame) or frame.empty:
+            if symbol in suspended:
+                contexts[symbol] = {
+                    "symbol": symbol,
+                    "open": 1.0,
+                    "high": 1.0,
+                    "low": 1.0,
+                    "close": 1.0,
+                    "volume": 0.0,
+                    "previous_close": 1.0,
+                    "suspended_without_bar": True,
+                }
+                continue
             raise ValueError(f"named_seat_execution_market_data_missing:{symbol}:{execution_date}")
         data = _normalise_market_frame(frame)
         if execution_ts not in data.index:
+            if symbol in suspended:
+                previous_close = 0.0
+                if plan_ts in data.index:
+                    plan_row = data.loc[plan_ts]
+                    if isinstance(plan_row, pd.DataFrame):
+                        plan_row = plan_row.iloc[-1]
+                    previous_close = _scalar_float(plan_row, "close")
+                placeholder_price = float(previous_close if previous_close > 0.0 else 1.0)
+                contexts[symbol] = {
+                    "symbol": symbol,
+                    "open": placeholder_price,
+                    "high": placeholder_price,
+                    "low": placeholder_price,
+                    "close": placeholder_price,
+                    "volume": 0.0,
+                    "previous_close": float(previous_close),
+                    "suspended_without_bar": True,
+                }
+                continue
             raise ValueError(f"named_seat_execution_open_missing:{symbol}:{execution_date}")
         execution_row = data.loc[execution_ts]
         if isinstance(execution_row, pd.DataFrame):
@@ -272,14 +305,15 @@ def execute_named_seat_orders_at_open(
         )
         for seat_id in seat_ids
     }
+    yyyymmdd = str(execution_date).replace("-", "")
+    limits = load_stk_limit_snapshot(yyyymmdd)
+    suspended = load_suspend_snapshot(yyyymmdd)
     market_context = _load_execution_market_context(
         symbols=[str(row.get("symbol") or "") for row in parsed_orders],
         plan_date=str(plan_date),
         execution_date=str(execution_date),
+        suspended_symbols=set(suspended),
     )
-    yyyymmdd = str(execution_date).replace("-", "")
-    limits = load_stk_limit_snapshot(yyyymmdd)
-    suspended = load_suspend_snapshot(yyyymmdd)
     execution_time = datetime.fromisoformat(f"{execution_date}T09:30:00")
     fills: JsonRows = []
     order_results: JsonRows = []

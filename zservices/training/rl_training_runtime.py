@@ -186,6 +186,7 @@ from zservices.training.rl_training_runtime_market_env import (
     _build_market_env_preflight_summary,
     _build_training_market_calendar_frame,
     _reconcile_market_env_preflight_effective_state,
+    _resolve_active_market_env_version_id,
     _resolve_fine_market_env_feature_frame as _market_env_resolve_fine_market_env_feature_frame,
 )
 from zservices.training.rl_training_runtime_metadata import (
@@ -1218,6 +1219,26 @@ def run_scheduled_trader_rl_training_job(
         observation_profile_diag=observation_profile_diag,
         market_env_judge=market_env_judge,
     )
+    market_env_binding_version_id = str(meta.get("market_env_model_version_id") or "").strip()
+    if bool(enable_market_env_features) and not market_env_binding_version_id:
+        market_env_binding_version_id = _resolve_active_market_env_version_id()
+        meta["market_env_model_version_id"] = str(market_env_binding_version_id)
+        meta["market_env_model_version_binding_source"] = "active_at_training_start"
+    elif market_env_binding_version_id:
+        meta["market_env_model_version_binding_source"] = "explicit_training_metadata"
+    if (
+        bool(meta.get("formal_observation_contract_required"))
+        and bool(enable_market_env_features_requested)
+        and not market_env_binding_version_id
+    ):
+        return {
+            "success": False,
+            "error": "formal_observation_market_env_binding_missing",
+            "trader_type": str(tt),
+            "trigger_source": str(trigger),
+            "as_of_date": str(as_of_date),
+            "metadata": dict(meta),
+        }
     enable_market_env_global_once = bool(observation_profile_diag.get("enable_market_env_global_once", False) and enable_market_env_features)
     meta["market_env_placement"] = str(observation_profile_diag.get("market_env_placement") or "slot_repeated_v1")
     meta["enable_market_env_global_once"] = bool(enable_market_env_global_once)
@@ -1515,6 +1536,7 @@ def run_scheduled_trader_rl_training_job(
         market_env_data_manager=market_env_data_manager,
         market_env_index_symbol=str(market_env_index_symbol),
         market_env_lookback_days=int(market_env_lookback_days),
+        market_env_model_version_id=str(market_env_binding_version_id),
         enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
         enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
         market_env_probe_feature_names=list(market_env_probe_feature_names),
@@ -1534,6 +1556,21 @@ def run_scheduled_trader_rl_training_job(
     )
     broad_map = dict(broad_attach_result["broad_map"])
     market_env_feature_frame = broad_attach_result["market_env_feature_frame"]
+    if bool(meta.get("formal_observation_contract_required")) and bool(enable_market_env_features):
+        market_env_features_meta = meta.get("market_env_features")
+        market_env_features = dict(market_env_features_meta) if isinstance(market_env_features_meta, Mapping) else {}
+        preflight_raw = market_env_features.get("preflight")
+        preflight = dict(preflight_raw) if isinstance(preflight_raw, Mapping) else {}
+        actual_version_id = str(preflight.get("model_version_id") or "").strip()
+        if (
+            not bool(preflight.get("effective_ready"))
+            or actual_version_id != str(market_env_binding_version_id)
+        ):
+            raise RuntimeError(
+                "formal_market_env_bound_facts_not_ready:"
+                f"expected={str(market_env_binding_version_id)}:actual={actual_version_id}:"
+                f"status={str(preflight.get('effective_status') or preflight.get('status') or 'unknown')}"
+            )
 
     if selection_mode == "reused_artifact":
         holdout_symbols = list(selection_requested_holdout_symbols)
@@ -1721,6 +1758,7 @@ def run_scheduled_trader_rl_training_job(
         market_env_data_manager=market_env_data_manager,
         market_env_index_symbol=str(market_env_index_symbol),
         market_env_lookback_days=int(market_env_lookback_days),
+        market_env_model_version_id=str(market_env_binding_version_id),
         market_env_feature_frame=market_env_feature_frame,
         enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
         enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),

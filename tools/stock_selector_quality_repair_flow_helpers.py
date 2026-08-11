@@ -992,7 +992,6 @@ def _add_selector_repair_label_experiment_cli_args(parser: argparse.ArgumentPars
             "selector_explorer_repair_horizon_confirmation_v1 / "
             "selector_opportunistic_executable_quality_breakout_v1 / "
             "selector_opportunistic_front_row_drawdown_guard_v1 / "
-            "selector_opportunistic_style_horizon_weighting_v1 / "
             "selector_stable_compounding_quality_floor_v1 / "
             "selector_stable_drawdown_aware_compounding_quality_v2 / "
             "selector_stable_short_mid_confirmation_floor_v1 / "

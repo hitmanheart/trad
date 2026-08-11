@@ -657,6 +657,25 @@ def _resolve_lgbm_ranker_hyperparams(raw_overrides: Mapping[str, object] | None 
     return params
 
 
+def _resolve_lgbm_ranker_hyperparams_by_trader(
+    *,
+    trader_types: Sequence[str],
+    shared_overrides: Mapping[str, object] | None,
+    overrides_by_trader: Mapping[str, object] | None,
+) -> tuple[dict[str, JsonDict], dict[str, JsonDict]]:
+    requested_by_trader: dict[str, JsonDict] = {}
+    resolved_by_trader: dict[str, JsonDict] = {}
+    shared = _dict_or_empty(shared_overrides)
+    per_trader = _dict_or_empty(overrides_by_trader)
+    for trader_type in trader_types:
+        trader_key = str(trader_type)
+        merged = dict(shared)
+        merged.update(_dict_or_empty(per_trader.get(trader_key)))
+        requested_by_trader[trader_key] = merged
+        resolved_by_trader[trader_key] = _resolve_lgbm_ranker_hyperparams(merged)
+    return requested_by_trader, resolved_by_trader
+
+
 def _apply_lgbm_label_spec_overrides(
     *,
     label_spec: JsonDict,
@@ -1012,6 +1031,7 @@ _PREQUENTIAL_RECIPE_KEYS: tuple[str, ...] = (
     "feature_set_version_override",
     "feature_cols_override",
     "lgbm_ranker_overrides",
+    "lgbm_ranker_overrides_by_trader",
 )
 
 
@@ -1046,6 +1066,7 @@ def _prequential_effective_recipe_signature(recipe: Mapping[str, object]) -> str
         "feature_set_version_override": None,
         "feature_cols_override": None,
         "lgbm_ranker_overrides": {},
+        "lgbm_ranker_overrides_by_trader": {},
     }
     # training_profile_id is audit metadata; the runner derives it from the effective inputs.
     effective = {key: raw.get(key, default) for key, default in defaults.items()}
@@ -1414,8 +1435,12 @@ def build_prequential_weekly_oos_evidence(
         incumbent_val = _dict_or_empty(incumbent_split_ranges.get("val"))
         candidate_test = _dict_or_empty(candidate_split_ranges.get("test"))
         incumbent_test = _dict_or_empty(incumbent_split_ranges.get("test"))
+        candidate_embargo = _int_or_default(candidate_fold.get("embargo_trading_days"), 0)
+        incumbent_embargo = _int_or_default(incumbent_fold.get("embargo_trading_days"), 0)
         same_exam_window = (
             fold_number == incumbent_fold_number
+            and candidate_embargo > 0
+            and candidate_embargo == incumbent_embargo
             and dict(test_week) == dict(incumbent_test_week)
             and dict(candidate_val) == dict(incumbent_val)
             and dict(candidate_test) == dict(incumbent_test)
@@ -1489,6 +1514,7 @@ def build_prequential_weekly_oos_evidence(
                 "shared_dataset_cache_release": dict(cache_release),
                 "shared_dataset_source_start": shared_dataset_source_start,
                 "test_week": dict(test_week),
+                "embargo_trading_days": int(candidate_embargo),
                 "candidate_exact_split_date_ranges": dict(candidate_split_ranges),
                 "incumbent_exact_split_date_ranges": dict(incumbent_split_ranges),
                 "comparison_mode": resolved_comparison_mode,
@@ -1727,6 +1753,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     feature_set_version_override: str | None = None,
     feature_cols_override: list[str] | tuple[str, ...] | None = None,
     lgbm_ranker_overrides: Mapping[str, object] | None = None,
+    lgbm_ranker_overrides_by_trader: Mapping[str, object] | None = None,
     exact_split_date_ranges: Mapping[str, object] | None = None,
     exact_split_date_ranges_by_trader: Mapping[str, object] | None = None,
     deployment_refit_all_mature_splits: bool = False,
@@ -1943,10 +1970,23 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         excluded_features=excluded_features,
         feature_scope_tracking=feature_scope_tracking,
         lgbm_ranker_overrides=lgbm_ranker_overrides,
+        lgbm_ranker_overrides_by_trader=lgbm_ranker_overrides_by_trader,
     )
     resolved_lgbm_ranker_params = _resolve_lgbm_ranker_hyperparams(lgbm_ranker_overrides)
+    (
+        requested_lgbm_ranker_params_by_trader,
+        resolved_lgbm_ranker_params_by_trader,
+    ) = _resolve_lgbm_ranker_hyperparams_by_trader(
+        trader_types=trader_types,
+        shared_overrides=lgbm_ranker_overrides,
+        overrides_by_trader=lgbm_ranker_overrides_by_trader,
+    )
     training_parameter_snapshot["lgbm_execution_policy"] = "deterministic_colwise_v1"
     training_parameter_snapshot["resolved_lgbm_ranker_params"] = dict(resolved_lgbm_ranker_params)
+    training_parameter_snapshot["resolved_lgbm_ranker_params_by_trader"] = {
+        trader_type: dict(params)
+        for trader_type, params in resolved_lgbm_ranker_params_by_trader.items()
+    }
     training_parameter_snapshot["feature_set_version"] = str(feature_set_version)
     training_parameter_snapshot["feature_contract_source"] = str(feature_contract_source)
     training_parameter_snapshot["feature_cols"] = list(feature_cols)
@@ -2541,7 +2581,10 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 "val_group_count": int(len(g_val)),
             }
         )
-        ranker_params = dict(resolved_lgbm_ranker_params)
+        ranker_params = dict(
+            resolved_lgbm_ranker_params_by_trader.get(str(tt))
+            or resolved_lgbm_ranker_params
+        )
         model = LGBMRanker(
             objective=str(ranker_params.get("objective") or "lambdarank"),
             n_estimators=_int_or_default(ranker_params.get("n_estimators"), 400),
@@ -2665,6 +2708,13 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 deployment_refit_group_count = int(len(refit_groups))
 
         model_path = out_dir / f"{tt}__{job_id}.pkl"
+        trader_training_parameter_snapshot = dict(training_parameter_snapshot)
+        trader_training_parameter_snapshot["lgbm_ranker_overrides"] = dict(
+            requested_lgbm_ranker_params_by_trader.get(str(tt)) or {}
+        )
+        trader_training_parameter_snapshot["resolved_lgbm_ranker_params"] = dict(
+            ranker_params
+        )
         artifact_payload = _build_lgbm_ranker_model_artifact_payload(
             model=model,
             trader_type=str(tt),
@@ -2674,7 +2724,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             label_family_version=str(label_family_version),
             resolved_training_profile_id=str(resolved_training_profile_id),
             training_profile_source=str(training_profile_source),
-            training_parameter_snapshot=dict(training_parameter_snapshot),
+            training_parameter_snapshot=trader_training_parameter_snapshot,
             ds_stats=_dict_or_empty(ds_stats) if isinstance(ds_stats, Mapping) else None,
             label_version=str(label_version),
             label_family=str(label_family),

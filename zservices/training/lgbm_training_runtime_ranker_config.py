@@ -1184,6 +1184,7 @@ def _build_lgbm_training_parameter_snapshot(
     excluded_features: list[str] | None,
     feature_scope_tracking: Mapping[str, object],
     lgbm_ranker_overrides: Mapping[str, object] | None = None,
+    lgbm_ranker_overrides_by_trader: Mapping[str, object] | None = None,
 ) -> JsonDict:
     resolved_excluded_feature_names: list[str] = []
     seen_resolved_excluded: set[str] = set()
@@ -1226,6 +1227,7 @@ def _build_lgbm_training_parameter_snapshot(
         "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
         "label_spec_overrides_by_trader": {},
         "lgbm_ranker_overrides": _json_dict(lgbm_ranker_overrides),
+        "lgbm_ranker_overrides_by_trader": _json_dict(lgbm_ranker_overrides_by_trader),
     }
 
 

@@ -333,7 +333,6 @@ MULTI_HORIZON_RANKER_LABEL_FAMILIES: frozenset[str] = frozenset(
 
 FORMAL_MULTI_HORIZON_RANKER_LABEL_FAMILIES: frozenset[str] = frozenset(
     {
-        "opportunistic_style_horizon_weighting_v1",
         "explorer_repair_horizon_confirmation_v1",
         "stable_compounding_consistency_v1",
         "stable_compounding_quality_floor_v1",

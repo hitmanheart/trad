@@ -30,7 +30,7 @@ def _build_parser() -> argparse.ArgumentParser:
         default="",
         help=(
             "candidate_history_live 或 frozen_selector_snapshot 使用：指定 selector 版本；"
-            "正式 current 可省略，隔离冻结快照应显式传入其实际版本。"
+            "正式 current 可省略；冻结快照当前只接受与 registry current 一致的版本。"
         ),
     )
     parser.add_argument(
@@ -70,7 +70,7 @@ def _split_csv(text: str) -> list[str]:
     return [item.strip().lower() for item in str(text or "").split(",") if item.strip()]
 
 
-def _resolve_current_selector_lineage(runtime_dir: Path) -> tuple[str, dict[str, int]]:
+def _resolve_current_selector_lineage(runtime_dir: Path) -> tuple[str, dict[str, int], dict[str, str]]:
     from share.utils.stock_selection_supervised_features import resolve_ranker_label_maturity_horizon_days
 
     def _resolve_manifest_path(raw_path: object) -> Path | None:
@@ -90,6 +90,7 @@ def _resolve_current_selector_lineage(runtime_dir: Path) -> tuple[str, dict[str,
         *,
         manifest_path: Path | None,
         horizons: dict[str, int],
+        label_versions: dict[str, str],
         trader_filter: str = "",
     ) -> None:
         if manifest_path is None or not manifest_path.exists():
@@ -110,21 +111,26 @@ def _resolve_current_selector_lineage(runtime_dir: Path) -> tuple[str, dict[str,
                     label_family=str(model.get("label_family") or ""),
                     fallback_horizon_days=int(horizon),
                 )
+            label_version = str(model.get("label_version") or "").strip()
+            if label_version:
+                label_versions[trader] = label_version
 
     registry_path = runtime_dir / "stock_selector_registry__global.json"
     if not registry_path.exists():
-        return "", {}
+        return "", {}, {}
     registry = json.loads(registry_path.read_text(encoding="utf-8"))
     current = registry.get("current") if isinstance(registry, dict) else None
     if not isinstance(current, dict):
-        return "", {}
+        return "", {}, {}
     version_id = str(current.get("version_id") or "").strip()
     metadata = current.get("metadata")
     manifest_raw = metadata.get("manifest_path") if isinstance(metadata, dict) else ""
     horizons: dict[str, int] = {}
+    label_versions: dict[str, str] = {}
     _merge_manifest_horizons(
         manifest_path=_resolve_manifest_path(manifest_raw),
         horizons=horizons,
+        label_versions=label_versions,
     )
     manifest_paths_by_trader = metadata.get("manifest_path_by_trader") if isinstance(metadata, dict) else None
     if isinstance(manifest_paths_by_trader, dict):
@@ -135,9 +141,10 @@ def _resolve_current_selector_lineage(runtime_dir: Path) -> tuple[str, dict[str,
             _merge_manifest_horizons(
                 manifest_path=_resolve_manifest_path(trader_manifest_raw),
                 horizons=horizons,
+                label_versions=label_versions,
                 trader_filter=trader,
             )
-    return version_id, horizons
+    return version_id, horizons, label_versions
 
 
 def main() -> int:
@@ -166,7 +173,7 @@ def main() -> int:
     job_id = str(args.job_id or "").strip()
 
     if source == "candidate_history_live":
-        current_selector_version, mature_horizons = _resolve_current_selector_lineage(runtime_dir)
+        current_selector_version, mature_horizons, _label_versions = _resolve_current_selector_lineage(runtime_dir)
         requested_selector_version = str(args.selector_version_id or current_selector_version).strip()
         if not requested_selector_version:
             raise RuntimeError("candidate_history_live_requires_current_selector_version")
@@ -198,11 +205,13 @@ def main() -> int:
     elif source == "frozen_selector_snapshot":
         if not bool(args.history_only):
             raise RuntimeError("frozen_selector_snapshot_requires_history_only")
-        current_selector_version, mature_horizons = _resolve_current_selector_lineage(runtime_dir)
+        current_selector_version, mature_horizons, label_versions = _resolve_current_selector_lineage(runtime_dir)
         requested_selector_version = str(args.selector_version_id or current_selector_version).strip()
         snapshot_root = Path(str(args.frozen_selector_snapshot_root or "").strip())
         if not requested_selector_version:
             raise RuntimeError("frozen_selector_snapshot_requires_current_selector_version")
+        if requested_selector_version != current_selector_version:
+            raise RuntimeError("frozen_selector_snapshot_maturity_lineage_requires_current_selector_version")
         if not str(args.frozen_selector_snapshot_root or "").strip():
             raise RuntimeError("frozen_selector_snapshot_requires_snapshot_root")
         snapshot = build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
@@ -210,6 +219,7 @@ def main() -> int:
             as_of_date=(args.as_of_date or None),
             selector_version_id=requested_selector_version,
             mature_horizon_days_by_trader=mature_horizons,
+            expected_label_versions_by_trader=label_versions,
             trader_types=_split_csv(args.trader_types),
             recent_mature_signal_days=int(args.recent_mature_signal_days),
             topk=int(args.topk),

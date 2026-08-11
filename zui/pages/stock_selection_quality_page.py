@@ -251,7 +251,7 @@ class StockSelectionQualityPage(ZBasePage):
                     recent_rows.append(
                         {
                             "Trader": str(trader_type),
-                            "标签持有期": f"{_int_or_zero(window.get('horizon_days'))}d",
+                            "完整标签成熟期（最长后验）": f"{_int_or_zero(window.get('horizon_days'))}d",
                             "成熟信号日": _int_or_zero(window.get("mature_signal_days")),
                             "窗口开始": str(window.get("window_start") or "等待成熟"),
                             "窗口结束": str(window.get("window_end") or "等待成熟"),

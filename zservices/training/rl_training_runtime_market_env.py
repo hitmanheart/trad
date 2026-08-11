@@ -24,8 +24,10 @@ import pandas as pd
 
 from zservices.market_env.daily_facts_runtime import (
     MARKET_ENV_DAILY_FACTS_LAST_PATH,
+    load_bound_market_env_daily_facts_frame,
     load_market_env_daily_facts_frame,
     resolve_active_market_env_model_context,
+    resolve_market_env_model_context,
 )
 
 READONLY_MARKET_ENV_EXCEPTIONS = (
@@ -168,6 +170,7 @@ def _build_market_env_preflight_summary(
     symbol_map: dict[str, pd.DataFrame],
     index_symbol: str,
     lookback_days: int,
+    model_version_id: str | None = None,
 ) -> JsonDict:
     pointer_path = str(MARKET_ENV_DAILY_FACTS_LAST_PATH).replace("\\", "/")
     summary: JsonDict = {
@@ -201,7 +204,12 @@ def _build_market_env_preflight_summary(
     summary["required_range_start"] = str(start_date)
     summary["required_range_end"] = str(end_date)
 
-    ctx = resolve_active_market_env_model_context()
+    bound_version_id = str(model_version_id or "").strip()
+    ctx = (
+        resolve_market_env_model_context(bound_version_id)
+        if bound_version_id
+        else resolve_active_market_env_model_context()
+    )
     summary["status"] = str(ctx.get("status") or "missing_active_model")
     summary["reason"] = str(ctx.get("reason") or summary["status"])
     summary["model_version_id"] = str(ctx.get("model_version_id") or "")
@@ -210,13 +218,21 @@ def _build_market_env_preflight_summary(
     if str(ctx.get("status") or "") != "ready":
         return summary
 
-    _, diag = load_market_env_daily_facts_frame(
-        index_symbol=str(index_symbol),
-        model_version_id=str(ctx.get("model_version_id") or ""),
-        lookback_days=int(lookback_days),
-        required_start_date=str(start_date),
-        required_end_date=str(end_date),
-    )
+    if bound_version_id:
+        _, diag = load_bound_market_env_daily_facts_frame(
+            index_symbol=str(index_symbol),
+            model_version_id=str(ctx.get("model_version_id") or ""),
+            required_start_date=str(start_date),
+            required_end_date=str(end_date),
+        )
+    else:
+        _, diag = load_market_env_daily_facts_frame(
+            index_symbol=str(index_symbol),
+            model_version_id=str(ctx.get("model_version_id") or ""),
+            lookback_days=int(lookback_days),
+            required_start_date=str(start_date),
+            required_end_date=str(end_date),
+        )
     status = str(diag.get("status") or "missing_cache")
     summary.update(
         {
@@ -284,6 +300,7 @@ def _resolve_fine_market_env_feature_frame(
     market_env_service: object,
     market_env_index_symbol: str,
     market_env_lookback_days: int,
+    market_env_model_version_id: str = "",
     enable_market_env_raw_facts: bool = False,
     enable_market_env_raw_breadth: bool = False,
 ) -> tuple[pd.DataFrame | None, JsonDict]:
@@ -316,6 +333,7 @@ def _resolve_fine_market_env_feature_frame(
         market_env_service=cast(_MarketEnvServiceLike, market_env_service),
         index_symbol=str(market_env_index_symbol),
         lookback_days=int(market_env_lookback_days),
+        market_env_model_version_id=str(market_env_model_version_id),
         enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
         enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
     )
@@ -966,6 +984,7 @@ def _build_market_env_feature_frame_for_symbol_map(
     market_env_service: object,
     index_symbol: str,
     lookback_days: int,
+    market_env_model_version_id: str = "",
     enable_market_env_raw_facts: bool = False,
     enable_market_env_raw_breadth: bool = False,
 ) -> tuple[pd.DataFrame, JsonDict]:
@@ -992,15 +1011,24 @@ def _build_market_env_feature_frame_for_symbol_map(
             )
         except READONLY_MARKET_ENV_EXCEPTIONS:
             raw_market_frame = pd.DataFrame()
-    active_version_id = _resolve_active_market_env_version_id()
-    if active_version_id:
-        cached_frame, cache_diag = load_market_env_daily_facts_frame(
-            index_symbol=str(index_symbol),
-            model_version_id=str(active_version_id),
-            lookback_days=int(lookback_days),
-            required_start_date=str(start_date),
-            required_end_date=str(end_date),
-        )
+    bound_version_id = str(market_env_model_version_id or "").strip()
+    resolved_version_id = bound_version_id or _resolve_active_market_env_version_id()
+    if resolved_version_id:
+        if bound_version_id:
+            cached_frame, cache_diag = load_bound_market_env_daily_facts_frame(
+                index_symbol=str(index_symbol),
+                model_version_id=str(resolved_version_id),
+                required_start_date=str(start_date),
+                required_end_date=str(end_date),
+            )
+        else:
+            cached_frame, cache_diag = load_market_env_daily_facts_frame(
+                index_symbol=str(index_symbol),
+                model_version_id=str(resolved_version_id),
+                lookback_days=int(lookback_days),
+                required_start_date=str(start_date),
+                required_end_date=str(end_date),
+            )
         if not cached_frame.empty:
             cached_frame = _ensure_market_env_probability_feature_columns(cached_frame)
             if bool(raw_fact_mode):
@@ -1009,22 +1037,42 @@ def _build_market_env_feature_frame_for_symbol_map(
                     raw_market_frame=raw_market_frame,
                 )
             return cached_frame, {
-                "cache_source": "market_env_daily_facts",
-                "cache_source_semantics": "formal_daily_facts_cache_read",
-                "cache_source_human_read": "当前直接复用 market_env daily facts 缓存，这是正式缓存读板，不是重新临时推断。",
+                "cache_source": (
+                    "bound_market_env_daily_facts" if bound_version_id else "market_env_daily_facts"
+                ),
+                "cache_source_semantics": (
+                    "immutable_training_model_version_read"
+                    if bound_version_id
+                    else "formal_daily_facts_cache_read"
+                ),
+                "cache_source_human_read": (
+                    "当前读取训练启动时冻结的 MarketEnv 版本事实，不跟随 active 指针变化。"
+                    if bound_version_id
+                    else "当前直接复用 market_env daily facts 缓存，这是正式缓存读板，不是重新临时推断。"
+                ),
                 "market_env_feature_mode": "raw_env_facts" if bool(raw_fact_mode) else "probability_legacy",
                 "raw_breadth_deferred_reason": (
                     "market_breadth_history_not_connected_in_v10_initial_slice"
                     if bool(raw_fact_mode) and not bool(enable_market_env_raw_breadth)
                     else ""
                 ),
-                "model_version_id": str(active_version_id),
+                "model_version_id": str(resolved_version_id),
                 "index_symbol": str(index_symbol),
                 "range_start": str(start_date),
                 "range_end": str(end_date),
                 "feature_rows_built": int(len(cached_frame)),
                 "feature_trade_date_min": str(cached_frame.index.min().date()) if len(cached_frame.index) else "",
                 "feature_trade_date_max": str(cached_frame.index.max().date()) if len(cached_frame.index) else "",
+                **dict(cache_diag),
+            }
+        if bound_version_id:
+            return pd.DataFrame(), {
+                "reason": str(cache_diag.get("status") or "bound_market_env_facts_not_ready"),
+                "cache_source": "bound_market_env_daily_facts",
+                "model_version_id": str(resolved_version_id),
+                "index_symbol": str(index_symbol),
+                "range_start": str(start_date),
+                "range_end": str(end_date),
                 **dict(cache_diag),
             }
     idx = data_manager_typed.load_index_data(

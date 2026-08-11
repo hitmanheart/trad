@@ -1086,6 +1086,90 @@ def load_market_env_daily_fact_for_model_version(
     }
 
 
+def load_bound_market_env_daily_facts_frame(
+    *,
+    index_symbol: str,
+    model_version_id: str,
+    required_start_date: str | None = None,
+    required_end_date: str | None = None,
+) -> tuple[pd.DataFrame, dict[str, object]]:
+    """Load immutable daily facts for an explicitly bound consumer version."""
+
+    version_id = str(model_version_id or "").strip()
+    if not version_id:
+        return pd.DataFrame(), {"status": "model_version_id_missing"}
+    path = MARKET_ENV_DAILY_FACTS_DIR / f"market_env_daily_facts__{index_symbol}__{version_id}.csv"
+    if not path.exists():
+        return pd.DataFrame(), {
+            "status": "bound_data_file_missing",
+            "model_version_id": version_id,
+            "path": str(path).replace("\\", "/"),
+        }
+    try:
+        frame = _load_daily_facts_csv(path)
+    except (OSError, pd.errors.ParserError, UnicodeDecodeError, TypeError, ValueError) as exc:
+        return pd.DataFrame(), {
+            "status": "bound_data_file_invalid",
+            "model_version_id": version_id,
+            "path": str(path).replace("\\", "/"),
+            "reason": str(exc),
+        }
+    if frame.empty:
+        return pd.DataFrame(), {
+            "status": "bound_data_file_empty",
+            "model_version_id": version_id,
+            "path": str(path).replace("\\", "/"),
+        }
+    if "market_env_model_version_id" not in frame.columns:
+        return pd.DataFrame(), {
+            "status": "bound_data_model_version_missing",
+            "model_version_id": version_id,
+            "path": str(path).replace("\\", "/"),
+        }
+    actual_versions = {
+        str(value).strip()
+        for value in frame["market_env_model_version_id"].dropna().tolist()
+        if str(value).strip()
+    }
+    if actual_versions != {version_id}:
+        return pd.DataFrame(), {
+            "status": "bound_data_model_version_mismatch",
+            "model_version_id": version_id,
+            "actual_model_version_ids": sorted(actual_versions),
+            "path": str(path).replace("\\", "/"),
+        }
+    indexed = frame.set_index("trade_date").sort_index()
+    start_ts = pd.Timestamp(str(required_start_date)).normalize() if required_start_date else None
+    end_ts = pd.Timestamp(str(required_end_date)).normalize() if required_end_date else None
+    if start_ts is not None and pd.Timestamp(indexed.index.min()).normalize() > start_ts:
+        return pd.DataFrame(), {
+            "status": "bound_range_not_covered_start",
+            "model_version_id": version_id,
+            "required_start_date": str(start_ts.date()),
+            "actual_start_date": str(pd.Timestamp(indexed.index.min()).date()),
+            "path": str(path).replace("\\", "/"),
+        }
+    if end_ts is not None and pd.Timestamp(indexed.index.max()).normalize() < end_ts:
+        return pd.DataFrame(), {
+            "status": "bound_range_not_covered_end",
+            "model_version_id": version_id,
+            "required_end_date": str(end_ts.date()),
+            "actual_end_date": str(pd.Timestamp(indexed.index.max()).date()),
+            "path": str(path).replace("\\", "/"),
+        }
+    return indexed, {
+        "status": "ready",
+        "source": "bound_market_env_daily_facts",
+        "binding_semantics": "immutable_consumer_model_version",
+        "path": str(path).replace("\\", "/"),
+        "model_version_id": version_id,
+        "index_symbol": str(index_symbol),
+        "row_count": int(len(indexed)),
+        "trade_date_min": str(pd.Timestamp(indexed.index.min()).date()),
+        "trade_date_max": str(pd.Timestamp(indexed.index.max()).date()),
+    }
+
+
 def write_market_env_daily_facts_artifacts(
     *,
     model_version_id: str,

@@ -1275,6 +1275,30 @@ def test_rl_training_runtime_persists_step_cyclic_permutation_identity(tmp_path:
     assert signature["active_symbol_permutation_policy"] == "step_cyclic_v1"
 
 
+def test_rl_training_runtime_does_not_repeat_static_holdout_that_fits_seat(
+    tmp_path: Path,
+) -> None:
+    _data_root, _runtime_dir, _symbols, res = _run_training_fixture(
+        tmp_path,
+        extra_metadata={
+            "active_symbol_permutation_policy": "episode_static_v1",
+            "eval_episodes": 2,
+        },
+    )
+
+    _manifest_path, manifest = _load_manifest_from_result(res)
+    meta = _manifest_metadata(manifest)
+    eval_metrics = dict((manifest.get("metrics") or {}).get("eval") or {})
+
+    assert int(eval_metrics.get("episodes") or 0) == 1
+    assert int(eval_metrics.get("collected") or 0) == 1
+    assert int(meta.get("eval_episodes_requested") or 0) == 2
+    assert int(meta.get("eval_episodes_effective") or 0) == 1
+    assert str(meta.get("eval_episodes_effective_reason") or "") == (
+        "deterministic_static_symbol_map_fits_seat;seed_cannot_change_eval_universe"
+    )
+
+
 def test_rl_training_runtime_applies_daily_selector_projection_to_stage2_only(
     tmp_path: Path,
 ) -> None:

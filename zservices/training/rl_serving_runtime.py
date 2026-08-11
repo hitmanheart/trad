@@ -18,6 +18,11 @@ from typing import Protocol, SupportsFloat, SupportsIndex, SupportsInt, runtime_
 
 import pandas as pd
 
+from share.contracts.market_env_contracts import (
+    D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES,
+    D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES,
+    D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES,
+)
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
@@ -32,6 +37,10 @@ from zservices.training.rl_serving_runtime_observation import (
 )
 from zservices.training.rl_training_runtime_env import _normalize_action_ids, _normalize_target_position_ratios
 from zservices.training.rl_training_runtime_helpers import _extract_runtime_risk_meta_from_env
+from zservices.training.rl_training_runtime_market_env import (
+    _attach_market_env_feature_frame_to_symbol_map,
+    _build_market_env_feature_frame_for_symbol_map,
+)
 from zservices.training.rl_training_runtime_observation import (
     _DEFAULT_SEAT_SYMBOL_COUNT,
     _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID,
@@ -185,6 +194,165 @@ def _clone_symbol_to_df_frames(symbol_to_df: Mapping[str, pd.DataFrame] | None) 
         if isinstance(value, pd.DataFrame):
             cloned[str(sym)] = value.copy(deep=True)
     return cloned
+
+
+def _frame_trade_dates_for_market_env(*, symbol: str, frame: pd.DataFrame) -> pd.DatetimeIndex:
+    if "trade_date" in frame.columns:
+        raw_dates = frame["trade_date"]
+    elif "date" in frame.columns:
+        raw_dates = frame["date"]
+    elif isinstance(frame.index, pd.DatetimeIndex):
+        raw_dates = pd.Series(frame.index, index=frame.index)
+    else:
+        raise TraderRlServingRuntimeError(f"market_env_symbol_trade_date_missing:{symbol}")
+    parsed = pd.to_datetime(raw_dates, errors="coerce")
+    if bool(parsed.isna().any()):
+        raise TraderRlServingRuntimeError(f"market_env_symbol_trade_date_invalid:{symbol}")
+    return pd.DatetimeIndex(parsed).normalize()
+
+
+def _required_market_env_feature_names_for_serving(
+    *,
+    meta: Mapping[str, object],
+    observation_switches: Mapping[str, object],
+) -> tuple[str, ...]:
+    if bool(observation_switches.get("enable_market_env_raw_breadth")):
+        base_names = D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES
+    elif bool(observation_switches.get("enable_market_env_raw_facts")):
+        base_names = D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES
+    else:
+        base_names = D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES
+    if not bool(observation_switches.get("enable_market_env_probe_features")):
+        return tuple(base_names)
+    probe_meta = _as_dict(meta.get("market_env_probe_features"))
+    probe_names = tuple(
+        str(value).strip()
+        for value in _list_or_empty(probe_meta.get("feature_names"))
+        if str(value).strip()
+    )
+    if not probe_names:
+        raise TraderRlServingRuntimeError("market_env_probe_feature_names_missing")
+    return tuple(dict.fromkeys((*base_names, *probe_names)))
+
+
+def _attach_manifest_bound_market_env_features_for_serving(
+    *,
+    bundle: Mapping[str, object],
+    data_manager: object | None,
+    symbol_to_df: Mapping[str, pd.DataFrame],
+    observation_switches: Mapping[str, object],
+) -> tuple[SymbolDataFrames, JsonDict]:
+    safe_frames = _clone_symbol_to_df_frames(symbol_to_df)
+    meta = _as_dict(bundle.get("meta"))
+    raw_observation_contract = _as_dict(meta.get("observation_contract"))
+    feature_group_counts = _as_dict(raw_observation_contract.get("feature_group_counts"))
+    market_env_declared = bool(
+        meta.get("enable_market_env_features") is True
+        or _safe_int_or_default(feature_group_counts.get("market_env"), 0) > 0
+    )
+    if not bool(observation_switches.get("enable_market_env_features")) or not market_env_declared:
+        return safe_frames, {"status": "disabled"}
+    if not safe_frames:
+        raise TraderRlServingRuntimeError("market_env_symbol_frames_empty")
+
+    feature_meta = _as_dict(meta.get("market_env_features"))
+    model_version_id = str(meta.get("market_env_model_version_id") or "").strip()
+    index_symbol = str(feature_meta.get("index_symbol") or "").strip()
+    lookback_days = _safe_int_or_default(feature_meta.get("lookback_days"), 0)
+    if not model_version_id:
+        raise TraderRlServingRuntimeError("market_env_model_version_id_missing")
+    if not index_symbol:
+        raise TraderRlServingRuntimeError("market_env_index_symbol_missing")
+    if lookback_days <= 0:
+        raise TraderRlServingRuntimeError("market_env_lookback_days_invalid")
+    if feature_meta.get("enabled_effective") is not True:
+        raise TraderRlServingRuntimeError("market_env_manifest_effective_state_not_ready")
+
+    dates_by_symbol = {
+        str(symbol): _frame_trade_dates_for_market_env(symbol=str(symbol), frame=frame)
+        for symbol, frame in safe_frames.items()
+    }
+    required_start_date = min(dates.min() for dates in dates_by_symbol.values()).date().isoformat()
+    required_end_date = max(dates.max() for dates in dates_by_symbol.values()).date().isoformat()
+    if data_manager is None:
+        raise TraderRlServingRuntimeError("market_env_data_manager_missing")
+    market_env_frame, load_diag = _build_market_env_feature_frame_for_symbol_map(
+        symbol_map=dict(safe_frames),
+        data_manager=data_manager,
+        market_env_service=None,
+        index_symbol=str(index_symbol),
+        lookback_days=int(lookback_days),
+        market_env_model_version_id=str(model_version_id),
+        enable_market_env_raw_facts=bool(observation_switches.get("enable_market_env_raw_facts")),
+        enable_market_env_raw_breadth=bool(observation_switches.get("enable_market_env_raw_breadth")),
+    )
+    if market_env_frame.empty or str(load_diag.get("model_version_id") or "") != model_version_id:
+        reason = str(load_diag.get("status") or "bound_market_env_daily_facts_not_ready")
+        raise TraderRlServingRuntimeError(f"market_env_bound_facts_not_ready:{reason}")
+
+    required_feature_names = _required_market_env_feature_names_for_serving(
+        meta=dict(meta),
+        observation_switches=dict(observation_switches),
+    )
+    probe_feature_names = [
+        str(value).strip()
+        for value in _list_or_empty(_as_dict(meta.get("market_env_probe_features")).get("feature_names"))
+        if str(value).strip()
+    ]
+    source_required_names = tuple(
+        name
+        for name in required_feature_names
+        if name not in D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES
+        or name in D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES
+    )
+    missing_source_features = [name for name in source_required_names if name not in market_env_frame.columns]
+    if missing_source_features:
+        raise TraderRlServingRuntimeError(
+            "market_env_bound_facts_features_missing:" + ",".join(missing_source_features)
+        )
+    available_dates = pd.DatetimeIndex(market_env_frame.index).normalize().unique()
+    for symbol, dates in dates_by_symbol.items():
+        requested_dates = pd.DatetimeIndex(dates).normalize().unique()
+        missing_dates = requested_dates.difference(available_dates)
+        if len(missing_dates):
+            missing_text = ",".join(str(value.date()) for value in missing_dates[:5])
+            raise TraderRlServingRuntimeError(
+                f"market_env_bound_facts_dates_missing:{symbol}:{missing_text}"
+            )
+        aligned = market_env_frame.reindex(requested_dates)
+        if bool(aligned[list(source_required_names)].isna().any(axis=None)):
+            raise TraderRlServingRuntimeError(f"market_env_bound_facts_coverage_incomplete:{symbol}")
+
+    attached, attach_diag = _attach_market_env_feature_frame_to_symbol_map(
+        symbol_map=dict(safe_frames),
+        market_env_frame=market_env_frame,
+        probe_feature_names=(probe_feature_names if bool(observation_switches.get("enable_market_env_probe_features")) else None),
+        enable_market_env_raw_facts=bool(observation_switches.get("enable_market_env_raw_facts")),
+        enable_market_env_raw_breadth=bool(observation_switches.get("enable_market_env_raw_breadth")),
+    )
+    if bool(observation_switches.get("enable_market_env_raw_breadth")) and str(
+        load_diag.get("raw_breadth_history_status") or ""
+    ) != "ready":
+        raise TraderRlServingRuntimeError("market_env_raw_breadth_not_ready")
+    for symbol, frame in attached.items():
+        missing_attached_features = [name for name in required_feature_names if name not in frame.columns]
+        if missing_attached_features:
+            raise TraderRlServingRuntimeError(
+                f"market_env_attached_features_missing:{symbol}:" + ",".join(missing_attached_features)
+            )
+        if bool(frame[list(required_feature_names)].isna().any(axis=None)):
+            raise TraderRlServingRuntimeError(f"market_env_attached_features_invalid:{symbol}")
+    return attached, {
+        "status": "ready",
+        "binding_semantics": "immutable_training_model_version_read",
+        "model_version_id": str(model_version_id),
+        "index_symbol": str(index_symbol),
+        "lookback_days": int(lookback_days),
+        "required_start_date": str(required_start_date),
+        "required_end_date": str(required_end_date),
+        "injected_feature_count": int(len(required_feature_names)),
+        "source_path": str(load_diag.get("path") or ""),
+    }
 
 
 def _attach_distribution_risk_candidate_features_for_serving(
@@ -1012,6 +1180,7 @@ def predict_trader_rl_target_rows(
     symbol_to_df: dict[str, pd.DataFrame],
     portfolio_context: Mapping[str, object] | None,
     owned_symbol_positions: Mapping[str, Mapping[str, object]] | None,
+    data_manager: object | None = None,
     research_experiment_flags: Mapping[str, object] | None = None,
     registry_path: str | Path,
 ) -> JsonDict:
@@ -1057,11 +1226,17 @@ def predict_trader_rl_target_rows(
     missing_frames = [str(sym) for sym in active_symbols if str(sym) not in safe_symbol_to_df]
     if missing_frames:
         raise TraderRlServingRuntimeError(f"missing_symbol_frames:{','.join(missing_frames)}")
+    active_symbol_to_df, market_env_binding = _attach_manifest_bound_market_env_features_for_serving(
+        bundle=dict(bundle),
+        data_manager=data_manager,
+        symbol_to_df={str(sym): safe_symbol_to_df[str(sym)] for sym in active_symbols},
+        observation_switches=dict(observation_switches),
+    )
     prediction = _predict_live_target_position_ratios(
         bundle=dict(bundle),
         active_symbols=list(active_symbols),
         live_state=dict(live_state),
-        symbol_to_df={str(sym): safe_symbol_to_df[str(sym)] for sym in active_symbols},
+        symbol_to_df=dict(active_symbol_to_df),
     )
     projection = _as_dict(live_state.get("projection"))
     dropped_ranked_symbols = [
@@ -1308,6 +1483,7 @@ def predict_trader_rl_target_rows(
             "rl_signature_summary": dict(bundle_signature_summary),
             "projection": dict(projection),
             "portfolio_context_guard": dict(portfolio_context_guard),
+            "market_env_binding": dict(market_env_binding),
             "research_experiment_flags": dict(safe_research_experiment_flags),
             "active_symbols": list(active_symbols),
             "live_total_capital_estimate": _safe_float(live_state.get("total_capital_estimate"), 0.0),

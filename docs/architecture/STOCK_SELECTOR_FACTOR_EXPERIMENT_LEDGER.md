@@ -88,7 +88,7 @@
   - 当前状态：已于 `2026-05-21` targeted adopt 到 `stable` 正式生产；同日第二段代码退役已完成，`stable_selector_rerank_v4` 仅保留历史证据，不再属于运行时正式能力。
 - `label_v7_industry_neutral_opportunistic_style_horizon_weighting_v1_h5`
   - 类型：`opportunistic` 个性标签版本。
-  - 当前状态：已验证强正向，已 targeted adopt 到 `opportunistic` 生产。
+  - 历史状态：`2026-04-23` 曾以 `18m + 84d + v6` 口径 targeted adopt；后续正式训练已替换为 `asymmetric_offense_v2_h5`，当前 registry、manifest、模型与 serving 均未使用本标签。旧证据不能直接支持恢复；正式 preset 与优先采用入口已退役，只保留锁定当前 `6m + 42d + v11.1` 的 research-only 同窗单变量 OOS 入口。
 - `label_v7_industry_neutral_explorer_repair_horizon_confirmation_v1_h5`
   - 类型：`explorer` 个性标签版本。
   - 当前状态：现行 registry `current` 与 2026-07-20 正式 manifest 一致，explorer 已 targeted adopt 本标签；旧 `structural_repair_v1` 不再是正式 current。
@@ -147,7 +147,7 @@
 | `label_o_tail_guard_007` | `opportunistic` 尾部风险阈值标签 | `rejected_do_not_adopt` | 不 adopt；不得作为轻量修法重复跑 |
 | `selector_opportunistic_executable_quality_breakout_v1` | `opportunistic` 可执行突破质量标签 | `rejected_do_not_adopt` | 不 adopt；不得按同标签域重复跑 |
 | `selector_opportunistic_front_row_drawdown_guard_v1` | `opportunistic` 前排回撤防守标签 | `rejected_do_not_adopt` | 不 adopt；不作为默认下一假设 |
-| `pair_20260423_selector_opportunistic_style_horizon_weighting_v1_research` | `opportunistic` 多周期风格标签权重 | `per_trader_label_version` | 已 targeted adopt 到 `opportunistic` |
+| `pair_20260423_selector_opportunistic_style_horizon_weighting_v1_research` | `opportunistic` 多周期风格标签权重 | `historical_adopt_superseded` | 2026-04-23 历史采用，后续正式训练已替换；当前不是 production current，不得直接恢复旧模型 |
 | `pair_20260423_selector_explorer_repair_horizon_confirmation_v1_priority_repair` | `explorer` 多周期修复确认标签 | `per_trader_label_version` | 历史候选证据；2026-07-21 已核验 h5 进入正式 current，历史“未对齐”仅按当时语境理解 |
 | `pair_20260702_explorer_repair_horizon_confirmation_goal` | `explorer` 多周期修复确认标签运行时补证 | `targeted_adopted_h5` | 当前多周期标签已进入正式 current；历史 fixed-pool 结果仍不能替代带真实权重或风险约束差异的标签 A/B |
 | `pair_20260716_explorer_horizon_label_current_asof20260715` | `explorer` 多周期修复确认标签运行时补证 | `invalid_no_effective_label_delta` | baseline 与 candidate 的最终标签 family、industry neutral、epsilon、tail threshold 完全一致；差异只能视为训练方差，不得作正向证据或启动 RL |
@@ -182,8 +182,9 @@
 - 已 adopt 的生产覆盖：
   - `trend_minus_legacy_noise_keep_core_v1`
   - `selector_stable_return_first_compounding_v1`
-  - `selector_opportunistic_style_horizon_weighting_v1`
   - `selector_explorer_repair_horizon_confirmation_v1`：已进入 explorer 正式 current；旧 `structural_repair_v1` 仅保留历史证据，不得当作线上模型。
+- 历史曾 adopt、当前已被替换：
+  - `selector_opportunistic_style_horizon_weighting_v1`：当前正式标签为 `asymmetric_offense_v2_h5`；旧 `18m + 84d + v6` 模型与证据只保留追溯价值。
 - 已证伪或不得默认重复的路线：
   - `FScope-S / stable_minus_crash_tail_v2`
   - `FScope-O / FScope-E` 简单删 `amplitude_mean_20d`；FScope-E 已在当前市场严格复测仍未通过，除非有不同业务假设，不得重复

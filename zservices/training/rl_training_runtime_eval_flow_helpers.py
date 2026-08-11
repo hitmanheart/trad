@@ -2651,6 +2651,26 @@ def run_eval_once(
         holdout_map_effective=holdout_map_effective,
         fine_map_effective=fine_map_effective,
     )
+    requested_eval_episodes = max(1, int(eval_episodes))
+    effective_eval_episodes = int(requested_eval_episodes)
+    active_symbol_policy = str(
+        meta.get("active_symbol_permutation_policy_effective")
+        or meta.get("active_symbol_permutation_policy")
+        or ""
+    ).strip()
+    if (
+        requested_eval_episodes > 1
+        and active_symbol_policy == "episode_static_v1"
+        and len(resolved_eval_symbol_map) <= int(seat_symbol_count)
+    ):
+        effective_eval_episodes = 1
+        meta["eval_episodes_requested"] = int(requested_eval_episodes)
+        meta["eval_episodes_effective"] = int(effective_eval_episodes)
+        meta["eval_episodes_effective_reason"] = (
+            "deterministic_static_symbol_map_fits_seat;"
+            "seed_cannot_change_eval_universe"
+        )
+    eval_episodes = int(effective_eval_episodes)
     env_eval = build_training_env_fn(
         symbol_to_df=cast(dict[str, pd.DataFrame], resolved_eval_symbol_map),
         seed=seed0,

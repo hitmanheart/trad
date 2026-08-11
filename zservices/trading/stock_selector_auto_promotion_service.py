@@ -28,7 +28,10 @@ OUT_HISTORY_DIR = Path("runtime_data/stock_selector_auto_promotion_history")
 MAX_HISTORY_REPORTS = 52
 _PREQUENTIAL_OOS_SCHEMA_VERSION = STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION
 _PREQUENTIAL_OOS_SCOPE = "selector_raw_posterior_only"
-_PREQUENTIAL_OOS_COMPARISON_MODE = "weekly_refresh_vs_prior_week_hold_v1"
+_PREQUENTIAL_OOS_COMPARISON_MODES = {
+    "weekly_refresh_vs_prior_week_hold_v1",
+    "recipe_delta_paired_v1",
+}
 _PREQUENTIAL_OOS_MATURITY_PARTITIONING = "per_trader_v1"
 
 JsonDict = dict[str, object]
@@ -55,6 +58,15 @@ def _dict_at(row: Mapping[str, object], key: str) -> JsonDict:
 
 def _list_of_str(value: object) -> list[str]:
     return [str(item) for item in value] if isinstance(value, list) else []
+
+
+def _int_or_zero(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float, str, bytes, bytearray)):
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
 
 
 def _safe_date(value: str | None) -> date | None:
@@ -285,36 +297,73 @@ def _prequential_oos_gate(
     target_trader_types: set[str] | None = None,
 ) -> JsonDict:
     payload = _as_dict(evidence)
-    fold_count = payload.get("fold_count")
-    try:
-        folds = int(fold_count) if fold_count is not None else 0
-    except (TypeError, ValueError):
-        folds = 0
+    folds = _int_or_zero(payload.get("fold_count"))
     status = str(payload.get("status") or "missing").strip().lower()
     schema_version = str(payload.get("schema_version") or "").strip()
     scope = str(payload.get("scope") or "").strip()
     comparison_mode = str(payload.get("comparison_mode") or "").strip()
     maturity_partitioning = str(payload.get("maturity_partitioning") or "").strip()
-    promotion_topk = payload.get("promotion_topk")
-    try:
-        resolved_promotion_topk = int(promotion_topk) if promotion_topk is not None else 0
-    except (TypeError, ValueError):
-        resolved_promotion_topk = 0
+    resolved_promotion_topk = _int_or_zero(payload.get("promotion_topk"))
+    targets = set(target_trader_types or set(REQUIRED_TRADERS))
     raw_promotion_horizons = _as_dict(payload.get("promotion_horizon_days_by_trader"))
-    expected_promotion_horizons = {
+    all_expected_promotion_horizons = {
         trader: int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_HORIZON_DAYS_BY_TRADER[trader])
         for trader in REQUIRED_TRADERS
     }
     promotion_horizons_valid = bool(
-        set(raw_promotion_horizons) == set(expected_promotion_horizons)
+        targets
+        and targets.issubset(set(REQUIRED_TRADERS))
+        and targets.issubset(set(raw_promotion_horizons))
+        and set(raw_promotion_horizons).issubset(set(REQUIRED_TRADERS))
         and all(
             isinstance(raw_promotion_horizons.get(trader), int)
             and not isinstance(raw_promotion_horizons.get(trader), bool)
             and raw_promotion_horizons.get(trader) == expected_days
-            for trader, expected_days in expected_promotion_horizons.items()
+            for trader, expected_days in all_expected_promotion_horizons.items()
+            if trader in targets
         )
     )
-    targets = set(target_trader_types or set(REQUIRED_TRADERS))
+    lookahead_by_trader = _as_dict(payload.get("label_lookahead_trading_days_by_trader"))
+    evidence_by_lookahead = _as_dict(payload.get("evidence_by_lookahead"))
+    embargo_contract_valid = True
+    for trader in targets:
+        expected_raw = lookahead_by_trader.get(trader)
+        expected_lookahead = (
+            int(expected_raw)
+            if isinstance(expected_raw, int) and not isinstance(expected_raw, bool)
+            else 0
+        )
+        matching_nodes = [
+            _as_dict(raw_node)
+            for raw_node in evidence_by_lookahead.values()
+            if trader in set(_list_of_str(_as_dict(raw_node).get("trader_types")))
+        ]
+        if expected_lookahead <= 0 or len(matching_nodes) != 1:
+            embargo_contract_valid = False
+            break
+        node = matching_nodes[0]
+        scoped_evidence = _as_dict(node.get("evidence"))
+        raw_folds = scoped_evidence.get("folds")
+        fold_rows = raw_folds if isinstance(raw_folds, list) else []
+        scoped_fold_count_raw = scoped_evidence.get("fold_count")
+        scoped_fold_count = (
+            int(scoped_fold_count_raw)
+            if isinstance(scoped_fold_count_raw, int) and not isinstance(scoped_fold_count_raw, bool)
+            else 0
+        )
+        if (
+            node.get("label_lookahead_trading_days") != expected_lookahead
+            or scoped_evidence.get("label_lookahead_trading_days") != expected_lookahead
+            or scoped_fold_count != 4
+            or len(fold_rows) != 4
+            or any(
+                not isinstance(raw_fold, dict)
+                or raw_fold.get("embargo_trading_days") != expected_lookahead
+                for raw_fold in fold_rows
+            )
+        ):
+            embargo_contract_valid = False
+            break
     eligible = {
         str(item).strip().lower()
         for item in _list_of_str(payload.get("promotion_eligible_traders"))
@@ -328,19 +377,23 @@ def _prequential_oos_gate(
         contract_reason = "schema_version_invalid"
     elif scope != _PREQUENTIAL_OOS_SCOPE:
         contract_reason = "scope_invalid"
-    elif comparison_mode != _PREQUENTIAL_OOS_COMPARISON_MODE:
+    elif comparison_mode not in _PREQUENTIAL_OOS_COMPARISON_MODES:
         contract_reason = "comparison_mode_invalid"
     elif maturity_partitioning != _PREQUENTIAL_OOS_MATURITY_PARTITIONING:
         contract_reason = "maturity_partitioning_invalid"
     elif resolved_promotion_topk != int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK):
         contract_reason = "promotion_topk_invalid"
+    elif folds != 4:
+        contract_reason = "fold_count_invalid"
     elif not promotion_horizons_valid:
         contract_reason = "promotion_horizon_days_by_trader_invalid"
+    elif not embargo_contract_valid:
+        contract_reason = "embargo_evidence_invalid"
     ready = bool(
         not contract_reason
         and targets
         and targets.issubset(eligible)
-        and folds >= 4
+        and folds == 4
         and status in {"passed", "partial_passed"}
     )
     return {
@@ -352,6 +405,7 @@ def _prequential_oos_gate(
         "comparison_mode": comparison_mode,
         "maturity_partitioning": maturity_partitioning,
         "promotion_topk": int(resolved_promotion_topk),
+        "embargo_evidence_valid": bool(embargo_contract_valid),
         "evidence_id": str(payload.get("evidence_id") or ""),
         "target_trader_types": sorted(targets),
         "promotion_eligible_traders": sorted(eligible),

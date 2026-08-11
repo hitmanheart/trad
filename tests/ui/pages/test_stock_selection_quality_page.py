@@ -106,7 +106,18 @@ def test_stock_selection_quality_page_renders_selector_acceptance_summary() -> N
             "pruned_shared_dataset_cache_dirs": [],
         },
         "intervention_summary": {},
-        "metadata": {},
+        "metadata": {
+            "lineage_status": "qualified_current_selector",
+            "selector_version_ids_observed": ["selector_demo"],
+            "recent_mature_window_by_trader": {
+                "explorer": {
+                    "horizon_days": 60,
+                    "mature_signal_days": 5,
+                    "window_start": "2026-03-01",
+                    "window_end": "2026-04-15",
+                }
+            },
+        },
         "raw": {},
         "weekly_rollup_status": "ok",
         "regime_slice_status": "ok",
@@ -131,3 +142,5 @@ def test_stock_selection_quality_page_renders_selector_acceptance_summary() -> N
     assert any("综合总分最高=opportunistic" in item for item in write_calls)
     assert any("pair_demo_scope_001" in item for item in write_calls)
     assert mock_st.dataframe.called
+    rendered_frames = [call.args[0] for call in mock_st.dataframe.call_args_list if call.args]
+    assert any("完整标签成熟期（最长后验）" in frame.columns for frame in rendered_frames)

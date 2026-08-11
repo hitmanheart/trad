@@ -19,7 +19,6 @@ from typing import Any
 from tools import stock_selector_quality_repair_flow_helpers as _selector_quality_repair_flow_helpers
 from tools.stock_selector_quality_repair_presets import (  # noqa: F401
     _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS,
-    _TRADER_RESEARCH_LABEL_DOMAIN_PRIORITY_PRESETS,
     DEFAULT_TRADERS,
     FEATURE_SET_EXPERIMENT_PRESETS,
     PAIRED_CONTROL_BASELINE_ROLE,

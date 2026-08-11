@@ -20,6 +20,7 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS,
     STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS,
     STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS,
+    STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
     STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION,
     STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_HORIZON_DAYS_BY_TRADER,
     STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK,
@@ -61,6 +62,7 @@ class _LGBMTrainingRecipe(TypedDict, total=False):
     feature_set_version_override: str | None
     feature_cols_override: list[str]
     lgbm_ranker_overrides: Mapping[str, object]
+    lgbm_ranker_overrides_by_trader: Mapping[str, object]
     exact_split_date_ranges: Mapping[str, object]
     exact_split_date_ranges_by_trader: Mapping[str, object]
     deployment_refit_all_mature_splits: bool
@@ -196,6 +198,10 @@ def _apply_lgbm_recipe_overrides(
         recipe["label_spec_overrides_by_trader"] = _as_dict(raw_overrides["label_spec_overrides_by_trader"])
     if "lgbm_ranker_overrides" in raw_overrides:
         recipe["lgbm_ranker_overrides"] = _as_dict(raw_overrides["lgbm_ranker_overrides"])
+    if "lgbm_ranker_overrides_by_trader" in raw_overrides:
+        recipe["lgbm_ranker_overrides_by_trader"] = _as_dict(
+            raw_overrides["lgbm_ranker_overrides_by_trader"]
+        )
     if "exact_split_date_ranges" in raw_overrides:
         recipe["exact_split_date_ranges"] = _as_dict(raw_overrides["exact_split_date_ranges"])
 
@@ -231,7 +237,8 @@ def _load_reusable_prequential_oos_evidence(*, runtime_dir: Path, raw_path: obje
         != STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION
         or str(evidence.get("scope") or "") != "selector_raw_posterior_only"
         or str(evidence.get("comparison_mode") or "")
-        != "weekly_refresh_vs_prior_week_hold_v1"
+        not in {"weekly_refresh_vs_prior_week_hold_v1", "recipe_delta_paired_v1"}
+        or str(evidence.get("maturity_partitioning") or "") != "per_trader_v1"
         or str(evidence.get("status") or "") not in {"passed", "partial_passed"}
         or _int_metadata_or_default(evidence.get("fold_count"), 0) != 4
         or _int_metadata_or_default(evidence.get("promotion_topk"), 0)
@@ -401,15 +408,24 @@ def _to_iso_date(yyyymmdd: str) -> str:
     return datetime.strptime(str(yyyymmdd), "%Y%m%d").date().isoformat()
 
 
-def _load_incumbent_training_recipe(*, runtime_dir: Path, registry_current: JsonDict) -> JsonDict:
-    metadata = _as_dict(registry_current.get("metadata"))
-    manifest_path = str(metadata.get("manifest_path") or "").strip()
-    if manifest_path.startswith("/app/runtime_data/"):
-        manifest_path = str(runtime_dir / manifest_path.removeprefix("/app/runtime_data/"))
-    if not manifest_path:
+def _resolve_runtime_manifest_path(*, runtime_dir: Path, raw_path: object) -> Path | None:
+    value = str(raw_path or "").strip().replace("\\", "/")
+    if not value:
+        return None
+    if value.startswith("/app/runtime_data/"):
+        return runtime_dir / value.removeprefix("/app/runtime_data/")
+    if value.startswith("runtime_data/"):
+        return runtime_dir.parent / value
+    candidate = Path(value)
+    return candidate if candidate.is_absolute() else runtime_dir / candidate
+
+
+def _load_manifest_training_recipe(*, runtime_dir: Path, raw_path: object) -> JsonDict:
+    manifest_path = _resolve_runtime_manifest_path(runtime_dir=runtime_dir, raw_path=raw_path)
+    if manifest_path is None:
         return {}
     try:
-        with Path(manifest_path).open("r", encoding="utf-8") as handle:
+        with manifest_path.open("r", encoding="utf-8") as handle:
             manifest = json.load(handle)
     except (OSError, TypeError, ValueError, json.JSONDecodeError):
         return {}
@@ -422,6 +438,29 @@ def _load_incumbent_training_recipe(*, runtime_dir: Path, registry_current: Json
     recipe["risk_adjusted_label"] = bool(manifest.get("risk_adjusted_label", False))
     recipe["risk_adjusted_epsilon"] = manifest.get("risk_adjusted_epsilon", 0.005)
     recipe["industry_neutral_label"] = bool(manifest.get("industry_neutral_label", True))
+    return recipe
+
+
+def _load_incumbent_training_recipe(*, runtime_dir: Path, registry_current: JsonDict) -> JsonDict:
+    metadata = _as_dict(registry_current.get("metadata"))
+    recipe = _load_manifest_training_recipe(
+        runtime_dir=runtime_dir,
+        raw_path=metadata.get("manifest_path"),
+    )
+    if not recipe:
+        return {}
+    manifest_paths_by_trader = _as_dict(metadata.get("manifest_path_by_trader"))
+    ranker_overrides_by_trader: JsonDict = {}
+    for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
+        trader_key = str(trader_type)
+        trader_recipe = _load_manifest_training_recipe(
+            runtime_dir=runtime_dir,
+            raw_path=manifest_paths_by_trader.get(trader_key) or metadata.get("manifest_path"),
+        )
+        resolved = _as_dict(trader_recipe.get("resolved_lgbm_ranker_params"))
+        requested = _as_dict(trader_recipe.get("lgbm_ranker_overrides"))
+        ranker_overrides_by_trader[trader_key] = resolved or requested
+    recipe["lgbm_ranker_overrides_by_trader"] = ranker_overrides_by_trader
     return recipe
 
 
@@ -607,6 +646,7 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
             "deployment_refit_all_mature_splits": True,
         }
         explicit_recipe = task.metadata.get("lgbm_recipe")
+        has_explicit_recipe = isinstance(explicit_recipe, dict)
         if isinstance(explicit_recipe, dict):
             _apply_lgbm_recipe_overrides(candidate_recipe, explicit_recipe)
         recipe_deviation = _formal_lgbm_recipe_deviation(candidate_recipe)
@@ -668,6 +708,23 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
                     prequential_oos_evidence.get("maturity_partitioning") or ""
                 ) != "per_trader_v1":
                     prequential_oos_evidence = {}
+                if prequential_oos_evidence:
+                    evidence_candidate_recipe = _as_dict(
+                        prequential_oos_evidence.get("candidate_recipe")
+                    )
+                    _apply_lgbm_recipe_overrides(
+                        candidate_recipe,
+                        evidence_candidate_recipe,
+                    )
+                    evidence_recipe_deviation = _formal_lgbm_recipe_deviation(candidate_recipe)
+                    if evidence_recipe_deviation:
+                        task.error_message = evidence_recipe_deviation
+                        task.max_retries = 0
+                        return False
+                elif not has_explicit_recipe:
+                    candidate_recipe["lgbm_ranker_overrides_by_trader"] = _as_dict(
+                        incumbent_recipe.get("lgbm_ranker_overrides_by_trader")
+                    )
                 incumbent_window = _int_metadata_or_default(
                     incumbent_recipe.get("train_window_months"),
                     int(STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS),

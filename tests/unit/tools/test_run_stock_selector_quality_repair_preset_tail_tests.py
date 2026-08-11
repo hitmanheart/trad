@@ -276,12 +276,22 @@ def test_run_stock_selector_quality_repair_applies_research_only_trader_label_do
     monkeypatch,
 ) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
+    from tools.stock_selector_quality_repair_presets import (
+        RESEARCH_ONLY_TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS,
+        TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS,
+    )
+
+    experiment_code = "selector_opportunistic_style_horizon_weighting_v1"
+    assert experiment_code not in TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS
+    assert RESEARCH_ONLY_TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS[experiment_code][
+        "sample_time_decay_half_life_days"
+    ] == 42
 
     out, captured = _run_research_only_label_domain_preset_case(
         repair_tool,
         tmp_path,
         monkeypatch,
-        experiment_code="selector_opportunistic_style_horizon_weighting_v1",
+        experiment_code=experiment_code,
         paired_control_run_id="pair_demo_research_o_001",
         baseline_trader_types=("opportunistic",),
         training_profile_id="profile_demo__research_only_trader_label_domain",
@@ -291,6 +301,7 @@ def test_run_stock_selector_quality_repair_applies_research_only_trader_label_do
     opportunistic_overrides = _as_object_dict(overrides["opportunistic"])
     assert list(overrides.keys()) == ["opportunistic"]
     assert opportunistic_overrides["label_family"] == "opportunistic_style_horizon_weighting_v1"
+    assert captured["sample_time_decay_half_life_days"] == 42
     assert captured["allow_experimental_research_label_families"] is True
     assert out["inputs"]["retrain_research_trader_label_domain_experiment"] == (
         "selector_opportunistic_style_horizon_weighting_v1"

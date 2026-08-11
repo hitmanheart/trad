@@ -404,17 +404,6 @@ TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
             "验证是否能避免上一轮把 20d/60d 更差股票推到 top10。"
         ),
     ),
-    "selector_opportunistic_style_horizon_weighting_v1": _build_trader_label_domain_experiment_preset(
-        paired_control_role="opportunistic_label_only_delta",
-        trader_type="opportunistic",
-        trader_overrides={"label_family": "opportunistic_style_horizon_weighting_v1"},
-        sample_time_decay_half_life_days=84,
-        experiment_note=(
-            "Selector-Hyp-O3: opportunistic 改用 style_horizon_weighting 多周期标签，"
-            "把 5d/10d/20d/60d 风格权重收益、20d/60d 回撤惩罚和终点大亏约束接进正式 preset；"
-            "已有 research-only paired control 强正向证据，可作为生产候选证据，但仍需人工显式 adopt。"
-        ),
-    ),
     "selector_stable_compounding_consistency_v1": _build_trader_label_domain_experiment_preset(
         paired_control_role="stable_label_only_delta",
         trader_type="stable",
@@ -551,22 +540,18 @@ RESEARCH_ONLY_TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] 
         paired_control_role="opportunistic_label_only_delta",
         trader_type="opportunistic",
         trader_overrides={"label_family": "opportunistic_style_horizon_weighting_v1"},
-        sample_time_decay_half_life_days=84,
+        sample_time_decay_half_life_days=42,
         experiment_note=(
             "Research-Only Selector-Hyp-O3: opportunistic 改用 style_horizon_weighting 多周期标签，"
             "把 5d/10d/20d/60d 风格权重收益、20d/60d 回撤惩罚和终点大亏约束接进研究态 paired control；"
-            "当前只允许研究，不允许正式 adopt 或 registry 变更。"
+            "数据窗口、42d 衰减、特征和训练参数保持当前正式口径；只允许研究，不允许正式 adopt 或 registry 变更。"
         ),
         allow_experimental_research_label_families=True,
         evidence_strength="research_only",
     ),
 }
 _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS: dict[str, str] = {
-    "opportunistic": "selector_opportunistic_style_horizon_weighting_v1",
     "explorer": "selector_explorer_repair_horizon_confirmation_v1",
-}
-_TRADER_RESEARCH_LABEL_DOMAIN_PRIORITY_PRESETS: dict[str, str] = {
-    "opportunistic": "selector_opportunistic_style_horizon_weighting_v1",
 }
 PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES: set[str] = {
     str(item.get("paired_control_role") or "").strip()

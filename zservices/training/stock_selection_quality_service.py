@@ -735,7 +735,8 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
     unified_root: Path | None = None,
     as_of_date: str | None = None,
     selector_version_id: str | None = None,
-    mature_horizon_days_by_trader: Mapping[str, int] | None = None,
+    mature_horizon_days_by_trader: Mapping[str, int],
+    expected_label_versions_by_trader: Mapping[str, str],
     trader_types: Collection[str] | None = None,
     recent_mature_signal_days: int = 20,
     topk: int = 10,
@@ -761,6 +762,30 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
         raise ValueError("no_stock_daily_snapshots")
     day_to_index = {day: idx for idx, day in enumerate(trading_days)}
     target_selector_version = str(selector_version_id or "").strip()
+    mature_horizons = {
+        str(trader or "").strip().lower(): _safe_int(days, default=0)
+        for trader, days in dict(mature_horizon_days_by_trader).items()
+        if str(trader or "").strip()
+    }
+    expected_label_versions = {
+        str(trader or "").strip().lower(): str(label_version or "").strip()
+        for trader, label_version in dict(expected_label_versions_by_trader).items()
+        if str(trader or "").strip() and str(label_version or "").strip()
+    }
+    requested_traders = {
+        str(trader or "").strip().lower()
+        for trader in (trader_types or ())
+        if str(trader or "").strip()
+    }
+    required_lineage_traders = set(requested_traders or mature_horizons)
+    if not required_lineage_traders:
+        raise ValueError("frozen_selector_snapshot_maturity_lineage_missing")
+    missing_horizons = sorted(required_lineage_traders - set(mature_horizons))
+    missing_labels = sorted(required_lineage_traders - set(expected_label_versions))
+    if missing_horizons or missing_labels:
+        raise ValueError(
+            f"frozen_selector_snapshot_maturity_lineage_incomplete:missing_horizons={missing_horizons}:missing_labels={missing_labels}"
+        )
     parsed_rows: list[tuple[str, int, JsonDict]] = []
     observed_selector_versions: set[str] = set()
     observed_feature_sets: set[str] = set()
@@ -786,7 +811,20 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
                 f"frozen_selector_snapshot_version_mismatch:expected={target_selector_version}:actual={version}:path={path.as_posix()}"
             )
         observed_selector_versions.add(version)
-        for trader_payload_raw in _dict_or_empty(payload.get("stock_selection_by_trader")).values():
+        stock_selection_by_trader = _dict_or_empty(payload.get("stock_selection_by_trader"))
+        for trader in sorted(required_lineage_traders):
+            trader_payload = _dict_or_empty(stock_selection_by_trader.get(trader))
+            diagnostics = _dict_or_empty(trader_payload.get("diagnostics"))
+            actual_label_version = str(diagnostics.get("label_version") or "").strip()
+            if not actual_label_version:
+                raise ValueError(f"frozen_selector_snapshot_label_version_missing:path={path.as_posix()}:trader={trader}")
+            expected_label_version = expected_label_versions[trader]
+            if actual_label_version != expected_label_version:
+                raise ValueError(
+                    "frozen_selector_snapshot_label_version_mismatch:"
+                    f"path={path.as_posix()}:trader={trader}:expected={expected_label_version}:actual={actual_label_version}"
+                )
+        for trader_payload_raw in stock_selection_by_trader.values():
             trader_payload = _dict_or_empty(trader_payload_raw)
             diagnostics = _dict_or_empty(trader_payload.get("diagnostics"))
             feature_set = str(diagnostics.get("feature_set_version") or "").strip()
@@ -809,16 +847,6 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
     # Keep the CLI contract: zero means do not truncate the mature history.
     # Preserve the old defensive behavior for invalid negative values.
     requested_days = max(1, requested_days_raw)
-    mature_horizons = {
-        str(trader or "").strip().lower(): _safe_int(days, default=0)
-        for trader, days in dict(mature_horizon_days_by_trader or {}).items()
-        if str(trader or "").strip()
-    }
-    requested_traders = {
-        str(trader or "").strip().lower()
-        for trader in (trader_types or ())
-        if str(trader or "").strip()
-    }
     rows_by_trader: dict[str, list[tuple[str, int, list[tuple[str, float]]]]] = {}
     for iso_date, index, payload in parsed_rows:
         for trader_raw in _dict_or_empty(payload.get("stock_selection_by_trader")).keys():
@@ -940,7 +968,7 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
                 "rank_ic_unavailable_reason": "frozen_selector_snapshot_does_not_retain_full_ranked_candidate_universe",
                 "candidate_pool_excess_unavailable_reason": "frozen_selector_snapshot_does_not_retain_full_ranked_candidate_universe",
                 "topk_horizons_unavailable": unavailable_horizons,
-                "primary_label_horizon_days": int(maturity_horizon),
+                "label_maturity_horizon_days": int(maturity_horizon),
                 "topk_return_semantics": "next_open_to_horizon_open_net_cost_v1",
                 "topk_drawdown_semantics": "entry_to_exit_intraday_max_drawdown_v1",
                 "mature_window": dict(window_by_trader.get(trader) or {}),

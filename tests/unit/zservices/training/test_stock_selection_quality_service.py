@@ -10,6 +10,7 @@ import json
 import pickle
 
 import numpy as np
+import pytest
 
 from zservices.training.stock_selection_quality_service import (
     build_stock_selection_quality_snapshot_from_candidate_history,
@@ -370,6 +371,7 @@ def test_frozen_selector_snapshot_quality_is_topk_only_and_keeps_lineage(tmp_pat
                             "diagnostics": {
                                 "feature_set_version": "feature_set_demo",
                                 "training_profile_id": "profile_demo",
+                                "label_version": "label_demo_stable_h5",
                             },
                         },
                         "trend": {
@@ -378,6 +380,7 @@ def test_frozen_selector_snapshot_quality_is_topk_only_and_keeps_lineage(tmp_pat
                             "diagnostics": {
                                 "feature_set_version": "feature_set_demo",
                                 "training_profile_id": "profile_demo",
+                                "label_version": "label_demo_trend_h5",
                             },
                         },
                     },
@@ -391,6 +394,7 @@ def test_frozen_selector_snapshot_quality_is_topk_only_and_keeps_lineage(tmp_pat
         unified_root=tmp_path / "trad_data" / "unified",
         selector_version_id="lgbm_ranker__frozen_demo",
         mature_horizon_days_by_trader={"stable": 5, "trend": 5},
+        expected_label_versions_by_trader={"stable": "label_demo_stable_h5", "trend": "label_demo_trend_h5"},
         trader_types=["stable"],
         recent_mature_signal_days=2,
         topk=1,
@@ -407,6 +411,33 @@ def test_frozen_selector_snapshot_quality_is_topk_only_and_keeps_lineage(tmp_pat
     assert payload["metadata"]["stock_selector_version_id"] == "lgbm_ranker__frozen_demo"
     assert payload["metadata"]["frozen_snapshot_file_count"] == 3
     assert payload["metadata"]["recent_mature_window_by_trader"]["stable"]["mature_signal_days"] == 2
+    assert stable["diagnostics"]["label_maturity_horizon_days"] == 5
+
+    mismatched_path = root / "2026-01-05_stock_selection_by_trader.json"
+    mismatched_payload = json.loads(mismatched_path.read_text(encoding="utf-8"))
+    mismatched_payload["stock_selection_by_trader"]["stable"]["diagnostics"]["label_version"] = "label_other_h5"
+    mismatched_path.write_text(json.dumps(mismatched_payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="frozen_selector_snapshot_label_version_mismatch"):
+        build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
+            snapshot_root=root,
+            unified_root=tmp_path / "trad_data" / "unified",
+            selector_version_id="lgbm_ranker__frozen_demo",
+            mature_horizon_days_by_trader={"stable": 5},
+            expected_label_versions_by_trader={"stable": "label_demo_stable_h5"},
+            trader_types=["stable"],
+        )
+
+    del mismatched_payload["stock_selection_by_trader"]["stable"]["diagnostics"]["label_version"]
+    mismatched_path.write_text(json.dumps(mismatched_payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="frozen_selector_snapshot_label_version_missing"):
+        build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
+            snapshot_root=root,
+            unified_root=tmp_path / "trad_data" / "unified",
+            selector_version_id="lgbm_ranker__frozen_demo",
+            mature_horizon_days_by_trader={"stable": 5},
+            expected_label_versions_by_trader={"stable": "label_demo_stable_h5"},
+            trader_types=["stable"],
+        )
 
 
 def test_frozen_selector_snapshot_quality_zero_uses_all_mature_days(tmp_path) -> None:
@@ -438,6 +469,7 @@ def test_frozen_selector_snapshot_quality_zero_uses_all_mature_days(tmp_path) ->
                             "diagnostics": {
                                 "feature_set_version": "feature_set_demo",
                                 "training_profile_id": "profile_demo",
+                                "label_version": "label_demo_stable_h5",
                             },
                         }
                     },
@@ -451,6 +483,7 @@ def test_frozen_selector_snapshot_quality_zero_uses_all_mature_days(tmp_path) ->
         unified_root=tmp_path / "trad_data" / "unified",
         selector_version_id="lgbm_ranker__frozen_demo",
         mature_horizon_days_by_trader={"stable": 5},
+        expected_label_versions_by_trader={"stable": "label_demo_stable_h5"},
         recent_mature_signal_days=0,
         topk=1,
     )

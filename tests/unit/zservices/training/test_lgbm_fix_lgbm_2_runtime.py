@@ -760,6 +760,7 @@ def test_prequential_weekly_oos_keeps_one_formal_training_window(tmp_path) -> No
     assert evidence["schema_version"] == "stock_selector_prequential_oos_v4_trader_horizon_topk20"
     assert evidence["promotion_topk"] == 20
     first_fold = _require_dict(evidence["folds"][0])
+    assert first_fold["embargo_trading_days"] == 11
     candidate_ranges = _require_dict(first_fold["candidate_exact_split_date_ranges"])
     incumbent_ranges = _require_dict(first_fold["incumbent_exact_split_date_ranges"])
     assert candidate_ranges["train"] == incumbent_ranges["train"]
@@ -1562,20 +1563,30 @@ def test_train_lgbm_runtime_accepts_research_ranker_overrides(tmp_path, monkeypa
             "min_child_samples": 15,
             "feature_fraction": 0.7,
         },
+        lgbm_ranker_overrides_by_trader={
+            "stable": {"min_child_samples": 100},
+        },
     )
 
     assert res["success"] is True
     assert _PickleableDummyRanker.last_init_kwargs["learning_rate"] == 0.03
     assert _PickleableDummyRanker.last_init_kwargs["num_leaves"] == 31
     assert _PickleableDummyRanker.last_init_kwargs["max_depth"] == 7
-    assert _PickleableDummyRanker.last_init_kwargs["min_child_samples"] == 15
+    assert _PickleableDummyRanker.last_init_kwargs["min_child_samples"] == 100
     assert _PickleableDummyRanker.last_init_kwargs["colsample_bytree"] == 0.7
     parameter_snapshot = _require_dict(res["training_parameter_snapshot"])
     ranker_overrides = _require_dict(parameter_snapshot["lgbm_ranker_overrides"])
     assert ranker_overrides["feature_fraction"] == 0.7
+    resolved_by_trader = _require_dict(
+        parameter_snapshot["resolved_lgbm_ranker_params_by_trader"]
+    )
+    stable_params = _require_dict(resolved_by_trader["stable"])
+    assert stable_params["learning_rate"] == 0.03
+    assert stable_params["min_child_samples"] == 100
     manifest = json.loads(Path(str(res["manifest_path"])).read_text(encoding="utf-8"))
     assert manifest["training_parameter_snapshot"]["lgbm_ranker_overrides"]["feature_fraction"] == 0.7
     assert manifest["training_parameter_snapshot"]["lgbm_ranker_overrides"]["num_leaves"] == 31
+    assert manifest["training_parameter_snapshot"]["resolved_lgbm_ranker_params_by_trader"]["stable"]["min_child_samples"] == 100
     assert manifest["feature_scope_by_trader"]["stable"] == "stable_v11_1_structure_plus_market_heat_no_energy_v1"
 
 
@@ -1673,7 +1684,15 @@ def test_train_lgbm_runtime_persists_label_spec_overrides_by_trader(tmp_path, mo
     assert manifest["training_parameter_snapshot"]["label_spec_overrides_by_trader"]["stable"]["label_family"] == "raw_return_v1"
 
 
-def test_train_lgbm_runtime_blocks_research_only_multi_horizon_label_by_default(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize(
+    "label_family",
+    ["style_horizon_weighting_v1", "opportunistic_style_horizon_weighting_v1"],
+)
+def test_train_lgbm_runtime_blocks_research_only_multi_horizon_label_by_default(
+    tmp_path,
+    monkeypatch,
+    label_family: str,
+) -> None:
     import share.contracts.stock_selection_feature_supply_registry as feature_reg
     import zservices.training.lgbm_training_runtime as runtime_mod
 
@@ -1700,7 +1719,7 @@ def test_train_lgbm_runtime_blocks_research_only_multi_horizon_label_by_default(
         trader_types=["opportunistic"],
         label_spec_overrides_by_trader={
             "opportunistic": {
-                "label_family": "style_horizon_weighting_v1",
+                "label_family": label_family,
             }
         },
     )
@@ -1708,14 +1727,14 @@ def test_train_lgbm_runtime_blocks_research_only_multi_horizon_label_by_default(
     assert res["success"] is False
     assert res["error"] == (
         "research_only_multi_horizon_label_family_blocked:"
-        "opportunistic:style_horizon_weighting_v1"
+        f"opportunistic:{label_family}"
     )
     assert res["blocked_trader_type"] == "opportunistic"
-    assert res["blocked_label_family"] == "style_horizon_weighting_v1"
+    assert res["blocked_label_family"] == label_family
     assert res["allow_experimental_research_label_families"] is False
 
 
-def test_train_lgbm_runtime_allows_formal_multi_horizon_label_by_default(
+def test_train_lgbm_runtime_allows_research_multi_horizon_label_with_explicit_flag(
     tmp_path,
     monkeypatch,
 ) -> None:
@@ -1826,6 +1845,7 @@ def test_train_lgbm_runtime_allows_formal_multi_horizon_label_by_default(
         job_id="demo_job_multi_horizon_allowed",
         trader_types=["opportunistic"],
         market_state_weight_enabled=False,
+        allow_experimental_research_label_families=True,
         label_spec_overrides_by_trader={
             "opportunistic": {
                 "label_family": "opportunistic_style_horizon_weighting_v1",
@@ -1834,9 +1854,9 @@ def test_train_lgbm_runtime_allows_formal_multi_horizon_label_by_default(
     )
 
     assert res["success"] is True
-    assert captured_cfg["allow_experimental_multi_horizon_label"] is False
+    assert captured_cfg["allow_experimental_multi_horizon_label"] is True
     assert captured_cfg["label_family"] == "opportunistic_style_horizon_weighting_v1"
-    assert _require_dict(res["training_parameter_snapshot"])["allow_experimental_research_label_families"] is False
+    assert _require_dict(res["training_parameter_snapshot"])["allow_experimental_research_label_families"] is True
 
 
 def test_train_lgbm_runtime_allows_formal_stable_multi_horizon_label_by_default(

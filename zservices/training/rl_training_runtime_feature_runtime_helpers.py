@@ -223,7 +223,7 @@ def _initialize_market_env_feature_runtime(
         except _RL_RUNTIME_FEATURE_DIAGNOSTIC_EXCEPTIONS:
             market_env_probe_feature_names = []
         market_env_probe_features["feature_names"] = list(market_env_probe_feature_names)
-    meta["market_env_model_version_id"] = ""
+    meta["market_env_model_version_id"] = str(meta.get("market_env_model_version_id") or "").strip()
     meta["market_env_daily_facts_path"] = ""
     meta["market_env_daily_facts_trade_date_max"] = ""
     meta["market_env_feature_profile"] = ""

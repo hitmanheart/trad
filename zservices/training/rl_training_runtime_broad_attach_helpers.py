@@ -76,6 +76,7 @@ class _BuildMarketEnvPreflightSummaryFn(Protocol):
         symbol_map: dict[str, pd.DataFrame],
         index_symbol: str,
         lookback_days: int,
+        model_version_id: str | None = None,
     ) -> Mapping[str, object]: ...
 
 
@@ -88,6 +89,7 @@ class _BuildMarketEnvFeatureFrameForSymbolMapFn(Protocol):
         market_env_service: object,
         index_symbol: str,
         lookback_days: int,
+        market_env_model_version_id: str = "",
         enable_market_env_raw_facts: bool,
         enable_market_env_raw_breadth: bool,
     ) -> tuple[pd.DataFrame, Mapping[str, object]]: ...
@@ -158,6 +160,7 @@ def attach_broad_feature_layers(
     market_env_data_manager: object | None,
     market_env_index_symbol: str,
     market_env_lookback_days: int,
+    market_env_model_version_id: str,
     enable_market_env_raw_facts: bool,
     enable_market_env_raw_breadth: bool,
     market_env_probe_feature_names: list[str],
@@ -273,6 +276,7 @@ def attach_broad_feature_layers(
                 symbol_map=broad_map,
                 index_symbol=str(market_env_index_symbol),
                 lookback_days=int(market_env_lookback_days),
+                model_version_id=str(market_env_model_version_id),
             )
             market_env_bucket = _json_bucket(meta, "market_env_features")
             market_env_bucket["preflight"] = dict(market_env_preflight)
@@ -287,6 +291,7 @@ def attach_broad_feature_layers(
                 market_env_service=market_env_service,
                 index_symbol=str(market_env_index_symbol),
                 lookback_days=int(market_env_lookback_days),
+                market_env_model_version_id=str(market_env_model_version_id),
                 enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
                 enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
             )

@@ -92,6 +92,7 @@ class _ResolveFineMarketEnvFeatureFrameFn(Protocol):
         market_env_service: object,
         market_env_index_symbol: str,
         market_env_lookback_days: int,
+        market_env_model_version_id: str = "",
         enable_market_env_raw_facts: bool,
         enable_market_env_raw_breadth: bool,
     ) -> tuple[pd.DataFrame | None, Mapping[str, object]]: ...
@@ -155,6 +156,7 @@ def attach_fine_feature_layers(
     market_env_data_manager: object | None,
     market_env_index_symbol: str,
     market_env_lookback_days: int,
+    market_env_model_version_id: str,
     market_env_feature_frame: pd.DataFrame | None,
     enable_market_env_raw_facts: bool,
     enable_market_env_raw_breadth: bool,
@@ -217,6 +219,7 @@ def attach_fine_feature_layers(
                 market_env_service=market_env_service,
                 market_env_index_symbol=str(market_env_index_symbol),
                 market_env_lookback_days=int(market_env_lookback_days),
+                market_env_model_version_id=str(market_env_model_version_id),
                 enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
                 enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
             )

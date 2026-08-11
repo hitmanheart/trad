@@ -151,6 +151,70 @@ def test_official_order_replay_matches_named_seat_t1_open_execution(
     )
 
 
+def test_named_seat_execution_records_suspended_missing_bar_as_rejected_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pandas as pd
+
+    from zservices.trading.named_seat_order_execution import execute_named_seat_orders_at_open
+
+    class _DataManager:
+        def get_stock_data(self, *args: object, **kwargs: object) -> pd.DataFrame:
+            return pd.DataFrame(
+                {
+                    "open": [30.0],
+                    "high": [31.0],
+                    "low": [29.0],
+                    "close": [30.0],
+                    "volume": [100000.0],
+                    "pre_close": [29.0],
+                },
+                index=pd.to_datetime(["2026-01-05"]),
+            )
+
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.get_local_unified_data_manager",
+        lambda: _DataManager(),
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.load_stk_limit_snapshot",
+        lambda _day: {"603580.SH": {"up_limit": 33.0, "down_limit": 27.0}},
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.load_suspend_snapshot",
+        lambda _day: {"603580.SH"},
+    )
+
+    result = execute_named_seat_orders_at_open(
+        prior_snapshot={
+            "as_of_date": "2026-01-05",
+            "seat_cash_by_id": {"opportunistic": 50000.0},
+            "positions": {},
+        },
+        orders=[
+            {
+                "symbol": "603580.SH",
+                "action": "buy",
+                "quantity": 100.0,
+                "price": 30.0,
+                "owner_trader": "opportunistic",
+                "seat_id": "opportunistic",
+            }
+        ],
+        plan_date="2026-01-05",
+        execution_date="2026-01-06",
+        commission=0.00012,
+        slippage=0.0002,
+    )
+
+    orders = _require_json_rows(result["orders"])
+    assert result["fills"] == []
+    assert len(orders) == 1
+    assert orders[0]["status"] == "REJECTED"
+    assert orders[0]["tags"]["rejection_reason"] == "Stock is suspended"
+    assert result["account_state"]["seat_cash_by_id"]["opportunistic"] == pytest.approx(50000.0)
+
+
 def test_governed_plan_path_for_default_reads_governed_final(tmp_path: Path) -> None:
     from zservices.trading import trading_plan_offline_evaluation_service as svc
 
