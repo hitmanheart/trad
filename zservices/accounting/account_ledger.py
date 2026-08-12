@@ -26,6 +26,12 @@ AccountEventType = Literal["deposit", "withdraw", "fill", "execution_receipt"]
 JsonDict = dict[str, object]
 
 
+def _parse_number(value: object) -> float:
+    if isinstance(value, (str, int, float)):
+        return float(value)
+    raise TypeError("value is not numeric")
+
+
 @dataclass(frozen=True)
 class AccountLedgerPaths:
     """SSOT paths for account ledger/snapshots."""
@@ -181,11 +187,12 @@ class AccountLedger:
             if "amount" not in payload:
                 raise ValueError("payload.amount is required for deposit/withdraw")
             try:
-                payload_out["amount"] = float(payload.get("amount") or 0.0)
+                amount = _parse_number(payload.get("amount") or 0.0)
             except (TypeError, ValueError, OverflowError) as exc:
                 raise ValueError("payload.amount must be a number") from exc
-            if not math.isfinite(float(payload_out["amount"])) or float(payload_out["amount"]) <= 0.0:
+            if not math.isfinite(amount) or amount <= 0.0:
                 raise ValueError("payload.amount must be finite and > 0")
+            payload_out["amount"] = amount
 
         if typ == "fill":
             for k in ("symbol", "side", "quantity", "price"):
@@ -214,11 +221,12 @@ class AccountLedger:
             # to fail-fast (no snapshot) to avoid fake cash.
             if "fees_total" in payload and payload.get("fees_total") is not None:
                 try:
-                    payload_out["fees_total"] = float(payload.get("fees_total") or 0.0)
+                    fees_total = _parse_number(payload.get("fees_total") or 0.0)
                 except (TypeError, ValueError, OverflowError) as exc:
                     raise ValueError("payload.fees_total must be a number") from exc
-                if not math.isfinite(float(payload_out["fees_total"])) or float(payload_out["fees_total"]) < 0.0:
+                if not math.isfinite(fees_total) or fees_total < 0.0:
                     raise ValueError("payload.fees_total must be finite and >= 0")
+                payload_out["fees_total"] = fees_total
 
             # Phase A seat fields (optional during compatibility period).
             owner_trader = str(payload.get("owner_trader") or "").strip()
@@ -269,10 +277,10 @@ class AccountLedger:
             if payload_out["source_scope"] != "official_team_plan":
                 raise ValueError("execution_receipt source_scope must be official_team_plan")
             for key in ("order_count", "fill_count", "rejected_count"):
-                value = payload.get(key)
-                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                count_value = payload.get(key)
+                if isinstance(count_value, bool) or not isinstance(count_value, int) or count_value < 0:
                     raise ValueError(f"payload.{key} must be a non-negative integer")
-                payload_out[key] = value
+                payload_out[key] = count_value
 
         return normalized
 

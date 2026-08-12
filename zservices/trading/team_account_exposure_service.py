@@ -65,25 +65,7 @@ class TeamAccountExposurePaths:
 
 
 def _resolve_paths_from_account_config(account_config: object | None) -> TeamAccountExposurePaths:
-    if not isinstance(account_config, dict):
-        return TeamAccountExposurePaths.default()
-    seat_ledger_meta = _safe_dict(account_config.get("seat_ledger"))
-    raw_path = str(seat_ledger_meta.get("path") or "").strip()
-    if not raw_path:
-        return TeamAccountExposurePaths.default()
-    try:
-        seat_ledger_path = Path(raw_path)
-    except (TypeError, ValueError, OSError):
-        return TeamAccountExposurePaths.default()
-
-    normalized_parts = {str(part).replace("\\", "/") for part in seat_ledger_path.parts}
-    if "runtime_data" in normalized_parts and "accounting" in normalized_parts:
-        return TeamAccountExposurePaths.default()
-
-    parent = seat_ledger_path.parent
-    if parent.name == "seat_ledger_history":
-        return TeamAccountExposurePaths(base_dir=parent.parent)
-    return TeamAccountExposurePaths(base_dir=parent)
+    return TeamAccountExposurePaths.default()
 
 
 def _is_isolated_research_account(account_config: object | None) -> bool:
@@ -130,15 +112,10 @@ def _normalize_yyyymmdd(value: str | None) -> str | None:
     return None
 
 
-def _load_seat_ledger(account_config: object) -> tuple[JsonDict, str | None]:
+def _load_account_seats(account_config: object) -> JsonDict:
     if not isinstance(account_config, dict):
-        return {}, None
-    seat_ledger_meta = _safe_dict(account_config.get("seat_ledger"))
-    raw_path = str(seat_ledger_meta.get("path") or "").strip()
-    if not raw_path:
-        return {}, None
-    payload = _read_json_dict(Path(raw_path))
-    return (dict(payload) if isinstance(payload, dict) else {}), raw_path
+        return {}
+    return _safe_dict(account_config.get("seats"))
 
 
 def _collect_used_symbols(
@@ -201,10 +178,15 @@ def _load_theme_membership_snapshot(*, as_of_yyyymmdd: str) -> tuple[pd.DataFram
 
 def _build_same_symbol_exposure(
     *,
-    seat_ledger: Mapping[str, object],
+    account_seats: Mapping[str, object],
     signals_list: Sequence[Mapping[str, object]] | None,
 ) -> JsonDict:
-    symbol_ownership = _safe_dict(seat_ledger.get("symbol_ownership"))
+    symbol_ownership: dict[str, JsonDict] = {}
+    for seat_id, raw_seat in account_seats.items():
+        positions = _safe_dict(_safe_dict(raw_seat).get("positions"))
+        for symbol, raw_position in positions.items():
+            owner_map = symbol_ownership.setdefault(str(symbol), {})
+            owner_map[str(seat_id)] = _safe_dict(raw_position)
     by_symbol: JsonDict = {}
     multi_seat_symbols: list[str] = []
     for symbol, owner_map_raw in symbol_ownership.items():
@@ -328,14 +310,14 @@ def build_team_account_exposure_snapshot(
     signals_list: Sequence[Mapping[str, object]] | None,
 ) -> JsonDict:
     as_of_yyyymmdd = _normalize_yyyymmdd(str(as_of_date)) or str(as_of_date).replace("-", "")
-    seat_ledger, seat_ledger_path = _load_seat_ledger(account_config)
+    account_seats = _load_account_seats(account_config)
     current_symbols, signal_symbols, used_symbols = _collect_used_symbols(account_config, signals_list)
 
     account_source = None
     if isinstance(account_config, dict):
         account_source = str(account_config.get("source") or "").strip() or None
 
-    same_symbol = _build_same_symbol_exposure(seat_ledger=seat_ledger, signals_list=signals_list)
+    same_symbol = _build_same_symbol_exposure(account_seats=account_seats, signals_list=signals_list)
 
     stock_basic_df, stock_basic_diag = _load_latest_stock_basic_snapshot(as_of_yyyymmdd=str(as_of_yyyymmdd))
     industry_map: dict[str, list[str]] = {}
@@ -382,7 +364,11 @@ def build_team_account_exposure_snapshot(
         "generated_at": _utc_now_iso(),
         "inputs": {
             "account_source": account_source,
-            "seat_ledger_path": seat_ledger_path,
+            "account_snapshot_path": str(
+                _safe_dict(account_config.get("account_snapshot")).get("path")
+                if isinstance(account_config, dict)
+                else ""
+            ) or None,
             "current_position_symbol_count": int(len(current_symbols)),
             "signal_symbol_count": int(len(signal_symbols)),
             "used_symbol_count": int(len(used_symbols)),

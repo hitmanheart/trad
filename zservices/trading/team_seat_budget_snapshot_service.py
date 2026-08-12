@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from zservices.accounting.seat_ledger_service import LEGACY_UNASSIGNED_SEAT
+from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
 
 JsonDict = dict[str, object]
 
@@ -38,25 +38,7 @@ class TeamSeatBudgetPaths:
 
 
 def _resolve_paths_from_account_config(account_config: object | None) -> TeamSeatBudgetPaths:
-    if not isinstance(account_config, Mapping):
-        return TeamSeatBudgetPaths.default()
-    seat_ledger_meta = _dict_at(account_config, "seat_ledger")
-    raw_path = str(seat_ledger_meta.get("path") or "").strip()
-    if not raw_path:
-        return TeamSeatBudgetPaths.default()
-    try:
-        seat_ledger_path = Path(raw_path)
-    except (TypeError, ValueError, OSError):
-        return TeamSeatBudgetPaths.default()
-
-    normalized_parts = {str(part).replace("\\", "/") for part in seat_ledger_path.parts}
-    if "runtime_data" in normalized_parts and "accounting" in normalized_parts:
-        return TeamSeatBudgetPaths.default()
-
-    parent = seat_ledger_path.parent
-    if parent.name == "seat_ledger_history":
-        return TeamSeatBudgetPaths(base_dir=parent.parent)
-    return TeamSeatBudgetPaths(base_dir=parent)
+    return TeamSeatBudgetPaths.default()
 
 
 def _is_isolated_research_account(account_config: object | None) -> bool:
@@ -135,15 +117,10 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def _load_seat_ledger(account_config: object) -> tuple[JsonDict, str | None]:
+def _load_account_seats(account_config: object) -> JsonDict:
     if not isinstance(account_config, Mapping):
-        return {}, None
-    seat_ledger_meta = _dict_at(account_config, "seat_ledger")
-    seat_ledger_path_raw = str(seat_ledger_meta.get("path") or "").strip()
-    if not seat_ledger_path_raw:
-        return {}, None
-    payload = _read_json_dict(Path(seat_ledger_path_raw))
-    return (dict(payload) if isinstance(payload, Mapping) else {}), seat_ledger_path_raw
+        return {}
+    return _dict_at(account_config, "seats")
 
 
 def _load_offline_eval_performance_evidence(
@@ -294,14 +271,14 @@ def _collect_signal_facts(
             continue
         owner = str(row.get("owner_trader") or row.get("seat_id") or "").strip()
         supporting = _as_list(row.get("supporting_traders"))
-        if owner and owner != LEGACY_UNASSIGNED_SEAT:
+        if owner in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
             owner_symbols_by_seat.setdefault(owner, []).append(symbol)
             owners_present.append(owner)
         if supporting:
             shared_symbols_all.append(symbol)
             for seat_id in supporting:
                 seat = str(seat_id or "").strip()
-                if seat and seat != LEGACY_UNASSIGNED_SEAT:
+                if seat in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
                     shared_symbols_by_seat.setdefault(seat, []).append(symbol)
     return (
         {k: sorted(list(dict.fromkeys(v))) for k, v in owner_symbols_by_seat.items()},
@@ -371,14 +348,13 @@ def build_team_seat_budget_snapshot(
     account_exposure: Mapping[str, object] | None = None,
     offline_eval_report_path: str | None = None,
 ) -> JsonDict:
-    seat_ledger, seat_ledger_path = _load_seat_ledger(account_config)
+    account_seats = _load_account_seats(account_config)
     owner_symbols_by_seat, shared_symbols_by_seat, owners_present, shared_symbols_all = _collect_signal_facts(signals_list)
     crowded_symbols, crowded_industry_symbols, crowded_theme_symbols = _extract_crowded_symbols(account_exposure)
     account_exposure_row = _as_dict(account_exposure)
 
-    ledger_seats = _dict_at(seat_ledger, "seats")
-    named_ledger_seats = [str(k) for k in ledger_seats.keys() if str(k) and str(k) != LEGACY_UNASSIGNED_SEAT]
-    named_traders = [str(x) for x in (trader_types or []) if str(x) and str(x) != LEGACY_UNASSIGNED_SEAT]
+    named_ledger_seats = [str(k) for k in account_seats if str(k) in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES]
+    named_traders = [str(x) for x in (trader_types or []) if str(x) in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES]
     seat_ids = sorted(list(dict.fromkeys(named_traders + named_ledger_seats + owners_present + list(shared_symbols_by_seat.keys()))))
 
     total_value = None
@@ -454,12 +430,7 @@ def build_team_seat_budget_snapshot(
 
     seat_summary = _dict_at(account_config, "seat_ownership_summary")
     legacy_unassigned_symbols = [str(x) for x in _as_list(seat_summary.get("legacy_unassigned_symbols")) if str(x)]
-    legacy_seat_row = _dict_at(ledger_seats, LEGACY_UNASSIGNED_SEAT)
-    legacy_unassigned_ledger_present = bool(
-        _to_float(legacy_seat_row.get("cash"), 0.0) > 0.0
-        or _to_float(legacy_seat_row.get("deployable_cash"), 0.0) > 0.0
-        or bool(_dict_at(legacy_seat_row, "positions"))
-    )
+    legacy_unassigned_ledger_present = False
 
     performance_report_path = str(offline_eval_report_path or "").strip() or None
     weights_payload_meta = _dict_at(weights_diag, "payload_meta")
@@ -489,7 +460,7 @@ def build_team_seat_budget_snapshot(
     shared_deployable_cash = 0.0
     total_reserved_cash = 0.0
     for seat_id in seat_ids:
-        seat_row = _dict_at(ledger_seats, str(seat_id))
+        seat_row = _dict_at(account_seats, str(seat_id))
         positions = _dict_at(seat_row, "positions")
         if not equal_seat_evaluation:
             total_reserved_cash += max(0.0, _to_float(seat_row.get("reserved_cash"), 0.0))
@@ -534,7 +505,7 @@ def build_team_seat_budget_snapshot(
     status_reason_counts: dict[str, int] = {}
     constraint_reason_counts: dict[str, int] = {}
     for seat_id in seat_ids:
-        seat_row = _dict_at(ledger_seats, str(seat_id))
+        seat_row = _dict_at(account_seats, str(seat_id))
         positions = _dict_at(seat_row, "positions")
         current_position_symbols = [str(x) for x in positions.keys() if str(x)]
         owned_symbols = owner_symbols_by_seat.get(str(seat_id), [])
@@ -681,9 +652,9 @@ def build_team_seat_budget_snapshot(
         key=lambda item: (-_to_int(item.get("seat_count"), 0), str(item.get("reason") or "")),
     )[:5]
     evidence_source_summary = {
-        "seat_ledger": {
-            "status": "ok" if seat_ledger_path else "missing",
-            "path": str(seat_ledger_path or "") or None,
+        "account_snapshot": {
+            "status": "ok" if account_seats else "missing",
+            "path": str(_dict_at(account_config, "account_snapshot").get("path") or "") or None,
             "seat_count": int(len(named_ledger_seats)),
         },
         "account_exposure": {
@@ -735,7 +706,7 @@ def build_team_seat_budget_snapshot(
             "owners_present": list(owners_present),
             "signal_count": int(len(signals_list or [])),
             "account_source": account_source,
-            "seat_ledger_path": seat_ledger_path,
+            "account_snapshot_path": str(_dict_at(account_config, "account_snapshot").get("path") or "") or None,
             "total_value": float(total_value) if total_value is not None else None,
             "available_cash": float(available_cash) if available_cash is not None else None,
             "shared_deployable_cash": float(shared_deployable_cash)

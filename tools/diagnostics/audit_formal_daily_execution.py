@@ -244,7 +244,6 @@ def audit(*, start_date: str, end_date: str, plan_root: Path, account_root: Path
         "forbidden_writes": {
             "account_events": False,
             "account_snapshot": False,
-            "seat_ledger": False,
             "plans_latest_history": False,
         },
     }

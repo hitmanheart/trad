@@ -662,7 +662,7 @@ def generate_paper_trading_last_report(
     - execution: svc.RealDailyBacktestEngine (T+1 open) -> PaperTradingVenue
     - valuation: close (stable default for UI metrics)
     - formal current cash/positions come from ``account_events.jsonl`` and its
-      derived ``account_snapshot_last.json``/``seat_ledger_last.json``;
+      derived ``account_snapshot_last.json`` with inline seat state;
       this report must never be read as a replacement for that chain.
     - this report never writes account events; formal fills are produced only by
       the single-day formal execution service.
@@ -867,7 +867,7 @@ def generate_paper_trading_last_report(
             universe_before_replay = _svc_helper("_dedup_keep_order")([s for s in uni_syms_before_replay if s])
 
             out["status"] = "ok"
-            out["purpose"] = "formal_account_epoch_initial_state"
+            out["purpose"] = "paper_replay_epoch_cold_start"
             out["window_start"] = str(days2[0])
             out["window_end"] = str(days2[-1])
             out["missing_days"] = list(missing_days_before_replay)

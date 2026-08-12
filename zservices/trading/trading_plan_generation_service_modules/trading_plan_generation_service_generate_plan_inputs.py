@@ -136,17 +136,16 @@ def build_plan_input_seat_state_snapshot(
         == "equal_seat"
     )
 
-    seat_ledger_meta = _dict_or_empty(account_config.get("seat_ledger"))
-    seat_ledger_path = str(seat_ledger_meta.get("path") or "").strip()
-    seat_ledger = _dict_or_empty(load_json(seat_ledger_path)) if seat_ledger_path else {}
-    ledger_seats = _dict_or_empty(seat_ledger.get("seats"))
+    account_seats = _dict_or_empty(account_config.get("seats"))
+    account_snapshot_meta = _dict_or_empty(account_config.get("account_snapshot"))
+    account_snapshot_path = str(account_snapshot_meta.get("path") or "").strip()
     evidence = _dict_or_empty(budget.get("evidence_source_summary"))
 
     seats_out: JsonDict = {}
     for seat_id, budget_row_raw in list(seats_budget.items()):
         budget_row = _dict_or_empty(budget_row_raw)
-        ledger_row = _dict_or_empty(ledger_seats.get(str(seat_id)))
-        positions = _dict_or_empty(ledger_row.get("positions"))
+        account_seat_row = _dict_or_empty(account_seats.get(str(seat_id)))
+        positions = _dict_or_empty(account_seat_row.get("positions"))
         perf = _dict_or_empty(budget_row.get("performance_evidence"))
 
         owner_trader = str(seat_id)
@@ -187,30 +186,25 @@ def build_plan_input_seat_state_snapshot(
         if approved_buying_power < 0.0:
             approved_buying_power = 0.0
         reserved_cash = _float_or_default(
-            ledger_row.get("reserved_cash"),
+            account_seat_row.get("reserved_cash"),
             _float_or_default(budget_row.get("reserved_cash"), 0.0),
         )
-        if ledger_row:
-            cash = _float_or_default(ledger_row.get("cash"), budget_deployable_cash)
+        if account_seat_row:
+            cash = _float_or_default(account_seat_row.get("cash"), budget_deployable_cash)
             if production_equal_seat_budget and budget_deployable_cash_limit >= 0.0:
                 deployable_cash = float(budget_deployable_cash_limit)
                 deployable_cash_source = "production_shared_cash_gap_allocation"
             else:
                 deployable_cash = _float_or_default(
-                    ledger_row.get("deployable_cash"),
+                    account_seat_row.get("deployable_cash"),
                     budget_deployable_cash,
                 )
-                deployable_cash_source = "seat_ledger.deployable_cash"
+                deployable_cash_source = "account_snapshot.seats.deployable_cash"
         else:
-            cash = _float_or_default(
-                budget_row.get("cash"),
-                _float_or_default(budget_row.get("deployable_cash"), approved_buying_power),
-            )
-            deployable_cash = _float_or_default(
-                budget_row.get("deployable_cash_limit_value"),
-                _float_or_default(budget_row.get("deployable_cash"), approved_buying_power),
-            )
-            deployable_cash_source = "seat_ledger_named_seat_missing_budget_limit_fallback"
+            cash = 0.0
+            deployable_cash = 0.0
+            approved_buying_power = 0.0
+            deployable_cash_source = "account_snapshot_named_seat_missing"
         approved_buying_power = float(max(0.0, approved_buying_power))
         production_seat_cap = _float_or_default(
             budget_row.get("reserved_cash_cap_value"),
@@ -225,15 +219,15 @@ def build_plan_input_seat_state_snapshot(
             )
         )
         constraints_applied = _list_or_empty(budget_row.get("constraints_applied"))
-        if not ledger_row:
+        if not account_seat_row:
             constraints_applied = list(
                 dict.fromkeys(
                     list(constraints_applied)
-                    + ["seat_ledger_named_seat_missing_budget_limit_fallback"]
+                    + ["account_snapshot_named_seat_missing"]
                 )
             )
         override_reason = str(budget_row.get("status_reason") or budget.get("reason") or "")
-        seat_ledger_evidence = _dict_or_empty(evidence.get("seat_ledger"))
+        account_snapshot_evidence = _dict_or_empty(evidence.get("account_snapshot"))
         account_exposure_evidence = _dict_or_empty(evidence.get("account_exposure"))
         performance_evidence = _dict_or_empty(evidence.get("performance_evidence"))
         risk_hard_limits_evidence = _dict_or_empty(evidence.get("risk_hard_limits"))
@@ -255,7 +249,7 @@ def build_plan_input_seat_state_snapshot(
             "override_reason": str(override_reason),
             "performance_evidence_status": str(perf.get("status") or "missing"),
             "evidence_source_summary": {
-                "seat_ledger_status": seat_ledger_evidence.get("status"),
+                "account_snapshot_status": account_snapshot_evidence.get("status"),
                 "account_exposure_status": account_exposure_evidence.get("status"),
                 "performance_evidence_status": performance_evidence.get("status"),
                 "risk_hard_limits_status": risk_hard_limits_evidence.get("status"),
@@ -291,20 +285,19 @@ def build_plan_input_seat_state_snapshot(
     if not seats_out:
         return None
 
-    seat_schema_version = _int_or_none(seat_ledger.get("schema_version"))
-    seat_ledger_version = f"seat_ledger_v{seat_schema_version}" if seat_schema_version is not None else None
+    account_snapshot_version = str(account_snapshot_meta.get("schema_version") or "").strip() or None
 
     return {
         "facts_only": True,
         "read_only": True,
         "as_of_date": str(as_of_date),
         "source_versions": {
-            "seat_ledger_version": seat_ledger_version,
+            "account_snapshot_version": account_snapshot_version,
             "exposure_version": str(exposure.get("exposure_version") or "") or None,
             "budget_version": str(budget.get("budget_version") or "") or None,
         },
         "artifacts": {
-            "seat_ledger_last_path": seat_ledger_path or None,
+            "account_snapshot_last_path": account_snapshot_path or None,
             "team_account_exposure_last_path": str(
                 _dict_or_empty(exposure.get("artifacts")).get("last_path") or ""
             ) or None,

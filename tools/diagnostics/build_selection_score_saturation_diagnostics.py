@@ -1368,22 +1368,6 @@ def _readonly_account_config_from_accounting(
             "current_portfolio_value": snapshot.get("current_portfolio_value"),
         }
 
-    seat_ledger_candidates = [
-        accounting_root / "seat_ledger_history" / f"{as_of_iso}_seat_ledger.json",
-        accounting_root / "seat_ledger_last.json",
-    ]
-    seat_ledger_path: Path | None = None
-    seat_ledger: dict[str, Any] | None = None
-    for path in seat_ledger_candidates:
-        payload = _try_read_json(path)
-        if not isinstance(payload, dict):
-            continue
-        if path.name == "seat_ledger_last.json" and str(payload.get("as_of_date") or "") != as_of_iso:
-            continue
-        seat_ledger_path = path
-        seat_ledger = payload
-        break
-
     account_config: dict[str, Any] = {
         "as_of_date": as_of_iso,
         "source": "readonly_ssot(runtime_data/accounting)",
@@ -1392,6 +1376,7 @@ def _readonly_account_config_from_accounting(
         "cash": float(cash or 0.0),
         "available_cash": float(cash or 0.0),
         "positions": _as_dict(positions),
+        "seats": _as_dict(snapshot.get("seats")),
         "risk_inputs": {
             "current_portfolio_value": float(snapshot.get("current_portfolio_value") or 0.0),
             "peak_portfolio_value": float(snapshot.get("peak_portfolio_value") or 0.0),
@@ -1399,19 +1384,10 @@ def _readonly_account_config_from_accounting(
             "intraday_peak_portfolio_value": float(snapshot.get("intraday_peak_portfolio_value") or 0.0),
         },
     }
-    seat_summary = seat_ledger.get("summary") if isinstance(seat_ledger, dict) else None
-    if isinstance(seat_summary, dict):
-        account_config["seat_ledger"] = {
-            "path": seat_ledger_path.as_posix() if seat_ledger_path is not None else "",
-            "summary": dict(seat_summary),
-        }
-        account_config["seat_ownership_summary"] = dict(seat_summary)
-
     return account_config, {
         "status": "ready",
         "source": "readonly_accounting_snapshot",
         "account_snapshot_path": snapshot_path.as_posix(),
-        "seat_ledger_path": seat_ledger_path.as_posix() if seat_ledger_path is not None else "",
         "as_of_date": as_of_iso,
         "total_value": float(total_value),
         "cash": float(cash or 0.0),

@@ -16,7 +16,6 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
-from zservices.accounting.seat_ledger_service import SeatLedgerPaths, SeatLedgerService
 from zservices.preflight.held_action_formal_candidate_evidence_service import (
     generate_held_action_formal_candidate_evidence,
 )
@@ -356,10 +355,7 @@ def build_isolated_account_snapshots_from_portfolio_history(
     cash_allocation_mode: str = "single_named_owner_full_cash_v1",
 ) -> JsonDict:
     snapshot_root.mkdir(parents=True, exist_ok=True)
-    accounting_root = snapshot_root.parent
-    seat_ledger_service = SeatLedgerService(paths=SeatLedgerPaths(base_dir=accounting_root))
     written = 0
-    seat_ledger_written = 0
     latest_path: Path | None = None
     peak_value = 0.0
     dates: list[str] = []
@@ -459,6 +455,10 @@ def build_isolated_account_snapshots_from_portfolio_history(
             "positions_schema_version": "account_positions_v1",
             "cash": float(cash),
             "positions": positions,
+            "seats": {
+                seat_id: {"cash": float(value), "positions": {}}
+                for seat_id, value in seat_cash_by_id.items()
+            },
             "seat_cash_by_id": dict(seat_cash_by_id),
             "seat_reserved_cash_by_id": dict(seat_reserved_cash_by_id),
             "seat_deployable_cash_by_id": dict(seat_deployable_cash_by_id),
@@ -475,11 +475,13 @@ def build_isolated_account_snapshots_from_portfolio_history(
                 "formal_named_seat_cash_seed": dict(seat_seed_evidence or {}),
             },
         }
+        for pos_symbol, pos in positions.items():
+            for holding in pos.get("seat_holdings", []):
+                seat_id = str(holding.get("seat_id") or resolved_owner_trader)
+                payload["seats"][seat_id]["positions"][pos_symbol] = dict(holding)
         latest_path = snapshot_root / f"{as_of_date}_account_snapshot.json"
         _safe_write_json(latest_path, payload)
-        seat_ledger_service.build_and_persist_from_snapshot(as_of_date=as_of_date, snapshot=dict(payload))
         written += 1
-        seat_ledger_written += 1
         dates.append(as_of_date)
 
     last_payload = {
@@ -502,8 +504,6 @@ def build_isolated_account_snapshots_from_portfolio_history(
         "snapshot_count": int(written),
         "snapshot_root": snapshot_root.as_posix(),
         "latest_snapshot_path": latest_path.as_posix() if latest_path is not None else "",
-        "seat_ledger_count": int(seat_ledger_written),
-        "seat_ledger_history_dir": seat_ledger_service.paths.history_dir.as_posix(),
         "facts_only": True,
     }
 

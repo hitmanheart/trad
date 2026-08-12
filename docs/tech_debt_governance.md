@@ -1,5 +1,9 @@
 # 技术债清债治理说明（SSOT）
 
+> **2026-08-12 账户组件退役声明**：历史流水中的 `SeatLedgerService`、
+> `AccountReconciliationService` 及独立 seat ledger current/history 已退出生产与研究消费者；
+> 当前账户只使用 `account_epoch + account_events -> account_snapshot(seats)`，不得按旧流水恢复。
+
 > **2026-07-29 退役声明**：本文中关于五层职责迁移、Step C / Step D、H2/H3 阶段卡及其专用
 > 服务、CLI、runtime 产物的历史记录仅用于审计。它们已退出当前入口和消费者，不得按旧记录恢复、
 > 重建或作为正式交易、训练、晋级证据；当前治理只维护仍有真实消费者的主链。

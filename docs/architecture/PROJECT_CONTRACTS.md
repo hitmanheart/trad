@@ -589,7 +589,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - UI 触发白名单（当前只开放 2 类，强约束）
     - `data_download`：创建 `DataUpdateTaskType.STOCK_PRICE`（支持 `download_mode=initial_download/daily/weekly_redownload`）
     - `trader_plan_export`：创建 `DataUpdateTaskType.TRADER_PLAN_EXPORT`（默认 `plan_generation.mode=generate_if_missing`，避免覆盖 daily_workflow 的当日计划）
-    - `trading_account_reset`：创建 `DataUpdateTaskType.TRADING_ACCOUNT_RESET`；UI 只允许提交请求，禁止在 UI 进程内直接归档/删除/播种账户。请求必须带 `confirm_text="确认重置"` 和基于 `TRADING_ACCOUNT_RESET_PASSWORD` 计算的 `auth_proof`；口令只允许来自环境变量/`.env`，不得写入 Git 跟踪文件、runtime JSON 或请求 payload。
+    - `trading_account_reset`：创建 `DataUpdateTaskType.TRADING_ACCOUNT_RESET`；UI 只允许提交请求，禁止在 UI 进程内直接归档、删除账户资产或写入 epoch/snapshot。请求必须带 `confirm_text="确认重置"` 和基于 `TRADING_ACCOUNT_RESET_PASSWORD` 计算的 `auth_proof`；口令只允许来自环境变量/`.env`，不得写入 Git 跟踪文件、runtime JSON 或请求 payload。
   - `data_download` 延迟/补缺语义（发布级，确定性）
     - `not_before` 只用于"稍后再消费同一条正式 request"，不是第二套调度系统；scheduler 在 `not_before > now_utc` 时必须保留 inbox 原文件，等未来 tick 再消费。
     - `margin` 若出现"当日空返回/空表"且其余日更硬依赖已满足，允许 scheduler 自动追加当日定向补拉 request：先延迟 `2` 小时，再延迟 `3` 小时；只补 `margin`，不阻断其余正式日更主链。
@@ -702,7 +702,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - 历史账户快照必须包含有效账户上下文：`cash/current_portfolio_value/positions` 至少一项为正。`status=ok` 但现金、总资产、持仓全为 0 的空快照只能视为缺失/无效上下文；回放和离线 compare 必须跳过该日或显式计入缺失，禁止继续生成 `rl_serving_no_actionable_signals` 伪空仓计划。
       - 现有 `paper_trading_last` 能从计划序列生成 `portfolio_history / trade_history`，但非 official plan root 只能做 evidence-only，禁止写官方账户账本。
       - formal/downstream 若需要解释 policy RAW 到正式执行的收益分叉，允许复用同一条 `production_aligned_replay -> trading_plan_offline_eval` 引擎，在训练 run 内留存逐日组合、成交、订单与费用轨迹。该轨迹是 research-only 下游归因附件，不是 model gate 输入，不得刷新正式 `latest`、写入 `runtime_data/accounting/*` 或接入资金、订单、仓位；模型晋级只读取 run 内 `policy_raw_compare/`。
-      - 推荐新增或扩展一条隔离研究链：`replay plan root -> paper trading portfolio_history -> isolated account_snapshot_history -> replay rebuild with account_snapshot_root`；所有产物必须落在独立 trace 目录，不得覆盖 `runtime_data/accounting/*` 或 `reports/trader_plans/*`。
+      - 需要补齐历史账户上下文时，只允许复用统一 reducer 建立隔离研究链：`isolated account_epoch + isolated account_events -> isolated account_snapshot_history -> replay rebuild with account_snapshot_root`；每条会推进账户的研究 lane 必须使用独立 trace 目录，解析后的真实路径不得等于正式 `runtime_data/accounting` 或位于其内部，也不得覆盖 `reports/trader_plans/*`。`paper_trading portfolio_history` 只能作为研究证据，禁止转换为账户事实或形成第二套 snapshot 生产链。
       - selector research 若需验证未 adopt manifest，只允许由既有 `replay_weekly_stock_selection_history.py` 显式传入冻结 manifest，输出到独立 snapshot 目录；该输入只替换该 research 调用的 LGBM 模型路径与版本，不得写 registry、正式 history、订单或资金。未显式隔离输出目录、命令指定 trader 缺 manifest 模型路径、模型文件不存在或研究快照版本与 manifest 不一致时必须失败；未传该输入时仍严格使用正式 registry current。
       - 边界：回放模拟历史持仓必须使用独立沙盒账户快照，禁止污染正式账户和正式交易历史。
     - 当前代码已落地的最小实现（2026-04-20，北京时间）：
@@ -746,7 +746,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
         - `trading_plan.orders[*].policy_scope`：`seat | global`；`seat` 表示 trader 自主动作，`global` 表示全局 policy/团队席位管理层覆盖。
         - `trading_plan.orders[*].override_reason`：当 `policy_scope=global` 时必须显式写入；禁止"系统强制动作"无留痕。
         - `diagnostics.seat_ownership_summary`：facts-only 席位归属摘要；最小建议包含 `owned_symbols / shared_symbols / legacy_unassigned_symbols / owner_assignment_method`。
-          - 语义澄清：计划侧 `owner_assignment_method=team_contribution_max_v1` 或 `signal_payload_owner_v1` 时，`owned_symbols` 表示"今日信号/候选归属到哪个 Trader/seat"，不是账户真实持仓；账户真实持仓应读取 `account_snapshot / seat_ledger` 一侧的 `owner_assignment_method=snapshot_position_rows_v1` 与 `positions`。
+          - 语义澄清：计划侧 `owner_assignment_method=team_contribution_max_v1` 或 `signal_payload_owner_v1` 时，`owned_symbols` 表示"今日信号/候选归属到哪个 Trader/seat"，不是账户真实持仓；账户真实持仓只读取统一 `account_snapshot.seats` 中由事件 reducer 派生的 `positions/lots`，不得改读独立 seat ledger。
         - 兼容期约束：在 seat 生产链路尚未全部切换前，最小契约校验允许上述字段缺失；但一旦字段出现，字段名与语义不得改写。
       - 成本口径一致性（Phase C3，强约束）：
         - `plan_metadata.cost_model` 必须记录本次计划生成所使用的成本口径快照（至少包含 `commission` 与 `slippage`）。
@@ -1348,7 +1348,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - 兼容 latest `runtime_data/profit_path_diagnostics_last.json` 只作为旧入口保留；正式 UI / 工具优先按场景 latest 读取
       - 当 `scene_type=production_aligned_replay` 时，必须优先读取 replay 结果中的 `effective_plan_root/<window_end>/` 显式 replay 计划样本（解析顺序固定为 `trading_plan_final.json -> trading_plan_baseline.json -> trading_plan_default.json`）与对应 per-trader plans；不得静默退回 `reports/trader_plans/<window_end>/*`
       - `production_aligned_replay` 默认 `alignment_mode=historical-baseline`；只有显式请求 `alignment_mode=formal-current` 时，才允许用它来表达"按当前正式主链重放"。因此 `historical_artifacts_only` 默认可以直接读取历史真实计划证据，但若显式切到 `formal-current`，必须改走 `rebuild_missing_artifacts` 或 `rebuild_all_with_current_incumbents`，不得继续冒充 current-formal 对齐重放。
-      - 当 `replay_mode=rebuild_all_with_current_incumbents` 时，计划重建必须优先复用同日历史账户快照：`runtime_data/accounting/account_snapshot_history/<date>_account_snapshot.json` 与 `runtime_data/accounting/seat_ledger_history/<date>_seat_ledger.json`；不得以 `account_config=None` 生成"空资金/空仓位"语义的伪回放。
+      - 当 `replay_mode=rebuild_all_with_current_incumbents` 时，计划重建必须优先复用同日统一历史账户快照 `runtime_data/accounting/account_snapshot_history/<date>_account_snapshot.json`，并从该快照内嵌的 `seats` 读取席位现金、持仓与 lots；不得读取独立 `seat_ledger_history`，也不得以 `account_config=None` 生成"空资金/空仓位"语义的伪回放。
       - `equal_weight_committee` 若没有研究对照器，只能显式写 `missing_research_comparator`
       - 若没有真实执行事实，`execution_gap` 只能显式写 `missing_execution_fact`
       - 不得新造近义字段替代 `local_intended_target_position_before_position_sizing / final_target_position / desired_delta_position / scheduled_target_today`
@@ -1540,20 +1540,17 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
 - 事实来源（SSOT）
   - PaperTrading 回放报告（由调度器生成，facts-only，本地数据）：`runtime_data/paper_trading_last.json`（+ history）
     - 该文件是正式计划的 T+1 执行/回放监控报告，但其报告末态不是当前正式账户 SSOT；允许用于执行健康度、拒单、成交回放和反馈诊断，不得直接作为交易计划页当前现金/持仓或正式账户输入。
-    - 当前正式现金/持仓固定由 `account_events.jsonl -> account_snapshot_last.json -> seat_ledger_last.json` 派生；只有正式单日执行入口依据 official team current final 计划产生的事实 `fill` 和同一执行槽的 `execution_receipt` 可以按本节写入规则追加到账本，`signals / targets` 以及 paper/research/replay 产物均不得入账。`execution_receipt` 只证明该执行槽已处理，不改变现金或持仓。
+    - 当前正式现金、持仓和四席归属固定由 `account_epoch.json + account_events.jsonl -> account_snapshot_last.json` 唯一派生；只有正式单日执行入口依据 official team current final 计划产生的事实 `fill` 和同一执行槽的 `execution_receipt` 可以按本节写入规则追加到账本，`signals / targets` 以及 paper/research/replay 产物均不得入账。`execution_receipt` 只证明该执行槽已处理，不改变现金或持仓。
   - PaperTrading 自反馈摘要（供治理链路消费，facts-only，小型 SSOT）：`runtime_data/paper_trading_feedback_last.json`
     - 门禁配置（paper-only；缺失是否阻断、覆盖/天数阈值）：`config/system/paper_feedback_gate_config.json`
       - `enforce_missing_feedback`: true 时"缺失即暂停晋升/进化"（仅 paper-only；不影响建议生成主链路）
     - 样本进度说明字段（只读，不改变交易行为）：`summary.min_portfolio_days / portfolio_days_remaining / portfolio_days_ready / blocker_source`，用于解释 `paper_trading_feedback_insufficient_days` 是"还差多少模拟交易天数"以及是否由 `account_epoch.reset_at` 触发的新纪元窗口造成。
   - 账户快照（供计划链路消费，facts-only）：`runtime_data/accounting/account_snapshot_last.json`（+ history）
-    - 常态正式快照必须从 `account_epoch + account_events.jsonl` 重放；只有 `account_epoch.reset_at` 当日允许使用 `purpose=formal_account_epoch_initial_state` 的 reset seed 建立空仓初始快照。不得把后续 `paper_trading_last.json` 的回放末态覆盖为正式现金/持仓。
-    - `TRADER_PLAN_EXPORT` 消费 `account_config` 时，正式顺序固定为：目标日同日快照 -> 无新账户事件前提下最近一份正式账户快照 carry-forward -> fail-closed。
-    - 允许的 carry-forward 只适用于"最近快照之后到目标日之间没有新的正式账户事件"这一种情况，并且必须显式写 `evidence.carry_forward_from_latest_account_snapshot`；禁止因为缺同日快照而静默回退默认资金值、默认空仓。reset seed 只能在 reset 当日直接读取；reset 当日已物化的正式快照属于正式账户存量，可在无新事件时按同一规则 carry-forward。
-    - 人话：计划生成默认先看今天账户；今天还没新变化时，可以沿用最近那份正式账户；真没证据就直接失败，不要编。
-  - Phase A 席位账本（facts-only，席位制旁路 SSOT）：`runtime_data/accounting/seat_ledger_last.json`（+ history）
-    - 最小结构：`seats.{seat_id}.cash / reserved_cash / deployable_cash / positions` 与 `symbol_ownership.{symbol}.{seat_id}`
-    - 兼容期口径：总账户 `account_config.positions` 仍保留；seat ledger 先作为责任归属与 T+1 可卖数量的旁路事实输入
-    - 正式 named seats 稳定性：即使某个正式 Trader 当日无现金、无持仓，`seat_ledger_last.json` 也必须保留 `stable/trend/opportunistic/explorer` 的零值 seat 行；禁止让计划层因缺席位行而 fallback 猜预算或中断正式计划导出。
+    - 所有正式快照必须由同一 reducer 从 `account_epoch + 截至目标日的 account_events.jsonl` 确定性重放；reset 日的空仓和四席等额现金直接来自 epoch，不需要 paper/reset seed。无新事件日期也必须重放，不得读取旧 snapshot 作为 carry-forward 输入。
+    - 上述禁止读取旧 snapshot，是指禁止用旧快照回填现金、持仓、席位或成交事实。风险基线允许只读同一 epoch、`status=ok` 且日期严格早于目标日的 `account_snapshot_history.current_portfolio_value`：最近一个可信日频收盘作为 `day_start_portfolio_value`，全部可信历史日频收盘与当前权益的最大值作为 `peak_portfolio_value`。缺少可信前日时，仅 reset 当日可用 epoch `initial_capital` 作为 day start；reset 后其他日期必须缺失并由 RiskManager fail-closed。当前系统只有日频估值，`intraday_peak_portfolio_value` 必须缺失，不得用日初、收盘、历史峰值或同日重复生成结果伪造。
+    - `TRADER_PLAN_EXPORT` 只能消费目标日统一 snapshot 的内存 `account_config` 适配；目标日 snapshot 缺失、重放失败或估值未就绪时 fail-closed，禁止改读 paper、旧 snapshot、默认资金或默认空仓。
+    - 统一 snapshot 必须内嵌 `seats.{stable,trend,opportunistic,explorer}.cash/positions/lots`，总现金和总持仓只能由四席聚合。`reserved_cash / deployable_cash / approved_buying_power` 属于预算和风控派生，不是账户事实。
+    - 独立 seat ledger current/history 已退役，所有正式、研究和诊断消费者统一读取 `account_snapshot.seats`；reset archive 内旧文件只作历史证据，不得恢复为 current 输入。
     - paper trading replay 只读：`generate_paper_trading_last_report` 只允许产出 `runtime_data/paper_trading_last.json` 监控报告，不得写入默认正式 `runtime_data/accounting/account_events.jsonl`。正式账户唯一写入口是 `formal_daily_execution_service.execute_formal_plan_for_date`；研究或测试若确需账户事件，必须显式使用隔离的 `AccountLedgerPaths`，不得通过 `allow_account_ledger_write` 绕过正式边界。
   - Phase B v1 总账户聚合暴露快照（facts-only，强约束）：`runtime_data/team_account_exposure_last.json`（+ history）
     - 最小结构：`exposure_version / inputs / same_symbol / industry_exposure / theme_exposure / summary`
@@ -1569,34 +1566,34 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - 当 `risk_hard_limits.status=risk_capped` 且 `risk_reentry_governance.stage=l1` 时，正式消费者读取的 `effective_position_limit` 必须解释为"单票最多可用总资产 5%，且不得高于 base effective_position_limit"。
     - 人话：微仓试探要足够小，避免一下子回到大仓；但也不能小到连 1 手都永远买不进，导致系统明明想买却长期出不了单。
   - 账户事件（仅用于"出入金/成交回执"）：`runtime_data/accounting/account_events.jsonl`
-    - 正式成交回放、人工出入金、快照、席位账本与账户重置固定由 `scheduler` 的受控账户链写入。`app`、`api` 与 `scheduler_iofast` 必须以只读方式挂载默认账户目录；测试与诊断只能向显式注入的隔离账本路径写入。
+    - 正式成交、人工出入金、统一快照与账户重置固定由 `scheduler` 的受控账户链写入；席位状态是统一 snapshot 的内嵌派生视图，不存在独立可写 seat ledger。`app`、`api` 与 `scheduler_iofast` 必须以只读方式挂载默认账户目录；测试与诊断只能向显式注入且经真实路径校验的隔离账本目录写入。
     - UI 人工 `deposit/withdraw` 必须以 `trading_account_cash_event` 请求写入 `task_request inbox`，由 scheduler 创建高优先级任务后经 `AccountLedger.append_event()` 追加。事件 ID 由 `request_id` 稳定派生：同一请求重试不得重复入账；两次真实人工操作必须使用不同 request ID，不得被通用 payload 去重误合并。
     - 写入必须统一经过 `AccountLedger.append_event()` 或同一账本锁内的原子批量追加：在 Linux 正式容器内取得跨进程排他锁后，按 `event_id` 检查幂等，再追加、`flush + fsync`。同 ID 且规范化内容相同是 no-op；同 ID 内容不同必须 fail-closed，禁止覆盖或改写既有事件。正式单日执行的全部 `fill` 与唯一 `execution_receipt` 必须在同一次锁内校验并追加，禁止留下只有部分成交、没有完成回执的半执行槽。
-    - 账本是唯一可回放事实；`account_snapshot_last.json`、`seat_ledger_last.json` 与对账报告均为派生物，可重建，禁止反向改写账本。
-    - `fill` 事件兼容期允许附带 `owner_trader / seat_id / policy_scope / override_reason`；若缺失则统一归入 `legacy_unassigned`，禁止 snapshot/accounting 层二次猜 owner
+    - 账本是唯一可回放交易事实；`account_snapshot_last.json` 是可重建统一视图，禁止反向改写账本。独立 seat ledger 和账户 reconciliation current 为退役对象，不再构成账户来源。
+    - 当前 epoch 的正式 `fill` 必须带一致且属于四个正式席位的 `owner_trader / seat_id`；缺失、未知或二者不一致必须 fail-closed。`legacy_unassigned` 只允许旧 archive 读取兼容，不进入当前 epoch 或新 snapshot。
     - `paper_trading_last.json` 的回放成交只作为监控/研究事实；不得由 paper report 公共入口回写正式 `fill` 事件。正式 `fill` 只能由单日正式执行入口依据 final orders 和正式 prior snapshot 产生；候选信号/目标仓位一律禁止写成成交
     - 官方纸面账本只允许由 `reports/trader_plans/<date>/` 下经 `resolve_current_formal_team_plan_path(...)` 解析到的团队正式计划驱动（canonical 主读口固定为 `trading_plan_final.json`）；`per-trader` 计划、`production_aligned_replay`、`team_gate_long_window_compare`、其他 compare/实验目录默认只能生成证据，不得写入官方 `account_events.jsonl`
-    - 正式走账不再通过整窗 `paper_trading_last` 回放写入：`plan_day=T` 的 canonical `trading_plan_final.json::trading_plan.orders` 必须由正式单日执行入口在 `T+1 open` 以前一日正式 snapshot/seat projection 为初态执行，并继续受正式 seat cash/position guard 约束。整窗 paper/replay 只生成隔离证据，禁止写官方 `account_events.jsonl`。
+    - 正式走账不再通过整窗 `paper_trading_last` 回放写入：`plan_day=T` 的 canonical `trading_plan_final.json::trading_plan.orders` 必须由正式单日执行入口在 `T+1 open` 以前一日统一 snapshot 及其内嵌 `seats` 为初态执行，并继续受正式 seat cash/position guard 约束。整窗 paper/replay 只生成隔离证据，禁止写官方 `account_events.jsonl`。
     - 正式单日 `fill` 必须带明确来源身份：至少包含 `source_scope / source_epoch_id / source_plan_date / source_execution_date / source_plan_path / source_plan_sha256`（人话：这笔成交到底由哪个 final 文件、哪次账户 epoch、哪个执行日产生）。路径用于定位，SHA256 用于证明内容；不再维护重复的拼接 identity/root 字段。
     - 正式单日 `fill.event_id` 必须由 `epoch_id + plan_date + execution_date + plan_sha256 + order_identity` 稳定派生，用于防止同一计划重试时重复入账；重复检测只允许按 `event_id` 去重，同一执行槽出现不同计划哈希必须 fail-closed，禁止按 snapshot 结果反推删除历史事件。
     - 正式单日执行必须为每个 `epoch_id + plan_date + execution_date` 写一个稳定 `execution_receipt`，至少记录 final 路径/SHA256、订单数、成交数、拒单数和执行语义。空计划或全拒单也必须有回执；同槽同 SHA256 重试为幂等 no-op，同槽不同 SHA256 必须 fail-closed。
     - 正式执行前必须严格验证 final 文件内 `plan_metadata.as_of_date == plan_date`，且每条 order 都是对象，具有合法 symbol、`buy/sell`、有限正数 quantity、正式 seat/owner 身份并满足 `owner_trader == seat_id`；买单数量必须为 100 股整数倍，计划价若存在必须为有限正数。格式错误属于计划契约错误并 fail-closed，只有市场/T+1/资金等执行原因可以形成正常 `REJECTED`。
-    - 正式 `fill` 的 quantity、price、fees 必须为有限数；官方来源 fill 必须携带相同的正式 `owner_trader/seat_id`。快照不得在无事件时跨席调拨现金或卖出 lot；指定席位资金/可卖数量不足必须 fail-closed。
+    - 正式 `fill` 的 quantity、price、fees 必须为有限数；官方来源 fill 必须携带相同的正式 `owner_trader/seat_id`。快照不得在无事件时跨席调拨现金或卖出 lot；reducer 必须对每笔卖出再次校验并只按 FIFO 消费指定席位中 `buy_date < sell_event_date` 的 lots，资金、可卖数量或 T+1 不满足时 fail-closed，不能只信任上游撮合。
   - 初始化/重置标记（清零持仓、重置初始资金）：`runtime_data/accounting/account_epoch.json`
 - 时间对齐（防穿越，强约束）
   - 回放执行：T+1 open 成交；估值：当日 close（见 `RealDailyBacktestEngine`）
   - 计划生成（as_of_date=D）使用的资金/持仓快照：以 D 日收盘后的模拟盘状态为准（不会偷看 D+1 数据）
 - 重置/出入金语义（强约束）
   - 重置（epoch）：以 `account_epoch.reset_at` 为新起点，忽略该日期之前的回放历史与出入金事件；持仓清零；现金=initial_capital
-  - 重置冷启动席位资本：reset seed 账户快照在空仓现金场景必须把总资本平均归属正式 4 个 Trader（`stable/trend/opportunistic/explorer`），20 万元即每席 5 万元，并写出 `seat_cash_by_id / seat_deployable_cash_by_id`。`90%` 总敞口、单票和订单上限由下游 seat budget 约束，每席最多把 4.5 万元投入股票，剩余 5000 元保留为本席现金；不得把正常现金缓冲伪装成 `legacy_unassigned` 第五席。
-  - 席位现金汇总只在账户总现金减去显式席位现金的正差大于 `1e-6` 元时创建 `legacy_unassigned`；低于该值属于浮点精度残余，不得增加业务席位数。真实未分配现金或无 owner 持仓仍必须保留，禁止用容差吞掉可用资金或责任归属事实。
-  - 出入金事件：仅允许 `deposit/withdraw`（不允许通过 UI 手填仓位/总资产）；事件按北京时间业务日生效并被回放/快照纳入。入金按四个正式席位等额增加可用现金；出金按事件前各正式席位现金比例扣减，正式席位现金合计不足时 fail-closed。快照必须保持“正式席位现金合计 + 显式 legacy 未分配现金 = 账户现金”。
+  - 重置冷启动席位资本：epoch 本身即是有效空仓账户；总资本平均归属正式 4 个 Trader（`stable/trend/opportunistic/explorer`），20 万元即每席 5 万元。`90%` 总敞口、单票和订单上限由下游 seat budget 约束，不写入账户事实。
+  - 当前 epoch 禁止创建 `legacy_unassigned` 第五席。入金按四席等额增加现金且末席吸收最小数值余差；出金按事件前四席正现金比例扣减且末席吸收余差，余额不足时 fail-closed；总账户现金始终严格由四席现金聚合。
+  - 出入金事件仅允许 `deposit/withdraw`，不允许通过 UI 手填仓位或总资产；事件按北京时间业务日生效并被统一 reducer 纳入。
 - 调度器行为（强约束）
-  - `TRADER_PLAN_EXPORT` 在生成计划前必须确保正式 `account_config` 可用（来源为 `account_epoch + account_events` 派生的正式 snapshot/seat projection）；canonical 正式根禁止用通用任务 metadata 覆盖正式账户事实。唯一例外是 `TRADING_ACCOUNT_RESET` 首次导出提供的 seed，且必须校验 reset request/epoch/日期身份。缺失时 fail-fast，禁止优先使用 PaperTrading 回放末态或静默回退为默认资金值。
+  - `TRADER_PLAN_EXPORT` 在生成计划前必须确保正式 `account_config` 可用，且只允许由 `account_epoch + account_events` 的统一 snapshot 内存适配产生；canonical 正式根禁止用任务 metadata、reset seed、PaperTrading 回放末态、旧 snapshot 或默认资金覆盖正式账户事实。缺失或异常时 fail-fast。
   - 只有 `plan_output_root=reports/trader_plans` 的 canonical 正式导出任务可以在生成当日计划前调用正式单日执行入口；复用同一 handler 但写入自定义/研究 plan root 的任务必须跳过正式账户推进，并显式提供隔离 `account_config`，缺失则 fail-closed，禁止研究导出间接写 `runtime_data/accounting/*`。
   - scheduler 启动补洞必须尊重 `account_epoch.reset_at`：若近期缺口日期早于 reset_at，只能跳过并记录为旧纪元缺口，禁止尝试补旧纪元正式计划。
-  - `TRADING_ACCOUNT_RESET` 是高危维护任务，只允许由 scheduler 消费 `trading_account_reset` request 执行；最小流程必须在同一次受控操作中归档正式账户、正式计划和三个账户相关 current readout（`trading_plan_offline_eval_last.json / trading_plan_brief_last.json / weekly_governance_review_last.json`），清理账户核心污染，写新 epoch，播种空仓账户，执行首批正式计划导出就绪检查，并把 post-check 回写任务 metadata。归档后的 epoch 播种或账户派生失败时必须从本次归档恢复旧活动资产、写失败/rollback manifest 并 fail-closed，禁止留下半重置状态。首批正式计划只能在 `runtime_data/stock_selection_history/{day}_stock_selection_by_trader.json` 已覆盖 `account_epoch.reset_at` 当日或之后时，显式带 reset seed `account_config` 走 `TRADER_PLAN_EXPORT`；若最新真实选股快照早于 `reset_at`，reset 任务应成功完成账户播种并写入 `waiting_for_stock_selection_snapshot`，禁止用旧快照伪装 reset 当日计划，也禁止因预期内的数据未就绪把账户重置整体判失败。history、`review/context_hub`、`production_aligned_replay*`、模型 registry、training runs 与模型产物不属于账户清理范围。人话：UI 可以发起重置，但真正动账本只能由 scheduler 正式链做；新钱包与旧页面 latest 必须在同一次 reset 中切开，研究复现证据不能顺手清掉；当天收盘数据没出来前，宁可明确等待，也不能生成假"今天计划"。
-  - reset seed `paper_trading_last` 只允许作为 `account_epoch.reset_at` 当日的空仓初始账户事实；新产物必须写 `purpose=formal_account_epoch_initial_state`、`account_source=account_epoch_initial_state`，不得再写 `paper_window_too_short_after_epoch_reset` / `account_seed_source` 这类降级口径。后续日期禁止再次直接读取该 seed；reset 当日已物化的正式快照在无新事件时可按正式 carry-forward 契约延续，存在新事件则必须重放。禁止把 paper replay 末态或未物化 seed 当成后续正式账户状态。
+  - `TRADING_ACCOUNT_RESET` 是高危维护任务，只允许由 scheduler 消费 `trading_account_reset` request 执行；最小流程必须在同一次受控操作中归档正式账户、正式计划和三个账户相关 current readout（`trading_plan_offline_eval_last.json / trading_plan_brief_last.json / weekly_governance_review_last.json`），清理账户核心污染，原子写入新 epoch，由统一 reducer 直接派生该 epoch 的四席等额现金空仓 snapshot，执行首批正式计划导出就绪检查，并把 post-check 回写任务 metadata。epoch 或统一 snapshot 派生失败时必须写失败状态并 fail-closed，禁止留下可被读取的半重置状态。首批正式计划只能在 `runtime_data/stock_selection_history/{day}_stock_selection_by_trader.json` 已覆盖 `account_epoch.reset_at` 当日或之后时，读取该日由 epoch 确定性派生的统一 snapshot 走 `TRADER_PLAN_EXPORT`；若最新真实选股快照早于 `reset_at`，reset 任务应成功生成新 epoch 的统一空仓 snapshot 并写入 `waiting_for_stock_selection_snapshot`，禁止用旧快照伪装 reset 当日计划，也禁止因预期内的数据未就绪把账户重置整体判失败。history、`review/context_hub`、`production_aligned_replay*`、模型 registry、training runs 与模型产物不属于账户清理范围。人话：UI 可以发起重置，但真正动账本只能由 scheduler 正式链做；epoch 本身就是新钱包，不需要 paper 或 reset seed；新钱包与旧页面 latest 必须在同一次 reset 中切开，研究复现证据不能顺手清掉；当天收盘数据没出来前，宁可明确等待，也不能生成假"今天计划"。
+  - 正式 reset 不得生成或读取 paper cold-start 报告或 `reset_seed_account_config.json`。正常 paper 报告可用 `purpose=paper_replay_epoch_cold_start` 描述研究/监控窗口不足两日时的冷启动状态，但不能承担正式账户初始化、恢复或补洞职责。
   - 交易可执行性快照门禁（强约束，赚钱语义优先）
     - 目的：避免在"停牌/涨跌停证据缺失"时生成次日计划（否则会把不可成交机会当成可成交，污染离线评估与策略选择）。
     - required_keys SSOT：`config/config.json::trading_plan_generation.trade_executability_snapshot_gate.required_keys`
@@ -1660,7 +1657,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - 使用规则（强约束，赚钱语义优先）
   - 当前 Team Gate 和 seat budget 固定四席等权。fair25d 继续分别服务 current-incumbents RAW 能力读板与 formal 下游诊断，但在新的动态分配公式通过前瞻滚动验证前，不得改变资金分配、席位预算或 trader 进入最终计划的机会。
   - Team Gate 资金/席位权重默认不再要求或消费同 universe `equal_weight` 结果；`equal_weight` 只允许人工显式诊断时生成，并作为 `diagnostic_only` 参照保存。它与研究 fair25d 的 `evaluation_seat_allocation_mode=equal_seat` 不同：前者是股票组合诊断基线，后者是四个 trader 固定等席位资金条件下的模型能力评测，二者不得混读。
-  - 席位持仓槽位顺序（强约束）：`seat_ledger.seats.<seat>.positions` 必须按该席仍存续 purchase lot 的最早 `buy_date` 排序，同日按 symbol 排序；无有效 lot 日期的持仓排在后面并按 symbol 排序。不得继承总账户 positions 插入顺序，避免其他 trader 的持仓变化改变本席 RL held-first 槽位。当前语义版本为 `earliest_open_lot_date_then_symbol_v1`，必须进入 production-aligned replay request/fingerprint；语义变化后旧 replay 缓存不得复用。
+  - 席位持仓槽位顺序（强约束）：`account_snapshot.seats.<seat>.positions` 必须按该席仍存续 purchase lot 的最早 `buy_date` 排序，同日按 symbol 排序；无有效 lot 日期的持仓排在后面并按 symbol 排序。不得继承总账户 positions 插入顺序，避免其他 trader 的持仓变化改变本席 RL held-first 槽位。当前语义版本为 `earliest_open_lot_date_then_symbol_v1`，必须进入 production-aligned replay request/fingerprint；同一新 schema 输入重复运行 fingerprint 必须稳定，schema 或账户内容变化必须产生新 fingerprint 并使旧缓存失效，不得为维持旧 fingerprint 排除内嵌 seats。
   - fair25d 有效证据门（强约束）：`plan_coverage_ratio=1.0` 只表示计划文件齐，不表示 25d 决策证据充分；正式/研究 fair25d 都必须写 `effective_25d_evidence`。`signals_window.days_with_valid_decision` 只在计划文件存在、RL serving 为 `ready`、候选 slot 完整且每个 slot 都有 `buy/reduce/sell/hold` 明确动作时计入；全 `hold` 是模型的有效观望决策，不能被误记为无信号或数据缺口。`days_with_any_signal` 与同义别名 `days_with_non_hold_action` 只统计正目标仓位、明确的 `sell/reduce/exit` 正式动作和最终有效买卖订单，专供交易活跃度/过度观望诊断，不能阻断 fair25d。`days_with_explicit_exit_signal / days_with_final_order_action` 分别留痕两类退出，`avg_nonzero_count / avg_sum_target_position` 仍只描述正向仓位暴露。当 `signals_window.days_total < 25`、`days_with_valid_decision < 20`、有效决策天数比例 `< 0.80`，或 `effective_25d_evidence.status != ok` 时，该 25d 结果只能作为不足告警/诊断事实，不得用于 Team Gate 权重、席位预算、UI 强弱结论、RL compare baseline 或“是否达到目标”的赚钱结论。
   - `research_current_incumbents_fair25d` 的 latest-only 重建必须生成 `25+1` 个连续交易日计划：末日仅用于使上一计划日成为可执行/可评估的成熟日，最终 fair25d 仍严格只读取其中最近连续 25 个成熟计划日。少生成这一个末日会固定缺首日、`plan_coverage_ratio=0.96`，不得降级为收益结论。
   - 研究 equal-seat 与生产 equal-seat 的账户和产物必须继续隔离。研究 fair25d 的20万元初始资本固定四席各5万元、每席独立连续 ledger、不得跨席借款或转移盈利；当前风险上限仍为每席净值的90%，初始最多投入4.5万元股票。逐席收益以本席初始5万元为分母，避免资金权重噪音；生产则按当前正式总净值和共享现金缺口重新计算预算。研究结果不得写生产账户、订单或预算。
@@ -1679,7 +1676,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - 团队席位预算固定执行等权：四席各拥有当前总账户净值 `25%` 的资本份额；在当前全账户 `90%` 总敞口上限下，每席最大股票敞口为总净值的 `22.5%`，剩余 `10%` 是团队共享现金缓冲，不属于第五个交易席位。
   - 生产新增买入额度固定按当前价缺口计算：`席位敞口缺口 = max(0, 总净值 * 22.5% - 席位持仓当前市值)`；再将本次共享可用现金按四席敞口缺口比例分配并以缺口为上限。不得使用持仓成本、历史席位现金余额或旧动态权重代替当前市值缺口。
   - 任一席全 `hold`、无订单或暂时无可买机会时，其本次额度保持现金，不得向其他席伪造再分配；席位已超配时不强制卖出，但新增买入额度为零。计划生成期间只使用同一冻结账户快照，卖出回款不触发盘中重新定权；同计划显式卖出后的同席换仓继续由订单层按现金和费用约束处理，下一次计划再按最新总净值与持仓市值重算。
-  - 席位账本必须以账户快照已使用的同日价格记录逐席持仓当前市值；任一持仓缺少可信价格时，该席新增买入 fail-closed，禁止用平均成本静默估值。正式 diagnostics 留痕 `production_equal_seat_budget_v1`；不得恢复运行时模式开关。
+  - 统一 `account_snapshot.seats` 必须以该快照使用的同日价格记录逐席持仓当前市值；任一持仓缺少可信价格时，该席新增买入 fail-closed，禁止用平均成本静默估值。正式 diagnostics 留痕 `production_equal_seat_budget_v1`；不得恢复运行时模式开关。
   - `production_aligned_replay` 研究通道允许显式传入 `offline_eval_report_override_path`，服务必须先把该报告复制到隔离 `generated_plan_root/runtime_data/trading_plan_offline_eval_last.json`，再调用正式 `generate_trading_plan_for_date()`；若验证 fair25d 模型能力，必须显式传入 `evaluation_seat_allocation_mode=equal_seat`，使 Team Signals 和 seat budget 在隔离 20 万账户内统一固定四席等权，不读取、不写正式仲裁权重 SSOT。该研究输入必须进入 request、runtime、plan diagnostics 和 offline-eval 证据；official 通道禁止该 override。`offline_eval_horizon_override=25` 仍只用于显式研究报告消费口径，避免正式 runtime_data 或权重证据被隔离实验污染。
   - `production_aligned_replay(rebuild_all_with_current_incumbents)` 的 fingerprint 计划根是冻结证据，不是可覆盖缓存。非 dry-run 请求若设置 `use_resume=false`，且计算出的 `effective_plan_root=<generated_plan_root_base>/<request_fingerprint>` 已存在任何内容，服务必须 fail-closed，禁止再次生成、追加研究账户事件或覆盖计划；调用方必须改用新的显式 `generated_plan_root_base` 形成独立 attempt。`use_resume=true` 只允许复用同 fingerprint 已完整生成的计划与可恢复的连续账户状态，不得把 resume 降级为覆盖重建。
   - 任何权重生效/沿用/回退都必须写入计划 diagnostics（可读、可回放、可审计）。
@@ -2174,7 +2171,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
       - 计数边界：`explicit_sell_summary.*_order_count` 只能统计与显式 `signal_action=sell` 同 symbol 匹配的卖单，`reduce_summary.*_order_count` 只能统计与 `signal_action=reduce` 同 symbol 匹配的卖单；禁止把减仓卖单并入显式清仓摘要，或把显式清仓卖单并入减仓摘要。
       - 目标：把"团队席位管理器批准后的席位状态"固定为下一轮 trader 计划的统一输入入口，避免再出现 `approved_state / seat_feedback_input / trader_budget_state` 等近义别名。
       - 当前边界：facts-only、read-only；允许先落文档与契约，不要求当前生产链路立即消费；在正式接入前不得静默改写 canonical `signals/orders`。
-      - 最小字段建议：`as_of_date`、`source_versions.{seat_ledger_version,exposure_version,budget_version}`、`artifacts.{seat_ledger_last_path,team_account_exposure_last_path,team_seat_budget_last_path}`、`seats.{seat_id}.{owner_trader,status,deployable_cash,reserved_cash,committed_capital,approved_buying_power,constraints_applied,override_reason,performance_evidence_status,evidence_source_summary,positions_summary}`。
+      - 最小字段建议：`as_of_date`、`source_versions.{account_snapshot_version,exposure_version,budget_version}`、`artifacts.{account_snapshot_last_path,team_account_exposure_last_path,team_seat_budget_last_path}`、`seats.{seat_id}.{owner_trader,status,deployable_cash,reserved_cash,committed_capital,approved_buying_power,constraints_applied,override_reason,performance_evidence_status,evidence_source_summary,positions_summary}`。其中席位账户事实必须来自该统一 snapshot 的内嵌 `seats`，预算与风控字段只作下游派生。
       - 与历史席位回传摘要的边界：前者是"下一轮正式输入"，后者只是旧时代的诊断层读板事实；当前页面、人审与离线回放统一读取 `seat_state_snapshot_summary_by_trader`，更不得误用为订单 enforce 结果。
       - 推荐消费口径固定为：`stable / trend / opportunistic / explorer` 分别读取对应命名 seat；4 个 trader 都必须沿用同一正式契约，禁止再发展私有输入字段。
     - `trader_evidence` 可只读附带 `seat_state_snapshot_summary / seat_state_snapshot_summary_by_trader`，其来源必须是同一份 `plan_inputs.default.portfolio_context.seat_state_snapshot` 的缩略摘要；该字段只做回放/晋升证据与读板解释，不得反向驱动交易语义。
@@ -2253,12 +2250,12 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
     - `optimization_context` / manifest metadata 需同时记录 `compare_baseline_run_id` 与 `compare_baseline_as_of_date`。incumbent 的训练 `as_of_date` 可以早于 challenger；它只标识模型产物年龄，不是公平评估日期。只有 policy RAW sidecar 以同一当前窗口重放双方后，才可把 `compare_baseline_as_of_date` 写为该窗口日期并申请 registry 写入；sidecar 未执行、缺身份或日期不一致时必须阻断并留痕 `compare_baseline_as_of_date_mismatch`。
     - 若 `optimization_context` / metadata 已显式提供 `compare_baseline_manifest_path`，则 compare incumbent 必须优先解析该 explicit baseline，不得静默回退成 registry current incumbent；但 warm-start / continue lineage 仍按 `incumbent_artifact_id_before_run` 记录真实父模型。人话：同一天公平对照时，“拿谁来比”和“从谁开始练”可以不是同一个对象，但 compare 那条线必须先尊重显式 baseline。
       - policy RAW sidecar 必须在评价窗前额外生成一个真实交易日作为账户预滚动日：replay 共覆盖连续 `26` 个交易日，预滚动日计划在评价首日执行，只评价末尾连续 `25` 日。收益、波动和回撤必须从评价首日前的席位初始资金开始计算，首日收盘盈亏属于 fair25d；不得把首日收盘资产误作收益基准。incumbent/challenger 必须从同一个隔离 20 万空仓 seed、同一预滚动日和同一 selector 快照集合开始；两侧 selector 与 account seed content digest 必须非空且相等，否则 fail-closed。
-      - `evaluation_target_source=policy_raw_seat_local` 必须从同一次 RL serving 的完整 active-slot target rows 构造 RAW 轨迹；目标为 0 的空仓观望也是有效决策，不得因正式 actionable `signals` 为空而判成缺证。完整 target rows 只在该显式研究请求的计划诊断中落盘，不进入正式 signals、Team Gate、资金或订单主链；RAW 执行副本必须移除 formal `no_owned_signals_today` 等下游 seat 限制，恢复被评估席位为 equal-seat active，并继续使用该席独立5万元资本、90%最大股票敞口、真实现金、费用、一手和 T+1。RAW adapter 必须核验 active symbols 一一对应且持仓股票与席位账本完整一致，缺行、重复 symbol、漏持仓或身份不符继续 fail-closed。离线报告必须标记 `replay_mode=policy_raw_order_based_v1`；它与 formal-current 复用订单执行引擎，不代表混入正式下游订单。
+      - `evaluation_target_source=policy_raw_seat_local` 必须从同一次 RL serving 的完整 active-slot target rows 构造 RAW 轨迹；目标为 0 的空仓观望也是有效决策，不得因正式 actionable `signals` 为空而判成缺证。完整 target rows 只在该显式研究请求的计划诊断中落盘，不进入正式 signals、Team Gate、资金或订单主链；RAW 执行副本必须移除 formal `no_owned_signals_today` 等下游 seat 限制，恢复被评估席位为 equal-seat active，并继续使用该席独立5万元资本、90%最大股票敞口、真实现金、费用、一手和 T+1。RAW adapter 必须核验 active symbols 一一对应且持仓股票与统一 snapshot 内嵌席位状态完整一致，缺行、重复 symbol、漏持仓或身份不符继续 fail-closed。离线报告必须标记 `replay_mode=policy_raw_order_based_v1`；它与 formal-current 复用订单执行引擎，不代表混入正式下游订单。
       - current-incumbents 身份核验必须按 trader 优先比较 selector registry 中该席实际 `model_path` 与冻结快照 `diagnostics.model_path`；组合 registry 允许由不同日期的逐席模型组成，顶层 `version_id` 变化不能单独否定实际逐席模型未变的回放。`model_path_by_trader` 是身份核验规范字段，`model_paths` 只作为现有健康检查的同源 alias；研究 override 若同时提供两者但归一化后不一致，必须在加载边界 fail-closed。只有逐席模型路径不可取得时才允许回退比较顶层 selector version；RL artifact/run/manifest/signature 仍须逐席完整一致，任何真实逐席路径或 RL 身份不一致继续 fail-closed。
       - 训练日期与评价窗口重叠只留作过拟合诊断，不影响 RAW 晋级；窗口日期本身缺失仍拒绝报告。两个 seed 必须使用不同训练 `seed` 和 `repeat_index`，同时复用同一 selection、`as_of_date`、incumbent、窗口和隔离账户事实；run 本地目录允许不同，内容 digest 不一致必须阻断。
       - `max_position_size_offline_compare.research_initial_cash` 产生的逐日静态初始资金快照，仅可用于仓位上限等独立研究，不得作为 `formal-current` 回放或 challenger 晋级证据。该类快照每天都是同一空仓 seed，无法表达前一日订单、持仓和 seat 现金对下一日计划的影响；服务必须 fail closed，并等待真正逐日滚动的隔离账户轨迹。
-      - research `formal-current` 成对重建的账户轨迹固定复用 `AccountLedger -> AccountSnapshotService -> SeatLedgerService`：只允许首日写入一次隔离 20 万账户 seed；计划日 `T` 的 named-seat canonical orders 在 `T+1` 记入该隔离账本，随后必须由同一账本派生 `T+1` 的 `account_snapshot_history / seat_ledger_history`，再生成 `T+1` 计划。每个 lane 使用自己的隔离账本目录；不得写正式 accounting，也不得用静态初始资金快照跳过任一日的持仓、可卖数量或 seat 现金传递。席位归属只认 fill payload 的 `owner_trader / seat_id`，不认 `event_id` 前缀；正式导入的 `paper_fill:*` 与研究撮合的 `named_seat_*` 只是不同来源的幂等键，不得据此前缀判断是否存在席位账本。账户 JSONL 是加锁、只追加的事件日志；重建时先按 `event_time` 稳定排序，同一成交时刻必须保持账本行顺序，禁止再用 `event_id` 字符串或哈希作为二次排序。旧错误排序产物必须重建后退役，不得进入 current fair25d 或 A/B 证据。
-      - 研究 `formal-current` 计划生成中的 reentry / 账户恢复证据也必须从该 lane 显式携带的隔离 `account_snapshot_history` 读取；不得因为辅助风险规则缺少目录参数而回退读取正式 `runtime_data/accounting`。显式隔离目录缺失或不可读时必须按缺证 fail-closed，不得混读正式账户补齐。
+      - research `formal-current` 成对重建的账户轨迹固定复用 `AccountLedger -> AccountSnapshotService` 唯一 reducer：只允许首日写入一次隔离 20 万 epoch；计划日 `T` 的 named-seat canonical orders 在 `T+1` 记入该隔离账本，随后必须由同一账本派生内嵌 seats 的 `T+1 account_snapshot_history`，再生成 `T+1` 计划，不再生成独立 `seat_ledger_history`。每个 lane 使用自己的隔离账本目录；不得写正式 accounting，也不得用静态初始资金快照跳过任一日的持仓、可卖数量或 seat 现金传递。席位归属只认 fill payload 的 `owner_trader / seat_id`，不认 `event_id` 前缀。账户 JSONL 是加锁、只追加的事件日志；重建时先按 `event_time` 稳定排序，同一成交时刻必须保持账本行顺序，禁止再用 `event_id` 字符串或哈希作为二次排序。旧错误排序产物必须重建后退役，不得进入 current fair25d 或 A/B 证据。
+      - 会生成或推进研究账户的 `formal-current`、sandbox 和 RL sidecar 必须显式携带隔离 root；解析后的真实路径不得等于正式 accounting、位于其内部或通过链接指向其中，缺失或不隔离时 fail-closed。明确声明只读的 formal compare 可读取正式 snapshot，但只能使用 read-only loader，禁止调用会落盘的 build 接口。reentry / 账户恢复证据也只能从该 lane 的隔离 `account_snapshot_history` 读取，不得回退正式账户补齐。
       - 该 `formal-current` 隔离成对证据的 candidate replay 必须复放每个 canonical `trading_plan.orders`，并按“计划日 T -> 下一个交易日 T+1”执行；不得把 `signals.target_position` 直接当作已成交目标仓位。普通历史离线评估、cash/equal-weight 诊断和非 `formal-current` production-aligned replay 继续使用各自既有口径。报告必须显式写出 `replay_mode=formal_current_order_based_v1`，使订单事实与信号诊断不被混读。
       - canonical order 的 `price` 只是在计划日按已知收盘价估算下单数量和成本的参考价，不是成交事实。`formal-current` 研究账户滚动与对应 offline evaluator 必须共用同一个基于 `PaperTradingVenue` 的 named-seat 执行适配：在 T+1 读取真实 open/high/low/close、前收盘、停牌与涨跌停快照，以 T+1 open 作为订单基价，统一应用计划留痕的 commission/slippage、A 股买入整手、现金不足部分成交、seat 现金/持仓所有权和 T+1 可卖 lot；实际成交价、数量、费用及拒单原因只能取该适配返回的撮合回执。任何直接把计划 `price` 或 `transaction_cost_estimate` 写成 fill 的旧回放均为错误执行价口径，不得用于 fair25d、机会边界、仲裁权重或 RL 晋级；修复后必须在新隔离根重建，旧产物确认无有效消费者后物理删除。
       - fair25d 机会边界必须使用同一冻结 selector 快照内逐 trader 的 `diagnostics.label_version` 解析目标持有期，并在整个窗口校验版本一致；当前口径随冻结模型分别为 stable H12、trend H10、opportunistic H5、explorer H5，不得再用统一 H5 冒充四席风格期。缺任一天 label、同席版本混杂或 horizon 无法解析时必须拒绝生成。机会边界仍是事后 research-only 诊断：只能回答真实候选池、RL 可见槽位和正目标股票在对应风格期内的可实现差距，不证明 selector 能事前挑中赢家，也不得替代 paired policy RAW 晋级证据。

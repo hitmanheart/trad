@@ -160,30 +160,6 @@ def test_build_and_persist_team_account_exposure_snapshot(tmp_path: Path, monkey
     runtime_dir = tmp_path / "runtime_data"
     accounting_dir = runtime_dir / "accounting"
     accounting_dir.mkdir(parents=True, exist_ok=True)
-    seat_ledger_path = accounting_dir / "seat_ledger_last.json"
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "as_of_date": "2026-01-08",
-                "status": "ok",
-                "seats": {
-                    "stable": {"positions": {"000001.SZ": {"shares_total": 100.0}}},
-                    "trend": {"positions": {"000001.SZ": {"shares_total": 200.0}}},
-                },
-                "symbol_ownership": {
-                    "000001.SZ": {
-                        "stable": {"shares_total": 100.0},
-                        "trend": {"shares_total": 200.0},
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-
     account_config = {
         "source": "ssot(runtime_data/accounting)",
         "total_value": 100000.0,
@@ -192,7 +168,12 @@ def test_build_and_persist_team_account_exposure_snapshot(tmp_path: Path, monkey
             "000001.SZ": {"shares": 300.0},
             "000002.SZ": {"shares": 100.0},
         },
-        "seat_ledger": {"path": str(seat_ledger_path.as_posix())},
+        "seats": {
+            "stable": {"cash": 25000.0, "positions": {"000001.SZ": {"shares_total": 100.0}}},
+            "trend": {"cash": 25000.0, "positions": {"000001.SZ": {"shares_total": 200.0}}},
+            "opportunistic": {"cash": 25000.0, "positions": {}},
+            "explorer": {"cash": 25000.0, "positions": {}},
+        },
     }
     signals_list = [
         {"symbol": "000001.SZ", "owner_trader": "stable", "seat_id": "stable", "supporting_traders": ["trend"]},
@@ -254,6 +235,7 @@ def test_team_account_exposure_defaults_to_sandbox_base_dir_for_research_ledger(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from zservices.trading.team_account_exposure_service import (
+        TeamAccountExposurePaths,
         build_and_persist_team_account_exposure_snapshot,
     )
 
@@ -266,32 +248,16 @@ def test_team_account_exposure_defaults_to_sandbox_base_dir_for_research_ledger(
     _prepare_stock_basic_snapshot(tmp_path, as_of_yyyymmdd="20260108")
 
     sandbox_root = tmp_path / "temp" / "compare_sandbox" / "_research_accounts" / "cash_200000_demo"
-    seat_ledger_history = sandbox_root / "seat_ledger_history"
-    seat_ledger_history.mkdir(parents=True, exist_ok=True)
-    seat_ledger_path = seat_ledger_history / "2026-01-08_seat_ledger.json"
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "as_of_date": "2026-01-08",
-                "status": "ok",
-                "seats": {},
-                "symbol_ownership": {},
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-
     out = build_and_persist_team_account_exposure_snapshot(
         as_of_date="2026-01-08",
         account_config={
             "source": "research(compare_sandbox)",
             "positions": {},
-            "seat_ledger": {"path": str(seat_ledger_path.as_posix())},
+            "account_snapshot": {"path": str((sandbox_root / "account_snapshot_history" / "2026-01-08_account_snapshot.json").as_posix())},
+            "seats": {},
         },
         signals_list=[],
+        paths=TeamAccountExposurePaths(base_dir=sandbox_root),
     )
 
     artifacts = _as_dict(out["artifacts"])
@@ -308,14 +274,7 @@ def test_build_and_persist_team_seat_budget_snapshot_consumes_account_exposure(t
     runtime_dir = tmp_path / "runtime_data"
     accounting_dir = runtime_dir / "accounting"
     accounting_dir.mkdir(parents=True, exist_ok=True)
-    seat_ledger_path = accounting_dir / "seat_ledger_last.json"
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "as_of_date": "2026-01-08",
-                "status": "ok",
-                "seats": {
+    account_seats = {
                     "stable": {
                         "cash": 20000.0,
                         "reserved_cash": 1000.0,
@@ -328,26 +287,14 @@ def test_build_and_persist_team_seat_budget_snapshot_consumes_account_exposure(t
                         "deployable_cash": 18000.0,
                         "positions": {"000002.SZ": {"shares_total": 100.0}},
                     },
-                },
-                "summary": {
-                    "facts_only": True,
-                    "owned_symbols": ["000001.SZ", "000002.SZ"],
-                    "shared_symbols": ["000001.SZ"],
-                    "legacy_unassigned_symbols": ["009999.SZ"],
-                    "owner_assignment_method": "snapshot_position_rows_v1",
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
+    }
 
     account_config = {
         "source": "ssot(runtime_data/accounting)",
         "total_value": 100000.0,
         "available_cash": 40000.0,
-        "seat_ledger": {"path": str(seat_ledger_path.as_posix())},
+        "account_snapshot": {"path": str((accounting_dir / "account_snapshot_last.json").as_posix())},
+        "seats": account_seats,
         "seat_ownership_summary": {
             "legacy_unassigned_symbols": ["009999.SZ"],
         },
@@ -415,7 +362,7 @@ def test_build_and_persist_team_seat_budget_snapshot_consumes_account_exposure(t
     assert stable_h25.get("delta_vs_equal_weight") == 0.04
     evidence_src = _as_dict(out.get("evidence_source_summary"))
     change_summary = _as_dict(out.get("change_reason_summary"))
-    assert _as_dict(evidence_src.get("seat_ledger")).get("status") == "ok"
+    assert _as_dict(evidence_src.get("account_snapshot")).get("status") == "ok"
     assert _as_dict(evidence_src.get("performance_evidence")).get("status") == "ok"
     assert change_summary.get("legacy_unassigned_present") is True
     status_reason_counts = _as_dict(change_summary.get("status_reason_counts"))
@@ -425,31 +372,11 @@ def test_build_and_persist_team_seat_budget_snapshot_consumes_account_exposure(t
 
 def test_team_seat_budget_defaults_to_sandbox_base_dir_for_research_ledger(tmp_path: Path) -> None:
     from zservices.trading.team_seat_budget_snapshot_service import (
+        TeamSeatBudgetPaths,
         build_and_persist_team_seat_budget_snapshot,
     )
 
     sandbox_root = tmp_path / "temp" / "compare_sandbox" / "_research_accounts" / "cash_200000_demo"
-    seat_ledger_history = sandbox_root / "seat_ledger_history"
-    seat_ledger_history.mkdir(parents=True, exist_ok=True)
-    seat_ledger_path = seat_ledger_history / "2026-01-08_seat_ledger.json"
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "as_of_date": "2026-01-08",
-                "status": "ok",
-                "seats": {},
-                "summary": {
-                    "facts_only": True,
-                    "legacy_unassigned_symbols": [],
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-
     out = build_and_persist_team_seat_budget_snapshot(
         as_of_date="2026-01-08",
         trader_types=["stable", "trend"],
@@ -458,7 +385,8 @@ def test_team_seat_budget_defaults_to_sandbox_base_dir_for_research_ledger(tmp_p
             "source": "research(compare_sandbox)",
             "total_value": 200000.0,
             "available_cash": 200000.0,
-            "seat_ledger": {"path": str(seat_ledger_path.as_posix())},
+            "account_snapshot": {"path": str((sandbox_root / "account_snapshot_history" / "2026-01-08_account_snapshot.json").as_posix())},
+            "seats": {},
             "seat_ownership_summary": {"legacy_unassigned_symbols": []},
         },
         cfg=SimpleNamespace(
@@ -478,6 +406,7 @@ def test_team_seat_budget_defaults_to_sandbox_base_dir_for_research_ledger(tmp_p
         },
         account_exposure={"status": "success", "exposure_version": "team_account_exposure_v1"},
         offline_eval_report_path=str((sandbox_root / "missing_offline_eval.json").as_posix()),
+        paths=TeamSeatBudgetPaths(base_dir=sandbox_root),
     )
 
     artifacts = _as_dict(out["artifacts"])
@@ -528,7 +457,7 @@ def test_build_and_persist_team_seat_budget_snapshot_keeps_reentry_mode_active(t
     assert risk_summary.get("permission_mode") == "capped_reentry"
 
 
-def test_build_and_persist_team_seat_budget_snapshot_marks_legacy_unassigned_from_ledger_even_without_symbols(tmp_path: Path) -> None:
+def test_build_and_persist_team_seat_budget_snapshot_ignores_retired_legacy_unassigned_seat(tmp_path: Path) -> None:
     from zservices.trading.team_seat_budget_snapshot_service import (
         TeamSeatBudgetPaths,
         build_and_persist_team_seat_budget_snapshot,
@@ -537,28 +466,6 @@ def test_build_and_persist_team_seat_budget_snapshot_marks_legacy_unassigned_fro
     runtime_dir = tmp_path / "runtime_data"
     accounting_dir = runtime_dir / "accounting"
     accounting_dir.mkdir(parents=True, exist_ok=True)
-    seat_ledger_path = accounting_dir / "seat_ledger_last.json"
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "as_of_date": "2026-04-10",
-                "status": "ok",
-                "seats": {
-                    "legacy_unassigned": {
-                        "cash": 91686.33,
-                        "reserved_cash": 0.0,
-                        "deployable_cash": 91686.33,
-                        "positions": {},
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-
     out = build_and_persist_team_seat_budget_snapshot(
         as_of_date="2026-04-10",
         trader_types=["stable"],
@@ -567,7 +474,13 @@ def test_build_and_persist_team_seat_budget_snapshot_marks_legacy_unassigned_fro
             "source": "ssot(runtime_data/accounting)",
             "total_value": 100000.0,
             "available_cash": 91686.33,
-            "seat_ledger": {"path": str(seat_ledger_path.as_posix())},
+            "account_snapshot": {"path": str((accounting_dir / "account_snapshot_last.json").as_posix())},
+            "seats": {
+                "legacy_unassigned": {
+                    "cash": 91686.33,
+                    "positions": {},
+                }
+            },
             "seat_ownership_summary": {
                 "legacy_unassigned_symbols": [],
             },
@@ -582,7 +495,7 @@ def test_build_and_persist_team_seat_budget_snapshot_marks_legacy_unassigned_fro
     )
 
     change_summary = _as_dict(out.get("change_reason_summary"))
-    assert change_summary.get("legacy_unassigned_present") is True
+    assert change_summary.get("legacy_unassigned_present") is False
 
 
 def test_default_plan_diagnostics_include_team_account_exposure_and_budget(
@@ -604,40 +517,6 @@ def test_default_plan_diagnostics_include_team_account_exposure_and_budget(
         lambda force_new=False: _FakeLocalExposureUDM(),
     )
     _prepare_stock_basic_snapshot(tmp_path, as_of_yyyymmdd="20260108")
-
-    seat_ledger_path = tmp_path / "runtime_data" / "accounting" / "seat_ledger_last.json"
-    seat_ledger_path.parent.mkdir(parents=True, exist_ok=True)
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "as_of_date": "2026-01-08",
-                "status": "ok",
-                "seats": _formal_test_seats(
-                    total_cash=50000.0,
-                    positions_by_seat={
-                        "stable": {
-                            "000001.SZ": {"shares_total": 100.0},
-                        },
-                        "trend": {
-                            "000002.SZ": {"shares_total": 100.0},
-                        },
-                    },
-                ),
-                "symbol_ownership": {},
-                "summary": {
-                    "facts_only": True,
-                    "owned_symbols": [],
-                    "shared_symbols": [],
-                    "legacy_unassigned_symbols": [],
-                    "owner_assignment_method": "snapshot_position_rows_v1",
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
 
     offline_eval_path = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
     offline_eval_path.parent.mkdir(parents=True, exist_ok=True)
@@ -683,7 +562,14 @@ def test_default_plan_diagnostics_include_team_account_exposure_and_budget(
             "000001.SZ": {"shares": 100.0},
             "000002.SZ": {"shares": 100.0},
         },
-        "seat_ledger": {"path": str(seat_ledger_path.as_posix())},
+        "account_snapshot": {"path": str((tmp_path / "runtime_data" / "accounting" / "account_snapshot_last.json").as_posix())},
+        "seats": _formal_test_seats(
+            total_cash=50000.0,
+            positions_by_seat={
+                "stable": {"000001.SZ": {"shares_total": 100.0}},
+                "trend": {"000002.SZ": {"shares_total": 100.0}},
+            },
+        ),
         "seat_ownership_summary": {
             "owned_symbols": [],
             "shared_symbols": [],
@@ -753,7 +639,9 @@ def test_default_plan_diagnostics_include_team_account_exposure_and_budget(
     seat_state_source_versions = _as_dict(seat_state_snapshot.get("source_versions"))
     assert seat_state_source_versions.get("budget_version") == "team_seat_budget_v1"
     assert seat_state_source_versions.get("exposure_version") == "team_account_exposure_v1"
-    assert Path(str(_as_dict(seat_state_snapshot.get("artifacts")).get("seat_ledger_last_path") or "")).exists()
+    assert _as_dict(seat_state_snapshot.get("artifacts")).get("account_snapshot_last_path") == str(
+        (tmp_path / "runtime_data" / "accounting" / "account_snapshot_last.json").as_posix()
+    )
     stable_snapshot = _as_dict(_as_dict(seat_state_snapshot.get("seats")).get("stable"))
     assert stable_snapshot.get("owner_trader") == "stable"
     assert stable_snapshot.get("status") in {"active", "limited", "frozen"}
@@ -813,7 +701,7 @@ def test_window_end_plan_diagnostics_snapshot_includes_team_budget_and_exposure_
                     },
                 },
                 "evidence_source_summary": {
-                    "seat_ledger": {"status": "missing", "path": None, "seat_count": 0},
+                    "account_snapshot": {"status": "missing", "path": None, "seat_count": 0},
                     "account_exposure": {"status": "ok", "version": "team_account_exposure_v1"},
                     "performance_evidence": {"status": "ok", "window_end": "2026-01-08", "generated_at": None, "report_path": "runtime_data/trading_plan_offline_eval_last.json"},
                     "risk_hard_limits": {"status": "unknown", "global_risk_blocked": False},
@@ -912,7 +800,7 @@ def test_window_end_plan_diagnostics_snapshot_includes_team_budget_and_exposure_
     assert status_reason_counts.get("industry_crowding") == 1
     assert status_reason_counts.get("same_symbol_multi_seat_crowding") == 1
     assert status_reason_counts.get("no_owned_signals_today") == 1
-    assert (evidence_source_summary.get("seat_ledger_status") or "") == "missing"
+    assert (evidence_source_summary.get("account_snapshot_status") or "") == "missing"
     assert (evidence_source_summary.get("account_exposure_status") or "") == "ok"
     assert (evidence_source_summary.get("performance_evidence_status") or "") == "ok"
     assert (evidence_source_summary.get("risk_hard_limits_status") or "") == "unknown"
@@ -947,29 +835,6 @@ def test_default_plan_preseeds_named_seat_snapshot_before_team_build(
         lambda **_kwargs: {"status": "success", "risk_level": "low", "confidence": 0.7},
     )
     monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _FakeUnifiedDataManager())
-
-    seat_ledger_path = tmp_path / "runtime_data" / "accounting" / "seat_ledger_last.json"
-    seat_ledger_path.parent.mkdir(parents=True, exist_ok=True)
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "as_of_date": "2026-04-17",
-                "status": "ok",
-                "seats": _formal_test_seats(total_cash=91741.71),
-                "summary": {
-                    "facts_only": True,
-                    "owned_symbols": [],
-                    "shared_symbols": [],
-                    "legacy_unassigned_symbols": [],
-                    "owner_assignment_method": "snapshot_position_rows_v1",
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
 
     snapshot = {
         "stock_selection_by_trader": {
@@ -1017,7 +882,8 @@ def test_default_plan_preseeds_named_seat_snapshot_before_team_build(
             "total_value": 91741.71,
             "available_cash": 91741.71,
             "positions": {},
-            "seat_ledger": {"path": str(seat_ledger_path.as_posix())},
+            "account_snapshot": {"path": str((tmp_path / "runtime_data" / "accounting" / "account_snapshot_last.json").as_posix())},
+            "seats": _formal_test_seats(total_cash=91741.71),
             "seat_ownership_summary": {
                 "owned_symbols": [],
                 "shared_symbols": [],
@@ -1063,21 +929,6 @@ def test_default_order_builder_uses_live_team_budget_snapshot(
     runtime_dir = tmp_path / "runtime_data"
     accounting_dir = runtime_dir / "accounting"
     accounting_dir.mkdir(parents=True, exist_ok=True)
-    seat_ledger_path = accounting_dir / "seat_ledger_last.json"
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "as_of_date": "2026-04-17",
-                "status": "ok",
-                "seats": _formal_test_seats(total_cash=91741.71),
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-
     snapshot = {
         "stock_selection_by_trader": {
             "stable": {"selected_symbols": ["000001.SZ"], "scores": [1.0]},
@@ -1152,7 +1003,8 @@ def test_default_order_builder_uses_live_team_budget_snapshot(
             "total_value": 91741.71,
             "available_cash": 91741.71,
             "positions": {},
-            "seat_ledger": {"path": str(seat_ledger_path.as_posix())},
+            "account_snapshot": {"path": str((accounting_dir / "account_snapshot_last.json").as_posix())},
+            "seats": _formal_test_seats(total_cash=91741.71),
             "seat_ownership_summary": {
                 "owned_symbols": [],
                 "shared_symbols": [],
@@ -1201,20 +1053,6 @@ def test_default_order_builder_live_team_budget_ignores_retired_arbitration_weig
     runtime_dir = tmp_path / "runtime_data"
     accounting_dir = runtime_dir / "accounting"
     accounting_dir.mkdir(parents=True, exist_ok=True)
-    seat_ledger_path = accounting_dir / "seat_ledger_last.json"
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "as_of_date": "2026-04-17",
-                "status": "ok",
-                "seats": _formal_test_seats(total_cash=91741.71),
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
     weights_path = runtime_dir / "trading_plan_arbitration_weights_last.json"
     weights_path.write_text(
         json.dumps(
@@ -1316,7 +1154,8 @@ def test_default_order_builder_live_team_budget_ignores_retired_arbitration_weig
             "total_value": 91741.71,
             "available_cash": 91741.71,
             "positions": {},
-            "seat_ledger": {"path": str(seat_ledger_path.as_posix())},
+            "account_snapshot": {"path": str((accounting_dir / "account_snapshot_last.json").as_posix())},
+            "seats": _formal_test_seats(total_cash=91741.71),
             "seat_ownership_summary": {
                 "owned_symbols": [],
                 "shared_symbols": [],
@@ -1476,40 +1315,9 @@ def test_team_seat_budget_uses_fixed_equal_seats_for_research_fair25d(tmp_path: 
     assert arb.get("evaluation_seat_allocation_mode") == "equal_seat"
 
 
-def test_research_equal_seat_budget_follows_own_ledger_not_team_nav(tmp_path: Path) -> None:
+def test_research_equal_seat_budget_follows_own_snapshot_seats_not_team_nav(tmp_path: Path) -> None:
     from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
 
-    seat_ledger_path = tmp_path / "research_accounting" / "seat_ledger_last.json"
-    seat_ledger_path.parent.mkdir(parents=True)
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "status": "ok",
-                "seats": {
-                    "stable": {
-                        "cash": 20000.0,
-                        "reserved_cash": 1000.0,
-                        "deployable_cash": 19000.0,
-                        "positions": {
-                            "000001.SZ": {
-                                "shares_total": 100.0,
-                                "avg_cost": 100.0,
-                                "market_value": 10000.0,
-                                "market_value_status": "ok",
-                            }
-                        },
-                    },
-                    "trend": {
-                        "cash": 50000.0,
-                        "reserved_cash": 0.0,
-                        "deployable_cash": 50000.0,
-                        "positions": {},
-                    },
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
     cfg = SimpleNamespace(
         target_gross_exposure=1.0,
         exposure_cap=0.9,
@@ -1529,7 +1337,23 @@ def test_research_equal_seat_budget_follows_own_ledger_not_team_nav(tmp_path: Pa
             "source": "research",
             "total_value": 200000.0,
             "available_cash": 200000.0,
-            "seat_ledger": {"path": str(seat_ledger_path)},
+            "account_snapshot": {"path": str(tmp_path / "research_accounting" / "account_snapshot_last.json")},
+            "seats": {
+                "stable": {
+                    "cash": 20000.0,
+                    "reserved_cash": 1000.0,
+                    "deployable_cash": 19000.0,
+                    "positions": {
+                        "000001.SZ": {
+                            "shares_total": 100.0,
+                            "avg_cost": 100.0,
+                            "market_value": 10000.0,
+                            "market_value_status": "ok",
+                        }
+                    },
+                },
+                "trend": {"cash": 50000.0, "reserved_cash": 0.0, "deployable_cash": 50000.0, "positions": {}},
+            },
         },
         cfg=cfg,
         account_exposure={},
@@ -1551,34 +1375,6 @@ def test_production_equal_seat_budget_allocates_shared_cash_by_market_value_gap(
         "opportunistic": 40000.0,
         "explorer": 50000.0,
     }
-    seat_ledger_path = tmp_path / "accounting" / "seat_ledger_last.json"
-    seat_ledger_path.parent.mkdir(parents=True)
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "status": "ok",
-                "seats": {
-                    trader: {
-                        "cash": 0.0,
-                        "reserved_cash": 0.0,
-                        "deployable_cash": 0.0,
-                        "positions": {
-                            f"{index:06d}.SZ": {
-                                "shares_total": 100.0,
-                                "market_value": market_value,
-                                "market_value_status": "ok",
-                            }
-                        },
-                    }
-                    for index, (trader, market_value) in enumerate(
-                        market_values.items(),
-                        start=1,
-                    )
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
     signals = [
         {
             "symbol": f"{index:06d}.SZ",
@@ -1596,7 +1392,22 @@ def test_production_equal_seat_budget_allocates_shared_cash_by_market_value_gap(
             "source": "ssot(runtime_data/accounting)",
             "total_value": 280000.0,
             "available_cash": 80000.0,
-            "seat_ledger": {"path": str(seat_ledger_path)},
+            "account_snapshot": {"path": str(tmp_path / "accounting" / "account_snapshot_last.json")},
+            "seats": {
+                trader: {
+                    "cash": 0.0,
+                    "reserved_cash": 0.0,
+                    "deployable_cash": 0.0,
+                    "positions": {
+                        f"{index:06d}.SZ": {
+                            "shares_total": 100.0,
+                            "market_value": market_value,
+                            "market_value_status": "ok",
+                        }
+                    },
+                }
+                for index, (trader, market_value) in enumerate(market_values.items(), start=1)
+            },
         },
         cfg=SimpleNamespace(
             target_gross_exposure=1.0,

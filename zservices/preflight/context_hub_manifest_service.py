@@ -519,18 +519,6 @@ _ASSET_SPECS: tuple[ContextHubAssetSpec, ...] = (
         "upstream_ssot": ["account_snapshot"],
     },
     {
-        "key": "seat_ledger",
-        "topic": "accounting",
-        "snapshot_path": Path("accounting") / "seat_ledger_last.json",
-        "history_dir": Path("accounting") / "seat_ledger_history",
-        "required": False,
-        "priority": 20,
-        "summary": "席位账本快照。",
-        "tags": ["accounting", "seat", "formal"],
-        "upstream_ssot": ["seat_ledger"],
-        "rootcause_layers": ["execution_constraints"],
-    },
-    {
         "key": "team_account_exposure",
         "topic": "accounting",
         "snapshot_path": Path("team_account_exposure_last.json"),

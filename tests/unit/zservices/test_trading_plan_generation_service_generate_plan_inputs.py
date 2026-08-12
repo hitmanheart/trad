@@ -115,7 +115,7 @@ def test_build_order_builder_seat_state_snapshot_wraps_enriched_snapshot(tmp_pat
         plan_inputs_payload={"default": {}},
         as_of_date="2026-01-08",
         trader_type="stable",
-        account_config={"seat_ledger": {"path": str(tmp_path / "ledger.json")}},
+        account_config={"account_snapshot": {"path": str(tmp_path / "account_snapshot.json")}, "seats": {"stable": {"cash": 1000.0, "positions": {}}}},
         diagnostics={"team_seat_budget": {}},
         load_json=lambda _path: {},
     )
@@ -142,7 +142,7 @@ def test_build_order_builder_seat_state_snapshot_preserves_existing_live_snapsho
         plan_inputs_payload={"default": {"portfolio_context": {"seat_state_snapshot": existing}}},
         as_of_date="2026-07-14",
         trader_type="opportunistic",
-        account_config={"seat_ledger": {"path": str(tmp_path / "ledger.json")}},
+        account_config={"account_snapshot": {"path": str(tmp_path / "account_snapshot.json")}, "seats": {"opportunistic": {"cash": 1000.0, "positions": {}}}},
         diagnostics={"team_seat_budget": {"seats": {"opportunistic": {"owned_signal_count": 0}}}},
         load_json=lambda _path: {},
     )
@@ -255,7 +255,7 @@ def test_maybe_preseed_plan_inputs_with_preview_seat_state_snapshot_returns_exis
         trader_type="stable",
         trader_types=["stable"],
         snapshot={"stock_selection_by_trader": {"stable": {}}},
-        account_config={"seat_ledger": {"path": str(tmp_path / "ledger.json")}},
+        account_config={"account_snapshot": {"path": str(tmp_path / "account_snapshot.json")}, "seats": {"stable": {"cash": 1000.0, "positions": {}}}},
         cfg=None,
         risk_hard_limits={},
         load_json=lambda _path: {},
@@ -283,27 +283,15 @@ def test_build_order_builder_plan_inputs_with_live_team_budget_adds_snapshot(tmp
         return {"status": "ok", "kwargs": kwargs, "seats": {"stable": {}}}
 
     monkeypatch.setattr(budget_mod, "build_team_seat_budget_snapshot", _build_team_seat_budget_snapshot)
-    ledger_path = tmp_path / "ledger.json"
-    _write_json(
-        ledger_path,
-        {
-            "schema_version": 1,
-            "seats": {
-                "stable": {
-                    "deployable_cash": 1000.0,
-                    "reserved_cash": 0.0,
-                    "positions": {},
-                }
-            },
-        },
-    )
-
     out = mod._build_order_builder_plan_inputs_with_live_team_budget(
         plan_inputs_payload={"default": {}},
         as_of_date="2026-01-08",
         trader_types=None,
         signals={"000001.SZ": {"signal_action": "buy"}},
-        account_config={"seat_ledger": {"path": str(ledger_path)}},
+        account_config={
+            "account_snapshot": {"path": str(tmp_path / "account_snapshot.json")},
+            "seats": {"stable": {"cash": 1000.0, "positions": {}}},
+        },
         cfg=None,
         risk_hard_limits={},
         load_json=lambda path: json.loads(Path(path).read_text(encoding="utf-8")),
@@ -654,7 +642,12 @@ def test_facade_facts_helpers_keep_json_like_contracts() -> None:
         plan_inputs=MappingProxyType({"stable": {"candidate_pool": {"symbols": ["000001.SZ"]}}}),
         as_of_date="2026-01-02",
         trader_type="stable",
-        account_config=MappingProxyType({"seat_ledger": {"path": "runtime_data/seat_ledger_last.json"}}),
+        account_config=MappingProxyType(
+            {
+                "account_snapshot": {"path": "runtime_data/accounting/account_snapshot_last.json"},
+                "seats": {"stable": {"cash": 900.0, "positions": {}}},
+            }
+        ),
         diagnostics=MappingProxyType(
             {
                 "team_seat_budget": {
@@ -673,15 +666,7 @@ def test_facade_facts_helpers_keep_json_like_contracts() -> None:
                 }
             }
         ),
-        load_json=lambda _path: {
-            "seats": {
-                "stable": {
-                    "deployable_cash": 900.0,
-                    "reserved_cash": 0.0,
-                    "positions": {},
-                }
-            }
-        },
+        load_json=lambda _path: {},
     )
 
     assert isinstance(seat_enriched, dict)

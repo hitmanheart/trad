@@ -449,7 +449,7 @@ def _validate_plan_input_seat_state_snapshot_minimal(plan_inputs: Mapping[str, o
     if source_versions is not None and not isinstance(source_versions, Mapping):
         issues.append("plan_inputs_seat_state_snapshot_invalid:source_versions")
     elif isinstance(source_versions, Mapping):
-        for key in ("seat_ledger_version", "exposure_version", "budget_version"):
+        for key in ("account_snapshot_version", "exposure_version", "budget_version"):
             if key not in source_versions:
                 issues.append(f"plan_inputs_seat_state_snapshot_source_versions_missing:{key}")
 
@@ -458,7 +458,7 @@ def _validate_plan_input_seat_state_snapshot_minimal(plan_inputs: Mapping[str, o
         issues.append("plan_inputs_seat_state_snapshot_invalid:artifacts")
     elif isinstance(artifacts, Mapping):
         for key in (
-            "seat_ledger_last_path",
+            "account_snapshot_last_path",
             "team_account_exposure_last_path",
             "team_seat_budget_last_path",
         ):

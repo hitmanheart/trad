@@ -28,7 +28,10 @@ def test_with_plan_input_seat_state_snapshot_injects_default_snapshot_for_non_de
         plan_inputs={"trend": {"portfolio_context": {"current_symbol_position": {"shares": 100}}}},
         as_of_date="2026-01-30",
         trader_type="trend",
-        account_config={"seat_ledger": {"path": "runtime_data/accounting/seat_ledger_last.json"}},
+        account_config={
+            "account_snapshot": {"path": "runtime_data/accounting/account_snapshot_last.json", "schema_version": "account_snapshot_v2"},
+            "seats": {"trend": {"deployable_cash": 9000.0, "reserved_cash": 500.0, "positions": {"300164.SZ": {"owner_trader": "trend", "shares_total": 100.0, "avg_cost": 10.0, "sellable_shares": 100.0, "locked_shares_today": 0.0}}}},
+        },
         diagnostics={
             "team_seat_budget": {
                 "budget_version": "team_seat_budget_v1",
@@ -43,7 +46,7 @@ def test_with_plan_input_seat_state_snapshot_injects_default_snapshot_for_non_de
                     }
                 },
                 "evidence_source_summary": {
-                    "seat_ledger": {"status": "ok"},
+                    "account_snapshot": {"status": "ok"},
                     "account_exposure": {"status": "ok"},
                     "performance_evidence": {"status": "ok"},
                     "risk_hard_limits": {"status": "ok"},
@@ -88,32 +91,27 @@ def test_with_plan_input_seat_state_snapshot_injects_default_snapshot_for_non_de
     assert trend.get("status") == "active"
 
 
-def test_with_plan_input_seat_state_snapshot_does_not_fallback_to_ledger_when_team_budget_missing() -> None:
+def test_with_plan_input_seat_state_snapshot_does_not_build_without_team_budget() -> None:
     out = with_plan_input_seat_state_snapshot(
         plan_inputs={"opportunistic": {"candidate_pool": {"symbols": ["000001.SZ"]}}},
         as_of_date="2026-01-30",
         trader_type="opportunistic",
-        account_config={"seat_ledger": {"path": "runtime_data/accounting/seat_ledger_last.json"}},
-        diagnostics={},
-        load_json=lambda path: {
-            "schema_version": 1,
+        account_config={
+            "account_snapshot": {"path": "runtime_data/accounting/account_snapshot_last.json"},
             "seats": {
                 "opportunistic": {
-                    "owner_trader": "opportunistic",
-                    "deployable_cash": 7800.0,
-                    "reserved_cash": 200.0,
+                    "cash": 7800.0,
                     "positions": {
                         "000001.SZ": {
                             "owner_trader": "opportunistic",
                             "shares_total": 300.0,
-                            "avg_cost": 12.0,
-                            "sellable_shares": 300.0,
-                            "locked_shares_today": 0.0,
                         }
                     },
                 }
             },
         },
+        diagnostics={},
+        load_json=lambda _path: {},
     )
 
     assert isinstance(out, dict)
@@ -123,12 +121,12 @@ def test_with_plan_input_seat_state_snapshot_does_not_fallback_to_ledger_when_te
     assert opportunistic_payload.get("candidate_pool") == {"symbols": ["000001.SZ"]}
 
 
-def test_with_plan_input_seat_state_snapshot_uses_budget_limit_fallback_when_named_seat_missing_in_ledger() -> None:
+def test_with_plan_input_seat_state_snapshot_fails_closed_when_named_seat_missing() -> None:
     out = with_plan_input_seat_state_snapshot(
         plan_inputs={"stable": {"candidate_pool": {"symbols": ["000001.SZ"]}}},
         as_of_date="2026-04-10",
         trader_type="stable",
-        account_config={"seat_ledger": {"path": "runtime_data/accounting/seat_ledger_last.json"}},
+        account_config={"account_snapshot": {"schema_version": "account_snapshot_v2"}, "seats": {}},
         diagnostics={
             "team_seat_budget": {
                 "budget_version": "team_seat_budget_v1",
@@ -144,7 +142,7 @@ def test_with_plan_input_seat_state_snapshot_uses_budget_limit_fallback_when_nam
                     }
                 },
                 "evidence_source_summary": {
-                    "seat_ledger": {"status": "ok"},
+                    "account_snapshot": {"status": "ok"},
                     "account_exposure": {"status": "ok"},
                     "performance_evidence": {"status": "ok"},
                     "risk_hard_limits": {"status": "ok"},
@@ -175,19 +173,22 @@ def test_with_plan_input_seat_state_snapshot_uses_budget_limit_fallback_when_nam
     stable = _dict_or_empty(seats.get("stable"))
     evidence = _dict_or_empty(stable.get("evidence_source_summary"))
 
-    assert float(stable.get("deployable_cash") or 0.0) == 25000.0
-    assert evidence.get("deployable_cash_source") == "seat_ledger_named_seat_missing_budget_limit_fallback"
-    assert "seat_ledger_named_seat_missing_budget_limit_fallback" in _list_or_empty(
+    assert float(stable.get("deployable_cash") or 0.0) == 0.0
+    assert evidence.get("deployable_cash_source") == "account_snapshot_named_seat_missing"
+    assert "account_snapshot_named_seat_missing" in _list_or_empty(
         stable.get("constraints_applied")
     )
 
 
-def test_with_plan_input_seat_state_snapshot_uses_budget_limit_value_when_named_ledger_exists() -> None:
+def test_with_plan_input_seat_state_snapshot_uses_budget_limit_value_when_named_seat_exists() -> None:
     out = with_plan_input_seat_state_snapshot(
         plan_inputs={"stable": {"candidate_pool": {"symbols": ["000001.SZ"]}}},
         as_of_date="2026-04-10",
         trader_type="stable",
-        account_config={"seat_ledger": {"path": "runtime_data/accounting/seat_ledger_last.json"}},
+        account_config={
+            "account_snapshot": {"schema_version": "account_snapshot_v2"},
+            "seats": {"stable": {"deployable_cash": 12000.0, "reserved_cash": 0.0, "positions": {}}},
+        },
         diagnostics={
             "team_seat_budget": {
                 "budget_version": "team_seat_budget_v1",
@@ -203,7 +204,7 @@ def test_with_plan_input_seat_state_snapshot_uses_budget_limit_value_when_named_
                     }
                 },
                 "evidence_source_summary": {
-                    "seat_ledger": {"status": "ok"},
+                    "account_snapshot": {"status": "ok"},
                     "account_exposure": {"status": "ok"},
                     "performance_evidence": {"status": "ok"},
                     "risk_hard_limits": {"status": "ok"},

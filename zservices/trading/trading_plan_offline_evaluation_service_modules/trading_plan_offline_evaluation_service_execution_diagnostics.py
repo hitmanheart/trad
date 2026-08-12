@@ -447,7 +447,7 @@ def shrink_team_seat_budget(v: object) -> JsonDict | None:
             "legacy_unassigned_present": bool(change_reason_summary.get("legacy_unassigned_present") is True),
         },
         "evidence_source_summary": {
-            "seat_ledger_status": _as_dict(evidence_source_summary.get("seat_ledger")).get("status"),
+            "account_snapshot_status": _as_dict(evidence_source_summary.get("account_snapshot")).get("status"),
             "account_exposure_status": _as_dict(evidence_source_summary.get("account_exposure")).get("status"),
             "performance_evidence_status": _as_dict(evidence_source_summary.get("performance_evidence")).get("status"),
             "risk_hard_limits_status": _as_dict(evidence_source_summary.get("risk_hard_limits")).get("status"),

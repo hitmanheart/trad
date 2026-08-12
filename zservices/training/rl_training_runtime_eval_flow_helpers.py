@@ -130,6 +130,45 @@ class _ArtifactStore(Protocol):
     ) -> str: ...
 
 
+def _bootstrap_replay_services_for_sidecar() -> None:
+    """Configure replay facades when the sidecar runs inside a training process.
+
+    The normal replay CLI performs this bootstrap itself.  Formal-reference
+    sidecars are invoked directly from the RL runtime, so they must use the
+    same composition root before resolving calendar and other compatibility
+    facades.
+    """
+    from zinfra.di.bootstrap import get_container
+    from zinfra.di.service_bootstrap import bootstrap_services
+
+    bootstrap_services(get_container())
+
+
+def _ensure_replay_services_configured_for_sidecar() -> None:
+    """Reuse the process composition root, bootstrapping it only when needed."""
+    from zinfra.di.bootstrap import get_container
+    from zservices.trading.calendar_service import get_calendar_service
+
+    try:
+        get_calendar_service()
+    except RuntimeError as exc:
+        if "TradingCalendarService 尚未由组合根配置" not in str(exc):
+            raise
+        _bootstrap_replay_services_for_sidecar()
+        try:
+            get_calendar_service()
+        except RuntimeError as retry_exc:
+            if "TradingCalendarService 尚未由组合根配置" not in str(retry_exc):
+                raise
+            # ServiceBootstrap may short-circuit an already-marked container;
+            # re-run the same cross-layer composition root only when the facade
+            # is still genuinely unconfigured.
+            from bootstrap_app_services import register_di_lifecycle_services
+
+            register_di_lifecycle_services(get_container())
+            get_calendar_service()
+
+
 class _AlgoClassLike(Protocol):
     __name__: str
 
@@ -445,6 +484,20 @@ def _is_isolated_research_200k_account_root(account_snapshot_root: str) -> bool:
     root = Path(root_text)
     account_name = root.parent.name if root.name == "account_snapshot_history" else root.name
     return str(account_name).startswith("cash_200000_")
+
+
+def _reject_formal_accounting_root(account_snapshot_root: str) -> None:
+    """研究可写账户不得解析到正式 accounting 或其子目录/链接。"""
+    raw = str(account_snapshot_root or "").strip()
+    if not raw:
+        raise ValueError("research_account_snapshot_root_required")
+    resolved = Path(raw).resolve()
+    formal = Path("runtime_data/accounting").resolve()
+    try:
+        resolved.relative_to(formal)
+    except ValueError:
+        return
+    raise ValueError("research_account_snapshot_root_points_to_formal_accounting")
 
 
 def _selector_model_path_for_trader(snapshot: Mapping[str, object], trader_type: str) -> str:
@@ -808,6 +861,10 @@ def _resolve_formal_reference_account_snapshot_root(
         request_raw = payload.get("request")
         request_payload = request_raw if isinstance(request_raw, dict) else {}
         account_snapshot_root = str(request_payload.get("account_snapshot_root") or "").strip()
+        try:
+            _reject_formal_accounting_root(account_snapshot_root)
+        except ValueError:
+            continue
         if _is_isolated_research_200k_account_root(account_snapshot_root) and _account_snapshot_root_has_days(
             account_snapshot_root=account_snapshot_root,
             trading_days=trading_days,
@@ -1935,6 +1992,9 @@ def _execute_formal_reference_eval_sidecar_impl(
         # A trajectory is written only after offline evaluation completes.  It is
         # therefore not a valid resume marker for an interrupted plan replay.
         use_resume = bool(request_payload.get("use_resume", True))
+        account_snapshot_root = str(request_payload.get("account_snapshot_root") or "")
+        _reject_formal_accounting_root(account_snapshot_root)
+        _ensure_replay_services_configured_for_sidecar()
         return generate_production_aligned_replay_report(
             start_date=str(request_payload.get("start_date") or ""),
             end_date=str(request_payload.get("end_date") or ""),
@@ -1945,7 +2005,7 @@ def _execute_formal_reference_eval_sidecar_impl(
             plan_root=str(request_payload.get("plan_root") or "reports/trader_plans"),
             snapshot_root=str(request_payload.get("snapshot_root") or "runtime_data/stock_selection_history"),
             generated_plan_root_base=str(generated_plan_root_base),
-            account_snapshot_root=str(request_payload.get("account_snapshot_root") or ""),
+            account_snapshot_root=account_snapshot_root,
             write_reports=bool(request_payload.get("write_reports", True)),
             write_last=bool(request_payload.get("write_last", False)),
             write_history=bool(request_payload.get("write_history", True)),

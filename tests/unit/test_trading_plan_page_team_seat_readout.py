@@ -857,7 +857,7 @@ def test_build_team_seat_risk_readout_from_full_diagnostics() -> None:
         "team_seat_budget": {
             "status": "success",
             "evidence_source_summary": {
-                "seat_ledger_status": "missing",
+                "account_snapshot_status": "missing",
                 "account_exposure_status": "ok",
                 "performance_evidence_status": "ok",
                 "risk_hard_limits_status": "unknown",
@@ -891,7 +891,7 @@ def test_build_team_seat_risk_readout_from_full_diagnostics() -> None:
     assert "行业过于集中" in reasons
     assert "同一只股票被多个席位同时盯上" in reasons
     assert "今天没有新的自有信号" in reasons
-    assert out.get("evidence_status_line") == "席位账本=缺失；总账户拥挤证据=已加载；历史表现证据=已加载；硬风控状态=未知"
+    assert out.get("evidence_status_line") == "账户快照=缺失；总账户拥挤证据=已加载；历史表现证据=已加载；硬风控状态=未知"
 
 
 def test_build_team_seat_risk_readout_supports_summary_only_payload() -> None:
@@ -912,7 +912,7 @@ def test_build_team_seat_risk_readout_supports_summary_only_payload() -> None:
             "frozen_seats_preview": ["opportunistic"],
             "legacy_unassigned_symbol_count": 2,
             "evidence_source_summary": {
-                "seat_ledger_status": "missing",
+                "account_snapshot_status": "missing",
                 "account_exposure_status": "ok",
                 "performance_evidence_status": "ok",
                 "risk_hard_limits_status": "unknown",
@@ -931,7 +931,7 @@ def test_build_team_seat_risk_readout_supports_summary_only_payload() -> None:
     assert out.get("limited_preview") == ["趋势席位（受限）"]
     assert out.get("frozen_preview") == ["机会席位（冻结）"]
     assert out.get("legacy_unassigned_symbol_count") == 2
-    assert out.get("evidence_status_line") == "席位账本=缺失；总账户拥挤证据=已加载；历史表现证据=已加载；硬风控状态=未知"
+    assert out.get("evidence_status_line") == "账户快照=缺失；总账户拥挤证据=已加载；历史表现证据=已加载；硬风控状态=未知"
     top = out.get("top_constraints")
     assert top == [
         {"reason": "行业过于集中", "seat_count": 1},
@@ -944,7 +944,7 @@ def test_build_trader_team_seat_feedback_rows_from_per_trader_feedback() -> None
     diagnostics: dict[str, object] = {
         "team_seat_budget": {
             "evidence_source_summary": {
-                "seat_ledger": {"status": "ok"},
+                "account_snapshot": {"status": "ok"},
                 "account_exposure": {"status": "success"},
                 "performance_evidence": {"status": "ok"},
                 "risk_hard_limits": {"status": "unknown"},
@@ -982,7 +982,7 @@ def test_build_trader_team_seat_feedback_rows_from_per_trader_feedback() -> None
     assert rows[0]["current_position_count"] == 2
     assert rows[0]["positions"] == 2
     assert rows[0]["performance"] == "已加载（5/20日）"
-    assert rows[0]["evidence"] == "席位账本=已加载；总账户拥挤证据=已加载；历史表现证据=已加载；硬风控状态=未知"
+    assert rows[0]["evidence"] == "账户快照=已加载；总账户拥挤证据=已加载；历史表现证据=已加载；硬风控状态=未知"
     assert rows[1]["trader"] == "趋势席位"
     assert rows[1]["status"] == "受限"
     assert rows[1]["constraints"] == "行业过于集中；同一只股票被多个席位同时盯上"

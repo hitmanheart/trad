@@ -6,15 +6,7 @@
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
 import pandas as pd
-
-
-def _write_json(path: Path, payload: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def _patch_rl_serving_reduce(monkeypatch) -> None:
@@ -84,11 +76,7 @@ def test_build_trader_signals_snapshot_preserves_trend_reduce_target(monkeypatch
     monkeypatch.setattr(m, "try_load_local_ohlcv", lambda **kwargs: df)
     _patch_rl_serving_reduce(monkeypatch)
 
-    seat_ledger_path = tmp_path / "runtime_data" / "seat_ledger_last.json"
-    _write_json(
-        seat_ledger_path,
-        {
-            "seats": {
+    account_seats = {
                 "trend": {
                     "positions": {
                         "000001.SZ": {
@@ -100,9 +88,7 @@ def test_build_trader_signals_snapshot_preserves_trend_reduce_target(monkeypatch
                         }
                     }
                 }
-            }
-        },
-    )
+    }
 
     sigs, diag = m.build_trader_signals_from_stock_selection_snapshot(
         {"stock_selection_by_trader": {"trend": {"selected_symbols": [], "scores": []}}},
@@ -112,7 +98,7 @@ def test_build_trader_signals_snapshot_preserves_trend_reduce_target(monkeypatch
         data_manager=_DM(),
         history_cache={},
         account_config={
-            "seat_ledger": {"path": str(seat_ledger_path)},
+            "seats": account_seats,
             "team_seat_budget": {
                 "snapshot": {
                     "seats": {

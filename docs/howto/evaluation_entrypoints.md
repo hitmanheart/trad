@@ -171,9 +171,9 @@
     - 人话：以后如果只是想选时间、发起后台回放、看 ETA 和历史记录，优先用这个页面，不必手敲命令。
   - 账户与账本边界：
     - 这条入口是研究 / 诊断回放，不是正式账户重置入口；
-    - 默认读取正式账户快照做历史背景，但结果只能写入独立回放目录；
+    - 研究运行必须显式使用解析后不指向 `runtime_data/accounting` 的隔离账户根，并在该根内由隔离 epoch/events 确定性生成内嵌 `seats` 的 snapshot；不得读取正式 current snapshot 作为研究账户起点，也不得使用 paper、旧 snapshot 或独立 seat ledger 补齐状态；
     - 不得覆盖正式 `reports/trader_plans/*`、`runtime_data/accounting/*`、`runtime_data/paper_trading_last.json` 或交易计划页里的正式账户摘要。
-    - 人话：这里可以借正式钱包做历史对照，但不能反过来改正式钱包。
+    - 人话：研究钱包和正式钱包从输入根到输出根都分开，研究结果不能反向改正式钱包。
   - 推荐命令（安全默认口径）：
     - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_production_aligned_replay.py --start-date 2026-03-31 --end-date 2026-04-03 --trader-types default,stable,trend,opportunistic,explorer --replay-mode historical_artifacts_only --window-sampling latest_only --dry-run"`
   - 推荐命令（用当前正式主链重建整段历史）：
@@ -243,7 +243,7 @@
   - 入口：`generate_paper_trading_last_report(...)`
   - 代表产物：`runtime_data/paper_trading_last.json`
   - 适用场景：观察近实时 / 近期窗口执行健康度与反馈
-  - 账户职责边界：这是正式计划的 T+1 执行/回放监控报告，但报告末态不是当前正式账户；当前正式现金与持仓必须读取 `runtime_data/accounting/account_events.jsonl` 及其派生的 `account_snapshot_last.json`、`seat_ledger_last.json`。只有 official team current formal 受控执行产生的成功 `fill`，显式写入账本后才成为正式成交；不得把研究/compare结果、信号、目标仓位、拒单或报告末态反向当作正式成交/持仓事实。
+  - 账户职责边界：这是正式计划的 T+1 执行/回放监控报告，但报告末态不是当前正式账户；当前正式现金、持仓、lots 与席位状态只能读取由 `runtime_data/accounting/account_epoch.json + account_events.jsonl` 确定性派生的 `account_snapshot_last.json`（含 `seats`）。只有 official team current formal 受控执行产生的成功 `fill`，显式写入账本后才成为正式成交；不得把研究/compare 结果、信号、目标仓位、拒单、paper 报告末态、旧 snapshot 或独立 seat ledger 反向当作正式成交/持仓事实。
   - 关键边界：paper report 永久只读，不替代正式晋级证据，也不把 `trade_history` 回写 `runtime_data/accounting/account_events.jsonl`。正式写账的唯一入口是 `formal_daily_execution_service`：在 D+1 读取 `reports/trader_plans/D/trading_plan_final.json` 和 D 日正式账户快照，执行成功的 `fill` 才能进入正式事件账本。`trading_plan_default.json` 若出现在历史目录，只表示已退役物理文件事实，不再是 official 运行时读回能力。交易计划 current formal / workflow-visible / research-only 的文件边界统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`；所有 paper/replay/compare/per-trader 目录只生成证据，不写官方账本。
 
 - **RL 训练环境**

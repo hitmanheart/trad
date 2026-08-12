@@ -393,6 +393,7 @@ def _resolve_order_builder_holdings_scope(
     *,
     trader_type: str | None,
     account_shares_by_symbol: Mapping[str, float],
+    account_config: Mapping[str, object] | None,
     seat_state_snapshot: Mapping[str, object] | None,
     try_load_json: Callable[[str], object],
 ) -> tuple[dict[str, float], JsonDict]:
@@ -406,11 +407,8 @@ def _resolve_order_builder_holdings_scope(
             "trader_type": trader or "default",
         }
 
-    snapshot = _dict_or_empty(seat_state_snapshot)
-    artifacts = _dict_or_empty(snapshot.get("artifacts"))
-    ledger_path = str(artifacts.get("seat_ledger_last_path") or "").strip()
-    ledger = _dict_or_empty(try_load_json(ledger_path)) if ledger_path else {}
-    seat = _dict_or_empty(_dict_or_empty(ledger.get("seats")).get(trader))
+    account_payload = _dict_or_empty(account_config)
+    seat = _dict_or_empty(_dict_or_empty(account_payload.get("seats")).get(trader))
     positions = _dict_or_empty(seat.get("positions"))
     owned_shares: dict[str, float] = {}
     for symbol, raw_position in positions.items():
@@ -423,9 +421,8 @@ def _resolve_order_builder_holdings_scope(
             owned_shares[str(symbol)] = shares
     return owned_shares, {
         "scope": "seat_owned",
-        "source": "seat_ledger" if ledger_path else "seat_ledger_missing",
+        "source": "account_snapshot.seats" if seat else "account_snapshot_named_seat_missing",
         "trader_type": trader,
-        "seat_ledger_path": ledger_path or None,
         "owned_symbol_count": len(owned_shares),
     }
 
@@ -1092,6 +1089,7 @@ def generate_trading_plan_for_date(
                     order_builder_shares_by_symbol, holdings_scope = _resolve_order_builder_holdings_scope(
                         trader_type=tr_type,
                         account_shares_by_symbol=dict(shares_by_symbol),
+                        account_config=account_config if isinstance(account_config, Mapping) else None,
                         seat_state_snapshot=(
                             seat_state_snapshot if isinstance(seat_state_snapshot, Mapping) else None
                         ),
@@ -1275,6 +1273,7 @@ def generate_trading_plan_for_date(
                     order_builder_shares_by_symbol, holdings_scope = _resolve_order_builder_holdings_scope(
                         trader_type=tr_type,
                         account_shares_by_symbol=dict(shares_by_symbol),
+                        account_config=account_config if isinstance(account_config, Mapping) else None,
                         seat_state_snapshot=(
                             seat_state_snapshot if isinstance(seat_state_snapshot, Mapping) else None
                         ),

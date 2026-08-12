@@ -87,6 +87,86 @@ def _patch_formal_reference_preroll(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+def test_sidecar_replay_bootstraps_calendar_facade_only_when_unconfigured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import calendar_service
+
+    bootstrap_calls: list[str] = []
+    calendar_calls = 0
+
+    def _get_calendar_service() -> object:
+        nonlocal calendar_calls
+        calendar_calls += 1
+        if calendar_calls == 1:
+            raise RuntimeError("TradingCalendarService 尚未由组合根配置")
+        return object()
+
+    monkeypatch.setattr(calendar_service, "get_calendar_service", _get_calendar_service)
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_bootstrap_replay_services_for_sidecar",
+        lambda: bootstrap_calls.append("bootstrapped"),
+    )
+
+    eval_flow_helpers._ensure_replay_services_configured_for_sidecar()
+    assert bootstrap_calls == ["bootstrapped"]
+
+    monkeypatch.setattr(calendar_service, "get_calendar_service", lambda: object())
+    eval_flow_helpers._ensure_replay_services_configured_for_sidecar()
+    assert bootstrap_calls == ["bootstrapped"]
+
+
+def test_sidecar_replay_does_not_swallow_unrelated_calendar_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import calendar_service
+
+    monkeypatch.setattr(
+        calendar_service,
+        "get_calendar_service",
+        lambda: (_ for _ in ()).throw(RuntimeError("calendar_provider_broken")),
+    )
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_bootstrap_replay_services_for_sidecar",
+        lambda: pytest.fail("unexpected bootstrap"),
+    )
+
+    with pytest.raises(RuntimeError, match="calendar_provider_broken"):
+        eval_flow_helpers._ensure_replay_services_configured_for_sidecar()
+
+
+def test_sidecar_replay_reconfigures_composition_root_after_bootstrap_short_circuit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import calendar_service
+
+    calendar_calls = 0
+    composition_root_calls: list[str] = []
+
+    def _get_calendar_service() -> object:
+        nonlocal calendar_calls
+        calendar_calls += 1
+        if calendar_calls < 3:
+            raise RuntimeError("TradingCalendarService 尚未由组合根配置")
+        return object()
+
+    monkeypatch.setattr(calendar_service, "get_calendar_service", _get_calendar_service)
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_bootstrap_replay_services_for_sidecar",
+        lambda: None,
+    )
+    monkeypatch.setattr(
+        "bootstrap_app_services.register_di_lifecycle_services",
+        lambda _container: composition_root_calls.append("registered"),
+    )
+
+    eval_flow_helpers._ensure_replay_services_configured_for_sidecar()
+    assert composition_root_calls == ["registered"]
+
+
 def test_execute_policy_raw_compare_sidecar_uses_raw_return_and_policy_named_result(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

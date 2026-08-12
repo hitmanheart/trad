@@ -10,7 +10,7 @@ def test_formal_seat_order_builder_reads_only_its_owned_positions() -> None:
         _resolve_order_builder_holdings_scope,
     )
 
-    ledger = {
+    account_config = {
         "seats": {
             "stable": {"positions": {"600900.SH": {"shares_total": 300}}},
             "trend": {"positions": {}},
@@ -19,8 +19,9 @@ def test_formal_seat_order_builder_reads_only_its_owned_positions() -> None:
     shares, diagnostics = _resolve_order_builder_holdings_scope(
         trader_type="trend",
         account_shares_by_symbol={"600900.SH": 300.0},
-        seat_state_snapshot={"artifacts": {"seat_ledger_last_path": "seat-ledger.json"}},
-        try_load_json=lambda path: ledger if path == "seat-ledger.json" else {},
+        account_config=account_config,
+        seat_state_snapshot=None,
+        try_load_json=lambda _path: {},
     )
 
     assert shares == {}
@@ -36,7 +37,8 @@ def test_default_team_order_builder_keeps_account_net_holdings() -> None:
     shares, diagnostics = _resolve_order_builder_holdings_scope(
         trader_type="default",
         account_shares_by_symbol={"600900.SH": 300.0},
-        seat_state_snapshot={"artifacts": {"seat_ledger_last_path": "seat-ledger.json"}},
+        account_config={},
+        seat_state_snapshot=None,
         try_load_json=lambda _path: {},
     )
 

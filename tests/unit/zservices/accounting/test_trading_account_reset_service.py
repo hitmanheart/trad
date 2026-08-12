@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/accounting/test_trading_account_reset_service.py
 文件名：test_trading_account_reset_service.py
-文件职责：回归保护纸面账户完整重置服务，确保归档旧资产、清理当前账本并播种空仓账户的核心语义稳定。
+文件职责：回归保护纸面账户完整重置服务，确保归档旧资产、清理当前账本并由统一 reducer 生成空仓账户。
 """
 
 from __future__ import annotations
@@ -83,27 +83,20 @@ def test_execute_trading_account_reset_archives_and_seeds_clean_account(
     assert snapshot["as_of_date"] == "2026-04-17"
     assert snapshot["cash"] == 100000.0
     assert snapshot["positions"] == {}
-    assert snapshot["evidence"]["paper_trading_status"] == "ok"
+    assert not (Path("runtime_data") / "paper_trading_last.json").exists()
+    assert not (Path("runtime_data") / "accounting" / "reset_seed_account_config.json").exists()
 
-    paper = json.loads((Path("runtime_data") / "paper_trading_last.json").read_text(encoding="utf-8"))
-    assert paper["status"] == "ok"
-    assert paper["purpose"] == "formal_account_epoch_initial_state"
-    assert paper["reasons"] == []
-    assert paper["result"]["account_source"] == "account_epoch_initial_state"
-    assert paper["result"]["metrics"]["reason"] == "new_formal_epoch_initial_state"
-
-    seat_ledger = json.loads(
-        (Path("runtime_data") / "accounting" / "seat_ledger_last.json").read_text(encoding="utf-8")
-    )
-    seats = seat_ledger.get("seats") or {}
-    assert float((seats.get("stable") or {}).get("deployable_cash") or 0.0) == 25000.0
-    assert float((seats.get("trend") or {}).get("deployable_cash") or 0.0) == 25000.0
-    assert float((seats.get("opportunistic") or {}).get("deployable_cash") or 0.0) == 25000.0
-    assert float((seats.get("explorer") or {}).get("deployable_cash") or 0.0) == 25000.0
+    seats = snapshot.get("seats") or {}
+    assert float((seats.get("stable") or {}).get("cash") or 0.0) == 25000.0
+    assert float((seats.get("trend") or {}).get("cash") or 0.0) == 25000.0
+    assert float((seats.get("opportunistic") or {}).get("cash") or 0.0) == 25000.0
+    assert float((seats.get("explorer") or {}).get("cash") or 0.0) == 25000.0
     assert "legacy_unassigned" not in seats
 
     archive_root = Path(str(result["archive_root"]))
-    assert (archive_root / "reset_archive_manifest.json").exists()
+    manifest = json.loads((archive_root / "reset_archive_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["postcheck"]["seat_summary"]["seat_count"] == 4
+    assert sum(manifest["postcheck"]["seat_summary"]["cash_by_id"].values()) == 100000.0
     assert (archive_root / "reports" / "trader_plans" / "2026-04-16" / "trading_plan_final.json").exists()
 
 
@@ -284,7 +277,7 @@ def test_execute_trading_account_reset_restores_old_state_when_seed_fails(
     )
     from zservices.accounting.trading_account_reset_service import execute_trading_account_reset
 
-    with pytest.raises(RuntimeError, match="account_config_seed_failed"):
+    with pytest.raises(RuntimeError, match="account_snapshot_build_failed"):
         execute_trading_account_reset(
             reset_at="2026-04-17",
             initial_capital=100000.0,

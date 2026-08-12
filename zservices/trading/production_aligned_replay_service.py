@@ -26,12 +26,15 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
 )
 from zinfra.utils.process_lock import try_acquire_process_lock
-from zservices.accounting.account_snapshot_service import ACCOUNT_EVENT_ORDERING_SEMANTICS
-from zservices.accounting.seat_ledger_service import SEAT_POSITION_ORDERING_SEMANTICS
+from zservices.accounting.account_snapshot_service import (
+    ACCOUNT_EVENT_ORDERING_SEMANTICS,
+    SEAT_POSITION_ORDERING_SEMANTICS,
+)
 from zservices.data.trad_data_snapshot_runtime import hold_unified_snapshot_read_lease
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.production_aligned_replay_account_timeline import (
     append_prior_plan_fills_and_build_next_account_config,
+    build_replay_account_seats,
     build_account_config_from_rolling_snapshot,
     inspect_static_research_seed_account_root,
     prepare_rolling_research_account,
@@ -291,11 +294,12 @@ def _build_policy_raw_signals(
     serving_summary = _dict_value_or_empty(trader_diagnostics, "rl_serving_summary")
     raw_target_rows = serving_summary.get("policy_raw_target_rows")
     signal_rows = raw_target_rows if isinstance(raw_target_rows, list) else []
+    raw_active_symbols = serving_summary.get("active_symbols")
     active_symbols = {
         str(symbol).strip()
-        for symbol in serving_summary.get("active_symbols", [])
+        for symbol in raw_active_symbols
         if str(symbol).strip()
-    } if isinstance(serving_summary.get("active_symbols"), list) else set()
+    } if isinstance(raw_active_symbols, list) else set()
     if not signal_rows or not active_symbols:
         raise ValueError(f"policy_raw_target_rows_missing:{trader_type}")
     signals: dict[str, JsonDict] = {}
@@ -335,15 +339,10 @@ def _attach_policy_raw_owned_positions(
     account_config: Mapping[str, object],
     trader_type: str,
 ) -> None:
-    seat_ledger_ref = _dict_value_or_empty(account_config, "seat_ledger")
-    seat_ledger_path_text = str(seat_ledger_ref.get("path") or "").strip()
-    if not seat_ledger_path_text:
-        return
-    seat_ledger_path = Path(seat_ledger_path_text)
-    if not seat_ledger_path.exists():
-        return
-    seat_ledger = _read_json_dict(seat_ledger_path)
-    ledger_seats = _dict_value_or_empty(seat_ledger, "seats")
+    raw_seats = account_config.get("seats")
+    if not isinstance(raw_seats, Mapping):
+        raise ValueError("account_snapshot_seats_missing")
+    ledger_seats = raw_seats
     ledger_seat = _dict_value_or_empty(ledger_seats, str(trader_type))
     ledger_positions = _dict_value_or_empty(ledger_seat, "positions")
     for symbol, value in ledger_positions.items():
@@ -397,10 +396,8 @@ def _validate_policy_raw_position_coverage(
         if str(symbol).strip() and float(shares) > 0.0
     }
 
-    seat_ledger_ref = _dict_value_or_empty(account_config, "seat_ledger")
-    seat_ledger_path_text = str(seat_ledger_ref.get("path") or "").strip()
-    seat_ledger_path = Path(seat_ledger_path_text) if seat_ledger_path_text else None
-    if not isinstance(seat_ledger_path, Path) or not seat_ledger_path.exists():
+    ledger_seats = _dict_or_empty(account_config.get("seats"))
+    if not ledger_seats:
         if expected_count > 0 or actual_symbols:
             raise ValueError(f"policy_raw_seat_positions_unresolved:{trader_type}")
         return {
@@ -411,8 +408,6 @@ def _validate_policy_raw_position_coverage(
             "facts_only": True,
         }
 
-    seat_ledger = _read_json_dict(seat_ledger_path)
-    ledger_seats = _dict_value_or_empty(seat_ledger, "seats")
     ledger_seat = _dict_value_or_empty(ledger_seats, str(trader_type))
     ledger_positions = _dict_value_or_empty(ledger_seat, "positions")
     expected_symbols = {
@@ -439,8 +434,7 @@ def _validate_policy_raw_position_coverage(
         )
     return {
         "status": "ok",
-        "source": "seat_ledger_positions",
-        "seat_ledger_path": str(seat_ledger_path).replace("\\", "/"),
+        "source": "account_snapshot_seats",
         "expected_position_count": int(len(expected_symbols)),
         "signal_position_count": int(len(actual_symbols)),
         "facts_only": True,
@@ -573,7 +567,7 @@ def _build_replay_plan_generation_config(
     trading_policy_override: Mapping[str, object] | None = None,
     evaluation_seat_allocation_mode: str = "production",
     evaluation_target_source: str = "formal_current",
-) -> TradingPlanGenerationConfig | None:
+) -> TradingPlanGenerationConfig:
     try:
         cfg = try_build_trading_plan_generation_config_from_ssot()
     except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
@@ -1435,7 +1429,7 @@ def _build_frozen_replay_input_digests(
             root=account_history_root,
             pattern="*_account_snapshot.json",
             source_kind="account_snapshot_root",
-            ignored_json_keys=frozenset({"seat_ledger_path"}),
+            ignored_json_keys=frozenset(),
         )
         if account_snapshot_root is not None
         else {
@@ -1470,7 +1464,12 @@ def _validate_policy_raw_equal_seat_account_seed(*, account_snapshot_root: Path)
     for path in files:
         try:
             payload = _read_json_dict(path)
-            seat_cash = _dict_or_empty(payload.get("seat_cash_by_id"))
+            seats = _dict_or_empty(payload.get("seats"))
+            seat_cash = {
+                str(seat_id): _to_float(_dict_or_empty(seat).get("cash"))
+                for seat_id, seat in seats.items()
+                if str(seat_id)
+            }
             if set(seat_cash) != set(expected_seats):
                 issues.append(f"seat_identity_mismatch:{path.name}")
                 continue
@@ -1583,7 +1582,6 @@ def build_historical_account_config_for_replay_day(
     as_of_date: str,
     account_snapshot_root: Path | None = None,
 ) -> JsonDict | None:
-    accounting_dir = _resolve_accounting_dir(account_snapshot_root=account_snapshot_root)
     snapshot_history_dir = _resolve_account_snapshot_history_dir(account_snapshot_root=account_snapshot_root)
     snapshot_path = snapshot_history_dir / f"{as_of_date}_account_snapshot.json"
     snapshot = _read_json_dict(snapshot_path)
@@ -1615,6 +1613,10 @@ def build_historical_account_config_for_replay_day(
         "cash": float(_to_float(snapshot.get("cash"), 0.0)),
         "available_cash": float(_to_float(snapshot.get("cash"), 0.0)),
         "positions": dict(positions),
+        "seats": build_replay_account_seats(snapshot),
+        "seat_position_ordering_semantics": str(
+            snapshot.get("seat_position_ordering_semantics") or SEAT_POSITION_ORDERING_SEMANTICS
+        ),
         "risk_inputs": {
             "current_portfolio_value": float(_to_float(snapshot.get("current_portfolio_value"), 0.0)),
             "peak_portfolio_value": float(_to_float(snapshot.get("peak_portfolio_value"), 0.0)),
@@ -1624,17 +1626,6 @@ def build_historical_account_config_for_replay_day(
             ),
         },
     }
-
-    seat_ledger_path = accounting_dir / "seat_ledger_history" / f"{as_of_date}_seat_ledger.json"
-    seat_ledger = _read_json_dict(seat_ledger_path)
-    if isinstance(seat_ledger, dict) and seat_ledger:
-        summary = _dict_or_empty(seat_ledger.get("summary"))
-        account_config["seat_ledger"] = {
-            "path": str(seat_ledger_path).replace("\\", "/"),
-            "summary": summary,
-        }
-        if summary:
-            account_config["seat_ownership_summary"] = summary
 
     return account_config
 

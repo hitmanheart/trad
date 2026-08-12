@@ -96,23 +96,6 @@ class PlanRuntimeScanSummary(TypedDict):
 
 _SURFACES: tuple[FormalFallbackSurfaceSpec, ...] = (
     {
-        "surface_id": "account_epoch_cold_start_seed",
-        "title": "账户 reset 后初始状态 seed",
-        "category": "accounting",
-        "production_layer": "paper_trading/account_snapshot",
-        "formal_behavior_impact": "account_config",
-        "business_harm": "not_fallback",
-        "retirement_priority": "KEEP_RESET_SEED",
-        "current_policy": "not_fallback_reset_seed",
-        "recommendation": "保留 reset 当日 20 万现金、0 持股的初始状态事实；它不是替代业务结果，后续日期仍必须等待真实 replay / 正式工作流。",
-        "retirement_condition": "不退役 reset seed；只禁止把 reset seed 延用到 reset 后续交易日或伪装成历史 replay。",
-        "patterns": (
-            r"paper_window_too_short_after_epoch_reset",
-            r"account_seed_source",
-            r"formal_account_epoch_initial_state",
-        ),
-    },
-    {
         "surface_id": "rl_serving_rule_fallback_blocked",
         "title": "RL serving 失败阻断旧规则回退",
         "category": "rl_serving",
@@ -290,19 +273,6 @@ def _scan_plan_runtime(*, repo_root: Path, evidence: RuntimeEvidenceMap) -> Plan
                     "preview": executable.get("seat_budget_signal_fallback_preview") or [],
                 },
             )
-        constraint_count = _count_nested_string(
-            payload,
-            "seat_ledger_named_seat_missing_budget_limit_fallback",
-        )
-        if constraint_count > 0:
-            _append(
-                evidence,
-                "seat_ledger_named_seat_budget_limit_fallback",
-                {
-                    "path": rel,
-                    "count": int(constraint_count),
-                },
-            )
         rebalance = _as_dict(executable.get("rebalance_scheduler"))
         if rebalance.get("candidate_mode_safe_fallback") or "fallback" in str(rebalance.get("reason") or ""):
             _append(
@@ -364,21 +334,6 @@ def _scan_runtime_files(*, repo_root: Path, evidence: RuntimeEvidenceMap) -> Jso
                     },
                 )
 
-    paper = _safe_read_json(repo_root / "runtime_data" / "paper_trading_last.json")
-    if isinstance(paper, dict):
-        paper_text = json.dumps(paper, ensure_ascii=False)
-        if "paper_window_too_short_after_epoch_reset" in paper_text or "_seed_paper" in str(paper.get("run_id") or ""):
-            _append(
-                evidence,
-                "account_epoch_cold_start_seed",
-                {
-                    "path": "runtime_data/paper_trading_last.json",
-                    "status": paper.get("status"),
-                    "run_id": paper.get("run_id"),
-                    "window_end": paper.get("window_end"),
-                },
-            )
-
     registry = _safe_read_json(repo_root / "runtime_data" / "trader_rl_incumbent_registry.json")
     if isinstance(registry, dict):
         degraded_refs = _collect_registry_degraded_read_refs(registry)
@@ -415,13 +370,9 @@ def _surface_status(*, surface: Mapping[str, object], evidence_count: int) -> st
     if evidence_count > 0:
         if policy == "keep_fail_closed":
             return "protective_triggered"
-        if policy == "not_fallback_reset_seed":
-            return "reset_seed_observed"
         return "active_triggered"
     if policy == "keep_fail_closed":
         return "protective_not_triggered"
-    if policy == "not_fallback_reset_seed":
-        return "reset_seed_not_observed"
     return "not_observed_in_current_runtime"
 
 
@@ -429,7 +380,7 @@ def _counts_as_active_fallback(row: Mapping[str, object]) -> bool:
     if not bool(row.get("current_runtime_triggered")):
         return False
     policy = str(row.get("current_policy") or "")
-    return policy not in {"keep_fail_closed", "not_fallback_reset_seed"}
+    return policy != "keep_fail_closed"
 
 
 def generate_formal_fallback_inventory(
@@ -481,7 +432,6 @@ def generate_formal_fallback_inventory(
         and str(row.get("current_policy") or "")
         not in {
             "keep_fail_closed",
-            "not_fallback_reset_seed",
             "retired_current_epoch_missing_on_weak_evidence",
         }
     ]

@@ -471,7 +471,7 @@ def test_position_sizing_mode_compare_builds_account_config_from_isolated_snapsh
             "peak_portfolio_value": 25000.0,
             "day_start_portfolio_value": 23000.0,
             "intraday_peak_portfolio_value": 23600.0,
-            "seat_ownership_summary": {"seat_count": 1},
+            "seats": {"stable": {"cash": 12345.0, "positions": {}}},
         },
     )
 
@@ -485,8 +485,8 @@ def test_position_sizing_mode_compare_builds_account_config_from_isolated_snapsh
     assert out.get("available_cash") == 12345.0
     assert out.get("positions") == {"000001.SZ": {"shares": 100}}
     assert str(out.get("source") or "").startswith("isolated_account_snapshot_root(")
-    seat_ledger = _require_mapping(out.get("seat_ledger"))
-    assert seat_ledger.get("summary") == {"seat_count": 1}
+    seats = _require_mapping(out.get("seats"))
+    assert set(seats) == {"stable"}
 
 
 def test_position_sizing_mode_compare_rejects_empty_isolated_account_snapshot(tmp_path: Path) -> None:

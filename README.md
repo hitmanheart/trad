@@ -93,7 +93,7 @@
     - 项目备份与关键模型打包（重要）：`docs/howto/project_backup_key_models.md`
   - 市场/板块环境、LGBM/RL 相关归档与 backlog 统一看上面的"归档追溯入口"；这里仅保留当前正式主线与运行入口
   - 当前团队席位管理器边界（只保留正式口径）
-    - `owner_trader / seat_id / policy_scope / seat_ledger_last.json` 已进入主链并有测试保护；单席计划构建卖单时只可读取本席 `seat_ledger` 持仓，禁止借用同一账户其他席位持仓；`account_config.positions` 统一为 `positions.{symbol}.shares / cost_price`，`portfolio_snapshot.positions` 只表示权重。
+    - `owner_trader / seat_id / policy_scope` 与统一 `account_snapshot.seats` 已进入主链并有测试保护；单席计划构建卖单时只可读取本席持仓，禁止借用同一账户其他席位持仓；`account_config.positions` 统一为 `positions.{symbol}.shares / cost_price`，`portfolio_snapshot.positions` 只表示权重。独立 seat ledger 已退役，正式与研究消费者统一读取 `account_snapshot.seats`。
     - `team_seat_budget`、`team_account_exposure`、`seat_state_snapshot` 只作为 facts-only 读板和约束输入，不直接改 canonical 下单语义。
     - `stable / trend / opportunistic / explorer` 的正式 trader 决策统一由 RL serving 生成，再经过 Team Gate、仓位与订单层治理；已退役的确定性 `generate_signals(...)` 不再保留为兼容或 fallback 入口。
     - 4 个 trader 应统一的是输入契约、预算约束、证据读板；不应强行统一的是风格定位、触发阈值和出手节奏。
@@ -138,12 +138,11 @@
     - 刷新时机：`stock_price_update` 成功后、`trad_data snapshot` 同步前刷新当天股性文件
     - 周度准备：周六 `01:30` 的 `stock_selection_lgbm_weekly_workflow` 会先做 `stock_behavior_weekly_prepare`，只补最近训练窗口缺口，再串行触发固定配方的 `lgbm_weekly_training`。周训自动完成四折“本周最新成熟数据重训”对“前一周模型持有”的成对 OOS；只有真实 `passed / partial_passed` OOS 的通过席位才训练最终部署模型并更新 selector current。固定配方、数据时效刷新或训练成功本身均不能替换模型；周训不删除旧模型。同一时刻已有 queued/pending/running 的 LGBM 周训 DAG 时，cron 会跳过重复创建，避免并发四折 OOS 争用资源或混入另一批次。
     - 共用约束：`LGBM` 训练/推理、`RL observation`、后续 compare 诊断必须优先消费这份正式派生层，禁止各端临时各算一套
-- 正式账户快照（`account_events.jsonl -> account_snapshot_last.json -> seat_ledger_last.json`）语义补充
-  - `account_events.jsonl` 是正式成交/出入金的唯一可回放事实；`account_snapshot_last.json` 与 `seat_ledger_last.json` 是由它派生的正式账户读板。`TRADER_PLAN_EXPORT` 和交易计划页面的当前现金、持仓只认这条正式链。
+- 正式账户快照（`account_epoch.json + account_events.jsonl -> account_snapshot_last.json`）语义补充
+  - `account_epoch.json` 定义当前账户起点，`account_events.jsonl` 是正式成交/出入金的唯一可回放交易事实；`account_snapshot_last.json` 内嵌四席现金、持仓和 lots，是唯一账户读板。`TRADER_PLAN_EXPORT` 和交易计划页面的当前现金、持仓只认这条正式链。
   - `paper_trading_last.json` 是正式计划的 T+1 纸面执行/监控报告，同时也可供研究诊断读取；它自己的回放末态不是当前正式账户快照。只有正式单日执行入口依据 official team current final 计划和前日正式账户产生的成功 `fill`，写入 `account_events.jsonl` 后才成为正式成交；paper/research/compare、信号、目标仓位、拒单均不得入账。
-  - `TRADER_PLAN_EXPORT` 读取 `account_config` 时，优先消费目标日同日正式账户快照；若同日快照尚未形成，只允许在"最近正式账户快照之后到目标日之间没有新的正式账户事件"前提下，沿用最近一份正式账户快照到目标日，并显式留下 `carry_forward_from_latest_account_snapshot` 留痕。
-  - 禁止因为同日快照缺失就静默回退默认资金值；也禁止把 `account_epoch` 的首日 seed 无限期沿用到后续日期。
-  - 人话：如果这几天账户根本没发生新成交/出入金，正式计划可以继续用最近那份正式账户事实；但不能凭空造一份新钱包，更不能一直拿 reset 种子冒充真实账户。
+  - 无新事件日期也必须从 epoch 与截至目标日的全部 events 确定性重放；禁止读取旧 snapshot carry-forward，禁止从 paper/reset seed、默认资金或默认空仓补账户。reset 日空仓和四席等额现金直接由 epoch 生成。
+  - 独立 seat ledger、reset seed 和账户 reconciliation current 已退役；reset archive 与旧冻结研究证据保留，但不得反向恢复当前账户。
 - canonical 入口（以代码事实为准）
   - 交易计划生成：`zservices/trading/trading_plan_generation_service.py`
   - 离线评估：`zservices/trading/trading_plan_offline_evaluation_service.py`（执行语义：`backtest/engine/real_daily_backtest.py`，T+1 open 强防 lookahead）

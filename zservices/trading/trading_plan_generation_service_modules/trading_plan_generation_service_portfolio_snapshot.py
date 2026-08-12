@@ -174,11 +174,8 @@ def _build_portfolio_snapshot(
         elif pos is not None:
             diag["positions_schema_detected"] = "invalid_positions_container"
 
-        seat_ledger_meta = _dict_or_empty(account_payload.get("seat_ledger"))
-        seat_ledger_path = str(seat_ledger_meta.get("path") or "").strip()
-        seat_ledger_payload = _load_json_dict(seat_ledger_path) if seat_ledger_path else None
-        seats = _dict_or_empty(_dict_or_empty(seat_ledger_payload).get("seats"))
-        seat_ledger_purchase_lot_symbols: list[str] = []
+        seats = _dict_or_empty(account_payload.get("seats"))
+        account_seat_purchase_lot_symbols: list[str] = []
         for seat_row in seats.values():
             seat_positions = _dict_or_empty(_dict_or_empty(seat_row).get("positions"))
             for sym, row in seat_positions.items():
@@ -190,7 +187,7 @@ def _build_portfolio_snapshot(
                 sym_text = str(sym or "").strip()
                 if not sym_text:
                     continue
-                seat_ledger_purchase_lot_symbols.append(sym_text)
+                account_seat_purchase_lot_symbols.append(sym_text)
                 detail = position_details_by_symbol.setdefault(sym_text, {})
                 if "shares" not in detail and "shares_total" in row:
                     detail["shares"] = float(_safe_float(row.get("shares_total"), 0.0))
@@ -198,7 +195,7 @@ def _build_portfolio_snapshot(
                     detail["cost_price"] = float(_safe_float(row.get("avg_cost"), 0.0))
                 detail["purchase_lots"] = list(purchase_lots)
         diag["purchase_lot_symbols_from_positions"] = sorted(position_details_by_symbol.keys())
-        diag["purchase_lot_symbols_from_seat_ledger"] = sorted(set(seat_ledger_purchase_lot_symbols))
+        diag["purchase_lot_symbols_from_account_seats"] = sorted(set(account_seat_purchase_lot_symbols))
 
     # Convert shares -> weights using local prices when possible (fallback to cost_price).
     positions: dict[str, float] = {}

@@ -1266,8 +1266,7 @@ def _with_research_account_seat_state_snapshot(
 
     per_seat_cash = float(max(0.0, available_cash if available_cash > 0.0 else cash) / float(max(1, len(traders))))
     per_seat_capital = float(max(1.0, total_value / float(max(1, len(traders))), per_seat_cash))
-    seat_ledger_meta = _dict_or_empty(account_config.get("seat_ledger"))
-    seat_ledger_path = str(seat_ledger_meta.get("path") or "").strip() or None
+    account_seats = _dict_or_empty(account_config.get("seats"))
 
     seats: JsonDict = {}
     for trader in traders:
@@ -1282,7 +1281,7 @@ def _with_research_account_seat_state_snapshot(
             "override_reason": "team_gate_long_window_research_account_snapshot",
             "performance_evidence_status": "missing",
             "evidence_source_summary": {
-                "seat_ledger_status": "ok" if seat_ledger_path else "missing",
+                "seat_snapshot_status": "ok" if account_seats else "missing",
                 "account_exposure_status": None,
                 "performance_evidence_status": "missing",
                 "risk_hard_limits_status": None,
@@ -1314,12 +1313,12 @@ def _with_research_account_seat_state_snapshot(
         "read_only": True,
         "as_of_date": str(as_of_date),
         "source_versions": {
-            "seat_ledger_version": None,
+            "seat_position_ordering_semantics": str(account_config.get("seat_position_ordering_semantics") or "earliest_open_lot_date_then_symbol_v1"),
             "exposure_version": None,
             "budget_version": "team_gate_long_window_research_account_equal_cash_v1",
         },
         "artifacts": {
-            "seat_ledger_last_path": seat_ledger_path,
+            "account_snapshot_last_path": None,
             "team_account_exposure_last_path": None,
             "team_seat_budget_last_path": None,
         },

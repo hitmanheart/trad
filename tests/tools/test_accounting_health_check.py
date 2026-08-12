@@ -39,6 +39,10 @@ def test_accounting_health_report_passes_for_consistent_epoch_snapshot(tmp_path:
                 "seat_cash_by_id": {
                     trader_type: 37500.0 for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
                 },
+                "seats": {
+                    trader_type: {"cash": 37500.0, "positions": {}}
+                    for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+                },
             "positions": {"AAA": {"shares": 100.0}},
             "evidence": {
                 "prices_used": {"AAA": 500.0},
@@ -66,25 +70,6 @@ def test_accounting_health_report_passes_for_consistent_epoch_snapshot(tmp_path:
             }
         ],
     )
-    _write_json(
-        accounting / "seat_ledger_last.json",
-        {
-            "schema_version": 1,
-            "as_of_date": "2026-01-02",
-            "status": "ok",
-            "seats": {
-                trader_type: {
-                    "cash": 0.0,
-                    "reserved_cash": 0.0,
-                    "deployable_cash": 0.0,
-                    "positions": {},
-                }
-                for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
-            },
-            "symbol_ownership": {},
-        },
-    )
-
     report = build_accounting_health_report(tmp_path)
 
     assert report["status"] == "ok"
@@ -126,21 +111,6 @@ def test_accounting_health_report_flags_broken_accounting(tmp_path: Path) -> Non
         accounting / "account_events.jsonl",
         [dict(event, event_id="e1"), dict(event, event_id="e2")],
     )
-    _write_json(
-        accounting / "seat_ledger_last.json",
-        {
-            "schema_version": 1,
-            "as_of_date": "2026-01-02",
-            "status": "ok",
-            "seats": {
-                "stable": {"cash": 0.0, "reserved_cash": 0.0, "deployable_cash": 0.0, "positions": {}},
-                "trend": {"cash": 0.0, "reserved_cash": 0.0, "deployable_cash": 0.0, "positions": {}},
-                "opportunistic": {"cash": 0.0, "reserved_cash": 0.0, "deployable_cash": 0.0, "positions": {}},
-            },
-            "symbol_ownership": {},
-        },
-    )
-
     report = build_accounting_health_report(tmp_path)
 
     assert report["status"] == "fail"
@@ -149,7 +119,7 @@ def test_accounting_health_report_flags_broken_accounting(tmp_path: Path) -> Non
     assert "account_epoch_initial_capital_seed_missing" in report["failures"]
     assert "account_snapshot_seat_cash_by_id_missing" in report["failures"]
     assert "duplicate_official_physical_fills" in report["failures"]
-    assert "seat_ledger_formal_named_seats_missing:explorer" in report["failures"]
+    assert "account_snapshot_formal_named_seats_missing:stable,trend,opportunistic,explorer" in report["failures"]
 
 
 def test_accounting_health_report_flags_official_fill_oversell(tmp_path: Path) -> None:
@@ -167,6 +137,10 @@ def test_accounting_health_report_flags_official_fill_oversell(tmp_path: Path) -
             "current_portfolio_value": 200100.0,
             "seat_cash_by_id": {
                 trader_type: 45000.0 for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+            },
+            "seats": {
+                trader_type: {"cash": 45000.0, "positions": {}}
+                for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
             },
             "positions": {},
             "evidence": {
@@ -212,25 +186,6 @@ def test_accounting_health_report_flags_official_fill_oversell(tmp_path: Path) -
             },
         ],
     )
-    _write_json(
-        accounting / "seat_ledger_last.json",
-        {
-            "schema_version": 1,
-            "as_of_date": "2026-01-03",
-            "status": "ok",
-            "seats": {
-                trader_type: {
-                    "cash": 0.0,
-                    "reserved_cash": 0.0,
-                    "deployable_cash": 0.0,
-                    "positions": {},
-                }
-                for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
-            },
-            "symbol_ownership": {},
-        },
-    )
-
     report = build_accounting_health_report(tmp_path)
 
     assert report["status"] == "fail"

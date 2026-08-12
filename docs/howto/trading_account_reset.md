@@ -7,12 +7,12 @@
 - **结论小结**
   - 本规范要做的事，是把纸面账户切到一个全新的起点：总资产 `200000`、当前持仓 `0`、4 个 trader 都从空仓开始重新生成正式计划。
   - 为什么要这样做：如果历史账本已经被重复成交、来源混写或脏回放污染，继续沿用旧账户只会误判"策略是否真的能赚钱"。
-  - 做完怎么判断有没有用：`account_snapshot_last.json` 显示现金约 `200000`、`positions={}`，`seat_ledger_last.json` 无旧持仓，下一次 `team current formal(trading_plan_final.json)` 正式计划在空仓背景下重新生成。
+  - 做完怎么判断有没有用：`account_snapshot_last.json` 显示现金约 `200000`、`positions={}`，内嵌 `seats` 的 4 个 trader 均无旧持仓，下一次 `team current formal(trading_plan_final.json)` 正式计划在空仓背景下重新生成。
 
 ## 1. 适用场景
 
 - 只在以下场景触发本流程：
-  - 已确认正式 `account_epoch + account_events -> account_snapshot -> seat_ledger` 证据链存在脏数据；
+  - 已确认正式 `account_epoch + account_events -> account_snapshot（内嵌 seats）` 证据链存在脏数据；
   - 业务目标不是"保留旧纸面账户继续修补"，而是"从一个干净起点重新验证交易能力"；
   - 已确认旧正式交易计划、旧 replay 计划与旧回放 summary 的解释价值，低于"重新建立一套干净新证据链"的价值。
 - 不适用场景：
@@ -49,16 +49,15 @@
 - 正式 `default/team` 回放当前会主动忽略外部 `initial_account_snapshot`：
   - 代码：`zservices/trading/trading_plan_offline_evaluation_service_modules/trading_plan_offline_evaluation_service_report_generators.py`
   - 业务语义：正式链只能继承正式纪元与正式账本，不能再被临时研究种子改写。
-- `account_snapshot_last` 常态从 `account_epoch + account_events.jsonl` 重放正式现金/持仓；仅 reset 当日允许消费 `formal_account_epoch_initial_state` 空仓种子：
+- `account_snapshot_last` 从 `account_epoch + account_events.jsonl` 确定性重放正式总账户、4 个席位现金/持仓/lots；reset 当日空仓和四席等额现金直接由 epoch 生成，不读取 paper seed、旧 snapshot 或默认账户：
   - 代码：`zservices/accounting/account_snapshot_service.py`
-- `seat_ledger_last` 是从 `account_snapshot_last` 派生：
-  - 代码：`zservices/accounting/seat_ledger_service.py`
+- `account_snapshot_last.seats` 是正式席位状态的唯一读板；独立 seat ledger 已退役，不得恢复或接入新消费者。
 - 正式计划导出时会自动尝试刷新 `paper_trading_last`：
   - 代码：`zservices/jobs/data_update_scheduler/scheduler_trader_plan_export.py`
 - 当前正式重置入口已经固定：
   - UI 只能提交 `trading_account_reset` 后台请求；
   - 真正执行必须由 scheduler 正式链消费 `TRADING_ACCOUNT_RESET`；
-  - 禁止 UI 进程直接删文件、播种账户，或给正式回放临时塞一个 `initial_account_snapshot`。
+  - 禁止 UI 进程直接删文件、生成账户状态，或给正式回放临时塞一个 `initial_account_snapshot`。
 - 正式计划目录与 runtime 目录默认不进 Git：
   - `.gitignore` 已忽略 `reports/`、`runtime_data/`
 
@@ -67,7 +66,7 @@
 - **正式账户重置**
   - 作用：把正式模拟盘切到新的账户纪元。
   - 正确入口：交易计划页里的"正式账户重置"按钮提交 request，由 scheduler 执行。
-  - 正式效果：会归档旧正式账户证据，清理旧账本，播种新纪元空仓账户，再导出首批正式计划。
+  - 正式效果：会归档旧正式账户证据，清理旧账本，由新 epoch 直接生成新纪元空仓账户，再导出首批正式计划。
 - **研究 / 沙盒回放种子**
   - 作用：给研究回放单独指定一个隔离账户起点，方便做对照。
   - 正确入口：研究脚本 / 研究目录 / 隔离 runtime channel。
@@ -83,12 +82,10 @@
   - `runtime_data/accounting/account_events.jsonl`
   - `runtime_data/accounting/account_snapshot_last.json`
   - `runtime_data/accounting/account_snapshot_history/`
-  - `runtime_data/accounting/seat_ledger_last.json`
-  - `runtime_data/accounting/seat_ledger_history/`
   - `runtime_data/paper_trading_last.json`
   - `runtime_data/paper_trading_history/`
 - 为什么必须清理：
-  - `account_epoch + account_events -> account_snapshot -> seat_ledger` 定义当前正式纸面钱包和持仓；paper 文件是与该纪元绑定的执行/回放监控产物，重置时需一并隔离，避免旧纪元报告被误读。
+  - `account_epoch + account_events -> account_snapshot（内嵌 seats）` 定义当前正式纸面钱包和持仓；paper 文件是与该纪元绑定的执行/回放监控产物，重置时需一并隔离，避免旧纪元报告被误读。
   - 不清理它们，就算写了新 `epoch`，也可能继续读到旧 lot、旧席位归属、旧纸面快照。
 
 - **4.2 自动 reset 不再处理：research / replay 大目录**
@@ -112,7 +109,7 @@
 - 人话：
   - 这些文件不是钱包本体，但页面会直接读取；若晚于账户 reset 才清理，会出现新钱包配旧摘要的中间状态。
   - 归档三个小型 latest 不需要第二个清理服务，正式 reset 一次完成更简单，也更容易验证和回滚。
-  - 若归档后的 epoch 播种或账户快照派生失败，服务必须从本次归档自动恢复旧活动资产并写失败 manifest；若回滚本身失败，任务必须 fail-closed 并同时报告原始错误和回滚错误。
+  - 若归档后的 epoch 写入或账户快照派生失败，服务必须 fail-closed 并写失败 manifest，不得留下可被误读为重置成功的半成品 current。
   - 只清理活动区 `*_last.json`，不清理 history；history 被 RL、仓位后验和治理工具消费，保留它才能保证研究可复现。
   - 下一次正式计划或评估成功生成后，生产者再写入新 epoch 对应的 latest。
   - `review/`、`context_hub/`、`production_aligned_replay*`、模型 registry、`training_runs/` 和 `models/` 不在账户 reset 的标准清理范围内。
@@ -163,8 +160,6 @@
     - `runtime_data/accounting/account_events.jsonl`
     - `runtime_data/accounting/account_snapshot_last.json`
     - `runtime_data/accounting/account_snapshot_history/`
-    - `runtime_data/accounting/seat_ledger_last.json`
-    - `runtime_data/accounting/seat_ledger_history/`
     - `runtime_data/paper_trading_last.json`
     - `runtime_data/paper_trading_history/`
   - 这一步是**标准动作**，不是可选项。
@@ -187,11 +182,10 @@
   - 原因：
     - replay、history 和研究目录文件量大且有独立消费者，不属于正式钱包重建；三个 current readout 很小且会被页面直接读取，必须随 reset 原子下线。
 
-- **步骤 6：播种新纪元首日账户**
-  - 只在 reset 当日写一份带 `purpose=formal_account_epoch_initial_state` 的"空仓 + 200000 现金"种子 `paper_trading_last.json`；它是冷启动输入，不代表后续日期可持续沿用的正式账户。
-  - 再派生：
-    - `account_snapshot_last.json`
-    - `seat_ledger_last.json`
+- **步骤 6：生成新纪元首日账户**
+  - 唯一 reducer 直接读取新 `account_epoch.json` 和空的 `account_events.jsonl`，生成 `account_snapshot_last.json`。
+  - snapshot 必须同时包含总账户与完整 `seats`：总现金 `200000`、总持仓为空，4 个正式席位各 `50000` 现金、持仓和 lots 均为空。
+  - 禁止生成或读取 paper cold-start 报告、`reset_seed_account_config.json`、旧 snapshot carry-forward 或默认资金 fallback 来初始化正式账户。
   - 目的：
     - 让新纪元第一天就有一个可消费的 `account_config`
   - 人话：
@@ -215,7 +209,6 @@
   - 再确认正式成交入账和派生快照刷新，并把 paper 报告仅作为执行监控核对：
     - `paper_trading_last.json`
     - `account_snapshot_last.json`
-    - `seat_ledger_last.json`
   - 再补：
     - `offline_eval`
     - `promotion_evidence`
@@ -228,10 +221,8 @@
     - `cash ≈ 200000`
     - `positions = {}`
     - `current_portfolio_value ≈ 200000`
-- **席位验收**
-  - `runtime_data/accounting/seat_ledger_last.json`
-    - 4 个 trader 无旧持仓残留
-    - 不应继续看到旧 symbol ownership
+    - `seats` 完整包含 4 个正式 trader，席位现金合计约 `200000`
+    - 4 个 trader 无旧持仓、旧 lot 或旧 symbol ownership
 - **计划验收**
   - 新生成的正式 current 计划
     - 文件边界统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`
@@ -240,7 +231,7 @@
     - `trading_account_reset_initial_export.status = waiting_for_stock_selection_snapshot`
     - `reports/trader_plans/` 可以暂时为空；这不是 fallback，也不是失败，而是等待真实正式输入
 - **证据链验收**
-  - 新的 `paper_trading_last.json`、`offline_eval`、`promotion_evidence` 都应来自新纪元，不得继续引用旧 replay/旧正式计划目录
+  - 新的 `account_snapshot_last.json` 必须能仅由新 epoch 与新 events 重建；新的 `paper_trading_last.json`、`offline_eval`、`promotion_evidence` 都应来自新纪元，不得继续引用旧 replay/旧正式计划目录
 
 ## 7. 风险提醒
 
@@ -252,7 +243,7 @@
 
 - **风险 2：把 replay / research 大目录绑进正式 reset**
   - 后果：
-    - 正式 reset 会长时间停在"已清旧账本、未播种完新账本"的中间态
+    - 正式 reset 会长时间停在"已清旧账本、未生成新 snapshot"的中间态
   - 正确做法：
     - 自动 reset 只处理正式主链；replay / research 大目录单独整理
 
@@ -275,7 +266,7 @@
 - UI 触发重置必须同时满足：
   - 用户输入固定确认词 `确认重置`；
   - 用户输入的口令与环境变量 `TRADING_ACCOUNT_RESET_PASSWORD` 一致；
-  - UI 只提交 request，不直接删除、归档、播种或导出计划；request 内只能写入 `auth_proof`，禁止写真实口令；
+  - UI 只提交 request，不直接删除、归档、生成账户状态或导出计划；request 内只能写入 `auth_proof`，禁止写真实口令；
   - scheduler 消费 inbox 时必须复核 `auth_proof`，避免手工写 request 绕过 UI；
   - scheduler receipt / task metadata 返回成功后，UI 才能展示"重置完成"。
 - 若 `TRADING_ACCOUNT_RESET_PASSWORD` 未配置，UI 应禁用提交按钮，并提示维护者在 `.env` 或容器环境变量里设置；不得在 UI 里临时设置或保存真实口令。

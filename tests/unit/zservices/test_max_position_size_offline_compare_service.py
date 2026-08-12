@@ -371,8 +371,8 @@ def test_max_position_size_research_initial_cash_builds_isolated_snapshots(
     assert cfg.get("available_cash") == 100000.0
     assert cfg.get("positions") == {}
     assert "isolated_account_snapshot_root" in str(cfg.get("source") or "")
-    seat_ledger = _require_mapping(cfg["seat_ledger"])
-    assert seat_ledger["path"]
+    seats = _require_mapping(cfg["seats"])
+    assert set(seats) == {"stable", "trend", "opportunistic", "explorer"}
     snapshot_path = (
         tmp_path
         / str(out.get("account_snapshot_root") or "")
@@ -386,14 +386,7 @@ def test_max_position_size_research_initial_cash_builds_isolated_snapshots(
         "opportunistic",
         "explorer",
     }
-    seat_ledger_path = (
-        tmp_path
-        / str(out.get("account_snapshot_root") or "")
-        / "seat_ledger_history"
-        / "2026-01-07_seat_ledger.json"
-    )
-    seat_ledger = json.loads(seat_ledger_path.read_text(encoding="utf-8"))
-    assert set((seat_ledger.get("seats") or {}).keys()) >= {
+    assert set((payload.get("seats") or {}).keys()) >= {
         "stable",
         "trend",
         "opportunistic",
@@ -417,7 +410,7 @@ def test_max_position_size_research_single_owner_uses_fair_seat_cash(
 
     assert out["account_allocation_mode"] == "single_trader_equal_seat_v1"
     assert out["reference_initial_cash"] == 200000.0
-    assert out["initial_cash"] == 45000.0
+    assert out["initial_cash"] == 50000.0
     snapshot_path = (
         tmp_path
         / str(out["account_snapshot_root"])
@@ -425,9 +418,9 @@ def test_max_position_size_research_single_owner_uses_fair_seat_cash(
         / "2026-01-06_account_snapshot.json"
     )
     payload = json.loads(snapshot_path.read_text(encoding="utf-8"))
-    assert payload["cash"] == 45000.0
-    assert payload["seat_deployable_cash_by_id"]["trend"] == 45000.0
-    assert sum(payload["seat_deployable_cash_by_id"].values()) == 45000.0
+    assert payload["cash"] == 50000.0
+    assert payload["seat_deployable_cash_by_id"]["trend"] == 50000.0
+    assert sum(payload["seat_deployable_cash_by_id"].values()) == 50000.0
     assert payload["evidence"]["single_trader_equal_seat"]["owner_trader"] == "trend"
 
 

@@ -317,6 +317,7 @@ def _build_compare_account_config_from_snapshot(*, snapshot: Mapping[str, object
         "cash": float(cash),
         "available_cash": float(cash),
         "positions": dict(positions),
+        "seats": _dict_or_empty(snapshot.get("seats")),
         "risk_inputs": {
             "current_portfolio_value": _to_float(snapshot.get("current_portfolio_value")),
             "peak_portfolio_value": _to_float(snapshot.get("peak_portfolio_value")),
@@ -324,13 +325,6 @@ def _build_compare_account_config_from_snapshot(*, snapshot: Mapping[str, object
             "intraday_peak_portfolio_value": _to_float(snapshot.get("intraday_peak_portfolio_value")),
         },
     }
-    if isinstance(snapshot.get("seat_ownership_summary"), dict):
-        out["seat_ownership_summary"] = _dict_or_empty(snapshot.get("seat_ownership_summary"))
-    if snapshot.get("seat_ledger_path") is not None or isinstance(snapshot.get("seat_ownership_summary"), dict):
-        out["seat_ledger"] = {
-            "path": str(snapshot.get("seat_ledger_path") or ""),
-            "summary": _dict_or_empty(snapshot.get("seat_ownership_summary")),
-        }
     return out
 
 
@@ -428,6 +422,10 @@ def _build_research_account_snapshot(
         "positions_schema_version": "account_positions_v1",
         "cash": float(cash),
         "positions": {},
+        "seats": {
+            seat_id: {"cash": float(value), "positions": {}}
+            for seat_id, value in seat_cash_by_id.items()
+        },
         "seat_cash_by_id": dict(seat_cash_by_id),
         "seat_reserved_cash_by_id": dict(reserved_cash_by_id),
         "seat_deployable_cash_by_id": dict(deployable_cash_by_id),
@@ -473,16 +471,7 @@ def build_research_account_snapshots(
     )
     account_root = account_root_base / f"cash_{int(round(cash))}_{str(fp_sha12)}"
     hist_dir = account_root / "account_snapshot_history"
-    seat_hist_dir = account_root / "seat_ledger_history"
     hist_dir.mkdir(parents=True, exist_ok=True)
-    seat_hist_dir.mkdir(parents=True, exist_ok=True)
-
-    try:
-        from zservices.accounting.seat_ledger_service import SeatLedgerPaths, SeatLedgerService
-
-        seat_ledger_service = SeatLedgerService(paths=SeatLedgerPaths(base_dir=account_root))
-    except (ImportError, OSError, TypeError, ValueError, AttributeError):
-        seat_ledger_service = None
 
     owner_trader = str(single_owner_trader or "").strip()
     effective_cash = float(cash)
@@ -517,15 +506,6 @@ def build_research_account_snapshots(
             }
             payload["evidence"] = evidence
         _safe_write_json(hist_dir / f"{day}_account_snapshot.json", payload)
-        if seat_ledger_service is not None:
-            seat_ledger = seat_ledger_service.build_and_persist_from_snapshot(
-                as_of_date=str(day),
-                snapshot=dict(payload),
-            )
-            payload = dict(payload)
-            payload["seat_ledger_path"] = str(seat_ledger_service.paths.history_path(as_of_date=str(day)).as_posix())
-            payload["seat_ownership_summary"] = _dict_or_empty(_dict_or_empty(seat_ledger).get("summary"))
-            _safe_write_json(hist_dir / f"{day}_account_snapshot.json", payload)
         written += 1
         first_day = first_day or str(day)
         last_day = str(day)

@@ -854,12 +854,7 @@ def _build_trader_signals_from_stock_selection_snapshot(
     def _load_owned_symbol_positions() -> dict[str, JsonDict]:
         if not isinstance(account_config, Mapping):
             return {}
-        seat_ledger_meta = _dict_or_empty(account_config.get("seat_ledger"))
-        seat_ledger_path = str(seat_ledger_meta.get("path") or "").strip()
-        if not seat_ledger_path:
-            return {}
-        payload = _load_json_dict(Path(seat_ledger_path))
-        seats = _dict_or_empty(_dict_or_empty(payload).get("seats"))
+        seats = _dict_or_empty(account_config.get("seats"))
         seat_row = _dict_or_empty(seats.get(str(trader_type)))
         positions = _dict_or_empty(seat_row.get("positions"))
         out: dict[str, JsonDict] = {}

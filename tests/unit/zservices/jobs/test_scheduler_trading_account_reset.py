@@ -144,7 +144,7 @@ def test_reset_waits_when_latest_stock_selection_snapshot_is_before_reset_at(
     assert (Path("runtime_data") / "accounting" / "account_epoch.json").exists()
 
 
-def test_reset_initial_export_uses_real_snapshot_date_and_reset_account_seed(
+def test_reset_initial_export_uses_real_snapshot_date_without_account_seed_injection(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -170,9 +170,9 @@ def test_reset_initial_export_uses_real_snapshot_date_and_reset_account_seed(
     assert len(scheduler.export_tasks) == 1
     export_metadata: dict[str, Any] = scheduler.export_tasks[0].metadata
     assert export_metadata["as_of_date"] == "2026-06-10"
-    assert export_metadata["account_epoch_reset_at"] == "2026-06-10"
-    assert export_metadata["account_config"]["as_of_date"] == "2026-06-10"
-    assert export_metadata["account_config"]["total_value"] == 200000.0
+    assert "account_epoch_reset_at" not in export_metadata
+    assert "account_config" not in export_metadata
+    assert "account_config_source" not in export_metadata
     assert export_metadata["stock_selection_snapshot_paths"] == {
         "runtime_history": snapshot_path.as_posix(),
     }

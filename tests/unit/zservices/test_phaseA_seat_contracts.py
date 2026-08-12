@@ -660,12 +660,12 @@ def test_phaseB_to_c1_plan_input_contract_accepts_minimal_seat_state_snapshot() 
                         "seat_state_snapshot": {
                             "as_of_date": "2026-03-02",
                             "source_versions": {
-                                "seat_ledger_version": "seat_ledger_v1",
+                                "account_snapshot_version": "account_snapshot_v2",
                                 "exposure_version": "team_account_exposure_v1",
                                 "budget_version": "team_seat_budget_v1",
                             },
                             "artifacts": {
-                                "seat_ledger_last_path": "runtime_data/accounting/seat_ledger_last.json",
+                                "account_snapshot_last_path": "runtime_data/accounting/account_snapshot_last.json",
                                 "team_account_exposure_last_path": "runtime_data/team_account_exposure_last.json",
                                 "team_seat_budget_last_path": "runtime_data/team_seat_budget_last.json",
                             },
@@ -681,7 +681,7 @@ def test_phaseB_to_c1_plan_input_contract_accepts_minimal_seat_state_snapshot() 
                                     "override_reason": "",
                                     "performance_evidence_status": "ok",
                                     "evidence_source_summary": {
-                                        "seat_ledger_status": "ok",
+                                        "account_snapshot_status": "ok",
                                         "account_exposure_status": "ok",
                                         "performance_evidence_status": "ok",
                                     },
@@ -717,8 +717,8 @@ def test_phaseB_to_c1_plan_input_contract_rejects_incomplete_seat_state_snapshot
                     "portfolio_context": {
                         "seat_state_snapshot": {
                             "as_of_date": "2026-03-02",
-                            "source_versions": {"seat_ledger_version": "seat_ledger_v1"},
-                            "artifacts": {"seat_ledger_last_path": "runtime_data/accounting/seat_ledger_last.json"},
+                            "source_versions": {"account_snapshot_version": "account_snapshot_v2"},
+                            "artifacts": {"account_snapshot_last_path": "runtime_data/accounting/account_snapshot_last.json"},
                             "seats": {
                                 "stable": {
                                     "owner_trader": "stable",
@@ -763,9 +763,9 @@ def test_phaseB_to_c1_plan_input_contract_accepts_seat_feature_snapshot() -> Non
                     "portfolio_context": {
                         "seat_state_snapshot": {
                             "as_of_date": "2026-03-02",
-                            "source_versions": {"seat_ledger_version": "seat_ledger_v1", "exposure_version": "team_account_exposure_v1", "budget_version": "team_seat_budget_v1"},
+                            "source_versions": {"account_snapshot_version": "account_snapshot_v2", "exposure_version": "team_account_exposure_v1", "budget_version": "team_seat_budget_v1"},
                             "artifacts": {
-                                "seat_ledger_last_path": "runtime_data/accounting/seat_ledger_last.json",
+                                "account_snapshot_last_path": "runtime_data/accounting/account_snapshot_last.json",
                                 "team_account_exposure_last_path": "runtime_data/team_account_exposure_last.json",
                                 "team_seat_budget_last_path": "runtime_data/team_seat_budget_last.json",
                             },
@@ -781,7 +781,7 @@ def test_phaseB_to_c1_plan_input_contract_accepts_seat_feature_snapshot() -> Non
                                     "override_reason": "",
                                     "performance_evidence_status": "ok",
                                     "evidence_source_summary": {
-                                        "seat_ledger_status": "ok",
+                                        "account_snapshot_status": "ok",
                                         "account_exposure_status": "ok",
                                         "performance_evidence_status": "ok",
                                         "risk_hard_limits_status": "unknown",

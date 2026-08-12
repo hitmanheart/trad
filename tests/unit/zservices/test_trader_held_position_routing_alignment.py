@@ -123,7 +123,7 @@ def _stable_case() -> tuple[pd.DataFrame, dict, str, list[str], list[float]]:
     return (
         _make_rows([10.0 + idx * 0.05 for idx in range(30)] + [11.50, 11.52, 11.50, 11.45, 11.40, 11.36, 11.33, 11.30, 11.26, 11.22]),
         {
-            "seat_ledger": {
+            "seat": {
                 "seat_key": "stable",
                 "position": {
                     "owner_trader": "stable",
@@ -154,7 +154,7 @@ def _trend_case() -> tuple[pd.DataFrame, dict, str, list[str], list[float]]:
     return (
         _make_rows([10.0 + idx * 0.04 for idx in range(34)] + [11.30, 11.24, 11.18, 11.12, 11.06, 11.00]),
         {
-            "seat_ledger": {
+            "seat": {
                 "seat_key": "trend",
                 "position": {
                     "owner_trader": "trend",
@@ -185,7 +185,7 @@ def _opportunistic_case() -> tuple[pd.DataFrame, dict, str, list[str], list[floa
     return (
         _make_rows([10.0 + idx * 0.05 for idx in range(35)] + [11.78, 11.70, 11.62, 11.55, 11.49]),
         {
-            "seat_ledger": {
+            "seat": {
                 "seat_key": "opportunistic",
                 "position": {
                     "owner_trader": "opportunistic",
@@ -216,7 +216,7 @@ def _explorer_case() -> tuple[pd.DataFrame, dict, str, list[str], list[float]]:
     return (
         _make_rows([10.0 + idx * 0.05 for idx in range(34)] + [11.74, 11.72, 11.70, 11.69, 11.68, 11.69]),
         {
-            "seat_ledger": {
+            "seat": {
                 "seat_key": "explorer",
                 "position": {
                     "owner_trader": "explorer",
@@ -265,21 +265,7 @@ def test_trader_snapshot_preserves_shared_reduce_contract(monkeypatch, tmp_path:
         seat_action_mode="held_reduce",
     )
 
-    seat_key = str(cfg_payload["seat_ledger"]["seat_key"])
-    seat_ledger_path = tmp_path / "runtime_data" / "seat_ledger_last.json"
-    _write_json(
-        seat_ledger_path,
-        {
-            "seats": {
-                seat_key: {
-                    "positions": {
-                        "000001.SZ": dict(cfg_payload["seat_ledger"]["position"]),
-                    }
-                }
-            }
-        },
-    )
-
+    seat_key = str(cfg_payload["seat"]["seat_key"])
     sigs, diag = m.build_trader_signals_from_stock_selection_snapshot(
         {"stock_selection_by_trader": {trader_type: {"selected_symbols": list(selected_symbols), "scores": list(scores)}}},
         trader_type=trader_type,
@@ -288,7 +274,7 @@ def test_trader_snapshot_preserves_shared_reduce_contract(monkeypatch, tmp_path:
         data_manager=_DM(),
         history_cache={},
         account_config={
-            "seat_ledger": {"path": str(seat_ledger_path)},
+            "seats": {seat_key: {"positions": {"000001.SZ": dict(cfg_payload["seat"]["position"])}}},
             "team_seat_budget": {
                 "snapshot": {
                     "seats": {
@@ -380,26 +366,6 @@ def test_ready_learning_fields_override_routes_owned_position_to_reduce(monkeypa
         lambda **kwargs: _make_rows([10.0 + idx * 0.05 for idx in range(40)]),
     )
 
-    seat_ledger_path = tmp_path / "runtime_data" / "seat_ledger_last.json"
-    _write_json(
-        seat_ledger_path,
-        {
-            "seats": {
-                "stable": {
-                    "positions": {
-                        symbol: {
-                            "owner_trader": "stable",
-                            "shares_total": 200.0,
-                            "sellable_shares": 200.0,
-                            "locked_shares_today": 0.0,
-                            "avg_cost": 10.0,
-                        }
-                    }
-                }
-            }
-        },
-    )
-
     sigs, diag = m.build_trader_signals_from_stock_selection_snapshot(
         {"stock_selection_by_trader": {"stable": {"selected_symbols": [], "scores": []}}},
         trader_type="stable",
@@ -424,7 +390,7 @@ def test_ready_learning_fields_override_routes_owned_position_to_reduce(monkeypa
                 }
             }
         },
-        account_config={"seat_ledger": {"path": str(seat_ledger_path)}},
+        account_config={"seats": {"stable": {"positions": {symbol: {"owner_trader": "stable", "shares_total": 200.0, "sellable_shares": 200.0, "locked_shares_today": 0.0, "avg_cost": 10.0}}}}},
     )
 
     row = sigs[symbol]
@@ -463,26 +429,6 @@ def test_ready_learning_fields_override_routes_owned_position_to_buy(monkeypatch
         lambda **kwargs: _make_rows([10.0 + idx * 0.04 for idx in range(40)]),
     )
 
-    seat_ledger_path = tmp_path / "runtime_data" / "seat_ledger_last.json"
-    _write_json(
-        seat_ledger_path,
-        {
-            "seats": {
-                "stable": {
-                    "positions": {
-                        symbol: {
-                            "owner_trader": "stable",
-                            "shares_total": 100.0,
-                            "sellable_shares": 100.0,
-                            "locked_shares_today": 0.0,
-                            "avg_cost": 10.0,
-                        }
-                    }
-                }
-            }
-        },
-    )
-
     sigs, diag = m.build_trader_signals_from_stock_selection_snapshot(
         {"stock_selection_by_trader": {"stable": {"selected_symbols": [], "scores": []}}},
         trader_type="stable",
@@ -507,7 +453,7 @@ def test_ready_learning_fields_override_routes_owned_position_to_buy(monkeypatch
                 }
             }
         },
-        account_config={"seat_ledger": {"path": str(seat_ledger_path)}},
+        account_config={"seats": {"stable": {"positions": {symbol: {"owner_trader": "stable", "shares_total": 100.0, "sellable_shares": 100.0, "locked_shares_today": 0.0, "avg_cost": 10.0}}}}},
     )
 
     row = sigs[symbol]

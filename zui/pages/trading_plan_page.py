@@ -1883,7 +1883,7 @@ class TradingPlanPage(ZBasePage):
         st.markdown("### 💼 当前正式账户摘要")
         st.caption(
             "这里只显示正式模拟账户：成交事实来自 account_events.jsonl，当前现金/持仓来自其派生的 "
-            "account_snapshot_last.json 与 seat_ledger_last.json。paper_trading_last.json 是T+1执行/回放监控报告，"
+            "account_snapshot_last.json（内嵌四席状态）。paper_trading_last.json 是T+1执行/回放监控报告，"
             "其末态不等于当前正式持仓；只有成功成交写入 account_events.jsonl 后才会反映到这里。"
         )
         cols = st.columns(4)
@@ -2015,12 +2015,12 @@ class TradingPlanPage(ZBasePage):
         """展示/管理账户资金 SSOT（PaperTrading 模拟盘）。
 
         关键语义（长期方案，避免"100000 假资金"误导）：
-        - 计划生成的资金/持仓以 accounting SSOT 为准：accounting/account_snapshot_*.json / seat_ledger_*.json
+        - 计划生成的资金/持仓以统一 accounting snapshot（内嵌 seats）为准。
         - UI 不再提供"手填总资产/现金/持仓明细"的入口；只允许通过"出入金事件/初始化重置"改变 SSOT。
         """
         st.caption("说明：本区展示并管理模拟盘资金 SSOT；它会驱动次日计划的仓位/金额（不再固定 100000）。")
 
-        # Best-effort infer current as_of_date from latest stock_selection snapshot filename.
+        # Selection, formal plan, and account state are separate dated facts.
         inferred_as_of_date = datetime.now().date().isoformat()
         try:
             latest_snapshot = _load_latest_stock_selection_snapshot() or {}
@@ -2040,25 +2040,35 @@ class TradingPlanPage(ZBasePage):
         reasons = _as_list(snap.get("reasons"))
         position_count = _int_or_default(summary.get("position_count"))
 
-        c1, c2, c3, c4, c5 = st.columns(5)
+        formal_plan_date = ""
+        for candidate_date, candidate_dir in reversed(_iter_workflow_plan_date_dirs(self._workflow_plan_root())):
+            if resolve_current_formal_team_plan_path(candidate_dir) is not None:
+                formal_plan_date = str(candidate_date)
+                break
+
+        d1, d2, d3 = st.columns(3)
+        with d1:
+            st.metric("选股数据日", inferred_as_of_date)
+        with d2:
+            st.metric("正式计划日", formal_plan_date or "-")
+        with d3:
+            st.metric("账户状态日", snap_as_of or "-")
+
+        c1, c2, c3, c4 = st.columns(4)
         with c1:
-            st.metric("计划日", inferred_as_of_date)
-        with c2:
             st.metric("账户快照状态", _humanize_common_status(status))
-        with c3:
+        with c2:
             st.metric("现金", _format_money_metric(summary.get("cash")) if status == "ok" else "-")
-        with c4:
+        with c3:
             st.metric(
                 "组合总资产",
                 _format_money_metric(summary.get("total_value")) if status == "ok" else "-",
             )
-        with c5:
+        with c4:
             st.metric("持仓市值", _format_money_metric(summary.get("holding_value")) if status == "ok" else "-")
 
         st.caption(f"持仓股票数：{position_count}｜持仓更新时间：{snap_updated_at}｜快照文件：{snap_path.as_posix()}")
 
-        if snap_as_of and snap_as_of != inferred_as_of_date:
-            st.info(f"账户快照日期（{snap_as_of}）与当前计划日（{inferred_as_of_date}）不一致。说明：它会在 scheduler 执行 TRADER_PLAN_EXPORT 时自动刷新。")
         if status != "ok":
             reasons_text = "、".join([str(item) for item in reasons if str(item).strip()]) or "未提供"
             st.warning(f"当前账户快照不可用：状态={_humanize_common_status(status)}；原因={reasons_text}")

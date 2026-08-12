@@ -37,7 +37,7 @@
 | 风险语义 | 生产者 -> 消费者 | 当前验证证据 | 下一层最小缺口 |
 | --- | --- | --- | --- |
 | 订单接受、整手、涨跌停、停牌、现金与部分成交 | `PaperTradingVenue` -> 执行诊断/账本 | `tests/unit/zcore/execution/test_paper_trading_venue_rules.py` | 属性测试证明任意合法边界输入不超现金、持仓和整手约束；决策表补齐接受/拒绝边界。 |
-| T+1 可卖数量与席位归属 | venue/seat ledger -> 计划与账户快照 | `test_paper_trading_venue_rules.py`、`tests/unit/zservices/accounting/test_seat_ledger_service.py` | 属性测试证明当日锁定量永不被出售；参数化覆盖单席/多席/遗留持仓边界。 |
+| T+1 可卖数量与席位归属 | venue/reducer -> 计划与统一账户快照 | `test_paper_trading_venue_rules.py`、`tests/unit/zservices/accounting/test_account_snapshot_service.py` | 属性测试证明当日锁定量永不被出售；参数化覆盖单席、多席和席位归属边界。 |
 | 成交事实、费用、资金和持仓守恒 | `AccountLedger` -> `AccountSnapshotService` -> plan account config | `tests/unit/zservices/accounting/test_account_snapshot_service.py`、`tests/unit/zservices/test_offline_eval_execution_diagnostics_orders.py` | 属性测试证明重放后现金、持仓、费用自洽，重复物理成交不重复入账；真实本地持久化集成覆盖。 |
 | 请求去重、claim、回执和恢复 | `task_request_inbox` -> `scheduler` task -> 计划导出 | `tests/unit/zservices/test_task_request_inbox.py` | 真实临时目录集成验证重复请求、stale claim、已有回执和重启恢复的组合语义。 |
 | 选股快照到正式计划和离线评估 | scheduler selection/export -> plan artifacts -> offline evaluation | `tests/e2e/test_formal_trading_day_pipeline.py` | 连接确定性 paper execution、成交回执、账本与快照，形成单日闭环。 |

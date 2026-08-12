@@ -641,7 +641,7 @@ def test_generate_paper_trading_last_report_cold_starts_account_when_epoch_reset
     )
 
     assert out["status"] == "ok"
-    assert out["purpose"] == "formal_account_epoch_initial_state"
+    assert out["purpose"] == "paper_replay_epoch_cold_start"
     assert out["reasons"] == []
     assert out["window_start"] == "2026-04-17"
     assert out["window_end"] == "2026-04-17"

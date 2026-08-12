@@ -41,6 +41,14 @@ def write_valid_account_snapshots(runtime_dir: Path, days: list[str]) -> None:
                     "day_start_portfolio_value": 100000.0,
                     "intraday_peak_portfolio_value": 100000.0,
                     "positions": {},
+                    "seats": {
+                        seat_id: {"cash": 25000.0, "positions": {}}
+                        for seat_id in ("stable", "trend", "opportunistic", "explorer")
+                    },
+                    "seat_cash_by_id": {
+                        seat_id: 25000.0
+                        for seat_id in ("stable", "trend", "opportunistic", "explorer")
+                    },
                 },
                 ensure_ascii=False,
             ),

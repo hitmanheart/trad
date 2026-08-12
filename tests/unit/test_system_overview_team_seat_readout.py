@@ -65,7 +65,7 @@ def test_extract_team_seat_readout_from_offline_eval() -> None:
                             "committed_capital": 30000.0,
                             "constraints_applied": [],
                             "positions_summary": {"symbol_count": 2, "sellable_symbol_count": 1, "locked_symbol_count": 1},
-                            "evidence_source_summary": {"seat_ledger_status": "ok", "account_exposure_status": "ok", "performance_evidence_status": "ok", "risk_hard_limits_status": "unknown"},
+                            "evidence_source_summary": {"account_snapshot_status": "ok", "account_exposure_status": "ok", "performance_evidence_status": "ok", "risk_hard_limits_status": "unknown"},
                         }
                     },
                 }
@@ -108,7 +108,7 @@ def test_extract_team_seat_readout_from_offline_eval() -> None:
                                 "frozen_seats_preview": ["explorer"],
                                 "legacy_unassigned_symbol_count": 3,
                                 "evidence_source_summary": {
-                                    "seat_ledger_status": "missing",
+                                    "account_snapshot_status": "missing",
                                     "account_exposure_status": "ok",
                                     "performance_evidence_status": "ok",
                                     "risk_hard_limits_status": "unknown",
@@ -120,7 +120,7 @@ def test_extract_team_seat_readout_from_offline_eval() -> None:
                             },
                             "team_seat_budget": {
                                 "evidence_source_summary": {
-                                    "seat_ledger": {"status": "missing"},
+                                    "account_snapshot": {"status": "missing"},
                                     "account_exposure": {"status": "ok"},
                                     "performance_evidence": {"status": "ok"},
                                     "risk_hard_limits": {"status": "unknown"},
@@ -251,7 +251,7 @@ def test_extract_team_seat_readout_from_offline_eval() -> None:
     assert readout.get("limited_preview") == ["趋势席位（受限）"]
     assert readout.get("frozen_preview") == ["探索席位（冻结）"]
     assert readout.get("legacy_unassigned_symbol_count") == 3
-    assert readout.get("evidence_status_line") == "席位账本=缺失；总账户拥挤证据=已加载；历史表现证据=已加载；硬风控状态=未知"
+    assert readout.get("evidence_status_line") == "账户快照=缺失；总账户拥挤证据=已加载；历史表现证据=已加载；硬风控状态=未知"
     rows = _readout_rows(readout, "trader_feedback_rows")
     assert rows[0]["trader"] == "稳健席位"
     assert rows[0]["status"] == "正常"

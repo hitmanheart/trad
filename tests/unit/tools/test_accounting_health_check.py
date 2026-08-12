@@ -18,31 +18,21 @@ def _write_json(path: Path, payload: dict) -> None:
 
 
 def _base_snapshot(*, as_of_date: str, stable_cash: float) -> dict:
+    seat_cash = {
+        "stable": stable_cash,
+        "trend": 40000.0,
+        "opportunistic": 40000.0,
+        "explorer": 40000.0,
+    }
     return {
         "as_of_date": as_of_date,
         "status": "ok",
-        "cash": 100000.0,
-        "current_portfolio_value": 100000.0,
+        "cash": sum(seat_cash.values()),
+        "current_portfolio_value": sum(seat_cash.values()),
         "positions": {},
-        "seat_cash_by_id": {
-            "stable": stable_cash,
-            "trend": 40000.0,
-            "opportunistic": 40000.0,
-            "explorer": 40000.0,
-        },
+        "seat_cash_by_id": seat_cash,
+        "seats": {seat_id: {"cash": cash, "positions": {}} for seat_id, cash in seat_cash.items()},
         "evidence": {},
-    }
-
-
-def _base_seat_ledger(as_of_date: str) -> dict:
-    return {
-        "as_of_date": as_of_date,
-        "seats": {
-            "stable": {"cash": 1.0},
-            "trend": {"cash": 1.0},
-            "opportunistic": {"cash": 1.0},
-            "explorer": {"cash": 1.0},
-        },
     }
 
 
@@ -51,7 +41,6 @@ def test_build_accounting_health_report_fails_when_formal_seat_cash_is_persisten
 ) -> None:
     accounting_dir = tmp_path / "runtime_data" / "accounting"
     _write_json(accounting_dir / "account_snapshot_last.json", _base_snapshot(as_of_date="2026-06-26", stable_cash=-100.0))
-    _write_json(accounting_dir / "seat_ledger_last.json", _base_seat_ledger("2026-06-26"))
     _write_json(accounting_dir / "account_epoch.json", {})
     (accounting_dir / "account_events.jsonl").write_text("", encoding="utf-8")
     _write_json(
@@ -77,7 +66,6 @@ def test_build_accounting_health_report_warns_when_formal_seat_cash_is_negative_
 ) -> None:
     accounting_dir = tmp_path / "runtime_data" / "accounting"
     _write_json(accounting_dir / "account_snapshot_last.json", _base_snapshot(as_of_date="2026-06-26", stable_cash=-100.0))
-    _write_json(accounting_dir / "seat_ledger_last.json", _base_seat_ledger("2026-06-26"))
     _write_json(accounting_dir / "account_epoch.json", {})
     (accounting_dir / "account_events.jsonl").write_text("", encoding="utf-8")
     _write_json(
@@ -102,7 +90,6 @@ def test_build_accounting_health_report_warns_when_formal_seat_cash_is_negative_
 def test_build_accounting_health_report_fails_on_missing_or_duplicate_event_id(tmp_path: Path) -> None:
     accounting_dir = tmp_path / "runtime_data" / "accounting"
     _write_json(accounting_dir / "account_snapshot_last.json", _base_snapshot(as_of_date="2026-06-26", stable_cash=100.0))
-    _write_json(accounting_dir / "seat_ledger_last.json", _base_seat_ledger("2026-06-26"))
     _write_json(accounting_dir / "account_epoch.json", {})
     (accounting_dir / "account_events.jsonl").write_text(
         "\n".join(
@@ -131,10 +118,14 @@ def _write_replayable_cash_history(*, accounting_dir: Path, historical_cash: flo
     snapshot["cash"] = historical_cash
     snapshot["current_portfolio_value"] = historical_cash
     snapshot["seat_cash_by_id"] = {
-        "stable": 50000.0,
-        "trend": 50000.0,
-        "opportunistic": 50000.0,
-        "explorer": 50000.0,
+        "stable": 50025.0,
+        "trend": 50025.0,
+        "opportunistic": 50025.0,
+        "explorer": 50025.0,
+    }
+    snapshot["seats"] = {
+        seat_id: {"cash": cash, "positions": {}}
+        for seat_id, cash in snapshot["seat_cash_by_id"].items()
     }
     snapshot["evidence"] = {
         "account_epoch_initial_capital_seed": {"initial_capital": 200000.0}
@@ -144,8 +135,6 @@ def _write_replayable_cash_history(*, accounting_dir: Path, historical_cash: flo
         accounting_dir / "account_snapshot_history" / f"{as_of_date}_account_snapshot.json",
         snapshot,
     )
-    _write_json(accounting_dir / "seat_ledger_last.json", _base_seat_ledger(as_of_date))
-    _write_json(accounting_dir / "seat_ledger_history" / f"{as_of_date}_seat_ledger.json", _base_seat_ledger(as_of_date))
     _write_json(
         accounting_dir / "account_epoch.json",
         {
@@ -241,11 +230,6 @@ def test_build_accounting_health_report_fails_when_history_position_quantity_dri
         accounting_dir / "account_snapshot_history" / f"{as_of_date}_account_snapshot.json",
         stale_history,
     )
-    _write_json(accounting_dir / "seat_ledger_last.json", _base_seat_ledger(as_of_date))
-    _write_json(
-        accounting_dir / "seat_ledger_history" / f"{as_of_date}_seat_ledger.json",
-        _base_seat_ledger(as_of_date),
-    )
     _write_json(
         accounting_dir / "account_epoch.json",
         {"reset_at": "2026-06-18", "initial_capital": 200000.0, "epoch_id": "epoch_test"},
@@ -315,7 +299,6 @@ def test_build_accounting_health_report_checks_pre_event_reset_seed_history(
         accounting_dir / "account_snapshot_history" / f"{as_of_date}_account_snapshot.json",
         stale_history,
     )
-    _write_json(accounting_dir / "seat_ledger_last.json", _base_seat_ledger(as_of_date))
     _write_json(
         accounting_dir / "account_epoch.json",
         {"reset_at": as_of_date, "initial_capital": 200000.0, "epoch_id": "epoch_test"},

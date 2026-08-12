@@ -53,6 +53,8 @@ _LOCATOR_CATEGORIES = {
     "zapi/main.py": "composition_root",
     "zinfra/di/bootstrap.py": "container_internal",
     "zinfra/di/service_bootstrap.py": "container_internal",
+    "zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_trading_plan_offline_eval.py": "pending_injection",
+    "zservices/training/rl_training_runtime_eval_flow_helpers.py": "pending_injection",
 }
 _EXPECTED_LOCATOR_CALLS: Counter[str] = Counter(
     {
@@ -61,6 +63,8 @@ _EXPECTED_LOCATOR_CALLS: Counter[str] = Counter(
         "zapi/main.py": 1,
         "zinfra/di/bootstrap.py": 2,
         "zinfra/di/service_bootstrap.py": 1,
+        "zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_trading_plan_offline_eval.py": 1,
+        "zservices/training/rl_training_runtime_eval_flow_helpers.py": 1,
     }
 )
 _EXPECTED_SERVICE_CALL_CATEGORIES: Counter[str] = Counter(
@@ -69,7 +73,7 @@ _EXPECTED_SERVICE_CALL_CATEGORIES: Counter[str] = Counter(
         "factory_internal": 5,
         "presentation_adapter": 3,
         "short_lived_candidate": 7,
-        "long_lived_candidate": 10,
+        "long_lived_candidate": 9,
     }
 )
 _ServiceConstructorKey = tuple[str, str]
@@ -89,24 +93,18 @@ _EXPECTED_SERVICE_CONSTRUCTOR_CALLS: Counter[_ServiceConstructorKey] = Counter(
         ("bootstrap_app_services.py", "EvolutionMonitorService"): 1,
         ("bootstrap_app_services.py", "DataIntegrityService"): 1,
         ("bootstrap_app_services.py", "AccountSnapshotService"): 1,
-        ("bootstrap_app_services.py", "SeatLedgerService"): 1,
         ("bootstrap_app_services.py", "TradingCalendarService"): 1,
         ("strategies/stock_selector.py", "LocalDailyBasicFundamentalService"): 1,
         ("zcore/introspection/system_introspector.py", "UnifiedDataAccessService"): 1,
         ("zcore/rules/governance/service_base.py", "_NullAuditService"): 1,
         ("zinfra/di/service_bootstrap.py", "AuditService"): 1,
-        ("zservices/accounting/account_reconciliation_service.py", "AccountSnapshotService"): 1,
-        ("zservices/accounting/account_snapshot_service.py", "SeatLedgerService"): 1,
         ("zservices/data/data_download_web_service.py", "UnifiedDataStatusService"): 1,
         ("zservices/data/unified_data_downloader_factory.py", "UnifiedDataDownloadService"): 1,
         ("zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_trading_plan_offline_eval.py", "EvolutionMonitorService"): 1,
         ("zservices/market_env/market_env_judge_service.py", "MarketEnvJudgeService"): 1,
-        ("zservices/trading/held_action_replay_sandbox_service.py", "SeatLedgerService"): 1,
-        ("zservices/trading/max_position_size_offline_compare_service.py", "SeatLedgerService"): 1,
         ("zservices/trading/max_position_size_offline_compare_service.py", "AccountSnapshotService"): 1,
         ("zservices/trading/phase0_offline_compare_service.py", "AccountSnapshotService"): 1,
         ("zservices/trading/position_sizing_mode_offline_compare_service.py", "AccountSnapshotService"): 1,
-        ("zservices/trading/production_aligned_replay_account_timeline.py", "SeatLedgerService"): 1,
         ("zservices/trading/production_aligned_replay_account_timeline.py", "AccountSnapshotService"): 1,
         ("zservices/trading/trade_gate_service.py", "TradeGateService"): 1,
         ("zservices/validation/validation_service_factory.py", "UnifiedDataValidationService"): 1,

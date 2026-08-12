@@ -282,7 +282,6 @@ MYPY_PRODUCTION_TRUE_STRICT_FILES = (
     "zservices/adapters/market_data_provider_impl.py",
     "zservices/accounting/__init__.py",
     "zservices/accounting/account_ledger.py",
-    "zservices/accounting/seat_ledger_service.py",
     "zservices/accounting/trading_account_reset_service.py",
     "zservices/ai/__init__.py",
     "zservices/ai/ai_role_manager.py",

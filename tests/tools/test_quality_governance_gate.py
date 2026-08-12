@@ -607,7 +607,6 @@ def test_quality_governance_cli_prints_mypy_production_strict_command(capsys) ->
     assert "indicators/sma_crossover.py" in out
     assert "indicators/sma.py" in out
     assert "indicators/momentum.py" in out
-    assert "zservices/accounting/seat_ledger_service.py" in out
     assert "zservices/data/gap_analysis/audit.py" in out
     assert "zservices/events/cache_event_manager.py" in out
     assert "share/contracts/evolution_monitoring_contracts.py" in out

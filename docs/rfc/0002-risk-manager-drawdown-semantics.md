@@ -2,8 +2,8 @@
 
 - 结论小结
   - `max_peak_drawdown` 与 `max_daily_drawdown` 是两个不同概念：前者是“历史峰值 -> 当前”的回撤，后者是“日内峰值 -> 当前”的回撤；不应强行合并为一个参数。
-  - `max_daily_loss` 定义为“日初权益 -> 当前权益”的日内亏损（权益口径，含浮盈浮亏），与 `max_daily_drawdown` 同时存在且语义不同。
-  - 风控输入的落盘 SSOT 推荐以 `runtime_data/accounting/account_snapshot_last.json` 为准；RiskManager 只消费其中 `risk_inputs` 对应字段。
+  - `max_daily_loss` 定义为“日初权益 -> 当前权益”的当日亏损（权益口径，含截至日频估值点的浮盈浮亏），与 `max_daily_drawdown` 语义不同。
+  - 风控输入的唯一落盘 SSOT 是 `runtime_data/accounting/account_snapshot_last.json`；RiskManager 只消费其中 `risk_inputs` 对应字段，不读取 paper 或独立 seat ledger 补值。
 
 ## 1. 背景与目标（facts-only）
 
@@ -19,7 +19,7 @@
   - `current_portfolio_value`：当前权益/总资产（含现金与持仓市值；权益口径）
   - `peak_portfolio_value`：历史峰值权益（跨日/跨 episode 的“至今最高”）
   - `day_start_portfolio_value`：日初权益（以系统 SSOT 时区的 day_start 为边界）
-  - `intraday_peak_portfolio_value`（可选）：日内峰值权益（从 day_start 到当前的最高点）
+  - `intraday_peak_portfolio_value`（可选）：只有存在同一交易日内多个可信权益采样点时，才表示从 day_start 到当前的日内峰值；当前只有日频快照时必须缺失，不得用日初、收盘或历史峰值伪造
 
 ## 3. 计算定义（数学定义）
 
@@ -35,13 +35,13 @@
 
 - `daily_loss`（对应阈值 `max_daily_loss`）
   - 定义：`(day0 - cur) / day0`，并 clamp 到 `[0, +inf)`（负值视为 0）
-  - 业务语义：今天从日初到当前“亏了多少”（权益口径，含浮盈浮亏）
+  - 业务语义：当日从日初到当前可用估值点“亏了多少”（当前日频系统通常是收盘估值，不代表盘中实时亏损）
 
 - `daily_drawdown`（对应阈值 `max_daily_drawdown`）
   - 定义（强约束）：
     - 仅当提供 `day_peak` 时：`(day_peak - cur) / day_peak`
     - 若缺失 `day_peak`：`daily_drawdown` 口径不可用（不得回退为 `(day0 - cur) / day0`），并且 `max_daily_drawdown` 的硬线不启用
-  - 业务语义：今天从日内最高点回撤了多少（比 daily_loss 更“敏感”，可用来限制高波动回撤）
+  - 业务语义：同一交易日内从已观测最高权益点回撤了多少；只有日频快照时不可用，不能据此宣称具备盘中风险控制能力
 
 ## 4. fail-fast 约束（生产语义优先）
 
@@ -50,7 +50,7 @@
   - `peak_portfolio_value`
   - `day_start_portfolio_value`
 
-（说明：`intraday_peak_portfolio_value` 缺失不阻断，但会导致 daily_drawdown 口径不可用；此时应在输出 evidence 中标注来源为 `no_data`，并且不启用 `max_daily_drawdown` 硬线。）
+（说明：`intraday_peak_portfolio_value` 缺失不阻断账户快照和其他风险字段，但会导致 `daily_drawdown` 口径不可用；此时应在输出 evidence 中标注来源为 `no_data`，并且不启用 `max_daily_drawdown` 硬线。日频系统不得通过 snapshot carry-forward 或其他字段回填该值。）
 
 ## 5. 阈值策略建议（不改行为的长期演进方向）
 

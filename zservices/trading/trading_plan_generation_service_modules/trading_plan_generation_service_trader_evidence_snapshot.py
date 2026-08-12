@@ -88,7 +88,7 @@ def _build_trader_evidence_snapshot(
                 "approved_buying_power_ratio": feature_snapshot.get("approved_buying_power_ratio"),
             } if feature_snapshot else {},
             "evidence_source_summary": {
-                "seat_ledger_status": evidence.get("seat_ledger_status"),
+                "account_snapshot_status": evidence.get("account_snapshot_status"),
                 "account_exposure_status": evidence.get("account_exposure_status"),
                 "performance_evidence_status": evidence.get("performance_evidence_status"),
                 "risk_hard_limits_status": evidence.get("risk_hard_limits_status"),
@@ -108,7 +108,7 @@ def _build_trader_evidence_snapshot(
             "seat_count": int(len(seats)),
             "seats_preview": [str(x) for x in list(seats.keys())[:10] if str(x)],
             "source_versions": {
-                "seat_ledger_version": source_versions.get("seat_ledger_version"),
+                "account_snapshot_version": source_versions.get("account_snapshot_version"),
                 "exposure_version": source_versions.get("exposure_version"),
                 "budget_version": source_versions.get("budget_version"),
             },

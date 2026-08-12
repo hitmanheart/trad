@@ -415,7 +415,7 @@ def _build_budget_evidence_status_line(budget: Mapping[str, object] | None) -> s
 
     rows: list[str] = []
     mapping = (
-        ("seat_ledger_status", "席位账本"),
+        ("account_snapshot_status", "账户快照"),
         ("account_exposure_status", "总账户拥挤证据"),
         ("performance_evidence_status", "历史表现证据"),
         ("risk_hard_limits_status", "硬风控状态"),
@@ -460,7 +460,7 @@ def _build_trader_team_seat_feedback_rows(diagnostics: Mapping[str, object] | No
         evidence_status_line = _build_budget_evidence_status_line(
             {
                 "evidence_source_summary": {
-                    "seat_ledger_status": _dict_child_value(evidence, "seat_ledger").get("status"),
+                    "account_snapshot_status": _dict_child_value(evidence, "account_snapshot").get("status"),
                     "account_exposure_status": _dict_child_value(evidence, "account_exposure").get("status"),
                     "performance_evidence_status": _dict_child_value(evidence, "performance_evidence").get("status"),
                     "risk_hard_limits_status": _dict_child_value(evidence, "risk_hard_limits").get("status"),

@@ -19,7 +19,7 @@ import pytest
 
 from tests.unit.zservices.production_aligned_replay_test_helpers import (
     write_plan_file,
-    write_valid_account_snapshots,
+    write_valid_account_snapshots as _write_valid_account_snapshots,
 )
 
 
@@ -37,6 +37,28 @@ def _require_json_path(value: object, *keys: str) -> dict[str, object]:
     for key in keys:
         current = _require_json_dict(current[key])
     return current
+
+
+def _empty_formal_seats(*, cash: float = 25000.0) -> dict[str, object]:
+    return {
+        seat_id: {"cash": float(cash), "positions": {}}
+        for seat_id in ("stable", "trend", "opportunistic", "explorer")
+    }
+
+
+def write_valid_account_snapshots(runtime_dir: Path, days: list[str]) -> None:
+    """补齐统一 snapshot.seats 契约，避免研究测试恢复独立 seat ledger。"""
+    _write_valid_account_snapshots(runtime_dir, days)
+    history_dir = runtime_dir / "accounting" / "account_snapshot_history"
+    for day in days:
+        path = history_dir / f"{day}_account_snapshot.json"
+        payload = _require_json_dict(json.loads(path.read_text(encoding="utf-8")))
+        payload["seats"] = _empty_formal_seats()
+        payload["seat_cash_by_id"] = {
+            seat_id: float(_require_json_dict(seat).get("cash") or 0.0)
+            for seat_id, seat in _empty_formal_seats().items()
+        }
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
 def test_build_policy_raw_signals_uses_pre_budget_seat_target() -> None:
@@ -78,21 +100,6 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
     from zservices.trading import production_aligned_replay_service as svc
 
     plan_path = tmp_path / "trading_plan_trend.json"
-    seat_ledger_path = tmp_path / "seat_ledger.json"
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "seats": {
-                    "trend": {
-                        "positions": {
-                            "000001.SZ": {"shares_total": 100},
-                        }
-                    }
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
     plan_path.write_text(
         json.dumps(
             {
@@ -148,7 +155,7 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
         account_config={
             "total_value": 200000.0,
             "cash": 50000.0,
-            "seat_ledger": {"path": str(seat_ledger_path)},
+            "seats": {"trend": {"cash": 50000.0, "positions": {"000001.SZ": {"shares_total": 100}}}},
         },
         generation_config=svc.TradingPlanGenerationConfig(),
     )
@@ -186,8 +193,6 @@ def test_policy_raw_positive_target_executes_with_equal_seat_cash_cap(
     )
 
     plan_path = tmp_path / "trading_plan_trend.json"
-    seat_ledger_path = tmp_path / "seat_ledger.json"
-    seat_ledger_path.write_text(json.dumps({"seats": {"trend": {"positions": {}}}}), encoding="utf-8")
     plan_path.write_text(
         json.dumps(
             {
@@ -244,7 +249,7 @@ def test_policy_raw_positive_target_executes_with_equal_seat_cash_cap(
         account_config={
             "total_value": 200000.0,
             "cash": 200000.0,
-            "seat_ledger": {"path": str(seat_ledger_path)},
+            "seats": {"trend": {"cash": 45000.0, "positions": {}}},
         },
         generation_config=svc.TradingPlanGenerationConfig(),
     )
@@ -265,21 +270,6 @@ def test_replace_generated_plan_orders_with_policy_raw_rejects_missing_held_symb
     from zservices.trading import production_aligned_replay_service as svc
 
     plan_path = tmp_path / "trading_plan_trend.json"
-    seat_ledger_path = tmp_path / "seat_ledger.json"
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "seats": {
-                    "trend": {
-                        "positions": {
-                            "000002.SZ": {"shares_total": 100},
-                        }
-                    }
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
     plan_path.write_text(
         json.dumps(
             {
@@ -324,7 +314,7 @@ def test_replace_generated_plan_orders_with_policy_raw_rejects_missing_held_symb
             account_config={
                 "total_value": 200000.0,
                 "cash": 50000.0,
-                "seat_ledger": {"path": str(seat_ledger_path)},
+                "seats": {"trend": {"cash": 50000.0, "positions": {"000002.SZ": {"shares_total": 100}}}},
             },
             generation_config=svc.TradingPlanGenerationConfig(),
         )
@@ -348,7 +338,7 @@ def test_policy_raw_target_source_is_research_equal_seat_only() -> None:
     assert report["error"] == "official_runtime_channel_cannot_use_policy_raw_target_source"
 
 
-def test_frozen_account_digest_ignores_only_run_local_ledger_path(tmp_path: Path) -> None:
+def test_frozen_account_digest_includes_account_snapshot_facts(tmp_path: Path) -> None:
     from zservices.trading import production_aligned_replay_service as svc
 
     first_root = tmp_path / "run_a" / "account_snapshot_history"
@@ -362,8 +352,8 @@ def test_frozen_account_digest_ignores_only_run_local_ledger_path(tmp_path: Path
         "positions": {},
         "seat_cash_by_id": {"stable": 45000.0},
     }
-    first = {**base, "seat_ledger_path": "/app/runtime_data/run_a/seat_ledger.json"}
-    second = {**base, "seat_ledger_path": "/app/runtime_data/run_b/seat_ledger.json"}
+    first = {**base, "seats": {"stable": {"cash": 200000.0, "positions": {}}}}
+    second = {**base, "seats": {"stable": {"cash": 200000.0, "positions": {}}}}
     (first_root / "2026-07-22_account_snapshot.json").write_text(
         json.dumps(first), encoding="utf-8"
     )
@@ -375,13 +365,13 @@ def test_frozen_account_digest_ignores_only_run_local_ledger_path(tmp_path: Path
         root=first_root,
         pattern="*_account_snapshot.json",
         source_kind="account_snapshot_root",
-        ignored_json_keys=frozenset({"seat_ledger_path"}),
+        ignored_json_keys=frozenset(),
     )
     second_digest = svc._content_digest_for_file_set(
         root=second_root,
         pattern="*_account_snapshot.json",
         source_kind="account_snapshot_root",
-        ignored_json_keys=frozenset({"seat_ledger_path"}),
+        ignored_json_keys=frozenset(),
     )
     assert first_digest["content_digest"] == second_digest["content_digest"]
 
@@ -393,7 +383,7 @@ def test_frozen_account_digest_ignores_only_run_local_ledger_path(tmp_path: Path
         root=second_root,
         pattern="*_account_snapshot.json",
         source_kind="account_snapshot_root",
-        ignored_json_keys=frozenset({"seat_ledger_path"}),
+        ignored_json_keys=frozenset(),
     )
     assert first_digest["content_digest"] != changed_digest["content_digest"]
 
@@ -419,6 +409,10 @@ def test_policy_raw_equal_seat_account_seed_requires_four_full_50k_sleeves(
                         "trend": per_seat_cash,
                         "opportunistic": per_seat_cash,
                         "explorer": per_seat_cash,
+                    },
+                    "seats": {
+                        seat_id: {"cash": per_seat_cash, "positions": {}}
+                        for seat_id in ("stable", "trend", "opportunistic", "explorer")
                     },
                 }
             ),
@@ -1043,7 +1037,7 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
         write_history=False,
     )
 
-    assert report["status"] == "ok"
+    assert report["status"] == "ok", report
     results = _require_json_dict(report["results"])
     frozen_inputs = _require_json_dict(results["frozen_replay_input_digests"])
     assert _require_json_dict(frozen_inputs["selector_snapshot"])["status"] == "ok"
@@ -1774,7 +1768,6 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_reuses_hi
     generated_root = tmp_path / "generated"
     snapshot_root.mkdir(parents=True, exist_ok=True)
     (custom_account_root / "account_snapshot_history").mkdir(parents=True, exist_ok=True)
-    (custom_account_root / "seat_ledger_history").mkdir(parents=True, exist_ok=True)
 
     trading_days = ["2026-01-05"]
     for day in trading_days:
@@ -1793,18 +1786,12 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_reuses_hi
                     "day_start_portfolio_value": 99500.0,
                     "intraday_peak_portfolio_value": 101000.0,
                     "positions": {"000001.SZ": {"shares": 1000.0, "cost_price": 10.0}},
-                },
-                ensure_ascii=False,
-            ),
-            encoding="utf-8",
-        )
-        (
-            custom_account_root / "seat_ledger_history" / f"{day}_seat_ledger.json"
-        ).write_text(
-            json.dumps(
-                {
-                    "schema_version": 1,
-                    "summary": {"seat_count": 1, "owned_symbols": ["000001.SZ"]},
+                    "seats": {
+                        "stable": {"cash": 88000.0, "positions": {"000001.SZ": {"shares": 1000.0}}},
+                        "trend": {"cash": 4000.0, "positions": {}},
+                        "opportunistic": {"cash": 4000.0, "positions": {}},
+                        "explorer": {"cash": 4000.0, "positions": {}},
+                    },
                 },
                 ensure_ascii=False,
             ),
@@ -1866,9 +1853,7 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_reuses_hi
     assert float(account_config["available_cash"]) == 88000.0
     assert "research_accounts/accounting/account_snapshot_history" in str(account_config.get("source") or "")
     assert str(account_config.get("source") or "").startswith("ssot(")
-    assert str((account_config.get("seat_ledger") or {}).get("path") or "").endswith(
-        "research_accounts/accounting/seat_ledger_history/2026-01-05_seat_ledger.json"
-    )
+    assert "stable" in _require_json_dict(account_config.get("seats"))
     assert _require_json_path(report["results"], "backfill")["days_with_missing_account_snapshot"] == 0
 
 
@@ -1925,7 +1910,8 @@ def test_production_aligned_replay_marks_static_research_seed_for_rolling_recons
                 "status": "ok",
                 "cash": 200000.0,
                 "current_portfolio_value": 200000.0,
-                "positions": {},
+                    "positions": {},
+                    "seats": _empty_formal_seats(cash=50000.0),
                 "evidence": {
                     "source": "max_position_size_offline_compare.research_initial_cash",
                     "research_only": True,
@@ -2001,6 +1987,7 @@ def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
                     "opportunistic": 45000.0,
                     "explorer": 45000.0,
                 },
+                "seats": _empty_formal_seats(cash=45000.0),
                 "seat_deployable_cash_by_id": {
                     "stable": 45000.0,
                     "trend": 45000.0,
@@ -2069,9 +2056,7 @@ def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
     ).replace("\\", "/")
     positions = _require_json_dict(account_config["positions"])
     assert float(_require_json_dict(positions["000001.SZ"])["shares"]) == 1000.0
-    seat_ledger = _require_json_dict(account_config["seat_ledger"])
-    ledger_payload = json.loads(Path(str(seat_ledger["path"])).read_text(encoding="utf-8"))
-    stable_position = ledger_payload["seats"]["stable"]["positions"]["000001.SZ"]
+    stable_position = _require_json_dict(_require_json_dict(account_config["seats"])["stable"])["positions"]["000001.SZ"]
     assert float(stable_position["shares_total"]) == 1000.0
     assert float(stable_position["sellable_shares"]) == 0.0
     assert float(stable_position["locked_shares_today"]) == 1000.0
@@ -2149,6 +2134,7 @@ def test_rolling_research_account_cannot_sell_another_seat_position(
                 "positions": {},
                 "seat_cash_by_id": {"stable": 45000.0, "trend": 45000.0},
                 "seat_deployable_cash_by_id": {"stable": 45000.0, "trend": 45000.0},
+                "seats": _empty_formal_seats(cash=50000.0),
                 "evidence": {
                     "source": "max_position_size_offline_compare.research_initial_cash",
                     "research_only": True,
@@ -2210,10 +2196,9 @@ def test_rolling_research_account_cannot_sell_another_seat_position(
     assert summary["skipped_sell_count"] == 1
     positions = _require_json_dict(account_config["positions"])
     assert float(_require_json_dict(positions["000001.SZ"])["shares"]) == 1000.0
-    seat_ledger = _require_json_dict(account_config["seat_ledger"])
-    ledger_payload = json.loads(Path(str(seat_ledger["path"])).read_text(encoding="utf-8"))
-    assert float(ledger_payload["seats"]["stable"]["positions"]["000001.SZ"]["shares_total"]) == 200.0
-    assert float(ledger_payload["seats"]["trend"]["positions"]["000001.SZ"]["shares_total"]) == 800.0
+    seats = _require_json_dict(account_config["seats"])
+    assert float(_require_json_dict(_require_json_dict(seats["stable"])["positions"])["000001.SZ"]["shares_total"]) == 200.0
+    assert float(_require_json_dict(_require_json_dict(seats["trend"])["positions"])["000001.SZ"]["shares_total"]) == 800.0
 
 
 def test_rolling_research_account_rejects_incompatible_existing_root(tmp_path: Path) -> None:
@@ -2567,6 +2552,12 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_supports_
                     "day_start_portfolio_value": 97500.0,
                     "intraday_peak_portfolio_value": 98500.0,
                     "positions": {"000001.SZ": {"shares": 800.0, "cost_price": 10.0}},
+                    "seats": {
+                        "stable": {"cash": 76000.0, "positions": {"000001.SZ": {"shares": 800.0}}},
+                        "trend": {"cash": 4000.0, "positions": {}},
+                        "opportunistic": {"cash": 9000.0, "positions": {}},
+                        "explorer": {"cash": 9000.0, "positions": {}},
+                    },
                 },
                 ensure_ascii=False,
             ),

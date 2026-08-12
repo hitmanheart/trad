@@ -2,8 +2,8 @@
 文件路径：tests/unit/zservices/test_scheduler_trader_plan_export_account_snapshot_priority.py
 文件名：test_scheduler_trader_plan_export_account_snapshot_priority.py
 文件职责：
-- 回归保护：当 TRADER_PLAN_EXPORT 已可直接从正式账户快照 SSOT 派生 account_config 时，
-  不得先刷新 paper_trading_last 再把 reset 当日空仓账户污染成旧持仓。
+- 回归保护：TRADER_PLAN_EXPORT 必须先从正式账户快照 SSOT 派生 account_config；
+  后续 paper 报告只作为监控产物刷新，不得参与正式账户解析。
 """
 
 from __future__ import annotations
@@ -76,7 +76,7 @@ def _scheduler_like(scheduler: _Scheduler) -> _SchedulerLike:
     return cast("_SchedulerLike", scheduler)
 
 
-def test_execute_trader_plan_export_prefers_existing_account_snapshot_before_paper_refresh(
+def test_execute_trader_plan_export_resolves_snapshot_before_paper_monitor_refresh(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -172,12 +172,16 @@ def test_execute_trader_plan_export_prefers_existing_account_snapshot_before_pap
         _fake_try_build,
     )
 
-    def _unexpected_paper_refresh(**kwargs: Any) -> dict[str, Any]:
-        raise AssertionError("should_not_refresh_paper_trading_when_account_snapshot_already_exists")
+    paper_refresh_calls: list[dict[str, Any]] = []
+
+    def _paper_refresh(**kwargs: Any) -> dict[str, Any]:
+        assert try_build_calls == ["2026-06-18"]
+        paper_refresh_calls.append(dict(kwargs))
+        return {"status": "ok", "window_end": kwargs.get("window_end")}
 
     monkeypatch.setattr(
         "zservices.trading.trading_plan_offline_evaluation_service.generate_paper_trading_last_report",
-        _unexpected_paper_refresh,
+        _paper_refresh,
     )
 
     task = DataUpdateTask(
@@ -200,11 +204,8 @@ def test_execute_trader_plan_export_prefers_existing_account_snapshot_before_pap
         "source": "existing_account_snapshot_ssot",
         "as_of_date": "2026-06-18",
     }
-    assert task.metadata["paper_trading_refresh_skipped"] == {
-        "reason": "reset_day_clean_account_seed",
-        "as_of_date": "2026-06-18",
-        "account_epoch_reset_at": "2026-06-18",
-    }
+    assert len(paper_refresh_calls) == 1
+    assert paper_refresh_calls[0]["window_end"] == "2026-06-18"
 
 
 def test_execute_trader_plan_export_fails_closed_when_formal_account_snapshot_missing(

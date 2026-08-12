@@ -13,8 +13,10 @@ from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPath
 from zservices.accounting.account_snapshot_service import (
     AccountSnapshotPaths,
     AccountSnapshotService,
+    _aggregate_positions_from_seats,
     _apply_fill_to_seat_cash,
     _build_seat_holdings_from_events,
+    _build_unified_seats,
     _events_in_time_order,
 )
 
@@ -136,6 +138,84 @@ def test_seat_holdings_preserve_t1_lot_partition(
     assert row["shares_total"] == pytest.approx(expected_sellable + expected_locked)
 
 
+def test_seat_holdings_reject_same_day_sell_even_when_total_shares_are_sufficient() -> None:
+    events = [
+        {
+            "event_id": "same-day-buy",
+            "event_time": "2026-01-03T10:00:00+08:00",
+            "type": "fill",
+            "payload": {
+                "symbol": "000001.SZ",
+                "side": "buy",
+                "quantity": 100.0,
+                "price": 10.0,
+                "fees_total": 0.0,
+                "owner_trader": "stable",
+                "seat_id": "stable",
+            },
+        },
+        {
+            "event_id": "same-day-sell",
+            "event_time": "2026-01-03T14:00:00+08:00",
+            "type": "fill",
+            "payload": {
+                "symbol": "000001.SZ",
+                "side": "sell",
+                "quantity": 100.0,
+                "price": 10.0,
+                "fees_total": 0.0,
+                "owner_trader": "stable",
+                "seat_id": "stable",
+            },
+        },
+    ]
+
+    with pytest.raises(ValueError, match="seat_t1_oversell_fill:000001.SZ:stable"):
+        _build_seat_holdings_from_events(events=events, as_of_date=date(2026, 1, 3))
+
+
+def test_unified_seats_are_canonical_source_for_total_positions_and_ordering() -> None:
+    holdings = {
+        "BBB.SZ": [
+            {
+                "owner_trader": "stable",
+                "seat_id": "stable",
+                "shares_total": 100.0,
+                "sellable_shares": 100.0,
+                "locked_shares_today": 0.0,
+                "avg_cost": 20.0,
+                "purchase_lots": [{"buy_date": "2026-01-02", "quantity": 100.0, "cost_price": 20.0}],
+            }
+        ],
+        "AAA.SZ": [
+            {
+                "owner_trader": "stable",
+                "seat_id": "stable",
+                "shares_total": 200.0,
+                "sellable_shares": 0.0,
+                "locked_shares_today": 200.0,
+                "avg_cost": 10.0,
+                "purchase_lots": [{"buy_date": "2026-01-03", "quantity": 200.0, "cost_price": 10.0}],
+            }
+        ],
+    }
+
+    seats = _build_unified_seats(
+        seat_cash_by_id={"stable": 47_998.0, "trend": 50_000.0},
+        holdings_by_symbol=holdings,
+        prices={"AAA.SZ": 11.0, "BBB.SZ": 21.0},
+    )
+    stable = _require_object(seats["stable"])
+    stable_positions = _require_object(stable["positions"])
+    assert list(stable_positions) == ["BBB.SZ", "AAA.SZ"]
+
+    totals = _aggregate_positions_from_seats(seats)
+    assert totals["AAA.SZ"]["shares"] == 200.0
+    assert totals["AAA.SZ"]["sellable_shares"] == 0.0
+    assert totals["AAA.SZ"]["market_value"] == 2200.0
+    assert totals["BBB.SZ"]["shares"] == 100.0
+
+
 @given(
     starting_cash=st.integers(min_value=0, max_value=200_000),
     quantity=st.integers(min_value=1, max_value=2_000),
@@ -199,8 +279,10 @@ def test_build_account_config_from_manual_ledger(tmp_path: Path, monkeypatch: py
                 "symbol": "AAA",
                 "side": "buy",
                 "quantity": 100.0,
-                "price": 10.0,
-                "fees_total": 0.12,
+            "price": 10.0,
+            "fees_total": 0.12,
+            "owner_trader": "stable",
+            "seat_id": "stable",
             },
         }
     )
@@ -234,29 +316,21 @@ def test_build_account_config_from_manual_ledger(tmp_path: Path, monkeypatch: py
     assert aaa_position["shares"] == 100.0
     risk_inputs = _require_object(account_config["risk_inputs"])
     assert _require_number(risk_inputs["current_portfolio_value"]) > 0.0
-    seat_ledger_raw = account_config.get("seat_ledger")
-    seat_ledger = seat_ledger_raw if isinstance(seat_ledger_raw, dict) else {}
-    seat_summary_raw = seat_ledger.get("summary")
-    seat_summary = seat_summary_raw if isinstance(seat_summary_raw, dict) else {}
-    assert str(seat_ledger.get("path") or "").endswith("seat_ledger_last.json")
-    assert seat_summary.get("legacy_unassigned_symbols") == ["AAA"]
-    assert seat_summary.get("shared_symbols") == []
-    assert (
-        _require_number(risk_inputs["intraday_peak_portfolio_value"])
-        >= _require_number(risk_inputs["current_portfolio_value"])
-    )
+    assert "seat_ledger" not in account_config
+    assert "intraday_peak_portfolio_value" not in risk_inputs
+    assert "day_start_portfolio_value" not in risk_inputs
 
     snap_last = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
     assert snap_last["status"] == "ok"
     assert snap_last["positions"]["AAA"]["shares"] == 100.0
     assert float(snap_last["current_portfolio_value"]) > 0.0
-    assert float(snap_last["intraday_peak_portfolio_value"]) >= float(snap_last["current_portfolio_value"])
-    seat_ledger_last = json.loads((base_dir / "seat_ledger_last.json").read_text(encoding="utf-8"))
-    seats = seat_ledger_last["seats"]
+    assert "intraday_peak_portfolio_value" not in snap_last
+    assert "day_start_portfolio_value" not in snap_last
+    seats = snap_last["seats"]
     for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
         assert trader_type in seats
-        assert seats[trader_type]["positions"] == {}
-    assert seats["legacy_unassigned"]["positions"]["AAA"]["shares_total"] == 100.0
+    assert seats["stable"]["positions"]["AAA"]["shares_total"] == 100.0
+    assert "legacy_unassigned" not in seats
 
 
 def test_missing_fees_is_fail_fast_no_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -278,7 +352,10 @@ def test_missing_fees_is_fail_fast_no_data(tmp_path: Path, monkeypatch: pytest.M
             "event_id": "e_fill_1",
             "event_time": "2025-01-02T10:00:00",
             "type": "fill",
-            "payload": {"symbol": "AAA", "side": "buy", "quantity": 100.0, "price": 10.0},
+            "payload": {
+                "symbol": "AAA", "side": "buy", "quantity": 100.0, "price": 10.0,
+                "owner_trader": "stable", "seat_id": "stable",
+            },
         }
     )
 
@@ -304,13 +381,14 @@ def test_missing_fees_is_fail_fast_no_data(tmp_path: Path, monkeypatch: pytest.M
     )
     account_config = svc.try_build_account_config(as_of_date="2025-01-03")
     assert account_config is None
-
-    snap_last = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
-    assert snap_last["status"] == "no_data"
-    assert "missing_fees_total" in (snap_last.get("reasons") or [])
+    assert not snapshot_paths.snapshot_last_path.exists()
+    assert not snapshot_paths.snapshot_history_path(as_of_date="2025-01-03").exists()
 
 
-def test_intraday_peak_is_monotonic_and_day_start_is_stable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_daily_risk_baselines_use_prior_same_epoch_closes_without_intraday_peak(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     base_dir = tmp_path / "accounting"
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=base_dir))
     snapshot_paths = AccountSnapshotPaths(base_dir=base_dir)
@@ -363,26 +441,95 @@ def test_intraday_peak_is_monotonic_and_day_start_is_stable(tmp_path: Path, monk
         timezone="Asia/Shanghai",
     )
 
-    # First run fixes day_start and initializes intraday_peak.
-    _ = svc.try_build_account_config(as_of_date="2025-01-03")
-    snap1 = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
-    day_start_1 = float(snap1["day_start_portfolio_value"])
-    peak_day_1 = float(snap1["intraday_peak_portfolio_value"])
+    snapshot_paths.snapshot_history_dir.mkdir(parents=True, exist_ok=True)
+    snapshot_paths.snapshot_history_path(as_of_date="2025-01-01").write_text(
+        json.dumps({"status": "ok", "as_of_date": "2025-01-01", "epoch_id": "epoch-a", "current_portfolio_value": 300500.0}),
+        encoding="utf-8",
+    )
+    snapshot_paths.snapshot_history_path(as_of_date="2025-01-02").write_text(
+        json.dumps({"status": "ok", "as_of_date": "2025-01-02", "epoch_id": "epoch-a", "current_portfolio_value": 301000.0}),
+        encoding="utf-8",
+    )
+    (base_dir / "account_epoch.json").write_text(
+        json.dumps({"epoch_id": "epoch-a", "reset_at": "2025-01-01", "initial_capital": 100000.0}),
+        encoding="utf-8",
+    )
 
-    # Second run: price up -> intraday_peak increases, day_start stays.
-    last_close["v"] = 12.0
-    _ = svc.try_build_account_config(as_of_date="2025-01-03")
-    snap2 = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
-    assert float(snap2["day_start_portfolio_value"]) == pytest.approx(day_start_1)
-    assert float(snap2["intraday_peak_portfolio_value"]) >= peak_day_1
+    last_close["v"] = 9.0
+    account_config = svc.try_build_account_config(as_of_date="2025-01-03")
+    assert isinstance(account_config, dict)
+    snap = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
+    assert float(snap["day_start_portfolio_value"]) == pytest.approx(301000.0)
+    assert float(snap["peak_portfolio_value"]) == pytest.approx(301000.0)
+    assert "intraday_peak_portfolio_value" not in snap
+    risk_inputs = _require_object(account_config["risk_inputs"])
+    assert float(risk_inputs["day_start_portfolio_value"]) == pytest.approx(301000.0)
+    assert "intraday_peak_portfolio_value" not in risk_inputs
 
-    # Third run: price down from day peak -> intraday_peak remains, day_start stays.
-    peak_day_2 = float(snap2["intraday_peak_portfolio_value"])
-    last_close["v"] = 11.0
-    _ = svc.try_build_account_config(as_of_date="2025-01-03")
-    snap3 = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
-    assert float(snap3["day_start_portfolio_value"]) == pytest.approx(day_start_1)
-    assert float(snap3["intraday_peak_portfolio_value"]) == pytest.approx(peak_day_2)
+
+def test_daily_risk_baselines_ignore_other_epoch_and_future_snapshots(tmp_path: Path) -> None:
+    base_dir = tmp_path / "accounting"
+    paths = AccountSnapshotPaths(base_dir=base_dir)
+    paths.snapshot_history_dir.mkdir(parents=True, exist_ok=True)
+    paths.snapshot_history_path(as_of_date="2025-01-02").write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "as_of_date": "2025-01-02",
+                "epoch_id": "old-epoch",
+                "current_portfolio_value": 999999.0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    paths.snapshot_history_path(as_of_date="2025-01-04").write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "as_of_date": "2025-01-04",
+                "epoch_id": "epoch-a",
+                "current_portfolio_value": 888888.0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    svc = AccountSnapshotService(snapshot_paths=paths, timezone="Asia/Shanghai")
+
+    day_start, peak = svc._resolve_daily_risk_baselines(
+        as_of_day=date(2025, 1, 3),
+        current_value=100000.0,
+        reset_day=date(2025, 1, 1),
+        epoch_id="epoch-a",
+        initial_capital=100000.0,
+    )
+
+    assert day_start is None
+    assert peak == pytest.approx(100000.0)
+
+
+def test_daily_risk_baseline_uses_epoch_capital_only_on_reset_day(tmp_path: Path) -> None:
+    paths = AccountSnapshotPaths(base_dir=tmp_path / "accounting")
+    svc = AccountSnapshotService(snapshot_paths=paths, timezone="Asia/Shanghai")
+
+    reset_day_start, reset_peak = svc._resolve_daily_risk_baselines(
+        as_of_day=date(2025, 1, 1),
+        current_value=100000.0,
+        reset_day=date(2025, 1, 1),
+        epoch_id="epoch-a",
+        initial_capital=100000.0,
+    )
+    later_day_start, later_peak = svc._resolve_daily_risk_baselines(
+        as_of_day=date(2025, 1, 2),
+        current_value=100000.0,
+        reset_day=date(2025, 1, 1),
+        epoch_id="epoch-a",
+        initial_capital=100000.0,
+    )
+
+    assert reset_day_start == pytest.approx(100000.0)
+    assert reset_peak == pytest.approx(100000.0)
+    assert later_day_start is None
+    assert later_peak == pytest.approx(100000.0)
 
 
 def test_cash_only_snapshot_does_not_require_data_manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -440,10 +587,8 @@ def test_snapshot_is_no_data_when_all_events_are_after_as_of_date(tmp_path: Path
     )
     account_config = svc.try_build_account_config(as_of_date="2025-01-03")
     assert account_config is None
-
-    snap_last = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
-    assert snap_last["status"] == "no_data"
-    assert "no_effective_events_before_as_of_date" in (snap_last.get("reasons") or [])
+    assert not snapshot_paths.snapshot_last_path.exists()
+    assert not snapshot_paths.snapshot_history_path(as_of_date="2025-01-03").exists()
 
 
 def test_snapshot_skips_generation_before_account_epoch_reset(tmp_path: Path) -> None:
@@ -471,11 +616,8 @@ def test_snapshot_skips_generation_before_account_epoch_reset(tmp_path: Path) ->
     )
     account_config = svc.try_build_account_config(as_of_date="2025-01-03")
     assert account_config is None
-
-    snap_last = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
-    assert snap_last["status"] == "no_data"
-    assert "skip_pre_reset_snapshot_generation" in (snap_last.get("reasons") or [])
-    assert snap_last["evidence"]["account_epoch_reset_at"] == "2025-01-10"
+    assert not snapshot_paths.snapshot_last_path.exists()
+    assert not snapshot_paths.snapshot_history_path(as_of_date="2025-01-03").exists()
 
 
 def test_event_ledger_snapshot_starts_from_account_epoch_initial_capital(
@@ -499,20 +641,6 @@ def test_event_ledger_snapshot_starts_from_account_epoch_initial_capital(
     )
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=base_dir))
     snapshot_paths = AccountSnapshotPaths(base_dir=base_dir)
-    ledger.append_event(
-        {
-            "event_id": "old_fill_before_reset",
-            "event_time": "2024-12-31T10:00:00",
-            "type": "fill",
-            "payload": {
-                "symbol": "OLD",
-                "side": "buy",
-                "quantity": 100.0,
-                "price": 10.0,
-                "fees_total": 0.12,
-            },
-        }
-    )
     ledger.append_event(
         {
             "event_id": "buy_after_reset",
@@ -556,7 +684,6 @@ def test_event_ledger_snapshot_starts_from_account_epoch_initial_capital(
     snap_last = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
     assert snap_last["status"] == "ok"
     assert snap_last["positions"]["AAA"]["shares"] == 100.0
-    assert "OLD" not in snap_last["positions"]
     assert float(snap_last["cash"]) == pytest.approx(198999.88)
     assert float(snap_last["current_portfolio_value"]) == pytest.approx(200199.88)
     seed = snap_last["evidence"]["account_epoch_initial_capital_seed"]
@@ -565,10 +692,65 @@ def test_event_ledger_snapshot_starts_from_account_epoch_initial_capital(
     assert snap_last["seat_cash_by_id"]["stable"] == pytest.approx(48999.88)
     assert snap_last["seat_cash_by_id"]["explorer"] == pytest.approx(50000.0)
     assert snap_last["seat_deployable_cash_by_id"]["stable"] == pytest.approx(48999.88)
-    seat_ledger = json.loads((base_dir / "seat_ledger_last.json").read_text(encoding="utf-8"))
-    assert seat_ledger["seats"]["stable"]["cash"] == pytest.approx(48999.88)
-    assert seat_ledger["seats"]["explorer"]["cash"] == pytest.approx(50000.0)
-    assert "legacy_unassigned" not in seat_ledger["seats"]
+    unified_seats = _require_object(snap_last["seats"])
+    assert set(unified_seats) == set(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
+    assert sum(float(_require_object(row)["cash"]) for row in unified_seats.values()) == pytest.approx(
+        snap_last["cash"]
+    )
+    stable_positions = _require_object(_require_object(unified_seats["stable"])["positions"])
+    assert stable_positions["AAA"]["shares_total"] == pytest.approx(
+        snap_last["positions"]["AAA"]["shares"]
+    )
+    assert snap_last["seat_position_ordering_semantics"] == "earliest_open_lot_date_then_symbol_v1"
+    assert unified_seats["stable"]["cash"] == pytest.approx(48999.88)
+    assert unified_seats["explorer"]["cash"] == pytest.approx(50000.0)
+    assert "legacy_unassigned" not in unified_seats
+
+
+def test_deposit_and_withdraw_preserve_four_seat_cash_conservation(tmp_path: Path) -> None:
+    base_dir = tmp_path / "accounting"
+    base_dir.mkdir(parents=True, exist_ok=True)
+    (base_dir / "account_epoch.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "epoch_id": "trading_reset_cash_events",
+                "reset_at": "2025-01-01",
+                "initial_capital": 200000.0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=base_dir))
+    ledger.append_event(
+        {
+            "event_id": "deposit_400",
+            "event_time": "2025-01-02T09:00:00",
+            "type": "deposit",
+            "payload": {"amount": 400.0},
+        }
+    )
+    ledger.append_event(
+        {
+            "event_id": "withdraw_200",
+            "event_time": "2025-01-03T09:00:00",
+            "type": "withdraw",
+            "payload": {"amount": 200.0},
+        }
+    )
+
+    account_config = AccountSnapshotService(
+        ledger=ledger,
+        snapshot_paths=AccountSnapshotPaths(base_dir=base_dir),
+        timezone="Asia/Shanghai",
+    ).try_build_account_config(as_of_date="2025-01-03")
+
+    assert isinstance(account_config, dict)
+    seats = _require_object(account_config["seats"])
+    cash_by_seat = [float(_require_object(row)["cash"]) for row in seats.values()]
+    assert cash_by_seat == pytest.approx([50050.0] * 4)
+    assert float(account_config["cash"]) == pytest.approx(200200.0)
+    assert sum(cash_by_seat) == pytest.approx(float(account_config["cash"]))
 
 
 def test_event_ledger_snapshot_replays_fills_by_event_time(
@@ -704,6 +886,8 @@ def test_event_ledger_snapshot_fails_closed_on_oversell_fill(tmp_path: Path) -> 
                 "quantity": 100.0,
                 "price": 10.0,
                 "fees_total": 0.12,
+                "owner_trader": "stable",
+                "seat_id": "stable",
             },
         }
     )
@@ -718,6 +902,8 @@ def test_event_ledger_snapshot_fails_closed_on_oversell_fill(tmp_path: Path) -> 
                 "quantity": 150.0,
                 "price": 12.0,
                 "fees_total": 0.12,
+                "owner_trader": "stable",
+                "seat_id": "stable",
             },
         }
     )
@@ -731,11 +917,8 @@ def test_event_ledger_snapshot_fails_closed_on_oversell_fill(tmp_path: Path) -> 
 
     assert account_config is None
     snap_last = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
-    assert snap_last["status"] == "no_data"
-    assert "oversell_fill" in snap_last["reasons"]
-    oversell_events = snap_last["evidence"]["oversell_events"]
-    assert oversell_events[0]["event_id"] == "sell_150"
-    assert oversell_events[0]["held_quantity_before"] == pytest.approx(100.0)
+    assert snap_last == prior_snapshot
+    assert not snapshot_paths.snapshot_history_path(as_of_date="2025-01-03").exists()
 
 
 def test_build_account_config_from_manual_ledger_preserves_fill_owner_seat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -792,10 +975,10 @@ def test_build_account_config_from_manual_ledger_preserves_fill_owner_seat(tmp_p
 
     account_config = svc.try_build_account_config(as_of_date="2025-01-03")
     assert isinstance(account_config, dict)
-    seat_summary_raw = account_config.get("seat_ownership_summary")
-    seat_summary = seat_summary_raw if isinstance(seat_summary_raw, dict) else {}
-    assert seat_summary.get("owned_symbols") == ["AAA"]
-    assert seat_summary.get("legacy_unassigned_symbols") == []
+    account_seats = _require_object(account_config["seats"])
+    stable_positions = _require_object(_require_object(account_seats["stable"])["positions"])
+    assert list(stable_positions) == ["AAA"]
+    assert "legacy_unassigned" not in account_seats
 
     snap_last_raw = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
     snap_last = snap_last_raw if isinstance(snap_last_raw, dict) else {}
@@ -812,7 +995,24 @@ def test_build_account_config_from_manual_ledger_preserves_fill_owner_seat(tmp_p
     assert float(holdings[0].get("locked_shares_today") or 0.0) == 0.0
 
 
-def test_non_seed_paper_trading_snapshot_does_not_build_formal_account_config(
+def _write_epoch(accounting_dir: Path, *, reset_at: str = "2026-04-17") -> None:
+    accounting_dir.mkdir(parents=True, exist_ok=True)
+    (accounting_dir / "account_epoch.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "epoch_id": "trading_reset_demo",
+                "reset_at": reset_at,
+                "initial_capital": 200000.0,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_paper_trading_is_ignored_without_account_epoch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -877,12 +1077,11 @@ def test_non_seed_paper_trading_snapshot_does_not_build_formal_account_config(
     account_config = svc.try_build_account_config(as_of_date="2025-01-03")
 
     assert account_config is None
-    snap_last = json.loads((accounting_dir / "account_snapshot_last.json").read_text(encoding="utf-8"))
-    assert snap_last["status"] == "no_data"
-    assert "missing_local_prices" in (snap_last.get("reasons") or [])
+    assert not (accounting_dir / "account_snapshot_last.json").exists()
+    assert not (accounting_dir / "account_snapshot_history" / "2025-01-03_account_snapshot.json").exists()
 
 
-def test_paper_trading_snapshot_requires_exact_as_of_date(
+def test_paper_trading_alone_never_creates_formal_snapshot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -922,61 +1121,16 @@ def test_paper_trading_snapshot_requires_exact_as_of_date(
     account_config = svc.try_build_account_config(as_of_date="2025-01-04")
 
     assert account_config is None
-    snap_last = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
-    assert snap_last["as_of_date"] == "2025-01-04"
-    assert snap_last["status"] == "no_data"
-    assert "ledger_empty" in snap_last["reasons"]
-    assert snap_last["cash"] == 0.0
-    assert snap_last["positions"] == {}
+    assert not snapshot_paths.snapshot_last_path.exists()
+    assert not snapshot_paths.snapshot_history_path(as_of_date="2025-01-04").exists()
 
 
 def test_build_account_config_from_epoch_initial_account_state(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-
-    runtime_dir = tmp_path / "runtime_data"
-    accounting_dir = runtime_dir / "accounting"
-    accounting_dir.mkdir(parents=True, exist_ok=True)
-    (accounting_dir / "account_epoch.json").write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "epoch_id": "trading_reset_demo",
-                "reset_at": "2026-04-17",
-                "initial_capital": 200000.0,
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-    (runtime_dir / "paper_trading_last.json").write_text(
-        json.dumps(
-            {
-                "run_id": "trading_reset_demo_initial_account",
-                "status": "ok",
-                "purpose": "formal_account_epoch_initial_state",
-                "reasons": [],
-                "window_end": "2026-04-17",
-                "result": {
-                    "replay_available": False,
-                    "account_source": "account_epoch_initial_state",
-                    "portfolio_history": [
-                        {
-                            "date": "2026-04-17",
-                            "cash": 200000.0,
-                            "portfolio_value": 200000.0,
-                            "positions": {},
-                        }
-                    ],
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
+    accounting_dir = tmp_path / "runtime_data" / "accounting"
+    _write_epoch(accounting_dir)
 
     svc = AccountSnapshotService(
         ledger_paths=AccountLedgerPaths(base_dir=accounting_dir),
@@ -991,7 +1145,6 @@ def test_build_account_config_from_epoch_initial_account_state(
     assert account_config["positions"] == {}
     snap_last = json.loads((accounting_dir / "account_snapshot_last.json").read_text(encoding="utf-8"))
     assert snap_last["status"] == "ok"
-    assert snap_last["evidence"]["paper_trading_status"] == "ok"
     epoch_seed = snap_last["evidence"]["account_epoch_initial_capital_seed"]
     assert epoch_seed == {
         "source": "ssot(runtime_data/accounting/account_epoch.json)",
@@ -1005,536 +1158,41 @@ def test_build_account_config_from_epoch_initial_account_state(
         "opportunistic": 50000.0,
         "explorer": 50000.0,
     }
-    seat_seed = snap_last["evidence"]["formal_seat_cash_seed"]
-    assert seat_seed["source"] == "account_epoch_reset_initial_capital"
-    assert seat_seed["unassigned_cash"] == 0.0
-
-    seat_ledger = json.loads((accounting_dir / "seat_ledger_last.json").read_text(encoding="utf-8"))
-    seats = seat_ledger.get("seats") or {}
-    assert float((seats.get("stable") or {}).get("deployable_cash") or 0.0) == 50000.0
-    assert float((seats.get("trend") or {}).get("deployable_cash") or 0.0) == 50000.0
-    assert float((seats.get("opportunistic") or {}).get("deployable_cash") or 0.0) == 50000.0
-    assert float((seats.get("explorer") or {}).get("deployable_cash") or 0.0) == 50000.0
-    assert "legacy_unassigned" not in seats
+    seats = _require_object(snap_last["seats"])
+    assert set(seats) == set(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
+    assert all(float(_require_object(seat)["cash"]) == 50000.0 for seat in seats.values())
+    assert all(_require_object(_require_object(seat)["positions"]) == {} for seat in seats.values())
 
 
-def test_epoch_cold_start_seed_expires_after_reset_day(
+def test_epoch_without_events_replays_deterministically_on_later_day(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
 
-    runtime_dir = tmp_path / "runtime_data"
-    accounting_dir = runtime_dir / "accounting"
-    accounting_dir.mkdir(parents=True, exist_ok=True)
-    (accounting_dir / "account_epoch.json").write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "epoch_id": "trading_reset_demo",
-                "reset_at": "2026-04-17",
-                "initial_capital": 200000.0,
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-    (runtime_dir / "paper_trading_last.json").write_text(
-        json.dumps(
-            {
-                "run_id": "trading_reset_demo_initial_account",
-                "status": "ok",
-                "purpose": "formal_account_epoch_initial_state",
-                "reasons": [],
-                "window_end": "2026-04-17",
-                "result": {
-                    "replay_available": False,
-                    "account_source": "account_epoch_initial_state",
-                    "portfolio_history": [
-                        {
-                            "date": "2026-04-17",
-                            "cash": 200000.0,
-                            "portfolio_value": 200000.0,
-                            "positions": {},
-                        }
-                    ],
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
+    accounting_dir = tmp_path / "runtime_data" / "accounting"
+    _write_epoch(accounting_dir)
 
     svc = AccountSnapshotService(
         ledger_paths=AccountLedgerPaths(base_dir=accounting_dir),
         snapshot_paths=AccountSnapshotPaths(base_dir=accounting_dir),
         timezone="Asia/Shanghai",
     )
+    reset_config = svc.try_build_account_config(as_of_date="2026-04-17")
     account_config = svc.try_build_account_config(as_of_date="2026-04-20")
 
-    assert account_config is None
-    snap_last = json.loads((accounting_dir / "account_snapshot_last.json").read_text(encoding="utf-8"))
-    assert snap_last["status"] == "no_data"
-    assert "account_epoch_cold_start_seed_expired" in snap_last["reasons"]
-
-
-def test_formal_seat_cash_is_carried_forward_for_empty_cash_only_snapshot(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.chdir(tmp_path)
-
-    runtime_dir = tmp_path / "runtime_data"
-    accounting_dir = runtime_dir / "accounting"
-    accounting_dir.mkdir(parents=True, exist_ok=True)
-    (accounting_dir / "account_epoch.json").write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "epoch_id": "trading_reset_demo",
-                "reset_at": "2026-04-17",
-                "initial_capital": 200000.0,
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-
-    svc = AccountSnapshotService(
-        ledger_paths=AccountLedgerPaths(base_dir=accounting_dir),
-        snapshot_paths=AccountSnapshotPaths(base_dir=accounting_dir),
-        timezone="Asia/Shanghai",
-    )
-
-    (runtime_dir / "paper_trading_last.json").write_text(
-        json.dumps(
-            {
-                "run_id": "trading_reset_demo_initial_account",
-                "status": "ok",
-                "purpose": "formal_account_epoch_initial_state",
-                "reasons": [],
-                "window_end": "2026-04-17",
-                "result": {
-                    "account_source": "account_epoch_initial_state",
-                    "portfolio_history": [
-                        {
-                            "date": "2026-04-17",
-                            "cash": 200000.0,
-                            "portfolio_value": 200000.0,
-                            "positions": {},
-                        }
-                    ],
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-    assert isinstance(svc.try_build_account_config(as_of_date="2026-04-17"), dict)
-
-    (runtime_dir / "paper_trading_last.json").write_text(
-        json.dumps(
-            {
-                "run_id": "paper_replay_real_day",
-                "status": "ok",
-                "reasons": [],
-                "window_end": "2026-04-18",
-                "result": {
-                    "portfolio_history": [
-                        {
-                            "date": "2026-04-18",
-                            "cash": 200000.0,
-                            "portfolio_value": 200000.0,
-                            "positions": {},
-                        }
-                    ],
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-
-    account_config = svc.try_build_account_config(as_of_date="2026-04-18")
-
+    assert isinstance(reset_config, dict)
     assert isinstance(account_config, dict)
+    assert account_config["cash"] == reset_config["cash"] == 200000.0
+    assert account_config["positions"] == reset_config["positions"] == {}
     snap_last = json.loads((accounting_dir / "account_snapshot_last.json").read_text(encoding="utf-8"))
+    assert snap_last["as_of_date"] == "2026-04-20"
+    assert snap_last["status"] == "ok"
     assert snap_last["seat_cash_by_id"] == {
         "stable": 50000.0,
         "trend": 50000.0,
         "opportunistic": 50000.0,
         "explorer": 50000.0,
     }
-    evidence = snap_last.get("evidence") if isinstance(snap_last.get("evidence"), dict) else {}
-    carry = (
-        evidence.get("carry_forward_from_latest_cash_only_snapshot")
-        or evidence.get("carry_forward_from_latest_account_snapshot")
-    )
-    assert isinstance(carry, dict)
-    assert carry["source_as_of_date"] == "2026-04-17"
-    carry_meta = evidence.get("formal_seat_cash_carry_forward")
-    if isinstance(carry_meta, dict):
-        assert carry_meta["mode"] == "empty_cash_only_snapshot_carry_forward_v1"
-    seat_ledger = json.loads((accounting_dir / "seat_ledger_last.json").read_text(encoding="utf-8"))
-    seats = seat_ledger.get("seats") or {}
-    assert float((seats.get("explorer") or {}).get("deployable_cash") or 0.0) == 50000.0
-    assert "legacy_unassigned" not in seats
-
-
-def test_account_config_can_carry_forward_latest_cash_only_snapshot_without_new_events(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.chdir(tmp_path)
-
-    runtime_dir = tmp_path / "runtime_data"
-    accounting_dir = runtime_dir / "accounting"
-    accounting_dir.mkdir(parents=True, exist_ok=True)
-    (accounting_dir / "account_epoch.json").write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "epoch_id": "trading_reset_demo",
-                "reset_at": "2026-04-17",
-                "initial_capital": 200000.0,
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-
-    svc = AccountSnapshotService(
-        ledger_paths=AccountLedgerPaths(base_dir=accounting_dir),
-        snapshot_paths=AccountSnapshotPaths(base_dir=accounting_dir),
-        timezone="Asia/Shanghai",
-    )
-
-    (runtime_dir / "paper_trading_last.json").write_text(
-        json.dumps(
-            {
-                "run_id": "paper_replay_real_day",
-                "status": "ok",
-                "reasons": [],
-                "window_end": "2026-04-18",
-                "result": {
-                    "portfolio_history": [
-                        {
-                            "date": "2026-04-18",
-                            "cash": 200000.0,
-                            "portfolio_value": 200000.0,
-                            "positions": {},
-                        }
-                    ],
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-    seed_snapshot = {
-        "as_of_date": "2026-04-18",
-        "timezone": "Asia/Shanghai",
-        "status": "ok",
-        "reasons": [],
-        "cash": 200000.0,
-        "positions": {},
-        "current_portfolio_value": 200000.0,
-        "peak_portfolio_value": 200000.0,
-        "day_start_portfolio_value": 200000.0,
-        "intraday_peak_portfolio_value": 200000.0,
-        "seat_cash_by_id": {
-            "stable": 45000.0,
-            "trend": 45000.0,
-            "opportunistic": 45000.0,
-            "explorer": 45000.0,
-        },
-        "seat_deployable_cash_by_id": {
-            "stable": 45000.0,
-            "trend": 45000.0,
-            "opportunistic": 45000.0,
-            "explorer": 45000.0,
-        },
-        "evidence": {
-            "source": "ssot(runtime_data/paper_trading_last.json)",
-            "formal_seat_cash_carry_forward": {"mode": "empty_cash_only_snapshot_carry_forward_v1"},
-        },
-    }
-    (accounting_dir / "account_snapshot_last.json").write_text(
-        json.dumps(seed_snapshot, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    (accounting_dir / "account_snapshot_history").mkdir(parents=True, exist_ok=True)
-    (accounting_dir / "account_snapshot_history" / "2026-04-18_account_snapshot.json").write_text(
-        json.dumps(seed_snapshot, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    (accounting_dir / "seat_ledger_history").mkdir(parents=True, exist_ok=True)
-    (accounting_dir / "seat_ledger_last.json").write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "as_of_date": "2026-04-18",
-                "status": "ok",
-                "seats": {
-                    "stable": {"cash": 45000.0, "reserved_cash": 0.0, "deployable_cash": 45000.0, "positions": {}},
-                    "trend": {"cash": 45000.0, "reserved_cash": 0.0, "deployable_cash": 45000.0, "positions": {}},
-                    "opportunistic": {"cash": 45000.0, "reserved_cash": 0.0, "deployable_cash": 45000.0, "positions": {}},
-                    "explorer": {"cash": 45000.0, "reserved_cash": 0.0, "deployable_cash": 45000.0, "positions": {}},
-                    "legacy_unassigned": {"cash": 20000.0, "reserved_cash": 0.0, "deployable_cash": 20000.0, "positions": {}},
-                },
-                "symbol_ownership": {},
-                "summary": {"facts_only": True, "seat_count": 5, "owned_symbols": [], "shared_symbols": [], "legacy_unassigned_symbols": [], "owner_assignment_method": "snapshot_position_rows_v1"},
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-
-    account_config = svc.try_build_account_config(as_of_date="2026-04-21")
-
-    assert isinstance(account_config, dict)
-    assert account_config["as_of_date"] == "2026-04-21"
-    snap_last = json.loads((accounting_dir / "account_snapshot_last.json").read_text(encoding="utf-8"))
-    evidence = snap_last["evidence"]
-    carry = (
-        evidence.get("carry_forward_from_latest_account_snapshot")
-        or evidence.get("carry_forward_from_latest_cash_only_snapshot")
-    )
-    assert isinstance(carry, dict)
-    assert carry["source_as_of_date"] == "2026-04-18"
-    assert snap_last["positions"] == {}
-    assert snap_last["seat_cash_by_id"]["explorer"] == 45000.0
-
-
-def test_account_config_can_carry_forward_latest_non_empty_snapshot_without_new_events(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.chdir(tmp_path)
-
-    runtime_dir = tmp_path / "runtime_data"
-    accounting_dir = runtime_dir / "accounting"
-    accounting_dir.mkdir(parents=True, exist_ok=True)
-
-    svc = AccountSnapshotService(
-        ledger_paths=AccountLedgerPaths(base_dir=accounting_dir),
-        snapshot_paths=AccountSnapshotPaths(base_dir=accounting_dir),
-        timezone="Asia/Shanghai",
-    )
-
-    latest_snapshot = {
-        "as_of_date": "2026-04-18",
-        "timezone": "Asia/Shanghai",
-        "status": "ok",
-        "reasons": [],
-        "cash": 32000.0,
-        "positions": {
-            "600000.SH": {
-                "shares": 1000.0,
-                "cost_price": 12.3,
-                "seat_holdings": [
-                    {
-                        "owner_trader": "stable",
-                        "shares_total": 1000.0,
-                        "sellable_shares": 1000.0,
-                        "locked_shares_today": 0.0,
-                        "avg_cost": 12.3,
-                    }
-                ],
-            }
-        },
-        "current_portfolio_value": 44500.0,
-        "peak_portfolio_value": 50000.0,
-        "day_start_portfolio_value": 44500.0,
-        "intraday_peak_portfolio_value": 45000.0,
-        "seat_cash_by_id": {
-            "stable": 8000.0,
-            "trend": 10000.0,
-            "opportunistic": 7000.0,
-            "explorer": 7000.0,
-        },
-        "seat_deployable_cash_by_id": {
-            "stable": 8000.0,
-            "trend": 10000.0,
-            "opportunistic": 7000.0,
-            "explorer": 7000.0,
-        },
-        "evidence": {
-            "source": "ssot(runtime_data/paper_trading_last.json)",
-        },
-        "seat_ownership_summary": {
-            "facts_only": True,
-            "seat_count": 5,
-            "owned_symbols": ["600000.SH"],
-            "shared_symbols": [],
-            "legacy_unassigned_symbols": [],
-            "owner_assignment_method": "snapshot_position_rows_v1",
-        },
-    }
-    (accounting_dir / "account_snapshot_history").mkdir(parents=True, exist_ok=True)
-    (accounting_dir / "account_snapshot_history" / "2026-04-18_account_snapshot.json").write_text(
-        json.dumps(latest_snapshot, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    (accounting_dir / "account_snapshot_last.json").write_text(
-        json.dumps(latest_snapshot, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-
-    account_config = svc.try_build_account_config(as_of_date="2026-04-21")
-
-    assert isinstance(account_config, dict)
-    assert account_config["as_of_date"] == "2026-04-21"
-    positions = _require_object(account_config["positions"])
-    position = _require_object(positions["600000.SH"])
-    assert position["shares"] == 1000.0
-    snap_last = json.loads((accounting_dir / "account_snapshot_last.json").read_text(encoding="utf-8"))
-    carry = snap_last["evidence"]["carry_forward_from_latest_account_snapshot"]
-    assert carry["source_as_of_date"] == "2026-04-18"
-    assert snap_last["positions"]["600000.SH"]["shares"] == 1000.0
-
-
-def test_account_config_repairs_rebuild_that_loses_formal_seat_cash_from_latest_snapshot(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.chdir(tmp_path)
-
-    runtime_dir = tmp_path / "runtime_data"
-    accounting_dir = runtime_dir / "accounting"
-    accounting_dir.mkdir(parents=True, exist_ok=True)
-    (accounting_dir / "account_epoch.json").write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "epoch_id": "trading_reset_demo",
-                "reset_at": "2026-04-17",
-                "initial_capital": 200000.0,
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-
-    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=accounting_dir))
-    ledger.append_event(
-        {
-            "event_id": "buy_after_reset",
-            "event_time": "2026-04-18T10:00:00",
-            "type": "fill",
-            "payload": {
-                "symbol": "600000.SH",
-                "side": "buy",
-                "quantity": 1000.0,
-                "price": 12.3,
-                "fees_total": 0.12,
-                "owner_trader": "stable",
-                "seat_id": "stable",
-            },
-        }
-    )
-
-    latest_snapshot = {
-        "as_of_date": "2026-04-18",
-        "timezone": "Asia/Shanghai",
-        "status": "ok",
-        "reasons": [],
-        "cash": 32000.0,
-        "positions": {
-            "600000.SH": {
-                "shares": 1000.0,
-                "cost_price": 12.3,
-                "seat_holdings": [
-                    {
-                        "owner_trader": "stable",
-                        "seat_id": "stable",
-                        "shares_total": 1000.0,
-                        "sellable_shares": 1000.0,
-                        "locked_shares_today": 0.0,
-                        "avg_cost": 12.3,
-                    }
-                ],
-            }
-        },
-        "current_portfolio_value": 44300.0,
-        "peak_portfolio_value": 50000.0,
-        "day_start_portfolio_value": 44300.0,
-        "intraday_peak_portfolio_value": 45000.0,
-        "seat_cash_by_id": {
-            "stable": 8000.0,
-            "trend": 10000.0,
-            "opportunistic": 7000.0,
-            "explorer": 7000.0,
-        },
-        "seat_deployable_cash_by_id": {
-            "stable": 8000.0,
-            "trend": 10000.0,
-            "opportunistic": 7000.0,
-            "explorer": 7000.0,
-        },
-        "evidence": {
-            "source": "ssot(runtime_data/accounting/account_events.jsonl)",
-            "account_epoch_initial_capital_seed": {"initial_capital": 200000.0, "reset_at": "2026-04-17"},
-        },
-        "seat_ownership_summary": {
-            "facts_only": True,
-            "seat_count": 5,
-            "owned_symbols": ["600000.SH"],
-            "shared_symbols": [],
-            "legacy_unassigned_symbols": [],
-            "owner_assignment_method": "snapshot_position_rows_v1",
-        },
-    }
-    (accounting_dir / "account_snapshot_history").mkdir(parents=True, exist_ok=True)
-    (accounting_dir / "account_snapshot_history" / "2026-04-18_account_snapshot.json").write_text(
-        json.dumps(latest_snapshot, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    (accounting_dir / "account_snapshot_last.json").write_text(
-        json.dumps(latest_snapshot, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-
-    svc = AccountSnapshotService(
-        ledger=ledger,
-        snapshot_paths=AccountSnapshotPaths(base_dir=accounting_dir),
-        timezone="Asia/Shanghai",
-    )
-    monkeypatch.setattr(
-        svc,
-        "_resolve_epoch_seed_for_events",
-        lambda *, as_of_day: (0.0, None, {}),
-    )
-
-    class _DummyDM:
-        def get_stock_data(
-            self,
-            symbol: str,
-            start_date: str,
-            end_date: str,
-            with_indicators: bool = False,
-        ) -> pd.DataFrame:
-            _ = (symbol, start_date, end_date, with_indicators)
-            return pd.DataFrame({"close": pd.Series([12.5], dtype="float64")})
-
-    import zinfra.persistence.unified_data_manager as udm
-
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _DummyDM())
-
-    account_config = svc.try_build_account_config(as_of_date="2026-04-21")
-
-    assert isinstance(account_config, dict)
-    snap_last = json.loads((accounting_dir / "account_snapshot_last.json").read_text(encoding="utf-8"))
-    assert snap_last["as_of_date"] == "2026-04-21"
-    assert snap_last["seat_cash_by_id"]["explorer"] == pytest.approx(7000.0)
-    repair = snap_last["evidence"]["formal_seat_cash_repair"]
-    assert repair["mode"] == "reuse_latest_snapshot_when_rebuild_loses_formal_seat_cash_v1"
-    carry = snap_last["evidence"]["carry_forward_from_latest_account_snapshot"]
-    assert carry["source_as_of_date"] == "2026-04-18"
 
 
 def test_account_config_fails_closed_when_formal_seat_cash_is_negative(
@@ -1645,9 +1303,10 @@ def test_account_config_fails_closed_when_formal_seat_cash_is_negative(
     account_config = svc.try_build_account_config(as_of_date="2026-06-24")
 
     assert account_config is None
-    snap_last = json.loads((accounting_dir / "account_snapshot_last.json").read_text(encoding="utf-8"))
-    assert snap_last["status"] == "no_data"
-    assert "formal_seat_cash_negative:stable" in snap_last["reasons"]
+    assert not (accounting_dir / "account_snapshot_last.json").exists()
+    assert not (
+        accounting_dir / "account_snapshot_history" / "2026-06-24_account_snapshot.json"
+    ).exists()
 
 
 def test_pre_reset_snapshot_request_does_not_overwrite_newer_snapshot_last(
@@ -1714,9 +1373,7 @@ def test_pre_reset_snapshot_request_does_not_overwrite_newer_snapshot_last(
 
     assert account_config is None
     snap_last = json.loads((accounting_dir / "account_snapshot_last.json").read_text(encoding="utf-8"))
-    assert snap_last["as_of_date"] == "2026-06-26"
-    old_history = json.loads(
-        (accounting_dir / "account_snapshot_history" / "2026-06-08_account_snapshot.json").read_text(encoding="utf-8")
-    )
-    assert old_history["status"] == "no_data"
-    assert "skip_pre_reset_snapshot_generation" in (old_history.get("reasons") or [])
+    assert snap_last == latest_snapshot
+    assert not (
+        accounting_dir / "account_snapshot_history" / "2026-06-08_account_snapshot.json"
+    ).exists()

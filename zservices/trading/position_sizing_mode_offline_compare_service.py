@@ -237,6 +237,7 @@ def _build_compare_account_config_from_snapshot(*, snapshot: Mapping[str, object
         "cash": float(cash),
         "available_cash": float(cash),
         "positions": dict(positions),
+        "seats": _dict_or_empty(snapshot.get("seats")),
         "risk_inputs": {
             "current_portfolio_value": _to_float(snapshot.get("current_portfolio_value")),
             "peak_portfolio_value": _to_float(snapshot.get("peak_portfolio_value")),
@@ -244,13 +245,6 @@ def _build_compare_account_config_from_snapshot(*, snapshot: Mapping[str, object
             "intraday_peak_portfolio_value": _to_float(snapshot.get("intraday_peak_portfolio_value")),
         },
     }
-    if isinstance(snapshot.get("seat_ownership_summary"), dict):
-        out["seat_ownership_summary"] = _dict_or_empty(snapshot.get("seat_ownership_summary"))
-    if snapshot.get("seat_ledger_path") is not None or isinstance(snapshot.get("seat_ownership_summary"), dict):
-        out["seat_ledger"] = {
-            "path": str(snapshot.get("seat_ledger_path") or ""),
-            "summary": _dict_or_empty(snapshot.get("seat_ownership_summary")),
-        }
     return out
 
 

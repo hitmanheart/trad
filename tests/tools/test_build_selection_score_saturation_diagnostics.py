@@ -411,9 +411,7 @@ def _write_baseline_plans(root: Path) -> None:
 def _write_accounting_snapshot(root: Path) -> None:
     accounting_root = root / "runtime_data" / "accounting"
     snapshot_dir = accounting_root / "account_snapshot_history"
-    seat_dir = accounting_root / "seat_ledger_history"
     snapshot_dir.mkdir(parents=True, exist_ok=True)
-    seat_dir.mkdir(parents=True, exist_ok=True)
     snapshot = {
         "status": "ok",
         "as_of_date": "2026-01-03",
@@ -423,20 +421,15 @@ def _write_accounting_snapshot(root: Path) -> None:
         "day_start_portfolio_value": 9900.0,
         "intraday_peak_portfolio_value": 10100.0,
         "positions": {"BBB.SZ": {"shares": 100.0, "cost_price": 9.0}},
-    }
-    seat_ledger = {
-        "status": "ok",
-        "as_of_date": "2026-01-03",
-        "summary": {
-            "facts_only": True,
-            "seat_count": 1,
-            "owned_symbols": ["BBB.SZ"],
+        "seats": {
+            "stable": {
+                "cash": 1234.0,
+                "positions": {"BBB.SZ": {"shares_total": 100.0}},
+            },
         },
     }
     write_json_test_file(snapshot_dir / "2026-01-03_account_snapshot.json", snapshot)
     write_json_test_file(accounting_root / "account_snapshot_last.json", snapshot)
-    write_json_test_file(seat_dir / "2026-01-03_seat_ledger.json", seat_ledger)
-    write_json_test_file(accounting_root / "seat_ledger_last.json", seat_ledger)
 
 
 def test_raw_score_blend_candidate_policy_keeps_raw_score_anchor() -> None:

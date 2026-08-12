@@ -6,8 +6,6 @@
 
 from __future__ import annotations
 
-import json
-from collections.abc import Mapping
 from pathlib import Path
 
 import pandas as pd
@@ -27,11 +25,6 @@ def _mapping_or_empty(value: object | None) -> dict[str, object]:
 def _require_float(value: object) -> float:
     assert isinstance(value, (int, float))
     return float(value)
-
-
-def _write_json(path: Path, payload: Mapping[str, object]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def _patch_rl_serving_row(
@@ -111,25 +104,6 @@ def test_build_trader_signals_snapshot_preserves_reduce_target(
         seat_action_mode="held_reduce",
     )
 
-    seat_ledger_path = tmp_path / "runtime_data" / "seat_ledger_last.json"
-    _write_json(
-        seat_ledger_path,
-        {
-            "seats": {
-                "stable": {
-                    "positions": {
-                        "000001.SZ": {
-                            "owner_trader": "stable",
-                            "shares_total": 1000.0,
-                            "sellable_shares": 1000.0,
-                            "locked_shares_today": 0.0,
-                            "avg_cost": 10.0,
-                        }
-                    }
-                }
-            }
-        },
-    )
 
     sigs, diag = m.build_trader_signals_from_stock_selection_snapshot(
         {"stock_selection_by_trader": {"stable": {"selected_symbols": ["000001.SZ"], "scores": [1.0]}}},
@@ -138,7 +112,7 @@ def test_build_trader_signals_snapshot_preserves_reduce_target(
         cfg=TradingPlanGenerationConfig(),
         data_manager=_DM(),
         history_cache={},
-        account_config={"seat_ledger": {"path": str(seat_ledger_path)}},
+        account_config={"seats": {"stable": {"positions": {"000001.SZ": {"owner_trader": "stable", "shares_total": 1000.0, "sellable_shares": 1000.0, "locked_shares_today": 0.0, "avg_cost": 10.0}}}}},
     )
 
     row = sigs["000001.SZ"]
@@ -242,25 +216,7 @@ def test_build_trader_signals_snapshot_preserves_hold_target(
         seat_action_mode="held_keep",
     )
 
-    seat_ledger_path = tmp_path / "runtime_data" / "seat_ledger_last.json"
-    _write_json(
-        seat_ledger_path,
-        {
-            "seats": {
-                "stable": {
-                    "positions": {
-                        "000001.SZ": {
-                            "owner_trader": "stable",
-                            "shares_total": 1000.0,
-                            "sellable_shares": 1000.0,
-                            "locked_shares_today": 0.0,
-                            "avg_cost": 10.0,
-                        }
-                    }
-                }
-            }
-        },
-    )
+    # Inline account_config.seats is the only holdings fixture.
 
     sigs, diag = m.build_trader_signals_from_stock_selection_snapshot(
         {"stock_selection_by_trader": {"stable": {"selected_symbols": ["000001.SZ"], "scores": [1.0]}}},
@@ -269,7 +225,7 @@ def test_build_trader_signals_snapshot_preserves_hold_target(
         cfg=TradingPlanGenerationConfig(),
         data_manager=_DM(),
         history_cache={},
-        account_config={"seat_ledger": {"path": str(seat_ledger_path)}},
+        account_config={"seats": {"stable": {"positions": {"000001.SZ": {"owner_trader": "stable", "shares_total": 1000.0, "sellable_shares": 1000.0, "locked_shares_today": 0.0, "avg_cost": 10.0}}}}},
     )
 
     row = sigs["000001.SZ"]
@@ -372,26 +328,6 @@ def test_build_trader_signals_snapshot_preserves_held_add_evidence(
         seat_action_mode="active_buy",
     )
 
-    seat_ledger_path = tmp_path / "runtime_data" / "seat_ledger_last.json"
-    _write_json(
-        seat_ledger_path,
-        {
-            "seats": {
-                "stable": {
-                    "positions": {
-                        "000001.SZ": {
-                            "owner_trader": "stable",
-                            "shares_total": 1000.0,
-                            "sellable_shares": 1000.0,
-                            "locked_shares_today": 0.0,
-                            "avg_cost": 10.0,
-                            "has_position": True,
-                        }
-                    }
-                }
-            }
-        },
-    )
 
     sigs, diag = m.build_trader_signals_from_stock_selection_snapshot(
         {"stock_selection_by_trader": {"stable": {"selected_symbols": ["000001.SZ"], "scores": [1.0]}}},
@@ -400,7 +336,7 @@ def test_build_trader_signals_snapshot_preserves_held_add_evidence(
         cfg=TradingPlanGenerationConfig(),
         data_manager=_DM(),
         history_cache={},
-        account_config={"seat_ledger": {"path": str(seat_ledger_path)}},
+        account_config={"seats": {"stable": {"positions": {"000001.SZ": {"owner_trader": "stable", "shares_total": 1000.0, "sellable_shares": 1000.0, "locked_shares_today": 0.0, "avg_cost": 10.0, "has_position": True}}}}},
     )
 
     row = sigs["000001.SZ"]

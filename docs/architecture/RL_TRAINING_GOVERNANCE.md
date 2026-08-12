@@ -597,7 +597,7 @@
   - 当前是否允许替换 incumbent，必须看当前近期同窗、同语义的 paired policy RAW 公平结果；不得把历史冠军旧窗口成绩当永久基线。
   - 当前冠军近期能力读板只允许通过 `resolve_current_research_fair25d_evidence(..., evaluation_target_source="policy_raw_seat_local")` 读取指纹化 current-incumbents policy RAW replay；已退役的 global `trading_plan_offline_eval_last/history` 不得恢复。RL challenger 的替换裁决只认本轮冻结 incumbent 与 challenger 自身生成的同窗 paired policy RAW compare；当前冠军单边 RAW 读板只用于基线和诊断，不得冒充 challenger 成对晋级证据。
 - challenger 未进入生产计划时，直接用 run 内 policy RAW sidecar 成对重放 incumbent/challenger；两侧固定最近连续 25 个交易日、同一 selector 快照、同一隔离 20 万账户 seed、费用和滑点，只允许模型 artifact 与隔离输出目录不同。更新到晚于训练日的新 fair25d 窗口时，评估截止日与模型 artifact 的训练截止日必须分别留痕，artifact 身份继续读取原 run manifest，不得用新评估日期伪装模型训练日期。current-incumbents formal fair25d 不能替代该成对证据。
-  - policy RAW 双 seed repeat 可以各自在 run 专属目录保存隔离账户副本，目录路径不同不代表账户输入不同。共识检查必须比较规范化 `account_seed_content_digest`，并忽略仅用于追踪的 run 本地 `seat_ledger_path`；现金、持仓、席位分配或任一真实账户事实变化仍必须阻断。selector 同理比较 `selector_snapshot_content_digest`。旧产物缺少内容摘要时才允许按完全相同路径兼容判断，不得把路径差异误报为账户事实漂移。
+  - policy RAW 双 seed repeat 可以各自在 run 专属目录保存隔离账户副本，目录路径不同不代表账户输入不同。共识检查必须比较规范化 `account_seed_content_digest`；统一 snapshot 内的现金、持仓、四席分配或任一真实账户内容变化都必须改变摘要并阻断。selector 同理比较 `selector_snapshot_content_digest`。旧产物缺少内容摘要时才允许按完全相同路径兼容判断，不得把输出目录差异误报为账户事实漂移。
   - 训练后 policy RAW sidecar 必须在该 training run 内生成或复用完整的隔离 20 万账户，不得回退到 `runtime_data/accounting` 补研究证据，也不得刷新正式账户或 Team Gate 运行态。
   - 训练 `as_of_date` 与候选池 / selection artifact 的 `as_of_date` 不一致时，该 run 只能保留为 discovery，不执行 policy RAW sidecar，不得进入模型替换判断。
   - challenger 的冻结候选绑定必须带可读逐日快照根、候选日期和席位 selector 身份；缺任一项时 policy RAW sidecar 必须 fail-closed，不得静默回退 canonical history。具体字段与路径只由第 3.1 节和代码契约维护，本段不再复制。

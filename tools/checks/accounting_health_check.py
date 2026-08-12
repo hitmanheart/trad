@@ -20,7 +20,6 @@ from zservices.accounting.account_snapshot_service import (
     AccountSnapshotPaths,
     AccountSnapshotService,
 )
-from zservices.accounting.seat_ledger_service import SeatLedgerPaths, SeatLedgerService
 
 JsonObject = dict[str, Any]
 TOLERANCE = 0.05
@@ -226,9 +225,9 @@ def _position_shares(snapshot: JsonObject) -> dict[str, float]:
     }
 
 
-def _seat_ledger_position_shares(ledger: JsonObject) -> dict[str, dict[str, float]]:
+def _seat_position_shares(snapshot: JsonObject) -> dict[str, dict[str, float]]:
     result: dict[str, dict[str, float]] = {}
-    for seat_id, raw_seat in _as_json_object(ledger.get("seats")).items():
+    for seat_id, raw_seat in _as_json_object(snapshot.get("seats")).items():
         positions = _as_json_object(_as_json_object(raw_seat).get("positions"))
         shares = {
             str(symbol): _to_float(_as_json_object(row).get("shares_total"))
@@ -295,12 +294,9 @@ def _history_replay_consistency(
 
     ledger_paths = AccountLedgerPaths(base_dir=accounting_dir)
     snapshot_paths = AccountSnapshotPaths(base_dir=accounting_dir)
-    seat_paths = SeatLedgerPaths(base_dir=accounting_dir)
-    seat_service = SeatLedgerService(paths=seat_paths)
     snapshot_service = AccountSnapshotService(
         ledger=AccountLedger(paths=ledger_paths),
         snapshot_paths=snapshot_paths,
-        seat_ledger_service=seat_service,
         timezone="Asia/Shanghai",
     )
     effective_event_dates = sorted(
@@ -420,25 +416,12 @@ def _history_replay_consistency(
         )
         if seat_cash_differences:
             difference["seat_cash_by_id"] = seat_cash_differences
-        seat_history_path = seat_paths.history_path(as_of_date=as_of_date)
-        historical_seat = _read_json(seat_history_path)
-        expected_seat = seat_service.build_from_snapshot(
-            as_of_date=as_of_date,
-            snapshot=replayed,
+        seat_position_differences = _nested_float_map_differences(
+            _seat_position_shares(historical),
+            _seat_position_shares(replayed),
         )
-        if not historical_seat:
-            difference["seat_ledger"] = {
-                "actual": "missing_or_invalid",
-                "expected": "replayable",
-                "path": seat_history_path.as_posix(),
-            }
-        else:
-            seat_position_differences = _nested_float_map_differences(
-                _seat_ledger_position_shares(historical_seat),
-                _seat_ledger_position_shares(expected_seat),
-            )
-            if seat_position_differences:
-                difference["seat_position_shares"] = seat_position_differences
+        if seat_position_differences:
+            difference["seat_position_shares"] = seat_position_differences
 
         if len(difference) > 2:
             mismatches.append(difference)
@@ -458,12 +441,10 @@ def build_accounting_health_report(root: Path) -> JsonObject:
     snapshot_path = accounting_dir / "account_snapshot_last.json"
     epoch_path = accounting_dir / "account_epoch.json"
     events_path = accounting_dir / "account_events.jsonl"
-    seat_ledger_path = accounting_dir / "seat_ledger_last.json"
 
     snapshot = _read_json(snapshot_path)
     epoch = _read_json(epoch_path)
     events = _read_jsonl(events_path)
-    seat_ledger = _read_json(seat_ledger_path)
 
     failures: list[str] = []
     warnings: list[str] = []
@@ -544,14 +525,14 @@ def build_accounting_health_report(root: Path) -> JsonObject:
             + str(history_consistency.get("mismatch_date_count") or 0)
         )
 
-    seats = _as_json_object(seat_ledger.get("seats"))
+    seats = _as_json_object(snapshot.get("seats"))
     missing_formal_seats = [
         str(seat_id)
         for seat_id in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
         if str(seat_id) not in seats
     ]
     if missing_formal_seats:
-        failures.append("seat_ledger_formal_named_seats_missing:" + ",".join(missing_formal_seats))
+        failures.append("account_snapshot_formal_named_seats_missing:" + ",".join(missing_formal_seats))
 
     if persistently_negative_formal_seats:
         failures.append(
@@ -591,7 +572,6 @@ def build_accounting_health_report(root: Path) -> JsonObject:
             "snapshot": snapshot_path.as_posix(),
             "epoch": epoch_path.as_posix(),
             "events": events_path.as_posix(),
-            "seat_ledger": seat_ledger_path.as_posix(),
         },
         "summary": {
             "as_of_date": snapshot.get("as_of_date"),
@@ -605,8 +585,8 @@ def build_accounting_health_report(root: Path) -> JsonObject:
             "duplicate_official_physical_fill_count": len(duplicates),
             "official_fill_oversell_count": len(oversells),
             "epoch_initial_capital": epoch_initial_capital,
-            "seat_ledger_seat_count": len(seats),
-            "seat_ledger_formal_missing_count": len(missing_formal_seats),
+            "account_snapshot_seat_count": len(seats),
+            "account_snapshot_formal_missing_count": len(missing_formal_seats),
             "account_snapshot_has_seat_cash_by_id": isinstance(snapshot.get("seat_cash_by_id"), dict),
             "formal_seat_cash_total": formal_seat_cash_total,
             "legacy_unassigned_cash": legacy_unassigned_cash,

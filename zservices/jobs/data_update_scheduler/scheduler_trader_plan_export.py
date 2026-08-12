@@ -4,7 +4,6 @@ import csv
 import json
 import os
 from collections.abc import Iterable, Mapping
-from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol
 
@@ -119,41 +118,6 @@ def _execute_signal_generation(scheduler: _SchedulerLike, task: DataUpdateTask, 
 
 def _resolve_gate_version_id(metadata: Mapping[str, object]) -> str:
     return str(metadata.get("gate_version_id") or "gate_v1_preview")
-
-
-def _resolve_account_epoch_reset_day() -> date | None:
-    try:
-        from zservices.trading.trading_plan_offline_evaluation_service import (
-            _load_account_epoch,
-            _resolve_epoch_reset_day,
-        )
-
-        reset_day = _resolve_epoch_reset_day(_load_account_epoch(runtime_root=Path("runtime_data")))
-        return date.fromisoformat(str(reset_day)) if reset_day else None
-    except (ImportError, OSError, TypeError, ValueError, json.JSONDecodeError):
-        return None
-
-
-def _is_valid_reset_seed_account_config(
-    *, metadata: Mapping[str, object], account_config: Mapping[str, object], as_of_date: str
-) -> bool:
-    if not bool(metadata.get("trading_account_reset_initial_export")):
-        return False
-    if str(metadata.get("account_config_source") or "") != "trading_account_reset_seed":
-        return False
-    request_id = str(metadata.get("request_id") or "").strip()
-    reset_at = str(metadata.get("account_epoch_reset_at") or "").strip()
-    if not request_id or reset_at != str(as_of_date) or str(account_config.get("as_of_date") or "") != reset_at:
-        return False
-    try:
-        epoch = json.loads((Path("runtime_data") / "accounting" / "account_epoch.json").read_text(encoding="utf-8"))
-    except (OSError, TypeError, ValueError, json.JSONDecodeError):
-        return False
-    return bool(
-        isinstance(epoch, dict)
-        and str(epoch.get("reset_at") or "") == reset_at
-        and str(epoch.get("request_id") or "") == request_id
-    )
 
 
 def _resolve_trade_executability_snapshot_gate_required_keys(
@@ -324,10 +288,9 @@ def _summarize_accounting_health_report(report: Mapping[str, object], *, as_of_d
         "derived_holding_value": summary.get("derived_holding_value"),
         "priced_holding_value": summary.get("priced_holding_value"),
         "duplicate_official_physical_fill_count": summary.get("duplicate_official_physical_fill_count"),
-        "seat_ledger_formal_missing_count": summary.get("seat_ledger_formal_missing_count"),
+        "account_snapshot_formal_missing_count": summary.get("account_snapshot_formal_missing_count"),
         "account_snapshot_has_seat_cash_by_id": summary.get("account_snapshot_has_seat_cash_by_id"),
         "snapshot_path": paths.get("snapshot"),
-        "seat_ledger_path": paths.get("seat_ledger"),
     }
 
 
@@ -1788,16 +1751,7 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
         supplied_account_config = task.metadata.get("account_config")
         account_config = dict(supplied_account_config) if isinstance(supplied_account_config, dict) else None
         is_formal_root = _is_formal_plan_output_root(output_root)
-        reset_seed_allowed = bool(
-            is_formal_root
-            and isinstance(account_config, dict)
-            and _is_valid_reset_seed_account_config(
-                metadata=task.metadata,
-                account_config=account_config,
-                as_of_date=str(as_of_date),
-            )
-        )
-        if is_formal_root and not reset_seed_allowed:
+        if is_formal_root:
             account_config = None
         if is_formal_root and account_config is None:
             try:
@@ -1825,11 +1779,6 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                     exc,
                     exc_info=True,
                 )
-        elif reset_seed_allowed:
-            task.metadata["account_config_resolution"] = {
-                "source": "validated_trading_account_reset_seed",
-                "as_of_date": str(as_of_date),
-            }
         elif not is_formal_root and account_config is not None:
             task.metadata["account_config_resolution"] = {
                 "source": "explicit_isolated_research_account_config",
@@ -1843,7 +1792,7 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                 f"account_config_missing: as_of_date={as_of_date}; "
                 + (
                     "formal_account_snapshot unavailable (check runtime_data/accounting/account_snapshot_last.json; "
-                    "paper_trading_last is reset-seed/monitoring-only)"
+                    "paper_trading_last is monitoring-only)"
                     if is_formal_root
                     else "custom/research export requires explicit isolated account_config"
                 )
@@ -1963,15 +1912,7 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                 except (OSError, json.JSONDecodeError):
                     should_run = True
 
-            reset_day = _resolve_account_epoch_reset_day()
-            skip_paper_refresh_for_reset_seed = (
-                reset_day is not None
-                and str(as_of_date) == reset_day.isoformat()
-                and isinstance(account_config, dict)
-                and not bool(account_config.get("positions"))
-            )
-
-            if should_run and not skip_paper_refresh_for_reset_seed:
+            if should_run:
                 _ = generate_paper_trading_last_report(
                     plan_root="reports/trader_plans",
                     trader_type="default",
@@ -1980,14 +1921,6 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                     retention_days=90,
                     write=True,
                 )
-            if skip_paper_refresh_for_reset_seed:
-                task.metadata["paper_trading_refresh_skipped"] = {
-                    "reason": "reset_day_clean_account_seed",
-                    "as_of_date": str(as_of_date),
-                    "account_epoch_reset_at": reset_day.isoformat()
-                    if reset_day is not None
-                    else "",
-                }
             # Always (re)write a small feedback summary SSOT for governance consumption.
             _ = generate_paper_trading_feedback_report(write=True)
             try:

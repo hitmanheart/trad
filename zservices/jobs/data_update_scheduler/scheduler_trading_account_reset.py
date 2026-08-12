@@ -150,10 +150,6 @@ def execute_trading_account_reset(
             key: value for key, value in result.items() if key != "account_config"
         }
 
-        account_config = result.get("account_config") if isinstance(result.get("account_config"), dict) else None
-        if not isinstance(account_config, dict):
-            raise RuntimeError("reset_account_config_missing")
-
         snapshot_candidate = _resolve_initial_export_snapshot(reset_at=str(reset_at))
         task.metadata["trading_account_reset_initial_export_preflight"] = dict(snapshot_candidate)
         if str(snapshot_candidate.get("status") or "") != "ready":
@@ -188,9 +184,6 @@ def execute_trading_account_reset(
                 "plan_output_root": "reports/trader_plans",
                 "plan_generation": {"mode": "force_regenerate"},
                 "trader_types": ["stable", "trend", "opportunistic", "explorer"],
-                "account_config": account_config,
-                "account_epoch_reset_at": str(reset_at),
-                "account_config_source": "trading_account_reset_seed",
                 "request_id": request_id,
                 "request_source": str(metadata.get("request_source") or ""),
                 "trading_account_reset_initial_export": True,

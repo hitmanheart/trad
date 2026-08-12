@@ -223,7 +223,7 @@ def test_trader_rl_serving_success_surfaces_top_level_diagnostics(monkeypatch) -
     assert float(signals["AAA.SZ"]["cash_reserve_ratio_hint"]) == 0.15
 
 
-def test_trader_rl_serving_preserves_held_position_snapshot_from_seat_ledger(monkeypatch) -> None:
+def test_trader_rl_serving_preserves_held_position_from_account_snapshot_seats(monkeypatch) -> None:
     rl_mod = importlib.import_module(
         "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
     )

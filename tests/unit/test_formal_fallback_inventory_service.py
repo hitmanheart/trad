@@ -48,7 +48,7 @@ def test_formal_fallback_inventory_internal_contracts_are_typed() -> None:
     source_hints = get_type_hints(_scan_source_refs)
     plan_hints = get_type_hints(_scan_plan_runtime)
 
-    assert _SURFACES[0]["surface_id"] == "account_epoch_cold_start_seed"
+    assert _SURFACES[0]["surface_id"] == "rl_serving_rule_fallback_blocked"
     assert isinstance(_SURFACES[0]["patterns"], tuple)
     assert source_hints["return"].__args__[1].__args__[0].__name__ == "SourceRefRow"
     assert plan_hints["evidence"].__args__[1].__args__[0].__name__ == "RuntimeEvidenceRow"
@@ -64,14 +64,12 @@ def test_formal_fallback_inventory_only_emits_current_surfaces(tmp_path: Path) -
 
     assert report["facts_only"] is True
     assert surface_ids == {
-        "account_epoch_cold_start_seed",
         "rl_serving_rule_fallback_blocked",
         "style_fit_missing_degraded_ranker_result_retained",
         "rl_promotion_degraded_read_metrics",
     }
-    assert summary["surface_count"] == 4
+    assert summary["surface_count"] == 3
     assert set(policy_counts) == {
-        "not_fallback_reset_seed",
         "keep_fail_closed",
         "retired_current_epoch_missing_on_weak_evidence",
     }
@@ -129,42 +127,6 @@ def test_formal_fallback_inventory_marks_style_fit_failfast_as_protective(tmp_pa
     assert "style_fit_missing_degraded_ranker_result_retained" not in _require_texts(
         summary["active_triggered_surface_ids"]
     )
-
-
-def test_formal_fallback_inventory_does_not_count_reset_seed_as_active_fallback(tmp_path: Path) -> None:
-    root = tmp_path
-    _write_json(
-        root / "runtime_data" / "paper_trading_last.json",
-        {
-            "status": "ok",
-            "run_id": "trading_reset_20260610_103732_initial_account",
-            "purpose": "formal_account_epoch_initial_state",
-            "window_end": "2026-06-10",
-            "result": {
-                "account_source": "account_epoch_initial_state",
-                "portfolio_history": [
-                    {
-                        "date": "2026-06-10",
-                        "cash": 200000.0,
-                        "portfolio_value": 200000.0,
-                        "positions": {},
-                    }
-                ],
-            },
-            "reasons": [],
-        },
-    )
-
-    report = generate_formal_fallback_inventory(repo_root=root, scan_roots=("zservices",), write=False)
-
-    by_id = {_require_text(row["surface_id"]): row for row in _require_object_rows(report["surfaces"])}
-    summary = _require_object(report["summary"])
-    seed = by_id["account_epoch_cold_start_seed"]
-    assert seed["current_runtime_triggered"] is False
-    assert seed["current_policy"] == "not_fallback_reset_seed"
-    assert seed["status"] == "reset_seed_not_observed"
-    assert "account_epoch_cold_start_seed" not in _require_texts(summary["active_triggered_surface_ids"])
-    assert "account_epoch_cold_start_seed" not in _require_texts(summary["retire_first_surface_ids"])
 
 
 def test_formal_fallback_inventory_flags_only_current_registry_degraded_read(tmp_path: Path) -> None:

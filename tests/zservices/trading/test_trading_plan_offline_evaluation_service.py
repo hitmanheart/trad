@@ -1171,7 +1171,7 @@ def test_trading_plan_offline_eval_keeps_order_change_attribution_summary(
                     },
                     "global_budget": {},
                     "performance_evidence": {"status": "ok", "window_end": "2026-01-02", "by_trader": {"trend": {"status": "ok"}}},
-                    "evidence_source_summary": {},
+                    "evidence_source_summary": {"account_snapshot": {"status": "ok"}},
                     "change_reason_summary": {},
                 },
             },
@@ -1193,7 +1193,9 @@ def test_trading_plan_offline_eval_keeps_order_change_attribution_summary(
     assert "h3_order_attribution_summary" not in summary
     assert _require_json_dict(summary["position_sizing_preview_summary"])["status"] == "success"
     assert _require_json_dict(summary["trade_gate_summary"])["gate_version_id"] == "gate_v0"
-    assert _require_json_dict(summary["team_seat_budget_summary"])["status"] == "ok"
+    budget_summary = _require_json_dict(summary["team_seat_budget_summary"])
+    assert budget_summary["status"] == "ok"
+    assert _require_json_dict(budget_summary["evidence_source_summary"])["account_snapshot_status"] == "ok"
 
 
 def test_trading_plan_offline_eval_defaults_include_default_team(monkeypatch, tmp_path: Path) -> None:

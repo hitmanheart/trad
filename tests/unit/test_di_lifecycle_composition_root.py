@@ -20,7 +20,6 @@ from zservices.accounting.account_snapshot_service import (
     AccountSnapshotService,
     get_account_snapshot_service,
 )
-from zservices.accounting.seat_ledger_service import SeatLedgerService
 from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
 from zservices.data.data_baseline_service import (
     DataBaselineService,
@@ -99,7 +98,6 @@ def test_composition_root_owns_lifecycle_service_registration() -> None:
     assert get_settings() is container.resolve(SETTINGS_DI_KEY)
     assert get_data_operation_service() is container.resolve(IDataOperationService)
     assert get_account_snapshot_service() is container.resolve(AccountSnapshotService)
-    assert get_account_snapshot_service().seat_ledger is container.resolve(SeatLedgerService)
     assert get_calendar_service() is container.resolve(TradingCalendarService)
     assert get_unified_symbol_service() is container.resolve(IUnifiedSymbolService)
     assert get_data_baseline_service() is container.resolve(DataBaselineService)

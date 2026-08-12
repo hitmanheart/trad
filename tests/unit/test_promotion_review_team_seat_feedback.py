@@ -65,7 +65,7 @@ def test_load_team_seat_feedback_review_reads_offline_eval(tmp_path: Path, monke
                             "committed_capital": 45678.0,
                             "constraints_applied": [],
                             "positions_summary": {"symbol_count": 2, "sellable_symbol_count": 2, "locked_symbol_count": 0},
-                            "evidence_source_summary": {"seat_ledger_status": "ok", "account_exposure_status": "ok", "performance_evidence_status": "ok", "risk_hard_limits_status": "unknown"},
+                            "evidence_source_summary": {"account_snapshot_status": "ok", "account_exposure_status": "ok", "performance_evidence_status": "ok", "risk_hard_limits_status": "unknown"},
                         }
                     },
                 }
@@ -101,7 +101,7 @@ def test_load_team_seat_feedback_review_reads_offline_eval(tmp_path: Path, monke
                                 "limited_seat_count": 1,
                                 "frozen_seat_count": 0,
                                 "evidence_source_summary": {
-                                    "seat_ledger_status": "missing",
+                                    "account_snapshot_status": "missing",
                                     "account_exposure_status": "ok",
                                     "performance_evidence_status": "ok",
                                     "risk_hard_limits_status": "unknown",

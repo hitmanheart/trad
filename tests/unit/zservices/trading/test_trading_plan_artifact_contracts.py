@@ -290,6 +290,6 @@ def test_batch10_plan_inputs_seat_state_snapshot_contract_requires_sources_and_a
 
     issues = artifact.validate_minimal()
 
-    assert "plan_inputs_seat_state_snapshot_source_versions_missing:seat_ledger_version" in issues
+    assert "plan_inputs_seat_state_snapshot_source_versions_missing:account_snapshot_version" in issues
     assert "plan_inputs_seat_state_snapshot_artifacts_missing:team_seat_budget_last_path" in issues
     assert "plan_inputs_seat_state_snapshot_row_missing:stable:approved_buying_power" in issues

@@ -59,7 +59,6 @@ def register_di_lifecycle_services(container: Container) -> None:
         AccountSnapshotService,
         configure_account_snapshot_service,
     )
-    from zservices.accounting.seat_ledger_service import SeatLedgerService
     from zservices.data.data_baseline_service import (
         DataBaselineService,
         configure_data_baseline_service,
@@ -168,18 +167,10 @@ def register_di_lifecycle_services(container: Container) -> None:
             lambda _container: UnifiedSymbolService(name="unified_symbol_service"),
             scope=LifecycleScope.SINGLETON,
         )
-    if not container.is_registered(SeatLedgerService):
-        container.register_factory(
-            SeatLedgerService,
-            lambda _container: SeatLedgerService(),
-            scope=LifecycleScope.SINGLETON,
-        )
     if not container.is_registered(AccountSnapshotService):
         container.register_factory(
             AccountSnapshotService,
-            lambda current_container: AccountSnapshotService(
-                seat_ledger_service=current_container.resolve(SeatLedgerService)
-            ),
+            lambda _container: AccountSnapshotService(),
             scope=LifecycleScope.SINGLETON,
         )
     if not container.is_registered(TradingCalendarService):

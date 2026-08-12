@@ -93,7 +93,6 @@ def test_build_isolated_account_snapshots_from_portfolio_history_writes_history_
 
     assert out["status"] == "ok"
     assert out["snapshot_count"] == 2
-    assert out["seat_ledger_count"] == 2
     latest = json.loads((snapshot_root.parent / "account_snapshot_last.json").read_text(encoding="utf-8"))
     assert latest["as_of_date"] == "2026-01-06"
     assert latest["positions_schema_version"] == "account_positions_v1"
@@ -101,11 +100,8 @@ def test_build_isolated_account_snapshots_from_portfolio_history_writes_history_
     assert latest["positions"]["000002.SZ"]["seat_holdings"][0]["seat_id"] == "trend"
     assert latest["positions"]["000002.SZ"]["seat_holdings"][0]["purchase_lots"][0]["buy_date"] == "2026-01-06"
     assert latest["positions"]["000002.SZ"]["seat_holdings"][0]["locked_shares_today"] == 500.0
-    seat_ledger = json.loads(
-        (snapshot_root.parent / "seat_ledger_history" / "2026-01-06_seat_ledger.json").read_text(encoding="utf-8")
-    )
-    assert seat_ledger["seats"]["trend"]["positions"]["000002.SZ"]["shares_total"] == 500.0
-    assert seat_ledger["seats"]["trend"]["positions"]["000002.SZ"]["purchase_lots"][0]["buy_date"] == "2026-01-06"
+    assert latest["seats"]["trend"]["positions"]["000002.SZ"]["shares_total"] == 500.0
+    assert latest["seats"]["trend"]["positions"]["000002.SZ"]["purchase_lots"][0]["buy_date"] == "2026-01-06"
 
 
 def test_build_isolated_account_snapshots_from_portfolio_history_rejects_default_owner(
@@ -162,10 +158,10 @@ def test_build_isolated_account_snapshots_supports_formal_named_cash_seed(
     latest = json.loads((snapshot_root.parent / "account_snapshot_last.json").read_text(encoding="utf-8"))
     assert latest["evidence"]["seat_cash_mode"] == "formal_named_seed_from_cash_v1"
     assert latest["seat_cash_by_id"] == {
-        "explorer": 22500.0,
-        "opportunistic": 22500.0,
-        "stable": 22500.0,
-        "trend": 22500.0,
+        "explorer": 25000.0,
+        "opportunistic": 25000.0,
+        "stable": 25000.0,
+        "trend": 25000.0,
     }
 
 
@@ -319,7 +315,10 @@ def test_run_held_action_replay_sandbox_orchestrates_roundtrip(
     }
     assert (tmp_path / "sandbox" / "trace_demo" / "paper" / "paper_trading_last.json").exists()
     assert (tmp_path / "sandbox" / "trace_demo" / "accounting" / "account_snapshot_history" / "2026-01-06_account_snapshot.json").exists()
-    assert (tmp_path / "sandbox" / "trace_demo" / "accounting" / "seat_ledger_history" / "2026-01-06_seat_ledger.json").exists()
+    final_snapshot = json.loads(
+        (tmp_path / "sandbox" / "trace_demo" / "accounting" / "account_snapshot_history" / "2026-01-06_account_snapshot.json").read_text(encoding="utf-8")
+    )
+    assert final_snapshot["seats"]
 
 
 def test_run_held_action_replay_sandbox_can_enable_candidate_a(

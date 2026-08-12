@@ -76,6 +76,48 @@ def test_production_aligned_replay_account_snapshot_root_accepts_accounting_dir(
     assert _require_json_dict(positions["000001.SZ"])["shares"] == 800.0
 
 
+def test_replay_account_config_projects_named_seat_cash_maps(
+    tmp_path: Path,
+) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    accounting_root = tmp_path / "research_account"
+    hist_dir = accounting_root / "account_snapshot_history"
+    hist_dir.mkdir(parents=True)
+    day = "2026-01-05"
+    (hist_dir / f"{day}_account_snapshot.json").write_text(
+        json.dumps(
+            {
+                "as_of_date": day,
+                "timezone": "Asia/Shanghai",
+                "status": "ok",
+                "cash": 200000.0,
+                "current_portfolio_value": 200000.0,
+                "positions": {},
+                "seats": {
+                    "stable": {"cash": 50000.0, "positions": {}},
+                },
+                "seat_cash_by_id": {"stable": 50000.0},
+                "seat_reserved_cash_by_id": {"stable": 5000.0},
+                "seat_deployable_cash_by_id": {"stable": 45000.0},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    account_config = svc.build_historical_account_config_for_replay_day(
+        as_of_date=day,
+        account_snapshot_root=accounting_root,
+    )
+
+    assert isinstance(account_config, dict)
+    stable = _require_json_dict(_require_json_dict(account_config["seats"])["stable"])
+    assert stable["cash"] == 50000.0
+    assert stable["reserved_cash"] == 5000.0
+    assert stable["deployable_cash"] == 45000.0
+
+
 def test_production_aligned_replay_request_fingerprint_includes_account_snapshot_root() -> None:
     import zservices.trading.production_aligned_replay_service as svc
 

@@ -359,7 +359,7 @@ def test_build_seat_state_snapshot_readout_from_trader_evidence() -> None:
                 "performance_evidence_status": "ok",
                 "positions_summary": {"symbol_count": 2, "sellable_symbol_count": 1, "locked_symbol_count": 1},
                 "evidence_source_summary": {
-                    "seat_ledger_status": "ok",
+                    "account_snapshot_status": "ok",
                     "account_exposure_status": "success",
                     "performance_evidence_status": "ok",
                     "risk_hard_limits_status": "unknown",

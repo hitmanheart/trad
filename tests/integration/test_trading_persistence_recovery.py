@@ -176,9 +176,10 @@ def test_ledger_fill_deduplication_and_snapshot_last_are_monotonic(
             "policy_scope": "seat",
             "source_scope": "official_team_plan",
             "source_epoch_id": "integration-epoch",
-            "source_plan_date": "2026-01-01",
-            "source_execution_date": "2026-01-02",
-            "source_plan_sha256": "test-plan-hash",
+                "source_plan_date": "2026-01-01",
+                "source_execution_date": "2026-01-02",
+                "source_plan_path": "reports/trader_plans/2026-01-01/trading_plan_final.json",
+                "source_plan_sha256": "test-plan-hash",
         },
     }
     ledger.append_event(fill)

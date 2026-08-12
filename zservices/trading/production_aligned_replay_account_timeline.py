@@ -12,7 +12,6 @@ from pathlib import Path
 
 from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
 from zservices.accounting.account_snapshot_service import AccountSnapshotPaths, AccountSnapshotService
-from zservices.accounting.seat_ledger_service import SeatLedgerPaths, SeatLedgerService
 from zservices.trading.named_seat_order_execution import execute_named_seat_orders_at_open
 
 JsonDict = dict[str, object]
@@ -46,6 +45,42 @@ def _float_or_zero(value: object) -> float:
         return float(value)
     except (TypeError, ValueError):
         return 0.0
+
+
+def _snapshot_seats(snapshot: Mapping[str, object]) -> JsonDict:
+    seats = _dict_or_empty(snapshot.get("seats"))
+    if not seats:
+        raise ValueError("account_snapshot_seats_missing")
+    return seats
+
+
+def build_replay_account_seats(snapshot: Mapping[str, object]) -> JsonDict:
+    """Project canonical snapshot cash maps into the replay seat view."""
+    seats = _dict_or_empty(snapshot.get("seats"))
+    if not seats:
+        return {}
+    seat_cash = _dict_or_empty(snapshot.get("seat_cash_by_id"))
+    seat_reserved_cash = _dict_or_empty(snapshot.get("seat_reserved_cash_by_id"))
+    seat_deployable_cash = _dict_or_empty(snapshot.get("seat_deployable_cash_by_id"))
+    out: JsonDict = {}
+    for seat_id, raw_seat in seats.items():
+        seat = _dict_or_empty(raw_seat)
+        cash = _float_or_zero(seat.get("cash"))
+        if "cash" not in seat:
+            cash = _float_or_zero(seat_cash.get(str(seat_id)))
+        reserved_cash = _float_or_zero(
+            seat.get("reserved_cash", seat_reserved_cash.get(str(seat_id)))
+        )
+        deployable_cash = _float_or_zero(
+            seat.get("deployable_cash", seat_deployable_cash.get(str(seat_id)))
+        )
+        if "deployable_cash" not in seat and str(seat_id) not in seat_deployable_cash:
+            deployable_cash = max(0.0, cash - reserved_cash)
+        seat["cash"] = float(cash)
+        seat["reserved_cash"] = float(reserved_cash)
+        seat["deployable_cash"] = float(deployable_cash)
+        out[str(seat_id)] = seat
+    return out
 
 
 def _resolve_plan_cost_model(plan_payloads: Sequence[Mapping[str, object]]) -> tuple[float, float]:
@@ -125,7 +160,6 @@ def prepare_rolling_research_account(
         existing_evidence = _dict_or_empty(existing_snapshot.get("evidence"))
         expected_seed_path = str(source_path).replace("\\", "/")
         existing_seed_path = str(existing_evidence.get("seed_account_snapshot_path") or "").replace("\\", "/")
-        seat_ledger_path = output_root / "seat_ledger_history" / f"{first_day}_seat_ledger.json"
         is_matching_seed = (
             str(existing_snapshot.get("status") or "").strip().lower() == "ok"
             and str(existing_evidence.get("source") or "")
@@ -133,7 +167,7 @@ def prepare_rolling_research_account(
             and existing_seed_path == expected_seed_path
             and _float_or_zero(existing_snapshot.get("cash")) == initial_cash
             and _float_or_zero(existing_snapshot.get("current_portfolio_value")) == initial_value
-            and seat_ledger_path.exists()
+            and bool(_snapshot_seats(existing_snapshot))
         )
         if not is_matching_seed:
             raise ValueError("rolling_research_account_output_root_incompatible")
@@ -159,6 +193,9 @@ def prepare_rolling_research_account(
     seed_snapshot = dict(source_snapshot)
     seed_snapshot["as_of_date"] = str(first_day)
     seed_snapshot["evidence"] = evidence
+    seed_snapshot["seats"] = build_replay_account_seats(source_snapshot)
+    if not seed_snapshot["seats"]:
+        raise ValueError("account_snapshot_seats_missing")
     _write_json_atomic(history_dir / f"{first_day}_account_snapshot.json", seed_snapshot)
     _write_json_atomic(
         output_root / "account_epoch.json",
@@ -171,15 +208,6 @@ def prepare_rolling_research_account(
             "research_only": True,
         },
     )
-    seat_ledger_service = SeatLedgerService(paths=SeatLedgerPaths(base_dir=output_root))
-    seat_ledger = seat_ledger_service.build_and_persist_from_snapshot(
-        as_of_date=str(first_day),
-        snapshot=seed_snapshot,
-    )
-    seed_snapshot["seat_ledger_path"] = str(
-        seat_ledger_service.paths.history_path(as_of_date=str(first_day)).as_posix()
-    )
-    seed_snapshot["seat_ownership_summary"] = _dict_or_empty(seat_ledger.get("summary"))
     _write_json_atomic(history_dir / f"{first_day}_account_snapshot.json", seed_snapshot)
     return {
         "status": "ok",
@@ -206,8 +234,9 @@ def build_account_config_from_rolling_snapshot(*, account_root: Path, as_of_date
     cash = _float_or_zero(snapshot.get("cash"))
     if total_value <= 0.0 or cash < 0.0:
         raise ValueError("rolling_research_account_snapshot_values_invalid")
-    ledger_path = account_root / "seat_ledger_history" / f"{as_of_date}_seat_ledger.json"
-    ledger = _read_json_dict(ledger_path)
+    seats = build_replay_account_seats(snapshot)
+    if not seats:
+        raise ValueError("rolling_research_account_snapshot_seats_missing")
     return {
         "as_of_date": str(as_of_date),
         "timezone": str(snapshot.get("timezone") or "Asia/Shanghai"),
@@ -226,11 +255,7 @@ def build_account_config_from_rolling_snapshot(*, account_root: Path, as_of_date
                 snapshot.get("intraday_peak_portfolio_value")
             ),
         },
-        "seat_ledger": {
-            "path": str(ledger_path).replace("\\", "/"),
-            "summary": _dict_or_empty(ledger.get("summary")),
-        },
-        "seat_ownership_summary": _dict_or_empty(ledger.get("summary")),
+        "seats": seats,
     }
 
 
@@ -282,8 +307,14 @@ def append_prior_plan_fills_and_build_next_account_config(
         commission=float(commission),
         slippage=float(slippage),
     )
-    fills = [dict(row) for row in execution.get("fills", []) if isinstance(row, dict)]
-    order_results = [dict(row) for row in execution.get("orders", []) if isinstance(row, dict)]
+    raw_fills = execution.get("fills")
+    raw_order_results = execution.get("orders")
+    fills = [dict(row) for row in raw_fills if isinstance(row, dict)] if isinstance(raw_fills, list) else []
+    order_results = (
+        [dict(row) for row in raw_order_results if isinstance(row, dict)]
+        if isinstance(raw_order_results, list)
+        else []
+    )
     for fill in fills:
         ledger.append_event(
             {
@@ -308,7 +339,6 @@ def append_prior_plan_fills_and_build_next_account_config(
     snapshot_service = AccountSnapshotService(
         ledger=ledger,
         snapshot_paths=AccountSnapshotPaths(base_dir=account_root),
-        seat_ledger_paths=SeatLedgerPaths(base_dir=account_root),
     )
     account_config = snapshot_service.try_build_account_config(as_of_date=str(execution_date))
     if not isinstance(account_config, dict):

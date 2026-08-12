@@ -287,15 +287,15 @@ def test_formal_trading_account_snapshot_rebuilds_from_same_execution_fact(
     assert isinstance(account_config, dict)
     positions = _mapping_or_empty(account_config.get("positions"))
     position = _mapping_or_empty(positions.get("000001.SZ"))
-    seat_ledger = _mapping_or_empty(account_config.get("seat_ledger"))
-    seat_summary = _mapping_or_empty(seat_ledger.get("summary"))
+    seats = _mapping_or_empty(account_config.get("seats"))
+    stable = _mapping_or_empty(seats.get("stable"))
+    stable_positions = _mapping_or_empty(stable.get("positions"))
     risk_inputs = _mapping_or_empty(account_config.get("risk_inputs"))
     assert position.get("shares") == 100.0
-    assert seat_summary.get("legacy_unassigned_symbols") == []
-    assert seat_summary.get("owned_symbols") == ["000001.SZ"]
+    assert "legacy_unassigned" not in seats
+    assert list(stable_positions) == ["000001.SZ"]
     assert _float_or_zero(risk_inputs.get("current_portfolio_value")) > 100000.0
     snapshot = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
     assert snapshot["status"] == "ok"
     assert snapshot["positions"]["000001.SZ"]["shares"] == 100.0
-    seat_ledger = json.loads((accounting_dir / "seat_ledger_last.json").read_text(encoding="utf-8"))
-    assert seat_ledger["seats"]["stable"]["positions"]["000001.SZ"]["shares_total"] == 100.0
+    assert snapshot["seats"]["stable"]["positions"]["000001.SZ"]["shares_total"] == 100.0
