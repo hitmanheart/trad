@@ -1734,6 +1734,17 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
             excluded_symbols = []
 
+        # Execute exactly one prior-day final plan before building today's account input.
+        # This is the only production path allowed to turn canonical orders into ledger fills.
+        from zservices.trading.formal_daily_execution_service import execute_formal_plan_for_date
+
+        formal_execution = execute_formal_plan_for_date(execution_date=str(as_of_date))
+        task.metadata["formal_daily_execution"] = {
+            key: value
+            for key, value in formal_execution.items()
+            if key != "account_config"
+        }
+
         # Account snapshot (SSOT) -> account_config (optional).
         # If UI/operator did not provide account_config in task metadata, try to
         # derive it from the local ledger (manual fill receipts + deposits/withdraws).
@@ -1761,12 +1772,13 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                     )
             except BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS as exc:  # pragma: no cover - best-effort
                 logger.warning(
-                    "[%s] 从本地 SSOT 派生 account_config 失败（将继续使用默认/空账户）: %s",
+                    "[%s] 从正式账户 SSOT 派生 account_config 失败（随后按 account_config_missing fail-closed）: %s",
                     trace_id,
                     exc,
                     exc_info=True,
                 )
-        # When paper trading is the chosen SSOT for sizing, missing account_config should fail-fast.
+        # Formal sizing must consume the account snapshot derived from the event ledger.
+        # The paper replay report is monitoring/execution evidence, not a fallback wallet.
         # This prevents silent default sizing (e.g., 100000) that would mislead the operator.
         if account_config is None:
             raise RuntimeError(
@@ -1861,13 +1873,8 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
             plan_files=list(plan_files),
         )
 
-        # Formal accounting materialization: the official default team plan is the
-        # only scheduler path allowed to write paper fills into the account ledger.
-        # The lower-level paper replay API remains read-only by default so research
-        # and non-official plan roots cannot mutate formal accounting by accident.
-        # - Does NOT affect plan generation or TradeGate decisions for this run.
-        # - If data is missing, the artifact is written as status=no_data/error (fail-fast),
-        #   but we do not crash the scheduler task.
+        # The whole-window paper report is monitoring/research evidence only.
+        # Formal fills were already handled by the single-day execution step above.
         try:
             from pathlib import Path
 
@@ -1910,7 +1917,7 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                     horizon=260,
                     retention_days=90,
                     write=True,
-                    allow_account_ledger_write=True,
+                    allow_account_ledger_write=False,
                 )
             if skip_paper_refresh_for_reset_seed:
                 task.metadata["paper_trading_refresh_skipped"] = {
@@ -1919,77 +1926,6 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                     "account_epoch_reset_at": reset_day.isoformat()
                     if reset_day is not None
                     else "",
-                }
-            try:
-                materialized_account_config = get_account_snapshot_service().try_build_account_config(
-                    as_of_date=str(as_of_date)
-                )
-                task.metadata["account_snapshot_materialization"] = {
-                    "generated": isinstance(materialized_account_config, dict),
-                    "as_of_date": str(as_of_date),
-                    "source": (
-                        str(materialized_account_config.get("source") or "")
-                        if isinstance(materialized_account_config, dict)
-                        else ""
-                    ),
-                    "output_path": "runtime_data/accounting/account_snapshot_last.json",
-                }
-                if should_run and isinstance(materialized_account_config, dict):
-                    regenerated_files = _collect_plan_files(
-                        plan_dir=plan_dir,
-                        mode="force_regenerate",
-                        trader_types=trader_types,
-                        as_of_date=as_of_date,
-                        selected_symbols=selected_symbols,
-                        selected_symbols_by_trader=selected_symbols_by_trader,
-                        excluded_symbols=excluded_symbols,
-                        stock_selection_snapshot_paths=stock_selection_snapshot_paths,
-                        governance_by_trader=governance_by_trader,
-                        account_config=materialized_account_config,
-                        prefer_governed_output=prefer_governed_output,
-                        generate_trading_plan_for_date=generate_trading_plan_for_date,
-                        market_env_judge=getattr(scheduler, "market_env_judge", None),
-                        trace_id=trace_id,
-                        logger=logger,
-                    )
-                    plan_files = list(dict.fromkeys(regenerated_files or plan_files))
-                    account_config = materialized_account_config
-                    task.metadata["post_account_materialization_plan_regeneration"] = {
-                        "status": "regenerated",
-                        "reason": "account_ledger_was_materialized_after_initial_plan",
-                        "as_of_date": str(as_of_date),
-                        "plan_files": int(len(plan_files)),
-                    }
-                    _refresh_distribution_t_track_adjustment_after_plan_export(
-                        scheduler,
-                        task=task,
-                        trace_id=trace_id,
-                        as_of_date=str(as_of_date),
-                    )
-                    _refresh_held_action_score_shadow_after_plan_export(
-                        scheduler,
-                        task=task,
-                        trace_id=trace_id,
-                        as_of_date=str(as_of_date),
-                        plan_files=list(plan_files),
-                    )
-                    _refresh_held_action_formal_candidate_evidence_after_plan_export(
-                        scheduler,
-                        task=task,
-                        trace_id=trace_id,
-                        plan_files=list(plan_files),
-                    )
-            except BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS as snapshot_exc:  # pragma: no cover - best-effort only
-                logger.warning(
-                    "[%s] 同日账户快照固化失败（将忽略，不影响主流程）: %s",
-                    trace_id,
-                    snapshot_exc,
-                    exc_info=True,
-                )
-                task.metadata["account_snapshot_materialization"] = {
-                    "generated": False,
-                    "as_of_date": str(as_of_date),
-                    "error": str(snapshot_exc),
                 }
             # Always (re)write a small feedback summary SSOT for governance consumption.
             _ = generate_paper_trading_feedback_report(write=True)

@@ -1017,8 +1017,18 @@ def _build_trader_plan_context(
     as_of_date: str,
     reuse_selection_map: dict[str, str],
     compare_baseline_map: dict[str, str],
+    schedule_meta: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
     meta: dict[str, Any] = dict(cfg)
+    schedule_authority = dict(schedule_meta or {})
+    diagnostic_schedule = bool(schedule_authority.get("diagnostic_only"))
+    research_schedule = bool(schedule_authority.get("research_only"))
+    if diagnostic_schedule or research_schedule:
+        meta["diagnostic_only"] = bool(diagnostic_schedule)
+        meta["research_only"] = bool(research_schedule)
+        meta["training_release_lane"] = "research_only"
+        meta["registry_write_enabled"] = False
+        meta["disable_incumbent_continue"] = True
     meta.setdefault("trace_id", f"manual_rl_batch_{batch_id}")
     meta["device"] = str(args.device)
     meta["as_of_date"] = str(as_of_date)
@@ -1112,6 +1122,8 @@ def _build_trader_plan_context(
         meta["registry_write_enabled"] = False
         meta["disable_incumbent_continue"] = True
         meta["observation_schema_release_guard"] = "non_formal_schema_research_only"
+    elif str(mode) == "formal" and not (diagnostic_schedule or research_schedule):
+        meta["training_release_lane"] = "formal_challenger"
     if str(mode) == "formal" and observation_schema_version == formal_observation_schema_version:
         # The formal schema includes MarketEnv facts. A missing DI dependency must not
         # silently produce a model with a different observation signature.
@@ -1248,10 +1260,6 @@ def _build_trader_plan_context(
         repeat_group_id=f"{batch_id}:{trader_type}:{mode}",
     )
     if str(mode) == "formal" and len(repeat_plan) < 2:
-        # A single formal seed may establish discovery evidence, but it must
-        # never replace the incumbent. This applies to every formal lane, not
-        # only reward candidates, so compatibility entrypoints cannot bypass
-        # the cross-seed promotion contract.
         lane = str(meta.get("optimization_lane") or "").strip().lower()
         reason = (
             "reward_candidate_requires_cross_seed_confirmation"
@@ -1265,30 +1273,6 @@ def _build_trader_plan_context(
             repeat_meta = dict(repeat_meta_raw) if isinstance(repeat_meta_raw, dict) else {}
             repeat_meta["registry_write_enabled"] = False
             repeat_meta["registry_write_disabled_reason"] = reason
-            repeat_item["extra_metadata"] = repeat_meta
-    if str(mode) == "formal" and len(repeat_plan) > 1:
-        for repeat_item in repeat_plan:
-            repeat_meta_raw = repeat_item.get("extra_metadata")
-            repeat_meta = dict(repeat_meta_raw) if isinstance(repeat_meta_raw, dict) else {}
-            repeat_index_raw = repeat_item.get("repeat_index")
-            repeat_total_raw = repeat_item.get("repeat_total")
-            repeat_index = (
-                int(repeat_index_raw)
-                if isinstance(repeat_index_raw, int | float | str)
-                else 0
-            )
-            repeat_total = (
-                int(repeat_total_raw)
-                if isinstance(repeat_total_raw, int | float | str)
-                else len(repeat_plan)
-            )
-            repeat_meta["formal_repeat_confirmation_required"] = True
-            repeat_meta["formal_repeat_promotion_final"] = bool(repeat_index == repeat_total)
-            # The first seed may establish evidence but must never mutate the
-            # incumbent that the later independent seed has to compare against.
-            if repeat_index < repeat_total:
-                repeat_meta["registry_write_enabled"] = False
-                repeat_meta["registry_write_deferred_reason"] = "formal_repeat_waits_for_cross_seed_consensus"
             repeat_item["extra_metadata"] = repeat_meta
     planned = {
         "trader_type": str(trader_type),
@@ -1548,6 +1532,7 @@ def _prewarm_ohlcv_cache_for_batch(
             as_of_date=str(as_of_date),
             reuse_selection_map=reuse_selection_map,
             compare_baseline_map=compare_baseline_map,
+            schedule_meta=_as_dict(sched.get("__schedule_meta__")),
         )
         symbol_inputs = _build_prewarm_trader_symbol_inputs(
             meta=meta,

@@ -397,6 +397,10 @@ def render_paper_trading_summary_section(
     try_read_json_dict: Callable[[object], JsonDict | None],
 ) -> None:
     st.subheader("🧾 PaperTrading 虚拟组合摘要（只读事实）")
+    st.caption(
+        "这是正式计划的T+1执行/回放监控报告，报告末态不是交易计划页的当前正式账户。"
+        "成功成交只有写入 account_events.jsonl 后，才会进入正式现金与持仓。"
+    )
     if not paper_last:
         st.info("暂无 paper_trading 报告：runtime_data/paper_trading_last.json（由调度器监控产物生成）")
         return

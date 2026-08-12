@@ -12,9 +12,6 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Protocol
 
-from share.contracts.model_version_contracts import (
-    POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
-)
 from tools.rl_training_schedule_audit_helpers import (
     _apply_style_divergence_manifest_metadata,
     _host_path_from_container_path,
@@ -22,7 +19,10 @@ from tools.rl_training_schedule_audit_helpers import (
     _validate_selected_schedule_entries_for_mode,
 )
 from zservices.training.rl_training_runtime_schedule import (
+    build_relative_cross_seed_prior,
+    build_skipped_training_repeat_result_entry,
     normalize_repeat_selection_mode,
+    primary_policy_raw_repeat_preliminary_passed,
     resolve_canonical_repeat_result,
 )
 
@@ -450,6 +450,8 @@ def _prepare_trader_plan_contexts(
         }
 
     trader_plan_contexts: dict[str, dict[str, Any]] = {}
+    schedule_meta = sched.get("__schedule_meta__")
+    schedule_meta = dict(schedule_meta) if isinstance(schedule_meta, dict) else {}
     for tt in traders:
         cfg = sched.get(tt, {})
         cfg = dict(cfg) if isinstance(cfg, dict) else {}
@@ -476,6 +478,7 @@ def _prepare_trader_plan_contexts(
             as_of_date=str(as_of_date),
             reuse_selection_map=reuse_selection_map,
             compare_baseline_map=compare_baseline_map,
+            schedule_meta=schedule_meta,
         )
         trader_plan_contexts[str(tt)] = {
             "meta": dict(meta),
@@ -543,25 +546,14 @@ def _build_skipped_repeat_result_entry(
     repeat_search_signature: dict[str, Any],
     reason: str,
 ) -> dict[str, Any]:
-    return {
-        "repeat_index": int(repeat_item.get("repeat_index") or 0),
-        "repeat_total": int(repeat_item.get("repeat_total") or 0),
-        "seed": int(repeat_item.get("seed") or 0),
-        "repeat_seed_offset": int(repeat_item.get("repeat_seed_offset") or 0),
-        "repeat_seed_stride": int(repeat_item.get("repeat_seed_stride") or 0),
-        "repeat_selection_mode": str(repeat_item.get("repeat_selection_mode") or ""),
-        "repeat_group_id": str(repeat_item.get("repeat_group_id") or ""),
-        "schedule_execution_context": str(repeat_item.get("schedule_execution_context") or ""),
-        "search_signature": dict(repeat_search_signature),
-        "status": "skipped",
-        "skip_reason": str(reason),
-        "result": {
-            "success": False,
-            "trader_type": str(trader_type),
-            "status": "skipped",
-            "reason": str(reason),
-        },
-    }
+    return dict(
+        build_skipped_training_repeat_result_entry(
+            repeat_item=repeat_item,
+            trader_type=trader_type,
+            repeat_search_signature=repeat_search_signature,
+            reason=reason,
+        )
+    )
 
 
 def _write_style_divergence_for_batch(
@@ -638,59 +630,7 @@ def _build_relative_cross_seed_prior(*, result: dict[str, Any]) -> dict[str, Any
     resolved_manifest_path = Path(host_manifest_path) if host_manifest_path else None
     raw_manifest = _read_json(resolved_manifest_path) if resolved_manifest_path and resolved_manifest_path.exists() else {}
     manifest: dict[str, Any] = dict(raw_manifest) if isinstance(raw_manifest, dict) else {}
-    raw_metadata = manifest.get("metadata")
-    metadata: dict[str, Any] = dict(raw_metadata) if isinstance(raw_metadata, dict) else {}
-    raw_selection = manifest.get("selection")
-    selection: dict[str, Any] = dict(raw_selection) if isinstance(raw_selection, dict) else {}
-    raw_binding = metadata.get("formal_candidate_snapshot_alignment")
-    binding: dict[str, Any] = dict(raw_binding) if isinstance(raw_binding, dict) else {}
-    raw_promotion = result.get("promotion_decision")
-    promotion: dict[str, Any] = dict(raw_promotion) if isinstance(raw_promotion, dict) else {}
-    raw_summary = metadata.get("compare_summary")
-    summary: dict[str, Any] = dict(raw_summary) if isinstance(raw_summary, dict) else {}
-    raw_policy_raw_compare = promotion.get("policy_raw_compare")
-    policy_raw_compare: dict[str, Any] = (
-        dict(raw_policy_raw_compare) if isinstance(raw_policy_raw_compare, dict) else {}
-    )
-    if not manifest_path or not promotion or not policy_raw_compare:
-        return {}
-    identity = {
-        "trader_type": str(result.get("trader_type") or metadata.get("trader_type") or ""),
-        "as_of_date": str(metadata.get("as_of_date") or ""),
-        "seed": metadata.get("seed"),
-        "repeat_group_id": str(metadata.get("repeat_group_id") or ""),
-        "repeat_index": metadata.get("repeat_index"),
-        "candidate_snapshot_path": str(
-            metadata.get("candidate_snapshot_path")
-            or selection.get("candidate_snapshot_path")
-            or binding.get("candidate_snapshot_path")
-            or ""
-        ),
-        "candidate_snapshot_as_of_date": str(
-            metadata.get("candidate_snapshot_as_of_date")
-            or selection.get("candidate_snapshot_as_of_date")
-            or binding.get("candidate_snapshot_as_of_date")
-            or ""
-        ),
-        "incumbent_artifact_id": str(promotion.get("incumbent_artifact_id") or ""),
-    }
-    if not all(
-        str(identity.get(key) or "")
-        for key in ("trader_type", "as_of_date", "repeat_group_id", "candidate_snapshot_path", "candidate_snapshot_as_of_date", "incumbent_artifact_id")
-    ):
-        return {}
-    return {
-        "provenance": "batch_policy_raw_repeat_result_v2",
-        "run_id": str(result.get("run_id") or ""),
-        "artifact_id": str(result.get("artifact_id") or ""),
-        "manifest_path": manifest_path,
-        "identity": identity,
-        "challenger_compare_summary": dict(summary),
-        "policy_raw_compare": dict(policy_raw_compare),
-        "promotion_decision": {
-            "policy_raw_compare": dict(policy_raw_compare),
-        },
-    }
+    return dict(build_relative_cross_seed_prior(result=result, manifest=manifest))
 
 
 def _primary_policy_raw_repeat_preliminary_passed(*, result: dict[str, Any]) -> bool:
@@ -699,20 +639,7 @@ def _primary_policy_raw_repeat_preliminary_passed(*, result: dict[str, Any]) -> 
     Model promotion is decided by paired policy RAW evidence. Formal/downstream
     profitability and temporal-overlap diagnostics do not suppress seed 2.
     """
-    if result.get("success") is not True:
-        return False
-    raw_promotion = result.get("promotion_decision")
-    promotion: dict[str, Any] = dict(raw_promotion) if isinstance(raw_promotion, dict) else {}
-    raw_policy_raw_compare = promotion.get("policy_raw_compare")
-    policy_raw_compare = (
-        dict(raw_policy_raw_compare) if isinstance(raw_policy_raw_compare, dict) else {}
-    )
-    return bool(
-        str(policy_raw_compare.get("status") or "") == "ready"
-        and str(policy_raw_compare.get("winner") or "") == "challenger"
-        and str(policy_raw_compare.get("account_seed_contract_version") or "")
-        == POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
-    )
+    return primary_policy_raw_repeat_preliminary_passed(result=result)
 
 
 def _run_serial_trader_training_batches(

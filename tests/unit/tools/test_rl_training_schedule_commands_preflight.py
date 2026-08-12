@@ -816,6 +816,35 @@ def test_build_trader_plan_context_builds_two_formal_repeats() -> None:
     assert second_meta["formal_repeat_promotion_final"] is True
 
 
+def test_build_trader_plan_context_propagates_diagnostic_schedule_authority() -> None:
+    args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
+    cfg = {
+        "formal_repeat_runs": 2,
+        "registry_write_enabled": False,
+    }
+
+    meta, planned, repeat_plan = _build_trader_plan_context(
+        trader_type="opportunistic",
+        cfg=cfg,
+        args=args,
+        mode="formal",
+        batch_id="diagnostic_batch",
+        as_of_date="2026-03-22",
+        reuse_selection_map={},
+        compare_baseline_map={},
+        schedule_meta={"diagnostic_only": True, "research_only": True},
+    )
+
+    assert meta["training_release_lane"] == "research_only"
+    assert meta["diagnostic_only"] is True
+    assert meta["research_only"] is True
+    assert planned["meta"]["registry_write_enabled"] is False
+    assert all(
+        item["extra_metadata"]["registry_write_enabled"] is False
+        for item in repeat_plan
+    )
+
+
 def test_build_trader_plan_context_single_repeat_with_explicit_reuse_marks_same_pool() -> None:
     args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
     cfg = {

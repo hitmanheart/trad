@@ -62,6 +62,7 @@ from zservices.training.rl_training_runtime_metadata import (
 )
 from zservices.training.rl_training_runtime_training_flow_helpers import (
     _apply_research_continuous_action_mean_initialization,
+    _build_training_env_kwargs_by_stage,
 )
 from zservices.training.rl_training_runtime import _build_formal_candidate_snapshot_alignment
 from zservices.training.rl_training_runtime_data import (
@@ -1487,6 +1488,27 @@ def test_rl_training_runtime_applies_daily_selector_projection_to_stage2_only(
     ]
     assert signature["active_symbol_permutation_policy"] == "selector_daily_held_first_v1"
     assert meta["post_training_eval_semantics"]["authority"] == "diagnostic_only"
+
+
+def test_selector_daily_held_first_keeps_post_eval_static() -> None:
+    common = {
+        "active_symbol_permutation_policy": "selector_daily_held_first_v1",
+        "episode_start_policy": "fixed_zero_v1",
+        "window_size": 20,
+    }
+    stage1, stage2, post_eval = _build_training_env_kwargs_by_stage(
+        training_env_common_kwargs=common,
+        active_symbol_permutation_policy_eff="selector_daily_held_first_v1",
+        stage1_episode_start_policy_eff="fixed_zero_v1",
+        stage2_ranked_symbols_by_date={"2025-08-06": ["000001.SZ", "000002.SZ"]},
+    )
+
+    assert stage1["active_symbol_permutation_policy"] == "episode_static_v1"
+    assert stage1["ranked_symbols_by_date"] == {}
+    assert stage2["active_symbol_permutation_policy"] == "selector_daily_held_first_v1"
+    assert stage2["ranked_symbols_by_date"] == {"2025-08-06": ["000001.SZ", "000002.SZ"]}
+    assert post_eval["active_symbol_permutation_policy"] == "episode_static_v1"
+    assert post_eval["ranked_symbols_by_date"] == {}
 
 
 def _load_shadow_artifact_from_manifest(manifest: dict) -> dict:

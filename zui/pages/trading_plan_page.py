@@ -1881,7 +1881,11 @@ class TradingPlanPage(ZBasePage):
     def _render_formal_account_snapshot_summary(self) -> None:
         summary = _load_account_snapshot_summary_readout()
         st.markdown("### 💼 当前正式账户摘要")
-        st.caption("这里只显示正式模拟账户。研究/沙盒回放的隔离账户，不会写到这里。")
+        st.caption(
+            "这里只显示正式模拟账户：成交事实来自 account_events.jsonl，当前现金/持仓来自其派生的 "
+            "account_snapshot_last.json 与 seat_ledger_last.json。paper_trading_last.json 是T+1执行/回放监控报告，"
+            "其末态不等于当前正式持仓；只有成功成交写入 account_events.jsonl 后才会反映到这里。"
+        )
         cols = st.columns(4)
         with cols[0]:
             st.metric("总资产", _format_money_metric(summary.get("total_value")) if summary.get("status") == "ok" else "-")

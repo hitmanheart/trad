@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import pytest
 
+from share.contracts.model_version_contracts import (
+    POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+)
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
@@ -45,12 +48,24 @@ def test_scheduler_rl_training_task_respects_repeat_plan(monkeypatch: pytest.Mon
             "manifest_path": f"runtime_data/training_runs/sched_{idx}/manifest.json",
             "metrics": {"eval": {}, "compare": {"challenger_summary": {"quality_gate_passed": True}}},
             "evidence_gate": {"passed": True},
-            "promotion_decision": {"decision": "keep_incumbent"},
+            "promotion_decision": {
+                "decision": "keep_incumbent",
+                "incumbent_artifact_id": "incumbent_stable",
+                "policy_raw_compare": {
+                    "status": "ready",
+                    "winner": "challenger",
+                    "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+                },
+            },
         }
 
     monkeypatch.setattr(
         "zservices.training.rl_training_runtime.run_scheduled_trader_rl_training_job",
         _fake_run,
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_schedule.build_relative_cross_seed_prior",
+        lambda **kwargs: {"provenance": "batch_policy_raw_repeat_result_v2"},
     )
 
     task = DataUpdateTask(
@@ -84,6 +99,10 @@ def test_scheduler_rl_training_task_respects_repeat_plan(monkeypatch: pytest.Mon
     assert "force_continue_source" not in calls[1]
     assert calls[0].get("market_env_judge") is market_env_judge
     assert calls[1].get("market_env_judge") is market_env_judge
+    assert calls[0].get("registry_write_enabled") is False
+    assert calls[1].get("relative_cross_seed_prior") == {
+        "provenance": "batch_policy_raw_repeat_result_v2"
+    }
     repeats = task.metadata.get("rl_training_repeats")
     assert isinstance(repeats, list)
     assert len(repeats) == 2
@@ -96,3 +115,54 @@ def test_scheduler_rl_training_task_respects_repeat_plan(monkeypatch: pytest.Mon
     rl_training = task.metadata.get("rl_training")
     assert isinstance(rl_training, dict)
     assert str(rl_training.get("run_id") or "") == "rl_stable_sched_1"
+
+
+def test_scheduler_skips_seed2_when_seed1_policy_raw_does_not_win(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, object]] = []
+
+    def _fake_run(**kwargs: object) -> dict[str, object]:
+        calls.append(dict(kwargs))
+        return {
+            "success": True,
+            "run_id": "rl_opportunistic_seed1",
+            "artifact_id": "artifact_opportunistic_seed1",
+            "manifest_path": "runtime_data/training_runs/seed1/manifest.json",
+            "promotion_decision": {
+                "policy_raw_compare": {
+                    "status": "ready",
+                    "winner": "incumbent",
+                    "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+                }
+            },
+        }
+
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime.run_scheduled_trader_rl_training_job",
+        _fake_run,
+    )
+    task = DataUpdateTask(
+        metadata={
+            "trader_type": "opportunistic",
+            "schedule_mode": "formal",
+            "formal_repeat_runs": 2,
+            "formal_repeat_selection_mode": "same_pool",
+            "seed": 11,
+        },
+        task_id="task_repeat_seed1_loses",
+        task_type=DataUpdateTaskType.RL_TRAINING,
+        error_message="",
+    )
+
+    ok = _DummyScheduler()._execute_rl_training_task(task, "trace-seed1-loses")
+
+    assert ok is True
+    assert len(calls) == 1
+    repeats = task.metadata.get("rl_training_repeats")
+    assert isinstance(repeats, list)
+    assert len(repeats) == 2
+    skipped = repeats[1]
+    assert isinstance(skipped, dict)
+    assert skipped["status"] == "skipped"
+    assert skipped["skip_reason"] == "primary_paired_policy_raw_compare_not_passed"

@@ -211,6 +211,32 @@ def _resolve_risk_params_override(
     return risk_params_override
 
 
+def _build_training_env_kwargs_by_stage(
+    *,
+    training_env_common_kwargs: Mapping[str, object],
+    active_symbol_permutation_policy_eff: str,
+    stage1_episode_start_policy_eff: str,
+    stage2_ranked_symbols_by_date: Mapping[str, list[str]] | None,
+) -> tuple[JsonDict, JsonDict, JsonDict]:
+    """Keep stage1, stage2, and post-eval symbol projection semantics aligned."""
+    stage1_env_kwargs = dict(training_env_common_kwargs)
+    stage2_env_kwargs = dict(training_env_common_kwargs)
+    post_training_eval_env_kwargs = dict(training_env_common_kwargs)
+    stage1_env_kwargs["episode_start_policy"] = str(stage1_episode_start_policy_eff)
+    stage2_env_kwargs["episode_start_policy"] = "fixed_zero_v1"
+    post_training_eval_env_kwargs["episode_start_policy"] = "fixed_zero_v1"
+    if str(active_symbol_permutation_policy_eff) == "selector_daily_held_first_v1":
+        stage1_env_kwargs["active_symbol_permutation_policy"] = "episode_static_v1"
+        stage1_env_kwargs["ranked_symbols_by_date"] = {}
+        stage2_env_kwargs["ranked_symbols_by_date"] = {
+            str(date_key): [str(symbol) for symbol in symbols]
+            for date_key, symbols in dict(stage2_ranked_symbols_by_date or {}).items()
+        }
+        post_training_eval_env_kwargs["active_symbol_permutation_policy"] = "episode_static_v1"
+        post_training_eval_env_kwargs["ranked_symbols_by_date"] = {}
+    return stage1_env_kwargs, stage2_env_kwargs, post_training_eval_env_kwargs
+
+
 def _resolve_training_policy_config_snapshot() -> tuple[JsonDict, JsonDict]:
     """Freeze the formal stop-loss config once for one training run."""
     from zservices.trading.trading_policy_service import load_policy_config_snapshot
@@ -360,19 +386,17 @@ def run_training_flow(
         active_symbol_permutation_policy=str(active_symbol_permutation_policy_eff),
         episode_start_policy="fixed_zero_v1",
     )
-    stage1_env_kwargs = dict(training_env_common_kwargs)
-    stage2_env_kwargs = dict(training_env_common_kwargs)
-    post_training_eval_env_kwargs = dict(training_env_common_kwargs)
-    stage1_env_kwargs["episode_start_policy"] = str(stage1_episode_start_policy_eff)
-    stage2_env_kwargs["episode_start_policy"] = "fixed_zero_v1"
-    post_training_eval_env_kwargs["episode_start_policy"] = "fixed_zero_v1"
+    (
+        stage1_env_kwargs,
+        stage2_env_kwargs,
+        post_training_eval_env_kwargs,
+    ) = _build_training_env_kwargs_by_stage(
+        training_env_common_kwargs=training_env_common_kwargs,
+        active_symbol_permutation_policy_eff=str(active_symbol_permutation_policy_eff),
+        stage1_episode_start_policy_eff=str(stage1_episode_start_policy_eff),
+        stage2_ranked_symbols_by_date=stage2_ranked_symbols_by_date,
+    )
     if str(active_symbol_permutation_policy_eff) == "selector_daily_held_first_v1":
-        stage1_env_kwargs["active_symbol_permutation_policy"] = "episode_static_v1"
-        stage1_env_kwargs["ranked_symbols_by_date"] = {}
-        stage2_env_kwargs["ranked_symbols_by_date"] = {
-            str(date_key): [str(symbol) for symbol in symbols]
-            for date_key, symbols in dict(stage2_ranked_symbols_by_date or {}).items()
-        }
         meta["post_training_eval_semantics"] = {
             "active_symbol_permutation_policy": "episode_static_v1",
             "authority": "diagnostic_only",

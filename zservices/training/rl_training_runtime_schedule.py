@@ -13,6 +13,9 @@ import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from share.contracts.model_version_contracts import (
+    POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+)
 from share.utils.runtime_parse_utils import normalize_trader_type, safe_int, safe_str
 
 READONLY_SCHEDULE_EXCEPTIONS = (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError)
@@ -199,6 +202,33 @@ def build_training_repeat_plan(
             repeat_selection_mode=repeat_selection_mode,
             repeat_group_id=repeat_group_id,
         )
+        if normalized_mode == "formal":
+            if repeat_runs < 2:
+                run_meta["registry_write_enabled"] = False
+                run_meta["registry_write_disabled_reason"] = "formal_requires_cross_seed_confirmation"
+            else:
+                run_meta["formal_repeat_confirmation_required"] = True
+                run_meta["formal_repeat_promotion_final"] = bool(index + 1 == repeat_runs)
+                if index + 1 < repeat_runs:
+                    run_meta["registry_write_enabled"] = False
+                    run_meta["registry_write_deferred_reason"] = (
+                        "formal_repeat_waits_for_cross_seed_consensus"
+                    )
+                else:
+                    release_lane = str(run_meta.get("training_release_lane") or "").strip().lower()
+                    diagnostic_only = bool(run_meta.get("diagnostic_only"))
+                    research_only = bool(run_meta.get("research_only")) or release_lane == "research_only"
+                    if diagnostic_only or research_only:
+                        run_meta["registry_write_enabled"] = False
+                        run_meta["registry_write_disabled_reason"] = (
+                            "diagnostic_or_research_schedule_forbids_registry_write"
+                        )
+                    else:
+                        # The final repeat still has to pass the runtime registry
+                        # gate; enable only that repeat to perform the atomic
+                        # incumbent and serving publication after consensus.
+                        run_meta["registry_write_enabled"] = True
+                        run_meta.pop("registry_write_deferred_reason", None)
         plan.append(
             {
                 "repeat_index": int(index + 1),
@@ -213,6 +243,105 @@ def build_training_repeat_plan(
             }
         )
     return plan
+
+
+def primary_policy_raw_repeat_preliminary_passed(*, result: Mapping[str, object]) -> bool:
+    """Return whether repeat 1 earned an independent-seed confirmation run."""
+    if result.get("success") is not True:
+        return False
+    promotion = _dict_at(result, "promotion_decision")
+    policy_raw_compare = _dict_at(promotion, "policy_raw_compare")
+    return bool(
+        str(policy_raw_compare.get("status") or "") == "ready"
+        and str(policy_raw_compare.get("winner") or "") == "challenger"
+        and str(policy_raw_compare.get("account_seed_contract_version") or "")
+        == POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
+    )
+
+
+def build_relative_cross_seed_prior(
+    *,
+    result: Mapping[str, object],
+    manifest: Mapping[str, object],
+) -> JsonDict:
+    """Build immutable seed-1 lineage used by the seed-2 consensus check."""
+    manifest_path = str(result.get("manifest_path") or "").strip()
+    metadata = _dict_at(manifest, "metadata")
+    selection = _dict_at(manifest, "selection")
+    binding = _dict_at(metadata, "formal_candidate_snapshot_alignment")
+    promotion = _dict_at(result, "promotion_decision")
+    summary = _dict_at(metadata, "compare_summary")
+    policy_raw_compare = _dict_at(promotion, "policy_raw_compare")
+    if not manifest_path or not promotion or not policy_raw_compare:
+        return {}
+    identity: JsonDict = {
+        "trader_type": str(result.get("trader_type") or metadata.get("trader_type") or ""),
+        "as_of_date": str(metadata.get("as_of_date") or ""),
+        "seed": metadata.get("seed"),
+        "repeat_group_id": str(metadata.get("repeat_group_id") or ""),
+        "repeat_index": metadata.get("repeat_index"),
+        "candidate_snapshot_path": str(
+            metadata.get("candidate_snapshot_path")
+            or selection.get("candidate_snapshot_path")
+            or binding.get("candidate_snapshot_path")
+            or ""
+        ),
+        "candidate_snapshot_as_of_date": str(
+            metadata.get("candidate_snapshot_as_of_date")
+            or selection.get("candidate_snapshot_as_of_date")
+            or binding.get("candidate_snapshot_as_of_date")
+            or ""
+        ),
+        "incumbent_artifact_id": str(promotion.get("incumbent_artifact_id") or ""),
+    }
+    required_identity = (
+        "trader_type",
+        "as_of_date",
+        "repeat_group_id",
+        "candidate_snapshot_path",
+        "candidate_snapshot_as_of_date",
+        "incumbent_artifact_id",
+    )
+    if not all(str(identity.get(key) or "") for key in required_identity):
+        return {}
+    return {
+        "provenance": "batch_policy_raw_repeat_result_v2",
+        "run_id": str(result.get("run_id") or ""),
+        "artifact_id": str(result.get("artifact_id") or ""),
+        "manifest_path": manifest_path,
+        "identity": identity,
+        "challenger_compare_summary": summary,
+        "policy_raw_compare": policy_raw_compare,
+        "promotion_decision": {"policy_raw_compare": policy_raw_compare},
+    }
+
+
+def build_skipped_training_repeat_result_entry(
+    *,
+    repeat_item: Mapping[str, object],
+    trader_type: str,
+    repeat_search_signature: Mapping[str, object],
+    reason: str,
+) -> JsonDict:
+    return {
+        "repeat_index": _safe_int_value(repeat_item.get("repeat_index"), 0),
+        "repeat_total": _safe_int_value(repeat_item.get("repeat_total"), 0),
+        "seed": _safe_int_value(repeat_item.get("seed"), 0),
+        "repeat_seed_offset": _safe_int_value(repeat_item.get("repeat_seed_offset"), 0),
+        "repeat_seed_stride": _safe_int_value(repeat_item.get("repeat_seed_stride"), 0),
+        "repeat_selection_mode": str(repeat_item.get("repeat_selection_mode") or ""),
+        "repeat_group_id": str(repeat_item.get("repeat_group_id") or ""),
+        "schedule_execution_context": str(repeat_item.get("schedule_execution_context") or ""),
+        "search_signature": dict(repeat_search_signature),
+        "status": "skipped",
+        "skip_reason": str(reason),
+        "result": {
+            "success": False,
+            "trader_type": str(trader_type),
+            "status": "skipped",
+            "reason": str(reason),
+        },
+    }
 
 
 def _coerce_float(v: object) -> float | None:

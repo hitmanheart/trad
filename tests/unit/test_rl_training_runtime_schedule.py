@@ -7,6 +7,7 @@ from zservices.training.rl_training_runtime_schedule import (
     build_repeat_search_reuse_diagnostics,
     build_repeat_search_signature,
     build_repeat_selection_reuse_overrides_from_candidate_reports,
+    build_training_repeat_plan,
     merge_best_repeat_candidate_reports,
     resolve_canonical_repeat_result,
     resolve_training_repeat_selection_mode,
@@ -22,6 +23,65 @@ def _require_object(value: object) -> dict[str, object]:
 def _require_object_rows(value: object) -> list[dict[str, object]]:
     assert isinstance(value, list)
     return [_require_object(row) for row in value]
+
+
+def test_formal_repeat_plan_defers_seed1_registry_write_until_seed2_consensus() -> None:
+    plan = build_training_repeat_plan(
+        trader_type="opportunistic",
+        mode="formal",
+        base_seed=7,
+        metadata={
+            "formal_repeat_runs": 2,
+            "formal_repeat_selection_mode": "same_pool",
+        },
+        repeat_group_id="batch:opportunistic:formal",
+    )
+
+    first = _require_object(plan[0]["extra_metadata"])
+    second = _require_object(plan[1]["extra_metadata"])
+    assert first["registry_write_enabled"] is False
+    assert first["formal_repeat_confirmation_required"] is True
+    assert first["formal_repeat_promotion_final"] is False
+    assert second["formal_repeat_confirmation_required"] is True
+    assert second["formal_repeat_promotion_final"] is True
+    assert second["registry_write_enabled"] is True
+
+
+def test_single_formal_repeat_cannot_write_incumbent_registry() -> None:
+    plan = build_training_repeat_plan(
+        trader_type="stable",
+        mode="formal",
+        base_seed=7,
+        metadata={"formal_repeat_runs": 1},
+        repeat_group_id="batch:stable:formal",
+    )
+
+    metadata = _require_object(plan[0]["extra_metadata"])
+    assert metadata["registry_write_enabled"] is False
+    assert metadata["registry_write_disabled_reason"] == "formal_requires_cross_seed_confirmation"
+
+
+def test_diagnostic_formal_repeat_plan_never_enables_registry_write() -> None:
+    plan = build_training_repeat_plan(
+        trader_type="opportunistic",
+        mode="formal",
+        base_seed=7,
+        metadata={
+            "formal_repeat_runs": 2,
+            "training_release_lane": "research_only",
+            "diagnostic_only": True,
+            "research_only": True,
+        },
+        repeat_group_id="batch:opportunistic:formal",
+    )
+
+    first = _require_object(plan[0]["extra_metadata"])
+    second = _require_object(plan[1]["extra_metadata"])
+    assert first["registry_write_enabled"] is False
+    assert second["registry_write_enabled"] is False
+    assert second["registry_write_disabled_reason"] == (
+        "diagnostic_or_research_schedule_forbids_registry_write"
+    )
 
 
 def test_build_repeat_candidate_report_from_training_result_reads_compare_fields() -> None:

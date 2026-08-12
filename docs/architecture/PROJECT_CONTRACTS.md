@@ -1539,12 +1539,14 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
 目标：让"次日计划的金额/仓位"与"纸面交易回放的资金/持仓"统一使用同一套可回放 SSOT，避免 UI 默认值（例如 100000）造成误判。
 - 事实来源（SSOT）
   - PaperTrading 回放报告（由调度器生成，facts-only，本地数据）：`runtime_data/paper_trading_last.json`（+ history）
+    - 该文件是正式计划的 T+1 执行/回放监控报告，但其报告末态不是当前正式账户 SSOT；允许用于执行健康度、拒单、成交回放和反馈诊断，不得直接作为交易计划页当前现金/持仓或正式账户输入。
+    - 当前正式现金/持仓固定由 `account_events.jsonl -> account_snapshot_last.json -> seat_ledger_last.json` 派生；只有受控 official team current formal 回放的事实 `fill` 可以按本节写入规则追加到账本，`signals / targets / rejected orders` 以及 research/replay 产物均不得入账。
   - PaperTrading 自反馈摘要（供治理链路消费，facts-only，小型 SSOT）：`runtime_data/paper_trading_feedback_last.json`
     - 门禁配置（paper-only；缺失是否阻断、覆盖/天数阈值）：`config/system/paper_feedback_gate_config.json`
       - `enforce_missing_feedback`: true 时"缺失即暂停晋升/进化"（仅 paper-only；不影响建议生成主链路）
     - 样本进度说明字段（只读，不改变交易行为）：`summary.min_portfolio_days / portfolio_days_remaining / portfolio_days_ready / blocker_source`，用于解释 `paper_trading_feedback_insufficient_days` 是"还差多少模拟交易天数"以及是否由 `account_epoch.reset_at` 触发的新纪元窗口造成。
   - 账户快照（供计划链路消费，facts-only）：`runtime_data/accounting/account_snapshot_last.json`（+ history）
-    - 当快照主体来源是 `paper_trading_last.json` 时，兼容期允许从 `account_events.jsonl` 补挂 `positions[*].seat_holdings` 这类席位归属事实；禁止改写 paper 的现金/总资产估值口径
+    - 常态正式快照必须从 `account_epoch + account_events.jsonl` 重放；只有 `account_epoch.reset_at` 当日允许使用 `purpose=formal_account_epoch_initial_state` 的 reset seed 建立空仓初始快照。不得把后续 `paper_trading_last.json` 的回放末态覆盖为正式现金/持仓。
     - `TRADER_PLAN_EXPORT` 消费 `account_config` 时，正式顺序固定为：目标日同日快照 -> 无新账户事件前提下最近一份正式账户快照 carry-forward -> fail-closed。
     - 允许的 carry-forward 只适用于"最近快照之后到目标日之间没有新的正式账户事件"这一种情况，并且必须显式写 `evidence.carry_forward_from_latest_account_snapshot`；禁止因为缺同日快照而静默回退默认资金值、默认空仓，或把 `formal_account_epoch_initial_state` seed 无限期沿用到 reset 后续日期。
     - 人话：计划生成默认先看今天账户；今天还没新变化时，可以沿用最近那份正式账户；真没证据就直接失败，不要编。
@@ -1574,7 +1576,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `fill` 事件兼容期允许附带 `owner_trader / seat_id / policy_scope / override_reason`；若缺失则统一归入 `legacy_unassigned`，禁止 snapshot/accounting 层二次猜 owner
     - 当来源是 `paper_trading_last.json` 的纸面交易回放成交时：只允许把 `trade_history` 的事实成交回写为 `fill` 事件，禁止把候选信号/目标仓位直接写成成交
     - 官方纸面账本只允许由 `reports/trader_plans/<date>/` 下经 `resolve_current_formal_team_plan_path(...)` 解析到的团队正式计划驱动（canonical 主读口固定为 `trading_plan_final.json`）；`per-trader` 计划、`production_aligned_replay`、`team_gate_long_window_compare`、其他 compare/实验目录默认只能生成证据，不得写入官方 `account_events.jsonl`
-    - 官方纸面回放与官方纸面账本必须共享同一执行语义：`plan_day=T` 的 `trading_plan.orders` 在 `T+1 open` 执行，并继续受正式 seat cash guard 约束。人话：正式 replay、正式账本、正式计划必须回答同一批订单，不允许一个看 signals、一个看 orders。
+    - 正式走账不再通过整窗 `paper_trading_last` 回放写入：`plan_day=T` 的 canonical `trading_plan_final.json::trading_plan.orders` 必须由正式单日执行入口在 `T+1 open` 以前一日正式 snapshot/seat projection 为初态执行，并继续受正式 seat cash/position guard 约束。整窗 paper/replay 只生成隔离证据，禁止写官方 `account_events.jsonl`。
     - 纸面回放 `fill` 必须带明确来源身份：至少包含 `source_scope / source_plan_root / source_plan_identity / source_epoch_id`（人话：这笔纸面成交到底是哪个正式计划、哪次账户 epoch 写进去的身份证）
     - 纸面回放 `fill.event_id` 必须在同一 `source_scope + source_plan_identity + epoch_id + trader_type + trade_signature` 下稳定可复现，用于防止重复回放时重复入账；重复检测只允许按 `event_id` 去重，禁止按 snapshot 结果反推删除历史事件
   - 初始化/重置标记（清零持仓、重置初始资金）：`runtime_data/accounting/account_epoch.json`

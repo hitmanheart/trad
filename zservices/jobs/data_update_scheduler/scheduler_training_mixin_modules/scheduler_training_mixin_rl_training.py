@@ -154,8 +154,6 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
     - 其他字段: 透传到 RL runtime 的 extra_metadata 中, 如 workflow_id / trace_id 等。
     """
     try:
-        from pathlib import Path
-
         from zservices.training.rl_training_runtime import (
             _build_training_repeat_plan,
             _summarize_training_repeat_results,
@@ -163,10 +161,14 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
         )
         from zservices.training.rl_training_runtime_schedule import (
             build_continue_overrides_from_candidate_reports,
+            build_relative_cross_seed_prior,
             build_repeat_candidate_report_from_training_result,
             build_repeat_search_reuse_diagnostics,
             build_repeat_search_signature,
+            build_skipped_training_repeat_result_entry,
             merge_best_repeat_candidate_reports,
+            normalize_repeat_selection_mode,
+            primary_policy_raw_repeat_preliminary_passed,
         )
 
         trader_type = str(task.metadata.get("trader_type") or "stable")
@@ -209,6 +211,22 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
         for repeat_item in repeat_plan:
             repeat_meta = _as_dict(repeat_item.get("extra_metadata"))
             repeat_index = _int_or_zero(repeat_item.get("repeat_index"))
+            if (
+                str(repeat_meta.get("schedule_mode") or "") == "formal"
+                and bool(repeat_meta.get("formal_repeat_confirmation_required"))
+                and repeat_index >= 2
+                and primary_result is not None
+                and not primary_policy_raw_repeat_preliminary_passed(result=primary_result)
+            ):
+                repeat_results.append(
+                    build_skipped_training_repeat_result_entry(
+                        repeat_item=repeat_item,
+                        trader_type=trader_type,
+                        repeat_search_signature={"status": "not_run"},
+                        reason="primary_paired_policy_raw_compare_not_passed",
+                    )
+                )
+                continue
             repeat_overrides: dict[str, JsonDict] = {}
             if repeat_index > 1:
                 repeat_overrides = build_continue_overrides_from_candidate_reports(
@@ -222,6 +240,40 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
                     override.pop("force_continue_manifest_path", None)
                     override.pop("force_continue_source", None)
                 repeat_meta.update(dict(repeat_overrides.get(str(trader_type)) or {}))
+                if normalize_repeat_selection_mode(repeat_item.get("repeat_selection_mode")) == "same_pool":
+                    reuse_meta = repeat_overrides.get(str(trader_type)) or {}
+                    if not (
+                        str(reuse_meta.get("selection_artifact_path") or "").strip()
+                        or str(reuse_meta.get("selection_reuse_run_id") or "").strip()
+                    ):
+                        repeat_results.append(
+                            build_skipped_training_repeat_result_entry(
+                                repeat_item=repeat_item,
+                                trader_type=trader_type,
+                                repeat_search_signature={"status": "not_run"},
+                                reason="same_pool_reuse_source_missing",
+                            )
+                        )
+                        continue
+                    primary_manifest: JsonDict = {}
+                    primary_manifest_path = Path(str((primary_result or {}).get("manifest_path") or ""))
+                    if primary_manifest_path.exists():
+                        primary_manifest = _read_json_dict(primary_manifest_path)
+                    prior = build_relative_cross_seed_prior(
+                        result=primary_result or {},
+                        manifest=primary_manifest,
+                    )
+                    if not prior:
+                        repeat_results.append(
+                            build_skipped_training_repeat_result_entry(
+                                repeat_item=repeat_item,
+                                trader_type=trader_type,
+                                repeat_search_signature={"status": "not_run"},
+                                reason="relative_cross_seed_prior_missing",
+                            )
+                        )
+                        continue
+                    repeat_meta["relative_cross_seed_prior"] = prior
             repeat_search_signature = build_repeat_search_signature(
                 repeat_seed=_int_or_zero(repeat_item.get("seed")),
                 continue_overrides=repeat_overrides,

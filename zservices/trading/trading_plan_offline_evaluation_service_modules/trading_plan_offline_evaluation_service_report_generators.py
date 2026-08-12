@@ -658,12 +658,18 @@ def generate_paper_trading_last_report(
     write: bool = True,
     allow_account_ledger_write: bool = False,
 ) -> JsonDict:
-    """Generate paper_trading replay artifacts from trading plans (monitoring-only).
+    """Generate the paper-trading T+1 execution/replay monitoring report.
 
-    This is a *local SSOT only* replay:
+    The report state is a replay view, not the current formal account SSOT:
     - input: recorded trading_plan signals (per day)
     - execution: svc.RealDailyBacktestEngine (T+1 open) -> PaperTradingVenue
     - valuation: close (stable default for UI metrics)
+    - formal current cash/positions come from ``account_events.jsonl`` and its
+      derived ``account_snapshot_last.json``/``seat_ledger_last.json``;
+      this report must never be read as a replacement for that chain.
+    - only the controlled official-team-plan path may explicitly ingest factual
+      fills into the formal ledger; signals, targets, rejected orders and
+      non-official/research replay outputs are never formal fills.
 
     Output:
     - runtime_data/paper_trading_last.json (+ history)

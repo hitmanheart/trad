@@ -12,7 +12,7 @@
 ## 1. 适用场景
 
 - 只在以下场景触发本流程：
-  - 已确认 `paper_trading_last -> account_events -> account_snapshot` 证据链存在脏数据；
+  - 已确认正式 `account_epoch + account_events -> account_snapshot -> seat_ledger` 证据链存在脏数据；
   - 业务目标不是"保留旧纸面账户继续修补"，而是"从一个干净起点重新验证交易能力"；
   - 已确认旧正式交易计划、旧 replay 计划与旧回放 summary 的解释价值，低于"重新建立一套干净新证据链"的价值。
 - 不适用场景：
@@ -44,12 +44,12 @@
 - `account_epoch` 是正式的账户新纪元标记：
   - 契约：`docs/architecture/PROJECT_CONTRACTS.md`
   - 代码读取：`zservices/trading/trading_plan_offline_evaluation_service.py`
-- `paper_trading_last` 会应用 `account_epoch.reset_at / initial_capital`：
+- `paper_trading_last` 会应用 `account_epoch.reset_at / initial_capital` 生成 T+1 执行/回放监控报告，但报告末态不是正式账户 SSOT：
   - 代码：`zservices/trading/trading_plan_offline_evaluation_service_modules/trading_plan_offline_evaluation_service_report_generators.py`
 - 正式 `default/team` 回放当前会主动忽略外部 `initial_account_snapshot`：
   - 代码：`zservices/trading/trading_plan_offline_evaluation_service_modules/trading_plan_offline_evaluation_service_report_generators.py`
   - 业务语义：正式链只能继承正式纪元与正式账本，不能再被临时研究种子改写。
-- `account_snapshot_last` 是从 `paper_trading_last.json` 派生主体账户，再从 `account_events.jsonl` 补席位持仓事实：
+- `account_snapshot_last` 常态从 `account_epoch + account_events.jsonl` 重放正式现金/持仓；仅 reset 当日允许消费 `formal_account_epoch_initial_state` 空仓种子：
   - 代码：`zservices/accounting/account_snapshot_service.py`
 - `seat_ledger_last` 是从 `account_snapshot_last` 派生：
   - 代码：`zservices/accounting/seat_ledger_service.py`
@@ -88,7 +88,7 @@
   - `runtime_data/paper_trading_last.json`
   - `runtime_data/paper_trading_history/`
 - 为什么必须清理：
-  - 这些文件共同定义"当前纸面钱包和持仓长什么样"。
+  - `account_epoch + account_events -> account_snapshot -> seat_ledger` 定义当前正式纸面钱包和持仓；paper 文件是与该纪元绑定的执行/回放监控产物，重置时需一并隔离，避免旧纪元报告被误读。
   - 不清理它们，就算写了新 `epoch`，也可能继续读到旧 lot、旧席位归属、旧纸面快照。
 
 - **4.2 自动 reset 不再处理：research / replay 大目录**
@@ -204,7 +204,7 @@
     - 证据清理是否要做、何时做，可以单独判断，不再和账户重置绑死。
 
 - **步骤 7：播种新纪元首日账户**
-  - 推荐先写一份"空仓 + 200000 现金"的种子 `paper_trading_last.json`
+  - 只在 reset 当日写一份带 `purpose=formal_account_epoch_initial_state` 的"空仓 + 200000 现金"种子 `paper_trading_last.json`；它是冷启动输入，不代表后续日期可持续沿用的正式账户。
   - 再派生：
     - `account_snapshot_last.json`
     - `seat_ledger_last.json`
@@ -228,7 +228,7 @@
 - **步骤 9：重新启动正式链**
   - 首批正式计划写出后，再恢复周期性主链
   - scheduler 启动补洞应只补 `account_epoch.reset_at` 当日及之后的缺口；早于 reset_at 的旧纪元缺口应跳过，不应再尝试生成旧正式计划。
-  - 再确认自动刷新：
+  - 再确认正式成交入账和派生快照刷新，并把 paper 报告仅作为执行监控核对：
     - `paper_trading_last.json`
     - `account_snapshot_last.json`
     - `seat_ledger_last.json`
