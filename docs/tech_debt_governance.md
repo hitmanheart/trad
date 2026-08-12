@@ -5205,10 +5205,10 @@
 - 我们想做什么
   - 在不改变纸面账户 reset 归档目标、删除安全检查、新 epoch 写入、空仓 seed、account config 生成、非账户证据清理或 scheduler reset 消费语义的前提下，收窄 reset 服务的 manifest / seed / archive payload 类型边界。
 - 治理内容
-  - 新增本文件局部 `JsonDict`，将 `_safe_read_json_dict()`、`_copy_to_archive()`、`_build_seed_paper_trading_payload()`、`_archive_targets()`、`execute_trading_account_reset()`、`execute_non_account_artifact_cleanup()` 的返回从显式 `dict[str, Any]` 收敛为 JSON-like 固定容器。
+  - 历史改动曾将 reset 服务内部函数和当时存在的非账户 cleanup 函数返回值收敛为 JSON-like 固定容器；后者已在正式执行迁移收口时退役，当前唯一正式入口为 `execute_trading_account_reset()`。
   - 将 `_write_json()` 入参从可变 `dict[str, Any]` 收敛为只读 `Mapping[str, object]`。
   - 新增 `_dict_or_empty()`，将 postcheck 中 `positions_count` 与 `seat_summary` 的动态读取改为先收窄再读取。
-  - 没有改 `_CORE_RESET_ARCHIVE_TARGETS` / `_NON_ACCOUNT_ARTIFACT_TARGETS`、`_remove_path()` 安全检查、archive 路径、epoch payload 字段、seed paper trading 字段、account config 写盘或 cleanup manifest 字段。
+  - 当时未改变归档目标和 reset 语义；当前归档目标及 manifest 契约以 `trading_account_reset_service.py` 与 `docs/howto/trading_account_reset.md` 为准。
 - 验证结果
   - Docker/app：`trading_account_reset_service.py` targeted `ruff` 通过。
   - Docker/app：`trading_account_reset_service.py` targeted `mypy` 通过。

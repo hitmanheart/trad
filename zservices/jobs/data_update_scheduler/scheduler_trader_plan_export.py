@@ -57,6 +57,12 @@ JsonRows = list[JsonDict]
 DistributionTTrackUsageBoundary = Literal["research_only", "formal_candidate", "formal_active"]
 
 
+def _is_formal_plan_output_root(output_root: object) -> bool:
+    requested_root = Path(str(output_root or "reports/trader_plans"))
+    formal_root = Path("reports") / "trader_plans"
+    return requested_root.resolve(strict=False) == formal_root.resolve(strict=False)
+
+
 class _LoggerLike(Protocol):
     def info(self, msg: str, *args: object, **kwargs: object) -> object: ...
 
@@ -126,6 +132,28 @@ def _resolve_account_epoch_reset_day() -> date | None:
         return date.fromisoformat(str(reset_day)) if reset_day else None
     except (ImportError, OSError, TypeError, ValueError, json.JSONDecodeError):
         return None
+
+
+def _is_valid_reset_seed_account_config(
+    *, metadata: Mapping[str, object], account_config: Mapping[str, object], as_of_date: str
+) -> bool:
+    if not bool(metadata.get("trading_account_reset_initial_export")):
+        return False
+    if str(metadata.get("account_config_source") or "") != "trading_account_reset_seed":
+        return False
+    request_id = str(metadata.get("request_id") or "").strip()
+    reset_at = str(metadata.get("account_epoch_reset_at") or "").strip()
+    if not request_id or reset_at != str(as_of_date) or str(account_config.get("as_of_date") or "") != reset_at:
+        return False
+    try:
+        epoch = json.loads((Path("runtime_data") / "accounting" / "account_epoch.json").read_text(encoding="utf-8"))
+    except (OSError, TypeError, ValueError, json.JSONDecodeError):
+        return False
+    return bool(
+        isinstance(epoch, dict)
+        and str(epoch.get("reset_at") or "") == reset_at
+        and str(epoch.get("request_id") or "") == request_id
+    )
 
 
 def _resolve_trade_executability_snapshot_gate_required_keys(
@@ -1722,7 +1750,7 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                 raise
 
         # Now create output dir based on the final effective as_of_date.
-        output_root = task.metadata.get("plan_output_root", "./trader_plans")
+        output_root = task.metadata.get("plan_output_root") or "reports/trader_plans"
         plan_dir = os.path.join(str(output_root), str(as_of_date))
         os.makedirs(plan_dir, exist_ok=True)
 
@@ -1734,11 +1762,20 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
             excluded_symbols = []
 
-        # Execute exactly one prior-day final plan before building today's account input.
-        # This is the only production path allowed to turn canonical orders into ledger fills.
-        from zservices.trading.formal_daily_execution_service import execute_formal_plan_for_date
+        # Only the canonical formal plan root may advance the formal account.
+        # Research/custom exports share this handler but must remain ledger-isolated.
+        requested_root = Path(str(output_root))
+        if _is_formal_plan_output_root(output_root):
+            from zservices.trading.formal_daily_execution_service import execute_formal_plan_for_date
 
-        formal_execution = execute_formal_plan_for_date(execution_date=str(as_of_date))
+            formal_execution = execute_formal_plan_for_date(execution_date=str(as_of_date))
+        else:
+            formal_execution = {
+                "status": "skipped",
+                "reason": "non_formal_plan_output_root",
+                "execution_date": str(as_of_date),
+                "plan_output_root": requested_root.as_posix(),
+            }
         task.metadata["formal_daily_execution"] = {
             key: value
             for key, value in formal_execution.items()
@@ -1748,10 +1785,21 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
         # Account snapshot (SSOT) -> account_config (optional).
         # If UI/operator did not provide account_config in task metadata, try to
         # derive it from the local ledger (manual fill receipts + deposits/withdraws).
-        account_config = task.metadata.get("account_config")
-        if not isinstance(account_config, dict):
+        supplied_account_config = task.metadata.get("account_config")
+        account_config = dict(supplied_account_config) if isinstance(supplied_account_config, dict) else None
+        is_formal_root = _is_formal_plan_output_root(output_root)
+        reset_seed_allowed = bool(
+            is_formal_root
+            and isinstance(account_config, dict)
+            and _is_valid_reset_seed_account_config(
+                metadata=task.metadata,
+                account_config=account_config,
+                as_of_date=str(as_of_date),
+            )
+        )
+        if is_formal_root and not reset_seed_allowed:
             account_config = None
-        if account_config is None:
+        if is_formal_root and account_config is None:
             try:
                 from zservices.accounting.account_snapshot_service import (
                     get_account_snapshot_service,
@@ -1777,14 +1825,28 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                     exc,
                     exc_info=True,
                 )
+        elif reset_seed_allowed:
+            task.metadata["account_config_resolution"] = {
+                "source": "validated_trading_account_reset_seed",
+                "as_of_date": str(as_of_date),
+            }
+        elif not is_formal_root and account_config is not None:
+            task.metadata["account_config_resolution"] = {
+                "source": "explicit_isolated_research_account_config",
+                "as_of_date": str(as_of_date),
+            }
         # Formal sizing must consume the account snapshot derived from the event ledger.
         # The paper replay report is monitoring/execution evidence, not a fallback wallet.
         # This prevents silent default sizing (e.g., 100000) that would mislead the operator.
         if account_config is None:
             raise RuntimeError(
                 f"account_config_missing: as_of_date={as_of_date}; "
-                "formal_account_snapshot unavailable (check runtime_data/accounting/account_snapshot_last.json; "
-                "paper_trading_last is reset-seed/monitoring-only)"
+                + (
+                    "formal_account_snapshot unavailable (check runtime_data/accounting/account_snapshot_last.json; "
+                    "paper_trading_last is reset-seed/monitoring-only)"
+                    if is_formal_root
+                    else "custom/research export requires explicit isolated account_config"
+                )
             )
 
         if _resolve_accounting_health_gate_enabled(task.metadata):
@@ -1917,7 +1979,6 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                     horizon=260,
                     retention_days=90,
                     write=True,
-                    allow_account_ledger_write=False,
                 )
             if skip_paper_refresh_for_reset_seed:
                 task.metadata["paper_trading_refresh_skipped"] = {

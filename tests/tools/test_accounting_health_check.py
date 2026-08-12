@@ -35,10 +35,10 @@ def test_accounting_health_report_passes_for_consistent_epoch_snapshot(tmp_path:
             "status": "ok",
             "as_of_date": "2026-01-02",
             "cash": 150000.0,
-            "current_portfolio_value": 200000.0,
-            "seat_cash_by_id": {
-                trader_type: 45000.0 for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
-            },
+                "current_portfolio_value": 200000.0,
+                "seat_cash_by_id": {
+                    trader_type: 37500.0 for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+                },
             "positions": {"AAA": {"shares": 100.0}},
             "evidence": {
                 "prices_used": {"AAA": 500.0},

@@ -140,7 +140,7 @@
     - 共用约束：`LGBM` 训练/推理、`RL observation`、后续 compare 诊断必须优先消费这份正式派生层，禁止各端临时各算一套
 - 正式账户快照（`account_events.jsonl -> account_snapshot_last.json -> seat_ledger_last.json`）语义补充
   - `account_events.jsonl` 是正式成交/出入金的唯一可回放事实；`account_snapshot_last.json` 与 `seat_ledger_last.json` 是由它派生的正式账户读板。`TRADER_PLAN_EXPORT` 和交易计划页面的当前现金、持仓只认这条正式链。
-  - `paper_trading_last.json` 是正式计划的 T+1 纸面执行/监控报告，同时也可供研究诊断读取；它自己的回放末态不是当前正式账户快照。只有 official team current formal 受控执行产生的成功 `fill`，显式写入 `account_events.jsonl` 后才成为正式成交；研究/compare、信号、目标仓位、拒单均不得入账。
+  - `paper_trading_last.json` 是正式计划的 T+1 纸面执行/监控报告，同时也可供研究诊断读取；它自己的回放末态不是当前正式账户快照。只有正式单日执行入口依据 official team current final 计划和前日正式账户产生的成功 `fill`，写入 `account_events.jsonl` 后才成为正式成交；paper/research/compare、信号、目标仓位、拒单均不得入账。
   - `TRADER_PLAN_EXPORT` 读取 `account_config` 时，优先消费目标日同日正式账户快照；若同日快照尚未形成，只允许在"最近正式账户快照之后到目标日之间没有新的正式账户事件"前提下，沿用最近一份正式账户快照到目标日，并显式留下 `carry_forward_from_latest_account_snapshot` 留痕。
   - 禁止因为同日快照缺失就静默回退默认资金值；也禁止把 `account_epoch` 的首日 seed 无限期沿用到后续日期。
   - 人话：如果这几天账户根本没发生新成交/出入金，正式计划可以继续用最近那份正式账户事实；但不能凭空造一份新钱包，更不能一直拿 reset 种子冒充真实账户。

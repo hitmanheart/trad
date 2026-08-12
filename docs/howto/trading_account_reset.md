@@ -104,21 +104,18 @@
     - 这些目录通常体积大、文件多，是 reset 变慢的主要来源。
     - 如果后续确实要清理它们，建议单独走"研究资产整理/退役"动作，不要绑在正式账户重置里。
 
-- **4.3 非账户核心证据：改走单独清理动作**
-  - 以下文件/目录不再绑在正式 `TRADING_ACCOUNT_RESET` 里，而是改由单独清理动作处理：
+- **4.3 账户相关 current readout：随同一次正式 reset 归档**
+  - 以下活动区 latest 与旧账户或旧正式计划直接绑定，由同一次 `TRADING_ACCOUNT_RESET` 归档并移出活动路径：
   - `runtime_data/trading_plan_offline_eval_last.json`
-  - `runtime_data/trading_plan_offline_eval_history/`
-  - `runtime_data/promotion_evidence_last.json`
-  - `runtime_data/profit_path_diagnostics_last.json`
-  - `runtime_data/profit_path_diagnostics_scene_last/`
-  - `runtime_data/paper_trading_feedback_last.json`
-  - `runtime_data/review/` 下依赖旧账户/旧计划的读板产物
-  - `runtime_data/context_hub/`
-- 当前代码里的单独清理入口：
-  - `zservices.accounting.trading_account_reset_service.execute_non_account_artifact_cleanup(...)`
+  - `runtime_data/trading_plan_brief_last.json`
+  - `runtime_data/weekly_governance_review_last.json`
 - 人话：
-  - 这些不是"钱包本体"，而是从旧钱包和旧计划推出来的辅助证据。
-  - 它们应该能单独下线，不该让正式账户 reset 顺手搬走。
+  - 这些文件不是钱包本体，但页面会直接读取；若晚于账户 reset 才清理，会出现新钱包配旧摘要的中间状态。
+  - 归档三个小型 latest 不需要第二个清理服务，正式 reset 一次完成更简单，也更容易验证和回滚。
+  - 若归档后的 epoch 播种或账户快照派生失败，服务必须从本次归档自动恢复旧活动资产并写失败 manifest；若回滚本身失败，任务必须 fail-closed 并同时报告原始错误和回滚错误。
+  - 只清理活动区 `*_last.json`，不清理 history；history 被 RL、仓位后验和治理工具消费，保留它才能保证研究可复现。
+  - 下一次正式计划或评估成功生成后，生产者再写入新 epoch 对应的 latest。
+  - `review/`、`context_hub/`、`production_aligned_replay*`、模型 registry、`training_runs/` 和 `models/` 不在账户 reset 的标准清理范围内。
 
 - **4.4 不要动：模型与正式版本登记**
   - `runtime_data/trader_rl_incumbent_registry.json`
@@ -178,32 +175,19 @@
     - `runtime_data/accounting/`
     - `runtime_data/paper_trading_last.json`
     - `runtime_data/paper_trading_history/`
+    - `runtime_data/trading_plan_offline_eval_last.json`
+    - `runtime_data/trading_plan_brief_last.json`
+    - `runtime_data/weekly_governance_review_last.json`
   - 自动 reset 不再清理：
     - `runtime_data/production_aligned_replay_history/`
     - `runtime_data/production_aligned_replay_last__<channel>.json`
     - `runtime_data/production_aligned_replay_history__<channel>/`
     - `runtime_data/production_aligned_replay_generated_plans/`
     - 其他实验型 replay 计划根
-    - `runtime_data/review/`
-    - `runtime_data/context_hub/`
-    - `runtime_data/trading_plan_offline_eval_last.json`
-    - `runtime_data/trading_plan_offline_eval_history/`
-    - `runtime_data/promotion_evidence_last.json`
-    - `runtime_data/profit_path_diagnostics_last.json`
-    - `runtime_data/profit_path_diagnostics_scene_last/`
-    - `runtime_data/paper_trading_feedback_last.json`
   - 原因：
-    - 这些内容要么文件量大，要么只是派生证据，不属于"正式钱包重建"本身；绑在一起会拖慢 reset，也会放大误删面。
+    - replay、history 和研究目录文件量大且有独立消费者，不属于正式钱包重建；三个 current readout 很小且会被页面直接读取，必须随 reset 原子下线。
 
-- **步骤 6：需要时再跑"非账户证据清理"**
-  - 如果你确认旧纪元的 `review / context_hub / offline_eval` 证据也该下线，再单独执行一次非账户证据清理动作。
-  - 当前服务入口：
-    - `execute_non_account_artifact_cleanup(reason=..., request_id=...)`
-  - 这样做的好处：
-    - 正式 reset 先快速把新钱包立起来；
-    - 证据清理是否要做、何时做，可以单独判断，不再和账户重置绑死。
-
-- **步骤 7：播种新纪元首日账户**
+- **步骤 6：播种新纪元首日账户**
   - 只在 reset 当日写一份带 `purpose=formal_account_epoch_initial_state` 的"空仓 + 200000 现金"种子 `paper_trading_last.json`；它是冷启动输入，不代表后续日期可持续沿用的正式账户。
   - 再派生：
     - `account_snapshot_last.json`
@@ -213,7 +197,7 @@
   - 人话：
     - 先把新钱包和空仓事实立住，再开始生第一天正式计划。
 
-- **步骤 8：导出首批正式计划或明确等待真实快照**
+- **步骤 7：导出首批正式计划或明确等待真实快照**
   - 当 `reports/trader_plans/` 已被清空时，第一次正式 `trader_plan_export` 不应完全依赖默认主链自动推导账户。
   - 原因：
     - 默认导出链会尝试先基于 `reports/trader_plans` 刷 `paper_trading_last`；如果计划根目录还是空的，可能先卡在 `account_config_missing`

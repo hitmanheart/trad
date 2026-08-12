@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from hypothesis import given, strategies as st
+from hypothesis import HealthCheck, given, settings, strategies as st
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
 from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
@@ -17,7 +17,6 @@ from zservices.accounting.account_snapshot_service import (
     _build_seat_holdings_from_events,
     _events_in_time_order,
 )
-from zservices.trading.trading_plan_offline_evaluation_service import _append_paper_trade_fills_to_account_ledger
 
 
 def _require_object(value: object) -> dict[str, object]:
@@ -76,6 +75,7 @@ def test_non_named_seat_same_time_events_preserve_ledger_append_order() -> None:
     prior_price_cents=st.integers(min_value=100, max_value=20_000),
     today_price_cents=st.integers(min_value=100, max_value=20_000),
 )
+@settings(suppress_health_check=[HealthCheck.too_slow])
 def test_seat_holdings_preserve_t1_lot_partition(
     prior_lots: int,
     today_lots: int,
@@ -143,6 +143,7 @@ def test_seat_holdings_preserve_t1_lot_partition(
     buy_fee_cents=st.integers(min_value=0, max_value=10_000),
     sell_fee_cents=st.integers(min_value=0, max_value=10_000),
 )
+@settings(suppress_health_check=[HealthCheck.too_slow])
 def test_seat_cash_round_trip_loses_only_declared_fees(
     starting_cash: int,
     quantity: int,
@@ -845,31 +846,28 @@ def test_non_seed_paper_trading_snapshot_does_not_build_formal_account_config(
     )
 
     ledger_paths = AccountLedgerPaths(base_dir=accounting_dir)
-    ingest = _append_paper_trade_fills_to_account_ledger(
-        trade_history=[
-            {
-                "asset_id": "AAA",
-                "executed_quantity": 100.0,
-                "executed_price": 10.0,
-                "execution_time": "2025-01-02T09:30:00",
-                "fees": 0.12,
-                "action": "buy",
-            }
-        ],
-        owner_snapshots_by_date={
-            "2025-01-02": {
-                "AAA": {
-                    "owner_trader": "stable",
-                    "seat_id": "stable",
-                    "policy_scope": "seat",
-                }
-            }
-        },
-        trader_type="default",
-        epoch={"epoch_id": "epoch_paper_1"},
-        ledger_paths=ledger_paths,
+    AccountLedger(paths=ledger_paths).append_event(
+        {
+            "event_id": "formal-fill-1",
+            "event_time": "2025-01-02T09:30:00+08:00",
+            "type": "fill",
+            "payload": {
+                "symbol": "AAA",
+                "side": "buy",
+                "quantity": 100.0,
+                "price": 10.0,
+                "fees_total": 0.12,
+                "owner_trader": "stable",
+                "seat_id": "stable",
+                    "source_scope": "official_team_plan",
+                    "source_epoch_id": "epoch_paper_1",
+                    "source_plan_date": "2025-01-01",
+                    "source_execution_date": "2025-01-02",
+                    "source_plan_path": "reports/trader_plans/2025-01-01/trading_plan_final.json",
+                    "source_plan_sha256": "paper-isolation-fixture-hash",
+                },
+        }
     )
-    assert ingest["appended"] == 1
 
     svc = AccountSnapshotService(
         ledger_paths=ledger_paths,
@@ -994,6 +992,13 @@ def test_build_account_config_from_epoch_initial_account_state(
     snap_last = json.loads((accounting_dir / "account_snapshot_last.json").read_text(encoding="utf-8"))
     assert snap_last["status"] == "ok"
     assert snap_last["evidence"]["paper_trading_status"] == "ok"
+    epoch_seed = snap_last["evidence"]["account_epoch_initial_capital_seed"]
+    assert epoch_seed == {
+        "source": "ssot(runtime_data/accounting/account_epoch.json)",
+        "epoch_id": "trading_reset_demo",
+        "reset_at": "2026-04-17",
+        "initial_capital": 200000.0,
+    }
     assert snap_last["seat_cash_by_id"] == {
         "stable": 50000.0,
         "trend": 50000.0,
@@ -1532,7 +1537,7 @@ def test_account_config_repairs_rebuild_that_loses_formal_seat_cash_from_latest_
     assert carry["source_as_of_date"] == "2026-04-18"
 
 
-def test_account_config_rebalances_negative_formal_seat_cash_when_total_cash_is_still_positive(
+def test_account_config_fails_closed_when_formal_seat_cash_is_negative(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -1639,21 +1644,10 @@ def test_account_config_rebalances_negative_formal_seat_cash_when_total_cash_is_
     )
     account_config = svc.try_build_account_config(as_of_date="2026-06-24")
 
-    assert isinstance(account_config, dict)
+    assert account_config is None
     snap_last = json.loads((accounting_dir / "account_snapshot_last.json").read_text(encoding="utf-8"))
-    seat_cash_by_id = snap_last["seat_cash_by_id"]
-    assert float(seat_cash_by_id["stable"]) == pytest.approx(0.0)
-    assert all(float(seat_cash_by_id[seat_id]) >= -1e-9 for seat_id in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
-    assert float(
-        sum(
-            float(seat_cash_by_id[seat_id])
-            for seat_id in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
-        )
-    ) == pytest.approx(float(snap_last["cash"]))
-    rebalance = snap_last["evidence"]["formal_seat_cash_rebalanced"]
-    assert rebalance["mode"] == "non_negative_formal_seat_cash_rebalance_v1"
-    assert rebalance["negative_seat_ids"] == ["stable"]
-    assert float(rebalance["deficit_total"]) == pytest.approx(46228.7661)
+    assert snap_last["status"] == "no_data"
+    assert "formal_seat_cash_negative:stable" in snap_last["reasons"]
 
 
 def test_pre_reset_snapshot_request_does_not_overwrite_newer_snapshot_last(

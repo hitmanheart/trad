@@ -45,9 +45,14 @@ class _Scheduler:
         self.task_queues: dict[TaskPriority, deque[DataUpdateTask]] = {
             TaskPriority.LOW: deque([task])
         }
-        self.config = SimpleNamespace(max_concurrent_tasks=1)
+        self.config = SimpleNamespace(max_concurrent_tasks=1, enable_retry=False)
         self.running_tasks: dict[str, DataUpdateTask] = {}
         self.completed_tasks: dict[str, DataUpdateTask] = {}
+        self.task_callbacks: dict[str, list[object]] = {
+            "on_task_start": [],
+            "on_task_complete": [],
+            "on_task_fail": [],
+        }
         self.logger = _Logger()
         self.persisted = 0
         self._task_handlers: dict[DataUpdateTaskType, object] = {}
@@ -193,3 +198,40 @@ def test_execute_task_does_not_mark_late_timeout_result_completed(
     assert task.status == TaskStatus.FAILED
     assert scheduler.completed_tasks == {}
     assert scheduler.persisted == 0
+
+
+def test_formal_history_reconciliation_failure_is_persisted_and_alerted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    alerts: list[dict[str, object]] = []
+    monkeypatch.setattr(runner, "write_alert_fact", lambda **kwargs: alerts.append(dict(kwargs)))
+    monkeypatch.setattr(runner, "run_data_update_task_preflight", lambda **_kwargs: None)
+    task = DataUpdateTask(
+        task_id="formal-plan-history-blocked",
+        task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
+        priority=TaskPriority.HIGH,
+        max_retries=0,
+    )
+    scheduler = _Scheduler(task)
+    scheduler.task_queues[TaskPriority.LOW].clear()
+
+    def _blocked_handler(_task: DataUpdateTask, _context: object) -> None:
+        raise RuntimeError(
+            "formal_daily_execution_history_reconciliation_required:"
+            "legacy_official_fill_count=3"
+        )
+
+    scheduler._task_handlers = {DataUpdateTaskType.TRADER_PLAN_EXPORT: _blocked_handler}
+
+    execute_task(_runner_host(scheduler), task)
+
+    assert task.status == TaskStatus.FAILED
+    assert "formal_daily_execution_history_reconciliation_required" in str(task.error_message or "")
+    assert scheduler.completed_tasks[task.task_id] is task
+    assert scheduler.persisted == 1
+    assert alerts and alerts[0]["dedupe_key"] == f"scheduler_task_failed:{task.task_id}"
+    evidence = alerts[0]["evidence"]
+    assert _is_json_dict(evidence)
+    assert "formal_daily_execution_history_reconciliation_required" in str(
+        evidence.get("error_message") or ""
+    )

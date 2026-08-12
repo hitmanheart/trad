@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -403,23 +404,22 @@ def _history_replay_consistency(
         )
         if position_differences:
             difference["position_shares"] = position_differences
-        if is_pre_event_seed_day:
-            seat_cash_differences = _float_map_differences(
-                {
-                    str(seat_id): _to_float(value)
-                    for seat_id, value in _as_json_object(
-                        historical.get("seat_cash_by_id")
-                    ).items()
-                },
-                {
-                    str(seat_id): _to_float(value)
-                    for seat_id, value in _as_json_object(
-                        replayed.get("seat_cash_by_id")
-                    ).items()
-                },
-            )
-            if seat_cash_differences:
-                difference["seat_cash_by_id"] = seat_cash_differences
+        seat_cash_differences = _float_map_differences(
+            {
+                str(seat_id): _to_float(value)
+                for seat_id, value in _as_json_object(
+                    historical.get("seat_cash_by_id")
+                ).items()
+            },
+            {
+                str(seat_id): _to_float(value)
+                for seat_id, value in _as_json_object(
+                    replayed.get("seat_cash_by_id")
+                ).items()
+            },
+        )
+        if seat_cash_differences:
+            difference["seat_cash_by_id"] = seat_cash_differences
         seat_history_path = seat_paths.history_path(as_of_date=as_of_date)
         historical_seat = _read_json(seat_history_path)
         expected_seat = seat_service.build_from_snapshot(
@@ -480,6 +480,12 @@ def build_accounting_health_report(root: Path) -> JsonObject:
         int(count) - 1 for count in Counter(event_id for event_id in event_ids if event_id).values() if count > 1
     )
     snapshot_seat_cash_by_id = _as_json_object(snapshot.get("seat_cash_by_id"))
+    formal_seat_cash_total = sum(
+        _to_float(snapshot_seat_cash_by_id.get(str(seat_id)))
+        for seat_id in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+        if str(seat_id) in snapshot_seat_cash_by_id
+    )
+    legacy_unassigned_cash = _to_float(snapshot_seat_cash_by_id.get("legacy_unassigned"))
     negative_formal_seat_cash_streaks = _formal_seat_negative_cash_streaks(
         accounting_dir=accounting_dir,
         latest_snapshot=snapshot,
@@ -514,6 +520,13 @@ def build_accounting_health_report(root: Path) -> JsonObject:
 
     if cash < -TOLERANCE:
         failures.append("cash_negative")
+
+    numeric_values = [cash, total_value, *snapshot_seat_cash_by_id.values()]
+    if any(not math.isfinite(_to_float(value)) for value in numeric_values):
+        failures.append("account_numeric_non_finite")
+
+    if snapshot_seat_cash_by_id and abs(formal_seat_cash_total + legacy_unassigned_cash - cash) > TOLERANCE:
+        failures.append("formal_seat_cash_total_mismatch")
 
     if total_value < -TOLERANCE:
         failures.append("current_portfolio_value_negative")
@@ -595,6 +608,8 @@ def build_accounting_health_report(root: Path) -> JsonObject:
             "seat_ledger_seat_count": len(seats),
             "seat_ledger_formal_missing_count": len(missing_formal_seats),
             "account_snapshot_has_seat_cash_by_id": isinstance(snapshot.get("seat_cash_by_id"), dict),
+            "formal_seat_cash_total": formal_seat_cash_total,
+            "legacy_unassigned_cash": legacy_unassigned_cash,
             "formal_seat_negative_cash_count": len(currently_negative_formal_seats),
             "formal_seat_persistently_negative_cash_count": len(persistently_negative_formal_seats),
             "history_replay_checked_date_count": int(

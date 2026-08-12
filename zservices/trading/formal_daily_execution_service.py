@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections.abc import Mapping
 from datetime import date, timedelta
 from pathlib import Path
 
+from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
 from zservices.accounting.account_ledger import AccountLedger
 from zservices.accounting.account_snapshot_service import (
     AccountSnapshotPaths,
@@ -46,6 +48,50 @@ def _float_or_zero(value: object) -> float:
         return 0.0
 
 
+def _validate_formal_orders(*, plan: Mapping[str, object], plan_date: str) -> JsonRows:
+    metadata = _dict_or_empty(plan.get("plan_metadata"))
+    if str(metadata.get("as_of_date") or "") != plan_date:
+        raise ValueError(f"formal_daily_execution_plan_date_mismatch:{plan_date}")
+    trading_plan = _dict_or_empty(plan.get("trading_plan"))
+    orders_raw = trading_plan.get("orders")
+    if not isinstance(orders_raw, list):
+        raise ValueError(f"formal_daily_execution_orders_missing:{plan_date}")
+    formal_seats = {str(item) for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES}
+    orders: JsonRows = []
+    for index, raw in enumerate(orders_raw):
+        if not isinstance(raw, dict):
+            raise ValueError(f"formal_daily_execution_order_not_object:{plan_date}:{index}")
+        row = dict(raw)
+        symbol = str(row.get("symbol") or row.get("asset_id") or "").strip()
+        side = str(row.get("action") or row.get("side") or "").strip().lower()
+        owner = str(row.get("owner_trader") or "").strip()
+        seat_id = str(row.get("seat_id") or "").strip()
+        try:
+            quantity = float(row.get("quantity"))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"formal_daily_execution_order_quantity_invalid:{plan_date}:{index}") from exc
+        if not symbol or side not in {"buy", "sell"}:
+            raise ValueError(f"formal_daily_execution_order_identity_invalid:{plan_date}:{index}")
+        if not math.isfinite(quantity) or quantity <= 0.0:
+            raise ValueError(f"formal_daily_execution_order_quantity_invalid:{plan_date}:{index}")
+        if side == "buy" and abs(quantity / 100.0 - round(quantity / 100.0)) > 1e-9:
+            raise ValueError(f"formal_daily_execution_buy_lot_invalid:{plan_date}:{index}")
+        if owner not in formal_seats or seat_id not in formal_seats or owner != seat_id:
+            raise ValueError(f"formal_daily_execution_order_seat_invalid:{plan_date}:{index}")
+        if row.get("price") is not None:
+            try:
+                planned_price = float(row.get("price"))
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f"formal_daily_execution_order_price_invalid:{plan_date}:{index}") from exc
+            if not math.isfinite(planned_price) or planned_price <= 0.0:
+                raise ValueError(f"formal_daily_execution_order_price_invalid:{plan_date}:{index}")
+        row["symbol"] = symbol
+        row["side"] = side
+        row["quantity"] = quantity
+        orders.append(row)
+    return orders
+
+
 def _resolve_previous_trading_day(execution_date: str) -> str:
     execution_day = date.fromisoformat(str(execution_date))
     start = (execution_day - timedelta(days=20)).isoformat()
@@ -66,7 +112,7 @@ def _resolve_cost_model(plan: Mapping[str, object]) -> tuple[float, float]:
     if cost_model:
         commission = _float_or_zero(cost_model.get("commission"))
         slippage = _float_or_zero(cost_model.get("slippage"))
-        if commission >= 0.0 and slippage >= 0.0:
+        if math.isfinite(commission) and math.isfinite(slippage) and commission >= 0.0 and slippage >= 0.0:
             return commission, slippage
     from config.unified_config_v2 import get_backtest_config
 
@@ -93,12 +139,73 @@ def _assert_ledger_ready_for_incremental_execution(*, ledger: AccountLedger) -> 
         )
 
 
+def _assert_plan_identity_is_unchanged(
+    *,
+    ledger: AccountLedger,
+    epoch_id: str,
+    plan_date: str,
+    execution_date: str,
+    plan_sha256: str,
+) -> None:
+    """Reject a rewritten plan even when its changed hash would create new IDs."""
+    hashes: set[str] = set()
+    for event in ledger.load_events():
+        payload = _dict_or_empty(event.get("payload"))
+        if str(payload.get("source_scope") or "") != "official_team_plan":
+            continue
+        if (
+            str(payload.get("source_epoch_id") or "") == epoch_id
+            and str(payload.get("source_plan_date") or "") == plan_date
+            and str(payload.get("source_execution_date") or "") == execution_date
+        ):
+            value = str(payload.get("source_plan_sha256") or "").strip()
+            if value:
+                hashes.add(value)
+    if hashes and hashes != {plan_sha256}:
+        raise RuntimeError(
+            "formal_daily_execution_plan_hash_conflict:"
+            f"epoch={epoch_id}:plan_date={plan_date}:execution_date={execution_date}"
+        )
+
+
+def _assert_no_earlier_unexecuted_formal_plan(
+    *, ledger: AccountLedger, epoch_id: str, reset_at: str, current_plan_date: str
+) -> None:
+    completed_plan_dates = {
+        str(payload.get("source_plan_date") or "")
+        for event in ledger.load_events()
+        if isinstance((payload := event.get("payload")), dict)
+        and str(payload.get("source_scope") or "") == "official_team_plan"
+        and str(payload.get("source_epoch_id") or "") == epoch_id
+    }
+    plan_root = Path("reports") / "trader_plans"
+    missing: list[str] = []
+    if plan_root.exists():
+        for plan_dir in sorted(path for path in plan_root.iterdir() if path.is_dir()):
+            candidate_date = plan_dir.name
+            if not (reset_at <= candidate_date < current_plan_date):
+                continue
+            if resolve_current_formal_team_plan_path(plan_dir) is not None and candidate_date not in completed_plan_dates:
+                missing.append(candidate_date)
+    if missing:
+        raise RuntimeError("formal_daily_execution_earlier_slot_missing:" + ",".join(missing))
+
+
 def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
     """Execute exactly one prior-day final plan against the prior formal snapshot.
 
     The function is fail-closed. It never reads paper/research account state and
     refuses cutover while legacy official fills have not been reconciled.
     """
+    epoch = _load_epoch()
+    reset_at = str(epoch.get("reset_at") or "")[:10]
+    if reset_at and str(execution_date) <= reset_at:
+        return {
+            "status": "skipped",
+            "reason": "execution_date_not_after_account_epoch",
+            "execution_date": str(execution_date),
+            "account_epoch_reset_at": reset_at,
+        }
     plan_date = _resolve_previous_trading_day(str(execution_date))
     snapshot_paths = AccountSnapshotPaths.default()
     if snapshot_paths.snapshot_last_path.exists():
@@ -112,8 +219,6 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
                 "execution_date": str(execution_date),
                 "latest_account_date": latest_date,
             }
-    epoch = _load_epoch()
-    reset_at = str(epoch.get("reset_at") or "")[:10]
     if reset_at and plan_date < reset_at:
         return {
             "status": "skipped",
@@ -129,11 +234,7 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
     plan_bytes = plan_path.read_bytes()
     plan_sha256 = hashlib.sha256(plan_bytes).hexdigest()
     plan = _read_json(plan_path)
-    trading_plan = _dict_or_empty(plan.get("trading_plan"))
-    orders_raw = trading_plan.get("orders")
-    if not isinstance(orders_raw, list):
-        raise ValueError(f"formal_daily_execution_orders_missing:{plan_date}")
-    orders: JsonRows = [dict(row) for row in orders_raw if isinstance(row, dict)]
+    orders = _validate_formal_orders(plan=plan, plan_date=plan_date)
 
     prior_snapshot_path = snapshot_paths.snapshot_history_path(as_of_date=plan_date)
     prior_snapshot = _read_json(prior_snapshot_path)
@@ -144,6 +245,15 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
 
     ledger = AccountLedger()
     _assert_ledger_ready_for_incremental_execution(ledger=ledger)
+    epoch_id = str(epoch.get("epoch_id") or "")
+    if not epoch_id:
+        raise RuntimeError("formal_daily_execution_epoch_id_missing")
+    _assert_no_earlier_unexecuted_formal_plan(
+        ledger=ledger,
+        epoch_id=epoch_id,
+        reset_at=reset_at,
+        current_plan_date=plan_date,
+    )
     commission, slippage = _resolve_cost_model(plan)
     execution = execute_named_seat_orders_at_open(
         prior_snapshot=prior_snapshot,
@@ -155,16 +265,21 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
     )
     fills = [dict(row) for row in execution.get("fills", []) if isinstance(row, dict)]
     order_results = [dict(row) for row in execution.get("orders", []) if isinstance(row, dict)]
-    epoch_id = str(epoch.get("epoch_id") or "")
-    if not epoch_id:
-        raise RuntimeError("formal_daily_execution_epoch_id_missing")
+    _assert_plan_identity_is_unchanged(
+        ledger=ledger,
+        epoch_id=epoch_id,
+        plan_date=plan_date,
+        execution_date=str(execution_date),
+        plan_sha256=plan_sha256,
+    )
 
+    ledger_events: list[JsonDict] = []
     for index, fill in enumerate(fills):
         stable_identity = "|".join(
             [epoch_id, plan_date, str(execution_date), plan_sha256, str(fill.get("event_id") or index)]
         )
         event_id = "formal_daily_fill:" + hashlib.sha256(stable_identity.encode()).hexdigest()[:32]
-        ledger.append_event(
+        ledger_events.append(
             {
                 "event_id": event_id,
                 "event_time": f"{execution_date}T09:30:00+08:00",
@@ -190,6 +305,34 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
             }
         )
 
+    receipt_identity = "|".join([epoch_id, plan_date, str(execution_date)])
+    receipt_event_id = "formal_daily_execution_receipt:" + hashlib.sha256(
+        receipt_identity.encode()
+    ).hexdigest()[:32]
+    rejected_count = sum(
+        1 for row in order_results if str(row.get("status") or "").upper() == "REJECTED"
+    )
+    ledger_events.append(
+        {
+            "event_id": receipt_event_id,
+            "event_time": f"{execution_date}T09:30:00+08:00",
+            "type": "execution_receipt",
+            "payload": {
+                "source_scope": "official_team_plan",
+                "source_epoch_id": epoch_id,
+                "source_plan_date": plan_date,
+                "source_execution_date": str(execution_date),
+                "source_plan_path": plan_path.as_posix(),
+                "source_plan_sha256": plan_sha256,
+                "execution_semantics": str(execution.get("execution_semantics") or ""),
+                "order_count": len(order_results),
+                "fill_count": len(fills),
+                "rejected_count": rejected_count,
+            },
+        }
+    )
+    ledger.append_events_atomically(ledger_events)
+
     account_config = get_account_snapshot_service().try_build_account_config(
         as_of_date=str(execution_date)
     )
@@ -203,9 +346,7 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
         "plan_sha256": plan_sha256,
         "order_count": len(order_results),
         "fill_count": len(fills),
-        "rejected_count": sum(
-            1 for row in order_results if str(row.get("status") or "").upper() == "REJECTED"
-        ),
+        "rejected_count": rejected_count,
         "account_config": account_config,
         "facts_only": True,
     }

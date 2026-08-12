@@ -36,6 +36,31 @@ def _configure_account_snapshot_provider() -> object:
     clear_configured_account_snapshot_service_for_tests()
 
 
+@pytest.fixture(autouse=True)
+def _skip_formal_daily_execution_for_scheduler_account_tests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """These cases isolate account resolution after the formal execution stage."""
+    monkeypatch.setattr(
+        "zservices.trading.formal_daily_execution_service.execute_formal_plan_for_date",
+        lambda **kwargs: {
+            "status": "skipped",
+            "reason": "isolated_scheduler_account_test",
+            "execution_date": kwargs.get("execution_date"),
+        },
+    )
+
+
+def test_only_canonical_plan_output_root_can_advance_formal_account(tmp_path: Path) -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import (
+        _is_formal_plan_output_root,
+    )
+
+    assert _is_formal_plan_output_root("reports/trader_plans") is True
+    assert _is_formal_plan_output_root(Path("reports") / "trader_plans") is True
+    assert _is_formal_plan_output_root(tmp_path / "isolated_plans") is False
+
+
 class _Scheduler:
     def __init__(self) -> None:
         self.logger = logging.getLogger("test_scheduler_trader_plan_export_account_snapshot_priority")
@@ -168,7 +193,7 @@ def test_execute_trader_plan_export_prefers_existing_account_snapshot_before_pap
     ok = execute_trader_plan_export(_scheduler_like(_Scheduler()), task, "trace-account-snapshot-priority")
 
     assert ok is True
-    assert try_build_calls == ["2026-06-18", "2026-06-18"]
+    assert try_build_calls == ["2026-06-18"]
     assert captured["account_config"]["total_value"] == 200000.0
     assert captured["account_config"]["positions"] == {}
     assert task.metadata["account_config_resolution"] == {
@@ -224,6 +249,50 @@ def test_execute_trader_plan_export_fails_closed_when_formal_account_snapshot_mi
 
     assert ok is False
     assert "account_config_missing" in str(task.error_message or "")
+
+
+def test_execute_trader_plan_export_fails_closed_when_formal_history_reconciliation_required(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A legacy formal fill without plan identity must stop the daily plan export."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "zservices.preflight.local_data_coverage_service.ensure_local_stock_daily_covers_trading_day_window",
+        lambda **kwargs: {"status": "ok", "excluded_symbols": []},
+    )
+    monkeypatch.setattr(
+        "zservices.trading.formal_daily_execution_service.execute_formal_plan_for_date",
+        lambda **kwargs: (_ for _ in ()).throw(
+            RuntimeError(
+                "formal_daily_execution_history_reconciliation_required:"
+                "legacy_official_fill_count=3"
+            )
+        ),
+    )
+
+    def _unexpected_collect_plan_files(**kwargs: Any) -> list[str]:
+        raise AssertionError("should_not_generate_plan_before_history_reconciliation")
+
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._collect_plan_files",
+        _unexpected_collect_plan_files,
+    )
+
+    task = DataUpdateTask(
+        task_id="plan_history_reconciliation_required",
+        task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
+        metadata={
+            "as_of_date": "2026-06-19",
+            "plan_output_root": "reports/trader_plans",
+            "stock_selection_snapshot_paths": {},
+        },
+    )
+
+    ok = execute_trader_plan_export(_scheduler_like(_Scheduler()), task, "trace-history-reconciliation")
+
+    assert ok is False
+    assert "formal_daily_execution_history_reconciliation_required" in str(task.error_message or "")
 
 
 def test_execute_trader_plan_export_fails_closed_when_accounting_health_gate_fails(
@@ -301,7 +370,7 @@ def test_execute_trader_plan_export_fails_closed_when_accounting_health_gate_fai
     assert accounting_health_gate["status"] == "fail"
 
 
-def test_execute_trader_plan_export_refreshes_paper_report_with_formal_account_ledger_write(
+def test_execute_trader_plan_export_refreshes_read_only_paper_report(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -423,16 +492,9 @@ def test_execute_trader_plan_export_refreshes_paper_report_with_formal_account_l
     assert ok is True
     assert captured["window_end"] == "2026-06-19"
     assert captured["write"] is True
-    assert captured["allow_account_ledger_write"] is True
-    assert len(collect_calls) == 2
+    assert "allow_account_ledger_write" not in captured
+    assert len(collect_calls) == 1
     assert collect_calls[0]["account_config"]["positions"] == {
         "600900.SH": {"shares": 1000.0, "cost_price": 26.95}
     }
-    assert collect_calls[1]["account_config"]["positions"] == {}
-    assert collect_calls[1]["account_config"]["cash"] == 127410.0
-    assert task.metadata["post_account_materialization_plan_regeneration"] == {
-        "status": "regenerated",
-        "reason": "account_ledger_was_materialized_after_initial_plan",
-        "as_of_date": "2026-06-19",
-        "plan_files": 1,
-    }
+    assert "post_account_materialization_plan_regeneration" not in task.metadata

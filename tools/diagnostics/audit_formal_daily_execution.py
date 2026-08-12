@@ -10,7 +10,7 @@ import argparse
 import hashlib
 import json
 from collections.abc import Mapping
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from zservices.trading.calendar_service import get_calendar_service
@@ -223,7 +223,9 @@ def audit(*, start_date: str, end_date: str, plan_root: Path, account_root: Path
         daily.append(row)
     return {
         "audit_version": "formal_daily_execution_audit_v2",
-        "generated_at": date.today().isoformat(),
+        "generated_at": datetime.now().astimezone().isoformat(),
+        "script_path": Path(__file__).as_posix(),
+        "script_sha256": _sha(Path(__file__)),
         "no_write": True,
         "epoch": epoch,
         "window": {"start": start_date, "end": end_date},

@@ -62,6 +62,14 @@ def apply_basic_trader_plan_export_monkeypatches(
     paper_trading_last_result: dict[str, Any] | None = None,
 ) -> None:
     monkeypatch.setattr(
+        "zservices.trading.formal_daily_execution_service.execute_formal_plan_for_date",
+        lambda **kwargs: {
+            "status": "skipped",
+            "reason": "isolated_trader_plan_export_test",
+            "execution_date": kwargs.get("execution_date"),
+        },
+    )
+    monkeypatch.setattr(
         "zservices.preflight.local_data_coverage_service.ensure_local_stock_daily_covers_trading_day_window",
         lambda **kwargs: {"status": "ok", "excluded_symbols": []},
     )

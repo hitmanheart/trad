@@ -1,7 +1,7 @@
 """
 文件路径：zservices/accounting/trading_account_reset_service.py
 文件名：trading_account_reset_service.py
-文件职责：提供纸面账户完整重置的最小正式执行服务；负责归档正式账户与正式计划核心资产、写入新 epoch、播种空仓账户快照，并提供非账户核心证据的独立清理动作。
+文件职责：提供纸面账户完整重置的最小正式执行服务；负责归档正式账户、正式计划与账户相关 current readout，写入新 epoch，并播种空仓账户快照。
 """
 
 from __future__ import annotations
@@ -25,16 +25,9 @@ _CORE_RESET_ARCHIVE_TARGETS: tuple[Path, ...] = (
     Path("runtime_data") / "accounting",
     Path("runtime_data") / "paper_trading_last.json",
     Path("runtime_data") / "paper_trading_history",
-)
-
-_NON_ACCOUNT_ARTIFACT_TARGETS: tuple[Path, ...] = (
-    Path("runtime_data") / "paper_trading_feedback_last.json",
-    Path("runtime_data") / "promotion_evidence_last.json",
-    Path("runtime_data") / "profit_path_diagnostics_last.json",
-    Path("runtime_data") / "profit_path_diagnostics_scene_last",
-    Path("runtime_data") / "review",
-    Path("runtime_data") / "context_hub",
-    Path("runtime_data") / "production_aligned_replay_last.json",
+    Path("runtime_data") / "trading_plan_offline_eval_last.json",
+    Path("runtime_data") / "trading_plan_brief_last.json",
+    Path("runtime_data") / "weekly_governance_review_last.json",
 )
 
 
@@ -91,6 +84,22 @@ def _remove_path(src: Path) -> None:
         src.unlink()
 
 
+def _restore_targets(*, archive_root: Path, targets: tuple[Path, ...]) -> list[str]:
+    restored: list[str] = []
+    for target in reversed(list(dict.fromkeys(targets))):
+        archived_path = archive_root / target.as_posix()
+        _remove_path(target)
+        if not archived_path.exists():
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if archived_path.is_dir():
+            shutil.copytree(archived_path, target)
+        else:
+            shutil.copy2(archived_path, target)
+        restored.append(target.as_posix())
+    return restored
+
+
 def _build_seed_paper_trading_payload(
     *,
     epoch_id: str,
@@ -134,13 +143,19 @@ def _archive_targets(
 ) -> tuple[list[JsonDict], list[str]]:
     archived: list[JsonDict] = []
     removed: list[str] = []
-    for target in list(dict.fromkeys(targets)):
-        item = _copy_to_archive(target, archive_root)
-        if item is None:
-            continue
-        archived.append(item)
-        _remove_path(target)
-        removed.append(target.as_posix())
+    processed: list[Path] = []
+    try:
+        for target in list(dict.fromkeys(targets)):
+            item = _copy_to_archive(target, archive_root)
+            processed.append(target)
+            if item is None:
+                continue
+            archived.append(item)
+            _remove_path(target)
+            removed.append(target.as_posix())
+    except Exception:
+        _restore_targets(archive_root=archive_root, targets=tuple(processed))
+        raise
     return archived, removed
 
 
@@ -167,101 +182,104 @@ def execute_trading_account_reset(
         raise FileExistsError(f"archive_exists:{archive_root.as_posix()}")
     archive_root.mkdir(parents=True, exist_ok=False)
 
-    # 正式 reset 只归档正式账户/正式计划主链资产；
-    # review/context/offline_eval 等派生证据改为单独清理动作处理。
+    # current readout 与旧账户/旧正式计划绑定，随 reset 一并下线；
+    # history、review、replay、训练与模型资产保持独立，不纳入账户重置。
     archived, removed = _archive_targets(
         archive_root=archive_root,
         targets=_CORE_RESET_ARCHIVE_TARGETS,
     )
 
     accounting_dir = Path("runtime_data") / "accounting"
-    accounting_dir.mkdir(parents=True, exist_ok=True)
-    epoch_payload = {
-        "schema_version": 1,
-        "epoch_id": epoch_id,
-        "reset_at": reset_day,
-        "initial_capital": capital,
-        "updated_at": now.isoformat(timespec="seconds"),
-        "reason": str(reason or "").strip(),
-        "request_id": str(request_id or "").strip(),
-    }
-    _write_json(accounting_dir / "account_epoch.json", epoch_payload)
+    try:
+        accounting_dir.mkdir(parents=True, exist_ok=True)
+        epoch_payload = {
+            "schema_version": 1,
+            "epoch_id": epoch_id,
+            "reset_at": reset_day,
+            "initial_capital": capital,
+            "updated_at": now.isoformat(timespec="seconds"),
+            "reason": str(reason or "").strip(),
+            "request_id": str(request_id or "").strip(),
+        }
+        _write_json(accounting_dir / "account_epoch.json", epoch_payload)
 
-    seed_payload = _build_seed_paper_trading_payload(
-        epoch_id=epoch_id,
-        reset_at=reset_day,
-        initial_capital=capital,
-        timezone=timezone,
-    )
-    _write_json(Path("runtime_data") / "paper_trading_last.json", seed_payload)
+        seed_payload = _build_seed_paper_trading_payload(
+            epoch_id=epoch_id,
+            reset_at=reset_day,
+            initial_capital=capital,
+            timezone=timezone,
+        )
+        _write_json(Path("runtime_data") / "paper_trading_last.json", seed_payload)
 
-    account_config = get_account_snapshot_service().try_build_account_config(as_of_date=reset_day)
-    if not isinstance(account_config, dict):
-        raise RuntimeError("account_config_seed_failed")
-    _write_json(accounting_dir / "reset_seed_account_config.json", account_config)
+        account_config = get_account_snapshot_service().try_build_account_config(as_of_date=reset_day)
+        if not isinstance(account_config, dict):
+            raise RuntimeError("account_config_seed_failed")
+        _write_json(accounting_dir / "reset_seed_account_config.json", account_config)
 
-    snapshot = _safe_read_json_dict(accounting_dir / "account_snapshot_last.json") or {}
-    seat_ledger = _safe_read_json_dict(accounting_dir / "seat_ledger_last.json") or {}
-    manifest = {
-        "schema_version": 1,
-        "status": "ok",
-        "epoch_id": epoch_id,
-        "reset_at": reset_day,
-        "initial_capital": capital,
-        "reason": str(reason or "").strip(),
-        "request_id": str(request_id or "").strip(),
-        "created_at": now.isoformat(timespec="seconds"),
-        "archive_root": archive_root.as_posix(),
-        "archived_count": len(archived),
-        "archived": archived,
-        "removed_paths": removed,
-        "postcheck": {
-            "snapshot_status": snapshot.get("status"),
-            "snapshot_date": snapshot.get("as_of_date"),
-            "cash": snapshot.get("cash"),
-            "portfolio_value": snapshot.get("current_portfolio_value"),
-            "positions_count": len(_dict_or_empty(snapshot.get("positions"))),
-            "seat_summary": _dict_or_empty(seat_ledger.get("summary")),
-        },
-    }
-    _write_json(archive_root / "reset_archive_manifest.json", manifest)
-    return {
-        **manifest,
-        "account_config": account_config,
-    }
+        snapshot = _safe_read_json_dict(accounting_dir / "account_snapshot_last.json") or {}
+        seat_ledger = _safe_read_json_dict(accounting_dir / "seat_ledger_last.json") or {}
+        manifest = {
+            "schema_version": 1,
+            "status": "ok",
+            "epoch_id": epoch_id,
+            "reset_at": reset_day,
+            "initial_capital": capital,
+            "reason": str(reason or "").strip(),
+            "request_id": str(request_id or "").strip(),
+            "created_at": now.isoformat(timespec="seconds"),
+            "archive_root": archive_root.as_posix(),
+            "archived_count": len(archived),
+            "archived": archived,
+            "removed_paths": removed,
+            "postcheck": {
+                "snapshot_status": snapshot.get("status"),
+                "snapshot_date": snapshot.get("as_of_date"),
+                "cash": snapshot.get("cash"),
+                "portfolio_value": snapshot.get("current_portfolio_value"),
+                "positions_count": len(_dict_or_empty(snapshot.get("positions"))),
+                "seat_summary": _dict_or_empty(seat_ledger.get("summary")),
+            },
+        }
+        _write_json(archive_root / "reset_archive_manifest.json", manifest)
+        return {
+            **manifest,
+            "account_config": account_config,
+        }
+    except Exception as exc:
+        try:
+            restored = _restore_targets(
+                archive_root=archive_root,
+                targets=_CORE_RESET_ARCHIVE_TARGETS,
+            )
+            rollback_status = "ok"
+            rollback_error = ""
+        except Exception as rollback_exc:
+            restored = []
+            rollback_status = "error"
+            rollback_error = str(rollback_exc)
+        failure_manifest = {
+            "schema_version": 1,
+            "status": "error",
+            "epoch_id": epoch_id,
+            "reset_at": reset_day,
+            "initial_capital": capital,
+            "reason": str(reason or "").strip(),
+            "request_id": str(request_id or "").strip(),
+            "created_at": now.isoformat(timespec="seconds"),
+            "archive_root": archive_root.as_posix(),
+            "error": str(exc),
+            "rollback": {
+                "status": rollback_status,
+                "restored_paths": restored,
+                "error": rollback_error,
+            },
+        }
+        _write_json(archive_root / "reset_archive_manifest.json", failure_manifest)
+        if rollback_status != "ok":
+            raise RuntimeError(
+                f"trading_account_reset_failed_and_rollback_failed:{exc};{rollback_error}"
+            ) from exc
+        raise
 
 
-def execute_non_account_artifact_cleanup(
-    *,
-    reason: str,
-    request_id: str | None = None,
-    timezone: str = "Asia/Shanghai",
-) -> JsonDict:
-    now = datetime.now(tz=ZoneInfo(timezone))
-    cleanup_id = f"trading_reset_cleanup_{now.strftime('%Y%m%d_%H%M%S')}"
-    archive_root = RESET_ARCHIVE_ROOT / cleanup_id
-    if archive_root.exists():
-        raise FileExistsError(f"archive_exists:{archive_root.as_posix()}")
-    archive_root.mkdir(parents=True, exist_ok=False)
-
-    archived, removed = _archive_targets(
-        archive_root=archive_root,
-        targets=_NON_ACCOUNT_ARTIFACT_TARGETS,
-    )
-    manifest = {
-        "schema_version": 1,
-        "status": "ok",
-        "cleanup_id": cleanup_id,
-        "reason": str(reason or "").strip(),
-        "request_id": str(request_id or "").strip(),
-        "created_at": now.isoformat(timespec="seconds"),
-        "archive_root": archive_root.as_posix(),
-        "archived_count": len(archived),
-        "archived": archived,
-        "removed_paths": removed,
-    }
-    _write_json(archive_root / "cleanup_archive_manifest.json", manifest)
-    return manifest
-
-
-__all__ = ["execute_non_account_artifact_cleanup", "execute_trading_account_reset"]
+__all__ = ["execute_trading_account_reset"]

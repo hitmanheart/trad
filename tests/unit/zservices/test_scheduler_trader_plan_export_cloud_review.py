@@ -66,6 +66,14 @@ def test_execute_trader_plan_export_triggers_paper_trading_window_cloud_review(
         lambda **kwargs: {"status": "ok", "excluded_symbols": []},
     )
     monkeypatch.setattr(
+        "zservices.trading.formal_daily_execution_service.execute_formal_plan_for_date",
+        lambda **kwargs: {
+            "status": "skipped",
+            "reason": "isolated_cloud_review_test",
+            "execution_date": kwargs.get("execution_date"),
+        },
+    )
+    monkeypatch.setattr(
         "zservices.accounting.account_snapshot_service.AccountSnapshotService.try_build_account_config",
         lambda self, as_of_date: {"source": "test", "equity": 100000.0},
     )

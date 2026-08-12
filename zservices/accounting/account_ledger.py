@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -19,7 +20,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal, TextIO, cast
 
-AccountEventType = Literal["deposit", "withdraw", "fill"]
+from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+
+AccountEventType = Literal["deposit", "withdraw", "fill", "execution_receipt"]
 JsonDict = dict[str, object]
 
 
@@ -44,19 +47,37 @@ class AccountLedger:
 
     def append_event(self, event: Mapping[str, object]) -> None:
         """Durably append one idempotent event as a JSON line (UTF-8, no BOM)."""
-        norm = self._normalize_event(event)
+        self.append_events_atomically([event])
+
+    def append_events_atomically(self, events: list[Mapping[str, object]]) -> None:
+        """Validate and append a related event batch under one ledger lock."""
+        normalized = [self._normalize_event(event) for event in events]
+        batch_by_id: dict[str, JsonDict] = {}
+        for event in normalized:
+            event_id = str(event["event_id"])
+            previous = batch_by_id.get(event_id)
+            if previous is not None and previous != event:
+                raise ValueError(f"event_id collision with different content: {event_id}")
+            batch_by_id[event_id] = event
+
         self.paths.base_dir.mkdir(parents=True, exist_ok=True)
-        line = json.dumps(norm, ensure_ascii=False, sort_keys=True)
         with self._locked_events_file() as f:
-            for existing in self.load_events():
-                if existing.get("event_id") != norm["event_id"]:
+            f.seek(0)
+            existing_events = self._load_events_stream(f, source=str(self.paths.events_path))
+            existing_by_id = {str(event["event_id"]): event for event in existing_events}
+            self._assert_execution_slot_compatible(existing_events + normalized)
+            pending: list[JsonDict] = []
+            for event_id, event in batch_by_id.items():
+                existing = existing_by_id.get(event_id)
+                if existing is not None:
+                    if existing != event:
+                        raise ValueError(f"event_id collision with different content: {event_id}")
                     continue
-                if existing != norm:
-                    raise ValueError(f"event_id collision with different content: {norm['event_id']}")
-                os.fsync(f.fileno())
-                return
-            f.write(line)
-            f.write("\n")
+                pending.append(event)
+            f.seek(0, os.SEEK_END)
+            for event in pending:
+                f.write(json.dumps(event, ensure_ascii=False, sort_keys=True, allow_nan=False))
+                f.write("\n")
             f.flush()
             os.fsync(f.fileno())
 
@@ -80,20 +101,46 @@ class AccountLedger:
         p = self.paths.events_path
         if not p.exists():
             return []
-        out: list[JsonDict] = []
         with p.open("r", encoding="utf-8") as f:
-            for idx, raw in enumerate(f, start=1):
-                s = raw.strip()
-                if not s:
-                    continue
-                try:
-                    obj = json.loads(s)
-                except (json.JSONDecodeError, TypeError, ValueError) as exc:
-                    raise ValueError(f"invalid jsonl line: {p}:{idx}: {exc}") from exc
-                if not isinstance(obj, dict):
-                    raise ValueError(f"invalid event type: {p}:{idx}: expected dict")
-                out.append(self._normalize_event(obj))
+            return self._load_events_stream(f, source=str(p))
+
+    def _load_events_stream(self, stream: TextIO, *, source: str) -> list[JsonDict]:
+        out: list[JsonDict] = []
+        for idx, raw in enumerate(stream, start=1):
+            s = raw.strip()
+            if not s:
+                continue
+            try:
+                obj = json.loads(s)
+            except (json.JSONDecodeError, TypeError, ValueError) as exc:
+                raise ValueError(f"invalid jsonl line: {source}:{idx}: {exc}") from exc
+            if not isinstance(obj, dict):
+                raise ValueError(f"invalid event type: {source}:{idx}: expected dict")
+            out.append(self._normalize_event(obj))
         return out
+
+    @staticmethod
+    def _assert_execution_slot_compatible(events: list[JsonDict]) -> None:
+        hashes_by_slot: dict[tuple[str, str, str], set[str]] = {}
+        for event in events:
+            payload = event.get("payload")
+            if not isinstance(payload, dict) or str(payload.get("source_scope") or "") != "official_team_plan":
+                continue
+            slot = (
+                str(payload.get("source_epoch_id") or ""),
+                str(payload.get("source_plan_date") or ""),
+                str(payload.get("source_execution_date") or ""),
+            )
+            plan_hash = str(payload.get("source_plan_sha256") or "").strip()
+            if all(slot) and plan_hash:
+                hashes_by_slot.setdefault(slot, set()).add(plan_hash)
+        conflicts = [slot for slot, hashes in hashes_by_slot.items() if len(hashes) > 1]
+        if conflicts:
+            epoch_id, plan_date, execution_date = conflicts[0]
+            raise RuntimeError(
+                "formal_daily_execution_plan_hash_conflict:"
+                f"epoch={epoch_id}:plan_date={plan_date}:execution_date={execution_date}"
+            )
 
     def _normalize_event(self, event: Mapping[str, object]) -> JsonDict:
         if not isinstance(event, dict):
@@ -113,7 +160,7 @@ class AccountLedger:
             raise ValueError(f"invalid event_time: {event_time}") from exc
 
         typ = str(event.get("type") or "").strip()
-        if typ not in {"deposit", "withdraw", "fill"}:
+        if typ not in {"deposit", "withdraw", "fill", "execution_receipt"}:
             raise ValueError(f"invalid type: {typ}")
 
         payload = event.get("payload")
@@ -137,6 +184,8 @@ class AccountLedger:
                 payload_out["amount"] = float(payload.get("amount") or 0.0)
             except (TypeError, ValueError, OverflowError) as exc:
                 raise ValueError("payload.amount must be a number") from exc
+            if not math.isfinite(float(payload_out["amount"])) or float(payload_out["amount"]) <= 0.0:
+                raise ValueError("payload.amount must be finite and > 0")
 
         if typ == "fill":
             for k in ("symbol", "side", "quantity", "price"):
@@ -153,8 +202,8 @@ class AccountLedger:
                 px = float(payload.get("price") or 0.0)
             except (TypeError, ValueError, OverflowError) as exc:
                 raise ValueError("payload.quantity/price must be numbers") from exc
-            if qty <= 0 or px <= 0:
-                raise ValueError("payload.quantity/price must be > 0")
+            if not math.isfinite(qty) or not math.isfinite(px) or qty <= 0 or px <= 0:
+                raise ValueError("payload.quantity/price must be finite and > 0")
 
             payload_out["symbol"] = sym
             payload_out["side"] = side
@@ -168,6 +217,8 @@ class AccountLedger:
                     payload_out["fees_total"] = float(payload.get("fees_total") or 0.0)
                 except (TypeError, ValueError, OverflowError) as exc:
                     raise ValueError("payload.fees_total must be a number") from exc
+                if not math.isfinite(float(payload_out["fees_total"])) or float(payload_out["fees_total"]) < 0.0:
+                    raise ValueError("payload.fees_total must be finite and >= 0")
 
             # Phase A seat fields (optional during compatibility period).
             owner_trader = str(payload.get("owner_trader") or "").strip()
@@ -184,6 +235,44 @@ class AccountLedger:
                 payload_out["policy_scope"] = policy_scope
             if override_reason:
                 payload_out["override_reason"] = override_reason
+            if str(payload_out.get("source_scope") or "") == "official_team_plan":
+                formal_seats = {str(item) for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES}
+                if owner_trader not in formal_seats or seat_id not in formal_seats or owner_trader != seat_id:
+                    raise ValueError("official fill requires matching formal owner_trader/seat_id")
+                for key in (
+                    "source_epoch_id",
+                    "source_plan_date",
+                    "source_execution_date",
+                    "source_plan_path",
+                    "source_plan_sha256",
+                ):
+                    value = str(payload.get(key) or "").strip()
+                    if not value:
+                        raise ValueError(f"official fill payload.{key} is required")
+                    payload_out[key] = value
+
+        if typ == "execution_receipt":
+            required_text = (
+                "source_scope",
+                "source_epoch_id",
+                "source_plan_date",
+                "source_execution_date",
+                "source_plan_path",
+                "source_plan_sha256",
+                "execution_semantics",
+            )
+            for key in required_text:
+                value = str(payload.get(key) or "").strip()
+                if not value:
+                    raise ValueError(f"payload.{key} is required for execution_receipt")
+                payload_out[key] = value
+            if payload_out["source_scope"] != "official_team_plan":
+                raise ValueError("execution_receipt source_scope must be official_team_plan")
+            for key in ("order_count", "fill_count", "rejected_count"):
+                value = payload.get(key)
+                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    raise ValueError(f"payload.{key} must be a non-negative integer")
+                payload_out[key] = value
 
         return normalized
 

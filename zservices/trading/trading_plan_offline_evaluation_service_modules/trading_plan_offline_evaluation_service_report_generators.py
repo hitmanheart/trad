@@ -253,11 +253,9 @@ def _svc_helper(name: Literal["_extract_trader_evidence"]) -> Callable[[Mapping[
 @overload
 def _svc_helper(
     name: Literal[
-        "_append_paper_trade_fills_to_account_ledger",
         "_build_execution_day_owner_snapshots",
         "_build_execution_snapshot",
         "_build_official_order_based_paper_replay",
-        "_build_paper_fill_source_context",
         "_build_plan_fs_diagnostics",
         "_build_policy_override_from_base",
         "_build_trader_plan_export_history_diagnostics",
@@ -656,7 +654,6 @@ def generate_paper_trading_last_report(
     available_plan_days: list[str] | None = None,
     lightweight: bool = False,
     write: bool = True,
-    allow_account_ledger_write: bool = False,
 ) -> JsonDict:
     """Generate the paper-trading T+1 execution/replay monitoring report.
 
@@ -667,9 +664,8 @@ def generate_paper_trading_last_report(
     - formal current cash/positions come from ``account_events.jsonl`` and its
       derived ``account_snapshot_last.json``/``seat_ledger_last.json``;
       this report must never be read as a replacement for that chain.
-    - only the controlled official-team-plan path may explicitly ingest factual
-      fills into the formal ledger; signals, targets, rejected orders and
-      non-official/research replay outputs are never formal fills.
+    - this report never writes account events; formal fills are produced only by
+      the single-day formal execution service.
 
     Output:
     - runtime_data/paper_trading_last.json (+ history)
@@ -1437,50 +1433,21 @@ def generate_paper_trading_last_report(
     if bool(lightweight):
         return out
 
-    owner_snapshots_by_date = _svc_helper("_build_execution_day_owner_snapshots")(
-        execution_meta_by_date=execution_meta_by_date
-    )
-    fill_source_context = _svc_helper("_build_paper_fill_source_context")(
-        plan_root=plan_root_path,
-        trader_type=str(trader_type),
-        window_end=str(window_end2),
-        allow_account_ledger_write=bool(allow_account_ledger_write),
-    )
     accounting_payload: JsonDict = {}
     out["accounting"] = accounting_payload
-    accounting_payload["paper_fill_source"] = dict(fill_source_context)
-
-    ingest_trade_history = trade_history
+    accounting_payload["paper_fill_source"] = {
+        "facts_only": True,
+        "source_scope": "evidence_only_plan",
+        "account_ledger_write": False,
+        "block_reason": "paper_report_is_read_only",
+    }
 
     if write:
-        try:
-            if bool(fill_source_context.get("allow_account_ledger_write")):
-                ingest = _svc_helper("_append_paper_trade_fills_to_account_ledger")(
-                    trade_history=ingest_trade_history,
-                    owner_snapshots_by_date=owner_snapshots_by_date,
-                    trader_type=str(trader_type),
-                    epoch=epoch if isinstance(epoch, dict) else None,
-                    source_scope=str(fill_source_context.get("source_scope") or ""),
-                    source_plan_root=str(fill_source_context.get("source_plan_root") or ""),
-                    source_plan_identity=str(fill_source_context.get("source_plan_identity") or ""),
-                    source_trace_id=str(run_id),
-                )
-            else:
-                ingest = {
-                    "status": "skipped",
-                    "reason": str(fill_source_context.get("block_reason") or "paper_fill_ingest_blocked"),
-                    "source_scope": str(fill_source_context.get("source_scope") or ""),
-                    "source_plan_identity": str(fill_source_context.get("source_plan_identity") or ""),
-                    "facts_only": True,
-                }
-            if isinstance(ingest, dict):
-                accounting_payload["paper_fill_ingest"] = dict(ingest)
-        except OFFLINE_REPORT_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover
-            accounting_payload["paper_fill_ingest"] = {
-                "status": "error",
-                "reason": str(exc),
-                "facts_only": True,
-            }
+        accounting_payload["paper_fill_ingest"] = {
+            "status": "skipped",
+            "reason": "paper_report_is_read_only",
+            "facts_only": True,
+        }
         _svc_helper("_cleanup_paper_history")(retention_days=int(retention_days))
         _svc_helper("_safe_write_json")(svc.PAPER_OUT_LAST, out)
         svc.PAPER_OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)

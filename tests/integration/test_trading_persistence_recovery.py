@@ -23,7 +23,6 @@ from zservices.jobs.data_update_scheduler.task_request_inbox import (
     submit_task_request,
     try_read_task_request_receipt,
 )
-from zservices.trading.trading_plan_offline_evaluation_service import _append_paper_trade_fills_to_account_ledger
 
 
 class _Scheduler:
@@ -162,44 +161,28 @@ def test_ledger_fill_deduplication_and_snapshot_last_are_monotonic(
             "payload": {"amount": 100_000.0},
         }
     )
-    trade_history = [
-        {
-            "asset_id": "000001.SZ",
-            "executed_quantity": 100.0,
-            "executed_price": 10.0,
-            "execution_time": "2026-01-02T09:30:00",
-            "fees": 0.12,
-            "action": "buy",
-        }
-    ]
-    owner_snapshots = {
-        "2026-01-02": {
-            "000001.SZ": {"owner_trader": "stable", "seat_id": "stable", "policy_scope": "seat"}
-        }
+    fill = {
+        "event_id": "formal-fill-1",
+        "event_time": "2026-01-02T09:30:00",
+        "type": "fill",
+        "payload": {
+            "symbol": "000001.SZ",
+            "side": "buy",
+            "quantity": 100.0,
+            "price": 10.0,
+            "fees_total": 0.12,
+            "owner_trader": "stable",
+            "seat_id": "stable",
+            "policy_scope": "seat",
+            "source_scope": "official_team_plan",
+            "source_epoch_id": "integration-epoch",
+            "source_plan_date": "2026-01-01",
+            "source_execution_date": "2026-01-02",
+            "source_plan_sha256": "test-plan-hash",
+        },
     }
-    first = _append_paper_trade_fills_to_account_ledger(
-        trade_history=trade_history,
-        owner_snapshots_by_date=owner_snapshots,
-        trader_type="default",
-        epoch={"epoch_id": "integration-epoch"},
-        ledger_paths=ledger_paths,
-        source_scope="official_team_plan",
-        source_plan_root="reports/trader_plans",
-        source_plan_identity="official_team_plan|reports/trader_plans|default|2026-01-02",
-    )
-    duplicate = _append_paper_trade_fills_to_account_ledger(
-        trade_history=trade_history,
-        owner_snapshots_by_date=owner_snapshots,
-        trader_type="default",
-        epoch={"epoch_id": "integration-epoch"},
-        ledger_paths=ledger_paths,
-        source_scope="official_team_plan",
-        source_plan_root="reports/trader_plans",
-        source_plan_identity="official_team_plan|reports/trader_plans|default|2026-01-02",
-    )
-    assert first["appended"] == 1
-    assert duplicate["appended"] == 0
-    assert duplicate["skipped_existing"] == 1
+    ledger.append_event(fill)
+    ledger.append_event(fill)
     assert len(ledger.load_events()) == 2
 
     class _DeterministicDataManager:

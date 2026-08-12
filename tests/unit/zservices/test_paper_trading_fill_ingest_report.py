@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/test_paper_trading_fill_ingest_report.py
 文件名：test_paper_trading_fill_ingest_report.py
-文件职责：验证 paper trading 报告默认只读，只有显式授权时才会把成交事实回写到账户账本。
+文件职责：验证 paper trading 报告始终只读，不会把回放成交写入正式账户账本。
 """
 
 from __future__ import annotations
@@ -14,6 +14,39 @@ from types import SimpleNamespace
 from typing import NoReturn
 
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def _paper_report_market_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    import pandas as pd
+
+    class _DataManager:
+        def get_stock_data(self, symbol: str, *args: object, **kwargs: object) -> pd.DataFrame:
+            _ = symbol, args, kwargs
+            return pd.DataFrame(
+                {
+                    "open": [10.0],
+                    "high": [10.5],
+                    "low": [9.5],
+                    "close": [10.0],
+                    "volume": [100000.0],
+                    "pre_close": [10.0],
+                },
+                index=pd.to_datetime(["2025-01-03"]),
+            )
+
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.get_local_unified_data_manager",
+        lambda: _DataManager(),
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.load_stk_limit_snapshot",
+        lambda _day: {},
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.load_suspend_snapshot",
+        lambda _day: set(),
+    )
 
 from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
 from zservices.trading.trading_plan_offline_evaluation_service import generate_paper_trading_last_report
@@ -174,16 +207,16 @@ def test_generate_paper_trading_last_report_skips_account_ledger_write_by_defaul
     accounting = _dict_value(out, "accounting")
     ingest = _dict_value(accounting, "paper_fill_ingest")
     assert ingest.get("status") == "skipped"
-    assert ingest.get("reason") == "account_ledger_write_not_explicitly_allowed"
+    assert ingest.get("reason") == "paper_report_is_read_only"
     source = _dict_value(accounting, "paper_fill_source")
-    assert source.get("source_scope") == "official_team_plan"
-    assert source.get("allow_account_ledger_write") is False
+    assert source.get("source_scope") == "evidence_only_plan"
+    assert source.get("account_ledger_write") is False
 
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "runtime_data" / "accounting"))
     assert ledger.load_events() == []
 
 
-def test_generate_paper_trading_last_report_writes_fill_into_account_ledger_when_explicitly_allowed(
+def test_generate_paper_trading_last_report_never_writes_formal_account_ledger(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -251,29 +284,18 @@ def test_generate_paper_trading_last_report_writes_fill_into_account_ledger_when
         horizon=2,
         retention_days=3,
         write=True,
-        allow_account_ledger_write=True,
     )
 
     accounting = _dict_value(out, "accounting")
     ingest = _dict_value(accounting, "paper_fill_ingest")
-    assert ingest.get("status") == "ok"
-    assert ingest.get("appended") == 1
-    assert ingest.get("skipped_existing") == 0
+    assert ingest.get("status") == "skipped"
+    assert ingest.get("reason") == "paper_report_is_read_only"
     source = _dict_value(accounting, "paper_fill_source")
-    assert source.get("source_scope") == "official_team_plan"
-    assert source.get("allow_account_ledger_write") is True
+    assert source.get("account_ledger_write") is False
 
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "runtime_data" / "accounting"))
     events = ledger.load_events()
-    assert len(events) == 1
-    payload = _dict_value(events[0], "payload")
-    assert payload["symbol"] == "AAA"
-    assert payload["owner_trader"] == "stable"
-    assert payload["seat_id"] == "stable"
-    assert payload["source"] == "official_order_based_replay"
-    assert payload["source_scope"] == "official_team_plan"
-    assert str(payload["source_plan_identity"]).endswith("|default|2025-01-03")
-    assert payload["source_trace_id"] == out["run_id"]
+    assert events == []
 
 
 def test_generate_paper_trading_last_report_official_replay_ingest_uses_replay_trade_history(
@@ -388,23 +410,15 @@ def test_generate_paper_trading_last_report_official_replay_ingest_uses_replay_t
         horizon=2,
         retention_days=3,
         write=True,
-        allow_account_ledger_write=True,
     )
 
     accounting = _dict_value(out, "accounting")
     ingest = _dict_value(accounting, "paper_fill_ingest")
-    assert ingest.get("status") == "ok"
-    assert ingest.get("appended") == 1
+    assert ingest.get("status") == "skipped"
+    assert ingest.get("reason") == "paper_report_is_read_only"
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "runtime_data" / "accounting"))
     events = ledger.load_events()
-    assert len(events) == 1
-    payload = _dict_value(events[0], "payload")
-    assert payload["symbol"] == "AAA"
-    assert payload["quantity"] == 100.0
-    assert payload["price"] == 10.0
-    assert payload["fees_total"] == 0.12
-    assert payload["owner_trader"] == "stable"
-    assert payload["seat_id"] == "stable"
+    assert events == []
 
 
 def test_generate_paper_trading_last_report_official_replay_ingest_respects_executed_sell_quantity(
@@ -495,204 +509,15 @@ def test_generate_paper_trading_last_report_official_replay_ingest_respects_exec
         horizon=2,
         retention_days=3,
         write=True,
-        allow_account_ledger_write=True,
     )
 
     accounting = _dict_value(out, "accounting")
     ingest = _dict_value(accounting, "paper_fill_ingest")
-    assert ingest.get("status") == "ok"
-    assert ingest.get("appended") == 1
+    assert ingest.get("status") == "skipped"
+    assert ingest.get("reason") == "paper_report_is_read_only"
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "runtime_data" / "accounting"))
     events = ledger.load_events()
-    assert len(events) == 1
-    payload = _dict_value(events[0], "payload")
-    assert payload["symbol"] == "AAA"
-    assert payload["side"] == "buy"
-    assert payload["quantity"] == 100.0
-
-
-def test_official_paper_fill_ingest_blocks_implicit_seat_cash_overdraft(tmp_path: Path) -> None:
-    from zservices.trading.trading_plan_offline_evaluation_service import (
-        _append_paper_trade_fills_to_account_ledger,
-    )
-
-    ledger_paths = AccountLedgerPaths(base_dir=tmp_path / "runtime_data" / "accounting")
-
-    out = _append_paper_trade_fills_to_account_ledger(
-        trade_history=[
-            {
-                "asset_id": "AAA",
-                "executed_quantity": 100.0,
-                "executed_price": 1000.0,
-                "execution_time": "2025-01-02T09:30:00",
-                "fees": 12.0,
-                "action": "buy",
-            }
-        ],
-        owner_snapshots_by_date={
-            "2025-01-02": {
-                "AAA": {
-                    "owner_trader": "stable",
-                    "seat_id": "stable",
-                    "policy_scope": "seat",
-                }
-            }
-        },
-        trader_type="default",
-        epoch={"epoch_id": "epoch-demo", "initial_capital": 200000.0},
-        ledger_paths=ledger_paths,
-        source_scope="official_team_plan",
-        source_plan_root="reports/trader_plans",
-        source_plan_identity="official_team_plan|reports/trader_plans|default|2025-01-02",
-        source_trace_id="trace-seat-overdraft",
-    )
-
-    assert out["status"] == "ok"
-    assert out["appended"] == 0
-    guard = _dict_value(out, "seat_cash_guard")
-    assert guard.get("enabled") is True
-    assert guard.get("blocked_count") == 1
-    assert AccountLedger(paths=ledger_paths).load_events() == []
-
-
-def test_official_paper_fill_ingest_blocks_conflicting_replay_slot(tmp_path: Path) -> None:
-    from zservices.trading.trading_plan_offline_evaluation_service import (
-        _append_paper_trade_fills_to_account_ledger,
-    )
-
-    ledger_paths = AccountLedgerPaths(base_dir=tmp_path / "runtime_data" / "accounting")
-    owner_snapshots_by_date = {
-        "2025-01-02": {
-            "AAA": {
-                "owner_trader": "stable",
-                "seat_id": "stable",
-                "policy_scope": "seat",
-            }
-        }
-    }
-
-    first = _append_paper_trade_fills_to_account_ledger(
-        trade_history=[
-            {
-                "asset_id": "AAA",
-                "executed_quantity": 100.0,
-                "executed_price": 10.0,
-                "execution_time": "2025-01-02T09:30:00",
-                "fees": 0.12,
-                "action": "buy",
-            }
-        ],
-        owner_snapshots_by_date=owner_snapshots_by_date,
-        trader_type="default",
-        epoch={"epoch_id": "epoch-demo", "initial_capital": 200000.0},
-        ledger_paths=ledger_paths,
-        source_scope="official_team_plan",
-        source_plan_root="reports/trader_plans",
-        source_plan_identity="official_team_plan|reports/trader_plans|default|2025-01-02",
-    )
-    second = _append_paper_trade_fills_to_account_ledger(
-        trade_history=[
-            {
-                "asset_id": "AAA",
-                "executed_quantity": 200.0,
-                "executed_price": 10.0,
-                "execution_time": "2025-01-02T09:30:00",
-                "fees": 0.24,
-                "action": "buy",
-            }
-        ],
-        owner_snapshots_by_date=owner_snapshots_by_date,
-        trader_type="default",
-        epoch={"epoch_id": "epoch-demo", "initial_capital": 200000.0},
-        ledger_paths=ledger_paths,
-        source_scope="official_team_plan",
-        source_plan_root="reports/trader_plans",
-        source_plan_identity="official_team_plan|reports/trader_plans|default|2025-01-03",
-    )
-
-    assert first["appended"] == 1
-    assert second["appended"] == 0
-    guard = _dict_value(second, "official_slot_conflict_guard")
-    assert guard.get("blocked_count") == 1
-    events = AccountLedger(paths=ledger_paths).load_events()
-    assert len(events) == 1
-    payload = _dict_value(events[0], "payload")
-    assert payload["quantity"] == 100.0
-
-
-def test_official_paper_fill_ingest_blocks_oversell_against_ledger_position(tmp_path: Path) -> None:
-    from zservices.trading.trading_plan_offline_evaluation_service import (
-        _append_paper_trade_fills_to_account_ledger,
-    )
-
-    ledger_paths = AccountLedgerPaths(base_dir=tmp_path / "runtime_data" / "accounting")
-    owner_snapshots_by_date = {
-        "2025-01-02": {
-            "AAA": {
-                "owner_trader": "stable",
-                "seat_id": "stable",
-                "policy_scope": "seat",
-            }
-        },
-        "2025-01-03": {
-            "AAA": {
-                "owner_trader": "stable",
-                "seat_id": "stable",
-                "policy_scope": "seat",
-            }
-        },
-    }
-
-    first = _append_paper_trade_fills_to_account_ledger(
-        trade_history=[
-            {
-                "asset_id": "AAA",
-                "executed_quantity": 100.0,
-                "executed_price": 10.0,
-                "execution_time": "2025-01-02T09:30:00",
-                "fees": 0.12,
-                "action": "buy",
-            }
-        ],
-        owner_snapshots_by_date=owner_snapshots_by_date,
-        trader_type="default",
-        epoch={"epoch_id": "epoch-demo", "initial_capital": 200000.0},
-        ledger_paths=ledger_paths,
-        source_scope="official_team_plan",
-        source_plan_root="reports/trader_plans",
-        source_plan_identity="official_team_plan|reports/trader_plans|default|2025-01-02",
-    )
-    second = _append_paper_trade_fills_to_account_ledger(
-        trade_history=[
-            {
-                "asset_id": "AAA",
-                "executed_quantity": 200.0,
-                "executed_price": 11.0,
-                "execution_time": "2025-01-03T09:30:00",
-                "fees": 0.24,
-                "action": "sell",
-            }
-        ],
-        owner_snapshots_by_date=owner_snapshots_by_date,
-        trader_type="default",
-        epoch={"epoch_id": "epoch-demo", "initial_capital": 200000.0},
-        ledger_paths=ledger_paths,
-        source_scope="official_team_plan",
-        source_plan_root="reports/trader_plans",
-        source_plan_identity="official_team_plan|reports/trader_plans|default|2025-01-03",
-    )
-
-    assert first["appended"] == 1
-    assert second["appended"] == 0
-    guard = _dict_value(second, "seat_position_guard")
-    assert guard.get("blocked_count") == 1
-    preview = guard.get("blocked_preview")
-    preview_row = _dict_rows(preview)[0]
-    assert preview_row["available_before_sell"] == 100.0
-    events = AccountLedger(paths=ledger_paths).load_events()
-    assert len(events) == 1
-    payload = _dict_value(events[0], "payload")
-    assert payload["side"] == "buy"
+    assert events == []
 
 
 def test_generate_paper_trading_last_report_skips_non_official_plan_ingest(
@@ -746,9 +571,9 @@ def test_generate_paper_trading_last_report_skips_non_official_plan_ingest(
     source = _dict_value(accounting, "paper_fill_source")
     ingest = _dict_value(accounting, "paper_fill_ingest")
     assert source.get("source_scope") == "evidence_only_plan"
-    assert source.get("allow_account_ledger_write") is False
+    assert source.get("account_ledger_write") is False
     assert ingest.get("status") == "skipped"
-    assert ingest.get("reason") == "non_official_plan_root_evidence_only"
+    assert ingest.get("reason") == "paper_report_is_read_only"
 
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "runtime_data" / "accounting"))
     assert ledger.load_events() == []
