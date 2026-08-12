@@ -8,6 +8,7 @@ import logging
 
 from share.contracts.trading_signal_contracts import MarketSnapshot, OrderRequest, OrderSide, Signal
 
+
 class SignalConverter:
     """将策略生成的信号（target positions）转换为具体的交易订单."""
 

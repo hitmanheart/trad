@@ -16,6 +16,7 @@ from zservices.preflight.style_fit_shadow_report_service import (
     OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH,
 )
 
+
 def _try_read_json(path: Path) -> dict[str, object] | None:
     try:
         if not path.exists():

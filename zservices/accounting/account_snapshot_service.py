@@ -1,10 +1,11 @@
 """
 文件路径：zservices/accounting/account_snapshot_service.py
 文件名：account_snapshot_service.py
-主要功能/职责：从成交回执/出入金账本（SSOT）派生账户快照（SSOT），并输出 account_config 供计划链路消费。
+主要功能/职责：从 account_epoch 与 account_events 唯一派生正式账户快照，并输出 account_config 供计划链路消费。
 
 设计约束：
-- SSOT：runtime_data/accounting/*
+- 耐久事实只认 account_epoch.json + account_events.jsonl；snapshot 是唯一正式派生读板。
+- paper_trading_last.json 仅是执行/回放监控报告，禁止用其末态初始化、恢复或修补正式账户。
 - UI 只负责录入“初始资金/出入金/成交回执”，禁止手填仓位/可用现金/总资产。
 - fail-fast：关键字段缺失（如 fees/价格）时，快照应显式 status=no_data/error。
 """

@@ -4,7 +4,8 @@
 主要功能/职责：账户事件账本（出入金/成交回执）SSOT：append-only JSONL。
 
 设计约束：
-- SSOT 在 runtime_data 下；允许人工录入成交回执，但禁止手填“仓位/现金/总资产”。
+- 正式账户起点由 account_epoch.json 定义；本文件只维护 account_events.jsonl 事件事实。
+- 现金、持仓、四席与 lots 只由 AccountSnapshotService 重放派生，禁止手填或从 paper 报告恢复。
 - fail-fast：账本若损坏/字段缺失，应显式报错（由上层决定是否阻断计划生成）。
 """
 

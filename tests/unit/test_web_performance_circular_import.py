@@ -17,6 +17,7 @@ from zinfra.web_performance.di_lifecycle import (
     configure_web_performance_container,
 )
 
+
 def _assert_object_payload_annotation(annotation: object) -> None:
     annotation_text = str(annotation)
     assert "A" + "ny" not in annotation_text

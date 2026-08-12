@@ -9,8 +9,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from share.types.ui_types import ComponentMetadata, RenderContext
 from bootstrap_app_services import register_di_lifecycle_services
+from share.types.ui_types import ComponentMetadata, RenderContext
 from zinfra.di.container import Container
 from zinfra.web_performance.di_lifecycle import (
     clear_configured_web_performance_container_for_tests,

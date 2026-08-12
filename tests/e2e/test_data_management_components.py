@@ -10,8 +10,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from share.contracts.ui_components import RenderContext
 from bootstrap_app_services import register_di_lifecycle_services
+from share.contracts.ui_components import RenderContext
 from zinfra.di.container import Container
 from zinfra.web_performance.di_lifecycle import (
     clear_configured_web_performance_container_for_tests,

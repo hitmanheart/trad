@@ -34,8 +34,8 @@ from zservices.data.trad_data_snapshot_runtime import hold_unified_snapshot_read
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.production_aligned_replay_account_timeline import (
     append_prior_plan_fills_and_build_next_account_config,
-    build_replay_account_seats,
     build_account_config_from_rolling_snapshot,
+    build_replay_account_seats,
     inspect_static_research_seed_account_root,
     prepare_rolling_research_account,
 )

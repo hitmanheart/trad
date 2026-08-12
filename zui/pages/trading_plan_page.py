@@ -2103,8 +2103,9 @@ class TradingPlanPage(ZBasePage):
                 st.caption("高危操作")
 
             st.warning(
-                "正式账户完整重置会归档并清理当前纸面账户与旧正式计划，"
-                "然后由 scheduler 重新播种空仓账户并导出首批正式计划；"
+                "正式账户完整重置会先自动归档当前账户、正式计划和相关 current 报告到 "
+                "runtime_data/reset_archives/<新 epoch>/，归档成功后才清理并建立新空仓账户；"
+                "若新账户建立失败，服务会自动恢复重置前数据。任务完成回执会显示 archive_root 和校验结果。"
                 "模型主线与正式工作模型不会被清空，review/context/offline_eval 等派生证据也不在本次自动清理范围内。"
             )
             confirm_text = st.text_input(
@@ -2129,10 +2130,10 @@ class TradingPlanPage(ZBasePage):
                 str(reset_password_secret),
             )
             do_reset = st.button(
-                "🧹 提交正式账户重置请求",
+                "🧹 自动归档后提交正式账户重置",
                 use_container_width=True,
                 disabled=not (confirm_ok and password_ok),
-                help="必须先输入固定确认词和正确口令；实际执行由 scheduler 正式链完成。",
+                help="必须先输入固定确认词和正确口令；scheduler 会先归档旧账户，再执行重置。",
             )
 
             if do_reset:
