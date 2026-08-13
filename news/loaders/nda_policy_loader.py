@@ -4,7 +4,7 @@ import json
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 
-import akshare as ak  # type: ignore[import-untyped]  # Upstream has no py.typed marker.
+import akshare as ak
 import requests
 
 from news.loaders.base_news_loader import NewsItem, NewsRows

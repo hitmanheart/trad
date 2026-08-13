@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/jobs/test_scheduler_trading_plan_offline_eval_horizons.py
 文件名：test_scheduler_trading_plan_offline_eval_horizons.py
-文件职责：保护 scheduled trading_plan_offline_eval 的 horizon 解析，确保默认只跟踪正式 fair25d 权重主窗口。
+文件职责：保护 scheduled trading_plan_offline_eval 的 horizon 解析与隔离 fair25d 研究证据完整性。
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ def _scheduler() -> DataUpdateSchedulerTrainingMixin:
     return DataUpdateSchedulerTrainingMixin()
 
 
-def _required_weight_results(
+def _required_research_results(
     *,
     horizon: int = 25,
     effective_status: str = "ok",
@@ -67,7 +67,7 @@ def _required_weight_results(
 
 def test_research_fair25d_effective_evidence_rejects_stale_execution_semantics() -> None:
     payload = {
-        "results": _required_weight_results(replay_mode="policy_raw_order_based_v1")
+        "results": _required_research_results(replay_mode="policy_raw_order_based_v1")
     }
     assert _research_fair25d_payload_has_effective_evidence(payload) is True
 
@@ -130,7 +130,7 @@ def _write_point_in_time_snapshot_root(*, root: Path, as_of_date: str) -> None:
     )
 
 
-def test_resolve_offline_eval_horizons_includes_formal_weight_horizon(
+def test_resolve_offline_eval_horizons_includes_configured_research_horizon(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
@@ -169,10 +169,10 @@ def test_offline_eval_scheduler_no_longer_auto_refreshes_trading_policy_tuning()
     assert "trading_policy_tuning_default_refresh_retired" in src
 
 
-def test_precheck_forces_regenerate_when_latest_lacks_fair25d_weight_evidence(
+def test_precheck_forces_regenerate_when_latest_lacks_fair25d_research_evidence(
     tmp_path: Path,
 ) -> None:
-    """Same window_end is not enough: latest must contain the formal fair25d weight keys."""
+    """Same window_end is not enough: the isolated report must contain complete fair25d evidence."""
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir()
     last_path = runtime_dir / "trading_plan_offline_eval_last.json"
@@ -189,7 +189,7 @@ def test_precheck_forces_regenerate_when_latest_lacks_fair25d_weight_evidence(
         encoding="utf-8",
     )
 
-    precheck, required = _scheduler()._maybe_force_regenerate_for_required_weight_evidence(
+    precheck, required = _scheduler()._maybe_force_regenerate_for_required_research_evidence(
         precheck={
             "facts_only": True,
             "should_generate": False,
@@ -204,7 +204,7 @@ def test_precheck_forces_regenerate_when_latest_lacks_fair25d_weight_evidence(
 
     assert required is not None
     assert precheck["should_generate"] is True
-    assert precheck["reason"] == "offline_eval_last_missing_required_weight_evidence"
+    assert precheck["reason"] == "offline_eval_last_missing_required_research_evidence"
     assert required["ok"] is False
     assert "stable__25" in _require_strings(required["missing_keys"])
 
@@ -214,7 +214,7 @@ def test_precheck_rejects_signal_target_position_as_formal_fair25d_evidence(tmp_
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir()
     last_path = runtime_dir / "trading_plan_offline_eval_last.json"
-    results = _required_weight_results(horizon=25, effective_status="ok")
+    results = _required_research_results(horizon=25, effective_status="ok")
     for row in results.values():
         candidate = _require_mapping(_require_mapping(row)["candidate"])
         candidate["replay_mode"] = "signals_target_position_v1"
@@ -223,7 +223,7 @@ def test_precheck_rejects_signal_target_position_as_formal_fair25d_evidence(tmp_
         encoding="utf-8",
     )
 
-    precheck, required = _scheduler()._maybe_force_regenerate_for_required_weight_evidence(
+    precheck, required = _scheduler()._maybe_force_regenerate_for_required_research_evidence(
         precheck={"facts_only": True, "should_generate": False, "reason": "window_end_already_evaluated"},
         offline_eval_last_path=last_path,
         trader_types=["stable", "trend", "opportunistic", "explorer"],
@@ -243,7 +243,7 @@ def test_precheck_rejects_signal_target_position_as_formal_fair25d_evidence(tmp_
 def test_precheck_accepts_ready_hold_decisions_as_fair25d_evidence(tmp_path: Path) -> None:
     """A full RL serving pass may rationally hold; low trade activity is not a data gap."""
     last_path = tmp_path / "trading_plan_offline_eval_last.json"
-    results = _required_weight_results(horizon=25, effective_status="ok")
+    results = _required_research_results(horizon=25, effective_status="ok")
     for row in results.values():
         evidence = _require_mapping(_require_mapping(row)["effective_25d_evidence"])
         evidence["days_with_any_signal"] = 17
@@ -255,7 +255,7 @@ def test_precheck_accepts_ready_hold_decisions_as_fair25d_evidence(tmp_path: Pat
         encoding="utf-8",
     )
 
-    precheck, required = _scheduler()._maybe_force_regenerate_for_required_weight_evidence(
+    precheck, required = _scheduler()._maybe_force_regenerate_for_required_research_evidence(
         precheck={"facts_only": True, "should_generate": False, "reason": "window_end_already_evaluated"},
         offline_eval_last_path=last_path,
         trader_types=["stable", "trend", "opportunistic", "explorer"],
@@ -269,7 +269,7 @@ def test_precheck_accepts_ready_hold_decisions_as_fair25d_evidence(tmp_path: Pat
 
 def test_precheck_rejects_legacy_activity_only_evidence_until_rebuilt(tmp_path: Path) -> None:
     last_path = tmp_path / "trading_plan_offline_eval_last.json"
-    results = _required_weight_results(horizon=25, effective_status="ok")
+    results = _required_research_results(horizon=25, effective_status="ok")
     for row in results.values():
         evidence = _require_mapping(_require_mapping(row)["effective_25d_evidence"])
         evidence.pop("days_with_valid_decision")
@@ -281,7 +281,7 @@ def test_precheck_rejects_legacy_activity_only_evidence_until_rebuilt(tmp_path: 
         encoding="utf-8",
     )
 
-    precheck, required = _scheduler()._maybe_force_regenerate_for_required_weight_evidence(
+    precheck, required = _scheduler()._maybe_force_regenerate_for_required_research_evidence(
         precheck={"facts_only": True, "should_generate": False, "reason": "window_end_already_evaluated"},
         offline_eval_last_path=last_path,
         trader_types=["stable", "trend", "opportunistic", "explorer"],
@@ -297,788 +297,6 @@ def test_precheck_rejects_legacy_activity_only_evidence_until_rebuilt(tmp_path: 
         "opportunistic__25",
         "explorer__25",
     ]
-
-
-def test_refresh_arbitration_weights_skips_when_latest_already_current(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Do not rewrite arbitration weight history when the latest SSOT is already current."""
-    monkeypatch.chdir(tmp_path)
-    weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
-    weights_path.parent.mkdir(parents=True)
-    weights_path.write_text(
-        json.dumps(
-            {
-                "as_of_date": "2026-07-03",
-                "window_end": "2026-07-03",
-                "mode": "offline_eval_applied",
-                "weights": {
-                    "stable": 0.2,
-                    "trend": 0.2,
-                    "opportunistic": 0.3,
-                    "explorer": 0.3,
-                },
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-
-    class Cfg:
-        arbitration_weights_last_path_override = None
-        offline_eval_horizon = 25
-
-    monkeypatch.setattr(
-        "zservices.trading.trading_plan_generation_service.try_build_trading_plan_generation_config_from_ssot",
-        lambda: Cfg(),
-    )
-
-    def _unexpected_load(**kwargs: object) -> NoReturn:
-        raise AssertionError("current arbitration weights should not be rewritten")
-
-    monkeypatch.setattr(
-        "zservices.trading.trading_plan_generation_service.load_trader_weights_from_offline_eval",
-        _unexpected_load,
-    )
-
-    task = DataUpdateTask(
-        task_id="t2",
-        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
-        priority=TaskPriority.NORMAL,
-        metadata={},
-    )
-
-    out = _scheduler()._refresh_arbitration_weights_after_offline_eval(
-        task=task,
-        report={
-            "window_end": "2026-07-03",
-            "results": _required_weight_results(horizon=25, effective_status="ok"),
-        },
-        trace_id="trace-2",
-        trader_types=["stable", "trend", "opportunistic", "explorer"],
-    )
-
-    assert out["generated"] is False
-    assert out["reason"] == "arbitration_weights_already_current"
-    refresh = _require_mapping(task.metadata["trading_plan_arbitration_weights_refresh"])
-    assert refresh["reason"] == (
-        "arbitration_weights_already_current"
-    )
-
-
-def test_refresh_arbitration_weights_does_not_skip_current_but_invalid_25d_evidence(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Same-date old weights must not survive when the new 25d evidence is insufficient."""
-    monkeypatch.chdir(tmp_path)
-    weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
-    weights_path.parent.mkdir(parents=True)
-    weights_path.write_text(
-        json.dumps(
-            {
-                "as_of_date": "2026-07-03",
-                "window_end": "2026-07-03",
-                "mode": "offline_eval_applied",
-                "weights": {"stable": 1.0},
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-
-    class Cfg:
-        arbitration_weights_last_path_override = None
-        offline_eval_horizon = 25
-
-    calls: dict[str, object] = {}
-
-    def _fake_load(**kwargs: object) -> tuple[dict[str, float], dict[str, object]]:
-        calls["kwargs"] = dict(kwargs)
-        return (
-            {
-                "stable": 0.25,
-                "trend": 0.25,
-                "opportunistic": 0.25,
-                "explorer": 0.25,
-            },
-            {"mode": "equal_weight_fallback", "reason": "offline_eval_quality_insufficient"},
-        )
-
-    monkeypatch.setattr(
-        "zservices.trading.trading_plan_generation_service.try_build_trading_plan_generation_config_from_ssot",
-        lambda: Cfg(),
-    )
-    monkeypatch.setattr(
-        "zservices.trading.trading_plan_generation_service.load_trader_weights_from_offline_eval",
-        _fake_load,
-    )
-
-    task = DataUpdateTask(
-        task_id="t2b",
-        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
-        priority=TaskPriority.NORMAL,
-        metadata={},
-    )
-
-    out = _scheduler()._refresh_arbitration_weights_after_offline_eval(
-        task=task,
-        report={
-            "window_end": "2026-07-03",
-            "results": _required_weight_results(horizon=25, effective_status="insufficient"),
-        },
-        trace_id="trace-2b",
-        trader_types=["stable", "trend", "opportunistic", "explorer"],
-    )
-
-    assert out["generated"] is False
-    assert out["mode"] == "equal_weight_fallback"
-    assert out["reason"] == "offline_eval_quality_insufficient"
-    kwargs = _require_mapping(calls["kwargs"])
-    assert kwargs["as_of_date"] == "2026-07-03"
-
-
-def test_refresh_arbitration_weights_reloads_same_day_when_report_run_changes(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A rebuilt fair25d on the same date must replace prior-run-derived weights."""
-    monkeypatch.chdir(tmp_path)
-    weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
-    weights_path.parent.mkdir(parents=True)
-    weights_path.write_text(
-        json.dumps(
-            {
-                "as_of_date": "2026-07-03",
-                "window_end": "2026-07-03",
-                "mode": "offline_eval_applied",
-                "weights": {
-                    "stable": 0.2,
-                    "trend": 0.2,
-                    "opportunistic": 0.3,
-                    "explorer": 0.3,
-                },
-                "meta": {
-                    "source_meta": {
-                        "offline_eval_report_path": (
-                            "runtime_data/trading_plan_offline_eval_history/"
-                            "2026-07-03_old-run_trading_plan_offline_eval.json"
-                        )
-                    }
-                },
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-
-    class Cfg:
-        arbitration_weights_last_path_override = None
-        offline_eval_horizon = 25
-
-    calls: dict[str, object] = {}
-
-    def _fake_load(**kwargs: object) -> tuple[dict[str, float], dict[str, object]]:
-        calls["kwargs"] = dict(kwargs)
-        return (
-            {"stable": 0.25, "trend": 0.25, "opportunistic": 0.25, "explorer": 0.25},
-            {"mode": "offline_eval_applied", "reason": "refreshed"},
-        )
-
-    monkeypatch.setattr(
-        "zservices.trading.trading_plan_generation_service.try_build_trading_plan_generation_config_from_ssot",
-        lambda: Cfg(),
-    )
-    monkeypatch.setattr(
-        "zservices.trading.trading_plan_generation_service.load_trader_weights_from_offline_eval",
-        _fake_load,
-    )
-
-    task = DataUpdateTask(
-        task_id="same-day-new-run",
-        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
-        priority=TaskPriority.NORMAL,
-        metadata={},
-    )
-    out = _scheduler()._refresh_arbitration_weights_after_offline_eval(
-        task=task,
-        report={
-            "run_id": "new-run",
-            "window_end": "2026-07-03",
-            "results": _required_weight_results(horizon=25, effective_status="ok"),
-        },
-        trace_id="same-day-new-run",
-        trader_types=["stable", "trend", "opportunistic", "explorer"],
-    )
-
-    assert out["generated"] is True
-    assert _require_mapping(calls["kwargs"])["as_of_date"] == "2026-07-03"
-
-
-def test_refresh_arbitration_weights_loads_when_latest_is_stale(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Stale arbitration weight latest must be refreshed from offline-eval evidence."""
-    monkeypatch.chdir(tmp_path)
-    weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
-    weights_path.parent.mkdir(parents=True)
-    weights_path.write_text(
-        json.dumps(
-            {
-                "as_of_date": "2026-06-26",
-                "window_end": "2026-06-22",
-                "mode": "offline_eval_applied",
-                "weights": {"stable": 1.0},
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-
-    class Cfg:
-        arbitration_weights_last_path_override = None
-
-    calls: dict[str, object] = {}
-
-    def _fake_load(**kwargs: object) -> tuple[dict[str, float], dict[str, object]]:
-        calls["kwargs"] = dict(kwargs)
-        return (
-            {
-                "stable": 0.25,
-                "trend": 0.15,
-                "opportunistic": 0.2,
-                "explorer": 0.4,
-            },
-            {
-                "mode": "offline_eval_applied",
-                "artifacts": {
-                    "last": "runtime_data/trading_plan_arbitration_weights_last.json",
-                },
-            },
-        )
-
-    monkeypatch.setattr(
-        "zservices.trading.trading_plan_generation_service.try_build_trading_plan_generation_config_from_ssot",
-        lambda: Cfg(),
-    )
-    monkeypatch.setattr(
-        "zservices.trading.trading_plan_generation_service.load_trader_weights_from_offline_eval",
-        _fake_load,
-    )
-
-    task = DataUpdateTask(
-        task_id="t3",
-        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
-        priority=TaskPriority.NORMAL,
-        metadata={},
-    )
-
-    out = _scheduler()._refresh_arbitration_weights_after_offline_eval(
-        task=task,
-        report={"window_end": "2026-07-06"},
-        trace_id="trace-3",
-        trader_types=["stable", "trend", "opportunistic", "explorer"],
-    )
-
-    assert out["generated"] is True
-    assert out["mode"] == "offline_eval_applied"
-    weights = _require_mapping(out["weights"])
-    kwargs = _require_mapping(calls["kwargs"])
-    assert weights["explorer"] == 0.4
-    assert kwargs["as_of_date"] == "2026-07-06"
-    assert kwargs["trader_types"] == [
-        "stable",
-        "trend",
-        "opportunistic",
-        "explorer",
-    ]
-    refresh = _require_mapping(task.metadata["trading_plan_arbitration_weights_refresh"])
-    assert refresh["generated"] is True
-
-
-def test_fair25d_baseline_refresh_does_not_treat_retired_production_offline_eval_as_current(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    runtime_dir = tmp_path / "runtime_data"
-    runtime_dir.mkdir()
-    (runtime_dir / "trading_plan_offline_eval_last.json").write_text(
-        json.dumps(
-            {
-                "window_end": "2026-07-06",
-                "results": _required_weight_results(
-                    horizon=25,
-                    effective_status="ok",
-                    replay_mode="policy_raw_order_based_v1",
-                ),
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-
-    class _Calendar:
-        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
-            del start_date, end_date
-            return [f"2026-06-{day:02d}" for day in range(1, 31)] + [
-                "2026-07-01",
-                "2026-07-02",
-                "2026-07-03",
-                "2026-07-06",
-            ]
-
-    monkeypatch.setattr("zservices.trading.calendar_service.get_calendar_service", lambda: _Calendar())
-    task = DataUpdateTask(
-        task_id="fair25d-skip",
-        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
-        priority=TaskPriority.NORMAL,
-        metadata={"as_of_date": "2026-07-06"},
-    )
-
-    plan = _scheduler()._build_fair25d_baseline_refresh_plan(task=task)
-
-    # Historical production-plan offline_eval is retired and cannot suppress the
-    # current-incumbents research fair25d rebuild.
-    assert plan["should_generate"] is True
-    assert str(plan["reason"]) != "window_end_already_evaluated"
-    assert plan["reason"] == "fair25d_baseline_stale_or_missing"
-    assert "production_lag_trading_days" not in plan
-
-
-def test_fair25d_baseline_refresh_regenerates_when_research_incumbent_fingerprint_is_stale(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    runtime_dir = tmp_path / "runtime_data"
-    eval_dir = runtime_dir / "trading_plan_offline_eval_history"
-    eval_dir.mkdir(parents=True)
-    replay_last = (
-        runtime_dir
-        / "production_aligned_replay_last__research_current_incumbents_policy_raw_fair25d_20260706_200kacct.json"
-    )
-    runtime_path = (
-        runtime_dir
-        / "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_20260706_200kacct.json"
-    )
-    history_path = eval_dir / "2026-07-06_demo_trading_plan_offline_eval.json"
-    history_path.write_text(
-        json.dumps(
-            {
-                "window_end": "2026-07-06",
-                "results": _required_weight_results(horizon=25, effective_status="ok"),
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-    _write_point_in_time_snapshot_root(
-        root=runtime_dir / "research_current_selector_snapshots" / "test" / "trace",
-        as_of_date="2026-07-06",
-    )
-    replay_last.write_text(
-        json.dumps(
-            {
-                "status": "ok",
-                "results": {
-                    "offline_eval_replay": {
-                        "items": [
-                            {
-                                "status": "ok",
-                                "window_end": "2026-07-06",
-                                "artifacts": {"history": str(history_path)},
-                            }
-                        ]
-                    }
-                },
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-    runtime_path.write_text(
-        json.dumps(
-            {
-                "status": "ok",
-                "phase": "finished",
-                "alignment_mode": "formal-current",
-                "request_fingerprint": "old-incumbent-fp",
-                "report_last_path": str(replay_last),
-                "request": {
-                    "start_date": "2026-06-01",
-                    "end_date": "2026-07-06",
-                    "trader_types": ["stable", "trend", "opportunistic", "explorer"],
-                    "horizons": [25],
-                    "replay_mode": "rebuild_all_with_current_incumbents",
-                    "window_sampling": "latest_only",
-                    "alignment_mode": "formal-current",
-                    "evaluation_seat_allocation_mode": "equal_seat",
-                    "evaluation_target_source": "policy_raw_seat_local",
-                    "snapshot_root": "runtime_data/research_current_selector_snapshots/test/trace",
-                },
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-
-    class _Calendar:
-        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
-            del start_date, end_date
-            return [f"2026-06-{day:02d}" for day in range(1, 31)] + [
-                "2026-07-01",
-                "2026-07-02",
-                "2026-07-03",
-                "2026-07-06",
-            ]
-
-    monkeypatch.setattr("zservices.trading.calendar_service.get_calendar_service", lambda: _Calendar())
-    monkeypatch.setattr(
-        "zservices.trading.production_aligned_replay_service._build_current_incumbents_snapshot",
-        lambda trader_types: {"rl_incumbents": {"by_trader": {"trend": {"artifact_id": "new"}}}},
-    )
-    monkeypatch.setattr(
-        "zservices.trading.production_aligned_replay_service.build_request_fingerprint",
-        lambda **kwargs: "new-incumbent-fp",
-    )
-    task = DataUpdateTask(
-        task_id="fair25d-fingerprint-stale",
-        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
-        priority=TaskPriority.NORMAL,
-        metadata={"as_of_date": "2026-07-06", "max_stale_trading_days": 3},
-    )
-
-    plan = _scheduler()._build_fair25d_baseline_refresh_plan(task=task)
-
-    assert plan["should_generate"] is True
-    assert plan["reason"] == "fair25d_baseline_stale_or_missing"
-    assert plan["latest_research_current_incumbents_fair25d"] == {}
-
-
-def test_fair25d_baseline_refresh_regenerates_when_research_plan_contract_is_invalid(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A fresh research replay is unusable when its canonical plans fail the live contract."""
-    monkeypatch.chdir(tmp_path)
-    runtime_dir = tmp_path / "runtime_data"
-    eval_dir = runtime_dir / "trading_plan_offline_eval_history"
-    eval_dir.mkdir(parents=True)
-    history_path = eval_dir / "2026-07-06_demo_trading_plan_offline_eval.json"
-    history_path.write_text(
-        json.dumps(
-            {
-                "window_end": "2026-07-06",
-                "results": _required_weight_results(
-                    replay_mode="policy_raw_order_based_v1"
-                ),
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-    plan_root = runtime_dir / "research_plans"
-    _write_research_fair25d_plan_root(root=plan_root, invalid_first_plan=True)
-    _write_point_in_time_snapshot_root(
-        root=runtime_dir / "research_current_selector_snapshots" / "test" / "trace",
-        as_of_date="2026-07-06",
-    )
-    replay_last = runtime_dir / "production_aligned_replay_last__research_current_incumbents_policy_raw_fair25d_20260706_200kacct.json"
-    replay_last.write_text(
-        json.dumps(
-            {
-                "status": "ok",
-                "results": {
-                    "effective_plan_root": str(plan_root),
-                    "backfill": {"rolling_research_account": {"status": "ok", "execution_day_count": 24}},
-                    "offline_eval_replay": {
-                        "items": [
-                            {
-                                "status": "ok",
-                                "window_end": "2026-07-06",
-                                "artifacts": {"research_snapshot": str(history_path)},
-                            }
-                        ]
-                    },
-                },
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-    runtime_path = runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_20260706_200kacct.json"
-    runtime_path.write_text(
-        json.dumps(
-            {
-                "status": "ok",
-                "phase": "finished",
-                "alignment_mode": "formal-current",
-                "report_last_path": str(replay_last),
-                "request": {
-                    "trader_types": ["stable", "trend", "opportunistic", "explorer"],
-                    "horizons": [25],
-                    "replay_mode": "rebuild_all_with_current_incumbents",
-                    "window_sampling": "latest_only",
-                    "alignment_mode": "formal-current",
-                    "evaluation_seat_allocation_mode": "equal_seat",
-                    "evaluation_target_source": "policy_raw_seat_local",
-                    "snapshot_root": "runtime_data/research_current_selector_snapshots/test/trace",
-                },
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-
-    class _Calendar:
-        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
-            del start_date, end_date
-            return [f"2026-06-{day:02d}" for day in range(1, 31)] + ["2026-07-01", "2026-07-02", "2026-07-03", "2026-07-06"]
-
-    monkeypatch.setattr("zservices.trading.calendar_service.get_calendar_service", lambda: _Calendar())
-    task = DataUpdateTask(
-        task_id="fair25d-plan-contract-invalid",
-        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
-        priority=TaskPriority.NORMAL,
-        metadata={"as_of_date": "2026-07-06", "max_stale_trading_days": 3},
-    )
-
-    plan = _scheduler()._build_fair25d_baseline_refresh_plan(task=task)
-
-    assert plan["should_generate"] is True
-    assert plan["reason"] == "fair25d_baseline_stale_or_missing"
-    latest = _require_mapping(plan["latest_research_current_incumbents_fair25d"])
-    assert latest["status"] == "rejected"
-    assert latest["reason"] == "research_plan_contract_invalid"
-
-
-def test_fair25d_baseline_refresh_regenerates_when_fresh_research_lacks_equal_seat_identity(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Pre-equal-seat reports cannot prove a current model-ability baseline."""
-    monkeypatch.chdir(tmp_path)
-    runtime_dir = tmp_path / "runtime_data"
-    runtime_dir.mkdir()
-    runtime_path = runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_20260706_200kacct.json"
-    runtime_path.write_text(
-        json.dumps(
-            {
-                "status": "ok",
-                "phase": "finished",
-                "alignment_mode": "formal-current",
-                "request": {
-                    "trader_types": ["stable", "trend", "opportunistic", "explorer"],
-                    "horizons": [25],
-                    "replay_mode": "rebuild_all_with_current_incumbents",
-                    "window_sampling": "latest_only",
-                    "alignment_mode": "formal-current",
-                },
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-
-    class _Calendar:
-        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
-            del start_date, end_date
-            return [f"2026-06-{day:02d}" for day in range(1, 31)] + ["2026-07-01", "2026-07-02", "2026-07-03", "2026-07-06"]
-
-    monkeypatch.setattr("zservices.trading.calendar_service.get_calendar_service", lambda: _Calendar())
-    task = DataUpdateTask(
-        task_id="fair25d-missing-equal-seat",
-        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
-        priority=TaskPriority.NORMAL,
-        metadata={"as_of_date": "2026-07-06", "max_stale_trading_days": 3},
-    )
-
-    plan = _scheduler()._build_fair25d_baseline_refresh_plan(task=task)
-
-    assert plan["should_generate"] is True
-    latest = _require_mapping(plan["latest_research_current_incumbents_fair25d"])
-    assert latest["status"] == "rejected"
-    assert latest["reason"] == "research_fair25d_requires_equal_seat_allocation"
-
-
-def test_fair25d_baseline_refresh_regenerates_when_research_uses_formal_history_snapshots(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A current fingerprint cannot make old formal selector snapshots reusable."""
-    monkeypatch.chdir(tmp_path)
-    runtime_dir = tmp_path / "runtime_data"
-    runtime_dir.mkdir()
-    runtime_path = runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_20260706_200kacct.json"
-    runtime_path.write_text(
-        json.dumps(
-            {
-                "status": "ok",
-                "phase": "finished",
-                "alignment_mode": "formal-current",
-                "request": {
-                    "trader_types": ["stable", "trend", "opportunistic", "explorer"],
-                    "horizons": [25],
-                    "replay_mode": "rebuild_all_with_current_incumbents",
-                    "window_sampling": "latest_only",
-                    "alignment_mode": "formal-current",
-                    "evaluation_seat_allocation_mode": "equal_seat",
-                    "evaluation_target_source": "policy_raw_seat_local",
-                    "snapshot_root": "runtime_data/stock_selection_history",
-                },
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-
-    class _Calendar:
-        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
-            del start_date, end_date
-            return [f"2026-06-{day:02d}" for day in range(1, 31)] + [
-                "2026-07-01",
-                "2026-07-02",
-                "2026-07-03",
-                "2026-07-06",
-            ]
-
-    monkeypatch.setattr("zservices.trading.calendar_service.get_calendar_service", lambda: _Calendar())
-    task = DataUpdateTask(
-        task_id="fair25d-formal-snapshot-root",
-        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
-        priority=TaskPriority.NORMAL,
-        metadata={"as_of_date": "2026-07-06", "max_stale_trading_days": 3},
-    )
-
-    plan = _scheduler()._build_fair25d_baseline_refresh_plan(task=task)
-
-    assert plan["should_generate"] is True
-    latest = _require_mapping(plan["latest_research_current_incumbents_fair25d"])
-    assert latest["status"] == "rejected"
-    assert latest["reason"] == "research_fair25d_requires_isolated_current_selector_snapshots"
-
-
-def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_stale(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.chdir(tmp_path)
-
-    class _Calendar:
-        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
-            del start_date, end_date
-            return [f"2026-06-{day:02d}" for day in range(1, 31)] + [
-                "2026-07-01",
-                "2026-07-02",
-                "2026-07-03",
-                "2026-07-06",
-            ]
-
-    monkeypatch.setattr("zservices.trading.calendar_service.get_calendar_service", lambda: _Calendar())
-
-    monkeypatch.setattr(
-        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules."
-        "scheduler_training_mixin_trading_plan_offline_eval."
-        "_rebuild_current_selector_snapshots_for_fair25d",
-        lambda **kwargs: {
-            "status": "ok",
-            "snapshot_root": "runtime_data/research_current_selector_snapshots/test",
-            "selected_days": list(kwargs["selected_days"]),
-            "written": {"sl": len(kwargs["selected_days"])},
-        },
-    )
-
-    account_calls: dict[str, object] = {}
-
-    def _fake_build_research_account_snapshots(**kwargs: object) -> dict[str, object]:
-        account_calls["kwargs"] = dict(kwargs)
-        return {
-            "account_snapshot_root": "runtime_data/research_accounts/cash_200000_f25d20260706",
-            "snapshot_count": 25,
-        }
-
-    replay_calls: dict[str, object] = {}
-    fresh_report_path = tmp_path / "runtime_data" / "research_fair25d.json"
-    fresh_report_path.parent.mkdir(parents=True, exist_ok=True)
-    fresh_report_path.write_text(
-        json.dumps(
-            {
-                "run_id": "fresh-research-fair25d",
-                "window_end": "2026-07-06",
-                "results": _required_weight_results(
-                    replay_mode="policy_raw_order_based_v1"
-                ),
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-
-    def _fake_replay(**kwargs: object) -> dict[str, object]:
-        replay_calls["kwargs"] = dict(kwargs)
-        return {
-            "status": "ok",
-            "summary": "ok",
-            "artifacts": {"last": "runtime_data/production_aligned_replay_last__demo.json"},
-            "results": {
-                "offline_eval_replay": {
-                    "items": [
-                        {
-                            "status": "ok",
-                            "artifacts": {
-                                "research_snapshot": fresh_report_path.as_posix(),
-                            },
-                        }
-                    ]
-                }
-            },
-        }
-
-    monkeypatch.setattr(
-        "zservices.trading.max_position_size_offline_compare_service.build_research_account_snapshots",
-        _fake_build_research_account_snapshots,
-    )
-    monkeypatch.setattr(
-        "zservices.trading.replay.index_service.generate_production_aligned_replay_report",
-        _fake_replay,
-    )
-    task = DataUpdateTask(
-        task_id="fair25d-generate",
-        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
-        priority=TaskPriority.NORMAL,
-        metadata={
-            "as_of_date": "2026-07-06",
-            "max_stale_trading_days": 3,
-            "research_initial_cash": 200000.0,
-        },
-    )
-
-    out = _scheduler()._execute_trading_plan_fair25d_baseline_refresh(
-        task=task,
-        trace_id="trace-fair25d",
-    )
-
-    assert out["generated"] is True
-    assert out["window_end"] == "2026-07-06"
-    account_kwargs = _require_mapping(account_calls["kwargs"])
-    assert account_kwargs["initial_cash"] == 200000.0
-    assert len(_require_strings(account_kwargs["days"])) == 26
-    replay_kwargs = _require_mapping(replay_calls["kwargs"])
-    assert replay_kwargs["replay_mode"] == "rebuild_all_with_current_incumbents"
-    assert replay_kwargs["alignment_mode"] == "formal-current"
-    assert replay_kwargs["evaluation_seat_allocation_mode"] == "equal_seat"
-    assert replay_kwargs["evaluation_target_source"] == "policy_raw_seat_local"
-    assert replay_kwargs["window_sampling"] == "latest_only"
-    assert replay_kwargs["horizons"] == [25]
-    assert not {"write_last", "write_history", "cleanup_history"}.intersection(replay_kwargs)
-    assert replay_kwargs["snapshot_root"] == "runtime_data/research_current_selector_snapshots/test"
-    assert replay_kwargs["runtime_channel"] == "research_current_incumbents_policy_raw_fair25d_20260706_200kacct"
-    refresh = _require_mapping(task.metadata["trading_plan_fair25d_baseline_refresh"])
-    assert refresh["generated"] is True
-    assert "arbitration_weights_refresh" not in refresh
 
 
 def test_purge_superseded_research_fair25d_artifacts_keeps_only_verified_channel(

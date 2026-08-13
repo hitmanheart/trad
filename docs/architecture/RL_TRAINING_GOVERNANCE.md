@@ -603,12 +603,12 @@
   - 训练后 policy RAW sidecar 必须在该 training run 内生成或复用完整的隔离 20 万账户，不得回退到 `runtime_data/accounting` 补研究证据，也不得刷新正式账户或 Team Gate 运行态。
   - 训练 `as_of_date` 与候选池 / selection artifact 的 `as_of_date` 不一致时，该 run 只能保留为 discovery，不执行 policy RAW sidecar，不得进入模型替换判断。
   - challenger 的冻结候选绑定必须带可读逐日快照根、候选日期和席位 selector 身份；缺任一项时 policy RAW sidecar 必须 fail-closed，不得静默回退 canonical history。具体字段与路径只由第 3.1 节和代码契约维护，本段不再复制。
-  - Team Gate 仲裁权重也采用同一证据优先级：生产 fair25d 有效时优先用生产；生产 fair25d 样本不足或 `effective_25d_evidence.status != ok` 时，可用满足上述条件、且显式标记 `evaluation_seat_allocation_mode=equal_seat` 的 `research_current_incumbents_fair25d` 作为二级权重证据。它先公平衡量四席模型能力，再只影响未来团队资金/机会倾斜，不把本窗口结果倒灌回本窗口资金。生产与研究均不可用时才等权保底；该规则不代表研究结果已晋级或覆盖正式 incumbent。
-  - `research_current_incumbents_fair25d` baseline 是否仍可复用，必须同时检查窗口新鲜度与 current incumbent fingerprint；若当前 `trader_rl_incumbent_registry.json` / selector 快照变化导致旧 replay `request_fingerprint` 不匹配，即使 `window_end` 未超过滞后阈值，也必须重建 baseline 后再刷新 arbitration weights。selector 变化时，重建前必须用当前 selector 对窗口内每个交易日生成隔离候选快照，并把该隔离 `snapshot_root` 传给 replay；不得只更新 fingerprint 却继续消费旧 `stock_selection_history`，也不得覆盖正式历史快照。
+  - Team Gate 资金始终执行 `production_equal_seat_budget_v1`，不采用 RL/fair25d 证据优先级，也不存在“证据不足才等权”的 fallback。`research_current_incumbents_fair25d` 只衡量四席模型能力与下游兑现，不改变未来资金或机会分配。
+  - `research_current_incumbents_fair25d` baseline 是否仍可复用，必须同时检查窗口新鲜度与 current incumbent fingerprint；selector 变化时必须用当前 selector 对窗口内每个交易日生成隔离候选快照，不得覆盖正式历史快照。
   - 若当前要回答“现任 incumbent 在最近连续交易日 25d 的模型策略到底多强”，唯一入口是 `resolve_current_research_fair25d_evidence(..., evaluation_target_source="policy_raw_seat_local")`。它必须从指纹化 `research_current_incumbents_policy_raw_fair25d_*` 根解析 replay 与 `offline_eval_reports/*.json`，并核验 `plan_root`、current selector/RL fingerprint、equal-seat 20 万连续账户、完整目标仓位轨迹和 25d 契约。`evaluation_target_source="formal_current"` 只回答生产权重与下游兑现，禁止作为模型能力展示。
     - 若该次 current-incumbents formal fair25d 的覆盖或有效证据不足，只能读成数据不足告警；它本身无论完整与否都不承担 challenger 替换裁决，模型替换只认 run 内 paired policy RAW compare。
-    - UI 与资金仲裁可展示 `runtime_data/trading_plan_arbitration_weights_last.json` 记录的 resolver 同源路径，但该文件不是第二套证据解析器。禁止回退 global offline-eval latest/history 或仅凭文件名、更新时间挑选报告；resolver 校验不通过时只能告警数据不足。
-  - 上述 current-incumbent formal `25d` 只用于 UI/权重和下游效果读板，不得包装成 challenger 晋级证据或未来永久基线。
+    - UI 只能通过 canonical resolver 展示能力证据；不得读取已退役 arbitration weights latest/history，也不得仅凭文件名、更新时间挑选报告。resolver 校验不通过时只能告警数据不足。
+  - 上述 current-incumbent formal `25d` 只用于 UI 和下游效果读板，不得包装成资金权重、challenger 晋级证据或未来永久基线。
   - 同窗公平 compare 不是只看“都叫 recent”就算成立；至少要同时对齐 3 个时间语义：
     - challenger 训练使用的 `as_of_date`
     - challenger 候选池 / selection artifact 对应的 `as_of_date`
@@ -650,7 +650,6 @@
 - 周日固定链路
   - `market_env_training`：`03:40`
   - `sector_env_training`：`03:55`（若 `market_env_training` 已创建 weekly env workflow，独立入口会跳过）
-  - `trading_plan_offline_eval`：`04:10`（只回放已有计划并刷新 fair25d/offline-eval 证据）
   - `weekly_governance_review`：默认 cron 已停止；需要时人工/研究显式触发。
 
 - 交易日后凌晨轻量检查

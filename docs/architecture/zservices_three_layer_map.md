@@ -162,7 +162,7 @@
   - `position_sizing_mode_offline_compare_service.py`
   - `position_sizing_posterior_service.py`
   - `score_return_calibration_service.py`
-  - `team_gate_long_window_compare_service.py`
+  - `stock_selection_snapshot_replay_service.py`
   - `trade_gate_offline_compare_service.py`
   - `trading_plan_offline_evaluation_service.py`
   - `trading_policy_tuning_batch_service.py`
@@ -188,12 +188,10 @@
   - `stock_selector_config_registry.py`
 - `canonical_subdomain_entrypoints`
   - `candidate_generation_config/index_service.py`（canonical；旧 `candidate_generation_config_registry.py` 已删除）
-  - `team_gate_long_window_compare_summary/index_service.py`（canonical；旧 `team_gate_long_window_compare_summary_helpers.py` 已删除）
   - `replay/index_service.py`（canonical；旧 `replay_tool_index_service.py` 已删除）
 - 本轮治理结论：
   - `candidate_generation_config_registry.py` 的两个 scheduler 旧入口消费者已迁到 `candidate_generation_config/index_service.py`，旧 shim 已删除并纳入禁止回流护栏。
-  - `team_gate_long_window_compare_summary_helpers.py` 删除前已确认 runtime 零消费者，canonical 替代入口为 `team_gate_long_window_compare_summary/index_service.py`，旧 shim 已删除并纳入禁止回流护栏。
-  - `trading/replay/index_service.py` 已记录为 replay 子域 canonical 聚合入口；当前直接导入底层 replay service 的消费者固定在 allowlist（研究 CLI、scheduler 离线评估、Team Gate compare、replay 内部互调），新增消费者必须优先接 canonical。
+  - `trading/replay/index_service.py` 已记录为 replay 子域 canonical 聚合入口；当前直接导入底层 replay service 的消费者固定在 allowlist（研究 CLI、scheduler 离线评估、replay 内部互调），新增消费者必须优先接 canonical。
   - `candidate_generation_governance_service.py` 已复核为候选生成治理边界，当前保留显式 `HOLD / insufficient_samples` 行为，不做自动拆分。
   - `candidate_generation_service.py`、`stock_selection_service.py` 与 `stock_selector_config_registry.py` 已复核为候选生成、选股 wrapper、selector registry/version 边界；直接影响 scheduler stock selection、正式 replay、auto promotion 或训练数据构造，暂停自动迁移。
   - `trading_plan_generation_service_generate.py` 当前剩余 10 个顶层函数已完成只读复核，均进入 reentry/risk/policy/position-sizing/exit-policy/order-builder/main-flow 暂停区。
@@ -314,7 +312,6 @@
   - `data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_max_position_size_offline_compare.py`
   - `data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_phase0_offline_compare.py`
   - `data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_position_sizing_mode_offline_compare.py`
-  - `data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_team_gate_long_window_compare.py`
   - `data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_trade_gate_offline_compare.py`
   - `data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_trading_plan_offline_eval.py`
   - `data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_trading_policy_tuning_batch.py`

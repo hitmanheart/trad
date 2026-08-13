@@ -400,33 +400,6 @@ def _build_team_value_add_for_offline_eval(payload: Mapping[str, object] | None)
     }
 
 
-def _build_team_value_add_for_team_gate(payload: Mapping[str, object] | None) -> JsonDict:
-    report = payload if isinstance(payload, dict) else {}
-    results = _safe_dict(report.get("results"))
-    apply_node = _safe_dict(results.get("apply"))
-    off_node = _safe_dict(results.get("off"))
-    diff_node = _safe_dict(results.get("diff"))
-    return {
-        "status": "ready" if apply_node else "missing",
-        "headline": str(results.get("summary_headline") or "缺少 apply/off 对照结果。"),
-        "compare_mode": str(diff_node.get("compare_mode") or ""),
-        "apply": apply_node,
-        "off": off_node,
-        "diff": diff_node,
-        "aggregate": {
-            "team_minus_off_total_return": _f(diff_node.get("total_return_delta")),
-            "team_minus_off_sharpe_ratio": _f(diff_node.get("sharpe_ratio_delta")),
-            "team_minus_off_turnover": _f(diff_node.get("turnover_delta")),
-            "team_fee_after_net_return": _f(apply_node.get("net_total_return_after_cost")),
-            "off_fee_after_net_return": _f(off_node.get("net_total_return_after_cost")),
-            "team_avg_sum_target_position": _f(apply_node.get("avg_sum_target_position")),
-            "off_avg_sum_target_position": _f(off_node.get("avg_sum_target_position")),
-        },
-        "best_single_trader": {"status": "missing_scene_not_supported"},
-        "equal_weight": {"status": "missing_scene_not_supported"},
-        "equal_weight_committee": {"status": "missing_research_comparator"},
-    }
-
 def _load_trader_plan_payloads(
     *,
     plan_root: Path | None,
@@ -620,20 +593,6 @@ def _load_scene_inputs(
     reports_root: Path,
     scene_path: Path | None,
 ) -> JsonDict:
-    if scene_type == "team_gate_long_window_compare":
-        summary_path = scene_path or (input_root / "experiments" / "team_gate_apply_18m" / "final_summary.json")
-        report = _try_read_json(summary_path)
-        inputs = _safe_dict(report.get("inputs") if isinstance(report, dict) else None)
-        return {
-            "offline_eval": None,
-            "promotion": None,
-            "plan": None,
-            "scene_payload": report,
-            "scene_id": summary_path.stem,
-            "scene_ref": str(summary_path.as_posix()),
-            "window_end": str(inputs.get("end_date") or ""),
-        }
-
     if scene_type == "production_aligned_replay":
         replay_path = scene_path or (input_root / "production_aligned_replay_last.json")
         report = _try_read_json(replay_path)
@@ -755,9 +714,6 @@ def generate_profit_path_diagnostics(
     plan = _safe_dict(plan_raw) if isinstance(plan_raw, dict) else None
     plan_path = plan_path_raw if isinstance(plan_path_raw, Path) else None
     plan_payload = plan if isinstance(plan, dict) else {}
-    scene_payload_raw = scene.get("scene_payload")
-    scene_payload = _safe_dict(scene_payload_raw) if isinstance(scene_payload_raw, dict) else None
-
     missing_inputs: list[str] = []
     if scene_type == "official_offline_eval_latest" and not offline_eval:
         missing_inputs.append("trading_plan_offline_eval")
@@ -794,11 +750,7 @@ def generate_profit_path_diagnostics(
     style_fit_shadow_report = _load_style_fit_shadow_report(input_root)
     held_action_score_report = _load_held_action_score_report(input_root)
 
-    team_value_add = (
-        _build_team_value_add_for_team_gate(scene_payload)
-        if scene_type == "team_gate_long_window_compare"
-        else _build_team_value_add_for_offline_eval(offline_eval)
-    )
+    team_value_add = _build_team_value_add_for_offline_eval(offline_eval)
     style_authenticity = _build_style_authenticity(
         plan_diag_by_trader,
         trader_plan_payloads,

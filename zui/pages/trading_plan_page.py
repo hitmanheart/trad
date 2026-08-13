@@ -711,11 +711,11 @@ def _humanize_team_weight_source_mode(value: object) -> str:
     key = str(value or "").strip().lower()
     mapping = {
         "production_equal_seat": "正式四席等权",
-        "offline_eval_applied": "正式离线评估权重",
-        "offline_eval_applied_market_env_policy": "正式离线评估权重 + MarketEnv策略",
-        "equal_weight_fallback": "等权兜底",
-        "blocked_missing_arbitration_weights": "权重缺失/过期阻断",
-        "disabled": "未启用动态权重",
+        "offline_eval_applied": "历史字段（当前不参与资金）",
+        "offline_eval_applied_market_env_policy": "历史字段（当前不参与资金）",
+        "equal_weight_fallback": "历史字段（当前固定等权）",
+        "blocked_missing_arbitration_weights": "历史字段（当前固定等权）",
+        "disabled": "历史字段（当前固定等权）",
     }
     return mapping.get(key, _display_text_or_dash(value))
 
@@ -1000,11 +1000,11 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
     results = _as_dict(payload.get("results"))
     opportunity_bundle: JsonDict = {}
     try:
-        from zservices.preflight.candidate_opportunity_boundary_service import (
-            current_fair25d_opportunity_boundary_bundle_path,
+        from zui.services.trading_plan_operations import (
+            current_fair25d_opportunity_bundle_path,
         )
 
-        bundle_path = current_fair25d_opportunity_boundary_bundle_path(Path(path_text))
+        bundle_path = current_fair25d_opportunity_bundle_path(Path(path_text))
         candidate_payload = _try_read_json_dict(bundle_path)
         candidate_bundle = candidate_payload if isinstance(candidate_payload, dict) else {}
         source = _as_dict(candidate_bundle.get("source"))
@@ -1093,11 +1093,11 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
 def _load_current_champion_fair25d_performance(*, as_of_date: str) -> JsonDict:
     """Load current-champion policy RAW performance from the validated resolver."""
     try:
-        from zservices.trading.trading_plan_generation_service import (
-            resolve_current_research_fair25d_evidence,
+        from zui.services.trading_plan_operations import (
+            resolve_current_fair25d_evidence,
         )
 
-        source = resolve_current_research_fair25d_evidence(
+        source = resolve_current_fair25d_evidence(
             as_of_date=str(as_of_date or ""),
             trader_types=list(_EXPECTED_TRADER_TYPES),
             evaluation_target_source="policy_raw_seat_local",
@@ -1119,7 +1119,7 @@ def _load_current_champion_fair25d_performance(*, as_of_date: str) -> JsonDict:
     return report
 
 
-def _load_latest_arbitration_weight_snapshot() -> JsonDict:
+def _load_current_team_gate_snapshot() -> JsonDict:
     # Production capital is fixed equal-seat. Do not revive the retired dynamic
     # arbitration snapshot merely to render the page; RAW fair25d has its own
     # validated resolver and independent refresh clock.
@@ -1164,7 +1164,7 @@ def _build_team_gate_weight_strategy_readout(full_plan: JsonDict) -> JsonDict:
     arbitration = _as_dict(diagnostics.get("arbitration_weights"))
     weights_raw = _extract_plan_team_gate_weights(team_gate=team_gate, arbitration=arbitration)
     if not weights_raw:
-        latest_snapshot = _load_latest_arbitration_weight_snapshot()
+        latest_snapshot = _load_current_team_gate_snapshot()
         if not latest_snapshot:
             return {"available": False, "rows": []}
         return {
@@ -1179,17 +1179,17 @@ def _build_team_gate_weight_strategy_readout(full_plan: JsonDict) -> JsonDict:
             "rows": [],
             "plan_rows": [],
             "latest": latest_snapshot,
-            "latest_rows": latest_snapshot.get("rows", []),
-            "has_latest": True,
-            "is_stale_or_mismatch": False,
+            "research_rows": latest_snapshot.get("rows", []),
+            "uses_retired_weight_semantics": False,
         }
 
     mode = _first_present(team_gate.get("weights_source_mode"), arbitration.get("mode"))
     reason = _first_present(arbitration.get("reason"), team_gate.get("reason"))
-    carry_forward = _as_dict(arbitration.get("carry_forward"))
-    regularized = bool(carry_forward.get("regularized"))
-    regularized_to = str(carry_forward.get("regularized_to") or "").strip()
-    original_weights = _as_dict(carry_forward.get("original_weights"))
+    # Current formal plans use the fixed four-seat budget. Legacy carry-forward
+    # fields in historical artifacts are intentionally ignored by the readout.
+    regularized = False
+    regularized_to = ""
+    original_weights: JsonDict = {}
     original_top = ""
     if original_weights:
         try:
@@ -1201,10 +1201,10 @@ def _build_team_gate_weight_strategy_readout(full_plan: JsonDict) -> JsonDict:
         except (TypeError, ValueError, OverflowError):
             original_top = ""
 
-    latest_snapshot = _load_latest_arbitration_weight_snapshot()
+    latest_snapshot = _load_current_team_gate_snapshot()
     latest_weights = _as_dict(latest_snapshot.get("weights"))
     has_latest = bool(latest_weights)
-    is_stale_or_mismatch = bool(has_latest and _weights_differ(weights_raw, latest_weights))
+    uses_retired_weight_semantics = bool(has_latest and _weights_differ(weights_raw, latest_weights))
     plan_metadata = _as_dict(full_plan.get("plan_metadata"))
     plan_generated_at = str(plan_metadata.get("generated_at") or full_plan.get("generated_at") or full_plan.get("created_at") or "")
 
@@ -1221,9 +1221,8 @@ def _build_team_gate_weight_strategy_readout(full_plan: JsonDict) -> JsonDict:
         "plan_rows": _build_trader_weight_rows(weights_raw),
         "plan_generated_at": plan_generated_at,
         "latest": latest_snapshot,
-        "latest_rows": latest_snapshot.get("rows", []) if has_latest else [],
-        "has_latest": has_latest,
-        "is_stale_or_mismatch": is_stale_or_mismatch,
+        "research_rows": latest_snapshot.get("rows", []) if has_latest else [],
+        "uses_retired_weight_semantics": uses_retired_weight_semantics,
     }
 
 
@@ -2864,26 +2863,22 @@ class TradingPlanPage(ZBasePage):
         if not bool(readout.get("available")):
             return
 
-        st.markdown("#### 当前权重策略")
-        st.caption("最新公平窗口证据会影响资金权重、席位预算和 trader 进入最终计划的机会。")
+        st.markdown("#### 正式席位资金与研究表现")
+        st.caption("正式资金固定四席等权；fair25d 只展示模型能力和下游兑现，不改变资金、席位预算或订单。")
         plan_generated_at = str(readout.get("plan_generated_at") or "").strip()
         if bool(readout.get("regularized")):
             original_top = str(readout.get("original_top") or "").strip()
             regularized_to = str(readout.get("regularized_to") or "").strip()
             st.caption(f"这份计划里发现旧权重过度集中{('（' + original_top + '）') if original_top else ''}，正则化为 {regularized_to or 'equal_weight'}。")
 
-        if bool(readout.get("is_stale_or_mismatch")):
-            latest = _as_dict(readout.get("latest"))
-            latest_generated_at = str(latest.get("generated_at") or "").strip()
-            st.info(
-                "这份历史计划生成后，系统又刷新了最新的 Trader 权重证据。"
-                f"计划生成时间：{plan_generated_at or '-'}；"
-                f"最新权重更新时间：{latest_generated_at or '-'}。"
-                "已经生成的订单不会因此改变；下面优先展示最新权重，方便判断当前谁更该获得资金和席位。"
+        if bool(readout.get("uses_retired_weight_semantics")):
+            st.warning(
+                "这份历史计划包含已退役的非等权字段，仅用于历史读回，不能作为当前资金口径。"
+                f"计划生成时间：{plan_generated_at or '-'}；当前正式资金仍固定四席各 25%。"
             )
 
-        latest_rows = readout.get("latest_rows") if isinstance(readout.get("latest_rows"), list) else []
-        if latest_rows:
+        research_rows = readout.get("research_rows") if isinstance(readout.get("research_rows"), list) else []
+        if research_rows:
             latest = _as_dict(readout.get("latest"))
             fair25d = _as_dict(latest.get("fair25d"))
             fair25d_window_start = str(fair25d.get("window_start") or "").strip()
@@ -2897,7 +2892,7 @@ class TradingPlanPage(ZBasePage):
                 f"窗口：{_display_text_or_dash(latest.get('window_end'))}",
                 f"更新：{_display_text_or_dash(latest.get('generated_at'))}",
             ]
-            st.caption("最新 SSOT 权重（" + "；".join(latest_parts) + "）")
+            st.caption("fair25d 研究证据（" + "；".join(latest_parts) + "）")
             st.caption(
                 "选股可执行机会边界(风格期·5万)使用每日真实 selector 输出；"
                 "RL槽位可执行机会边界(风格期·5万)只使用同日"
@@ -2917,7 +2912,7 @@ class TradingPlanPage(ZBasePage):
                 "不会自动改权重、下单或启动训练。"
             )
             st.dataframe(
-                _style_fair25d_evidence_rows(_as_dict_rows(latest_rows)),
+                _style_fair25d_evidence_rows(_as_dict_rows(research_rows)),
                 use_container_width=True,
                 hide_index=True,
             )

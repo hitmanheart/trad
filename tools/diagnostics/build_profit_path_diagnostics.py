@@ -28,7 +28,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--scene-type",
         default="official_offline_eval_latest",
-        choices=["official_offline_eval_latest", "production_aligned_replay", "team_gate_long_window_compare"],
+        choices=["official_offline_eval_latest", "production_aligned_replay"],
         help="诊断场景类型",
     )
     parser.add_argument("--scene-path", default="", help="可选：显式指定场景文件路径")

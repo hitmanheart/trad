@@ -290,6 +290,10 @@ def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted
             "tools/run_trader_plan_export_once.py",
             "zservices.preflight.trading_plan_briefing_service",
         ),
+        (
+            "zui/services/trading_plan_operations.py",
+            "zservices.preflight.candidate_opportunity_boundary_service",
+        ),
     }
     allowed_direct_import_reasons = {
         "tools/diagnostics/analyze_continuation_shadow_held_windows.py": (
@@ -309,6 +313,9 @@ def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted
         ),
         "tools/run_trader_plan_export_once.py": (
             "交易计划导出 CLI 依赖 briefing 输出口径，迁移前需单独复核。"
+        ),
+        "zui/services/trading_plan_operations.py": (
+            "交易计划 UI facade 统一解析 current fair25d 的只读机会边界产物。"
         ),
     }
     missing_reason_paths = sorted(

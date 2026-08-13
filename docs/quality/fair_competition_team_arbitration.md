@@ -15,7 +15,7 @@
   - 第一层：离线评估（offline_eval）产出/更新仲裁权重（投票权）。
   - 第二层：TradingPolicy（执行约束/换手抑制/风控）决定“能不能下单、怎么下单、是否需要减仓”，避免全仓乱换。
 - MarketEnv / 历史 AutoGen 口径不破坏公平竞争：
-  - MarketEnv 的 multiplier 默认已退役/no-op：不再影响生产权重；Team Gate 长窗研究也不再观察 shadow/apply 效果。
+  - 正式资金固定四席等权，不消费 MarketEnv multiplier 或动态权重。
   - 历史 AutoGen champions 链路已退出当前正式主链，因此当前公平竞争只讨论 `trader` 自身信号 + 仲裁权重，不再存在“第二套冠军策略源”。
 
 ## 1) 你脑海里的“交易团队投票”在代码里的对应关系（facts-only）
@@ -34,7 +34,7 @@
 - 这样做是为了消除资金倾斜带来的混杂因素：若强 trader 因上一窗口表现获得更多资金，本窗口收益会同时反映“模型能力”和“资金更多”，无法公平比较 challenger 与 incumbent。固定等席位后，差异主要来自模型/信号、同源选股、执行和风控语义。
 - 边界不可倒置：研究 `equal_seat` 继续用于公平评价模型；生产当前也是等权，但两者账户和产物仍严格隔离。研究结果不得直接写生产资金。
 - `equal_seat` 不等于同 universe 股票组合诊断的 `equal_weight`。前者固定四个 trader 的资金条件；后者只用于人工显式的股票组合诊断，默认不参与资金分配或模型晋级。
-- 入口、字段和产物定位见 [`docs/howto/team_gate_replay.md`](../howto/team_gate_replay.md) 与 [`docs/howto/evaluation_entrypoints.md`](../howto/evaluation_entrypoints.md)。
+- 入口、字段和产物定位统一见 [`docs/howto/evaluation_entrypoints.md`](../howto/evaluation_entrypoints.md)；已退役的长窗 compare 不再保留独立 howto 或第二套入口。
 
 ## 2) 关键代码链路（当前结构 → 目标结构）
 
@@ -71,9 +71,7 @@
   - 根目录全局 `runtime_data/trading_plan_offline_eval_last.json/history` 已退役，不得作为当前权重或 UI 数字来源。
   - 新证据通过统一契约校验后，调度只保留当前通道的 runtime / replay last / history；被替代通道立即删除，避免人工按文件名误读旧结果。
 - 正式资金权重契约
-  - 生产固定执行 `production_equal_seat_budget_v1`，四席各 25%；历史 `trading_plan_arbitration_weights_last.json` 及 history 已退出生产与 UI 读取。
-- MarketEnv→Trader 校准策略
-  - producer 已删除；历史 `runtime_data/market_env_trader_weight_policy_last.json`（+ history）若仍存在，只是本地陈旧遗留，不再维护、不再作为当前证据输入。
+  - 生产固定执行 `production_equal_seat_budget_v1`，四席各 25%；fair25d 只用于模型能力和下游兑现读板，不改变正式资金。
 
 ## 4) “两天策略变化大怎么调仓？”（现状回答，不发明新机制）
 
@@ -84,7 +82,7 @@
 ## 5) MarketEnv 与历史 AutoGen：如何不破坏“公平竞争”
 
 - MarketEnv
-  - 现状：校准 policy producer 已删除；生产链和 Team Gate 长窗研究不读取该 policy 改权重。
+  - 正式生产链不读取市场环境动态权重改变资金分配。
   - 理由：固定 multiplier 容易抬权无证据 trader，降低整体可控性；当前 fair25d 只读模型能力，资金固定四席等权。
 - 历史 AutoGen champions
   - 当前口径：该链路已从正式主链删除，不再给不同 trader_type 推送冠军策略。

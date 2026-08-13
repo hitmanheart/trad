@@ -55,6 +55,12 @@ def test_scheduler_rl_training_task_respects_repeat_plan(monkeypatch: pytest.Mon
                     "status": "ready",
                     "winner": "challenger",
                     "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+                    "rolling_research_account_evidence": {
+                        "status": "ok",
+                        "semantics_version": "account_epoch_events_continuous_t1_v1",
+                        "effective_execution_day_count": 25,
+                        "continuity_contract_digest": "continuous-account-contract-v1",
+                    },
                 },
             },
         }

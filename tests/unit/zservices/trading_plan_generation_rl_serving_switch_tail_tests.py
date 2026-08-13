@@ -56,7 +56,6 @@ def test_generate_trading_plan_explicit_default_target_uses_team_semantics(
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
     cfg = svc.TradingPlanGenerationConfig(
-        enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
     )
 

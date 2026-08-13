@@ -91,9 +91,6 @@ class _Host:
     def _execute_trade_gate_offline_compare(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_team_gate_long_window_compare(self, task: object, trace_id: str) -> bool:
-        return True
-
     def _execute_position_sizing_mode_offline_compare(self, task: object, trace_id: str) -> bool:
         return True
 

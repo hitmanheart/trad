@@ -32,7 +32,6 @@ _STATUS_LABELS: dict[str, str] = {
 _SCENE_LABELS: dict[str, str] = {
     "official_offline_eval_latest": "正式离线评估",
     "production_aligned_replay": "生产对齐回放",
-    "team_gate_long_window_compare": "团队协作长窗对照",
 }
 
 _HISTORY_COLUMN_LABELS: dict[str, str] = {

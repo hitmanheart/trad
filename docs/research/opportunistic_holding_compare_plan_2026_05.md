@@ -484,23 +484,19 @@ candidate 只做一条候选：
    - round2 默认注入：
      - `research_experiment_flags.opportunistic_research_candidate_a = true`
 
-2. `zservices/accounting/seat_ledger_service.py`
-   - `seat_ledger` 已支持透传 `purchase_lots`
-   - 这样 round2 replay 读 seat ledger 时，不会再把 lot 信息丢掉
-
-3. `zservices/trading/production_aligned_replay_service.py`
+2. `zservices/trading/production_aligned_replay_service.py`
    - `_build_plan_inputs_for_snapshot(...)` 已支持 research-only `research_experiment_flags`
    - 仅在调用方显式传入时才带上
 
-4. `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_signals_snapshot.py`
-   - 已从 `seat_ledger` 把 `purchase_lots` 继续带到 `owned_symbol_positions`
+3. `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_signals_snapshot.py`
+   - 已从统一 `account_snapshot.seats` 把 `purchase_lots` 继续带到 `owned_symbol_positions`
    - 已把 `research_experiment_flags` 显式传给 RL serving
 
-5. `zservices/training/rl_serving_runtime_observation.py`
+4. `zservices/training/rl_serving_runtime_observation.py`
    - 若 position row 已带真实 `purchase_lots`，serving env 会优先使用真实 lot
    - 不再只用“sellable 给 5 天前、locked 给当天”的粗略兜底
 
-6. `zservices/training/rl_serving_runtime.py`
+5. `zservices/training/rl_serving_runtime.py`
    - 新增 research-only 参数：
      - `research_experiment_flags`
    - 当前仅实现：
@@ -535,10 +531,7 @@ candidate 只做一条候选：
 2. `tests/unit/zservices/test_production_aligned_replay_service.py -k research_flags`
    - replay 只在显式传入时带 research flag
 
-3. `tests/unit/zservices/accounting/test_seat_ledger_service.py`
-   - seat ledger 可继续稳定承接 `purchase_lots`
-
-4. `tests/unit/zservices/test_rl_serving_runtime.py -k opportunistic_research_candidate_a_can_override_hold`
+3. `tests/unit/zservices/test_rl_serving_runtime.py -k opportunistic_research_candidate_a_can_override_hold`
    - baseline 为 `hold`
    - 开启 research flag 后，candidate A 可把样本改成更早 `reduce`
 

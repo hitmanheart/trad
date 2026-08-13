@@ -69,7 +69,10 @@ def test_operation_facades_expose_expected_entries() -> None:
     assert callable(data_management_operations.try_read_task_request_receipt)
     assert callable(system_overview_operations.generate_context_hub_manifest)
     assert callable(system_overview_operations.list_active_training_tasks)
-    assert callable(trading_plan_operations.AccountLedger)
+    assert callable(trading_plan_operations.load_formal_account_events)
+    assert callable(trading_plan_operations.validate_formal_account_snapshot)
+    assert callable(trading_plan_operations.resolve_current_fair25d_evidence)
+    assert callable(trading_plan_operations.current_fair25d_opportunity_bundle_path)
     assert callable(trading_plan_operations.resolve_history_dir)
 
 

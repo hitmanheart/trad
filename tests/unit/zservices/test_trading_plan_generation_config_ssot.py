@@ -35,10 +35,7 @@ def test_trading_plan_generation_config_reads_b1_fields_from_ssot(monkeypatch) -
         "trading_plan_generation.enable_local_market_data_preflight": True,
         "trading_plan_generation.local_market_data_max_insufficient_history_symbols": 4,
         "trading_plan_generation.local_market_data_max_behind_symbols": 3,
-        "trading_plan_generation.enable_offline_eval_weights": False,
         "trading_plan_generation.offline_eval_horizon": 90,
-        "trading_plan_generation.offline_eval_max_staleness_trading_days": 11,
-        "trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days": 33,
         "trading_plan_generation.trader_rl_serving_registry_path": "runtime_data/custom_trader_rl_registry.json",
     }
 
@@ -48,11 +45,9 @@ def test_trading_plan_generation_config_reads_b1_fields_from_ssot(monkeypatch) -
     )
 
     from zservices.trading.trading_plan_generation_service import (
-        TradingPlanGenerationConfig,
         try_build_trading_plan_generation_config_from_ssot,
     )
 
-    default_cfg = TradingPlanGenerationConfig()
     cfg = try_build_trading_plan_generation_config_from_ssot()
 
     assert float(cfg.max_position_size) == 0.22
@@ -65,18 +60,10 @@ def test_trading_plan_generation_config_reads_b1_fields_from_ssot(monkeypatch) -
     assert cfg.enable_local_market_data_preflight is True
     assert int(cfg.local_market_data_max_insufficient_history_symbols) == 4
     assert int(cfg.local_market_data_max_behind_symbols) == 3
-    assert cfg.enable_offline_eval_weights is False
     assert int(cfg.offline_eval_horizon) == 90
-    assert int(cfg.offline_eval_max_staleness_trading_days) == 11
-    assert int(cfg.offline_eval_carry_forward_max_staleness_trading_days) == 33
     assert str(cfg.trader_rl_serving_registry_path) == "runtime_data/custom_trader_rl_registry.json"
-    assert str(cfg.market_env_weight_policy_mode) == "off"
-    assert str(cfg.market_env_weight_policy_path) == str(default_cfg.market_env_weight_policy_path)
-    assert int(cfg.market_env_weight_policy_min_samples) == int(default_cfg.market_env_weight_policy_min_samples)
-    assert float(cfg.market_env_weight_policy_clip) == float(default_cfg.market_env_weight_policy_clip)
-    assert int(cfg.market_env_weight_policy_max_window_end_lag_days) == int(
-        default_cfg.market_env_weight_policy_max_window_end_lag_days
-    )
+    assert not hasattr(cfg, "enable_offline_eval_weights")
+    assert not hasattr(cfg, "market_env_weight_policy_mode")
     assert not hasattr(cfg, "team_seat_budget_weight_mode")
 
 
@@ -92,10 +79,7 @@ def test_trading_plan_generation_config_sanitizes_invalid_ssot_values(monkeypatc
         "trading_plan_generation.enable_local_market_data_preflight": "false",
         "trading_plan_generation.local_market_data_max_insufficient_history_symbols": "-2",
         "trading_plan_generation.local_market_data_max_behind_symbols": "bad",
-        "trading_plan_generation.enable_offline_eval_weights": "off",
         "trading_plan_generation.offline_eval_horizon": "0",
-        "trading_plan_generation.offline_eval_max_staleness_trading_days": "-1",
-        "trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days": "bad",
         "trading_plan_generation.trader_rl_serving_registry_path": "",
     }
 
@@ -122,15 +106,10 @@ def test_trading_plan_generation_config_sanitizes_invalid_ssot_values(monkeypatc
     assert cfg.enable_local_market_data_preflight is False
     assert int(cfg.local_market_data_max_insufficient_history_symbols) == 0
     assert int(cfg.local_market_data_max_behind_symbols) == int(default_cfg.local_market_data_max_behind_symbols)
-    assert cfg.enable_offline_eval_weights is False
     assert int(cfg.offline_eval_horizon) == 1
-    assert int(cfg.offline_eval_max_staleness_trading_days) == 0
-    assert int(cfg.offline_eval_carry_forward_max_staleness_trading_days) == int(
-        default_cfg.offline_eval_carry_forward_max_staleness_trading_days
-    )
     assert str(cfg.trader_rl_serving_registry_path) == str(default_cfg.trader_rl_serving_registry_path)
-    assert str(cfg.market_env_weight_policy_mode) == "off"
-    assert float(cfg.market_env_weight_policy_clip) == float(default_cfg.market_env_weight_policy_clip)
+    assert not hasattr(cfg, "enable_offline_eval_weights")
+    assert not hasattr(cfg, "market_env_weight_policy_mode")
     assert not hasattr(cfg, "team_seat_budget_weight_mode")
 
 def test_trading_plan_generation_config_override_helper_inherits_ssot_base(monkeypatch) -> None:
@@ -152,7 +131,6 @@ def test_trading_plan_generation_config_override_helper_inherits_ssot_base(monke
 
     cfg = build_trading_plan_generation_config_with_overrides(
         local_market_data_max_behind_symbols=10,
-        market_env_weight_policy_mode="shadow",
     )
 
     assert float(cfg.max_position_size) == 0.19
@@ -160,7 +138,7 @@ def test_trading_plan_generation_config_override_helper_inherits_ssot_base(monke
     assert int(cfg.max_candidate_eval_per_trader) == 66
     assert int(cfg.candidate_ohlcv_lookback_days) == 210
     assert int(cfg.local_market_data_max_behind_symbols) == 10
-    assert str(cfg.market_env_weight_policy_mode) == "shadow"
+    assert not hasattr(cfg, "market_env_weight_policy_mode")
 
 
 def test_trading_plan_generation_config_no_longer_exposes_trader_rl_mode_switch() -> None:
@@ -190,7 +168,7 @@ def test_trading_plan_generation_config_no_longer_exposes_market_env_weight_poli
     config_obj = json.loads(Path("config/config.json").read_text(encoding="utf-8"))
     trading_plan_cfg = config_obj.get("trading_plan_generation") if isinstance(config_obj.get("trading_plan_generation"), dict) else {}
 
-    assert str(cfg.market_env_weight_policy_mode) == "off"
+    assert not hasattr(cfg, "market_env_weight_policy_mode")
     assert "market_env_weight_policy_mode" not in trading_plan_cfg
 
 

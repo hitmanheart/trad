@@ -42,9 +42,7 @@ class _Scheduler:
     TaskStatus = TaskStatus
 
     def __init__(self, task: DataUpdateTask) -> None:
-        self.task_queues: dict[TaskPriority, deque[DataUpdateTask]] = {
-            TaskPriority.LOW: deque([task])
-        }
+        self.task_queues: dict[TaskPriority, deque[DataUpdateTask]] = {TaskPriority.LOW: deque([task])}
         self.config = SimpleNamespace(max_concurrent_tasks=1, enable_retry=False)
         self.running_tasks: dict[str, DataUpdateTask] = {}
         self.completed_tasks: dict[str, DataUpdateTask] = {}
@@ -78,7 +76,7 @@ def test_get_runnable_tasks_defers_research_iofast_task_on_formal_lane(
     monkeypatch.setattr(research_iofast_runner, "ResearchJobStore", lambda: store)
     task = DataUpdateTask(
         task_id="task-research",
-        task_type=DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE,
+        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
         priority=TaskPriority.LOW,
         metadata={
             "execution_lane": "research_iofast",
@@ -104,7 +102,7 @@ def test_get_runnable_tasks_allows_research_iofast_task_on_matching_lane(
     monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
     task = DataUpdateTask(
         task_id="task-research",
-        task_type=DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE,
+        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
         priority=TaskPriority.LOW,
         metadata={"execution_lane": "research_iofast"},
     )
@@ -216,10 +214,7 @@ def test_formal_history_reconciliation_failure_is_persisted_and_alerted(
     scheduler.task_queues[TaskPriority.LOW].clear()
 
     def _blocked_handler(_task: DataUpdateTask, _context: object) -> None:
-        raise RuntimeError(
-            "formal_daily_execution_history_reconciliation_required:"
-            "legacy_official_fill_count=3"
-        )
+        raise RuntimeError("formal_daily_execution_history_reconciliation_required:legacy_official_fill_count=3")
 
     scheduler._task_handlers = {DataUpdateTaskType.TRADER_PLAN_EXPORT: _blocked_handler}
 
@@ -232,6 +227,4 @@ def test_formal_history_reconciliation_failure_is_persisted_and_alerted(
     assert alerts and alerts[0]["dedupe_key"] == f"scheduler_task_failed:{task.task_id}"
     evidence = alerts[0]["evidence"]
     assert _is_json_dict(evidence)
-    assert "formal_daily_execution_history_reconciliation_required" in str(
-        evidence.get("error_message") or ""
-    )
+    assert "formal_daily_execution_history_reconciliation_required" in str(evidence.get("error_message") or "")

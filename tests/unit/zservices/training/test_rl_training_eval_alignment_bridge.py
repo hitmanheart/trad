@@ -320,6 +320,38 @@ def test_execute_policy_raw_compare_sidecar_uses_raw_return_and_policy_named_res
     assert not (tmp_path / "formal_reference_eval_result.json").exists()
 
 
+def test_policy_raw_compare_preserves_underlying_replay_error(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    request_path = tmp_path / "policy_raw_compare_request.json"
+    request_path.write_text(
+        json.dumps({"evaluation_target_source": "policy_raw_seat_local"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_execute_formal_reference_eval_sidecar_impl",
+        lambda **_kwargs: {
+            "status": "error",
+            "reason": "policy_raw_rolling_account_evidence_incomplete",
+            "paired_rolling_account_validation": {"status": "error"},
+            "facts_only": True,
+        },
+    )
+
+    out = _execute_policy_raw_compare_sidecar(
+        runtime_dir=tmp_path,
+        request_path=request_path,
+        trader_type="opportunistic",
+        artifact_id="challenger-artifact",
+    )
+
+    assert out["status"] == "error"
+    assert out["reason"] == "policy_raw_rolling_account_evidence_incomplete"
+    assert out["paired_rolling_account_validation"] == {"status": "error"}
+
+
 @pytest.mark.parametrize(
     ("challenger_source", "incumbent_source", "challenger_execution_ok", "incumbent_execution_ok", "reason"),
     [
@@ -2262,28 +2294,6 @@ def test_build_formal_reference_compare_candidate_prefers_weights_ssot_200kacct(
         json.dumps({"report_last_path": str(fresh_report_last_path.as_posix())}) + "\n",
         encoding="utf-8",
     )
-    (runtime_dir / "trading_plan_arbitration_weights_last.json").write_text(
-        json.dumps(
-            {
-                "window_end": "2026-07-03",
-                "meta": {
-                    "source_meta": {
-                        "runtime_path": str(fresh_runtime_path.as_posix()),
-                        "replay_last_path": str(fresh_report_last_path.as_posix()),
-                        "offline_eval_report_path": str(fresh_offline_eval.as_posix()),
-                        "window_end": "2026-07-03",
-                        "alignment_mode": "formal-current",
-                        "account_hint": "200kacct",
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-
     candidate = _build_formal_reference_compare_candidate(
         runtime_dir=runtime_dir,
         trader_type="trend",

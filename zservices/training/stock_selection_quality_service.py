@@ -971,7 +971,7 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
                 "label_maturity_horizon_days": int(maturity_horizon),
                 "topk_return_semantics": "next_open_to_horizon_open_net_cost_v1",
                 "topk_drawdown_semantics": "entry_to_exit_intraday_max_drawdown_v1",
-                "mature_window": dict(window_by_trader.get(trader) or {}),
+                "mature_window": _dict_or_empty(window_by_trader.get(trader)),
             },
         )
     if not by_trader:

@@ -67,7 +67,6 @@ def test_invisible_mainline_scan_classifies_known_governance_lanes(tmp_path: Pat
     paths = [
         tmp_path / "tools" / "checks" / "check_position_sizing_auto_once.py",
         tmp_path / "zservices" / "trading" / "production_aligned_replay_service.py",
-        tmp_path / "zservices" / "trading" / "team_gate_long_window_compare_service.py",
         tmp_path / "zservices" / "trading" / "trading_plan_backfill_service.py",
         tmp_path / "zservices" / "trading" / "trading_plan_generation_service_modules" / "some_internal.py",
         tmp_path / "tools" / "run_rl_training_from_schedule.py",
@@ -92,7 +91,6 @@ def test_invisible_mainline_scan_classifies_known_governance_lanes(tmp_path: Pat
     assert isinstance(by_class, Mapping)
     assert by_class["diagnostic_check_tool"] == 2
     assert by_class["production_aligned_replay"] == 2
-    assert by_class["long_window_compare_sandbox"] == 2
     assert by_class["formal_gap_fill_missing_only"] == 2
     assert by_class["canonical_internal_runtime_bind"] == 2
     assert by_class["formal_latest_plan_input_consistency_refresh_contract_governed"] == 2

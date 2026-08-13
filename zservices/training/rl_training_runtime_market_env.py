@@ -752,7 +752,8 @@ def _align_symbol_map_to_market_calendar(
         market_calendar = pd.DatetimeIndex(pd.to_datetime(market_env_frame.index, errors="coerce"))
     except (TypeError, ValueError, OverflowError):
         return dict(symbol_map), {"status": "skipped", "reason": "market_calendar_invalid"}
-    market_calendar = market_calendar[~market_calendar.isna()].normalize().drop_duplicates().sort_values()
+    market_calendar_valid = np.asarray(market_calendar.notna(), dtype=bool)
+    market_calendar = market_calendar[market_calendar_valid].normalize().drop_duplicates().sort_values()
     valid_frames = [
         df
         for df in symbol_map.values()
@@ -781,10 +782,10 @@ def _align_symbol_map_to_market_calendar(
             unaligned_symbols.append(str(sym))
             continue
         df = raw_df.copy()
-        if not isinstance(df.index, pd.DatetimeIndex):
-            df.index = pd.to_datetime(df.index, errors="coerce")
-        df = df.loc[~df.index.isna()].copy()
-        df.index = pd.DatetimeIndex(df.index).normalize()
+        normalized_index = pd.DatetimeIndex(pd.to_datetime(df.index, errors="coerce"))
+        valid_index = np.asarray(normalized_index.notna(), dtype=bool)
+        df = df.iloc[valid_index].copy()
+        df.index = normalized_index[valid_index].normalize()
         df = df.loc[~df.index.duplicated(keep="last")].sort_index()
         real_index = df.index.intersection(calendar)
         if real_index.empty:
@@ -871,7 +872,8 @@ def _build_training_market_calendar_frame(
             "range_end": str(end_date),
         }
     calendar = pd.DatetimeIndex(pd.to_datetime(result.trading_days, errors="coerce"))
-    calendar = calendar[~calendar.isna()].normalize().drop_duplicates().sort_values()
+    calendar_valid = np.asarray(calendar.notna(), dtype=bool)
+    calendar = calendar[calendar_valid].normalize().drop_duplicates().sort_values()
     if calendar.empty:
         return pd.DataFrame(), {
             "status": "blocked",

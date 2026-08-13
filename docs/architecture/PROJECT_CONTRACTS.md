@@ -225,6 +225,7 @@
 - 当前正式语义
   - `position_sizing` 是正式交易计划里的单票仓位管理层；它可以有多个模式，但不得新增第二套仓位主链。
   - 当前正式默认模式为 `market_regime_position_overlay_v1`。
+  - 当前正式默认配置并不是 `auto/Bayes`；唯一正式配置为 `config/config.json::trading_plan_generation.position_sizing.mode_requested=market_regime_position_overlay_v1`。
   - 该模式当前正式只认 upstream 已给出的安全 `target_position`，再按四档风险 floor 给单票目标仓位设置上限；`learning_intent_successor_v1` 在 PositionSizing 内只保留候选读数与 diagnostics，不再接班正式 target 所有权。
   - 人话：RL / 学习意图先给出原始想法，但正式仓位层现在只负责"上限裁剪"和"风险压降"，不再替它把正式目标往上改。
 - 当前正式规则
@@ -570,7 +571,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - 失败请求归档：`runtime_data/task_requests/failed/{request_id}.json`
   - request JSON schema（稳定字段；可扩展但不得改语义）：
     - `request_id`（str，建议 uuid hex）
-    - `request_type`（str，白名单：`data_download` / `trader_plan_export` / `trading_plan_offline_eval` / `trade_gate_offline_compare` / `team_gate_long_window_compare` / `trading_account_reset`）
+    - `request_type`（str，白名单以 `task_request_inbox.py::ALLOWED_REQUEST_TYPES` 为准；当前包括数据下载、计划导出、受控评估和账户管理入口）
     - `source`（str，例如 `ui:data_management` / `ui:trading_plan` / `cli`）
     - `requested_at`（str，UTC ISO8601）
     - `not_before`（str，可选，UTC ISO8601；仅表示"这个 request 最早何时允许被 scheduler 消费"）
@@ -605,9 +606,8 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - scheduler 心跳 SSOT 必须稳定暴露 `boot_id`（每次启动唯一值），新建 `data_download` 任务快照也必须透传同一个 `scheduler_boot_id`，用于排除旧进程遗留的 `running` 假快照。
       - 若 `running` 下载任务快照已超过 `task_timeout` 仍无完成/失败收口，冲突判断不得再把它当作"仍在执行"的正式活任务，避免后续补缺 request 被历史残留任务长期挡住。
   - 运维/CLI 补跑触发（UI 不提供按钮，强约束）
-    - `trading_plan_offline_eval`：创建 `DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL`（facts-only，对照/评估证据；默认由 scheduler 周末 cron 生成）
+    - `trading_plan_offline_eval`：保留为显式隔离研究请求类型；默认周末 cron 与旧全局 writer 已退役，不得自动恢复。
     - `trade_gate_offline_compare`：创建 `DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE`（facts-only，对照/评估证据；默认由 scheduler 月度 cron 生成）
-    - `team_gate_long_window_compare`：创建 `DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE`（sandbox-only，长窗研究/决策证据；正式 request 统一由 `scheduler` / `DataUpdateScheduler` 消费；长跑/长测/重 I/O 推荐走 `scheduler_iofast` 执行环境；仅 CLI/运维补跑，不进 UI）
     - 旧 `trading_plan_offline_eval` 全局 last/history 补链已经退役；scheduler 不得恢复该 writer。需要历史研究时，由显式 replay request 在隔离根内生成所需计划和报告，缺失输入直接标记 unavailable/error。
   - 研究入口（正式口径）
     - `research_iofast` 显式 runner（2026-07-16 起）：`scheduler` 仍是 `runtime_data/task_requests/inbox/` 的唯一消费者；它创建带 `execution_lane=research_iofast` 的 canonical task 时，只写一次 task history，并把可执行任务事实落入 `runtime_data/research_runner/jobs/{job_id}.json`。该目录不是第二个 request inbox，不接受 UI/CLI 直接投递。
@@ -616,7 +616,6 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - 幂等键固定由 `task_type + 去除 request/boot/guard 瞬态字段后的标准化 metadata` 计算。相同 key 的 `ready / leased / retry_wait / succeeded` job 必须复用既有 `job_id`；需要同语义重跑时只能由显式 runner 生成新的 rerun nonce，禁止借 scheduler 每轮重建。
     - 自动退避只适用于显式标记的可重试研究失败，最多 `3` 次尝试，固定为 `5m -> 15m -> 60m`；输入校验、契约、数据缺失或业务失败必须直接 `failed`，不得盲目重跑。job 状态和 task history 都是可观测事实，不能把 `leased` 写成已完成。
     - 兼容迁移：已滞留在 formal 内存队列的 research task 首次遇到 lane 不匹配时，必须一次性转存为 research job 并从 formal queue 移除；不得继续每个 tick 重写 history。
-    - 长窗 Team Gate 研究已统一纳入 `DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE` + `team_gate_long_window_compare`；历史脚本不得恢复为第二套研究或门禁入口。
     - 同一正式入口允许模式参数（强约束：不新增第二入口）：
       - `payload.mode`：`full_research | decision_fast | summary_only`
       - `payload.resume`：bool
@@ -1151,6 +1150,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `team_weight / capital_scale_hint / seat_budget / reentry / promotion_evidence / profitability_gate / execution enforce` 属下游裁决或结果，不得回灌 RL reward、observation、training label 或 serving 输入。
     - `style_fit / held_action_score / trader_posterior / regime_posterior / crowding / scarcity` 只有经过同窗消融证明稳定增益，并完成版本与消费者契约后，才可作为候选只读输入；默认不得接入正式 RL。
     - `selection_scores_raw` 只保留 signal 审计留痕，不再作为 RL runtime 输入；`effective_scores / ranked_symbols` 继续按当前正式 serving 契约消费，不允许通过已退役阶段开关改写正式信号强弱、候选顺序、订单或仓位。
+    - `deterministic_candidate_order_successor` 只是历史 candidate-order trace 名，不代表今天正式 `learning_intent_behavior_source`、正式 target owner 或正式仓位 owner 仍由 successor 接管。这组字段当前只表示 `ranked_symbols` 候选顺序 trace 的零行为 handoff，不表示正式 `learning_intent_behavior_source` 回退到 successor；当前正式 learning intent 行为来源仍按 `learning_intent_independent_producer_shadow_v1` 读。
   - 真实能力评价分层读取：selector 看 selector quality；RL challenger 晋级看训练批次自身冻结的 paired policy RAW compare；当前四席冠军的近期能力读板看 current-incumbents policy RAW fair25d；current-incumbents formal fair25d 与 profit-path 只看正式组合、生产权重和下游效果。不再生成五层完成卡、Step C/Step D、H2/H3 readiness 或阶段 7 审批材料。
   - 云端 AI 复盘链（`cloud_review`）强约束
     - `training_post_eval` 场景必须固定按以下顺序判断：
@@ -1322,7 +1322,6 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - 场景 latest 固定写入：
       - `runtime_data/profit_path_diagnostics_scene_last/official_offline_eval_latest.json`
       - `runtime_data/profit_path_diagnostics_scene_last/production_aligned_replay.json`
-      - `runtime_data/profit_path_diagnostics_scene_last/team_gate_long_window_compare.json`
     - 固定回答 5 类只读问题：
       - `team_value_add`：团队正式计划相对 `best_single_trader / equal_weight / equal_weight_committee(研究占位)` 的赚钱差异；`best_single_trader` 只作事后诊断参照，不得作为"团队每个窗口必须超过事后最强单 trader"的硬门槛，也不得设计成"团队每个窗口必须超过事后最强单 trader"的硬门槛。`official_offline_eval_latest` 场景下，若只看到 `team_minus_best_single_total_return<0`，只能读作 `opportunity_cost_watch`（机会成本观察，人话：提示可能错过当期强势 trader，但不判 Team Gate 失败）；只有长期弱于 baseline / equal_weight，且没有更低回撤、更低换手、更稳收益等风险补偿时，才允许单独立项 Team Gate 钱效修复。
       - `trader_style_authenticity`：4 个 trader 是否真的跑出行为差异
@@ -1561,7 +1560,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - 账本是唯一可回放交易事实；`account_snapshot_last.json` 是可重建统一视图，禁止反向改写账本。独立 seat ledger 和账户 reconciliation current 为退役对象，不再构成账户来源。
     - 当前 epoch 的正式 `fill` 必须带一致且属于四个正式席位的 `owner_trader / seat_id`；缺失、未知或二者不一致必须 fail-closed。`legacy_unassigned` 只允许旧 archive 读取兼容，不进入当前 epoch 或新 snapshot。
     - `paper_trading_last.json` 的回放成交只作为监控/研究事实；不得由 paper report 公共入口回写正式 `fill` 事件。正式 `fill` 只能由单日正式执行入口依据 final orders 和正式 prior snapshot 产生；候选信号/目标仓位一律禁止写成成交
-    - 官方纸面账本只允许由 `reports/trader_plans/<date>/` 下经 `resolve_current_formal_team_plan_path(...)` 解析到的团队正式计划驱动（canonical 主读口固定为 `trading_plan_final.json`）；`per-trader` 计划、`production_aligned_replay`、`team_gate_long_window_compare`、其他 compare/实验目录默认只能生成证据，不得写入官方 `account_events.jsonl`
+    - 官方纸面账本只允许由 `reports/trader_plans/<date>/` 下经 `resolve_current_formal_team_plan_path(...)` 解析到的团队正式计划驱动（canonical 主读口固定为 `trading_plan_final.json`）；`per-trader` 计划、`production_aligned_replay`及其他研究/compare/实验目录默认只能生成证据，不得写入官方 `account_events.jsonl`
     - 正式走账不再通过整窗 `paper_trading_last` 回放写入：`plan_day=T` 的 canonical `trading_plan_final.json::trading_plan.orders` 必须由正式单日执行入口在 `T+1 open` 以前一日统一 snapshot 及其内嵌 `seats` 为初态执行，并继续受正式 seat cash/position guard 约束。整窗 paper/replay 只生成隔离证据，禁止写官方 `account_events.jsonl`。
     - 正式单日 `fill` 必须带明确来源身份：至少包含 `source_scope / source_epoch_id / source_plan_date / source_execution_date / source_plan_path / source_plan_sha256`（人话：这笔成交到底由哪个 final 文件、哪次账户 epoch、哪个执行日产生）。路径用于定位，SHA256 用于证明内容；不再维护重复的拼接 identity/root 字段。
     - 正式单日 `fill.event_id` 必须由 `epoch_id + plan_date + execution_date + plan_sha256 + order_identity` 稳定派生，用于防止同一计划重试时重复入账；重复检测只允许按 `event_id` 去重，同一执行槽出现不同计划哈希必须 fail-closed，禁止按 snapshot 结果反推删除历史事件。
@@ -1595,16 +1594,14 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - 团队正式计划（current formal canonical 为 `trading_plan_final.json`）当前固定使用四席等权融合和等权未来预算。历史席位现金、持仓与盈亏继续独立归因，但不自动形成下一阶段永久资金特权。
   - 总账户净值变化后，下一阶段预算按四席各 25% 计算；既有持仓不因预算重算被强制卖出，等权主要约束后续新增风险。未来动态分配只有通过“过去窗口定权、随后窗口验收”的前瞻滚动验证后，才允许通过代码发布转正。
 - 核心 SSOT
-  - offline-eval（证据输入）：canonical current evidence resolver；调用方必须显式声明 `policy_raw_seat_local` 或 `formal_current`。
-  - 历史动态仲裁权重 `runtime_data/trading_plan_arbitration_weights_last.json`（+ history）已退出正式读取；生产固定按 `production_equal_seat_budget_v1` 四席等权，UI 的当前冠军能力独立读取经指纹校验的 policy RAW fair25d。
-    - history：`runtime_data/trading_plan_arbitration_weights_history/*.json`
-  - MarketEnv->Trader 权重校准策略：producer 已删除；历史 `runtime_data/market_env_trader_weight_policy_last.json`（+ history）若仍存在，只是本地陈旧遗留，不再维护、不再作为当前证据输入。
+  - fair25d（研究证据）：canonical current evidence resolver；调用方必须显式声明 `policy_raw_seat_local` 或 `formal_current`。它不生产资金权重。
+  - 生产资金与 Team Signals 直接按 `production_equal_seat_budget_v1` 四席等权，不生成或读取动态权重文件。
 - Team gate diagnostics（facts-only，防脑裂）
   - `trading_plan_final.json.diagnostics.team_gate`
     - 历史目录若仍是 `trading_plan_default.json`，只按已退役历史物理文件事实理解，不再作为运行时读回入口
     - 语义：解释"今天为什么更听谁/听多少"（仅解释，不强制改变行为）
     - scope 约束：只影响团队正式计划的融合；不改写 `trading_plan_{trader}.json`（每个 trader 的独立计划作为原始观点/证据保留）
-- Team Gate fair25d-only 权重策略模式（SSOT 配置；不允许 UI 临时发明）
+- Team Gate 固定等权与 fair25d 研究配置（不允许 UI 临时发明）
   - SSOT：`config/config.json`
     - `trading_plan_generation.max_position_size`：单票仓位上限（默认 `0.1`）
     - `trading_plan_generation.target_gross_exposure`：目标总暴露（默认 `1.0`）
@@ -1613,14 +1610,8 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `trading_plan_generation.max_orders_per_trader_cap`：动态订单数膨胀上限（默认 `15`）
     - `trading_plan_generation.max_candidate_eval_per_trader`：每个 trader 的候选评估上限（默认 `60`）
     - `trading_plan_generation.candidate_ohlcv_lookback_days`：本地 OHLCV 证据窗口（日历天，默认 `180`）
-    - `trading_plan_generation.enable_offline_eval_weights`：是否启用 offline-eval 权重链（默认 `true`）
-    - `trading_plan_generation.offline_eval_horizon`：offline-eval 权重主窗口（默认 `25` 交易日；用于 fair25d 当前强弱判断；Team Gate 权重计算只读取该窗口）
-    - `trading_plan_generation.offline_eval_max_staleness_trading_days`：offline-eval 新鲜度门禁（默认 `10` 交易日）
-    - `trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days`：兼容残留字段；当前正式权重证据缺失/过期/质量不足时直接等权 fallback，不再沿用旧权重
-    - 不再提供 `trading_plan_generation.market_env_weight_policy_mode` 或 MarketEnv policy 参数正式配置开关：producer 已删除；正式默认固定 no-op；Team Gate 长窗研究也固定 no-op，不再跑 `off/shadow/apply` 对照。
-    - 团队席位预算不提供 `equal|shadow|apply` 人工模式开关：正式链固定执行 `production_equal_seat_budget_v1`。历史 `trading_plan_arbitration_weights_last.json` 不再改变 Team Signals 或 seat budget，只保留动态公式退出前的历史诊断事实。
-  - 默认策略（单一路径）
-    - 当 SSOT 未配置 mode 时，系统默认受门禁 `apply`；正式配置面不再允许通过 mode 切换为 `off/shadow`。
+    - `trading_plan_generation.offline_eval_horizon`：fair25d 研究/读板主窗口（默认 `25` 交易日），不参与 Team Gate 资金计算
+    - 团队席位预算不提供运行时资金权重模式开关：正式链固定执行 `production_equal_seat_budget_v1`。
   - 本仓库当前配置（已决策，紧贴赚钱业务）
     - `config/config.json::trading_plan_generation.max_position_size = 0.1`
     - `config/config.json::trading_plan_generation.target_gross_exposure = 1.0`
@@ -1630,19 +1621,15 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `config/config.json::trading_plan_generation.max_candidate_eval_per_trader = 60`
     - `config/config.json::trading_plan_generation.candidate_ohlcv_lookback_days = 180`
     - `config/config.json::trading_plan_generation.enable_local_market_data_preflight = true`（当前视为生产底线护栏；缺数据宁可 fail-fast，也不生成误导性计划）
-    - `config/config.json::trading_plan_generation.enable_offline_eval_weights = true`（兼容字段；当前生产等权策略不消费其动态权重结果）
     - `config/config.json::trading_plan_generation.offline_eval_horizon = 25`（fair25d 当前强弱与诊断主窗口；当前不直接改变生产资金预算）
-    - `config/config.json::trading_plan_generation.offline_eval_max_staleness_trading_days = 10`
-    - `config/config.json::trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days = 30`（兼容残留；当前正式 fallback 不使用旧权重 carry-forward）
   - 固定语义（防止把代码配置误解成"人工开关"）
-    - `off|shadow|apply` 这类模式轴允许继续存在，但主要用于离线回放/测试/证据对照；不应被理解成生产运行时让人手动切换的入口。
+    - Team Gate 不存在 `off|shadow|apply` 资金权重模式轴；研究 fair25d 只比较模型能力和下游兑现，不改变席位预算。
     - Web `trade_switches` 页面只做 SSOT 只读展示，不提供写配置/改模式入口；若未来某个模式已不再需要，应通过文档+代码发布级收口，而不是继续保留人工切换心智。
 目标：在"团队最终计划（current formal team plan）"中固定使用四席等权融合和等权未来预算，
 同时保留席位独立盈亏归因，避免未经前瞻验证的动态公式造成难以解释的近似等权结果。
 - 事实来源（SSOT）
   - 离线评估证据（输入）：canonical current evidence resolver；旧全局 last/history 已退役。
   - 不再生成或读取独立仲裁权重 SSOT；计划生成与 UI 均按 `production_equal_seat_budget_v1` 直接得到四席等权，policy RAW fair25d 仅提供模型能力证据，不改写资金权重。
-    - history：`runtime_data/trading_plan_arbitration_weights_history/*.json`
   - 使用规则（强约束，赚钱语义优先）
   - 当前 Team Gate 和 seat budget 固定四席等权。fair25d 继续分别服务 current-incumbents RAW 能力读板与 formal 下游诊断，但在新的动态分配公式通过前瞻滚动验证前，不得改变资金分配、席位预算或 trader 进入最终计划的机会。
   - Team Gate 资金/席位权重默认不再要求或消费同 universe `equal_weight` 结果；`equal_weight` 只允许人工显式诊断时生成，并作为 `diagnostic_only` 参照保存。它与研究 fair25d 的 `evaluation_seat_allocation_mode=equal_seat` 不同：前者是股票组合诊断基线，后者是四个 trader 固定等席位资金条件下的模型能力评测，二者不得混读。
@@ -1658,10 +1645,9 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - `research_iofast` 的 fair25d job 只有在内部 refresh 明确 `generated=true` 且 replay `status=ok/success`，或明确因已有同源证据足够新鲜而跳过时，才允许记为 `succeeded`；进程正常退出但内部 replay/error、计划生成失败或结果缺失时必须记为 `failed`，禁止外层成功掩盖业务失败。
   - 当新的 `research_current_incumbents_fair25d` 已由统一解析器验证为当前有效证据后，刷新链只清理被替代通道的 runtime 指针与可再生 history。刷新链禁止删除 selector 快照、研究账户或冻结计划根：旧 current 指针失效不能证明训练 manifest、paired compare 或其他权威报告已停止引用这些输入；此类输入只能由 model asset retention 在全局引用扫描确认无消费者后单独清理。
   - 研究 fair25d 在复用同一冻结计划根时，`backfill.rolling_research_account.execution_day_count=0` 仅表示本次没有重复执行已存在的订单，不能单独否定账户连续性；消费者必须优先核验已冻结 `account_snapshot_history` 至少含 `horizon` 个状态为 `ok` 的快照。快照不足、不可读或账户状态异常时仍拒绝该证据，禁止以 resume 名义放宽连续账户要求。
-  - 历史 fair25d 动态评分、EMA 与单次限幅仅保留退出审计，不再写入或刷新生产权重。若未来恢复动态资金分配，必须先证明其后续窗口费后收益或回撤优于当前等权基线，并在同一次发布中替换本契约和正式消费者。
+  - 若未来要引入动态资金分配，必须先证明其后续窗口费后收益或回撤优于当前等权基线，并在同一次发布中替换本契约和正式消费者。
 - 影响范围（边界）
   - 当前等权同时作用于 team plan 信号融合与团队席位预算，不改变各 trader 自身计划的生成逻辑；
-  - MarketEnv->Trader policy 不再作为正式权重链上的默认二次调整；Team Gate 长窗研究也不再消费它，不得改变当前 Team Gate/trader 机会分配；
   - 团队席位预算固定执行等权：四席各拥有当前总账户净值 `25%` 的资本份额；在当前全账户 `90%` 总敞口上限下，每席最大股票敞口为总净值的 `22.5%`，剩余 `10%` 是团队共享现金缓冲，不属于第五个交易席位。
   - 生产新增买入额度固定按当前价缺口计算：`席位敞口缺口 = max(0, 总净值 * 22.5% - 席位持仓当前市值)`；再将本次共享可用现金按四席敞口缺口比例分配并以缺口为上限。不得使用持仓成本、历史席位现金余额或旧动态权重代替当前市值缺口。
   - 任一席全 `hold`、无订单或暂时无可买机会时，其本次额度保持现金，不得向其他席伪造再分配；席位已超配时不强制卖出，但新增买入额度为零。计划生成期间只使用同一冻结账户快照，卖出回款不触发盘中重新定权；同计划显式卖出后的同席换仓继续由订单层按现金和费用约束处理，下一次计划再按最新总净值与持仓市值重算。
@@ -1920,7 +1906,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
       - 最小稳定字段：`budget_version / mode / apply_mode_effective / inputs / global_budget / seats`
       - 若存在 `artifacts.last_path`，必须指向 `runtime_data/team_seat_budget_last.json` 或其 history 产物
       - 强约束：该字段只用于读板、回放、解释，不得静默改写 canonical `signals/orders`
-      - 当前生产固定等权，不读取 `trading_plan_arbitration_weights_last.json` 改写席位预算；若诊断仍展示该历史文件，只能在 `diagnostics.team_seat_budget.arbitration_weights` 中标为只读事实，不得改变 `production_equal_seat_budget_v1`。
+      - 当前生产固定执行 `production_equal_seat_budget_v1`；诊断不得读取外部动态权重文件或展示第二套资金口径。
     - `diagnostics.learned_fields_summary` 最小透明化字段：`hook_present`（是否存在统一 learning-fields hook 插槽）、`learning_fields_emitted_symbol_count`（本次最终信号里有多少 symbol 真的带出了学习字段）
       - learning-fields hook 稳定契约：当前只允许补充 `local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders / training_run_id / training_manifest_path / technical_feature_snapshot`；`portfolio_context` 只提供统一席位/市场/板块只读事实，`technical_feature_snapshot` 仅作训练、回放、诊断复用，不得直接驱动订单语义。
     - 强约束：即使该 trader 本次没有买入信号、没有正分候选、或提前被评估过滤，也必须输出同 schema 的零值摘要，禁止字段忽有忽无
@@ -2004,7 +1990,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
           - 这些增强项若进入 trader / RL observation，必须满足 3 条：`facts-only`、可回放、可写 manifest 覆盖率留痕。
           - 日频 / 周频时序也写死：市场与板块 `facts` 按交易日每日提供；`sector model` 默认先按双周刷新、证据充分后可升到单周；`market model` 默认按双周刷新；trader 生成策略前与 RL 训练运行时都只读取"最新已发布环境模型 + 当日 facts"，禁止在调用链里临时触发训练。
           - 以下字段或同语义字段禁止进入 trader / RL observation：`market_env_trader_suggestion`、`market_recommended_position_size`、`market_suggested_cap_factor`。
-          - `trading_plan_generation_service_market_env.py`、`market_env_gating_adapter.py` 当前都不属于 trader RL 正式输入主线；它们只允许继续服务治理/计划/监控/MoE 适配，不得反向成为 RL 输入增强落点。`market_env_trader_weight_calibration_service.py` 已删除。
+          - `trading_plan_generation_service_market_env.py`、`market_env_gating_adapter.py` 当前都不属于 trader RL 正式输入主线；它们只允许继续服务治理/计划/监控/MoE 适配，不得反向成为 RL 输入增强落点。
           - `MarketEnvJudgeService.analyze_sector_heat()` 与 `zservices/market_env/data_adapters.py::SectorHeatAnalyzer` 当前只属于兼容/展示入口，不属于 `sector_env` summary facts 或 RL 14 维正式生成主链；在仍被接口层引用前不得直接删除，但禁止继续扩散新正式消费者。
           - 若未来新增 `sector summary facts` 字段，必须先更新 `README.md / PROJECT_CONTRACTS.md / docs/architecture/RL_ENV_AND_PROBE_ARCHIVE.md`，再改训练代码与 Docker 测试；禁止先偷偷加 observation 字段再补文档。
           - 若删除历史市场/板块脚本或旧测试，必须同步删除旧引用与旧断言，禁止测试为了兼容旧实现把建议型字段或非主链脚本重新带回 trader / RL 主线。

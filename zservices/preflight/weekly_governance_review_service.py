@@ -3,7 +3,6 @@
 文件名: weekly_governance_review_service.py
 主要功能/职责:
 - 生成"周评审一键治理产物"SSOT（facts-only）：
-  - MarketEnv->Trader 权重影响校准策略（默认刷新已退役；长窗研究子链也已退役）
   - Walk-forward治理统计（基于显式隔离history或current evidence resolver）
   - TradingPolicy tuning（facts-only 网格扫描；不自动写入生产配置）
   - PositionSizing Bayes/Kelly 周度自动复评（默认已退役；显式研究入口保留）
@@ -689,12 +688,6 @@ def generate_weekly_governance_review_report(
         },
         "artifacts": artifacts,
         "results": results,
-        "facts_only": True,
-    }
-
-    results["market_env_trader_weight_policy"] = {
-        "status": "skipped",
-        "reason": "market_env_trader_policy_default_refresh_retired",
         "facts_only": True,
     }
 

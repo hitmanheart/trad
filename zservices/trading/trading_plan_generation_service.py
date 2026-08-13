@@ -32,7 +32,9 @@ import pandas as pd
 
 from zservices.trading.trading_plan_generation_runtime import TradingPlanGenerationRuntime
 from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+    has_required_rolling_account_evidence,
     resolve_current_research_fair25d_evidence,
+    validate_research_fair25d_plan_contracts,
 )
 from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_order_builder import (
     ExecutableOrderRow,
@@ -106,15 +108,7 @@ class _TradingPlanGenerationConfigOverrides(TypedDict, total=False):
     enable_local_market_data_preflight: bool
     local_market_data_max_insufficient_history_symbols: int
     local_market_data_max_behind_symbols: int
-    enable_offline_eval_weights: bool
     offline_eval_horizon: int
-    offline_eval_max_staleness_trading_days: int
-    offline_eval_carry_forward_max_staleness_trading_days: int
-    market_env_weight_policy_mode: str
-    market_env_weight_policy_path: str
-    market_env_weight_policy_min_samples: int
-    market_env_weight_policy_clip: float
-    market_env_weight_policy_max_window_end_lag_days: int
     trader_rl_serving_registry_path: str
 
 
@@ -146,47 +140,18 @@ class TradingPlanGenerationConfig:
     # "数据落后"阈值：最多允许 N 只股票的 max_date < as_of_date（例如个别 symbol 未及时更新）被剔除；
     # 超过则 fail-fast（避免输出基于不完整本地 SSOT 的误导性产物）。
     local_market_data_max_behind_symbols: int = 2
-    # Phase B2: evidence-driven arbitration (local SSOT only).
-    enable_offline_eval_weights: bool = True
-    # Current fair25d is resolved through the validated current-incumbents resolver.
-    # The retired historical production-plan replay must never be its fallback.
+    # Isolated fair25d research input; it never changes production seat budgets.
     offline_eval_report_path: str = ""
     offline_eval_horizon: int = 25
-    # If offline-eval evidence is too stale vs the current as_of_date, ignore it (facts-only safeguard).
-    offline_eval_max_staleness_trading_days: int = 10
-    # Deprecated compatibility field. Current formal fallback is equal-weight when offline-eval
-    # evidence is missing/stale/low-quality; old weight carry-forward is no longer used.
-    offline_eval_carry_forward_max_staleness_trading_days: int = 30
-    # Evidence quality gate: when offline-eval is present but too weak (short window / partial data / missing days),
-    # do NOT overwrite formal weights; use equal-weight fallback for this run.
+    # Research walk-forward diagnostics use these thresholds; formal funding does not.
     offline_eval_min_evidence_quality: float = 0.7
     offline_eval_min_data_quality: float = 0.9
     offline_eval_min_plan_coverage: float = 0.9
-    # Historical non-fair25d research compatibility only. Formal fair25d weights require
-    # every trader to pass evidence/data/coverage quality; this value cannot relax that rule.
     offline_eval_max_low_quality_traders: int = 1
-    # Weight smoothing to reduce churn: w = alpha*new + (1-alpha)*prev, then apply per-update delta cap.
-    offline_eval_weight_ema_alpha: float = 0.2
-    offline_eval_weight_max_delta_per_update: float = 0.1
-    # Optional research isolation: formal default writes to runtime_data/trading_plan_arbitration_weights_*.
-    # Sandbox compare callers may override this to avoid polluting formal evidence-backed weights.
-    arbitration_weights_last_path_override: str | None = None
-    arbitration_weights_history_dir_override: str | None = None
     # Research-only fair25d input. This is intentionally not loaded from SSOT: a
     # model comparison may fix four seats to equal capital without changing
     # production's evidence-driven arbitration policy.
     evaluation_seat_allocation_mode: str = "production"  # production|equal_seat
-    # Phase B3-x: MarketEnv -> trader weight policy.
-    # Formal production defaults to off; research compare may still override this
-    # field locally for off/shadow/apply A/B evidence.
-    market_env_weight_policy_mode: str = "off"
-    market_env_weight_policy_path: str = ""
-    market_env_weight_policy_min_samples: int = 5
-    market_env_weight_policy_clip: float = 0.25
-    # Freshness gate: if the calibrated policy is too old vs the current as_of_date,
-    # we should not suggest/apply it (avoid stale evidence driving decisions).
-    # 0 disables the gate. Units: calendar days (best-effort, local-only).
-    market_env_weight_policy_max_window_end_lag_days: int = 21
     # Phase C3: cost model SSOT (keep consistent with offline eval/backtest).
     commission: float | None = None
     slippage: float | None = None
@@ -472,32 +437,12 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
                 2,
                 min_value=0,
             ),
-            "enable_offline_eval_weights": _get_trading_plan_bool_config(
-                get_config_value,
-                cfg,
-                "enable_offline_eval_weights",
-                True,
-            ),
             "offline_eval_horizon": _get_trading_plan_int_config(
                 get_config_value,
                 cfg,
                 "offline_eval_horizon",
                 60,
                 min_value=1,
-            ),
-            "offline_eval_max_staleness_trading_days": _get_trading_plan_int_config(
-                get_config_value,
-                cfg,
-                "offline_eval_max_staleness_trading_days",
-                10,
-                min_value=0,
-            ),
-            "offline_eval_carry_forward_max_staleness_trading_days": _get_trading_plan_int_config(
-                get_config_value,
-                cfg,
-                "offline_eval_carry_forward_max_staleness_trading_days",
-                30,
-                min_value=0,
             ),
             "trader_rl_serving_registry_path": str(trader_rl_registry_path),
         }
@@ -808,28 +753,17 @@ def build_order_builder_seat_state_snapshot(
     return dict(result) if isinstance(result, Mapping) else None
 
 
-def load_trader_weights_from_offline_eval(
+def build_fixed_equal_seat_weights(
     *,
     cfg: TradingPlanGenerationConfig,
     trader_types: list[str],
-    as_of_date: str,
-    market_env_trader_suggestions: Mapping[str, object] | None = None,
 ) -> tuple[dict[str, float], JsonDict]:
-    """Thin wrapper: implementation moved to trading_plan_generation_service_modules/ (avoid drift)."""
+    """Build the fixed Team Gate seat budget without reading research evidence."""
     from .trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
-        _load_trader_weights_from_offline_eval as _impl,
+        build_fixed_equal_seat_weights as _impl,
     )
 
-    weights, diag = _impl(
-        cfg=cfg,
-        trader_types=trader_types,
-        as_of_date=as_of_date,
-        market_env_trader_suggestions=(
-            dict(market_env_trader_suggestions)
-            if isinstance(market_env_trader_suggestions, Mapping)
-            else None
-        ),
-    )
+    weights, diag = _impl(cfg=cfg, trader_types=trader_types)
     return dict(weights), dict(diag) if isinstance(diag, Mapping) else {}
 
 
@@ -1809,11 +1743,12 @@ __all__ = [
     "generate_trading_plan_for_date",
     "get_unified_data_manager",
     "governed_plan_path_for",
+    "has_required_rolling_account_evidence",
     "held_add_experiment_plan_path_for",
     "load_active_market_env_daily_fact",
     "load_team_offline_eval_verify_summary",
     "load_team_promotion_verify_summary",
-    "load_trader_weights_from_offline_eval",
+    "build_fixed_equal_seat_weights",
     "merge_cap_factor",
     "normalize_iso_ymd",
     "plan_path_for",
@@ -1832,6 +1767,7 @@ __all__ = [
     "try_load_local_ohlcv",
     "try_load_paper_active_trading_policy_override",
     "try_read_json_dict",
+    "validate_research_fair25d_plan_contracts",
 ]
 
 

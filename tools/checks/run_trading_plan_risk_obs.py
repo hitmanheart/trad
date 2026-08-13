@@ -158,7 +158,7 @@ def main() -> int:
         account_config=account_config_ok,
         output_dir=str(out_ok),
         plan_inputs=plan_inputs,
-        config=gen.TradingPlanGenerationConfig(enable_offline_eval_weights=False),
+        config=gen.TradingPlanGenerationConfig(),
         prefer_governed_output=False,
     )
 
@@ -181,7 +181,7 @@ def main() -> int:
         account_config=account_config_loss,
         output_dir=str(out_loss),
         plan_inputs=plan_inputs,
-        config=gen.TradingPlanGenerationConfig(enable_offline_eval_weights=False),
+        config=gen.TradingPlanGenerationConfig(),
         prefer_governed_output=False,
     )
 

@@ -5,8 +5,8 @@ from datetime import date, datetime, timedelta
 import numpy as np
 import pandas as pd
 import yaml
-from sklearn.feature_extraction.text import TfidfVectorizer  # type: ignore[import-untyped]  # Upstream has no py.typed marker.
-from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer  # type: ignore[import-untyped]  # Upstream has no py.typed marker.
+from sklearn.feature_extraction.text import TfidfVectorizer
+from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
 
 from trad_data.data_cache import DataCache
 from zinfra.logging.log_config import get_logger

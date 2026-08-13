@@ -256,7 +256,7 @@ class TradingCalendarService:
     def initialize_tushare(self) -> None:
         """初始化Tushare连接"""
         try:
-            import tushare as ts  # type: ignore[import-untyped]  # Upstream has no py.typed marker.
+            import tushare as ts
             token = get_secret_provider().get_optional("TUSHARE_TOKEN", default="")
 
             if token:

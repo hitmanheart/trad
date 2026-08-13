@@ -28,15 +28,9 @@ logger = get_logger(__name__)
 
 _FORMAL_TEAM_TRADER_TYPES = ("stable", "trend", "opportunistic", "explorer")
 JsonDict = dict[str, object]
-_RESEARCH_FAIR25D_RUNTIME_PREFIX = (
-    "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_"
-)
-_RESEARCH_FAIR25D_LAST_PREFIX = (
-    "production_aligned_replay_last__research_current_incumbents_policy_raw_fair25d_"
-)
-_RESEARCH_FAIR25D_HISTORY_PREFIX = (
-    "production_aligned_replay_history__research_current_incumbents_policy_raw_fair25d_"
-)
+_RESEARCH_FAIR25D_RUNTIME_PREFIX = "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_"
+_RESEARCH_FAIR25D_LAST_PREFIX = "production_aligned_replay_last__research_current_incumbents_policy_raw_fair25d_"
+_RESEARCH_FAIR25D_HISTORY_PREFIX = "production_aligned_replay_history__research_current_incumbents_policy_raw_fair25d_"
 _POLICY_RAW_TARGET_SOURCE = "policy_raw_seat_local"
 
 BEST_EFFORT_EVIDENCE_EXCEPTIONS = (
@@ -168,13 +162,13 @@ def _resolve_offline_eval_horizons(*, task_metadata: Mapping[str, object]) -> li
     return sorted(horizons_set)
 
 
-def _offline_eval_has_required_weight_evidence(
+def _offline_eval_has_required_research_evidence(
     *,
     payload: Mapping[str, object] | None,
     trader_types: list[str],
     horizons: list[int],
 ) -> JsonDict:
-    """Check whether offline_eval latest can feed the formal fair-window weight chain."""
+    """Check whether the isolated fair-window research report is complete."""
     results = _dict_or_empty((payload or {}).get("results"))
     missing_keys: list[str] = []
     invalid_keys: list[str] = []
@@ -193,15 +187,12 @@ def _offline_eval_has_required_weight_evidence(
             if int(horizon) == 25:
                 effective_gate = _dict_or_empty(row.get("effective_25d_evidence"))
                 if (
-                    str(candidate.get("replay_mode") or "").strip()
-                    != "formal_current_order_based_v1"
+                    str(candidate.get("replay_mode") or "").strip() != "formal_current_order_based_v1"
                     or str(effective_gate.get("status") or "").strip().lower() != "ok"
                     or _int_or_default(effective_gate.get("days_total")) < 25
                     or _int_or_default(effective_gate.get("days_with_valid_decision")) < 20
                     or _float_or_default(effective_gate.get("valid_decision_ratio")) < 0.80
-                    or _float_or_default(
-                        effective_gate.get("plan_coverage_ratio", row.get("plan_coverage_ratio", 0.0))
-                    ) < 1.0
+                    or _float_or_default(effective_gate.get("plan_coverage_ratio", row.get("plan_coverage_ratio", 0.0))) < 1.0
                 ):
                     invalid_keys.append(key)
     return {
@@ -228,7 +219,7 @@ def _try_read_json_dict(path: object) -> JsonDict:
         return {}
 
 
-def _maybe_force_regenerate_for_required_weight_evidence(
+def _maybe_force_regenerate_for_required_research_evidence(
     *,
     precheck: Mapping[str, object],
     offline_eval_last_path: object,
@@ -237,21 +228,21 @@ def _maybe_force_regenerate_for_required_weight_evidence(
 ) -> tuple[JsonDict, JsonDict | None]:
     if bool(precheck.get("should_generate")):
         return dict(precheck), None
-    required_weight_evidence = _offline_eval_has_required_weight_evidence(
+    required_research_evidence = _offline_eval_has_required_research_evidence(
         payload=_try_read_json_dict(offline_eval_last_path),
         trader_types=list(trader_types),
         horizons=list(horizons),
     )
-    if bool(required_weight_evidence.get("ok")):
-        return dict(precheck), dict(required_weight_evidence)
+    if bool(required_research_evidence.get("ok")):
+        return dict(precheck), dict(required_research_evidence)
     return (
         {
             **dict(precheck),
             "should_generate": True,
-            "reason": "offline_eval_last_missing_required_weight_evidence",
-            "required_weight_evidence": dict(required_weight_evidence),
+            "reason": "offline_eval_last_missing_required_research_evidence",
+            "required_research_evidence": dict(required_research_evidence),
         },
-        dict(required_weight_evidence),
+        dict(required_research_evidence),
     )
 
 
@@ -314,9 +305,7 @@ def _research_fair25d_payload_has_effective_evidence(payload: Mapping[str, objec
     return True
 
 
-def _research_current_incumbents_runtime_matches_current_registry(
-    *, runtime_payload: Mapping[str, object], request: Mapping[str, object]
-) -> bool:
+def _research_current_incumbents_runtime_matches_current_registry(*, runtime_payload: Mapping[str, object], request: Mapping[str, object]) -> bool:
     try:
         from zservices.trading.production_aligned_replay_service import (
             _build_current_incumbents_snapshot,
@@ -326,20 +315,14 @@ def _research_current_incumbents_runtime_matches_current_registry(
         actual_fingerprint = str(runtime_payload.get("request_fingerprint") or "").strip()
         if not actual_fingerprint:
             return True
-        trader_types = [
-            str(item)
-            for item in _list_or_empty(request.get("trader_types"))
-            if str(item).strip()
-        ] or list(_FORMAL_TEAM_TRADER_TYPES)
+        trader_types = [str(item) for item in _list_or_empty(request.get("trader_types")) if str(item).strip()] or list(_FORMAL_TEAM_TRADER_TYPES)
         expected_fingerprint = build_request_fingerprint(
             request_payload={
                 **dict(request),
                 "trader_types": list(trader_types),
                 "horizons": _list_or_empty(request.get("horizons")),
             },
-            current_incumbents_snapshot=_build_current_incumbents_snapshot(
-                trader_types=list(trader_types)
-            ),
+            current_incumbents_snapshot=_build_current_incumbents_snapshot(trader_types=list(trader_types)),
         )
         return str(expected_fingerprint or "").strip() == actual_fingerprint
     except TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS:
@@ -371,9 +354,7 @@ def _purge_superseded_research_fair25d_artifacts(
             outcome["reason"] = "keeper_path_outside_runtime_root"
             return outcome
         runtime_name = runtime_path.name
-        if not runtime_name.startswith(_RESEARCH_FAIR25D_RUNTIME_PREFIX) or not runtime_name.endswith(
-            ".json"
-        ):
+        if not runtime_name.startswith(_RESEARCH_FAIR25D_RUNTIME_PREFIX) or not runtime_name.endswith(".json"):
             outcome["reason"] = "keeper_runtime_name_invalid"
             return outcome
         if not runtime_path.is_file() or not replay_last_path.is_file():
@@ -418,9 +399,7 @@ def _purge_superseded_research_fair25d_artifacts(
                 "kept_shared_input_dirs": 0,
                 "keeper_runtime_path": str(runtime_path).replace("\\", "/"),
                 "keeper_replay_last_path": str(replay_last_path).replace("\\", "/"),
-                "keeper_history_dir": (
-                    str(keep_history_dir).replace("\\", "/") if keep_history_dir.is_dir() else ""
-                ),
+                "keeper_history_dir": (str(keep_history_dir).replace("\\", "/") if keep_history_dir.is_dir() else ""),
             }
         )
         return outcome
@@ -487,13 +466,11 @@ def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
                         "snapshot_root": snapshot_root or None,
                     }
                 continue
-            from zservices.trading.team_gate_long_window_compare_service import (
+            from zservices.trading.stock_selection_snapshot_replay_service import (
                 validate_stock_selection_snapshot_time_alignment,
             )
 
-            candidate_alignment = validate_stock_selection_snapshot_time_alignment(
-                snapshot_root=Path(snapshot_root)
-            )
+            candidate_alignment = validate_stock_selection_snapshot_time_alignment(snapshot_root=Path(snapshot_root))
             if str(candidate_alignment.get("status") or "") != "ok":
                 if first_rejection is None:
                     first_rejection = {
@@ -537,9 +514,7 @@ def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
                 if str(item.get("status") or "").strip().lower() not in {"ok", "success"}:
                     continue
                 artifacts = _dict_or_empty(item.get("artifacts"))
-                history_path = str(
-                    artifacts.get("history") or artifacts.get("research_snapshot") or ""
-                ).strip()
+                history_path = str(artifacts.get("history") or artifacts.get("research_snapshot") or "").strip()
                 if not history_path:
                     continue
                 offline_payload = _try_read_json_dict(history_path)
@@ -568,9 +543,7 @@ def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
                     "runtime_path": str(runtime_path).replace("\\", "/"),
                     "replay_last_path": str(Path(report_last_path)).replace("\\", "/"),
                     "offline_eval_report_path": str(Path(history_path)).replace("\\", "/"),
-                    "account_snapshot_root": str(
-                        rolling_account.get("account_snapshot_root") or request.get("account_snapshot_root") or ""
-                    ),
+                    "account_snapshot_root": str(rolling_account.get("account_snapshot_root") or request.get("account_snapshot_root") or ""),
                     "replay_mode": POLICY_RAW_ORDER_REPLAY_MODE,
                     "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
                     "plan_contract": dict(plan_contract),
@@ -590,9 +563,7 @@ def _build_fair25d_generate_plan_payload(
     max_stale: int,
 ) -> JsonDict:
     runtime_channel = str(
-        task.metadata.get("runtime_channel")
-        or f"{task.metadata.get('runtime_channel_prefix') or 'research_current_incumbents_policy_raw_fair25d'}_"
-        f"{latest_completed_day.replace('-', '')}_200kacct"
+        task.metadata.get("runtime_channel") or f"{task.metadata.get('runtime_channel_prefix') or 'research_current_incumbents_policy_raw_fair25d'}_{latest_completed_day.replace('-', '')}_200kacct"
     )
     return {
         "should_generate": True,
@@ -628,16 +599,11 @@ def _rebuild_current_selector_snapshots_for_fair25d(
         from zinfra.di.bootstrap import get_container
         from zinfra.di.service_bootstrap import bootstrap_services
         from zservices.data.unified_symbol_service import get_unified_symbol_service
-        from zservices.trading.team_gate_long_window_compare_service import (
+        from zservices.trading.stock_selection_snapshot_replay_service import (
             _replay_stock_selection_history_for_days,
         )
 
-        snapshot_root = (
-            Path("runtime_data")
-            / "research_current_selector_snapshots"
-            / _safe_fair25d_snapshot_path_token(runtime_channel)
-            / _safe_fair25d_snapshot_path_token(trace_id)
-        )
+        snapshot_root = Path("runtime_data") / "research_current_selector_snapshots" / _safe_fair25d_snapshot_path_token(runtime_channel) / _safe_fair25d_snapshot_path_token(trace_id)
         bootstrap_services(get_container())
         result = _replay_stock_selection_history_for_days(
             trading_days=list(selected_days),
@@ -649,11 +615,7 @@ def _rebuild_current_selector_snapshots_for_fair25d(
         )
         written = _dict_or_empty(result.get("written"))
         failed_days = _int_or_default(result.get("failed_days"))
-        complete = (
-            bool(result.get("success"))
-            and failed_days == 0
-            and _int_or_default(written.get("sl")) == len(selected_days)
-        )
+        complete = bool(result.get("success")) and failed_days == 0 and _int_or_default(written.get("sl")) == len(selected_days)
         return {
             "status": "ok" if complete else "error",
             "reason": "" if complete else "current_selector_snapshot_rebuild_incomplete",
@@ -738,9 +700,7 @@ def _build_fair25d_baseline_refresh_plan(*, task: DataUpdateTask) -> JsonDict:
         }
 
 
-def _execute_trading_plan_fair25d_baseline_refresh_unleased(
-    *, task: DataUpdateTask, trace_id: str
-) -> JsonDict:
+def _execute_trading_plan_fair25d_baseline_refresh_unleased(*, task: DataUpdateTask, trace_id: str) -> JsonDict:
     plan = _build_fair25d_baseline_refresh_plan(task=task)
     out: JsonDict = {
         "generated": False,
@@ -757,6 +717,7 @@ def _execute_trading_plan_fair25d_baseline_refresh_unleased(
             build_research_account_snapshots,
         )
         from zservices.trading.replay.index_service import generate_production_aligned_replay_report
+
         selected_days = [str(x) for x in _list_or_empty(plan.get("selected_days"))]
         if len(selected_days) < 25:
             out["reason"] = "selected_days_insufficient_for_25d"
@@ -771,9 +732,7 @@ def _execute_trading_plan_fair25d_baseline_refresh_unleased(
         out["selector_snapshots"] = dict(selector_snapshots)
         selector_snapshot_root = str(selector_snapshots.get("snapshot_root") or "")
         if str(selector_snapshots.get("status") or "") != "ok" or not selector_snapshot_root:
-            out["reason"] = str(
-                selector_snapshots.get("reason") or "current_selector_snapshot_rebuild_incomplete"
-            )
+            out["reason"] = str(selector_snapshots.get("reason") or "current_selector_snapshot_rebuild_incomplete")
             task.metadata["trading_plan_fair25d_baseline_refresh"] = dict(out)
             return out
         account_snapshots = build_research_account_snapshots(
@@ -831,15 +790,9 @@ def _execute_trading_plan_fair25d_baseline_refresh_unleased(
             if replay_runtime_path:
                 expected_runtime_path = Path(replay_runtime_path)
             else:
-                expected_runtime_path = (
-                    Path("runtime_data")
-                    / f"{_RESEARCH_FAIR25D_RUNTIME_PREFIX}{str(plan.get('runtime_channel') or '')}.json"
-                )
+                expected_runtime_path = Path("runtime_data") / f"{_RESEARCH_FAIR25D_RUNTIME_PREFIX}{str(plan.get('runtime_channel') or '')}.json"
             verified_runtime_path = str(verified_research.get("runtime_path") or "").replace("\\", "/")
-            if (
-                str(verified_research.get("status") or "") == "ok"
-                and verified_runtime_path == str(expected_runtime_path).replace("\\", "/")
-            ):
+            if str(verified_research.get("status") or "") == "ok" and verified_runtime_path == str(expected_runtime_path).replace("\\", "/"):
                 out["artifact_cleanup"] = _purge_superseded_research_fair25d_artifacts(
                     runtime_root=Path("runtime_data"),
                     keep_runtime_path=Path(verified_runtime_path),
@@ -859,9 +812,7 @@ def _execute_trading_plan_fair25d_baseline_refresh_unleased(
                 if str(item.get("status") or "").strip().lower() not in {"ok", "success"}:
                     continue
                 artifacts = _dict_or_empty(item.get("artifacts"))
-                fresh_report_path = str(
-                    artifacts.get("research_snapshot") or artifacts.get("history") or ""
-                ).strip()
+                fresh_report_path = str(artifacts.get("research_snapshot") or artifacts.get("history") or "").strip()
                 if fresh_report_path:
                     break
             fresh_report = _try_read_json_dict(fresh_report_path) if fresh_report_path else {}
@@ -900,126 +851,14 @@ def _execute_trading_plan_fair25d_baseline_refresh_unleased(
         return out
 
 
-def _execute_trading_plan_fair25d_baseline_refresh(
-    *, task: DataUpdateTask, trace_id: str
-) -> JsonDict:
+def _execute_trading_plan_fair25d_baseline_refresh(*, task: DataUpdateTask, trace_id: str) -> JsonDict:
     is_snapshot_reader = str(os.environ.get("SCHEDULER_EXECUTION_LANE") or "").strip() == "research_iofast"
-    lease = (
-        hold_unified_snapshot_read_lease(
-            purpose=f"fair25d_baseline_refresh__{trace_id}"
-        )
-        if is_snapshot_reader
-        else nullcontext()
-    )
+    lease = hold_unified_snapshot_read_lease(purpose=f"fair25d_baseline_refresh__{trace_id}") if is_snapshot_reader else nullcontext()
     with lease:
         return _execute_trading_plan_fair25d_baseline_refresh_unleased(
             task=task,
             trace_id=trace_id,
         )
-
-
-def _refresh_arbitration_weights_after_offline_eval(
-    *,
-    task: DataUpdateTask,
-    report: Mapping[str, object],
-    trace_id: str,
-    trader_types: list[str],
-) -> JsonDict:
-    """Refresh the formal arbitration-weights latest from the freshly written offline_eval SSOT."""
-    diag: JsonDict = {
-        "generated": False,
-        "facts_only": True,
-        "trader_types": list(trader_types),
-    }
-    try:
-        from zservices.trading.trading_plan_generation_service import (
-            load_trader_weights_from_offline_eval,
-            try_build_trading_plan_generation_config_from_ssot,
-        )
-
-        cfg = try_build_trading_plan_generation_config_from_ssot()
-        window_end = str(report.get("window_end") or "").strip()
-        if not window_end:
-            diag["reason"] = "offline_eval_missing_window_end"
-            return diag
-        weights_last_override = str(
-            getattr(cfg, "arbitration_weights_last_path_override", "") or ""
-        ).strip()
-        weights_last_path = (
-            weights_last_override
-            if weights_last_override
-            else "runtime_data/trading_plan_arbitration_weights_last.json"
-        )
-        current_weights_payload = _try_read_json_dict(weights_last_path)
-        current_weights = _dict_or_empty(current_weights_payload.get("weights"))
-        current_weight_keys = {str(k) for k in current_weights.keys()}
-        required_weight_keys = {str(k) for k in trader_types}
-        fresh_report_run_id = str(report.get("run_id") or "").strip()
-        current_meta = _dict_or_empty(current_weights_payload.get("meta"))
-        current_source_meta = _dict_or_empty(current_meta.get("source_meta"))
-        current_report_paths = (
-            str(current_meta.get("report_path") or ""),
-            str(current_source_meta.get("offline_eval_report_path") or ""),
-        )
-        # A same-day replay may be rebuilt after the incumbent, selector, or plan contract
-        # changes. Date equality alone must not preserve weights derived from its predecessor.
-        current_report_identity_matches = not fresh_report_run_id or any(
-            fresh_report_run_id in path for path in current_report_paths
-        )
-        required_weight_evidence = _offline_eval_has_required_weight_evidence(
-            payload=report,
-            trader_types=list(trader_types),
-            horizons=[
-                int(getattr(cfg, "offline_eval_horizon", 25) or 25),
-            ],
-        )
-        if (
-            str(current_weights_payload.get("window_end") or "").strip() == window_end
-            and str(current_weights_payload.get("as_of_date") or "").strip() == window_end
-            and str(current_weights_payload.get("mode") or "").strip() == "offline_eval_applied"
-            and required_weight_keys.issubset(current_weight_keys)
-            and bool(required_weight_evidence.get("ok"))
-            and current_report_identity_matches
-        ):
-            diag.update(
-                {
-                    "generated": False,
-                    "window_end": window_end,
-                    "mode": str(current_weights_payload.get("mode") or ""),
-                    "reason": "arbitration_weights_already_current",
-                    "path": weights_last_path,
-                }
-            )
-            task.metadata["trading_plan_arbitration_weights_refresh"] = dict(diag)
-            return diag
-        weights, weights_diag = load_trader_weights_from_offline_eval(
-            cfg=cfg,
-            trader_types=list(trader_types),
-            as_of_date=window_end,
-            market_env_trader_suggestions=None,
-        )
-        diag.update(
-            {
-                "generated": bool(str((weights_diag or {}).get("mode") or "") == "offline_eval_applied"),
-                "window_end": window_end,
-                "weights": dict(weights or {}),
-                "mode": str((weights_diag or {}).get("mode") or ""),
-                "reason": str((weights_diag or {}).get("reason") or ""),
-                "artifacts": _dict_or_empty((weights_diag or {}).get("artifacts")),
-            }
-        )
-        task.metadata["trading_plan_arbitration_weights_refresh"] = dict(diag)
-        return diag
-    except TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS as exc:
-        diag.update(
-            {
-                "generated": False,
-                "reason": f"error:{exc}",
-                "trace_id": str(trace_id or ""),
-            }
-        )
-        task.metadata["trading_plan_arbitration_weights_refresh"] = dict(diag)
-        return diag
 
 
 def _maybe_backfill_recent_trader_plans_for_offline_eval(
@@ -1053,11 +892,7 @@ def _maybe_backfill_recent_trader_plans_for_offline_eval(
         )
 
         raw_traders = metadata.get("plan_backfill_trader_types")
-        trader_types = [
-            str(item).strip()
-            for item in (raw_traders if isinstance(raw_traders, list) else list(DEFAULT_BACKFILL_TRADER_TYPES))
-            if str(item).strip()
-        ]
+        trader_types = [str(item).strip() for item in (raw_traders if isinstance(raw_traders, list) else list(DEFAULT_BACKFILL_TRADER_TYPES)) if str(item).strip()]
         horizon_trading_days = _int_or_default(metadata.get("plan_backfill_horizon_trading_days"), 60)
         plan_root = str(metadata.get("plan_root") or "reports/trader_plans")
         snapshot_root = str(metadata.get("snapshot_root") or "runtime_data/stock_selection_history")
@@ -1132,10 +967,7 @@ def _refresh_downstream_evidence_after_offline_eval(
             "scene_type": str(profit_path.get("scene_type") or "official_offline_eval_latest"),
             "window_end": str(profit_path.get("window_end") or ""),
             "output_path": str(artifacts.get("last_path") or "runtime_data/profit_path_diagnostics_last.json"),
-            "scene_last_path": str(
-                artifacts.get("scene_last_path")
-                or "runtime_data/profit_path_diagnostics_scene_last/official_offline_eval_latest.json"
-            ),
+            "scene_last_path": str(artifacts.get("scene_last_path") or "runtime_data/profit_path_diagnostics_scene_last/official_offline_eval_latest.json"),
         }
         task.metadata["profit_path_diagnostics"] = item
         items["profit_path_diagnostics"] = item
@@ -1412,12 +1244,6 @@ def _record_retired_maintenance_metadata(*, task: DataUpdateTask) -> None:
             "tools/update_position_sizing_posterior_once.py",
         ],
     }
-    task.metadata["market_env_trader_weight_policy"] = {
-        "generated": False,
-        "status": "skipped",
-        "reason": "market_env_trader_policy_default_refresh_retired",
-        "explicit_refresh_entrypoints": [],
-    }
 
 
 def _refresh_score_return_calibration_metadata(*, task: DataUpdateTask) -> None:
@@ -1616,27 +1442,23 @@ def _prepare_offline_eval_precheck(
     horizons = _resolve_offline_eval_horizons(task_metadata=dict(task.metadata))
     task.metadata["trading_plan_offline_eval_horizons"] = list(horizons)
     trader_types = task.metadata.get("trader_types")
-    weight_trader_types = list(_FORMAL_TEAM_TRADER_TYPES)
+    research_trader_types = list(_FORMAL_TEAM_TRADER_TYPES)
 
     force_rerun = bool(task.metadata.get("force_rerun"))
     precheck = should_generate_new_offline_eval(force_rerun=force_rerun)
-    precheck, required_weight_evidence = _maybe_force_regenerate_for_required_weight_evidence(
+    precheck, required_research_evidence = _maybe_force_regenerate_for_required_research_evidence(
         precheck=dict(precheck),
         offline_eval_last_path=out_last,
-        trader_types=list(weight_trader_types),
+        trader_types=list(research_trader_types),
         horizons=list(horizons),
     )
-    if required_weight_evidence is not None:
-        task.metadata["trading_plan_offline_eval_required_weight_evidence"] = dict(
-            required_weight_evidence
-        )
+    if required_research_evidence is not None:
+        task.metadata["trading_plan_offline_eval_required_research_evidence"] = dict(required_research_evidence)
     task.metadata["trading_plan_offline_eval_precheck"] = dict(precheck)
-    return horizons, trader_types, weight_trader_types, force_rerun, precheck
+    return horizons, trader_types, research_trader_types, force_rerun, precheck
 
 
-def _execute_trading_plan_offline_eval(
-    self: _TradingPlanOfflineEvalHost, task: DataUpdateTask, trace_id: str
-) -> bool:
+def _execute_trading_plan_offline_eval(self: _TradingPlanOfflineEvalHost, task: DataUpdateTask, trace_id: str) -> bool:
     """只承载 current-incumbents fair25d 研究基线补洞，不执行历史生产计划回放。"""
     try:
         if str(task.metadata.get("schedule_job_id") or "") == "trading_plan_fair25d_baseline_refresh":
@@ -1663,9 +1485,7 @@ def _execute_trading_plan_offline_eval(
         return True
 
 
-def _execute_weekly_governance_review(
-    self: object, task: DataUpdateTask, trace_id: str
-) -> bool:
+def _execute_weekly_governance_review(self: object, task: DataUpdateTask, trace_id: str) -> bool:
     """周评审一键治理产物（facts-only, monitoring-only；不改变交易行为）。
 
     说明：
@@ -1689,10 +1509,7 @@ def _execute_weekly_governance_review(
         rep = generate_weekly_governance_review_report(
             policy_tuning_horizon_trading_days=hz,
             walk_forward_max_files=max_files,
-            walk_forward_offline_eval_history_dir=str(
-                task.metadata.get("offline_eval_history_dir") or ""
-            ).strip()
-            or None,
+            walk_forward_offline_eval_history_dir=str(task.metadata.get("offline_eval_history_dir") or "").strip() or None,
             write=True,
             context=ctx,
         )

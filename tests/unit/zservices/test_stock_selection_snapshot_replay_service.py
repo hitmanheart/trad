@@ -1,0 +1,572 @@
+"""Validate point-in-time stock-selection snapshot replay and alignment."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Protocol, TypeGuard, cast
+from unittest.mock import Mock, call, patch
+
+import pytest
+
+
+class _ResearchPolicyGateConfigLike(Protocol):
+    offline_eval_report_path: str
+    offline_eval_horizon: int
+    offline_eval_min_evidence_quality: float
+    offline_eval_min_data_quality: float
+    offline_eval_min_plan_coverage: float
+    offline_eval_max_low_quality_traders: int
+
+
+def _mapping_or_empty(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _float_or_zero(value: object) -> float:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return 0.0
+
+
+def _is_research_policy_gate_config_like(value: object) -> TypeGuard[_ResearchPolicyGateConfigLike]:
+    return all(
+        hasattr(value, attr)
+        for attr in (
+            "offline_eval_report_path",
+            "offline_eval_horizon",
+            "offline_eval_min_evidence_quality",
+            "offline_eval_min_data_quality",
+            "offline_eval_min_plan_coverage",
+            "offline_eval_max_low_quality_traders",
+        )
+    )
+
+
+def _write_default_plan_with_order(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "signals": [{"symbol": "000001.SZ", "score": 0.8}],
+                "trading_plan": {
+                    "status": "ok",
+                    "orders": [{"symbol": "000001.SZ", "side": "buy", "target_position": 0.1}],
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
+def test_stock_selection_snapshot_replay_service_no_longer_imports_moe_weekly_compare_service() -> None:
+    src = Path("zservices/trading/stock_selection_snapshot_replay_service.py").read_text(encoding="utf-8")
+    assert "stock_selection_moe_weekly_compare_service" not in src
+
+
+def test_stock_selection_snapshot_replay_service_extracts_universe_from_stock_pool_dataframe() -> None:
+    import pandas as pd
+
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    stock_pool = pd.DataFrame(
+        {
+            "ts_code": ["000001.SZ", "000002.SZ", "000001.SZ", ""],
+            "symbol": ["000001", "000002", "000001", "000003"],
+        }
+    )
+
+    assert m._symbols_from_stock_pool(stock_pool) == ["000001.SZ", "000002.SZ"]
+
+
+def test_stock_selection_snapshot_replay_context_uses_injected_stock_pool_factory() -> None:
+    import pandas as pd
+
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    stock_pool = pd.DataFrame({"ts_code": ["000001.SZ", "600000.SH"]})
+    stock_pool_manager = Mock()
+    stock_pool_manager.is_initialized = False
+    stock_pool_manager.build_stock_pool.return_value = stock_pool
+    stock_pool_factory = Mock()
+    stock_pool_factory.get_stock_pool_manager.return_value = stock_pool_manager
+    symbol_service = Mock()
+    symbol_service.is_initialized = True
+    symbol_service.get_stock_symbols.return_value = SimpleNamespace(symbols=["000001.SZ", "600000.SH"])
+    data_manager_factory = Mock()
+    data_manager_factory.get_instance.return_value = object()
+
+    with (
+        patch(
+            "zinfra.persistence.unified_data_manager_factory.get_unified_data_manager_factory",
+            return_value=data_manager_factory,
+        ),
+        patch("trad_data.stock_pool_factory.get_stock_pool_manager_factory") as global_getter,
+    ):
+        ctx = m._build_selection_runner_context(
+            trace_id="unit-trace",
+            symbol_service_provider=lambda: symbol_service,
+            stock_pool_factory=stock_pool_factory,
+        )
+
+    assert ctx.universe == ["000001.SZ", "600000.SH"]
+    assert ctx.stock_pool is None
+    assert ctx.stock_pool_manager is stock_pool_manager
+    assert ctx.stock_pool_by_as_of == {}
+    assert ctx.stock_pool_source_by_as_of == {}
+    stock_pool_factory.get_stock_pool_manager.assert_called_once_with(config_manager=None)
+    stock_pool_manager.initialize.assert_called_once_with()
+    stock_pool_manager.build_stock_pool.assert_not_called()
+    stock_pool_manager.get_stock_pool.assert_not_called()
+    global_getter.assert_not_called()
+
+
+def test_stock_selection_snapshot_replay_reuses_stock_pool_only_within_replay_day() -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    stock_pool_manager = Mock()
+    first_pool = object()
+    second_pool = object()
+    stock_pool_manager.build_stock_pool.side_effect = [first_pool, second_pool]
+    ctx = SimpleNamespace(
+        stock_pool_manager=stock_pool_manager,
+        stock_pool_by_as_of={},
+    )
+
+    first = m._resolve_stock_pool_for_as_of(runner_ctx=ctx, as_of_date="2026-06-18")
+    same_day = m._resolve_stock_pool_for_as_of(runner_ctx=ctx, as_of_date="2026-06-18")
+    next_day = m._resolve_stock_pool_for_as_of(runner_ctx=ctx, as_of_date="2026-06-19")
+
+    assert first is first_pool
+    assert same_day is first_pool
+    assert next_day is second_pool
+    assert stock_pool_manager.build_stock_pool.call_args_list == [
+        call(as_of_date="2026-06-18"),
+        call(as_of_date="2026-06-19"),
+    ]
+
+
+def test_build_historical_replay_stock_pool_uses_only_date_aligned_inputs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pandas as pd
+
+    from zservices.data import stock_behavior_runtime
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+    from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as dataset_module
+
+    current_path = Path("20260724_stock_daily.csv")
+    manager = Mock()
+    manager._get_unified_stock_daily_dir.return_value = Path("daily")
+    manager._list_snapshot_files.return_value = [Path("20260723_stock_daily.csv"), current_path]
+    manager._compute_local_market_features.return_value = pd.DataFrame(
+        {"symbol": ["000001.SZ", "000002.SZ"], "avg_amount_60d": [1.0, 2.0]}
+    )
+    evaluator = Mock()
+    evaluator.eligible_symbols.return_value = (
+        {"000001.SZ"},
+        {"eligible_count": 1, "share_capital_snapshot_status": "ok"},
+    )
+    monkeypatch.setattr(
+        dataset_module,
+        "_build_historical_stock_pool_evaluator",
+        lambda **_kwargs: (evaluator, {"status": "ready"}),
+    )
+    monkeypatch.setattr(
+        stock_behavior_runtime,
+        "load_stock_behavior_daily_frame",
+        lambda *, trade_date: (
+            pd.DataFrame(
+                {
+                    "symbol": ["000001.SZ"],
+                    "amount_ratio_10v10": [1.2],
+                    "volume_ratio_10v10": [1.1],
+                    "energy_confirm_uptrend": [0.3],
+                    "relative_strength_20d": [0.2],
+                }
+            ),
+            {"status": "ready", "trade_date": trade_date},
+        ),
+    )
+    monkeypatch.setattr(
+        pd,
+        "read_csv",
+        lambda path, **_kwargs: pd.DataFrame(
+            {"symbol": ["000001.SZ", "000002.SZ"], "amount": [100.0, 100.0], "close": [5.0, 6.0]}
+        )
+        if path == current_path
+        else (_ for _ in ()).throw(AssertionError(f"unexpected read: {path}")),
+    )
+
+    pool, diag = m._build_historical_replay_stock_pool(
+        runner_ctx=SimpleNamespace(stock_pool_manager=manager),
+        as_of_date="2026-07-24",
+    )
+
+    assert diag["status"] == "ok"
+    assert diag["source"] == "historical_stock_pool_v1_replay_adapter"
+    assert diag["stock_behavior"]["status"] == "ready"
+    assert list(pool["symbol"]) == ["000001.SZ"]
+    assert float(pool.loc[0, "amount_ratio_10v10"]) == 1.2
+    manager._compute_local_market_features.assert_called_once_with(
+        symbols=["000001.SZ"],
+        as_of_yyyymmdd="20260724",
+    )
+
+
+def test_run_sl_selection_uses_global_candidate_config_and_preserves_diagnostics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Historical replay must use the same candidate policy identity as production."""
+    import pandas as pd
+
+    from share.contracts.candidate_generation_contracts import CandidateGenerationRequest
+    from strategies import stock_selector
+    from zservices.trading import candidate_generation_service, stock_selection_service, stock_selection_snapshot_replay_service as m
+    from zservices.trading.candidate_generation_config import index_service
+
+    loaded_config = {
+        "per_trader": {
+            "opportunistic": {
+                "required_fields": [
+                    "amount_ratio_10v10",
+                    "avg_amount_60d",
+                    "energy_confirm_uptrend",
+                    "relative_strength_20d",
+                    "return_20d",
+                    "volatility_20d",
+                    "volume_ratio_10v10",
+                ]
+            }
+        }
+    }
+    symbols = [f"{index:06d}.SZ" for index in range(1, 26)]
+    captured_config: dict[str, object] = {}
+    captured_universe: list[str] = []
+    captured_limits: dict[str, int] = {}
+
+    def _load_config(base_config: Mapping[str, object], *, env_tag: str) -> tuple[dict[str, object], str]:
+        assert dict(base_config) == {}
+        assert env_tag == "global"
+        return loaded_config, "cg_formal_v1"
+
+    def _generate_candidates(*args: object, **kwargs: object) -> SimpleNamespace:
+        request = cast(CandidateGenerationRequest, args[0])
+        captured_universe.extend(request.universe_symbols)
+        captured_limits.update(request.max_candidates_by_trader)
+        config = kwargs.get("config")
+        assert isinstance(config, dict)
+        captured_config.update(config)
+        return SimpleNamespace(
+            candidate_symbols_by_trader={"opportunistic": list(symbols)},
+            diagnostics={
+                "by_trader": {
+                    "opportunistic": {
+                        "effective_config": {"config_version_id": "cg_formal_v1"},
+                        "policy": {
+                            "used_fields": list(
+                                loaded_config["per_trader"]["opportunistic"]["required_fields"]
+                            ),
+                            "degraded": False,
+                        },
+                    }
+                }
+            },
+        )
+
+    monkeypatch.setattr(index_service, "load_effective_candidate_generation_config", _load_config)
+    monkeypatch.setattr(candidate_generation_service, "generate_candidates_by_trader", _generate_candidates)
+    monkeypatch.setattr(
+        m,
+        "_resolve_stock_pool_for_as_of",
+        lambda **_kwargs: pd.DataFrame({"symbol": list(symbols)}),
+    )
+    monkeypatch.setattr(stock_selection_service, "coerce_market_snapshot_df", lambda value: value)
+    monkeypatch.setattr(
+        stock_selection_service,
+        "filter_universe_tradable_as_of_snapshot",
+        lambda **_kwargs: (list(symbols), {"status": "ok"}),
+    )
+    monkeypatch.setattr(stock_selector, "create_stock_selector", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr(stock_selection_service, "build_stock_selection_request", lambda **_kwargs: object())
+    monkeypatch.setattr(
+        stock_selection_service,
+        "run_stock_selection",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            selected_symbols=list(symbols),
+            scores=[float(100 - index) for index in range(len(symbols))],
+            diagnostics={},
+            used_moe=False,
+        ),
+    )
+
+    result = m._run_sl_selection(
+        as_of_date="2026-06-18",
+        trader_type="opportunistic",
+        trace_id="unit-trace",
+        runner_ctx=SimpleNamespace(
+            universe=["000001.SZ", "600000.SH"],
+            stock_pool_by_as_of={},
+            stock_pool_source_by_as_of={},
+            selector_cache={},
+            selector_config={},
+            data_manager=SimpleNamespace(load_equity_market_data=lambda **_kwargs: object()),
+        ),
+        max_candidates_by_trader={"opportunistic": 400},
+    )
+
+    assert result["success"] is True
+    assert captured_universe == symbols
+    assert captured_config["config_version_id"] == "cg_formal_v1"
+    assert captured_limits == {"opportunistic": 400}
+    assert result["candidate_limit_requested"] == 400
+    assert result["selected_symbols"] == symbols[:20]
+    assert result["diagnostics"]["topk_policy"] == {
+        "source": "model_version_contracts.STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK",
+        "topk": 20,
+        "effective_topk": 20,
+        "selected_full": 25,
+    }
+    policy = result["diagnostics"]["candidate_generation"]["by_trader"]["opportunistic"]["policy"]
+    assert policy["degraded"] is False
+    assert policy["used_fields"] == loaded_config["per_trader"]["opportunistic"]["required_fields"]
+
+
+def test_stock_selection_snapshot_replay_service_replay_writes_snapshots_without_moe_service(tmp_path, monkeypatch) -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    monkeypatch.setattr(
+        m,
+        "_build_selection_runner_context",
+        lambda **kwargs: SimpleNamespace(selector_version_id="selector_v_registry_current"),
+    )
+
+    def _fake_run_sl_selection(**kwargs):
+        return {
+            "success": True,
+            "trace_id": f"trace:{kwargs['as_of_date']}:{kwargs['trader_type']}",
+            "selected_symbols": ["000001.SZ", "000002.SZ"],
+            "scores": [0.9, 0.8],
+            "diagnostics": {"topk_policy": {"topk": 2}},
+            "used_moe": False,
+            "candidate_pool_source": "historical_stock_pool_v1_replay_adapter",
+            "candidate_universe_source": "stock_pool_as_of_symbols",
+            "candidate_universe": ["000001.SZ", "000002.SZ", "000003.SZ"],
+            "candidate_universe_tradable": ["000001.SZ", "000002.SZ"],
+            "universe_size_raw": 3,
+            "universe_excluded_not_tradable": 1,
+            "universe_exclusions": {"status": "ok", "excluded": ["000003.SZ"]},
+        }
+
+    monkeypatch.setattr(m, "_run_sl_selection", _fake_run_sl_selection)
+
+    snapshot_dir = tmp_path / "snapshots"
+    progress_path = tmp_path / "progress" / "01_replay.json"
+    res = m._replay_stock_selection_history_for_days(
+        trading_days=["2026-03-05", "2026-03-06"],
+        trader_types=["stable", "trend"],
+        snapshot_out_dir=snapshot_dir,
+        overwrite=False,
+        progress_path=progress_path,
+        symbol_service_provider=lambda: Mock(),
+        stage_input_fingerprint="fp_team_gate_replay",
+    )
+
+    assert res.get("success") is True
+    written = _mapping_or_empty(res.get("written"))
+    assert written.get("sl") == 2
+    payload = json.loads((snapshot_dir / "2026-03-05_stock_selection_by_trader.json").read_text(encoding="utf-8"))
+    assert payload.get("replay", {}).get("mode") == "sl"
+    assert payload.get("snapshot_schema_version") == "v2"
+    assert payload.get("candidate_pool_time_alignment", {}).get("status") == "ok"
+    assert payload.get("candidate_pool_time_alignment", {}).get("as_of_date") == "2026-03-05"
+    assert payload.get("candidate_pool_time_alignment", {}).get("universe_source") == "stock_pool_as_of_symbols"
+    assert payload.get("stock_selector_version_id") == "selector_v_registry_current"
+    assert set((payload.get("stock_selection_by_trader") or {}).keys()) == {"stable", "trend"}
+    stable_payload = (payload.get("stock_selection_by_trader") or {}).get("stable") or {}
+    assert stable_payload.get("scores") == [0.9, 0.8]
+    assert stable_payload.get("score_schema_version") == "v2_float_aligned"
+    assert payload.get("candidate_universe") == ["000001.SZ", "000002.SZ", "000003.SZ"]
+    assert payload.get("universe_exclusions", {}).get("status") == "by_trader"
+    progress = json.loads(progress_path.read_text(encoding="utf-8"))
+    assert progress.get("stage") == "replay_stock_selection_history"
+    assert progress.get("stage_input_fingerprint") == "fp_team_gate_replay"
+
+
+def test_replay_stock_selection_history_records_research_candidate_limits(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    monkeypatch.setattr(
+        m,
+        "_build_selection_runner_context",
+        lambda **_kwargs: SimpleNamespace(selector_version_id="selector_current"),
+    )
+
+    def _fake_run_sl_selection(**kwargs: object) -> dict[str, object]:
+        limits = kwargs.get("max_candidates_by_trader")
+        assert limits == {"trend": 400}
+        return {
+            "success": True,
+            "trace_id": "trace",
+            "selected_symbols": ["000001.SZ"],
+            "scores": [0.9],
+            "diagnostics": {},
+            "candidate_pool_source": "historical_stock_pool_v1_replay_adapter",
+            "candidate_universe_source": "stock_pool_as_of_symbols",
+            "candidate_universe": ["000001.SZ"],
+            "candidate_universe_tradable": ["000001.SZ"],
+            "candidate_limit_requested": 400,
+        }
+
+    monkeypatch.setattr(m, "_run_sl_selection", _fake_run_sl_selection)
+    snapshot_dir = tmp_path / "research_snapshots"
+    result = m._replay_stock_selection_history_for_days(
+        trading_days=["2026-07-01"],
+        trader_types=["trend"],
+        snapshot_out_dir=snapshot_dir,
+        overwrite=False,
+        progress_path=None,
+        symbol_service_provider=lambda: Mock(),
+        max_candidates_by_trader={"trend": 400},
+    )
+
+    assert result["success"] is True
+    payload = json.loads(
+        (snapshot_dir / "2026-07-01_stock_selection_by_trader.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert payload["replay"]["max_candidates_by_trader"] == {"trend": 400}
+    assert payload["stock_selection_by_trader"]["trend"]["candidate_limit_requested"] == 400
+
+
+def test_validate_stock_selection_snapshot_time_alignment_rejects_legacy_snapshot(tmp_path: Path) -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    legacy_root = tmp_path / "legacy_snapshots"
+    legacy_root.mkdir()
+    (legacy_root / "2026-03-05_stock_selection_by_trader.json").write_text(
+        json.dumps({"as_of_date": "2026-03-05"}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    result = m.validate_stock_selection_snapshot_time_alignment(snapshot_root=legacy_root)
+
+    assert result["status"] == "rejected"
+    assert result["reason"] == "candidate_pool_time_alignment_invalid"
+    assert result["invalid_dates"] == ["2026-03-05"]
+
+
+def test_validate_stock_selection_snapshot_time_alignment_accepts_historical_pool_adapter(tmp_path: Path) -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    snapshot_root = tmp_path / "historical_adapter_snapshots"
+    snapshot_root.mkdir()
+    (snapshot_root / "2026-03-05_stock_selection_by_trader.json").write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-03-05",
+                "candidate_pool_time_alignment": {
+                    "status": "ok",
+                    "policy_version": "candidate_pool_point_in_time_v1",
+                    "as_of_date": "2026-03-05",
+                    "stock_pool_source": "historical_stock_pool_v1_replay_adapter",
+                    "universe_source": "stock_pool_as_of_symbols",
+                },
+                "stock_selection_by_trader": {
+                    "stable": {
+                        "diagnostics": {
+                            "topk_policy": {
+                                "source": "model_version_contracts.STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK",
+                                "topk": 20,
+                            }
+                        }
+                    }
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    result = m.validate_stock_selection_snapshot_time_alignment(snapshot_root=snapshot_root)
+
+    assert result["status"] == "ok"
+    assert result["formal_selection_topk"] == 20
+
+
+def test_validate_stock_selection_snapshot_time_alignment_rejects_legacy_k3_topk(tmp_path: Path) -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    snapshot_root = tmp_path / "legacy_k3_snapshots"
+    snapshot_root.mkdir()
+    (snapshot_root / "2026-03-05_stock_selection_by_trader.json").write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-03-05",
+                "candidate_pool_time_alignment": {
+                    "status": "ok",
+                    "policy_version": "candidate_pool_point_in_time_v1",
+                    "as_of_date": "2026-03-05",
+                    "stock_pool_source": "historical_stock_pool_v1_replay_adapter",
+                    "universe_source": "stock_pool_as_of_symbols",
+                },
+                "stock_selection_by_trader": {
+                    "opportunistic": {
+                        "diagnostics": {
+                            "topk_policy": {"source": "fix-xuangu-1.K3", "topk": 25}
+                        }
+                    }
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    result = m.validate_stock_selection_snapshot_time_alignment(snapshot_root=snapshot_root)
+
+    assert result["status"] == "rejected"
+    assert result["reason"] == "formal_selection_topk_invalid"
+    assert result["invalid_dates"] == ["2026-03-05"]
+
+
+def test_validate_stock_selection_snapshot_time_alignment_rejects_current_universe_intersection_provenance(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    snapshot_root = tmp_path / "legacy_current_universe_intersection"
+    snapshot_root.mkdir()
+    (snapshot_root / "2026-03-05_stock_selection_by_trader.json").write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-03-05",
+                "candidate_pool_time_alignment": {
+                    "status": "ok",
+                    "policy_version": "candidate_pool_point_in_time_v1",
+                    "as_of_date": "2026-03-05",
+                    "stock_pool_source": "historical_stock_pool_v1_replay_adapter",
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    result = m.validate_stock_selection_snapshot_time_alignment(snapshot_root=snapshot_root)
+
+    assert result["status"] == "rejected"
+    assert result["reason"] == "candidate_pool_time_alignment_invalid"
+    assert result["invalid_dates"] == ["2026-03-05"]
+
+
+

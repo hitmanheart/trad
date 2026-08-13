@@ -372,21 +372,24 @@ def test_readme_and_contracts_lock_effective_generation_limits_as_budget_only_bo
         assert snippet in contracts
 
 
-def test_readme_and_contracts_lock_market_env_weight_policy_default_retired() -> None:
+def test_readme_and_contracts_lock_fixed_equal_seat_as_the_only_formal_budget() -> None:
     readme = Path("README.md").read_text(encoding="utf-8")
     contracts = Path("docs/architecture/PROJECT_CONTRACTS.md").read_text(encoding="utf-8")
     config_text = Path("config/config.json").read_text(encoding="utf-8")
 
     readme_snippets = [
-        "MarketEnv policy producer 已删除",
-        "正式语义：不读取 `market_env_trader_weight_policy_last.json` 来改变 default/team 信号融合权重",
+        "Team/default 交易团队固定等权",
+        "Team Signals 与资金预算固定使用 `production_equal_seat_budget_v1`",
+        "fair25d 只用于模型能力和下游兑现读板，不参与生产权重计算",
     ]
     contract_snippets = [
-        "producer 已删除",
-        "正式默认固定 no-op",
-        "不得改变当前 Team Gate/trader 机会分配",
+        "生产资金与 Team Signals 直接按 `production_equal_seat_budget_v1` 四席等权",
+        "不生成或读取动态权重文件",
+        "policy RAW fair25d 仅提供模型能力证据，不改写资金权重",
     ]
     forbidden_contract_snippets = [
+        "market_env_trader_weight_policy_last.json",
+        "trading_plan_arbitration_weights_last.json",
         "`market_env_weight_policy_mode=apply` 可作为 SSOT 默认权重发布入口",
         "`config/config.json::trading_plan_generation.market_env_weight_policy_mode = apply`",
         "`config/config.json::trading_plan_generation.market_env_weight_policy_mode = shadow`",

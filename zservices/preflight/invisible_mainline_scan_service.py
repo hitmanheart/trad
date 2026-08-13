@@ -218,10 +218,6 @@ def _classify_suspicious_finding(*, finding: ScanFinding, repo_root: Path) -> Cl
         classification = "production_aligned_replay"
         governance_action = "allow_only_with_isolated_replay_outputs"
         risk_note = "生产对齐回放调用；必须保持 replay 场景隔离，不覆盖 official offline eval latest。"
-    elif rel == "zservices/trading/team_gate_long_window_compare_service.py":
-        classification = "long_window_compare_sandbox"
-        governance_action = "allow_only_with_sandbox_root_and_no_formal_write"
-        risk_note = "Team Gate 长窗研究调用；必须限制在 sandbox/compare 证据，不直接改变正式资金行为。"
     elif rel == "zservices/trading/trading_plan_backfill_service.py":
         classification = "formal_gap_fill_missing_only"
         governance_action = "allow_as_missing_only_gap_fill_with_existing_file_no_rewrite_contract"

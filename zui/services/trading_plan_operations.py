@@ -6,11 +6,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Protocol, cast
-
-from zservices.accounting.account_ledger import AccountLedger
 
 JsonDict = dict[str, object]
 
@@ -69,12 +67,70 @@ def get_task_request_execution_status(*args: object, **kwargs: object) -> JsonDi
     status = reader(*args, **kwargs)
     return _dict_or_empty(status) if isinstance(status, dict) else None
 
+
+def resolve_current_fair25d_evidence(
+    *,
+    as_of_date: str,
+    trader_types: Sequence[str],
+    evaluation_target_source: str,
+    horizon: int = 25,
+    primary_reason: str = "",
+) -> JsonDict:
+    """Read current research evidence through the canonical trading service."""
+    from zservices.trading.trading_plan_generation_service import (
+        resolve_current_research_fair25d_evidence,
+    )
+
+    return _dict_or_empty(
+        resolve_current_research_fair25d_evidence(
+            as_of_date=as_of_date,
+            trader_types=list(trader_types),
+            evaluation_target_source=evaluation_target_source,
+            horizon=horizon,
+            primary_reason=primary_reason,
+        )
+    )
+
+
+def current_fair25d_opportunity_bundle_path(report_path: Path) -> Path:
+    """Resolve the research opportunity bundle associated with a fair25d report."""
+    from zservices.preflight.candidate_opportunity_boundary_service import (
+        current_fair25d_opportunity_boundary_bundle_path,
+    )
+
+    return Path(current_fair25d_opportunity_boundary_bundle_path(report_path))
+
+
+def validate_formal_account_snapshot(
+    *,
+    snapshot: Mapping[str, object],
+    as_of_date: str,
+) -> str | None:
+    """Validate formal snapshot provenance using the accounting reducer owner."""
+    from zservices.accounting.account_snapshot_service import get_account_snapshot_service
+
+    return get_account_snapshot_service().validate_snapshot_provenance(
+        snapshot=snapshot,
+        as_of_date=as_of_date,
+        require_provenance=True,
+    )
+
+
+def load_formal_account_events() -> list[JsonDict]:
+    """Load the strict formal account event ledger for read-only UI projection."""
+    from zservices.accounting.account_ledger import AccountLedger
+
+    return [_dict_or_empty(event) for event in AccountLedger().load_events()]
+
 __all__ = [
-    "AccountLedger",
+    "current_fair25d_opportunity_bundle_path",
     "derive_policy_params",
     "get_calendar_service",
+    "load_formal_account_events",
     "resolve_history_dir",
+    "resolve_current_fair25d_evidence",
     "submit_task_request",
     "try_read_task_request_receipt",
     "get_task_request_execution_status",
+    "validate_formal_account_snapshot",
 ]

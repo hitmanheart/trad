@@ -165,7 +165,7 @@ def test_build_team_signals_preserves_reduce_target_from_owner_signal(monkeypatc
     monkeypatch.setattr(m, "build_trader_signals_from_stock_selection_snapshot", _fake_build)
     monkeypatch.setattr(
         m,
-        "load_trader_weights_from_offline_eval",
+        "build_fixed_equal_seat_weights",
         lambda **kwargs: ({"stable": 1.0}, {"status": "ok"}),
     )
 
@@ -277,7 +277,7 @@ def test_build_team_signals_preserves_hold_target_from_owner_signal(monkeypatch:
     monkeypatch.setattr(m, "build_trader_signals_from_stock_selection_snapshot", _fake_build)
     monkeypatch.setattr(
         m,
-        "load_trader_weights_from_offline_eval",
+        "build_fixed_equal_seat_weights",
         lambda **kwargs: ({"stable": 1.0}, {"status": "ok"}),
     )
 
@@ -388,7 +388,7 @@ def test_build_team_signals_preserves_held_add_evidence_from_owner_signal(monkey
     monkeypatch.setattr(m, "build_trader_signals_from_stock_selection_snapshot", _fake_build)
     monkeypatch.setattr(
         m,
-        "load_trader_weights_from_offline_eval",
+        "build_fixed_equal_seat_weights",
         lambda **kwargs: ({"stable": 1.0}, {"status": "ok"}),
     )
 

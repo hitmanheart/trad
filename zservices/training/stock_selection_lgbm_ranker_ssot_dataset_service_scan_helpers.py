@@ -27,7 +27,7 @@ from share.utils.stock_selection_feature_builders import (
     STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT as _V11_STRUCTURE_STABLE_HEAT,
 )
 from share.utils.structure_intent_runtime_resolver import (
-    select_latest_structure_intent_report_per_snapshot_date,
+    select_latest_structure_intent_report_per_snapshot_date as select_latest_structure_intent_report_per_snapshot_date,
 )
 from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
 from zservices.trading.stock_selection_service import filter_universe_tradable_as_of_snapshot

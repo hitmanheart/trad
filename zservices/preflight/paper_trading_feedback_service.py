@@ -2,7 +2,7 @@
 文件路径：zservices/preflight/paper_trading_feedback_service.py
 文件名：paper_trading_feedback_service.py
 主要功能/职责：
-- 从本地 SSOT `runtime_data/paper_trading_last.json` 派生一个"可被治理链路稳定消费"的小型反馈摘要（facts-only）。
+- 从 paper 研究域监控事实 `runtime_data/paper_trading_last.json` 派生一个"可被治理链路稳定消费"的小型反馈摘要（facts-only）；它不是正式账户 SSOT。
 - 不触发下载/不依赖数据库/不修改交易行为；仅做事实汇总与可回放指针。
 
 动机：

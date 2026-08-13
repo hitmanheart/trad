@@ -49,6 +49,12 @@ def _policy_raw_compare(
         "account_seed_content_digest": account_seed_content_digest,
         "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
         "selector_snapshot_content_digest": selector_snapshot_content_digest,
+        "rolling_research_account_evidence": {
+            "status": "ok",
+            "semantics_version": "account_epoch_events_continuous_t1_v1",
+            "effective_execution_day_count": 25,
+            "continuity_contract_digest": "continuous-account-contract-v1",
+        },
     }
 
 

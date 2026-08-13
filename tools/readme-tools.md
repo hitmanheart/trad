@@ -133,8 +133,6 @@
     - 用途：交易策略调参批量证据入口
     - 推荐容器：`scheduler_iofast`
     - 参考文档：`docs/howto/evaluation_entrypoints.md`
-  - `tools/submit_team_gate_long_window_compare_request.py`
-    - 用途：Team Gate 长窗研究正式请求入口
     - 推荐容器：`scheduler_iofast`
     - 参考文档：`README.md`、`docs/architecture/PROJECT_CONTRACTS.md`
   - `tools/run_fair25d_local_intent_shadow_attribution.py`

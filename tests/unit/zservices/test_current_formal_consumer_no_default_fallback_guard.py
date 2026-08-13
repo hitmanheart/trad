@@ -46,7 +46,6 @@ def test_replay_consumers_use_explicit_replay_helper_and_official_readback_is_re
         "zservices/trading/trading_plan_offline_evaluation_service.py": "resolve_replay_team_plan_path",
         "zservices/review/buy_path_compression_trace_service.py": "resolve_current_formal_team_plan_path",
         "zservices/preflight/review_case_pack_service.py": "resolve_workflow_visible_formal_team_plan_path",
-        "zservices/trading/team_gate_long_window_compare_service.py": "resolve_workflow_visible_formal_team_plan_path",
     }
     retired_markers = [
         "resolve_" + "official_" + "historical_" + "team_plan_path",

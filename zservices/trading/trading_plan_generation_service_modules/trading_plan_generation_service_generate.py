@@ -119,10 +119,8 @@ class _TradingPlanGenerationConfigLike(Protocol):
     max_orders_per_trader_cap: int
     max_candidate_eval_per_trader: int
     candidate_ohlcv_lookback_days: int
-    enable_offline_eval_weights: bool
     offline_eval_report_path: str
     offline_eval_horizon: int
-    offline_eval_max_staleness_trading_days: int
     commission: float | None
     slippage: float | None
     cost_model_id: str | None
@@ -413,10 +411,7 @@ def _resolve_order_builder_holdings_scope(
     owned_shares: dict[str, float] = {}
     for symbol, raw_position in positions.items():
         position = _dict_or_empty(raw_position)
-        try:
-            shares = float(position.get("shares_total") or 0.0)
-        except (TypeError, ValueError, OverflowError):
-            continue
+        shares = _safe_float(position.get("shares_total"), 0.0)
         if shares > 0.0:
             owned_shares[str(symbol)] = shares
     return owned_shares, {
@@ -1581,10 +1576,8 @@ def generate_trading_plan_for_date(
                 max_orders_per_trader=int(cfg.max_orders_per_trader),
                 max_candidate_eval_per_trader=int(cfg.max_candidate_eval_per_trader),
                 candidate_ohlcv_lookback_days=int(cfg.candidate_ohlcv_lookback_days),
-                enable_offline_eval_weights=bool(cfg.enable_offline_eval_weights),
                 offline_eval_report_path=str(cfg.offline_eval_report_path),
                 offline_eval_horizon=int(cfg.offline_eval_horizon),
-                offline_eval_max_staleness_trading_days=int(cfg.offline_eval_max_staleness_trading_days),
                 commission=cfg.commission,
                 slippage=cfg.slippage,
                 cost_model_id=str(cfg.cost_model_id),

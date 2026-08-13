@@ -77,7 +77,6 @@ def main() -> int:
         res = _as_dict(rep.get("results"))
         arts = _as_dict(rep.get("artifacts"))
         out["results"] = {
-            "market_env_trader_weight_policy": _short(res.get("market_env_trader_weight_policy")),
             "market_env_validation": _short(res.get("market_env_validation")),
             "walk_forward_governance_report": _short(res.get("walk_forward_governance_report")),
             "trading_policy_tuning_report": _short(res.get("trading_policy_tuning_report")),
@@ -95,13 +94,6 @@ def main() -> int:
         }
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0
-
-    if not args.skip_market_env:
-        out["results"]["market_env_trader_weight_policy"] = {
-            "status": "skipped",
-            "reason": "market_env_trader_policy_default_refresh_retired",
-            "facts_only": True,
-        }
 
     if not args.skip_walk_forward:
         from tools.diagnostics.walk_forward_governance_report import (

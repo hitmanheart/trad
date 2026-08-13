@@ -1468,7 +1468,7 @@ def _build_team_signals_from_trader_models(
 
     _get_unified_data_manager = svc.get_unified_data_manager
     _build_trader_signals_from_stock_selection_snapshot = svc.build_trader_signals_from_stock_selection_snapshot
-    _load_trader_weights_from_offline_eval = svc.load_trader_weights_from_offline_eval
+    _build_fixed_equal_seat_weights = svc.build_fixed_equal_seat_weights
     _redistribute_target_positions = svc.redistribute_target_positions
     _compute_team_contribution_summary = svc.compute_team_contribution_summary
     _compute_team_signal_homogeneity = svc.compute_team_signal_homogeneity
@@ -1526,22 +1526,10 @@ def _build_team_signals_from_trader_models(
     # Seat identity comes from the daily selector snapshot. A HOLD, empty action
     # set, or serving error must not remove that seat from the durable weight SSOT.
     trader_types = sorted(str(trader_type) for trader_type in by_trader)
-    weights_by_trader, weights_diag = _load_trader_weights_from_offline_eval(
+    weights_by_trader, weights_diag = _build_fixed_equal_seat_weights(
         cfg=cfg,
         trader_types=trader_types,
-        as_of_date=str(as_of_date),
-        market_env_trader_suggestions=market_env_trader_suggestions,
     )
-    if bool(getattr(cfg, "enable_offline_eval_weights", False)) and str((weights_diag or {}).get("mode") or "") == "blocked_missing_arbitration_weights":
-        return {}, {
-            "reason": "arbitration_weights_blocked",
-            "per_trader": per_trader_diag,
-            "learned_fields_team_summary": _aggregate_team_learned_fields_summary(per_trader_diag),
-            "learned_fields_verify_summary": _load_team_learned_fields_verify_summary(per_trader_diag),
-            "phase25_verify_summary": _load_team_phase25_verify_summary(cfg=cfg, per_trader_diag=per_trader_diag),
-            "arbitration_weights": dict(weights_diag or {}),
-            "fail_fast": True,
-        }
 
     contribs: dict[str, list[tuple[str, float, float]]] = {}
     sell_contribs: dict[str, list[tuple[str, float, float]]] = {}
@@ -1919,7 +1907,6 @@ def _build_team_signals_from_trader_models(
                 else {str(tr): 1.0 / float(len(trader_types)) for tr in trader_types}
             ),
             "weights_source_mode": (weights_diag.get("mode") if isinstance(weights_diag, dict) else None),
-            "market_env_bias": (weights_diag.get("market_env_bias") if isinstance(weights_diag, dict) else None),
         },
         "position_budget": dict(alloc_diag),
         # Facts-only: explain "why we listened to whom" for today's chosen symbols.

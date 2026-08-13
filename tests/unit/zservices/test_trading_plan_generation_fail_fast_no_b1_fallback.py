@@ -33,7 +33,6 @@ def test_per_trader_plan_missing_snapshot_does_not_fallback_to_b1_scores(
     }
 
     cfg = TradingPlanGenerationConfig(
-        enable_offline_eval_weights=False,
         candidate_ohlcv_lookback_days=30,
         max_orders_per_trader=3,
     )

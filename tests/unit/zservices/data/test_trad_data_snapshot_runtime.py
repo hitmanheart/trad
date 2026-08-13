@@ -64,7 +64,8 @@ def test_ensure_snapshot_ready_refreshes_stale_snapshot(
     host = tmp_path / "host"
     snapshot = tmp_path / "snapshot"
     status_path = tmp_path / "runtime_data" / "tmp" / "trad_data_snapshot_status_last.json"
-    lock_path = str(tmp_path / "runtime_data" / "tmp" / "locks" / "trad_data_unified_snapshot_refresh.lock")
+    lock_root = tmp_path / "runtime_data" / "tmp" / "locks"
+    lock_path = str(lock_root / "trad_data_unified_snapshot_refresh.lock")
     _write_daily_file(host / "raw" / "stock" / "stock_daily" / "daily", "20260323_stock_daily.csv")
     _write_daily_file(host / "raw" / "index" / "daily", "20260323_index_daily.csv")
     _write_daily_file(snapshot / "raw" / "stock" / "stock_daily" / "daily", "20260313_stock_daily.csv")
@@ -74,6 +75,10 @@ def test_ensure_snapshot_ready_refreshes_stale_snapshot(
 
     monkeypatch.setattr("zservices.data.trad_data_snapshot_runtime.SNAPSHOT_STATUS_LAST_PATH", status_path)
     monkeypatch.setattr("zservices.data.trad_data_snapshot_runtime.SNAPSHOT_REFRESH_LOCK_PATH", lock_path)
+    monkeypatch.setattr(
+        "zservices.data.trad_data_snapshot_runtime.SNAPSHOT_READER_LOCK_DIR",
+        lock_root / "trad_data_unified_snapshot_readers",
+    )
 
     out = ensure_snapshot_ready(
         required_end_date="2026-03-23",

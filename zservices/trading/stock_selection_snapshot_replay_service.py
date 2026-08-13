@@ -1,0 +1,1111 @@
+"""
+文件路径：zservices/trading/stock_selection_snapshot_replay_service.py
+文件名：stock_selection_snapshot_replay_service.py
+文件职责：
+- 使用本地历史数据按交易日重放正式选股快照。
+- 校验快照的时间对齐、股票池来源和正式 top-k 契约。
+
+设计约束（防脑裂/语义优先）：
+- 全程本地离线：禁止隐式下载；
+- 只写调用方显式传入的 snapshot 目录，不写正式计划、账户或模型产物。
+- 复用正式 selector、股票池和候选生成契约，不实现第二套选股算法。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Protocol, SupportsFloat, SupportsIndex, cast
+
+from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK
+from zinfra.logging import get_logger
+from zservices.trading.trading_plan_generation_shared import (
+    resolve_workflow_visible_formal_team_plan_path,
+)
+
+if TYPE_CHECKING:
+    from pandas import DataFrame
+
+    from share.contracts.symbol_service_contracts import IUnifiedSymbolService
+    from trad_data.stock_pool_factory import StockPoolManagerFactoryLike
+
+logger = get_logger(__name__)
+
+JsonDict = dict[str, object]
+JsonList = list[object]
+
+
+def utc_now_iso() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+class _MarketDataManager(Protocol):
+    def load_equity_market_data(self, *, as_of_date: str, universe: list[str]) -> object: ...
+
+
+class _InitializableSymbolService(Protocol):
+    is_initialized: bool
+
+    def initialize(self) -> None: ...
+
+
+class _HistoricalStockPoolManager(Protocol):
+    is_initialized: bool
+
+    def initialize(self) -> None: ...
+
+    def build_stock_pool(self, *, as_of_date: str | None = None) -> DataFrame: ...
+
+    def _get_unified_stock_daily_dir(self) -> Path: ...
+
+    def _list_snapshot_files(
+        self,
+        *,
+        directory: Path,
+        suffix: str,
+        end_yyyymmdd: str,
+    ) -> list[Path]: ...
+
+    def _compute_local_market_features(
+        self,
+        *,
+        symbols: list[str],
+        as_of_yyyymmdd: str,
+    ) -> DataFrame: ...
+
+
+RECOVERABLE_TEAM_GATE_COMPARE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
+
+def _to_int(value: object, default: int = 0) -> int:
+    if not isinstance(value, (str, int, float)):
+        return int(default)
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
+
+
+def _count_existing_paths(root: Path, pattern: str) -> int:
+    try:
+        return int(sum(1 for _ in root.glob(pattern)))
+    except (OSError, ValueError):
+        return 0
+
+
+def _safe_write_json(path: Path, payload: JsonDict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _json_dumps_stable(payload: JsonDict) -> str:
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _fingerprint_payload(payload: JsonDict) -> str:
+    raw = _json_dumps_stable(payload).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _write_stage_progress(
+    path: Path,
+    *,
+    stage: str,
+    result: JsonDict,
+    stage_input_fingerprint: str | None = None,
+    artifact_summary: JsonDict | None = None,
+) -> None:
+    payload: JsonDict = {
+        "stage": str(stage),
+        "result": dict(result or {}),
+        "generated_at": utc_now_iso(),
+    }
+    if stage_input_fingerprint:
+        payload["stage_input_fingerprint"] = str(stage_input_fingerprint)
+    if isinstance(artifact_summary, dict) and artifact_summary:
+        payload["artifact_summary"] = dict(artifact_summary)
+    _safe_write_json(path, payload)
+
+
+def _load_stage_progress(path: Path) -> JsonDict | None:
+    payload = _load_json(path)
+    return payload if isinstance(payload, dict) else None
+
+
+def _iter_workflow_visible_formal_plan_paths(
+    root: Path,
+    *,
+    min_as_of_date: str | None = None,
+) -> list[Path]:
+    if not root.exists() or not root.is_dir():
+        return []
+    out: list[Path] = []
+    min_day = str(min_as_of_date or "").strip()
+    for day_dir in sorted((p for p in root.iterdir() if p.is_dir()), key=lambda p: p.name):
+        day = str(day_dir.name or "").strip()
+        if len(day) != 10:
+            continue
+        try:
+            date.fromisoformat(day)
+        except ValueError:
+            continue
+        if min_day and day < min_day:
+            continue
+        resolved = resolve_workflow_visible_formal_team_plan_path(day_dir)
+        if resolved is not None:
+            out.append(resolved)
+    return out
+
+
+def _is_stage_progress_reusable(
+    path: Path,
+    *,
+    stage: str,
+    stage_input_fingerprint: str,
+) -> JsonDict | None:
+    payload = _load_stage_progress(path)
+    if not isinstance(payload, dict):
+        return None
+    if str(payload.get("stage") or "") != str(stage):
+        return None
+    if str(payload.get("stage_input_fingerprint") or "") != str(stage_input_fingerprint):
+        return None
+    return payload
+
+
+def _expected_extra_experiment_traders(*, trader_types: list[str], request_preset: str | None) -> int:
+    preset_key = str(request_preset or "").strip().lower()
+    extra = 0
+    traders = [str(x).strip().lower() for x in trader_types if str(x).strip()]
+    if "explorer" in traders:
+        extra += 1
+    if preset_key == "opportunistic_held_add_c2" and "opportunistic" in traders:
+        extra += 1
+    return int(extra)
+
+
+def _parse_ymd(s: str) -> date:
+    return date.fromisoformat(str(s)[:10])
+
+
+def _ymd(d: date) -> str:
+    return d.isoformat()
+
+
+def _load_json(path: Path) -> JsonDict | None:
+    try:
+        if not path.exists():
+            return None
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else None
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> JsonList:
+    return list(value) if isinstance(value, list) else []
+
+
+def _coerce_float(value: object) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        if isinstance(value, str | bytes | bytearray):
+            return float(value)
+        if isinstance(value, SupportsFloat):
+            return float(value.__float__())
+        if isinstance(value, SupportsIndex):
+            return float(value.__index__())
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return None
+
+
+def _load_current_formal_account_epoch_reset_at() -> str | None:
+    payload = _load_json(Path("runtime_data") / "accounting" / "account_epoch.json")
+    if not isinstance(payload, dict):
+        return None
+    reset_at = str(payload.get("reset_at") or "").strip()
+    return reset_at[:10] if len(reset_at) >= 10 else None
+
+
+@dataclass
+class _SelectionRunnerContext:
+    """仅为 Team Gate sandbox 回放复用重对象，避免长窗阶段重复初始化。"""
+
+    universe: list[str]
+    data_manager: _MarketDataManager
+    stock_pool: DataFrame | None
+    stock_pool_manager: _HistoricalStockPoolManager | None
+    stock_pool_by_as_of: dict[str, DataFrame]
+    stock_pool_source_by_as_of: dict[str, str]
+    selector_cache: JsonDict
+    selector_config: JsonDict
+    selector_version_id: str
+    candidate_generation_config_override: JsonDict | None
+
+
+def _symbols_from_stock_pool(stock_pool: object | None) -> list[str]:
+    """Extract ordered symbols from the canonical stock pool object."""
+    raw: JsonList = []
+    if stock_pool is None:
+        return []
+
+    if hasattr(stock_pool, "columns"):
+        try:
+            cols = {str(c) for c in list(getattr(stock_pool, "columns", []))}
+            for col in ("ts_code", "symbol"):
+                if col in cols:
+                    column_getter = getattr(stock_pool, "__getitem__", None)
+                    column = column_getter(col) if callable(column_getter) else None
+                    tolist = getattr(column, "tolist", None)
+                    raw = list(tolist()) if callable(tolist) else []
+                    break
+        except (TypeError, ValueError, AttributeError, KeyError):
+            raw = []
+    elif isinstance(stock_pool, dict):
+        raw = list(stock_pool.keys())
+    elif isinstance(stock_pool, list):
+        raw = list(stock_pool)
+
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        value: object = item
+        if isinstance(item, dict):
+            value = item.get("ts_code") or item.get("symbol") or item.get("code")
+        sym = str(value or "").strip()
+        if not sym or sym in seen:
+            continue
+        seen.add(sym)
+        out.append(sym)
+    return out
+
+
+def _get_stock_pool_factory(
+    stock_pool_factory: StockPoolManagerFactoryLike | None = None,
+) -> StockPoolManagerFactoryLike:
+    from trad_data.stock_pool_factory import resolve_stock_pool_manager_factory
+
+    return resolve_stock_pool_manager_factory(stock_pool_factory)
+
+
+def _build_selection_runner_context(
+    *,
+    trace_id: str,
+    symbol_service_provider: Callable[[], IUnifiedSymbolService],
+    stock_pool_factory: StockPoolManagerFactoryLike | None = None,
+    selector_config_override: Mapping[str, object] | None = None,
+    selector_version_id_override: str | None = None,
+    candidate_generation_config_override: Mapping[str, object] | None = None,
+) -> _SelectionRunnerContext:
+    from config import get_config_value
+    from share.contracts.symbol_service_contracts import SymbolServiceConfig, SymbolSource
+    from zinfra.persistence.unified_data_manager_factory import resolve_unified_data_manager_factory
+
+    symbol_service = symbol_service_provider()
+    initializable_symbol_service = cast(_InitializableSymbolService, symbol_service)
+    if not initializable_symbol_service.is_initialized:
+        initializable_symbol_service.initialize()
+    cfg = SymbolServiceConfig(
+        source=SymbolSource.STOCK_POOL_MANAGER,
+        filter_st_stocks=True,
+        config_manager=None,
+    )
+    res = symbol_service.get_stock_symbols(cfg)
+    universe = [str(x) for x in list(res.symbols or []) if str(x).strip()]
+
+    dm_factory = resolve_unified_data_manager_factory()
+    data_manager = dm_factory.get_instance(source="local")
+
+    stock_pool = None
+    stock_pool_manager: _HistoricalStockPoolManager | None = None
+    try:
+        factory = _get_stock_pool_factory(stock_pool_factory)
+        spm = factory.get_stock_pool_manager(config_manager=None)
+        stock_pool_manager = cast(_HistoricalStockPoolManager, spm)
+        if not spm.is_initialized:
+            spm.initialize()
+        if not universe:
+            # Normal replay obtains its universe from the symbol SSOT. Only the
+            # compatibility fallback needs a current pool before a date is known.
+            stock_pool = spm.build_stock_pool()
+            universe = _symbols_from_stock_pool(stock_pool)
+    except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as exc:  # pragma: no cover
+        logger.warning("Team Gate stock pool 初始化失败，回退到 SSOT universe 截断: %s [trace_id=%s]", exc, trace_id)
+
+    selector_config = get_config_value("stock_selector", {})
+    if not isinstance(selector_config, dict):
+        selector_config = {}
+    selector_version_id = str(selector_version_id_override or "").strip()
+    if isinstance(selector_config_override, Mapping) and selector_config_override:
+        selector_config = dict(selector_config_override)
+    else:
+        try:
+            from zservices.trading.stock_selector_config_registry import load_effective_stock_selector_config
+
+            selector_config, resolved_version_id = load_effective_stock_selector_config(
+                selector_config,
+                env_tag="global",
+            )
+            selector_version_id = str(resolved_version_id or "")
+        except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as exc:
+            logger.warning(
+                "Team Gate replay 加载 StockSelector 配置版本失败，将继续使用基础配置: %s [trace_id=%s]",
+                exc,
+                trace_id,
+            )
+
+    return _SelectionRunnerContext(
+        universe=universe,
+        data_manager=data_manager,
+        stock_pool=stock_pool,
+        stock_pool_manager=stock_pool_manager,
+        stock_pool_by_as_of={},
+        stock_pool_source_by_as_of={},
+        selector_cache={},
+        selector_config=dict(selector_config),
+        selector_version_id=str(selector_version_id),
+        candidate_generation_config_override=(
+            dict(candidate_generation_config_override)
+            if isinstance(candidate_generation_config_override, Mapping) and candidate_generation_config_override
+            else None
+        ),
+    )
+
+
+def _resolve_stock_pool_for_as_of(
+    *,
+    runner_ctx: _SelectionRunnerContext,
+    as_of_date: str,
+) -> DataFrame | None:
+    """Build one point-in-time Layer-1 pool per replay day, then reuse it per seat."""
+    key = str(as_of_date)
+    cached = runner_ctx.stock_pool_by_as_of.get(key)
+    if cached is not None:
+        return cached
+    build_pool = getattr(runner_ctx.stock_pool_manager, "build_stock_pool", None)
+    if not callable(build_pool):
+        return None
+    stock_pool = cast("DataFrame", build_pool(as_of_date=key))
+    runner_ctx.stock_pool_by_as_of[key] = stock_pool
+    source_by_as_of = getattr(runner_ctx, "stock_pool_source_by_as_of", None)
+    if isinstance(source_by_as_of, dict):
+        source_by_as_of[key] = "stock_pool_manager.build_stock_pool(as_of_date)"
+    return stock_pool
+
+
+def _build_historical_replay_stock_pool(
+    *,
+    runner_ctx: _SelectionRunnerContext,
+    as_of_date: str,
+) -> tuple[DataFrame | None, JsonDict]:
+    """Rebuild a missing historical Layer-1 pool from date-aligned raw facts only."""
+    try:
+        import pandas as pd
+
+        from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
+            SSOTRankerDatasetConfig,
+            _build_historical_stock_pool_evaluator,
+        )
+    except ImportError as exc:  # pragma: no cover
+        return None, {"status": "rejected", "reason": f"historical_pool_import_error:{exc}"}
+
+    manager = runner_ctx.stock_pool_manager
+    yyyymmdd = str(as_of_date).replace("-", "")[:8]
+    if manager is None or len(yyyymmdd) != 8:
+        return None, {"status": "rejected", "reason": "historical_pool_context_unavailable"}
+    try:
+        daily_dir = manager._get_unified_stock_daily_dir()
+        paths = manager._list_snapshot_files(
+            directory=daily_dir,
+            suffix="stock_daily",
+            end_yyyymmdd=yyyymmdd,
+        )
+        current = next((path for path in reversed(paths) if path.name[:8] == yyyymmdd), None)
+        if current is None:
+            return None, {"status": "rejected", "reason": "historical_pool_daily_snapshot_missing"}
+        evaluator, readiness = _build_historical_stock_pool_evaluator(
+            cfg=SSOTRankerDatasetConfig(
+                end_yyyymmdd=yyyymmdd,
+                universe_policy_id="historical_stock_pool_v1",
+            ),
+            daily_paths_before_window=[path for path in paths if path.name < current.name],
+            daily_paths_in_window=[current],
+        )
+        if evaluator is None:
+            return None, {"status": "rejected", "reason": str(readiness.get("reason") or "historical_pool_not_ready")}
+        day_frame = pd.read_csv(current, usecols=["symbol", "amount", "close"])
+        eligible_symbols, membership = evaluator.eligible_symbols(
+            df_day=day_frame,
+            as_of_yyyymmdd=yyyymmdd,
+        )
+        if not eligible_symbols:
+            return None, {"status": "rejected", "reason": "historical_pool_empty", "membership": membership}
+        features = manager._compute_local_market_features(
+            symbols=sorted(eligible_symbols),
+            as_of_yyyymmdd=yyyymmdd,
+        )
+        if features is None or features.empty or "symbol" not in features.columns:
+            return None, {"status": "rejected", "reason": "historical_pool_features_unavailable", "membership": membership}
+        pool = features[features["symbol"].astype(str).isin(eligible_symbols)].copy()
+        if pool.empty:
+            return None, {"status": "rejected", "reason": "historical_pool_features_empty", "membership": membership}
+        stock_behavior_diag: JsonDict = {"status": "not_available"}
+        try:
+            from zservices.data.stock_behavior_runtime import (
+                STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS,
+                load_stock_behavior_daily_frame,
+            )
+
+            behavior_frame, stock_behavior_diag = load_stock_behavior_daily_frame(trade_date=yyyymmdd)
+            if isinstance(behavior_frame, pd.DataFrame) and not behavior_frame.empty and "symbol" in behavior_frame.columns:
+                behavior = behavior_frame.copy()
+                behavior["symbol"] = behavior["symbol"].astype(str)
+                missing_columns = [
+                    column
+                    for column in STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS
+                    if column not in pool.columns and column in behavior.columns
+                ]
+                keep_cols = [
+                    column
+                    for column in ("symbol", *missing_columns)
+                    if column in behavior.columns
+                ]
+                if len(keep_cols) > 1:
+                    pool = pool.merge(behavior.loc[:, keep_cols], on="symbol", how="left")
+        except (ImportError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
+            stock_behavior_diag = {
+                "status": "unavailable",
+                "reason": f"{type(exc).__name__}:{exc}",
+            }
+        return pool, {
+            "status": "ok",
+            "source": "historical_stock_pool_v1_replay_adapter",
+            "policy_version": "historical_stock_pool_v1",
+            "membership": membership,
+            "readiness": readiness,
+            "stock_behavior": stock_behavior_diag,
+        }
+    except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
+        return None, {"status": "rejected", "reason": f"historical_pool_build_error:{type(exc).__name__}"}
+
+
+def _try_get_local_stock_daily_max_date_yyyymmdd() -> str | None:
+    """优先读本地 preflight 事实；缺失时再扫描本地 raw 日线。"""
+    p = Path("runtime_data") / "local_market_data_preflight_last.json"
+    if p.exists():
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                mx = raw.get("max_date_global")
+                if isinstance(mx, str) and len(mx) >= 8 and mx[:8].isdigit():
+                    return mx[:8]
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    try:
+        from config.path_manager import PathManager
+
+        pm = PathManager()
+        raw_root = pm.get_data_dir("raw")
+        daily_dir = Path(raw_root) / "stock" / "stock_daily" / "daily"
+        if not daily_dir.exists():
+            return None
+        snaps = sorted([p for p in daily_dir.glob("*_stock_daily.csv") if p.name[:8].isdigit()], key=lambda x: x.name)
+        if not snaps:
+            return None
+        return snaps[-1].name[:8]
+    except (ImportError, OSError, TypeError, ValueError):
+        return None
+
+
+def _run_sl_selection(
+    *,
+    as_of_date: str,
+    trader_type: str,
+    trace_id: str,
+    runner_ctx: _SelectionRunnerContext | None = None,
+    symbol_service_provider: Callable[[], IUnifiedSymbolService] | None = None,
+    max_candidates_by_trader: Mapping[str, object] | None = None,
+) -> JsonDict:
+    """复用正式 SL 选股链生成可回放快照，避免 Team Gate 继续依赖退役 MOE service。"""
+    try:
+        from share.contracts.candidate_generation_contracts import CandidateGenerationRequest
+        from strategies.stock_selector import create_stock_selector
+        from zservices.trading.candidate_generation_config.index_service import (
+            load_effective_candidate_generation_config,
+        )
+        from zservices.trading.candidate_generation_service import generate_candidates_by_trader
+        from zservices.trading.stock_selection_service import (
+            build_stock_selection_request,
+            coerce_market_snapshot_df,
+            filter_universe_tradable_as_of_snapshot,
+            run_stock_selection,
+        )
+    except ImportError as exc:  # pragma: no cover
+        return {"success": False, "error": f"import_error:{exc}", "selected_symbols": []}
+
+    if runner_ctx is None:
+        if symbol_service_provider is None:
+            return {"success": False, "error": "symbol_service_provider_required", "selected_symbols": []}
+        ctx = _build_selection_runner_context(
+            trace_id=str(trace_id),
+            symbol_service_provider=symbol_service_provider,
+        )
+    else:
+        ctx = runner_ctx
+    candidate_universe: list[str] = []
+    stock_pool_source = "stock_pool_manager.build_stock_pool(as_of_date)"
+    try:
+        stock_pool = _resolve_stock_pool_for_as_of(
+            runner_ctx=ctx,
+            as_of_date=str(as_of_date),
+        )
+        if stock_pool is None or bool(getattr(stock_pool, "empty", False)):
+            stock_pool, historical_pool_diag = _build_historical_replay_stock_pool(
+                runner_ctx=ctx,
+                as_of_date=str(as_of_date),
+            )
+            if str(historical_pool_diag.get("status") or "") != "ok":
+                return {
+                    "success": False,
+                    "error": str(historical_pool_diag.get("reason") or "historical_pool_unavailable"),
+                    "selected_symbols": [],
+                }
+            if stock_pool is None:
+                return {
+                    "success": False,
+                    "error": "historical_pool_missing_after_ok",
+                    "selected_symbols": [],
+                }
+            stock_pool_source = str(historical_pool_diag.get("source") or stock_pool_source)
+            ctx.stock_pool_by_as_of[str(as_of_date)] = stock_pool
+            source_by_as_of = getattr(ctx, "stock_pool_source_by_as_of", None)
+            if isinstance(source_by_as_of, dict):
+                source_by_as_of[str(as_of_date)] = stock_pool_source
+        else:
+            source_by_as_of = getattr(ctx, "stock_pool_source_by_as_of", {})
+            if isinstance(source_by_as_of, dict):
+                stock_pool_source = str(source_by_as_of.get(str(as_of_date)) or stock_pool_source)
+        if stock_pool is None:
+            return {
+                "success": False,
+                "error": "stock_pool_as_of_build_unavailable",
+                "selected_symbols": [],
+            }
+        point_in_time_universe = _symbols_from_stock_pool(stock_pool)
+        if not point_in_time_universe:
+            return {
+                "success": False,
+                "error": "stock_pool_as_of_universe_empty",
+                "selected_symbols": [],
+            }
+        candidate_limit = 200
+        if isinstance(max_candidates_by_trader, Mapping) and str(trader_type) in max_candidates_by_trader:
+            raw_candidate_limit = max_candidates_by_trader[str(trader_type)]
+            if isinstance(raw_candidate_limit, bool) or not isinstance(raw_candidate_limit, (str, int, float)):
+                raise ValueError(f"invalid_replay_candidate_limit:{trader_type}")
+            try:
+                candidate_limit = int(raw_candidate_limit)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f"invalid_replay_candidate_limit:{trader_type}") from exc
+            if candidate_limit <= 0 or candidate_limit > 1200:
+                raise ValueError(f"invalid_replay_candidate_limit:{trader_type}")
+        req_cg = CandidateGenerationRequest(
+            as_of_date=str(as_of_date),
+            universe_symbols=point_in_time_universe,
+            trader_types=[str(trader_type)],
+            max_candidates_by_trader={str(trader_type): int(candidate_limit)},
+            market_env=None,
+            trace_id=str(trace_id),
+        )
+        candidate_config_override = getattr(ctx, "candidate_generation_config_override", None)
+        if isinstance(candidate_config_override, Mapping) and candidate_config_override:
+            candidate_config = dict(candidate_config_override)
+        else:
+            candidate_config, candidate_config_version_id = load_effective_candidate_generation_config(
+                {},
+                env_tag="global",
+            )
+            if candidate_config_version_id:
+                candidate_config = dict(candidate_config)
+                candidate_config["config_version_id"] = str(candidate_config_version_id)
+        cg_res = generate_candidates_by_trader(req_cg, stock_pool=stock_pool, config=candidate_config)
+        candidate_generation_diagnostics = (
+            dict(cg_res.diagnostics) if cg_res is not None and isinstance(cg_res.diagnostics, dict) else {}
+        )
+        by_tt = cg_res.candidate_symbols_by_trader if cg_res is not None else None
+        if isinstance(by_tt, dict):
+            cand = by_tt.get(str(trader_type)) or by_tt.get(str(trader_type).lower())
+            if isinstance(cand, list):
+                candidate_universe = [str(x) for x in cand if str(x).strip()]
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
+        return {
+            "success": False,
+            "error": f"candidate_generation_failed:{exc}",
+            "selected_symbols": [],
+        }
+
+    if not candidate_universe:
+        return {
+            "success": False,
+            "error": "candidate_generation_empty_as_of_pool",
+            "selected_symbols": [],
+        }
+
+    try:
+        market_data = ctx.data_manager.load_equity_market_data(
+            as_of_date=str(as_of_date),
+            universe=list(candidate_universe),
+        )
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
+        return {"success": False, "error": f"load_market_data_failed:{exc}", "selected_symbols": []}
+
+    candidate_universe_raw = [str(x) for x in list(candidate_universe or []) if str(x).strip()]
+    raw_universe_size = int(len(candidate_universe))
+    universe_exclusions: JsonDict | None = None
+
+    try:
+        snap = coerce_market_snapshot_df(market_data)
+        from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
+
+        yyyymmdd = str(as_of_date).replace("-", "")
+        kept, excl_diag = filter_universe_tradable_as_of_snapshot(
+            as_of_date=str(as_of_date),
+            universe=list(candidate_universe),
+            market_snapshot=snap,
+            stk_limit=load_stk_limit_snapshot(yyyymmdd),
+            suspended=load_suspend_snapshot(yyyymmdd),
+            side="buy",
+            price_field="open",
+        )
+        candidate_universe = list(kept)
+        universe_exclusions = dict(excl_diag)
+    except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:  # pragma: no cover
+        universe_exclusions = {
+            "status": "error",
+            "as_of_date": str(as_of_date),
+            "reason": f"tradability_filter_error:{exc}",
+            "facts_only": True,
+            "source": "zservices.trading.stock_selection_snapshot_replay_service",
+        }
+
+    candidate_universe_tradable = [str(x) for x in list(candidate_universe or []) if str(x).strip()]
+
+    selector = ctx.selector_cache.get("sl")
+    if selector is None:
+        selector_cfg = dict(getattr(ctx, "selector_config", {}) or {})
+        selector = create_stock_selector(selector_cfg, data_manager=ctx.data_manager)
+        ctx.selector_cache["sl"] = selector
+
+    req = build_stock_selection_request(
+        trader_type=str(trader_type),
+        as_of_date=str(as_of_date),
+        risk_profile="neutral",
+        universe=list(candidate_universe),
+        trace_id=str(trace_id),
+    )
+    try:
+        res = run_stock_selection(selector, req, market_data)
+    except RECOVERABLE_TEAM_GATE_COMPARE_EXCEPTIONS as exc:  # noqa: BLE001
+        return {"success": False, "error": f"run_stock_selection_failed:{exc}", "selected_symbols": []}
+
+    full_syms = list(res.selected_symbols or [])
+    full_scores = list(res.scores or [])
+    requested_topk = int(STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK)
+    effective_topk = max(1, min(requested_topk, len(full_syms)))
+    selected = full_syms[:effective_topk]
+    scores: list[float] = []
+    if full_scores and len(full_scores) == len(full_syms):
+        try:
+            scores = [float(x) for x in full_scores[:effective_topk]]
+        except (TypeError, ValueError, OverflowError):
+            scores = []
+
+    diagnostics = dict(res.diagnostics or {})
+    diagnostics.setdefault(
+        "topk_policy",
+        {
+            "source": "model_version_contracts.STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK",
+            "topk": requested_topk,
+            "effective_topk": effective_topk,
+            "selected_full": int(len(full_syms)),
+        },
+    )
+    diagnostics["candidate_generation"] = candidate_generation_diagnostics
+
+    return {
+        "success": True,
+        "as_of_date": str(as_of_date),
+        "trader_type": str(trader_type),
+        "mode": "sl",
+        "candidate_pool_source": stock_pool_source,
+        "candidate_universe_source": "stock_pool_as_of_symbols",
+        "candidate_limit_requested": int(candidate_limit),
+        "universe_size_raw": int(raw_universe_size),
+        "universe_excluded_not_tradable": int(max(0, raw_universe_size - len(candidate_universe))),
+        "universe_exclusions": dict(universe_exclusions or {}),
+        "candidate_universe": list(candidate_universe_raw),
+        "candidate_universe_tradable": list(candidate_universe_tradable),
+        "selected_symbols": list(selected),
+        "scores": list(scores),
+        "used_moe": bool(getattr(res, "used_moe", False)),
+        "trace_id": str(trace_id),
+        "diagnostics": diagnostics,
+    }
+
+
+def _resolve_local_stock_daily_end_date() -> str:
+    """Prefer local max_date from existing preflight SSOT; fallback to scanning raw daily snapshots."""
+    mx = _try_get_local_stock_daily_max_date_yyyymmdd()
+    if not mx or len(mx) < 8:
+        raise RuntimeError("cannot_resolve_local_stock_daily_max_date")
+    return f"{mx[:4]}-{mx[4:6]}-{mx[6:8]}"
+
+
+def _ensure_trading_days(*, start_date: str, end_date: str) -> list[str]:
+    from zinfra.utils.offline_mode import enforce_offline_env
+    from zservices.preflight.data_readiness_service import ensure_trading_calendar_ready
+
+    with enforce_offline_env(reason="stock_selection_snapshot_replay_calendar", enabled=True):
+        days = ensure_trading_calendar_ready(
+            start_date=str(start_date),
+            end_date=str(end_date),
+            context={"tool": "run_team_gate_apply_compare_18m"},
+        )
+    out = [str(d) for d in (days or []) if isinstance(d, str) and str(d)]
+    if not out:
+        raise RuntimeError("trading_calendar_empty")
+    return out
+
+
+def _replay_stock_selection_history_for_days(
+    *,
+    trading_days: list[str],
+    trader_types: list[str],
+    snapshot_out_dir: Path,
+    overwrite: bool,
+    progress_path: Path | None,
+    symbol_service_provider: Callable[[], IUnifiedSymbolService],
+    stage_input_fingerprint: str | None = None,
+    selector_config_override: Mapping[str, object] | None = None,
+    selector_version_id_override: str | None = None,
+    candidate_generation_config_override: Mapping[str, object] | None = None,
+    max_candidates_by_trader: Mapping[str, object] | None = None,
+) -> JsonDict:
+    """在 Team Gate 内部复用正式 SL 选股链写历史快照，避免继续依赖退役 MOE service。"""
+    t0 = time.perf_counter()
+    trace_id = f"stock_selection_snapshot_replay:{utc_now_iso()}"
+    snapshot_out_dir.mkdir(parents=True, exist_ok=True)
+    runner_ctx = _build_selection_runner_context(
+        trace_id=trace_id,
+        symbol_service_provider=symbol_service_provider,
+        selector_config_override=selector_config_override,
+        selector_version_id_override=selector_version_id_override,
+        candidate_generation_config_override=candidate_generation_config_override,
+    )
+    selector_version_id = str(getattr(runner_ctx, "selector_version_id", "") or "")
+    errors: list[JsonDict] = []
+    res: JsonDict = {
+        "success": True,
+        "generated_at": utc_now_iso(),
+        "trace_id": str(trace_id),
+        "trading_days": {"count": int(len(trading_days))},
+        "trader_types": list(trader_types),
+        "overwrite": bool(overwrite),
+        "include_moe_shadow": False,
+        "written": {"sl": 0, "moe_shadow": 0},
+        "skipped": {"sl": 0, "moe_shadow": 0},
+        "failed_days": 0,
+        "errors": errors,
+        "stage": "replay_stock_selection_history",
+        "snapshot_out_dir": str(snapshot_out_dir).replace("\\", "/"),
+    }
+
+    def _dedup_keep_order(items: list[str], *, cap: int | None = None) -> list[str]:
+        seen: set[str] = set()
+        out: list[str] = []
+        for item in [str(x).strip() for x in (items or []) if str(x).strip()]:
+            if item in seen:
+                continue
+            seen.add(item)
+            out.append(item)
+            if cap is not None and len(out) >= int(cap):
+                break
+        return out
+
+    for day in [str(x) for x in trading_days if str(x).strip()]:
+        sl_path = snapshot_out_dir / f"{day}_stock_selection_by_trader.json"
+        if sl_path.exists() and not overwrite:
+            skipped = _dict_or_empty(res.get("skipped"))
+            skipped["sl"] = _to_int(skipped.get("sl")) + 1
+            res["skipped"] = skipped
+            continue
+
+        by_trader_sl: JsonDict = {}
+        cand_union_raw: list[str] = []
+        cand_union_tradable: list[str] = []
+        candidate_pool_sources: set[str] = set()
+        candidate_universe_sources: set[str] = set()
+        day_ok = True
+
+        for trader_type in trader_types:
+            try:
+                trader_res = _run_sl_selection(
+                    as_of_date=str(day),
+                    trader_type=str(trader_type),
+                    trace_id=f"{trace_id}:{day}:{trader_type}:sl",
+                    runner_ctx=runner_ctx,
+                    max_candidates_by_trader=max_candidates_by_trader,
+                )
+            except RECOVERABLE_TEAM_GATE_COMPARE_EXCEPTIONS as exc:  # noqa: BLE001
+                trader_res = {"success": False, "error": f"runner_exception:{exc}", "selected_symbols": []}
+
+            if not isinstance(trader_res, dict) or not bool(trader_res.get("success", False)):
+                day_ok = False
+                errors.append(
+                    {
+                        "as_of_date": str(day),
+                        "trader_type": str(trader_type),
+                        "mode": "sl",
+                        "error": str((trader_res or {}).get("error") if isinstance(trader_res, dict) else "runner_failed"),
+                    }
+                )
+                continue
+
+            selected_raw = trader_res.get("selected_symbols")
+            selected = [str(x) for x in selected_raw if str(x).strip()] if isinstance(selected_raw, list) else []
+            raw_scores = trader_res.get("scores") or []
+            scores = [float(x) for x in raw_scores] if isinstance(raw_scores, list) else []
+            aligned_scores = scores[: len(selected)]
+            if len(aligned_scores) < len(selected):
+                aligned_scores.extend([0.0] * (len(selected) - len(aligned_scores)))
+            row: JsonDict = {
+                "trader_type": str(trader_type),
+                "selection_count": int(len(selected)),
+                "selected_symbols": selected,
+                "scores": aligned_scores,
+                "score_schema_version": "v2_float_aligned",
+                "diagnostics": _dict_or_empty(trader_res.get("diagnostics")),
+                "used_moe": bool(trader_res.get("used_moe", False)),
+                "trace_id": str(trader_res.get("trace_id") or f"{trace_id}:{day}:{trader_type}"),
+            }
+            candidate_pool_sources.add(
+                str(
+                    trader_res.get("candidate_pool_source")
+                    or "stock_pool_manager.build_stock_pool(as_of_date)"
+                )
+            )
+            candidate_universe_sources.add(str(trader_res.get("candidate_universe_source") or ""))
+            candidate_universe = trader_res.get("candidate_universe")
+            if isinstance(candidate_universe, list):
+                cand = [str(x) for x in candidate_universe if str(x).strip()]
+                row["candidate_universe"] = cand
+                cand_union_raw.extend(cand)
+            candidate_universe_tradable = trader_res.get("candidate_universe_tradable")
+            if isinstance(candidate_universe_tradable, list):
+                kept = [str(x) for x in candidate_universe_tradable if str(x).strip()]
+                row["candidate_universe_tradable"] = kept
+                cand_union_tradable.extend(kept)
+            if "universe_size_raw" in trader_res:
+                row["universe_size_raw"] = _to_int(trader_res.get("universe_size_raw"))
+            if "universe_excluded_not_tradable" in trader_res:
+                row["universe_excluded_not_tradable"] = _to_int(trader_res.get("universe_excluded_not_tradable"))
+            if "universe_exclusions" in trader_res and isinstance(trader_res.get("universe_exclusions"), dict):
+                row["universe_exclusions"] = _dict_or_empty(trader_res.get("universe_exclusions"))
+            if "candidate_limit_requested" in trader_res:
+                row["candidate_limit_requested"] = _to_int(
+                    trader_res.get("candidate_limit_requested")
+                )
+
+            by_trader_sl[str(trader_type)] = row
+
+        if by_trader_sl:
+            if len(candidate_pool_sources) != 1 or candidate_universe_sources != {"stock_pool_as_of_symbols"}:
+                day_ok = False
+                errors.append(
+                    {
+                        "as_of_date": str(day),
+                        "mode": "sl",
+                        "error": "candidate_pool_provenance_inconsistent",
+                    }
+                )
+                continue
+            payload: JsonDict = {
+                "as_of_date": str(day),
+                "generated_at": utc_now_iso(),
+                "trace_id": str(trace_id),
+                "snapshot_schema_version": "v2",
+                "candidate_pool_time_alignment": {
+                    "status": "ok",
+                    "policy_version": "candidate_pool_point_in_time_v1",
+                    "as_of_date": str(day),
+                    "stock_pool_source": next(iter(candidate_pool_sources)),
+                    "universe_source": "stock_pool_as_of_symbols",
+                    "reuse_scope": "same_as_of_date_only",
+                    "facts_only": True,
+                },
+                "stock_selector_version_id": selector_version_id,
+                "candidate_universe": _dedup_keep_order(cand_union_raw, cap=600),
+                "candidate_universe_tradable": _dedup_keep_order(cand_union_tradable, cap=600),
+                "stock_selection_by_trader": by_trader_sl,
+                "replay": {
+                    "mode": "sl",
+                    "trader_types": list(trader_types),
+                    **(
+                        {
+                            "max_candidates_by_trader": {
+                                trader: _to_int(
+                                    _dict_or_empty(by_trader_sl.get(trader)).get(
+                                        "candidate_limit_requested"
+                                    )
+                                )
+                                for trader in trader_types
+                            }
+                        }
+                        if isinstance(max_candidates_by_trader, Mapping)
+                        else {}
+                    ),
+                },
+            }
+            try:
+                ue_by_trader: JsonDict = {}
+                for trader_type, trader_row in dict(by_trader_sl).items():
+                    if not isinstance(trader_row, dict):
+                        continue
+                    universe_exclusions = trader_row.get("universe_exclusions")
+                    if isinstance(universe_exclusions, dict) and universe_exclusions:
+                        ue_by_trader[str(trader_type)] = dict(universe_exclusions)
+                if ue_by_trader:
+                    payload["universe_exclusions"] = {
+                        "status": "by_trader",
+                        "facts_only": True,
+                        "by_trader": ue_by_trader,
+                        "source": "zservices.trading.stock_selection_snapshot_replay_service",
+                    }
+            except (TypeError, ValueError):
+                pass
+            sl_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            written = _dict_or_empty(res.get("written"))
+            written["sl"] = _to_int(written.get("sl")) + 1
+            res["written"] = written
+        else:
+            day_ok = False
+
+        if not day_ok:
+            res["failed_days"] = _to_int(res.get("failed_days")) + 1
+
+    res["elapsed_sec"] = float(time.perf_counter() - t0)
+    if progress_path is not None:
+        _write_stage_progress(
+            progress_path,
+            stage="replay_stock_selection_history",
+            result=res,
+            stage_input_fingerprint=stage_input_fingerprint,
+            artifact_summary={
+                "snapshot_count": _count_existing_paths(snapshot_out_dir, "*_stock_selection_by_trader.json"),
+                "snapshot_out_dir": str(snapshot_out_dir).replace("\\", "/"),
+            },
+        )
+    return res
+
+
+def validate_stock_selection_snapshot_time_alignment(*, snapshot_root: Path) -> JsonDict:
+    """Accept only point-in-time snapshots using the current formal selection quota."""
+    try:
+        paths = sorted(snapshot_root.glob("*_stock_selection_by_trader.json"))
+    except (OSError, ValueError) as exc:
+        return {
+            "status": "rejected",
+            "reason": f"candidate_pool_time_alignment_read_error:{type(exc).__name__}",
+        }
+    if not paths:
+        return {
+            "status": "rejected",
+            "reason": "candidate_pool_time_alignment_snapshots_missing",
+        }
+    invalid_dates: list[str] = []
+    invalid_topk_dates: list[str] = []
+    for path in paths:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, json.JSONDecodeError):
+            invalid_dates.append(path.name[:10])
+            continue
+        as_of_date = str(payload.get("as_of_date") or "") if isinstance(payload, dict) else ""
+        alignment = _dict_or_empty(payload.get("candidate_pool_time_alignment")) if isinstance(payload, dict) else {}
+        by_trader = _dict_or_empty(payload.get("stock_selection_by_trader")) if isinstance(payload, dict) else {}
+        source = str(alignment.get("stock_pool_source") or "").strip()
+        universe_source = str(alignment.get("universe_source") or "").strip()
+        source_is_historical_adapter = source == "historical_stock_pool_v1_replay_adapter"
+        source_is_standard_pool = source == "stock_pool_manager.build_stock_pool(as_of_date)"
+        standard_pool_available = False
+        if source_is_standard_pool:
+            try:
+                from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot
+
+                as_of_yyyymmdd = as_of_date.replace("-", "")[:8]
+                stock_basic, _ = load_latest_stock_basic_snapshot(as_of_yyyymmdd=as_of_yyyymmdd)
+                standard_pool_available = not stock_basic.empty
+            except (ImportError, OSError, RuntimeError, TypeError, ValueError):
+                standard_pool_available = False
+        if (
+            str(alignment.get("status") or "") != "ok"
+            or str(alignment.get("policy_version") or "") != "candidate_pool_point_in_time_v1"
+            or str(alignment.get("as_of_date") or "") != as_of_date
+            or universe_source != "stock_pool_as_of_symbols"
+            or not (source_is_historical_adapter or (source_is_standard_pool and standard_pool_available))
+        ):
+            invalid_dates.append(as_of_date or path.name[:10])
+        topk_contract_ready = bool(by_trader)
+        for row in by_trader.values():
+            diagnostics = _dict_or_empty(_dict_or_empty(row).get("diagnostics"))
+            topk_policy = _dict_or_empty(diagnostics.get("topk_policy"))
+            if (
+                str(topk_policy.get("source") or "")
+                != "model_version_contracts.STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK"
+                or _to_int(topk_policy.get("topk")) != int(STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK)
+            ):
+                topk_contract_ready = False
+                break
+        if not topk_contract_ready:
+            invalid_topk_dates.append(as_of_date or path.name[:10])
+    if invalid_dates:
+        return {
+            "status": "rejected",
+            "reason": "candidate_pool_time_alignment_invalid",
+            "invalid_snapshot_count": int(len(invalid_dates)),
+            "invalid_dates": invalid_dates[:20],
+        }
+    if invalid_topk_dates:
+        return {
+            "status": "rejected",
+            "reason": "formal_selection_topk_invalid",
+            "invalid_snapshot_count": int(len(invalid_topk_dates)),
+            "invalid_dates": invalid_topk_dates[:20],
+            "required_topk": int(STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK),
+        }
+    return {
+        "status": "ok",
+        "policy_version": "candidate_pool_point_in_time_v1",
+        "formal_selection_topk": int(STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK),
+        "snapshot_count": int(len(paths)),
+        "facts_only": True,
+    }

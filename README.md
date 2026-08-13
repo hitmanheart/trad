@@ -233,7 +233,6 @@
     - 再看：`profit_path_diagnostics / review_case_pack / review_memory`
     - 最后才看：RL 本身的局部动作与训练参数
   - 训练字段/契约/快照相关针对性测试（快速子集口径）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && pytest -q -o addopts='' --no-cov tests/unit/zservices/test_trader_prediction_adapter.py tests/unit/zservices/test_phase0_position_sizing_and_rebalance_scheduler.py"`
-  - Team Gate 长窗对照统一通过 `tools/submit_team_gate_long_window_compare_request.py` 提交；重研究默认走 `scheduler_iofast`，正式写盘型数据下载仍只能由 `scheduler` 消费。详细读法看 `docs/howto/evaluation_entrypoints.md`。
   - `opportunistic` held_add C2 样本补齐使用同一入口加 `--preset opportunistic_held_add_c2`；它只补研究证据，不直接开启机会席位加仓或放行订单。
 ## 3) SSOT（单一事实源）索引
 - 交易日历（唯一 SSOT）
@@ -285,9 +284,7 @@
     - TradingPolicy 多窗口证据（facts-only；用于验证"不是只碰巧一周赚钱"）
       - 批量汇总：`runtime_data/trading_policy_tuning_batch_last.json`（+ history）
       - 批量入口：`python tools/submit_trading_policy_tuning_batch_request.py --window-ends-file runtime_data/window_ends_position_sizing_last12.txt`
-  - MarketEnv->Trader 权重影响策略（已退役）
-    - producer 已删除；`runtime_data/market_env_trader_weight_policy_last.json` / history 若仍存在，只是本地陈旧遗留，不再维护、不再备份、不再作为当前证据输入。
-    - Team Gate/trader 当前固定四席等权融合。生产资金按当前总净值给四席各 `25%` 资本份额，在 `90%` 总敞口上限下形成每席 `22.5%` 最大股票敞口；共享现金按“敞口目标减当前市值”的缺口分配，超配不强卖、无机会不挪给其他席。current-incumbents fair25d 只用于 RAW 能力读板、formal 下游诊断和未来动态公式研究，不直接改变生产资金。
+  - Team Gate/trader 当前固定四席等权融合。生产资金按当前总净值给四席各 `25%` 资本份额，在 `90%` 总敞口上限下形成每席 `22.5%` 最大股票敞口；共享现金按“敞口目标减当前市值”的缺口分配，超配不强卖、无机会不挪给其他席。current-incumbents fair25d 只用于 RAW 能力读板和 formal 下游诊断，不直接改变生产资金。
   - 旧校准 / Bayes 层（已退出正式 SSOT）
     - 不再维护全局 calibration、posterior、policy latest/history，也不再由 scheduler 或评审包默认读取。
     - 算法仅供显式隔离 compare；任何研究产物必须放入对应 run 根目录。
@@ -297,15 +294,11 @@
         - 显式研究若需要 UI 通知，必须单独设计并通过契约确认
       - 常见卡点（人话）：Bayes/Kelly 研究若显式使用 60d 等长窗口，最近几周 window_end 可能因为未来价格尚未发生而无法计算；这不能反推 fair25d Team Gate 证据无效。
       - 证据补样本必须走 governed-safe `replay_weekly` 纪律；具体命令与验收顺序统一看 `docs/howto/bayes_evidence_maintenance.md` 和 `tools/readme-tools.md`。
-- Team/default 交易团队权重门控（fair25d-only）
-  - 背景：MarketEnv policy producer 已删除，避免绕过 fair25d-only 主权重链。
-    - 正式语义：不读取 `market_env_trader_weight_policy_last.json` 来改变 default/team 信号融合权重；Team Gate/trader 机会分配以已校验 current-incumbents fair25d 中各 trader 自身收益/回撤证据为准，不再用 `candidate - equal_weight` 作为默认主信号。
-    - 不再提供 `off|shadow|apply` 正式配置开关；旧 `market_env_weight_policy_mode=apply|shadow` 请求统一 no-op。
-    - Team Gate 长窗研究固定按 fair25d/current no-op 口径。
+- Team/default 交易团队固定等权
+  - 正式语义：Team Signals 与资金预算固定使用 `production_equal_seat_budget_v1`，四个正式席位各占 25%；fair25d 只用于模型能力和下游兑现读板，不参与生产权重计算。
+  - 不提供运行时权重模式开关，也不读取动态权重或市场环境权重文件。
   - UI（只读面板）：可在 Web UI 的"交易开关"页面查看当前状态与其影响（避免靠人记开关）。
-  - 配置：不再读取 MarketEnv policy 相关 SSOT 配置；dataclass 旧字段仅为兼容旧调用，正式语义固定 no-op。
-  - 回退方式
-    - 自动回退：证据缺失/过期/质量不足时 no-op；若要人工回退业务方案，走项目 checkpoint/代码回滚，不再依赖隐藏 mode 开关。
+  - 配置：不提供动态资金权重配置；若要改变固定等权业务方案，必须同步修改契约、代码和测试。
   - 周评审一键治理产物（facts-only, monitoring-only；不自动改生产配置/权重；不再默认刷新 MarketEnv policy）
     - `runtime_data/weekly_governance_review_last.json`（+ history；聚合指向 walk_forward/policy_tuning/market_env_policy 等产物）
       - MarketEnv 验证闭环摘要（facts-only）：`results.market_env_validation`
@@ -389,7 +382,7 @@
 - 分层快速反馈：Docker/app 内 `python tools/checks/run_test_profile.py --list` 查看可用 profile；`smoke / next-day-plan / unit-core / unit-fast / service-heavy / full-collect / all-no-cov` 默认关闭 coverage，只用于提速定位和日常反馈。`next-day-plan` 是次日计划核心回归，不替代 `pytest -q`；正式结论仍以 `pytest -q` 或明确的目标测试组合为准。
 - marker 辅助筛选：`pytest -m unit/integration/e2e` 由测试目录自动标记提供，不要求手工给每个测试文件打标；`tests/zservices` 只允许白名单子目录/文件归 unit，整体仍以 `service-heavy` profile 为推荐入口。该能力只解决临时筛选，不替代 profile 或正式全量验收。
 - 代码卫生：语法、ruff、changed-files hygiene、mypy 迁移期口径和 coverage/shadow 细则以 `docs/quality/quality_gates.md`、`docs/architecture/PROJECT_CONTRACTS.md` 与 `tools/readme-tools.md` 为准；README 不再重复维护长命令。
-- mypy 当前已取消全局 `ignore_errors` 和迁移期错误码屏蔽，默认全仓扫描会真实检查；两文件 strict island 与 598 个现存 production true-strict 文件均为 CI 硬门禁。该数量由显式治理清单生成，删除生产文件时必须同步清单并验证不存在缺失路径；它不冒充全仓 `mypy --strict .`。
+- mypy 当前已取消全局 `ignore_errors` 和迁移期错误码屏蔽，默认全仓扫描会真实检查；两文件 strict island 与 595 个现存 production true-strict 文件均为 CI 硬门禁。该数量由显式治理清单生成，删除生产文件时必须同步清单并验证不存在缺失路径；它不冒充全仓 `mypy --strict .`。
 - 周末证据链快速自检是 facts-only，用于验证 `offline_eval -> promotion_evidence -> paper lane` 建议链路；具体入口看 `tools/readme-tools.md`。
 - RebalanceScheduler / 分批执行器的正式默认、diagnostics 字段、降级留痕和“只推进上游安全目标”的边界，统一看 `docs/architecture/PROJECT_CONTRACTS.md`；README 不再重复维护字段级验收清单。
 - TradeGate 离线对照快速自检（facts-only）
@@ -418,7 +411,6 @@
   - `docs/archive/ai_role_evolution_history.md`
   - `docs/archive/config_path_governance_history_archive.md`
 - 技术实现与操作指南（以代码事实为准）：docs/（优先看 docs/architecture/*、docs/howto/*、docs/quality/*）
-  - MarketEnv->Trader 权重影响（默认退役；长窗研究子链已退役）：`docs/rfc/0004-market-env-trader-weight-calibration.md`
   - 新增数据类型工作清单（防漏频控/漏日更/漏消费者）：`docs/howto/add_new_data_type_checklist.md`
 ## 7) 能力索引（按目录）
 - 调度与任务：`zservices/jobs/data_update_scheduler/`

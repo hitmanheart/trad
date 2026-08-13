@@ -18,7 +18,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import fields, is_dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, TypedDict, cast
 
 import numpy as np
 
@@ -56,6 +56,22 @@ class _SharedDatasetRequestLike(Protocol):
 
     @property
     def include_splits(self) -> tuple[str, ...] | list[str] | None: ...
+
+
+class _SSOTRankerDatasetConfigUpdates(TypedDict, total=False):
+    label_version: str
+    label_family: str
+    entry_delay_days: int
+    horizon_days: int
+    commission: float
+    slippage: float
+    risk_adjusted_label: bool
+    risk_adjusted_epsilon: float
+    industry_neutral_label: bool
+    tail_risk_threshold: float
+    allow_experimental_multi_horizon_label: bool
+    feature_cols: tuple[str, ...]
+    feature_set_version: str
 
 
 def _safe_path_segment(text: str) -> str:
@@ -716,7 +732,10 @@ def _try_slice_cached_exact_split_fact_parts(
                 return None
             slice_request = SharedTraderDatasetRequest(
                 trader_type=str(raw_request.trader_type),
-                cfg=replace(raw_request.cfg, **source_cfg_updates),
+                cfg=replace(
+                    raw_request.cfg,
+                    **cast(_SSOTRankerDatasetConfigUpdates, source_cfg_updates),
+                ),
                 encode_relevance=raw_request.encode_relevance,
                 include_splits=raw_request.include_splits,
             )

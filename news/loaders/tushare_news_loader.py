@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Protocol
 
 import pandas as pd
-import tushare as ts  # type: ignore[import-untyped]  # Upstream has no py.typed marker.
+import tushare as ts
 
 from news.analyzers.news_policy_baseloader import BaseNewsLoader, NewsItem, NewsRows
 from zinfra.config.secret_provider import get_secret_provider

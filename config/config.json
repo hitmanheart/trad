@@ -129,10 +129,7 @@
     "enable_local_market_data_preflight": true,
     "local_market_data_max_insufficient_history_symbols": 4,
     "local_market_data_max_behind_symbols": 2,
-    "enable_offline_eval_weights": true,
     "offline_eval_horizon": 25,
-    "offline_eval_max_staleness_trading_days": 10,
-    "offline_eval_carry_forward_max_staleness_trading_days": 30,
     "position_sizing": {
       "mode_requested": "market_regime_position_overlay_v1",
       "apply_mode_requested": "enforce"

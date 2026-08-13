@@ -5,7 +5,7 @@ import logging
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Protocol
 
-import feedparser  # type: ignore[import-untyped]  # Upstream has no py.typed marker.
+import feedparser
 import requests
 from bs4 import BeautifulSoup
 

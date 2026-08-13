@@ -236,7 +236,21 @@ def test_formal_selection_snapshot_flows_into_plan_export(
     monkeypatch.setattr(
         account_snapshot_module,
         "_configured_account_snapshot_service_provider",
-        None,
+        account_snapshot_module.AccountSnapshotService,
+    )
+    accounting_dir = tmp_path / "runtime_data" / "accounting"
+    accounting_dir.mkdir(parents=True, exist_ok=True)
+    (accounting_dir / "account_epoch.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "epoch_id": "e2e_formal_pipeline_20260130",
+                "reset_at": AS_OF_DATE,
+                "initial_capital": 200000.0,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
     )
     _patch_selection_boundaries(monkeypatch)
 
@@ -315,8 +329,7 @@ def test_formal_selection_snapshot_flows_into_plan_export(
             "trader_types": ["stable"],
             "plan_output_root": "reports/trader_plans",
             "plan_generation": {"mode": "force_regenerate"},
-            "account_config": {"source": "e2e", "total_value": 100000.0, "cash": 100000.0, "positions": {}},
-            "accounting_health_gate_enabled": False,
+                "accounting_health_gate_enabled": False,
             "trade_executability_snapshot_gate_enabled": False,
         },
     )

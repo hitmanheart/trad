@@ -136,7 +136,6 @@ def test_team_plan_does_not_auto_use_paper_active_trading_policy_override(
 
     cfg = TradingPlanGenerationConfig(
         enable_local_market_data_preflight=False,
-        enable_offline_eval_weights=False,
         offline_eval_report_path=str(tmp_path / "offline_eval_missing.json"),
         offline_eval_horizon=60,
     )
@@ -249,7 +248,6 @@ def test_team_plan_uses_explicit_trading_policy_override(
 
     cfg = TradingPlanGenerationConfig(
         enable_local_market_data_preflight=False,
-        enable_offline_eval_weights=False,
         offline_eval_report_path=str(tmp_path / "offline_eval_missing.json"),
         offline_eval_horizon=60,
     )
@@ -379,7 +377,6 @@ def test_default_team_live_budget_uses_post_policy_signals_and_surfaces_mainline
 
     cfg = TradingPlanGenerationConfig(
         enable_local_market_data_preflight=False,
-        enable_offline_eval_weights=False,
         offline_eval_report_path=str(tmp_path / "offline_eval_missing.json"),
         offline_eval_horizon=60,
     )

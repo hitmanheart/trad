@@ -18,10 +18,12 @@ import shutil
 import subprocess
 import time
 import uuid
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date as _date
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import SupportsIndex, SupportsInt
 
 from zinfra.utils.process_lock import try_acquire_process_lock
 from zinfra.utils.run_receipts import best_effort_write_run_receipt
@@ -38,6 +40,15 @@ JsonDict = dict[str, object]
 
 def _utc_now_iso_z() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _int_or_zero(value: object) -> int:
+    if not isinstance(value, (str, bytes, bytearray, SupportsInt, SupportsIndex)):
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 
@@ -231,7 +242,7 @@ def _are_sector_global_snapshots_in_sync(*, host_diag: JsonDict, snapshot_diag: 
             return False
         if host_filename != snapshot_filename:
             return False
-        if int(host_item.get("size_bytes") or 0) != int(snapshot_item.get("size_bytes") or 0):
+        if _int_or_zero(host_item.get("size_bytes")) != _int_or_zero(snapshot_item.get("size_bytes")):
             return False
     return True
 
@@ -318,7 +329,7 @@ def hold_unified_snapshot_read_lease(
     purpose: str,
     wait_timeout_seconds: int = DEFAULT_WAIT_TIMEOUT_SECONDS,
     wait_poll_seconds: float = DEFAULT_WAIT_POLL_SECONDS,
-):
+) -> Iterator[JsonDict]:
     """Prevent an in-place snapshot refresh while a long reader is active."""
     deadline = time.time() + max(int(wait_timeout_seconds), 1)
     refresh_barrier = None

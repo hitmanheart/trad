@@ -660,9 +660,9 @@ def train_style_fit_shadow_supervised(
     min_train_rows_per_trader: int = DEFAULT_MIN_TRAIN_ROWS_PER_TRADER,
 ) -> JsonDict:
     try:
-        from sklearn.linear_model import Ridge  # type: ignore[import-untyped]  # Upstream has no py.typed marker.
-        from sklearn.pipeline import Pipeline  # type: ignore[import-untyped]  # Upstream has no py.typed marker.
-        from sklearn.preprocessing import StandardScaler  # type: ignore[import-untyped]  # Upstream has no py.typed marker.
+        from sklearn.linear_model import Ridge
+        from sklearn.pipeline import Pipeline
+        from sklearn.preprocessing import StandardScaler
     except (ImportError, ModuleNotFoundError) as exc:  # pragma: no cover
         previous_shadow = _resolve_previous_shadow_metadata(previous_registry_metadata)
         return {

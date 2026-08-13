@@ -329,7 +329,6 @@ def test_retired_private_facade_names_do_not_reappear() -> None:
         "_load_active_market_env_daily_fact",
         "_load_team_offline_eval_verify_summary",
         "_load_team_promotion_verify_summary",
-        "_load_trader_weights_from_offline_eval",
         "_merge_cap_factor",
         "_normalize_iso_ymd",
         "_predict_trader_rl_target_rows",

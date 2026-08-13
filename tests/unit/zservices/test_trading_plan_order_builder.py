@@ -43,7 +43,6 @@ def test_order_builder_accepts_bayes_kelly_sized_signal_with_nonfuture_evidence(
     cfg = m.TradingPlanGenerationConfig(
         total_value_default=100_000.0,
         max_position_size=0.4,
-        enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
         position_sizing_candidate_behavior_allowed_override=True,
     )
@@ -190,7 +189,6 @@ def test_order_builder_bayes_kelly_uses_ready_20d_when_60d_missing(monkeypatch: 
     cfg = m.TradingPlanGenerationConfig(
         total_value_default=100_000.0,
         max_position_size=0.4,
-        enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
         position_sizing_candidate_behavior_allowed_override=True,
     )
@@ -275,7 +273,6 @@ def test_order_builder_caps_buys_by_seat_budget(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(m, "try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
 
     cfg = m.TradingPlanGenerationConfig(
-        enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
     )
     orders, diag = m.build_executable_orders_from_signals(
@@ -322,7 +319,6 @@ def test_equal_seat_order_sizing_does_not_depend_on_team_cash(
         lambda data_manager, symbol, as_of_date: 133.48,
     )
     cfg = m.TradingPlanGenerationConfig(
-        enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
     )
     signals = {
@@ -388,7 +384,6 @@ def test_order_builder_allows_sell_then_buy_with_same_seat_budget(monkeypatch: p
     )
 
     cfg = m.TradingPlanGenerationConfig(
-        enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
     )
     orders, diag = m.build_executable_orders_from_signals(
@@ -433,7 +428,6 @@ def test_order_builder_sell_proceeds_first_cover_negative_seat_cash(monkeypatch:
     )
 
     cfg = m.TradingPlanGenerationConfig(
-        enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
     )
     orders, diag = m.build_executable_orders_from_signals(
@@ -475,7 +469,6 @@ def test_order_builder_does_not_auto_sell_unmentioned_holdings(monkeypatch: pyte
     monkeypatch.setattr(m, "try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
 
     cfg = m.TradingPlanGenerationConfig(
-        enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
     )
     orders, diag = m.build_executable_orders_from_signals(
@@ -514,7 +507,6 @@ def test_order_builder_formal_default_rebalance_scheduler_uses_static_urgency_v1
     cfg = m.TradingPlanGenerationConfig(
         total_value_default=100_000.0,
         max_position_size=0.4,
-        enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
     )
     orders, diag = m.build_executable_orders_from_signals(
@@ -571,7 +563,6 @@ def test_order_builder_allows_sell_but_blocks_buy_under_risk_sell_only(monkeypat
     )
 
     cfg = m.TradingPlanGenerationConfig(
-        enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
     )
     orders, diag = m.build_executable_orders_from_signals(
@@ -622,7 +613,6 @@ def test_order_builder_blocks_buy_when_snapshot_budget_is_zero_even_if_signal_ha
     monkeypatch.setattr(m, "try_get_last_close_price", lambda data_manager, symbol, as_of_date: 30.0)
 
     cfg = m.TradingPlanGenerationConfig(
-        enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
     )
     orders, diag = m.build_executable_orders_from_signals(

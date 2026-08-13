@@ -678,15 +678,12 @@ def test_facade_facts_helpers_keep_json_like_contracts() -> None:
     assert stable["status"] == "active"
     assert stable["seat_to_account_position_scale"] == pytest.approx(0.225)
 
-    weights, weights_diag = svc.load_trader_weights_from_offline_eval(
-        cfg=svc.TradingPlanGenerationConfig(enable_offline_eval_weights=False),
+    weights, weights_diag = svc.build_fixed_equal_seat_weights(
+        cfg=svc.TradingPlanGenerationConfig(),
         trader_types=["stable", "trend"],
-        as_of_date="2026-01-02",
-        market_env_trader_suggestions=MappingProxyType({"stable": {"suggested_weight": 0.7}}),
     )
 
     assert weights == {"stable": 0.5, "trend": 0.5}
-    assert weights_diag["enabled"] is False
     assert weights_diag["mode"] == "production_equal_seat"
 
 

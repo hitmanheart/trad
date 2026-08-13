@@ -663,39 +663,6 @@ def test_profit_path_dominant_layers_ignore_inconclusive_no_exposure_and_project
     assert execution_constraint_loss["hard_seat_pressure"] is False
 
 
-def test_generate_profit_path_diagnostics_supports_team_gate_summary_only_scene(tmp_path: Path) -> None:
-    input_root = tmp_path / "runtime_data"
-    summary_path = input_root / "experiments" / "team_gate_apply_18m" / "final_summary.json"
-    _write_json(
-        summary_path,
-        {
-            "inputs": {"end_date": "2026-04-03", "mode": "full_research"},
-            "results": {
-                "apply": {"net_total_return_after_cost": 0.02, "sharpe_ratio": 1.4},
-                "off": {"net_total_return_after_cost": 0.01, "sharpe_ratio": 1.1},
-                "diff": {"compare_mode": "publish_compare", "total_return_delta": 0.01},
-                "summary_headline": "整体更优",
-            },
-        },
-    )
-
-    payload = generate_profit_path_diagnostics(
-        scene_type="team_gate_long_window_compare",
-        input_root=input_root,
-        output_root=input_root,
-        scene_path=summary_path,
-        write=False,
-    )
-
-    assert payload["status"] == "ok"
-    results = _json_object(payload, "results")
-    team_value_add = _json_object(results, "team_value_add")
-    assert team_value_add["compare_mode"] == "publish_compare"
-    assert _json_object(_json_object(payload, "aggregate"), "team_gate_loss")["metric_value"] == 0.01
-    assert _json_object(team_value_add, "equal_weight_committee")["status"] == "missing_research_comparator"
-    assert _json_object(results, "trader_style_authenticity")["status"] == "missing"
-
-
 def test_generate_profit_path_diagnostics_retains_only_recent_five_histories(tmp_path: Path) -> None:
     input_root = tmp_path / "runtime_data"
     reports_root = tmp_path / "reports" / "trader_plans"

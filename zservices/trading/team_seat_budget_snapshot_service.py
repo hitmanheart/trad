@@ -225,7 +225,7 @@ def _normalize_weight_map(raw: object, *, seat_ids: list[str]) -> dict[str, floa
     return {str(seat_id): float(value) / total for seat_id, value in weights.items()}
 
 
-def _load_team_budget_arbitration_weights(
+def _build_fixed_equal_seat_weights(
     *,
     cfg: object,
     seat_ids: list[str],
@@ -389,7 +389,7 @@ def build_team_seat_budget_snapshot(
 
     seat_count = max(1, len(seat_ids))
     equal_nav_target_ratio = float(total_gross_budget) / float(seat_count) if seat_count > 0 else 0.0
-    weights_by_seat, weights_diag = _load_team_budget_arbitration_weights(
+    weights_by_seat, weights_diag = _build_fixed_equal_seat_weights(
         cfg=cfg,
         seat_ids=list(seat_ids),
         as_of_date=str(as_of_date),
@@ -716,8 +716,6 @@ def build_team_seat_budget_snapshot(
             "offline_eval_report_path": str(offline_eval_report_path or "") or None,
             "performance_evidence_window_end": performance_evidence.get("window_end"),
             "performance_evidence_generated_at": performance_evidence.get("generated_at"),
-            "arbitration_weights_last_path": str(weights_diag.get("path") or "") or None,
-            "arbitration_weights_evidence_id": str(weights_diag.get("payload_evidence_id") or "") or None,
         },
         "global_budget": {
             "total_gross_budget_ratio": float(total_gross_budget),

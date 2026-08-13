@@ -54,7 +54,7 @@ def test_quality_governance_report_matches_current_mypy_gate_modes() -> None:
     assert mypy["production_strict_island_count"] >= 66
     assert mypy["production_strict_island_minimum"] == 66
     assert mypy["production_strict_island_no_regression"] is True
-    assert mypy["production_true_strict_count"] == 598
+    assert mypy["production_true_strict_count"] == 595
     assert mypy["ci_production_true_strict_mode"] == "hard_gate"
     assert mypy["local_default_strict_module_count"] >= 3
     assert "share.contracts.*" in mypy["local_default_strict_modules"]
@@ -218,7 +218,7 @@ def test_quality_governance_report_matches_current_mypy_gate_modes() -> None:
     assert "zservices/trading/trading_policy_service.py" in mypy["production_true_strict_files"]
     assert "zservices/trading/trade_gate_service.py" in mypy["production_true_strict_files"]
     assert "zservices/trading/trade_gate_offline_compare_service.py" in mypy["production_true_strict_files"]
-    assert "zservices/trading/team_gate_long_window_compare_service.py" in mypy["production_true_strict_files"]
+    assert "zservices/trading/stock_selection_snapshot_replay_service.py" in mypy["production_true_strict_files"]
     assert "zservices/trading/trading_plan_generation_service.py" in mypy["production_true_strict_files"]
     assert "zservices/trading/trading_plan_generation_shared.py" in mypy["production_true_strict_files"]
     assert "zservices/trading/universe_resolver.py" in mypy["production_true_strict_files"]
@@ -431,7 +431,7 @@ def test_quality_governance_cli_summary_is_machine_readable(capsys) -> None:
     assert payload["mypy_ci_semantics"] == "strict_island_gate"
     assert payload["mypy_production_strict_island_count"] >= 66
     assert payload["mypy_production_strict_no_regression"] is True
-    assert payload["mypy_production_true_strict_count"] == 598
+    assert payload["mypy_production_true_strict_count"] == 595
     assert payload["mypy_production_true_strict_in_ci"] is True
     assert payload["mypy_production_true_strict_mode"] == "hard_gate"
     assert payload["mutation_profile_count"] >= 4
@@ -626,7 +626,7 @@ def test_quality_governance_cli_prints_mypy_production_strict_command(capsys) ->
     assert "zservices/trading/stock_selection_service.py" in out
     assert "zservices/trading/stock_selector_config_registry.py" in out
     assert "zservices/trading/team_account_exposure_service.py" in out
-    assert "zservices/trading/team_gate_long_window_compare_summary/index_service.py" in out
+    assert "zservices/trading/stock_selection_snapshot_replay_service.py" in out
     assert "zservices/trading/trading_policy_chain_evidence_service.py" in out
     assert "zservices/trading/trading_policy_service.py" in out
     assert "zservices/trading/trade_gate_service.py" in out

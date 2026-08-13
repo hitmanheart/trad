@@ -448,17 +448,18 @@ def build_isolated_account_snapshots_from_portfolio_history(
                     }
                 ],
             }
-        payload = {
+        seats: dict[str, JsonDict] = {
+            seat_id: {"cash": float(value), "positions": {}}
+            for seat_id, value in seat_cash_by_id.items()
+        }
+        payload: JsonDict = {
             "as_of_date": as_of_date,
             "timezone": "Asia/Shanghai",
             "status": "ok",
             "positions_schema_version": "account_positions_v1",
             "cash": float(cash),
             "positions": positions,
-            "seats": {
-                seat_id: {"cash": float(value), "positions": {}}
-                for seat_id, value in seat_cash_by_id.items()
-            },
+            "seats": seats,
             "seat_cash_by_id": dict(seat_cash_by_id),
             "seat_reserved_cash_by_id": dict(seat_reserved_cash_by_id),
             "seat_deployable_cash_by_id": dict(seat_deployable_cash_by_id),
@@ -475,10 +476,17 @@ def build_isolated_account_snapshots_from_portfolio_history(
                 "formal_named_seat_cash_seed": dict(seat_seed_evidence or {}),
             },
         }
-        for pos_symbol, pos in positions.items():
-            for holding in pos.get("seat_holdings", []):
+        for pos_symbol, raw_position in positions.items():
+            pos = _safe_dict(raw_position)
+            raw_holdings = pos.get("seat_holdings")
+            holdings = raw_holdings if isinstance(raw_holdings, list) else []
+            for raw_holding in holdings:
+                holding = _safe_dict(raw_holding)
                 seat_id = str(holding.get("seat_id") or resolved_owner_trader)
-                payload["seats"][seat_id]["positions"][pos_symbol] = dict(holding)
+                seat = seats.setdefault(seat_id, {"cash": 0.0, "positions": {}})
+                seat_positions = _safe_dict(seat.get("positions"))
+                seat_positions[pos_symbol] = dict(holding)
+                seat["positions"] = seat_positions
         latest_path = snapshot_root / f"{as_of_date}_account_snapshot.json"
         _safe_write_json(latest_path, payload)
         written += 1

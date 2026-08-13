@@ -14,7 +14,7 @@ import json
 import os
 import time
 import uuid
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Mapping, MutableMapping, Sequence
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timezone
@@ -602,16 +602,8 @@ def _build_replay_plan_generation_config(
             str(trader_rl_serving_registry_path or getattr(cfg, "trader_rl_serving_registry_path", "")).strip()
             or "runtime_data/trader_rl_incumbent_registry.json"
         ),
-        offline_eval_weight_ema_alpha=1.0,
-        offline_eval_weight_max_delta_per_update=1.0,
         offline_eval_horizon=int(offline_eval_horizon),
         offline_eval_report_path=str((runtime_root / "trading_plan_offline_eval_last.json").as_posix()),
-        arbitration_weights_last_path_override=str(
-            (runtime_root / "trading_plan_arbitration_weights_last.json").as_posix()
-        ),
-        arbitration_weights_history_dir_override=str(
-            (runtime_root / "trading_plan_arbitration_weights_history").as_posix()
-        ),
         evaluation_seat_allocation_mode=str(evaluation_seat_allocation_mode),
     )
 
@@ -1731,6 +1723,61 @@ def _load_resume_items(*, request_fingerprint: str, history_dir: Path | None = N
     return {}
 
 
+def _load_resume_execution_days(
+    *,
+    request_fingerprint: str,
+    history_dir: Path,
+    expected_execution_days: Sequence[str],
+    expected_account_root: Path,
+) -> JsonRows:
+    """Restore a complete execution timeline from the same replay identity."""
+    expected_days = [str(item) for item in expected_execution_days]
+    expected_root = expected_account_root.resolve()
+
+    def _resolve_reported_path(raw_path: str) -> Path:
+        candidate = Path(raw_path)
+        if candidate.is_absolute():
+            return candidate.resolve()
+        repo_root = Path(__file__).resolve().parents[2]
+        return (repo_root / candidate).resolve()
+    if not history_dir.exists() or not expected_days:
+        return []
+    matched_files = sorted(
+        history_dir.glob("*.json"),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+    for path in matched_files:
+        payload = _read_json_dict(path)
+        if str(payload.get("request_fingerprint") or "") != str(request_fingerprint):
+            continue
+        rolling_account = _dict_or_empty(
+            _dict_or_empty(_dict_or_empty(payload.get("results")).get("backfill")).get(
+                "rolling_research_account"
+            )
+        )
+        raw_execution_days = rolling_account.get("execution_days")
+        if not isinstance(raw_execution_days, list):
+            continue
+        execution_days = [dict(item) for item in raw_execution_days if isinstance(item, dict)]
+        observed_days = [str(item.get("execution_date") or "").strip() for item in execution_days]
+        raw_account_root = str(rolling_account.get("account_snapshot_root") or "").strip()
+        if (
+            str(rolling_account.get("status") or "").strip().lower() != "ok"
+            or _int_or_zero(rolling_account.get("execution_day_count")) != len(expected_days)
+            or len(execution_days) != len(expected_days)
+            or observed_days != expected_days
+            or not raw_account_root
+            or _resolve_reported_path(raw_account_root) != expected_root
+        ):
+            continue
+        history_root = expected_root / "account_snapshot_history"
+        if not all((history_root / f"{day}_account_snapshot.json").is_file() for day in expected_days):
+            continue
+        return execution_days
+    return []
+
+
 def _rebuild_all_plans_with_current_incumbents(
     *,
     plan_root: Path,
@@ -1750,6 +1797,7 @@ def _rebuild_all_plans_with_current_incumbents(
     rolling_research_seed_account_root: Path | None = None,
     evaluation_seat_allocation_mode: str = "production",
     evaluation_target_source: str = "formal_current",
+    resume_execution_days: Sequence[Mapping[str, object]] | None = None,
 ) -> JsonDict:
     files_written = 0
     days_with_missing_snapshot = 0
@@ -1761,7 +1809,11 @@ def _rebuild_all_plans_with_current_incumbents(
     error_type_counts: dict[str, int] = {}
     error_samples: JsonRows = []
     rolling_account: JsonDict = {}
-    rolling_execution_days: JsonRows = []
+    rolling_execution_days_by_date: dict[str, JsonDict] = {
+        str(item.get("execution_date") or "").strip(): dict(item)
+        for item in (resume_execution_days or [])
+        if str(item.get("execution_date") or "").strip()
+    }
     policy_raw_adapter_days: JsonRows = []
     replay_plan_generation_config = _build_replay_plan_generation_config(
         offline_eval_horizon_override=offline_eval_horizon_override,
@@ -1795,10 +1847,6 @@ def _rebuild_all_plans_with_current_incumbents(
 
         if use_resume and _plan_exists_for_all_traders(plan_root=plan_root, as_of=trading_day, trader_types=trader_types):
             if rolling_account_root is not None and index > 1:
-                # A complete plan is reusable only when the corresponding
-                # T+1 rolling account state is also recoverable.  Rebuild a
-                # missing snapshot once from the frozen prior-day plans; the
-                # append-only ledger makes an identical fill idempotent.
                 try:
                     build_account_config_from_rolling_snapshot(
                         account_root=rolling_account_root,
@@ -1813,7 +1861,7 @@ def _rebuild_all_plans_with_current_incumbents(
                         execution_date=day.isoformat(),
                         trader_types=trader_types,
                     )
-                    rolling_execution_days.append(dict(execution_summary))
+                    rolling_execution_days_by_date[day.isoformat()] = dict(execution_summary)
             skipped_complete_days += 1
             runtime_state["phase"] = "rebuild_all_with_current_incumbents"
             runtime_state["progress"] = {
@@ -1864,7 +1912,7 @@ def _rebuild_all_plans_with_current_incumbents(
                             trader_types=trader_types,
                         )
                     )
-                    rolling_execution_days.append(dict(execution_summary))
+                    rolling_execution_days_by_date[day.isoformat()] = dict(execution_summary)
             else:
                 account_config = build_historical_account_config_for_replay_day(
                     as_of_date=day.isoformat(),
@@ -1990,8 +2038,14 @@ def _rebuild_all_plans_with_current_incumbents(
         "offline_eval_seed": dict(offline_eval_seed),
         "rolling_research_account": {
             **dict(rolling_account),
-            "execution_days": list(rolling_execution_days),
-            "execution_day_count": int(len(rolling_execution_days)),
+            "execution_days": [
+                dict(rolling_execution_days_by_date[execution_day])
+                for execution_day in trading_days[1:]
+                if execution_day in rolling_execution_days_by_date
+            ],
+            "execution_day_count": int(
+                sum(1 for execution_day in trading_days[1:] if execution_day in rolling_execution_days_by_date)
+            ),
         }
         if rolling_account_root is not None
         else {"status": "not_requested", "facts_only": True},
@@ -2465,6 +2519,18 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                     "facts_only": True,
                 }
             else:
+                resume_execution_days: JsonRows = []
+                if (
+                    bool(request.use_resume)
+                    and rolling_research_seed_account_root is not None
+                    and len(trading_days) > 1
+                ):
+                    resume_execution_days = _load_resume_execution_days(
+                        request_fingerprint=request_fingerprint,
+                        history_dir=out_hist_dir,
+                        expected_execution_days=trading_days[1:],
+                        expected_account_root=effective_plan_root / "research_accounting",
+                    )
                 backfill_summary = _rebuild_all_plans_with_current_incumbents(
                     plan_root=effective_plan_root,
                     snapshot_root=snapshot_root,
@@ -2501,6 +2567,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                     rolling_research_seed_account_root=rolling_research_seed_account_root,
                     evaluation_seat_allocation_mode=evaluation_seat_allocation_mode,
                     evaluation_target_source=evaluation_target_source,
+                    resume_execution_days=resume_execution_days,
                 )
         else:
             backfill_summary = _summarize_backfill_result(

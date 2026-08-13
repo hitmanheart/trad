@@ -101,28 +101,13 @@
 - `local_market_data_max_behind_symbols`
   - 现状：已接入 SSOT
   - 口径：数据落后个股容忍阈值
-- `enable_offline_eval_weights`
-  - 现状：已接入 SSOT
-  - 口径：是否启用 offline-eval 权重链
 - `offline_eval_horizon`
   - 现状：已接入 SSOT
-  - 口径：offline-eval 权重主窗口；当前按 fair25d 作为 Trader 当前强弱判断主窗口；Team Gate 权重计算只读取该窗口
-- `offline_eval_max_staleness_trading_days`
-  - 现状：已接入 SSOT
-  - 口径：offline-eval 新鲜度门禁
-- `offline_eval_carry_forward_max_staleness_trading_days`
-  - 现状：已接入 SSOT
-  - 口径：兼容残留字段；当前正式 fallback 不再沿用旧权重，离线评估缺失/过期/质量不足时直接等权
-- MarketEnv policy 相关字段
-  - 现状：不再接入 SSOT；producer 已删除，旧 dataclass 字段仅兼容旧调用且固定 no-op
-  - 口径：Team Gate 权重计算只读取 fair25d offline_eval / arbitration weights
+  - 口径：fair25d 研究与读板主窗口，不参与 Team Gate 资金权重
 - 团队席位预算权重
   - 现状：不提供 SSOT 模式开关
-  - 口径：正式链固定执行 `production_equal_seat_budget_v1`；四席等权影响 Team Signals 与 seat budget，历史动态 arbitration weights 只作诊断，不再改变生产行为
+  - 口径：正式链固定执行 `production_equal_seat_budget_v1`；四席等权影响 Team Signals 与 seat budget，不生成或读取动态 arbitration weights
   - 隔离验证：`production_aligned_replay` 研究通道可用 `offline_eval_report_override_path` 将既有 offline_eval 证据复制到隔离 root 后再生成计划；验证 fair25d 时同时用 `offline_eval_horizon_override=25` 对齐消费口径；official 通道禁止这些 override
-- MarketEnv->Trader 权重模式
-  - 现状：不提供 SSOT 模式开关
-  - 口径：正式默认 no-op，不再刷新/消费 MarketEnv policy 改 Team Gate 权重；Team Gate 长窗研究子链也不再 apply/shadow；旧 5/20/60 和 policy 参数仅保留历史兼容/删除前审计，不作为新研究入口
 
 ### B1 类：生产路径已收口，下一步重点减少裸实例化
 
@@ -133,38 +118,6 @@
 - 下一步重点
   - 继续减少正式路径中的裸 `TradingPlanGenerationConfig()`
   - 让生产链更多通过 builder 取值，避免"配置在 SSOT，消费者还在读代码默认"
-
-### B2 类：先保留代码默认，但纳入专项文档治理
-
-- `offline_eval_min_evidence_quality`
-  - 原因：更像算法门槛，不建议立刻暴露成日常随手调参项
-- `offline_eval_min_data_quality`
-  - 原因：更像证据质量底线
-- `offline_eval_min_plan_coverage`
-  - 原因：更像评估可信度底线
-- `offline_eval_max_low_quality_traders`
-  - 历史兼容字段：不得放宽正式 fair25d 权重证据。正式 `offline_eval_horizon=25` 下任一 trader 的有效证据、数据质量或计划覆盖不足，整份权重必须等权保底；该字段最多只保留给非正式、非 fair25d 的历史研究调用。
-- `offline_eval_weight_ema_alpha`
-  - 原因：是平滑算法参数，过早进入 SSOT 容易把对照口径调乱
-- `offline_eval_weight_max_delta_per_update`
-  - 原因：是每次更新变化幅度限制，属于策略稳定性算法参数
-
-- 当前固定治理口径
-  - 这 `6` 个字段当前**不进入 UI 可编辑项**
-  - 这 `6` 个字段当前**不进入 `config/config.json::trading_plan_generation.*`**
-  - 这 `6` 个字段当前**只允许通过代码默认值或显式实验覆写**改变
-- 为什么先不开放
-  - 人话：这几项更像"算法内部的旋钮"，不是你日常想调仓位时应该碰的控制台按钮。
-  - 如果过早开放，最常见后果不是"更灵活"，而是不同窗口、不同人、不同任务把证据门槛和平滑参数随手改来改去，最后离线对照结论不稳定，反而更难判断哪种策略真的更赚钱。
-- 若未来确需迁入 SSOT，必须同时满足
-  - 至少出现 **2 次以上** 明确业务场景，需要反复人工调这类阈值
-  - 已有离线证据证明"开放该参数"能缩短验证周期，而不是只增加调参噪音
-  - 必须按"成组迁移"处理，禁止单字段零散暴露
-- 未来若迁移，推荐分组
-  - `trading_plan_generation.offline_eval_quality_gate.*`
-    - 包含：`offline_eval_min_evidence_quality / offline_eval_min_data_quality / offline_eval_min_plan_coverage`
-  - `trading_plan_generation.offline_eval_weight_smoothing.*`
-    - 包含：`offline_eval_weight_ema_alpha / offline_eval_weight_max_delta_per_update`
 
 ### C 类：保留代码默认或显式注入，不建议在本类再扩 SSOT
 

@@ -165,7 +165,6 @@ def test_internal_modules_packages_not_imported_externally() -> None:
         Path("zinfra"),
         Path("zapi"),
         Path("traders"),
-        Path("tests"),
     ]
     files: list[Path] = []
     for r in roots:

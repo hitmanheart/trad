@@ -28,7 +28,7 @@ from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, T
 def _research_task(task_id: str = "research-task") -> DataUpdateTask:
     return DataUpdateTask(
         task_id=task_id,
-        task_type=DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE,
+        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
         priority=TaskPriority.LOW,
         metadata={
             "execution_lane": "research_iofast",
@@ -149,7 +149,7 @@ def test_scheduler_state_creates_research_job_without_formal_queue(
     service.initialize_state()
 
     job_id = service.create_task(
-        DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE,
+        DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
         priority=TaskPriority.LOW,
         metadata={"execution_lane": "research_iofast", "months": 18},
     )
@@ -172,9 +172,7 @@ class _RunnerScheduler:
         self.logger = _Logger()
         self.lock = Lock()
         self.executor = SimpleNamespace(shutdown=lambda **_kwargs: None)
-        self._handlers = {
-            DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE: lambda task, _context: handled.append(task.task_id)
-        }
+        self._handlers = {DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL: lambda task, _context: handled.append(task.task_id)}
 
     def get_task_handler(self, task_type: DataUpdateTaskType):  # noqa: ANN201
         return self._handlers.get(task_type)
@@ -261,9 +259,7 @@ def test_explicit_runner_marks_failed_fair25d_business_result_as_failed_job(
     assert persisted is not None
     persisted_task = persisted.get("task")
     assert isinstance(persisted_task, dict)
-    assert persisted_task["error_message"] == (
-        "fair25d_business_result_failed:rebuild_all_plan_generation_errors"
-    )
+    assert persisted_task["error_message"] == ("fair25d_business_result_failed:rebuild_all_plan_generation_errors")
 
 
 @pytest.mark.parametrize(

@@ -87,7 +87,6 @@
 | market_env | `validation_report_semantic.py` | candidate | 无写盘的语义读板构建器。 |
 | market_env | `validation_report_service.py`、`validation_report_multi_index_axis.py` | candidate | 会写验证产物或临时指针，实施前先做完整影响面分析；前者当前 2,079 行，已改为显式依赖，保留 6 个有测试保护的语义差异 helper。 |
 | data | `data_download_web_service.py` | candidate | Web adapter 连接下载行为与运行诊断；2361 行基线包含已授权的组合根 provider 收口与 `GapAnalysisService` 注入，移除模块内缓存单例和直接创建但不改变下载语义。 |
-| trading | `team_gate_long_window_compare_service.py` | candidate | offline compare 被 scheduler/evidence 链消费。 |
 | data | `core/unified_download_core.py` | frozen | 下载 SSOT、schema 与写盘核心；2,819 行基线包含已授权的 `GapAnalysisService` 构造注入，移除 core 内部直接创建但不改变下载、schema 或写盘语义。 |
 | jobs | `data_update_scheduler/scheduler_stock_selection.py`、`data_update_scheduler/scheduler_trader_plan_export.py` | frozen | 正式 scheduler adapter；后者当前 2,232 行基线包含已授权的 `MarketEnvJudge` scheduler 注入与交易计划透传，不改变计划导出业务语义。 |
 | market_env | `training_runtime.py` | frozen | 模型产物与 latest/history/manifest 相邻；2,011 行基线包含已授权的 `MarketEnvJudgeFactory` 注入，未改变 shadow validation 的训练或产物语义。 |

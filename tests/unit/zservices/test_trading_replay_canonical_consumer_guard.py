@@ -25,7 +25,6 @@ ALLOWED_DIRECT_REPLAY_SERVICE_CONSUMERS = {
     "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_arbitration_weights.py",
     "zservices/trading/trading_plan_backfill_service.py",
     "zservices/trading/replay/index_service.py",
-    "zservices/trading/team_gate_long_window_compare_service.py",
 }
 ALLOWED_DIRECT_REPLAY_SERVICE_CONSUMER_REASONS = {
     (
@@ -39,9 +38,6 @@ ALLOWED_DIRECT_REPLAY_SERVICE_CONSUMER_REASONS = {
     ),
     "zservices/trading/trading_plan_backfill_service.py": "replay 子域内部实现互调。",
     "zservices/trading/replay/index_service.py": "canonical 入口自身允许导入底层实现并 re-export。",
-    "zservices/trading/team_gate_long_window_compare_service.py": (
-        "Team Gate 长窗 compare 研究回放入口，触碰 Team Gate compare 语义。"
-    ),
 }
 
 

@@ -129,12 +129,6 @@ _TASK_TYPE_PARAMS: dict[DataUpdateTaskType, TaskParams] = {
         "use_full_market": False,
         "description": "TradeGate 离线对照证据生成（A/B 历史事实回放）",
     },
-    DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE: {
-        "data_type": "governance",
-        "use_full_market": False,
-        "description": "Team Gate 长窗 apply/off 对照证据生成（sandbox-only, facts-only）",
-        **RESEARCH_IOFAST_TASK_METADATA,
-    },
     DataUpdateTaskType.POSITION_SIZING_MODE_OFFLINE_COMPARE: {
         "data_type": "governance",
         "use_full_market": False,

@@ -90,6 +90,20 @@ def test_execute_trader_plan_export_prefers_explicit_snapshot_paths_over_complet
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    accounting_dir = tmp_path / "runtime_data" / "accounting"
+    accounting_dir.mkdir(parents=True, exist_ok=True)
+    (accounting_dir / "account_epoch.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "epoch_id": "snapshot_priority_20260508",
+                "reset_at": "2026-05-08",
+                "initial_capital": 200000.0,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
 
     snapshot_path = tmp_path / "runtime_data" / "stock_selection_history" / "2026-05-08_stock_selection_by_trader.json"
     snapshot_path.parent.mkdir(parents=True, exist_ok=True)

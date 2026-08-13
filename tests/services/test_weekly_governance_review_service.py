@@ -288,10 +288,6 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
     assert isinstance(walk_forward, dict)
     assert walk_forward.get("status") == "unavailable"
     assert walk_forward.get("reason") == "isolated_offline_eval_history_not_configured"
-    market_env_policy = res.get("market_env_trader_weight_policy") if isinstance(res, dict) else None
-    assert isinstance(market_env_policy, dict)
-    assert market_env_policy.get("status") == "skipped"
-    assert market_env_policy.get("reason") == "market_env_trader_policy_default_refresh_retired"
     market_breadth = res.get("market_breadth_crosscheck") if isinstance(res, dict) else None
     assert isinstance(market_breadth, dict)
     assert market_breadth.get("status") == "ready"

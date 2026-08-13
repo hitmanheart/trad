@@ -106,7 +106,6 @@ def test_default_team_no_signals_must_not_invoke_trading_policy(
         },
         config=m.TradingPlanGenerationConfig(
             enable_local_market_data_preflight=False,
-            enable_offline_eval_weights=False,
         ),
         prefer_governed_output=False,
     )

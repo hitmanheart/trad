@@ -194,10 +194,8 @@ def test_generate_runtime_helper_resolves_migrated_dependencies_through_runtime(
         max_orders_per_trader_cap = 15
         max_candidate_eval_per_trader = 60
         candidate_ohlcv_lookback_days = 180
-        enable_offline_eval_weights = True
         offline_eval_report_path = "runtime_data/trading_plan_offline_eval_last.json"
         offline_eval_horizon = 25
-        offline_eval_max_staleness_trading_days = 10
         commission = None
         slippage = None
         cost_model_id = None

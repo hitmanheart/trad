@@ -314,7 +314,6 @@ def test_build_and_persist_team_seat_budget_snapshot_consumes_account_exposure(t
         exposure_cap=0.9,
         max_position_size=0.1,
         max_orders_per_trader=3,
-        arbitration_weights_last_path_override=str((runtime_dir / "missing_arbitration_weights.json").as_posix()),
     )
 
     offline_eval_path = runtime_dir / "trading_plan_offline_eval_last.json"
@@ -579,7 +578,6 @@ def test_default_plan_diagnostics_include_team_account_exposure_and_budget(
     }
     cfg = m.TradingPlanGenerationConfig(
         max_orders_per_trader=3,
-        enable_offline_eval_weights=False,
         candidate_ohlcv_lookback_days=30,
         offline_eval_report_path=str(offline_eval_path.as_posix()),
     )
@@ -868,7 +866,6 @@ def test_default_plan_preseeds_named_seat_snapshot_before_team_build(
 
     cfg = m.TradingPlanGenerationConfig(
         max_orders_per_trader=3,
-        enable_offline_eval_weights=False,
         candidate_ohlcv_lookback_days=30,
     )
     out_dir = tmp_path / "plans"
@@ -988,7 +985,6 @@ def test_default_order_builder_uses_live_team_budget_snapshot(
 
     cfg = m.TradingPlanGenerationConfig(
         max_orders_per_trader=3,
-        enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
         candidate_ohlcv_lookback_days=30,
     )
@@ -1138,10 +1134,8 @@ def test_default_order_builder_live_team_budget_ignores_retired_arbitration_weig
 
     cfg = m.TradingPlanGenerationConfig(
         max_orders_per_trader=3,
-        enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
         candidate_ohlcv_lookback_days=30,
-        arbitration_weights_last_path_override=str(weights_path.as_posix()),
     )
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1249,7 +1243,6 @@ def test_team_seat_budget_ignores_retired_arbitration_weights_by_default(tmp_pat
         exposure_cap=0.9,
         max_position_size=0.3,
         max_orders_per_trader=3,
-        arbitration_weights_last_path_override=str(weights_path.as_posix()),
     )
 
     out = build_team_seat_budget_snapshot(
@@ -1287,7 +1280,6 @@ def test_team_seat_budget_uses_fixed_equal_seats_for_research_fair25d(tmp_path: 
         max_position_size=0.3,
         max_orders_per_trader=3,
         evaluation_seat_allocation_mode="equal_seat",
-        arbitration_weights_last_path_override=str(tmp_path / "unused_weights.json"),
     )
     out = build_team_seat_budget_snapshot(
         as_of_date="2026-07-03",
@@ -1515,7 +1507,6 @@ def test_team_seat_budget_performance_evidence_follows_research_arbitration_sour
         exposure_cap=0.9,
         max_position_size=0.3,
         max_orders_per_trader=3,
-        arbitration_weights_last_path_override=str(weights_path.as_posix()),
     )
 
     out = build_team_seat_budget_snapshot(
@@ -1577,7 +1568,6 @@ def test_team_seat_budget_does_not_apply_retired_arbitration_weights(tmp_path: P
         exposure_cap=0.9,
         max_position_size=0.3,
         max_orders_per_trader=3,
-        arbitration_weights_last_path_override=str(weights_path.as_posix()),
     )
 
     out = build_team_seat_budget_snapshot(
@@ -1637,7 +1627,6 @@ def test_team_seat_budget_ignores_stale_retired_arbitration_artifact(tmp_path: P
         exposure_cap=0.9,
         max_position_size=0.3,
         max_orders_per_trader=3,
-        arbitration_weights_last_path_override=str(weights_path.as_posix()),
     )
 
     out = build_team_seat_budget_snapshot(
@@ -1691,7 +1680,6 @@ def test_team_seat_budget_ignores_blocked_retired_arbitration_artifact(tmp_path:
         exposure_cap=0.9,
         max_position_size=0.3,
         max_orders_per_trader=3,
-        arbitration_weights_last_path_override=str(weights_path.as_posix()),
     )
 
     out = build_team_seat_budget_snapshot(

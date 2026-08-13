@@ -92,7 +92,6 @@ def test_excluded_symbols_are_filtered_out_before_team_plan_generation(tmp_path,
     out_dir.mkdir(parents=True, exist_ok=True)
     cfg = m.TradingPlanGenerationConfig(
         max_orders_per_trader=3,
-        enable_offline_eval_weights=False,
         candidate_ohlcv_lookback_days=30,
         enable_local_market_data_preflight=False,
     )
@@ -188,10 +187,8 @@ def test_stale_offline_eval_report_is_ignored_by_weight_loader(tmp_path, monkeyp
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
     cfg = m.TradingPlanGenerationConfig(
-        enable_offline_eval_weights=True,
         offline_eval_report_path=str(offline_path),
         offline_eval_horizon=60,
-        offline_eval_max_staleness_trading_days=10,
         candidate_ohlcv_lookback_days=30,
         enable_local_market_data_preflight=False,
     )
@@ -207,8 +204,9 @@ def test_stale_offline_eval_report_is_ignored_by_weight_loader(tmp_path, monkeyp
 
     payload = json.loads(Path(m.plan_path_for(str(out_dir), None)).read_text(encoding="utf-8"))
     aw = (payload.get("diagnostics") or {}).get("arbitration_weights") or {}
-    assert aw.get("enabled") is True
-    assert str(aw.get("reason") or "") == "offline_eval_stale"
+    assert str(aw.get("mode") or "") == "production_equal_seat"
+    assert str(aw.get("reason") or "") == "fixed_equal_seat_budget"
+    assert aw.get("weights") == {"stable": 1.0}
 
 
 def test_offline_eval_future_window_end_is_rejected_for_historical_as_of(tmp_path, monkeypatch) -> None:
@@ -289,11 +287,8 @@ def test_offline_eval_future_window_end_is_rejected_for_historical_as_of(tmp_pat
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
     cfg = m.TradingPlanGenerationConfig(
-        enable_offline_eval_weights=True,
         offline_eval_report_path=str(offline_path),
-        arbitration_weights_last_path_override=str(weights_last_path),
         offline_eval_horizon=60,
-        offline_eval_max_staleness_trading_days=10,
         candidate_ohlcv_lookback_days=30,
         enable_local_market_data_preflight=False,
     )
@@ -309,10 +304,7 @@ def test_offline_eval_future_window_end_is_rejected_for_historical_as_of(tmp_pat
 
     payload = json.loads(Path(m.plan_path_for(str(out_dir), None)).read_text(encoding="utf-8"))
     aw = (payload.get("diagnostics") or {}).get("arbitration_weights") or {}
-    assert aw.get("enabled") is True
-    assert str(aw.get("reason") or "") == "offline_eval_future_window_end"
-    assert str(aw.get("mode") or "") == "equal_weight_fallback"
-    fallback = aw.get("fallback") or {}
-    assert fallback.get("applied") is True
-    assert fallback.get("type") == "equal_weight"
-    assert "carry_forward" not in aw
+    assert str(aw.get("reason") or "") == "fixed_equal_seat_budget"
+    assert str(aw.get("mode") or "") == "production_equal_seat"
+    assert aw.get("weights") == {"stable": 1.0}
+    assert "fallback" not in aw

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from typing import SupportsFloat, SupportsIndex
 
 RISK_PRESSURE_SEMANTICS_FORMAL_TRADING_POLICY = "formal_trading_policy_v1"
 
@@ -25,6 +26,8 @@ def _dict_or_empty(value: object) -> JsonDict:
 def _float_or_zero(value: object) -> float:
     raw = value or 0.0
     try:
+        if not isinstance(raw, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            raise TypeError(f"expected numeric risk pressure value, got {type(value).__name__}")
         return float(raw)
     except (TypeError, ValueError, OverflowError) as exc:
         if isinstance(raw, (str, bytes, bytearray)):

@@ -30,7 +30,7 @@ def test_replay_weekly_stock_selection_history_main_uses_team_gate_replay_helper
 ) -> None:
     import zinfra.utils.offline_mode as offline_mode
     import zservices.preflight.coverage_readiness.index_service as coverage_readiness_service
-    import zservices.trading.team_gate_long_window_compare_service as tg_service
+    import zservices.trading.stock_selection_snapshot_replay_service as tg_service
 
     captured: dict[str, object] = {}
     monkeypatch.chdir(tmp_path)
@@ -99,7 +99,7 @@ def test_replay_weekly_stock_selection_history_manifest_override_isolated_and_ve
 ) -> None:
     import zinfra.utils.offline_mode as offline_mode
     import zservices.preflight.coverage_readiness.index_service as coverage_readiness_service
-    import zservices.trading.team_gate_long_window_compare_service as tg_service
+    import zservices.trading.stock_selection_snapshot_replay_service as tg_service
 
     captured: dict[str, object] = {}
     monkeypatch.chdir(tmp_path)
@@ -125,9 +125,7 @@ def test_replay_weekly_stock_selection_history_manifest_override_isolated_and_ve
         captured.update(kwargs)
         out_dir = Path(str(kwargs["snapshot_out_dir"]))
         out_dir.mkdir(parents=True)
-        (out_dir / "2026-03-06_stock_selection_by_trader.json").write_text(
-            json.dumps({"stock_selector_version_id": "selector_candidate_v1"}), encoding="utf-8"
-        )
+        (out_dir / "2026-03-06_stock_selection_by_trader.json").write_text(json.dumps({"stock_selector_version_id": "selector_candidate_v1"}), encoding="utf-8")
         return {"success": True, "failed_days": 0, "written": {"sl": 1}}
 
     monkeypatch.setattr(tg_service, "_replay_stock_selection_history_for_days", _fake_replay)
@@ -157,12 +155,10 @@ def test_replay_weekly_stock_selection_history_manifest_override_isolated_and_ve
     assert captured["snapshot_out_dir"] == snapshot_root
 
 
-def test_replay_weekly_stock_selection_history_candidate_config_override_is_research_only(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_replay_weekly_stock_selection_history_candidate_config_override_is_research_only(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     import zinfra.utils.offline_mode as offline_mode
     import zservices.preflight.coverage_readiness.index_service as coverage_readiness_service
-    import zservices.trading.team_gate_long_window_compare_service as tg_service
+    import zservices.trading.stock_selection_snapshot_replay_service as tg_service
 
     captured: dict[str, object] = {}
     monkeypatch.chdir(tmp_path)
@@ -172,18 +168,29 @@ def test_replay_weekly_stock_selection_history_candidate_config_override_is_rese
     monkeypatch.setattr(offline_mode, "enforce_offline_env", lambda **_: nullcontext())
     monkeypatch.setattr(coverage_readiness_service, "ensure_coverage_readiness", lambda **_: ["2026-03-06"])
     monkeypatch.setattr(tg_service, "_replay_stock_selection_history_for_days", lambda **kwargs: captured.update(kwargs) or {"success": True, "failed_days": 0, "written": {"sl": 1}})
-    monkeypatch.setattr("sys.argv", ["replay_weekly_stock_selection_history.py", "--start-day", "2026-03-06", "--end-day", "2026-03-06", "--snapshot-out-dir", str(snapshot_root), "--candidate-generation-config-path", str(config_path)])
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "replay_weekly_stock_selection_history.py",
+            "--start-day",
+            "2026-03-06",
+            "--end-day",
+            "2026-03-06",
+            "--snapshot-out-dir",
+            str(snapshot_root),
+            "--candidate-generation-config-path",
+            str(config_path),
+        ],
+    )
 
     assert m.main() == 0
     assert captured["candidate_generation_config_override"] == {"config_version_id": "research_cg_v1", "per_trader": {}}
 
 
-def test_replay_weekly_stock_selection_history_candidate_limits_are_research_only(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_replay_weekly_stock_selection_history_candidate_limits_are_research_only(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     import zinfra.utils.offline_mode as offline_mode
     import zservices.preflight.coverage_readiness.index_service as coverage_readiness_service
-    import zservices.trading.team_gate_long_window_compare_service as tg_service
+    import zservices.trading.stock_selection_snapshot_replay_service as tg_service
 
     captured: dict[str, object] = {}
     monkeypatch.chdir(tmp_path)
@@ -197,8 +204,7 @@ def test_replay_weekly_stock_selection_history_candidate_limits_are_research_onl
     monkeypatch.setattr(
         tg_service,
         "_replay_stock_selection_history_for_days",
-        lambda **kwargs: captured.update(kwargs)
-        or {"success": True, "failed_days": 0, "written": {"sl": 1}},
+        lambda **kwargs: captured.update(kwargs) or {"success": True, "failed_days": 0, "written": {"sl": 1}},
     )
     monkeypatch.setattr(
         "sys.argv",
@@ -256,4 +262,43 @@ def test_replay_weekly_stock_selection_history_manifest_rejects_formal_snapshot_
     )
 
     with pytest.raises(SystemExit, match="research_selector_manifest_requires_existing_manifest_and_isolated_snapshot_out_dir"):
+        m.main()
+
+
+def test_replay_weekly_stock_selection_history_rejects_null_manifest_models(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import zinfra.utils.offline_mode as offline_mode
+    import zservices.preflight.coverage_readiness.index_service as coverage_readiness_service
+
+    monkeypatch.chdir(tmp_path)
+    manifest_path = tmp_path / "candidate_manifest.json"
+    manifest_path.write_text(
+        json.dumps({"version_id": "selector_candidate_v1", "models": None}),
+        encoding="utf-8",
+    )
+    snapshot_root = tmp_path / "research_snapshots"
+    monkeypatch.setattr(offline_mode, "enforce_offline_env", lambda **_: nullcontext())
+    monkeypatch.setattr(
+        coverage_readiness_service,
+        "ensure_coverage_readiness",
+        lambda **_: ["2026-03-06"],
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "replay_weekly_stock_selection_history.py",
+            "--start-day",
+            "2026-03-06",
+            "--end-day",
+            "2026-03-06",
+            "--selector-manifest-path",
+            str(manifest_path),
+            "--snapshot-out-dir",
+            str(snapshot_root),
+        ],
+    )
+
+    with pytest.raises(SystemExit, match="research_selector_manifest_model_paths_missing"):
         m.main()

@@ -68,6 +68,7 @@ def test_training_direct_consumers_stay_explicitly_allowlisted() -> None:
         ("tools/run_rl_manual_compat_training.py", "zservices.training.training_activity_runtime"),
         ("tools/run_rl_training_from_schedule.py", "zservices.training.rl_training_runtime"),
         ("tools/run_rl_training_from_schedule.py", "zservices.training.rl_training_runtime_data"),
+        ("tools/run_rl_training_from_schedule.py", "zservices.training.rl_training_runtime_eval_flow_helpers"),
         ("tools/run_rl_training_from_schedule.py", "zservices.training.rl_training_runtime_observation"),
         ("tools/run_rl_training_from_schedule.py", "zservices.training.rl_training_runtime_schedule"),
         ("tools/run_rl_training_from_schedule.py", "zservices.training.training_activity_runtime"),
@@ -75,6 +76,7 @@ def test_training_direct_consumers_stay_explicitly_allowlisted() -> None:
         ("tools/show_rl_training_progress.py", "zservices.training.training_activity_runtime"),
         ("tools/stock_selector_quality_repair_flow_helpers.py", "zservices.training.lgbm_training_runtime"),
         ("tools/stock_selector_quality_repair_flow_helpers.py", "zservices.training.stock_selection_quality_service"),
+        ("tools/stock_selector_quality_repair_paired_scope_helpers.py", "zservices.training.lgbm_training_runtime_ranker_config"),
         ("tools/train_stock_selection_lgbm_ranker_ssot_p0.py", "zservices.training.lgbm_training_runtime"),
         ("tools/write_rl_training_handoff.py", "zservices.training.rl_training_runtime_schedule"),
         ("zui/services/rl_training_data_service.py", "zservices.training.training_activity_runtime"),
@@ -96,9 +98,7 @@ def test_jobs_direct_consumers_stay_explicitly_allowlisted() -> None:
         ("tools/run_research_iofast_runner.py", "zservices.jobs.data_update_scheduler.research_iofast_runner"),
         ("tools/run_distribution_t_track_adjustment_once.py", "zservices.jobs.data_update_scheduler.task_defs"),
         ("tools/run_trader_plan_export_once.py", "zservices.jobs.data_update_scheduler"),
-        ("tools/run_weekend_offline_eval_once.py", "zservices.jobs.data_update_scheduler"),
         ("tools/submit_offline_compare_request_common.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
-        ("tools/submit_team_gate_long_window_compare_request.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
         ("tools/submit_trading_policy_tuning_batch_request.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
         ("zui/services/data_management_operations.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
         ("zui/services/data_management_operations.py", "zservices.jobs.task_queue_manager"),
@@ -128,6 +128,7 @@ def test_training_runtime_external_consumers_stay_explicitly_allowlisted() -> No
         ("zservices/preflight/style_fit_shadow_report_service.py", "zservices.training.style_fit_shadow_training_service"),
         ("zservices/trading/trading_plan_generation_service.py", "zservices.training.rl_serving_runtime"),
         ("zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py", "zservices.training.rl_serving_runtime"),
+        ("zservices/trading/stock_selection_snapshot_replay_service.py", "zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service"),
     }
 
     found = _collect_imports(

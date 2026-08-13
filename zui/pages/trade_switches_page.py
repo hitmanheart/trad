@@ -295,11 +295,11 @@ def _humanize_team_scope(scope: object) -> str:
 
 def _humanize_weights_source_mode(mode: object) -> str:
     mapping = {
-        "offline_eval_applied": "离线评估权重已接入",
-        "market_env_policy": "旧 MarketEnv 权重策略（已退役）",
-        "static": "固定权重",
-        "fallback": "回退权重",
-        "default": "默认权重",
+        "offline_eval_applied": "历史字段（当前固定四席等权）",
+        "market_env_policy": "历史字段（当前不参与资金）",
+        "static": "正式四席等权",
+        "fallback": "历史字段（当前固定四席等权）",
+        "default": "正式四席等权",
     }
     text = str(mode or "").strip()
     return mapping.get(text, text or "-")
@@ -329,7 +329,7 @@ def _build_runtime_fact_rows(
             "状态": "已退役",
             "关键日期/窗口": "-",
             "生成时间": "-",
-            "人话说明": "producer 已删除；Team Gate 权重只读取 fair25d offline_eval/arbitration weights。",
+            "人话说明": "producer 已删除；正式 Team Gate 固定四席等权，不读取研究 fair25d 改写资金。",
             "SSOT": "无当前 SSOT",
         }
     )
@@ -428,7 +428,7 @@ def _build_default_plan_readable_snapshot(
         {
             "项目": "Trader 权重",
             "当前事实": weights_text,
-            "人话说明": "各 Trader 在正式团队计划信号融合中的相对权重；当前权重先由离线评估表现生成，再做平滑和单次变化上限约束。",
+            "人话说明": "各 Trader 在正式团队计划信号融合中的固定席位预算；正式链四席各占 25%，研究 fair25d 只用于独立能力读板。",
         },
         {
             "项目": "Trade Gate",
@@ -436,21 +436,6 @@ def _build_default_plan_readable_snapshot(
             "人话说明": f"交易执行前的门禁状态；原始字段：{trade_gate.get('status') or trade_gate.get('decision') or '-'}。",
         },
     ]
-    market_env_bias = _dict_or_empty(team_gate.get("market_env_bias"))
-    if market_env_bias:
-        mode = str(market_env_bias.get("mode") or "-")
-        status = str(market_env_bias.get("status") or "-")
-        reason = str(market_env_bias.get("reason") or market_env_bias.get("apply_candidate_reason") or "-")
-        summary_rows.append(
-            {
-                "项目": "MarketEnv 是否改权重",
-                "当前事实": f"{_humanize_market_env_mode(mode)}；{_humanize_runtime_status(status)}",
-                "人话说明": (
-                    "MarketEnv 权重策略当前正式默认 no-op；"
-                    f"原始字段：mode={mode or '-'}，status={status or '-'}；本次原因：{reason}。"
-                ),
-            }
-        )
 
     order_rows: JsonRows = []
     name_map = stock_name_map if isinstance(stock_name_map, dict) else {}
@@ -478,7 +463,6 @@ def _build_default_plan_readable_snapshot(
                 "scope",
                 "weights_source_mode",
                 "weights_by_trader",
-                "market_env_bias",
             ]
             if k in team_gate
         },
@@ -507,7 +491,8 @@ class TradeSwitchesPage(ZBasePage):
     def render_content(self) -> None:
         st.info("这是只读页面：展示真实 SSOT 配置与运行落盘事实，避免靠人记开关；这里只展示当前固定策略状态，不是人工日常切换入口。")
         st.info(
-            "当前固定路线：Team Gate 权重按 fair25d/offline_eval，MarketEnv 权重策略默认 no-op；"
+            "当前固定路线：Team Gate 正式资金固定四席各 25%，fair25d/offline_eval 仅作研究表现和执行归因；"
+            "MarketEnv 不改变正式资金权重；"
             "`enable_local_market_data_preflight=True` 仍是生产固定护栏。"
         )
 
@@ -533,11 +518,11 @@ class TradeSwitchesPage(ZBasePage):
         off: JsonDict | None = None
         off_path = ""
         try:
-            from zservices.trading.trading_plan_generation_service import (
-                resolve_current_research_fair25d_evidence,
+            from zui.services.trading_plan_operations import (
+                resolve_current_fair25d_evidence,
             )
 
-            source = resolve_current_research_fair25d_evidence(
+            source = resolve_current_fair25d_evidence(
                 as_of_date=date.today().isoformat(),
                 trader_types=["stable", "trend", "opportunistic", "explorer"],
                 evaluation_target_source="policy_raw_seat_local",

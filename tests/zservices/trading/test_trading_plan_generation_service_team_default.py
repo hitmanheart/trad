@@ -51,7 +51,6 @@ def test_load_team_phase25_verify_summary_handles_missing_reports(tmp_path: Path
     from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_team_signals as mod
 
     cfg = TradingPlanGenerationConfig(
-        enable_offline_eval_weights=True,
         offline_eval_report_path=str(tmp_path / "runtime_data/trading_plan_offline_eval_last.json"),
         offline_eval_horizon=60,
     )
@@ -217,7 +216,6 @@ def test_load_team_phase25_verify_summary_combines_shadow_offline_and_promotion(
     )
 
     cfg = TradingPlanGenerationConfig(
-        enable_offline_eval_weights=True,
         offline_eval_report_path=str(offline_eval_path),
         offline_eval_horizon=60,
     )
@@ -549,7 +547,7 @@ def test_build_team_signals_surfaces_rl_serving_diagnostics(monkeypatch: pytest.
     monkeypatch.setattr(svc, "build_trader_signals_from_stock_selection_snapshot", _fake_build)
     monkeypatch.setattr(
         svc,
-        "load_trader_weights_from_offline_eval",
+        "build_fixed_equal_seat_weights",
         lambda **kwargs: ({"stable": 1.0, "trend": 1.0}, {"mode": "equal_weight"}),
     )
     monkeypatch.setattr(
@@ -662,7 +660,7 @@ def test_team_fusion_keeps_rank_based_effective_score_out_of_behavior_inputs(
     monkeypatch.setattr(svc, "build_trader_signals_from_stock_selection_snapshot", _fake_build)
     monkeypatch.setattr(
         svc,
-        "load_trader_weights_from_offline_eval",
+        "build_fixed_equal_seat_weights",
         lambda **kwargs: ({"stable": 1.0, "trend": 1.0}, {"mode": "equal_weight"}),
     )
     monkeypatch.setattr(svc, "redistribute_target_positions", _capture_redistribute)
@@ -739,7 +737,7 @@ def test_team_weights_keep_all_snapshot_seats_when_one_seat_has_no_signals(
 
     monkeypatch.setattr(svc, "get_unified_data_manager", lambda: object())
     monkeypatch.setattr(svc, "build_trader_signals_from_stock_selection_snapshot", _fake_build)
-    monkeypatch.setattr(svc, "load_trader_weights_from_offline_eval", _capture_weights)
+    monkeypatch.setattr(svc, "build_fixed_equal_seat_weights", _capture_weights)
     monkeypatch.setattr(
         svc,
         "redistribute_target_positions",
@@ -847,13 +845,14 @@ def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
     monkeypatch.setattr(tpg, "try_load_local_ohlcv", lambda **kwargs: df)
     monkeypatch.setattr(
         tpg,
-        "load_trader_weights_from_offline_eval",
+        "build_fixed_equal_seat_weights",
         lambda **kwargs: (
             {"stable": 0.5, "trend": 0.5},
             {
-                "mode": "equal_weight",
-                "reason": "offline_eval_missing",
+                "mode": "production_equal_seat",
+                "reason": "fixed_equal_seat_budget",
                 "weights": {"stable": 0.5, "trend": 0.5},
+                "production_budget_version": "production_equal_seat_budget_v1",
             },
         ),
     )
@@ -997,7 +996,6 @@ def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
     }
 
     cfg = TradingPlanGenerationConfig(
-        enable_offline_eval_weights=True,
         offline_eval_report_path=str(tmp_path / "offline_eval_missing.json"),
         offline_eval_horizon=60,
         enable_local_market_data_preflight=False,
@@ -1026,7 +1024,7 @@ def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
     assert isinstance(trade_gate, dict)
     assert trade_gate.get("gate_version_id") == "gate_v0"
 
-    assert (diag.get("arbitration_weights") or {}).get("reason") == "offline_eval_missing"
+    assert (diag.get("arbitration_weights") or {}).get("reason") == "fixed_equal_seat_budget"
     tg = diag.get("team_gate") or {}
     assert tg.get("scope") == "default_team_only"
     assert isinstance(tg.get("weights_by_trader"), dict)

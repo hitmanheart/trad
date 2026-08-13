@@ -8,7 +8,6 @@
 
 - 已完成低风险入口收口：
   - `scheduler_preflight_guard`：已下沉为 canonical 子域，顶层保留兼容入口；
-  - `helper_only`：`team_gate_long_window_compare_summary_helpers.py` 已下沉到 `zservices/trading/team_gate_long_window_compare_summary/index_service.py`，旧文件在确认 runtime 零消费者后删除，并由 AST 测试禁止回流；
   - `candidate_generation_config_registry.py`：已下沉到 `zservices/trading/candidate_generation_config/index_service.py`，旧文件在迁完 scheduler 消费者后删除，并由 AST 测试禁止回流。
 - 已完成低风险行为修正：
   - `candidate_generation_governance_service.py`：空 history 时返回显式 `HOLD / insufficient_samples`，不再把样本不足变成隐式异常。
@@ -59,14 +58,6 @@
   - 消费者单一，当前仅被 `zservices/jobs/data_update_scheduler/runner.py` 使用；
   - 适合优先作为低风险 canonical 入口收口试点。
 
-### helper_only
-
-- `zservices/trading/team_gate_long_window_compare_summary/index_service.py`
-- 归类原因：
-  - 该 canonical 入口只做 compare summary helper / dataclass / diff build；
-  - 不直接承担正式交易编排；
-  - 旧顶层 shim 已删除，后续新增消费者应直接接 canonical 入口。
-
 ### high_risk_do_not_touch
 
 - `zservices/preflight/formal_evidence_summary_service.py`
@@ -85,7 +76,5 @@
    - 单消费者；
    - fail-fast guard 语义稳定；
    - 可用 canonical 子目录 + 顶层 shim 模式表达边界。
-2. `helper_only` 已完成：
-   - `team_gate_long_window_compare_summary_helpers.py` 已删除，canonical 入口为 `team_gate_long_window_compare_summary/index_service.py`。
-3. `daily_brief_readout` 只优先看 helper，不碰主装配器。
-4. `formal_summary_aggregation` 与 `candidate_generation_boundary` 先维持只读盘点，默认不自动深入。
+2. `daily_brief_readout` 只优先看 helper，不碰主装配器。
+3. `formal_summary_aggregation` 与 `candidate_generation_boundary` 先维持只读盘点，默认不自动深入。

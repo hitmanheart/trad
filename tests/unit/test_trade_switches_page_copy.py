@@ -47,6 +47,14 @@ def test_market_env_weight_policy_mode_is_not_shown_as_formal_switch() -> None:
     assert all(r.switch_id != "trading_plan_generation.market_env_weight_policy_max_window_end_lag_days" for r in rows)
 
 
+def test_page_header_states_fixed_equal_seat_funding() -> None:
+    source = Path("zui/pages/trade_switches_page.py").read_text(encoding="utf-8")
+
+    assert "Team Gate 正式资金固定四席各 25%" in source
+    assert "fair25d/offline_eval 仅作研究表现和执行归因" in source
+    assert "Team Gate 权重按 fair25d/offline_eval" not in source
+
+
 def test_local_market_preflight_copy_marks_fixed_production_guardrail() -> None:
     rows = _build_switch_rows(raw_cfg={})
     target = next(r for r in rows if r.switch_id == "trading_plan_generation.enable_local_market_data_preflight")
@@ -77,12 +85,12 @@ def test_default_plan_readable_snapshot_uses_chinese_rows_and_order_preview() ->
             "diagnostics": {
                 "team_gate": {
                     "scope": "default_team",
-                    "weights_source_mode": "offline_eval_applied",
-                    "weights_by_trader": {"stable": 0.6, "trend": 0.4},
-                    "market_env_bias": {
-                        "mode": "shadow",
-                        "status": "skipped",
-                        "reason": "market_env_low_confidence_noop",
+                    "weights_source_mode": "production_equal_seat",
+                    "weights_by_trader": {
+                        "stable": 0.25,
+                        "trend": 0.25,
+                        "opportunistic": 0.25,
+                        "explorer": 0.25,
                     },
                 }
             },
@@ -97,17 +105,14 @@ def test_default_plan_readable_snapshot_uses_chinese_rows_and_order_preview() ->
     assert "正式团队计划日期" in _require_text(next(row for row in summary if row["项目"] == "计划日期")["人话说明"])
     assert next(row for row in summary if row["项目"] == "正式状态")["当前事实"] == "recovered_after_failed_daily_workflow"
     assert next(row for row in summary if row["项目"] == "计划状态")["当前事实"] == "没有新的交易信号"
-    assert next(row for row in summary if row["项目"] == "Trader 权重")["当前事实"] == "stable=60.0%；trend=40.0%"
-    assert next(row for row in summary if row["项目"] == "权重来源模式")["当前事实"] == "离线评估权重已接入"
-    assert "原始字段：offline_eval_applied" in _require_text(
+    assert "stable=25.0%" in next(row for row in summary if row["项目"] == "Trader 权重")["当前事实"]
+    assert next(row for row in summary if row["项目"] == "权重来源模式")["当前事实"] == "production_equal_seat"
+    assert "原始字段：production_equal_seat" in _require_text(
         next(row for row in summary if row["项目"] == "权重来源模式")["人话说明"]
     )
     assert next(row for row in summary if row["项目"] == "Team Gate 作用范围")["当前事实"] == "默认团队计划"
     assert next(row for row in summary if row["项目"] == "Trade Gate")["当前事实"] == "通过"
-    market_env_row = next(row for row in summary if row["项目"] == "MarketEnv 是否改权重")
-    assert market_env_row["当前事实"] == "只记诊断，不改计划；已跳过"
-    assert "mode=shadow" in _require_text(market_env_row["人话说明"])
-    assert "market_env_low_confidence_noop" in _require_text(market_env_row["人话说明"])
+    assert all(row["项目"] != "MarketEnv 是否改权重" for row in summary)
     order_rows = _require_object_rows(out["order_rows"])
     assert order_rows[0]["股票代码"] == "000001.SZ"
     assert order_rows[0]["股票名称"] == "平安银行"

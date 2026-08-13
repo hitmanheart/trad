@@ -4,8 +4,8 @@ Guarantees:
 - Missing local index data must not crash plan generation; diagnostics must stay observable.
   If runtime MarketEnv facts cache is available, `diagnostics.market_env` may still be `success`;
   otherwise it should degrade to `skipped/index_data_missing`.
-- Missing offline evaluation SSOT must not change semantics; it must be observable as
-  `diagnostics.arbitration_weights.reason == "offline_eval_missing"`.
+- Missing offline evaluation SSOT must not change production funding semantics;
+  Team Gate remains fixed equal-seat without a fallback branch.
 """
 
 from __future__ import annotations
@@ -159,7 +159,6 @@ def test_missing_index_data_records_market_env_skipped(tmp_path, monkeypatch) ->
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
     cfg = m.TradingPlanGenerationConfig(
-        enable_offline_eval_weights=False,
         candidate_ohlcv_lookback_days=30,
         enable_local_market_data_preflight=False,
     )
@@ -200,7 +199,7 @@ def test_missing_index_data_records_market_env_skipped(tmp_path, monkeypatch) ->
         assert str(ms.get("reason") or "") == "index_data_missing"
 
 
-def test_missing_offline_eval_report_is_observable(tmp_path, monkeypatch) -> None:
+def test_missing_offline_eval_report_does_not_change_fixed_equal_seat_budget(tmp_path, monkeypatch) -> None:
     import zinfra.persistence.unified_data_manager as udm
     from zservices.trading import trading_plan_generation_service as m
 
@@ -217,7 +216,6 @@ def test_missing_offline_eval_report_is_observable(tmp_path, monkeypatch) -> Non
 
     missing_report = tmp_path / "offline_eval_missing.json"
     cfg = m.TradingPlanGenerationConfig(
-        enable_offline_eval_weights=True,
         offline_eval_report_path=str(missing_report),
         offline_eval_horizon=60,
         candidate_ohlcv_lookback_days=30,
@@ -241,16 +239,13 @@ def test_missing_offline_eval_report_is_observable(tmp_path, monkeypatch) -> Non
     payload = json.loads(canonical.read_text(encoding="utf-8"))
     diag = payload.get("diagnostics") or {}
     aw = diag.get("arbitration_weights") or {}
-    assert aw.get("enabled") is True
-    assert str(aw.get("reason") or "") == "offline_eval_missing"
-    assert str(aw.get("mode") or "") == "equal_weight_fallback"
+    assert str(aw.get("reason") or "") == "fixed_equal_seat_budget"
+    assert str(aw.get("mode") or "") == "production_equal_seat"
     assert aw.get("weights") == {
         "stable": 0.25,
         "trend": 0.25,
         "opportunistic": 0.25,
         "explorer": 0.25,
     }
-    fallback = aw.get("fallback") or {}
-    assert fallback.get("applied") is True
-    assert fallback.get("type") == "equal_weight"
+    assert "fallback" not in aw
     assert str(diag.get("reason") or "") != "arbitration_weights_blocked"

@@ -47,7 +47,6 @@
   - **对外只有一个评估入口语义**：调用方只面向 `UnifiedTrainingEvaluator.evaluate(EvaluationRequest)` + 契约字段
   - **内部可多实现，但不允许多口径**：Backtest/SSOT/增强评估都必须回填到同一份 EvaluationResult 指标结构
   - **SSOT evaluator 不允许"默认假装可用"**：未注入就 fail-fast（当前实现已满足）
-  - Team Gate 长窗 `final_summary.json` 当前也应沿同一正式指标口径理解：除 `total_return / max_drawdown / trade_count` 外，自 `2026-04-07` 起还会补 `net_total_return_after_cost / sharpe_ratio / turnover / fees_total / slippage_cost_abs / avg_invested_ratio / avg_sum_target_position`；其中 `net_total_return_after_cost` 直接复用当前纸面回放成本模型下的费后收益，禁止另起一套"手工费后收益"算法。
 
 - 常见混淆（必须避免）
   - `share/contracts/unified_evaluator_schema.py::EvaluationConfig` **不是**对外业务契约（历史/示例 schema），不要在业务/证据模块中使用。
@@ -144,8 +143,8 @@
       - 任何要表达“按当前正式主链公平 compare / confirm”的回放，显式写 `alignment_mode=formal-current`
     - 只有显式要求 `alignment_mode=formal-current` 时，`historical_artifacts_only` 才会被拦下；人话：普通历史证据回放默认可以直接读，但如果你说"我要按当前正式主链对齐重放"，那就必须改走 current-formal 的重建模式。
     - `rebuild_missing_artifacts` 也只允许复用正式计划生成主链补缺口。
-    - `rebuild_all_with_current_incumbents` 的研究/runtime 证据必须写在回放自己的隔离 `runtime_data/` 下；历史日生成计划时，不得读取正式全局 `runtime_data/trading_plan_offline_eval_last.json` 或 `runtime_data/trading_plan_arbitration_weights_last.json` 来给历史 Team Gate 调权。
-    - 若 `offline_eval` 或 `arbitration_weights` 的 `window_end` 晚于当前回放 `as_of_date`，必须视为"未来证据"，直接失效，不得按 `staleness=0` 继续使用。
+    - `rebuild_all_with_current_incumbents` 的研究/runtime 证据必须写在回放自己的隔离 `runtime_data/` 下；历史日生成计划固定按隔离账户四席等权，不读取正式全局 runtime 证据改变 Team Gate 资金。
+    - offline-eval 的 `window_end` 晚于当前回放 `as_of_date` 时必须视为未来证据并拒绝，不得按 `staleness=0` 使用。
   - 固定模式说明（很重要）：
     - `historical_artifacts_only`：只读取历史真实计划证据；如果区间内缺计划，直接报错，不偷偷补。
     - `rebuild_missing_artifacts`：仍以历史计划为主，只对缺口日期用正式计划主链补齐。
@@ -178,25 +177,6 @@
     - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_production_aligned_replay.py --start-date 2026-03-31 --end-date 2026-04-03 --trader-types default,stable,trend,opportunistic,explorer --replay-mode historical_artifacts_only --window-sampling latest_only --dry-run"`
   - 推荐命令（用当前正式主链重建整段历史）：
     - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_production_aligned_replay.py --start-date 2026-03-01 --end-date 2026-03-31 --trader-types default,stable,trend,opportunistic,explorer --replay-mode rebuild_all_with_current_incumbents --window-sampling latest_only"`
-
-- **Team Gate 长窗 compare**
-  - 入口：
-    - 请求提交：`tools/submit_team_gate_long_window_compare_request.py`
-    - 服务实现：`zservices/trading/team_gate_long_window_compare_service.py`
-    - 详细读法：`docs/howto/team_gate_replay.md`
-  - 适用场景：
-    - 复核 Team Gate / fair25d 当前团队权重链路、席位/风险行为是否有可回放证据；
-    - 评估当前团队协调是否真的传导到订单；
-    - MarketEnv policy `off|shadow|apply` 对照子链已退役，不再作为该入口的默认研究目标。
-  - 关键边界：
-    - 只写 sandbox，不覆盖正式 `reports/trader_plans/`、官方 `runtime_data/accounting/*` 或正式 offline_eval latest；
-    - 不替代正式赚钱证据、生产对齐回放、晋级门禁或跨层归因；
-    - 长跑/重研究默认走 `scheduler_iofast` 提交/执行环境，正式 request 仍由 scheduler 统一收件。
-  - 固定读法：
-    - 先看 `final_summary.json::results.summary_headline / decision / next_focus`；
-    - 再看 `results.order_sensitivity`：若 `weights_changed_but_orders_identical` 或 `conclusion=not_trade_sensitive`，说明权重变化没有进入订单，本轮不能证明团队调权有真钱价值；
-    - 只有 `order_sensitivity` 显示订单有合理变化后，才继续看收益、回撤、换手、费用和平均仓位。
-  - 人话：这是 Team Gate 的长期研究能力，不是一次性脚本；但它先证明"调权真的改变买卖"，再讨论"改变后是否更赚钱"。
 
 - **本地学习意图影子 vs formal 归因（研究专用）**
   - 入口：
@@ -442,7 +422,6 @@
     - `runtime_data/profit_path_diagnostics_last.json`
     - `runtime_data/profit_path_diagnostics_scene_last/official_offline_eval_latest.json`
     - `runtime_data/profit_path_diagnostics_scene_last/production_aligned_replay.json`
-    - `runtime_data/profit_path_diagnostics_scene_last/team_gate_long_window_compare.json`
     - `runtime_data/profit_path_diagnostics_history/*.json`
     - `tools/diagnostics/build_profit_path_diagnostics.py`
     - Web 页面：`诊断 -> 赚钱诊断`
@@ -666,7 +645,7 @@
   - 该诊断不是成交校准：日线 OHLCV 只能说明订单相对日线流动性的量级，不能证明真实成交偏差、盘口深度或冲击成本；5/10 bps 是压力情景，不得作为已校准滑点接入正式 offline_eval。
   - `zcore.execution.realistic_slippage_model.VolumeBasedSlippageModel` 是遗留名称的可选 PaperTrading 订单名义金额平方根压力模型：实现不读取 `market_data` 的成交量或成交额，不能称为成交量/流动性滑点模型，也不是当前正式 offline_eval 的成本实现。不得用它的名称或参数宣称已完成成交量校准。
   - "off vs shadow/apply"的对照应从 SSOT 报告读取，而不是手工截图/口头结论
-  - team gate 的 diagnostics：resolved current formal team plan 的 `diagnostics.team_gate`（常见文件名固定优先读 `trading_plan_final.json`；历史目录若仍看到 `default`，只表示已退役历史物理文件事实，见 `docs/howto/team_gate_replay.md`）
+  - team gate 的 diagnostics：resolved current formal team plan 的 `diagnostics.team_gate`（current 只读 `trading_plan_final.json`；历史目录若仍看到 `default`，只表示已退役历史物理文件事实，不是可恢复入口）
   - 当前冠军赚钱结论只认同源 fair25d report 的 `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，再配合 `execution_diagnostics.cost.turnover` 读代价；缺值允许透传为 `None`，禁止在证据/UI 层自己再算一份。
   - 同 universe `equal_weight` 默认不再自动生成；需要诊断时必须人工显式启用，产物中的 `baselines.equal_weight.diagnostic_only=true` 不得读成资金权重主证据。
   - `weekly_s1_s3_readonly_probe` 已降级为临时诊断：默认继续看 `trading_plan_brief_last.json` 的 `market_breadth_crosscheck / stable_env_shadow_summary`；只有排查"brief 已新但 weekly 仍旧"时才使用该探针。禁止把它当成正式 weekly 刷新、review_case_pack 上游、UI 长期入口、调参、仓位或模型接线证据。

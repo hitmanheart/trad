@@ -12,8 +12,10 @@ from typing import SupportsFloat, SupportsIndex
 
 import pandas as pd
 
-from zservices.accounting.account_ledger import AccountLedger
-from zservices.accounting.account_snapshot_service import get_account_snapshot_service
+from zui.services.trading_plan_operations import (
+    load_formal_account_events,
+    validate_formal_account_snapshot,
+)
 from zui.services.trading_plan_read_model import (
     FORMAL_BASELINE_PLAN_FILE,
     FORMAL_FINAL_PLAN_FILE,
@@ -96,10 +98,9 @@ def _load_validated_formal_snapshot() -> tuple[JsonDict, str]:
         return snap, f"account_snapshot_status_not_ok:{snapshot_status}"
     as_of_date = str(snap.get("as_of_date") or "").strip()
     try:
-        failure = get_account_snapshot_service().validate_snapshot_provenance(
+        failure = validate_formal_account_snapshot(
             snapshot=snap,
             as_of_date=as_of_date,
-            require_provenance=True,
         )
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
         return snap, f"account_snapshot_validation_unavailable:{type(exc).__name__}"
@@ -815,7 +816,7 @@ def _load_current_epoch_formal_fills_readout() -> JsonDict:
         }
     rows: JsonRows = []
     try:
-        events = AccountLedger().load_events()
+        events = load_formal_account_events()
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
         return {
             "status": "error",

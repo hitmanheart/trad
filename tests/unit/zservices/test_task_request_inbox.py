@@ -988,62 +988,6 @@ def test_task_request_inbox_trader_plan_export_idempotent_when_all_plans_exist(t
     assert resolved.get('already_satisfied_reason') == 'plans_exist'
 
 
-def test_task_request_inbox_accepts_team_gate_long_window_compare(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.chdir(tmp_path)
-
-    paths = TaskRequestPaths(base_dir=Path('runtime_data') / 'task_requests')
-
-    req = submit_task_request(
-        request_type='team_gate_long_window_compare',
-        payload={
-            'sandbox_root': 'temp/team_gate_compare/run1',
-            'months': 18,
-            'end_date': '2026-03-06',
-            'update_every_trading_days': 5,
-            'warmup_trading_days': 60,
-            'trader_types': ['stable', 'trend'],
-            'mode': 'decision_fast',
-            'resume': True,
-            'reuse_existing_artifacts': True,
-            'stop_after_stage': 'generate_per_trader_plans',
-            'request_purpose': 'opportunistic_held_add_c2',
-            'request_preset': 'opportunistic_held_add_c2',
-        },
-        source='test',
-        paths=paths,
-    )
-
-    scheduler = _FakeScheduler()
-    summary = process_task_request_inbox(scheduler=scheduler, paths=paths, max_per_tick=10, dedupe_ttl_seconds=0)
-
-    assert summary['accepted'] == 1
-    assert len(scheduler.created) == 1
-
-    task_type, priority, md = scheduler.created[0]
-    assert task_type == DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE
-    assert priority == TaskPriority.LOW
-    assert md.get('sandbox_root') == 'temp/team_gate_compare/run1'
-    assert md.get('months') == 18
-    assert md.get('end_date') == '2026-03-06'
-    assert md.get('update_every_trading_days') == 5
-    assert md.get('warmup_trading_days') == 60
-    assert md.get('trader_types') == ['stable', 'trend']
-    assert md.get('mode') == 'decision_fast'
-    assert md.get('resume') is True
-    assert md.get('reuse_existing_artifacts') is True
-    assert md.get('stop_after_stage') == 'generate_per_trader_plans'
-    assert md.get('request_purpose') == 'opportunistic_held_add_c2'
-    assert md.get('request_preset') == 'opportunistic_held_add_c2'
-    assert md.get('execution_lane') == 'research_iofast'
-    assert md.get('preferred_container') == 'scheduler_iofast'
-    assert md.get('resource_class') == 'heavy_research'
-
-    receipt = try_read_task_request_receipt(request_id=str(req.get('request_id') or ''), paths=paths)
-    assert receipt and receipt.get('status') == 'accepted'
-    assert receipt.get('created_task_ids') == ['task_1']
-
-
-
 def test_task_request_inbox_accepts_position_sizing_mode_offline_compare(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 

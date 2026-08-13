@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from threading import Lock
 from typing import Protocol, TypedDict, runtime_checkable
 
-import psutil  # type: ignore[import-untyped]  # Runtime dependency has no installed type stub.
+import psutil
 
 from trad_data.cache_decorators import (
     cache_exception_handler,

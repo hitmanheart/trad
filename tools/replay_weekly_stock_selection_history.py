@@ -143,13 +143,8 @@ def main() -> int:
         candidate_generation_config_override = dict(candidate_payload)
     raw_candidate_limits = str(args.max_candidates_by_trader_json or "").strip()
     if raw_candidate_limits:
-        if (
-            snapshot_out_dir == Path("runtime_data/stock_selection_history")
-            or str(args.alignment_mode) != "research-compare"
-        ):
-            raise SystemExit(
-                "research_candidate_limits_require_research_compare_and_isolated_snapshot_out_dir"
-            )
+        if snapshot_out_dir == Path("runtime_data/stock_selection_history") or str(args.alignment_mode) != "research-compare":
+            raise SystemExit("research_candidate_limits_require_research_compare_and_isolated_snapshot_out_dir")
         try:
             parsed_candidate_limits = json.loads(raw_candidate_limits)
         except json.JSONDecodeError as exc:
@@ -177,11 +172,9 @@ def main() -> int:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise SystemExit(f"research_selector_manifest_unreadable:{exc}") from exc
-        models = manifest.get("models") if isinstance(manifest, dict) else []
-        paths = {
-            str(row.get("trader_type")): str(row.get("model_path"))
-            for row in models if isinstance(row, dict) and row.get("trader_type") and row.get("model_path")
-        }
+        raw_models = manifest.get("models") if isinstance(manifest, dict) else None
+        models = raw_models if isinstance(raw_models, list) else []
+        paths = {str(row.get("trader_type")): str(row.get("model_path")) for row in models if isinstance(row, dict) and row.get("trader_type") and row.get("model_path")}
         missing_trader_paths = sorted(set(trader_types).difference(paths))
         missing_model_files = sorted(path for path in paths.values() if not Path(path).is_file())
         if not paths or missing_trader_paths or missing_model_files:
@@ -193,7 +186,7 @@ def main() -> int:
 
     # --- Snapshot replay (offline) ---
     from zservices.data.unified_symbol_service import get_unified_symbol_service
-    from zservices.trading.team_gate_long_window_compare_service import _replay_stock_selection_history_for_days
+    from zservices.trading.stock_selection_snapshot_replay_service import _replay_stock_selection_history_for_days
 
     res: dict[str, Any] = _replay_stock_selection_history_for_days(
         trading_days=list(picked),

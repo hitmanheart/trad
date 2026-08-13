@@ -989,11 +989,11 @@ class SystemOverviewPage(ZBasePage):
         tp_eval: JsonDict = {}
         fair25d_source_path = ""
         try:
-            from zservices.trading.trading_plan_generation_service import (
-                resolve_current_research_fair25d_evidence,
+            from zui.services.trading_plan_operations import (
+                resolve_current_fair25d_evidence,
             )
 
-            fair25d_source = resolve_current_research_fair25d_evidence(
+            fair25d_source = resolve_current_fair25d_evidence(
                 as_of_date=date.today().isoformat(),
                 trader_types=["stable", "trend", "opportunistic", "explorer"],
                 evaluation_target_source="policy_raw_seat_local",

@@ -61,6 +61,100 @@ def write_valid_account_snapshots(runtime_dir: Path, days: list[str]) -> None:
         path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
+def test_resume_reconstructs_complete_rolling_execution_timeline(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    execution_dates = ["2026-01-06", "2026-01-07"]
+    resume_execution_days = [
+        {
+            "execution_date": execution_date,
+            "execution_semantics": "named_seat_t1_open_paper_venue_v1",
+            "appended_fill_count": 0,
+            "facts_only": True,
+        }
+        for execution_date in execution_dates
+    ]
+
+    monkeypatch.setattr(svc, "prepare_rolling_research_account", lambda **_kwargs: {"status": "ok"})
+    monkeypatch.setattr(svc, "_plan_exists_for_all_traders", lambda **_kwargs: True)
+    monkeypatch.setattr(svc, "build_account_config_from_rolling_snapshot", lambda **_kwargs: {})
+    monkeypatch.setattr(svc, "_write_runtime_state", lambda _payload: None)
+
+    out = svc._rebuild_all_plans_with_current_incumbents(
+        plan_root=tmp_path / "plans",
+        snapshot_root=tmp_path / "snapshots",
+        account_snapshot_root=None,
+        trading_days=["2026-01-05", "2026-01-06", "2026-01-07"],
+        trader_types=["default", "stable", "trend", "opportunistic", "explorer"],
+        use_resume=True,
+        started_monotonic=0.0,
+        runtime_state={},
+        rolling_research_seed_account_root=tmp_path / "seed_account",
+        evaluation_seat_allocation_mode="equal_seat",
+        evaluation_target_source="policy_raw_seat_local",
+        resume_execution_days=resume_execution_days,
+    )
+
+    rolling_account = _require_json_dict(out["rolling_research_account"])
+    assert execution_dates == ["2026-01-06", "2026-01-07"]
+    assert rolling_account["execution_day_count"] == 2
+    execution_days = rolling_account["execution_days"]
+    assert isinstance(execution_days, list)
+    assert [
+        _require_json_dict(item)["execution_date"]
+        for item in execution_days
+    ] == execution_dates
+
+
+def test_load_resume_execution_days_preserves_zero_fill_days(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    history_dir = tmp_path / "history"
+    history_dir.mkdir()
+    account_root = tmp_path / "plans" / "research_accounting"
+    snapshot_history = account_root / "account_snapshot_history"
+    snapshot_history.mkdir(parents=True)
+    expected_days = ["2026-01-06", "2026-01-07"]
+    for day in expected_days:
+        (snapshot_history / f"{day}_account_snapshot.json").write_text("{}", encoding="utf-8")
+    execution_days = [
+        {"execution_date": day, "appended_fill_count": 0, "facts_only": True}
+        for day in expected_days
+    ]
+    (history_dir / "complete.json").write_text(
+        json.dumps(
+            {
+                "request_fingerprint": "same-fingerprint",
+                "results": {
+                    "backfill": {
+                        "rolling_research_account": {
+                            "status": "ok",
+                            "account_snapshot_root": str(account_root),
+                            "execution_day_count": 2,
+                            "execution_days": execution_days,
+                        }
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    restored = svc._load_resume_execution_days(
+        request_fingerprint="same-fingerprint",
+        history_dir=history_dir,
+        expected_execution_days=expected_days,
+        expected_account_root=account_root,
+    )
+
+    assert restored == execution_days
+
+
 def test_build_policy_raw_signals_uses_pre_budget_seat_target() -> None:
     from zservices.trading import production_aligned_replay_service as svc
 
@@ -1051,18 +1145,10 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     cfg = generate_calls[0]["config"]
     assert cfg is not None
     assert int(cfg.offline_eval_horizon) == 25
-    assert float(cfg.offline_eval_weight_ema_alpha) == 1.0
-    assert float(cfg.offline_eval_weight_max_delta_per_update) == 1.0
     assert str(cfg.offline_eval_report_path).endswith("runtime_data/trading_plan_offline_eval_last.json")
     assert str(cfg.offline_eval_report_path).startswith(effective_plan_root)
-    assert str(cfg.arbitration_weights_last_path_override).endswith(
-        "runtime_data/trading_plan_arbitration_weights_last.json"
-    )
-    assert str(cfg.arbitration_weights_last_path_override).startswith(effective_plan_root)
-    assert str(cfg.arbitration_weights_history_dir_override).endswith(
-        "runtime_data/trading_plan_arbitration_weights_history"
-    )
-    assert str(cfg.arbitration_weights_history_dir_override).startswith(effective_plan_root)
+    assert not hasattr(cfg, "arbitration_weights_last_path_override")
+    assert not hasattr(cfg, "arbitration_weights_history_dir_override")
     assert len(eval_calls) == 1
     assert eval_calls[0]["plan_root"] == effective_plan_root
     assert backfill["offline_eval_horizon_override"] == 25
@@ -1630,8 +1716,8 @@ def test_production_aligned_replay_rebuild_all_freezes_arbitration_weight_smooth
     assert report["status"] == "ok"
     cfg = generate_calls[0]["config"]
     assert cfg is not None
-    assert float(cfg.offline_eval_weight_ema_alpha) == 1.0
-    assert float(cfg.offline_eval_weight_max_delta_per_update) == 1.0
+    assert not hasattr(cfg, "offline_eval_weight_ema_alpha")
+    assert not hasattr(cfg, "offline_eval_weight_max_delta_per_update")
 
 
 def test_production_aligned_replay_rebuild_all_rejects_formal_generated_plan_root() -> None:

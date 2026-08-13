@@ -62,10 +62,6 @@ def test_default_schedule_config_day_of_week_semantics() -> None:
         2026, 1, 18, 3, 40, 0, tzinfo=tz
     )
 
-    assert _next_fire_time(DEFAULT_SCHEDULE_CONFIG['trading_plan_offline_eval'], base_fri) == datetime(
-        2026, 1, 18, 4, 10, 0, tzinfo=tz
-    )
-
     assert _next_fire_time(DEFAULT_SCHEDULE_CONFIG['trade_gate_offline_compare'], base_fri) == datetime(
         2026, 2, 1, 4, 30, 0, tzinfo=tz
     )

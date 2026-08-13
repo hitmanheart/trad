@@ -1020,6 +1020,12 @@ def test_evaluate_registry_write_gate_does_not_require_formal_profitability_for_
                 "status": "ready",
                 "winner": "challenger",
                 "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+                "rolling_research_account_evidence": {
+                    "status": "ok",
+                    "semantics_version": "account_epoch_events_continuous_t1_v1",
+                    "effective_execution_day_count": 25,
+                    "continuity_contract_digest": "continuous-account-contract-v1",
+                },
             },
         },
         runtime_metadata={"training_release_lane": "formal_challenger"},
@@ -1055,6 +1061,12 @@ def test_evaluate_registry_write_gate_allows_formal_challenger_with_paired_forma
                 "status": "ready",
                 "winner": "challenger",
                 "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+                "rolling_research_account_evidence": {
+                    "status": "ok",
+                    "semantics_version": "account_epoch_events_continuous_t1_v1",
+                    "effective_execution_day_count": 25,
+                    "continuity_contract_digest": "continuous-account-contract-v1",
+                },
             },
             "effective_25d_evidence_status": "ok",
             "formal_reference_eval": {

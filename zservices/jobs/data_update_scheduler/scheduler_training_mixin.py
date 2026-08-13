@@ -182,14 +182,6 @@ class DataUpdateSchedulerTrainingMixin:
 
         return _impl(self, task=task, trace_id=trace_id)
 
-    def _execute_team_gate_long_window_compare(self, task: DataUpdateTask, trace_id: str) -> bool:
-        """Thin wrapper: implementation moved to scheduler_training_mixin_modules/scheduler_training_mixin_team_gate_long_window_compare.py (avoid drift)."""
-        from .scheduler_training_mixin_modules.scheduler_training_mixin_team_gate_long_window_compare import (
-            _execute_team_gate_long_window_compare as _impl,
-        )
-
-        return _impl(self, task=task, trace_id=trace_id)
-
     def _execute_position_sizing_mode_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool:
         """Thin wrapper: implementation moved to scheduler_training_mixin_modules/scheduler_training_mixin_position_sizing_mode_offline_compare.py (avoid drift)."""
         from .scheduler_training_mixin_modules.scheduler_training_mixin_position_sizing_mode_offline_compare import (
@@ -246,7 +238,7 @@ class DataUpdateSchedulerTrainingMixin:
 
         return _impl(task_metadata=task_metadata)
 
-    def _maybe_force_regenerate_for_required_weight_evidence(
+    def _maybe_force_regenerate_for_required_research_evidence(
         self,
         *,
         precheck: dict[str, object],
@@ -256,7 +248,7 @@ class DataUpdateSchedulerTrainingMixin:
     ) -> tuple[dict[str, object], dict[str, object] | None]:
         """Thin wrapper for offline-eval helper tests."""
         from .scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
-            _maybe_force_regenerate_for_required_weight_evidence as _impl,
+            _maybe_force_regenerate_for_required_research_evidence as _impl,
         )
 
         return _impl(
@@ -264,26 +256,6 @@ class DataUpdateSchedulerTrainingMixin:
             offline_eval_last_path=offline_eval_last_path,
             trader_types=trader_types,
             horizons=horizons,
-        )
-
-    def _refresh_arbitration_weights_after_offline_eval(
-        self,
-        *,
-        task: DataUpdateTask,
-        report: dict[str, object],
-        trace_id: str,
-        trader_types: list[str],
-    ) -> dict[str, object]:
-        """Thin wrapper for offline-eval helper tests."""
-        from .scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
-            _refresh_arbitration_weights_after_offline_eval as _impl,
-        )
-
-        return _impl(
-            task=task,
-            report=report,
-            trace_id=trace_id,
-            trader_types=trader_types,
         )
 
     def _build_fair25d_baseline_refresh_plan(self, *, task: DataUpdateTask) -> dict[str, object]:

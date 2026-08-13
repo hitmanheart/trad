@@ -140,7 +140,7 @@
 | 展示适配 | `zui/services/shared_resources.py:115 CatalogUIDataService` | UI shared resources -> catalog 读模型 | 展示候选；保持只读。 |
 | P11 已收口 | `zui/services/shared_resources.py` | UI shared resources -> Catalog/Gap/default download | 只取组合根 provider；不得创建第二实例。 |
 | 展示适配 | `zui/services/unified_status_query_service.py:531 UnifiedStatusQueryService` | UI 查询 -> 状态展示 | 展示候选；保持只读。 |
-| 受控 selector 内部缓存 | `strategies/stock_selector.py:179 LocalDailyBasicFundamentalService` | StockSelector -> 本地 daily_basic 只读快照 | selector-owned 缓存，不是跨调用方应用 singleton；保留显式构造。真正待迁移项是同一 selector 的 `IMarketEnvJudge` locator：正式 scheduler 已可传入，但 Team Gate 长窗 compare 尚无显式来源，待该 shadow context 补齐后再删除 locator。 |
+| 受控 selector 内部缓存 | `strategies/stock_selector.py:179 LocalDailyBasicFundamentalService` | StockSelector -> 本地 daily_basic 只读快照 | selector-owned 缓存，不是跨调用方应用 singleton；保留显式构造。 |
 | 受控诊断 | `zcore/introspection/system_introspector.py:28 UnifiedDataAccessService` | SystemIntrospector -> 诊断输出 | 诊断工具私有对象；退出条件是 introspector 接收 provider。 |
 | A 已收口 | `zcore/rules/governance/service_base.py:123 _NullAuditService` | 显式未注入降级 -> 治理基类 | 非应用服务；保留明确 warning，禁止 locator 回退。 |
 | P6 默认路径已收口 | `zservices/accounting/*` | 默认账户 SSOT -> 统一 snapshot facade | 组合根只持有唯一 snapshot reducer singleton；带显式隔离账户根的调用保持 transient，禁止新增第二 reducer 或独立 seat ledger 主链。 |
@@ -162,7 +162,7 @@
 | P6 默认路径已收口 | `zservices/jobs/data_update_scheduler/scheduler_trader_plan_export.py` | scheduler -> 交易计划导出 | 默认账户快照复用组合根 facade；显式路径保持隔离 transient。 |
 | 受控短生命周期 | `zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_trading_plan_offline_eval.py:1695 EvolutionMonitorService` | offline eval -> 监控诊断 | 单次离线评估；退出条件是显式 factory。 |
 | P7 已收口 | `zservices/trading/calendar_service.py` | calendar facade -> 28 个跨域消费者 | 组合根 singleton；模块级缓存不再拥有实例。 |
-| 已收口短生命周期 | `zservices/trading/team_gate_long_window_compare_service.py` | long-window compare -> 比较输出 | 公开入口显式接收 provider；默认仅委托组合根已配置 facade，CLI 先完整装配；不在领域内构造服务。 |
+| 已收口短生命周期 | `zservices/trading/stock_selection_snapshot_replay_service.py` | PIT 选股快照重放 -> 隔离 snapshot 根 | 公开入口显式接收 provider；复用组合根与正式 selector 契约，不编排 Team Gate 或资金行为。 |
 | 展示适配 | `zservices/visualization/visualization_manager.py:314 VisualizationService` | manager -> 展示 | presentation 私有缓存；退出条件为 factory 注入。 |
 | 展示适配 | `zservices/visualization/visualization_service.py:703 VisualizationService` | visualization facade -> 展示 | presentation 兼容面；已受 factory 约束。 |
 

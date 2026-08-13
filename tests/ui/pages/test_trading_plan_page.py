@@ -40,8 +40,8 @@ from zui.pages.trading_plan_page import (
     _load_account_snapshot_summary_readout,
     _load_current_holdings_readout,
     _load_current_rl_champion_promotion_times,
+    _load_current_team_gate_snapshot,
     _load_fair25d_performance_from_report,
-    _load_latest_arbitration_weight_snapshot,
     _resolve_account_reset_epoch,
     _resolve_next_trading_day_for_display,
     _sort_rows_by_trader_type,
@@ -533,8 +533,8 @@ def test_build_executable_order_summary_rows_excludes_signal_only_candidates() -
     assert "target_position" not in keyed["300274.SZ"]
 
 
-def test_build_team_gate_weight_strategy_readout_exposes_equal_weight_fallback() -> None:
-    with patch("zui.pages.trading_plan_page._load_latest_arbitration_weight_snapshot", return_value={}):
+def test_build_team_gate_weight_strategy_readout_exposes_fixed_equal_seat() -> None:
+    with patch("zui.pages.trading_plan_page._load_current_team_gate_snapshot", return_value={}):
         out = _build_team_gate_weight_strategy_readout(
             {
                 "diagnostics": {
@@ -545,19 +545,15 @@ def test_build_team_gate_weight_strategy_readout_exposes_equal_weight_fallback()
                             "opportunistic": 0.25,
                             "explorer": 0.25,
                         },
-                        "weights_source_mode": "equal_weight_fallback",
+                        "weights_source_mode": "production_equal_seat",
                     },
-                    "arbitration_weights": {
-                        "reason": "offline_eval_quality_insufficient",
-                        "fallback": {"applied": True, "type": "equal_weight"},
-                    },
+                    "arbitration_weights": {"reason": "fixed_equal_seat_budget"},
                 }
             }
         )
 
     assert out["available"] is True
-    assert out["mode_label"] == "等权兜底"
-    assert out["reason_label"] == "近期离线评估证据不足，暂不直接更新权重"
+    assert out["mode_label"] == "正式四席等权"
     assert out["regularized"] is False
     assert out["original_top"] == ""
     rows = {str(row["Trader"]): row for row in _json_rows(out, "rows")}
@@ -567,7 +563,7 @@ def test_build_team_gate_weight_strategy_readout_exposes_equal_weight_fallback()
     assert rows["探索席位"]["权重"] == "25.0%"
 
 
-def test_build_team_gate_weight_strategy_readout_flags_stale_plan_weights() -> None:
+def test_build_team_gate_weight_strategy_readout_flags_retired_plan_weight_semantics() -> None:
     latest_snapshot = {
         "weights": {
             "stable": 0.2472307356,
@@ -586,7 +582,7 @@ def test_build_team_gate_weight_strategy_readout_flags_stale_plan_weights() -> N
         "evidence_source": "research_current_incumbents_fair25d",
     }
 
-    with patch("zui.pages.trading_plan_page._load_latest_arbitration_weight_snapshot", return_value=latest_snapshot):
+    with patch("zui.pages.trading_plan_page._load_current_team_gate_snapshot", return_value=latest_snapshot):
         out = _build_team_gate_weight_strategy_readout(
             {
                 "plan_metadata": {"generated_at": "2026-07-07T06:36:21+00:00"},
@@ -606,10 +602,10 @@ def test_build_team_gate_weight_strategy_readout_flags_stale_plan_weights() -> N
         )
 
     assert out["available"] is True
-    assert out["is_stale_or_mismatch"] is True
+    assert out["uses_retired_weight_semantics"] is True
     assert out["plan_generated_at"] == "2026-07-07T06:36:21+00:00"
     plan_rows = {str(row["Trader"]): row for row in _json_rows(out, "plan_rows")}
-    latest_rows = {str(row["Trader"]): row for row in _json_rows(out, "latest_rows")}
+    latest_rows = {str(row["Trader"]): row for row in _json_rows(out, "research_rows")}
     assert plan_rows["稳健席位"]["权重"] == "86.0%"
     assert latest_rows["稳健席位"]["权重"] == "24.7%"
     latest = _json_object(out, "latest")
@@ -617,7 +613,7 @@ def test_build_team_gate_weight_strategy_readout_flags_stale_plan_weights() -> N
 
 
 def test_build_team_gate_weight_strategy_readout_uses_top_level_generated_at() -> None:
-    with patch("zui.pages.trading_plan_page._load_latest_arbitration_weight_snapshot", return_value={}):
+    with patch("zui.pages.trading_plan_page._load_current_team_gate_snapshot", return_value={}):
         out = _build_team_gate_weight_strategy_readout(
             {
                 "generated_at": "2026-07-07T06:36:21+00:00",
@@ -639,7 +635,7 @@ def test_build_team_gate_weight_strategy_readout_uses_top_level_generated_at() -
     assert out["plan_generated_at"] == "2026-07-07T06:36:21+00:00"
 
 
-def test_load_latest_arbitration_weight_snapshot_adds_fair25d_performance(
+def test_load_current_team_gate_snapshot_adds_fair25d_performance(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
@@ -739,7 +735,7 @@ def test_load_latest_arbitration_weight_snapshot_adds_fair25d_performance(
         "zui.pages.trading_plan_page._load_current_champion_fair25d_performance",
         return_value=current_champion_fair25d,
     ) as fair25d_loader:
-        out = _load_latest_arbitration_weight_snapshot()
+        out = _load_current_team_gate_snapshot()
 
     fair25d_loader.assert_called_once_with(as_of_date="")
 
@@ -756,7 +752,7 @@ def test_load_latest_arbitration_weight_snapshot_adds_fair25d_performance(
     assert set(_json_object(out, "weights").values()) == {0.25}
 
 
-def test_load_latest_arbitration_weight_snapshot_keeps_full_columns_when_current_fair25d_is_rejected(
+def test_load_current_team_gate_snapshot_keeps_full_columns_when_current_fair25d_is_rejected(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
@@ -771,7 +767,7 @@ def test_load_latest_arbitration_weight_snapshot_keeps_full_columns_when_current
         "zui.pages.trading_plan_page._load_current_champion_fair25d_performance",
         return_value=rejected,
     ):
-        out = _load_latest_arbitration_weight_snapshot()
+        out = _load_current_team_gate_snapshot()
 
     rows = _json_rows(out, "rows")
     assert len(rows) == 4
@@ -868,11 +864,11 @@ def test_trading_plan_page_renders_team_gate_weight_strategy_under_orders() -> N
 
     with (
         patch("zui.pages.trading_plan_page.st") as mock_st,
-        patch("zui.pages.trading_plan_page._load_latest_arbitration_weight_snapshot", return_value={}),
+        patch("zui.pages.trading_plan_page._load_current_team_gate_snapshot", return_value={}),
     ):
         page._render_team_gate_weight_strategy(full_plan)
 
-    assert any("当前权重策略" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
+    assert any("正式席位资金与研究表现" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
     mock_st.dataframe.assert_called_once()
     rows = mock_st.dataframe.call_args.args[0]
     assert [row["Trader"] for row in rows] == ["稳健席位", "趋势席位", "机会席位", "探索席位"]
@@ -924,14 +920,13 @@ def test_trading_plan_page_renders_latest_fair25d_evidence_status_without_fixed_
 
     with (
         patch("zui.pages.trading_plan_page.st") as mock_st,
-        patch("zui.pages.trading_plan_page._load_latest_arbitration_weight_snapshot", return_value=latest_snapshot),
+        patch("zui.pages.trading_plan_page._load_current_team_gate_snapshot", return_value=latest_snapshot),
     ):
         page._render_team_gate_weight_strategy(full_plan)
 
     assert any("最新公平窗口25d" in str(call.args[0]) for call in mock_st.caption.call_args_list)
     assert any("来源：研究链" in str(call.args[0]) for call in mock_st.caption.call_args_list)
-    assert mock_st.warning.call_count == 0
-    assert any("系统又刷新了最新的 Trader 权重证据" in str(call.args[0]) for call in mock_st.info.call_args_list)
+    assert any("已退役的非等权字段" in str(call.args[0]) for call in mock_st.warning.call_args_list)
     assert not any("本计划内嵌权重与最新 SSOT 不一致" in str(call.args[0]) for call in mock_st.info.call_args_list)
     assert not any("训练提醒" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
     assert mock_st.dataframe.call_count == 1

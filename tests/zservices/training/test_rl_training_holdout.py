@@ -188,7 +188,7 @@ def test_holdout_split_recorded_in_manifest(tmp_path: Path, monkeypatch) -> None
             "stage2_timesteps": 32,
             "eval_episodes": 2,
             "window_size": 20,
-            "initial_balance": 10_000.0,
+            "initial_balance": 50_000.0,
             "seed": 42,
             "disable_incumbent_resolution": True,
             "registry_write_enabled": False,

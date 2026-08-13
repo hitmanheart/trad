@@ -149,9 +149,6 @@ class SchedulerTaskRegistry:
         handlers[DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE] = self._make_business_handler(
             self._host_business_executor("_execute_trade_gate_offline_compare")
         )
-        handlers[DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE] = self._make_business_handler(
-            self._host_business_executor("_execute_team_gate_long_window_compare")
-        )
         handlers[DataUpdateTaskType.POSITION_SIZING_MODE_OFFLINE_COMPARE] = self._make_business_handler(
             self._host_business_executor("_execute_position_sizing_mode_offline_compare")
         )

@@ -5,7 +5,7 @@
 
 设计原则：
 - 只影响 paper（通过 runtime_data/paper_active/ 生效），不改写 git 跟踪的生产配置；
-- 必须 evidence 驱动：输入来自本地 SSOT（默认 runtime_data/paper_trading_last.json）；
+- 必须 evidence 驱动：输入来自 paper 研究域监控事实（默认 runtime_data/paper_trading_last.json），不是正式账户 SSOT；
 - 必须可审计/可回滚：输出 last + history，并记录输入 run_id/窗口；
 - 训练/评估缺数据时不“失败污染”：返回 skipped + 记录告警原因（由上游调度器消费）。
 """

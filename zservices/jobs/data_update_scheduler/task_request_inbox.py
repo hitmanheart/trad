@@ -75,7 +75,6 @@ _ALLOWED_REQUEST_TYPES: set[str] = {
     "trader_plan_export",
     "trading_plan_fair25d_baseline_refresh",
     "trade_gate_offline_compare",
-    "team_gate_long_window_compare",
     "position_sizing_mode_offline_compare",
     "max_position_size_offline_compare",
     "exit_policy_offline_compare",
@@ -1158,45 +1157,6 @@ def process_task_request_inbox(
                         DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE,
                         priority=TaskPriority.LOW,
                         metadata=md4,
-                    )
-                )
-
-            elif rtype == "team_gate_long_window_compare":
-                team_gate_metadata: JsonDict = {
-                    **RESEARCH_IOFAST_TASK_METADATA,
-                    "sandbox_root": str(payload.get("sandbox_root") or "temp/team_gate_apply_18m"),
-                    "months": _int_or_default(payload.get("months"), 18),
-                    "update_every_trading_days": _int_or_default(payload.get("update_every_trading_days"), 5),
-                    "warmup_trading_days": _int_or_default(payload.get("warmup_trading_days"), 60),
-                    "mode": str(payload.get("mode") or "full_research").strip() or "full_research",
-                    "resume": bool(payload.get("resume", False)),
-                    "reuse_existing_artifacts": bool(payload.get("reuse_existing_artifacts", False)),
-                    "request_id": rid,
-                    "request_source": str(norm.get("source") or ""),
-                }
-                request_purpose = str(payload.get("request_purpose") or "").strip()
-                request_preset = str(payload.get("request_preset") or "").strip()
-                if request_purpose:
-                    team_gate_metadata["request_purpose"] = request_purpose
-                if request_preset:
-                    team_gate_metadata["request_preset"] = request_preset
-                end_date = payload.get("end_date")
-                if end_date is not None and str(end_date).strip():
-                    team_gate_metadata["end_date"] = str(end_date).strip()
-                start_date = payload.get("start_date")
-                if start_date is not None and str(start_date).strip():
-                    team_gate_metadata["start_date"] = str(start_date).strip()
-                stop_after_stage = payload.get("stop_after_stage")
-                if stop_after_stage is not None and str(stop_after_stage).strip():
-                    team_gate_metadata["stop_after_stage"] = str(stop_after_stage).strip()
-                trader_types = payload.get("trader_types")
-                if isinstance(trader_types, list) and trader_types:
-                    team_gate_metadata["trader_types"] = [str(x) for x in trader_types if str(x).strip()]
-                created_task_ids.append(
-                    scheduler.create_task(
-                        DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE,
-                        priority=TaskPriority.LOW,
-                        metadata=team_gate_metadata,
                     )
                 )
 
