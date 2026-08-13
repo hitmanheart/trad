@@ -29,6 +29,7 @@ class _SchedulerLogger(Protocol):
 
 class _TradingAccountResetScheduler(Protocol):
     logger: _SchedulerLogger
+    running_tasks: dict[str, DataUpdateTask]
 
     def execute_trader_plan_export(self, task: DataUpdateTask, trace_id: str) -> bool: ...
 
@@ -129,6 +130,15 @@ def execute_trading_account_reset(
 ) -> bool:
     logger = scheduler.logger
     try:
+        other_running = sorted(
+            str(task_id)
+            for task_id in getattr(scheduler, "running_tasks", {})
+            if str(task_id) != str(task.task_id)
+        )
+        if other_running:
+            raise RuntimeError(
+                "trading_account_reset_blocked_by_other_running_tasks:" + ",".join(other_running)
+            )
         from zservices.accounting.trading_account_reset_service import (
             execute_trading_account_reset as _execute_reset,
         )

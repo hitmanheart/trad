@@ -2081,6 +2081,22 @@ class TradingPlanPage(ZBasePage):
             epoch_initial = _float_or_none(epoch.get("initial_capital")) or 100000.0
             reset_password_secret = _read_trading_account_reset_password()
 
+            # 旧 scheduler 发布副本或过期心跳时禁止提交高危重置，避免请求落入迁移前逻辑。
+            try:
+                from zui.services.system_tools_data_service import get_background_services_status
+
+                scheduler_status: JsonDict = next(
+                    (
+                        row
+                        for row in get_background_services_status()
+                        if str(row.get("service_id") or "") == "scheduler"
+                    ),
+                    {},
+                )
+            except TRADING_PLAN_UI_RECOVERABLE_EXCEPTIONS as exc:
+                scheduler_status = {"status": "error", "error_message": str(exc)}
+            scheduler_ready = str(scheduler_status.get("status") or "") == "running"
+
             st.info("这里管理的是正式模拟账户。日常正式回放只继承这份正式账户状态，不接受研究用临时账户快照。")
             st.caption("如果只是做研究/沙盒/生产对齐回放，请走独立研究入口；不要用这里给正式链临时换钱包。")
 
@@ -2124,6 +2140,11 @@ class TradingPlanPage(ZBasePage):
             )
             if not reset_password_secret:
                 st.error(f"未配置 `{_RESET_PASSWORD_ENV}`，已禁用完整重置。请在项目 `.env` 中添加该变量；本地开发环境会从 `.env` 读取。")
+            if not scheduler_ready:
+                st.error(
+                    "scheduler 未处于可写状态，已禁用完整重置："
+                    f"{scheduler_status.get('error_message') or scheduler_status.get('status') or 'unknown'}。"
+                )
             confirm_ok = str(confirm_text or "").strip() == _RESET_CONFIRM_TEXT
             password_ok = bool(reset_password_secret) and hmac.compare_digest(
                 str(reset_password_input or "").strip(),
@@ -2132,7 +2153,7 @@ class TradingPlanPage(ZBasePage):
             do_reset = st.button(
                 "🧹 自动归档后提交正式账户重置",
                 use_container_width=True,
-                disabled=not (confirm_ok and password_ok),
+                disabled=not (confirm_ok and password_ok and scheduler_ready),
                 help="必须先输入固定确认词和正确口令；scheduler 会先归档旧账户，再执行重置。",
             )
 

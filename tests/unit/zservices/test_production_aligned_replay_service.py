@@ -2016,6 +2016,14 @@ def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
         first_day="2026-01-05",
     )
     assert resumed["resumed"] is True
+    seed_snapshot = json.loads(
+        (rolling_root / "account_snapshot_history" / "2026-01-05_account_snapshot.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    epoch = json.loads((rolling_root / "account_epoch.json").read_text(encoding="utf-8"))
+    assert seed_snapshot["epoch_id"] == "research_formal_current_20260105"
+    assert seed_snapshot["epoch_id"] == epoch["epoch_id"]
     plan_day_root = tmp_path / "plans" / "2026-01-05"
     plan_day_root.mkdir(parents=True, exist_ok=True)
     plan_day_root.joinpath("trading_plan_stable.json").write_text(
@@ -2054,9 +2062,21 @@ def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
     assert account_config["account_recovery_evidence_history_dir"] == str(
         rolling_root / "account_snapshot_history"
     ).replace("\\", "/")
+    assert account_config["source"] == f"ssot({rolling_root.as_posix()})"
     positions = _require_json_dict(account_config["positions"])
     assert float(_require_json_dict(positions["000001.SZ"])["shares"]) == 1000.0
-    stable_position = _require_json_dict(_require_json_dict(account_config["seats"])["stable"])["positions"]["000001.SZ"]
+    stable_seat = _require_json_dict(_require_json_dict(account_config["seats"])["stable"])
+    assert float(stable_seat["deployable_cash"]) == pytest.approx(38996.4797)
+    assert float(stable_seat["reserved_cash"]) == 0.0
+    persisted_next_snapshot = json.loads(
+        (rolling_root / "account_snapshot_history" / "2026-01-06_account_snapshot.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    persisted_stable_seat = _require_json_dict(persisted_next_snapshot["seats"]["stable"])
+    assert float(persisted_stable_seat["deployable_cash"]) == pytest.approx(38996.4797)
+    assert float(persisted_stable_seat["reserved_cash"]) == 0.0
+    stable_position = stable_seat["positions"]["000001.SZ"]
     assert float(stable_position["shares_total"]) == 1000.0
     assert float(stable_position["sellable_shares"]) == 0.0
     assert float(stable_position["locked_shares_today"]) == 1000.0

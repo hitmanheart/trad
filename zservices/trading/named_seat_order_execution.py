@@ -1,7 +1,7 @@
 """
 文件路径：zservices/trading/named_seat_order_execution.py
 文件名：named_seat_order_execution.py
-文件职责：以正式 PaperTradingVenue 统一执行研究链 named-seat canonical orders，并返回可复放成交事实。
+文件职责：正式/研究共用 named-seat 撮合适配器；调用方决定账本边界，并返回可复放成交事实。
 """
 
 from __future__ import annotations

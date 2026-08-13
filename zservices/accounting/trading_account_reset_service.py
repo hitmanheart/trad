@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from collections.abc import Mapping
@@ -77,6 +78,38 @@ def _copy_to_archive(src: Path, archive_root: Path) -> JsonDict | None:
     }
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _verify_core_archive_copy(*, source: Path, archive_path: Path) -> list[JsonDict]:
+    """在删除正式账本前校验核心文件的字节大小和 SHA256；目录不做全量哈希。"""
+    if source != Path("runtime_data/accounting"):
+        return []
+    verified: list[JsonDict] = []
+    for name in ("account_epoch.json", "account_events.jsonl", "account_snapshot_last.json"):
+        source_file = source / name
+        if not source_file.exists():
+            continue
+        archive_file = archive_path / name
+        if not archive_file.is_file():
+            raise RuntimeError(f"reset_archive_core_copy_missing:{source_file.as_posix()}")
+        source_size = source_file.stat().st_size
+        archive_size = archive_file.stat().st_size
+        source_sha = _sha256_file(source_file)
+        archive_sha = _sha256_file(archive_file)
+        if source_size != archive_size or source_sha != archive_sha:
+            raise RuntimeError(f"reset_archive_core_copy_mismatch:{source_file.as_posix()}")
+        verified.append(
+            {"source": source_file.as_posix(), "size": source_size, "sha256": source_sha, "verified": True}
+        )
+    return verified
+
+
 def _remove_path(src: Path) -> None:
     if not src.exists():
         return
@@ -120,6 +153,12 @@ def _archive_targets(
             processed.append(target)
             if item is None:
                 continue
+            verifications = _verify_core_archive_copy(
+                source=target,
+                archive_path=archive_root / target.as_posix(),
+            )
+            if verifications:
+                item["core_verifications"] = verifications
             archived.append(item)
             _remove_path(target)
             removed.append(target.as_posix())

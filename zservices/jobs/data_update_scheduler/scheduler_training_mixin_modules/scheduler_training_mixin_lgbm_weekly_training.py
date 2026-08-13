@@ -610,6 +610,26 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
         pm = get_path_manager()
         runtime_dir = pm.get_runtime_dir()
         model_dir = pm.get_model_dir()
+        explicit_oos_evidence_path = str(
+            task.metadata.get("prequential_oos_evidence_path") or ""
+        ).strip()
+        explicit_oos_evidence: JsonDict = {}
+        if explicit_oos_evidence_path:
+            explicit_oos_evidence = _load_reusable_prequential_oos_evidence(
+                runtime_dir=runtime_dir,
+                raw_path=explicit_oos_evidence_path,
+            )
+            if not explicit_oos_evidence:
+                reason = "explicit_prequential_oos_evidence_invalid"
+                task.error_message = reason
+                task.metadata["lgbm_weekly_training"] = {
+                    "success": False,
+                    "status": "blocked_before_oos",
+                    "reason": reason,
+                    "prequential_oos_evidence_path": explicit_oos_evidence_path,
+                }
+                task.max_retries = 0
+                return False
         _start_ymd, end_ymd, _selected_days = _resolve_latest_snapshot_window(
             lookback_trading_days=_int_metadata_or_default(
                 task.metadata.get("lookback_trading_days"), 1
@@ -700,10 +720,7 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
                     runtime_dir=runtime_dir,
                     registry_current=_as_dict(current_registry),
                 )
-                prequential_oos_evidence = _load_reusable_prequential_oos_evidence(
-                    runtime_dir=runtime_dir,
-                    raw_path=task.metadata.get("prequential_oos_evidence_path"),
-                )
+                prequential_oos_evidence = dict(explicit_oos_evidence)
                 if prequential_oos_evidence and str(
                     prequential_oos_evidence.get("maturity_partitioning") or ""
                 ) != "per_trader_v1":

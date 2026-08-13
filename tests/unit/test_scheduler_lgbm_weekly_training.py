@@ -733,6 +733,77 @@ def test_reused_recipe_delta_receipt_drives_the_same_deployment_recipe(
     }
 
 
+def test_explicit_invalid_oos_receipt_fails_closed_before_training(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    evidence_path = (
+        tmp_path
+        / "runtime_data"
+        / "stock_selector_prequential_oos"
+        / "invalid_delta"
+        / "prequential_oos_evidence.json"
+    )
+    evidence_path.parent.mkdir(parents=True, exist_ok=True)
+    evidence_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "stock_selector_prequential_oos_v4_trader_horizon_topk20",
+                "promotion_topk": 20,
+                "status": "passed",
+                "scope": "selector_raw_posterior_only",
+                "comparison_mode": "recipe_delta_paired_v1",
+                "fold_count": 4,
+                "promotion_eligible_traders": ["trend"],
+                "candidate_recipe": {
+                    "train_window_months": 6,
+                    "val_window_months": 1,
+                    "test_window_months": 1,
+                    "sample_time_decay_half_life_days": 42,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    module_path = (
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules."
+        "scheduler_training_mixin_lgbm_weekly_training"
+    )
+    monkeypatch.setattr(f"{module_path}.get_path_manager", lambda: _PathManagerStub(tmp_path))
+    monkeypatch.setattr(
+        "zservices.training.lgbm_training_runtime._train_lgbm_ranker_models_from_ssot_daily_snapshots",
+        lambda **kwargs: pytest.fail("deployment training must not run for invalid explicit OOS evidence"),
+    )
+    monkeypatch.setattr(
+        "zservices.trading.stock_selector_auto_promotion_service.auto_promote_stock_selector_manifest",
+        lambda **kwargs: pytest.fail("auto-promotion must not run for invalid explicit OOS evidence"),
+    )
+    task = DataUpdateTask(
+        task_id="task-invalid-explicit-oos",
+        task_type=DataUpdateTaskType.LGBM_WEEKLY_TRAINING,
+        priority=TaskPriority.NORMAL,
+        max_retries=3,
+        metadata={
+            "prequential_oos_evidence_path": (
+                "stock_selector_prequential_oos/invalid_delta/prequential_oos_evidence.json"
+            )
+        },
+    )
+
+    assert _Host()._execute_lgbm_weekly_training(task, "trace-invalid-explicit-oos") is False
+    assert task.error_message == "explicit_prequential_oos_evidence_invalid"
+    assert task.max_retries == 0
+    training_meta = _require_json_dict(task.metadata["lgbm_weekly_training"])
+    assert training_meta == {
+        "success": False,
+        "status": "blocked_before_oos",
+        "reason": "explicit_prequential_oos_evidence_invalid",
+        "prequential_oos_evidence_path": (
+            "stock_selector_prequential_oos/invalid_delta/prequential_oos_evidence.json"
+        ),
+    }
+
+
 def test_execute_lgbm_weekly_training_promotes_only_final_successful_traders(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

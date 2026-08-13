@@ -98,6 +98,15 @@ def test_execute_trading_account_reset_archives_and_seeds_clean_account(
     assert manifest["postcheck"]["seat_summary"]["seat_count"] == 4
     assert sum(manifest["postcheck"]["seat_summary"]["cash_by_id"].values()) == 100000.0
     assert (archive_root / "reports" / "trader_plans" / "2026-04-16" / "trading_plan_final.json").exists()
+    accounting_archive = next(
+        item for item in manifest["archived"] if item["source"] == "runtime_data/accounting"
+    )
+    core_verifications = accounting_archive["core_verifications"]
+    assert [item["source"] for item in core_verifications] == [
+        "runtime_data/accounting/account_events.jsonl"
+    ]
+    assert core_verifications[0]["verified"] is True
+    assert len(core_verifications[0]["sha256"]) == 64
 
 
 def test_execute_trading_account_reset_keeps_replay_history_dirs_untouched(

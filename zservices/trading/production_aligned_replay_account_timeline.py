@@ -154,10 +154,12 @@ def prepare_rolling_research_account(
     initial_value = _float_or_zero(source_snapshot.get("current_portfolio_value"))
     if initial_cash <= 0.0 or initial_value <= 0.0:
         raise ValueError("rolling_research_account_initial_cash_invalid")
+    epoch_id = f"research_formal_current_{str(first_day).replace('-', '')}"
     if output_root.exists():
         existing_snapshot_path = _snapshot_history_dir(output_root) / f"{first_day}_account_snapshot.json"
         existing_snapshot = _read_json_dict(existing_snapshot_path)
         existing_evidence = _dict_or_empty(existing_snapshot.get("evidence"))
+        existing_epoch = _read_json_dict(output_root / "account_epoch.json")
         expected_seed_path = str(source_path).replace("\\", "/")
         existing_seed_path = str(existing_evidence.get("seed_account_snapshot_path") or "").replace("\\", "/")
         is_matching_seed = (
@@ -167,6 +169,8 @@ def prepare_rolling_research_account(
             and existing_seed_path == expected_seed_path
             and _float_or_zero(existing_snapshot.get("cash")) == initial_cash
             and _float_or_zero(existing_snapshot.get("current_portfolio_value")) == initial_value
+            and str(existing_snapshot.get("epoch_id") or "") == epoch_id
+            and str(existing_epoch.get("epoch_id") or "") == epoch_id
             and bool(_snapshot_seats(existing_snapshot))
         )
         if not is_matching_seed:
@@ -192,6 +196,7 @@ def prepare_rolling_research_account(
     evidence["not_governed_safe"] = True
     seed_snapshot = dict(source_snapshot)
     seed_snapshot["as_of_date"] = str(first_day)
+    seed_snapshot["epoch_id"] = epoch_id
     seed_snapshot["evidence"] = evidence
     seed_snapshot["seats"] = build_replay_account_seats(source_snapshot)
     if not seed_snapshot["seats"]:
@@ -201,14 +206,13 @@ def prepare_rolling_research_account(
         output_root / "account_epoch.json",
         {
             "schema_version": 1,
-            "epoch_id": f"research_formal_current_{str(first_day).replace('-', '')}",
+            "epoch_id": epoch_id,
             "reset_at": f"{first_day}T00:00:00+08:00",
             "initial_capital": float(initial_value),
             "source": "production_aligned_replay.rolling_research_initial_seed_v1",
             "research_only": True,
         },
     )
-    _write_json_atomic(history_dir / f"{first_day}_account_snapshot.json", seed_snapshot)
     return {
         "status": "ok",
         "account_snapshot_root": str(output_root).replace("\\", "/"),
@@ -344,6 +348,25 @@ def append_prior_plan_fills_and_build_next_account_config(
     if not isinstance(account_config, dict):
         raise ValueError("rolling_research_account_next_snapshot_not_ready")
     next_account_config = dict(account_config)
+    next_account_config["seats"] = build_replay_account_seats(account_config)
+    if not next_account_config["seats"]:
+        raise ValueError("rolling_research_account_next_snapshot_seats_missing")
+    next_account_config["source"] = f"ssot({account_root.as_posix()})"
+    account_snapshot = _dict_or_empty(next_account_config.get("account_snapshot"))
+    account_snapshot["source"] = f"ssot({account_root.as_posix()})"
+    next_account_config["account_snapshot"] = account_snapshot
+    # The canonical snapshot service intentionally keeps deployable cash in its
+    # top-level cash maps.  This research lane also needs the enriched per-seat
+    # projection on the persisted rolling snapshot so the next day reads the
+    # same seat-level contract as the current account config.
+    persisted_snapshot_path = _snapshot_history_dir(account_root) / (
+        f"{execution_date}_account_snapshot.json"
+    )
+    persisted_snapshot = _read_json_dict(persisted_snapshot_path)
+    if str(persisted_snapshot.get("status") or "").strip().lower() != "ok":
+        raise ValueError("rolling_research_account_next_snapshot_not_persisted")
+    persisted_snapshot["seats"] = build_replay_account_seats(account_config)
+    _write_json_atomic(persisted_snapshot_path, persisted_snapshot)
     # The snapshot service owns balance/position facts, while this replay lane owns
     # the recovery-history boundary consumed by reentry governance.
     next_account_config["account_recovery_evidence_history_dir"] = str(

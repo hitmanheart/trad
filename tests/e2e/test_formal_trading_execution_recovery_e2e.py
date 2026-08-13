@@ -122,7 +122,9 @@ def test_formal_plan_to_execution_ledger_snapshot_closes_single_day_loop(
     assert first["status"] == "ok"
     assert first["fill_count"] == 1
     assert duplicate["status"] == "ok"
-    assert len(events) == 1
+    # 正式账本同时记录成交事实和单日执行回执；两者均由同一计划哈希幂等约束。
+    assert len(events) == 2
+    assert {str(event.get("type") or "") for event in events} == {"fill", "execution_receipt"}
     payload = events[0]["payload"]
     assert isinstance(payload, dict)
     assert payload["source_scope"] == "official_team_plan"

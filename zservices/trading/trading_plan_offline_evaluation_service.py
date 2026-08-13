@@ -163,7 +163,7 @@ def _try_parse_iso_date(value: object) -> date | None:
 
 
 def _load_account_epoch(*, runtime_root: Path | None = None) -> JsonDict:
-    """Load paper-trading account epoch (reset marker) from local SSOT.
+    """Load the formal account epoch; paper replay only reads its reset boundary.
 
     Schema (schema_version=1):
     {

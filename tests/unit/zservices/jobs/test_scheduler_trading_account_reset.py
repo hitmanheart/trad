@@ -61,6 +61,7 @@ class _Scheduler:
         self.logger = logging.getLogger("test_scheduler_trading_account_reset")
         self.export_tasks: list[DataUpdateTask] = []
         self.allow_export = bool(allow_export)
+        self.running_tasks: dict[str, DataUpdateTask] = {}
 
     def _execute_trader_plan_export(self, task: DataUpdateTask, trace_id: str) -> bool:
         if not self.allow_export:
@@ -70,6 +71,37 @@ class _Scheduler:
 
     def execute_trader_plan_export(self, task: DataUpdateTask, trace_id: str) -> bool:
         return self._execute_trader_plan_export(task, trace_id)
+
+
+def test_reset_is_blocked_while_another_scheduler_task_is_running(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.accounting.trading_account_reset_service as reset_service
+
+    monkeypatch.chdir(tmp_path)
+    called = False
+
+    def _unexpected_reset(**kwargs: object) -> dict[str, object]:
+        nonlocal called
+        called = True
+        return {}
+
+    monkeypatch.setattr(reset_service, "execute_trading_account_reset", _unexpected_reset)
+    scheduler = _Scheduler(allow_export=False)
+    other = DataUpdateTask(task_id="other_running", task_type=DataUpdateTaskType.STOCK_SELECTION)
+    scheduler.running_tasks[other.task_id] = other
+    task = DataUpdateTask(
+        task_id="reset_blocked",
+        task_type=DataUpdateTaskType.TRADING_ACCOUNT_RESET,
+        metadata={"reset_at": "2026-06-10", "initial_capital": 200000.0},
+    )
+
+    ok = execute_trading_account_reset(cast(_TradingAccountResetScheduler, scheduler), task, "trace-blocked")
+
+    assert ok is False
+    assert called is False
+    assert task.error_message == "trading_account_reset_blocked_by_other_running_tasks:other_running"
 
 
 def test_reset_rejects_invalid_initial_capital_before_reset_service(
