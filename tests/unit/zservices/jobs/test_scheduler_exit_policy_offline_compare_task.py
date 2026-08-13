@@ -24,6 +24,7 @@ def test_scheduler_exit_policy_offline_compare_task_writes_metadata(monkeypatch:
 
     def _fake_report(**kwargs: Any) -> dict[str, Any]:
         assert kwargs['window_end'] == '2026-03-06'
+        assert kwargs['offline_eval_history_dir'] == 'runtime_data/research/replay/offline_eval_reports'
         return {
             'status': 'ok',
             'generated_at': '2026-03-10T12:00:00+00:00',
@@ -40,6 +41,7 @@ def test_scheduler_exit_policy_offline_compare_task_writes_metadata(monkeypatch:
         metadata={
             'window_end': '2026-03-06',
             'eval_horizon_trading_days': 60,
+            'offline_eval_history_dir': 'runtime_data/research/replay/offline_eval_reports',
         },
     )
 

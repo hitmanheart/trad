@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 from typing import Any
 
 
@@ -51,6 +52,7 @@ def main() -> int:
     ap.add_argument("--skip-policy-tuning", action="store_true")
     ap.add_argument("--policy-tuning-horizon", type=int, default=60)
     ap.add_argument("--walk-forward-max-files", type=int, default=80)
+    ap.add_argument("--offline-eval-history-dir", default="", help="显式隔离 replay 的 offline_eval_reports 目录")
     args = ap.parse_args()
 
     # 默认"最顺滑"路径：调用 preflight service 生成 weekly_governance_review SSOT，
@@ -67,6 +69,7 @@ def main() -> int:
         rep = generate_weekly_governance_review_report(
             policy_tuning_horizon_trading_days=int(args.policy_tuning_horizon),
             walk_forward_max_files=int(args.walk_forward_max_files),
+            walk_forward_offline_eval_history_dir=str(args.offline_eval_history_dir or "") or None,
             write=True,
         )
         # Keep stdout concise.
@@ -105,7 +108,13 @@ def main() -> int:
             generate_walk_forward_governance_report,
         )
 
-        wf = generate_walk_forward_governance_report(max_files=int(args.walk_forward_max_files), write=True)
+        if not str(args.offline_eval_history_dir or "").strip():
+            raise ValueError("--offline-eval-history-dir is required when walk-forward is enabled")
+        wf = generate_walk_forward_governance_report(
+            offline_eval_history_dir=Path(str(args.offline_eval_history_dir)),
+            max_files=int(args.walk_forward_max_files),
+            write=True,
+        )
         out["results"]["walk_forward_governance_report"] = _short(wf)
 
     if not args.skip_policy_tuning:

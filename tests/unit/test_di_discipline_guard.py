@@ -64,16 +64,16 @@ _EXPECTED_LOCATOR_CALLS: Counter[str] = Counter(
         "zinfra/di/bootstrap.py": 2,
         "zinfra/di/service_bootstrap.py": 1,
         "zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_trading_plan_offline_eval.py": 1,
-        "zservices/training/rl_training_runtime_eval_flow_helpers.py": 1,
+        "zservices/training/rl_training_runtime_eval_flow_helpers.py": 2,
     }
 )
 _EXPECTED_SERVICE_CALL_CATEGORIES: Counter[str] = Counter(
     {
-        "composition_root": 16,
+        "composition_root": 15,
         "factory_internal": 5,
-        "presentation_adapter": 3,
-        "short_lived_candidate": 7,
-        "long_lived_candidate": 9,
+        "presentation_adapter": 2,
+        "short_lived_candidate": 4,
+        "long_lived_candidate": 8,
     }
 )
 _ServiceConstructorKey = tuple[str, str]

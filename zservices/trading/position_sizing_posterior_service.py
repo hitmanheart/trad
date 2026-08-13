@@ -2,7 +2,7 @@
 文件路径：zservices/trading/position_sizing_posterior_service.py
 文件名：position_sizing_posterior_service.py
 文件职责：
-- Phase 1.5：基于离线评估历史（runtime_data/trading_plan_offline_eval_history）生成“仓位后验 SSOT”。
+- Phase 1.5：基于调用方显式传入的隔离 offline-eval history 生成仓位后验研究报告。
   当前默认生产链不再自动启用 Bayes/Kelly 仓位缩放；本服务保留给显式研究/人工复核，
   并提供可审计的数字化证据。
 
@@ -35,7 +35,6 @@ RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "position_sizing_posterior_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "position_sizing_posterior_history"
 
-OFFLINE_EVAL_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
 JsonDict = dict[str, object]
 
 
@@ -150,7 +149,7 @@ def _pick_best_payload_by_mode(
 
 @dataclass(frozen=True)
 class PositionSizingPosteriorInputs:
-    offline_eval_history_dir: str = str(OFFLINE_EVAL_HIST_DIR).replace("\\", "/")
+    offline_eval_history_dir: str
     max_windows: int = 52
     retention_days: int = 400
 
@@ -351,7 +350,12 @@ def generate_position_sizing_posterior_report(
     inputs: PositionSizingPosteriorInputs,
     write: bool = True,
 ) -> JsonDict:
-    hist_dir = Path(str(inputs.offline_eval_history_dir))
+    history_root = str(inputs.offline_eval_history_dir or "").strip()
+    if not history_root:
+        raise ValueError("isolated_offline_eval_history_dir_required")
+    hist_dir = Path(history_root)
+    if hist_dir.as_posix().rstrip("/") == "runtime_data/trading_plan_offline_eval_history":
+        raise ValueError("legacy_global_offline_eval_history_retired")
     files = _list_offline_eval_history_files(hist_dir)
     today = datetime.now(tz=timezone.utc).date()
     keep_after = today - timedelta(days=int(max(1, inputs.retention_days)))

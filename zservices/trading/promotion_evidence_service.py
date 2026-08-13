@@ -38,8 +38,6 @@ JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
 RUNTIME_DIR = Path("runtime_data")
-LEGACY_OFFLINE_EVAL_LAST = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
-LEGACY_OFFLINE_EVAL_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
 STOCK_SELECTION_QUALITY_LAST = RUNTIME_DIR / "stock_selection_quality_last.json"
 STOCK_SELECTION_QUALITY_WEEKLY_ROLLUP_LAST = RUNTIME_DIR / "stock_selection_quality_weekly_rollup_last.json"
 STOCK_SELECTOR_QUALITY_REPAIR_LAST = RUNTIME_DIR / "stock_selector_quality_repair_last.json"
@@ -87,13 +85,14 @@ def _try_read_json_dict(path: Path) -> JsonDict | None:
 
 
 def _resolve_default_current_fair25d_source() -> tuple[Path, JsonDict]:
-    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+    from zservices.trading.trading_plan_generation_service import (
         resolve_current_research_fair25d_evidence,
     )
 
     source = resolve_current_research_fair25d_evidence(
         as_of_date="9999-12-31",
         trader_types=list(_FORMAL_TRADER_TYPES),
+        evaluation_target_source="formal_current",
         horizon=25,
         primary_reason="promotion_evidence_current_fair25d",
     )

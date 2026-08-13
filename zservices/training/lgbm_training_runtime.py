@@ -60,6 +60,7 @@ from share.utils.stock_selection_supervised_features import (
     build_supervised_features,
     get_default_lgbm_ranker_label_spec,
     requires_experimental_multi_horizon_label_gate,
+    resolve_ranker_label_lookahead_trading_days,
     resolve_ranker_label_maturity_horizon_days,
 )
 from zinfra.logging import get_logger
@@ -1319,6 +1320,38 @@ def build_prequential_weekly_oos_evidence(
         return {"status": "blocked", "reason": "prequential_oos_trader_scope_missing"}
     candidate = _prequential_recipe_from_snapshot(candidate_recipe)
     incumbent = _prequential_recipe_from_snapshot(incumbent_recipe)
+    formal_horizons = _default_lgbm_trader_horizon_days()
+    expected_lookahead_by_trader: dict[str, int] = {}
+    for trader in requested_traders:
+        horizon_days = int(formal_horizons.get(trader, 0))
+        if horizon_days <= 0:
+            return {
+                "status": "blocked",
+                "reason": f"prequential_oos_unknown_trader:{trader}",
+            }
+        recipe_lookaheads = [
+            resolve_ranker_label_lookahead_trading_days(
+                trader_type=trader,
+                horizon_days=horizon_days,
+                entry_delay_days=1,
+                label_spec_overrides=_dict_or_empty(
+                    _dict_or_empty(recipe.get("label_spec_overrides_by_trader")).get(trader)
+                ),
+            )
+            for recipe in (candidate, incumbent)
+        ]
+        expected_lookahead_by_trader[trader] = max(recipe_lookaheads)
+    expected_lookahead = max(expected_lookahead_by_trader.values())
+    if int(label_lookahead_trading_days) != expected_lookahead:
+        scope = ",".join(requested_traders)
+        return {
+            "status": "blocked",
+            "reason": (
+                "prequential_oos_label_lookahead_contract_mismatch:"
+                f"{scope}:expected={expected_lookahead}:actual={int(label_lookahead_trading_days)}"
+            ),
+            "expected_label_lookahead_trading_days_by_trader": expected_lookahead_by_trader,
+        }
     resolved_comparison_mode = str(comparison_mode or "").strip()
     if resolved_comparison_mode not in _PREQUENTIAL_COMPARISON_MODES:
         return {"status": "blocked", "reason": "prequential_oos_comparison_mode_invalid"}
@@ -2912,25 +2945,11 @@ def _new_lgbm_job_id() -> str:
 
 
 def _iter_selection_snapshot_paths(runtime_dir: Path) -> list[Path]:
-    # runtime_data/stock_selection_history + cache/runtime_data/stock_selection_history
+    """Return canonical stock-selection snapshots from the runtime SSOT."""
     runtime_history = runtime_dir / "stock_selection_history"
-    cache_history = runtime_dir.parent / "cache" / "runtime_data" / "stock_selection_history"
-
-    paths: list[Path] = []
-    for base in (runtime_history, cache_history):
-        if base.exists() and base.is_dir():
-            paths.extend(sorted(base.glob("*_stock_selection_by_trader.json")))
-
-    # 去重（同名双写）
-    seen: set[str] = set()
-    uniq: list[Path] = []
-    for p in paths:
-        key = p.name
-        if key in seen:
-            continue
-        seen.add(key)
-        uniq.append(p)
-    return uniq
+    if not runtime_history.exists() or not runtime_history.is_dir():
+        return []
+    return sorted(runtime_history.glob("*_stock_selection_by_trader.json"))
 
 
 def _load_selection_samples(*, runtime_dir: Path, window_days: int) -> tuple[list[_SelectionSample], JsonDict]:

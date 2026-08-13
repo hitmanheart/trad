@@ -31,6 +31,7 @@ def submit_exit_policy_offline_compare_request(
     eval_horizon_trading_days: int = 60,
     exit_policy_horizon_days: int = 5,
     calib_min_samples_per_bucket: int = 20,
+    offline_eval_history_dir: str,
     snapshot_root: str = 'runtime_data/stock_selection_history',
     account_snapshot_root: str | None = None,
     position_sizing_mode_requested: str = 'kelly_cap_only',
@@ -46,6 +47,7 @@ def submit_exit_policy_offline_compare_request(
         'eval_horizon_trading_days': int(eval_horizon_trading_days),
         'exit_policy_horizon_days': int(exit_policy_horizon_days),
         'calib_min_samples_per_bucket': int(calib_min_samples_per_bucket),
+        'offline_eval_history_dir': str(offline_eval_history_dir).strip(),
         'snapshot_root': str(snapshot_root),
         'position_sizing_mode_requested': str(position_sizing_mode_requested),
         'plan_root_off': str(plan_root_off),
@@ -54,6 +56,8 @@ def submit_exit_policy_offline_compare_request(
         'resume': bool(resume),
         'continue_on_error': bool(continue_on_error),
     }
+    if not payload['offline_eval_history_dir']:
+        raise ValueError('isolated_offline_eval_history_dir_required')
     if account_snapshot_root is not None and str(account_snapshot_root).strip():
         payload['account_snapshot_root'] = str(account_snapshot_root).strip()
     if window_end is not None and str(window_end).strip():
@@ -82,6 +86,11 @@ def main() -> int:
     parser.add_argument('--eval-horizon-trading-days', type=int, default=60)
     parser.add_argument('--exit-policy-horizon-days', type=int, default=5)
     parser.add_argument('--calib-min-samples-per-bucket', type=int, default=20)
+    parser.add_argument(
+        '--offline-eval-history-dir',
+        required=True,
+        help='显式隔离 replay 的 offline_eval_reports/history 根',
+    )
     parser.add_argument('--snapshot-root', default='runtime_data/stock_selection_history')
     parser.add_argument('--account-snapshot-root', default=None)
     parser.add_argument('--position-sizing-mode-requested', default='kelly_cap_only')
@@ -101,6 +110,7 @@ def main() -> int:
         eval_horizon_trading_days=int(args.eval_horizon_trading_days),
         exit_policy_horizon_days=int(args.exit_policy_horizon_days),
         calib_min_samples_per_bucket=int(args.calib_min_samples_per_bucket),
+        offline_eval_history_dir=str(args.offline_eval_history_dir),
         snapshot_root=str(args.snapshot_root),
         account_snapshot_root=args.account_snapshot_root,
         position_sizing_mode_requested=str(args.position_sizing_mode_requested),

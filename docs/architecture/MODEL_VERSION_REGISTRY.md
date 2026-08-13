@@ -283,7 +283,7 @@
   - selector：`runtime_data/stock_selector_registry__global.json`
   - RL incumbent：`runtime_data/trader_rl_incumbent_registry.json`
   - RL serving 运行时：`runtime_data/trader_rl_incumbent_registry.json` 指向的 manifest 与 artifact persistence；不得把 snapshot 当作第二个运行时读取源。
-  - serving/model snapshot：`serving_model_snapshots`、`runtime_data/model_snapshots`，只作为最近两代的恢复锚点与人工审计导出。
+  - serving/model snapshot：`serving_model_snapshots`、`runtime_data/model_snapshots`，只作为最近两代的工作区恢复锚点与人工审计导出；当前目录受 `.gitignore` 管理，不是已提交的 Git 恢复资产。现有 metadata 中 `git_export_path` 是兼容字段名，不能解释为 Git 已持久化。
 - 新生成的 RL recovery bundle 固定只包含：模型 artifact、artifact metadata、`manifest.json`、存在时的 `selection_symbols.json`、`recovery_bundle.json`（其中记录当次原始 registry entry、来源路径、文件大小与 SHA-256）。不得复制整棵 `training_run`，尤其不得把 `formal_reference_eval`、replay、Optuna trial 或其他 research 目录混入 recovery bundle。
 - recovery bundle 的恢复流程必须先把 artifact / metadata 恢复到 persistence，再由 bundle 内原始 registry entry 与 manifest 恢复或核验 registry；它不改变正常 serving 的读取路径。
 - 既有整棵 `training_run` snapshot 是历史恢复锚点：在完成 index、registry、训练历史和文档引用的只读盘点，并获得用户单独确认前，不得自动迁移、覆盖或删除。获批迁移时，历史 bundle 必须额外记录旧 snapshot index 行与由 manifest 兼容签名重建的最小 registry 输入；后续清理只能按“先新增瘦身 bundle、再隔离恢复验证、最后分批删除”的方式进行，避免恢复锚点断链或形成两套 current。

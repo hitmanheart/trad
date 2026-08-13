@@ -206,20 +206,20 @@ def test_execute_trading_account_reset_retires_current_readouts_but_keeps_histor
     assert brief_history.exists()
     assert weekly_history.exists()
     assert replay_last.exists()
-    assert not offline_eval_last.exists()
+    assert offline_eval_last.exists()
     assert not brief_last.exists()
     assert not weekly_last.exists()
     assert "runtime_data/review" not in archived_sources
     assert "runtime_data/context_hub" not in archived_sources
     assert "runtime_data/trading_plan_offline_eval_history" not in archived_sources
-    assert "runtime_data/trading_plan_offline_eval_last.json" in archived_sources
+    assert "runtime_data/trading_plan_offline_eval_last.json" not in archived_sources
     assert "runtime_data/trading_plan_brief_last.json" in archived_sources
     assert "runtime_data/weekly_governance_review_last.json" in archived_sources
     assert "runtime_data/production_aligned_replay_last.json" not in archived_sources
     assert not (archive_root / "runtime_data" / "review").exists()
     assert not (archive_root / "runtime_data" / "context_hub").exists()
     assert not (archive_root / "runtime_data" / "trading_plan_offline_eval_history").exists()
-    assert (archive_root / "runtime_data" / "trading_plan_offline_eval_last.json").exists()
+    assert not (archive_root / "runtime_data" / "trading_plan_offline_eval_last.json").exists()
     assert (archive_root / "runtime_data" / "trading_plan_brief_last.json").exists()
     assert (archive_root / "runtime_data" / "weekly_governance_review_last.json").exists()
 

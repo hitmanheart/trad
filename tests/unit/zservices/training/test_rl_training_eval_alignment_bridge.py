@@ -73,6 +73,16 @@ def _formal_reference_window_fields(window_end: str) -> dict[str, object]:
     }
 
 
+def _continuous_account_evidence() -> dict[str, object]:
+    return {
+        "status": "ok",
+        "semantics_version": "account_epoch_events_continuous_t1_v1",
+        "effective_execution_day_count": 25,
+        "continuity_contract_digest": "continuous-account-contract",
+        "facts_only": True,
+    }
+
+
 def _patch_formal_reference_preroll(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         eval_flow_helpers,
@@ -85,6 +95,80 @@ def _patch_formal_reference_preroll(monkeypatch: pytest.MonkeyPatch) -> None:
             *[str(item) for item in evaluation_trading_days],
         ],
     )
+
+
+def test_rolling_account_evidence_requires_25_original_execution_days(
+    tmp_path: Path,
+) -> None:
+    replay_days = _fair_replay_days("2026-06-22")
+    evaluation_days = replay_days[-25:]
+    account_root = tmp_path / "research_accounting"
+    history_root = account_root / "account_snapshot_history"
+    history_root.mkdir(parents=True)
+    epoch_id = "research_formal_current_20260518"
+    (account_root / "account_epoch.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "epoch_id": epoch_id,
+                "reset_at": f"{replay_days[0]}T00:00:00+08:00",
+                "initial_capital": 200000.0,
+                "source": "production_aligned_replay.rolling_research_initial_seed_v1",
+                "research_only": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (account_root / "account_events.jsonl").write_text("", encoding="utf-8")
+    for trading_day in replay_days:
+        (history_root / f"{trading_day}_account_snapshot.json").write_text(
+            json.dumps(
+                {
+                    "status": "ok",
+                    "as_of_date": trading_day,
+                    "epoch_id": epoch_id,
+                }
+            ),
+            encoding="utf-8",
+        )
+    execution_days = [
+        {
+            "execution_date": trading_day,
+            "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+        }
+        for trading_day in evaluation_days
+    ]
+    report = {
+        "results": {
+            "backfill": {
+                "rolling_research_account": {
+                    "status": "ok",
+                    "account_snapshot_root": str(account_root),
+                    "execution_day_count": 25,
+                    "execution_days": execution_days,
+                }
+            }
+        }
+    }
+
+    valid = eval_flow_helpers._build_rolling_research_account_evidence(
+        replay_report=report,
+        replay_trading_days=replay_days,
+        evaluation_trading_days=evaluation_days,
+    )
+    assert valid["status"] == "ok"
+    assert valid["observed_execution_day_count"] == 25
+
+    report["results"]["backfill"]["rolling_research_account"][
+        "execution_day_count"
+    ] = 0
+    stale_resume = eval_flow_helpers._build_rolling_research_account_evidence(
+        replay_report=report,
+        replay_trading_days=replay_days,
+        evaluation_trading_days=evaluation_days,
+    )
+    assert stale_resume["status"] == "error"
+    assert stale_resume["effective_execution_day_count"] == 0
 
 
 def test_sidecar_replay_bootstraps_calendar_facade_only_when_unconfigured(
@@ -188,6 +272,7 @@ def test_execute_policy_raw_compare_sidecar_uses_raw_return_and_policy_named_res
                 "status": "ok",
                 "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
             },
+            "paired_rolling_account_validation": _continuous_account_evidence(),
             "compare_summary": {
                 "status": "degraded",
                 "effective_25d_evidence_status": "ok",
@@ -320,6 +405,7 @@ def test_policy_raw_promotion_requires_matching_independent_second_seed() -> Non
         "selector_snapshot_content_digest": "selector-digest",
         "account_seed_content_digest": "account-digest",
         "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+        "rolling_research_account_evidence": _continuous_account_evidence(),
     }
     prior_identity = {
         "trader_type": "trend",
@@ -379,6 +465,27 @@ def test_policy_raw_promotion_requires_matching_independent_second_seed() -> Non
     )
     assert blocked["promoted"] is False
     assert "policy_raw_cross_seed_account_seed_content_digest_mismatch" in blocked["decision_reasons"]
+
+    legacy_static_account = dict(compare)
+    legacy_static_account.pop("rolling_research_account_evidence")
+    static_blocked = _evaluate_policy_raw_promotion_decision(
+        challenger_artifact_id="candidate-seed-2",
+        policy_raw_compare=legacy_static_account,
+        relative_cross_seed_context={
+            "confirmation_required": True,
+            "promotion_final": True,
+            "current": current_identity,
+            "prior": {
+                "provenance": "batch_policy_raw_repeat_result_v2",
+                "identity": prior_identity,
+                "policy_raw_compare": dict(legacy_static_account),
+            },
+        },
+    )
+    assert static_blocked["promoted"] is False
+    assert "prior_policy_raw_rolling_account_not_ready" in static_blocked[
+        "decision_reasons"
+    ]
 
 
 def test_policy_raw_promotion_rejects_single_seed_even_when_raw_winner() -> None:
@@ -1552,9 +1659,6 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
                 "generated_plan_root_base": "runtime_data/generated/demo",
                 "account_snapshot_root": "runtime_data/research_accounts/demo",
                 "write_reports": True,
-                "write_last": False,
-                "write_history": True,
-                "cleanup_history": False,
                 "retention_days": 365,
                 "refresh_derived": False,
                 "dry_run": False,
@@ -1595,6 +1699,11 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
             }
         }
 
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_build_rolling_research_account_evidence",
+        lambda **_kwargs: _continuous_account_evidence(),
+    )
     monkeypatch.setattr(
         "zservices.training.rl_training_runtime_eval_flow_helpers.generate_production_aligned_replay_report",
         _fake_replay,
@@ -1696,8 +1805,6 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
                 "incumbent_generated_plan_root_base": "runtime_data/generated/incumbent",
                 "account_snapshot_root": "runtime_data/research_accounts/cash_200000_demo",
                 "write_reports": True,
-                "write_last": False,
-                "write_history": True,
                 "runtime_channel": "research_challenger",
                 "incumbent_runtime_channel": "research_incumbent",
                 "alignment_mode": "formal-current",
@@ -1746,6 +1853,11 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
             },
         }
 
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_build_rolling_research_account_evidence",
+        lambda **_kwargs: _continuous_account_evidence(),
+    )
     monkeypatch.setattr(
         "zservices.training.rl_training_runtime_eval_flow_helpers.generate_production_aligned_replay_report",
         _fake_replay,
@@ -1826,9 +1938,6 @@ def test_execute_formal_reference_eval_sidecar_rejects_window_mismatch(
                 "generated_plan_root_base": "runtime_data/generated/demo",
                 "account_snapshot_root": "runtime_data/research_accounts/demo",
                 "write_reports": True,
-                "write_last": False,
-                "write_history": True,
-                "cleanup_history": False,
                 "retention_days": 365,
                 "refresh_derived": False,
                 "dry_run": False,
@@ -1907,9 +2016,6 @@ def test_execute_formal_reference_eval_sidecar_surfaces_replay_failure_reason(
                 "generated_plan_root_base": "runtime_data/generated/demo",
                 "account_snapshot_root": "runtime_data/research_accounts/demo",
                 "write_reports": True,
-                "write_last": False,
-                "write_history": True,
-                "cleanup_history": False,
                 "retention_days": 365,
                 "refresh_derived": False,
                 "dry_run": False,
@@ -2532,6 +2638,7 @@ def test_registry_write_gate_allows_formal_current_fair_winner() -> None:
             "status": "ready",
             "winner": "challenger",
             "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+            "rolling_research_account_evidence": _continuous_account_evidence(),
         },
         "effective_25d_evidence_status": "ok",
         "formal_reference_eval": {
@@ -2592,6 +2699,7 @@ def test_registry_write_gate_does_not_use_formal_training_overlap_to_reject_raw_
                 "status": "ready",
                 "winner": "challenger",
                 "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+                "rolling_research_account_evidence": _continuous_account_evidence(),
             },
             "effective_25d_evidence_status": "ok",
             "formal_reference_eval": {
@@ -2639,6 +2747,35 @@ def test_registry_write_gate_rejects_legacy_45k_policy_raw_evidence() -> None:
     )
 
 
+def test_registry_write_gate_rejects_static_account_policy_raw_evidence() -> None:
+    gate = _evaluate_registry_write_gate(
+        promotion_decision={
+            "promoted": True,
+            "reason": "policy_raw_challenger_wins",
+            "cross_seed_confirmation_required": True,
+            "cross_seed_promotion_final": True,
+            "cross_seed_prior_run_id": "seed1-run",
+        },
+        challenger_summary={
+            "status": "ready",
+            "policy_raw_compare": {
+                "status": "ready",
+                "winner": "challenger",
+                "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+            },
+        },
+        runtime_metadata={
+            "training_release_lane": "formal_challenger",
+            "request_purpose": "formal_challenger",
+        },
+    )
+
+    assert gate["allowed"] is False
+    assert (
+        gate["reason"]
+        == "formal_challenger_policy_raw_continuous_account_evidence_invalid"
+    )
+
 def test_registry_write_gate_rejects_policy_raw_single_seed_winner() -> None:
     gate = _evaluate_registry_write_gate(
         promotion_decision={"promoted": True, "reason": "policy_raw_challenger_wins"},
@@ -2648,6 +2785,7 @@ def test_registry_write_gate_rejects_policy_raw_single_seed_winner() -> None:
                 "status": "ready",
                 "winner": "challenger",
                 "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+                "rolling_research_account_evidence": _continuous_account_evidence(),
             },
         },
         runtime_metadata={
@@ -2723,6 +2861,7 @@ def test_registry_write_gate_does_not_let_formal_or_legacy_baseline_veto_raw_con
                 "status": "ready",
                 "winner": "challenger",
                 "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+                "rolling_research_account_evidence": _continuous_account_evidence(),
             },
             "formal_reference_eval": {
                 "status": "executed",

@@ -29,7 +29,6 @@ from tools.run_rl_manual_compat_training import (
     _build_same_pool_paired_diagnostic_schedule,
     _build_search_reuse_diagnostics,
     _build_trader_report,
-    _load_monthly_return_summary_for_trader,
     _merge_best_trader_reports,
     _select_screening_candidates_from_batch,
 )
@@ -585,14 +584,6 @@ def test_build_trader_report_omits_legacy_release_gate_fields_from_current_summa
         ),
         encoding="utf-8",
     )
-    monkeypatch.setattr(
-        mod,
-        "_load_monthly_return_summary_for_trader",
-        lambda **kwargs: {
-            "offline_eval_window_average_return_20d": 0.12,
-            "profitable_month_ratio_20d": 0.75,
-        },
-    )
     monkeypatch.setattr(mod, "build_rl_evaluation_p1_facts", lambda **kwargs: {"status": "patched"})
 
     out = _build_trader_report(
@@ -669,8 +660,9 @@ def test_build_trader_report_omits_legacy_release_gate_fields_from_current_summa
     assert "release_gate_passed" not in out
     assert "release_gate_total_score" not in out
     assert "legacy_release_gate" not in out
-    assert out["monthly_return_summary"]["offline_eval_window_average_return_20d"] == 0.12
-    assert out["metrics"]["profitable_month_ratio_20d"] == 0.75
+    assert "monthly_return_summary" not in out
+    assert "offline_eval_window_average_return_20d" not in out["metrics"]
+    assert "profitable_month_ratio_20d" not in out["metrics"]
     assert out["evaluation_p1"] == {"status": "patched"}
 
 
@@ -692,7 +684,6 @@ def test_build_trader_report_does_not_attribute_later_repeat_registry_write_to_p
         ),
         encoding="utf-8",
     )
-    monkeypatch.setattr(manual_runtime_helpers, "_load_monthly_return_summary_for_trader", lambda **kwargs: {})
     monkeypatch.setattr(manual_runtime_helpers, "build_rl_evaluation_p1_facts", lambda **kwargs: {})
 
     out = manual_runtime_helpers._build_trader_report(
@@ -723,7 +714,7 @@ def test_build_trader_report_does_not_attribute_later_repeat_registry_write_to_p
     assert out["batch_registry_update_artifact_id"] == "later_repeat_artifact"
 
 
-def test_build_trader_report_metrics_keeps_eval_and_monthly_contract() -> None:
+def test_build_trader_report_metrics_keeps_eval_contract_without_legacy_history() -> None:
     out = manual_runtime_helpers._build_trader_report_metrics(
         eval_metrics={
             "profitability_mean": 0.11,
@@ -733,10 +724,6 @@ def test_build_trader_report_metrics_keeps_eval_and_monthly_contract() -> None:
             "max_drawdown_mean": -0.08,
             "turnover_cost_ratio": 0.012,
             "profitability_after_fee_estimate": {"realistic_with_min_commission": 0.09},
-        },
-        monthly_summary={
-            "offline_eval_window_average_return_20d": 0.13,
-            "profitable_month_ratio_20d": 0.7,
         },
     )
 
@@ -748,8 +735,6 @@ def test_build_trader_report_metrics_keeps_eval_and_monthly_contract() -> None:
         "max_drawdown_mean": -0.08,
         "turnover_cost_ratio": 0.012,
         "profitability_after_fee": 0.09,
-        "offline_eval_window_average_return_20d": 0.13,
-        "profitable_month_ratio_20d": 0.7,
     }
 
 
@@ -767,14 +752,6 @@ def test_build_trader_report_omits_legacy_release_gate_when_new_payload_has_no_l
             }
         ),
         encoding="utf-8",
-    )
-    monkeypatch.setattr(
-        manual_runtime_helpers,
-        "_load_monthly_return_summary_for_trader",
-        lambda **kwargs: {
-            "offline_eval_window_average_return_20d": 0.08,
-            "profitable_month_ratio_20d": 0.60,
-        },
     )
     monkeypatch.setattr(manual_runtime_helpers, "build_rl_evaluation_p1_facts", lambda **kwargs: {"status": "fresh"})
 
@@ -831,7 +808,6 @@ def test_build_pass_trader_reports_uses_runtime_helper_and_preserves_legacy_patc
         json_dumps({"metadata": {"training_mode": "formal"}}),
         encoding="utf-8",
     )
-    monkeypatch.setattr(mod, "_load_monthly_return_summary_for_trader", lambda **kwargs: {})
     monkeypatch.setattr(mod, "build_rl_evaluation_p1_facts", lambda **kwargs: {})
 
     batch_obj = {
@@ -960,7 +936,6 @@ def test_trader_report_wrappers_use_runtime_helper_specialized_wrappers(monkeypa
     for _, runtime in calls:
         assert runtime["_extract_child_batch_payload"] is manual_tool._extract_child_batch_payload
         assert runtime["_load_manifest_metadata"] is manual_tool._load_manifest_metadata
-        assert runtime["_load_monthly_return_summary_for_trader"] is manual_tool._load_monthly_return_summary_for_trader
         assert runtime["build_rl_evaluation_p1_facts"] is manual_tool.build_rl_evaluation_p1_facts
         assert runtime["_extract_registry_incumbent_artifact_id"] is manual_tool._extract_registry_incumbent_artifact_id
         assert runtime["_extract_bootstrap_incumbent_artifact_id"] is manual_tool._extract_bootstrap_incumbent_artifact_id
@@ -973,7 +948,6 @@ def test_build_manual_trader_report_runtime_preserves_manual_hooks() -> None:
 
     assert runtime["_extract_child_batch_payload"] is manual_tool._extract_child_batch_payload
     assert runtime["_load_manifest_metadata"] is manual_tool._load_manifest_metadata
-    assert runtime["_load_monthly_return_summary_for_trader"] is manual_tool._load_monthly_return_summary_for_trader
     assert runtime["build_rl_evaluation_p1_facts"] is manual_tool.build_rl_evaluation_p1_facts
     assert runtime["_extract_registry_incumbent_artifact_id"] is manual_tool._extract_registry_incumbent_artifact_id
     assert runtime["_extract_bootstrap_incumbent_artifact_id"] is manual_tool._extract_bootstrap_incumbent_artifact_id
@@ -984,9 +958,6 @@ def test_build_trader_report_runtime_preserves_manual_runtime_hooks() -> None:
         return None
 
     def fake_load_manifest_metadata() -> None:
-        return None
-
-    def fake_load_monthly_return_summary_for_trader() -> None:
         return None
 
     def fake_build_rl_evaluation_p1_facts() -> None:
@@ -1001,7 +972,6 @@ def test_build_trader_report_runtime_preserves_manual_runtime_hooks() -> None:
     runtime = manual_runtime_helpers._build_trader_report_runtime(
         extract_child_batch_payload_func=fake_extract_child_batch_payload,
         load_manifest_metadata_func=fake_load_manifest_metadata,
-        load_monthly_return_summary_for_trader_func=fake_load_monthly_return_summary_for_trader,
         build_rl_evaluation_p1_facts_func=fake_build_rl_evaluation_p1_facts,
         extract_registry_incumbent_artifact_id_func=fake_extract_registry_incumbent_artifact_id,
         extract_bootstrap_incumbent_artifact_id_func=fake_extract_bootstrap_incumbent_artifact_id,
@@ -1010,56 +980,10 @@ def test_build_trader_report_runtime_preserves_manual_runtime_hooks() -> None:
     assert runtime == {
         "_extract_child_batch_payload": fake_extract_child_batch_payload,
         "_load_manifest_metadata": fake_load_manifest_metadata,
-        "_load_monthly_return_summary_for_trader": fake_load_monthly_return_summary_for_trader,
         "build_rl_evaluation_p1_facts": fake_build_rl_evaluation_p1_facts,
         "_extract_registry_incumbent_artifact_id": fake_extract_registry_incumbent_artifact_id,
         "_extract_bootstrap_incumbent_artifact_id": fake_extract_bootstrap_incumbent_artifact_id,
     }
-
-
-def test_load_monthly_return_summary_for_trader_uses_latest_window_end_file(tmp_path: Path) -> None:
-    history_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
-    history_dir.mkdir(parents=True)
-    older = {
-        "generated_at": "2026-03-14T00:00:00+00:00",
-        "window_end": "2026-03-13",
-        "results": {
-            "stable__20": {
-                "window_end": "2026-03-13",
-                "candidate": {"metrics": {"total_return": 0.10}},
-            }
-        },
-    }
-    newer = {
-        "generated_at": "2026-03-15T00:00:00+00:00",
-        "window_end": "2026-03-13",
-        "results": {
-            "stable__20": {
-                "window_end": "2026-03-13",
-                "candidate": {"metrics": {"total_return": 0.20}},
-            }
-        },
-    }
-    second_month = {
-        "generated_at": "2026-04-15T00:00:00+00:00",
-        "window_end": "2026-04-11",
-        "results": {
-            "stable__20": {
-                "window_end": "2026-04-11",
-                "candidate": {"metrics": {"total_return": -0.10}},
-            }
-        },
-    }
-    (history_dir / "2026-03-13_old.json").write_text(json_dumps(older), encoding="utf-8")
-    (history_dir / "2026-03-13_new.json").write_text(json_dumps(newer), encoding="utf-8")
-    (history_dir / "2026-04-11.json").write_text(json_dumps(second_month), encoding="utf-8")
-
-    assert _load_monthly_return_summary_for_trader is manual_runtime_helpers._load_monthly_return_summary_for_trader
-    out = _load_monthly_return_summary_for_trader(trader="stable", history_dir=history_dir)
-
-    assert out["offline_eval_window_average_return_20d"] == 0.05
-    assert out["profitable_month_ratio_20d"] == 0.5
-    assert out["sample_months_20d"] == 2
 
 
 def test_build_search_reuse_diagnostics_flags_duplicate_signature() -> None:

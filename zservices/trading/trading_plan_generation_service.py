@@ -31,6 +31,9 @@ from typing import Protocol, TypedDict, cast
 import pandas as pd
 
 from zservices.trading.trading_plan_generation_runtime import TradingPlanGenerationRuntime
+from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+    resolve_current_research_fair25d_evidence,
+)
 from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_order_builder import (
     ExecutableOrderRow,
     ExecutableOrdersDiagnostics,
@@ -1817,6 +1820,7 @@ __all__ = [
     "predict_trader_rl_target_rows",
     "redistribute_target_positions",
     "resolve_cost_model",
+    "resolve_current_research_fair25d_evidence",
     "select_eval_candidates",
     "suggest_cap_factor_from_market_env_evidence",
     "to_jsonable",

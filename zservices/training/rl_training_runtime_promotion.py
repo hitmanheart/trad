@@ -522,6 +522,7 @@ def _policy_raw_consensus_identity(summary: object) -> JsonDict:
     compare = _as_dict(node.get("policy_raw_compare"))
     if not compare and str(node.get("evaluation_target_source") or "") == "policy_raw_seat_local":
         compare = node
+    rolling_account = _as_dict(compare.get("rolling_research_account_evidence"))
     return {
         "status": str(compare.get("status") or ""),
         "winner": str(compare.get("winner") or ""),
@@ -533,6 +534,16 @@ def _policy_raw_consensus_identity(summary: object) -> JsonDict:
             compare.get("account_seed_contract_version") or ""
         ),
         "selector_snapshot_content_digest": str(compare.get("selector_snapshot_content_digest") or ""),
+        "rolling_account_status": str(rolling_account.get("status") or ""),
+        "rolling_account_semantics_version": str(
+            rolling_account.get("semantics_version") or ""
+        ),
+        "rolling_account_effective_execution_day_count": int(
+            _safe_float(rolling_account.get("effective_execution_day_count"), 0.0)
+        ),
+        "rolling_account_continuity_contract_digest": str(
+            rolling_account.get("continuity_contract_digest") or ""
+        ),
     }
 
 
@@ -585,6 +596,24 @@ def _evaluate_relative_cross_seed_consensus(
             _append_unique_reason(
                 reasons, f"{label}_policy_raw_equal_seat_account_contract_invalid"
             )
+        if str(identity.get("rolling_account_status") or "") != "ok":
+            _append_unique_reason(
+                reasons, f"{label}_policy_raw_rolling_account_not_ready"
+            )
+        if (
+            str(identity.get("rolling_account_semantics_version") or "")
+            != "account_epoch_events_continuous_t1_v1"
+            or int(
+                _safe_float(
+                    identity.get("rolling_account_effective_execution_day_count"),
+                    0.0,
+                )
+            )
+            != 25
+        ):
+            _append_unique_reason(
+                reasons, f"{label}_policy_raw_rolling_account_contract_invalid"
+            )
     for key in (
         "incumbent_artifact_id",
         "window_start",
@@ -592,6 +621,9 @@ def _evaluate_relative_cross_seed_consensus(
         "account_seed_content_digest",
         "account_seed_contract_version",
         "selector_snapshot_content_digest",
+        "rolling_account_semantics_version",
+        "rolling_account_effective_execution_day_count",
+        "rolling_account_continuity_contract_digest",
     ):
         prior_value = str(prior_policy_raw.get(key) or "")
         current_value = str(current_policy_raw.get(key) or "")
@@ -2248,6 +2280,9 @@ def _evaluate_registry_write_gate(
     policy_raw_account_contract = str(
         policy_raw_compare.get("account_seed_contract_version") or ""
     ).strip()
+    policy_raw_rolling_account = _as_dict(
+        policy_raw_compare.get("rolling_research_account_evidence")
+    )
     formal_challenger = training_release_lane == _FORMAL_CHALLENGER_LANE
     if training_release_lane == "research_only":
         return {
@@ -2308,6 +2343,35 @@ def _evaluate_registry_write_gate(
             "diagnostic_only": bool(diagnostic_only),
             "policy_raw_account_seed_contract_version": str(
                 policy_raw_account_contract or "missing"
+            ),
+        }
+    if formal_challenger and not (
+        str(policy_raw_rolling_account.get("status") or "") == "ok"
+        and str(policy_raw_rolling_account.get("semantics_version") or "")
+        == "account_epoch_events_continuous_t1_v1"
+        and int(
+            _safe_float(
+                policy_raw_rolling_account.get("effective_execution_day_count"),
+                0.0,
+            )
+        )
+        == 25
+        and bool(
+            str(
+                policy_raw_rolling_account.get("continuity_contract_digest") or ""
+            ).strip()
+        )
+    ):
+        return {
+            "allowed": False,
+            "status": "blocked",
+            "reason": "formal_challenger_policy_raw_continuous_account_evidence_invalid",
+            "compare_summary_status": str(compare_status or "ready"),
+            "training_release_lane": str(training_release_lane),
+            "request_purpose": str(request_purpose),
+            "diagnostic_only": bool(diagnostic_only),
+            "policy_raw_rolling_account_evidence": dict(
+                policy_raw_rolling_account
             ),
         }
     if formal_challenger and not (

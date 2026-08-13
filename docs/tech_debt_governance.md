@@ -1793,26 +1793,23 @@
   - visualization 包当前按显式 `dict[str, Any]` 口径已清零；后续不应继续在 visualization 内机械治理。
   - 下一批建议回到 zservices 全局 no-write，优先选择 adapters/providers/utils 这类边界小、测试明确的模块；暂不直接碰 trading/training/accounting/jobs 主链热点。
 
-### `strategy_config_manager.py` / `data_integrity_service_impl.py` / `IDataIntegrityService` 配置与完整性接口类型边界专项（2026-07-09，北京时间）
+### `data_integrity_service_impl.py` / `IDataIntegrityService` 完整性接口类型边界专项（2026-07-09，北京时间）
 
 - 我们想做什么
-  - 在不改变策略 YAML 配置读写、DataIntegrityServiceImpl 规则注册、schema fail-fast 校验或底层 zinfra DataIntegrityService 委托语义的前提下，收窄两个小型基础设施模块的 `dict[str, Any]` 边界。
+  - 在不改变DataIntegrityServiceImpl规则注册、schema fail-fast校验或底层zinfra DataIntegrityService委托语义的前提下，收窄完整性接口的`dict[str, Any]`边界。
 - 治理内容
   - `share/interfaces/i_data_integrity_service.py` 新增 `JsonDict`，将完整性报告 metadata、schema、rule config、rule 读取返回从 `Any` / `dict[str, Any]` 收窄为 JSON-like payload / `Mapping[str, object]`。
-  - `strategy_config_manager.py` 新增 `JsonDict`，将 YAML 读取返回收窄为 `dict[str, object]`；配置更新入参保留 `Mapping[object, object]`，以覆盖历史配置文件存在非字符串 key 时读取归一为字符串 key 的真实兼容行为。
   - `data_integrity_service_impl.py` 新增 `JsonDict`、`_dict_value()`、`_int_value()`，将 integrity config、schema、rule config、metadata、summary 转换边界收窄为 `Mapping[str, object]` / JSON-like payload。
   - 保留 `check_integrity()` 对 `symbols: list[str]` 的 fail-fast 行为、底层 zinfra `check_integrity()` 参数传递、report 转换字段和 repair 未实现的显式失败口径。
-  - 新增 `tests/unit/zservices/test_config_and_integrity_type_boundaries.py`，直接覆盖 YAML key 归一、rule config 存取和 schema metadata 输出，避免只靠静态检查。
+  - 相关测试直接覆盖rule config存取和schema metadata输出，避免只靠静态检查。
 - 验证结果
-  - Docker/app：`ruff check share/interfaces/i_data_integrity_service.py zservices/adapters/data_integrity_service_impl.py zservices/utils/strategy_config_manager.py tests/unit/zservices/test_config_and_integrity_type_boundaries.py` passed。
-  - Docker/app：`mypy share/interfaces/i_data_integrity_service.py zservices/adapters/data_integrity_service_impl.py zservices/utils/strategy_config_manager.py tests/unit/zservices/test_config_and_integrity_type_boundaries.py` passed。
+  - Docker/app：Data Integrity接口、适配器和对应测试的ruff、mypy通过。
   - Docker/app：`pytest -q tests/unit/zservices/test_config_and_integrity_type_boundaries.py tests/unit/test_di_string_key_governance.py --no-cov`，3 passed。
 - 影响面确认
   - 不触发真实数据完整性扫描，不改变 bootstrap 注册、底层 zinfra 数据检查逻辑或 DataIntegrityServiceImpl 委托语义；share `IDataIntegrityService` 稳定接口仅做 JSON-like 类型收窄，不改变运行时字段。
   - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
 - 当前效果
   - `share/interfaces/i_data_integrity_service.py` 显式 `dict[str, Any]` / `list[dict[str, Any]]` / `Callable[..., Any]` / `Any` 当前复查计数：清到无命中。
-  - `strategy_config_manager.py` 显式 `dict[str, Any]` 粗略计数：2 -> 0。
   - `data_integrity_service_impl.py` 显式 `dict[str, Any]` 粗略计数：6 -> 0。
   - `zservices/adapters` 显式 `dict[str, Any]` 粗略计数：16 -> 10。
   - `zservices/utils` 显式 `dict[str, Any]` 粗略计数：5 -> 3。
@@ -9344,29 +9341,6 @@
   - 三个文件当前已无显式 `dict[str, Any]` / `Any`。
   - 告警事实 schema、后台服务状态 schema、生产对齐回放 view-model 若要进一步 TypedDict 化，应分别作为服务契约专项处理，不并入小型 UI 入口批次。
 
-### `download_entry.py` 下载入口进度状态类型边界专项（2026-07-08，北京时间）
-
-- 我们想做什么
-  - 在不改变下载按钮、后台任务提交、线程下载、进度状态字段、重试逻辑或历史记录语义的前提下，收窄下载入口组件的进度 JSON 状态边界。
-- 治理内容
-  - 新增本地 `JsonDict = dict[str, object]`，将 `download_config`、`initialize_progress_state()` 返回值、`initial_state`、`update_download_history()` record 和 `get_download_progress()` 返回值从显式 `dict[str, Any]` 收敛为下载组件本地 JSON payload。
-  - 新增 `_string_list()`，将 retry `errors` 字段在 `.append()` 前显式收窄为 `list[str]`，避免 `JsonDict` 读取后直接对 `object` 调方法。
-  - `Callable[..., Any]` / `Callable[[], Any]` 保留：这是 Streamlit live callable、外部下载函数和第三方动态回调的真实动态边界，不为数字清零硬改。
-- 验证结果
-  - Docker/app：`ruff check zui/components/download_entry.py` 通过。
-  - Docker/app：`mypy zui/components/download_entry.py --show-error-codes --no-error-summary` 通过。
-  - Docker/app：`pytest --no-cov tests/contracts/test_download_entry_contract.py tests/unit/test_lazy_import_entrypoints_governance.py` 通过，16 passed，1 warning。
-- 影响面确认
-  - 数据源：Streamlit session_state 中的下载进度状态；本批不提交新后台任务、不改变 `submit_background_task()`、不改下载任务执行函数和线程启动行为。
-  - 消费者：`DownloadEntry`、下载入口 contract tests、lazy import entrypoint governance。
-  - 不改变正式交易、训练、模型 latest/history/manifest、scheduler、资金、订单或仓位语义。
-- 当前效果
-  - `download_entry.py` 显式 `dict[str, Any]` 当前复查计数：5 -> 0。
-  - 该组件单文件 mypy 当前通过。
-- 未治理项及原因
-  - 文件内仍保留 4 处 `Any`，均为真实动态 Callable 边界：Streamlit live callable 与外部下载函数返回值。按 `AGENTS.md 14.1A` 口径，这类第三方/调用方动态边界不应为了清零而伪造类型。
-  - 若后续要进一步收窄下载任务返回值，应先按具体下载消费者定义 Protocol 或 Result dataclass，不能在通用入口组件里猜测返回 schema。
-
 ### `enhanced_status_cache_manager.py` 缓存统计 readout 类型边界专项（2026-07-08，北京时间）
 
 - 我们想做什么
@@ -9412,27 +9386,6 @@
 - 未治理项及原因
   - 本文件当前已无显式 `dict[str, Any]` / `Any`。
   - `_status_cache` 仍允许 `object`，因为内部缓存容器可以承载不同查询结果；对外返回前已按具体查询收窄为 `list[StatusInfo]`。
-
-### `task_dispatcher.py` UI 后台任务状态 readout 类型边界专项（2026-07-08，北京时间）
-
-- 我们想做什么
-  - 在不改变 UI 后台任务提交、ThreadPoolExecutor、Streamlit session_state 记录、任务清理或状态懒更新语义的前提下，收窄任务状态 readout 返回类型。
-- 治理内容
-  - 新增本地 `JsonDict = dict[str, object]`，将 `get_task_status()` 返回值从显式 `dict[str, Any] | None` 收敛为 `JsonDict | None`。
-  - 保留 Streamlit `session_state` Protocol、cache decorator cast 和 `Callable[..., Any]`：这些是 Streamlit 动态对象、装饰器泛型桥接和任意后台任务函数的真实动态边界。
-- 验证结果
-  - Docker/app：`ruff check zui/services/task_dispatcher.py` 通过。
-  - Docker/app：`mypy zui/services/task_dispatcher.py --show-error-codes --no-error-summary` 通过。
-  - Docker/app：`pytest --no-cov tests/ui/services/test_task_dispatcher.py` 通过，6 passed，1 warning。
-- 影响面确认
-  - 数据源：Streamlit session_state 中的 `background_tasks`；本批不提交任务、不清空任务、不改 executor 生命周期。
-  - 消费者：`get_task_status()`、`DownloadEntry.start_background_download()` 间接依赖的任务提交工具、UI task dispatcher tests。
-  - 不改变正式交易、训练、模型 latest/history/manifest、scheduler、资金、订单或仓位语义。
-- 当前效果
-  - `task_dispatcher.py` 显式 `dict[str, Any]` 当前复查计数：1 -> 0。
-  - 该服务单文件 mypy 当前通过。
-- 未治理项及原因
-  - 文件内仍保留 `Any` / `cast`，均属于 Streamlit session_state、cache decorator 或任意后台任务函数动态边界；不应为了清零伪造静态 schema。
 
 ### `progress_renderer.py` UI 进度与系统状态展示类型边界专项（2026-07-08，北京时间）
 
@@ -11677,27 +11630,6 @@
 - 未治理项及原因
   - 本批只做接口口径对齐，不触碰 `share/interfaces/i_service_locator.py` 等其他服务发现接口；后续如治理，应先确认真实消费者和测试入口，避免把所有 service 动态 lookup 一次性重写。
 
-### `moving_average_trader.py` legacy 策略 payload 类型边界专项（2026-07-09，北京时间）
-
-- 我们想做什么
-  - 在不改变移动平均线交叉公式、买卖/持有判断、仓位比例、日志或异常降级行为的前提下，清理 legacy MA trader 的 `Any` 类型边界。
-- 治理内容
-  - `strategies/moving_average_trader.py`：新增 `JsonDict`，将配置入参从 `dict[str, Any] | None` 收敛为 `Mapping[str, object] | None`，构造时显式复制为 `dict` 后传给 `BaseTrader`。
-  - 同文件将 `_core_decision_logic()` 的 `market_data`、`portfolio`、`custom_params` 和返回 payload 收敛为 `object` / `dict[str, object]`；`get_strategy_status()` 与工厂函数同步对齐。
-- 验证结果
-  - Docker/app：`mypy strategies/moving_average_trader.py tests/unit/strategies/test_small_strategy_logging_batch.py --show-error-codes --no-error-summary` 通过。
-  - Docker/app：`ruff check strategies/moving_average_trader.py tests/unit/strategies/test_small_strategy_logging_batch.py` 通过。
-  - Docker/app：small strategy logging targeted pytest 通过，3 passed。
-  - Docker/app：strategy base / retired RL guard targeted pytest 通过，13 passed。
-- 影响面确认
-  - 数据源：无新增数据源；本批不触发下载、不读写 runtime_data、不改 scheduler request。
-  - 消费者：`MovingAverageTrader`、兼容别名 `MovingAverageStrategy`、策略小批日志测试；未发现正式交易主链直接消费该 legacy trader。
-  - 不改变正式交易、订单、仓位、资金、训练 reward/observation/action、模型产物 latest/history/manifest 或正式 scheduler 消费语义。
-- 当前效果
-  - `strategies/moving_average_trader.py` 显式 `dict[str, Any]` / `list[dict[str, Any]]` / `Callable[..., Any]` / `Any` 当前复查计数：清到无命中。
-- 未治理项及原因
-  - 本批不触碰 `backtest/strategies/ma_crossover_strategy.py`，它是独立 backtest 策略实现，不与本 legacy `BaseTrader` 兼容面混改。
-
 ### `ICacheManager` 缓存接口 payload 契约专项（2026-07-09，北京时间）
 
 - 我们想做什么
@@ -11866,25 +11798,6 @@
 - 未治理项及原因
   - 大型 UI 页面中的 `st: Any` 暂未机械清理；Streamlit runtime 面很宽，后续若治理应按页面/组件逐个定义最小 UI Protocol，不应为了数字清零一次性造过大的假接口。
 
-### `task_dispatcher.py` UI 后台任务簿记协议化专项（2026-07-09，北京时间）
-
-- 我们想做什么
-  - 在不改变 UI 后台任务线程池、session_state 任务簿记、Future-like 测试桩或下载入口行为的前提下，治理 `zui/services/task_dispatcher.py` 中的 `Any`。
-- 治理内容
-  - `zui/services/task_dispatcher.py`：将 session_state protocol 从 `Any` 收敛为 `object`，新增 `_background_tasks()` 统一收窄 `background_tasks` 任务表。
-  - 将 `submit_background_task()` 的任务函数从 `Callable[..., Any]` 收敛为 `Callable[..., object]`，返回 `Future[object]`。
-  - 新增 `_FutureLike` + TypeGuard，用 `.done()` / `.result()` 协议识别 Future-like 对象，保留现有测试桩和替代 executor 兼容，不强绑 `concurrent.futures.Future` 具体类。
-- 验证结果
-  - Docker/app：`mypy zui/services/task_dispatcher.py zui/components/download_entry.py tests/ui/services/test_task_dispatcher.py tests/contracts/test_download_entry_contract.py` passed。
-  - Docker/app：同范围 `ruff check` passed。
-  - Docker/app：task dispatcher / download entry / lazy import targeted pytest 通过，22 passed。
-- 影响面确认
-  - 数据源：无新增数据源；本批不启动真实下载、不提交正式 scheduler request、不写任务 inbox。
-  - 消费者：`DownloadEntry`、UI task dispatcher tests、download entry contract。
-  - 不改变正式交易、订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
-- 当前效果
-  - `zui/services/task_dispatcher.py` 显式 `dict[str, Any]` / `list[dict[str, Any]]` / `Callable[..., Any]` / `Any` 当前复查计数：清到无命中。
-
 ### system tools / background service 只读 manager 协议化专项（2026-07-09，北京时间）
 
 - 我们想做什么
@@ -11904,24 +11817,6 @@
   - 不改变正式交易、订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
 - 当前效果
   - `zui/services/system_tools_data_service.py` 与 `zui/services/background_service_operations.py` 显式 `dict[str, Any]` / `list[dict[str, Any]]` / `Callable[..., Any]` / `Any` 当前复查计数：清到无命中。
-
-### `download_entry.py` 下载入口回调结果类型收口专项（2026-07-09，北京时间）
-
-- 我们想做什么
-  - 在不改变下载按钮、后台下载、线程下载、进度状态、重试或审计日志行为的前提下，治理下载入口组件里的 `Any` 回调结果。
-- 治理内容
-  - `zui/components/download_entry.py`：将 live Streamlit callable、后台下载函数、线程下载函数、重试下载函数从 `Callable[..., Any]` / `Callable[[], Any]` 收敛为 `Callable[..., object]` / `Callable[[], object]`。
-  - 保留下载结果任意对象语义；结果只用于状态更新、bool 判定或审计截断，不需要 `Any`。
-- 验证结果
-  - Docker/app：`mypy zui/components/download_entry.py zui/services/task_dispatcher.py tests/contracts/test_download_entry_contract.py tests/unit/test_lazy_import_entrypoints_governance.py` passed。
-  - Docker/app：同范围 `ruff check` passed。
-  - Docker/app：download entry / lazy import / task dispatcher targeted pytest 通过，22 passed。
-- 影响面确认
-  - 数据源：无新增数据源；本批不启动真实下载、不提交正式 scheduler request。
-  - 消费者：DownloadEntry 契约测试、task dispatcher、lazy Streamlit callable 测试。
-  - 不改变正式交易、订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
-- 当前效果
-  - `zui/components/download_entry.py` 显式 `dict[str, Any]` / `list[dict[str, Any]]` / `Callable[..., Any]` / `Any` 当前复查计数：清到无命中。
 
 ### zui 页面工厂与 UI readout 边界目标模式清零专项（2026-07-09，北京时间）
 
@@ -12061,26 +11956,24 @@
   - `backtest/strategies/ma_crossover_strategy.py` 显式目标模式清到无命中。
   - `backtest` 目录当前仅剩 `backtest/engine/real_daily_backtest.py` 命中目标模式；该文件属于回测事实生成引擎，后续应单独 no-write 设计后再治理。
 
-### strategy registry/factory/base/optimizer 低风险类型边界专项（2026-07-09，北京时间）
+### strategy registry/factory/base 低风险类型边界专项（2026-07-09，北京时间）
 
 - 我们想做什么
-  - 在不改变 AI role 注册元数据、strategy selector 创建、BaseTrader 生命周期或 evolutionary optimizer 运行逻辑的前提下，治理 strategies 中一组低风险 `Any` 残留。
+  - 在不改变AI role注册元数据、strategy selector创建或BaseTrader生命周期的前提下，治理strategies中一组低风险`Any`残留。
 - 治理内容
   - `strategies/ai_role_registry.py`：移除 `typing.Any`，新增 `JsonDict = dict[str, object]`；`AIRoleMetadata.config_schema` 与 `get_registry_summary()` 返回收敛为 JSON-like payload。
   - 同文件为 `search_roles(**criteria)` 增加 `object` 入参边界和 `_string_iterable()` 收窄 helper，避免对任意对象直接 `.lower()` 或迭代。
   - `strategies/strategy_selector_factory.py`：将 config 入参从 `dict[str, Any] | None` 收敛为 `Mapping[str, object] | None`；`selection_criteria` 先筛成 `dict[str, float]` 再交给 `StrategySelector.update_selection_criteria()`。
   - `strategies/base_trader.py`：修正类 docstring 中旧 `Dict[str, Any]` / `Optional[Any]` 口径。
-  - `strategies/evolutionary_optimizer.py`：将 `sharpe_ratio()` 的 numpy 数组类型从 `np.ndarray[Any, Any]` 收敛为 `numpy.typing.NDArray[np.float64]`。
 - 验证结果
-  - Docker/app：上述 4 个生产文件及相关测试 targeted `mypy` 通过。
-  - Docker/app：上述 4 个生产文件 targeted `ruff check` 通过。
-  - Docker/app：strategy selector / AI role registry / evolutionary optimizer / base trader targeted pytest 通过，22 passed。
+  - Docker/app：上述3个生产文件及相关测试的targeted mypy、ruff通过。
+  - Docker/app：strategy selector、AI role registry和base trader目标测试通过。
 - 影响面确认
   - 数据源：无新增数据源；本批不读取/写入 runtime_data，不触发训练、回测长跑或调度。
-  - 消费者：AI role registry introspection、strategy selector factory contract、BaseTrader 单测、evolutionary optimizer seed/logging 单测。
+  - 消费者：AI role registry introspection、strategy selector factory contract和BaseTrader单测。
   - 不改变正式交易、订单、仓位、资金、scheduler 正式消费、训练 reward/observation/action 或模型 latest/history/manifest。
 - 当前效果
-  - `strategies/ai_role_registry.py`、`strategies/strategy_selector_factory.py`、`strategies/base_trader.py`、`strategies/evolutionary_optimizer.py` 显式目标模式清到无命中。
+  - `strategies/ai_role_registry.py`、`strategies/strategy_selector_factory.py`和`strategies/base_trader.py`显式目标模式清到无命中。
   - strategies 剩余高命中集中在 risk/capital/formal selector lane/训练评估邻近模块；后续需要继续按 no-write 分层治理，不应混入本低风险批。
 
 ### strategies lazy import / fund behavior 配置边界专项（2026-07-09，北京时间）

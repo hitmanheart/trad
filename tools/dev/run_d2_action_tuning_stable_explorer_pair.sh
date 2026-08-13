@@ -156,14 +156,11 @@ snapshot_eval_summary() {
   local label="$1"
   snapshot_eval_artifacts "$label"
   append_summary "${label}.batch_summary" python3 tools/show_rl_training_batch_summary.py --batch "runtime_data/tmp/rl_training_batch/$2.json"
-  append_summary "${label}.offline_eval" python3 - <<'PY'
+  append_summary "${label}.current_evidence" python3 - <<'PY'
 import json
 from pathlib import Path
 
-for path_str in [
-    "runtime_data/trading_plan_offline_eval_last.json",
-    "runtime_data/promotion_evidence_last.json",
-]:
+for path_str in ["runtime_data/promotion_evidence_last.json"]:
     p = Path(path_str)
     print(f"[{path_str}]")
     if not p.exists():

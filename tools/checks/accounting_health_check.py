@@ -494,7 +494,7 @@ def build_accounting_health_report(root: Path) -> JsonObject:
     snapshot_provenance_failure = snapshot_service.validate_snapshot_provenance(
         snapshot=snapshot,
         as_of_date=_parse_date_text(snapshot.get("as_of_date")),
-        require_provenance=False,
+        require_provenance=_to_float(snapshot.get("schema_version")) >= 2.0,
     )
     history_provenance_failures: list[str] = []
     history_dir = accounting_dir / "account_snapshot_history"
@@ -505,7 +505,7 @@ def build_accounting_health_report(root: Path) -> JsonObject:
             failure = snapshot_service.validate_snapshot_provenance(
                 snapshot=historical,
                 as_of_date=as_of_date,
-                require_provenance=False,
+                require_provenance=_to_float(historical.get("schema_version")) >= 2.0,
             )
             if failure:
                 history_provenance_failures.append(f"{as_of_date}:{failure}")

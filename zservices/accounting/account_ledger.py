@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import math
 import os
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -56,7 +56,7 @@ class AccountLedger:
         """Durably append one idempotent event as a JSON line (UTF-8, no BOM)."""
         self.append_events_atomically([event])
 
-    def append_events_atomically(self, events: list[Mapping[str, object]]) -> None:
+    def append_events_atomically(self, events: Sequence[Mapping[str, object]]) -> None:
         """Validate and append a related event batch under one ledger lock."""
         normalized = [self._normalize_event(event) for event in events]
         batch_by_id: dict[str, JsonDict] = {}

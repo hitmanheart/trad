@@ -49,10 +49,12 @@ class EvaluationAssetRow(TypedDict):
 _ASSET_SPECS: tuple[EvaluationAssetSpec, ...] = (
     {
         "key": "trading_plan_offline_eval",
+        # Non-default roots may provide this isolated schema file. The default
+        # runtime root is always resolved through current fair25d evidence.
         "snapshot_path": Path("trading_plan_offline_eval_last.json"),
         "required": True,
         "category": "formal_evaluation",
-        "summary": "正式赚钱证据；先看当前计划相对基线是否更赚钱。",
+        "summary": "当前 formal-current fair25d 赚钱证据；默认根只通过指纹化 resolver 获取。",
     },
     {
         "key": "promotion_evidence",
@@ -410,13 +412,14 @@ def _resolve_asset_snapshot_path(
     if spec["key"] != "trading_plan_offline_eval" or input_root != DEFAULT_INPUT_ROOT:
         return input_root / spec["snapshot_path"]
     try:
-        from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+        from zservices.trading.trading_plan_generation_service import (
             resolve_current_research_fair25d_evidence,
         )
 
         source = resolve_current_research_fair25d_evidence(
             as_of_date="9999-12-31",
             trader_types=["stable", "trend", "opportunistic", "explorer"],
+            evaluation_target_source="formal_current",
             horizon=25,
             primary_reason="evaluation_asset_manifest",
         )

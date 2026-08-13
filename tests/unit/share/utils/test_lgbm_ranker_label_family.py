@@ -12,6 +12,7 @@ from share.utils.stock_selection_supervised_features import (
     get_default_lgbm_ranker_label_spec,
     is_multi_horizon_ranker_label_family,
     requires_experimental_multi_horizon_label_gate,
+    resolve_ranker_label_lookahead_trading_days,
     resolve_ranker_label_maturity_horizon_days,
 )
 
@@ -42,6 +43,22 @@ def test_multi_horizon_label_maturity_uses_the_longest_consumed_outcome() -> Non
         label_family="trend_retention_v2",
         fallback_horizon_days=10,
     ) == 10
+
+
+def test_label_lookahead_includes_t1_and_effective_multi_horizon_family() -> None:
+    assert resolve_ranker_label_lookahead_trading_days(
+        trader_type="opportunistic",
+        horizon_days=5,
+    ) == 6
+    assert resolve_ranker_label_lookahead_trading_days(
+        trader_type="explorer",
+        horizon_days=5,
+    ) == 61
+    assert resolve_ranker_label_lookahead_trading_days(
+        trader_type="explorer",
+        horizon_days=5,
+        label_spec_overrides={"label_family": "explorer_repair_max20_confirmation_v1"},
+    ) == 21
 
 
 def test_explorer_max20_label_does_not_consume_60d_outcomes() -> None:

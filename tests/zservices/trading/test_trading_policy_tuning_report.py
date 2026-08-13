@@ -7,11 +7,126 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 
 def _write_plan_day(plan_root: Path, day: str, payload: dict[str, Any]) -> None:
     d = plan_root / day
     d.mkdir(parents=True, exist_ok=True)
     (d / "trading_plan_final.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+
+def _write_account_epoch(accounting: Path, *, reset_at: str = "2026-01-02") -> None:
+    (accounting / "account_epoch.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "epoch_id": "epoch-20260102",
+                "reset_at": reset_at,
+                "initial_capital": 200000.0,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_cash_events_are_opt_in_for_formal_monitoring_only(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    accounting = tmp_path / "runtime_data" / "accounting"
+    accounting.mkdir(parents=True)
+    _write_account_epoch(accounting)
+    (accounting / "account_events.jsonl").write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "event_id": "old-epoch-deposit",
+                        "event_time": "2026-01-01T09:00:00+08:00",
+                        "type": "deposit",
+                        "payload": {"amount": 50.0},
+                    }
+                ),
+                json.dumps(
+                    {
+                        "event_id": "deposit-1",
+                        # UTC date is Jan 1, but the formal business day is Jan 2 in Shanghai.
+                        "event_time": "2026-01-01T16:30:00+00:00",
+                        "type": "deposit",
+                        "payload": {"amount": 100.0},
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    from zservices.trading.trading_plan_offline_evaluation_service import _load_cash_events_by_date
+
+    assert _load_cash_events_by_date(start_date="2026-01-02", end_date="2026-01-02") == {}
+    assert _load_cash_events_by_date(
+        start_date="2026-01-02",
+        end_date="2026-01-02",
+        include_formal_accounting=True,
+    ) == {
+        "2026-01-02": [{"type": "deposit", "amount": 100.0, "event_id": "deposit-1"}]
+    }
+
+
+def test_formal_cash_event_failures_are_not_reported_as_no_cash_events(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    accounting = tmp_path / "runtime_data" / "accounting"
+    accounting.mkdir(parents=True)
+    _write_account_epoch(accounting)
+    (accounting / "account_events.jsonl").write_text("not-json\n", encoding="utf-8")
+
+    from zservices.trading.trading_plan_offline_evaluation_service import _load_cash_events_by_date
+
+    with pytest.raises(RuntimeError, match="formal_accounting_cash_events_unavailable"):
+        _load_cash_events_by_date(
+            start_date="2026-01-02",
+            end_date="2026-01-02",
+            include_formal_accounting=True,
+        )
+
+    assert _load_cash_events_by_date(
+        start_date="invalid",
+        end_date="invalid",
+        include_formal_accounting=False,
+    ) == {}
+    with pytest.raises(ValueError, match="formal_accounting_cash_event_window_invalid"):
+        _load_cash_events_by_date(
+            start_date="invalid",
+            end_date="invalid",
+            include_formal_accounting=True,
+        )
+
+
+def test_formal_cash_events_require_a_valid_current_epoch(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    accounting = tmp_path / "runtime_data" / "accounting"
+    accounting.mkdir(parents=True)
+    (accounting / "account_events.jsonl").write_text("", encoding="utf-8")
+
+    from zservices.trading.trading_plan_offline_evaluation_service import _load_cash_events_by_date
+
+    with pytest.raises(RuntimeError, match="formal_accounting_epoch_unavailable"):
+        _load_cash_events_by_date(
+            start_date="2026-01-02",
+            end_date="2026-01-02",
+            include_formal_accounting=True,
+        )
+
+    (accounting / "account_epoch.json").write_text(
+        json.dumps({"schema_version": 1, "epoch_id": "", "reset_at": "bad", "initial_capital": 0}),
+        encoding="utf-8",
+    )
+    with pytest.raises(RuntimeError, match="formal_accounting_epoch_invalid"):
+        _load_cash_events_by_date(
+            start_date="2026-01-02",
+            end_date="2026-01-02",
+            include_formal_accounting=True,
+        )
 
 
 def test_generate_trading_policy_tuning_report_ok_with_mocked_backtest(tmp_path, monkeypatch) -> None:
@@ -42,7 +157,7 @@ def test_generate_trading_policy_tuning_report_ok_with_mocked_backtest(tmp_path,
         "_filter_universe_for_calendar_alignment",
         lambda *, universe, window_start, window_end, context: (list(universe), []),
     )
-    monkeypatch.setattr(m, "_load_cash_events_by_date", lambda *, start_date, end_date: {})
+    monkeypatch.setattr(m, "_load_cash_events_by_date", lambda *, start_date, end_date, include_formal_accounting=False: {})
 
     def _fake_run_backtest_via_unified(*_a, **_kw):
         # Minimal EvaluationResult-like object (facts-only).
@@ -100,7 +215,7 @@ def test_generate_trading_policy_tuning_report_can_override_window_end(tmp_path,
         "_filter_universe_for_calendar_alignment",
         lambda *, universe, window_start, window_end, context: (list(universe), []),
     )
-    monkeypatch.setattr(m, "_load_cash_events_by_date", lambda *, start_date, end_date: {})
+    monkeypatch.setattr(m, "_load_cash_events_by_date", lambda *, start_date, end_date, include_formal_accounting=False: {})
 
     def _fake_run_backtest_via_unified(*_a, **_kw):
         from share.contracts.evaluation_contracts import EvaluationResult

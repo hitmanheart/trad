@@ -16,9 +16,13 @@ from pathlib import Path
 from uuid import uuid4
 
 from share.contracts.model_version_contracts import (
+    STOCK_SELECTION_LGBM_FORMAL_TRAINING_HORIZON_DAYS_BY_TRADER,
     STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION,
     STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_HORIZON_DAYS_BY_TRADER,
     STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK,
+)
+from share.utils.stock_selection_supervised_features import (
+    resolve_ranker_label_lookahead_trading_days,
 )
 from zservices.trading.stock_selector_config_registry import get_stock_selector_config_registry
 
@@ -325,20 +329,45 @@ def _prequential_oos_gate(
     )
     lookahead_by_trader = _as_dict(payload.get("label_lookahead_trading_days_by_trader"))
     evidence_by_lookahead = _as_dict(payload.get("evidence_by_lookahead"))
+    candidate_recipe = _as_dict(payload.get("candidate_recipe"))
+    incumbent_recipe = _as_dict(payload.get("incumbent_recipe"))
+    candidate_label_overrides = _as_dict(candidate_recipe.get("label_spec_overrides_by_trader"))
+    incumbent_label_overrides = _as_dict(incumbent_recipe.get("label_spec_overrides_by_trader"))
     embargo_contract_valid = True
     for trader in targets:
         expected_raw = lookahead_by_trader.get(trader)
-        expected_lookahead = (
+        receipt_lookahead = (
             int(expected_raw)
             if isinstance(expected_raw, int) and not isinstance(expected_raw, bool)
             else 0
         )
+        horizon_days = int(
+            STOCK_SELECTION_LGBM_FORMAL_TRAINING_HORIZON_DAYS_BY_TRADER.get(trader, 0)
+        )
+        contract_lookahead = max(
+            resolve_ranker_label_lookahead_trading_days(
+                trader_type=trader,
+                horizon_days=horizon_days,
+                entry_delay_days=1,
+                label_spec_overrides=_as_dict(candidate_label_overrides.get(trader)),
+            ),
+            resolve_ranker_label_lookahead_trading_days(
+                trader_type=trader,
+                horizon_days=horizon_days,
+                entry_delay_days=1,
+                label_spec_overrides=_as_dict(incumbent_label_overrides.get(trader)),
+            ),
+        ) if horizon_days > 0 else 0
         matching_nodes = [
             _as_dict(raw_node)
             for raw_node in evidence_by_lookahead.values()
             if trader in set(_list_of_str(_as_dict(raw_node).get("trader_types")))
         ]
-        if expected_lookahead <= 0 or len(matching_nodes) != 1:
+        if (
+            receipt_lookahead <= 0
+            or receipt_lookahead != contract_lookahead
+            or len(matching_nodes) != 1
+        ):
             embargo_contract_valid = False
             break
         node = matching_nodes[0]
@@ -352,13 +381,13 @@ def _prequential_oos_gate(
             else 0
         )
         if (
-            node.get("label_lookahead_trading_days") != expected_lookahead
-            or scoped_evidence.get("label_lookahead_trading_days") != expected_lookahead
+            node.get("label_lookahead_trading_days") != contract_lookahead
+            or scoped_evidence.get("label_lookahead_trading_days") != contract_lookahead
             or scoped_fold_count != 4
             or len(fold_rows) != 4
             or any(
                 not isinstance(raw_fold, dict)
-                or raw_fold.get("embargo_trading_days") != expected_lookahead
+                or raw_fold.get("embargo_trading_days") != contract_lookahead
                 for raw_fold in fold_rows
             )
         ):

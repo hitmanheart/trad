@@ -133,7 +133,7 @@
     - 必要时先用正式计划主链补齐缺失计划；
     - 再复用正式 `offline_eval` 语义做最新窗口或周度重放。
   - 关键边界：
-    - 默认不覆盖 `trading_plan_offline_eval_last.json`；
+    - 旧全局 offline-eval writer 已退役；只写本次 runtime channel 的隔离报告；
     - 研究通道若显式关闭正式 offline_eval history，仍必须将完整评分卡写入 `runtime_data/production_aligned_replay_history__<runtime_channel>/offline_eval_reports/`，并由本次 replay 的 `results.offline_eval_replay.items[].artifacts.research_snapshot` 精确指向。它是研究证据，不得被正式权重或晋级消费者当作官方 history。
     - 默认不伪造缺件；
     - `alignment_mode` 当前不要依赖隐含默认值理解业务语义：

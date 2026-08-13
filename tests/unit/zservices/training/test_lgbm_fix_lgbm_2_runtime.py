@@ -510,12 +510,12 @@ def test_prequential_weekly_oos_evidence_marks_only_non_degraded_traders_promoti
     from zservices.training.lgbm_training_runtime import build_prequential_weekly_oos_evidence
 
     trading_days: list[str] = []
-    cursor = date(2025, 10, 1)
+    cursor = date(2024, 1, 1)
     while cursor <= date(2026, 7, 17):
         if cursor.weekday() < 5:
             trading_days.append(cursor.isoformat())
         cursor += timedelta(days=1)
-    traders = ("stable", "trend", "opportunistic", "explorer")
+    traders = ("opportunistic",)
     seen_cache_run_ids: dict[str, str] = {}
     seen_stock_behavior_allow_refresh: dict[str, bool] = {}
     seen_seed_overlap_flags: dict[str, bool] = {}
@@ -556,7 +556,7 @@ def test_prequential_weekly_oos_evidence_marks_only_non_degraded_traders_promoti
         model_dir=tmp_path / "models",
         evidence_id="preq_test",
         trading_days=trading_days,
-        label_lookahead_trading_days=5,
+        label_lookahead_trading_days=6,
         candidate_recipe={"train_window_months": 6, "risk_adjusted_label": True},
         incumbent_recipe={"train_window_months": 6},
         trader_types=traders,
@@ -564,17 +564,16 @@ def test_prequential_weekly_oos_evidence_marks_only_non_degraded_traders_promoti
         train_runner=_fake_train,
     )
 
-    assert evidence["status"] == "partial_passed"
+    assert evidence["status"] == "passed"
     assert evidence["fold_count"] == 4
     summary = _require_dict(evidence["summary_by_trader"])
-    assert float(_require_dict(summary["stable"])["future_return_delta"]) > 0.0
-    assert float(_require_dict(summary["explorer"])["future_return_delta"]) < 0.0
-    assert _require_dict(summary["stable"])["fold_win_count"] == 4
-    assert _require_dict(_require_dict(summary["stable"])["latest_fold"])[
+    assert float(_require_dict(summary["opportunistic"])["future_return_delta"]) > 0.0
+    assert _require_dict(summary["opportunistic"])["fold_win_count"] == 4
+    assert _require_dict(_require_dict(summary["opportunistic"])["latest_fold"])[
         "both_not_below_incumbent"
     ] is True
-    assert evidence["promotion_eligible_traders"] == ["stable", "trend", "opportunistic"]
-    assert evidence["rejected_traders"] == ["explorer"]
+    assert evidence["promotion_eligible_traders"] == ["opportunistic"]
+    assert evidence["rejected_traders"] == []
     fold_rows = evidence["folds"]
     assert isinstance(fold_rows, list)
     assert len(fold_rows) == 4
@@ -638,7 +637,7 @@ def test_prequential_weekly_oos_evidence_marks_absent_test_metrics(tmp_path) -> 
         model_dir=tmp_path / "models",
         evidence_id="preq_missing_test",
         trading_days=trading_days,
-        label_lookahead_trading_days=5,
+        label_lookahead_trading_days=13,
         candidate_recipe={"train_window_months": 6, "risk_adjusted_label": True},
         incumbent_recipe={"train_window_months": 6},
         trader_types=("stable",),
@@ -701,7 +700,7 @@ def test_prequential_weekly_oos_preserves_fact_cache_seed_error(tmp_path) -> Non
         model_dir=tmp_path / "models",
         evidence_id="preq_seed_error",
         trading_days=trading_days,
-        label_lookahead_trading_days=5,
+        label_lookahead_trading_days=13,
         candidate_recipe={"train_window_months": 6, "risk_adjusted_label": True},
         incumbent_recipe={"train_window_months": 6},
         trader_types=("stable",),
@@ -878,7 +877,7 @@ def test_prequential_weekly_oos_evidence_blocks_identical_effective_recipe(tmp_p
         model_dir=tmp_path / "models",
         evidence_id="preq_identical",
         trading_days=["2026-07-01", "2026-07-02"],
-        label_lookahead_trading_days=1,
+        label_lookahead_trading_days=13,
         candidate_recipe={"risk_adjusted_label": True, "industry_neutral_label": True},
         incumbent_recipe={
             "risk_adjusted_label": True,
@@ -1030,6 +1029,28 @@ def test_prequential_weekly_oos_blocks_positive_average_when_latest_fold_degrade
     assert evidence["promotion_eligible_traders"] == []
 
 
+def test_prequential_weekly_oos_rejects_h5_as_opportunistic_t1_lookahead(tmp_path) -> None:
+    from zservices.training.lgbm_training_runtime import build_prequential_weekly_oos_evidence
+
+    evidence = build_prequential_weekly_oos_evidence(
+        runtime_dir=tmp_path / "runtime",
+        model_dir=tmp_path / "models",
+        evidence_id="preq_wrong_opportunistic_lookahead",
+        trading_days=["2026-07-01", "2026-07-02"],
+        label_lookahead_trading_days=5,
+        candidate_recipe={"train_window_months": 6, "risk_adjusted_label": True},
+        incumbent_recipe={"train_window_months": 6},
+        trader_types=("opportunistic",),
+        max_date_yyyymmdd="20260702",
+    )
+
+    assert evidence["status"] == "blocked"
+    assert evidence["reason"] == (
+        "prequential_oos_label_lookahead_contract_mismatch:"
+        "opportunistic:expected=6:actual=5"
+    )
+
+
 def test_prequential_weekly_oos_normalizes_explicit_empty_formal_defaults(tmp_path) -> None:
     from zservices.training.lgbm_training_runtime import build_prequential_weekly_oos_evidence
 
@@ -1038,7 +1059,7 @@ def test_prequential_weekly_oos_normalizes_explicit_empty_formal_defaults(tmp_pa
         model_dir=tmp_path / "models",
         evidence_id="preq_explicit_empty_defaults",
         trading_days=["2026-07-01", "2026-07-02"],
-        label_lookahead_trading_days=1,
+        label_lookahead_trading_days=13,
         candidate_recipe={"risk_adjusted_label": True, "industry_neutral_label": True},
         incumbent_recipe={
             "risk_adjusted_label": True,

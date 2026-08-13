@@ -51,7 +51,6 @@ _MANUAL_COMPAT_TOOL = "run_rl_manual_compat_training"
 _MANUAL_COMPAT_REQUEST_SOURCE = "tool.run_rl_manual_compat_training"
 _MANUAL_COMPAT_JOB_KEY = "rl_manual_compat_training"
 _MANUAL_COMPAT_KIND = "rl_manual_compat_training"
-_OFFLINE_EVAL_HISTORY_DIR = Path("runtime_data/trading_plan_offline_eval_history")
 _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _RECOVERABLE_ACTIVE_TASK_READ_EXCEPTIONS = (
     AttributeError,
@@ -397,9 +396,6 @@ def _call_with_trader_report_runtime_patches(
         {
             "_extract_child_batch_payload": trader_report_runtime["_extract_child_batch_payload"],
             "_load_manifest_metadata": trader_report_runtime["_load_manifest_metadata"],
-            "_load_monthly_return_summary_for_trader": trader_report_runtime[
-                "_load_monthly_return_summary_for_trader"
-            ],
             "build_rl_evaluation_p1_facts": trader_report_runtime["build_rl_evaluation_p1_facts"],
             "_extract_registry_incumbent_artifact_id": trader_report_runtime[
                 "_extract_registry_incumbent_artifact_id"
@@ -417,7 +413,6 @@ def _build_trader_report_runtime(
     *,
     extract_child_batch_payload_func: Any,
     load_manifest_metadata_func: Any,
-    load_monthly_return_summary_for_trader_func: Any,
     build_rl_evaluation_p1_facts_func: Any,
     extract_registry_incumbent_artifact_id_func: Any,
     extract_bootstrap_incumbent_artifact_id_func: Any,
@@ -425,7 +420,6 @@ def _build_trader_report_runtime(
     return {
         "_extract_child_batch_payload": extract_child_batch_payload_func,
         "_load_manifest_metadata": load_manifest_metadata_func,
-        "_load_monthly_return_summary_for_trader": load_monthly_return_summary_for_trader_func,
         "build_rl_evaluation_p1_facts": build_rl_evaluation_p1_facts_func,
         "_extract_registry_incumbent_artifact_id": extract_registry_incumbent_artifact_id_func,
         "_extract_bootstrap_incumbent_artifact_id": extract_bootstrap_incumbent_artifact_id_func,
@@ -436,9 +430,6 @@ def _build_trader_report_runtime_with_hooks(runtime_hooks: dict[str, Any]) -> di
     return _build_trader_report_runtime(
         extract_child_batch_payload_func=runtime_hooks["_extract_child_batch_payload"],
         load_manifest_metadata_func=runtime_hooks["_load_manifest_metadata"],
-        load_monthly_return_summary_for_trader_func=runtime_hooks[
-            "_load_monthly_return_summary_for_trader"
-        ],
         build_rl_evaluation_p1_facts_func=runtime_hooks["build_rl_evaluation_p1_facts"],
         extract_registry_incumbent_artifact_id_func=runtime_hooks[
             "_extract_registry_incumbent_artifact_id"
@@ -456,9 +447,6 @@ def _build_manual_trader_report_runtime_from_module_hooks(
         {
             "_extract_child_batch_payload": module_hooks["_extract_child_batch_payload"],
             "_load_manifest_metadata": module_hooks["_load_manifest_metadata"],
-            "_load_monthly_return_summary_for_trader": module_hooks[
-                "_load_monthly_return_summary_for_trader"
-            ],
             "build_rl_evaluation_p1_facts": module_hooks["build_rl_evaluation_p1_facts"],
             "_extract_registry_incumbent_artifact_id": module_hooks[
                 "_extract_registry_incumbent_artifact_id"
@@ -1062,58 +1050,6 @@ def _extract_profitability_after_fee(evalm: dict[str, Any]) -> float | None:
     return _coerce_float(profitability_after_fee.get("realistic_with_min_commission"))
 
 
-def _load_monthly_return_summary_for_trader(
-    *,
-    trader: str,
-    history_dir: Path = _OFFLINE_EVAL_HISTORY_DIR,
-    horizon_days: int = 20,
-) -> dict[str, Any]:
-    trader_key = str(trader or "").strip()
-    if not trader_key or not history_dir.exists():
-        return {}
-    result_key = f"{trader_key}__{int(horizon_days)}"
-    latest_by_window_end: dict[str, dict[str, Any]] = {}
-    for path in sorted(history_dir.glob("*.json")):
-        try:
-            obj = _read_json(path)
-        except _RECOVERABLE_JSON_EXCEPTIONS:
-            continue
-        results = _as_dict(obj.get("results"))
-        node = _as_dict(results.get(result_key))
-        candidate = _as_dict(node.get("candidate"))
-        metrics = _as_dict(candidate.get("metrics"))
-        total_return = _coerce_float(metrics.get("total_return"))
-        window_end = str(node.get("window_end") or obj.get("window_end") or "").strip()
-        generated_at = str(obj.get("generated_at") or "")
-        if total_return is None or not window_end:
-            continue
-        row = {
-            "window_end": window_end,
-            "generated_at": generated_at,
-            "total_return": float(total_return),
-            "source_file": str(path.name),
-        }
-        previous = latest_by_window_end.get(window_end)
-        if previous is None or (str(row.get("generated_at") or ""), str(row.get("source_file") or "")) >= (
-            str(previous.get("generated_at") or ""),
-            str(previous.get("source_file") or ""),
-        ):
-            latest_by_window_end[window_end] = row
-    rows = list(latest_by_window_end.values())
-    if not rows:
-        return {}
-    rows.sort(key=lambda item: str(item.get("window_end") or ""))
-    returns = [float(item["total_return"]) for item in rows]
-    positive_count = sum(1 for value in returns if value > 0)
-    return {
-        "offline_eval_window_average_return_20d": round(sum(returns) / float(len(returns)), 6),
-        "profitable_month_ratio_20d": round(positive_count / float(len(returns)), 6),
-        "sample_months_20d": int(len(returns)),
-        "latest_window_end": str(rows[-1].get("window_end") or ""),
-        "note": "基于 trading_plan_offline_eval_history 的 20 交易日窗口平均收益，不是训练 episode 的随机收益。",
-    }
-
-
 def _estimate_high_budget_eta_from_child_task(
     *,
     child_task: dict[str, Any],
@@ -1468,19 +1404,11 @@ def _build_training_vs_live_metric_summary(
     by_trader: dict[str, Any] = {}
     for trader, node in dict(trader_reports or {}).items():
         metrics = _as_dict(node.get("metrics"))
-        monthly = _as_dict(node.get("monthly_return_summary"))
         training_profitability_mean = _coerce_float(metrics.get("profitability_mean"))
         training_profitability_after_fee = _coerce_float(metrics.get("profitability_after_fee"))
-        live_offline_eval_window_average_return_20d = _coerce_float(
-            monthly.get("offline_eval_window_average_return_20d")
-        )
-        profitable_month_ratio_20d = _coerce_float(monthly.get("profitable_month_ratio_20d"))
         by_trader[str(trader)] = {
             "training_profitability_mean": training_profitability_mean,
             "training_profitability_after_fee": training_profitability_after_fee,
-            "live_offline_eval_window_average_return_20d": live_offline_eval_window_average_return_20d,
-            "live_profitable_month_ratio_20d": profitable_month_ratio_20d,
-            "live_sample_months_20d": int(monthly.get("sample_months_20d") or 0),
         }
     return {
         "training_entrypoint": "tools/run_rl_training_from_schedule.py",
@@ -3623,7 +3551,6 @@ def _build_trader_report(
         quality_gate = {
             "passed": compare_summary.get("quality_gate_passed"),
         }
-    monthly_summary = _load_monthly_return_summary_for_trader(trader=trader)
     evaluation_p1 = build_rl_evaluation_p1_facts(
         trader=trader,
         result_node=result,
@@ -3632,7 +3559,6 @@ def _build_trader_report(
     repeat_summary_digest = _build_repeat_summary_digest(batch_node)
     report_metrics = _build_trader_report_metrics(
         eval_metrics=evalm,
-        monthly_summary=monthly_summary,
     )
     return {
         "status": status or "-",
@@ -3685,7 +3611,6 @@ def _build_trader_report(
         "bootstrap_registry_artifact_id_before_run": bootstrap_before_artifact,
         "bootstrap_registry_artifact_id_after_run": bootstrap_after_artifact,
         "bootstrap_registry_updated": bootstrap_after_artifact != bootstrap_before_artifact,
-        "monthly_return_summary": dict(monthly_summary),
         "evaluation_p1": dict(evaluation_p1),
         "training_schedule_profile": (
             dict(manifest_meta.get("training_schedule_profile") or {})
@@ -3699,7 +3624,6 @@ def _build_trader_report(
 def _build_trader_report_metrics(
     *,
     eval_metrics: dict[str, Any],
-    monthly_summary: dict[str, Any],
 ) -> dict[str, Any]:
     return {
         "profitability_mean": eval_metrics.get("profitability_mean"),
@@ -3709,8 +3633,6 @@ def _build_trader_report_metrics(
         "max_drawdown_mean": eval_metrics.get("max_drawdown_mean"),
         "turnover_cost_ratio": _extract_turnover_cost_ratio(eval_metrics),
         "profitability_after_fee": _extract_profitability_after_fee(eval_metrics),
-        "offline_eval_window_average_return_20d": monthly_summary.get("offline_eval_window_average_return_20d"),
-        "profitable_month_ratio_20d": monthly_summary.get("profitable_month_ratio_20d"),
     }
 
 

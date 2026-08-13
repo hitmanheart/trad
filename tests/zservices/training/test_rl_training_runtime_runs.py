@@ -1455,6 +1455,7 @@ def test_rl_training_runtime_applies_daily_selector_projection_to_stage2_only(
             **_seat_env_training_metadata(action_space_family="continuous_target_position"),
             "as_of_date": "2025-08-07",
             "recent_adaptation_window_days": 45,
+            "eval_episodes": 2,
             "active_symbol_permutation_policy": "selector_daily_held_first_v1",
             "formal_candidate_snapshot_binding": {
                 "source_snapshot_root": formal_snapshot_root.as_posix(),
@@ -1488,6 +1489,11 @@ def test_rl_training_runtime_applies_daily_selector_projection_to_stage2_only(
     ]
     assert signature["active_symbol_permutation_policy"] == "selector_daily_held_first_v1"
     assert meta["post_training_eval_semantics"]["authority"] == "diagnostic_only"
+    assert int(meta.get("eval_episodes_requested") or 0) == 2
+    assert int(meta.get("eval_episodes_effective") or 0) == 1
+    assert str(meta.get("eval_episodes_effective_reason") or "") == (
+        "deterministic_static_symbol_map_fits_seat;seed_cannot_change_eval_universe"
+    )
 
 
 def test_selector_daily_held_first_keeps_post_eval_static() -> None:
@@ -1506,8 +1512,10 @@ def test_selector_daily_held_first_keeps_post_eval_static() -> None:
     assert stage1["active_symbol_permutation_policy"] == "episode_static_v1"
     assert stage1["ranked_symbols_by_date"] == {}
     assert stage2["active_symbol_permutation_policy"] == "selector_daily_held_first_v1"
+    assert stage2["episode_start_policy"] == "fixed_zero_v1"
     assert stage2["ranked_symbols_by_date"] == {"2025-08-06": ["000001.SZ", "000002.SZ"]}
     assert post_eval["active_symbol_permutation_policy"] == "episode_static_v1"
+    assert post_eval["episode_start_policy"] == "fixed_zero_v1"
     assert post_eval["ranked_symbols_by_date"] == {}
 
 
@@ -1971,6 +1979,17 @@ def test_rl_training_runtime_promotes_initial_incumbent_and_writes_registry(tmp_
     assert isinstance(stable_row.get("promotion_decision"), dict)
     assert isinstance(stable_row.get("compare_score"), float)
     assert str(stable_row.get("updated_at_utc") or "").endswith("Z")
+    snapshot_index = json.loads(
+        (_runtime_dir / "model_snapshots" / "rl_trader" / "index.json").read_text(encoding="utf-8")
+    )
+    current_snapshot = snapshot_index["traders"]["stable"][0]
+    snapshot_manifest = json.loads(
+        (Path(str(current_snapshot["local_snapshot_path"])) / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert snapshot_manifest["status"] == "completed"
+    assert str(snapshot_manifest.get("finished_at_utc") or "").endswith("Z")
+    assert snapshot_manifest["stages"] == manifest["stages"]
+    assert snapshot_manifest["metrics"] == manifest["metrics"]
     decision = (compare or {}).get("promotion_decision") if isinstance(compare, dict) else {}
     assert str((decision or {}).get("decision") or "") == "promote_initial_incumbent"
     assert bool((decision or {}).get("promoted")) is True

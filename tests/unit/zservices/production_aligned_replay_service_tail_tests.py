@@ -11,6 +11,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from tests.unit.zservices.production_aligned_replay_test_helpers import write_plan_file
 
 
@@ -278,7 +280,6 @@ def test_production_aligned_replay_resume_reuses_previous_window_result(tmp_path
         trader_types=["default", "stable"],
         plan_root=str(plan_root),
         write_reports=False,
-        write_history=False,
     )
 
     replay = _require_json_dict(_require_json_dict(report["results"])["offline_eval_replay"])
@@ -343,7 +344,6 @@ def test_production_aligned_replay_writes_replay_profit_diagnostics_when_reports
         trader_types=["default", "stable"],
         plan_root=str(plan_root),
         write_reports=True,
-        write_history=False,
         refresh_derived=False,
     )
 
@@ -411,7 +411,6 @@ def test_production_aligned_replay_research_channel_keeps_profit_diagnostics_off
         trader_types=["default", "stable"],
         plan_root=str(plan_root),
         write_reports=True,
-        write_history=True,
         refresh_derived=False,
         runtime_channel="research_step_c_selection_scores_raw",
     )
@@ -478,27 +477,20 @@ def test_production_aligned_replay_research_channel_cannot_refresh_official_late
         lambda **kwargs: {"status": "ok", "artifacts": {"scene_last_path": "runtime_data/demo.json"}},
     )
 
-    report = svc.generate_production_aligned_replay_report(
-        start_date="2026-01-05",
-        end_date="2026-01-06",
-        trader_types=["default", "stable"],
-        plan_root=str(plan_root),
-        write_reports=True,
-        write_last=True,
-        write_history=False,
-        refresh_derived=True,
-        runtime_channel="research_guard_demo",
-    )
+    with pytest.raises(TypeError, match="unexpected replay request argument: write_last"):
+        svc.generate_production_aligned_replay_report(
+            start_date="2026-01-05",
+            end_date="2026-01-06",
+            trader_types=["default", "stable"],
+            plan_root=str(plan_root),
+            write_reports=True,
+            write_last=True,
+            refresh_derived=True,
+            runtime_channel="research_guard_demo",
+        )
 
-    assert report["status"] == "ok"
-    assert eval_calls
-    assert eval_calls[-1]["write_last"] is False
+    assert not eval_calls
     assert refresh_calls["count"] == 0
-    derived_refresh = _require_json_dict(_require_json_dict(report["results"])["derived_refresh"])
-    assert derived_refresh["status"] == "skipped"
-    assert derived_refresh["reason"] == (
-        "research_runtime_channel_cannot_refresh_official_derived_reports"
-    )
 
 
 def test_production_aligned_replay_research_channel_uses_isolated_runtime_paths(tmp_path: Path, monkeypatch) -> None:
@@ -531,7 +523,6 @@ def test_production_aligned_replay_research_channel_uses_isolated_runtime_paths(
         trader_types=["default", "stable"],
         plan_root=str(plan_root),
         write_reports=False,
-        write_history=False,
         runtime_channel="research_demo",
         trace_id="trace-demo",
         parent_trace_id="parent-demo",

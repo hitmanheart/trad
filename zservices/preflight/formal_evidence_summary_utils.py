@@ -50,13 +50,14 @@ def _formal_evidence_paths(input_root: Path) -> dict[str, Path]:
     offline_eval_path = input_root / "trading_plan_offline_eval_last.json"
     if input_root == Path("runtime_data"):
         try:
-            from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+            from zservices.trading.trading_plan_generation_service import (
                 resolve_current_research_fair25d_evidence,
             )
 
             source = resolve_current_research_fair25d_evidence(
                 as_of_date="9999-12-31",
                 trader_types=["stable", "trend", "opportunistic", "explorer"],
+                evaluation_target_source="formal_current",
                 horizon=25,
                 primary_reason="formal_evidence_summary",
             )

@@ -179,13 +179,15 @@ _ASSET_SPECS: tuple[ContextHubAssetSpec, ...] = (
     {
         "key": "trading_plan_offline_eval",
         "topic": "evaluation",
+        # Relative legacy names remain valid only inside an explicit isolated
+        # input_root. The default runtime root uses the current resolver below.
         "snapshot_path": Path("trading_plan_offline_eval_last.json"),
         "history_dir": Path("trading_plan_offline_eval_history"),
         "required": True,
         "priority": 10,
-        "summary": "正式离线评估快照。",
-        "tags": ["evaluation", "formal", "money"],
-        "upstream_ssot": ["trading_plan_offline_eval"],
+        "summary": "当前 formal-current fair25d 指纹化评估快照。",
+        "tags": ["evaluation", "formal", "money", "current_fair25d"],
+        "upstream_ssot": ["current_research_fair25d_resolver"],
         "rootcause_layers": ["formal_evaluation"],
     },
     {
@@ -855,13 +857,14 @@ def _build_assets(
             and input_root == DEFAULT_INPUT_ROOT
         ):
             try:
-                from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+                from zservices.trading.trading_plan_generation_service import (
                     resolve_current_research_fair25d_evidence,
                 )
 
                 source = resolve_current_research_fair25d_evidence(
                     as_of_date="9999-12-31",
                     trader_types=["stable", "trend", "opportunistic", "explorer"],
+                    evaluation_target_source="formal_current",
                     horizon=25,
                     primary_reason="context_hub_manifest",
                 )

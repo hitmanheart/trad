@@ -42,8 +42,10 @@ def _dict_or_empty(value: object) -> JsonDict:
 
 
 def _float_or_zero(value: object) -> float:
+    if not isinstance(value, (str, int, float)):
+        return 0.0
     try:
-        return float(value) if value is not None else 0.0
+        return float(value)
     except (TypeError, ValueError, OverflowError):
         return 0.0
 
@@ -66,8 +68,11 @@ def _validate_formal_orders(*, plan: Mapping[str, object], plan_date: str) -> Js
         side = str(row.get("action") or row.get("side") or "").strip().lower()
         owner = str(row.get("owner_trader") or "").strip()
         seat_id = str(row.get("seat_id") or "").strip()
+        quantity_raw = row.get("quantity")
+        if not isinstance(quantity_raw, (str, int, float)):
+            raise ValueError(f"formal_daily_execution_order_quantity_invalid:{plan_date}:{index}")
         try:
-            quantity = float(row.get("quantity"))
+            quantity = float(quantity_raw)
         except (TypeError, ValueError, OverflowError) as exc:
             raise ValueError(f"formal_daily_execution_order_quantity_invalid:{plan_date}:{index}") from exc
         if not symbol or side not in {"buy", "sell"}:
@@ -79,8 +84,11 @@ def _validate_formal_orders(*, plan: Mapping[str, object], plan_date: str) -> Js
         if owner not in formal_seats or seat_id not in formal_seats or owner != seat_id:
             raise ValueError(f"formal_daily_execution_order_seat_invalid:{plan_date}:{index}")
         if row.get("price") is not None:
+            price_raw = row.get("price")
+            if not isinstance(price_raw, (str, int, float)):
+                raise ValueError(f"formal_daily_execution_order_price_invalid:{plan_date}:{index}")
             try:
-                planned_price = float(row.get("price"))
+                planned_price = float(price_raw)
             except (TypeError, ValueError, OverflowError) as exc:
                 raise ValueError(f"formal_daily_execution_order_price_invalid:{plan_date}:{index}") from exc
             if not math.isfinite(planned_price) or planned_price <= 0.0:
@@ -112,9 +120,15 @@ def _resolve_cost_model(plan: Mapping[str, object]) -> tuple[float, float]:
     model_id = str(cost_model.get("model_id") or "").strip()
     if not model_id:
         raise ValueError("formal_daily_execution_cost_model_id_missing")
+    commission_raw = cost_model.get("commission")
+    slippage_raw = cost_model.get("slippage")
+    if not isinstance(commission_raw, (str, int, float)) or not isinstance(
+        slippage_raw, (str, int, float)
+    ):
+        raise ValueError("formal_daily_execution_cost_model_values_invalid")
     try:
-        commission = float(cost_model.get("commission"))
-        slippage = float(cost_model.get("slippage"))
+        commission = float(commission_raw)
+        slippage = float(slippage_raw)
     except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("formal_daily_execution_cost_model_values_invalid") from exc
     if not math.isfinite(commission) or not math.isfinite(slippage) or commission < 0.0 or slippage < 0.0:
@@ -170,6 +184,29 @@ def _assert_plan_identity_is_unchanged(
         )
 
 
+def _has_completed_execution_receipt(
+    *,
+    ledger: AccountLedger,
+    epoch_id: str,
+    plan_date: str,
+    execution_date: str,
+    plan_sha256: str,
+) -> bool:
+    for event in ledger.load_events():
+        if str(event.get("type") or "") != "execution_receipt":
+            continue
+        payload = _dict_or_empty(event.get("payload"))
+        if (
+            str(payload.get("source_scope") or "") == "official_team_plan"
+            and str(payload.get("source_epoch_id") or "") == epoch_id
+            and str(payload.get("source_plan_date") or "") == plan_date
+            and str(payload.get("source_execution_date") or "") == execution_date
+            and str(payload.get("source_plan_sha256") or "") == plan_sha256
+        ):
+            return True
+    return False
+
+
 def _assert_no_earlier_unexecuted_formal_plan(
     *, ledger: AccountLedger, epoch_id: str, reset_at: str, current_plan_date: str
 ) -> None:
@@ -209,18 +246,6 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
             "account_epoch_reset_at": reset_at,
         }
     plan_date = _resolve_previous_trading_day(str(execution_date))
-    snapshot_paths = AccountSnapshotPaths.default()
-    if snapshot_paths.snapshot_last_path.exists():
-        latest_snapshot = _read_json(snapshot_paths.snapshot_last_path)
-        latest_date = str(latest_snapshot.get("as_of_date") or "")
-        if latest_date and latest_date > str(execution_date):
-            return {
-                "status": "skipped",
-                "reason": "formal_account_already_advanced_past_execution_date",
-                "plan_date": plan_date,
-                "execution_date": str(execution_date),
-                "latest_account_date": latest_date,
-            }
     if reset_at and plan_date < reset_at:
         return {
             "status": "skipped",
@@ -238,6 +263,34 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
     plan = _read_json(plan_path)
     orders = _validate_formal_orders(plan=plan, plan_date=plan_date)
 
+    ledger = AccountLedger()
+    epoch_id = str(epoch.get("epoch_id") or "")
+    if not epoch_id:
+        raise RuntimeError("formal_daily_execution_epoch_id_missing")
+    snapshot_paths = AccountSnapshotPaths.default()
+    if snapshot_paths.snapshot_last_path.exists():
+        latest_snapshot = _read_json(snapshot_paths.snapshot_last_path)
+        latest_date = str(latest_snapshot.get("as_of_date") or "")
+        if latest_date and latest_date > str(execution_date):
+            if _has_completed_execution_receipt(
+                ledger=ledger,
+                epoch_id=epoch_id,
+                plan_date=plan_date,
+                execution_date=str(execution_date),
+                plan_sha256=plan_sha256,
+            ):
+                return {
+                    "status": "skipped",
+                    "reason": "formal_execution_slot_already_completed",
+                    "plan_date": plan_date,
+                    "execution_date": str(execution_date),
+                    "latest_account_date": latest_date,
+                }
+            raise RuntimeError(
+                "formal_daily_execution_account_ahead_without_receipt:"
+                f"execution_date={execution_date}:latest_account_date={latest_date}"
+            )
+
     snapshot_service = get_account_snapshot_service()
     prior_snapshot = snapshot_service.ensure_history_snapshot_current(as_of_date=plan_date)
     if str(prior_snapshot.get("status") or "").lower() != "ok":
@@ -252,11 +305,7 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
     if provenance_failure:
         raise RuntimeError(f"formal_daily_execution_prior_snapshot_{provenance_failure}:{plan_date}")
 
-    ledger = AccountLedger()
     _assert_ledger_ready_for_incremental_execution(ledger=ledger)
-    epoch_id = str(epoch.get("epoch_id") or "")
-    if not epoch_id:
-        raise RuntimeError("formal_daily_execution_epoch_id_missing")
     _assert_no_earlier_unexecuted_formal_plan(
         ledger=ledger,
         epoch_id=epoch_id,
@@ -272,8 +321,14 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
         commission=commission,
         slippage=slippage,
     )
-    fills = [dict(row) for row in execution.get("fills", []) if isinstance(row, dict)]
-    order_results = [dict(row) for row in execution.get("orders", []) if isinstance(row, dict)]
+    fills_raw = execution.get("fills")
+    order_results_raw = execution.get("orders")
+    fills = [dict(row) for row in fills_raw if isinstance(row, dict)] if isinstance(fills_raw, list) else []
+    order_results = (
+        [dict(row) for row in order_results_raw if isinstance(row, dict)]
+        if isinstance(order_results_raw, list)
+        else []
+    )
     _assert_plan_identity_is_unchanged(
         ledger=ledger,
         epoch_id=epoch_id,

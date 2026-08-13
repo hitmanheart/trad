@@ -1448,6 +1448,7 @@ def test_task_request_inbox_accepts_exit_policy_offline_compare(tmp_path: Path, 
             'window_ends_file': 'runtime_data/window_ends_position_sizing_52.txt',
             'eval_horizon_trading_days': 60,
             'exit_policy_horizon_days': 5,
+            'offline_eval_history_dir': 'runtime_data/research/replay/offline_eval_reports',
             'account_snapshot_root': 'runtime_data/research_accounts/current_200k',
             'position_sizing_mode_requested': 'market_regime_position_overlay_v1',
             'resume': True,
@@ -1469,6 +1470,7 @@ def test_task_request_inbox_accepts_exit_policy_offline_compare(tmp_path: Path, 
     assert md.get('window_ends_file') == 'runtime_data/window_ends_position_sizing_52.txt'
     assert md.get('eval_horizon_trading_days') == 60
     assert md.get('exit_policy_horizon_days') == 5
+    assert md.get('offline_eval_history_dir') == 'runtime_data/research/replay/offline_eval_reports'
     assert md.get('account_snapshot_root') == 'runtime_data/research_accounts/current_200k'
     assert md.get('position_sizing_mode_requested') == 'market_regime_position_overlay_v1'
     assert md.get('resume') is True
@@ -1480,6 +1482,39 @@ def test_task_request_inbox_accepts_exit_policy_offline_compare(tmp_path: Path, 
     receipt = try_read_task_request_receipt(request_id=str(req.get('request_id') or ''), paths=paths)
     assert receipt and receipt.get('status') == 'accepted'
     assert receipt.get('created_task_ids') == ['task_1']
+
+
+def test_task_request_inbox_rejects_exit_policy_compare_without_isolated_history(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    req = submit_task_request(
+        request_type="exit_policy_offline_compare",
+        payload={"window_end": "2026-03-06"},
+        source="test",
+        paths=paths,
+    )
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=0,
+    )
+
+    assert summary["rejected"] == 1
+    assert scheduler.created == []
+    receipt = try_read_task_request_receipt(
+        request_id=str(req.get("request_id") or ""),
+        paths=paths,
+    )
+    assert isinstance(receipt, dict)
+    assert "exit_policy_offline_compare_requires_isolated_offline_eval_history_dir" in str(
+        receipt.get("reasons")
+    )
 
 
 

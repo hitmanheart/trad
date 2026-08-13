@@ -328,6 +328,12 @@ def test_relative_cross_seed_prior_recovers_legacy_candidate_snapshot_date_from_
                     "account_seed_contract_version": (
                         POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
                     ),
+                    "rolling_research_account_evidence": {
+                        "status": "ok",
+                        "semantics_version": "account_epoch_events_continuous_t1_v1",
+                        "effective_execution_day_count": 25,
+                        "continuity_contract_digest": "continuous-account-contract",
+                    },
                 },
             },
         }
@@ -1236,11 +1242,29 @@ def test_primary_formal_repeat_requires_policy_raw_challenger_winner_and_account
                 "account_seed_contract_version": (
                     POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
                 ),
+                "rolling_research_account_evidence": {
+                    "status": "ok",
+                    "semantics_version": "account_epoch_events_continuous_t1_v1",
+                    "effective_execution_day_count": 25,
+                    "continuity_contract_digest": "continuous-account-contract",
+                },
             },
         },
     }
 
     assert helpers._primary_policy_raw_repeat_preliminary_passed(result=result) is True
+    result["promotion_decision"]["policy_raw_compare"].pop(
+        "rolling_research_account_evidence"
+    )
+    assert helpers._primary_policy_raw_repeat_preliminary_passed(result=result) is False
+    result["promotion_decision"]["policy_raw_compare"][
+        "rolling_research_account_evidence"
+    ] = {
+        "status": "ok",
+        "semantics_version": "account_epoch_events_continuous_t1_v1",
+        "effective_execution_day_count": 25,
+        "continuity_contract_digest": "continuous-account-contract",
+    }
     result["promotion_decision"]["policy_raw_compare"]["account_seed_contract_version"] = ""
     assert helpers._primary_policy_raw_repeat_preliminary_passed(result=result) is False
     result["promotion_decision"]["policy_raw_compare"][
@@ -1429,6 +1453,12 @@ def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypat
                     "account_seed_contract_version": (
                         POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
                     ),
+                    "rolling_research_account_evidence": {
+                        "status": "ok",
+                        "semantics_version": "account_epoch_events_continuous_t1_v1",
+                        "effective_execution_day_count": 25,
+                        "continuity_contract_digest": "continuous-account-contract",
+                    },
                 },
             },
         }
@@ -1587,6 +1617,12 @@ def test_main_current_formal_baseline_align_repeat_stays_same_pool_but_does_not_
                     "account_seed_contract_version": (
                         POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
                     ),
+                    "rolling_research_account_evidence": {
+                        "status": "ok",
+                        "semantics_version": "account_epoch_events_continuous_t1_v1",
+                        "effective_execution_day_count": 25,
+                        "continuity_contract_digest": "continuous-account-contract",
+                    },
                 },
             },
         }

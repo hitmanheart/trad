@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import SupportsFloat, SupportsIndex
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
@@ -198,50 +199,62 @@ def _load_cash_events_by_date(
     *,
     start_date: str,
     end_date: str,
+    include_formal_accounting: bool = False,
 ) -> dict[str, JsonRows]:
-    """Load deposit/withdraw events and bucket them by trading date (YYYY-MM-DD).
+    """Load explicitly authorized formal cash events for a paper monitor.
 
-    Note:
-    - SSOT: runtime_data/accounting/account_events.jsonl
-    - Only deposit/withdraw are used for paper trading cash adjustments.
+    Research/replay/compare callers must leave ``include_formal_accounting``
+    false.  This prevents the default formal ledger from silently changing an
+    isolated research account; only the official team-plan monitoring lane may
+    opt in explicitly.
     """
+    if not include_formal_accounting:
+        return {}
     try:
         from zservices.accounting.account_ledger import AccountLedger
-    except ImportError:
-        return {}
+    except ImportError as exc:
+        raise RuntimeError("formal_accounting_ledger_unavailable") from exc
 
     sd = _try_parse_iso_date(start_date)
     ed = _try_parse_iso_date(end_date)
-    if sd is None or ed is None:
-        return {}
+    if sd is None or ed is None or sd > ed:
+        raise ValueError("formal_accounting_cash_event_window_invalid")
+
+    epoch = _try_read_json_dict(ACCOUNT_EPOCH_PATH)
+    if not isinstance(epoch, dict):
+        raise RuntimeError("formal_accounting_epoch_unavailable")
+    epoch_id = str(epoch.get("epoch_id") or "").strip()
+    reset_day = _try_parse_iso_date(str(epoch.get("reset_at") or "")[:10])
+    initial_capital = _float_or_none(epoch.get("initial_capital"))
+    if not epoch_id or reset_day is None or initial_capital is None or initial_capital <= 0.0:
+        raise RuntimeError("formal_accounting_epoch_invalid")
 
     ledger = AccountLedger()
     try:
         events = ledger.load_events()
-    except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
-        return {}
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
+        raise RuntimeError("formal_accounting_cash_events_unavailable") from exc
 
     out: dict[str, JsonRows] = {}
     for ev in events:
-        try:
-            typ = str(ev.get("type") or "").strip().lower()
-            if typ not in {"deposit", "withdraw"}:
-                continue
-            # event_time is ISO8601
-            dt = datetime.fromisoformat(str(ev.get("event_time")).replace("Z", "+00:00"))
-            day = dt.date()
-            if day < sd or day > ed:
-                continue
-            payload = _dict_or_empty(ev.get("payload"))
-            amt = _float_or_none(payload.get("amount")) or 0.0
-            if amt <= 0.0:
-                continue
-            key = day.isoformat()
-            out.setdefault(key, []).append(
-                {"type": typ, "amount": float(amt), "event_id": ev.get("event_id")}
-            )
-        except (AttributeError, TypeError, ValueError, OverflowError):
+        typ = str(ev.get("type") or "").strip().lower()
+        if typ not in {"deposit", "withdraw"}:
             continue
+        try:
+            dt = datetime.fromisoformat(str(ev.get("event_time")).replace("Z", "+00:00"))
+            payload = _dict_or_empty(ev.get("payload"))
+            amount = _float_or_none(payload.get("amount"))
+        except (AttributeError, TypeError, ValueError, OverflowError) as exc:
+            raise RuntimeError("formal_accounting_cash_event_invalid") from exc
+        if dt.tzinfo is None or amount is None or amount <= 0.0:
+            raise RuntimeError("formal_accounting_cash_event_invalid")
+        day = dt.astimezone(ZoneInfo("Asia/Shanghai")).date()
+        if day < reset_day or day < sd or day > ed:
+            continue
+        key = day.isoformat()
+        out.setdefault(key, []).append(
+            {"type": typ, "amount": float(amount), "event_id": ev.get("event_id")}
+        )
     return out
 
 

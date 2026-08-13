@@ -12,7 +12,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Protocol, TypedDict, cast
+from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 
 import numpy as np
 import pandas as pd
@@ -75,6 +75,9 @@ from zservices.training.rl_training_runtime_promotion import (
     _evaluate_promotion_decision,
 )
 
+if TYPE_CHECKING:
+    from zinfra.di.container import Container
+
 JsonDict = dict[str, object]
 FrameMap = Mapping[str, pd.DataFrame]
 
@@ -130,7 +133,7 @@ class _ArtifactStore(Protocol):
     ) -> str: ...
 
 
-def _bootstrap_replay_services_for_sidecar() -> None:
+def _bootstrap_replay_services_for_sidecar() -> Container:
     """Configure replay facades when the sidecar runs inside a training process.
 
     The normal replay CLI performs this bootstrap itself.  Formal-reference
@@ -141,12 +144,13 @@ def _bootstrap_replay_services_for_sidecar() -> None:
     from zinfra.di.bootstrap import get_container
     from zinfra.di.service_bootstrap import bootstrap_services
 
-    bootstrap_services(get_container())
+    container = get_container()
+    bootstrap_services(container)
+    return container
 
 
 def _ensure_replay_services_configured_for_sidecar() -> None:
     """Reuse the process composition root, bootstrapping it only when needed."""
-    from zinfra.di.bootstrap import get_container
     from zservices.trading.calendar_service import get_calendar_service
 
     try:
@@ -154,7 +158,7 @@ def _ensure_replay_services_configured_for_sidecar() -> None:
     except RuntimeError as exc:
         if "TradingCalendarService 尚未由组合根配置" not in str(exc):
             raise
-        _bootstrap_replay_services_for_sidecar()
+        container = _bootstrap_replay_services_for_sidecar()
         try:
             get_calendar_service()
         except RuntimeError as retry_exc:
@@ -165,7 +169,7 @@ def _ensure_replay_services_configured_for_sidecar() -> None:
             # is still genuinely unconfigured.
             from bootstrap_app_services import register_di_lifecycle_services
 
-            register_di_lifecycle_services(get_container())
+            register_di_lifecycle_services(container)
             get_calendar_service()
 
 
@@ -1320,8 +1324,6 @@ def _build_formal_reference_eval_sidecar_contract(
             incumbent_current_incumbents_snapshot_path.as_posix()
         ),
         "write_reports": True,
-        "write_last": False,
-        "write_history": True,
         "refresh_derived": False,
         "dry_run": False,
         "prepare_only": False,
@@ -1929,6 +1931,156 @@ def _validate_formal_reference_paired_input_digests(
     return out
 
 
+def _build_rolling_research_account_evidence(
+    *,
+    replay_report: Mapping[str, object],
+    replay_trading_days: Sequence[str],
+    evaluation_trading_days: Sequence[str],
+) -> JsonDict:
+    """Prove that a policy RAW lane used the canonical continuous account timeline."""
+    replay_results = _dict_value(replay_report, "results")
+    backfill = _dict_value(replay_results, "backfill")
+    rolling_account = _dict_value(backfill, "rolling_research_account")
+    expected_replay_days = [str(item) for item in replay_trading_days]
+    expected_evaluation_days = [str(item) for item in evaluation_trading_days]
+    execution_days = [
+        dict(item)
+        for item in _list_value(rolling_account, "execution_days")
+        if isinstance(item, dict)
+    ]
+    observed_execution_days = [
+        str(item.get("execution_date") or "").strip() for item in execution_days
+    ]
+    observed_execution_semantics = {
+        str(item.get("execution_semantics") or "").strip() for item in execution_days
+    }
+    account_root = _resolve_existing_path(
+        str(rolling_account.get("account_snapshot_root") or "")
+    )
+    account_epoch = _read_json_dict(
+        account_root / "account_epoch.json" if isinstance(account_root, Path) else None
+    )
+    history_root = (
+        account_root
+        if isinstance(account_root, Path) and account_root.name == "account_snapshot_history"
+        else account_root / "account_snapshot_history"
+        if isinstance(account_root, Path)
+        else None
+    )
+    epoch_id = str(account_epoch.get("epoch_id") or "").strip()
+    valid_snapshot_days: list[str] = []
+    if isinstance(history_root, Path):
+        for trading_day in expected_replay_days:
+            snapshot = _read_json_dict(
+                history_root / f"{trading_day}_account_snapshot.json"
+            )
+            if (
+                str(snapshot.get("status") or "").strip().lower() == "ok"
+                and str(snapshot.get("epoch_id") or "").strip() == epoch_id
+                and str(snapshot.get("as_of_date") or "").strip() == trading_day
+            ):
+                valid_snapshot_days.append(trading_day)
+
+    observed_execution_day_count = _int_or_default(
+        rolling_account.get("execution_day_count"), 0
+    )
+    execution_timeline_complete = (
+        observed_execution_day_count == len(expected_evaluation_days)
+        and observed_execution_days == expected_evaluation_days
+        and observed_execution_semantics == {NAMED_SEAT_EXECUTION_SEMANTICS}
+    )
+    epoch_ready = (
+        str(account_epoch.get("source") or "").strip()
+        == "production_aligned_replay.rolling_research_initial_seed_v1"
+        and bool(account_epoch.get("research_only"))
+        and _int_or_default(account_epoch.get("schema_version"), 0) == 1
+        and bool(epoch_id)
+        and str(account_epoch.get("reset_at") or "").startswith(
+            expected_replay_days[0] if expected_replay_days else "missing"
+        )
+        and _safe_float_or_none(account_epoch.get("initial_capital")) == 200000.0
+    )
+    events_path = (
+        account_root / "account_events.jsonl"
+        if isinstance(account_root, Path)
+        else None
+    )
+    timeline_ready = (
+        str(rolling_account.get("status") or "").strip().lower() == "ok"
+        and len(expected_evaluation_days) == 25
+        and len(expected_replay_days) == 26
+        and valid_snapshot_days == expected_replay_days
+        and epoch_ready
+        and isinstance(events_path, Path)
+        and events_path.is_file()
+        and execution_timeline_complete
+    )
+    identity_payload = {
+        "semantics_version": "account_epoch_events_continuous_t1_v1",
+        "account_epoch_schema_version": _int_or_default(
+            account_epoch.get("schema_version"), 0
+        ),
+        "account_epoch_source": str(account_epoch.get("source") or ""),
+        "account_epoch_id": epoch_id,
+        "account_epoch_reset_at": str(account_epoch.get("reset_at") or ""),
+        "account_epoch_initial_capital": _safe_float_or_none(
+            account_epoch.get("initial_capital")
+        ),
+        "evaluation_trading_days": expected_evaluation_days,
+        "replay_preroll_date": expected_replay_days[0] if expected_replay_days else "",
+        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+        "required_execution_day_count": len(expected_evaluation_days),
+        "required_snapshot_count": len(expected_replay_days),
+    }
+    identity_json = json.dumps(
+        identity_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+    return {
+        "status": "ok" if timeline_ready else "error",
+        "reason": "ok" if timeline_ready else "rolling_research_account_continuity_invalid",
+        **identity_payload,
+        "continuity_contract_digest": hashlib.sha256(
+            identity_json.encode("utf-8")
+        ).hexdigest()[:16],
+        "observed_execution_day_count": int(observed_execution_day_count),
+        "effective_execution_day_count": (
+            len(expected_evaluation_days) if timeline_ready else 0
+        ),
+        "validated_snapshot_count": len(valid_snapshot_days),
+        "facts_only": True,
+    }
+
+
+def _validate_paired_rolling_account_evidence(
+    *,
+    challenger: Mapping[str, object],
+    incumbent: Mapping[str, object],
+) -> JsonDict:
+    reasons: list[str] = []
+    for label, evidence in (("challenger", challenger), ("incumbent", incumbent)):
+        if str(evidence.get("status") or "") != "ok":
+            reasons.append(f"{label}_rolling_research_account_invalid")
+        if _int_or_default(evidence.get("effective_execution_day_count"), 0) != 25:
+            reasons.append(f"{label}_rolling_research_account_day_count_invalid")
+        if str(evidence.get("semantics_version") or "") != "account_epoch_events_continuous_t1_v1":
+            reasons.append(f"{label}_rolling_research_account_semantics_invalid")
+    challenger_digest = str(challenger.get("continuity_contract_digest") or "")
+    incumbent_digest = str(incumbent.get("continuity_contract_digest") or "")
+    if not challenger_digest or challenger_digest != incumbent_digest:
+        reasons.append("paired_rolling_research_account_identity_mismatch")
+    return {
+        "status": "ok" if not reasons else "error",
+        "reason": "ok" if not reasons else reasons[0],
+        "reasons": reasons,
+        "continuity_contract_digest": challenger_digest,
+        "semantics_version": str(challenger.get("semantics_version") or ""),
+        "effective_execution_day_count": _int_or_default(
+            challenger.get("effective_execution_day_count"), 0
+        ),
+        "facts_only": True,
+    }
+
+
 def _execute_formal_reference_eval_sidecar_impl(
     *,
     runtime_dir: Path,
@@ -2007,9 +2159,6 @@ def _execute_formal_reference_eval_sidecar_impl(
             generated_plan_root_base=str(generated_plan_root_base),
             account_snapshot_root=account_snapshot_root,
             write_reports=bool(request_payload.get("write_reports", True)),
-            write_last=bool(request_payload.get("write_last", False)),
-            write_history=bool(request_payload.get("write_history", True)),
-            cleanup_history=bool(request_payload.get("cleanup_history", False)),
             retention_days=_int_or_default(request_payload.get("retention_days"), 365),
             refresh_derived=bool(request_payload.get("refresh_derived", False)),
             dry_run=bool(request_payload.get("dry_run", False)),
@@ -2133,6 +2282,11 @@ def _execute_formal_reference_eval_sidecar_impl(
         dict(candidate_trajectory_raw) if isinstance(candidate_trajectory_raw, dict) else {}
     )
     replay_results = _dict_value(replay_report, "results")
+    rolling_account_evidence = _build_rolling_research_account_evidence(
+        replay_report=replay_report,
+        replay_trading_days=replay_trading_days,
+        evaluation_trading_days=evaluation_trading_days,
+    )
     frozen_replay_inputs = _dict_value(replay_results, "frozen_replay_input_digests")
     account_seed_contract = _dict_value(
         replay_results, "policy_raw_equal_seat_account_contract"
@@ -2166,6 +2320,7 @@ def _execute_formal_reference_eval_sidecar_impl(
         "trajectory_artifact": dict(candidate_trajectory),
         "replay_preroll_date": str(replay_trading_days[0]),
         "compare_window_start": str(compare_window_start),
+        "rolling_research_account_evidence": dict(rolling_account_evidence),
     }
     compare_summary = _build_formal_reference_compare_summary(
         offline_eval_payload=offline_eval_payload,
@@ -2250,6 +2405,11 @@ def _execute_formal_reference_eval_sidecar_impl(
         dict(incumbent_trajectory_raw) if isinstance(incumbent_trajectory_raw, dict) else {}
     )
     incumbent_replay_results = _dict_value(incumbent_replay_report, "results")
+    incumbent_rolling_account_evidence = _build_rolling_research_account_evidence(
+        replay_report=incumbent_replay_report,
+        replay_trading_days=replay_trading_days,
+        evaluation_trading_days=evaluation_trading_days,
+    )
     incumbent_frozen_replay_inputs = _dict_value(
         incumbent_replay_results, "frozen_replay_input_digests"
     )
@@ -2271,6 +2431,22 @@ def _execute_formal_reference_eval_sidecar_impl(
             ),
             "request_path": str(request_path.as_posix()),
             "paired_input_digest_validation": dict(paired_input_digest_validation),
+        }
+    paired_rolling_account_validation = _validate_paired_rolling_account_evidence(
+        challenger=rolling_account_evidence,
+        incumbent=incumbent_rolling_account_evidence,
+    )
+    if str(paired_rolling_account_validation.get("status") or "") != "ok":
+        return {
+            "status": "error",
+            "reason": str(
+                paired_rolling_account_validation.get("reason")
+                or "formal_reference_paired_rolling_account_invalid"
+            ),
+            "request_path": str(request_path.as_posix()),
+            "paired_rolling_account_validation": dict(
+                paired_rolling_account_validation
+            ),
         }
     incumbent_selector_snapshot_digest = _dict_value(
         incumbent_frozen_replay_inputs, "selector_snapshot"
@@ -2310,6 +2486,9 @@ def _execute_formal_reference_eval_sidecar_impl(
         "replay_preroll_date": str(replay_trading_days[0]),
         "compare_window_start": str(incumbent_window_start),
         "compare_window_end": str(incumbent_window_end),
+        "rolling_research_account_evidence": dict(
+            incumbent_rolling_account_evidence
+        ),
     }
     incumbent_compare_summary = _build_formal_reference_compare_summary(
         offline_eval_payload=incumbent_offline_eval_payload,
@@ -2323,6 +2502,9 @@ def _execute_formal_reference_eval_sidecar_impl(
         {
             "evidence_source": "research_paired_fair25d_fallback",
             "paired_input_digest_validation": dict(paired_input_digest_validation),
+            "paired_rolling_account_validation": dict(
+                paired_rolling_account_validation
+            ),
             "incumbent_formal_reference_eval": dict(incumbent_formal_reference_eval),
             "incumbent_replay_report": incumbent_replay_report,
             "incumbent_compare_candidate": {
@@ -2468,6 +2650,9 @@ def _execute_policy_raw_compare_sidecar(
     outcome["compare_summary"] = dict(challenger_summary)
     outcome["incumbent_compare_candidate"] = dict(incumbent_candidate)
     paired_digest_validation = _dict_value(outcome, "paired_input_digest_validation")
+    paired_rolling_account_validation = _dict_value(
+        outcome, "paired_rolling_account_validation"
+    )
     if (
         str(challenger_summary.get("evaluation_target_source") or "")
         != "policy_raw_seat_local"
@@ -2497,6 +2682,7 @@ def _execute_policy_raw_compare_sidecar(
         or str(challenger_summary.get("effective_25d_evidence_status") or "") != "ok"
         or str(incumbent_summary.get("effective_25d_evidence_status") or "") != "ok"
         or str(paired_digest_validation.get("status") or "") != "ok"
+        or str(paired_rolling_account_validation.get("status") or "") != "ok"
     ):
         outcome_reason = str(outcome.get("reason") or "")
         policy_reason = (
@@ -2539,6 +2725,9 @@ def _execute_policy_raw_compare_sidecar(
         "account_seed_contract_version": str(
             paired_digest_validation.get("account_seed_contract_version") or ""
         ),
+        "rolling_research_account_evidence": dict(
+            paired_rolling_account_validation
+        ),
         "winner": str(winner),
         "primary_metric": "profitability_after_fee",
         "policy_raw_fairness_qualification": {
@@ -2549,6 +2738,7 @@ def _execute_policy_raw_compare_sidecar(
                 "paired_same_selector_snapshot",
                 "paired_same_account_seed",
                 "policy_raw_equal_seat_200k_four_50k_account_contract",
+                "continuous_account_epoch_event_timeline",
                 "effective_25d_evidence",
                 "policy_raw_target_source",
             ],
@@ -2609,6 +2799,21 @@ def _evaluate_policy_raw_promotion_decision(
         != POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
     ):
         reasons.append("policy_raw_equal_seat_account_contract_invalid")
+    rolling_account = _dict_value(compare, "rolling_research_account_evidence")
+    if str(rolling_account.get("status") or "") != "ok":
+        reasons.append("policy_raw_rolling_account_not_ready")
+    if (
+        str(rolling_account.get("semantics_version") or "")
+        != "account_epoch_events_continuous_t1_v1"
+        or _int_or_default(
+            rolling_account.get("effective_execution_day_count"), 0
+        )
+        != 25
+        or not str(
+            rolling_account.get("continuity_contract_digest") or ""
+        ).strip()
+    ):
+        reasons.append("policy_raw_rolling_account_contract_invalid")
 
     repeat_context = _dict_value(relative_cross_seed_context or {}, "current")
     prior_context = _dict_value(relative_cross_seed_context or {}, "prior")
@@ -2631,6 +2836,20 @@ def _evaluate_policy_raw_promotion_decision(
             reasons.append("prior_policy_raw_compare_not_ready")
         elif str(prior_compare.get("winner") or "") != "challenger":
             reasons.append("prior_policy_raw_challenger_not_winner")
+        prior_rolling_account = _dict_value(
+            prior_compare, "rolling_research_account_evidence"
+        )
+        if str(prior_rolling_account.get("status") or "") != "ok":
+            reasons.append("prior_policy_raw_rolling_account_not_ready")
+        if (
+            str(prior_rolling_account.get("semantics_version") or "")
+            != "account_epoch_events_continuous_t1_v1"
+            or _int_or_default(
+                prior_rolling_account.get("effective_execution_day_count"), 0
+            )
+            != 25
+        ):
+            reasons.append("prior_policy_raw_rolling_account_contract_invalid")
         for key in (
             "incumbent_artifact_id",
             "compare_window_start",
@@ -2643,6 +2862,19 @@ def _evaluate_policy_raw_promotion_decision(
             current_value = str(compare.get(key) or "")
             if not prior_value or prior_value != current_value:
                 reasons.append(f"policy_raw_cross_seed_{key}_mismatch")
+        prior_continuity_digest = str(
+            prior_rolling_account.get("continuity_contract_digest") or ""
+        )
+        current_continuity_digest = str(
+            rolling_account.get("continuity_contract_digest") or ""
+        )
+        if (
+            not prior_continuity_digest
+            or prior_continuity_digest != current_continuity_digest
+        ):
+            reasons.append(
+                "policy_raw_cross_seed_rolling_account_continuity_digest_mismatch"
+            )
         prior_identity = _dict_value(prior_context, "identity")
         for key in (
             "trader_type",
@@ -2713,8 +2945,11 @@ def run_eval_once(
     )
     requested_eval_episodes = max(1, int(eval_episodes))
     effective_eval_episodes = int(requested_eval_episodes)
+    post_eval_semantics = meta.get("post_training_eval_semantics")
+    post_eval_payload = post_eval_semantics if isinstance(post_eval_semantics, Mapping) else {}
     active_symbol_policy = str(
-        meta.get("active_symbol_permutation_policy_effective")
+        post_eval_payload.get("active_symbol_permutation_policy")
+        or meta.get("active_symbol_permutation_policy_effective")
         or meta.get("active_symbol_permutation_policy")
         or ""
     ).strip()

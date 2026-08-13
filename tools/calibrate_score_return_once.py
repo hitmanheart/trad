@@ -18,7 +18,7 @@ import json
 
 def _parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--offline-eval-history-dir", default="runtime_data/trading_plan_offline_eval_history")
+    ap.add_argument("--offline-eval-history-dir", required=True, help="显式隔离 replay 的 offline_eval_reports 目录")
     ap.add_argument("--plan-root", default="reports/trader_plans")
     ap.add_argument("--trader-types", default="default", help="comma-separated (default only is recommended)")
     ap.add_argument("--horizons", default="25", help="comma-separated trading days")

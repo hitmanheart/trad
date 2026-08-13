@@ -4,7 +4,7 @@
 主要功能/职责:
 - 生成"周评审一键治理产物"SSOT（facts-only）：
   - MarketEnv->Trader 权重影响校准策略（默认刷新已退役；长窗研究子链也已退役）
-  - Walk-forward 治理统计（基于 trading_plan_offline_eval_history）
+  - Walk-forward治理统计（基于显式隔离history或current evidence resolver）
   - TradingPolicy tuning（facts-only 网格扫描；不自动写入生产配置）
   - PositionSizing Bayes/Kelly 周度自动复评（默认已退役；显式研究入口保留）
 
@@ -662,6 +662,7 @@ def generate_weekly_governance_review_report(
     *,
     policy_tuning_horizon_trading_days: int = 60,
     walk_forward_max_files: int = 80,
+    walk_forward_offline_eval_history_dir: str | None = None,
     write: bool = True,
     context: Mapping[str, object] | None = None,
 ) -> JsonDict:
@@ -681,6 +682,9 @@ def generate_weekly_governance_review_report(
         "inputs": {
             "policy_tuning_horizon_trading_days": int(policy_tuning_horizon_trading_days),
             "walk_forward_max_files": int(walk_forward_max_files),
+            "walk_forward_offline_eval_history_dir": str(
+                walk_forward_offline_eval_history_dir or ""
+            ),
             "context": ctx,
         },
         "artifacts": artifacts,
@@ -744,33 +748,45 @@ def generate_weekly_governance_review_report(
         out["status"] = "partial_error"
         results["sector_env_validation"] = {"status": "error", "error": str(exc), "facts_only": True}
 
-    # 3) Walk-forward 治理统计（基于 offline_eval_history）
-    try:
-        from tools.diagnostics.walk_forward_governance_report import (
-            OUT_LAST_JSON as WF_LAST_JSON,
-            OUT_LAST_MD as WF_LAST_MD,
-            generate_walk_forward_governance_report,
-        )
-
-        wf = generate_walk_forward_governance_report(
-            max_files=int(walk_forward_max_files),
-            write=True,
-        )
+    # 3) Walk-forward governance requires an explicit isolated replay history.
+    if not str(walk_forward_offline_eval_history_dir or "").strip():
         results["walk_forward_governance_report"] = {
-            "status": str(wf.get("status") or ""),
-            "windows_used": int(len((wf.get("walk_forward") or {}).get("windows") or []))
-            if isinstance(wf, dict)
-            else None,
+            "status": "unavailable",
+            "reason": "isolated_offline_eval_history_not_configured",
+            "facts_only": True,
         }
-        artifacts["walk_forward_governance_report_last_json"] = str(WF_LAST_JSON).replace(
-            "\\", "/"
-        )
-        artifacts["walk_forward_governance_report_last_md"] = str(WF_LAST_MD).replace(
-            "\\", "/"
-        )
-    except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
-        out["status"] = "partial_error"
-        results["walk_forward_governance_report"] = {"status": "error", "error": str(exc)}
+    else:
+        try:
+            from tools.diagnostics.walk_forward_governance_report import (
+                OUT_LAST_JSON as WF_LAST_JSON,
+                OUT_LAST_MD as WF_LAST_MD,
+                generate_walk_forward_governance_report,
+            )
+
+            wf = generate_walk_forward_governance_report(
+                offline_eval_history_dir=Path(str(walk_forward_offline_eval_history_dir)),
+                max_files=int(walk_forward_max_files),
+                write=True,
+            )
+            results["walk_forward_governance_report"] = {
+                "status": str(wf.get("status") or ""),
+                "windows_used": int(len((wf.get("walk_forward") or {}).get("windows") or []))
+                if isinstance(wf, dict)
+                else None,
+            }
+            artifacts["walk_forward_governance_report_last_json"] = str(WF_LAST_JSON).replace(
+                "\\", "/"
+            )
+            artifacts["walk_forward_governance_report_last_md"] = str(WF_LAST_MD).replace(
+                "\\", "/"
+            )
+        except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
+            out["status"] = "partial_error"
+            results["walk_forward_governance_report"] = {
+                "status": "error",
+                "error": str(exc),
+                "facts_only": True,
+            }
 
     # 4) TradingPolicy tuning（facts-only 网格扫描；不自动落地）
     window_end = ""
@@ -839,11 +855,31 @@ def generate_weekly_governance_review_report(
 
     # 5) Team/default 权重策略对照摘要（A4；facts-only）
     #
-    # Source-of-truth: trading_plan_offline_eval_last.json 里对 window_end 的计划诊断快照。
+    # Default production reads current-incumbents fair25d through the canonical
+    # resolver. Explicit isolated roots keep their local report filename.
     # 目的：让 UI/人无需再造回测工具，就能看到 off vs shadow/apply 的证据与切换指引。
     try:
-        off_last = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
-        artifacts["trading_plan_offline_eval_last"] = str(off_last).replace("\\", "/")
+        if RUNTIME_DIR == Path("runtime_data"):
+            from zservices.trading.trading_plan_generation_service import (
+                resolve_current_research_fair25d_evidence,
+            )
+
+            source = resolve_current_research_fair25d_evidence(
+                as_of_date="9999-12-31",
+                trader_types=["stable", "trend", "opportunistic", "explorer"],
+                evaluation_target_source="formal_current",
+                horizon=25,
+                primary_reason="weekly_governance_review",
+            )
+            candidate = Path(str(source.get("offline_eval_report_path") or ""))
+            off_last = (
+                candidate
+                if str(source.get("status") or "") == "ok" and candidate.is_file()
+                else RUNTIME_DIR / "current_fair25d_unavailable.json"
+            )
+        else:
+            off_last = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
+        artifacts["current_fair25d_offline_eval"] = str(off_last).replace("\\", "/")
         snap: JsonDict | None = None
         if off_last.exists():
             obj = json.loads(off_last.read_text(encoding="utf-8"))
@@ -853,7 +889,7 @@ def generate_weekly_governance_review_report(
         results["team_arbitration_weight_policy_compare"] = (
             snap
             if isinstance(snap, dict)
-            else {"status": "missing", "reason": "offline_eval_last_missing_or_no_snapshot", "facts_only": True}
+            else {"status": "missing", "reason": "current_fair25d_missing_or_no_snapshot", "facts_only": True}
         )
     except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError) as exc:
         out["status"] = "partial_error"

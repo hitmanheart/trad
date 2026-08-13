@@ -666,13 +666,14 @@ def list_optional_review_snapshots(
     resolved_fair25d_path = Path(fair25d_report_path) if fair25d_report_path is not None else None
     if resolved_fair25d_path is None:
         try:
-            from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+            from zservices.trading.trading_plan_generation_service import (
                 resolve_current_research_fair25d_evidence,
             )
 
             fair25d_source = resolve_current_research_fair25d_evidence(
                 as_of_date=datetime.now(timezone.utc).date().isoformat(),
                 trader_types=["stable", "trend", "opportunistic", "explorer"],
+                evaluation_target_source="policy_raw_seat_local",
                 horizon=25,
                 primary_reason="manual_review_team_seat_feedback",
             )

@@ -334,6 +334,32 @@ def test_auto_promotion_rejects_missing_fold_embargo_evidence() -> None:
     assert gate["reason"] == "embargo_evidence_invalid"
 
 
+def test_auto_promotion_rejects_self_consistent_but_wrong_opportunistic_lookahead() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
+
+    evidence = _valid_weekly_prequential_evidence(comparison_mode="recipe_delta_paired_v1")
+    evidence["promotion_eligible_traders"] = ["opportunistic"]
+    evidence["promotion_horizon_days_by_trader"] = {"opportunistic": 5}
+    evidence["label_lookahead_trading_days_by_trader"] = {"opportunistic": 5}
+    evidence["evidence_by_lookahead"] = {
+        "5": {
+            "trader_types": ["opportunistic"],
+            "label_lookahead_trading_days": 5,
+            "evidence": {
+                "label_lookahead_trading_days": 5,
+                "fold_count": 4,
+                "folds": [{"embargo_trading_days": 5} for _ in range(4)],
+            },
+        }
+    }
+
+    gate = _prequential_oos_gate(evidence, target_trader_types={"opportunistic"})
+
+    assert gate["ready"] is False
+    assert gate["embargo_evidence_valid"] is False
+    assert gate["reason"] == "embargo_evidence_invalid"
+
+
 def test_auto_promotion_rejects_non_four_fold_contract() -> None:
     from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
 

@@ -43,13 +43,14 @@ def _host_path_from_container_path(raw: str) -> Path:
 
 def _resolve_current_fair25d_path() -> Path | None:
     try:
-        from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+        from zservices.trading.trading_plan_generation_service import (
             resolve_current_research_fair25d_evidence,
         )
 
         source = resolve_current_research_fair25d_evidence(
             as_of_date="9999-12-31",
             trader_types=["stable", "trend", "opportunistic", "explorer"],
+            evaluation_target_source="policy_raw_seat_local",
             horizon=25,
             primary_reason="rl_evaluation_p1_current_fair25d",
         )

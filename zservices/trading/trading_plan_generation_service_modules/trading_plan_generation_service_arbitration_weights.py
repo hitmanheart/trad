@@ -284,9 +284,9 @@ def resolve_current_research_fair25d_evidence(
     *,
     as_of_date: str,
     trader_types: list[str],
+    evaluation_target_source: str,
     horizon: int = 25,
     primary_reason: str = "",
-    evaluation_target_source: str = FORMAL_CURRENT_TARGET_SOURCE,
 ) -> JsonDict:
     """Resolve a fingerprinted current-incumbents fair25d evidence channel.
 
@@ -294,7 +294,7 @@ def resolve_current_research_fair25d_evidence(
     the current champion capability readout. Both reuse the same replay engine and
     identity checks, but callers must choose the business semantic explicitly.
     """
-    target_source = str(evaluation_target_source or FORMAL_CURRENT_TARGET_SOURCE).strip().lower()
+    target_source = str(evaluation_target_source or "").strip().lower()
     if target_source not in {FORMAL_CURRENT_TARGET_SOURCE, POLICY_RAW_TARGET_SOURCE}:
         return {
             "status": "rejected",
@@ -768,6 +768,7 @@ def _load_trader_weights_from_offline_eval(
             research_meta = resolve_current_research_fair25d_evidence(
                 as_of_date=str(as_of_date),
                 trader_types=list(trader_types),
+                evaluation_target_source=FORMAL_CURRENT_TARGET_SOURCE,
                 horizon=int(preferred_h),
                 primary_reason=str(reason or out_diag.get("reason") or "offline_eval_unusable"),
             )

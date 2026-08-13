@@ -29,6 +29,7 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_DESIGN_VERSION,
     STOCK_SELECTION_LGBM_FEATURE_SET_VERSION,
     STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
+    STOCK_SELECTION_LGBM_FORMAL_TRAINING_HORIZON_DAYS_BY_TRADER,
     STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
     STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
 )
@@ -226,7 +227,7 @@ class _AsPosixPathLike(Protocol):
 
 
 def _default_lgbm_trader_horizon_days() -> dict[str, int]:
-    return {"stable": 12, "trend": 10, "opportunistic": 5, "explorer": 5}
+    return dict(STOCK_SELECTION_LGBM_FORMAL_TRAINING_HORIZON_DAYS_BY_TRADER)
 
 
 def _default_lgbm_ranker_feature_cols() -> list[str]:

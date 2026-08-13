@@ -210,6 +210,7 @@ def apply_completed_run_artifacts_and_publish(
     apply_completed_manifest_metadata_fn: Callable[..., None],
     build_completed_manifest_stages_fn: Callable[..., JsonDict],
     build_completed_manifest_metrics_fn: Callable[..., JsonDict],
+    write_manifest_fn: Callable[..., None],
     registry_publish_completed_incumbent_and_serving_snapshots_fn: Callable[..., tuple[JsonDict, JsonDict | None]],
     evaluate_registry_write_gate_fn: Callable[..., JsonDict],
     build_incumbent_registry_path_fn: Callable[..., Path],
@@ -285,6 +286,9 @@ def apply_completed_run_artifacts_and_publish(
         bootstrap_incumbent_decision=dict(bootstrap_incumbent_decision),
         disable_incumbent_resolution=bool(disable_incumbent_resolution),
     )
+    # Snapshot sync reads the manifest from disk, so publish the completed
+    # state before registry/snapshot finalization copies the recovery bundle.
+    write_manifest_fn(manifest=manifest, manifest_path=run_dir / "manifest.json")
     registry_write_gate, snapshot_sync_result = registry_publish_completed_incumbent_and_serving_snapshots_fn(
         runtime_dir=runtime_dir,
         run_dir=run_dir,
@@ -589,6 +593,10 @@ def finalize_completed_run_from_runtime_context(
         build_completed_manifest_metrics_fn=cast(
             Callable[..., JsonDict],
             _runtime_callable(runtime_context, "_build_completed_manifest_metrics"),
+        ),
+        write_manifest_fn=cast(
+            Callable[..., None],
+            _runtime_callable(runtime_context, "_finalization_write_training_run_manifest"),
         ),
         registry_publish_completed_incumbent_and_serving_snapshots_fn=cast(
             Callable[..., tuple[JsonDict, JsonDict | None]],

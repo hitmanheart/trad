@@ -19,6 +19,12 @@ STOCK_SELECTION_LGBM_FEATURE_SET_VERSION = "stock_selection_features_v11_1_energ
 STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION = "label_v7"
 STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID = "stock_selection_lgbm_profile_6m_td42_msw_soft_v2"
 STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES = ("stable", "trend", "opportunistic", "explorer")
+STOCK_SELECTION_LGBM_FORMAL_TRAINING_HORIZON_DAYS_BY_TRADER = {
+    "stable": 12,
+    "trend": 10,
+    "opportunistic": 5,
+    "explorer": 5,
+}
 STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID = "shared_scope_all_traders"
 STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS = 6
 STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS = 1

@@ -1073,7 +1073,7 @@ def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_sta
     assert replay_kwargs["evaluation_target_source"] == "policy_raw_seat_local"
     assert replay_kwargs["window_sampling"] == "latest_only"
     assert replay_kwargs["horizons"] == [25]
-    assert replay_kwargs["write_last"] is False
+    assert not {"write_last", "write_history", "cleanup_history"}.intersection(replay_kwargs)
     assert replay_kwargs["snapshot_root"] == "runtime_data/research_current_selector_snapshots/test"
     assert replay_kwargs["runtime_channel"] == "research_current_incumbents_policy_raw_fair25d_20260706_200kacct"
     refresh = _require_mapping(task.metadata["trading_plan_fair25d_baseline_refresh"])

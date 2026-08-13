@@ -18,6 +18,45 @@ def _require_json_dict(value: object) -> dict[str, object]:
     return {key: item for key, item in value.items() if isinstance(key, str)}
 
 
+def test_exit_policy_offline_compare_requires_isolated_history_before_calendar(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import exit_policy_offline_compare_service as svc
+
+    monkeypatch.setattr(
+        svc,
+        "get_calendar_service",
+        lambda: (_ for _ in ()).throw(AssertionError("must reject before calendar")),
+    )
+
+    with pytest.raises(ValueError, match="isolated_offline_eval_history_dir_required"):
+        svc.generate_exit_policy_offline_compare_report(
+            window_end="2026-03-06",
+            offline_eval_history_dir="",
+        )
+
+
+def test_exit_policy_offline_compare_rejects_retired_global_history_before_calendar(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import exit_policy_offline_compare_service as svc
+
+    monkeypatch.setattr(
+        svc,
+        "get_calendar_service",
+        lambda: (_ for _ in ()).throw(AssertionError("must reject before calendar")),
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="offline_eval_history_dir_points_to_legacy_global_offline_eval_history",
+    ):
+        svc.generate_exit_policy_offline_compare_report(
+            window_end="2026-03-06",
+            offline_eval_history_dir="runtime_data/trading_plan_offline_eval_history",
+        )
+
+
 def test_exit_policy_offline_compare_rejects_formal_trading_plan_root(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -33,6 +72,7 @@ def test_exit_policy_offline_compare_rejects_formal_trading_plan_root(
 
     out = svc.generate_exit_policy_offline_compare_report(
         window_end="2026-03-06",
+        offline_eval_history_dir=str(tmp_path / "isolated_offline_eval_history"),
         plan_root_off="reports/trader_plans",
         plan_root_on="reports/exit_policy_compare/plans_on",
         print_json=False,
@@ -61,6 +101,7 @@ def test_exit_policy_offline_compare_rejects_formal_accounting_root_child(
 
     out = svc.generate_exit_policy_offline_compare_report(
         window_end="2026-03-06",
+        offline_eval_history_dir=str(tmp_path / "isolated_offline_eval_history"),
         plan_root_off="reports/exit_policy_compare/plans_off",
         plan_root_on="runtime_data/accounting/exit_policy_compare",
         print_json=False,
@@ -153,6 +194,7 @@ def test_exit_policy_offline_compare_report_contains_usage_contract(
 
     out = svc.generate_exit_policy_offline_compare_report(
         window_end="2026-03-06",
+        offline_eval_history_dir=str(tmp_path / "isolated_offline_eval_history"),
         eval_horizon_trading_days=3,
         snapshot_root="runtime_data/stock_selection_history",
         account_snapshot_root="runtime_data/research_accounts/current_200k",
@@ -257,6 +299,7 @@ def test_exit_policy_offline_compare_print_json_writes_stdout(
 
     svc.generate_exit_policy_offline_compare_report(
         window_end="2026-03-06",
+        offline_eval_history_dir=str(tmp_path / "isolated_offline_eval_history"),
         eval_horizon_trading_days=1,
         snapshot_root="runtime_data/stock_selection_history",
         plan_root_off="reports/exit_policy_compare/plans_off",

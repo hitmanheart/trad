@@ -13,19 +13,6 @@ from typing import cast, get_type_hints
 from share.interfaces import IDataIntegrityService, IntegrityReport
 from zinfra.persistence.data_integrity_service import DataIntegrityService
 from zservices.adapters.data_integrity_service_impl import DataIntegrityServiceImpl
-from zservices.utils.strategy_config_manager import StrategyConfigManager
-
-
-def test_strategy_config_manager_normalizes_mapping_keys(tmp_path) -> None:
-    config_path = tmp_path / "strategies.yml"
-    manager = StrategyConfigManager(str(config_path))
-
-    manager.update_strategy_config({1: {"enabled": True}, "alpha": {"window": 20}})
-
-    loaded = manager.load_strategy_config()
-
-    assert loaded["1"] == {"enabled": True}
-    assert loaded["alpha"] == {"window": 20}
 
 
 def test_data_integrity_adapter_rule_and_schema_payload_boundaries() -> None:

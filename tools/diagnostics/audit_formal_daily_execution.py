@@ -9,7 +9,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-from collections.abc import Mapping
+import math
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -33,8 +34,10 @@ def _read(path: Path) -> dict[str, object]:
 
 
 def _f(value: object) -> float:
+    if not isinstance(value, (str, int, float)):
+        return 0.0
     try:
-        return float(value or 0.0)
+        return float(value)
     except (TypeError, ValueError, OverflowError):
         return 0.0
 
@@ -56,12 +59,31 @@ def _previous_day(day: str) -> str:
 
 def _cost(plan: Mapping[str, object]) -> tuple[float, float]:
     model = _obj(_obj(plan.get("plan_metadata")).get("cost_model"))
-    if model:
-        return _f(model.get("commission")), _f(model.get("slippage"))
-    from config.unified_config_v2 import get_backtest_config
+    model_id = str(model.get("model_id") or "").strip()
+    if not model_id:
+        raise ValueError("formal_daily_execution_cost_model_id_missing")
+    commission_raw = model.get("commission")
+    slippage_raw = model.get("slippage")
+    if not isinstance(commission_raw, (str, int, float)) or not isinstance(
+        slippage_raw, (str, int, float)
+    ):
+        raise ValueError("formal_daily_execution_cost_model_values_invalid")
+    try:
+        commission = float(commission_raw)
+        slippage = float(slippage_raw)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("formal_daily_execution_cost_model_values_invalid") from exc
+    if not all(value >= 0.0 and math.isfinite(value) for value in (commission, slippage)):
+        raise ValueError("formal_daily_execution_cost_model_values_invalid")
+    return commission, slippage
 
-    cfg = get_backtest_config()
-    return float(cfg.commission), float(cfg.slippage)
+
+def _is_pending_market_data_error(*, error: str, execution_date: str) -> bool:
+    today = datetime.now().astimezone().date().isoformat()
+    return execution_date >= today and (
+        "named_seat_execution_open_missing:" in error
+        or "named_seat_execution_market_snapshot_missing:" in error
+    )
 
 
 def _event_signature(event: Mapping[str, object]) -> tuple[str, str, str, float, float, str]:
@@ -80,7 +102,7 @@ def _slot(signature: tuple[str, str, str, float, float, str]) -> tuple[str, str,
     return signature[0], signature[1], signature[2], signature[5]
 
 
-def _plan_proof(plan_path: Path, events: list[Mapping[str, object]]) -> dict[str, object]:
+def _plan_proof(plan_path: Path, events: Sequence[Mapping[str, object]]) -> dict[str, object]:
     sha256 = _sha(plan_path)
     bound_hashes = {
         str(_obj(event.get("payload")).get("source_plan_sha256") or "")
@@ -156,10 +178,36 @@ def audit(*, start_date: str, end_date: str, plan_root: Path, account_root: Path
                 slippage=slippage,
             )
         except Exception as exc:  # noqa: BLE001 - audit must classify evidence gaps
-            row.update({"status": "blocked", "difference_types": ["execution_replay_error"], "error": str(exc)})
+            error = str(exc)
+            if _is_pending_market_data_error(error=error, execution_date=execution_date):
+                row.update(
+                    {
+                        "status": "pending_market_data",
+                        "difference_types": ["execution_market_data_not_ready"],
+                        "error": error,
+                    }
+                )
+            elif error.startswith("formal_daily_execution_cost_model_"):
+                row.update(
+                    {
+                        "status": "unverifiable",
+                        "difference_types": ["plan_cost_model_invalid"],
+                        "error": error,
+                    }
+                )
+            else:
+                row.update({"status": "blocked", "difference_types": ["execution_replay_error"], "error": error})
             daily.append(row)
             continue
-        expected = [_event_signature({"event_time": f"{execution_date}T09:30:00", "payload": fill}) for fill in execution.get("fills", []) if isinstance(fill, dict)]
+        fills_raw = execution.get("fills")
+        fills = fills_raw if isinstance(fills_raw, list) else []
+        expected = [
+            _event_signature(
+                {"event_time": f"{execution_date}T09:30:00", "payload": fill}
+            )
+            for fill in fills
+            if isinstance(fill, dict)
+        ]
         actual = [_event_signature(event) for event in by_day.get(execution_date, []) if str(event.get("type") or "") == "fill"]
         actual_remaining = list(actual)
         exact_matches: list[tuple[str, str, str, float, float, str]] = []
@@ -235,6 +283,7 @@ def audit(*, start_date: str, end_date: str, plan_root: Path, account_root: Path
             "mismatch": sum(row.get("status") == "mismatch" for row in daily),
             "unverifiable": sum(row.get("status") == "unverifiable" for row in daily),
             "blocked": sum(row.get("status") == "blocked" for row in daily),
+            "pending_market_data": sum(row.get("status") == "pending_market_data" for row in daily),
             "repair_eligible": sum(bool(row.get("repair_eligible")) for row in daily),
             "plan_identity_unproven": sum(
                 _obj(row.get("plan_proof")).get("status") == "unproven_current_file"

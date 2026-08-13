@@ -1058,6 +1058,29 @@ def resolve_ranker_label_maturity_horizon_days(*, label_family: str, fallback_ho
     return max(horizons)
 
 
+def resolve_ranker_label_lookahead_trading_days(
+    *,
+    trader_type: str,
+    horizon_days: int,
+    entry_delay_days: int = 1,
+    label_spec_overrides: object = None,
+) -> int:
+    """Resolve the T+1-aware maturity cutoff from the effective label family."""
+    label_spec = get_default_lgbm_ranker_label_spec(
+        trader_type=str(trader_type),
+        horizon_days=int(horizon_days),
+    )
+    overrides = _json_dict(label_spec_overrides)
+    label_family_override = str(overrides.get("label_family") or "").strip()
+    if label_family_override:
+        label_spec["label_family"] = label_family_override
+    maturity_horizon = resolve_ranker_label_maturity_horizon_days(
+        label_family=str(label_spec.get("label_family") or "raw_return_v1"),
+        fallback_horizon_days=int(horizon_days),
+    )
+    return int(max(0, int(entry_delay_days)) + maturity_horizon)
+
+
 def get_default_lgbm_ranker_label_spec(
     *,
     trader_type: str,

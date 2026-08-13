@@ -31,7 +31,6 @@ JsonDict = dict[str, object]
 from tools.rl_evaluation_p1_facts import build_rl_evaluation_p1_facts
 from zservices.training.rl_training_runtime_schedule import resolve_canonical_repeat_result
 
-_OFFLINE_EVAL_HISTORY_DIR = Path("runtime_data/trading_plan_offline_eval_history")
 _APPROX_WINDOW_GUIDE = "approx_windows: 5d=4-6d | 10d=8-12d | 20d=18-22d | 60d=55-65d"
 
 
@@ -149,56 +148,6 @@ def _extract_turnover_cost_ratio(evalm: JsonDict) -> float | None:
     fees = _as_dict(evalm.get("cost_diagnostics"))
     fee_ratio = _as_dict(fees.get("estimated_fees_ratio_of_notional"))
     return _coerce_float(fee_ratio.get("realistic_with_min_commission"))
-
-
-def _load_monthly_return_summary_for_trader(*, trader: str, history_dir: Path = _OFFLINE_EVAL_HISTORY_DIR, horizon_days: int = 20) -> JsonDict:
-    trader_key = str(trader or "").strip()
-    if not trader_key or not history_dir.exists():
-        return {}
-    result_key = f"{trader_key}__{int(horizon_days)}"
-    latest_by_window_end: dict[str, JsonDict] = {}
-    for path in sorted(history_dir.glob("*.json")):
-        try:
-            obj = _read_json(path)
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
-            continue
-        results = _as_dict(obj.get("results"))
-        node = _as_dict(results.get(result_key))
-        candidate = _as_dict(node.get("candidate"))
-        metrics = _as_dict(candidate.get("metrics"))
-        total_return = _coerce_float(metrics.get("total_return"))
-        window_end = str(node.get("window_end") or obj.get("window_end") or "").strip()
-        generated_at = str(obj.get("generated_at") or "")
-        if total_return is None or not window_end:
-            continue
-        row = {
-            "window_end": window_end,
-            "generated_at": generated_at,
-            "total_return": float(total_return),
-            "source_file": str(path.name),
-        }
-        previous = latest_by_window_end.get(window_end)
-        if previous is None or (str(row.get("generated_at") or ""), str(row.get("source_file") or "")) >= (
-            str(previous.get("generated_at") or ""),
-            str(previous.get("source_file") or ""),
-        ):
-            latest_by_window_end[window_end] = row
-    rows = list(latest_by_window_end.values())
-    if not rows:
-        return {}
-    returns: list[float] = []
-    for item in rows:
-        value = _coerce_float(item.get("total_return"))
-        if value is not None:
-            returns.append(value)
-    if not returns:
-        return {}
-    positive_count = sum(1 for value in returns if value > 0)
-    return {
-        "offline_eval_window_average_return_20d": round(sum(returns) / float(len(returns)), 6),
-        "profitable_month_ratio_20d": round(positive_count / float(len(returns)), 6),
-        "sample_months_20d": int(len(returns)),
-    }
 
 
 def _safe_get(d: object, *keys: str) -> object:
@@ -1154,7 +1103,6 @@ def main() -> int:
         promotion = _as_dict(result_node.get("promotion_decision"))
         compare_summary = _as_dict(promotion.get("challenger_compare_summary"))
         meta = _load_result_manifest_metadata(result_node)
-        monthly = _load_monthly_return_summary_for_trader(trader=tt)
         model_fixed20 = _fmt_float(compare_summary.get("approx_window_profitability_after_fee_20d"), 6)
         model_fixed20_window = (
             f"{_fmt_int(compare_summary.get('approx_window_profitability_after_fee_20d_window_min_days') or 18)}-"
@@ -1165,21 +1113,13 @@ def main() -> int:
             compare_summary.get("approx_window_profitability_after_fee_20d_source") or ""
         ).strip() or "-"
         if not meta:
-            if monthly or compare_summary:
+            if compare_summary:
                 print(
                     "model20."
                     f"{tt} "
                     f"approx20={model_fixed20} "
                     f"approx_window={model_fixed20_window_human} "
                     f"approx_source={model_fixed20_source}"
-                )
-            if monthly:
-                print(
-                    "context."
-                    f"{tt} "
-                    f"offline_eval_avg20={_fmt_float(monthly.get('offline_eval_window_average_return_20d'), 6)} "
-                    f"month_win20={_fmt_float(monthly.get('profitable_month_ratio_20d'), 4)} "
-                    f"month_n20={monthly.get('sample_months_20d')}"
                 )
             formal_current = _load_formal_current_compare_summary(result_node=result_node)
             if formal_current:
@@ -1213,7 +1153,7 @@ def main() -> int:
             f"/net5={_fmt_float(repeat_summary.get('best_repeat_net5'), 6)}"
         )
         p1 = build_rl_evaluation_p1_facts(trader=tt, result_node=result_node, manifest_meta=meta)
-        if optimization_summary_line or selection_reuse_summary_line or monthly:
+        if optimization_summary_line or selection_reuse_summary_line:
             registry_gate_summary = _build_registry_write_gate_summary(meta)
             print(
                 "context."
@@ -1224,10 +1164,7 @@ def main() -> int:
                 f"repeat_modes={repeat_modes} "
                 f"repeat_digest={repeat_digest} "
                 f"train_pool=runtime_data/candidate_symbols_by_trader.json "
-                f"prod_pool=runtime_data/stock_selection_by_trader.json "
-                f"offline_eval_avg20={_fmt_float(monthly.get('offline_eval_window_average_return_20d'), 6) if monthly else '-'} "
-                f"month_win20={_fmt_float(monthly.get('profitable_month_ratio_20d'), 4) if monthly else '-'} "
-                f"month_n20={monthly.get('sample_months_20d') if monthly else '-'}"
+                f"prod_pool=runtime_data/stock_selection_by_trader.json"
             )
         print(
             "model20."

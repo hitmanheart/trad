@@ -100,7 +100,7 @@
     - 推荐容器：`scheduler_iofast`
     - 结果：`runtime_data/production_aligned_replay_last.json`、`runtime_data/production_aligned_replay_history/`
     - 关键边界：
-      - 默认不覆盖 `trading_plan_offline_eval_last.json`
+      - 旧全局 offline-eval writer 已退役；只写本次 runtime channel 的隔离报告。服务内部显式 `write_last=False / write_history=False` 是防止共享 evaluator 写回旧全局根的安全边界，不是待删除兼容开关
       - `historical_artifacts_only`：只认已有历史计划工件
       - `rebuild_missing_artifacts`：只允许复用正式计划生成主链补缺口
       - `rebuild_all_with_current_incumbents`：整段区间都用今天最新正式主链重建，但会写入独立回放目录，不覆盖真实历史计划证据
@@ -122,6 +122,7 @@
     - 用途：ExitPolicy 离线对照请求入口
     - 推荐容器：`scheduler_iofast`
     - 结果：`runtime_data/exit_policy_offline_compare_batch_last.json`
+    - 必填：`--offline-eval-history-dir`，必须指向显式隔离 replay history；旧全局、正式计划和正式 accounting 根会被拒绝
     - 参考文档：`docs/howto/evaluation_entrypoints.md`
   - `tools/submit_phase0_offline_compare_request.py`
     - 用途：Phase0 组合持仓落地离线对照请求入口
@@ -181,6 +182,7 @@
     - 当前说明：脚本名和部分汇总文件沿用 `high_budget` 只是兼容旧读板；业务语义已经收口为"手工正式训练兼容外壳"，不代表第二条正式训练主链
   - `tools/show_rl_training_batch_summary.py`
     - 用途：训练批量结果读板
+    - 证据边界：默认读板只展示训练 run 内 `model20`、paired / formal-current fair25、model gate 和计划一致性；不再读取已退役的全局 `trading_plan_offline_eval_history`，也不把历史 20 日均值称为 live 表现。
     - 推荐容器：`scheduler_iofast`
   - `tools/show_stock_selection_quality_summary.py`
     - 用途：查看最新 `ICIR / 选股质量` 摘要（只读，不重算）

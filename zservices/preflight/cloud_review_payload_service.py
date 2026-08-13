@@ -303,8 +303,30 @@ def _artifact_paths(input_root: Path) -> dict[str, Path]:
 
 
 def _formal_evidence_paths(input_root: Path) -> dict[str, Path]:
+    offline_eval_path = input_root / "trading_plan_offline_eval_last.json"
+    if input_root == Path("runtime_data"):
+        try:
+            from zservices.trading.trading_plan_generation_service import (
+                resolve_current_research_fair25d_evidence,
+            )
+
+            source = resolve_current_research_fair25d_evidence(
+                as_of_date="9999-12-31",
+                trader_types=["stable", "trend", "opportunistic", "explorer"],
+                evaluation_target_source="formal_current",
+                horizon=25,
+                primary_reason="cloud_review_payload",
+            )
+            candidate = Path(str(source.get("offline_eval_report_path") or ""))
+            offline_eval_path = (
+                candidate
+                if str(source.get("status") or "") == "ok" and candidate.is_file()
+                else input_root / "current_fair25d_unavailable.json"
+            )
+        except (ImportError, OSError, RuntimeError, TypeError, ValueError):
+            offline_eval_path = input_root / "current_fair25d_unavailable.json"
     return {
-        "trading_plan_offline_eval": input_root / "trading_plan_offline_eval_last.json",
+        "trading_plan_offline_eval": offline_eval_path,
         "promotion_evidence": input_root / "promotion_evidence_last.json",
     }
 

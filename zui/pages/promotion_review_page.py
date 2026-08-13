@@ -741,13 +741,14 @@ def _load_team_seat_feedback_review(
     resolved_path = Path(report_path) if report_path is not None else None
     if resolved_path is None:
         try:
-            from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+            from zservices.trading.trading_plan_generation_service import (
                 resolve_current_research_fair25d_evidence,
             )
 
             source = resolve_current_research_fair25d_evidence(
                 as_of_date=datetime.now(timezone.utc).date().isoformat(),
                 trader_types=["stable", "trend", "opportunistic", "explorer"],
+                evaluation_target_source="policy_raw_seat_local",
                 horizon=25,
                 primary_reason="promotion_review_team_seat_feedback",
             )

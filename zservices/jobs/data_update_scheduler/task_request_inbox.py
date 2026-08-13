@@ -1309,6 +1309,9 @@ def process_task_request_inbox(
                     "eval_horizon_trading_days": _int_or_default(payload.get("eval_horizon_trading_days"), 60),
                     "exit_policy_horizon_days": _int_or_default(payload.get("exit_policy_horizon_days"), 5),
                     "calib_min_samples_per_bucket": _int_or_default(payload.get("calib_min_samples_per_bucket"), 20),
+                    "offline_eval_history_dir": str(
+                        payload.get("offline_eval_history_dir") or ""
+                    ).strip(),
                     "snapshot_root": str(payload.get("snapshot_root") or "runtime_data/stock_selection_history"),
                     "account_snapshot_root": str(payload.get("account_snapshot_root") or "").strip(),
                     "position_sizing_mode_requested": str(
@@ -1320,6 +1323,10 @@ def process_task_request_inbox(
                     "resume": bool(payload.get("resume", False)),
                     "continue_on_error": bool(payload.get("continue_on_error", False)),
                 }
+                if not exit_policy_metadata["offline_eval_history_dir"]:
+                    raise RuntimeError(
+                        "exit_policy_offline_compare_requires_isolated_offline_eval_history_dir"
+                    )
                 window_end = payload.get("window_end")
                 window_ends = payload.get("window_ends")
                 window_ends_file = payload.get("window_ends_file")

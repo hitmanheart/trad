@@ -85,8 +85,7 @@
     "available": [
       "MACD",
       "RSI",
-      "Bollinger Bands",
-      "均线策略"
+      "Bollinger Bands"
     ],
     "default": "MACD"
   },

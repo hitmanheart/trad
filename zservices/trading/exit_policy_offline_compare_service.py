@@ -48,7 +48,6 @@ OUT_HIST_DIR = RUNTIME_DIR / "exit_policy_offline_compare_history"
 OUT_BATCH_LAST = RUNTIME_DIR / "exit_policy_offline_compare_batch_last.json"
 OUT_BATCH_HIST_DIR = RUNTIME_DIR / "exit_policy_offline_compare_batch_history"
 CALIB_ASOF_CACHE_DIR = RUNTIME_DIR / "score_return_calibration_asof_cache"
-OFFLINE_EVAL_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
 OFF_EVAL_CACHE_ROOT_ENV = "EXIT_POLICY_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT"
 OFF_EVAL_CACHE_DIR = RUNTIME_DIR / "exit_policy_offline_compare_off_eval_cache"
 LOGGER = get_logger(__name__)
@@ -115,6 +114,11 @@ def _parse_args() -> argparse.Namespace:
     ap.add_argument("--exit-policy-horizon-days", type=int, default=5, help="ExitPolicy calibration horizon used for decisions")
     ap.add_argument("--calib-min-samples-per-bucket", type=int, default=20, help="校准桶最小样本数（用于避免 ExitPolicy 永远 keep；仅影响本工具生成的 as_of 校准缓存）")
     ap.add_argument("--snapshot-root", default="runtime_data/stock_selection_history")
+    ap.add_argument(
+        "--offline-eval-history-dir",
+        required=True,
+        help="显式隔离 replay 的 offline_eval_reports/history 根；不得指向旧全局或正式根",
+    )
     ap.add_argument("--account-snapshot-root", default=None, help="研究隔离账户快照根；不得指向正式 accounting")
     ap.add_argument("--position-sizing-mode-requested", default="kelly_cap_only", help="两侧固定使用的 PositionSizing 模式")
     ap.add_argument("--plan-root-off", default="reports/exit_policy_compare/plans_off")
@@ -166,6 +170,24 @@ def _validate_exit_policy_compare_plan_roots(*, plan_root_off: Path, plan_root_o
                     "facts_only": True,
                 }
     return {"ok": True, "facts_only": True}
+
+
+def _resolve_isolated_offline_eval_history_dir(raw_path: str) -> Path:
+    value = str(raw_path or "").strip()
+    if not value:
+        raise ValueError("isolated_offline_eval_history_dir_required")
+    path = Path(value).resolve()
+    protected_roots = {
+        "legacy_global_offline_eval_history": Path(
+            "runtime_data/trading_plan_offline_eval_history"
+        ).resolve(),
+        "formal_trading_plan_root": Path("reports/trader_plans").resolve(),
+        "formal_accounting_root": Path("runtime_data/accounting").resolve(),
+    }
+    for root_name, root in protected_roots.items():
+        if _is_path_equal_or_under(path, root):
+            raise ValueError(f"offline_eval_history_dir_points_to_{root_name}")
+    return path
 
 
 def _extract_metrics(off: Mapping[str, object], *, trader_key: str) -> JsonDict:
@@ -224,6 +246,19 @@ def _list_weekly_window_ends(hist_dir: Path) -> list[str]:
     return wes
 
 
+def _offline_eval_history_sha256(hist_dir: Path) -> str:
+    digest = hashlib.sha256()
+    for path in sorted(hist_dir.glob("*_trading_plan_offline_eval.json")):
+        digest.update(path.name.encode("utf-8"))
+        digest.update(b"\0")
+        try:
+            digest.update(path.read_bytes())
+        except OSError as exc:
+            raise RuntimeError(f"offline_eval_history_read_failed:{path}") from exc
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
 def _latest_window_end_leq(day: str, *, wes_sorted_asc: list[str]) -> str | None:
     """Pick latest weekly window_end <= day. Return None when no eligible evidence exists yet."""
     if not wes_sorted_asc:
@@ -244,6 +279,7 @@ def _ensure_calibration_asof_cached(
     min_total_samples: int,
     min_samples_per_bucket: int,
     max_age_days: int,
+    offline_eval_history_dir: Path,
     cache: dict[str, Path],
 ) -> Path | None:
     """Build (or reuse) a score->return calibration report as-of a given weekly window_end.
@@ -265,6 +301,7 @@ def _ensure_calibration_asof_cached(
         "min_total_samples": int(min_total_samples),
         "min_samples_per_bucket": int(min_samples_per_bucket),
         "max_age_days": int(max_age_days),
+        "offline_eval_history_dir": str(offline_eval_history_dir).replace("\\", "/"),
     }
     fp_raw = json.dumps(fp_obj, ensure_ascii=True, sort_keys=True).encode("utf-8")
     fp_sha12 = hashlib.sha1(fp_raw).hexdigest()[:12]
@@ -279,7 +316,7 @@ def _ensure_calibration_asof_cached(
     )
 
     inp = ScoreReturnCalibrationInputs(
-        offline_eval_history_dir=str(OFFLINE_EVAL_HIST_DIR).replace("\\", "/"),
+        offline_eval_history_dir=str(offline_eval_history_dir).replace("\\", "/"),
         plan_root="reports/trader_plans",
         trader_types=["default"],
         horizons_days=[int(x) for x in horizons_days],
@@ -489,6 +526,7 @@ def _generate_plans_for_days(
     wes_sorted_asc: list[str],
     calib_cache: dict[str, Path],
     calib_min_samples_per_bucket: int,
+    offline_eval_history_dir: Path,
     account_snapshot_root: str | Path | None,
     position_sizing_mode_requested: str,
 ) -> None:
@@ -518,6 +556,7 @@ def _generate_plans_for_days(
                 min_total_samples=200,
                 min_samples_per_bucket=int(calib_min_samples_per_bucket),
                 max_age_days=21,
+                offline_eval_history_dir=offline_eval_history_dir,
                 cache=calib_cache,
             )
         cal_path_str = str(cal_path).replace("\\", "/") if cal_path is not None else None
@@ -603,6 +642,7 @@ def _run_one_window_end(
     wes_sorted_asc: list[str],
     calib_cache: dict[str, Path],
     calib_min_samples_per_bucket: int,
+    offline_eval_history_dir: Path,
     account_snapshot_root: str | Path | None,
     position_sizing_mode_requested: str,
     window_days_override: list[str] | None = None,
@@ -629,6 +669,7 @@ def _run_one_window_end(
             wes_sorted_asc=list(wes_sorted_asc),
             calib_cache=calib_cache,
             calib_min_samples_per_bucket=int(calib_min_samples_per_bucket),
+            offline_eval_history_dir=offline_eval_history_dir,
             account_snapshot_root=account_snapshot_root,
             position_sizing_mode_requested=str(position_sizing_mode_requested),
         )
@@ -642,6 +683,7 @@ def _run_one_window_end(
             wes_sorted_asc=list(wes_sorted_asc),
             calib_cache=calib_cache,
             calib_min_samples_per_bucket=int(calib_min_samples_per_bucket),
+            offline_eval_history_dir=offline_eval_history_dir,
             account_snapshot_root=account_snapshot_root,
             position_sizing_mode_requested=str(position_sizing_mode_requested),
         )
@@ -710,6 +752,7 @@ def _run_one_window_end(
             "eval_horizon_trading_days": int(hz),
             "exit_policy_horizon_days": int(ep_hz),
             "snapshot_root": str(snapshot_root).replace("\\", "/"),
+            "offline_eval_history_dir": str(offline_eval_history_dir).replace("\\", "/"),
             "account_snapshot_root": str(account_snapshot_root or "").replace("\\", "/"),
             "position_sizing_mode_requested": str(position_sizing_mode_requested),
             "plan_root_off": str(plan_root_off).replace("\\", "/"),
@@ -759,6 +802,9 @@ def _run_one_window_end(
 
 
 def _run_compare_from_args(args: argparse.Namespace) -> JsonDict:
+    offline_eval_history_dir = _resolve_isolated_offline_eval_history_dir(
+        str(getattr(args, "offline_eval_history_dir", "") or "")
+    )
     window_ends = _parse_window_ends(args=args)
     is_batch = len(window_ends) > 1
 
@@ -776,7 +822,8 @@ def _run_compare_from_args(args: argparse.Namespace) -> JsonDict:
         raise ValueError("position_sizing_mode_requested_required")
 
     # Pre-scan weekly evidence axis for as-of replay mapping.
-    wes_sorted_asc = _list_weekly_window_ends(OFFLINE_EVAL_HIST_DIR)
+    wes_sorted_asc = _list_weekly_window_ends(offline_eval_history_dir)
+    offline_eval_history_sha256 = _offline_eval_history_sha256(offline_eval_history_dir)
     calib_cache: dict[str, Path] = {}
 
     # Fingerprint: used for batch resume + isolated plan roots (avoid mixing across changes).
@@ -787,6 +834,8 @@ def _run_compare_from_args(args: argparse.Namespace) -> JsonDict:
         "exit_policy_horizon_days": int(ep_hz),
         "exit_policy_algo_version": "v1.2_tail_risk_guard_only",
         "snapshot_root": str(snapshot_root).replace("\\", "/"),
+        "offline_eval_history_dir": str(offline_eval_history_dir).replace("\\", "/"),
+        "offline_eval_history_sha256": offline_eval_history_sha256,
         "overwrite_plans": bool(overwrite),
         "account_snapshot_root": str(account_snapshot_root or "").replace("\\", "/"),
         "fixed_position_sizing": {"mode_requested": str(position_sizing_mode_requested), "apply_mode_requested": "enforce"},
@@ -883,6 +932,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> JsonDict:
                 wes_sorted_asc=list(wes_sorted_asc),
                 calib_cache=calib_cache,
                 calib_min_samples_per_bucket=int(calib_min_samples_per_bucket),
+                offline_eval_history_dir=offline_eval_history_dir,
                 account_snapshot_root=account_snapshot_root,
                 position_sizing_mode_requested=str(position_sizing_mode_requested),
             )
@@ -896,6 +946,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> JsonDict:
                 wes_sorted_asc=list(wes_sorted_asc),
                 calib_cache=calib_cache,
                 calib_min_samples_per_bucket=int(calib_min_samples_per_bucket),
+                offline_eval_history_dir=offline_eval_history_dir,
                 account_snapshot_root=account_snapshot_root,
                 position_sizing_mode_requested=str(position_sizing_mode_requested),
             )
@@ -953,6 +1004,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> JsonDict:
                 wes_sorted_asc=list(wes_sorted_asc),
                 calib_cache=calib_cache,
                 calib_min_samples_per_bucket=int(calib_min_samples_per_bucket),
+                offline_eval_history_dir=offline_eval_history_dir,
                 account_snapshot_root=account_snapshot_root,
                 position_sizing_mode_requested=str(position_sizing_mode_requested),
                 window_days_override=(window_days_by_end.get(str(we)) if is_batch else None),
@@ -1099,6 +1151,7 @@ def generate_exit_policy_offline_compare_report(
     eval_horizon_trading_days: int = 60,
     exit_policy_horizon_days: int = 5,
     calib_min_samples_per_bucket: int = 20,
+    offline_eval_history_dir: str,
     snapshot_root: str = "runtime_data/stock_selection_history",
     account_snapshot_root: str | None = None,
     position_sizing_mode_requested: str = "kelly_cap_only",
@@ -1121,6 +1174,7 @@ def generate_exit_policy_offline_compare_report(
         eval_horizon_trading_days=int(eval_horizon_trading_days),
         exit_policy_horizon_days=int(exit_policy_horizon_days),
         calib_min_samples_per_bucket=int(calib_min_samples_per_bucket),
+        offline_eval_history_dir=str(offline_eval_history_dir),
         snapshot_root=str(snapshot_root),
         account_snapshot_root=(str(account_snapshot_root).strip() if account_snapshot_root is not None else None),
         position_sizing_mode_requested=str(position_sizing_mode_requested),

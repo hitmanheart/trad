@@ -17,6 +17,21 @@ import pytest
 JsonDict = dict[str, object]
 
 
+def test_position_sizing_posterior_rejects_retired_global_history() -> None:
+    from zservices.trading.position_sizing_posterior_service import (
+        PositionSizingPosteriorInputs,
+        generate_position_sizing_posterior_report,
+    )
+
+    with pytest.raises(ValueError, match="legacy_global_offline_eval_history_retired"):
+        generate_position_sizing_posterior_report(
+            inputs=PositionSizingPosteriorInputs(
+                offline_eval_history_dir="runtime_data/trading_plan_offline_eval_history"
+            ),
+            write=False,
+        )
+
+
 def _dict_or_empty(value: object) -> JsonDict:
     if not isinstance(value, dict):
         return {}

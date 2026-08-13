@@ -14,22 +14,16 @@
 ## 1）当前事实（基于本地代码事实）
 
 - `config/unified_config_v2.py`
-  - 当前约 `1202` 行
-  - 顶层 `9` 个 dataclass
-  - `1` 个主管理器类：`UnifiedConfigManagerV2`
-  - 当前不是"1400+ 行、10+ dataclass"，但已经明显承担过多职责
+  - 主管理器为 `UnifiedConfigManagerV2`
+  - 同时承担 schema、读取、环境覆盖、writeback 与兼容入口；是否拆分按职责和消费者判断，不以行数作为治理目标
 - `config/` 根目录
-  - 当前约 `56` 个配置/配置相关文件
-  - 其中：
-    - `31` 个 `.json`
-    - `19` 个 `.py`
-    - `5` 个 `.yaml`
-    - `1` 个 `.yml`
+  - 同时包含正式配置、研究配置、配置访问代码和验证器
+  - 文件数量与格式分布属于当次 no-write 盘点，不写入长期契约，避免安全退役后留下陈旧数字
 - 当前统一配置主链（明确由 `UnifiedConfigManagerV2` merge / 管理）主要包括：
   - `config/config.json`
-  - `config/strategies.yml`
   - `config/system/visualization_config.yaml`
   - `config/system/evolution_enhancement_config.yaml`
+- `config/strategies.yml -> strategies.definitions` 与不存在的 `config/strategies/*.json -> strategies.configs` 目录 overlay 已于 2026-08-13 退役：没有业务消费者，且与当前 trader/selector/strategy registry 入口并行造成误导。不得恢复这些 overlay 或 `StrategyConfigManager`；typed `StrategyConfig`、`config_dir` 和 `get_strategy_config()` 继续保留，正式策略入口以项目契约、当前四个 trader、selector 和 `strategies/strategy_registry.py` 为准。
 - 当前 research-only 直读配置（不再并入统一配置主链）：
   - `config/optuna_research_config.json`
 - 当前大量调用方直接依赖：

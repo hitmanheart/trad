@@ -18,6 +18,7 @@ from zservices.accounting.account_snapshot_service import (
     _build_seat_holdings_from_events,
     _build_unified_seats,
     _events_in_time_order,
+    _events_sha256,
 )
 
 
@@ -619,6 +620,148 @@ def test_snapshot_skips_generation_before_account_epoch_reset(tmp_path: Path) ->
     assert not snapshot_paths.snapshot_last_path.exists()
     assert not snapshot_paths.snapshot_history_path(as_of_date="2025-01-03").exists()
 
+
+def test_snapshot_ignores_pre_reset_events_and_rejects_wrong_epoch_official_event(
+    tmp_path: Path,
+) -> None:
+    accounting_dir = tmp_path / "runtime_data" / "accounting"
+    accounting_dir.mkdir(parents=True)
+    (accounting_dir / "account_epoch.json").write_text(
+        json.dumps(
+            {
+                "epoch_id": "epoch-current",
+                "reset_at": "2026-08-12",
+                "initial_capital": 200000.0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=accounting_dir))
+    ledger.append_event(
+        {
+            "event_id": "old-deposit",
+            "event_time": "2026-08-11T10:00:00+08:00",
+            "type": "deposit",
+            "payload": {"amount": 1000.0},
+        }
+    )
+    service = AccountSnapshotService(
+        ledger=ledger,
+        snapshot_paths=AccountSnapshotPaths(base_dir=accounting_dir),
+    )
+
+    clean = service._try_build_snapshot(as_of_date="2026-08-12")
+    assert clean["status"] == "ok"
+    assert clean["cash"] == pytest.approx(200000.0)
+    assert clean["source_event_count"] == 0
+
+    ledger.append_event(
+        {
+            "event_id": "wrong-epoch-receipt",
+            "event_time": "2026-08-12T09:30:00+08:00",
+            "type": "execution_receipt",
+            "payload": {
+                "source_scope": "official_team_plan",
+                "source_epoch_id": "epoch-old",
+                "source_plan_date": "2026-08-11",
+                "source_execution_date": "2026-08-12",
+                "source_plan_path": "reports/trader_plans/2026-08-11/trading_plan_final.json",
+                "source_plan_sha256": "hash",
+                "execution_semantics": "named_seat_t1_open_v1",
+                "order_count": 0,
+                "fill_count": 0,
+                "rejected_count": 0,
+            },
+        }
+    )
+
+    failed = service._try_build_snapshot(as_of_date="2026-08-12")
+    assert failed["status"] == "error"
+    assert "official_event_epoch_mismatch" in failed["reasons"]
+
+
+def test_snapshot_materialization_recovers_when_history_write_succeeds_but_latest_write_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.accounting.account_snapshot_service as snapshot_module
+
+    base_dir = tmp_path / "accounting"
+    base_dir.mkdir(parents=True)
+    (base_dir / "account_epoch.json").write_text(
+        json.dumps(
+            {
+                "epoch_id": "epoch-current",
+                "reset_at": "2026-08-12",
+                "initial_capital": 200000.0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=base_dir))
+    ledger.append_event(
+        {
+            "event_id": "cash-event",
+            "event_time": "2026-08-12T10:00:00+08:00",
+            "type": "deposit",
+            "payload": {"amount": 1000.0},
+        }
+    )
+    paths = AccountSnapshotPaths(base_dir=base_dir)
+    service = AccountSnapshotService(ledger=ledger, snapshot_paths=paths)
+    real_write = snapshot_module._write_json_atomic
+    writes = 0
+
+    def _fail_second_write(path: Path, payload: object) -> None:
+        nonlocal writes
+        writes += 1
+        if writes == 2:
+            raise OSError("simulated latest write interruption")
+        real_write(path, payload)
+
+    monkeypatch.setattr(snapshot_module, "_write_json_atomic", _fail_second_write)
+    with pytest.raises(OSError, match="simulated latest write interruption"):
+        service.try_build_account_config(as_of_date="2026-08-12")
+
+    history_path = paths.snapshot_history_path(as_of_date="2026-08-12")
+    assert history_path.exists()
+    assert not paths.snapshot_last_path.exists()
+    assert len(ledger.load_events()) == 1
+
+    monkeypatch.setattr(snapshot_module, "_write_json_atomic", real_write)
+    account_config = service.try_build_account_config(as_of_date="2026-08-12")
+    assert isinstance(account_config, dict)
+    history = json.loads(history_path.read_text(encoding="utf-8"))
+    latest = json.loads(paths.snapshot_last_path.read_text(encoding="utf-8"))
+    for key in ("epoch_id", "source_event_count", "source_events_sha256"):
+        assert latest[key] == history[key]
+    assert len(ledger.load_events()) == 1
+
+
+def test_required_snapshot_provenance_rejects_missing_current_epoch(tmp_path: Path) -> None:
+    accounting_dir = tmp_path / "accounting"
+    accounting_dir.mkdir(parents=True)
+    service = AccountSnapshotService(
+        ledger_paths=AccountLedgerPaths(base_dir=accounting_dir),
+        snapshot_paths=AccountSnapshotPaths(base_dir=accounting_dir),
+        timezone="Asia/Shanghai",
+    )
+    snapshot = {
+        "status": "ok",
+        "as_of_date": "2026-08-12",
+        "epoch_id": "deleted-epoch",
+        "source_event_count": 0,
+        "source_events_sha256": _events_sha256([]),
+    }
+
+    assert (
+        service.validate_snapshot_provenance(
+            snapshot=snapshot,
+            as_of_date="2026-08-12",
+            require_provenance=True,
+        )
+        == "account_epoch_missing_or_invalid"
+    )
 
 def test_event_ledger_snapshot_starts_from_account_epoch_initial_capital(
     tmp_path: Path,

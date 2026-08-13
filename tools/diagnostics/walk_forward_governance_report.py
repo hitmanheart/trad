@@ -3,7 +3,7 @@
 文件路径：tools/diagnostics/walk_forward_governance_report.py
 文件名：walk_forward_governance_report.py
 文件职责：
-- 基于离线评估 history（runtime_data/trading_plan_offline_eval_history）做"walk-forward 风格"的事实汇总：
+- 基于调用方显式传入的隔离 replay offline-eval history 做"walk-forward 风格"的事实汇总：
   - 证据质量（evidence/data/plan_coverage）是否稳定、是否足以驱动权重周更
   - C 指标（风险调整后收益：sharpe_ratio）在不同 trader/horizon 上的分布与排名
   - 对"权重更新节奏（周更 vs 日更）/门禁阈值（是否需要放宽）"给出 facts-only 建议
@@ -26,7 +26,6 @@ from pathlib import Path
 from typing import Any
 
 RUNTIME_DIR = Path("runtime_data")
-DEFAULT_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
 
 OUT_DIR = RUNTIME_DIR / "governance"
 OUT_LAST_JSON = OUT_DIR / "walk_forward_governance_report_last.json"
@@ -254,12 +253,17 @@ def _compute_advantage_score_01(
 
 def generate_walk_forward_governance_report(
     *,
-    offline_eval_history_dir: Path = DEFAULT_HIST_DIR,
+    offline_eval_history_dir: Path,
     trader_types: list[str] | None = None,
     horizons: list[int] | None = None,
     max_files: int = 80,
     write: bool = True,
 ) -> dict[str, Any]:
+    history_dir = Path(offline_eval_history_dir)
+    if not str(history_dir).strip():
+        raise ValueError("isolated_offline_eval_history_dir_required")
+    if history_dir.as_posix().rstrip("/") == "runtime_data/trading_plan_offline_eval_history":
+        raise ValueError("legacy_global_offline_eval_history_retired")
     tt = trader_types or ["stable", "trend", "opportunistic", "explorer"]
     hz_raw = horizons or [25]
     hz: list[int] = []
@@ -274,7 +278,7 @@ def generate_walk_forward_governance_report(
         hz = [25]
     horizon_weights: dict[int, float] = {int(h): 1.0 for h in hz}
 
-    files = _list_history_files(Path(offline_eval_history_dir))
+    files = _list_history_files(history_dir)
     files = files[-int(max(1, max_files)) :]
 
     # Read current production thresholds (facts-only) from SSOT-configured TradingPlanGenerationConfig.
@@ -518,7 +522,7 @@ def generate_walk_forward_governance_report(
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--offline-eval-history-dir", default=str(DEFAULT_HIST_DIR))
+    ap.add_argument("--offline-eval-history-dir", required=True, help="显式隔离 replay 的 offline_eval_reports 目录")
     ap.add_argument("--max-files", type=int, default=80)
     ap.add_argument("--no-write", action="store_true", help="不落盘（仅 stdout 输出 JSON 摘要）")
     args = ap.parse_args()

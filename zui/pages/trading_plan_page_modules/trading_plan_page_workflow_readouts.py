@@ -6,13 +6,14 @@
 
 from __future__ import annotations
 
-import json
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import SupportsFloat, SupportsIndex
 
 import pandas as pd
 
+from zservices.accounting.account_ledger import AccountLedger
+from zservices.accounting.account_snapshot_service import get_account_snapshot_service
 from zui.services.trading_plan_read_model import (
     FORMAL_BASELINE_PLAN_FILE,
     FORMAL_FINAL_PLAN_FILE,
@@ -85,6 +86,24 @@ def _format_file_mtime_text(path: Path) -> str:
         return datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
     except (OSError, ValueError):
         return "更新时间缺失"
+
+
+def _load_validated_formal_snapshot() -> tuple[JsonDict, str]:
+    snap_path = Path("runtime_data") / "accounting" / "account_snapshot_last.json"
+    snap = _dict_or_empty(_try_read_json_dict(snap_path))
+    snapshot_status = str(snap.get("status") or "missing").strip().lower()
+    if snapshot_status != "ok":
+        return snap, f"account_snapshot_status_not_ok:{snapshot_status}"
+    as_of_date = str(snap.get("as_of_date") or "").strip()
+    try:
+        failure = get_account_snapshot_service().validate_snapshot_provenance(
+            snapshot=snap,
+            as_of_date=as_of_date,
+            require_provenance=True,
+        )
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        return snap, f"account_snapshot_validation_unavailable:{type(exc).__name__}"
+    return snap, str(failure or "")
 
 
 def _humanize_plan_action(action: object) -> str:
@@ -720,9 +739,11 @@ def _build_distribution_t_track_formal_pre_review_readout(
 
 def _load_current_holdings_readout() -> JsonDict:
     snap_path = Path("runtime_data") / "accounting" / "account_snapshot_last.json"
-    snap = _dict_or_empty(_try_read_json_dict(snap_path))
+    snap, provenance_failure = _load_validated_formal_snapshot()
     status = str(snap.get("status") or "missing").strip().lower()
-    positions = _dict_or_empty(snap.get("positions"))
+    if status == "ok" and provenance_failure:
+        status = "stale"
+    positions = _dict_or_empty(snap.get("positions")) if status == "ok" else {}
     name_map = _load_stock_name_map_for_ui()
 
     rows: JsonRows = []
@@ -758,6 +779,7 @@ def _load_current_holdings_readout() -> JsonDict:
         "row_count": len(rows),
         "rows": rows,
         "source_path": snap_path.as_posix(),
+        "provenance_failure": provenance_failure,
     }
 
 
@@ -767,28 +789,55 @@ def _load_current_epoch_formal_fills_readout() -> JsonDict:
     epoch = _dict_or_empty(_try_read_json_dict(accounting_dir / "account_epoch.json"))
     epoch_id = str(epoch.get("epoch_id") or "").strip()
     events_path = accounting_dir / "account_events.jsonl"
+    snapshot, provenance_failure = _load_validated_formal_snapshot()
+    execution_date = str(snapshot.get("as_of_date") or "").strip()
+    snapshot_status = str(snapshot.get("status") or "missing").strip().lower()
+    try:
+        date.fromisoformat(execution_date)
+        execution_date_valid = True
+    except ValueError:
+        execution_date_valid = False
+    boundary_failure = str(provenance_failure or "")
+    if not boundary_failure and snapshot_status != "ok":
+        boundary_failure = f"account_snapshot_status_not_ok:{snapshot_status}"
+    if not boundary_failure and not epoch_id:
+        boundary_failure = "account_epoch_id_missing"
+    if not boundary_failure and not execution_date_valid:
+        boundary_failure = "account_snapshot_execution_date_invalid"
+    if boundary_failure:
+        return {
+            "status": "unavailable" if snapshot_status != "ok" else "stale",
+            "epoch_id": epoch_id,
+            "execution_date": execution_date,
+            "rows": [],
+            "source_path": events_path.as_posix(),
+            "error": boundary_failure,
+        }
     rows: JsonRows = []
     try:
-        lines = events_path.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        lines = []
-    for raw in lines:
-        try:
-            event = json.loads(raw)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(event, dict) or str(event.get("type") or "") != "fill":
+        events = AccountLedger().load_events()
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        return {
+            "status": "error",
+            "epoch_id": epoch_id,
+            "execution_date": execution_date,
+            "rows": [],
+            "source_path": events_path.as_posix(),
+            "error": f"account_ledger_unreadable:{type(exc).__name__}",
+        }
+    for event in events:
+        if str(event.get("type") or "") != "fill":
             continue
         payload = _dict_or_empty(event.get("payload"))
         if (
             str(payload.get("source_scope") or "") != "official_team_plan"
             or str(payload.get("source_epoch_id") or "") != epoch_id
+            or str(payload.get("source_execution_date") or "") != execution_date
         ):
             continue
-        event_time = str(event.get("event_time") or "")
         rows.append(
             {
-                "execution_date": event_time[:10],
+                "execution_date": execution_date,
                 "symbol": str(payload.get("symbol") or ""),
                 "side": str(payload.get("side") or ""),
                 "quantity": _to_float_or_none(payload.get("quantity")) or 0.0,
@@ -799,16 +848,23 @@ def _load_current_epoch_formal_fills_readout() -> JsonDict:
             }
         )
     rows.sort(key=lambda row: (str(row.get("execution_date") or ""), str(row.get("symbol") or "")))
-    return {"epoch_id": epoch_id, "rows": rows, "source_path": events_path.as_posix()}
+    return {
+        "status": "ok",
+        "epoch_id": epoch_id,
+        "execution_date": execution_date,
+        "rows": rows,
+        "source_path": events_path.as_posix(),
+        "error": "",
+    }
 
 
 def _load_account_snapshot_summary_readout() -> JsonDict:
     snap_path = Path("runtime_data") / "accounting" / "account_snapshot_last.json"
-    snap = _dict_or_empty(_try_read_json_dict(snap_path))
+    snap, provenance_failure = _load_validated_formal_snapshot()
     status = str(snap.get("status") or "missing").strip().lower()
-    positions = _dict_or_empty(snap.get("positions"))
-    evidence = _dict_or_empty(snap.get("evidence"))
-    seat_symbols = _list_or_empty(evidence.get("seat_holdings_symbols"))
+    if status == "ok" and provenance_failure:
+        status = "stale"
+    positions = _dict_or_empty(snap.get("positions")) if status == "ok" else {}
 
     try:
         cash_value = _to_float_or_none(snap.get("cash")) or 0.0
@@ -820,19 +876,6 @@ def _load_account_snapshot_summary_readout() -> JsonDict:
         total_value = 0.0
 
     holding_value = max(total_value - cash_value, 0.0)
-    anomaly = (
-        status == "ok"
-        and not positions
-        and cash_value <= 0.0
-        and total_value <= 0.0
-        and bool(seat_symbols)
-    )
-    anomaly_message = (
-        "当前正式账户快照显示空仓且现金为 0，但 paper/accounting 历史事件里仍存在过往成交股票。"
-        '这更像上游 paper/accounting 快照异常或回放异常，不能直接理解成"前几天已全部正常卖完"。'
-        if anomaly
-        else ""
-    )
 
     return {
         "status": status,
@@ -843,11 +886,7 @@ def _load_account_snapshot_summary_readout() -> JsonDict:
         "holding_value": holding_value,
         "position_count": len(positions),
         "source_path": snap_path.as_posix(),
-        "paper_trading_status": str(evidence.get("paper_trading_status") or ""),
-        "paper_window_end": str(evidence.get("paper_window_end") or ""),
-        "seat_holdings_symbol_count": len(seat_symbols),
-        "has_zero_asset_anomaly": anomaly,
-        "anomaly_message": anomaly_message,
+        "provenance_failure": provenance_failure,
     }
 
 

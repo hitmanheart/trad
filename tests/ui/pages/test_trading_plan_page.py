@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Protocol, TypeGuard, cast
 from unittest.mock import patch
 
+import pytest
+
 from tests.ui.pages.trading_plan_page_test_helpers import (
     FakeSessionState,
     configure_generate_page_streamlit,
@@ -21,6 +23,7 @@ from zui.pages.trading_plan_page import (
     _build_distribution_t_track_formal_pre_review_readout,
     _build_executable_order_summary_rows,
     _build_final_plan_summary_rows,
+    _build_formal_execution_empty_message,
     _build_formal_plan_status_for_as_of_date,
     _build_opening_overview_readout,
     _build_same_day_plan_file_row,
@@ -39,11 +42,42 @@ from zui.pages.trading_plan_page import (
     _load_current_rl_champion_promotion_times,
     _load_fair25d_performance_from_report,
     _load_latest_arbitration_weight_snapshot,
+    _resolve_account_reset_epoch,
     _resolve_next_trading_day_for_display,
     _sort_rows_by_trader_type,
     _style_action_order_rows,
     export_trading_plan_as_csv,
 )
+
+
+@pytest.mark.parametrize(
+    ("epoch", "expected"),
+    [
+        ({}, (False, None)),
+        ({"epoch_id": "epoch-a", "reset_at": "2026-08-13", "initial_capital": 0.0}, (False, None)),
+        (
+            {"epoch_id": "epoch-a", "reset_at": "2026-08-13", "initial_capital": 200000.0},
+            (True, 200000.0),
+        ),
+    ],
+)
+def test_resolve_account_reset_epoch_fails_closed(
+    epoch: dict[str, object], expected: tuple[bool, float | None]
+) -> None:
+    assert _resolve_account_reset_epoch(epoch) == expected
+
+
+def test_formal_execution_empty_message_distinguishes_pending_plan_from_no_fill() -> None:
+    assert _build_formal_execution_empty_message(
+        plan_day="2026-08-12",
+        snapshot_day="2026-08-12",
+        order_count=2,
+    ) == "2026年08月12日正式订单尚待下一交易日数据就绪后自动模拟执行；当前空仓或旧持仓不表示计划丢失。"
+    assert _build_formal_execution_empty_message(
+        plan_day="2026-08-11",
+        snapshot_day="2026-08-12",
+        order_count=2,
+    ) == "2026-08-12没有正式成交。"
 
 
 class _TradingPlanPageMarketEnvCache(Protocol):
@@ -294,7 +328,7 @@ def test_style_action_order_rows_accepts_planned_action_column() -> None:
     assert list(rendered_data["计划动作"]) == ["买入", "卖出"]
 
 
-def test_current_holdings_vs_plan_labels_orders_as_planned_not_filled() -> None:
+def test_current_holdings_vs_plan_labels_orders_as_formal_simulation_instructions() -> None:
     page = TradingPlanPage()
     holdings = {
         "status": "ok",
@@ -325,6 +359,10 @@ def test_current_holdings_vs_plan_labels_orders_as_planned_not_filled() -> None:
     with (
         patch("zui.pages.trading_plan_page.st") as mock_st,
         patch("zui.pages.trading_plan_page._load_current_holdings_readout", return_value=holdings),
+        patch(
+            "zui.pages.trading_plan_page._load_current_epoch_formal_fills_readout",
+            return_value={"status": "ok", "execution_date": "2026-07-08", "rows": []},
+        ),
         patch("zui.pages.trading_plan_page._build_executable_order_summary_rows", return_value=order_rows),
         patch.object(page, "_render_team_gate_weight_strategy") as mock_weights,
     ):
@@ -332,7 +370,8 @@ def test_current_holdings_vs_plan_labels_orders_as_planned_not_filled() -> None:
         page._render_current_holdings_vs_plan_section({"date": "2026-07-08", "display_date": "2026-07-09"})
 
     assert any("今日计划订单" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
-    assert any("不等于已成交" in str(call.args[0]) for call in mock_st.caption.call_args_list)
+    assert any("正式模拟交易指令" in str(call.args[0]) for call in mock_st.caption.call_args_list)
+    assert any("自动撮合" in str(call.args[0]) for call in mock_st.caption.call_args_list)
     rendered = mock_st.dataframe.call_args_list[-1].args[0]
     rendered_data = getattr(rendered, "data", rendered)
     assert "计划动作" in list(rendered_data.columns)
@@ -368,6 +407,10 @@ def test_load_current_holdings_readout_reads_snapshot_rows_and_mtime(
             },
         },
     )
+    monkeypatch.setattr(
+        "zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts._load_validated_formal_snapshot",
+        lambda: (json.loads(snap.read_text(encoding="utf-8")), ""),
+    )
 
     out = _load_current_holdings_readout()
 
@@ -377,10 +420,11 @@ def test_load_current_holdings_readout_reads_snapshot_rows_and_mtime(
     assert out["updated_at"] != "更新时间缺失"
     rows = _json_rows(out, "rows")
     assert rows[0]["symbol"] == "601991.SH"
-    assert rows[0]["owner_trader"] == "stable"
+    assert rows[0]["owner_traders"] == ["stable"]
+    assert rows[0]["owner_traders_text"] == "stable"
 
 
-def test_load_account_snapshot_summary_readout_marks_zero_asset_anomaly(
+def test_load_account_snapshot_summary_readout_ignores_paper_evidence(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
@@ -402,15 +446,20 @@ def test_load_account_snapshot_summary_readout_marks_zero_asset_anomaly(
             },
         },
     )
+    monkeypatch.setattr(
+        "zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts._load_validated_formal_snapshot",
+        lambda: (json.loads(snap.read_text(encoding="utf-8")), ""),
+    )
 
     out = _load_account_snapshot_summary_readout()
 
     assert out["status"] == "ok"
     assert out["position_count"] == 0
     assert out["holding_value"] == 0.0
-    assert out["has_zero_asset_anomaly"] is True
-    anomaly_message = out["anomaly_message"]
-    assert isinstance(anomaly_message, str) and "不能直接理解成" in anomaly_message
+    assert "paper_trading_status" not in out
+    assert "paper_window_end" not in out
+    assert "has_zero_asset_anomaly" not in out
+    assert "anomaly_message" not in out
 
 
 def test_build_final_plan_summary_rows_prefers_orders_and_signal_targets() -> None:
@@ -704,7 +753,7 @@ def test_load_latest_arbitration_weight_snapshot_adds_fair25d_performance(
     assert rows["机会席位"]["RAW 25d回撤"] == "-1.8%"
     assert rows["探索席位"]["RAW 25d收益"] == "证据不足（18/25有效决策日）"
     assert out["mode"] == "production_equal_seat"
-    assert set(out["weights"].values()) == {0.25}
+    assert set(_json_object(out, "weights").values()) == {0.25}
 
 
 def test_load_latest_arbitration_weight_snapshot_keeps_full_columns_when_current_fair25d_is_rejected(

@@ -121,13 +121,14 @@ def _load_selection_snapshot(as_of_date: str) -> JsonDict | None:
 
 def _load_current_fair25d_for_briefing() -> tuple[JsonDict | None, Path | None]:
     try:
-        from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+        from zservices.trading.trading_plan_generation_service import (
             resolve_current_research_fair25d_evidence,
         )
 
         source = resolve_current_research_fair25d_evidence(
             as_of_date="9999-12-31",
             trader_types=["stable", "trend", "opportunistic", "explorer"],
+            evaluation_target_source="formal_current",
             horizon=25,
             primary_reason="trading_plan_briefing",
         )

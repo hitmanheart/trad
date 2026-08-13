@@ -151,16 +151,19 @@ def test_ledger_fill_deduplication_and_snapshot_last_are_monotonic(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     accounting_dir = tmp_path / "accounting"
+    accounting_dir.mkdir(parents=True, exist_ok=True)
+    (accounting_dir / "account_epoch.json").write_text(
+        json.dumps(
+            {
+                "epoch_id": "integration-epoch",
+                "reset_at": "2026-01-01",
+                "initial_capital": 100_000.0,
+            }
+        ),
+        encoding="utf-8",
+    )
     ledger_paths = AccountLedgerPaths(base_dir=accounting_dir)
     ledger = AccountLedger(paths=ledger_paths)
-    ledger.append_event(
-        {
-            "event_id": "deposit-1",
-            "event_time": "2026-01-01T09:00:00",
-            "type": "deposit",
-            "payload": {"amount": 100_000.0},
-        }
-    )
     fill = {
         "event_id": "formal-fill-1",
         "event_time": "2026-01-02T09:30:00",
@@ -176,15 +179,15 @@ def test_ledger_fill_deduplication_and_snapshot_last_are_monotonic(
             "policy_scope": "seat",
             "source_scope": "official_team_plan",
             "source_epoch_id": "integration-epoch",
-                "source_plan_date": "2026-01-01",
-                "source_execution_date": "2026-01-02",
-                "source_plan_path": "reports/trader_plans/2026-01-01/trading_plan_final.json",
-                "source_plan_sha256": "test-plan-hash",
+            "source_plan_date": "2026-01-01",
+            "source_execution_date": "2026-01-02",
+            "source_plan_path": "reports/trader_plans/2026-01-01/trading_plan_final.json",
+            "source_plan_sha256": "test-plan-hash",
         },
     }
     ledger.append_event(fill)
     ledger.append_event(fill)
-    assert len(ledger.load_events()) == 2
+    assert len(ledger.load_events()) == 1
 
     class _DeterministicDataManager:
         def get_stock_data(

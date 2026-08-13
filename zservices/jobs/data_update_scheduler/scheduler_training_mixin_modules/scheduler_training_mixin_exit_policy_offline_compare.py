@@ -48,6 +48,9 @@ def _execute_exit_policy_offline_compare(
             eval_horizon_trading_days=_metadata_int(task.metadata.get('eval_horizon_trading_days'), 60),
             exit_policy_horizon_days=_metadata_int(task.metadata.get('exit_policy_horizon_days'), 5),
             calib_min_samples_per_bucket=_metadata_int(task.metadata.get('calib_min_samples_per_bucket'), 20),
+            offline_eval_history_dir=str(
+                task.metadata.get('offline_eval_history_dir') or ''
+            ).strip(),
             snapshot_root=str(task.metadata.get('snapshot_root') or 'runtime_data/stock_selection_history'),
             account_snapshot_root=str(task.metadata.get('account_snapshot_root') or '').strip() or None,
             position_sizing_mode_requested=str(

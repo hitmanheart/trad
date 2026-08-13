@@ -5,7 +5,7 @@
 - 一次性生成/更新 position_sizing_posterior SSOT（显式 research/compare 后验证据层）。
 
 用法示例：
-  python tools/update_position_sizing_posterior_once.py --max-windows 52
+  python tools/update_position_sizing_posterior_once.py --offline-eval-history-dir <isolated-root> --max-windows 52
 
 当前定位：
 - 不属于正式交易计划默认刷新链；
@@ -25,7 +25,7 @@ from zservices.trading.position_sizing_posterior_service import (
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--offline-eval-history-dir", default="runtime_data/trading_plan_offline_eval_history")
+    ap.add_argument("--offline-eval-history-dir", required=True, help="显式隔离 replay 的 offline_eval_reports 目录")
     ap.add_argument("--max-windows", type=int, default=52)
     ap.add_argument("--retention-days", type=int, default=400)
     ap.add_argument("--horizons-days", default="25", help="Comma-separated trading days, e.g. 25")

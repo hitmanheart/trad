@@ -15,15 +15,6 @@ def test_zcore_utils_exports_version_helpers() -> None:
     assert isinstance(utils.get_git_commit_hash(), str)
 
 
-def test_download_entry_streamlit_callable_resolves_live_module() -> None:
-    from zui.components import download_entry
-
-    button_fn = download_entry._get_streamlit_callable("button")
-
-    assert callable(button_fn)
-    assert download_entry._get_streamlit_callable("__missing_streamlit_callable__") is None
-
-
 def test_zui_refresh_manager_resolver_prefers_unified_getter() -> None:
     from zui import utils
 

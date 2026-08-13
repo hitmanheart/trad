@@ -533,13 +533,14 @@ class TradeSwitchesPage(ZBasePage):
         off: JsonDict | None = None
         off_path = ""
         try:
-            from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+            from zservices.trading.trading_plan_generation_service import (
                 resolve_current_research_fair25d_evidence,
             )
 
             source = resolve_current_research_fair25d_evidence(
                 as_of_date=date.today().isoformat(),
                 trader_types=["stable", "trend", "opportunistic", "explorer"],
+                evaluation_target_source="policy_raw_seat_local",
                 horizon=25,
                 primary_reason="trade_switches_current_champion_readout",
             )

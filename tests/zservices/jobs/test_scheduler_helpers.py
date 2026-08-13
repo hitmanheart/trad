@@ -273,8 +273,32 @@ def test_persist_stock_selection_snapshot_can_skip_latest(tmp_path: Path) -> Non
         / "2026-03-27_stock_selection_by_trader__partial_stable__trace1.json"
     ).exists()
     assert not (runtime_dir / "stock_selection_by_trader.json").exists()
+    assert not (tmp_path / "cache" / "runtime_data" / "stock_selection_history").exists()
+    assert set(paths) == {"runtime_latest", "runtime_history", "latest_updated", "history_suffix"}
     assert paths["latest_updated"] == "false"
     assert paths["history_suffix"] == "partial_stable__trace1"
+
+
+def test_persist_stock_selection_snapshot_writes_only_runtime_ssot(tmp_path: Path) -> None:
+    class _Dummy(DataUpdateSchedulerSelectionMixin):
+        def _json_safe(self, payload: object) -> object:
+            return payload
+
+        def _write_json(self, path: Path, payload: object) -> None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    runtime_dir = tmp_path / "runtime_data"
+    paths = _Dummy()._persist_stock_selection_snapshot(
+        runtime_dir=runtime_dir,
+        as_of_date="2026-08-13",
+        payload={"as_of_date": "2026-08-13", "stock_selection_by_trader": {}},
+    )
+
+    assert (runtime_dir / "stock_selection_by_trader.json").exists()
+    assert (runtime_dir / "stock_selection_history/2026-08-13_stock_selection_by_trader.json").exists()
+    assert not (tmp_path / "cache" / "runtime_data").exists()
+    assert set(paths) == {"runtime_latest", "runtime_history", "latest_updated", "history_suffix"}
 
 
 def test_trade_gate_pre_execution_paths_are_stable() -> None:

@@ -103,8 +103,6 @@ class UnifiedConfigManagerV2:
     # Subtrees that are merged from overlays (YAML/JSON) and must not be written
     # back into config.json. These are effective-only by design.
     _overlay_managed_prefixes: tuple[str, ...] = (
-        "strategies.definitions",
-        "strategies.configs",
         "visualization",
         "evolution_enhancement",
     )
@@ -185,7 +183,6 @@ class UnifiedConfigManagerV2:
         merge_additional_configs(
             config_data,
             config_dir=config_dir,
-            load_json=self._load_json_config,
             logger=logger,
         )
     def _apply_env_overrides(self, config_data: JsonDict) -> None:
@@ -327,7 +324,6 @@ class UnifiedConfigManagerV2:
                     "MACD",
                     "RSI",
                     "Bollinger Bands",
-                    "均线策略",
                 ],
                 "default": "MACD",
             },

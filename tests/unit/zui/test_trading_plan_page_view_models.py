@@ -149,25 +149,25 @@ def test_current_holdings_readout_uses_aggregate_position_and_all_seats(
     monkeypatch.chdir(tmp_path)
     snapshot_path = tmp_path / "runtime_data" / "accounting" / "account_snapshot_last.json"
     snapshot_path.parent.mkdir(parents=True)
-    snapshot_path.write_text(
-        json.dumps(
-            {
-                "status": "ok",
-                "as_of_date": "2026-08-12",
-                "positions": {
-                    "AAA.SZ": {
-                        "shares": 300.0,
-                        "sellable_shares": 200.0,
-                        "cost_price": 11.0,
-                        "seat_holdings": [
-                            {"seat_id": "stable", "shares_total": 100.0},
-                            {"seat_id": "trend", "shares_total": 200.0},
-                        ],
-                    }
-                },
+    snapshot = {
+        "status": "ok",
+        "as_of_date": "2026-08-12",
+        "positions": {
+            "AAA.SZ": {
+                "shares": 300.0,
+                "sellable_shares": 200.0,
+                "cost_price": 11.0,
+                "seat_holdings": [
+                    {"seat_id": "stable", "shares_total": 100.0},
+                    {"seat_id": "trend", "shares_total": 200.0},
+                ],
             }
-        ),
-        encoding="utf-8",
+        },
+    }
+    snapshot_path.write_text(json.dumps(snapshot), encoding="utf-8")
+    monkeypatch.setattr(
+        "zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts._load_validated_formal_snapshot",
+        lambda: (snapshot, ""),
     )
 
     readout = _load_current_holdings_readout()
@@ -196,10 +196,25 @@ def test_current_epoch_formal_fills_readout_excludes_paper_and_old_epochs(
     accounting_dir = tmp_path / "runtime_data" / "accounting"
     accounting_dir.mkdir(parents=True)
     (accounting_dir / "account_epoch.json").write_text('{"epoch_id":"current"}', encoding="utf-8")
+    snapshot = {
+        "status": "ok",
+        "as_of_date": "2026-08-12",
+        "positions": {},
+        "cash": 200000.0,
+        "current_portfolio_value": 200000.0,
+    }
+    (accounting_dir / "account_snapshot_last.json").write_text(
+        json.dumps(snapshot), encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        "zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts._load_validated_formal_snapshot",
+        lambda: (snapshot, ""),
+    )
     events = [
-        {"type": "fill", "event_time": "2026-08-12T09:30:00+08:00", "payload": {"source_scope": "official_team_plan", "source_epoch_id": "current", "symbol": "AAA.SZ", "side": "buy", "quantity": 100, "price": 10, "fees_total": 1, "seat_id": "stable", "source_plan_date": "2026-08-11"}},
-        {"type": "fill", "event_time": "2026-08-12T09:30:00+08:00", "payload": {"source_scope": "paper", "source_epoch_id": "current", "symbol": "PAPER.SZ"}},
-        {"type": "fill", "event_time": "2026-08-12T09:30:00+08:00", "payload": {"source_scope": "official_team_plan", "source_epoch_id": "old", "symbol": "OLD.SZ"}},
+        {"event_id": "current-fill", "type": "fill", "event_time": "2026-08-12T09:30:00+08:00", "payload": {"source_scope": "official_team_plan", "source_epoch_id": "current", "source_execution_date": "2026-08-12", "source_plan_path": "reports/trader_plans/2026-08-11/trading_plan_final.json", "source_plan_sha256": "current-hash", "symbol": "AAA.SZ", "side": "buy", "quantity": 100, "price": 10, "fees_total": 1, "owner_trader": "stable", "seat_id": "stable", "source_plan_date": "2026-08-11"}},
+        {"event_id": "prior-day-fill", "type": "fill", "event_time": "2026-08-11T09:30:00+08:00", "payload": {"source_scope": "official_team_plan", "source_epoch_id": "current", "source_execution_date": "2026-08-11", "source_plan_path": "reports/trader_plans/2026-08-10/trading_plan_final.json", "source_plan_sha256": "prior-hash", "symbol": "PRIOR.SZ", "side": "buy", "quantity": 100, "price": 9, "fees_total": 1, "owner_trader": "stable", "seat_id": "stable", "source_plan_date": "2026-08-10"}},
+        {"event_id": "paper-fill", "type": "fill", "event_time": "2026-08-12T09:30:00+08:00", "payload": {"source_scope": "paper", "source_epoch_id": "current", "source_execution_date": "2026-08-12", "symbol": "PAPER.SZ", "side": "buy", "quantity": 100, "price": 10, "fees_total": 1}},
+        {"event_id": "old-fill", "type": "fill", "event_time": "2026-08-12T09:30:00+08:00", "payload": {"source_scope": "official_team_plan", "source_epoch_id": "old", "source_execution_date": "2026-08-12", "source_plan_date": "2026-08-11", "source_plan_path": "reports/trader_plans/2026-08-11/trading_plan_final.json", "source_plan_sha256": "old-hash", "symbol": "OLD.SZ", "side": "buy", "quantity": 100, "price": 10, "fees_total": 1, "owner_trader": "stable", "seat_id": "stable"}},
     ]
     (accounting_dir / "account_events.jsonl").write_text(
         "\n".join(json.dumps(event) for event in events) + "\n", encoding="utf-8"
@@ -208,4 +223,143 @@ def test_current_epoch_formal_fills_readout_excludes_paper_and_old_epochs(
     readout = _load_current_epoch_formal_fills_readout()
 
     assert readout["epoch_id"] == "current"
+    assert readout["status"] == "ok"
+    assert readout["execution_date"] == "2026-08-12"
     assert readout["rows"] == [{"execution_date": "2026-08-12", "symbol": "AAA.SZ", "side": "buy", "quantity": 100.0, "price": 10.0, "fees_total": 1.0, "owner_trader": "stable", "plan_date": "2026-08-11"}]
+
+
+def test_formal_fills_readout_fails_closed_on_corrupt_ledger(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
+        _load_current_epoch_formal_fills_readout,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    accounting_dir = tmp_path / "runtime_data" / "accounting"
+    accounting_dir.mkdir(parents=True)
+    (accounting_dir / "account_epoch.json").write_text('{"epoch_id":"current"}', encoding="utf-8")
+    (accounting_dir / "account_events.jsonl").write_text("{broken\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts._load_validated_formal_snapshot",
+        lambda: ({"status": "ok", "as_of_date": "2026-08-12"}, ""),
+    )
+
+    readout = _load_current_epoch_formal_fills_readout()
+
+    assert readout["status"] == "error"
+    assert readout["rows"] == []
+    assert str(readout["error"]).startswith("account_ledger_unreadable:")
+
+
+def test_account_readouts_fail_closed_when_snapshot_or_epoch_is_unavailable(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
+        _load_account_snapshot_summary_readout,
+        _load_current_epoch_formal_fills_readout,
+        _load_current_holdings_readout,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    accounting_dir = tmp_path / "runtime_data" / "accounting"
+    accounting_dir.mkdir(parents=True)
+    (accounting_dir / "account_epoch.json").write_text("{}", encoding="utf-8")
+    unavailable_snapshot = {
+        "status": "no_data",
+        "as_of_date": "",
+        "positions": {"STALE.SZ": {"shares": 100.0}},
+        "cash": 1.0,
+        "current_portfolio_value": 1000.0,
+    }
+    monkeypatch.setattr(
+        "zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts._load_validated_formal_snapshot",
+        lambda: (unavailable_snapshot, "account_snapshot_status_not_ok:no_data"),
+    )
+
+    holdings = _load_current_holdings_readout()
+    summary = _load_account_snapshot_summary_readout()
+    fills = _load_current_epoch_formal_fills_readout()
+
+    assert holdings["status"] == "no_data"
+    assert holdings["rows"] == []
+    assert holdings["row_count"] == 0
+    assert summary["status"] == "no_data"
+    assert summary["position_count"] == 0
+    assert fills["status"] == "unavailable"
+    assert fills["rows"] == []
+    assert fills["error"] == "account_snapshot_status_not_ok:no_data"
+
+
+def test_formal_fills_readout_rejects_missing_epoch_and_invalid_snapshot_day(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
+        _load_current_epoch_formal_fills_readout,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    accounting_dir = tmp_path / "runtime_data" / "accounting"
+    accounting_dir.mkdir(parents=True)
+    (accounting_dir / "account_epoch.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(
+        "zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts._load_validated_formal_snapshot",
+        lambda: ({"status": "ok", "as_of_date": "not-a-day"}, ""),
+    )
+
+    readout = _load_current_epoch_formal_fills_readout()
+
+    assert readout["status"] == "stale"
+    assert readout["rows"] == []
+    assert readout["error"] == "account_epoch_id_missing"
+
+
+def test_holdings_readout_rejects_real_ledger_ahead_of_snapshot(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from zservices.accounting.account_ledger import AccountLedger
+    from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
+        _load_current_holdings_readout,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    accounting_dir = tmp_path / "runtime_data" / "accounting"
+    accounting_dir.mkdir(parents=True)
+    (accounting_dir / "account_epoch.json").write_text(
+        json.dumps(
+            {
+                "epoch_id": "epoch-current",
+                "reset_at": "2026-08-12",
+                "initial_capital": 200000.0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    AccountLedger().append_event(
+        {
+            "event_id": "cash-event",
+            "event_time": "2026-08-12T10:00:00+08:00",
+            "type": "deposit",
+            "payload": {"amount": 1000.0},
+        }
+    )
+    (accounting_dir / "account_snapshot_last.json").write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "as_of_date": "2026-08-12",
+                "epoch_id": "epoch-current",
+                "source_event_count": 0,
+                "source_events_sha256": "stale",
+                "positions": {"STALE.SZ": {"shares": 100.0}},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    readout = _load_current_holdings_readout()
+
+    assert readout["status"] == "stale"
+    assert readout["rows"] == []
+    assert readout["row_count"] == 0
+    assert readout["provenance_failure"] == "account_snapshot_source_event_count_mismatch"

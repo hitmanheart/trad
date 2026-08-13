@@ -4,7 +4,9 @@
 文件职责：
 - 为 RL trader 的正式冠军 / bootstrap 起点生成最近两代的最小 recovery bundle。
 - bundle 仅复制恢复必需 artifact、metadata、manifest 与选择输入；不复制整棵 training_run。
-- 同步维护本地 runtime 快照与 Git 导出目录快照；它们只用于恢复/审计，serving 不从此读取。
+- 同步维护本地 runtime 快照与工作区恢复导出目录快照；它们只用于恢复/审计，serving 不从此读取。
+- 兼容边界：现有 ``git_root`` / ``git_export_path`` 字段名暂不改动，但该目录受 .gitignore
+  管理，不得把它描述成已提交或可从 Git 自动恢复的资产。
 """
 
 from __future__ import annotations

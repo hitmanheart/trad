@@ -54,7 +54,7 @@ def test_quality_governance_report_matches_current_mypy_gate_modes() -> None:
     assert mypy["production_strict_island_count"] >= 66
     assert mypy["production_strict_island_minimum"] == 66
     assert mypy["production_strict_island_no_regression"] is True
-    assert mypy["production_true_strict_count"] == 600
+    assert mypy["production_true_strict_count"] == 598
     assert mypy["ci_production_true_strict_mode"] == "hard_gate"
     assert mypy["local_default_strict_module_count"] >= 3
     assert "share.contracts.*" in mypy["local_default_strict_modules"]
@@ -112,7 +112,6 @@ def test_quality_governance_report_matches_current_mypy_gate_modes() -> None:
     assert "zservices/services/background_service_manager.py" in mypy["production_true_strict_files"]
     assert "zservices/services/stock_basic_info_service.py" in mypy["production_true_strict_files"]
     assert "zservices/settings.py" in mypy["production_true_strict_files"]
-    assert "zservices/utils/strategy_config_manager.py" in mypy["production_true_strict_files"]
     assert "tools/checks/run_mutation_profile.py" in mypy["production_true_strict_files"]
     assert "tools/diagnostics/build_cloud_review_payload.py" in mypy["production_true_strict_files"]
     assert "tools/diagnostics/build_cognitive_asset_manifest.py" in mypy["production_true_strict_files"]
@@ -432,7 +431,7 @@ def test_quality_governance_cli_summary_is_machine_readable(capsys) -> None:
     assert payload["mypy_ci_semantics"] == "strict_island_gate"
     assert payload["mypy_production_strict_island_count"] >= 66
     assert payload["mypy_production_strict_no_regression"] is True
-    assert payload["mypy_production_true_strict_count"] == 600
+    assert payload["mypy_production_true_strict_count"] == 598
     assert payload["mypy_production_true_strict_in_ci"] is True
     assert payload["mypy_production_true_strict_mode"] == "hard_gate"
     assert payload["mutation_profile_count"] >= 4

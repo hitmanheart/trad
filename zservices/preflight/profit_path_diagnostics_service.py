@@ -682,13 +682,14 @@ def _load_scene_inputs(
     resolved_reports_root = reports_root
     if scene_path is None and input_root == DEFAULT_INPUT_ROOT:
         try:
-            from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+            from zservices.trading.trading_plan_generation_service import (
                 resolve_current_research_fair25d_evidence,
             )
 
             fair25d_source = resolve_current_research_fair25d_evidence(
                 as_of_date="9999-12-31",
                 trader_types=["stable", "trend", "opportunistic", "explorer"],
+                evaluation_target_source="formal_current",
                 horizon=25,
                 primary_reason="profit_path_diagnostics",
             )

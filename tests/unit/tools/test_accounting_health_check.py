@@ -168,6 +168,23 @@ def test_build_accounting_health_report_checks_snapshot_ledger_provenance(tmp_pa
     ]
 
 
+def test_schema_v2_snapshot_requires_provenance(tmp_path: Path) -> None:
+    accounting_dir = tmp_path / "runtime_data" / "accounting"
+    snapshot = _base_snapshot(as_of_date="2026-06-26", stable_cash=50000.0)
+    snapshot["schema_version"] = 2
+    _write_json(accounting_dir / "account_snapshot_last.json", snapshot)
+    _write_json(
+        accounting_dir / "account_epoch.json",
+        {"reset_at": "2026-06-18", "initial_capital": 200000.0, "epoch_id": "epoch_test"},
+    )
+    (accounting_dir / "account_events.jsonl").write_text("", encoding="utf-8")
+
+    report = build_accounting_health_report(tmp_path)
+
+    assert report["status"] == "fail"
+    assert "account_snapshot_provenance_missing" in report["failures"]
+
+
 def _write_replayable_cash_history(*, accounting_dir: Path, historical_cash: float) -> None:
     as_of_date = "2026-06-26"
     snapshot = _base_snapshot(as_of_date=as_of_date, stable_cash=50000.0)

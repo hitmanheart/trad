@@ -2028,9 +2028,6 @@ class ProductionAlignedReplayRequest:
     generated_plan_root_base: str = str(GENERATED_PLAN_ROOT).replace("\\", "/")
     account_snapshot_root: str | None = None
     write_reports: bool = True
-    write_last: bool = False
-    write_history: bool = True
-    cleanup_history: bool = False
     retention_days: int = 365
     refresh_derived: bool = False
     dry_run: bool = False
@@ -2886,9 +2883,6 @@ def generate_production_aligned_replay_report(**kwargs: object) -> JsonDict:
         "generated_plan_root_base",
         "account_snapshot_root",
         "write_reports",
-        "write_last",
-        "write_history",
-        "cleanup_history",
         "retention_days",
         "refresh_derived",
         "dry_run",
@@ -2930,9 +2924,6 @@ def generate_production_aligned_replay_report(**kwargs: object) -> JsonDict:
         ),
         account_snapshot_root=_kwargs_optional_str(kwargs, "account_snapshot_root"),
         write_reports=_kwargs_bool(kwargs, "write_reports", True),
-        write_last=_kwargs_bool(kwargs, "write_last", False),
-        write_history=_kwargs_bool(kwargs, "write_history", True),
-        cleanup_history=_kwargs_bool(kwargs, "cleanup_history", False),
         retention_days=_kwargs_int(kwargs, "retention_days", 365),
         refresh_derived=_kwargs_bool(kwargs, "refresh_derived", False),
         dry_run=_kwargs_bool(kwargs, "dry_run", False),

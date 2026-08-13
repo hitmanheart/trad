@@ -278,12 +278,16 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
     arts = obj.get("artifacts") or {}
     assert "weekly_governance_review_last" in arts
     assert "weekly_governance_review_history" in arts
-    assert "trading_plan_offline_eval_last" in arts
+    assert "current_fair25d_offline_eval" in arts
     assert "market_breadth_daily" in arts
     assert "market_env_validation_last" in arts
     assert "sector_env_validation_last" in arts
 
     res = obj.get("results") if isinstance(obj.get("results"), dict) else {}
+    walk_forward = res.get("walk_forward_governance_report") if isinstance(res, dict) else None
+    assert isinstance(walk_forward, dict)
+    assert walk_forward.get("status") == "unavailable"
+    assert walk_forward.get("reason") == "isolated_offline_eval_history_not_configured"
     market_env_policy = res.get("market_env_trader_weight_policy") if isinstance(res, dict) else None
     assert isinstance(market_env_policy, dict)
     assert market_env_policy.get("status") == "skipped"

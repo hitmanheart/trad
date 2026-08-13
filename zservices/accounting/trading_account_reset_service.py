@@ -26,7 +26,6 @@ _CORE_RESET_ARCHIVE_TARGETS: tuple[Path, ...] = (
     Path("runtime_data") / "accounting",
     Path("runtime_data") / "paper_trading_last.json",
     Path("runtime_data") / "paper_trading_history",
-    Path("runtime_data") / "trading_plan_offline_eval_last.json",
     Path("runtime_data") / "trading_plan_brief_last.json",
     Path("runtime_data") / "weekly_governance_review_last.json",
 )

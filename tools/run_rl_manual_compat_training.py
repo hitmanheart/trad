@@ -56,7 +56,6 @@ from tools.rl_manual_compat_runtime_helpers import (
     _extract_child_batch_payload,
     _extract_profitability_after_fee,  # noqa: F401 - kept for legacy high-budget import surface.
     _extract_turnover_cost_ratio,  # noqa: F401 - kept for legacy high-budget import surface.
-    _load_monthly_return_summary_for_trader,  # noqa: F401 - used by manual runtime hooks.
     _parse_batch_stdout,  # noqa: F401 - kept for legacy high-budget import surface.
     _persist_and_print_screening_failure,  # noqa: F401 - used by manual runtime hooks.
     _persist_high_budget_report,

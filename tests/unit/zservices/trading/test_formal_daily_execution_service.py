@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
 
 import pytest
@@ -112,6 +114,157 @@ def test_same_plan_hash_is_valid_idempotent_retry(tmp_path: Path) -> None:
     )
 
 
+def test_execution_slot_is_complete_only_with_matching_receipt(tmp_path: Path) -> None:
+    from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
+    from zservices.trading.formal_daily_execution_service import (
+        _has_completed_execution_receipt,
+    )
+
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path))
+    ledger.append_event(
+        {
+            "event_id": "receipt",
+            "event_time": "2026-08-12T09:30:00+08:00",
+            "type": "execution_receipt",
+            "payload": {
+                "source_scope": "official_team_plan",
+                "source_epoch_id": "epoch-1",
+                "source_plan_date": "2026-08-11",
+                "source_execution_date": "2026-08-12",
+                "source_plan_path": "reports/trader_plans/2026-08-11/trading_plan_final.json",
+                "source_plan_sha256": "plan-hash",
+                "execution_semantics": "named_seat_t1_open_v1",
+                "order_count": 0,
+                "fill_count": 0,
+                "rejected_count": 0,
+            },
+        }
+    )
+
+    assert _has_completed_execution_receipt(
+        ledger=ledger,
+        epoch_id="epoch-1",
+        plan_date="2026-08-11",
+        execution_date="2026-08-12",
+        plan_sha256="plan-hash",
+    )
+    assert not _has_completed_execution_receipt(
+        ledger=ledger,
+        epoch_id="epoch-1",
+        plan_date="2026-08-11",
+        execution_date="2026-08-12",
+        plan_sha256="rewritten-plan-hash",
+    )
+
+
+def _write_account_ahead_execution_fixture(tmp_path: Path) -> tuple[Path, str]:
+    accounting_dir = tmp_path / "runtime_data" / "accounting"
+    accounting_dir.mkdir(parents=True)
+    (accounting_dir / "account_epoch.json").write_text(
+        json.dumps(
+            {
+                "epoch_id": "epoch-1",
+                "reset_at": "2026-08-01",
+                "initial_capital": 200000.0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (accounting_dir / "account_snapshot_last.json").write_text(
+        json.dumps({"status": "ok", "as_of_date": "2026-08-12"}),
+        encoding="utf-8",
+    )
+    plan_path = (
+        tmp_path
+        / "reports"
+        / "trader_plans"
+        / "2026-08-10"
+        / "trading_plan_final.json"
+    )
+    plan_path.parent.mkdir(parents=True)
+    plan_path.write_text(
+        json.dumps(
+            {
+                "plan_metadata": {
+                    "as_of_date": "2026-08-10",
+                    "cost_model": {
+                        "model_id": "cn_a_stock_v0",
+                        "commission": 0.0,
+                        "slippage": 0.0,
+                    },
+                },
+                "trading_plan": {"orders": []},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return plan_path, hashlib.sha256(plan_path.read_bytes()).hexdigest()
+
+
+def test_execute_formal_plan_blocks_account_ahead_without_matching_receipt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading.formal_daily_execution_service import execute_formal_plan_for_date
+
+    monkeypatch.chdir(tmp_path)
+    _write_account_ahead_execution_fixture(tmp_path)
+    monkeypatch.setattr(
+        "zservices.trading.formal_daily_execution_service._resolve_previous_trading_day",
+        lambda _day: "2026-08-10",
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="formal_daily_execution_account_ahead_without_receipt",
+    ):
+        execute_formal_plan_for_date(execution_date="2026-08-11")
+
+
+def test_execute_formal_plan_skips_account_ahead_with_matching_receipt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.accounting.account_ledger import AccountLedger
+    from zservices.trading.formal_daily_execution_service import execute_formal_plan_for_date
+
+    monkeypatch.chdir(tmp_path)
+    plan_path, plan_sha256 = _write_account_ahead_execution_fixture(tmp_path)
+    AccountLedger().append_event(
+        {
+            "event_id": "receipt",
+            "event_time": "2026-08-11T09:30:00+08:00",
+            "type": "execution_receipt",
+            "payload": {
+                "source_scope": "official_team_plan",
+                "source_epoch_id": "epoch-1",
+                "source_plan_date": "2026-08-10",
+                "source_execution_date": "2026-08-11",
+                "source_plan_path": plan_path.relative_to(tmp_path).as_posix(),
+                "source_plan_sha256": plan_sha256,
+                "execution_semantics": "named_seat_t1_open_v1",
+                "order_count": 0,
+                "fill_count": 0,
+                "rejected_count": 0,
+            },
+        }
+    )
+    monkeypatch.setattr(
+        "zservices.trading.formal_daily_execution_service._resolve_previous_trading_day",
+        lambda _day: "2026-08-10",
+    )
+
+    result = execute_formal_plan_for_date(execution_date="2026-08-11")
+
+    assert result == {
+        "status": "skipped",
+        "reason": "formal_execution_slot_already_completed",
+        "plan_date": "2026-08-10",
+        "execution_date": "2026-08-11",
+        "latest_account_date": "2026-08-12",
+    }
+
+
 def test_missing_final_plan_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading.formal_daily_execution_service import execute_formal_plan_for_date
 
@@ -184,6 +337,61 @@ def test_formal_execution_cost_model_is_plan_bound_and_fail_closed() -> None:
         _resolve_cost_model({"plan_metadata": {"cost_model": {"commission": 0.0, "slippage": 0.0}}})
     with pytest.raises(ValueError, match="cost_model_values_invalid"):
         _resolve_cost_model({"plan_metadata": {"cost_model": {"model_id": "cn_a_stock_v0", "commission": -1.0, "slippage": 0.0}}})
+
+
+@pytest.mark.parametrize(
+    "cost_model",
+    [
+        {"commission": 0.0, "slippage": 0.0},
+        {"model_id": "cn_a_stock_v0", "commission": float("nan"), "slippage": 0.0},
+        {"model_id": "cn_a_stock_v0", "commission": -0.1, "slippage": 0.0},
+    ],
+)
+def test_execute_formal_plan_rejects_invalid_cost_before_writing_ledger(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cost_model: dict[str, object],
+) -> None:
+    from zservices.accounting.account_ledger import AccountLedger
+    from zservices.trading.formal_daily_execution_service import execute_formal_plan_for_date
+
+    monkeypatch.chdir(tmp_path)
+    accounting_dir = tmp_path / "runtime_data" / "accounting"
+    accounting_dir.mkdir(parents=True)
+    (accounting_dir / "account_epoch.json").write_text(
+        json.dumps(
+            {
+                "epoch_id": "epoch-1",
+                "reset_at": "2026-08-01",
+                "initial_capital": 200000.0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    plan_dir = tmp_path / "reports" / "trader_plans" / "2026-08-10"
+    plan_dir.mkdir(parents=True)
+    (plan_dir / "trading_plan_final.json").write_text(
+        json.dumps(
+            {
+                "plan_metadata": {
+                    "as_of_date": "2026-08-10",
+                    "cost_model": cost_model,
+                },
+                "trading_plan": {"orders": []},
+            },
+            allow_nan=True,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "zservices.trading.formal_daily_execution_service._resolve_previous_trading_day",
+        lambda _day: "2026-08-10",
+    )
+
+    with pytest.raises(ValueError, match="formal_daily_execution_cost_model"):
+        execute_formal_plan_for_date(execution_date="2026-08-11")
+
+    assert AccountLedger().load_events() == []
 
 
 def test_earlier_unexecuted_formal_plan_blocks_later_slot(

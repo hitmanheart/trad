@@ -709,7 +709,25 @@ def generate_review_case_pack_report(
         preferred_root=out_root,
     )
     market_env_validation = _try_read_json(_RUNTIME_ROOT / "market_env_validation_last.json")
-    offline_eval = _try_read_json(_RUNTIME_ROOT / "trading_plan_offline_eval_last.json")
+    offline_eval_path = _RUNTIME_ROOT / "current_fair25d_unavailable.json"
+    try:
+        from zservices.trading.trading_plan_generation_service import (
+            resolve_current_research_fair25d_evidence,
+        )
+
+        fair25d_source = resolve_current_research_fair25d_evidence(
+            as_of_date=resolved_as_of,
+            trader_types=["stable", "trend", "opportunistic", "explorer"],
+            evaluation_target_source="formal_current",
+            horizon=25,
+            primary_reason="review_case_pack",
+        )
+        candidate = Path(str(fair25d_source.get("offline_eval_report_path") or ""))
+        if str(fair25d_source.get("status") or "") == "ok" and candidate.is_file():
+            offline_eval_path = candidate
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError):
+        pass
+    offline_eval = _try_read_json(offline_eval_path)
     promotion_evidence = _try_read_json(_RUNTIME_ROOT / "promotion_evidence_last.json")
     paper_feedback = _try_read_json(_RUNTIME_ROOT / "paper_trading_feedback_last.json")
     weekly_governance = _try_read_json(_RUNTIME_ROOT / "weekly_governance_review_last.json")
@@ -781,7 +799,7 @@ def generate_review_case_pack_report(
             "formal_team_plan_label": str(plan_desc.get("display_label") or ""),
             "trading_plan_brief_last": (_RUNTIME_ROOT / "trading_plan_brief_last.json").as_posix() if brief else None,
             "market_env_regime_similarity_last": (_RUNTIME_ROOT / "market_env_regime_similarity_last.json").as_posix() if regime_hint else None,
-            "trading_plan_offline_eval_last": (_RUNTIME_ROOT / "trading_plan_offline_eval_last.json").as_posix() if isinstance(offline_eval, dict) else None,
+            "current_fair25d_offline_eval": offline_eval_path.as_posix() if isinstance(offline_eval, dict) else None,
             "promotion_evidence_last": (_RUNTIME_ROOT / "promotion_evidence_last.json").as_posix() if isinstance(promotion_evidence, dict) else None,
             "paper_trading_feedback_last": (_RUNTIME_ROOT / "paper_trading_feedback_last.json").as_posix() if isinstance(paper_feedback, dict) else None,
             "weekly_governance_review_last": (_RUNTIME_ROOT / "weekly_governance_review_last.json").as_posix() if isinstance(weekly_governance, dict) else None,

@@ -497,8 +497,6 @@ def test_production_aligned_replay_latest_only_uses_latest_complete_day(tmp_path
         trader_types=["default", "stable"],
         plan_root=str(plan_root),
         write_reports=False,
-        write_last=False,
-        write_history=False,
     )
 
     assert report["status"] == "ok"
@@ -900,7 +898,6 @@ def test_production_aligned_replay_weekly_mode_backfills_missing_days(tmp_path: 
         plan_root=str(plan_root),
         snapshot_root=str(snapshot_root),
         write_reports=False,
-        write_history=False,
     )
 
     assert report["status"] == "ok"
@@ -1034,7 +1031,6 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
         alignment_mode="formal-current",
         evaluation_seat_allocation_mode="equal_seat",
         write_reports=False,
-        write_history=False,
     )
 
     assert report["status"] == "ok", report
@@ -1132,7 +1128,6 @@ def test_production_aligned_replay_rebuild_all_without_resume_rejects_existing_f
                 alignment_mode="formal-current",
                 use_resume=False,
                 write_reports=False,
-                write_history=False,
             )
         ),
         "trader_types": ["stable"],
@@ -1179,7 +1174,6 @@ def test_production_aligned_replay_rebuild_all_without_resume_rejects_existing_f
         alignment_mode="formal-current",
         use_resume=False,
         write_reports=False,
-        write_history=False,
     )
 
     assert report["status"] == "error"
@@ -1226,7 +1220,6 @@ def test_production_aligned_replay_blocks_equal_seat_on_official_channel() -> No
         alignment_mode="formal-current",
         evaluation_seat_allocation_mode="equal_seat",
         write_reports=False,
-        write_history=False,
     )
 
     assert report["status"] == "error"
@@ -1336,7 +1329,6 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_passes_re
         runtime_channel="research_idle_cash_compare",
         trading_policy_override_path=str(override_path),
         write_reports=False,
-        write_history=False,
     )
 
     assert report["status"] == "ok"
@@ -1452,7 +1444,6 @@ def test_production_aligned_replay_rebuild_all_with_frozen_incumbent_overrides(
         current_incumbents_snapshot_override_path=str(override_snapshot_path),
         trader_rl_serving_registry_override_path=str(override_registry_path),
         write_reports=False,
-        write_history=False,
     )
 
     assert report["status"] == "ok"
@@ -1541,7 +1532,6 @@ def test_production_aligned_replay_blocks_trading_policy_override_on_official_ch
         runtime_channel="official",
         trading_policy_override_path=str(override_path),
         write_reports=False,
-        write_history=False,
     )
 
     assert report["status"] == "error"
@@ -1569,7 +1559,6 @@ def test_production_aligned_replay_blocks_incumbent_overrides_on_official_channe
         current_incumbents_snapshot_override_path=str(override_path),
         trader_rl_serving_registry_override_path=str(registry_path),
         write_reports=False,
-        write_history=False,
     )
 
     assert report["status"] == "error"
@@ -1636,7 +1625,6 @@ def test_production_aligned_replay_rebuild_all_freezes_arbitration_weight_smooth
         account_snapshot_root=str(runtime_dir / "accounting"),
         generated_plan_root_base=str(generated_root),
         write_reports=False,
-        write_history=False,
     )
 
     assert report["status"] == "ok"
@@ -1656,7 +1644,6 @@ def test_production_aligned_replay_rebuild_all_rejects_formal_generated_plan_roo
         replay_mode="rebuild_all_with_current_incumbents",
         generated_plan_root_base="reports/trader_plans",
         write_reports=False,
-        write_history=False,
     )
 
     assert report["status"] == "error"
@@ -1676,7 +1663,6 @@ def test_production_aligned_replay_rebuild_all_rejects_formal_accounting_generat
         replay_mode="rebuild_all_with_current_incumbents",
         generated_plan_root_base="runtime_data/accounting/replay_generated_plans",
         write_reports=False,
-        write_history=False,
     )
 
     assert report["status"] == "error"
@@ -1745,7 +1731,6 @@ def test_production_aligned_replay_prepare_only_stops_after_plan_artifacts(
         generated_plan_root_base=str(generated_root),
         prepare_only=True,
         write_reports=False,
-        write_history=False,
     )
 
     assert report["status"] == "prepare_only"
@@ -1842,7 +1827,6 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_reuses_hi
         account_snapshot_root=str(custom_account_root),
         generated_plan_root_base=str(generated_root),
         write_reports=False,
-        write_history=False,
     )
 
     assert report["status"] == "ok"
@@ -1882,7 +1866,6 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_requires_
         snapshot_root=str(snapshot_root),
         generated_plan_root_base=str(generated_root),
         write_reports=False,
-        write_history=False,
     )
 
     assert report["status"] == "error"
@@ -2321,7 +2304,6 @@ def test_production_aligned_replay_rebuild_all_treats_empty_account_snapshot_as_
         snapshot_root=str(snapshot_root),
         generated_plan_root_base=str(generated_root),
         write_reports=False,
-        write_history=False,
     )
 
     assert report["status"] == "error"
@@ -2372,7 +2354,6 @@ def test_production_aligned_replay_reports_missing_selector_snapshots_before_ide
         account_snapshot_root=str(runtime_dir / "accounting"),
         generated_plan_root_base=str(generated_root),
         write_reports=False,
-        write_history=False,
     )
 
     assert report["status"] == "error"
@@ -2451,8 +2432,6 @@ def test_production_aligned_replay_marks_incomplete_formal_current_fair25d_as_no
         horizons=[25],
         window_sampling="latest_only",
         write_reports=False,
-        write_last=False,
-        write_history=False,
     )
 
     assert report["status"] == "ok"
@@ -2525,7 +2504,6 @@ def test_production_aligned_replay_rebuild_all_records_error_samples(
         account_snapshot_root=str(runtime_dir / "accounting"),
         generated_plan_root_base=str(generated_root),
         write_reports=False,
-        write_history=False,
     )
 
     assert report["status"] == "error"
@@ -2627,7 +2605,6 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_supports_
         account_snapshot_root=str(custom_account_root),
         generated_plan_root_base=str(generated_root),
         write_reports=False,
-        write_history=False,
     )
 
     assert report["status"] == "ok"

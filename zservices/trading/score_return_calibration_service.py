@@ -358,7 +358,7 @@ def _summarize_bucket(values: list[float]) -> JsonDict:
 
 @dataclass(frozen=True)
 class ScoreReturnCalibrationInputs:
-    offline_eval_history_dir: str = "runtime_data/trading_plan_offline_eval_history"
+    offline_eval_history_dir: str
     plan_root: str = "reports/trader_plans"
     trader_types: list[str] | None = None
     horizons_days: list[int] | None = None
@@ -381,7 +381,7 @@ class ScoreReturnCalibrationInputs:
 
 def generate_score_return_calibration_report(
     *,
-    inputs: ScoreReturnCalibrationInputs | None = None,
+    inputs: ScoreReturnCalibrationInputs,
     write: bool = True,
     data_manager: StockDataManagerLike | None = None,
     calendar: TradingCalendarLike | None = None,
@@ -392,7 +392,7 @@ def generate_score_return_calibration_report(
     - runtime_data/score_return_calibration_last.json
     - runtime_data/score_return_calibration_history/{window_end}_{runid}_score_return_calibration.json
     """
-    inp = inputs or ScoreReturnCalibrationInputs()
+    inp = inputs
     trader_types = inp.trader_types or ["default"]
     horizons = inp.horizons_days or [25]
     bucket_edges = inp.bucket_edges or [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
@@ -418,7 +418,12 @@ def generate_score_return_calibration_report(
         "signal_strength",
     ]
 
-    hist_dir = Path(str(inp.offline_eval_history_dir))
+    history_root = str(inp.offline_eval_history_dir or "").strip()
+    if not history_root:
+        raise ValueError("isolated_offline_eval_history_dir_required")
+    hist_dir = Path(history_root)
+    if hist_dir.as_posix().rstrip("/") == "runtime_data/trading_plan_offline_eval_history":
+        raise ValueError("legacy_global_offline_eval_history_retired")
     plan_root = Path(str(inp.plan_root))
 
     # Calendar is required for horizon viability checks. This stays local-file only.

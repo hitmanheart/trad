@@ -5,7 +5,7 @@
 文件职责：
 - 提供“生产对齐回放外壳”的 CLI 入口；
 - 让运维 / 新人 / AI 能用统一命令，对指定历史区间做生产对齐回放或周度重放；
-- 默认不覆盖 `trading_plan_offline_eval_last.json`，避免误伤生产可见最新证据。
+- 所有offline-eval证据只写本次显式runtime channel的隔离根；旧全局last/history已退役。
 """
 
 from __future__ import annotations
@@ -83,9 +83,6 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         help="仅 rebuild_all_with_current_incumbents 使用：独立回放计划输出根目录",
     )
     parser.add_argument("--retention-days", type=int, default=365)
-    parser.add_argument("--write-last", action="store_true", help="显式允许覆盖 trading_plan_offline_eval_last.json")
-    parser.add_argument("--no-write-history", action="store_true", help="不写 offline_eval history")
-    parser.add_argument("--cleanup-history", action="store_true", help="允许清理离线评估 history")
     parser.add_argument("--refresh-derived", action="store_true", help="回放完成后刷新 promotion/weekly review 等派生产物")
     parser.add_argument("--dry-run", action="store_true", help="只看计划与覆盖率，不执行回放")
     parser.add_argument("--prepare-only", action="store_true", help="只生成/检查计划，不进入 offline_eval 成绩单")
@@ -152,9 +149,6 @@ def main() -> int:
         account_snapshot_root=str(args.account_snapshot_root or ""),
         generated_plan_root_base=str(args.generated_plan_root_base),
         write_reports=not bool(args.dry_run),
-        write_last=bool(args.write_last),
-        write_history=not bool(args.no_write_history),
-        cleanup_history=bool(args.cleanup_history),
         retention_days=int(args.retention_days),
         refresh_derived=bool(args.refresh_derived),
         dry_run=bool(args.dry_run),

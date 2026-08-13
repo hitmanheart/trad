@@ -695,6 +695,12 @@ class AccountSnapshotService:
             as_of_day=target_day
         )
         expected_epoch_id = str(epoch_evidence.get("epoch_id") or "")
+        if require_provenance and (
+            not expected_epoch_id
+            or reset_day is None
+            or _to_float(epoch_evidence.get("initial_capital"), 0.0) <= 0.0
+        ):
+            return "account_epoch_missing_or_invalid"
         if expected_epoch_id and str(snapshot.get("epoch_id") or "") != expected_epoch_id:
             return "account_snapshot_epoch_mismatch"
         active_events: list[Mapping[str, object]] = []
@@ -707,9 +713,12 @@ class AccountSnapshotService:
                 continue
             if event_day <= target_day:
                 active_events.append(event)
+        raw_count = snapshot.get("source_event_count")
+        if not isinstance(raw_count, (str, int, float)):
+            return "account_snapshot_source_event_count_invalid"
         try:
-            actual_count = int(snapshot.get("source_event_count"))
-        except (TypeError, ValueError):
+            actual_count = int(raw_count)
+        except (TypeError, ValueError, OverflowError):
             return "account_snapshot_source_event_count_invalid"
         if actual_count != len(active_events):
             return "account_snapshot_source_event_count_mismatch"
@@ -860,16 +869,23 @@ class AccountSnapshotService:
                 reasons.append("invalid_event_time")
                 return out
             if reset_day is not None and dt.date() < reset_day:
-                out["status"] = "error"
-                reasons.append("account_event_before_epoch")
-                evidence["invalid_event_id"] = str(ev.get("event_id") or "")
-                return out
+                continue
             if dt.date() > d:
                 continue
             active_events.append(ev)
 
             typ = str(ev.get("type") or "")
             payload = _dict_or_empty(ev.get("payload"))
+            if (
+                typ in {"fill", "execution_receipt"}
+                and str(payload.get("source_scope") or "") == "official_team_plan"
+                and str(payload.get("source_epoch_id") or "")
+                != str(epoch_seed_evidence.get("epoch_id") or "")
+            ):
+                out["status"] = "error"
+                reasons.append("official_event_epoch_mismatch")
+                evidence["invalid_event_id"] = str(ev.get("event_id") or "")
+                return out
             if typ == "deposit":
                 processed_event_count += 1
                 amount = _to_float(payload.get("amount"), 0.0)

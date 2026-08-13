@@ -1035,6 +1035,7 @@ def load_team_offline_eval_verify_summary(
             source_meta = resolve_current_research_fair25d_evidence(
                 as_of_date=date.today().isoformat(),
                 trader_types=list(trader_types),
+                evaluation_target_source="formal_current",
                 horizon=int(preferred_horizon),
                 primary_reason="team_offline_eval_verify_summary",
             )

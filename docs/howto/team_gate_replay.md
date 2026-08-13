@@ -1,7 +1,7 @@
 # Team Gate 回放对比入口（给新 AI/新人用，避免再造回测工具）
 
 - 当前定位
-  - 复用现有正式 SSOT 验证 Team Gate 的 fair25d 权重主链；MarketEnv policy `off|shadow|apply` 对照子链已退役。
+  - 复用 canonical current fair25d resolver 与隔离长窗产物验证 Team Gate；MarketEnv policy `off|shadow|apply` 对照子链已退役。
   - 本文只说明 Team Gate 回放、长窗 compare、研究入口和正式读法，不新增第二套回测工具。
   - 固定读法：`stock_selection_quality / position_sizing_posterior / Team Gate compare / profit_path_diagnostics`，并与 `promotion_evidence` 对齐。
 
@@ -33,8 +33,9 @@
     - 交易计划文件读法统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`
     - 这里后文若提到 `trading_plan_default.json`，默认都应理解为 replay/research 隔离样本文件名或已退役历史物理文件事实；current formal canonical 主读口固定优先视为 `trading_plan_final.json`，不在本文重复定义 current formal / workflow-visible 边界
     - `reports/trader_plans/<YYYY-MM-DD>/trading_plan_{stable,trend,opportunistic,explorer}.json`
-  - 离线评估（周度证据）
-    - `runtime_data/trading_plan_offline_eval_last.json`（+ `runtime_data/trading_plan_offline_eval_history/*`）
+  - 当前 fair25d 证据
+    - current-incumbents resolver：模型能力显式请求 `policy_raw_seat_local`，正式组合归因显式请求 `formal_current`
+    - 多窗口研究只读取本次 sandbox/runtime channel 内的隔离 offline-eval reports，不读取旧全局 last/history
   - 周评审聚合回执（facts-only）
     - `runtime_data/weekly_governance_review_last.json`（+ `runtime_data/weekly_governance_review_history/*`）
 
@@ -48,7 +49,7 @@
       - `market_env_bias.mode=off`（当前正式默认；`shadow/apply` 只应出现在隔离研究对照）
       - `market_env_bias.apply_candidate=true|false`（历史兼容字段；当前正式生产和长窗研究默认都不 apply）
   - 离线评估报告：
-    - `trading_plan_offline_eval_last.json.inputs.team_arbitration_weight_policy_compare`
+    - resolver 返回的 `offline_eval_report_path`，或本次 sandbox `final_summary.json` 精确指向的隔离报告
   - 周评审报告：
     - `weekly_governance_review_last.json.results.team_arbitration_weight_policy_compare`
 
@@ -79,7 +80,7 @@
   - 术语边界：本节命令中的 `18m` 仅表示 Team Gate 隔离回放的观察期；它不是 LGBM 标签训练窗口，不能据此重开已退役的 `18m/4m/4m/84d` 选股训练配方。
   - 用途：当你要复核 Team Gate / fair25d 当前链路的长窗证据、订单传导与席位/风险边界时，使用这条 sandbox 研究能力。
   - 当前正式限制：长窗 compare 只能回答"Team Gate 这层是否值得更进一步"，不能越权替代 `promotion_evidence` 的项目级真钱门禁，也不能替代 `profit_path_diagnostics` 的跨层归因。
-  - 长期能力边界：这条 compare 是 Team Gate 的长期研究/决策能力，应保留；但它不是正式赚钱证据主入口，也不是第二套回测框架。正式赚钱结论仍先看 `trading_plan_offline_eval_last.json`、`promotion_evidence_last.json` 和 `profit_path_diagnostics_last.json`。
+  - 长期能力边界：这条 compare 是 Team Gate 的长期研究/决策能力，应保留；但它不是第二套回测框架。当前结论先看 resolver 返回且身份明确的 fair25d，再与 `promotion_evidence_last.json` 和 `profit_path_diagnostics_last.json` 对齐。
   - `order_sensitivity` 固定读法：
     - 位置：发布级 compare 结果的 `final_summary.json::results.order_sensitivity`，同一摘要也会进入 `results.compare_scorecard.order_sensitivity`。
     - 先看：`status / conclusion / compared_days / identical_order_days / changed_order_days / max_weight_delta / max_team_score_delta / max_target_position_delta / max_local_intent_delta`。
@@ -113,7 +114,7 @@
       - 第 1 看：`temp/opportunistic_held_add_c2/<run>/runtime_data/experiments/team_gate_apply_18m/final_summary.json`
         - 重点看：`inputs.request_preset`、`inputs.request_purpose`、`results.summary_headline`、`results.decision`、`results.next_focus`
         - 人话：先确认这次跑的就是机会席位 held_add C2，不要把旧结果认成新结果。
-      - 第 2 看：`runtime_data/trading_plan_offline_eval_last.json::results.opportunistic__60.candidate_held_add_experiment`
+      - 第 2 看：`final_summary.json` 精确指向的 sandbox offline-eval 报告中的 `results.opportunistic__60.candidate_held_add_experiment`
         - 重点看：`metrics.total_return / max_drawdown / execution_diagnostics.cost.turnover`
         - 人话：这是正式 compare 三件套，缺任何一项都不能算 compare 成立。
       - 第 3 看：`runtime_data/promotion_evidence_last.json::opportunistic_held_add_gate`
@@ -130,8 +131,8 @@
       - 若只是单窗口正收益、但多窗口仍不足，一律继续 `defer`
     - 固定验收字段
       - `final_summary.json::results.decision`
-      - `trading_plan_offline_eval_last.json::results.opportunistic__60.candidate_held_add_experiment.metrics.total_return`
-      - `trading_plan_offline_eval_last.json::results.opportunistic__60.candidate_held_add_experiment.execution_diagnostics.cost.turnover`
+      - sandbox offline-eval `results.opportunistic__60.candidate_held_add_experiment.metrics.total_return`
+      - sandbox offline-eval `results.opportunistic__60.candidate_held_add_experiment.execution_diagnostics.cost.turnover`
       - `promotion_evidence_last.json::opportunistic_held_add_gate.project_compare_ready_windows`
       - `promotion_evidence_last.json::opportunistic_held_add_gate.project_compare_positive_delta_windows`
       - 若收益或换手字段缺失，先补 compare 指标；若 ready/positive 窗口不达标，先补 compare 样本；全部达标后才讨论是否继续 held_add 最小正式实现。

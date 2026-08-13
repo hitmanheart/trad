@@ -14,6 +14,21 @@ import pandas as pd
 import pytest
 
 
+def test_score_return_calibration_rejects_retired_global_history() -> None:
+    from zservices.trading.score_return_calibration_service import (
+        ScoreReturnCalibrationInputs,
+        generate_score_return_calibration_report,
+    )
+
+    with pytest.raises(ValueError, match="legacy_global_offline_eval_history_retired"):
+        generate_score_return_calibration_report(
+            inputs=ScoreReturnCalibrationInputs(
+                offline_eval_history_dir="runtime_data/trading_plan_offline_eval_history"
+            ),
+            write=False,
+        )
+
+
 class _FakeCalendar:
     def get_trading_dates(self, start_date: str, end_date: str):  # noqa: ANN001
         # Treat every day as a trading day to keep tests deterministic.

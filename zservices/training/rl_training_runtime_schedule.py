@@ -251,11 +251,24 @@ def primary_policy_raw_repeat_preliminary_passed(*, result: Mapping[str, object]
         return False
     promotion = _dict_at(result, "promotion_decision")
     policy_raw_compare = _dict_at(promotion, "policy_raw_compare")
+    rolling_account = _dict_at(
+        policy_raw_compare, "rolling_research_account_evidence"
+    )
     return bool(
         str(policy_raw_compare.get("status") or "") == "ready"
         and str(policy_raw_compare.get("winner") or "") == "challenger"
         and str(policy_raw_compare.get("account_seed_contract_version") or "")
         == POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
+        and str(rolling_account.get("status") or "") == "ok"
+        and str(rolling_account.get("semantics_version") or "")
+        == "account_epoch_events_continuous_t1_v1"
+        and _safe_int_value(
+            rolling_account.get("effective_execution_day_count"), 0
+        )
+        == 25
+        and bool(
+            str(rolling_account.get("continuity_contract_digest") or "").strip()
+        )
     )
 
 

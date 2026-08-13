@@ -1021,7 +1021,11 @@ def generate_paper_trading_last_report(
     is_official_order_ssot = _is_official_team_paper_replay(plan_root=plan_root_path, trader_type=str(trader_type))
     if not universe:
         # Cash-only report: still useful as an account SSOT (e.g., right after reset).
-        cash_events_by_date = _svc_helper("_load_cash_events_by_date")(start_date=str(window_start), end_date=str(window_end2))
+        cash_events_by_date = _svc_helper("_load_cash_events_by_date")(
+            start_date=str(window_start),
+            end_date=str(window_end2),
+            include_formal_accounting=bool(is_official_order_ssot),
+        )
         cash = _safe_float_for_snapshot_seed(inputs.get("initial_capital"))
         cash_only_portfolio_history: JsonRows = []
         prev_value: float | None = None
@@ -1223,6 +1227,7 @@ def generate_paper_trading_last_report(
                 "cash_events_by_date": _svc_helper("_load_cash_events_by_date")(
                     start_date=str(window_start),
                     end_date=str(window_end2),
+                    include_formal_accounting=bool(is_official_order_ssot),
                 ),
                 "market_data_min_bars": normalized_market_data_min_bars,
                 "initial_account_snapshot": (

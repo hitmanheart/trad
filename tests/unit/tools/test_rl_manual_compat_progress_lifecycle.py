@@ -811,7 +811,6 @@ def test_show_rl_training_batch_summary_prints_cross_seed_and_stage_fit(monkeypa
             "market_stage_fit": {"summary_line": "当前阶段顺风｜跨seed=stable"},
         },
     )
-    monkeypatch.setattr(show_batch_summary_mod, "_load_monthly_return_summary_for_trader", lambda **kwargs: {})
     monkeypatch.setattr(sys, "argv", ["show_rl_training_batch_summary.py", "--batch", str(batch_path)])
 
     assert show_batch_summary_mod.main() == 0
@@ -906,7 +905,6 @@ def test_show_rl_training_batch_summary_prints_reward_candidate_identity(monkeyp
             "market_stage_fit": {"summary_line": "当前阶段承压｜跨seed=insufficient_runs"},
         },
     )
-    monkeypatch.setattr(show_batch_summary_mod, "_load_monthly_return_summary_for_trader", lambda **kwargs: {})
     monkeypatch.setattr(sys, "argv", ["show_rl_training_batch_summary.py", "--batch", str(batch_path)])
 
     assert show_batch_summary_mod.main() == 0
@@ -996,7 +994,6 @@ def test_show_rl_training_batch_summary_prints_new_standard_precheck_context(mon
             "market_stage_fit": {"summary_line": "当前阶段待更多样本确认｜跨seed=insufficient_runs"},
         },
     )
-    monkeypatch.setattr(show_batch_summary_mod, "_load_monthly_return_summary_for_trader", lambda **kwargs: {})
     monkeypatch.setattr(sys, "argv", ["show_rl_training_batch_summary.py", "--batch", str(batch_path)])
 
     assert show_batch_summary_mod.main() == 0
@@ -1638,7 +1635,6 @@ def test_show_rl_training_batch_summary_omits_retired_rolling20_from_formal_curr
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(show_batch_summary_mod, "build_rl_evaluation_p1_facts", lambda **kwargs: {})
-    monkeypatch.setattr(show_batch_summary_mod, "_load_monthly_return_summary_for_trader", lambda **kwargs: {})
     monkeypatch.setattr(sys, "argv", ["show_rl_training_batch_summary.py", "--batch", str(batch_path)])
 
     assert show_batch_summary_mod.main() == 0
@@ -1816,7 +1812,6 @@ def test_show_rl_training_batch_summary_prefers_live_running_run_id_over_stale_r
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(show_batch_summary_mod, "build_rl_evaluation_p1_facts", lambda **kwargs: {})
-    monkeypatch.setattr(show_batch_summary_mod, "_load_monthly_return_summary_for_trader", lambda **kwargs: {})
     monkeypatch.setattr(sys, "argv", ["show_rl_training_batch_summary.py", "--batch", str(batch_path)])
 
     assert show_batch_summary_mod.main() == 0

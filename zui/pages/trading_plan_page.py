@@ -20,9 +20,10 @@ import hashlib
 import hmac
 import importlib.util
 import json
+import math
 import os
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Protocol, SupportsFloat, SupportsIndex, cast
@@ -118,6 +119,21 @@ def _float_or_none(value: object) -> float | None:
         return float(cast(SupportsFloat | SupportsIndex, value))
     except (TypeError, ValueError, OverflowError):
         return None
+
+
+def _resolve_account_reset_epoch(epoch: object) -> tuple[bool, float | None]:
+    payload = _as_dict(epoch)
+    epoch_id = str(payload.get("epoch_id") or "").strip()
+    reset_at = str(payload.get("reset_at") or "").strip()
+    initial_capital = _float_or_none(payload.get("initial_capital"))
+    valid = bool(
+        epoch_id
+        and reset_at
+        and initial_capital is not None
+        and math.isfinite(initial_capital)
+        and initial_capital > 0.0
+    )
+    return valid, initial_capital if valid else None
 
 
 def _float_or_zero(value: object) -> float:
@@ -536,6 +552,19 @@ def _humanize_market_environment_label(value: object, *, status: object = None) 
     return "未知"
 
 
+def _build_formal_execution_empty_message(
+    *, plan_day: object, snapshot_day: object, order_count: int
+) -> str:
+    plan_day_text = str(plan_day or "").strip()[:10]
+    snapshot_day_text = str(snapshot_day or "").strip()[:10]
+    if order_count > 0 and plan_day_text and plan_day_text == snapshot_day_text:
+        return (
+            f"{_format_cn_date_label(plan_day_text)}正式订单尚待下一交易日数据就绪后自动模拟执行；"
+            "当前空仓或旧持仓不表示计划丢失。"
+        )
+    return f"{snapshot_day_text or '当前账户状态日'}没有正式成交。"
+
+
 def _humanize_breadth_signal(value: object) -> str:
     key = str(value or "").strip().upper()
     mapping = {
@@ -759,7 +788,7 @@ def _load_current_rl_champion_promotion_times(
 
 
 def _build_trader_weight_rows(
-    weights_raw: JsonDict,
+    weights_raw: Mapping[str, object],
     *,
     performance_by_trader: JsonDict | None = None,
     performance_unavailable_reason: str = "",
@@ -1064,16 +1093,16 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
 def _load_current_champion_fair25d_performance(*, as_of_date: str) -> JsonDict:
     """Load current-champion policy RAW performance from the validated resolver."""
     try:
-        from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+        from zservices.trading.trading_plan_generation_service import (
             resolve_current_research_fair25d_evidence,
         )
 
         source = resolve_current_research_fair25d_evidence(
             as_of_date=str(as_of_date or ""),
             trader_types=list(_EXPECTED_TRADER_TYPES),
+            evaluation_target_source="policy_raw_seat_local",
             horizon=25,
             primary_reason="trading_plan_page_current_champion_readout",
-            evaluation_target_source="policy_raw_seat_local",
         )
     except TRADING_PLAN_UI_RECOVERABLE_EXCEPTIONS:
         return {"status": "missing", "reason": "current_fair25d_resolver_error", "by_trader": {}}
@@ -1892,7 +1921,8 @@ class TradingPlanPage(ZBasePage):
         st.caption(
             "这里只显示正式模拟账户：成交事实来自 account_events.jsonl，当前现金/持仓来自其派生的 "
             "account_snapshot_last.json（内嵌四席状态）。paper_trading_last.json 是T+1执行/回放监控报告，"
-            "其末态不等于当前正式持仓；只有成功成交写入 account_events.jsonl 后才会反映到这里。"
+            "其末态不等于当前正式持仓。正式 final orders 会在下一交易日数据就绪后由主链自动模拟执行；"
+            "成功fill写入account_events.jsonl后，资金、持仓和市值会连续反映到这里。"
         )
         cols = st.columns(4)
         with cols[0]:
@@ -1911,10 +1941,6 @@ class TradingPlanPage(ZBasePage):
             f"账户快照日：{summary.get('as_of_date') or '-'}｜更新时间：{summary.get('updated_at') or '-'}｜"
             f"状态：{_humanize_common_status(summary.get('status'))}｜来源：`{summary.get('source_path') or ''}`"
         )
-        if summary.get("paper_window_end"):
-            st.caption(f"上游 paper 窗口终点：{summary.get('paper_window_end')}｜paper 状态：{_humanize_common_status(summary.get('paper_trading_status'))}")
-        if summary.get("has_zero_asset_anomaly"):
-            st.warning(str(summary.get("anomaly_message") or ""))
         st.markdown("---")
 
     def _render_new_plan_tab(self):
@@ -2080,22 +2106,20 @@ class TradingPlanPage(ZBasePage):
         if status != "ok":
             reasons_text = "、".join([str(item) for item in reasons if str(item).strip()]) or "未提供"
             st.warning(f"当前账户快照不可用：状态={_humanize_common_status(status)}；原因={reasons_text}")
-        elif summary.get("has_zero_asset_anomaly"):
-            st.warning(str(summary.get("anomaly_message") or ""))
 
         with st.expander("正式账户操作（SSOT：出入金 / 正式账户重置）", expanded=False):
             epoch_path = Path("runtime_data") / "accounting" / "account_epoch.json"
             epoch = _try_read_json_dict(epoch_path) or {}
-            epoch_initial = _float_or_none(epoch.get("initial_capital")) or 100000.0
+            epoch_valid, epoch_initial = _resolve_account_reset_epoch(epoch)
             reset_password_secret = _read_trading_account_reset_password()
 
             # 旧 scheduler 发布副本或过期心跳时禁止提交高危重置，避免请求落入迁移前逻辑。
             try:
                 from zui.services.system_tools_data_service import get_background_services_status
 
-                scheduler_status: JsonDict = next(
+                scheduler_status = next(
                     (
-                        row
+                        {str(key): value for key, value in row.items()}
                         for row in get_background_services_status()
                         if str(row.get("service_id") or "") == "scheduler"
                     ),
@@ -2112,8 +2136,8 @@ class TradingPlanPage(ZBasePage):
             with col_a:
                 init_capital = st.number_input(
                     "正式账户初始资金（重置后现金=该值，持仓清零）",
-                    min_value=0.0,
-                    value=float(epoch_initial),
+                    min_value=0.01,
+                    value=float(epoch_initial) if epoch_valid and epoch_initial is not None else None,
                     step=10000.0,
                     format="%.2f",
                 )
@@ -2148,6 +2172,8 @@ class TradingPlanPage(ZBasePage):
             )
             if not reset_password_secret:
                 st.error(f"未配置 `{_RESET_PASSWORD_ENV}`，已禁用完整重置。请在项目 `.env` 中添加该变量；本地开发环境会从 `.env` 读取。")
+            if not epoch_valid:
+                st.error("正式账户 epoch 缺失或初始资金非法，已禁用重置；请先修复正式账户事实链，系统不会使用默认资金兜底。")
             if not scheduler_ready:
                 st.error(
                     "scheduler 未处于可写状态，已禁用完整重置："
@@ -2158,10 +2184,22 @@ class TradingPlanPage(ZBasePage):
                 str(reset_password_input or "").strip(),
                 str(reset_password_secret),
             )
+            init_capital_value = _float_or_none(init_capital)
+            init_capital_valid = bool(
+                init_capital_value is not None
+                and math.isfinite(init_capital_value)
+                and init_capital_value > 0.0
+            )
             do_reset = st.button(
                 "🧹 自动归档后提交正式账户重置",
                 use_container_width=True,
-                disabled=not (confirm_ok and password_ok and scheduler_ready),
+                disabled=not (
+                    confirm_ok
+                    and password_ok
+                    and scheduler_ready
+                    and epoch_valid
+                    and init_capital_valid
+                ),
                 help="必须先输入固定确认词和正确口令；scheduler 会先归档旧账户，再执行重置。",
             )
 
@@ -2173,16 +2211,18 @@ class TradingPlanPage(ZBasePage):
 
                     reason = f"ui_trading_plan_page_full_account_reset; previous_snapshot_status={status}; previous_snapshot_date={snap_as_of or '-'}"
                     request_id = uuid.uuid4().hex
+                    if init_capital_value is None:
+                        raise ValueError("trading_account_reset_initial_capital_invalid")
                     auth_proof = _build_trading_account_reset_auth_proof(
                         request_id=request_id,
                         reset_at=reset_day.isoformat(),
-                        initial_capital=float(init_capital),
+                        initial_capital=init_capital_value,
                         confirm_text=_RESET_CONFIRM_TEXT,
                         secret=reset_password_secret,
                     )
                     payload = {
                         "reset_at": reset_day.isoformat(),
-                        "initial_capital": float(init_capital),
+                        "initial_capital": init_capital_value,
                         "confirm_text": _RESET_CONFIRM_TEXT,
                         "auth_proof": auth_proof,
                         "reason": reason,
@@ -2263,11 +2303,8 @@ class TradingPlanPage(ZBasePage):
             with col_y:
                 cash_amount = st.number_input("金额（¥）", min_value=0.0, value=0.0, step=1000.0)
             with col_d:
-                event_day = st.date_input(
-                    "资金变动日期",
-                    value=date.fromisoformat(inferred_as_of_date),
-                    help="该日期将影响模拟盘现金，并驱动计划金额；建议选择交易日。",
-                )
+                event_day = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+                st.text_input("资金变动日期", value=event_day.isoformat(), disabled=True)
             with col_z:
                 do_cash = st.button("✅ 记录", use_container_width=True)
 
@@ -2731,7 +2768,8 @@ class TradingPlanPage(ZBasePage):
         order_rows = _build_executable_order_summary_rows(full_plan)
         holdings_rows = _sort_rows_by_trader_type(_as_dict_rows(holdings.get("rows")))
         holdings_count = _int_or_default(holdings.get("row_count"), len(holdings_rows))
-        plan_date_label = _format_cn_date_label(full_plan.get("display_date") or full_plan.get("date"))
+        plan_day = full_plan.get("display_date") or full_plan.get("date")
+        plan_date_label = _format_cn_date_label(plan_day)
         st.markdown("### 🧩 当前持仓和今日交易计划")
 
         left, right = st.columns(2)
@@ -2765,7 +2803,7 @@ class TradingPlanPage(ZBasePage):
 
         with right:
             st.markdown(f"#### 今日计划订单 {plan_date_label}")
-            st.caption("这张表显示计划下达的订单，不等于已成交；实际买卖以后以账户成交账本和当前持仓为准。")
+            st.caption("这张表是项目内正式模拟交易指令；将在下一交易日数据就绪后的正式主链节点自动撮合，执行结果写入账户账本。")
             if order_rows:
                 display_rows = [
                     {
@@ -2788,7 +2826,9 @@ class TradingPlanPage(ZBasePage):
 
         st.markdown("#### 当日正式成交")
         fill_rows = _as_dict_rows(fills.get("rows"))
-        if fill_rows:
+        if str(fills.get("status") or "") != "ok":
+            st.warning(f"正式成交账本不可用：{fills.get('error') or fills.get('status') or 'unknown'}")
+        elif fill_rows:
             st.dataframe(
                 [
                     {
@@ -2807,7 +2847,14 @@ class TradingPlanPage(ZBasePage):
                 hide_index=True,
             )
         else:
-            st.info("当前账户纪元尚无正式成交。")
+            snapshot_day = str(fills.get("execution_date") or "").strip()
+            st.info(
+                _build_formal_execution_empty_message(
+                    plan_day=plan_day,
+                    snapshot_day=snapshot_day,
+                    order_count=len(order_rows),
+                )
+            )
         st.caption(f"成交来源：`{fills.get('source_path') or ''}`；只读正式账本，不读取 paper。")
 
         self._render_team_gate_weight_strategy(full_plan)

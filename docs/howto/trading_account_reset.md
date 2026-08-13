@@ -106,12 +106,12 @@
 
 - **4.3 账户相关 current readout：随同一次正式 reset 归档**
   - 以下活动区 latest 与旧账户或旧正式计划直接绑定，由同一次 `TRADING_ACCOUNT_RESET` 归档并移出活动路径：
-  - `runtime_data/trading_plan_offline_eval_last.json`
   - `runtime_data/trading_plan_brief_last.json`
   - `runtime_data/weekly_governance_review_last.json`
 - 人话：
   - 这些文件不是钱包本体，但页面会直接读取；若晚于账户 reset 才清理，会出现新钱包配旧摘要的中间状态。
-  - 归档三个小型 latest 不需要第二个清理服务，正式 reset 一次完成更简单，也更容易验证和回滚。
+  - 归档两个小型 latest 不需要第二个清理服务，正式 reset 一次完成更简单，也更容易验证和回滚。
+  - 旧全局 `trading_plan_offline_eval_last.json` 已退役且不是 reset 对象；current fair25d 由 resolver 解析隔离证据。
   - 若归档后的 epoch 写入或账户快照派生失败，服务必须 fail-closed 并写失败 manifest，不得留下可被误读为重置成功的半成品 current。
   - 只清理活动区 `*_last.json`，不清理 history；history 被 RL、仓位后验和治理工具消费，保留它才能保证研究可复现。
   - 下一次正式计划或评估成功生成后，生产者再写入新 epoch 对应的 latest。
@@ -128,7 +128,7 @@
 ## 5. 正式执行步骤
 
 - 默认推荐入口：
-  - 日常维护优先走 UI -> `trading_account_reset` request -> scheduler `TRADING_ACCOUNT_RESET`。
+- 日常维护优先走 UI -> `trading_account_reset` request -> scheduler `TRADING_ACCOUNT_RESET`。
   - 下面步骤主要用于解释 scheduler 正式链背后到底做了什么，以及在极少数维护场景下如何人工核对。
 
 - **步骤 1：停止相关长跑或周期写入**
@@ -173,7 +173,6 @@
     - `runtime_data/accounting/`
     - `runtime_data/paper_trading_last.json`
     - `runtime_data/paper_trading_history/`
-    - `runtime_data/trading_plan_offline_eval_last.json`
     - `runtime_data/trading_plan_brief_last.json`
     - `runtime_data/weekly_governance_review_last.json`
   - 自动 reset 不再清理：
@@ -183,7 +182,7 @@
     - `runtime_data/production_aligned_replay_generated_plans/`
     - 其他实验型 replay 计划根
   - 原因：
-    - replay、history 和研究目录文件量大且有独立消费者，不属于正式钱包重建；三个 current readout 很小且会被页面直接读取，必须随 reset 原子下线。
+    - replay、history 和研究目录文件量大且有独立消费者，不属于正式钱包重建；两个账户相关 current readout 很小且会被页面直接读取，必须随 reset 原子下线。
 
 - **步骤 6：生成新纪元首日账户**
   - 唯一 reducer 直接读取新 `account_epoch.json` 和空的 `account_events.jsonl`，生成 `account_snapshot_last.json`。

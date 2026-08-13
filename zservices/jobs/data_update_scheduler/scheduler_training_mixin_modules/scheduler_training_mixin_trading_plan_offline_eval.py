@@ -439,7 +439,7 @@ def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
     try:
         from pathlib import Path
 
-        from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+        from zservices.trading.trading_plan_generation_service import (
             has_required_rolling_account_evidence,
             validate_research_fair25d_plan_contracts,
         )
@@ -799,9 +799,6 @@ def _execute_trading_plan_fair25d_baseline_refresh_unleased(
             snapshot_root=selector_snapshot_root,
             account_snapshot_root=account_snapshot_root,
             write_reports=True,
-            write_last=False,
-            write_history=True,
-            cleanup_history=False,
             refresh_derived=False,
             dry_run=False,
             prepare_only=False,
@@ -1692,6 +1689,10 @@ def _execute_weekly_governance_review(
         rep = generate_weekly_governance_review_report(
             policy_tuning_horizon_trading_days=hz,
             walk_forward_max_files=max_files,
+            walk_forward_offline_eval_history_dir=str(
+                task.metadata.get("offline_eval_history_dir") or ""
+            ).strip()
+            or None,
             write=True,
             context=ctx,
         )

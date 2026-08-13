@@ -221,13 +221,14 @@ def generate_d1d2_evidence_chain_report(
     offline_path: Path | None = Path(configured_offline_path) if configured_offline_path else None
     if offline_path is None and as_of:
         try:
-            from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+            from zservices.trading.trading_plan_generation_service import (
                 resolve_current_research_fair25d_evidence,
             )
 
             offline_source = resolve_current_research_fair25d_evidence(
                 as_of_date=str(as_of),
                 trader_types=["stable", "trend", "opportunistic", "explorer"],
+                evaluation_target_source="formal_current",
                 horizon=25,
                 primary_reason="d1d2_evidence_chain",
             )

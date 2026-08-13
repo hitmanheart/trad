@@ -8,7 +8,6 @@ from . import ai_traders
 # PEP 582: Lazy loading for submodules
 __all__ = [
     "BaseTrader",
-    "ParameterOptimizer",
     "UnifiedTrainingEvaluator",
     "ai_traders",
 ]
@@ -16,7 +15,6 @@ __all__ = [
 _module_mapping = {
     "UnifiedTrainingEvaluator": "ai_traders.unified_training_evaluator",
     "BaseTrader": "base_trader",
-    "ParameterOptimizer": "evolutionary_optimizer",
 }
 
 

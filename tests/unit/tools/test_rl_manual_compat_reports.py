@@ -845,18 +845,13 @@ def test_main_paired_same_pool_diagnostic_writes_diagnostic_summary(monkeypatch,
     assert diag["by_trader"]["stable"]["registry_write_allowed"] is False
 
 
-def test_build_training_vs_live_metric_summary_marks_fee_priority_and_live_proxy() -> None:
+def test_build_training_vs_live_metric_summary_keeps_training_and_plan_consistency() -> None:
     out = _build_training_vs_live_metric_summary(
         trader_reports={
             "stable": {
                 "metrics": {
                     "profitability_mean": 0.12,
                     "profitability_after_fee": 0.07,
-                },
-                "monthly_return_summary": {
-                    "offline_eval_window_average_return_20d": 0.05,
-                    "profitable_month_ratio_20d": 0.66,
-                    "sample_months_20d": 6,
                 },
             }
         },
@@ -882,8 +877,7 @@ def test_build_training_vs_live_metric_summary_marks_fee_priority_and_live_proxy
     stable = out["by_trader"]["stable"]
     assert stable["training_profitability_mean"] == 0.12
     assert stable["training_profitability_after_fee"] == 0.07
-    assert stable["live_offline_eval_window_average_return_20d"] == 0.05
-    assert stable["live_profitable_month_ratio_20d"] == 0.66
+    assert not any(key.startswith("live_") for key in stable)
     assert _build_training_vs_live_metric_summary is manual_runtime_helpers._build_training_vs_live_metric_summary
 
 

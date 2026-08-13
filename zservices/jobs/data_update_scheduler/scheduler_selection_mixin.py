@@ -134,10 +134,7 @@ class DataUpdateSchedulerSelectionMixin:
         update_latest: bool = True,
         history_suffix: str | None = None,
     ) -> dict[str, str]:
-        """Persist selection snapshot (runtime_data + cache/runtime_data) for offline replay.
-
-        注意：仅增加可观测性，不改变生产决策语义。
-        """
+        """Persist the canonical selection snapshot under ``runtime_data``."""
         safe_payload = self._json_safe(payload)
 
         runtime_latest = runtime_dir / "stock_selection_by_trader.json"
@@ -146,22 +143,13 @@ class DataUpdateSchedulerSelectionMixin:
             history_filename = f"{as_of_date}_stock_selection_by_trader__{history_suffix}.json"
         runtime_history = runtime_dir / "stock_selection_history" / history_filename
 
-        # cache/runtime_data 与 runtime_data 并行双写，便于容器挂载/只读场景回放兜底
-        cache_runtime_dir = runtime_dir.parent / "cache" / "runtime_data"
-        cache_latest = cache_runtime_dir / "stock_selection_by_trader.json"
-        cache_history = cache_runtime_dir / "stock_selection_history" / history_filename
-
         self._write_json(runtime_history, safe_payload)
-        self._write_json(cache_history, safe_payload)
         if update_latest:
             self._write_json(runtime_latest, safe_payload)
-            self._write_json(cache_latest, safe_payload)
 
         return {
             "runtime_latest": str(runtime_latest).replace("\\", "/"),
             "runtime_history": str(runtime_history).replace("\\", "/"),
-            "cache_latest": str(cache_latest).replace("\\", "/"),
-            "cache_history": str(cache_history).replace("\\", "/"),
             "latest_updated": "true" if update_latest else "false",
             "history_suffix": str(history_suffix or ""),
         }

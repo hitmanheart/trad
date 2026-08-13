@@ -27,7 +27,7 @@
 - 轻量治理入口（2026-05-01 收口）：不新建第二套快速上手文档或平行治理入口；新人上手继续只认本段快速入口与 `2.0.1`，具体技术债、兼容层、依赖瘦身记录统一写入 `docs/tech_debt_governance.md`。人话：入口越多越容易看错，先把现有入口维护准。
 - 结论小结
   - 本仓库的目标不是"预测"，而是把"能否交易/为何交易/证据是什么"固化为可回放事实（SSOT），并通过离线对照/回测驱动可验证的迭代。
-  - 当前生产语义：只生成以 `as_of_date` 为基准的 T+1 执行计划（落盘为 SSOT），不自动下单；任何会改变"生产交易语义"的升级必须走发布级（代码+git，可回滚）。
+  - 当前生产语义：不连接券商或实盘下单接口；系统生成以 `as_of_date` 为基准的 T+1 正式模拟交易计划（落盘为 SSOT），并在下一交易日数据就绪的正式主链节点自动撮合、写入模拟账户。任何会改变“生产交易语义”的升级必须走发布级（代码+git，可回滚）。
     - 运行时覆盖（runtime override）：允许少量"治理/灰度/paper-only"的 runtime SSOT 覆盖（如 paper_active、stock_selector registry），但必须满足：可审计、可回滚、默认不直接切换生产语义。
     - 例外（paper lane）：周末证据任务可以产生"建议的 paper 覆盖"，但写入 `runtime_data/paper_active/` 前必须人工 ack（强流程；只影响 paper，不改写 git 跟踪配置）。正式 `default/team` 计划不会自动读取这些 paper 覆盖；若要正式采纳，必须显式回写 git 跟踪的正式配置。
   - `share/contracts` 当前正式治理口径（2026-04-10）：
@@ -140,7 +140,7 @@
     - 共用约束：`LGBM` 训练/推理、`RL observation`、后续 compare 诊断必须优先消费这份正式派生层，禁止各端临时各算一套
 - 正式账户快照（`account_epoch.json + account_events.jsonl -> account_snapshot_last.json`）语义补充
   - `account_epoch.json` 定义当前账户起点，`account_events.jsonl` 是正式成交/出入金的唯一可回放交易事实；`account_snapshot_last.json` 内嵌四席现金、持仓和 lots，是唯一账户读板。`TRADER_PLAN_EXPORT` 和交易计划页面的当前现金、持仓只认这条正式链。
-  - `paper_trading_last.json` 是正式计划的 T+1 纸面执行/监控报告，同时也可供研究诊断读取；它自己的回放末态不是当前正式账户快照。只有正式单日执行入口依据 official team current final 计划和前日正式账户产生的成功 `fill`，写入 `account_events.jsonl` 后才成为正式成交；paper/research/compare、信号、目标仓位、拒单均不得入账。
+  - `paper_trading_last.json` 是正式计划的 T+1 纸面执行/监控报告，同时也可供研究诊断读取；它自己的回放末态不是当前正式账户快照。`trading_plan_final.json::trading_plan.orders` 是项目内必须持续执行的正式模拟交易指令：下一交易日数据就绪后由正式单日执行入口自动撮合，成功 `fill` 写入 `account_events.jsonl` 并更新资金、持仓和市值；空计划或明确拒单以 execution receipt 闭合。paper/research/compare、signals/targets 和拒单本身不得伪造成 fill。
   - 无新事件日期也必须从 epoch 与截至目标日的全部 events 确定性重放；禁止读取旧 snapshot carry-forward，禁止从 paper/reset seed、默认资金或默认空仓补账户。reset 日空仓和四席等额现金直接由 epoch 生成。
   - 独立 seat ledger、reset seed 和账户 reconciliation current 已退役；reset archive 与旧冻结研究证据保留，但不得反向恢复当前账户。
 - canonical 入口（以代码事实为准）
@@ -389,7 +389,7 @@
 - 分层快速反馈：Docker/app 内 `python tools/checks/run_test_profile.py --list` 查看可用 profile；`smoke / next-day-plan / unit-core / unit-fast / service-heavy / full-collect / all-no-cov` 默认关闭 coverage，只用于提速定位和日常反馈。`next-day-plan` 是次日计划核心回归，不替代 `pytest -q`；正式结论仍以 `pytest -q` 或明确的目标测试组合为准。
 - marker 辅助筛选：`pytest -m unit/integration/e2e` 由测试目录自动标记提供，不要求手工给每个测试文件打标；`tests/zservices` 只允许白名单子目录/文件归 unit，整体仍以 `service-heavy` profile 为推荐入口。该能力只解决临时筛选，不替代 profile 或正式全量验收。
 - 代码卫生：语法、ruff、changed-files hygiene、mypy 迁移期口径和 coverage/shadow 细则以 `docs/quality/quality_gates.md`、`docs/architecture/PROJECT_CONTRACTS.md` 与 `tools/readme-tools.md` 为准；README 不再重复维护长命令。
-- mypy 当前已取消全局 `ignore_errors` 和迁移期错误码屏蔽，默认全仓扫描会真实检查；两文件 strict island 与 621 文件 production true-strict 均为 CI 硬门禁。这里的 621 文件是显式治理清单，不冒充全仓 `mypy --strict .`。
+- mypy 当前已取消全局 `ignore_errors` 和迁移期错误码屏蔽，默认全仓扫描会真实检查；两文件 strict island 与 598 个现存 production true-strict 文件均为 CI 硬门禁。该数量由显式治理清单生成，删除生产文件时必须同步清单并验证不存在缺失路径；它不冒充全仓 `mypy --strict .`。
 - 周末证据链快速自检是 facts-only，用于验证 `offline_eval -> promotion_evidence -> paper lane` 建议链路；具体入口看 `tools/readme-tools.md`。
 - RebalanceScheduler / 分批执行器的正式默认、diagnostics 字段、降级留痕和“只推进上游安全目标”的边界，统一看 `docs/architecture/PROJECT_CONTRACTS.md`；README 不再重复维护字段级验收清单。
 - TradeGate 离线对照快速自检（facts-only）

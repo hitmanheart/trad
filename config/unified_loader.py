@@ -13,7 +13,6 @@ from share.utils.json_mapping import as_json_dict
 
 JsonDict = dict[str, object]
 DefaultConfigFactory = Callable[[], JsonDict]
-JsonLoader = Callable[[Path], JsonDict]
 
 
 def load_json_config(config_path: Path, *, default_config: DefaultConfigFactory, logger: logging.Logger) -> JsonDict:
@@ -36,33 +35,11 @@ def merge_additional_configs(
     config_data: JsonDict,
     *,
     config_dir: Path,
-    load_json: JsonLoader,
     logger: logging.Logger,
 ) -> None:
     """Merge the existing overlay set into the effective config in place."""
-    _merge_strategies_yaml(config_data, config_dir, logger)
     _merge_visualization_yaml(config_data, config_dir, logger)
     _merge_evolution_enhancement_yaml(config_data, config_dir, logger)
-    _merge_strategy_directory(config_data, config_dir, load_json)
-
-
-def _merge_strategies_yaml(config_data: JsonDict, config_dir: Path, logger: logging.Logger) -> None:
-    path = config_dir / "strategies.yml"
-    if not path.exists():
-        return
-    try:
-        import yaml
-
-        with open(path, encoding="utf-8") as file:
-            payload = yaml.safe_load(file)
-        if payload:
-            strategies = as_json_dict(config_data.get("strategies"))
-            strategies["definitions"] = payload
-            config_data["strategies"] = strategies
-    except ImportError as exc:
-        logger.warning("读取策略配置文件失败: %s", exc)
-    except (OSError, yaml.YAMLError) as exc:
-        logger.warning("读取策略配置文件失败: %s", exc)
 
 
 def _merge_visualization_yaml(config_data: JsonDict, config_dir: Path, logger: logging.Logger) -> None:
@@ -97,21 +74,6 @@ def _merge_evolution_enhancement_yaml(config_data: JsonDict, config_dir: Path, l
         logger.warning("读取进化增强配置文件失败: %s", exc)
     except (OSError, yaml.YAMLError) as exc:
         logger.warning("读取进化增强配置文件失败: %s", exc)
-
-
-def _merge_strategy_directory(config_data: JsonDict, config_dir: Path, load_json: JsonLoader) -> None:
-    directory = config_dir / "strategies"
-    if not directory.exists():
-        return
-    strategy_configs: JsonDict = {}
-    for config_file in directory.glob("*.json"):
-        payload = load_json(config_file)
-        if payload:
-            strategy_configs[config_file.stem] = payload
-    if strategy_configs:
-        strategies = as_json_dict(config_data.get("strategies"))
-        strategies["configs"] = strategy_configs
-        config_data["strategies"] = strategies
 
 
 __all__ = ["load_json_config", "merge_additional_configs"]

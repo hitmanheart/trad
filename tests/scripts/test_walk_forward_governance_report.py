@@ -12,6 +12,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 
 def _write_offline_eval_history_sample(path: Path) -> None:
     payload: dict[str, Any] = {
@@ -19,7 +21,7 @@ def _write_offline_eval_history_sample(path: Path) -> None:
         "results": {},
     }
     for tr in ["stable", "trend", "opportunistic", "explorer"]:
-        payload["results"][f"{tr}__5"] = {
+        payload["results"][f"{tr}__25"] = {
             "plan_coverage_ratio": 1.0,
             "universe_drop_ratio": 0.0,
             "candidate": {"metrics": {"success": True, "sharpe_ratio": 1.0, "total_return": 0.10, "max_drawdown": 0.05}},
@@ -50,3 +52,15 @@ def test_walk_forward_governance_report_tier_and_gate(tmp_path: Path) -> None:
     assert abs(float(stable["advantage_score_01"]) - 0.75) < 1e-9
     assert abs(float(stable["governance_score_01"]) - 0.75) < 1e-9
     assert float(stable["display_tier_5"]) == 0.4
+
+
+def test_walk_forward_governance_report_rejects_retired_global_history() -> None:
+    from tools.diagnostics.walk_forward_governance_report import (
+        generate_walk_forward_governance_report,
+    )
+
+    with pytest.raises(ValueError, match="legacy_global_offline_eval_history_retired"):
+        generate_walk_forward_governance_report(
+            offline_eval_history_dir=Path("runtime_data/trading_plan_offline_eval_history"),
+            write=False,
+        )

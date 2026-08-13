@@ -512,13 +512,14 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
     offline_eval_payload: JsonDict | None = None
     offline_eval_path = ""
     try:
-        from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+        from zservices.trading.trading_plan_generation_service import (
             resolve_current_research_fair25d_evidence,
         )
 
         fair25d_source = resolve_current_research_fair25d_evidence(
             as_of_date=datetime.now(timezone.utc).date().isoformat(),
             trader_types=["stable", "trend", "opportunistic", "explorer"],
+            evaluation_target_source="policy_raw_seat_local",
             horizon=25,
             primary_reason="rl_training_workspace_current_champion_readout",
         )

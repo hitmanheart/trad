@@ -446,7 +446,7 @@
   - 不能回写正式评估 JSON
   - 不能产出"第二套更权威"的正式收益结论
 - 当前 renderer：
-  - `python tools/render_quantstats_report.py --report-path runtime_data/trading_plan_offline_eval_last.json --result-key default__60 --section candidate --json`
+  - 先通过 current-incumbents resolver 取得显式 `offline_eval_report_path`，再把该隔离报告路径传给 `--report-path`；禁止默认读取旧全局 last
 - 当前产物路径：
   - `runtime_data/experiments/quantstats/...`
   - `reports/research/quantstats/...`
@@ -458,7 +458,7 @@
     - `reports/research/quantstats/<report_id>/tear_sheet.html`
 - 查看命令：
   - `python tools/diagnostics/show_capability_status.py --capability quantstats_readonly_report --json`
-  - `python tools/render_quantstats_report.py --report-path runtime_data/trading_plan_offline_eval_last.json --result-key default__60 --section candidate --json`
+  - `python tools/render_quantstats_report.py --report-path <resolver返回的隔离offline_eval_report_path> --result-key stable__25 --section candidate --json`
 - 正式消费者：
   - 当前无
 - 研究 / 诊断消费者：

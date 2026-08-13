@@ -17,6 +17,7 @@
   - 开盘到开盘的 forward return 语义
   - 允许 trader 分 horizon
   - manifest 中必须显式记录 `label_version`；多周期标签还必须记录最长后验 horizon 与实际 `label_lookahead_trading_days`。信号日只能在入场延迟加全部被消费 horizon 中最长者成熟后进入数据集；不得用 trader 名义持有期代替多周期标签成熟期。
+  - 预序 OOS builder 与自动晋级消费者必须分别从正式 trader 训练 horizon、有效 label family 及 T+1 入场延迟独立重算 expected lookahead；调用参数、回执映射、分组节点和逐折 embargo 任一不一致都必须 fail-closed。禁止只检查回执内部字段彼此自洽，否则 `h5` 被误写为 5 日 lookahead 时仍可能绕过实际 6 日成熟期。
   - 自动晋级的收益评价时域由 trader 业务契约固定，候选与 incumbent 必须读取同一时域，不得分别跟随候选标签变化。当前 stable/trend/opportunistic/explorer 分别为 12d/10d/5d/20d；explorer 的 60d 收益/风险项仍要求 61 个交易日后才成熟，但名义 fallback h5 不得作为晋级主指标。
   - 已注册多周期标签族只允许消费自身明确声明的收益、回撤、终点亏损和硬风险 horizon；聚合器不得向该标签族暗中补入通用更长 horizon。research-only 的短时域候选必须完整退出更长 horizon 的全部组成项，且由最长实际消费 horizon 决定成熟期。
 
