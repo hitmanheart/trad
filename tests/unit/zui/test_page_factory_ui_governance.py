@@ -57,7 +57,6 @@ def test_page_factory_exposes_stock_selection_info_under_selection_model_categor
         "rl_training_workspace",
         "rl_research",
         "evolution_monitoring",
-        "backtest_training",
     ]
 
 

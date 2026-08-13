@@ -486,6 +486,29 @@ def build_accounting_health_report(root: Path) -> JsonObject:
         epoch=epoch,
         events=events,
     )
+    snapshot_service = AccountSnapshotService(
+        ledger=AccountLedger(paths=AccountLedgerPaths(base_dir=accounting_dir)),
+        snapshot_paths=AccountSnapshotPaths(base_dir=accounting_dir),
+        timezone="Asia/Shanghai",
+    )
+    snapshot_provenance_failure = snapshot_service.validate_snapshot_provenance(
+        snapshot=snapshot,
+        as_of_date=_parse_date_text(snapshot.get("as_of_date")),
+        require_provenance=False,
+    )
+    history_provenance_failures: list[str] = []
+    history_dir = accounting_dir / "account_snapshot_history"
+    if history_dir.exists():
+        for history_path in sorted(history_dir.glob("*_account_snapshot.json")):
+            historical = _read_json(history_path)
+            as_of_date = _parse_date_text(historical.get("as_of_date"))
+            failure = snapshot_service.validate_snapshot_provenance(
+                snapshot=historical,
+                as_of_date=as_of_date,
+                require_provenance=False,
+            )
+            if failure:
+                history_provenance_failures.append(f"{as_of_date}:{failure}")
 
     if not snapshot:
         failures.append("account_snapshot_last_missing_or_invalid")
@@ -524,6 +547,10 @@ def build_accounting_health_report(root: Path) -> JsonObject:
             "accounting_history_replay_mismatch:"
             + str(history_consistency.get("mismatch_date_count") or 0)
         )
+    if snapshot_provenance_failure:
+        failures.append(snapshot_provenance_failure)
+    if history_provenance_failures:
+        failures.append("accounting_history_snapshot_provenance_mismatch:" + str(len(history_provenance_failures)))
 
     seats = _as_json_object(snapshot.get("seats"))
     missing_formal_seats = [
@@ -601,11 +628,14 @@ def build_accounting_health_report(root: Path) -> JsonObject:
             "history_replay_unverifiable_date_count": int(
                 history_consistency.get("unverifiable_date_count") or 0
             ),
+            "snapshot_provenance_failure": snapshot_provenance_failure,
+            "history_snapshot_provenance_failure_count": len(history_provenance_failures),
         },
         "duplicates": duplicates[:20],
         "oversells": oversells[:20],
         "formal_seat_negative_cash_streaks": negative_formal_seat_cash_streaks,
         "history_replay_consistency": history_consistency,
+        "history_snapshot_provenance_failures": history_provenance_failures[:50],
     }
 
 

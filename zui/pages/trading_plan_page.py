@@ -627,6 +627,14 @@ def _load_current_holdings_readout() -> JsonDict:
     return _impl()
 
 
+def _load_current_epoch_formal_fills_readout() -> JsonDict:
+    from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
+        _load_current_epoch_formal_fills_readout as _impl,
+    )
+
+    return _impl()
+
+
 def _load_account_snapshot_summary_readout() -> JsonDict:
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
         _load_account_snapshot_summary_readout as _impl,
@@ -2719,6 +2727,7 @@ class TradingPlanPage(ZBasePage):
 
     def _render_current_holdings_vs_plan_section(self, full_plan: JsonDict) -> None:
         holdings = _load_current_holdings_readout()
+        fills = _load_current_epoch_formal_fills_readout()
         order_rows = _build_executable_order_summary_rows(full_plan)
         holdings_rows = _sort_rows_by_trader_type(_as_dict_rows(holdings.get("rows")))
         holdings_count = _int_or_default(holdings.get("row_count"), len(holdings_rows))
@@ -2737,7 +2746,11 @@ class TradingPlanPage(ZBasePage):
                             "股票": ((str(row.get("name") or "").strip() + " ") if str(row.get("name") or "").strip() else "") + str(row.get("symbol") or ""),
                             "持股(股)": _int_or_default(row.get("shares")),
                             "可卖(股)": _int_or_default(row.get("sellable_shares")),
-                            "席位": _humanize_trader_label(row.get("owner_trader") or "-"),
+                            "席位": "、".join(
+                                _humanize_trader_label(seat_id)
+                                for seat_id in str(row.get("owner_traders_text") or "").split("、")
+                                if seat_id
+                            ) or "-",
                             "成本": _format_money_metric(row.get("avg_cost")),
                         }
                         for row in holdings_rows
@@ -2772,6 +2785,30 @@ class TradingPlanPage(ZBasePage):
                 )
             else:
                 st.info("今天最终订单为空：不买、不卖、不调仓。")
+
+        st.markdown("#### 当日正式成交")
+        fill_rows = _as_dict_rows(fills.get("rows"))
+        if fill_rows:
+            st.dataframe(
+                [
+                    {
+                        "成交日": str(row.get("execution_date") or "-"),
+                        "股票": str(row.get("symbol") or "-"),
+                        "方向": _humanize_plan_action(row.get("side")),
+                        "股数": _int_or_default(row.get("quantity")),
+                        "成交价": _format_money_metric(row.get("price")),
+                        "费用": _format_money_metric(row.get("fees_total")),
+                        "席位": _humanize_trader_label(row.get("owner_trader") or "-"),
+                        "计划日": str(row.get("plan_date") or "-"),
+                    }
+                    for row in fill_rows
+                ],
+                use_container_width=True,
+                hide_index=True,
+            )
+        else:
+            st.info("当前账户纪元尚无正式成交。")
+        st.caption(f"成交来源：`{fills.get('source_path') or ''}`；只读正式账本，不读取 paper。")
 
         self._render_team_gate_weight_strategy(full_plan)
 

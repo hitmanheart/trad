@@ -1,385 +1,209 @@
-# QUANT / trad 全项目业务简化审计与实施方案
+# QUANT / trad 业务简化与安全迁移最终方案
 
-> 文件职责：本次全项目简化审计的唯一实施导航；不是长期项目契约。
->
-> 状态：2026-08-13（香港/北京时间）全仓静态清册与重点业务链审计完成；只形成方案，未修改代码、配置、测试、正式契约或 runtime 数据。逐对象动态/仓外删除闭包尚未完成，不宣称全项目关系审计已经闭环。
->
-> 结论边界：985 个当前源码文件和 184 个工具脚本均有清册分类；重点正式链、研究链及高风险候选已有关系证据。分类不是逐文件删除证明；动态 DI、仓外 CI、Windows 任务计划、私人运维命令及深层运行资产仍须在对应实施批次逐对象补闭包。因此当前可直接物理删除对象为 **0**。
+> 文件职责：本轮简化工作的唯一临时实施导航，不是长期契约。基准日：2026-08-13。
+> 当前状态：方案评审修订阶段，尚未通过用户评审。工作区已存在与A1、A2及部分B批次相符的候选代码修改和物理删除，但这些变化不属于本方案的已验收状态，也不得据此继续实施。当前可新批准物理删除对象为0。
 
-## 1. 业务目标与不可破坏边界
+### 实施前硬门禁
 
-最小业务闭环：
+固定顺序为：`只读调研 -> 完成方案 -> 用户评审 -> 用户明确批准具体批次 -> 实施`。方案未通过评审前，不得继续A1a或任何代码、契约、配置、测试、runtime和删除操作；评审意见必须先回写本方案并重新验证。方案整体获批也不等于授权所有高风险批次：资金、仓位、正式主链、模型产物和物理删除仍按批次提交精确影响面与回滚方案，取得明确批准后执行。
 
-`本地市场数据 -> 正式选股快照 -> trader 信号 -> team 融合与账户预算 -> 正式 T+1 计划 -> 正式模拟执行 -> account_events -> account_snapshot -> UI 展示现金/持仓/市值/每日成交`
+现有未提交候选改动必须先冻结。方案通过评审后，第一步不是直接续写代码，而是逐文件确认这些改动的来源、业务语义、消费者闭包、测试结果和回滚方式；符合批准批次的才纳入实施，不符合的另行提交处置建议，未经用户确认不回退也不继续扩散。
+
+### 本轮评审意见核验结论
+
+评审意见总体方向准确，尤其正确识别了账户快照来源证明、多席持仓、正式成交读板、费用可复现、下载写入口、offline-eval消费者和成套退役闭包等问题；但评审材料不是删除授权，也不能用静态引用或现有测试互相保活直接推出“可删”。最终处理如下：
+
+| 评审主题 | 最终判断 | 方案处理 |
+|---|---|---|
+| A1拆为freshness、现金事件、UI、费用四个小批 | 采纳 | 保留A1a-A1d独立审批、独立验证，禁止合成跨层补丁 |
+| history snapshot也校验epoch/count/hash，并复用reducer口径 | 采纳 | 纳入A1a；health、UI不得复制排序或hash算法 |
+| snapshot last/history写盘失败窗口与恢复 | 采纳 | 纳入故障注入、幂等恢复和双文件身份验收 |
+| 每日正式成交只读当前epoch的official fill | 采纳 | 纳入A1c；paper不得成为正式成交或账户源 |
+| 多席持仓不能取首席伪造owner | 采纳 | 读取顶层聚合，owner展示席位集合或拆行 |
+| 现金事件append后必须物化snapshot | 采纳 | 只有snapshot成功才完成任务；重试同时验证event幂等和最终一致 |
+| execution receipt可改成pending/error | 不采纳该表述 | ledger receipt保持append-only；pending/error只能属于scheduler task/request receipt |
+| 执行时动态读取费用配置 | 采纳问题判断 | 计划内固化核心费用参数并fail-closed；A股完整费用模型另立契约决策 |
+| UI下载旧链立即删除 | 部分采纳 | 先迁全部活动入口到scheduler并验收DB/WAL/history/receipt，再删除旧链 |
+| offline-eval last/history已无消费者 | 不采纳 | 当前仍有训练和治理消费者；先定唯一resolver并逐项迁移，未闭包不删 |
+| serving_model_snapshots可按错误文案迁路径或删除 | 不采纳 | 路径和metadata key已进入恢复链；只先修文案并做恢复演练 |
+| registry/facade整体是无用壳 | 证据不足 | B4降为独立DI/治理专项，未证明同语义owner前不删任一侧 |
+| B7是零消费者页面 | 纠正后采纳退出方向 | 它是活动但虚假的功能面，应退出导航、renderer、实现、测试和临时说明 |
+| observe_trading_plan_risk可由其他脚本替代 | 不采纳 | 保留为隔离只读诊断，除非未来证明业务能力和输出完全等价 |
+| 退役只删生产文件即可 | 不采纳 | 必须同时处理导出、配置、DI、测试、质量白名单、current文档和生成物producer |
+
+评审仍不构成完整实施证明：它没有替代当前worktree审计、动态DI/配置、仓外任务、Docker运行验证、runtime/model恢复价值和每个删除对象的反向消费者闭包。本方案据此吸收可验证意见，但不把评审结论升级为自动实施或删除许可。
+
+## 1. 背景、目标与第一性原理判断
+
+真实目标不是“让文件更少”，而是用最少、清晰、可恢复的模块稳定完成：
+
+`本地数据 -> 正式选股 -> trader/team与账户预算 -> 正式T+1计划 -> 正式模拟执行 -> account_events -> account_snapshot -> UI现金/持仓/市值/每日成交`
+
+判断任何现有模块时依次回答：
+
+1. 真实业务是否需要这项能力；
+2. 现实现是否是最小合理设计；
+3. 当前消费者是否必要，还是历史设计互相保活；
+4. 能否迁到更简单的唯一 owner，再成套删除旧实现、旧契约和旧测试。
+
+“当前被调用、被测试或写进契约”不等于永久保留；它只说明不能先删代码。需要保留的是业务能力，不一定是当前实现。
+
+## 2. 不可破坏边界
 
 - 正式账户唯一事实链：`account_epoch.json + account_events.jsonl -> account_snapshot_last.json`。
-- `paper_trading_last.json` 是正式计划的 T+1 执行/回放监控报告，可供研究诊断读取，但不是正式账户现金、成交、持仓或恢复来源。
-- 正式计划只认 current formal final；研究、回测、回放、RL、compare、诊断只读正式事实或使用隔离根，不得覆盖正式 plan/account/registry/current/serving/latest/history/manifest。
-- 正式写盘任务唯一调度控制面是 scheduler request；`scheduler_iofast` 只执行由 scheduler 创建的重研究 job，不消费正式 inbox。
-- 失败原则：正式必需数据缺失必须 fail-closed；可选研究能力可显式失败并保留上一版事实，禁止空结果或旧产物伪装成功。
+- `paper_trading_last.json` 是正式计划的执行监控/研究读板，不是正式现金、成交、持仓或恢复源。
+- 正式成交仅来自 official current final 计划产生的 `fill`；`execution_receipt`只证明执行槽完成，不改变资金持仓。
+- 回测、回放、研究、RL、compare、诊断只能只读正式事实或写隔离根，不能覆盖正式计划、账户、registry/current/serving/latest/history/manifest。
+- scheduler 是正式写控制面；`scheduler_iofast`只执行scheduler创建的隔离重研究任务。
+- 不新增第二个scheduler、账户reducer、交易事实源、selector或模型正式入口。
+- 正式必需数据缺失必须fail-closed；可选能力失败必须显式unavailable，禁止用空结果、旧产物或fallback伪装成功。
+- 账户、计划、模型、runtime清理分别审批；不得混成一次跨层重构。
 
-## 2. 判断方法、数据就绪与调研边界
+## 3. 当前基线与覆盖状态
 
-判断顺序固定为：`业务目标 -> 职责边界 -> 数据口径 -> 反例`。文件大、函数复杂、静态零引用只用于定位，不能作为删除结论。
+每个批次开始时必须重新读取当前HEAD、未提交worktree、compose挂载和活动任务；本文件中的文件数和引用只作2026-08-13基线，不可直接作为未来删除依据。当前worktree已有账户reset归档校验、并发阻断、研究回放epoch/seats、正式`fill + execution_receipt`等并行改动，实施前先整合审计，禁止重复修复或覆盖。
 
-每个候选按同一证据卡核对：`职责 -> 生产者 -> 正式/研究/历史消费者 -> UI/CLI/scheduler/DI/动态入口 -> 输入输出/schema/路径 -> 重复或 fallback -> 替代入口 -> 影响 -> 测试 -> 回滚 -> 分类`。
+覆盖状态含义：已核对=主入口/关键消费者/契约已读；抽样核对=只支持方向判断；待补证据=禁止迁移或删除。
 
-审计状态分两层：**清册已覆盖**只证明对象存在、已分类且未遗漏；**关系已闭合**才证明其生产者、全部入口/消费者、产物与回滚可验证。附录的分组共同证据足以形成实施优先级，不足以授权删除；所有合并、收敛、隔离、退役候选必须在对应批次形成逐对象证据卡，缺任一项即停止该对象实施。
+| 范围 | 状态 | 现状判断 |
+|---|---|---|
+| 根入口、Docker、bootstrap、config、scheduler | 已核对 | `app.py --web`和bootstrap seed仍在用；坏`--cli`分支另行退出；正式写只走scheduler |
+| zservices、zcore、zinfra、share | 已核对 | 正式账户/执行/训练/契约保留能力；registry、event、validation等实现只能在能力簇证据闭包后简化 |
+| zui、zapi | 已核对 | TradingPlan是正式读板；存在旧线程下载、重复状态层和假回测训练活动页 |
+| strategies、backtest、indicators、news | 已核对 | canonical selector/backtest保留；legacy配置链和可选新闻需收敛/显式失败 |
+| tools、tests、docs及根目录Markdown | 已核对 | 工具184、测试975、docs内109；另有docs外说明，必须随owner收口 |
+| models、serving_model_snapshots | 抽样核对 | 路径和metadata key已进入训练恢复链，暂不改名、不清理 |
+| runtime_data、reports、results | 抽样核对 | accounting/plan/selection保留；research按channel隔离；资产逐producer/manifest清理 |
+| cache、data_cache、docker_data、logs | 抽样核对 | 派生资产，需核对挂载、WAL、下载历史和消费者 |
+| backups、temp、test_models、hpo_results、Codex复现目录、异常名目录 | 待补证据 | 所有权/恢复价值不清，禁止删除 |
 
-本轮证据来源：`DESIGN.md`、README、`PROJECT_CONTRACTS`、howto、源码/文件头、AST 静态导入图、`rg` 全仓引用、bootstrap/DI、scheduler mixin、UI page factory、CI/Makefile/pre-commit、tests、Git 跟踪/忽略状态、运行资产目录与大小。未执行写盘脚本、训练、回放、重启或删除。
+## 4. 当前架构判断与已确认问题
 
-当前规模：`zservices 405`、`zcore 93`、`zinfra 122`、`share 101`、`zui 111`、`strategies 27`、`backtest 8`、`tests 975` 个 Python 文件；`tools` 为 173 Python + 9 shell + 2 PowerShell = 184 个脚本，另有 1 个索引文档。
+### 4.1 必要复杂度
 
-源码清册 985/985 已唯一分类：保留 628、合并 9、收敛 107、隔离 154、退役候选 80、暂不判断 7；六类互斥且合计 985。“退役候选”只表示值得进入消费者闭包，不表示已经可删。
+账户append-only事件、幂等event ID、epoch/reset archive、T+1执行、canonical replay、RL reward/observation/action、训练血缘、registry/manifest和模型恢复闭包必须保留。简化只能减少重复owner和外围入口，不能削弱这些安全语义。
 
-资产现状：`runtime_data` 230,630 文件/约 24.89 GB（JSON 227,833）；`models` 5,879/约 3.04 GB；`trad_data` 66,090/约 6.86 GB；`cache` 34,893/约 914 MB。runtime/models/reports/results/data_cache/docker_data/cache 不能依赖 Git 回滚；Windows 深路径可能漏扫，闭包必须使用 Docker/Linux 路径或现有 retention 工具。
+### 4.2 历史需求累计造成的过度设计
 
-## 3. 模块关系、数据流与唯一 owner
+- 下载由scheduler request、Facade、WebService、UI business logic、Core多处编排；正式写owner不唯一。
+- UI同时有scheduler request、thread dispatcher、replay Popen、research runner；部分职责重叠。
+- `zcore/domain/session.py`与`zservices/session.py`内容相同。
+- Data Integrity存在share/zinfra双接口、双类型和adapter叠层。
+- legacy strategies被配置、导出、测试互相保活，但不是当前正式selector。
+- registry/facade、visualization、events、UI status/cache含多层注册和测试保活；但registry两侧均有契约、facade、bootstrap或治理测试证据，B4暂不判定删除方向，必须独立完成DI/治理专项。
+- stock-selection history存在双写/fallback读取风险。
+- news异常返回`[]/{}`，可能把数据源失败解释为“无新闻/无风险”。
+- `docs/architecture/PROJECT_CONTRACTS.md`对offline-eval last/history同时写“已退役”和“现行输入”，源码仍有calibration、posterior、promotion、weekly、cloud、训练工具消费者。
+- `runtime_data/readme-runtime.md`仍把paper称为“正式纸面账户评估”并提独立席位账本，与当前统一snapshot口径漂移。
 
-| 事实/能力 | 唯一 owner | 正式消费者 | 研究/只读消费者 | 禁止形成的第二入口 |
+### 4.3 六分类结论
+
+- 保留：正式账户ledger/reducer、scheduler正式入口、current formal计划、canonical selector/backtest/replay、RL/模型血缘与恢复能力。
+- 合并：重复session、Data Integrity双契约等同语义owner；迁完消费者只留一个实现。
+- 收敛：下载、registry/facade、visualization、UI状态层；保留真实能力但减少编排入口和层数。
+- 隔离：研究回放、compare、诊断、`observe_trading_plan_risk`等只读工具；保留价值但禁止正式写盘。
+- 退役候选：第8节B1-B3、B5-B10条件删除包；B4暂不进入退役批准，完成独立DI/治理专项和消费者闭包后再决定是否合并、保留或删除。
+- 暂不判断：历史模型/run、深层runtime、备份、临时复现目录以及研究价值未证明的legacy strategy；证据不足不动。
+
+## 5. 正式账户与UI优先修复
+
+### A1a：snapshot freshness与恢复
+
+- 现状：正式events先原子追加，snapshot后materialize；失败时账本已前进、读板可能旧。snapshot last与history也是两次写盘，存在一新一旧窗口。
+- 方案：复用AccountSnapshotService的事件筛选、排序和hash算法；比较当前epoch、截至目标业务日的有效事件前缀、`source_event_count/source_events_sha256`，不得在health/UI复制算法。
+- 正式执行前校验plan date历史snapshot；不一致先用现有reducer重建并复核，失败则停止成交。
+- 账本内`execution_receipt`保持append-only且不可改写；pending/error只写scheduler task/request receipt。
+- 验收：同日last/history身份一致；旧epoch、未来事件不误判；故障注入后幂等重试可恢复且不重复fill/receipt。
+
+### A1b：人工现金事件
+
+- 当前scheduler只append deposit/withdraw便返回recorded。
+- 按event_time的北京时间业务日立即materialize history与eligible latest；snapshot失败时任务不得completed/recorded。
+- 同request ID重试保持event幂等并最终刷新；捕获snapshot层RuntimeError但不得吞掉。
+
+### A1c：UI持仓、账户连续性和每日成交
+
+- 持仓只读snapshot顶层聚合`shares/sellable_shares/cost_price`；多席股票显示席位集合或拆行，不选`seat_holdings[0]`伪造单owner。
+- 新增每日正式成交读板必须复用现有read model，只读当前epoch内`type=fill && source_scope=official_team_plan`事件，按execution date展示代码、方向、股数、价格、费用、席位和计划来源；不得读取paper。
+- 现有按mtime/总资产判断“计划使用了新账户”的提示只能叫弱提示；如需强证明，应契约先行，让计划metadata携带snapshot epoch/count/hash再比对。
+- 删除或改写基于不存在paper evidence字段的账户异常文案，正式账户页面不得重新混入paper事实。
+
+### A1d：正式费用可复现性
+
+- 计划生成已固化`plan_metadata.cost_model`；执行缺字段时动态读backtest配置会使同一计划不可复现。
+- 正式执行要求model_id、commission、slippage存在且为有限非负值；缺失/非法fail-closed，不从研究或当前全局配置兜底。
+- 上线前盘点所有尚待执行formal final；旧计划缺字段只能重新正式导出或经明确兼容审批，禁止事后补账。
+- 印花税、过户费、最低佣金是否纳入正式模拟成交是独立契约决策，本批不顺手改变，避免回测、现金和RL口径漂移。
+
+## 6. 上下游不变性与专项迁移
+
+| 能力 | 必须保持 | 迁移验收 |
+|---|---|---|
+| 正式计划 | current formal final、T+1、四席预算和计划schema | 同输入计划/订单/hash等价；任何漂移停止 |
+| 回测/回放 | RealDailyBacktestEngine、PIT/T+1、隔离账户根 | 正式路径不可写；同样本结果或可解释差异 |
+| RL/模型 | reward/observation/action/label、registry/current/serving、manifest | 版本/产物/消费者/恢复演练均不变 |
+| 数据下载 | scheduler唯一写；状态查询facade可保留 | download_status DB、raw coverage、WAL/history、global-versioned monthly和receipt一致 |
+| stock-selection | runtime正式SSOT、四trader原子快照 | 双写消费者迁完才删旧根；无fallback静默成功 |
+| offline-eval | 先确定唯一resolver和证据根 | calibration/posterior/promotion/weekly/cloud/训练工具逐项迁完，旧路径引用为0后才清理 |
+| serving snapshots | 当前路径和metadata key保持 | 先修错误“Git恢复”文案并做备份恢复演练；改路径另立模型高风险批次 |
+
+## 7. 按业务收益排序的实施批次
+
+每批遵循：当前worktree基线 -> 正式契约先行 -> 失败反例测试 -> 最小代码变化 -> Docker目标测试 -> 负向搜索 -> 独立审批删除 -> receipt。A1a/A1b/A1c/A1d必须分开，不合成跨层补丁。
+
+1. A1a：账户freshness、历史snapshot和恢复。已完成：正式执行和health复用reducer provenance校验；历史快照陈旧时仅重建派生读板后复核，失败在写账前阻断。
+2. A1b：现金事件即时snapshot。已完成：现金事件仅在同业务日snapshot物化成功后标记recorded，失败保留账本事实并以pending_snapshot重试。
+3. A1c：UI多席持仓与每日正式成交。已完成：持仓读取snapshot顶层聚合并展示多席集合；当日成交只读当前epoch正式fill，不读取paper。
+4. A1d：正式费用fail-closed。已完成：正式执行只认计划内固化的model_id/commission/slippage，缺失或非法在写账前阻断；未改变A股费用模型范围。
+5. A2：offline-eval契约脑裂、runtime账户文档、paper边界和serving恢复文案；只修清楚边界，不先搬路径。
+6. B：按下列“退役包”逐包迁移和删除；每包单独审批。
+7. C：Data Integrity唯一owner、下载编排、stock-selection双写、legacy strategies等能力收敛；一次只迁一个owner。
+8. D：仅在代码消费者清零后单独清理runtime/model/report/cache资产及临时方案。
+
+## 8. 实施后成套退役矩阵
+
+> 评审修订：B4 registry 不再作为已确定的“壳”删除包。`zservices` 的接口/实现/facade 与 `zinfra` 的治理/诊断注册表均有当前契约或测试消费者，必须先做独立 DI/治理专项，确认是否同语义 owner、是否同属 DI 容器，再决定保留、合并或删除。未闭包前不得删除任一侧。
+
+以下是“达到前置条件后整包删除”，不是当前删除授权。
+
+| 退役包 | 保留的真实能力 | 条件删除对象 | 同批必须收口 | 前置与负向验收 |
 |---|---|---|---|---|
-| 市场原始/派生数据 | `trad_data/unified` + `zservices/data` canonical core | selector、MarketEnv、计划、训练 | 回放、诊断 | Web/service/CLI 各自写同一数据 |
-| 正式选股 | scheduler stock selection + registry current | trader plan、训练数据 | ICIR/paired compare | legacy strategy config 另选股 |
-| 正式计划 | scheduler trader-plan export + canonical generator | T+1 execution、UI | replay/offline eval | legacy/default 或研究计划覆盖 formal current |
-| 正式账户 | epoch/events reducer + snapshot service | 计划预算、执行、UI | 只读 replay/诊断 | paper/seat ledger/研究账户反向恢复 |
-| 正式任务 | scheduler + request inbox/history/receipt | UI/CLI 请求 | research runner 领取 canonical job | UI thread/Popen 写正式事实 |
-| 模型 | training runtime + registry/manifest/serving | selector、trader serving | shadow/Optuna/compare | research artifact 自动晋级 current |
-| 评估 | canonical backtest/replay/evaluator | 正式治理证据 | 隔离 compare | 各报告重新计算账户或收益事实 |
+| B1坏CLI | `app.py --web`、Dockerfile明确的Web启动命令、health | `app.py`内`start_cli_mode`、`--cli`分支及其参数/示例 | CLI说明 | `quant_cli/session_manager/start_cli_mode/--cli`零运行引用；Web smoke通过；不得把Dockerfile误列为裸镜像CMD |
+| B2重复session | `zcore/domain/session.py`、TradingContext | `zservices/session.py` | 迁相关type-boundary测试/import | 旧module引用0；核心测试通过 |
+| B3本地event孤岛 | unified queue/event正式能力 | cache_event_manager、data_update_notifier、event_publisher、fingerprint_manager | events导出、专属测试、quality allowlist及断言 | 先证明确无业务事件消费者；旧符号0 |
+| B4 registry边界专项（暂不删除） | zservices正式接口/实现/facade与zinfra治理/诊断注册表均先保留 | 暂无获准删除对象 | DI_GOVERNANCE、PROJECT_CONTRACTS、bootstrap、治理/诊断测试与动态入口证据 | 证明两侧是否同语义owner；逐消费者迁移后再单独审批；未闭包前不得删除任一侧 |
+| B5 UI小孤岛 | 当前页面和scheduler状态读板 | component_registry、page_registry、enhanced_status_cache_manager、optimized_status_service、ui_cache_manager逐小包 | 各自专属测试、DI/status断言、导出 | 每小包活动导航/动态import为0后单独删 |
+| B6 UI下载旧链 | scheduler request和状态查询 | download_entry、task_dispatcher | 专属测试、lazy export、旧下载文档 | 所有活动下载迁scheduler；DB/WAL/history/receipt验收通过 |
+| B7活动但虚假的回测训练页 | canonical backtest、RL和scheduler训练 | page_factory导航/元数据、`render_backtest_training`、`zui/pages/backtest_training/`六个py | 页面治理测试；目录内IO_ALIGNMENT_MATRIX、REFACTORING_SUMMARY、SUPPLEMENTARY_QUALITY_CHECK、TEST_RESULTS | 页面当前在UI导航可达，但`_start_backtest/_start_training`仅提示成功且不调用真实API；迁移/退出后导航与旧模块0 |
+| B8 legacy strategies | 正式selector/evaluator/RL | `strategies.yml`旧实例、`_merge_strategies_yaml`、StrategyConfigManager及经核实旧strategy实现 | 包导出、专属测试、mypy段、文档 | 逐对象确认无研究价值；配置/module/class引用0 |
+| B9 aicommit旧客户端 | aicommit CLI/generator/analyzer/executor | lightweight_gpt_client.py | 仅其专属说明/测试 | 仓内外consumer 0；aicommit集成测试通过 |
+| B10旧工具 | 有独立价值的诊断工具 | baseline_check、check_type_authority、no_strategies_zservices_imports_gate、scan_broken_init_imports、scan_suspect_tests、run_catalog_tests、run_single_test逐个闭包 | README/howto/CI/计划任务、`mypy.ini`对应段落和quality引用 | 不统一假设ruff/pytest可替代；observe_trading_plan_risk改为隔离保留 |
 
-## 4. 全仓覆盖与六分类
+不得误删：`zinfra/registry/service_registry.py`、`zservices/interfaces/i_unified_service_registry.py`、`zservices/services/unified_service_registry.py`、`zservices/facade/service_registry_facade.py`、unified_queue_processor、canonical backtest/RL、paper报告、offline-eval资产、serving_model_snapshots、账户reset archive及任何未完成消费者迁移的对象。
 
-分类含义：**保留**=当前必要；**合并**=同语义重复 owner；**收敛**=保留业务、减少入口/壳；**隔离**=研究能力保留但禁止正式写盘；**退役候选**=不再承担目标业务，已有替代或仅剩接线/配置/测试/治理/历史消费者，完成迁移闭包后可删；**暂不判断**=外部/动态/恢复价值不足。
+## 9. 代码、测试、配置、文档和生成物清理纪律
 
-覆盖状态固定为：**已核对**（清册、主要入口、静态消费者和关键产物已检查）、**抽样核对**（入口/配置/导出/测试/资产各抽样，不能据此删除同目录其他对象）、**待补证据**（动态加载、仓外消费者或恢复价值未闭合）。源码 985 只统计受版本控制或业务源码目录中的 `.py`，不把 `__pycache__`、缓存、日志、模型和临时复现目录混入；tools 184 单独统计，不并入源码六分类。
+评审收紧项：第8节表格是退役候选登记，不是已经闭合的删除证据。每批开始必须生成逐对象消费者闭包，包含动态配置、Docker启动、bootstrap、DI、测试、mypy/ruff、质量白名单、文档和仓外任务；候选登记不能替代证据。B1仅指 `app.py` 中已证伪的坏 CLI 分支，Dockerfile 的实际 Web 启动命令保留并纳入 smoke 验收。B7是当前导航可达但仅弹成功提示、未调用真实回测/RL API的活动误导页面，不得表述为零消费者孤岛。B10收口必须同步 `mypy.ini` 对应段落；`observe_trading_plan_risk.py` 保持独立只读诊断，不以其他脚本替代。
 
-### 顶层目录覆盖矩阵
+每个退役包必须反向列出并同批处理：生产代码、`__init__`导出、DI注册、配置键、UI/CLI/scheduler入口、专属测试、mypy/ruff/quality allowlist、current文档、生成物producer和临时说明。不能只删`.py`留下假入口。
 
-| 顶层范围 | 用途 | 状态 | 证据边界/实施前补证据 | 是否正式业务事实 |
-|---|---|---|---|---|
-| `.github`、`.agents`、`.vscode`、`.streamlit`、`.trae` | CI、AI/编辑器、UI 配置 | 抽样核对 | workflow、部署和仓外入口需逐项闭包 | 否 |
-| `zcore`、`zservices`、`zinfra`、`share` | 核心规则、业务服务、基础设施、契约 | 已核对 | 退役簇仍需动态 DI/仓外命令 | 是/间接 |
-| `zui`、`zapi` | UI、API | 已核对 | 活动部署导航和用户脚本需复核 | 只读/请求入口 |
-| `strategies`、`backtest`、`indicators`、`news` | 选股、回测、指标、可选新闻 | 已核对 | legacy 配置、动态指标发现需补证据 | 选股/研究 |
-| `trad_data`、`config`、`talib` | 数据、配置、技术指标 | 已核对 | 全量资产 owner 与外部导入需补证据 | 数据事实 |
-| `tools` | 运维、研究、回放、检查脚本 | 已核对 | 184 脚本静态清册；人工/计划任务未全闭包 | 否/间接 |
-| `tests`、`docs` | 测试和长期/研究文档 | 已核对 | 候选对象需反向专属测试/文档闭包 | 否 |
-| `models`、`serving_model_snapshots` | 模型与恢复导出 | 抽样核对 | 每个历史 run retention、恢复演练待补 | 模型事实 |
-| `runtime_data`、`reports`、`results` | 正式账户/计划、研究报告、结果 | 抽样核对 | 深路径、未跟踪资产、恢复用途待补 | 部分是 |
-| `cache`、`data_cache`、`docker_data`、`logs` | 缓存、下载中间物、容器数据、日志 | 抽样核对 | 全量 owner、挂载和 retention 待补 | 否/派生 |
-| `backups`、`temp`、`test_models`、`hpo_results` | 备份、临时、测试模型、调参结果 | 待补证据 | 所有权、凭据和可恢复性未闭合，禁止删除 | 否/恢复辅助 |
-| `.git`、`__pycache__`、`.cache`、`.checkpoints`、`.claude`、`.codex`、`.hypothesis`、`.import_linter_cache`、`.moa`、`.mypy_cache`、`.openclaw`、`.pytest_cache`、`.pytest-qc`、`.ruff_cache`、`.stash_patches`、`.benchmarks` | Git、字节码、工具缓存、检查点、外部/临时工作目录 | 待补证据 | 不纳入 985；Git 绝不清理，其他项可能有外部恢复/评审用途，禁止删除 | 否 |
-| `codex-accounting-copy-*`、`codex-acct-repro-*`、`codex-plan-repro-*` | 会话复现/临时工作树 | 待补证据 | 当前存在权限或所有权不确定；只读记录，不擅自清理 | 否 |
-| 名为 `` 的异常目录 | 所有权和来源未知 | 待补证据 | 不纳入源码；必须先解析绝对路径、Git、内容、进程和创建者，禁止按异常名称删除 | 否 |
+删除后必须验证：旧module/path/symbol/config key/current文档引用为0；app/scheduler import smoke；受影响contract/unit/e2e；import-linter；正式路径不可写守卫。代码退役和runtime删除分批。
 
-| 范围 | 覆盖状态 | 分类与证据结论 |
-|---|---|---|
-| 根入口/Docker/bootstrap/config | 主要入口已核对 | 保留 compose 正式入口；收敛坏 `app.py --cli`、裸镜像 CMD、只覆盖旧入口的 seed；未接线 volume/`heavy` 为候选，仓外命令待查 |
-| `zservices` 全部一级子域 | 405/405 文件纳入子域图，重点链核对 | accounting/jobs/trading/training/data/market_env 强保留；旧 registry/facade/validation/visualization/services/adapters 为成簇候选 |
-| `zcore` 全部一级子域 | 93/93 文件纳入子域图，重点链核对 | execution/kernel/market/position sizing 保留；旧 training/mapping/strategy/algorithm 与重复 session 为合并/退役候选 |
-| `zinfra` | 全部一级目录和主要装配核对 | 保留 persistence/DI 正式面；双 Data Integrity、无消费者 event cache 收敛；Web cache 与事实 cache 职责不同，不机械合并 |
-| `share` | 全部一级目录和重点 I/O 核对 | 保留纯 contracts/types；四个 I/O loader 反向依赖 config/zinfra，迁出或参数注入；archive builder 候选 |
-| `zui` | 导航、主要页面/facade/写操作核对 | 保留 read model/facade；TradingPlan 私有 shim 渐迁；旧下载线程链、状态服务、假 backtest/training 动作为候选 |
-| `tools` | 184/184 静态覆盖 | 保留 76、隔离 66、收敛 25、退役候选 8、暂不判断 9；完整清册见第 7 节 |
-| `strategies` | 27/27 纳入正式/legacy 簇 | 保留 stock selector、unified evaluator、registry/RL support；`strategies.yml` 历史实例化簇待动态闭包 |
-| `backtest` | 8/8 纳入入口图 | `RealDailyBacktestEngine` 被统一 evaluator/RL/offline 使用，保留；空 package surface 候选 |
-| `models`/model snapshots | 按资产族/registry/manifest 核对 | 当前模型与恢复闭包保留；旧 retention index 失效；逐 run 暂不判断 |
-| `runtime_data`/reports/results | 按事实族/channel/manifest 核对 | accounting/trader_plans 保留；research/replay 隔离；根级实验目录和旧 sidecar 为候选但不可按日期删 |
-| `trad_data`/data_cache/docker_data/cache | 按数据 owner/挂载/消费者核对 | unified、WAL、task history、训练 cache 保留；stock-selection 双写收敛；旧 backup/io bench 为候选 |
-| `tests` | 相关业务链与 surface guards 核对 | 保护现行不变量的测试保留；仅保护退役 surface 的测试随消费者同批删除 |
-| `docs` | `docs/` 下 109 份 Markdown 的 current/archive/research 入口核对 | 长期契约保留；大段阶段流水与临时 fix 收口，禁止再复制成大型 archive |
-| 本地缓存/备份/复现目录 | 所有权和 Git 状态抽样 | 不属于业务链删除结论；用户数据、深路径和仓外用途暂不判断 |
+生成物只能按`producer + manifest/channel + consumer + 可重建/备份`清理，不按目录名、mtime或“零静态引用”清理。删除前记录绝对路径、size/hash、备份位置、恢复命令和receipt。
 
-## 5. 最小职责簇证据矩阵
+实施中产生的no-write清册、临时JSON、反向patch、Docker日志和无长期消费者的批次receipt在闭环后删除。稳定owner、schema、路径和隔离红线同步到README、`docs/architecture/PROJECT_CONTRACTS.md`或对应howto；未决项只进`docs/tech_debt_governance.md`。本方案不复制到archive，所有批次闭环后安全删除或缩减。
 
-逐文件附录证明清册闭合；下表把 357 个非保留源码对象（985-628；tools 184 另计）映射到 15 个最小职责簇，作为实施判断层。每簇列出 owner/入口、事实路径或契约、消费者与反例；退役候选的逐对象卡见附录 E/F。
+## 10. 风险、停止条件与最终验收
 
-| 职责簇 | 已确认关系与数据口径 | 结论/反例 |
-|---|---|---|
-| 正式账户与执行 | scheduler -> formal execution -> events -> snapshot -> UI；epoch/events 是事实，snapshot 是派生 | 保留 reducer/幂等/reset archive；先修 freshness、UI 和费用门禁，不建事务系统 |
-| 正式计划编排 | scheduler 唯一写入口串联计划、执行、paper feedback、cloud review | 保留入口，步骤委托现有 service；文档不得再称“不执行” |
-| paper/replay/offline eval | formal 只读输入 -> namespaced 研究报告；`write_last/history` 是真实研究参数 | 隔离保留；不得覆盖账户/计划/model current；offline-eval 契约先消除脑裂 |
-| RL/LGBM/selector | data/features -> training/eval -> registry/manifest -> formal consumers | 必要复杂度保留；仅收兼容壳，不能按文件数或关键词删 |
-| 数据下载与就绪 | scheduler、Facade、WebService、UI/Core 多入口可编排/写盘 | 收敛 scheduler 唯一正式写 owner；UI 直写入口退出 |
-| 股票池与历史 | stock pool 正式 owner 可把历史内存/快照 fallback 记成功 | 正式当前构建 fail-closed；历史只供显式 PIT/replay |
-| stock-selection history | cache/runtime 与正式 runtime 双写，LGBM fallback 读取 | 迁完消费者后单 SSOT；不得先删任一路径 |
-| TradingPlan UI | current formal + snapshot read model；页面/private helper 多层耦合 | 渐迁公开 read model；同股多席只读顶层聚合，不在 UI 重算 |
-| 后台任务机制 | scheduler request、UI thread、replay Popen、research runner 并存 | 正式写 scheduler；重研究 runner；只读轻任务才留 thread |
-| Data Integrity/validation | share/zinfra 双接口/双类型和约 400 行 adapter；有注册，resolve 未闭合 | 选现有真实 owner 后合并；不能因“已注册”或“零静态引用”直接删 |
-| registry/facade/services | 多层 registry、generic downloader、stock basic service 主要接线/测试 | 成簇核对动态 DI、export、仓外入口；不新增 shim |
-| legacy strategy/training/mapping/session | 两份 session SHA256 相同；旧链仍有 config/export/test | 迁唯一 owner 后整簇退出；配置可加载是消费者反例 |
-| visualization/notification/events | 部分有正式/研究消费者；18 个外围仅见注册、簇内或测试 | 有消费者者保留/收敛；外围进入删除闭包，不能整目录删 |
-| news/可选数据 | 多处异常返回 `[]/{}`，消费者可能误判为“无新闻/无风险” | 显式 unavailable；可选失败不改变正式裁决，禁止静默正常化 |
-| runtime/model/docs/tools | 产物含正式恢复、研究证据及非 Git 用户资产；契约存在过时描述 | 先 manifest/consumer/备份；184 tools、975 tests、109 docs 均按 owner 随批收口 |
+- 任一批次改变正式资金、成交、计划、训练目标、模型current、路径/schema而未经独立契约批准，立即停止并反向patch。
+- 任一消费者、动态入口、仓外任务或恢复用途不明，该对象降为暂不判断。
+- 不允许用“测试通过”替代业务等价；必须用相同输入对照事实、路径、hash/manifest和UI读板。
+- 正式验收只认Docker app；长研究任务只在scheduler_iofast并由scheduler创建。
+- 全部完成标准：正式账户连续正确；UI现金/持仓/市值/每日成交一致；研究/回放/RL不能写正式根；每个退役包消费者清零且成套删除；长期文档无旧入口；runtime仅清理已备份或可重建资产；本临时方案完成退出。
 
-已确认的设计过度不是“大文件”等价物：重复事实生产、同流程多入口编排、正式/研究契约交叉、注册层无真实消费、UI 假成功、配置/导出保活旧链、双写与静默 fallback 都是历史需求累计形成的结构问题。反之，T+1、账户 reducer/幂等、路径隔离、RL registry/manifest 和恢复闭包是安全所需，不能为追求文件少而删除。
+## 11. 当前结论
 
-## 6. 正式账户缺陷与删除边界
-
-| 缺陷 | 可复现反例/后果 | 最小修复与验收 |
-|---|---|---|
-| events 与 snapshot 发布非原子 | event 已 append+fsync，估值/写 snapshot 失败；UI 仍显示昨天账户 | 复用 event ID 幂等；receipt 标 pending/error；正式入口先 materialize 并校验 freshness |
-| health 可能假绿 | 昨日 snapshot 自洽、今日 event 已新增；检查未比 `source_event_count/hash/date` | 在 snapshot service 增纯 freshness 校验供 health/UI 共用；陈旧必须 fail |
-| 同股多席 UI 低报 | reducer 已聚合，readout 却只取首个 `seat_holdings` | UI 读 position 顶层 shares/sellable/cost；多席测试与 reducer 一致 |
-| 人工出入金显示滞后 | cash event append 成功但未 materialize；任务成功、UI 现金旧 | 同一 scheduler 任务追加后立即调用现有 snapshot service；失败显式 |
-| 正式费用静默回退 | plan 缺 `cost_model` 时转用全局 backtest 配置，成交费用口径漂移 | 正式计划缺失/非法直接失败；不从研究/回测配置兜底 |
-
-当前 no-write 健康结果 `cash=200000,total=200000,positions=0,events=0,warning=account_events_empty` 只证明当前空账户自洽，不能反证上述结构缺陷。账户修复不改 epoch/events/snapshot schema，不补写历史成交，不让 paper 成为恢复源。
-
-本轮“可立即物理删除授权”清单：**空**。附录有 80 个退役候选，但 bootstrap 注册、活动 UI 导航、配置加载、治理/测试引用都是真实迁移面；仓内零引用也可能遗漏动态发现、反射、重导出、Docker/计划任务、人工命令或恢复用途。任一反例未排除，只能保留为候选或暂不判断。
-
-物理删除必须逐簇完成：Git 状态 -> 静态/动态/仓外消费者 -> 替代 owner -> 接线迁移 -> Docker smoke/目标测试 -> 用户单独确认 -> 同批删除实现、专属配置、测试、文档和生成物。代码与 runtime 分批；未跟踪资产先备份和恢复演练。
-
-## 7. `tools` 184/184 分类清册
-
-共同证据：逐个核对文件头/入口、Git、工具间调用、production/UI/scheduler、CI/Makefile/pre-commit、README/docs/tests/mypy 和典型产物。组头给共同业务语义；路径清单即逐脚本审计状态。
-
-**退役候选 8（逐对象卡见附录 F）**：旧基线/治理/pytest 包装；现行替代为 Docker ruff+pytest、import-linter、`run_trading_plan_risk_obs`。外部人工入口未排除，因此卡状态为待补证据，不是安全删除结论。
-
-`checks/{baseline_check,check_type_authority,no_strategies_zservices_imports_gate,observe_trading_plan_risk,scan_broken_init_imports,scan_suspect_tests}.py`; `pytest/testing/{run_catalog_tests,run_single_test}.py`
-
-**暂不判断 9**：低频人工诊断/开发运维/JUnit 辅助，最可能存在仓外消费者。
-
-`dev/{dev_start,prod_start}.sh`; `diagnostics/{check_financial_snapshot_freshness,metadata_and_storage_check,tushare_connection_check}.py`; `git/git_upload_validator.py`; `pytest/parse_junit.py`; `pytest/testing/{analyze_contracts,verify_all_fixes}.sh`
-
-**收敛 25**：兼容壳、治理扫描、helper、同类 request submitter；主入口和消费者未迁完前保留。
-
-`architecture/architecture_report.py`; `architecture/architecture_validator.py`; `checks/complexity_analyzer.py`; `checks/local_import_inventory.py`; `checks/track_debt_code.py`; `diagnostics/compat_migration_top10_report.py`; `diagnostics/compat_shim_surface_report.py`; `diagnostics/compat_surface_inventory.py`; `rl_learning_fields_shadow_report_business_helpers.py`; `rl_manual_compat_registry_helpers.py`; `rl_manual_compat_runtime_helpers.py`; `rl_training_schedule_audit_helpers.py`; `rl_training_schedule_batch_helpers.py`; `run_rl_high_budget_training.py`; `run_rl_manual_compat_training.py`; `stock_selector_quality_repair_flow_helpers.py`; `stock_selector_quality_repair_paired_scope_helpers.py`; `stock_selector_quality_repair_report_input_helpers.py`; `submit_exit_policy_offline_compare_request.py`; `submit_max_position_size_offline_compare_request.py`; `submit_offline_compare_request_common.py`; `submit_phase0_offline_compare_request.py`; `submit_position_sizing_mode_offline_compare_request.py`; `submit_team_gate_long_window_compare_request.py`; `submit_trading_policy_tuning_batch_request.py`
-
-**保留 76**：正式/运维/CI/训练/回放/报告入口或主入口 helper，删除会损失现行能力。
-
-`adopt_stock_selector_lgbm_candidate.py`; `audit_trading_plan_exposure.py`; `backfill_trader_plans.py`; `build_{model_asset_retention_index,sector_moneyflow_feature_research,stock_selection_factor_governance,stock_selection_quality_regime_slice,stock_selection_quality_snapshot,stock_selection_quality_weekly_rollup}.py`; `calibrate_score_return_once.py`; `checks/{accounting_health_check,changed_files_hygiene_gate,check_index_minute_30m_backfill_plan,check_path_conventions,check_position_sizing_auto_once,check_unified_download_dry_run,check_utf8_readonly,fake_metrics_gate,no_pyc_syntax_gate,no_scripts_imports_gate,quality_governance_gate,random_usage_gate,random_usage_report,run_mutation_profile,run_test_profile,run_trading_plan_risk_obs}.py`; `checks/ci_step_timer.sh`; `cleanup_{model_assets,tmp_storage}.py`; `create_backup_v2.py`; `dev/dev.sh`; `dev/rebuild_metadata.py`; `dev/run_d2_action_tuning_stable_explorer_pair.sh`; `export_rl_optuna_batch_algo_overrides.py`; `migrate_stock_selection_snapshots_to_v2.py`; `optuna_research_runtime_helpers.py`; `pytest/test_web_performance.{ps1,sh}`; `pytest/testing/{batch_update_datatype_imports.py,run_pytest.py,verify_imports_in_docker.sh}`; `render_quantstats_report.py`; `replay_{model_gate_v3,sector_resonance_daily_history,weekly_stock_selection_history}.py`; `report_model_versions.py`; `rl_{evaluation_p1_facts,formal_batch_runner}.py`; `run_{candidate_opportunity_boundary,distribution_t_track_adjustment_once,fair25d_local_intent_shadow_attribution,market12_factor_probe,optuna_lgbm_research_once,optuna_research_batch,optuna_research_once,production_aligned_replay,research_iofast_runner,rl_shadow_reset_diagnostic,rl_training_from_schedule,stock_selector_quality_repair,trader_plan_export_once}.py`; `show_{rl_training_batch_summary,rl_training_progress,score_return_calibration,stock_selection_quality_summary,tmp_storage_summary}.py`; `stock_selector_quality_repair_presets.py`; `trad_data_unified_snapshot_{check,refresh}.py`; `trade_gate/offline_compare.py`; `train_stock_selection_lgbm_ranker_ssot_p0.py`; `update_position_sizing_posterior_once.py`; `watchdog/check_and_start_scheduler.ps1`; `write_{d2_action_pair_closure_report,rl_learning_fields_shadow_report,rl_training_handoff}.py`
-
-为避免花括号分组掩盖真实文件名，上行压缩项对应的真实基名逐项为：`build_model_asset_retention_index`; `build_sector_moneyflow_feature_research`; `build_stock_selection_factor_governance`; `build_stock_selection_quality_regime_slice`; `build_stock_selection_quality_snapshot`; `build_stock_selection_quality_weekly_rollup`; `cleanup_model_assets`; `cleanup_tmp_storage`; `replay_model_gate_v3`; `replay_sector_resonance_daily_history`; `replay_weekly_stock_selection_history`; `rl_evaluation_p1_facts`; `rl_formal_batch_runner`; `run_candidate_opportunity_boundary`; `run_distribution_t_track_adjustment_once`; `run_fair25d_local_intent_shadow_attribution`; `run_market12_factor_probe`; `run_optuna_lgbm_research_once`; `run_optuna_research_batch`; `run_optuna_research_once`; `run_production_aligned_replay`; `run_research_iofast_runner`; `run_rl_shadow_reset_diagnostic`; `run_rl_training_from_schedule`; `run_stock_selector_quality_repair`; `run_trader_plan_export_once`; `show_rl_training_batch_summary`; `show_rl_training_progress`; `show_score_return_calibration`; `show_stock_selection_quality_summary`; `show_tmp_storage_summary`; `trad_data_unified_snapshot_check`; `trad_data_unified_snapshot_refresh`; `write_d2_action_pair_closure_report`; `write_rl_learning_fields_shadow_report`; `write_rl_training_handoff`。
-
-**隔离保留 66**：研究、diagnostic、shadow、smoke、审计或只读索引；多数有现行测试/文档/读板消费者，产物只允许进入 test/tmp/research/独立 history/stdout。
-
-`benchmarks/cache_performance.py`; `diagnostics/{analyze_continuation_shadow_held_windows,archive_sector_snapshot_once,audit_formal_daily_execution,backfill_market_breadth_daily_history,backfill_missing_date_snapshots,backfill_unified_metadata_ssot,build_buy_path_compression_trace,build_cloud_review_payload,build_cognitive_asset_manifest,build_context_hub_manifest,build_evaluation_asset_manifest,build_evidence_chain_freshness,build_held_action_formal_candidate_evidence,build_held_action_replay_sandbox,build_held_action_score_report,build_held_quality_for_team_gate_shadow,build_local_intent_shadow_plan_sandbox,build_market_breadth_daily,build_market_env_rootcause_report,build_market_env_shadow_validation,build_market_env_validation,build_profit_path_diagnostics,build_research_account_snapshots,build_rl_attribution,build_rl_plateau_diagnostics,build_s5_sector_breadth_ind_dry_run,build_sector_env_validation,build_selection_score_saturation_diagnostics,build_selector_pair_top10_symbol_diff,build_structure_intent_phase1a_probe,build_structure_intent_research_readout,build_style_fit_shadow_report,build_theme_structure_forward_validation,build_theme_structure_research_readout,build_weekly_s1_s3_readonly_probe,cache_governance_inventory,check_rl_optuna_batch_readiness,cognitive_review_smoke,d1d2_evidence_chain_report,daily_workflow_smoke,date_range_smoke,evaluate_bayes_kelly_sizing_overlay_v0,export_rl_optuna_provisional_overrides,formal_fallback_inventory,gap_analysis_smoke,materialize_cloud_review_result,mirror_context_hub_to_mongo,position_sizing_rootcause_report,query_context_hub_index,query_trad_data_asset_index,raw_snapshot_coverage_audit,read_market_env_shadow_training,read_redis_readout_cache_status,rebuild_trad_data_asset_index,shadow_quality_gate,show_capability_status,show_pandera_alert_summary,show_rl_optuna_batch_progress,trading_plan_cost_sensitivity,trading_policy_tuning_gate_preview,train_held_action_shadow_supervised,train_market_env_shadow_dry_run,unified_metadata_recent_consistency_check,walk_forward_governance_report,weekly_governance_review}.py`
-
-`tools/readme-tools.md` 保留但收敛：长期入口按职责、写盘根、容器、安全级别做轻量索引；具体实验参数留主题 howto，退役证据留本方案/最终 receipt，不长期维护 184 行审计台账。
-
-## 8. 资产、模型和文档治理
-
-- `runtime_data/accounting`、`reports/trader_plans`、`trad_data/unified`、current registry/manifest/artifact、reset archive（仍被 held/calibration/diagnostics 读取）、backtest engine、data-update history/WAL 必须保留。
-- research/replay/Optuna/tmp 是隔离证据，不是正式事实；没有 manifest/consumer/retention 闭包不得清理。
-- 现存 `model_asset_retention_index_last.json` 生成于 2026-05-03，仅覆盖旧 8 族；现行代码约覆盖 14 族。旧索引的 220 个 candidate 全部失效，实施前只复用现有 builder 在 Docker no-write 重建，禁止另造清理器。
-- `serving_model_snapshots` 代码称 Git export/recovery root，但 `git ls-files` 当前为空；`.gitignore` 的反忽略规则没有形成真实 Git 恢复能力。必须选择并验证“Git 跟踪”或明确改称“备份恢复导出”，不能继续名实不符。
-- `runtime_data/readme-runtime.md` 仍写独立席位账本和“正式纸面账户评估”，与现行账户契约漂移；实施批次必须同步修正。
-- `PROJECT_CONTRACTS.md` 顶部称 `trading_plan_offline_eval_last/history` 已物理退役，但 calibration、posterior、promotion、weekly review、briefing、cloud review 等源码仍读取这些路径；这是契约与运行消费者脑裂，不能清资产。批次 A 先确定其当前是正式治理证据还是 legacy 兼容输入，再选择恢复真实契约或迁完消费者后退役。
-- `PROJECT_CONTRACTS.md` 和 `tools/readme-tools.md` 混入大量阶段参数/历史流水。长期契约只留稳定职责、路径、schema、消费者和红线；实验数字进实验账本/归档，不复制另一份超长契约。
-
-测试分类按路径规则覆盖 975/975：`contracts/core/e2e/integration` 与账户、scheduler、trading、training、data、正式 UI 行为测试归为保留；`tools/diagnostics/research/shadow/replay` 对应测试归为隔离保留；fixture/helper/import-boundary 归为保留或随 owner 收敛；download entry、visualization、registry facade、旧 strategy/training/mapping 等仅保护候选 surface 的测试归为“随候选同批复核”，不能先删测试制造无消费者假象。每个实施批次必须由被删生产路径反向列出全部测试，而不是维护第二份 975 行台账。
-
-文档分类按路径覆盖 109/109：README、architecture current、howto、quality、flows 为当前入口，保留并收敛；`archive` 为历史隔离；`research`/RFC 为研究或待决策证据；`tech_debt` 只保留唯一 backlog 和稳定治理入口。归档/研究文件中仍自称“当前/正式/SSOT”的 36 份不能仅靠目录名视为无误导，实施时必须去 current 入口引用或加历史状态；不把 `fix-jianhua.md` 再复制进 archive。
-
-## 9. 对正式账户、回测/回放和 RL 的影响
-
-- 账户：方案不改 epoch/events/snapshot schema、资金、订单或仓位；任何账户行为修改必须另起 capital high-risk 批次。账户 reset archive 继续保留备份能力。
-- 回测/回放：保留 RealDailyBacktestEngine、canonical replay dispatcher、路径拒绝和隔离账户根；只收敛重复 runner/read logic，不能把研究 Popen 迁成第二 scheduler。
-- RL/模型：不改 reward/observation/action/label、训练窗口、晋级门禁、registry current 或 serving；只收兼容壳、动态 context 和无消费者外围。恢复快照先修契约真实性。
-- 数据：不改 `trad_data/unified` schema/路径；下载收敛保持 scheduler 唯一写 owner。stock-selection 双写迁移必须先证明所有 Docker 只读挂载消费者已切换。
-- UI：交易计划页继续只读 current formal 和正式 snapshot；假动作/旧入口退役不能改变正式账户事实或 scheduler request。
-
-## 10. 分阶段实施方案
-
-### 批次 A：用户可见正确性与恢复真实性
-
-- 目标 A1（账户，独立 capital high-risk）：用现有 snapshot service 修复 event 后刷新失败窗口、freshness 假绿、人工出入金不刷新、多席 UI 低报和正式 cost model 回退；不改 schema、不补写成交、不新增 reducer。每项先做失败注入/反例测试，再改生产代码。
-- 账户验收：events 新增后 snapshot 的 event count/hash/date 必须一致；刷新失败 receipt 显式 pending/error 且幂等重试恢复；cash event 成功即刷新；多席 UI 等于顶层聚合；正式 cost model 缺失/非法 fail-closed；Docker accounting replay、scheduler、UI、E2E 目标测试通过。
-- 目标 A2（非账户，分开提交）：下线假成功/坏 CLI；明确 replay 写盘作用域；修 runtime/offline-eval/serving snapshot 契约；股票池当前数据 fail-closed、news unavailable 显式化。不得与 A1 混成大补丁。
-- 停止：任何历史 replay 不一致、event 丢失/重复、正式计划或 registry/current 漂移、研究路径可覆盖正式路径，立即反向补丁并恢复原入口。
-
-### 批次 B：零消费者外围成簇退役
-
-- 顺序：重复 session -> registry facade/services registry -> unused adapters/notification/visualization/validation -> 旧 status/UI download -> 8 个 tools 候选。
-- 每簇先核对 Git、`__init__` export、DI key/resolve、配置反射、UI/CLI、仓外命令和活动进程；先移除接线并 Docker smoke，再删实现、专属测试、allowlist 和旧文档。
-- 输入必须是逐对象证据卡，不接受仅有分组共同证据或静态零引用。卡片至少记录 owner/职责、生产者、全部消费者类别、输入输出与路径/schema、动态入口、替代入口、直接/间接影响、测试、回滚和验收命令；未闭合项标为“暂不判断”，不得进入删除步骤。
-- 禁止：只删实现留假配置，或为兼容再造 shim。仓外用途未确认则维持“候选”。
-- 输出/验收：逐簇生成 no-write consumer closure，代码/配置/测试/文档删除清单和反向 patch；受影响 contract pytest、import-linter、app/scheduler import smoke 全过。出现动态消费者、正式写盘或无法恢复资产即停止并回退接线。
-
-### 批次 C：唯一 owner 收敛
-
-- Data Integrity 双契约、download 编排（含封闭 UI 直接写入口）、TradingPlan public read model、scheduler plan-export 步骤委托、research job routing、legacy strategies、stock-selection history 双写逐项迁移。
-- 一次只迁一个 owner；旧入口只做有删除窗口的薄委托。路径/schema/receipt/manifest 不变，行为对照必须等价。
-- 禁止一次跨层重构 scheduler/trading/RL，也不新增 artifact index；先复用现有 resolver/manifest/read model。
-- 输入/输出/验收：输入为旧/新 owner 的逐对象证据卡和同一数据样本；输出为唯一 owner、已清零旧消费者和限期删除委托。Docker 对照必须证明业务结果、路径、schema、receipt/manifest 等价；任何正式账户、计划、训练/回放结果无解释漂移即停止并反向迁回。
-
-### 批次 D：运行资产清理与文档退出
-
-- 代码退役与 runtime 清理分批审批。runtime/model/report/cache 候选先生成 current manifest/retention index、备份、consumer closure、dry-run 和删除 receipt；深路径用 Docker/Linux 工具。
-- 只清理已证明可重建或有备份且无消费者对象；不按年龄、名称、空目录或 Windows `rg` 无命中删除。
-- 同步 README/PROJECT_CONTRACTS/专题 howto/工具索引；仅保护旧 surface 的测试随对象删除。
-- 输入/输出/验收：输入为 current manifest/retention index、逐路径 owner/consumer closure、备份与恢复演练；输出为删除 receipt 和精简后的 current 文档。hash/size 对不上、备份不可恢复、消费者未清零或 Docker 深路径清册不完整时停止，不删除任何资产。
-
-## 11. 验证、回滚和完成标准
-
-正式验收只认 Docker。每批最小组合：`ruff`/mypy（受影响面）、contract/formal pytest、import-linter、app/scheduler import smoke；涉及账户加 accounting replay health，涉及模型加 registry/manifest/recovery hash，涉及研究加正式路径不可写守卫。不得用全仓单一 gate 替代目标测试。
-
-回滚：Git 跟踪代码/文档用现有备份或反向 patch；不得假设未跟踪资产可由 Git 恢复。资产批次必须在删除前记录绝对目标、hash/size、备份位置、consumer closure 和恢复命令。
-
-每批完成条件：唯一 owner 明确、旧入口消费者清零、行为/路径/schema 不变或经独立契约批准、Docker 验证通过、文档/测试同步、无孤立配置/生成物、回滚可执行。
-
-全方案完成条件：所有批准批次完成；未决项仅迁入唯一 `docs/tech_debt_governance.md` backlog；current 文档不再引用临时方案或退役入口；`fix-jianhua.md` 不复制为大型 archive，稳定信息迁入正式文档后优先安全删除。若只实施部分批次，则本文件保留到最后一个批准批次闭环。
-
-## 12. 最终判断
-
-- 已由证据支持：项目存在历史需求累计造成的重复 owner、注册无消费、名义功能未接线、UI 假动作、静默空结果、双写和文档漂移；不是“只有大文件复杂”。
-- 覆盖诚实性：已完成全源码/工具清册和重点链关系审计，未完成 985 个文件逐一的动态与仓外消费者证明；后者只对拟变更对象按批次补齐，避免制造一份无人维护的永久审计数据库。
-- 不应简化：账户 reducer/幂等/reset archive、scheduler 单消费者协议、execution/T+1、canonical replay、RL/LGBM 契约与 registry/manifest、模型恢复闭包。
-- 尚未验证：所有仓外人工入口、动态插件/反射、每个历史 run 资产的 retention，以及 `tushare.xlsx` 所有权。它们均保留“暂不判断”。
-- 长期最优路线：先消除误导和无消费者外围，再迁唯一 owner，最后清资产；不新增第二主链、不用 fallback 掩盖错误、不为缩短文件进行大重写。
-
-## 附录 A：`zcore`/`zservices` 逐文件分类
-**保留（325）**：正式账户 reducer/reset、scheduler request/runner、正式数据 core、MarketEnv、交易计划/执行、LGBM/RL serving-training 及其契约/manifest 有 production、UI、scheduler、backtest 或 tool 消费；删除会破坏资金/仓位/正式裁决或训练恢复。“保留”不等于结构无需优化，只表示本轮无逐文件证据支持迁移或删除。
-`zcore/__init__.py`; `zcore/domain/__init__.py`; `zcore/error_response.py`; `zcore/evaluation/__init__.py`; `zcore/evaluation/enhanced_reward_mechanism.py`; `zcore/evaluation/feedback_analyzer.py`; `zcore/evaluation/fitness_policy.py`; `zcore/evaluation/model_comparator.py`; `zcore/evaluation/reward_factory.py`; `zcore/evaluation/reward_functions.py`; `zcore/evaluation/reward_registry.py`; `zcore/evaluation/rl_environment_factory.py`; `zcore/evaluation/rl_feature_extractors.py`; `zcore/evaluation/rl_model_manager.py`; `zcore/evaluation/ssot_evaluator.py`; `zcore/execution/__init__.py`; `zcore/execution/i_execution.py`; `zcore/execution/i_fee_model.py`; `zcore/execution/i_order.py`; `zcore/execution/i_portfolio.py`; `zcore/execution/i_reconciler.py`; `zcore/execution/i_slippage_model.py`; `zcore/execution/i_trade.py`; `zcore/execution/paper_trading.py`; `zcore/execution/realistic_fee_model.py`; `zcore/execution/realistic_slippage_model.py`; `zcore/execution/simple_reconciler.py`; `zcore/indicators/__init__.py`; `zcore/indicators/cached_indicator_calculator.py`; `zcore/indicators/indicator_provider.py`; `zcore/indicators/technical_indicator_calculator.py`; `zcore/indicators/technical_indicators.py`; `zcore/interfaces/__init__.py`; `zcore/interfaces/i_strategy_service.py`; `zcore/kernel/__init__.py`; `zcore/kernel/auto_validation.py`; `zcore/kernel/constants.py`; `zcore/kernel/contracts_validation/__init__.py`; `zcore/kernel/contracts_validation/business_rule_validator.py`; `zcore/kernel/contracts_validation/constraint_validator.py`; `zcore/kernel/contracts_validation/field_validators.py`; `zcore/kernel/contracts.py`; `zcore/kernel/interfaces/__init__.py`; `zcore/kernel/interfaces/indicator_calculator.py`; `zcore/kernel/interfaces/technical_indicators.py`; `zcore/kernel/performance_config.py`; `zcore/kernel/validation_decorators.py`; `zcore/market_env/feature_engineering.py`; `zcore/market_env/ml_models.py`; `zcore/market_state/__init__.py`; `zcore/market_state/state_provider.py`; `zcore/position_sizing/bayes_posterior.py`; `zcore/position_sizing/sizer_engines.py`; `zcore/rules/__init__.py`; `zcore/rules/governance/__init__.py`; `zcore/rules/governance/canary_policy.py`; `zcore/rules/governance/interfaces/__init__.py`; `zcore/rules/governance/interfaces/i_service_orchestrator.py`; `zcore/rules/governance/service_base.py`; `zcore/rules/governance/version_control.py`; `zcore/rules/stop_loss.py`; `zcore/signal_to_order.py`; `zcore/utils/__init__.py`; `zcore/utils/date_utils.py`; `zcore/utils/random_utils.py`; `zcore/utils/trace_utils.py`; `zservices/__init__.py`; `zservices/accounting/__init__.py`; `zservices/accounting/account_ledger.py`; `zservices/accounting/account_snapshot_service.py`; `zservices/accounting/trading_account_reset_service.py`; `zservices/adapters/__init__.py`; `zservices/adapters/catalog_service_impl.py`; `zservices/bootstrap/__init__.py`; `zservices/bootstrap/service_registration.py`; `zservices/data/__init__.py`; `zservices/data/accurate_coverage_analyzer.py`; `zservices/data/core/__init__.py`; `zservices/data/core/download_types.py`; `zservices/data/core/gap_detector.py`; `zservices/data/core/metadata_manager.py`; `zservices/data/core/unified_download_core.py`; `zservices/data/core/unified_storage_layout.py`; `zservices/data/data_baseline_service.py`; `zservices/data/data_type_specific_handler.py`; `zservices/data/download_status_manager.py`; `zservices/data/error_status_handler.py`; `zservices/data/extensions/__init__.py`; `zservices/data/extensions/async_download.py`; `zservices/data/extensions/breakpoint_resume.py`; `zservices/data/extensions/progress_tracking.py`; `zservices/data/extensions/task_management.py`; `zservices/data/extensions/tushare_download_handler.py`; `zservices/data/gap_analysis_service.py`; `zservices/data/gap_analysis/__init__.py`; `zservices/data/gap_analysis/audit.py`; `zservices/data/gap_analysis/defaults.py`; `zservices/data/gap_analysis/mixins/api_mixin.py`; `zservices/data/gap_analysis/mixins/cache_mixin.py`; `zservices/data/gap_analysis/mixins/detection_mixin.py`; `zservices/data/gap_analysis/mixins/gate_mixin.py`; `zservices/data/gap_analysis/mixins/init_config_mixin.py`; `zservices/data/gap_analysis/mixins/mapping_mixin.py`; `zservices/data/gap_analysis/service.py`; `zservices/data/gap_analysis/types.py`; `zservices/data/market_data_loader.py`; `zservices/data/stock_behavior_runtime.py`; `zservices/data/trad_data_asset_index/__init__.py`; `zservices/data/trad_data_asset_index/index_service.py`; `zservices/data/trad_data_snapshot_runtime.py`; `zservices/data/unified_data_downloader_factory.py`; `zservices/data/unified_data_status_service.py`; `zservices/data/unified_symbol_service.py`; `zservices/events/__init__.py`; `zservices/events/event_queue.py`; `zservices/events/event_types.py`; `zservices/events/events.py`; `zservices/events/unified_queue_processor.py`; `zservices/governance/__init__.py`; `zservices/governance/adapters/data_operation_service_adapter.py`; `zservices/governance/adapters/data_orchestrator_adapter.py`; `zservices/governance/adapters/unified_data_downloader_adapter.py`; `zservices/governance/alerting/__init__.py`; `zservices/governance/alerting/alert_ssot.py`; `zservices/governance/evolution_monitor_service.py`; `zservices/governance/health_monitor.py`; `zservices/governance/interfaces/__init__.py`; `zservices/governance/interfaces/i_service_orchestrator.py`; `zservices/governance/manual_review_ack_service.py`; `zservices/governance/manual_review_item_ids.py`; `zservices/governance/service_factory.py`; `zservices/governance/service_orchestrator_heavy_mixin.py`; `zservices/governance/service_orchestrator_types.py`; `zservices/governance/service_orchestrator.py`; `zservices/governance/version_control.py`; `zservices/interfaces/__init__.py`; `zservices/jobs/__init__.py`; `zservices/jobs/data_update_scheduler/__init__.py`; `zservices/jobs/data_update_scheduler/__main__.py`; `zservices/jobs/data_update_scheduler/context_utils.py`; `zservices/jobs/data_update_scheduler/defaults.py`; `zservices/jobs/data_update_scheduler/runner.py`; `zservices/jobs/data_update_scheduler/scheduler_config.py`; `zservices/jobs/data_update_scheduler/scheduler_core_mixin.py`; `zservices/jobs/data_update_scheduler/scheduler_d1d2_evidence_check.py`; `zservices/jobs/data_update_scheduler/scheduler_handlers_mixin.py`; `zservices/jobs/data_update_scheduler/scheduler_io_mixin.py`; `zservices/jobs/data_update_scheduler/scheduler_selection_mixin.py`; `zservices/jobs/data_update_scheduler/scheduler_settings_service.py`; `zservices/jobs/data_update_scheduler/scheduler_stock_selection.py`; `zservices/jobs/data_update_scheduler/scheduler_task_registry.py`; `zservices/jobs/data_update_scheduler/scheduler_task_state_service.py`; `zservices/jobs/data_update_scheduler/scheduler_trader_plan_export.py`; `zservices/jobs/data_update_scheduler/scheduler_trading_account_cash_event.py`; `zservices/jobs/data_update_scheduler/scheduler_trading_account_reset.py`; `zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/__init__.py`; `zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_candidate_generation_governance.py`; `zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_cognitive.py`; `zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_exit_policy_offline_compare.py`; `zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_fundamental_analysis.py`; `zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_lgbm_weekly_training.py`; `zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_market_env_training.py`; `zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_max_position_size_offline_compare.py`; `zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_phase0_offline_compare.py`; `zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_position_sizing_mode_offline_compare.py`; `zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_rl_training.py`; `zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_stock_pool_update.py`; `zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_team_gate_long_window_compare.py`; `zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_trade_gate_offline_compare.py`; `zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_trading_plan_offline_eval.py`; `zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_trading_policy_tuning_batch.py`; `zservices/jobs/data_update_scheduler/scheduler_training_mixin.py`; `zservices/jobs/data_update_scheduler/scheduler_workflow_factory.py`; `zservices/jobs/data_update_scheduler/scheduler.py`; `zservices/jobs/data_update_scheduler/snapshot_utils.py`; `zservices/jobs/data_update_scheduler/state_store.py`; `zservices/jobs/data_update_scheduler/task_defs.py`; `zservices/jobs/data_update_scheduler/task_request_inbox.py`; `zservices/jobs/task_queue_manager.py`; `zservices/jobs/unified_data_download_job.py`; `zservices/market_env/daily_facts_runtime.py`; `zservices/market_env/data_adapters.py`; `zservices/market_env/market_breadth_service.py`; `zservices/market_env/market_env_judge_service_heavy_mixin.py`; `zservices/market_env/market_env_judge_service.py`; `zservices/market_env/market_index_risk_facts_service.py`; `zservices/market_env/model_feature_contract.py`; `zservices/market_env/model_management.py`; `zservices/market_env/regime_similarity_service.py`; `zservices/market_env/sector_env_training_runtime.py`; `zservices/market_env/training_runtime.py`; `zservices/monitoring/__init__.py`; `zservices/monitoring/data_status_checker.py`; `zservices/monitoring/performance/__init__.py`; `zservices/monitoring/performance/performance_utils.py`; `zservices/preflight/d1_observation_preflight_service.py`; `zservices/preflight/d1d2_evidence_chain_service.py`; `zservices/preflight/data_readiness_service.py`; `zservices/preflight/distribution_t_track_plan_adjustment_service.py`; `zservices/preflight/held_action_formal_candidate_evidence_service.py`; `zservices/preflight/held_action_score_report_service.py`; `zservices/preflight/paper_trading_feedback_service.py`; `zservices/preflight/raw_snapshot_coverage_audit_service.py`; `zservices/preflight/scheduler_preflight_guard/__init__.py`; `zservices/preflight/scheduler_preflight_guard/index_service.py`; `zservices/preflight/trading_plan_briefing_helpers.py`; `zservices/preflight/trading_plan_briefing_service.py`; `zservices/providers/cyq_feature_provider.py`; `zservices/providers/distribution_risk_feature_provider.py`; `zservices/providers/stock_behavior_provider.py`; `zservices/sector/__init__.py`; `zservices/sector/sector_feature_provider.py`; `zservices/sector/sector_resonance_daily_service.py`; `zservices/sector/sector_validation_service.py`; `zservices/services/__init__.py`; `zservices/services/background_service_manager.py`; `zservices/trading/__init__.py`; `zservices/trading/calendar_service.py`; `zservices/trading/candidate_generation_config/__init__.py`; `zservices/trading/candidate_generation_config/index_service.py`; `zservices/trading/candidate_generation_governance_service.py`; `zservices/trading/candidate_generation_service.py`; `zservices/trading/contracts/__init__.py`; `zservices/trading/contracts/trading_plan_contracts.py`; `zservices/trading/formal_daily_execution_service.py`; `zservices/trading/lgbm_ranker_runtime_adapters.py`; `zservices/trading/market_env_behavior_gate.py`; `zservices/trading/named_seat_order_execution.py`; `zservices/trading/offline_eval_history_source_policy.py`; `zservices/trading/position_sizing_mode_governance_contract.py`; `zservices/trading/position_sizing_mode_policy_service.py`; `zservices/trading/position_sizing_posterior_service.py`; `zservices/trading/signal_generation_service.py`; `zservices/trading/stock_selection_service.py`; `zservices/trading/stock_selector_auto_promotion_service.py`; `zservices/trading/stock_selector_config_registry.py`; `zservices/trading/team_account_exposure_service.py`; `zservices/trading/team_gate_long_window_compare_service.py`; `zservices/trading/team_gate_long_window_compare_summary/__init__.py`; `zservices/trading/team_gate_long_window_compare_summary/index_service.py`; `zservices/trading/team_seat_budget_snapshot_service.py`; `zservices/trading/trade_gate_service.py`; `zservices/trading/trader_universe_policy.py`; `zservices/trading/trading_plan_backfill_service.py`; `zservices/trading/trading_plan_generation_runtime.py`; `zservices/trading/trading_plan_generation_service_modules/__init__.py`; `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_arbitration_weights.py`; `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_auto_exclusions.py`; `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_effective_limits.py`; `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_exit_policy.py`; `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate_plan_inputs.py`; `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py`; `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_held_action_helpers.py`; `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_inverse_vol_governance.py`; `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_market_env.py`; `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_order_builder.py`; `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_portfolio_snapshot.py`; `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_position_sizing.py`; `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_rebalance_scheduler.py`; `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_team_diagnostics.py`; `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_team_signals_verify.py`; `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_team_signals.py`; `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_evidence_snapshot.py`; `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py`; `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_signals_snapshot.py`; `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_volatility_evidence.py`; `zservices/trading/trading_plan_generation_service.py`; `zservices/trading/trading_plan_generation_shared.py`; `zservices/trading/trading_policy_service.py`; `zservices/trading/universe_resolver.py`; `zservices/training/__init__.py`; `zservices/training/lgbm_training_runtime_output_helpers.py`; `zservices/training/lgbm_training_runtime_ranker_config.py`; `zservices/training/lgbm_training_runtime_shared_dataset_helpers.py`; `zservices/training/lgbm_training_runtime.py`; `zservices/training/news_feature_provider_impl.py`; `zservices/training/rl_serving_runtime_observation.py`; `zservices/training/rl_serving_runtime.py`; `zservices/training/rl_training_runtime_broad_attach_helpers.py`; `zservices/training/rl_training_runtime_data.py`; `zservices/training/rl_training_runtime_diagnostics_helpers.py`; `zservices/training/rl_training_runtime_env.py`; `zservices/training/rl_training_runtime_eval_diagnostics.py`; `zservices/training/rl_training_runtime_eval_flow_helpers.py`; `zservices/training/rl_training_runtime_eval.py`; `zservices/training/rl_training_runtime_feature_runtime_helpers.py`; `zservices/training/rl_training_runtime_finalization.py`; `zservices/training/rl_training_runtime_finalize_helpers.py`; `zservices/training/rl_training_runtime_fine_attach_helpers.py`; `zservices/training/rl_training_runtime_helpers.py`; `zservices/training/rl_training_runtime_incumbent_runtime_helpers.py`; `zservices/training/rl_training_runtime_incumbent.py`; `zservices/training/rl_training_runtime_market_env.py`; `zservices/training/rl_training_runtime_metadata.py`; `zservices/training/rl_training_runtime_observation_helpers.py`; `zservices/training/rl_training_runtime_observation.py`; `zservices/training/rl_training_runtime_progress.py`; `zservices/training/rl_training_runtime_promotion.py`; `zservices/training/rl_training_runtime_registry.py`; `zservices/training/rl_training_runtime_reset_helpers.py`; `zservices/training/rl_training_runtime_risk_helpers.py`; `zservices/training/rl_training_runtime_risk_pressure_helpers.py`; `zservices/training/rl_training_runtime_run_context_helpers.py`; `zservices/training/rl_training_runtime_schedule.py`; `zservices/training/rl_training_runtime_seat_env_support.py`; `zservices/training/rl_training_runtime_seat_env.py`; `zservices/training/rl_training_runtime_selection_helpers.py`; `zservices/training/rl_training_runtime_state_helpers.py`; `zservices/training/rl_training_runtime_step_helpers.py`; `zservices/training/rl_training_runtime_symbol_view_helpers.py`; `zservices/training/rl_training_runtime_tradability_helpers.py`; `zservices/training/rl_training_runtime_training_flow_helpers.py`; `zservices/training/rl_training_runtime_training_setup_helpers.py`; `zservices/training/rl_training_runtime.py`; `zservices/training/serving_model_snapshots.py`; `zservices/training/stock_selection_factor_governance_service.py`; `zservices/training/stock_selection_lgbm_ranker_ssot_dataset_service_scan_helpers.py`; `zservices/training/stock_selection_lgbm_ranker_ssot_dataset_service.py`; `zservices/training/stock_selection_quality_regime_slice_service.py`; `zservices/training/stock_selection_quality_service.py`; `zservices/training/stock_selection_quality_weekly_rollup_service.py`; `zservices/training/style_fit_shadow_training_service.py`; `zservices/training/training_activity_runtime.py`; `zservices/utils/__init__.py`; `zservices/utils/ai_assistant.py`
-
-**合并（2）**：两文件 SHA256 相同、职责重复；先选唯一 owner、迁移 import，并验证仓外入口后再删副本。
-`zcore/domain/session.py`; `zservices/session.py`
-**收敛（32）**：旧 core training/mapping/strategy 多由测试/export 消费，正式 owner 已在 `zservices`/`strategies`；DataIntegrity/MarketData/ValidationCache 多为注册无 resolve；下载存在 Web/Facade/Service/Core 多编排。保留业务与稳定入口，迁唯一 owner 后删壳，不新增第三套契约。
-`zcore/mapping/__init__.py`; `zcore/mapping/config_manager.py`; `zcore/mapping/data_field_mapper.py`; `zcore/mapping/exceptions.py`; `zcore/mapping/market_state_mapper.py`; `zcore/mapping/threshold_mapper.py`; `zcore/mapping/unified_mapper.py`; `zcore/strategy/__init__.py`; `zcore/strategy/interfaces.py`; `zcore/strategy/models.py`; `zcore/training/__init__.py`; `zcore/training/reward_mechanism.py`; `zcore/training/training_coordinator.py`; `zcore/training/training_evaluator.py`; `zservices/adapters/data_integrity_service_impl.py`; `zservices/adapters/market_data_provider_impl.py`; `zservices/adapters/validation_cache_manager_impl.py`; `zservices/bootstrap/training_contract_registration.py`; `zservices/data/data_download_web_service_helpers.py`; `zservices/data/data_download_web_service.py`; `zservices/data/data_operation_service_orchestration_mixin.py`; `zservices/data/data_operation_service.py`; `zservices/data/download_facade.py`; `zservices/data/unified_download_service.py`; `zservices/interfaces/i_data_orchestrator.py`; `zservices/notification_service.py`; `zservices/settings.py`; `zservices/utils/strategy_config_manager.py`; `zservices/validation/__init__.py`; `zservices/validation/data_validation_service_impl.py`; `zservices/validation/validation_service_factory.py`; `zservices/validation/validation_service.py`
-**隔离（115）**：research、offline compare、replay、shadow、validation、readout 有研究/诊断消费者；只能只读正式事实或写隔离根，禁止写正式 plan/account/current/serving/latest。它们不是删除候选，删除前须另行闭合研究消费者与保留价值。
-`zcore/algorithms/__init__.py`; `zcore/algorithms/adaptive_mutation_strategy.py`; `zcore/algorithms/constraint_handler.py`; `zcore/algorithms/performance/__init__.py`; `zcore/algorithms/performance/performance_analyzer.py`; `zcore/algorithms/performance/performance_utils.py`; `zcore/algorithms/strategies/__init__.py`; `zcore/algorithms/strategies/base_strategy.py`; `zcore/introspection/__init__.py`; `zcore/introspection/system_introspector.py`; `zservices/jobs/data_update_scheduler/research_iofast_runner.py`; `zservices/market_env/market_env_rootcause_report_service.py`; `zservices/market_env/validation_archived_low_volatility_reviews.py`; `zservices/market_env/validation_report_low_volatility.py`; `zservices/market_env/validation_report_market_env_core.py`; `zservices/market_env/validation_report_multi_index_axis_boundary_helpers.py`; `zservices/market_env/validation_report_multi_index_axis_consensus_helpers.py`; `zservices/market_env/validation_report_multi_index_axis_contract_helpers.py`; `zservices/market_env/validation_report_multi_index_axis_location_helpers.py`; `zservices/market_env/validation_report_multi_index_axis_review_helpers.py`; `zservices/market_env/validation_report_multi_index_axis.py`; `zservices/market_env/validation_report_probability_boundary_helpers.py`; `zservices/market_env/validation_report_probability_confidence_migration_helpers.py`; `zservices/market_env/validation_report_probability_confidence_review_helpers.py`; `zservices/market_env/validation_report_probability_confidence.py`; `zservices/market_env/validation_report_semantic.py`; `zservices/market_env/validation_report_service.py`; `zservices/market_env/validation_report_utils.py`; `zservices/preflight/__init__.py`; `zservices/preflight/asset_manifest/__init__.py`; `zservices/preflight/asset_manifest/index_service.py`; `zservices/preflight/cache_governance_inventory_service.py`; `zservices/preflight/candidate_opportunity_boundary_service.py`; `zservices/preflight/cloud_review_payload_service.py`; `zservices/preflight/cognitive_asset_manifest_service.py`; `zservices/preflight/context_hub_manifest_service.py`; `zservices/preflight/context_hub_mongo/__init__.py`; `zservices/preflight/context_hub_mongo/index_service.py`; `zservices/preflight/coverage_readiness/__init__.py`; `zservices/preflight/coverage_readiness/index_service.py`; `zservices/preflight/distribution_phase5_gate_review_service.py`; `zservices/preflight/distribution_risk_daily_snapshot_service.py`; `zservices/preflight/distribution_risk_fact_service.py`; `zservices/preflight/distribution_risk_shared_loader.py`; `zservices/preflight/distribution_t_track_backfill_service.py`; `zservices/preflight/distribution_t_track_formal_pre_review_service.py`; `zservices/preflight/distribution_t_track_long_window_eval_service.py`; `zservices/preflight/evaluation_asset_manifest_service.py`; `zservices/preflight/evidence_chain_freshness_service.py`; `zservices/preflight/formal_evidence_summary_core_compacts.py`; `zservices/preflight/formal_evidence_summary_held_action.py`; `zservices/preflight/formal_evidence_summary_payload.py`; `zservices/preflight/formal_evidence_summary_profit.py`; `zservices/preflight/formal_evidence_summary_service.py`; `zservices/preflight/formal_evidence_summary_team_gate.py`; `zservices/preflight/formal_evidence_summary_utils.py`; `zservices/preflight/formal_fallback_inventory_service.py`; `zservices/preflight/governance_inventory/__init__.py`; `zservices/preflight/governance_inventory/index_service.py`; `zservices/preflight/held_quality_for_team_gate_shadow_service.py`; `zservices/preflight/import_surface_audit_service.py`; `zservices/preflight/invisible_mainline_scan_service.py`; `zservices/preflight/local_data_coverage_service.py`; `zservices/preflight/offline_eval_compare/__init__.py`; `zservices/preflight/offline_eval_compare/index_service.py`; `zservices/preflight/profit_path_diagnostics_result_builders.py`; `zservices/preflight/profit_path_diagnostics_service.py`; `zservices/preflight/readout/__init__.py`; `zservices/preflight/readout/index_service.py`; `zservices/preflight/redis_readout_cache_service.py`; `zservices/preflight/research_replay_sandbox/__init__.py`; `zservices/preflight/research_replay_sandbox/index_service.py`; `zservices/preflight/review_case_pack_service.py`; `zservices/preflight/review_memory_service.py`; `zservices/preflight/rl_attribution_service.py`; `zservices/preflight/stable_env_shadow_summary.py`; `zservices/preflight/strategy_quality_service.py`; `zservices/preflight/structure_intent_phase1a_probe_service.py`; `zservices/preflight/structure_intent_research_readout_service.py`; `zservices/preflight/style_fit_shadow_report_service.py`; `zservices/preflight/theme_structure_forward_validation_service.py`; `zservices/preflight/theme_structure_research_readout_service.py`; `zservices/preflight/weekly_governance_review_service.py`; `zservices/preflight/weekly_s1_s3_readonly_probe_service.py`; `zservices/review/__init__.py`; `zservices/review/buy_path_compression_trace_service.py`; `zservices/review/cloud_review_auto_service.py`; `zservices/review/cloud_review_provider_config_service.py`; `zservices/review/cloud_review_reasoning_service.py`; `zservices/trading/exit_policy_offline_compare_service.py`; `zservices/trading/held_action_replay_sandbox_service.py`; `zservices/trading/max_position_size_offline_compare_service.py`; `zservices/trading/paper_auto_evolution_service.py`; `zservices/trading/paper_risk_management_promotion_service.py`; `zservices/trading/phase0_offline_compare_service.py`; `zservices/trading/position_sizing_mode_offline_compare_service.py`; `zservices/trading/production_aligned_replay_account_timeline.py`; `zservices/trading/production_aligned_replay_service.py`; `zservices/trading/promotion_evidence_readout_helpers.py`; `zservices/trading/promotion_evidence_service.py`; `zservices/trading/replay/__init__.py`; `zservices/trading/replay/index_service.py`; `zservices/trading/score_return_calibration_service.py`; `zservices/trading/trade_gate_offline_compare_service.py`; `zservices/trading/trading_plan_offline_evaluation_service_modules/__init__.py`; `zservices/trading/trading_plan_offline_evaluation_service_modules/trading_plan_offline_evaluation_service_execution_diagnostics.py`; `zservices/trading/trading_plan_offline_evaluation_service_modules/trading_plan_offline_evaluation_service_policy_tuning_support.py`; `zservices/trading/trading_plan_offline_evaluation_service_modules/trading_plan_offline_evaluation_service_report_generators.py`; `zservices/trading/trading_plan_offline_evaluation_service.py`; `zservices/trading/trading_policy_chain_evidence_service.py`; `zservices/trading/trading_policy_tuning_batch_service.py`; `zservices/training/held_action_shadow_shared.py`; `zservices/training/held_action_shadow_training_service.py`; `zservices/training/rl_training_runtime_shadow_helpers.py`; `zservices/training/sector_moneyflow_feature_research_service.py`
-
-**退役候选（18）**：仅见测试、DI 注册或同簇自调用，未见现行业务 resolve/读取，且已有 scheduler/data core/share validation 等替代；仍非删除授权，实施前须核对仓外 CI/计划任务/人工命令、动态 import/DI、`__init__` export、活动进程，并整簇处理专属测试与文档。
-`zservices/events/cache_event_manager.py`; `zservices/events/data_update_notifier.py`; `zservices/events/event_publisher.py`; `zservices/events/fingerprint_manager.py`; `zservices/facade/__init__.py`; `zservices/facade/service_registry_facade.py`; `zservices/interfaces/i_unified_service_registry.py`; `zservices/registry/__init__.py`; `zservices/services/i_stock_basic_info_service.py`; `zservices/services/stock_basic_info_service.py`; `zservices/services/unified_data_downloader.py`; `zservices/services/unified_service_registry.py`; `zservices/system/__init__.py`; `zservices/visualization/__init__.py`; `zservices/visualization/visualization_manager_factory.py`; `zservices/visualization/visualization_manager.py`; `zservices/visualization/visualization_service_factory.py`; `zservices/visualization/visualization_service.py`
-**暂不判断（6）**：尚未完成逐对象的生产、研究、动态及仓外消费者闭包；名字像 probe/report/preflight 不是隔离或删除证据，因此保持现状。
-`zcore/adapters/market_env_trader_adapter.py`; `zcore/domain/trading_context.py`; `zservices/adapters/evolution_data_adapter.py`; `zservices/ai/__init__.py`; `zservices/ai/ai_role_manager.py`; `zservices/training/model_evaluator_impl.py`
-
-## 附录 B：zinfra/share 逐文件分类
-
-- **保留（148）**：`share/__init__.py`；`share/contracts/__init__.py`；`share/contracts/candidate_generation_contracts.py`；`share/contracts/cost_assumptions_contract.py`；`share/contracts/distribution_risk_contracts.py`；`share/contracts/evaluation_contracts.py`；`share/contracts/evaluation_enums.py`；`share/contracts/evolution_monitoring_contracts.py`；`share/contracts/fund_behavior_analysis_contract.py`；`share/contracts/market_env_contracts.py`；`share/contracts/model_version_contracts.py`；`share/contracts/reward_function_contracts.py`；`share/contracts/rl_environment_contracts.py`；`share/contracts/sector_moneyflow_feature_contracts.py`；`share/contracts/stock_selection_contracts.py`；`share/contracts/stock_selection_feature_supply_registry.py`；`share/contracts/stock_selection_quality_contracts.py`；`share/contracts/symbol_service_contracts.py`；`share/contracts/tradability_contracts.py`；`share/contracts/trading_signal_contracts.py`；`share/contracts/ui_components.py`；`share/contracts/unified_storage_layout.py`；`share/exceptions/__init__.py`；`share/exceptions/core_exceptions.py`；`share/governance/__init__.py`；`share/interfaces/__init__.py`；`share/interfaces/i_audit_service.py`；`share/interfaces/i_cache_manager.py`；`share/interfaces/i_config_manager.py`；`share/interfaces/i_data_manager.py`；`share/interfaces/i_data_manager_factory.py`；`share/interfaces/i_indicator_calculator.py`；`share/interfaces/i_logger.py`；`share/interfaces/i_market_data_provider.py`；`share/interfaces/i_market_env_judge.py`；`share/interfaces/i_model_artifact_store.py`；`share/interfaces/i_model_evaluator.py`；`share/interfaces/i_news_feature_provider.py`；`share/interfaces/i_ui_component.py`；`share/interfaces/i_unified_data_manager.py`；`share/interfaces/i_unified_data_validation_service.py`；`share/interfaces/i_validation_cache_manager.py`；`share/interfaces/i_validation_framework.py`；`share/tasks/__init__.py`；`share/tasks/task_scheduler.py`；`share/types/__init__.py`；`share/types/business/__init__.py`；`share/types/business/data_types.py`；`share/types/business_types.py`；`share/types/config_types.py`；`share/types/core/__init__.py`；`share/types/core/base_enums.py`；`share/types/core/base_fields.py`；`share/types/error_types.py`；`share/types/market_environment_types.py`；`share/types/performance_types.py`；`share/types/system/__init__.py`；`share/types/system/service_types.py`；`share/types/trading_types.py`；`share/types/training_types.py`；`share/types/ui_types.py`；`share/types/validation_types.py`；`share/utils/__init__.py`；`share/utils/asof_window_utils.py`；`share/utils/daily_basic_fundamental_service.py`；`share/utils/json_mapping.py`；`share/utils/runtime_parse_utils.py`；`share/utils/stock_selection_feature_builders.py`；`share/utils/stock_selection_supervised_features.py`；`share/utils/structure_intent_runtime_resolver.py`；`share/utils/trace_utils.py`；`share/utils/tradability_checks.py`；`share/utils/utc_time.py`；`share/validation/__init__.py`；`share/validation/pandera_contracts.py`；`share/validation/pandera_report_adapter.py`；`share/validation/pandera_runtime.py`；`share/validation/pandera_schema_registry.py`；`zinfra/__init__.py`；`zinfra/adapters/__init__.py`；`zinfra/base/__init__.py`；`zinfra/base/audit.py`；`zinfra/base/base_data_loader.py`；`zinfra/base/enhanced_data_loader.py`；`zinfra/base/factory_base.py`；`zinfra/bootstrap_seed_policy.py`；`zinfra/config/__init__.py`；`zinfra/config/config_validator.py`；`zinfra/config/data_source_helper.py`；`zinfra/config/data_type_config_manager.py`；`zinfra/config/mongo_settings.py`；`zinfra/config/path_settings.py`；`zinfra/config/redis_settings.py`；`zinfra/config/secret_provider.py`；`zinfra/di/__init__.py`；`zinfra/di/bootstrap.py`；`zinfra/di/container.py`；`zinfra/di/contract_placeholders.py`；`zinfra/di/exceptions.py`；`zinfra/di/service_bootstrap.py`；`zinfra/external/__init__.py`；`zinfra/external/implementations/__init__.py`；`zinfra/external/implementations/config/__init__.py`；`zinfra/external/implementations/config/yaml_config_manager.py`；`zinfra/external/implementations/data.py`；`zinfra/governance/consumer_registry_initializer.py`；`zinfra/governance/data_governance_registry.py`；`zinfra/governance/tushare_data_initializer.py`；`zinfra/interfaces/__init__.py`；`zinfra/interfaces/i_data_download_service.py`；`zinfra/interfaces/i_data_operation_service.py`；`zinfra/logging/__init__.py`；`zinfra/logging/log_config.py`；`zinfra/persistence/__init__.py`；`zinfra/persistence/base/__init__.py`；`zinfra/persistence/baseline_result_cache.py`；`zinfra/persistence/cache_strategy_manager.py`；`zinfra/persistence/catalog_refresh_service.py`；`zinfra/persistence/catalog_service.py`；`zinfra/persistence/data_loader_factory.py`；`zinfra/persistence/data_validation_framework.py`；`zinfra/persistence/filesystem_model_persistence.py`；`zinfra/persistence/i_model_persistence.py`；`zinfra/persistence/market_data_provider.py`；`zinfra/persistence/model_artifact_store.py`；`zinfra/persistence/model_artifact_utils.py`；`zinfra/persistence/model_persistence_factory.py`；`zinfra/persistence/mongodb_model_persistence.py`；`zinfra/persistence/stock_pool_cache.py`；`zinfra/persistence/unified_data_manager.py`；`zinfra/persistence/unified_data_manager_cache_mixin.py`；`zinfra/persistence/unified_data_manager_config_mixin.py`；`zinfra/persistence/unified_data_manager_factory.py`；`zinfra/persistence/unified_data_manager_indicators_mixin.py`；`zinfra/persistence/unified_data_manager_load_fund_index_mixin.py`；`zinfra/persistence/unified_data_manager_load_stock_mixin.py`；`zinfra/persistence/unified_data_manager_misc_mixin.py`；`zinfra/persistence/unified_data_manager_transform_mixin.py`；`zinfra/persistence/validation_cache_manager.py`；`zinfra/persistence/validation_rules/__init__.py`；`zinfra/persistence/validation_rules/basic_validation_rules.py`；`zinfra/persistence/validation_rules/business_validation_rules.py`；`zinfra/persistence/validation_rules/quality_validation_rules.py`；`zinfra/utils/atomic_file_writer.py`；`zinfra/utils/fallback_evidence.py`；`zinfra/utils/offline_mode.py`；`zinfra/utils/process_lock.py`；`zinfra/utils/run_receipts.py`。
-- **合并（7）**：`share/contracts/unified_evaluator_schema.py`；`share/exceptions/error_response.py`；`share/interfaces/i_catalog_service.py`；`share/interfaces/i_data_integrity_service.py`；`zinfra/interfaces/data_catalog_service.py`；`zinfra/interfaces/i_data_integrity_service.py`；`zinfra/persistence/data_integrity_service.py`。
-- **收敛（47）**：`share/contracts/training_contracts.py`；`share/interfaces/i_gap_analysis_service.py`；`share/interfaces/i_service_factory.py`；`share/types/business/market_types.py`；`share/types/system/monitoring_types.py`；`share/types/system_types.py`；`zinfra/base/lifecycle_hooks_mixin.py`；`zinfra/base/unified_base_manager.py`；`zinfra/config/unified_data_type_manager.py`；`zinfra/exception_handlers.py`；`zinfra/persistence/data_consistency_manager.py`；`zinfra/persistence/data_loader_impl.py`；`zinfra/persistence/data_types.py`；`zinfra/persistence/unified_data_access_service.py`；`zinfra/utils/error_handler.py`；`zinfra/web_performance/__init__.py`；`zinfra/web_performance/contracts/__init__.py`；`zinfra/web_performance/contracts/i_optimizer.py`；`zinfra/web_performance/contracts/i_performance_monitor.py`；`zinfra/web_performance/contracts/i_refresh_manager.py`；`zinfra/web_performance/contracts/i_web_performance_manager.py`；`zinfra/web_performance/contracts/optimization_types.py`；`zinfra/web_performance/core_engine/__init__.py`；`zinfra/web_performance/core_engine/web_performance_config.py`；`zinfra/web_performance/core_engine/web_performance_manager.py`；`zinfra/web_performance/core_engine/web_performance_monitor.py`；`zinfra/web_performance/di_lifecycle.py`；`zinfra/web_performance/di_singletons.py`；`zinfra/web_performance/optimization_engine/__init__.py`；`zinfra/web_performance/optimization_engine/optimization_scheduler.py`；`zinfra/web_performance/optimization_engine/optimization_strategy_manager.py`；`zinfra/web_performance/optimization_engine/performance_analyzer.py`；`zinfra/web_performance/optimization_engine/unified_optimization_engine.py`；`zinfra/web_performance/smart_refresh_engine/__init__.py`；`zinfra/web_performance/smart_refresh_engine/refresh_scheduler.py`；`zinfra/web_performance/smart_refresh_engine/refresh_strategy.py`；`zinfra/web_performance/smart_refresh_engine/unified_refresh_manager.py`；`zinfra/web_performance/unified_cache_engine/__init__.py`；`zinfra/web_performance/unified_cache_engine/cache_monitor.py`；`zinfra/web_performance/unified_cache_engine/cache_optimizer.py`；`zinfra/web_performance/unified_cache_engine/cache_strategy_manager.py`；`zinfra/web_performance/unified_cache_engine/unified_cache_engine.py`；`zinfra/web_performance/unified_performance_engine/__init__.py`；`zinfra/web_performance/unified_performance_engine/configuration_manager.py`；`zinfra/web_performance/unified_performance_engine/performance_coordinator.py`；`zinfra/web_performance/unified_performance_engine/performance_monitor.py`；`zinfra/web_performance/unified_performance_engine/unified_performance_engine.py`。
-- **隔离（5）**：`share/utils/fina_indicator_pit.py`；`share/utils/stock_basic_snapshot.py`；`share/utils/tradability_snapshot_loaders.py`；`share/validation/pandera_observability.py`；`zinfra/base/factory_testing.py`。
-- **退役候选（15）**：`share/interfaces/i_command_bus.py`；`share/interfaces/i_service_locator.py`；`share/interfaces/i_unified_data_download_service.py`；`share/types/contracts/__init__.py`；`share/types/contracts/data_contracts.py`；`share/types/contracts/field_contracts.py`；`share/types/governance_types.py`；`share/utils/stock_selection_feature_builders_archive.py`；`zinfra/persistence/event_aware_unified_cache_manager.py`；`zinfra/persistence/structures.py`；`zinfra/registry/__init__.py`；`zinfra/registry/service_registry.py`；`zinfra/utils/decorators.py`；`zinfra/utils/file_utils.py`；`zinfra/utils/performance_timer.py`。
-- **暂不判断（1）**：`share/utils/market_env_gating_adapter.py`。
-- **共同证据与职责边界**：保留组承载正式跨层契约、组合根/DI、数据与模型持久化、验证/缓存、原子写和锁/receipt，已有生产消费者；合并组存在同语义或历史双契约，必须先迁消费者；收敛组仍有生产消费者，但接口、兼容面或多引擎职责偏宽；隔离组直接导入 `config.path_manager`，违反 share 零业务层依赖契约，应改为路径注入或迁出 share，而非删除功能。
-- **消费者与风险**：Data Integrity 是两套不兼容接口、底层实现及 zservices 适配器，组合根虽注册但仓内未发现 resolve 消费，仍不可直接删底层；`web_performance` 被 UI cache/refresh、Evolution adapter 与 zcore 性能配置消费，只能收敛；误删其余保留/收敛对象会破坏数据、评估、RL、UI、调度、模型恢复或正式路径/schema。
-- **删除条件**：archive builder 当前仅见专属测试、guard 和 quality gate，event-aware cache 当前未见仓内静态消费者；二者仍只是退役候选，必须补齐动态/反射、聚合导出、CLI/UI/调度、仓外命令、活动进程和质量清单闭包后，按独立审批批次同步删除实现、专属测试与文档。暂不判断组仅有测试/聚合/弱引用或尚未深入语义，禁止据此删除。
-
-## 附录 C：zui/strategies/backtest 逐文件分类
-审计口径：2026-08-12 当前文件系统；以静态 AST/import、全文动态字符串、`web_ui.py`、`page_factory.py`/`page_renders.py`、`config/strategies.yml`、测试与 quality gate 交叉核对。共 146 个 Python 文件，每个真实路径恰好出现一次；分类是方案判断，不是删除授权。
-**保留（78）**：`backtest/__init__.py`; `backtest/engine/__init__.py`; `backtest/engine/real_daily_backtest.py`; `strategies/ai_role_registry.py`; `strategies/ai_traders/__init__.py`; `strategies/ai_traders/evaluators/__init__.py`; `strategies/ai_traders/evaluators/rl_enhanced.py`; `strategies/ai_traders/evaluators/supervised_enhanced.py`; `strategies/ai_traders/trader_runtime_support.py`; `strategies/ai_traders/trader_stable_observation.py`; `strategies/ai_traders/unified_training_evaluator.py`; `strategies/risk/risk_manager.py`; `strategies/stock_selector.py`; `strategies/stock_selector_lgbm_feature_sets.py`; `strategies/stock_selector_lgbm_ranker.py`; `strategies/stock_selector_modules/__init__.py`; `strategies/stock_selector_modules/stock_selector_fundamental_filters.py`; `strategies/stock_selector_modules/stock_selector_trader_lane_selectors.py`; `strategies/strategy_registry.py`; `zui/base/base_page.py`; `zui/page_factory.py`; `zui/pages/__init__.py`; `zui/pages/alert_center_page_v2.py`; `zui/pages/background_service_page.py`; `zui/pages/data_management_page.py`; `zui/pages/data_management_page_modules/__init__.py`; `zui/pages/data_management_page_modules/config_tab_renderer.py`; `zui/pages/data_management_page_modules/download_business_logic.py`; `zui/pages/data_management_page_modules/news_tab_renderer.py`; `zui/pages/data_management_page_modules/simplified_download_tab.py`; `zui/pages/data_management_page_modules/statistics_tab_renderer.py`; `zui/pages/manual_review_page.py`; `zui/pages/market_env_review_page.py`; `zui/pages/optional_capabilities_page.py`; `zui/pages/page_renders.py`; `zui/pages/promotion_review_page.py`; `zui/pages/stock_pool_stats_page.py`; `zui/pages/stock_selection_info_loaders.py`; `zui/pages/stock_selection_info_page.py`; `zui/pages/structure_intent_display.py`; `zui/pages/system_introspection_page.py`; `zui/pages/system_overview_cognitive_readout_helpers.py`; `zui/pages/system_overview_page.py`; `zui/pages/system_overview_page_sections.py`; `zui/pages/system_overview_periodic_workbench_helpers.py`; `zui/pages/system_overview_team_seat_readout_helpers.py`; `zui/pages/tools_catalog_page.py`; `zui/pages/trade_gate_review_page.py`; `zui/pages/trade_switches_page.py`; `zui/pages/trading_plan_page.py`; `zui/pages/trading_plan_page_modules/__init__.py`; `zui/pages/trading_plan_page_modules/trading_plan_page_display_adapters.py`; `zui/pages/trading_plan_page_modules/trading_plan_page_evidence_renderers.py`; `zui/pages/trading_plan_page_modules/trading_plan_page_evidence_team_panel.py`; `zui/pages/trading_plan_page_modules/trading_plan_page_exporters.py`; `zui/pages/trading_plan_page_modules/trading_plan_page_interpretation_renderers.py`; `zui/pages/trading_plan_page_modules/trading_plan_page_order_renderers.py`; `zui/pages/trading_plan_page_modules/trading_plan_page_readonly_panels.py`; `zui/pages/trading_plan_page_modules/trading_plan_page_seat_state_readouts.py`; `zui/pages/trading_plan_page_modules/trading_plan_page_ssot_loaders.py`; `zui/pages/trading_plan_page_modules/trading_plan_page_view_models.py`; `zui/pages/trading_plan_page_modules/trading_plan_page_workflow_readouts.py`; `zui/services/alert_ssot_data_service.py`; `zui/services/background_service_operations.py`; `zui/services/cloud_review_operations.py`; `zui/services/cloud_review_read_model.py`; `zui/services/data_download_operations.py`; `zui/services/data_management_operations.py`; `zui/services/manual_review_data_service.py`; `zui/services/optional_capabilities_data_service.py`; `zui/services/promotion_review_read_model.py`; `zui/services/shared_resources.py`; `zui/services/system_overview_operations.py`; `zui/services/system_tools_data_service.py`; `zui/services/trading_plan_operations.py`; `zui/services/trading_plan_read_model.py`; `zui/utils/router.py`; `zui/utils/ui_style.py`。
-**合并（0）**：无；本域没有对象能在不先迁消费者的情况下直接并入另一实现。
-**收敛（17）**：`strategies/__init__.py`; `zui/__init__.py`; `zui/base/__init__.py`; `zui/base/ui_base.py`; `zui/components/__init__.py`; `zui/components/catalog_data_status_display.py`; `zui/components/data_management/__init__.py`; `zui/components/data_management/data_operations.py`; `zui/components/data_management/data_overview.py`; `zui/components/data_management/data_statistics.py`; `zui/mixins/__init__.py`; `zui/mixins/download_mixin.py`; `zui/services/__init__.py`; `zui/services/catalog_cache.py`; `zui/services/catalog_ui_data_service.py`; `zui/services/unified_status_query_service.py`; `zui/utils/__init__.py`。
-**隔离（13）**：`zui/components/evolution_visualization_enhanced.py`; `zui/components/evolution_visualization_enhanced_heavy_mixin.py`; `zui/components/readiness_gate.py`; `zui/pages/cloud_review_settings_page.py`; `zui/pages/evolution_monitoring_page.py`; `zui/pages/production_replay_page.py`; `zui/pages/profit_path_diagnostics_page.py`; `zui/pages/rl_research_page.py`; `zui/pages/rl_training_page.py`; `zui/pages/stock_selection_quality_page.py`; `zui/services/production_replay_page_service.py`; `zui/services/rl_research_data_service.py`; `zui/services/rl_training_data_service.py`。
-**退役候选（38）**：`backtest/configs/__init__.py`; `backtest/configs/backtest_config_loader.py`; `backtest/data_handling/__init__.py`; `backtest/strategies/ma_crossover_strategy.py`; `backtest/utils/__init__.py`; `strategies/base_trader.py`; `strategies/capital/fund_event_listener.py`; `strategies/evolutionary_optimizer.py`; `strategies/fund_behavior_analyzer.py`; `strategies/hook_trader.py`; `strategies/moving_average_trader.py`; `strategies/rebalance_policy.py`; `strategies/strategy_evaluator_selector.py`; `strategies/strategy_selector_factory.py`; `strategies/valuation_deviation_detector.py`; `zui/component_registry.py`; `zui/components/data_status_display.py`; `zui/components/download_entry.py`; `zui/components/evolution_visualization.py`; `zui/components/metric_type_display.py`; `zui/components/progress_renderer.py`; `zui/models/__init__.py`; `zui/models/all_fund_type_stats.py`; `zui/models/catalog_ui_data_model.py`; `zui/models/data_type_stats.py`; `zui/page_registry.py`; `zui/pages/backtest_training/__init__.py`; `zui/pages/backtest_training/btp_backtest_params.py`; `zui/pages/backtest_training/btp_main.py`; `zui/pages/backtest_training/btp_metrics_calculator.py`; `zui/pages/backtest_training/btp_strategy_config.py`; `zui/pages/backtest_training/btp_training_controls.py`; `zui/pages/data_management_page_modules/today_download_status.py`; `zui/pages/news_policy_training_page.py`; `zui/services/enhanced_status_cache_manager.py`; `zui/services/optimized_status_service.py`; `zui/services/task_dispatcher.py`; `zui/utils/ui_cache_manager.py`。
-**暂不判断（0）**：无；外部/动态入口未完全排除的风险保留在“退役候选”的删除条件中，不把同一路径重复列入本类。
-共同证据与边界：正式 `RealDailyBacktestEngine` 被 `UnifiedTrainingEvaluator` 及 TradeGate/offline evaluation 消费；正式 selector/risk/RL observation/evaluator/registry 均有生产消费者，必须保留。`backtest_training` 虽在活动导航，但按钮只改 `session_state`/显示成功且模拟进度，未接真实 engine/scheduler/job/manifest，应先下导航再整组退役。legacy strategy 簇仍被 `config/strategies.yml`、统一配置加载与 strategies 包惰性导出暴露，须先解除配置/导出/测试/gate；旧 UI component/status/cache/download/DTO 组须先收窄 zui 包初始化副作用并核对仓外 import。隔离组只能读正式事实或写研究根，不能覆盖账户、计划或模型 current/serving。上述 38 项均需逐组完成运行态 import、仓外入口、Git、替代入口、测试/文档闭包及 Docker smoke 后方可申请物理删除。
-
-## 附录 D：根/config/trad_data/zapi/indicators/news/aicommit 逐文件分类
-审计口径：当前源码共 118 个，以 Docker/compose 入口、组合根、统一配置链、动态 loader/indicator discovery、新闻训练 provider、API 服务、包导出和测试/gate 交叉核对；每个路径恰好出现一次，分类不是删除授权。
-**保留（77）**：`app.py`; `bootstrap_app_services.py`; `sitecustomize.py`; `web_ui.py`; `config/__init__.py`; `config/config_validation/__init__.py`; `config/config_validation/backtest_config_validator.py`; `config/config_validation/date_validators.py`; `config/config_validation/field_validators.py`; `config/config_validator.py`; `config/data_download_config.py`; `config/data_validation_config.py`; `config/path_manager.py`; `config/time_window_config.py`; `config/unified_config_v2.py`; `config/unified_env_override.py`; `config/unified_loader.py`; `config/unified_schema.py`; `config/unified_writeback.py`; `trad_data/cache_decorators.py`; `trad_data/data_cache.py`; `trad_data/loader/__init__.py`; `trad_data/loader/data_loader.py`; `trad_data/sources/__init__.py`; `trad_data/sources/akshare/__init__.py`; `trad_data/sources/akshare/akshare_loader.py`; `trad_data/sources/baostock/__init__.py`; `trad_data/sources/baostock/baostock_loader.py`; `trad_data/sources/local/__init__.py`; `trad_data/sources/local/local_loader.py`; `trad_data/sources/tushare/__init__.py`; `trad_data/sources/tushare/fund_data_processors.py`; `trad_data/sources/tushare/tushare_config.py`; `trad_data/sources/tushare/tushare_loader_heavy_mixin.py`; `trad_data/sources/tushare/tushare_loader_stock.py`; `trad_data/sources/tushare/tushare_loader.py`; `trad_data/sources/tushare/unified_mapper.py`; `trad_data/standard_data_format.py`; `trad_data/standard_fields.py`; `trad_data/stock_pool_factory.py`; `trad_data/stock_pool_manager.py`; `zapi/__init__.py`; `zapi/adapters/__init__.py`; `zapi/adapters/mongo_persistence.py`; `zapi/endpoints/__init__.py`; `zapi/endpoints/evolution.py`; `zapi/main.py`; `zapi/middleware/__init__.py`; `zapi/models/__init__.py`; `zapi/models/evolution_models.py`; `indicators/__init__.py`; `indicators/atr.py`; `indicators/base.py`; `indicators/bb.py`; `indicators/cci.py`; `indicators/kdj.py`; `indicators/macd.py`; `indicators/manager.py`; `indicators/momentum.py`; `indicators/obv.py`; `indicators/roc.py`; `indicators/rsi.py`; `indicators/sma_crossover.py`; `indicators/sma.py`; `indicators/training_adapter.py`; `indicators/training_utils_adapter.py`; `indicators/wr.py`; `news/analyzers/news_policy_analyzer.py`; `news/analyzers/news_policy_baseloader.py`; `news/entity_relation_extractor.py`; `news/loaders/akshare_news_loader.py`; `aicommit/__init__.py`; `aicommit/__main__.py`; `aicommit/ai_commit_generator.py`; `aicommit/cli.py`; `aicommit/commit_analyzer.py`; `aicommit/safe_commit_executor.py`。
-**合并（0）**：无；当前证据不足以无迁移地合并任一完整文件。
-**收敛（11）**：`__init__.py`; `config/config_utils.py`; `trad_data/__init__.py`; `trad_data/data_validator.py`; `trad_data/data_validator_module.py`; `trad_data/missing_value_handler.py`; `trad_data/outlier_detector.py`; `trad_data/quality_report.py`; `news/__init__.py`; `news/analyzers/__init__.py`; `news/loaders/__init__.py`。
-**隔离（21）**：`trad_data/examples/daily_index_check.py`; `trad_data/examples/index_and_merge_example.py`; `trad_data/index_manager.py`; `trad_data/tools/analyze_and_merge_stock_files.py`; `trad_data/tushare_explorer.py`; `news/ab_testing/__init__.py`; `news/ab_testing/news_policy_ab_tester.py`; `news/adaptive_news_weight_engine.py`; `news/event_chain_tracker.py`; `news/feature_bus.py`; `news/loaders/baidu_economic_loader.py`; `news/loaders/base_news_loader.py`; `news/loaders/cls_xinhua_loader.py`; `news/loaders/eastmoney_news_loader.py`; `news/loaders/nbs_news_loader.py`; `news/loaders/nda_policy_loader.py`; `news/loaders/tushare_news_loader.py`; `news/news_audit_trail.py`; `news/policy_impact_evaluator.py`; `news/signal_fuser.py`; `news/structured_news_analyzer.py`。
-**退役候选（9）**：`trad_data/data_utils.py`; `trad_data/data_validation_utils.py`; `trad_data/feature_calculator.py`; `trad_data/loader/loader_interface.py`; `trad_data/performance_retriever.py`; `trad_data/stock_profiler.py`; `indicators/volatility.py`; `config/news/entity_relation_validator.py`; `aicommit/lightweight_gpt_client.py`。
-**暂不判断（0）**：无；未排除的仓外入口风险进入候选删除条件，不重复列路径。
-共同证据与边界：根入口、统一 config/path/writeback、正式数据 loader/stock pool、compose 常驻 `zapi`、DI 技术指标链和训练 `NewsFeatureProvider` 依赖必须保留；指标模块会被 `IndicatorManager` 动态发现，不能按静态零引用删除。新闻扩展/多源 loader 与 trad_data 示例工具仅允许研究隔离，不得写正式计划/账户/model current。收敛组先统一包导出与 validator 职责；9 个候选当前仅见自身/测试或无活动入口，仍须补仓外命令、动态 import、Git、测试/文档及 Docker smoke 闭包后才可申请删除。
-
-## 附录 E：源码退役候选逐对象证据卡登记
-
-源码退役候选共 80 个。每行一个对象；“待补证据”不是删除许可。
-
-| 卡ID | 对象 | 生产者 | 消费者 | 动态/外部入口 | 产物/schema/path | 替代 | 影响/测试/回滚 | 结论 |
-|---|---|---|---|---|---|---|---|---|
-| SRC-001 | `zservices/events/cache_event_manager.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-002 | `zservices/events/data_update_notifier.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-003 | `zservices/events/event_publisher.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-004 | `zservices/events/fingerprint_manager.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-005 | `zservices/facade/__init__.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-006 | `zservices/facade/service_registry_facade.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-007 | `zservices/interfaces/i_unified_service_registry.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-008 | `zservices/registry/__init__.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-009 | `zservices/services/i_stock_basic_info_service.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-010 | `zservices/services/stock_basic_info_service.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-011 | `zservices/services/unified_data_downloader.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-012 | `zservices/services/unified_service_registry.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-013 | `zservices/system/__init__.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-014 | `zservices/visualization/__init__.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-015 | `zservices/visualization/visualization_manager_factory.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-016 | `zservices/visualization/visualization_manager.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-017 | `zservices/visualization/visualization_service_factory.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-018 | `zservices/visualization/visualization_service.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-019 | `share/interfaces/i_command_bus.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-020 | `share/interfaces/i_service_locator.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-021 | `share/interfaces/i_unified_data_download_service.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-022 | `share/types/contracts/__init__.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-023 | `share/types/contracts/data_contracts.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-024 | `share/types/contracts/field_contracts.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-025 | `share/types/governance_types.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-026 | `share/utils/stock_selection_feature_builders_archive.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-027 | `zinfra/persistence/event_aware_unified_cache_manager.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-028 | `zinfra/persistence/structures.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-029 | `zinfra/registry/__init__.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-030 | `zinfra/registry/service_registry.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-031 | `zinfra/utils/decorators.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-032 | `zinfra/utils/file_utils.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-033 | `zinfra/utils/performance_timer.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-035 | `backtest/configs/__init__.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-036 | `backtest/configs/backtest_config_loader.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-037 | `backtest/data_handling/__init__.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-038 | `backtest/strategies/ma_crossover_strategy.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-039 | `backtest/utils/__init__.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-040 | `strategies/base_trader.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-041 | `strategies/capital/fund_event_listener.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-042 | `strategies/evolutionary_optimizer.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-043 | `strategies/fund_behavior_analyzer.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-044 | `strategies/hook_trader.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-045 | `strategies/moving_average_trader.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-046 | `strategies/rebalance_policy.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-047 | `strategies/strategy_evaluator_selector.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-048 | `strategies/strategy_selector_factory.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-049 | `strategies/valuation_deviation_detector.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-050 | `zui/component_registry.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-051 | `zui/components/data_status_display.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-052 | `zui/components/download_entry.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-053 | `zui/components/evolution_visualization.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-054 | `zui/components/metric_type_display.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-055 | `zui/components/progress_renderer.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-056 | `zui/models/__init__.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-057 | `zui/models/all_fund_type_stats.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-058 | `zui/models/catalog_ui_data_model.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-059 | `zui/models/data_type_stats.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-060 | `zui/page_registry.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-061 | `zui/pages/backtest_training/__init__.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-062 | `zui/pages/backtest_training/btp_backtest_params.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-063 | `zui/pages/backtest_training/btp_main.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-064 | `zui/pages/backtest_training/btp_metrics_calculator.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-065 | `zui/pages/backtest_training/btp_strategy_config.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-066 | `zui/pages/backtest_training/btp_training_controls.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-067 | `zui/pages/data_management_page_modules/today_download_status.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-068 | `zui/pages/news_policy_training_page.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-069 | `zui/services/enhanced_status_cache_manager.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-070 | `zui/services/optimized_status_service.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-071 | `zui/services/task_dispatcher.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-072 | `zui/utils/ui_cache_manager.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-073 | `trad_data/data_utils.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-074 | `trad_data/data_validation_utils.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-075 | `trad_data/feature_calculator.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-076 | `trad_data/loader/loader_interface.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-077 | `trad_data/performance_retriever.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-078 | `trad_data/stock_profiler.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-079 | `indicators/volatility.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-080 | `config/news/entity_relation_validator.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-| SRC-081 | `aicommit/lightweight_gpt_client.py` | 包导出/注册/测试 | 未见正式 resolve；测试/同簇待复核 | DI、__init__、Docker、计划任务、人工命令待补 | 无独立 formal 产物；schema/path 待复核 | canonical owner | import/contract smoke；反向 patch；专属配置/测试/文档同批 | 待补证据，候选 |
-
-## 附录 F：tools 退役候选逐对象证据卡登记
-
-tools 退役候选共 8 个，与源码分母分开；外部人工入口未完全排除。
-
-| 卡ID | 对象 | 生产者 | 消费者 | 动态/外部入口 | 产物/schema/path | 替代 | 影响/测试/回滚 | 结论 |
-|---|---|---|---|---|---|---|---|---|
-| TOOL-01 | `tools/checks/baseline_check.py` | CLI/CI/人工入口 | 未见 formal consumer；仓外待补 | 计划任务、人工命令、动态 import 待补 | 检查/研究产物；path 待复核 | Docker ruff/pytest/import-linter | smoke；反向 patch；配置/文档同批 | 待补证据，候选 |
-| TOOL-02 | `tools/checks/check_type_authority.py` | CLI/CI/人工入口 | 未见 formal consumer；仓外待补 | 计划任务、人工命令、动态 import 待补 | 检查/研究产物；path 待复核 | Docker ruff/pytest/import-linter | smoke；反向 patch；配置/文档同批 | 待补证据，候选 |
-| TOOL-03 | `tools/checks/no_strategies_zservices_imports_gate.py` | CLI/CI/人工入口 | 未见 formal consumer；仓外待补 | 计划任务、人工命令、动态 import 待补 | 检查/研究产物；path 待复核 | Docker ruff/pytest/import-linter | smoke；反向 patch；配置/文档同批 | 待补证据，候选 |
-| TOOL-04 | `tools/checks/observe_trading_plan_risk.py` | CLI/CI/人工入口 | 未见 formal consumer；仓外待补 | 计划任务、人工命令、动态 import 待补 | 检查/研究产物；path 待复核 | Docker ruff/pytest/import-linter | smoke；反向 patch；配置/文档同批 | 待补证据，候选 |
-| TOOL-05 | `tools/checks/scan_broken_init_imports.py` | CLI/CI/人工入口 | 未见 formal consumer；仓外待补 | 计划任务、人工命令、动态 import 待补 | 检查/研究产物；path 待复核 | Docker ruff/pytest/import-linter | smoke；反向 patch；配置/文档同批 | 待补证据，候选 |
-| TOOL-06 | `tools/checks/scan_suspect_tests.py` | CLI/CI/人工入口 | 未见 formal consumer；仓外待补 | 计划任务、人工命令、动态 import 待补 | 检查/研究产物；path 待复核 | Docker ruff/pytest/import-linter | smoke；反向 patch；配置/文档同批 | 待补证据，候选 |
-| TOOL-07 | `tools/pytest/testing/run_catalog_tests.py` | CLI/CI/人工入口 | 未见 formal consumer；仓外待补 | 计划任务、人工命令、动态 import 待补 | 检查/研究产物；path 待复核 | Docker ruff/pytest/import-linter | smoke；反向 patch；配置/文档同批 | 待补证据，候选 |
-| TOOL-08 | `tools/pytest/testing/run_single_test.py` | CLI/CI/人工入口 | 未见 formal consumer；仓外待补 | 计划任务、人工命令、动态 import 待补 | 检查/研究产物；path 待复核 | Docker ruff/pytest/import-linter | smoke；反向 patch；配置/文档同批 | 待补证据，候选 |
-
-## 附录 G：方案实施资料的临时性与退出
-
-附录 E/F 是迁移期间的临时证据登记，不新增运行时 schema、脚本或正式事实源。每批完成后，只把稳定 owner、路径、schema、隔离红线和未决 tech debt 摘要同步到现有正式契约或唯一 backlog；已闭环卡片压缩为批次 receipt。确认没有 current 文档、配置、测试、CI、生成物或人工入口继续引用本方案后，安全删除或缩减本方案及附录，不复制到 archive；未闭环对象、恢复资产和用户数据不因方案退出而删除。
-
-根契约/部署文件（`AGENTS.md`、`DESIGN.md`、README、`PROJECT_CONTRACTS.md`、compose 文件、`pyproject.toml`、Makefile/CI）归入“根入口、Docker、bootstrap、config”的已核对范围；它们不计入 985 源码或 184 tools，但每个实施批次都必须同步检查。附录 E 为 80 个源码候选，附录 F 为 8 个 tools 候选；两者任何卡片仍为“待补证据”时，可保留候选状态，但不得进入物理删除批准清单。
+- 方案方向可以融入现有项目，但旧版不能原样实施；本版已按当前worktree、正式契约和上下游重新排序。
+- 有消费者或契约引用不代表业务实现永久保留；正确路径是保留真实能力、迁必要消费者、删除多余实现及其互相保活材料。
+- 当前没有对象达到立即安全删除标准；第8节是实施完成后的条件删除矩阵。
+- 下一步是提交本方案供用户评审；只有评审通过并明确批准A1a后，才实施A1a，且不同时修改现金、UI、费用、回放、RL或删除文件。

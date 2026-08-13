@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from zservices.accounting.account_ledger import AccountLedger
+from zservices.accounting.account_snapshot_service import get_account_snapshot_service
 
 from .state_store import DataUpdateTask
 
@@ -63,12 +65,29 @@ def execute_trading_account_cash_event(task: DataUpdateTask, trace_id: str) -> b
                 "timezone": timezone_name,
             }
         )
+        # The ledger append is durable truth, but this task is not complete
+        # until the same event is materialized into the formal read model.
+        business_day = event_at.astimezone(ZoneInfo(timezone_name)).date().isoformat()
+        account_config = get_account_snapshot_service().try_build_account_config(
+            as_of_date=business_day,
+        )
+        if account_config is None:
+            task.metadata["trading_account_cash_event"] = {
+                "status": "pending_snapshot",
+                "event_id": event_id,
+                "event_type": event_type,
+                "event_time": event_time,
+                "amount": amount,
+            }
+            task.error_message = "trading_account_cash_event_snapshot_materialize_failed"
+            return False
         task.metadata["trading_account_cash_event"] = {
             "status": "recorded",
             "event_id": event_id,
             "event_type": event_type,
             "event_time": event_time,
             "amount": amount,
+            "snapshot_as_of_date": business_day,
         }
         return True
     except (OSError, TypeError, ValueError) as exc:

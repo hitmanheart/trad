@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import SupportsFloat, SupportsIndex
@@ -728,15 +729,22 @@ def _load_current_holdings_readout() -> JsonDict:
     for symbol, payload in positions.items():
         payload_dict = _dict_or_empty(payload)
         seat_holdings = _list_or_empty(payload_dict.get("seat_holdings"))
-        primary = _dict_or_empty(seat_holdings[0]) if seat_holdings else {}
+        owner_ids = sorted(
+            {
+                str(_dict_or_empty(item).get("owner_trader") or _dict_or_empty(item).get("seat_id") or "").strip()
+                for item in seat_holdings
+                if str(_dict_or_empty(item).get("owner_trader") or _dict_or_empty(item).get("seat_id") or "").strip()
+            }
+        )
         rows.append(
             {
                 "symbol": str(symbol or "").strip(),
                 "name": _lookup_stock_name_for_ui(symbol, name_map),
-                "shares": _to_float_or_none(primary.get("shares_total") or payload_dict.get("shares")) or 0.0,
-                "sellable_shares": _to_float_or_none(primary.get("sellable_shares")) or 0.0,
-                "avg_cost": primary.get("avg_cost"),
-                "owner_trader": str(primary.get("owner_trader") or primary.get("seat_id") or "-"),
+                "shares": _to_float_or_none(payload_dict.get("shares")) or 0.0,
+                "sellable_shares": _to_float_or_none(payload_dict.get("sellable_shares")) or 0.0,
+                "avg_cost": payload_dict.get("cost_price"),
+                "owner_traders": owner_ids,
+                "owner_traders_text": "、".join(owner_ids),
             }
         )
     rows.sort(key=lambda row: str(row.get("symbol") or ""))
@@ -751,6 +759,47 @@ def _load_current_holdings_readout() -> JsonDict:
         "rows": rows,
         "source_path": snap_path.as_posix(),
     }
+
+
+def _load_current_epoch_formal_fills_readout() -> JsonDict:
+    """Read today's official fills from the ledger, never from paper reports."""
+    accounting_dir = Path("runtime_data") / "accounting"
+    epoch = _dict_or_empty(_try_read_json_dict(accounting_dir / "account_epoch.json"))
+    epoch_id = str(epoch.get("epoch_id") or "").strip()
+    events_path = accounting_dir / "account_events.jsonl"
+    rows: JsonRows = []
+    try:
+        lines = events_path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        lines = []
+    for raw in lines:
+        try:
+            event = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(event, dict) or str(event.get("type") or "") != "fill":
+            continue
+        payload = _dict_or_empty(event.get("payload"))
+        if (
+            str(payload.get("source_scope") or "") != "official_team_plan"
+            or str(payload.get("source_epoch_id") or "") != epoch_id
+        ):
+            continue
+        event_time = str(event.get("event_time") or "")
+        rows.append(
+            {
+                "execution_date": event_time[:10],
+                "symbol": str(payload.get("symbol") or ""),
+                "side": str(payload.get("side") or ""),
+                "quantity": _to_float_or_none(payload.get("quantity")) or 0.0,
+                "price": _to_float_or_none(payload.get("price")) or 0.0,
+                "fees_total": _to_float_or_none(payload.get("fees_total")) or 0.0,
+                "owner_trader": str(payload.get("owner_trader") or payload.get("seat_id") or "-"),
+                "plan_date": str(payload.get("source_plan_date") or ""),
+            }
+        )
+    rows.sort(key=lambda row: (str(row.get("execution_date") or ""), str(row.get("symbol") or "")))
+    return {"epoch_id": epoch_id, "rows": rows, "source_path": events_path.as_posix()}
 
 
 def _load_account_snapshot_summary_readout() -> JsonDict:

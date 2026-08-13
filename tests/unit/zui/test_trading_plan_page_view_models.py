@@ -6,8 +6,10 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from copy import deepcopy
+from pathlib import Path
 from typing import TypeGuard
 
 from zui.pages.trading_plan_page import (
@@ -135,3 +137,75 @@ def test_plan_candidate_snapshot_uses_directory_date_without_plan_metadata() -> 
         "plan_metadata_as_of_date": "",
         "has_date_mismatch": False,
     }
+
+
+def test_current_holdings_readout_uses_aggregate_position_and_all_seats(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
+        _load_current_holdings_readout,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    snapshot_path = tmp_path / "runtime_data" / "accounting" / "account_snapshot_last.json"
+    snapshot_path.parent.mkdir(parents=True)
+    snapshot_path.write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "as_of_date": "2026-08-12",
+                "positions": {
+                    "AAA.SZ": {
+                        "shares": 300.0,
+                        "sellable_shares": 200.0,
+                        "cost_price": 11.0,
+                        "seat_holdings": [
+                            {"seat_id": "stable", "shares_total": 100.0},
+                            {"seat_id": "trend", "shares_total": 200.0},
+                        ],
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    readout = _load_current_holdings_readout()
+
+    assert readout["rows"] == [
+        {
+            "symbol": "AAA.SZ",
+            "name": "",
+            "shares": 300.0,
+            "sellable_shares": 200.0,
+            "avg_cost": 11.0,
+            "owner_traders": ["stable", "trend"],
+            "owner_traders_text": "stable、trend",
+        }
+    ]
+
+
+def test_current_epoch_formal_fills_readout_excludes_paper_and_old_epochs(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
+        _load_current_epoch_formal_fills_readout,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    accounting_dir = tmp_path / "runtime_data" / "accounting"
+    accounting_dir.mkdir(parents=True)
+    (accounting_dir / "account_epoch.json").write_text('{"epoch_id":"current"}', encoding="utf-8")
+    events = [
+        {"type": "fill", "event_time": "2026-08-12T09:30:00+08:00", "payload": {"source_scope": "official_team_plan", "source_epoch_id": "current", "symbol": "AAA.SZ", "side": "buy", "quantity": 100, "price": 10, "fees_total": 1, "seat_id": "stable", "source_plan_date": "2026-08-11"}},
+        {"type": "fill", "event_time": "2026-08-12T09:30:00+08:00", "payload": {"source_scope": "paper", "source_epoch_id": "current", "symbol": "PAPER.SZ"}},
+        {"type": "fill", "event_time": "2026-08-12T09:30:00+08:00", "payload": {"source_scope": "official_team_plan", "source_epoch_id": "old", "symbol": "OLD.SZ"}},
+    ]
+    (accounting_dir / "account_events.jsonl").write_text(
+        "\n".join(json.dumps(event) for event in events) + "\n", encoding="utf-8"
+    )
+
+    readout = _load_current_epoch_formal_fills_readout()
+
+    assert readout["epoch_id"] == "current"
+    assert readout["rows"] == [{"execution_date": "2026-08-12", "symbol": "AAA.SZ", "side": "buy", "quantity": 100.0, "price": 10.0, "fees_total": 1.0, "owner_trader": "stable", "plan_date": "2026-08-11"}]

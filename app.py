@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""AI Intelligent Trading System - Unified Entry Point
-Support CLI mode and Web interface mode
-"""
+"""AI Intelligent Trading System - Web entry point."""
 
 import argparse
 import os
@@ -63,45 +61,6 @@ def start_web_interface() -> int:
         return 1
 
 
-def start_cli_mode(args: argparse.Namespace) -> int:
-    """Start CLI mode"""
-    logger.info("Starting CLI mode...")
-    success = False  # Initialize success flag
-    session = None  # Initialize session variable
-
-    try:
-        from quant_cli import run_cli
-
-        from zservices.session_manager import session_manager
-
-        # Create new trading session
-        session = session_manager.create_session(
-            session_type="cli",
-            description=f"CLI mode - {args.mode}",
-        )
-
-        try:
-            # Call CLI core function
-            success = run_cli(args, session)
-            return 0 if success else 1
-        except APP_ENTRYPOINT_EXCEPTIONS as e:
-            logger.error("CLI mode execution failed: %s", e)
-            if session:
-                session.add_log(f"Error: {e}")
-            return 1
-        finally:
-            # Robust finally block: ensure session completion even on failure
-            if session:
-                try:
-                    session.complete(success=success)
-                    logger.info("CLI session %s completed", session.session_id)
-                except APP_ENTRYPOINT_EXCEPTIONS as e:
-                    logger.error("Error completing session: %s", e)
-    except APP_ENTRYPOINT_EXCEPTIONS as e:
-        logger.error("CLI mode startup failed: %s", e)
-        return 1
-
-
 def main() -> int:
     """Main entry function"""
     parser = argparse.ArgumentParser(
@@ -110,40 +69,14 @@ def main() -> int:
         epilog="""Usage examples:
     %(prog)s                          # Start Web interface (default)
     %(prog)s --web                    # Explicitly start Web interface
-    %(prog)s --cli                    # Start CLI mode
-    %(prog)s --cli --mode backtest    # Run backtest
-    %(prog)s --cli --mode training    # Run model training
-    %(prog)s --cli --mode auto        # Run automatic trading
         """,
     )
-    # Main mode selection
-    mode_group = parser.add_mutually_exclusive_group()
-    mode_group.add_argument("--web", action="store_true", help="Start Web interface")
-    mode_group.add_argument("--cli", action="store_true", help="Start CLI command line mode")
-
-    # CLI mode parameters
-    cli_group = parser.add_argument_group("CLI mode options")
-    cli_group.add_argument(
-        "--mode",
-        choices=["backtest", "training", "auto", "all"],
-        default="backtest",
-        help="CLI execution mode",
-    )
-    cli_group.add_argument("--config", type=str, help="Configuration file name")
-    cli_group.add_argument("--start_date", type=str, help="Start date (YYYY-MM-DD)")
-    cli_group.add_argument("--end_date", type=str, help="End date (YYYY-MM-DD)")
-    cli_group.add_argument("--symbols", type=str, help="Stock code list, comma separated")
-    cli_group.add_argument(
-        "--require-services",
-        action="store_true",
-        help="Force check service health status",
-    )
+    parser.add_argument("--web", action="store_true", help="Start Web interface")
 
     # Parse arguments
     args = parser.parse_args()
 
-    # Default to Web interface
-    if not any([args.web, args.cli]):
+    if not args.web:
         args.web = True
 
     from zcore.utils.random_utils import set_global_seed
@@ -155,8 +88,6 @@ def main() -> int:
     # Start based on mode
     if args.web:
         return start_web_interface()
-    if args.cli:
-        return start_cli_mode(args)
     logger.error("No valid execution mode specified")
     return 1
 

@@ -672,6 +672,82 @@ class AccountSnapshotService:
             return True
         return candidate_day >= current_day
 
+    def validate_snapshot_provenance(
+        self,
+        *,
+        snapshot: Mapping[str, object],
+        as_of_date: str,
+        require_provenance: bool = False,
+    ) -> str | None:
+        """Validate a persisted snapshot against this reducer's ledger prefix.
+
+        This is intentionally a read-only guard for health checks and formal
+        execution. Event filtering, ordering, and hashing stay owned here so
+        callers cannot create incompatible freshness rules.
+        """
+        target_day = _try_parse_date(str(as_of_date))
+        if target_day is None or _extract_snapshot_as_of_day(snapshot) != target_day:
+            return "account_snapshot_as_of_date_mismatch"
+        keys = ("epoch_id", "source_event_count", "source_events_sha256")
+        if not any(key in snapshot for key in keys):
+            return "account_snapshot_provenance_missing" if require_provenance else None
+        _initial_capital, reset_day, epoch_evidence = self._resolve_epoch_seed_for_events(
+            as_of_day=target_day
+        )
+        expected_epoch_id = str(epoch_evidence.get("epoch_id") or "")
+        if expected_epoch_id and str(snapshot.get("epoch_id") or "") != expected_epoch_id:
+            return "account_snapshot_epoch_mismatch"
+        active_events: list[Mapping[str, object]] = []
+        for event in _events_in_time_order(self.ledger.load_events()):
+            try:
+                event_day = _event_datetime(event, timezone=self.timezone).date()
+            except ValueError:
+                return "account_snapshot_ledger_event_time_invalid"
+            if reset_day is not None and event_day < reset_day:
+                continue
+            if event_day <= target_day:
+                active_events.append(event)
+        try:
+            actual_count = int(snapshot.get("source_event_count"))
+        except (TypeError, ValueError):
+            return "account_snapshot_source_event_count_invalid"
+        if actual_count != len(active_events):
+            return "account_snapshot_source_event_count_mismatch"
+        if str(snapshot.get("source_events_sha256") or "") != _events_sha256(active_events):
+            return "account_snapshot_source_events_sha256_mismatch"
+        return None
+
+    def ensure_history_snapshot_current(self, *, as_of_date: str) -> JsonDict:
+        """Return a provenance-verified historical read model for formal use.
+
+        A snapshot is derived data. If an older or interrupted materialization
+        is found, rebuild only that date from the append-only ledger and verify
+        it again before a formal execution consumes it.
+        """
+        history_path = self.paths.snapshot_history_path(as_of_date=str(as_of_date))
+        existing = _json_load(history_path)
+        if isinstance(existing, dict):
+            failure = self.validate_snapshot_provenance(
+                snapshot=existing,
+                as_of_date=str(as_of_date),
+                require_provenance=True,
+            )
+            if failure is None:
+                return existing
+        if self.try_build_account_config(as_of_date=str(as_of_date)) is None:
+            raise RuntimeError(f"account_snapshot_history_materialization_failed:{as_of_date}")
+        rebuilt = _json_load(history_path)
+        if not isinstance(rebuilt, dict):
+            raise RuntimeError(f"account_snapshot_history_missing_after_materialization:{as_of_date}")
+        failure = self.validate_snapshot_provenance(
+            snapshot=rebuilt,
+            as_of_date=str(as_of_date),
+            require_provenance=True,
+        )
+        if failure:
+            raise RuntimeError(f"account_snapshot_history_provenance_invalid:{failure}:{as_of_date}")
+        return rebuilt
+
     def try_build_account_config(self, *, as_of_date: str) -> JsonDict | None:
         """Build and persist snapshot; return account_config if status ok."""
         target_day = _try_parse_date(str(as_of_date))
@@ -694,9 +770,9 @@ class AccountSnapshotService:
         if str(snap.get("status") or "").lower() != "ok":
             return None
 
+        _write_json_atomic(self.paths.snapshot_history_path(as_of_date=str(as_of_date)), snap)
         if self._should_update_snapshot_last(candidate_snapshot=snap):
             _write_json_atomic(self.paths.snapshot_last_path, snap)
-        _write_json_atomic(self.paths.snapshot_history_path(as_of_date=str(as_of_date)), snap)
 
         cash = _to_float(snap.get("cash"), 0.0)
         total_value = _to_float(snap.get("current_portfolio_value"), 0.0)

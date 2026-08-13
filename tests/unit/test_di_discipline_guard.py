@@ -111,7 +111,6 @@ _EXPECTED_SERVICE_CONSTRUCTOR_CALLS: Counter[_ServiceConstructorKey] = Counter(
         ("zservices/visualization/visualization_manager.py", "VisualizationService"): 1,
         ("zservices/visualization/visualization_service.py", "VisualizationService"): 1,
         ("zservices/visualization/visualization_service_factory.py", "VisualizationService"): 1,
-        ("zui/services/optimized_status_service.py", "OptimizedStatusService"): 1,
         ("zui/services/shared_resources.py", "CatalogUIDataService"): 1,
         ("zui/services/unified_status_query_service.py", "UnifiedStatusQueryService"): 1,
     }

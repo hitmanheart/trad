@@ -135,7 +135,6 @@
 | P4.2 已收口 | `zui/components/data_status_display.py` | UI display -> UnifiedDataStatusService facade | 默认展示路径复用组合根 singleton；不再直接构造。 |
 | P4.3 已收口 | `zui/pages/data_management_page_modules/download_business_logic.py` | UI 页面 -> DataDownloadWebService facade | 复用组合根 singleton；下载业务语义不变。 |
 | D 已收口 | `zui/pages/data_management_page_modules/download_business_logic.py` | UI 页面 -> `IDataOperationService` facade | 只复用组合根 singleton；兼容 shim 待旧 import 消失后移除。 |
-| 展示适配 | `zui/services/optimized_status_service.py:555 OptimizedStatusService` | UI 状态读取 -> 展示 | 展示候选；退出条件为 UI provider 注入。 |
 | 展示适配 | `zui/services/shared_resources.py:115 CatalogUIDataService` | UI shared resources -> catalog 读模型 | 展示候选；保持只读。 |
 | P11 已收口 | `zui/services/shared_resources.py` | UI shared resources -> Catalog/Gap/default download | 只取组合根 provider；不得创建第二实例。 |
 | 展示适配 | `zui/services/unified_status_query_service.py:531 UnifiedStatusQueryService` | UI 查询 -> 状态展示 | 展示候选；保持只读。 |

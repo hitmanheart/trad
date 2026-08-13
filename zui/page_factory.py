@@ -77,9 +77,6 @@ class PageFactory(SingletonFactory[PageRender], ExtendedPageFactory):
             "stock_selection_info", "zui.pages.page_renders", "render_stock_selection_info"
         )
         self._register_lazy_page(
-            "backtest_training", "zui.pages.page_renders", "render_backtest_training"
-        )
-        self._register_lazy_page(
             "rl_training_workspace", "zui.pages.page_renders", "render_rl_training_page"
         )
         self._register_lazy_page(
@@ -324,7 +321,6 @@ class PageFactory(SingletonFactory[PageRender], ExtendedPageFactory):
             "rl_training_workspace": {"title": "RL训练总览", "icon": "🧠", "category": "选股与模型"},
             "rl_research": {"title": "RL研究专项", "icon": "🧪", "category": "选股与模型"},
             "evolution_monitoring": {"title": "策略监控", "icon": "📡", "category": "选股与模型"},
-            "backtest_training": {"title": "回测训练", "icon": "🔬", "category": "选股与模型"},
             # 人工介入
             "manual_review": {"title": "人工审核中心", "icon": "✅", "category": "人工介入"},
             "cloud_review_settings": {"title": "云端归因", "icon": "☁️", "category": "人工介入"},
@@ -350,7 +346,6 @@ class PageFactory(SingletonFactory[PageRender], ExtendedPageFactory):
                 "stock_selection_quality",
                 "rl_training_workspace",
                 "evolution_monitoring",
-                "backtest_training",
             ],
             "人工介入": ["manual_review", "cloud_review_settings"],
             "数据": ["data_management", "stock_pool_stats", "alert_center"],

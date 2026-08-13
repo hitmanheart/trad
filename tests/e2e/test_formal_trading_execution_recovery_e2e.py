@@ -51,7 +51,7 @@ def test_formal_plan_to_execution_ledger_snapshot_closes_single_day_loop(
             "plan_metadata": {
                 "as_of_date": "2026-01-02",
                 "trader_type": "default",
-                "cost_model": {"commission": 0.0, "slippage": 0.0},
+                "cost_model": {"model_id": "cn_a_stock_v0", "commission": 0.0, "slippage": 0.0},
             },
             "trading_plan": {
                 "status": "ok",

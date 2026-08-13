@@ -52,19 +52,6 @@ def render_news_policy_training() -> None:
     page.render()
 
 
-def render_backtest_training() -> None:
-    """渲染回测训练中心页面"""
-    from zui.pages.backtest_training.btp_main import BacktestTrainingPage
-
-    cache_key = "page_instance_backtest_training"
-    if cache_key not in st.session_state:
-        logger.info("初始化回测训练中心页面实例")
-        st.session_state[cache_key] = BacktestTrainingPage()
-
-    page = st.session_state[cache_key]
-    page.render()
-
-
 def render_rl_training_page() -> None:
     """渲染 RL 训练总览页面"""
     from zui.pages.rl_training_page import RlTrainingPage

@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import zservices.settings as settings_module
-from zservices.session import TradingSession
+from zcore.domain.session import TradingSession
 from zservices.settings import (
     UnifiedSettings,
     build_unified_settings,

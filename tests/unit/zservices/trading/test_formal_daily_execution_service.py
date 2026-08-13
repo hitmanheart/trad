@@ -174,6 +174,18 @@ def test_formal_order_validation_rejects_cross_seat_and_wrong_plan_date() -> Non
         _validate_formal_orders(plan=plan, plan_date="2026-08-11")
 
 
+def test_formal_execution_cost_model_is_plan_bound_and_fail_closed() -> None:
+    from zservices.trading.formal_daily_execution_service import _resolve_cost_model
+
+    assert _resolve_cost_model(
+        {"plan_metadata": {"cost_model": {"model_id": "cn_a_stock_v0", "commission": 0.0003, "slippage": 0.0001}}}
+    ) == (0.0003, 0.0001)
+    with pytest.raises(ValueError, match="cost_model_id_missing"):
+        _resolve_cost_model({"plan_metadata": {"cost_model": {"commission": 0.0, "slippage": 0.0}}})
+    with pytest.raises(ValueError, match="cost_model_values_invalid"):
+        _resolve_cost_model({"plan_metadata": {"cost_model": {"model_id": "cn_a_stock_v0", "commission": -1.0, "slippage": 0.0}}})
+
+
 def test_earlier_unexecuted_formal_plan_blocks_later_slot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

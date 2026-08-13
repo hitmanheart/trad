@@ -109,15 +109,17 @@ def _resolve_previous_trading_day(execution_date: str) -> str:
 def _resolve_cost_model(plan: Mapping[str, object]) -> tuple[float, float]:
     metadata = _dict_or_empty(plan.get("plan_metadata"))
     cost_model = _dict_or_empty(metadata.get("cost_model"))
-    if cost_model:
-        commission = _float_or_zero(cost_model.get("commission"))
-        slippage = _float_or_zero(cost_model.get("slippage"))
-        if math.isfinite(commission) and math.isfinite(slippage) and commission >= 0.0 and slippage >= 0.0:
-            return commission, slippage
-    from config.unified_config_v2 import get_backtest_config
-
-    config = get_backtest_config()
-    return float(config.commission), float(config.slippage)
+    model_id = str(cost_model.get("model_id") or "").strip()
+    if not model_id:
+        raise ValueError("formal_daily_execution_cost_model_id_missing")
+    try:
+        commission = float(cost_model.get("commission"))
+        slippage = float(cost_model.get("slippage"))
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("formal_daily_execution_cost_model_values_invalid") from exc
+    if not math.isfinite(commission) or not math.isfinite(slippage) or commission < 0.0 or slippage < 0.0:
+        raise ValueError("formal_daily_execution_cost_model_values_invalid")
+    return commission, slippage
 
 
 def _load_epoch() -> JsonDict:
@@ -236,12 +238,19 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
     plan = _read_json(plan_path)
     orders = _validate_formal_orders(plan=plan, plan_date=plan_date)
 
-    prior_snapshot_path = snapshot_paths.snapshot_history_path(as_of_date=plan_date)
-    prior_snapshot = _read_json(prior_snapshot_path)
+    snapshot_service = get_account_snapshot_service()
+    prior_snapshot = snapshot_service.ensure_history_snapshot_current(as_of_date=plan_date)
     if str(prior_snapshot.get("status") or "").lower() != "ok":
         raise RuntimeError(f"formal_daily_execution_prior_snapshot_not_ready:{plan_date}")
     if not isinstance(prior_snapshot.get("seat_cash_by_id"), dict):
         raise RuntimeError(f"formal_daily_execution_prior_seat_cash_missing:{plan_date}")
+    provenance_failure = snapshot_service.validate_snapshot_provenance(
+        snapshot=prior_snapshot,
+        as_of_date=plan_date,
+        require_provenance=True,
+    )
+    if provenance_failure:
+        raise RuntimeError(f"formal_daily_execution_prior_snapshot_{provenance_failure}:{plan_date}")
 
     ledger = AccountLedger()
     _assert_ledger_ready_for_incremental_execution(ledger=ledger)

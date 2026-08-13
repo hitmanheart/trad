@@ -4,11 +4,9 @@
 > 迁移说明：原 DESIGN.md 中的项目特定内容已按用户口径迁出（2026-01-23）。
 > 本文件作为项目契约索引的 canonical 入口之一；DESIGN.md 仅保留工作规范。
 >
-> **2026-07-29 契约替代声明**：旧生产历史计划回放的
+> **2026-08-13 offline-eval 边界修正**：
 > `runtime_data/trading_plan_offline_eval_last.json` 与
-> `runtime_data/trading_plan_offline_eval_history/` 已物理退役；相关周末、回填、周度重放及
-> 默认 Bayes 闭环已退出正式维护。本文其他历史段落若仍提及这些路径，只保留迁移审计价值，不能作为
-> 当前消费者、资金/席位、冠军、晋级、训练或正式收益证据。当前 25d 证据唯一解析入口为
+> `runtime_data/trading_plan_offline_eval_history/` 仍有训练、calibration、posterior、promotion、weekly 与 cloud review 的当前消费者，不能宣称已物理退役，也不得删除或迁移路径。它们是正式离线评估证据根，不是账户、资金、持仓或成交事实源；后续只能先指定唯一 resolver、逐消费者迁移并完成回归，再单独批准清理。当前 25d 证据唯一解析入口为
 > `resolve_current_research_fair25d_evidence(...)`；调用方必须显式区分 `formal_current` 与
 > `policy_raw_seat_local`。当前冠军模型能力读板只读 current-incumbents policy RAW fair25d；
 > formal-current 只服务执行效果、下游归因与未来资金公式研究，当前生产固定等权不消费其动态权重。RL challenger 仍只使用其自身冻结的同窗
@@ -1540,13 +1538,14 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
 - 事实来源（SSOT）
   - PaperTrading 回放报告（由调度器生成，facts-only，本地数据）：`runtime_data/paper_trading_last.json`（+ history）
     - 该文件是正式计划的 T+1 执行/回放监控报告，但其报告末态不是当前正式账户 SSOT；允许用于执行健康度、拒单、成交回放和反馈诊断，不得直接作为交易计划页当前现金/持仓或正式账户输入。
-    - 当前正式现金、持仓和四席归属固定由 `account_epoch.json + account_events.jsonl -> account_snapshot_last.json` 唯一派生；只有正式单日执行入口依据 official team current final 计划产生的事实 `fill` 和同一执行槽的 `execution_receipt` 可以按本节写入规则追加到账本，`signals / targets` 以及 paper/research/replay 产物均不得入账。`execution_receipt` 只证明该执行槽已处理，不改变现金或持仓。
+    - 当前正式现金、持仓和四席归属固定由 `account_epoch.json + account_events.jsonl -> account_snapshot_last.json` 唯一派生；只有正式单日执行入口依据 official team current final 计划产生的事实 `fill` 和同一执行槽的 `execution_receipt` 可以按本节写入规则追加到账本，`signals / targets` 以及 paper/research/replay 产物均不得入账。`execution_receipt` 只证明该执行槽已处理，不改变现金或持仓。交易计划页面的当前持仓只读取快照顶层聚合的 `shares/sellable_shares/cost_price`，席位仅展示聚合集合；“当日正式成交”只读当前 epoch 的 `type=fill && source_scope=official_team_plan` 账本事件，禁止读取 paper。
+    - 正式单日执行的费用只认该 `trading_plan_final.json::plan_metadata.cost_model` 内固化的 `model_id`、有限且非负的 `commission/slippage`；任一字段缺失或非法必须在追加账本前 fail-closed，禁止执行时回读当前 backtest/研究配置。印花税、过户费和最低佣金是否进入正式模拟是独立费用契约，不得借本规则静默改变。
   - PaperTrading 自反馈摘要（供治理链路消费，facts-only，小型 SSOT）：`runtime_data/paper_trading_feedback_last.json`
     - 门禁配置（paper-only；缺失是否阻断、覆盖/天数阈值）：`config/system/paper_feedback_gate_config.json`
       - `enforce_missing_feedback`: true 时"缺失即暂停晋升/进化"（仅 paper-only；不影响建议生成主链路）
     - 样本进度说明字段（只读，不改变交易行为）：`summary.min_portfolio_days / portfolio_days_remaining / portfolio_days_ready / blocker_source`，用于解释 `paper_trading_feedback_insufficient_days` 是"还差多少模拟交易天数"以及是否由 `account_epoch.reset_at` 触发的新纪元窗口造成。
   - 账户快照（供计划链路消费，facts-only）：`runtime_data/accounting/account_snapshot_last.json`（+ history）
-    - 所有正式快照必须由同一 reducer 从 `account_epoch + 截至目标日的 account_events.jsonl` 确定性重放；reset 日的空仓和四席等额现金直接来自 epoch，不需要 paper/reset seed。无新事件日期也必须重放，不得读取旧 snapshot 作为 carry-forward 输入。
+    - 所有正式快照必须由同一 reducer 从 `account_epoch + 截至目标日的 account_events.jsonl` 确定性重放；reset 日的空仓和四席等额现金直接来自 epoch，不需要 paper/reset seed。无新事件日期也必须重放，不得读取旧 snapshot 作为 carry-forward 输入。每份新 schema 快照必须携带 `epoch_id`、`source_event_count`、`source_events_sha256`；正式 T+1 执行读取计划日前 history 前，必须用 reducer 校验这些字段与同一账本前缀，陈旧或中断写出的派生快照只能重建后复核，失败则在追加 `fill` 前 fail-closed。
     - 上述禁止读取旧 snapshot，是指禁止用旧快照回填现金、持仓、席位或成交事实。风险基线允许只读同一 epoch、`status=ok` 且日期严格早于目标日的 `account_snapshot_history.current_portfolio_value`：最近一个可信日频收盘作为 `day_start_portfolio_value`，全部可信历史日频收盘与当前权益的最大值作为 `peak_portfolio_value`。缺少可信前日时，仅 reset 当日可用 epoch `initial_capital` 作为 day start；reset 后其他日期必须缺失并由 RiskManager fail-closed。当前系统只有日频估值，`intraday_peak_portfolio_value` 必须缺失，不得用日初、收盘、历史峰值或同日重复生成结果伪造。
     - `TRADER_PLAN_EXPORT` 只能消费目标日统一 snapshot 的内存 `account_config` 适配；目标日 snapshot 缺失、重放失败或估值未就绪时 fail-closed，禁止改读 paper、旧 snapshot、默认资金或默认空仓。
     - 统一 snapshot 必须内嵌 `seats.{stable,trend,opportunistic,explorer}.cash/positions/lots`，总现金和总持仓只能由四席聚合。`reserved_cash / deployable_cash / approved_buying_power` 属于预算和风控派生，不是账户事实。
