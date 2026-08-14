@@ -126,13 +126,7 @@ def _resolve_account_reset_epoch(epoch: object) -> tuple[bool, float | None]:
     epoch_id = str(payload.get("epoch_id") or "").strip()
     reset_at = str(payload.get("reset_at") or "").strip()
     initial_capital = _float_or_none(payload.get("initial_capital"))
-    valid = bool(
-        epoch_id
-        and reset_at
-        and initial_capital is not None
-        and math.isfinite(initial_capital)
-        and initial_capital > 0.0
-    )
+    valid = bool(epoch_id and reset_at and initial_capital is not None and math.isfinite(initial_capital) and initial_capital > 0.0)
     return valid, initial_capital if valid else None
 
 
@@ -552,16 +546,11 @@ def _humanize_market_environment_label(value: object, *, status: object = None) 
     return "未知"
 
 
-def _build_formal_execution_empty_message(
-    *, plan_day: object, snapshot_day: object, order_count: int
-) -> str:
+def _build_formal_execution_empty_message(*, plan_day: object, snapshot_day: object, order_count: int) -> str:
     plan_day_text = str(plan_day or "").strip()[:10]
     snapshot_day_text = str(snapshot_day or "").strip()[:10]
     if order_count > 0 and plan_day_text and plan_day_text == snapshot_day_text:
-        return (
-            f"{_format_cn_date_label(plan_day_text)}正式订单尚待下一交易日数据就绪后自动模拟执行；"
-            "当前空仓或旧持仓不表示计划丢失。"
-        )
+        return f"{_format_cn_date_label(plan_day_text)}正式订单尚待下一交易日数据就绪后自动模拟执行；当前空仓或旧持仓不表示计划丢失。"
     return f"{snapshot_day_text or '当前账户状态日'}没有正式成交。"
 
 
@@ -688,6 +677,38 @@ def _build_executable_order_summary_rows(full_plan: JsonDict) -> JsonRows:
     return _impl(full_plan)
 
 
+def _normalize_confidence(value: object) -> float | None:
+    from zui.pages.trading_plan_page_modules.trading_plan_page_view_models import (
+        normalize_confidence as _impl,
+    )
+
+    return _impl(value)
+
+
+def _classify_confidence(value: object) -> str:
+    from zui.pages.trading_plan_page_modules.trading_plan_page_view_models import (
+        classify_confidence as _impl,
+    )
+
+    return _impl(value)
+
+
+def _format_confidence(value: object) -> str:
+    from zui.pages.trading_plan_page_modules.trading_plan_page_view_models import (
+        format_confidence as _impl,
+    )
+
+    return _impl(value)
+
+
+def _build_signal_confidence_view(signal: JsonDict) -> JsonDict:
+    from zui.pages.trading_plan_page_modules.trading_plan_page_view_models import (
+        build_signal_confidence_view as _impl,
+    )
+
+    return _impl(signal)
+
+
 def _resolve_plan_stock_selection_snapshot(full_plan: JsonDict) -> JsonDict:
     """Resolve the candidate snapshot date from the plan artifact itself."""
     source = _as_dict(full_plan.get("_source"))
@@ -769,9 +790,7 @@ def _load_current_rl_champion_promotion_times(
     for trader in _EXPECTED_TRADER_TYPES:
         entry = _as_dict(incumbents.get(trader))
         migration = _as_dict(entry.get("deterministic_observation_migration"))
-        manifest_path = _resolve_local_artifact_path(
-            migration.get("source_manifest_path") or entry.get("manifest_path")
-        )
+        manifest_path = _resolve_local_artifact_path(migration.get("source_manifest_path") or entry.get("manifest_path"))
         finished_at = ""
         if manifest_path is not None:
             try:
@@ -1741,6 +1760,11 @@ def _humanize_trader_label(value: object) -> str:
     return result if isinstance(result, str) else str(result or "")
 
 
+def _humanize_market_regime_position_bucket(value: object) -> str:
+    result = _call_trading_plan_evidence_renderer("_humanize_market_regime_position_bucket", value)
+    return result if isinstance(result, str) else str(result or "未知")
+
+
 def _sell_readout_scope_caption() -> str:
     result = _call_trading_plan_evidence_renderer("_sell_readout_scope_caption")
     return result if isinstance(result, str) else str(result or "")
@@ -2117,11 +2141,7 @@ class TradingPlanPage(ZBasePage):
                 from zui.services.system_tools_data_service import get_background_services_status
 
                 scheduler_status = next(
-                    (
-                        {str(key): value for key, value in row.items()}
-                        for row in get_background_services_status()
-                        if str(row.get("service_id") or "") == "scheduler"
-                    ),
+                    ({str(key): value for key, value in row.items()} for row in get_background_services_status() if str(row.get("service_id") or "") == "scheduler"),
                     {},
                 )
             except TRADING_PLAN_UI_RECOVERABLE_EXCEPTIONS as exc:
@@ -2174,31 +2194,18 @@ class TradingPlanPage(ZBasePage):
             if not epoch_valid:
                 st.error("正式账户 epoch 缺失或初始资金非法，已禁用重置；请先修复正式账户事实链，系统不会使用默认资金兜底。")
             if not scheduler_ready:
-                st.error(
-                    "scheduler 未处于可写状态，已禁用完整重置："
-                    f"{scheduler_status.get('error_message') or scheduler_status.get('status') or 'unknown'}。"
-                )
+                st.error(f"scheduler 未处于可写状态，已禁用完整重置：{scheduler_status.get('error_message') or scheduler_status.get('status') or 'unknown'}。")
             confirm_ok = str(confirm_text or "").strip() == _RESET_CONFIRM_TEXT
             password_ok = bool(reset_password_secret) and hmac.compare_digest(
                 str(reset_password_input or "").strip(),
                 str(reset_password_secret),
             )
             init_capital_value = _float_or_none(init_capital)
-            init_capital_valid = bool(
-                init_capital_value is not None
-                and math.isfinite(init_capital_value)
-                and init_capital_value > 0.0
-            )
+            init_capital_valid = bool(init_capital_value is not None and math.isfinite(init_capital_value) and init_capital_value > 0.0)
             do_reset = st.button(
                 "🧹 自动归档后提交正式账户重置",
                 use_container_width=True,
-                disabled=not (
-                    confirm_ok
-                    and password_ok
-                    and scheduler_ready
-                    and epoch_valid
-                    and init_capital_valid
-                ),
+                disabled=not (confirm_ok and password_ok and scheduler_ready and epoch_valid and init_capital_valid),
                 help="必须先输入固定确认词和正确口令；scheduler 会先归档旧账户，再执行重置。",
             )
 
@@ -2783,11 +2790,7 @@ class TradingPlanPage(ZBasePage):
                             "股票": ((str(row.get("name") or "").strip() + " ") if str(row.get("name") or "").strip() else "") + str(row.get("symbol") or ""),
                             "持股(股)": _int_or_default(row.get("shares")),
                             "可卖(股)": _int_or_default(row.get("sellable_shares")),
-                            "席位": "、".join(
-                                _humanize_trader_label(seat_id)
-                                for seat_id in str(row.get("owner_traders_text") or "").split("、")
-                                if seat_id
-                            ) or "-",
+                            "席位": "、".join(_humanize_trader_label(seat_id) for seat_id in str(row.get("owner_traders_text") or "").split("、") if seat_id) or "-",
                             "成本": _format_money_metric(row.get("avg_cost")),
                         }
                         for row in holdings_rows
@@ -2811,6 +2814,8 @@ class TradingPlanPage(ZBasePage):
                         "股数": _int_or_default(row.get("quantity")) if row.get("quantity") not in {None, ""} else 0,
                         "计划金额": _format_money_metric(row.get("value")),
                         "席位": _humanize_trader_label(row.get("owner_trader") or "-"),
+                        "信号置信度": str(row.get("confidence_level_short") or "未知"),
+                        "置信度数值": str(row.get("confidence_text") or "未知"),
                     }
                     for row in order_rows
                     if isinstance(row, dict)
@@ -2820,6 +2825,50 @@ class TradingPlanPage(ZBasePage):
                     use_container_width=True,
                     hide_index=True,
                 )
+                st.caption("置信度表示模型信号强度，不代表收益概率、胜率或确定性。")
+                with st.expander("查看信号置信度与策略约束详情", expanded=False):
+                    detail_rows: JsonRows = []
+                    for row in order_rows:
+                        source_traders = [str(item).strip() for item in _as_list(row.get("source_traders")) if str(item).strip()]
+                        supporting_traders = [str(item).strip() for item in _as_list(row.get("supporting_traders")) if str(item).strip()]
+                        reason = str(row.get("override_reason") or "").strip()
+                        reason_counts, _ = _humanize_override_reason_counts({reason: 1} if reason else {})
+                        reason_human = next(iter(reason_counts), reason or "无")
+                        bucket = str(row.get("market_regime_position_bucket_4_state") or "").strip()
+                        bucket_human = _humanize_market_regime_position_bucket(bucket)
+                        target_position = _float_or_none(row.get("target_position"))
+                        signal_strength = _normalize_confidence(row.get("signal_strength"))
+                        policy_entry_score = _float_or_none(row.get("policy_entry_score"))
+                        team_score = _float_or_none(row.get("team_score"))
+                        raw_confidence = row.get("confidence_raw")
+                        raw_confidence_text = str(raw_confidence) if row.get("confidence_raw_status") == "present" else "缺失"
+                        detail_rows.append(
+                            {
+                                "股票": ((str(row.get("name") or "").strip() + " ") if str(row.get("name") or "").strip() else "") + str(row.get("symbol") or ""),
+                                "信号置信度": str(row.get("confidence_level_label") or "未知"),
+                                "置信度数值": str(row.get("confidence_text") or "未知"),
+                                "原始 confidence": raw_confidence_text,
+                                "置信度来源": "confidence"
+                                if row.get("confidence_source") == "confidence"
+                                else "signal_strength（旧计划兼容回退）"
+                                if row.get("confidence_source") == "signal_strength_fallback"
+                                else "未知",
+                                "signal_strength": f"{signal_strength:.3f}" if signal_strength is not None else "未知",
+                                "策略入口分数": f"{policy_entry_score:.3f}" if policy_entry_score is not None and math.isfinite(policy_entry_score) else "未知",
+                                "团队分数": f"{team_score:.3f}" if team_score is not None and math.isfinite(team_score) else "未知",
+                                "归属席位": f"{_humanize_trader_label(row.get('owner_trader'))}（{row.get('owner_trader')}）",
+                                "来源席位": "、".join(f"{_humanize_trader_label(item)}（{item}）" for item in source_traders) or "无",
+                                "支持席位": "、".join(f"{_humanize_trader_label(item)}（{item}）" for item in supporting_traders) or "无",
+                                "目标仓位": f"{target_position:.2%}" if target_position is not None and math.isfinite(target_position) else "未知",
+                                "市场风险桶": f"{bucket_human.split('：', 1)[0]}（{bucket}）" if bucket else "未知",
+                                "仓位调整原因": reason_human,
+                            }
+                        )
+                    st.dataframe(detail_rows, use_container_width=True, hide_index=True)
+                    for row in order_rows:
+                        for prompt in _as_list(row.get("risk_prompts")):
+                            if str(prompt).strip():
+                                st.warning(f"{row.get('symbol') or '未知股票'}：{prompt}")
             else:
                 st.info("今天最终订单为空：不买、不卖、不调仓。")
 
@@ -2872,10 +2921,7 @@ class TradingPlanPage(ZBasePage):
             st.caption(f"这份计划里发现旧权重过度集中{('（' + original_top + '）') if original_top else ''}，正则化为 {regularized_to or 'equal_weight'}。")
 
         if bool(readout.get("uses_retired_weight_semantics")):
-            st.warning(
-                "这份历史计划包含已退役的非等权字段，仅用于历史读回，不能作为当前资金口径。"
-                f"计划生成时间：{plan_generated_at or '-'}；当前正式资金仍固定四席各 25%。"
-            )
+            st.warning(f"这份历史计划包含已退役的非等权字段，仅用于历史读回，不能作为当前资金口径。计划生成时间：{plan_generated_at or '-'}；当前正式资金仍固定四席各 25%。")
 
         research_rows = readout.get("research_rows") if isinstance(readout.get("research_rows"), list) else []
         if research_rows:

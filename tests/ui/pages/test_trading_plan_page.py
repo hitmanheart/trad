@@ -61,23 +61,27 @@ from zui.pages.trading_plan_page import (
         ),
     ],
 )
-def test_resolve_account_reset_epoch_fails_closed(
-    epoch: dict[str, object], expected: tuple[bool, float | None]
-) -> None:
+def test_resolve_account_reset_epoch_fails_closed(epoch: dict[str, object], expected: tuple[bool, float | None]) -> None:
     assert _resolve_account_reset_epoch(epoch) == expected
 
 
 def test_formal_execution_empty_message_distinguishes_pending_plan_from_no_fill() -> None:
-    assert _build_formal_execution_empty_message(
-        plan_day="2026-08-12",
-        snapshot_day="2026-08-12",
-        order_count=2,
-    ) == "2026年08月12日正式订单尚待下一交易日数据就绪后自动模拟执行；当前空仓或旧持仓不表示计划丢失。"
-    assert _build_formal_execution_empty_message(
-        plan_day="2026-08-11",
-        snapshot_day="2026-08-12",
-        order_count=2,
-    ) == "2026-08-12没有正式成交。"
+    assert (
+        _build_formal_execution_empty_message(
+            plan_day="2026-08-12",
+            snapshot_day="2026-08-12",
+            order_count=2,
+        )
+        == "2026年08月12日正式订单尚待下一交易日数据就绪后自动模拟执行；当前空仓或旧持仓不表示计划丢失。"
+    )
+    assert (
+        _build_formal_execution_empty_message(
+            plan_day="2026-08-11",
+            snapshot_day="2026-08-12",
+            order_count=2,
+        )
+        == "2026-08-12没有正式成交。"
+    )
 
 
 class _TradingPlanPageMarketEnvCache(Protocol):
@@ -353,6 +357,24 @@ def test_current_holdings_vs_plan_labels_orders_as_formal_simulation_instruction
             "quantity": 400,
             "value": 25280.0,
             "owner_trader": "stable",
+            "confidence_level_short": "低",
+            "confidence_level_label": "低置信度",
+            "confidence_text": "0.438",
+            "confidence_raw": 0.4381613956,
+            "confidence_raw_status": "present",
+            "confidence_source": "confidence",
+            "signal_strength": 0.4381613956,
+            "policy_entry_score": 1.0,
+            "team_score": 0.25,
+            "source_traders": ["opportunistic"],
+            "supporting_traders": [],
+            "target_position": 0.1406258933,
+            "override_reason": "trading_policy_target_gross_exposure_cap",
+            "market_regime_position_bucket_4_state": "extreme_risk",
+            "risk_prompts": [
+                "低置信度且无交叉席位支持：属于探索型信号，不宜直接理解为高确定性机会。",
+                "当前市场风险较高，仓位上限收紧；该仓位不代表信号具有高确定性。",
+            ],
         }
     ]
 
@@ -372,9 +394,22 @@ def test_current_holdings_vs_plan_labels_orders_as_formal_simulation_instruction
     assert any("今日计划订单" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
     assert any("正式模拟交易指令" in str(call.args[0]) for call in mock_st.caption.call_args_list)
     assert any("自动撮合" in str(call.args[0]) for call in mock_st.caption.call_args_list)
-    rendered = mock_st.dataframe.call_args_list[-1].args[0]
+    rendered = next(call.args[0] for call in mock_st.dataframe.call_args_list if "计划动作" in list(getattr(getattr(call.args[0], "data", call.args[0]), "columns", [])))
     rendered_data = getattr(rendered, "data", rendered)
     assert "计划动作" in list(rendered_data.columns)
+    assert "信号置信度" in list(rendered_data.columns)
+    assert "置信度数值" in list(rendered_data.columns)
+    assert any("不代表收益概率" in str(call.args[0]) for call in mock_st.caption.call_args_list)
+    warnings = [str(call.args[0]) for call in mock_st.warning.call_args_list]
+    assert any("低置信度且无交叉席位支持" in text for text in warnings)
+    assert any("当前市场风险较高" in text for text in warnings)
+    detail_rows = next(call.args[0] for call in mock_st.dataframe.call_args_list if isinstance(call.args[0], list) and call.args[0] and "原始 confidence" in call.args[0][0])
+    assert detail_rows[0]["信号置信度"] == "低置信度"
+    assert detail_rows[0]["策略入口分数"] == "1.000"
+    assert detail_rows[0]["团队分数"] == "0.250"
+    assert detail_rows[0]["目标仓位"] == "14.06%"
+    assert detail_rows[0]["市场风险桶"] == "极端风险（extreme_risk）"
+    assert detail_rows[0]["仓位调整原因"] == "账户总仓位超过正式上限后，系统按总暴露硬上限裁剪了目标仓位"
     mock_weights.assert_called_once()
 
 
@@ -505,32 +540,83 @@ def test_build_final_plan_summary_rows_keeps_stock_name_column() -> None:
 
 
 def test_build_executable_order_summary_rows_excludes_signal_only_candidates() -> None:
-    rows = _build_executable_order_summary_rows(
-        {
-            "signals": [
-                {"symbol": "300274.SZ", "target_position": 0.3, "owner_trader": "stable"},
-                {
-                    "symbol": "300750.SZ",
-                    "current_position": 0.0,
-                    "target_position": 0.3,
-                    "owner_trader": "stable",
-                },
-                {"symbol": "600031.SH", "target_position": 0.3, "owner_trader": "stable"},
-            ],
-            "trading_plan": {
-                "orders": [
-                    {"symbol": "300274.SZ", "action": "buy", "quantity": 100, "value": 16346.0},
-                    {"symbol": "600031.SH", "action": "buy", "quantity": 1500, "value": 28425.0},
-                ],
+    full_plan = {
+        "signals": [
+            {
+                "symbol": "300274.SZ",
+                "target_position": 0.3,
+                "owner_trader": "stable",
+                "confidence": 0.70,
             },
-        }
-    )
+            {
+                "symbol": "300750.SZ",
+                "current_position": 0.0,
+                "target_position": 0.3,
+                "owner_trader": "stable",
+            },
+            {"symbol": "600031.SH", "target_position": 0.3, "owner_trader": "stable"},
+        ],
+        "trading_plan": {
+            "orders": [
+                {"symbol": "300274.SZ", "action": "buy", "quantity": 100, "value": 16346.0},
+                {"symbol": "600031.SH", "action": "buy", "quantity": 1500, "value": 28425.0},
+            ],
+        },
+    }
+    before = json.loads(json.dumps(full_plan))
+    rows = _build_executable_order_summary_rows(full_plan)
 
     keyed = {str(row["symbol"]): row for row in rows}
+    assert full_plan == before
     assert set(keyed) == {"300274.SZ", "600031.SH"}
     assert keyed["300274.SZ"]["action"] == "买入"
     assert keyed["600031.SH"]["quantity"] == 1500
-    assert "target_position" not in keyed["300274.SZ"]
+    assert keyed["300274.SZ"]["target_position"] == 0.3
+    assert keyed["300274.SZ"]["confidence_level"] == "high"
+    assert keyed["600031.SH"]["confidence_level"] == "unknown"
+
+
+def test_executable_order_summary_uses_signal_confidence_not_policy_entry_score() -> None:
+    full_plan = {
+        "signals": [
+            {
+                "symbol": "000009.SZ",
+                "confidence": 0.4381613956,
+                "signal_strength": 0.4381613956,
+                "policy_entry_score": 1.0,
+                "team_score": 0.25,
+                "owner_trader": "opportunistic",
+                "source_traders": ["opportunistic"],
+                "supporting_traders": [],
+                "target_position": 0.1406258933,
+                "override_reason": "trading_policy_target_gross_exposure_cap",
+                "market_regime_position_bucket_4_state": "extreme_risk",
+            }
+        ],
+        "trading_plan": {
+            "orders": [
+                {
+                    "symbol": "000009.SZ",
+                    "action": "buy",
+                    "quantity": 1700,
+                    "value": 14042.0,
+                    "owner_trader": "opportunistic",
+                }
+            ]
+        },
+    }
+    before = json.loads(json.dumps(full_plan))
+
+    row = _build_executable_order_summary_rows(full_plan)[0]
+
+    assert full_plan == before
+    assert row["confidence_level"] == "low"
+    assert row["confidence_level_label"] == "低置信度"
+    assert row["confidence_text"] == "0.438"
+    assert row["policy_entry_score"] == 1.0
+    assert row["team_score"] == 0.25
+    assert row["supporting_traders"] == []
+    assert len(row["risk_prompts"]) == 2
 
 
 def test_build_team_gate_weight_strategy_readout_exposes_fixed_equal_seat() -> None:
@@ -799,9 +885,7 @@ def test_load_fair25d_performance_accepts_current_opportunity_bundle_v6(
                             "max_drawdown": -0.01,
                             "trade_count": 10,
                         },
-                        "execution_diagnostics": {
-                            "cash_utilization": {"avg_invested_ratio": 0.55}
-                        },
+                        "execution_diagnostics": {"cash_utilization": {"avg_invested_ratio": 0.55}},
                     },
                     "effective_25d_evidence": {
                         "status": "ok",

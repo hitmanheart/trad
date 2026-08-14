@@ -12,9 +12,15 @@ from copy import deepcopy
 from pathlib import Path
 from typing import TypeGuard
 
+import pytest
+
 from zui.pages.trading_plan_page import (
+    _build_signal_confidence_view,
     _build_trader_raw_plan_compare_view,
+    _classify_confidence,
+    _format_confidence,
     _humanize_trader_label,
+    _normalize_confidence,
     _resolve_plan_stock_selection_snapshot,
 )
 
@@ -33,6 +39,45 @@ def _json_rows(parent: Mapping[str, object], key: str) -> list[dict[str, object]
     value = parent[key]
     assert isinstance(value, list) and all(_is_json_dict(item) for item in value)
     return value
+
+
+@pytest.mark.parametrize(
+    ("value", "expected_level", "expected_text"),
+    [
+        (0.4381613956, "low", "0.438"),
+        (0.499999, "low", "0.500"),
+        (0.50, "medium", "0.500"),
+        (0.699999, "medium", "0.700"),
+        (0.70, "high", "0.700"),
+    ],
+)
+def test_signal_confidence_display_boundaries(value: float, expected_level: str, expected_text: str) -> None:
+    assert _normalize_confidence(value) == value
+    assert _classify_confidence(value) == expected_level
+    assert _format_confidence(value) == expected_text
+
+
+@pytest.mark.parametrize(
+    "value",
+    [None, float("nan"), float("inf"), -0.01, 1.01, "not-a-number", True, {}, []],
+)
+def test_signal_confidence_invalid_values_are_unknown(value: object) -> None:
+    assert _normalize_confidence(value) is None
+    assert _classify_confidence(value) == "unknown"
+    assert _format_confidence(value) == "未知"
+
+
+def test_signal_confidence_fallback_only_applies_when_confidence_field_is_absent() -> None:
+    fallback = _build_signal_confidence_view({"signal_strength": 0.61})
+    assert fallback["confidence"] == 0.61
+    assert fallback["confidence_source"] == "signal_strength_fallback"
+    assert fallback["confidence_level"] == "medium"
+
+    for invalid in (None, "bad", float("nan"), 1.2):
+        unknown = _build_signal_confidence_view({"confidence": invalid, "signal_strength": 0.95})
+        assert unknown["confidence"] is None
+        assert unknown["confidence_source"] == "unknown"
+        assert unknown["confidence_level"] == "unknown"
 
 
 def test_trader_raw_plan_compare_view_is_readonly_and_does_not_write_back() -> None:
@@ -139,9 +184,7 @@ def test_plan_candidate_snapshot_uses_directory_date_without_plan_metadata() -> 
     }
 
 
-def test_current_holdings_readout_uses_aggregate_position_and_all_seats(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_current_holdings_readout_uses_aggregate_position_and_all_seats(tmp_path: Path, monkeypatch) -> None:
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
         _load_current_holdings_readout,
     )
@@ -185,9 +228,7 @@ def test_current_holdings_readout_uses_aggregate_position_and_all_seats(
     ]
 
 
-def test_current_epoch_formal_fills_readout_excludes_paper_and_old_epochs(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_current_epoch_formal_fills_readout_excludes_paper_and_old_epochs(tmp_path: Path, monkeypatch) -> None:
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
         _load_current_epoch_formal_fills_readout,
     )
@@ -203,34 +244,101 @@ def test_current_epoch_formal_fills_readout_excludes_paper_and_old_epochs(
         "cash": 200000.0,
         "current_portfolio_value": 200000.0,
     }
-    (accounting_dir / "account_snapshot_last.json").write_text(
-        json.dumps(snapshot), encoding="utf-8"
-    )
+    (accounting_dir / "account_snapshot_last.json").write_text(json.dumps(snapshot), encoding="utf-8")
     monkeypatch.setattr(
         "zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts._load_validated_formal_snapshot",
         lambda: (snapshot, ""),
     )
     events = [
-        {"event_id": "current-fill", "type": "fill", "event_time": "2026-08-12T09:30:00+08:00", "payload": {"source_scope": "official_team_plan", "source_epoch_id": "current", "source_execution_date": "2026-08-12", "source_plan_path": "reports/trader_plans/2026-08-11/trading_plan_final.json", "source_plan_sha256": "current-hash", "symbol": "AAA.SZ", "side": "buy", "quantity": 100, "price": 10, "fees_total": 1, "owner_trader": "stable", "seat_id": "stable", "source_plan_date": "2026-08-11"}},
-        {"event_id": "prior-day-fill", "type": "fill", "event_time": "2026-08-11T09:30:00+08:00", "payload": {"source_scope": "official_team_plan", "source_epoch_id": "current", "source_execution_date": "2026-08-11", "source_plan_path": "reports/trader_plans/2026-08-10/trading_plan_final.json", "source_plan_sha256": "prior-hash", "symbol": "PRIOR.SZ", "side": "buy", "quantity": 100, "price": 9, "fees_total": 1, "owner_trader": "stable", "seat_id": "stable", "source_plan_date": "2026-08-10"}},
-        {"event_id": "paper-fill", "type": "fill", "event_time": "2026-08-12T09:30:00+08:00", "payload": {"source_scope": "paper", "source_epoch_id": "current", "source_execution_date": "2026-08-12", "symbol": "PAPER.SZ", "side": "buy", "quantity": 100, "price": 10, "fees_total": 1}},
-        {"event_id": "old-fill", "type": "fill", "event_time": "2026-08-12T09:30:00+08:00", "payload": {"source_scope": "official_team_plan", "source_epoch_id": "old", "source_execution_date": "2026-08-12", "source_plan_date": "2026-08-11", "source_plan_path": "reports/trader_plans/2026-08-11/trading_plan_final.json", "source_plan_sha256": "old-hash", "symbol": "OLD.SZ", "side": "buy", "quantity": 100, "price": 10, "fees_total": 1, "owner_trader": "stable", "seat_id": "stable"}},
+        {
+            "event_id": "current-fill",
+            "type": "fill",
+            "event_time": "2026-08-12T09:30:00+08:00",
+            "payload": {
+                "source_scope": "official_team_plan",
+                "source_epoch_id": "current",
+                "source_execution_date": "2026-08-12",
+                "source_plan_path": "reports/trader_plans/2026-08-11/trading_plan_final.json",
+                "source_plan_sha256": "current-hash",
+                "symbol": "AAA.SZ",
+                "side": "buy",
+                "quantity": 100,
+                "price": 10,
+                "fees_total": 1,
+                "owner_trader": "stable",
+                "seat_id": "stable",
+                "source_plan_date": "2026-08-11",
+            },
+        },
+        {
+            "event_id": "prior-day-fill",
+            "type": "fill",
+            "event_time": "2026-08-11T09:30:00+08:00",
+            "payload": {
+                "source_scope": "official_team_plan",
+                "source_epoch_id": "current",
+                "source_execution_date": "2026-08-11",
+                "source_plan_path": "reports/trader_plans/2026-08-10/trading_plan_final.json",
+                "source_plan_sha256": "prior-hash",
+                "symbol": "PRIOR.SZ",
+                "side": "buy",
+                "quantity": 100,
+                "price": 9,
+                "fees_total": 1,
+                "owner_trader": "stable",
+                "seat_id": "stable",
+                "source_plan_date": "2026-08-10",
+            },
+        },
+        {
+            "event_id": "paper-fill",
+            "type": "fill",
+            "event_time": "2026-08-12T09:30:00+08:00",
+            "payload": {
+                "source_scope": "paper",
+                "source_epoch_id": "current",
+                "source_execution_date": "2026-08-12",
+                "symbol": "PAPER.SZ",
+                "side": "buy",
+                "quantity": 100,
+                "price": 10,
+                "fees_total": 1,
+            },
+        },
+        {
+            "event_id": "old-fill",
+            "type": "fill",
+            "event_time": "2026-08-12T09:30:00+08:00",
+            "payload": {
+                "source_scope": "official_team_plan",
+                "source_epoch_id": "old",
+                "source_execution_date": "2026-08-12",
+                "source_plan_date": "2026-08-11",
+                "source_plan_path": "reports/trader_plans/2026-08-11/trading_plan_final.json",
+                "source_plan_sha256": "old-hash",
+                "symbol": "OLD.SZ",
+                "side": "buy",
+                "quantity": 100,
+                "price": 10,
+                "fees_total": 1,
+                "owner_trader": "stable",
+                "seat_id": "stable",
+            },
+        },
     ]
-    (accounting_dir / "account_events.jsonl").write_text(
-        "\n".join(json.dumps(event) for event in events) + "\n", encoding="utf-8"
-    )
+    (accounting_dir / "account_events.jsonl").write_text("\n".join(json.dumps(event) for event in events) + "\n", encoding="utf-8")
 
     readout = _load_current_epoch_formal_fills_readout()
 
     assert readout["epoch_id"] == "current"
     assert readout["status"] == "ok"
     assert readout["execution_date"] == "2026-08-12"
-    assert readout["rows"] == [{"execution_date": "2026-08-12", "symbol": "AAA.SZ", "side": "buy", "quantity": 100.0, "price": 10.0, "fees_total": 1.0, "owner_trader": "stable", "plan_date": "2026-08-11"}]
+    assert readout["rows"] == [
+        {"execution_date": "2026-08-12", "symbol": "AAA.SZ", "side": "buy", "quantity": 100.0, "price": 10.0, "fees_total": 1.0, "owner_trader": "stable", "plan_date": "2026-08-11"}
+    ]
 
 
-def test_formal_fills_readout_fails_closed_on_corrupt_ledger(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_formal_fills_readout_fails_closed_on_corrupt_ledger(tmp_path: Path, monkeypatch) -> None:
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
         _load_current_epoch_formal_fills_readout,
     )
@@ -252,9 +360,7 @@ def test_formal_fills_readout_fails_closed_on_corrupt_ledger(
     assert str(readout["error"]).startswith("account_ledger_unreadable:")
 
 
-def test_account_readouts_fail_closed_when_snapshot_or_epoch_is_unavailable(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_account_readouts_fail_closed_when_snapshot_or_epoch_is_unavailable(tmp_path: Path, monkeypatch) -> None:
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
         _load_account_snapshot_summary_readout,
         _load_current_epoch_formal_fills_readout,
@@ -291,9 +397,7 @@ def test_account_readouts_fail_closed_when_snapshot_or_epoch_is_unavailable(
     assert fills["error"] == "account_snapshot_status_not_ok:no_data"
 
 
-def test_formal_fills_readout_rejects_missing_epoch_and_invalid_snapshot_day(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_formal_fills_readout_rejects_missing_epoch_and_invalid_snapshot_day(tmp_path: Path, monkeypatch) -> None:
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
         _load_current_epoch_formal_fills_readout,
     )
@@ -314,9 +418,7 @@ def test_formal_fills_readout_rejects_missing_epoch_and_invalid_snapshot_day(
     assert readout["error"] == "account_epoch_id_missing"
 
 
-def test_holdings_readout_rejects_real_ledger_ahead_of_snapshot(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_holdings_readout_rejects_real_ledger_ahead_of_snapshot(tmp_path: Path, monkeypatch) -> None:
     from zservices.accounting.account_ledger import AccountLedger
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
         _load_current_holdings_readout,

@@ -38,15 +38,7 @@ def _try_read_json_dict(path: Path) -> JsonDict | None:
 
 def _load_stock_name_map_for_ui() -> dict[str, str]:
     basic_dir = Path("trad_data") / "unified" / "raw" / "stock" / "basic"
-    candidates = (
-        [
-            path
-            for path in sorted(basic_dir.glob("stock_basic_*.csv"), reverse=True)
-            if "test" not in path.name.lower()
-        ]
-        if basic_dir.exists()
-        else []
-    )
+    candidates = [path for path in sorted(basic_dir.glob("stock_basic_*.csv"), reverse=True) if "test" not in path.name.lower()] if basic_dir.exists() else []
     if not candidates:
         fallback = Path("trad_data") / "unified" / "stock_basic.csv"
         candidates = [fallback] if fallback.exists() else []
@@ -180,12 +172,7 @@ def _read_plan_generated_at_for_status(path: Path) -> str:
     if not isinstance(payload, dict):
         return "生成时间缺失"
     plan_metadata = _dict_or_empty(payload.get("plan_metadata"))
-    generated_at = str(
-        plan_metadata.get("generated_at")
-        or payload.get("generated_at")
-        or payload.get("created_at")
-        or ""
-    ).strip()
+    generated_at = str(plan_metadata.get("generated_at") or payload.get("generated_at") or payload.get("created_at") or "").strip()
     return generated_at or "生成时间缺失"
 
 
@@ -468,9 +455,7 @@ def _build_formal_plan_account_input_freshness_status(
             "status": "skipped_not_comparable",
             "reason": "team_seat_budget_available_cash_is_budget_layer_not_account_cash",
             "plan_budget_available_cash": _to_float_or_none(inputs.get("available_cash")),
-            "current_account_cash": _to_float_or_none(
-                account.get("cash") if account.get("cash") is not None else account.get("available_cash")
-            ),
+            "current_account_cash": _to_float_or_none(account.get("cash") if account.get("cash") is not None else account.get("available_cash")),
         },
         "mismatch_count": int(len(mismatches)),
         "mismatches": mismatches[:5],
@@ -485,17 +470,10 @@ def _apply_formal_plan_account_input_freshness_status(
 ) -> JsonDict:
     freshness = _build_formal_plan_account_input_freshness_status(formal_plan_path)
     status["formal_plan_account_input_freshness"] = freshness
-    if (
-        formal_plan_path is not None
-        and str(freshness.get("status") or "") == "stale"
-        and _to_int_or_default(freshness.get("mismatch_count"), 0) > 0
-    ):
+    if formal_plan_path is not None and str(freshness.get("status") or "") == "stale" and _to_int_or_default(freshness.get("mismatch_count"), 0) > 0:
         status["today_formal_plan_status_kind"] = "formal_exists_but_account_input_stale"
         status["today_formal_plan_banner_level"] = "warning"
-        status["today_formal_plan_banner_text"] = (
-            "今日正式计划文件已存在，但其账户输入已落后于当前正式账户；"
-            "涉及现金或总资产差异，使用前应重新生成正式计划，不可直接当作今日交易依据。"
-        )
+        status["today_formal_plan_banner_text"] = "今日正式计划文件已存在，但其账户输入已落后于当前正式账户；涉及现金或总资产差异，使用前应重新生成正式计划，不可直接当作今日交易依据。"
     return status
 
 
@@ -556,10 +534,7 @@ def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = N
     )
     if current_formal_exists and source_as_of_date and source_as_of_date != today_str:
         if str(history_status.get("today_formal_plan_banner_level") or "").strip().lower() == "success":
-            history_status["today_formal_plan_banner_text"] = (
-                f"今日执行计划已存在，来源快照日为 {source_as_of_date}；"
-                "这是按 as_of_date 生成的 T+1 正式计划。"
-            )
+            history_status["today_formal_plan_banner_text"] = f"今日执行计划已存在，来源快照日为 {source_as_of_date}；这是按 as_of_date 生成的 T+1 正式计划。"
     effective_role = "missing"
     if current_formal_plan_path is not None:
         effective_role = str(describe_workflow_plan_file(current_formal_plan_path.name).get("role") or "missing")
@@ -583,20 +558,12 @@ def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = N
             else "未生成"
         ),
         "baseline_source_role": (
-            "baseline"
-            if baseline_exists
-            else str(describe_workflow_plan_file(workflow_visible_plan_path.name).get("role") or "missing")
-            if workflow_visible_plan_path is not None
-            else "missing"
+            "baseline" if baseline_exists else str(describe_workflow_plan_file(workflow_visible_plan_path.name).get("role") or "missing") if workflow_visible_plan_path is not None else "missing"
         ),
         "final_exists": final_exists,
         "final_generated_at": _read_plan_generated_at_for_status(final_path) if final_exists else "未生成",
         "current_formal_exists": current_formal_exists,
-        "current_formal_generated_at": (
-            _read_plan_generated_at_for_status(current_formal_plan_path)
-            if current_formal_plan_path is not None
-            else "未生成"
-        ),
+        "current_formal_generated_at": (_read_plan_generated_at_for_status(current_formal_plan_path) if current_formal_plan_path is not None else "未生成"),
         "current_formal_plan_file": current_formal_plan_path.name if current_formal_plan_path is not None else "",
         "current_formal_plan_role": effective_role,
         "current_formal_plan_role_label": effective_role_label_map.get(
@@ -610,13 +577,7 @@ def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = N
             if (baseline_exists or workflow_visible_exists)
             else "今日基础计划未生成"
         ),
-        "final_status_text": (
-            f"今日最终计划已生成（来源快照日 {source_as_of_date}）"
-            if final_exists and source_as_of_date
-            else "今日最终计划已生成"
-            if final_exists
-            else "今日最终计划未生成"
-        ),
+        "final_status_text": (f"今日最终计划已生成（来源快照日 {source_as_of_date}）" if final_exists and source_as_of_date else "今日最终计划已生成" if final_exists else "今日最终计划未生成"),
         **history_status,
     }
 
@@ -638,10 +599,7 @@ def _build_distribution_plan_adjustment_readout(
         return {
             "available": False,
             "status_label": "日期不匹配",
-            "status_reason": (
-                f"当前找到的盘前修订留痕属于 {as_of_date}，不是 {plan_date}；"
-                f"这通常表示 {plan_date} 当天没有独立修订留痕，或留痕尚未生成。"
-            ),
+            "status_reason": (f"当前找到的盘前修订留痕属于 {as_of_date}，不是 {plan_date}；这通常表示 {plan_date} 当天没有独立修订留痕，或留痕尚未生成。"),
         }
 
     adjustment_raw = payload.get("distribution_plan_adjustment")
@@ -713,11 +671,7 @@ def _build_distribution_t_track_formal_pre_review_readout(
     readiness_checks = _dict_or_empty(payload.get("readiness_checks"))
     candidate_preview = _dict_or_empty(readiness_checks.get("formal_candidate_preview"))
     active_preview = _dict_or_empty(readiness_checks.get("formal_active_preview"))
-    blocking_reasons = [
-        str(item).strip()
-        for item in _list_or_empty(review_summary.get("blocking_reasons"))
-        if str(item).strip()
-    ]
+    blocking_reasons = [str(item).strip() for item in _list_or_empty(review_summary.get("blocking_reasons")) if str(item).strip()]
     return {
         "available": True,
         "review_status": str(review_summary.get("review_status") or payload.get("status") or "unknown"),
@@ -830,11 +784,7 @@ def _load_current_epoch_formal_fills_readout() -> JsonDict:
         if str(event.get("type") or "") != "fill":
             continue
         payload = _dict_or_empty(event.get("payload"))
-        if (
-            str(payload.get("source_scope") or "") != "official_team_plan"
-            or str(payload.get("source_epoch_id") or "") != epoch_id
-            or str(payload.get("source_execution_date") or "") != execution_date
-        ):
+        if str(payload.get("source_scope") or "") != "official_team_plan" or str(payload.get("source_epoch_id") or "") != epoch_id or str(payload.get("source_execution_date") or "") != execution_date:
             continue
         rows.append(
             {
@@ -940,19 +890,11 @@ def _build_final_plan_summary_rows(full_plan: JsonDict) -> JsonRows:
                 "action": action,
                 "target_position": signal.get("target_position"),
                 "value": next(
-                    (
-                        value
-                        for value in (order.get("value"), signal.get("planned_value"))
-                        if value is not None and value != ""
-                    ),
+                    (value for value in (order.get("value"), signal.get("planned_value")) if value is not None and value != ""),
                     None,
                 ),
                 "quantity": next(
-                    (
-                        value
-                        for value in (order.get("quantity"), signal.get("planned_quantity"))
-                        if value is not None and value != ""
-                    ),
+                    (value for value in (order.get("quantity"), signal.get("planned_quantity")) if value is not None and value != ""),
                     None,
                 ),
             }
@@ -972,6 +914,8 @@ def _build_final_plan_summary_rows(full_plan: JsonDict) -> JsonRows:
 
 
 def _build_executable_order_summary_rows(full_plan: JsonDict) -> JsonRows:
+    import zui.pages.trading_plan_page as page
+
     trading_plan = _dict_or_empty(full_plan.get("trading_plan"))
     signals = _dict_rows_or_empty(full_plan.get("signals"))
     orders = _dict_rows_or_empty(trading_plan.get("orders"))
@@ -988,6 +932,14 @@ def _build_executable_order_summary_rows(full_plan: JsonDict) -> JsonRows:
         if not symbol:
             continue
         signal = _dict_or_empty(signal_map.get(symbol))
+        confidence_view = page._build_signal_confidence_view(signal)
+        supporting_traders = [str(item).strip() for item in _list_or_empty(signal.get("supporting_traders")) if str(item).strip()]
+        market_bucket = str(signal.get("market_regime_position_bucket_4_state") or "").strip()
+        risk_prompts: list[str] = []
+        if confidence_view.get("confidence_level") == "low" and not supporting_traders:
+            risk_prompts.append("低置信度且无交叉席位支持：属于探索型信号，不宜直接理解为高确定性机会。")
+        if market_bucket == "extreme_risk" and confidence_view.get("confidence_level") != "high":
+            risk_prompts.append("当前市场风险较高，仓位上限收紧；该仓位不代表信号具有高确定性。")
         rows.append(
             {
                 "symbol": symbol,
@@ -996,6 +948,16 @@ def _build_executable_order_summary_rows(full_plan: JsonDict) -> JsonRows:
                 "action": _humanize_plan_action(order.get("action_type") or order.get("action")),
                 "value": order.get("value"),
                 "quantity": order.get("quantity", order.get("shares")),
+                **confidence_view,
+                "signal_strength": signal.get("signal_strength"),
+                "policy_entry_score": signal.get("policy_entry_score"),
+                "team_score": signal.get("team_score"),
+                "source_traders": _list_or_empty(signal.get("source_traders")),
+                "supporting_traders": supporting_traders,
+                "target_position": signal.get("target_position"),
+                "override_reason": signal.get("override_reason") or order.get("override_reason"),
+                "market_regime_position_bucket_4_state": market_bucket,
+                "risk_prompts": risk_prompts,
             }
         )
 
@@ -1033,18 +995,10 @@ def _build_same_day_plan_file_row(
         "date": str(plan_date),
         "role": str(desc.get("role") or ""),
         "display_label": str(desc.get("display_label") or file_name),
-        "display_label_with_counts": (
-            f"{str(desc.get('display_label') or file_name)}"
-            f"｜正式订单{int(len(orders))}｜信号{int(len(signals))}"
-        ),
+        "display_label_with_counts": (f"{str(desc.get('display_label') or file_name)}｜正式订单{int(len(orders))}｜信号{int(len(signals))}"),
         "file_name": str(file_name),
         "path": str(path.as_posix()),
-        "generated_at": str(
-            plan_metadata.get("generated_at")
-            or raw_plan.get("generated_at")
-            or raw_plan.get("created_at")
-            or "生成时间缺失"
-        ),
+        "generated_at": str(plan_metadata.get("generated_at") or raw_plan.get("generated_at") or raw_plan.get("created_at") or "生成时间缺失"),
         "signal_count": int(len(signals)),
         "positive_signal_count": int(positive_signal_count),
         "order_count": int(len(orders)),

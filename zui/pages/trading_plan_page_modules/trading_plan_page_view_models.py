@@ -8,10 +8,71 @@
 
 from __future__ import annotations
 
+import math
 from typing import SupportsFloat, SupportsIndex
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+
+_CONFIDENCE_LEVEL_LABELS = {
+    "low": ("低置信度", "低"),
+    "medium": ("中置信度", "中"),
+    "high": ("高置信度", "高"),
+    "unknown": ("未知", "未知"),
+}
+
+
+def normalize_confidence(value: object) -> float | None:
+    """将 UI 置信度收窄到有限的 [0, 1] 数值。"""
+    if value is None or isinstance(value, bool):
+        return None
+    parsed = _to_float(value)
+    if parsed is None or not math.isfinite(parsed) or not 0.0 <= parsed <= 1.0:
+        return None
+    return float(parsed)
+
+
+def classify_confidence(value: object) -> str:
+    normalized = normalize_confidence(value)
+    if normalized is None:
+        return "unknown"
+    if normalized < 0.50:
+        return "low"
+    if normalized < 0.70:
+        return "medium"
+    return "high"
+
+
+def format_confidence(value: object) -> str:
+    normalized = normalize_confidence(value)
+    return f"{normalized:.3f}" if normalized is not None else "未知"
+
+
+def build_signal_confidence_view(signal: JsonDict) -> JsonDict:
+    """构造只读置信度展示字段；已有但非法的 confidence 不回退。"""
+    has_confidence = "confidence" in signal
+    raw_confidence = signal.get("confidence")
+    source = "confidence"
+    candidate = raw_confidence
+    if not has_confidence:
+        candidate = signal.get("signal_strength")
+        source = "signal_strength_fallback"
+
+    normalized = normalize_confidence(candidate)
+    if normalized is None:
+        source = "unknown"
+    level = classify_confidence(normalized)
+    level_label, level_short = _CONFIDENCE_LEVEL_LABELS[level]
+    return {
+        "confidence": normalized,
+        "confidence_raw": raw_confidence if has_confidence else None,
+        "confidence_raw_status": "present" if has_confidence else "missing",
+        "confidence_source": source,
+        "confidence_level": level,
+        "confidence_level_label": level_label,
+        "confidence_level_short": level_short,
+        "confidence_text": format_confidence(normalized),
+    }
 
 
 def _dict_or_empty(value: object) -> JsonDict:
@@ -62,11 +123,7 @@ def _build_portfolio_view_from_raw_plan(raw_plan: JsonDict) -> JsonDict:
     if total_value_f is not None and total_value_f > 0.0 and position_value_f is not None:
         current_position_ratio_f = float(position_value_f / total_value_f)
 
-    snapshot_available = bool(
-        total_value_f is not None
-        and available_cash_f is not None
-        and str(portfolio.get("source") or budget_inputs.get("account_source") or "").strip()
-    )
+    snapshot_available = bool(total_value_f is not None and available_cash_f is not None and str(portfolio.get("source") or budget_inputs.get("account_source") or "").strip())
 
     return {
         "total_value": total_value_f,
@@ -91,12 +148,7 @@ def _build_view_plan_from_raw_plan(
 
     diagnostics = _dict_or_empty(raw_plan.get("diagnostics"))
     plan_metadata = _dict_or_empty(raw_plan.get("plan_metadata"))
-    generated_at = str(
-        plan_metadata.get("generated_at")
-        or raw_plan.get("generated_at")
-        or raw_plan.get("created_at")
-        or ""
-    ).strip() or "生成时间缺失"
+    generated_at = str(plan_metadata.get("generated_at") or raw_plan.get("generated_at") or raw_plan.get("created_at") or "").strip() or "生成时间缺失"
     review_memory = page._load_review_memory_snapshot(as_of_date=str(as_of_date))
     strategy_quality = page._load_strategy_quality_snapshot(as_of_date=str(as_of_date))
     display_date = page._resolve_next_trading_day_for_display(str(as_of_date))
@@ -112,16 +164,8 @@ def _build_view_plan_from_raw_plan(
         "trading_plan": raw_plan.get("trading_plan") or {},
         "signals": raw_plan.get("signals") or [],
         "diagnostics": diagnostics,
-        "active_experience_warnings": (
-            _list_or_empty(review_memory.get("active_experience_warnings"))[:3]
-            if isinstance(review_memory, dict)
-            else []
-        ),
-        "review_memory_summary": (
-            review_memory.get("summary")
-            if isinstance(review_memory, dict) and isinstance(review_memory.get("summary"), dict)
-            else {}
-        ),
+        "active_experience_warnings": (_list_or_empty(review_memory.get("active_experience_warnings"))[:3] if isinstance(review_memory, dict) else []),
+        "review_memory_summary": (review_memory.get("summary") if isinstance(review_memory, dict) and isinstance(review_memory.get("summary"), dict) else {}),
         "strategy_quality": strategy_quality if isinstance(strategy_quality, dict) else {},
         "_source": {
             "plan_path": str(plan_path or ""),
@@ -198,9 +242,7 @@ def _build_trader_raw_plan_compare_view(full_plan: JsonDict) -> JsonDict:
         source_traders = _list_or_empty(row.get("source_traders"))
         implied_value = float(total_value * raw_target)
         source_traders_text = ",".join(str(item) for item in source_traders if str(item).strip())
-        source_traders_human = "、".join(
-            _label_trader(item) for item in source_traders if str(item).strip()
-        )
+        source_traders_human = "、".join(_label_trader(item) for item in source_traders if str(item).strip())
         override_reason = str(row.get("override_reason") or "")
 
         raw_rows.append(
