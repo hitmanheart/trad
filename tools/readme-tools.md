@@ -133,8 +133,6 @@
     - 用途：交易策略调参批量证据入口
     - 推荐容器：`scheduler_iofast`
     - 参考文档：`docs/howto/evaluation_entrypoints.md`
-    - 推荐容器：`scheduler_iofast`
-    - 参考文档：`README.md`、`docs/architecture/PROJECT_CONTRACTS.md`
   - `tools/run_fair25d_local_intent_shadow_attribution.py`
     - 用途：基于一份已经完成的 fair25d replay，生成独立本地学习意图影子与 `formal` 的同源行为观察。
     - 推荐容器：`app`；它不重新训练、不重放 formal 计划，也不读取 live registry。

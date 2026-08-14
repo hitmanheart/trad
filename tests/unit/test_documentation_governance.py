@@ -102,6 +102,33 @@ def test_active_document_entrypoints_exist_and_are_not_historical_artifacts() ->
         assert (ROOT / path).is_file(), path
 
 
+def test_current_entrypoints_and_team_contracts_match_runtime_boundaries() -> None:
+    readme = _read("README.md")
+    entrypoints = _read("docs/architecture/repo_entrypoints.md")
+    contracts = _read("docs/architecture/PROJECT_CONTRACTS.md")
+    arbitration = _read("docs/quality/fair_competition_team_arbitration.md")
+
+    scheduler_command = "python -P -m zservices.jobs.data_update_scheduler"
+    assert scheduler_command in readme
+    assert scheduler_command in entrypoints
+    assert scheduler_command in contracts
+    assert "统一入口（CLI / Web）" not in entrypoints
+
+    retired_long_window_markers = (
+        "payload.request_preset",
+        "payload.stop_after_stage",
+        "payload.operator_acknowledged_heavy_run",
+        "run_team_gate_apply_compare_18m",
+    )
+    for marker in retired_long_window_markers:
+        assert marker not in contracts
+
+    assert "build_fixed_equal_seat_weights" in arbitration
+    assert "offline_eval 只评价模型能力和下游兑现，不更新生产权重" in arbitration
+    assert "offline_eval）产出/更新仲裁权重" not in arbitration
+    assert "EMA 平滑与单次变动上限" not in arbitration
+
+
 def test_index_minute_30m_retirement_details_live_in_data_governance() -> None:
     contracts = _read("docs/architecture/PROJECT_CONTRACTS.md")
     data_governance = _read("docs/architecture/DATA_STORAGE_AND_METADATA_GOVERNANCE.md")

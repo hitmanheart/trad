@@ -3,7 +3,7 @@
 文件名：test_replay_weekly_stock_selection_history.py
 文件职责：
 - 验证 replay_weekly_stock_selection_history 工具已脱离退役 MOE 周对比服务；
-- 验证工具会复用 Team Gate 已独立出的本地 replay helper；
+- 验证工具会复用独立的选股快照 replay helper；
 - 验证工具入口不再暴露任何退役 MOE 参数，避免继续生成误导性残留。
 """
 
@@ -23,14 +23,14 @@ def test_replay_weekly_stock_selection_history_no_longer_imports_moe_weekly_comp
     assert "stock_selection_moe_weekly_compare_service" not in src
 
 
-def test_replay_weekly_stock_selection_history_main_uses_team_gate_replay_helper(
+def test_replay_weekly_stock_selection_history_main_uses_stock_selection_snapshot_replay_helper(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
     import zinfra.utils.offline_mode as offline_mode
     import zservices.preflight.coverage_readiness.index_service as coverage_readiness_service
-    import zservices.trading.stock_selection_snapshot_replay_service as tg_service
+    import zservices.trading.stock_selection_snapshot_replay_service as snapshot_replay_service
 
     captured: dict[str, object] = {}
     monkeypatch.chdir(tmp_path)
@@ -56,7 +56,7 @@ def test_replay_weekly_stock_selection_history_main_uses_team_gate_replay_helper
             "written": {"sl": 2},
         }
 
-    monkeypatch.setattr(tg_service, "_replay_stock_selection_history_for_days", _fake_replay)
+    monkeypatch.setattr(snapshot_replay_service, "_replay_stock_selection_history_for_days", _fake_replay)
     monkeypatch.setattr(
         "sys.argv",
         [

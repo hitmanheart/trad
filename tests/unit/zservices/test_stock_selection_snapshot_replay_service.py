@@ -374,7 +374,7 @@ def test_stock_selection_snapshot_replay_service_replay_writes_snapshots_without
         overwrite=False,
         progress_path=progress_path,
         symbol_service_provider=lambda: Mock(),
-        stage_input_fingerprint="fp_team_gate_replay",
+        stage_input_fingerprint="fp_snapshot_replay",
     )
 
     assert res.get("success") is True
@@ -395,7 +395,7 @@ def test_stock_selection_snapshot_replay_service_replay_writes_snapshots_without
     assert payload.get("universe_exclusions", {}).get("status") == "by_trader"
     progress = json.loads(progress_path.read_text(encoding="utf-8"))
     assert progress.get("stage") == "replay_stock_selection_history"
-    assert progress.get("stage_input_fingerprint") == "fp_team_gate_replay"
+    assert progress.get("stage_input_fingerprint") == "fp_snapshot_replay"
 
 
 def test_replay_stock_selection_history_records_research_candidate_limits(

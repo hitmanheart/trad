@@ -426,7 +426,7 @@
     - `tools/diagnostics/build_profit_path_diagnostics.py`
     - Web 页面：`诊断 -> 赚钱诊断`
   - 当前边界：
-    - 只复用正式 `offline_eval / promotion_evidence / trader_plans / production_replay / team_gate_compare`
+    - 只复用正式 `offline_eval / promotion_evidence / trader_plans / production_aligned_replay`
     - 兼容 latest `runtime_data/profit_path_diagnostics_last.json` 继续保留，但正式展示应优先按场景读取，避免正式/回放互相覆盖
     - `equal_weight_committee` 当前若未生成研究对照器，必须显式显示缺失，不得伪造
     - 没有真实执行事实时，只能显示 `missing_execution_fact`

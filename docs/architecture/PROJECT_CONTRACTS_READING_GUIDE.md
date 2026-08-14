@@ -77,7 +77,7 @@
 | `0.0E1 出货风险 research-only / formal-candidate 契约边界` | 72（第 159-230 行） | `DOWNSTREAM_LIGHT_FORMAL_GOVERNANCE.md`、`evaluation_entrypoints.md` | 已完成主契约摘要化；主文件保留稳定 marker、正式红线和入口摘要，`S轨` 已退役归档 |
 | `2. 日常闭环的信号/计划统一入口` | 当前无同名稳定章节 | `evaluation_entrypoints.md`、`repo_entrypoints.md`、`TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md` | 保留专题入口；后续迁移或新增同名锚点前，必须先更新本导引和文档治理测试 |
 | `0.0F1 INDEX_MINUTE_30M 退役契约` | 8（第 231-238 行） | `DATA_STORAGE_AND_METADATA_GOVERNANCE.md` | 已完成摘要化；主契约只保留退役 marker、专题链接和禁止恢复红线 |
-| `2.2 仲裁权重 SSOT` | 206（第 1885-2090 行） | `TEAM_DECISION_FUSION_GUIDE.md`、`evaluation_entrypoints.md` | 暂保留，涉及 Team 权重和 carry-forward 边界 |
+| `2.2 团队席位资金分配` | 生产固定等权契约 | `TEAM_DECISION_FUSION_GUIDE.md`、`evaluation_entrypoints.md` | 保留固定四席等权、研究隔离与未来变更验证边界；不存在动态权重 SSOT 或 carry-forward 状态机 |
 
 ## 拆分优先级
 

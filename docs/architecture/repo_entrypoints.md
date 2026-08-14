@@ -6,8 +6,7 @@
 ## 运行入口（Entry Points）
 
 - `app.py`
-  - 职责：统一入口（CLI / Web）。
-  - Web 模式会启动 Streamlit（见 `web_ui.py`）。
+  - 职责：Web 启动包装入口；默认或显式 `--web` 都会启动 Streamlit（见 `web_ui.py`）。
 
 - `web_ui.py`
   - 职责：Streamlit Web UI 入口脚本（页面渲染 + 后台服务异步启动）。
@@ -20,11 +19,16 @@
 - `docker-compose.yml`
   - 职责：容器编排入口（api/app/scheduler/mongo/redis）。
 
+- `zservices/jobs/data_update_scheduler/__main__.py`
+  - 职责：唯一正式 scheduler 常驻进程入口。
+  - 运行口径：由 `docker-compose.yml` 的 `scheduler` 服务使用 `python -P -m zservices.jobs.data_update_scheduler` 启动；`scheduler.py::DataUpdateScheduler` 是实现类，不是第二个进程入口。
+  - 源码边界：正式进程从镜像内 `/opt/trad_release` 加载代码，宿主工作区 `/app` 只承载数据与持久化产物。
+
 ## 开发便捷入口（Developer Convenience）
 
 - `Makefile`
   - 职责：提供少量开发/验证快捷命令（例如 `make smoke` / `make safe`）。
-  - 约束：不承载生产运行逻辑；生产入口以 `docker-compose` / `app.py` / `web_ui.py` 为准。
+  - 约束：不承载生产运行逻辑；生产入口以 `docker-compose.yml`、`app.py` / `web_ui.py` 和 scheduler package `__main__` 为准。
 
 ## 文档入口补充
 

@@ -185,17 +185,6 @@ def _is_stage_progress_reusable(
     return payload
 
 
-def _expected_extra_experiment_traders(*, trader_types: list[str], request_preset: str | None) -> int:
-    preset_key = str(request_preset or "").strip().lower()
-    extra = 0
-    traders = [str(x).strip().lower() for x in trader_types if str(x).strip()]
-    if "explorer" in traders:
-        extra += 1
-    if preset_key == "opportunistic_held_add_c2" and "opportunistic" in traders:
-        extra += 1
-    return int(extra)
-
-
 def _parse_ymd(s: str) -> date:
     return date.fromisoformat(str(s)[:10])
 
@@ -788,7 +777,7 @@ def _ensure_trading_days(*, start_date: str, end_date: str) -> list[str]:
         days = ensure_trading_calendar_ready(
             start_date=str(start_date),
             end_date=str(end_date),
-            context={"tool": "run_team_gate_apply_compare_18m"},
+            context={"tool": "stock_selection_snapshot_replay"},
         )
     out = [str(d) for d in (days or []) if isinstance(d, str) and str(d)]
     if not out:
@@ -810,7 +799,7 @@ def _replay_stock_selection_history_for_days(
     candidate_generation_config_override: Mapping[str, object] | None = None,
     max_candidates_by_trader: Mapping[str, object] | None = None,
 ) -> JsonDict:
-    """在 Team Gate 内部复用正式 SL 选股链写历史快照，避免继续依赖退役 MOE service。"""
+    """复用正式选股链，将指定交易日写入调用方隔离的历史快照目录。"""
     t0 = time.perf_counter()
     trace_id = f"stock_selection_snapshot_replay:{utc_now_iso()}"
     snapshot_out_dir.mkdir(parents=True, exist_ok=True)

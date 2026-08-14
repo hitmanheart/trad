@@ -545,7 +545,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
 目标：把每日工作流的关键产物（signals / trading_plan）收敛到稳定契约与唯一入口，避免调度器
 硬依赖某个 `strategies/*` 或 `scripts/*` 的"临时实现文件"而导致闭环不可验证、不可演进。
 - 调度器运行形态（强约束）
-  - 生产调度器唯一进程：使用独立 `scheduler` 容器常驻运行（`python -m zservices.jobs.data_update_scheduler`）。
+  - 生产调度器唯一进程：使用独立 `scheduler` 容器常驻运行（`python -P -m zservices.jobs.data_update_scheduler`）。
   - Web/UI 禁止内嵌启动 `DataUpdateScheduler`；UI 只读展示与触发稳定入口，不得启动第二个调度器进程污染 SSOT。
   - 心跳 SSOT：`runtime_data/background_services/scheduler.json`。`last_heartbeat_utc` 仅代表进程存活；心跳还必须记录 scheduler 启动时加载的镜像源码指纹、镜像源码根，以及只读观察到的宿主候选源码指纹与源码根。正式 scheduler 必须从镜像内 `/opt/trad_release` 加载代码；宿主工作区继续挂载到 `/app` 以保持既有 SSOT 路径和产物持久化，但启动命令必须使用 `python -P`，且正式 `PYTHONPATH` 只允许包含 `/opt/trad_release`，避免从可变工作区导入源码。启动 `scheduler.initialize()` 前必须完成正式计划关键导入契约检查；检查失败必须以非零状态退出，不得进入任务调度，由容器重启策略拉起一致进程。宿主候选源码与已加载镜像不一致时仍标记 `reload_required`，禁止继续展示为健康运行，但宿主源码不得被导入，也不得自动中断正在执行的正式任务；代码发布后仍需在无正式任务运行时重建并受控重启唯一 `scheduler` 容器。
 - Web/UI 只读计划读模型边界（强约束）
@@ -616,26 +616,6 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - 幂等键固定由 `task_type + 去除 request/boot/guard 瞬态字段后的标准化 metadata` 计算。相同 key 的 `ready / leased / retry_wait / succeeded` job 必须复用既有 `job_id`；需要同语义重跑时只能由显式 runner 生成新的 rerun nonce，禁止借 scheduler 每轮重建。
     - 自动退避只适用于显式标记的可重试研究失败，最多 `3` 次尝试，固定为 `5m -> 15m -> 60m`；输入校验、契约、数据缺失或业务失败必须直接 `failed`，不得盲目重跑。job 状态和 task history 都是可观测事实，不能把 `leased` 写成已完成。
     - 兼容迁移：已滞留在 formal 内存队列的 research task 首次遇到 lane 不匹配时，必须一次性转存为 research job 并从 formal queue 移除；不得继续每个 tick 重写 history。
-    - 同一正式入口允许模式参数（强约束：不新增第二入口）：
-      - `payload.mode`：`full_research | decision_fast | summary_only`
-      - `payload.resume`：bool
-      - `payload.reuse_existing_artifacts`：bool
-      - `payload.stop_after_stage`：str，可选阶段名；用于阶段性落盘后即停
-      - `payload.request_purpose`：str，可选；用于声明这次重研究到底服务哪个业务目的（例如 D0 能力复核）
-      - `payload.request_preset`：str，可选；用于声明这次是否命中固定 preset（例如 `opportunistic_held_add_c2`）
-      - `payload.full_research_reason`：str；当 `payload.mode=full_research` 时必填，说明为何现在值得启动重研究
-      - `payload.operator_acknowledged_heavy_run`：bool；当 `payload.mode=full_research` 时必须为 true，表示操作者已确认这是重型任务
-      - `payload.estimated_duration_hint`：str；由提交脚本按当前口径写入，用于提示大致时长，避免把小时级与天级任务混为一谈
-    - 模式语义（稳定口径）：
-      - `full_research`：完整长窗研究链；必须按两档理解，禁止再把它简化成单一 on/off 对照
-        - `capability_validation`：能力复核，确认分批加减仓、目标仓位字段、收益/回撤/换手指标是否贯通；当前命中 `request_purpose/request_preset=opportunistic_held_add_c2` 时，按这档执行，不默认要求 MarketEnv policy 多窗口 compare
-        - `fair25d_current_review`：当前长窗研究档，确认 fair25d Team Gate 当前链路、订单传导、收益/回撤/换手指标是否可解释；MarketEnv policy off/apply、多窗口 compare、双路 paper replay 子链已退役
-      - `decision_fast`：只读 canonical current fair25d resolver、`promotion_evidence_last.json` 和 paper 监控等身份明确的现有证据，生成当前版本是否值得继续投入的轻量结论
-      - `summary_only`：只整理当前 sandbox 已有产物；若缺少最终重报告，允许输出 `status=partial` 的阶段总结
-    - 统一结果口径（强约束）：
-      - 不论哪种 mode，结果都写回同一路径 `.../final_summary.json`
-      - `final_summary.json.inputs.mode` 必须保留本次模式
-      - `final_summary.json.status=partial` 只能表示"阶段产物已汇总，但完整研究尚未完成"，禁止伪装成完整结论
 2.1 `LGBM` 周度自动晋级（强约束）
   - 当前正式语义
   - `LGBM` 周度正式训练成功不等于自动晋级。固定配方下，只有“本周最新成熟数据重训”相对“前一周模型持有”在同一历史股票池、同一标签、同一成本口径的最近 4 个滚动预序 OOS 折叠中达到晋级安全条件，才允许把最终 manifest 绑定进 `stock_selector_registry`；配方改变时才比较候选与 incumbent 配方。晋级收益时域是按 trader 固定的业务契约，候选与 incumbent 必须读取同一时域，不能分别跟随各自标签变化；当前 stable/trend/opportunistic/explorer 分别为 `12d/10d/5d/20d`。多周期标签的其他收益、回撤和终点亏损 horizon 只参与标签构造与最长成熟期，不得让 explorer 名义 fallback `h5` 覆盖正式 `20d` 晋级时域；其成熟期仍由实际消费的最长 `60d` outcome 决定。
@@ -1599,7 +1579,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
 - Team gate diagnostics（facts-only，防脑裂）
   - `trading_plan_final.json.diagnostics.team_gate`
     - 历史目录若仍是 `trading_plan_default.json`，只按已退役历史物理文件事实理解，不再作为运行时读回入口
-    - 语义：解释"今天为什么更听谁/听多少"（仅解释，不强制改变行为）
+    - 语义：解释四席信号如何贡献到固定等权融合结果；不得把该字段解释为动态调权证据
     - scope 约束：只影响团队正式计划的融合；不改写 `trading_plan_{trader}.json`（每个 trader 的独立计划作为原始观点/证据保留）
 - Team Gate 固定等权与 fair25d 研究配置（不允许 UI 临时发明）
   - SSOT：`config/config.json`
@@ -1639,9 +1619,9 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - 研究 equal-seat 与生产 equal-seat 的账户和产物必须继续隔离。研究 fair25d 的20万元初始资本固定四席各5万元、每席独立连续 ledger、不得跨席借款或转移盈利；当前风险上限仍为每席净值的90%，初始最多投入4.5万元股票。逐席收益以本席初始5万元为分母，避免资金权重噪音；生产则按当前正式总净值和共享现金缺口重新计算预算。研究结果不得写生产账户、订单或预算。
   - paired policy RAW 晋级证据必须由 replay 源头验证 `policy_raw_equal_seat_200k_four_50k_v1`：每个冻结种子快照总现金20万元、四个正式席位各5万元且空仓起步。只证明 challenger/incumbent 或两个 seed 的账户摘要相同仍不充分；缺少该契约版本、四席各4.5万元并另留2万元无归属现金、或任何席位本金不等于5万元的历史证据，一律只作审计，不得进入双 seed 共识和 registry write gate。
   - current fair25d 的候选机会诊断固定使用 `candidate_opportunity_boundary_v3_0`，聚合 bundle 使用 `current_fair25d_opportunity_boundary_bundle_v6`：`selector_opportunity_boundary` 读取同源冻结 selector 全部排名输出，`rl_reachable_opportunity_boundary` 读取同日 RL 实际 observation slots，`rl_selected_fixed_hold` 读取计划中由正式 RL serving 产生的正目标股票；三层逐席使用冻结 selector `diagnostics.label_version` 解析出的同一风格期、成熟后验、T+1 开盘、费用/滑点和可执行约束。当前冻结模型对应 stable H12、trend H10、opportunistic H5、explorer H5；整个 25d 窗口的逐席 label 必须完整且唯一。后验与 oracle 排序必须使用和正式回测一致的前复权开盘价；一手可买性与目标金额仍使用当日原始开盘价。缺少任一成熟日复权快照时 fail-closed，不得用未复权收益排序后再让正式 evaluator 以复权价格计价。最新 25 个信号日的理论成熟上限为 `25-(1+H)`，即 H12/H10/H5 分别为 12/14/19 日；成熟门槛必须按逐席可实现上限计算。机会诊断将每个 trader 归一化为独立 5 万元席位账户，保留该席正式单票上限、总敞口、最多下单数与一手约束，收益以该席账户净值为分母；20 万元 equal-seat fair25d 仅提供同源冻结候选、RL 槽位、计划身份和正式约束，不得把历史生产动态仲裁权重或整户收益分母带入机会质量。`projection_capture_rate` 只能称为 RL 槽位对 selector 事后 oracle 的机会覆盖率；完整候选池股票更多，天然更容易被上帝视角挑出少数赢家，因此低覆盖率不能单独证明投影错误、应扩槽或应训练。`rl_selection_capture_rate / total_capture_rate` 分别回答 RL 正目标选股和全链选股的风格期固定持有捕获。该边界只回答候选集合是否曾包含盈利机会，不证明 selector 当时分数能够识别赢家，也不得当作 RL 可学习收益目标；`rl_selected_fixed_hold` 只比较 RL 选中了哪些股票，不等同 RAW 动态持仓策略或 formal 动态执行。若 selector 排名 IC、TopK 后验、排名分段收益或跨窗方向没有支持，禁止仅凭边界或覆盖率把损耗归因给投影或 RL；challenger 晋级只看训练 run 内 paired policy RAW fair25d，当前冠军近期能力只看 current-incumbents policy RAW fair25d，formal fair25d 只看正式组合与下游兑现效果。
-  - Team Signals 调用权重解析器时，`trader_types` 必须来自同日 `stock_selection_by_trader` 快照中的席位集合，不得从当天非空信号或最终订单反推。全 `hold`、无可操作订单或单席 serving 异常只能影响该席当日动作，不得把席位从仲裁权重 SSOT、后续 fair25d 请求或 UI 权重读板中删除；未出手席位对应资金保持现金，不得向其他席位伪造再分配。
+  - Team Signals 构造固定等权时，`trader_types` 必须来自同日 `stock_selection_by_trader` 快照中的席位集合，不得从当天非空信号或最终订单反推。全 `hold`、无可操作订单或单席 serving 异常只能影响该席当日动作，不得把席位从固定等权 diagnostics、后续 fair25d 请求或 UI 读板中删除；未出手席位对应资金保持现金，不得向其他席位伪造再分配。
   - 生产等权必须由同日 selector 快照中的完整正式席位集合确定并归一化为 1；任一席全 `hold`、无订单或暂时没有持仓都不得把其预算伪分配给其他席。历史动态权重 SSOT、EMA 和单次限幅不得继续影响生产行为。
-  - `research_current_incumbents_fair25d` 的“新鲜”不仅看 `window_end` 滞后天数，还必须与当前 stock selector / RL incumbent fingerprint 对齐；若 `trader_rl_incumbent_registry.json` 已晋级新冠军导致 replay `request_fingerprint` 不再匹配，必须视为旧 baseline 过期并重建，避免权重继续消费旧冠军 25d 表现。
+  - `research_current_incumbents_fair25d` 的“新鲜”不仅看 `window_end` 滞后天数，还必须与当前 stock selector / RL incumbent fingerprint 对齐；若 `trader_rl_incumbent_registry.json` 已晋级新冠军导致 replay `request_fingerprint` 不再匹配，必须视为旧 baseline 过期并重建，避免 UI、研究读板或晋级判断继续消费旧冠军 25d 表现。
   - `research_iofast` 的 fair25d job 只有在内部 refresh 明确 `generated=true` 且 replay `status=ok/success`，或明确因已有同源证据足够新鲜而跳过时，才允许记为 `succeeded`；进程正常退出但内部 replay/error、计划生成失败或结果缺失时必须记为 `failed`，禁止外层成功掩盖业务失败。
   - 当新的 `research_current_incumbents_fair25d` 已由统一解析器验证为当前有效证据后，刷新链只清理被替代通道的 runtime 指针与可再生 history。刷新链禁止删除 selector 快照、研究账户或冻结计划根：旧 current 指针失效不能证明训练 manifest、paired compare 或其他权威报告已停止引用这些输入；此类输入只能由 model asset retention 在全局引用扫描确认无消费者后单独清理。
   - 研究 fair25d 在复用同一冻结计划根时，`backfill.rolling_research_account.execution_day_count=0` 仅表示本次没有重复执行已存在的订单，不能单独否定账户连续性；消费者必须优先核验已冻结 `account_snapshot_history` 至少含 `horizon` 个状态为 `ok` 的快照。快照不足、不可读或账户状态异常时仍拒绝该证据，禁止以 resume 名义放宽连续账户要求。
@@ -1654,7 +1634,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - 统一 `account_snapshot.seats` 必须以该快照使用的同日价格记录逐席持仓当前市值；任一持仓缺少可信价格时，该席新增买入 fail-closed，禁止用平均成本静默估值。正式 diagnostics 留痕 `production_equal_seat_budget_v1`；不得恢复运行时模式开关。
   - `production_aligned_replay` 研究通道允许显式传入 `offline_eval_report_override_path`，服务必须先把该报告复制到隔离 `generated_plan_root/runtime_data/trading_plan_offline_eval_last.json`，再调用正式 `generate_trading_plan_for_date()`；若验证 fair25d 模型能力，必须显式传入 `evaluation_seat_allocation_mode=equal_seat`，使 Team Signals 和 seat budget 在隔离 20 万账户内统一固定四席等权，不读取、不写正式仲裁权重 SSOT。该研究输入必须进入 request、runtime、plan diagnostics 和 offline-eval 证据；official 通道禁止该 override。`offline_eval_horizon_override=25` 仍只用于显式研究报告消费口径，避免正式 runtime_data 或权重证据被隔离实验污染。
   - `production_aligned_replay(rebuild_all_with_current_incumbents)` 的 fingerprint 计划根是冻结证据，不是可覆盖缓存。非 dry-run 请求若设置 `use_resume=false`，且计算出的 `effective_plan_root=<generated_plan_root_base>/<request_fingerprint>` 已存在任何内容，服务必须 fail-closed，禁止再次生成、追加研究账户事件或覆盖计划；调用方必须改用新的显式 `generated_plan_root_base` 形成独立 attempt。`use_resume=true` 只允许复用同 fingerprint 已完整生成的计划与可恢复的连续账户状态，不得把 resume 降级为覆盖重建。
-  - 任何权重生效/沿用/回退都必须写入计划 diagnostics（可读、可回放、可审计）。
+  - 固定等权的席位集合、归一化结果与预算约束必须写入计划 diagnostics（可读、可回放、可审计）；不得恢复动态权重生效/沿用/回退状态机。
 3. 选股（CandidatePool）数据覆盖与降级规则（强约束）
 目标：确保选股链路不会因"本地 SSOT 字段缺失"而产空，且禁止造假数据。
 - 历史选股排序兼容参数（职责边界，强约束）

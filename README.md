@@ -167,7 +167,7 @@
   - 若实验文件已存在，但收益/回撤/换手三件套缺项，正式口径必须写成 `baseline_compare_incomplete`（人话：有实验，但证据还没补全，先别急着说可以加仓）；当前已用自动化测试锁住 `missing / incomplete / pass` 三态。
   - 当前冠军 / Team Gate 的正式业务评估主链固定读取：经 current-incumbents 双身份校验（冻结 selector version 与各席 RL artifact）、同窗、连续账户和执行契约校验的 fair25d `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，以及 `execution_diagnostics.cost.turnover`。历史生产计划回放只回答当时计划的执行复盘，不得评价当前冠军、驱动资金权重或作为 RL 晋级证据。
   - 历史 UI 指标工具 `zui/utils/advanced_metrics_calculator.py`、`zui/utils/model_specific_metrics_calculator.py` 已于 `2026-03-11` 安全删除；后续若要补指标，必须继续走 `PerformanceMetrics -> offline_eval -> promotion_evidence/phase25` 这条主链，禁止再接回旧工具。
-  - 调度器（唯一）：`zservices/jobs/data_update_scheduler/scheduler.py`
+  - 调度器常驻进程入口（唯一）：`python -P -m zservices.jobs.data_update_scheduler`（模块入口：`zservices/jobs/data_update_scheduler/__main__.py`）；`scheduler.py::DataUpdateScheduler` 只承载调度器实现，不是第二个进程入口。
   - 数据下载（SSOT）：`zservices/data/download_facade.py`（对外 facade）-> `zservices/data/unified_download_service.py`（组合层）-> `zservices/data/core/unified_download_core.py`（Core）
     - 历史 shim：`zservices/data/data_download_service_impl.py` 已删除，禁止引用。
 ## 2.0) 已实现的只读认知层扩展（正式口径）
@@ -233,7 +233,6 @@
     - 再看：`profit_path_diagnostics / review_case_pack / review_memory`
     - 最后才看：RL 本身的局部动作与训练参数
   - 训练字段/契约/快照相关针对性测试（快速子集口径）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && pytest -q -o addopts='' --no-cov tests/unit/zservices/test_trader_prediction_adapter.py tests/unit/zservices/test_phase0_position_sizing_and_rebalance_scheduler.py"`
-  - `opportunistic` held_add C2 样本补齐使用同一入口加 `--preset opportunistic_held_add_c2`；它只补研究证据，不直接开启机会席位加仓或放行订单。
 ## 3) SSOT（单一事实源）索引
 - 交易日历（唯一 SSOT）
   - `trad_data/unified/trading_calendar.csv`
@@ -300,7 +299,7 @@
   - UI（只读面板）：可在 Web UI 的"交易开关"页面查看当前状态与其影响（避免靠人记开关）。
   - 配置：不提供动态资金权重配置；若要改变固定等权业务方案，必须同步修改契约、代码和测试。
   - 周评审一键治理产物（facts-only, monitoring-only；不自动改生产配置/权重；不再默认刷新 MarketEnv policy）
-    - `runtime_data/weekly_governance_review_last.json`（+ history；聚合指向 walk_forward/policy_tuning/market_env_policy 等产物）
+    - `runtime_data/weekly_governance_review_last.json`（+ history；聚合当前 MarketEnv validation、SectorEnv validation、walk-forward 与 TradingPolicy tuning 等只读证据）
       - MarketEnv 验证闭环摘要（facts-only）：`results.market_env_validation`
       - 对应产物指针：`artifacts.market_env_validation_last`
       - SectorEnv 验证中的 `resonance_shadow_summary` 只读比较旧单日热度、5d persistence 与 S2 多周期 resonance 的切换次数；只用于稳定性观察，不改变 selector/RL/交易计划。
