@@ -744,6 +744,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
             - 若 `tmpfs` 空间不足，允许自动删掉旧 run 缓存目录后重试一次；不得碰正式留痕；全局内容缓存是可重建临时缓存，空间策略后续以 named volume / 显式 cache root 为主，不得把它当正式证据；
             - 正式读板 / adopt 判断仍只能看 manifest、`stock_selection_quality_frozen_snapshot_path`、repair history，禁止把临时 cache 目录当成正式证据；
             - 边界：只允许复用内容 key 完全兼容的旧数据；宽到窄投影允许，窄到宽不允许。
+            - 自 `2026-08-14` 起，shared dataset 标签窗口必须以全局发射交易日与单票 `pending.as_of_date` 严格相等为前提；单票缺日、停牌或行中断导致不对齐时，跨缺口的标签行必须丢弃，连续窗口恢复后才可重新入样。`open/high/low` 与 pending 必须统一取末尾 `lookahead` 交易日窗口，禁止因诊断队列保留更长历史而把 H10/H12 扩成长窗口。内容缓存键必须包含这一构建语义版本，当前为 `paired_control_shared_dataset_build_v6_calendar_aligned`；旧 v5 缓存不得命中新训练或 prequential OOS，但无需删除旧文件。
             - paired-control 失败或混合信号需要解释"为什么少赚钱"时，允许使用只读诊断入口 `tools/diagnostics/build_selector_pair_top10_symbol_diff.py` 比较两份 manifest 的同一 trader topK 差异；工具必须优先读取 paired-control 共享数据缓存里的 `group_symbols / parts_X / future_return_parts / future_max_drawdown_parts`，命中后不得重建 SSOT；缓存不存在或旧缓存缺 symbol 时才允许回退重建。同一报告输出只能落到 `temp/` 或显式 `--output` 指定路径，默认消费者是研究复盘 / 人工评审，不得作为正式 adopt 证据替代 `manifest / frozen quality snapshot / repair history`。
             - 该诊断报告可以列出 candidate 新增票、baseline 被挤出票的 `symbol / as_of_date / score / future_return / future_max_drawdown / profile_features`；它不写 selector registry，不更新 latest/history，不改变订单、Team Gate 权重或 held 主裁决。
             - 边界：正式上线仍看 manifest / frozen quality snapshot / repair history；该工具只服务只读差异解释。

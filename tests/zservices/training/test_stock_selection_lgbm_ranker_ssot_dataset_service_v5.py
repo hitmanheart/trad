@@ -414,6 +414,138 @@ def _prepare_minimal_ranker_raw_fixture(tmp_path: Path) -> tuple[Path, Path, Pat
     return daily_dir, fundamental_dir, margin_dir, basic_dir, symbols, ymds
 
 
+def _prepare_label_date_alignment_fixture(tmp_path: Path) -> tuple[Path, list[str], list[str], int]:
+    daily_dir = tmp_path / "raw" / "stock" / "stock_daily" / "daily"
+    symbols = ["000001.SZ", "000002.SZ", "000003.SZ"]
+    dates = pd.date_range("2025-01-01", periods=75, freq="D")
+    ymds = [day.strftime("%Y%m%d") for day in dates]
+    gap_day_index = 65
+
+    for day_index, ymd in enumerate(ymds):
+        day_symbols = symbols[:-1] if day_index == gap_day_index else symbols
+        _write_csv(
+            daily_dir / f"{ymd}_stock_daily.csv",
+            pd.DataFrame(
+                [
+                    {
+                        "trade_date": int(ymd),
+                        "symbol": symbol,
+                        "open": 10.0 + day_index * 0.01,
+                        "high": 10.2 + day_index * 0.01,
+                        "low": 9.8 + day_index * 0.01,
+                        "close": 10.0 + day_index * 0.01,
+                        "volume": 1000.0 + float(day_index),
+                        "amount": 100000.0 + day_index * 100.0,
+                    }
+                    for symbol in day_symbols
+                ]
+            ),
+        )
+    return daily_dir, symbols, ymds, gap_day_index
+
+
+def _install_label_date_alignment_fixture(monkeypatch, tmp_path: Path):  # noqa: ANN202
+    from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as ds
+
+    daily_dir, symbols, ymds, gap_day_index = _prepare_label_date_alignment_fixture(tmp_path)
+    empty_dir = tmp_path / "empty"
+    empty_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(ds, "_resolve_stock_daily_daily_snapshot_dir", lambda: daily_dir)
+    monkeypatch.setattr(ds, "_resolve_fundamental_daily_snapshot_dir", lambda: empty_dir)
+    monkeypatch.setattr(ds, "_resolve_margin_daily_snapshot_dir", lambda: empty_dir)
+    monkeypatch.setattr(ds, "_resolve_stock_basic_dir", lambda: empty_dir)
+    monkeypatch.setattr(ds, "load_suspend_snapshot", lambda _yyyymmdd: set())
+    monkeypatch.setattr(ds, "load_stk_limit_snapshot", lambda _yyyymmdd: {})
+    cfg = ds.SSOTRankerDatasetConfig(
+        label_family="raw_return_v1",
+        feature_set_version="stock_selection_features_v1",
+        feature_cols=("avg_amount_60d", "avg_volume_60d", "return_5d"),
+        entry_delay_days=1,
+        horizon_days=3,
+        train_month_start=202501,
+        train_month_end=202503,
+        val_month_start=209901,
+        val_month_end=209901,
+        test_month_start=209902,
+        test_month_end=209902,
+        start_yyyymmdd=ymds[0],
+        end_yyyymmdd=ymds[-1],
+        embargo_trading_days=0,
+    )
+    return ds, cfg, symbols, ymds, gap_day_index
+
+
+def test_iter_ssot_groups_rejects_symbol_label_after_missing_global_day(monkeypatch, tmp_path: Path) -> None:
+    ds, cfg, symbols, ymds, gap_day_index = _install_label_date_alignment_fixture(monkeypatch, tmp_path)
+
+    iterator, stats = ds.iter_ssot_cross_section_ranker_groups(
+        cfg=cfg,
+        encode_relevance=lambda ys: [1 if value > 0.0 else 0 for value in ys],
+        include_splits=("train",),
+    )
+    groups = {str(group["as_of_date"]): list(group["symbols"]) for group in iterator}
+    lookahead = ds._effective_label_lookahead_trading_days(cfg=cfg)
+    first_misaligned_emit_index = gap_day_index - lookahead + 1
+    first_recovered_emit_index = gap_day_index + 1
+
+    for emit_index in range(first_misaligned_emit_index, first_recovered_emit_index):
+        assert symbols[-1] not in groups[pd.Timestamp(ymds[emit_index]).strftime("%Y-%m-%d")]
+    assert symbols[-1] in groups[pd.Timestamp(ymds[first_recovered_emit_index]).strftime("%Y-%m-%d")]
+    assert int(stats["dropped_rows"]["missing_label"]) >= lookahead
+
+
+def test_iter_ssot_groups_uses_requested_label_window_after_long_history(monkeypatch, tmp_path: Path) -> None:
+    ds, cfg, symbols, ymds, _gap_day_index = _install_label_date_alignment_fixture(monkeypatch, tmp_path)
+    cfg = replace(cfg, horizon_days=10)
+    encoded_label_groups: list[list[float]] = []
+
+    def _capture_labels(values: list[float]) -> list[int]:
+        encoded_label_groups.append(list(values))
+        return [0 for _ in values]
+
+    iterator, _stats = ds.iter_ssot_cross_section_ranker_groups(
+        cfg=cfg,
+        encode_relevance=_capture_labels,
+        include_splits=("train",),
+    )
+    groups = list(iterator)
+    last_group = groups[-1]
+    symbol_index = list(last_group["symbols"]).index(symbols[0])
+    actual_label = encoded_label_groups[-1][symbol_index]
+    emit_index = ymds.index(pd.Timestamp(str(last_group["as_of_date"])).strftime("%Y%m%d"))
+    entry_open = 10.0 + (emit_index + 1) * 0.01
+    exit_open = 10.0 + (emit_index + 11) * 0.01
+
+    assert actual_label == pytest.approx(exit_open / entry_open - 1.0)
+
+
+def test_shared_scan_rejects_symbol_label_after_missing_global_day(monkeypatch, tmp_path: Path) -> None:
+    ds, cfg, symbols, ymds, gap_day_index = _install_label_date_alignment_fixture(monkeypatch, tmp_path)
+
+    parts_by_trader, stats_by_trader = ds.build_ssot_ranker_datasets_shared_scan(
+        requests=[
+            ds.SharedTraderDatasetRequest(
+                trader_type="trend",
+                cfg=cfg,
+                encode_relevance=lambda ys: [1 if value > 0.0 else 0 for value in ys],
+                include_splits=("train",),
+            )
+        ]
+    )
+    trend_parts = _mapping_or_empty(parts_by_trader["trend"])
+    dates = _sequence_or_empty(_mapping_or_empty(trend_parts["group_as_of_dates"])["train"])
+    symbol_groups = _sequence_or_empty(_mapping_or_empty(trend_parts["group_symbols"])["train"])
+    groups = {str(date): list(_sequence_or_empty(group)) for date, group in zip(dates, symbol_groups, strict=True)}
+    lookahead = ds._effective_label_lookahead_trading_days(cfg=cfg)
+    first_misaligned_emit_index = gap_day_index - lookahead + 1
+    first_recovered_emit_index = gap_day_index + 1
+
+    for emit_index in range(first_misaligned_emit_index, first_recovered_emit_index):
+        assert symbols[-1] not in groups[pd.Timestamp(ymds[emit_index]).strftime("%Y-%m-%d")]
+    assert symbols[-1] in groups[pd.Timestamp(ymds[first_recovered_emit_index]).strftime("%Y-%m-%d")]
+    assert int(stats_by_trader["trend"]["dropped_rows"]["missing_label"]) >= lookahead
+
+
 class _StockBehaviorProviderInitCounter:
     init_count = 0
 
@@ -1499,6 +1631,62 @@ def test_dataset_support_context_keeps_stock_behavior_when_udm_setup_fails(monke
         "status": "ready",
         "model_version_id": "market-env-v1",
     }
+
+
+def test_dataset_support_context_uses_explicit_bound_market_env_without_active_pointer(monkeypatch) -> None:
+    from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service_scan_helpers as helpers
+
+    captured: dict[str, object] = {}
+
+    def _unexpected_active_resolve() -> object:
+        raise AssertionError("active MarketEnv must not be used for a manifest-bound replay")
+
+    def _load_bound(**kwargs):
+        captured.update(kwargs)
+        frame = pd.DataFrame(
+            [{"trade_date": "2026-01-02", "market_env_probability_top1": 0.7}]
+        )
+        frame["trade_date"] = pd.to_datetime(frame["trade_date"])
+        return frame.set_index("trade_date"), {
+            "status": "ready",
+            "model_version_id": str(kwargs["model_version_id"]),
+        }
+
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.resolve_active_market_env_model_context",
+        _unexpected_active_resolve,
+    )
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.load_bound_market_env_daily_facts_frame",
+        _load_bound,
+    )
+
+    context = helpers._load_dataset_support_context(
+        start_yyyymmdd="20260102",
+        end_yyyymmdd="20260102",
+        want_v4=False,
+        want_v5=False,
+        want_v6=False,
+        want_v7=False,
+        want_v8=False,
+        want_v9=False,
+        want_v10_1=False,
+        want_v10_2a=False,
+        want_v10_2b=False,
+        want_v11=False,
+        want_v11_1=True,
+        load_row_maps=True,
+        market_env_model_version_id="market-env-frozen-v1",
+    )
+
+    assert captured["model_version_id"] == "market-env-frozen-v1"
+    assert captured["required_start_date"] == "2026-01-02"
+    assert captured["required_end_date"] == "2026-01-02"
+    assert context["market_env_daily_facts_binding"] == {
+        "status": "ready",
+        "model_version_id": "market-env-frozen-v1",
+    }
+    assert "2026-01-02" in context["market_env_row_by_date"]
 
 
 def test_daily_aux_keeps_stock_behavior_when_sector_warmup_fails(monkeypatch, tmp_path) -> None:

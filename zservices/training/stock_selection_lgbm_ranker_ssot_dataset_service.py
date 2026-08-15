@@ -782,6 +782,11 @@ class _PendingRow:
     feats: dict[str, float] | None
 
 
+def _pending_row_matches_emit_date(*, pending: _PendingRow, emit_date: str) -> bool:
+    """Reject labels whose per-symbol observations skipped global trading days."""
+    return bool(str(emit_date or "")) and str(pending.as_of_date or "") == str(emit_date)
+
+
 @dataclass
 class _SymbolState:
     prev_close: float | None
@@ -1892,6 +1897,7 @@ def build_ssot_ranker_datasets_shared_scan(
     progress_interval_days: int = 20,
     max_symbols_per_day: int | None = None,
     pandera_strictness: str = _PANDERA_WARNING_ONLY,
+    market_env_model_version_id: str = "",
 ) -> tuple[dict[str, JsonDict], dict[str, JsonDict]]:
     """单次扫描全历史，为多个 trader 同步构建 ranker 数据集。
 
@@ -2145,6 +2151,7 @@ def build_ssot_ranker_datasets_shared_scan(
         want_v11=want_v11,
         want_v11_1=want_v11_1,
         load_row_maps=True,
+        market_env_model_version_id=str(market_env_model_version_id or ""),
     )
     sector_provider = support_context["sector_provider"]
     stock_behavior_provider = support_context["stock_behavior_provider"]
@@ -2290,6 +2297,11 @@ def build_ssot_ranker_datasets_shared_scan(
                 if day_idx < lookahead or len(st.open_hist) < lookahead or len(st.pending) < lookahead:
                     continue
                 pending = st.pending[-lookahead]
+                expected_emit_date = calendar_iso[day_idx - lookahead]
+                label_window_aligned = _pending_row_matches_emit_date(
+                    pending=pending,
+                    emit_date=expected_emit_date,
+                )
                 try:
                     open_entry = float(st.open_hist[-lookahead])
                     open_exit = float(st.open_hist[-1])
@@ -2356,7 +2368,7 @@ def build_ssot_ranker_datasets_shared_scan(
                         tail_risk_threshold=float(getattr(cfg, "tail_risk_threshold", 0.08) or 0.08),
                     )
                 stats = stats_by_trader[tt]
-                if y is None:
+                if not label_window_aligned or y is None:
                     _increment_stats_counter(stats, "dropped_rows", "missing_label")
                 elif not bool(pending.is_tradable):
                     _increment_stats_counter(stats, "dropped_rows", "not_tradable")
@@ -3198,17 +3210,21 @@ def iter_ssot_cross_section_ranker_groups(
                     st.low_hist.append(float("nan"))
 
                 if emit_date is not None and len(st.open_hist) >= lookahead and len(st.pending) >= lookahead:
-                    pending = st.pending.popleft()
+                    pending = st.pending[-lookahead]
+                    label_window_aligned = _pending_row_matches_emit_date(
+                        pending=pending,
+                        emit_date=emit_date,
+                    )
                     # entry open is the oldest open in the last `lookahead` days (t+1 for the emitted as_of day).
                     try:
-                        open_entry = float(st.open_hist[0])
+                        open_entry = float(st.open_hist[-lookahead])
                         open_exit = float(st.open_hist[-1])
                     except (TypeError, ValueError, OverflowError, IndexError):
                         open_entry = 0.0
                         open_exit = 0.0
                     label_family = str(getattr(cfg, "label_family", "raw_return_v1") or "raw_return_v1")
-                    highs = [float(x) for x in list(st.high_hist)]
-                    lows = [float(x) for x in list(st.low_hist)]
+                    highs = [float(x) for x in list(st.high_hist)[-lookahead:]]
+                    lows = [float(x) for x in list(st.low_hist)[-lookahead:]]
                     future_returns = _calc_r1_future_returns_from_open_hist(
                         open_hist=st.open_hist,
                         entry_delay_days=int(cfg.entry_delay_days),
@@ -3269,7 +3285,7 @@ def iter_ssot_cross_section_ranker_groups(
                             epsilon=float(getattr(cfg, "risk_adjusted_epsilon", 0.005) or 0.005),
                             tail_risk_threshold=float(getattr(cfg, "tail_risk_threshold", 0.08) or 0.08),
                     )
-                    if y is None:
+                    if not label_window_aligned or y is None:
                         _increment_stats_counter(stats, "dropped_rows", "missing_label")
                     elif not bool(pending.is_tradable):
                         _increment_stats_counter(stats, "dropped_rows", "not_tradable")

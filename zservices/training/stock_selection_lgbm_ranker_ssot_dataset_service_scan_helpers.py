@@ -339,6 +339,7 @@ def _load_dataset_support_context(
     want_v11: bool,
     want_v11_1: bool,
     load_row_maps: bool,
+    market_env_model_version_id: str = "",
 ) -> _DatasetSupportContext:
     sector_provider = None
     stock_behavior_provider = None
@@ -407,23 +408,33 @@ def _load_dataset_support_context(
         # UDM-backed sector provider must not erase their model lineage.
         try:
             from zservices.market_env.daily_facts_runtime import (
+                load_bound_market_env_daily_facts_frame,
                 load_market_env_daily_facts_frame,
                 resolve_active_market_env_model_context,
             )
 
-            market_ctx = resolve_active_market_env_model_context()
-            market_status = str(market_ctx.get("status") or "missing_active_model")
-            market_env_daily_facts_binding = {"status": market_status}
-            if market_status == "ready":
-                market_env_frame, market_env_daily_facts_binding = load_market_env_daily_facts_frame(
+            bound_version_id = str(market_env_model_version_id or "").strip()
+            if bound_version_id:
+                market_env_frame, market_env_daily_facts_binding = load_bound_market_env_daily_facts_frame(
                     index_symbol="000001.SH",
-                    model_version_id=str(market_ctx.get("model_version_id") or ""),
-                    lookback_days=120,
+                    model_version_id=bound_version_id,
                     required_start_date=_yyyymmdd_to_iso(start_yyyymmdd),
                     required_end_date=_yyyymmdd_to_iso(end_yyyymmdd),
                 )
-                if load_row_maps:
-                    market_env_row_by_date = _frame_row_map_by_date(market_env_frame)
+            else:
+                market_ctx = resolve_active_market_env_model_context()
+                market_status = str(market_ctx.get("status") or "missing_active_model")
+                market_env_daily_facts_binding = {"status": market_status}
+                if market_status == "ready":
+                    market_env_frame, market_env_daily_facts_binding = load_market_env_daily_facts_frame(
+                        index_symbol="000001.SH",
+                        model_version_id=str(market_ctx.get("model_version_id") or ""),
+                        lookback_days=120,
+                        required_start_date=_yyyymmdd_to_iso(start_yyyymmdd),
+                        required_end_date=_yyyymmdd_to_iso(end_yyyymmdd),
+                    )
+            if not market_env_frame.empty and load_row_maps:
+                market_env_row_by_date = _frame_row_map_by_date(market_env_frame)
         except READONLY_DATASET_EXCEPTIONS:
             market_env_frame = pd.DataFrame()
             market_env_row_by_date = {}

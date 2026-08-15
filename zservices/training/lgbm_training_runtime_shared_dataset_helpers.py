@@ -39,6 +39,7 @@ _PAIRED_CONTROL_ALL_TRADERS_DELTA_ROLES = {
     "shared_feature_set_delta",
 }
 _SHARED_DATASET_GLOBAL_CACHE_DIRNAME = "__global_content__"
+_SHARED_DATASET_CACHE_SCHEMA_VERSION = "paired_control_shared_dataset_build_v6_calendar_aligned"
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
@@ -384,9 +385,9 @@ def _build_shared_dataset_cache_group_payload(
         "feature_warmup_trading_days": _int_or_zero(
             getattr(first_cfg, "feature_warmup_trading_days", 0)
         ),
-        # v4 adds the formal stable 12d raw-posterior diagnostic. It must not
-        # reuse older cached parts which only retained 5/10/20/60d outcomes.
-        "cache_schema_version": "paired_control_shared_dataset_build_v5_exact_fact_slice",
+        # Calendar alignment is part of label semantics. Never reuse older
+        # cache entries whose per-symbol windows could cross missing days.
+        "cache_schema_version": _SHARED_DATASET_CACHE_SCHEMA_VERSION,
         "raw_posterior_horizons": [5, 10, 12, 20, 60],
     }
     exact_ranges = {
@@ -1313,7 +1314,7 @@ def _persist_paired_control_shared_dataset_cache(
     merged_stats_by_trader.update({str(k): v for k, v in dict(stats_by_trader or {}).items()})
     merged_request_signatures.update({str(k): str(v) for k, v in request_signatures.items()})
     payload: JsonDict = {
-        "cache_schema_version": "paired_control_shared_dataset_build_v5_exact_fact_slice",
+        "cache_schema_version": _SHARED_DATASET_CACHE_SCHEMA_VERSION,
         "paired_control_run_id": run_id,
         "cache_scope": "global_content",
         "cache_group_key": cache_key,

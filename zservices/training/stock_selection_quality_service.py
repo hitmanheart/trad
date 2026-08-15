@@ -115,6 +115,16 @@ def _list_or_empty(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
 
 
+def _manifest_split_date(
+    exact_split_date_ranges: Mapping[str, object],
+    *,
+    split: str,
+    boundary: str,
+) -> str:
+    split_range = _dict_or_empty(exact_split_date_ranges.get(split))
+    return str(split_range.get(boundary) or "")
+
+
 def _rank_array(values: np.ndarray) -> np.ndarray:
     if values.size <= 0:
         return np.asarray([], dtype=float)
@@ -1070,6 +1080,7 @@ def _build_shared_requests_from_manifest(
     if not bounds:
         raise ValueError("manifest_missing_train_window_bounds")
     models = _list_or_empty(manifest.get("models"))
+    dataset_stats_by_trader = _dict_or_empty(manifest.get("dataset_stats_by_trader"))
     label_version_by_trader = _dict_or_empty(manifest.get("label_version_by_trader"))
     label_family_by_trader = _dict_or_empty(manifest.get("label_family_by_trader"))
     horizon_days_by_trader = _dict_or_empty(manifest.get("horizon_days_by_trader"))
@@ -1100,8 +1111,19 @@ def _build_shared_requests_from_manifest(
             if str(value).strip()
         ]
         trader_feature_cols = effective_feature_cols or list(feature_cols)
+        trader_stats = _dict_or_empty(dataset_stats_by_trader.get(trader_type))
+        dataset_config = _dict_or_empty(trader_stats.get("config"))
+        exact_split_date_ranges = _dict_or_empty(model_entry.get("exact_split_date_ranges"))
+        if not exact_split_date_ranges:
+            exact_split_date_ranges = _dict_or_empty(dataset_config.get("split_date_ranges"))
+
         entry_delay_days = _safe_int(model_entry.get("entry_delay_days"), default=1)
         horizon_days = _safe_int(horizon_days_by_trader.get(trader_type) or model_entry.get("horizon_days"), default=5)
+        embargo_trading_days = (
+            _safe_int(dataset_config.get("embargo_trading_days"))
+            if "embargo_trading_days" in dataset_config
+            else int(entry_delay_days + horizon_days)
+        )
         cfg = SSOTRankerDatasetConfig(
             label_version=str(label_version_by_trader.get(trader_type) or model_entry.get("label_version") or ""),
             label_family=str(label_family_by_trader.get(trader_type) or model_entry.get("label_family") or "raw_return_v1"),
@@ -1124,9 +1146,16 @@ def _build_shared_requests_from_manifest(
             train_window_months=_safe_int(manifest.get("train_window_months") or bounds.get("train_window_months")) or None,
             val_window_months=_safe_int(manifest.get("val_window_months") or bounds.get("val_window_months")) or None,
             test_window_months=_safe_int(manifest.get("test_window_months") or bounds.get("test_window_months")) or None,
-            embargo_trading_days=int(entry_delay_days + horizon_days),
-            start_yyyymmdd=str(bounds.get("start_yyyymmdd") or ""),
-            end_yyyymmdd=str(bounds.get("end_yyyymmdd") or ""),
+            train_date_start=_manifest_split_date(exact_split_date_ranges, split="train", boundary="start"),
+            train_date_end=_manifest_split_date(exact_split_date_ranges, split="train", boundary="end"),
+            val_date_start=_manifest_split_date(exact_split_date_ranges, split="val", boundary="start"),
+            val_date_end=_manifest_split_date(exact_split_date_ranges, split="val", boundary="end"),
+            test_date_start=_manifest_split_date(exact_split_date_ranges, split="test", boundary="start"),
+            test_date_end=_manifest_split_date(exact_split_date_ranges, split="test", boundary="end"),
+            feature_warmup_trading_days=_safe_int(dataset_config.get("feature_warmup_trading_days")),
+            embargo_trading_days=int(embargo_trading_days),
+            start_yyyymmdd=str(dataset_config.get("start_yyyymmdd") or bounds.get("start_yyyymmdd") or ""),
+            end_yyyymmdd=str(dataset_config.get("end_yyyymmdd") or bounds.get("end_yyyymmdd") or ""),
             universe_policy_id=universe_policy_id,
             stock_pool_float_cap_threshold_billion=float(
                 _safe_float(universe_thresholds.get("float_cap_threshold_billion")) or 12.0
@@ -1150,6 +1179,12 @@ def _build_shared_requests_from_manifest(
         # Persist the resolved columns so the later model prediction uses the
         # exact contract that built this trader's replay matrix.
         model_entry_copy["effective_feature_cols"] = list(trader_feature_cols)
+        market_env_binding = _dict_or_empty(trader_stats.get("market_env_daily_facts_binding"))
+        model_entry_copy["market_env_model_version_id"] = str(
+            model_entry.get("market_env_model_version_id")
+            or market_env_binding.get("model_version_id")
+            or ""
+        )
         model_entry_by_trader[trader_type] = model_entry_copy
         trader_keys.append(trader_type)
     if not requests:
@@ -1178,9 +1213,8 @@ def build_stock_selection_quality_snapshot_from_training_manifest(
         manifest=manifest,
         trader_filter=(trader_filter or None),
     )
-    bounds = manifest.get("train_window_bounds") if isinstance(manifest.get("train_window_bounds"), dict) else {}
-    start_yyyymmdd = str(bounds.get("start_yyyymmdd") or "")
-    end_yyyymmdd = str(bounds.get("end_yyyymmdd") or "")
+    start_yyyymmdd = str(requests[0].cfg.start_yyyymmdd or "")
+    end_yyyymmdd = str(requests[0].cfg.end_yyyymmdd or "")
     if not start_yyyymmdd or not end_yyyymmdd:
         raise ValueError("manifest_missing_train_window_bounds_dates")
     unified_diag = _ensure_unified_ready_for_end_date(unified_root=unified, required_end_ymd=str(end_yyyymmdd))
@@ -1195,7 +1229,43 @@ def build_stock_selection_quality_snapshot_from_training_manifest(
         start_yyyymmdd=str(start_yyyymmdd),
         end_yyyymmdd=str(end_yyyymmdd),
     )
-    shared_parts_by_trader, _shared_stats_by_trader = build_ssot_ranker_datasets_shared_scan(requests=requests, progress_callback=None)
+    market_env_versions: set[str] = set()
+    market_env_binding_missing: list[str] = []
+    for trader_type, model_entry in model_entry_by_trader.items():
+        trader_feature_cols = [str(value) for value in _list_or_empty(model_entry.get("effective_feature_cols"))]
+        if not any(value.startswith("market_env_") for value in trader_feature_cols):
+            continue
+        version_id = str(model_entry.get("market_env_model_version_id") or "").strip()
+        if version_id:
+            market_env_versions.add(version_id)
+        else:
+            market_env_binding_missing.append(str(trader_type))
+    if market_env_binding_missing:
+        raise ValueError(
+            "training_manifest_market_env_binding_missing:"
+            + ",".join(sorted(market_env_binding_missing))
+        )
+    if len(market_env_versions) > 1:
+        raise ValueError("training_manifest_shared_replay_has_multiple_market_env_versions")
+    market_env_model_version_id = next(iter(market_env_versions), "")
+    shared_parts_by_trader, shared_stats_by_trader = build_ssot_ranker_datasets_shared_scan(
+        requests=requests,
+        progress_callback=None,
+        market_env_model_version_id=market_env_model_version_id,
+    )
+    if market_env_model_version_id:
+        for trader_type in model_entry_by_trader:
+            stats = _dict_or_empty(shared_stats_by_trader.get(trader_type))
+            binding = _dict_or_empty(stats.get("market_env_daily_facts_binding"))
+            if (
+                str(binding.get("status") or "") != "ready"
+                or str(binding.get("model_version_id") or "") != market_env_model_version_id
+            ):
+                raise ValueError(
+                    "training_manifest_market_env_binding_not_replayed:"
+                    f"trader={trader_type}:status={binding.get('status')}:"
+                    f"expected={market_env_model_version_id}:actual={binding.get('model_version_id')}"
+                )
     trader_payloads: dict[str, JsonDict] = {}
     effective_feature_column_count_by_trader: JsonDict = {}
     for trader_type, model_entry in model_entry_by_trader.items():

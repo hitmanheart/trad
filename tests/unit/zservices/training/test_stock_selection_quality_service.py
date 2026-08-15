@@ -564,8 +564,9 @@ def test_build_stock_selection_quality_snapshot_from_training_manifest(tmp_path,
         encoding="utf-8",
     )
 
-    def _fake_build_shared_scan(*, requests, progress_callback=None):
+    def _fake_build_shared_scan(*, requests, progress_callback=None, market_env_model_version_id=""):
         _ = progress_callback
+        _ = market_env_model_version_id
         x_val = np.column_stack([np.arange(10, dtype=float), np.arange(10, dtype=float) * 0.1])
         x_test = np.column_stack([np.arange(10, dtype=float), np.arange(10, dtype=float) * 0.2])
         return (
@@ -660,17 +661,36 @@ def test_quality_rebuild_restores_universe_policy_without_changing_feature_contr
         "label_version_by_trader": {"trend": "label_demo"},
         "label_family_by_trader": {"trend": "raw_return_v1"},
         "horizon_days_by_trader": {"trend": 10},
+        "dataset_stats_by_trader": {
+            "trend": {
+                "config": {
+                    "start_yyyymmdd": "20251201",
+                    "end_yyyymmdd": "20260731",
+                    "feature_warmup_trading_days": 80,
+                    "embargo_trading_days": 0,
+                },
+                "market_env_daily_facts_binding": {
+                    "status": "ready",
+                    "model_version_id": "market-env-frozen-v1",
+                },
+            }
+        },
         "models": [
             {
                 "trader_type": "trend",
                 "success": True,
                 "entry_delay_days": 1,
                 "effective_feature_cols": ["return_5d"],
+                "exact_split_date_ranges": {
+                    "train": {"start": "2025-12-01", "end": "2026-07-02"},
+                    "val": {"start": "2026-07-03", "end": "2026-07-09"},
+                    "test": {"start": "2026-07-10", "end": "2026-07-16"},
+                },
             }
         ],
     }
 
-    requests, _models, feature_cols = _build_shared_requests_from_manifest(
+    requests, models, feature_cols = _build_shared_requests_from_manifest(
         manifest=manifest,
         trader_filter={"trend"},
     )
@@ -681,6 +701,17 @@ def test_quality_rebuild_restores_universe_policy_without_changing_feature_contr
     assert cfg.feature_cols == ("return_5d",)
     assert cfg.universe_policy_id == "historical_stock_pool_v1"
     assert cfg.stock_pool_avg_amount_threshold_wan == 5000.0
+    assert cfg.start_yyyymmdd == "20251201"
+    assert cfg.end_yyyymmdd == "20260731"
+    assert cfg.feature_warmup_trading_days == 80
+    assert cfg.embargo_trading_days == 0
+    assert cfg.train_date_start == "2025-12-01"
+    assert cfg.train_date_end == "2026-07-02"
+    assert cfg.val_date_start == "2026-07-03"
+    assert cfg.val_date_end == "2026-07-09"
+    assert cfg.test_date_start == "2026-07-10"
+    assert cfg.test_date_end == "2026-07-16"
+    assert models["trend"]["market_env_model_version_id"] == "market-env-frozen-v1"
 
 
 def test_manifest_universe_policy_is_separate_from_feature_columns() -> None:

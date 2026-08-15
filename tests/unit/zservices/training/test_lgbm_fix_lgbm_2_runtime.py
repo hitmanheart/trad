@@ -3293,7 +3293,7 @@ def test_train_lgbm_runtime_reuses_shared_dataset_build_for_same_paired_control_
     assert cache_path.exists()
     assert str(local_cache_root.as_posix()) in str(cache_path.as_posix())
     cache_payload = pickle.loads(cache_path.read_bytes())
-    assert cache_payload["cache_schema_version"] == "paired_control_shared_dataset_build_v5_exact_fact_slice"
+    assert cache_payload["cache_schema_version"] == "paired_control_shared_dataset_build_v6_calendar_aligned"
     assert cache_payload["cache_storage_mode"] == "compact_numeric_arrays"
     trend_train = cache_payload["parts_by_trader"]["trend"]["parts_X"]["train"][0]
     trend_labels = cache_payload["parts_by_trader"]["trend"]["parts_y"]["train"][0]
