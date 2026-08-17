@@ -19,6 +19,10 @@ from typing import SupportsFloat, SupportsIndex
 from share.contracts.stock_selection_feature_supply_registry import (
     get_stock_selection_feature_supply_specs,
 )
+from zservices.training.stock_selection_quality_service import (
+    FORWARD_ADJUSTED_PRICE_SEMANTICS,
+    FORWARD_ADJUSTED_QUALITY_DESIGN_VERSION,
+)
 
 SCHEMA_VERSION = "stock_selection_factor_governance_v1"
 
@@ -146,8 +150,11 @@ def _snapshot_dedupe_key(payload: JsonDict) -> tuple[str, ...]:
 
 def _is_derived_readout_eligible(payload: JsonDict) -> bool:
     metadata = _dict_or_empty(payload.get("metadata"))
-    value = metadata.get("derived_readout_eligible")
-    return value is not False
+    return (
+        metadata.get("derived_readout_eligible") is True
+        and str(payload.get("design_version") or "").strip() == FORWARD_ADJUSTED_QUALITY_DESIGN_VERSION
+        and str(metadata.get("price_adjustment_semantics") or "").strip() == FORWARD_ADJUSTED_PRICE_SEMANTICS
+    )
 
 
 def _build_deduped_snapshots(files: list[Path]) -> tuple[JsonRows, int]:

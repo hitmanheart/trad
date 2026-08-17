@@ -81,6 +81,25 @@ ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
     "energy_stall_risk",
     "quiet_pullback_quality",
 )
+STOCK_SELECTION_ADJUSTED_PRICE_STOCK_BEHAVIOR_FEATURE_NAMES: tuple[str, ...] = (
+    "amplitude_mean_20d",
+    "gap_up_freq_20d",
+    "limit_up_like_freq_60d",
+    "long_upper_shadow_freq_20d",
+    "long_lower_shadow_freq_20d",
+    "turnover_spike_freq_20d",
+    "return_skew_20d",
+    "crash_tail_ratio_20d",
+    "volume_ratio_10d",
+    "relative_strength_20d",
+    "amount_ratio_10v10",
+    "volume_ratio_10v10",
+    "energy_confirm_uptrend",
+    "energy_stall_risk",
+    "quiet_pullback_quality",
+)
+ADJUSTED_PRICE_REQUIRED_HISTORY_ROWS = 61
+ADJUSTED_PRICE_SEMANTICS = "raw_ohlc_times_same_day_adj_factor_v1"
 MARKET_HEAT_STRUCTURE_ENERGY_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
     *MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE_FEATURE_NAMES,
     *ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES,
@@ -126,7 +145,12 @@ def build_stock_selection_features_v2(
     if close.empty or vol.empty:
         return None
 
-    amount = close * vol
+    raw_amount = (
+        pd.to_numeric(hist["amount"], errors="coerce")
+        if "amount" in hist.columns
+        else pd.Series(np.nan, index=hist.index, dtype=float)
+    )
+    amount = raw_amount.where(raw_amount.notna(), close * vol)
     amount_tail = amount.tail(int(amount_window))
     vol_tail = vol.tail(int(amount_window))
     if amount_tail.empty or vol_tail.empty:
@@ -181,6 +205,289 @@ def build_stock_selection_features_v2(
 
 
 JsonDict = dict[str, object]
+
+
+def _parse_candidate_trade_dates(values: pd.Series | pd.Index) -> pd.DatetimeIndex:
+    text = pd.Series(values, dtype="object").astype(str).str.strip()
+    compact_mask = text.str.fullmatch(r"\d{8}")
+    parsed = pd.to_datetime(text, errors="coerce")
+    if bool(compact_mask.any()):
+        parsed.loc[compact_mask] = pd.to_datetime(
+            text.loc[compact_mask],
+            format="%Y%m%d",
+            errors="coerce",
+        )
+    return pd.DatetimeIndex(parsed).normalize()
+
+
+def _candidate_frame_with_trade_date_index(df: pd.DataFrame) -> pd.DataFrame:
+    if df is None or not isinstance(df, pd.DataFrame) or df.empty:
+        return pd.DataFrame()
+    work = df.copy()
+    date_column = next(
+        (column for column in ("trade_date", "date", "timestamp") if column in work.columns),
+        None,
+    )
+    raw_dates: pd.Series | pd.Index
+    if date_column is None:
+        raw_dates = work.index
+    else:
+        raw_dates = work.pop(date_column)
+    parsed_dates = _parse_candidate_trade_dates(raw_dates)
+    valid_mask = np.asarray(pd.notna(parsed_dates), dtype=bool)
+    work = work.loc[valid_mask].copy()
+    work.index = parsed_dates[valid_mask]
+    work.index.name = "trade_date"
+    return work.sort_index()
+
+
+def _parse_candidate_as_of_date(as_of_date: str) -> pd.Timestamp | None:
+    parsed = _parse_candidate_trade_dates(pd.Series([as_of_date]))
+    if len(parsed) != 1 or pd.isna(parsed[0]):
+        return None
+    return pd.Timestamp(parsed[0]).normalize()
+
+
+def _adjusted_price_view_failure(
+    *,
+    as_of_date: str,
+    reason: str,
+    **details: object,
+) -> tuple[None, JsonDict]:
+    return None, {
+        "status": "failed",
+        "reason": str(reason),
+        "as_of_date": str(as_of_date),
+        "price_adjustment_semantics": ADJUSTED_PRICE_SEMANTICS,
+        "required_history_rows": ADJUSTED_PRICE_REQUIRED_HISTORY_ROWS,
+        "as_of_factor": None,
+        "atr_to_raw_price_scale": None,
+        **details,
+    }
+
+
+def build_stock_selection_exact_adjusted_price_view(
+    *,
+    ohlcv_df: pd.DataFrame,
+    adj_factor_df: pd.DataFrame,
+    as_of_date: str,
+) -> tuple[pd.DataFrame | None, JsonDict]:
+    """Build a candidate-only raw/adjusted price view with exact daily factors.
+
+    Only the 61 trading rows ending exactly on ``as_of_date`` are required. OHLC
+    is multiplied by each row's positive same-day factor; raw OHLC, volume and
+    any supplied amount remain available for execution-scale calculations.
+    """
+    as_of_ts = _parse_candidate_as_of_date(as_of_date)
+    if as_of_ts is None:
+        return _adjusted_price_view_failure(as_of_date=as_of_date, reason="invalid_as_of_date")
+
+    ohlcv = _candidate_frame_with_trade_date_index(ohlcv_df)
+    required_ohlcv_columns = ("open", "high", "low", "close", "volume")
+    missing_ohlcv_columns = [column for column in required_ohlcv_columns if column not in ohlcv.columns]
+    if ohlcv.empty:
+        return _adjusted_price_view_failure(as_of_date=as_of_date, reason="ohlcv_history_missing")
+    if missing_ohlcv_columns:
+        return _adjusted_price_view_failure(
+            as_of_date=as_of_date,
+            reason="missing_ohlcv_columns",
+            missing_columns=missing_ohlcv_columns,
+        )
+
+    eligible = ohlcv.loc[ohlcv.index <= as_of_ts]
+    unique_dates = pd.DatetimeIndex(eligible.index.unique()).sort_values()
+    if as_of_ts not in unique_dates:
+        return _adjusted_price_view_failure(as_of_date=as_of_date, reason="as_of_trade_date_missing")
+    if len(unique_dates) < ADJUSTED_PRICE_REQUIRED_HISTORY_ROWS:
+        return _adjusted_price_view_failure(
+            as_of_date=as_of_date,
+            reason="insufficient_ohlcv_history",
+            available_history_rows=int(len(unique_dates)),
+        )
+
+    required_dates = unique_dates[-ADJUSTED_PRICE_REQUIRED_HISTORY_ROWS:]
+    window = eligible.loc[eligible.index.isin(required_dates)].copy()
+    duplicate_ohlcv_dates = window.index[window.index.duplicated(keep=False)].unique()
+    if len(duplicate_ohlcv_dates) > 0:
+        return _adjusted_price_view_failure(
+            as_of_date=as_of_date,
+            reason="duplicate_ohlcv_trade_dates",
+            duplicate_trade_dates=[str(pd.Timestamp(value).date()) for value in duplicate_ohlcv_dates],
+        )
+    window = window.reindex(required_dates)
+    for column in (*required_ohlcv_columns, "amount"):
+        if column in window.columns:
+            window[column] = pd.to_numeric(window[column], errors="coerce")
+    required_values = window.loc[:, list(required_ohlcv_columns)].to_numpy(dtype=float)
+    if not bool(np.isfinite(required_values).all()):
+        return _adjusted_price_view_failure(as_of_date=as_of_date, reason="nonfinite_ohlcv_values")
+    if bool((window.loc[:, ["open", "high", "low", "close"]] <= 0.0).any().any()):
+        return _adjusted_price_view_failure(as_of_date=as_of_date, reason="nonpositive_ohlc_values")
+    if bool((window["volume"] < 0.0).any()):
+        return _adjusted_price_view_failure(as_of_date=as_of_date, reason="negative_volume_values")
+
+    factors = _candidate_frame_with_trade_date_index(adj_factor_df)
+    if factors.empty or "adj_factor" not in factors.columns:
+        return _adjusted_price_view_failure(as_of_date=as_of_date, reason="adj_factor_history_missing")
+    required_factors = factors.loc[factors.index.isin(required_dates), ["adj_factor"]].copy()
+    duplicate_factor_dates = required_factors.index[required_factors.index.duplicated(keep=False)].unique()
+    if len(duplicate_factor_dates) > 0:
+        return _adjusted_price_view_failure(
+            as_of_date=as_of_date,
+            reason="duplicate_adj_factor_trade_dates",
+            duplicate_trade_dates=[str(pd.Timestamp(value).date()) for value in duplicate_factor_dates],
+        )
+    available_factor_dates = pd.DatetimeIndex(required_factors.index)
+    missing_factor_dates = required_dates.difference(available_factor_dates)
+    if len(missing_factor_dates) > 0:
+        return _adjusted_price_view_failure(
+            as_of_date=as_of_date,
+            reason="missing_adj_factor_trade_dates",
+            missing_trade_dates=[str(pd.Timestamp(value).date()) for value in missing_factor_dates],
+        )
+    factor_values = pd.to_numeric(required_factors["adj_factor"], errors="coerce").reindex(required_dates)
+    invalid_factor_mask = ~np.isfinite(factor_values.to_numpy(dtype=float)) | (factor_values.to_numpy(dtype=float) <= 0.0)
+    if bool(invalid_factor_mask.any()):
+        return _adjusted_price_view_failure(
+            as_of_date=as_of_date,
+            reason="invalid_adj_factor_values",
+            invalid_trade_dates=[
+                str(pd.Timestamp(value).date()) for value in required_dates[invalid_factor_mask]
+            ],
+        )
+
+    adjusted = window.copy()
+    for column in ("open", "high", "low", "close"):
+        adjusted[f"raw_{column}"] = adjusted[column].astype(float)
+        adjusted[column] = adjusted[column].astype(float) * factor_values.astype(float)
+    adjusted["adj_factor"] = factor_values.astype(float)
+    as_of_factor = float(factor_values.iloc[-1])
+    diagnostic: JsonDict = {
+        "status": "ready",
+        "reason": "",
+        "as_of_date": str(as_of_ts.date()),
+        "price_adjustment_semantics": ADJUSTED_PRICE_SEMANTICS,
+        "required_history_rows": ADJUSTED_PRICE_REQUIRED_HISTORY_ROWS,
+        "history_rows": int(len(adjusted)),
+        "source_window_start": str(pd.Timestamp(adjusted.index[0]).date()),
+        "source_window_end": str(pd.Timestamp(adjusted.index[-1]).date()),
+        "as_of_factor": as_of_factor,
+        "atr_to_raw_price_scale": float(1.0 / as_of_factor),
+    }
+    return adjusted, diagnostic
+
+
+def _candidate_safe_ratio(num: pd.Series, den: pd.Series) -> pd.Series:
+    return num / den.where(den.abs() > 1e-12, other=np.nan)
+
+
+def _candidate_clip_unit(values: pd.Series) -> pd.Series:
+    return pd.to_numeric(values, errors="coerce").clip(lower=0.0, upper=1.0)
+
+
+def build_stock_selection_adjusted_price_stock_behavior_features(
+    *,
+    continuous_ohlcv_df: pd.DataFrame,
+    market_return_20d: float,
+) -> dict[str, float] | None:
+    """Compute the candidate selector's 15 stock-behavior features.
+
+    The formulas mirror ``stock_behavior_runtime`` while using continuous OHLC
+    and preserving raw volume/amount semantics. This function is not wired into
+    any incumbent v11.1 builder.
+    """
+    work = _candidate_frame_with_trade_date_index(continuous_ohlcv_df)
+    required_columns = ("open", "high", "low", "close", "volume")
+    if work.empty or any(column not in work.columns for column in required_columns):
+        return None
+    if work.index.duplicated().any() or len(work) < ADJUSTED_PRICE_REQUIRED_HISTORY_ROWS:
+        return None
+    work = work.tail(ADJUSTED_PRICE_REQUIRED_HISTORY_ROWS).copy()
+    for column in (*required_columns, "amount", "raw_close"):
+        if column in work.columns:
+            work[column] = pd.to_numeric(work[column], errors="coerce")
+    required_values = work.loc[:, list(required_columns)].to_numpy(dtype=float)
+    if not bool(np.isfinite(required_values).all()):
+        return None
+    market_return = _safe_float(market_return_20d)
+    if not np.isfinite(market_return):
+        return None
+
+    close = work["close"].astype(float)
+    volume = work["volume"].astype(float)
+    if "amount" in work.columns:
+        amount = work["amount"].astype(float)
+        if "raw_close" in work.columns:
+            amount = amount.where(amount.notna(), work["raw_close"].astype(float) * volume)
+    elif "raw_close" in work.columns:
+        amount = work["raw_close"].astype(float) * volume
+    else:
+        return None
+
+    work["prev_close"] = close.shift(1)
+    work["daily_ret"] = close.pct_change()
+    amplitude_base = work["prev_close"].where(work["prev_close"] > 0.0, other=close)
+    work["amplitude"] = _candidate_safe_ratio(work["high"] - work["low"], amplitude_base)
+    work["gap_up_ratio"] = _candidate_safe_ratio(work["open"] - work["prev_close"], work["prev_close"])
+    spread = (work["high"] - work["low"]).where((work["high"] - work["low"]).abs() > 1e-12, other=np.nan)
+    max_open_close = pd.concat([work["open"], close], axis=1).max(axis=1)
+    min_open_close = pd.concat([work["open"], close], axis=1).min(axis=1)
+    work["upper_shadow_ratio"] = _candidate_safe_ratio(work["high"] - max_open_close, spread)
+    work["lower_shadow_ratio"] = _candidate_safe_ratio(min_open_close - work["low"], spread)
+    work["turnover_spike_ratio"] = _candidate_safe_ratio(volume, volume.rolling(20, min_periods=10).mean())
+    work["volume_ratio_10d"] = _candidate_safe_ratio(volume, volume.rolling(10, min_periods=5).mean())
+    amount_cur10 = amount.rolling(10, min_periods=8).mean()
+    amount_prev10 = amount.shift(10).rolling(10, min_periods=8).mean()
+    volume_cur10 = volume.rolling(10, min_periods=8).mean()
+    volume_prev10 = volume.shift(10).rolling(10, min_periods=8).mean()
+    work["amount_ratio_10v10"] = _candidate_safe_ratio(amount_cur10, amount_prev10)
+    work["volume_ratio_10v10"] = _candidate_safe_ratio(volume_cur10, volume_prev10)
+    amount_confirm = _candidate_clip_unit((work["amount_ratio_10v10"] - 0.85) / 1.15)
+    volume_confirm = _candidate_clip_unit((work["volume_ratio_10v10"] - 0.85) / 1.15)
+    work["energy_confirm_raw"] = (0.75 * amount_confirm) + (0.25 * volume_confirm)
+    work["stock_return_20d"] = close.pct_change(20)
+    work["stock_return_10d"] = close.pct_change(10)
+    work["energy_confirm_uptrend"] = work["energy_confirm_raw"] * _candidate_clip_unit(
+        (work["stock_return_10d"] + 0.03) / 0.15
+    )
+    work["energy_stall_risk"] = work["energy_confirm_raw"] * _candidate_clip_unit(
+        (0.03 - work["stock_return_10d"]) / 0.08
+    )
+    work["quiet_pullback_quality"] = (
+        _candidate_clip_unit((1.05 - work["amount_ratio_10v10"]) / 0.45)
+        * _candidate_clip_unit((-work["stock_return_10d"]) / 0.08)
+        * _candidate_clip_unit((work["stock_return_20d"] + 0.05) / 0.25)
+    )
+
+    recent20 = work.tail(20)
+    recent60 = work.tail(60)
+    ret20 = pd.to_numeric(recent20["daily_ret"], errors="coerce").dropna()
+    skew_value = _safe_float(ret20.skew()) if len(ret20) >= 3 else 0.0
+    skew = float(skew_value) if np.isfinite(skew_value) else 0.0
+    ret_mean = float(ret20.mean()) if not ret20.empty else 0.0
+    ret_std = float(ret20.std(ddof=0)) if len(ret20) >= 2 else 0.0
+    crash_threshold = min(-0.05, float(ret_mean - 1.5 * ret_std))
+    stock_return_now = float(work["stock_return_20d"].iloc[-1])
+    features = {
+        "amplitude_mean_20d": float(recent20["amplitude"].mean()),
+        "gap_up_freq_20d": float((recent20["gap_up_ratio"] >= 0.01).mean()),
+        "limit_up_like_freq_60d": float((recent60["daily_ret"] >= 0.095).mean()),
+        "long_upper_shadow_freq_20d": float((recent20["upper_shadow_ratio"] >= 0.4).mean()),
+        "long_lower_shadow_freq_20d": float((recent20["lower_shadow_ratio"] >= 0.4).mean()),
+        "turnover_spike_freq_20d": float((recent20["turnover_spike_ratio"] >= 1.8).mean()),
+        "return_skew_20d": skew,
+        "crash_tail_ratio_20d": float((ret20 <= crash_threshold).mean()),
+        "volume_ratio_10d": float(work["volume_ratio_10d"].iloc[-1]),
+        "relative_strength_20d": float(stock_return_now - market_return),
+        "amount_ratio_10v10": float(work["amount_ratio_10v10"].iloc[-1]),
+        "volume_ratio_10v10": float(work["volume_ratio_10v10"].iloc[-1]),
+        "energy_confirm_uptrend": float(work["energy_confirm_uptrend"].iloc[-1]),
+        "energy_stall_risk": float(work["energy_stall_risk"].iloc[-1]),
+        "quiet_pullback_quality": float(work["quiet_pullback_quality"].iloc[-1]),
+    }
+    if tuple(features) != STOCK_SELECTION_ADJUSTED_PRICE_STOCK_BEHAVIOR_FEATURE_NAMES:
+        return None
+    return features if all(np.isfinite(value) for value in features.values()) else None
 
 
 def _dict_or_empty(value: object) -> JsonDict:

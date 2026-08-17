@@ -40,6 +40,7 @@
 - 当前设计版本：`stock_selection_lgbm_fix_lgbm_2_v1`
 - 当前特征版本：`stock_selection_features_v11_1_energy_profile_trader_specific`
 - 当前训练标签族：`label_v7`
+- 当前价格语义：`raw_ohlcv_v1`
 - 当前训练 profile：以 `runtime_data/stock_selector_registry__global.json::current.metadata.training_profile_id` 为准。
 - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`
 - 当前正式矩阵：`runtime_data/stock_selector_factor_matrix.json`
@@ -63,6 +64,11 @@
 - 红线：
   - 不得凭旧聊天、旧 manifest 文件名或旧 `models/` 文件存在状态判断当前正式版本。
   - 不得把已记录为 `not_adopt`、`research_only` 或历史证伪的 selector 路线静默恢复为正式主链。
+- 隔离 candidate：`stock_selection_features_v12_adjusted_price_dual_view_candidate` 使用
+  `raw_ohlc_times_same_day_adj_factor_v1` 与独立标签族
+  `label_v7_adjusted_price_dual_view_v1`；它可用于只读训练/评分和同源四折 OOS，未改变
+  registry current。candidate 的模型 bundle 顶层、manifest、输入身份和覆盖缺口不完整时必须拒绝 serving/adopt；定向 adopt 后按 trader 保存 feature-set、价格语义和输入身份，混合版本顶层标记 `mixed_by_trader`。
+- candidate 的逐席模型 row `price_input_identity` 必须与对应 bundle 完全一致；registry 不能只检查字段存在。最终 manifest 的 `recipe_identity` 必须与 paired OOS receipt 的 `candidate_recipe` 一致，否则 auto-promotion 保留 incumbent 并生成阻断回执。
 
 ### 2.2 `style_fit_shadow_supervised`
 
@@ -174,6 +180,7 @@
   - `stock_selection_features_v6_sector_top3`：历史正式版本，移除旧弱板块资金流字段，加入 Top3 板块资金流主干。
   - `stock_selection_features_v11_structure_stable_heat`：历史正式版本；四个 trader 共享 `structure_pullback_quality / structure_distribution_risk_score`，`stable` 额外启用 `relative_strength_20d / volume_ratio_10d`。
   - `stock_selection_features_v11_1_energy_profile_trader_specific`：当前正式版本；stable 保留 v11 边界并排除 energy profile，trend/opportunistic/explorer 在结构底座上启用 5 个 energy profile 字段。
+  - `stock_selection_features_v12_adjusted_price_dual_view_candidate`：隔离候选版本；连续价格由 raw OHLC 与同日 adj_factor 精确构造，volume/amount 与交易执行尺度仍保持 raw，不能自动替代 v11.1。
 - selector 标签版本：
   - `label_v6`：历史标签族，`explorer=discovery_balance_v2`。
   - `label_v7`：当前标签族继续按 trader 个性标签版本演进；`explorer_repair_horizon_confirmation_v1` 是 explorer 的待采纳强修复确认候选，历史 `structural_repair_v1` 仍是当前 registry 可见的较宽修复确认语义。

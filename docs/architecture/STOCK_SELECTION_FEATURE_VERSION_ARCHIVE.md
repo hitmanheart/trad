@@ -20,7 +20,8 @@
 - 当前正式实现入口：`share/utils/stock_selection_feature_builders.py`
 - 历史 + 候选实现入口：`share/utils/stock_selection_feature_builders_archive.py`
 - 当前正式版本：`stock_selection_features_v11_1_energy_profile_trader_specific`
-- 当前评分 serving 支持版本：仅 `stock_selection_features_v11_1_energy_profile_trader_specific`
+- 当前正式评分版本：`stock_selection_features_v11_1_energy_profile_trader_specific`
+- 隔离 candidate 评分版本：`stock_selection_features_v12_adjusted_price_dual_view_candidate`；仅在 payload 明确声明 `raw_ohlc_times_same_day_adj_factor_v1` 且因子覆盖完整时允许只读 candidate 评分，不改变正式 registry current。
 - 历史兼容版本：`stock_selection_features_v2`、`v3`、`v4`、`v5`、`v6`、`v11`
 - 当前候选版本：
   - `stock_selection_features_v7_sector_resonance_candidate`
@@ -30,10 +31,12 @@
   - `stock_selection_features_v10_2a_market_heat_candidate`
   - `stock_selection_features_v10_2b_structure_candidate`
   - `stock_selection_features_v11_1_energy_profile_candidate`
+  - `stock_selection_features_v12_adjusted_price_dual_view_candidate`
 - serving 退役边界：
   - `strategies/stock_selector_lgbm_ranker.py` 不再为上述历史/候选版本提供当前评分兼容分支；
   - 显式传入已退役版本会返回 `archived_feature_set_version:<version>`；
   - 训练、research-only paired-control、历史报告解释和归档 builder 不等于当前 serving 支持。
+- adjusted candidate 的 artifact、manifest、registry 与 serving 必须共享逐席 `price_input_identity`；identity 缺失或 artifact/model-row 不相等时只能停在 candidate/NO-GO，不能进入 OOS adopt。`recipe_identity` 同样必须与 paired OOS receipt 的 candidate recipe 绑定。
 
 ## 3）版本总表
 
@@ -51,7 +54,8 @@
 | `stock_selection_features_v10_2a_market_heat_candidate` | `candidate` | 单独验证 `relative_strength_20d / volume_ratio_10d` | research / paired-control | 从未接入当前 serving |
 | `stock_selection_features_v10_2b_structure_candidate` | `candidate` | 单独验证 `structure_pullback_quality / structure_distribution_risk_score` | research / paired-control | 已从当前 serving 退役 |
 | `stock_selection_features_v11_structure_stable_heat` | `history_only` | 四个 trader 共享结构质量字段，stable 额外启用强弱/量能个性字段 | history / replay | 已从当前 serving 退役 |
-| `stock_selection_features_v11_1_energy_profile_trader_specific` | `formal` | stable 保留 v11 边界并排除 energy profile，trend/opportunistic/explorer 启用 5 个 energy profile 字段 | `stock_selection_feature_builders.py` + serving registry | 当前唯一 serving 版本 |
+| `stock_selection_features_v11_1_energy_profile_trader_specific` | `formal` | stable 保留 v11 边界并排除 energy profile，trend/opportunistic/explorer 启用 5 个 energy profile 字段 | `stock_selection_feature_builders.py` + serving registry | 当前正式版本 |
+| `stock_selection_features_v12_adjusted_price_dual_view_candidate` | `candidate` | raw OHLC 乘同日 exact adj_factor 形成连续价格；volume/amount、执行和交易约束保持 raw | candidate builder + 隔离 serving 分支 | 仅候选评分/OOS，不自动 adopt |
 
 ## 4）各版本保留理由
 
@@ -98,7 +102,7 @@
   - `strategies/stock_selector_lgbm_ranker.py`
   - `zservices/training/lgbm_training_runtime.py`
   - `share/contracts/stock_selection_feature_supply_registry.py`
-  - 注意：当前评分 serving 只接受 `stock_selection_features_v11_1_energy_profile_trader_specific`。
+  - 注意：正式 registry 仍只接受 v11.1；v12 需要 payload 价格语义与完整因子身份，缺失时 fail-closed。
 - 候选/研究消费者：
   - `tools/stock_selector_quality_repair_presets.py`
   - paired-control / quality repair 相关工具与测试

@@ -6,6 +6,8 @@
 
 import json
 
+import pytest
+
 from tools.run_rl_training_from_schedule import (
     _apply_style_divergence_manifest_metadata,
     _build_behavior_profile_from_style_metrics,
@@ -15,7 +17,18 @@ from tools.run_rl_training_from_schedule import (
     _build_training_preflight_summary,
     _build_training_schedule_profile_audit,
     _role_contract_fields_for_trader,
+    _validate_selected_schedule_entries_for_mode,
 )
+
+
+def test_schedule_preflight_rejects_unknown_formal_trader_type() -> None:
+    with pytest.raises(ValueError, match="unsupported_formal_trader_type:legacy_aggressive"):
+        _validate_selected_schedule_entries_for_mode(
+            sched={"legacy_aggressive": {}},
+            traders=["legacy_aggressive"],
+            mode="formal",
+            dry_run=True,
+        )
 
 
 def test_build_training_preflight_summary_uses_market_env_status_ready_when_ready_flag_absent() -> None:
@@ -135,6 +148,96 @@ def test_build_style_divergence_report_sets_critical_alert_when_overlap_too_high
     assert report["summary"]["research_gate_status"] == "restricted_independent_alpha_claim"
     assert report["summary"]["can_claim_independent_alpha_leg"] is False
     assert "不得宣称新增独立赚钱腿" in str(report["summary"]["research_gate_summary_line"])
+
+
+def test_build_style_divergence_report_downgrades_smoke_overlap_to_insufficient_sample() -> None:
+    report = _build_style_divergence_report(
+        batch_id="batch_smoke_overlap",
+        mode="smoke",
+        as_of_date="2026-08-14",
+        results_by_trader_type={
+            "trend": {
+                "status": "done",
+                "result": {
+                    "manifest_path": "runtime_data/training_runs/rl_trend_smoke/manifest.json",
+                    "metrics": {
+                        "eval": {
+                            "action_diagnostics": {
+                                "action_rates": {"hold": 0.40, "buy": 0.40, "sell": 0.20},
+                                "symbol_diagnostics": {"symbols_traded": ["000001.SZ", "000002.SZ"]},
+                            }
+                        }
+                    },
+                },
+            },
+            "explorer": {
+                "status": "done",
+                "result": {
+                    "manifest_path": "runtime_data/training_runs/rl_explorer_smoke/manifest.json",
+                    "metrics": {
+                        "eval": {
+                            "action_diagnostics": {
+                                "action_rates": {"hold": 0.41, "buy": 0.39, "sell": 0.20},
+                                "symbol_diagnostics": {"symbols_traded": ["000001.SZ", "000002.SZ"]},
+                            }
+                        }
+                    },
+                },
+            },
+        },
+    )
+
+    assert report["summary"]["divergence_alert_level"] == "insufficient"
+    assert report["summary"]["research_gate_status"] == "insufficient_sample"
+    assert report["summary"]["can_claim_independent_alpha_leg"] is False
+    reasons = report["summary"]["divergence_alert_reasons"]
+    assert "smoke_behavior_divergence_sample_insufficient" in reasons
+    assert any("avg_symbols_traded_overlap_high" in str(x) for x in reasons)
+
+
+def test_build_style_divergence_report_never_claims_alpha_from_low_overlap_smoke() -> None:
+    report = _build_style_divergence_report(
+        batch_id="batch_smoke_low_overlap",
+        mode="smoke",
+        as_of_date="2026-08-14",
+        results_by_trader_type={
+            "trend": {
+                "status": "done",
+                "result": {
+                    "manifest_path": "runtime_data/training_runs/rl_trend_smoke/manifest.json",
+                    "metrics": {
+                        "eval": {
+                            "action_diagnostics": {
+                                "action_rates": {"hold": 0.80, "buy": 0.10, "sell": 0.10},
+                                "symbol_diagnostics": {"symbols_traded": ["000001.SZ"]},
+                            }
+                        }
+                    },
+                },
+            },
+            "explorer": {
+                "status": "done",
+                "result": {
+                    "manifest_path": "runtime_data/training_runs/rl_explorer_smoke/manifest.json",
+                    "metrics": {
+                        "eval": {
+                            "action_diagnostics": {
+                                "action_rates": {"hold": 0.10, "buy": 0.80, "sell": 0.10},
+                                "symbol_diagnostics": {"symbols_traded": ["300001.SZ"]},
+                            }
+                        }
+                    },
+                },
+            },
+        },
+    )
+
+    assert report["summary"]["divergence_alert_level"] == "insufficient"
+    assert report["summary"]["research_gate_status"] == "insufficient_sample"
+    assert report["summary"]["can_claim_independent_alpha_leg"] is False
+    assert "smoke_behavior_divergence_sample_insufficient" in report["summary"][
+        "divergence_alert_reasons"
+    ]
 
 
 def test_build_style_divergence_report_marks_single_trader_batch_as_insufficient() -> None:

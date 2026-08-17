@@ -76,6 +76,8 @@ def test_create_training_schedule_tasks_sets_formal_observation_schema_version(t
     assert meta["trader_type"] == "stable"
     assert meta["schedule_source"] == "training_schedule.json"
     assert meta["schedule_mode"] == "formal"
+    assert meta["training_chain_owner"] == "scheduler_rl_training_leaf"
+    assert meta["training_chain_source"] == "scheduler_training_schedule_factory"
     assert meta["observation_schema_version"] == get_formal_rl_observation_schema_version(
         "stable"
     )

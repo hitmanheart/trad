@@ -70,6 +70,7 @@ logs/
 *.pid
 *.seed
 *.pid.lock
+models/metadata/*.json.lock
 results/
 cache/
 reports/

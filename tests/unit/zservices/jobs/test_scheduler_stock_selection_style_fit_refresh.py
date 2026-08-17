@@ -398,7 +398,27 @@ def test_persist_stock_selection_snapshots_refreshes_style_fit_shadow_for_canoni
         task_id="task-stock-selection",
         task_type=DataUpdateTaskType.STOCK_SELECTION,
         priority=TaskPriority.NORMAL,
-        metadata={},
+        metadata={
+            "stock_selector_config": {
+                "feature_set_version": "mixed_by_trader",
+                "feature_set_version_by_trader": {
+                    "stable": "features_adjusted",
+                    "trend": "features_raw",
+                    "opportunistic": "features_raw",
+                    "explorer": "features_raw",
+                },
+                "price_adjustment_semantics_by_trader": {
+                    "stable": "raw_ohlc_times_same_day_adj_factor_v1",
+                    "trend": "raw_ohlcv_v1",
+                    "opportunistic": "raw_ohlcv_v1",
+                    "explorer": "raw_ohlcv_v1",
+                },
+                "price_input_identity_by_trader": {
+                    "stable": {"metadata_sha256": "stable-adjusted"},
+                    "trend": {"metadata_sha256": "trend-raw"},
+                },
+            }
+        },
     )
 
     _persist_stock_selection_snapshots(
@@ -438,6 +458,18 @@ def test_persist_stock_selection_snapshots_refreshes_style_fit_shadow_for_canoni
     assert snapshot.get("snapshot_schema_version") == "v2"
     assert snapshot.get("score_policy_version") == SCORE_RETURN_BLEND_VERSION
     stable_payload = (snapshot.get("stock_selection_by_trader") or {}).get("stable") or {}
+    trend_payload = (snapshot.get("stock_selection_by_trader") or {}).get("trend") or {}
+    assert snapshot.get("feature_set_version") == "mixed_by_trader"
+    assert snapshot.get("feature_set_version_by_trader", {}).get("stable") == "features_adjusted"
+    assert stable_payload.get("feature_set_version") == "features_adjusted"
+    assert trend_payload.get("feature_set_version") == "features_raw"
+    assert stable_payload.get("price_adjustment_semantics") == (
+        "raw_ohlc_times_same_day_adj_factor_v1"
+    )
+    assert trend_payload.get("price_adjustment_semantics") == "raw_ohlcv_v1"
+    assert stable_payload.get("price_input_identity") == {
+        "metadata_sha256": "stable-adjusted"
+    }
     assert stable_payload.get("scores") == [0.81]
     assert stable_payload.get("score_schema_version") == SCORE_RETURN_BLEND_VERSION
     assert (stable_payload.get("diagnostics") or {}).get("score_return_blend", {}).get("status") == "applied"

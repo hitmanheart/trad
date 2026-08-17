@@ -432,6 +432,78 @@ def test_policy_raw_target_source_is_research_equal_seat_only() -> None:
     assert report["error"] == "official_runtime_channel_cannot_use_policy_raw_target_source"
 
 
+def test_default_team_target_requires_production_allocation() -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    report = svc.run_production_aligned_replay(
+        svc.ProductionAlignedReplayRequest(
+            start_date="2026-07-01",
+            end_date="2026-07-31",
+            trader_types=["default"],
+            runtime_channel="research_default_team_equal_seat_guard",
+            alignment_mode="formal-current",
+            evaluation_seat_allocation_mode="equal_seat",
+            evaluation_target_source="formal_current",
+            write_reports=False,
+        )
+    )
+
+    assert report["status"] == "error"
+    assert report["reason"] == "invalid_research_override_request"
+    assert "default_team_target_requires_production_allocation" in str(report["error"])
+
+
+def test_current_incumbents_alignment_rejects_missing_identity_contract(tmp_path: Path) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    alignment = svc._build_current_incumbents_plan_alignment(
+        plan_root=tmp_path,
+        trading_days=["2026-01-05"],
+        trader_types=["trend"],
+        current_incumbents_snapshot={"rl_incumbents": {"by_trader": {}}},
+    )
+
+    assert alignment["status"] == "mismatch"
+    assert alignment["can_be_used_for_replace_decision"] is False
+    assert alignment["reason"] == "identity_contract_missing"
+
+
+def test_official_replay_rejects_research_experiment_flags() -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    report = svc.run_production_aligned_replay(
+        svc.ProductionAlignedReplayRequest(
+            start_date="2026-07-01",
+            end_date="2026-07-31",
+            runtime_channel="official",
+            research_experiment_flags={"diagnostic": True},
+            write_reports=False,
+        )
+    )
+
+    assert report["status"] == "error"
+    assert report["reason"] == "invalid_research_override_request"
+    assert "official_runtime_channel_cannot_use_research_experiment_flags" in str(report["error"])
+
+
+def test_research_replay_rejects_unregistered_experiment_flags() -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    report = svc.run_production_aligned_replay(
+        svc.ProductionAlignedReplayRequest(
+            start_date="2026-07-01",
+            end_date="2026-07-31",
+            runtime_channel="research_test",
+            research_experiment_flags={"diagnostic": True},
+            write_reports=False,
+        )
+    )
+
+    assert report["status"] == "error"
+    assert report["reason"] == "invalid_research_override_request"
+    assert "research_experiment_flags_not_supported" in str(report["error"])
+
+
 def test_frozen_account_digest_includes_account_snapshot_facts(tmp_path: Path) -> None:
     from zservices.trading import production_aligned_replay_service as svc
 
@@ -1114,7 +1186,7 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     report = svc.generate_production_aligned_replay_report(
         start_date="2026-01-05",
         end_date="2026-01-07",
-        trader_types=["default", "stable"],
+        trader_types=["stable"],
         replay_mode="rebuild_all_with_current_incumbents",
         snapshot_root=str(snapshot_root),
         account_snapshot_root=str(runtime_dir / "accounting"),

@@ -47,7 +47,9 @@ def test_scheduler_rl_training_task_respects_repeat_plan(monkeypatch: pytest.Mon
             "artifact_id": f"artifact_sched_{idx}",
             "manifest_path": f"runtime_data/training_runs/sched_{idx}/manifest.json",
             "metrics": {"eval": {}, "compare": {"challenger_summary": {"quality_gate_passed": True}}},
-            "evidence_gate": {"passed": True},
+            # Seed 1 is intentionally not a final evidence gate: scheduler
+            # must still reuse its fixed selection identity for seed 2.
+            "evidence_gate": {"passed": False},
             "promotion_decision": {
                 "decision": "keep_incumbent",
                 "incumbent_artifact_id": "incumbent_stable",
@@ -172,3 +174,61 @@ def test_scheduler_skips_seed2_when_seed1_policy_raw_does_not_win(
     assert isinstance(skipped, dict)
     assert skipped["status"] == "skipped"
     assert skipped["skip_reason"] == "primary_paired_policy_raw_compare_not_passed"
+
+
+def test_scheduler_rl_training_task_skips_when_batch_runner_owns_trader_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
+        scheduler_training_mixin_rl_training as rl_scheduler,
+    )
+
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(rl_scheduler, "try_acquire_process_lock", lambda **_: None)
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime.run_scheduled_trader_rl_training_job",
+        lambda **kwargs: calls.append(dict(kwargs)),
+    )
+
+    task = DataUpdateTask(
+        metadata={"trader_type": "stable", "schedule_mode": "formal"},
+        task_id="task_duplicate_owner",
+        task_type=DataUpdateTaskType.RL_TRAINING,
+        error_message="",
+    )
+
+    ok = _DummyScheduler()._execute_rl_training_task(task, "trace-duplicate-owner")
+
+    assert ok is True
+    assert calls == []
+    handling = task.metadata["rl_training_handling"]
+    assert isinstance(handling, dict)
+    assert handling["decision"] == "skipped_duplicate_active_owner"
+    assert handling["lock_path"] == "runtime_data/tmp/locks/rl_training_batch__stable.lock"
+
+
+def test_scheduler_rl_training_task_fails_closed_for_unknown_formal_trader(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime.run_scheduled_trader_rl_training_job",
+        lambda **kwargs: calls.append(dict(kwargs)),
+    )
+
+    task = DataUpdateTask(
+        metadata={"trader_type": "legacy_aggressive", "schedule_mode": "formal"},
+        task_id="task_unknown_trader",
+        task_type=DataUpdateTaskType.RL_TRAINING,
+        error_message="",
+    )
+
+    ok = _DummyScheduler()._execute_rl_training_task(task, "trace-unknown-trader")
+
+    assert ok is False
+    assert calls == []
+    assert task.error_message == "unsupported_formal_trader_type:legacy_aggressive"
+    handling = task.metadata["rl_training_handling"]
+    assert isinstance(handling, dict)
+    assert handling["decision"] == "blocked"
+    assert handling["reason"] == "unsupported_formal_trader_type"

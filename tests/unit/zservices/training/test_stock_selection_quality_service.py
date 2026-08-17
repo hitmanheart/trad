@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import pickle
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -20,6 +21,23 @@ from zservices.training.stock_selection_quality_service import (
     load_latest_trader_quality_manifest_summary,
     persist_stock_selection_quality_snapshot,
 )
+
+
+def _write_adj_factor_days(
+    *,
+    unified_root: Path,
+    trading_days: list[str],
+    factor_by_day_and_symbol: dict[str, dict[str, float]] | None = None,
+) -> None:
+    adj_factor_dir = unified_root / "raw" / "stock" / "adj_factor" / "daily"
+    adj_factor_dir.mkdir(parents=True, exist_ok=True)
+    overrides = factor_by_day_and_symbol or {}
+    for ymd in trading_days:
+        factors = {"S1": 1.0, "S2": 1.0, **overrides.get(ymd, {})}
+        (adj_factor_dir / f"{ymd}_adj_factor.csv").write_text(
+            "symbol,adj_factor\n" + "".join(f"{symbol},{factor}\n" for symbol, factor in factors.items()),
+            encoding="utf-8",
+        )
 
 
 def _build_group(multiplier: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -210,6 +228,7 @@ def test_build_stock_selection_quality_snapshot_from_candidate_history(tmp_path)
             f"S2,{100 - idx}\n",
             encoding="utf-8",
         )
+    _write_adj_factor_days(unified_root=tmp_path / "trad_data" / "unified", trading_days=trading_days)
 
     for iso_date in ("2026-01-02", "2026-01-05", "2026-01-06"):
         payload = {
@@ -246,6 +265,125 @@ def test_build_stock_selection_quality_snapshot_from_candidate_history(tmp_path)
     assert snapshot.metadata["feature_group_ic_unavailable_reason"] == "candidate_history_has_scores_but_not_full_feature_matrix"
     assert snapshot.metadata["lineage_status"] == "qualified_current_selector"
     assert snapshot.metadata["recent_mature_window_by_trader"]["stable"]["mature_signal_days"] == 2
+    assert snapshot.design_version == "stock_selection_quality_service_v2_same_day_adjusted_ohlc"
+    assert snapshot.metadata["price_adjustment_semantics"] == "raw_ohlc_times_same_day_adj_factor_v1"
+    assert snapshot.metadata["price_adjustment_coverage"]["missing_factor_day_count"] == 0
+    assert snapshot.metadata["derived_readout_eligible"] is True
+
+
+def test_candidate_history_quality_uses_adjusted_returns_across_corporate_action(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    candidate_history_dir = runtime_dir / "candidate_history"
+    candidate_history_dir.mkdir(parents=True, exist_ok=True)
+    unified_root = tmp_path / "trad_data" / "unified"
+    raw_daily_dir = unified_root / "raw" / "stock" / "stock_daily" / "daily"
+    raw_daily_dir.mkdir(parents=True, exist_ok=True)
+    trading_days = ["20260102", "20260105", "20260106", "20260107", "20260108", "20260109", "20260112"]
+    for ymd in trading_days:
+        s1_open = 50.0 if ymd == "20260112" else 100.0
+        s2_open = 99.0 if ymd == "20260112" else 100.0
+        (raw_daily_dir / f"{ymd}_stock_daily.csv").write_text(
+            f"symbol,open\nS1,{s1_open}\nS2,{s2_open}\n",
+            encoding="utf-8",
+        )
+    _write_adj_factor_days(
+        unified_root=unified_root,
+        trading_days=trading_days,
+        factor_by_day_and_symbol={"20260112": {"S1": 2.0}},
+    )
+    (candidate_history_dir / "2026-01-02_candidate_symbols_by_trader.json").write_text(
+        json.dumps(
+            {
+                "stock_selector_version_id": "lgbm_ranker__adjusted_demo",
+                "candidate_scores_by_trader": {
+                    "stable": [{"symbol": "S1", "score": 2.0}, {"symbol": "S2", "score": 1.0}]
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    snapshot = build_stock_selection_quality_snapshot_from_candidate_history(
+        runtime_dir=runtime_dir,
+        unified_root=unified_root,
+        selector_version_id="lgbm_ranker__adjusted_demo",
+        mature_horizon_days_by_trader={"stable": 5},
+        recent_mature_signal_days=1,
+        topk=1,
+    )
+
+    stable = snapshot.to_dict()["by_trader"]["stable"]
+    assert stable["topk_quality_by_horizon"]["5d"]["avg_return"] == pytest.approx(-0.00064)
+    assert stable["rank_ic_by_horizon"]["5d"]["rank_ic_mean"] > 0.99
+    assert snapshot.metadata["price_adjustment_coverage"]["missing_factor_bar_count"] == 0
+
+    (unified_root / "raw" / "stock" / "adj_factor" / "daily" / "20260112_adj_factor.csv").write_text(
+        "symbol,adj_factor\nS2,1.0\n",
+        encoding="utf-8",
+    )
+    missing_factor_snapshot = build_stock_selection_quality_snapshot_from_candidate_history(
+        runtime_dir=runtime_dir,
+        unified_root=unified_root,
+        selector_version_id="lgbm_ranker__adjusted_demo",
+        mature_horizon_days_by_trader={"stable": 5},
+        recent_mature_signal_days=1,
+        topk=1,
+    )
+    missing_factor_stable = missing_factor_snapshot.to_dict()["by_trader"]["stable"]
+    assert missing_factor_snapshot.metadata["price_adjustment_coverage"]["missing_factor_bar_count"] == 1
+    assert missing_factor_snapshot.metadata["derived_readout_eligible"] is False
+    assert missing_factor_stable["topk_quality_by_horizon"]["5d"]["avg_return"] == pytest.approx(-0.01064)
+
+    (unified_root / "raw" / "stock" / "adj_factor" / "daily" / "20260112_adj_factor.csv").unlink()
+    missing_day_snapshot = build_stock_selection_quality_snapshot_from_candidate_history(
+        runtime_dir=runtime_dir,
+        unified_root=unified_root,
+        selector_version_id="lgbm_ranker__adjusted_demo",
+        mature_horizon_days_by_trader={"stable": 5},
+        recent_mature_signal_days=1,
+        topk=1,
+    )
+    assert missing_day_snapshot.metadata["price_adjustment_coverage"]["missing_factor_day_count"] == 1
+    assert missing_day_snapshot.metadata["derived_readout_eligible"] is False
+
+
+def test_candidate_history_quality_rejects_all_zero_unmatured_readout(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    candidate_history_dir = runtime_dir / "candidate_history"
+    candidate_history_dir.mkdir(parents=True, exist_ok=True)
+    unified_root = tmp_path / "trad_data" / "unified"
+    raw_daily_dir = unified_root / "raw" / "stock" / "stock_daily" / "daily"
+    raw_daily_dir.mkdir(parents=True, exist_ok=True)
+    trading_days = ["20260102", "20260105", "20260106", "20260107", "20260108", "20260109"]
+    for ymd in trading_days:
+        (raw_daily_dir / f"{ymd}_stock_daily.csv").write_text(
+            "symbol,open\nS1,100\nS2,99\n",
+            encoding="utf-8",
+        )
+    _write_adj_factor_days(unified_root=unified_root, trading_days=trading_days)
+    (candidate_history_dir / "2026-01-02_candidate_symbols_by_trader.json").write_text(
+        json.dumps(
+            {
+                "stock_selector_version_id": "lgbm_ranker__unmatured_demo",
+                "candidate_scores_by_trader": {
+                    "stable": [{"symbol": "S1", "score": 2.0}, {"symbol": "S2", "score": 1.0}]
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    snapshot = build_stock_selection_quality_snapshot_from_candidate_history(
+        runtime_dir=runtime_dir,
+        unified_root=unified_root,
+        selector_version_id="lgbm_ranker__unmatured_demo",
+        mature_horizon_days_by_trader={"stable": 5},
+        recent_mature_signal_days=0,
+        topk=1,
+    )
+
+    assert snapshot.metadata["mature_posterior_evidence_by_trader"] == {"stable": False}
+    assert snapshot.metadata["derived_readout_eligible"] is False
 
 
 def test_candidate_history_quality_uses_same_day_selection_history_for_missing_lineage(tmp_path) -> None:
@@ -265,6 +403,7 @@ def test_candidate_history_quality_uses_same_day_selection_history_for_missing_l
             f"symbol,open\nS1,{100 + idx}\nS2,{100 - idx}\n",
             encoding="utf-8",
         )
+    _write_adj_factor_days(unified_root=tmp_path / "trad_data" / "unified", trading_days=trading_days)
     for iso_date in ("2026-01-02", "2026-01-05"):
         (candidate_history_dir / f"{iso_date}_candidate_symbols_by_trader.json").write_text(
             json.dumps({"candidate_scores_by_trader": {"stable": [{"symbol": "S1", "score": 2.0}, {"symbol": "S2", "score": 1.0}]} }),
@@ -311,6 +450,7 @@ def test_candidate_history_quality_selector_scope_ignores_unrelated_missing_line
             f"symbol,open\nS1,{100 + idx}\nS2,{100 - idx}\n",
             encoding="utf-8",
         )
+    _write_adj_factor_days(unified_root=tmp_path / "trad_data" / "unified", trading_days=trading_days)
     payloads = {
         "2026-01-02": {"stock_selector_version_id": "lgbm_ranker__target"},
         "2026-01-05": {"stock_selector_version_id": "lgbm_ranker__target"},
@@ -358,6 +498,7 @@ def test_frozen_selector_snapshot_quality_is_topk_only_and_keeps_lineage(tmp_pat
             f"S2,{100 - index},{101 - index},{99 - index}\n",
             encoding="utf-8",
         )
+    _write_adj_factor_days(unified_root=tmp_path / "trad_data" / "unified", trading_days=trading_days)
     for iso_date in ("2026-01-02", "2026-01-05", "2026-01-06"):
         (root / f"{iso_date}_stock_selection_by_trader.json").write_text(
             json.dumps(
@@ -412,6 +553,7 @@ def test_frozen_selector_snapshot_quality_is_topk_only_and_keeps_lineage(tmp_pat
     assert payload["metadata"]["frozen_snapshot_file_count"] == 3
     assert payload["metadata"]["recent_mature_window_by_trader"]["stable"]["mature_signal_days"] == 2
     assert stable["diagnostics"]["label_maturity_horizon_days"] == 5
+    assert payload["metadata"]["price_adjustment_semantics"] == "raw_ohlc_times_same_day_adj_factor_v1"
 
     mismatched_path = root / "2026-01-05_stock_selection_by_trader.json"
     mismatched_payload = json.loads(mismatched_path.read_text(encoding="utf-8"))
@@ -456,6 +598,7 @@ def test_frozen_selector_snapshot_quality_zero_uses_all_mature_days(tmp_path) ->
             f"S2,{100 - index},{101 - index},{99 - index}\n",
             encoding="utf-8",
         )
+    _write_adj_factor_days(unified_root=tmp_path / "trad_data" / "unified", trading_days=trading_days)
     for iso_date in ("2026-01-02", "2026-01-05", "2026-01-06"):
         (root / f"{iso_date}_stock_selection_by_trader.json").write_text(
             json.dumps(

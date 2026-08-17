@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Mapping
 from typing import Protocol
 
@@ -467,6 +469,9 @@ def _build_action_space_identity(
             "family": str(_SEAT_BUCKET_ACTION_SPACE_FAMILY_ID),
             "version": str(_ACTION_SPACE_VERSION_V1),
             "projection_mode": str(_SEAT_ACTION_SPACE_PROJECTION_MODE),
+            "target_position_buckets_digest": hashlib.sha256(
+                json.dumps([float(value) for value in buckets], separators=(",", ":")).encode("utf-8")
+            ).hexdigest()[:16],
             "summary_line": "｜".join(summary_bits),
         }
     return {

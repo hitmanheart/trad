@@ -1362,6 +1362,8 @@ def test_rl_training_runtime_does_not_repeat_static_holdout_that_fits_seat(
 
     assert int(eval_metrics.get("episodes") or 0) == 1
     assert int(eval_metrics.get("collected") or 0) == 1
+    assert int(eval_metrics.get("eval_episodes_requested") or 0) == 2
+    assert int(eval_metrics.get("eval_episodes_effective") or 0) == 1
     assert int(meta.get("eval_episodes_requested") or 0) == 2
     assert int(meta.get("eval_episodes_effective") or 0) == 1
     assert str(meta.get("eval_episodes_effective_reason") or "") == (
@@ -1369,7 +1371,30 @@ def test_rl_training_runtime_does_not_repeat_static_holdout_that_fits_seat(
     )
 
 
-def test_rl_training_runtime_applies_daily_selector_projection_to_stage2_only(
+def test_eval_episode_contract_is_scoped_to_each_static_slice() -> None:
+    large_slice = eval_flow_helpers._resolve_eval_episode_contract(
+        requested_eval_episodes=2,
+        evaluation_mode="",
+        active_symbol_policy="episode_static_v1",
+        eval_symbol_count=9,
+        seat_symbol_count=8,
+    )
+    small_slice = eval_flow_helpers._resolve_eval_episode_contract(
+        requested_eval_episodes=2,
+        evaluation_mode="",
+        active_symbol_policy="episode_static_v1",
+        eval_symbol_count=8,
+        seat_symbol_count=8,
+    )
+
+    assert large_slice == (2, "requested_eval_episodes_used")
+    assert small_slice == (
+        1,
+        "deterministic_static_symbol_map_fits_seat;seed_cannot_change_eval_universe",
+    )
+
+
+def test_rl_training_runtime_applies_daily_selector_projection_to_stage2_and_post_eval(
     tmp_path: Path,
 ) -> None:
     runtime_dir = tmp_path / "runtime_data"
@@ -1470,10 +1495,14 @@ def test_rl_training_runtime_applies_daily_selector_projection_to_stage2_only(
 
     _manifest_path, manifest = _load_manifest_from_result(res)
     meta = _manifest_metadata(manifest)
+    metrics = dict(manifest.get("metrics") or {})
+    compare = dict(metrics.get("compare") or {})
+    challenger_summary = dict(compare.get("challenger_summary") or {})
     projection = dict(meta.get("stage2_daily_selector_projection") or {})
     validation = dict(projection.get("validation") or {})
     data_scope = dict(meta.get("stage2_daily_selector_data_scope") or {})
     signature = dict(meta.get("model_compatibility_signature") or {})
+    permutation_identity = dict(meta.get("active_symbol_permutation_identity") or {})
 
     assert projection["status"] == "ready"
     assert projection["stage1_policy"] == "episode_static_v1"
@@ -1488,35 +1517,197 @@ def test_rl_training_runtime_applies_daily_selector_projection_to_stage2_only(
         "000003.SZ",
     ]
     assert signature["active_symbol_permutation_policy"] == "selector_daily_held_first_v1"
-    assert meta["post_training_eval_semantics"]["authority"] == "diagnostic_only"
+    assert permutation_identity["scope"] == (
+        "stage2_training_and_task_aligned_post_eval_only"
+    )
+    post_eval_semantics = dict(meta["post_training_eval_semantics"])
+    assert post_eval_semantics["evaluation_mode"] == (
+        "task_aligned_dynamic_single_trajectory_v1"
+    )
+    assert post_eval_semantics["authority"] == "diagnostic_only"
+    assert post_eval_semantics["in_sample_task_aligned"] is True
+    assert post_eval_semantics["is_oos"] is False
+    assert post_eval_semantics["promotion_eligible"] is False
+    assert post_eval_semantics["trajectory_count"] == 1
+    assert post_eval_semantics["ranked_symbol_date_count"] == 25
+    assert post_eval_semantics["projection_content_digest"] == validation["content_digest"]
+    assert post_eval_semantics["promotion_authority"] == (
+        "paired_policy_raw_fair25d_only"
+    )
+    result_eval = dict((res.get("metrics") or {}).get("eval") or {})
+    assert result_eval["evaluation_semantics"] == post_eval_semantics
     assert int(meta.get("eval_episodes_requested") or 0) == 2
     assert int(meta.get("eval_episodes_effective") or 0) == 1
     assert str(meta.get("eval_episodes_effective_reason") or "") == (
-        "deterministic_static_symbol_map_fits_seat;seed_cannot_change_eval_universe"
+        "task_aligned_dynamic_single_trajectory;"
+        "seed_cannot_create_independent_history"
     )
+    assert challenger_summary["trader_window_eval_summaries"] == {}
+    assert challenger_summary["trader_window_band_eval_summaries"] == {}
+    assert challenger_summary["recent_compare_status"] == challenger_summary["status"]
+    assert challenger_summary["recent_profitability_mean"] == challenger_summary["profitability_mean"]
 
 
-def test_selector_daily_held_first_keeps_post_eval_static() -> None:
+def test_selector_daily_held_first_keeps_post_eval_task_aligned() -> None:
     common = {
         "active_symbol_permutation_policy": "selector_daily_held_first_v1",
         "episode_start_policy": "fixed_zero_v1",
         "window_size": 20,
     }
+    rankings = {"2025-08-06": ["000001.SZ", "000002.SZ"]}
     stage1, stage2, post_eval = _build_training_env_kwargs_by_stage(
         training_env_common_kwargs=common,
         active_symbol_permutation_policy_eff="selector_daily_held_first_v1",
         stage1_episode_start_policy_eff="fixed_zero_v1",
-        stage2_ranked_symbols_by_date={"2025-08-06": ["000001.SZ", "000002.SZ"]},
+        stage2_ranked_symbols_by_date=rankings,
     )
 
     assert stage1["active_symbol_permutation_policy"] == "episode_static_v1"
     assert stage1["ranked_symbols_by_date"] == {}
     assert stage2["active_symbol_permutation_policy"] == "selector_daily_held_first_v1"
     assert stage2["episode_start_policy"] == "fixed_zero_v1"
-    assert stage2["ranked_symbols_by_date"] == {"2025-08-06": ["000001.SZ", "000002.SZ"]}
-    assert post_eval["active_symbol_permutation_policy"] == "episode_static_v1"
+    assert stage2["ranked_symbols_by_date"] == rankings
+    assert post_eval["active_symbol_permutation_policy"] == "selector_daily_held_first_v1"
     assert post_eval["episode_start_policy"] == "fixed_zero_v1"
-    assert post_eval["ranked_symbols_by_date"] == {}
+    assert post_eval["ranked_symbols_by_date"] == rankings
+    assert post_eval["ranked_symbols_by_date"] is not stage2["ranked_symbols_by_date"]
+
+
+def test_empty_window_bands_preserve_static_shape_but_dynamic_can_omit_them() -> None:
+    static_bands = eval_flow_helpers._build_trader_window_band_eval_metrics(
+        trader_window_eval_metrics={}
+    )
+    dynamic_bands = eval_flow_helpers._build_trader_window_band_eval_metrics(
+        trader_window_eval_metrics={},
+        skip_empty_bands=True,
+    )
+
+    assert set(static_bands) == {"band_5d", "band_10d", "band_20d", "band_60d"}
+    assert dynamic_bands == {}
+
+
+def test_task_aligned_dynamic_eval_requires_same_stage2_dates_union_and_fine_map() -> None:
+    symbols = ["000001.SZ", "000002.SZ"]
+    frame_dates = pd.to_datetime(["2025-08-05", "2025-08-06", "2025-08-07"])
+    fine_map = {
+        symbol: pd.DataFrame(
+            {
+                "date": frame_dates,
+                "close": [10.0, 10.1, 10.2],
+            }
+        )
+        for symbol in reversed(symbols)
+    }
+    rankings = {
+        "2025-08-05": list(symbols),
+        "2025-08-06": list(symbols),
+    }
+    validated = _validate_stage2_daily_selector_projection(
+        rankings_by_date=rankings,
+        fine_map=fine_map,
+        window_size=1,
+        seat_symbol_count=2,
+    )
+    validation = dict(validated["diagnostics"])
+    meta = {
+        "post_training_eval_semantics": {
+            "active_symbol_permutation_policy": "selector_daily_held_first_v1",
+            "evaluation_mode": "task_aligned_dynamic_single_trajectory_v1",
+            "projection_content_digest": validation["content_digest"],
+        },
+        "stage2_daily_selector_projection": {
+            "status": "ready",
+            "validation": validation,
+        },
+        "stage2_daily_selector_data_scope": {
+            "status": "ready",
+            "required_state_dates": validation["required_state_dates"],
+            "required_trade_dates": validation["required_trade_dates"],
+            "candidate_union_symbol_count": 2,
+            "candidate_union_symbols": symbols,
+        },
+    }
+    kwargs = {"ranked_symbols_by_date": validated["rankings_by_date"]}
+
+    resolved = eval_flow_helpers._resolve_task_aligned_dynamic_eval_symbol_map(
+        training_env_common_kwargs=kwargs,
+        fine_map_effective=fine_map,
+        meta=meta,
+        window_size=1,
+        seat_symbol_count=2,
+    )
+    assert list((resolved or {}).keys()) == symbols
+
+    with pytest.raises(RuntimeError, match="stage2_daily_selector_candidate_data_missing"):
+        eval_flow_helpers._resolve_task_aligned_dynamic_eval_symbol_map(
+            training_env_common_kwargs=kwargs,
+            fine_map_effective={"000001.SZ": fine_map["000001.SZ"]},
+            meta=meta,
+            window_size=1,
+            seat_symbol_count=2,
+        )
+
+    with pytest.raises(RuntimeError, match="stage2_daily_selector_required_date_missing"):
+        eval_flow_helpers._resolve_task_aligned_dynamic_eval_symbol_map(
+            training_env_common_kwargs={
+                "ranked_symbols_by_date": {"2025-08-05": symbols}
+            },
+            fine_map_effective=fine_map,
+            meta=meta,
+            window_size=1,
+            seat_symbol_count=2,
+        )
+
+    post_eval_semantics = dict(meta["post_training_eval_semantics"])
+    post_eval_semantics["projection_content_digest"] = "digest-2"
+    with pytest.raises(RuntimeError, match="task_aligned_eval_projection_digest_drift"):
+        eval_flow_helpers._resolve_task_aligned_dynamic_eval_symbol_map(
+            training_env_common_kwargs=kwargs,
+            fine_map_effective=fine_map,
+            meta={**meta, "post_training_eval_semantics": post_eval_semantics},
+            window_size=1,
+            seat_symbol_count=2,
+        )
+
+    reordered_rankings = {
+        "2025-08-05": list(symbols),
+        "2025-08-06": list(reversed(symbols)),
+    }
+    with pytest.raises(RuntimeError, match="task_aligned_eval_projection_digest_drift"):
+        eval_flow_helpers._resolve_task_aligned_dynamic_eval_symbol_map(
+            training_env_common_kwargs={"ranked_symbols_by_date": reordered_rankings},
+            fine_map_effective=fine_map,
+            meta=meta,
+            window_size=1,
+            seat_symbol_count=2,
+        )
+
+    drifted_fine_map = dict(fine_map)
+    drifted_fine_map["000002.SZ"] = pd.DataFrame(
+        {
+            "date": pd.to_datetime(["2025-08-05", "2025-08-06", "2025-08-08"]),
+            "close": [10.0, 10.1, 10.2],
+        }
+    )
+    with pytest.raises(RuntimeError, match="stage2_daily_selector_action_date_mismatch"):
+        eval_flow_helpers._resolve_task_aligned_dynamic_eval_symbol_map(
+            training_env_common_kwargs=kwargs,
+            fine_map_effective=drifted_fine_map,
+            meta=meta,
+            window_size=1,
+            seat_symbol_count=2,
+        )
+
+    data_scope = dict(meta["stage2_daily_selector_data_scope"])
+    data_scope["candidate_union_symbols"] = list(reversed(symbols))
+    with pytest.raises(RuntimeError, match="task_aligned_eval_candidate_union_drift"):
+        eval_flow_helpers._resolve_task_aligned_dynamic_eval_symbol_map(
+            training_env_common_kwargs=kwargs,
+            fine_map_effective=fine_map,
+            meta={**meta, "stage2_daily_selector_data_scope": data_scope},
+            window_size=1,
+            seat_symbol_count=2,
+        )
 
 
 def _load_shadow_artifact_from_manifest(manifest: dict) -> dict:
@@ -1939,6 +2130,24 @@ def test_rl_training_runtime_promotes_initial_incumbent_and_writes_registry(tmp_
         },
     )
     monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_eval_flow_helpers._evaluate_policy_raw_promotion_decision",
+        lambda **_kwargs: {
+            "decision": "promote",
+            "promoted": True,
+            "reason": "forced_policy_raw_promote_for_registry_write_test",
+            "decision_reasons": ["forced_policy_raw_promote_for_registry_write_test"],
+            "challenger_artifact_id": "forced",
+            "incumbent_artifact_id": "",
+            "policy_raw_compare": {"status": "ready", "winner": "challenger"},
+            "promotion_authority": "paired_policy_raw_fair25d",
+            "cross_seed_confirmation_required": True,
+            "cross_seed_promotion_final": True,
+            "model_gate_passed": True,
+            "model_gate_reason": "forced_policy_raw_promote_for_registry_write_test",
+            "rollback_ready": True,
+        },
+    )
+    monkeypatch.setattr(
         "zservices.training.rl_training_runtime._evaluate_registry_write_gate",
         lambda **_kwargs: {
             "allowed": True,
@@ -1991,8 +2200,9 @@ def test_rl_training_runtime_promotes_initial_incumbent_and_writes_registry(tmp_
     assert snapshot_manifest["stages"] == manifest["stages"]
     assert snapshot_manifest["metrics"] == manifest["metrics"]
     decision = (compare or {}).get("promotion_decision") if isinstance(compare, dict) else {}
-    assert str((decision or {}).get("decision") or "") == "promote_initial_incumbent"
+    assert str((decision or {}).get("decision") or "") == "promote"
     assert bool((decision or {}).get("promoted")) is True
+    assert str((decision or {}).get("promotion_authority") or "") == "paired_policy_raw_fair25d"
 
 
 def test_runtime_registry_lock_paths_are_stable(tmp_path: Path) -> None:
@@ -2457,7 +2667,8 @@ def test_rl_training_runtime_uses_shadow_reset_candidate_without_overwriting_reg
     assert str((second_meta or {}).get("incumbent_artifact_id_before_run") or "") == str(first.get("artifact_id") or "")
     assert bool(((second_meta or {}).get("shadow_reset_policy") or {}).get("triggered")) is True
     assert bool(((second_meta or {}).get("stable_shadow_reset_guard") or {}).get("explicit_opt_in")) is True
-    assert str((second_decision or {}).get("reason") or "") == "shadow_reset_candidate_observation_only"
+    assert str((second_decision or {}).get("reason") or "") == "policy_raw_compare_not_ready"
+    assert bool((second_decision or {}).get("promoted")) is False
     stable_row = _load_incumbent_registry_row(registry_path, "stable")
     assert str(stable_row.get("artifact_id") or "") == str(first.get("artifact_id") or "")
 
@@ -2733,6 +2944,295 @@ def test_rl_training_runtime_smoke_mode_never_promotes_forced_positive_decision(
     assert not (Path(str(result.get("manifest_path"))).parent / "policy_raw_compare").exists()
 
 
+@pytest.mark.parametrize("executed_status", [None, "failed"])
+def test_rl_training_runtime_policy_raw_not_ready_overrides_positive_diagnostic(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    executed_status: str | None,
+) -> None:
+    symbols = ["000001.SZ", "000002.SZ"]
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        symbols=symbols,
+        candidate_symbols_by_trader={"trend": symbols},
+    )
+    diagnostic_calls: list[dict[str, object]] = []
+
+    def _force_positive_diagnostic(**kwargs: object) -> dict[str, object]:
+        diagnostic_calls.append(dict(kwargs))
+        return {
+            "decision": "promote",
+            "promoted": True,
+            "reason": "forced_positive_task_aligned_diagnostic",
+            "decision_reasons": ["forced_positive_task_aligned_diagnostic"],
+            "challenger_artifact_id": "pending",
+            "challenger_compare_summary": {},
+            "challenger_compare_score": 1.0,
+            "compare_score_formula": {},
+            "rollback_ready": True,
+        }
+
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_eval_flow_helpers._evaluate_promotion_decision",
+        _force_positive_diagnostic,
+    )
+    request_path = tmp_path / "policy_raw_compare_request.json"
+    if executed_status is not None:
+        request_path.write_text("{}\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_eval_flow_helpers._build_policy_raw_compare_sidecar_contract",
+        lambda **_kwargs: {
+            "status": "planned" if executed_status is not None else "planned_registry_incomplete",
+            "reason": (
+                "request_contract_ready"
+                if executed_status is not None
+                else "request_contract_generated_with_incomplete_registry"
+            ),
+            "request_path": str(request_path) if executed_status is not None else "",
+            "facts_only": True,
+        },
+    )
+    if executed_status is not None:
+        monkeypatch.setattr(
+            "zservices.training.rl_training_runtime_eval_flow_helpers._execute_policy_raw_compare_sidecar",
+            lambda **_kwargs: {
+                "status": executed_status,
+                "reason": "forced_policy_raw_execution_failure",
+                "request_path": str(request_path),
+                "facts_only": True,
+            },
+        )
+
+    result = _run_training_runtime_job(
+        trader_type="trend",
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=71,
+        extra_metadata={"registry_write_enabled": False},
+    )
+
+    assert result.get("success") is True
+    assert diagnostic_calls
+    manifest = json.loads(Path(str(result.get("manifest_path"))).read_text(encoding="utf-8"))
+    compare = _dict_payload((manifest.get("metrics") or {}).get("compare"))
+    decision = _dict_payload(compare.get("promotion_decision"))
+    quality_gate = _dict_payload((manifest.get("metrics") or {}).get("quality_gate"))
+    evidence_gate = _dict_payload((manifest.get("metrics") or {}).get("evidence_gate"))
+    assert decision["decision"] == "keep_incumbent"
+    assert decision["promoted"] is False
+    assert decision["reason"] == "policy_raw_compare_not_ready"
+    assert decision["promotion_authority"] == "paired_policy_raw_fair25d"
+    assert quality_gate["passed"] is False
+    assert quality_gate["promotion_eligible"] is False
+    assert evidence_gate["passed"] is False
+    assert evidence_gate["promotion_eligible"] is False
+
+
+def test_rl_training_runtime_marks_saved_artifact_ineligible_when_learning_fields_shadow_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    symbols = ["000001.SZ", "000002.SZ"]
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        symbols=symbols,
+        candidate_symbols_by_trader={"trend": symbols},
+    )
+    saved_metadata: list[dict[str, object]] = []
+    saved_artifact_ids: list[str] = []
+    metadata_updates: list[dict[str, object]] = []
+
+    def _capture_save(self: object, *, model_key: str, model_obj: object, metadata: object = None) -> str:
+        del self, model_obj
+        saved_metadata.append(dict(metadata or {}))
+        artifact_id = f"{model_key}__shadow_failure_artifact"
+        saved_artifact_ids.append(artifact_id)
+        return artifact_id
+
+    def _capture_update(self: object, *, artifact_id: str, metadata: object) -> None:
+        del self
+        metadata_updates.append({"artifact_id": artifact_id, **dict(metadata or {})})
+
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime.ModelArtifactStore.save_model",
+        _capture_save,
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime.ModelArtifactStore.update_metadata",
+        _capture_update,
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._build_learning_fields_shadow_artifact",
+        lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("forced_shadow_failure")),
+    )
+
+    result = _run_training_runtime_job(
+        trader_type="trend",
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=72,
+        extra_metadata={"registry_write_enabled": False},
+    )
+
+    assert result.get("success") is False
+    assert "learning_fields_shadow_build_failed:forced_shadow_failure" in str(result.get("error") or "")
+    assert saved_metadata[0]["metadata_state"] == "provisional_fail_closed"
+    assert saved_artifact_ids
+    assert metadata_updates
+    assert metadata_updates[-1]["artifact_id"] == saved_artifact_ids[-1]
+    assert metadata_updates[-1]["metadata_state"] == "failed_run_ineligible"
+    assert all(update.get("metadata_state") != "final" for update in metadata_updates)
+    manifest = json.loads(Path(str(result.get("manifest_path"))).read_text(encoding="utf-8"))
+    assert manifest["status"] == "failed"
+    failed_artifact = _dict_payload(_dict_payload(manifest.get("metadata")).get("failed_artifact_metadata"))
+    assert failed_artifact["status"] == "marked_ineligible"
+
+
+def test_rl_training_runtime_finalizes_artifact_after_completed_manifest_before_registry_publish(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    symbols = ["000001.SZ", "000002.SZ"]
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        symbols=symbols,
+        candidate_symbols_by_trader={"trend": symbols},
+    )
+    events: list[tuple[str, str]] = []
+
+    def _capture_update(self: object, *, artifact_id: str, metadata: object) -> None:
+        del self, artifact_id
+        payload = dict(metadata or {})
+        manifest_path = Path(str(payload.get("manifest_path") or ""))
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        events.append(("artifact_metadata_update", str(manifest.get("status") or "")))
+        assert payload["metadata_state"] == "final"
+
+    def _capture_publish(**kwargs: object) -> tuple[dict[str, object], None]:
+        manifest = kwargs["manifest"]
+        events.append(("registry_publish", str(getattr(manifest, "status", ""))))
+        return {"allowed": False, "reason": "registry_write_disabled"}, None
+
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime.ModelArtifactStore.update_metadata",
+        _capture_update,
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._registry_publish_completed_incumbent_and_serving_snapshots",
+        _capture_publish,
+    )
+
+    result = _run_training_runtime_job(
+        trader_type="trend",
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=73,
+        extra_metadata={"registry_write_enabled": False},
+    )
+
+    assert result.get("success") is True
+    assert events == [
+        ("artifact_metadata_update", "completed"),
+        ("registry_publish", "completed"),
+    ]
+
+
+def test_rl_training_runtime_final_metadata_failure_never_reaches_registry_publish(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    symbols = ["000001.SZ", "000002.SZ"]
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        symbols=symbols,
+        candidate_symbols_by_trader={"trend": symbols},
+    )
+    metadata_states: list[str] = []
+    publish_calls: list[dict[str, object]] = []
+
+    def _reject_metadata_update(self: object, *, artifact_id: str, metadata: object) -> None:
+        del self, artifact_id
+        metadata_states.append(str(dict(metadata or {}).get("metadata_state") or ""))
+        raise RuntimeError("forced_final_metadata_failure")
+
+    def _capture_publish(**kwargs: object) -> tuple[dict[str, object], None]:
+        publish_calls.append(dict(kwargs))
+        return {"allowed": False}, None
+
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime.ModelArtifactStore.update_metadata",
+        _reject_metadata_update,
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._registry_publish_completed_incumbent_and_serving_snapshots",
+        _capture_publish,
+    )
+
+    result = _run_training_runtime_job(
+        trader_type="trend",
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=74,
+        extra_metadata={"registry_write_enabled": False},
+    )
+
+    assert result.get("success") is False
+    assert "forced_final_metadata_failure" in str(result.get("error") or "")
+    assert metadata_states == ["final", "failed_run_ineligible"]
+    assert publish_calls == []
+    manifest = json.loads(Path(str(result.get("manifest_path"))).read_text(encoding="utf-8"))
+    assert manifest["status"] == "failed"
+    failed_artifact = _dict_payload(_dict_payload(manifest.get("metadata")).get("failed_artifact_metadata"))
+    assert failed_artifact["status"] == "update_failed"
+
+
+def test_rl_training_runtime_registry_publish_failure_invalidates_final_artifact(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    symbols = ["000001.SZ", "000002.SZ"]
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        symbols=symbols,
+        candidate_symbols_by_trader={"trend": symbols},
+    )
+    metadata_states: list[str] = []
+
+    def _capture_metadata_update(self: object, *, artifact_id: str, metadata: object) -> None:
+        del self, artifact_id
+        metadata_states.append(str(dict(metadata or {}).get("metadata_state") or ""))
+
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime.ModelArtifactStore.update_metadata",
+        _capture_metadata_update,
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._registry_publish_completed_incumbent_and_serving_snapshots",
+        lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("forced_registry_publish_failure")),
+    )
+
+    result = _run_training_runtime_job(
+        trader_type="trend",
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=75,
+        extra_metadata={"registry_write_enabled": False},
+    )
+
+    assert result.get("success") is False
+    assert "forced_registry_publish_failure" in str(result.get("error") or "")
+    assert metadata_states == ["final", "failed_run_ineligible"]
+    manifest = json.loads(Path(str(result.get("manifest_path"))).read_text(encoding="utf-8"))
+    assert manifest["status"] == "failed"
+    failed_artifact = _dict_payload(_dict_payload(manifest.get("metadata")).get("failed_artifact_metadata"))
+    assert failed_artifact["status"] == "marked_ineligible"
+
+
 def test_resolve_incumbent_candidate_ignores_bootstrap_and_uses_fallback_best(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -2875,6 +3375,68 @@ def test_resolve_incumbent_candidate_keeps_registry_for_scratch_compare_on_signa
 
     assert str(source) == "registry_signature_mismatch_compare_only"
     assert str((candidate or {}).get("artifact_id") or "") == "registry_artifact"
+
+
+def test_pit_union_signature_blocks_old_registry_continue_but_preserves_compare_only(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
+    legacy_signature = {
+        "trader_type": "trend",
+        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        "active_symbol_permutation_policy": "selector_daily_held_first_v1",
+    }
+    required_signature = {
+        **legacy_signature,
+        "stage2_candidate_scope_semantics": "pit_daily_union_v1",
+    }
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "incumbents": {
+                    "trend": {
+                        "artifact_id": "legacy_registry_artifact",
+                        "trader_type": "trend",
+                        "manifest_path": "/tmp/legacy_registry_manifest.json",
+                        "signature": legacy_signature,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    _install_raw_fallback_candidate(
+        monkeypatch,
+        artifact_id="pit_fallback_artifact",
+        manifest_path="/tmp/pit_fallback_manifest.json",
+        signature=required_signature,
+        compare_score=0.42,
+    )
+
+    continuation_candidate, continuation_source = _resolve_incumbent_candidate(
+        store=_fake_model_store(),
+        runtime_dir=runtime_dir,
+        trader_type="trend",
+        required_signature=required_signature,
+        compare_cfg={},
+    )
+    compare_candidate, compare_source = _resolve_incumbent_candidate(
+        store=_fake_model_store(),
+        runtime_dir=runtime_dir,
+        trader_type="trend",
+        required_signature=required_signature,
+        compare_cfg={},
+        allow_registry_signature_mismatch_for_compare=True,
+    )
+
+    assert continuation_source == "registry_signature_mismatch_fallback_best_eligible"
+    assert str((continuation_candidate or {}).get("artifact_id") or "") == "pit_fallback_artifact"
+    assert compare_source == "registry_signature_mismatch_compare_only"
+    assert str((compare_candidate or {}).get("artifact_id") or "") == "legacy_registry_artifact"
 
 
 def test_resolve_incumbent_candidate_filters_no_write_fallback_best(
@@ -3593,10 +4155,20 @@ def test_resolve_forced_continue_candidate_rejects_manifest_identity_mismatch(
     assert source == expected_reason
 
 
-def test_resolve_forced_continue_candidate_rejects_incompatible_signature(tmp_path: Path) -> None:
+def test_resolve_forced_continue_candidate_rejects_missing_pit_union_signature(tmp_path: Path) -> None:
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(
-        '{"metadata":{"model_compatibility_signature":{"observation_schema_version":"d1_observation_v2"}}}\n',
+        json.dumps(
+            {
+                "metadata": {
+                    "model_compatibility_signature": {
+                        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+                        "active_symbol_permutation_policy": "selector_daily_held_first_v1",
+                    }
+                }
+            }
+        )
+        + "\n",
         encoding="utf-8",
     )
 
@@ -3605,7 +4177,11 @@ def test_resolve_forced_continue_candidate_rejects_incompatible_signature(tmp_pa
             "force_continue_artifact_id": "artifact_y",
             "force_continue_manifest_path": str(manifest_path),
         },
-        required_signature={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+        required_signature={
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+            "active_symbol_permutation_policy": "selector_daily_held_first_v1",
+            "stage2_candidate_scope_semantics": "pit_daily_union_v1",
+        },
     )
 
     assert candidate is None
@@ -4559,9 +5135,9 @@ def test_rl_training_runtime_marks_action_diagnostics_degraded_when_action_space
     assert str((compare_summary or {}).get("status") or "") == "degraded"
     compare = (manifest.get("metrics") or {}).get("compare") if isinstance(manifest, dict) else {}
     decision = (compare or {}).get("promotion_decision") if isinstance(compare, dict) else {}
-    assert str((decision or {}).get("decision") or "") == "promote_initial_incumbent"
-    assert bool((decision or {}).get("promoted")) is True
-    assert str((decision or {}).get("reason") or "") == "forced_promote_for_registry_gate_test"
+    assert str((decision or {}).get("decision") or "") == "keep_incumbent"
+    assert bool((decision or {}).get("promoted")) is False
+    assert str((decision or {}).get("reason") or "") == "policy_raw_compare_not_ready"
     meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
     assert not str((meta or {}).get("incumbent_registry_path") or "").strip()
     registry_gate = (meta or {}).get("registry_write_gate") if isinstance(meta, dict) else {}

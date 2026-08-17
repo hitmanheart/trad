@@ -23,6 +23,25 @@ def _write_history(path: Path, payload: dict[str, object]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
+@pytest.mark.parametrize(
+    ("argv", "exit_code"),
+    [(["--help"], 0), (["--unknown-scheduler-option"], 2)],
+)
+def test_scheduler_cli_exits_before_startup_for_help_or_unknown_args(
+    argv: list[str],
+    exit_code: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _unexpected_startup() -> tuple[str, int]:
+        raise AssertionError("scheduler startup must not run for CLI-only requests")
+
+    monkeypatch.setattr(scheduler_main, "_scheduler_source_fingerprint", _unexpected_startup)
+    with pytest.raises(SystemExit) as exc_info:
+        scheduler_main.main(argv)
+
+    assert exc_info.value.code == exit_code
+
+
 def test_recover_interrupted_task_histories_only_closes_formal_running_tasks(tmp_path: Path) -> None:
     formal = tmp_path / "formal_running.json"
     iofast = tmp_path / "iofast_running.json"

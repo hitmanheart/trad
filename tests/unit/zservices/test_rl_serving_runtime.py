@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 from typing import Any, TypedDict
 
 import numpy as np
@@ -2986,3 +2987,31 @@ def test_rl_serving_runtime_opportunistic_research_candidate_a_can_override_hold
     assert candidate_diagnostics["research_experiment_flags"] == {
         "opportunistic_research_candidate_a": True
     }
+
+
+def test_load_serving_bundle_rejects_failed_manifest_before_model_load(tmp_path) -> None:
+    from zservices.training import rl_serving_runtime as mod
+
+    manifest_path = tmp_path / "training_runs" / "failed" / "manifest.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(
+        '{"status": "failed", "stages": {"artifact": {"artifact_id": "failed-artifact"}}}',
+        encoding="utf-8",
+    )
+    registry_path = tmp_path / "trader_rl_incumbent_registry.json"
+    registry_path.write_text(
+        json.dumps(
+            {
+                "incumbents": {
+                    "trend": {
+                        "artifact_id": "failed-artifact",
+                        "manifest_path": str(manifest_path),
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(mod.TraderRlServingRuntimeError, match="manifest_not_completed:trend:failed"):
+        mod._load_serving_bundle(trader_type="trend", registry_path=registry_path)

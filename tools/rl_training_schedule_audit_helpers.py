@@ -13,7 +13,10 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Protocol, SupportsFloat, SupportsIndex
 
-from share.contracts.model_version_contracts import RL_RETIRED_NONCAUSAL_REWARD_PACK_IDS
+from share.contracts.model_version_contracts import (
+    RL_RETIRED_NONCAUSAL_REWARD_PACK_IDS,
+    STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
+)
 from share.utils.utc_time import utc_now
 from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
 
@@ -115,6 +118,9 @@ RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS: tuple[type[BaseException], ...
     AttributeError,
 )
 RL_OBSERVATION_SCHEMA_VERSION_FORMAL = ""
+_FORMAL_RL_TRADER_TYPES = frozenset(
+    str(item).strip().lower() for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+)
 
 
 def get_formal_rl_observation_schema_version(trader_type: str | None) -> str:
@@ -1513,9 +1519,14 @@ def _validate_selected_schedule_entries_for_mode(
     dry_run: bool,
     inner_child_run: bool = False,
 ) -> None:
+    selected_traders = _normalized_trader_list(traders)
+    unsupported_traders = sorted(set(selected_traders) - _FORMAL_RL_TRADER_TYPES)
+    if unsupported_traders:
+        raise ValueError("unsupported_formal_trader_type:" + ",".join(unsupported_traders))
+
     retired_pack_requests: list[str] = []
     retired_shaping_config_requests: list[str] = []
-    for trader in _normalized_trader_list(traders):
+    for trader in selected_traders:
         cfg_raw = sched.get(trader)
         cfg = cfg_raw if isinstance(cfg_raw, dict) else {}
         if "reward_shaping_config" in cfg:
@@ -2420,6 +2431,18 @@ def _build_style_divergence_report(
         elif warning_reasons:
             alert_level = "warning"
             alert_reasons = warning_reasons
+        # Smoke is a wiring/numerics check. Its shared holdout trajectory can
+        # expose facts, but cannot support an independent-alpha or collapse claim.
+        if str(mode).strip().lower() in {"smoke", "smoke_precheck"}:
+            alert_level = "insufficient"
+            alert_reasons = [
+                "smoke_behavior_divergence_sample_insufficient",
+                *[
+                    reason
+                    for reason in alert_reasons
+                    if reason != "smoke_behavior_divergence_sample_insufficient"
+                ],
+            ]
         research_gate = _build_research_divergence_gate(
             divergence_alert_level=alert_level,
             divergence_alert_reasons=alert_reasons,

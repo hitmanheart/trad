@@ -226,14 +226,15 @@ def _build_training_env_kwargs_by_stage(
     stage2_env_kwargs["episode_start_policy"] = "fixed_zero_v1"
     post_training_eval_env_kwargs["episode_start_policy"] = "fixed_zero_v1"
     if str(active_symbol_permutation_policy_eff) == "selector_daily_held_first_v1":
-        stage1_env_kwargs["active_symbol_permutation_policy"] = "episode_static_v1"
-        stage1_env_kwargs["ranked_symbols_by_date"] = {}
-        stage2_env_kwargs["ranked_symbols_by_date"] = {
+        daily_rankings = {
             str(date_key): [str(symbol) for symbol in symbols]
             for date_key, symbols in dict(stage2_ranked_symbols_by_date or {}).items()
         }
-        post_training_eval_env_kwargs["active_symbol_permutation_policy"] = "episode_static_v1"
-        post_training_eval_env_kwargs["ranked_symbols_by_date"] = {}
+        stage1_env_kwargs["active_symbol_permutation_policy"] = "episode_static_v1"
+        stage1_env_kwargs["ranked_symbols_by_date"] = {}
+        stage2_env_kwargs["ranked_symbols_by_date"] = dict(daily_rankings)
+        post_training_eval_env_kwargs["active_symbol_permutation_policy"] = "selector_daily_held_first_v1"
+        post_training_eval_env_kwargs["ranked_symbols_by_date"] = dict(daily_rankings)
     return stage1_env_kwargs, stage2_env_kwargs, post_training_eval_env_kwargs
 
 
@@ -397,10 +398,28 @@ def run_training_flow(
         stage2_ranked_symbols_by_date=stage2_ranked_symbols_by_date,
     )
     if str(active_symbol_permutation_policy_eff) == "selector_daily_held_first_v1":
+        projection = meta.get("stage2_daily_selector_projection")
+        projection_payload = dict(projection) if isinstance(projection, Mapping) else {}
+        validation = projection_payload.get("validation")
+        validation_payload = dict(validation) if isinstance(validation, Mapping) else {}
+        ranking_dates = sorted(str(date_key) for date_key in dict(stage2_ranked_symbols_by_date or {}))
         meta["post_training_eval_semantics"] = {
-            "active_symbol_permutation_policy": "episode_static_v1",
+            "active_symbol_permutation_policy": "selector_daily_held_first_v1",
+            "evaluation_mode": "task_aligned_dynamic_single_trajectory_v1",
             "authority": "diagnostic_only",
-            "reason": "legacy_symbol_holdout_sweeps_lack_same_window_daily_selector_snapshots",
+            "in_sample_task_aligned": True,
+            "is_oos": False,
+            "promotion_eligible": False,
+            "trajectory_count": 1,
+            "ranked_symbol_date_count": int(len(ranking_dates)),
+            "ranked_symbol_date_min": ranking_dates[0] if ranking_dates else "",
+            "ranked_symbol_date_max": ranking_dates[-1] if ranking_dates else "",
+            "projection_content_digest": str(validation_payload.get("content_digest") or ""),
+            "symbol_map_source": "stage2_fine_map_effective",
+            "recent_eval_semantics": "compatibility_alias_of_eval_metrics",
+            "window_sweep_semantics": "not_run_same_trajectory_not_independent",
+            "promotion_authority": "paired_policy_raw_fair25d_only",
+            "reason": "reuse_validated_stage2_daily_selector_projection",
         }
     trader_style_profile = _build_trader_style_profile(
         trader_type=str(tt),

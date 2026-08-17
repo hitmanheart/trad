@@ -23,6 +23,10 @@ from share.validation import (
     validate_dataframe_contract,
 )
 from zinfra.logging import get_logger
+from zservices.training.stock_selection_quality_service import (
+    FORWARD_ADJUSTED_PRICE_SEMANTICS,
+    FORWARD_ADJUSTED_QUALITY_DESIGN_VERSION,
+)
 
 SCHEMA_VERSION = "stock_selection_quality_weekly_rollup_v1"
 WINDOW_WEEKS = (4, 12, 24)
@@ -138,7 +142,17 @@ def _resolve_lane(payload: JsonDict) -> str:
 def _is_derived_readout_eligible(payload: JsonDict) -> bool:
     metadata = _dict_or_empty(payload.get("metadata"))
     value = metadata.get("derived_readout_eligible")
-    return value is not False
+    if value is not True:
+        return False
+    if (
+        str(payload.get("source") or "").strip() == "candidate_history_live_scores"
+        and str(metadata.get("lineage_status") or "").strip() != "qualified_current_selector"
+    ):
+        return False
+    return (
+        str(payload.get("design_version") or "").strip() == FORWARD_ADJUSTED_QUALITY_DESIGN_VERSION
+        and str(metadata.get("price_adjustment_semantics") or "").strip() == FORWARD_ADJUSTED_PRICE_SEMANTICS
+    )
 
 
 def _week_meta(as_of_date: str) -> JsonDict | None:

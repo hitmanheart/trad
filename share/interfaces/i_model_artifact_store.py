@@ -49,5 +49,14 @@ class IModelArtifactStore(ABC):
         """加载模型产物。"""
 
     @abstractmethod
+    def update_metadata(
+        self,
+        *,
+        artifact_id: str,
+        metadata: Mapping[str, object],
+    ) -> None:
+        """合并更新已保存模型的元数据；失败时必须抛错。"""
+
+    @abstractmethod
     def list_models(self, *, prefix: str | None = None) -> list[ModelArtifactMetadata]:
         """列出模型产物元信息。"""

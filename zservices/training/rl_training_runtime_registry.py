@@ -298,19 +298,27 @@ def _publish_completed_incumbent_and_serving_snapshots(
                 metadata.pop("registry_write_skip_reason", None)
             manifest.metadata["incumbent_registry_path"] = str(registry_path.as_posix())
             runtime_metadata["incumbent_registry_path"] = str(registry_path.as_posix())
-            bootstrap_lock = acquire_runtime_process_lock_with_retry_fn(
-                path=build_bootstrap_incumbent_registry_lock_path_fn(runtime_dir)
-            )
             try:
-                bootstrap_payload = load_bootstrap_incumbent_registry_fn(bootstrap_registry_path)
-                bootstrap_incumbents = _safe_dict(bootstrap_payload.get("incumbents"))
-                if str(trader_type) in bootstrap_incumbents:
-                    bootstrap_incumbents.pop(str(trader_type), None)
-                    bootstrap_payload["incumbents"] = dict(bootstrap_incumbents)
-                    bootstrap_payload["updated_at_utc"] = str(manifest.finished_at_utc or utc_now_iso_fn())
-                    write_bootstrap_incumbent_registry_fn(bootstrap_registry_path, bootstrap_payload)
-            finally:
-                _release_lock_best_effort(bootstrap_lock, diagnostic_exceptions=diagnostic_exceptions)
+                bootstrap_lock = acquire_runtime_process_lock_with_retry_fn(
+                    path=build_bootstrap_incumbent_registry_lock_path_fn(runtime_dir)
+                )
+                try:
+                    bootstrap_payload = load_bootstrap_incumbent_registry_fn(bootstrap_registry_path)
+                    bootstrap_incumbents = _safe_dict(bootstrap_payload.get("incumbents"))
+                    if str(trader_type) in bootstrap_incumbents:
+                        bootstrap_incumbents.pop(str(trader_type), None)
+                        bootstrap_payload["incumbents"] = dict(bootstrap_incumbents)
+                        bootstrap_payload["updated_at_utc"] = str(manifest.finished_at_utc or utc_now_iso_fn())
+                        write_bootstrap_incumbent_registry_fn(bootstrap_registry_path, bootstrap_payload)
+                finally:
+                    _release_lock_best_effort(bootstrap_lock, diagnostic_exceptions=diagnostic_exceptions)
+            except diagnostic_exceptions as exc:
+                for metadata in (manifest.metadata, runtime_metadata):
+                    metadata["bootstrap_cleanup_after_registry_publish"] = {
+                        "status": "error",
+                        "reason": str(exc),
+                        "authority": "diagnostic_only",
+                    }
     if not registry_write_applied:
         skip_reason = (
             "registry_write_disabled"
@@ -356,9 +364,17 @@ def _publish_completed_incumbent_and_serving_snapshots(
             reason="registry_write_disabled",
             trader_type=str(trader_type),
         )
-    apply_serving_model_snapshots_metadata_fn(
-        manifest_metadata=manifest.metadata,
-        runtime_metadata=runtime_metadata,
-        snapshot_sync_result=snapshot_sync_result,
-    )
+    try:
+        apply_serving_model_snapshots_metadata_fn(
+            manifest_metadata=manifest.metadata,
+            runtime_metadata=runtime_metadata,
+            snapshot_sync_result=snapshot_sync_result,
+        )
+    except diagnostic_exceptions as exc:
+        for metadata in (manifest.metadata, runtime_metadata):
+            metadata["serving_snapshot_metadata_apply"] = {
+                "status": "error",
+                "reason": str(exc),
+                "authority": "diagnostic_only",
+            }
     return registry_write_gate, snapshot_sync_result

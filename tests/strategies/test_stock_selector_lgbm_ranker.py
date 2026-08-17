@@ -75,6 +75,130 @@ def test_lgbm_ranker_diagnostics_do_not_report_missing_parameters_as_disabled() 
     assert diagnostics["market_state_weight_enabled"] is None
 
 
+def _adjusted_price_test_frame(dates: pd.DatetimeIndex, *, base_price: float) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "open": base_price + np.linspace(0.0, 1.0, len(dates)),
+            "high": base_price + 1.5 + np.linspace(0.0, 1.0, len(dates)),
+            "low": base_price - 1.0 + np.linspace(0.0, 1.0, len(dates)),
+            "close": base_price + np.linspace(0.0, 1.0, len(dates)),
+            "volume": np.full(len(dates), 1000.0),
+            "amount": np.full(len(dates), base_price * 1000.0),
+        },
+        index=dates,
+    )
+
+
+def _write_adjusted_factor_days(
+    *,
+    root: Path,
+    dates: pd.DatetimeIndex,
+    symbols: tuple[str, ...],
+    missing: tuple[str, pd.Timestamp] | None = None,
+) -> None:
+    factor_dir = root / "trad_data" / "unified" / "raw" / "stock" / "adj_factor" / "daily"
+    factor_dir.mkdir(parents=True, exist_ok=True)
+    for date in dates:
+        rows = [
+            {
+                "symbol": symbol,
+                "date": pd.Timestamp(date).strftime("%Y%m%d"),
+                "adj_factor": 1.0,
+            }
+            for symbol in symbols
+            if missing is None
+            or symbol != missing[0]
+            or pd.Timestamp(date).normalize() != pd.Timestamp(missing[1]).normalize()
+        ]
+        pd.DataFrame(rows, columns=["symbol", "date", "adj_factor"]).to_csv(
+            factor_dir / f"{pd.Timestamp(date).strftime('%Y%m%d')}_adj_factor.csv",
+            index=False,
+        )
+
+
+def test_adjusted_price_serving_fails_closed_for_any_candidate_factor_gap(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    dates = pd.bdate_range(end="2026-01-26", periods=61)
+    _write_adjusted_factor_days(
+        root=tmp_path,
+        dates=dates,
+        symbols=("AAA", "BBB"),
+        missing=("BBB", pd.Timestamp(dates[10])),
+    )
+    dm = _StubDataManager(
+        {
+            "AAA": _adjusted_price_test_frame(dates, base_price=10.0),
+            "BBB": _adjusted_price_test_frame(dates, base_price=20.0),
+        }
+    )
+
+    from strategies.stock_selector_lgbm_ranker import score_candidates_with_lgbm_ranker
+
+    scored, diagnostics = score_candidates_with_lgbm_ranker(
+        data_manager=dm,
+        candidates=["AAA", "BBB"],
+        as_of_date="2026-01-26",
+        payload={
+            "model": _DummyRanker(),
+            "feature_cols": ["relative_strength_20d"],
+            "feature_set_version": "stock_selection_features_v12_adjusted_price_dual_view_candidate",
+            "price_adjustment_semantics": "raw_ohlc_times_same_day_adj_factor_v1",
+            "price_input_identity": {"identity_scope": "daily_snapshot_range_count_metadata_sha256_v1"},
+            "style_fit_formal_blend_weight": 0.0,
+        },
+        trader_type="stable",
+    )
+
+    assert scored == []
+    assert diagnostics["status"] == "error"
+    assert diagnostics["reason"] == "adjusted_price_data_not_ready"
+    failure = diagnostics["adjusted_price_data_not_ready"]
+    assert isinstance(failure, dict)
+    assert failure["failed_candidate_count"] == 1
+    assert failure["failure_samples"][0]["symbol"] == "BBB"
+    assert failure["failure_samples"][0]["reason"] == "missing_adj_factor_trade_dates"
+
+
+def test_adjusted_price_serving_loads_factor_dates_from_actual_symbol_history(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    market_dates = pd.bdate_range(end="2026-01-26", periods=121)
+    symbol_dates = market_dates[::2]
+    stock_daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    stock_daily_dir.mkdir(parents=True, exist_ok=True)
+    for date in market_dates:
+        ymd = pd.Timestamp(date).strftime("%Y%m%d")
+        pd.DataFrame([{"symbol": "MARKET", "date": ymd}]).to_csv(
+            stock_daily_dir / f"{ymd}_stock_daily.csv",
+            index=False,
+        )
+    _write_adjusted_factor_days(
+        root=tmp_path,
+        dates=symbol_dates,
+        symbols=("AAA",),
+    )
+    dm = _StubDataManager({"AAA": _adjusted_price_test_frame(symbol_dates, base_price=10.0)})
+
+    from strategies.stock_selector_lgbm_ranker import score_candidates_with_lgbm_ranker
+
+    scored, diagnostics = score_candidates_with_lgbm_ranker(
+        data_manager=dm,
+        candidates=["AAA"],
+        as_of_date="2026-01-26",
+        payload={
+            "model": _DummyRanker(),
+            "feature_cols": ["relative_strength_20d"],
+            "feature_set_version": "stock_selection_features_v12_adjusted_price_dual_view_candidate",
+            "price_adjustment_semantics": "raw_ohlc_times_same_day_adj_factor_v1",
+            "price_input_identity": {"identity_scope": "daily_snapshot_range_count_metadata_sha256_v1"},
+            "style_fit_formal_blend_weight": 0.0,
+        },
+        trader_type="stable",
+    )
+
+    assert diagnostics["status"] == "success"
+    assert [symbol for symbol, _score in scored] == ["AAA"]
+
+
 def test_lgbm_ranker_path_scores_and_orders_symbols(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
 

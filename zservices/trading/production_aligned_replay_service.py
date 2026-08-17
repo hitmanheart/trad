@@ -884,7 +884,11 @@ def _build_rl_incumbents_snapshot(*, trader_types: list[str]) -> JsonDict:
             manifest_path.parent.name if manifest_path is not None else ""
         )
         manifest_exists = bool(manifest_path is not None and manifest_path.exists())
-        status = "ok" if artifact_id and manifest_exists else "missing"
+        status = (
+            "ok"
+            if artifact_id and run_id and manifest_exists and signature_digest
+            else "missing"
+        )
         if status != "ok":
             missing_traders.append(str(trader_type))
         by_trader[str(trader_type)] = {
@@ -932,9 +936,9 @@ def _build_current_incumbents_plan_alignment(
     rl_snapshot = _dict_value_or_empty(snapshot, "rl_incumbents")
     if str(rl_snapshot.get("identity_contract_version") or "") != "rl_incumbent_identity_v1":
         return {
-            "status": "not_applicable",
-            "can_be_used_for_replace_decision": True,
-            "reason": "identity_contract_not_present",
+            "status": "mismatch",
+            "can_be_used_for_replace_decision": False,
+            "reason": "identity_contract_missing",
             "facts_only": True,
         }
 
@@ -1046,6 +1050,14 @@ def _apply_incumbent_identity_qualification(
     if not bool(out.get("required_for_replace_decision")):
         return out
     if bool(identity_alignment.get("can_be_used_for_replace_decision")):
+        return out
+    if not bool(out.get("can_be_used_for_replace_decision")):
+        out["incumbent_identity_alignment_status"] = str(
+            identity_alignment.get("status") or "mismatch"
+        )
+        out["incumbent_identity_alignment_reason"] = str(
+            identity_alignment.get("reason") or "current_incumbent_plan_identity_mismatch"
+        )
         return out
     out["status"] = "incumbent_identity_mismatch"
     out["can_be_used_for_replace_decision"] = False
@@ -1258,6 +1270,11 @@ def _validate_current_incumbents(snapshot: Mapping[str, object]) -> list[str]:
     if str(rl_incumbents.get("status") or "") != "ok":
         for trader_type in _list_or_empty(rl_incumbents.get("missing_traders")):
             issues.append(f"rl_incumbent_missing:{str(trader_type)}")
+    for trader_type, identity in _dict_value_or_empty(rl_incumbents, "by_trader").items():
+        identity_row = _dict_or_empty(identity)
+        for field in ("artifact_id", "run_id", "manifest_path", "signature_digest"):
+            if not str(identity_row.get(field) or "").strip():
+                issues.append(f"rl_incumbent_identity_missing:{trader_type}:{field}")
     return issues
 
 
@@ -1277,6 +1294,10 @@ def build_request_fingerprint(
         "snapshot_root": str(request_payload.get("snapshot_root") or ""),
         "account_snapshot_root": str(request_payload.get("account_snapshot_root") or ""),
         "generated_plan_root_base": str(request_payload.get("generated_plan_root_base") or ""),
+        "research_experiment_flags": _dict_value_or_empty(
+            request_payload,
+            "research_experiment_flags",
+        ),
         "trading_policy_override_path": str(request_payload.get("trading_policy_override_path") or ""),
         "trading_policy_override_digest": str(request_payload.get("trading_policy_override_digest") or ""),
         "current_incumbents_snapshot_override_path": str(
@@ -1959,7 +1980,9 @@ def _rebuild_all_plans_with_current_incumbents(
                     dict(trading_policy_override) if isinstance(trading_policy_override, dict) else None
                 ),
                 policy_config_override_source=(
-                    str(trading_policy_override_source or "") if trading_policy_override is not None else None
+                    str(trading_policy_override_source or "")
+                    if trading_policy_override is not None
+                    else None
                 ),
             )
             if evaluation_target_source == "policy_raw_seat_local":
@@ -2115,6 +2138,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
         request.evaluation_seat_allocation_mode
     )
     evaluation_target_source = _normalize_evaluation_target_source(request.evaluation_target_source)
+    research_experiment_flags = _dict_or_empty(request.research_experiment_flags)
     runtime_paths = _resolve_runtime_paths(runtime_channel)
     runtime_status_path = runtime_paths["runtime_status"]
     lock_path = runtime_paths["lock"]
@@ -2126,6 +2150,10 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
     try:
         if trajectory_output_dir and runtime_channel == DEFAULT_RUNTIME_CHANNEL:
             raise ValueError("official_runtime_channel_cannot_write_research_trajectory")
+        if research_experiment_flags and runtime_channel == DEFAULT_RUNTIME_CHANNEL:
+            raise ValueError("official_runtime_channel_cannot_use_research_experiment_flags")
+        if research_experiment_flags:
+            raise ValueError("research_experiment_flags_not_supported")
         trading_policy_override, trading_policy_override_diag = _load_research_trading_policy_override(
             override_path=request.trading_policy_override_path,
             runtime_channel=runtime_channel,
@@ -2152,6 +2180,10 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             raise ValueError("official_runtime_channel_cannot_use_research_equal_seat_allocation")
         if evaluation_seat_allocation_mode != "production" and alignment_mode != "formal-current":
             raise ValueError("research_equal_seat_requires_formal_current_alignment")
+        if evaluation_seat_allocation_mode == "equal_seat" and any(
+            item.strip().lower() == "default" for item in trader_types
+        ):
+            raise ValueError("default_team_target_requires_production_allocation")
         if evaluation_target_source != "formal_current" and runtime_channel == DEFAULT_RUNTIME_CHANNEL:
             raise ValueError("official_runtime_channel_cannot_use_policy_raw_target_source")
         if evaluation_target_source == "policy_raw_seat_local" and (
@@ -2343,6 +2375,15 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             else _build_current_incumbents_snapshot(trader_types=trader_types)
         )
 
+    trading_days = _load_trading_days(start_date=str(request.start_date), end_date=str(request.end_date))
+    results_payload["trading_days"] = {
+        "count": int(len(trading_days)),
+        "first": trading_days[0],
+        "last": trading_days[-1],
+        "sample": list(trading_days[:10]),
+        "facts_only": True,
+    }
+
     frozen_input_digests = _build_frozen_replay_input_digests(
         snapshot_root=snapshot_root,
         account_snapshot_root=(
@@ -2452,15 +2493,6 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             }
             _write_report_artifacts(report=out, request=request)
             return out
-
-        trading_days = _load_trading_days(start_date=str(request.start_date), end_date=str(request.end_date))
-        results_payload["trading_days"] = {
-            "count": int(len(trading_days)),
-            "first": trading_days[0],
-            "last": trading_days[-1],
-            "sample": list(trading_days[:10]),
-            "facts_only": True,
-        }
 
         if current_incumbents_snapshot is not None:
             results_payload["current_incumbents_snapshot"] = current_incumbents_snapshot
@@ -2812,7 +2844,8 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                     evidence=latest_evidence,
                 )
             if any(str(item.get("status") or "").lower() == "error" for item in replay_items):
-                out["status"] = "partial_error"
+                out["status"] = "error"
+                out["reason"] = "offline_eval_replay_item_error"
             if request.refresh_derived and request.write_reports:
                 if runtime_channel == DEFAULT_RUNTIME_CHANNEL:
                     results_payload["derived_refresh"] = _refresh_derived_reports()

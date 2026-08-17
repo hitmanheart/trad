@@ -16,6 +16,7 @@ from types import SimpleNamespace
 
 import lightgbm.sklearn as lightgbm_sklearn
 import numpy as np
+import pandas as pd
 import pytest
 
 _MARKET_PROBABILITY_TEST_FEATURES = (
@@ -2451,9 +2452,18 @@ def test_train_lgbm_runtime_can_exclude_stock_behavior_group_for_repair_scope(tm
     assert manifest["stock_selection_quality_snapshot_path"] == ""
     assert "stock_selection_quality_history/" in str(manifest["stock_selection_quality_frozen_snapshot_path"])
     assert manifest["metadata"]["ic_ir_summary"]["stable"]["source_path"] == manifest["stock_selection_quality_frozen_snapshot_path"]
+    price_input_identity = _require_dict(manifest["price_input_identity"])
+    assert price_input_identity["identity_scope"] == (
+        "daily_snapshot_range_count_metadata_sha256_v1"
+    )
+    stock_daily_identity = _require_dict(price_input_identity["stock_daily"])
+    assert isinstance(stock_daily_identity["file_count"], int)
+    assert len(str(stock_daily_identity["metadata_sha256"])) == 64
+    assert "files" not in stock_daily_identity
 
     model_path = Path(str(manifest["models"][0]["model_path"]))
     payload = pickle.loads(model_path.read_bytes())
+    assert payload["price_adjustment_semantics"] == "raw_ohlcv_v1"
     assert payload["training_profile_id"] == "stock_selection_lgbm_profile_6m_td42_msw_soft_v2"
     assert payload["dataset_weight_summary"]["split_summary"]["train"]["groups"] == 2
     assert payload["future_return_diagnostics"]["val"]["5d"]["future_return_count"] == 1
@@ -3293,7 +3303,7 @@ def test_train_lgbm_runtime_reuses_shared_dataset_build_for_same_paired_control_
     assert cache_path.exists()
     assert str(local_cache_root.as_posix()) in str(cache_path.as_posix())
     cache_payload = pickle.loads(cache_path.read_bytes())
-    assert cache_payload["cache_schema_version"] == "paired_control_shared_dataset_build_v6_calendar_aligned"
+    assert cache_payload["cache_schema_version"] == "paired_control_shared_dataset_build_v7_price_input_identity"
     assert cache_payload["cache_storage_mode"] == "compact_numeric_arrays"
     trend_train = cache_payload["parts_by_trader"]["trend"]["parts_X"]["train"][0]
     trend_labels = cache_payload["parts_by_trader"]["trend"]["parts_y"]["train"][0]
@@ -3557,6 +3567,259 @@ def test_shared_dataset_cache_exact_oos_ignores_nominal_month_windows(tmp_path, 
     assert reused is not None
     _parts, _stats, event = reused
     assert event["status"] == "hit"
+
+
+def test_shared_dataset_cache_price_semantics_is_not_ignored_by_projection_or_exact_slice(tmp_path, monkeypatch) -> None:
+    import zservices.training.lgbm_training_runtime_shared_dataset_helpers as shared_helpers
+
+    stock_daily_dir = tmp_path / "stock_daily"
+    adj_factor_dir = tmp_path / "adj_factor"
+    stock_daily_dir.mkdir()
+    adj_factor_dir.mkdir()
+    (stock_daily_dir / "20250102_stock_daily.csv").write_text("metadata", encoding="utf-8")
+    (adj_factor_dir / "20250102_adj_factor.csv").write_text("metadata", encoding="utf-8")
+    monkeypatch.setattr(
+        shared_helpers,
+        "_resolve_price_input_daily_dirs",
+        lambda: (stock_daily_dir, adj_factor_dir),
+    )
+
+    def _cfg(price_adjustment_semantics: str | None) -> SimpleNamespace:
+        values: dict[str, object] = {
+            "feature_set_version": "feature_set_demo",
+            "feature_cols": ("return_5d", "total_mv_log"),
+            "start_yyyymmdd": "20250101",
+            "end_yyyymmdd": "20250131",
+            "train_date_start": "2025-01-01",
+            "train_date_end": "2025-01-31",
+            "val_date_start": "2025-02-01",
+            "val_date_end": "2025-02-28",
+            "test_date_start": "2025-03-01",
+            "test_date_end": "2025-03-31",
+        }
+        if price_adjustment_semantics is not None:
+            values["price_adjustment_semantics"] = price_adjustment_semantics
+        return SimpleNamespace(**values)
+
+    def _request(cfg: SimpleNamespace) -> SimpleNamespace:
+        return SimpleNamespace(
+            trader_type="stable",
+            cfg=cfg,
+            encode_relevance=lambda values: [4 if float(value) > 0.0 else 0 for value in values],
+            include_splits=None,
+        )
+
+    raw_request = _request(_cfg(None))
+    adjusted_request = _request(_cfg("adjusted_ohlc_same_day_adj_factor_v1"))
+    _raw_key, raw_payload, _raw_signatures = shared_helpers._build_shared_dataset_cache_group_payload([raw_request])
+    _adjusted_key, adjusted_payload, _adjusted_signatures = shared_helpers._build_shared_dataset_cache_group_payload(
+        [adjusted_request]
+    )
+
+    assert raw_payload["price_adjustment_semantics"] == "raw_ohlcv_v1"
+    assert adjusted_payload["price_adjustment_semantics"] == "adjusted_ohlc_same_day_adj_factor_v1"
+    assert raw_payload["price_input_identity"] != adjusted_payload["price_input_identity"]
+    assert shared_helpers._shared_dataset_cache_payload_compatible_except_features(
+        cached_key_payload=raw_payload,
+        requested_key_payload=adjusted_payload,
+        cached_feature_cols=["return_5d", "total_mv_log"],
+        requested_feature_cols=["return_5d"],
+    ) is False
+    assert shared_helpers._try_slice_cached_exact_split_fact_parts(
+        cached_key_payload=raw_payload,
+        requested_key_payload=adjusted_payload,
+        cached_parts_by_trader={},
+        cached_stats_by_trader={},
+        requests=[adjusted_request],
+    ) is None
+
+
+def test_lgbm_model_artifact_exposes_price_semantics_at_serving_boundary() -> None:
+    from zservices.training.lgbm_training_runtime_ranker_config import (
+        _build_lgbm_ranker_model_artifact_payload,
+    )
+
+    payload = _build_lgbm_ranker_model_artifact_payload(
+        model=object(),
+        trader_type="stable",
+        effective_feature_cols=["relative_strength_20d"],
+        design_version="design_v1",
+        feature_set_version="stock_selection_features_v12_adjusted_price_dual_view_candidate",
+        label_family_version="label_v7_adjusted_price_dual_view_v1",
+        resolved_training_profile_id="profile_v1",
+        training_profile_source="unit_test",
+        training_parameter_snapshot={
+            "price_adjustment_semantics": "raw_ohlc_times_same_day_adj_factor_v1",
+        },
+        ds_stats={"config": {}, "market_env_daily_facts_binding": {}},
+        label_version="label_v1",
+        label_family="raw_return_v1",
+        risk_adjusted_label=False,
+        label_epsilon=0.005,
+        tail_risk_threshold=0.08,
+        entry_delay_days=1,
+        horizon_days=5,
+        commission=0.0003,
+        slippage=0.0002,
+        cost_source="unit_test",
+        target_encoding="relevance_v1",
+        train_group_count=2,
+        val_group_count=1,
+        test_group_count=1,
+        ranking_metrics={},
+        future_return_diagnostics={},
+        data_quality={},
+        dataset_weight_summary={},
+        price_input_identity={"identity_scope": "daily_snapshot_range_count_metadata_sha256_v1"},
+    )
+
+    assert payload["price_adjustment_semantics"] == "raw_ohlc_times_same_day_adj_factor_v1"
+    assert _require_dict(payload["training_parameter_snapshot"])["price_adjustment_semantics"] == (
+        "raw_ohlc_times_same_day_adj_factor_v1"
+    )
+    assert _require_dict(payload["price_input_identity"])["identity_scope"] == (
+        "daily_snapshot_range_count_metadata_sha256_v1"
+    )
+
+
+def test_adjusted_price_factor_gap_marks_dataset_not_ready() -> None:
+    from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
+        _adjusted_price_factor_gap,
+        _record_adjusted_price_factor_gap,
+    )
+
+    diagnostic = _adjusted_price_factor_gap(
+        as_of_yyyymmdd="20260814",
+        required_symbols={"000001.SZ", "000002.SZ"},
+        adj_factor_map={"000001.SZ": 1.25},
+    )
+    assert diagnostic is not None
+    stats: dict[str, object] = {
+        "success": True,
+        "error": "",
+        "price_adjustment_coverage": {"missing_factor_day_count": 0},
+    }
+    _record_adjusted_price_factor_gap(stats=stats, diagnostic=diagnostic)
+
+    assert stats["success"] is False
+    assert "missing_required_adj_factor_symbols" in str(stats["error"])
+    assert _require_dict(stats["price_adjustment_coverage"])["missing_factor_day_count"] == 1
+    assert _require_dict(stats["adjusted_price_data_not_ready"])["missing_symbol_samples"] == [
+        "000002.SZ"
+    ]
+
+
+def test_adjusted_market_return_uses_final_candidate_universe_only() -> None:
+    from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
+        _adjusted_market_return_20d_for_universe,
+        _new_symbol_state,
+    )
+
+    stable_state = _new_symbol_state(lookahead_days=5)
+    excluded_state = _new_symbol_state(lookahead_days=5)
+    stable_state.close_hist.extend([10.0] * 20)
+    excluded_state.close_hist.extend([100.0] * 20)
+    df_day = pd.DataFrame(
+        [
+            {"symbol": "AAA", "close": 11.0},
+            {"symbol": "BBB", "close": 200.0},
+        ]
+    )
+
+    market_return = _adjusted_market_return_20d_for_universe(
+        df_day=df_day,
+        states={"AAA": stable_state, "BBB": excluded_state},
+        adj_factor_map={"AAA": 1.0, "BBB": 1.0},
+        universe_symbols={"AAA"},
+    )
+
+    assert market_return == pytest.approx(0.10)
+
+
+def test_price_input_identity_mapping_includes_adjusted_factor_source(tmp_path, monkeypatch) -> None:
+    import zservices.training.lgbm_training_runtime_shared_dataset_helpers as shared_helpers
+
+    stock_daily_dir = tmp_path / "stock_daily"
+    adj_factor_dir = tmp_path / "adj_factor"
+    stock_daily_dir.mkdir()
+    adj_factor_dir.mkdir()
+    (stock_daily_dir / "20250102_stock_daily.csv").write_text("stock", encoding="utf-8")
+    (adj_factor_dir / "20250102_adj_factor.csv").write_text("factor", encoding="utf-8")
+    monkeypatch.setattr(
+        shared_helpers,
+        "_resolve_price_input_daily_dirs",
+        lambda: (stock_daily_dir, adj_factor_dir),
+    )
+
+    raw_identity = shared_helpers.build_price_input_identity(
+        {
+            "start_yyyymmdd": "20250101",
+            "end_yyyymmdd": "20250131",
+            "price_adjustment_semantics": "raw_ohlcv_v1",
+        }
+    )
+    adjusted_identity = shared_helpers.build_price_input_identity(
+        {
+            "start_yyyymmdd": "20250101",
+            "end_yyyymmdd": "20250131",
+            "price_adjustment_semantics": "adjusted_ohlc_same_day_adj_factor_v1",
+        }
+    )
+
+    assert raw_identity["included_sources"] == ["stock_daily"]
+    assert "adj_factor" not in raw_identity
+    assert adjusted_identity["included_sources"] == ["stock_daily", "adj_factor"]
+    adjusted_factor_identity = _require_dict(adjusted_identity["adj_factor"])
+    assert adjusted_factor_identity["file_count"] == 1
+    assert len(str(adjusted_factor_identity["metadata_sha256"])) == 64
+
+
+def test_shared_dataset_cache_adjusted_factor_file_metadata_changes_key(tmp_path, monkeypatch) -> None:
+    import zservices.training.lgbm_training_runtime_shared_dataset_helpers as shared_helpers
+
+    stock_daily_dir = tmp_path / "stock_daily"
+    adj_factor_dir = tmp_path / "adj_factor"
+    stock_daily_dir.mkdir()
+    adj_factor_dir.mkdir()
+    (stock_daily_dir / "20250102_stock_daily.csv").write_text("stock", encoding="utf-8")
+    factor_path = adj_factor_dir / "20250102_adj_factor.csv"
+    factor_path.write_text("a", encoding="utf-8")
+    monkeypatch.setattr(
+        shared_helpers,
+        "_resolve_price_input_daily_dirs",
+        lambda: (stock_daily_dir, adj_factor_dir),
+    )
+
+    raw_cfg = SimpleNamespace(start_yyyymmdd="20250101", end_yyyymmdd="20250131")
+    adjusted_cfg = SimpleNamespace(
+        start_yyyymmdd="20250101",
+        end_yyyymmdd="20250131",
+        price_adjustment_semantics="adjusted_ohlc_same_day_adj_factor_v1",
+    )
+    def _request(cfg: SimpleNamespace) -> SimpleNamespace:
+        return SimpleNamespace(
+            trader_type="stable",
+            cfg=cfg,
+            encode_relevance=lambda values: [4 if float(value) > 0.0 else 0 for value in values],
+            include_splits=None,
+        )
+
+    raw_key_before, raw_payload_before, _ = shared_helpers._build_shared_dataset_cache_group_payload(
+        [_request(raw_cfg)]
+    )
+    adjusted_key_before, adjusted_payload_before, _ = shared_helpers._build_shared_dataset_cache_group_payload(
+        [_request(adjusted_cfg)]
+    )
+    factor_path.write_text("changed-factor", encoding="utf-8")
+    raw_key_after, raw_payload_after, _ = shared_helpers._build_shared_dataset_cache_group_payload([_request(raw_cfg)])
+    adjusted_key_after, adjusted_payload_after, _ = shared_helpers._build_shared_dataset_cache_group_payload(
+        [_request(adjusted_cfg)]
+    )
+
+    assert raw_key_before == raw_key_after
+    assert adjusted_key_before != adjusted_key_after
+    assert raw_payload_before["price_input_identity"] == raw_payload_after["price_input_identity"]
+    assert adjusted_payload_before["price_input_identity"] != adjusted_payload_after["price_input_identity"]
 
 
 def test_shared_dataset_cache_exact_oos_slices_broader_facts_and_reencodes_labels(tmp_path, monkeypatch) -> None:

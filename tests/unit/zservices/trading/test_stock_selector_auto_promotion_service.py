@@ -33,6 +33,44 @@ def _require_texts(value: object) -> list[str]:
     return [item for item in value if isinstance(item, str)]
 
 
+def _formal_recipe() -> dict[str, object]:
+    return {
+        "risk_adjusted_label": True,
+        "risk_adjusted_epsilon": 0.005,
+        "industry_neutral_label": True,
+        "train_window_months": 6,
+        "val_window_months": 1,
+        "test_window_months": 1,
+        "feature_warmup_trading_days": 80,
+        "sample_time_decay_enabled": False,
+        "sample_time_decay_half_life_days": 42,
+        "sample_time_decay_weight_min": 0.35,
+        "sample_time_decay_weight_max": 1.0,
+        "market_state_weight_enabled": False,
+        "market_state_weight_profile": "",
+        "training_profile_id": "stock_selection_lgbm_profile_6m_td42_msw_soft_v2",
+        "excluded_feature_groups": [],
+        "excluded_features": [],
+        "feature_scope_spec_by_trader": {},
+        "label_spec_overrides_by_trader": {},
+        "new_feature_coverage_gate_mode": "strict",
+        "allow_experimental_research_label_families": False,
+        "feature_set_version_override": None,
+        "feature_cols_override": None,
+        "lgbm_ranker_overrides": {},
+        "lgbm_ranker_overrides_by_trader": {},
+    }
+
+
+def _bind_recipe_identity(manifest: dict[str, object]) -> dict[str, object]:
+    from zservices.training.lgbm_training_runtime_ranker_config import build_lgbm_recipe_identity
+
+    recipe = _formal_recipe()
+    manifest["training_parameter_snapshot"] = dict(recipe)
+    manifest["recipe_identity"] = build_lgbm_recipe_identity(manifest)
+    return manifest
+
+
 def _valid_weekly_prequential_evidence(
     *,
     status: str = "passed",
@@ -71,6 +109,8 @@ def _valid_weekly_prequential_evidence(
             }
             for trader, lookahead in lookahead_by_trader.items()
         },
+        "candidate_recipe": _formal_recipe(),
+        "incumbent_recipe": _formal_recipe(),
         "evidence_id": "preq_demo",
     }
 
@@ -120,7 +160,7 @@ def test_auto_promote_manifest_updates_registry_and_cleanup(
         },
     )
 
-    manifest = {
+    manifest = _bind_recipe_identity({
         "as_of_date": "2026-03-27",
         "job_id": "job_new",
         "design_version": "stock_selection_lgbm_fix_lgbm_2_v1",
@@ -140,7 +180,7 @@ def test_auto_promote_manifest_updates_registry_and_cleanup(
             {"trader_type": "opportunistic", "success": True, "model_path": "/app/models/stock_selection_lgbm_ranker/opportunistic__new.pkl"},
             {"trader_type": "explorer", "success": True, "model_path": "/app/models/stock_selection_lgbm_ranker/explorer__new.pkl"},
         ],
-    }
+    })
     for item in _require_object_rows(manifest["models"]):
         (model_subdir / Path(_require_text(item["model_path"])).name).write_text("new", encoding="utf-8")
 
@@ -232,6 +272,21 @@ def test_fixed_recipe_refresh_can_never_authorize_promotion() -> None:
     )
 
     assert gate["ready"] is False
+
+
+def test_recipe_identity_gate_rejects_oos_candidate_and_manifest_mismatch() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _recipe_identity_gate
+    from zservices.training.lgbm_training_runtime_ranker_config import build_lgbm_recipe_identity
+
+    manifest_recipe = _formal_recipe()
+    candidate_recipe = {**manifest_recipe, "sample_time_decay_half_life_days": 21}
+    gate = _recipe_identity_gate(
+        manifest={"recipe_identity": build_lgbm_recipe_identity(manifest_recipe)},
+        prequential_oos_evidence={"candidate_recipe": candidate_recipe},
+    )
+
+    assert gate["ready"] is False
+    assert gate["reason"] == "manifest_recipe_identity_mismatch"
 
 
 def test_recipe_delta_prequential_evidence_can_authorize_targeted_promotion() -> None:
@@ -436,7 +491,7 @@ def test_auto_promotion_allows_only_prequential_eligible_traders(tmp_path: Path,
             "manifest_as_of_date": "2026-04-13",
         },
     )
-    manifest = {
+    manifest = _bind_recipe_identity({
         "as_of_date": "2026-07-16",
         "job_id": "partial_oos",
         "training_profile_id": "profile_6m",
@@ -445,7 +500,7 @@ def test_auto_promotion_allows_only_prequential_eligible_traders(tmp_path: Path,
             {"success": True, "trader_type": trader, "model_path": f"/models/{trader}_new.pkl"}
             for trader in ("stable", "trend", "opportunistic", "explorer")
         ],
-    }
+    })
     report = auto_promote_stock_selector_manifest(
         manifest=manifest,
         manifest_path="runtime_data/new.json",
@@ -499,14 +554,14 @@ def test_auto_promotion_blocks_mixed_universe_and_feature_change(
     ]
 
     report = auto_promote_stock_selector_manifest(
-        manifest={
+        manifest=_bind_recipe_identity({
             "as_of_date": "2026-07-16",
             "job_id": "mixed_change",
             "feature_set_version": "stock_selection_features_v12_candidate",
             "effective_feature_cols_by_trader": feature_cols,
             "universe_policy": {"policy_id": "historical_stock_pool_v1", "thresholds": {}},
             "models": models,
-        },
+        }),
         manifest_path="runtime_data/stock_selection_lgbm_ranker/mixed_change.json",
         runtime_dir=runtime_dir,
         model_dir=model_dir,
@@ -577,14 +632,14 @@ def test_auto_promotion_allows_isolated_universe_policy_change(
     ]
 
     report = auto_promote_stock_selector_manifest(
-        manifest={
+        manifest=_bind_recipe_identity({
             "as_of_date": "2026-07-16",
             "job_id": "universe_only",
             "feature_set_version": "stock_selection_features_v11",
             "effective_feature_cols_by_trader": feature_cols,
             "universe_policy": {"policy_id": "historical_stock_pool_v1", "thresholds": {"min_price": 5}},
             "models": models,
-        },
+        }),
         manifest_path="runtime_data/stock_selection_lgbm_ranker/universe_only.json",
         runtime_dir=runtime_dir,
         model_dir=model_dir,

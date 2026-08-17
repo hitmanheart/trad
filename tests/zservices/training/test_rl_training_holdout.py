@@ -69,6 +69,10 @@ def _install_fast_training_stub(monkeypatch) -> None:
         "zservices.training.rl_training_runtime.ModelArtifactStore.save_model",
         lambda self, *, model_key, model_obj, metadata=None: f"{model_key}__fake_artifact",
     )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime.ModelArtifactStore.update_metadata",
+        lambda self, *, artifact_id, metadata: None,
+    )
 
 
 def _install_fast_eval_flow_stub(monkeypatch, tmp_path: Path) -> None:
@@ -88,6 +92,10 @@ def _install_fast_eval_flow_stub(monkeypatch, tmp_path: Path) -> None:
             "promotion_decision": {"decision": "test_stub", "promoted": False},
             "bootstrap_incumbent_decision": {"decision": "test_stub"},
             "artifact_id": artifact_id,
+            "final_artifact_metadata": {
+                "manifest_path": str(tmp_path / "manifest.json"),
+                "metadata_state": "final",
+            },
             "learning_fields_shadow_path": str(tmp_path / "learning_fields_shadow.json"),
             "learning_fields_shadow_summary": {"status": "stubbed"},
             "completed_manifest_stages": {

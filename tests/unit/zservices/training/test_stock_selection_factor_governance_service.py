@@ -66,6 +66,11 @@ def test_generate_stock_selection_factor_governance_reads_feature_group_history(
             "window_end": "2026-03-14",
             "source": "training_manifest_full_features",
             "execution_mode": "training_manifest_replay",
+            "design_version": "stock_selection_quality_service_v2_same_day_adjusted_ohlc",
+            "metadata": {
+                "price_adjustment_semantics": "raw_ohlc_times_same_day_adj_factor_v1",
+                "derived_readout_eligible": True,
+            },
             "feature_set_version": "stock_selection_features_v5",
             "label_family_version": "label_demo",
             "training_profile_id": "profile_demo",

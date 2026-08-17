@@ -14,6 +14,7 @@ import pytest
 
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
+    _rebuild_current_selector_snapshots_for_fair25d,
     _research_fair25d_payload_has_effective_evidence,
 )
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
@@ -553,6 +554,44 @@ def test_fair25d_baseline_refresh_stops_before_account_or_replay_when_selector_s
     assert _require_mapping(out["selector_snapshots"])["status"] == "error"
     refresh = _require_mapping(task.metadata["trading_plan_fair25d_baseline_refresh"])
     assert refresh["generated"] is False
+
+
+def test_current_selector_snapshot_rebuild_requires_freshly_written_coverage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stale file skip is not evidence for the frozen current-selector input."""
+    monkeypatch.chdir(tmp_path)
+    captured: dict[str, object] = {}
+
+    def _fake_replay(**kwargs: object) -> dict[str, object]:
+        captured.update(kwargs)
+        return {
+            "success": True,
+            "failed_days": 0,
+            "written": {"sl": 2},
+            "skipped": {"sl": 1},
+        }
+
+    monkeypatch.setattr("zinfra.di.bootstrap.get_container", lambda: object())
+    monkeypatch.setattr("zinfra.di.service_bootstrap.bootstrap_services", lambda container: None)
+    monkeypatch.setattr("zservices.data.unified_symbol_service.get_unified_symbol_service", lambda: object())
+    monkeypatch.setattr(
+        "zservices.trading.stock_selection_snapshot_replay_service._replay_stock_selection_history_for_days",
+        _fake_replay,
+    )
+
+    out = _rebuild_current_selector_snapshots_for_fair25d(
+        selected_days=["2026-07-10", "2026-07-13", "2026-07-14"],
+        runtime_channel="research_current_incumbents_fair25d_test",
+        trace_id="trace-idempotent-skip",
+    )
+
+    assert captured["overwrite"] is True
+    assert out["status"] == "error"
+    assert out["covered_days"] == 2
+    assert out["written"] == {"sl": 2}
+    assert out["skipped"] == {"sl": 1}
 
 
 def test_fair25d_baseline_refresh_busy_does_not_publish_current_raw_baseline(

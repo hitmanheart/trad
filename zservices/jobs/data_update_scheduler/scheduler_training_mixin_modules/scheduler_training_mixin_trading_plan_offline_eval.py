@@ -609,19 +609,23 @@ def _rebuild_current_selector_snapshots_for_fair25d(
             trading_days=list(selected_days),
             trader_types=list(_FORMAL_TEAM_TRADER_TYPES),
             snapshot_out_dir=snapshot_root,
-            overwrite=False,
+            overwrite=True,
             progress_path=None,
             symbol_service_provider=get_unified_symbol_service,
         )
         written = _dict_or_empty(result.get("written"))
+        skipped = _dict_or_empty(result.get("skipped"))
         failed_days = _int_or_default(result.get("failed_days"))
-        complete = bool(result.get("success")) and failed_days == 0 and _int_or_default(written.get("sl")) == len(selected_days)
+        covered_days = _int_or_default(written.get("sl"))
+        complete = bool(result.get("success")) and failed_days == 0 and covered_days == len(selected_days)
         return {
             "status": "ok" if complete else "error",
             "reason": "" if complete else "current_selector_snapshot_rebuild_incomplete",
             "snapshot_root": str(snapshot_root).replace("\\", "/"),
             "selected_days": list(selected_days),
             "written": dict(written),
+            "skipped": dict(skipped),
+            "covered_days": int(covered_days),
             "failed_days": failed_days,
             "replay": dict(result),
             "facts_only": True,

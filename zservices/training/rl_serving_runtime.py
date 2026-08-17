@@ -952,6 +952,11 @@ def _load_serving_bundle(
     manifest = _read_json_dict(manifest_path)
     if not manifest:
         raise TraderRlServingRuntimeError(f"manifest_not_found:{manifest_path.as_posix()}")
+    manifest_status = str(manifest.get("status") or "").strip().lower()
+    if manifest_status and manifest_status != "completed":
+        raise TraderRlServingRuntimeError(
+            f"manifest_not_completed:{trader_type}:{manifest_status or 'missing'}"
+        )
     meta = _as_dict(manifest.get("metadata"))
     signature = _as_dict(meta.get("model_compatibility_signature"))
     registry_signature = _as_dict(entry.get("signature"))
@@ -989,6 +994,15 @@ def _load_serving_bundle(
         raise TraderRlServingRuntimeError(f"missing_artifact_id:{trader_type}")
     persistence = _resolve_filesystem_persistence_for_entry(entry=entry)
     model_path = _resolve_filesystem_model_path(artifact_id=artifact_id, entry=entry)
+    try:
+        artifact_metadata = persistence.get_metadata(artifact_id)
+    except AttributeError:
+        artifact_metadata = {}
+    metadata_state = str(artifact_metadata.get("metadata_state") or "").strip().lower()
+    if metadata_state and metadata_state != "final":
+        raise TraderRlServingRuntimeError(
+            f"artifact_metadata_not_final:{trader_type}:{metadata_state}"
+        )
     cache_key = (
         str(trader_type),
         _path_fingerprint(Path(registry_path)),

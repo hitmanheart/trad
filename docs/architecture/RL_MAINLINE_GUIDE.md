@@ -90,7 +90,8 @@
 ## 6）当前入口与历史关系
 - 当前入口：`README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、本文档及相关 howto。
 - challenger 研究 / 挑战阶段的方法入口：`docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`。
-- 正式训练与验收入口：`tools/run_rl_training_from_schedule.py`、`tools/run_trader_plan_export_once.py`；模型冠军比较使用冻结同窗 paired policy RAW compare，formal 结果单独检查生产接线安全和下游损耗。
+- 正式训练与验收入口：实现主入口为 `tools/run_rl_training_from_schedule.py`、运行时为 `zservices/training/rl_training_runtime.py`；`scheduler` 的 `TRAINING_SCHEDULE_RUNNER` 只是批量 CLI 编排适配器，历史兼容的 `RL_TRAINING` 是单席叶子任务，不是第二个环境、reward、评估或 registry 主链。两者最终都调用同一 runtime，并复用 `runtime_data/tmp/locks/rl_training_batch__{trader}.lock` 做运行期互斥；当前默认 cron/训练 schedule 关闭时不会自动启动。模型冠军比较使用冻结同窗 paired policy RAW compare，formal 结果单独检查生产接线安全和下游损耗。
+- “静态路径 / 动态任务”术语只描述执行层：schedule 配置和候选参数是静态输入，scheduler 可以动态创建任务，stage2 也可以按决策日使用已冻结的逐日 selector 快照；它们不代表第二个 RL 模型、第二套环境或第二个正式评估契约。正式晋级契约仍只有 `policy RAW fair25d + 双 seed + 同一冻结 incumbent`。
 - 历史文档：`fix-rl-3.md / fix-rl-4.md` 只作历史背景，不再作为根目录活跃主线。
 
 ## 6.1）恢复 `/goal` 的当前统一口径
@@ -105,6 +106,7 @@
   - `explorer` 是当前 4 个 trader 里的最弱项，恢复 `/goal` 时默认优先聚焦 `explorer challenger-first` 研究。
 - 当前 active run 若已处于 `stale_running_without_active_task` 或等价悬挂状态，只能作为中断事实，不得再当作有效进行中的 active evidence。
 - 训练运行已创建 manifest 后，如收到 Python 可处理的 `KeyboardInterrupt` 或 `SystemExit`，runtime 必须先将该 manifest 收敛为 `failed`，写明 `training_interrupted:<interrupt_type>`，随后继续向调用方抛出原中断；`SIGKILL`、宿主机断电等不可处理终止仍可能留下 `running` 残留，只能按上述中断事实处置，不能作为可晋级产物。
+- `selector_daily_held_first_v1` 的 PIT 逐日候选并集必须以 `stage2_candidate_scope_semantics=pit_daily_union_v1` 进入 compatibility signature，缺字段的旧 artifact 只能 compare、不得 continuation。新 artifact 先以 `provisional_fail_closed` 保存；policy RAW request 缺失、未执行、未 ready 或证据不完整时必须保持 `keep_incumbent` 且 gate 为 false，但不阻止完整运行在 learning-fields shadow 成功、completed manifest 已落盘后转为 `final`。这里的 `final` 只表示产物结构完整，不表示具备晋级资格；只有正式 RAW 晋级证据通过后才允许发布 registry/serving。失败 artifact 标记 `failed_run_ineligible`，不得进入 best-incumbent fallback。
 - 恢复 `/goal` 时，若仍要开长跑，开跑前必须先说明：
   - 本轮目的；
   - 为什么现在跑；

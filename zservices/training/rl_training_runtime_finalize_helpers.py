@@ -40,6 +40,7 @@ class _FailedManifest(Protocol):
     finished_at_utc: str | None
     error: str | None
     metadata: JsonDict
+    stages: JsonDict
 
 
 def _write_rl_training_prepared_cache_pickle(
@@ -100,8 +101,15 @@ def _finalize_completed_training_run(
     build_training_progress_finish_payload_fn: Callable[..., JsonDict],
     build_completed_training_result_payload_fn: Callable[..., JsonDict],
     build_completed_training_history_entry_fn: Callable[..., JsonDict],
+    diagnostic_exceptions: tuple[type[BaseException], ...] = (OSError, TypeError, ValueError),
 ) -> JsonDict:
-    write_manifest_fn(manifest=manifest, manifest_path=manifest_path)
+    # Registry publication is the formal commit point.  Completion records after
+    # that point are observability artifacts and must not turn a committed run
+    # into a failed run when their storage is temporarily unavailable.
+    try:
+        write_manifest_fn(manifest=manifest, manifest_path=manifest_path)
+    except diagnostic_exceptions:
+        pass
 
     hist_entry = build_completed_history_entry_from_context_fn(
         manifest=manifest,
@@ -118,7 +126,10 @@ def _finalize_completed_training_run(
         selection_fact=selection_fact,
         build_completed_training_history_entry_fn=build_completed_training_history_entry_fn,
     )
-    append_history_fn(history_path=history_path, entry=hist_entry)
+    try:
+        append_history_fn(history_path=history_path, entry=hist_entry)
+    except diagnostic_exceptions:
+        pass
 
     finished_at_utc, duration_sec = resolve_training_finish_timing_fn(
         manifest=manifest,
@@ -187,6 +198,7 @@ def apply_completed_run_artifacts_and_publish(
     fine_stats: Mapping[str, object],
     model_key: str,
     artifact_id: str,
+    final_artifact_metadata: Mapping[str, object],
     eval_metrics: Mapping[str, object],
     quality_gate_payload: Mapping[str, object],
     evidence_gate: Mapping[str, object],
@@ -211,6 +223,7 @@ def apply_completed_run_artifacts_and_publish(
     build_completed_manifest_stages_fn: Callable[..., JsonDict],
     build_completed_manifest_metrics_fn: Callable[..., JsonDict],
     write_manifest_fn: Callable[..., None],
+    update_artifact_metadata_fn: Callable[..., None],
     registry_publish_completed_incumbent_and_serving_snapshots_fn: Callable[..., tuple[JsonDict, JsonDict | None]],
     evaluate_registry_write_gate_fn: Callable[..., JsonDict],
     build_incumbent_registry_path_fn: Callable[..., Path],
@@ -289,6 +302,10 @@ def apply_completed_run_artifacts_and_publish(
     # Snapshot sync reads the manifest from disk, so publish the completed
     # state before registry/snapshot finalization copies the recovery bundle.
     write_manifest_fn(manifest=manifest, manifest_path=run_dir / "manifest.json")
+    update_artifact_metadata_fn(
+        artifact_id=str(artifact_id),
+        metadata=dict(final_artifact_metadata),
+    )
     registry_write_gate, snapshot_sync_result = registry_publish_completed_incumbent_and_serving_snapshots_fn(
         runtime_dir=runtime_dir,
         run_dir=run_dir,
@@ -349,6 +366,8 @@ def _finalize_failed_training_run(
     write_progress: Callable[..., None],
     stage1_steps: int,
     stage2_steps: int,
+    artifact_id: str,
+    update_artifact_metadata_fn: Callable[..., None] | None,
     apply_failed_manifest_state_fn: Callable[..., Path],
     write_manifest_fn: Callable[..., None],
     build_failed_history_entry_from_context_fn: Callable[..., JsonDict],
@@ -360,7 +379,44 @@ def _finalize_failed_training_run(
     build_failed_training_result_payload_fn: Callable[..., JsonDict],
     build_failed_training_history_entry_fn: Callable[..., JsonDict],
     utc_now_iso_fn: Callable[[], str],
+    diagnostic_exceptions: tuple[type[BaseException], ...],
 ) -> JsonDict:
+    normalized_artifact_id = str(artifact_id or "").strip()
+    if normalized_artifact_id and callable(update_artifact_metadata_fn):
+        try:
+            update_artifact_metadata_fn(
+                artifact_id=normalized_artifact_id,
+                metadata={
+                    "metadata_state": "failed_run_ineligible",
+                    "failed_run_error": str(exc),
+                    "promotion_decision": {
+                        "decision": "keep_incumbent",
+                        "promoted": False,
+                        "reason": "failed_run_ineligible",
+                        "decision_reasons": ["failed_run_ineligible"],
+                    },
+                    "quality_gate": {
+                        "passed": False,
+                        "authority": "failed_run",
+                        "promotion_eligible": False,
+                    },
+                    "evidence_gate": {
+                        "passed": False,
+                        "authority": "failed_run",
+                        "promotion_eligible": False,
+                    },
+                },
+            )
+            runtime_metadata["failed_artifact_metadata"] = {
+                "status": "marked_ineligible",
+                "artifact_id": normalized_artifact_id,
+            }
+        except diagnostic_exceptions as metadata_exc:
+            runtime_metadata["failed_artifact_metadata"] = {
+                "status": "update_failed",
+                "artifact_id": normalized_artifact_id,
+                "error": str(metadata_exc),
+            }
     manifest_path = apply_failed_manifest_state_fn(
         exc=exc,
         manifest=manifest,
@@ -547,6 +603,10 @@ def finalize_completed_run_from_runtime_context(
     manifest_path = run_dir / "manifest.json"
     runtime_metadata = _runtime_mutable_json_dict(runtime_context, "meta")
     runtime_timing = _runtime_mutable_json_dict(runtime_context, "runtime_timing")
+    artifact_store = _runtime_value(runtime_context, "store")
+    update_artifact_metadata = getattr(artifact_store, "update_metadata", None)
+    if not callable(update_artifact_metadata):
+        raise TypeError("runtime_context['store'] must provide update_metadata")
     completed_publish_result = apply_completed_run_artifacts_and_publish(
         manifest=cast(_CompletedManifest, _runtime_value(runtime_context, "manifest")),
         runtime_metadata=runtime_metadata,
@@ -559,6 +619,7 @@ def finalize_completed_run_from_runtime_context(
         fine_stats=_runtime_mapping(runtime_context, "fine_stats"),
         model_key=str(_runtime_value(runtime_context, "model_key")),
         artifact_id=str(_runtime_value(runtime_context, "artifact_id")),
+        final_artifact_metadata=_runtime_json_dict(runtime_context, "final_artifact_metadata"),
         eval_metrics=_runtime_json_dict(runtime_context, "eval_metrics"),
         quality_gate_payload=_runtime_json_dict(runtime_context, "quality_gate_payload"),
         evidence_gate=_runtime_json_dict(runtime_context, "evidence_gate"),
@@ -598,6 +659,7 @@ def finalize_completed_run_from_runtime_context(
             Callable[..., None],
             _runtime_callable(runtime_context, "_finalization_write_training_run_manifest"),
         ),
+        update_artifact_metadata_fn=cast(Callable[..., None], update_artifact_metadata),
         registry_publish_completed_incumbent_and_serving_snapshots_fn=cast(
             Callable[..., tuple[JsonDict, JsonDict | None]],
             _runtime_callable(runtime_context, "_registry_publish_completed_incumbent_and_serving_snapshots"),
@@ -692,14 +754,23 @@ def finalize_completed_run_from_runtime_context(
         stage2_steps=_runtime_int(runtime_context, "stage2_steps"),
         eval_episodes=_runtime_int(runtime_context, "eval_episodes"),
         quality_passed=_runtime_bool(runtime_context, "quality_passed"),
+        diagnostic_exceptions=_runtime_exception_types(runtime_context, "RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS"),
     )
     return dict(result) if isinstance(result, dict) else {}
 
 
 def finalize_failed_run_from_runtime_context(*, runtime_context: Mapping[str, object], exc: Exception) -> JsonDict:
+    artifact_store = runtime_context.get("store")
+    update_artifact_metadata = getattr(artifact_store, "update_metadata", None)
+    manifest = cast(_FailedManifest, _runtime_value(runtime_context, "manifest"))
+    artifact_id = str(runtime_context.get("artifact_id") or "").strip()
+    if not artifact_id:
+        artifact_stage = manifest.stages.get("artifact")
+        if isinstance(artifact_stage, Mapping):
+            artifact_id = str(artifact_stage.get("artifact_id") or "").strip()
     result = cast(Callable[..., JsonDict], _runtime_callable(runtime_context, "_finalize_failed_training_run"))(
         exc=exc,
-        manifest=cast(_FailedManifest, _runtime_value(runtime_context, "manifest")),
+        manifest=manifest,
         runtime_metadata=_runtime_mutable_json_dict(runtime_context, "meta"),
         runtime_timing=_runtime_mutable_json_dict(runtime_context, "runtime_timing"),
         record_timing=cast(Callable[..., None], _runtime_callable(runtime_context, "_record_timing")),
@@ -718,5 +789,12 @@ def finalize_failed_run_from_runtime_context(*, runtime_context: Mapping[str, ob
         write_progress=cast(Callable[..., None], _runtime_callable(runtime_context, "_best_effort_write_progress")),
         stage1_steps=_runtime_int(runtime_context, "stage1_steps"),
         stage2_steps=_runtime_int(runtime_context, "stage2_steps"),
+        artifact_id=str(artifact_id),
+        update_artifact_metadata_fn=(
+            cast(Callable[..., None], update_artifact_metadata)
+            if callable(update_artifact_metadata)
+            else None
+        ),
+        diagnostic_exceptions=_runtime_exception_types(runtime_context, "RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS"),
     )
     return dict(result) if isinstance(result, dict) else {}

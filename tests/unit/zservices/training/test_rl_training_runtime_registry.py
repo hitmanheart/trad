@@ -47,7 +47,11 @@ def test_registry_publish_clears_stale_skip_metadata_after_gate_allows(tmp_path:
         build_bootstrap_incumbent_registry_path_fn=lambda root: root / "bootstrap.json",
         build_incumbent_registry_lock_path_fn=lambda root: root / "registry.lock",
         build_bootstrap_incumbent_registry_lock_path_fn=lambda root: root / "bootstrap.lock",
-        acquire_runtime_process_lock_with_retry_fn=lambda **_: _Lock(),
+        acquire_runtime_process_lock_with_retry_fn=lambda **kwargs: (
+            (_ for _ in ()).throw(OSError("bootstrap lock unavailable"))
+            if Path(str(kwargs.get("path") or "")).name == "bootstrap.lock"
+            else _Lock()
+        ),
         load_incumbent_registry_fn=lambda _: {"schema_version": 1, "incumbents": {}},
         load_bootstrap_incumbent_registry_fn=lambda _: {"schema_version": 1, "incumbents": {}},
         write_incumbent_registry_fn=lambda _, payload: written.update(dict(payload)),
@@ -67,6 +71,7 @@ def test_registry_publish_clears_stale_skip_metadata_after_gate_allows(tmp_path:
     assert "registry_write_skipped" not in runtime_metadata
     assert "registry_write_skip_reason" not in runtime_metadata
     assert written["incumbents"]["trend"]["artifact_id"] == "trader_rl_trend_test"
+    assert manifest.metadata["bootstrap_cleanup_after_registry_publish"]["status"] == "error"
 
 
 def test_formal_registry_publish_rejects_changed_incumbent_under_lock(tmp_path: Path) -> None:

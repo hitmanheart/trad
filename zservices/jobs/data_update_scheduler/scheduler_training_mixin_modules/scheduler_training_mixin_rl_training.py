@@ -12,7 +12,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Protocol
 
+from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
 from zinfra.logging import get_logger
+from zinfra.utils.process_lock import try_acquire_process_lock
 
 from ..state_store import DataUpdateTask
 
@@ -52,6 +54,17 @@ TRAINING_SCHEDULE_RUNNER_EXCEPTIONS = (
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+_RL_TRAINING_LOCK_ROOT = Path("runtime_data") / "tmp" / "locks"
+_FORMAL_RL_TRADER_TYPES = frozenset(
+    str(item).strip().lower() for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+)
+
+
+def _build_scheduler_rl_trader_lock_path(*, trader_type: str) -> Path | None:
+    normalized = str(trader_type or "").strip().lower()
+    if normalized not in _FORMAL_RL_TRADER_TYPES:
+        return None
+    return _RL_TRAINING_LOCK_ROOT / f"rl_training_batch__{normalized}.lock"
 
 
 class _TrainingFailureHost(Protocol):
@@ -138,7 +151,9 @@ def _maybe_run_training_post_eval_cloud_review(
         }
 
 
-def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, trace_id: str) -> bool:
+def _execute_rl_training_task_unlocked(
+    self: _TrainingFailureHost, task: DataUpdateTask, trace_id: str
+) -> bool:
     """执行 Trader 级 RL 训练任务。
 
     当前版本:
@@ -160,13 +175,12 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
             run_scheduled_trader_rl_training_job,
         )
         from zservices.training.rl_training_runtime_schedule import (
-            build_continue_overrides_from_candidate_reports,
             build_relative_cross_seed_prior,
             build_repeat_candidate_report_from_training_result,
             build_repeat_search_reuse_diagnostics,
             build_repeat_search_signature,
+            build_repeat_selection_reuse_overrides_from_candidate_reports,
             build_skipped_training_repeat_result_entry,
-            merge_best_repeat_candidate_reports,
             normalize_repeat_selection_mode,
             primary_policy_raw_repeat_preliminary_passed,
         )
@@ -204,7 +218,7 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
             repeat_group_id=f"{task.task_id}:{trader_type}:{schedule_mode}",
         )
         repeat_results: JsonRows = []
-        best_repeat_candidate_reports: dict[str, JsonDict] = {}
+        repeat_selection_reports: dict[str, JsonDict] = {}
         primary_result: JsonDict | None = None
         failed_repeat: JsonDict | None = None
 
@@ -229,16 +243,10 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
                 continue
             repeat_overrides: dict[str, JsonDict] = {}
             if repeat_index > 1:
-                repeat_overrides = build_continue_overrides_from_candidate_reports(
-                    trader_reports=best_repeat_candidate_reports,
+                repeat_overrides = build_repeat_selection_reuse_overrides_from_candidate_reports(
+                    trader_reports=repeat_selection_reports,
                     repeat_selection_mode=str(repeat_item.get("repeat_selection_mode") or ""),
                 )
-                # Formal repeats confirm the same challenger recipe with another seed. They may
-                # reuse the first repeat's fixed selection artifact, but never its model weights.
-                for override in repeat_overrides.values():
-                    override.pop("force_continue_artifact_id", None)
-                    override.pop("force_continue_manifest_path", None)
-                    override.pop("force_continue_source", None)
                 repeat_meta.update(dict(repeat_overrides.get(str(trader_type)) or {}))
                 if normalize_repeat_selection_mode(repeat_item.get("repeat_selection_mode")) == "same_pool":
                     reuse_meta = repeat_overrides.get(str(trader_type)) or {}
@@ -286,16 +294,13 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
                 extra_metadata=repeat_meta,
                 market_env_judge=getattr(self, "market_env_judge", None),
             )
-            best_repeat_candidate_reports = merge_best_repeat_candidate_reports(
-                current_best=best_repeat_candidate_reports,
-                candidate_reports={
-                    str(trader_type): build_repeat_candidate_report_from_training_result(
-                        trader_type=str(trader_type),
-                        result=res,
-                        continue_source_label="formal_repeat_previous_result",
-                    )
-                },
-                best_source_label="formal_repeat_best_so_far",
+            repeat_selection_reports.setdefault(
+                str(trader_type),
+                build_repeat_candidate_report_from_training_result(
+                    trader_type=str(trader_type),
+                    result=res,
+                    continue_source_label="formal_repeat_selection_source",
+                ),
             )
             repeat_record: JsonDict = {
                 "repeat_index": int(repeat_index),
@@ -379,6 +384,54 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
         return False
 
 
+def _execute_rl_training_task(
+    self: _TrainingFailureHost, task: DataUpdateTask, trace_id: str
+) -> bool:
+    """执行单席 RL 叶子任务，并复用批量 runner 的跨进程席位锁。
+
+    调度器的 `RL_TRAINING` 任务和批量 CLI 最终都进入同一个 RL runtime；
+    这里的锁只负责运行期互斥，不改变训练、评估、registry 或正式交易语义。
+    """
+    trader_type = str(task.metadata.get("trader_type") or "stable").strip().lower()
+    if trader_type not in _FORMAL_RL_TRADER_TYPES:
+        message = f"unsupported_formal_trader_type:{trader_type or 'empty'}"
+        task.metadata["rl_training_handling"] = {
+            "ok": False,
+            "decision": "blocked",
+            "reason": "unsupported_formal_trader_type",
+            "trader_type": trader_type,
+            "facts_only": True,
+        }
+        task.error_message = message
+        logger.error("[%s] 拒绝未知正式 RL 席位: %s", trace_id, message)
+        return False
+    lock_path = _build_scheduler_rl_trader_lock_path(trader_type=trader_type)
+    lock = try_acquire_process_lock(path=str(lock_path)) if lock_path is not None else None
+    if lock_path is not None and lock is None:
+        task.metadata["rl_training_handling"] = {
+            "ok": True,
+            "decision": "skipped_duplicate_active_owner",
+            "trader_type": trader_type,
+            "lock_path": str(lock_path),
+            "facts_only": True,
+        }
+        logger.warning(
+            "[%s] 跳过重复 RL 叶子任务：席位已由另一训练入口持有 [trader_type=%s, lock=%s]",
+            trace_id,
+            trader_type,
+            lock_path,
+        )
+        return True
+    try:
+        return _execute_rl_training_task_unlocked(self, task, trace_id)
+    finally:
+        if lock is not None:
+            try:
+                lock.release()
+            except (OSError, RuntimeError):
+                logger.warning("[%s] RL 训练席位锁释放失败: %s", trace_id, lock_path, exc_info=True)
+
+
 def _execute_training_schedule_runner_task(
     self: object, task: DataUpdateTask, trace_id: str
 ) -> bool:
@@ -386,6 +439,8 @@ def _execute_training_schedule_runner_task(
     try:
         from zservices.sector.sector_feature_provider import load_sector_env_calibration_snapshot
 
+        task.metadata.setdefault("training_chain_owner", "canonical_batch_cli")
+        task.metadata.setdefault("training_chain_source", "scheduler_training_schedule_runner")
         training_release_lane = str(task.metadata.get("training_release_lane") or "").strip().lower()
         schedule_variant = str(task.metadata.get("schedule_variant") or "").strip().lower()
         if (

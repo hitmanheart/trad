@@ -750,6 +750,7 @@ class StockSelector:
                 as_of_date=str(self._as_of_date),
                 payload=payload,
                 trader_type=str(trader_type),
+                market_reference_symbols=[str(symbol) for symbol in self.stock_pool],
                 runtime_adapters=cast(LGBMRankerRuntimeAdapters | None, self.lgbm_ranker_runtime_adapters),
             )
             self._pending_diagnostics = dict(diag or {})

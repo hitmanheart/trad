@@ -1103,6 +1103,20 @@ def main() -> int:
         promotion = _as_dict(result_node.get("promotion_decision"))
         compare_summary = _as_dict(promotion.get("challenger_compare_summary"))
         meta = _load_result_manifest_metadata(result_node)
+        eval_semantics = _as_dict(
+            _safe_get(result_node, "metrics", "eval", "evaluation_semantics")
+        )
+        if not eval_semantics:
+            eval_semantics = _as_dict(meta.get("post_training_eval_semantics"))
+        if eval_semantics:
+            print(
+                f"eval_semantics.{tt} "
+                f"mode={str(eval_semantics.get('evaluation_mode') or '-')} "
+                f"authority={str(eval_semantics.get('authority') or '-')} "
+                f"in_sample={str(bool(eval_semantics.get('in_sample_task_aligned'))).lower()} "
+                f"is_oos={str(bool(eval_semantics.get('is_oos'))).lower()} "
+                f"promotion_eligible={str(bool(eval_semantics.get('promotion_eligible'))).lower()}"
+            )
         model_fixed20 = _fmt_float(compare_summary.get("approx_window_profitability_after_fee_20d"), 6)
         model_fixed20_window = (
             f"{_fmt_int(compare_summary.get('approx_window_profitability_after_fee_20d_window_min_days') or 18)}-"

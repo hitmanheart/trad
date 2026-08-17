@@ -25,6 +25,25 @@ def _write_selector_model_bundle(tmp_path: Path, container_model_path: str, feat
         pickle.dump({"feature_cols": list(feature_cols)}, f)
 
 
+def _write_adjusted_selector_model_bundle(tmp_path: Path, container_model_path: str, feature_cols: list[str]) -> None:
+    host_path = tmp_path / str(container_model_path).removeprefix("/app/")
+    host_path.parent.mkdir(parents=True, exist_ok=True)
+    with host_path.open("wb") as f:
+        pickle.dump(
+            {
+                "feature_cols": list(feature_cols),
+                "price_adjustment_semantics": "raw_ohlc_times_same_day_adj_factor_v1",
+                "training_parameter_snapshot": {
+                    "price_adjustment_semantics": "raw_ohlc_times_same_day_adj_factor_v1",
+                },
+                "price_input_identity": {
+                    "identity_scope": "daily_snapshot_range_count_metadata_sha256_v1",
+                },
+            },
+            f,
+        )
+
+
 def test_bootstrap_default_declares_current_6m_formal_profile(tmp_path: Path) -> None:
     from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
 
@@ -35,6 +54,102 @@ def test_bootstrap_default_declares_current_6m_formal_profile(tmp_path: Path) ->
     metadata = _as_dict(current.get("metadata"))
     assert metadata.get("training_profile_id") == "stock_selection_lgbm_profile_6m_td42_msw_soft_v2"
     assert metadata.get("note") == "bootstrap_default_formal_lgbm_6m"
+
+
+def test_adjusted_candidate_adopt_requires_and_preserves_price_identity(tmp_path: Path) -> None:
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    model_path = "/app/models/stock_selection_lgbm_ranker/stable__adjusted_candidate.pkl"
+    _write_adjusted_selector_model_bundle(tmp_path, model_path, ["feat_shared"])
+    reg = StockSelectorConfigRegistry(base_dir=str(tmp_path))
+    reg.ensure_bootstrap_defaults(env_tag="global")
+
+    manifest = {
+        "as_of_date": "2026-08-16",
+        "job_id": "adjusted_candidate",
+        "version_id": "adjusted_candidate_v1",
+        "feature_set_version": "stock_selection_features_v12_adjusted_price_dual_view_candidate",
+        "label_family_version": "label_v7_adjusted_price_dual_view_v1",
+        "price_adjustment_semantics": "raw_ohlc_times_same_day_adj_factor_v1",
+        "price_input_identity": {"identity_scope": "daily_snapshot_filename_size_mtime_ns"},
+        "models": [
+            {
+                "trader_type": "stable",
+                "success": True,
+                "model_path": model_path,
+                "label_version": "adjusted_label_v1",
+                "effective_feature_cols": ["feat_shared"],
+                "price_input_identity": {
+                    "identity_scope": "daily_snapshot_range_count_metadata_sha256_v1",
+                },
+            }
+        ],
+    }
+    current = reg.adopt_lgbm_ranker_manifest(
+        env_tag="global",
+        manifest=manifest,
+        manifest_path="runtime_data/stock_selection_lgbm_ranker/adjusted_candidate.json",
+        target_trader_types=["stable"],
+    )
+    config = _as_dict(current.get("config"))
+    metadata = _as_dict(current.get("metadata"))
+    assert config.get("lgbm_ranker_feature_set_version") == "mixed_by_trader"
+    assert config.get("lgbm_ranker_price_adjustment_semantics") == "mixed_by_trader"
+    feature_versions = _as_dict(metadata.get("feature_set_version_by_trader"))
+    price_semantics = _as_dict(metadata.get("price_adjustment_semantics_by_trader"))
+    price_identities = _as_dict(metadata.get("price_input_identity_by_trader"))
+    assert feature_versions["stable"] == "stock_selection_features_v12_adjusted_price_dual_view_candidate"
+    assert feature_versions["trend"] == "stock_selection_features_v11_1_energy_profile_trader_specific"
+    assert price_semantics["stable"] == "raw_ohlc_times_same_day_adj_factor_v1"
+    assert price_semantics["trend"] == "raw_ohlcv_v1"
+    assert _as_dict(price_identities["stable"])["identity_scope"] == (
+        "daily_snapshot_range_count_metadata_sha256_v1"
+    )
+    assert _as_dict(metadata.get("price_input_identity"))["status"] == "mixed_by_trader"
+
+    with pytest.raises(ValueError, match="adjusted_price_manifest_missing_price_adjustment_semantics"):
+        reg.adopt_lgbm_ranker_manifest(
+            env_tag="global",
+            manifest={**manifest, "price_adjustment_semantics": "raw_ohlcv_v1"},
+            manifest_path="runtime_data/stock_selection_lgbm_ranker/adjusted_candidate_bad.json",
+            target_trader_types=["stable"],
+        )
+
+
+def test_adjusted_candidate_adopt_rejects_manifest_artifact_identity_mismatch(tmp_path: Path) -> None:
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    model_path = "/app/models/stock_selection_lgbm_ranker/stable__adjusted_identity_mismatch.pkl"
+    _write_adjusted_selector_model_bundle(tmp_path, model_path, ["feat_shared"])
+    reg = StockSelectorConfigRegistry(base_dir=str(tmp_path))
+    reg.ensure_bootstrap_defaults(env_tag="global")
+
+    with pytest.raises(
+        ValueError,
+        match="adjusted_price_manifest_model_price_input_identity_mismatch:stable",
+    ):
+        reg.adopt_lgbm_ranker_manifest(
+            env_tag="global",
+            manifest={
+                "as_of_date": "2026-08-16",
+                "job_id": "adjusted_identity_mismatch",
+                "feature_set_version": "stock_selection_features_v12_adjusted_price_dual_view_candidate",
+                "price_adjustment_semantics": "raw_ohlc_times_same_day_adj_factor_v1",
+                "price_input_identity": {"identity_scope": "daily_snapshot_filename_size_mtime_ns"},
+                "models": [
+                    {
+                        "trader_type": "stable",
+                        "success": True,
+                        "model_path": model_path,
+                        "price_input_identity": {
+                            "identity_scope": "different_source_window",
+                        },
+                    }
+                ],
+            },
+            manifest_path="runtime_data/stock_selection_lgbm_ranker/adjusted_identity_mismatch.json",
+            target_trader_types=["stable"],
+        )
 
 
 def test_adopt_lgbm_manifest_pins_per_trader_model_paths(tmp_path: Path) -> None:
@@ -328,6 +443,12 @@ def test_targeted_lgbm_manifest_adopt_preserves_other_trader_models(tmp_path: Pa
     assert matrix["opportunistic"]["training_profile_id"] == "profile_new"
     assert manifest_by_trader["stable"] == "runtime_data/old_prod_manifest.json"
     assert manifest_by_trader["opportunistic"] == "runtime_data/opportunistic_candidate_manifest.json"
+    feature_versions = _as_dict(metadata.get("feature_set_version_by_trader"))
+    assert metadata["feature_set_version"] == "mixed_by_trader"
+    assert feature_versions["stable"] == "features_old"
+    assert feature_versions["opportunistic"] == "features_new"
+    assert matrix["stable"]["feature_set_version"] == "features_old"
+    assert matrix["opportunistic"]["feature_set_version"] == "features_new"
     effective = _as_dict(metadata.get("effective_feature_cols_by_trader"))
     assert effective["stable"] == ["feat_stable_old"]
     assert effective["trend"] == ["feat_trend_old"]

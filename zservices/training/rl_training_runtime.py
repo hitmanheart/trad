@@ -60,6 +60,7 @@ from share.contracts.model_version_contracts import (
     POLICY_RAW_EQUAL_SEAT_PER_SEAT_CAPITAL,
     RL_RETIRED_NONCAUSAL_REWARD_PACK_IDS,
     RL_REWARD_MODE_FORMAL,
+    STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
     get_formal_rl_observation_schema_version,
 )
 from share.utils.runtime_parse_utils import normalize_trader_type, read_json_dict
@@ -373,6 +374,7 @@ def _finalize_completed_training_run(
     stage2_steps: int,
     eval_episodes: int,
     quality_passed: bool,
+    diagnostic_exceptions: tuple[type[BaseException], ...] = RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
 ) -> JsonDict:
     def resolve_training_finish_timing(
         *,
@@ -419,6 +421,7 @@ def _finalize_completed_training_run(
         build_training_progress_finish_payload_fn=_build_training_progress_finish_payload,
         build_completed_training_result_payload_fn=_build_completed_training_result_payload,
         build_completed_training_history_entry_fn=_build_completed_training_history_entry,
+        diagnostic_exceptions=diagnostic_exceptions,
     )
 
 
@@ -444,6 +447,9 @@ def _finalize_failed_training_run(
     write_progress: Callable[..., None],
     stage1_steps: int,
     stage2_steps: int,
+    artifact_id: str,
+    update_artifact_metadata_fn: Callable[..., None] | None,
+    diagnostic_exceptions: tuple[type[BaseException], ...],
 ) -> JsonDict:
     def resolve_training_finish_timing(
         *,
@@ -477,6 +483,8 @@ def _finalize_failed_training_run(
         write_progress=write_progress,
         stage1_steps=stage1_steps,
         stage2_steps=stage2_steps,
+        artifact_id=str(artifact_id),
+        update_artifact_metadata_fn=update_artifact_metadata_fn,
         apply_failed_manifest_state_fn=_finalization_apply_failed_manifest_state,
         write_manifest_fn=_finalization_write_training_run_manifest,
         build_failed_history_entry_from_context_fn=_finalization_build_failed_history_entry_from_finalize_context,
@@ -488,6 +496,7 @@ def _finalize_failed_training_run(
         build_failed_training_result_payload_fn=_build_failed_training_result_payload,
         build_failed_training_history_entry_fn=_build_failed_training_history_entry,
         utc_now_iso_fn=_utc_now_iso,
+        diagnostic_exceptions=diagnostic_exceptions,
     )
 
 
@@ -1047,6 +1056,11 @@ def run_scheduled_trader_rl_training_job(
     extra_metadata: Mapping[str, object] | None = None,
     market_env_judge: object | None = None,
 ) -> JsonDict:
+    normalized_trader_type = normalize_trader_type(trader_type, default="")
+    formal_trader_types = {str(item).strip().lower() for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES}
+    if normalized_trader_type not in formal_trader_types:
+        raise ValueError(f"unsupported_formal_trader_type:{normalized_trader_type or 'empty'}")
+
     meta = dict(extra_metadata or {})
     if str(as_of_date or "").strip():
         meta["as_of_date"] = str(as_of_date).strip()
@@ -1344,7 +1358,11 @@ def run_scheduled_trader_rl_training_job(
     meta["active_symbol_permutation_policy_effective"] = active_symbol_permutation_policy_eff
     meta["active_symbol_permutation_identity"] = {
         "policy": active_symbol_permutation_policy_eff,
-        "scope": ("stage2_training_environment_only" if active_symbol_permutation_policy_eff == "selector_daily_held_first_v1" else "training_environment_only"),
+        "scope": (
+            "stage2_training_and_task_aligned_post_eval_only"
+            if active_symbol_permutation_policy_eff == "selector_daily_held_first_v1"
+            else "training_environment_only"
+        ),
         "serving_behavior_changed": False,
     }
     episode_start_policy_requested = str(
@@ -2038,6 +2056,9 @@ def run_scheduled_trader_rl_training_job(
     history_path = runtime_dir / "training_history.json"
     env1: object | None = None
     env2: object | None = None
+    store: ModelArtifactStore | None = None
+    artifact_id = ""
+    final_artifact_metadata: JsonDict = {}
 
     try:
         algo_cls, algo_cfg = _select_algo(tt, meta=meta)
@@ -2308,7 +2329,6 @@ def run_scheduled_trader_rl_training_job(
         stage2_actual_steps = int(training_flow_result["stage2_actual_steps"])
         stage1_budget_steps = int(training_flow_result["stage1_budget_steps"])
         stage2_budget_steps = int(training_flow_result["stage2_budget_steps"])
-
         eval_flow_result = _helper_run_post_training_eval_flow_from_runtime_context(runtime_context={**globals(), **locals()})
         meta = dict(eval_flow_result["meta"])
         manifest.metadata = dict(meta)
@@ -2324,6 +2344,7 @@ def run_scheduled_trader_rl_training_job(
         promotion_decision = dict(eval_flow_result["promotion_decision"])
         bootstrap_incumbent_decision = dict(eval_flow_result["bootstrap_incumbent_decision"])
         artifact_id = str(eval_flow_result["artifact_id"])
+        final_artifact_metadata = dict(eval_flow_result["final_artifact_metadata"])
         learning_fields_shadow_path = Path(eval_flow_result["learning_fields_shadow_path"])
         learning_fields_shadow_summary = dict(eval_flow_result["learning_fields_shadow_summary"])
         manifest.stages = dict(eval_flow_result["completed_manifest_stages"])

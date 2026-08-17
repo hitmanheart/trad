@@ -125,8 +125,9 @@
     - 服务：`zservices/trading/production_aligned_replay_service.py`
     - CLI：`tools/run_production_aligned_replay.py`
     - 研究 fair25d 的资金条件：当用途是 RL/Trader 模型能力 compare，CLI/request 必须显式传 `evaluation_seat_allocation_mode=equal_seat`。它固定隔离 20 万账户四席各自拥有独立 5 万元权益、90% 席位敞口上限，并同时约束 Team Signals 与 seat budget；生产正式计划当前也固定等权，但按真实账户净值和共享现金计算预算。不得将同 universe `equal_weight` 股票组合基线与该字段混读。
+    - `default` 是团队正式计划目标，不是可按单席 5 万元解释的 named trader。`trader_types` 含 `default` 时，回放必须使用 `evaluation_seat_allocation_mode=production`；与研究 `equal_seat` 组合会被 fail-closed。production 回放中的现金不足、部分成交或有效 25d 证据不足仍是真实下游兑现事实，不能通过切换为 equal-seat 或放宽门禁消除。
     - 原因：模型 compare 的目标是消除“资金多所以收益多”的噪音；研究账户不读取生产资产，也不允许席位间借款或转移盈亏。生产与研究即使都等权，账户、产物和消费者仍严格隔离。
-    - 若要定位同源连续账户中入场、持有、减仓与风险退出的贡献，可在非 `official` 研究通道显式传 `--trajectory-output-dir <isolated_dir>`。它只写隔离轨迹；official 通道会拒绝，不能覆盖正式账户或用作晋级证据。
+    - 历史 `weekly_buy_day_throttle_v1` 已按研究结论退出 CLI 和 replay 服务，不得复用旧参数或旧报告启动新实验。当前 CLI 不提供 research flag 入口，服务收到非空 `research_experiment_flags` 会 fail-closed。若要定位同源连续账户中入场、持有、减仓与风险退出的贡献，可在非 `official` 研究通道显式传 `--trajectory-output-dir <isolated_dir>`；它只写隔离轨迹，official 通道会拒绝，不能覆盖正式账户或用作晋级证据。
   - 适用场景：
     - 指定历史区间，按生产交易日历检查计划覆盖；
     - 必要时先用正式计划主链补齐缺失计划；
@@ -284,7 +285,7 @@
     - 文件：`runtime_data/tmp/rl_training_homogeneity_last.json`
     - 参考治理入口：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
     - 回答什么：不同 trader 的候选前排、动作分布、风险响应是否越来越像。
-    - 人话：如果大家越练越像，就谈不上风格互补，也很难从不同来源赚钱。
+    - 人话：正式同窗证据中如果大家越练越像，就谈不上风格互补；但 smoke 可能只是在共同 holdout 上跑一条轨迹，必须先按 `insufficient_sample` 读，不能把该结果当模型塌缩或独立赚钱腿证据。
   - **第 5 看：候选风格适配影子证据**
     - 文件：`runtime_data/tmp/style_fit_shadow_report_last.json`
     - 命令：`docker compose exec -T scheduler_iofast sh -lc "python tools/diagnostics/build_style_fit_shadow_report.py"`
@@ -437,6 +438,8 @@
 - 第 2.5 层：选股质量证据层（ICIR）
   - 作用：
     - 回答"候选股排序本身有没有真实信息含量""当前问题更像上游选股弱，还是下游执行弱"
+    - real-lane 的候选历史与冻结 TopK 后验统一使用测量日同日 `adj_factor` 调整后的 OHLC；因子日快照或标的因子缺失时排除样本，不使用前值或 raw 价格兜底。weekly/regime 只聚合显式新复权身份且覆盖完整的快照，旧 real/replay 质量证据仅作历史审计。
+    - LGBM 训练/serving 双视图修复必须作为一个显式 recipe-delta candidate 运行同源四折 OOS。运行前先检查 `adj_factor` 对所有 warmup/train/val/test/label-maturity 交易日的 exact coverage；任一整日或单票缺口都先返回 `data_not_ready`，不得通过删日、缩短既定折叠、前填或 raw fallback 绕过。OOS receipt 必须同时列出 candidate/incumbent 的 `price_adjustment_semantics`、feature/label 身份和输入 fingerprint，缺字段即不可部署。
   - 代表入口：
     - `runtime_data/stock_selection_quality_last.json`
     - `runtime_data/stock_selection_quality_history/*.json`
@@ -772,7 +775,7 @@
   - `D轨` 正式化前复核旧读板：实现已删除；`runtime_data/research/distribution_d_track/*` 仅允许历史追溯。
 - 口径边界：
   - 必须带 `quality_gate` 元数据；不通过也要留痕（训练记录不能丢）
-  - 当前正式冠军选择口径：优先读 `trader_rl_incumbent_registry.json`，缺失时才允许从历史 artifact 兜底挑兼容冠军；不再按"最新模型"理解正式加载口径
+  - 当前正式冠军选择口径：优先读 `trader_rl_incumbent_registry.json`，缺失时才允许从历史 artifact 兜底挑兼容冠军；新 artifact 必须是 `metadata_state=final`、completed manifest 且 artifact identity 一致。契约上线前的 legacy artifact 若未写入非 final 状态，也必须同时满足 completed manifest 与 identity 一致才可兼容恢复；`failed_run_ineligible` 等显式非 final 状态永不进入 fallback。不再按"最新模型"理解正式加载口径
   - `distribution_r_track_isolated_training_spec_review_last.json` 只作为历史追溯；当前没有 R轨训练规格生成入口，不得读成训练已启动、candidate manifest 已写、runtime profile 已注册或正式 observation 已切换
   - 旧 `tools/run_distribution_r_track_isolated_training.py` 已删除；未来若要重开 R轨 隔离训练，必须重新立题、重新定义隔离写路径、验证指标和 rollback，不得恢复旧 runner 作为当前入口
   - `distribution_r_track_isolated_training_result_readout_last.json` 只作为历史追溯；不得读成当前 training_post_eval 提示、正式 RL promotion、serving cutover 或正式 observation adopt

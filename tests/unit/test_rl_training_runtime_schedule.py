@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from zservices.training.rl_training_runtime_schedule import (
     build_continue_overrides_from_candidate_reports,
     build_repeat_candidate_report_from_training_result,
@@ -59,6 +61,17 @@ def test_single_formal_repeat_cannot_write_incumbent_registry() -> None:
     metadata = _require_object(plan[0]["extra_metadata"])
     assert metadata["registry_write_enabled"] is False
     assert metadata["registry_write_disabled_reason"] == "formal_requires_cross_seed_confirmation"
+
+
+def test_formal_repeat_plan_rejects_third_seed() -> None:
+    with pytest.raises(ValueError, match="formal_repeat_runs_must_be_one_or_two"):
+        build_training_repeat_plan(
+            trader_type="trend",
+            mode="formal",
+            base_seed=7,
+            metadata={"formal_repeat_runs": 3},
+            repeat_group_id="batch:trend:formal",
+        )
 
 
 def test_diagnostic_formal_repeat_plan_never_enables_registry_write() -> None:

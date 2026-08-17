@@ -18,10 +18,14 @@ from functools import cache
 from pathlib import Path
 
 from share.contracts.model_version_contracts import (
+    STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION,
     STOCK_SELECTION_LGBM_DESIGN_VERSION,
+    STOCK_SELECTION_LGBM_FEATURE_SET_VERSION,
     STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
     STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
     STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
+    STOCK_SELECTION_PRICE_ADJUSTMENT_EXACT_ADJ_FACTOR,
+    STOCK_SELECTION_PRICE_ADJUSTMENT_RAW,
     STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
 )
 
@@ -43,6 +47,7 @@ _SELECTOR_EXPLANATION_METADATA_KEYS = (
     "effective_feature_cols_by_trader",
 )
 JsonDict = dict[str, object]
+_MIXED_BY_TRADER = "mixed_by_trader"
 
 
 def _is_valid_style_fit_shadow_status(status: str | None) -> bool:
@@ -285,6 +290,9 @@ def _build_selector_model_matrix_metadata(
     label_version_by_trader: Mapping[str, object],
     training_profile_id: str,
     feature_set_version: str,
+    feature_set_version_by_trader: Mapping[str, object] | None = None,
+    price_adjustment_semantics: str = "",
+    price_adjustment_semantics_by_trader: Mapping[str, object] | None = None,
     label_family_version: str,
     training_profile_id_by_trader: Mapping[str, object] | None = None,
     train_window_months_by_trader: Mapping[str, object] | None = None,
@@ -298,6 +306,7 @@ def _build_selector_model_matrix_metadata(
         "feature_scope_id": STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
         "training_profile_id": str(training_profile_id or ""),
         "feature_set_version": str(feature_set_version or ""),
+        "price_adjustment_semantics": str(price_adjustment_semantics or ""),
         "label_family_version": str(label_family_version or ""),
     }
     selector_model_matrix_by_trader: dict[str, JsonDict] = {}
@@ -323,6 +332,16 @@ def _build_selector_model_matrix_metadata(
             "manifest_as_of_date": str(_as_dict(manifest_as_of_date_by_trader).get(trader_key) or ""),
             "feature_scope_id": scope_id,
             "feature_scope_signature": str(feature_scope_signature_by_trader.get(trader_key) or ""),
+            "feature_set_version": str(
+                _as_dict(feature_set_version_by_trader).get(trader_key)
+                or feature_set_version
+                or ""
+            ),
+            "price_adjustment_semantics": str(
+                _as_dict(price_adjustment_semantics_by_trader).get(trader_key)
+                or price_adjustment_semantics
+                or ""
+            ),
             "label_version": label_version,
             "inherits_shared_feature_scope": scope_id == STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
             "override_kinds": list(dict.fromkeys(override_kinds)),
@@ -347,22 +366,53 @@ def _resolve_per_trader_lineage(
     target_traders: set[str],
 ) -> JsonDict:
     parameter_snapshot = _as_dict(manifest.get("training_parameter_snapshot"))
+    candidate_price_input_identity_by_trader = _as_dict(
+        manifest.get("price_input_identity_by_trader")
+    )
     candidate_values = {
         "training_profile_id": str(manifest.get("training_profile_id") or ""),
         "train_window_months": parameter_snapshot.get("train_window_months", manifest.get("train_window_months")),
         "manifest_path": str(manifest_path or ""),
         "manifest_as_of_date": str(manifest.get("as_of_date") or ""),
+        "feature_set_version": str(
+            manifest.get("feature_set_version") or STOCK_SELECTION_LGBM_FEATURE_SET_VERSION
+        ),
+        "price_adjustment_semantics": str(
+            manifest.get("price_adjustment_semantics")
+            or parameter_snapshot.get("price_adjustment_semantics")
+            or STOCK_SELECTION_PRICE_ADJUSTMENT_RAW
+        ),
+        "price_input_identity": _as_dict(manifest.get("price_input_identity")),
+    }
+    fallback_values: JsonDict = {
+        "feature_set_version": STOCK_SELECTION_LGBM_FEATURE_SET_VERSION,
+        "price_adjustment_semantics": STOCK_SELECTION_PRICE_ADJUSTMENT_RAW,
+        "price_input_identity": {},
     }
     result: JsonDict = {}
     for field, candidate_value in candidate_values.items():
         current_by_trader = _as_dict(current_metadata.get(f"{field}_by_trader"))
-        fallback = current_metadata.get(field)
+        fallback = current_metadata.get(field, fallback_values.get(field))
         values: JsonDict = {}
         for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
             trader_key = str(trader_type)
-            values[trader_key] = candidate_value if not target_traders or trader_key in target_traders else current_by_trader.get(trader_key, fallback)
+            if not target_traders or trader_key in target_traders:
+                if field == "price_input_identity" and trader_key in candidate_price_input_identity_by_trader:
+                    values[trader_key] = candidate_price_input_identity_by_trader[trader_key]
+                else:
+                    values[trader_key] = candidate_value
+            else:
+                values[trader_key] = current_by_trader.get(trader_key, fallback)
         result[f"{field}_by_trader"] = values
     return result
+
+
+def _uniform_per_trader_lineage_value(values: Mapping[str, object]) -> object:
+    ordered = [values.get(str(trader_type)) for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES]
+    if not ordered:
+        return ""
+    first = ordered[0]
+    return first if all(value == first for value in ordered[1:]) else _MIXED_BY_TRADER
 
 
 def _discover_matching_supervised_shadow_metadata(
@@ -782,9 +832,24 @@ class StockSelectorConfigRegistry:
         current_config = _as_dict(current.get("config"))
         current_metadata = _as_dict(current.get("metadata"))
 
+        manifest_feature_set_version = str(manifest.get("feature_set_version") or "").strip()
+        training_parameter_snapshot = _as_dict(manifest.get("training_parameter_snapshot"))
+        manifest_price_semantics = str(
+            manifest.get("price_adjustment_semantics")
+            or training_parameter_snapshot.get("price_adjustment_semantics")
+            or "raw_ohlcv_v1"
+        ).strip()
+        is_adjusted_candidate = manifest_feature_set_version == STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION
+        if is_adjusted_candidate and manifest_price_semantics != STOCK_SELECTION_PRICE_ADJUSTMENT_EXACT_ADJ_FACTOR:
+            raise ValueError("adjusted_price_manifest_missing_price_adjustment_semantics")
+        manifest_price_input_identity = _as_dict(manifest.get("price_input_identity"))
+        if is_adjusted_candidate and not str(manifest_price_input_identity.get("identity_scope") or "").strip():
+            raise ValueError("adjusted_price_manifest_missing_price_input_identity")
+
         adopted_paths: dict[str, str] = {}
         label_version_by_trader: dict[str, str] = {}
         market_env_model_version_ids: dict[str, str] = {}
+        price_input_identity_by_trader: dict[str, JsonDict] = {}
         for item in raw_models:
             if not isinstance(item, dict):
                 continue
@@ -805,6 +870,39 @@ class StockSelectorConfigRegistry:
                 raise ValueError(f"manifest_model_missing_market_env_binding:{trader_type}")
             if market_env_model_version_id:
                 market_env_model_version_ids[trader_type] = market_env_model_version_id
+            if is_adjusted_candidate:
+                item_semantics = str(item.get("price_adjustment_semantics") or manifest_price_semantics).strip()
+                if item_semantics != STOCK_SELECTION_PRICE_ADJUSTMENT_EXACT_ADJ_FACTOR:
+                    raise ValueError(f"adjusted_price_manifest_model_semantics_mismatch:{trader_type}")
+                artifact_path = _resolve_path_from_base(base_dir=self.base_dir, raw=model_path)
+                if artifact_path is None or not artifact_path.exists() or not artifact_path.is_file():
+                    raise ValueError(f"adjusted_price_manifest_model_artifact_missing:{trader_type}")
+                try:
+                    artifact_payload = pickle.loads(artifact_path.read_bytes())
+                except (OSError, EOFError, pickle.UnpicklingError, ValueError, TypeError) as exc:
+                    raise ValueError(f"adjusted_price_manifest_model_artifact_unreadable:{trader_type}") from exc
+                if not isinstance(artifact_payload, dict):
+                    raise ValueError(f"adjusted_price_manifest_model_artifact_invalid:{trader_type}")
+                artifact_semantics = str(
+                    artifact_payload.get("price_adjustment_semantics")
+                    or _as_dict(artifact_payload.get("training_parameter_snapshot")).get("price_adjustment_semantics")
+                    or ""
+                ).strip()
+                if artifact_semantics != STOCK_SELECTION_PRICE_ADJUSTMENT_EXACT_ADJ_FACTOR:
+                    raise ValueError(f"adjusted_price_manifest_model_artifact_semantics_mismatch:{trader_type}")
+                artifact_price_input_identity = _as_dict(artifact_payload.get("price_input_identity"))
+                if not str(artifact_price_input_identity.get("identity_scope") or "").strip():
+                    raise ValueError(f"adjusted_price_manifest_model_artifact_price_input_identity_missing:{trader_type}")
+                item_price_input_identity = _as_dict(item.get("price_input_identity"))
+                if not str(item_price_input_identity.get("identity_scope") or "").strip():
+                    raise ValueError(f"adjusted_price_manifest_model_price_input_identity_missing:{trader_type}")
+                if item_price_input_identity != artifact_price_input_identity:
+                    raise ValueError(f"adjusted_price_manifest_model_price_input_identity_mismatch:{trader_type}")
+                price_input_identity_by_trader[trader_type] = dict(item_price_input_identity)
+            else:
+                item_price_input_identity = _as_dict(item.get("price_input_identity"))
+                if item_price_input_identity:
+                    price_input_identity_by_trader[trader_type] = dict(item_price_input_identity)
 
         candidate_adopted_paths = dict(adopted_paths)
         if not candidate_adopted_paths:
@@ -830,6 +928,11 @@ class StockSelectorConfigRegistry:
                 current_market_env_id = str(current_market_env_ids.get(trader_key) or "").strip()
                 if current_market_env_id:
                     market_env_model_version_ids[trader_key] = current_market_env_id
+                current_price_identity = _as_dict(
+                    _as_dict(current_metadata.get("price_input_identity_by_trader")).get(trader_key)
+                )
+                if current_price_identity:
+                    price_input_identity_by_trader[trader_key] = current_price_identity
 
         raw_feature_scope_by_trader = manifest.get("feature_scope_by_trader")
         feature_scope_by_trader: dict[str, str] = {}
@@ -878,12 +981,49 @@ class StockSelectorConfigRegistry:
             "lgbm_ranker_enabled": True,
             "lgbm_ranker_model_paths": dict(adopted_paths),
             "lgbm_ranker_market_env_model_version_ids": dict(market_env_model_version_ids),
+            "lgbm_ranker_feature_set_version": manifest_feature_set_version,
+            "lgbm_ranker_price_adjustment_semantics": manifest_price_semantics,
         }
+        lineage_manifest = dict(manifest)
+        lineage_manifest["price_input_identity_by_trader"] = dict(price_input_identity_by_trader)
         per_trader_lineage = _resolve_per_trader_lineage(
             current_metadata=current_metadata,
-            manifest=manifest,
+            manifest=lineage_manifest,
             manifest_path=manifest_path,
             target_traders=target_traders,
+        )
+        feature_set_version_by_trader = _as_dict(
+            per_trader_lineage.get("feature_set_version_by_trader")
+        )
+        price_adjustment_semantics_by_trader = _as_dict(
+            per_trader_lineage.get("price_adjustment_semantics_by_trader")
+        )
+        effective_price_input_identity_by_trader = _as_dict(
+            per_trader_lineage.get("price_input_identity_by_trader")
+        )
+        effective_feature_set_version = str(
+            _uniform_per_trader_lineage_value(feature_set_version_by_trader)
+        )
+        effective_price_adjustment_semantics = str(
+            _uniform_per_trader_lineage_value(price_adjustment_semantics_by_trader)
+        )
+        uniform_price_input_identity = _uniform_per_trader_lineage_value(
+            effective_price_input_identity_by_trader
+        )
+        effective_price_input_identity = (
+            dict(uniform_price_input_identity)
+            if isinstance(uniform_price_input_identity, dict)
+            else {"status": _MIXED_BY_TRADER}
+        )
+        config["lgbm_ranker_feature_set_version"] = effective_feature_set_version
+        config["lgbm_ranker_feature_set_version_by_trader"] = dict(
+            feature_set_version_by_trader
+        )
+        config["lgbm_ranker_price_adjustment_semantics"] = (
+            effective_price_adjustment_semantics
+        )
+        config["lgbm_ranker_price_adjustment_semantics_by_trader"] = dict(
+            price_adjustment_semantics_by_trader
         )
         selector_matrix_metadata = _build_selector_model_matrix_metadata(
             model_paths_by_trader=adopted_paths,
@@ -891,7 +1031,10 @@ class StockSelectorConfigRegistry:
             feature_scope_signature_by_trader=feature_scope_signature_by_trader,
             label_version_by_trader=label_version_by_trader,
             training_profile_id=str(manifest.get("training_profile_id") or ""),
-            feature_set_version=str(manifest.get("feature_set_version") or ""),
+            feature_set_version=effective_feature_set_version,
+            feature_set_version_by_trader=feature_set_version_by_trader,
+            price_adjustment_semantics=effective_price_adjustment_semantics,
+            price_adjustment_semantics_by_trader=price_adjustment_semantics_by_trader,
             label_family_version=str(manifest.get("label_family_version") or ""),
             training_profile_id_by_trader=_as_dict(per_trader_lineage.get("training_profile_id_by_trader")),
             train_window_months_by_trader=_as_dict(per_trader_lineage.get("train_window_months_by_trader")),
@@ -917,7 +1060,15 @@ class StockSelectorConfigRegistry:
             "manifest_as_of_date": str(manifest.get("as_of_date") or ""),
             "manifest_timestamp": str(manifest.get("timestamp") or manifest.get("generated_at") or ""),
             "design_version": str(manifest.get("design_version") or ""),
-            "feature_set_version": str(manifest.get("feature_set_version") or ""),
+            "feature_set_version": effective_feature_set_version,
+            "feature_set_version_by_trader": dict(feature_set_version_by_trader),
+            "price_adjustment_semantics": effective_price_adjustment_semantics,
+            "price_adjustment_semantics_by_trader": dict(
+                price_adjustment_semantics_by_trader
+            ),
+            "price_input_identity": effective_price_input_identity,
+            "price_input_identity_by_trader": dict(effective_price_input_identity_by_trader),
+            "price_adjustment_coverage_by_trader": _as_dict(manifest.get("price_adjustment_coverage_by_trader")),
             "label_family_version": str(manifest.get("label_family_version") or ""),
             "training_profile_id": str(manifest.get("training_profile_id") or ""),
             "training_profile_id_by_trader": _as_dict(per_trader_lineage.get("training_profile_id_by_trader")),

@@ -48,7 +48,7 @@
   - 不允许拿新模型的近期表现去对比 incumbent 的历史表现。
   - 历史冠军自己的旧窗口成绩，不得当作未来每一轮研究的永久基线。
   - 当前 challenger 是否更强，默认必须回到当前近期同窗、同语义的 paired policy RAW fairness compare 重新判断。
-  - 若生产计划不足而使用研究链补证，必须在同一隔离 20 万账户、同一最近连续 25d、同一 selection 日期语义下，成对重建 incumbent 与 challenger 计划；模型能力 compare 固定 `evaluation_seat_allocation_mode=equal_seat`，即四个 seat 各占全账户 25%（每席 5 万元），消除资金倾斜噪音。研究链只替代公平证据来源，不替代正式 model gate、registry write gate 与冠军登记留痕。
+  - 若生产计划不足而使用研究链补证，必须在同一隔离 20 万账户、同一最近连续 25d、同一 selection 日期语义下，成对重建 incumbent 与 challenger 计划；模型能力 compare 固定 `evaluation_seat_allocation_mode=equal_seat`，即四个 seat 各占全账户 25%（每席 5 万元），消除资金倾斜噪音。sidecar 的 `trader_types` 只包含 `stable / trend / opportunistic / explorer`；团队组合 `default` 不属于独立席位，禁止混入 equal-seat RAW 请求。研究链只替代公平证据来源，不替代正式 model gate、registry write gate 与冠军登记留痕。
   - `equal_seat` 只是一致的 trader 资金条件，不是股票 `equal_weight` 基线。研究固定 20 万初始资本、四席各自独立 5 万元权益且盈亏不跨席；生产当前也固定四席等权，但按真实账户净值和共享现金计算预算。fair25d 结果不得反向参与本窗口资金分配，也不驱动当前生产资金。
   - 研究 fallback 的账户与派生产物必须留在 run / research 专属目录；不得用正式 `runtime_data/accounting` 充当研究账户，也不得刷新正式 latest。现任冠军的普通 current-incumbents fair25d 只能回答“冠军当前多强”，不能单边证明 challenger 可晋级。
   - paired policy RAW sidecar 除汇总指标外，必须为 challenger 与 incumbent 分别保留同一 replay 产生的轨迹引用：逐日组合净值、成交、订单和费用事实。轨迹只用于模型能力归因，不改变 registry write gate 或正式交易行为。

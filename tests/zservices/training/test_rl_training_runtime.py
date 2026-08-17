@@ -72,6 +72,15 @@ from zservices.training.rl_training_runtime_promotion import (
 from zservices.training.rl_training_runtime_training_flow_helpers import _resolve_training_policy_config_snapshot
 
 
+def test_rl_training_runtime_rejects_unknown_formal_trader_type() -> None:
+    with pytest.raises(ValueError, match="unsupported_formal_trader_type:legacy_aggressive"):
+        run_scheduled_trader_rl_training_job(
+            trader_type="legacy_aggressive",
+            window_days=90,
+            trigger_source="test",
+        )
+
+
 def test_rl_training_runtime_exports_normalize_action_ids_for_eval_runtime_context() -> None:
     import zservices.training.rl_training_runtime as runtime_mod
 

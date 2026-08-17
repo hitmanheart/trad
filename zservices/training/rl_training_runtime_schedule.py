@@ -57,6 +57,8 @@ def resolve_training_repeat_runs(*, metadata: Mapping[str, object] | None, mode:
     mode_key = f"{normalized_mode}_repeat_runs"
     fallback = _safe_int_value(meta.get("repeat_runs"), 1)
     value = _safe_int_value(meta.get(mode_key), fallback)
+    if normalized_mode == "formal" and value > 2:
+        raise ValueError("formal_repeat_runs_must_be_one_or_two")
     return max(1, min(16, int(value)))
 
 

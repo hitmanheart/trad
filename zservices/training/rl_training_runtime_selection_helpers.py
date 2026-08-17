@@ -79,6 +79,7 @@ def resolve_selection_and_broad_load(
     selection_requested_holdout_symbols: list[str] = []
     selection_requested_broad_train_symbols: list[str] = []
     selection_requested_fine_symbols: list[str] = []
+    candidate_snapshot_kind_value = str(candidate_snapshot_kind).strip()
     fine_selection_policy = _json_dict(
         resolve_fine_selection_policy_fn(
             trader_type=trader_type,
@@ -157,18 +158,33 @@ def resolve_selection_and_broad_load(
             min_rows_required=int(min_rows_required),
             load_symbol_window=load_symbol_window_with_session_cache,
         )
-    elif str(candidate_snapshot_kind).strip() == "formal_selector_snapshot_selected_symbols_v1":
-        # A frozen current-selector snapshot is the serving TopK contract.  Both
-        # curriculum stages must use that same pool; sampling the broad stage
-        # from the market universe would make its training evidence non-comparable.
+    elif candidate_snapshot_kind_value == "formal_selector_snapshot_selected_symbols_v1":
         if not candidate_symbols_full:
             raise RuntimeError("selector_snapshot_selected_symbols_missing")
         selection_mode = "selector_snapshot_selected_symbols"
+        broad_symbols_src = list(candidate_symbols_full[: int(max_broad)])
         broad_symbols, broad_map, broad_stats = load_fixed_symbols_with_data_fn(
-            symbols=candidate_symbols_full,
+            symbols=broad_symbols_src,
             label="broad",
             min_rows_required=int(min_rows_required),
             load_symbol_window=load_symbol_window_with_session_cache,
+        )
+    elif candidate_snapshot_kind_value == "candidate_symbols_snapshot_v1" and candidate_symbols_full:
+        # Keep stage1 inside the trader-specific candidate order. Data-invalid
+        # names may be skipped only within this non-frozen candidate sequence.
+        selection_mode = "candidate_snapshot_symbols"
+        broad_symbols_src = list(candidate_symbols_full)
+        if not broad_symbols_src:
+            raise RuntimeError("candidate_snapshot_broad_symbols_missing")
+        broad_symbols, broad_map, broad_stats = pick_symbols_with_data_fn(
+            pool=broad_symbols_src,
+            max_loaded=int(max_broad),
+            seed0=int(seed),
+            min_rows_required=int(min_rows_required),
+            load_symbol_window=load_symbol_window_with_session_cache,
+            preserve_candidate_order=True,
+            ordered_prefix_target=int(max_broad),
+            backfill_shuffle=False,
         )
     else:
         broad_symbols, broad_map, broad_stats = pick_symbols_with_data_fn(

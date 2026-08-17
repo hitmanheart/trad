@@ -22,6 +22,7 @@ from typing import Protocol, TypedDict, cast
 
 import numpy as np
 
+from config.path_manager import PathManager
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
 from share.utils.stock_selection_supervised_features import (
     build_ranker_label_from_multi_horizon_outcomes,
@@ -39,7 +40,9 @@ _PAIRED_CONTROL_ALL_TRADERS_DELTA_ROLES = {
     "shared_feature_set_delta",
 }
 _SHARED_DATASET_GLOBAL_CACHE_DIRNAME = "__global_content__"
-_SHARED_DATASET_CACHE_SCHEMA_VERSION = "paired_control_shared_dataset_build_v6_calendar_aligned"
+_SHARED_DATASET_CACHE_SCHEMA_VERSION = "paired_control_shared_dataset_build_v7_price_input_identity"
+_PRICE_INPUT_IDENTITY_SCHEMA_VERSION = "price_input_file_metadata_v1"
+_RAW_PRICE_ADJUSTMENT_SEMANTICS = "raw_ohlcv_v1"
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
@@ -106,6 +109,106 @@ def _int_or_zero(value: object) -> int:
 def _stable_payload_hash(payload: JsonDict) -> str:
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()[:24]
+
+
+def _stable_payload_sha256(payload: object) -> str:
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _normalize_price_adjustment_semantics(cfg: object) -> str:
+    if isinstance(cfg, Mapping):
+        raw_value = cfg.get("price_adjustment_semantics")
+    else:
+        raw_value = getattr(cfg, "price_adjustment_semantics", None)
+    return str(raw_value or "").strip() or _RAW_PRICE_ADJUSTMENT_SEMANTICS
+
+
+def _resolve_price_input_daily_dirs() -> tuple[Path, Path]:
+    raw_root = PathManager().get_data_dir("raw")
+    return (
+        raw_root / "stock" / "stock_daily" / "daily",
+        raw_root / "stock" / "adj_factor" / "daily",
+    )
+
+
+def _price_input_file_metadata(
+    *,
+    daily_dir: Path,
+    filename_suffix: str,
+    start_yyyymmdd: str,
+    end_yyyymmdd: str,
+) -> JsonRows:
+    start = str(start_yyyymmdd or "").replace("-", "")[:8]
+    end = str(end_yyyymmdd or "").replace("-", "")[:8]
+    if not daily_dir.exists():
+        return []
+    rows: JsonRows = []
+    for path in sorted(daily_dir.glob(f"*{filename_suffix}"), key=lambda item: item.name):
+        trade_date = path.name[:8]
+        if len(trade_date) != 8 or not trade_date.isdigit():
+            continue
+        if start and trade_date < start:
+            continue
+        if end and trade_date > end:
+            continue
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        rows.append(
+            {
+                "filename": path.name,
+                "size": int(stat.st_size),
+                "mtime_ns": int(stat.st_mtime_ns),
+            }
+        )
+    return rows
+
+
+def _price_input_source_identity(files: JsonRows) -> JsonDict:
+    return {
+        "file_count": int(len(files)),
+        "metadata_sha256": _stable_payload_sha256(files),
+        "files": files,
+    }
+
+
+def build_price_input_identity(cfg: object) -> JsonDict:
+    semantics = _normalize_price_adjustment_semantics(cfg)
+    if isinstance(cfg, Mapping):
+        start_yyyymmdd = str(cfg.get("start_yyyymmdd") or "")
+        end_yyyymmdd = str(cfg.get("end_yyyymmdd") or "")
+    else:
+        start_yyyymmdd = str(getattr(cfg, "start_yyyymmdd", "") or "")
+        end_yyyymmdd = str(getattr(cfg, "end_yyyymmdd", "") or "")
+    stock_daily_dir, adj_factor_dir = _resolve_price_input_daily_dirs()
+    included_sources = ["stock_daily"]
+    identity: JsonDict = {
+        "schema_version": _PRICE_INPUT_IDENTITY_SCHEMA_VERSION,
+        "range_start_yyyymmdd": start_yyyymmdd,
+        "range_end_yyyymmdd": end_yyyymmdd,
+        "included_sources": included_sources,
+        "stock_daily": _price_input_source_identity(
+            _price_input_file_metadata(
+                daily_dir=stock_daily_dir,
+                filename_suffix="_stock_daily.csv",
+                start_yyyymmdd=start_yyyymmdd,
+                end_yyyymmdd=end_yyyymmdd,
+            )
+        ),
+    }
+    if semantics != _RAW_PRICE_ADJUSTMENT_SEMANTICS:
+        included_sources.append("adj_factor")
+        identity["adj_factor"] = _price_input_source_identity(
+            _price_input_file_metadata(
+                daily_dir=adj_factor_dir,
+                filename_suffix="_adj_factor.csv",
+                start_yyyymmdd=start_yyyymmdd,
+                end_yyyymmdd=end_yyyymmdd,
+            )
+        )
+    return identity
 
 
 def _paired_control_shared_dataset_cache_root(runtime_dir: Path) -> Path:
@@ -334,9 +437,11 @@ def _compact_cache_value(value: object) -> object:
 
 def _shared_dataset_config_payload(cfg: object) -> JsonDict:
     if not is_dataclass(cfg) or isinstance(cfg, type):
-        return {}
-    cfg_payload = {str(field.name): getattr(cfg, field.name) for field in fields(cfg)}
+        cfg_payload: JsonDict = {}
+    else:
+        cfg_payload = {str(field.name): getattr(cfg, field.name) for field in fields(cfg)}
     cfg_payload["feature_cols"] = _as_list(cfg_payload.get("feature_cols"))
+    cfg_payload["price_adjustment_semantics"] = _normalize_price_adjustment_semantics(cfg)
     return cfg_payload
 
 
@@ -377,9 +482,12 @@ def _build_shared_dataset_cache_group_payload(
     requests: Sequence[_SharedDatasetRequestLike],
 ) -> tuple[str, JsonDict, dict[str, str]]:
     first_cfg = requests[0].cfg
+    price_adjustment_semantics = _normalize_price_adjustment_semantics(first_cfg)
     key_payload: JsonDict = {
         "feature_set_version": str(getattr(first_cfg, "feature_set_version", "") or ""),
         "feature_cols": _as_list(getattr(first_cfg, "feature_cols", [])),
+        "price_adjustment_semantics": price_adjustment_semantics,
+        "price_input_identity": build_price_input_identity(first_cfg),
         "start_yyyymmdd": str(getattr(first_cfg, "start_yyyymmdd", "") or ""),
         "end_yyyymmdd": str(getattr(first_cfg, "end_yyyymmdd", "") or ""),
         "feature_warmup_trading_days": _int_or_zero(
@@ -454,6 +562,53 @@ def _label_distribution_from_values(values_by_split: dict[str, list[float]]) -> 
             "variance_ratio_post_vs_pre": None,
         }
     return out
+
+
+def _price_input_identity_exact_slice_compatible(
+    *,
+    cached_identity: JsonDict,
+    requested_identity: JsonDict,
+) -> bool:
+    if cached_identity == requested_identity:
+        return True
+    if (
+        str(cached_identity.get("schema_version") or "")
+        != str(requested_identity.get("schema_version") or "")
+        or _as_list(cached_identity.get("included_sources"))
+        != _as_list(requested_identity.get("included_sources"))
+    ):
+        return False
+    cached_start = str(cached_identity.get("range_start_yyyymmdd") or "")
+    cached_end = str(cached_identity.get("range_end_yyyymmdd") or "")
+    requested_start = str(requested_identity.get("range_start_yyyymmdd") or "")
+    requested_end = str(requested_identity.get("range_end_yyyymmdd") or "")
+    if (
+        not cached_start
+        or not cached_end
+        or not requested_start
+        or not requested_end
+        or cached_start > requested_start
+        or requested_end > cached_end
+    ):
+        return False
+    for source_name in [str(item) for item in _as_list(requested_identity.get("included_sources"))]:
+        cached_source = _as_dict(cached_identity.get(source_name))
+        requested_source = _as_dict(requested_identity.get(source_name))
+        cached_files = _as_list(cached_source.get("files"))
+        requested_files = _as_list(requested_source.get("files"))
+        cached_files_in_range = [
+            item
+            for item in cached_files
+            if isinstance(item, dict)
+            and requested_start <= str(item.get("filename") or "")[:8] <= requested_end
+        ]
+        if (
+            _int_or_zero(requested_source.get("file_count")) != len(requested_files)
+            or sorted(cached_files_in_range, key=lambda item: str(_as_dict(item).get("filename") or ""))
+            != sorted(requested_files, key=lambda item: str(_as_dict(item).get("filename") or ""))
+        ):
+            return False
+    return True
 
 
 def _try_reencode_cached_multi_horizon_dataset_parts(
@@ -638,6 +793,11 @@ def _try_slice_cached_exact_split_fact_parts(
     """Reuse a broader exact-OOS fact scan without carrying its fold labels forward."""
     cached_payload = dict(cached_key_payload)
     requested_payload = dict(requested_key_payload)
+    if not _price_input_identity_exact_slice_compatible(
+        cached_identity=_as_dict(cached_payload.get("price_input_identity")),
+        requested_identity=_as_dict(requested_payload.get("price_input_identity")),
+    ):
+        return None
     source_ranges = _as_dict(cached_payload.pop("exact_date_ranges", None))
     target_ranges = _as_dict(requested_payload.pop("exact_date_ranges", None))
     cached_feature_cols = [str(col) for col in _as_list(cached_payload.pop("feature_cols", None)) if str(col).strip()]
@@ -654,6 +814,8 @@ def _try_slice_cached_exact_split_fact_parts(
     requested_payload.pop("start_yyyymmdd", None)
     cached_payload.pop("end_yyyymmdd", None)
     requested_payload.pop("end_yyyymmdd", None)
+    cached_payload.pop("price_input_identity", None)
+    requested_payload.pop("price_input_identity", None)
     if (
         not source_ranges
         or not target_ranges
@@ -787,6 +949,11 @@ def _try_project_cached_features_with_existing_labels(
         return None
 
     cached_config = _as_dict(cached_stats.get("config"))
+    if (
+        "price_adjustment_semantics" in cached_config
+        or hasattr(cfg, "price_adjustment_semantics")
+    ) and _normalize_price_adjustment_semantics(cached_config) != _normalize_price_adjustment_semantics(cfg):
+        return None
     label_semantic_fields = (
         "label_version",
         "label_family",

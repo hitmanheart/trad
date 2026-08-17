@@ -17,15 +17,24 @@ from typing import Protocol, TypeGuard, cast
 import numpy as np
 import pandas as pd
 
-from share.contracts.model_version_contracts import get_stock_selection_feature_set_lifecycle
+from share.contracts.model_version_contracts import (
+    STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION,
+    STOCK_SELECTION_PRICE_ADJUSTMENT_EXACT_ADJ_FACTOR,
+    STOCK_SELECTION_PRICE_ADJUSTMENT_RAW,
+    get_stock_selection_feature_set_lifecycle,
+)
 from share.utils.json_mapping import as_json_dict as _json_dict
 from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot, normalize_industry_name
 from share.utils.stock_selection_feature_builders import (
+    ADJUSTED_PRICE_REQUIRED_HISTORY_ROWS,
+    build_stock_selection_adjusted_price_stock_behavior_features,
+    build_stock_selection_exact_adjusted_price_view,
     build_stock_selection_features_v11_1_energy_profile_trader_specific,
 )
 from share.utils.stock_selection_supervised_features import parse_date_ymd
 from strategies.stock_selector_lgbm_feature_sets import (
     LGBM_RANKER_BUILDER_V11_1_ENERGY,
+    LGBM_RANKER_BUILDER_V12_ADJUSTED_PRICE,
     get_lgbm_ranker_serving_feature_set_spec,
     resolve_feature_set_version_from_payload as _resolve_feature_set_version_from_payload,
 )
@@ -529,6 +538,12 @@ def load_lgbm_ranker_payload(*, config: Mapping[str, object], trader_type: str) 
     out = dict(payload)
     out["_model_path"] = str(path)
     out["_runtime_selector_config"] = dict(config or {})
+    identity_by_trader = _json_dict(config.get("lgbm_ranker_price_input_identity_by_trader"))
+    out["price_input_identity"] = dict(
+        _json_dict(payload.get("price_input_identity"))
+        or _json_dict(identity_by_trader.get(str(trader_type).lower()))
+        or _json_dict(config.get("lgbm_ranker_price_input_identity"))
+    )
     binding_by_trader = _json_dict(config.get("lgbm_ranker_market_env_model_version_ids"))
     out["_market_env_model_version_id_binding"] = str(
         payload.get("market_env_model_version_id")
@@ -546,6 +561,7 @@ def score_candidates_with_lgbm_ranker(
     payload: Mapping[str, object],
     trader_type: str | None = None,
     lookback_days: int = 120,
+    market_reference_symbols: list[str] | None = None,
     runtime_adapters: LGBMRankerRuntimeAdapters | None = None,
 ) -> tuple[list[tuple[str, float]], JsonDict]:
     """Score candidates using an LGBMRanker payload.
@@ -591,6 +607,21 @@ def score_candidates_with_lgbm_ranker(
     feature_set_lifecycle = get_stock_selection_feature_set_lifecycle(feature_set_version)
     diag["feature_set_lifecycle"] = str(feature_set_lifecycle.get("lifecycle") or "unknown")
     diag["feature_set_history_only"] = bool(feature_set_lifecycle.get("history_only"))
+    uses_adjusted_price = feature_set_version == STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION
+    diag["price_adjustment_semantics"] = str(payload.get("price_adjustment_semantics") or STOCK_SELECTION_PRICE_ADJUSTMENT_RAW)
+    if uses_adjusted_price and diag["price_adjustment_semantics"] != STOCK_SELECTION_PRICE_ADJUSTMENT_EXACT_ADJ_FACTOR:
+        return [], {
+            "status": "error",
+            "reason": "adjusted_price_semantics_missing_or_mismatched",
+            **diag,
+        }
+    diag["price_input_identity"] = _json_dict(payload.get("price_input_identity"))
+    if uses_adjusted_price and not str(diag["price_input_identity"].get("identity_scope") or "").strip():
+        return [], {
+            "status": "error",
+            "reason": "adjusted_price_input_identity_missing",
+            **diag,
+        }
 
     if not _is_stock_data_manager(data_manager):
         return [], {"status": "error", "reason": "data_manager_unavailable", **diag}
@@ -604,7 +635,7 @@ def score_candidates_with_lgbm_ranker(
     if feature_set_spec is None:
         return [], {"status": "error", "reason": f"unsupported_feature_set_version:{feature_set_version}", **diag}
     builder_family = str(feature_set_spec.builder_family)
-    if builder_family != LGBM_RANKER_BUILDER_V11_1_ENERGY:
+    if builder_family not in {LGBM_RANKER_BUILDER_V11_1_ENERGY, LGBM_RANKER_BUILDER_V12_ADJUSTED_PRICE}:
         return [], {"status": "error", "reason": f"unsupported_feature_set_builder:{builder_family}", **diag}
 
     raw_model = payload.get("model")
@@ -814,27 +845,87 @@ def score_candidates_with_lgbm_ranker(
     def _load_raw_symbol(sym: str) -> pd.DataFrame | None:
         key = str(sym)
         if key not in raw_by_symbol:
-            raw_frame = None
-            if local_loader is not None:
-                try:
-                    raw_frame = local_loader.load_stock_daily(
-                        symbol=key,
-                        start_date=start,
-                        end_date=end,
-                    )
-                except LGBM_RANKER_RAW_DATA_LOAD_EXCEPTIONS:
-                    raw_frame = None
-            if raw_frame is None or getattr(raw_frame, "empty", True):
-                try:
-                    raw_frame = data_manager.get_stock_data(
-                        symbol=key,
-                        start_date=start,
-                        end_date=end,
-                    )
-                except LGBM_RANKER_RAW_DATA_LOAD_EXCEPTIONS:
-                    raw_frame = None
+            def _load_from(start_date: str) -> pd.DataFrame | None:
+                loaded = None
+                if local_loader is not None:
+                    try:
+                        loaded = local_loader.load_stock_daily(
+                            symbol=key,
+                            start_date=start_date,
+                            end_date=end,
+                        )
+                    except LGBM_RANKER_RAW_DATA_LOAD_EXCEPTIONS:
+                        loaded = None
+                if loaded is None or getattr(loaded, "empty", True):
+                    try:
+                        loaded = data_manager.get_stock_data(
+                            symbol=key,
+                            start_date=start_date,
+                            end_date=end,
+                        )
+                    except LGBM_RANKER_RAW_DATA_LOAD_EXCEPTIONS:
+                        loaded = None
+                return loaded
+
+            raw_frame = _load_from(start)
+            if (
+                uses_adjusted_price
+                and raw_frame is not None
+                and not getattr(raw_frame, "empty", True)
+                and len(raw_frame) < ADJUSTED_PRICE_REQUIRED_HISTORY_ROWS
+            ):
+                extended_start = (as_of_dt.date() - timedelta(days=730)).isoformat()
+                extended_frame = _load_from(extended_start)
+                if extended_frame is not None and len(extended_frame) > len(raw_frame):
+                    raw_frame = extended_frame
             raw_by_symbol[key] = raw_frame
         return raw_by_symbol.get(key)
+
+    adjusted_factor_frames_by_day: dict[str, pd.DataFrame] = {}
+    factor_dir = Path("trad_data") / "unified" / "raw" / "stock" / "adj_factor" / "daily"
+
+    def _required_factor_days(raw_frame: pd.DataFrame) -> list[str]:
+        date_column = next(
+            (column for column in ("trade_date", "date", "timestamp") if column in raw_frame.columns),
+            None,
+        )
+        raw_dates = raw_frame[date_column] if date_column is not None else pd.Series(raw_frame.index)
+        text_dates = pd.Series(raw_dates, dtype="object").astype(str).str.strip()
+        compact_mask = text_dates.str.fullmatch(r"\d{8}")
+        parsed_dates = pd.to_datetime(text_dates, errors="coerce")
+        if bool(compact_mask.any()):
+            parsed_dates.loc[compact_mask] = pd.to_datetime(
+                text_dates.loc[compact_mask],
+                format="%Y%m%d",
+                errors="coerce",
+            )
+        eligible_dates = pd.DatetimeIndex(parsed_dates.dropna()).normalize()
+        eligible_dates = eligible_dates[eligible_dates <= pd.Timestamp(as_of_dt.date())]
+        return [
+            pd.Timestamp(value).strftime("%Y%m%d")
+            for value in eligible_dates.unique().sort_values()[-ADJUSTED_PRICE_REQUIRED_HISTORY_ROWS:]
+        ]
+
+    def _factor_history_for_symbol(sym: str, raw_frame: pd.DataFrame) -> pd.DataFrame:
+        rows: list[pd.DataFrame] = []
+        for ymd in _required_factor_days(raw_frame):
+            if ymd not in adjusted_factor_frames_by_day:
+                factor_path = factor_dir / f"{ymd}_adj_factor.csv"
+                factor_frame = _try_load_csv(
+                    factor_path,
+                    usecols=["symbol", "date", "adj_factor"],
+                )
+                if not factor_frame.empty and "symbol" in factor_frame.columns:
+                    factor_frame = factor_frame.copy()
+                    factor_frame["symbol"] = factor_frame["symbol"].astype(str).str.strip()
+                adjusted_factor_frames_by_day[ymd] = factor_frame
+            factor_frame = adjusted_factor_frames_by_day[ymd]
+            if "symbol" not in factor_frame.columns:
+                continue
+            matched = factor_frame.loc[factor_frame["symbol"] == str(sym)].copy()
+            if not matched.empty:
+                rows.append(matched[["date", "adj_factor"]])
+        return pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(columns=["date", "adj_factor"])
 
     def _structure_row_for_symbol(sym: str, raw_frame: pd.DataFrame) -> JsonDict:
         key = str(sym)
@@ -845,6 +936,125 @@ def score_candidates_with_lgbm_ranker(
                 runtime_adapters=adapters,
             )
         return structure_row_by_symbol.get(key) or {}
+
+    adjusted_view_by_symbol: dict[str, pd.DataFrame | None] = {}
+    adjusted_diag_by_symbol: dict[str, JsonDict] = {}
+    adjusted_market_return_20d = float("nan")
+    if uses_adjusted_price:
+        adjusted_returns: list[float] = []
+        adjusted_failures: list[JsonDict] = []
+        for sym in [str(s).strip() for s in (candidates or []) if str(s).strip()]:
+            raw = _load_raw_symbol(sym)
+            if raw is None or getattr(raw, "empty", True):
+                adjusted_view_by_symbol[sym] = None
+                adjusted_failures.append(
+                    {
+                        "symbol": sym,
+                        "reason": "ohlcv_history_missing",
+                    }
+                )
+                continue
+            adjusted, adjusted_diag = build_stock_selection_exact_adjusted_price_view(
+                ohlcv_df=raw,
+                adj_factor_df=_factor_history_for_symbol(sym, raw),
+                as_of_date=as_of_date,
+            )
+            adjusted_view_by_symbol[sym] = adjusted
+            adjusted_diag_by_symbol[sym] = dict(adjusted_diag)
+            if adjusted is None:
+                adjusted_failures.append(
+                    {
+                        "symbol": sym,
+                        "reason": str(adjusted_diag.get("reason") or "adjusted_price_view_not_ready"),
+                        "missing_trade_dates": _str_list(adjusted_diag.get("missing_trade_dates"))[:12],
+                    }
+                )
+                continue
+            if adjusted is not None and len(adjusted) > 20:
+                ret = _safe_float_or_none(adjusted["close"].pct_change(20).iloc[-1])
+                if ret is not None and np.isfinite(ret):
+                    adjusted_returns.append(float(ret))
+        if adjusted_failures:
+            failure_summary: JsonDict = {
+                "status": "data_not_ready",
+                "candidate_count": int(len([s for s in (candidates or []) if str(s).strip()])),
+                "failed_candidate_count": int(len(adjusted_failures)),
+                "failure_samples": adjusted_failures[:12],
+            }
+            diag["adjusted_price_data_not_ready"] = failure_summary
+            return [], {
+                **diag,
+                "status": "error",
+                "reason": "adjusted_price_data_not_ready",
+            }
+        reference_symbols = {
+            str(symbol).strip()
+            for symbol in (market_reference_symbols if market_reference_symbols is not None else candidates)
+            if str(symbol).strip()
+        }
+        explicit_reference_universe = market_reference_symbols is not None
+        reference_days = _resolve_last_n_trading_days_yyyymmdd(n=21)
+        if explicit_reference_universe and len(reference_days) >= 21:
+            reference_returns: list[float] = []
+            first_day, last_day = reference_days[-21], reference_days[-1]
+            daily_by_day: dict[str, dict[str, float]] = {}
+            factor_by_day: dict[str, dict[str, float]] = {}
+            for ymd in (first_day, last_day):
+                daily_frame = _try_load_csv(
+                    Path("trad_data") / "unified" / "raw" / "stock" / "stock_daily" / "daily" / f"{ymd}_stock_daily.csv",
+                    usecols=["symbol", "close"],
+                )
+                factor_frame = _try_load_csv(
+                    factor_dir / f"{ymd}_adj_factor.csv",
+                    usecols=["symbol", "adj_factor"],
+                )
+                daily_by_day[ymd] = {
+                    str(row.symbol).strip(): float(row.close)
+                    for row in daily_frame.itertuples(index=False)
+                    if str(getattr(row, "symbol", "") or "").strip()
+                    and _safe_float_or_none(getattr(row, "close", None)) is not None
+                }
+                factor_by_day[ymd] = {
+                    str(row.symbol).strip(): float(row.adj_factor)
+                    for row in factor_frame.itertuples(index=False)
+                    if str(getattr(row, "symbol", "") or "").strip()
+                    and _safe_float_or_none(getattr(row, "adj_factor", None)) is not None
+                    and float(row.adj_factor) > 0.0
+                }
+            for symbol in reference_symbols:
+                base = daily_by_day.get(first_day, {}).get(symbol)
+                current = daily_by_day.get(last_day, {}).get(symbol)
+                base_factor = factor_by_day.get(first_day, {}).get(symbol)
+                current_factor = factor_by_day.get(last_day, {}).get(symbol)
+                if None in {base, current, base_factor, current_factor}:
+                    continue
+                if float(base) <= 0.0 or float(current) <= 0.0:
+                    continue
+                reference_returns.append(
+                    float((float(current) * float(current_factor)) / (float(base) * float(base_factor)) - 1.0)
+                )
+            if reference_returns:
+                adjusted_market_return_20d = float(np.mean(np.asarray(reference_returns, dtype=float)))
+                diag["adjusted_market_reference"] = {
+                    "source": "stock_pool_daily_snapshot_cross_section",
+                    "symbol_count_requested": int(len(reference_symbols)),
+                    "symbol_count_used": int(len(reference_returns)),
+                    "window_start": str(first_day),
+                    "window_end": str(last_day),
+                }
+        if not np.isfinite(adjusted_market_return_20d) and adjusted_returns:
+            adjusted_market_return_20d = float(np.mean(np.asarray(adjusted_returns, dtype=float)))
+            diag["adjusted_market_reference"] = {
+                "source": "candidate_cross_section_compatibility",
+                "symbol_count_requested": int(len(reference_symbols)),
+                "symbol_count_used": int(len(adjusted_returns)),
+            }
+        if not np.isfinite(adjusted_market_return_20d):
+            return [], {
+                **diag,
+                "status": "error",
+                "reason": "adjusted_market_reference_not_ready",
+            }
 
     for sym in [str(s).strip() for s in (candidates or []) if str(s).strip()]:
         raw = _load_raw_symbol(str(sym))
@@ -876,8 +1086,34 @@ def score_candidates_with_lgbm_ranker(
                 sector_diag["sector_pct_nonnull"] += 1
             if sf.sector_turnover_rate is not None:
                 sector_diag["sector_turnover_nonnull"] += 1
-        stock_behavior_row = {}
-        if stock_behavior_provider is not None:
+        feature_ohlcv: pd.DataFrame | None = raw
+        stock_behavior_row: Mapping[str, object] = {}
+        if uses_adjusted_price:
+            feature_ohlcv = adjusted_view_by_symbol.get(str(sym))
+            if feature_ohlcv is None:
+                return [], {
+                    **diag,
+                    "status": "error",
+                    "reason": "adjusted_price_data_not_ready",
+                    "adjusted_price_data_not_ready": {
+                        "status": "data_not_ready",
+                        "failed_candidate_count": 1,
+                        "failure_samples": [
+                            {
+                                "symbol": str(sym),
+                                "reason": str(
+                                    adjusted_diag_by_symbol.get(str(sym), {}).get("reason")
+                                    or "adjusted_price_view_not_ready"
+                                ),
+                            }
+                        ],
+                    },
+                }
+            stock_behavior_row = build_stock_selection_adjusted_price_stock_behavior_features(
+                continuous_ohlcv_df=feature_ohlcv,
+                market_return_20d=adjusted_market_return_20d,
+            ) or {}
+        elif stock_behavior_provider is not None:
             try:
                 stock_behavior_row = stock_behavior_adapter.get_stock_behavior_row(
                     provider=stock_behavior_provider,
@@ -886,9 +1122,16 @@ def score_candidates_with_lgbm_ranker(
                 )
             except LGBM_RANKER_MARKET_ENV_READONLY_EXCEPTIONS:
                 stock_behavior_row = {}
-        structure_intent_row = _structure_row_for_symbol(str(sym), raw)
+        if feature_ohlcv is None:
+            drop_reasons["missing_features"] = drop_reasons.get("missing_features", 0) + 1
+            continue
+        structure_intent_row = (
+            _build_structure_intent_row_from_ohlcv(ohlcv_df=feature_ohlcv, as_of_date=as_of_date, runtime_adapters=adapters)
+            if uses_adjusted_price
+            else _structure_row_for_symbol(str(sym), raw)
+        )
         feats = build_stock_selection_features_v11_1_energy_profile_trader_specific(
-            ohlcv_df=raw,
+            ohlcv_df=feature_ohlcv,
             as_of_date=as_of_date,
             fundamental_row=fr,
             industry_code=ind_code,
@@ -913,6 +1156,13 @@ def score_candidates_with_lgbm_ranker(
             market_env_row=market_env_row,
             stock_behavior_row=stock_behavior_row,
         )
+        if uses_adjusted_price and feats is not None:
+            scale = _safe_float_or_none((adjusted_diag_by_symbol.get(str(sym)) or {}).get("atr_to_raw_price_scale"))
+            atr_value = _safe_float_or_none(feats.get("atr_20d"))
+            if scale is None or atr_value is None:
+                drop_reasons["adjusted_price_atr_scale_missing"] = drop_reasons.get("adjusted_price_atr_scale_missing", 0) + 1
+                continue
+            feats["atr_20d"] = float(atr_value * scale)
         if feats is None:
             drop_reasons["missing_features"] = drop_reasons.get("missing_features", 0) + 1
             continue

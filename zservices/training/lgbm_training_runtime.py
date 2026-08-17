@@ -28,6 +28,7 @@ import pandas as pd
 import zservices.training.lgbm_training_runtime_shared_dataset_helpers as _shared_dataset_helpers
 from config.path_manager import get_path_manager
 from share.contracts.model_version_contracts import (
+    STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION,
     STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_ENABLED,
     STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_PROFILE,
     STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_ENABLED,
@@ -46,6 +47,7 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION,
     STOCK_SELECTION_SUPERVISED_LABEL_VERSION,
     STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
+    get_stock_selection_price_contract,
     validate_stock_selection_lgbm_formal_recipe,
 )
 from share.utils.stock_selection_feature_builders import (
@@ -100,6 +102,7 @@ from zservices.training.lgbm_training_runtime_ranker_config import (
     _safe_market_code,  # noqa: F401 - legacy test/import surface
     _shift_yyyymm,  # noqa: F401 - legacy test/import surface
     _yyyymm_to_first_day,  # noqa: F401 - legacy test/import surface
+    build_lgbm_recipe_identity,
 )
 from zservices.training.lgbm_training_runtime_shared_dataset_helpers import (
     _detect_paired_control_target_traders,
@@ -1862,7 +1865,9 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     except LGBM_RUNTIME_ARGUMENT_VALIDATION_EXCEPTIONS as exc:
         return {"success": False, "error": f"invalid_feature_contract:{exc}", "models": []}
     feature_set_version = str(feature_contract["feature_set_version"])
-    label_family_version = str(formal_context["label_family_version"])
+    price_contract = get_stock_selection_price_contract(feature_set_version)
+    price_adjustment_semantics = str(price_contract["price_adjustment_semantics"])
+    label_family_version = str(price_contract["label_family_version"])
     feature_cols = list(feature_contract["feature_cols"])
     feature_contract_source = str(feature_contract["feature_contract_source"])
     _BASE_V2_FEATURE_COLS: tuple[str, ...] = tuple(str(x) for x in _list_or_empty(formal_context.get("base_v2_feature_cols")))
@@ -1938,6 +1943,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
             STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_CANDIDATE,
             STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
+            STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION,
         }
         and not excluded_feature_groups
         and not excluded_features
@@ -2021,6 +2027,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         for trader_type, params in resolved_lgbm_ranker_params_by_trader.items()
     }
     training_parameter_snapshot["feature_set_version"] = str(feature_set_version)
+    training_parameter_snapshot["price_adjustment_semantics"] = str(price_adjustment_semantics)
     training_parameter_snapshot["feature_contract_source"] = str(feature_contract_source)
     training_parameter_snapshot["feature_cols"] = list(feature_cols)
     training_parameter_snapshot["split_protocol"] = (
@@ -2276,6 +2283,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             tail_risk_threshold=float(tail_risk_threshold),
             allow_experimental_multi_horizon_label=bool(allow_experimental_research_label_families),
             feature_set_version=feature_set_version,
+            price_adjustment_semantics=price_adjustment_semantics,
             feature_cols=tuple(trader_feature_cols),
             train_month_start=_int_or_default(trader_window_cfg.get("train_month_start"), 0),
             train_month_end=_int_or_default(trader_window_cfg.get("train_month_end"), 0),
@@ -2365,7 +2373,11 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         total_started_at=float(total_started_at),
         feature_scope_tracking=feature_scope_tracking,
         trader_runtime_specs=trader_runtime_specs,
-        stock_behavior_feature_columns=STOCK_BEHAVIOR_FEATURE_COLUMNS,
+        stock_behavior_feature_columns=(
+            ()
+            if feature_set_version == STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION
+            else STOCK_BEHAVIOR_FEATURE_COLUMNS
+        ),
         ensure_stock_behavior_range_ready=ensure_stock_behavior_range_ready,
         allow_refresh=bool(stock_behavior_allow_refresh),
         required_end_date_override=required_test_end_date,
@@ -2777,6 +2789,13 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             future_return_diagnostics=dict(future_return_diagnostics),
             data_quality=dict(data_quality) if isinstance(data_quality, Mapping) else {},
             dataset_weight_summary=dict(dataset_weight_summary),
+            price_input_identity=_shared_dataset_helpers.build_price_input_identity(
+                {
+                    "start_yyyymmdd": str(trader_window_cfg["start_yyyymmdd"]),
+                    "end_yyyymmdd": str(trader_window_cfg["end_yyyymmdd"]),
+                    "price_adjustment_semantics": str(price_adjustment_semantics),
+                }
+            ),
         )
         artifact_payload["deployment_refit"] = {
             "requested": bool(deployment_refit_all_mature_splits),
@@ -2827,6 +2846,19 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             data_quality=dict(data_quality) if isinstance(data_quality, dict) else {},
             dataset_weight_summary=dict(dataset_weight_summary),
             effective_feature_cols=list(effective_feature_cols),
+        )
+        model_result["price_input_identity"] = dict(
+            _dict_or_empty(artifact_payload.get("price_input_identity"))
+        )
+        model_result["recipe_identity"] = dict(
+            build_lgbm_recipe_identity(
+                {
+                    **dict(trader_training_parameter_snapshot),
+                    "risk_adjusted_label": bool(risk_adjusted_label),
+                    "risk_adjusted_epsilon": float(risk_adjusted_epsilon),
+                    "industry_neutral_label": bool(industry_neutral_label),
+                }
+            )
         )
         deployment_refit_payload = _dict_or_empty(artifact_payload.get("deployment_refit"))
         if trader_exact_split_ranges and bool(deployment_refit_all_mature_splits):

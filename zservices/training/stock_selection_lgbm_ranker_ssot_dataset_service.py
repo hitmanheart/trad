@@ -29,12 +29,20 @@ import numpy as np
 import pandas as pd
 
 from config.path_manager import PathManager
-from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FEATURE_SET_VERSION
+from share.contracts.model_version_contracts import (
+    STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION,
+    STOCK_SELECTION_LGBM_FEATURE_SET_VERSION,
+    STOCK_SELECTION_PRICE_ADJUSTMENT_EXACT_ADJ_FACTOR,
+    STOCK_SELECTION_PRICE_ADJUSTMENT_RAW,
+)
 from share.contracts.sector_moneyflow_feature_contracts import (
     SECTOR_MONEYFLOW_HISTORY_ONLY_FEATURE_NAMES,
     SECTOR_WEAK_MONEYFLOW_LEGACY_FEATURE_NAMES,
 )
 from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot, normalize_industry_name
+from share.utils.stock_selection_feature_builders import (
+    build_stock_selection_adjusted_price_stock_behavior_features,
+)
 from share.utils.stock_selection_supervised_features import (
     build_ranker_label_from_multi_horizon_outcomes,
     build_ranker_label_from_window,
@@ -460,6 +468,126 @@ def _resolve_stock_daily_daily_snapshot_dir() -> Path:
     return raw_root / "stock" / "stock_daily" / "daily"
 
 
+def _resolve_adj_factor_daily_snapshot_dir() -> Path:
+    pm = PathManager()
+    raw_root = pm.get_data_dir("raw")
+    return raw_root / "stock" / "adj_factor" / "daily"
+
+
+def _load_exact_adj_factor_map(as_of_yyyymmdd: str) -> tuple[dict[str, float], JsonDict]:
+    day = str(as_of_yyyymmdd or "").strip().replace("-", "")[:8]
+    path = _resolve_adj_factor_daily_snapshot_dir() / f"{day}_adj_factor.csv"
+    if not path.exists():
+        raise ValueError(f"adjusted_price_data_not_ready:missing_adj_factor_snapshot:{day}")
+    try:
+        frame = pd.read_csv(path, usecols=["symbol", "date", "adj_factor"])
+    except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+        raise ValueError(f"adjusted_price_data_not_ready:invalid_adj_factor_snapshot:{day}:{exc}") from exc
+    if frame.empty:
+        raise ValueError(f"adjusted_price_data_not_ready:empty_adj_factor_snapshot:{day}")
+    symbols = frame["symbol"].astype(str).str.strip()
+    dates = frame["date"].astype(str).str.replace("-", "", regex=False).str[:8]
+    factors = pd.to_numeric(frame["adj_factor"], errors="coerce")
+    if bool(symbols.eq("").any()) or bool(dates.ne(day).any()):
+        raise ValueError(f"adjusted_price_data_not_ready:adj_factor_identity_mismatch:{day}")
+    if bool(symbols.duplicated(keep=False).any()):
+        raise ValueError(f"adjusted_price_data_not_ready:duplicate_adj_factor_symbol:{day}")
+    if bool((~factors.gt(0.0)).any()):
+        raise ValueError(f"adjusted_price_data_not_ready:nonpositive_adj_factor:{day}")
+    factor_map = {str(symbol): float(factor) for symbol, factor in zip(symbols, factors, strict=True)}
+    return factor_map, {
+        "status": "ready",
+        "snapshot_date": day,
+        "path": str(path).replace("\\", "/"),
+        "symbol_count": int(len(factor_map)),
+    }
+
+
+def _adjusted_price_factor_gap(
+    *,
+    as_of_yyyymmdd: str,
+    required_symbols: set[str],
+    adj_factor_map: Mapping[str, float],
+) -> JsonDict | None:
+    missing_symbols = sorted(
+        symbol
+        for symbol in required_symbols
+        if not (
+            symbol in adj_factor_map
+            and math.isfinite(float(adj_factor_map[symbol]))
+            and float(adj_factor_map[symbol]) > 0.0
+        )
+    )
+    if not missing_symbols:
+        return None
+    sample = missing_symbols[:12]
+    return {
+        "status": "data_not_ready",
+        "reason": "missing_required_adj_factor_symbols",
+        "snapshot_date": str(as_of_yyyymmdd),
+        "required_symbol_count": int(len(required_symbols)),
+        "missing_symbol_count": int(len(missing_symbols)),
+        "missing_symbol_samples": sample,
+        "error": (
+            "adjusted_price_data_not_ready:missing_required_adj_factor_symbols:"
+            f"{as_of_yyyymmdd}:count={len(missing_symbols)}:sample={','.join(sample)}"
+        ),
+    }
+
+
+def _record_adjusted_price_factor_gap(*, stats: JsonDict, diagnostic: Mapping[str, object]) -> None:
+    stats["success"] = False
+    stats["error"] = str(diagnostic.get("error") or "adjusted_price_data_not_ready")
+    stats["adjusted_price_data_not_ready"] = dict(diagnostic)
+    coverage = stats.get("price_adjustment_coverage")
+    if isinstance(coverage, dict):
+        coverage["missing_factor_day_count"] = _int_or_zero(coverage.get("missing_factor_day_count")) + 1
+        coverage["missing_factor_symbol_count"] = _int_or_zero(diagnostic.get("missing_symbol_count"))
+        samples = diagnostic.get("missing_symbol_samples")
+        coverage["missing_factor_symbol_samples"] = (
+            [str(item) for item in samples] if isinstance(samples, list | tuple) else []
+        )
+
+
+def _adjusted_market_return_20d_for_universe(
+    *,
+    df_day: pd.DataFrame,
+    states: Mapping[str, _SymbolState],
+    adj_factor_map: Mapping[str, float],
+    universe_symbols: set[str],
+) -> float:
+    market_returns: list[float] = []
+    for market_row in df_day.itertuples(index=False):
+        market_sym = str(getattr(market_row, "symbol", "") or "").strip()
+        if market_sym not in universe_symbols:
+            continue
+        market_state = states.get(market_sym)
+        factor = float(adj_factor_map.get(market_sym, float("nan")))
+        raw_close = _safe_float(getattr(market_row, "close", None))
+        if market_state is None or len(market_state.close_hist) < 20:
+            continue
+        base_close = float(market_state.close_hist[-20])
+        if not (
+            math.isfinite(factor)
+            and factor > 0.0
+            and math.isfinite(raw_close)
+            and raw_close > 0.0
+            and base_close > 0.0
+        ):
+            continue
+        market_returns.append(float(raw_close * factor / base_close - 1.0))
+    if not market_returns:
+        return float("nan")
+    return float(np.mean(np.asarray(market_returns, dtype=float)))
+
+
+def _uses_exact_adjusted_price(cfg: SSOTRankerDatasetConfig) -> bool:
+    return (
+        str(cfg.feature_set_version) == STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION
+        and str(cfg.price_adjustment_semantics) == STOCK_SELECTION_PRICE_ADJUSTMENT_EXACT_ADJ_FACTOR
+    )
+
+
 def _resolve_fundamental_daily_snapshot_dir() -> Path:
     pm = PathManager()
     raw_root = pm.get_data_dir("raw")
@@ -715,6 +843,7 @@ class SSOTRankerDatasetConfig:
 
     # Features semantics（默认必须对齐当前正式 SSOT，而不是历史 v2）
     feature_set_version: str = STOCK_SELECTION_LGBM_FEATURE_SET_VERSION
+    price_adjustment_semantics: str = STOCK_SELECTION_PRICE_ADJUSTMENT_RAW
     feature_cols: tuple[str, ...] = (
         "atr_20d",
         "avg_amount_60d",
@@ -794,6 +923,8 @@ class _SymbolState:
     open_feature_hist: deque[float]
     vol_hist: deque[float]
     amt_hist: deque[float]
+    raw_volume_feature_hist: deque[float]
+    raw_amount_feature_hist: deque[float]
     ret1_hist: deque[float]
     tr_hist: deque[float]
     margin_buy_hist: deque[float]
@@ -809,6 +940,8 @@ class _SymbolState:
     tr_sum_20: float
     open_hist: deque[float]
     pending: deque[_PendingRow]
+    feature_date_hist: deque[str]
+    current_price_factor: float
 
 
 def _new_symbol_state(*, lookahead_days: int) -> _SymbolState:
@@ -819,6 +952,8 @@ def _new_symbol_state(*, lookahead_days: int) -> _SymbolState:
         open_feature_hist=deque(maxlen=61),
         vol_hist=deque(maxlen=60),
         amt_hist=deque(maxlen=60),
+        raw_volume_feature_hist=deque(maxlen=61),
+        raw_amount_feature_hist=deque(maxlen=61),
         ret1_hist=deque(maxlen=20),
         tr_hist=deque(maxlen=20),
         margin_buy_hist=deque(maxlen=6),
@@ -833,6 +968,8 @@ def _new_symbol_state(*, lookahead_days: int) -> _SymbolState:
         high_hist=deque(maxlen=max(1, int(future_diag_lookahead))),
         low_hist=deque(maxlen=max(1, int(future_diag_lookahead))),
         pending=deque(maxlen=max(1, int(future_diag_lookahead))),
+        feature_date_hist=deque(maxlen=61),
+        current_price_factor=1.0,
     )
 
 
@@ -912,7 +1049,11 @@ def _calc_features_from_state(st: _SymbolState) -> dict[str, float] | None:
         "return_20d": r20,
         "return_60d": r60,
         # Optional in code, but we keep the column for stable training schema.
-        "atr_20d": float(st.tr_sum_20 / 20.0) if len(st.tr_hist) >= 20 else float("nan"),
+        "atr_20d": (
+            float(st.tr_sum_20 / 20.0 / st.current_price_factor)
+            if len(st.tr_hist) >= 20 and st.current_price_factor > 0.0
+            else float("nan")
+        ),
     }
     # Facts-only: if any required feature becomes non-finite, drop the row (do not impute).
     required = [
@@ -937,6 +1078,76 @@ def _safe_float(v: object) -> float:
     except (TypeError, ValueError, OverflowError):
         return float("nan")
     return float(x) if math.isfinite(x) else float("nan")
+
+
+def _state_to_price_frame(st: _SymbolState) -> pd.DataFrame:
+    size = min(
+        len(st.close_hist),
+        len(st.feature_date_hist),
+        len(st.open_feature_hist),
+        len(st.high_feature_hist),
+        len(st.low_feature_hist),
+        len(st.raw_volume_feature_hist),
+        len(st.raw_amount_feature_hist),
+        61,
+    )
+    if size <= 0:
+        return pd.DataFrame()
+    rows = {
+        "trade_date": list(st.feature_date_hist)[-size:],
+        "open": list(st.open_feature_hist)[-size:],
+        "high": list(st.high_feature_hist)[-size:],
+        "low": list(st.low_feature_hist)[-size:],
+        "close": list(st.close_hist)[-size:],
+        "volume": list(st.raw_volume_feature_hist)[-size:],
+        "amount": list(st.raw_amount_feature_hist)[-size:],
+    }
+    return pd.DataFrame(rows)
+
+
+def _record_price_feature_state(
+    *,
+    st: _SymbolState,
+    as_of_date: str,
+    price_factor: float,
+    open_price: float,
+    high_price: float,
+    low_price: float,
+    close_price: float,
+    raw_volume: float,
+    raw_amount: float,
+) -> None:
+    st.current_price_factor = float(price_factor)
+    st.close_hist.append(float(close_price))
+    st.feature_date_hist.append(str(as_of_date))
+    if math.isfinite(open_price):
+        st.open_feature_hist.append(float(open_price))
+    if math.isfinite(high_price):
+        st.high_feature_hist.append(float(high_price))
+    if math.isfinite(low_price):
+        st.low_feature_hist.append(float(low_price))
+    st.raw_volume_feature_hist.append(float(raw_volume) if math.isfinite(raw_volume) else float("nan"))
+    st.raw_amount_feature_hist.append(float(raw_amount))
+
+
+def _build_adjusted_structure_intent_row(st: _SymbolState) -> JsonDict:
+    frame = _state_to_price_frame(st)
+    if frame.empty:
+        return {}
+    try:
+        from zservices.preflight.structure_intent_phase1a_probe_service import (
+            build_structure_intent_row_from_ohlcv,
+        )
+
+        return dict(
+            build_structure_intent_row_from_ohlcv(
+                ohlcv_df=frame,
+                as_of_date=str(frame["trade_date"].iloc[-1]),
+            )
+            or {}
+        )
+    except READONLY_DATASET_EXCEPTIONS:
+        return {}
 
 
 def _calc_features_from_state_v3(
@@ -1518,6 +1729,14 @@ def _init_ranker_dataset_stats(
         "snapshot_read_failed_days": 0,
         "snapshot_read_failure_samples": [],
         "snapshot_read_retry_attempts": int(_DAILY_SNAPSHOT_READ_RETRY_ATTEMPTS),
+        "price_adjustment_semantics": str(
+            getattr(cfg, "price_adjustment_semantics", STOCK_SELECTION_PRICE_ADJUSTMENT_RAW)
+        ),
+        "price_adjustment_coverage": {
+            "factor_snapshot_dates": [],
+            "factor_snapshot_count": 0,
+            "missing_factor_day_count": 0,
+        },
         "feature_warmup_trading_days_requested": int(cfg.feature_warmup_trading_days),
         "lookahead_trading_days": int(lookahead),
         "purge_set_days": int(purge_set_days),
@@ -1562,6 +1781,9 @@ def _init_ranker_dataset_stats(
                 getattr(cfg, "allow_experimental_multi_horizon_label", False)
             ),
             "feature_set_version": str(getattr(cfg, "feature_set_version", STOCK_SELECTION_LGBM_FEATURE_SET_VERSION)),
+            "price_adjustment_semantics": str(
+                getattr(cfg, "price_adjustment_semantics", STOCK_SELECTION_PRICE_ADJUSTMENT_RAW)
+            ),
             "feature_cols": list(cfg.feature_cols),
             "train_months": [int(cfg.train_month_start), int(cfg.train_month_end)],
             "val_months": [int(cfg.val_month_start), int(cfg.val_month_end)],
@@ -2094,6 +2316,7 @@ def build_ssot_ranker_datasets_shared_scan(
     want_v10_2b = bool(feature_flags["want_v10_2b"])
     want_v11 = bool(feature_flags["want_v11"])
     want_v11_1 = bool(feature_flags["want_v11_1"])
+    use_adjusted_price = any(_uses_exact_adjusted_price(req.cfg) for req in req_by_trader.values())
 
     states: dict[str, _SymbolState] = {}
     groups_emitted_total = 0
@@ -2186,6 +2409,20 @@ def build_ssot_ranker_datasets_shared_scan(
         if df_day is None or df_day.empty or "symbol" not in df_day.columns:
             continue
 
+        adj_factor_map: dict[str, float] = {}
+        if use_adjusted_price:
+            adj_factor_map, adj_factor_diag = _load_exact_adj_factor_map(as_of_yyyymmdd)
+            for stats in stats_by_trader.values():
+                if isinstance(stats, dict):
+                    stats["price_adjustment_semantics"] = STOCK_SELECTION_PRICE_ADJUSTMENT_EXACT_ADJ_FACTOR
+                    stats["adj_factor_last_snapshot"] = dict(adj_factor_diag)
+                    coverage = stats.get("price_adjustment_coverage")
+                    if isinstance(coverage, dict):
+                        dates = coverage.setdefault("factor_snapshot_dates", [])
+                        if isinstance(dates, list) and as_of_yyyymmdd not in dates:
+                            dates.append(as_of_yyyymmdd)
+                        coverage["factor_snapshot_count"] = int(len(dates)) if isinstance(dates, list) else 0
+
         daily_aux = _load_daily_auxiliary_context(
             df_day=df_day,
             as_of_date=str(as_of_date),
@@ -2252,6 +2489,29 @@ def build_ssot_ranker_datasets_shared_scan(
             tt: {int(h): [] for h in _R1_FUTURE_RETURN_HORIZONS}
             for tt in req_by_trader
         }
+        adjusted_market_return_20d = float("nan")
+        if use_adjusted_price:
+            required_factor_symbols = {
+                str(symbol).strip()
+                for symbol in df_day["symbol"].astype(str).tolist()
+                if str(symbol).strip()
+            }
+            factor_gap = _adjusted_price_factor_gap(
+                as_of_yyyymmdd=as_of_yyyymmdd,
+                required_symbols=required_factor_symbols,
+                adj_factor_map=adj_factor_map,
+            )
+            if factor_gap is not None:
+                for stats in stats_by_trader.values():
+                    if isinstance(stats, dict):
+                        _record_adjusted_price_factor_gap(stats=stats, diagnostic=factor_gap)
+                return {}, stats_by_trader
+            adjusted_market_return_20d = _adjusted_market_return_20d_for_universe(
+                df_day=df_day,
+                states=states,
+                adj_factor_map=adj_factor_map,
+                universe_symbols=set(kept_set),
+            )
 
         stage_started_at = time.perf_counter()
         for row in df_day.itertuples(index=False):
@@ -2272,11 +2532,22 @@ def build_ssot_ranker_datasets_shared_scan(
                 mbuy = _safe_float(mr.get("margin_buy"))
                 st.margin_buy_hist.append(float(mbuy) if math.isfinite(mbuy) else float("nan"))
 
-            o = _safe_float(getattr(row, "open", None))
-            h = _safe_float(getattr(row, "high", None))
-            lo = _safe_float(getattr(row, "low", None))
-            c = _safe_float(getattr(row, "close", None))
+            raw_o = _safe_float(getattr(row, "open", None))
+            raw_h = _safe_float(getattr(row, "high", None))
+            raw_lo = _safe_float(getattr(row, "low", None))
+            raw_c = _safe_float(getattr(row, "close", None))
             v = _safe_float(getattr(row, "volume", None))
+            factor = float(adj_factor_map.get(sym, float("nan"))) if use_adjusted_price else 1.0
+            o = float(raw_o * factor) if math.isfinite(raw_o) else float("nan")
+            h = float(raw_h * factor) if math.isfinite(raw_h) else float("nan")
+            lo = float(raw_lo * factor) if math.isfinite(raw_lo) else float("nan")
+            c = float(raw_c * factor) if math.isfinite(raw_c) else float("nan")
+            raw_amount = _safe_float(getattr(row, "amount", None))
+            raw_amount_value = (
+                raw_amount
+                if math.isfinite(raw_amount)
+                else (float(raw_c * v) if math.isfinite(raw_c) and raw_c > 0.0 and math.isfinite(v) else float("nan"))
+            )
 
             try:
                 st.open_hist.append(float(o))
@@ -2401,17 +2672,26 @@ def build_ssot_ranker_datasets_shared_scan(
                         if math.isfinite(tr):
                             st.tr_sum_20 = _append_roll_sum(st.tr_hist, x=float(tr), current_sum=st.tr_sum_20)
                 st.prev_close = float(c)
-                st.close_hist.append(float(c))
-                if math.isfinite(o):
-                    st.open_feature_hist.append(float(o))
-                if math.isfinite(h):
-                    st.high_feature_hist.append(float(h))
-                if math.isfinite(lo):
-                    st.low_feature_hist.append(float(lo))
+                _record_price_feature_state(
+                    st=st,
+                    as_of_date=str(as_of_date),
+                    price_factor=float(factor),
+                    open_price=float(o),
+                    high_price=float(h),
+                    low_price=float(lo),
+                    close_price=float(c),
+                    raw_volume=float(v),
+                    raw_amount=float(raw_amount_value),
+                )
             if math.isfinite(v):
                 st.vol_sum_60 = _append_roll_sum(st.vol_hist, x=float(v), current_sum=st.vol_sum_60)
-                if math.isfinite(c) and c > 0.0:
-                    st.amt_sum_60 = _append_roll_sum(st.amt_hist, x=float(c * v), current_sum=st.amt_sum_60)
+                amount_value = (
+                    raw_amount_value
+                    if use_adjusted_price and math.isfinite(raw_amount_value)
+                    else (float(raw_c * v) if math.isfinite(raw_c) and raw_c > 0.0 else float("nan"))
+                )
+                if math.isfinite(amount_value):
+                    st.amt_sum_60 = _append_roll_sum(st.amt_hist, x=float(amount_value), current_sum=st.amt_sum_60)
 
             if want_v9 or want_v10_1 or want_v10_2a or want_v10_2b or want_v11 or want_v11_1:
                 fund_row = fund_map_get(sym)
@@ -2425,6 +2705,14 @@ def build_ssot_ranker_datasets_shared_scan(
                     sector_row = _sector_feature_to_ranker_row(sf)
                 sector_row = _merge_sector_summary_row(sector_row, sector_summary_row)
                 structure_intent_row = structure_intent_map_for_date.get(sym)
+                stock_behavior_row_for_features: Mapping[str, object] | None = stock_behavior_map_get(sym)
+                if use_adjusted_price:
+                    adjusted_price_frame = _state_to_price_frame(st)
+                    stock_behavior_row_for_features = build_stock_selection_adjusted_price_stock_behavior_features(
+                        continuous_ohlcv_df=adjusted_price_frame,
+                        market_return_20d=adjusted_market_return_20d,
+                    )
+                    structure_intent_row = _build_adjusted_structure_intent_row(st)
                 if want_v11_1:
                     feats_today = _calc_features_from_state_v11_1_energy_profile_candidate(
                         st=st,
@@ -2434,7 +2722,7 @@ def build_ssot_ranker_datasets_shared_scan(
                         fina_row=fina_row,
                         sector_row=sector_row,
                         market_env_row=market_env_row,
-                        stock_behavior_row=stock_behavior_map_get(sym),
+                        stock_behavior_row=stock_behavior_row_for_features,
                         structure_intent_row=structure_intent_row if isinstance(structure_intent_row, dict) else None,
                     )
                 elif want_v10_1 or want_v11:
@@ -2446,7 +2734,7 @@ def build_ssot_ranker_datasets_shared_scan(
                         fina_row=fina_row,
                         sector_row=sector_row,
                         market_env_row=market_env_row,
-                        stock_behavior_row=stock_behavior_map_get(sym),
+                        stock_behavior_row=stock_behavior_row_for_features,
                         structure_intent_row=structure_intent_row if isinstance(structure_intent_row, dict) else None,
                     )
                 elif want_v10_2a:
@@ -2458,7 +2746,7 @@ def build_ssot_ranker_datasets_shared_scan(
                         fina_row=fina_row,
                         sector_row=sector_row,
                         market_env_row=market_env_row,
-                        stock_behavior_row=stock_behavior_map_get(sym),
+                        stock_behavior_row=stock_behavior_row_for_features,
                     )
                 elif want_v10_2b:
                     feats_today = _calc_features_from_state_v10_2b_structure_candidate(
@@ -2469,7 +2757,7 @@ def build_ssot_ranker_datasets_shared_scan(
                         fina_row=fina_row,
                         sector_row=sector_row,
                         market_env_row=market_env_row,
-                        stock_behavior_row=stock_behavior_map_get(sym),
+                        stock_behavior_row=stock_behavior_row_for_features,
                         structure_intent_row=structure_intent_row if isinstance(structure_intent_row, dict) else None,
                     )
                 else:
@@ -2481,7 +2769,7 @@ def build_ssot_ranker_datasets_shared_scan(
                         fina_row=fina_row,
                         sector_row=sector_row,
                         market_env_row=market_env_row,
-                        stock_behavior_row=stock_behavior_map_get(sym),
+                        stock_behavior_row=stock_behavior_row_for_features,
                         structure_intent_row=structure_intent_row if isinstance(structure_intent_row, dict) else None,
                     )
             elif want_v8:
@@ -3035,6 +3323,7 @@ def iter_ssot_cross_section_ranker_groups(
     want_v10_2b = bool(feature_flags["want_v10_2b"])
     want_v11 = bool(feature_flags["want_v11"])
     want_v11_1 = bool(feature_flags["want_v11_1"])
+    use_adjusted_price = _uses_exact_adjusted_price(cfg)
 
     def _iter() -> Iterator[JsonDict]:
         states: dict[str, _SymbolState] = {}
@@ -3117,6 +3406,18 @@ def iter_ssot_cross_section_ranker_groups(
             if df_day is None or df_day.empty or "symbol" not in df_day.columns:
                 continue
 
+            adj_factor_map: dict[str, float] = {}
+            if use_adjusted_price:
+                adj_factor_map, adj_factor_diag = _load_exact_adj_factor_map(as_of_yyyymmdd)
+                stats["price_adjustment_semantics"] = STOCK_SELECTION_PRICE_ADJUSTMENT_EXACT_ADJ_FACTOR
+                stats["adj_factor_last_snapshot"] = dict(adj_factor_diag)
+                coverage = stats.get("price_adjustment_coverage")
+                if isinstance(coverage, dict):
+                    dates = coverage.setdefault("factor_snapshot_dates", [])
+                    if isinstance(dates, list) and as_of_yyyymmdd not in dates:
+                        dates.append(as_of_yyyymmdd)
+                    coverage["factor_snapshot_count"] = int(len(dates)) if isinstance(dates, list) else 0
+
             # Optional: load same-day fundamental/margin snapshots (facts-only; missing => empty).
             daily_aux = _load_daily_auxiliary_context(
                 df_day=df_day,
@@ -3159,6 +3460,28 @@ def iter_ssot_cross_section_ranker_groups(
                 kept_set = set(kept_set) & set(pool_eligible)
                 stats["historical_stock_pool_last_day"] = dict(pool_day_diag)
 
+            adjusted_market_return_20d = float("nan")
+            if use_adjusted_price:
+                required_factor_symbols = {
+                    str(symbol).strip()
+                    for symbol in df_day["symbol"].astype(str).tolist()
+                    if str(symbol).strip()
+                }
+                factor_gap = _adjusted_price_factor_gap(
+                    as_of_yyyymmdd=as_of_yyyymmdd,
+                    required_symbols=required_factor_symbols,
+                    adj_factor_map=adj_factor_map,
+                )
+                if factor_gap is not None:
+                    _record_adjusted_price_factor_gap(stats=stats, diagnostic=factor_gap)
+                    return
+                adjusted_market_return_20d = _adjusted_market_return_20d_for_universe(
+                    df_day=df_day,
+                    states=states,
+                    adj_factor_map=adj_factor_map,
+                    universe_symbols=set(kept_set),
+                )
+
             # Emit group for day_idx - lookahead (label becomes available today).
             emit_date = calendar_iso[day_idx - lookahead] if day_idx >= lookahead else None
             group_rows: list[JsonDict] = []
@@ -3187,11 +3510,22 @@ def iter_ssot_cross_section_ranker_groups(
                     st.margin_buy_hist.append(float(mbuy) if math.isfinite(mbuy) else float("nan"))
 
                 # Extract OHLCV. If schema drifts, treat as missing (facts-only).
-                o = _safe_float(getattr(row, "open", None))
-                h = _safe_float(getattr(row, "high", None))
-                lo = _safe_float(getattr(row, "low", None))
-                c = _safe_float(getattr(row, "close", None))
+                raw_o = _safe_float(getattr(row, "open", None))
+                raw_h = _safe_float(getattr(row, "high", None))
+                raw_lo = _safe_float(getattr(row, "low", None))
+                raw_c = _safe_float(getattr(row, "close", None))
                 v = _safe_float(getattr(row, "volume", None))
+                raw_amount = _safe_float(getattr(row, "amount", None))
+                factor = float(adj_factor_map.get(sym, float("nan"))) if use_adjusted_price else 1.0
+                o = float(raw_o * factor) if math.isfinite(raw_o) else float("nan")
+                h = float(raw_h * factor) if math.isfinite(raw_h) else float("nan")
+                lo = float(raw_lo * factor) if math.isfinite(raw_lo) else float("nan")
+                c = float(raw_c * factor) if math.isfinite(raw_c) else float("nan")
+                raw_amount_value = (
+                    raw_amount
+                    if math.isfinite(raw_amount)
+                    else (float(raw_c * v) if math.isfinite(raw_c) and raw_c > 0.0 and math.isfinite(v) else float("nan"))
+                )
 
                 # --- label emission (uses open at t+1 and t+1+H; when at exit day, emit as_of day) ---
                 try:
@@ -3319,18 +3653,27 @@ def iter_ssot_cross_section_ranker_groups(
                             if math.isfinite(tr):
                                 st.tr_sum_20 = _append_roll_sum(st.tr_hist, x=float(tr), current_sum=st.tr_sum_20)
                     st.prev_close = float(c)
-                    st.close_hist.append(float(c))
-                    if math.isfinite(o):
-                        st.open_feature_hist.append(float(o))
-                    if math.isfinite(h):
-                        st.high_feature_hist.append(float(h))
-                    if math.isfinite(lo):
-                        st.low_feature_hist.append(float(lo))
+                    _record_price_feature_state(
+                        st=st,
+                        as_of_date=str(as_of_date),
+                        price_factor=float(factor),
+                        open_price=float(o),
+                        high_price=float(h),
+                        low_price=float(lo),
+                        close_price=float(c),
+                        raw_volume=float(v),
+                        raw_amount=float(raw_amount_value),
+                    )
                 # volume can be 0 for suspended; keep it (features require 60d average, and we prefer facts-only).
                 if math.isfinite(v):
                     st.vol_sum_60 = _append_roll_sum(st.vol_hist, x=float(v), current_sum=st.vol_sum_60)
-                    if math.isfinite(c) and c > 0.0:
-                        st.amt_sum_60 = _append_roll_sum(st.amt_hist, x=float(c * v), current_sum=st.amt_sum_60)
+                    amount_value = (
+                        raw_amount_value
+                        if use_adjusted_price and math.isfinite(raw_amount_value)
+                        else (float(raw_c * v) if math.isfinite(raw_c) and raw_c > 0.0 else float("nan"))
+                    )
+                    if math.isfinite(amount_value):
+                        st.amt_sum_60 = _append_roll_sum(st.amt_hist, x=float(amount_value), current_sum=st.amt_sum_60)
 
                 if want_v9 or want_v10_1 or want_v10_2a or want_v10_2b or want_v11 or want_v11_1:
                     fund_row = fund_map.get(sym)
@@ -3364,6 +3707,14 @@ def iter_ssot_cross_section_ranker_groups(
                         except READONLY_DATASET_EXCEPTIONS:
                             branch_market_env_row = None
                     structure_intent_row = dict(structure_intent_by_date.get(str(as_of_date)) or {}).get(sym)
+                    stock_behavior_row_for_features: Mapping[str, object] | None = stock_behavior_map.get(sym)
+                    if use_adjusted_price:
+                        adjusted_price_frame = _state_to_price_frame(st)
+                        stock_behavior_row_for_features = build_stock_selection_adjusted_price_stock_behavior_features(
+                            continuous_ohlcv_df=adjusted_price_frame,
+                            market_return_20d=adjusted_market_return_20d,
+                        )
+                        structure_intent_row = _build_adjusted_structure_intent_row(st)
                     if want_v11_1:
                         feats_today = _calc_features_from_state_v11_1_energy_profile_candidate(
                             st=st,
@@ -3373,7 +3724,7 @@ def iter_ssot_cross_section_ranker_groups(
                             fina_row=fina_row,
                             sector_row=sector_row,
                             market_env_row=branch_market_env_row,
-                            stock_behavior_row=stock_behavior_map.get(sym),
+                            stock_behavior_row=stock_behavior_row_for_features,
                             structure_intent_row=structure_intent_row if isinstance(structure_intent_row, dict) else None,
                         )
                     elif want_v10_1 or want_v11:
@@ -3385,7 +3736,7 @@ def iter_ssot_cross_section_ranker_groups(
                             fina_row=fina_row,
                             sector_row=sector_row,
                             market_env_row=branch_market_env_row,
-                            stock_behavior_row=stock_behavior_map.get(sym),
+                            stock_behavior_row=stock_behavior_row_for_features,
                             structure_intent_row=structure_intent_row if isinstance(structure_intent_row, dict) else None,
                         )
                     elif want_v10_2a:
@@ -3397,7 +3748,7 @@ def iter_ssot_cross_section_ranker_groups(
                             fina_row=fina_row,
                             sector_row=sector_row,
                             market_env_row=branch_market_env_row,
-                            stock_behavior_row=stock_behavior_map.get(sym),
+                            stock_behavior_row=stock_behavior_row_for_features,
                         )
                     elif want_v10_2b:
                         feats_today = _calc_features_from_state_v10_2b_structure_candidate(
@@ -3408,7 +3759,7 @@ def iter_ssot_cross_section_ranker_groups(
                             fina_row=fina_row,
                             sector_row=sector_row,
                             market_env_row=branch_market_env_row,
-                            stock_behavior_row=stock_behavior_map.get(sym),
+                            stock_behavior_row=stock_behavior_row_for_features,
                             structure_intent_row=structure_intent_row if isinstance(structure_intent_row, dict) else None,
                         )
                     else:

@@ -11,7 +11,8 @@
 - 做完如何判断有没有用：以后任何人只看本文件，就应能回答 3 个问题--正式单票基线是谁、账户级预算是谁、最终订单为什么比原始目标更小。
 
 - 当前正式结论：
-  - `trading_plan_generation.max_position_size=0.1` 确实是当前 canonical 计划生成的**单票基线**。
+  - `config/config.json::trading_plan_generation.max_position_size=0.3` 是当前 canonical 计划生成的**正式单票基线**。
+  - `TradingPlanGenerationConfig.max_position_size=0.1` 只是 SSOT 缺失或读取失败时的代码 fallback，不是当前正式配置。
   - 但它**不是唯一**决定最终仓位的规则；正式主链至少还叠加了：
     - 总暴露控制；
     - PositionSizing 缩放；
@@ -62,7 +63,8 @@
   - `config/config.json::trading_plan_generation.*`
   - `zservices/trading/trading_plan_generation_service.py::TradingPlanGenerationConfig`
 - 当前关键值：
-  - `max_position_size=0.1`
+  - 正式 SSOT：`max_position_size=0.3`
+  - 代码 fallback：`max_position_size=0.1`
   - `target_gross_exposure=1.0`
   - `exposure_cap=0.9`
   - `max_orders_per_trader=3`
@@ -183,9 +185,9 @@
 
 ## 3）哪些值容易被误读
 
-- `trading_plan_generation.max_position_size=0.1`
-  - 正确理解：正式计划生成单票基线。
-  - 常见误读：它就是今天唯一单票上限。
+- `config/config.json::trading_plan_generation.max_position_size=0.3`
+  - 正确理解：当前正式计划生成的单票基线；最终目标仓位仍受后续各层共同约束。
+  - 常见误读：它就是今天唯一单票上限，或把代码 fallback `0.1` 误当成当前正式值。
 
 - `risk_management.max_position_size=0.4`
   - 正确理解：风险层基准阈值，用于算 `effective_position_limit`。
@@ -279,8 +281,8 @@
 
 ## 5）当前不建议直接做的事
 
-- 不建议直接把 `max_position_size` 从 `0.10` 一步提到 `0.20~0.30`
-  - 原因：预算层和集中度层还没有完全收口成"谁都一眼看得懂"的正式口径。
+- 不建议把代码 fallback `0.10` 当成正式 SSOT，或再次把正式 `max_position_size=0.30` 无证据上调。
+  - 原因：`0.10` 只是配置缺失时的保守 fallback；正式值为 `config/config.json::trading_plan_generation.max_position_size=0.30`，最终目标仍会被市场风险 cap、总暴露、账户预算和执行约束继续限制。
 
 - 不建议把训练参数当 live 风控参数
   - 原因：训练时"看 8 只票"不等于实盘就该持有 8 只票。
@@ -288,17 +290,25 @@
 - 不建议把历史约束文件直接当正式主链依据
   - 原因：会把历史设计、实验约束、当前生产语义混在一起。
 
+- 不建议把 MarketEnv 低置信直接升级为空仓或总暴露硬门。
+  - 当前事实：MarketEnv `behavior_gate.allowed=false / reason=market_env_low_confidence_noop` 仍是诊断态，不改变行为；正式市场风险 overlay 另读指数风险事实并已在 `2026-08-14` 给出 `extreme_risk / cap=0.15`。
+  - 原因：低置信既可能出现在继续下跌前，也可能出现在反弹早期；当前没有跨窗口证据证明硬性空仓能提高收益风险比。
+
+- 不建议新增一条粗暴总暴露硬门来替代机会识别。
+  - 已有只读同源对照（`2026-07-16`、25 个交易日，目标总暴露 `1.0` 对 `0.8`）中，收益由约 `-4.02%` 变为约 `-5.56%`，最大回撤只改善约 `0.22` 个百分点，且现金/投入路径没有稳定改善。
+  - 该证据只支持继续观察“减少坏入场”，不支持把总暴露阈值固化为正式行为，也不支持宣称 selector 或 RL 因此变强。
+
 ## 6）推荐改进方案
 
 ### 推荐方案（最省心）
 
-- 先做 2 件事：
-  - 补齐默认正式导出链路的 `seat_state_snapshot` 前置注入；
-  - 再做 `0.10 / 0.15 / 0.20 / 0.25` 四档离线对照。
+- 保持当前正式风险链不变，先做两件事：
+  - 继续验证默认正式导出链路的 `seat_state_snapshot` 前置注入是否稳定；
+  - 对市场风险 cap、总暴露、买入资格分别做单变量离线对照，不把三者混成一个“市场差就空仓”的规则。
 - 好处：
-  - 先把护栏接好，再讨论提仓位，长期更省心。
+  - 先确认已有护栏真正被消费，再决定是否需要新的行为；避免用未经证明的硬门错过反弹。
 - 代价：
-  - 需要先做一点治理收口，不能今天拍脑袋就改大仓位。
+  - 在证据不足时仍会保留少量受控交易，不会立刻变成全仓或全空。
 
 ### 备选方案（更强但更复杂）
 
@@ -338,9 +348,12 @@
 - 人话：
   - 不是"顺手写个脚本跑一下"，而是已经有正式入口、正式产物路径、正式回放语义。
 
-### 7.3 四档 `0.10 / 0.15 / 0.20 / 0.25` 怎么做
+### 7.3 仓位对照怎么做
 
-- 当前项目已有正式模式对照工具，原本用于 `kelly_cap_only vs bayes_kelly`：
+- 当前项目已有正式模式对照工具，原本用于 `kelly_cap_only vs bayes_kelly`；新对照必须一次只改变一个职责内变量：
+  - 市场风险 cap：`off` 与当前正式 `market_regime_position_overlay_v1`；
+  - 总暴露预算：只显式改变 `target_gross_exposure_off/on`，两侧 PositionSizing 和 RebalanceScheduler 必须完全相同；
+  - 不把固定“每周一次买入”、任意仓位倍率或 MarketEnv 低置信空仓混入同一实验。
   - `tools/submit_position_sizing_mode_offline_compare_request.py`
   - `zservices/trading/position_sizing_mode_offline_compare_service.py`
 - 若要做"单票上限四档位"对照，推荐沿用同一套路，不新造第二套脚本：
@@ -430,10 +443,10 @@
 
 ## 8）建议的实施顺序
 
-- 第 1 步：先补默认正式链路的 `seat_state_snapshot` 前置注入方案。
-- 第 2 步：用最近 `12` 个 `window_end` 跑四档对照。
-- 第 3 步：若 `0.15 / 0.20` 在收益、回撤、换手上同时更优，再扩大到 `52` 窗口复核。
-- 第 4 步：若长窗口仍稳定更优，再考虑把正式基线从 `0.10` 上调到更高档位。
+- 第 1 步：确认默认正式链路在生成最终信号前稳定注入当前 live `seat_state_snapshot`；该快照只负责账户/席位可用资金事实，不替代市场机会判断。
+- 第 2 步：保持正式 `max_position_size=0.30` 和现有 `market_regime_position_overlay_v1` 不变，先读取每个交易日实际风险桶、有效单票 cap、总暴露、现金和买入结果。
+- 第 3 步：若仍需研究，只允许一次改变一个职责内变量：市场风险 cap、总暴露预算或买入资格；复用现有隔离 offline compare，固定 selector、RL serving、账户、费用、T+1 和窗口输入。
+- 第 4 步：只有跨不重叠窗口同时改善收益/回撤/尾部损失，并能解释反弹漏失与执行路径，才提出正式行为变更；证据不足时保持当前正式链，不把 MarketEnv 低置信直接变成空仓规则。
 
 ## 9）验收口径
 

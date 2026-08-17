@@ -577,6 +577,14 @@ def _evaluate_relative_cross_seed_consensus(
         _safe_float(current_identity.get("repeat_index"), 0.0)
     ) < 2:
         _append_unique_reason(reasons, "repeat_index_not_confirmed")
+    if int(_safe_float(prior_identity.get("repeat_total"), 0.0)) != 2 or int(
+        _safe_float(current_identity.get("repeat_total"), 0.0)
+    ) != 2:
+        _append_unique_reason(reasons, "formal_repeat_total_must_be_two")
+    if int(_safe_float(prior_identity.get("repeat_index"), 0.0)) != 1 or int(
+        _safe_float(current_identity.get("repeat_index"), 0.0)
+    ) != 2:
+        _append_unique_reason(reasons, "formal_repeat_identity_must_be_one_then_two")
     if str(prior_identity.get("incumbent_artifact_id") or "") != incumbent_artifact_id or not incumbent_artifact_id:
         _append_unique_reason(reasons, "incumbent_artifact_mismatch")
 

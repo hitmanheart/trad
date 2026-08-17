@@ -87,6 +87,19 @@ class ModelArtifactStore(IModelArtifactStore):
         persistence = self._get_persistence()
         return persistence.load_model(model_id=str(artifact_id))
 
+    def update_metadata(
+        self,
+        *,
+        artifact_id: str,
+        metadata: Mapping[str, object],
+    ) -> None:
+        if not artifact_id:
+            raise ValueError("artifact_id is required")
+        self._get_persistence().update_metadata(
+            model_id=str(artifact_id),
+            metadata=dict(metadata),
+        )
+
     def list_models(self, *, prefix: str | None = None) -> list[ModelArtifactMetadata]:
         persistence = self._get_persistence()
         raw = persistence.list_models()

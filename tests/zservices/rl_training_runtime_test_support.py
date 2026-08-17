@@ -126,6 +126,10 @@ def _install_fast_training_stub(monkeypatch) -> None:
         lambda self, *, model_key, model_obj, metadata=None: f"{model_key}__fake_artifact",
     )
     monkeypatch.setattr(
+        "zservices.training.rl_training_runtime.ModelArtifactStore.update_metadata",
+        lambda self, *, artifact_id, metadata: None,
+    )
+    monkeypatch.setattr(
         "zservices.training.rl_training_runtime.ModelArtifactStore.load_model",
         lambda self, *, artifact_id: _FastFakeAlgo("MlpPolicy", None),
     )

@@ -17,6 +17,12 @@ JsonDict = dict[str, object]
 STOCK_SELECTION_LGBM_DESIGN_VERSION = "stock_selection_lgbm_fix_lgbm_2_v1"
 STOCK_SELECTION_LGBM_FEATURE_SET_VERSION = "stock_selection_features_v11_1_energy_profile_trader_specific"
 STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION = "label_v7"
+STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION = (
+    "stock_selection_features_v12_adjusted_price_dual_view_candidate"
+)
+STOCK_SELECTION_LGBM_ADJUSTED_PRICE_LABEL_FAMILY_VERSION = "label_v7_adjusted_price_dual_view_v1"
+STOCK_SELECTION_PRICE_ADJUSTMENT_RAW = "raw_ohlcv_v1"
+STOCK_SELECTION_PRICE_ADJUSTMENT_EXACT_ADJ_FACTOR = "raw_ohlc_times_same_day_adj_factor_v1"
 STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID = "stock_selection_lgbm_profile_6m_td42_msw_soft_v2"
 STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES = ("stable", "trend", "opportunistic", "explorer")
 STOCK_SELECTION_LGBM_FORMAL_TRAINING_HORIZON_DAYS_BY_TRADER = {
@@ -203,6 +209,7 @@ _STOCK_SELECTION_FEATURE_SET_LIFECYCLE: dict[str, str] = {
     "stock_selection_features_v10_2b_structure_candidate": "candidate",
     "stock_selection_features_v11_structure_stable_heat": "history_only",
     "stock_selection_features_v11_1_energy_profile_candidate": "candidate",
+    STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION: "candidate",
     STOCK_SELECTION_LGBM_FEATURE_SET_VERSION: "formal",
 }
 
@@ -243,6 +250,24 @@ def get_rl_observation_schema_lifecycle(schema_version: str | None) -> JsonDict:
         "lifecycle": lifecycle,
         "history_only": bool(lifecycle == "history_only"),
         "is_formal": bool(lifecycle == "formal"),
+    }
+
+
+def get_stock_selection_price_contract(feature_set_version: str | None) -> JsonDict:
+    version = str(feature_set_version or "").strip()
+    adjusted = version == STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION
+    return {
+        "price_adjustment_semantics": (
+            STOCK_SELECTION_PRICE_ADJUSTMENT_EXACT_ADJ_FACTOR
+            if adjusted
+            else STOCK_SELECTION_PRICE_ADJUSTMENT_RAW
+        ),
+        "label_family_version": (
+            STOCK_SELECTION_LGBM_ADJUSTED_PRICE_LABEL_FAMILY_VERSION
+            if adjusted
+            else STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION
+        ),
+        "requires_exact_adj_factor": bool(adjusted),
     }
 
 
@@ -302,6 +327,12 @@ def get_stock_selection_lgbm_version_contract() -> JsonDict:
         "design_version": STOCK_SELECTION_LGBM_DESIGN_VERSION,
         "feature_set_version": STOCK_SELECTION_LGBM_FEATURE_SET_VERSION,
         "label_family_version": STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION,
+        "price_adjustment_semantics": STOCK_SELECTION_PRICE_ADJUSTMENT_RAW,
+        "adjusted_price_candidate": {
+            "feature_set_version": STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION,
+            "label_family_version": STOCK_SELECTION_LGBM_ADJUSTED_PRICE_LABEL_FAMILY_VERSION,
+            "price_adjustment_semantics": STOCK_SELECTION_PRICE_ADJUSTMENT_EXACT_ADJ_FACTOR,
+        },
         "training_profile_id": STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
         "train_window_months": int(STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS),
         "val_window_months": int(STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS),
@@ -654,6 +685,10 @@ __all__ = [
     "STOCK_SELECTION_LGBM_DESIGN_VERSION",
     "STOCK_SELECTION_LGBM_FEATURE_SET_VERSION",
     "STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION",
+    "STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION",
+    "STOCK_SELECTION_LGBM_ADJUSTED_PRICE_LABEL_FAMILY_VERSION",
+    "STOCK_SELECTION_PRICE_ADJUSTMENT_RAW",
+    "STOCK_SELECTION_PRICE_ADJUSTMENT_EXACT_ADJ_FACTOR",
     "STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID",
     "STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES",
     "STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK",
@@ -707,6 +742,7 @@ __all__ = [
     "SECTOR_ENV_SUMMARY_FEATURE_SET_VERSION",
     "SECTOR_ENV_MANIFEST_SCHEMA_VERSION",
     "get_stock_selection_lgbm_version_contract",
+    "get_stock_selection_price_contract",
     "get_stock_selection_supervised_version_contract",
     "get_formal_rl_observation_schema_version",
     "get_rl_observation_schema_lifecycle_for_trader",

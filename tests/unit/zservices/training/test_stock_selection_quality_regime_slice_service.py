@@ -88,9 +88,15 @@ def test_generate_stock_selection_quality_regime_slice_reads_market_env_and_dedu
             "window_end": "2026-03-14",
             "source": "candidate_history_live_scores",
             "execution_mode": "candidate_history_backfill",
+            "design_version": "stock_selection_quality_service_v2_same_day_adjusted_ohlc",
             "feature_set_version": "candidate_history_live_scores",
             "label_family_version": "label_demo",
             "training_profile_id": "profile_demo",
+            "metadata": {
+                "price_adjustment_semantics": "raw_ohlc_times_same_day_adj_factor_v1",
+                "derived_readout_eligible": True,
+                "lineage_status": "qualified_current_selector",
+            },
             "by_trader": {
                 "stable": {
                     "rank_ic_by_horizon": {"5d": {"rank_ic_mean": 0.2, "ic_ir": 2.0, "positive_rate": 0.7, "coverage": 1.0, "sample_days": 6}},
@@ -143,16 +149,16 @@ def test_generate_stock_selection_quality_regime_slice_reads_market_env_and_dedu
 
     assert payload["status"] == "ok"
     assert summary["history_file_count"] == 4
-    assert summary["deduped_snapshot_count"] == 2
-    assert summary["included_snapshot_count"] == 2
+    assert summary["deduped_snapshot_count"] == 1
+    assert summary["included_snapshot_count"] == 1
     env_rows = [row for row in slice_rows if row["slice_kind"] == "market_env_probability_top1"]
     assert any(row["slice_value"] == "trend_up" and row["rank_ic_mean"] == 0.2 for row in env_rows)
-    assert any(row["slice_value"] == "trend_down" and row["rank_ic_mean"] == -0.1 for row in env_rows)
+    assert all(row["slice_value"] != "trend_down" for row in env_rows)
     direction_rows = [row for row in slice_rows if row["slice_kind"] == "market_env_direction_axis_top1"]
     volatility_rows = [row for row in slice_rows if row["slice_kind"] == "market_env_volatility_axis_top1"]
     combined_rows = [row for row in slice_rows if row["slice_kind"] == "market_env_axis_combined_state"]
     assert any(row["slice_value"] == "trend_up" and row["rank_ic_mean"] == 0.2 for row in direction_rows)
-    assert any(row["slice_value"] == "trend_down" and row["rank_ic_mean"] == -0.1 for row in direction_rows)
+    assert all(row["slice_value"] != "trend_down" for row in direction_rows)
     assert any(row["slice_value"] == "low_volatility" for row in volatility_rows)
     assert any(row["slice_value"] == "trend_up+low_volatility" for row in combined_rows)
     assert "market_env_axis_combined_state" in slice_kind_order
@@ -199,9 +205,15 @@ def test_generate_stock_selection_quality_regime_slice_emits_readonly_pandera_wa
             "window_end": "2026-03-14",
             "source": "candidate_history_live_scores",
             "execution_mode": "candidate_history_backfill",
+            "design_version": "stock_selection_quality_service_v2_same_day_adjusted_ohlc",
             "feature_set_version": "candidate_history_live_scores",
             "label_family_version": "label_demo",
             "training_profile_id": "profile_demo",
+            "metadata": {
+                "price_adjustment_semantics": "raw_ohlc_times_same_day_adj_factor_v1",
+                "derived_readout_eligible": True,
+                "lineage_status": "qualified_current_selector",
+            },
             "by_trader": {
                 "stable": {
                     "rank_ic_by_horizon": {"5d": {"rank_ic_mean": 0.2, "ic_ir": 2.0, "positive_rate": 0.7, "coverage": 1.0, "sample_days": 6}},
@@ -268,9 +280,15 @@ def test_generate_stock_selection_quality_regime_slice_can_fail_fast_on_pandera_
             "window_end": "2026-03-14",
             "source": "candidate_history_live_scores",
             "execution_mode": "candidate_history_backfill",
+            "design_version": "stock_selection_quality_service_v2_same_day_adjusted_ohlc",
             "feature_set_version": "candidate_history_live_scores",
             "label_family_version": "label_demo",
             "training_profile_id": "profile_demo",
+            "metadata": {
+                "price_adjustment_semantics": "raw_ohlc_times_same_day_adj_factor_v1",
+                "derived_readout_eligible": True,
+                "lineage_status": "qualified_current_selector",
+            },
             "by_trader": {
                 "stable": {
                     "rank_ic_by_horizon": {"5d": {"rank_ic_mean": 0.2, "ic_ir": 2.0, "positive_rate": 0.7, "coverage": 1.0, "sample_days": 6}},

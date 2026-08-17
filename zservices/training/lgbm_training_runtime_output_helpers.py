@@ -11,6 +11,15 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
+from zservices.training.lgbm_training_runtime_ranker_config import build_lgbm_recipe_identity
+from zservices.training.lgbm_training_runtime_shared_dataset_helpers import (
+    build_price_input_identity,
+)
+from zservices.training.stock_selection_quality_service import (
+    FORWARD_ADJUSTED_PRICE_SEMANTICS,
+    FORWARD_ADJUSTED_QUALITY_DESIGN_VERSION,
+)
+
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
@@ -35,6 +44,18 @@ def _quality_snapshot_covers_all_formal_traders(snapshot: object) -> bool:
     payload = _as_dict(to_dict()) if callable(to_dict) else _as_dict(snapshot)
     by_trader = _as_dict(payload.get("by_trader"))
     return _FORMAL_TRADER_TYPES.issubset({str(key).strip().lower() for key in by_trader})
+
+
+def _quality_snapshot_is_derived_readout_eligible(snapshot: object) -> bool:
+    """Training v1 evidence must not overwrite adjusted derived readouts."""
+    to_dict = getattr(snapshot, "to_dict", None)
+    payload = _as_dict(to_dict()) if callable(to_dict) else _as_dict(snapshot)
+    metadata = _as_dict(payload.get("metadata"))
+    return (
+        str(payload.get("design_version") or "").strip() == FORWARD_ADJUSTED_QUALITY_DESIGN_VERSION
+        and str(metadata.get("price_adjustment_semantics") or "").strip() == FORWARD_ADJUSTED_PRICE_SEMANTICS
+        and metadata.get("derived_readout_eligible") is True
+    )
 
 
 def _build_manifest_universe_policy(*, ds_by_trader: JsonDict, trader_types: list[str]) -> JsonDict:
@@ -181,7 +202,7 @@ def finalize_ssot_ranker_training_outputs(
                 quality_artifact_paths.get("history_path") or quality_artifact_paths.get("last_path") or ""
             )
             quality_last_path = str(quality_artifact_paths.get("last_path") or "")
-            if shared_quality_snapshot:
+            if shared_quality_snapshot and _quality_snapshot_is_derived_readout_eligible(quality_snapshot):
                 generate_quality_weekly_rollup(runtime_dir=Path(runtime_dir), write=True)
                 generate_quality_regime_slice(runtime_dir=Path(runtime_dir), write=True)
                 generate_factor_governance(runtime_dir=Path(runtime_dir), write=True)
@@ -203,6 +224,9 @@ def finalize_ssot_ranker_training_outputs(
     for model_entry in models:
         if not isinstance(model_entry, dict):
             continue
+        model_entry["price_adjustment_semantics"] = str(
+            training_parameter_snapshot.get("price_adjustment_semantics") or "raw_ohlcv_v1"
+        )
         trader_key = str(model_entry.get("trader_type") or "")
         if trader_key and trader_key in quality_summary_by_trader:
             model_entry["stock_selection_quality_summary"] = _as_dict(quality_summary_by_trader.get(trader_key))
@@ -242,9 +266,43 @@ def finalize_ssot_ranker_training_outputs(
         ds_by_trader=ds_by_trader,
         trader_types=list(trader_types),
     )
+    price_adjustment_semantics = str(
+        training_parameter_snapshot.get("price_adjustment_semantics") or "raw_ohlcv_v1"
+    )
+    price_adjustment_coverage_by_trader = {
+        str(trader_key): _as_dict(_as_dict(stats).get("price_adjustment_coverage"))
+        for trader_key, stats in ds_by_trader.items()
+    }
+    price_input_identity = build_price_input_identity(
+        {
+            **dict(window_cfg),
+            "price_adjustment_semantics": price_adjustment_semantics,
+        }
+    )
+    for source_name in ("stock_daily", "adj_factor"):
+        source_identity = _as_dict(price_input_identity.get(source_name))
+        if source_identity:
+            source_identity.pop("files", None)
+            price_input_identity[source_name] = source_identity
+    price_input_identity["identity_scope"] = "daily_snapshot_range_count_metadata_sha256_v1"
+    price_input_identity["stock_daily_source"] = "trad_data/unified/raw/stock/stock_daily/daily"
+    price_input_identity["adj_factor_source"] = (
+        "trad_data/unified/raw/stock/adj_factor/daily"
+        if price_adjustment_semantics != "raw_ohlcv_v1"
+        else ""
+    )
+    recipe_identity = build_lgbm_recipe_identity(
+        {
+            **dict(training_parameter_snapshot),
+            "risk_adjusted_label": bool(risk_adjusted_label),
+            "risk_adjusted_epsilon": float(risk_adjusted_epsilon),
+            "industry_neutral_label": bool(manifest_industry_neutral_label),
+        }
+    )
     for model_entry in models:
         if isinstance(model_entry, dict):
             model_entry["universe_policy_id"] = str(manifest_universe_policy["policy_id"])
+            model_entry.setdefault("recipe_identity", dict(recipe_identity))
 
     resolved_selector_version_id = f"lgbm_ranker__{as_of_date}__{job_id}"
     style_fit_shadow_trained_at = datetime.now().isoformat()
@@ -260,6 +318,10 @@ def finalize_ssot_ranker_training_outputs(
         "version_id": str(resolved_selector_version_id),
         "design_version": design_version,
         "feature_set_version": feature_set_version,
+        "price_adjustment_semantics": price_adjustment_semantics,
+        "price_input_identity": dict(price_input_identity),
+        "recipe_identity": dict(recipe_identity),
+        "price_adjustment_coverage_by_trader": dict(price_adjustment_coverage_by_trader),
         "label_family_version": label_family_version,
         "training_profile_id": str(resolved_training_profile_id),
         "training_profile_source": str(training_profile_source),
@@ -379,6 +441,10 @@ def finalize_ssot_ranker_training_outputs(
         "manifest_path": str(manifest_path.as_posix()),
         "design_version": design_version,
         "feature_set_version": feature_set_version,
+        "price_adjustment_semantics": price_adjustment_semantics,
+        "price_input_identity": dict(price_input_identity),
+        "recipe_identity": dict(recipe_identity),
+        "price_adjustment_coverage_by_trader": dict(price_adjustment_coverage_by_trader),
         "feature_contract_source": str(feature_contract_source),
         "feature_cols": list(manifest_feature_cols),
         "universe_policy": dict(manifest_universe_policy),

@@ -25,6 +25,7 @@ from share.utils.stock_selection_supervised_features import (
     resolve_ranker_label_lookahead_trading_days,
 )
 from zservices.trading.stock_selector_config_registry import get_stock_selector_config_registry
+from zservices.training.lgbm_training_runtime_ranker_config import build_lgbm_recipe_identity
 
 REQUIRED_TRADERS: tuple[str, ...] = ("stable", "trend", "opportunistic", "explorer")
 OUT_LAST = Path("runtime_data/stock_selector_auto_promotion_last.json")
@@ -216,6 +217,36 @@ def _current_metadata_with_manifest_semantics(current_metadata: Mapping[str, obj
         if value and not str(metadata.get(field) or "").strip():
             metadata[field] = value
     return metadata
+
+
+def _recipe_identity_gate(
+    *,
+    manifest: Mapping[str, object],
+    prequential_oos_evidence: Mapping[str, object] | None,
+) -> JsonDict:
+    """Require the deployed artifact recipe to equal the OOS candidate recipe."""
+    evidence = _as_dict(prequential_oos_evidence)
+    candidate_recipe = _as_dict(evidence.get("candidate_recipe"))
+    manifest_identity = _as_dict(manifest.get("recipe_identity"))
+    if not candidate_recipe:
+        return {"ready": False, "reason": "candidate_recipe_missing"}
+    if not manifest_identity:
+        return {"ready": False, "reason": "manifest_recipe_identity_missing"}
+    candidate_identity = build_lgbm_recipe_identity(candidate_recipe)
+    ready = (
+        str(manifest_identity.get("schema_version") or "")
+        == str(candidate_identity.get("schema_version") or "")
+        and str(manifest_identity.get("identity_scope") or "")
+        == str(candidate_identity.get("identity_scope") or "")
+        and str(manifest_identity.get("sha256") or "")
+        == str(candidate_identity.get("sha256") or "")
+    )
+    return {
+        "ready": bool(ready),
+        "reason": "matched" if ready else "manifest_recipe_identity_mismatch",
+        "candidate_identity": candidate_identity,
+        "manifest_identity": manifest_identity,
+    }
 
 
 def _universe_policy_change_gate(
@@ -515,10 +546,15 @@ def auto_promote_stock_selector_manifest(
         current_metadata=current_metadata,
         prequential_oos_evidence=prequential_oos_evidence,
     )
+    recipe_identity_gate = _recipe_identity_gate(
+        manifest=manifest_payload,
+        prequential_oos_evidence=prequential_oos_evidence,
+    )
     gate = {
         "structural_ready": not missing_traders,
         "prequential_oos_ready": bool(prequential_gate["ready"]),
         "universe_policy_ready": bool(universe_policy_gate["ready"]),
+        "recipe_identity_ready": bool(recipe_identity_gate["ready"]),
         "required_traders": list(required_traders),
         "target_trader_types": sorted(target_traders),
         "successful_traders": successful_traders,
@@ -544,6 +580,7 @@ def auto_promote_stock_selector_manifest(
         not gate["structural_ready"]
         or not gate["prequential_oos_ready"]
         or not gate["universe_policy_ready"]
+        or not gate["recipe_identity_ready"]
     ):
         block_reason = (
             "missing_successful_traders"
@@ -554,7 +591,11 @@ def auto_promote_stock_selector_manifest(
                 else (
                     str(universe_policy_gate["reason"])
                     if not gate["universe_policy_ready"]
-                    else "promotion_gate_not_ready"
+                    else (
+                        f"recipe_identity_{recipe_identity_gate['reason']}"
+                        if not gate["recipe_identity_ready"]
+                        else "promotion_gate_not_ready"
+                    )
                 )
             )
         )
@@ -638,6 +679,7 @@ def auto_promote_stock_selector_manifest(
         "prequential_oos_evidence": dict(prequential_oos_evidence or {}),
         "prequential_oos_gate": prequential_gate,
         "universe_policy_gate": universe_policy_gate,
+        "recipe_identity_gate": recipe_identity_gate,
         "recent_window": recent_window,
         "version_change": version_change,
         "current_before": current_before,

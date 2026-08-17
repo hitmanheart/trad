@@ -916,9 +916,7 @@ def test_formal_reference_sidecar_contract_generates_registry_override_and_reque
     registry_override_payload = json.loads(registry_override_path.read_text(encoding="utf-8"))
     assert request_payload["replay_mode"] == "rebuild_all_with_current_incumbents"
     assert request_payload["alignment_mode"] == "formal-current"
-    assert request_payload["research_experiment_flags"] == {
-        "research_only_observation_schema_version": "d1_observation_v11_global_market_env_candidate"
-    }
+    assert "research_experiment_flags" not in request_payload
     assert request_payload["horizons"] == [25]
     assert request_payload["start_date"] == _fair_replay_days("2026-06-22")[0]
     assert request_payload["selected_trading_days"] == _fair25_days("2026-06-22")
@@ -1311,6 +1309,7 @@ def test_formal_reference_sidecar_preserves_artifact_date_on_newer_eval_window(
     request = json.loads(Path(str(result["request_path"])).read_text(encoding="utf-8"))
     assert Path(str(result["request_path"])).parent == sidecar_dir
     assert request["request_kind"] == "paired_policy_raw_fair25d"
+    assert request["trader_types"] == ["stable", "trend", "opportunistic", "explorer"]
     assert request["runtime_channel"].startswith("research_recheck_trend_")
     assert request["incumbent_runtime_channel"] == f"{request['runtime_channel']}_incumbent"
     override = json.loads(
@@ -1682,7 +1681,7 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
             {
                 **_formal_reference_window_fields("2026-06-22"),
                 "as_of_date": "2026-05-18",
-                "trader_types": ["default", "stable", "trend", "opportunistic", "explorer"],
+                "trader_types": ["stable", "trend", "opportunistic", "explorer"],
                 "horizons": [25],
                 "replay_mode": "rebuild_all_with_current_incumbents",
                 "window_sampling": "latest_only",
@@ -1829,7 +1828,7 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
         json.dumps(
             {
                 **_formal_reference_window_fields("2026-06-22"),
-                "trader_types": ["default", "stable", "trend", "opportunistic", "explorer"],
+                "trader_types": ["stable", "trend", "opportunistic", "explorer"],
                 "horizons": [25],
                 "replay_mode": "rebuild_all_with_current_incumbents",
                 "window_sampling": "latest_only",
@@ -1961,7 +1960,7 @@ def test_execute_formal_reference_eval_sidecar_rejects_window_mismatch(
         json.dumps(
             {
                 **_formal_reference_window_fields("2026-07-03"),
-                "trader_types": ["default", "stable", "trend", "opportunistic", "explorer"],
+                "trader_types": ["stable", "trend", "opportunistic", "explorer"],
                 "horizons": [25],
                 "replay_mode": "rebuild_all_with_current_incumbents",
                 "window_sampling": "latest_only",
@@ -2039,7 +2038,7 @@ def test_execute_formal_reference_eval_sidecar_surfaces_replay_failure_reason(
         json.dumps(
             {
                 **_formal_reference_window_fields("2026-06-22"),
-                "trader_types": ["default", "stable", "trend", "opportunistic", "explorer"],
+                "trader_types": ["stable", "trend", "opportunistic", "explorer"],
                 "horizons": [25],
                 "replay_mode": "rebuild_all_with_current_incumbents",
                 "window_sampling": "latest_only",

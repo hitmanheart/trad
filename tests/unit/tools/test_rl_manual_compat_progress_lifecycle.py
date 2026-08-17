@@ -786,6 +786,13 @@ def test_show_rl_training_batch_summary_prints_cross_seed_and_stage_fit(monkeypa
                             "metrics": {
                                 "eval": {
                                     "profitability_mean": 0.12,
+                                    "evaluation_semantics": {
+                                        "evaluation_mode": "task_aligned_dynamic_single_trajectory_v1",
+                                        "authority": "diagnostic_only",
+                                        "in_sample_task_aligned": True,
+                                        "is_oos": False,
+                                        "promotion_eligible": False,
+                                    },
                                     "profitability_after_fee_estimate": {
                                         "rate_only_min0": 0.09,
                                         "realistic_with_min_commission": 0.07,
@@ -830,6 +837,12 @@ def test_show_rl_training_batch_summary_prints_cross_seed_and_stage_fit(monkeypa
     assert "registry=registry_gate=block(compare=degraded,reason=训练对比摘要未就绪)" in out
     assert "reward.stable reward_audit=ready" in out
     assert "turnover~0.120x" in out
+    assert (
+        "eval_semantics.stable "
+        "mode=task_aligned_dynamic_single_trajectory_v1 "
+        "authority=diagnostic_only in_sample=true is_oos=false "
+        "promotion_eligible=false"
+    ) in out
 
 
 def test_show_rl_training_batch_summary_prints_reward_candidate_identity(monkeypatch, tmp_path: Path, capsys) -> None:

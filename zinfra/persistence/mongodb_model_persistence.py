@@ -338,10 +338,21 @@ class MongoDBModelPersistence(IModelPersistence):
             raise ModelNotFoundError(f"模型 {model_id} 不存在")
 
         try:
-            update_doc: JsonDict = {"$set": {"metadata": metadata, "updated_at": datetime.now()}}
+            metadata_updates = {
+                f"metadata.{str(key)}": value
+                for key, value in metadata.items()
+            }
+            update_doc: JsonDict = {
+                "$set": {
+                    **metadata_updates,
+                    "updated_at": datetime.now(),
+                }
+            }
 
             result = self._collection_or_raise().update_one({"model_id": model_id}, update_doc)
 
+            if int(result.matched_count) == 0:
+                raise ModelPersistenceError(f"模型 {model_id} 元数据更新未匹配任何文档")
             if result.modified_count == 0:
                 logger.warning("模型 %s 元数据未发生变化", model_id)
             else:

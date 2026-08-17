@@ -15,6 +15,7 @@ from typing import Protocol, TypedDict
 import pandas as pd
 
 from config.path_manager import PathManager
+from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION
 from share.utils.stock_selection_feature_builders import (
     STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE as _V7_SECTOR_RESONANCE_CANDIDATE,
     STOCK_SELECTION_FEATURES_V8_LARGE_ORDER_FLOW_CANDIDATE as _V8_LARGE_ORDER_FLOW_CANDIDATE,
@@ -292,6 +293,7 @@ def _resolve_feature_version_flags(feat_ver: str) -> dict[str, bool]:
         _V11_STRUCTURE_STABLE_HEAT,
         _V11_1_ENERGY_PROFILE_CANDIDATE,
         _V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
+        STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION,
     }
     want_v4 = feat_ver in {
         "stock_selection_features_v4",
@@ -306,6 +308,7 @@ def _resolve_feature_version_flags(feat_ver: str) -> dict[str, bool]:
         _V11_STRUCTURE_STABLE_HEAT,
         _V11_1_ENERGY_PROFILE_CANDIDATE,
         _V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
+        STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION,
     }
     return {
         "want_v3": bool(want_v3),
@@ -319,7 +322,12 @@ def _resolve_feature_version_flags(feat_ver: str) -> dict[str, bool]:
         "want_v10_2a": feat_ver == _V10_2A_MARKET_HEAT_CANDIDATE,
         "want_v10_2b": feat_ver == _V10_2B_STRUCTURE_CANDIDATE,
         "want_v11": feat_ver == _V11_STRUCTURE_STABLE_HEAT,
-        "want_v11_1": feat_ver in {_V11_1_ENERGY_PROFILE_CANDIDATE, _V11_1_ENERGY_PROFILE_TRADER_SPECIFIC},
+        "want_v11_1": feat_ver
+        in {
+            _V11_1_ENERGY_PROFILE_CANDIDATE,
+            _V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
+            STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION,
+        },
     }
 
 

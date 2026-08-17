@@ -56,6 +56,7 @@ from zservices.training.rl_training_runtime_metadata import (
     _update_observation_and_vector_env_consistency,
 )
 from zservices.training.rl_training_runtime_observation import (
+    _build_action_space_identity,
     _build_observation_profile_effective_id,
     _resolve_observation_profile,
 )
@@ -280,6 +281,30 @@ def test_model_compatibility_signature_preserves_contract_shape() -> None:
         active_symbol_permutation_policy="step_cyclic_v1",
     )
     assert permutation_payload["active_symbol_permutation_policy"] == "step_cyclic_v1"
+
+    pit_union_payload = _build_model_compatibility_signature(
+        trader_type="trend",
+        observation_contract={},
+        action_space_identity={},
+        algo_name="PPO",
+        active_symbol_permutation_policy="selector_daily_held_first_v1",
+    )
+    assert pit_union_payload["active_symbol_permutation_policy"] == "selector_daily_held_first_v1"
+    assert pit_union_payload["stage2_candidate_scope_semantics"] == "pit_daily_union_v1"
+
+    assert "reward_params_effective_digest" not in payload
+
+    bucket_a = _build_action_space_identity(
+        env_family="seat_portfolio_v1",
+        action_space_family="bucketed_target_position",
+        target_position_buckets=(0.0, 0.25, 0.5, 0.75, 1.0),
+    )
+    bucket_b = _build_action_space_identity(
+        env_family="seat_portfolio_v1",
+        action_space_family="bucketed_target_position",
+        target_position_buckets=(0.0, 0.2, 0.5, 0.8, 1.0),
+    )
+    assert bucket_a["target_position_buckets_digest"] != bucket_b["target_position_buckets_digest"]
 
 
 def test_training_runtime_contract_and_feature_metadata_initializers_preserve_shape() -> None:

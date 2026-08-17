@@ -52,6 +52,8 @@ class _CandidateHistoryTraderPayload(TypedDict):
 
 
 _QUALITY_DESIGN_VERSION = "stock_selection_quality_service_v1"
+FORWARD_ADJUSTED_QUALITY_DESIGN_VERSION = "stock_selection_quality_service_v2_same_day_adjusted_ohlc"
+FORWARD_ADJUSTED_PRICE_SEMANTICS = "raw_ohlc_times_same_day_adj_factor_v1"
 _CANONICAL_HORIZONS = (5, 10, 20, 60)
 _DEFAULT_INCLUDE_SPLITS = ("val",)
 _CANONICAL_CANDIDATE_HISTORY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_candidate_symbols_by_trader\.json$")
@@ -409,59 +411,105 @@ def _collect_trading_days_from_unified(*, raw_daily_dir: Path) -> list[str]:
     )
 
 
-def _load_open_price_map_by_day(*, raw_daily_dir: Path, required_days: set[str]) -> dict[str, dict[str, float]]:
-    out: dict[str, dict[str, float]] = {}
-    for ymd in sorted(str(day) for day in required_days if str(day)):
-        path = raw_daily_dir / f"{ymd}_stock_daily.csv"
-        if not path.exists():
-            continue
-        try:
-            df = pd.read_csv(path, usecols=["symbol", "open"])
-        except (OSError, ValueError, TypeError, UnicodeDecodeError):
-            continue
-        if df.empty or "symbol" not in df.columns or "open" not in df.columns:
-            continue
-        day_map: dict[str, float] = {}
-        for row in df.itertuples(index=False):
-            symbol = str(getattr(row, "symbol", "") or "").strip()
-            if not symbol:
-                continue
-            open_px = _safe_float(getattr(row, "open", None))
-            if open_px is None or open_px <= 0.0:
-                continue
-            day_map[symbol] = float(open_px)
-        out[str(ymd)] = day_map
-    return out
+def _load_adj_factor_map(path: Path) -> dict[str, float]:
+    try:
+        frame = pd.read_csv(path, usecols=["symbol", "adj_factor"])
+    except (OSError, ValueError, TypeError, UnicodeDecodeError):
+        return {}
+    factors: dict[str, float] = {}
+    for row in frame.itertuples(index=False):
+        symbol = str(getattr(row, "symbol", "") or "").strip()
+        factor = _safe_float(getattr(row, "adj_factor", None))
+        if symbol and factor is not None and factor > 0.0:
+            factors[symbol] = float(factor)
+    return factors
 
 
-def _load_ohl_price_map_by_day(
+def _load_forward_adjusted_ohl_price_map_by_day(
     *,
     raw_daily_dir: Path,
+    adj_factor_dir: Path,
     required_days: set[str],
-) -> dict[str, dict[str, tuple[float, float, float]]]:
-    """Load the small O/H/L fact set needed for frozen TopK posterior readouts."""
+    include_high_low: bool,
+) -> tuple[dict[str, dict[str, tuple[float, float, float]]], JsonDict]:
+    """Load raw bars multiplied by the same-day factor required for formal quality evidence."""
+    factor_paths = {
+        path.name[:8]: path
+        for path in adj_factor_dir.glob("*_adj_factor.csv")
+        if len(path.name) >= 8 and path.name[:8].isdigit()
+    }
+    if not factor_paths:
+        raise ValueError("no_adj_factor_snapshots")
+
     out: dict[str, dict[str, tuple[float, float, float]]] = {}
+    factor_cache: dict[str, dict[str, float]] = {}
+    resolved_factor_days: set[str] = set()
+    missing_factor_day_count = 0
+    raw_bar_count = 0
+    adjusted_bar_count = 0
+    missing_factor_bar_count = 0
     for ymd in sorted(str(day) for day in required_days if str(day)):
+        factor_path = factor_paths.get(ymd)
+        if factor_path is None:
+            missing_factor_day_count += 1
+            continue
+        resolved_factor_days.add(ymd)
+        if ymd not in factor_cache:
+            factor_cache[ymd] = _load_adj_factor_map(factor_path)
+        factors = factor_cache[ymd]
+
         path = raw_daily_dir / f"{ymd}_stock_daily.csv"
         if not path.exists():
             continue
         try:
-            df = pd.read_csv(path, usecols=["symbol", "open", "high", "low"])
+            columns = ["symbol", "open", "high", "low"] if include_high_low else ["symbol", "open"]
+            df = pd.read_csv(path, usecols=columns)
         except (OSError, ValueError, TypeError, UnicodeDecodeError):
             continue
         day_map: dict[str, tuple[float, float, float]] = {}
         for row in df.itertuples(index=False):
             symbol = str(getattr(row, "symbol", "") or "").strip()
             open_px = _safe_float(getattr(row, "open", None))
-            high_px = _safe_float(getattr(row, "high", None))
-            low_px = _safe_float(getattr(row, "low", None))
+            high_px = _safe_float(getattr(row, "high", open_px))
+            low_px = _safe_float(getattr(row, "low", open_px))
             if not symbol or open_px is None or high_px is None or low_px is None:
                 continue
             if open_px <= 0.0 or high_px <= 0.0 or low_px <= 0.0:
                 continue
-            day_map[symbol] = (float(open_px), float(high_px), float(low_px))
+            raw_bar_count += 1
+            factor = factors.get(symbol)
+            if factor is None or factor <= 0.0:
+                missing_factor_bar_count += 1
+                continue
+            day_map[symbol] = (
+                float(open_px * factor),
+                float(high_px * factor),
+                float(low_px * factor),
+            )
+            adjusted_bar_count += 1
         out[str(ymd)] = day_map
-    return out
+    return out, {
+        "price_adjustment_semantics": FORWARD_ADJUSTED_PRICE_SEMANTICS,
+        "adj_factor_source_dir": adj_factor_dir.as_posix(),
+        "required_price_day_count": int(len(required_days)),
+        "resolved_price_day_count": int(len(out)),
+        "resolved_factor_snapshot_count": int(len(resolved_factor_days)),
+        "factor_date_policy": "same_measurement_day_required",
+        "missing_factor_day_count": int(missing_factor_day_count),
+        "raw_bar_count": int(raw_bar_count),
+        "adjusted_bar_count": int(adjusted_bar_count),
+        "missing_factor_bar_count": int(missing_factor_bar_count),
+        "missing_factor_policy": "exclude_sample_no_raw_fallback",
+    }
+
+
+def _adjustment_coverage_is_complete(coverage: Mapping[str, object]) -> bool:
+    return (
+        _safe_int(coverage.get("missing_factor_day_count"), default=0) == 0
+        and _safe_int(coverage.get("missing_factor_bar_count"), default=0) == 0
+        and _safe_int(coverage.get("resolved_price_day_count"), default=0)
+        == _safe_int(coverage.get("required_price_day_count"), default=-1)
+    )
 
 
 def _resolve_frozen_selector_snapshot_files(
@@ -528,11 +576,15 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
     runtime_root = Path(runtime_dir)
     candidate_history_dir = runtime_root / "candidate_history"
     selection_history_dir = runtime_root / "stock_selection_history"
-    raw_daily_dir = _resolve_unified_root(unified_root) / "raw" / "stock" / "stock_daily" / "daily"
+    unified_root_resolved = _resolve_unified_root(unified_root)
+    raw_daily_dir = unified_root_resolved / "raw" / "stock" / "stock_daily" / "daily"
+    adj_factor_dir = unified_root_resolved / "raw" / "stock" / "adj_factor" / "daily"
     if not candidate_history_dir.exists():
         raise FileNotFoundError(f"candidate_history_not_found:{candidate_history_dir.as_posix()}")
     if not raw_daily_dir.exists():
         raise FileNotFoundError(f"stock_daily_dir_not_found:{raw_daily_dir.as_posix()}")
+    if not adj_factor_dir.exists():
+        raise FileNotFoundError(f"adj_factor_dir_not_found:{adj_factor_dir.as_posix()}")
 
     candidate_files = _resolve_candidate_history_files(candidate_history_dir=candidate_history_dir, as_of_date=as_of_date)
     if not candidate_files:
@@ -612,7 +664,12 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
             "window_end": str(selected_dates[-1]) if selected_dates else "",
         }
 
-    open_by_day = _load_open_price_map_by_day(raw_daily_dir=raw_daily_dir, required_days=required_days)
+    bars_by_day, adjustment_coverage = _load_forward_adjusted_ohl_price_map_by_day(
+        raw_daily_dir=raw_daily_dir,
+        adj_factor_dir=adj_factor_dir,
+        required_days=required_days,
+        include_high_low=False,
+    )
     trader_payloads: dict[str, _CandidateHistoryTraderPayload] = {}
     latest_stock_selector_version = ""
     latest_candidate_generation_version = ""
@@ -680,11 +737,13 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
                 else:
                     entry_day = str(trading_days[entry_idx])
                     exit_day = str(trading_days[exit_idx])
-                    entry_map = open_by_day.get(entry_day) or {}
-                    exit_map = open_by_day.get(exit_day) or {}
+                    entry_map = bars_by_day.get(entry_day) or {}
+                    exit_map = bars_by_day.get(exit_day) or {}
                     for symbol in symbols:
-                        open_entry = _safe_float(entry_map.get(symbol))
-                        open_exit = _safe_float(exit_map.get(symbol))
+                        entry_bar = entry_map.get(symbol)
+                        exit_bar = exit_map.get(symbol)
+                        open_entry = _safe_float(entry_bar[0]) if entry_bar is not None else None
+                        open_exit = _safe_float(exit_bar[0]) if exit_bar is not None else None
                         if open_entry is None or open_exit is None or open_entry <= 0.0:
                             future_values.append(float("nan"))
                             continue
@@ -695,14 +754,35 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
     if not trader_payloads:
         raise ValueError("candidate_history_has_no_trader_scores")
 
+    mature_posterior_evidence_by_trader = {
+        trader: any(
+            bool(np.isfinite(values).any())
+            for arrays in payload["future_return_parts"]["val"].values()
+            for values in arrays
+        )
+        for trader, payload in trader_payloads.items()
+    }
+    all_traders_have_mature_posterior = bool(mature_posterior_evidence_by_trader) and all(
+        mature_posterior_evidence_by_trader.values()
+    )
     latest_as_of = max(str(iso_date) for _payload, _lineage, iso_date, _idx in candidate_rows)
+    lineage_status = (
+        "qualified_current_selector"
+        if (
+            target_selector_version
+            and len(lineage_selector_versions) == 1
+            and lineage_missing_file_count == 0
+            and lineage_conflict_file_count == 0
+        )
+        else "mixed_or_unqualified"
+    )
     return build_stock_selection_quality_snapshot_from_ranker_parts(
         quality_run_id=str(quality_run_id or "candidate_history_live_scores"),
         as_of_date=str(latest_as_of),
         trader_payloads=trader_payloads,
-        design_version=_QUALITY_DESIGN_VERSION,
+        design_version=FORWARD_ADJUSTED_QUALITY_DESIGN_VERSION,
         feature_set_version="candidate_history_live_scores",
-        label_family_version="open_to_open_net_cost_v1",
+        label_family_version="forward_adjusted_open_to_open_net_cost_v2",
         training_profile_id="candidate_history_live_scores",
         execution_mode="candidate_history_backfill",
         source="candidate_history_live_scores",
@@ -721,19 +801,18 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
             "lineage_rejected_file_count": int(lineage_rejected_file_count),
             "lineage_selection_history_fill_file_count": int(lineage_selection_history_fill_file_count),
             "lineage_conflict_file_count": int(lineage_conflict_file_count),
-            "lineage_status": (
-                "qualified_current_selector"
-                if (
-                    target_selector_version
-                    and len(lineage_selector_versions) == 1
-                    and lineage_missing_file_count == 0
-                    and lineage_conflict_file_count == 0
-                )
-                else "mixed_or_unqualified"
-            ),
+            "lineage_status": lineage_status,
             "recent_mature_signal_days_requested": int(requested_recent_days),
             "recent_mature_window_by_trader": mature_window_by_trader,
+            "mature_posterior_evidence_by_trader": mature_posterior_evidence_by_trader,
             "feature_group_ic_unavailable_reason": "candidate_history_has_scores_but_not_full_feature_matrix",
+            "price_adjustment_semantics": FORWARD_ADJUSTED_PRICE_SEMANTICS,
+            "price_adjustment_coverage": adjustment_coverage,
+            "derived_readout_eligible": (
+                lineage_status == "qualified_current_selector"
+                and _adjustment_coverage_is_complete(adjustment_coverage)
+                and all_traders_have_mature_posterior
+            ),
         },
         topk=int(topk),
     )
@@ -759,11 +838,15 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
     deliberately emits no Rank IC/IR, decile, feature-group, or pool-excess statistic.
     """
     root = Path(snapshot_root)
-    raw_daily_dir = _resolve_unified_root(unified_root) / "raw" / "stock" / "stock_daily" / "daily"
+    unified_root_resolved = _resolve_unified_root(unified_root)
+    raw_daily_dir = unified_root_resolved / "raw" / "stock" / "stock_daily" / "daily"
+    adj_factor_dir = unified_root_resolved / "raw" / "stock" / "adj_factor" / "daily"
     if not root.is_dir():
         raise FileNotFoundError(f"frozen_selector_snapshot_root_not_found:{root.as_posix()}")
     if not raw_daily_dir.exists():
         raise FileNotFoundError(f"stock_daily_dir_not_found:{raw_daily_dir.as_posix()}")
+    if not adj_factor_dir.exists():
+        raise FileNotFoundError(f"adj_factor_dir_not_found:{adj_factor_dir.as_posix()}")
     files = _resolve_frozen_selector_snapshot_files(snapshot_root=root, as_of_date=as_of_date)
     if not files:
         raise ValueError("no_canonical_frozen_selector_snapshot_files")
@@ -899,7 +982,12 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
                 if exit_index >= len(trading_days):
                     continue
                 required_days.update(trading_days[entry_index : exit_index + 1])
-    bars_by_day = _load_ohl_price_map_by_day(raw_daily_dir=raw_daily_dir, required_days=required_days)
+    bars_by_day, adjustment_coverage = _load_forward_adjusted_ohl_price_map_by_day(
+        raw_daily_dir=raw_daily_dir,
+        adj_factor_dir=adj_factor_dir,
+        required_days=required_days,
+        include_high_low=True,
+    )
 
     by_trader: dict[str, TraderQualitySnapshot] = {}
     report_dates: list[str] = []
@@ -979,8 +1067,8 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
                 "candidate_pool_excess_unavailable_reason": "frozen_selector_snapshot_does_not_retain_full_ranked_candidate_universe",
                 "topk_horizons_unavailable": unavailable_horizons,
                 "label_maturity_horizon_days": int(maturity_horizon),
-                "topk_return_semantics": "next_open_to_horizon_open_net_cost_v1",
-                "topk_drawdown_semantics": "entry_to_exit_intraday_max_drawdown_v1",
+                "topk_return_semantics": "forward_adjusted_next_open_to_horizon_open_net_cost_v2",
+                "topk_drawdown_semantics": "forward_adjusted_entry_to_exit_intraday_max_drawdown_v2",
                 "mature_window": _dict_or_empty(window_by_trader.get(trader)),
             },
         )
@@ -996,9 +1084,9 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
         as_of_date=max(date for date, _index, _payload in parsed_rows),
         window_start=str(report_dates[0]) if report_dates else "",
         window_end=str(report_dates[-1]) if report_dates else "",
-        design_version=_QUALITY_DESIGN_VERSION,
+        design_version=FORWARD_ADJUSTED_QUALITY_DESIGN_VERSION,
         feature_set_version=feature_set,
-        label_family_version="frozen_selector_topk_posterior_v1",
+        label_family_version="forward_adjusted_frozen_selector_topk_posterior_v2",
         training_profile_id=profile,
         canonical_horizons_days=[int(horizon) for horizon in _CANONICAL_HORIZONS],
         execution_mode="frozen_selector_snapshot_history_only",
@@ -1016,6 +1104,8 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
             "recent_mature_window_by_trader": window_by_trader,
             "rank_ic_unavailable_reason": "frozen_selector_snapshot_does_not_retain_full_ranked_candidate_universe",
             "derived_readout_eligible": False,
+            "price_adjustment_semantics": FORWARD_ADJUSTED_PRICE_SEMANTICS,
+            "price_adjustment_coverage": adjustment_coverage,
         },
     )
 

@@ -11,9 +11,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FEATURE_SET_VERSION
+from share.contracts.model_version_contracts import (
+    STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION,
+    STOCK_SELECTION_LGBM_FEATURE_SET_VERSION,
+)
 
 LGBM_RANKER_BUILDER_V11_1_ENERGY = "v11_1_energy"
+LGBM_RANKER_BUILDER_V12_ADJUSTED_PRICE = "v12_adjusted_price"
 
 ARCHIVED_LGBM_RANKER_SERVING_FEATURE_SET_VERSIONS: frozenset[str] = frozenset(
     {
@@ -42,7 +46,7 @@ class LGBMRankerServingFeatureSetSpec:
 
 
 SUPPORTED_LGBM_RANKER_SERVING_FEATURE_SET_VERSIONS: frozenset[str] = frozenset(
-    {STOCK_SELECTION_LGBM_FEATURE_SET_VERSION}
+    {STOCK_SELECTION_LGBM_FEATURE_SET_VERSION, STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION}
 )
 _V11_1_ENERGY_MARKER_FEATURES = frozenset(
     {
@@ -56,12 +60,21 @@ _V11_1_ENERGY_MARKER_FEATURES = frozenset(
 
 _MARKER_FEATURE_SETS: dict[str, frozenset[str]] = {
     STOCK_SELECTION_LGBM_FEATURE_SET_VERSION: _V11_1_ENERGY_MARKER_FEATURES,
+    STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION: _V11_1_ENERGY_MARKER_FEATURES,
 }
 
 _SERVING_FEATURE_SET_SPECS: dict[str, LGBMRankerServingFeatureSetSpec] = {
     STOCK_SELECTION_LGBM_FEATURE_SET_VERSION: LGBMRankerServingFeatureSetSpec(
         feature_set_version=STOCK_SELECTION_LGBM_FEATURE_SET_VERSION,
         builder_family=LGBM_RANKER_BUILDER_V11_1_ENERGY,
+        uses_v6_base_sources=True,
+        uses_sector_summary=True,
+        uses_fina_pit=True,
+        uses_market_env_and_behavior=True,
+    ),
+    STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION: LGBMRankerServingFeatureSetSpec(
+        feature_set_version=STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION,
+        builder_family=LGBM_RANKER_BUILDER_V12_ADJUSTED_PRICE,
         uses_v6_base_sources=True,
         uses_sector_summary=True,
         uses_fina_pit=True,

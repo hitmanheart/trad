@@ -1613,13 +1613,37 @@ def _persist_stock_selection_snapshots(
     selector_config_meta = _dict_or_empty(task.metadata.get("stock_selector_config"))
     feature_scope_by_trader = _dict_or_empty(selector_config_meta.get("feature_scope_by_trader"))
     feature_set_version = str(selector_config_meta.get("feature_set_version") or "")
-    if feature_set_version or feature_scope_by_trader:
+    feature_set_version_by_trader = _dict_or_empty(
+        selector_config_meta.get("feature_set_version_by_trader")
+    )
+    price_adjustment_semantics_by_trader = _dict_or_empty(
+        selector_config_meta.get("price_adjustment_semantics_by_trader")
+    )
+    price_input_identity_by_trader = _dict_or_empty(
+        selector_config_meta.get("price_input_identity_by_trader")
+    )
+    if feature_set_version or feature_set_version_by_trader or feature_scope_by_trader:
         for trader_type, payload in list(by_trader_v2.items()):
             if not isinstance(payload, dict):
                 continue
             payload.setdefault("stock_selector_version_id", selector_version_id)
-            if feature_set_version:
-                payload.setdefault("feature_set_version", feature_set_version)
+            trader_feature_set_version = str(
+                feature_set_version_by_trader.get(str(trader_type))
+                or feature_set_version
+                or ""
+            )
+            if trader_feature_set_version:
+                payload.setdefault("feature_set_version", trader_feature_set_version)
+            trader_price_semantics = str(
+                price_adjustment_semantics_by_trader.get(str(trader_type)) or ""
+            )
+            if trader_price_semantics:
+                payload.setdefault("price_adjustment_semantics", trader_price_semantics)
+            trader_price_identity = _dict_or_empty(
+                price_input_identity_by_trader.get(str(trader_type))
+            )
+            if trader_price_identity:
+                payload.setdefault("price_input_identity", trader_price_identity)
             scope_id = str(feature_scope_by_trader.get(str(trader_type)) or "").strip()
             if scope_id:
                 payload.setdefault("feature_scope_id", scope_id)
@@ -1629,6 +1653,10 @@ def _persist_stock_selection_snapshots(
         "env_tag": task.metadata.get("stock_selector_env_tag") or "global",
         "selector_version_id": selector_version_id,
         "feature_set_version": feature_set_version,
+        "feature_set_version_by_trader": dict(feature_set_version_by_trader),
+        "price_adjustment_semantics_by_trader": dict(
+            price_adjustment_semantics_by_trader
+        ),
         "feature_scope_by_trader": dict(feature_scope_by_trader),
         "score_return_blend": score_return_blend_summary,
         "performance_stats": report.get("performance_stats", {}),
@@ -1647,6 +1675,11 @@ def _persist_stock_selection_snapshots(
         "candidate_generation_version_id": candidate_generation_version_id,
         "stock_selector_version_id": selector_version_id,
         "feature_set_version": feature_set_version,
+        "feature_set_version_by_trader": dict(feature_set_version_by_trader),
+        "price_adjustment_semantics_by_trader": dict(
+            price_adjustment_semantics_by_trader
+        ),
+        "price_input_identity_by_trader": dict(price_input_identity_by_trader),
         "feature_scope_by_trader": dict(feature_scope_by_trader),
         "stock_selector_manifest_path": str(selector_config_meta.get("manifest_path") or ""),
         "stock_selector_registry_env_tag": str(task.metadata.get("stock_selector_env_tag") or "global"),
@@ -1863,6 +1896,27 @@ def execute_stock_selection(scheduler: object, task: DataUpdateTask, trace_id: s
                 stock_selector_config["feature_set_version"] = str(
                     current_metadata.get("feature_set_version") or ""
                 )
+                feature_set_version_by_trader = _dict_or_empty(
+                    current_metadata.get("feature_set_version_by_trader")
+                )
+                if feature_set_version_by_trader:
+                    stock_selector_config["feature_set_version_by_trader"] = (
+                        feature_set_version_by_trader
+                    )
+                price_adjustment_semantics_by_trader = _dict_or_empty(
+                    current_metadata.get("price_adjustment_semantics_by_trader")
+                )
+                if price_adjustment_semantics_by_trader:
+                    stock_selector_config["price_adjustment_semantics_by_trader"] = (
+                        price_adjustment_semantics_by_trader
+                    )
+                price_input_identity_by_trader = _dict_or_empty(
+                    current_metadata.get("price_input_identity_by_trader")
+                )
+                if price_input_identity_by_trader:
+                    stock_selector_config["price_input_identity_by_trader"] = (
+                        price_input_identity_by_trader
+                    )
                 feature_scope_by_trader = _dict_or_empty(current_metadata.get("feature_scope_by_trader"))
                 if feature_scope_by_trader:
                     stock_selector_config["feature_scope_by_trader"] = feature_scope_by_trader

@@ -7,12 +7,14 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
 from zservices.data.trad_data_snapshot_runtime import (
+    _write_json,
     build_snapshot_status,
     ensure_snapshot_ready,
     hold_unified_snapshot_read_lease,
@@ -33,6 +35,17 @@ def _write_trading_calendar(path: Path, days: list[str]) -> None:
 def _write_sector_snapshot(path: Path, name: str) -> None:
     path.mkdir(parents=True, exist_ok=True)
     (path / name).write_text("ts_code,type\n886110.TI,N\n", encoding="utf-8")
+
+
+def test_snapshot_status_writes_do_not_share_a_fixed_temporary_path(tmp_path: Path) -> None:
+    status_path = tmp_path / "trad_data_snapshot_status_last.json"
+    payloads = [{"writer": index} for index in range(32)]
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        list(executor.map(lambda payload: _write_json(status_path, payload), payloads))
+
+    assert json.loads(status_path.read_text(encoding="utf-8")) in payloads
+    assert list(tmp_path.glob(f".{status_path.name}.*.tmp")) == []
 
 
 def test_build_snapshot_status_detects_stale_snapshot(tmp_path: Path) -> None:

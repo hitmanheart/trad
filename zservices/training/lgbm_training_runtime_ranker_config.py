@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import time
@@ -17,6 +18,7 @@ from typing import Protocol, SupportsFloat, SupportsIndex, TypedDict
 import numpy as np
 
 from share.contracts.model_version_contracts import (
+    STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION,
     STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_ENABLED,
     STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_PROFILE,
     STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_ENABLED,
@@ -73,6 +75,86 @@ LGBM_RUNTIME_QUALITY_GATE_EXCEPTIONS = (
 _STABLE_ONLY_MARKET_HEAT_FEATURE_NAMES = ("relative_strength_20d", "volume_ratio_10d")
 logger = get_logger(__name__)
 JsonDict = dict[str, object]
+
+_LGBM_RECIPE_IDENTITY_SCHEMA_VERSION = "lgbm_formal_recipe_identity_v1"
+_LGBM_RECIPE_IDENTITY_FIELDS = (
+    "risk_adjusted_label",
+    "risk_adjusted_epsilon",
+    "industry_neutral_label",
+    "train_window_months",
+    "val_window_months",
+    "test_window_months",
+    "feature_warmup_trading_days",
+    "sample_time_decay_enabled",
+    "sample_time_decay_half_life_days",
+    "sample_time_decay_weight_min",
+    "sample_time_decay_weight_max",
+    "market_state_weight_enabled",
+    "market_state_weight_profile",
+    "training_profile_id",
+    "excluded_feature_groups",
+    "excluded_features",
+    "feature_scope_spec_by_trader",
+    "label_spec_overrides_by_trader",
+    "new_feature_coverage_gate_mode",
+    "allow_experimental_research_label_families",
+    "feature_set_version_override",
+    "feature_cols_override",
+    "lgbm_ranker_overrides",
+    "lgbm_ranker_overrides_by_trader",
+)
+
+
+def build_lgbm_recipe_identity(payload: Mapping[str, object] | None) -> JsonDict:
+    """Return one canonical identity for the immutable formal training recipe.
+
+    Date ranges and deployment refit markers are deliberately excluded: they
+    describe the evaluation/deployment window, while this identity protects
+    the recipe that the paired OOS comparison is meant to authorize.
+    """
+    raw = dict(payload or {})
+    snapshot = raw.get("training_parameter_snapshot")
+    snapshot_payload = dict(snapshot) if isinstance(snapshot, Mapping) else {}
+    merged = {**raw, **snapshot_payload}
+    if "feature_scope_spec_by_trader" not in merged:
+        merged["feature_scope_spec_by_trader"] = merged.get("feature_scope_by_trader", {})
+    defaults: JsonDict = {
+        "risk_adjusted_label": False,
+        "risk_adjusted_epsilon": 0.005,
+        "industry_neutral_label": True,
+        "train_window_months": 6,
+        "val_window_months": 1,
+        "test_window_months": 1,
+        "feature_warmup_trading_days": 80,
+        "sample_time_decay_enabled": False,
+        "sample_time_decay_half_life_days": 42,
+        "sample_time_decay_weight_min": 0.35,
+        "sample_time_decay_weight_max": 1.0,
+        "market_state_weight_enabled": False,
+        "market_state_weight_profile": "",
+        "training_profile_id": "",
+        "excluded_feature_groups": [],
+        "excluded_features": [],
+        "feature_scope_spec_by_trader": {},
+        "label_spec_overrides_by_trader": {},
+        "new_feature_coverage_gate_mode": "strict",
+        "allow_experimental_research_label_families": False,
+        "feature_set_version_override": None,
+        "feature_cols_override": None,
+        "lgbm_ranker_overrides": {},
+        "lgbm_ranker_overrides_by_trader": {},
+    }
+    fields = {
+        key: merged.get(key, default)
+        for key, default in defaults.items()
+    }
+    canonical = json.dumps(fields, ensure_ascii=True, sort_keys=True, separators=(",", ":"), default=str)
+    return {
+        "schema_version": _LGBM_RECIPE_IDENTITY_SCHEMA_VERSION,
+        "identity_scope": "canonical_formal_recipe_sha256_v1",
+        "sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        "fields": fields,
+    }
 
 
 class LgbmFeatureContract(TypedDict):
@@ -368,13 +450,18 @@ def _resolve_lgbm_ranker_feature_contract(
     if feature_set_version in {
         STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_CANDIDATE,
         STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
+        STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION,
     }:
         return {
             "feature_set_version": feature_set_version,
             "feature_cols": [*base_feature_cols, *list(MARKET_HEAT_STRUCTURE_ENERGY_CANDIDATE_FEATURE_NAMES)],
             "feature_contract_source": (
                 "formal_v11_1_energy_profile_trader_specific"
-                if feature_set_version == STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC
+                if feature_set_version
+                in {
+                    STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
+                    STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION,
+                }
                 else "candidate_v11_1_energy_profile_preset"
             ),
         }
@@ -855,7 +942,10 @@ def _default_formal_v11_feature_scope_spec_by_trader(
     normalized_traders = _normalize_feature_scope_items(trader_types)
     if not normalized_traders:
         normalized_traders = list(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
-    is_v11_1_formal = str(feature_set_version) == STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC
+    is_v11_1_formal = str(feature_set_version) in {
+        STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
+        STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION,
+    }
     by_trader: dict[str, JsonDict] = {}
     for trader_type in normalized_traders:
         if str(trader_type) == "stable" and is_v11_1_formal:
@@ -1710,6 +1800,7 @@ def _build_lgbm_ranker_model_artifact_payload(
     future_return_diagnostics: Mapping[str, object],
     data_quality: Mapping[str, object],
     dataset_weight_summary: Mapping[str, object],
+    price_input_identity: Mapping[str, object] | None = None,
 ) -> JsonDict:
     dataset_config = _json_dict((ds_stats or {}).get("config"))
     market_env_binding = _json_dict((ds_stats or {}).get("market_env_daily_facts_binding"))
@@ -1719,6 +1810,10 @@ def _build_lgbm_ranker_model_artifact_payload(
         "feature_cols": list(effective_feature_cols),
         "design_version": str(design_version),
         "feature_set_version": str(feature_set_version),
+        "price_adjustment_semantics": str(
+            training_parameter_snapshot.get("price_adjustment_semantics") or "raw_ohlcv_v1"
+        ),
+        "price_input_identity": dict(price_input_identity or {}),
         "label_family_version": str(label_family_version),
         "training_profile_id": str(resolved_training_profile_id),
         "training_profile_source": str(training_profile_source),

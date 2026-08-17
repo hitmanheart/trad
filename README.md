@@ -167,7 +167,7 @@
   - 若实验文件已存在，但收益/回撤/换手三件套缺项，正式口径必须写成 `baseline_compare_incomplete`（人话：有实验，但证据还没补全，先别急着说可以加仓）；当前已用自动化测试锁住 `missing / incomplete / pass` 三态。
   - 当前冠军 / Team Gate 的正式业务评估主链固定读取：经 current-incumbents 双身份校验（冻结 selector version 与各席 RL artifact）、同窗、连续账户和执行契约校验的 fair25d `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，以及 `execution_diagnostics.cost.turnover`。历史生产计划回放只回答当时计划的执行复盘，不得评价当前冠军、驱动资金权重或作为 RL 晋级证据。
   - 历史 UI 指标工具 `zui/utils/advanced_metrics_calculator.py`、`zui/utils/model_specific_metrics_calculator.py` 已于 `2026-03-11` 安全删除；后续若要补指标，必须继续走 `PerformanceMetrics -> offline_eval -> promotion_evidence/phase25` 这条主链，禁止再接回旧工具。
-  - 调度器常驻进程入口（唯一）：`python -P -m zservices.jobs.data_update_scheduler`（模块入口：`zservices/jobs/data_update_scheduler/__main__.py`）；`scheduler.py::DataUpdateScheduler` 只承载调度器实现，不是第二个进程入口。
+  - 调度器常驻进程入口（唯一）：`python -P -m zservices.jobs.data_update_scheduler`（模块入口：`zservices/jobs/data_update_scheduler/__main__.py`）；`scheduler.py::DataUpdateScheduler` 只承载调度器实现，不是第二个进程入口。入口必须在初始化前解析命令行：`--help` 只输出帮助并退出，未知参数报错退出，禁止静默忽略参数后启动第二个常驻调度器。
   - 数据下载（SSOT）：`zservices/data/download_facade.py`（对外 facade）-> `zservices/data/unified_download_service.py`（组合层）-> `zservices/data/core/unified_download_core.py`（Core）
     - 历史 shim：`zservices/data/data_download_service_impl.py` 已删除，禁止引用。
 ## 2.0) 已实现的只读认知层扩展（正式口径）

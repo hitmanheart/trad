@@ -24,10 +24,12 @@ from share.contracts.evaluation_contracts import (
 )
 from share.contracts.model_version_contracts import (
     POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
-    RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
 )
 from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
 from zservices.trading.replay.index_service import generate_production_aligned_replay_report
+from zservices.training.rl_training_runtime_data import (
+    _validate_stage2_daily_selector_projection,
+)
 from zservices.training.rl_training_runtime_eval import (
     _build_eval_diagnostics_contexts,
     _build_eval_result_payload_from_context,
@@ -72,6 +74,7 @@ from zservices.training.rl_training_runtime_observation import (
 from zservices.training.rl_training_runtime_promotion import (
     _apply_observation_schema_lifecycle_promotion_guard,
     _build_compare_formula_payload,
+    _compute_compare_score,
     _evaluate_promotion_decision,
 )
 
@@ -80,11 +83,14 @@ if TYPE_CHECKING:
 
 JsonDict = dict[str, object]
 FrameMap = Mapping[str, pd.DataFrame]
+_TASK_ALIGNED_DYNAMIC_EVAL_MODE = "task_aligned_dynamic_single_trajectory_v1"
+_SELECTOR_DAILY_HELD_FIRST_POLICY = "selector_daily_held_first_v1"
 
 
 class _TrainingManifest(Protocol):
     metadata: JsonDict
     warm_start: JsonDict
+    stages: JsonDict
 
 
 class _BuildTrainingEnvFn(Protocol):
@@ -131,6 +137,13 @@ class _ArtifactStore(Protocol):
         model_obj: object,
         metadata: dict[str, object] | None = None,
     ) -> str: ...
+
+    def update_metadata(
+        self,
+        *,
+        artifact_id: str,
+        metadata: Mapping[str, object],
+    ) -> None: ...
 
 
 def _bootstrap_replay_services_for_sidecar() -> Container:
@@ -198,6 +211,7 @@ class PostTrainingEvalFlowResult(TypedDict):
     promotion_decision: JsonDict
     bootstrap_incumbent_decision: JsonDict
     artifact_id: str
+    final_artifact_metadata: JsonDict
     learning_fields_shadow_path: Path
     learning_fields_shadow_summary: JsonDict
     completed_manifest_stages: JsonDict
@@ -323,6 +337,146 @@ def _resolve_eval_symbol_map(
     if isinstance(holdout_map_effective, dict) and holdout_map_effective:
         return dict(holdout_map_effective)
     return dict(fine_map_effective)
+
+
+def _resolve_eval_episode_contract(
+    *,
+    requested_eval_episodes: int,
+    evaluation_mode: str,
+    active_symbol_policy: str,
+    eval_symbol_count: int,
+    seat_symbol_count: int,
+) -> tuple[int, str]:
+    requested = max(1, int(requested_eval_episodes))
+    if str(evaluation_mode) == _TASK_ALIGNED_DYNAMIC_EVAL_MODE:
+        return (
+            1,
+            "task_aligned_dynamic_single_trajectory;seed_cannot_create_independent_history",
+        )
+    if (
+        requested > 1
+        and str(active_symbol_policy) == "episode_static_v1"
+        and int(eval_symbol_count) <= int(seat_symbol_count)
+    ):
+        return (
+            1,
+            "deterministic_static_symbol_map_fits_seat;seed_cannot_change_eval_universe",
+        )
+    return requested, "requested_eval_episodes_used"
+
+
+def _resolve_task_aligned_dynamic_eval_symbol_map(
+    *,
+    training_env_common_kwargs: Mapping[str, object],
+    fine_map_effective: FrameMap,
+    meta: Mapping[str, object],
+    window_size: int,
+    seat_symbol_count: int,
+) -> dict[str, pd.DataFrame] | None:
+    semantics = _dict_value(meta, "post_training_eval_semantics")
+    mode = str(semantics.get("evaluation_mode") or "")
+    if mode != _TASK_ALIGNED_DYNAMIC_EVAL_MODE:
+        return None
+    if (
+        str(semantics.get("active_symbol_permutation_policy") or "")
+        != _SELECTOR_DAILY_HELD_FIRST_POLICY
+    ):
+        raise RuntimeError("task_aligned_eval_policy_mismatch")
+
+    raw_rankings = training_env_common_kwargs.get("ranked_symbols_by_date")
+    if not isinstance(raw_rankings, Mapping) or not raw_rankings:
+        raise RuntimeError("task_aligned_eval_rankings_missing")
+    rankings: dict[str, list[str]] = {}
+    for raw_date, raw_symbols in raw_rankings.items():
+        date_key = str(raw_date or "").strip()
+        if not date_key or not isinstance(raw_symbols, list):
+            raise RuntimeError("task_aligned_eval_rankings_invalid")
+        symbols = [str(symbol or "").strip() for symbol in raw_symbols]
+        symbols = [symbol for symbol in symbols if symbol]
+        if not symbols:
+            raise RuntimeError(f"task_aligned_eval_rankings_empty:{date_key}")
+        rankings[date_key] = symbols
+
+    actual_projection = _validate_stage2_daily_selector_projection(
+        rankings_by_date=rankings,
+        fine_map=fine_map_effective,
+        window_size=int(window_size),
+        seat_symbol_count=int(seat_symbol_count),
+    )
+    actual_rankings = actual_projection["rankings_by_date"]
+    actual_validation = actual_projection["diagnostics"]
+    ordered_union: list[str] = []
+    for symbols in actual_rankings.values():
+        for symbol in symbols:
+            if symbol not in ordered_union:
+                ordered_union.append(symbol)
+
+    projection = _dict_value(meta, "stage2_daily_selector_projection")
+    if str(projection.get("status") or "") != "ready":
+        raise RuntimeError("task_aligned_eval_projection_not_ready")
+    validation = _dict_value(projection, "validation")
+    required_dates = [
+        str(value)
+        for value in _list_value(validation, "required_state_dates")
+        if str(value)
+    ]
+    actual_required_dates = [
+        str(value)
+        for value in _list_value(actual_validation, "required_state_dates")
+        if str(value)
+    ]
+    if not required_dates or actual_required_dates != required_dates:
+        raise RuntimeError("task_aligned_eval_required_dates_drift")
+    projection_digest = str(validation.get("content_digest") or "")
+    actual_projection_digest = str(actual_validation.get("content_digest") or "")
+    if (
+        not projection_digest
+        or actual_projection_digest != projection_digest
+        or str(semantics.get("projection_content_digest") or "") != projection_digest
+    ):
+        raise RuntimeError("task_aligned_eval_projection_digest_drift")
+
+    data_scope = _dict_value(meta, "stage2_daily_selector_data_scope")
+    if str(data_scope.get("status") or "") != "ready":
+        raise RuntimeError("task_aligned_eval_data_scope_not_ready")
+    data_scope_dates = [
+        str(value)
+        for value in _list_value(data_scope, "required_state_dates")
+        if str(value)
+    ]
+    if data_scope_dates != required_dates:
+        raise RuntimeError("task_aligned_eval_data_scope_dates_drift")
+    data_scope_trade_dates = [
+        str(value)
+        for value in _list_value(data_scope, "required_trade_dates")
+        if str(value)
+    ]
+    actual_trade_dates = [
+        str(value)
+        for value in _list_value(actual_validation, "required_trade_dates")
+        if str(value)
+    ]
+    if data_scope_trade_dates != actual_trade_dates:
+        raise RuntimeError("task_aligned_eval_data_scope_trade_dates_drift")
+    expected_union = [
+        str(value)
+        for value in _list_value(data_scope, "candidate_union_symbols")
+        if str(value)
+    ]
+    if not expected_union or ordered_union != expected_union:
+        raise RuntimeError("task_aligned_eval_candidate_union_drift")
+    if _int_or_default(data_scope.get("candidate_union_symbol_count"), 0) != len(expected_union):
+        raise RuntimeError("task_aligned_eval_candidate_union_count_drift")
+    available = {str(symbol) for symbol in fine_map_effective}
+    missing = [symbol for symbol in expected_union if symbol not in available]
+    expected_set = set(expected_union)
+    extra = [symbol for symbol in available if symbol not in expected_set]
+    if missing or extra:
+        raise RuntimeError(
+            "task_aligned_eval_fine_map_drift:"
+            f"missing={','.join(missing[:8])}:extra={','.join(sorted(extra)[:8])}"
+        )
+    return {symbol: fine_map_effective[symbol] for symbol in expected_union}
 
 
 def _read_json_dict(path: Path | None) -> JsonDict:
@@ -1209,9 +1363,6 @@ def _build_formal_reference_eval_sidecar_contract(
     )
 
     missing_expected_traders = [trader for trader in expected_traders if str(trader) not in set(registry_incumbents.keys())]
-    research_experiment_flags: JsonDict = {}
-    if str(compatibility_signature.get("observation_schema_version") or "").strip() == str(RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE):
-        research_experiment_flags["research_only_observation_schema_version"] = str(RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE)
     request_payload = {
         "schema_version": 1,
         "status": "planned",
@@ -1233,13 +1384,12 @@ def _build_formal_reference_eval_sidecar_contract(
         "evaluation_window_end": str(evaluation_trading_days[-1]),
         "snapshot_root": str(selector_snapshot.get("snapshot_root") or ""),
         "selector_snapshot": dict(selector_snapshot),
-        "trader_types": ["default", "stable", "trend", "opportunistic", "explorer"],
+        "trader_types": list(expected_traders),
         "horizons": list(requested_horizons),
         "replay_mode": "rebuild_all_with_current_incumbents",
         "window_sampling": "latest_only",
         "alignment_mode": "formal-current",
         "evaluation_seat_allocation_mode": "equal_seat",
-        "research_experiment_flags": dict(research_experiment_flags),
         "fair_compare_window_policy": "latest_continuous_trading_days_25_with_one_day_preroll",
         "runtime_channel": str(runtime_channel),
         "incumbent_runtime_channel": f"{str(runtime_channel)}_incumbent",
@@ -2653,17 +2803,19 @@ def run_eval_once(
         fine_map_effective=fine_map_effective,
     )
     requested_eval_episodes = max(1, int(eval_episodes))
-    effective_eval_episodes = int(requested_eval_episodes)
     post_eval_semantics = meta.get("post_training_eval_semantics")
     post_eval_payload = post_eval_semantics if isinstance(post_eval_semantics, Mapping) else {}
+    evaluation_mode = str(post_eval_payload.get("evaluation_mode") or "").strip()
     active_symbol_policy = str(
         post_eval_payload.get("active_symbol_permutation_policy") or meta.get("active_symbol_permutation_policy_effective") or meta.get("active_symbol_permutation_policy") or ""
     ).strip()
-    if requested_eval_episodes > 1 and active_symbol_policy == "episode_static_v1" and len(resolved_eval_symbol_map) <= int(seat_symbol_count):
-        effective_eval_episodes = 1
-        meta["eval_episodes_requested"] = int(requested_eval_episodes)
-        meta["eval_episodes_effective"] = int(effective_eval_episodes)
-        meta["eval_episodes_effective_reason"] = "deterministic_static_symbol_map_fits_seat;seed_cannot_change_eval_universe"
+    effective_eval_episodes, effective_eval_reason = _resolve_eval_episode_contract(
+        requested_eval_episodes=int(requested_eval_episodes),
+        evaluation_mode=str(evaluation_mode),
+        active_symbol_policy=str(active_symbol_policy),
+        eval_symbol_count=len(resolved_eval_symbol_map),
+        seat_symbol_count=int(seat_symbol_count),
+    )
     eval_episodes = int(effective_eval_episodes)
     env_eval = build_training_env_fn(
         symbol_to_df=cast(dict[str, pd.DataFrame], resolved_eval_symbol_map),
@@ -2781,7 +2933,7 @@ def run_eval_once(
                 )
                 episodes_with_non_hold += int(non_hold_inc)
                 episodes_with_executed_trade += int(executed_trade_inc)
-    return _build_eval_result_payload_from_context(
+    result = _build_eval_result_payload_from_context(
         action_diag_context=action_diag_context,
         result_action_diag_context=result_action_diag_context,
         env_eval=env_eval,
@@ -2800,11 +2952,16 @@ def run_eval_once(
         episodes_with_non_hold=int(episodes_with_non_hold),
         diagnostic_exceptions=diagnostic_exceptions,
     )
+    result["eval_episodes_requested"] = int(requested_eval_episodes)
+    result["eval_episodes_effective"] = int(effective_eval_episodes)
+    result["eval_episodes_effective_reason"] = str(effective_eval_reason)
+    return result
 
 
 def _build_trader_window_band_eval_metrics(
     *,
     trader_window_eval_metrics: Mapping[str, Mapping[str, object]],
+    skip_empty_bands: bool = False,
 ) -> dict[str, JsonDict]:
     trader_window_band_eval_metrics: dict[str, JsonDict] = {}
     numeric_metric_keys = (
@@ -2837,6 +2994,8 @@ def _build_trader_window_band_eval_metrics(
                     label=str(payload.get("label") or ""),
                 )
             )
+        if not member_summaries and bool(skip_empty_bands):
+            continue
         aggregated_metrics: JsonDict = {"status": "ready", "errors": [], "notes": []}
         for metric_key in numeric_metric_keys:
             values: list[float] = []
@@ -2952,12 +3111,26 @@ def run_post_training_eval_flow(
     diagnostic_exceptions: tuple[type[BaseException], ...],
 ) -> PostTrainingEvalFlowResult:
     write_progress({"status": "running", "stage": "eval", "updated_at_utc": utc_now_iso_fn()})
-    long_eval_symbol_map, recent_eval_symbol_map = _build_eval_symbol_maps(
-        holdout_map=holdout_map,
-        holdout_map_effective=holdout_map_effective,
-        broad_train_map_effective=broad_train_map_effective,
+    task_aligned_eval_symbol_map = _resolve_task_aligned_dynamic_eval_symbol_map(
+        training_env_common_kwargs=training_env_common_kwargs,
         fine_map_effective=fine_map_effective,
+        meta=meta,
+        window_size=int(window_size),
+        seat_symbol_count=int(seat_symbol_count),
     )
+    is_task_aligned_dynamic_eval = task_aligned_eval_symbol_map is not None
+    long_eval_symbol_map: Mapping[str, object]
+    recent_eval_symbol_map: Mapping[str, object]
+    if task_aligned_eval_symbol_map is not None:
+        long_eval_symbol_map = dict(task_aligned_eval_symbol_map)
+        recent_eval_symbol_map = dict(task_aligned_eval_symbol_map)
+    else:
+        long_eval_symbol_map, recent_eval_symbol_map = _build_eval_symbol_maps(
+            holdout_map=holdout_map,
+            holdout_map_effective=holdout_map_effective,
+            broad_train_map_effective=broad_train_map_effective,
+            fine_map_effective=fine_map_effective,
+        )
 
     def _run_eval_with_common(*, seed0: int, eval_symbol_map: Mapping[str, object]) -> JsonDict:
         return run_eval_once(
@@ -2993,26 +3166,52 @@ def run_post_training_eval_flow(
         seed0=seed + 99,
         eval_symbol_map=long_eval_symbol_map,
     )
+    effective_eval_episodes = _int_or_default(
+        eval_metrics.get("eval_episodes_effective"),
+        eval_episodes,
+    )
+    meta["eval_episodes_requested"] = _int_or_default(
+        eval_metrics.get("eval_episodes_requested"),
+        eval_episodes,
+    )
+    meta["eval_episodes_effective"] = int(effective_eval_episodes)
+    meta["eval_episodes_effective_reason"] = str(
+        eval_metrics.get("eval_episodes_effective_reason")
+        or "requested_eval_episodes_used"
+    )
+    if is_task_aligned_dynamic_eval:
+        eval_metrics["evaluation_semantics"] = _dict_value(
+            meta,
+            "post_training_eval_semantics",
+        )
     long_eval_total_sec = float(max(0.0, time.perf_counter() - long_eval_started))
     record_timing(
         "eval_long_horizon_total",
         long_eval_started,
-        episodes=int(eval_episodes),
+        episodes=int(effective_eval_episodes),
         selection_mode=str(selection_mode),
     )
-    recent_eval_started = time.perf_counter()
-    recent_eval_metrics = _run_eval_with_common(
-        seed0=seed + 199,
-        eval_symbol_map=recent_eval_symbol_map,
-    )
-    recent_eval_total_sec = float(max(0.0, time.perf_counter() - recent_eval_started))
-    record_timing(
-        "eval_recent_horizon_total",
-        recent_eval_started,
-        episodes=int(eval_episodes),
-        selection_mode=str(selection_mode),
-    )
-    if not is_smoke_precheck:
+    if is_task_aligned_dynamic_eval:
+        recent_eval_metrics = dict(eval_metrics)
+        recent_eval_total_sec = 0.0
+    else:
+        recent_eval_started = time.perf_counter()
+        recent_eval_metrics = _run_eval_with_common(
+            seed0=seed + 199,
+            eval_symbol_map=recent_eval_symbol_map,
+        )
+        recent_effective_eval_episodes = _int_or_default(
+            recent_eval_metrics.get("eval_episodes_effective"),
+            eval_episodes,
+        )
+        recent_eval_total_sec = float(max(0.0, time.perf_counter() - recent_eval_started))
+        record_timing(
+            "eval_recent_horizon_total",
+            recent_eval_started,
+            episodes=int(recent_effective_eval_episodes),
+            selection_mode=str(selection_mode),
+        )
+    if not is_smoke_precheck and not is_task_aligned_dynamic_eval:
         trader_window_keep_days = (
             4,
             5,
@@ -3056,9 +3255,17 @@ def run_post_training_eval_flow(
                 "window_days": int(keep_days),
                 "metrics": dict(window_metrics),
             }
-    trader_window_band_eval_metrics = _build_trader_window_band_eval_metrics(trader_window_eval_metrics=trader_window_eval_metrics)
+    trader_window_band_eval_metrics = _build_trader_window_band_eval_metrics(
+        trader_window_eval_metrics=trader_window_eval_metrics,
+        skip_empty_bands=bool(is_task_aligned_dynamic_eval),
+    )
     eval_total_sec = float(max(0.0, time.perf_counter() - eval_started))
-    record_timing("eval_total", eval_started, episodes=int(eval_episodes), selection_mode=str(selection_mode))
+    record_timing(
+        "eval_total",
+        eval_started,
+        episodes=int(effective_eval_episodes),
+        selection_mode=str(selection_mode),
+    )
     _record_eval_runtime_timing_metadata(
         runtime_timing=runtime_timing,
         meta=meta,
@@ -3174,43 +3381,80 @@ def run_post_training_eval_flow(
         selection_mode=str(selection_mode),
         curriculum_plan=dict(curriculum_plan),
     )
+    provisional_promotion_decision = {
+        **dict(promotion_decision),
+        "decision": "keep_incumbent",
+        "promoted": False,
+        "reason": "artifact_metadata_pending_policy_raw_finalization",
+        "decision_reasons": ["artifact_metadata_pending_policy_raw_finalization"],
+        "diagnostic_would_promote": bool(promotion_decision.get("promoted")),
+        "metadata_state": "provisional_fail_closed",
+    }
+    provisional_quality_gate = {
+        **dict(quality_gate_payload),
+        "passed": False,
+        "diagnostic_passed": bool(quality_gate_payload.get("passed")),
+        "authority": "diagnostic_only",
+        "promotion_eligible": False,
+    }
+    provisional_evidence_gate = {
+        **dict(evidence_gate),
+        "passed": False,
+        "diagnostic_passed": bool(evidence_gate.get("passed")),
+        "authority": "diagnostic_only",
+        "promotion_eligible": False,
+    }
     detach_env_fn(model)
     artifact_save_started = time.perf_counter()
+    artifact_metadata_payload = _build_artifact_save_metadata_payload(
+        trainer="trader_rl_runtime",
+        trader_type=tt,
+        run_id=run_id,
+        as_of_date=as_of_date,
+        window_days=int(window),
+        seed=int(seed),
+        stage="broad_then_fine",
+        algo=algo_cls.__name__,
+        algo_cfg=dict(algo_cfg_effective),
+        broad_stats=broad_stats,
+        fine_stats=fine_stats,
+        manifest_path=run_dir / "manifest.json",
+        training_mode=str(training_mode),
+        parent_artifact_id=parent_artifact_id,
+        parent_trader_type=parent_trader_type,
+        incumbent_artifact_id_before_run=str(meta.get("incumbent_artifact_id_before_run") or ""),
+        optimization_context=dict(optimization_context),
+        compatibility_signature=dict(compatibility_signature),
+        shadow_reset_policy=dict(shadow_reset_policy),
+        training_budget_effective=_dict_value(meta, "training_budget_effective"),
+        curriculum_window_plan=dict(curriculum_plan),
+        challenger_compare_summary=dict(challenger_compare_summary),
+        challenger_compare_score=float(challenger_compare_score),
+        compare_score_formula=dict(_build_compare_formula_payload(compare_cfg)),
+        promotion_decision=dict(provisional_promotion_decision),
+        quality_gate=dict(provisional_quality_gate),
+        evidence_gate=dict(provisional_evidence_gate),
+        warm_start=dict(getattr(manifest, "warm_start", {}) or {}),
+        disable_incumbent_resolution=bool(disable_incumbent_resolution),
+    )
+    artifact_metadata_payload["metadata_state"] = "provisional_fail_closed"
+    artifact_metadata_payload["post_training_eval_semantics"] = _dict_value(
+        meta,
+        "post_training_eval_semantics",
+    )
     artifact_id = artifact_store.save_model(
         model_key=model_key,
         model_obj=model,
-        metadata=_build_artifact_save_metadata_payload(
-            trainer="trader_rl_runtime",
-            trader_type=tt,
-            run_id=run_id,
-            as_of_date=as_of_date,
-            window_days=int(window),
-            seed=int(seed),
-            stage="broad_then_fine",
-            algo=algo_cls.__name__,
-            algo_cfg=dict(algo_cfg_effective),
-            broad_stats=broad_stats,
-            fine_stats=fine_stats,
-            manifest_path=run_dir / "manifest.json",
-            training_mode=str(training_mode),
-            parent_artifact_id=parent_artifact_id,
-            parent_trader_type=parent_trader_type,
-            incumbent_artifact_id_before_run=str(meta.get("incumbent_artifact_id_before_run") or ""),
-            optimization_context=dict(optimization_context),
-            compatibility_signature=dict(compatibility_signature),
-            shadow_reset_policy=dict(shadow_reset_policy),
-            training_budget_effective=_dict_value(meta, "training_budget_effective"),
-            curriculum_window_plan=dict(curriculum_plan),
-            challenger_compare_summary=dict(challenger_compare_summary),
-            challenger_compare_score=float(challenger_compare_score),
-            compare_score_formula=dict(_build_compare_formula_payload(compare_cfg)),
-            promotion_decision=dict(promotion_decision),
-            quality_gate=dict(quality_gate_payload),
-            evidence_gate=dict(evidence_gate),
-            warm_start=dict(getattr(manifest, "warm_start", {}) or {}),
-            disable_incumbent_resolution=bool(disable_incumbent_resolution),
-        ),
+        metadata=artifact_metadata_payload,
     )
+    manifest.stages = {
+        **dict(manifest.stages or {}),
+        "artifact": {
+            "model_key": str(model_key),
+            "artifact_id": str(artifact_id),
+            "metadata_state": "provisional_fail_closed",
+        },
+    }
     record_timing("artifact_save", artifact_save_started)
     promotion_decision["challenger_artifact_id"] = str(artifact_id)
     bootstrap_incumbent_decision["challenger_artifact_id"] = str(artifact_id)
@@ -3234,6 +3478,17 @@ def run_post_training_eval_flow(
             model_artifact_store_base_dir=str(meta.get("model_artifact_store_base_dir") or ""),
             formal_candidate_snapshot_binding=(_dict_value(meta, "formal_candidate_snapshot_binding")),
             frozen_incumbent_registry_path=str(meta.get("frozen_incumbent_registry_path") or ""),
+        )
+        promotion_decision = _evaluate_policy_raw_promotion_decision(
+            challenger_artifact_id=str(artifact_id),
+            policy_raw_compare=dict(policy_raw_compare_sidecar),
+            relative_cross_seed_context=_build_relative_cross_seed_context(
+                meta=meta,
+                trader_type=str(tt),
+                as_of_date=str(as_of_date),
+                seed=int(seed),
+                incumbent_candidate=effective_compare_incumbent_candidate,
+            ),
         )
         sidecar_request_path = _resolve_existing_path(str(policy_raw_compare_sidecar.get("request_path") or ""))
         if isinstance(sidecar_request_path, Path):
@@ -3297,7 +3552,78 @@ def run_post_training_eval_flow(
     evaluation_alignment_review["policy_raw_compare_request_path"] = str(policy_raw_compare_sidecar.get("request_path") or "")
     evaluation_alignment_review["policy_raw_compare_runtime_channel"] = str(policy_raw_compare_sidecar.get("runtime_channel") or "")
     challenger_compare_summary["evaluation_alignment_review"] = dict(evaluation_alignment_review)
-
+    challenger_compare_score = _compute_compare_score(
+        challenger_compare_summary,
+        compare_cfg,
+    )
+    promotion_decision["compare_window"] = _build_promotion_compare_window_payload(
+        as_of_date=as_of_date,
+        window_days=int(window),
+        selection_mode=str(selection_mode),
+        curriculum_plan=dict(curriculum_plan),
+    )
+    bootstrap_incumbent_decision = evaluate_bootstrap_incumbent_decision_fn(
+        incumbent_candidate=incumbent_candidate,
+        incumbent_source=str(incumbent_source or ""),
+        promotion_decision=promotion_decision,
+        challenger_summary=challenger_compare_summary,
+        evidence_gate=dict(evidence_gate),
+        training_mode=str(training_mode),
+        meta=meta,
+    )
+    bootstrap_incumbent_decision["challenger_artifact_id"] = str(artifact_id)
+    artifact_promotion_eligible = bool(promotion_decision.get("promoted"))
+    final_gate_authority = str(
+        promotion_decision.get("promotion_authority")
+        or ("smoke_precheck" if is_smoke_precheck else "paired_policy_raw_fair25d")
+    )
+    final_artifact_quality_gate = {
+        **dict(quality_gate_payload),
+        "passed": artifact_promotion_eligible,
+        "diagnostic_passed": bool(quality_gate_payload.get("passed")),
+        "authority": final_gate_authority,
+        "promotion_eligible": artifact_promotion_eligible,
+    }
+    final_artifact_evidence_gate = {
+        **dict(evidence_gate),
+        "passed": artifact_promotion_eligible,
+        "diagnostic_passed": bool(evidence_gate.get("passed")),
+        "authority": final_gate_authority,
+        "promotion_eligible": artifact_promotion_eligible,
+    }
+    final_artifact_metadata = dict(artifact_metadata_payload)
+    final_artifact_metadata.update(
+        {
+            "metadata_state": "final",
+            "optimization_context": dict(optimization_context),
+            "compare_baseline_artifact_id": str(
+                optimization_context.get("compare_baseline_artifact_id") or ""
+            ),
+            "compare_baseline_manifest_path": str(
+                optimization_context.get("compare_baseline_manifest_path") or ""
+            ),
+            "compare_baseline_as_of_date": str(
+                optimization_context.get("compare_baseline_as_of_date") or ""
+            ),
+            "compare_baseline_source": str(
+                optimization_context.get("compare_baseline_source") or "none"
+            ),
+            "optimization_summary_line": str(
+                optimization_context.get("optimization_summary_line") or ""
+            ),
+            "compare_summary": dict(challenger_compare_summary),
+            "compare_score": float(challenger_compare_score),
+            "policy_raw_compare": dict(policy_raw_compare_sidecar),
+            "evaluation_alignment_review": dict(evaluation_alignment_review),
+            "promotion_decision": dict(promotion_decision),
+            "quality_gate": dict(final_artifact_quality_gate),
+            "evidence_gate": dict(final_artifact_evidence_gate),
+            "post_training_eval_semantics": _dict_value(
+                meta,
+                "post_training_eval_semantics",
+            ),
+        }
+    )
     learning_fields_shadow_path = run_dir / "learning_fields_shadow.json"
     shadow_started = time.perf_counter()
     try:
@@ -3391,10 +3717,10 @@ def run_post_training_eval_flow(
         "trader_window_band_eval_metrics": dict(trader_window_band_eval_metrics),
         "reward_decomposition_report": reward_decomposition_report,
         "reward_knob_influence_audit": reward_knob_influence_audit,
-        "quality_passed": bool(quality_passed),
+        "quality_passed": bool(artifact_promotion_eligible),
         "quality_reasons": list(quality_reasons),
-        "quality_gate_payload": dict(quality_gate_payload),
-        "evidence_gate": dict(evidence_gate),
+        "quality_gate_payload": dict(final_artifact_quality_gate),
+        "evidence_gate": dict(final_artifact_evidence_gate),
         "member_snapshot_fallback_used": bool(member_snapshot_fallback_used),
         "member_snapshot_earliest_anchor_used": bool(member_snapshot_earliest_anchor_used),
         "challenger_compare_summary": dict(challenger_compare_summary),
@@ -3403,6 +3729,7 @@ def run_post_training_eval_flow(
         "promotion_decision": dict(promotion_decision),
         "bootstrap_incumbent_decision": dict(bootstrap_incumbent_decision),
         "artifact_id": str(artifact_id),
+        "final_artifact_metadata": dict(final_artifact_metadata),
         "learning_fields_shadow_path": learning_fields_shadow_path,
         "learning_fields_shadow_summary": dict(learning_fields_shadow_summary or {}),
         "completed_manifest_stages": completed_manifest_stages,

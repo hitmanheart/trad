@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, replace
 from typing import Literal
 
+from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION
 from share.utils.stock_selection_feature_builders import (
     ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES,
     LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES,
@@ -68,6 +69,7 @@ _V10_2B: str = STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE
 _V11: str = STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT
 _V11_1: str = STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_CANDIDATE
 _V11_1_FORMAL: str = STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC
+_V12_ADJUSTED_PRICE: str = STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION
 
 
 def _spec(
@@ -1299,6 +1301,14 @@ def get_stock_selection_feature_supply_specs(
             replace(spec, feature_set_version=_V11_1_FORMAL)
             for spec in _LGBM_V6_FEATURE_SUPPLY_SPECS
         ] + list(_LGBM_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC_FEATURE_SUPPLY_SPECS)
+    if str(feature_set_version) == _V12_ADJUSTED_PRICE:
+        return [
+            replace(spec, feature_set_version=_V12_ADJUSTED_PRICE)
+            for spec in [
+                *_LGBM_V6_FEATURE_SUPPLY_SPECS,
+                *_LGBM_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC_FEATURE_SUPPLY_SPECS,
+            ]
+        ]
     if str(feature_set_version) != _V6:
         return []
     return list(_LGBM_V6_FEATURE_SUPPLY_SPECS)

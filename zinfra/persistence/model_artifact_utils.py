@@ -43,6 +43,25 @@ def _extract_manifest_payload(entry: Mapping[str, object]) -> JsonDict | None:
     return read_json_dict(manifest_path)
 
 
+def _artifact_has_completed_finalization(entry: Mapping[str, object]) -> bool:
+    meta = _dict_at(entry, "metadata")
+    metadata_state = str(meta.get("metadata_state") or "").strip().lower()
+    # Artifacts created before the finalization-state contract have no state
+    # field.  Keep the recovery path for those only when the manifest proves
+    # completed and its artifact identity is exact; any explicit non-final
+    # state remains fail-closed.
+    if metadata_state and metadata_state != "final":
+        return False
+    manifest = _extract_manifest_payload(entry)
+    if not isinstance(manifest, Mapping) or str(manifest.get("status") or "").strip() != "completed":
+        return False
+    stages = _dict_at(manifest, "stages")
+    artifact_stage = _dict_at(stages, "artifact")
+    expected_artifact_id = str(entry.get("artifact_id") or entry.get("model_id") or "").strip()
+    manifest_artifact_id = str(artifact_stage.get("artifact_id") or "").strip()
+    return bool(expected_artifact_id and manifest_artifact_id == expected_artifact_id)
+
+
 def _extract_signature(entry: Mapping[str, object]) -> JsonDict:
     meta = _dict_at(entry, "metadata")
     manifest = _extract_manifest_payload(entry)
@@ -255,6 +274,8 @@ def find_best_incumbent_model(
 
     candidates: list[JsonDict] = []
     for entry in models:
+        if not _artifact_has_completed_finalization(entry):
+            continue
         meta = _dict_at(entry, "metadata")
         summary = _extract_eval_summary(entry)
         signature = _extract_signature(entry)

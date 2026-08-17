@@ -440,16 +440,29 @@ class FileSystemModelPersistence(IModelPersistence):
         if not metadata_path.exists():
             raise ModelNotFoundError(f"模型元数据不存在: {model_id}")
 
+        temp_path: Path | None = None
         try:
             current = self.get_model_metadata(model_id)
             current.update(metadata)
             current["updated_at"] = datetime.now().isoformat()
-            with open(metadata_path, "w", encoding="utf-8") as f:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=metadata_path.parent,
+                prefix=f".{metadata_path.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as f:
                 json.dump(current, f, ensure_ascii=False, indent=2)
+                temp_path = Path(f.name)
+            temp_path.replace(metadata_path)
         except ModelNotFoundError:
             raise
         except (ModelPersistenceError, OSError, JSONDecodeError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             raise ModelPersistenceError(f"元数据更新失败: {e}") from e
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
 
     def get_model_versions(self, base_model_id: str) -> ModelListing:
         """获取模型的所有版本（IModelPersistence 接口实现）"""

@@ -10,12 +10,14 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import importlib
 import json
 import os
 import socket
 import time
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import cast
@@ -27,6 +29,14 @@ from zservices.governance.alerting.alert_ssot import purge_alerts_older_than, wr
 from . import DataUpdateSchedulerConfig
 from .defaults import resolve_history_dir
 from .scheduler import DataUpdateScheduler
+
+
+def _parse_cli_args(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        description="Run the canonical DataUpdateScheduler process.",
+    )
+    parser.parse_args(argv)
+
 
 configure_logging()
 logger = get_logger(__name__)
@@ -248,7 +258,8 @@ def _recover_interrupted_task_histories(*, history_dir: Path, recovered_at_utc: 
     return recovered
 
 
-def main() -> int:
+def main(argv: Sequence[str] | None = None) -> int:
+    _parse_cli_args(argv)
     loaded_source_fingerprint, _ = _scheduler_source_fingerprint()
     _validate_scheduler_import_contract()
     from bootstrap_app_services import build_data_update_scheduler

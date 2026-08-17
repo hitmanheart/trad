@@ -54,6 +54,7 @@
 
 - 快照状态文件
   - `runtime_data/tmp/trad_data_snapshot_status_last.json`
+  - 多个容器或进程可同时刷新该只读状态；写入使用同目录唯一临时文件后原子替换，禁止复用固定 `.tmp` 名称。该文件仍是 last-writer 状态，不作为锁或正式数据版本指针。
 
 - 至少回答 4 件事
   - 宿主机 SSOT 最新到哪天

@@ -33,6 +33,16 @@ def test_model_artifact_store_honors_isolated_filesystem_base_dir(tmp_path: Path
     assert (base_dir / "models" / "trader_rl_explorer_test.zip").exists()
     assert (base_dir / "metadata" / "trader_rl_explorer_test.json").exists()
 
+    store.update_metadata(
+        artifact_id=artifact_id,
+        metadata={"promotion_decision": {"promoted": False}},
+    )
+    persisted = json.loads(
+        (base_dir / "metadata" / "trader_rl_explorer_test.json").read_text(encoding="utf-8")
+    )
+    assert persisted["scope"] == "research_only"
+    assert persisted["promotion_decision"] == {"promoted": False}
+
 
 def _make_model_entry(
     artifact_id: str,
@@ -48,10 +58,12 @@ def _make_model_entry(
     turnover_cost_ratio: float | None = None,
     signature: dict[str, object] | None = None,
     manifest_path: str | None = None,
+    metadata_state: str = "final",
 ) -> dict[str, object]:
     meta: ModelMetadata = {
         "trader_type": trader_type,
         "as_of_date": as_of_date,
+        "metadata_state": metadata_state,
     }
     if passed is not None:
         meta["quality_gate"] = {
@@ -147,6 +159,8 @@ def test_find_best_incumbent_model_prefers_higher_compare_score(tmp_path: Path) 
     manifest_a.write_text(
         json.dumps(
             {
+                "status": "completed",
+                "stages": {"artifact": {"artifact_id": "m_old_better"}},
                 "metrics": {
                     "eval": {
                         "profitability_mean": 0.04,
@@ -169,6 +183,8 @@ def test_find_best_incumbent_model_prefers_higher_compare_score(tmp_path: Path) 
     manifest_b.write_text(
         json.dumps(
             {
+                "status": "completed",
+                "stages": {"artifact": {"artifact_id": "m_newer_worse"}},
                 "metrics": {
                     "eval": {
                         "profitability_mean": 0.01,
@@ -213,7 +229,7 @@ def test_find_best_incumbent_model_prefers_higher_compare_score(tmp_path: Path) 
     assert result.get("artifact_id") == "m_old_better"
 
 
-def test_find_best_incumbent_model_filters_signature_and_evidence() -> None:
+def test_find_best_incumbent_model_filters_signature_and_evidence(tmp_path: Path) -> None:
     store = MagicMock()
     good_sig = {
         "trader_type": "stable",
@@ -227,14 +243,99 @@ def test_find_best_incumbent_model_filters_signature_and_evidence() -> None:
     }
     bad_sig = {**good_sig, "action_space_family": "bucketed_target_position"}
 
+    manifests: dict[str, str] = {}
+    for artifact_id in ("bad_evidence", "bad_signature", "good_one"):
+        manifest_path = tmp_path / f"{artifact_id}.json"
+        manifest_path.write_text(
+            json.dumps(
+                {
+                    "status": "completed",
+                    "stages": {"artifact": {"artifact_id": artifact_id}},
+                }
+            ),
+            encoding="utf-8",
+        )
+        manifests[artifact_id] = str(manifest_path)
+
     store.list_models.return_value = [
-        _make_model_entry("bad_evidence", "stable", "2026-02-01", passed=True, evidence_passed=False, signature=good_sig),
-        _make_model_entry("bad_signature", "stable", "2026-02-02", passed=True, evidence_passed=True, signature=bad_sig),
-        _make_model_entry("good_one", "stable", "2026-01-15", passed=True, evidence_passed=True, signature=good_sig),
+        _make_model_entry("bad_evidence", "stable", "2026-02-01", passed=True, evidence_passed=False, signature=good_sig, manifest_path=manifests["bad_evidence"]),
+        _make_model_entry("bad_signature", "stable", "2026-02-02", passed=True, evidence_passed=True, signature=bad_sig, manifest_path=manifests["bad_signature"]),
+        _make_model_entry("good_one", "stable", "2026-01-15", passed=True, evidence_passed=True, signature=good_sig, manifest_path=manifests["good_one"]),
     ]
     result = find_best_incumbent_model(store, "stable", required_signature=good_sig)
     assert isinstance(result, dict)
     assert result.get("artifact_id") == "good_one"
+
+
+def test_find_best_incumbent_model_requires_final_completed_identity(tmp_path: Path) -> None:
+    store = MagicMock()
+    signature = {"trader_type": "trend", "observation_schema_version": "v1"}
+
+    def _manifest(artifact_id: str, *, status: str = "completed", manifest_artifact_id: str | None = None) -> str:
+        path = tmp_path / f"{artifact_id}.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "status": status,
+                    "stages": {
+                        "artifact": {
+                            "artifact_id": manifest_artifact_id or artifact_id,
+                        }
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        return str(path)
+
+    good = _make_model_entry(
+        "good_final",
+        "trend",
+        "2026-01-01",
+        signature=signature,
+        manifest_path=_manifest("good_final"),
+    )
+    rejected = [
+        _make_model_entry(
+            "provisional",
+            "trend",
+            "2026-04-01",
+            signature=signature,
+            manifest_path=_manifest("provisional"),
+            metadata_state="provisional_fail_closed",
+        ),
+        _make_model_entry(
+            "failed",
+            "trend",
+            "2026-03-01",
+            signature=signature,
+            manifest_path=_manifest("failed", status="failed"),
+            metadata_state="failed_run_ineligible",
+        ),
+        _make_model_entry(
+            "manifest_running",
+            "trend",
+            "2026-02-01",
+            signature=signature,
+            manifest_path=_manifest("manifest_running", status="running"),
+        ),
+        _make_model_entry(
+            "identity_mismatch",
+            "trend",
+            "2026-05-01",
+            signature=signature,
+            manifest_path=_manifest("identity_mismatch", manifest_artifact_id="other"),
+        ),
+    ]
+    store.list_models.return_value = [*rejected, good]
+
+    result = find_best_incumbent_model(store, "trend", required_signature=signature)
+
+    assert isinstance(result, dict)
+    assert result["artifact_id"] == "good_final"
+
+    store.list_models.return_value = rejected
+    assert find_best_incumbent_model(store, "trend", required_signature=signature) is None
 
 
 def test_find_best_incumbent_model_prefers_profitability_after_fee_when_available(
@@ -256,6 +357,8 @@ def test_find_best_incumbent_model_prefers_profitability_after_fee_when_availabl
     manifest_fee_better.write_text(
         json.dumps(
             {
+                "status": "completed",
+                "stages": {"artifact": {"artifact_id": "fee_net_better"}},
                 "metrics": {
                     "eval": {
                         "profitability_mean": 0.04,
@@ -281,6 +384,8 @@ def test_find_best_incumbent_model_prefers_profitability_after_fee_when_availabl
     manifest_fee_worse.write_text(
         json.dumps(
             {
+                "status": "completed",
+                "stages": {"artifact": {"artifact_id": "fee_mean_better_but_net_worse"}},
                 "metrics": {
                     "eval": {
                         "profitability_mean": 0.08,

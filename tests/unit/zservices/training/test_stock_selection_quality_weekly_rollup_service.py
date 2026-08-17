@@ -32,7 +32,7 @@ def _snapshot(
     rank_ic: float,
     trader: str = "stable",
 ) -> dict[str, object]:
-    return {
+    payload: dict[str, object] = {
         "as_of_date": as_of_date,
         "source": source,
         "execution_mode": execution_mode,
@@ -53,6 +53,14 @@ def _snapshot(
             }
         },
     }
+    if source == "candidate_history_live_scores":
+        payload["design_version"] = "stock_selection_quality_service_v2_same_day_adjusted_ohlc"
+        payload["metadata"] = {
+            "price_adjustment_semantics": "raw_ohlc_times_same_day_adj_factor_v1",
+            "derived_readout_eligible": True,
+            "lineage_status": "qualified_current_selector",
+        }
+    return payload
 
 
 def _require_mapping(value: object) -> dict[str, object]:
@@ -85,6 +93,15 @@ def test_generate_stock_selection_quality_weekly_rollup_writes_real_and_replay_v
         history_dir / "2026-03-21_stock_selection_quality__training_runtime_c.json",
         _snapshot(as_of_date="2026-03-21", source="ssot_cross_section_ranker_groups", execution_mode="training_runtime", rank_ic=0.5),
     )
+    legacy_real = _snapshot(
+        as_of_date="2026-03-01",
+        source="candidate_history_live_scores",
+        execution_mode="candidate_history_backfill",
+        rank_ic=9.9,
+    )
+    legacy_real.pop("design_version", None)
+    legacy_real.pop("metadata", None)
+    _write_json(history_dir / "2026-03-01_stock_selection_quality__legacy_raw_real.json", legacy_real)
     diagnostic = _snapshot(
         as_of_date="2026-03-21",
         source="training_manifest_full_features",
@@ -101,13 +118,14 @@ def test_generate_stock_selection_quality_weekly_rollup_writes_real_and_replay_v
     window_summaries = _require_mapping_rows(payload["window_summaries"])
 
     assert payload["status"] == "ok"
-    assert summary["included_snapshot_count"] == 4
+    assert summary["included_snapshot_count"] == 2
+    assert summary["skipped_file_count"] == 4
     assert lane_snapshot_counts["real_weekly"] == 2
-    assert lane_snapshot_counts["replay_weekly"] == 2
+    assert lane_snapshot_counts.get("replay_weekly", 0) == 0
     assert any(row["lane"] == "real_weekly" for row in weekly_rows)
-    assert any(row["lane"] == "replay_weekly" for row in weekly_rows)
+    assert all(row["lane"] != "replay_weekly" for row in weekly_rows)
     assert any(item["lane"] == "real_weekly" and item["weeks_requested"] == 4 for item in window_summaries)
-    assert any(item["lane"] == "replay_weekly" and item["weeks_requested"] == 4 for item in window_summaries)
+    assert all(item["lane"] != "replay_weekly" for item in window_summaries)
     assert str(summary["pandera_readonly_alerts_path"]).replace("\\", "/").endswith("tmp/pandera_readonly_alerts.jsonl")
     assert summary["pandera_validation_strictness"] == "warning-only"
     assert (runtime_dir / "stock_selection_quality_weekly_rollup_last.json").exists()

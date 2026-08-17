@@ -421,6 +421,8 @@ class SchedulerWorkflowFactory:
 
                 metadata["trader_type"] = trader_type
                 metadata.setdefault("schedule_mode", "formal")
+                metadata.setdefault("training_chain_owner", "scheduler_rl_training_leaf")
+                metadata.setdefault("training_chain_source", "scheduler_training_schedule_factory")
                 metadata.setdefault(
                     "observation_schema_version",
                     str(
