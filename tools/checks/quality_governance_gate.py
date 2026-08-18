@@ -122,7 +122,6 @@ MYPY_PRODUCTION_TRUE_STRICT_FILES = (
     "share/utils/market_env_gating_adapter.py",
     "share/utils/stock_basic_snapshot.py",
     "share/utils/stock_selection_feature_builders.py",
-    "share/utils/stock_selection_feature_builders_archive.py",
     "share/utils/stock_selection_supervised_features.py",
     "share/utils/structure_intent_runtime_resolver.py",
     "share/utils/trace_utils.py",

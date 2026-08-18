@@ -1572,6 +1572,11 @@ def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypat
                 "policy_raw_compare": {
                     "status": "ready",
                     "winner": "challenger",
+                    "incumbent_artifact_id": "incumbent-artifact",
+                    "compare_window_start": "2026-03-01",
+                    "compare_window_end": "2026-03-22",
+                    "account_seed_content_digest": "account-seed-v1",
+                    "selector_snapshot_content_digest": "selector-snapshot-v1",
                     "account_seed_contract_version": (
                         POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
                     ),
@@ -1736,6 +1741,11 @@ def test_main_current_formal_baseline_align_repeat_stays_same_pool_but_does_not_
                 "policy_raw_compare": {
                     "status": "ready",
                     "winner": "challenger",
+                    "incumbent_artifact_id": "incumbent-artifact",
+                    "compare_window_start": "2026-06-01",
+                    "compare_window_end": "2026-06-20",
+                    "account_seed_content_digest": "account-seed-v1",
+                    "selector_snapshot_content_digest": "selector-snapshot-v1",
                     "account_seed_contract_version": (
                         POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
                     ),

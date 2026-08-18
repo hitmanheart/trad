@@ -333,7 +333,6 @@ def _formal_evidence_paths(input_root: Path) -> dict[str, Path]:
 
 def _scene_artifact_paths(input_root: Path) -> dict[str, Path]:
     return {
-        "rl_high_budget_training_last": input_root / _RUNTIME_TMP_DIR / "rl_high_budget_training_last.json",
         "rl_manual_compat_training_last": input_root / _RUNTIME_TMP_DIR / "rl_manual_compat_training_last.json",
         "rl_training_batch_last": input_root / _RUNTIME_TMP_DIR / "rl_training_batch_last.json",
         "paper_trading_last": input_root / "paper_trading_last.json",
@@ -346,7 +345,6 @@ def _select_training_post_eval_artifact(scene_artifacts: Mapping[str, object]) -
     for key in (
         "rl_training_batch_last",
         "rl_manual_compat_training_last",
-        "rl_high_budget_training_last",
     ):
         payload = scene_artifacts.get(key)
         if isinstance(payload, dict):
@@ -838,7 +836,7 @@ def _infer_review_scene(
         return requested_scene
     if producer_task_type == "paper_trading_window":
         return "paper_trading_window"
-    if producer_task_type in {"rl_high_budget_training", "rl_manual_compat_training", "training_post_eval"}:
+    if producer_task_type in {"rl_manual_compat_training", "training_post_eval"}:
         return "training_post_eval"
     case_meta = _safe_dict(review_case_pack.get("case_meta"))
     source_lane = str(case_meta.get("source_lane") or "").strip().lower()
@@ -945,7 +943,6 @@ def generate_cloud_review_payload(
     formal_evidence_summary, formal_input_sources = _build_formal_evidence_summary(input_root=input_root_path)
     loaded: dict[str, JsonDict | None] = {key: _try_read_json(path) for key, path in artifact_paths.items()}
     scene_artifacts: JsonDict = {
-        "rl_high_budget_training_last": _try_read_json(scene_paths["rl_high_budget_training_last"]),
         "rl_manual_compat_training_last": _try_read_json(scene_paths["rl_manual_compat_training_last"]),
         "rl_training_batch_last": _load_training_batch_compact(scene_paths["rl_training_batch_last"]),
         "paper_trading_last": _try_read_json(scene_paths["paper_trading_last"]),

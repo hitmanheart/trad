@@ -48,10 +48,6 @@ def _assert_import_not_inside_function(path: str, *, import_name: str, import_fr
 
 def test_stock_selection_feature_builders_json_imports_stay_top_level() -> None:
     _assert_import_not_inside_function("share/utils/stock_selection_feature_builders.py", import_name="json")
-    _assert_import_not_inside_function(
-        "share/utils/stock_selection_feature_builders_archive.py",
-        import_name="json",
-    )
 
 
 def test_architecture_validator_argparse_import_stays_top_level() -> None:

@@ -15,8 +15,6 @@ def test_only_compatibility_files_import_legacy_stock_selection_feature_module()
     repo_root = Path(__file__).resolve().parents[4]
     allowed_relpaths = {
         "tests/unit/share/utils/test_stock_selection_feature_import_guard.py",
-        "share/utils/stock_selection_feature_builders_archive.py",
-        "tests/unit/share/utils/test_stock_selection_feature_builders_archive.py",
     }
     scan_roots = (
         "share",

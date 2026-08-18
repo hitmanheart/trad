@@ -32,7 +32,6 @@
   - `docs/architecture/COGNITIVE_LAYER_ENTRY_ARCHIVE.md`：认知层极短归档入口，主要用于新人 / AI 固定阅读顺序与边界说明。
   - `docs/architecture/RL_TRADER_MAINLINE_ARCHIVE.md`：4 个 trader 正式主脑切到 RL incumbent 的收口归档，主要用于追溯关键边界与历史来路。
   - `docs/architecture/PROFIT_PATH_DIAGNOSTICS_ARCHIVE.md`：赚钱链条诊断主线收口归档，主要用于追溯统一诊断层的关键边界、正式入口与冻结项。
-  - `docs/archive/FIX_HUICE_1_ARCHIVE.md`：生产对齐回放外壳的设计来路与收口归档，主要用于追溯为什么没有把所有回测能力硬塞进同一个引擎。
 - **新增正式工具**：
   - 必须先登记到本文件，再视需要补充 `README.md` 或主题 howto。
 - **禁止事项**：
@@ -160,9 +159,8 @@
     - 当前默认观测与最小样本：`window_size=20`、`min_rows_required=30`
     - 参考文档：`docs/architecture/RL_MAINLINE_GUIDE.md`
 - `tools/run_rl_manual_compat_training.py`
-- 兼容旧入口：`tools/run_rl_high_budget_training.py`
   - 内部运行时脚手架：`tools/rl_manual_compat_runtime_helpers.py`（只承载报告/进度/回执 helper，不是第二入口）
-    - 用途：手工正式训练兼容外壳（兼容文件名仍为 `high_budget`）
+    - 用途：手工正式训练入口；内部 `high_budget` 函数名是待后续独立重构的历史实现命名，不是运行时身份
     - 当前默认口径：
         - `stage1_timesteps=1000000`
         - `stage2_timesteps=400000`
@@ -175,7 +173,7 @@
     - 口径提醒：`25d` 同窗公平确认继续只属于 compare / formal reference，不等于训练课程窗
     - 推荐容器：`scheduler_iofast`
     - 当前正式版本：按 trader-aware 规则跟随 `share/contracts/model_version_contracts.py` 的正式版本解析
-    - 当前说明：脚本名和部分汇总文件沿用 `high_budget` 只是兼容旧读板；业务语义已经收口为"手工正式训练兼容外壳"，不代表第二条正式训练主链
+    - 当前说明：运行时只认 `rl_manual_compat_training` canonical 身份；`high_budget` 仅存在于当前实现内部，不代表第二条正式训练主链
   - `tools/show_rl_training_batch_summary.py`
     - 用途：训练批量结果读板
     - 证据边界：默认读板只展示训练 run 内 `model20`、paired / formal-current fair25、model gate 和计划一致性；不再读取已退役的全局 `trading_plan_offline_eval_history`，也不把历史 20 日均值称为 live 表现。

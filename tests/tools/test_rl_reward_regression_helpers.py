@@ -521,6 +521,11 @@ def test_formal_run_writes_repeat_results_when_schedule_requests_multiple_runs(t
                 "policy_raw_compare": {
                     "status": "ready",
                     "winner": "challenger",
+                    "incumbent_artifact_id": "incumbent_stable",
+                    "compare_window_start": "2026-02-09",
+                    "compare_window_end": "2026-03-16",
+                    "account_seed_content_digest": "account-seed-v1",
+                    "selector_snapshot_content_digest": "selector-snapshot-v1",
                     "account_seed_contract_version": (
                         POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
                     ),

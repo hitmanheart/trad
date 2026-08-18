@@ -13,8 +13,8 @@ from zui.pages import system_overview_page as page
 
 def test_periodic_rows_include_stock_behavior_prepare_and_lgbm_weekly(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(page, "_load_latest_trader_rl_training_entries", lambda: {})
-    monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_report", lambda: {})
-    monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_progress", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_rl_manual_compat_training_report", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_rl_manual_compat_training_progress", lambda: {})
     monkeypatch.setattr(page, "_load_active_training_tasks", lambda: [])
     monkeypatch.setattr(page, "_load_latest_market_env_training_history_entry", lambda: {})
     monkeypatch.setattr(page, "_load_latest_sector_env_training_history_entry", lambda: {})
@@ -86,8 +86,8 @@ def test_periodic_rows_include_stock_behavior_prepare_and_lgbm_weekly(monkeypatc
 
 def test_daily_stock_selection_summary_shows_style_fit_shadow_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(page, "_load_latest_trader_rl_training_entries", lambda: {})
-    monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_report", lambda: {})
-    monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_progress", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_rl_manual_compat_training_report", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_rl_manual_compat_training_progress", lambda: {})
     monkeypatch.setattr(page, "_load_active_training_tasks", lambda: [])
     monkeypatch.setattr(page, "_load_latest_market_env_training_history_entry", lambda: {})
     monkeypatch.setattr(page, "_load_latest_sector_env_training_history_entry", lambda: {})

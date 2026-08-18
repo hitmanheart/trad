@@ -117,11 +117,11 @@ def test_build_scene_workbench_rows_training_post_eval_prefers_formal_batch_last
         },
     )
     json_file_writer(
-        tmp_dir / "rl_high_budget_training_last.json",
+        tmp_dir / "rl_manual_compat_training_last.json",
         {
             "status": "success",
             "finished_at_utc": "2026-05-26T12:00:00+00:00",
-            "batch_id": "legacy_manual_demo",
+            "batch_id": "manual_demo",
         },
     )
 

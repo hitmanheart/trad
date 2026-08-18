@@ -10,7 +10,7 @@ def test_build_rl_workspace_entry_summary_compacts_rl_readout() -> None:
         },
         rl_manual_compat_last={
             "status": "success",
-            "_report_path": "runtime_data/tmp/rl_high_budget_training/sample.json",
+            "_report_path": "runtime_data/tmp/rl_manual_compat_training/sample.json",
             "acceptance_summary": {
                 "promoted_traders": ["trend"],
             },
@@ -19,10 +19,8 @@ def test_build_rl_workspace_entry_summary_compacts_rl_readout() -> None:
 
     assert out["latest_ready_trader_count"] == 2
     assert out["latest_schema"] == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
-    assert out["high_budget_status"] == "success"
-    assert out["manual_compat_status"] == "success"
     assert out["manual_training_status"] == "success"
     assert out["promoted_count"] == 1
     assert out["promoted_traders"] == ["trend"]
-    assert out["manual_training_report_path"] == "runtime_data/tmp/rl_high_budget_training/sample.json"
-    assert out["report_path"] == "runtime_data/tmp/rl_high_budget_training/sample.json"
+    assert out["manual_training_report_path"] == "runtime_data/tmp/rl_manual_compat_training/sample.json"
+    assert out["report_path"] == "runtime_data/tmp/rl_manual_compat_training/sample.json"

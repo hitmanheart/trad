@@ -33,7 +33,7 @@ _CONFLICT_PATTERNS = (
     "run_fair25d_local_intent_shadow_attribution",
     "run_optuna_research",
     "run_rl_training_from_schedule",
-    "run_rl_high_budget_training",
+    "run_rl_manual_compat_training",
     "run_optuna_research_batch",
 )
 _RUNNING_RUNTIME_STATUSES = {"running", "starting", "started", "in_progress", "pending"}

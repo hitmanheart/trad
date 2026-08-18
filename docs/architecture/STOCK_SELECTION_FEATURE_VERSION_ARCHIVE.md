@@ -18,7 +18,7 @@
 ## 2）当前读法
 
 - 当前正式实现入口：`share/utils/stock_selection_feature_builders.py`
-- 历史 + 候选实现入口：`share/utils/stock_selection_feature_builders_archive.py`
+- 历史/候选版本不再保留独立运行时 builder；解释以版本契约、manifest 和既有报告为准。
 - 当前正式版本：`stock_selection_features_v11_1_energy_profile_trader_specific`
 - 当前正式评分版本：`stock_selection_features_v11_1_energy_profile_trader_specific`
 - 隔离 candidate 评分版本：`stock_selection_features_v12_adjusted_price_dual_view_candidate`；仅在 payload 明确声明 `raw_ohlc_times_same_day_adj_factor_v1` 且因子覆盖完整时允许只读 candidate 评分，不改变正式 registry current。
@@ -64,8 +64,8 @@
 - 当前定位：
   - 历史兼容版本，不属于正式主链，也不是当前候选主线。
 - 为什么还不直接删：
-  - 仍用于解释历史 payload、旧回放、旧回归测试；
-  - 现在先从正式实现文件中拆出去，比`立刻物理删除`更稳。
+  - 仍被训练数据构造、历史 payload 解释和回归测试消费；
+  - 独立 archive builder 已删除，当前只在 canonical builder 中保留仍有消费者的实现。
 - 后续删除条件：
   - 没有旧 payload / 旧回放 / 旧测试再依赖其运行实现；
   - 对应版本差异已能仅靠文档和固定样本解释；
@@ -92,9 +92,9 @@
 
 - 当前定位：
   - 候选版本，不是历史垃圾。
-- 为什么放在 archive 实现文件而不是正式主文件：
-  - 它们仍需要可运行实现；
-  - 但不能让人误读成当前正式版本。
+- 为什么仍在 canonical builder 中保留：
+  - paired-control 和训练研究仍需要可运行实现；
+  - serving 白名单显式阻断其成为当前正式版本。
 
 ## 5）主要消费者
 
@@ -114,7 +114,8 @@
 - 当前正式实现主测：
   - `tests/unit/share/utils/test_stock_selection_feature_builders.py`
 - 历史 + 候选存在性护栏：
-  - `tests/unit/share/utils/test_stock_selection_feature_builders_archive.py`
+  - `tests/unit/share/utils/test_stock_selection_feature_builders.py`
+  - 版本生命周期同时由版本契约、manifest 和 serving 白名单保护。
 - 旧入口退役护栏：
   - `tests/unit/share/utils/test_stock_selection_feature_import_guard.py`
 
@@ -123,7 +124,7 @@
 - 推荐方案（最省心）
   - 当前保持现在结构：
     - 当前评分 serving 只保留 v11.1；
-    - 历史/候选版本留在训练、research-only、archive 和历史解释链路；
-    - 不再把历史/候选 builder 分支恢复到 `stock_selector_lgbm_ranker.py`。
+    - 仍有训练/研究消费者的历史和候选实现只保留在 canonical builder；
+    - 不再创建独立 archive builder，也不把历史/候选分支恢复到 `stock_selector_lgbm_ranker.py`。
 - 备选方案（更强但更复杂）
   - 后续单独评估 `v2-v4` 是否可以从`保留运行实现`降级为`只保留文档和固定测试样本`。

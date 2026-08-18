@@ -10,18 +10,19 @@
 import json
 from pathlib import Path
 
-import tools.run_rl_manual_compat_training as high_budget_tool_mod
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_REWARD_CONTRACT_VERSION,
     RL_TRAINING_STEP_TIMING_SEMANTICS,
 )
 from tools import rl_manual_compat_runtime_helpers as manual_runtime_helpers
-from tools.run_rl_manual_compat_training import (
+from tools.rl_manual_compat_registry_helpers import (
     _build_continue_overrides_from_continue_source_snapshot,
     _build_continue_overrides_from_trader_reports,
-    _build_continue_source_preflight_payload,
     _build_continue_source_snapshot,
+)
+from tools.rl_manual_compat_runtime_helpers import (
+    _build_continue_source_preflight_payload,
     _build_high_budget_inner_training_command,
     _build_paired_same_pool_diagnostic_availability,
     _build_pass_search_signature,
@@ -568,10 +569,6 @@ def test_select_screening_candidates_prefers_profitability_after_fee() -> None:
 def test_build_trader_report_omits_legacy_release_gate_fields_from_current_summary(
     monkeypatch, tmp_path: Path
 ) -> None:
-    mod = high_budget_tool_mod
-
-    assert mod._extract_profitability_after_fee is manual_runtime_helpers._extract_profitability_after_fee
-
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(
         json_dumps(
@@ -586,7 +583,11 @@ def test_build_trader_report_omits_legacy_release_gate_fields_from_current_summa
         ),
         encoding="utf-8",
     )
-    monkeypatch.setattr(mod, "build_rl_evaluation_p1_facts", lambda **kwargs: {"status": "patched"})
+    monkeypatch.setattr(
+        manual_runtime_helpers,
+        "build_rl_evaluation_p1_facts",
+        lambda **kwargs: {"status": "patched"},
+    )
 
     out = _build_trader_report(
         trader="stable",
@@ -801,18 +802,16 @@ def test_build_trader_report_omits_legacy_release_gate_when_new_payload_has_no_l
     assert "legacy_release_gate" not in out
 
 
-def test_build_pass_trader_reports_uses_runtime_helper_and_preserves_legacy_patch_paths(
+def test_build_pass_trader_reports_uses_runtime_helper_patch_paths(
     monkeypatch,
     tmp_path: Path,
 ) -> None:
-    mod = high_budget_tool_mod
-
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(
         json_dumps({"metadata": {"training_mode": "formal"}}),
         encoding="utf-8",
     )
-    monkeypatch.setattr(mod, "build_rl_evaluation_p1_facts", lambda **kwargs: {})
+    monkeypatch.setattr(manual_runtime_helpers, "build_rl_evaluation_p1_facts", lambda **kwargs: {})
 
     batch_obj = {
         "batch_id": "batch_direct",
@@ -868,7 +867,7 @@ def test_build_pass_trader_reports_uses_runtime_helper_and_preserves_legacy_patc
         },
     }
     monkeypatch.setattr(
-        mod,
+        manual_runtime_helpers,
         "_extract_child_batch_payload",
         lambda child_node: (patched_batch, tmp_path / "child_batch.json"),
     )
@@ -891,7 +890,6 @@ def test_build_pass_trader_reports_uses_runtime_helper_and_preserves_legacy_patc
         bootstrap_registry_after={},
     )
 
-    assert mod._build_pass_trader_reports is not manual_runtime_helpers._build_pass_trader_reports
     assert child_reports["stable"]["run_id"] == "stable_child"
     assert child_inner == [
         {

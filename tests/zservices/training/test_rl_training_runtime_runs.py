@@ -2143,6 +2143,30 @@ def test_rl_training_runtime_persists_holding_style_reward_params(tmp_path: Path
 
 
 def test_rl_training_runtime_promotes_initial_incumbent_and_writes_registry(tmp_path: Path, monkeypatch) -> None:
+    def _save_snapshot_capable_fake_artifact(
+        self: ModelArtifactStore,
+        *,
+        model_key: str,
+        model_obj: object,
+        metadata: dict[str, object] | None = None,
+    ) -> str:
+        _ = model_obj
+        artifact_id = f"{model_key}__fake_artifact"
+        persistence = self._get_persistence()
+        model_path = persistence.get_model_path(artifact_id)
+        metadata_path = persistence.get_metadata_path(artifact_id)
+        model_path.write_bytes(b"snapshot-capable-test-artifact")
+        metadata_path.write_text(
+            json.dumps(dict(metadata or {}), ensure_ascii=False),
+            encoding="utf-8",
+        )
+        return artifact_id
+
+    monkeypatch.setattr(
+        ModelArtifactStore,
+        "save_model",
+        _save_snapshot_capable_fake_artifact,
+    )
     monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         "zservices.training.rl_training_runtime._evaluate_promotion_decision",

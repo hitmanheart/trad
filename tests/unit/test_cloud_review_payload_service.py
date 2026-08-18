@@ -89,7 +89,7 @@ def test_cloud_review_request_and_scene_metadata_contracts_are_typed() -> None:
     )
     scene_metadata = _build_scene_metadata(
         review_scene="training_post_eval",
-        producer_task_type="rl_high_budget_training",
+        producer_task_type="rl_manual_compat_training",
         as_of_date="2026-03-28",
         review_case_pack={"case_meta": {"source_lane": "real", "case_id": "case-1"}},
         scene_artifacts={

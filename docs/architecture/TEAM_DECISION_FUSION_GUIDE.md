@@ -79,7 +79,4 @@
 
 ## 7. 历史来路
 
-- 本文由历史阶段的 Team 决策融合研究文档压缩迁移而来。
-- 若需要追历史设计拆解、阶段讨论或旧实验来路，统一查看：
-  - [stock_selection_training_history_archive.md](/G:/gp/trad/docs/archive/stock_selection_training_history_archive.md)
-  - [rl_mainline_history_archive.md](/G:/gp/trad/docs/archive/rl_mainline_history_archive.md)
+- 本文已吸收历史阶段仍有效的 Team 决策融合约束；旧阶段流水不再保留独立文档入口，必要时查 Git 历史。

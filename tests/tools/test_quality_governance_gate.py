@@ -488,7 +488,6 @@ def test_quality_governance_cli_prints_mypy_production_strict_command(capsys) ->
     assert "share/utils/runtime_parse_utils.py" in out
     assert "share/utils/stock_basic_snapshot.py" in out
     assert "share/utils/stock_selection_feature_builders.py" in out
-    assert "share/utils/stock_selection_feature_builders_archive.py" in out
     assert "share/utils/stock_selection_supervised_features.py" in out
     assert "share/utils/tradability_snapshot_loaders.py" in out
     assert "share/validation/pandera_contracts.py" in out

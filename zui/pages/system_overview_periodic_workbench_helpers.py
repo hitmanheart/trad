@@ -55,10 +55,7 @@ def history_metadata(entry: Mapping[str, object]) -> JsonDict:
 
 
 def canonical_training_job_key(job_key: object) -> str:
-    raw = str(job_key or "").strip()
-    if raw == "rl_high_budget_training":
-        return "rl_manual_compat_training"
-    return raw
+    return str(job_key or "").strip()
 
 
 def summarize_active_training_profile(task: Mapping[str, object]) -> str:
@@ -637,7 +634,7 @@ def build_periodic_workbench_rows(
             "job_key": "rl_manual_compat_training",
             "job_name_en": "RL Manual Formal Batch",
             "job_name_zh": "RL 手工正式训练",
-            "business_meaning_zh": "手工触发正式训练批次，允许按需要放大训练量或指定 trader，但不再维护第二套独立训练主链；旧 high_budget 只按兼容别名理解。",
+            "business_meaning_zh": "手工触发正式训练批次，允许按需要放大训练量或指定 trader，但不维护第二套独立训练主链。",
             "frequency": "人工触发",
             "cron": "-",
             "last_started_at": normalize_utc_text(

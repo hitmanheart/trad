@@ -169,7 +169,7 @@ def seed_training_post_eval_cloud_review_inputs(input_root: Path) -> None:
     write_json(input_root / "review" / "review_memory_last.json", {"as_of_date": "2026-03-28"})
     write_json(input_root / "review" / "strategy_quality_last.json", {"as_of_date": "2026-03-28"})
     write_json(
-        input_root / "tmp" / "rl_high_budget_training_last.json",
+        input_root / "tmp" / "rl_manual_compat_training_last.json",
         {
             "status": "ok",
             "tool": "run_rl_training",

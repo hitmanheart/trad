@@ -11,12 +11,12 @@ import signal
 import sys
 from pathlib import Path
 
-import tools.run_rl_manual_compat_training as high_budget_tool_mod
+import tools.run_rl_manual_compat_training as manual_tool_mod
 import tools.show_rl_training_batch_summary as show_batch_summary_mod
 import tools.write_rl_training_handoff as write_handoff_mod
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from tools import rl_manual_compat_runtime_helpers as manual_runtime_helpers
-from tools.run_rl_manual_compat_training import (
+from tools.rl_manual_compat_runtime_helpers import (
     _build_high_budget_batch_finished_event_detail,
     _build_high_budget_child_progress_update,
     _build_high_budget_pass_completed_event_detail,
@@ -542,7 +542,7 @@ def test_build_high_budget_progress_update_context_preserves_mutable_state() -> 
 
 
 def test_finalize_stale_high_budget_progress_writes_terminal_status(monkeypatch, tmp_path: Path) -> None:
-    mod = high_budget_tool_mod
+    mod = manual_tool_mod
 
     monkeypatch.chdir(tmp_path)
     args = type(

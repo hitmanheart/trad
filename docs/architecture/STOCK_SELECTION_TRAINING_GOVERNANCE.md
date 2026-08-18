@@ -86,6 +86,4 @@
 
 ## 6. 历史来路
 
-- 本文由历史阶段的选股训练治理文档压缩迁移而来。
-- 若只需查历史阶段背景，统一查看：
-  - [stock_selection_training_history_archive.md](/G:/gp/trad/docs/archive/stock_selection_training_history_archive.md)
+- 本文已吸收历史阶段仍有效的选股训练约束；旧阶段流水不再保留独立文档入口，必要时查 Git 历史。

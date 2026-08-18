@@ -508,13 +508,12 @@ def _load_preferred_formal_batch_latest() -> JsonDict | None:
 
 
 def _load_latest_rl_manual_compat_training_report() -> JsonDict | None:
-    """兼容层：优先正式 batch last；若不存在则回退手工正式训练兼容报告。"""
+    """优先正式 batch last；若不存在则读取手工正式训练报告。"""
     obj = _load_preferred_formal_batch_latest()
     if isinstance(obj, dict):
         return obj
 
     latest_path = Path("runtime_data") / "tmp" / "rl_manual_compat_training_last.json"
-    legacy_latest_path = Path("runtime_data") / "tmp" / "rl_high_budget_training_last.json"
     candidates: list[tuple[tuple[str, str, str, str], JsonDict]] = []
 
     def _append_candidate(path: Path) -> None:
@@ -536,43 +535,24 @@ def _load_latest_rl_manual_compat_training_report() -> JsonDict | None:
         )
         candidates.append((score, enriched))
 
-    root = Path("runtime_data") / "tmp" / "rl_high_budget_training"
+    root = Path("runtime_data") / "tmp" / "rl_manual_compat_training"
     if root.exists():
         for path in sorted(root.glob("*.json")):
             _append_candidate(path)
     if latest_path.exists():
         _append_candidate(latest_path)
-    if legacy_latest_path.exists():
-        _append_candidate(legacy_latest_path)
     if not candidates:
         return None
     candidates.sort(key=lambda item: item[0], reverse=True)
     return candidates[0][1]
 
-
-def _load_latest_rl_high_budget_training_report() -> JsonDict | None:
-    """旧 helper 名兼容包装，便于迁移期测试继续 monkeypatch。"""
-    return _load_latest_rl_manual_compat_training_report()
-
-
 def _load_latest_rl_manual_compat_training_progress() -> JsonDict | None:
-    """兼容层：旧 manual-compat progress 仍可读，供迁移期工作台展示。"""
+    """读取手工正式训练进度，供工作台展示。"""
     path = Path("runtime_data") / "tmp" / "rl_manual_compat_training_progress_last.json"
     obj = _try_read_json_dict(path)
-    if not isinstance(obj, dict):
-        legacy_path = Path("runtime_data") / "tmp" / "rl_high_budget_training_progress_last.json"
-        obj = _try_read_json_dict(legacy_path)
-        if isinstance(obj, dict):
-            obj["_progress_path"] = str(legacy_path.as_posix())
-            return obj
     if isinstance(obj, dict):
         obj["_progress_path"] = str(path.as_posix())
     return obj if isinstance(obj, dict) else None
-
-
-def _load_latest_rl_high_budget_training_progress() -> JsonDict | None:
-    """旧 helper 名兼容包装，便于迁移期测试继续 monkeypatch。"""
-    return _load_latest_rl_manual_compat_training_progress()
 
 
 def _load_active_training_tasks() -> JsonRows:
@@ -711,8 +691,6 @@ def _build_rl_workspace_entry_summary(
     return {
         "latest_ready_trader_count": int(ready_count),
         "latest_schema": latest_schema,
-        "high_budget_status": str(manual_training.get("status") or "missing"),
-        "manual_compat_status": str(manual_training.get("status") or "missing"),
         "manual_training_status": str(manual_training.get("status") or "missing"),
         "promoted_count": int(len(promoted)),
         "promoted_traders": promoted,

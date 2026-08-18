@@ -218,8 +218,7 @@
   - 根目录历史残留 `trader_plans/` 与 `traders/` 已清理；不得恢复为入口。正式计划事实只认 `reports/trader_plans/`，正式 trader 实现只认 `strategies/ai_traders/`。
 - RL 训练、reward、observation、serving、模型版本和产物留痕的当前规则，以 `docs/architecture/RL_MAINLINE_GUIDE.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md` 和 `docs/architecture/PROJECT_CONTRACTS.md` 为准，README 不再展开逐轮实验流水。
 - 只读历史背景：
-  - `docs/archive/rl_mainline_history_archive.md` 只用于追溯设计来路和旧阶段收口，不再作为当前实施入口。
-  - 旧 shadow 报告、单次 run 数字、cross-seed 实验、bucket 探针、旧 adapter、旧 MoE、旧 FundamentalAnalyzer 等过程记录不再放在 README 主体里展开；需要追溯时看 Git 历史、归档文档和已落盘 runtime/reports。
+  - 旧 shadow 报告、单次 run 数字、cross-seed 实验、bucket 探针、旧 adapter、旧 MoE、旧 FundamentalAnalyzer 等过程记录不再放在 README 主体里展开；必要时只查 Git 历史和仍被正式契约点名的归档证据。
   - 若文档、测试或读板仍要求恢复旧字段 fallback、旧训练壳、旧策略入口或第二套 RL 主脑，应先按"历史口径误读"处理，不能直接恢复实现。
 - 新人接手前建议先看
   - 当前主线方案与证据路径：`docs/architecture/RL_MAINLINE_GUIDE.md`
@@ -353,11 +352,11 @@
     - 训练清单：`runtime_data/training_runs/<run_id>/manifest.json`
     - 当前冠军登记：`runtime_data/trader_rl_incumbent_registry.json`
     - 批量训练最新汇总：`runtime_data/tmp/rl_training_batch_last.json`
-    - 手工正式训练兼容汇总：`runtime_data/tmp/rl_manual_compat_training_last.json`（新 run 只刷新这一路径；`rl_high_budget_training_last.json` 仅作旧读链兼容）
+    - 手工正式训练汇总：`runtime_data/tmp/rl_manual_compat_training_last.json`
     - 奖励回归最新报告：`runtime_data/tmp/rl_reward_regression_last.json`
   - 正式训练入口：
     - 真正训练主链始终是 `zservices/training/rl_training_runtime.py`；默认自动 RL 周训已暂停，`config/training_schedule.json` 的 4 个正式 trader 默认 `enabled=false`，手工正式训练兼容入口是 `tools/run_rl_manual_compat_training.py`。
-    - 旧 CLI `tools/run_rl_high_budget_training.py` 仅保留为薄兼容壳；`shadow_reset`、`vector_env_*`、续训、PPO-only、reward_candidate 白名单和容器路由细节统一看 `docs/architecture/RL_TRAINING_GOVERNANCE.md`、`docs/howto/rl_training_workspace.md` 与 `docs/architecture/RL_MAINLINE_GUIDE.md`。
+    - `shadow_reset`、`vector_env_*`、续训、PPO-only、reward_candidate 白名单和容器路由细节统一看 `docs/architecture/RL_TRAINING_GOVERNANCE.md`、`docs/howto/rl_training_workspace.md` 与 `docs/architecture/RL_MAINLINE_GUIDE.md`。
   - 训练进度与读板：
     - 运行中看 `runtime_data/tmp/active_training_tasks.json`；`runtime_data/tmp/rl_training_progress/<run_id>.json` 只是可重建进度快照，不能单独证明后台还在训练。
     - 批量结论用 `tools/show_rl_training_batch_summary.py`；交接回执用 `tools/write_rl_training_handoff.py`。
@@ -368,7 +367,7 @@
   - B 类：研究/验收辅助。当前 howto / 读板 / 人工研究仍会用到的辅助产物，可重建但不能静默删。
   - C 类：已退出主链的历史业务产物，如 `runtime_data/autogen_*`，不再作为正式依据。
   - D 类：一次性调试/测试/日志垃圾，如 `commitmsg_batch*.txt`、`*.log`、`pytest*.xml`、`*.bak_*`，应尽快清掉。
-  - 当前看训练主线，优先盯：`runtime_data/training_runs/<run_id>/manifest.json`、`runtime_data/trader_rl_incumbent_registry.json`、`runtime_data/tmp/rl_training_batch_last.json`、`runtime_data/tmp/rl_manual_compat_training_last.json`、`runtime_data/tmp/rl_reward_regression_last.json`、`runtime_data/tmp/active_training_tasks.json`。`rl_high_budget_training_last.json` 只保留为旧读链兼容，不再作为新补证 run 的刷新目标；`training_history.json` 不再承担"全历史越多越好"的默认角色。
+  - 当前看训练主线，优先盯：`runtime_data/training_runs/<run_id>/manifest.json`、`runtime_data/trader_rl_incumbent_registry.json`、`runtime_data/tmp/rl_training_batch_last.json`、`runtime_data/tmp/rl_manual_compat_training_last.json`、`runtime_data/tmp/rl_reward_regression_last.json`、`runtime_data/tmp/active_training_tasks.json`。`training_history.json` 不再承担"全历史越多越好"的默认角色。
   - `metrics.eval.action_diagnostics / metrics.evidence_gate / metrics.quality_gate / metadata.training_mode / metadata.optimization_lane` 仍是训练验收的关键字段，但这里只保留名字和用途，不再展开逐轮故事。
 ## 4) 架构与分层（避免脑裂）
 - 分层依赖方向以 Import Linter 合约为准（见 `pyproject.toml`）：`zui -> zservices -> zcore -> zinfra`
@@ -402,13 +401,7 @@
   - `docs/architecture/TEAM_DECISION_FUSION_GUIDE.md`
 - 归档追溯入口（只在需要历史来路时看）：
   - `docs/architecture/RL_ENV_AND_PROBE_ARCHIVE.md`
-- 历史阶段归档（只追溯来路时再看）：
-  - `docs/archive/rl_mainline_history_archive.md`
-  - `docs/archive/trading_workflow_history_archive.md`
-  - `docs/archive/unified_backtest_evolution_history_archive.md`
-  - `docs/archive/stock_selection_training_history_archive.md`
-  - `docs/archive/ai_role_evolution_history.md`
-  - `docs/archive/config_path_governance_history_archive.md`
+- 历史阶段流水默认不再保留独立入口；必要时查 Git 历史，当前实现只认本节列出的正式文档。
 - 技术实现与操作指南（以代码事实为准）：docs/（优先看 docs/architecture/*、docs/howto/*、docs/quality/*）
   - 新增数据类型工作清单（防漏频控/漏日更/漏消费者）：`docs/howto/add_new_data_type_checklist.md`
 ## 7) 能力索引（按目录）

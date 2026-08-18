@@ -42,7 +42,7 @@
 
 ### 待迁移 / 不得误删 implementation
 
-- 2026-06-21 复扫 `compat_shim_surface_report` 命中 3 个候选，均不得删除：
+- 2026-06-21 的兼容面复扫已完成；其一次性报告工具已经删除，不再作为当前入口：
   - `zui.pages.trading_plan_page`：命中 delegation shim 注释，但仍有生产/UI/测试消费者，且文件承载页面实现与迁移期稳定 import surface。
   - `share.interfaces.i_cache_manager`：命中 shim 字样属于接口迁移说明，仍被 zinfra/web performance 等正式接口消费，不是可删 shim。
   - `zservices.preflight.import_surface_audit_service`：命中 migrate shims 审计说明，仍被 scheduler offline eval 审计链消费，是只读治理服务，不是薄 shim。

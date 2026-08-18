@@ -6137,7 +6137,7 @@
   - `zservices` 全体显式 `dict[str, Any]` 当前复查计数仍为 1143；本批治理的是 zservices 训练数据消费者依赖的 share 层共享入口。
 - 未治理项及原因
   - `build_stock_selection_features_v11_1_energy_profile_trader_specific(**kwargs: Any)` 保留，因为这是当前 feature scope / registry 使用的动态透传入口，不是 JSON fact row 契约；如要治理，需要单独确认 registry 对各 feature builder 的调用协议。
-  - `share/utils/stock_selection_feature_builders_archive.py` 是历史归档文件，本批不治理；若未来确认无正式消费者，可按归档/删除或 archive typing 专项单独处理，不应和正式实现混改。
+  - 历史 archive builder 后续已完成消费者清零与物理删除。
 
 ### `task_request_inbox.py` JSON/readout 类型边界专项（2026-07-08，北京时间）
 
@@ -9759,7 +9759,7 @@
   - `evaluation_contracts.py` / tests 中 `performance_metrics: Any | None` 回潮检查无命中。
 - 未治理项及原因
   - `market_env_contracts.py`、`model_version_contracts.py`、`rl_environment_contracts.py`、`training_contracts.py` 仍包含 schema/版本/训练参数等动态结构，后续要按“是否有固定消费者、能否收窄不扭曲动态配置”逐个专项判断。
-  - `stock_selection_feature_builders_archive.py` 是 archive 文件，是否治理前应先确认是否还有消费者；无消费者时可能更适合归档/删除专项，而不是类型清理。
+  - 历史 archive builder 后续已完成消费者清零与物理删除。
 
 ### facts-only 小型工具类型边界合批（2026-07-08，北京时间）
 
@@ -9811,7 +9811,7 @@
   - `zui` 显式 `dict[str, Any]` / `list[dict[str, Any]]` 当前复查仍无命中。
   - `evaluation_contracts.py` / tests 中 `performance_metrics: Any | None` 回潮检查无命中。
 - 未治理项及原因
-  - `stock_selection_supervised_features.py` 和 `stock_selection_feature_builders_archive.py` 仍有特征行动态 payload，前者涉及训练特征，后者是 archive，均需单独评估消费者。
+  - `stock_selection_supervised_features.py` 仍有训练特征行动态 payload，需要单独评估消费者。
   - `model_version_contracts.py`、`rl_environment_contracts.py`、`training_contracts.py` 仍应按 schema/训练配置专项处理，不能为了数字清零直接替换。
 
 ### 小型共享契约类型边界合批（2026-07-08，北京时间）
@@ -9862,7 +9862,7 @@
 - 当前效果
   - `share/utils/stock_selection_supervised_features.py` 显式 `dict[str, Any]` / `list[dict[str, Any]]` / `Any` 当前复查计数：2 -> 0。
 - 未治理项及原因
-  - `stock_selection_feature_builders_archive.py` 仍有大量 archive 特征构造 `Any`，但 no-write 盘点显示生产主链未直接引用；删除/归档需用户确认，类型治理前应先做 archive 生命周期专项。
+  - 历史 archive builder 后续已完成消费者清零与物理删除。
   - `rl_environment_contracts.py`、`training_contracts.py`、`model_version_contracts.py`、`unified_evaluator_schema.py` 涉及训练配置、版本 schema、评估 schema，需要单独专项。
 
 ### reward / feature supply 小型契约类型边界合批（2026-07-08，北京时间）
@@ -9883,7 +9883,7 @@
 - 当前效果
   - `share/contracts/reward_function_contracts.py`、`share/contracts/stock_selection_feature_supply_registry.py` 显式 `dict[str, Any]` / `list[dict[str, Any]]` / `Any` 当前复查计数：合计 8 -> 0。
 - 未治理项及原因
-  - 剩余热点主要是 `stock_selection_feature_builders_archive.py`、`rl_environment_contracts.py`、`market_env_contracts.py`、`model_version_contracts.py`、`training_contracts.py`、`unified_evaluator_schema.py`。
+  - 剩余热点主要是 `rl_environment_contracts.py`、`market_env_contracts.py`、`model_version_contracts.py`、`training_contracts.py`、`unified_evaluator_schema.py`。
   - 其中 archive 文件需先确认生命周期；RL/training/model/evaluator schema 属于训练/版本/评估契约，应单独高谨慎专项，避免扭曲真实动态配置。
 
 ### 模型版本 SSOT 固定 JSON 契约类型边界专项（2026-07-08，北京时间）
@@ -9907,9 +9907,9 @@
 - 当前效果
   - `share/contracts/model_version_contracts.py` 显式 `dict[str, Any]` / `Any` 当前复查计数：13 -> 0。
 - 未治理项及原因
-  - 剩余热点转向 `market_env_contracts.py`、`rl_environment_contracts.py`、`training_contracts.py`、`unified_evaluator_schema.py`、`stock_selection_feature_builders_archive.py`。
+  - 剩余热点转向 `market_env_contracts.py`、`rl_environment_contracts.py`、`training_contracts.py`、`unified_evaluator_schema.py`。
   - `rl_environment_contracts.py` / `training_contracts.py` 包含第三方算法 kwargs、模型对象、遗留参数兼容等真实动态边界，需逐项分层，不能机械替换。
-  - `stock_selection_feature_builders_archive.py` 是 archive 特征构造文件，生产主链未直接引用；若要删除/归档需单独确认生命周期。
+  - 历史 archive builder 后续已完成消费者清零与物理删除。
 
 ### MarketEnv 概率 readout / schema 类型边界专项（2026-07-08，北京时间）
 
@@ -9932,7 +9932,7 @@
 - 当前效果
   - `share/contracts/market_env_contracts.py` 显式 `dict[str, Any]` / `Any` 当前复查计数：6 -> 0。
 - 未治理项及原因
-  - 剩余主要是 `rl_environment_contracts.py`、`training_contracts.py`、`unified_evaluator_schema.py`、`stock_selection_feature_builders_archive.py`。
+  - 剩余主要是 `rl_environment_contracts.py`、`training_contracts.py`、`unified_evaluator_schema.py`。
   - `rl_environment_contracts.py` / `training_contracts.py` 仍包含第三方算法 kwargs、模型对象与训练参数动态边界，应优先区分“固定项目 JSON”和“真实第三方动态配置”。
 
 ### Unified Evaluator / PerformanceMetrics 类型边界专项（2026-07-08，北京时间）
@@ -9957,7 +9957,7 @@
 - 当前效果
   - `share/contracts/unified_evaluator_schema.py` 显式 `dict[str, Any]` / `list[dict[str, Any]]` / `Any` 当前复查计数：14 -> 0。
 - 未治理项及原因
-  - 剩余主要是 `rl_environment_contracts.py`、`training_contracts.py` 与 `stock_selection_feature_builders_archive.py`。
+  - 剩余主要是 `rl_environment_contracts.py` 与 `training_contracts.py`。
   - `rl_environment_contracts.py` / `training_contracts.py` 包含第三方算法 kwargs、模型对象和训练参数，下一步应优先治理项目自有固定配置字段，保留真实动态边界。
 
 ### TrainingConfig / TrainingResult 类型边界专项（2026-07-08，北京时间）
@@ -9981,9 +9981,9 @@
 - 当前效果
   - `share/contracts/training_contracts.py` 显式 `dict[str, Any]` / `Any` 当前复查计数：7 -> 0。
 - 未治理项及原因
-  - 剩余主要是 `rl_environment_contracts.py` 与 `stock_selection_feature_builders_archive.py`。
+  - 剩余主要是 `rl_environment_contracts.py`。
   - `rl_environment_contracts.py` 包含 Stable-Baselines3 policy/algorithm kwargs 与 1.11 legacy config 转换，应只治理项目自有配置 payload，保留第三方动态 kwargs 的真实性。
-  - `stock_selection_feature_builders_archive.py` 仍是 archive 文件，删除/归档需先确认；若只做类型治理，应避免把 archive 误包装成正式主链。
+  - 历史 archive builder 后续已完成消费者清零与物理删除。
 
 ### RL Environment / SB3 kwargs 类型边界专项（2026-07-08，北京时间）
 
@@ -10007,27 +10007,25 @@
   - `share/contracts/rl_environment_contracts.py` 显式 `dict[str, Any]` / `list[dict[str, Any]]` / `Any` 当前复查计数：14 -> 0。
 - 未治理项及原因
   - 当前 `share/contracts` 下显式 `dict[str, Any]` / `list[dict[str, Any]]` 已清到无命中。
-  - 剩余主要是 `share/utils/stock_selection_feature_builders_archive.py`。该文件为 archive 特征构造，生产主链未直接引用；删除/归档需要用户确认。若继续治理，应作为 archive 生命周期专项，而不是把 archive 打磨成新的正式主链。
+  - 历史 archive builder 后续已完成消费者清零与物理删除。
 
-### stock_selection_feature_builders_archive 类型边界专项（2026-07-08，北京时间）
+### 历史 archive builder 类型边界专项（2026-07-08，北京时间，现已退役）
 
 - 我们想做什么
   - 在不删除 archive 文件、不改变 v2-v8 历史/候选特征构造、不改变正式 LGBM 特征主线的前提下，清理 archive 文件残留的 `Any` / `dict[str, Any]` 维护噪音。
 - 治理内容
-  - `share/utils/stock_selection_feature_builders_archive.py`：移除 `typing.Any`，新增 `JsonDict = dict[str, object]`、`FloatInput`、`_json_dict()`。
+  - 当时的 archive builder 完成过类型收窄；该实现后续因消费者清零而物理删除。
   - 将 daily_basic / fina_indicator / market_env / stock_behavior / sector_resonance / fund_flow 等外部行 payload 从 `dict[str, Any] | None` 收敛为 `Mapping[str, object] | None`。
   - 局部读取统一先经 `_json_dict()` 转普通 JSON dict；动态 `_safe_float()` 转换点保留 try/except，并用局部 `cast(FloatInput, ...)` 限定动态转换范围。
   - 不改函数导出、不改候选特征字段、不改历史兼容逻辑。
 - 验证结果
-  - Docker/app：`ruff check share/utils/stock_selection_feature_builders_archive.py` 通过。
-  - Docker/app：`mypy share/utils/stock_selection_feature_builders_archive.py --show-error-codes --no-error-summary` 通过。
-  - Docker/app：`pytest --no-cov tests/unit/share/utils/test_stock_selection_feature_builders_archive.py tests/unit/share/utils/test_stock_selection_feature_import_guard.py` 通过，2 passed，1 warning。
+  - 当时的 Ruff、mypy 和专属测试均通过；专属实现和测试现已一并删除。
 - 影响面确认
   - 数据源：archive 特征构造函数的可选行 payload；本批不下载、不写 runtime_data、不触发训练、不改正式特征 registry。
   - 消费者：archive 暴露符号测试、非主线 import guard、质量治理门禁清单。
   - 不改变正式交易、训练 reward/observation/action、模型 latest/history/manifest、scheduler 正式 request 消费、资金、订单或仓位语义。
 - 当前效果
-  - `share/utils/stock_selection_feature_builders_archive.py` 显式 `dict[str, Any]` / `list[dict[str, Any]]` / `Any` 当前复查计数：28 -> 0。
+  - 当时的 archive builder 动态类型告警已清零；当前文件本身已不存在。
 - 未治理项及原因
   - archive 文件仍建议保留为历史/候选兼容入口；若未来要删除或迁移，需要先确认消费者和回滚方案，不能在类型治理中顺手删除。
 

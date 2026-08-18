@@ -9,11 +9,11 @@ import json
 import sys
 from pathlib import Path
 
-import tools.run_rl_manual_compat_training as high_budget_tool_mod
+import tools.run_rl_manual_compat_training as manual_tool_mod
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from tools import rl_manual_compat_runtime_helpers as manual_runtime_helpers
 from tools.rl_evaluation_p1_facts import build_market_stage_fit_facts
-from tools.run_rl_manual_compat_training import (
+from tools.rl_manual_compat_runtime_helpers import (
     _build_acceptance_summary,
     _build_high_budget_final_execution_summary,
     _build_high_budget_finish_receipt_payload,
@@ -32,7 +32,6 @@ from tools.run_rl_manual_compat_training import (
     _build_screening_completion_summary_update,
     _build_screening_run_summary_update,
     _build_training_vs_live_metric_summary,
-    _summarize_paired_same_pool_diagnostic_batch,
 )
 from tools.show_rl_training_batch_summary import (
     _build_new_standard_precheck_summary as build_batch_new_standard_precheck_summary,
@@ -135,7 +134,7 @@ def test_build_paired_same_pool_diagnostic_availability_uses_runtime_helper_and_
     }
 
 
-def test_paired_same_pool_diagnostic_summary_wrapper_preserves_legacy_manifest_patch(monkeypatch) -> None:
+def test_paired_same_pool_diagnostic_summary_wrapper_uses_manual_manifest_hook(monkeypatch) -> None:
     import tools.run_rl_manual_compat_training as manual_tool
 
     original_runtime_loader = manual_runtime_helpers._load_manifest_metadata
@@ -172,7 +171,7 @@ def test_paired_same_pool_diagnostic_summary_wrapper_preserves_legacy_manifest_p
         },
     }
 
-    out = _summarize_paired_same_pool_diagnostic_batch(
+    out = manual_tool._summarize_paired_same_pool_diagnostic_batch(
         traders=["stable", "trend"],
         batch_obj=batch_obj,
         compare_baseline_run_ids_by_trader={"stable": "main_run_stable"},
@@ -382,7 +381,7 @@ def test_build_per_trader_min_profile_summary_surfaces_differing_fields() -> Non
 
 
 def test_main_report_includes_per_trader_min_profile_and_trader_profile(monkeypatch, tmp_path: Path) -> None:
-    mod = high_budget_tool_mod
+    mod = manual_tool_mod
 
     monkeypatch.chdir(tmp_path)
     cfg_dir = tmp_path / "config"
@@ -607,7 +606,7 @@ def test_main_report_includes_per_trader_min_profile_and_trader_profile(monkeypa
         sys,
         "argv",
         [
-            "run_rl_high_budget_training.py",
+            "run_rl_manual_compat_training.py",
             "--base-schedule-path",
             "config/training_schedule.json",
             "--trader-types",
@@ -631,7 +630,7 @@ def test_main_report_includes_per_trader_min_profile_and_trader_profile(monkeypa
 
 
 def test_main_paired_same_pool_diagnostic_writes_diagnostic_summary(monkeypatch, tmp_path: Path) -> None:
-    mod = high_budget_tool_mod
+    mod = manual_tool_mod
 
     monkeypatch.chdir(tmp_path)
     cfg_dir = tmp_path / "config"
@@ -819,7 +818,7 @@ def test_main_paired_same_pool_diagnostic_writes_diagnostic_summary(monkeypatch,
         sys,
         "argv",
         [
-            "run_rl_high_budget_training.py",
+            "run_rl_manual_compat_training.py",
             "--base-schedule-path",
             "config/training_schedule.json",
             "--trader-types",

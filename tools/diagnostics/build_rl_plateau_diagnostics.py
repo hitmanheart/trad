@@ -28,7 +28,6 @@ TRAINING_HISTORY_PATH = RUNTIME_DIR / "training_history.json"
 TRAINING_RUNS_DIR = RUNTIME_DIR / "training_runs"
 RL_BATCH_LAST_PATH = RUNTIME_DIR / "tmp" / "rl_training_batch_last.json"
 RL_MANUAL_COMPAT_LAST_PATH = RUNTIME_DIR / "tmp" / "rl_manual_compat_training_last.json"
-RL_MANUAL_COMPAT_LAST_LEGACY_PATH = RUNTIME_DIR / "tmp" / "rl_high_budget_training_last.json"
 SCHEMA_VERSION = "rl_plateau_diagnostics_v1"
 DEFAULT_HISTORY_KEEP = 20
 DEFAULT_RECENT_RUNS = 40
@@ -336,11 +335,7 @@ def generate_rl_plateau_diagnostics(
     )
 
     batch_last = _load_batch_summary(RL_BATCH_LAST_PATH) if RL_BATCH_LAST_PATH.exists() else {}
-    legacy_manual_last = (
-        _load_batch_summary(RL_MANUAL_COMPAT_LAST_PATH)
-        if RL_MANUAL_COMPAT_LAST_PATH.exists()
-        else (_load_batch_summary(RL_MANUAL_COMPAT_LAST_LEGACY_PATH) if RL_MANUAL_COMPAT_LAST_LEGACY_PATH.exists() else {})
-    )
+    manual_last = _load_batch_summary(RL_MANUAL_COMPAT_LAST_PATH) if RL_MANUAL_COMPAT_LAST_PATH.exists() else {}
 
     headline = (
         f"最近{len(history_rows)}条训练记录中，"
@@ -359,7 +354,6 @@ def generate_rl_plateau_diagnostics(
             "training_runs_dir": str(TRAINING_RUNS_DIR).replace("\\", "/"),
             "rl_training_batch_last_path": str(RL_BATCH_LAST_PATH).replace("\\", "/"),
             "manual_compat_training_last_path": str(RL_MANUAL_COMPAT_LAST_PATH).replace("\\", "/"),
-            "legacy_manual_training_last_path": str(RL_MANUAL_COMPAT_LAST_LEGACY_PATH).replace("\\", "/"),
             "recent_runs": int(recent_runs),
             "formal_traders": list(traders),
         },
@@ -374,7 +368,7 @@ def generate_rl_plateau_diagnostics(
         "by_trader": trader_summaries,
         "latest_batches": {
             "formal_or_smoke_last": batch_last,
-            "legacy_manual_last": legacy_manual_last,
+            "manual_training_last": manual_last,
         },
     }
 

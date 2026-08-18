@@ -108,7 +108,7 @@
   - 当前正式读法：这是 `80+30` 两阶段训练主课程；`current_market_window_days=30` 只用于训练内 current-eval/current-market 切片，不单独算第三段训练
   - 当前默认观测与最小样本：`window_size=20`、`min_rows_required=30`
   - 缩窗注意：`25d` 是公平确认窗，不是训练课程窗；当前 formal / research 共用基线已经按 `20d` observation + `30d` recent/current 收口，若再缩课程，`recent/current` 仍必须大于 `window_size`
-  - 人话：默认从 0 起训，集中预算冲更强 challenger。`run_rl_manual_compat_training.py` 是当前规范入口；`run_rl_high_budget_training.py` 与 `rl_high_budget_training_last.json` 仅继续保留为兼容别名，不代表第二条正式训练主链。
+  - 人话：默认从 0 起训，集中预算冲更强 challenger。`run_rl_manual_compat_training.py` 是唯一手工正式训练入口，不维护第二条正式训练主链。
 
 - 冻结 Optuna formal challenger
   - 唯一入口：`tools/run_rl_training_from_schedule.py --mode formal --frozen-optuna-summary-path <summary.json>`

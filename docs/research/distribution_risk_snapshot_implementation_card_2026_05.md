@@ -53,7 +53,6 @@
   - 已提供公共 `slice_history_df_until_as_of(df, as_of_date)`；
   - 已接入：
     - `share/utils/stock_selection_feature_builders.py`
-    - `share/utils/stock_selection_feature_builders_archive.py`
     - `share/utils/stock_selection_supervised_features.py`
   - 已补 helper 自测与调用方不前视回归测试，并通过 Docker/app 定向验证。
 - `P0-M4.2` 已完成的最小 producer：

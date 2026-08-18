@@ -10,7 +10,7 @@
 设计约束：
 - 正式执行仍复用 `tools/run_rl_training_from_schedule.py`，不另造训练主链。
 - facts-only：只写 `runtime_data/tmp/` 下的临时 schedule / 报告 / 回执，不改业务 SSOT。
-- 兼容约束：旧入口 `tools/run_rl_high_budget_training.py` 只保留为薄兼容壳；实现以本文件为准。
+- 唯一入口：手工正式训练只从本文件进入，不保留旧 CLI 或旧产物路径回退。
 """
 
 from __future__ import annotations
@@ -36,27 +36,20 @@ from tools.rl_manual_compat_runtime_helpers import (
     _build_high_budget_child_progress_update,
     _build_high_budget_pass_completed_event_detail,
     _build_high_budget_pass_failure_exit_kwargs,
-    _build_high_budget_pass_failure_report,  # noqa: F401 - kept for legacy high-budget import surface.
     _build_high_budget_pass_report_entry,
     _build_high_budget_pass_started_event_detail,
     _build_high_budget_preflight_block_exit_kwargs_from_args,
-    _build_high_budget_preflight_block_report_from_args,  # noqa: F401 - kept for legacy high-budget import surface.
     _build_high_budget_preflight_passed_event_detail,
     _build_high_budget_report_profile_from_args,
     _build_high_budget_runtime_exception_event_detail,
     _build_high_budget_success_report,
     _build_high_budget_termination_event_detail,
     _build_per_trader_min_profile_summary,
-    _build_registry_write_gate_summary_line,  # noqa: F401 - kept for legacy high-budget import surface.
     _build_screening_failure_report,  # noqa: F401 - used by manual runtime hooks.
     _build_screening_profile_from_args,
-    _estimate_high_budget_eta_from_child_task,  # noqa: F401 - kept for legacy high-budget import surface.
     _exit_pass_failure,
     _exit_preflight_block,
     _extract_child_batch_payload,
-    _extract_profitability_after_fee,  # noqa: F401 - kept for legacy high-budget import surface.
-    _extract_turnover_cost_ratio,  # noqa: F401 - kept for legacy high-budget import surface.
-    _parse_batch_stdout,  # noqa: F401 - kept for legacy high-budget import surface.
     _persist_and_print_screening_failure,  # noqa: F401 - used by manual runtime hooks.
     _persist_high_budget_report,
     _print_terminal_summary,
@@ -107,18 +100,7 @@ _build_initial_paired_same_pool_diagnostic_summary = _runtime_helpers._build_ini
 _build_paired_same_pool_diagnostic_availability = _runtime_helpers._build_paired_same_pool_diagnostic_availability
 _rank_screening_candidate_report = _runtime_helpers._rank_screening_candidate_report
 _select_screening_candidates_from_batch = _runtime_helpers._select_screening_candidates_from_batch
-_build_high_budget_profile_from_args = (  # noqa: F401 - kept for legacy high-budget import surface.
-    _runtime_helpers._build_high_budget_profile_from_args
-)
-_build_high_budget_preflight_block_report = (  # noqa: F401 - kept for legacy high-budget import surface.
-    _runtime_helpers._build_high_budget_preflight_block_report
-)
-_build_pass_search_signature = _runtime_helpers._build_pass_search_signature  # noqa: F401 - legacy import surface.
-_build_high_budget_final_execution_summary = _runtime_helpers._build_high_budget_final_execution_summary  # noqa: F401 - legacy import surface.
-_build_search_reuse_diagnostics = _runtime_helpers._build_search_reuse_diagnostics  # noqa: F401 - legacy import surface.
-_build_training_vs_live_metric_summary = _runtime_helpers._build_training_vs_live_metric_summary  # noqa: F401 - legacy import surface.
-_build_acceptance_summary = _runtime_helpers._build_acceptance_summary  # noqa: F401 - legacy import surface.
-_merge_best_trader_reports = _runtime_helpers._merge_best_trader_reports  # noqa: F401 - legacy import surface.
+_merge_best_trader_reports = _runtime_helpers._merge_best_trader_reports
 _collect_local_index_daily_coverage = _runtime_helpers._collect_local_index_daily_coverage
 _build_index_daily_preflight = _runtime_helpers._build_index_daily_preflight
 _collect_market_env_cache_targets = _runtime_helpers._collect_market_env_cache_targets

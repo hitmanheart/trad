@@ -24,6 +24,24 @@
   - 运行口径：由 `docker-compose.yml` 的 `scheduler` 服务使用 `python -P -m zservices.jobs.data_update_scheduler` 启动；`scheduler.py::DataUpdateScheduler` 是实现类，不是第二个进程入口。
   - 源码边界：正式进程从镜像内 `/opt/trad_release` 加载代码，宿主工作区 `/app` 只承载数据与持久化产物。
 
+## 产物用途与目录边界（当前事实）
+
+本节是新人和 AI 处理生成物时的第一张地图。目录名只用于导航，正式加载必须继续通过 registry、manifest 或专用 resolver；不得按文件名、修改时间或“最新存在的文件”猜测正式身份。
+
+| 用途 | 当前主要位置 | 允许的消费者 | 清理原则 |
+| --- | --- | --- | --- |
+| 正式当前 selector | `runtime_data/stock_selector_registry__global.json` 指向的 selector manifest 和模型目录 | 正式 selector / 交易计划 | 只允许原子发布或按 registry 指针回滚；不得手删 current 文件 |
+| 正式当前 RL | `runtime_data/trader_rl_incumbent_registry.json`、`runtime_data/training_runs/<run_id>/manifest.json`、serving snapshot | RL serving、正式计划 | 以 registry 和 manifest 为准；不得按目录 mtime 选冠军 |
+| 正式下游事实 | `runtime_data/accounting/`、正式计划与正式执行读板 | accounting、计划、执行安全链 | 账户 reset 只按 reset 契约处理；不得用 replay/paper 文件替代正式账本 |
+| 候选 / 研究 / shadow | `runtime_data/` 下带 `candidate`、`research`、`shadow`、`offline_compare` 或隔离 channel 的目录与文件 | 明确的 research、shadow、compare、replay 工具 | 不得写正式 registry、serving、账户、订单或正式 latest |
+| 回放证据 | `runtime_data/production_aligned_replay_*` | 显式 replay / fair25d resolver、只读归因 | 必须带 runtime channel、request fingerprint 和窗口身份；不能作为正式 current fallback |
+| 历史证据 | `runtime_data/*_history`、`runtime_data/tmp/run_receipts/`、`docs/archive/` | 历史解释、审计或迁移复核 | 没有有效消费者、引用和当前复现价值时可以按保留期删除；历史不是默认正式入口 |
+| 临时产物 | `runtime_data/tmp/`、Python `__pycache__/` | 生成过程本身 | 可重建、无业务 SSOT；应按 TTL 或明确白名单清理，不得被加载器消费 |
+
+当前尚未完成统一的物理目录迁移，因此不要自行新建 `formal/`、`research/` 第二套源码或运行主链。后续若采用统一产物生命周期身份，应先复用现有 manifest / resolver，在加载边界一次判定，再逐域迁移目录；在此之前，以上表格是导航和清理依据，不是允许新增平行路径的理由。
+
+以下对象属于当前正式身份的最小集合：selector registry、四席 RL incumbent registry、逐席 completed manifest、serving snapshot、正式账户 epoch/events/snapshot。其他生成物默认按候选、研究、回放、历史或临时处理，除非专用 resolver 明确证明其正式用途。
+
 ## 开发便捷入口（Developer Convenience）
 
 - `Makefile`
@@ -59,8 +77,7 @@
 
 - `docs/archive/*.md`
   - 默认视为历史归档与迁移来路，不作为当前正式实施入口，除非 `README.md` 明确点名。
-  - `fix-data-1-archive.md`：历史模块数据 IO 总梳理；当前数据事实以 `PROJECT_CONTRACTS.md`、数据存储治理文档和代码为准。
-  - `fix-wenjian-1-archive.md`：历史 tools / 生产大文件治理方案；不得据此直接启动新治理批次。
+  - 无当前消费者、且内容已被正式 SSOT 吸收的归档应删除；不得仅因“可能追溯”长期保留。
 - `docs/architecture/*ARCHIVE*.md`
   - 虽然路径仍在 `docs/architecture/`，但当前语义同样按“历史追溯入口”理解。
   - 这些文件目前主要服务：

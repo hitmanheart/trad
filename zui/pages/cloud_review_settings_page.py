@@ -474,9 +474,6 @@ def _scene_upstream_spec(*, runtime_root: Path, review_root: Path, scene: str) -
         if not isinstance(payload, dict):
             path = runtime_root / "tmp" / "rl_manual_compat_training_last.json"
             payload = _read_json(path)
-        if not isinstance(payload, dict):
-            path = runtime_root / "tmp" / "rl_high_budget_training_last.json"
-            payload = _read_json(path)
         status = str((payload or {}).get("status") or "")
         return {
             "label": "最近正式训练批次结果",

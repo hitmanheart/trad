@@ -10,11 +10,10 @@ import json
 import sys
 from pathlib import Path
 
-import tools.run_rl_manual_compat_training as high_budget_tool_mod
+import tools.run_rl_manual_compat_training as manual_tool_mod
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from tools import rl_manual_compat_runtime_helpers as manual_runtime_helpers
-from tools.run_rl_manual_compat_training import (
-    _build_high_budget_inner_training_command,
+from tools.rl_manual_compat_runtime_helpers import (
     _build_high_budget_pass_failure_exit_kwargs,
     _build_high_budget_pass_schedule,
     _build_high_budget_preflight_block_exit_kwargs_from_args,
@@ -32,7 +31,7 @@ from tools.run_rl_manual_compat_training import (
     _collect_market_env_cache_targets,
     _extract_child_batch_payload,
     _extract_turnover_cost_ratio,
-    _normalize_traders,
+    _normalize_default_traders as _normalize_traders,
     _parse_batch_stdout,
     _persist_and_print_screening_failure,
     _run_schedule_command_once,
@@ -431,7 +430,7 @@ def test_build_high_budget_screening_schedule_uses_runtime_helper_and_writes_sch
     assert "__high_budget_training__" not in schedule
 
 
-def test_build_high_budget_inner_training_command_wrapper_preserves_legacy_regression_patch(monkeypatch) -> None:
+def test_build_high_budget_inner_training_command_wrapper_uses_manual_regression_hook(monkeypatch) -> None:
     import tools.run_rl_manual_compat_training as manual_tool
 
     args = type(
@@ -452,7 +451,7 @@ def test_build_high_budget_inner_training_command_wrapper_preserves_legacy_regre
         lambda *, sched, traders: True,
     )
 
-    command = _build_high_budget_inner_training_command(
+    command = manual_tool._build_high_budget_inner_training_command(
         args=args,
         derived_schedule={"stable": {"optimization_lane": "formal"}},
         generated_schedule_path=Path("runtime_data/tmp/demo.json"),
@@ -1011,9 +1010,7 @@ def test_exit_invalid_screening_profile_writes_manual_latest_only_and_prints_pay
     assert manual_runtime_helpers._exit_invalid_screening_profile(report=report) == 2
 
     manual_last = tmp_path / "runtime_data" / "tmp" / "rl_manual_compat_training_last.json"
-    high_budget_last = tmp_path / "runtime_data" / "tmp" / "rl_high_budget_training_last.json"
     assert json.loads(manual_last.read_text(encoding="utf-8")) == report
-    assert not high_budget_last.exists()
     assert '"reason": "invalid_screening_profile"' in capsys.readouterr().out
 
 
@@ -1266,14 +1263,14 @@ def test_run_paired_same_pool_diagnostic_once_uses_runtime_helper_and_preserves_
 
 
 def test_main_blocks_invalid_screening_profile(monkeypatch, tmp_path: Path, capsys) -> None:
-    mod = high_budget_tool_mod
+    mod = manual_tool_mod
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
         sys,
         "argv",
         [
-            "run_rl_high_budget_training.py",
+            "run_rl_manual_compat_training.py",
             "--screening-formal-repeat-runs",
             "2",
         ],
@@ -1285,7 +1282,7 @@ def test_main_blocks_invalid_screening_profile(monkeypatch, tmp_path: Path, caps
 
 
 def test_main_screening_selected_artifact_is_injected_into_pass1_schedule(monkeypatch, tmp_path: Path) -> None:
-    mod = high_budget_tool_mod
+    mod = manual_tool_mod
 
     monkeypatch.chdir(tmp_path)
     cfg_dir = tmp_path / "config"
@@ -1497,7 +1494,7 @@ def test_main_screening_selected_artifact_is_injected_into_pass1_schedule(monkey
         sys,
         "argv",
         [
-            "run_rl_high_budget_training.py",
+            "run_rl_manual_compat_training.py",
             "--base-schedule-path",
             "config/training_schedule.json",
             "--trader-types",
@@ -1736,7 +1733,7 @@ def test_build_high_budget_preflight_block_exit_kwargs_from_args_preserves_paylo
 
 
 def test_main_blocks_high_budget_when_selector_quality_pause_recommended(monkeypatch, tmp_path: Path, capsys) -> None:
-    mod = high_budget_tool_mod
+    mod = manual_tool_mod
 
     monkeypatch.chdir(tmp_path)
     cfg_dir = tmp_path / "config"
@@ -1798,7 +1795,7 @@ def test_main_blocks_high_budget_when_selector_quality_pause_recommended(monkeyp
         sys,
         "argv",
         [
-            "run_rl_high_budget_training.py",
+            "run_rl_manual_compat_training.py",
             "--base-schedule-path",
             "config/training_schedule.json",
             "--trader-types",

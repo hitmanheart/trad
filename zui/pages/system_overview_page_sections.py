@@ -268,10 +268,7 @@ def render_system_status_intro_section(
     with rr3:
         st.metric(
             "手工训练状态",
-            status_text(
-                rl_workspace_summary.get("manual_training_status")
-                or rl_workspace_summary.get("high_budget_status")
-            ),
+            status_text(rl_workspace_summary.get("manual_training_status")),
         )
     with rr4:
         st.metric("最近晋升数", _int_or_zero(rl_workspace_summary.get("promoted_count")))
@@ -1479,7 +1476,6 @@ def render_periodic_workbench_section(
     st.caption(
         '注：手工正式训练的"整体进度/预计剩余时间"优先来自 '
         '`runtime_data/tmp/rl_manual_compat_training_progress_last.json`，'
-        '旧兼容别名仍是 `runtime_data/tmp/rl_high_budget_training_progress_last.json`；'
         "当前运行中训练来自 `runtime_data/tmp/active_training_tasks.json`；"
         "其他自动任务以 `data_cache/data_update_history/` 的最近一次真实落盘为准。"
     )

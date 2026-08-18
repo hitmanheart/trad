@@ -713,9 +713,9 @@ def test_trading_plan_offline_eval_section_uses_injected_team_readout_extractor(
     assert seen_payload == payload
 
 
-def test_load_latest_rl_high_budget_training_report_prefers_non_dry_run(tmp_path, monkeypatch) -> None:
+def test_load_latest_rl_manual_compat_training_report_prefers_non_dry_run(tmp_path, monkeypatch) -> None:
     runtime_root = tmp_path / "runtime_data" / "tmp"
-    history_dir = runtime_root / "rl_high_budget_training"
+    history_dir = runtime_root / "rl_manual_compat_training"
     history_dir.mkdir(parents=True)
     (history_dir / "formal.json").write_text(
         '{"status":"success","dry_run":false,"batch_id":"formal_1","finished_at_utc":"2026-03-20T08:00:00Z"}\n',
@@ -725,7 +725,7 @@ def test_load_latest_rl_high_budget_training_report_prefers_non_dry_run(tmp_path
         '{"status":"success","dry_run":true,"batch_id":"dry_1","finished_at_utc":"2026-03-20T09:00:00Z"}\n',
         encoding="utf-8",
     )
-    (runtime_root / "rl_high_budget_training_last.json").write_text(
+    (runtime_root / "rl_manual_compat_training_last.json").write_text(
         '{"status":"success","dry_run":true,"batch_id":"last_pointer","finished_at_utc":"2026-03-20T10:00:00Z"}\n',
         encoding="utf-8",
     )
@@ -737,7 +737,7 @@ def test_load_latest_rl_high_budget_training_report_prefers_non_dry_run(tmp_path
     assert out["batch_id"] == "formal_1"
     report_path = out["_report_path"]
     assert isinstance(report_path, str)
-    assert report_path.endswith("runtime_data/tmp/rl_high_budget_training/formal.json")
+    assert report_path.endswith("runtime_data/tmp/rl_manual_compat_training/formal.json")
 
 
 def test_load_latest_trader_rl_training_entries_marks_history_only_schema(
@@ -772,9 +772,9 @@ def test_load_latest_trader_rl_training_entries_marks_history_only_schema(
     assert metadata["observation_schema_history_only"] is True
 
 
-def test_load_latest_rl_high_budget_training_report_prefers_successful_formal_over_failed_formal(tmp_path, monkeypatch) -> None:
+def test_load_latest_rl_manual_compat_training_report_prefers_successful_formal_over_failed_formal(tmp_path, monkeypatch) -> None:
     runtime_root = tmp_path / "runtime_data" / "tmp"
-    history_dir = runtime_root / "rl_high_budget_training"
+    history_dir = runtime_root / "rl_manual_compat_training"
     history_dir.mkdir(parents=True)
     (history_dir / "formal_success.json").write_text(
         '{"status":"success","dry_run":false,"batch_id":"formal_success","finished_at_utc":"2026-03-20T08:00:00Z"}\n',
@@ -841,7 +841,7 @@ def test_build_periodic_workbench_rows_includes_manual_compat_progress(monkeypat
         "_load_latest_rl_manual_compat_training_report",
         lambda: {
             "status": "success",
-            "_report_path": "runtime_data/tmp/rl_high_budget_training_last.json",
+            "_report_path": "runtime_data/tmp/rl_manual_compat_training_last.json",
             "acceptance_summary": {
                 "completed_traders": ["stable", "trend"],
                 "quality_gate_passed_traders": ["stable", "trend"],
@@ -862,7 +862,7 @@ def test_build_periodic_workbench_rows_includes_manual_compat_progress(monkeypat
             "progress_pct": 75.0,
             "eta_seconds": 5400,
             "started_at_utc": "2026-03-20T00:00:00Z",
-            "_progress_path": "runtime_data/tmp/rl_high_budget_training_progress_last.json",
+            "_progress_path": "runtime_data/tmp/rl_manual_compat_training_progress_last.json",
         },
     )
     monkeypatch.setattr(page, "_load_active_training_tasks", lambda: [])
@@ -933,45 +933,6 @@ def test_build_periodic_workbench_rows_overlays_active_formal_training(monkeypat
     assert formal["eta"] == "1h 0m"
     _assert_summary_contains(formal, "对象=stable,trend")
     assert formal["artifact_path"] == "runtime_data/tmp/active_training_tasks.json"
-
-
-def test_build_periodic_workbench_rows_maps_legacy_high_budget_active_task_to_manual_compat(monkeypatch) -> None:
-    monkeypatch.setattr(page, "_load_latest_trader_rl_training_entries", lambda: {})
-    monkeypatch.setattr(page, "_load_latest_rl_manual_compat_training_report", lambda: {})
-    monkeypatch.setattr(page, "_load_latest_rl_manual_compat_training_progress", lambda: {})
-    monkeypatch.setattr(
-        page,
-        "_load_active_training_tasks",
-        lambda: [
-            {
-                "job_key": "rl_high_budget_training",
-                "status": "running",
-                "targets": ["explorer"],
-                "active_traders": ["explorer"],
-                "progress_pct": 33.3,
-                "eta_seconds": 900,
-                "last_event": "child_batch_progress",
-                "result_path": "runtime_data/tmp/rl_high_budget_training_progress_last.json",
-            }
-        ],
-    )
-    monkeypatch.setattr(page, "_load_latest_market_env_training_history_entry", lambda: {})
-    monkeypatch.setattr(page, "_load_latest_sector_env_training_history_entry", lambda: {})
-    monkeypatch.setattr(page, "_load_market_env_daily_facts_pointer", lambda: {})
-    monkeypatch.setattr(page, "_load_sector_env_calibration_snapshot", lambda: {})
-    monkeypatch.setattr(page, "_try_read_json_dict", lambda _path: {})
-
-    rows = page._build_periodic_workbench_rows(
-        schedule={"training_schedule_runner": "0 4 * * *"},
-        history_entries=[],
-    )
-
-    manual_compat = next(row for row in rows if row["job_key"] == "rl_manual_compat_training")
-    assert manual_compat["last_status"] == "running"
-    assert manual_compat["progress_pct"] == "33.3%"
-    assert manual_compat["eta"] == "15m"
-    _assert_summary_contains(manual_compat, "对象=explorer")
-    assert manual_compat["artifact_path"] == "runtime_data/tmp/rl_high_budget_training_progress_last.json"
 
 
 def test_build_periodic_workbench_rows_surfaces_market_and_sector_env_status(monkeypatch) -> None:

@@ -256,7 +256,7 @@
   - 人话：
     - 这是正式 schedule 参数基线，不再是每周自动给冠军续训/重训的固定任务；需要训练时必须明确启动，且不能和诊断入口混用。
 
-- 2）手工正式训练兼容外壳（兼容旧称呼/旧文件名仍为 `high_budget`）
+- 2）手工正式训练入口（显式专项训练，不是第二条训练主链）
   - 入口：`tools/run_rl_manual_compat_training.py`
   - 周期：手动临时执行
   - 正式身份：是（手工兼容外壳，不是第二条正式训练主链）
@@ -283,7 +283,7 @@
     - 当前正式读法：这是 `80+30` 两阶段训练主课程；`current_market_window_days=30` 只用于训练内 current-eval/current-market 切片，不单独算第三段训练
     - 当前默认观测与最小样本：`window_size=20`、`min_rows_required=30`
   - 人话：
-    - 这是"给 RL 一次更大训练量"的手工兼容壳，不是新的训练主链。脚本名和部分汇总文件仍保留 `high_budget` 只是兼容旧读板，不代表系统里还有第二套正式训练方法。
+    - 这是"给 RL 一次更大训练量"的显式手工入口，不是新的训练主链。实现内部仍有 `high_budget` 历史函数名，但不形成独立 CLI、任务身份或产物读写路径。
 
 - 3）scratch challenger（默认周期自动入口已退休）
   - 入口：保留训练内核能力与历史产物识别；默认调度不再唤醒
@@ -848,7 +848,7 @@
   - 主看训练证据与训练家族状态；
   - 适合展示：
     - 正式 schedule 训练（默认自动周训已暂停）
-    - 手工正式训练兼容外壳（兼容文件名仍为 `high_budget`）
+    - 手工正式训练入口（内部历史函数名为 `high_budget`）
     - reward regression 最近一次状态
     - 研究/诊断入口最近一次摘要
 
@@ -856,7 +856,7 @@
   - 主看"有没有按计划跑"；
   - 适合展示：
     - 正式 schedule 训练（仅人工/显式任务）
-    - 手工正式训练兼容外壳（兼容文件名仍为 `high_budget`）
+    - 手工正式训练入口（内部历史函数名为 `high_budget`）
     - scratch challenger（默认周期自动入口已退休）
 
 - 当前结论：
@@ -881,7 +881,6 @@
 - 当前正式消费者（升级时必须一起核对）：
   - `tools/run_rl_training_from_schedule.py`
   - `tools/run_rl_manual_compat_training.py`
-  - `tools/run_rl_high_budget_training.py`（旧 CLI 薄兼容壳；不得作为新的正式实现入口）
   - `zservices/training/rl_training_runtime.py`
   - `zservices/training/rl_serving_runtime.py`
   - `runtime_data/trader_rl_incumbent_registry.json`
