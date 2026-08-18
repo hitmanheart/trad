@@ -129,6 +129,62 @@ def test_current_entrypoints_and_team_contracts_match_runtime_boundaries() -> No
     assert "EMA 平滑与单次变动上限" not in arbitration
 
 
+def test_artifact_directory_contract_documents_current_boundaries_and_blocks_retired_path_reentry() -> None:
+    readme = _read("README.md")
+    entrypoints = _read("docs/architecture/repo_entrypoints.md")
+    replay_cli = _read("tools/run_production_aligned_replay.py")
+    replay_service = _read("zservices/trading/production_aligned_replay_service.py")
+    offline_eval_service = _read("zservices/trading/trading_plan_offline_evaluation_service.py")
+    assert "生成物目录、生命周期与写盘边界" in readme
+    assert "runtime_data/readme-runtime.md" not in readme
+    assert "## 产物用途与目录边界" in entrypoints
+    assert "### 路径状态（禁止按名称猜新旧）" in entrypoints
+    assert "### 代码写盘护栏（当前必须执行）" in entrypoints
+    assert "路径冻结 + 产物身份在 manifest / resolver 边界判定" in entrypoints
+    assert "created -> provisional -> completed -> candidate/frozen_evidence" in entrypoints
+    assert "正式选股快照、正式计划、scheduler request/task/receipt" in entrypoints
+    assert "`tmp/structure_intent_fullscope/` 是受契约保护的正式 LGBM 上游供给例外" in entrypoints
+    assert "旧全局 `runtime_data/trading_plan_offline_eval_last.json`" in entrypoints
+    assert "### 当前实现状态" in entrypoints
+    assert "核心写盘边界已加护栏，目录物理统一尚未完成" in entrypoints
+    assert "runtime_data/tmp/rl_manual_compat_training*" in entrypoints
+    assert "重命名需先完成 CLI/UI/任务状态/诊断消费者迁移" in readme
+    assert "docs/architecture/repo_entrypoints.md" in readme[readme.index("2.0.1) 新人 / 新 AI 固定交接清单") :]
+
+    current_replay_plan_root = "runtime_data/production_aligned_replay_generated_plans"
+    assert f'default="{current_replay_plan_root}"' in replay_cli
+    assert 'GENERATED_PLAN_ROOT = RUNTIME_DIR / "production_aligned_replay_generated_plans"' in replay_service
+    assert f"`{current_replay_plan_root}/`" in entrypoints
+    assert "production_aligned_replay_generated_plans__<runtime_channel>/<request_fingerprint>/" in entrypoints
+    assert "后者是当前研究/fair25d 运行态，不是历史残留" in entrypoints
+
+    # The retired global offline-eval files must not regain a root-level writer.
+    assert 'OUT_LAST = RUNTIME_DIR / "trading_plan_offline_eval_last.json"' not in offline_eval_service
+    assert 'OUT_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"' not in offline_eval_service
+
+    retired_path_markers = (
+        "runtime_data/tmp/delete_",
+        "runtime_data/tmp/rl_high_budget_training/",
+        "runtime_data/compat_migration_top10_history/",
+        "runtime_data/compat_shim_surface_history/",
+        "runtime_data/compat_surface_inventory_history/",
+    )
+    code_roots = (
+        ROOT / "share",
+        ROOT / "zapi",
+        ROOT / "zcore",
+        ROOT / "zinfra",
+        ROOT / "zservices",
+        ROOT / "zui",
+        ROOT / "tools",
+    )
+    for root in code_roots:
+        for path in root.rglob("*.py"):
+            source = path.read_text(encoding="utf-8")
+            for marker in retired_path_markers:
+                assert marker not in source, f"retired artifact path re-entry: {path}: {marker}"
+
+
 def test_index_minute_30m_retirement_details_live_in_data_governance() -> None:
     contracts = _read("docs/architecture/PROJECT_CONTRACTS.md")
     data_governance = _read("docs/architecture/DATA_STORAGE_AND_METADATA_GOVERNANCE.md")

@@ -62,6 +62,13 @@ def write_valid_account_snapshots(runtime_dir: Path, days: list[str]) -> None:
         path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
+def test_replay_config_requires_an_isolated_plan_root() -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    with pytest.raises(ValueError, match="replay_plan_root_required_for_isolated_offline_eval"):
+        svc._build_replay_plan_generation_config()
+
+
 def test_resume_reconstructs_complete_rolling_execution_timeline(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

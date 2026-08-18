@@ -592,15 +592,15 @@ def _build_replay_plan_generation_config(
     evaluation_seat_allocation_mode: str = "production",
     evaluation_target_source: str = "formal_current",
 ) -> TradingPlanGenerationConfig:
+    if generated_plan_root is None:
+        # A replay-local offline-eval path must never fall back to the retired
+        # repository-level runtime_data/trading_plan_offline_eval_last.json.
+        raise ValueError("replay_plan_root_required_for_isolated_offline_eval")
     try:
         cfg = try_build_trading_plan_generation_config_from_ssot()
     except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
         cfg = TradingPlanGenerationConfig()
-    runtime_root = (
-        Path(generated_plan_root) / "runtime_data"
-        if isinstance(generated_plan_root, Path)
-        else Path("runtime_data")
-    )
+    runtime_root = Path(generated_plan_root) / "runtime_data"
     research_max_orders_override = _extract_research_max_orders_override(trading_policy_override)
     offline_eval_horizon = int(getattr(cfg, "offline_eval_horizon", 60) or 60)
     if offline_eval_horizon_override is not None:

@@ -9,7 +9,7 @@
   - RL challenger 训练方法与经验入口：`docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`
   - 模型治理入口：`docs/architecture/MODEL_VERSION_REGISTRY.md`、`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
   - 评估 / 回放入口：`docs/howto/evaluation_entrypoints.md`
-  - `runtime_data/` 目录口径入口：`runtime_data/readme-runtime.md`
+  - 生成物目录、生命周期与写盘边界：`docs/architecture/repo_entrypoints.md` 的“产物用途与目录边界”“路径状态”与“代码写盘护栏”
   - 文档总入口：见 `6) 文档入口`
   - 新人固定交接清单：见 `2.0.1) 新人 / 新 AI 固定交接清单（5 分钟版）`
   - 说明：README 顶部只保留一级导航；专题文档、脚本命令、运行产物和历史追溯统一放到下方章节，不再在首页重复堆叠。
@@ -113,7 +113,7 @@
 - Web/UI（Streamlit）
   - http://localhost:8501
   - 说明：Web/UI 不内嵌启动调度器；避免双调度器导致重复任务/重复落盘（SSOT 污染）。
-  - UI/CLI 向 scheduler 提交正式异步任务时，只能经 `runtime_data/task_requests/` 的单消费者请求协议；`accepted` 仅表示 scheduler 已受理，最终结果仍以 task history 与正式业务产物为准。该协议的 claim/recovery 读法见 `runtime_data/readme-runtime.md`。
+  - UI/CLI 向 scheduler 提交正式异步任务时，只能经 `runtime_data/task_requests/` 的单消费者请求协议；`accepted` 仅表示 scheduler 已受理，最终结果仍以 task history 与正式业务产物为准。该协议的 claim/recovery 读法见 `docs/architecture/PROJECT_CONTRACTS.md` 的 scheduler request control plane 契约。
   - 请求状态查询统一复用该协议的只读 `request_id` 查询：聚合请求位置、receipt、关联 task 终态与已记录的路径型产物引用；不得由 UI 或工具自行拼接第二套任务状态。
 ## 2) 赚钱闭环（最小可验证链路）
 - 核心链路：本地数据（SSOT）-> 选股快照（SSOT）-> 交易计划落盘（SSOT）-> 离线评估/对照报告（SSOT）-> 晋升证据（SSOT）-> 人工审核确认（ack：强流程闸门；对 paper 可触发写入 paper_active，但不触发生产自动切换）
@@ -190,6 +190,7 @@
 - 目标：让新人或新开窗口的 AI 先认准入口、事实和红线，不在 README 里维护命令流水或字段级设计。
 - 固定先读：
   - `README.md`
+  - `docs/architecture/repo_entrypoints.md`
   - `docs/architecture/PROJECT_CONTRACTS.md`
   - `docs/architecture/COGNITIVE_LAYER_ENTRY_ARCHIVE.md`
 - 固定先看事实：
@@ -352,10 +353,10 @@
     - 训练清单：`runtime_data/training_runs/<run_id>/manifest.json`
     - 当前冠军登记：`runtime_data/trader_rl_incumbent_registry.json`
     - 批量训练最新汇总：`runtime_data/tmp/rl_training_batch_last.json`
-    - 手工正式训练汇总：`runtime_data/tmp/rl_manual_compat_training_last.json`
+    - 显式专项训练汇总（名称含历史兼容债务，但仍是当前活动入口）：`runtime_data/tmp/rl_manual_compat_training_last.json`
     - 奖励回归最新报告：`runtime_data/tmp/rl_reward_regression_last.json`
   - 正式训练入口：
-    - 真正训练主链始终是 `zservices/training/rl_training_runtime.py`；默认自动 RL 周训已暂停，`config/training_schedule.json` 的 4 个正式 trader 默认 `enabled=false`，手工正式训练兼容入口是 `tools/run_rl_manual_compat_training.py`。
+    - 真正训练主链始终是 `zservices/training/rl_training_runtime.py`；默认自动 RL 周训已暂停，`config/training_schedule.json` 的 4 个正式 trader 默认 `enabled=false`，显式专项训练入口是 `tools/run_rl_manual_compat_training.py`。它不是第二条训练主链，也不是历史回退；重命名需先完成 CLI/UI/任务状态/诊断消费者迁移。
     - `shadow_reset`、`vector_env_*`、续训、PPO-only、reward_candidate 白名单和容器路由细节统一看 `docs/architecture/RL_TRAINING_GOVERNANCE.md`、`docs/howto/rl_training_workspace.md` 与 `docs/architecture/RL_MAINLINE_GUIDE.md`。
   - 训练进度与读板：
     - 运行中看 `runtime_data/tmp/active_training_tasks.json`；`runtime_data/tmp/rl_training_progress/<run_id>.json` 只是可重建进度快照，不能单独证明后台还在训练。

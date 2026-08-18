@@ -50,7 +50,7 @@
 - 当前 runtime override 边界：
   - 当前 stock selector formal current 无已启用的行为 override；MarketEnv 版本绑定属于模型输入血缘，必须随 current 保存；
   - 若未来新增同类 override，只允许作为一次性正式 current 变更显式挂载，并必须同步 registry、factor matrix、README 与本版本契约。
-- 当前 trader 边界：以 `runtime_data/stock_selector_registry__global.json::current.metadata.feature_scope_by_trader`、`label_version_by_trader`、`manifest_path_by_trader` 和 `current.config.lgbm_ranker_market_env_model_version_ids` 为准；截至 2026-07-28，stable/opportunistic/explorer 使用 2026-07-20 selector artifact 并绑定 2026-07-19 MarketEnv，trend 使用 2026-07-27 selector artifact 并绑定 2026-07-26 MarketEnv。
+- 当前 trader 边界：以 `runtime_data/stock_selector_registry__global.json::current.metadata.feature_scope_by_trader`、`label_version_by_trader`、`manifest_path_by_trader` 和 `current.config.lgbm_ranker_market_env_model_version_ids` 为准。下列逐席示例是本文件的历史快照（截至 2026-07-28），不是运行时 current；新人 / AI 必须先读 registry current，不能用本行日期或文件名判断线上生效模型。
   - `stable`：`stable_v11_1_structure_plus_market_heat_no_energy_v1`，标签 `label_v7_industry_neutral_quality_guard_v2_h12`。
   - `trend`：`trend_v11_1_structure_plus_energy_v1`，标签 `label_v7_industry_neutral_trend_retention_v2_h10`。
   - `opportunistic`：`opportunistic_v11_1_structure_plus_energy_v1`，标签 `label_v7_industry_neutral_asymmetric_offense_v2_h5`。
