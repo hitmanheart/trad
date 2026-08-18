@@ -3,7 +3,7 @@
 文件名：rl_training_runtime_finalization.py
 文件职责：
 - 承接 `rl_training_runtime.py` 中训练收尾基础 helper；
-- 仅处理 manifest 写入、history entry 构造与 finish timing 计算，不改变收尾写入顺序或失败回退语义。
+- 仅处理 manifest 原子写入、history entry 构造与 finish timing 计算，不改变收尾写入顺序或失败回退语义。
 """
 
 from __future__ import annotations
@@ -75,10 +75,13 @@ class _ElapsedSecondsSinceFn(Protocol):
 
 
 def _write_training_run_manifest(*, manifest: _TrainingManifest, manifest_path: Path) -> None:
-    manifest_path.write_text(
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = manifest_path.with_suffix(manifest_path.suffix + ".tmp")
+    tmp_path.write_text(
         json.dumps(dict(vars(manifest)), ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
+    tmp_path.replace(manifest_path)
 
 
 def _elapsed_seconds_since(started_at_dt: datetime, *, utcnow_fn: _UtcNowFn = utc_now) -> int | None:

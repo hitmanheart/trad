@@ -5,6 +5,7 @@ import pytest
 
 from zservices.training.rl_training_runtime_schedule import (
     build_continue_overrides_from_candidate_reports,
+    build_relative_cross_seed_prior,
     build_repeat_candidate_report_from_training_result,
     build_repeat_search_reuse_diagnostics,
     build_repeat_search_signature,
@@ -13,6 +14,7 @@ from zservices.training.rl_training_runtime_schedule import (
     merge_best_repeat_candidate_reports,
     resolve_canonical_repeat_result,
     resolve_training_repeat_selection_mode,
+    summarize_training_repeat_results,
 )
 
 
@@ -72,6 +74,63 @@ def test_formal_repeat_plan_rejects_third_seed() -> None:
             metadata={"formal_repeat_runs": 3},
             repeat_group_id="batch:trend:formal",
         )
+
+
+def test_relative_cross_seed_prior_preserves_repeat_total(tmp_path: Path) -> None:
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "metadata": {
+                    "trader_type": "trend",
+                    "as_of_date": "2026-08-14",
+                    "seed": 7,
+                    "repeat_group_id": "batch:trend:formal",
+                    "repeat_index": 1,
+                    "repeat_total": 2,
+                    "candidate_snapshot_path": "runtime_data/candidate_history/2026-08-14.json",
+                    "candidate_snapshot_as_of_date": "2026-08-14",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    prior = build_relative_cross_seed_prior(
+        result={
+            "run_id": "prior-run",
+            "artifact_id": "prior-artifact",
+            "trader_type": "trend",
+            "manifest_path": str(manifest_path),
+            "promotion_decision": {
+                "incumbent_artifact_id": "incumbent-artifact",
+                "policy_raw_compare": {"status": "ready", "winner": "challenger"},
+            },
+        },
+        manifest=json.loads(manifest_path.read_text(encoding="utf-8")),
+    )
+
+    identity = _require_object(prior["identity"])
+    assert identity["repeat_total"] == 2
+
+
+def test_repeat_summary_counts_only_registry_committed_promotion() -> None:
+    summary = summarize_training_repeat_results(
+        repeat_plan=[{"repeat_index": 2}],
+        repeat_results=[
+            {
+                "repeat_index": 2,
+                "result": {
+                    "success": True,
+                    "registry_write_applied": False,
+                    "promotion_decision": {"decision": "promote"},
+                },
+            }
+        ],
+    )
+
+    assert summary["successful_runs"] == 1
+    assert summary["promoted_runs"] == 0
 
 
 def test_diagnostic_formal_repeat_plan_never_enables_registry_write() -> None:
@@ -474,6 +533,8 @@ def test_resolve_canonical_repeat_result_rehydrates_best_repeat_from_manifest(tm
                     "evidence_gate": {"passed": True},
                 },
                 "metadata": {
+                    "registry_write_applied": False,
+                    "registry_write_skip_reason": "policy_raw_challenger_not_winner",
                     "compare_summary": {
                         "quality_gate_passed": True,
                         "evidence_gate_passed": True,
@@ -513,3 +574,5 @@ def test_resolve_canonical_repeat_result_rehydrates_best_repeat_from_manifest(tm
     assert out["artifact_id"] == "artifact_best"
     assert _require_object(out["promotion_decision"])["decision"] == "promote"
     assert _require_object(out["evidence_gate"])["passed"] is True
+    assert out["registry_write_applied"] is False
+    assert out["registry_write_skip_reason"] == "policy_raw_challenger_not_winner"

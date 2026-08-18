@@ -964,6 +964,11 @@ def test_seat_portfolio_env_default_episode_start_remains_zero() -> None:
         assert info["episode_start_policy"] == "fixed_zero_v1"
         assert info["episode_start_step"] == 0
 
+    diagnostics = env.get_episode_start_sampling_diagnostics()
+    assert diagnostics["episode_count"] == 3
+    assert diagnostics["start_steps"] == [0, 0, 0]
+    assert diagnostics["unique_start_steps"] == [0]
+
 
 def test_tradability_market_snapshot_reuses_frame_without_stale_values() -> None:
     import numpy as np

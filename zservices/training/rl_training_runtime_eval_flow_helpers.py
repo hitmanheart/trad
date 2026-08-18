@@ -218,6 +218,19 @@ class PostTrainingEvalFlowResult(TypedDict):
     completed_manifest_metrics: JsonDict
 
 
+class PostArtifactPolicyRawResult(TypedDict):
+    executed: bool
+    optimization_context: JsonDict
+    quality_gate_payload: JsonDict
+    evidence_gate: JsonDict
+    challenger_compare_summary: JsonDict
+    challenger_compare_score: float
+    compare_incumbent_candidate: JsonDict | None
+    promotion_decision: JsonDict
+    bootstrap_incumbent_decision: JsonDict
+    final_artifact_metadata: JsonDict
+
+
 def _dict_value(payload: Mapping[str, object], key: str) -> JsonDict:
     value = payload.get(key)
     return dict(value) if isinstance(value, dict) else {}
@@ -268,6 +281,7 @@ def _build_relative_cross_seed_context(
             "seed": int(seed),
             "repeat_group_id": str(meta.get("repeat_group_id") or ""),
             "repeat_index": int(_int_or_default(meta.get("repeat_index"), 0)),
+            "repeat_total": int(_int_or_default(meta.get("repeat_total"), 0)),
             "candidate_snapshot_path": str(meta.get("candidate_snapshot_path") or ""),
             "candidate_snapshot_as_of_date": str(meta.get("candidate_snapshot_as_of_date") or ""),
             "incumbent_artifact_id": str((incumbent_candidate or {}).get("artifact_id") or ""),
@@ -2772,6 +2786,191 @@ def _evaluate_policy_raw_promotion_decision(
     }
 
 
+def finalize_policy_raw_compare_after_artifact_ready(
+    *,
+    runtime_context: Mapping[str, object],
+) -> PostArtifactPolicyRawResult:
+    """Execute the existing sidecar after strict candidate serving is ready."""
+    meta = _runtime_mapping(runtime_context, "meta")
+    run_dir = _runtime_path(runtime_context, "run_dir")
+    artifact_id = str(runtime_context.get("artifact_id") or "")
+    trader_type = str(runtime_context.get("tt") or "")
+    as_of_date = str(runtime_context.get("as_of_date") or "")
+    seed = _runtime_int(runtime_context, "seed")
+    challenger_compare_summary = _runtime_mapping(runtime_context, "challenger_compare_summary")
+    policy_raw_compare = _dict_value(challenger_compare_summary, "policy_raw_compare")
+    optimization_context = _runtime_mapping(runtime_context, "optimization_context")
+    quality_gate_payload = _runtime_mapping(runtime_context, "quality_gate_payload")
+    evidence_gate = _runtime_mapping(runtime_context, "evidence_gate")
+    compare_incumbent_candidate = _runtime_optional_mapping(
+        runtime_context,
+        "compare_incumbent_candidate",
+    )
+    promotion_decision = _runtime_mapping(runtime_context, "promotion_decision")
+    bootstrap_incumbent_decision = _runtime_mapping(
+        runtime_context,
+        "bootstrap_incumbent_decision",
+    )
+    final_artifact_metadata = _runtime_mapping(runtime_context, "final_artifact_metadata")
+    request_path = _resolve_existing_path(str(policy_raw_compare.get("request_path") or ""))
+    if not isinstance(request_path, Path):
+        return {
+            "executed": False,
+            "optimization_context": optimization_context,
+            "quality_gate_payload": quality_gate_payload,
+            "evidence_gate": evidence_gate,
+            "challenger_compare_summary": challenger_compare_summary,
+            "challenger_compare_score": _runtime_float(runtime_context, "challenger_compare_score"),
+            "compare_incumbent_candidate": compare_incumbent_candidate,
+            "promotion_decision": promotion_decision,
+            "bootstrap_incumbent_decision": bootstrap_incumbent_decision,
+            "final_artifact_metadata": final_artifact_metadata,
+        }
+
+    executed_compare = _execute_policy_raw_compare_sidecar(
+        runtime_dir=run_dir.parent.parent if len(run_dir.parents) >= 2 else Path("runtime_data"),
+        request_path=request_path,
+        trader_type=trader_type,
+        artifact_id=artifact_id,
+    )
+    policy_raw_compare = dict(executed_compare)
+    if str(executed_compare.get("status") or "") == "ready":
+        paired_incumbent = executed_compare.get("incumbent_compare_candidate")
+        if isinstance(paired_incumbent, dict):
+            compare_incumbent_candidate = dict(paired_incumbent)
+        compare_summary = executed_compare.get("compare_summary")
+        if isinstance(compare_summary, dict):
+            challenger_compare_summary = dict(compare_summary)
+        if isinstance(compare_incumbent_candidate, dict):
+            optimization_context["compare_baseline_as_of_date"] = str(
+                executed_compare.get("compare_window_end") or as_of_date
+            )
+            optimization_context["compare_baseline_source"] = "paired_policy_raw_fair25d"
+            optimization_context["compare_baseline_artifact_id"] = str(
+                compare_incumbent_candidate.get("artifact_id") or ""
+            )
+            optimization_context["compare_baseline_manifest_path"] = str(
+                compare_incumbent_candidate.get("manifest_path") or ""
+            )
+            optimization_context["optimization_summary_line"] = _build_optimization_summary_line(
+                lane=str(optimization_context.get("optimization_lane") or "baseline"),
+                pack_id=str(optimization_context.get("optimization_pack_id") or ""),
+                compare_baseline_run_id=(
+                    str(optimization_context.get("compare_baseline_run_id") or "") or None
+                ),
+                compare_baseline_artifact_id=(
+                    str(optimization_context.get("compare_baseline_artifact_id") or "") or None
+                ),
+            )
+
+    promotion_decision = _evaluate_policy_raw_promotion_decision(
+        challenger_artifact_id=artifact_id,
+        policy_raw_compare=policy_raw_compare,
+        relative_cross_seed_context=_build_relative_cross_seed_context(
+            meta=meta,
+            trader_type=trader_type,
+            as_of_date=as_of_date,
+            seed=seed,
+            incumbent_candidate=compare_incumbent_candidate,
+        ),
+    )
+    promotion_decision = _apply_observation_schema_lifecycle_promotion_guard(
+        promotion_decision=promotion_decision,
+        observation_schema_lifecycle=str(meta.get("observation_schema_lifecycle") or ""),
+    )
+    challenger_compare_summary["policy_raw_compare"] = dict(policy_raw_compare)
+    alignment_review = _dict_value(challenger_compare_summary, "evaluation_alignment_review")
+    alignment_review.update(
+        {
+            "policy_raw_compare_status": str(policy_raw_compare.get("status") or ""),
+            "policy_raw_compare_reason": str(policy_raw_compare.get("reason") or ""),
+            "policy_raw_compare_request_path": str(policy_raw_compare.get("request_path") or ""),
+            "policy_raw_compare_runtime_channel": str(policy_raw_compare.get("runtime_channel") or ""),
+        }
+    )
+    challenger_compare_summary["evaluation_alignment_review"] = alignment_review
+    challenger_compare_score = _compute_compare_score(
+        challenger_compare_summary,
+        _runtime_mapping(runtime_context, "compare_cfg"),
+    )
+    promotion_decision["compare_window"] = _build_promotion_compare_window_payload(
+        as_of_date=as_of_date,
+        window_days=_runtime_int(runtime_context, "window"),
+        selection_mode=str(runtime_context.get("selection_mode") or ""),
+        curriculum_plan=_runtime_mapping(runtime_context, "curriculum_plan"),
+    )
+    evaluate_bootstrap = cast(
+        Callable[..., JsonDict],
+        runtime_context["_evaluate_bootstrap_incumbent_decision"],
+    )
+    bootstrap_incumbent_decision = evaluate_bootstrap(
+        incumbent_candidate=_runtime_optional_mapping(runtime_context, "incumbent_candidate"),
+        incumbent_source=str(runtime_context.get("incumbent_source") or ""),
+        promotion_decision=promotion_decision,
+        challenger_summary=challenger_compare_summary,
+        evidence_gate=evidence_gate,
+        training_mode=str(runtime_context.get("training_mode") or ""),
+        meta=meta,
+    )
+    bootstrap_incumbent_decision["challenger_artifact_id"] = artifact_id
+    promotion_eligible = bool(promotion_decision.get("promoted"))
+    authority = str(promotion_decision.get("promotion_authority") or "paired_policy_raw_fair25d")
+    quality_gate_payload.update(
+        {
+            "passed": promotion_eligible,
+            "authority": authority,
+            "promotion_eligible": promotion_eligible,
+        }
+    )
+    evidence_gate.update(
+        {
+            "passed": promotion_eligible,
+            "authority": authority,
+            "promotion_eligible": promotion_eligible,
+        }
+    )
+    final_artifact_metadata.update(
+        {
+            "metadata_state": "final",
+            "optimization_context": dict(optimization_context),
+            "compare_baseline_artifact_id": str(
+                optimization_context.get("compare_baseline_artifact_id") or ""
+            ),
+            "compare_baseline_manifest_path": str(
+                optimization_context.get("compare_baseline_manifest_path") or ""
+            ),
+            "compare_baseline_as_of_date": str(
+                optimization_context.get("compare_baseline_as_of_date") or ""
+            ),
+            "compare_baseline_source": str(
+                optimization_context.get("compare_baseline_source") or "none"
+            ),
+            "optimization_summary_line": str(
+                optimization_context.get("optimization_summary_line") or ""
+            ),
+            "compare_summary": dict(challenger_compare_summary),
+            "compare_score": float(challenger_compare_score),
+            "policy_raw_compare": dict(policy_raw_compare),
+            "evaluation_alignment_review": dict(alignment_review),
+            "promotion_decision": dict(promotion_decision),
+            "quality_gate": dict(quality_gate_payload),
+            "evidence_gate": dict(evidence_gate),
+        }
+    )
+    return {
+        "executed": True,
+        "optimization_context": optimization_context,
+        "quality_gate_payload": quality_gate_payload,
+        "evidence_gate": evidence_gate,
+        "challenger_compare_summary": challenger_compare_summary,
+        "challenger_compare_score": float(challenger_compare_score),
+        "compare_incumbent_candidate": compare_incumbent_candidate,
+        "promotion_decision": promotion_decision,
+        "bootstrap_incumbent_decision": bootstrap_incumbent_decision,
+        "final_artifact_metadata": final_artifact_metadata,
+    }
+
+
 def run_eval_once(
     *,
     seed0: int,
@@ -3490,60 +3689,6 @@ def run_post_training_eval_flow(
                 incumbent_candidate=effective_compare_incumbent_candidate,
             ),
         )
-        sidecar_request_path = _resolve_existing_path(str(policy_raw_compare_sidecar.get("request_path") or ""))
-        if isinstance(sidecar_request_path, Path):
-            executed_policy_raw_compare = _execute_policy_raw_compare_sidecar(
-                runtime_dir=run_dir.parent.parent if len(run_dir.parents) >= 2 else Path("runtime_data"),
-                request_path=sidecar_request_path,
-                trader_type=str(tt),
-                artifact_id=str(artifact_id),
-            )
-            policy_raw_compare_sidecar = dict(executed_policy_raw_compare)
-            if str(executed_policy_raw_compare.get("status") or "") == "ready":
-                paired_incumbent_raw = executed_policy_raw_compare.get("incumbent_compare_candidate")
-                current_fair_incumbent_candidate = dict(paired_incumbent_raw) if isinstance(paired_incumbent_raw, dict) else None
-                compare_summary_raw = executed_policy_raw_compare.get("compare_summary")
-                challenger_compare_summary = dict(compare_summary_raw if isinstance(compare_summary_raw, dict) else challenger_compare_summary)
-                effective_compare_incumbent_candidate = dict(current_fair_incumbent_candidate) if isinstance(current_fair_incumbent_candidate, dict) else effective_compare_incumbent_candidate
-                if isinstance(effective_compare_incumbent_candidate, dict):
-                    optimization_context = dict(optimization_context or {})
-                    optimization_context["compare_baseline_as_of_date"] = str(executed_policy_raw_compare.get("compare_window_end") or as_of_date)
-                    optimization_context["compare_baseline_source"] = "paired_policy_raw_fair25d"
-                    optimization_context["compare_baseline_artifact_id"] = str(effective_compare_incumbent_candidate.get("artifact_id") or "")
-                    optimization_context["compare_baseline_manifest_path"] = str(effective_compare_incumbent_candidate.get("manifest_path") or "")
-                    optimization_context["optimization_summary_line"] = _build_optimization_summary_line(
-                        lane=str(optimization_context.get("optimization_lane") or "baseline"),
-                        pack_id=str(optimization_context.get("optimization_pack_id") or ""),
-                        compare_baseline_run_id=(str(optimization_context.get("compare_baseline_run_id") or "") or None),
-                        compare_baseline_artifact_id=(str(optimization_context.get("compare_baseline_artifact_id") or "") or None),
-                    )
-                promotion_decision = _evaluate_policy_raw_promotion_decision(
-                    challenger_artifact_id=str(artifact_id),
-                    policy_raw_compare=dict(executed_policy_raw_compare),
-                    relative_cross_seed_context=_build_relative_cross_seed_context(
-                        meta=meta,
-                        trader_type=str(tt),
-                        as_of_date=str(as_of_date),
-                        seed=int(seed),
-                        incumbent_candidate=effective_compare_incumbent_candidate,
-                    ),
-                )
-                promotion_decision = _apply_observation_schema_lifecycle_promotion_guard(
-                    promotion_decision=dict(promotion_decision),
-                    observation_schema_lifecycle=str(meta.get("observation_schema_lifecycle") or ""),
-                )
-            else:
-                promotion_decision = _evaluate_policy_raw_promotion_decision(
-                    challenger_artifact_id=str(artifact_id),
-                    policy_raw_compare=dict(executed_policy_raw_compare),
-                    relative_cross_seed_context=_build_relative_cross_seed_context(
-                        meta=meta,
-                        trader_type=str(tt),
-                        as_of_date=str(as_of_date),
-                        seed=int(seed),
-                        incumbent_candidate=effective_compare_incumbent_candidate,
-                    ),
-                )
     challenger_compare_summary["policy_raw_compare"] = dict(policy_raw_compare_sidecar)
     raw_evaluation_alignment_review = challenger_compare_summary.get("evaluation_alignment_review")
     evaluation_alignment_review = dict(raw_evaluation_alignment_review) if isinstance(raw_evaluation_alignment_review, dict) else {}

@@ -63,6 +63,7 @@ from zservices.training.rl_training_runtime_metadata import (
 from zservices.training.rl_training_runtime_training_flow_helpers import (
     _apply_research_continuous_action_mean_initialization,
     _build_training_env_kwargs_by_stage,
+    _collect_episode_start_sampling_diagnostics,
 )
 from zservices.training.rl_training_runtime import _build_formal_candidate_snapshot_alignment
 from zservices.training.rl_training_runtime_data import (
@@ -1274,6 +1275,46 @@ def test_rl_training_runtime_persists_step_cyclic_permutation_identity(tmp_path:
     assert meta["active_symbol_permutation_policy_requested"] == "step_cyclic_v1"
     assert meta["active_symbol_permutation_policy_effective"] == "step_cyclic_v1"
     assert signature["active_symbol_permutation_policy"] == "step_cyclic_v1"
+    sampling = dict(meta.get("episode_start_sampling") or {})
+    stage1_envs = list(dict(sampling.get("stage1") or {}).get("envs") or [])
+    stage2_envs = list(dict(sampling.get("stage2") or {}).get("envs") or [])
+    assert sampling["status"] == "observed"
+    assert sampling["scope"] == "training_environments_only"
+    assert sampling["stage1_policy"] == "fixed_zero_v1"
+    assert sampling["stage2_policy"] == "fixed_zero_v1"
+    assert "registry_write_allowed" not in sampling
+    assert stage1_envs and stage2_envs
+    assert all(row["policy"] == "fixed_zero_v1" for row in stage1_envs + stage2_envs)
+    assert all("start_steps" not in row for row in stage1_envs + stage2_envs)
+    assert all(
+        row["unique_start_steps"] == ([0] if row["episode_count"] else [])
+        for row in stage1_envs + stage2_envs
+    )
+
+
+def test_episode_start_sampling_persistence_omits_unbounded_episode_details() -> None:
+    class _DiagnosticEnv:
+        def get_episode_start_sampling_diagnostics(self) -> dict[str, object]:
+            return {
+                "policy": "fixed_zero_v1",
+                "episode_count": 10_000,
+                "episode_max_steps": 35,
+                "start_steps": [0] * 10_000,
+                "unique_start_steps": [0],
+            }
+
+    sampling = _collect_episode_start_sampling_diagnostics(_DiagnosticEnv())
+    rows = list(sampling["envs"])
+
+    assert sampling["env_count"] == 1
+    assert rows == [
+        {
+            "policy": "fixed_zero_v1",
+            "episode_count": 10_000,
+            "episode_max_steps": 35,
+            "unique_start_steps": [0],
+        }
+    ]
 
 
 def test_rl_training_runtime_applies_seeded_random_start_to_stage1_only(
@@ -1803,9 +1844,11 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
         "history_path",
         "metrics",
         "evidence_gate",
-        "promotion_decision",
-        "bootstrap_incumbent_decision",
-    }
+            "promotion_decision",
+            "bootstrap_incumbent_decision",
+            "registry_write_applied",
+            "registry_write_skip_reason",
+        }
     assert res["manifest_path"] == manifest_path.as_posix()
     assert res["history_path"] == history_path.as_posix()
     _assert_learning_fields_shadow_contract(shadow_path=shadow_path, manifest=manifest)
@@ -3138,6 +3181,89 @@ def test_rl_training_runtime_finalizes_artifact_after_completed_manifest_before_
         ("artifact_metadata_update", "completed"),
         ("registry_publish", "completed"),
     ]
+
+
+def test_rl_training_runtime_executes_policy_raw_after_completed_final_before_registry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    symbols = ["000001.SZ", "000002.SZ"]
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        symbols=symbols,
+        candidate_symbols_by_trader={"trend": symbols},
+    )
+    request_path = tmp_path / "policy_raw_compare_request.json"
+    request_path.write_text("{}\n", encoding="utf-8")
+    events: list[str] = []
+    metadata_states: list[str] = []
+    manifest_paths: list[Path] = []
+
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_eval_flow_helpers._build_policy_raw_compare_sidecar_contract",
+        lambda **_kwargs: {
+            "status": "planned",
+            "reason": "request_contract_ready",
+            "request_path": str(request_path),
+            "facts_only": True,
+        },
+    )
+
+    def _capture_update(self: object, *, artifact_id: str, metadata: object) -> None:
+        del self, artifact_id
+        state = str(dict(metadata or {}).get("metadata_state") or "")
+        metadata_states.append(state)
+        manifest_paths.append(Path(str(dict(metadata or {}).get("manifest_path") or "")))
+        events.append(f"artifact:{state}")
+
+    def _capture_sidecar(**kwargs: object) -> dict[str, object]:
+        del kwargs
+        assert manifest_paths
+        manifest_path = manifest_paths[-1]
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        assert manifest["status"] == "completed"
+        assert metadata_states[-1] == "final"
+        assert "registry" not in events
+        events.append("sidecar")
+        return {
+            "status": "error",
+            "reason": "forced_policy_raw_execution_failure",
+            "request_path": str(request_path),
+            "facts_only": True,
+        }
+
+    def _capture_publish(**_kwargs: object) -> tuple[dict[str, object], None]:
+        events.append("registry")
+        return {"allowed": False, "reason": "registry_write_disabled"}, None
+
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime.ModelArtifactStore.update_metadata",
+        _capture_update,
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_eval_flow_helpers._execute_policy_raw_compare_sidecar",
+        _capture_sidecar,
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._registry_publish_completed_incumbent_and_serving_snapshots",
+        _capture_publish,
+    )
+
+    result = _run_training_runtime_job(
+        trader_type="trend",
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=731,
+        extra_metadata={"registry_write_enabled": False},
+    )
+
+    assert result.get("success") is True
+    assert events == ["artifact:final", "sidecar", "artifact:final", "registry"]
+    manifest = json.loads(Path(str(result["manifest_path"])).read_text(encoding="utf-8"))
+    policy_raw = _dict_payload(_dict_payload(manifest["metadata"])["policy_raw_compare"])
+    assert policy_raw["status"] == "error"
+    assert policy_raw["reason"] == "forced_policy_raw_execution_failure"
 
 
 def test_rl_training_runtime_final_metadata_failure_never_reaches_registry_publish(
@@ -4565,6 +4691,9 @@ def test_rl_training_runtime_can_reuse_selection_artifact_for_pure_seed_compare(
     assert str(meta_b.get("selection_reuse_run_id") or "") == run_id_a
     assert bool(meta_b.get("selection_reuse_required")) is True
     assert "选股池=复用" in str(meta_b.get("selection_reuse_summary_line") or "")
+    assert str(meta_b.get("selection_reuse_summary_line") or "").endswith(
+        f"run_id={run_id_a}"
+    )
     assert str(meta_b.get("compare_baseline_run_id") or "") == run_id_a
     assert str(meta_b.get("compare_baseline_source") or "") == "selection_reuse_control"
     assert str(meta_b.get("compare_baseline_manifest_path") or "").endswith(f"runtime_data/training_runs/{run_id_a}/manifest.json")
@@ -4573,6 +4702,66 @@ def test_rl_training_runtime_can_reuse_selection_artifact_for_pure_seed_compare(
     assert bool(optimization_context_b.get("selection_reuse_required")) is True
     assert str(optimization_context_b.get("compare_baseline_manifest_path") or "").endswith(f"runtime_data/training_runs/{run_id_a}/manifest.json")
     assert str(optimization_context_b.get("compare_baseline_as_of_date") or "") == "2026-04-18"
+
+
+def test_rl_training_runtime_applies_all_stage_holdout_to_training_and_artifacts(
+    tmp_path: Path,
+) -> None:
+    symbols = [f"0000{index:02d}.SZ" for index in range(1, 11)]
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        symbols=symbols,
+        candidate_symbols_by_trader={"trend": symbols},
+    )
+
+    result = run_scheduled_trader_rl_training_job(
+        trader_type="trend",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata=_build_training_runtime_metadata(
+            runtime_dir=runtime_dir,
+            data_root=data_root,
+            universe_symbols=symbols,
+            stage1_timesteps=64,
+            stage2_timesteps=32,
+            eval_episodes=2,
+            seed=123,
+            extra_metadata={
+                "training_symbol_holdout_scope": "all_training_stages_v1",
+                "active_symbol_permutation_policy": "episode_static_v1",
+                "disable_incumbent_continue": True,
+                "registry_write_enabled": False,
+                "max_broad_symbols": len(symbols),
+                "max_fine_symbols": len(symbols),
+            },
+        ),
+    )
+
+    assert result.get("success") is True
+    manifest = json.loads(Path(str(result["manifest_path"])).read_text(encoding="utf-8"))
+    selection = _dict_payload(manifest["selection"])
+    metadata = _dict_payload(manifest["metadata"])
+    diagnostics = _dict_payload(metadata["training_symbol_holdout"])
+    signature = _dict_payload(metadata["model_compatibility_signature"])
+    selection_artifact_path = Path(str(metadata["selection_artifact_path"]))
+    selection_artifact = json.loads(selection_artifact_path.read_text(encoding="utf-8"))
+
+    holdout_symbols = set(selection_artifact["holdout_symbols"])
+    broad_train_symbols = set(selection_artifact["broad_train_symbols"])
+    fine_symbols = set(selection_artifact["fine_symbols"])
+    assert holdout_symbols
+    assert holdout_symbols.isdisjoint(broad_train_symbols)
+    assert holdout_symbols.isdisjoint(fine_symbols)
+    assert selection["holdout_count"] == len(holdout_symbols)
+    assert selection["broad_train_count"] == len(broad_train_symbols)
+    assert selection["fine_symbol_count"] == len(fine_symbols)
+    assert selection["training_symbol_holdout_scope"] == "all_training_stages_v1"
+    assert diagnostics["scope"] == "all_training_stages_v1"
+    assert diagnostics["holdout_fine_overlap_after"] == 0
+    assert diagnostics["excluded_from_fine_count"] == len(holdout_symbols)
+    assert selection_artifact["training_symbol_holdout_scope"] == "all_training_stages_v1"
+    assert set(selection_artifact["fine_symbols"]) == fine_symbols
+    assert signature["training_symbol_holdout_scope"] == "all_training_stages_v1"
 
 
 def test_rl_training_runtime_prefers_explicit_compare_baseline_candidate_over_registry_incumbent_for_compare(

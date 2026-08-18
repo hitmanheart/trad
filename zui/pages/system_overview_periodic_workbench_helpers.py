@@ -612,7 +612,7 @@ def build_periodic_workbench_rows(
         challenger_compare = _as_dict(promotion.get("challenger_compare_summary"))
         if challenger_compare.get("quality_gate_passed") is True:
             manual_training_quality.append(str(trader))
-        if promotion.get("promoted") is True:
+        if result.get("registry_write_applied") is True:
             manual_training_promoted.append(str(trader))
     manual_training_quality = sorted(manual_training_quality)
     manual_training_promoted = sorted(manual_training_promoted)
@@ -625,10 +625,6 @@ def build_periodic_workbench_rows(
             str(x)
             for x in _as_list(manual_training_acceptance.get("quality_gate_passed_traders"))
             if str(x).strip()
-        )
-    if not manual_training_promoted:
-        manual_training_promoted = sorted(
-            str(x) for x in _as_list(manual_training_acceptance.get("promoted_traders")) if str(x).strip()
         )
     manual_training_turnover_ratio = format_metric_float(
         manual_training_acceptance.get("turnover_cost_ratio_mean")

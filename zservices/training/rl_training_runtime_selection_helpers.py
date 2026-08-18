@@ -39,6 +39,103 @@ class SelectionAndBroadLoadResult(TypedDict):
     pool_filters: JsonDict
 
 
+class TrainingSymbolHoldoutResult(TypedDict):
+    fine_symbols: list[str]
+    fine_map: dict[str, pd.DataFrame]
+    diagnostics: JsonDict
+
+
+TRAINING_SYMBOL_HOLDOUT_SCOPE_STAGE1_ONLY = "stage1_only_v1"
+TRAINING_SYMBOL_HOLDOUT_SCOPE_ALL_STAGES = "all_training_stages_v1"
+
+
+def resolve_training_symbol_holdout_scope(
+    *,
+    meta: Mapping[str, object],
+    active_symbol_permutation_policy: str,
+) -> str:
+    scope = str(
+        meta.get("training_symbol_holdout_scope")
+        or TRAINING_SYMBOL_HOLDOUT_SCOPE_STAGE1_ONLY
+    ).strip().lower()
+    if scope not in {
+        TRAINING_SYMBOL_HOLDOUT_SCOPE_STAGE1_ONLY,
+        TRAINING_SYMBOL_HOLDOUT_SCOPE_ALL_STAGES,
+    }:
+        raise ValueError(f"unsupported_training_symbol_holdout_scope:{scope}")
+    if scope == TRAINING_SYMBOL_HOLDOUT_SCOPE_ALL_STAGES:
+        if str(active_symbol_permutation_policy) != "episode_static_v1":
+            raise ValueError(
+                "all_training_stages_holdout_requires_episode_static_symbols"
+            )
+        if not bool(meta.get("disable_incumbent_continue", False)):
+            raise ValueError(
+                "all_training_stages_holdout_requires_scratch_training"
+            )
+    return scope
+
+
+def apply_training_symbol_holdout_scope(
+    *,
+    scope: str,
+    holdout_symbols: Sequence[str],
+    fine_symbols: Sequence[str],
+    fine_map: Mapping[str, pd.DataFrame],
+    minimum_fine_symbol_count: int,
+) -> TrainingSymbolHoldoutResult:
+    normalized_holdout = [
+        str(symbol).strip()
+        for symbol in holdout_symbols
+        if str(symbol).strip()
+    ]
+    normalized_fine = [
+        str(symbol).strip()
+        for symbol in fine_symbols
+        if str(symbol).strip()
+    ]
+    holdout_set = set(normalized_holdout)
+    overlap_before = [symbol for symbol in normalized_fine if symbol in holdout_set]
+    if str(scope) == TRAINING_SYMBOL_HOLDOUT_SCOPE_ALL_STAGES:
+        effective_fine = [symbol for symbol in normalized_fine if symbol not in holdout_set]
+    else:
+        effective_fine = list(normalized_fine)
+    effective_map = {
+        symbol: fine_map[symbol]
+        for symbol in effective_fine
+        if symbol in fine_map
+    }
+    overlap_after = [symbol for symbol in effective_fine if symbol in holdout_set]
+    minimum_count = max(1, int(minimum_fine_symbol_count))
+    if (
+        str(scope) == TRAINING_SYMBOL_HOLDOUT_SCOPE_ALL_STAGES
+        and len(effective_map) < minimum_count
+    ):
+        raise RuntimeError(
+            "all_training_stages_holdout_fine_symbols_insufficient:"
+            f"effective={len(effective_map)}:required={minimum_count}"
+        )
+    if (
+        str(scope) == TRAINING_SYMBOL_HOLDOUT_SCOPE_ALL_STAGES
+        and overlap_after
+    ):
+        raise RuntimeError("all_training_stages_holdout_overlap_remaining")
+    return {
+        "fine_symbols": list(effective_fine),
+        "fine_map": dict(effective_map),
+        "diagnostics": {
+            "scope": str(scope),
+            "holdout_symbol_count": int(len(normalized_holdout)),
+            "fine_symbol_count_before": int(len(normalized_fine)),
+            "fine_symbol_count_after": int(len(effective_fine)),
+            "holdout_fine_overlap_before": int(len(overlap_before)),
+            "holdout_fine_overlap_after": int(len(overlap_after)),
+            "excluded_from_fine_count": int(len(normalized_fine) - len(effective_fine)),
+            "minimum_fine_symbol_count": int(minimum_count),
+            "facts_only": True,
+        },
+    }
+
+
 
 
 def _list_value(value: object) -> list[object]:
@@ -107,6 +204,19 @@ def resolve_selection_and_broad_load(
         if not isinstance(raw_selection_artifact, Mapping):
             raise RuntimeError("selection_artifact_invalid")
         selection_artifact_obj = _json_dict(raw_selection_artifact)
+        requested_holdout_scope = str(
+            meta.get("training_symbol_holdout_scope")
+            or TRAINING_SYMBOL_HOLDOUT_SCOPE_STAGE1_ONLY
+        ).strip().lower()
+        artifact_holdout_scope = str(
+            selection_artifact_obj.get("training_symbol_holdout_scope")
+            or TRAINING_SYMBOL_HOLDOUT_SCOPE_STAGE1_ONLY
+        ).strip().lower()
+        if artifact_holdout_scope != requested_holdout_scope:
+            raise RuntimeError(
+                "selection_artifact_training_symbol_holdout_scope_mismatch:"
+                f"requested={requested_holdout_scope}:artifact={artifact_holdout_scope}"
+            )
         art_tt = str(selection_artifact_obj.get("trader_type") or "").strip().lower()
         if art_tt and art_tt != str(trader_type):
             raise RuntimeError("selection_artifact_trader_type_mismatch")

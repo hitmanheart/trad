@@ -848,6 +848,10 @@ def test_build_periodic_workbench_rows_includes_manual_compat_progress(monkeypat
                 "promoted_traders": ["stable"],
                 "turnover_cost_ratio_mean": 0.00091,
             },
+            "results_by_trader_type": {
+                "stable": {"status": "done", "result": {"registry_write_applied": True}},
+                "trend": {"status": "done", "result": {"registry_write_applied": False}},
+            },
         },
     )
     monkeypatch.setattr(

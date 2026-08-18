@@ -141,3 +141,34 @@ def test_generate_rl_plateau_diagnostics(tmp_path: Path, monkeypatch: pytest.Mon
     latest_batches = _dict_value(out, "latest_batches")
     formal_or_smoke_last = _dict_value(latest_batches, "formal_or_smoke_last")
     assert formal_or_smoke_last.get("batch_id") == "batch_demo"
+
+
+def test_extract_compare_metrics_prefers_actual_registry_commit_and_keeps_legacy_fallback() -> None:
+    import tools.diagnostics.build_rl_plateau_diagnostics as mod
+
+    not_committed = mod._extract_compare_metrics(
+        entry={},
+        meta={
+            "registry_write_applied": False,
+            "registry_write_skip_reason": "registry_write_disabled",
+            "promotion_decision": {"promoted": True, "reason": "policy_raw_challenger_wins"},
+        },
+    )
+    committed = mod._extract_compare_metrics(
+        entry={},
+        meta={
+            "registry_write_applied": True,
+            "promotion_decision": {"promoted": False, "reason": "post_commit_observability"},
+        },
+    )
+    legacy = mod._extract_compare_metrics(
+        entry={},
+        meta={"promotion_decision": {"promoted": True, "reason": "legacy_promotion"}},
+    )
+
+    assert not_committed["promoted"] is False
+    assert not_committed["promotion_reason"] == "registry_write_disabled"
+    assert committed["promoted"] is True
+    assert committed["promotion_reason"] == "post_commit_observability"
+    assert legacy["promoted"] is True
+    assert legacy["promotion_reason"] == "legacy_promotion"

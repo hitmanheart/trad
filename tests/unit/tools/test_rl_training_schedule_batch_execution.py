@@ -344,6 +344,108 @@ def test_relative_cross_seed_prior_recovers_legacy_candidate_snapshot_date_from_
     assert identity["candidate_snapshot_as_of_date"] == "2026-07-16"
 
 
+def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(tmp_path: Path, monkeypatch) -> None:
+    from tools import rl_training_schedule_batch_helpers as helpers
+
+    monkeypatch.chdir(tmp_path)
+    run_id = "rl_trend_seed1"
+    run_dir = tmp_path / "runtime_data" / "training_runs" / run_id
+    compare_dir = run_dir / "policy_raw_compare" / "recheck_20260817"
+    compare_dir.mkdir(parents=True)
+    frozen_path = tmp_path / "runtime_data" / "tmp" / "frozen.json"
+    frozen_path.parent.mkdir(parents=True, exist_ok=True)
+    incumbent = {
+        "artifact_id": "trend-incumbent",
+        "manifest_path": "/app/runtime_data/training_runs/trend_incumbent/manifest.json",
+    }
+    registry = {"incumbents": {"trend": incumbent}}
+    frozen_path.write_text(json.dumps(registry), encoding="utf-8")
+    current_path = tmp_path / "runtime_data" / "trader_rl_incumbent_registry.json"
+    current_path.write_text(json.dumps(registry), encoding="utf-8")
+    selection_path = run_dir / "selection_symbols.json"
+    selection_path.write_text(
+        json.dumps(
+            {
+                "run_id": run_id,
+                "trader_type": "trend",
+                "as_of_date": "2026-08-14",
+                "training_symbol_holdout_scope": "all_training_stages_v1",
+            }
+        ),
+        encoding="utf-8",
+    )
+    request = {
+        "run_id": run_id,
+        "trader_type": "trend",
+        "artifact_id": "trend-seed1",
+        "as_of_date": "2026-08-14",
+    }
+    request_path = compare_dir / "policy_raw_compare_request.json"
+    request_path.write_text(json.dumps(request), encoding="utf-8")
+    result = {
+        "status": "ready",
+        "winner": "challenger",
+        "request_path": str(request_path.as_posix()),
+        "request_sha256": helpers._json_sha256(request),
+        "challenger_artifact_id": "trend-seed1",
+        "incumbent_artifact_id": "trend-incumbent",
+        "compare_window_start": "2026-07-13",
+        "compare_window_end": "2026-08-14",
+        "account_seed_content_digest": "account-seed-v1",
+        "selector_snapshot_content_digest": "selector-snapshot-v1",
+        "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+        "rolling_research_account_evidence": {
+            "status": "ok",
+            "semantics_version": "account_epoch_events_continuous_t1_v1",
+            "effective_execution_day_count": 25,
+            "continuity_contract_digest": "continuity-v1",
+        },
+    }
+    result_path = compare_dir / "policy_raw_compare_result.json"
+    result_path.write_text(json.dumps(result), encoding="utf-8")
+    metadata = {
+        "schedule_mode": "formal",
+        "repeat_group_id": "old-batch:trend:formal",
+        "repeat_index": 1,
+        "repeat_total": 2,
+        "seed": 42,
+        "registry_write_applied": False,
+        "frozen_incumbent_registry_path": frozen_path.as_posix(),
+        "frozen_incumbent_registry_batch_id": "old-batch",
+        "selection_artifact_path": selection_path.as_posix(),
+        "training_symbol_holdout_scope": "all_training_stages_v1",
+        "promotion_decision": {"incumbent_artifact_id": "trend-incumbent"},
+    }
+    (run_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "run_id": run_id,
+                "status": "completed",
+                "trader_type": "trend",
+                "as_of_date": "2026-08-14",
+                "metadata": metadata,
+                "selection": {},
+                "metrics": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    out = helpers._load_formal_repeat_resume_context(
+        args=Namespace(
+            resume_formal_repeat_run_id=run_id,
+            resume_formal_repeat_policy_raw_result_path=result_path.as_posix(),
+        ),
+        mode="formal",
+        traders=["trend"],
+    )
+
+    assert out["run_id"] == run_id
+    assert out["repeat_group_id"] == "old-batch:trend:formal"
+    assert out["primary_result"]["policy_raw_compare"]["winner"] == "challenger"
+    assert out["policy_raw_request_sha256"] == result["request_sha256"]
+
+
 def test_build_parallel_child_command_propagates_allow_diagnostic_schedule() -> None:
     args = _build_args(allow_diagnostic_schedule=True)
 
@@ -1239,6 +1341,11 @@ def test_primary_formal_repeat_requires_policy_raw_challenger_winner_and_account
             "policy_raw_compare": {
                 "status": "ready",
                 "winner": "challenger",
+                "incumbent_artifact_id": "incumbent-artifact",
+                "compare_window_start": "2026-07-13",
+                "compare_window_end": "2026-08-14",
+                "account_seed_content_digest": "account-seed-v1",
+                "selector_snapshot_content_digest": "selector-snapshot-v1",
                 "account_seed_contract_version": (
                     POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
                 ),
@@ -1253,6 +1360,21 @@ def test_primary_formal_repeat_requires_policy_raw_challenger_winner_and_account
     }
 
     assert helpers._primary_policy_raw_repeat_preliminary_passed(result=result) is True
+    for field in (
+        "incumbent_artifact_id",
+        "compare_window_start",
+        "compare_window_end",
+        "account_seed_content_digest",
+        "selector_snapshot_content_digest",
+    ):
+        missing_identity = json.loads(json.dumps(result))
+        missing_identity["promotion_decision"]["policy_raw_compare"][field] = ""
+        assert (
+            helpers._primary_policy_raw_repeat_preliminary_passed(
+                result=missing_identity
+            )
+            is False
+        )
     result["promotion_decision"]["policy_raw_compare"].pop(
         "rolling_research_account_evidence"
     )

@@ -25,7 +25,7 @@ import math
 import os
 import subprocess
 import time
-from collections.abc import Callable, Mapping, MutableMapping
+from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -126,6 +126,7 @@ from zservices.training.rl_training_runtime_eval_diagnostics import (
     _build_learning_fields_shadow_artifact as _eval_diagnostics_build_learning_fields_shadow_artifact,
 )
 from zservices.training.rl_training_runtime_eval_flow_helpers import (
+    finalize_policy_raw_compare_after_artifact_ready as _finalize_policy_raw_compare_after_artifact_ready,  # noqa: F401 - passed through runtime_context
     run_post_training_eval_flow_from_runtime_context as _helper_run_post_training_eval_flow_from_runtime_context,
 )
 from zservices.training.rl_training_runtime_feature_runtime_helpers import (
@@ -148,6 +149,7 @@ from zservices.training.rl_training_runtime_finalize_helpers import (
     close_training_envs as _helper_close_training_envs,
     finalize_completed_run_from_runtime_context as _helper_finalize_completed_run_from_runtime_context,
     finalize_failed_run_from_runtime_context as _helper_finalize_failed_run_from_runtime_context,
+    preserve_completed_registry_commit_on_interrupt as _helper_preserve_completed_registry_commit_on_interrupt,
 )
 from zservices.training.rl_training_runtime_fine_attach_helpers import (
     attach_fine_feature_layers as _helper_attach_fine_feature_layers,
@@ -279,7 +281,10 @@ from zservices.training.rl_training_runtime_schedule import (
     summarize_training_repeat_results as _summarize_training_repeat_results,  # noqa: F401
 )
 from zservices.training.rl_training_runtime_selection_helpers import (
+    TRAINING_SYMBOL_HOLDOUT_SCOPE_ALL_STAGES,
+    apply_training_symbol_holdout_scope as _helper_apply_training_symbol_holdout_scope,
     resolve_selection_and_broad_load as _helper_resolve_selection_and_broad_load,
+    resolve_training_symbol_holdout_scope as _helper_resolve_training_symbol_holdout_scope,
 )
 from zservices.training.rl_training_runtime_shadow_helpers import (
     _build_latest_seat_shadow_observation as _helper_build_latest_seat_shadow_observation,
@@ -374,6 +379,8 @@ def _finalize_completed_training_run(
     stage2_steps: int,
     eval_episodes: int,
     quality_passed: bool,
+    registry_write_applied: bool = False,
+    initial_post_commit_failures: Sequence[Mapping[str, object]] | None = None,
     diagnostic_exceptions: tuple[type[BaseException], ...] = RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
 ) -> JsonDict:
     def resolve_training_finish_timing(
@@ -421,6 +428,8 @@ def _finalize_completed_training_run(
         build_training_progress_finish_payload_fn=_build_training_progress_finish_payload,
         build_completed_training_result_payload_fn=_build_completed_training_result_payload,
         build_completed_training_history_entry_fn=_build_completed_training_history_entry,
+        registry_write_applied=bool(registry_write_applied),
+        initial_post_commit_failures=initial_post_commit_failures,
         diagnostic_exceptions=diagnostic_exceptions,
     )
 
@@ -1365,6 +1374,31 @@ def run_scheduled_trader_rl_training_job(
         ),
         "serving_behavior_changed": False,
     }
+    try:
+        training_symbol_holdout_scope_eff = _helper_resolve_training_symbol_holdout_scope(
+            meta=meta,
+            active_symbol_permutation_policy=str(active_symbol_permutation_policy_eff),
+        )
+    except ValueError as exc:
+        return {
+            "success": False,
+            "error": str(exc),
+            "trader_type": str(tt),
+            "trigger_source": str(trigger),
+            "as_of_date": str(as_of_date),
+            "metadata": dict(meta),
+        }
+    meta["training_symbol_holdout_scope"] = str(training_symbol_holdout_scope_eff)
+    meta["training_symbol_holdout_identity"] = {
+        "scope": str(training_symbol_holdout_scope_eff),
+        "stage1_excludes_holdout": True,
+        "stage2_excludes_holdout": bool(
+            training_symbol_holdout_scope_eff
+            == TRAINING_SYMBOL_HOLDOUT_SCOPE_ALL_STAGES
+        ),
+        "post_training_holdout_eval_only": True,
+        "serving_behavior_changed": False,
+    }
     episode_start_policy_requested = str(
         meta.get("episode_start_policy") or EPISODE_START_FIXED_ZERO
     ).strip().lower()
@@ -1394,20 +1428,22 @@ def run_scheduled_trader_rl_training_job(
             "metadata": dict(meta),
         }
     episode_start_policy_eff = episode_start_policy_requested
-    if episode_start_policy_eff == EPISODE_START_SEEDED_RANDOM:
-        meta["episode_start_sampling"] = {
-            "schema_version": 1,
-            "status": "configured",
-            "scope": "stage1_training_environment_only",
-            "stage1_policy": str(EPISODE_START_SEEDED_RANDOM),
-            "stage2_policy": str(EPISODE_START_FIXED_ZERO),
-            "post_training_eval_policy": str(EPISODE_START_FIXED_ZERO),
-            "min_remaining_steps": int(EPISODE_START_RANDOM_MIN_REMAINING_STEPS),
-            "seed_derivation": "numpy_seed_sequence_run_seed_stream_1_v1",
-            "serving_behavior_changed": False,
-            "registry_write_allowed": False,
-            "facts_only": True,
-        }
+    meta["episode_start_sampling"] = {
+        "schema_version": 1,
+        "status": "configured",
+        "scope": (
+            "stage1_training_environment_only"
+            if episode_start_policy_eff == EPISODE_START_SEEDED_RANDOM
+            else "training_environments_only"
+        ),
+        "stage1_policy": str(episode_start_policy_eff),
+        "stage2_policy": str(EPISODE_START_FIXED_ZERO),
+        "post_training_eval_policy": str(EPISODE_START_FIXED_ZERO),
+        "min_remaining_steps": int(EPISODE_START_RANDOM_MIN_REMAINING_STEPS),
+        "seed_derivation": "numpy_seed_sequence_run_seed_stream_1_v1",
+        "serving_behavior_changed": False,
+        "facts_only": True,
+    }
     vector_env_config = _resolve_vector_env_runtime_config(
         meta=meta,
         env_family=str(env_family),
@@ -1701,6 +1737,24 @@ def run_scheduled_trader_rl_training_job(
         if not fine_map:
             raise RuntimeError("no_fine_ohlcv_loaded")
 
+    holdout_scope_result = _helper_apply_training_symbol_holdout_scope(
+        scope=str(training_symbol_holdout_scope_eff),
+        holdout_symbols=list(holdout_symbols),
+        fine_symbols=list(fine_symbols),
+        fine_map=dict(fine_map),
+        minimum_fine_symbol_count=int(seat_symbol_count),
+    )
+    fine_symbols = list(holdout_scope_result["fine_symbols"])
+    fine_map = dict(holdout_scope_result["fine_map"])
+    training_symbol_holdout_diagnostics = dict(
+        holdout_scope_result["diagnostics"]
+    )
+    meta["training_symbol_holdout"] = dict(training_symbol_holdout_diagnostics)
+    fine_stats = {
+        **dict(fine_stats),
+        "training_symbol_holdout": dict(training_symbol_holdout_diagnostics),
+    }
+
     stage2_loaded_projection: JsonDict = {}
     stage2_action_dates: JsonDict = {}
     stage2_selector_time_boundary: JsonDict = {}
@@ -1906,6 +1960,8 @@ def run_scheduled_trader_rl_training_job(
         "fine_selection_policy": dict(fine_selection_policy),
         "holdout_ratio": float(_BROAD_HOLDOUT_RATIO),
         "holdout_strategy": _BROAD_HOLDOUT_STRATEGY,
+        "training_symbol_holdout_scope": str(training_symbol_holdout_scope_eff),
+        "training_symbol_holdout": dict(training_symbol_holdout_diagnostics),
         "broad_symbols": list(broad_symbols),
         "broad_train_symbols": list(broad_train_symbols),
         "holdout_symbols": list(holdout_symbols),
@@ -1916,6 +1972,17 @@ def run_scheduled_trader_rl_training_job(
     meta["selection_mode"] = str(selection_mode)
     meta["selection_reuse_run_id"] = selection_reuse_run_id or None
     meta["selection_reuse_artifact_path"] = str(selection_reuse_effective_path.as_posix()) if selection_reuse_effective_path is not None else ""
+    # Recompute the human-readable identity from the effective selection result.
+    # Schedule metadata can be inherited before runtime resolves a reused artifact;
+    # it must not leave a stale "independent sample" label in the completed manifest.
+    if selection_reuse_run_id:
+        meta["selection_reuse_summary_line"] = (
+            f"选股池=复用 run_id={selection_reuse_run_id}"
+        )
+    elif str(selection_mode) == "reused_artifact":
+        meta["selection_reuse_summary_line"] = (
+            f"选股池=复用 artifact={selection_artifact_path.as_posix()}"
+        )
     meta["selection_control"] = {
         "mode": selection_mode,
         "selection_reuse_run_id": selection_reuse_run_id or None,
@@ -2071,6 +2138,7 @@ def run_scheduled_trader_rl_training_job(
             policy_arch="MlpPolicy",
             buy_execution_projection_mode=str(buy_execution_projection_mode_eff),
             active_symbol_permutation_policy=str(active_symbol_permutation_policy_eff),
+            training_symbol_holdout_scope=str(training_symbol_holdout_scope_eff),
         )
         meta["policy_arch"] = "MlpPolicy"
         meta["model_compatibility_signature"] = dict(compatibility_signature)
@@ -2362,10 +2430,16 @@ def run_scheduled_trader_rl_training_job(
         )
 
     except (KeyboardInterrupt, SystemExit) as exc:
-        _helper_finalize_failed_run_from_runtime_context(
-            runtime_context={**globals(), **locals()},
-            exc=RuntimeError(f"training_interrupted:{type(exc).__name__}"),
-        )
+        if not _helper_preserve_completed_registry_commit_on_interrupt(
+            manifest=manifest,
+            manifest_path=run_dir / "manifest.json",
+            exc=exc,
+            write_manifest_fn=_finalization_write_training_run_manifest,
+        ):
+            _helper_finalize_failed_run_from_runtime_context(
+                runtime_context={**globals(), **locals()},
+                exc=RuntimeError(f"training_interrupted:{type(exc).__name__}"),
+            )
         raise
     except Exception as exc:  # noqa: BLE001 - top-level finalizer must persist failed training manifests.
         return _helper_finalize_failed_run_from_runtime_context(

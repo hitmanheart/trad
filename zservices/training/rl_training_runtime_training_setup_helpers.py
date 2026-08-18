@@ -331,6 +331,12 @@ def build_training_setup_context(
             "holdout_count": int(len(holdout_map)),
             "holdout_ratio": 0.2,
             "holdout_strategy": "seeded_ratio_split_v1",
+            "training_symbol_holdout_scope": str(
+                meta.get("training_symbol_holdout_scope") or "stage1_only_v1"
+            ),
+            "training_symbol_holdout": _dict_or_empty(
+                meta.get("training_symbol_holdout")
+            ),
             "fine_symbol_count": int(len(fine_symbols)),
             "broad_symbols_hash": hash_symbols_fn(broad_symbols),
             "fine_symbols_hash": hash_symbols_fn(fine_symbols),

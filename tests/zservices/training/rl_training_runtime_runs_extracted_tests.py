@@ -64,6 +64,7 @@ from zservices.training.rl_training_runtime_incumbent_runtime_helpers import (
     _resolve_explicit_compare_baseline_candidate,
     resolve_training_mode_and_budget,
 )
+from zservices.training.rl_training_runtime_incumbent import _signature_matches
 from zservices.training.rl_training_runtime_schedule import summarize_training_repeat_results
 
 
@@ -262,6 +263,7 @@ def test_model_compatibility_signature_preserves_contract_shape() -> None:
         "algo": "PPO",
         "training_step_timing_semantics": "observation_t_close_trade_t_plus_1_open_mtm_t_plus_1_close_v3",
         "reward_contract_version": "causal_daily_mtm_net_fee_cash_accounted_v4",
+        "training_symbol_holdout_scope": "stage1_only_v1",
     }
 
     candidate_payload = _build_model_compatibility_signature(
@@ -292,6 +294,16 @@ def test_model_compatibility_signature_preserves_contract_shape() -> None:
     assert pit_union_payload["active_symbol_permutation_policy"] == "selector_daily_held_first_v1"
     assert pit_union_payload["stage2_candidate_scope_semantics"] == "pit_daily_union_v1"
 
+    holdout_scope_payload = _build_model_compatibility_signature(
+        trader_type="trend",
+        observation_contract={},
+        action_space_identity={},
+        algo_name="PPO",
+        training_symbol_holdout_scope="all_training_stages_v1",
+    )
+    assert holdout_scope_payload["training_symbol_holdout_scope"] == "all_training_stages_v1"
+    assert payload["training_symbol_holdout_scope"] == "stage1_only_v1"
+
     assert "reward_params_effective_digest" not in payload
 
     bucket_a = _build_action_space_identity(
@@ -305,6 +317,23 @@ def test_model_compatibility_signature_preserves_contract_shape() -> None:
         target_position_buckets=(0.0, 0.2, 0.5, 0.8, 1.0),
     )
     assert bucket_a["target_position_buckets_digest"] != bucket_b["target_position_buckets_digest"]
+
+
+def test_holdout_scope_signature_is_legacy_compatible_and_symmetric() -> None:
+    legacy_default = {"algo": "PPO"}
+    explicit_default = {
+        "algo": "PPO",
+        "training_symbol_holdout_scope": "stage1_only_v1",
+    }
+    all_stages = {
+        "algo": "PPO",
+        "training_symbol_holdout_scope": "all_training_stages_v1",
+    }
+
+    assert _signature_matches(legacy_default, explicit_default) is True
+    assert _signature_matches(explicit_default, explicit_default) is True
+    assert _signature_matches(all_stages, explicit_default) is False
+    assert _signature_matches(explicit_default, all_stages) is False
 
 
 def test_training_runtime_contract_and_feature_metadata_initializers_preserve_shape() -> None:
@@ -1434,6 +1463,7 @@ def test_training_repeat_summary_preserves_contract_shape() -> None:
                     }
                 },
                 "evidence_gate": {"passed": True},
+                "registry_write_applied": decision == "promote",
                 "promotion_decision": {
                     "decision": decision,
                     "challenger_compare_score": challenger_compare_score,

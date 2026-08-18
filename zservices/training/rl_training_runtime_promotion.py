@@ -16,6 +16,9 @@ from typing import SupportsFloat, SupportsIndex
 from share.contracts.model_version_contracts import (
     POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
 )
+from zservices.training.rl_training_runtime_schedule import (
+    extract_policy_raw_consensus_identity,
+)
 
 _FORMAL_CHALLENGER_LANE = "formal_challenger"
 _UNIFIED_CHAMPION_REPLACE_GATE_VERSION = "unified_champion_replace_gate_v1"
@@ -517,36 +520,6 @@ def _append_unique_reason(reasons: list[str], reason: str) -> None:
         reasons.append(value)
 
 
-def _policy_raw_consensus_identity(summary: object) -> JsonDict:
-    node = _as_dict(summary)
-    compare = _as_dict(node.get("policy_raw_compare"))
-    if not compare and str(node.get("evaluation_target_source") or "") == "policy_raw_seat_local":
-        compare = node
-    rolling_account = _as_dict(compare.get("rolling_research_account_evidence"))
-    return {
-        "status": str(compare.get("status") or ""),
-        "winner": str(compare.get("winner") or ""),
-        "incumbent_artifact_id": str(compare.get("incumbent_artifact_id") or ""),
-        "window_start": str(compare.get("compare_window_start") or ""),
-        "window_end": str(compare.get("compare_window_end") or ""),
-        "account_seed_content_digest": str(compare.get("account_seed_content_digest") or ""),
-        "account_seed_contract_version": str(
-            compare.get("account_seed_contract_version") or ""
-        ),
-        "selector_snapshot_content_digest": str(compare.get("selector_snapshot_content_digest") or ""),
-        "rolling_account_status": str(rolling_account.get("status") or ""),
-        "rolling_account_semantics_version": str(
-            rolling_account.get("semantics_version") or ""
-        ),
-        "rolling_account_effective_execution_day_count": int(
-            _safe_float(rolling_account.get("effective_execution_day_count"), 0.0)
-        ),
-        "rolling_account_continuity_contract_digest": str(
-            rolling_account.get("continuity_contract_digest") or ""
-        ),
-    }
-
-
 def _evaluate_relative_cross_seed_consensus(
     *,
     context: Mapping[str, object] | None,
@@ -588,8 +561,8 @@ def _evaluate_relative_cross_seed_consensus(
     if str(prior_identity.get("incumbent_artifact_id") or "") != incumbent_artifact_id or not incumbent_artifact_id:
         _append_unique_reason(reasons, "incumbent_artifact_mismatch")
 
-    prior_policy_raw = _policy_raw_consensus_identity(prior)
-    current_policy_raw = _policy_raw_consensus_identity(challenger_summary)
+    prior_policy_raw = extract_policy_raw_consensus_identity(prior)
+    current_policy_raw = extract_policy_raw_consensus_identity(challenger_summary)
     for label, identity in (("prior", prior_policy_raw), ("current", current_policy_raw)):
         if str(identity.get("status") or "") != "ready":
             _append_unique_reason(reasons, f"{label}_policy_raw_compare_not_ready")

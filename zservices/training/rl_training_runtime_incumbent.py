@@ -118,7 +118,10 @@ def _signature_matches(candidate: Mapping[str, object], required_signature: Mapp
     for key, expected in required_signature.items():
         if expected in (None, "", [], {}):
             continue
-        if candidate.get(key) != expected:
+        candidate_value = candidate.get(key)
+        if key == "training_symbol_holdout_scope" and candidate_value in (None, ""):
+            candidate_value = "stage1_only_v1"
+        if candidate_value != expected:
             return False
     return True
 

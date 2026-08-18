@@ -3532,6 +3532,12 @@ def _build_trader_report(
     if not bootstrap_decision:
         bootstrap_decision = _as_dict(manifest_meta.get("bootstrap_incumbent_decision"))
     registry_write_gate = _as_dict(manifest_meta.get("registry_write_gate"))
+    registry_write_applied_raw = result.get("registry_write_applied")
+    if not isinstance(registry_write_applied_raw, bool):
+        registry_write_applied_raw = manifest_meta.get("registry_write_applied")
+    registry_write_applied = (
+        registry_write_applied_raw if isinstance(registry_write_applied_raw, bool) else None
+    )
 
     registry_before_artifact = _extract_registry_incumbent_artifact_id(registry_before, trader)
     registry_after_artifact = _extract_registry_incumbent_artifact_id(registry_after, trader)
@@ -3570,8 +3576,12 @@ def _build_trader_report(
         "feature_set_id": str(manifest_meta.get("feature_set_id") or ""),
         "quality_gate_passed": bool(quality_gate.get("passed")) if isinstance(quality_gate, dict) and quality_gate.get("passed") is not None else None,
         "evidence_gate_passed": bool(compare_summary.get("evidence_gate_passed")) if compare_summary else bool(evidence_gate.get("passed")) if evidence_gate else None,
-        "promoted": bool(promotion_decision.get("promoted")),
-        "promotion_reason": str(promotion_decision.get("reason") or ""),
+        "promoted": registry_write_applied,
+        "promotion_reason": str(
+            (manifest_meta.get("registry_write_skip_reason") or "registry_write_not_applied")
+            if registry_write_applied is False
+            else (promotion_decision.get("reason") or "")
+        ),
         "decision": str(promotion_decision.get("decision") or ""),
         "compare_score": _coerce_float(promotion_decision.get("challenger_compare_score")),
         "model_gate_passed": (

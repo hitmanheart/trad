@@ -153,6 +153,72 @@ def _file_recovery_record(*, source_path: Path, bundled_path: Path, relative_pat
     }
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _validate_recovery_sources(
+    *,
+    manifest_path: Path,
+    model_path: Path,
+    metadata_path: Path,
+) -> JsonDict:
+    missing = [
+        str(path.as_posix())
+        for path in (model_path, metadata_path, manifest_path)
+        if not path.is_file()
+    ]
+    if missing:
+        raise FileNotFoundError(f"recovery_bundle_required_source_missing:{','.join(missing)}")
+    manifest = _read_json_dict(manifest_path)
+    if str(manifest.get("status") or "") != "completed":
+        raise ValueError("recovery_bundle_manifest_not_completed")
+    return manifest
+
+
+def _recovery_bundle_is_valid(
+    *,
+    bundle_root: Path,
+    trader_type: str,
+    artifact_id: str,
+    model_path: Path,
+    metadata_path: Path,
+) -> bool:
+    bundle = _read_json_dict(bundle_root / _RECOVERY_BUNDLE_FILE)
+    if (
+        str(bundle.get("trader_type") or "") != str(trader_type)
+        or str(bundle.get("artifact_id") or "") != str(artifact_id)
+    ):
+        return False
+    rows = bundle.get("files")
+    records = {
+        str(row.get("relative_path") or ""): row
+        for row in rows
+        if isinstance(row, dict)
+    } if isinstance(rows, list) else {}
+    required_paths = (
+        f"artifact/{model_path.name}",
+        f"artifact/{metadata_path.name}",
+        "manifest.json",
+    )
+    for relative_path in required_paths:
+        bundled_path = bundle_root / relative_path
+        record = records.get(relative_path)
+        if not isinstance(record, dict) or not bundled_path.is_file():
+            return False
+        if (
+            int(record.get("size_bytes") or -1) != int(bundled_path.stat().st_size)
+            or str(record.get("sha256") or "") != _sha256_file(bundled_path)
+        ):
+            return False
+    manifest = _read_json_dict(bundle_root / "manifest.json")
+    return str(manifest.get("status") or "") == "completed"
+
+
 def _copy_recovery_file(*, source_path: Path, bundle_root: Path, relative_path: str) -> JsonDict | None:
     if not source_path.exists():
         return None
@@ -241,12 +307,18 @@ def _build_snapshot_entry(
     git_root: Path,
 ) -> JsonDict:
     artifact_id = str(candidate.get("artifact_id") or "").strip()
-    manifest_path = Path(str(candidate.get("manifest_path") or "").strip())
+    manifest_path = _resolve_host_path(
+        Path(str(candidate.get("manifest_path") or "").strip())
+    )
     if not artifact_id or not str(manifest_path).strip():
         raise ValueError("snapshot_candidate_missing_artifact_or_manifest")
     run_dir = manifest_path.parent if manifest_path.name == "manifest.json" else manifest_path
     model_path, metadata_path = _resolve_artifact_paths(artifact_id)
-    manifest = _read_json_dict(manifest_path) if manifest_path.exists() else {}
+    manifest = _validate_recovery_sources(
+        manifest_path=manifest_path,
+        model_path=model_path,
+        metadata_path=metadata_path,
+    )
     snapshot_id = _resolve_snapshot_id(candidate)
 
     local_dir = local_root / str(trader_type) / snapshot_id
@@ -336,14 +408,32 @@ def sync_rl_serving_model_snapshots_for_trader(
 
     artifact_id = str(candidate.get("artifact_id") or "").strip()
     matched = next((row for row in existing_rows if str(row.get("artifact_id") or "") == artifact_id), None)
-    if matched is None:
+    model_path, metadata_path = _resolve_artifact_paths(artifact_id)
+    matched_valid = bool(
+        matched is not None
+        and all(
+            _recovery_bundle_is_valid(
+                bundle_root=Path(str(matched.get(path_key) or "")),
+                trader_type=trader_key,
+                artifact_id=artifact_id,
+                model_path=model_path,
+                metadata_path=metadata_path,
+            )
+            for path_key in ("local_snapshot_path", "git_export_path")
+        )
+    )
+    if matched is None or not matched_valid:
         new_entry = _build_snapshot_entry(
             trader_type=trader_key,
             candidate=candidate,
             local_root=resolved_local_root,
             git_root=resolved_git_root,
         )
-        existing_rows = [new_entry] + existing_rows
+        existing_rows = [new_entry] + [
+            row
+            for row in existing_rows
+            if str(row.get("artifact_id") or "") != artifact_id
+        ]
     else:
         matched["source_registry"] = str(candidate.get("source_registry") or matched.get("source_registry") or "")
         matched["updated_at_utc"] = str(candidate.get("updated_at_utc") or matched.get("updated_at_utc") or "")

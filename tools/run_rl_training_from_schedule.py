@@ -424,6 +424,7 @@ _FROZEN_OPTUNA_EFFECTIVE_CONFIG_KEYS = (
     "action_space_projection_mode",
     "buy_execution_projection_mode",
     "active_symbol_permutation_policy",
+    "training_symbol_holdout_scope",
     "policy_arch",
     "training_mode",
     "observation_schema_version",
@@ -1327,6 +1328,22 @@ def _build_parallel_child_command(
         command.extend(["--trader-types", str(args.trader_types).strip()])
     if str(args.reuse_selection_from_run_id or "").strip():
         command.extend(["--reuse-selection-from-run-id", str(args.reuse_selection_from_run_id).strip()])
+    if str(getattr(args, "resume_formal_repeat_run_id", "") or "").strip():
+        command.extend(
+            [
+                "--resume-formal-repeat-run-id",
+                str(getattr(args, "resume_formal_repeat_run_id", "") or "").strip(),
+            ]
+        )
+    if str(getattr(args, "resume_formal_repeat_policy_raw_result_path", "") or "").strip():
+        command.extend(
+            [
+                "--resume-formal-repeat-policy-raw-result-path",
+                str(
+                    getattr(args, "resume_formal_repeat_policy_raw_result_path", "") or ""
+                ).strip(),
+            ]
+        )
     if str(args.compare_baseline_run_id or "").strip():
         command.extend(["--compare-baseline-run-id", str(args.compare_baseline_run_id).strip()])
     if str(getattr(args, "frozen_optuna_summary_path", "") or "").strip():
@@ -1741,6 +1758,18 @@ def _add_training_schedule_contract_args(ap: argparse.ArgumentParser) -> None:
             f"按 trader 解析正式版本，兼容默认 {RL_OBSERVATION_SCHEMA_VERSION_FORMAL}）。"
             "人话：先固定训练到底看哪套输入，再谈模型学得好不好。"
         ),
+    )
+    ap.add_argument(
+        "--resume-formal-repeat-run-id",
+        type=str,
+        default="",
+        help="仅 formal 单 trader：只读载入已完成 seed1 run，恢复执行同组 seed2。",
+    )
+    ap.add_argument(
+        "--resume-formal-repeat-policy-raw-result-path",
+        type=str,
+        default="",
+        help="与 --resume-formal-repeat-run-id 成对使用；必须是该 run 内独立 recheck 的严格胜出结果。",
     )
     ap.add_argument(
         "--observation-schema-version",

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -168,8 +169,11 @@ def test_build_policy_raw_signals_uses_pre_budget_seat_target() -> None:
                             {
                                 "symbol": "000001.SZ",
                                 "target_position": 0.01,
+                                "current_position": 0.02,
+                                "delta_target_position": -0.01,
                                 "rl_target_position_seat_local": 0.20,
                                 "rl_target_position_seat_local_after_budget": 0.05,
+                                "rl_current_position_seat_local": 0.10,
                                 "seat_to_account_position_scale": 0.25,
                                 "current_symbol_position": {"shares_total": 300},
                             }
@@ -182,9 +186,274 @@ def test_build_policy_raw_signals_uses_pre_budget_seat_target() -> None:
     )
 
     assert signals["000001.SZ"]["target_position"] == pytest.approx(0.05)
+    assert signals["000001.SZ"]["current_position"] == pytest.approx(0.025)
+    assert signals["000001.SZ"]["delta_target_position"] == pytest.approx(0.025)
     assert signals["000001.SZ"]["target_position_role"] == "paired_policy_raw_fair25d_execution_only"
     assert signals["000001.SZ"]["owner_trader"] == "trend"
     assert shares == {"000001.SZ": 300.0}
+
+
+def test_build_policy_raw_signals_requires_same_source_current_position() -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    with pytest.raises(ValueError, match="policy_raw_target_rows_incomplete"):
+        svc._build_policy_raw_signals(
+            plan_payload={
+                "diagnostics": {
+                    "trader": {
+                        "rl_serving_summary": {
+                            "active_symbols": ["000001.SZ"],
+                            "policy_raw_target_rows": [
+                                {
+                                    "symbol": "000001.SZ",
+                                    "current_position": 0.02,
+                                    "rl_target_position_seat_local": 0.20,
+                                    "seat_to_account_position_scale": 0.25,
+                                }
+                            ],
+                        }
+                    }
+                }
+            },
+            trader_type="trend",
+        )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("rl_target_position_seat_local", float("nan")),
+        ("rl_current_position_seat_local", float("inf")),
+        ("seat_to_account_position_scale", float("-inf")),
+    ],
+)
+def test_build_policy_raw_signals_rejects_non_finite_positions(field: str, value: float) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    row = {
+        "symbol": "000001.SZ",
+        "rl_target_position_seat_local": 0.20,
+        "rl_current_position_seat_local": 0.10,
+        "seat_to_account_position_scale": 0.25,
+    }
+    row[field] = value
+    with pytest.raises(ValueError, match="policy_raw_target_rows_incomplete"):
+        svc._build_policy_raw_signals(
+            plan_payload={
+                "diagnostics": {
+                    "trader": {
+                        "rl_serving_summary": {
+                            "active_symbols": ["000001.SZ"],
+                            "policy_raw_target_rows": [row],
+                        }
+                    }
+                }
+            },
+            trader_type="trend",
+        )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("rl_target_position_seat_local", True),
+        ("rl_target_position_seat_local", False),
+        ("rl_current_position_seat_local", True),
+        ("rl_current_position_seat_local", False),
+        ("seat_to_account_position_scale", True),
+        ("seat_to_account_position_scale", False),
+    ],
+)
+def test_build_policy_raw_signals_rejects_boolean_positions(field: str, value: bool) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    row = {
+        "symbol": "000001.SZ",
+        "rl_target_position_seat_local": 0.20,
+        "rl_current_position_seat_local": 0.10,
+        "seat_to_account_position_scale": 0.25,
+    }
+    row[field] = value
+    with pytest.raises(ValueError, match="policy_raw_target_rows_incomplete"):
+        svc._build_policy_raw_signals(
+            plan_payload={
+                "diagnostics": {
+                    "trader": {
+                        "rl_serving_summary": {
+                            "active_symbols": ["000001.SZ"],
+                            "policy_raw_target_rows": [row],
+                        }
+                    }
+                }
+            },
+            trader_type="trend",
+        )
+
+
+def test_policy_raw_resume_requires_complete_plan_target_rows(tmp_path: Path) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    plan_root = tmp_path / "plans"
+    plan_path = svc.plan_path_for(
+        plan_root=plan_root,
+        as_of=date(2026, 1, 5),
+        trader_type="trend",
+    )
+    plan_path.parent.mkdir(parents=True)
+    incomplete_payload = {
+        "diagnostics": {
+            "trader": {
+                "rl_serving_summary": {
+                    "active_symbols": ["000001.SZ"],
+                    "policy_raw_target_rows": [],
+                }
+            }
+        }
+    }
+    plan_path.write_text(json.dumps(incomplete_payload), encoding="utf-8")
+
+    assert svc._plan_exists_for_all_traders(
+        plan_root=plan_root,
+        as_of="2026-01-05",
+        trader_types=["trend"],
+        evaluation_target_source="policy_raw_seat_local",
+    ) is False
+    assert svc._plan_exists_for_all_traders(
+        plan_root=plan_root,
+        as_of="2026-01-05",
+        trader_types=["trend"],
+        evaluation_target_source="formal_current",
+    ) is True
+
+    complete_payload = {
+        "diagnostics": {
+            "trader": {
+                "rl_serving_summary": {
+                    "active_symbols": ["000001.SZ"],
+                    "policy_raw_target_rows": [
+                        {
+                            "symbol": "000001.SZ",
+                            "rl_target_position_seat_local": 0.2,
+                            "rl_current_position_seat_local": 0.1,
+                            "seat_to_account_position_scale": 0.25,
+                        }
+                    ],
+                }
+            }
+        }
+    }
+    plan_path.write_text(json.dumps(complete_payload), encoding="utf-8")
+    assert svc._plan_exists_for_all_traders(
+        plan_root=plan_root,
+        as_of="2026-01-05",
+        trader_types=["trend"],
+        evaluation_target_source="policy_raw_seat_local",
+    ) is True
+
+
+def test_policy_raw_resume_skips_incomplete_effective_evidence(tmp_path: Path) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    history_dir = tmp_path / "history"
+    history_dir.mkdir()
+    (history_dir / "replay.json").write_text(
+        json.dumps(
+            {
+                "request_fingerprint": "same-fingerprint",
+                "results": {
+                    "offline_eval_replay": {
+                        "items": [
+                            {
+                                "window_end": "2026-01-05",
+                                "status": "partial_error",
+                                "effective_25d_evidence": {
+                                    "status": "insufficient",
+                                    "by_trader": {"trend": {"status": "insufficient"}},
+                                },
+                            },
+                            {
+                                "window_end": "2026-01-06",
+                                "status": "ok",
+                                "effective_25d_evidence": {
+                                    "status": "ok",
+                                    "by_trader": {"trend": {"status": "ok"}},
+                                },
+                            },
+                        ]
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    resumed = svc._load_resume_items(
+        request_fingerprint="same-fingerprint",
+        history_dir=history_dir,
+        require_complete_effective_25d_evidence=True,
+        trader_types=["trend"],
+    )
+
+    assert sorted(resumed) == ["2026-01-06"]
+
+
+def test_build_policy_raw_signals_rebuilds_clear_position_delta() -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    signals, shares = svc._build_policy_raw_signals(
+        plan_payload={
+            "diagnostics": {
+                "trader": {
+                    "rl_serving_summary": {
+                        "active_symbols": ["000001.SZ"],
+                        "policy_raw_target_rows": [
+                            {
+                                "symbol": "000001.SZ",
+                                "target_position": 0.01,
+                                "current_position": 0.01,
+                                "delta_target_position": 0.0,
+                                "rl_target_position_seat_local": 0.0,
+                                "rl_current_position_seat_local": 0.20,
+                                "seat_to_account_position_scale": 0.25,
+                                "current_symbol_position": {"shares_total": 300},
+                            }
+                        ],
+                    }
+                }
+            }
+        },
+        trader_type="trend",
+    )
+
+    assert signals["000001.SZ"]["target_position"] == 0.0
+    assert signals["000001.SZ"]["current_position"] == pytest.approx(0.05)
+    assert signals["000001.SZ"]["delta_target_position"] == pytest.approx(-0.05)
+    assert shares == {"000001.SZ": 300.0}
+
+
+def test_policy_raw_owned_position_mismatch_fails_closed() -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    with pytest.raises(
+        ValueError,
+        match="policy_raw_serving_ledger_current_position_mismatch",
+    ):
+        svc._attach_policy_raw_owned_positions(
+            signals={
+                "000001.SZ": {
+                    "current_symbol_position": {"shares_total": 100},
+                }
+            },
+            shares_by_symbol={"000001.SZ": 100.0},
+            account_config={
+                "seats": {
+                    "trend": {
+                        "positions": {"000001.SZ": {"shares_total": 200}}
+                    }
+                }
+            },
+            trader_type="trend",
+        )
 
 
 def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layers(
@@ -225,6 +494,7 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
                                 {
                                     "symbol": "000001.SZ",
                                     "rl_target_position_seat_local": 0.20,
+                                    "rl_current_position_seat_local": 0.0,
                                     "seat_to_account_position_scale": 0.25,
                                 }
                             ],
@@ -323,6 +593,7 @@ def test_policy_raw_positive_target_executes_with_equal_seat_cash_cap(
                                     "symbol": "000001.SZ",
                                     "action_hint": "buy",
                                     "rl_target_position_seat_local": 0.50,
+                                    "rl_current_position_seat_local": 0.0,
                                     "seat_to_account_position_scale": 0.225,
                                 }
                             ],
@@ -389,6 +660,7 @@ def test_replace_generated_plan_orders_with_policy_raw_rejects_missing_held_symb
                                 {
                                     "symbol": "000001.SZ",
                                     "rl_target_position_seat_local": 0.2,
+                                    "rl_current_position_seat_local": 0.0,
                                     "seat_to_account_position_scale": 0.25,
                                 }
                             ],

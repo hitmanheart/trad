@@ -554,8 +554,7 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
         for trader, node in batch_results.items()
         for node_payload in [_as_dict(node)]
         for result in [_as_dict(node_payload.get("result"))]
-        for promotion in [_as_dict(result.get("promotion_decision"))]
-        if promotion.get("promoted") is True
+        if result.get("registry_write_applied") is True
     )
     promotion_recommendation = _as_dict(promotion_payload.get("recommendation")) if isinstance(promotion_payload, dict) else {}
     batch_report_path = runtime_root_path / "tmp" / "rl_training_batch_last.json"

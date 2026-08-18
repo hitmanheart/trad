@@ -6,6 +6,8 @@
 - 生成 Trader RL "冠军高原"只读诊断报告（facts-only）；
 - 复用 training_history / training_runs manifest / rl_training_batch latest 等现有产物，
   回答"是否持续未晋升、主要卡点是什么、当前更多是 scratch 还是 self_bootstrap_continue"；
+- 新 manifest 以 registry_write_applied 作为实际晋级事实；字段缺失的旧 manifest
+  才兼容读取 promotion_decision.promoted；
 - 不修改正式 registry/current/serving，不触发训练或评估。
 """
 
@@ -153,9 +155,15 @@ def _extract_compare_metrics(*, entry: dict[str, Any], meta: dict[str, Any]) -> 
     challenger_compare_score = _coerce_float(promotion.get("challenger_compare_score"))
     incumbent_compare_score = _coerce_float(promotion.get("incumbent_compare_score"))
     score_improvement = _coerce_float(promotion.get("score_improvement"))
-    promoted = bool(promotion.get("promoted"))
-    promotion_reason = str(promotion.get("reason") or "").strip() or ("promoted" if promoted else "unknown")
     registry_gate_reason = str(registry_gate.get("reason") or "").strip()
+    has_registry_commit_fact = "registry_write_applied" in meta
+    promoted = meta.get("registry_write_applied") is True if has_registry_commit_fact else bool(promotion.get("promoted"))
+    decision_reason = str(promotion.get("reason") or "").strip()
+    promotion_reason = (
+        str(meta.get("registry_write_skip_reason") or registry_gate_reason or "registry_write_not_applied")
+        if has_registry_commit_fact and not promoted
+        else decision_reason or ("promoted" if promoted else "unknown")
+    )
     return {
         "observation_schema_version": observation_schema_version,
         "reward_mode": reward_mode,

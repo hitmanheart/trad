@@ -316,3 +316,48 @@ def test_build_rl_training_workspace_view_model_prefers_formal_mainline_batch_ov
     manual_training = _require_mapping(view["manual_training"])
     assert manual_training["status"] == "finished"
     assert str(manual_training["report_path"]).endswith("runtime_data/tmp/rl_training_batch/mainline.json")
+
+
+def test_build_rl_training_workspace_counts_only_registry_committed_promotions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    write_json_test_file(runtime_root / "trader_rl_incumbent_registry.json", {"incumbents": {}})
+    write_json_test_file(runtime_root / "training_history.json", [])
+    write_json_test_file(
+        runtime_root / "tmp" / "rl_training_batch_last.json",
+        {
+            "status": "finished",
+            "batch_id": "formal-batch",
+            "mode": "formal",
+            "results_by_trader_type": {
+                "stable": {
+                    "status": "done",
+                    "result": {
+                        "registry_write_applied": False,
+                        "promotion_decision": {"promoted": True},
+                    },
+                },
+                "trend": {
+                    "status": "done",
+                    "result": {
+                        "registry_write_applied": True,
+                        "promotion_decision": {"promoted": False},
+                    },
+                },
+                "explorer": {
+                    "status": "done",
+                    "result": {"promotion_decision": {"promoted": True}},
+                },
+            },
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("zui.services.rl_training_data_service.list_active_training_tasks", lambda: [])
+
+    view = build_rl_training_workspace_view_model(runtime_root=runtime_root)
+
+    manual_training = _require_mapping(view["manual_training"])
+    assert manual_training["promoted_traders"] == ["trend"]

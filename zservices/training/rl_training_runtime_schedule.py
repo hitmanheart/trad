@@ -42,6 +42,43 @@ def _list_at(row: object, key: str) -> list[object]:
     return list(value) if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)) else []
 
 
+def extract_policy_raw_consensus_identity(summary: object) -> JsonDict:
+    """Normalize the policy RAW facts shared by seed launch and consensus gates."""
+    node = dict(summary) if isinstance(summary, Mapping) else {}
+    compare = _dict_at(node, "policy_raw_compare")
+    if not compare and (
+        str(node.get("evaluation_target_source") or "") == "policy_raw_seat_local"
+        or bool(str(node.get("status") or "").strip())
+        or bool(str(node.get("winner") or "").strip())
+    ):
+        compare = node
+    rolling_account = _dict_at(compare, "rolling_research_account_evidence")
+    return {
+        "status": str(compare.get("status") or ""),
+        "winner": str(compare.get("winner") or ""),
+        "incumbent_artifact_id": str(compare.get("incumbent_artifact_id") or ""),
+        "window_start": str(compare.get("compare_window_start") or ""),
+        "window_end": str(compare.get("compare_window_end") or ""),
+        "account_seed_content_digest": str(compare.get("account_seed_content_digest") or ""),
+        "account_seed_contract_version": str(
+            compare.get("account_seed_contract_version") or ""
+        ),
+        "selector_snapshot_content_digest": str(
+            compare.get("selector_snapshot_content_digest") or ""
+        ),
+        "rolling_account_status": str(rolling_account.get("status") or ""),
+        "rolling_account_semantics_version": str(
+            rolling_account.get("semantics_version") or ""
+        ),
+        "rolling_account_effective_execution_day_count": _safe_int_value(
+            rolling_account.get("effective_execution_day_count"), 0
+        ),
+        "rolling_account_continuity_contract_digest": str(
+            rolling_account.get("continuity_contract_digest") or ""
+        ),
+    }
+
+
 def normalize_training_schedule_mode(raw: object) -> str:
     mode = str(safe_str(raw)).lower()
     if mode == "regression":
@@ -253,23 +290,26 @@ def primary_policy_raw_repeat_preliminary_passed(*, result: Mapping[str, object]
         return False
     promotion = _dict_at(result, "promotion_decision")
     policy_raw_compare = _dict_at(promotion, "policy_raw_compare")
-    rolling_account = _dict_at(
-        policy_raw_compare, "rolling_research_account_evidence"
-    )
+    identity = extract_policy_raw_consensus_identity(policy_raw_compare)
     return bool(
-        str(policy_raw_compare.get("status") or "") == "ready"
-        and str(policy_raw_compare.get("winner") or "") == "challenger"
-        and str(policy_raw_compare.get("account_seed_contract_version") or "")
+        str(identity.get("status") or "") == "ready"
+        and str(identity.get("winner") or "") == "challenger"
+        and bool(str(identity.get("incumbent_artifact_id") or "").strip())
+        and bool(str(identity.get("window_start") or "").strip())
+        and bool(str(identity.get("window_end") or "").strip())
+        and bool(str(identity.get("account_seed_content_digest") or "").strip())
+        and str(identity.get("account_seed_contract_version") or "")
         == POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
-        and str(rolling_account.get("status") or "") == "ok"
-        and str(rolling_account.get("semantics_version") or "")
+        and bool(str(identity.get("selector_snapshot_content_digest") or "").strip())
+        and str(identity.get("rolling_account_status") or "") == "ok"
+        and str(identity.get("rolling_account_semantics_version") or "")
         == "account_epoch_events_continuous_t1_v1"
         and _safe_int_value(
-            rolling_account.get("effective_execution_day_count"), 0
+            identity.get("rolling_account_effective_execution_day_count"), 0
         )
         == 25
         and bool(
-            str(rolling_account.get("continuity_contract_digest") or "").strip()
+            str(identity.get("rolling_account_continuity_contract_digest") or "").strip()
         )
     )
 
@@ -295,6 +335,7 @@ def build_relative_cross_seed_prior(
         "seed": metadata.get("seed"),
         "repeat_group_id": str(metadata.get("repeat_group_id") or ""),
         "repeat_index": metadata.get("repeat_index"),
+        "repeat_total": metadata.get("repeat_total"),
         "candidate_snapshot_path": str(
             metadata.get("candidate_snapshot_path")
             or selection.get("candidate_snapshot_path")
@@ -461,6 +502,10 @@ def _rehydrate_result_from_manifest(result: Mapping[str, object] | None) -> Json
         payload["policy_raw_compare"] = _dict_at(metadata, "policy_raw_compare")
     if isinstance(metadata.get("evaluation_alignment_review"), dict):
         payload["evaluation_alignment_review"] = _dict_at(metadata, "evaluation_alignment_review")
+    if "registry_write_applied" not in payload and isinstance(metadata.get("registry_write_applied"), bool):
+        payload["registry_write_applied"] = metadata["registry_write_applied"]
+    if "registry_write_skip_reason" not in payload and isinstance(metadata.get("registry_write_skip_reason"), str):
+        payload["registry_write_skip_reason"] = metadata["registry_write_skip_reason"]
     return payload
 
 
@@ -601,7 +646,10 @@ def summarize_training_repeat_results(
         if extract_repeat_evidence_gate_passed(result) is True:
             evidence_count += 1
         promotion = _dict_at(result, "promotion_decision")
-        if str(promotion.get("decision") or "") == "promote":
+        if (
+            str(promotion.get("decision") or "") == "promote"
+            and result.get("registry_write_applied") is True
+        ):
             promoted_count += 1
         run_id = str(safe_str(result.get("run_id")))
         if run_id:

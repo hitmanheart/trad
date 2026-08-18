@@ -8,7 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from zservices.training.rl_training_runtime_selection_helpers import resolve_selection_and_broad_load
+from zservices.training.rl_training_runtime_selection_helpers import (
+    TRAINING_SYMBOL_HOLDOUT_SCOPE_ALL_STAGES,
+    TRAINING_SYMBOL_HOLDOUT_SCOPE_STAGE1_ONLY,
+    apply_training_symbol_holdout_scope,
+    resolve_selection_and_broad_load,
+    resolve_training_symbol_holdout_scope,
+)
 
 
 def _fixed_loader(*, symbols: list[str], **_kwargs: object):
@@ -60,6 +66,73 @@ def test_selector_snapshot_uses_selected_symbols_for_broad_stage() -> None:
 
     assert result["selection_mode"] == "selector_snapshot_selected_symbols"
     assert result["broad_symbols"] == ["000001.SZ", "000002.SZ"]
+
+
+def test_training_symbol_holdout_scope_keeps_default_fine_pool_unchanged() -> None:
+    fine_map = {symbol: object() for symbol in ["A", "B"]}
+
+    result = apply_training_symbol_holdout_scope(
+        scope=TRAINING_SYMBOL_HOLDOUT_SCOPE_STAGE1_ONLY,
+        holdout_symbols=["B"],
+        fine_symbols=["A", "B"],
+        fine_map=fine_map,
+        minimum_fine_symbol_count=2,
+    )
+
+    assert result["fine_symbols"] == ["A", "B"]
+    assert result["diagnostics"]["holdout_fine_overlap_before"] == 1
+    assert result["diagnostics"]["holdout_fine_overlap_after"] == 1
+
+
+def test_all_training_stages_holdout_removes_holdout_from_fine_pool() -> None:
+    fine_map = {symbol: object() for symbol in ["A", "B", "C"]}
+
+    result = apply_training_symbol_holdout_scope(
+        scope=TRAINING_SYMBOL_HOLDOUT_SCOPE_ALL_STAGES,
+        holdout_symbols=["B"],
+        fine_symbols=["A", "B", "C"],
+        fine_map=fine_map,
+        minimum_fine_symbol_count=2,
+    )
+
+    assert result["fine_symbols"] == ["A", "C"]
+    assert set(result["fine_map"]) == {"A", "C"}
+    assert result["diagnostics"]["holdout_fine_overlap_before"] == 1
+    assert result["diagnostics"]["holdout_fine_overlap_after"] == 0
+    assert result["diagnostics"]["excluded_from_fine_count"] == 1
+
+
+def test_all_training_stages_holdout_requires_static_scratch_training() -> None:
+    assert (
+        resolve_training_symbol_holdout_scope(
+            meta={"disable_incumbent_continue": True},
+            active_symbol_permutation_policy="episode_static_v1",
+        )
+        == TRAINING_SYMBOL_HOLDOUT_SCOPE_STAGE1_ONLY
+    )
+    assert (
+        resolve_training_symbol_holdout_scope(
+            meta={
+                "training_symbol_holdout_scope": TRAINING_SYMBOL_HOLDOUT_SCOPE_ALL_STAGES,
+                "disable_incumbent_continue": True,
+            },
+            active_symbol_permutation_policy="episode_static_v1",
+        )
+        == TRAINING_SYMBOL_HOLDOUT_SCOPE_ALL_STAGES
+    )
+    with pytest.raises(ValueError, match="requires_episode_static"):
+        resolve_training_symbol_holdout_scope(
+            meta={
+                "training_symbol_holdout_scope": TRAINING_SYMBOL_HOLDOUT_SCOPE_ALL_STAGES,
+                "disable_incumbent_continue": True,
+            },
+            active_symbol_permutation_policy="selector_daily_held_first_v1",
+        )
+    with pytest.raises(ValueError, match="requires_scratch"):
+        resolve_training_symbol_holdout_scope(
+            meta={"training_symbol_holdout_scope": TRAINING_SYMBOL_HOLDOUT_SCOPE_ALL_STAGES},
+            active_symbol_permutation_policy="episode_static_v1",
+        )
 
 
 def test_candidate_snapshot_uses_trader_candidate_pool_for_broad_stage() -> None:

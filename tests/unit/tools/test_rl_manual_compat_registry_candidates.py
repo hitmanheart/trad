@@ -579,6 +579,8 @@ def test_build_trader_report_omits_legacy_release_gate_fields_from_current_summa
                 "metadata": {
                     "training_mode": "formal",
                     "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+                    "registry_write_applied": False,
+                    "registry_write_skip_reason": "registry_write_disabled",
                 }
             }
         ),
@@ -643,6 +645,8 @@ def test_build_trader_report_omits_legacy_release_gate_fields_from_current_summa
     )
 
     assert out["model_gate_passed"] is True
+    assert out["promoted"] is False
+    assert out["promotion_reason"] == "registry_write_disabled"
     assert out["model_gate_reason"] == "model_gate_passed"
     assert out["model_gate_score"] == 77.5
     assert out["model_gate_score_delta"] == 6.2

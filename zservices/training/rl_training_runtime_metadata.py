@@ -1075,6 +1075,7 @@ def _build_model_compatibility_signature(
     policy_arch: str = "MlpPolicy",
     buy_execution_projection_mode: str = "training_cash_only_v1",
     active_symbol_permutation_policy: str = "episode_static_v1",
+    training_symbol_holdout_scope: str = "stage1_only_v1",
 ) -> JsonDict:
     signature: JsonDict = {
         "trader_type": str(trader_type),
@@ -1097,6 +1098,9 @@ def _build_model_compatibility_signature(
         signature["active_symbol_permutation_policy"] = str(active_symbol_permutation_policy)
     if str(active_symbol_permutation_policy) == "selector_daily_held_first_v1":
         signature["stage2_candidate_scope_semantics"] = "pit_daily_union_v1"
+    signature["training_symbol_holdout_scope"] = str(
+        training_symbol_holdout_scope or "stage1_only_v1"
+    )
     bucket_digest = str(action_space_identity.get("target_position_buckets_digest") or "").strip()
     if str(action_space_identity.get("family") or "") == "bucketed_target_position" and bucket_digest:
         signature["target_position_buckets_digest"] = bucket_digest

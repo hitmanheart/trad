@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import time
 from collections.abc import Callable
@@ -31,6 +32,7 @@ __all__ = [
     '_load_schedule_and_selected_traders',
     '_acquire_outer_trader_locks',
     '_prepare_trader_plan_contexts',
+    '_load_formal_repeat_resume_context',
     '_release_locks',
     '_should_use_parallel_batch_runner',
     '_build_batch_success_payload',
@@ -88,6 +90,157 @@ __all__ = [
     '_update_active_training_task',
     '_publish_active_training_task_update',
 ]
+
+
+def _json_sha256(payload: object) -> str:
+    return hashlib.sha256(
+        json.dumps(payload, ensure_ascii=True, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+
+
+def _load_formal_repeat_resume_context(
+    *,
+    args: argparse.Namespace,
+    mode: str,
+    traders: list[str],
+) -> dict[str, Any]:
+    """Load an immutable seed-1 recheck for a seed-2-only repeat recovery."""
+    run_id = str(getattr(args, "resume_formal_repeat_run_id", "") or "").strip()
+    result_raw = str(
+        getattr(args, "resume_formal_repeat_policy_raw_result_path", "") or ""
+    ).strip()
+    if not run_id and not result_raw:
+        return {}
+    if not run_id or not result_raw:
+        raise ValueError("formal_repeat_resume_requires_run_id_and_policy_raw_result")
+    if str(mode).strip().lower() != "formal" or len(traders) != 1:
+        raise ValueError("formal_repeat_resume_requires_single_trader_formal_mode")
+
+    trader_type = str(traders[0])
+    run_dir = Path("runtime_data") / "training_runs" / run_id
+    manifest_path = run_dir / "manifest.json"
+    result_path = _host_path_from_container_path(result_raw)
+    try:
+        result_path.resolve().relative_to((run_dir / "policy_raw_compare").resolve())
+    except (OSError, ValueError):
+        raise ValueError("formal_repeat_resume_result_outside_source_run") from None
+    manifest = _read_json(manifest_path) if manifest_path.is_file() else {}
+    result = _read_json(result_path) if result_path.is_file() else {}
+    if not isinstance(manifest, dict) or not isinstance(result, dict):
+        raise ValueError("formal_repeat_resume_evidence_missing")
+    metadata = manifest.get("metadata")
+    metadata = dict(metadata) if isinstance(metadata, dict) else {}
+    selection = manifest.get("selection")
+    selection = dict(selection) if isinstance(selection, dict) else {}
+
+    if (
+        str(manifest.get("status") or "") != "completed"
+        or str(manifest.get("run_id") or "") != run_id
+        or str(manifest.get("trader_type") or "") != trader_type
+        or str(metadata.get("schedule_mode") or metadata.get("mode") or "") != "formal"
+        or int(metadata.get("repeat_index") or 0) != 1
+        or int(metadata.get("repeat_total") or 0) != 2
+        or bool(metadata.get("registry_write_applied"))
+    ):
+        raise ValueError("formal_repeat_resume_seed1_manifest_invalid")
+    requested_seed = int(getattr(args, "seed", metadata.get("seed") or 0) or 0)
+    if requested_seed != int(metadata.get("seed") or 0):
+        raise ValueError("formal_repeat_resume_base_seed_mismatch")
+
+    request_path = _host_path_from_container_path(str(result.get("request_path") or ""))
+    request = _read_json(request_path) if request_path.is_file() else {}
+    if not isinstance(request, dict) or str(result.get("request_sha256") or "") != _json_sha256(request):
+        raise ValueError("formal_repeat_resume_request_digest_mismatch")
+    artifact_id = str(request.get("artifact_id") or result.get("challenger_artifact_id") or "")
+    rolling = result.get("rolling_research_account_evidence")
+    rolling = dict(rolling) if isinstance(rolling, dict) else {}
+    if (
+        str(result.get("status") or "") != "ready"
+        or str(result.get("winner") or "") != "challenger"
+        or str(result.get("challenger_artifact_id") or "") != artifact_id
+        or str(request.get("run_id") or "") != run_id
+        or str(request.get("trader_type") or "") != trader_type
+        or str(request.get("artifact_id") or "") != artifact_id
+        or str(request.get("as_of_date") or "") != str(manifest.get("as_of_date") or "")
+        or str(rolling.get("status") or "") != "ok"
+        or str(rolling.get("semantics_version") or "")
+        != "account_epoch_events_continuous_t1_v1"
+        or int(rolling.get("effective_execution_day_count") or 0) != 25
+        or not str(rolling.get("continuity_contract_digest") or "").strip()
+    ):
+        raise ValueError("formal_repeat_resume_policy_raw_not_strict_winner")
+
+    frozen_path = _host_path_from_container_path(
+        str(metadata.get("frozen_incumbent_registry_path") or "")
+    )
+    frozen = _read_json(frozen_path) if frozen_path.is_file() else {}
+    current_path = Path("runtime_data") / "trader_rl_incumbent_registry.json"
+    current = _read_json(current_path) if current_path.is_file() else {}
+    frozen_incumbents = frozen.get("incumbents") if isinstance(frozen, dict) else {}
+    current_incumbents = current.get("incumbents") if isinstance(current, dict) else {}
+    frozen_node = (
+        frozen_incumbents.get(trader_type) if isinstance(frozen_incumbents, dict) else None
+    )
+    current_node = (
+        current_incumbents.get(trader_type) if isinstance(current_incumbents, dict) else None
+    )
+    if (
+        not isinstance(frozen_node, dict)
+        or not isinstance(current_node, dict)
+        or _json_sha256(frozen_node) != _json_sha256(current_node)
+        or str(frozen_node.get("artifact_id") or "")
+        != str(result.get("incumbent_artifact_id") or "")
+    ):
+        raise ValueError("formal_repeat_resume_frozen_incumbent_changed")
+
+    selection_artifact_path = _host_path_from_container_path(
+        str(metadata.get("selection_artifact_path") or "")
+    )
+    selection_artifact = (
+        _read_json(selection_artifact_path) if selection_artifact_path.is_file() else {}
+    )
+    if (
+        not isinstance(selection_artifact, dict)
+        or str(selection_artifact.get("run_id") or "") != run_id
+        or str(selection_artifact.get("trader_type") or "") != trader_type
+        or str(selection_artifact.get("as_of_date") or "")
+        != str(manifest.get("as_of_date") or "")
+        or str(selection_artifact.get("training_symbol_holdout_scope") or "")
+        != str(metadata.get("training_symbol_holdout_scope") or "")
+    ):
+        raise ValueError("formal_repeat_resume_selection_artifact_invalid")
+
+    promotion = metadata.get("promotion_decision")
+    promotion = dict(promotion) if isinstance(promotion, dict) else {}
+    promotion["policy_raw_compare"] = dict(result)
+    promotion["incumbent_artifact_id"] = str(result.get("incumbent_artifact_id") or "")
+    primary_result = {
+        "success": True,
+        "run_id": run_id,
+        "trader_type": trader_type,
+        "artifact_id": artifact_id,
+        "manifest_path": str(manifest_path.as_posix()),
+        "metrics": dict(manifest.get("metrics") or {}),
+        "promotion_decision": promotion,
+        "policy_raw_compare": dict(result),
+        "registry_write_applied": False,
+        "registry_write_skip_reason": "formal_repeat_waits_for_cross_seed_consensus",
+    }
+    if not primary_policy_raw_repeat_preliminary_passed(result=primary_result):
+        raise ValueError("formal_repeat_resume_primary_precheck_failed")
+    return {
+        "trader_type": trader_type,
+        "run_id": run_id,
+        "repeat_group_id": str(metadata.get("repeat_group_id") or ""),
+        "frozen_registry_path": str(frozen_path.as_posix()),
+        "frozen_registry_batch_id": str(
+            metadata.get("frozen_incumbent_registry_batch_id") or ""
+        ),
+        "primary_result": primary_result,
+        "policy_raw_result_path": str(result_path.as_posix()),
+        "policy_raw_request_sha256": str(result.get("request_sha256") or ""),
+        "selection": selection,
+    }
 
 _MAIN_MODULE: object | None = None
 
@@ -191,6 +344,7 @@ def _build_trader_plan_context(
     as_of_date: str,
     reuse_selection_map: dict[str, str],
     compare_baseline_map: dict[str, str],
+    schedule_meta: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
     return {}, {}, []
 
@@ -411,6 +565,11 @@ def _prepare_trader_plan_contexts(
     compare_baseline_map: dict[str, str],
     results: dict[str, Any],
 ) -> dict[str, dict[str, Any]]:
+    resume_context = _load_formal_repeat_resume_context(
+        args=args,
+        mode=str(mode),
+        traders=traders,
+    )
     frozen_registry_path = ""
     frozen_registry_payload: dict[str, Any] = {}
     repeat_freeze_required = False
@@ -426,7 +585,20 @@ def _prepare_trader_plan_contexts(
             if repeat_runs > 1:
                 repeat_freeze_required = True
                 break
-    if repeat_freeze_required and not bool(getattr(args, "dry_run", False)):
+    if resume_context:
+        frozen_registry_path = str(resume_context["frozen_registry_path"])
+        frozen_registry_payload = _read_json(Path(frozen_registry_path))
+        if not isinstance(frozen_registry_payload, dict):
+            raise RuntimeError("formal_repeat_resume_frozen_registry_unreadable")
+        results["formal_repeat_resume"] = {
+            "status": "ready",
+            "source_run_id": str(resume_context["run_id"]),
+            "policy_raw_result_path": str(resume_context["policy_raw_result_path"]),
+            "policy_raw_request_sha256": str(resume_context["policy_raw_request_sha256"]),
+            "frozen_registry_path": frozen_registry_path,
+            "history_mutated": False,
+        }
+    elif repeat_freeze_required and not bool(getattr(args, "dry_run", False)):
         source_path = Path("runtime_data") / "trader_rl_incumbent_registry.json"
         raw_registry = _read_json(source_path) if source_path.exists() else {}
         frozen_registry_payload = dict(raw_registry) if isinstance(raw_registry, dict) else {}
@@ -468,7 +640,9 @@ def _prepare_trader_plan_contexts(
                     f"{tt}:expected={expected_run_id}:frozen={frozen_run_id or 'missing'}"
                 )
             cfg["frozen_incumbent_registry_path"] = frozen_registry_path
-            cfg["frozen_incumbent_registry_batch_id"] = str(bid)
+            cfg["frozen_incumbent_registry_batch_id"] = str(
+                resume_context.get("frozen_registry_batch_id") or bid
+            )
         meta, planned, repeat_plan = _build_trader_plan_context(
             trader_type=str(tt),
             cfg=cfg,
@@ -480,10 +654,27 @@ def _prepare_trader_plan_contexts(
             compare_baseline_map=compare_baseline_map,
             schedule_meta=schedule_meta,
         )
+        if resume_context and str(tt) == str(resume_context["trader_type"]):
+            original_group_id = str(resume_context["repeat_group_id"])
+            if not original_group_id or len(repeat_plan) != 2:
+                raise RuntimeError("formal_repeat_resume_plan_identity_invalid")
+            for repeat_item in repeat_plan:
+                repeat_item["repeat_group_id"] = original_group_id
+                repeat_meta = repeat_item.get("extra_metadata")
+                if isinstance(repeat_meta, dict):
+                    repeat_meta["repeat_group_id"] = original_group_id
+            meta["repeat_group_id"] = original_group_id
+            planned["meta"] = dict(meta)
+            planned["repeat_plan"] = _build_planned_repeat_view(repeat_plan)
         trader_plan_contexts[str(tt)] = {
             "meta": dict(meta),
             "planned": dict(planned),
             "repeat_plan": list(repeat_plan),
+            "resume_primary_result": (
+                dict(resume_context["primary_result"])
+                if resume_context and str(tt) == str(resume_context["trader_type"])
+                else {}
+            ),
         }
         results["results_by_trader_type"][str(tt)] = {
             "status": "planned",
@@ -676,13 +867,40 @@ def _run_serial_trader_training_batches(
                 },
             )
 
+        raw_resume_primary = context.get("resume_primary_result")
+        resume_primary = (
+            dict(raw_resume_primary) if isinstance(raw_resume_primary, dict) else {}
+        )
         repeat_results: list[dict[str, Any]] = []
         # Formal repeats share only the selection identity.  The incumbent
         # snapshot was fixed before this loop and remains each repeat's model
         # start point; do not chain challenger weights between seeds.
         repeat_selection_reports: dict[str, dict[str, Any]] = {}
         primary_result: dict[str, Any] | None = None
-        for repeat_item in repeat_plan:
+        repeat_plan_to_run = list(repeat_plan)
+        if resume_primary:
+            if not repeat_plan or not _primary_policy_raw_repeat_preliminary_passed(
+                result=resume_primary
+            ):
+                raise RuntimeError("formal_repeat_resume_primary_precheck_failed")
+            primary_result = dict(resume_primary)
+            first_repeat = repeat_plan[0]
+            repeat_results.append(
+                _build_repeat_result_entry(
+                    repeat_item=first_repeat,
+                    continue_overrides={},
+                    trader_type=str(tt),
+                    repeat_search_signature={"status": "resumed_readonly_seed1"},
+                    result=primary_result,
+                )
+            )
+            repeat_selection_reports[str(tt)] = build_repeat_candidate_report_from_training_result(
+                trader_type=str(tt),
+                result=primary_result,
+                continue_source_label="formal_repeat_resume_selection_source",
+            )
+            repeat_plan_to_run = repeat_plan[1:]
+        for repeat_item in repeat_plan_to_run:
             raw_repeat_meta = repeat_item.get("extra_metadata")
             repeat_meta = dict(raw_repeat_meta) if isinstance(raw_repeat_meta, dict) else {}
             repeat_index = int(repeat_item.get("repeat_index") or 0)

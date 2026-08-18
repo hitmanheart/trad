@@ -166,11 +166,28 @@ def _release_lock_best_effort(
     lock: _SupportsRelease,
     *,
     diagnostic_exceptions: tuple[type[BaseException], ...],
-) -> None:
+) -> BaseException | None:
     try:
         lock.release()
-    except diagnostic_exceptions:
-        return
+    except Exception as exc:  # noqa: BLE001 - cleanup cannot reverse an authoritative registry write.
+        return exc
+    return None
+
+
+def _registry_points_to_artifact(
+    *,
+    registry_path: Path,
+    trader_type: str,
+    artifact_id: str,
+    load_incumbent_registry_fn: Callable[[Path], JsonDict],
+) -> bool:
+    try:
+        registry_payload = load_incumbent_registry_fn(registry_path)
+    except Exception:  # noqa: BLE001 - verification is used only after an interrupted atomic write.
+        return False
+    incumbents = _safe_dict(registry_payload.get("incumbents"))
+    incumbent = _safe_dict(incumbents.get(str(trader_type)))
+    return str(incumbent.get("artifact_id") or "") == str(artifact_id)
 
 
 def _validate_formal_registry_incumbent_before_publish(
@@ -240,6 +257,7 @@ def _publish_completed_incumbent_and_serving_snapshots(
     sync_rl_serving_model_snapshots_for_trader_fn: Callable[..., JsonDict],
     build_serving_model_snapshots_metadata_fn: Callable[..., JsonDict],
     apply_serving_model_snapshots_metadata_fn: Callable[..., None],
+    write_manifest_fn: Callable[..., None],
     utc_now_iso_fn: Callable[[], str],
     diagnostic_exceptions: tuple[type[BaseException], ...],
 ) -> tuple[JsonDict, JsonDict | None]:
@@ -254,6 +272,7 @@ def _publish_completed_incumbent_and_serving_snapshots(
     registry_path = build_incumbent_registry_path_fn(runtime_dir)
     bootstrap_registry_path = build_bootstrap_incumbent_registry_path_fn(runtime_dir)
     registry_write_applied = False
+    committed_manifest_persisted = False
     if bool(registry_write_enabled) and bool(registry_write_gate.get("allowed")):
         registry_lock = acquire_runtime_process_lock_with_retry_fn(
             path=build_incumbent_registry_lock_path_fn(runtime_dir)
@@ -288,16 +307,59 @@ def _publish_completed_incumbent_and_serving_snapshots(
                 )
                 registry_payload["incumbents"] = dict(incumbents)
                 registry_payload["updated_at_utc"] = str(manifest.finished_at_utc or utc_now_iso_fn())
-                write_incumbent_registry_fn(registry_path, registry_payload)
-                registry_write_applied = True
+                try:
+                    write_incumbent_registry_fn(registry_path, registry_payload)
+                    registry_write_applied = True
+                except BaseException as exc:
+                    registry_write_applied = _registry_points_to_artifact(
+                        registry_path=registry_path,
+                        trader_type=str(trader_type),
+                        artifact_id=str(artifact_id),
+                        load_incumbent_registry_fn=load_incumbent_registry_fn,
+                    )
+                    if not registry_write_applied or not isinstance(exc, Exception):
+                        raise
+                    for metadata in (manifest.metadata, runtime_metadata):
+                        metadata["registry_write_confirmation"] = {
+                            "status": "error",
+                            "reason": str(exc),
+                            "exception_type": type(exc).__name__,
+                            "commit_confirmed": True,
+                            "authority": "diagnostic_only",
+                        }
         finally:
-            _release_lock_best_effort(registry_lock, diagnostic_exceptions=diagnostic_exceptions)
+            if registry_write_applied:
+                for metadata in (manifest.metadata, runtime_metadata):
+                    metadata["registry_write_applied"] = True
+            registry_lock_release_error = _release_lock_best_effort(
+                registry_lock,
+                diagnostic_exceptions=diagnostic_exceptions,
+            )
+            if registry_lock_release_error is not None:
+                for metadata in (manifest.metadata, runtime_metadata):
+                    metadata["registry_lock_release"] = {
+                        "status": "error",
+                        "reason": str(registry_lock_release_error),
+                        "exception_type": type(registry_lock_release_error).__name__,
+                        "authority": "diagnostic_only",
+                    }
         if registry_write_applied:
             for metadata in (manifest.metadata, runtime_metadata):
                 metadata.pop("registry_write_skipped", None)
                 metadata.pop("registry_write_skip_reason", None)
             manifest.metadata["incumbent_registry_path"] = str(registry_path.as_posix())
             runtime_metadata["incumbent_registry_path"] = str(registry_path.as_posix())
+            try:
+                write_manifest_fn(manifest=manifest, manifest_path=run_dir / "manifest.json")
+                committed_manifest_persisted = True
+            except Exception as exc:  # noqa: BLE001 - registry is already the formal commit point.
+                for metadata in (manifest.metadata, runtime_metadata):
+                    metadata["registry_commit_manifest_write"] = {
+                        "status": "error",
+                        "reason": str(exc),
+                        "exception_type": type(exc).__name__,
+                        "authority": "diagnostic_only",
+                    }
             try:
                 bootstrap_lock = acquire_runtime_process_lock_with_retry_fn(
                     path=build_bootstrap_incumbent_registry_lock_path_fn(runtime_dir)
@@ -311,12 +373,24 @@ def _publish_completed_incumbent_and_serving_snapshots(
                         bootstrap_payload["updated_at_utc"] = str(manifest.finished_at_utc or utc_now_iso_fn())
                         write_bootstrap_incumbent_registry_fn(bootstrap_registry_path, bootstrap_payload)
                 finally:
-                    _release_lock_best_effort(bootstrap_lock, diagnostic_exceptions=diagnostic_exceptions)
-            except diagnostic_exceptions as exc:
+                    bootstrap_lock_release_error = _release_lock_best_effort(
+                        bootstrap_lock,
+                        diagnostic_exceptions=diagnostic_exceptions,
+                    )
+                    if bootstrap_lock_release_error is not None:
+                        for metadata in (manifest.metadata, runtime_metadata):
+                            metadata["bootstrap_registry_lock_release"] = {
+                                "status": "error",
+                                "reason": str(bootstrap_lock_release_error),
+                                "exception_type": type(bootstrap_lock_release_error).__name__,
+                                "authority": "diagnostic_only",
+                            }
+            except Exception as exc:  # noqa: BLE001 - registry is already the formal commit point.
                 for metadata in (manifest.metadata, runtime_metadata):
                     metadata["bootstrap_cleanup_after_registry_publish"] = {
                         "status": "error",
                         "reason": str(exc),
+                        "exception_type": type(exc).__name__,
                         "authority": "diagnostic_only",
                     }
     if not registry_write_applied:
@@ -327,31 +401,75 @@ def _publish_completed_incumbent_and_serving_snapshots(
         )
         manifest.metadata["registry_write_skipped"] = True
         runtime_metadata["registry_write_skipped"] = True
+        manifest.metadata["registry_write_applied"] = False
+        runtime_metadata["registry_write_applied"] = False
         manifest.metadata["registry_write_skip_reason"] = str(skip_reason)
         runtime_metadata["registry_write_skip_reason"] = str(skip_reason)
         manifest.metadata["bootstrap_incumbent_registry_path"] = str(bootstrap_registry_path.as_posix())
         runtime_metadata["bootstrap_incumbent_registry_path"] = str(bootstrap_registry_path.as_posix())
         if bool(registry_write_enabled):
-            emit_registry_write_gate_audit_fn(
-                trader_type=str(trader_type),
-                artifact_id=str(artifact_id),
-                promotion_decision=dict(promotion_decision),
-                challenger_summary=dict(challenger_compare_summary),
-                registry_write_gate=dict(registry_write_gate),
-            )
+            try:
+                emit_registry_write_gate_audit_fn(
+                    trader_type=str(trader_type),
+                    artifact_id=str(artifact_id),
+                    promotion_decision=dict(promotion_decision),
+                    challenger_summary=dict(challenger_compare_summary),
+                    registry_write_gate=dict(registry_write_gate),
+                )
+            except Exception as exc:  # noqa: BLE001 - audit I/O cannot change completed-run semantics.
+                for metadata in (manifest.metadata, runtime_metadata):
+                    metadata["registry_write_gate_audit"] = {
+                        "status": "error",
+                        "reason": str(exc),
+                        "exception_type": type(exc).__name__,
+                        "authority": "diagnostic_only",
+                    }
 
-    if bool(registry_write_enabled) and bool(registry_write_applied):
+    if bool(registry_write_applied) and not bool(committed_manifest_persisted):
+        try:
+            write_manifest_fn(manifest=manifest, manifest_path=run_dir / "manifest.json")
+            committed_manifest_persisted = True
+        except Exception as exc:  # noqa: BLE001 - one bounded recovery retry after the formal commit.
+            for metadata in (manifest.metadata, runtime_metadata):
+                metadata["registry_commit_manifest_retry"] = {
+                    "status": "error",
+                    "reason": str(exc),
+                    "exception_type": type(exc).__name__,
+                    "authority": "diagnostic_only",
+                }
+
+    if bool(registry_write_enabled) and bool(registry_write_applied) and bool(committed_manifest_persisted):
         try:
             snapshot_sync_result = sync_rl_serving_model_snapshots_for_trader_fn(
                 trader_type=str(trader_type),
                 runtime_dir=runtime_dir,
             )
-        except diagnostic_exceptions as exc:
-            snapshot_sync_result = build_serving_model_snapshots_metadata_fn(
-                status="error",
-                reason=str(exc),
-                trader_type=str(trader_type),
-            )
+        except Exception as exc:  # noqa: BLE001 - registry commit remains authoritative.
+            try:
+                snapshot_sync_result = build_serving_model_snapshots_metadata_fn(
+                    status="error",
+                    reason=str(exc),
+                    trader_type=str(trader_type),
+                )
+            except Exception as metadata_exc:  # noqa: BLE001 - preserve the original serving failure.
+                snapshot_sync_result = {
+                    "status": "error",
+                    "reason": str(exc),
+                    "trader_type": str(trader_type),
+                    "metadata_builder_error": str(metadata_exc),
+                    "metadata_builder_exception_type": type(metadata_exc).__name__,
+                }
+            snapshot_sync_result["exception_type"] = type(exc).__name__
+    elif bool(registry_write_applied):
+        snapshot_sync_result = {
+            "status": "error",
+            "reason": "registry_commit_manifest_write_failed",
+            "trader_type": str(trader_type),
+            "exception_type": str(
+                _safe_dict(manifest.metadata.get("registry_commit_manifest_write")).get("exception_type")
+                or "RuntimeError"
+            ),
+        }
     elif bool(registry_write_enabled):
         snapshot_sync_result = build_serving_model_snapshots_metadata_fn(
             status="skipped",
@@ -370,11 +488,12 @@ def _publish_completed_incumbent_and_serving_snapshots(
             runtime_metadata=runtime_metadata,
             snapshot_sync_result=snapshot_sync_result,
         )
-    except diagnostic_exceptions as exc:
+    except Exception as exc:  # noqa: BLE001 - metadata enrichment is diagnostic after the commit decision.
         for metadata in (manifest.metadata, runtime_metadata):
             metadata["serving_snapshot_metadata_apply"] = {
                 "status": "error",
                 "reason": str(exc),
+                "exception_type": type(exc).__name__,
                 "authority": "diagnostic_only",
             }
     return registry_write_gate, snapshot_sync_result

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import time
 import uuid
@@ -310,14 +311,28 @@ def _build_policy_raw_signals(
         row = dict(item)
         symbol = str(row.get("symbol") or "").strip()
         raw_target = _float_or_none(row.get("rl_target_position_seat_local"))
+        raw_current = _float_or_none(row.get("rl_current_position_seat_local"))
         account_scale = _float_or_none(row.get("seat_to_account_position_scale"))
-        if not symbol or raw_target is None or account_scale is None or not 0.0 < account_scale <= 1.0:
+        if (
+            not symbol
+            or raw_target is None
+            or raw_current is None
+            or account_scale is None
+            or not math.isfinite(raw_target)
+            or not math.isfinite(raw_current)
+            or not math.isfinite(account_scale)
+            or not 0.0 < account_scale <= 1.0
+        ):
             continue
         current_symbol_position = _dict_value_or_empty(row, "current_symbol_position")
         current_shares = _float_or_none(current_symbol_position.get("shares_total"))
         if current_shares is not None and current_shares > 0.0:
             shares_by_symbol[symbol] = float(current_shares)
-        row["target_position"] = float(max(0.0, min(1.0, raw_target)) * account_scale)
+        target_position = float(max(0.0, min(1.0, raw_target)) * account_scale)
+        current_position = float(max(0.0, min(1.0, raw_current)) * account_scale)
+        row["target_position"] = float(target_position)
+        row["current_position"] = float(current_position)
+        row["delta_target_position"] = float(target_position - current_position)
         row["target_position_semantic"] = "policy_raw_seat_local_scaled_to_account_for_execution_v1"
         row["target_position_role"] = "paired_policy_raw_fair25d_execution_only"
         row["owner_trader"] = str(row.get("owner_trader") or trader_type)
@@ -352,6 +367,15 @@ def _attach_policy_raw_owned_positions(
             continue
         if str(symbol) not in signals:
             continue
+        serving_position = _dict_value_or_empty(
+            signals[str(symbol)],
+            "current_symbol_position",
+        )
+        serving_shares = _float_or_none(serving_position.get("shares_total"))
+        if serving_shares is not None and abs(float(serving_shares) - float(shares)) > 1e-6:
+            raise ValueError(
+                f"policy_raw_serving_ledger_current_position_mismatch:{trader_type}:{symbol}"
+            )
         signals[str(symbol)]["current_symbol_position"] = dict(row)
         shares_by_symbol[str(symbol)] = float(shares)
 
@@ -648,10 +672,42 @@ def _pick_weekly_window_ends(days: list[str]) -> list[str]:
     return [sorted(items)[-1] for _key, items in sorted(by_week.items(), key=lambda row: row[0])]
 
 
-def _plan_exists_for_all_traders(*, plan_root: Path, as_of: str, trader_types: list[str]) -> bool:
+def _plan_has_complete_policy_raw_targets(*, plan_path: Path, trader_type: str) -> bool:
+    """Treat a policy-RAW plan as resumable only when its serving rows are complete."""
+    plan_payload = _read_json_dict(plan_path)
+    if not plan_payload:
+        return False
+    try:
+        _build_policy_raw_signals(
+            plan_payload=plan_payload,
+            trader_type=str(trader_type),
+        )
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return False
+    return True
+
+
+def _plan_exists_for_all_traders(
+    *,
+    plan_root: Path,
+    as_of: str,
+    trader_types: list[str],
+    evaluation_target_source: str = "formal_current",
+) -> bool:
     day = date.fromisoformat(str(as_of))
+    require_policy_raw_targets = str(evaluation_target_source) == "policy_raw_seat_local"
     for trader_type in trader_types:
-        if not plan_path_for(plan_root=plan_root, as_of=day, trader_type=str(trader_type)).exists():
+        plan_path = plan_path_for(plan_root=plan_root, as_of=day, trader_type=str(trader_type))
+        if not plan_path.exists():
+            return False
+        if (
+            require_policy_raw_targets
+            and str(trader_type) != "default"
+            and not _plan_has_complete_policy_raw_targets(
+                plan_path=plan_path,
+                trader_type=str(trader_type),
+            )
+        ):
             return False
     return True
 
@@ -679,6 +735,8 @@ def _int_or_none(value: object) -> int | None:
 def _float_or_none(value: object) -> float | None:
     if value is None or value == "":
         return None
+    if isinstance(value, bool):
+        return None
     if isinstance(value, (str, int, float)):
         try:
             return float(value)
@@ -687,7 +745,13 @@ def _float_or_none(value: object) -> float | None:
     return None
 
 
-def _inspect_plan_coverage(*, plan_root: Path, trading_days: list[str], trader_types: list[str]) -> JsonDict:
+def _inspect_plan_coverage(
+    *,
+    plan_root: Path,
+    trading_days: list[str],
+    trader_types: list[str],
+    evaluation_target_source: str = "formal_current",
+) -> JsonDict:
     per_trader: JsonDict = {}
     missing_days_union: set[str] = set()
     total_expected = int(len(trading_days))
@@ -699,7 +763,14 @@ def _inspect_plan_coverage(*, plan_root: Path, trading_days: list[str], trader_t
                 as_of=date.fromisoformat(str(day_str)),
                 trader_type=str(trader_type),
             )
-            if not path.exists():
+            if not path.exists() or (
+                str(evaluation_target_source) == "policy_raw_seat_local"
+                and str(trader_type) != "default"
+                and not _plan_has_complete_policy_raw_targets(
+                    plan_path=path,
+                    trader_type=str(trader_type),
+                )
+            ):
                 missing_days.append(day_str)
                 missing_days_union.add(day_str)
         present = max(0, total_expected - len(missing_days))
@@ -713,7 +784,12 @@ def _inspect_plan_coverage(*, plan_root: Path, trading_days: list[str], trader_t
     complete_days = [
         day
         for day in trading_days
-        if _plan_exists_for_all_traders(plan_root=plan_root, as_of=day, trader_types=trader_types)
+        if _plan_exists_for_all_traders(
+            plan_root=plan_root,
+            as_of=day,
+            trader_types=trader_types,
+            evaluation_target_source=evaluation_target_source,
+        )
     ]
     return {
         "plan_root": str(plan_root).replace("\\", "/"),
@@ -1712,7 +1788,13 @@ def _write_runtime_state(payload: Mapping[str, object]) -> None:
     _safe_write_json(Path(raw_path) if raw_path else RUNTIME_STATUS_PATH, public_payload)
 
 
-def _load_resume_items(*, request_fingerprint: str, history_dir: Path | None = None) -> dict[str, JsonDict]:
+def _load_resume_items(
+    *,
+    request_fingerprint: str,
+    history_dir: Path | None = None,
+    require_complete_effective_25d_evidence: bool = False,
+    trader_types: list[str] | None = None,
+) -> dict[str, JsonDict]:
     source_dir = history_dir or OUT_HIST_DIR
     if not source_dir.exists():
         return {}
@@ -1738,6 +1820,13 @@ def _load_resume_items(*, request_fingerprint: str, history_dir: Path | None = N
             status = str(item.get("status") or "").lower().strip()
             if status == "error":
                 continue
+            if require_complete_effective_25d_evidence:
+                evidence = _load_effective_25d_evidence_from_replay_item(
+                    replay_item=item,
+                    trader_types=list(trader_types or []),
+                )
+                if str(evidence.get("status") or "").strip().lower() != "ok":
+                    continue
             out[window_end] = dict(item)
         if out:
             return out
@@ -1866,7 +1955,12 @@ def _rebuild_all_plans_with_current_incumbents(
         day_dir = plan_root / day.isoformat()
         day_dir.mkdir(parents=True, exist_ok=True)
 
-        if use_resume and _plan_exists_for_all_traders(plan_root=plan_root, as_of=trading_day, trader_types=trader_types):
+        if use_resume and _plan_exists_for_all_traders(
+            plan_root=plan_root,
+            as_of=trading_day,
+            trader_types=trader_types,
+            evaluation_target_source=evaluation_target_source,
+        ):
             if rolling_account_root is not None and index > 1:
                 try:
                     build_account_config_from_rolling_snapshot(
@@ -2512,6 +2606,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             plan_root=effective_plan_root,
             trading_days=trading_days,
             trader_types=trader_types,
+            evaluation_target_source=evaluation_target_source,
         )
         results_payload["plan_coverage_before"] = coverage_before
 
@@ -2645,6 +2740,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             plan_root=effective_plan_root,
             trading_days=trading_days,
             trader_types=trader_types,
+            evaluation_target_source=evaluation_target_source,
         )
         results_payload["plan_coverage_after"] = coverage_after
         fairness_window_qualification = _build_fairness_window_qualification(
@@ -2668,7 +2764,12 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
         complete_days = [
             day_str
             for day_str in trading_days
-            if _plan_exists_for_all_traders(plan_root=effective_plan_root, as_of=day_str, trader_types=trader_types)
+            if _plan_exists_for_all_traders(
+                plan_root=effective_plan_root,
+                as_of=day_str,
+                trader_types=trader_types,
+                evaluation_target_source=evaluation_target_source,
+            )
         ]
         results_payload["effective_plan_days"] = {
             "count": int(len(complete_days)),
@@ -2713,7 +2814,14 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
         else:
             replay_items: JsonRows = []
             resumed_items = (
-                _load_resume_items(request_fingerprint=request_fingerprint, history_dir=out_hist_dir)
+                _load_resume_items(
+                    request_fingerprint=request_fingerprint,
+                    history_dir=out_hist_dir,
+                    require_complete_effective_25d_evidence=(
+                        evaluation_target_source == "policy_raw_seat_local"
+                    ),
+                    trader_types=list(trader_types),
+                )
                 if bool(request.use_resume)
                 else {}
             )

@@ -1731,6 +1731,7 @@ def test_training_repeat_summary_counts_quality_and_promotion() -> None:
                 "result": {
                     "success": True,
                     "run_id": "run_a",
+                    "registry_write_applied": True,
                     "evidence_gate": {"passed": True},
                     "metrics": {"compare": {"challenger_summary": {"quality_gate_passed": True}}},
                     "promotion_decision": {"decision": "promote"},

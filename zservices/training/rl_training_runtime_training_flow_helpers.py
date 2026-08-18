@@ -93,6 +93,8 @@ def _collect_episode_start_sampling_diagnostics(env_obj: object) -> JsonDict:
                 rows = [dict(raw)]
     if not rows:
         raise RuntimeError("episode_start_sampling_diagnostics_missing")
+    for row in rows:
+        row.pop("start_steps", None)
     return {
         "env_count": int(len(rows)),
         "envs": rows,
@@ -612,13 +614,12 @@ def run_training_flow(
         progress_callback_factory=progress_callback_factory,
         reset_num_timesteps=False,
     )
-    if str(stage1_episode_start_policy_eff) == "seeded_random_start_v1":
-        raw_sampling = meta.get("episode_start_sampling")
-        sampling = dict(raw_sampling) if isinstance(raw_sampling, Mapping) else {}
-        sampling["status"] = "observed"
-        sampling["stage1"] = _collect_episode_start_sampling_diagnostics(env1)
-        sampling["stage2"] = _collect_episode_start_sampling_diagnostics(env2)
-        meta["episode_start_sampling"] = sampling
+    raw_sampling = meta.get("episode_start_sampling")
+    sampling = dict(raw_sampling) if isinstance(raw_sampling, Mapping) else {}
+    sampling["status"] = "observed"
+    sampling["stage1"] = _collect_episode_start_sampling_diagnostics(env1)
+    sampling["stage2"] = _collect_episode_start_sampling_diagnostics(env2)
+    meta["episode_start_sampling"] = sampling
     meta["training_early_stop"] = dict(early_stop_state)
     manifest.metadata = dict(meta)
     write_training_run_manifest_fn(manifest=manifest, manifest_path=run_dir / "manifest.json")

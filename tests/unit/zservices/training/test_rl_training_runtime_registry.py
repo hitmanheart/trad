@@ -7,6 +7,8 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from zservices.training.rl_training_runtime_registry import (
     _publish_completed_incumbent_and_serving_snapshots,
 )
@@ -61,6 +63,7 @@ def test_registry_publish_clears_stale_skip_metadata_after_gate_allows(tmp_path:
         sync_rl_serving_model_snapshots_for_trader_fn=lambda **_: {"status": "ready"},
         build_serving_model_snapshots_metadata_fn=lambda **kwargs: dict(kwargs),
         apply_serving_model_snapshots_metadata_fn=lambda **_: None,
+        write_manifest_fn=lambda **_: None,
         utc_now_iso_fn=lambda: "2026-07-27T01:00:00Z",
         diagnostic_exceptions=(OSError,),
     )
@@ -114,6 +117,7 @@ def test_formal_registry_publish_rejects_changed_incumbent_under_lock(tmp_path: 
         sync_rl_serving_model_snapshots_for_trader_fn=lambda **_: {"status": "ready"},
         build_serving_model_snapshots_metadata_fn=lambda **kwargs: dict(kwargs),
         apply_serving_model_snapshots_metadata_fn=lambda **_: None,
+        write_manifest_fn=lambda **_: None,
         utc_now_iso_fn=lambda: "2026-08-06T00:00:00Z",
         diagnostic_exceptions=(OSError,),
     )
@@ -127,3 +131,169 @@ def test_formal_registry_publish_rejects_changed_incumbent_under_lock(tmp_path: 
     assert manifest.metadata["registry_write_skip_reason"] == gate["reason"]
     assert snapshot["status"] == "skipped"
     assert audits
+
+
+def test_registry_publish_preserves_commit_on_unlisted_snapshot_exception(tmp_path: Path) -> None:
+    manifest = SimpleNamespace(metadata={}, finished_at_utc="2026-08-17T01:00:00Z")
+    runtime_metadata: dict[str, object] = {}
+    written: dict[str, object] = {}
+    persisted_manifest_metadata: list[dict[str, object]] = []
+
+    gate, snapshot = _publish_completed_incumbent_and_serving_snapshots(
+        runtime_dir=tmp_path,
+        run_dir=tmp_path / "training_runs" / "challenger",
+        manifest=manifest,
+        runtime_metadata=runtime_metadata,
+        trader_type="trend",
+        as_of_date="2026-08-14",
+        artifact_id="challenger-artifact",
+        registry_write_enabled=True,
+        compatibility_signature={"observation_schema_version": "v11"},
+        challenger_compare_summary={"status": "ready"},
+        challenger_compare_score=1.0,
+        promotion_decision={"promoted": True},
+        evaluate_registry_write_gate_fn=lambda **_: {"allowed": True, "reason": "promotion_ready"},
+        build_incumbent_registry_path_fn=lambda root: root / "registry.json",
+        build_bootstrap_incumbent_registry_path_fn=lambda root: root / "bootstrap.json",
+        build_incumbent_registry_lock_path_fn=lambda root: root / "registry.lock",
+        build_bootstrap_incumbent_registry_lock_path_fn=lambda root: root / "bootstrap.lock",
+        acquire_runtime_process_lock_with_retry_fn=lambda **_: _Lock(),
+        load_incumbent_registry_fn=lambda _: {"schema_version": 1, "incumbents": {}},
+        load_bootstrap_incumbent_registry_fn=lambda _: {"schema_version": 1, "incumbents": {}},
+        write_incumbent_registry_fn=lambda _, payload: written.update(dict(payload)),
+        write_bootstrap_incumbent_registry_fn=lambda *_: None,
+        build_incumbent_registry_entry_payload_fn=lambda **kwargs: dict(kwargs),
+        emit_registry_write_gate_audit_fn=lambda **_: None,
+        sync_rl_serving_model_snapshots_for_trader_fn=lambda **_: (_ for _ in ()).throw(
+            AssertionError("forced_unlisted_snapshot_failure")
+        ),
+        build_serving_model_snapshots_metadata_fn=lambda **kwargs: dict(kwargs),
+        apply_serving_model_snapshots_metadata_fn=lambda **_: None,
+        write_manifest_fn=lambda **_: persisted_manifest_metadata.append(dict(manifest.metadata)),
+        utc_now_iso_fn=lambda: "2026-08-17T01:00:00Z",
+        diagnostic_exceptions=(OSError,),
+    )
+
+    assert gate["allowed"] is True
+    assert written["incumbents"]["trend"]["artifact_id"] == "challenger-artifact"
+    assert manifest.metadata["registry_write_applied"] is True
+    assert runtime_metadata["registry_write_applied"] is True
+    assert persisted_manifest_metadata[0]["registry_write_applied"] is True
+    assert snapshot["status"] == "error"
+    assert snapshot["exception_type"] == "AssertionError"
+    assert snapshot["reason"] == "forced_unlisted_snapshot_failure"
+
+
+@pytest.mark.parametrize(
+    ("manifest_failures", "expected_snapshot_calls"),
+    [(1, ["trend"]), (2, [])],
+)
+def test_registry_publish_retries_manifest_before_recovery_snapshot(
+    tmp_path: Path,
+    manifest_failures: int,
+    expected_snapshot_calls: list[str],
+) -> None:
+    manifest = SimpleNamespace(metadata={}, finished_at_utc="2026-08-17T01:00:00Z")
+    runtime_metadata: dict[str, object] = {}
+    manifest_write_attempts: list[int] = []
+    snapshot_calls: list[str] = []
+
+    def _write_manifest(**_kwargs: object) -> None:
+        manifest_write_attempts.append(len(manifest_write_attempts) + 1)
+        if len(manifest_write_attempts) <= manifest_failures:
+            raise OSError("forced_transient_manifest_failure")
+
+    gate, snapshot = _publish_completed_incumbent_and_serving_snapshots(
+        runtime_dir=tmp_path,
+        run_dir=tmp_path / "training_runs" / "challenger",
+        manifest=manifest,
+        runtime_metadata=runtime_metadata,
+        trader_type="trend",
+        as_of_date="2026-08-14",
+        artifact_id="challenger-artifact",
+        registry_write_enabled=True,
+        compatibility_signature={"observation_schema_version": "v11"},
+        challenger_compare_summary={"status": "ready"},
+        challenger_compare_score=1.0,
+        promotion_decision={"promoted": True},
+        evaluate_registry_write_gate_fn=lambda **_: {"allowed": True, "reason": "promotion_ready"},
+        build_incumbent_registry_path_fn=lambda root: root / "registry.json",
+        build_bootstrap_incumbent_registry_path_fn=lambda root: root / "bootstrap.json",
+        build_incumbent_registry_lock_path_fn=lambda root: root / "registry.lock",
+        build_bootstrap_incumbent_registry_lock_path_fn=lambda root: root / "bootstrap.lock",
+        acquire_runtime_process_lock_with_retry_fn=lambda **_: _Lock(),
+        load_incumbent_registry_fn=lambda _: {"schema_version": 1, "incumbents": {}},
+        load_bootstrap_incumbent_registry_fn=lambda _: {"schema_version": 1, "incumbents": {}},
+        write_incumbent_registry_fn=lambda *_: None,
+        write_bootstrap_incumbent_registry_fn=lambda *_: None,
+        build_incumbent_registry_entry_payload_fn=lambda **kwargs: dict(kwargs),
+        emit_registry_write_gate_audit_fn=lambda **_: None,
+        sync_rl_serving_model_snapshots_for_trader_fn=lambda **kwargs: (
+            snapshot_calls.append(str(kwargs.get("trader_type") or "")) or {"status": "ready"}
+        ),
+        build_serving_model_snapshots_metadata_fn=lambda **kwargs: dict(kwargs),
+        apply_serving_model_snapshots_metadata_fn=lambda **_: None,
+        write_manifest_fn=_write_manifest,
+        utc_now_iso_fn=lambda: "2026-08-17T01:00:00Z",
+        diagnostic_exceptions=(OSError,),
+    )
+
+    assert gate["allowed"] is True
+    assert manifest_write_attempts == [1, 2]
+    assert snapshot_calls == expected_snapshot_calls
+    if expected_snapshot_calls:
+        assert snapshot == {"status": "ready"}
+    else:
+        assert snapshot["status"] == "error"
+        assert snapshot["reason"] == "registry_commit_manifest_write_failed"
+        assert manifest.metadata["registry_commit_manifest_retry"]["status"] == "error"
+    assert manifest.metadata["registry_commit_manifest_write"]["status"] == "error"
+
+
+def test_registry_publish_recovers_commit_identity_when_atomic_writer_is_interrupted(tmp_path: Path) -> None:
+    manifest = SimpleNamespace(metadata={}, finished_at_utc="2026-08-17T01:00:00Z")
+    runtime_metadata: dict[str, object] = {}
+    written: dict[str, object] = {}
+
+    def _write_then_interrupt(_: Path, payload: object) -> None:
+        assert isinstance(payload, dict)
+        written.update(payload)
+        raise KeyboardInterrupt()
+
+    with pytest.raises(KeyboardInterrupt):
+        _publish_completed_incumbent_and_serving_snapshots(
+            runtime_dir=tmp_path,
+            run_dir=tmp_path / "training_runs" / "challenger",
+            manifest=manifest,
+            runtime_metadata=runtime_metadata,
+            trader_type="trend",
+            as_of_date="2026-08-14",
+            artifact_id="challenger-artifact",
+            registry_write_enabled=True,
+            compatibility_signature={"observation_schema_version": "v11"},
+            challenger_compare_summary={"status": "ready"},
+            challenger_compare_score=1.0,
+            promotion_decision={"promoted": True},
+            evaluate_registry_write_gate_fn=lambda **_: {"allowed": True, "reason": "promotion_ready"},
+            build_incumbent_registry_path_fn=lambda root: root / "registry.json",
+            build_bootstrap_incumbent_registry_path_fn=lambda root: root / "bootstrap.json",
+            build_incumbent_registry_lock_path_fn=lambda root: root / "registry.lock",
+            build_bootstrap_incumbent_registry_lock_path_fn=lambda root: root / "bootstrap.lock",
+            acquire_runtime_process_lock_with_retry_fn=lambda **_: _Lock(),
+            load_incumbent_registry_fn=lambda _: dict(written) or {"schema_version": 1, "incumbents": {}},
+            load_bootstrap_incumbent_registry_fn=lambda _: {"schema_version": 1, "incumbents": {}},
+            write_incumbent_registry_fn=_write_then_interrupt,
+            write_bootstrap_incumbent_registry_fn=lambda *_: None,
+            build_incumbent_registry_entry_payload_fn=lambda **kwargs: dict(kwargs),
+            emit_registry_write_gate_audit_fn=lambda **_: None,
+            sync_rl_serving_model_snapshots_for_trader_fn=lambda **_: {},
+            build_serving_model_snapshots_metadata_fn=lambda **kwargs: dict(kwargs),
+            apply_serving_model_snapshots_metadata_fn=lambda **_: None,
+            write_manifest_fn=lambda **_: None,
+            utc_now_iso_fn=lambda: "2026-08-17T01:00:00Z",
+            diagnostic_exceptions=(OSError,),
+        )
+
+    assert written["incumbents"]["trend"]["artifact_id"] == "challenger-artifact"
+    assert manifest.metadata["registry_write_applied"] is True
+    assert runtime_metadata["registry_write_applied"] is True

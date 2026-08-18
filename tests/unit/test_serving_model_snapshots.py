@@ -26,6 +26,9 @@ def _write_candidate(runtime_dir: Path, *, artifact_id: str, updated_at: str, ru
     _write_json(
         manifest_path,
         {
+            "run_id": run_id,
+            "status": "completed",
+            "trader_type": "stable",
             "metadata": {
                 "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
                 "feature_set_id": f"feature_{artifact_id}",
@@ -137,3 +140,85 @@ def test_sync_rl_serving_model_snapshots_keeps_latest_two(
 
     assert not any("art1" in str(p) for p in local_root.rglob("*"))
     assert not any("art1" in str(p) for p in git_root.rglob("*"))
+
+
+def test_sync_rl_serving_model_snapshots_rejects_missing_required_source(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    model_path = tmp_path / "art1.zip"
+    metadata_path = tmp_path / "art1.json"
+    model_path.write_text("model", encoding="utf-8")
+    monkeypatch.setattr(
+        mod,
+        "_resolve_artifact_paths",
+        lambda _artifact_id: (model_path, metadata_path),
+    )
+    _write_candidate(
+        runtime_dir,
+        artifact_id="art1",
+        updated_at="2026-03-20T00:00:00Z",
+        run_id="run_art1",
+    )
+
+    with pytest.raises(FileNotFoundError, match="recovery_bundle_required_source_missing"):
+        mod.sync_rl_serving_model_snapshots_for_trader(
+            trader_type="stable",
+            runtime_dir=runtime_dir,
+            local_root=tmp_path / "local",
+            git_root=tmp_path / "export",
+        )
+
+
+def test_sync_rl_serving_model_snapshots_repairs_existing_corrupt_bundle(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    artifacts_dir = tmp_path / "artifacts"
+    model_path = artifacts_dir / "art1.zip"
+    metadata_path = artifacts_dir / "art1.json"
+    model_path.parent.mkdir(parents=True)
+    model_path.write_text("model-art1", encoding="utf-8")
+    metadata_path.write_text('{"artifact_id":"art1"}\n', encoding="utf-8")
+    monkeypatch.setattr(
+        mod,
+        "_resolve_artifact_paths",
+        lambda _artifact_id: (model_path, metadata_path),
+    )
+    _write_candidate(
+        runtime_dir,
+        artifact_id="art1",
+        updated_at="2026-03-20T00:00:00Z",
+        run_id="run_art1",
+    )
+    local_root = tmp_path / "local"
+    git_root = tmp_path / "export"
+    mod.sync_rl_serving_model_snapshots_for_trader(
+        trader_type="stable",
+        runtime_dir=runtime_dir,
+        local_root=local_root,
+        git_root=git_root,
+    )
+    index = json.loads((local_root / "index.json").read_text(encoding="utf-8"))
+    row = index["traders"]["stable"][0]
+    corrupt_model = Path(row["local_snapshot_path"]) / "artifact" / "art1.zip"
+    corrupt_model.write_text("corrupt", encoding="utf-8")
+
+    out = mod.sync_rl_serving_model_snapshots_for_trader(
+        trader_type="stable",
+        runtime_dir=runtime_dir,
+        local_root=local_root,
+        git_root=git_root,
+    )
+
+    assert out["status"] == "success"
+    assert corrupt_model.read_text(encoding="utf-8") == "model-art1"
+    assert mod._recovery_bundle_is_valid(
+        bundle_root=Path(row["local_snapshot_path"]),
+        trader_type="stable",
+        artifact_id="art1",
+        model_path=model_path,
+        metadata_path=metadata_path,
+    )

@@ -72,3 +72,19 @@ seed1 只能生成 challenger，禁止写 registry 或 serving。训练诊断和
 - 在获得不进入任何训练阶段的股票留出或时间留出证据前，不预注册新的 RL 长训。现有动态 task-aligned eval 继续只作训练内诊断，正式冠军裁决仍只认 paired policy RAW fair25d；不得把 stage1 `holdout_symbols` 包装成两阶段独立 OOS。
 - “降低相邻日极端暴露反向切换”目前只是待验证机制，不是参数建议。只有在不重叠市场窗口复现、排除 selector 和执行层混杂、确认属于 RL 动态决策职责后，才允许定义一个单变量 challenger。
 - 独立 holdout 若需要进入正式评估，将改变模型评估契约，必须另行完成影响面、回滚、文档和测试设计并取得确认；不得在本研究卡中静默实现第二套评估链。
+
+## 历史多轨迹覆盖审计与关闭
+
+- canonical `runtime_data/stock_selection_history` 有 715 个日期快照；按交易日历核验，`2023-09-01～2026-08-14` 的 714 个开市日无缺日，但四席都能按现行 stage2 契约闭合 selector、席位模型、label、manifest 和 dataset cutoff 的共同连续区间仅为 `2026-05-20～2026-08-14`，共 62 个交易日。
+- 该 62 日最多可拆成两段互不重叠的 25 个 selector 决策日，但每段还需要 20 日 observation warm-up；两段完整行情包络仍重叠约 20 个交易日，不能视为两个独立市场阶段。
+- `2026-05-20～2026-07-02` 快照引用的四席历史 selector 模型文件已不存在。排名快照和 manifest 可审计，但不能由原模型物理重放；模型文件完整的连续区间仅为 `2026-07-03～2026-08-14`，共 31 个交易日，只够一条 25 日轨迹。
+- 可用区间内未发现 dataset cutoff 晚于决策日，9 段正式 selector 版本变化属于 PIT 历史演进；允许的 `v2_float_aligned / selector_score_return_blend_v1` schema 未出现同日四席混用。该结果排除了明显未来泄漏，但没有补足独立轨迹。
+- 裁决：关闭“现在新增 dynamic stage2 多历史轨迹训练可提升市场阶段覆盖”的实施方向，不新增训练代码，不启动 smoke、seed1 或 replay。当前缺口是历史独立性与物理产物完整性，不是 timesteps 或 PPO 参数不足。
+- 重新开放条件：至少存在两条各含 25 个 action、计入 20 日 warm-up 后行情包络仍互不重叠的轨迹；每一天的快照、允许 schema、对齐 scores、候选数量、selector/模型/label/manifest/cutoff 血缘和原模型文件都完整，且无需同时修改 reward、PPO、timesteps、stage1、评估门禁或 serving。
+
+## selector 排名与 held 行为只读复核
+
+- 同源 current-incumbents policy RAW fair25d 的 25 个状态日共得到 1,916 条 selector 候选和 800 条 RL active-slot 信号；selector rank / score 与次日 `T+1 open -> close` 收益的 Spearman 约为 `+0.0011 / +0.0015`，与 RL 目标仓位的 Spearman 约为 `+0.060 / +0.027`。当前窗口不支持新增 selector rank、score 或固定 TopN observation，也不支持按排名过滤候选。
+- 100 个“日期 x 席位”投影均满足 held-first，未发现顺序、重复、缺失或单日候选被 serving 上限截断；跨日 226 只只是 dynamic stage2 行情加载并集，每日 PIT 榜仍为 20 只，不能据此宣称 train-serving 候选范围漂移。
+- explorer 的 54 个 held 动作按 RAW `target-current` 重算后为 30 次增仓、4 次减仓、20 次清仓；13 个浮亏增仓意图只有 1 次形成实际买单，且 stable/trend 存在同类反例。该证据否定“explorer 普遍死扛”及全局 held 惩罚，不支持重开 holding-age、dynamic stage2 或新 reward 长训。
+- 复核同时发现 policy RAW 适配器此前改写 `target_position` 后沿用预算后旧 `delta_target_position`，会污染 UI 与 held-action 归因，但订单和收益回放只读取重建后的 `target_position`，不受该诊断字段影响。现已在既有适配边界按 RAW 席位目标、当前仓位和账户缩放同源重算 `target_position / current_position / delta_target_position`；不改变模型、selector、订单、资金、仓位、晋级门禁或历史产物。

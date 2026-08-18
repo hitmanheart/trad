@@ -12,7 +12,10 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+from share.contracts.model_version_contracts import (
+    POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+    get_formal_rl_observation_schema_version,
+)
 from tools.run_rl_training_from_schedule import (
     _acquire_trader_locks,
     _build_style_divergence_report,
@@ -56,6 +59,14 @@ def _int_or_zero(value: object) -> int:
 
 def _str_or_empty(value: object) -> str:
     return str(value or "")
+
+
+def _batch_result_from_stdout(capsys) -> JsonObject:
+    status: object = json.loads(capsys.readouterr().out)
+    assert isinstance(status, dict)
+    result_path = Path(_str_or_empty(status.get("result_path")))
+    assert result_path.exists()
+    return _json_object_from_path(result_path)
 
 
 def test_extract_regression_metrics_minimal() -> None:
@@ -225,7 +236,7 @@ def test_regression_dry_run_keeps_formal_schedule_meta(tmp_path, monkeypatch) ->
         json.dumps(
                 {
                     "stable": {
-                        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+                        "observation_schema_version": get_formal_rl_observation_schema_version("stable"),
                         "window_days": 90,
                         "recent_adaptation_window_days": 90,
                         "current_market_window_days": 90,
@@ -283,14 +294,14 @@ def test_regression_dry_run_keeps_formal_schedule_meta(tmp_path, monkeypatch) ->
     assert _str_or_empty(_get_object(meta, "mode")) == "formal"
     assert _str_or_empty(_get_object(meta, "schedule_mode")) == "formal"
     assert _str_or_empty(_get_object(meta, "observation_schema_version")) == (
-        RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+        get_formal_rl_observation_schema_version("stable")
     )
     assert _str_or_empty(_get_object(meta, "observation_profile")) == (
-        RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+        get_formal_rl_observation_schema_version("stable")
     )
 
 
-def test_smoke_dry_run_applies_small_pool_guardrails(tmp_path, monkeypatch) -> None:
+def test_smoke_dry_run_applies_small_pool_guardrails(tmp_path, monkeypatch, capsys) -> None:
     from tools import run_rl_training_from_schedule as tool
 
     monkeypatch.chdir(tmp_path)
@@ -300,7 +311,7 @@ def test_smoke_dry_run_applies_small_pool_guardrails(tmp_path, monkeypatch) -> N
         json.dumps(
                 {
                     "stable": {
-                        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+                        "observation_schema_version": get_formal_rl_observation_schema_version("stable"),
                         "window_days": 90,
                         "recent_adaptation_window_days": 90,
                         "current_market_window_days": 90,
@@ -338,9 +349,7 @@ def test_smoke_dry_run_applies_small_pool_guardrails(tmp_path, monkeypatch) -> N
 
     rc = tool.main()
     assert rc == 0
-    last = Path("runtime_data/tmp/rl_training_batch_last.json")
-    assert last.exists()
-    obj = _json_object_from_path(last)
+    obj = _batch_result_from_stdout(capsys)
     by_tt = _get_json_object(obj, "results_by_trader_type")
     node = _get_json_object(by_tt, "stable")
     planned = _get_json_object(node, "planned")
@@ -425,6 +434,18 @@ def test_formal_run_writes_repeat_results_when_schedule_requests_multiple_runs(t
     monkeypatch.chdir(tmp_path)
     Path("config").mkdir(parents=True, exist_ok=True)
     Path("runtime_data/tmp").mkdir(parents=True, exist_ok=True)
+    Path("runtime_data/trader_rl_incumbent_registry.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "incumbents": {"stable": {"artifact_id": "incumbent_stable"}},
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     Path("config/training_schedule.json").write_text(
         json.dumps(
             {
@@ -460,24 +481,57 @@ def test_formal_run_writes_repeat_results_when_schedule_requests_multiple_runs(t
         idx = len(calls)
         manifest_path = Path(f"runtime_data/training_runs/run_{idx}/manifest.json")
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        candidate_snapshot_path = "runtime_data/stock_selection_history/2026-03-16.json"
         manifest_path.write_text(
             json.dumps(
                 {
                     "metadata": {
                         "selection_reuse_run_id": "rl_stable_repeat_1",
-                    }
+                        "trader_type": trader_type,
+                        "as_of_date": "2026-03-16",
+                        "seed": payload.get("seed"),
+                        "repeat_group_id": payload.get("repeat_group_id"),
+                        "repeat_index": payload.get("repeat_index"),
+                        "repeat_total": payload.get("repeat_total"),
+                        "candidate_snapshot_path": candidate_snapshot_path,
+                        "candidate_snapshot_as_of_date": "2026-03-16",
+                        "compare_summary": {},
+                    },
+                    "selection": {
+                        "candidate_snapshot_path": candidate_snapshot_path,
+                        "candidate_snapshot_as_of_date": "2026-03-16",
+                    },
                 }
             ),
             encoding="utf-8",
         )
+        registry_write_applied = idx == 2
         return {
             "success": True,
+            "trader_type": trader_type,
             "run_id": f"rl_stable_repeat_{idx}",
             "artifact_id": f"artifact_stable_repeat_{idx}",
             "manifest_path": manifest_path.as_posix(),
             "metrics": {"eval": {}, "compare": {"challenger_summary": {"quality_gate_passed": True}}},
             "evidence_gate": {"passed": True},
-            "promotion_decision": {"decision": "promote"},
+            "registry_write_applied": registry_write_applied,
+            "promotion_decision": {
+                "decision": "promote" if registry_write_applied else "keep_incumbent",
+                "incumbent_artifact_id": "incumbent_stable",
+                "policy_raw_compare": {
+                    "status": "ready",
+                    "winner": "challenger",
+                    "account_seed_contract_version": (
+                        POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
+                    ),
+                    "rolling_research_account_evidence": {
+                        "status": "ok",
+                        "semantics_version": "account_epoch_events_continuous_t1_v1",
+                        "effective_execution_day_count": 25,
+                        "continuity_contract_digest": "continuous-account-contract-v1",
+                    },
+                },
+            },
         }
 
     monkeypatch.setattr(tool, "run_scheduled_trader_rl_training_job", _fake_run)
@@ -509,7 +563,7 @@ def test_formal_run_writes_repeat_results_when_schedule_requests_multiple_runs(t
     assert _str_or_empty(_get_object(node, "status")) == "done"
     assert _int_or_zero(_get_object(repeat_summary, "repeat_runs_planned")) == 2
     assert _int_or_zero(_get_object(repeat_summary, "repeat_runs_completed")) == 2
-    assert _int_or_zero(_get_object(repeat_summary, "promoted_runs")) == 2
+    assert _int_or_zero(_get_object(repeat_summary, "promoted_runs")) == 1
     assert len(repeat_results) == 2
     second_repeat = repeat_results[1]
     assert isinstance(second_repeat, dict)
@@ -569,7 +623,7 @@ def test_acquire_trader_locks_releases_partial_locks_when_overlap_busy(monkeypat
     assert ("release", "runtime_data/tmp/locks/rl_training_batch__stable.lock") in events
 
 
-def test_formal_dry_run_records_selection_reuse_and_compare_baseline(tmp_path, monkeypatch) -> None:
+def test_formal_dry_run_records_selection_reuse_and_compare_baseline(tmp_path, monkeypatch, capsys) -> None:
     from tools import run_rl_training_from_schedule as tool
 
     class _DummyLock:
@@ -634,8 +688,7 @@ def test_formal_dry_run_records_selection_reuse_and_compare_baseline(tmp_path, m
 
     rc = tool.main()
     assert rc == 0
-    last = Path("runtime_data/tmp/rl_training_batch_last.json")
-    obj = _json_object_from_path(last)
+    obj = _batch_result_from_stdout(capsys)
     by_tt = _get_json_object(obj, "results_by_trader_type")
     node = _get_json_object(by_tt, "stable")
     planned = _get_json_object(node, "planned")
