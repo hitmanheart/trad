@@ -145,7 +145,7 @@
   - 独立 seat ledger、reset seed 和账户 reconciliation current 已退役；reset archive 与旧冻结研究证据保留，但不得反向恢复当前账户。
 - canonical 入口（以代码事实为准）
   - 交易计划生成：`zservices/trading/trading_plan_generation_service.py`
-  - 离线评估计算 API：`zservices/trading/trading_plan_offline_evaluation_service.py`（执行语义：`backtest/engine/real_daily_backtest.py`，T+1 open 强防 lookahead）；当前冠军 fair25d 证据只通过 `resolve_current_research_fair25d_evidence(...)` 解析，计算 API 不代表 current 证据入口。
+  - 离线评估计算 API：`zservices/trading/trading_plan_offline_evaluation_service.py`（执行语义：`backtest/engine/real_daily_backtest.py`，T+1 open 强防 lookahead）；current-incumbents policy RAW fair25d 与 formal-current downstream fair25d 都只通过 `resolve_current_research_fair25d_evidence(...)` 显式指定 `evaluation_target_source` 解析，计算 API 不代表 current 证据入口。
   - 交易计划文件读法（重要，防脑裂）
     - 运行时入口矩阵：`docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`
     - 人话：正式 current、workflow-visible、research-only 的边界统一只认这份矩阵；当前 `current formal` 只认 `trading_plan_final.json`，历史样本里若还看到 `trading_plan_default.json`，只能按已退役历史物理文件事实理解，不再是运行时可依赖 readback 能力；README 不再重复维护同一套文件读法。
@@ -165,7 +165,7 @@
   - 当前 `promotion_evidence_last.json` 已继续补最小 `explorer_held_add_gate`（人话：专门整理 explorer 进入 held_add 实验前，样本/治理/风险对照还差什么），仍是 facts-only，不会自动改交易行为。
   - `explorer_held_add_gate` 的收益/回撤/换手对照只允许来自与当前冠军身份一致的 paired formal research 证据；历史生产计划回放不得再作为该门的输入。缺失时仍明确标成 `baseline_compare_missing`，禁止假装已完成风险验证。
   - 若实验文件已存在，但收益/回撤/换手三件套缺项，正式口径必须写成 `baseline_compare_incomplete`（人话：有实验，但证据还没补全，先别急着说可以加仓）；当前已用自动化测试锁住 `missing / incomplete / pass` 三态。
-  - 当前冠军 / Team Gate 的正式业务评估主链固定读取：经 current-incumbents 双身份校验（冻结 selector version 与各席 RL artifact）、同窗、连续账户和执行契约校验的 fair25d `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，以及 `execution_diagnostics.cost.turnover`。历史生产计划回放只回答当时计划的执行复盘，不得评价当前冠军、驱动资金权重或作为 RL 晋级证据。
+  - current-incumbents policy RAW fair25d 固定读取经双身份校验（冻结 selector version 与各席 RL artifact）、同窗、连续账户和执行契约校验的 `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，以及 `execution_diagnostics.cost.turnover`，只回答现任冠军模型能力；formal-current downstream fair25d 只回答风控与执行后的兑现归因。两者都不驱动当前固定等权 Team Gate，历史生产计划回放也不得评价当前冠军、驱动资金权重或作为 RL 晋级证据。
   - 历史 UI 指标工具 `zui/utils/advanced_metrics_calculator.py`、`zui/utils/model_specific_metrics_calculator.py` 已于 `2026-03-11` 安全删除；后续若要补指标，必须继续走 `PerformanceMetrics -> offline_eval -> promotion_evidence/phase25` 这条主链，禁止再接回旧工具。
   - 调度器常驻进程入口（唯一）：`python -P -m zservices.jobs.data_update_scheduler`（模块入口：`zservices/jobs/data_update_scheduler/__main__.py`）；`scheduler.py::DataUpdateScheduler` 只承载调度器实现，不是第二个进程入口。入口必须在初始化前解析命令行：`--help` 只输出帮助并退出，未知参数报错退出，禁止静默忽略参数后启动第二个常驻调度器。
   - 数据下载（SSOT）：`zservices/data/download_facade.py`（对外 facade）-> `zservices/data/unified_download_service.py`（组合层）-> `zservices/data/core/unified_download_core.py`（Core）
@@ -372,7 +372,7 @@
   - B 类：研究/验收辅助。当前 howto / 读板 / 人工研究仍会用到的辅助产物，可重建但不能静默删。
   - C 类：已退出主链的历史业务产物，如 `runtime_data/autogen_*`，不再作为正式依据。
   - D 类：一次性调试/测试/日志垃圾，如 `commitmsg_batch*.txt`、`*.log`、`pytest*.xml`、`*.bak_*`，应尽快清掉。
-  - 当前正式身份只认：`runtime_data/trader_rl_incumbent_registry.json -> runtime_data/training_runs/<run_id>/manifest.json -> serving snapshot index`。运行进度另看 `runtime_data/tmp/active_training_tasks.json`；`rl_training_batch_last.json`、`rl_manual_compat_training_last.json`、`rl_reward_regression_last.json` 只是运行观察或诊断，不能证明 current、冠军或活动训练。`training_history.json` 不再承担"全历史越多越好"的默认角色。
+  - 当前正式加载身份只认：`runtime_data/trader_rl_incumbent_registry.json -> runtime_data/training_runs/<run_id>/manifest.json`。serving snapshot index 只作恢复、导出和一致性核验；运行进度另看 `runtime_data/tmp/active_training_tasks.json`；`rl_training_batch_last.json`、`rl_manual_compat_training_last.json`、`rl_reward_regression_last.json` 只是运行观察或诊断，不能证明 current、冠军或活动训练。`training_history.json` 不再承担"全历史越多越好"的默认角色。
   - `metrics.eval.action_diagnostics / metrics.evidence_gate / metrics.quality_gate / metadata.training_mode / metadata.optimization_lane` 仍是训练验收的关键字段，但这里只保留名字和用途，不再展开逐轮故事。
 ## 4) 架构与分层（避免脑裂）
 - 分层依赖方向以 Import Linter 合约为准（见 `pyproject.toml`）：`zui -> zservices -> zcore -> zinfra`

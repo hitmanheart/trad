@@ -189,7 +189,11 @@ def test_artifact_directory_contract_documents_current_boundaries_and_blocks_ret
     assert "runtime_data/experiments/" in entrypoints
     assert "reports/research/" in entrypoints
     assert "runtime_data/reset_archives/trading_reset_*/" in entrypoints
-    assert "无 manifest 的 `models/research/` 不视为当前入口" in entrypoints
+    assert "`models/research/` 及其对应旧" in entrypoints
+    assert "不得作为当前入口或新任务输出根" in entrypoints
+    assert "current.metadata.manifest_path_by_trader / selector_model_matrix_by_trader" in entrypoints
+    assert "这是跨产物的阅读顺序，不是共享 schema" in entrypoints
+    assert "正式加载身份仍只认 incumbent registry 和逐席 manifest" in readme
     assert "当前受保护研究证据" in entrypoints
     assert "不等于正式 serving/current" in entrypoints
     assert "runtime_data/tmp/rl_training_homogeneity/" in entrypoints
@@ -218,6 +222,7 @@ def test_artifact_directory_contract_documents_current_boundaries_and_blocks_ret
         "runtime_data/compat_shim_surface_history/",
         "runtime_data/compat_surface_inventory_history/",
         "cache/runtime_data/",
+        "runtime_data/cache/",
     )
     code_roots = (
         ROOT / "share",

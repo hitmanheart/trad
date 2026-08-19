@@ -16,10 +16,8 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Protocol, cast
 
-from share.contracts.evaluation_contracts import POLICY_RAW_ORDER_REPLAY_MODE
 from zinfra.logging import get_logger
 from zservices.data.trad_data_snapshot_runtime import hold_unified_snapshot_read_lease
-from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
 
 from ..state_store import DataUpdateTask
 from ..task_defs import DataUpdateTaskType, TaskPriority
@@ -277,58 +275,6 @@ def _evidence_window_lag_trading_days(
     return int(max(0, latest_idx - evidence_idx))
 
 
-def _research_fair25d_payload_has_effective_evidence(payload: Mapping[str, object]) -> bool:
-    results = _dict_or_empty(payload.get("results"))
-    if not results:
-        return False
-    for trader_type in _FORMAL_TEAM_TRADER_TYPES:
-        row = _dict_or_empty(results.get(f"{trader_type}__25"))
-        if not row:
-            return False
-        candidate = _dict_or_empty(row.get("candidate"))
-        candidate_metrics = _dict_or_empty(candidate.get("metrics"))
-        if not bool(candidate_metrics.get("success")):
-            return False
-        if str(candidate.get("replay_mode") or "").strip() != POLICY_RAW_ORDER_REPLAY_MODE:
-            return False
-        if str(candidate.get("execution_semantics") or "").strip() != NAMED_SEAT_EXECUTION_SEMANTICS:
-            return False
-        gate = _dict_or_empty(row.get("effective_25d_evidence"))
-        if (
-            str(gate.get("status") or "").strip().lower() != "ok"
-            or _int_or_default(gate.get("days_total")) < 25
-            or _int_or_default(gate.get("days_with_valid_decision")) < 20
-            or _float_or_default(gate.get("valid_decision_ratio")) < 0.80
-            or _float_or_default(gate.get("plan_coverage_ratio", row.get("plan_coverage_ratio", 0.0))) < 1.0
-        ):
-            return False
-    return True
-
-
-def _research_current_incumbents_runtime_matches_current_registry(*, runtime_payload: Mapping[str, object], request: Mapping[str, object]) -> bool:
-    try:
-        from zservices.trading.production_aligned_replay_service import (
-            _build_current_incumbents_snapshot,
-            build_request_fingerprint,
-        )
-
-        actual_fingerprint = str(runtime_payload.get("request_fingerprint") or "").strip()
-        if not actual_fingerprint:
-            return True
-        trader_types = [str(item) for item in _list_or_empty(request.get("trader_types")) if str(item).strip()] or list(_FORMAL_TEAM_TRADER_TYPES)
-        expected_fingerprint = build_request_fingerprint(
-            request_payload={
-                **dict(request),
-                "trader_types": list(trader_types),
-                "horizons": _list_or_empty(request.get("horizons")),
-            },
-            current_incumbents_snapshot=_build_current_incumbents_snapshot(trader_types=list(trader_types)),
-        )
-        return str(expected_fingerprint or "").strip() == actual_fingerprint
-    except TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS:
-        return True
-
-
 def _purge_superseded_research_fair25d_artifacts(
     *,
     runtime_root: Path,
@@ -416,141 +362,43 @@ def _purge_superseded_research_fair25d_artifacts(
 
 def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
     try:
-        from pathlib import Path
-
         from zservices.trading.trading_plan_generation_service import (
-            has_required_rolling_account_evidence,
-            validate_research_fair25d_plan_contracts,
+            resolve_current_research_fair25d_evidence,
         )
 
-        runtime_root = Path("runtime_data")
-        first_rejection: JsonDict | None = None
-        candidates: list[Path] = []
-        for pattern in (
-            "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*_200kacct.json",
-            "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*.json",
-        ):
-            for item in sorted(runtime_root.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True):
-                if item not in candidates:
-                    candidates.append(item)
-        for runtime_path in candidates:
-            runtime_payload = _try_read_json_dict(runtime_path)
-            request = _dict_or_empty(runtime_payload.get("request"))
-            if str(runtime_payload.get("status") or "").strip().lower() not in {"ok", "success"}:
-                continue
-            if str(runtime_payload.get("phase") or "").strip().lower() not in {"finished", "done", ""}:
-                continue
-            if str(runtime_payload.get("alignment_mode") or request.get("alignment_mode") or "").strip() != "formal-current":
-                continue
-            if str(request.get("evaluation_seat_allocation_mode") or "").strip() != "equal_seat":
-                if first_rejection is None:
-                    first_rejection = {
-                        "status": "rejected",
-                        "reason": "research_fair25d_requires_equal_seat_allocation",
-                        "runtime_path": str(runtime_path).replace("\\", "/"),
-                    }
-                continue
-            if str(request.get("evaluation_target_source") or "").strip() != _POLICY_RAW_TARGET_SOURCE:
-                continue
-            if str(request.get("replay_mode") or "").strip() != "rebuild_all_with_current_incumbents":
-                continue
-            if str(request.get("window_sampling") or "").strip() != "latest_only":
-                continue
-            snapshot_root = str(request.get("snapshot_root") or "").strip().replace("\\", "/")
-            if not snapshot_root.startswith("runtime_data/research_current_selector_snapshots/"):
-                if first_rejection is None:
-                    first_rejection = {
-                        "status": "rejected",
-                        "reason": "research_fair25d_requires_isolated_current_selector_snapshots",
-                        "runtime_path": str(runtime_path).replace("\\", "/"),
-                        "snapshot_root": snapshot_root or None,
-                    }
-                continue
-            from zservices.trading.stock_selection_snapshot_replay_service import (
-                validate_stock_selection_snapshot_time_alignment,
-            )
+        resolved = resolve_current_research_fair25d_evidence(
+            as_of_date="9999-12-31",
+            trader_types=list(_FORMAL_TEAM_TRADER_TYPES),
+            evaluation_target_source=_POLICY_RAW_TARGET_SOURCE,
+            horizon=25,
+            primary_reason="scheduler_fair25d_freshness",
+        )
+        if str(resolved.get("status") or "") != "ok":
+            return dict(resolved)
 
-            candidate_alignment = validate_stock_selection_snapshot_time_alignment(snapshot_root=Path(snapshot_root))
-            if str(candidate_alignment.get("status") or "") != "ok":
-                if first_rejection is None:
-                    first_rejection = {
-                        "status": "rejected",
-                        "reason": str(candidate_alignment.get("reason") or "candidate_pool_time_alignment_invalid"),
-                        "runtime_path": str(runtime_path).replace("\\", "/"),
-                        "candidate_pool_time_alignment": dict(candidate_alignment),
-                    }
-                continue
-            horizons = request.get("horizons")
-            if isinstance(horizons, list) and 25 not in [int(x) for x in horizons if str(x).strip().isdigit()]:
-                continue
-            if not _research_current_incumbents_runtime_matches_current_registry(
-                runtime_payload=runtime_payload,
-                request=request,
-            ):
-                continue
-            report_last_path = str(runtime_payload.get("report_last_path") or "").strip()
-            if not report_last_path:
-                continue
-            replay_payload = _try_read_json_dict(report_last_path)
-            if str(replay_payload.get("status") or "").strip().lower() not in {"ok", "success"}:
-                continue
-            replay_results = _dict_or_empty(replay_payload.get("results"))
-            effective_plan_root = str(replay_results.get("effective_plan_root") or "").strip()
-            if not effective_plan_root:
-                continue
-            rolling_account = _dict_or_empty(_dict_or_empty(replay_results.get("backfill")).get("rolling_research_account"))
-            if not has_required_rolling_account_evidence(
-                rolling_account=rolling_account,
-                required_execution_days=24,
-            ):
-                continue
-            offline_replay = _dict_or_empty(replay_results.get("offline_eval_replay"))
-            items = offline_replay.get("items")
-            if not isinstance(items, list):
-                continue
-            for item in reversed(items):
-                if not isinstance(item, dict):
-                    continue
-                if str(item.get("status") or "").strip().lower() not in {"ok", "success"}:
-                    continue
-                artifacts = _dict_or_empty(item.get("artifacts"))
-                history_path = str(artifacts.get("history") or artifacts.get("research_snapshot") or "").strip()
-                if not history_path:
-                    continue
-                offline_payload = _try_read_json_dict(history_path)
-                if not _research_fair25d_payload_has_effective_evidence(offline_payload):
-                    continue
-                plan_contract = validate_research_fair25d_plan_contracts(
-                    plan_root=Path(effective_plan_root),
-                    trader_types=list(_FORMAL_TEAM_TRADER_TYPES),
-                    horizon=25,
-                    window_end=str(item.get("window_end") or offline_payload.get("window_end") or ""),
-                    require_seat_position_scale=True,
-                )
-                if str(plan_contract.get("status") or "") != "ok":
-                    if first_rejection is None:
-                        first_rejection = {
-                            "status": "rejected",
-                            "reason": str(plan_contract.get("reason") or "research_plan_contract_invalid"),
-                            "runtime_path": str(runtime_path).replace("\\", "/"),
-                            "offline_eval_report_path": str(Path(history_path)).replace("\\", "/"),
-                            "plan_contract": dict(plan_contract),
-                        }
-                    continue
-                return {
-                    "status": "ok",
-                    "window_end": str(item.get("window_end") or offline_payload.get("window_end") or ""),
-                    "runtime_path": str(runtime_path).replace("\\", "/"),
-                    "replay_last_path": str(Path(report_last_path)).replace("\\", "/"),
-                    "offline_eval_report_path": str(Path(history_path)).replace("\\", "/"),
-                    "account_snapshot_root": str(rolling_account.get("account_snapshot_root") or request.get("account_snapshot_root") or ""),
-                    "replay_mode": POLICY_RAW_ORDER_REPLAY_MODE,
-                    "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
-                    "plan_contract": dict(plan_contract),
-                }
-    except TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS:
-        return {}
-    return first_rejection or {}
+        runtime_path = Path(str(resolved.get("runtime_path") or ""))
+        runtime_payload = _try_read_json_dict(runtime_path)
+        request = _dict_or_empty(runtime_payload.get("request"))
+        if str(request.get("window_sampling") or "").strip() != "latest_only":
+            return {
+                **dict(resolved),
+                "status": "rejected",
+                "reason": "research_fair25d_requires_latest_only_sampling",
+            }
+        snapshot_root = str(request.get("snapshot_root") or "").strip().replace("\\", "/")
+        if not snapshot_root.startswith("runtime_data/research_current_selector_snapshots/"):
+            return {
+                **dict(resolved),
+                "status": "rejected",
+                "reason": "research_fair25d_requires_isolated_current_selector_snapshots",
+                "snapshot_root": snapshot_root or None,
+            }
+        return dict(resolved)
+    except TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS as exc:
+        return {
+            "status": "rejected",
+            "reason": f"research_fair25d_resolver_error:{type(exc).__name__}",
+        }
 
 
 def _build_fair25d_generate_plan_payload(

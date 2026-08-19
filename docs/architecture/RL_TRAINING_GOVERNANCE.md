@@ -566,7 +566,8 @@
   - 三层问题不得混成一层
   - 训练 `as_of_date` 的默认解析纪律：
     - 显式 `--as-of-date` / metadata `as_of_date` 永远优先。
-    - 未显式指定时，训练 runtime 默认优先取 `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` 中最新可用日期；找不到本地选择快照时，才退回系统自然日。
+    - 批量 schedule/CLI 未显式指定时，先读取真实 unified snapshot 刷新回执，再回退 `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` 中最新可用日期，最后才退回系统自然日；带 `unit_test_refresh` 或 `pytest` 路径的测试回执不得参与自动日期解析。
+    - 直接调用单席 runtime 而没有批量编排上下文时，没有刷新回执这一层，按“最新选股历史 -> 系统自然日”解析。该差异只来自入口已掌握的输入层级，不得让同一正式批次的席位使用不同 `as_of_date`。
     - 最近可用日期可以是前一完整交易日或更早的最近完整交易日；不等待当天未完整落盘数据。公平性的要求是 challenger 与 incumbent 使用同一冻结 `as_of_date`、候选池和窗口，不是该日期必须等于执行当天。
     - 人话：避免凌晨、非交易日或数据尚未产出时，把训练日期打到一个没有候选池和公平 compare 证据的自然日，导致后续同窗判断漂移。
     - fair_confirm / formal_challenger 仍推荐显式固定 `as_of_date`，并同时核对候选池日期与 compare `window_end`。

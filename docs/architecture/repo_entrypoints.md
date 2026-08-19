@@ -39,7 +39,7 @@
 
 | 用途 | 当前主要位置 | 允许的消费者 | 清理原则 |
 | --- | --- | --- | --- |
-| 正式当前 selector | `runtime_data/stock_selector_registry__global.json` 指向的 selector manifest 和模型目录 | 正式 selector / 交易计划 | 只允许原子发布或按 registry 指针回滚；不得手删 current 文件 |
+| 正式当前 selector | `runtime_data/stock_selector_registry__global.json` 逐席指向的 selector manifest 和模型目录 | 正式 selector / 交易计划 | registry 文件必须原子替换并可按指针回滚；这不表示 latest/history 两个文件具备跨文件事务；不得手删 current 文件 |
 | 正式当前 RL | `runtime_data/trader_rl_incumbent_registry.json`、`runtime_data/training_runs/<run_id>/manifest.json` | RL serving、正式计划 | 正式加载只以 registry 和逐席 manifest 为准；serving snapshot index 只作恢复、导出和一致性核验，不得按目录 mtime 选冠军 |
 | 正式下游事实 | `runtime_data/accounting/`、正式计划与正式执行读板 | accounting、计划、执行安全链 | 账户 reset 只按 reset 契约处理；不得用 replay/paper 文件替代正式账本 |
 | 候选 / 研究 / shadow | `runtime_data/research/`、`runtime_data/experiments/`、`reports/research/` 及带 `candidate`、`shadow`、`offline_compare` 或隔离 channel 的路径 | 明确的 research、shadow、compare、replay 工具 | 每个任务必须有 manifest/summary 或隔离 runtime root；不得写正式 registry、serving、账户、订单或正式 latest |
@@ -58,7 +58,7 @@
 | official replay 读板 | `production_aligned_replay_service` | `runtime_data/production_aligned_replay_last.json`、`production_aligned_replay_history/`、`production_aligned_replay_runtime.json`、`production_aligned_replay_generated_plans/` | replay request/receipt 与 runtime status；只服务显式回放，不是 selector/RL/formal current | 不覆盖正式计划、账户、selector/RL registry 或 serving |
 | research replay / fair25d | `production_aligned_replay_service`、scheduler fair25d runner | `runtime_data/research_current_selector_snapshots/<channel>/<fingerprint>/`、`research_accounts/`、`production_aligned_replay_generated_plans__<channel>/<fingerprint>/`、`production_aligned_replay_history__<channel>/` | request/receipt、runtime channel、fingerprint 和 current fair25d resolver；只读 replay/fairness/归因 | 不写全局 `trading_plan_offline_eval_last/history`；不把旧 channel 当 current |
 | research / experiments | Optuna、只读诊断、offline compare、research runner | `runtime_data/research/`、`runtime_data/experiments/`、`reports/research/`、facts-only trade-gate compare histories；模型只能写各任务 manifest 明确声明的隔离 model root | 对应任务 manifest/summary、UI 研究读板与人工复核；无正式消费者 | 不写正式 selector/RL registry、serving、账户、订单；无 manifest 的 `models/research/` 不视为当前入口 |
-| formal downstream | scheduler 正式计划/执行链 | `reports/trader_plans/<date>/trading_plan_final.json`、baseline/summary/CSV；`runtime_data/trader_plan_summary.json`、`runtime_data/accounting/`、task requests/receipts | formal plan resolver、account epoch/events/snapshot、scheduler receipt、T+1 执行与 UI | 不用 research/paper/replay 账本替代正式账户或订单事实；不向 `cache/runtime_data/` 双写 |
+| formal downstream | scheduler 的 `TRADER_PLAN_EXPORT` 只负责编排；`trading_plan_generation_service.py` 是唯一计划业务生成入口；后续 T+1/accounting 独立消费 | `reports/trader_plans/<date>/trading_plan_final.json`、baseline/summary/CSV；`runtime_data/trader_plan_summary.json`、`runtime_data/accounting/`、task requests/receipts | formal plan resolver、account epoch/events/snapshot、scheduler receipt、T+1 执行与 UI | 不把 scheduler handler 当第二个计划生成器；不用 research/paper/replay 账本替代正式账户或订单事实；不向 `cache/runtime_data/` 双写 |
 | account reset archive | `trading_account_reset_service` | `runtime_data/reset_archives/trading_reset_*/`，包括归档的 `reports__trader_plans` | reset 审计、显式 score-return 历史计划解析、held-action 证据工具 | 不是当前账户 SSOT；消费者关闭且长期结论迁移后才可进入 retention 清理 |
 | candidate governance 读板 | candidate generation governance scheduler | `runtime_data/candidate_generation_governance_last.json`、`runtime_data/candidate_generation_governance_history/` | UI 人工评审与治理任务 metadata | 不从 scheduler `history_dir` 反推 runtime 根；不写 `cache/runtime_data/` |
 
@@ -78,7 +78,7 @@
 | 历史只读 | 已登记的历史快照、归档和研究摘要 | 只能用于历史解释、审计或可重建研究；不得因为被文档提及而恢复为 current |
 | 禁止回流 | 旧全局 `runtime_data/trading_plan_offline_eval_last.json`、`runtime_data/trading_plan_offline_eval_history/`、replay 隔离根内的同名旧输入、`cache/runtime_data/`、`runtime_data/tmp/delete_*`、`runtime_data/tmp/rl_high_budget_training/`、已清空的 `runtime_data/compat_*_history/` | 这些路径已退役、属于错误双写根或仅为删除审计；不得成为新的 writer、fallback、latest 或长期研究根。历史 replay 内的同名文件只按原 report/manifest 追溯，不得冒充当前入口 |
 | 当前专项训练运行态 | `runtime_data/tmp/rl_manual_compat_training*` | 仅由显式专项训练入口及其状态读板消费；不得作为 incumbent、latest 模型或晋级证据。名称重命名前必须完成消费者迁移 |
-| 未分类旧资产 | 无当前 producer/manifest/resolver 的 `models/research/` 等历史目录 | 不得作为当前入口或按目录名复活；先进入 retention dry-run 与消费者反查，再决定迁移或删除 |
+| 历史研究闭包 | `models/research/` 及其对应旧 `runtime_data/research/selector_short_confirmation_*` manifest/report | 不得作为当前入口或新任务输出根；旧模型与引用它们的研究 manifest 必须作为一个闭包进入 retention dry-run，确认无需保留后一起删除，不能只删一边 |
 
 物理目录不是生命周期 SSOT。同一个当前路径内可以同时存在正式引用、冻结证据、可重建研究和临时垃圾；加载器必须在 registry / manifest / 专用 resolver 边界一次判定，不能把“目录存在”解释为“仍然有效”。反过来，目录名看起来较旧也不等于已退役；是否退役以上表和当前生产者/消费者闭包为准。
 
@@ -86,6 +86,7 @@
 
 - 这张目录表已核对 selector、RL、production-aligned replay 和正式账户的主要入口，但不代表 100 多个散布的 `runtime_data` 读写点已经完成统一迁移。现有当前路径（例如 `runtime_data/training_runs/`、`runtime_data/stock_selection_history/`、`runtime_data/production_aligned_replay_*`）在没有完成消费者迁移前继续使用，不能凭目录名称自行重命名。
 - 新代码只能复用现有路径构造器、manifest、registry 或专用 resolver；不得新增 `runtime_data/tmp/delete_*`、`runtime_data/tmp/rl_high_budget_training/`、空的 `runtime_data/compat_*_history/` 或其他已退役临时根。兼容入口只能留在适配层，不能成为新的生产或研究写盘入口。
+- `models/research/` 是已冻结的历史研究根；selector 研究任务若需要模型文件，必须写入本次任务 manifest 声明的 run-scoped 隔离根（例如任务自身 `runtime_data/research/<run>/models/`），不得用通用 `--model-dir` 把新模型写回该旧根。
 - scheduler 运行快照必须通过 `snapshot_utils.get_runtime_dir(...)` 或业务专用路径构造器写入项目根 `runtime_data/`；`cache/runtime_data/` 是已确认的历史错误双写根，不得重新创建或作为 fallback。
 - `runtime_data/tmp/` 是现有运行态的混合区，不是整体临时垃圾桶：`structure_intent_fullscope/` 由项目契约指定为 LGBM 正式上游供给，其他子路径仍需按各自生产者/消费者契约判断。新功能不得把模型、正式计划、账户事实或新的长期研究数据直接写到未登记的 `tmp` 子路径。
 - 现有代码仍有少量历史物理路径，短期不做大搬迁；其约束方式是“路径冻结 + 产物身份在 manifest / resolver 边界判定 + 退役路径测试护栏”。因此新人或新 AI 不应只看目录名，也不能按 `latest`、mtime 或文件名猜正式身份。

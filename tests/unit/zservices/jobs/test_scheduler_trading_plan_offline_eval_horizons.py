@@ -14,8 +14,8 @@ import pytest
 
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
+    _find_latest_research_current_incumbents_fair25d,
     _rebuild_current_selector_snapshots_for_fair25d,
-    _research_fair25d_payload_has_effective_evidence,
 )
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
@@ -64,18 +64,6 @@ def _required_research_results(
             },
         }
     return results
-
-
-def test_research_fair25d_effective_evidence_rejects_stale_execution_semantics() -> None:
-    payload = {
-        "results": _required_research_results(replay_mode="policy_raw_order_based_v1")
-    }
-    assert _research_fair25d_payload_has_effective_evidence(payload) is True
-
-    stable = _require_mapping(_require_mapping(payload["results"])["stable__25"])
-    _require_mapping(stable["candidate"]).pop("execution_semantics")
-
-    assert _research_fair25d_payload_has_effective_evidence(payload) is False
 
 
 def _write_research_fair25d_plan_root(*, root: Path, invalid_first_plan: bool) -> None:
@@ -168,6 +156,60 @@ def test_offline_eval_scheduler_no_longer_auto_refreshes_trading_policy_tuning()
 
     assert "generate_trading_policy_tuning_report" not in src
     assert "trading_policy_tuning_default_refresh_retired" in src
+
+
+def test_fair25d_freshness_reuses_canonical_resolver_rejection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service.resolve_current_research_fair25d_evidence",
+        lambda **kwargs: {
+            "status": "rejected",
+            "reason": "research_fair25d_current_incumbents_fingerprint_mismatch",
+            "runtime_path": "runtime_data/stale.json",
+            "evaluation_target_source": kwargs["evaluation_target_source"],
+        },
+    )
+
+    result = _find_latest_research_current_incumbents_fair25d()
+
+    assert result["status"] == "rejected"
+    assert result["reason"] == "research_fair25d_current_incumbents_fingerprint_mismatch"
+    assert result["evaluation_target_source"] == "policy_raw_seat_local"
+
+
+def test_fair25d_freshness_keeps_scheduler_specific_snapshot_scope_guard(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    runtime_path = tmp_path / "runtime_data" / "current_runtime.json"
+    runtime_path.parent.mkdir(parents=True)
+    runtime_path.write_text(
+        json.dumps(
+            {
+                "request": {
+                    "window_sampling": "latest_only",
+                    "snapshot_root": "runtime_data/stock_selection_history",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service.resolve_current_research_fair25d_evidence",
+        lambda **kwargs: {
+            "status": "ok",
+            "runtime_path": runtime_path.as_posix(),
+            "window_end": "2026-07-03",
+            "evaluation_target_source": kwargs["evaluation_target_source"],
+        },
+    )
+
+    result = _find_latest_research_current_incumbents_fair25d()
+
+    assert result["status"] == "rejected"
+    assert result["reason"] == "research_fair25d_requires_isolated_current_selector_snapshots"
 
 
 def test_precheck_forces_regenerate_when_latest_lacks_fair25d_research_evidence(

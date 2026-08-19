@@ -17,6 +17,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Protocol, cast
 
+import pytest
 from _pytest.monkeypatch import MonkeyPatch
 
 from tests.unit.tools.stock_selector_quality_repair_test_helpers import (
@@ -56,6 +57,7 @@ class _RepairToolModule(Protocol):
     _build_parser: Callable[[], argparse.ArgumentParser]
     _resolve_latest_manifest_path: Callable[[Path], Path | None]
     _normalize_alignment_mode: Callable[[str | None], str]
+    _validate_selector_model_output_root: Callable[..., None]
     _apply_selector_quality_repair_request_context: Callable[..., JsonDict]
     _build_effective_paired_control_scope_spec: Callable[..., tuple[JsonDict, JsonDict]]
     _effective_scope_ids_by_trader: Callable[..., JsonDict]
@@ -97,6 +99,29 @@ def _repair_tool() -> _RepairToolModule:
     return cast(_RepairToolModule, module)
 
 
+def test_selector_repair_rejects_new_writes_to_frozen_research_model_root(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    repair_tool = _repair_tool()
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(ValueError, match="selector_model_output_root_retired"):
+        repair_tool.run_stock_selector_quality_repair(
+            runtime_dir=Path("runtime_data/research/new_run"),
+            model_dir=Path("models/research/new_run"),
+            as_of_date="2026-08-18",
+            trader_types=["explorer"],
+            refresh_training_manifest_snapshot=False,
+            manifest_path=None,
+            run_retrain=True,
+            auto_adopt=False,
+            env_tag="research",
+            note="retired-root-guard",
+            write=True,
+        )
+
+
 def test_stock_selector_quality_repair_cli_top_level_functions_stay_allowlisted() -> None:
     path = Path("tools/run_stock_selector_quality_repair.py")
     tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -109,6 +134,7 @@ def test_stock_selector_quality_repair_cli_top_level_functions_stay_allowlisted(
     assert functions == [
         "_update_stock_selector_factor_matrix",
         "_rebuild_stock_selector_factor_matrix_from_history",
+        "_validate_selector_model_output_root",
         "_run_selector_quality_repair_guarded_execution",
         "run_stock_selector_quality_repair",
         "main",

@@ -316,7 +316,7 @@
   - **这个 trader 为什么会学成这样？**
     - 先看：`runtime_data/stock_selection_quality_last.json`
     - 再看：`runtime_data/tmp/style_fit_shadow_report_last.json`
-    - 再看：`runtime_data/position_sizing_posterior_last.json`
+    - `position_sizing_posterior_last.json` 已退出正式 SSOT；如需研究仓位模式，只读取显式隔离 compare 产物，不读取或恢复全局 latest/history。
     - 再看：`runtime_data/tmp/rl_learning_fields_shadow_report_last.json`
     - 最后才看：`action_diagnostics / risk_response_diagnostics / turnover_cost_ratio`
   - **4 个 trader 有没有跑成一个样？**
@@ -775,7 +775,7 @@
   - `D轨` 正式化前复核旧读板：实现已删除；`runtime_data/research/distribution_d_track/*` 仅允许历史追溯。
 - 口径边界：
   - 必须带 `quality_gate` 元数据；不通过也要留痕（训练记录不能丢）
-  - 当前正式冠军选择口径：优先读 `trader_rl_incumbent_registry.json`，缺失时才允许从历史 artifact 兜底挑兼容冠军；新 artifact 必须是 `metadata_state=final`、completed manifest 且 artifact identity 一致。契约上线前的 legacy artifact 若未写入非 final 状态，也必须同时满足 completed manifest 与 identity 一致才可兼容恢复；`failed_run_ineligible` 等显式非 final 状态永不进入 fallback。不再按"最新模型"理解正式加载口径
+  - 当前正式冠军选择口径：只从 `trader_rl_incumbent_registry.json -> 逐席 completed manifest` 加载；registry 缺失、席位缺失、manifest 不完整或 artifact identity 不一致时必须 fail-closed，保留 incumbent/报告阻断，不得从历史 artifact、目录 mtime 或“最优模型”自动兜底。历史 artifact 只能在显式 research/审计读取中使用，不能恢复正式冠军身份。
   - `distribution_r_track_isolated_training_spec_review_last.json` 只作为历史追溯；当前没有 R轨训练规格生成入口，不得读成训练已启动、candidate manifest 已写、runtime profile 已注册或正式 observation 已切换
   - 旧 `tools/run_distribution_r_track_isolated_training.py` 已删除；未来若要重开 R轨 隔离训练，必须重新立题、重新定义隔离写路径、验证指标和 rollback，不得恢复旧 runner 作为当前入口
   - `distribution_r_track_isolated_training_result_readout_last.json` 只作为历史追溯；不得读成当前 training_post_eval 提示、正式 RL promotion、serving cutover 或正式 observation adopt
@@ -791,7 +791,7 @@
       - 单 seed 仅允许显式诊断且必须禁用 registry 写入，不能作为正式晋级证据
       - 人工 scratch challenger 兼容入口：`1000000 + 400000`，沿用 base schedule 的 `formal_repeat_runs`（当前正式 schedule 为 `2`；若 base schedule 未配，脚本才兜底为 `1`），默认从零训练；默认 cron 已退休
     - 人话：当前不再靠后台周期周训或 6 周 challenger 维护冠军；需要训练时必须显式发起，并继续由统一冠军替换门决定是否替换 incumbent。
-    - 截至 `2026-03-22`，常规 formal repeats 也会优先续当前 batch 内 best-so-far challenger，并补 `repeat_search_reuse_diagnostics`（人话：直接提醒有没有机械重复搜索）
+    - 常规 formal repeats 不加载前一轮 challenger 权重，也不把 batch 内 best-so-far 变成下一轮 incumbent；第一个 repeat 与第二个 repeat 都从同一批次开始时冻结的 incumbent 起步。允许复用的是同一候选池身份（若契约要求），不是模型权重或冠军身份。
     - 截至 `2026-03-23`，repeat 还允许显式区分 `formal_repeat_selection_mode / smoke_repeat_selection_mode`
       - `new_pool`：每轮独立采样候选池，更像泛化验证
       - `same_pool`：复用上一轮 `selection_symbols.json`，更像续训机制诊断

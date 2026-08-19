@@ -46,6 +46,7 @@ FACTOR_MATRIX_SCHEMA_VERSION = "stock_selector_factor_matrix_v1"
 DEFAULT_PAIRED_CONTROL_HISTORY_KEEP_RUNS = 6
 SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD = 0.002
 SELECTOR_PAIR_TOTAL_SCORE_DELTA_MATERIALITY_THRESHOLD = 0.001
+_RETIRED_SELECTOR_RESEARCH_MODEL_ROOT = Path("models") / "research"
 
 _build_factor_matrix_experiment_record = _selector_quality_repair_flow_helpers._build_factor_matrix_experiment_record
 _apply_factor_matrix_current_production = (
@@ -200,6 +201,19 @@ def _rebuild_stock_selector_factor_matrix_from_history(
 globals().update({name: getattr(_selector_quality_repair_flow_helpers, name) for name in _selector_quality_repair_flow_helpers.__all__})
 _selector_quality_repair_flow_helpers.configure_main_module(sys.modules[__name__])
 
+
+def _validate_selector_model_output_root(*, model_dir: Path) -> None:
+    """Reject new writes to the frozen historical research model root."""
+    try:
+        candidate = model_dir.resolve()
+        retired_root = _RETIRED_SELECTOR_RESEARCH_MODEL_ROOT.resolve()
+    except OSError as exc:
+        raise ValueError("selector_model_output_root_resolution_failed") from exc
+    if candidate == retired_root or retired_root in candidate.parents:
+        raise ValueError(
+            "selector_model_output_root_retired:use_manifest_declared_run_scoped_research_root"
+        )
+
 def _run_selector_quality_repair_guarded_execution(
     *,
     runtime_dir: Path,
@@ -272,6 +286,8 @@ def run_stock_selector_quality_repair(
     alignment_mode: str = "formal-current",
     request_source: str = "cli",
 ) -> dict[str, Any]:
+    if run_retrain and write:
+        _validate_selector_model_output_root(model_dir=model_dir)
     return _selector_quality_repair_flow_helpers._run_stock_selector_quality_repair_with_hooks(
         runtime_dir=runtime_dir,
         model_dir=model_dir,
