@@ -579,8 +579,8 @@
   - 训练后 policy RAW sidecar 必须在该 training run 内生成或复用完整的隔离 20 万账户，不得回退到 `runtime_data/accounting` 补研究证据，也不得刷新正式账户或 Team Gate 运行态。
   - 训练 `as_of_date` 与候选池 / selection artifact 的 `as_of_date` 不一致时，该 run 只能保留为 discovery，不执行 policy RAW sidecar，不得进入模型替换判断。
   - challenger 的冻结候选绑定必须带可读逐日快照根、候选日期和席位 selector 身份；缺任一项时 policy RAW sidecar 必须 fail-closed，不得静默回退 canonical history。具体字段与路径只由第 3.1 节和代码契约维护，本段不再复制。
-  - Team Gate 资金始终执行 `production_equal_seat_budget_v1`，不采用 RL/fair25d 证据优先级，也不存在“证据不足才等权”的 fallback。`research_current_incumbents_fair25d` 只衡量四席模型能力与下游兑现，不改变未来资金或机会分配。
-  - `research_current_incumbents_fair25d` baseline 是否仍可复用，必须同时检查窗口新鲜度与 current incumbent fingerprint；selector 变化时必须用当前 selector 对窗口内每个交易日生成隔离候选快照，不得覆盖正式历史快照。
+  - Team Gate 资金始终执行 `production_equal_seat_budget_v1`，不采用 RL/fair25d 证据优先级，也不存在“证据不足才等权”的 fallback。`research_current_incumbents_policy_raw_fair25d` 只衡量四席模型能力，`formal_current` downstream fair25d 只衡量下游兑现；两者都不改变未来资金或机会分配。
+  - `research_current_incumbents_policy_raw_fair25d` baseline 是否仍可复用，必须同时检查窗口新鲜度与 current incumbent fingerprint；selector 变化时必须用当前 selector 对窗口内每个交易日生成隔离候选快照，不得覆盖正式历史快照。`formal_current` downstream fair25d 另按自身 target source 和 fingerprint 校验。
   - 若当前要回答“现任 incumbent 在最近连续交易日 25d 的模型策略到底多强”，唯一入口是 `resolve_current_research_fair25d_evidence(..., evaluation_target_source="policy_raw_seat_local")`。它必须从指纹化 `research_current_incumbents_policy_raw_fair25d_*` 根解析 replay 与 `offline_eval_reports/*.json`，并核验 `plan_root`、current selector/RL fingerprint、equal-seat 20 万连续账户、完整目标仓位轨迹和 25d 契约。`evaluation_target_source="formal_current"` 只回答生产权重与下游兑现，禁止作为模型能力展示。
     - 若该次 current-incumbents formal fair25d 的覆盖或有效证据不足，只能读成数据不足告警；它本身无论完整与否都不承担 challenger 替换裁决，模型替换只认 run 内 paired policy RAW compare。
     - UI 只能通过 canonical resolver 展示能力证据；不得读取已退役 arbitration weights latest/history，也不得仅凭文件名、更新时间挑选报告。resolver 校验不通过时只能告警数据不足。

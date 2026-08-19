@@ -12,7 +12,9 @@ from __future__ import annotations
 import json
 import os
 import pickle
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from datetime import datetime
 from functools import cache
 from pathlib import Path
@@ -29,6 +31,10 @@ from share.contracts.model_version_contracts import (
     STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
 )
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
+from zinfra.utils.process_lock import ProcessLock, ProcessLockBusy, try_acquire_process_lock
+
+_SELECTOR_REGISTRY_LOCK_TIMEOUT_SECONDS = 30.0
+_SELECTOR_REGISTRY_LOCK_POLL_SECONDS = 0.1
 
 _STYLE_FIT_SHADOW_DEFAULT_SOURCE_MODE = "supervised"
 _STYLE_FIT_SHADOW_DEFAULT_LABEL_VERSION = STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION
@@ -43,6 +49,30 @@ _STYLE_FIT_SHADOW_METADATA_KEYS = (
     "style_fit_shadow_status",
     "style_fit_shadow_refreshed_at",
 )
+
+
+def _selector_registry_lock_path(*, base_dir: str | Path, env_tag: str) -> Path:
+    safe_env_tag = (str(env_tag or "global") or "global").replace("/", "_").replace("\\", "_")
+    return Path(base_dir) / "tmp" / "locks" / f"stock_selector_registry__{safe_env_tag}.lock"
+
+
+@contextmanager
+def _selector_registry_write_lock(*, base_dir: str | Path, env_tag: str) -> Iterator[ProcessLock]:
+    """Serialize selector registry read-modify-write operations."""
+    lock_path = _selector_registry_lock_path(base_dir=base_dir, env_tag=env_tag)
+    deadline = time.monotonic() + float(_SELECTOR_REGISTRY_LOCK_TIMEOUT_SECONDS)
+    lock: ProcessLock | None = None
+    while lock is None:
+        lock = try_acquire_process_lock(path=str(lock_path.as_posix()))
+        if lock is not None:
+            break
+        if time.monotonic() >= deadline:
+            raise ProcessLockBusy(f"stock_selector_registry_lock_busy:{lock_path.as_posix()}")
+        time.sleep(float(_SELECTOR_REGISTRY_LOCK_POLL_SECONDS))
+    try:
+        yield lock
+    finally:
+        lock.release()
 _SELECTOR_EXPLANATION_METADATA_KEYS = (
     "feature_scope_details_by_trader",
     "effective_feature_cols_by_trader",
@@ -564,6 +594,16 @@ class StockSelectorConfigRegistry:
         AtomicFileWriter.write_text(path, content, encoding="utf-8", backup=False)
 
     def ensure_bootstrap_defaults(self, *, env_tag: str) -> None:
+        try:
+            with _selector_registry_write_lock(base_dir=self.base_dir, env_tag=env_tag):
+                self._ensure_bootstrap_defaults_unlocked(env_tag=env_tag)
+        except ProcessLockBusy:
+            current = self._load(env_tag).get("current")
+            if isinstance(current, dict):
+                return
+            raise
+
+    def _ensure_bootstrap_defaults_unlocked(self, *, env_tag: str) -> None:
         data = self._load(env_tag)
         changed = False
         if "current" not in data:
@@ -751,6 +791,22 @@ class StockSelectorConfigRegistry:
         config: Mapping[str, object],
         metadata: Mapping[str, object] | None = None,
     ) -> JsonDict:
+        with _selector_registry_write_lock(base_dir=self.base_dir, env_tag=env_tag):
+            return self._set_current_unlocked(
+                env_tag=env_tag,
+                version_id=version_id,
+                config=config,
+                metadata=metadata,
+            )
+
+    def _set_current_unlocked(
+        self,
+        *,
+        env_tag: str,
+        version_id: str,
+        config: Mapping[str, object],
+        metadata: Mapping[str, object] | None = None,
+    ) -> JsonDict:
         data = self._load(env_tag)
         history = data.get("history")
         if not isinstance(history, list):
@@ -772,6 +828,26 @@ class StockSelectorConfigRegistry:
         return next_current
 
     def adopt_lgbm_ranker_manifest(
+        self,
+        *,
+        env_tag: str,
+        manifest: Mapping[str, object],
+        manifest_path: str | None = None,
+        version_id: str | None = None,
+        note: str | None = None,
+        target_trader_types: list[str] | tuple[str, ...] | None = None,
+    ) -> JsonDict:
+        with _selector_registry_write_lock(base_dir=self.base_dir, env_tag=env_tag):
+            return self._adopt_lgbm_ranker_manifest_unlocked(
+                env_tag=env_tag,
+                manifest=manifest,
+                manifest_path=manifest_path,
+                version_id=version_id,
+                note=note,
+                target_trader_types=target_trader_types,
+            )
+
+    def _adopt_lgbm_ranker_manifest_unlocked(
         self,
         *,
         env_tag: str,
@@ -1072,7 +1148,7 @@ class StockSelectorConfigRegistry:
                     "style_fit_shadow_status": "stale_previous_version_kept",
                 }
             )
-        return self.set_current(
+        return self._set_current_unlocked(
             env_tag=env_tag,
             version_id=resolved_version_id,
             config=config,

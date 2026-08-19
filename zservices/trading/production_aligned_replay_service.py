@@ -33,6 +33,9 @@ from zservices.accounting.account_snapshot_service import (
 )
 from zservices.data.trad_data_snapshot_runtime import hold_unified_snapshot_read_lease
 from zservices.trading.calendar_service import get_calendar_service
+from zservices.trading.offline_eval_history_source_policy import (
+    stamp_offline_eval_artifact_identity,
+)
 from zservices.trading.production_aligned_replay_account_timeline import (
     append_prior_plan_fills_and_build_next_account_config,
     build_account_config_from_rolling_snapshot,
@@ -2883,6 +2886,12 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                         alignment_mode=str(alignment_mode),
                         evaluation_target_source=str(evaluation_target_source),
                         trajectory_output_dir=trajectory_output_dir or None,
+                    )
+                    report = stamp_offline_eval_artifact_identity(
+                        report,
+                        evaluation_target_source=str(evaluation_target_source),
+                        runtime_channel=str(runtime_channel),
+                        alignment_mode=str(alignment_mode),
                     )
                     report_artifacts = _dict_or_empty(report.get("artifacts"))
                     if (

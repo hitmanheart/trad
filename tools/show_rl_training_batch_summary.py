@@ -32,6 +32,7 @@ from tools.rl_evaluation_p1_facts import build_rl_evaluation_p1_facts
 from zservices.training.rl_training_runtime_schedule import resolve_canonical_repeat_result
 
 _APPROX_WINDOW_GUIDE = "approx_windows: 5d=4-6d | 10d=8-12d | 20d=18-22d | 60d=55-65d"
+_POLICY_RAW_TARGET_SOURCE = "policy_raw_seat_local"
 
 
 def _read_json(path: Path) -> JsonDict:
@@ -365,6 +366,7 @@ def _load_recovery_formal_current_compare_summary(
             continue
         return {
             "source": "formal_reference_recovery_readonly",
+            "evaluation_target_source": str(request_payload.get("evaluation_target_source") or "unspecified").strip(),
             "decision": "recovery_readonly_not_promotion_input",
             "reason": "canonical_sidecar_not_rewritten",
             "challenger": {
@@ -463,8 +465,10 @@ def _load_formal_current_compare_summary(*, result_node: JsonDict) -> JsonDict:
     challenger = _as_dict(promotion.get("challenger_compare_summary"))
     incumbent = _as_dict(promotion.get("incumbent_compare_summary"))
     if challenger and incumbent:
+        policy_raw_compare = _as_dict(promotion.get("policy_raw_compare"))
         return {
             "source": "promotion_decision",
+            "evaluation_target_source": str(policy_raw_compare.get("evaluation_target_source") or "unspecified").strip(),
             "decision": str(promotion.get("decision") or "").strip(),
             "reason": str(promotion.get("reason") or "").strip(),
             "challenger": {
@@ -516,6 +520,7 @@ def _load_formal_current_compare_summary(*, result_node: JsonDict) -> JsonDict:
             if challenger and incumbent:
                 return {
                     "source": "formal_reference_sidecar_result",
+                    "evaluation_target_source": str(request_payload.get("evaluation_target_source") or "unspecified").strip(),
                     "decision": str(promotion.get("decision") or "").strip(),
                     "reason": str(promotion.get("reason") or "").strip(),
                     "challenger": {
@@ -574,6 +579,7 @@ def _load_formal_current_compare_summary(*, result_node: JsonDict) -> JsonDict:
         return {}
     return {
         "source": "formal_reference_sidecar_recomputed",
+        "evaluation_target_source": _POLICY_RAW_TARGET_SOURCE,
         "decision": str(promotion.get("decision") or "").strip(),
         "reason": str(promotion.get("reason") or "").strip(),
         "challenger": dict(challenger_summary),
@@ -1135,6 +1141,7 @@ def main() -> int:
                     "fair25."
                     f"{tt} "
                     f"src={str(formal_current.get('source') or '-')} "
+                    f"target={str(formal_current.get('evaluation_target_source') or 'unspecified')} "
                     f"window={str(challenger.get('window_start') or '-')}"
                     f"->{str(challenger.get('window_end') or '-')}"
                     f" cov={_fmt_float(challenger.get('plan_coverage_ratio'), 4)} "
@@ -1219,6 +1226,7 @@ def main() -> int:
                 "fair25."
                 f"{tt} "
                 f"src={str(formal_current.get('source') or '-')} "
+                f"target={str(formal_current.get('evaluation_target_source') or 'unspecified')} "
                 f"window={str(challenger.get('window_start') or '-')}"
                 f"->{str(challenger.get('window_end') or '-')}"
                 f" cov={_fmt_float(challenger.get('plan_coverage_ratio'), 4)} "

@@ -135,6 +135,7 @@ def test_artifact_directory_contract_documents_current_boundaries_and_blocks_ret
     entrypoints = _read("docs/architecture/repo_entrypoints.md")
     contracts = _read("docs/architecture/PROJECT_CONTRACTS.md")
     evaluation_entrypoints = _read("docs/howto/evaluation_entrypoints.md")
+    governance = _read("docs/architecture/RL_TRAINING_GOVERNANCE.md")
     replay_cli = _read("tools/run_production_aligned_replay.py")
     replay_service = _read("zservices/trading/production_aligned_replay_service.py")
     offline_eval_service = _read("zservices/trading/trading_plan_offline_evaluation_service.py")
@@ -194,6 +195,19 @@ def test_artifact_directory_contract_documents_current_boundaries_and_blocks_ret
     assert "current.metadata.manifest_path_by_trader / selector_model_matrix_by_trader" in entrypoints
     assert "这是跨产物的阅读顺序，不是共享 schema" in entrypoints
     assert "正式加载身份仍只认 incumbent registry 和逐席 manifest" in readme
+    assert "current-incumbents policy RAW fair25d" in readme
+    assert "formal-current downstream fair25d" in readme
+    assert "cache/data/data_update_history/" in readme
+    assert "research_current_incumbents_policy_raw_fair25d_<YYYYMMDD>_200kacct" in readme
+    assert "启动恢复旁路直接复用业务 handler，不经过标准 task runner/history 生命周期" in readme
+    assert "current-incumbents policy RAW fair25d / formal-current downstream fair25d" in evaluation_entrypoints
+    assert "formal-current downstream fair25d resolver" in evaluation_entrypoints
+    training_appendix = contracts[
+        contracts.index("当前允许的只读训练解释附录示例") : contracts.index("`rl_training_homogeneity` 是训练解释资产")
+    ]
+    assert "runtime_data/position_sizing_posterior_last.json" not in training_appendix
+    assert "cache/data/data_update_history/*trader_plan_export*.json" in contracts
+    assert "`research_current_incumbents_policy_raw_fair25d` baseline" in governance
     assert "当前受保护研究证据" in entrypoints
     assert "不等于正式 serving/current" in entrypoints
     assert "runtime_data/tmp/rl_training_homogeneity/" in entrypoints

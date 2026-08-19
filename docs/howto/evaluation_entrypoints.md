@@ -11,7 +11,7 @@
 > 2026-07-27 退役声明：`runtime_data/trading_plan_offline_eval_last.json`、
 > `runtime_data/trading_plan_offline_eval_history/` 及其周末/回填/周度重放工具已经物理退役。
 > 它们不能恢复为当前冠军、资金、席位、RL 晋级或正式收益证据。本文后续旧路径文字仅为
-> 迁移前背景，遇到冲突一律以本声明和本节登记的 current fair25d 入口为准。
+> 迁移前背景，遇到冲突一律以本声明和本节登记的 current-incumbents policy RAW fair25d / formal-current downstream fair25d 入口为准。
 
 ## 0. 评估口径总约束（先看）
 
@@ -22,7 +22,7 @@
 - **统一评估契约 SSOT**：`share/contracts/evaluation_contracts.py`
 - **统一评估器（训练域）**：`strategies/ai_traders/unified_training_evaluator.py`
 - **禁止静默降级**：缺依赖/缺数据必须显式失败或输出 facts-only diagnostics（见 `docs/architecture/PROJECT_CONTRACTS.md`）
-- **当前冠军 fair25d 解析入口**：`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_arbitration_weights.py::resolve_current_research_fair25d_evidence`。模型能力必须显式读取 `policy_raw_seat_local + current incumbents + 25d + equal_seat + 20万连续账户` 的已配对研究 replay/offline_eval；`formal_current` 只用于下游兑现归因。旧 `trading_plan_offline_eval_last/history` 已退出当前冠军、资金和晋级证据链。
+- **current-incumbents fair25d 解析入口**：`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_arbitration_weights.py::resolve_current_research_fair25d_evidence`。模型能力必须显式读取 `policy_raw_seat_local + current incumbents + 25d + equal_seat + 20万连续账户` 的已配对研究 replay/offline_eval；`formal_current` 只用于下游兑现归因。旧 `trading_plan_offline_eval_last/history` 已退出当前冠军、资金和晋级证据链。
 - `tools/run_production_aligned_replay.py` 通过 `--evaluation-target-source` 显式区分两种同源证据：`policy_raw_seat_local` 只评估 RL 模型自身目标仓位，报告标记 `replay_mode=policy_raw_order_based_v1`；`formal_current` 评估下游正式链兑现效果，报告标记 `replay_mode=formal_current_order_based_v1`。两者复用同一 T+1、费用、滑点订单执行引擎，但输入订单业务语义不同，不得混称；不传参数时保持 `formal_current`，模型能力研究必须显式传 `policy_raw_seat_local`。
 
 ## 0.1 评估产物目录（避免重建旧根目录）
@@ -109,14 +109,14 @@
   - 正式证据、生产对齐回放、周度重放、纸面回放、RL 训练环境是不同工具，不得混成同一种赚钱证据。
   - 训练快验、历史计划回放、正式赚钱证据混用，会把"研究里看起来强"误判成"真钱里更会赚钱"。
 - 固定验收：
-  - 看当前冠军 fair25d：从 `zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights` 调用 `resolve_current_research_fair25d_evidence(..., evaluation_target_source="policy_raw_seat_local")`，它返回已配对的 policy RAW、当前冠军、25d、equal-seat、20 万连续研究账户证据。
+  - 看 current-incumbents policy RAW fair25d：从 `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_arbitration_weights` 调用 `resolve_current_research_fair25d_evidence(..., evaluation_target_source="policy_raw_seat_local")`，它返回已配对的 policy RAW、当前冠军、25d、equal-seat、20 万连续研究账户证据。
   - 重放历史生产链：进入 `production_aligned_replay_service.py` / `tools/run_production_aligned_replay.py`。
   - 快速观察 RL 策略表现：进入 `zservices/training/rl_training_runtime.py`。
 
-- **当前冠军 fair25d 证据**
+- **current-incumbents policy RAW fair25d 证据**
   - 入口：`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_arbitration_weights.py::resolve_current_research_fair25d_evidence`
   - 代表产物：由 resolver 返回的、带 request fingerprint 的 `runtime_data/production_aligned_replay_history__<runtime_channel>/offline_eval_reports/*.json`
-  - 适用场景：回答当前冠军在同源 25d 隔离账户中的收益、回撤、有效证据，以及是否需要训练或诊断。
+  - 适用场景：回答现任 RL incumbent 在同源 25d 隔离账户中的模型能力、收益、回撤和证据完整性，以及是否需要训练或诊断；下游兑现效果另读 `formal-current downstream fair25d`。
   - Pandera 读法：若怀疑评估摘要表口径漂移，可看 `inputs.pandera_readonly_alerts_path` 指向的 `runtime_data/tmp/pandera_readonly_alerts.jsonl`；它是只读告警，不会新开第二套 latest/history。想快速汇总最近是谁在报、报了哪些契约，可直接跑 `python tools/diagnostics/show_pandera_alert_summary.py --json`。
   - 可插拔能力总入口：若不确定 `Pandera / Optuna / QuantStats` 当前是否已接线、默认开关和边界是什么，先看 `docs/howto/optional_capabilities_entrypoints.md`，再跑 `python tools/diagnostics/show_capability_status.py --json`。人话：先分清"正式评估入口"和"外挂能力入口"，别把研究外挂误当正式赚钱证据。
 
@@ -273,7 +273,7 @@
     - 命令：`docker compose exec -T scheduler_iofast sh -lc "python tools/show_rl_training_batch_summary.py --auto-mode formal"`
     - 回答什么：这轮 `quality_gate / evidence_gate / promo / profitability / profitability_after_fee / max_drawdown / turnover_cost_ratio` 怎么样。
     - 人话：先判断"训练成绩单"是否像样，尤其要看手续费后收益和回撤，别只看表面收益。
-  - **第 2 看：当前冠军 fair25d**
+  - **第 2 看：current-incumbents policy RAW fair25d**
     - 文件：由 `resolve_current_research_fair25d_evidence(...)` 返回的指纹化 research report。
     - 回答什么：当前 4 个 trader 在最新 fair25d 窗口里的自身收益、回撤、换手和有效证据是否足够；`equal_weight` 只在人工显式诊断时作为参照，不是默认主锚点。
     - 人话：这是离"真实赚钱"最近的一层，正式业务结论优先看这里，不要先看训练 episode。
@@ -307,8 +307,8 @@
   - **这轮训练是不是比上轮更强？**
     - 先看：`tools/show_rl_training_batch_summary.py`
     - 再看：`traders.<trader>.evaluation_p1`、`evalp1.<trader>`
-  - **当前计划相对基线是不是更赚钱？**
-    - 先看：current fair25d resolver 返回的 fingerprinted research report。
+  - **当前正式计划相对基线是不是更赚钱？**
+    - 先看：resolver 以 `evaluation_target_source="formal_current"` 返回的 formal-current downstream fair25d report；不要用 policy RAW 能力报告回答下游兑现问题。
     - 旧 `trading_plan_offline_eval_last/history` 已退役，不得读取。
   - **这轮结果为什么不能晋级？**
     - 先看：`promotion_decision.reason`
@@ -390,13 +390,13 @@
   - 作用：
     - 回答"当前计划/策略相对基线是否更赚钱、是否值得晋级、治理是否建议继续投入"
   - 代表入口：
-    - current fair25d resolver 返回的 fingerprinted research report
+    - formal-current downstream fair25d resolver 返回的 fingerprinted research report；需要判断模型自身能力时另读 current-incumbents policy RAW fair25d
     - `runtime_data/promotion_evidence_last.json`
     - `runtime_data/weekly_governance_review_last.json`
     - `runtime_data/governance/walk_forward_governance_report_last.json`
   - 强约束：
     - 正式赚钱结论优先只认这层
-    - current fair25d 必须同时覆盖 `stable + trend + opportunistic + explorer`，并通过同源计划、当前冠军指纹、25d、equal-seat 和 20 万连续账户契约校验；不通过时只报告证据不足。
+    - 对应 fair25d 必须同时覆盖 `stable + trend + opportunistic + explorer`，并通过同源计划、当前冠军指纹、25d、equal-seat 和 20 万连续账户契约校验；`policy_raw_seat_local` 用于模型能力，`formal_current` 用于下游兑现，二者不互替；不通过时只报告证据不足。
     - UI / AI 禁止拿训练期 episode 指标替代这层
 
 - 第 2 层：训练 / 研究解释资产（帮助开发调参，不直接给正式结论）
@@ -407,7 +407,6 @@
     - `runtime_data/tmp/rl_training_homogeneity_last.json`
     - `runtime_data/tmp/rl_learning_fields_shadow_report_last.json`
     - `runtime_data/score_return_calibration_last.json`
-    - `runtime_data/position_sizing_posterior_last.json`
     - `runtime_data/stock_selection_quality_last.json`
     - `runtime_data/paper_trading_last.json`
     - `runtime_data/paper_trading_feedback_last.json`
@@ -639,7 +638,7 @@
   - S1/S3 临时诊断探针：`tools/diagnostics/build_weekly_s1_s3_readonly_probe.py`（暂停推进；仅排查 brief 与 weekly 是否对齐）
   - Walk-forward 摘要：`tools/diagnostics/walk_forward_governance_report.py`
 - 产物（示例；以服务内常量/README 为准）：
-  - current fair25d：resolver 选中的 `runtime_data/production_aligned_replay_history__<runtime_channel>/offline_eval_reports/*.json`
+  - current-incumbents policy RAW 或 formal-current downstream fair25d：由 resolver 按显式 `evaluation_target_source` 选中的 `runtime_data/production_aligned_replay_history__<runtime_channel>/offline_eval_reports/*.json`
   - `runtime_data/governance/walk_forward_governance_report_last.json`（+ history）
   - `runtime_data/tmp/weekly_s1_s3_readonly_probe_last.json`（+ history；临时诊断，不替代 `trading_plan_brief_last.json` 或 weekly 正式 latest）
 - 口径边界：
@@ -649,7 +648,7 @@
   - `zcore.execution.realistic_slippage_model.VolumeBasedSlippageModel` 是遗留名称的可选 PaperTrading 订单名义金额平方根压力模型：实现不读取 `market_data` 的成交量或成交额，不能称为成交量/流动性滑点模型，也不是当前正式 offline_eval 的成本实现。不得用它的名称或参数宣称已完成成交量校准。
   - "off vs shadow/apply"的对照应从 SSOT 报告读取，而不是手工截图/口头结论
   - team gate 的 diagnostics：resolved current formal team plan 的 `diagnostics.team_gate`（current 只读 `trading_plan_final.json`；历史目录若仍看到 `default`，只表示已退役历史物理文件事实，不是可恢复入口）
-  - 当前冠军赚钱结论只认同源 fair25d report 的 `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，再配合 `execution_diagnostics.cost.turnover` 读代价；缺值允许透传为 `None`，禁止在证据/UI 层自己再算一份。
+  - current-incumbents policy RAW 模型能力结论只认同源 policy RAW fair25d report 的 `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，再配合 `execution_diagnostics.cost.turnover` 读代价；formal-current downstream fair25d 只用于下游兑现归因。缺值允许透传为 `None`，禁止在证据/UI 层自己再算一份。
   - 同 universe `equal_weight` 默认不再自动生成；需要诊断时必须人工显式启用，产物中的 `baselines.equal_weight.diagnostic_only=true` 不得读成资金权重主证据。
   - `weekly_s1_s3_readonly_probe` 已降级为临时诊断：默认继续看 `trading_plan_brief_last.json` 的 `market_breadth_crosscheck / stable_env_shadow_summary`；只有排查"brief 已新但 weekly 仍旧"时才使用该探针。禁止把它当成正式 weekly 刷新、review_case_pack 上游、UI 长期入口、调参、仓位或模型接线证据。
   - 自 `2026-03-21` 起，若统一评估主链已提供 `profitability_after_fee / turnover_cost_ratio / profitable_month_ratio_20d` 等补充指标，可以作为"更贴真钱的人话读板"参考；但它们仍是对 `offline_eval + promotion_evidence + phase25` 的补强，不替代正式放行结论。

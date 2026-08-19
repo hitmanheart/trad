@@ -103,7 +103,7 @@
 ## 1) 快速开始
 - 启动服务（推荐：后台调度器常驻 + UI 按需）
   - 后台调度器（常驻，负责 daily_workflow 等）：`docker compose up -d scheduler`
-    - 启动补洞：`scheduler` 启动后会先做一次“最近交易日正式链缺口扫描”；若发现最近交易日缺少 `stock_selection_history` 或 `reports/trader_plans/<day>/`，会先补并复核目标交易日必需原始快照，再按正式 `MarketEnv -> stock_behavior -> stock_selection -> trader_plan_export` handler 口径补最近缺口并刷新 `trading_plan_brief`。必需快照仍缺失时会明确停止，不生成输入不完整的计划。current fair25d、promotion evidence 与 RL compare 有各自指纹化重建入口，不随启动补洞隐式刷新。
+    - 启动补洞：`scheduler` 启动后会先做一次“最近交易日正式链缺口扫描”；若发现最近交易日缺少 `stock_selection_history` 或 `reports/trader_plans/<day>/`，会先补并复核目标交易日必需原始快照，再按正式 `MarketEnv -> stock_behavior -> stock_selection -> trader_plan_export` handler 口径补最近缺口并刷新 `trading_plan_brief`。必需快照仍缺失时会明确停止，不生成输入不完整的计划。该启动恢复旁路直接复用业务 handler，不经过标准 task runner/history 生命周期；是否成功以补洞 metadata 与业务产物共同判断，不把它伪装成标准 task history。current-incumbents policy RAW fair25d、formal-current downstream fair25d、promotion evidence 与 RL compare 有各自指纹化重建入口，不随启动补洞隐式刷新。
     - 人话：就算关键交易日错过了 `17:30`，只要你后面把 `scheduler` 拉起来，系统也会优先把最近缺的正式计划链补上，减少证据断档
     - 代码加载保护：正式 `scheduler` 从镜像内 `/opt/trad_release` 加载代码；宿主工作区仍挂载到 `/app`，只用于保持既有相对/绝对 SSOT 路径与业务产物持久化。启动命令使用 `python -P`，且正式 `PYTHONPATH` 只包含 `/opt/trad_release`，禁止从可变工作区误导入代码。启动前会执行正式计划关键导入契约检查，失败即非零退出并由 Docker 重启，不进入任务调度。运行中心跳只读比较已加载镜像源码与宿主候选源码指纹；发现宿主已有未发布变更时显示 `reload_required`，但宿主源码不会被导入，也不会自动强杀正在执行的正式任务。发布完成后应在任务空闲时重建并受控重启唯一 `scheduler` 容器。
     - 外部保活脚本：`tools/watchdog/check_and_start_scheduler.ps1`
@@ -275,7 +275,7 @@
     - 红线：metadata 修复只能修复/重建索引或做 facts-only 校验，不能补写 raw 数据、改变下载 Core 行为、绕过 SSOT 路径，或把旧扫描器静默恢复成 fallback。
 - 周末/证据链产物（scheduled-only/手动触发；未运行时可能不存在）
   - 离线评估/对照/晋升证据（facts-only）
-    - 当前冠军模型能力 fair25d：由 `production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*.json` 精确指向隔离 policy RAW replay 与 `offline_eval_reports/*`，其候选回放标记为 `policy_raw_order_based_v1`；`research_current_incumbents_fair25d_*` formal-current 通道只用于下游兑现归因并标记为 `formal_current_order_based_v1`，当前生产固定等权，不消费其动态权重。消费者必须通过统一解析器显式指定 `evaluation_target_source`，并校验 current incumbents、连续 25d、equal-seat、20 万连续账户和请求指纹，不得按文件名或 mtime 直接挑报告，也不得省略 RAW/formal 限定混称“当前冠军 fair25d”。
+    - current-incumbents policy RAW 模型能力 fair25d：由 `production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*.json` 精确指向隔离 policy RAW replay 与 `offline_eval_reports/*`，其候选回放标记为 `policy_raw_order_based_v1`；`research_current_incumbents_fair25d_*` formal-current 通道只用于下游兑现归因并标记为 `formal_current_order_based_v1`，当前生产固定等权，不消费其动态权重。消费者必须通过统一解析器显式指定 `evaluation_target_source`，并校验 current incumbents、连续 25d、equal-seat、20 万连续账户和请求指纹，不得按文件名或 mtime 直接挑报告，也不得省略 RAW/formal 限定混称“当前冠军 fair25d”。
     - 历史生产计划执行复盘：只允许人工显式运行，不设默认 latest/history 或周期任务；它不进入冠军、资金、席位、RL、UI 当前表现或晋级链。
     - `runtime_data/trade_gate_offline_compare_last.json`（+ history）
     - `runtime_data/promotion_evidence_last.json`（+ history）
@@ -285,7 +285,7 @@
     - TradingPolicy 多窗口证据（facts-only；用于验证"不是只碰巧一周赚钱"）
       - 批量汇总：`runtime_data/trading_policy_tuning_batch_last.json`（+ history）
       - 批量入口：`python tools/submit_trading_policy_tuning_batch_request.py --window-ends-file runtime_data/window_ends_position_sizing_last12.txt`
-  - Team Gate/trader 当前固定四席等权融合。生产资金按当前总净值给四席各 `25%` 资本份额，在 `90%` 总敞口上限下形成每席 `22.5%` 最大股票敞口；共享现金按“敞口目标减当前市值”的缺口分配，超配不强卖、无机会不挪给其他席。current-incumbents fair25d 只用于 RAW 能力读板和 formal 下游诊断，不直接改变生产资金。
+  - Team Gate/trader 当前固定四席等权融合。生产资金按当前总净值给四席各 `25%` 资本份额，在 `90%` 总敞口上限下形成每席 `22.5%` 最大股票敞口；共享现金按“敞口目标减当前市值”的缺口分配，超配不强卖、无机会不挪给其他席。current-incumbents policy RAW fair25d 只用于模型能力读板，formal-current downstream fair25d 只用于下游兑现诊断；两者都不直接改变生产资金。
   - 旧校准 / Bayes 层（已退出正式 SSOT）
     - 不再维护全局 calibration、posterior、policy latest/history，也不再由 scheduler 或评审包默认读取。
     - 算法仅供显式隔离 compare；任何研究产物必须放入对应 run 根目录。
@@ -326,10 +326,10 @@
     - 交易计划：`reports/trader_plans/{YYYY-MM-DD}/trading_plan_*.json`
     - D1/D2 护栏：`runtime_data/d1d2_evidence_chain_last.json`
     - 本地行情预检：`runtime_data/local_market_data_preflight_last.json`（计划生成过程中写入）
-    - 页面/人工读板口径补充：交易计划正式 current / workflow-visible / research-only 文件边界统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`；`data_cache/data_update_history/*trader_plan_export*.json` 只回答“当日日工作流/补跑任务是否成功”。两者必须分开读；若出现“正式 current 计划已存在，但当日日工作流主任务失败”，页面必须明确标成“后补恢复”或“任务失败待核对”，不得直接当成“今日正式计划缺失”。
+    - 页面/人工读板口径补充：交易计划正式 current / workflow-visible / research-only 文件边界统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`；`cache/data/data_update_history/*trader_plan_export*.json` 只回答“当日日工作流/补跑任务是否成功”，旧 `data_cache/data_update_history/` 不是当前读取根。两者必须分开读；若出现“正式 current 计划已存在，但当日日工作流主任务失败”，页面必须明确标成“后补恢复”或“任务失败待核对”，不得直接当成“今日正式计划缺失”。
   - 周末证据链（scheduled-only；未运行时可能不存在）：
     - 旧的周日 04:10 历史生产计划回放已退役：它混入历史 selector / RL 冠军，不能作为当前 fair25d。通用回测器只保留给 current-incumbents 读板、下游执行归因和显式研究；RL 冠军晋级只读 run 内 paired policy RAW compare。
-    - fair25d 研究基线补洞（tue-sat 03:05）：仅轻量检查已校验 current-incumbents fair25d 是否落后最新完成交易日超过 3 个交易日；触发时由 `scheduler` 创建任务、由 `scheduler_iofast` 执行重建，只补 `research_current_incumbents_fair25d_<YYYYMMDD>_200kacct` 隔离研究链，不训练 RL、不覆盖正式资金、订单、冠军或旧历史回放产物。
+    - fair25d 研究基线补洞（tue-sat 03:05）：仅轻量检查已校验 current-incumbents policy RAW fair25d 是否落后最新完成交易日超过 3 个交易日；触发时由 `scheduler` 创建任务、由 `scheduler_iofast` 执行重建，只补 `research_current_incumbents_policy_raw_fair25d_<YYYYMMDD>_200kacct` 隔离研究链，不训练 RL、不覆盖正式资金、订单、冠军或旧历史回放产物。
     - TradeGate 对照（每月 1 日 04:30）：`runtime_data/trade_gate_offline_compare_last.json`（+ history）
     - 晋升证据（通常由离线评估链路派生）：`runtime_data/promotion_evidence_last.json`（+ history）
     - 周评审一键治理产物：默认 cron 已停止；仅人工/研究显式触发时刷新 `runtime_data/weekly_governance_review_last.json`（+ history）

@@ -976,3 +976,65 @@ def test_resolve_model_manifest_lineage_fails_closed_when_explicit_manifest_is_m
     )
     assert blocked["status"] == "blocked"
     assert blocked["reason"] == "selector_model_manifest_missing"
+
+
+def test_selector_registry_write_fails_closed_when_registry_lock_is_held(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.trading.stock_selector_config_registry as registry_module
+    from zinfra.utils.process_lock import ProcessLockBusy, try_acquire_process_lock
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    runtime_dir = tmp_path / "runtime_data"
+    registry = StockSelectorConfigRegistry(base_dir=str(runtime_dir))
+    lock_path = registry_module._selector_registry_lock_path(
+        base_dir=runtime_dir,
+        env_tag="global",
+    )
+    held_lock = try_acquire_process_lock(path=str(lock_path))
+    assert held_lock is not None
+    monkeypatch.setattr(registry_module, "_SELECTOR_REGISTRY_LOCK_TIMEOUT_SECONDS", 0.0)
+
+    try:
+        with pytest.raises(ProcessLockBusy, match="stock_selector_registry_lock_busy"):
+            registry.set_current(
+                env_tag="global",
+                version_id="selector-lock-test",
+                config={"lgbm_ranker_enabled": True},
+            )
+    finally:
+        held_lock.release()
+
+    assert not (runtime_dir / "stock_selector_registry__global.json").exists()
+
+
+def test_selector_registry_bootstrap_lock_contention_preserves_readable_current(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.trading.stock_selector_config_registry as registry_module
+    from zinfra.utils.process_lock import try_acquire_process_lock
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    runtime_dir = tmp_path / "runtime_data"
+    registry = StockSelectorConfigRegistry(base_dir=str(runtime_dir))
+    current = registry.set_current(
+        env_tag="global",
+        version_id="selector-current",
+        config={"lgbm_ranker_enabled": True},
+    )
+    lock_path = registry_module._selector_registry_lock_path(
+        base_dir=runtime_dir,
+        env_tag="global",
+    )
+    held_lock = try_acquire_process_lock(path=str(lock_path))
+    assert held_lock is not None
+    monkeypatch.setattr(registry_module, "_SELECTOR_REGISTRY_LOCK_TIMEOUT_SECONDS", 0.0)
+
+    try:
+        registry.ensure_bootstrap_defaults(env_tag="global")
+    finally:
+        held_lock.release()
+
+    assert registry.get_current("global") == current

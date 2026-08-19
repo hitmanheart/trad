@@ -43,6 +43,7 @@
 - 当前价格语义：`raw_ohlcv_v1`
 - 当前训练 profile：以 `runtime_data/stock_selector_registry__global.json::current.metadata.training_profile_id` 为准。
 - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`
+- selector registry 的 adopt、auto-promotion 与 bootstrap 修补共用现有进程锁 `runtime_data/tmp/locks/stock_selector_registry__global.lock`；锁覆盖完整读改写事务。正式写入锁竞争必须 fail-closed；bootstrap 读路径遇锁忙但现任 current 可读时只保留 current、跳过本次修补，不得回退基础配置或用旧快照覆盖新 current。
 - 当前正式矩阵：`runtime_data/stock_selector_factor_matrix.json`
 - 当前正式 manifest：以 `runtime_data/stock_selector_registry__global.json::current.metadata.manifest_path` 为准。
 - 当前正式 runtime 配置：以 `runtime_data/stock_selector_registry__global.json::current.config` 为准。当前没有改变排序公式或特征值的行为 override；`lgbm_ranker_market_env_model_version_ids` 只固定每席 selector 训练时的 MarketEnv 输入血缘，防止 MarketEnv 周训改写旧 selector 的历史候选，不是可切换的调参开关。

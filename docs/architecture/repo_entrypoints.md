@@ -28,6 +28,8 @@
 
 本节是新人和 AI 处理生成物时的第一张地图。目录名只用于导航，正式加载必须继续通过 registry、manifest 或专用 resolver；不得按文件名、修改时间或“最新存在的文件”猜测正式身份。
 
+离线评估历史的新加载边界统一调用 `zservices/trading/offline_eval_history_source_policy.py::resolve_offline_eval_artifact_identity`。它先读取已有 `evaluation_target_source / runtime_channel / alignment_mode`，再读取 `plan_root`，返回唯一 `artifact_identity`；缺少明确身份时返回 `legacy_compat_unknown`。旧 `classify_offline_eval_history_source` 只作为历史消费者适配层，针对旧格式保留 `legacy_official_assumed`，新 writer 和新 resolver 不得使用该猜测路径。
+
 ### 当前实现状态
 
 - 这套设计在业务语义上足以覆盖正式、研究、活动历史、可重建历史和临时运行态，但当前实现仍处于渐进收口，不能宣称已经完成物理统一。是否完成只看三个可验证条件：主要 writer 只写登记路径、主要 consumer 只通过 registry/manifest/resolver 判定身份、退役路径守卫与正式调度周期都证明旧根不再生成；只写目录表不算完成。
@@ -39,7 +41,7 @@
 
 | 用途 | 当前主要位置 | 允许的消费者 | 清理原则 |
 | --- | --- | --- | --- |
-| 正式当前 selector | `runtime_data/stock_selector_registry__global.json` 逐席指向的 selector manifest 和模型目录 | 正式 selector / 交易计划 | registry 文件必须原子替换并可按指针回滚；这不表示 latest/history 两个文件具备跨文件事务；不得手删 current 文件 |
+| 正式当前 selector | `runtime_data/stock_selector_registry__global.json` 逐席指向的 selector manifest 和模型目录 | 正式 selector / 交易计划 | registry 文件由现有原子写入器替换，并由 `runtime_data/tmp/locks/stock_selector_registry__global.lock` 串行保护完整读改写；可按文件内 history 历史 current 条目人工回滚；这不表示 latest/history 两个文件具备跨文件事务；不得手删 current 文件 |
 | 正式当前 RL | `runtime_data/trader_rl_incumbent_registry.json`、`runtime_data/training_runs/<run_id>/manifest.json` | RL serving、正式计划 | 正式加载只以 registry 和逐席 manifest 为准；serving snapshot index 只作恢复、导出和一致性核验，不得按目录 mtime 选冠军 |
 | 正式下游事实 | `runtime_data/accounting/`、正式计划与正式执行读板 | accounting、计划、执行安全链 | 账户 reset 只按 reset 契约处理；不得用 replay/paper 文件替代正式账本 |
 | 候选 / 研究 / shadow | `runtime_data/research/`、`runtime_data/experiments/`、`reports/research/` 及带 `candidate`、`shadow`、`offline_compare` 或隔离 channel 的路径 | 明确的 research、shadow、compare、replay 工具 | 每个任务必须有 manifest/summary 或隔离 runtime root；不得写正式 registry、serving、账户、订单或正式 latest |
@@ -58,7 +60,7 @@
 | official replay 读板 | `production_aligned_replay_service` | `runtime_data/production_aligned_replay_last.json`、`production_aligned_replay_history/`、`production_aligned_replay_runtime.json`、`production_aligned_replay_generated_plans/` | replay request/receipt 与 runtime status；只服务显式回放，不是 selector/RL/formal current | 不覆盖正式计划、账户、selector/RL registry 或 serving |
 | research replay / fair25d | `production_aligned_replay_service`、scheduler fair25d runner | `runtime_data/research_current_selector_snapshots/<channel>/<fingerprint>/`、`research_accounts/`、`production_aligned_replay_generated_plans__<channel>/<fingerprint>/`、`production_aligned_replay_history__<channel>/` | request/receipt、runtime channel、fingerprint 和 current fair25d resolver；只读 replay/fairness/归因 | 不写全局 `trading_plan_offline_eval_last/history`；不把旧 channel 当 current |
 | research / experiments | Optuna、只读诊断、offline compare、research runner | `runtime_data/research/`、`runtime_data/experiments/`、`reports/research/`、facts-only trade-gate compare histories；模型只能写各任务 manifest 明确声明的隔离 model root | 对应任务 manifest/summary、UI 研究读板与人工复核；无正式消费者 | 不写正式 selector/RL registry、serving、账户、订单；无 manifest 的 `models/research/` 不视为当前入口 |
-| formal downstream | scheduler 的 `TRADER_PLAN_EXPORT` 只负责编排；`trading_plan_generation_service.py` 是唯一计划业务生成入口；后续 T+1/accounting 独立消费 | `reports/trader_plans/<date>/trading_plan_final.json`、baseline/summary/CSV；`runtime_data/trader_plan_summary.json`、`runtime_data/accounting/`、task requests/receipts | formal plan resolver、account epoch/events/snapshot、scheduler receipt、T+1 执行与 UI | 不把 scheduler handler 当第二个计划生成器；不用 research/paper/replay 账本替代正式账户或订单事实；不向 `cache/runtime_data/` 双写 |
+| formal downstream | scheduler 的 `TRADER_PLAN_EXPORT` 只负责编排；`trading_plan_generation_service.py` 是唯一计划业务生成入口；后续 T+1/accounting 独立消费 | `reports/trader_plans/<date>/trading_plan_final.json`、baseline/summary/CSV；`runtime_data/trader_plan_summary.json`、`runtime_data/accounting/`、`cache/data/data_update_history/` task history、task requests/receipts | formal plan resolver、account epoch/events/snapshot、scheduler receipt、T+1 执行与 UI | 不把 scheduler handler 当第二个计划生成器；不用 research/paper/replay 账本替代正式账户或订单事实；不向 `cache/runtime_data/` 双写 |
 | account reset archive | `trading_account_reset_service` | `runtime_data/reset_archives/trading_reset_*/`，包括归档的 `reports__trader_plans` | reset 审计、显式 score-return 历史计划解析、held-action 证据工具 | 不是当前账户 SSOT；消费者关闭且长期结论迁移后才可进入 retention 清理 |
 | candidate governance 读板 | candidate generation governance scheduler | `runtime_data/candidate_generation_governance_last.json`、`runtime_data/candidate_generation_governance_history/` | UI 人工评审与治理任务 metadata | 不从 scheduler `history_dir` 反推 runtime 根；不写 `cache/runtime_data/` |
 

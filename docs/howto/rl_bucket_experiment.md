@@ -10,7 +10,7 @@
 
 - 本文是 RL 目标仓位桶位实验的统一研究入口。
 - 只回答`当前 trader 的更细桶位值不值得继续观察`，不是正式默认训练方案，也不是第二套 RL 主线。
-- 正式阅读顺序不变：先看 `stock_selection_quality / position_sizing_posterior / Team Gate / profit_path_diagnostics`，最后才判断桶位实验是否有额外价值。
+- 正式阅读顺序不变：先看 `stock_selection_quality / current-incumbents policy RAW fair25d / Team Gate / profit_path_diagnostics`，最后才判断桶位实验是否有额外价值；仓位 posterior 已退出默认入口。
 
 ## 与正式主线的关系
 
@@ -45,7 +45,6 @@
   - `stable_b8_probe`：`[0.0, 0.1, 0.15, 0.3, 0.5, 0.7, 0.85, 1.0]`
 - 固定读板顺序
   - `runtime_data/stock_selection_quality_last.json`
-  - `runtime_data/position_sizing_posterior_last.json`
   - `runtime_data/profit_path_diagnostics_last.json`
   - 最后再看本实验自己的 `rl_training_batch_last.json` 与 `manifest.json`
 - 正式命令
@@ -77,7 +76,6 @@
   - `trend_b8_probe`：`[0.0, 0.1, 0.15, 0.3, 0.5, 0.7, 0.85, 1.0]`
 - 固定读板顺序
   - `runtime_data/stock_selection_quality_last.json`
-  - `runtime_data/position_sizing_posterior_last.json`
   - Team Gate 与 `runtime_data/profit_path_diagnostics_last.json`
   - 最后再看 `bucket_action_usage`、`rl_training_batch_last.json`、`manifest.json`
 - 正式命令

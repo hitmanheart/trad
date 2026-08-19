@@ -2303,6 +2303,8 @@ def test_load_market_env_plan_metadata_prefers_pointer_values(tmp_path: Path, mo
     )
 
     assert out["status"] == "ready"
+    assert out["binding_scope"] == "plan_generation_current_pointer_diagnostic"
+    assert out["binding_semantics"] == "not_rl_or_selector_observation_binding"
     assert out["feature_profile"] == "index_core_v5"
     assert out["model_version"] == "market_env_v5"
     assert out["pointer_generated_at"] == "2026-01-08T00:00:00+00:00"

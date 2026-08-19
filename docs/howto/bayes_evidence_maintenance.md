@@ -7,9 +7,8 @@
 - 当前默认状态：Bayes/Kelly 自动维护已退役。其历史生产计划 offline-eval 输入与 `refresh_bayes_evidence_closure.py` 已同步退役，不能再被重建为仓位证据。
 - 当前可保留的显式研究入口仅限有独立、可审计输入的仓位模式 compare；`update_position_sizing_posterior_once.py` 不得以已退役历史目录作为默认输入。
 - 默认研究窗口跟随当前公平对比口径：25 个交易日；如需 5/20/60 等旧诊断窗口，必须在显式研究命令中手动传参。
-- 正式闭环产物：
+- 历史/隔离研究产物（不是当前正式 SSOT）：
   - `runtime_data/score_return_calibration_last.json`
-  - `runtime_data/position_sizing_posterior_last.json`
   - `runtime_data/position_sizing_mode_policy_last.json`
 - 当前正式默认边界：
   - 当前正式默认 `PositionSizing` 仍以 `config/config.json::trading_plan_generation.position_sizing.mode_requested=market_regime_position_overlay_v1` 为准；
@@ -19,9 +18,6 @@
 - 看 `runtime_data/score_return_calibration_last.json`
   - `diagnostics.ready_for_governed_enforce == true`
   - `diagnostics.samples_by_horizon.25 > 0`（或至少不再长期为 0）
-- 看 `runtime_data/position_sizing_posterior_last.json`
-  - `diagnostics.ready_for_governed_enforce == true`
-  - `governed.window_end_latest` 足够新
 - 看 `runtime_data/position_sizing_mode_policy_last.json`
   - `decision.mode_selected` 有明确值
   - `diagnostics.ready_for_governed_enforce == true`
@@ -31,7 +27,7 @@
   - 人话：若当天显式请求了 `mode_requested=auto`，这里能直接看出为什么用了 Bayes，或者为什么没用。
 ## 3. 只读历史背景
 - RL 职责迁移阶段曾重点澄清 Bayes/Kelly 的边界：它只解释"该不该信、该不该放大、为什么保守"。
-- 判断赚钱链条时，仍按 `stock_selection_quality`、`position_sizing_posterior`、`profit_path_diagnostics` 三层串起来看：先区分是票选错、仓位放错，还是团队调权把利润吃掉。
+- 判断赚钱链条时，仍按 `stock_selection_quality`、显式隔离仓位 compare、`profit_path_diagnostics` 三层串起来看：先区分是票选错、仓位放错，还是团队调权把利润吃掉。
 - Bayes/Kelly 的治理输出优先给项目读板、周评审和显式 `auto` 请求使用；如需给 RL 做只读参考，必须遵守 `docs/architecture/PROJECT_CONTRACTS.md` 的字段边界。
 ## 4. 当前 Bayes 常见降级原因
 - **原因 1：样本被污染**
@@ -111,19 +107,12 @@
     - `diagnostics.ready_for_governed_enforce`
     - `diagnostics.samples_by_horizon`
 - **第 2 看**
-  - `runtime_data/position_sizing_posterior_last.json`
-  - 重点看：
-    - `diagnostics.status`
-    - `diagnostics.reason`
-    - `diagnostics.ready_for_governed_enforce`
-    - `governed.window_end_latest`
-- **第 3 看**
   - `runtime_data/position_sizing_mode_policy_last.json`
   - 重点看：
     - `decision.mode_selected`
     - `decision.reason_human / reason`
     - `diagnostics.ready_for_governed_enforce`
-- **第 5 看**
+- **第 3 看**
   - 重新生成的计划诊断里：
     - `diagnostics.position_sizing.auto_mode_resolution`
     - `diagnostics.position_sizing.bayes_gate`

@@ -123,6 +123,8 @@ def load_market_env_plan_metadata(*, market_env_evidence: Mapping[str, object] |
     return {
         "status": status,
         "source": "runtime_data/market_env_daily_facts_last.json",
+        "binding_scope": "plan_generation_current_pointer_diagnostic",
+        "binding_semantics": "not_rl_or_selector_observation_binding",
         "feature_profile": feature_profile,
         "model_version": model_version,
         "pointer_generated_at": str(pointer.get("generated_at_utc") or "").strip() or None,
