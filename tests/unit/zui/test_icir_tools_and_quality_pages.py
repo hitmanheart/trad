@@ -565,11 +565,20 @@ def test_build_production_aligned_replay_view_model_reads_runtime_and_history(tm
 
     out = data_service.build_production_aligned_replay_view_model()
 
-    assert out["status"] == "ok"
+    assert out["status"] == "idle"
+    assert out["runtime_is_active"] is False
+    assert _json_object(out, "runtime") == {}
     assert out["default_start_date"] == "2026-04-01"
     assert out["default_end_date"] == "2026-04-03"
     assert _json_rows(out, "history_rows")[0]["replay_mode"] == "rebuild_all_with_current_incumbents"
     assert _json_object(out, "last")["duration_seconds"] == 12.3
+
+    write_json_test_file(runtime_path, {"status": "running", "phase": "replay"})
+    lock_path.write_text("active", encoding="utf-8")
+    active = data_service.build_production_aligned_replay_view_model()
+    assert active["status"] == "running"
+    assert active["runtime_is_active"] is True
+    assert _json_object(active, "runtime")["status"] == "running"
 
 
 def test_extract_snapshot_history_bounds_skips_invalid_snapshot_dates(tmp_path) -> None:

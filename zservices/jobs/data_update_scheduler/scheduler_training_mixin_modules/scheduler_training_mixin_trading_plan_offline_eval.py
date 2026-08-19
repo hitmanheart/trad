@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 import shutil
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from contextlib import nullcontext
 from datetime import date, timedelta
 from pathlib import Path
@@ -1435,31 +1435,6 @@ def _enqueue_review_case_pack_followup(
             "created": False,
             "error": str(exc),
         }
-
-
-def _prepare_offline_eval_precheck(
-    *,
-    task: DataUpdateTask,
-    out_last: object,
-    should_generate_new_offline_eval: Callable[..., Mapping[str, object]],
-) -> tuple[list[int], object, list[str], bool, JsonDict]:
-    horizons = _resolve_offline_eval_horizons(task_metadata=dict(task.metadata))
-    task.metadata["trading_plan_offline_eval_horizons"] = list(horizons)
-    trader_types = task.metadata.get("trader_types")
-    research_trader_types = list(_FORMAL_TEAM_TRADER_TYPES)
-
-    force_rerun = bool(task.metadata.get("force_rerun"))
-    precheck = should_generate_new_offline_eval(force_rerun=force_rerun)
-    precheck, required_research_evidence = _maybe_force_regenerate_for_required_research_evidence(
-        precheck=dict(precheck),
-        offline_eval_last_path=out_last,
-        trader_types=list(research_trader_types),
-        horizons=list(horizons),
-    )
-    if required_research_evidence is not None:
-        task.metadata["trading_plan_offline_eval_required_research_evidence"] = dict(required_research_evidence)
-    task.metadata["trading_plan_offline_eval_precheck"] = dict(precheck)
-    return horizons, trader_types, research_trader_types, force_rerun, precheck
 
 
 def _execute_trading_plan_offline_eval(self: _TradingPlanOfflineEvalHost, task: DataUpdateTask, trace_id: str) -> bool:

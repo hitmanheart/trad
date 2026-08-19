@@ -37,7 +37,7 @@ def _resolve_sector_feature_provider_cache_root() -> Path:
         try:
             root = get_path_manager().get_cache_dir("sector_feature_provider")
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
-            root = Path("runtime_data/cache/sector_feature_provider")
+            root = Path("cache") / "sector_feature_provider"
     root.mkdir(parents=True, exist_ok=True)
     return root
 

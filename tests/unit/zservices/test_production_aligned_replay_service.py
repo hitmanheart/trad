@@ -1496,7 +1496,7 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     cfg = generate_calls[0]["config"]
     assert cfg is not None
     assert int(cfg.offline_eval_horizon) == 25
-    assert str(cfg.offline_eval_report_path).endswith("runtime_data/trading_plan_offline_eval_last.json")
+    assert str(cfg.offline_eval_report_path).endswith("research_inputs/fair25d_evidence_seed.json")
     assert str(cfg.offline_eval_report_path).startswith(effective_plan_root)
     assert not hasattr(cfg, "arbitration_weights_last_path_override")
     assert not hasattr(cfg, "arbitration_weights_history_dir_override")
@@ -1511,6 +1511,7 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     offline_eval_seed = _require_json_dict(backfill["offline_eval_seed"])
     assert offline_eval_seed["status"] == "seeded"
     assert str(offline_eval_seed["path"]).startswith(effective_plan_root)
+    assert str(offline_eval_seed["path"]).endswith("research_inputs/fair25d_evidence_seed.json")
 
 
 def test_production_aligned_replay_rebuild_all_without_resume_rejects_existing_fingerprinted_root(

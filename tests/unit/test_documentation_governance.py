@@ -26,6 +26,7 @@ ACTIVE_DOCUMENT_ENTRYPOINTS = (
     "docs/architecture/TRADE_GATE_GOVERNANCE.md",
     "docs/howto/add_new_data_type_checklist.md",
     "docs/quality/testing_workflow.md",
+    "docs/howto/evaluation_entrypoints.md",
 )
 DOCUMENT_PATH_PATTERN = re.compile(r"(?<![A-Za-z0-9_./-])(docs/[A-Za-z0-9_./-]+\.md)")
 
@@ -90,7 +91,7 @@ def test_active_document_entrypoints_exist_and_are_not_historical_artifacts() ->
     assert "docs/architecture/repo_entrypoints.md" in readme
     assert "文档入口健康约束" in entrypoints
     assert "当前正式总契约" in entrypoints_current
-    assert "默认视为历史归档" in entrypoints
+    assert "只作为历史归档" in entrypoints
     for path in ACTIVE_DOCUMENT_ENTRYPOINTS:
         assert f"`{path}`" in entrypoints
         assert (ROOT / path).is_file()
@@ -132,6 +133,8 @@ def test_current_entrypoints_and_team_contracts_match_runtime_boundaries() -> No
 def test_artifact_directory_contract_documents_current_boundaries_and_blocks_retired_path_reentry() -> None:
     readme = _read("README.md")
     entrypoints = _read("docs/architecture/repo_entrypoints.md")
+    contracts = _read("docs/architecture/PROJECT_CONTRACTS.md")
+    evaluation_entrypoints = _read("docs/howto/evaluation_entrypoints.md")
     replay_cli = _read("tools/run_production_aligned_replay.py")
     replay_service = _read("zservices/trading/production_aligned_replay_service.py")
     offline_eval_service = _read("zservices/trading/trading_plan_offline_evaluation_service.py")
@@ -143,17 +146,63 @@ def test_artifact_directory_contract_documents_current_boundaries_and_blocks_ret
     assert "路径冻结 + 产物身份在 manifest / resolver 边界判定" in entrypoints
     assert "created -> provisional -> completed -> candidate/frozen_evidence" in entrypoints
     assert "正式选股快照、正式计划、scheduler request/task/receipt" in entrypoints
+    assert "已生效 selector 晋级回执" in entrypoints
     assert "`tmp/structure_intent_fullscope/` 是受契约保护的正式 LGBM 上游供给例外" in entrypoints
     assert "旧全局 `runtime_data/trading_plan_offline_eval_last.json`" in entrypoints
+    assert "research_inputs/fair25d_evidence_seed.json" in entrypoints
     assert "### 当前实现状态" in entrypoints
     assert "核心写盘边界已加护栏，目录物理统一尚未完成" in entrypoints
     assert "runtime_data/tmp/rl_manual_compat_training*" in entrypoints
+    assert "### 当前 writer matrix（代码输出核对表）" in entrypoints
+    assert "runtime_data/training_runs/<run_id>/" in entrypoints
+    assert "runtime_data/research_current_selector_snapshots/<channel>/<fingerprint>/" in entrypoints
+    assert "`rl_training_batch_last.json` 只是批次读板" in entrypoints
+    assert "旧 `trading_plan_offline_eval_*` reader" in entrypoints
+    assert "runtime status 属于活动状态且 replay 锁存在" in entrypoints
     assert "重命名需先完成 CLI/UI/任务状态/诊断消费者迁移" in readme
-    assert "docs/architecture/repo_entrypoints.md" in readme[readme.index("2.0.1) 新人 / 新 AI 固定交接清单") :]
+    handoff_section = readme[
+        readme.index("2.0.1) 新人 / 新 AI 固定交接清单") : readme.index("## 2.1)")
+    ]
+    assert "docs/architecture/repo_entrypoints.md" in handoff_section
+    assert "COGNITIVE_LAYER_ENTRY_ARCHIVE.md" not in handoff_section
+    fixed_read_section = handoff_section[
+        handoff_section.index("固定先读") : handoff_section.index("固定先看事实")
+    ]
+    assert "COGNITIVE_LAYER_ENTRY_ARCHIVE.md" not in fixed_read_section
+    fixed_read_order = (
+        "`DESIGN.md`",
+        "`AGENTS.md`",
+        "`README.md`",
+        "`docs/architecture/repo_entrypoints.md`",
+        "`docs/architecture/PROJECT_CONTRACTS.md`",
+    )
+    assert all(item in fixed_read_section for item in fixed_read_order)
+    assert [fixed_read_section.index(item) for item in fixed_read_order] == sorted(
+        fixed_read_section.index(item) for item in fixed_read_order
+    )
+    assert "正式身份入口" in readme
+    assert "运行观察入口（不代表 current 或冠军）" in readme
+    assert "official replay 读板" in entrypoints
+    assert "research replay / fair25d" in entrypoints
+    assert "runtime_data/research_accounts/" in entrypoints
+    assert "runtime_data/research/" in entrypoints
+    assert "runtime_data/experiments/" in entrypoints
+    assert "reports/research/" in entrypoints
+    assert "runtime_data/reset_archives/trading_reset_*/" in entrypoints
+    assert "无 manifest 的 `models/research/` 不视为当前入口" in entrypoints
+    assert "当前受保护研究证据" in entrypoints
+    assert "不等于正式 serving/current" in entrypoints
+    assert "runtime_data/tmp/rl_training_homogeneity/" in entrypoints
+    assert "除非 `README.md` 明确点名" not in entrypoints
+    assert "COGNITIVE_LAYER_ENTRY_ARCHIVE.md" not in contracts
+    assert "状态分类路线停止后的新设计入口" not in contracts
+    assert "不得删除历史证据" not in evaluation_entrypoints
 
     current_replay_plan_root = "runtime_data/production_aligned_replay_generated_plans"
     assert f'default="{current_replay_plan_root}"' in replay_cli
     assert 'GENERATED_PLAN_ROOT = RUNTIME_DIR / "production_aligned_replay_generated_plans"' in replay_service
+    assert 'REPLAY_OFFLINE_EVAL_SEED_RELATIVE_PATH = Path("research_inputs") / "fair25d_evidence_seed.json"' in replay_service
+    assert 'Path(plan_root) / "runtime_data" / "trading_plan_offline_eval_last.json"' not in replay_service
     assert f"`{current_replay_plan_root}/`" in entrypoints
     assert "production_aligned_replay_generated_plans__<runtime_channel>/<request_fingerprint>/" in entrypoints
     assert "后者是当前研究/fair25d 运行态，不是历史残留" in entrypoints
@@ -168,9 +217,12 @@ def test_artifact_directory_contract_documents_current_boundaries_and_blocks_ret
         "runtime_data/compat_migration_top10_history/",
         "runtime_data/compat_shim_surface_history/",
         "runtime_data/compat_surface_inventory_history/",
+        "cache/runtime_data/",
     )
     code_roots = (
         ROOT / "share",
+        ROOT / "strategies",
+        ROOT / "trad_data",
         ROOT / "zapi",
         ROOT / "zcore",
         ROOT / "zinfra",
@@ -183,6 +235,31 @@ def test_artifact_directory_contract_documents_current_boundaries_and_blocks_ret
             source = path.read_text(encoding="utf-8")
             for marker in retired_path_markers:
                 assert marker not in source, f"retired artifact path re-entry: {path}: {marker}"
+            compact_source = "".join(source.split())
+            for marker in (
+                'Path("cache")/"runtime_data"',
+                "Path('cache')/'runtime_data'",
+                'os.path.join("cache","runtime_data"',
+                "os.path.join('cache','runtime_data'",
+            ):
+                assert marker not in compact_source, f"composed retired artifact path re-entry: {path}: {marker}"
+
+    for path in (ROOT / "app.py", ROOT / "bootstrap_app_services.py", ROOT / "web_ui.py"):
+        source = path.read_text(encoding="utf-8")
+        for marker in retired_path_markers:
+            assert marker not in source, f"retired artifact path re-entry: {path}: {marker}"
+
+
+def test_lgbm_optuna_active_documentation_matches_locked_recipe() -> None:
+    optional_capabilities = _read("docs/howto/optional_capabilities_entrypoints.md")
+    start = optional_capabilities.index("### 2.3 Optuna（LGBM）")
+    end = optional_capabilities.index("### 2.4 QuantStats", start)
+    section = optional_capabilities[start:end]
+
+    assert "`6/1/1`" in section
+    assert "`42` 个交易日" in section
+    assert "旧 `18/4/4/84d` 仅用于拒绝测试" in section
+    assert "--train-window-months 4" not in section
 
 
 def test_index_minute_30m_retirement_details_live_in_data_governance() -> None:

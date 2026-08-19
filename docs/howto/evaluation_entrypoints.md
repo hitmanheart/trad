@@ -622,7 +622,7 @@
 ## 1. 选股：旧周对比产物已归档
 
 - 历史 `runtime_data/stock_selection_moe_weekly_compare*.json` 若仍存在，只作只读归档，不再作为任何正式入口、门禁或晋级证据。
-- 历史 `runtime_data/moe_training_history.json`、`runtime_data/stock_selection_moe_weekly_compare_last.json`、`runtime_data/stock_selection_moe_weekly_compare_history/`、`runtime_data/stock_selection_moe_shadow_history/` 只保留为旧证据归档；不得删除历史证据，也不得把这些文件重新接回 current 读板。
+- 历史 `runtime_data/moe_training_history.json`、`runtime_data/stock_selection_moe_weekly_compare_last.json`、`runtime_data/stock_selection_moe_weekly_compare_history/`、`runtime_data/stock_selection_moe_shadow_history/` 只作旧证据归档，不得重新接回 current 读板；没有消费者、测试锚点或当前复现价值，且长期有效结论已迁入正式契约后，可按保留期清理。
 - 当前正式口径：
   - 正式主线为 `LGBM ranker`；周度候选配方使用按 trader 标签成熟日对齐的最近 `6m` 学习窗，并以最近 4 个周度预序 OOS 与当前 registry incumbent 对比后才允许逐席晋级。最终部署模型以完整 6m 成熟样本重训。`18m LGBM` 仅指现任 incumbent 的历史训练配方，不得误读为当前周训默认。
   - 正式 `6m/1m/1m` 训练额外读取前置 `80` 个交易日计算滚动特征；这些 warmup 日不进入 train / val / test 标签。旧 `18m` manifest 仅可读，不得重新训练或重建其 OOS 控制组。正式细则以 `docs/architecture/STOCK_SELECTION_TRAINING_GOVERNANCE.md` 和 `docs/architecture/PROJECT_CONTRACTS.md` 为准。

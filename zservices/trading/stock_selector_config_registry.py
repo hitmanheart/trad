@@ -28,6 +28,7 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_PRICE_ADJUSTMENT_RAW,
     STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
 )
+from zinfra.utils.atomic_file_writer import AtomicFileWriter
 
 _STYLE_FIT_SHADOW_DEFAULT_SOURCE_MODE = "supervised"
 _STYLE_FIT_SHADOW_DEFAULT_LABEL_VERSION = STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION
@@ -559,8 +560,8 @@ class StockSelectorConfigRegistry:
     def _save(self, env_tag: str, data: Mapping[str, object]) -> None:
         path = self._get_registry_path(env_tag)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        content = json.dumps(data, ensure_ascii=False, indent=2)
+        AtomicFileWriter.write_text(path, content, encoding="utf-8", backup=False)
 
     def ensure_bootstrap_defaults(self, *, env_tag: str) -> None:
         data = self._load(env_tag)
@@ -677,10 +678,6 @@ class StockSelectorConfigRegistry:
 
         current = self.get_current(env_tag)
         entries = ([dict(current)] if isinstance(current, dict) else []) + list(reversed(self.get_history(env_tag)))
-        base_path = Path(self.base_dir)
-        runtime_root = base_path if base_path.name == "runtime_data" else base_path / "runtime_data"
-        manifest_root = runtime_root / "stock_selection_lgbm_ranker"
-        discovered_manifest_paths = sorted(manifest_root.glob("*manifest*.json")) if manifest_root.is_dir() else []
         last_reason = "selector_model_registry_entry_not_found"
         for entry in entries:
             entry_version = str(entry.get("version_id") or "").strip()
@@ -700,79 +697,45 @@ class StockSelectorConfigRegistry:
                 base_dir=self.base_dir,
                 raw=manifest_raw,
             )
-            candidate_paths: list[Path] = []
-            if explicit_manifest_path is not None:
-                candidate_paths.append(explicit_manifest_path)
-            candidate_paths.extend(path for path in discovered_manifest_paths if path not in candidate_paths)
+            if explicit_manifest_path is None:
+                last_reason = "selector_model_manifest_missing"
+                continue
             registry_date = str(
                 _as_dict(metadata.get("manifest_as_of_date_by_trader")).get(trader_key) or matrix_row.get("manifest_as_of_date") or override_row.get("manifest_as_of_date") or ""
             ).strip()
-            valid_lineages: list[JsonDict] = []
-            for manifest_path in candidate_paths:
-                manifest = _read_json_dict(manifest_path)
-                if not manifest:
-                    last_reason = "selector_model_manifest_missing"
-                    continue
-                model_rows = [
-                    _as_dict(row)
-                    for row in _as_list(manifest.get("models"))
-                    if isinstance(row, dict) and str(row.get("trader_type") or "").strip() == trader_key and _normalize_model_path_identity(row.get("model_path")) == target_model
-                ]
-                if len(model_rows) != 1:
-                    last_reason = "selector_model_manifest_identity_mismatch"
-                    continue
+            manifest = _read_json_dict(explicit_manifest_path)
+            if not manifest:
+                last_reason = "selector_model_manifest_missing"
+                continue
+            model_rows = [
+                _as_dict(row)
+                for row in _as_list(manifest.get("models"))
+                if isinstance(row, dict) and str(row.get("trader_type") or "").strip() == trader_key and _normalize_model_path_identity(row.get("model_path")) == target_model
+            ]
+            if len(model_rows) != 1:
+                last_reason = "selector_model_manifest_identity_mismatch"
+                continue
 
-                manifest_date = str(manifest.get("as_of_date") or "").strip()
-                dataset_stats = _as_dict(_as_dict(manifest.get("dataset_stats_by_trader")).get(trader_key))
-                dataset_date = _yyyymmdd_to_iso_date(_as_dict(dataset_stats.get("config")).get("end_yyyymmdd"))
-                if not manifest_date or not dataset_date:
-                    last_reason = "selector_model_data_cutoff_missing"
-                    continue
-                if manifest_date != dataset_date or (registry_date and registry_date != manifest_date):
-                    last_reason = "selector_model_data_cutoff_mismatch"
-                    continue
-                model_row = model_rows[0]
-                lineage: JsonDict = {
-                    "manifest_path": manifest_path.as_posix(),
-                    "manifest_version_id": str(manifest.get("version_id") or ""),
-                    "label_version": str(model_row.get("label_version") or ""),
-                    "data_knowable_cutoff_date": manifest_date,
-                }
-                if manifest_raw and manifest_path == explicit_manifest_path:
-                    return {
-                        "status": "ready",
-                        "reason": "",
-                        "selector_version_id": entry_version,
-                        "trader_type": trader_key,
-                        "model_path": entry_model_path,
-                        **lineage,
-                        "registry_cutoff_present": bool(registry_date),
-                    }
-                valid_lineages.append(lineage)
-            if not valid_lineages:
+            manifest_date = str(manifest.get("as_of_date") or "").strip()
+            dataset_stats = _as_dict(_as_dict(manifest.get("dataset_stats_by_trader")).get(trader_key))
+            dataset_date = _yyyymmdd_to_iso_date(_as_dict(dataset_stats.get("config")).get("end_yyyymmdd"))
+            if not manifest_date or not dataset_date:
+                last_reason = "selector_model_data_cutoff_missing"
                 continue
-            selectable = valid_lineages
-            lineage_identities = {
-                (
-                    str(row.get("data_knowable_cutoff_date") or ""),
-                    str(row.get("label_version") or ""),
-                )
-                for row in selectable
-            }
-            if len(lineage_identities) != 1:
-                last_reason = "selector_model_manifest_lineage_ambiguous"
+            if manifest_date != dataset_date or (registry_date and registry_date != manifest_date):
+                last_reason = "selector_model_data_cutoff_mismatch"
                 continue
-            selected = sorted(
-                selectable,
-                key=lambda row: str(row.get("manifest_path") or ""),
-            )[0]
+            model_row = model_rows[0]
             return {
                 "status": "ready",
                 "reason": "",
                 "selector_version_id": entry_version,
                 "trader_type": trader_key,
                 "model_path": entry_model_path,
-                **selected,
+                "manifest_path": explicit_manifest_path.as_posix(),
+                "manifest_version_id": str(manifest.get("version_id") or ""),
+                "label_version": str(model_row.get("label_version") or ""),
+                "data_knowable_cutoff_date": manifest_date,
                 "registry_cutoff_present": bool(registry_date),
             }
         return {

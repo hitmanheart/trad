@@ -364,9 +364,6 @@ def test_trading_plan_offline_eval_writes_candidate_trajectory_only_when_report_
     from zservices.trading import trading_plan_offline_evaluation_service as svc
 
     monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("no cal")))
-    monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "runtime" / "offline_eval_last.json")
-    monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "runtime" / "offline_eval_history")
-
     def _fake_run_backtest_via_unified(*_a, config, **_kw):  # noqa: ANN001
         return EvaluationResult(
             evaluator_type=config.evaluator_type,
@@ -1319,6 +1316,18 @@ def test_trading_plan_offline_eval_supports_window_end_and_rejects_retired_histo
             cleanup_history=False,
             evidence_mode="backfill",
             index_symbol=None,
+        )
+
+    from zservices.trading.trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_report_generators import (
+        generate_trading_plan_offline_evaluation_report as generate_internal_report,
+    )
+
+    with pytest.raises(ValueError, match="legacy_offline_eval_artifact_write_retired"):
+        generate_internal_report(
+            plan_root=str(plan_root),
+            write=True,
+            write_last=True,
+            write_history=False,
         )
 
 

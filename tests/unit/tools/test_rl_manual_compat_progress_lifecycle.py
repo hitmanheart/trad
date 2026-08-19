@@ -1539,35 +1539,6 @@ def test_show_rl_training_batch_summary_omits_retired_rolling20_from_formal_curr
         encoding="utf-8",
     )
 
-    current_runtime_path = runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_fair25d_20260626.json"
-    current_runtime_path.write_text(
-        json_dumps(
-            {
-                "report_last_path": "runtime_data/production_aligned_replay_last__research_current_incumbents_fair25d_20260626.json"
-            }
-        ),
-        encoding="utf-8",
-    )
-    current_report_path = runtime_dir / "production_aligned_replay_last__research_current_incumbents_fair25d_20260626.json"
-    current_report_path.write_text(
-        json_dumps(
-            {
-                "results": {
-                    "offline_eval_replay": {
-                        "items": [
-                            {
-                                "artifacts": {
-                                    "history": "runtime_data/trading_plan_offline_eval_history/2026-06-26_current_incumbents_trading_plan_offline_eval.json"
-                                }
-                            }
-                        ]
-                    }
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-
     offline_eval_dir = runtime_dir / "trading_plan_offline_eval_history"
     offline_eval_dir.mkdir(parents=True, exist_ok=True)
     (offline_eval_dir / "2026-06-26_trend_repeat1_trading_plan_offline_eval.json").write_text(
@@ -1592,7 +1563,9 @@ def test_show_rl_training_batch_summary_omits_retired_rolling20_from_formal_curr
         ),
         encoding="utf-8",
     )
-    (offline_eval_dir / "2026-06-26_current_incumbents_trading_plan_offline_eval.json").write_text(
+    current_eval_path = runtime_dir / "research_current_fair25d" / "offline_eval.json"
+    current_eval_path.parent.mkdir(parents=True, exist_ok=True)
+    current_eval_path.write_text(
         json_dumps(
             {
                 "window_end": "2026-06-26",
@@ -1648,6 +1621,17 @@ def test_show_rl_training_batch_summary_omits_retired_rolling20_from_formal_curr
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(show_batch_summary_mod, "build_rl_evaluation_p1_facts", lambda **kwargs: {})
+    from zservices.trading import trading_plan_generation_service as generation_service
+
+    monkeypatch.setattr(
+        generation_service,
+        "resolve_current_research_fair25d_evidence",
+        lambda **_kwargs: {
+            "status": "ok",
+            "evaluation_target_source": "policy_raw_seat_local",
+            "offline_eval_report_path": "runtime_data/research_current_fair25d/offline_eval.json",
+        },
+    )
     monkeypatch.setattr(sys, "argv", ["show_rl_training_batch_summary.py", "--batch", str(batch_path)])
 
     assert show_batch_summary_mod.main() == 0

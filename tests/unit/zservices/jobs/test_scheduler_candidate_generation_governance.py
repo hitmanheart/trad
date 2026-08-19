@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 
@@ -64,6 +65,7 @@ def _task() -> DataUpdateTask:
 def test_candidate_governance_defaults_to_dry_run_and_keeps_snapshot_failure_nonblocking(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    import zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_candidate_generation_governance as scheduler_module
     import zservices.trading.candidate_generation_config.index_service as registry_service
     import zservices.trading.candidate_generation_governance_service as governance_service
 
@@ -87,7 +89,7 @@ def test_candidate_governance_defaults_to_dry_run_and_keeps_snapshot_failure_non
         "evaluate_and_maybe_promote_candidate_generation",
         _evaluate,
     )
-    monkeypatch.setattr("os.makedirs", _raise_snapshot_error)
+    monkeypatch.setattr(scheduler_module, "write_json", _raise_snapshot_error)
 
     task = _task()
     ok = _Host()._execute_candidate_generation_governance(task, "trace-default")
@@ -103,6 +105,41 @@ def test_candidate_governance_defaults_to_dry_run_and_keeps_snapshot_failure_non
     assert metadata["dry_run"] is True
     assert metadata["snapshot_written"] is False
     assert "snapshot-write-disabled-for-test" in str(metadata["snapshot_write_error"])
+
+
+def test_candidate_governance_writes_only_canonical_runtime_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.trading.candidate_generation_config.index_service as registry_service
+    import zservices.trading.candidate_generation_governance_service as governance_service
+
+    registry = _Registry()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        registry_service,
+        "get_candidate_generation_config_registry",
+        lambda *, bootstrap: registry,
+    )
+    monkeypatch.setattr(
+        governance_service,
+        "evaluate_and_maybe_promote_candidate_generation",
+        lambda **_kwargs: _Decision(),
+    )
+
+    task = _task()
+    task.metadata["as_of_date"] = "2026-08-18"
+    ok = _Host()._execute_candidate_generation_governance(task, "trace-canonical-root")
+
+    assert ok is True
+    assert (tmp_path / "runtime_data" / "candidate_generation_governance_last.json").is_file()
+    assert (
+        tmp_path
+        / "runtime_data"
+        / "candidate_generation_governance_history"
+        / "2026-08-18_candidate_generation_governance.json"
+    ).is_file()
+    assert not (tmp_path / "cache" / "runtime_data").exists()
 
 
 def test_candidate_governance_registry_failure_returns_false(monkeypatch: pytest.MonkeyPatch) -> None:

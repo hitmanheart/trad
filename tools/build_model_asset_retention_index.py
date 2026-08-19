@@ -14,6 +14,7 @@ import argparse
 import json
 import re
 from collections import defaultdict
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -103,7 +104,9 @@ MODEL_FAMILIES: dict[str, dict[str, Any]] = {
     "research_replay_generated_plans": {
         "kind": "directory",
         "roots": ("runtime_data/production_aligned_replay_generated_plans",),
-        "root_globs": ("runtime_data/production_aligned_replay_generated_plans__*",),
+        # Current channels use ``__<runtime_channel>``. Older isolated runs used
+        # ``_<label>``; both must enter the same read-only retention decision.
+        "root_globs": ("runtime_data/production_aligned_replay_generated_plans_*",),
         "recent_keep": 3,
     },
 }
@@ -119,31 +122,56 @@ REFERENCE_JSON_ROOTS = (
 
 CURRENT_POINTERS = (
     "runtime_data/stock_selector_registry__global.json",
+    "runtime_data/stock_selector_auto_promotion_last.json",
     "runtime_data/trader_rl_incumbent_registry.json",
     "runtime_data/sector_env_model_last.json",
     "runtime_data/market_env_daily_facts_last.json",
     "runtime_data/tmp/held_action_shadow_training_last.json",
     "runtime_data/tmp/style_fit_shadow_report_last.json",
-    "runtime_data/tmp/rl_training_batch_last.json",
     "runtime_data/tmp/active_training_tasks.json",
     "runtime_data/model_snapshots/rl_trader/index.json",
     "serving_model_snapshots/rl_trader/index.json",
 )
 
 CURRENT_POINTER_GLOBS = (
-    "runtime_data/production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*.json",
-    "runtime_data/production_aligned_replay_last__research_current_incumbents_policy_raw_fair25d_*.json",
+    "runtime_data/production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*_200kacct.json",
+    "runtime_data/production_aligned_replay_last__research_current_incumbents_policy_raw_fair25d_*_200kacct.json",
 )
 
 _RUN_ID_PATTERN = re.compile(r"rl_(stable|trend|opportunistic|explorer)_\d{8}_\d{6}_\d+")
 _CURRENT_CLOSURE_JSON_PREFIXES = (
-    "runtime_data/training_runs/",
     "runtime_data/production_aligned_replay_runtime__research_current_incumbents_fair25d_",
     "runtime_data/production_aligned_replay_last__research_current_incumbents_fair25d_",
     "runtime_data/production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_",
     "runtime_data/production_aligned_replay_last__research_current_incumbents_policy_raw_fair25d_",
     "runtime_data/style_fit_shadow_supervised/",
     "runtime_data/held_action_shadow_supervised/",
+)
+_REFERENCE_KEY_HINTS = (
+    "artifact",
+    "config",
+    "current",
+    "dir",
+    "eval",
+    "history",
+    "incumbent",
+    "index",
+    "manifest",
+    "metadata",
+    "model",
+    "path",
+    "plan",
+    "receipt",
+    "reference",
+    "registry",
+    "replay",
+    "report",
+    "request",
+    "result",
+    "root",
+    "snapshot",
+    "source",
+    "trajectory",
 )
 
 
@@ -193,6 +221,22 @@ def _walk_strings(obj: Any) -> list[str]:
     return out
 
 
+def _walk_reference_strings(obj: Any, *, key: str = "") -> Iterator[str]:
+    """Read only path-bearing manifest branches, not metric/data arrays."""
+    if isinstance(obj, str):
+        yield obj
+        return
+    if isinstance(obj, dict):
+        for raw_key, value in obj.items():
+            child_key = str(raw_key).lower()
+            if any(hint in child_key for hint in _REFERENCE_KEY_HINTS):
+                yield from _walk_reference_strings(value, key=child_key)
+        return
+    if isinstance(obj, list) and key:
+        for value in obj:
+            yield from _walk_reference_strings(value, key=key)
+
+
 def _add_reference(
     references: dict[str, list[dict[str, str]]],
     *,
@@ -229,7 +273,7 @@ def _collect_current_references(project_root: Path) -> dict[str, list[dict[str, 
                 source_path=rel_pointer,
                 project_root=project_root,
             )
-        for raw in _walk_strings(payload):
+        for raw in _iter_current_pointer_references(rel_pointer=rel_pointer, payload=payload):
             _add_reference(
                 references,
                 raw_path=raw,
@@ -248,6 +292,48 @@ def _collect_current_references(project_root: Path) -> dict[str, list[dict[str, 
                 )
     _expand_current_reference_closure(project_root=project_root, references=references)
     return references
+
+
+def _iter_current_pointer_references(*, rel_pointer: str, payload: object) -> Iterator[str]:
+    """Yield identity-bearing paths from current pointers without history fan-out."""
+    if rel_pointer == "runtime_data/stock_selector_registry__global.json":
+        registry = payload if isinstance(payload, dict) else {}
+        current = registry.get("current")
+        yield from _walk_strings(current if isinstance(current, dict) else {})
+        return
+
+    if rel_pointer == "runtime_data/trader_rl_incumbent_registry.json":
+        registry = payload if isinstance(payload, dict) else {}
+        incumbents = registry.get("incumbents")
+        current_incumbents = incumbents if isinstance(incumbents, dict) else {}
+        for trader_type in TRADER_TYPES:
+            entry = current_incumbents.get(trader_type)
+            if isinstance(entry, dict):
+                manifest_path = entry.get("manifest_path")
+                if isinstance(manifest_path, str):
+                    yield manifest_path
+        return
+
+    if rel_pointer in {
+        "runtime_data/model_snapshots/rl_trader/index.json",
+        "serving_model_snapshots/rl_trader/index.json",
+    }:
+        index = payload if isinstance(payload, dict) else {}
+        traders = index.get("traders")
+        trader_rows = traders if isinstance(traders, dict) else {}
+        for rows in trader_rows.values():
+            if not isinstance(rows, list):
+                continue
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                for key in ("manifest_path", "local_snapshot_path", "git_export_path"):
+                    value = row.get(key)
+                    if isinstance(value, str):
+                        yield value
+        return
+
+    yield from _walk_strings(payload)
 
 
 def _add_selector_market_env_binding_references(
@@ -337,7 +423,7 @@ def _collect_manifest_references(project_root: Path) -> dict[str, list[dict[str,
             if payload is None:
                 continue
             source_path = _safe_rel(path, project_root)
-            for raw in _walk_strings(payload):
+            for raw in _walk_reference_strings(payload):
                 _add_reference(
                     references,
                     raw_path=raw,
@@ -345,6 +431,46 @@ def _collect_manifest_references(project_root: Path) -> dict[str, list[dict[str,
                     source_type="manifest_or_history",
                     project_root=project_root,
                 )
+    return references
+
+
+def _collect_training_manifest_candidate_references(
+    *,
+    project_root: Path,
+    candidate_paths: set[str],
+) -> dict[str, list[dict[str, str]]]:
+    """Reverse-check only cleanup candidates against large RL manifests."""
+    references: dict[str, list[dict[str, str]]] = defaultdict(list)
+    normalized_candidates = {path.rstrip("/") for path in candidate_paths if path.strip()}
+    if not normalized_candidates:
+        return references
+    pattern = re.compile(
+        "|".join(
+            re.escape(path)
+            for path in sorted(normalized_candidates, key=len, reverse=True)
+        )
+    )
+    manifests_root = project_root / "runtime_data" / "training_runs"
+    if not manifests_root.exists():
+        return references
+    for manifest_path in sorted(manifests_root.glob("*/manifest.json")):
+        try:
+            raw_text = manifest_path.read_text(encoding="utf-8").replace("\\\\", "/")
+        except (OSError, UnicodeDecodeError):
+            continue
+        matches = set(pattern.findall(raw_text))
+        if not matches:
+            continue
+        source_path = _safe_rel(manifest_path, project_root)
+        for matched in matches:
+            for candidate in normalized_candidates:
+                if matched == candidate or matched.startswith(f"{candidate}/"):
+                    references[candidate].append(
+                        {
+                            "source_path": source_path,
+                            "source_type": "training_manifest_candidate_reference",
+                        }
+                    )
     return references
 
 
@@ -435,12 +561,43 @@ def build_index(project_root: Path) -> dict[str, Any]:
     project_root = project_root.resolve()
     current_refs = _collect_current_references(project_root)
     manifest_refs = _collect_manifest_references(project_root)
+    assets_by_family = {
+        family: _list_family_assets(project_root, family, spec)
+        for family, spec in MODEL_FAMILIES.items()
+    }
+    recent_by_family = {
+        family: _recent_assets_by_family(
+            assets,
+            keep=int(MODEL_FAMILIES[family].get("recent_keep") or 0),
+        )
+        for family, assets in assets_by_family.items()
+    }
+    cleanup_candidates = {
+        _safe_rel(path, project_root)
+        for family, assets in assets_by_family.items()
+        for path in assets
+        if not _references_for_asset(
+            asset_path=_safe_rel(path, project_root),
+            references=current_refs,
+        )
+        and not _references_for_asset(
+            asset_path=_safe_rel(path, project_root),
+            references=manifest_refs,
+        )
+        and path.as_posix() not in recent_by_family[family]
+    }
+    training_manifest_refs = _collect_training_manifest_candidate_references(
+        project_root=project_root,
+        candidate_paths=cleanup_candidates,
+    )
+    for path, refs in training_manifest_refs.items():
+        manifest_refs[path].extend(refs)
     families: dict[str, Any] = {}
     stats_by_status: dict[str, int] = defaultdict(int)
 
     for family, spec in MODEL_FAMILIES.items():
-        assets = _list_family_assets(project_root, family, spec)
-        recent = _recent_assets_by_family(assets, keep=int(spec.get("recent_keep") or 0))
+        assets = assets_by_family[family]
+        recent = recent_by_family[family]
         rows: list[dict[str, Any]] = []
         for path in assets:
             rel = _safe_rel(path, project_root)

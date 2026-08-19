@@ -56,6 +56,21 @@ def test_bootstrap_default_declares_current_6m_formal_profile(tmp_path: Path) ->
     assert metadata.get("note") == "bootstrap_default_formal_lgbm_6m"
 
 
+def test_registry_save_preserves_previous_file_when_serialization_fails(tmp_path: Path) -> None:
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    registry = StockSelectorConfigRegistry(base_dir=str(tmp_path))
+    registry_path = tmp_path / "stock_selector_registry__global.json"
+    registry_path.write_text('{"current":{"version_id":"previous"}}', encoding="utf-8")
+
+    with pytest.raises(TypeError):
+        registry._save("global", {"invalid": {"not-json-serializable"}})
+
+    assert json.loads(registry_path.read_text(encoding="utf-8")) == {
+        "current": {"version_id": "previous"}
+    }
+
+
 def test_adjusted_candidate_adopt_requires_and_preserves_price_identity(tmp_path: Path) -> None:
     from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
 
@@ -889,7 +904,7 @@ def test_resolve_model_manifest_lineage_uses_trader_model_path_and_cross_checks_
     assert blocked["reason"] == "selector_model_data_cutoff_mismatch"
 
 
-def test_resolve_model_manifest_lineage_discovers_legacy_manifest_by_exact_model(
+def test_resolve_model_manifest_lineage_fails_closed_when_explicit_manifest_is_missing(
     tmp_path: Path,
 ) -> None:
     from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
@@ -935,40 +950,29 @@ def test_resolve_model_manifest_lineage_discovers_legacy_manifest_by_exact_model
         encoding="utf-8",
     )
 
-    resolved = StockSelectorConfigRegistry(base_dir=str(runtime_dir)).resolve_model_manifest_lineage(
-        env_tag="global",
-        trader_type="opportunistic",
-        model_path=model_path,
-        selector_version_id="selector-pit-v1",
-    )
-
-    assert resolved["status"] == "ready"
-    assert resolved["selector_version_id"] == "selector-pit-v1"
-    assert resolved["data_knowable_cutoff_date"] == "2026-07-03"
-    assert resolved["registry_cutoff_present"] is False
-
-    (manifest_dir / "2026-07-04_lgbm_ranker_manifest__ambiguous.json").write_text(
-        json.dumps(
-            {
-                "version_id": "model-manifest-v2",
-                "as_of_date": "2026-07-04",
-                "models": [
-                    {
-                        "trader_type": "opportunistic",
-                        "model_path": model_path,
-                        "label_version": "label-v1",
-                    }
-                ],
-                "dataset_stats_by_trader": {"opportunistic": {"config": {"end_yyyymmdd": "20260704"}}},
-            }
-        ),
-        encoding="utf-8",
-    )
     blocked = StockSelectorConfigRegistry(base_dir=str(runtime_dir)).resolve_model_manifest_lineage(
         env_tag="global",
         trader_type="opportunistic",
         model_path=model_path,
         selector_version_id="selector-pit-v1",
     )
+
     assert blocked["status"] == "blocked"
-    assert blocked["reason"] == "selector_model_manifest_lineage_ambiguous"
+    assert blocked["reason"] == "selector_model_manifest_missing"
+
+    (manifest_dir / "2026-07-04_lgbm_ranker_manifest__ambiguous.json").write_text(
+        json.dumps(
+            {
+                "version_id": "model-manifest-v2",
+                "as_of_date": "2026-07-04",
+                "models": [{"trader_type": "opportunistic", "model_path": model_path, "label_version": "label-v1"}],
+                "dataset_stats_by_trader": {"opportunistic": {"config": {"end_yyyymmdd": "20260704"}}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    blocked = StockSelectorConfigRegistry(base_dir=str(runtime_dir)).resolve_model_manifest_lineage(
+        env_tag="global", trader_type="opportunistic", model_path=model_path, selector_version_id="selector-pit-v1"
+    )
+    assert blocked["status"] == "blocked"
+    assert blocked["reason"] == "selector_model_manifest_missing"

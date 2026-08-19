@@ -591,6 +591,42 @@ def test_lgbm_ranker_v5_uses_stock_behavior_and_market_env(tmp_path, monkeypatch
     assert diag.get("top_candidate_diagnostics")
 
 
+def test_lgbm_ranker_does_not_select_unbound_model_by_directory_mtime(tmp_path: Path) -> None:
+    from strategies.stock_selector_lgbm_ranker import resolve_lgbm_ranker_model_path
+
+    model_dir = tmp_path / "models"
+    model_dir.mkdir()
+    (model_dir / "trend__unadopted.pkl").write_bytes(b"candidate")
+
+    assert resolve_lgbm_ranker_model_path(
+        config={"lgbm_ranker_model_dir": str(model_dir)},
+        trader_type="trend",
+    ) is None
+    assert resolve_lgbm_ranker_model_path(
+        config={
+            "lgbm_ranker_model_paths": {"trend": str(tmp_path / "missing.pkl")},
+            "lgbm_ranker_model_dir": str(model_dir),
+        },
+        trader_type="trend",
+    ) is None
+
+
+def test_lgbm_ranker_explicit_model_path_failure_is_fail_closed(tmp_path: Path) -> None:
+    from strategies.stock_selector_lgbm_ranker import resolve_lgbm_ranker_model_path
+
+    model_dir = tmp_path / "models"
+    model_dir.mkdir()
+    (model_dir / "stable__unadopted.pkl").write_bytes(b"candidate")
+
+    assert resolve_lgbm_ranker_model_path(
+        config={
+            "lgbm_ranker_model_path": str(tmp_path / "missing.pkl"),
+            "lgbm_ranker_model_dir": str(model_dir),
+        },
+        trader_type="stable",
+    ) is None
+
+
 def test_lgbm_ranker_payload_and_scoring_use_trader_market_env_binding(
     tmp_path, monkeypatch
 ) -> None:

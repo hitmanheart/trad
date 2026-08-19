@@ -62,15 +62,6 @@ LGBM_RANKER_STRUCTURE_INTENT_EXCEPTIONS = (
     TypeError,
     ValueError,
 )
-LGBM_RANKER_PATH_RESOLUTION_EXCEPTIONS = (
-    AttributeError,
-    ImportError,
-    ModuleNotFoundError,
-    OSError,
-    RuntimeError,
-    TypeError,
-    ValueError,
-)
 LGBM_RANKER_PAYLOAD_LOAD_EXCEPTIONS = (
     OSError,
     TypeError,
@@ -479,44 +470,30 @@ def _build_structure_intent_row_from_ohlcv(
 
 
 def resolve_lgbm_ranker_model_path(*, config: Mapping[str, object], trader_type: str) -> Path | None:
-    """Resolve model path for LGBMRanker payload (pickle dict)."""
-    raw_path = config.get("lgbm_ranker_model_path")
-    if isinstance(raw_path, str) and raw_path.strip():
-        p = Path(raw_path.strip())
-        return p if p.exists() and p.is_file() else None
+    """Resolve only an explicitly bound LGBMRanker artifact.
+
+    A model directory is intentionally not searched here.  Directory/mtime
+    selection can load an unadopted candidate and bypass the selector registry.
+    """
+
+    def _existing_file(raw: object) -> Path | None:
+        if not isinstance(raw, str) or not raw.strip():
+            return None
+        path = Path(raw.strip())
+        return path if path.exists() and path.is_file() else None
+
+    if "lgbm_ranker_model_path" in config:
+        return _existing_file(config.get("lgbm_ranker_model_path"))
 
     raw_paths = config.get("lgbm_ranker_model_paths")
-    if isinstance(raw_paths, dict):
+    if isinstance(raw_paths, Mapping):
         key = str(trader_type).lower()
-        for k in (key, "default", "*"):
-            v = raw_paths.get(k)
-            if isinstance(v, str) and v.strip():
-                p = Path(v.strip())
-                if p.exists() and p.is_file():
-                    return p
-
-    model_dir = config.get("lgbm_ranker_model_dir")
-    if isinstance(model_dir, str) and model_dir.strip():
-        base = Path(model_dir.strip())
-    else:
-        try:
-            from config.path_manager import get_path_manager
-
-            base = Path(get_path_manager().get_model_dir()) / "stock_selection_lgbm_ranker"
-        except LGBM_RANKER_PATH_RESOLUTION_EXCEPTIONS:
-            return None
-
-    if not base.exists() or not base.is_dir():
+        for binding_key in (key, "default", "*"):
+            if binding_key in raw_paths:
+                return _existing_file(raw_paths.get(binding_key))
         return None
 
-    key = str(trader_type).lower()
-    candidates = list(base.glob(f"{key}__*.pkl"))
-    if not candidates:
-        candidates = list(base.glob("default__*.pkl"))
-    if not candidates:
-        return None
-    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    return candidates[0]
+    return None
 
 
 def load_lgbm_ranker_payload(*, config: Mapping[str, object], trader_type: str) -> JsonDict | None:

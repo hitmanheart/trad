@@ -21,6 +21,7 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
 
 def test_build_index_protects_current_formal_and_shadow_references(tmp_path: Path) -> None:
     current_lgbm = tmp_path / "models" / "stock_selection_lgbm_ranker" / "stable__current.pkl"
+    promotion_lgbm = tmp_path / "models" / "stock_selection_lgbm_ranker" / "stable__promotion.pkl"
     old_lgbm = tmp_path / "models" / "stock_selection_lgbm_ranker" / "stable__old.pkl"
     current_style = tmp_path / "models" / "style_fit_shadow_supervised" / "stable__style_current.pkl"
     current_held = tmp_path / "models" / "held_action_shadow_supervised" / "stable__held_current.pkl"
@@ -30,7 +31,7 @@ def test_build_index_protects_current_formal_and_shadow_references(tmp_path: Pat
         for i in range(1, 6)
     ]
 
-    for path in (current_lgbm, old_lgbm, current_style, current_held):
+    for path in (current_lgbm, promotion_lgbm, old_lgbm, current_style, current_held):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("model", encoding="utf-8")
     for path in (current_rl_run, *old_rl_runs):
@@ -55,8 +56,21 @@ def test_build_index_protects_current_formal_and_shadow_references(tmp_path: Pat
                         "2026-05-03_style_fit_shadow_manifest__job.json"
                     )
                 },
-            }
+            },
+            "history": [
+                {
+                    "config": {
+                        "lgbm_ranker_model_paths": {
+                            "stable": "/app/models/stock_selection_lgbm_ranker/stable__old.pkl",
+                        }
+                    }
+                }
+            ],
         },
+    )
+    _write_json(
+        tmp_path / "runtime_data" / "stock_selector_auto_promotion_last.json",
+        {"model_path": "/app/models/stock_selection_lgbm_ranker/stable__promotion.pkl"},
     )
     _write_json(
         tmp_path / "runtime_data" / "style_fit_shadow_supervised" / "2026-05-03_style_fit_shadow_manifest__job.json",
@@ -84,8 +98,21 @@ def test_build_index_protects_current_formal_and_shadow_references(tmp_path: Pat
                 "stable": {
                     "artifact_id": "trader_rl_stable_20260503",
                     "manifest_path": "/app/runtime_data/training_runs/rl_stable_20260503_010000_1/manifest.json",
+                    "summary": {
+                        "historical_compare_manifest_path": (
+                            "/app/runtime_data/training_runs/rl_stable_20260401_010000_1/manifest.json"
+                        )
+                    },
                 }
             }
+        },
+    )
+    _write_json(
+        tmp_path / "runtime_data" / "tmp" / "rl_training_batch_last.json",
+        {
+            "runs": [
+                "/app/runtime_data/training_runs/rl_stable_20260401_010000_1/manifest.json"
+            ]
         },
     )
 
@@ -98,6 +125,8 @@ def test_build_index_protects_current_formal_and_shadow_references(tmp_path: Pat
         raise AssertionError(f"missing asset ending with {suffix}")
 
     assert _status("stock_selection_lgbm_ranker", "stable__current.pkl") == "current_protected_reference"
+    assert _status("stock_selection_lgbm_ranker", "stable__promotion.pkl") == "current_protected_reference"
+    assert _status("stock_selection_lgbm_ranker", "stable__old.pkl") != "current_protected_reference"
     assert _status("style_fit_shadow_supervised", "stable__style_current.pkl") == "current_shadow_reference"
     assert _status("held_action_shadow_supervised", "stable__held_current.pkl") == "current_shadow_reference"
     assert _status("rl_training_runs", "rl_stable_20260503_010000_1") == "current_protected_reference"
@@ -106,7 +135,7 @@ def test_build_index_protects_current_formal_and_shadow_references(tmp_path: Pat
     assert payload["dry_run"] is True
 
 
-def test_build_index_tracks_research_replay_inputs_referenced_by_a_training_run(tmp_path: Path) -> None:
+def test_build_index_keeps_training_run_history_out_of_current_closure(tmp_path: Path) -> None:
     run_manifest = tmp_path / "runtime_data" / "training_runs" / "rl_opportunistic_demo" / "manifest.json"
     selector_snapshot = tmp_path / "runtime_data" / "research_current_selector_snapshots" / "fair25d_demo"
     account_root = tmp_path / "runtime_data" / "research_accounts" / "cash_200000_demo"
@@ -146,10 +175,10 @@ def test_build_index_tracks_research_replay_inputs_referenced_by_a_training_run(
                 return cast(str, row["status"])
         raise AssertionError(f"missing asset ending with {suffix}")
 
-    assert _status("research_selector_snapshots", "fair25d_demo") == "current_protected_reference"
-    assert _status("research_accounts", "cash_200000_demo") == "current_protected_reference"
-    assert _status("research_replay_history", "production_aligned_replay_history__research_demo") == "current_protected_reference"
-    assert _status("research_replay_generated_plans", "production_aligned_replay_generated_plans__research_demo") == "current_protected_reference"
+    assert _status("research_selector_snapshots", "fair25d_demo") == "recent_candidate"
+    assert _status("research_accounts", "cash_200000_demo") == "recent_candidate"
+    assert _status("research_replay_history", "production_aligned_replay_history__research_demo") == "recent_candidate"
+    assert _status("research_replay_generated_plans", "production_aligned_replay_generated_plans__research_demo") == "recent_candidate"
 
 
 def test_build_index_protects_current_policy_raw_fair25d_replay_closure(tmp_path: Path) -> None:
@@ -190,3 +219,85 @@ def test_build_index_protects_current_policy_raw_fair25d_replay_closure(tmp_path
     assert _status("research_accounts", "cash_200000_current") == "current_protected_reference"
     assert _status("research_replay_history", f"production_aligned_replay_history__{channel}") == "current_protected_reference"
     assert _status("research_replay_generated_plans", "fingerprint") == "current_protected_reference"
+
+
+def test_build_index_does_not_treat_non_200k_policy_raw_channel_as_current(tmp_path: Path) -> None:
+    current_channel = "research_current_incumbents_policy_raw_fair25d_20260817_200kacct"
+    historical_channel = "research_current_incumbents_policy_raw_fair25d_frequency_window1"
+    current_snapshot = tmp_path / "runtime_data" / "research_current_selector_snapshots" / "current"
+    historical_snapshot = tmp_path / "runtime_data" / "research_current_selector_snapshots" / "historical"
+    current_history = tmp_path / "runtime_data" / f"production_aligned_replay_history__{current_channel}"
+    historical_history = tmp_path / "runtime_data" / f"production_aligned_replay_history__{historical_channel}"
+    for path in (current_snapshot, historical_snapshot, current_history, historical_history):
+        path.mkdir(parents=True, exist_ok=True)
+
+    for channel, snapshot, history in (
+        (current_channel, current_snapshot, current_history),
+        (historical_channel, historical_snapshot, historical_history),
+    ):
+        _write_json(
+            tmp_path / "runtime_data" / f"production_aligned_replay_last__{channel}.json",
+            {
+                "request": {"snapshot_root": str(snapshot), "account_snapshot_root": "runtime_data/research_accounts/cash_200000"},
+                "artifacts": {"history_dir": str(history)},
+            },
+        )
+
+    payload = build_index(tmp_path)
+    assets = payload["families"]["research_replay_history"]["assets"]
+    status_by_name = {Path(str(row["path"])).name: row["status"] for row in assets}
+
+    assert status_by_name[f"production_aligned_replay_history__{current_channel}"] == "current_protected_reference"
+    assert status_by_name[f"production_aligned_replay_history__{historical_channel}"] != "current_protected_reference"
+
+
+def test_build_index_includes_legacy_single_underscore_replay_plan_roots(tmp_path: Path) -> None:
+    old_roots = [
+        tmp_path
+        / "runtime_data"
+        / f"production_aligned_replay_generated_plans_account_isolation_v{index}"
+        for index in range(1, 5)
+    ]
+    for index, path in enumerate(old_roots, start=1):
+        path.mkdir(parents=True, exist_ok=True)
+        os.utime(path, (1000 + index, 1000 + index))
+
+    payload = build_index(tmp_path)
+    assets = payload["families"]["research_replay_generated_plans"]["assets"]
+    status_by_name = {Path(str(row["path"])).name: row["status"] for row in assets}
+
+    assert status_by_name["production_aligned_replay_generated_plans_account_isolation_v1"] == (
+        "unreferenced_cleanup_candidate"
+    )
+    assert status_by_name["production_aligned_replay_generated_plans_account_isolation_v4"] == (
+        "recent_candidate"
+    )
+
+
+def test_build_index_reverse_checks_cleanup_candidates_against_training_manifests(tmp_path: Path) -> None:
+    referenced = tmp_path / "runtime_data" / "production_aligned_replay_generated_plans_referenced"
+    unreferenced = tmp_path / "runtime_data" / "production_aligned_replay_generated_plans_unreferenced"
+    newer = [
+        tmp_path / "runtime_data" / f"production_aligned_replay_generated_plans_newer_{index}"
+        for index in range(4)
+    ]
+    for index, path in enumerate((referenced, unreferenced, *newer), start=1):
+        path.mkdir(parents=True, exist_ok=True)
+        os.utime(path, (1000 + index, 1000 + index))
+    _write_json(
+        tmp_path / "runtime_data" / "training_runs" / "rl_stable_history" / "manifest.json",
+        {
+            "formal_reference_eval": {
+                "generated_plan_root": (
+                    "runtime_data/production_aligned_replay_generated_plans_referenced/fingerprint"
+                )
+            }
+        },
+    )
+
+    payload = build_index(tmp_path)
+    assets = payload["families"]["research_replay_generated_plans"]["assets"]
+    status_by_name = {Path(str(row["path"])).name: row["status"] for row in assets}
+
+    assert status_by_name[referenced.name] == "historical_reference_rebuildable"
+    assert status_by_name[unreferenced.name] == "unreferenced_cleanup_candidate"

@@ -6,8 +6,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
+import pytest
+
 from zservices.jobs.data_update_scheduler.context_utils import CompletedTaskLike, dedup_keep_order
 from zservices.jobs.data_update_scheduler.scheduler_core_mixin import DataUpdateSchedulerCoreMixin
+from zservices.jobs.data_update_scheduler.scheduler_io_mixin import DataUpdateSchedulerIOMixin
 from zservices.jobs.data_update_scheduler.scheduler_selection_mixin import (
     DataUpdateSchedulerSelectionMixin,
     _build_trade_gate_post_signal_paths,
@@ -78,7 +81,18 @@ def test_selection_extract_helpers_are_importable() -> None:
 
 def test_get_runtime_dir_returns_runtime_data_path() -> None:
     runtime_dir = get_runtime_dir("/tmp/trad/history")
-    assert runtime_dir.as_posix().endswith("runtime_data")
+    assert runtime_dir == Path("runtime_data")
+
+
+def test_scheduler_json_write_preserves_previous_file_when_serialization_fails(tmp_path: Path) -> None:
+    target = tmp_path / "runtime_data" / "snapshot.json"
+    target.parent.mkdir(parents=True)
+    target.write_text('{"status":"previous"}', encoding="utf-8")
+
+    with pytest.raises(TypeError):
+        DataUpdateSchedulerIOMixin._write_json(target, {"invalid": {"not-json-serializable"}})
+
+    assert json.loads(target.read_text(encoding="utf-8")) == {"status": "previous"}
 
 
 def test_normalize_max_candidates_by_trader_defaults() -> None:
@@ -226,9 +240,7 @@ def test_trade_gate_post_signal_paths_are_stable() -> None:
     assert str(paths["runtime_history"]).replace("\\", "/").endswith(
         "runtime_data/daily_signals/trade_gate_post_signal_history/2025-01-01_wf1_trade_gate_post_signal.json"
     )
-    assert str(paths["cache_latest"]).replace("\\", "/").endswith(
-        "cache/runtime_data/daily_signals/wf1_trade_gate_post_signal.json"
-    )
+    assert set(paths) == {"runtime_latest", "runtime_history"}
 
 
 def test_startup_gap_plan_paths_include_formal_entry_and_business_plan_body() -> None:
@@ -313,9 +325,7 @@ def test_trade_gate_pre_execution_paths_are_stable() -> None:
     assert str(paths["runtime_history"]).replace("\\", "/").endswith(
         "runtime_data/trade_gate_pre_execution_history/2025-01-01_wf1_trade_gate_pre_execution.json"
     )
-    assert str(paths["cache_latest"]).replace("\\", "/").endswith(
-        "cache/runtime_data/trade_gate_pre_execution.json"
-    )
+    assert set(paths) == {"runtime_latest", "runtime_history"}
 
 
 def test_resolve_trader_type_label_prefers_metadata() -> None:

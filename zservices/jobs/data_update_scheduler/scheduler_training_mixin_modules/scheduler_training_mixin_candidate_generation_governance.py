@@ -6,12 +6,11 @@
 
 from __future__ import annotations
 
-import json
-import os
 from typing import Protocol
 
 from zinfra.logging import get_logger
 
+from ..snapshot_utils import get_runtime_dir, write_json
 from ..state_store import DataUpdateTask
 
 logger = get_logger(__name__)
@@ -105,8 +104,7 @@ def _execute_candidate_generation_governance(
 
         # 快照落盘：便于不看日志也能快速确认“上次治理结论与原因”。
         try:
-            runtime_dir = os.path.join(self.config.history_dir, "..", "..", "runtime_data")
-            os.makedirs(runtime_dir, exist_ok=True)
+            runtime_dir = get_runtime_dir(self.config.history_dir)
             snapshot = {
                 "as_of_date": as_of_date,
                 "env_tag": env_tag,
@@ -115,17 +113,14 @@ def _execute_candidate_generation_governance(
                 "trace_id": trace_id,
                 "decision": decision.to_dict(),
             }
-            last_path = os.path.join(runtime_dir, "candidate_generation_governance_last.json")
-            with open(last_path, "w", encoding="utf-8") as f:
-                json.dump(snapshot, f, ensure_ascii=False, indent=2)
-
-            hist_dir = os.path.join(runtime_dir, "candidate_generation_governance_history")
-            os.makedirs(hist_dir, exist_ok=True)
-            dated_path = os.path.join(
-                hist_dir, f"{as_of_date}_candidate_generation_governance.json"
+            last_path = runtime_dir / "candidate_generation_governance_last.json"
+            write_json(last_path, snapshot)
+            dated_path = (
+                runtime_dir
+                / "candidate_generation_governance_history"
+                / f"{as_of_date}_candidate_generation_governance.json"
             )
-            with open(dated_path, "w", encoding="utf-8") as f:
-                json.dump(snapshot, f, ensure_ascii=False, indent=2)
+            write_json(dated_path, snapshot)
         except CANDIDATE_GENERATION_GOVERNANCE_SNAPSHOT_EXCEPTIONS as exc:  # pragma: no cover - 观测增强兜底
             governance_metadata["snapshot_written"] = False
             governance_metadata["snapshot_write_error"] = str(exc)

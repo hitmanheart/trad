@@ -382,7 +382,7 @@ _ASSET_SPECS: tuple[ContextHubAssetSpec, ...] = (
         "key": "rl_training_homogeneity",
         "topic": "training",
         "snapshot_path": Path("tmp") / "rl_training_homogeneity_last.json",
-        "history_dir": Path("tmp") / "rl_training_homogeneity_history",
+        "history_dir": Path("tmp") / "rl_training_homogeneity",
         "required": False,
         "priority": 30,
         "summary": "训练同质化研究快照。",

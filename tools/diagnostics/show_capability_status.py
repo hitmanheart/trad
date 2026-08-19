@@ -453,7 +453,6 @@ def _build_capabilities(repo_root: Path, runtime_root: Path) -> list[dict[str, A
                     "docker compose exec -T scheduler_iofast sh -lc "
                     "\"cd /app && python tools/run_optuna_lgbm_research_once.py "
                     "--as-of-date 2026-06-03 --trader-types stable --n-trials 1 "
-                    "--train-window-months 4 --val-window-months 1 --test-window-months 1 "
                     "--smoke-profile readonly_minimal --json\""
                 ),
             ],
@@ -467,7 +466,8 @@ def _build_capabilities(repo_root: Path, runtime_root: Path) -> list[dict[str, A
             "newcomer_hint": (
                 "LGBM Optuna 当前只允许 research-only 调参；常规研究建议在 scheduler 容器执行。"
                 "若只想做 scheduler_iofast 真实 smoke，使用 readonly_minimal，"
-                "它会排除 stock_behavior_daily_frame 并把窗口自动抬到 7/2/1。"
+                "requested recipe 必须保持 6/1/1/42d；smoke 会排除 stock_behavior_daily_frame，"
+                "并只把 effective smoke 窗口抬到 7/2/1。"
             ),
         },
         {

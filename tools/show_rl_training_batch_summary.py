@@ -226,42 +226,34 @@ def _extract_offline_eval_current25_summary(*, payload: JsonDict, trader: str) -
 
 
 def _load_current_incumbent_fair25_summary(*, trader: str, as_of_date: str) -> JsonDict:
-    suffix = str(as_of_date or "").replace("-", "").strip()
-    if not suffix:
+    normalized_trader = str(trader or "").strip()
+    normalized_as_of_date = str(as_of_date or "").strip()
+    if not normalized_trader or not normalized_as_of_date:
         return {}
-    runtime_path = Path(
-        f"runtime_data/production_aligned_replay_runtime__research_current_incumbents_fair25d_{suffix}.json"
-    )
-    runtime_payload = _read_json(runtime_path) if runtime_path.exists() else {}
-    report_path = _resolve_existing_path(str(runtime_payload.get("report_last_path") or ""))
-    if report_path is None:
-        report_path = Path(
-            f"runtime_data/production_aligned_replay_last__research_current_incumbents_fair25d_{suffix}.json"
-        )
-        if not report_path.exists():
-            return {}
     try:
-        report_payload = _read_json(report_path)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        from zservices.trading.trading_plan_generation_service import (
+            resolve_current_research_fair25d_evidence,
+        )
+
+        source = resolve_current_research_fair25d_evidence(
+            as_of_date=normalized_as_of_date,
+            trader_types=["stable", "trend", "opportunistic", "explorer"],
+            evaluation_target_source="policy_raw_seat_local",
+            horizon=25,
+            primary_reason="show_rl_training_batch_summary_current_incumbent",
+        )
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError):
         return {}
-    replay = _as_dict(_as_dict(report_payload.get("results")).get("offline_eval_replay"))
-    items = _as_list(replay.get("items"))
-    offline_eval_history_path = ""
-    for item in reversed(items):
-        if not isinstance(item, dict):
-            continue
-        artifacts = _as_dict(item.get("artifacts"))
-        offline_eval_history_path = str(artifacts.get("history") or "").strip()
-        if offline_eval_history_path:
-            break
-    offline_eval_path = _resolve_existing_path(offline_eval_history_path)
+    if str(source.get("status") or "") != "ok":
+        return {}
+    offline_eval_path = _resolve_existing_path(str(source.get("offline_eval_report_path") or ""))
     if offline_eval_path is None:
         return {}
     try:
         offline_eval_payload = _read_json(offline_eval_path)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
         return {}
-    summary = _extract_offline_eval_current25_summary(payload=offline_eval_payload, trader=trader)
+    summary = _extract_offline_eval_current25_summary(payload=offline_eval_payload, trader=normalized_trader)
     summary["source_file"] = str(offline_eval_path.as_posix())
     return summary
 

@@ -65,6 +65,7 @@ OUT_HIST_DIR = RUNTIME_DIR / "production_aligned_replay_history"
 RUNTIME_STATUS_PATH = RUNTIME_DIR / "production_aligned_replay_runtime.json"
 LOCK_PATH = RUNTIME_DIR / "locks" / "production_aligned_replay.lock"
 GENERATED_PLAN_ROOT = RUNTIME_DIR / "production_aligned_replay_generated_plans"
+REPLAY_OFFLINE_EVAL_SEED_RELATIVE_PATH = Path("research_inputs") / "fair25d_evidence_seed.json"
 RL_INCIDENCE_REGISTRY_PATH = RUNTIME_DIR / "trader_rl_incumbent_registry.json"
 
 SUPPORTED_REPLAY_MODES = {
@@ -600,7 +601,7 @@ def _build_replay_plan_generation_config(
         cfg = try_build_trading_plan_generation_config_from_ssot()
     except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
         cfg = TradingPlanGenerationConfig()
-    runtime_root = Path(generated_plan_root) / "runtime_data"
+    offline_eval_seed_path = Path(generated_plan_root) / REPLAY_OFFLINE_EVAL_SEED_RELATIVE_PATH
     research_max_orders_override = _extract_research_max_orders_override(trading_policy_override)
     offline_eval_horizon = int(getattr(cfg, "offline_eval_horizon", 60) or 60)
     if offline_eval_horizon_override is not None:
@@ -627,7 +628,7 @@ def _build_replay_plan_generation_config(
             or "runtime_data/trader_rl_incumbent_registry.json"
         ),
         offline_eval_horizon=int(offline_eval_horizon),
-        offline_eval_report_path=str((runtime_root / "trading_plan_offline_eval_last.json").as_posix()),
+        offline_eval_report_path=str(offline_eval_seed_path.as_posix()),
         evaluation_seat_allocation_mode=str(evaluation_seat_allocation_mode),
     )
 
@@ -642,7 +643,7 @@ def _seed_replay_offline_eval_report(
             "status": "not_requested",
             "facts_only": True,
         }
-    target = Path(plan_root) / "runtime_data" / "trading_plan_offline_eval_last.json"
+    target = Path(plan_root) / REPLAY_OFFLINE_EVAL_SEED_RELATIVE_PATH
     _safe_write_json(target, dict(payload))
     return {
         "status": "seeded",

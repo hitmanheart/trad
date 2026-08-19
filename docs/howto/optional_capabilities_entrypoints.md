@@ -375,13 +375,13 @@
   - 推荐正式口径使用容器：
     - `docker compose exec -T scheduler sh -lc "cd /app && python tools/run_optuna_lgbm_research_once.py --as-of-date 2026-06-03 --trader-types stable --n-trials 2 --json"`
   - `scheduler_iofast` 最小真实 smoke 专用命令：
-    - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_optuna_lgbm_research_once.py --as-of-date 2026-06-03 --trader-types stable --n-trials 1 --train-window-months 4 --val-window-months 1 --test-window-months 1 --smoke-profile readonly_minimal --json"`
+    - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_optuna_lgbm_research_once.py --as-of-date 2026-06-03 --trader-types stable --n-trials 1 --smoke-profile readonly_minimal --json"`
   - 真实环境闭环（2026-06-03 复核）：
     - 不带 `readonly_minimal` 时，`stock_behavior` 预检会尝试写 `/app/trad_data/unified/derived/stock_behavior/daily/...`
     - `scheduler_iofast` 该目录是只读挂载，会报 `OSError: [Errno 30] Read-only file system`
     - 带 `--smoke-profile readonly_minimal` 时，会自动：
       - 排除 `stock_behavior_daily_frame`
-      - 把过小窗口抬到已验真的 `7/2/1`（训练 7 个月 / 验证 2 个月 / 测试 1 个月）
+      - 请求参数仍须使用锁定的 `6/1/1/42d` recipe；smoke 的 effective 窗口会抬到最小可用 `7/2/1`，但该 effective 值不是正式研究配方
     - 实测已完成一次真实 smoke：
       - `study_id=optuna_lgbm_stable_20260603_035606`
       - `train_group_count=6`
@@ -404,12 +404,12 @@
     - `stable / trend / explorer` 优先看 `20d`，再看相邻窗口
     - `opportunistic` 优先看 `10d`，再看相邻窗口
   - 仍不得自动写正式 selector current
-  - 默认窗口仍是 `18/4/4`；`4/1/1` 不是业务默认，只是之前 smoke 命令里人为传入的小窗口
-  - `readonly_minimal` 抬到 `7/2/1` 也只是 smoke 保护，不等于"正式研究推荐窗口固定就是 7/2/1"
+  - 当前 runner 与正式 recipe 共用锁定口径：`6/1/1`，样本时间衰减半衰期固定为 `42` 个交易日；旧 `18/4/4/84d` 仅用于拒绝测试，不得作为当前研究命令
+  - `readonly_minimal` 的 requested recipe 仍是 `6/1/1/42d`，effective smoke 窗口为 `7/2/1`；二者必须分开留痕，不能把 smoke effective 值写回正式 recipe
 - 查看命令：
   - `python tools/diagnostics/show_capability_status.py --capability optuna_lgbm_research_hpo --json`
   - `python tools/run_optuna_lgbm_research_once.py --as-of-date 2026-06-03 --trader-types stable --n-trials 2 --json`
-  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_optuna_lgbm_research_once.py --as-of-date 2026-06-03 --trader-types stable --n-trials 1 --train-window-months 4 --val-window-months 1 --test-window-months 1 --smoke-profile readonly_minimal --json"`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_optuna_lgbm_research_once.py --as-of-date 2026-06-03 --trader-types stable --n-trials 1 --smoke-profile readonly_minimal --json"`
 - 当前 objective / 结果解释：
   - 当前 objective 是 `models[].ranking_metrics.val_ndcg@10_mean`
   - 二级验收会输出 `future_return_diagnostics` 的主风格锚点代理值，避免只看 `ndcg`
@@ -427,7 +427,7 @@
 - 新人提示：
   - 如果你只记一个看板入口，就先看 `show_capability_status.py` 或 UI 的 `外挂能力看板`。
   - 如果你想看最近一次 LGBM 调参结果，不要去翻正式 selector current，先看 `runtime_data/experiments/optuna_lgbm/optuna_lgbm_research_last.json`。
-  - 如果你只是想验证 runner 在只读研究容器能不能走通，先用 `readonly_minimal` smoke 命令；它会自动排除 `stock_behavior_daily_frame`，并把窗口抬到 `7/2/1`。
+  - 如果你只是想验证 runner 在只读研究容器能不能走通，先用 `readonly_minimal` smoke 命令；它会排除当前只读容器无法写入的 `stock_behavior_daily_frame`，并仅在 smoke 内把 effective 窗口抬到 `7/2/1`，不会改写正式 recipe。
   - 如果最近一次状态是 `failed`，先看 `caught_error`；当前历史失败样本主要有三类：`stock_behavior` 只读写盘、`shared_dataset_build_incomplete`、`insufficient_groups_for_split`。
   - 做正式研究前，先确认没有别的 Optuna study 正在占用同一目录/容器，再按显式预算跑；不要把 smoke 命令直接加大 `n_trials` 就当正式研究方案。
 

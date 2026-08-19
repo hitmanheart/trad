@@ -19,11 +19,6 @@ from zservices.trading.trading_plan_offline_evaluation_service import (
 )
 
 
-class _TradingDayCalendar:
-    def is_trading_day(self, day: str) -> bool:
-        return True
-
-
 def _write_json(path: Path, obj: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -59,96 +54,6 @@ def _write_min_plan_day(plan_root: Path, day: str) -> None:
             "diagnostics": {},
         },
     )
-
-
-def test_should_generate_new_offline_eval_no_plan_days(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from zservices.trading.trading_plan_offline_evaluation_service import (
-        should_generate_new_offline_eval,
-    )
-
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
-
-    out = should_generate_new_offline_eval(plan_root="reports/trader_plans")
-    assert out["facts_only"] is True
-    assert out["should_generate"] is False
-    assert out["reason"] == "no_plan_days"
-
-
-def test_should_generate_new_offline_eval_skip_same_window_end(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from zservices.trading.trading_plan_offline_evaluation_service import (
-        OUT_LAST,
-        should_generate_new_offline_eval,
-    )
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(
-        "zservices.trading.trading_plan_offline_evaluation_service.get_calendar_service",
-        lambda: _TradingDayCalendar(),
-    )
-    _write_min_plan_day(tmp_path / "reports" / "trader_plans", "2026-01-10")
-    _write_json(tmp_path / OUT_LAST, {"window_end": "2026-01-10"})
-
-    out = should_generate_new_offline_eval(plan_root="reports/trader_plans", offline_eval_last_path=tmp_path / OUT_LAST)
-    assert out["facts_only"] is True
-    assert out["should_generate"] is False
-    assert out["reason"] == "window_end_already_evaluated"
-
-
-def test_should_generate_new_offline_eval_generate_when_new_window_end(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from zservices.trading.trading_plan_offline_evaluation_service import (
-        OUT_LAST,
-        should_generate_new_offline_eval,
-    )
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(
-        "zservices.trading.trading_plan_offline_evaluation_service.get_calendar_service",
-        lambda: _TradingDayCalendar(),
-    )
-    _write_min_plan_day(tmp_path / "reports" / "trader_plans", "2026-01-10")
-    _write_min_plan_day(tmp_path / "reports" / "trader_plans", "2026-01-11")
-    _write_json(tmp_path / OUT_LAST, {"window_end": "2026-01-10"})
-
-    out = should_generate_new_offline_eval(plan_root="reports/trader_plans", offline_eval_last_path=tmp_path / OUT_LAST)
-    assert out["should_generate"] is True
-    assert out["reason"] == "new_window_end_available"
-    assert out["latest_plan_window_end"] == "2026-01-11"
-
-
-def test_should_generate_new_offline_eval_force_rerun(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from zservices.trading.trading_plan_offline_evaluation_service import (
-        OUT_LAST,
-        should_generate_new_offline_eval,
-    )
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(
-        "zservices.trading.trading_plan_offline_evaluation_service.get_calendar_service",
-        lambda: _TradingDayCalendar(),
-    )
-    _write_min_plan_day(tmp_path / "reports" / "trader_plans", "2026-01-10")
-    _write_json(tmp_path / OUT_LAST, {"window_end": "2026-01-10"})
-
-    out = should_generate_new_offline_eval(
-        plan_root="reports/trader_plans",
-        offline_eval_last_path=tmp_path / OUT_LAST,
-        force_rerun=True,
-    )
-    assert out["should_generate"] is True
-    assert out["reason"] == "force_rerun"
 
 
 def test_offline_eval_explicit_window_end_requires_exact_plan_day(tmp_path: Path) -> None:

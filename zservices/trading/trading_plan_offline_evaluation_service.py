@@ -70,12 +70,6 @@ _REPORT_GENERATOR_REEXPORTS = (
 logger = get_logger(__name__)
 
 RUNTIME_DIR = Path("runtime_data")
-# Historical production-plan replay is retired. The reusable evaluator remains a
-# pure calculation engine for explicitly isolated research. It must never recreate
-# the former production-like latest/history paths.
-LEGACY_RESEARCH_EVAL_DIR = RUNTIME_DIR / "retired_legacy_trading_plan_offline_eval"
-OUT_LAST = LEGACY_RESEARCH_EVAL_DIR / "last.json"
-OUT_HIST_DIR = LEGACY_RESEARCH_EVAL_DIR / "history"
 POLICY_TUNING_OUT_LAST = RUNTIME_DIR / "trading_policy_tuning_last.json"
 POLICY_TUNING_OUT_HIST_DIR = RUNTIME_DIR / "trading_policy_tuning_history"
 PAPER_OUT_LAST = RUNTIME_DIR / "paper_trading_last.json"
@@ -523,33 +517,6 @@ def _list_plan_days(plan_root: Path) -> list[date]:
     return sorted(days)
 
 
-def get_latest_plan_window_end(*, plan_root: str = "reports/trader_plans") -> str | None:
-    """Return latest available plan day (window_end) based on plan_root directories.
-
-    Facts-only helper used by weekly scheduling / runbook: it does not run backtests.
-    """
-    try:
-        plan_root_path = Path(plan_root)
-        days = _list_plan_days(plan_root_path)
-        if not days:
-            return None
-        # Prefer the latest *trading day* to avoid non-trading verification dirs
-        # (e.g., manual runs on weekends) silently becoming "window_end".
-        try:
-            cal = get_calendar_service()
-        except (RuntimeError, TypeError, ValueError, AttributeError):
-            return None
-        for d in reversed(days):
-            try:
-                if cal is not None and cal.is_trading_day(d.isoformat()):
-                    return d.isoformat()
-            except (RuntimeError, TypeError, ValueError, AttributeError):
-                continue
-        return None
-    except (OSError, json.JSONDecodeError):
-        return None
-
-
 def _resolve_window_end_day_from_plan_dirs(*, days: Sequence[date]) -> tuple[date, JsonDict]:
     """Resolve a sensible window_end day from plan day directories.
 
@@ -585,79 +552,6 @@ def _resolve_window_end_day_from_plan_dirs(*, days: Sequence[date]) -> tuple[dat
     diag["status"] = "fallback"
     diag["reason"] = "no_trading_day_confirmed_fallback_to_latest_dir_day"
     return requested, diag
-
-
-def should_generate_new_offline_eval(
-    *,
-    plan_root: str = "reports/trader_plans",
-    offline_eval_last_path: Path | None = None,
-    force_rerun: bool = False,
-) -> JsonDict:
-    """Precheck for weekly offline-eval generation.
-
-    Goal: enforce "weekly evidence" semantics:
-    - A "week" is a unique window_end.
-    - Re-running the same window_end should be explicit (force) and must not be
-      confused as accumulating evidence.
-    """
-    last_path = offline_eval_last_path if offline_eval_last_path is not None else OUT_LAST
-    latest = get_latest_plan_window_end(plan_root=plan_root)
-
-    last_window_end: str | None = None
-    last_payload = _try_read_json_dict(last_path)
-    if isinstance(last_payload, dict):
-        we = str(last_payload.get("window_end") or "").strip()
-        if we:
-            last_window_end = we
-
-    if bool(force_rerun):
-        return {
-            "facts_only": True,
-            "should_generate": True,
-            "reason": "force_rerun",
-            "plan_root": str(plan_root),
-            "latest_plan_window_end": latest,
-            "last_offline_eval_window_end": last_window_end,
-        }
-
-    if latest is None:
-        return {
-            "facts_only": True,
-            "should_generate": False,
-            "reason": "no_plan_days",
-            "plan_root": str(plan_root),
-            "latest_plan_window_end": None,
-            "last_offline_eval_window_end": last_window_end,
-        }
-
-    if last_window_end is None:
-        return {
-            "facts_only": True,
-            "should_generate": True,
-            "reason": "offline_eval_last_missing_or_invalid",
-            "plan_root": str(plan_root),
-            "latest_plan_window_end": latest,
-            "last_offline_eval_window_end": None,
-        }
-
-    if str(latest) != str(last_window_end):
-        return {
-            "facts_only": True,
-            "should_generate": True,
-            "reason": "new_window_end_available",
-            "plan_root": str(plan_root),
-            "latest_plan_window_end": latest,
-            "last_offline_eval_window_end": last_window_end,
-        }
-
-    return {
-        "facts_only": True,
-        "should_generate": False,
-        "reason": "window_end_already_evaluated",
-        "plan_root": str(plan_root),
-        "latest_plan_window_end": latest,
-        "last_offline_eval_window_end": last_window_end,
-    }
 
 
 def _plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -> Path:
@@ -1786,30 +1680,6 @@ def _compute_index_baseline_metrics(
         return {"success": False, "reason": f"index_baseline_error: {exc}"}
 
 
-def _cleanup_history(*, retention_days: int) -> None:
-    if retention_days <= 0:
-        return
-    try:
-        if not OUT_HIST_DIR.exists():
-            return
-        cutoff = date.today() - timedelta(days=int(retention_days))
-        for p in OUT_HIST_DIR.glob("*_trading_plan_offline_eval.json"):
-            # expected: YYYY-MM-DD_<runid>_trading_plan_offline_eval.json
-            parts = p.name.split("_", 2)
-            if not parts:
-                continue
-            d = _parse_day_dirname(parts[0])
-            if d is None:
-                continue
-            if d < cutoff:
-                try:
-                    p.unlink()
-                except OSError:
-                    continue
-    except OSError:
-        return
-
-
 def _cleanup_paper_history(*, retention_days: int) -> None:
     """Best-effort retention for paper_trading history artifacts."""
     if retention_days <= 0:
@@ -2297,9 +2167,7 @@ def generate_trading_policy_tuning_report(
 __all__ = [
     "EqualWeightConfig",
     "TradingPolicyTuningConfig",
-    "get_latest_plan_window_end",
     "generate_paper_trading_last_report",
     "generate_trading_plan_offline_evaluation_report",
     "generate_trading_policy_tuning_report",
-    "should_generate_new_offline_eval",
 ]

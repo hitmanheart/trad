@@ -90,24 +90,9 @@ def _build_trade_gate_post_signal_paths(
     runtime_latest = out_dir / filename
     runtime_history = out_dir / "trade_gate_post_signal_history" / history_filename
 
-    if out_dir.is_absolute():
-        return {
-            "runtime_latest": runtime_latest,
-            "runtime_history": runtime_history,
-        }
-
-    cache_latest = Path("cache") / out_dir / filename
-    cache_history = (
-        Path("cache")
-        / out_dir
-        / "trade_gate_post_signal_history"
-        / history_filename
-    )
     return {
         "runtime_latest": runtime_latest,
         "runtime_history": runtime_history,
-        "cache_latest": cache_latest,
-        "cache_history": cache_history,
     }
 
 
@@ -398,22 +383,12 @@ class DataUpdateSchedulerSelectionMixin:
             )
             self._write_json(gate_paths["runtime_latest"], payload)
             self._write_json(gate_paths["runtime_history"], payload)
-            if "cache_latest" in gate_paths:
-                self._write_json(gate_paths["cache_latest"], payload)
-            if "cache_history" in gate_paths:
-                self._write_json(gate_paths["cache_history"], payload)
 
             task.metadata["trade_gate_post_signal"] = {
                 "generated": True,
                 "gate_version_id": "gate_v1_preview",
                 "output_path": str(gate_paths["runtime_latest"]).replace("\\", "/"),
                 "history_path": str(gate_paths["runtime_history"]).replace("\\", "/"),
-                "cache_output_path": str(gate_paths.get("cache_latest", "")).replace("\\", "/")
-                if "cache_latest" in gate_paths
-                else None,
-                "cache_history_path": str(gate_paths.get("cache_history", "")).replace("\\", "/")
-                if "cache_history" in gate_paths
-                else None,
             }
         except SIGNAL_GENERATION_TRADE_GATE_PREVIEW_EXCEPTIONS as exc:  # pragma: no cover - 防御性兜底（但禁止静默）
             logger.warning(

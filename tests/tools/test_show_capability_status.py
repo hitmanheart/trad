@@ -131,7 +131,10 @@ def test_build_capability_status_reports_legacy_hpo_and_fixed_entries(
     assert by_id["optuna_lgbm_research_hpo"]["status"] == "available_research_only"
     assert by_id["optuna_lgbm_research_hpo"]["dependency_declared"] is True
     assert by_id["optuna_lgbm_research_hpo"]["dependency_available"] is False
-    assert "run_optuna_lgbm_research_once.py" in "\n".join(by_id["optuna_lgbm_research_hpo"]["view_commands"])
+    lgbm_commands = "\n".join(by_id["optuna_lgbm_research_hpo"]["view_commands"])
+    assert "run_optuna_lgbm_research_once.py" in lgbm_commands
+    assert "--train-window-months 4" not in lgbm_commands
+    assert "6/1/1/42d" in str(by_id["optuna_lgbm_research_hpo"]["newcomer_hint"])
     assert by_id["quantstats_readonly_report"]["status"] == "available_readonly_only"
     assert by_id["quantstats_readonly_report"]["dependency_declared"] is False
 

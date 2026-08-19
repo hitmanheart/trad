@@ -1218,18 +1218,9 @@ def _build_trade_gate_pre_execution_paths(
     latest = rt / "trade_gate_pre_execution.json"
     history = rt / "trade_gate_pre_execution_history" / f"{as_of_date}_{wid}_trade_gate_pre_execution.json"
 
-    cache_rt = rt.parent / "cache" / "runtime_data"
-    cache_latest = cache_rt / "trade_gate_pre_execution.json"
-    cache_history = (
-        cache_rt
-        / "trade_gate_pre_execution_history"
-        / f"{as_of_date}_{wid}_trade_gate_pre_execution.json"
-    )
     return {
         "runtime_latest": latest,
         "runtime_history": history,
-        "cache_latest": cache_latest,
-        "cache_history": cache_history,
     }
 
 
@@ -2037,15 +2028,11 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
             }
             write_json(gate_paths["runtime_latest"], payload)
             write_json(gate_paths["runtime_history"], payload)
-            write_json(gate_paths["cache_latest"], payload)
-            write_json(gate_paths["cache_history"], payload)
             task.metadata["trade_gate_pre_execution"] = {
                 "generated": True,
                 "gate_version_id": str(gate_version_id),
                 "output_path": str(gate_paths["runtime_latest"]).replace("\\", "/"),
                 "history_path": str(gate_paths["runtime_history"]).replace("\\", "/"),
-                "cache_output_path": str(gate_paths["cache_latest"]).replace("\\", "/"),
-                "cache_history_path": str(gate_paths["cache_history"]).replace("\\", "/"),
             }
         except BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS as exc:  # pragma: no cover
             logger.warning(

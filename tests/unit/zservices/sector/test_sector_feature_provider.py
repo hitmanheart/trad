@@ -408,3 +408,17 @@ def test_sector_feature_provider_cache_root_prefers_env_override(tmp_path: Path,
     out = sector_feature_provider_module._get_sector_feature_provider_cache_dir("default")
     assert out == override_root / "default"
     assert out.exists()
+
+
+def test_sector_feature_provider_cache_root_fallback_stays_in_cache(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv(sector_feature_provider_module.SECTOR_FEATURE_PROVIDER_CACHE_ROOT_ENV, raising=False)
+
+    def _raise_path_manager_error() -> object:
+        raise RuntimeError("path manager unavailable")
+
+    monkeypatch.setattr(sector_feature_provider_module, "get_path_manager", _raise_path_manager_error)
+    out = sector_feature_provider_module._resolve_sector_feature_provider_cache_root()
+
+    assert out == Path("cache") / "sector_feature_provider"
+    assert not (tmp_path / "runtime_data" / "cache").exists()

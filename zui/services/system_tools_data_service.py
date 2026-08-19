@@ -66,6 +66,7 @@ except ImportError:
 
 _SCHEDULER_DEFAULT_SCHEDULE_CONFIG: dict[str, str] | None = None
 _resolve_scheduler_history_dir: Callable[..., str] | None = None
+_ACTIVE_PRODUCTION_REPLAY_RUNTIME_STATUSES = frozenset({"running", "started", "busy", "queued"})
 try:
     from zservices.jobs.data_update_scheduler.defaults import (
         DEFAULT_SCHEDULE_CONFIG as _scheduler_default_schedule_config,
@@ -1254,11 +1255,18 @@ def build_production_aligned_replay_view_model() -> JsonDict:
     plan_bounds = _extract_plan_root_bounds(plan_root)
     default_dates = _build_default_replay_date_range(snapshot_bounds)
 
-    status = "missing"
-    if isinstance(runtime_payload, dict) and runtime_payload:
-        status = str(runtime_payload.get("status") or "unknown")
+    runtime_status = str(runtime_payload.get("status") or "").strip().lower() if isinstance(runtime_payload, dict) else ""
+    runtime_is_active = runtime_status in _ACTIVE_PRODUCTION_REPLAY_RUNTIME_STATUSES and lock_path.exists()
+    current_runtime = runtime_payload if runtime_is_active else {}
+    if runtime_is_active:
+        status = runtime_status
+    elif isinstance(runtime_payload, dict) and runtime_payload:
+        # A terminal official runtime is history, not proof of a current task.
+        status = "idle"
     elif isinstance(last_payload, dict) and last_payload:
         status = str(last_payload.get("status") or "ready")
+    else:
+        status = "missing"
 
     return {
         "status": status,
@@ -1266,7 +1274,8 @@ def build_production_aligned_replay_view_model() -> JsonDict:
         "last_path": str(last_path.as_posix()),
         "history_dir": str(history_dir.as_posix()),
         "lock_path": str(lock_path.as_posix()),
-        "runtime": runtime_payload if isinstance(runtime_payload, dict) else {},
+        "runtime": current_runtime,
+        "runtime_is_active": bool(runtime_is_active),
         "last": last_payload if isinstance(last_payload, dict) else {},
         "history_rows": _load_production_replay_history_rows(history_dir=history_dir),
         "snapshot_bounds": snapshot_bounds,

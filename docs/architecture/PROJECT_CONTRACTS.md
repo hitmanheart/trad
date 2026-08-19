@@ -11,6 +11,7 @@
 > `policy_raw_seat_local`。当前冠军模型能力读板只读 current-incumbents policy RAW fair25d；
 > formal-current 只服务执行效果、下游归因与未来资金公式研究，当前生产固定等权不消费其动态权重。RL challenger 仍只使用其自身冻结的同窗
 > paired policy RAW compare。
+> 后文出现 `trading_plan_offline_eval_last/history` 文件名时，只能解释为显式隔离 `input_root` 内的 reader-only 历史 schema；它们固定 `never-current / never-writer`，默认 `runtime_data` 必须走 current fair25d resolver，禁止 fallback 到旧全局路径。
 > 本文件后文凡仍把旧全局 last/history 写成“正式 SSOT、权重证据、默认输入或必须产物”的段落，统一视为迁移前历史说明，不得覆盖本段当前契约；当前消费者必须逐项迁到上述 resolver 或明确退役，迁移未完成不构成恢复旧 writer 的理由。
 > `score_return_calibration_last/history`、`position_sizing_posterior_last/history` 与
 > `position_sizing_mode_policy_last/history` 同时退出正式 SSOT 和默认评审资产；正式仓位只使用
@@ -32,8 +33,8 @@
 > 历史审计内容；当前实施只以 README、RL_MAINLINE_GUIDE 和仍存在的代码入口为准。
 >
 > 文档分层补充（2026-04-01）：
-> - 当前正式入口优先级：`README.md` -> `docs/architecture/PROJECT_CONTRACTS.md` -> README 明确点名的当前阶段文档/正式 howto。
-> - 历史长文统一归入 `docs/archive/`；除 README 明确点名者外，不得默认视为当前正式实施入口。
+> - 当前正式入口优先级：`README.md` -> `docs/architecture/PROJECT_CONTRACTS.md` -> README 明确点名且不属于 archive 的当前阶段文档/正式 howto。
+> - 历史长文统一归入 `docs/archive/`，一律不得作为当前正式实施入口；长期有效约束必须先迁入当前契约或正式专题文档。
 > - 若历史文档与 README / 本文件冲突，以 README / 本文件 / 代码事实为准。
 > - 配置层治理、缓存治理与逐文件清单入口：`docs/architecture/CONFIG_GOVERNANCE.md`。
 > - 异常处理策略治理入口：`docs/architecture/EXCEPTION_HANDLING_GOVERNANCE.md`。
@@ -44,7 +45,7 @@
 0.0 历史归档文档治理口径（2026-06-04，强约束）
 - 当前正式语义
   - 历史阶段长文统一迁入 `docs/archive/`，不再保留 `my/` 作为长期文档入口。
-  - 除根 README 明确点名外，`docs/archive/*.md` 不得作为当前正式实施入口，避免过期口径误改训练、选股、Team Gate 或回放主链。
+  - `docs/archive/*.md` 不得作为当前正式实施入口，避免过期口径误改训练、选股、Team Gate 或回放主链。
 - 当前正式规则
   - `docs/architecture/TEAM_DECISION_FUSION_GUIDE.md`：当前 Team 决策融合正式说明入口。
   - `docs/archive/*.md`：只保留历史背景、阶段判断与迁移来路；其中的 `SSOT / canonical / 当前 / 已完成 / 必须` 只按当时阶段语境理解。
@@ -623,6 +624,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - 验收锚点：周训任务 metadata 必须包含 `prequential_oos_evidence`；无人通过时记录 `status=completed_no_promotion / deployment_training_skipped=true`，不生成新的 `auto_promotion` 回执。只有至少一席通过 OOS 并进入最终部署训练后，metadata 才包含 `auto_promotion`；`runtime_data/stock_selector_registry__global.json` 只在真实 paired OOS 通过且部署 artifact 成功后指向新 manifest；此时 `runtime_data/stock_selector_auto_promotion_last.json` 留下已生效或部署/晋级阶段未通过的可追溯回执，必须带 `event_id / report_id / training_job_id / version_id / as_of_date / training_profile_id / prequential_oos_evidence_id`。`event_id` 识别训练批次，`report_id` 识别不可覆盖的单次回执。
 - 业务语义
   - 覆盖 `stable / trend / opportunistic / explorer` 四个 trader 的固定配方正式 LGBM 周训。正式训练仅允许 `6m` 学习、`1m` 验证、`1m` 检验、`42d` 时间衰减和 `80d` 特征 warmup；warmup 只为计算滚动技术事实，不得进入 train/val/test 标签或扩大训练时间窗。周训自动以四个历史周度折叠比较“最新成熟数据重训”与“前一周模型持有”，再用截至最新成熟标签日的完整 6 个月数据训练最终部署 manifest；这不是参数自动搜索。只有真实 `passed / partial_passed` paired OOS 的通过席位才可自动更新；固定配方、数据时效或四席训练成功本身均不是替换理由。预序 OOS 的 raw LGBM 主门只认历史 `all_tradable_v1` 可交易全集中每日模型 Top20 的同窗费后后验，Top20 与当前正式选股配额一致；Top20% 只作全局排序广度诊断，不得参与自动晋级。该主门不包含 CandidateGeneration、style-fit、Team Gate、RL 或执行，不能冒充完整选股链评价；完整集成效果另用冻结快照诊断。缺少 Top20 主门节点的旧回执必须拒绝复用。已采用的旧 `18m/84d` 版本只能作为历史读取或已完成同窗 OOS 回执中的对照，周训不得为其重建事实、标签、特征或控制组；旧 incumbent 的既有 OOS 回执缺失时必须明确阻断。OOS 与最终部署的 warmup 语义不同即不得晋级。OOS 必须为每个 trader 单独记录是否可晋级：所有席位均通过时为完整通过；仅部分席位同时满足“四折平均候选收益与相对候选池超额均不低于 held 对照、最新一折两项也均不低于 held 对照”时，可只训练、只更新这些通过席位，未通过席位继续保留其现任模型；回执必须记录逐折胜负数和最新一折差值。真实 current artifact 禁止倒放到其训练日期前对比，以免未来数据泄漏。若最终部署训练中某席因数据就绪或 split 不足失败，也只允许更新“已通过 OOS 且最终 artifact 成功”的交集；失败席位必须在 task metadata 留痕并保留 incumbent，禁止让它阻断其他已充分验证席位或被伪装成已更新。scheduler 对同一 task 的 retry 必须复用该 task 已完成的 manifest 与 OOS 回执，禁止重复执行确定性四折 OOS。任务请求只可传入已完成 OOS 回执路径，不得透传训练窗口或其他配方覆盖；回执为配方变更比较时，scheduler 必须从回执读取候选配方并原样用于部署训练，禁止 OOS 测试逐席配方、部署却退回全局默认。`lgbm_ranker_overrides` 是共享底座，`lgbm_ranker_overrides_by_trader` 只记录逐席差异；每席 incumbent 配方由其 `manifest_path_by_trader` 指向的 manifest 还原，不新建第二套 recipe registry。registry 的 `selector_model_matrix_by_trader` 与逐席 lineage 必须能说明每席实际使用的 profile、训练窗、manifest 和 as-of，禁止把混合版本伪装成一个全局 6 个月版本。没有任何通过席位、证据不足或训练失败时保留全部 incumbent。同一预序 OOS 折中，双方必须使用同一考试周、验证周和标签成熟截止日；固定配方时仅对照训练区间相对候选回退一周，且回执必须逐折留痕。周训不得删除旧模型，registry 保留 current 与有界 history。模型物理清理的分类 SSOT 只有 `tools/build_model_asset_retention_index.py`；`tools/cleanup_model_assets.py` 只执行索引中状态仍为 `unreferenced_cleanup_candidate` 的路径，并在 apply 前现场重建索引复核。现行 `research_current_incumbents_policy_raw_fair25d_*` runtime/last 指针必须进入 current 引用闭包，其冻结 selector、账户、计划根和 history 一律标记为 `current_protected_reference`；不得因前缀迁移误判为清理候选。删除器禁止按年龄、文档提及或自有 profile 再做第二套保留判断；apply 后必须重新生成索引，若删除旧引用后出现级联候选，继续按同一 dry-run/apply 纪律清理，直至候选为 0。RL 自动周训默认已暂停，RL 候选仍必须走统一冠军替换门。
+  - retention 的 current 引用只认 selector registry 的 `current`、四席 RL incumbent 的 `manifest_path`、serving index 的 snapshot/manifest 路径、活动任务与专用 current fair25d resolver 闭包。selector registry `history`、RL incumbent summary/promotion 内的历史 compare、training manifest 内的历史 replay 引用不得因嵌套在 current 文件中升级为 current；当前 incumbent training run 目录本身仍必须受保护。全量索引不解析所有 training run；脚本必须对原始删除候选做定向历史引用反查，命中后降级为 `historical_reference_rebuildable`。
   - 当 OOS 已明确固定 `train / val / test` 的精确日期范围时，缓存身份以精确日期、实际读取起止日、warmup、特征、标签、股票池与成本语义为准；`6/1/1`、`18/4/4` 等名义月窗仅是已被精确日期覆盖的配方元数据，不得单独导致重复扫描。标签或任一实际输入语义不同仍必须 miss 并重建。经完整性校验的 `global_content` 事实缓存可跨 fold、跨受控 retry 复用，禁止在每折结束仅因 run ID 不同而删除；容量不足时允许跳过缓存并继续训练。缓存回收不属于模型或 OOS 证据删除，fold evidence 必须记录缓存保留或回收结果。
   - `stock_behavior_weekly_prepare` 只负责最近窗口的行为数据就绪；行为数据写入器已对实际变更文件做定点 asset-index upsert。周训前不得同步全量扫描 `trad_data/unified` 重建可重建 Mongo asset index，以免非消费者的诊断索引阻塞 OOS；metadata 必须留 `skipped_not_required`，不把该跳过误读为数据不完整。
   - MarketEnv 作为 LGBM selector 特征时按“训练版本绑定”消费，不是可由 active 指针回溯改写的普通事实。训练 artifact、manifest model row 与 `stock_selector_registry__global.json::current.config.lgbm_ranker_market_env_model_version_ids` 必须逐 trader 留存 `market_env_model_version_id`；正式 serving、replay、paired OOS 和 fair25d 必须按该绑定读取对应 daily facts。MarketEnv 周训可更新自身 active pointer，但不得改变旧 selector 的历史输入。每日 facts 任务和 `startup_gap_repair` 必须在 stock selection 前，除 active 版本外还按 registry 当前实际绑定版本去重增量补齐至目标交易日；任一正式 selector 绑定版本未就绪时，本日选股必须失败且不得用空 MarketEnv 行继续打分。旧绑定版本只更新确定性 `market_env_daily_facts__{index_symbol}__{model_version_id}.csv`，不得覆盖 `market_env_daily_facts_last.json` 或改写 active 身份。定向 selector adopt 必须保留未更新 trader 的原绑定；使用 `market_env_*` 特征但缺绑定的新模型必须拒绝 adopt。旧 current 的无绑定 active 兼容只服务一次性迁移，迁移后不得作为长期正式口径。
@@ -997,7 +999,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `runtime_data/test/*` 只用于临时验证和新窗口分析输入，不得冒充正式财富
     - 若需追历史样本，只允许从对应 `*_history/*.json` 读取
   - 只读复用现有 SSOT（强约束）
-  - `docs/archive/fix-menv-2-archive.md` 是 MarketEnv / SectorEnv 状态分类路线停止后的新设计入口：后续环境输入增强默认转向"原始准确事实喂给 RL"，优先复用指数 OHLCV、市场广度、板块行情、资金流、成分数量、组合/执行事实，以及 MarketEnv 概率分布和 entropy 这类连续不确定性事实；不得继续把 `MarketStateLayeredShadow`、趋势 override、SectorEnv governed-safe samples、五轴候选状态、板块生命周期状态或同类规则状态包装成正式 RL observation、reward、action、label、serving、订单、仓位、Team Gate 或 selector registry 输入。若要实现新 observation，必须先补版本契约、feature_set_id、manifest、消费者边界、失败回退和 Docker 测试。
+  - MarketEnv / SectorEnv 状态分类路线停止后的当前设计已收口在本段：后续环境输入增强默认转向"原始准确事实喂给 RL"，优先复用指数 OHLCV、市场广度、板块行情、资金流、成分数量、组合/执行事实，以及 MarketEnv 概率分布和 entropy 这类连续不确定性事实；不得继续把 `MarketStateLayeredShadow`、趋势 override、SectorEnv governed-safe samples、五轴候选状态、板块生命周期状态或同类规则状态包装成正式 RL observation、reward、action、label、serving、订单、仓位、Team Gate 或 selector registry 输入。`docs/archive/fix-menv-2-archive.md` 只保留路线停止原因和迁移证据。若要实现新 observation，必须先补版本契约、feature_set_id、manifest、消费者边界、失败回退和 Docker 测试。
   - `docs/archive/fix-menv-1-archive.md` 仅作为旧 MarketEnv / SectorEnv 状态路线停止证据的压缩归档：它不再承担执行计划，不得被用作恢复旧五轴、分层 shadow、趋势 override 或 SectorEnv 状态主链的依据。
   - `d1_observation_v10_raw_env_facts` 是 fix-menv-2 的历史 RL observation candidate；`d1_observation_v10_3_raw_env_sector_facts` 曾是正式版本，但自 2026-07-30 四席迁移到 v11 后已退出正式 serving 白名单，只用于解释历史 artifact。v10 只在显式历史/研究 schema 请求时启用，MarketEnv 输入为 9 维概率核心 + 7 维 raw index facts，不读取五轴 candidate、硬标签、板块生命周期状态或 UI 状态结论；market breadth 历史 reader 第一期暂缓时必须在 manifest/coverage 写明 `raw_breadth_deferred_reason`。2026-05-07 最小 smoke 只能证明 v10 raw facts 可被训练链路吃入、candidate lifecycle 护栏可阻断晋级，不得读作 v10 已经正式赚钱或可替换当前正式。v10.1 是否接入 raw breadth / sector raw facts，必须先读取 `runtime_data/raw_snapshot_coverage_last.json` 的 `market_breadth_history / sector_global_snapshots / rl_raw_env_facts_readiness` facts-only 覆盖证据；该证据只允许回答"覆盖是否足够"，不得改变训练、交易、仓位、Team Gate 或正式 registry。
   - `d1_observation_v10_1_raw_env_facts` 是 v10.1 raw breadth RL observation candidate：只在显式 schema/profile 请求时启用，MarketEnv 输入为 9 维概率核心 + 6 维 raw index facts + 5 维 market breadth raw facts；`market_breadth_ratio / market_breadth_5d_avg / market_breadth_up_count / market_breadth_down_count / market_breadth_missing_flag` 只能从 `runtime_data/market_breadth_daily_history/` 的 facts-only 历史按交易日读取，禁止 silent fallback 成 latest。2026-05-08 stable smoke（batch=`4edafd20ecec`）证明链路能吃 raw breadth 且 registry 护栏生效，但最低佣金费后收益仍为负；该 schema 生命周期仍为 `candidate`，不得写正式 registry/current/serving，不得直接影响 RL 正式 incumbent、订单、仓位或 Team Gate。
@@ -1300,7 +1302,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - 只做新鲜度读板，不重算 `offline_eval / promotion_evidence / profit_path_diagnostics`
       - 不覆盖任何正式 `runtime_data/*_last.json`
       - 不改变订单、仓位、Team Gate 权重、RL reward、RL observation、训练 label 或正式 selector registry
-      - 若 `offline_eval_last.window_end` 落后于最新 `reports/trader_plans/<date>`，必须标记 `trading_plan_offline_eval_stale_vs_latest_plan`，并禁止据此宣称 post-adopt selector 已经改善或未改善真钱主链
+      - 若 current fair25d resolver 指向报告的 `window_end` 落后于最新 `reports/trader_plans/<date>`，必须标记 `trading_plan_offline_eval_stale_vs_latest_plan`，并禁止据此宣称 post-adopt selector 已经改善或未改善真钱主链
       - 若最新交易计划或最新 `stock_selection_history` 的 `stock_selector_version_id` 落后于 `runtime_data/stock_selector_registry__global.json::current.version_id`，必须标记 `stale_vs_registry`，并禁止据此宣称最新 targeted adopt 已经改善或未改善真钱主链
   - 若只是想统一查看"谁在赚钱、谁在吃利润、team 是否真的增益、仓位/执行哪层在稀释 trader 意图"，推荐统一入口：`tools/diagnostics/build_profit_path_diagnostics.py`
     - 默认读取正式 `runtime_data/*` 与 `reports/trader_plans/*`
@@ -1490,8 +1492,8 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
 - 新人 / 新 AI 固定交接清单（强推荐）
   - 固定先读：
     - `README.md`
+    - `docs/architecture/repo_entrypoints.md`
     - `docs/architecture/PROJECT_CONTRACTS.md`
-    - `docs/architecture/COGNITIVE_LAYER_ENTRY_ARCHIVE.md`（认知层极短归档入口）
   - 先看 4 份事实：
     - `runtime_data/review/review_case_pack_last.json`
     - `runtime_data/review/review_memory_last.json`
@@ -1640,7 +1642,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - 生产新增买入额度固定按当前价缺口计算：`席位敞口缺口 = max(0, 总净值 * 22.5% - 席位持仓当前市值)`；再将本次共享可用现金按四席敞口缺口比例分配并以缺口为上限。不得使用持仓成本、历史席位现金余额或旧动态权重代替当前市值缺口。
   - 任一席全 `hold`、无订单或暂时无可买机会时，其本次额度保持现金，不得向其他席伪造再分配；席位已超配时不强制卖出，但新增买入额度为零。计划生成期间只使用同一冻结账户快照，卖出回款不触发盘中重新定权；同计划显式卖出后的同席换仓继续由订单层按现金和费用约束处理，下一次计划再按最新总净值与持仓市值重算。
   - 统一 `account_snapshot.seats` 必须以该快照使用的同日价格记录逐席持仓当前市值；任一持仓缺少可信价格时，该席新增买入 fail-closed，禁止用平均成本静默估值。正式 diagnostics 留痕 `production_equal_seat_budget_v1`；不得恢复运行时模式开关。
-  - `production_aligned_replay` 研究通道允许显式传入 `offline_eval_report_override_path`，服务必须先把该报告复制到隔离 `generated_plan_root/runtime_data/trading_plan_offline_eval_last.json`，再调用正式 `generate_trading_plan_for_date()`；若验证 fair25d 模型能力，必须显式传入 `evaluation_seat_allocation_mode=equal_seat`，使 Team Signals 和 seat budget 在隔离 20 万账户内统一固定四席等权，不读取、不写正式仲裁权重 SSOT。该研究输入必须进入 request、runtime、plan diagnostics 和 offline-eval 证据；official 通道禁止该 override。`offline_eval_horizon_override=25` 仍只用于显式研究报告消费口径，避免正式 runtime_data 或权重证据被隔离实验污染。
+  - `production_aligned_replay` 研究通道允许显式传入 `offline_eval_report_override_path`，服务必须先把该报告复制到隔离 `generated_plan_root/research_inputs/fair25d_evidence_seed.json`，再调用正式 `generate_trading_plan_for_date()`；若验证 fair25d 模型能力，必须显式传入 `evaluation_seat_allocation_mode=equal_seat`，使 Team Signals 和 seat budget 在隔离 20 万账户内统一固定四席等权，不读取、不写正式仲裁权重 SSOT。该研究输入必须进入 request、runtime、plan diagnostics 和 offline-eval 证据；official 通道禁止该 override。`offline_eval_horizon_override=25` 仍只用于显式研究报告消费口径，避免正式 runtime_data 或权重证据被隔离实验污染。
   - `production_aligned_replay(rebuild_all_with_current_incumbents)` 的 fingerprint 计划根是冻结证据，不是可覆盖缓存。非 dry-run 请求若设置 `use_resume=false`，且计算出的 `effective_plan_root=<generated_plan_root_base>/<request_fingerprint>` 已存在任何内容，服务必须 fail-closed，禁止再次生成、追加研究账户事件或覆盖计划；调用方必须改用新的显式 `generated_plan_root_base` 形成独立 attempt。`use_resume=true` 只允许复用同 fingerprint 已完整生成的计划与可恢复的连续账户状态，不得把 resume 降级为覆盖重建。
   - 固定等权的席位集合、归一化结果与预算约束必须写入计划 diagnostics（可读、可回放、可审计）；不得恢复动态权重生效/沿用/回退状态机。
 3. 选股（CandidatePool）数据覆盖与降级规则（强约束）
@@ -1980,7 +1982,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
           - 以下字段或同语义字段禁止进入 trader / RL observation：`market_env_trader_suggestion`、`market_recommended_position_size`、`market_suggested_cap_factor`。
           - `trading_plan_generation_service_market_env.py`、`market_env_gating_adapter.py` 当前都不属于 trader RL 正式输入主线；它们只允许继续服务治理/计划/监控/MoE 适配，不得反向成为 RL 输入增强落点。
           - `MarketEnvJudgeService.analyze_sector_heat()` 与 `zservices/market_env/data_adapters.py::SectorHeatAnalyzer` 当前只属于兼容/展示入口，不属于 `sector_env` summary facts 或 RL 14 维正式生成主链；在仍被接口层引用前不得直接删除，但禁止继续扩散新正式消费者。
-          - 若未来新增 `sector summary facts` 字段，必须先更新 `README.md / PROJECT_CONTRACTS.md / docs/architecture/RL_ENV_AND_PROBE_ARCHIVE.md`，再改训练代码与 Docker 测试；禁止先偷偷加 observation 字段再补文档。
+          - 若未来新增 `sector summary facts` 字段，必须先更新 `README.md / PROJECT_CONTRACTS.md` 与当前正式模型/训练专题文档，再改训练代码与 Docker 测试；`RL_ENV_AND_PROBE_ARCHIVE.md` 只作历史追溯，禁止先偷偷加 observation 字段再补文档。
           - 若删除历史市场/板块脚本或旧测试，必须同步删除旧引用与旧断言，禁止测试为了兼容旧实现把建议型字段或非主链脚本重新带回 trader / RL 主线。
         - 组合状态固定 `5` 个：`has_position / position_ratio / cash_ratio / max_position_size / position_room_ratio`
         - 训练 manifest 当前还必须同步留痕：`metadata.observation_schema_version / metadata.observation_schema_lifecycle / metadata.observation_schema_history_only / metadata.observation_selector_source / metadata.observation_profile / metadata.observation_profile_effective / metadata.observation_profile_status / metadata.observation_profile_expected_switches / metadata.observation_profile_effective_switches / metadata.observation_contract / metadata.feature_set_id / metadata.observation_builder_id`。人话：以后回看历史训练时，必须能直接知道"这轮模型声明想吃哪套输入的内部版本号、它是不是历史兼容线、兼容 profile 是什么、最后实际又吃了哪套输入"，不能只看到零散开关名。
@@ -2378,7 +2380,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
           - 人话：这类记录表达的是"政策把原来没信号的仓位继续留着"，不是"模型给了一个入场分数"，硬塞进校准只会污染 Bayes 证据。
       - 口径：`horizons_days` 默认跟随 fair25d（25 个交易日）；5/20/60 等旧窗口只保留为显式研究参数。`label_definition` 为扣费后净收益口径；是否应用 TradingPolicy 必须写清。
       - 成本假设：`cost_assumptions`（commission/slippage proxy 的数值与来源）
-      - 输入指针：`inputs.offline_eval_history_dir`（+ 可选 input_files 摘要/哈希），禁止 lookahead
+      - 输入指针：`inputs.offline_eval_history_dir`（+ 可选 input_files 摘要/哈希），只能指向调用方显式绑定的隔离 history reader，禁止旧全局 current/fallback，禁止 lookahead
         - `inputs.plan_root_resolution_policy.mode=governed_safe_history_plan_root_only`：Score->Return governed 样本只能读取 offline-eval history 中绑定的 official-like 计划根（`reports/trader_plans` 或 `runtime_data/reset_archives/**/reports__trader_plans`）；显式输入 `plan_root` 只作为运行参数留痕，不得在缺 history 绑定时回退读取。人话：缺正式计划根证据就报缺样本，不能拿调用方随手传入的沙盒目录凑真钱级校准。
       - 过期/样本不足策略：`stale_policy`（例如 max_age_days/min_samples）；必须 fail-closed（输出 `insufficient_calibration_data` 并要求消费者走降级路径）
         - `min_total_samples` 只控制 `ready_for_governed_enforce`（生产/真钱级接管）；`paper_min_total_samples` 只控制 `ready_for_paper_enforce`（研发/纸面对照）。禁止为了让 paper 对照先跑起来而降低 governed 门槛。

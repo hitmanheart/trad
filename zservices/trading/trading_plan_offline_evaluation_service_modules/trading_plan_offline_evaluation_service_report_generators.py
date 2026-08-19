@@ -608,7 +608,7 @@ def _emit_offline_eval_pandera_alert(
     )
     if report is None or report.is_valid:
         return None
-    runtime_root = svc.OUT_LAST.parent
+    runtime_root = svc.RUNTIME_DIR
     report_path = append_pandera_readonly_alert(
         source="zservices.trading.trading_plan_offline_evaluation_service",
         data_type="trading_plan_offline_eval_result_rows",
@@ -1479,8 +1479,8 @@ def generate_trading_plan_offline_evaluation_report(
     index_symbol: str | None = "000300.SH",
     retention_days: int = 90,
     write: bool = True,
-    write_last: bool = True,
-    write_history: bool = True,
+    write_last: bool = False,
+    write_history: bool = False,
     cleanup_history: bool = True,
     evidence_mode: str | None = None,
     alignment_mode: str | None = None,
@@ -1489,6 +1489,11 @@ def generate_trading_plan_offline_evaluation_report(
     pandera_strictness: str = _PANDERA_WARNING_ONLY,
     trajectory_output_dir: str | None = None,
 ) -> JsonDict:
+    if write_last or write_history:
+        raise ValueError(
+            "legacy_offline_eval_artifact_write_retired:"
+            "use_production_aligned_replay_research_snapshot"
+        )
     plan_root_path = Path(plan_root)
     days_all = _svc_helper("_list_plan_days")(plan_root_path)
     if not days_all:
@@ -1548,7 +1553,7 @@ def generate_trading_plan_offline_evaluation_report(
         "available_days": [d.isoformat() for d in days],
         "window_end_resolution": dict(window_end_resolution),
         "pandera_readonly_alerts_path": str(
-            get_pandera_readonly_alerts_path(runtime_root=svc.OUT_LAST.parent)
+            get_pandera_readonly_alerts_path(runtime_root=svc.RUNTIME_DIR)
         ).replace("\\", "/"),
         "pandera_validation_strictness": _normalize_pandera_strictness(pandera_strictness),
     }
@@ -2378,20 +2383,6 @@ def generate_trading_plan_offline_evaluation_report(
         strictness=pandera_mode,
     )
     out["summary"] = f"trading_plan_offline_eval: window_end={window_end}, results={len(results_payload)}"
-
-    if write:
-        if cleanup_history:
-            _svc_helper("_cleanup_history")(retention_days=int(retention_days))
-        artifacts_payload: JsonDict = {}
-        out["artifacts"] = artifacts_payload
-        if bool(write_last):
-            _svc_helper("_safe_write_json")(svc.OUT_LAST, out)
-            artifacts_payload["last"] = str(svc.OUT_LAST).replace("\\", "/")
-        if bool(write_history):
-            svc.OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
-            hist_path = svc.OUT_HIST_DIR / f"{window_end}_{run_id}_trading_plan_offline_eval.json"
-            _svc_helper("_safe_write_json")(hist_path, out)
-            artifacts_payload["history"] = str(hist_path).replace("\\", "/")
 
     return out
 

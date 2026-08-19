@@ -20,9 +20,9 @@
   - RL 训练与晋级入口：`docs/architecture/RL_MAINLINE_GUIDE.md`、`docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`；历史职责迁移阶段只作归档审计，不是当前运行入口。
   - UI 正式页面口径：`RL训练总览 / 选股信息 / 诊断 / ICIR选股质量 / 赚钱诊断` 只做正式事实读板或只读诊断，不在 UI 内重算第二套训练、选股或赚钱结论；页面分组和读法细节统一看 `docs/howto/evaluation_entrypoints.md` 与 `docs/architecture/PROJECT_CONTRACTS.md`。
   - UI 页面依赖治理：`zui/pages` 不直接 import `zservices.*`；只读展示语义和 UI 操作入口统一走 `zui.services.*` 薄 facade（如 `trading_plan_read_model`、`cloud_review_operations`、`data_download_operations`、`data_management_operations`、`system_overview_operations`、`trading_plan_operations`）。facade 只收口依赖边界，不改变 scheduler request、下载、云端归因、正式计划、账本、订单、仓位或 latest/history/manifest 语义。
-  - 红线：根因复核、赚钱诊断、云端归因、策略监控、数据管理和生产对齐回放都不得覆盖正式交易计划、账本、模型 registry/current/serving、订单、仓位或任何 latest/history/manifest。
+  - 红线：根因复核、赚钱诊断、云端归因、策略监控、数据管理和生产对齐回放都不得覆盖正式交易计划、账本、模型 registry/current/serving、订单、仓位或其他正式主链的 latest/history/manifest；各工具只可写自身已登记的隔离读板与回执。
 - 生产对齐回放入口：`tools/run_production_aligned_replay.py`；UI 从 Web `诊断 -> 生产对齐回放` 进入；模式、产物、账户快照、赚钱诊断刷新和隔离目录规则统一看 `docs/howto/evaluation_entrypoints.md` 的 `0.5B 回测 / 回放工具地图` 与 `docs/architecture/PROJECT_CONTRACTS.md`。
-  - 红线：回放/compare 产物只能做证据，不得覆盖正式 `reports/trader_plans/*`、官方账本、`runtime_data/accounting/*`、`paper_trading_last.json`、模型 registry/current/serving 或任何 latest/history/manifest；训练输入审计发现正式 plan 过期时必须 fail-fast 并请求 scheduler 导出，禁止以缺失账户上下文的临时重建覆盖正式计划。
+  - 红线：回放/compare 产物只能做证据，不得覆盖正式 `reports/trader_plans/*`、官方账本、`runtime_data/accounting/*`、`paper_trading_last.json`、模型 registry/current/serving 或其他正式主链的 latest/history/manifest；允许写 replay 自身已登记的 official 读板和显式 channel 隔离证据。训练输入审计发现正式 plan 过期时必须 fail-fast 并请求 scheduler 导出，禁止以缺失账户上下文的临时重建覆盖正式计划。
   - 正式训练、模型版本、共享层和接口治理入口分别看 `docs/architecture/RL_TRAINING_GOVERNANCE.md`、`docs/howto/rl_training_workspace.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md`、`share/README-share-layer.md` 与 `docs/architecture/PROJECT_CONTRACTS.md`；README 不再重复维护动态命令和历史流水。
 - 轻量治理入口（2026-05-01 收口）：不新建第二套快速上手文档或平行治理入口；新人上手继续只认本段快速入口与 `2.0.1`，具体技术债、兼容层、依赖瘦身记录统一写入 `docs/tech_debt_governance.md`。人话：入口越多越容易看错，先把现有入口维护准。
 - 结论小结
@@ -67,7 +67,7 @@
   - 当前正式 selector 分数口径（2026-05-27 起）：`zservices/jobs/data_update_scheduler/scheduler_stock_selection.py` 在写入 `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` 前应用 `selector_score_return_blend_v1`；默认 `scores = 95% 原始 selector scores + 5% 归一化 rolling_score_return_expected_score`，完整 4 trader 正式快照必须原子生效，任一 trader 校准样本不足、行情缺失或字段异常都必须显式失败并停止写入，禁止静默回退原始 `scores`。该接线不新增第二套 selector 主链，不改训练、RL reward/observation/action/training label、订单、仓位、scheduler 主循环或模型 latest/history/manifest。
     - selector paired-control 与 score-return 诊断只解释换票或候选分数差异；不写正式 `latest/history`，不改 selector registry、订单、Team Gate 或 held 主裁决。人话：它们是实验解释报告，不是新选股模型。
     - 历史阶段归档参考统一看上面的"归档追溯入口"；这里不再重复展开同类历史文档
-    - 历史长文统一迁入 `docs/archive/`；除 README 明确点名的正式文档外，不得默认把 archive 当当前实施入口。人话：以后看到 archive 长文，先把它当历史来路，不要先把它当今天的主说明书。
+    - 历史长文统一迁入 `docs/archive/`；archive 一律只作历史追溯，不得作为当前实施入口。长期有效约束必须先迁入 README、`PROJECT_CONTRACTS.md` 或正式专题文档。人话：看到 archive 先把它当历史来路，不要把它当今天的主说明书。
   - 当前正式模型版本入口（给新窗口 / 新 AI 先看）
     - 人读总表：`docs/architecture/MODEL_VERSION_REGISTRY.md`；代码常量：`share/contracts/model_version_contracts.py`；特征供给：`share/contracts/stock_selection_feature_supply_registry.py`。
     - 机器状态：selector 看 `runtime_data/stock_selector_registry__global.json` 与 `runtime_data/stock_selector_factor_matrix.json`；RL 看 `runtime_data/trader_rl_incumbent_registry.json`；style_fit / held_action / market_env / sector_env 的 latest/history/manifest 入口统一看模型版本总表。
@@ -145,7 +145,7 @@
   - 独立 seat ledger、reset seed 和账户 reconciliation current 已退役；reset archive 与旧冻结研究证据保留，但不得反向恢复当前账户。
 - canonical 入口（以代码事实为准）
   - 交易计划生成：`zservices/trading/trading_plan_generation_service.py`
-  - 离线评估：`zservices/trading/trading_plan_offline_evaluation_service.py`（执行语义：`backtest/engine/real_daily_backtest.py`，T+1 open 强防 lookahead）
+  - 离线评估计算 API：`zservices/trading/trading_plan_offline_evaluation_service.py`（执行语义：`backtest/engine/real_daily_backtest.py`，T+1 open 强防 lookahead）；当前冠军 fair25d 证据只通过 `resolve_current_research_fair25d_evidence(...)` 解析，计算 API 不代表 current 证据入口。
   - 交易计划文件读法（重要，防脑裂）
     - 运行时入口矩阵：`docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`
     - 人话：正式 current、workflow-visible、research-only 的边界统一只认这份矩阵；当前 `current formal` 只认 `trading_plan_final.json`，历史样本里若还看到 `trading_plan_default.json`，只能按已退役历史物理文件事实理解，不再是运行时可依赖 readback 能力；README 不再重复维护同一套文件读法。
@@ -156,7 +156,7 @@
   - 门禁对照（facts-only）：`zservices/trading/trade_gate_offline_compare_service.py`
   - 选股正式主链（facts-only）
   - 当前正式训练主线：`6m LGBM ranker`（`6m` 学习、`1m` 验证、`1m` 检验、`42d` 时间衰减、`80d` 特征 warmup）。已采用的旧 `18m` 模型仅是历史 incumbent；不得再用于训练、OOS 控制组重建或自动周训。
-  - 当前正式训练 manifest：以 `runtime_data/stock_selector_registry__global.json::current.metadata.manifest_path` 为准；当前由 registry 指向最新已 adopt 的 4 trader manifest。
+  - 当前正式训练 manifest：以 `runtime_data/stock_selector_registry__global.json::current.metadata.manifest_path_by_trader / selector_model_matrix_by_trader` 的逐席身份为准；顶层 `manifest_path` 只表示最近一次 adopt 事件，不能覆盖或代替未更新席位的 incumbent manifest。
   - 当前正式绑定注册表：`runtime_data/stock_selector_registry__global.json`
   - selector 使用 MarketEnv 特征时，必须按 `current.config.lgbm_ranker_market_env_model_version_ids` 固定训练时版本；MarketEnv 周训只更新自身 active，不得改变旧 selector 的历史输入。该字段是不可变模型血缘，不是运行开关。
     - 正式切换工具：`tools/adopt_stock_selector_lgbm_candidate.py`
@@ -184,15 +184,17 @@
   - 长期记忆主链固定为 `facts -> review_case_pack -> review_memory / strategy_quality`；`paper / backfill / replay / cloud_review / RL 训练摘要` 只能作为上游线索或只读附录。
   - `context_hub`、`evaluation_asset_manifest`、`cognitive_asset_manifest` 只做索引和阅读顺序，不重算指标、不复制正文、不输出本地裁决。
 - 权威说明：
-  - 字段契约、产物纪律、云端归因场景、临时 smoke 命令和验收口径统一看 `docs/architecture/PROJECT_CONTRACTS.md`、`docs/howto/evaluation_entrypoints.md` 与 `docs/architecture/COGNITIVE_LAYER_ENTRY_ARCHIVE.md`。
+  - 字段契约、产物纪律、云端归因场景、临时 smoke 命令和验收口径统一看 `docs/architecture/PROJECT_CONTRACTS.md` 与 `docs/howto/evaluation_entrypoints.md`；`*ARCHIVE*.md` 只作历史追溯。
   - README 不再维护云端桥接、目录枚举、命令流水和字段级说明，避免把入口文档变成第二套设计文档。
 ## 2.0.1) 新人 / 新 AI 固定交接清单（5 分钟版）
 - 目标：让新人或新开窗口的 AI 先认准入口、事实和红线，不在 README 里维护命令流水或字段级设计。
 - 固定先读：
+  - `DESIGN.md`
+  - `AGENTS.md`
   - `README.md`
   - `docs/architecture/repo_entrypoints.md`
   - `docs/architecture/PROJECT_CONTRACTS.md`
-  - `docs/architecture/COGNITIVE_LAYER_ENTRY_ARCHIVE.md`
+  - 涉及选股、RL、回放或评估时，再读 `docs/howto/evaluation_entrypoints.md`
 - 固定先看事实：
   - `runtime_data/review/review_case_pack_last.json`
   - `runtime_data/review/review_memory_last.json`
@@ -205,7 +207,7 @@
   - `runtime_data/test/*` 只能做临时验证，不能冒充正式最新结果。
   - 只来自 `backfill/replay/research-only` 的结论只能当研究候选，不能直接上线。
 - 命令、字段和验收承接：
-  - 认知层读法与边界：`docs/architecture/COGNITIVE_LAYER_ENTRY_ARCHIVE.md`
+  - 认知层当前读法与边界：`docs/architecture/PROJECT_CONTRACTS.md`；历史认知层归档不作为当前入口
   - 评估 / 回放 / 只读诊断入口：`docs/howto/evaluation_entrypoints.md`
   - RL 模型调试 / challenger 训练：先读 `docs/architecture/RL_TRAINING_GOVERNANCE.md`，涉及 Optuna / fair confirm / formal challenger / promotion 时同步读 `docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`
   - 项目契约、产物路径和禁止误读：`docs/architecture/PROJECT_CONTRACTS.md`
@@ -244,7 +246,7 @@
   - 正式事实源：`ths_index / ths_member / ths_daily`，DataType 为 `THS_INDEX / THS_MEMBER / THS_DAILY`；本地 SSOT 路径在 `trad_data/unified/raw/sector/...`。
   - 正式消费边界：MarketEnv、`SectorFeatureProvider`、LGBM/选股特征与 RL 训练只读取已契约化 facts；覆盖证据看选股 `diag["sector_features"]` 与训练 `manifest.json -> metadata.sector_features.coverage`。
   - 红线：不得恢复 `concept_data/industry_data`；不得伪造旧历史成分股；不得把 `sector_heat_*_code`、SectorEnv 状态、governed-safe samples 或 research-only 板块样本接入正式 LGBM/RL、交易计划、订单、仓位、Team Gate、selector registry。
-  - 详细口径不在 README 维护：数据归档看 `docs/architecture/SECTOR_DATA_ARCHIVE.md`；特征接入看 `docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`；正式/研究边界看 `docs/architecture/PROJECT_CONTRACTS.md` 与 `docs/architecture/RL_TRAINING_GOVERNANCE.md`；容器缓存与提速看 `docs/architecture/TRAINING_CONTAINER_ROUTING.md`；人工工具索引看 `tools/readme-tools.md`。
+  - 详细口径不在 README 维护：当前数据存储与元数据看 `docs/architecture/DATA_STORAGE_AND_METADATA_GOVERNANCE.md`；历史板块归档只作追溯；特征接入看 `docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`；正式/研究边界看 `docs/architecture/PROJECT_CONTRACTS.md` 与 `docs/architecture/RL_TRAINING_GOVERNANCE.md`；容器缓存与提速看 `docs/architecture/TRAINING_CONTAINER_ROUTING.md`；人工工具索引看 `tools/readme-tools.md`。
 - 每日主链路（daily_workflow）产物（必有/高频）
   - 选股快照（daily SSOT；计划生成/离线回放会消费）
   - `runtime_data/stock_selection_history/{YYYY-MM-DD}_stock_selection_by_trader.json`
@@ -347,11 +349,13 @@
     - 第 3 步：看统一快照状态（facts-only）
       - 路径：`runtime_data/tmp/trad_data_snapshot_status_last.json`
       - 人话：这里直接回答"宿主机数据到哪天、快照卷到哪天、这次是否刚自动补刷过"
-- RL 训练产物（SSOT，facts-only）
-  - 正式产物入口：
+- RL 训练产物与运行读板（facts-only）
+  - 正式身份入口：
     - 训练运行目录：`runtime_data/training_runs/<run_id>/`
     - 训练清单：`runtime_data/training_runs/<run_id>/manifest.json`
     - 当前冠军登记：`runtime_data/trader_rl_incumbent_registry.json`
+    - serving 恢复与一致性核验快照：`runtime_data/model_snapshots/rl_trader/`、`serving_model_snapshots/rl_trader/`；正式加载身份仍只认 incumbent registry 和逐席 manifest。
+  - 运行观察入口（不代表 current 或冠军）：
     - 批量训练最新汇总：`runtime_data/tmp/rl_training_batch_last.json`
     - 显式专项训练汇总（名称含历史兼容债务，但仍是当前活动入口）：`runtime_data/tmp/rl_manual_compat_training_last.json`
     - 奖励回归最新报告：`runtime_data/tmp/rl_reward_regression_last.json`
@@ -368,7 +372,7 @@
   - B 类：研究/验收辅助。当前 howto / 读板 / 人工研究仍会用到的辅助产物，可重建但不能静默删。
   - C 类：已退出主链的历史业务产物，如 `runtime_data/autogen_*`，不再作为正式依据。
   - D 类：一次性调试/测试/日志垃圾，如 `commitmsg_batch*.txt`、`*.log`、`pytest*.xml`、`*.bak_*`，应尽快清掉。
-  - 当前看训练主线，优先盯：`runtime_data/training_runs/<run_id>/manifest.json`、`runtime_data/trader_rl_incumbent_registry.json`、`runtime_data/tmp/rl_training_batch_last.json`、`runtime_data/tmp/rl_manual_compat_training_last.json`、`runtime_data/tmp/rl_reward_regression_last.json`、`runtime_data/tmp/active_training_tasks.json`。`training_history.json` 不再承担"全历史越多越好"的默认角色。
+  - 当前正式身份只认：`runtime_data/trader_rl_incumbent_registry.json -> runtime_data/training_runs/<run_id>/manifest.json -> serving snapshot index`。运行进度另看 `runtime_data/tmp/active_training_tasks.json`；`rl_training_batch_last.json`、`rl_manual_compat_training_last.json`、`rl_reward_regression_last.json` 只是运行观察或诊断，不能证明 current、冠军或活动训练。`training_history.json` 不再承担"全历史越多越好"的默认角色。
   - `metrics.eval.action_diagnostics / metrics.evidence_gate / metrics.quality_gate / metadata.training_mode / metadata.optimization_lane` 仍是训练验收的关键字段，但这里只保留名字和用途，不再展开逐轮故事。
 ## 4) 架构与分层（避免脑裂）
 - 分层依赖方向以 Import Linter 合约为准（见 `pyproject.toml`）：`zui -> zservices -> zcore -> zinfra`

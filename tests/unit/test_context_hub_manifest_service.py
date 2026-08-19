@@ -45,6 +45,13 @@ def test_context_hub_manifest_keeps_typed_readout_boundaries() -> None:
     assert get_args(topic_payloads_return)[0] is context_hub_manifest_service.ContextHubTopicPayload
 
 
+def test_rl_training_homogeneity_history_matches_batch_writer() -> None:
+    spec = next(item for item in context_hub_manifest_service._ASSET_SPECS if item["key"] == "rl_training_homogeneity")
+
+    assert spec["snapshot_path"] == Path("tmp") / "rl_training_homogeneity_last.json"
+    assert spec["history_dir"] == Path("tmp") / "rl_training_homogeneity"
+
+
 def test_generate_context_hub_manifest_writes_master_and_topic_indexes(tmp_path: Path) -> None:
     input_root = tmp_path / "runtime_data"
     output_root = input_root / "context_hub"
