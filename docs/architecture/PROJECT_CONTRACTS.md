@@ -938,6 +938,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
           - 优先使用交易日历窗口；若日历不可用，允许回退为 plan-day 窗口，并在产物中显式记录 `window_mode=plan_days_fallback_calendar_unavailable` 或等价原因。
           - 若请求的 `window_end` 目录不存在，但存在更早的可用计划目录，允许回退到最近可用计划日，并显式记录回退原因；不得静默报成"当前窗口正常可比"。
           - `_filter_universe_for_calendar_alignment` 属于 facts-only 诊断护栏：可以记录 `universe_dropped`，但不得因为本地行情缺口把整个 candidate universe 过滤为空后直接中断计划评估；若过滤后为空且计划自身仍有候选，允许回退到计划原始 universe，并写明 `universe_filter_fallback` 诊断。
+          - `production_aligned_replay + formal-current` 的 order-based replay 不得复用上述全窗完整性过滤去删除订单：未上市前且尚未持仓的早期无行情不影响上市后的有效计划与 T+1 订单；订单执行日必须具备可验证的开盘执行行情，持仓估值日必须具备有效收盘价，任一必要行情缺失都必须 fail-closed，禁止静默删单、按 0 估值或继续产出成功指标。普通 signals / equal-weight 回放仍保持全窗日历对齐过滤。
           - 人话：离线评估可以诚实地说"这段行情数据不完整"，但不能因为诊断护栏过严，把整条计划评估链打塌成空结果。
         - Team fusion MUST be deterministic and based on local SSOT only:
           - Candidate/score SSOT: `runtime_data/stock_selection_history/*_stock_selection_by_trader.json`

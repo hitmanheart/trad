@@ -1982,25 +1982,26 @@ def generate_trading_plan_offline_evaluation_report(
                     signals_by_date_held_add_experiment[k_day] = [
                         row for row in sigs if str(row.get("symbol") or "") in kept
                     ]
-                for execution_day, execution_meta in list(execution_meta_by_date.items()):
-                    orders = _list_or_empty(execution_meta.get("orders"))
-                    execution_meta_by_date[execution_day] = {
-                        **dict(execution_meta),
-                        "orders": [
+                if order_replay_mode is None:
+                    for execution_day, execution_meta in list(execution_meta_by_date.items()):
+                        orders = _list_or_empty(execution_meta.get("orders"))
+                        execution_meta_by_date[execution_day] = {
+                            **dict(execution_meta),
+                            "orders": [
+                                dict(row)
+                                for row in orders
+                                if isinstance(row, dict)
+                                and str(row.get("symbol") or row.get("asset_id") or "") in kept
+                            ],
+                        }
+                    for plan_day, plan_orders in list(orders_by_plan_day.items()):
+                        filtered_orders: list[dict[str, object]] = [
                             dict(row)
-                            for row in orders
+                            for row in plan_orders
                             if isinstance(row, dict)
                             and str(row.get("symbol") or row.get("asset_id") or "") in kept
-                        ],
-                    }
-                for plan_day, plan_orders in list(orders_by_plan_day.items()):
-                    filtered_orders: list[dict[str, object]] = [
-                        dict(row)
-                        for row in plan_orders
-                        if isinstance(row, dict)
-                        and str(row.get("symbol") or row.get("asset_id") or "") in kept
-                    ]
-                    orders_by_plan_day[plan_day] = filtered_orders
+                        ]
+                        orders_by_plan_day[plan_day] = filtered_orders
 
             formal_action_days_by_date = {
                 plan_day: any(

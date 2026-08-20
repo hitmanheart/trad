@@ -1379,7 +1379,7 @@ def _build_official_order_based_paper_replay(
                 )
             px = float((close_price_cache.get(symbol) or {}).get(str(day)) or 0.0)
             if px <= 0.0:
-                continue
+                raise ValueError(f"official_order_replay_held_close_missing:{symbol}:{day}")
             position_snapshot[symbol] = float(qty)
             close_value += float(qty) * float(px)
 
