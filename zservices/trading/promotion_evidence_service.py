@@ -24,7 +24,7 @@ from zservices.preflight.paper_trading_feedback_service import (
 )
 from zservices.preflight.raw_snapshot_coverage_audit_service import OUT_LAST_DEFAULT as RAW_SNAPSHOT_COVERAGE_LAST
 from zservices.trading.offline_eval_history_source_policy import (
-    filter_official_like_offline_eval_reports,
+    filter_formal_artifact_reports,
     summarize_offline_eval_history_sources,
 )
 from zservices.trading.promotion_evidence_readout_helpers import (
@@ -2242,7 +2242,7 @@ def generate_promotion_evidence_report(
     if not any(str(r.get("_path") or "") == str(last_rep.get("_path") or "") for r in history_reports):
         history_reports.append(last_rep)
     history_source_summary_all = summarize_offline_eval_history_sources(history_reports)
-    formal_history_reports = filter_official_like_offline_eval_reports(history_reports)
+    formal_history_reports = filter_formal_artifact_reports(history_reports)
     history_source_summary_formal = summarize_offline_eval_history_sources(formal_history_reports)
     gate_horizons = profit_gate_horizons if profit_gate_horizons is not None else [20, 60]
     evidence_sources = _summarize_weekly_evidence_sources(formal_history_reports)
@@ -2262,7 +2262,7 @@ def generate_promotion_evidence_report(
     )
     gate_inputs = _dict_or_empty(profitability_gate.get("inputs"))
     gate_inputs["source_policy"] = {
-        "official_like_only": True,
+        "formal_artifact_identities_only": True,
         "all_reports": dict(history_source_summary_all),
         "formal_reports_used": dict(history_source_summary_formal),
     }
@@ -2528,7 +2528,7 @@ def generate_promotion_evidence_report(
             },
             "weekly_evidence_sources": dict(evidence_sources),
             "offline_eval_history_source_policy": {
-                "official_like_only_for_formal_gate": True,
+                "formal_artifact_identities_only_for_formal_gate": True,
                 "all_reports": dict(history_source_summary_all),
                 "formal_reports_used": dict(history_source_summary_formal),
             },

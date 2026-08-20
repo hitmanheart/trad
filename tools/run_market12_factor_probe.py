@@ -19,6 +19,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from trad_data.data_validation_utils import sanitize_index_daily_ohlcv_frame
 from zservices.market_env.model_feature_contract import get_market_env_probe_feature_names
 
 _BJT = timezone(timedelta(hours=8))
@@ -117,6 +118,7 @@ def _load_index_daily_frame(*, index_symbol: str, as_of_date: str | None = None)
     if not path.exists():
         raise FileNotFoundError(f"index_daily_csv_missing:{path}")
     frame = pd.read_csv(path)
+    frame = sanitize_index_daily_ohlcv_frame(frame, date_column="date")
     if "date" not in frame.columns or "close" not in frame.columns:
         raise ValueError(f"index_daily_missing_required_columns:{path}")
     frame["trade_date"] = pd.to_datetime(frame["date"], errors="coerce").dt.normalize()

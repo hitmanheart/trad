@@ -58,6 +58,7 @@
   - 研究 sidecar 中断后，原 attempt 的 request、结果和计划根目录必须保留；恢复仅可复用同一冻结输入下已经完整的计划与滚动账户快照。不得因轨迹文件尚未生成而关闭请求已声明的 `use_resume`，更不得重复追加已结算的历史成交。若滚动账户快照已损坏或无法由同一账本恢复，应显式失败并以新的、可追溯 attempt 重建，不能把残缺窗口包装成公平证据。
   - `equal_seat` 滚动研究账户的卖出必须按 `seat_id + symbol` 的该席实际持仓上限执行；不得用全账户同票总持仓替代。其他席的股票和卖出回款不得转移给发出订单的席位；席位内可卖数量不足时只允许部分成交或跳过。
   - `rebuild_all_with_current_incumbents` 任何计划生成异常都必须 fail-closed：报告写为 `status=error / reason=rebuild_all_plan_generation_errors`，不得继续生成 offline eval，或成为 current fair25d、权重、训练、晋级证据。
+  - policy RAW sidecar 开始回放前必须重新核验候选 registry 指向的 manifest 为 `status=completed` 且 artifact 身份一致；普通候选要求 registry、manifest、artifact 三方严格相等，只有现有确定性迁移契约已证明等价时，才允许 registry 正式发布身份与 manifest 源 artifact 身份不同。未完成或身份不一致时只写入 blocked 结果，待同一冻结输入下重试，不生成半成品公平计划。
   - 若数值来自 training manifest 内部的 `compare_baseline_source=explicit_metadata`、`compare` 摘要或类似训练侧对照卡，只能当训练侧诊断摘要，不能直接当当前 formal-current 公平基线。
   - 当前是否可替换 incumbent，只认本轮 training run 内 challenger/incumbent 成对生成的 paired policy RAW compare；训练 manifest 的早期摘要只负责解释，不得替代最终 paired evidence。
   - 若当前问题是“现任 incumbent 自己在最近连续交易日 `25d`、`formal-current` 下表现如何”，唯一入口是 `resolve_current_research_fair25d_evidence(...)`。它从同一个指纹化 replay 根解析 replay 与 `offline_eval_reports/*.json`，并核验 `plan_root`、current selector/RL 身份、equal-seat 20 万连续账户和 25d 契约；调用方不得自行按文件名或更新时间挑报告。

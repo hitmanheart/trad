@@ -481,6 +481,35 @@ def test_market_env_daily_facts_parses_mixed_timestamp_like_index_dates() -> Non
     ]
 
 
+def test_market_env_daily_facts_filters_placeholder_before_same_day_deduplication() -> None:
+    from zservices.market_env.daily_facts_runtime import _sanitize_index_daily_ohlcv_frame
+
+    frame = pd.DataFrame(
+        [
+            {
+                "date": "2025-01-02",
+                "open": 3931.8155,
+                "high": 3934.2034,
+                "low": 3796.3389,
+                "close": 3820.3952,
+                "volume": 217898724.0,
+            },
+            {
+                "date": "2025-01-02",
+                "open": None,
+                "high": None,
+                "low": None,
+                "close": 10.5,
+                "volume": None,
+            },
+        ]
+    )
+
+    out = _sanitize_index_daily_ohlcv_frame(frame, date_column="date")
+
+    assert out["close"].tolist() == [3820.3952]
+
+
 def test_market_env_daily_facts_pandera_validation_is_readonly_warning(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,

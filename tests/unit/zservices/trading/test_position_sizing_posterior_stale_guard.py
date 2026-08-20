@@ -453,9 +453,10 @@ def test_position_sizing_posterior_adds_readonly_trader_regime_and_rebalance_evi
         payload = {
             "generated_at": f"{day}T01:00:00+00:00",
             "window_end": day,
-            "inputs": {
-                "evidence_mode": "real_weekly",
-                "trader_evidence_window_end": {
+                "inputs": {
+                    "evidence_mode": "real_weekly",
+                    "artifact_identity": "formal_official_historical",
+                    "trader_evidence_window_end": {
                     "stable": {
                         "diagnostics": {
                             "market_env": {
@@ -539,6 +540,11 @@ def test_position_sizing_posterior_ignores_research_replay_for_governed_samples(
             "inputs": {
                 "evidence_mode": "replay_weekly",
                 "plan_root": plan_root,
+                "artifact_identity": (
+                    "formal_official_historical"
+                    if plan_root == "reports/trader_plans"
+                    else "research_sandbox"
+                ),
             },
             "results": {
                 "stable__20": {
@@ -592,15 +598,15 @@ def test_position_sizing_posterior_ignores_research_replay_for_governed_samples(
     horizon_posterior = _dict_or_empty(stable_posterior.get("20"))
     edge_stats = _dict_or_empty(horizon_posterior.get("edge"))
 
-    assert source_policy.get("official_like_only_for_governed") is True
-    assert _require_int(source_policy.get("research_only_reports_total") or 0) == 2
-    source_lane_counts = _dict_or_empty(source_policy.get("source_lane_counts"))
-    assert "held_action_replay_sandbox" in source_lane_counts
+    assert source_policy.get("formal_artifact_identities_only_for_governed") is True
+    assert _require_int(source_policy.get("research_artifact_reports_total") or 0) == 2
+    identity_counts = _dict_or_empty(source_policy.get("artifact_identity_counts"))
+    assert "research_sandbox" in identity_counts
     assert _require_int(edge_stats.get("n") or 0) == 2
     assert _require_float(edge_stats.get("mean_shrunk") or 0) > 0.0
 
 
-def test_position_sizing_posterior_merges_formal_like_samples_by_result_key_without_thinning(
+def test_position_sizing_posterior_merges_formal_samples_by_result_key_without_thinning(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -637,6 +643,7 @@ def test_position_sizing_posterior_merges_formal_like_samples_by_result_key_with
             "window_end": day,
             "inputs": {
                 "evidence_mode": "replay_weekly",
+                "artifact_identity": "formal_reset_archive_historical",
                 "plan_root": "runtime_data/reset_archives/trading_reset_demo/reports__trader_plans",
             },
             "results": {"stable__20": _entry("stable", 20, stable_edge)},
@@ -646,6 +653,7 @@ def test_position_sizing_posterior_merges_formal_like_samples_by_result_key_with
             "window_end": day,
             "inputs": {
                 "evidence_mode": "replay_weekly",
+                "artifact_identity": "formal_reset_archive_historical",
                 "plan_root": "runtime_data/reset_archives/trading_reset_demo/reports__trader_plans",
             },
             "results": {"default__20": _entry("default", 20, default_edge)},
@@ -719,13 +727,21 @@ def test_position_sizing_posterior_prefers_valid_result_over_newer_empty_result(
     thick = {
         "generated_at": f"{recent_day}T01:00:00+00:00",
         "window_end": recent_day,
-        "inputs": {"evidence_mode": "replay_weekly", "plan_root": "reports/trader_plans"},
+        "inputs": {
+            "evidence_mode": "replay_weekly",
+            "artifact_identity": "formal_official_historical",
+            "plan_root": "reports/trader_plans",
+        },
         "results": {"stable__20": _entry("stable", 20, 0.03)},
     }
     thin = {
         "generated_at": f"{recent_day}T02:00:00+00:00",
         "window_end": recent_day,
-        "inputs": {"evidence_mode": "replay_weekly", "plan_root": "reports/trader_plans"},
+        "inputs": {
+            "evidence_mode": "replay_weekly",
+            "artifact_identity": "formal_official_historical",
+            "plan_root": "reports/trader_plans",
+        },
         "results": {
             "stable__20": {
                 "trader_type": "stable",
@@ -792,7 +808,11 @@ def test_position_sizing_posterior_ready_when_any_mature_horizon_ready(
         payload = {
             "generated_at": f"{day}T01:00:00+00:00",
             "window_end": day,
-            "inputs": {"evidence_mode": "replay_weekly", "plan_root": "reports/trader_plans"},
+            "inputs": {
+                "evidence_mode": "replay_weekly",
+                "artifact_identity": "formal_official_historical",
+                "plan_root": "reports/trader_plans",
+            },
             "results": {"stable__20": _entry("stable", 20, 0.03)},
         }
         (hist / f"{day}_stable_trading_plan_offline_eval.json").write_text(

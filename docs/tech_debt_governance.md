@@ -2714,16 +2714,16 @@
 ### `offline_eval_history_source_policy.py` offline eval 历史来源策略 helper 类型边界专项（2026-07-07，北京时间）
 
 - 我们想做什么
-  - 在不改变 official/test/replay/reset archive 历史来源分类规则、formal_like 过滤语义或下游 promotion/posterior 消费字段的前提下，收窄 offline eval history source policy 的只读 JSON-like 边界。
+  - offline eval history source policy 已收口为生成物内 `artifact_identity` 的唯一用途/生命周期身份；正式消费者不再读取旧用途字段。
 - 治理内容
-  - 新增 `JsonDict` 与 `_json_dict()`，将 `get_offline_eval_plan_root()`、`classify_offline_eval_history_source()`、`summarize_offline_eval_history_sources()`、`filter_official_like_offline_eval_reports()` 的输入从可变 `dict[str, Any]` 收窄为只读 `Mapping[str, object]` / `Sequence[Mapping[str, object]]`。
-  - 将输出 summary、classification、ignored samples、official-like 过滤结果收敛为 `dict[str, object]` / `list[dict[str, object]]`，保留 `plan_root`、`source_lane`、`formal_like`、`reason`、counts 和 policy 字段。
+  - 新增 `JsonDict` 与 `_json_dict()`，将 `get_offline_eval_plan_root()`、`resolve_offline_eval_artifact_identity()`、`summarize_offline_eval_history_sources()`、`filter_formal_artifact_reports()` 的输入收窄为只读 `Mapping[str, object]` / `Sequence[Mapping[str, object]]`。
+  - summary 只输出 `artifact_identity_counts`、formal/research artifact 计数、reason 和 policy；缺少显式身份的旧生成物统一降为 `unknown_unclassified`，不再进入正式消费者。
 - 验证结果
   - Docker/app：`ruff check --isolated zservices/trading/offline_eval_history_source_policy.py` passed。
   - Docker/app：`mypy zservices/trading/offline_eval_history_source_policy.py` passed。
   - Docker/app：`pytest -q tests/unit/zservices/test_promotion_evidence_service.py tests/unit/zservices/trading/test_position_sizing_posterior_stale_guard.py tests/tools/test_quality_governance_gate.py --no-cov` passed，53 passed。
 - 影响面确认
-  - 不改变 promotion evidence 对 official-like 历史报告的过滤，不改变 position sizing posterior 的 source policy 标记，不改变 RL Step D 诊断脚本的报告来源摘要。
+  - promotion evidence、position sizing posterior 与 Score->Return calibration 统一只接受显式 formal artifact identity；不改变 RL Step D 诊断脚本的报告来源摘要。
   - 本批不触发真实下载、正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
 - 当前效果
   - `offline_eval_history_source_policy.py` 显式 `dict[str, Any]` / `Any` 粗略计数：6 -> 0。

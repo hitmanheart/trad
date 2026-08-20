@@ -81,6 +81,7 @@ def _write_offline_eval_history_stub(
     window_end: str,
     plan_root: str | None = None,
     evidence_mode: str = "real_weekly",
+    artifact_identity: str | None = "formal_official_historical",
 ) -> None:
     hist_dir.mkdir(parents=True, exist_ok=True)
     p = hist_dir / f"{window_end}_demo_trading_plan_offline_eval.json"
@@ -90,6 +91,11 @@ def _write_offline_eval_history_stub(
                 "window_end": str(window_end),
                 "inputs": {
                     "evidence_mode": str(evidence_mode),
+                    **(
+                        {"artifact_identity": str(artifact_identity)}
+                        if artifact_identity is not None
+                        else {}
+                    ),
                     **({"plan_root": str(plan_root)} if plan_root else {}),
                 },
                 "results": {},
@@ -335,8 +341,9 @@ def test_score_return_calibration_uses_governed_history_plan_root_only(
         window_end="2026-02-01",
         plan_root=str(reset_root),
         evidence_mode="replay_weekly",
+        artifact_identity="formal_reset_archive_historical",
     )
-    # Fallback exists but is empty; governed history root has the actual official-like plan.
+    # Fallback exists but is empty; governed history root has the actual formal plan.
     (fallback_root / "2026-02-01").mkdir(parents=True, exist_ok=True)
     (fallback_root / "2026-02-01" / "trading_plan_final.json").write_text(
         json.dumps({"signals": []}),
@@ -380,7 +387,7 @@ def test_score_return_calibration_uses_governed_history_plan_root_only(
     assert "input_fallback" not in counts
 
 
-def test_score_return_calibration_accepts_final_only_for_official_like_root(
+def test_score_return_calibration_accepts_final_only_for_formal_identity(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -428,9 +435,11 @@ def test_score_return_calibration_accepts_final_only_for_official_like_root(
     assert int(diag.get("n_samples_total") or 0) == 2
 
 
-def test_score_return_calibration_rejects_research_history_plan_root_for_governed(
+@pytest.mark.parametrize("artifact_identity", ["research_sandbox", None])
+def test_score_return_calibration_rejects_non_formal_history_for_governed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    artifact_identity: str | None,
 ) -> None:
     from zservices.trading import score_return_calibration_service as m
 
@@ -445,6 +454,7 @@ def test_score_return_calibration_rejects_research_history_plan_root_for_governe
         window_end="2026-02-01",
         plan_root=str(research_root),
         evidence_mode="replay_weekly",
+        artifact_identity=artifact_identity,
     )
     _write_default_plan(research_root, window_end="2026-02-01")
 

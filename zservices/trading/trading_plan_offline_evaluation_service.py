@@ -24,6 +24,7 @@ from share.contracts.evaluation_contracts import (
 )
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
+from trad_data.data_validation_utils import sanitize_index_daily_ohlcv_frame
 from zinfra.logging import get_logger
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.named_seat_order_execution import (
@@ -1646,6 +1647,7 @@ def _compute_index_baseline_metrics(
         if not index_daily_csv.exists():
             return None
         df = pd.read_csv(index_daily_csv)
+        df = sanitize_index_daily_ohlcv_frame(df, date_column="date")
         if df.empty or "date" not in df.columns or "close" not in df.columns:
             return None
         dd = pd.to_datetime(df["date"], errors="coerce").dt.date

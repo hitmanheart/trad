@@ -1,7 +1,7 @@
 """
 文件路径：zservices/trading/offline_eval_history_source_policy.py
 文件名：offline_eval_history_source_policy.py
-文件职责：在离线评估加载边界统一判断产物身份；旧 source_lane/formal_like 仅作兼容适配输出。
+文件职责：在离线评估加载边界统一判断产物用途/生命周期身份。
 """
 
 from __future__ import annotations
@@ -13,24 +13,21 @@ from share.utils.json_mapping import as_json_dict as _json_dict
 JsonDict = dict[str, object]
 
 _OFFICIAL_RUNTIME_CHANNEL = "official"
-
-
-def _report_inputs(report: Mapping[str, object]) -> JsonDict:
-    inputs = _json_dict(report.get("inputs"))
-    if inputs:
-        return inputs
-    # Older reports sometimes flattened request metadata at the root.  This is
-    # read-only compatibility; new writers must keep the explicit inputs block.
-    return {
-        key: report.get(key)
-        for key in (
-            "alignment_mode",
-            "evidence_mode",
-            "evaluation_target_source",
-            "runtime_channel",
-        )
-        if key in report
+_ARTIFACT_IDENTITIES = frozenset(
+    {
+        "formal_official_historical",
+        "formal_reset_archive_historical",
+        "research_policy_raw_protected",
+        "research_formal_current_protected",
+        "research_scoped",
+        "research_sandbox",
+        "test_sandbox",
+        "unknown_unclassified",
     }
+)
+FORMAL_ARTIFACT_IDENTITIES = frozenset(
+    identity for identity in _ARTIFACT_IDENTITIES if identity.startswith("formal_")
+)
 
 
 def _input_text(inputs: Mapping[str, object], key: str) -> str:
@@ -39,82 +36,64 @@ def _input_text(inputs: Mapping[str, object], key: str) -> str:
 
 def resolve_offline_eval_artifact_identity(report: Mapping[str, object]) -> JsonDict:
     """Resolve one purpose/lifecycle identity before governance reads a report."""
-    inputs = _report_inputs(report)
-    plan_root = get_offline_eval_plan_root(report)
+    inputs = _json_dict(report.get("inputs"))
+    explicit_identity = _input_text(inputs, "artifact_identity")
+    if explicit_identity:
+        if explicit_identity in _ARTIFACT_IDENTITIES:
+            return {
+                "artifact_identity": explicit_identity,
+                "reason": "explicit_artifact_identity",
+                "identity_source": "artifact_identity",
+            }
+        return {
+            "artifact_identity": "unknown_unclassified",
+            "reason": "invalid_artifact_identity",
+            "identity_source": "artifact_identity",
+        }
+
+    return {
+        "artifact_identity": "unknown_unclassified",
+        "reason": "missing_artifact_identity",
+        "identity_source": "artifact_identity",
+    }
+
+
+def _identity_for_new_report(inputs: Mapping[str, object]) -> str:
+    plan_root = _norm_path(inputs.get("plan_root"))
     lower_root = plan_root.lower()
     target_source = _input_text(inputs, "evaluation_target_source")
     runtime_channel = _input_text(inputs, "runtime_channel")
     alignment_mode = _input_text(inputs, "alignment_mode")
 
-    # Explicit replay identity wins over a reused physical plan root.
     if target_source == "policy_raw_seat_local":
-        return {
-            "artifact_identity": "research_policy_raw_protected",
-            "reason": "explicit_policy_raw_target",
-            "identity_source": "explicit_evaluation_target_source",
-        }
+        return "research_policy_raw_protected"
 
     if runtime_channel and runtime_channel != _OFFICIAL_RUNTIME_CHANNEL:
-        return {
-            "artifact_identity": (
-                "research_formal_current_protected"
-                if target_source == "formal_current" and alignment_mode == "formal-current"
-                else "research_scoped"
-            ),
-            "reason": "explicit_non_official_runtime_channel",
-            "identity_source": "explicit_runtime_channel",
-        }
+        return (
+            "research_formal_current_protected"
+            if target_source == "formal_current" and alignment_mode == "formal-current"
+            else "research_scoped"
+        )
 
     if "runtime_data/held_action_replay_sandboxes/" in lower_root:
-        return {
-            "artifact_identity": "research_sandbox",
-            "reason": "research_replay_sandbox",
-            "identity_source": "plan_root",
-        }
+        return "research_sandbox"
 
     if "runtime_data/test/" in lower_root:
-        return {
-            "artifact_identity": "test_sandbox",
-            "reason": "test_or_smoke_sandbox",
-            "identity_source": "plan_root",
-        }
+        return "test_sandbox"
 
     if "runtime_data/production_aligned_replay_generated_plans__" in lower_root:
-        return {
-            "artifact_identity": "research_scoped",
-            "reason": "isolated_replay_generated_plan_root",
-            "identity_source": "plan_root",
-        }
+        return "research_scoped"
 
     if lower_root in {"reports/trader_plans", "/app/reports/trader_plans"}:
-        return {
-            "artifact_identity": "formal_official_historical",
-            "reason": "official_trader_plans",
-            "identity_source": "plan_root",
-        }
+        return "formal_official_historical"
 
     if "runtime_data/reset_archives/" in lower_root and (
         lower_root.endswith("/reports__trader_plans")
         or "/reports__trader_plans/" in lower_root
     ):
-        return {
-            "artifact_identity": "formal_reset_archive_historical",
-            "reason": "reset_archive_official_trader_plans",
-            "identity_source": "plan_root",
-        }
+        return "formal_reset_archive_historical"
 
-    if not plan_root:
-        return {
-            "artifact_identity": "legacy_compat_unknown",
-            "reason": "missing_explicit_artifact_identity",
-            "identity_source": "compatibility_adapter",
-        }
-
-    return {
-        "artifact_identity": "unknown_unclassified",
-        "reason": "unrecognized_plan_root",
-        "identity_source": "plan_root",
-    }
+    return "unknown_unclassified"
 
 
 def stamp_offline_eval_artifact_identity(
@@ -130,9 +109,8 @@ def stamp_offline_eval_artifact_identity(
     inputs["evaluation_target_source"] = str(evaluation_target_source or "").strip().lower()
     inputs["runtime_channel"] = str(runtime_channel or "").strip().lower()
     inputs["alignment_mode"] = str(alignment_mode or "").strip().lower()
+    inputs["artifact_identity"] = _identity_for_new_report(inputs)
     payload["inputs"] = inputs
-    identity = resolve_offline_eval_artifact_identity(payload)
-    inputs["artifact_identity"] = str(identity.get("artifact_identity") or "unknown_unclassified")
     return payload
 
 
@@ -149,78 +127,46 @@ def get_offline_eval_plan_root(report: Mapping[str, object]) -> str:
     return _norm_path(inputs.get("plan_root"))
 
 
-def classify_offline_eval_history_source(report: Mapping[str, object]) -> JsonDict:
-    identity = resolve_offline_eval_artifact_identity(report)
-    if str(identity.get("artifact_identity") or "") == "legacy_compat_unknown":
-        # Compatibility adapter for pre-identity history only.  New writers
-        # must provide explicit metadata and are handled by the resolver above.
-        mode = _input_text(_report_inputs(report), "evidence_mode")
-        if mode in {"", "real_weekly"}:
-            identity = {
-                "artifact_identity": "legacy_official_assumed",
-                "reason": "missing_plan_root_legacy_real_weekly",
-                "identity_source": "compatibility_adapter",
-            }
-    artifact_identity = str(identity.get("artifact_identity") or "unknown_unclassified")
-    legacy_fields = {
-        "research_policy_raw_protected": ("research_fair25d_policy_raw", False),
-        "research_formal_current_protected": ("research_fair25d_formal_current", False),
-        "research_scoped": ("research_scoped", False),
-        "research_sandbox": ("held_action_replay_sandbox", False),
-        "test_sandbox": ("test_sandbox", False),
-        "formal_official_historical": ("official_live", True),
-        "formal_reset_archive_historical": ("reset_archive", True),
-        "legacy_compat_unknown": ("legacy_compat_unknown", False),
-        "legacy_official_assumed": ("legacy_official_assumed", True),
-        "unknown_unclassified": ("unknown", False),
-    }
-    source_lane, formal_like = legacy_fields.get(artifact_identity, ("unknown", False))
-    return {
-        "plan_root": get_offline_eval_plan_root(report),
-        **identity,
-        "source_lane": source_lane,
-        "formal_like": formal_like,
-    }
+def is_formal_artifact_identity(value: object) -> bool:
+    return str(value or "").strip().lower() in FORMAL_ARTIFACT_IDENTITIES
 
 
 def summarize_offline_eval_history_sources(reports: Sequence[Mapping[str, object]]) -> JsonDict:
     counts: dict[str, int] = {}
     ignored_samples: list[JsonDict] = []
-    formal_like_total = 0
-    research_only_total = 0
+    formal_total = 0
+    research_total = 0
     for rep in reports or []:
         if not isinstance(rep, dict):
             continue
-        cls = classify_offline_eval_history_source(rep)
-        lane = str(cls.get("source_lane") or "unknown")
-        counts[lane] = int(counts.get(lane, 0)) + 1
-        if bool(cls.get("formal_like")):
-            formal_like_total += 1
+        identity = resolve_offline_eval_artifact_identity(rep)
+        artifact_identity = str(identity.get("artifact_identity") or "unknown_unclassified")
+        counts[artifact_identity] = int(counts.get(artifact_identity, 0)) + 1
+        if is_formal_artifact_identity(artifact_identity):
+            formal_total += 1
         else:
-            research_only_total += 1
+            research_total += 1
             if len(ignored_samples) < 8:
                 ignored_samples.append(
                     {
                         "window_end": str(rep.get("window_end") or ""),
                         "path": str(rep.get("_path") or ""),
-                        "plan_root": str(cls.get("plan_root") or ""),
-                        "artifact_identity": str(cls.get("artifact_identity") or ""),
-                        "source_lane": lane,
-                        "reason": str(cls.get("reason") or ""),
+                        "artifact_identity": artifact_identity,
+                        "reason": str(identity.get("reason") or ""),
                     }
                 )
 
     return {
         "facts_only": True,
-        "formal_like_reports_total": int(formal_like_total),
-        "research_only_reports_total": int(research_only_total),
-        "source_lane_counts": dict(sorted(counts.items())),
+        "formal_artifact_reports_total": int(formal_total),
+        "research_artifact_reports_total": int(research_total),
+        "artifact_identity_counts": dict(sorted(counts.items())),
         "research_only_ignored_samples": list(ignored_samples),
-        "policy": "formal latest gates consume official_like only; research sandboxes stay diagnostics-only",
+        "policy": "formal consumers allow only canonical formal artifact identities; other artifacts stay diagnostics-only",
     }
 
 
-def filter_official_like_offline_eval_reports(
+def filter_formal_artifact_reports(
     reports: Sequence[Mapping[str, object]],
 ) -> list[JsonDict]:
     out: list[JsonDict] = []
@@ -228,15 +174,17 @@ def filter_official_like_offline_eval_reports(
         row = _json_dict(rep)
         if not row:
             continue
-        if bool(classify_offline_eval_history_source(row).get("formal_like")):
+        identity = resolve_offline_eval_artifact_identity(row)
+        if is_formal_artifact_identity(identity.get("artifact_identity")):
             out.append(row)
     return out
 
 
 __all__ = [
-    "classify_offline_eval_history_source",
-    "filter_official_like_offline_eval_reports",
+    "FORMAL_ARTIFACT_IDENTITIES",
+    "filter_formal_artifact_reports",
     "get_offline_eval_plan_root",
+    "is_formal_artifact_identity",
     "resolve_offline_eval_artifact_identity",
     "stamp_offline_eval_artifact_identity",
     "summarize_offline_eval_history_sources",

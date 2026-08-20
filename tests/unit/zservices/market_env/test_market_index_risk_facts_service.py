@@ -104,6 +104,28 @@ def test_load_index_daily_rows_reuses_cache_without_reopening_file(
     assert diag_first == diag_second
 
 
+def test_load_index_daily_rows_filters_bad_duplicate_before_date_deduplication(tmp_path: Path) -> None:
+    root = tmp_path / "index" / "daily"
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "000300.SH_daily.csv").write_text(
+        "\n".join(
+            [
+                "symbol,date,close,open,high,low,volume,amount",
+                "000300.SH,2025-01-02,3820.3952,3931.8155,3934.2034,3796.3389,217898724,3000",
+                "000300.SH,2025-01-02,3900.0,,3901.0,3899.0,,3000",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    _clear_market_index_risk_facts_caches()
+
+    rows, diag = _load_index_daily_rows("000300.SH", index_daily_dir=root)
+
+    assert rows == [{"date": "2025-01-02", "close": 3820.3952, "amount": 3000.0}]
+    assert diag["invalid_rows"] == 1
+    assert diag["duplicate_date_rows"] == 0
+
+
 def test_load_index_minute_30m_rows_cache_invalidates_after_file_change(tmp_path: Path) -> None:
     root = tmp_path / "index" / "minute_30m"
     _clear_market_index_risk_facts_caches()

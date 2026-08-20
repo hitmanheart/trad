@@ -138,7 +138,7 @@
     - 默认不伪造缺件；
     - `alignment_mode` 当前不要依赖隐含默认值理解业务语义：
       - service `ProductionAlignedReplayRequest` 默认 `alignment_mode=historical-baseline`；普通历史证据回放可直接读取历史真实计划证据
-      - CLI `tools/run_production_aligned_replay.py` 默认已显式收口到 `formal-current`
+      - CLI `tools/run_production_aligned_replay.py` 默认已显式收口到 `formal-current`。当使用 `rebuild_all_with_current_incumbents` 时，`snapshot_root` 必须指向用当前 selector 在目标日期逐日重放得到的隔离快照根；运行前会核验每个交易日、每个席位的模型路径，禁止把记录当日历史模型的 canonical `runtime_data/stock_selection_history` 直接当作 current-selector 输入。
     - 当前执行纪律：
       - 普通历史证据回放，显式写 `alignment_mode=historical-baseline`
       - 任何要表达“按当前正式主链公平 compare / confirm”的回放，显式写 `alignment_mode=formal-current`

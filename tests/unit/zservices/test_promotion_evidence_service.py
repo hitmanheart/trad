@@ -96,6 +96,14 @@ def _mk_offline_eval_report(
             out["inputs"]["evidence_mode"] = str(evidence_mode)
         if plan_root is not None:
             out["inputs"]["plan_root"] = str(plan_root)
+        if plan_root == "reports/trader_plans" or (plan_root is None and evidence_mode != "backfill"):
+            out["inputs"]["artifact_identity"] = "formal_official_historical"
+        elif plan_root and "held_action_replay_sandboxes" in str(plan_root):
+            out["inputs"]["artifact_identity"] = "research_sandbox"
+        elif evidence_mode == "backfill":
+            out["inputs"]["artifact_identity"] = "research_scoped"
+    elif evidence_mode is None and plan_root is None:
+        out["inputs"] = {"artifact_identity": "formal_official_historical"}
     for h in (20, 60):
         out["results"][f"stable__{h}"] = _row()
         out["results"][f"trend__{h}"] = _row()
@@ -156,11 +164,11 @@ def test_promotion_evidence_ignores_research_replay_for_formal_profitability_gat
     all_summary = _dict_get(source_policy, "all_reports")
 
     assert gate.get("status") == "pass"
-    assert _int_or_zero(formal_summary.get("formal_like_reports_total")) >= 4
-    assert _int_or_zero(all_summary.get("research_only_reports_total")) == 4
-    assert "held_action_replay_sandbox" in _dict_get(all_summary, "source_lane_counts")
+    assert _int_or_zero(formal_summary.get("formal_artifact_reports_total")) >= 4
+    assert _int_or_zero(all_summary.get("research_artifact_reports_total")) == 4
+    assert "research_sandbox" in _dict_get(all_summary, "artifact_identity_counts")
     assert _dict_get(_dict_get(out, "inputs"), "offline_eval_history_source_policy").get(
-        "official_like_only_for_formal_gate"
+        "formal_artifact_identities_only_for_formal_gate"
     ) is True
 
 
@@ -961,6 +969,7 @@ def test_promotion_evidence_emits_explorer_held_add_gate_defer_until_risk_baseli
             "generated_at": "2026-01-11T00:00:00+00:00",
             "window_end": "2026-01-10",
             "inputs": {
+                "artifact_identity": "formal_official_historical",
                 "trader_evidence_window_end": {
                     "explorer": {"plan_summary": {"status": "success", "order_count": 3}}
                 }
@@ -1022,6 +1031,7 @@ def test_promotion_evidence_emits_explorer_held_add_gate_defer_when_compare_inco
             "generated_at": "2026-01-11T00:00:00+00:00",
             "window_end": "2026-01-10",
             "inputs": {
+                "artifact_identity": "formal_official_historical",
                 "trader_evidence_window_end": {
                     "explorer": {"plan_summary": {"status": "success", "order_count": 4}}
                 }
@@ -1090,6 +1100,7 @@ def test_promotion_evidence_emits_explorer_held_add_gate_pass_when_compare_ready
             "generated_at": "2026-01-11T00:00:00+00:00",
             "window_end": "2026-01-10",
             "inputs": {
+                "artifact_identity": "formal_official_historical",
                 "trader_evidence_window_end": {
                     "explorer": {"plan_summary": {"status": "success", "order_count": 4}}
                 }
@@ -1159,6 +1170,7 @@ def test_promotion_evidence_emits_opportunistic_held_add_gate_defer_when_project
             "generated_at": "2026-01-11T00:00:00+00:00",
             "window_end": "2026-01-10",
             "inputs": {
+                "artifact_identity": "formal_official_historical",
                 "trader_evidence_window_end": {
                     "opportunistic": {"plan_summary": {"status": "success", "order_count": 4}}
                 }
@@ -1222,6 +1234,7 @@ def test_promotion_evidence_emits_opportunistic_held_add_gate_defer_when_project
             "generated_at": "2026-01-11T00:00:00+00:00",
             "window_end": "2026-01-10",
             "inputs": {
+                "artifact_identity": "formal_official_historical",
                 "trader_evidence_window_end": {
                     "opportunistic": {"plan_summary": {"status": "success", "order_count": 4}}
                 }
@@ -1287,6 +1300,7 @@ def test_promotion_evidence_emits_opportunistic_held_add_gate_defer_when_project
             "generated_at": "2026-01-11T00:00:00+00:00",
             "window_end": "2026-01-10",
             "inputs": {
+                "artifact_identity": "formal_official_historical",
                 "trader_evidence_window_end": {
                     "opportunistic": {"plan_summary": {"status": "success", "order_count": 4}}
                 }
@@ -1351,6 +1365,7 @@ def test_promotion_evidence_emits_opportunistic_held_add_gate_defer_when_project
             "generated_at": "2026-01-11T00:00:00+00:00",
             "window_end": "2026-01-10",
             "inputs": {
+                "artifact_identity": "formal_official_historical",
                 "trader_evidence_window_end": {
                     "opportunistic": {"plan_summary": {"status": "success", "order_count": 4}}
                 }
@@ -1421,6 +1436,7 @@ def test_promotion_evidence_emits_opportunistic_held_add_gate_pass_when_compare_
             "generated_at": "2026-01-11T00:00:00+00:00",
             "window_end": "2026-01-10",
             "inputs": {
+                "artifact_identity": "formal_official_historical",
                 "trader_evidence_window_end": {
                     "opportunistic": {"plan_summary": {"status": "success", "order_count": 4}}
                 }
@@ -1497,6 +1513,7 @@ def test_promotion_evidence_emits_trend_held_add_gate_pass_when_compare_ready(tm
             "generated_at": "2026-01-11T00:00:00+00:00",
             "window_end": "2026-01-10",
             "inputs": {
+                "artifact_identity": "formal_official_historical",
                 "trader_evidence_window_end": {
                     "trend": {"plan_summary": {"status": "success", "order_count": 4}}
                 }

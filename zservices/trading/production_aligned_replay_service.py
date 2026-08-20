@@ -1121,6 +1121,95 @@ def _build_current_incumbents_plan_alignment(
     }
 
 
+def _validate_current_selector_snapshot_root(
+    *,
+    snapshot_root: Path,
+    trading_days: Sequence[str],
+    trader_types: Sequence[str],
+    current_incumbents_snapshot: Mapping[str, object] | None,
+) -> JsonDict:
+    """Fail before replay when formal-current snapshots use another selector."""
+    incumbents = _dict_or_empty(current_incumbents_snapshot)
+    selector = _dict_value_or_empty(incumbents, "stock_selector")
+    expected_version = str(selector.get("version_id") or "").strip()
+    expected_paths = _dict_value_or_empty(selector, "model_path_by_trader")
+    requested = [str(trader) for trader in trader_types if str(trader) != "default"]
+    if not expected_paths and not expected_version:
+        return {
+            "status": "not_required",
+            "reason": "current_selector_identity_not_declared",
+            "facts_only": True,
+        }
+
+    issues: JsonRows = []
+    checked_snapshot_count = 0
+    for raw_day in trading_days:
+        day = str(raw_day)
+        snapshot_path = snapshot_path_for(
+            snapshot_root=snapshot_root,
+            as_of=date.fromisoformat(day),
+        )
+        payload = _read_json_dict(snapshot_path)
+        if not payload:
+            issues.append({
+                "as_of_date": day,
+                "issue": "selector_snapshot_missing_or_unreadable",
+                "snapshot_path": str(snapshot_path.as_posix()),
+            })
+            continue
+        checked_snapshot_count += 1
+        selection_by_trader = _dict_value_or_empty(payload, "stock_selection_by_trader")
+        for trader in requested:
+            expected_path = str(expected_paths.get(trader) or "").strip().replace("\\", "/")
+            if expected_path:
+                trader_selection = _dict_value_or_empty(selection_by_trader, trader)
+                diagnostics = _dict_value_or_empty(trader_selection, "diagnostics")
+                actual_path = str(diagnostics.get("model_path") or "").strip().replace("\\", "/")
+                if actual_path != expected_path:
+                    issues.append({
+                        "as_of_date": day,
+                        "trader_type": trader,
+                        "issue": "stock_selector_model_path_mismatch",
+                        "expected": expected_path,
+                        "actual": actual_path,
+                        "snapshot_path": str(snapshot_path.as_posix()),
+                    })
+            elif str(payload.get("stock_selector_version_id") or "").strip() != expected_version:
+                issues.append({
+                    "as_of_date": day,
+                    "trader_type": trader,
+                    "issue": "stock_selector_version_id_mismatch",
+                    "expected": expected_version,
+                    "actual": str(payload.get("stock_selector_version_id") or "").strip(),
+                    "snapshot_path": str(snapshot_path.as_posix()),
+                })
+            if len(issues) >= 12:
+                break
+        if len(issues) >= 12:
+            break
+
+    return {
+        "status": "ok" if not issues else "mismatch",
+        "reason": (
+            "current_selector_snapshot_identity_matched"
+            if not issues
+            else "current_selector_snapshot_identity_mismatch"
+        ),
+        "snapshot_root": str(snapshot_root.as_posix()),
+        "expected_snapshot_count": int(len(trading_days)),
+        "checked_snapshot_count": int(checked_snapshot_count),
+        "expected_stock_selector_version_id": expected_version,
+        "expected_stock_selector_model_path_by_trader": {
+            str(key): str(value).strip().replace("\\", "/")
+            for key, value in expected_paths.items()
+            if str(key).strip() and str(value).strip()
+        },
+        "issue_count": int(len(issues)),
+        "issue_samples": issues,
+        "facts_only": True,
+    }
+
+
 def _apply_incumbent_identity_qualification(
     *,
     qualification: Mapping[str, object],
@@ -2603,6 +2692,23 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             if incumbent_issues:
                 out["status"] = "error"
                 out["reason"] = "current_incumbents_invalid"
+                _write_report_artifacts(report=out, request=request)
+                return out
+
+        if (
+            replay_mode == "rebuild_all_with_current_incumbents"
+            and alignment_mode == "formal-current"
+        ):
+            selector_snapshot_identity = _validate_current_selector_snapshot_root(
+                snapshot_root=snapshot_root,
+                trading_days=trading_days,
+                trader_types=trader_types,
+                current_incumbents_snapshot=current_incumbents_snapshot,
+            )
+            results_payload["current_selector_snapshot_identity"] = selector_snapshot_identity
+            if str(selector_snapshot_identity.get("status") or "") == "mismatch":
+                out["status"] = "error"
+                out["reason"] = "formal_current_selector_snapshot_identity_mismatch"
                 _write_report_artifacts(report=out, request=request)
                 return out
 

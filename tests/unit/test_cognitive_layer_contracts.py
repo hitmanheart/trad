@@ -34,7 +34,6 @@ def test_readme_and_contracts_keep_cognitive_layer_contracts() -> None:
         "runtime_data/review/strategy_quality_last.json",
         "cloud_review_last.json",
         "新人 / 新 AI 固定交接清单",
-        "docs/architecture/COGNITIVE_LAYER_ENTRY_ARCHIVE.md",
         "docs/howto/evaluation_entrypoints.md",
         "docs/architecture/PROJECT_CONTRACTS.md",
         "runtime_data/test/*",

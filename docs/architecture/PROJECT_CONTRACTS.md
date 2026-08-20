@@ -152,12 +152,12 @@
   - 本文件回答"规则是什么"；`RL_MAINLINE_GUIDE.md` 回答"RL 主线和职责迁移当前怎么读"；runtime 读板回答"今天跑到哪、数字是多少"。不得把一次运行结果写成长久规则，也不得把长期规则降级成一次运行意见。
 - 正式/研究边界
   - 历史数据可以替代自然时间等待，但不能替代正式发布边界。
-  - 若用于正式资金行为、仓位 enforce、Team Gate apply、H3 held override 或 RL 主线 serving/reward/observation 变更，必须区分 `official_like / governed_safe / research_only`。
+  - 若用于正式资金行为、仓位 enforce、Team Gate apply、H3 held override 或 RL 主线 serving/reward/observation 变更，必须区分显式 formal artifact identity、governed-safe evidence 与 research-only evidence。
   - research-only 样本不得覆盖正式 latest/history/manifest，不得写官方账本，不得绕过 `promotion_evidence / profit_path_diagnostics / ready_for_governed_enforce`。
   - 历史证据只能回答"能力是否有证据、是否可继续研发、是否可以进入候选评审"；是否真钱接线仍看对应发布级门禁。
 - posterior / Bayes-Kelly 补样本附加纪律
   - `position_sizing_posterior` 当前只作为显式研究/人工复核证据，不是 fair25d Team Gate 默认权重链前置。其 governed 窗口轴仍按 `window_end` 去重，但同一窗口内必须按 `trader__horizon` 选择正式样本；同一窗口新增 replay history 不得挤掉既有 reset archive 或 official 厚样本。若人工显式研究继续使用 v1 `candidate.total_return - equal_weight.total_return` edge，必须先显式生成 equal_weight 诊断产物；补样本前必须 dry-run 或 `write=False` 核对：目标 trader/horizon 是否真的能提取 edge、会不会降低现有 `n`、会不会改变 `ready_for_governed_enforce` 的原因。
-  - 若 `reports/trader_plans` 或 reset archive 重算只能生成更薄样本，或只能补 `stable__5` 但不能补 `default__5/20/60`，不得恢复或写入旧全局 offline-eval history；只能在本次显式隔离研究根中记录“历史 official-like 数据不足”。
+  - 若 `reports/trader_plans` 或 reset archive 重算只能生成更薄样本，或只能补 `stable__5` 但不能补 `default__5/20/60`，不得恢复或写入旧全局 offline-eval history；只能在本次显式隔离研究根中记录“历史 formal 数据不足”。
   - 人话：补 posterior 证据不是"多跑几条 history"就一定更好；如果新样本把旧的厚证据顶掉，反而会让仓位可信度更不成熟，增加真钱仓位误放大的风险。
 - Score->Return calibration / Bayes-Kelly plan_root 纪律
   - `score_return_calibration` 只接受调用方显式传入的隔离 offline-eval history 根；每个 `window_end` 的样本仍须绑定 `reports/trader_plans` 或 `runtime_data/reset_archives/**/reports__trader_plans` 等可证明来源，禁止回读旧全局根。
@@ -2381,7 +2381,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
       - 口径：`horizons_days` 默认跟随 fair25d（25 个交易日）；5/20/60 等旧窗口只保留为显式研究参数。`label_definition` 为扣费后净收益口径；是否应用 TradingPolicy 必须写清。
       - 成本假设：`cost_assumptions`（commission/slippage proxy 的数值与来源）
       - 输入指针：`inputs.offline_eval_history_dir`（+ 可选 input_files 摘要/哈希），只能指向调用方显式绑定的隔离 history reader，禁止旧全局 current/fallback，禁止 lookahead
-       - `inputs.plan_root_resolution_policy.mode=governed_safe_history_plan_root_only`：Score->Return governed 样本只能读取 offline-eval history 中绑定的 official-like 计划根（`reports/trader_plans` 或 `runtime_data/reset_archives/**/reports__trader_plans`）；显式输入 `plan_root` 只作为运行参数留痕，不得在缺 history 绑定时回退读取。离线评估加载边界先由 `resolve_offline_eval_artifact_identity` 读取 `evaluation_target_source / runtime_channel / alignment_mode`，再读取 `plan_root`；研究 fair25d 即使复用正式计划根也保持 research 身份，新的无身份产物按 `legacy_compat_unknown` 降级。旧 `classify_offline_eval_history_source` 仅在历史适配层保留 `legacy_official_assumed`，不得成为新 writer 或新 resolver 的默认路径。人话：缺正式计划根证据就报缺样本，不能拿调用方随手传入的沙盒目录凑真钱级校准。
+       - `inputs.plan_root_resolution_policy.mode=governed_safe_history_plan_root_only`：Score->Return governed 样本只能读取由 `inputs.artifact_identity` 明确标记为 formal 的 offline-eval history；缺身份、非法身份或 research identity 一律降级，旧报告不再按路径适配。研究 fair25d 即使复用正式计划根也保持 research 身份。正式消费者不再读取旧用途字段，避免路径、实验 scope 和正式用途同时进入运行时判断。人话：缺正式身份就报缺样本，不能拿调用方随手传入的沙盒目录凑真钱级校准。
       - 过期/样本不足策略：`stale_policy`（例如 max_age_days/min_samples）；必须 fail-closed（输出 `insufficient_calibration_data` 并要求消费者走降级路径）
         - `min_total_samples` 只控制 `ready_for_governed_enforce`（生产/真钱级接管）；`paper_min_total_samples` 只控制 `ready_for_paper_enforce`（研发/纸面对照）。禁止为了让 paper 对照先跑起来而降低 governed 门槛。
       - 结果字段族：`results` 按 `trader_type × horizon × bucket` 输出 `expected_net_return_* / uncertainty / n_samples`
@@ -2402,7 +2402,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
         - governed：只使用 governed-safe 子集（`real_weekly` + `replay_weekly`）计算，才允许驱动生产 enforce
         - paper：允许包含 backfill，用于研发对照/阈值校准
       - 正式来源隔离（2026-04-21 起强约束）：
-        - `governed` 虽允许 `replay_weekly`，但只能消费 `official_like` 计划根：`reports/trader_plans` 与 `runtime_data/reset_archives/**/reports__trader_plans`。
+        - `governed` 虽允许 `replay_weekly`，但只能消费显式标记为 `formal_official_historical` 或 `formal_reset_archive_historical` 的报告；其 plan_root 分别只能指向 `reports/trader_plans` 与 `runtime_data/reset_archives/**/reports__trader_plans`。
         - `runtime_data/held_action_replay_sandboxes/**`、`runtime_data/test/**` 等研究 / smoke / 沙盒 plan root 只能进入诊断与研究附录，不得进入正式 latest 的 governed readiness、posterior 样本或 promotion gate。
         - 人话：可以用沙盒 replay 证明"链路能补样本"，但不能把沙盒计划的收益当成正式主链赚钱证据。
       - 过期/样本不足策略：`max_age_days` + `min_windows_per_trader`；必须 fail-closed（ready=false），并要求消费者走降级路径（例如回落到 `kelly_cap_only`）

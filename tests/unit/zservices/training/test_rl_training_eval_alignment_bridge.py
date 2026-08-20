@@ -34,6 +34,7 @@ from zservices.training.rl_training_runtime_eval_flow_helpers import (
     _execute_policy_raw_compare_sidecar,
     _resolve_formal_reference_trading_days,
     _validate_formal_reference_paired_input_digests,
+    _validate_policy_raw_candidate_manifest_ready,
 )
 from zservices.training.rl_training_runtime_metadata import (
     _apply_completed_manifest_metadata,
@@ -318,6 +319,148 @@ def test_execute_policy_raw_compare_sidecar_uses_raw_return_and_policy_named_res
     persisted = json.loads(result_path.read_text(encoding="utf-8"))
     assert persisted["record_type"] == "research_only_policy_raw_compare_result"
     assert not (tmp_path / "formal_reference_eval_result.json").exists()
+
+
+def test_policy_raw_sidecar_rechecks_candidate_manifest_lifecycle_identity(tmp_path: Path) -> None:
+    run_dir = tmp_path / "training_runs" / "candidate"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = run_dir / "manifest.json"
+    manifest_path.write_text(json.dumps({"status": "running"}), encoding="utf-8")
+    registry_path = tmp_path / "trader_rl_serving_registry_override.json"
+    registry_path.write_text(
+        json.dumps(
+            {
+                "incumbents": {
+                    "trend": {
+                        "artifact_id": "candidate-artifact",
+                        "manifest_path": str(manifest_path),
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    request = {"trader_rl_serving_registry_override_path": str(registry_path)}
+
+    blocked = _validate_policy_raw_candidate_manifest_ready(
+        request_payload=request,
+        trader_type="trend",
+        artifact_id="candidate-artifact",
+    )
+    assert blocked["status"] == "blocked"
+    assert blocked["reason"] == "policy_raw_candidate_manifest_not_completed:trend:running"
+
+    manifest_path.write_text(json.dumps({"status": "completed"}), encoding="utf-8")
+    missing_identity = _validate_policy_raw_candidate_manifest_ready(
+        request_payload=request,
+        trader_type="trend",
+        artifact_id="candidate-artifact",
+    )
+    assert missing_identity["status"] == "blocked"
+    assert missing_identity["reason"] == "policy_raw_candidate_manifest_artifact_identity_missing"
+
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "status": "completed",
+                "stages": {"artifact": {"artifact_id": "candidate-artifact"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    ready = _validate_policy_raw_candidate_manifest_ready(
+        request_payload=request,
+        trader_type="trend",
+        artifact_id="candidate-artifact",
+    )
+    assert ready["status"] == "ready"
+    assert ready["reason"] == "candidate_manifest_completed_and_identity_matched"
+
+
+def test_policy_raw_sidecar_accepts_only_verified_migration_identity(tmp_path: Path) -> None:
+    run_dir = tmp_path / "training_runs" / "stable_migration"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = run_dir / "manifest.json"
+    source_artifact_id = "trader_rl_stable_source"
+    published_artifact_id = "trader_rl_stable_source__v11dm_fullslot_v1"
+    target_signature = {
+        "trader_type": "stable",
+        "observation_schema_version": "d1_observation_v11_global_market_env_candidate",
+        "observation_feature_count": 485,
+    }
+    registry_path = tmp_path / "trader_rl_serving_registry_override.json"
+    registry_path.write_text(
+        json.dumps(
+            {
+                "incumbents": {
+                    "stable": {
+                        "artifact_id": published_artifact_id,
+                        "manifest_path": str(manifest_path),
+                        "signature": target_signature,
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    manifest = {
+        "status": "completed",
+        "stages": {"artifact": {"artifact_id": source_artifact_id}},
+        "metadata": {
+            "model_compatibility_signature": target_signature,
+            "deterministic_observation_migration": {
+                "status": "applied",
+                "migration_id": "v10_3_to_v11_full_slot_first_layer_fold_v1",
+                "source_artifact_id": source_artifact_id,
+                "retired_source_audit_artifact_id": source_artifact_id,
+                "target_signature": target_signature,
+                "requires_full_active_slots": True,
+                "automatic_fallback_allowed": False,
+                "equivalence": {"status": "equivalent"},
+                "reload_equivalence": {"status": "equivalent"},
+            },
+        },
+    }
+    migration = manifest["metadata"]["deterministic_observation_migration"]
+    migration["applied_at_utc"] = "2026-07-30T06:55:19Z"
+    registry_payload = json.loads(registry_path.read_text(encoding="utf-8"))
+    registry_entry = registry_payload["incumbents"]["stable"]
+    registry_entry["summary"] = {"artifact_id": published_artifact_id}
+    registry_entry["updated_at_utc"] = migration["applied_at_utc"]
+    registry_entry["deterministic_observation_migration"] = dict(migration)
+    registry_path.write_text(json.dumps(registry_payload), encoding="utf-8")
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    request = {"trader_rl_serving_registry_override_path": str(registry_path)}
+
+    ready = _validate_policy_raw_candidate_manifest_ready(
+        request_payload=request,
+        trader_type="stable",
+        artifact_id=published_artifact_id,
+    )
+    assert ready["status"] == "ready"
+    assert ready["reason"] == "candidate_manifest_completed_and_migration_identity_matched"
+
+    registry_payload["incumbents"]["stable"]["summary"]["artifact_id"] = "different-published-artifact"
+    registry_path.write_text(json.dumps(registry_payload), encoding="utf-8")
+    mismatched_target = _validate_policy_raw_candidate_manifest_ready(
+        request_payload=request,
+        trader_type="stable",
+        artifact_id=published_artifact_id,
+    )
+    assert mismatched_target["status"] == "blocked"
+    assert mismatched_target["reason"] == "policy_raw_candidate_manifest_artifact_identity_mismatch"
+
+    registry_payload["incumbents"]["stable"]["summary"]["artifact_id"] = published_artifact_id
+    registry_path.write_text(json.dumps(registry_payload), encoding="utf-8")
+    manifest["metadata"]["deterministic_observation_migration"]["automatic_fallback_allowed"] = True
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    blocked = _validate_policy_raw_candidate_manifest_ready(
+        request_payload=request,
+        trader_type="stable",
+        artifact_id=published_artifact_id,
+    )
+    assert blocked["status"] == "blocked"
+    assert blocked["reason"] == "policy_raw_candidate_manifest_artifact_identity_mismatch"
 
 
 def test_policy_raw_compare_preserves_underlying_replay_error(
@@ -1789,7 +1932,29 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
         ),
         encoding="utf-8",
     )
-    challenger_registry_path.write_text(json.dumps({"incumbents": {"trend": {}}}), encoding="utf-8")
+    challenger_manifest_path = run_dir / "manifest.json"
+    challenger_manifest_path.write_text(
+        json.dumps(
+            {
+                "status": "completed",
+                "stages": {"artifact": {"artifact_id": "challenger_artifact"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    challenger_registry_path.write_text(
+        json.dumps(
+            {
+                "incumbents": {
+                    "trend": {
+                        "artifact_id": "challenger_artifact",
+                        "manifest_path": str(challenger_manifest_path.as_posix()),
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
 
     def _write_eval(path: Path, *, total_return: float) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)

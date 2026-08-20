@@ -223,11 +223,29 @@ def test_convert_index_daily_snapshots_to_symbol_store_batch_normalizes_date_onl
 
     _write_csv(
         tmp_path / "index/daily/20260429_index_daily.csv",
-        [{"trade_date": "2026-04-29 00:00:00", "symbol": "000300.SH", "close": 1}],
+        [
+            {
+                "trade_date": "2026-04-29 00:00:00",
+                "symbol": "000300.SH",
+                "open": 1,
+                "high": 1,
+                "low": 1,
+                "close": 1,
+            }
+        ],
     )
     _write_csv(
         tmp_path / "index/daily/20260430_index_daily.csv",
-        [{"trade_date": "2026-04-30 00:00:00", "symbol": "000300.SH", "close": 2}],
+        [
+            {
+                "trade_date": "2026-04-30 00:00:00",
+                "symbol": "000300.SH",
+                "open": 2,
+                "high": 2,
+                "low": 2,
+                "close": 2,
+            }
+        ],
     )
 
     out = core.convert_date_snapshots_to_symbol_store(

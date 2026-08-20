@@ -22,6 +22,7 @@ from pathlib import Path
 import pandas as pd
 
 from config.path_manager import PathManager
+from trad_data.data_validation_utils import filter_valid_index_daily_ohlcv_rows
 from zinfra.base import BaseDataLoader
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zinfra.utils.fallback_evidence import write_fallback_evidence
@@ -229,6 +230,7 @@ class LocalLoader(BaseDataLoader):
             return False
 
         new = pd.concat(rows, ignore_index=True)
+        new = filter_valid_index_daily_ohlcv_rows(new)
         new = new.drop_duplicates(subset=["date"], keep="last")
         new = new.sort_values("date").reset_index(drop=True)
 
@@ -239,6 +241,7 @@ class LocalLoader(BaseDataLoader):
         for col in ("open", "high", "low", "close", "pct_chg", "volume", "amount"):
             if col not in base.columns:
                 base[col] = 0.0
+        base = filter_valid_index_daily_ohlcv_rows(base)
 
         merged = pd.concat([base, new], ignore_index=True)
         merged["date"] = pd.to_datetime(merged["date"], errors="coerce")
@@ -355,6 +358,7 @@ class LocalLoader(BaseDataLoader):
                 return False
 
             out = pd.concat(rows, ignore_index=True)
+            out = filter_valid_index_daily_ohlcv_rows(out)
             out = out.drop_duplicates(subset=["trade_date"], keep="last")
             out = out.sort_values("trade_date").reset_index(drop=True)
 
@@ -636,7 +640,8 @@ class LocalLoader(BaseDataLoader):
             if "date" in df.columns:
                 df["date"] = pd.to_datetime(df["date"], errors="coerce")
                 df = df.dropna(subset=["date"])
-                df = df.sort_values("date").reset_index(drop=True)
+                df = filter_valid_index_daily_ohlcv_rows(df)
+                df = df.sort_values("date").drop_duplicates(subset=["date"], keep="last").reset_index(drop=True)
 
                 # If per-symbol file looks suspiciously short, but snapshot SSOT indicates
                 # longer history exists, rebuild once (facts-only; no downloads).

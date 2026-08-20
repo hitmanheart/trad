@@ -1194,6 +1194,87 @@ def test_stock_selector_snapshot_wires_per_trader_model_paths_into_plan_alignmen
     )
 
 
+def test_formal_current_selector_snapshot_root_validation_rejects_historical_models(
+    tmp_path: Path,
+) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    day = "2026-01-05"
+    snapshot_root = tmp_path / "selector_snapshots"
+    snapshot_root.mkdir()
+    (snapshot_root / f"{day}_stock_selection_by_trader.json").write_text(
+        json.dumps(
+            {
+                "as_of_date": day,
+                "stock_selector_version_id": "selector-old",
+                "stock_selection_by_trader": {
+                    "stable": {
+                        "diagnostics": {"model_path": "/app/models/stable-old.pkl"}
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = svc._validate_current_selector_snapshot_root(
+        snapshot_root=snapshot_root,
+        trading_days=[day],
+        trader_types=["stable"],
+        current_incumbents_snapshot={
+            "stock_selector": {
+                "version_id": "selector-current",
+                "model_path_by_trader": {
+                    "stable": "/app/models/stable-current.pkl"
+                },
+            }
+        },
+    )
+
+    assert result["status"] == "mismatch"
+    assert result["issue_count"] == 1
+    assert result["issue_samples"][0]["issue"] == "stock_selector_model_path_mismatch"
+
+
+def test_formal_current_selector_snapshot_root_validation_accepts_current_models(
+    tmp_path: Path,
+) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    day = "2026-01-05"
+    model_path = "/app/models/stable-current.pkl"
+    snapshot_root = tmp_path / "selector_snapshots"
+    snapshot_root.mkdir()
+    (snapshot_root / f"{day}_stock_selection_by_trader.json").write_text(
+        json.dumps(
+            {
+                "as_of_date": day,
+                "stock_selector_version_id": "selector-current",
+                "stock_selection_by_trader": {
+                    "stable": {"diagnostics": {"model_path": model_path}}
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = svc._validate_current_selector_snapshot_root(
+        snapshot_root=snapshot_root,
+        trading_days=[day],
+        trader_types=["stable"],
+        current_incumbents_snapshot={
+            "stock_selector": {
+                "version_id": "selector-current",
+                "model_path_by_trader": {"stable": model_path},
+            }
+        },
+    )
+
+    assert result["status"] == "ok"
+    assert result["checked_snapshot_count"] == 1
+    assert result["issue_count"] == 0
+
+
 def test_effective_25d_evidence_blocks_fair25d_replace_when_any_trader_is_insufficient() -> None:
     import zservices.trading.production_aligned_replay_service as svc
 

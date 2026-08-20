@@ -3,6 +3,49 @@ from logging import Logger
 import numpy as np
 import pandas as pd
 
+_INDEX_DAILY_OHLC_COLUMNS = ("open", "high", "low", "close")
+
+
+def filter_valid_index_daily_ohlcv_rows(frame: pd.DataFrame) -> pd.DataFrame:
+    """Drop unusable index OHLCV rows before callers deduplicate by date."""
+    if frame.empty:
+        return frame
+    if not all(col in frame.columns for col in _INDEX_DAILY_OHLC_COLUMNS):
+        return frame.iloc[0:0].copy()
+
+    numeric = frame[list(_INDEX_DAILY_OHLC_COLUMNS)].apply(pd.to_numeric, errors="coerce")
+    valid = numeric.notna().all(axis=1) & np.isfinite(numeric.to_numpy()).all(axis=1)
+    valid &= (numeric > 0.0).all(axis=1)
+    valid &= numeric["high"] >= numeric["low"]
+    if "volume" in frame.columns:
+        volume = pd.to_numeric(frame["volume"], errors="coerce")
+        valid &= volume.notna() & np.isfinite(volume.to_numpy()) & (volume >= 0.0)
+    return frame.loc[valid].copy()
+
+
+def sanitize_index_daily_ohlcv_frame(
+    frame: pd.DataFrame,
+    *,
+    date_column: str = "date",
+) -> pd.DataFrame:
+    """Normalize a local index frame with bad-row filtering before date deduplication."""
+    work = frame.copy()
+    if date_column not in work.columns:
+        raise ValueError(f"index daily csv missing {date_column} column")
+    raw_dates = work[date_column].astype(str).str.strip()
+    parsed_dates = pd.to_datetime(raw_dates, errors="coerce")
+    if parsed_dates.isna().any():
+        parsed_dates = parsed_dates.fillna(
+            pd.to_datetime(raw_dates.str.slice(0, 10), errors="coerce")
+        )
+    work[date_column] = parsed_dates.dt.normalize()
+    work = filter_valid_index_daily_ohlcv_rows(work)
+    work = work.dropna(subset=[date_column]).drop_duplicates(subset=[date_column], keep="last")
+    numeric_cols = [col for col in (*_INDEX_DAILY_OHLC_COLUMNS, "volume") if col in work.columns]
+    for col in numeric_cols:
+        work[col] = pd.to_numeric(work[col], errors="coerce")
+    return work.sort_values(date_column).reset_index(drop=True)
+
 
 def postprocess_and_validate(
     df: pd.DataFrame,

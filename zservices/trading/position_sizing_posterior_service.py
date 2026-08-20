@@ -27,7 +27,8 @@ from zcore.position_sizing.bayes_posterior import (
     compute_win_posterior,
 )
 from zservices.trading.offline_eval_history_source_policy import (
-    classify_offline_eval_history_source,
+    is_formal_artifact_identity,
+    resolve_offline_eval_artifact_identity,
     summarize_offline_eval_history_sources,
 )
 
@@ -380,11 +381,11 @@ def generate_position_sizing_posterior_report(
         if not we:
             continue
         em = _infer_evidence_mode(payload)
-        source_policy = classify_offline_eval_history_source(payload)
-        payload["_source_policy"] = dict(source_policy)
+        source_policy = resolve_offline_eval_artifact_identity(payload)
+        payload["_artifact_identity"] = str(source_policy.get("artifact_identity") or "unknown_unclassified")
         source_policy_reports.append(payload)
         by_window_end.setdefault(we, []).append((p, payload, em))
-        if bool(source_policy.get("formal_like")):
+        if is_formal_artifact_identity(source_policy.get("artifact_identity")):
             window_end_modes_seen.setdefault(we, set()).add(str(em))
         window_ends_all.append(we)
         evidence_modes_all.append(str(em))
@@ -416,7 +417,7 @@ def generate_position_sizing_posterior_report(
         cands = by_window_end.get(str(we), [])
         if kind == "governed":
             formal_cands = [
-                t for t in cands if bool(_dict_at(t[1], "_source_policy").get("formal_like"))
+                t for t in cands if is_formal_artifact_identity(t[1].get("_artifact_identity"))
             ]
             return _pick_best_payload_by_mode(candidates=list(formal_cands), prefer_modes=["real_weekly", "replay_weekly"])
         return _pick_best_payload_by_mode(candidates=list(cands), prefer_modes=None)
@@ -431,7 +432,7 @@ def generate_position_sizing_posterior_report(
                 with_key.append(item)
         if kind == "governed":
             with_key = [
-                t for t in with_key if bool(_dict_at(t[1], "_source_policy").get("formal_like"))
+                t for t in with_key if is_formal_artifact_identity(t[1].get("_artifact_identity"))
             ]
         with_sample: list[tuple[Path, JsonDict, str]] = []
         for item in with_key:
@@ -696,7 +697,7 @@ def generate_position_sizing_posterior_report(
             },
             "label_definition": str(label_def),
             "offline_eval_history_source_policy": {
-                "official_like_only_for_governed": True,
+                "formal_artifact_identities_only_for_governed": True,
                 **summarize_offline_eval_history_sources(source_policy_reports),
             },
         },

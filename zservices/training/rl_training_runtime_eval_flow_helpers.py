@@ -524,6 +524,111 @@ def _resolve_existing_path(path_text: str | Path | None) -> Path | None:
     return None
 
 
+def _validate_policy_raw_candidate_manifest_ready(
+    *,
+    request_payload: Mapping[str, object],
+    trader_type: str,
+    artifact_id: str,
+) -> JsonDict:
+    """Recheck candidate lifecycle identity immediately before sidecar replay."""
+    base_facts: JsonDict = {
+        "trader_type": str(trader_type),
+        "artifact_id": str(artifact_id),
+        "facts_only": True,
+    }
+
+    def _blocked(reason: str, **facts: object) -> JsonDict:
+        return {**base_facts, "status": "blocked", "reason": reason, **facts}
+
+    registry_path = _resolve_existing_path(
+        str(request_payload.get("trader_rl_serving_registry_override_path") or "")
+    )
+    if registry_path is None:
+        return _blocked("policy_raw_candidate_registry_missing")
+    registry_payload = _read_json_dict(registry_path)
+    registry_entry = _dict_value(_dict_value(registry_payload, "incumbents"), str(trader_type))
+    expected_artifact_id = str(registry_entry.get("artifact_id") or "").strip()
+    if expected_artifact_id != str(artifact_id).strip():
+        return _blocked(
+            "policy_raw_candidate_artifact_identity_mismatch",
+            registry_artifact_id=expected_artifact_id,
+        )
+    manifest_path = _resolve_existing_path(str(registry_entry.get("manifest_path") or ""))
+    if manifest_path is None:
+        return _blocked("policy_raw_candidate_manifest_missing")
+    manifest = _read_json_dict(manifest_path)
+    manifest_status = str(manifest.get("status") or "missing").strip().lower()
+    if manifest_status != "completed":
+        return _blocked(
+            f"policy_raw_candidate_manifest_not_completed:{trader_type}:{manifest_status}",
+            manifest_path=str(manifest_path.as_posix()),
+            manifest_status=manifest_status,
+        )
+    manifest_artifact_id = str(
+        _dict_value(_dict_value(manifest, "stages"), "artifact").get("artifact_id") or ""
+    ).strip()
+    if not manifest_artifact_id:
+        return _blocked(
+            "policy_raw_candidate_manifest_artifact_identity_missing",
+            manifest_path=str(manifest_path.as_posix()),
+        )
+    requested_artifact_id = str(artifact_id).strip()
+    if manifest_artifact_id == requested_artifact_id:
+        return {
+            **base_facts,
+            "status": "ready",
+            "reason": "candidate_manifest_completed_and_identity_matched",
+            "manifest_path": str(manifest_path.as_posix()),
+            "manifest_status": manifest_status,
+        }
+
+    metadata = _dict_value(manifest, "metadata")
+    migration = _dict_value(metadata, "deterministic_observation_migration")
+    registry_migration = _dict_value(registry_entry, "deterministic_observation_migration")
+    registry_summary = _dict_value(registry_entry, "summary")
+    manifest_signature = _dict_value(metadata, "model_compatibility_signature")
+    registry_signature = _dict_value(registry_entry, "signature")
+    target_signature = _dict_value(migration, "target_signature")
+    equivalence = _dict_value(migration, "equivalence")
+    reload_equivalence = _dict_value(migration, "reload_equivalence")
+    migration_identity_matches = (
+        str(migration.get("status") or "").strip().lower() == "applied"
+        and str(migration.get("migration_id") or "").strip()
+        == "v10_3_to_v11_full_slot_first_layer_fold_v1"
+        and str(migration.get("source_artifact_id") or "").strip() == manifest_artifact_id
+        and str(migration.get("retired_source_audit_artifact_id") or "").strip()
+        == manifest_artifact_id
+        and registry_migration == migration
+        and str(registry_summary.get("artifact_id") or "").strip() == requested_artifact_id
+        and str(registry_entry.get("updated_at_utc") or "").strip()
+        == str(migration.get("applied_at_utc") or "").strip()
+        and bool(str(migration.get("applied_at_utc") or "").strip())
+        and bool(migration.get("requires_full_active_slots"))
+        and migration.get("automatic_fallback_allowed") is False
+        and str(equivalence.get("status") or "").strip().lower() == "equivalent"
+        and str(reload_equivalence.get("status") or "").strip().lower() == "equivalent"
+        and bool(target_signature)
+        and target_signature == manifest_signature
+        and target_signature == registry_signature
+    )
+    if migration_identity_matches:
+        return {
+            **base_facts,
+            "status": "ready",
+            "reason": "candidate_manifest_completed_and_migration_identity_matched",
+            "manifest_path": str(manifest_path.as_posix()),
+            "manifest_status": manifest_status,
+            "manifest_artifact_id": manifest_artifact_id,
+            "published_artifact_id": requested_artifact_id,
+            "migration_id": str(migration.get("migration_id") or ""),
+        }
+    return _blocked(
+        "policy_raw_candidate_manifest_artifact_identity_mismatch",
+        manifest_path=str(manifest_path.as_posix()),
+        manifest_artifact_id=manifest_artifact_id,
+    )
+
+
 def _resolve_formal_reference_trading_days(*, as_of_date: str, horizon_days: int = 25) -> list[str]:
     try:
         end_day = date.fromisoformat(str(as_of_date))
@@ -2097,6 +2202,18 @@ def _execute_formal_reference_eval_sidecar_impl(
             "reason": "formal_reference_request_missing_or_invalid",
             "request_path": str(request_path.as_posix()),
         }
+    if str(request_payload.get("evaluation_target_source") or "") == "policy_raw_seat_local":
+        candidate_manifest_guard = _validate_policy_raw_candidate_manifest_ready(
+            request_payload=request_payload,
+            trader_type=str(trader_type),
+            artifact_id=str(artifact_id),
+        )
+        if str(candidate_manifest_guard.get("status") or "") != "ready":
+            return {
+                **dict(candidate_manifest_guard),
+                "request_path": str(request_path.as_posix()),
+                "engine_family": "unified_training_evaluator_real_daily_backtest",
+            }
     evaluation_trading_days = [str(item).strip() for item in _list_value(request_payload, "evaluation_trading_days") if str(item).strip()]
     replay_trading_days = [str(item).strip() for item in _list_value(request_payload, "replay_trading_days") if str(item).strip()]
     if (

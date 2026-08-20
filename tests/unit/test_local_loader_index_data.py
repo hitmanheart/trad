@@ -100,3 +100,57 @@ def test_local_loader_get_index_data_accepts_datetime_inputs(tmp_path: Path) -> 
     assert isinstance(df, pd.DataFrame)
     assert df.shape[0] == 1
     assert df["close"].iloc[0] == 2.0
+
+
+def test_local_loader_drops_invalid_index_placeholder_before_date_deduplication(tmp_path: Path) -> None:
+    from trad_data.sources.local.local_loader import LocalLoader
+
+    data_root = tmp_path / "raw"
+    index_dir = data_root / "index" / "daily"
+    _write_csv(
+        pd.DataFrame(
+            [
+                {
+                    "symbol": "000300.SH",
+                    "date": "2025-01-01",
+                    "open": 4000.0,
+                    "high": 4010.0,
+                    "low": 3990.0,
+                    "close": 4005.0,
+                    "pre_close": 4005.0,
+                    "change": 0.0,
+                    "volume": 100.0,
+                },
+                {
+                    "symbol": "000300.SH",
+                    "date": "2025-01-02",
+                    "open": 3931.8155,
+                    "high": 3934.2034,
+                    "low": 3796.3389,
+                    "close": 3820.3952,
+                    "pre_close": 4005.0,
+                    "change": 3820.3952 - 4005.0,
+                    "volume": 217898724.0,
+                },
+                {
+                    "symbol": "000300.SH",
+                    "date": "2025-01-02",
+                    "open": None,
+                    "high": None,
+                    "low": None,
+                    "close": 10.5,
+                    "volume": None,
+                },
+            ]
+        ),
+        index_dir / "000300.SH_daily.csv",
+    )
+
+    loader = LocalLoader(data_root=data_root)
+    frame = loader.load_index_data("000300.SH")
+
+    assert isinstance(frame, pd.DataFrame)
+    assert len(frame) == 2
+    assert frame.iloc[-1]["close"] == 3820.3952
+    assert frame.iloc[-1]["pre_close"] == 4005.0
+    assert frame.iloc[-1]["change"] == 3820.3952 - 4005.0

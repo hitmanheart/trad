@@ -28,7 +28,7 @@
 
 本节是新人和 AI 处理生成物时的第一张地图。目录名只用于导航，正式加载必须继续通过 registry、manifest 或专用 resolver；不得按文件名、修改时间或“最新存在的文件”猜测正式身份。
 
-离线评估历史的新加载边界统一调用 `zservices/trading/offline_eval_history_source_policy.py::resolve_offline_eval_artifact_identity`。它先读取已有 `evaluation_target_source / runtime_channel / alignment_mode`，再读取 `plan_root`，返回唯一 `artifact_identity`；缺少明确身份时返回 `legacy_compat_unknown`。旧 `classify_offline_eval_history_source` 只作为历史消费者适配层，针对旧格式保留 `legacy_official_assumed`，新 writer 和新 resolver 不得使用该猜测路径。
+离线评估历史的加载边界统一调用 `zservices/trading/offline_eval_history_source_policy.py::resolve_offline_eval_artifact_identity`，只读取生成物内的唯一 `inputs.artifact_identity`。缺失或非法身份统一降为 `unknown_unclassified`，不得再按 plan_root、runtime_channel 或根级旧用途字段猜成正式；这些上下文只允许由现行 writer 在生成物落盘前一次性写成显式身份。正式消费者只允许 `FORMAL_ARTIFACT_IDENTITIES`，不再读取旧用途字段或历史路径兼容分支。
 
 ### 当前实现状态
 

@@ -29,6 +29,7 @@ from share.types.market_environment_types import (
     VolatilityState,
 )
 from share.validation import append_pandera_readonly_alert, validate_dataframe_contract
+from trad_data.data_validation_utils import sanitize_index_daily_ohlcv_frame
 from zinfra.logging import get_logger
 from zservices.market_env.market_env_judge_service_heavy_mixin import _MarketEnvPredictionResult
 from zservices.market_env.model_feature_contract import MARKET_ENV_ACTIVE_FEATURE_PROFILE, get_market_env_model_feature_names
@@ -281,36 +282,7 @@ def _sanitize_index_daily_ohlcv_frame(
     date_column: str = "date",
     pandera_enabled: bool | None = None,
 ) -> pd.DataFrame:
-    work = frame.copy()
-    if date_column not in work.columns:
-        raise ValueError(f"index daily csv missing {date_column} column")
-    raw_dates = work[date_column].astype(str).str.strip()
-    parsed_dates = pd.to_datetime(raw_dates, errors="coerce")
-    if parsed_dates.isna().any():
-        parsed_dates = parsed_dates.fillna(
-            pd.to_datetime(raw_dates.str.slice(0, 10), errors="coerce")
-        )
-    work[date_column] = parsed_dates.dt.normalize()
-    work = work.dropna(subset=[date_column]).drop_duplicates(subset=[date_column], keep="last")
-    numeric_cols = [col for col in ("open", "high", "low", "close", "volume") if col in work.columns]
-    for col in numeric_cols:
-        work[col] = pd.to_numeric(work[col], errors="coerce")
-    if numeric_cols:
-        numeric = work[numeric_cols].to_numpy(dtype=float, copy=False)
-        finite_mask = np.isfinite(numeric).all(axis=1)
-        price_cols = [col for col in ("open", "high", "low", "close") if col in numeric_cols]
-        if price_cols:
-            price_values = work[price_cols].to_numpy(dtype=float, copy=False)
-            finite_mask &= (price_values > 0.0).all(axis=1)
-        if "volume" in numeric_cols:
-            volume_values = work[["volume"]].to_numpy(dtype=float, copy=False)
-            finite_mask &= (volume_values >= 0.0).all(axis=1)
-        if "high" in work.columns and "low" in work.columns:
-            high = work["high"].to_numpy(dtype=float, copy=False)
-            low = work["low"].to_numpy(dtype=float, copy=False)
-            finite_mask &= high >= low
-        work = work.loc[finite_mask].copy()
-    work = work.sort_values(date_column).reset_index(drop=True)
+    work = sanitize_index_daily_ohlcv_frame(frame, date_column=date_column)
     _log_index_ohlcv_pandera_validation_result(work, enabled=pandera_enabled)
     return work
 

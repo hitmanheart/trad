@@ -48,6 +48,7 @@
 - `StandardFieldsPool` 只提供字段说明，不是本批 schema 的权威来源；schema 指纹必须以实际落盘列、现有生产者和正式消费者为准。
 - schema 指纹只报告 `ready/incompatible/not_checked` 和实际命中的列名，不写 `schema_version`、不重写历史文件、不提供迁移或自动兼容。真实字段语义变化发生时，必须另起任务，补兼容读法、回滚方式和消费者验证。
 - 汇总层与 schema 检查默认 no-write、不得被 scheduler、交易计划、训练或下载主链调用；本批唯一消费者为诊断/测试入口。回滚仅删除本批 coverage_readiness 的新增函数与测试，不触及数据文件和既有预检。
+- `index_daily` 的唯一生产/读取边界必须在同日期去重前过滤不完整或非正数 `open/high/low/close` 的占位行；有效 OHLC 行不能被同日的坏行覆盖。统一下载核心阻止新坏快照写入，`LocalLoader` 读取现有 per-symbol 文件时也过滤坏行；正式 MarketEnv/风险事实与只读研究入口必须复用同一清洗语义。本修复不自动重写历史 CSV，历史数据修复必须另行只读核验后显式执行。
 
 ### 3.2 数据质量趋势监控决策（2026-07-14）
 

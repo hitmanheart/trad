@@ -56,7 +56,12 @@ def test_scheduler_rl_training_task_respects_repeat_plan(monkeypatch: pytest.Mon
                 "policy_raw_compare": {
                     "status": "ready",
                     "winner": "challenger",
+                    "incumbent_artifact_id": "incumbent_stable",
+                    "compare_window_start": "2026-07-15",
+                    "compare_window_end": "2026-08-18",
+                    "account_seed_content_digest": "account-seed-sched-v1",
                     "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+                    "selector_snapshot_content_digest": "selector-snapshot-sched-v1",
                     "rolling_research_account_evidence": {
                         "status": "ok",
                         "semantics_version": "account_epoch_events_continuous_t1_v1",

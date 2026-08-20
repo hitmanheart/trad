@@ -27,6 +27,10 @@ from typing import Protocol, cast, runtime_checkable
 import pandas as pd
 
 from zservices.governance.version_control import get_git_commit_hash
+from zservices.trading.offline_eval_history_source_policy import (
+    is_formal_artifact_identity,
+    resolve_offline_eval_artifact_identity,
+)
 from zservices.trading.trading_plan_generation_shared import (
     resolve_current_formal_team_plan_path,
 )
@@ -149,16 +153,6 @@ def _plan_path_for(*, plan_root: Path, window_end: str, trader_type: str) -> Pat
 
 def _norm_path_str(v: object) -> str:
     return str(v or "").strip().replace("\\", "/")
-
-
-def _is_official_like_plan_root(v: object) -> bool:
-    s = _norm_path_str(v).strip("/")
-    if s == "reports/trader_plans":
-        return True
-    return (
-        (s.startswith("runtime_data/reset_archives/") or "/runtime_data/reset_archives/" in s)
-        and s.endswith("/reports__trader_plans")
-    )
 
 
 def _append_unique(xs: list[str], v: object) -> None:
@@ -468,7 +462,10 @@ def generate_score_return_calibration_report(
         evidence_modes_all.append(em)
         window_end_modes_seen.setdefault(we, set()).add(em)
         plan_root_from_history = _norm_path_str(md.get("plan_root"))
-        if em in GOVERNED_SAFE_EVIDENCE_MODES and _is_official_like_plan_root(plan_root_from_history):
+        artifact_identity = resolve_offline_eval_artifact_identity(payload)
+        if em in GOVERNED_SAFE_EVIDENCE_MODES and is_formal_artifact_identity(
+            artifact_identity.get("artifact_identity")
+        ):
             plan_roots_by_window_governed.setdefault(str(we), [])
             _append_unique(plan_roots_by_window_governed[str(we)], plan_root_from_history)
 

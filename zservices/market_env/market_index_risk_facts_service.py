@@ -9,6 +9,10 @@ import csv
 import math
 from pathlib import Path
 
+import pandas as pd
+
+from trad_data.data_validation_utils import filter_valid_index_daily_ohlcv_rows
+
 SCHEMA_VERSION = "market_index_risk_facts_v1"
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
@@ -143,26 +147,33 @@ def _load_index_daily_rows(index_symbol: str, *, index_daily_dir: Path) -> tuple
         diag["status"] = "missing"
         return [], diag
 
+    try:
+        raw_frame = pd.read_csv(source_path)
+    except (OSError, UnicodeError, ValueError, pd.errors.EmptyDataError, pd.errors.ParserError):
+        diag["status"] = "invalid"
+        return [], diag
+    diag["raw_rows"] = len(raw_frame)
+    valid_frame = filter_valid_index_daily_ohlcv_rows(raw_frame)
+    diag["invalid_rows"] = len(raw_frame) - len(valid_frame)
+
     by_date: dict[str, JsonDict] = {}
-    with source_path.open("r", encoding="utf-8-sig", newline="") as fh:
-        reader = csv.DictReader(fh)
-        for row in reader:
-            _increment_json_int(diag, "raw_rows")
-            date_key = _date_key(row.get("date"))
-            close = _safe_float(row.get("close"))
-            amount = _safe_float(row.get("amount"))
-            if not date_key or close is None:
-                _increment_json_int(diag, "invalid_rows")
-                continue
-            if close <= 1000.0:
-                _increment_json_int(diag, "invalid_close_rows")
-                continue
-            if amount is None or amount < 0.0:
-                _increment_json_int(diag, "invalid_amount_rows")
-                amount = None
-            if date_key in by_date:
-                _increment_json_int(diag, "duplicate_date_rows")
-            by_date[date_key] = {"date": date_key, "close": float(close), "amount": amount}
+    for raw_row in valid_frame.to_dict(orient="records"):
+        row = {str(key): value for key, value in raw_row.items()}
+        date_key = _date_key(row.get("date"))
+        close = _safe_float(row.get("close"))
+        amount = _safe_float(row.get("amount"))
+        if not date_key or close is None:
+            _increment_json_int(diag, "invalid_rows")
+            continue
+        if close <= 1000.0:
+            _increment_json_int(diag, "invalid_close_rows")
+            continue
+        if amount is None or amount < 0.0:
+            _increment_json_int(diag, "invalid_amount_rows")
+            amount = None
+        if date_key in by_date:
+            _increment_json_int(diag, "duplicate_date_rows")
+        by_date[date_key] = {"date": date_key, "close": float(close), "amount": amount}
     rows = sorted(by_date.values(), key=lambda item: str(item.get("date") or ""))
     diag["status"] = "ready" if rows else "empty"
     diag["valid_rows"] = len(rows)

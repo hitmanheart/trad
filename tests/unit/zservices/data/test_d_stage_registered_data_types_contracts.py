@@ -215,3 +215,37 @@ def test_normalize_snapshot_df_index_daily_uses_shared_ohlcv_trade_date_contract
     assert out.iloc[0]["trade_date"] == "2026-03-12"
     assert out.iloc[0]["symbol"] == "000300.SH"
     assert float(out.iloc[0]["volume"]) == 100.0
+
+
+def test_normalize_snapshot_df_index_daily_drops_incomplete_placeholder_rows() -> None:
+    df = pd.DataFrame(
+        [
+            {
+                "trade_date": "20250102",
+                "ts_code": "000300.SH",
+                "open": 3931.8155,
+                "high": 3934.2034,
+                "low": 3796.3389,
+                "close": 3820.3952,
+                "volume": 217898724.0,
+            },
+            {
+                "trade_date": "20250102",
+                "ts_code": "000300.SH",
+                "open": None,
+                "high": None,
+                "low": None,
+                "close": 10.5,
+                "volume": None,
+            },
+        ]
+    )
+
+    out = UnifiedDataDownloadCore._normalize_snapshot_df(
+        data_type=DataType.INDEX_DAILY,
+        df=df,
+        trade_date_yyyymmdd="20250102",
+    )
+
+    assert len(out) == 1
+    assert out.iloc[0]["close"] == 3820.3952

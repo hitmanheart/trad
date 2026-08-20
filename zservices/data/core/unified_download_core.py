@@ -20,6 +20,7 @@ import pandas as pd
 
 from share.types import DataType
 from config.path_manager import PathManager
+from trad_data.data_validation_utils import filter_valid_index_daily_ohlcv_rows
 from trad_data.stock_pool_manager import StockPoolManager
 from zinfra.base.unified_base_manager import UnifiedManager
 from zinfra.persistence.data_validation_framework import DataValidationFramework, ValidationLevel
@@ -1167,6 +1168,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
             raise ValueError(f"snapshot file is empty (0 bytes): {snapshot_path}")
 
         df = pd.read_csv(snapshot_path)
+        if data_type == DataType.INDEX_DAILY:
+            df = filter_valid_index_daily_ohlcv_rows(df)
         if df.empty:
             return {"status": "success", "updated_symbols": 0, "trade_date": trade_date_yyyymmdd}
 
@@ -1385,6 +1388,10 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 df = pd.read_csv(snapshot_path)
                 processed_trade_dates += 1
                 if df is None or df.empty:
+                    continue
+                if data_type == DataType.INDEX_DAILY:
+                    df = filter_valid_index_daily_ohlcv_rows(df)
+                if df.empty:
                     continue
 
                 if symbol_col not in df.columns:
@@ -1663,7 +1670,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
             return UnifiedDataDownloadCore._normalize_ohlcv_trade_date_snapshot_df(df)
 
         if data_type == DataType.INDEX_DAILY:
-            return UnifiedDataDownloadCore._normalize_ohlcv_trade_date_snapshot_df(df)
+            normalized = UnifiedDataDownloadCore._normalize_ohlcv_trade_date_snapshot_df(df)
+            return filter_valid_index_daily_ohlcv_rows(normalized).reset_index(drop=True)
 
         if data_type == DataType.STOCK_FUNDAMENTAL:
             cols = [

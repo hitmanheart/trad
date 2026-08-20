@@ -11,9 +11,45 @@ from unittest.mock import Mock
 import pandas as pd
 
 from trad_data.data_validation_utils import (
+    filter_valid_index_daily_ohlcv_rows,
     postprocess_and_validate,
     validate_and_resolve_conflicts,
 )
+
+
+def test_filter_valid_index_daily_ohlcv_rows_preserves_valid_same_day_row() -> None:
+    frame = pd.DataFrame(
+        [
+            {
+                "date": "2025-01-02",
+                "open": 3931.8155,
+                "high": 3934.2034,
+                "low": 3796.3389,
+                "close": 3820.3952,
+                "volume": 217898724.0,
+            },
+            {
+                "date": "2025-01-02",
+                "open": None,
+                "high": None,
+                "low": None,
+                "close": 10.5,
+                "volume": None,
+            },
+        ]
+    )
+
+    out = filter_valid_index_daily_ohlcv_rows(frame)
+
+    assert out["close"].tolist() == [3820.3952]
+
+
+def test_filter_valid_index_daily_ohlcv_rows_rejects_missing_required_column() -> None:
+    frame = pd.DataFrame(
+        [{"date": "2025-01-02", "high": 2.0, "low": 1.0, "close": 1.5, "volume": 1.0}]
+    )
+
+    assert filter_valid_index_daily_ohlcv_rows(frame).empty
 
 
 def test_postprocess_and_validate_logs_warning_for_empty_data() -> None:
