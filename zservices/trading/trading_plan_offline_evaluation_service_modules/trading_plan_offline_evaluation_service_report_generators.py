@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Literal, Protocol, SupportsFloat, SupportsIndex, TypedDict, cast, overload
@@ -1808,6 +1809,8 @@ def generate_trading_plan_offline_evaluation_report(
             }
 
             signals_by_date: dict[str, JsonRows] = {}
+            raw_signals_by_date: dict[str, JsonRows] = {}
+            equal_weight_universe_by_plan_day: dict[str, list[str]] = {}
             signals_by_date_governed: dict[str, JsonRows] = {}
             signals_by_date_held_add_experiment: dict[str, JsonRows] = {}
             orders_by_plan_day: dict[str, JsonRows] = {}
@@ -1833,9 +1836,19 @@ def generate_trading_plan_offline_evaluation_report(
                 )
                 preroll_payload = _svc_helper("_try_read_json_dict")(preroll_path)
                 if preroll_payload is not None:
+                    preroll_signals = _svc_helper("_extract_signals_list")(preroll_payload)
+                    equal_weight_universe_by_plan_day[str(replay_preroll_day)] = _svc_helper(
+                        "_dedup_keep_order"
+                    )(
+                        [
+                            str(row.get("symbol") or row.get("asset_id") or "")
+                            for row in preroll_signals
+                            if isinstance(row, dict)
+                        ]
+                    )
                     preroll_orders = _svc_helper("_extract_orders_list")(preroll_payload)
                     execution_meta_by_date[window_start] = {
-                        "signals": list(_svc_helper("_extract_signals_list")(preroll_payload)),
+                        "signals": list(preroll_signals),
                         "orders": list(preroll_orders),
                         "plan_day": str(replay_preroll_day),
                     }
@@ -1854,11 +1867,21 @@ def generate_trading_plan_offline_evaluation_report(
                 payload = _svc_helper("_try_read_json_dict")(p)
                 if payload is None:
                     missing_days.append(d)
+                    equal_weight_universe_by_plan_day[d] = []
                     signals_by_date[d] = []
+                    raw_signals_by_date[d] = []
                     signals_by_date_governed[d] = []
                     signals_by_date_held_add_experiment[d] = []
                     continue
                 sig_list = _svc_helper("_extract_signals_list")(payload)
+                equal_weight_universe_by_plan_day[d] = _svc_helper("_dedup_keep_order")(
+                    [
+                        str(row.get("symbol") or row.get("asset_id") or "")
+                        for row in sig_list
+                        if isinstance(row, dict)
+                    ]
+                )
+                raw_signals_by_date[d] = list(sig_list)
                 orders_list = _svc_helper("_extract_orders_list")(payload)
                 valid_decision_days_by_date[d] = _has_complete_rl_serving_decision(payload)
                 orders_by_plan_day[d] = [dict(row) for row in orders_list]
@@ -2061,8 +2084,33 @@ def generate_trading_plan_offline_evaluation_report(
             cash_by_date: dict[str, JsonRows] = {d: [] for d in days2}
             eq_by_date: dict[str, JsonRows] = {}
             if bool(ew_cfg.enabled):
-                eq_one_day = _svc_helper("_build_equal_weight_signals")(universe=universe, cfg=ew_cfg)
-                eq_by_date = {d: list(eq_one_day) for d in days2}
+                tracked_equal_weight_symbols: set[str] = set()
+                eligible_equal_weight_symbols = set(universe)
+                equal_weight_plan_days = (
+                    [str(replay_preroll_day), *days2]
+                    if order_replay_mode is not None and replay_preroll_day
+                    else list(days2)
+                )
+                for equal_weight_plan_day in equal_weight_plan_days:
+                    point_in_time_universe = [
+                        symbol
+                        for symbol in equal_weight_universe_by_plan_day.get(
+                            equal_weight_plan_day,
+                            [],
+                        )
+                        if symbol in eligible_equal_weight_symbols
+                    ]
+                    point_in_time_signals = _svc_helper("_build_equal_weight_signals")(
+                        universe=point_in_time_universe,
+                        cfg=ew_cfg,
+                    )
+                    expanded_equal_weight_signals, tracked_equal_weight_symbols = _svc_helper(
+                        "_expand_replay_signals_with_zero_targets"
+                    )(
+                        engine_signals=point_in_time_signals,
+                        tracked_symbols=tracked_equal_weight_symbols,
+                    )
+                    eq_by_date[equal_weight_plan_day] = expanded_equal_weight_signals
 
             def _write_candidate_trajectory(
                 *,
@@ -2129,6 +2177,8 @@ def generate_trading_plan_offline_evaluation_report(
                 sbd: dict[str, JsonRows],
                 *,
                 valid_decision_days: Mapping[str, object] | None = None,
+                diagnostic_signals_by_date: Mapping[str, JsonRows] | None = None,
+                diagnostic_seat_local_target_position_field: str = "rl_target_position_seat_local_after_budget",
                 cfg_local: EvaluationConfig = cfg,
                 window_start_local: str = window_start,
                 window_end_local: str = window_end2,
@@ -2152,6 +2202,8 @@ def generate_trading_plan_offline_evaluation_report(
                         signals_by_date=sbd,
                         window_end=window_end_local,
                         valid_decision_days_by_date=valid_decision_days,
+                        seat_local_signals_by_date=diagnostic_signals_by_date,
+                        seat_local_target_position_field=diagnostic_seat_local_target_position_field,
                     )
                     trajectory_artifact = _write_candidate_trajectory(
                         trajectory_label=trajectory_label,
@@ -2188,6 +2240,8 @@ def generate_trading_plan_offline_evaluation_report(
             def _run_order_ssot_replay(
                 *,
                 sbd: dict[str, JsonRows],
+                diagnostic_signals_by_date: Mapping[str, JsonRows] | None = None,
+                diagnostic_seat_local_target_position_field: str = "rl_target_position_seat_local_after_budget",
                 execution_meta: Mapping[str, Mapping[str, object]],
                 formal_action_days: Mapping[str, object],
                 valid_decision_days: Mapping[str, object],
@@ -2240,6 +2294,8 @@ def generate_trading_plan_offline_evaluation_report(
                         window_end=window_end_local,
                         formal_action_days_by_date=formal_action_days,
                         valid_decision_days_by_date=valid_decision_days,
+                        seat_local_signals_by_date=diagnostic_signals_by_date,
+                        seat_local_target_position_field=diagnostic_seat_local_target_position_field,
                     )
                     trajectory_artifact = _write_candidate_trajectory(
                         trajectory_label=trajectory_label,
@@ -2284,22 +2340,15 @@ def generate_trading_plan_offline_evaluation_report(
                     }
 
             baselines_payload["cash"] = _run_safe("CashBaseline", cash_by_date)
-            if bool(ew_cfg.enabled):
-                baselines_payload["equal_weight"] = {
-                    **_run_safe("EqualWeightBaseline", eq_by_date),
-                    "diagnostic_only": True,
-                }
-            else:
-                baselines_payload["equal_weight"] = {
-                    "diagnostic_only": True,
-                    "metrics": {
-                        "success": False,
-                        "reason": "equal_weight_diagnostic_disabled",
-                    },
-                }
             if order_replay_mode is not None:
                 candidate_payload = _run_order_ssot_replay(
                     sbd=signals_by_date,
+                    diagnostic_signals_by_date=raw_signals_by_date,
+                    diagnostic_seat_local_target_position_field=(
+                        "rl_target_position_seat_local"
+                        if str(evaluation_target_source or "").strip().lower() == "policy_raw_seat_local"
+                        else "rl_target_position_seat_local_after_budget"
+                    ),
                     execution_meta=execution_meta_by_date,
                     formal_action_days=formal_action_days_by_date,
                     valid_decision_days=valid_decision_days_by_date,
@@ -2311,9 +2360,83 @@ def generate_trading_plan_offline_evaluation_report(
                     "TradingPlanSignals",
                     signals_by_date,
                     valid_decision_days=valid_decision_days_by_date,
+                    diagnostic_signals_by_date=raw_signals_by_date,
+                    diagnostic_seat_local_target_position_field=(
+                        "rl_target_position_seat_local"
+                        if str(evaluation_target_source or "").strip().lower() == "policy_raw_seat_local"
+                        else "rl_target_position_seat_local_after_budget"
+                    ),
                     trajectory_label="candidate",
                 )
             per["candidate"] = candidate_payload
+
+            if bool(ew_cfg.enabled):
+                equal_weight_cfg = cfg
+                equal_weight_capital: float | None = None
+                if order_replay_mode is not None:
+                    raw_candidate_capital = candidate_payload.get("evaluation_initial_capital")
+                    parsed_candidate_capital = float(_float_or_none(raw_candidate_capital) or 0.0)
+                    if abs(float(ew_cfg.target_gross_exposure) - 0.9) > 1e-12:
+                        baselines_payload["equal_weight"] = {
+                            "diagnostic_only": True,
+                            "metrics": {
+                                "success": False,
+                                "reason": "named_seat_equal_weight_requires_0_9_target_gross_exposure",
+                            },
+                        }
+                    elif parsed_candidate_capital > 0.0 and replay_preroll_day:
+                        equal_weight_capital = parsed_candidate_capital
+                        equal_weight_cfg = replace(
+                            cfg,
+                            initial_capital=float(parsed_candidate_capital),
+                            start_date=str(replay_preroll_day),
+                        )
+                    else:
+                        baselines_payload["equal_weight"] = {
+                            "diagnostic_only": True,
+                            "metrics": {
+                                "success": False,
+                                "reason": (
+                                    "candidate_evaluation_initial_capital_missing_or_invalid"
+                                    if parsed_candidate_capital <= 0.0
+                                    else "equal_weight_replay_preroll_day_missing"
+                                ),
+                            },
+                        }
+                if "equal_weight" not in baselines_payload:
+                    equal_weight_payload = _run_safe(
+                        "EqualWeightBaseline",
+                        eq_by_date,
+                        cfg_local=equal_weight_cfg,
+                    )
+                    if equal_weight_capital is not None:
+                        equal_weight_payload["capital_scope"] = str(
+                            candidate_payload.get("capital_scope") or "named_seat"
+                        )
+                        equal_weight_payload["evaluation_initial_capital"] = float(
+                            equal_weight_capital
+                        )
+                        equal_weight_payload[
+                            "replay_mode"
+                        ] = "point_in_time_equal_weight_target_position_v1"
+                        equal_weight_payload[
+                            "universe_semantics"
+                        ] = "point_in_time_daily_plan_signal_universe_v1"
+                        equal_weight_payload["replay_preroll_date"] = str(
+                            replay_preroll_day
+                        )
+                    baselines_payload["equal_weight"] = {
+                        **equal_weight_payload,
+                        "diagnostic_only": True,
+                    }
+            else:
+                baselines_payload["equal_weight"] = {
+                    "diagnostic_only": True,
+                    "metrics": {
+                        "success": False,
+                        "reason": "equal_weight_diagnostic_disabled",
+                    },
+                }
             _apply_effective_fair25d_evidence_gate(per=per, horizon=int(horizon))
 
             if governed_days_present > 0:

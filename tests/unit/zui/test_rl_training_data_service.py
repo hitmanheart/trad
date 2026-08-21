@@ -39,7 +39,30 @@ def test_build_incumbent_rows_reads_core_registry_fields() -> None:
                     },
                 }
             }
-        }
+        },
+        {
+            "results": {
+                "stable__25": {
+                    "trader_type": "stable",
+                    "window_start": "2026-07-16",
+                    "window_end": "2026-08-19",
+                    "candidate": {
+                        "metrics": {
+                            "success": True,
+                            "total_return": 0.021,
+                            "sharpe_ratio": 1.25,
+                            "max_drawdown": -0.041,
+                            "trade_count": 12,
+                        },
+                        "execution_diagnostics": {
+                            "cost": {"fees_total": 12.5, "turnover": 3456.0},
+                            "cash_utilization": {"avg_invested_ratio": 0.42},
+                        },
+                    },
+                    "baselines": {"index": {"metrics": {"success": True, "total_return": -0.01}}},
+                }
+            }
+        },
     )
 
     stable = next(row for row in rows if row["Trader"] == "stable")
@@ -47,24 +70,36 @@ def test_build_incumbent_rows_reads_core_registry_fields() -> None:
 
     assert stable["状态"] == "ready"
     assert stable["观察版本"] == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
-    assert stable["收益均值"] == "3.10%"
-    assert "滚动20日真钱能力（中位）" not in stable
-    assert stable["最大回撤均值"] == "-8.20%"
+    assert stable["同窗窗口"] == "2026-07-16 -> 2026-08-19"
+    assert stable["费后收益（同窗25d）"] == "2.10%"
+    assert stable["最大回撤（同窗25d）"] == "-4.10%"
+    assert stable["夏普（同窗25d）"] == "1.250"
+    assert stable["交易次数（同窗25d）"] == 12
+    assert stable["费用总额（同窗25d）"] == "12.50"
+    assert stable["换手（同窗25d）"] == "3456.00"
+    assert stable["平均投资比例（同窗25d）"] == "42.00%"
+    assert "收益均值" not in stable
+    assert "最大回撤均值" not in stable
     assert stable["训练晋级综合分（仅同trader横向比较）"] == "0.1234"
     assert trend["状态"] == "缺失"
 
 
-def test_build_offline_eval_rows_prefers_60d_then_20d_then_5d() -> None:
+def test_build_offline_eval_rows_accepts_only_current_fair25d() -> None:
     rows = _build_offline_eval_rows(
         {
             "results": {
                 "stable__20": {
                     "candidate": {"metrics": {"success": True, "total_return": 0.04, "sharpe_ratio": 1.2, "max_drawdown": -0.03, "trade_count": 8}},
-                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.01}}},
+                    "baselines": {"index": {"metrics": {"success": True, "total_return": 0.01}}},
                 },
-                "trend__60": {
-                    "candidate": {"metrics": {"success": True, "total_return": 0.08, "sharpe_ratio": 1.8, "max_drawdown": -0.06, "trade_count": 9}},
-                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}},
+                "trend__25": {
+                    "window_start": "2026-07-16",
+                    "window_end": "2026-08-19",
+                    "candidate": {
+                        "metrics": {"success": True, "total_return": 0.08, "sharpe_ratio": 1.8, "max_drawdown": -0.06, "trade_count": 9},
+                        "execution_diagnostics": {"cost": {"fees_total": 4.0, "turnover": 1234.0}, "cash_utilization": {"avg_invested_ratio": 0.33}},
+                    },
+                    "baselines": {"index": {"metrics": {"success": True, "total_return": -0.02}}},
                 },
             }
         }
@@ -73,10 +108,15 @@ def test_build_offline_eval_rows_prefers_60d_then_20d_then_5d() -> None:
     stable = next(row for row in rows if row["Trader"] == "stable")
     trend = next(row for row in rows if row["Trader"] == "trend")
 
-    assert stable["窗口"] == 20
-    assert stable["超额收益"] == "3.00%"
-    assert trend["窗口"] == 60
-    assert trend["计划收益"] == "8.00%"
+    assert stable["同窗窗口"] == "-"
+    assert stable["费后收益（同窗25d）"] == "-"
+    assert trend["同窗窗口"] == "2026-07-16 -> 2026-08-19"
+    assert trend["费后收益（同窗25d）"] == "8.00%"
+    assert trend["指数收益（同窗25d）"] == "-2.00%"
+    assert trend["相对指数（同窗25d）"] == "10.00%"
+    assert trend["费用总额（同窗25d）"] == "4.00"
+    assert trend["换手（同窗25d）"] == "1234.00"
+    assert trend["平均投资比例（同窗25d）"] == "33.00%"
 
 
 def test_build_rl_root_cause_rows_humanizes_weights() -> None:

@@ -970,6 +970,47 @@ def test_seat_portfolio_env_default_episode_start_remains_zero() -> None:
     assert diagnostics["unique_start_steps"] == [0]
 
 
+def test_episode_static_active_symbol_schedule_digest_is_seed_reproducible() -> None:
+    frame = build_env_market_frame(close=np.linspace(10.0, 15.9, 60))
+    symbol_map = {
+        f"0000{index:02d}.SZ": frame.copy()
+        for index in range(1, 11)
+    }
+
+    def build(seed: int) -> _SeatPortfolioEnv:
+        return _SeatPortfolioEnv(
+            symbol_to_df=symbol_map,
+            window_size=20,
+            initial_balance=50_000.0,
+            trader_id="trend_rl_trainer",
+            seed=seed,
+            seat_symbol_count=8,
+            active_symbol_permutation_policy="episode_static_v1",
+        )
+
+    env_a = build(42)
+    env_b = build(42)
+    env_c = build(43)
+    for _index in range(6):
+        env_a.reset()
+        env_b.reset()
+        env_c.reset()
+
+    diag_a = env_a.get_episode_start_sampling_diagnostics()
+    diag_b = env_b.get_episode_start_sampling_diagnostics()
+    diag_c = env_c.get_episode_start_sampling_diagnostics()
+    assert diag_a["active_symbol_schedule_digest_sha256"] == diag_b[
+        "active_symbol_schedule_digest_sha256"
+    ]
+    assert diag_a["active_symbol_schedule_digest_sha256"] != diag_c[
+        "active_symbol_schedule_digest_sha256"
+    ]
+    assert diag_a["active_symbol_schedule_count"] == 6
+    assert diag_a["active_symbol_schedule_digest_contract_version"] == (
+        "episode_index_ordered_symbols_jsonl_sha256_v1"
+    )
+
+
 def test_tradability_market_snapshot_reuses_frame_without_stale_values() -> None:
     import numpy as np
 

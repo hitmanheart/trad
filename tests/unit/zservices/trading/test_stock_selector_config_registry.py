@@ -712,6 +712,7 @@ def test_ensure_bootstrap_defaults_upgrades_legacy_shadow_metadata_to_matching_s
             {
                 "timestamp": "2026-04-18T10:31:00+08:00",
                 "selector_version_id": "selector_v20260418",
+                "design_version": "style_fit_shadow_supervised_v2",
                 "label_version": "style_fit_shadow_label_trader_aligned_v1",
             },
             ensure_ascii=False,
@@ -751,6 +752,35 @@ def test_ensure_bootstrap_defaults_upgrades_legacy_shadow_metadata_to_matching_s
     manifest_payload = _as_dict(json.loads(selector_manifest.read_text(encoding="utf-8")))
     assert manifest_payload.get("style_fit_source_mode") == "supervised"
     assert manifest_payload.get("style_fit_shadow_artifact_path") == "runtime_data/style_fit_shadow_supervised/2026-04-18_style_fit_shadow_manifest__job123.json"
+
+
+def test_discovery_ignores_misaligned_v1_style_fit_shadow_manifest(tmp_path: Path) -> None:
+    from zservices.trading.stock_selector_config_registry import _discover_matching_supervised_shadow_metadata
+
+    runtime_dir = tmp_path / "runtime_data"
+    supervised_manifest = runtime_dir / "style_fit_shadow_supervised" / "2026-04-18_style_fit_shadow_manifest__v1.json"
+    supervised_manifest.parent.mkdir(parents=True, exist_ok=True)
+    supervised_manifest.write_text(
+        json.dumps(
+            {
+                "timestamp": "2026-04-18T10:31:00+08:00",
+                "selector_version_id": "selector_v20260418",
+                "design_version": "style_fit_shadow_supervised_v1",
+                "label_version": "style_fit_shadow_label_trader_aligned_v1",
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    assert (
+        _discover_matching_supervised_shadow_metadata(
+            base_dir=runtime_dir,
+            selector_version_id="selector_v20260418",
+        )
+        is None
+    )
 
 
 def test_ensure_bootstrap_defaults_recovers_previous_valid_style_fit_shadow_metadata_from_history(tmp_path: Path) -> None:

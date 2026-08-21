@@ -9,15 +9,20 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pandas as pd
 import pytest
 
+from zservices.training.lgbm_training_runtime import _load_selection_samples
 from zservices.training.style_fit_shadow_training_service import (
     _build_style_fit_feature_row,
+    _build_style_fit_features_and_label,
     _resolve_style_fit_training_context,
+    _StyleFitLabelDrop,
     train_style_fit_shadow_supervised,
 )
 
@@ -25,6 +30,26 @@ from zservices.training.style_fit_shadow_training_service import (
 class _BacktestCfg:
     commission = 0.001
     slippage = 0.001
+
+
+class _CapturingPipeline:
+    last_fit: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
+
+    def __init__(self, *, steps: object) -> None:
+        self.steps = steps
+
+    def fit(
+        self,
+        X: np.ndarray,
+        y: np.ndarray,
+        *,
+        model__sample_weight: np.ndarray,
+    ) -> _CapturingPipeline:
+        type(self).last_fit = (X.copy(), y.copy(), model__sample_weight.copy())
+        return self
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        return np.zeros(len(X), dtype=float)
 
 
 def _require_mapping(value: object) -> dict[str, object]:
@@ -80,11 +105,20 @@ def test_train_style_fit_shadow_supervised_trains_models_and_writes_manifest(
         "zservices.training.style_fit_shadow_training_service._load_selection_samples",
         lambda **kwargs: (
             samples,
-            {"selection_record_count": len(samples), "unique_symbols": len(samples), "by_trader_counts": {"stable": 14, "trend": 14}},
+            {
+                "selection_record_count": len(samples),
+                "unique_symbols": len(samples),
+                "by_trader_counts": {"stable": 14, "trend": 14},
+                "selection_snapshot_file_count": 14,
+                "selection_snapshot_content_sha256": "a" * 64,
+                "selection_snapshot_content_hash_strategy": (
+                    "sha256_v1_sorted_filename_len_u32be_content_len_u64be_raw_bytes"
+                ),
+            },
         ),
     )
 
-    def _fake_build(**kwargs: object) -> tuple[dict[str, float], float, dict[str, str]]:
+    def _fake_build(**kwargs: object) -> tuple[dict[str, float], float, dict[str, str], str]:
         seq = float(int(str(kwargs["as_of_date"]).split("-")[-1]))
         return (
             {
@@ -98,6 +132,7 @@ def test_train_style_fit_shadow_supervised_trains_models_and_writes_manifest(
                 "label_family": "quality_guard_v2" if kwargs["trader_type"] == "stable" else "trend_retention_v2",
                 "label_version": "demo_label",
             },
+            str(kwargs["as_of_date"]),
         )
 
     monkeypatch.setattr(
@@ -142,11 +177,395 @@ def test_train_style_fit_shadow_supervised_trains_models_and_writes_manifest(
     assert first_model["sample_weight_policy"] == "uniform_v1"
     assert sample_weight_summary["mean"] == 1.0
     artifact_payload = _require_mapping(json.loads(artifact_path.read_text(encoding="utf-8")))
+    selection_sample_stats = _require_mapping(artifact_payload["selection_sample_stats"])
+    assert selection_sample_stats["selection_snapshot_file_count"] == 14
+    assert selection_sample_stats["selection_snapshot_content_sha256"] == "a" * 64
+    assert artifact_payload["design_version"] == "style_fit_shadow_supervised_v2"
+    for key in (
+        "style_fit_source_mode",
+        "style_fit_shadow_version_id",
+        "style_fit_shadow_label_version",
+        "style_fit_shadow_artifact_path",
+        "style_fit_shadow_trained_at",
+        "style_fit_shadow_status",
+    ):
+        assert artifact_payload[key] == shadow_meta[key]
     score_calibration_by_trader = _require_mapping(artifact_payload["score_calibration_by_trader"])
     stable_score_calibration = _require_mapping(score_calibration_by_trader["stable"])
     sample_weight_policy_by_trader = _require_mapping(artifact_payload["sample_weight_policy_by_trader"])
     assert stable_score_calibration["method"] == "empirical_quantile_v1"
     assert sample_weight_policy_by_trader["stable"] == "uniform_v1"
+
+
+def test_train_style_fit_shadow_supervised_keeps_features_labels_and_weights_aligned_after_sort(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    model_dir = tmp_path / "models"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    model_dir.mkdir(parents=True, exist_ok=True)
+    artifact_dir = runtime_dir / "research_stylefit_alignment_v2" / "manifests"
+    samples = [
+        SimpleNamespace(as_of_date="2026-03-01", trader_type="stable", symbol=symbol)
+        for symbol in ["B", "A", "D", "C", "E"]
+    ]
+    value_by_symbol = {"A": 1.0, "B": 2.0, "C": 3.0, "D": 4.0, "E": 5.0}
+
+    monkeypatch.setattr(
+        "zservices.training.style_fit_shadow_training_service._load_selection_samples",
+        lambda **kwargs: (
+            samples,
+            {"selection_record_count": len(samples), "unique_symbols": len(samples), "by_trader_counts": {"stable": 5}},
+        ),
+    )
+
+    def _fake_build(**kwargs: object) -> tuple[dict[str, float], float, dict[str, str], str]:
+        value = value_by_symbol[str(kwargs["symbol"])]
+        return (
+            {
+                "avg_amount_60d": value,
+                "avg_volume_60d": 100.0 + value,
+                "volatility_20d": 0.01 + value / 100.0,
+                "return_20d": value / 10.0,
+            },
+            value * 10.0,
+            {"label_family": "alignment_test", "label_version": "alignment_test_v1"},
+            str(kwargs["as_of_date"]),
+        )
+
+    monkeypatch.setattr(
+        "zservices.training.style_fit_shadow_training_service._build_style_fit_features_and_label",
+        _fake_build,
+    )
+    monkeypatch.setattr(
+        "zservices.training.style_fit_shadow_training_service._compute_style_fit_sample_weight",
+        lambda **kwargs: (float(kwargs["features"]["avg_amount_60d"]) * 100.0, {"policy": "alignment_test"}),
+    )
+    monkeypatch.setattr(
+        "zservices.training.style_fit_shadow_training_service.get_backtest_config",
+        lambda: _BacktestCfg(),
+    )
+    monkeypatch.setattr("sklearn.pipeline.Pipeline", _CapturingPipeline)
+    _CapturingPipeline.last_fit = None
+
+    result = train_style_fit_shadow_supervised(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        selector_manifest={
+            "as_of_date": "2026-03-31",
+            "trader_types": ["stable"],
+            "horizon_days_by_trader": {"stable": 20},
+        },
+        selector_version_id="lgbm_ranker__2026-03-31__alignment_test",
+        job_id="alignment_test",
+        artifact_dir=artifact_dir,
+        min_train_rows_per_trader=5,
+    )
+
+    assert result["success"] is True
+    assert result["artifact_manifest_path"] == (
+        "runtime_data/research_stylefit_alignment_v2/manifests/"
+        "2026-03-31_style_fit_shadow_manifest__alignment_test.json"
+    )
+    assert artifact_dir.is_dir()
+    assert not (runtime_dir / "style_fit_shadow_supervised").exists()
+    assert _CapturingPipeline.last_fit is not None
+    X_train, y_train, w_train = _CapturingPipeline.last_fit
+    assert X_train[:, 0].tolist() == [1.0, 2.0, 3.0, 4.0]
+    assert y_train.tolist() == [10.0, 20.0, 30.0, 40.0]
+    assert w_train.tolist() == [100.0, 200.0, 300.0, 400.0]
+
+
+def test_train_style_fit_shadow_supervised_anchors_window_and_records_label_maturity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    model_dir = runtime_dir / "research" / "stylefit_alignment_v2" / "models"
+    artifact_dir = runtime_dir / "research" / "stylefit_alignment_v2" / "manifests"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    model_dir.mkdir(parents=True, exist_ok=True)
+    samples = [
+        SimpleNamespace(
+            as_of_date=f"2026-07-{day:02d}",
+            trader_type="stable",
+            symbol=f"6000{day:02d}.SH",
+        )
+        for day in range(1, 7)
+    ]
+    captured_load_args: dict[str, object] = {}
+
+    def _fake_load(**kwargs: object) -> tuple[list[SimpleNamespace], dict[str, object]]:
+        captured_load_args.update(kwargs)
+        return samples, {
+            "selection_record_count": len(samples),
+            "unique_symbols": len(samples),
+            "by_trader_counts": {"stable": len(samples)},
+        }
+
+    def _fake_build(
+        **kwargs: object,
+    ) -> tuple[dict[str, float], float, dict[str, str], str] | _StyleFitLabelDrop:
+        day = int(str(kwargs["as_of_date"]).split("-")[-1])
+        if day == 6:
+            return _StyleFitLabelDrop(
+                reason="label_exit_after_training_as_of_date",
+                label_exit_date="2026-07-21",
+            )
+        value = float(day)
+        return (
+            {
+                "avg_amount_60d": 100.0 + value,
+                "avg_volume_60d": 200.0 + value,
+                "volatility_20d": 0.02 + value / 1000.0,
+                "return_20d": value / 100.0,
+            },
+            value / 100.0,
+            {"label_family": "maturity_test", "label_version": "maturity_test_v1"},
+            "2026-07-20",
+        )
+
+    monkeypatch.setattr(
+        "zservices.training.style_fit_shadow_training_service._load_selection_samples",
+        _fake_load,
+    )
+    monkeypatch.setattr(
+        "zservices.training.style_fit_shadow_training_service._build_style_fit_features_and_label",
+        _fake_build,
+    )
+    monkeypatch.setattr(
+        "zservices.training.style_fit_shadow_training_service.get_backtest_config",
+        lambda: _BacktestCfg(),
+    )
+
+    result = train_style_fit_shadow_supervised(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        selector_manifest={
+            "as_of_date": "2026-08-19",
+            "trader_types": ["stable"],
+            "horizon_days_by_trader": {"stable": 12},
+        },
+        selector_version_id="maturity_test",
+        job_id="maturity_test",
+        artifact_dir=artifact_dir,
+        training_as_of_date="2026-07-20",
+        window_days=365,
+        min_train_rows_per_trader=5,
+    )
+
+    assert captured_load_args["as_of_date"] == date(2026, 7, 20)
+    assert result["training_as_of_date"] == "2026-07-20"
+    assert result["window_start_date"] == "2025-07-20"
+    assert result["label_maturity_policy"] == (
+        "label_exit_trading_date_lte_training_as_of_date_v1"
+    )
+    assert result["label_maturity_drop_counts_by_trader"] == {"stable": 1}
+    assert result["artifact_manifest_path"] == (
+        "runtime_data/research/stylefit_alignment_v2/manifests/"
+        "2026-07-20_style_fit_shadow_manifest__maturity_test.json"
+    )
+    artifact_path = runtime_dir / _require_string(result["artifact_manifest_path"]).replace(
+        "runtime_data/", "", 1
+    )
+    artifact = _require_mapping(json.loads(artifact_path.read_text(encoding="utf-8")))
+    assert artifact["training_as_of_date"] == "2026-07-20"
+    assert artifact["window_start_date"] == "2025-07-20"
+    assert artifact["label_maturity_drop_counts_by_trader"] == {"stable": 1}
+    model = _require_mapping_rows(artifact["models"])[0]
+    assert model["drop_reasons"] == {"label_exit_after_training_as_of_date": 1}
+    assert model["label_exit_date_max"] == "2026-07-20"
+
+
+@pytest.mark.parametrize(
+    ("model_dir_kind", "artifact_dir_kind", "error"),
+    [
+        (
+            "research",
+            "missing",
+            "historical_style_fit_training_requires_explicit_artifact_dir",
+        ),
+        (
+            "formal",
+            "research",
+            "historical_style_fit_training_model_dir_must_be_research_isolated",
+        ),
+        (
+            "research",
+            "formal",
+            "historical_style_fit_training_artifact_dir_must_be_research_isolated",
+        ),
+    ],
+)
+def test_historical_style_fit_training_requires_research_isolated_outputs(
+    tmp_path: Path,
+    model_dir_kind: str,
+    artifact_dir_kind: str,
+    error: str,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    research_root = runtime_dir / "research" / "stylefit_alignment_v2"
+    model_dir = research_root / "models" if model_dir_kind == "research" else tmp_path / "models"
+    artifact_dir = (
+        None
+        if artifact_dir_kind == "missing"
+        else research_root / "manifests"
+        if artifact_dir_kind == "research"
+        else runtime_dir / "style_fit_shadow_supervised"
+    )
+
+    with pytest.raises(ValueError, match=error):
+        train_style_fit_shadow_supervised(
+            runtime_dir=runtime_dir,
+            model_dir=model_dir,
+            selector_manifest={},
+            selector_version_id="historical_research_guard_test",
+            job_id="historical_research_guard_test",
+            artifact_dir=artifact_dir,
+            training_as_of_date="2026-07-20",
+        )
+
+
+def test_build_style_fit_label_maturity_uses_actual_trading_exit_date(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dates = pd.bdate_range("2026-03-02", periods=80)
+    close = np.linspace(10.0, 18.0, len(dates))
+    frame = pd.DataFrame(
+        {
+            "date": dates,
+            "open": close,
+            "high": close * 1.01,
+            "low": close * 0.99,
+            "close": close,
+            "volume": np.linspace(1000.0, 2000.0, len(dates)),
+        }
+    )
+
+    class _Manager:
+        def get_stock_data(self, **_kwargs: object) -> pd.DataFrame:
+            return frame.copy()
+
+    monkeypatch.setattr(
+        "zservices.training.style_fit_shadow_training_service.get_local_unified_data_manager",
+        lambda: _Manager(),
+    )
+    base_date = dates[60].date().isoformat()
+    exit_date = dates[63].date()
+    before_exit = dates[62].date()
+
+    immature = _build_style_fit_features_and_label(
+        symbol="600001.SH",
+        as_of_date=base_date,
+        trader_type="stable",
+        horizon_days=2,
+        lookback_days=90,
+        commission=0.001,
+        slippage=0.001,
+        label_maturity_cutoff_date=before_exit,
+    )
+    assert isinstance(immature, _StyleFitLabelDrop)
+    assert immature.reason == "label_exit_after_training_as_of_date"
+    assert immature.label_exit_date == exit_date.isoformat()
+
+    mature = _build_style_fit_features_and_label(
+        symbol="600001.SH",
+        as_of_date=base_date,
+        trader_type="stable",
+        horizon_days=2,
+        lookback_days=90,
+        commission=0.001,
+        slippage=0.001,
+        label_maturity_cutoff_date=exit_date,
+    )
+    assert isinstance(mature, tuple)
+    assert mature[3] == exit_date.isoformat()
+
+
+def test_load_selection_samples_anchors_both_window_bounds_to_as_of_date(
+    tmp_path: Path,
+) -> None:
+    history_dir = tmp_path / "runtime_data" / "stock_selection_history"
+    history_dir.mkdir(parents=True)
+    for snapshot_date, symbol in (
+        ("2025-07-19", "TOO_EARLY"),
+        ("2025-07-20", "WINDOW_START"),
+        ("2026-07-20", "WINDOW_END"),
+        ("2026-07-21", "TOO_LATE"),
+    ):
+        payload = {
+            "stock_selection_by_trader": {
+                "stable": {"selected_symbols": [symbol], "used_moe": False}
+            }
+        }
+        (history_dir / f"{snapshot_date}_stock_selection_by_trader.json").write_text(
+            json.dumps(payload),
+            encoding="utf-8",
+        )
+
+    samples, stats = _load_selection_samples(
+        runtime_dir=tmp_path / "runtime_data",
+        window_days=365,
+        as_of_date=date(2026, 7, 20),
+    )
+
+    assert [sample.symbol for sample in samples] == ["WINDOW_START", "WINDOW_END"]
+    assert stats["window_start_date"] == "2025-07-20"
+    assert stats["window_end_date"] == "2026-07-20"
+    assert stats["selection_snapshot_file_count"] == 2
+    assert stats["selection_snapshot_content_hash_strategy"] == (
+        "sha256_v1_sorted_filename_len_u32be_content_len_u64be_raw_bytes"
+    )
+
+
+def test_load_selection_samples_content_hash_changes_when_included_snapshot_changes(
+    tmp_path: Path,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    history_dir = runtime_dir / "stock_selection_history"
+    history_dir.mkdir(parents=True)
+    snapshot_path = history_dir / "2026-07-20_stock_selection_by_trader.json"
+
+    def _write_snapshot(symbol: str) -> None:
+        snapshot_path.write_text(
+            json.dumps(
+                {
+                    "stock_selection_by_trader": {
+                        "stable": {
+                            "selected_symbols": [symbol],
+                            "used_moe": False,
+                        }
+                    }
+                },
+                sort_keys=True,
+            ),
+            encoding="utf-8",
+        )
+
+    _write_snapshot("600001.SH")
+    _, before = _load_selection_samples(
+        runtime_dir=runtime_dir,
+        window_days=365,
+        as_of_date=date(2026, 7, 20),
+    )
+    _, repeated = _load_selection_samples(
+        runtime_dir=runtime_dir,
+        window_days=365,
+        as_of_date=date(2026, 7, 20),
+    )
+    _write_snapshot("600002.SH")
+    _, after = _load_selection_samples(
+        runtime_dir=runtime_dir,
+        window_days=365,
+        as_of_date=date(2026, 7, 20),
+    )
+
+    assert before["selection_snapshot_file_count"] == 1
+    assert after["selection_snapshot_file_count"] == 1
+    assert before["selection_record_count"] == after["selection_record_count"] == 1
+    assert before["selection_snapshot_content_sha256"] == repeated["selection_snapshot_content_sha256"]
+    assert before["selection_snapshot_content_sha256"] != after["selection_snapshot_content_sha256"]
 
 
 def test_train_style_fit_shadow_supervised_keeps_previous_metadata_on_failure(
@@ -241,6 +660,7 @@ def test_train_style_fit_shadow_supervised_caps_explorer_daily_samples(
             },
             0.01,
             {"label_family": "structural_repair_v1", "label_version": "demo_explorer_label"},
+            str(kwargs["as_of_date"]),
         ),
     )
     monkeypatch.setattr(
@@ -326,6 +746,39 @@ def test_resolve_style_fit_training_context_uses_mixed_registry_current() -> Non
     }
 
 
+def test_resolve_style_fit_training_context_preserves_manifest_lineage_without_registry() -> None:
+    context = _resolve_style_fit_training_context(
+        selector_manifest={
+            "trader_types": ["stable", "trend"],
+            "horizon_days_by_trader": {"stable": 12},
+            "label_version_by_trader": {
+                "stable": "label_v7_industry_neutral_quality_guard_v2_h12",
+                "trend": "label_v7_industry_neutral_trend_retention_v2_h10",
+            },
+            "feature_scope_by_trader": {
+                "stable": "stable_v11_1_structure_plus_market_heat_no_energy_v1",
+                "trend": "trend_v11_1_structure_plus_energy_v1",
+            },
+        },
+        previous_registry_metadata=None,
+    )
+
+    assert context == {
+        "trader_types": ["stable", "trend"],
+        "horizon_days_by_trader": {"stable": 12, "trend": 10},
+        "label_version_by_trader": {
+            "stable": "label_v7_industry_neutral_quality_guard_v2_h12",
+            "trend": "label_v7_industry_neutral_trend_retention_v2_h10",
+        },
+        "feature_scope_by_trader": {
+            "stable": "stable_v11_1_structure_plus_market_heat_no_energy_v1",
+            "trend": "trend_v11_1_structure_plus_energy_v1",
+        },
+        "context_source": "selector_manifest",
+        "is_mixed_formal_current": False,
+    }
+
+
 def test_train_style_fit_shadow_supervised_uses_mixed_registry_current_even_if_manifest_is_single_trader(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -361,7 +814,7 @@ def test_train_style_fit_shadow_supervised_uses_mixed_registry_current_even_if_m
 
     captured_horizons: dict[str, int] = {}
 
-    def _fake_build(**kwargs: object) -> tuple[dict[str, float], float, dict[str, str]]:
+    def _fake_build(**kwargs: object) -> tuple[dict[str, float], float, dict[str, str], str]:
         trader_type = str(kwargs["trader_type"])
         captured_horizons[trader_type] = _require_int(kwargs["horizon_days"])
         seq = float(int(str(kwargs["as_of_date"]).split("-")[-1]))
@@ -392,6 +845,7 @@ def test_train_style_fit_shadow_supervised_uses_mixed_registry_current_even_if_m
                 "label_family": f"{trader_type}_demo",
                 "label_version": "demo_label",
             },
+            str(kwargs["as_of_date"]),
         )
 
     monkeypatch.setattr(

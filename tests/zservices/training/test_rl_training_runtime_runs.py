@@ -65,6 +65,9 @@ from zservices.training.rl_training_runtime_training_flow_helpers import (
     _build_training_env_kwargs_by_stage,
     _collect_episode_start_sampling_diagnostics,
 )
+from zservices.training.rl_training_runtime_training_setup_helpers import (
+    _build_symbol_frame_map_content_digest,
+)
 from zservices.training.rl_training_runtime import _build_formal_candidate_snapshot_alignment
 from zservices.training.rl_training_runtime_data import (
     _load_daily_selector_rankings,
@@ -1315,6 +1318,36 @@ def test_episode_start_sampling_persistence_omits_unbounded_episode_details() ->
             "unique_start_steps": [0],
         }
     ]
+
+
+def test_prepared_frame_digest_covers_index_dtype_columns_and_values() -> None:
+    frame = pd.DataFrame(
+        {"close": pd.Series([10.0, 11.0], dtype="float64")},
+        index=pd.date_range("2026-08-18", periods=2, name="trade_date"),
+    )
+    base = _build_symbol_frame_map_content_digest(
+        {"000001.SZ": frame},
+        stage="stage1_broad",
+    )
+    copied = _build_symbol_frame_map_content_digest(
+        {"000001.SZ": frame.copy()},
+        stage="stage1_broad",
+    )
+    changed_value = frame.copy()
+    changed_value.iloc[1, 0] = 12.0
+    changed_index = frame.copy()
+    changed_index.index = pd.date_range("2026-08-17", periods=2, name="trade_date")
+
+    assert base["sha256"] == copied["sha256"]
+    assert base["sha256"] != _build_symbol_frame_map_content_digest(
+        {"000001.SZ": changed_value},
+        stage="stage1_broad",
+    )["sha256"]
+    assert base["sha256"] != _build_symbol_frame_map_content_digest(
+        {"000001.SZ": changed_index},
+        stage="stage1_broad",
+    )["sha256"]
+    assert base["covers"] == ["symbol", "index", "columns", "dtype", "values"]
 
 
 def test_rl_training_runtime_applies_seeded_random_start_to_stage1_only(
@@ -4726,6 +4759,74 @@ def test_rl_training_runtime_can_reuse_selection_artifact_for_pure_seed_compare(
     assert bool(optimization_context_b.get("selection_reuse_required")) is True
     assert str(optimization_context_b.get("compare_baseline_manifest_path") or "").endswith(f"runtime_data/training_runs/{run_id_a}/manifest.json")
     assert str(optimization_context_b.get("compare_baseline_as_of_date") or "") == "2026-04-18"
+
+    res_c = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata=_build_training_runtime_metadata(
+            runtime_dir=runtime_dir,
+            data_root=data_root,
+            universe_symbols=symbols,
+            stage1_timesteps=24,
+            stage2_timesteps=12,
+            eval_episodes=1,
+            seed=123,
+            extra_metadata={
+                "research_algorithm_seed": 7,
+                "training_release_lane": "research_only",
+                "registry_write_enabled": False,
+                "disable_incumbent_continue": True,
+                "repeat_total": 1,
+                "selection_reuse_run_id": run_id_a,
+                "selection_reuse_required": True,
+                "active_symbol_permutation_policy": "episode_static_v1",
+            },
+        ),
+    )
+    assert res_c.get("success") is True
+    manifest_c = json.loads(Path(str(res_c.get("manifest_path"))).read_text(encoding="utf-8"))
+    meta_c = _dict_payload(manifest_c.get("metadata"))
+    seed_contract = _dict_payload(meta_c.get("training_seed_contract"))
+    data_identity_a = _dict_payload(meta_a.get("prepared_training_data_identity"))
+    data_identity_c = _dict_payload(meta_c.get("prepared_training_data_identity"))
+    restoration = _dict_payload(meta_c.get("training_environment_seed_restoration"))
+    signature_c = _dict_payload(meta_c.get("model_compatibility_signature"))
+
+    assert seed_contract["canonical_run_seed"] == 123
+    assert seed_contract["algorithm_seed"] == 7
+    assert seed_contract["stage1_environment_seed"] == 123
+    assert seed_contract["stage2_environment_seed"] == 130
+    assert seed_contract["algorithm_seed_decoupled"] is True
+    assert seed_contract["promotion_eligible"] is False
+    assert str(seed_contract.get("selection_source_sha256") or "")
+    assert data_identity_c == data_identity_a
+    assert _dict_payload(restoration.get("stage1"))["seed"] == 123
+    assert _dict_payload(restoration.get("stage2"))["seed"] == 130
+    assert "seed" not in signature_c
+    assert "algorithm_seed" not in signature_c
+
+
+def test_research_algorithm_seed_rejects_formal_release_lane(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="research_algorithm_seed_requires_research_only"):
+        run_scheduled_trader_rl_training_job(
+            trader_type="trend",
+            window_days=90,
+            trigger_source="test",
+            extra_metadata={
+                "runtime_dir": str(tmp_path / "runtime_data"),
+                "data_root": str(tmp_path / "data"),
+                "as_of_date": "2026-08-19",
+                "seed": 42,
+                "research_algorithm_seed": 43,
+                "training_release_lane": "formal_challenger",
+                "registry_write_enabled": False,
+                "disable_incumbent_continue": True,
+                "repeat_total": 1,
+                "selection_reuse_required": True,
+                "selection_artifact_path": str(tmp_path / "selection.json"),
+            },
+        )
 
 
 def test_rl_training_runtime_applies_all_stage_holdout_to_training_and_artifacts(

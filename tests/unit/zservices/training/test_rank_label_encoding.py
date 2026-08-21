@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 
 def test_encode_rank_labels_0_4_is_monotonic_and_bounded() -> None:
     from zservices.training.lgbm_training_runtime import _encode_rank_labels_0_4
@@ -78,3 +80,28 @@ def test_label_distribution_acc_tracks_quantiles_and_neutral_variance() -> None:
     assert 0.0 <= float(dist["positive_rate"]) <= 1.0
     assert 0.0 <= float(dist["extreme_tail_share_p01_p99"]) <= 1.0
     assert dist["variance_ratio_post_vs_pre"] is not None
+
+
+def test_target_encoding_ids_preserve_incumbent_and_add_equal_frequency_candidate() -> None:
+    from zservices.training.lgbm_training_runtime_ranker_config import (
+        LGBM_TARGET_ENCODING_DEFAULT,
+        LGBM_TARGET_ENCODING_EQUAL_FREQUENCY_V1,
+        build_lgbm_recipe_identity,
+        encode_rank_labels_equal_frequency_0_4_v1,
+        encode_rank_labels_legacy_0_4,
+        resolve_lgbm_target_encoder,
+    )
+
+    values = [0.0, 1.0, 2.0, 3.0, 4.0]
+    assert encode_rank_labels_legacy_0_4(values) == [0, 1, 2, 3, 4]
+    assert encode_rank_labels_equal_frequency_0_4_v1(values) == [0, 1, 2, 3, 4]
+    assert encode_rank_labels_legacy_0_4([1.0, 1.0, 1.0]) == [0, 2, 4]
+    assert encode_rank_labels_equal_frequency_0_4_v1([1.0, 1.0, 1.0]) == [0, 1, 3]
+    assert resolve_lgbm_target_encoder(LGBM_TARGET_ENCODING_DEFAULT)(values) == [0, 1, 2, 3, 4]
+    assert resolve_lgbm_target_encoder(LGBM_TARGET_ENCODING_EQUAL_FREQUENCY_V1)(values) == [0, 1, 2, 3, 4]
+    with pytest.raises(ValueError, match="unknown_lgbm_target_encoding"):
+        resolve_lgbm_target_encoder("unknown")
+
+    base = {"target_encoding": LGBM_TARGET_ENCODING_DEFAULT}
+    candidate = {"target_encoding": LGBM_TARGET_ENCODING_EQUAL_FREQUENCY_V1}
+    assert build_lgbm_recipe_identity(base)["sha256"] != build_lgbm_recipe_identity(candidate)["sha256"]

@@ -224,6 +224,7 @@ class _StructureIntentAdapterProtocol(Protocol):
 
 class LGBMRankerRuntimeAdapters(Protocol):
     style_fit_shadow: _StyleFitShadowAdapterProtocol
+    style_fit_formal_blend_weight_override: float | None
     sector_feature: _SectorFeatureAdapterProtocol
     market_env_daily_facts: _MarketEnvDailyFactsAdapterProtocol
     stock_behavior: _StockBehaviorAdapterProtocol
@@ -304,6 +305,7 @@ class _NullStructureIntentAdapter:
 class _DefaultLGBMRankerRuntimeAdapters:
     def __init__(self) -> None:
         self.style_fit_shadow: _StyleFitShadowAdapterProtocol = _NullStyleFitShadowAdapter()
+        self.style_fit_formal_blend_weight_override: float | None = None
         self.sector_feature: _SectorFeatureAdapterProtocol = _NullSectorFeatureAdapter()
         self.market_env_daily_facts: _MarketEnvDailyFactsAdapterProtocol = _NullMarketEnvDailyFactsAdapter()
         self.stock_behavior: _StockBehaviorAdapterProtocol = _NullStockBehaviorAdapter()
@@ -448,8 +450,21 @@ def _dict_float_by_str_key(raw: object) -> dict[str, float]:
     return out
 
 
-def _resolve_style_fit_formal_blend_weight(payload: Mapping[str, object]) -> float:
-    raw = payload.get("style_fit_formal_blend_weight", DEFAULT_STYLE_FIT_FORMAL_BLEND_WEIGHT)
+def _resolve_style_fit_formal_blend_weight(
+    payload: Mapping[str, object],
+    *,
+    runtime_adapters: LGBMRankerRuntimeAdapters | None = None,
+) -> float:
+    adapter_override = (
+        getattr(runtime_adapters, "style_fit_formal_blend_weight_override", None)
+        if runtime_adapters is not None
+        else None
+    )
+    raw = (
+        adapter_override
+        if adapter_override is not None
+        else payload.get("style_fit_formal_blend_weight", DEFAULT_STYLE_FIT_FORMAL_BLEND_WEIGHT)
+    )
     value = _safe_float_or_none(raw)
     if value is None or not np.isfinite(value):
         value = DEFAULT_STYLE_FIT_FORMAL_BLEND_WEIGHT
@@ -1202,7 +1217,10 @@ def score_candidates_with_lgbm_ranker(
     )
     style_models = _json_dict(style_fit_shadow_models.get("models"))
     trader_style_model_loaded = str(trader_type or "").strip().lower() in style_models
-    style_fit_blend_weight = _resolve_style_fit_formal_blend_weight(payload)
+    style_fit_blend_weight = _resolve_style_fit_formal_blend_weight(
+        payload,
+        runtime_adapters=adapters,
+    )
     style_fit_blend_requested = bool(style_fit_blend_weight > 0.0)
     style_fit_blend_enabled = bool(trader_style_model_loaded and style_fit_blend_weight > 0.0)
     style_fit_by_symbol: dict[str, JsonDict] = {}
@@ -1291,6 +1309,11 @@ def score_candidates_with_lgbm_ranker(
     diag["score_contract"] = "scores_are_final_style_fit_blended_score; raw_lgbm_score_is_in_diagnostics"
     diag["style_fit_formal_blend_enabled"] = bool(style_fit_blend_enabled)
     diag["style_fit_formal_blend_weight"] = float(style_fit_blend_weight)
+    diag["style_fit_formal_blend_weight_source"] = (
+        "runtime_adapter_override"
+        if getattr(adapters, "style_fit_formal_blend_weight_override", None) is not None
+        else "model_payload_or_default"
+    )
     diag["style_fit_formal_blend_source"] = "supervised_shadow_model"
     diag["style_fit_missing_policy"] = "style_fit_missing_fail_fast_for_formal_blend"
     diag["style_fit_formal_blend_applied_count"] = int(style_fit_blend_applied_count)

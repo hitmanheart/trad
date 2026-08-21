@@ -33,6 +33,10 @@ from share.contracts.stock_selection_quality_contracts import (
 )
 from share.utils.stock_selection_supervised_features import calc_max_intraday_drawdown
 from share.utils.utc_time import utc_now
+from zservices.training.lgbm_training_runtime_ranker_config import (
+    LGBM_TARGET_ENCODING_DEFAULT,
+    resolve_lgbm_target_encoder,
+)
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
@@ -71,20 +75,6 @@ def _normalize_yyyymmdd(value: str | None) -> str:
     if len(text) == 8 and text.isdigit():
         return text
     raise ValueError(f"invalid_yyyymmdd:{value!r}")
-
-
-def _encode_rank_labels_0_4(values: list[float]) -> list[int]:
-    if not values:
-        return []
-    arr = np.asarray([float(v) if _safe_float(v) is not None else float("nan") for v in values], dtype=float)
-    finite_mask = np.isfinite(arr)
-    if int(finite_mask.sum()) <= 0:
-        return [0 for _ in values]
-    filled = np.where(finite_mask, arr, np.nanmedian(arr[finite_mask]))
-    ranks = pd.Series(filled).rank(method="average").to_numpy(dtype=float)
-    size = max(1, int(len(values)))
-    buckets = np.minimum(np.floor((ranks - 1.0) * 5.0 / float(size)).astype(int), 4)
-    return [int(max(0, min(4, x))) for x in buckets.tolist()]
 
 
 def _safe_float(value: object) -> float | None:
@@ -571,7 +561,7 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
     mature_horizon_days_by_trader: Mapping[str, int] | None = None,
     recent_mature_signal_days: int | None = None,
     topk: int = 10,
-    quality_run_id: str = "candidate_history_live_scores",
+    quality_run_id: str = "candidate_generation_policy_score_quality",
 ) -> StockSelectionQualitySnapshot:
     runtime_root = Path(runtime_dir)
     candidate_history_dir = runtime_root / "candidate_history"
@@ -762,30 +752,18 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
         )
         for trader, payload in trader_payloads.items()
     }
-    all_traders_have_mature_posterior = bool(mature_posterior_evidence_by_trader) and all(
-        mature_posterior_evidence_by_trader.values()
-    )
     latest_as_of = max(str(iso_date) for _payload, _lineage, iso_date, _idx in candidate_rows)
-    lineage_status = (
-        "qualified_current_selector"
-        if (
-            target_selector_version
-            and len(lineage_selector_versions) == 1
-            and lineage_missing_file_count == 0
-            and lineage_conflict_file_count == 0
-        )
-        else "mixed_or_unqualified"
-    )
+    lineage_status = "candidate_generation_only"
     return build_stock_selection_quality_snapshot_from_ranker_parts(
-        quality_run_id=str(quality_run_id or "candidate_history_live_scores"),
+        quality_run_id=str(quality_run_id or "candidate_generation_policy_score_quality"),
         as_of_date=str(latest_as_of),
         trader_payloads=trader_payloads,
         design_version=FORWARD_ADJUSTED_QUALITY_DESIGN_VERSION,
-        feature_set_version="candidate_history_live_scores",
+        feature_set_version="candidate_generation_policy_scores",
         label_family_version="forward_adjusted_open_to_open_net_cost_v2",
-        training_profile_id="candidate_history_live_scores",
-        execution_mode="candidate_history_backfill",
-        source="candidate_history_live_scores",
+        training_profile_id="candidate_generation_policy_scores",
+        execution_mode="candidate_generation_policy_score_backfill",
+        source="candidate_generation_policy_score_quality",
         include_splits=("val",),
         metadata={
             "score_window_source": "runtime_data/candidate_history/*_candidate_symbols_by_trader.json",
@@ -802,17 +780,15 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
             "lineage_selection_history_fill_file_count": int(lineage_selection_history_fill_file_count),
             "lineage_conflict_file_count": int(lineage_conflict_file_count),
             "lineage_status": lineage_status,
+            "score_semantics": "candidate_generation_policy_score_v1",
+            "selector_quality_use_allowed": False,
             "recent_mature_signal_days_requested": int(requested_recent_days),
             "recent_mature_window_by_trader": mature_window_by_trader,
             "mature_posterior_evidence_by_trader": mature_posterior_evidence_by_trader,
             "feature_group_ic_unavailable_reason": "candidate_history_has_scores_but_not_full_feature_matrix",
             "price_adjustment_semantics": FORWARD_ADJUSTED_PRICE_SEMANTICS,
             "price_adjustment_coverage": adjustment_coverage,
-            "derived_readout_eligible": (
-                lineage_status == "qualified_current_selector"
-                and _adjustment_coverage_is_complete(adjustment_coverage)
-                and all_traders_have_mature_posterior
-            ),
+            "derived_readout_eligible": False,
         },
         topk=int(topk),
     )
@@ -830,6 +806,8 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
     recent_mature_signal_days: int = 20,
     topk: int = 10,
     quality_run_id: str = "frozen_selector_topk_posterior",
+    reject_mismatched_selector_versions: bool = True,
+    reject_missing_selector_version: bool = True,
 ) -> StockSelectionQualitySnapshot:
     """Build a read-only TopK posterior from a formal-current frozen selector root.
 
@@ -898,11 +876,15 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
             raise ValueError(f"frozen_selector_snapshot_as_of_date_mismatch:{path.as_posix()}")
         version = str(payload.get("stock_selector_version_id") or "").strip()
         if not version:
-            raise ValueError(f"frozen_selector_snapshot_missing_version:{path.as_posix()}")
+            if reject_missing_selector_version:
+                raise ValueError(f"frozen_selector_snapshot_missing_version:{path.as_posix()}")
+            continue
         if target_selector_version and version != target_selector_version:
-            raise ValueError(
-                f"frozen_selector_snapshot_version_mismatch:expected={target_selector_version}:actual={version}:path={path.as_posix()}"
-            )
+            if reject_mismatched_selector_versions:
+                raise ValueError(
+                    f"frozen_selector_snapshot_version_mismatch:expected={target_selector_version}:actual={version}:path={path.as_posix()}"
+                )
+            continue
         observed_selector_versions.add(version)
         stock_selection_by_trader = _dict_or_empty(payload.get("stock_selection_by_trader"))
         for trader in sorted(required_lineage_traders):
@@ -1110,6 +1092,60 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
     )
 
 
+def build_stock_selection_quality_snapshot_from_live_selector_history(
+    *,
+    runtime_dir: Path,
+    unified_root: Path | None = None,
+    as_of_date: str | None = None,
+    selector_version_id: str,
+    mature_horizon_days_by_trader: Mapping[str, int],
+    expected_label_versions_by_trader: Mapping[str, str],
+    trader_types: Collection[str] | None = None,
+    recent_mature_signal_days: int = 20,
+    topk: int = 10,
+    quality_run_id: str = "stock_selection_history_live_scores",
+) -> StockSelectionQualitySnapshot:
+    """Build current-selector TopK posterior from the canonical live selection history."""
+    runtime_root = Path(runtime_dir)
+    requested_traders = {
+        str(trader or "").strip().lower()
+        for trader in (trader_types or mature_horizon_days_by_trader.keys())
+        if str(trader or "").strip()
+    }
+    snapshot = build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
+        snapshot_root=runtime_root / "stock_selection_history",
+        unified_root=unified_root,
+        as_of_date=as_of_date,
+        selector_version_id=selector_version_id,
+        mature_horizon_days_by_trader=mature_horizon_days_by_trader,
+        expected_label_versions_by_trader=expected_label_versions_by_trader,
+        trader_types=requested_traders,
+        recent_mature_signal_days=recent_mature_signal_days,
+        topk=topk,
+        quality_run_id=quality_run_id,
+        reject_mismatched_selector_versions=False,
+        reject_missing_selector_version=False,
+    )
+    included_traders = set(snapshot.by_trader)
+    all_requested_traders_mature = bool(requested_traders) and requested_traders <= included_traders
+    snapshot.quality_run_id = str(quality_run_id or "stock_selection_history_live_scores")
+    snapshot.execution_mode = "live_selector_history_topk_posterior"
+    snapshot.source = "stock_selection_history_live_scores"
+    snapshot.label_family_version = "forward_adjusted_live_selector_topk_posterior_v2"
+    snapshot.metadata.update(
+        {
+            "score_semantics": "formal_selector_final_score",
+            "score_window_source": "runtime_data/stock_selection_history/*_stock_selection_by_trader.json",
+            "all_requested_traders_mature": all_requested_traders_mature,
+            "derived_readout_eligible": (
+                all_requested_traders_mature
+                and _adjustment_coverage_is_complete(_dict_or_empty(snapshot.metadata.get("price_adjustment_coverage")))
+            ),
+        }
+    )
+    return snapshot
+
+
 def _resolve_latest_lgbm_manifest_path(*, runtime_dir: Path, as_of_date: str | None = None) -> Path:
     manifest_dir = Path(runtime_dir) / "stock_selection_lgbm_ranker"
     if not manifest_dir.exists():
@@ -1203,6 +1239,13 @@ def _build_shared_requests_from_manifest(
         trader_feature_cols = effective_feature_cols or list(feature_cols)
         trader_stats = _dict_or_empty(dataset_stats_by_trader.get(trader_type))
         dataset_config = _dict_or_empty(trader_stats.get("config"))
+        target_encoding = str(
+            model_entry.get("target_encoding")
+            or dataset_config.get("target_encoding")
+            or manifest.get("target_encoding")
+            or LGBM_TARGET_ENCODING_DEFAULT
+        ).strip()
+        encode_relevance = resolve_lgbm_target_encoder(target_encoding)
         exact_split_date_ranges = _dict_or_empty(model_entry.get("exact_split_date_ranges"))
         if not exact_split_date_ranges:
             exact_split_date_ranges = _dict_or_empty(dataset_config.get("split_date_ranges"))
@@ -1256,12 +1299,13 @@ def _build_shared_requests_from_manifest(
             stock_pool_price_threshold_yuan=float(
                 _safe_float(universe_thresholds.get("price_threshold_yuan")) or 1.0
             ),
+            target_encoding=target_encoding,
         )
         requests.append(
             SharedTraderDatasetRequest(
                 trader_type=str(trader_type),
                 cfg=cfg,
-                encode_relevance=_encode_rank_labels_0_4,
+                encode_relevance=encode_relevance,
                 include_splits=("val", "test"),
             )
         )
@@ -1795,7 +1839,10 @@ def persist_stock_selection_quality_snapshot(
     )
     payload = parsed.to_dict()
     metadata = _dict_or_empty(payload.get("metadata"))
-    metadata["derived_readout_eligible"] = bool(derived_readout_eligible)
+    producer_eligible = metadata.get("derived_readout_eligible")
+    metadata["derived_readout_eligible"] = bool(
+        derived_readout_eligible and producer_eligible is not False
+    )
     payload["metadata"] = metadata
     base_dir = Path(runtime_dir)
     last_path = base_dir / "stock_selection_quality_last.json"
@@ -1847,6 +1894,7 @@ def load_latest_trader_quality_manifest_summary(
 __all__ = [
     "build_stock_selection_quality_snapshot_from_candidate_history",
     "build_stock_selection_quality_snapshot_from_frozen_selector_snapshots",
+    "build_stock_selection_quality_snapshot_from_live_selector_history",
     "build_stock_selection_quality_snapshot_from_training_manifest",
     "build_stock_selection_quality_snapshot_from_ranker_parts",
     "build_trader_quality_manifest_summary",

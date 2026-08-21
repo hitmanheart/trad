@@ -25,7 +25,10 @@ from share.utils.stock_selection_supervised_features import (
     resolve_ranker_label_lookahead_trading_days,
 )
 from zservices.trading.stock_selector_config_registry import get_stock_selector_config_registry
-from zservices.training.lgbm_training_runtime_ranker_config import build_lgbm_recipe_identity
+from zservices.training.lgbm_training_runtime_ranker_config import (
+    build_lgbm_recipe_identity,
+    LGBM_TARGET_ENCODING_DEFAULT,
+)
 
 REQUIRED_TRADERS: tuple[str, ...] = ("stable", "trend", "opportunistic", "explorer")
 OUT_LAST = Path("runtime_data/stock_selector_auto_promotion_last.json")
@@ -362,6 +365,9 @@ def _prequential_oos_gate(
     evidence_by_lookahead = _as_dict(payload.get("evidence_by_lookahead"))
     candidate_recipe = _as_dict(payload.get("candidate_recipe"))
     incumbent_recipe = _as_dict(payload.get("incumbent_recipe"))
+    candidate_target_encoding = str(
+        candidate_recipe.get("target_encoding") or LGBM_TARGET_ENCODING_DEFAULT
+    ).strip()
     candidate_label_overrides = _as_dict(candidate_recipe.get("label_spec_overrides_by_trader"))
     incumbent_label_overrides = _as_dict(incumbent_recipe.get("label_spec_overrides_by_trader"))
     embargo_contract_valid = True
@@ -439,6 +445,8 @@ def _prequential_oos_gate(
         contract_reason = "scope_invalid"
     elif comparison_mode not in _PREQUENTIAL_OOS_COMPARISON_MODES:
         contract_reason = "comparison_mode_invalid"
+    elif candidate_target_encoding != LGBM_TARGET_ENCODING_DEFAULT:
+        contract_reason = "research_only_target_encoding_not_promotable"
     elif maturity_partitioning != _PREQUENTIAL_OOS_MATURITY_PARTITIONING:
         contract_reason = "maturity_partitioning_invalid"
     elif resolved_promotion_topk != int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK):

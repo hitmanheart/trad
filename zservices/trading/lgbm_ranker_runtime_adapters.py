@@ -55,12 +55,22 @@ def _safe_dict(raw: object) -> JsonDict:
 
 
 class ZServicesStyleFitShadowAdapter:
+    def __init__(self, *, registry_metadata_override: Mapping[str, object] | None = None) -> None:
+        self._registry_metadata_override = (
+            dict(registry_metadata_override)
+            if isinstance(registry_metadata_override, Mapping)
+            else None
+        )
+
     def load_current(self, *, runtime_dir: Path | None = None) -> JsonDict:
         input_root = Path(runtime_dir or "runtime_data")
-        registry = StockSelectorConfigRegistry(base_dir=str(input_root))
-        registry.ensure_bootstrap_defaults(env_tag="global")
-        current = registry.get_current("global") or {}
-        metadata = _safe_dict(current.get("metadata"))
+        if self._registry_metadata_override is not None:
+            metadata = dict(self._registry_metadata_override)
+        else:
+            registry = StockSelectorConfigRegistry(base_dir=str(input_root))
+            registry.ensure_bootstrap_defaults(env_tag="global")
+            current = registry.get_current("global") or {}
+            metadata = _safe_dict(current.get("metadata"))
         return _safe_dict(load_current_supervised_style_fit_shadow_models(input_root=input_root, registry_meta=metadata))
 
     def predict(
@@ -173,13 +183,28 @@ class ZServicesStructureIntentAdapter:
 
 
 class ZServicesLGBMRankerRuntimeAdapters:
-    def __init__(self) -> None:
-        self.style_fit_shadow = ZServicesStyleFitShadowAdapter()
+    def __init__(
+        self,
+        *,
+        style_fit_shadow_metadata_override: Mapping[str, object] | None = None,
+        style_fit_formal_blend_weight_override: float | None = None,
+    ) -> None:
+        self.style_fit_shadow = ZServicesStyleFitShadowAdapter(
+            registry_metadata_override=style_fit_shadow_metadata_override,
+        )
+        self.style_fit_formal_blend_weight_override = style_fit_formal_blend_weight_override
         self.sector_feature = ZServicesSectorFeatureAdapter()
         self.market_env_daily_facts = ZServicesMarketEnvDailyFactsAdapter()
         self.stock_behavior = ZServicesStockBehaviorAdapter()
         self.structure_intent = ZServicesStructureIntentAdapter()
 
 
-def create_zservices_lgbm_ranker_runtime_adapters() -> ZServicesLGBMRankerRuntimeAdapters:
-    return ZServicesLGBMRankerRuntimeAdapters()
+def create_zservices_lgbm_ranker_runtime_adapters(
+    *,
+    style_fit_shadow_metadata_override: Mapping[str, object] | None = None,
+    style_fit_formal_blend_weight_override: float | None = None,
+) -> ZServicesLGBMRankerRuntimeAdapters:
+    return ZServicesLGBMRankerRuntimeAdapters(
+        style_fit_shadow_metadata_override=style_fit_shadow_metadata_override,
+        style_fit_formal_blend_weight_override=style_fit_formal_blend_weight_override,
+    )

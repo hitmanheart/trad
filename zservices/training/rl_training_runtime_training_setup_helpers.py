@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Protocol, SupportsFloat, SupportsIndex, SupportsInt, TypedDict
@@ -13,6 +15,8 @@ from typing import Protocol, SupportsFloat, SupportsIndex, SupportsInt, TypedDic
 import pandas as pd
 
 JsonDict = dict[str, object]
+
+_PREPARED_FRAME_DIGEST_CONTRACT_VERSION = "pandas_hash_pandas_object_le_u64_v1"
 
 
 class TrainingSetupContext(TypedDict):
@@ -106,6 +110,60 @@ def _float_list_or_empty(value: object) -> list[float]:
         except (TypeError, ValueError, OverflowError):
             continue
     return out
+
+
+def _build_symbol_frame_map_content_digest(
+    symbol_map: Mapping[str, pd.DataFrame],
+    *,
+    stage: str,
+) -> JsonDict:
+    digest = hashlib.sha256()
+    digest.update(f"{_PREPARED_FRAME_DIGEST_CONTRACT_VERSION}\n".encode("ascii"))
+    digest.update(f"pandas={pd.__version__}\nstage={stage}\n".encode("ascii"))
+    row_count = 0
+    column_counts: list[int] = []
+    for symbol in sorted(str(value) for value in symbol_map):
+        frame = symbol_map[symbol]
+        if not isinstance(frame, pd.DataFrame):
+            raise TypeError(f"prepared_frame_digest_requires_dataframe:{stage}:{symbol}")
+        header = {
+            "symbol": symbol,
+            "shape": [int(frame.shape[0]), int(frame.shape[1])],
+            "index_type": type(frame.index).__name__,
+            "index_name": repr(frame.index.name),
+            "index_dtype": str(frame.index.dtype),
+            "columns": [repr(value) for value in frame.columns.tolist()],
+            "dtypes": [str(value) for value in frame.dtypes.tolist()],
+        }
+        digest.update(
+            json.dumps(
+                header,
+                ensure_ascii=True,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        )
+        digest.update(b"\n")
+        value_hashes = pd.util.hash_pandas_object(
+            frame,
+            index=True,
+            categorize=False,
+        ).to_numpy(dtype="uint64", copy=False)
+        digest.update(value_hashes.astype("<u8", copy=False).tobytes())
+        digest.update(b"\n")
+        row_count += int(frame.shape[0])
+        column_counts.append(int(frame.shape[1]))
+    return {
+        "contract_version": _PREPARED_FRAME_DIGEST_CONTRACT_VERSION,
+        "stage": str(stage),
+        "sha256": digest.hexdigest(),
+        "pandas_version": str(pd.__version__),
+        "symbol_count": int(len(symbol_map)),
+        "row_count": int(row_count),
+        "column_count_min": min(column_counts) if column_counts else 0,
+        "column_count_max": max(column_counts) if column_counts else 0,
+        "covers": ["symbol", "index", "columns", "dtype", "values"],
+    }
 
 
 def build_training_setup_context(
@@ -252,6 +310,18 @@ def build_training_setup_context(
         broad_train_map_effective = dict(broad_train_map)
     if not holdout_map_effective:
         holdout_map_effective = dict(holdout_map if holdout_map else {})
+    meta["prepared_training_data_identity"] = {
+        "contract_version": _PREPARED_FRAME_DIGEST_CONTRACT_VERSION,
+        "stage1_broad": _build_symbol_frame_map_content_digest(
+            broad_train_map_effective,
+            stage="stage1_broad",
+        ),
+        "stage2_fine": _build_symbol_frame_map_content_digest(
+            fine_map_effective,
+            stage="stage2_fine",
+        ),
+        "promotion_authority": "facts_only",
+    }
     curriculum_plan["effective_stats"] = {
         "broad": dict(broad_curriculum_stats),
         "fine": dict(fine_curriculum_stats),

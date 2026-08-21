@@ -253,6 +253,8 @@
     - `formal_repeat_runs=2`
     - formal repeat 的第 2 轮只允许复用第 1 轮已固定的候选池身份；不得加载第 1 轮 challenger 的模型权重。调度层只可传递 `selection_artifact_path / selection_reuse_run_id`，不得写入 `force_continue_*`。两个 seed 必须从同一个训练开始时已登记的 incumbent 起步，且不得彼此串接。
   - 训练起点默认 `fixed_zero_v1`。`seeded_random_start_v1` 只允许 stage1 research-only 诊断，至少保留 25 个剩余交易步，stage2 与训练后 eval 仍固定起点，且禁止 registry write；它是同一窗口内的起点状态增广，不是独立市场轨迹或新增数据。既有 `episode_start_sampling` 对所有策略统一记录 stage1/stage2 的实际 episode 数、环境最大轨迹长度和唯一开始步；默认固定起点也必须留痕，避免把大量 timesteps 误读为同等数量的独立市场经验。正式 manifest/history 只保存聚合事实，不复制逐 episode 起点明细；run 级 registry 请求与提交事实分别只看 `registry_write_enabled` 和 `registry_write_applied`。
+  - `seed` 是 canonical run seed，继续控制 selection、数据采样、训练/评估环境，并在无研究覆盖时同时控制算法，保持既有 formal 行为不变。只有显式 research-only 拆因实验可以设置不同的 `research_algorithm_seed` 专门控制算法初始化、随机 rollout action 与 minibatch shuffle；该能力必须同时满足 `registry_write_enabled=false / disable_incumbent_continue=true / selection_mode=reused_artifact`，否则 fail-closed。stage1/stage2 环境仍分别使用 `seed` 与 `seed+7`；因 Stable-Baselines3 构造算法时会重播绑定环境 seed，runtime 必须在 learn 前恢复 canonical 环境 seed。manifest 必须在 `training_seed_contract` 留存 run、算法、环境和两阶段 seed、解耦状态与 `promotion_eligible=false`，不得把实际 seed 写入模型兼容签名。
+  - 上述拆因实验必须把裁剪后的 broad/fine 实际训练 DataFrame 做全内容 digest，至少覆盖 symbol、index、columns、dtype 与 values；还必须对 stage1/stage2 每个环境实际 reset 得到的逐 episode 槽位序列做聚合 digest。两臂的 selection artifact、数据 digest、槽位 schedule digest、窗口、预算、reward、observation、动作、账户、费用与执行语义必须一致，唯一因果变量只能是算法 `seed`。任一身份不一致则实验无效；正式 manifest 只保留 digest 与聚合计数，不复制完整数据或逐 episode 明细。
   - 人话：
     - 这是正式 schedule 参数基线，不再是每周自动给冠军续训/重训的固定任务；需要训练时必须明确启动，且不能和诊断入口混用。
 

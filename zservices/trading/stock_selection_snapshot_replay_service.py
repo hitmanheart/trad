@@ -248,6 +248,7 @@ class _SelectionRunnerContext:
     selector_config: JsonDict
     selector_version_id: str
     candidate_generation_config_override: JsonDict | None
+    lgbm_ranker_runtime_adapters: object | None
 
 
 def _symbols_from_stock_pool(stock_pool: object | None) -> list[str]:
@@ -303,6 +304,8 @@ def _build_selection_runner_context(
     selector_config_override: Mapping[str, object] | None = None,
     selector_version_id_override: str | None = None,
     candidate_generation_config_override: Mapping[str, object] | None = None,
+    style_fit_shadow_metadata_override: Mapping[str, object] | None = None,
+    style_fit_formal_blend_weight_override: float | None = None,
 ) -> _SelectionRunnerContext:
     from config import get_config_value
     from share.contracts.symbol_service_contracts import SymbolServiceConfig, SymbolSource
@@ -361,6 +364,20 @@ def _build_selection_runner_context(
                 trace_id,
             )
 
+    lgbm_ranker_runtime_adapters: object | None = None
+    if (
+        isinstance(style_fit_shadow_metadata_override, Mapping)
+        or style_fit_formal_blend_weight_override is not None
+    ):
+        from zservices.trading.lgbm_ranker_runtime_adapters import (
+            create_zservices_lgbm_ranker_runtime_adapters,
+        )
+
+        lgbm_ranker_runtime_adapters = create_zservices_lgbm_ranker_runtime_adapters(
+            style_fit_shadow_metadata_override=style_fit_shadow_metadata_override,
+            style_fit_formal_blend_weight_override=style_fit_formal_blend_weight_override,
+        )
+
     return _SelectionRunnerContext(
         universe=universe,
         data_manager=data_manager,
@@ -376,6 +393,7 @@ def _build_selection_runner_context(
             if isinstance(candidate_generation_config_override, Mapping) and candidate_generation_config_override
             else None
         ),
+        lgbm_ranker_runtime_adapters=lgbm_ranker_runtime_adapters,
     )
 
 
@@ -701,7 +719,15 @@ def _run_sl_selection(
     selector = ctx.selector_cache.get("sl")
     if selector is None:
         selector_cfg = dict(getattr(ctx, "selector_config", {}) or {})
-        selector = create_stock_selector(selector_cfg, data_manager=ctx.data_manager)
+        selector = create_stock_selector(
+            selector_cfg,
+            data_manager=ctx.data_manager,
+            lgbm_ranker_runtime_adapters=getattr(
+                ctx,
+                "lgbm_ranker_runtime_adapters",
+                None,
+            ),
+        )
         ctx.selector_cache["sl"] = selector
 
     req = build_stock_selection_request(
@@ -798,10 +824,99 @@ def _replay_stock_selection_history_for_days(
     selector_version_id_override: str | None = None,
     candidate_generation_config_override: Mapping[str, object] | None = None,
     max_candidates_by_trader: Mapping[str, object] | None = None,
+    style_fit_shadow_metadata_override: Mapping[str, object] | None = None,
+    style_fit_formal_blend_weight_override: float | None = None,
+    replay_request_identity: Mapping[str, object] | None = None,
 ) -> JsonDict:
     """复用正式选股链，将指定交易日写入调用方隔离的历史快照目录。"""
     t0 = time.perf_counter()
     trace_id = f"stock_selection_snapshot_replay:{utc_now_iso()}"
+    style_fit_override_requested = bool(
+        isinstance(style_fit_shadow_metadata_override, Mapping)
+        or style_fit_formal_blend_weight_override is not None
+    )
+    request_identity = (
+        dict(replay_request_identity)
+        if isinstance(replay_request_identity, Mapping)
+        else {}
+    )
+    raw_expected_market_env_bindings = request_identity.get(
+        "selector_market_env_model_version_ids"
+    )
+    expected_market_env_bindings = (
+        {
+            str(trader).strip().lower(): str(version_id or "").strip()
+            for trader, version_id in raw_expected_market_env_bindings.items()
+            if str(trader).strip() and str(version_id or "").strip()
+        }
+        if isinstance(raw_expected_market_env_bindings, Mapping)
+        else {}
+    )
+    if expected_market_env_bindings:
+        missing_expected_bindings = sorted(
+            set(trader_types).difference(expected_market_env_bindings)
+        )
+        if missing_expected_bindings:
+            raise ValueError(
+                "selector_research_market_env_identity_missing_traders:"
+                + ",".join(missing_expected_bindings)
+            )
+        raw_config_bindings = (
+            selector_config_override.get(
+                "lgbm_ranker_market_env_model_version_ids"
+            )
+            if isinstance(selector_config_override, Mapping)
+            else None
+        )
+        config_market_env_bindings = (
+            {
+                str(trader).strip().lower(): str(version_id or "").strip()
+                for trader, version_id in raw_config_bindings.items()
+                if str(trader).strip() and str(version_id or "").strip()
+            }
+            if isinstance(raw_config_bindings, Mapping)
+            else {}
+        )
+        if config_market_env_bindings != expected_market_env_bindings:
+            raise ValueError("selector_research_market_env_identity_config_mismatch")
+    if style_fit_override_requested:
+        if snapshot_out_dir.resolve() == Path("runtime_data/stock_selection_history").resolve():
+            raise ValueError("style_fit_research_override_requires_isolated_snapshot_root")
+        if str(request_identity.get("alignment_mode") or "") != "research-compare":
+            raise ValueError("style_fit_research_override_requires_research_compare_identity")
+        if not isinstance(style_fit_shadow_metadata_override, Mapping):
+            raise ValueError("style_fit_research_override_requires_frozen_metadata")
+        if style_fit_formal_blend_weight_override is None:
+            raise ValueError("style_fit_research_override_requires_blend_weight")
+        if isinstance(style_fit_formal_blend_weight_override, bool):
+            raise ValueError("style_fit_research_override_blend_weight_invalid")
+        blend_weight = float(style_fit_formal_blend_weight_override)
+        if not 0.0 <= blend_weight <= 0.25:
+            raise ValueError("style_fit_research_override_blend_weight_invalid")
+        required_metadata = (
+            "style_fit_source_mode",
+            "style_fit_shadow_version_id",
+            "style_fit_shadow_label_version",
+            "style_fit_shadow_artifact_path",
+            "style_fit_shadow_trained_at",
+            "style_fit_shadow_status",
+        )
+        missing_metadata = [
+            key
+            for key in required_metadata
+            if not str(style_fit_shadow_metadata_override.get(key) or "").strip()
+        ]
+        if missing_metadata:
+            raise ValueError(
+                "style_fit_research_override_metadata_missing:" + ",".join(missing_metadata)
+            )
+    request_fingerprint = (
+        _fingerprint_payload(request_identity)
+        if request_identity
+        else str(stage_input_fingerprint or "")
+    )
+    if style_fit_override_requested and stage_input_fingerprint and stage_input_fingerprint != request_fingerprint:
+        raise ValueError("style_fit_research_request_fingerprint_mismatch")
     snapshot_out_dir.mkdir(parents=True, exist_ok=True)
     runner_ctx = _build_selection_runner_context(
         trace_id=trace_id,
@@ -809,6 +924,8 @@ def _replay_stock_selection_history_for_days(
         selector_config_override=selector_config_override,
         selector_version_id_override=selector_version_id_override,
         candidate_generation_config_override=candidate_generation_config_override,
+        style_fit_shadow_metadata_override=style_fit_shadow_metadata_override,
+        style_fit_formal_blend_weight_override=style_fit_formal_blend_weight_override,
     )
     selector_version_id = str(getattr(runner_ctx, "selector_version_id", "") or "")
     errors: list[JsonDict] = []
@@ -826,6 +943,14 @@ def _replay_stock_selection_history_for_days(
         "errors": errors,
         "stage": "replay_stock_selection_history",
         "snapshot_out_dir": str(snapshot_out_dir).replace("\\", "/"),
+        **(
+            {
+                "replay_request_identity": request_identity,
+                "replay_request_fingerprint": request_fingerprint,
+            }
+            if request_identity
+            else {}
+        ),
     }
 
     def _dedup_keep_order(items: list[str], *, cap: int | None = None) -> list[str]:
@@ -854,6 +979,7 @@ def _replay_stock_selection_history_for_days(
         candidate_pool_sources: set[str] = set()
         candidate_universe_sources: set[str] = set()
         day_ok = True
+        market_env_binding_mismatch = False
 
         for trader_type in trader_types:
             try:
@@ -886,13 +1012,44 @@ def _replay_stock_selection_history_for_days(
             aligned_scores = scores[: len(selected)]
             if len(aligned_scores) < len(selected):
                 aligned_scores.extend([0.0] * (len(selected) - len(aligned_scores)))
+            diagnostics = _dict_or_empty(trader_res.get("diagnostics"))
+            expected_market_env_version = expected_market_env_bindings.get(
+                str(trader_type).strip().lower(), ""
+            )
+            if expected_market_env_version:
+                market_env_diagnostics = _dict_or_empty(
+                    diagnostics.get("market_env_daily_facts")
+                )
+                actual_market_env_version = str(
+                    market_env_diagnostics.get("model_version_id") or ""
+                ).strip()
+                if (
+                    str(market_env_diagnostics.get("status") or "") != "ready"
+                    or actual_market_env_version != expected_market_env_version
+                ):
+                    day_ok = False
+                    market_env_binding_mismatch = True
+                    errors.append(
+                        {
+                            "as_of_date": str(day),
+                            "trader_type": str(trader_type),
+                            "mode": "sl",
+                            "error": "selector_research_market_env_runtime_binding_mismatch",
+                            "expected_model_version_id": expected_market_env_version,
+                            "actual_model_version_id": actual_market_env_version,
+                            "market_env_status": str(
+                                market_env_diagnostics.get("status") or "missing"
+                            ),
+                        }
+                    )
+                    continue
             row: JsonDict = {
                 "trader_type": str(trader_type),
                 "selection_count": int(len(selected)),
                 "selected_symbols": selected,
                 "scores": aligned_scores,
                 "score_schema_version": "v2_float_aligned",
-                "diagnostics": _dict_or_empty(trader_res.get("diagnostics")),
+                "diagnostics": diagnostics,
                 "used_moe": bool(trader_res.get("used_moe", False)),
                 "trace_id": str(trader_res.get("trace_id") or f"{trace_id}:{day}:{trader_type}"),
             }
@@ -926,6 +1083,9 @@ def _replay_stock_selection_history_for_days(
 
             by_trader_sl[str(trader_type)] = row
 
+        if market_env_binding_mismatch:
+            by_trader_sl = {}
+
         if by_trader_sl:
             if len(candidate_pool_sources) != 1 or candidate_universe_sources != {"stock_pool_as_of_symbols"}:
                 day_ok = False
@@ -958,6 +1118,14 @@ def _replay_stock_selection_history_for_days(
                 "replay": {
                     "mode": "sl",
                     "trader_types": list(trader_types),
+                    **(
+                        {
+                            "request_identity": request_identity,
+                            "request_fingerprint": request_fingerprint,
+                        }
+                        if request_identity
+                        else {}
+                    ),
                     **(
                         {
                             "max_candidates_by_trader": {
@@ -1007,7 +1175,7 @@ def _replay_stock_selection_history_for_days(
             progress_path,
             stage="replay_stock_selection_history",
             result=res,
-            stage_input_fingerprint=stage_input_fingerprint,
+            stage_input_fingerprint=request_fingerprint or stage_input_fingerprint,
             artifact_summary={
                 "snapshot_count": _count_existing_paths(snapshot_out_dir, "*_stock_selection_by_trader.json"),
                 "snapshot_out_dir": str(snapshot_out_dir).replace("\\", "/"),

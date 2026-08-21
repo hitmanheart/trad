@@ -53,12 +53,13 @@ def _snapshot(
             }
         },
     }
-    if source == "candidate_history_live_scores":
+    if source == "stock_selection_history_live_scores":
         payload["design_version"] = "stock_selection_quality_service_v2_same_day_adjusted_ohlc"
         payload["metadata"] = {
             "price_adjustment_semantics": "raw_ohlc_times_same_day_adj_factor_v1",
             "derived_readout_eligible": True,
-            "lineage_status": "qualified_current_selector",
+            "all_requested_traders_mature": True,
+            "score_semantics": "formal_selector_final_score",
         }
     return payload
 
@@ -79,11 +80,11 @@ def test_generate_stock_selection_quality_weekly_rollup_writes_real_and_replay_v
     history_dir = runtime_dir / "stock_selection_quality_history"
     _write_json(
         history_dir / "2026-03-07_stock_selection_quality__candidate_live_a.json",
-        _snapshot(as_of_date="2026-03-07", source="candidate_history_live_scores", execution_mode="candidate_history_backfill", rank_ic=0.3),
+        _snapshot(as_of_date="2026-03-07", source="stock_selection_history_live_scores", execution_mode="live_selector_history_topk_posterior", rank_ic=0.3),
     )
     _write_json(
         history_dir / "2026-03-14_stock_selection_quality__candidate_live_b.json",
-        _snapshot(as_of_date="2026-03-14", source="candidate_history_live_scores", execution_mode="candidate_history_backfill", rank_ic=0.4),
+        _snapshot(as_of_date="2026-03-14", source="stock_selection_history_live_scores", execution_mode="live_selector_history_topk_posterior", rank_ic=0.4),
     )
     _write_json(
         history_dir / "2026-03-14_stock_selection_quality__training_replay_b.json",
@@ -95,8 +96,8 @@ def test_generate_stock_selection_quality_weekly_rollup_writes_real_and_replay_v
     )
     legacy_real = _snapshot(
         as_of_date="2026-03-01",
-        source="candidate_history_live_scores",
-        execution_mode="candidate_history_backfill",
+        source="stock_selection_history_live_scores",
+        execution_mode="live_selector_history_topk_posterior",
         rank_ic=9.9,
     )
     legacy_real.pop("design_version", None)
@@ -152,7 +153,7 @@ def test_generate_stock_selection_quality_weekly_rollup_emits_readonly_pandera_w
     history_dir = runtime_dir / "stock_selection_quality_history"
     _write_json(
         history_dir / "2026-03-07_stock_selection_quality__candidate_live_a.json",
-        _snapshot(as_of_date="2026-03-07", source="candidate_history_live_scores", execution_mode="candidate_history_backfill", rank_ic=0.3),
+        _snapshot(as_of_date="2026-03-07", source="stock_selection_history_live_scores", execution_mode="live_selector_history_topk_posterior", rank_ic=0.3),
     )
 
     call_contracts: list[str] = []
@@ -206,7 +207,7 @@ def test_generate_stock_selection_quality_weekly_rollup_can_disable_pandera_vali
     history_dir = runtime_dir / "stock_selection_quality_history"
     _write_json(
         history_dir / "2026-03-07_stock_selection_quality__candidate_live_a.json",
-        _snapshot(as_of_date="2026-03-07", source="candidate_history_live_scores", execution_mode="candidate_history_backfill", rank_ic=0.3),
+        _snapshot(as_of_date="2026-03-07", source="stock_selection_history_live_scores", execution_mode="live_selector_history_topk_posterior", rank_ic=0.3),
     )
 
     calls: list[tuple[str, bool | None]] = []
@@ -241,7 +242,7 @@ def test_generate_stock_selection_quality_weekly_rollup_can_fail_fast_on_pandera
     history_dir = runtime_dir / "stock_selection_quality_history"
     _write_json(
         history_dir / "2026-03-07_stock_selection_quality__candidate_live_a.json",
-        _snapshot(as_of_date="2026-03-07", source="candidate_history_live_scores", execution_mode="candidate_history_backfill", rank_ic=0.3),
+        _snapshot(as_of_date="2026-03-07", source="stock_selection_history_live_scores", execution_mode="live_selector_history_topk_posterior", rank_ic=0.3),
     )
 
     def _fake_validate(data: pd.DataFrame, data_type: str, enabled: bool | None = None) -> ValidationReport | None:

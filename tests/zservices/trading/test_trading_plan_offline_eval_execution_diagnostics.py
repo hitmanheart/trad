@@ -5,6 +5,11 @@ from __future__ import annotations
 from zservices.trading.trading_plan_offline_evaluation_service import _extract_execution_diagnostics
 
 
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    return value
+
+
 def test_extract_execution_diagnostics_includes_cash_utilization_and_hints() -> None:
     # Minimal engine-like result (facts-only).
     result = {
@@ -22,7 +27,8 @@ def test_extract_execution_diagnostics_includes_cash_utilization_and_hints() -> 
         ],
     }
 
-    # Planned signals: sparse and light exposure -> should produce hints.
+    # Planned signals: sparse and light exposure. Without explicit seat-local
+    # evidence this must not be labelled as an RL-seat light-position fact.
     signals_by_date = {
         "2026-01-01": [],
         "2026-01-02": [{"symbol": "AAA", "target_position": 0.10}],
@@ -52,8 +58,64 @@ def test_extract_execution_diagnostics_includes_cash_utilization_and_hints() -> 
     assert isinstance(hints, list)
     joined = "\n".join([str(x) for x in hints])
     assert "现金占比偏高" in joined or "资金使用效率偏低" in joined
-    assert "计划明显轻仓/空仓" in joined or "计划偏轻仓" in joined
+    assert "计划明显轻仓/空仓" not in joined
     assert "订单拒绝" in joined
+
+
+def test_extract_execution_diagnostics_uses_explicit_seat_local_exposure_for_light_position_hint() -> None:
+    diag = _extract_execution_diagnostics(
+        result={"portfolio_history": [{"date": "2026-01-01"}], "trade_history": [], "order_history": []},
+        signals_by_date={
+            "2026-01-01": [{"symbol": "AAA", "target_position": 0.05}],
+        },
+        seat_local_signals_by_date={
+            "2026-01-01": [
+                {
+                    "symbol": "AAA",
+                    "target_position": 0.05,
+                    "rl_target_position_seat_local_after_budget": 0.20,
+                }
+            ]
+        },
+        window_end="2026-01-01",
+    )
+
+    signals_window = _require_mapping(diag["signals_window"])
+    assert signals_window["avg_sum_target_position"] == 0.05
+    assert signals_window["avg_sum_target_position_account_scaled"] == 0.05
+    assert signals_window["avg_sum_target_position_seat_local"] == 0.20
+    assert signals_window["seat_local_target_position_field"] == "rl_target_position_seat_local_after_budget"
+    assert signals_window["seat_local_target_position_days"] == 1
+    hints = diag["hints"]
+    assert isinstance(hints, list)
+    assert "席位本地目标总仓位" in "\n".join(str(item) for item in hints)
+
+
+def test_extract_execution_diagnostics_can_read_policy_raw_seat_local_field() -> None:
+    diag = _extract_execution_diagnostics(
+        result={"portfolio_history": [{"date": "2026-01-01"}], "trade_history": [], "order_history": []},
+        signals_by_date={"2026-01-01": [{"symbol": "AAA", "target_position": 0.20}]},
+        seat_local_signals_by_date={
+            "2026-01-01": [
+                {
+                    "symbol": "AAA",
+                    "target_position": 0.20,
+                    "rl_target_position_seat_local": 0.80,
+                    "rl_target_position_seat_local_after_budget": 0.20,
+                }
+            ]
+        },
+        seat_local_target_position_field="rl_target_position_seat_local",
+        window_end="2026-01-01",
+    )
+
+    signals_window = _require_mapping(diag["signals_window"])
+    assert signals_window["avg_sum_target_position_seat_local"] == 0.80
+    assert signals_window["seat_local_target_position_field"] == "rl_target_position_seat_local"
+    assert (
+        signals_window["seat_local_target_position_semantic"]
+        == "policy_raw_seat_local_before_budget_sizing_arbitration_and_scheduler"
+    )
 
 
 def test_extract_execution_diagnostics_counts_explicit_exit_as_effective_signal() -> None:

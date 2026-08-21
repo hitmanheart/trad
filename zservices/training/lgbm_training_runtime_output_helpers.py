@@ -299,6 +299,9 @@ def finalize_ssot_ranker_training_outputs(
             "industry_neutral_label": bool(manifest_industry_neutral_label),
         }
     )
+    target_encoding = str(
+        training_parameter_snapshot.get("target_encoding") or "per_group_quantile_0_4"
+    )
     for model_entry in models:
         if isinstance(model_entry, dict):
             model_entry["universe_policy_id"] = str(manifest_universe_policy["policy_id"])
@@ -321,6 +324,7 @@ def finalize_ssot_ranker_training_outputs(
         "price_adjustment_semantics": price_adjustment_semantics,
         "price_input_identity": dict(price_input_identity),
         "recipe_identity": dict(recipe_identity),
+        "target_encoding": target_encoding,
         "price_adjustment_coverage_by_trader": dict(price_adjustment_coverage_by_trader),
         "label_family_version": label_family_version,
         "training_profile_id": str(resolved_training_profile_id),
@@ -444,6 +448,7 @@ def finalize_ssot_ranker_training_outputs(
         "price_adjustment_semantics": price_adjustment_semantics,
         "price_input_identity": dict(price_input_identity),
         "recipe_identity": dict(recipe_identity),
+        "target_encoding": target_encoding,
         "price_adjustment_coverage_by_trader": dict(price_adjustment_coverage_by_trader),
         "feature_contract_source": str(feature_contract_source),
         "feature_cols": list(manifest_feature_cols),

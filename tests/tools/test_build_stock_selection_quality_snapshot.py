@@ -13,6 +13,14 @@ from pathlib import Path
 import pytest
 
 
+def test_cli_defaults_to_formal_selector_history_and_rejects_candidate_policy_scores() -> None:
+    module = importlib.import_module("tools.build_stock_selection_quality_snapshot")
+
+    assert module._build_parser().parse_args([]).source == "stock_selection_history_live"
+    with pytest.raises(SystemExit):
+        module._build_parser().parse_args(["--source", "candidate_history_live"])
+
+
 def test_history_only_cli_skips_all_latest_derived_readouts(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

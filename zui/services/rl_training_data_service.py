@@ -250,21 +250,34 @@ def _load_latest_rl_training_batch(runtime_root: Path) -> JsonDict | None:
     return _load_preferred_formal_training_batch(runtime_root)
 
 
-def _build_incumbent_rows(registry_payload: JsonDict | None) -> JsonRows:
+def _build_incumbent_rows(
+    registry_payload: JsonDict | None,
+    offline_eval_payload: JsonDict | None = None,
+) -> JsonRows:
     incumbents = _as_dict(registry_payload.get("incumbents")) if isinstance(registry_payload, dict) else {}
+    fair25d_by_trader = {
+        str(row.get("Trader") or ""): row
+        for row in _build_offline_eval_rows(offline_eval_payload)
+        if str(row.get("Trader") or "").strip()
+    }
     rows: JsonRows = []
     for trader_type in ("stable", "trend", "opportunistic", "explorer"):
         node = incumbents.get(trader_type)
+        fair25d = _as_dict(fair25d_by_trader.get(trader_type))
         if not isinstance(node, dict):
             rows.append(
                 {
                     "Trader": trader_type,
                     "状态": "缺失",
                     "观察版本": "-",
-                    "收益均值": "-",
-                    "实际持仓中位数": "-",
-                    "实际持仓均值": "-",
-                    "最大回撤均值": "-",
+                    "同窗窗口": fair25d.get("同窗窗口", "-"),
+                    "费后收益（同窗25d）": fair25d.get("费后收益（同窗25d）", "-"),
+                    "最大回撤（同窗25d）": fair25d.get("最大回撤（同窗25d）", "-"),
+                    "夏普（同窗25d）": fair25d.get("夏普（同窗25d）", "-"),
+                    "交易次数（同窗25d）": fair25d.get("交易次数（同窗25d）", "未评估"),
+                    "费用总额（同窗25d）": fair25d.get("费用总额（同窗25d）", "-"),
+                    "换手（同窗25d）": fair25d.get("换手（同窗25d）", "-"),
+                    "平均投资比例（同窗25d）": fair25d.get("平均投资比例（同窗25d）", "-"),
                     "训练晋级综合分（仅同trader横向比较）": "-",
                     "最近更新": "-",
                 }
@@ -272,16 +285,19 @@ def _build_incumbent_rows(registry_payload: JsonDict | None) -> JsonRows:
             continue
         signature = _as_dict(node.get("signature"))
         summary = _as_dict(node.get("summary"))
-        position_holding = _as_dict(summary.get("position_holding_days"))
         rows.append(
             {
                 "Trader": trader_type,
                 "状态": str(summary.get("status") or "未知"),
                 "观察版本": str(signature.get("observation_schema_version") or "-"),
-                "收益均值": _format_pct(summary.get("profitability_mean")),
-                "实际持仓中位数": _format_days(position_holding.get("p50")),
-                "实际持仓均值": _format_days(position_holding.get("mean")),
-                "最大回撤均值": _format_pct(summary.get("max_drawdown_mean")),
+                "同窗窗口": fair25d.get("同窗窗口", "-"),
+                "费后收益（同窗25d）": fair25d.get("费后收益（同窗25d）", "-"),
+                "最大回撤（同窗25d）": fair25d.get("最大回撤（同窗25d）", "-"),
+                "夏普（同窗25d）": fair25d.get("夏普（同窗25d）", "-"),
+                "交易次数（同窗25d）": fair25d.get("交易次数（同窗25d）", "未评估"),
+                "费用总额（同窗25d）": fair25d.get("费用总额（同窗25d）", "-"),
+                "换手（同窗25d）": fair25d.get("换手（同窗25d）", "-"),
+                "平均投资比例（同窗25d）": fair25d.get("平均投资比例（同窗25d）", "-"),
                 "训练晋级综合分（仅同trader横向比较）": _format_float(node.get("compare_score"), digits=4),
                 "最近更新": _normalize_iso_text(node.get("updated_at_utc")),
                 "artifact_id": str(node.get("artifact_id") or ""),
@@ -344,11 +360,10 @@ def _extract_compare_summary_from_training_entry(entry: JsonDict | None) -> Json
 
 
 def _pick_offline_eval_item(results: JsonDict, trader_type: str) -> tuple[int | None, JsonDict | None]:
-    for horizon in (60, 20, 5):
-        key = f"{trader_type}__{horizon}"
-        node = _as_dict(results.get(key))
-        if node:
-            return horizon, node
+    horizon = 25
+    node = _as_dict(results.get(f"{trader_type}__{horizon}"))
+    if node:
+        return horizon, node
     return None, None
 
 
@@ -361,25 +376,34 @@ def _build_offline_eval_rows(offline_eval_payload: JsonDict | None) -> JsonRows:
         candidate = _as_dict(node_payload.get("candidate"))
         baseline = _as_dict(node_payload.get("baselines"))
         cand_metrics = _as_dict(candidate.get("metrics"))
-        equal_weight = _as_dict(baseline.get("equal_weight"))
-        eq_metrics = _as_dict(equal_weight.get("metrics"))
+        execution = _as_dict(candidate.get("execution_diagnostics"))
+        cost = _as_dict(execution.get("cost"))
+        cash_utilization = _as_dict(execution.get("cash_utilization"))
+        index_baseline = _as_dict(baseline.get("index"))
+        index_metrics = _as_dict(index_baseline.get("metrics"))
         cand_ret = _safe_float(cand_metrics.get("total_return")) if cand_metrics.get("success") else None
-        eq_ret = _safe_float(eq_metrics.get("total_return")) if eq_metrics.get("success") else None
-        delta = (cand_ret - eq_ret) if cand_ret is not None and eq_ret is not None else None
+        index_ret = _safe_float(index_metrics.get("total_return")) if index_metrics.get("success") else None
+        index_delta = (cand_ret - index_ret) if cand_ret is not None and index_ret is not None else None
+        window_start = str(node_payload.get("window_start") or "").strip()
+        window_end = str(node_payload.get("window_end") or "").strip()
+        window_text = f"{window_start} -> {window_end}" if window_start and window_end else "-"
         rows.append(
             {
                 "Trader": trader_type,
-                "窗口": horizon if horizon is not None else "-",
-                "计划收益": _format_pct(cand_ret),
-                "等权收益": _format_pct(eq_ret),
-                "超额收益": _format_pct(delta),
-                "夏普": _format_float(cand_metrics.get("sharpe_ratio"), digits=3),
-                "最大回撤": _format_pct(cand_metrics.get("max_drawdown")),
-                "交易次数": (
+                "同窗窗口": window_text,
+                "费后收益（同窗25d）": _format_pct(cand_ret),
+                "指数收益（同窗25d）": _format_pct(index_ret),
+                "相对指数（同窗25d）": _format_pct(index_delta),
+                "夏普（同窗25d）": _format_float(cand_metrics.get("sharpe_ratio"), digits=3),
+                "最大回撤（同窗25d）": _format_pct(cand_metrics.get("max_drawdown")),
+                "交易次数（同窗25d）": (
                     _safe_int(cand_metrics.get("trade_count"))
                     if cand_metrics.get("success")
                     else "未评估"
                 ),
+                "费用总额（同窗25d）": _format_float(cost.get("fees_total"), digits=2),
+                "换手（同窗25d）": _format_float(cost.get("turnover"), digits=2),
+                "平均投资比例（同窗25d）": _format_pct(cash_utilization.get("avg_invested_ratio")),
             }
         )
     return rows
@@ -594,7 +618,7 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
         "runtime_root": str(runtime_root_path.as_posix()),
         "incumbent_registry_path": str((runtime_root_path / "trader_rl_incumbent_registry.json").as_posix()),
         "incumbent_registry_updated_at": _normalize_iso_text(_as_dict(incumbent_registry).get("updated_at_utc")),
-        "incumbent_rows": _build_incumbent_rows(incumbent_registry),
+        "incumbent_rows": _build_incumbent_rows(incumbent_registry, offline_eval_payload),
         "latest_training_rows": _build_latest_training_rows(latest_training_entries),
         "active_training_rows": _build_active_training_rows([item for item in active_training_tasks if isinstance(item, dict)]),
         "manual_training": dict(manual_training_summary),

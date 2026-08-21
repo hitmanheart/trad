@@ -28,6 +28,7 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
     STOCK_SELECTION_PRICE_ADJUSTMENT_EXACT_ADJ_FACTOR,
     STOCK_SELECTION_PRICE_ADJUSTMENT_RAW,
+    STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION,
     STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
 )
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
@@ -469,6 +470,8 @@ def _discover_matching_supervised_shadow_metadata(
     for path in manifests:
         payload = _read_json_dict(path)
         if str(payload.get("selector_version_id") or "").strip() != selector_key:
+            continue
+        if str(payload.get("design_version") or "").strip() != STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION:
             continue
         trained_at = str(payload.get("timestamp") or payload.get("generated_at") or "").strip()
         artifact_rel = _runtime_relative_path(base_dir=base_dir, path=path)

@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import sys
 from collections.abc import Callable, Mapping
@@ -360,6 +362,8 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             np.random.SeedSequence([int(seed) % (2**32), 1])
         )
         self._episode_start_steps: list[int] = []
+        self._active_symbol_schedule_digest = hashlib.sha256()
+        self._active_symbol_schedule_count = 0
         self._ranked_symbols_by_date: dict[str, list[str]] = {}
         for raw_date, raw_symbols in dict(ranked_symbols_by_date or {}).items():
             parsed_date = pd.to_datetime(raw_date, errors="coerce")
@@ -1114,6 +1118,13 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             "episode_max_steps": int(episode_max_steps),
             "max_start_step": int(max_start_step),
             "episode_count": int(len(starts)),
+            "active_symbol_schedule_digest_sha256": (
+                self._active_symbol_schedule_digest.hexdigest()
+            ),
+            "active_symbol_schedule_digest_contract_version": (
+                "episode_index_ordered_symbols_jsonl_sha256_v1"
+            ),
+            "active_symbol_schedule_count": int(self._active_symbol_schedule_count),
             "start_steps": starts,
             "unique_start_steps": sorted(set(starts)),
             "facts_only": True,
@@ -1621,6 +1632,22 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         else:
             self._active_symbols = self._select_active_symbols(seed=seed, options=options0)
         self._last_active_symbols_snapshot = list(self._active_symbols)
+        schedule_row = {
+            "episode_index": int(self._episode_count),
+            "active_symbols": list(self._active_symbols),
+        }
+        self._active_symbol_schedule_digest.update(
+            (
+                json.dumps(
+                    schedule_row,
+                    ensure_ascii=True,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                )
+                + "\n"
+            ).encode("utf-8")
+        )
+        self._active_symbol_schedule_count += 1
         _helper_reset_runtime_episode_state(
             env=self,
             active_symbols=self._active_symbols,

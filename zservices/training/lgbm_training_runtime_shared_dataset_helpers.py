@@ -474,7 +474,10 @@ def _serialize_shared_dataset_request_signature(req: _SharedDatasetRequestLike) 
         "trader_type": str(req.trader_type),
         "cfg": cfg_payload,
         "include_splits": list(req.include_splits or ()),
-        "encode_relevance": str(getattr(req.encode_relevance, "__name__", "callable")),
+        "target_encoding": str(
+            getattr(req.cfg, "target_encoding", "per_group_quantile_0_4")
+            or "per_group_quantile_0_4"
+        ),
     }
 
 
@@ -685,6 +688,10 @@ def _try_reencode_cached_multi_horizon_dataset_parts(
     new_config["label_family"] = str(getattr(cfg, "label_family", "") or "")
     new_config["label_version"] = str(getattr(cfg, "label_version", "") or "")
     new_config["industry_neutral_label"] = bool(getattr(cfg, "industry_neutral_label", False))
+    new_config["target_encoding"] = str(
+        getattr(cfg, "target_encoding", "per_group_quantile_0_4")
+        or "per_group_quantile_0_4"
+    )
     label_values_by_split: dict[str, list[float]] = {"train": [], "val": [], "test": []}
     for split in ("train", "val", "test"):
         split_groups = _as_list(parts_x.get(split))
@@ -782,6 +789,129 @@ def _try_reencode_cached_multi_horizon_dataset_parts(
     return new_parts, new_stats
 
 
+def _try_reencode_cached_raw_label_dataset_parts(
+    *,
+    request: _SharedDatasetRequestLike,
+    cached_parts: JsonDict,
+    cached_stats: JsonDict,
+    output_feature_cols: list[str] | tuple[str, ...] | None = None,
+) -> tuple[JsonDict, JsonDict] | None:
+    """Re-encode cached scalar labels from persisted pre-neutral raw facts."""
+    cfg = getattr(request, "cfg", None)
+    label_family = str(getattr(cfg, "label_family", "raw_return_v1") or "raw_return_v1").strip()
+    if not label_family or is_multi_horizon_ranker_label_family(label_family):
+        return None
+    cached_feature_cols = [str(col) for col in _as_list(cached_parts.get("feature_cols")) if str(col).strip()]
+    requested_feature_cols = [
+        str(col)
+        for col in list(output_feature_cols if output_feature_cols is not None else getattr(cfg, "feature_cols", []) or [])
+        if str(col).strip()
+    ] or list(cached_feature_cols)
+    feature_index = {str(col): int(idx) for idx, col in enumerate(cached_feature_cols)}
+    if not cached_feature_cols or any(col not in feature_index for col in requested_feature_cols):
+        return None
+    parts_x = _as_dict(cached_parts.get("parts_X"))
+    raw_labels = _as_dict(cached_parts.get("raw_label_parts"))
+    group_symbols = _as_dict(cached_parts.get("group_symbols"))
+    group_dates = _as_dict(cached_parts.get("group_as_of_dates"))
+    if not parts_x or not raw_labels or not group_symbols or not group_dates:
+        return None
+    industry_by_symbol = {str(k): str(v) for k, v in _as_dict(cached_stats.get("industry_by_symbol")).items()}
+    parts_out: JsonDict = {
+        "feature_cols": list(requested_feature_cols),
+        "parts_X": {split: [] for split in ("train", "val", "test")},
+        "parts_y": {split: [] for split in ("train", "val", "test")},
+        "raw_label_parts": {split: [] for split in ("train", "val", "test")},
+        "group_symbols": {split: [] for split in ("train", "val", "test")},
+        "group_sizes": {split: [] for split in ("train", "val", "test")},
+        "group_as_of_dates": {split: [] for split in ("train", "val", "test")},
+    }
+    for key in ("future_return_parts", "future_max_drawdown_parts"):
+        source_nested = _as_dict(cached_parts.get(key))
+        parts_out[key] = {
+            split: {
+                str(horizon): [] for horizon in _as_dict(source_nested.get(split)).keys()
+            }
+            for split in ("train", "val", "test")
+        }
+    stats_out = dict(cached_stats)
+    config_out = dict(_as_dict(cached_stats.get("config")))
+    config_out.update(
+        {
+            "feature_cols": list(requested_feature_cols),
+            "feature_set_version": str(getattr(cfg, "feature_set_version", "") or ""),
+            "label_family": label_family,
+            "label_version": str(getattr(cfg, "label_version", "") or ""),
+            "industry_neutral_label": bool(getattr(cfg, "industry_neutral_label", False)),
+            "target_encoding": str(getattr(cfg, "target_encoding", "per_group_quantile_0_4") or "per_group_quantile_0_4"),
+        }
+    )
+    stats_out.update(
+        {
+            "cache_reencoded_from_feature_parts": True,
+            "cache_reencoded_from_raw_label_parts": True,
+            "feature_cols": list(requested_feature_cols),
+            "config": config_out,
+        }
+    )
+    feature_indices = [int(feature_index[col]) for col in requested_feature_cols]
+    label_values_by_split: dict[str, list[float]] = {"train": [], "val": [], "test": []}
+    for split in ("train", "val", "test"):
+        x_groups = _as_list(parts_x.get(split))
+        label_groups = _as_list(raw_labels.get(split))
+        symbol_groups = _as_list(group_symbols.get(split))
+        date_groups = _as_list(group_dates.get(split))
+        if not (len(x_groups) == len(label_groups) == len(symbol_groups) == len(date_groups)):
+            return None
+        for index, (x_value, labels_value, symbols_value, date_value) in enumerate(
+            zip(x_groups, label_groups, symbol_groups, date_groups, strict=True)
+        ):
+            try:
+                x_group = np.asarray(x_value, dtype=float)
+                labels = np.asarray(labels_value, dtype=float)
+            except (TypeError, ValueError, OverflowError):
+                return None
+            symbols = [str(value) for value in _as_list(symbols_value)]
+            if x_group.ndim != 2 or labels.shape != (x_group.shape[0],) or len(symbols) != x_group.shape[0]:
+                return None
+            label_values = [float(value) for value in labels.tolist()]
+            if bool(getattr(cfg, "industry_neutral_label", False)):
+                try:
+                    neutral = neutralize_labels_by_industry(
+                        labels={symbol: value for symbol, value in zip(symbols, label_values, strict=True)},
+                        industry_map=industry_by_symbol,
+                    )
+                    if neutral:
+                        label_values = [float(neutral.get(symbol, value)) for symbol, value in zip(symbols, label_values, strict=True)]
+                except (TypeError, ValueError, OverflowError):
+                    pass
+            y_int = request.encode_relevance(label_values)
+            if len(y_int) != len(symbols):
+                return None
+            cast(list[object], parts_out["parts_X"][split]).append(x_group[:, feature_indices])
+            cast(list[object], parts_out["parts_y"][split]).append(
+                np.asarray([int(value) for value in y_int], dtype=int)
+            )
+            cast(list[object], parts_out["raw_label_parts"][split]).append(labels)
+            cast(list[object], parts_out["group_symbols"][split]).append(symbols)
+            cast(list[object], parts_out["group_sizes"][split]).append(int(x_group.shape[0]))
+            cast(list[object], parts_out["group_as_of_dates"][split]).append(str(date_value))
+            label_values_by_split[split].extend(label_values)
+            for key in ("future_return_parts", "future_max_drawdown_parts"):
+                source_nested = _as_dict(cached_parts.get(key))
+                for horizon, groups in _as_dict(source_nested.get(split)).items():
+                    values = _as_list(groups)
+                    if index >= len(values):
+                        return None
+                    nested_split = _as_dict(parts_out[key]).get(split)
+                    cast(dict[str, list[object]], parts_out[key])[split] = cast(dict[str, list[object]], nested_split)
+                    cast(list[object], cast(dict[str, list[object]], nested_split)[str(horizon)]).append(
+                        np.asarray(values[index], dtype=float)
+                    )
+    stats_out["label_distribution_by_split"] = _label_distribution_from_values(label_values_by_split)
+    return parts_out, stats_out
+
+
 def _try_slice_cached_exact_split_fact_parts(
     *,
     cached_key_payload: JsonDict,
@@ -816,6 +946,8 @@ def _try_slice_cached_exact_split_fact_parts(
     requested_payload.pop("end_yyyymmdd", None)
     cached_payload.pop("price_input_identity", None)
     requested_payload.pop("price_input_identity", None)
+    cached_payload.pop("target_encoding", None)
+    requested_payload.pop("target_encoding", None)
     if (
         not source_ranges
         or not target_ranges
@@ -855,7 +987,13 @@ def _try_slice_cached_exact_split_fact_parts(
         source_config = _as_dict(source_stats.get("config"))
         source_label_family = str(source_config.get("label_family") or "").strip()
         target_label_family = str(getattr(raw_request.cfg, "label_family", "") or "").strip()
+        source_target_encoding = str(source_config.get("target_encoding") or "per_group_quantile_0_4")
+        target_target_encoding = str(
+            getattr(raw_request.cfg, "target_encoding", "per_group_quantile_0_4")
+            or "per_group_quantile_0_4"
+        )
         label_reencode_required = source_label_family != target_label_family
+        target_encoding_reencode_required = source_target_encoding != target_target_encoding
         source_feature_cols = [str(col) for col in _as_list(source_parts.get("feature_cols")) if str(col).strip()]
         requested_feature_cols = [
             str(col) for col in _as_list(getattr(raw_request.cfg, "feature_cols", [])) if str(col).strip()
@@ -917,8 +1055,17 @@ def _try_slice_cached_exact_split_fact_parts(
                 cached_stats=stats,
             )
             if reencoded is None:
+                reencoded = _try_reencode_cached_raw_label_dataset_parts(
+                    request=raw_request,
+                    cached_parts=parts,
+                    cached_stats=stats,
+                )
+            if reencoded is None:
                 return None
             parts, stats = reencoded
+            stats["cache_exact_split_fact_slice"] = True
+            stats["cache_exact_split_label_reencoded"] = True
+        elif target_encoding_reencode_required:
             stats["cache_exact_split_fact_slice"] = True
             stats["cache_exact_split_label_reencoded"] = True
         elif feature_projection_required:
@@ -945,7 +1092,10 @@ def _try_project_cached_features_with_existing_labels(
 ) -> tuple[JsonDict, JsonDict] | None:
     """Project a feature-only delta when the cached labels are provably unchanged."""
     cfg = getattr(request, "cfg", None)
-    if str(getattr(request.encode_relevance, "__name__", "")) != "_encode_rank_labels_0_4":
+    if str(
+        getattr(cfg, "target_encoding", "per_group_quantile_0_4")
+        or "per_group_quantile_0_4"
+    ) != "per_group_quantile_0_4":
         return None
 
     cached_config = _as_dict(cached_stats.get("config"))
@@ -1181,14 +1331,24 @@ def _try_resolve_paired_control_shared_dataset_cache_payload(
                         "target_exact_split_ranges": key_payload.get("exact_date_ranges"),
                     },
                 )
-        if not _shared_dataset_cache_payload_compatible_except_features(
+        payload_compatible_except_features = _shared_dataset_cache_payload_compatible_except_features(
             cached_key_payload=cached_key_payload,
             requested_key_payload=key_payload,
             cached_feature_cols=cached_feature_cols,
             requested_feature_cols=requested_feature_cols,
-        ):
-            return None
-        projected_feature_view = True
+        )
+        if not payload_compatible_except_features:
+            cached_without_target_encoding = dict(cached_key_payload)
+            requested_without_target_encoding = dict(key_payload)
+            cached_without_target_encoding.pop("target_encoding", None)
+            requested_without_target_encoding.pop("target_encoding", None)
+            target_encoding_only_delta = (
+                cached_without_target_encoding == requested_without_target_encoding
+                and cached_key_payload.get("target_encoding") != key_payload.get("target_encoding")
+            )
+            if not target_encoding_only_delta:
+                return None
+        projected_feature_view = cached_feature_cols != requested_feature_cols
     resolved_parts_by_trader: dict[str, object] = {}
     resolved_stats_by_trader: dict[str, object] = {}
     reencoded_traders: list[str] = []
@@ -1206,6 +1366,13 @@ def _try_resolve_paired_control_shared_dataset_cache_payload(
             cached_stats=_as_dict(cached_stats_by_trader.get(trader_type)),
             output_feature_cols=list(getattr(request_by_trader[trader_type].cfg, "feature_cols", []) or []),
         )
+        if reencoded is None:
+            reencoded = _try_reencode_cached_raw_label_dataset_parts(
+                request=request_by_trader[trader_type],
+                cached_parts=_as_dict(cached_parts_by_trader.get(trader_type)),
+                cached_stats=_as_dict(cached_stats_by_trader.get(trader_type)),
+                output_feature_cols=list(getattr(request_by_trader[trader_type].cfg, "feature_cols", []) or []),
+            )
         if reencoded is None and not exact_key_match:
             reencoded = _try_project_cached_features_with_existing_labels(
                 request=request_by_trader[trader_type],

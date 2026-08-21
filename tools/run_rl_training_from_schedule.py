@@ -1129,6 +1129,16 @@ def _build_trader_plan_context(
         # The formal schema includes MarketEnv facts. A missing DI dependency must not
         # silently produce a model with a different observation signature.
         meta["formal_observation_contract_required"] = True
+    research_algorithm_seed = getattr(args, "research_algorithm_seed", None)
+    if research_algorithm_seed is not None:
+        meta["research_algorithm_seed"] = int(research_algorithm_seed)
+        meta["training_release_lane"] = "research_only"
+        meta["registry_write_enabled"] = False
+        meta["registry_write_disabled_reason"] = "research_algorithm_seed_isolation"
+        meta["disable_incumbent_continue"] = True
+        meta["formal_repeat_runs"] = 1
+        meta["active_symbol_permutation_policy"] = "episode_static_v1"
+        meta["research_algorithm_seed_isolation"] = True
     selection_reuse_run_id = str(meta.get("selection_reuse_run_id") or "").strip()
     if str(trader_type) in reuse_selection_map:
         selection_reuse_run_id = str(reuse_selection_map[str(trader_type)]).strip()
@@ -1143,6 +1153,8 @@ def _build_trader_plan_context(
     else:
         meta.setdefault("selection_reuse_required", False)
         meta.setdefault("selection_reuse_summary_line", _build_selection_reuse_summary_line(run_id=""))
+    if research_algorithm_seed is not None and not bool(meta.get("selection_reuse_required")):
+        raise ValueError("research_algorithm_seed_requires_existing_selection_artifact")
     if str(trader_type) in compare_baseline_map:
         compare_baseline_run_id = str(compare_baseline_map[str(trader_type)])
         meta["compare_baseline_run_id"] = compare_baseline_run_id
@@ -1397,6 +1409,11 @@ def _build_parallel_child_command(
                 "--research-continuous-action-log-std-init",
                 str(float(research_continuous_action_log_std_init)),
             ]
+        )
+    research_algorithm_seed = getattr(args, "research_algorithm_seed", None)
+    if research_algorithm_seed is not None:
+        command.extend(
+            ["--research-algorithm-seed", str(int(research_algorithm_seed))]
         )
     if bool(args.force_disable_fundamental):
         command.append("--force-disable-fundamental")
@@ -1662,6 +1679,15 @@ def _add_training_schedule_core_args(ap: argparse.ArgumentParser) -> None:
         ),
     )
     ap.add_argument("--seed", type=int, default=42, help="训练/评估随机种子（默认 42；用于可复现回归验收）")
+    ap.add_argument(
+        "--research-algorithm-seed",
+        type=int,
+        default=None,
+        help=(
+            "仅 research-only seed 拆因：只改变算法随机性；必须复用既有 selection artifact，"
+            "不写 registry、不续训 incumbent、单次运行。"
+        ),
+    )
     ap.add_argument(
         "--formal-candidate-snapshot-path",
         type=str,

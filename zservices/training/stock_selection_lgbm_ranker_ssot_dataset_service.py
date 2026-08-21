@@ -894,6 +894,7 @@ class SSOTRankerDatasetConfig:
     stock_pool_float_cap_threshold_billion: float = 12.0
     stock_pool_avg_amount_threshold_wan: float = 5000.0
     stock_pool_price_threshold_yuan: float = 1.0
+    target_encoding: str = "per_group_quantile_0_4"
 
 
 @dataclass(frozen=True)
@@ -1762,6 +1763,10 @@ def _init_ranker_dataset_stats(
         "config": {
             "label_version": str(cfg.label_version),
             "label_family": str(getattr(cfg, "label_family", "raw_return_v1")),
+            "target_encoding": str(
+                getattr(cfg, "target_encoding", "per_group_quantile_0_4")
+                or "per_group_quantile_0_4"
+            ),
             "entry_delay_days": int(cfg.entry_delay_days),
             "horizon_days": int(cfg.horizon_days),
             "label_maturity_horizon_days": int(

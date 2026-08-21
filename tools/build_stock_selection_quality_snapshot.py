@@ -3,7 +3,7 @@
 文件名：build_stock_selection_quality_snapshot.py
 文件职责：
 - 统一生成 `ICIR / 选股质量` 快照的正式 CLI 入口；
-- 支持 `candidate_history_live`、`training_manifest` 与冻结 selector 快照三种来源；
+- 支持正式 selector live history、`training_manifest` 与冻结 selector 快照三种来源；
 - 统一落盘到 `runtime_data/stock_selection_quality_history/`，并可选择是否刷新 latest。
 """
 
@@ -20,16 +20,16 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="生成 ICIR / 选股质量快照（正式入口）")
     parser.add_argument(
         "--source",
-        default="candidate_history_live",
-        choices=("candidate_history_live", "training_manifest", "frozen_selector_snapshot"),
-        help="快照来源：线上候选、训练 manifest，或仅 history-only 的冻结 selector TopK 后验。",
+        default="stock_selection_history_live",
+        choices=("stock_selection_history_live", "training_manifest", "frozen_selector_snapshot"),
+        help="快照来源：正式 selector TopK 历史、训练 manifest，或仅 history-only 的冻结 selector TopK 后验。",
     )
     parser.add_argument("--as-of-date", default="", help="可选：截至日期（YYYY-MM-DD）")
     parser.add_argument(
         "--selector-version-id",
         default="",
         help=(
-            "candidate_history_live 或 frozen_selector_snapshot 使用：指定 selector 版本；"
+            "stock_selection_history_live 或 frozen_selector_snapshot 使用：指定 selector 版本；"
             "正式 current 可省略；冻结快照当前只接受与 registry current 一致的版本。"
         ),
     )
@@ -42,13 +42,13 @@ def _build_parser() -> argparse.ArgumentParser:
         "--recent-mature-signal-days",
         type=int,
         default=20,
-        help="candidate_history_live 和 frozen_selector_snapshot 使用：每个 trader 最近成熟信号日数量；0 表示不截断。",
+        help="stock_selection_history_live 和 frozen_selector_snapshot 使用：每个 trader 最近成熟信号日数量；0 表示不截断。",
     )
     parser.add_argument(
         "--short-mature-signal-days",
         type=int,
         default=12,
-        help="仅 candidate_history_live 使用：同时嵌入的短窗成熟信号日数量；0 表示不生成短窗。",
+        help="仅 stock_selection_history_live 使用：同时嵌入的短窗成熟信号日数量；0 表示不生成短窗。",
     )
     parser.add_argument("--manifest-path", default="", help="仅 training_manifest 使用：指定 manifest 路径")
     parser.add_argument(
@@ -157,8 +157,8 @@ def main() -> int:
         generate_stock_selection_quality_regime_slice,
     )
     from zservices.training.stock_selection_quality_service import (
-        build_stock_selection_quality_snapshot_from_candidate_history,
         build_stock_selection_quality_snapshot_from_frozen_selector_snapshots,
+        build_stock_selection_quality_snapshot_from_live_selector_history,
         build_stock_selection_quality_snapshot_from_training_manifest,
         build_trader_quality_manifest_summary,
         persist_stock_selection_quality_snapshot,
@@ -172,30 +172,32 @@ def main() -> int:
     source = str(args.source or "").strip()
     job_id = str(args.job_id or "").strip()
 
-    if source == "candidate_history_live":
-        current_selector_version, mature_horizons, _label_versions = _resolve_current_selector_lineage(runtime_dir)
+    if source == "stock_selection_history_live":
+        current_selector_version, mature_horizons, label_versions = _resolve_current_selector_lineage(runtime_dir)
         requested_selector_version = str(args.selector_version_id or current_selector_version).strip()
         if not requested_selector_version:
-            raise RuntimeError("candidate_history_live_requires_current_selector_version")
-        snapshot = build_stock_selection_quality_snapshot_from_candidate_history(
+            raise RuntimeError("stock_selection_history_live_requires_current_selector_version")
+        snapshot = build_stock_selection_quality_snapshot_from_live_selector_history(
             runtime_dir=runtime_dir,
             as_of_date=(args.as_of_date or None),
             selector_version_id=requested_selector_version,
             mature_horizon_days_by_trader=mature_horizons,
+            expected_label_versions_by_trader=label_versions,
             recent_mature_signal_days=int(args.recent_mature_signal_days),
             topk=int(args.topk),
-            quality_run_id=(job_id or "candidate_history_live_scores"),
+            quality_run_id=(job_id or "stock_selection_history_live_scores"),
         )
         short_window_days = max(0, int(args.short_mature_signal_days))
         if short_window_days > 0:
-            short_snapshot = build_stock_selection_quality_snapshot_from_candidate_history(
+            short_snapshot = build_stock_selection_quality_snapshot_from_live_selector_history(
                 runtime_dir=runtime_dir,
                 as_of_date=(args.as_of_date or None),
                 selector_version_id=requested_selector_version,
                 mature_horizon_days_by_trader=mature_horizons,
+                expected_label_versions_by_trader=label_versions,
                 recent_mature_signal_days=short_window_days,
                 topk=int(args.topk),
-                quality_run_id=f"{job_id or 'candidate_history_live_scores'}__short{short_window_days}",
+                quality_run_id=f"{job_id or 'stock_selection_history_live_scores'}__short{short_window_days}",
             )
             snapshot.metadata["short_mature_readout"] = {
                 "requested_signal_days": int(short_window_days),

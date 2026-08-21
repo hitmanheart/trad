@@ -1602,13 +1602,22 @@ def build_stock_selection_quality_view_model() -> JsonDict:
     ) -> JsonDict:
         source_text = str(source or "").strip()
         execution_text = str(execution_mode or "").strip()
-        if source_text == "candidate_history_live_scores":
+        if source_text in {"candidate_history_live_scores", "candidate_generation_policy_score_quality"}:
             return {
-                "source_label": "live 候选历史",
-                "primary_question": "最近线上候选排序有没有信息含量",
-                "usage_hint": "先看这份，适合判断最近真实候选池是不是越来越会选股。",
+                "source_label": "CandidateGeneration 策略分（历史诊断）",
+                "primary_question": "上游候选策略分与后验的关系",
+                "usage_hint": "不得把这类来源当成正式 LGBM selector 排名或 TopK 质量。",
+                "feature_group_hint": "该来源不是 selector 分数，不能用于 selector Rank IC 或特征归因。",
+                "horizon_hint": "仅保留历史审计；正式读板请生成 stock_selection_history_live。",
+                "execution_mode_label": execution_text,
+            }
+        if source_text == "stock_selection_history_live_scores":
+            return {
+                "source_label": "正式 selector TopK 历史",
+                "primary_question": "最近正式 selector 实际选出的 TopK 后验如何",
+                "usage_hint": "用于判断近期真实 TopK 的收益、尾损和回撤；不代表完整候选池 Rank IC。",
                 "feature_group_hint": (
-                    "这类来源通常只有分数和未来收益，没有完整特征矩阵，所以一般不支持特征组 IC。"
+                    "这类来源只保留正式 TopK 与分数，没有完整候选池和特征矩阵，因此不支持 Rank IC 或特征组 IC。"
                     if not feature_group_supported
                     else "这类来源当前已带到特征组 IC。"
                 ),

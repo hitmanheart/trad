@@ -228,13 +228,13 @@ def _snapshot_dedupe_key(payload: JsonDict) -> tuple[str, ...]:
 
 def _is_derived_readout_eligible(payload: JsonDict) -> bool:
     metadata = _dict_or_empty(payload.get("metadata"))
+    source = str(payload.get("source") or "").strip()
+    if source in {"candidate_history_live_scores", "candidate_generation_policy_score_quality"}:
+        return False
     value = metadata.get("derived_readout_eligible")
     if value is not True:
         return False
-    if (
-        str(payload.get("source") or "").strip() == "candidate_history_live_scores"
-        and str(metadata.get("lineage_status") or "").strip() != "qualified_current_selector"
-    ):
+    if source == "stock_selection_history_live_scores" and str(metadata.get("score_semantics") or "").strip() != "formal_selector_final_score":
         return False
     return (
         str(payload.get("design_version") or "").strip() == FORWARD_ADJUSTED_QUALITY_DESIGN_VERSION

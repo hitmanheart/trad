@@ -109,8 +109,8 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
             "feature_set_version": "stock_selection_features_v5",
             "label_family_version": "label_v7",
             "training_profile_id": "profile_demo",
-            "source": "candidate_history_live_scores",
-            "execution_mode": "candidate_history_backfill",
+            "source": "stock_selection_history_live_scores",
+            "execution_mode": "live_selector_history_topk_posterior",
             "canonical_horizons_days": [5, 10, 20, 60],
             "by_trader": {
                 "stable": {
@@ -410,7 +410,7 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
     assert out["available_horizons"] == ["5d"]
     assert out["missing_horizons"] == ["10d", "20d", "60d"]
     source_human_summary = _json_object(out, "source_human_summary")
-    assert source_human_summary["source_label"] == "live 候选历史"
+    assert source_human_summary["source_label"] == "正式 selector TopK 历史"
     horizon_hint = source_human_summary["horizon_hint"]
     assert isinstance(horizon_hint, str)
     assert "sample_days 不够" in horizon_hint

@@ -186,7 +186,7 @@
   - `tools/build_stock_selection_quality_snapshot.py`
     - 用途：统一生成 `ICIR / 选股质量` 快照（live 候选历史 / 训练域全特征）
     - 推荐容器：
-      - `candidate_history_live`：`scheduler_iofast`
+      - `stock_selection_history_live`：`scheduler_iofast`
       - `training_manifest`：先 `snapshotter` 刷快照，再 `scheduler_iofast`
     - 结果：`runtime_data/stock_selection_quality_last.json`、`runtime_data/stock_selection_quality_history/`
     - 参考文档：`docs/howto/evaluation_entrypoints.md`
@@ -332,6 +332,8 @@
     - 关键边界：只补缺口，不覆盖既有历史计划
     - 账户上下文：需要时必须显式传 `--account-snapshot-root`，不再默认回落到 `runtime_data/accounting`
   - `tools/replay_weekly_stock_selection_history.py`
+    - 默认复用正式 selector registry 重放快照；显式 LGBM manifest 及 style-fit `current_v1 / candidate_v2 / off` 三臂只允许 `research-compare` 写入隔离目录。
+    - 三臂请求会留存 LGBM/style-fit manifest、四席模型、权重与配置哈希；不得写正式 `stock_selection_history`、registry 或模型 latest。
 
 ### 5.4 研究工具
 
@@ -374,10 +376,10 @@
 - **用途**：
   - 正式生成 `ICIR` 结果快照；
   - 支持两种来源：
-    - `candidate_history_live`：最快，回答"线上候选排序最近有没有用"
+    - `stock_selection_history_live`：最快，回答"正式 selector 实际 TopK 最近后验如何"
     - `training_manifest`：更完整，回答"训练域全特征里哪组特征更有解释力"
 - **推荐命令**：
-  - live 快照（推荐起步）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_snapshot.py --source candidate_history_live"`
+  - live 快照（推荐起步）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_snapshot.py --source stock_selection_history_live"`
   - 训练域全特征快照：
     - 先刷快照卷：`docker compose run --rm -T snapshotter sh -lc "cd /app && python tools/trad_data_unified_snapshot_refresh.py --force"`
     - 再生成：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_snapshot.py --source training_manifest"`
@@ -402,9 +404,9 @@
   - `feature_group_ic`（仅 training_manifest 全特征来源可用）
   - 周度补充：`real_weekly` 与 `replay_weekly` 分开展示的 `4/12/24` 周窗口汇总
 - **边界提醒**：
-  - 正式口径支持 `5d / 10d / 20d / 60d`，但 latest 若来自 `candidate_history_live`，最近一版可能暂时缺少 `60d`；这通常表示未来收益窗口还没走满、`sample_days` 不足，不表示 `60d` 被废弃。
-  - `candidate_history_live` 主要回答"最近线上候选排序有没有用"；`training_manifest` 主要回答"训练域全特征里哪组特征更有解释力"。
-  - `candidate_history_live` 没有 `feature_group_ic` 往往是正常边界，因为它通常没有完整特征矩阵；若要看特征组解释，应主动改跑 `training_manifest`。
+  - 正式口径支持 `5d / 10d / 20d / 60d`，但 latest 若来自 `stock_selection_history_live`，最近一版可能暂时缺少部分席位或 horizon；这通常表示当前版本的未来收益窗口还没走满，不表示能力被废弃。
+  - `stock_selection_history_live` 主要回答"最近正式 selector 实际 TopK 后验如何"；`training_manifest` 主要回答"训练域全特征里哪组特征更有解释力"。`candidate_history` 的分数属于 CandidateGeneration，不得评价 LGBM selector。
+  - `stock_selection_history_live` 没有完整候选池和特征矩阵，因此 Rank IC/IR、分位 spread 与 `feature_group_ic` 不可用；若要看完整排序或特征组解释，应主动改看同窗 OOS 或 `training_manifest`。
 - **什么时候应主动使用**：
   - 改了 `LGBM` 因子、标签、持有期
   - 怀疑 `RL` 表现下滑，但还不能确定问题在上游还是下游

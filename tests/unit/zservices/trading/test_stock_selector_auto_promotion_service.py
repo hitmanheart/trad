@@ -311,6 +311,19 @@ def test_recipe_delta_prequential_evidence_can_authorize_targeted_promotion() ->
     assert gate["comparison_mode"] == "recipe_delta_paired_v1"
 
 
+def test_research_target_encoding_is_not_promotable() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
+
+    evidence = _valid_weekly_prequential_evidence(comparison_mode="recipe_delta_paired_v1")
+    candidate_recipe = evidence["candidate_recipe"]
+    assert isinstance(candidate_recipe, dict)
+    candidate_recipe["target_encoding"] = "per_group_equal_frequency_0_4_v1"
+    gate = _prequential_oos_gate(evidence, target_trader_types={"stable"})
+
+    assert gate["ready"] is False
+    assert gate["reason"] == "research_only_target_encoding_not_promotable"
+
+
 def test_auto_promotion_rejects_old_oos_receipt_schema() -> None:
     from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
 

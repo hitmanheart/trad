@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import pickle
@@ -71,6 +72,7 @@ from zservices.training.lgbm_training_runtime_output_helpers import (
     finalize_ssot_ranker_training_outputs,
 )
 from zservices.training.lgbm_training_runtime_ranker_config import (
+    LGBM_TARGET_ENCODING_DEFAULT,
     _base_v2_lgbm_ranker_feature_cols,  # noqa: F401 - legacy test/import surface
     _build_feature_scope_signature,  # noqa: F401 - legacy test/import surface
     _build_feature_scope_tracking_by_trader,  # noqa: F401 - legacy test/import surface
@@ -103,6 +105,8 @@ from zservices.training.lgbm_training_runtime_ranker_config import (
     _shift_yyyymm,  # noqa: F401 - legacy test/import surface
     _yyyymm_to_first_day,  # noqa: F401 - legacy test/import surface
     build_lgbm_recipe_identity,
+    encode_rank_labels_legacy_0_4,
+    resolve_lgbm_target_encoder,
 )
 from zservices.training.lgbm_training_runtime_shared_dataset_helpers import (
     _detect_paired_control_target_traders,
@@ -1013,6 +1017,7 @@ def build_post_oos_deployment_split_ranges(
 
 
 _PREQUENTIAL_RECIPE_KEYS: tuple[str, ...] = (
+    "target_encoding",
     "risk_adjusted_label",
     "risk_adjusted_epsilon",
     "industry_neutral_label",
@@ -1049,6 +1054,7 @@ def _prequential_effective_recipe_signature(recipe: Mapping[str, object]) -> str
     """Canonicalize runtime-relevant defaults before deciding whether an OOS pair differs."""
     raw = _dict_or_empty(recipe)
     defaults: JsonDict = {
+        "target_encoding": LGBM_TARGET_ENCODING_DEFAULT,
         "risk_adjusted_label": False,
         "risk_adjusted_epsilon": 0.005,
         "industry_neutral_label": True,
@@ -1419,6 +1425,18 @@ def build_prequential_weekly_oos_evidence(
         train_runner or _train_lgbm_ranker_models_from_ssot_daily_snapshots
     )
     evidence_root = Path(runtime_dir) / "stock_selector_prequential_oos" / str(evidence_id)
+    incumbent_encoding_kwargs = (
+        {"research_only_target_encoding_enabled": True}
+        if str(incumbent.get("target_encoding") or LGBM_TARGET_ENCODING_DEFAULT)
+        != LGBM_TARGET_ENCODING_DEFAULT
+        else {}
+    )
+    candidate_encoding_kwargs = (
+        {"research_only_target_encoding_enabled": True}
+        if str(candidate.get("target_encoding") or LGBM_TARGET_ENCODING_DEFAULT)
+        != LGBM_TARGET_ENCODING_DEFAULT
+        else {}
+    )
     fact_cache_seed_run_id = f"{evidence_id}__fact_cache_seed"
     fact_cache_seed_result = runner(
         runtime_dir=evidence_root / "fact_cache_seed_runtime",
@@ -1432,6 +1450,7 @@ def build_prequential_weekly_oos_evidence(
         shared_dataset_cache_run_id=fact_cache_seed_run_id,
         shared_dataset_source_start_yyyymmdd=shared_dataset_source_start.replace("-", ""),
         allow_overlapping_exact_split_ranges_for_fact_cache_seed=True,
+        **incumbent_encoding_kwargs,
         **incumbent,
     )
     if not bool(fact_cache_seed_result.get("success")):
@@ -1505,6 +1524,7 @@ def build_prequential_weekly_oos_evidence(
             exact_split_date_ranges=dict(incumbent_split_ranges),
             shared_dataset_cache_run_id=shared_dataset_cache_run_id,
             shared_dataset_source_start_yyyymmdd=shared_dataset_source_start.replace("-", ""),
+            **incumbent_encoding_kwargs,
             **incumbent,
         )
         candidate_result = runner(
@@ -1515,6 +1535,7 @@ def build_prequential_weekly_oos_evidence(
             exact_split_date_ranges=dict(candidate_split_ranges),
             shared_dataset_cache_run_id=shared_dataset_cache_run_id,
             shared_dataset_source_start_yyyymmdd=shared_dataset_source_start.replace("-", ""),
+            **candidate_encoding_kwargs,
             **candidate,
         )
         candidate_reuse = _dict_or_empty(candidate_result.get("shared_dataset_build_reuse"))
@@ -1715,11 +1736,18 @@ def build_prequential_weekly_oos_evidence(
         if all_non_degraded
         else ("partial_passed" if promotion_eligible_traders else "failed")
     )
+    research_only_target_encoding = any(
+        str(recipe.get("target_encoding") or LGBM_TARGET_ENCODING_DEFAULT)
+        != LGBM_TARGET_ENCODING_DEFAULT
+        for recipe in (candidate, incumbent)
+    )
     evidence: JsonDict = {
         "schema_version": STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION,
         "evidence_id": str(evidence_id),
         "status": status,
         "scope": "selector_raw_posterior_only",
+        "release_lane": "research_only" if research_only_target_encoding else "formal_candidate",
+        **({"registry_write_enabled": False} if research_only_target_encoding else {}),
         "promotion_metric_policy": "all_tradable_raw_lgbm_trader_horizon_topk20_v2",
         "promotion_topk": int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK),
         "promotion_horizon_days_by_trader": {
@@ -1785,6 +1813,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     label_spec_overrides_by_trader: Mapping[str, object] | None = None,
     new_feature_coverage_gate_mode: str = "strict",
     allow_experimental_research_label_families: bool = False,
+    target_encoding: str = LGBM_TARGET_ENCODING_DEFAULT,
+    research_only_target_encoding_enabled: bool = False,
     max_date_yyyymmdd_override: str | None = None,
     feature_set_version_override: str | None = None,
     feature_cols_override: list[str] | tuple[str, ...] | None = None,
@@ -1855,7 +1885,21 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         str(k): _int_or_default(v, 5)
         for k, v in _dict_or_empty(formal_context.get("trader_horizon_days")).items()
     }
-    target_encoding = str(formal_context["target_encoding"])
+    resolved_target_encoding = str(target_encoding or formal_context["target_encoding"]).strip()
+    try:
+        encode_relevance = resolve_lgbm_target_encoder(resolved_target_encoding)
+    except ValueError as exc:
+        return {"success": False, "error": str(exc), "models": []}
+    if (
+        resolved_target_encoding != LGBM_TARGET_ENCODING_DEFAULT
+        and not bool(research_only_target_encoding_enabled)
+    ):
+        return {
+            "success": False,
+            "error": f"research_only_target_encoding_blocked:{resolved_target_encoding}",
+            "models": [],
+        }
+    target_encoding = resolved_target_encoding
     design_version = str(formal_context["design_version"])
     try:
         feature_contract = _resolve_lgbm_ranker_feature_contract(
@@ -2005,6 +2049,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         max_date_source=str(max_date_source),
         new_feature_coverage_gate_mode=str(new_feature_coverage_gate_mode or "strict"),
         allow_experimental_research_label_families=bool(allow_experimental_research_label_families),
+        target_encoding=str(target_encoding),
         excluded_feature_groups=excluded_feature_groups,
         excluded_features=excluded_features,
         feature_scope_tracking=feature_scope_tracking,
@@ -2313,6 +2358,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             ),
             start_yyyymmdd=str(trader_window_cfg["start_yyyymmdd"]),
             end_yyyymmdd=str(trader_window_cfg["end_yyyymmdd"]),
+            target_encoding=str(target_encoding),
         )
         trader_runtime_specs[tt] = {
             "cfg": cfg,
@@ -2353,7 +2399,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             SharedTraderDatasetRequest(
                 trader_type=str(tt),
                 cfg=cfg,
-                encode_relevance=_encode_rank_labels_0_4,
+                encode_relevance=encode_relevance,
             )
         )
     training_parameter_snapshot["label_spec_overrides_by_trader"] = dict(normalized_label_spec_overrides_by_trader)
@@ -2984,13 +3030,26 @@ def _iter_selection_snapshot_paths(runtime_dir: Path) -> list[Path]:
     return sorted(runtime_history.glob("*_stock_selection_by_trader.json"))
 
 
-def _load_selection_samples(*, runtime_dir: Path, window_days: int) -> tuple[list[_SelectionSample], JsonDict]:
+_SELECTION_SNAPSHOT_CONTENT_HASH_STRATEGY = (
+    "sha256_v1_sorted_filename_len_u32be_content_len_u64be_raw_bytes"
+)
+
+
+def _load_selection_samples(
+    *,
+    runtime_dir: Path,
+    window_days: int,
+    as_of_date: date | None = None,
+) -> tuple[list[_SelectionSample], JsonDict]:
     """从历史快照中构造训练样本列表（仅使用真实落盘的选股结果）。"""
-    cutoff = date.today() - timedelta(days=int(window_days))
+    resolved_as_of_date = as_of_date or date.today()
+    cutoff = resolved_as_of_date - timedelta(days=int(window_days))
 
     samples: list[_SelectionSample] = []
     by_trader_counts: dict[str, int] = {}
     symbols: set[str] = set()
+    snapshot_file_count = 0
+    snapshot_content_digest = hashlib.sha256()
 
     for path in _iter_selection_snapshot_paths(runtime_dir):
         # 文件名以 YYYY-MM-DD_ 开头
@@ -2999,13 +3058,21 @@ def _load_selection_samples(*, runtime_dir: Path, window_days: int) -> tuple[lis
             as_of_dt = datetime.strptime(as_of, "%Y-%m-%d").date()
         except ValueError:
             continue
-        if as_of_dt < cutoff:
+        if as_of_dt < cutoff or as_of_dt > resolved_as_of_date:
             continue
 
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            raw_content = path.read_bytes()
+            payload = json.loads(raw_content.decode("utf-8"))
         except LGBM_RUNTIME_JSON_READ_EXCEPTIONS:
             continue
+
+        filename_bytes = path.name.encode("utf-8")
+        snapshot_content_digest.update(len(filename_bytes).to_bytes(4, "big"))
+        snapshot_content_digest.update(filename_bytes)
+        snapshot_content_digest.update(len(raw_content).to_bytes(8, "big"))
+        snapshot_content_digest.update(raw_content)
+        snapshot_file_count += 1
 
         if not isinstance(payload, dict):
             continue
@@ -3044,6 +3111,11 @@ def _load_selection_samples(*, runtime_dir: Path, window_days: int) -> tuple[lis
         "selection_record_count": len(samples),
         "unique_symbols": len(symbols),
         "by_trader_counts": by_trader_counts,
+        "window_start_date": cutoff.isoformat(),
+        "window_end_date": resolved_as_of_date.isoformat(),
+        "selection_snapshot_file_count": snapshot_file_count,
+        "selection_snapshot_content_sha256": snapshot_content_digest.hexdigest(),
+        "selection_snapshot_content_hash_strategy": _SELECTION_SNAPSHOT_CONTENT_HASH_STRATEGY,
     }
     return samples, stats
 
@@ -3297,19 +3369,7 @@ def _encode_rank_labels_0_4(vals: list[float]) -> list[int]:
     Motivation: LightGBM Ranker (lambdarank) requires integer relevance labels.
     We intentionally keep the bin count small to avoid having to configure label_gain.
     """
-    n = int(len(vals))
-    if n <= 0:
-        return []
-    if n == 1:
-        return [0]
-    # Stable tie-breaking: rank by (value, original_index).
-    order = sorted(range(n), key=lambda i: (float(vals[i]), int(i)))
-    out = [0] * n
-    denom = float(max(1, n - 1))
-    for rank_pos, idx in enumerate(order):
-        q = float(rank_pos) / denom  # 0..1
-        out[idx] = int(min(4, max(0, int(q * 4.0 + 1e-9))))
-    return out
+    return encode_rank_labels_legacy_0_4(vals)
 
 
 def _train_lgbm_ranker_models_from_selection_history(

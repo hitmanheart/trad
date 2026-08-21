@@ -23,6 +23,7 @@ from share.contracts.evaluation_contracts import (
     EvaluationResult,
 )
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
+from share.utils.tradability_snapshot_loaders import load_suspend_snapshot
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from trad_data.data_validation_utils import sanitize_index_daily_ohlcv_frame
 from zinfra.logging import get_logger
@@ -518,6 +519,24 @@ def _list_plan_days(plan_root: Path) -> list[date]:
     return sorted(days)
 
 
+def get_latest_plan_window_end(*, plan_root: str = "reports/trader_plans") -> str | None:
+    """Return the latest available trading-plan day for facts-only preflight use."""
+    try:
+        days = _list_plan_days(Path(plan_root))
+        if not days:
+            return None
+        calendar = get_calendar_service()
+        for day in reversed(days):
+            try:
+                if calendar is not None and calendar.is_trading_day(day.isoformat()):
+                    return day.isoformat()
+            except (RuntimeError, TypeError, ValueError, AttributeError):
+                continue
+    except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
+        return None
+    return None
+
+
 def _resolve_window_end_day_from_plan_dirs(*, days: Sequence[date]) -> tuple[date, JsonDict]:
     """Resolve a sensible window_end day from plan day directories.
 
@@ -1004,6 +1023,8 @@ def _extract_execution_diagnostics(
     window_end: str,
     formal_action_days_by_date: Mapping[str, object] | None = None,
     valid_decision_days_by_date: Mapping[str, object] | None = None,
+    seat_local_signals_by_date: Mapping[str, Sequence[Mapping[str, object]]] | None = None,
+    seat_local_target_position_field: str = "rl_target_position_seat_local_after_budget",
 ) -> JsonDict:
     """Thin wrapper: implementation moved to trading_plan_offline_evaluation_service_modules/ (avoid drift)."""
     from .trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_execution_diagnostics import (
@@ -1028,6 +1049,8 @@ def _extract_execution_diagnostics(
             window_end=window_end,
             formal_action_days_by_date=formal_action_days_by_date,
             valid_decision_days_by_date=valid_decision_days_by_date,
+            seat_local_signals_by_date=seat_local_signals_by_date,
+            seat_local_target_position_field=seat_local_target_position_field,
         )
     )
 
@@ -1379,7 +1402,17 @@ def _build_official_order_based_paper_replay(
                 )
             px = float((close_price_cache.get(symbol) or {}).get(str(day)) or 0.0)
             if px <= 0.0:
-                raise ValueError(f"official_order_replay_held_close_missing:{symbol}:{day}")
+                suspended_symbols = load_suspend_snapshot(str(day).replace("-", ""))
+                if symbol not in suspended_symbols:
+                    raise ValueError(f"official_order_replay_held_close_missing:{symbol}:{day}")
+                prior_prices = {
+                    price_day: price
+                    for price_day, price in (close_price_cache.get(symbol) or {}).items()
+                    if price_day < str(day) and float(price) > 0.0
+                }
+                if not prior_prices:
+                    raise ValueError(f"official_order_replay_held_close_missing:{symbol}:{day}")
+                px = float(prior_prices[max(prior_prices)])
             position_snapshot[symbol] = float(qty)
             close_value += float(qty) * float(px)
 
@@ -2169,6 +2202,7 @@ def generate_trading_policy_tuning_report(
 __all__ = [
     "EqualWeightConfig",
     "TradingPolicyTuningConfig",
+    "get_latest_plan_window_end",
     "generate_paper_trading_last_report",
     "generate_trading_plan_offline_evaluation_report",
     "generate_trading_policy_tuning_report",

@@ -71,7 +71,7 @@ class RlTrainingPage(ZBasePage):
 
     def render_content(self) -> None:
         st.info(
-            "先看正式冠军和最近训练里的滚动20日真钱能力，再看正式赚钱证据；"
+            "先看四席当前冠军在同一 fair25d 窗口的费后能力，再看最近训练；"
             "RL归因、云端复盘只负责解释，不替代正式结论。"
         )
         view = build_rl_training_workspace_view_model()
@@ -79,14 +79,14 @@ class RlTrainingPage(ZBasePage):
         st.write(f"- **正式冠军注册表文件**：`{_path_text(view.get('incumbent_registry_path'))}`")
         st.write(f"- **注册表更新时间**：`{_text_or_dash(view.get('incumbent_registry_updated_at'))}`")
         st.caption(
-            "读法：`滚动20日真钱能力（中位）` 更像普通一个月通常能赚多少；"
-            "`实际持仓中位数/均值` 用来看训练行为和 Trader 风格是否贴近；"
+            "读法：冠军身份只认 registry；收益、回撤和夏普只认下方同一 current-incumbents fair25d 报告，"
+            "四席必须具有相同窗口起止、selector 快照、账户种子、费用和执行语义；"
             "`训练晋级综合分` 是训练晋级时的内部综合分，只适合同一 Trader 的候选模型横向比较，"
             "分数更高只代表这次候选更适合替换该 Trader 自己的当前冠军，不代表跨 Trader 更强。"
         )
 
         incumbent_rows = _list_or_empty(view.get("incumbent_rows"))
-        st.markdown("### 当前正式冠军（生产主链正在使用）")
+        st.markdown("### 当前正式冠军身份与同窗 fair25d 能力")
         if incumbent_rows:
             st.dataframe(pd.DataFrame(incumbent_rows), use_container_width=True, hide_index=True)
         else:
@@ -135,9 +135,9 @@ class RlTrainingPage(ZBasePage):
         else:
             st.info("当前没有活跃中的 RL 训练任务。")
 
-        st.markdown("### 正式赚钱证据（只读）")
-        st.write("这块最贴近赚钱：看 RL 建议有没有在正式离线评估里体现成更值钱的结果。")
-        st.write(f"- **正式离线评估文件**：`{_path_text(view.get('offline_eval_path'))}`")
+        st.markdown("### 当前冠军同窗 fair25d 明细（只读）")
+        st.write("这块只展示当前四席冠军在同一 25 个交易日窗口的 policy RAW 费后结果，不读取各席历史晋级窗口。")
+        st.write(f"- **同窗 fair25d 文件**：`{_path_text(view.get('offline_eval_path'))}`")
         offline_eval_rows = _list_or_empty(view.get("offline_eval_rows"))
         if offline_eval_rows:
             st.dataframe(pd.DataFrame(offline_eval_rows), use_container_width=True, hide_index=True)

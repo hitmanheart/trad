@@ -101,6 +101,13 @@ class _FastFakeAlgo:
     def set_env(self, env) -> None:
         self.env = env
 
+    def get_env(self):
+        return self
+
+    def seed(self, seed: int) -> list[int]:
+        self.bound_environment_seed = int(seed)
+        return [int(seed)]
+
     def predict(self, _observation, state=None, episode_start=None, deterministic: bool = True):
         import numpy as np
 

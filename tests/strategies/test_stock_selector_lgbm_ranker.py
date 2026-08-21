@@ -1234,3 +1234,54 @@ def test_lgbm_ranker_fails_fast_when_formal_style_fit_model_missing(tmp_path, mo
     assert diag.get("style_fit_formal_blend_missing_count") == 3
     assert diag.get("style_fit_shadow_model_load_status") == "not_supervised_source"
     assert diag.get("style_fit_missing_policy") == "style_fit_missing_fail_fast_for_formal_blend"
+
+
+def test_style_fit_blend_weight_runtime_adapter_override_wins_without_mutating_payload() -> None:
+    from strategies.stock_selector_lgbm_ranker import _resolve_style_fit_formal_blend_weight
+
+    class _Adapters:
+        style_fit_formal_blend_weight_override = 0.0
+
+    payload = {"style_fit_formal_blend_weight": 0.25}
+
+    assert _resolve_style_fit_formal_blend_weight(payload) == 0.25
+    assert _resolve_style_fit_formal_blend_weight(payload, runtime_adapters=_Adapters()) == 0.0
+    assert payload == {"style_fit_formal_blend_weight": 0.25}
+
+
+def test_style_fit_adapter_metadata_override_does_not_read_formal_registry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import lgbm_ranker_runtime_adapters as adapters_module
+
+    captured: dict[str, object] = {}
+    metadata = {
+        "style_fit_source_mode": "supervised",
+        "style_fit_shadow_artifact_path": "runtime_data/research/candidate.json",
+    }
+
+    def _load_models(*, input_root: Path, registry_meta: object) -> dict[str, object]:
+        captured["input_root"] = input_root
+        captured["registry_meta"] = registry_meta
+        return {"status": "ok", "models": {}}
+
+    monkeypatch.setattr(
+        adapters_module,
+        "load_current_supervised_style_fit_shadow_models",
+        _load_models,
+    )
+    monkeypatch.setattr(
+        adapters_module,
+        "StockSelectorConfigRegistry",
+        lambda **_kwargs: (_ for _ in ()).throw(AssertionError("formal registry must not be read")),
+    )
+
+    adapters = adapters_module.create_zservices_lgbm_ranker_runtime_adapters(
+        style_fit_shadow_metadata_override=metadata,
+        style_fit_formal_blend_weight_override=0.10,
+    )
+    loaded = adapters.style_fit_shadow.load_current(runtime_dir=Path("runtime_data"))
+
+    assert loaded["status"] == "ok"
+    assert captured["registry_meta"] == metadata
+    assert adapters.style_fit_formal_blend_weight_override == 0.10

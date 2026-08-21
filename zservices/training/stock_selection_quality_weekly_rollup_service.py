@@ -130,7 +130,7 @@ def _parse_iso_date(text: str) -> date | None:
 def _resolve_lane(payload: JsonDict) -> str:
     source = str(payload.get("source") or "").strip()
     execution_mode = str(payload.get("execution_mode") or "").strip()
-    if source == "candidate_history_live_scores":
+    if source == "stock_selection_history_live_scores":
         return "real_weekly"
     if source in {"training_manifest_full_features", "ssot_cross_section_ranker_groups"}:
         return "replay_weekly"
@@ -141,13 +141,13 @@ def _resolve_lane(payload: JsonDict) -> str:
 
 def _is_derived_readout_eligible(payload: JsonDict) -> bool:
     metadata = _dict_or_empty(payload.get("metadata"))
+    source = str(payload.get("source") or "").strip()
+    if source in {"candidate_history_live_scores", "candidate_generation_policy_score_quality"}:
+        return False
     value = metadata.get("derived_readout_eligible")
     if value is not True:
         return False
-    if (
-        str(payload.get("source") or "").strip() == "candidate_history_live_scores"
-        and str(metadata.get("lineage_status") or "").strip() != "qualified_current_selector"
-    ):
+    if source == "stock_selection_history_live_scores" and str(metadata.get("score_semantics") or "").strip() != "formal_selector_final_score":
         return False
     return (
         str(payload.get("design_version") or "").strip() == FORWARD_ADJUSTED_QUALITY_DESIGN_VERSION

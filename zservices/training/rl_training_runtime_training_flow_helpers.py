@@ -78,6 +78,24 @@ def _float_or_default(value: object, default: float) -> float:
     return float(default)
 
 
+def _seed_model_bound_environment(
+    *,
+    model: BaseAlgorithm,
+    seed: int,
+    stage: str,
+) -> JsonDict:
+    bound_env = model.get_env()
+    if bound_env is None:
+        raise RuntimeError(f"model_bound_environment_missing:{stage}")
+    bound_env.seed(int(seed))
+    return {
+        "stage": str(stage),
+        "seed": int(seed),
+        "target": type(bound_env).__name__,
+        "reason": "restore_canonical_environment_seed_after_algorithm_binding",
+    }
+
+
 def _collect_episode_start_sampling_diagnostics(env_obj: object) -> JsonDict:
     rows: list[JsonDict] = []
     env_method = getattr(env_obj, "env_method", None)
@@ -316,6 +334,7 @@ def run_training_flow(
     broad_train_map_effective: dict[str, pd.DataFrame],
     fine_map_effective: dict[str, pd.DataFrame],
     seed: int,
+    algorithm_seed: int,
     observation_contract: Mapping[str, object],
     action_space_identity: Mapping[str, object],
     meta: JsonDict,
@@ -483,7 +502,14 @@ def run_training_flow(
             if not isinstance(incumbent_model, algo_cls):
                 raise RuntimeError(f"incumbent_algo_mismatch:{type(incumbent_model).__name__}!={algo_cls.__name__}")
             algo_factory = cast(Callable[..., BaseAlgorithm], algo_cls)
-            model = algo_factory("MlpPolicy", env1, verbose=0, seed=seed, device=device, **dict(algo_cfg_effective))
+            model = algo_factory(
+                "MlpPolicy",
+                env1,
+                verbose=0,
+                seed=algorithm_seed,
+                device=device,
+                **dict(algo_cfg_effective),
+            )
             copy_policy_state_fn(incumbent_model, model)
             self_bootstrap["load_status"] = "loaded"
             meta["self_bootstrap"] = dict(self_bootstrap)
@@ -495,7 +521,14 @@ def run_training_flow(
             raise RuntimeError(f"self_bootstrap_incumbent_load_failed:{exc}") from exc
     if model is None:
         algo_factory = cast(Callable[..., BaseAlgorithm], algo_cls)
-        model = algo_factory("MlpPolicy", env1, verbose=0, seed=seed, device=device, **dict(algo_cfg_effective))
+        model = algo_factory(
+            "MlpPolicy",
+            env1,
+            verbose=0,
+            seed=algorithm_seed,
+            device=device,
+            **dict(algo_cfg_effective),
+        )
     _apply_research_continuous_action_mean_initialization(
         model=model,
         meta=meta,
@@ -504,6 +537,13 @@ def run_training_flow(
         training_mode=str(training_mode),
         algo_name=str(algo_cls.__name__),
     )
+    seed_restoration = {
+        "stage1": _seed_model_bound_environment(
+            model=model,
+            seed=int(seed),
+            stage="stage1",
+        )
+    }
 
     record_timing(
         "warm_start_total",
@@ -592,6 +632,13 @@ def run_training_flow(
 
     stage2_set_env_started = time.perf_counter()
     model.set_env(env2)
+    seed_restoration["stage2"] = {
+        "stage": "stage2",
+        "seed": int(seed) + 7,
+        "target": type(env2).__name__,
+        "reason": "constructed_environment_seed_preserved_set_env_does_not_reseed",
+    }
+    meta["training_environment_seed_restoration"] = seed_restoration
     record_timing(
         "stage2_set_env",
         stage2_set_env_started,
@@ -617,9 +664,43 @@ def run_training_flow(
     raw_sampling = meta.get("episode_start_sampling")
     sampling = dict(raw_sampling) if isinstance(raw_sampling, Mapping) else {}
     sampling["status"] = "observed"
-    sampling["stage1"] = _collect_episode_start_sampling_diagnostics(env1)
-    sampling["stage2"] = _collect_episode_start_sampling_diagnostics(env2)
+    stage1_sampling = _collect_episode_start_sampling_diagnostics(env1)
+    stage2_sampling = _collect_episode_start_sampling_diagnostics(env2)
+    sampling["stage1"] = stage1_sampling
+    sampling["stage2"] = stage2_sampling
     meta["episode_start_sampling"] = sampling
+    seed_contract_raw = meta.get("training_seed_contract")
+    seed_contract = (
+        dict(seed_contract_raw)
+        if isinstance(seed_contract_raw, Mapping)
+        else {}
+    )
+    if bool(seed_contract.get("algorithm_seed_decoupled")):
+        schedule_identity: JsonDict = {}
+        for stage_key, stage_sampling in (
+            ("stage1", stage1_sampling),
+            ("stage2", stage2_sampling),
+        ):
+            env_rows = stage_sampling.get("envs")
+            schedule_identity[stage_key] = [
+                {
+                    "env_index": int(index),
+                    "episode_count": row.get("episode_count"),
+                    "active_symbol_schedule_count": row.get(
+                        "active_symbol_schedule_count"
+                    ),
+                    "active_symbol_schedule_digest_sha256": row.get(
+                        "active_symbol_schedule_digest_sha256"
+                    ),
+                    "contract_version": row.get(
+                        "active_symbol_schedule_digest_contract_version"
+                    ),
+                }
+                for index, row in enumerate(env_rows)
+                if isinstance(row, Mapping)
+            ] if isinstance(env_rows, list) else []
+        seed_contract["active_symbol_schedule_identity"] = schedule_identity
+        meta["training_seed_contract"] = seed_contract
     meta["training_early_stop"] = dict(early_stop_state)
     manifest.metadata = dict(meta)
     write_training_run_manifest_fn(manifest=manifest, manifest_path=run_dir / "manifest.json")

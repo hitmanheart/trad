@@ -10,7 +10,10 @@ from pathlib import Path
 
 from zservices.preflight.review_case_pack_service import _resolve_as_of_date as resolve_case_as_of_date
 from zservices.preflight.trading_plan_briefing_service import _resolve_as_of_date as resolve_brief_as_of_date
-from zservices.trading.trading_plan_offline_evaluation_service import _list_plan_days
+from zservices.trading.trading_plan_offline_evaluation_service import (
+    _list_plan_days,
+    get_latest_plan_window_end,
+)
 
 
 def test_list_plan_days_accepts_any_trading_plan_artifact(tmp_path: Path) -> None:
@@ -25,6 +28,25 @@ def test_list_plan_days_accepts_any_trading_plan_artifact(tmp_path: Path) -> Non
     out = _list_plan_days(plan_root)
 
     assert [item.isoformat() for item in out] == ["2026-04-17", "2026-04-20"]
+
+
+def test_get_latest_plan_window_end_skips_non_trading_plan_day(tmp_path: Path, monkeypatch) -> None:
+    plan_root = tmp_path / "reports" / "trader_plans"
+    for day in ("2026-04-17", "2026-04-20"):
+        plan_dir = plan_root / day
+        plan_dir.mkdir(parents=True)
+        (plan_dir / "trading_plan_final.json").write_text("{}", encoding="utf-8")
+
+    class _Calendar:
+        def is_trading_day(self, day: str) -> bool:
+            return day == "2026-04-17"
+
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service.get_calendar_service",
+        lambda: _Calendar(),
+    )
+
+    assert get_latest_plan_window_end(plan_root=str(plan_root)) == "2026-04-17"
 
 
 def test_trading_plan_brief_resolve_as_of_date_ignores_legacy_default_without_final(tmp_path: Path) -> None:

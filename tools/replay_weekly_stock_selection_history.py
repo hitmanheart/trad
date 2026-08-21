@@ -17,10 +17,152 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from datetime import date
 from pathlib import Path
 from typing import Any
+
+_CANONICAL_TRADER_TYPES = ("stable", "trend", "opportunistic", "explorer")
+_STYLE_FIT_METADATA_KEYS = (
+    "style_fit_source_mode",
+    "style_fit_shadow_version_id",
+    "style_fit_shadow_label_version",
+    "style_fit_shadow_artifact_path",
+    "style_fit_shadow_trained_at",
+    "style_fit_shadow_status",
+)
+
+
+def _stable_digest(payload: dict[str, object]) -> str:
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _file_identity(path: Path) -> dict[str, object]:
+    if not path.is_file():
+        raise SystemExit(f"research_identity_file_missing:{path.as_posix()}")
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    return {
+        "path": path.as_posix(),
+        "sha256": digest,
+        "size_bytes": int(path.stat().st_size),
+    }
+
+
+def _model_identities(
+    *,
+    model_paths: dict[str, str],
+    required_traders: list[str],
+) -> dict[str, object]:
+    missing = sorted(set(required_traders).difference(model_paths))
+    if missing:
+        raise SystemExit("research_identity_model_paths_missing:" + ",".join(missing))
+    return {
+        trader: _file_identity(Path(model_paths[trader]))
+        for trader in required_traders
+    }
+
+
+def _load_json_dict(path: Path, *, error_prefix: str) -> dict[str, object]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"{error_prefix}_unreadable:{exc}") from exc
+    if not isinstance(payload, dict):
+        raise SystemExit(f"{error_prefix}_root_not_object")
+    return {str(key): value for key, value in payload.items()}
+
+
+def _style_fit_manifest_model_paths(
+    manifest: dict[str, object],
+    *,
+    required_traders: list[str],
+) -> dict[str, str]:
+    raw_models = manifest.get("models")
+    models = raw_models if isinstance(raw_models, list) else []
+    paths = {
+        str(row.get("trader_type") or "").strip().lower(): str(row.get("model_path") or "").strip()
+        for row in models
+        if isinstance(row, dict) and bool(row.get("success"))
+    }
+    missing = sorted(set(required_traders).difference(paths))
+    missing_files = sorted(path for path in paths.values() if not Path(path).is_file())
+    if missing or missing_files:
+        raise SystemExit("research_style_fit_manifest_model_paths_missing")
+    return paths
+
+
+def _resolve_selector_market_env_bindings(
+    manifest: dict[str, object],
+    *,
+    required_traders: list[str],
+    explicit_json: str,
+) -> dict[str, str]:
+    raw_models = manifest.get("models")
+    models = raw_models if isinstance(raw_models, list) else []
+    rows_by_trader = {
+        str(row.get("trader_type") or "").strip().lower(): row
+        for row in models
+        if isinstance(row, dict) and str(row.get("trader_type") or "").strip()
+    }
+    explicit_bindings: dict[str, str] = {}
+    if explicit_json:
+        try:
+            parsed = json.loads(explicit_json)
+        except json.JSONDecodeError as exc:
+            raise SystemExit(
+                f"research_selector_market_env_bindings_invalid_json:{exc}"
+            ) from exc
+        if not isinstance(parsed, dict) or not parsed:
+            raise SystemExit("research_selector_market_env_bindings_require_nonempty_object")
+        for raw_trader, raw_version_id in parsed.items():
+            trader = str(raw_trader).strip().lower()
+            version_id = str(raw_version_id or "").strip()
+            if trader not in _CANONICAL_TRADER_TYPES or not version_id:
+                raise SystemExit(
+                    f"research_selector_market_env_binding_invalid:{trader or 'unknown'}"
+                )
+            explicit_bindings[trader] = version_id
+        unrequested = sorted(set(explicit_bindings).difference(required_traders))
+        if unrequested:
+            raise SystemExit(
+                "research_selector_market_env_bindings_unrequested_traders:"
+                + ",".join(unrequested)
+            )
+
+    resolved: dict[str, str] = {}
+    for trader in required_traders:
+        row = rows_by_trader.get(trader, {})
+        raw_feature_cols = row.get("effective_feature_cols")
+        if not isinstance(raw_feature_cols, list):
+            raw_feature_cols = row.get("feature_cols")
+        if not isinstance(raw_feature_cols, list):
+            raw_feature_cols = manifest.get("feature_cols")
+        feature_cols = (
+            [str(value).strip() for value in raw_feature_cols if str(value).strip()]
+            if isinstance(raw_feature_cols, list)
+            else []
+        )
+        uses_market_env = any(value.startswith("market_env_") for value in feature_cols)
+        manifest_binding = str(row.get("market_env_model_version_id") or "").strip()
+        explicit_binding = explicit_bindings.get(trader, "")
+        if (
+            manifest_binding
+            and explicit_binding
+            and manifest_binding != explicit_binding
+        ):
+            raise SystemExit(
+                f"research_selector_market_env_binding_conflict:{trader}"
+            )
+        binding = manifest_binding or explicit_binding
+        if uses_market_env and not binding:
+            raise SystemExit(
+                f"research_selector_market_env_binding_missing:{trader}"
+            )
+        if binding:
+            resolved[trader] = binding
+    return resolved
 
 
 def _require_trading_days(value: object) -> list[str]:
@@ -64,6 +206,28 @@ def main() -> int:
     ap.add_argument("--overwrite", action="store_true", help="Overwrite existing snapshot files (default: off)")
     ap.add_argument("--snapshot-out-dir", default="runtime_data/stock_selection_history", help="快照输出目录；research manifest 必须显式传隔离目录")
     ap.add_argument("--selector-manifest-path", default="", help="research-only 冻结 LGBM manifest；不得替换正式 registry")
+    ap.add_argument(
+        "--selector-market-env-model-version-ids-json",
+        default="",
+        help="旧冻结 LGBM manifest 缺绑定时，显式提供逐席训练时 MarketEnv 版本 JSON",
+    )
+    ap.add_argument(
+        "--style-fit-experiment-arm",
+        default="",
+        choices=["", "current_v1", "candidate_v2", "off"],
+        help="research-only style-fit 三臂；仅允许 research-compare + 隔离目录",
+    )
+    ap.add_argument(
+        "--style-fit-manifest-path",
+        default="",
+        help="current_v1/candidate_v2 的冻结 style-fit manifest；不得写入或替换正式 registry",
+    )
+    ap.add_argument(
+        "--style-fit-blend-weight",
+        type=float,
+        default=None,
+        help="三臂混分权重；current_v1/candidate_v2 固定 0.10，off 固定 0",
+    )
     ap.add_argument("--candidate-generation-config-path", default="", help="research-only 候选配置 JSON；必须输出到隔离目录")
     ap.add_argument(
         "--max-candidates-by-trader-json",
@@ -124,11 +288,17 @@ def main() -> int:
 
     selector_config_override: dict[str, object] | None = None
     selector_version_id_override = ""
+    selector_manifest: dict[str, object] | None = None
     manifest_raw = str(args.selector_manifest_path or "").strip()
     manifest_path = Path(manifest_raw) if manifest_raw else None
     snapshot_out_dir = Path(str(args.snapshot_out_dir or "").strip())
     candidate_generation_config_override: dict[str, object] | None = None
     max_candidates_by_trader: dict[str, int] | None = None
+    style_fit_shadow_metadata_override: dict[str, object] | None = None
+    style_fit_formal_blend_weight_override: float | None = None
+    replay_request_identity: dict[str, object] | None = None
+    selector_market_env_bindings: dict[str, str] = {}
+    selector_manifest_identity: dict[str, object] | None = None
     candidate_config_raw = str(args.candidate_generation_config_path or "").strip()
     if candidate_config_raw:
         candidate_config_path = Path(candidate_config_raw)
@@ -172,17 +342,271 @@ def main() -> int:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise SystemExit(f"research_selector_manifest_unreadable:{exc}") from exc
-        raw_models = manifest.get("models") if isinstance(manifest, dict) else None
+        selector_manifest = (
+            {str(key): value for key, value in manifest.items()}
+            if isinstance(manifest, dict)
+            else None
+        )
+        if selector_manifest is None:
+            raise SystemExit("research_selector_manifest_root_not_object")
+        raw_models = selector_manifest.get("models")
         models = raw_models if isinstance(raw_models, list) else []
         paths = {str(row.get("trader_type")): str(row.get("model_path")) for row in models if isinstance(row, dict) and row.get("trader_type") and row.get("model_path")}
         missing_trader_paths = sorted(set(trader_types).difference(paths))
         missing_model_files = sorted(path for path in paths.values() if not Path(path).is_file())
         if not paths or missing_trader_paths or missing_model_files:
             raise SystemExit("research_selector_manifest_model_paths_missing")
-        selector_config_override = {"lgbm_ranker_enabled": True, "lgbm_ranker_model_paths": paths}
-        selector_version_id_override = str(manifest.get("version_id") or manifest.get("job_id") or "").strip()
+        selector_market_env_bindings = _resolve_selector_market_env_bindings(
+            selector_manifest,
+            required_traders=list(trader_types),
+            explicit_json=str(
+                args.selector_market_env_model_version_ids_json or ""
+            ).strip(),
+        )
+        selector_config_override = {
+            "lgbm_ranker_enabled": True,
+            "lgbm_ranker_model_paths": paths,
+            **(
+                {
+                    "lgbm_ranker_market_env_model_version_ids": dict(
+                        selector_market_env_bindings
+                    )
+                }
+                if selector_market_env_bindings
+                else {}
+            ),
+        }
+        selector_version_id_override = str(
+            selector_manifest.get("version_id") or selector_manifest.get("job_id") or ""
+        ).strip()
         if not selector_version_id_override:
             raise SystemExit("research_selector_manifest_version_missing")
+        selector_manifest_identity = _file_identity(manifest_path)
+        if selector_market_env_bindings:
+            replay_request_identity = {
+                "schema_version": "selector_manifest_replay_identity_v1",
+                "alignment_mode": str(args.alignment_mode),
+                "trader_types": list(trader_types),
+                "selector_version_id": selector_version_id_override,
+                "selector_manifest": selector_manifest_identity,
+                "selector_config_digest": _stable_digest(
+                    dict(selector_config_override)
+                ),
+                "lgbm_models": _model_identities(
+                    model_paths=paths,
+                    required_traders=list(trader_types),
+                ),
+                "selector_market_env_model_version_ids": dict(
+                    selector_market_env_bindings
+                ),
+            }
+    elif str(args.selector_market_env_model_version_ids_json or "").strip():
+        raise SystemExit("research_selector_market_env_bindings_require_selector_manifest")
+
+    style_fit_arm = str(args.style_fit_experiment_arm or "").strip()
+    style_fit_manifest_raw = str(args.style_fit_manifest_path or "").strip()
+    if style_fit_manifest_raw and not style_fit_arm:
+        raise SystemExit("style_fit_manifest_requires_experiment_arm")
+    if args.style_fit_blend_weight is not None and not style_fit_arm:
+        raise SystemExit("style_fit_blend_weight_requires_experiment_arm")
+    if style_fit_arm:
+        if str(args.alignment_mode) != "research-compare":
+            raise SystemExit("style_fit_experiment_requires_research_compare")
+        if snapshot_out_dir.resolve() == Path("runtime_data/stock_selection_history").resolve():
+            raise SystemExit("style_fit_experiment_requires_isolated_snapshot_out_dir")
+        if set(trader_types) != set(_CANONICAL_TRADER_TYPES) or len(trader_types) != len(_CANONICAL_TRADER_TYPES):
+            raise SystemExit("style_fit_experiment_requires_four_canonical_traders")
+
+        expected_weight = 0.0 if style_fit_arm == "off" else 0.10
+        requested_weight = (
+            float(args.style_fit_blend_weight)
+            if args.style_fit_blend_weight is not None
+            else expected_weight
+        )
+        if abs(requested_weight - expected_weight) > 1e-12:
+            raise SystemExit("style_fit_experiment_arm_weight_mismatch")
+        if style_fit_arm == "candidate_v2" and not style_fit_manifest_raw:
+            raise SystemExit("candidate_v2_requires_style_fit_manifest")
+        if style_fit_arm == "current_v1" and manifest_path is not None and not style_fit_manifest_raw:
+            raise SystemExit("historical_current_v1_requires_style_fit_manifest")
+        if style_fit_arm == "off" and style_fit_manifest_raw:
+            raise SystemExit("style_fit_manifest_not_allowed_for_off")
+
+        from zservices.trading.stock_selector_config_registry import (
+            get_stock_selector_config_registry,
+        )
+
+        registry = get_stock_selector_config_registry(bootstrap=False)
+        current = registry.get_current("global") or {}
+        current_config = current.get("config") if isinstance(current, dict) else None
+        current_metadata = current.get("metadata") if isinstance(current, dict) else None
+        if not isinstance(current_config, dict) or not isinstance(current_metadata, dict):
+            raise SystemExit("style_fit_experiment_current_selector_registry_missing")
+        if selector_config_override is None:
+            selector_config_override = dict(current_config)
+            selector_version_id_override = str(current.get("version_id") or "").strip()
+            raw_current_bindings = current_config.get(
+                "lgbm_ranker_market_env_model_version_ids"
+            )
+            if isinstance(raw_current_bindings, dict):
+                selector_market_env_bindings = {
+                    trader: str(raw_current_bindings.get(trader) or "").strip()
+                    for trader in _CANONICAL_TRADER_TYPES
+                    if str(raw_current_bindings.get(trader) or "").strip()
+                }
+        if not selector_version_id_override:
+            raise SystemExit("style_fit_experiment_selector_version_missing")
+        if candidate_generation_config_override is None:
+            from zservices.trading.candidate_generation_config.index_service import (
+                load_effective_candidate_generation_config,
+            )
+
+            candidate_config, candidate_config_version_id = (
+                load_effective_candidate_generation_config({}, env_tag="global")
+            )
+            if not isinstance(candidate_config, dict) or not str(
+                candidate_config_version_id or ""
+            ).strip():
+                raise SystemExit("style_fit_experiment_candidate_generation_config_missing")
+            candidate_generation_config_override = dict(candidate_config)
+            candidate_generation_config_override["config_version_id"] = str(
+                candidate_config_version_id
+            )
+
+        if style_fit_arm == "candidate_v2":
+            style_manifest_path = Path(style_fit_manifest_raw)
+            style_manifest = _load_json_dict(
+                style_manifest_path,
+                error_prefix="research_style_fit_manifest",
+            )
+            if str(style_manifest.get("design_version") or "") != "style_fit_shadow_supervised_v2":
+                raise SystemExit("candidate_v2_requires_style_fit_shadow_supervised_v2")
+            missing_metadata = [
+                key for key in _STYLE_FIT_METADATA_KEYS if not str(style_manifest.get(key) or "").strip()
+            ]
+            if missing_metadata:
+                raise SystemExit(
+                    "research_style_fit_manifest_metadata_missing:" + ",".join(missing_metadata)
+                )
+            style_fit_shadow_metadata_override = {
+                key: style_manifest[key]
+                for key in _STYLE_FIT_METADATA_KEYS
+            }
+            style_fit_shadow_metadata_override["style_fit_shadow_artifact_path"] = style_manifest_path.as_posix()
+        elif style_fit_arm == "current_v1" and style_fit_manifest_raw:
+            if selector_manifest is None or manifest_path is None:
+                raise SystemExit("historical_current_v1_requires_selector_manifest")
+            style_manifest_path = Path(style_fit_manifest_raw)
+            style_manifest = _load_json_dict(
+                style_manifest_path,
+                error_prefix="research_style_fit_manifest",
+            )
+            if str(style_manifest.get("design_version") or "") != "style_fit_shadow_supervised_v1":
+                raise SystemExit("current_v1_requires_style_fit_shadow_supervised_v1")
+            style_selector_version = str(style_manifest.get("selector_version_id") or "").strip()
+            if style_selector_version != selector_version_id_override:
+                raise SystemExit("current_v1_selector_version_mismatch")
+            style_selector_manifest_raw = str(
+                style_manifest.get("selector_manifest_path") or ""
+            ).strip()
+            if not style_selector_manifest_raw or (
+                Path(style_selector_manifest_raw).resolve() != manifest_path.resolve()
+            ):
+                raise SystemExit("current_v1_selector_manifest_path_mismatch")
+            missing_metadata = [
+                key
+                for key in _STYLE_FIT_METADATA_KEYS
+                if not str(selector_manifest.get(key) or "").strip()
+            ]
+            if missing_metadata:
+                raise SystemExit(
+                    "current_v1_selector_manifest_metadata_missing:"
+                    + ",".join(missing_metadata)
+                )
+            style_fit_shadow_metadata_override = {
+                key: selector_manifest[key]
+                for key in _STYLE_FIT_METADATA_KEYS
+            }
+            metadata_artifact_path = Path(
+                str(style_fit_shadow_metadata_override["style_fit_shadow_artifact_path"])
+            )
+            if metadata_artifact_path.resolve() != style_manifest_path.resolve():
+                raise SystemExit("current_v1_style_fit_artifact_path_mismatch")
+            expected_style_version = f"supervised_shadow::{style_selector_version}"
+            if str(
+                style_fit_shadow_metadata_override.get("style_fit_shadow_version_id") or ""
+            ) != expected_style_version:
+                raise SystemExit("current_v1_style_fit_version_mismatch")
+            if str(style_manifest.get("source_mode") or "") != str(
+                style_fit_shadow_metadata_override.get("style_fit_source_mode") or ""
+            ):
+                raise SystemExit("current_v1_style_fit_source_mode_mismatch")
+            if str(style_manifest.get("label_version") or "") != str(
+                style_fit_shadow_metadata_override.get("style_fit_shadow_label_version") or ""
+            ):
+                raise SystemExit("current_v1_style_fit_label_version_mismatch")
+        else:
+            missing_metadata = [
+                key for key in _STYLE_FIT_METADATA_KEYS if not str(current_metadata.get(key) or "").strip()
+            ]
+            if missing_metadata:
+                raise SystemExit(
+                    "current_style_fit_registry_metadata_missing:" + ",".join(missing_metadata)
+                )
+            style_fit_shadow_metadata_override = {
+                key: current_metadata[key]
+                for key in _STYLE_FIT_METADATA_KEYS
+            }
+            style_manifest_path = Path(
+                str(style_fit_shadow_metadata_override["style_fit_shadow_artifact_path"])
+            )
+            style_manifest = _load_json_dict(
+                style_manifest_path,
+                error_prefix="current_style_fit_manifest",
+            )
+
+        style_model_paths = _style_fit_manifest_model_paths(
+            style_manifest,
+            required_traders=list(_CANONICAL_TRADER_TYPES),
+        )
+        raw_lgbm_paths = selector_config_override.get("lgbm_ranker_model_paths")
+        if not isinstance(raw_lgbm_paths, dict):
+            raise SystemExit("style_fit_experiment_lgbm_model_paths_missing")
+        lgbm_model_paths = {
+            str(trader).strip().lower(): str(path or "").strip()
+            for trader, path in raw_lgbm_paths.items()
+            if str(path or "").strip()
+        }
+        style_fit_formal_blend_weight_override = float(requested_weight)
+        replay_request_identity = {
+            "schema_version": "style_fit_selector_replay_identity_v2",
+            "alignment_mode": "research-compare",
+            "experiment_arm": style_fit_arm,
+            "trader_types": list(_CANONICAL_TRADER_TYPES),
+            "selector_version_id": selector_version_id_override,
+            "selector_manifest": selector_manifest_identity,
+            "selector_config_digest": _stable_digest(dict(selector_config_override)),
+            "selector_market_env_model_version_ids": dict(
+                selector_market_env_bindings
+            ),
+            "lgbm_models": _model_identities(
+                model_paths=lgbm_model_paths,
+                required_traders=list(_CANONICAL_TRADER_TYPES),
+            ),
+            "style_fit_manifest": _file_identity(style_manifest_path),
+            "style_fit_version_id": str(
+                style_fit_shadow_metadata_override.get("style_fit_shadow_version_id") or ""
+            ),
+            "style_fit_models": _model_identities(
+                model_paths=style_model_paths,
+                required_traders=list(_CANONICAL_TRADER_TYPES),
+            ),
+            "style_fit_formal_blend_weight": float(requested_weight),
+            "candidate_generation_config_digest": _stable_digest(
+                candidate_generation_config_override
+            ),
+            "max_candidates_by_trader": dict(max_candidates_by_trader or {}),
+        }
 
     # --- Snapshot replay (offline) ---
     from zservices.data.unified_symbol_service import get_unified_symbol_service
@@ -193,12 +617,20 @@ def main() -> int:
         trader_types=list(trader_types),
         snapshot_out_dir=snapshot_out_dir,
         overwrite=bool(args.overwrite),
-        progress_path=None,
+        progress_path=(snapshot_out_dir / "progress.json" if replay_request_identity else None),
         symbol_service_provider=get_unified_symbol_service,
         selector_config_override=selector_config_override,
         selector_version_id_override=selector_version_id_override or None,
         candidate_generation_config_override=candidate_generation_config_override,
         max_candidates_by_trader=max_candidates_by_trader,
+        style_fit_shadow_metadata_override=style_fit_shadow_metadata_override,
+        style_fit_formal_blend_weight_override=style_fit_formal_blend_weight_override,
+        replay_request_identity=replay_request_identity,
+        stage_input_fingerprint=(
+            _stable_digest(replay_request_identity)
+            if isinstance(replay_request_identity, dict)
+            else None
+        ),
     )
     ok = bool(res.get("success", False))
     failed = int(res.get("failed_days") or 0)
@@ -212,6 +644,8 @@ def main() -> int:
         "failed_days": int(failed),
         "written_sl": written.get("sl"),
         "max_candidates_by_trader": dict(max_candidates_by_trader or {}),
+        "style_fit_experiment_arm": style_fit_arm,
+        "replay_request_fingerprint": str(res.get("replay_request_fingerprint") or ""),
     }
     print("replay_done " + json.dumps(summary, ensure_ascii=False, sort_keys=True))
     if ok and failed == 0 and manifest_path is not None and selector_version_id_override:

@@ -20,6 +20,7 @@ Notes:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -29,7 +30,7 @@ from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import cast
+from typing import SupportsIndex, SupportsInt, cast
 
 import numpy as np
 import pandas as pd
@@ -1102,6 +1103,58 @@ def run_scheduled_trader_rl_training_job(
         legacy_env_family_id=_LEGACY_ENV_FAMILY_ID,
     )
     seed = int(basic_params["seed"])
+    research_algorithm_seed_raw = meta.get("research_algorithm_seed")
+    if isinstance(research_algorithm_seed_raw, bool):
+        raise ValueError("research_algorithm_seed_invalid")
+    try:
+        if research_algorithm_seed_raw is None:
+            algorithm_seed = int(seed)
+        elif not isinstance(
+            research_algorithm_seed_raw,
+            str | bytes | bytearray | SupportsInt | SupportsIndex,
+        ):
+            raise TypeError("research_algorithm_seed_not_integer_like")
+        else:
+            algorithm_seed = int(research_algorithm_seed_raw)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("research_algorithm_seed_invalid") from exc
+    algorithm_seed_decoupled = int(algorithm_seed) != int(seed)
+    meta["training_seed_contract"] = {
+        "contract_version": (
+            "research_algorithm_seed_isolation_v1"
+            if algorithm_seed_decoupled
+            else "canonical_run_seed_v1"
+        ),
+        "canonical_run_seed": int(seed),
+        "data_seed": int(seed),
+        "algorithm_seed": int(algorithm_seed),
+        "stage1_environment_seed": int(seed),
+        "stage2_environment_seed": int(seed) + 7,
+        "eval_seed_policy": "canonical_run_seed_offsets_v1",
+        "algorithm_seed_decoupled": bool(algorithm_seed_decoupled),
+        "selection_reuse_required": bool(algorithm_seed_decoupled),
+        "promotion_eligible": not bool(algorithm_seed_decoupled),
+        "compatibility_signature_changed": False,
+    }
+    if algorithm_seed_decoupled:
+        if str(meta.get("training_release_lane") or "").strip().lower() != "research_only":
+            raise ValueError("research_algorithm_seed_requires_research_only")
+        if bool(meta.get("registry_write_enabled", True)):
+            raise ValueError("research_algorithm_seed_registry_write_forbidden")
+        if not bool(meta.get("disable_incumbent_continue", False)):
+            raise ValueError("research_algorithm_seed_requires_continue_disabled")
+        repeat_total = _safe_int(meta.get("repeat_total"), 1)
+        if int(repeat_total) != 1 or bool(meta.get("formal_repeat_confirmation_required")):
+            raise ValueError("research_algorithm_seed_formal_repeat_forbidden")
+        if isinstance(meta.get("relative_cross_seed_prior"), Mapping):
+            raise ValueError("research_algorithm_seed_cross_seed_prior_forbidden")
+        if not bool(meta.get("selection_reuse_required")):
+            raise ValueError("research_algorithm_seed_requires_selection_reuse")
+        if not (
+            str(meta.get("selection_artifact_path") or "").strip()
+            or str(meta.get("selection_reuse_run_id") or "").strip()
+        ):
+            raise ValueError("research_algorithm_seed_selection_artifact_missing")
     as_of_date = str(basic_params["as_of_date"])
     candidate_snapshot_alignment = _build_formal_candidate_snapshot_alignment(
         meta=meta,
@@ -1363,6 +1416,8 @@ def run_scheduled_trader_rl_training_job(
             "metadata": dict(meta),
         }
     active_symbol_permutation_policy_eff = active_symbol_permutation_policy_requested
+    if algorithm_seed_decoupled and active_symbol_permutation_policy_eff != "episode_static_v1":
+        raise ValueError("research_algorithm_seed_requires_episode_static_symbols")
     meta["active_symbol_permutation_policy_requested"] = active_symbol_permutation_policy_requested
     meta["active_symbol_permutation_policy_effective"] = active_symbol_permutation_policy_eff
     meta["active_symbol_permutation_identity"] = {
@@ -1592,6 +1647,27 @@ def run_scheduled_trader_rl_training_job(
     selection_reuse_run_id = str(selection_runtime["selection_reuse_run_id"])
     selection_mode = str(selection_runtime["selection_mode"])
     selection_reuse_effective_path = selection_runtime["selection_reuse_effective_path"]
+    if algorithm_seed_decoupled:
+        if selection_mode != "reused_artifact" or not isinstance(
+            selection_reuse_effective_path,
+            Path,
+        ):
+            raise ValueError("research_algorithm_seed_selection_reuse_not_effective")
+        selection_source_sha256 = hashlib.sha256(
+            selection_reuse_effective_path.read_bytes()
+        ).hexdigest()
+        seed_contract_raw = meta.get("training_seed_contract")
+        seed_contract = (
+            dict(seed_contract_raw)
+            if isinstance(seed_contract_raw, Mapping)
+            else {}
+        )
+        seed_contract["selection_source_path"] = str(
+            selection_reuse_effective_path.as_posix()
+        )
+        seed_contract["selection_source_sha256"] = selection_source_sha256
+        seed_contract["selection_reuse_run_id"] = str(selection_reuse_run_id or "")
+        meta["training_seed_contract"] = seed_contract
     selection_requested_holdout_symbols = list(selection_runtime["selection_requested_holdout_symbols"])
     selection_requested_broad_train_symbols = list(selection_runtime["selection_requested_broad_train_symbols"])
     selection_requested_fine_symbols = list(selection_runtime["selection_requested_fine_symbols"])
@@ -2053,6 +2129,42 @@ def run_scheduled_trader_rl_training_job(
     broad_train_map_effective = dict(setup_context["broad_train_map_effective"])
     fine_map_effective = dict(setup_context["fine_map_effective"])
     holdout_map_effective = dict(setup_context["holdout_map_effective"])
+    seed_contract_raw = meta.get("training_seed_contract")
+    seed_contract = (
+        dict(seed_contract_raw)
+        if isinstance(seed_contract_raw, Mapping)
+        else {}
+    )
+    seed_contract["active_symbol_permutation_policy"] = str(
+        active_symbol_permutation_policy_eff
+    )
+    prepared_data_identity = meta.get("prepared_training_data_identity")
+    prepared_data_payload = (
+        dict(prepared_data_identity)
+        if isinstance(prepared_data_identity, Mapping)
+        else {}
+    )
+    compact_data_digest: JsonDict = {}
+    for stage_key in ("stage1_broad", "stage2_fine"):
+        stage_payload_raw = prepared_data_payload.get(stage_key)
+        stage_payload = (
+            dict(stage_payload_raw)
+            if isinstance(stage_payload_raw, Mapping)
+            else {}
+        )
+        compact_data_digest[stage_key] = {
+            key: stage_payload.get(key)
+            for key in (
+                "contract_version",
+                "sha256",
+                "symbol_count",
+                "row_count",
+                "column_count_min",
+                "column_count_max",
+            )
+        }
+    seed_contract["effective_data_digest"] = compact_data_digest
+    meta["training_seed_contract"] = seed_contract
     stage2_ranked_symbols_by_date: dict[str, list[str]] = {}
     if active_symbol_permutation_policy_eff == "selector_daily_held_first_v1":
         validated_projection = _runtime_data_helpers._validate_stage2_daily_selector_projection(
@@ -2359,6 +2471,7 @@ def run_scheduled_trader_rl_training_job(
             broad_train_map_effective=cast(dict[str, pd.DataFrame], dict(broad_train_map_effective)),
             fine_map_effective=cast(dict[str, pd.DataFrame], dict(fine_map_effective)),
             seed=int(seed),
+            algorithm_seed=int(algorithm_seed),
             observation_contract=dict(observation_contract),
             action_space_identity=dict(action_space_identity),
             meta=meta,

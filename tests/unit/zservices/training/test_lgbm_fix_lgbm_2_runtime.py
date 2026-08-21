@@ -4069,6 +4069,99 @@ def test_exact_oos_fact_slice_reencodes_multi_horizon_label_delta(tmp_path, monk
     assert _require_dict(explorer_stats["config"])["label_family"] == "explorer_repair_short_confirmation_v1"
 
 
+def test_paired_control_shared_dataset_cache_reencodes_raw_return_labels_without_rebuild(tmp_path, monkeypatch) -> None:
+    import zservices.training.lgbm_training_runtime as runtime_mod
+    from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as dataset_service
+    from zservices.training.lgbm_training_runtime_ranker_config import (
+        LGBM_TARGET_ENCODING_EQUAL_FREQUENCY_V1,
+    )
+    from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
+        SharedTraderDatasetRequest,
+        SSOTRankerDatasetConfig,
+    )
+
+    runtime_dir = tmp_path / "runtime_data"
+    monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(tmp_path / "cache"))
+
+    def _cfg(target_encoding: str) -> SSOTRankerDatasetConfig:
+        return SSOTRankerDatasetConfig(
+            label_version="label_raw_return_v1",
+            label_family="raw_return_v1",
+            entry_delay_days=1,
+            horizon_days=5,
+            feature_set_version="feature_set_demo",
+            feature_cols=("return_5d", "total_mv_log"),
+            train_date_start="2025-01-01",
+            train_date_end="2025-01-31",
+            val_date_start="2025-02-01",
+            val_date_end="2025-02-28",
+            test_date_start="2025-03-01",
+            test_date_end="2025-03-31",
+            start_yyyymmdd="20250101",
+            end_yyyymmdd="20250331",
+            target_encoding=target_encoding,
+        )
+
+    def _encode(values: list[float]) -> list[int]:
+        from zservices.training.lgbm_training_runtime_ranker_config import resolve_lgbm_target_encoder
+
+        return resolve_lgbm_target_encoder(target_encoding)(values)
+
+    source_request = SharedTraderDatasetRequest(
+        trader_type="trend", cfg=_cfg("per_group_quantile_0_4"), encode_relevance=_encode
+    )
+    target_encoding = LGBM_TARGET_ENCODING_EQUAL_FREQUENCY_V1
+    target_request = SharedTraderDatasetRequest(
+        trader_type="trend", cfg=_cfg(target_encoding), encode_relevance=_encode
+    )
+    labels = np.asarray([0.01, 0.02, 0.03], dtype=float)
+    x_group = np.asarray([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0]], dtype=float)
+    symbols = ["000001.SZ", "000002.SZ", "000003.SZ"]
+    source_parts = {
+        "trend": {
+            "feature_cols": ["return_5d", "total_mv_log"],
+            "parts_X": {"train": [x_group], "val": [], "test": []},
+            "parts_y": {"train": [np.asarray([0, 2, 4], dtype=int)], "val": [], "test": []},
+            "raw_label_parts": {"train": [labels], "val": [], "test": []},
+            "group_symbols": {"train": [symbols], "val": [], "test": []},
+            "group_sizes": {"train": [3], "val": [], "test": []},
+            "group_as_of_dates": {"train": ["2025-01-20"], "val": [], "test": []},
+            "future_return_parts": {"train": {"5d": [labels]}, "val": {"5d": []}, "test": {"5d": []}},
+            "future_max_drawdown_parts": {"train": {"5d": [labels]}, "val": {"5d": []}, "test": {"5d": []}},
+        }
+    }
+    source_stats = dataset_service._init_ranker_dataset_stats(
+        cfg=source_request.cfg, daily_dir=tmp_path, snapshot_days=100, lookahead=6, purge_set_days=0
+    )
+    source_stats.update({"snapshot_read_success_days": 100, "industry_by_symbol": {}, "splits": {"train": 1, "val": 0, "test": 0}})
+    persisted = runtime_mod._persist_paired_control_shared_dataset_cache(
+        runtime_dir=runtime_dir,
+        paired_control_run_id="raw_return_encoding_source",
+        requests=[source_request],
+        parts_by_trader=source_parts,
+        stats_by_trader={"trend": source_stats},
+    )
+    assert persisted is not None
+    loaded = runtime_mod._try_load_paired_control_shared_dataset_cache(
+        runtime_dir=runtime_dir,
+        paired_control_run_id="raw_return_encoding_target",
+        requests=[target_request],
+    )
+    assert loaded is not None
+    parts, stats, event = loaded
+    assert event["status"] == "hit_reencoded"
+    trend_parts = _require_dict(parts["trend"])
+    assert _require_array(_require_list(_require_dict(trend_parts["parts_X"])["train"])[0]).tolist() == x_group.tolist()
+    assert _require_array(_require_list(_require_dict(trend_parts["parts_y"])["train"])[0]).tolist() == [0, 1, 3]
+    assert np.allclose(
+        _require_array(_require_list(_require_dict(trend_parts["raw_label_parts"])["train"])[0]),
+        labels,
+    )
+    trend_stats = _require_dict(stats["trend"])
+    assert trend_stats["cache_reencoded_from_raw_label_parts"] is True
+    assert _require_dict(trend_stats["config"])["target_encoding"] == target_encoding
+
+
 def test_paired_control_shared_dataset_cache_projects_wide_feature_view_without_rebuild(tmp_path, monkeypatch) -> None:
     import zservices.training.lgbm_training_runtime as runtime_mod
     import zservices.training.lgbm_training_runtime_shared_dataset_helpers as shared_helpers

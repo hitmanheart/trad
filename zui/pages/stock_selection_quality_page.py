@@ -229,62 +229,65 @@ class StockSelectionQualityPage(ZBasePage):
                 f"\n- 特征组说明：{str(source_human_summary.get('feature_group_hint') or '')}"
                 f"\n- Horizon 边界：{str(source_human_summary.get('horizon_hint') or '')}"
             )
-        if str(view.get("source") or "") == "candidate_history_live_scores":
+        if str(view.get("source") or "") in {
+            "candidate_history_live_scores",
+            "candidate_generation_policy_score_quality",
+        }:
+            st.warning(
+                "当前快照来自 CandidateGeneration 策略分，不是正式 LGBM selector 分数；"
+                "只能作历史诊断，禁止据此评价 selector 盈利能力或四席排名。"
+            )
+        if str(view.get("source") or "") == "stock_selection_history_live_scores":
             st.markdown("### 当前模型近期成熟后验")
-            lineage_status = str(metadata.get("lineage_status") or "mixed_or_unqualified")
             selected_versions = [str(item) for item in _as_json_list(metadata.get("selector_version_ids_observed")) if str(item)]
             recent_windows = _as_json_dict(metadata.get("recent_mature_window_by_trader"))
-            if lineage_status != "qualified_current_selector":
+            if not bool(metadata.get("all_requested_traders_mature")):
                 st.warning(
-                    "近期候选历史缺少完整模型血缘或混入多个版本，不能把这份结果当作当前模型近期表现。"
-                    "等待同版本候选快照积累后再读。"
+                    "当前 selector 版本尚未为四席积累完整成熟后验，只能阅读已成熟席位，不能横向排名四席。"
                 )
-            else:
+            if selected_versions:
                 st.write(
                     "- **模型版本**：`"
                     + ", ".join(selected_versions)
-                    + "`；近期窗口只统计标签已成熟的同版本候选信号。"
+                    + "`；近期窗口只统计标签已成熟的正式 selector TopK。"
                 )
-                recent_rows: list[dict[str, object]] = []
-                for trader_type, raw_window in recent_windows.items():
-                    window = _as_json_dict(raw_window)
-                    recent_rows.append(
-                        {
-                            "Trader": str(trader_type),
-                            "完整标签成熟期（最长后验）": f"{_int_or_zero(window.get('horizon_days'))}d",
-                            "成熟信号日": _int_or_zero(window.get("mature_signal_days")),
-                            "窗口开始": str(window.get("window_start") or "等待成熟"),
-                            "窗口结束": str(window.get("window_end") or "等待成熟"),
-                        }
-                    )
-                if recent_rows:
-                    st.dataframe(pd.DataFrame(recent_rows), use_container_width=True, hide_index=True)
-                else:
-                    st.info("当前尚无足够同版本、已成熟的候选信号；这不是零收益。")
-                short_readout = _as_json_dict(metadata.get("short_mature_readout"))
-                short_windows = _as_json_dict(short_readout.get("window_by_trader"))
-                short_by_trader = _as_json_dict(short_readout.get("by_trader"))
-                short_rows: list[dict[str, object]] = []
-                for trader_type, raw_window in short_windows.items():
-                    window = _as_json_dict(raw_window)
-                    trader_payload = _as_json_dict(short_by_trader.get(trader_type))
-                    horizon_key = f"{_int_or_zero(window.get('horizon_days'))}d"
-                    decile = _as_json_dict(_as_json_dict(trader_payload.get("decile_spread_by_horizon")).get(horizon_key))
-                    topk = _as_json_dict(_as_json_dict(trader_payload.get("topk_quality_by_horizon")).get(horizon_key))
-                    short_rows.append(
-                        {
-                            "Trader": str(trader_type),
-                            "短窗成熟信号日": _int_or_zero(window.get("mature_signal_days")),
-                            "窗口结束": str(window.get("window_end") or "等待成熟"),
-                            "Top10%收益": _pct_or_dash(decile.get("top_decile_avg_return")),
-                            "Top10%超额": _pct_or_dash(decile.get("top_decile_excess_vs_candidate_pool")),
-                            "TopK收益": _pct_or_dash(topk.get("avg_return")),
-                            "TopK超额": _pct_or_dash(topk.get("excess_vs_candidate_pool")),
-                        }
-                    )
-                if short_rows:
-                    st.caption("短窗预警（最近 12 个成熟信号日，样本更少、波动更大）")
-                    st.dataframe(pd.DataFrame(short_rows), use_container_width=True, hide_index=True)
+            recent_rows: list[dict[str, object]] = []
+            for trader_type, raw_window in recent_windows.items():
+                window = _as_json_dict(raw_window)
+                recent_rows.append(
+                    {
+                        "Trader": str(trader_type),
+                        "完整标签成熟期（最长后验）": f"{_int_or_zero(window.get('label_maturity_horizon_days'))}d",
+                        "成熟信号日": _int_or_zero(window.get("mature_signal_days")),
+                        "窗口开始": str(window.get("window_start") or "等待成熟"),
+                        "窗口结束": str(window.get("window_end") or "等待成熟"),
+                    }
+                )
+            if recent_rows:
+                st.dataframe(pd.DataFrame(recent_rows), use_container_width=True, hide_index=True)
+            else:
+                st.info("当前尚无足够同版本、已成熟的 selector TopK 信号；这不是零收益。")
+            short_readout = _as_json_dict(metadata.get("short_mature_readout"))
+            short_windows = _as_json_dict(short_readout.get("window_by_trader"))
+            short_by_trader = _as_json_dict(short_readout.get("by_trader"))
+            short_rows: list[dict[str, object]] = []
+            for trader_type, raw_window in short_windows.items():
+                window = _as_json_dict(raw_window)
+                trader_payload = _as_json_dict(short_by_trader.get(trader_type))
+                horizon_key = f"{_int_or_zero(window.get('label_maturity_horizon_days'))}d"
+                topk = _as_json_dict(_as_json_dict(trader_payload.get("topk_quality_by_horizon")).get(horizon_key))
+                short_rows.append(
+                    {
+                        "Trader": str(trader_type),
+                        "短窗成熟信号日": _int_or_zero(window.get("mature_signal_days")),
+                        "窗口结束": str(window.get("window_end") or "等待成熟"),
+                        "TopK收益": _pct_or_dash(topk.get("avg_return")),
+                        "TopK回撤": _pct_or_dash(topk.get("avg_max_drawdown")),
+                    }
+                )
+            if short_rows:
+                st.caption("短窗预警（样本更少、波动更大）")
+                st.dataframe(pd.DataFrame(short_rows), use_container_width=True, hide_index=True)
         if canonical_horizons:
             st.write(f"- **正式持有窗口**：`{', '.join(str(x) for x in canonical_horizons)}`")
         if available_horizons:

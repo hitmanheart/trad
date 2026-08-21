@@ -13,9 +13,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from share.contracts.stock_selection_quality_contracts import StockSelectionQualitySnapshot
 from zservices.training.stock_selection_quality_service import (
     build_stock_selection_quality_snapshot_from_candidate_history,
     build_stock_selection_quality_snapshot_from_frozen_selector_snapshots,
+    build_stock_selection_quality_snapshot_from_live_selector_history,
     build_stock_selection_quality_snapshot_from_ranker_parts,
     build_stock_selection_quality_snapshot_from_training_manifest,
     load_latest_trader_quality_manifest_summary,
@@ -186,6 +188,31 @@ def test_load_latest_trader_quality_manifest_summary_marks_stale(tmp_path) -> No
     assert summary["expected_as_of_date"] == "2026-04-05"
 
 
+def test_persist_cannot_upgrade_producer_ineligible_snapshot(tmp_path: Path) -> None:
+    snapshot = StockSelectionQualitySnapshot(
+        quality_run_id="producer_ineligible",
+        generated_at="2026-04-05T00:00:00Z",
+        as_of_date="2026-04-04",
+        window_start="2026-04-01",
+        window_end="2026-04-04",
+        design_version="stock_selection_quality_service_v2_same_day_adjusted_ohlc",
+        feature_set_version="demo",
+        label_family_version="demo",
+        training_profile_id="demo",
+        metadata={"derived_readout_eligible": False},
+    )
+
+    paths = persist_stock_selection_quality_snapshot(
+        runtime_dir=tmp_path,
+        snapshot=snapshot,
+        update_last=True,
+        derived_readout_eligible=True,
+    )
+
+    persisted = json.loads(Path(paths["last_path"]).read_text(encoding="utf-8"))
+    assert persisted["metadata"]["derived_readout_eligible"] is False
+
+
 def test_build_stock_selection_quality_snapshot_from_candidate_history(tmp_path) -> None:
     runtime_dir = tmp_path / "runtime_data"
     candidate_history_dir = runtime_dir / "candidate_history"
@@ -256,19 +283,22 @@ def test_build_stock_selection_quality_snapshot_from_candidate_history(tmp_path)
     )
     stable = snapshot.to_dict()["by_trader"]["stable"]
 
-    assert snapshot.source == "candidate_history_live_scores"
+    assert snapshot.source == "candidate_generation_policy_score_quality"
+    assert snapshot.metadata["score_semantics"] == "candidate_generation_policy_score_v1"
+    assert snapshot.metadata["selector_quality_use_allowed"] is False
+    assert snapshot.metadata["derived_readout_eligible"] is False
     assert stable["candidate_pool_stats"]["coverage_days"] == 2
     assert stable["rank_ic_by_horizon"]["5d"]["sample_days"] == 2
     assert stable["rank_ic_by_horizon"]["5d"]["rank_ic_mean"] > 0.99
     assert stable["rank_ic_by_horizon"]["60d"]["sample_days"] == 0
     assert stable["feature_group_ic_by_horizon"]["5d"] == {}
     assert snapshot.metadata["feature_group_ic_unavailable_reason"] == "candidate_history_has_scores_but_not_full_feature_matrix"
-    assert snapshot.metadata["lineage_status"] == "qualified_current_selector"
+    assert snapshot.metadata["lineage_status"] == "candidate_generation_only"
     assert snapshot.metadata["recent_mature_window_by_trader"]["stable"]["mature_signal_days"] == 2
     assert snapshot.design_version == "stock_selection_quality_service_v2_same_day_adjusted_ohlc"
     assert snapshot.metadata["price_adjustment_semantics"] == "raw_ohlc_times_same_day_adj_factor_v1"
     assert snapshot.metadata["price_adjustment_coverage"]["missing_factor_day_count"] == 0
-    assert snapshot.metadata["derived_readout_eligible"] is True
+    assert snapshot.metadata["derived_readout_eligible"] is False
 
 
 def test_candidate_history_quality_uses_adjusted_returns_across_corporate_action(tmp_path: Path) -> None:
@@ -430,7 +460,7 @@ def test_candidate_history_quality_uses_same_day_selection_history_for_missing_l
         topk=1,
     )
 
-    assert snapshot.metadata["lineage_status"] == "qualified_current_selector"
+    assert snapshot.metadata["lineage_status"] == "candidate_generation_only"
     assert snapshot.metadata["lineage_missing_file_count"] == 0
     assert snapshot.metadata["lineage_selection_history_fill_file_count"] == 2
     assert snapshot.metadata["lineage_conflict_file_count"] == 0
@@ -477,7 +507,7 @@ def test_candidate_history_quality_selector_scope_ignores_unrelated_missing_line
         topk=1,
     )
 
-    assert snapshot.metadata["lineage_status"] == "qualified_current_selector"
+    assert snapshot.metadata["lineage_status"] == "candidate_generation_only"
     assert snapshot.metadata["lineage_missing_file_count"] == 0
     assert snapshot.metadata["lineage_rejected_file_count"] == 1
 
@@ -554,6 +584,39 @@ def test_frozen_selector_snapshot_quality_is_topk_only_and_keeps_lineage(tmp_pat
     assert payload["metadata"]["recent_mature_window_by_trader"]["stable"]["mature_signal_days"] == 2
     assert stable["diagnostics"]["label_maturity_horizon_days"] == 5
     assert payload["metadata"]["price_adjustment_semantics"] == "raw_ohlc_times_same_day_adj_factor_v1"
+
+    live_root = tmp_path / "runtime_data" / "stock_selection_history"
+    live_root.mkdir(parents=True)
+    for source_path in root.glob("*_stock_selection_by_trader.json"):
+        (live_root / source_path.name).write_bytes(source_path.read_bytes())
+    historical_payload = json.loads((root / "2026-01-02_stock_selection_by_trader.json").read_text(encoding="utf-8"))
+    historical_payload["as_of_date"] = "2025-12-31"
+    historical_payload["stock_selector_version_id"] = "lgbm_ranker__historical"
+    (live_root / "2025-12-31_stock_selection_by_trader.json").write_text(
+        json.dumps(historical_payload),
+        encoding="utf-8",
+    )
+    (live_root / "2025-12-30_stock_selection_by_trader.json").write_text(
+        json.dumps({"as_of_date": "2025-12-30", "stock_selection_by_trader": {}}),
+        encoding="utf-8",
+    )
+    live_snapshot = build_stock_selection_quality_snapshot_from_live_selector_history(
+        runtime_dir=tmp_path / "runtime_data",
+        unified_root=tmp_path / "trad_data" / "unified",
+        selector_version_id="lgbm_ranker__frozen_demo",
+        mature_horizon_days_by_trader={"stable": 5},
+        expected_label_versions_by_trader={"stable": "label_demo_stable_h5"},
+        trader_types=["stable"],
+        recent_mature_signal_days=2,
+        topk=1,
+    )
+    live_payload = live_snapshot.to_dict()
+    assert live_snapshot.source == "stock_selection_history_live_scores"
+    assert live_snapshot.execution_mode == "live_selector_history_topk_posterior"
+    assert live_payload["by_trader"]["stable"]["rank_ic_by_horizon"] == {}
+    assert live_payload["metadata"]["score_semantics"] == "formal_selector_final_score"
+    assert live_payload["metadata"]["all_requested_traders_mature"] is True
+    assert live_payload["metadata"]["derived_readout_eligible"] is True
 
     mismatched_path = root / "2026-01-05_stock_selection_by_trader.json"
     mismatched_payload = json.loads(mismatched_path.read_text(encoding="utf-8"))

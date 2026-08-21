@@ -10,7 +10,7 @@ import hashlib
 import json
 import math
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol, SupportsFloat, SupportsIndex, TypedDict
@@ -76,8 +76,11 @@ _STABLE_ONLY_MARKET_HEAT_FEATURE_NAMES = ("relative_strength_20d", "volume_ratio
 logger = get_logger(__name__)
 JsonDict = dict[str, object]
 
-_LGBM_RECIPE_IDENTITY_SCHEMA_VERSION = "lgbm_formal_recipe_identity_v1"
+LGBM_TARGET_ENCODING_DEFAULT = "per_group_quantile_0_4"
+LGBM_TARGET_ENCODING_EQUAL_FREQUENCY_V1 = "per_group_equal_frequency_0_4_v1"
+_LGBM_RECIPE_IDENTITY_SCHEMA_VERSION = "lgbm_formal_recipe_identity_v2_target_encoding"
 _LGBM_RECIPE_IDENTITY_FIELDS = (
+    "target_encoding",
     "risk_adjusted_label",
     "risk_adjusted_epsilon",
     "industry_neutral_label",
@@ -119,6 +122,7 @@ def build_lgbm_recipe_identity(payload: Mapping[str, object] | None) -> JsonDict
     if "feature_scope_spec_by_trader" not in merged:
         merged["feature_scope_spec_by_trader"] = merged.get("feature_scope_by_trader", {})
     defaults: JsonDict = {
+        "target_encoding": LGBM_TARGET_ENCODING_DEFAULT,
         "risk_adjusted_label": False,
         "risk_adjusted_epsilon": 0.005,
         "industry_neutral_label": True,
@@ -155,6 +159,50 @@ def build_lgbm_recipe_identity(payload: Mapping[str, object] | None) -> JsonDict
         "sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
         "fields": fields,
     }
+
+
+def encode_rank_labels_legacy_0_4(values: list[float]) -> list[int]:
+    """Preserve the historical singleton-top relevance encoding exactly."""
+    size = len(values)
+    if size <= 0:
+        return []
+    if size == 1:
+        return [0]
+    order = sorted(range(size), key=lambda index: (float(values[index]), index))
+    encoded = [0] * size
+    denominator = float(size - 1)
+    for rank_position, original_index in enumerate(order):
+        encoded[original_index] = int(
+            min(4, max(0, int(float(rank_position) / denominator * 4.0 + 1e-9)))
+        )
+    return encoded
+
+
+def encode_rank_labels_equal_frequency_0_4_v1(values: list[float]) -> list[int]:
+    """Encode deterministic rank positions into five equal-frequency buckets."""
+    size = len(values)
+    if size <= 0:
+        return []
+    if size == 1:
+        return [0]
+    order = sorted(range(size), key=lambda index: (float(values[index]), index))
+    encoded = [0] * size
+    for rank_position, original_index in enumerate(order):
+        encoded[original_index] = min(4, int(rank_position * 5 // size))
+    return encoded
+
+
+def resolve_lgbm_target_encoder(target_encoding: str | None) -> Callable[[list[float]], list[int]]:
+    """Resolve one stable target-encoding identity or fail closed."""
+    encoding_id = str(target_encoding or LGBM_TARGET_ENCODING_DEFAULT).strip()
+    encoders: dict[str, Callable[[list[float]], list[int]]] = {
+        LGBM_TARGET_ENCODING_DEFAULT: encode_rank_labels_legacy_0_4,
+        LGBM_TARGET_ENCODING_EQUAL_FREQUENCY_V1: encode_rank_labels_equal_frequency_0_4_v1,
+    }
+    try:
+        return encoders[encoding_id]
+    except KeyError as exc:
+        raise ValueError(f"unknown_lgbm_target_encoding:{encoding_id}") from exc
 
 
 class LgbmFeatureContract(TypedDict):
@@ -1271,6 +1319,7 @@ def _build_lgbm_training_parameter_snapshot(
     max_date_source: str,
     new_feature_coverage_gate_mode: str,
     allow_experimental_research_label_families: bool,
+    target_encoding: str,
     excluded_feature_groups: list[str] | None,
     excluded_features: list[str] | None,
     feature_scope_tracking: Mapping[str, object],
@@ -1307,6 +1356,7 @@ def _build_lgbm_training_parameter_snapshot(
         "max_date_source": str(max_date_source),
         "new_feature_coverage_gate_mode": str(new_feature_coverage_gate_mode or "strict"),
         "allow_experimental_research_label_families": bool(allow_experimental_research_label_families),
+        "target_encoding": str(target_encoding or LGBM_TARGET_ENCODING_DEFAULT),
         "excluded_feature_groups": list(excluded_feature_groups or []),
         "excluded_features": list(excluded_features or []),
         "resolved_excluded_feature_names": list(resolved_excluded_feature_names),

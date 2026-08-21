@@ -190,6 +190,7 @@ def test_official_order_replay_rejects_missing_close_while_position_is_held(
         "_load_close_price_map_for_symbol",
         lambda **_kwargs: {"2026-01-02": 10.0},
     )
+    monkeypatch.setattr(svc, "load_suspend_snapshot", lambda _day: set())
 
     with pytest.raises(
         ValueError,
@@ -211,6 +212,148 @@ def test_official_order_replay_rejects_missing_close_while_position_is_held(
                 }
             },
             days=["2026-01-01", "2026-01-02", "2026-01-03"],
+            initial_capital=200000.0,
+            commission=0.00012,
+            slippage=0.0002,
+            evaluation_seat_id="stable",
+        )
+
+
+def test_official_order_replay_values_formally_suspended_held_position_at_latest_prior_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+
+    def _fake_execute_named_seat_orders_at_open(**_kwargs: object) -> dict[str, object]:
+        return {
+            "account_state": {
+                "as_of_date": "2026-01-02",
+                "seat_cash_by_id": {
+                    "stable": 49000.0,
+                    "trend": 50000.0,
+                    "opportunistic": 50000.0,
+                    "explorer": 50000.0,
+                },
+                "positions": {
+                    "301234.SZ": {
+                        "shares": 100.0,
+                        "cost_price": 10.0,
+                        "seat_holdings": [
+                            {
+                                "seat_id": "stable",
+                                "owner_trader": "stable",
+                                "shares_total": 100.0,
+                            }
+                        ],
+                    }
+                },
+            },
+            "fills": [],
+            "orders": [],
+        }
+
+    monkeypatch.setattr(svc, "execute_named_seat_orders_at_open", _fake_execute_named_seat_orders_at_open)
+    monkeypatch.setattr(
+        svc,
+        "_load_close_price_map_for_symbol",
+        lambda **_kwargs: {"2026-01-02": 10.0, "2026-01-05": 12.0},
+    )
+    monkeypatch.setattr(
+        svc,
+        "load_suspend_snapshot",
+        lambda day: {"301234.SZ"}
+        if day in {"20260103", "20260104", "20260105"}
+        else set(),
+    )
+
+    replay = svc._build_official_order_based_paper_replay(
+        execution_meta_by_date={
+            "2026-01-02": {
+                "plan_day": "2026-01-01",
+                "orders": [
+                    {
+                        "symbol": "301234.SZ",
+                        "action": "buy",
+                        "quantity": 100.0,
+                        "owner_trader": "stable",
+                        "seat_id": "stable",
+                    }
+                ],
+            }
+        },
+        days=["2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04", "2026-01-05"],
+        initial_capital=200000.0,
+        commission=0.00012,
+        slippage=0.0002,
+        evaluation_seat_id="stable",
+    )
+
+    history = _require_json_rows(replay["portfolio_history"])
+    assert replay["status"] == "ok"
+    assert [float(row["portfolio_value"]) for row in history] == pytest.approx(
+        [50000.0, 50000.0, 50000.0, 50000.0, 50200.0]
+    )
+
+
+def test_official_order_replay_rejects_suspended_missing_close_without_prior_valid_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+
+    def _fake_execute_named_seat_orders_at_open(**_kwargs: object) -> dict[str, object]:
+        return {
+            "account_state": {
+                "seat_cash_by_id": {
+                    "stable": 49000.0,
+                    "trend": 50000.0,
+                    "opportunistic": 50000.0,
+                    "explorer": 50000.0,
+                },
+                "positions": {
+                    "301234.SZ": {
+                        "shares": 100.0,
+                        "seat_holdings": [
+                            {
+                                "seat_id": "stable",
+                                "owner_trader": "stable",
+                                "shares_total": 100.0,
+                            }
+                        ],
+                    }
+                },
+            },
+            "fills": [],
+            "orders": [],
+        }
+
+    monkeypatch.setattr(svc, "execute_named_seat_orders_at_open", _fake_execute_named_seat_orders_at_open)
+    monkeypatch.setattr(
+        svc,
+        "_load_close_price_map_for_symbol",
+        lambda **_kwargs: {"2026-01-04": 12.0},
+    )
+    monkeypatch.setattr(svc, "load_suspend_snapshot", lambda day: {"301234.SZ"})
+
+    with pytest.raises(
+        ValueError,
+        match="official_order_replay_held_close_missing:301234.SZ:2026-01-03",
+    ):
+        svc._build_official_order_based_paper_replay(
+            execution_meta_by_date={
+                "2026-01-03": {
+                    "plan_day": "2026-01-02",
+                    "orders": [
+                        {
+                            "symbol": "301234.SZ",
+                            "action": "buy",
+                            "quantity": 100.0,
+                            "owner_trader": "stable",
+                            "seat_id": "stable",
+                        }
+                    ],
+                }
+            },
+            days=["2026-01-03", "2026-01-04"],
             initial_capital=200000.0,
             commission=0.00012,
             slippage=0.0002,
@@ -507,6 +650,9 @@ def test_production_aligned_candidate_replays_orders_with_target_specific_semant
     monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("no cal")))
     monkeypatch.setattr(svc, "_filter_universe_for_calendar_alignment", lambda **kwargs: (kwargs["universe"], []))
     captured: dict[str, object] = {}
+    evaluator_capitals: dict[str, float] = {}
+    evaluator_start_dates: dict[str, str] = {}
+    evaluator_signals: dict[str, dict[str, list[dict[str, object]]]] = {}
 
     def _fake_order_replay(**kwargs: object) -> dict[str, object]:
         captured.update(kwargs)
@@ -527,6 +673,10 @@ def test_production_aligned_candidate_replays_orders_with_target_specific_semant
         }
 
     def _fake_run_backtest_via_unified(*_a: object, config: Any, strategy_instance: Any, **_kw: object) -> EvaluationResult:
+        strategy_name = str(getattr(strategy_instance, "name", ""))
+        evaluator_capitals[strategy_name] = float(config.initial_capital)
+        evaluator_start_dates[strategy_name] = str(config.start_date)
+        evaluator_signals[strategy_name] = dict(getattr(strategy_instance, "_signals_by_date", {}))
         assert getattr(strategy_instance, "name", "") != "TradingPlanSignals"
         return EvaluationResult(
             evaluator_type=config.evaluator_type,
@@ -545,10 +695,13 @@ def test_production_aligned_candidate_replays_orders_with_target_specific_semant
     monkeypatch.setattr(svc, "_run_backtest_via_unified", _fake_run_backtest_via_unified)
     plan_root = tmp_path / "production_aligned_generated_plans"
     for day in ["2026-01-01", "2026-01-02", "2026-01-03"]:
+        signals = [{"symbol": "000001.SZ", "target_position": 1.0}]
+        if day != "2026-01-01":
+            signals.append({"symbol": "000002.SZ", "target_position": 0.5})
         _write_json(
             plan_root / day / "trading_plan_stable.json",
             {
-                "signals": [{"symbol": "000001.SZ", "target_position": 1.0}],
+                "signals": signals,
                 "trading_plan": {"orders": []},
             },
         )
@@ -558,6 +711,11 @@ def test_production_aligned_candidate_replays_orders_with_target_specific_semant
         plan_root=str(plan_root),
         trader_types=["stable"],
         horizons=[2],
+        equal_weight=svc.EqualWeightConfig(
+            enabled=True,
+            target_gross_exposure=0.9,
+            max_position_size=0.1,
+        ),
         index_symbol=None,
         write=True,
         write_last=False,
@@ -582,6 +740,24 @@ def test_production_aligned_candidate_replays_orders_with_target_specific_semant
     assert captured["evaluation_seat_id"] == "stable"
     assert candidate["capital_scope"] == "named_seat"
     assert candidate["evaluation_initial_capital"] == pytest.approx(50000.0)
+    assert evaluator_capitals["CashBaseline"] == pytest.approx(200000.0)
+    assert evaluator_capitals["EqualWeightBaseline"] == pytest.approx(50000.0)
+    assert evaluator_start_dates["CashBaseline"] == "2026-01-02"
+    assert evaluator_start_dates["EqualWeightBaseline"] == "2026-01-01"
+    preroll_equal_weight = evaluator_signals["EqualWeightBaseline"]["2026-01-01"]
+    assert {str(row["symbol"]) for row in preroll_equal_weight} == {"000001.SZ"}
+    assert sum(float(row["target_position"]) for row in preroll_equal_weight) == pytest.approx(0.1)
+    day_two_equal_weight = evaluator_signals["EqualWeightBaseline"]["2026-01-02"]
+    assert {str(row["symbol"]) for row in day_two_equal_weight} == {
+        "000001.SZ",
+        "000002.SZ",
+    }
+    equal_weight = _require_json_path(report["results"], "stable__2", "baselines", "equal_weight")
+    assert equal_weight["capital_scope"] == "named_seat"
+    assert equal_weight["evaluation_initial_capital"] == pytest.approx(50000.0)
+    assert equal_weight["replay_mode"] == "point_in_time_equal_weight_target_position_v1"
+    assert equal_weight["universe_semantics"] == "point_in_time_daily_plan_signal_universe_v1"
+    assert equal_weight["replay_preroll_date"] == "2026-01-01"
     trajectory_path = Path(str(_require_json_path(candidate, "trajectory_artifact")["path"]))
     trajectory = _require_json_dict(json.loads(trajectory_path.read_text(encoding="utf-8")))
     assert trajectory["replay_mode"] == expected_replay_mode

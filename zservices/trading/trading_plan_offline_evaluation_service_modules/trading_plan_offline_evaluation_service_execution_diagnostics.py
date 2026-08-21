@@ -677,6 +677,7 @@ def _build_hints(
     *,
     cash_utilization: Mapping[str, object],
     signals_window: Mapping[str, object],
+    seat_local_target_position_available: bool,
     orders_rejected: int,
     rejection_reason_counts: dict[str, int],
     data_quality: Mapping[str, object],
@@ -689,17 +690,21 @@ def _build_hints(
     if isinstance(avg_cash_ratio, float) and avg_cash_ratio >= 0.60:
         hints.append(f"现金占比偏高/资金使用效率偏低：窗口平均现金占比≈{avg_cash_ratio:.2%}。")
 
-    avg_sum_target = _try_float(signals_window.get("avg_sum_target_position"))
+    avg_sum_target_seat_local = _try_float(signals_window.get("avg_sum_target_position_seat_local"))
     try:
         days_total = _int_or_zero(signals_window.get("days_total"))
         days_with_any = _int_or_zero(signals_window.get("days_with_any_signal"))
     except (TypeError, ValueError, OverflowError):
         days_total, days_with_any = 0, 0
 
-    # 轻仓/空仓提示：用于解释“指标看起来很差但其实是计划本身就不打算投入”的情况。
-    if isinstance(avg_sum_target, float) and (avg_sum_target < 0.30 or (days_total > 0 and days_with_any == 0)):
+    # Only the seat-local field can support a "light position" interpretation.
+    # target_position is account-scaled in the team replay and must not be read
+    # as the RL seat's own exposure.
+    if seat_local_target_position_available and isinstance(avg_sum_target_seat_local, float) and (
+        avg_sum_target_seat_local < 0.30 or (days_total > 0 and days_with_any == 0)
+    ):
         hints.append(
-            f"计划明显轻仓/空仓：窗口平均目标总仓位≈{avg_sum_target:.3f}（有信号天数 {days_with_any}/{days_total}）。"
+            f"计划明显轻仓/空仓：窗口平均席位本地目标总仓位≈{avg_sum_target_seat_local:.3f}（有信号天数 {days_with_any}/{days_total}）。"
         )
 
     if int(orders_rejected) > 0:
@@ -750,6 +755,8 @@ def extract_execution_diagnostics(
     window_end: str,
     formal_action_days_by_date: Mapping[str, object] | None = None,
     valid_decision_days_by_date: Mapping[str, object] | None = None,
+    seat_local_signals_by_date: Mapping[str, object] | None = None,
+    seat_local_target_position_field: str = "rl_target_position_seat_local_after_budget",
 ) -> JsonDict:
     """从 engine 输出 + 输入 signals 汇总“可交易性/成本/订单拒绝原因”等事实字段（facts-only）。"""
     portfolio_history = result.get("portfolio_history")
@@ -847,6 +854,8 @@ def extract_execution_diagnostics(
     per_day_explicit_exit: list[bool] = []
     per_day_final_order_action: list[bool] = []
     per_day_sum_w: list[float] = []
+    per_day_sum_seat_local: list[float] = []
+    seat_local_complete_days = 0
     for _day, sigs in (signals_by_date or {}).items():
         if not isinstance(sigs, list):
             continue
@@ -872,6 +881,26 @@ def extract_execution_diagnostics(
             if signal_action in _EXPLICIT_EXIT_ACTIONS:
                 has_non_hold_action = True
                 has_explicit_exit = True
+        seat_rows = (seat_local_signals_by_date or {}).get(str(_day)) if seat_local_signals_by_date else None
+        seat_local_sum = 0.0
+        seat_local_complete = isinstance(seat_rows, list)
+        if isinstance(seat_rows, list):
+            for seat_row in seat_rows:
+                if not isinstance(seat_row, Mapping):
+                    continue
+                try:
+                    account_target = float(seat_row.get("target_position") or 0.0)
+                except (TypeError, ValueError, OverflowError):
+                    account_target = 0.0
+                seat_value = _try_float(seat_row.get(str(seat_local_target_position_field)))
+                if account_target > 0.0 and seat_value is None:
+                    seat_local_complete = False
+                    continue
+                if seat_value is not None:
+                    seat_local_sum += float(seat_value)
+        if seat_local_complete:
+            seat_local_complete_days += 1
+            per_day_sum_seat_local.append(float(seat_local_sum))
         per_day_nonzero.append(int(nonzero))
         per_day_non_hold_action.append(bool(has_non_hold_action))
         per_day_valid_decision.append(bool(has_valid_decision))
@@ -896,6 +925,24 @@ def extract_execution_diagnostics(
         "days_with_final_order_action": int(days_with_final_order_action),
         "avg_nonzero_count": float(sum(per_day_nonzero)) / n,
         "avg_sum_target_position": float(sum(per_day_sum_w)) / n,
+        "avg_sum_target_position_account_scaled": float(sum(per_day_sum_w)) / n,
+        "avg_sum_target_position_seat_local": (
+            float(sum(per_day_sum_seat_local)) / float(max(1, len(per_day_sum_seat_local)))
+            if seat_local_complete_days == len(per_day_nonzero) and per_day_nonzero
+            else None
+        ),
+        "seat_local_target_position_field": str(seat_local_target_position_field),
+        "seat_local_target_position_semantic": (
+            "policy_raw_seat_local_before_budget_sizing_arbitration_and_scheduler"
+            if str(seat_local_target_position_field) == "rl_target_position_seat_local"
+            else "formal_current_seat_local_after_budget"
+        ),
+        "seat_local_target_position_days": int(seat_local_complete_days),
+        "seat_local_target_position_coverage_ratio": (
+            float(seat_local_complete_days) / float(len(per_day_nonzero))
+            if per_day_nonzero
+            else 0.0
+        ),
         "facts_only": True,
     }
 
@@ -929,6 +976,9 @@ def extract_execution_diagnostics(
     hints = _build_hints(
         cash_utilization=dict(cash_utilization) if isinstance(cash_utilization, dict) else {},
         signals_window=dict(signals_window),
+        seat_local_target_position_available=bool(
+            seat_local_complete_days == len(per_day_nonzero) and per_day_nonzero
+        ),
         orders_rejected=int(orders_rejected),
         rejection_reason_counts=dict(rejection_reason_counts),
         data_quality=dict(data_quality),

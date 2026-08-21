@@ -69,6 +69,7 @@ def _build_args(**overrides: object) -> Namespace:
         "research_action_space_family": "",
         "research_continuous_action_mean_init": None,
         "research_continuous_action_log_std_init": None,
+        "research_algorithm_seed": None,
         "allow_diagnostic_schedule": False,
         "smoke_eval_episodes": 1,
         "smoke_stage1_timesteps": 512,
@@ -517,6 +518,37 @@ def test_build_parallel_child_command_propagates_research_action_mean_init() -> 
     assert float(
         out[out.index("--research-continuous-action-log-std-init") + 1]
     ) == -1.3862943611198906
+
+
+def test_research_algorithm_seed_forces_single_research_run_and_propagates() -> None:
+    args = _build_args(
+        research_algorithm_seed=43,
+        reuse_selection_from_run_id="stable=source_run",
+    )
+    meta, _planned, repeat_plan = _build_trader_plan_context(
+        trader_type="stable",
+        cfg={"formal_repeat_runs": 2},
+        args=args,
+        mode="formal",
+        batch_id="seed_isolation",
+        as_of_date="2026-08-19",
+        reuse_selection_map={"stable": "source_run"},
+        compare_baseline_map={},
+    )
+    command = _build_parallel_child_command(
+        args=args,
+        sched_path=Path("config/training_schedule.json"),
+        as_of_date="2026-08-19",
+        mode="formal",
+    )
+
+    assert meta["research_algorithm_seed"] == 43
+    assert meta["training_release_lane"] == "research_only"
+    assert meta["registry_write_enabled"] is False
+    assert meta["disable_incumbent_continue"] is True
+    assert meta["selection_reuse_required"] is True
+    assert len(repeat_plan) == 1
+    assert command[command.index("--research-algorithm-seed") + 1] == "43"
 
 
 def test_build_active_task_payload_from_parallel_event_marks_remaining_wave_traders_active() -> None:

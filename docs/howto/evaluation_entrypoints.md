@@ -18,6 +18,7 @@
 - **执行口径 SSOT**：T+1 开盘执行，参考 `backtest/engine/real_daily_backtest.py`
   - 复权口径：`adj_factor` 中的 `YYYYMMDD` 必须按日历日期解析，再按同一标的的最后可用因子进行前复权；禁止把纯数字日期当作 Unix 纳秒时间戳，否则会把整段价格静默退化为近似未复权。
   - 退市估值口径：若本地 `stock_basic` 生命周期快照存在明确 `delist_date`，且回测持仓在 `delist_date` 当日或之后仍未退出，`RealDailyBacktestEngine` 仅在收盘估值层按 0 计价并输出 `engine_facts.delisting_valuation`；不伪造卖出成交、不改写订单历史。无明确 `delist_date` 的非上市/异常状态只输出 facts/manual review，不自动归零。
+  - 停牌估值口径：order-based replay 的持仓当日缺有效 close 时，仅当正式当日 `suspend_snapshot` 明确包含该标的，才使用严格早于估值日的最近有效 close；只改变收盘估值，不伪造成交、不放宽停牌订单拒绝。快照缺失/未命中、没有更早有效 close、普通行情缺口或仅有未来价格时继续 fail-closed。
   - 生命周期快照供应：`stock_basic_refresh` 在每个交易日 `18:10`（Asia/Shanghai）归档，回放只取 `as_of` 当日或更早快照；若历史快照不存在，禁止用未来快照补写历史。涉及 Layer-1 候选池或 fair25d 的回放应直接标记为数据不足，不得将 `unknown` 包装成可用于收益、权重或晋级的证据；本地日版本至少保留 60 个自然日。
 - **统一评估契约 SSOT**：`share/contracts/evaluation_contracts.py`
 - **统一评估器（训练域）**：`strategies/ai_traders/unified_training_evaluator.py`
@@ -377,6 +378,8 @@
   - 只有当"来源正确（supervised）+ 风格匹配成立 + 正式 money-first 辅助读板不恶化"同时满足，才允许申请 `apply_candidate`；
   - 人话：先确认是监督学习版、票也分对人了、真钱层也没变差，才有资格谈晋级。
   - 当前额外边界：即使上述条件满足，`style_fit` 也仍先按影子证据治理，不直接替代 LGBM 收益预测主分。
+  - 若要诊断 `v1 / v2 / off`，只使用 `tools/replay_weekly_stock_selection_history.py` 的 `--alignment-mode research-compare`、四个正式 trader 和三份隔离 snapshot 根；`candidate_v2` 额外传隔离 style-fit manifest。冻结 selector manifest 消费 `market_env_*` 但缺历史绑定时，必须通过 `--selector-market-env-model-version-ids-json` 逐席补齐训练时版本；入口会把该绑定与 LGBM/style-fit 四席模型及权重一起写入请求身份和指纹，禁止静默读取当前 MarketEnv active，也禁止覆盖正式 `runtime_data/stock_selection_history`。
+  - 历史 v2 候选必须先用同一旧 selector manifest、显式 `training_as_of_date` 和隔离 model/artifact 目录重训；评估从训练日后的首个交易日开始。若不足 25 个成熟交易日，只能作为同窗诊断，不得称为 fair25d 或 OOS 晋级证据。
 
 ## 0.7 统一评价主链 vs 解释性资产 vs 认知层（必须区分）
 
@@ -458,7 +461,7 @@
     - `tools/show_stock_selection_quality_summary.py`
     - Web 页面：`ICIR选股质量`
   - 当前正式命令：
-    - live 快照（最快）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_snapshot.py --source candidate_history_live"`
+    - live 快照（最快）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_snapshot.py --source stock_selection_history_live"`
     - 冻结 fair25d 当前 selector 的 TopK 后验（只读、不会刷新 latest）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_snapshot.py --source frozen_selector_snapshot --frozen-selector-snapshot-root <fair25d冻结selector目录> --history-only --recent-mature-signal-days 20 --short-mature-signal-days 0"`
     - 训练域全特征快照（更完整）：
       - 先刷新快照卷：`docker compose run --rm -T snapshotter sh -lc "cd /app && python tools/trad_data_unified_snapshot_refresh.py --force"`
@@ -503,7 +506,7 @@
     - 做因子保留/删除/候选晋级判断时
     - 需要判断"什么盘面里排序更灵"时（配合 `stock_selection_quality_regime_slice_last.json`）
   - 推荐起步顺序：
-    - 先跑 `candidate_history_live`（人话：先看最近线上候选排序有没有用）
+    - 先跑 `stock_selection_history_live`（人话：先看最近正式 selector 实际选出的 TopK 后验）
     - 若需要更完整解释，再跑 `training_manifest`（人话：再看训练域里哪组特征更有解释力）
     - 若要继续做特征组治理，再看 `factor_governance`
   - 当前挂接位置：
@@ -524,14 +527,14 @@
     - 因子治理只读层只给研究和开发线索，不是自动删组或自动切正式特征的裁决器
     - `stock_selector_quality_repair_last.json` 默认是编排报告（人话：把现有证据串起来告诉你"该不该人工介入"），不是第二套正式裁决器
     - 当前 horizon 固定为 `5d / 10d / 20d / 60d`
-    - latest 若来自 `candidate_history_live`，最近一版可能暂时缺少 `60d`；这通常表示未来收益窗口还没走满、`sample_days` 不足，不表示 `60d` 被废弃。人话：先看样本窗口，再判断是不是能力缺失。
+    - latest 若来自 `stock_selection_history_live`，最近一版可能暂时缺少部分席位或 horizon；这通常表示当前 selector 版本的未来收益窗口还没走满，不表示该席位或 horizon 被废弃。人话：先看成熟窗口，再判断是不是能力缺失。
     - 周度汇总必须区分 `real_weekly` 与 `replay_weekly`，不能混成一个总分
-    - `candidate_history_live` 来源更适合回答"当前模型的线上候选排序最近有没有用"；前提是每个候选快照已记录 `stock_selector_version_id / manifest / feature_set_id / prediction_run_id`，且读板严格筛选 current selector 的同版本成熟样本。缺血缘、跨版本混读或样本未成熟时只能显示证据不足。
-    - 固定配方周训刚切换后，`candidate_history_live` 可能尚未积累同版本成熟样本；这时只能明确显示证据不足，禁止把旧版本候选或 current-selector replay 回看冒充线上 OOS。固定配方的裸时效刷新不允许自动更新；只有周训自动生成的同窗四折 OOS receipt 才能证明新 selector 可晋级。
-    - 若正式 current selector 尚未积累同版本 `candidate_history_live`，可显式读取与 fair25d 同源的冻结 selector 快照，生成 `frozen_selector_snapshot` 的 history-only TopK 后验。它必须核验每个快照的 selector 与逐席 label 血缘均和 current manifest 一致，并留存快照根、文件数、SHA256 指纹、日期范围和成熟日数；只回答“冻结的实际已选切片后来如何”，并额外保留每个 trader 完整标签成熟期（最长后验）的 TopK 指标，不得把该周期解释成交易持有风格，也不得刷新 quality latest、周度汇总、因子治理或晋级输入。传入 `--trader-types` 时结果只能包含指定席位，避免诊断批次混入无关席位。该快照没有完整 200 票排序，`Rank IC/IR`、分位 spread、特征组 IC 与相对候选池超额必须显式不可用，禁止填零或借此评价全池排序能力；未成熟 horizon 直接缺席，不得显示为 0 收益。
+    - `stock_selection_history_live` 只回答“当前正式 selector 实际选出的 TopK 后来如何”；它严格筛选 current selector 版本并核对逐席 label。`candidate_history` 保存的是 CandidateGeneration 策略分，不是 LGBM selector 分数，禁止再用来评价 selector 排名。
+    - 固定配方周训刚切换后，`stock_selection_history_live` 可能尚未积累四席同版本成熟样本；这时只能明确显示证据不足，禁止跨席使用不同窗口横向排名。固定配方的裸时效刷新不允许自动更新；只有周训自动生成的同窗四折 OOS receipt 才能证明新 selector 可晋级。
+    - 若正式 current selector 尚未积累同版本 live history，可显式读取与 fair25d 同源的冻结 selector 快照，生成 `frozen_selector_snapshot` 的 history-only TopK 后验。它必须核验每个快照的 selector 与逐席 label 血缘均和 current manifest 一致，并留存快照根、文件数、SHA256 指纹、日期范围和成熟日数；只回答“冻结的实际已选切片后来如何”，并额外保留每个 trader 完整标签成熟期（最长后验）的 TopK 指标，不得把该周期解释成交易持有风格，也不得刷新 quality latest、周度汇总、因子治理或晋级输入。传入 `--trader-types` 时结果只能包含指定席位，避免诊断批次混入无关席位。live/frozen history 都没有完整 200 票排序，`Rank IC/IR`、分位 spread、特征组 IC 与相对候选池超额必须显式不可用，禁止填零或借此评价全池排序能力；未成熟 horizon 直接缺席，不得显示为 0 收益。
     - `training_manifest` 来源更适合回答"训练域哪组特征更有解释力"。固定 validation 是版本回归基线；近期成熟后验以最近 20 个成熟信号日为主窗，并在同一快照嵌入最近 12 个成熟信号日短窗预警；二者不得混成一个收益结论。
     - 选股质量主读法分三层：全候选池 IC/IR 只用于发现整体排序反向；可交易候选池上的 IC/IR 是主要排序健康指标；Top10% 与 TopK 的收益、胜率、回撤、相对候选池超额和换手才回答候选是否具有可交易价值。TopK 样本过小，不得单独计算或解释 IC/IR。
-    - `candidate_history_live` 若没有完整特征矩阵，`feature_group_ic` 为空是正常边界；要看特征组解释，应改看 `training_manifest` 来源。人话：线上最近候选质量和训练域特征解释，本来就是两种证据，不要强求一份快照同时回答全部问题。
+    - `stock_selection_history_live` 没有完整候选池或特征矩阵，`Rank IC/IR`、分位 spread 与 `feature_group_ic` 为空是正常边界；要看完整排序和特征组解释，应改看同窗 OOS 或 `training_manifest` 来源。
 
 - 第 3 层：认知层复盘资产（帮助长期积累与复盘）
   - 作用：
@@ -649,7 +652,7 @@
   - "off vs shadow/apply"的对照应从 SSOT 报告读取，而不是手工截图/口头结论
   - team gate 的 diagnostics：resolved current formal team plan 的 `diagnostics.team_gate`（current 只读 `trading_plan_final.json`；历史目录若仍看到 `default`，只表示已退役历史物理文件事实，不是可恢复入口）
   - current-incumbents policy RAW 模型能力结论只认同源 policy RAW fair25d report 的 `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，再配合 `execution_diagnostics.cost.turnover` 读代价；formal-current downstream fair25d 只用于下游兑现归因。缺值允许透传为 `None`，禁止在证据/UI 层自己再算一份。
-  - 同 universe `equal_weight` 默认不再自动生成；需要诊断时必须人工显式启用，产物中的 `baselines.equal_weight.diagnostic_only=true` 不得读成资金权重主证据。
+  - 同 universe `equal_weight` 默认不再自动生成；需要诊断时必须人工显式启用，产物中的 `baselines.equal_weight.diagnostic_only=true` 不得读成资金权重主证据。所有显式等权基线只能按每日计划信号的当日可见股票集合构造目标，禁止使用整个窗口的股票 union。对 `formal-current` / `policy_raw_seat_local` 的 named-seat order replay，还必须复用 candidate 的 `evaluation_initial_capital`（当前四席为每席 5 万）、显式使用 `target_gross_exposure=0.9`，并从窗口前一交易日产生首个 T+1 指令；cash baseline 仍使用调用方的团队本金。席位本金、90% 暴露或 preroll 任一缺失时必须 fail-closed，不能回退到 20 万。
   - `weekly_s1_s3_readonly_probe` 已降级为临时诊断：默认继续看 `trading_plan_brief_last.json` 的 `market_breadth_crosscheck / stable_env_shadow_summary`；只有排查"brief 已新但 weekly 仍旧"时才使用该探针。禁止把它当成正式 weekly 刷新、review_case_pack 上游、UI 长期入口、调参、仓位或模型接线证据。
   - 自 `2026-03-21` 起，若统一评估主链已提供 `profitability_after_fee / turnover_cost_ratio / profitable_month_ratio_20d` 等补充指标，可以作为"更贴真钱的人话读板"参考；但它们仍是对 `offline_eval + promotion_evidence + phase25` 的补强，不替代正式放行结论。
   - 自 `2026-08-03` 起，RL 模型冠军比较唯一读取同窗 paired policy RAW fair25d 的 `profitability_after_fee`。rolling20 已整体退役，不再生产、展示或参与 Optuna、门禁、双种子和晋级；formal/downstream 只作独立执行归因。

@@ -99,7 +99,7 @@ def validate_stock_selection_lgbm_formal_recipe(recipe: Mapping[str, object]) ->
 STOCK_SELECTION_SUPERVISED_DESIGN_VERSION = "stock_selection_supervised_baseline_v1"
 STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION = "stock_selection_supervised_features_v1"
 STOCK_SELECTION_SUPERVISED_LABEL_VERSION = "label_v2_open_open_h5"
-STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION = "style_fit_shadow_supervised_v1"
+STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION = "style_fit_shadow_supervised_v2"
 STYLE_FIT_SHADOW_SUPERVISED_FEATURE_SET_VERSION = "stock_selection_supervised_features_v1"
 STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION = "style_fit_shadow_label_trader_aligned_v1"
 HELD_ACTION_SHADOW_SUPERVISED_DESIGN_VERSION = "held_action_shadow_supervised_v1"
@@ -399,7 +399,8 @@ def get_style_fit_shadow_supervised_version_contract() -> JsonDict:
         "label_version": STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
         "notes": [
             "正式排序允许在监督式来源门禁下按小权重混入 LGBM 主分，并继续保留 diagnostics 留痕。",
-            "缺监督式模型、缺单票特征、缺标定或来源不是 supervised_shadow_model 时，只能回退纯 LGBM 分位排序。",
+            "缺监督式模型、缺单票特征、缺标定或来源不是 supervised_shadow_model 时必须 fail-fast，禁止回退纯 LGBM 分位排序冒充混分结果。",
+            "v2 起训练排序必须保持特征、标签和样本权重的同一行身份；v1 产物受历史行错位影响，不得作为可信回滚模型或新晋级证据。",
             "监督式训练允许按 trader 留痕 sample_weight_policy_by_trader；当前 explorer 可使用 explorer_repair_focus_v1 强化修复型样本。",
             "当前仍不得直接进入真钱裁决或 RL 真值标签。",
         ],

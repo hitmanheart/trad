@@ -21,8 +21,8 @@ def test_stock_selection_quality_page_renders_selector_acceptance_summary() -> N
         "feature_set_lifecycle": "history_only",
         "feature_set_history_only": True,
         "label_family_version": "label_v1",
-        "source": "candidate_history_live_scores",
-        "execution_mode": "candidate_history_backfill",
+        "source": "stock_selection_history_live_scores",
+        "execution_mode": "live_selector_history_topk_posterior",
         "source_human_summary": {},
         "canonical_horizons": ["5d", "10d", "20d", "60d"],
         "available_horizons": ["5d", "10d"],
@@ -107,11 +107,11 @@ def test_stock_selection_quality_page_renders_selector_acceptance_summary() -> N
         },
         "intervention_summary": {},
         "metadata": {
-            "lineage_status": "qualified_current_selector",
+            "all_requested_traders_mature": True,
             "selector_version_ids_observed": ["selector_demo"],
             "recent_mature_window_by_trader": {
                 "explorer": {
-                    "horizon_days": 60,
+                    "label_maturity_horizon_days": 60,
                     "mature_signal_days": 5,
                     "window_start": "2026-03-01",
                     "window_end": "2026-04-15",

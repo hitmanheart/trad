@@ -448,6 +448,224 @@ def test_replay_stock_selection_history_records_research_candidate_limits(
     assert payload["stock_selection_by_trader"]["trend"]["candidate_limit_requested"] == 400
 
 
+def test_replay_stock_selection_history_persists_style_fit_research_identity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    identity = {
+        "schema_version": "style_fit_selector_replay_identity_v2",
+        "alignment_mode": "research-compare",
+        "experiment_arm": "candidate_v2",
+        "selector_market_env_model_version_ids": {"stable": "market_env_v1"},
+        "lgbm_models": {"stable": {"sha256": "lgbm"}},
+        "style_fit_models": {"stable": {"sha256": "style"}},
+        "style_fit_formal_blend_weight": 0.1,
+    }
+    metadata = {
+        "style_fit_source_mode": "supervised",
+        "style_fit_shadow_version_id": "supervised_shadow::candidate_v2",
+        "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
+        "style_fit_shadow_artifact_path": "runtime_data/research/candidate.json",
+        "style_fit_shadow_trained_at": "2026-08-20T22:00:00+08:00",
+        "style_fit_shadow_status": "supervised_shadow_trained",
+    }
+    captured_context: dict[str, object] = {}
+
+    def _fake_context(**kwargs: object) -> SimpleNamespace:
+        captured_context.update(kwargs)
+        return SimpleNamespace(selector_version_id="selector_current")
+
+    monkeypatch.setattr(m, "_build_selection_runner_context", _fake_context)
+    monkeypatch.setattr(
+        m,
+        "_run_sl_selection",
+        lambda **_kwargs: {
+            "success": True,
+            "trace_id": "trace",
+            "selected_symbols": ["000001.SZ"],
+            "scores": [0.9],
+            "diagnostics": {
+                "market_env_daily_facts": {
+                    "status": "ready",
+                    "model_version_id": "market_env_v1",
+                }
+            },
+            "candidate_pool_source": "historical_stock_pool_v1_replay_adapter",
+            "candidate_universe_source": "stock_pool_as_of_symbols",
+            "candidate_universe": ["000001.SZ"],
+            "candidate_universe_tradable": ["000001.SZ"],
+        },
+    )
+    snapshot_dir = tmp_path / "research" / "candidate_v2"
+    progress_path = snapshot_dir / "progress.json"
+    fingerprint = m._fingerprint_payload(identity)
+
+    result = m._replay_stock_selection_history_for_days(
+        trading_days=["2026-08-19"],
+        trader_types=["stable"],
+        snapshot_out_dir=snapshot_dir,
+        overwrite=False,
+        progress_path=progress_path,
+        symbol_service_provider=lambda: Mock(),
+        stage_input_fingerprint=fingerprint,
+        selector_config_override={
+            "lgbm_ranker_market_env_model_version_ids": {
+                "stable": "market_env_v1"
+            }
+        },
+        style_fit_shadow_metadata_override=metadata,
+        style_fit_formal_blend_weight_override=0.10,
+        replay_request_identity=identity,
+    )
+
+    snapshot = json.loads(
+        (snapshot_dir / "2026-08-19_stock_selection_by_trader.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    progress = json.loads(progress_path.read_text(encoding="utf-8"))
+    assert result["replay_request_identity"] == identity
+    assert result["replay_request_fingerprint"] == fingerprint
+    assert snapshot["replay"]["request_identity"] == identity
+    assert snapshot["replay"]["request_fingerprint"] == fingerprint
+    assert progress["result"]["replay_request_identity"] == identity
+    assert progress["stage_input_fingerprint"] == fingerprint
+    assert captured_context["style_fit_shadow_metadata_override"] == metadata
+    assert captured_context["style_fit_formal_blend_weight_override"] == 0.10
+
+
+def test_replay_stock_selection_history_rejects_market_env_identity_config_mismatch(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    with pytest.raises(
+        ValueError,
+        match="selector_research_market_env_identity_config_mismatch",
+    ):
+        m._replay_stock_selection_history_for_days(
+            trading_days=["2026-08-19"],
+            trader_types=["stable"],
+            snapshot_out_dir=tmp_path / "research" / "candidate_v2",
+            overwrite=False,
+            progress_path=None,
+            symbol_service_provider=lambda: Mock(),
+            selector_config_override={
+                "lgbm_ranker_market_env_model_version_ids": {
+                    "stable": "market_env_config_v2"
+                }
+            },
+            replay_request_identity={
+                "selector_market_env_model_version_ids": {
+                    "stable": "market_env_identity_v1"
+                }
+            },
+        )
+
+
+def test_replay_stock_selection_history_does_not_write_runtime_market_env_mismatch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    monkeypatch.setattr(
+        m,
+        "_build_selection_runner_context",
+        lambda **_kwargs: SimpleNamespace(selector_version_id="selector_frozen"),
+    )
+    monkeypatch.setattr(
+        m,
+        "_run_sl_selection",
+        lambda **_kwargs: {
+            "success": True,
+            "trace_id": "trace",
+            "selected_symbols": ["000001.SZ"],
+            "scores": [0.9],
+            "diagnostics": {
+                "market_env_daily_facts": {
+                    "status": "ready",
+                    "model_version_id": "market_env_runtime_wrong",
+                }
+            },
+            "candidate_pool_source": "historical_stock_pool_v1_replay_adapter",
+            "candidate_universe_source": "stock_pool_as_of_symbols",
+            "candidate_universe": ["000001.SZ"],
+            "candidate_universe_tradable": ["000001.SZ"],
+        },
+    )
+    snapshot_dir = tmp_path / "research" / "candidate_v2"
+    bindings = {"stable": "market_env_expected_v1"}
+
+    result = m._replay_stock_selection_history_for_days(
+        trading_days=["2026-08-19"],
+        trader_types=["stable"],
+        snapshot_out_dir=snapshot_dir,
+        overwrite=False,
+        progress_path=None,
+        symbol_service_provider=lambda: Mock(),
+        selector_config_override={
+            "lgbm_ranker_market_env_model_version_ids": bindings
+        },
+        replay_request_identity={
+            "selector_market_env_model_version_ids": bindings
+        },
+    )
+
+    assert result["failed_days"] == 1
+    assert result["written"] == {"sl": 0, "moe_shadow": 0}
+    assert result["errors"][0]["error"] == (
+        "selector_research_market_env_runtime_binding_mismatch"
+    )
+    assert not (
+        snapshot_dir / "2026-08-19_stock_selection_by_trader.json"
+    ).exists()
+
+
+def test_replay_stock_selection_history_rejects_style_fit_override_on_formal_root() -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    with pytest.raises(
+        ValueError,
+        match="style_fit_research_override_requires_isolated_snapshot_root",
+    ):
+        m._replay_stock_selection_history_for_days(
+            trading_days=["2026-08-19"],
+            trader_types=["stable"],
+            snapshot_out_dir=Path("runtime_data/stock_selection_history"),
+            overwrite=False,
+            progress_path=None,
+            symbol_service_provider=lambda: Mock(),
+            style_fit_shadow_metadata_override={},
+            style_fit_formal_blend_weight_override=0.10,
+            replay_request_identity={"alignment_mode": "research-compare"},
+        )
+
+
+def test_replay_stock_selection_history_rejects_incomplete_style_fit_metadata(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    with pytest.raises(
+        ValueError,
+        match="style_fit_research_override_metadata_missing",
+    ):
+        m._replay_stock_selection_history_for_days(
+            trading_days=["2026-08-19"],
+            trader_types=["stable"],
+            snapshot_out_dir=tmp_path / "research" / "candidate_v2",
+            overwrite=False,
+            progress_path=None,
+            symbol_service_provider=lambda: Mock(),
+            style_fit_shadow_metadata_override={"style_fit_source_mode": "supervised"},
+            style_fit_formal_blend_weight_override=0.10,
+            replay_request_identity={"alignment_mode": "research-compare"},
+        )
+
+
 def test_validate_stock_selection_snapshot_time_alignment_rejects_legacy_snapshot(tmp_path: Path) -> None:
     from zservices.trading import stock_selection_snapshot_replay_service as m
 

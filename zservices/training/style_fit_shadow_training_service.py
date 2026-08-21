@@ -14,7 +14,8 @@ import pickle
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import datetime, timedelta
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Protocol, SupportsFloat, SupportsIndex
 
@@ -85,6 +86,7 @@ _STYLE_FIT_SAMPLE_WEIGHT_POLICY_BY_TRADER = {
     "explorer": "explorer_repair_focus_v1",
 }
 _HORIZON_DAYS_PATTERN = re.compile(r"_h(\d+)(?:$|_)")
+_STYLE_FIT_LABEL_MATURITY_POLICY = "label_exit_trading_date_lte_training_as_of_date_v1"
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
@@ -99,6 +101,12 @@ class _SelectionSampleLike(Protocol):
 
     @property
     def trader_type(self) -> str: ...
+
+
+@dataclass(frozen=True)
+class _StyleFitLabelDrop:
+    reason: str
+    label_exit_date: str | None
 
 
 def _runtime_relative(path: Path, *, runtime_dir: Path) -> str:
@@ -235,10 +243,18 @@ def _resolve_style_fit_training_context(
 
     raw_manifest_horizons = manifest.get("horizon_days_by_trader")
     manifest_horizons = _dict_or_empty(raw_manifest_horizons)
+    manifest_label_versions = _dict_or_empty(manifest.get("label_version_by_trader"))
+    manifest_feature_scopes = _dict_or_empty(manifest.get("feature_scope_by_trader"))
     raw_registry_label_versions = previous_meta.get("label_version_by_trader")
     registry_label_versions = _dict_or_empty(raw_registry_label_versions)
     raw_feature_scope_by_trader = previous_meta.get("feature_scope_by_trader")
-    feature_scope_by_trader = _dict_or_empty(raw_feature_scope_by_trader)
+    registry_feature_scopes = _dict_or_empty(raw_feature_scope_by_trader)
+    label_versions_by_trader = (
+        registry_label_versions if is_mixed_formal_current else manifest_label_versions
+    )
+    feature_scopes_by_trader = (
+        registry_feature_scopes if is_mixed_formal_current else manifest_feature_scopes
+    )
     resolved_horizons: dict[str, int] = {}
     for trader_type in selected_traders:
         raw_horizon = manifest_horizons.get(trader_type)
@@ -247,17 +263,17 @@ def _resolve_style_fit_training_context(
                 resolved = int(raw_horizon)
             except (TypeError, ValueError, OverflowError):
                 resolved = _infer_horizon_days_from_label_version(
-                    label_version=registry_label_versions.get(trader_type),
+                    label_version=label_versions_by_trader.get(trader_type),
                     trader_type=trader_type,
                 )
         else:
             resolved = _infer_horizon_days_from_label_version(
-                label_version=registry_label_versions.get(trader_type),
+                label_version=label_versions_by_trader.get(trader_type),
                 trader_type=trader_type,
             )
         if resolved <= 0:
             resolved = _infer_horizon_days_from_label_version(
-                label_version=registry_label_versions.get(trader_type),
+                label_version=label_versions_by_trader.get(trader_type),
                 trader_type=trader_type,
             )
         resolved_horizons[trader_type] = int(resolved)
@@ -266,11 +282,11 @@ def _resolve_style_fit_training_context(
         "trader_types": list(selected_traders),
         "horizon_days_by_trader": dict(resolved_horizons),
         "label_version_by_trader": {
-            trader_type: str(registry_label_versions.get(trader_type) or "")
+            trader_type: str(label_versions_by_trader.get(trader_type) or "")
             for trader_type in selected_traders
         },
         "feature_scope_by_trader": {
-            trader_type: str(feature_scope_by_trader.get(trader_type) or "")
+            trader_type: str(feature_scopes_by_trader.get(trader_type) or "")
             for trader_type in selected_traders
         },
         "context_source": (
@@ -513,7 +529,8 @@ def _build_style_fit_features_and_label(
     lookback_days: int,
     commission: float,
     slippage: float,
-) -> tuple[dict[str, float], float, JsonDict] | None:
+    label_maturity_cutoff_date: date | None = None,
+) -> tuple[dict[str, float], float, JsonDict, str] | _StyleFitLabelDrop | None:
     mgr = get_local_unified_data_manager()
     base_dt = datetime.strptime(as_of_date, "%Y-%m-%d").date()
     start = (base_dt - timedelta(days=lookback_days + 20)).isoformat()
@@ -535,7 +552,21 @@ def _build_style_fit_features_and_label(
     pos_entry = pos0 + 1
     pos_exit = pos_entry + int(horizon_days)
     if pos_entry <= pos0 or pos_exit <= pos_entry or pos_exit >= len(df.index):
+        if label_maturity_cutoff_date is not None:
+            return _StyleFitLabelDrop(
+                reason="label_maturity_unproven_missing_exit_date",
+                label_exit_date=None,
+            )
         return None
+    label_exit_date = pd.Timestamp(df.index[pos_exit]).date()
+    if (
+        label_maturity_cutoff_date is not None
+        and label_exit_date > label_maturity_cutoff_date
+    ):
+        return _StyleFitLabelDrop(
+            reason="label_exit_after_training_as_of_date",
+            label_exit_date=label_exit_date.isoformat(),
+        )
     label_spec = get_default_lgbm_ranker_label_spec(trader_type=trader_type, horizon_days=horizon_days)
     win = df.iloc[pos_entry : pos_exit + 1].copy()
     label_value = build_ranker_label_from_window(
@@ -551,7 +582,45 @@ def _build_style_fit_features_and_label(
     )
     if label_value is None:
         return None
-    return features, float(label_value), _dict_or_empty(label_spec)
+    return features, float(label_value), _dict_or_empty(label_spec), label_exit_date.isoformat()
+
+
+def _resolve_style_fit_training_dates(
+    *,
+    training_as_of_date: str | None,
+    window_days: int,
+) -> tuple[date, date]:
+    raw = str(training_as_of_date or "").strip()
+    if raw:
+        try:
+            resolved_as_of_date = datetime.strptime(raw, "%Y-%m-%d").date()
+        except ValueError as exc:
+            raise ValueError(
+                f"invalid_training_as_of_date:{raw}:expected_yyyy_mm_dd"
+            ) from exc
+    else:
+        resolved_as_of_date = date.today()
+    return resolved_as_of_date, resolved_as_of_date - timedelta(days=int(window_days))
+
+
+def _require_historical_research_output_paths(
+    *,
+    runtime_dir: Path,
+    model_dir: Path,
+    artifact_dir: Path | None,
+    training_as_of_date: str | None,
+) -> None:
+    if not str(training_as_of_date or "").strip():
+        return
+    if artifact_dir is None:
+        raise ValueError("historical_style_fit_training_requires_explicit_artifact_dir")
+    research_root = (runtime_dir / "research").resolve()
+    resolved_model_dir = model_dir.resolve()
+    resolved_artifact_dir = artifact_dir.resolve()
+    if not resolved_model_dir.is_relative_to(research_root):
+        raise ValueError("historical_style_fit_training_model_dir_must_be_research_isolated")
+    if not resolved_artifact_dir.is_relative_to(research_root):
+        raise ValueError("historical_style_fit_training_artifact_dir_must_be_research_isolated")
 
 
 def _resolve_previous_shadow_metadata(previous_registry_metadata: Mapping[str, object] | None) -> dict[str, str] | None:
@@ -656,9 +725,21 @@ def train_style_fit_shadow_supervised(
     selector_version_id: str,
     job_id: str,
     previous_registry_metadata: Mapping[str, object] | None = None,
+    artifact_dir: Path | None = None,
+    training_as_of_date: str | None = None,
     window_days: int = DEFAULT_WINDOW_DAYS,
     min_train_rows_per_trader: int = DEFAULT_MIN_TRAIN_ROWS_PER_TRADER,
 ) -> JsonDict:
+    _require_historical_research_output_paths(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        artifact_dir=artifact_dir,
+        training_as_of_date=training_as_of_date,
+    )
+    resolved_training_as_of_date, window_start_date = _resolve_style_fit_training_dates(
+        training_as_of_date=training_as_of_date,
+        window_days=int(window_days),
+    )
     try:
         from sklearn.linear_model import Ridge
         from sklearn.pipeline import Pipeline
@@ -678,7 +759,11 @@ def train_style_fit_shadow_supervised(
             },
         }
 
-    samples, raw_sample_stats = _load_selection_samples(runtime_dir=runtime_dir, window_days=int(window_days))
+    samples, raw_sample_stats = _load_selection_samples(
+        runtime_dir=runtime_dir,
+        window_days=int(window_days),
+        as_of_date=resolved_training_as_of_date,
+    )
     sample_stats = _dict_or_empty(raw_sample_stats)
     training_context = _resolve_style_fit_training_context(
         selector_manifest=dict(selector_manifest or {}),
@@ -721,6 +806,7 @@ def train_style_fit_shadow_supervised(
         labels: list[float] = []
         sample_weights: list[float] = []
         drop_reasons: dict[str, int] = {}
+        label_exit_dates: list[str] = []
         label_spec: JsonDict = _dict_or_empty(
             get_default_lgbm_ranker_label_spec(
                 trader_type=trader_type,
@@ -737,11 +823,15 @@ def train_style_fit_shadow_supervised(
                 lookback_days=90,
                 commission=commission,
                 slippage=slippage,
+                label_maturity_cutoff_date=resolved_training_as_of_date,
             )
+            if isinstance(built, _StyleFitLabelDrop):
+                drop_reasons[built.reason] = int(drop_reasons.get(built.reason) or 0) + 1
+                continue
             if built is None:
                 drop_reasons["missing_data"] = int(drop_reasons.get("missing_data") or 0) + 1
                 continue
-            feats, label_value, label_spec = built
+            feats, label_value, label_spec, label_exit_date = built
             missing_feature = False
             for col in feature_cols:
                 try:
@@ -755,6 +845,7 @@ def train_style_fit_shadow_supervised(
             if missing_feature:
                 drop_reasons["missing_style_fit_feature"] = int(drop_reasons.get("missing_style_fit_feature") or 0) + 1
                 continue
+            label_exit_dates.append(str(label_exit_date))
             rows.append(
                 {
                     **dict(feats),
@@ -782,14 +873,24 @@ def train_style_fit_shadow_supervised(
                     "sample_cap": dict(sample_cap_meta),
                     "sample_weight_policy": str(_STYLE_FIT_SAMPLE_WEIGHT_POLICY_BY_TRADER.get(trader_type) or "uniform_v1"),
                     "sample_weight_summary": _summarise_sample_weights(sample_weights),
+                    "training_as_of_date": resolved_training_as_of_date.isoformat(),
+                    "window_start_date": window_start_date.isoformat(),
+                    "label_maturity_policy": _STYLE_FIT_LABEL_MATURITY_POLICY,
+                    "label_maturity_drop_count": int(
+                        drop_reasons.get("label_exit_after_training_as_of_date", 0)
+                        + drop_reasons.get("label_maturity_unproven_missing_exit_date", 0)
+                    ),
                 }
             )
             continue
 
-        df = pd.DataFrame(rows).sort_values(["as_of_date", "symbol"], ascending=[True, True])
+        df = pd.DataFrame(rows)
+        df["__label"] = np.asarray(labels, dtype=float)
+        df["__sample_weight"] = np.asarray(sample_weights, dtype=float)
+        df = df.sort_values(["as_of_date", "symbol"], ascending=[True, True])
         X = df[feature_cols].to_numpy(dtype=float)
-        y = np.asarray(labels, dtype=float)
-        weights = np.asarray(sample_weights, dtype=float)
+        y = df["__label"].to_numpy(dtype=float)
+        weights = df["__sample_weight"].to_numpy(dtype=float)
         if X.shape[0] != y.shape[0]:
             trained_models.append(
                 {
@@ -844,6 +945,11 @@ def train_style_fit_shadow_supervised(
                     "sample_weight_policy": str(_STYLE_FIT_SAMPLE_WEIGHT_POLICY_BY_TRADER.get(trader_type) or "uniform_v1"),
                     "sample_weight_summary": _summarise_sample_weights(sample_weights),
                     "score_calibration": dict(score_calibration),
+                    "training_as_of_date": resolved_training_as_of_date.isoformat(),
+                    "window_start_date": window_start_date.isoformat(),
+                    "label_maturity_policy": _STYLE_FIT_LABEL_MATURITY_POLICY,
+                    "label_exit_date_min": min(label_exit_dates) if label_exit_dates else None,
+                    "label_exit_date_max": max(label_exit_dates) if label_exit_dates else None,
                 },
                 f,
             )
@@ -870,6 +976,15 @@ def train_style_fit_shadow_supervised(
                 "sample_weight_policy": str(_STYLE_FIT_SAMPLE_WEIGHT_POLICY_BY_TRADER.get(trader_type) or "uniform_v1"),
                 "sample_weight_summary": _summarise_sample_weights(sample_weights),
                 "score_calibration": dict(score_calibration),
+                "training_as_of_date": resolved_training_as_of_date.isoformat(),
+                "window_start_date": window_start_date.isoformat(),
+                "label_maturity_policy": _STYLE_FIT_LABEL_MATURITY_POLICY,
+                "label_maturity_drop_count": int(
+                    drop_reasons.get("label_exit_after_training_as_of_date", 0)
+                    + drop_reasons.get("label_maturity_unproven_missing_exit_date", 0)
+                ),
+                "label_exit_date_min": min(label_exit_dates) if label_exit_dates else None,
+                "label_exit_date_max": max(label_exit_dates) if label_exit_dates else None,
             }
         )
 
@@ -882,6 +997,16 @@ def train_style_fit_shadow_supervised(
             "resolved_shadow_metadata": previous_shadow,
             "sample_stats": sample_stats,
             "models": trained_models,
+            "training_as_of_date": resolved_training_as_of_date.isoformat(),
+            "window_start_date": window_start_date.isoformat(),
+            "label_maturity_policy": _STYLE_FIT_LABEL_MATURITY_POLICY,
+            "label_maturity_drop_counts_by_trader": {
+                str(item.get("trader_type") or ""): _safe_int_value(
+                    item.get("label_maturity_drop_count")
+                )
+                for item in trained_models
+                if isinstance(item, dict) and item.get("trader_type")
+            },
             "maintenance": {
                 "status": "stale_previous_version_kept" if previous_shadow else "supervised_shadow_train_failed_keep_current",
                 "trigger_reason": "weekly_lgbm_training_completed",
@@ -898,9 +1023,14 @@ def train_style_fit_shadow_supervised(
             },
         }
 
-    artifact_dir = runtime_dir / "style_fit_shadow_supervised"
-    artifact_dir.mkdir(parents=True, exist_ok=True)
-    artifact_path = artifact_dir / f"{str(selector_manifest.get('as_of_date') or 'unknown')}_style_fit_shadow_manifest__{job_id}.json"
+    resolved_artifact_dir = artifact_dir or (runtime_dir / "style_fit_shadow_supervised")
+    resolved_artifact_dir.mkdir(parents=True, exist_ok=True)
+    artifact_date = (
+        resolved_training_as_of_date.isoformat()
+        if str(training_as_of_date or "").strip()
+        else str(selector_manifest.get("as_of_date") or "unknown")
+    )
+    artifact_path = resolved_artifact_dir / f"{artifact_date}_style_fit_shadow_manifest__{job_id}.json"
     artifact_rel = _runtime_relative(artifact_path, runtime_dir=runtime_dir)
     shadow_metadata = _build_success_shadow_metadata(
         selector_version_id=selector_version_id,
@@ -917,6 +1047,7 @@ def train_style_fit_shadow_supervised(
         "design_version": STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION,
         "feature_set_version": STYLE_FIT_SHADOW_SUPERVISED_FEATURE_SET_VERSION,
         "label_version": STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
+        **shadow_metadata,
         "label_spec_by_trader": {
             str(item.get("trader_type") or ""): _dict_or_empty(item.get("label_spec"))
             for item in trained_models
@@ -946,6 +1077,16 @@ def train_style_fit_shadow_supervised(
         "commission": float(commission),
         "slippage": float(slippage),
         "window_days": int(window_days),
+        "training_as_of_date": resolved_training_as_of_date.isoformat(),
+        "window_start_date": window_start_date.isoformat(),
+        "label_maturity_policy": _STYLE_FIT_LABEL_MATURITY_POLICY,
+        "label_maturity_drop_counts_by_trader": {
+            str(item.get("trader_type") or ""): _safe_int_value(
+                item.get("label_maturity_drop_count")
+            )
+            for item in trained_models
+            if isinstance(item, dict) and item.get("trader_type")
+        },
         "total_rows": int(total_rows),
         "selection_sample_stats": dict(sample_stats),
         "successful_traders": list(successful_traders),
@@ -961,6 +1102,16 @@ def train_style_fit_shadow_supervised(
         "resolved_shadow_metadata": shadow_metadata,
         "sample_stats": sample_stats,
         "models": trained_models,
+        "training_as_of_date": resolved_training_as_of_date.isoformat(),
+        "window_start_date": window_start_date.isoformat(),
+        "label_maturity_policy": _STYLE_FIT_LABEL_MATURITY_POLICY,
+        "label_maturity_drop_counts_by_trader": {
+            str(item.get("trader_type") or ""): _safe_int_value(
+                item.get("label_maturity_drop_count")
+            )
+            for item in trained_models
+            if isinstance(item, dict) and item.get("trader_type")
+        },
         "maintenance": {
             "status": "supervised_shadow_trained",
             "trigger_reason": "weekly_lgbm_training_completed",
@@ -973,6 +1124,9 @@ def train_style_fit_shadow_supervised(
             "training_context_source": str(training_context.get("context_source") or ""),
             "training_trader_types": list(selected_traders),
             "window_days": int(window_days),
+            "training_as_of_date": resolved_training_as_of_date.isoformat(),
+            "window_start_date": window_start_date.isoformat(),
+            "label_maturity_policy": _STYLE_FIT_LABEL_MATURITY_POLICY,
             "selection_record_count": _safe_int_value(sample_stats.get("selection_record_count")),
             "successful_traders": list(successful_traders),
             "failed_traders": [
