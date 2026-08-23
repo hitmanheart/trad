@@ -235,7 +235,9 @@ class TushareDownloadHandler:
         for attempt in range(max_attempts):
             try:
                 df = self._call_provider(pro=pro, data_type=data_type, trade_date=trade_date, wait=wait)
-                if data_type == DataType.MARGIN and (df is None or getattr(df, "empty", True)):
+                if data_type in {DataType.MARGIN, DataType.CYQ_PERF} and (
+                    df is None or getattr(df, "empty", True)
+                ):
                     if attempt < max_attempts - 1:
                         delay = min(max(float(base_delay) / 4.0, 2.0), 10.0)
                         logger.warning(

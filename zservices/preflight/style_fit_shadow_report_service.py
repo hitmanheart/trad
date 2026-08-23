@@ -20,7 +20,10 @@ from typing import Protocol, TypedDict, cast
 import numpy as np
 import pandas as pd
 
-from share.contracts.model_version_contracts import STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION
+from share.contracts.model_version_contracts import (
+    STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION,
+    STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
+)
 from share.utils.structure_intent_runtime_resolver import load_structure_intent_live_latest
 from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
@@ -67,6 +70,7 @@ class RegistryMetadata(TypedDict, total=False):
     updated_at: str
     style_fit_source_mode: str
     style_fit_shadow_version_id: str
+    style_fit_shadow_design_version: str
     style_fit_shadow_label_version: str
     style_fit_shadow_artifact_path: str
     style_fit_shadow_status: str
@@ -368,6 +372,50 @@ def _resolve_repo_path(*, input_root: Path, raw_path: str | Path | None) -> Path
     return candidates[0]
 
 
+def _declares_current_style_fit_design(*values: object) -> bool:
+    design_version = STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION
+    version_token = f"supervised_shadow::{design_version}::"
+    return any(
+        str(value or "").strip() == design_version
+        or version_token in str(value or "").strip()
+        for value in values
+    )
+
+
+def _validate_current_style_fit_artifact_metadata(
+    *,
+    registry_meta: Mapping[str, object],
+    manifest: Mapping[str, object],
+) -> str | None:
+    design_version = STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION
+    registry_design_version = str(registry_meta.get("style_fit_shadow_design_version") or "").strip()
+    manifest_design_version = str(manifest.get("design_version") or "").strip()
+    manifest_shadow_design_version = str(manifest.get("style_fit_shadow_design_version") or "").strip()
+    if registry_design_version != design_version:
+        return "registry_style_fit_shadow_design_version_mismatch"
+    if manifest_design_version != design_version:
+        return "manifest_design_version_mismatch"
+    if manifest_shadow_design_version != design_version:
+        return "manifest_style_fit_shadow_design_version_mismatch"
+
+    registry_version_id = str(registry_meta.get("style_fit_shadow_version_id") or "").strip()
+    manifest_version_id = str(manifest.get("style_fit_shadow_version_id") or "").strip()
+    if not registry_version_id.startswith(f"supervised_shadow::{design_version}::"):
+        return "registry_style_fit_shadow_version_id_invalid"
+    if manifest_version_id != registry_version_id:
+        return "manifest_registry_style_fit_shadow_version_id_mismatch"
+
+    registry_label_version = str(registry_meta.get("style_fit_shadow_label_version") or "").strip()
+    manifest_label_version = str(manifest.get("label_version") or "").strip()
+    if registry_label_version != STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION:
+        return "registry_style_fit_shadow_label_version_mismatch"
+    if manifest_label_version != registry_label_version:
+        return "manifest_registry_style_fit_shadow_label_version_mismatch"
+    if not str(manifest.get("selector_version_id") or "").strip():
+        return "manifest_selector_version_id_missing"
+    return None
+
+
 def _normalise_supervised_prediction_with_calibration(
     raw_score: float | None,
     *,
@@ -436,28 +484,79 @@ def _load_supervised_shadow_models(*, input_root: Path, registry_meta: Mapping[s
             "manifest_path": str(manifest_path.as_posix()) if manifest_path is not None else "",
             "models": {},
         }
+    current_design_declared = _declares_current_style_fit_design(
+        registry_meta.get("style_fit_shadow_design_version"),
+        registry_meta.get("style_fit_shadow_version_id"),
+        manifest.get("design_version"),
+        manifest.get("style_fit_shadow_design_version"),
+        manifest.get("style_fit_shadow_version_id"),
+    )
+    if current_design_declared:
+        contract_error = _validate_current_style_fit_artifact_metadata(
+            registry_meta=registry_meta,
+            manifest=manifest,
+        )
+        if contract_error is not None:
+            return {
+                "status": "supervised_shadow_v3_contract_mismatch",
+                "manifest_path": str(manifest_path.as_posix()) if manifest_path is not None else "",
+                "models": {},
+                "errors": {"__artifact__": contract_error},
+            }
     models: dict[str, SupervisedShadowModelPayload] = {}
     errors: dict[str, str] = {}
-    for item in _as_list(manifest.get("models")):
+    current_design_model_mismatch = False
+    for item_index, item in enumerate(_as_list(manifest.get("models"))):
         if not isinstance(item, dict) or not bool(item.get("success")):
             continue
         trader_type = str(item.get("trader_type") or "").strip().lower()
         model_path = _resolve_repo_path(input_root=input_root, raw_path=str(item.get("model_path") or ""))
         if not trader_type or model_path is None:
+            if current_design_declared:
+                errors[f"__model_{item_index}__"] = "manifest_success_model_identity_missing"
+                current_design_model_mismatch = True
             continue
         try:
             with model_path.open("rb") as f:
                 payload = pickle.load(f)
         except (OSError, pickle.PickleError, EOFError, AttributeError, TypeError, ValueError) as exc:
             errors[trader_type] = f"model_load_failed:{exc}"
+            if current_design_declared:
+                current_design_model_mismatch = True
             continue
         if not isinstance(payload, dict):
             errors[trader_type] = "model_payload_not_dict"
+            if current_design_declared:
+                current_design_model_mismatch = True
             continue
+        model_design_version = str(payload.get("design_version") or "").strip()
+        payload_declares_current_design = _declares_current_style_fit_design(model_design_version)
+        if current_design_declared or payload_declares_current_design:
+            expected_selector_version_id = str(manifest.get("selector_version_id") or "").strip()
+            expected_label_version = str(manifest.get("label_version") or "").strip()
+            model_contract_error = ""
+            if not current_design_declared:
+                model_contract_error = "model_declares_v3_but_artifact_metadata_does_not"
+            elif model_design_version != STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION:
+                model_contract_error = "model_design_version_mismatch"
+            elif str(payload.get("selector_version_id") or "").strip() != expected_selector_version_id:
+                model_contract_error = "model_selector_version_id_mismatch"
+            elif str(payload.get("label_version") or "").strip() != expected_label_version:
+                model_contract_error = "model_label_version_mismatch"
+            elif str(payload.get("trader_type") or "").strip().lower() != trader_type:
+                model_contract_error = "model_trader_type_mismatch"
+            elif str(item.get("label_version") or "").strip() != expected_label_version:
+                model_contract_error = "manifest_model_label_version_mismatch"
+            if model_contract_error:
+                errors[trader_type] = model_contract_error
+                current_design_model_mismatch = True
+                continue
         pipeline = payload.get("pipeline")
         feature_cols = [str(col) for col in list(payload.get("feature_cols") or []) if str(col)]
         if pipeline is None or not feature_cols:
             errors[trader_type] = "missing_pipeline_or_feature_cols"
+            if current_design_declared:
+                current_design_model_mismatch = True
             continue
         models[trader_type] = {
             "pipeline": pipeline,
@@ -465,6 +564,13 @@ def _load_supervised_shadow_models(*, input_root: Path, registry_meta: Mapping[s
             "model_path": model_path.as_posix(),
             "label_version": str(payload.get("label_version") or manifest.get("label_version") or ""),
             "score_calibration": dict(payload.get("score_calibration") or {}),
+        }
+    if current_design_model_mismatch:
+        return {
+            "status": "supervised_shadow_v3_contract_mismatch",
+            "manifest_path": str(manifest_path.as_posix()) if manifest_path is not None else "",
+            "models": {},
+            "errors": errors,
         }
     return {
         "status": "ok" if models else "no_supervised_shadow_models_loaded",

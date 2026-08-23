@@ -721,6 +721,40 @@ def test_validate_stock_selection_snapshot_time_alignment_accepts_historical_poo
     assert result["formal_selection_topk"] == 20
 
 
+def test_validate_stock_selection_snapshot_time_alignment_rejects_current_selector_before_activation(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    snapshot_root = tmp_path / "pre_activation_snapshots"
+    snapshot_root.mkdir()
+    (snapshot_root / "2026-08-09_stock_selection_by_trader.json").write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-08-09",
+                "stock_selector_version_id": "selector-current",
+                "stock_selection_by_trader": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = m.validate_stock_selection_snapshot_time_alignment(
+        snapshot_root=snapshot_root,
+        current_selector_activation={
+            "status": "ok",
+            "version_id": "selector-current",
+            "registry_updated_at": "2026-08-09T17:00:31",
+            "plan_dates_must_be_strictly_after": "2026-08-09",
+            "model_path_by_trader": {},
+        },
+    )
+
+    assert result["status"] == "rejected"
+    assert result["reason"] == "selector_snapshot_predates_registry_activation"
+    assert result["invalid_dates"] == ["2026-08-09"]
+
+
 def test_validate_stock_selection_snapshot_time_alignment_rejects_legacy_k3_topk(tmp_path: Path) -> None:
     from zservices.trading import stock_selection_snapshot_replay_service as m
 

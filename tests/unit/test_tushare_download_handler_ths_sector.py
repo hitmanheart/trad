@@ -19,6 +19,7 @@ class _FakePro:
     def __init__(self):
         self.cyq_calls = 0
         self.cyq_trade_date_calls = 0
+        self.cyq_trade_date_empty_once = False
         self.daily_basic_calls = 0
         self.margin_calls = 0
 
@@ -75,6 +76,8 @@ class _FakePro:
             assert ts_code is None
             assert trade_date == "20260615"
             self.cyq_trade_date_calls += 1
+            if self.cyq_trade_date_empty_once and self.cyq_trade_date_calls == 1:
+                return pd.DataFrame()
             return pd.DataFrame(
                 [
                     {
@@ -223,6 +226,26 @@ def test_tushare_download_handler_cyq_perf_supports_trade_date_snapshot(monkeypa
     assert loader.wait_calls == 1
     assert loader.pro.cyq_trade_date_calls == 1
     assert df.iloc[0]["trade_date"] == "20260615"
+
+
+def test_tushare_download_handler_cyq_perf_empty_snapshot_retries_then_succeeds(monkeypatch) -> None:
+    monkeypatch.setattr(TushareDownloadHandler, "initialize_tushare_loader", lambda self: None)
+
+    import zservices.data.extensions.tushare_download_handler as mod
+
+    sleep_calls: list[float] = []
+    monkeypatch.setattr(mod.time, "sleep", lambda seconds: sleep_calls.append(float(seconds)))
+
+    h = TushareDownloadHandler()
+    loader = _FakeLoader()
+    loader.pro.cyq_trade_date_empty_once = True
+    h.tushare_loader = _as_tushare_loader(loader)
+
+    df = h.download(DataType.CYQ_PERF, trade_date="20260615")
+
+    assert isinstance(df, pd.DataFrame) and not df.empty
+    assert loader.pro.cyq_trade_date_calls == 2
+    assert sleep_calls
 
 
 def test_tushare_download_handler_daily_basic_rate_limit_is_shared_across_instances(monkeypatch) -> None:

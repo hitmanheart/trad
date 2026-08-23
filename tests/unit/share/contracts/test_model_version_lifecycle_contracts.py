@@ -39,9 +39,7 @@ def test_stock_selection_feature_set_lifecycle_marks_v6_and_v11_history_and_v11_
         "is_candidate": False,
         "is_formal": False,
     }
-    assert get_stock_selection_feature_set_lifecycle(
-        "stock_selection_features_v11_1_energy_profile_trader_specific"
-    ) == {
+    assert get_stock_selection_feature_set_lifecycle("stock_selection_features_v11_1_energy_profile_trader_specific") == {
         "feature_set_version": "stock_selection_features_v11_1_energy_profile_trader_specific",
         "lifecycle": "formal",
         "history_only": False,
@@ -99,10 +97,7 @@ def test_rl_observation_schema_lifecycle_marks_v5_history_only_and_v10_3_formal(
 
 def test_rl_observation_formal_schema_is_v11_for_all_traders_without_v10_rollback() -> None:
     for trader_type in ("stable", "trend", "opportunistic", "explorer"):
-        assert (
-            get_formal_rl_observation_schema_version(trader_type)
-            == "d1_observation_v11_global_market_env_candidate"
-        )
+        assert get_formal_rl_observation_schema_version(trader_type) == "d1_observation_v11_global_market_env_candidate"
 
     opportunistic_v11 = get_rl_observation_schema_lifecycle_for_trader(
         "d1_observation_v11_global_market_env_candidate",
@@ -158,7 +153,7 @@ def test_style_fit_shadow_version_contract_matches_current_formal_blend_boundary
     contract = get_style_fit_shadow_supervised_version_contract()
 
     assert contract["status"] == "formal_blend_enabled"
-    assert contract["design_version"] == "style_fit_shadow_supervised_v2"
+    assert contract["design_version"] == "style_fit_shadow_supervised_v3"
     notes = contract["notes"]
     assert isinstance(notes, list)
     assert any("小权重混入 LGBM 主分" in str(item) for item in notes)
@@ -179,10 +174,7 @@ def test_held_action_rl_feedback_policy_blocks_default_rl_surfaces() -> None:
     assert set(forbidden_surfaces) == {"reward", "observation", "training_label", "serving"}
     metric_semantics = contract["metric_semantics"]
     assert isinstance(metric_semantics, dict)
-    assert (
-        metric_semantics["same_direction_rate"]
-        == "compatibility_with_current_formal_plan_direction_only_not_correctness_or_profitability"
-    )
+    assert metric_semantics["same_direction_rate"] == "compatibility_with_current_formal_plan_direction_only_not_correctness_or_profitability"
 
 
 def test_held_action_rl_feedback_validator_allows_only_auxiliary_context_experiment() -> None:

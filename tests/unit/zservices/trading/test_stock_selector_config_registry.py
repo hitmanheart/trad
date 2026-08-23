@@ -66,9 +66,7 @@ def test_registry_save_preserves_previous_file_when_serialization_fails(tmp_path
     with pytest.raises(TypeError):
         registry._save("global", {"invalid": {"not-json-serializable"}})
 
-    assert json.loads(registry_path.read_text(encoding="utf-8")) == {
-        "current": {"version_id": "previous"}
-    }
+    assert json.loads(registry_path.read_text(encoding="utf-8")) == {"current": {"version_id": "previous"}}
 
 
 def test_adjusted_candidate_adopt_requires_and_preserves_price_identity(tmp_path: Path) -> None:
@@ -117,9 +115,7 @@ def test_adjusted_candidate_adopt_requires_and_preserves_price_identity(tmp_path
     assert feature_versions["trend"] == "stock_selection_features_v11_1_energy_profile_trader_specific"
     assert price_semantics["stable"] == "raw_ohlc_times_same_day_adj_factor_v1"
     assert price_semantics["trend"] == "raw_ohlcv_v1"
-    assert _as_dict(price_identities["stable"])["identity_scope"] == (
-        "daily_snapshot_range_count_metadata_sha256_v1"
-    )
+    assert _as_dict(price_identities["stable"])["identity_scope"] == ("daily_snapshot_range_count_metadata_sha256_v1")
     assert _as_dict(metadata.get("price_input_identity"))["status"] == "mixed_by_trader"
 
     with pytest.raises(ValueError, match="adjusted_price_manifest_missing_price_adjustment_semantics"):
@@ -712,7 +708,9 @@ def test_ensure_bootstrap_defaults_upgrades_legacy_shadow_metadata_to_matching_s
             {
                 "timestamp": "2026-04-18T10:31:00+08:00",
                 "selector_version_id": "selector_v20260418",
-                "design_version": "style_fit_shadow_supervised_v2",
+                "design_version": "style_fit_shadow_supervised_v3",
+                "style_fit_shadow_design_version": "style_fit_shadow_supervised_v3",
+                "style_fit_shadow_version_id": ("supervised_shadow::style_fit_shadow_supervised_v3::selector_v20260418::job123"),
                 "label_version": "style_fit_shadow_label_trader_aligned_v1",
             },
             ensure_ascii=False,
@@ -742,7 +740,8 @@ def test_ensure_bootstrap_defaults_upgrades_legacy_shadow_metadata_to_matching_s
     current = reg.get_current("global") or {}
     meta = _as_dict(current.get("metadata"))
     assert meta.get("style_fit_source_mode") == "supervised"
-    assert meta.get("style_fit_shadow_version_id") == "supervised_shadow::selector_v20260418"
+    assert meta.get("style_fit_shadow_version_id") == ("supervised_shadow::style_fit_shadow_supervised_v3::selector_v20260418::job123")
+    assert meta.get("style_fit_shadow_design_version") == "style_fit_shadow_supervised_v3"
     assert meta.get("style_fit_shadow_label_version") == "style_fit_shadow_label_trader_aligned_v1"
     assert meta.get("style_fit_shadow_artifact_path") == "runtime_data/style_fit_shadow_supervised/2026-04-18_style_fit_shadow_manifest__job123.json"
     assert meta.get("style_fit_shadow_trained_at") == "2026-04-18T10:31:00+08:00"
@@ -774,6 +773,28 @@ def test_discovery_ignores_misaligned_v1_style_fit_shadow_manifest(tmp_path: Pat
         encoding="utf-8",
     )
 
+    assert (
+        _discover_matching_supervised_shadow_metadata(
+            base_dir=runtime_dir,
+            selector_version_id="selector_v20260418",
+        )
+        is None
+    )
+
+    supervised_manifest.write_text(
+        json.dumps(
+            {
+                "timestamp": "2026-04-18T10:31:00+08:00",
+                "selector_version_id": "selector_v20260418",
+                "design_version": "style_fit_shadow_supervised_v3",
+                "style_fit_shadow_design_version": "style_fit_shadow_supervised_v3",
+                "label_version": "style_fit_shadow_label_trader_aligned_v1",
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
     assert (
         _discover_matching_supervised_shadow_metadata(
             base_dir=runtime_dir,
@@ -1068,3 +1089,35 @@ def test_selector_registry_bootstrap_lock_contention_preserves_readable_current(
         held_lock.release()
 
     assert registry.get_current("global") == current
+
+
+def test_selector_registry_resolves_strict_current_activation_boundary(tmp_path: Path) -> None:
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir()
+    (runtime_dir / "stock_selector_registry__global.json").write_text(
+        json.dumps(
+            {
+                "current": {
+                    "version_id": "selector-current",
+                    "updated_at": "2026-08-09T17:00:31.107336",
+                    "config": {
+                        "lgbm_ranker_model_paths": {
+                            "stable": "/app/models/stable.pkl",
+                        }
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    activation = StockSelectorConfigRegistry(base_dir=str(runtime_dir)).resolve_current_activation(
+        env_tag="global"
+    )
+
+    assert activation["status"] == "ok"
+    assert activation["version_id"] == "selector-current"
+    assert activation["plan_dates_must_be_strictly_after"] == "2026-08-09"
+    assert activation["model_path_by_trader"] == {"stable": "/app/models/stable.pkl"}

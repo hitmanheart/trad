@@ -15,6 +15,9 @@ from pathlib import Path
 
 import pytest
 
+from share.contracts.model_version_contracts import (
+    STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION,
+)
 from tools import replay_weekly_stock_selection_history as m
 
 
@@ -365,7 +368,7 @@ def test_replay_weekly_stock_selection_history_rejects_null_manifest_models(
         m.main()
 
 
-def test_replay_weekly_stock_selection_history_candidate_v2_injects_frozen_four_seat_identity(
+def test_replay_weekly_stock_selection_history_research_challenger_injects_frozen_four_seat_identity(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -378,6 +381,12 @@ def test_replay_weekly_stock_selection_history_candidate_v2_injects_frozen_four_
     monkeypatch.chdir(tmp_path)
     captured: dict[str, object] = {}
     traders = ["stable", "trend", "opportunistic", "explorer"]
+    selector_version = "selector_current"
+    challenger_job_id = "style_fit_challenger_job"
+    challenger_version_id = (
+        f"supervised_shadow::{STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION}::"
+        f"{selector_version}::{challenger_job_id}"
+    )
     lgbm_paths: dict[str, str] = {}
     style_paths: dict[str, str] = {}
     market_env_bindings = {
@@ -396,9 +405,17 @@ def test_replay_weekly_stock_selection_history_candidate_v2_injects_frozen_four_
     style_manifest_path.write_text(
         json.dumps(
             {
-                "design_version": "style_fit_shadow_supervised_v2",
+                "design_version": STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION,
+                "selector_version_id": selector_version,
+                "job_id": challenger_job_id,
+                "timestamp": "2026-08-20T22:00:00+08:00",
+                "source_mode": "supervised",
+                "label_version": "style_fit_shadow_label_trader_aligned_v1",
                 "style_fit_source_mode": "supervised",
-                "style_fit_shadow_version_id": "supervised_shadow::candidate_v2",
+                "style_fit_shadow_version_id": challenger_version_id,
+                "style_fit_shadow_design_version": (
+                    STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION
+                ),
                 "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
                 "style_fit_shadow_artifact_path": style_manifest_path.as_posix(),
                 "style_fit_shadow_trained_at": "2026-08-20T22:00:00+08:00",
@@ -415,19 +432,23 @@ def test_replay_weekly_stock_selection_history_candidate_v2_injects_frozen_four_
         ),
         encoding="utf-8",
     )
-    snapshot_root = tmp_path / "research" / "snapshots" / "candidate_v2"
+    snapshot_root = tmp_path / "research" / "snapshots" / "research_challenger"
 
     class _Registry:
         def get_current(self, env_tag: str) -> dict[str, object]:
             assert env_tag == "global"
             return {
-                "version_id": "selector_current",
+                "version_id": selector_version,
                 "config": {
                     "lgbm_ranker_enabled": True,
                     "lgbm_ranker_model_paths": lgbm_paths,
                     "lgbm_ranker_market_env_model_version_ids": market_env_bindings,
                 },
-                "metadata": {},
+                "metadata": {
+                    "style_fit_shadow_artifact_path": (
+                        tmp_path / "production" / "style_fit_manifest.json"
+                    ).as_posix()
+                },
             }
 
     monkeypatch.setattr(
@@ -472,7 +493,7 @@ def test_replay_weekly_stock_selection_history_candidate_v2_injects_frozen_four_
             "--snapshot-out-dir",
             snapshot_root.as_posix(),
             "--style-fit-experiment-arm",
-            "candidate_v2",
+            "research_challenger",
             "--style-fit-manifest-path",
             style_manifest_path.as_posix(),
         ],
@@ -481,7 +502,8 @@ def test_replay_weekly_stock_selection_history_candidate_v2_injects_frozen_four_
     assert m.main() == 0
     identity = captured["replay_request_identity"]
     assert isinstance(identity, dict)
-    assert identity["experiment_arm"] == "candidate_v2"
+    assert identity["schema_version"] == "style_fit_selector_replay_identity_v3"
+    assert identity["experiment_arm"] == "research_challenger"
     assert identity["style_fit_formal_blend_weight"] == 0.10
     assert identity["selector_market_env_model_version_ids"] == market_env_bindings
     assert set(identity["lgbm_models"]) == set(traders)
@@ -495,11 +517,12 @@ def test_replay_weekly_stock_selection_history_candidate_v2_injects_frozen_four_
     metadata = captured["style_fit_shadow_metadata_override"]
     assert isinstance(metadata, dict)
     assert metadata["style_fit_shadow_artifact_path"] == style_manifest_path.as_posix()
+    assert metadata["style_fit_shadow_version_id"] == challenger_version_id
     assert captured["style_fit_formal_blend_weight_override"] == 0.10
     assert captured["progress_path"] == snapshot_root / "progress.json"
 
 
-def test_replay_weekly_stock_selection_history_current_v1_explicit_manifest_uses_selector_metadata(
+def test_replay_weekly_stock_selection_history_production_current_uses_mixed_registry_without_selector_manifest(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -512,7 +535,8 @@ def test_replay_weekly_stock_selection_history_current_v1_explicit_manifest_uses
     monkeypatch.chdir(tmp_path)
     captured: dict[str, object] = {}
     traders = ["stable", "trend", "opportunistic", "explorer"]
-    selector_version = "selector_legacy_v1"
+    selector_version = "selector_mixed_production_current"
+    legacy_style_selector_version = "selector_legacy_style_fit"
     lgbm_paths: dict[str, str] = {}
     style_paths: dict[str, str] = {}
     market_env_bindings = {
@@ -528,40 +552,24 @@ def test_replay_weekly_stock_selection_history_current_v1_explicit_manifest_uses
         lgbm_paths[trader] = lgbm_path.as_posix()
         style_paths[trader] = style_path.as_posix()
 
-    selector_manifest_path = tmp_path / "research" / "selector.json"
-    style_manifest_path = tmp_path / "research" / "style_v1.json"
-    selector_manifest_path.parent.mkdir(parents=True)
-    selector_manifest_path.write_text(
-        json.dumps(
-            {
-                "version_id": selector_version,
-                "style_fit_source_mode": "supervised",
-                "style_fit_shadow_version_id": f"supervised_shadow::{selector_version}",
-                "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
-                "style_fit_shadow_artifact_path": style_manifest_path.as_posix(),
-                "style_fit_shadow_trained_at": "2026-07-04T04:15:22+08:00",
-                "style_fit_shadow_status": "supervised_shadow_trained",
-                "models": [
-                    {
-                        "trader_type": trader,
-                        "model_path": lgbm_paths[trader],
-                        "effective_feature_cols": [
-                            "return_20d",
-                            "market_env_prob_trend_up",
-                        ],
-                    }
-                    for trader in traders
-                ],
-            }
+    style_manifest_path = tmp_path / "research" / "style_production.json"
+    style_manifest_path.parent.mkdir(parents=True)
+    style_metadata = {
+        "style_fit_source_mode": "supervised",
+        "style_fit_shadow_version_id": (
+            f"supervised_shadow::{legacy_style_selector_version}"
         ),
-        encoding="utf-8",
-    )
+        "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
+        "style_fit_shadow_artifact_path": style_manifest_path.as_posix(),
+        "style_fit_shadow_trained_at": "2026-07-04T04:15:22+08:00",
+        "style_fit_shadow_status": "supervised_shadow_trained",
+    }
     style_manifest_path.write_text(
         json.dumps(
             {
                 "design_version": "style_fit_shadow_supervised_v1",
-                "selector_version_id": selector_version,
-                "selector_manifest_path": selector_manifest_path.as_posix(),
+                "selector_version_id": legacy_style_selector_version,
+                "timestamp": "2026-07-04T04:15:22+08:00",
                 "source_mode": "supervised",
                 "label_version": "style_fit_shadow_label_trader_aligned_v1",
                 "models": [
@@ -576,7 +584,7 @@ def test_replay_weekly_stock_selection_history_current_v1_explicit_manifest_uses
         ),
         encoding="utf-8",
     )
-    snapshot_root = tmp_path / "research" / "snapshots" / "current_v1"
+    snapshot_root = tmp_path / "research" / "snapshots" / "production_current"
     snapshot_root.mkdir(parents=True)
     (snapshot_root / "2026-07-06_stock_selection_by_trader.json").write_text(
         json.dumps({"stock_selector_version_id": selector_version}),
@@ -586,7 +594,15 @@ def test_replay_weekly_stock_selection_history_current_v1_explicit_manifest_uses
     class _Registry:
         def get_current(self, env_tag: str) -> dict[str, object]:
             assert env_tag == "global"
-            return {"version_id": "selector_current", "config": {}, "metadata": {}}
+            return {
+                "version_id": selector_version,
+                "config": {
+                    "lgbm_ranker_enabled": True,
+                    "lgbm_ranker_model_paths": lgbm_paths,
+                    "lgbm_ranker_market_env_model_version_ids": market_env_bindings,
+                },
+                "metadata": style_metadata,
+            }
 
     monkeypatch.setattr(
         registry_module,
@@ -629,12 +645,8 @@ def test_replay_weekly_stock_selection_history_current_v1_explicit_manifest_uses
             "research-compare",
             "--snapshot-out-dir",
             snapshot_root.as_posix(),
-            "--selector-manifest-path",
-            selector_manifest_path.as_posix(),
-            "--selector-market-env-model-version-ids-json",
-            json.dumps(market_env_bindings),
             "--style-fit-experiment-arm",
-            "current_v1",
+            "production_current",
             "--style-fit-manifest-path",
             style_manifest_path.as_posix(),
         ],
@@ -643,7 +655,9 @@ def test_replay_weekly_stock_selection_history_current_v1_explicit_manifest_uses
     assert m.main() == 0
     identity = captured["replay_request_identity"]
     assert isinstance(identity, dict)
-    assert identity["experiment_arm"] == "current_v1"
+    assert identity["schema_version"] == "style_fit_selector_replay_identity_v3"
+    assert identity["experiment_arm"] == "production_current"
+    assert identity["selector_manifest"] is None
     assert identity["selector_version_id"] == selector_version
     assert identity["selector_market_env_model_version_ids"] == market_env_bindings
     assert set(identity["lgbm_models"]) == set(traders)
@@ -651,14 +665,45 @@ def test_replay_weekly_stock_selection_history_current_v1_explicit_manifest_uses
     metadata = captured["style_fit_shadow_metadata_override"]
     assert isinstance(metadata, dict)
     assert metadata["style_fit_shadow_artifact_path"] == style_manifest_path.as_posix()
-    assert metadata["style_fit_shadow_version_id"] == f"supervised_shadow::{selector_version}"
+    assert metadata["style_fit_shadow_version_id"] == (
+        f"supervised_shadow::{legacy_style_selector_version}"
+    )
     assert captured["style_fit_formal_blend_weight_override"] == 0.10
     selector_config = captured["selector_config_override"]
     assert isinstance(selector_config, dict)
     assert selector_config["lgbm_ranker_market_env_model_version_ids"] == market_env_bindings
 
+    off_snapshot_root = tmp_path / "research" / "snapshots" / "off"
+    captured.clear()
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "replay_weekly_stock_selection_history.py",
+            "--start-day",
+            "2026-07-06",
+            "--end-day",
+            "2026-07-06",
+            "--granularity",
+            "daily",
+            "--alignment-mode",
+            "research-compare",
+            "--snapshot-out-dir",
+            off_snapshot_root.as_posix(),
+            "--style-fit-experiment-arm",
+            "off",
+        ],
+    )
 
-def test_replay_weekly_stock_selection_history_current_v1_rejects_artifact_mismatch(
+    assert m.main() == 0
+    off_identity = captured["replay_request_identity"]
+    assert isinstance(off_identity, dict)
+    assert off_identity["experiment_arm"] == "off"
+    assert off_identity["selector_config_digest"] == identity["selector_config_digest"]
+    assert captured["selector_config_override"] == selector_config
+    assert captured["style_fit_formal_blend_weight_override"] == 0.0
+
+
+def test_replay_weekly_stock_selection_history_production_current_rejects_artifact_mismatch(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -669,7 +714,10 @@ def test_replay_weekly_stock_selection_history_current_v1_rejects_artifact_misma
 
     monkeypatch.chdir(tmp_path)
     traders = ["stable", "trend", "opportunistic", "explorer"]
-    selector_version = "selector_legacy_v1"
+    selector_version = "selector_production_current"
+    market_env_bindings = {
+        trader: f"market_env_current_{trader}" for trader in traders
+    }
     model_paths: dict[str, str] = {}
     for trader in traders:
         model_path = tmp_path / "models" / f"{trader}.pkl"
@@ -677,20 +725,27 @@ def test_replay_weekly_stock_selection_history_current_v1_rejects_artifact_misma
         model_path.write_bytes(trader.encode())
         model_paths[trader] = model_path.as_posix()
     selector_manifest_path = tmp_path / "research" / "selector.json"
-    style_manifest_path = tmp_path / "research" / "style_v1.json"
+    style_manifest_path = tmp_path / "research" / "style_production.json"
     selector_manifest_path.parent.mkdir(parents=True)
+    style_metadata = {
+        "style_fit_source_mode": "supervised",
+        "style_fit_shadow_version_id": f"supervised_shadow::{selector_version}",
+        "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
+        "style_fit_shadow_artifact_path": (tmp_path / "research" / "wrong.json").as_posix(),
+        "style_fit_shadow_trained_at": "2026-07-04T04:15:22+08:00",
+        "style_fit_shadow_status": "supervised_shadow_trained",
+    }
     selector_manifest_path.write_text(
         json.dumps(
             {
                 "version_id": selector_version,
-                "style_fit_source_mode": "supervised",
-                "style_fit_shadow_version_id": f"supervised_shadow::{selector_version}",
-                "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
-                "style_fit_shadow_artifact_path": (tmp_path / "research" / "wrong.json").as_posix(),
-                "style_fit_shadow_trained_at": "2026-07-04T04:15:22+08:00",
-                "style_fit_shadow_status": "supervised_shadow_trained",
+                **style_metadata,
                 "models": [
-                    {"trader_type": trader, "model_path": model_paths[trader]}
+                    {
+                        "trader_type": trader,
+                        "model_path": model_paths[trader],
+                        "effective_feature_cols": ["market_env_prob_trend_up"],
+                    }
                     for trader in traders
                 ],
             }
@@ -703,6 +758,7 @@ def test_replay_weekly_stock_selection_history_current_v1_rejects_artifact_misma
                 "design_version": "style_fit_shadow_supervised_v1",
                 "selector_version_id": selector_version,
                 "selector_manifest_path": selector_manifest_path.as_posix(),
+                "timestamp": "2026-07-04T04:15:22+08:00",
                 "source_mode": "supervised",
                 "label_version": "style_fit_shadow_label_trader_aligned_v1",
                 "models": [
@@ -717,7 +773,15 @@ def test_replay_weekly_stock_selection_history_current_v1_rejects_artifact_misma
     class _Registry:
         def get_current(self, env_tag: str) -> dict[str, object]:
             assert env_tag == "global"
-            return {"version_id": "selector_current", "config": {}, "metadata": {}}
+            return {
+                "version_id": selector_version,
+                "config": {
+                    "lgbm_ranker_enabled": True,
+                    "lgbm_ranker_model_paths": model_paths,
+                    "lgbm_ranker_market_env_model_version_ids": market_env_bindings,
+                },
+                "metadata": style_metadata,
+            }
 
     monkeypatch.setattr(
         registry_module,
@@ -751,15 +815,58 @@ def test_replay_weekly_stock_selection_history_current_v1_rejects_artifact_misma
             (tmp_path / "research" / "snapshots").as_posix(),
             "--selector-manifest-path",
             selector_manifest_path.as_posix(),
+            "--selector-market-env-model-version-ids-json",
+            json.dumps(market_env_bindings),
             "--style-fit-experiment-arm",
-            "current_v1",
+            "production_current",
             "--style-fit-manifest-path",
             style_manifest_path.as_posix(),
         ],
     )
 
-    with pytest.raises(SystemExit, match="current_v1_style_fit_artifact_path_mismatch"):
+    with pytest.raises(
+        SystemExit,
+        match="production_current_style_fit_artifact_path_mismatch",
+    ):
         m.main()
+
+
+def test_style_fit_manifest_identity_rejects_forged_v3_version_id(
+    tmp_path: Path,
+) -> None:
+    manifest_path = tmp_path / "research" / "style_fit_manifest.json"
+    forged_version_id = "supervised_shadow::forged"
+    manifest = {
+        "design_version": STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION,
+        "selector_version_id": "selector_current",
+        "job_id": "challenger_job",
+        "style_fit_shadow_version_id": forged_version_id,
+        "style_fit_shadow_design_version": (
+            STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION
+        ),
+        "source_mode": "supervised",
+        "label_version": "style_fit_shadow_label_trader_aligned_v1",
+        "timestamp": "2026-08-20T22:00:00+08:00",
+    }
+    metadata = {
+        "style_fit_source_mode": "supervised",
+        "style_fit_shadow_version_id": forged_version_id,
+        "style_fit_shadow_design_version": (
+            STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION
+        ),
+        "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
+        "style_fit_shadow_artifact_path": manifest_path.as_posix(),
+        "style_fit_shadow_trained_at": "2026-08-20T22:00:00+08:00",
+        "style_fit_shadow_status": "supervised_shadow_trained",
+    }
+
+    with pytest.raises(SystemExit, match="forged_style_fit_version_mismatch"):
+        m._require_style_manifest_matches_metadata(
+            manifest=manifest,
+            manifest_path=manifest_path,
+            metadata=metadata,
+            error_prefix="forged_style_fit",
+        )
 
 
 def test_replay_weekly_stock_selection_history_style_fit_arm_requires_research_compare(

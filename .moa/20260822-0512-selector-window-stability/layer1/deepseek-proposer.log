@@ -1,0 +1,388 @@
+=== STDOUT ===
+I'll start by exploring the repository's focus files in parallel to ground my plan in real code.
+Now let me do the required web research. I'll fetch authoritative sources in parallel.
+I have enough grounded research and code evidence. Here is my proposal.
+
+```json
+{
+  "agent_id": "deepseek",
+  "summary": "I recommend a read-only, research-only three-arm prequential experiment on the trend seat to decompose why the deterministic weekly 6m rolling refresh keeps losing to the prior-week held model. The existing weekly_refresh comparison already isolates a composite 'add newest week + drop oldest week' effect; critically, the time-decay anchor is the shared test-week end date (not the train end), so re-anchoring time-decay is not actually a varying cause between the arms, and the proposed A/B/C design cleanly separates 'adding the newest week' (A vs C) from 'dropping the oldest week' (B vs C, modulo window length). The minimum change is a fixed-start expanding fold-plan plus a research-only comparison mode that reuses the existing training runner with exact split ranges; nothing writes the registry and no scheduler path changes.",
+  "plan": [
+    {
+      "step": "Run a no-write pre-screen over the two completed prequential_oos_evidence.json receipts (20260815 and 20260822) to tabulate per-fold candidate/incumbent train date ranges and per-fold Top20 deltas, and check whether the fold-level degradation correlates with the specific week added versus dropped before spending any training compute.",
+      "why": "The evidence files already carry candidate_exact_split_date_ranges, incumbent_exact_split_date_ranges, incumbent_held_training_anchor, and candidate_by_trader/incumbent_by_trader per fold, so a read-only join can hint at which edge (newest vs oldest week) drives the loss before committing to a long run. This is the cheapest falsification of the 'expanding is better' assumption.",
+      "files_touched": [
+        "runtime_data/stock_selector_prequential_oos/weekly_lgbm__weekly_lgbm_training_20260815_013000_lgbm_weekly_training__lgbm_train_20260815_013020__prequential_oos__lookahead_*/prequential_oos_evidence.json",
+        "runtime_data/stock_selector_prequential_oos/weekly_lgbm__weekly_lgbm_training_20260822_013000_lgbm_weekly_training__lgbm_train_20260822_013014__prequential_oos__lookahead_*/prequential_oos_evidence.json"
+      ],
+      "evidence": [
+        {
+          "type": "code",
+          "file": "zservices/training/lgbm_training_runtime.py",
+          "line": 1575,
+          "url": null,
+          "snippet": null,
+          "claim": "Each fold row already persists candidate_exact_split_date_ranges and incumbent_exact_split_date_ranges, so the two completed receipts can be read-only analyzed for per-fold window churn without retraining."
+        },
+        {
+          "type": "code",
+          "file": "zservices/training/lgbm_training_runtime.py",
+          "line": 1583,
+          "url": null,
+          "snippet": null,
+          "claim": "incumbent_held_training_anchor records the prior-week train_end, giving the exact dropped-oldest-week boundary per fold for the read-only decomposition."
+        }
+      ],
+      "risks": [
+        "runtime_data is not present in the repo checkout (glob returned no files); the receipts may only exist in the container mount. If absent, fall back to the scout brief deltas and flag the pre-screen as blocked."
+      ]
+    },
+    {
+      "step": "Challenge the scout brief's 'three causes' framing: confirm from code that the time-decay anchor is the latest group date across train/val/test, which is identical for all three arms in a shared exam week, so 'recomputing time-decay weights' is not a varying cause in the current comparison.",
+      "why": "This refines the causal model before writing code: the three-arm A/B/C design decomposes add-newest (A vs C) from drop-oldest (B vs C), and time-decay re-anchoring does not need a separate arm because the anchor is shared. It also exposes a latent prequential-fairness defect (decay anchored at test-week end, a mild lookahead) that must be recorded.",
+      "files_touched": [
+        "zservices/training/lgbm_training_runtime_ranker_config.py"
+      ],
+      "evidence": [
+        {
+          "type": "code",
+          "file": "zservices/training/lgbm_training_runtime_ranker_config.py",
+          "line": 770,
+          "url": null,
+          "snippet": null,
+          "claim": "anchor_as_of_date = _resolve_latest_group_as_of_date(group_as_of_dates), which returns the latest date across train/val/test; because A/B/C share the same val/test exam week, the decay anchor (and thus every shared row's decay weight) is byte-identical across arms."
+        },
+        {
+          "type": "code",
+          "file": "zservices/training/lgbm_training_runtime_ranker_config.py",
+          "line": 672,
+          "url": null,
+          "snippet": null,
+          "claim": "_resolve_latest_group_as_of_date iterates the splits in ('train','val','test') order and returns the maximum date, proving the test-week end becomes the anchor and therefore re-anchoring does not differ between the candidate and the held incumbent."
+        }
+      ],
+      "risks": [
+        "If a future reviewer intends 'recompute time-decay weights' to mean re-anchoring to train_end, the three-arm design would not isolate it; add a fourth arm (decay disabled or anchor frozen at A's train_end) only if that hypothesis is explicitly wanted."
+      ]
+    },
+    {
+      "step": "Choose trend as the first (and only) trader for the full experiment, and record why the other seats are excluded or deferred.",
+      "why": "trend shows the largest and most consistent degradation (2026-08-22 delta -6.23pp, 0W-4L; 2026-08-15 delta -4.59pp), giving the highest signal-to-noise for a 4-fold falsification; its h10 horizon is mid-range (11-trading-day lookahead) so embargo cost is modest. explorer is still running and must not be inferred; stable/opportunistic degrade less and serve as later cross-checks, not the first test.",
+      "files_touched": [
+        "share/contracts/model_version_contracts.py"
+      ],
+      "evidence": [
+        {
+          "type": "code",
+          "file": "share/contracts/model_version_contracts.py",
+          "line": 49,
+          "url": null,
+          "snippet": null,
+          "claim": "STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_HORIZON_DAYS_BY_TRADER maps trend to 10 days, so the Top20 raw-posterior exam metric is at the trader's own business horizon; the -6.23pp/0W-4L trend delta from the 2026-08-22 receipt is the strongest cross-fold signal to falsify."
+        },
+        {
+          "type": "code",
+          "file": "share/contracts/model_version_contracts.py",
+          "line": 28,
+          "url": null,
+          "snippet": null,
+          "claim": "trend's formal training horizon is 10 days (mid-range among stable=12/trend=10/opportunistic=5/explorer=5), so trend's 11-trading-day embargo is cheaper to satisfy than stable's 13 while still long enough to be regime-revealing."
+        }
+      ],
+      "risks": [
+        "trend's effect may be trader-specific (momentum-sensitive scope); a positive mechanism result on trend alone does not generalize, so a later stable cross-check is a deliberate follow-up, not part of the first run."
+      ]
+    },
+    {
+      "step": "Pin the exact fair prequential OOS semantics: identical val+test exam week across A/B/C within each fold, per-trader label-lookahead embargo (trend=11 trading days), point-in-time train rows only up to train_end, frozen shared fact-cache seed (stock_behavior_allow_refresh=False), and the fixed Top20 raw posterior at the trader business horizon.",
+      "why": "These guarantees are already enforced by the existing builder and are the fairness backbone; restating them locks the single-variable property (only the train date range differs across arms) so any observed delta is attributable to the window change, not to data refresh or label maturity differences.",
+      "files_touched": [
+        "zservices/training/lgbm_training_runtime.py",
+        "zservices/training/lgbm_training_runtime_ranker_config.py"
+      ],
+      "evidence": [
+        {
+          "type": "code",
+          "file": "zservices/training/lgbm_training_runtime.py",
+          "line": 1279,
+          "url": null,
+          "snippet": null,
+          "claim": "The fold-context builder computes same_exam_ranges = candidate_val==incumbent_val and candidate_test==incumbent_test and blocks on mismatch, so A/B/C already share the identical exam window per fold."
+        },
+        {
+          "type": "code",
+          "file": "zservices/training/lgbm_training_runtime.py",
+          "line": 1515,
+          "url": null,
+          "snippet": null,
+          "claim": "The per-fold run passes stock_behavior_allow_refresh=False and a shared shared_dataset_cache_run_id so all arms consume the same frozen facts; only the exact_split_date_ranges train window differs."
+        },
+        {
+          "type": "external",
+          "file": null,
+          "line": null,
+          "url": "https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html",
+          "snippet": "successive training sets are supersets of those that come before them",
+          "claim": "The expanding window (arm C) matches the standard expanding-window walk-forward semantics documented for TimeSeriesSplit, and the embargo 'gap' concept is the same mechanism the project already applies via label_lookahead trading days."
+        }
+      ],
+      "risks": [
+        "The decay anchor being the test-week end (not train_end) is a mild lookahead that does not bias A vs B vs C but should be corrected (anchor_override=train_end) if prequential purity is required; it is recorded as an open question, not silently accepted."
+      ]
+    },
+    {
+      "step": "Implement the minimum research-only surface: add a fixed-start expanding fold-plan helper (fixed train start = fold_1's train start, expanding train end = current fold's train end) and a comparison_mode 'window_stability_three_arm_v1' in build_prequential_weekly_oos_evidence that runs A (held), B (rolling), C (expanding) against one shared fact-cache seed and emits pairwise deltas into an isolated evidence root.",
+      "why": "The training runner already accepts arbitrary exact_split_date_ranges, so 'fixed-start expanding' is expressible today without a new module; the only missing pieces are the fold-plan arithmetic and the three-arm orchestration. Keeping train_window_months=6 in every arm's recipe satisfies validate_stock_selection_lgbm_formal_recipe while the actual wider window is expressed purely through exact_split_date_ranges (exactly how the prior-week-hold arm already works).",
+      "files_touched": [
+        "zservices/training/lgbm_training_runtime.py"
+      ],
+      "evidence": [
+        {
+          "type": "code",
+          "file": "zservices/training/lgbm_training_runtime.py",
+          "line": 1844,
+          "url": null,
+          "snippet": null,
+          "claim": "_train_lgbm_ranker_models_from_ssot_daily_snapshots accepts exact_split_date_ranges and shared_dataset_source_start_yyyymmdd, so a custom expanding train range can be fed through the existing runner with zero new training code."
+        },
+        {
+          "type": "code",
+          "file": "zservices/training/lgbm_training_runtime.py",
+          "line": 1973,
+          "url": null,
+          "snippet": null,
+          "claim": "When exact_split_date_ranges is present the month-window config is overridden by the exact ranges, so arm C can keep train_window_months=6 to pass the formal recipe lock while training on [A.start, B.end]."
+        },
+        {
+          "type": "code",
+          "file": "zservices/training/lgbm_training_runtime.py",
+          "line": 1094,
+          "url": null,
+          "snippet": null,
+          "claim": "_build_prior_week_hold_split_ranges already demonstrates the 'held arm reuses a prior train range with the candidate val/test' pattern that arm A and the new arm C will reuse."
+        },
+        {
+          "type": "code",
+          "file": "share/contracts/model_version_contracts.py",
+          "line": 76,
+          "url": null,
+          "snippet": null,
+          "claim": "validate_stock_selection_lgbm_formal_recipe locks train_window_months to 6, which is why arm C must express its longer window through exact_split_date_ranges rather than a train_window_months override."
+        }
+      ],
+      "risks": [
+        "The shared fact-cache seed's shared_dataset_source_start must cover arm C's earliest train start (fold_1's train start); the existing min-over-arms logic already computes this, but it must be verified to include the expanding arm's start."
+      ]
+    },
+    {
+      "step": "Specify metrics and add the small fixed-TopK tail diagnostic: reuse the existing per-fold Top20 mean return and excess, fold win/loss, and latest-fold guard, and extend _compute_ranker_future_return_diagnostics to also emit positive_rate, q10_return, and max_loss for the fixed Top20 promotion selection.",
+      "why": "Return/excess and fold stability are already emitted; tail loss and positive-rate at the fixed Top20 are currently only computed for the top-20%-bucket, not the promotion Top20, so a ~20-line extension closes the gap. Drawdown/path-risk is deliberately out of scope at the selector-only layer and belongs to the downstream portfolio/formal layer per PROJECT_CONTRACTS.",
+      "files_touched": [
+        "zservices/training/lgbm_training_runtime.py"
+      ],
+      "evidence": [
+        {
+          "type": "code",
+          "file": "zservices/training/lgbm_training_runtime.py",
+          "line": 432,
+          "url": null,
+          "snippet": null,
+          "claim": "The promotion_metric currently carries only future_return_mean, excess, count, and valid_group_count per horizon; tail statistics (positive_rate/q10/max_loss) exist only in the top-20%-bucket branch, so the fixed-TopK tail diagnostic is genuinely missing and must be added."
+        },
+        {
+          "type": "code",
+          "file": "zservices/training/lgbm_training_runtime.py",
+          "line": 1717,
+          "url": null,
+          "snippet": null,
+          "claim": "The per-trader summary already emits fold_win_count, fold_loss_count, and latest_fold both_not_below_incumbent, giving fold-stability and latest-fold-guard evidence that the three-arm comparison can reuse unchanged."
+        }
+      ],
+      "risks": [
+        "Ranking-churn (Top20 Jaccard across arms) is only technically valid if per-fold selected symbols are persisted; if not cheaply available, treat churn as optional and do not block the primary return/excess/fold-stability decision on it."
+      ]
+    },
+    {
+      "step": "Define stop rules, no-promotion, closure, and rollback: pre-register a decision table over the (B-A, C-A, C-B) Top20 mean deltas with a materiality band and a >=3/4 fold sign-consistency requirement; set release_lane=research_only, never call the auto-promotion path, close the hypothesis only in the experiment ledger, and make rollback a directory delete with the registry untouched.",
+      "why": "This keeps the experiment falsifiable and prevents any accidental production change: the weekly scheduler, registry, latest/history/manifest, and the 2026-08-09 incumbent lineage remain byte-identical, and the hypothesis closes as 'noise' on direction reversal rather than being laundered into a promotion.",
+      "files_touched": [
+        "zservices/training/lgbm_training_runtime.py",
+        "zservices/trading/stock_selector_auto_promotion_service.py",
+        "docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md"
+      ],
+      "evidence": [
+        {
+          "type": "code",
+          "file": "zservices/training/lgbm_training_runtime.py",
+          "line": 1770,
+          "url": null,
+          "snippet": null,
+          "claim": "The evidence payload already supports release_lane='research_only' with registry_write_enabled=False, the exact boundary the three-arm run must use to guarantee no registry write."
+        },
+        {
+          "type": "code",
+          "file": "zservices/trading/stock_selector_auto_promotion_service.py",
+          "line": 485,
+          "url": null,
+          "snippet": null,
+          "claim": "The promotion gate requires fold_count==4, per-trader eligibility, and status in {passed, partial_passed}; a research-only three-arm receipt (no per-trader maturity wrapper, no eligibility list) cannot satisfy it, so it is structurally incapable of auto-promoting."
+        }
+      ],
+      "risks": [
+        "The materiality band (proposed ±0.5pp on Top20 mean with >=3/4 fold agreement) is a preliminary threshold; it should be calibrated against the fold-delta noise observed in the two completed receipts before freezing."
+      ]
+    },
+    {
+      "step": "Add unit tests mirroring the existing weekly-refresh test to assert: (a) the three arms share the identical val/test exam window per fold, (b) arm C's train start equals fold_1's train start while its train end equals arm B's train end, (c) the shared fact-cache seed start covers arm C's earliest train start, and (d) a research-only receipt never reaches auto_promote; then run them in Docker.",
+      "why": "The existing weekly_refresh test is the natural template, and these assertions lock the single-variable property and the no-promotion boundary so a future refactor cannot silently reintroduce a second training chain or a promotion path.",
+      "files_touched": [
+        "tests/unit/zservices/training/test_lgbm_fix_lgbm_2_runtime.py",
+        "tests/unit/test_scheduler_lgbm_weekly_training.py"
+      ],
+      "evidence": [
+        {
+          "type": "code",
+          "file": "tests/unit/zservices/training/test_lgbm_fix_lgbm_2_runtime.py",
+          "line": 962,
+          "url": null,
+          "snippet": null,
+          "claim": "test_prequential_weekly_oos_weekly_refresh_compares_prior_week_hold already asserts candidate vs incumbent share val/test while the incumbent train_end is earlier, and the shared seed start equals the min train start; the three-arm test extends exactly this pattern with the expanding arm."
+        },
+        {
+          "type": "code",
+          "file": "tests/unit/test_scheduler_lgbm_weekly_training.py",
+          "line": 134,
+          "url": null,
+          "snippet": null,
+          "claim": "test_per_trader_prequential_oos_partitions_by_label_maturity_without_cross_seat_delay demonstrates the test harness already models lookahead partitioning and promotion eligibility, which the research-only three-arm receipt must explicitly NOT satisfy."
+        }
+      ],
+      "risks": [
+        "Verification must run inside the app container (docker compose exec -T app sh -lc 'cd /app && pytest ...'); host-machine results are not acceptable per AGENTS.md."
+      ]
+    },
+    {
+      "step": "After the run, write the result only to the experiment ledger and the isolated evidence JSON: record the mechanism attribution from the decision table, the trend result, and the explicit closure condition, and do not touch the registry, factor matrix, or any latest/history/manifest.",
+      "why": "This converts the experiment into an auditable, machine-readable closure without expanding permanent schema; it answers the design-review question ('which one trader, which exact semantics, when to close') without creating a production path.",
+      "files_touched": [
+        "docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md",
+        "runtime_data/stock_selector_prequential_oos/<evidence_id>/prequential_oos_evidence.json"
+      ],
+      "evidence": [
+        {
+          "type": "code",
+          "file": "zservices/training/lgbm_training_runtime.py",
+          "line": 1765,
+          "url": null,
+          "snippet": null,
+          "claim": "The builder writes a single prequential_oos_evidence.json under an isolated evidence root keyed by evidence_id, which is the correct research-only home for the three-arm result."
+        }
+      ],
+      "risks": [
+        "Do not expand STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md with new permanent fields; a single ledger row with the run id and closure status is sufficient, consistent with the ledger's existing rejected/observe conventions."
+      ]
+    }
+  ],
+  "open_questions": [
+    "Are the two completed prequential_oos_evidence.json receipts actually present in the container runtime_data mount? The repo checkout returned no runtime_data, so the read-only pre-screen depends on their availability; if absent, only the scout-brief deltas are available.",
+    "Should the time-decay anchor be re-pointed to train_end (anchor_override) for prequential purity, given the current anchor is the test-week end (a mild lookahead that does not bias A vs B but is not point-in-time correct)? And does the team additionally want a fourth arm with decay disabled or anchor frozen at A's train_end to test the 'recompute time-decay weights' cause explicitly?",
+    "What is the frozen materiality band for Top20 mean deltas? The proposal uses ±0.5pp with >=3/4 fold sign consistency as a placeholder; it should be calibrated from the fold-delta noise in the two completed receipts before the run.",
+    "Arm C (expanding) is ~6m+1week, so the B-vs-C contrast conflates 'dropping the oldest week' with a one-week window-length difference; is this conflation acceptable for the minimum falsifiable experiment, or must a length-matched arm be added?",
+    "Which run container should host the long three-arm run? Per AGENTS.md long runs prefer scheduler_iofast, but this is a research-only, no-scheduler-path job; confirm it is authorized to run in app or scheduler_iofast without touching the formal scheduler inbox."
+  ],
+  "alternatives_rejected": [
+    {
+      "approach": "Treat 'recomputing time-decay weights' as a third arm by adding a decay-off or re-anchored arm in the first run",
+      "reason": "Code shows the decay anchor is the shared test-week end, so re-anchoring is not a varying cause in the existing comparison; adding the arm now would multiply compute and fold-count noise before the add-vs-drop question is even answered."
+    },
+    {
+      "approach": "Run all four seats in the first three-arm experiment",
+      "reason": "explorer is still running and must not be inferred; stable/opportunistic degrade less and would dilute signal. trend's larger, more consistent delta gives the strongest falsification per fold, and other seats are deliberate follow-ups only after trend's mechanism is attributed."
+    },
+    {
+      "approach": "Add a new module or a second scheduler consumer to express fixed-start expanding",
+      "reason": "The existing runner already accepts exact_split_date_ranges, so expanding is expressible with a small fold-plan helper plus a research-only comparison mode; a new module would violate the no-second-training-chain rule for zero benefit."
+    },
+    {
+      "approach": "Include drawdown/path-risk and turnover at the selector-only layer to make the evidence 'more complete'",
+      "reason": "Drawdown/path-risk require a portfolio path simulation that belongs to the downstream formal layer; PROJECT_CONTRACTS keeps selector OOS as 'raw posterior only'. Including them here would mix layers and inflate the evidence surface without improving the causal attribution."
+    },
+    {
+      "approach": "Revive 12m/18m or do a global hyperparameter search to explain the refresh underperformance",
+      "reason": "Explicitly out of scope by the frozen spec; the degradation is already localized to the one-week window churn, so widening the window length or searching hyperparameters would not falsify the add-vs-drop mechanism."
+    }
+  ],
+  "research_sources": [
+    {
+      "url": "https://lightgbm.readthedocs.io/en/latest/Parameters.html",
+      "title": "LightGBM Parameters (official documentation)",
+      "summary": "Documents the lambdarank objective, the deterministic flag (stable results for identical data and parameters when force_col_wise/force_row_wise is set), and the seed parameter, all of which the project's ranker relies on for reproducible paired comparisons.",
+      "relevance": "Confirms the project's deterministic/force_col_wise setting is the correct mechanism for repeatable A/B/C rankings, so any observed arm delta is attributable to the window change and not to LightGBM nondeterminism."
+    },
+    {
+      "url": "https://lightgbm.readthedocs.io/en/latest/Python-API.html",
+      "title": "LightGBM Python API (LGBMRanker)",
+      "summary": "Lists the LGBMRanker scikit-learn wrapper used by the project's training runtime, confirming the ranking fit/predict surface the three-arm run will exercise identically across arms.",
+      "relevance": "Grounds the claim that the three arms share the same model class and hyperparameters, so the only differing input is the train date range and resulting sample weights."
+    },
+    {
+      "url": "https://scikit-learn.org/stable/modules/cross_validation.html",
+      "title": "scikit-learn: Cross-validation and time-series aware splits",
+      "summary": "Explains overfitting, the need for a held-out test set, and states that for time-dependent processes a time-series aware scheme must be used instead of random k-fold.",
+      "relevance": "Supports the requirement that the experiment use purged, time-ordered weekly folds with an embargo rather than random splits, which is exactly what the project's prequential builder already enforces."
+    },
+    {
+      "url": "https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html",
+      "title": "scikit-learn TimeSeriesSplit (expanding window with gap)",
+      "summary": "Documents the expanding-window walk-forward splitter where successive training sets are supersets, and a gap parameter that excludes samples between train and test.",
+      "relevance": "Directly parallels arm C (fixed-start expanding) and the label-lookahead embargo, giving a standard reference for the exact prequential semantics the proposal prescribes."
+    },
+    {
+      "url": "https://github.com/hudson-and-thames/mlfinlab",
+      "title": "MlFinLab (Hudson & Thames) — cross-validation and backtest-overfitting tooling",
+      "summary": "A financial-ML library built on Lopez de Prado's methodology providing purged/embargoed cross-validation and backtest-overfitting tests.",
+      "relevance": "Establishes the industry-standard prior art for purged, embargoed walk-forward evaluation and backtest-overfitting control, justifying the fold-sign-consistency and materiality-band stop rules instead of a single aggregate score."
+    }
+  ]
+}
+```
+
+=== STDERR ===
+[0m
+> build · deepseek-v4-pro
+[0m
+[0m→ [0mRead docs/architecture/PROJECT_CONTRACTS.md
+[0m→ [0mRead docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md
+[0m→ [0mRead docs/architecture/MODEL_VERSION_REGISTRY.md
+[0m→ [0mRead zservices/training/lgbm_training_runtime.py
+[0m→ [0mRead zservices/training/lgbm_training_runtime.py[90m [offset=1218, limit=900][0m
+[0m→ [0mRead zservices/training/lgbm_training_runtime_ranker_config.py
+[0m→ [0mRead zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_lgbm_weekly_training.py
+[0m→ [0mRead zservices/trading/stock_selector_auto_promotion_service.py
+[0m✱ [0mGrep "STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_ENABLED|STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_HALF_LIFE_DAYS|STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_HORIZON_DAYS_BY_TRADER|STOCK_SELECTION_LGBM_FORMAL_TRAINING_HORIZON_DAYS_BY_TRADER|STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS"[90m in share/contracts · 13 matches[0m
+[0m✱ [0mGlob "runtime_data/stock_selector_prequential_oos/**/prequential_oos_evidence.json"[90m 0 matches[0m
+[0m→ [0mRead share/contracts/model_version_contracts.py[90m [offset=20, limit=70][0m
+[0m✱ [0mGlob "runtime_data/stock_selector_prequential_oos/*"[90m 0 matches[0m
+[0m✱ [0mGlob "runtime_data/stock_selector_prequential_oos/**"[90m 0 matches[0m
+[0m✱ [0mGlob "**/prequential_oos_evidence.json"[90m 0 matches[0m
+[0m→ [0mRead tests/unit/zservices/training/test_lgbm_fix_lgbm_2_runtime.py
+[0m→ [0mRead tests/unit/test_scheduler_lgbm_weekly_training.py
+[0m✱ [0mGrep "_build_sample_weights_for_ranker|group_as_of_dates|_resolve_latest_group_as_of_date"[90m in zservices/training/lgbm_training_runtime.py · 49 matches[0m
+[0m✱ [0mGrep "group_as_of_dates"[90m in zservices/training/lgbm_training_runtime_shared_dataset_helpers.py · 46 matches[0m
+[0m→ [0mRead zservices/training/lgbm_training_runtime.py[90m [offset=2590, limit=190][0m
+[0m✗ [0mWebFetch https://mlfinlab.readthedocs.io/en/latest/implementations/cross_validation.html failed
+[91m[1mError: [0mStatusCode: non 2xx status code (404 GET https://mlfinlab.readthedocs.io/en/latest/implementations/cross_validation.html)
+[0m% [0mWebFetch https://lightgbm.readthedocs.io/en/latest/Parameters.html
+[0m% [0mWebFetch https://scikit-learn.org/stable/modules/cross_validation.html
+[0m% [0mWebFetch https://github.com/hudson-and-thames/mlfinlab
+[0m✗ [0mWebFetch https://en.wikipedia.org/wiki/Concept_drift failed
+[91m[1mError: [0mTransport error (GET https://en.wikipedia.org/wiki/Concept_drift)
+[0m✗ [0mWebFetch https://en.wikipedia.org/wiki/Walk_forward_optimization failed
+[91m[1mError: [0mTransport error (GET https://en.wikipedia.org/wiki/Walk_forward_optimization)
+[0m✗ [0mWebFetch https://en.wikipedia.org/wiki/Data_snooping failed
+[91m[1mError: [0mTransport error (GET https://en.wikipedia.org/wiki/Data_snooping)
+[0m% [0mWebFetch https://lightgbm.readthedocs.io/en/latest/Python-API.html
+[0m✗ [0mWebFetch https://en.wikipedia.org/wiki/Overfitting failed
+[91m[1mError: [0mTransport error (GET https://en.wikipedia.org/wiki/Overfitting)
+[0m% [0mWebFetch https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html
+

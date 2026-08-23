@@ -221,9 +221,9 @@ BATCH_API_CONFIG = {
     },
     DataType.CYQ_PERF: {
         "api": "cyq_perf",
-        "params": {"ts_code": "{symbol}", "start_date": "{start_date}", "end_date": "{end_date}"},
-        "batch": False,  # 先按 symbol 定向补齐；避免当前阶段直接放大为全市场日更
-        "desc": "筹码分布表现（按股票历史窗口定向补齐）",
+        "params": {"trade_date": "{date}"},
+        "batch": True,
+        "desc": "筹码分布表现（交易日全量快照；新进基础池标的另按股票历史补齐）",
     },
 }
 

@@ -14,6 +14,10 @@ from pathlib import Path
 
 import pytest
 
+from share.contracts.model_version_contracts import (
+    STOCK_SELECTION_LGBM_EVALUATION_WEIGHT_ANCHOR_POLICY,
+    STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION,
+)
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
@@ -26,6 +30,116 @@ def _require_json_dict(value: object) -> dict[str, object]:
         assert isinstance(key, str)
         result[key] = item
     return result
+
+
+_FORMAL_TRADERS = ("stable", "trend", "opportunistic", "explorer")
+_LABEL_LOOKAHEAD_BY_TRADER = {
+    "stable": 13,
+    "trend": 11,
+    "opportunistic": 6,
+    "explorer": 61,
+}
+_PROMOTION_HORIZON_BY_TRADER = {
+    "stable": 12,
+    "trend": 10,
+    "opportunistic": 5,
+    "explorer": 20,
+}
+
+
+def _valid_scoped_prequential_oos_evidence(
+    *,
+    trader_types: list[str],
+    label_lookahead_trading_days: int,
+    comparison_mode: str,
+    candidate_recipe: Mapping[str, object],
+    incumbent_recipe: Mapping[str, object],
+    eligible_traders: list[str] | None = None,
+) -> dict[str, object]:
+    eligible = list(trader_types if eligible_traders is None else eligible_traders)
+    status = "passed" if set(eligible) == set(trader_types) else ("partial_passed" if eligible else "blocked")
+    return {
+        "schema_version": STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION,
+        "scope": "selector_raw_posterior_only",
+        "comparison_mode": comparison_mode,
+        "sample_weight_anchor_policy": STOCK_SELECTION_LGBM_EVALUATION_WEIGHT_ANCHOR_POLICY,
+        "status": status,
+        "fold_count": 4,
+        "promotion_topk": 20,
+        "promotion_eligible_traders": eligible,
+        "label_lookahead_trading_days": label_lookahead_trading_days,
+        "candidate_recipe": dict(candidate_recipe),
+        "incumbent_recipe": dict(incumbent_recipe),
+        "folds": [
+            {
+                "fold_number": fold_number,
+                "embargo_trading_days": label_lookahead_trading_days,
+                "comparable": True,
+            }
+            for fold_number in range(1, 5)
+        ],
+        "summary_by_trader": {
+            trader: {
+                "status": "ready",
+                "fold_count": 4,
+                "latest_fold": {"fold_number": 4},
+                "fold_deltas": [{"fold_number": fold_number} for fold_number in range(1, 5)],
+            }
+            for trader in trader_types
+        },
+    }
+
+
+def _valid_prequential_oos_evidence(
+    *,
+    eligible_traders: list[str] | None = None,
+    comparison_mode: str = "weekly_refresh_vs_prior_week_hold_v1",
+    candidate_recipe: Mapping[str, object] | None = None,
+) -> dict[str, object]:
+    eligible = list(_FORMAL_TRADERS if eligible_traders is None else eligible_traders)
+    resolved_candidate_recipe = {
+        "train_window_months": 6,
+        "val_window_months": 1,
+        "test_window_months": 1,
+        "sample_time_decay_half_life_days": 42,
+        **dict(candidate_recipe or {}),
+    }
+    incumbent_recipe = {
+        "train_window_months": 6,
+        "val_window_months": 1,
+        "test_window_months": 1,
+        "sample_time_decay_half_life_days": 42,
+    }
+    evidence_by_lookahead: dict[str, object] = {}
+    for trader in eligible:
+        lookahead = _LABEL_LOOKAHEAD_BY_TRADER[trader]
+        evidence_by_lookahead[str(lookahead)] = {
+            "trader_types": [trader],
+            "label_lookahead_trading_days": lookahead,
+            "evidence": _valid_scoped_prequential_oos_evidence(
+                trader_types=[trader],
+                label_lookahead_trading_days=lookahead,
+                comparison_mode=comparison_mode,
+                candidate_recipe=resolved_candidate_recipe,
+                incumbent_recipe=incumbent_recipe,
+            ),
+        }
+    return {
+        "schema_version": STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION,
+        "sample_weight_anchor_policy": STOCK_SELECTION_LGBM_EVALUATION_WEIGHT_ANCHOR_POLICY,
+        "promotion_topk": 20,
+        "status": "passed" if set(eligible) == set(_FORMAL_TRADERS) else "partial_passed",
+        "scope": "selector_raw_posterior_only",
+        "comparison_mode": comparison_mode,
+        "maturity_partitioning": "per_trader_v1",
+        "fold_count": 4,
+        "promotion_eligible_traders": eligible,
+        "promotion_horizon_days_by_trader": {trader: _PROMOTION_HORIZON_BY_TRADER[trader] for trader in eligible},
+        "label_lookahead_trading_days_by_trader": {trader: _LABEL_LOOKAHEAD_BY_TRADER[trader] for trader in eligible},
+        "evidence_by_lookahead": evidence_by_lookahead,
+        "candidate_recipe": resolved_candidate_recipe,
+        "incumbent_recipe": incumbent_recipe,
+    }
 
 
 class _PathManagerStub:
@@ -49,9 +163,21 @@ class _Host(DataUpdateSchedulerTrainingMixin):
     pass
 
 
+def _incumbent_style_fit_metadata() -> dict[str, object]:
+    return {
+        "style_fit_source_mode": "supervised",
+        "style_fit_shadow_version_id": "supervised_shadow::selector_prev",
+        "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
+        "style_fit_shadow_artifact_path": "runtime_data/style_fit_shadow_supervised/prev.json",
+        "style_fit_shadow_trained_at": "2026-03-24T11:00:00+08:00",
+        "style_fit_shadow_status": "supervised_shadow_trained",
+        "style_fit_shadow_refreshed_at": "2026-03-24T11:05:00+08:00",
+    }
+
+
 class _RegistryStub:
     def __init__(self, current: dict | None = None) -> None:
-        self._current = dict(current or {})
+        self._current = dict(current) if current is not None else {"metadata": _incumbent_style_fit_metadata()}
 
     def ensure_bootstrap_defaults(self, *, env_tag: str) -> None:  # noqa: ARG002
         return None
@@ -60,17 +186,85 @@ class _RegistryStub:
         return dict(self._current)
 
 
+@pytest.fixture
+def allow_price_contract_transition(monkeypatch: pytest.MonkeyPatch) -> None:
+    import zservices.trading.stock_selector_auto_promotion_service as auto_promotion_service
+
+    monkeypatch.setattr(
+        auto_promotion_service,
+        "validate_price_contract_transition",
+        lambda *args, **kwargs: {"ready": True, "reason": "test_price_contract_ready"},
+    )
+
+
+def test_default_raw_weekly_training_is_blocked_before_oos(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    daily_dir.mkdir(parents=True)
+    (daily_dir / "20260325_stock_daily.csv").write_text(
+        "symbol,trade_date\n000001.SZ,20260325\n",
+        encoding="utf-8",
+    )
+    module_path = "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training"
+    monkeypatch.setattr(f"{module_path}.get_path_manager", lambda: _PathManagerStub(tmp_path))
+    monkeypatch.setattr(
+        "zservices.trading.stock_selector_config_registry.get_stock_selector_config_registry",
+        lambda **kwargs: _RegistryStub(),
+    )
+    monkeypatch.setattr(
+        "zservices.training.lgbm_training_runtime.build_prequential_weekly_oos_evidence",
+        lambda **kwargs: pytest.fail("raw weekly OOS must not start during adjusted-price migration"),
+    )
+    monkeypatch.setattr(
+        "zservices.training.lgbm_training_runtime._train_lgbm_ranker_models_from_ssot_daily_snapshots",
+        lambda **kwargs: pytest.fail("raw deployment training must not start during adjusted-price migration"),
+    )
+    task = DataUpdateTask(
+        task_id="task-raw-weekly-blocked",
+        task_type=DataUpdateTaskType.LGBM_WEEKLY_TRAINING,
+        priority=TaskPriority.NORMAL,
+    )
+
+    assert _Host()._execute_lgbm_weekly_training(task, "trace-raw-weekly-blocked") is False
+    assert task.error_message == "adjusted_price_candidate_required"
+    assert task.max_retries == 0
+    training_meta = _require_json_dict(task.metadata["lgbm_weekly_training"])
+    assert training_meta["status"] == "blocked_before_oos"
+    assert training_meta["reason"] == "adjusted_price_candidate_required"
+
+
+def test_complete_style_fit_shadow_metadata_preserves_optional_design_version() -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
+        _complete_style_fit_shadow_metadata,
+    )
+
+    legacy = _incumbent_style_fit_metadata()
+    assert "style_fit_shadow_design_version" not in _complete_style_fit_shadow_metadata(legacy)
+
+    current = {
+        **legacy,
+        "style_fit_shadow_version_id": ("supervised_shadow::style_fit_shadow_supervised_v3::selector_prev::job-prev"),
+        "style_fit_shadow_design_version": "style_fit_shadow_supervised_v3",
+    }
+    resolved = _complete_style_fit_shadow_metadata(current)
+    assert resolved["style_fit_shadow_design_version"] == "style_fit_shadow_supervised_v3"
+
+
 @pytest.fixture(autouse=True)
 def _stub_prequential_oos_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "zservices.training.lgbm_training_runtime.build_prequential_weekly_oos_evidence",
         lambda **kwargs: {
-            "schema_version": "stock_selector_prequential_oos_v4_trader_horizon_topk20",
-            "status": "passed",
+            **_valid_scoped_prequential_oos_evidence(
+                trader_types=list(kwargs["trader_types"]),
+                label_lookahead_trading_days=int(kwargs["label_lookahead_trading_days"]),
+                comparison_mode=str(kwargs["comparison_mode"]),
+                candidate_recipe=_require_json_dict(kwargs["candidate_recipe"]),
+                incumbent_recipe=_require_json_dict(kwargs["incumbent_recipe"]),
+            ),
             "evidence_id": str(kwargs.get("evidence_id") or "preq_test"),
-            "fold_count": 4,
-            "scope": "selector_raw_posterior_only",
-            "promotion_topk": 20,
         },
     )
     monkeypatch.setattr(
@@ -115,15 +309,13 @@ def test_per_trader_prequential_oos_partitions_by_label_maturity_without_cross_s
         lookahead = kwargs["label_lookahead_trading_days"]
         assert isinstance(scope, list)
         assert isinstance(lookahead, int)
-        return {
-            "schema_version": "stock_selector_prequential_oos_v4_trader_horizon_topk20",
-            "status": "passed",
-            "fold_count": 4,
-            "promotion_topk": 20,
-            "promotion_eligible_traders": list(scope),
-            "label_lookahead_trading_days": lookahead,
-            "folds": [{"embargo_trading_days": lookahead} for _ in range(4)],
-        }
+        return _valid_scoped_prequential_oos_evidence(
+            trader_types=scope,
+            label_lookahead_trading_days=lookahead,
+            comparison_mode=str(kwargs["comparison_mode"]),
+            candidate_recipe=_require_json_dict(kwargs["candidate_recipe"]),
+            incumbent_recipe=_require_json_dict(kwargs["incumbent_recipe"]),
+        )
 
     result = _build_per_trader_prequential_oos_evidence(
         build_evidence=_fake_build_evidence,
@@ -171,7 +363,8 @@ def test_identical_recipe_oos_remains_blocked_and_cannot_authorize_promotion(tmp
 
     def _identical_recipe(**kwargs: object) -> dict[str, object]:
         return {
-            "schema_version": "stock_selector_prequential_oos_v4_trader_horizon_topk20",
+            "schema_version": STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION,
+            "sample_weight_anchor_policy": STOCK_SELECTION_LGBM_EVALUATION_WEIGHT_ANCHOR_POLICY,
             "status": "blocked",
             "reason": "prequential_oos_recipe_identical",
             "fold_count": 4,
@@ -223,16 +416,53 @@ def test_per_trader_wrapper_cannot_launder_legacy_inner_eligibility(tmp_path: Pa
 
     assert evidence["status"] == "blocked"
     assert evidence["promotion_eligible_traders"] == []
-    assert evidence["blocked_reasons_by_lookahead"] == {
-        "13": "prequential_oos_promotion_metric_contract_invalid"
-    }
+    assert evidence["blocked_reasons_by_lookahead"] == {"13": "prequential_oos_promotion_metric_contract_invalid"}
+
+
+def test_completed_6m_oos_skeleton_receipt_cannot_be_reused(tmp_path: Path) -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
+        _load_reusable_prequential_oos_evidence,
+    )
+
+    runtime_dir = tmp_path / "runtime_data"
+    evidence_path = runtime_dir / "stock_selector_prequential_oos" / "completed" / "prequential_oos_evidence.json"
+    evidence_path.parent.mkdir(parents=True, exist_ok=True)
+    evidence_path.write_text(
+        json.dumps(
+            {
+                "schema_version": STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION,
+                "sample_weight_anchor_policy": STOCK_SELECTION_LGBM_EVALUATION_WEIGHT_ANCHOR_POLICY,
+                "promotion_topk": 20,
+                "status": "passed",
+                "scope": "selector_raw_posterior_only",
+                "comparison_mode": "weekly_refresh_vs_prior_week_hold_v1",
+                "maturity_partitioning": "per_trader_v1",
+                "fold_count": 4,
+                "promotion_eligible_traders": list(_FORMAL_TRADERS),
+                "candidate_recipe": {
+                    "train_window_months": 6,
+                    "val_window_months": 1,
+                    "test_window_months": 1,
+                    "sample_time_decay_half_life_days": 42,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = _load_reusable_prequential_oos_evidence(
+        runtime_dir=runtime_dir,
+        raw_path="stock_selector_prequential_oos/completed/prequential_oos_evidence.json",
+    )
+
+    assert result == {}
 
 
 @pytest.mark.parametrize(
     "comparison_mode",
     ["weekly_refresh_vs_prior_week_hold_v1", "recipe_delta_paired_v1"],
 )
-def test_completed_6m_oos_receipt_can_be_reused_without_rebuilding_control(
+def test_completed_strict_v5_oos_receipt_can_be_reused_without_rebuilding_control(
     tmp_path: Path,
     comparison_mode: str,
 ) -> None:
@@ -244,23 +474,7 @@ def test_completed_6m_oos_receipt_can_be_reused_without_rebuilding_control(
     evidence_path = runtime_dir / "stock_selector_prequential_oos" / "completed" / "prequential_oos_evidence.json"
     evidence_path.parent.mkdir(parents=True, exist_ok=True)
     evidence_path.write_text(
-        json.dumps(
-            {
-                "schema_version": "stock_selector_prequential_oos_v4_trader_horizon_topk20",
-                "promotion_topk": 20,
-                "status": "passed",
-                "scope": "selector_raw_posterior_only",
-                "comparison_mode": comparison_mode,
-                "maturity_partitioning": "per_trader_v1",
-                "fold_count": 4,
-                "candidate_recipe": {
-                    "train_window_months": 6,
-                    "val_window_months": 1,
-                    "test_window_months": 1,
-                    "sample_time_decay_half_life_days": 42,
-                },
-            }
-        ),
+        json.dumps(_valid_prequential_oos_evidence(comparison_mode=comparison_mode)),
         encoding="utf-8",
     )
 
@@ -306,6 +520,29 @@ def test_incumbent_recipe_loads_ranker_params_from_each_trader_manifest(tmp_path
         )
         manifest_paths[trader_type] = f"runtime_data/stock_selection_lgbm_ranker/{trader_type}.json"
 
+    opportunistic_manifest_path = manifest_dir / "opportunistic.json"
+    opportunistic_manifest_path.write_text(
+        json.dumps(
+            {
+                "training_parameter_snapshot": {
+                    **base_snapshot,
+                    "resolved_lgbm_ranker_params": {
+                        "num_leaves": 63,
+                        "min_child_samples": 20,
+                    },
+                    "resolved_lgbm_ranker_params_by_trader": {
+                        "opportunistic": {
+                            "num_leaves": 63,
+                            "min_child_samples": 100,
+                        }
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    manifest_paths["opportunistic"] = "runtime_data/stock_selection_lgbm_ranker/opportunistic.json"
+
     recipe = _load_incumbent_training_recipe(
         runtime_dir=runtime_dir,
         registry_current={
@@ -320,6 +557,10 @@ def test_incumbent_recipe_loads_ranker_params_from_each_trader_manifest(tmp_path
     assert isinstance(by_trader, dict)
     assert by_trader["stable"] == {"num_leaves": 63, "min_child_samples": 20}
     assert by_trader["trend"] == {"num_leaves": 63, "min_child_samples": 100}
+    assert by_trader["opportunistic"] == {
+        "num_leaves": 63,
+        "min_child_samples": 100,
+    }
 
 
 def test_legacy_top20pct_oos_receipt_cannot_be_reused(tmp_path) -> None:
@@ -402,7 +643,7 @@ def test_execute_stock_behavior_weekly_prepare_uses_recent_snapshot_window(tmp_p
     assert prep["refreshed_days"] == 2
 
 
-def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, monkeypatch) -> None:
+def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, monkeypatch, allow_price_contract_transition) -> None:
     daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
     daily_dir.mkdir(parents=True, exist_ok=True)
     for ymd in ("20260324", "20260325"):
@@ -411,6 +652,13 @@ def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, 
     monkeypatch.setattr(
         "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training.get_path_manager",
         lambda: _PathManagerStub(tmp_path),
+    )
+    manifest_path = tmp_path / "runtime_data" / "stock_selection_lgbm_ranker" / "demo.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(json.dumps({"status": "completed"}), encoding="utf-8")
+    monkeypatch.setattr(
+        "zservices.trading.stock_selector_config_registry.get_stock_selector_config_registry",
+        lambda **kwargs: _RegistryStub(),
     )
     monkeypatch.setattr(
         "zservices.training.lgbm_training_runtime._new_lgbm_job_id",
@@ -428,7 +676,7 @@ def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, 
             "feature_set_version": "stock_selection_features_v6_sector_top3",
             "label_family_version": "label_v7",
             "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
-            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
+            "manifest_path": manifest_path.as_posix(),
             "style_fit_source_mode": "supervised",
             "style_fit_shadow_version_id": "supervised_shadow::lgbm_ranker__2026-03-25__job123",
             "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
@@ -451,7 +699,7 @@ def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, 
 
     def _fake_auto_promote(**kwargs):  # noqa: ANN003
         checkpoint = _require_json_dict(task.metadata["lgbm_weekly_training"])
-        assert checkpoint["manifest_path"] == "runtime_data/stock_selection_lgbm_ranker/demo.json"
+        assert checkpoint["manifest_path"] == manifest_path.as_posix()
         assert isinstance(checkpoint.get("prequential_oos_evidence"), dict)
         auto_promotion_captured.update(kwargs)
         return {
@@ -502,11 +750,13 @@ def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, 
     assert meta["trader_count"] == 4
     assert meta["version_id"] == "lgbm_ranker__2026-03-25__job123"
     assert meta["style_fit_source_mode"] == "supervised"
-    assert meta["style_fit_shadow_version_id"] == "supervised_shadow::lgbm_ranker__2026-03-25__job123"
-    assert meta["style_fit_shadow_status"] == "supervised_shadow_pending_refresh"
-    assert style_fit_shadow_maintenance.get("status") == "supervised_shadow_manifest_update_failed"
+    assert meta["style_fit_shadow_version_id"] == "supervised_shadow::selector_prev"
+    assert meta["style_fit_shadow_status"] == "supervised_shadow_trained"
+    assert meta["style_fit_shadow_refreshed_at"] == "2026-03-24T11:05:00+08:00"
+    assert style_fit_shadow_maintenance.get("status") == "research_challenger_failed_incumbent_kept"
+    assert style_fit_shadow_maintenance.get("incumbent_kept") is True
     assert auto_promotion_decision.get("auto_adopted") is True
-    assert auto_promotion_captured["manifest_path"] == "runtime_data/stock_selection_lgbm_ranker/demo.json"
+    assert auto_promotion_captured["manifest_path"] == manifest_path.as_posix()
 
 
 def test_execute_lgbm_weekly_training_partial_scope_skips_auto_promotion(tmp_path, monkeypatch) -> None:
@@ -556,16 +806,15 @@ def test_execute_lgbm_weekly_training_partial_scope_skips_auto_promotion(tmp_pat
 
 
 def test_execute_lgbm_weekly_training_partial_oos_trains_and_promotes_only_eligible_traders(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    allow_price_contract_transition: None,
 ) -> None:
     daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
     daily_dir.mkdir(parents=True, exist_ok=True)
     for ymd in ("20260324", "20260325"):
         (daily_dir / f"{ymd}_stock_daily.csv").write_text("symbol,trade_date\n000001.SZ,20260325\n", encoding="utf-8")
-    module_path = (
-        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules."
-        "scheduler_training_mixin_lgbm_weekly_training"
-    )
+    module_path = "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training"
     monkeypatch.setattr(f"{module_path}.get_path_manager", lambda: _PathManagerStub(tmp_path))
     monkeypatch.setattr(
         "zservices.trading.stock_selector_config_registry.get_stock_selector_config_registry",
@@ -574,12 +823,15 @@ def test_execute_lgbm_weekly_training_partial_oos_trains_and_promotes_only_eligi
     monkeypatch.setattr(
         "zservices.training.lgbm_training_runtime.build_prequential_weekly_oos_evidence",
         lambda **kwargs: {
-            "schema_version": "stock_selector_prequential_oos_v4_trader_horizon_topk20",
-            "status": "partial_passed",
+            **_valid_scoped_prequential_oos_evidence(
+                trader_types=list(kwargs["trader_types"]),
+                label_lookahead_trading_days=int(kwargs["label_lookahead_trading_days"]),
+                comparison_mode=str(kwargs["comparison_mode"]),
+                candidate_recipe=_require_json_dict(kwargs["candidate_recipe"]),
+                incumbent_recipe=_require_json_dict(kwargs["incumbent_recipe"]),
+                eligible_traders=[trader for trader in kwargs["trader_types"] if trader in {"stable", "explorer"}],
+            ),
             "evidence_id": "preq_partial",
-            "fold_count": 4,
-            "promotion_topk": 20,
-            "promotion_eligible_traders": ["stable", "explorer"],
         },
     )
     captured_train: dict[str, object] = {}
@@ -620,6 +872,7 @@ def test_execute_lgbm_weekly_training_partial_oos_trains_and_promotes_only_eligi
 def test_reused_recipe_delta_receipt_drives_the_same_deployment_recipe(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    allow_price_contract_transition: None,
 ) -> None:
     daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
     daily_dir.mkdir(parents=True, exist_ok=True)
@@ -648,32 +901,17 @@ def test_reused_recipe_delta_receipt_drives_the_same_deployment_recipe(
     evidence_path.parent.mkdir(parents=True, exist_ok=True)
     evidence_path.write_text(
         json.dumps(
-            {
-                "schema_version": "stock_selector_prequential_oos_v4_trader_horizon_topk20",
-                "promotion_topk": 20,
-                "status": "partial_passed",
-                "scope": "selector_raw_posterior_only",
-                "comparison_mode": "recipe_delta_paired_v1",
-                "maturity_partitioning": "per_trader_v1",
-                "fold_count": 4,
-                "promotion_eligible_traders": ["opportunistic"],
-                "candidate_recipe": {
-                    "train_window_months": 6,
-                    "val_window_months": 1,
-                    "test_window_months": 1,
-                    "sample_time_decay_half_life_days": 42,
-                    "lgbm_ranker_overrides_by_trader": {
-                        "opportunistic": {"min_child_samples": 100}
-                    },
+            _valid_prequential_oos_evidence(
+                eligible_traders=["opportunistic"],
+                comparison_mode="recipe_delta_paired_v1",
+                candidate_recipe={
+                    "lgbm_ranker_overrides_by_trader": {"opportunistic": {"min_child_samples": 100}},
                 },
-            }
+            )
         ),
         encoding="utf-8",
     )
-    module_path = (
-        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules."
-        "scheduler_training_mixin_lgbm_weekly_training"
-    )
+    module_path = "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training"
     monkeypatch.setattr(f"{module_path}.get_path_manager", lambda: _PathManagerStub(tmp_path))
     monkeypatch.setattr(
         "zservices.trading.stock_selector_config_registry.get_stock_selector_config_registry",
@@ -681,10 +919,7 @@ def test_reused_recipe_delta_receipt_drives_the_same_deployment_recipe(
             {
                 "metadata": {
                     "manifest_path": manifest_path.as_posix(),
-                    "manifest_path_by_trader": {
-                        trader: manifest_path.as_posix()
-                        for trader in ("stable", "trend", "opportunistic", "explorer")
-                    },
+                    "manifest_path_by_trader": {trader: manifest_path.as_posix() for trader in ("stable", "trend", "opportunistic", "explorer")},
                 }
             }
         ),
@@ -720,55 +955,51 @@ def test_reused_recipe_delta_receipt_drives_the_same_deployment_recipe(
         priority=TaskPriority.NORMAL,
         metadata={
             "job_id": "job-recipe-delta",
-            "prequential_oos_evidence_path": (
-                "stock_selector_prequential_oos/formal_delta/prequential_oos_evidence.json"
-            ),
+            "prequential_oos_evidence_path": ("stock_selector_prequential_oos/formal_delta/prequential_oos_evidence.json"),
         },
     )
 
     assert _Host()._execute_lgbm_weekly_training(task, "trace-recipe-delta") is True
     assert captured_train["trader_types"] == ["opportunistic"]
-    assert captured_train["lgbm_ranker_overrides_by_trader"] == {
-        "opportunistic": {"min_child_samples": 100}
-    }
+    assert captured_train["lgbm_ranker_overrides_by_trader"] == {"opportunistic": {"min_child_samples": 100}}
 
 
+@pytest.mark.parametrize(
+    "invalid_case",
+    ["missing_policy", "fewer_folds", "duplicate_folds", "incomparable_fold", "missing_eligible"],
+)
 def test_explicit_invalid_oos_receipt_fails_closed_before_training(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    invalid_case: str,
 ) -> None:
-    evidence_path = (
-        tmp_path
-        / "runtime_data"
-        / "stock_selector_prequential_oos"
-        / "invalid_delta"
-        / "prequential_oos_evidence.json"
-    )
+    evidence_path = tmp_path / "runtime_data" / "stock_selector_prequential_oos" / "invalid_delta" / "prequential_oos_evidence.json"
     evidence_path.parent.mkdir(parents=True, exist_ok=True)
+    evidence = _valid_prequential_oos_evidence(comparison_mode="recipe_delta_paired_v1")
+    if invalid_case == "missing_policy":
+        evidence.pop("sample_weight_anchor_policy")
+    elif invalid_case == "missing_eligible":
+        evidence["promotion_eligible_traders"] = []
+    else:
+        lookahead_node = _require_json_dict(_require_json_dict(evidence["evidence_by_lookahead"])["13"])
+        scoped_evidence = _require_json_dict(lookahead_node["evidence"])
+        folds = scoped_evidence["folds"]
+        assert isinstance(folds, list)
+        if invalid_case == "fewer_folds":
+            folds.pop()
+        elif invalid_case == "duplicate_folds":
+            duplicate = folds[-1]
+            assert isinstance(duplicate, dict)
+            duplicate["fold_number"] = 3
+        else:
+            incomparable = folds[0]
+            assert isinstance(incomparable, dict)
+            incomparable["comparable"] = False
     evidence_path.write_text(
-        json.dumps(
-            {
-                "schema_version": "stock_selector_prequential_oos_v4_trader_horizon_topk20",
-                "promotion_topk": 20,
-                "status": "passed",
-                "scope": "selector_raw_posterior_only",
-                "comparison_mode": "recipe_delta_paired_v1",
-                "fold_count": 4,
-                "promotion_eligible_traders": ["trend"],
-                "candidate_recipe": {
-                    "train_window_months": 6,
-                    "val_window_months": 1,
-                    "test_window_months": 1,
-                    "sample_time_decay_half_life_days": 42,
-                },
-            }
-        ),
+        json.dumps(evidence),
         encoding="utf-8",
     )
-    module_path = (
-        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules."
-        "scheduler_training_mixin_lgbm_weekly_training"
-    )
+    module_path = "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training"
     monkeypatch.setattr(f"{module_path}.get_path_manager", lambda: _PathManagerStub(tmp_path))
     monkeypatch.setattr(
         "zservices.training.lgbm_training_runtime._train_lgbm_ranker_models_from_ssot_daily_snapshots",
@@ -783,11 +1014,7 @@ def test_explicit_invalid_oos_receipt_fails_closed_before_training(
         task_type=DataUpdateTaskType.LGBM_WEEKLY_TRAINING,
         priority=TaskPriority.NORMAL,
         max_retries=3,
-        metadata={
-            "prequential_oos_evidence_path": (
-                "stock_selector_prequential_oos/invalid_delta/prequential_oos_evidence.json"
-            )
-        },
+        metadata={"prequential_oos_evidence_path": ("stock_selector_prequential_oos/invalid_delta/prequential_oos_evidence.json")},
     )
 
     assert _Host()._execute_lgbm_weekly_training(task, "trace-invalid-explicit-oos") is False
@@ -798,23 +1025,20 @@ def test_explicit_invalid_oos_receipt_fails_closed_before_training(
         "success": False,
         "status": "blocked_before_oos",
         "reason": "explicit_prequential_oos_evidence_invalid",
-        "prequential_oos_evidence_path": (
-            "stock_selector_prequential_oos/invalid_delta/prequential_oos_evidence.json"
-        ),
+        "prequential_oos_evidence_path": ("stock_selector_prequential_oos/invalid_delta/prequential_oos_evidence.json"),
     }
 
 
 def test_execute_lgbm_weekly_training_promotes_only_final_successful_traders(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    allow_price_contract_transition: None,
 ) -> None:
     daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
     daily_dir.mkdir(parents=True, exist_ok=True)
     for ymd in ("20260324", "20260325"):
         (daily_dir / f"{ymd}_stock_daily.csv").write_text("symbol,trade_date\n000001.SZ,20260325\n", encoding="utf-8")
-    module_path = (
-        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules."
-        "scheduler_training_mixin_lgbm_weekly_training"
-    )
+    module_path = "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training"
     monkeypatch.setattr(f"{module_path}.get_path_manager", lambda: _PathManagerStub(tmp_path))
     monkeypatch.setattr(
         "zservices.trading.stock_selector_config_registry.get_stock_selector_config_registry",
@@ -858,7 +1082,9 @@ def test_execute_lgbm_weekly_training_promotes_only_final_successful_traders(
 
 
 def test_execute_lgbm_weekly_training_retry_reuses_completed_manifest(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    allow_price_contract_transition: None,
 ) -> None:
     daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
     daily_dir.mkdir(parents=True, exist_ok=True)
@@ -870,6 +1096,7 @@ def test_execute_lgbm_weekly_training_retry_reuses_completed_manifest(
         json.dumps(
             {
                 "job_id": "weekly_lgbm__task-retry__completed",
+                "as_of_date": "2026-03-25",
                 "version_id": "lgbm_ranker__2026-03-25__retry",
                 "training_parameter_snapshot": {"feature_warmup_trading_days": 80},
                 "models": [
@@ -882,10 +1109,7 @@ def test_execute_lgbm_weekly_training_retry_reuses_completed_manifest(
         ),
         encoding="utf-8",
     )
-    module_path = (
-        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules."
-        "scheduler_training_mixin_lgbm_weekly_training"
-    )
+    module_path = "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training"
     monkeypatch.setattr(f"{module_path}.get_path_manager", lambda: _PathManagerStub(tmp_path))
     monkeypatch.setattr(
         "zservices.training.lgbm_training_runtime.build_prequential_weekly_oos_evidence",
@@ -909,11 +1133,8 @@ def test_execute_lgbm_weekly_training_retry_reuses_completed_manifest(
                 "job_id": "weekly_lgbm__task-retry__completed",
                 "manifest_path": str(manifest_path),
                 "prequential_oos_evidence": {
-                    "status": "passed",
-                    "fold_count": 4,
-                    "maturity_partitioning": "per_trader_v1",
-                    "schema_version": "stock_selector_prequential_oos_v4_trader_horizon_topk20",
-                    "promotion_topk": 20,
+                    **_valid_prequential_oos_evidence(),
+                    "evidence_id": "weekly_lgbm__task-retry__completed__prequential_oos",
                 },
             }
         },
@@ -942,14 +1163,14 @@ def test_completed_manifest_reuse_rejects_missing_market_env_binding() -> None:
 
 
 def test_execute_lgbm_weekly_training_completes_without_promotion_when_prequential_oos_fails(
-    tmp_path, monkeypatch
+    tmp_path,
+    monkeypatch,
+    allow_price_contract_transition,
 ) -> None:
     daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
     daily_dir.mkdir(parents=True, exist_ok=True)
     for ymd in ("20260324", "20260325"):
-        (daily_dir / f"{ymd}_stock_daily.csv").write_text(
-            "symbol,trade_date\n000001.SZ,20260325\n", encoding="utf-8"
-        )
+        (daily_dir / f"{ymd}_stock_daily.csv").write_text("symbol,trade_date\n000001.SZ,20260325\n", encoding="utf-8")
     monkeypatch.setattr(
         "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training.get_path_manager",
         lambda: _PathManagerStub(tmp_path),
@@ -990,7 +1211,7 @@ def test_execute_lgbm_weekly_training_completes_without_promotion_when_prequenti
     }
 
 
-def test_execute_lgbm_weekly_training_runs_supervised_style_fit_shadow_hook(tmp_path, monkeypatch) -> None:
+def test_execute_lgbm_weekly_training_runs_supervised_style_fit_shadow_hook(tmp_path, monkeypatch, allow_price_contract_transition) -> None:
     daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
     daily_dir.mkdir(parents=True, exist_ok=True)
     for ymd in ("20260324", "20260325"):
@@ -1027,6 +1248,8 @@ def test_execute_lgbm_weekly_training_runs_supervised_style_fit_shadow_hook(tmp_
                     "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
                     "style_fit_shadow_artifact_path": "runtime_data/style_fit_shadow_supervised/prev.json",
                     "style_fit_shadow_trained_at": "2026-03-24T11:00:00+08:00",
+                    "style_fit_shadow_status": "supervised_shadow_trained",
+                    "style_fit_shadow_refreshed_at": "2026-03-24T11:05:00+08:00",
                 }
             }
         ),
@@ -1076,7 +1299,10 @@ def test_execute_lgbm_weekly_training_runs_supervised_style_fit_shadow_hook(tmp_
                 "style_fit_shadow_trained_at": "2026-03-25T11:00:00+08:00",
                 "style_fit_shadow_status": "supervised_shadow_trained",
             },
-            "maintenance": {"status": "supervised_shadow_trained"},
+            "maintenance": {
+                "status": "supervised_shadow_trained",
+                "formal_use_allowed": False,
+            },
         }
 
     monkeypatch.setattr(
@@ -1106,21 +1332,35 @@ def test_execute_lgbm_weekly_training_runs_supervised_style_fit_shadow_hook(tmp_
     meta = _require_json_dict(task.metadata["lgbm_weekly_training"])
     style_fit_shadow_maintenance = _require_json_dict(meta.get("style_fit_shadow_maintenance"))
     assert meta["style_fit_source_mode"] == "supervised"
+    assert meta["style_fit_shadow_version_id"] == "supervised_shadow::selector_prev"
     assert meta["style_fit_shadow_status"] == "supervised_shadow_trained"
-    assert style_fit_shadow_maintenance.get("status") == "supervised_shadow_trained"
+    assert meta["style_fit_shadow_refreshed_at"] == "2026-03-24T11:05:00+08:00"
+    assert style_fit_shadow_maintenance.get("status") == "research_challenger_trained_incumbent_kept"
+    assert style_fit_shadow_maintenance.get("research_challenger_produced") is True
+    assert style_fit_shadow_maintenance.get("incumbent_kept") is True
     assert shadow_train_captured["selector_version_id"] == "lgbm_ranker__2026-03-25__job123"
+    candidate_root = tmp_path / "runtime_data" / "research" / "style_fit_weekly_candidates" / "weekly_lgbm__task-4__job123"
+    assert shadow_train_captured["training_as_of_date"] == "2026-03-25"
+    assert shadow_train_captured["model_dir"] == candidate_root
+    assert shadow_train_captured["artifact_dir"] == candidate_root
     prev_meta = shadow_train_captured["previous_registry_metadata"]
     assert isinstance(prev_meta, dict)
     assert prev_meta["style_fit_shadow_version_id"] == "supervised_shadow::selector_prev"
     captured_manifest = captured_auto_promote["manifest"]
     assert isinstance(captured_manifest, Mapping)
-    assert captured_manifest["style_fit_source_mode"] == "supervised"
+    assert captured_manifest["style_fit_shadow_version_id"] == "supervised_shadow::selector_prev"
     saved_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert saved_manifest["style_fit_source_mode"] == "supervised"
+    assert saved_manifest["style_fit_shadow_version_id"] == "supervised_shadow::selector_prev"
     assert saved_manifest["style_fit_shadow_status"] == "supervised_shadow_trained"
+    assert saved_manifest["style_fit_shadow_refreshed_at"] == "2026-03-24T11:05:00+08:00"
 
 
-def test_execute_lgbm_weekly_training_passes_mixed_current_registry_context_to_shadow_retrain(tmp_path, monkeypatch) -> None:
+def test_execute_lgbm_weekly_training_keeps_candidate_context_separate_from_incumbent_shadow(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    allow_price_contract_transition: None,
+) -> None:
     daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
     daily_dir.mkdir(parents=True, exist_ok=True)
     for ymd in ("20260324", "20260325"):
@@ -1140,6 +1380,7 @@ def test_execute_lgbm_weekly_training_passes_mixed_current_registry_context_to_s
         lambda **kwargs: _RegistryStub(
             {
                 "metadata": {
+                    **_incumbent_style_fit_metadata(),
                     "label_version_by_trader": {
                         "stable": "label_v7_industry_neutral_stable_compounding_quality_floor_v1_h12",
                         "trend": "label_v7_trend_retention_v2_h10",
@@ -1176,6 +1417,12 @@ def test_execute_lgbm_weekly_training_passes_mixed_current_registry_context_to_s
             "style_fit_shadow_trained_at": "2026-03-25T10:30:00+08:00",
             "style_fit_shadow_status": "supervised_shadow_pending_refresh",
             "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+            "label_version_by_trader": {
+                "stable": "candidate_stable_h12",
+                "trend": "candidate_trend_h10",
+                "opportunistic": "candidate_opportunistic_h5",
+                "explorer": "candidate_explorer_h5",
+            },
             "models": [
                 {"trader_type": "stable", "success": True},
                 {"trader_type": "trend", "success": True},
@@ -1206,7 +1453,8 @@ def test_execute_lgbm_weekly_training_passes_mixed_current_registry_context_to_s
             },
             "maintenance": {
                 "status": "supervised_shadow_trained",
-                "training_context_source": "previous_registry_metadata_mixed_current",
+                "training_context_source": "selector_manifest",
+                "formal_use_allowed": False,
             },
         }
 
@@ -1229,18 +1477,48 @@ def test_execute_lgbm_weekly_training_passes_mixed_current_registry_context_to_s
     assert _Host()._execute_lgbm_weekly_training(task, "trace-4b") is True
     prev_meta = shadow_train_captured["previous_registry_metadata"]
     assert isinstance(prev_meta, dict)
-    assert sorted((prev_meta.get("selector_model_matrix_by_trader") or {}).keys()) == [
-        "explorer",
-        "opportunistic",
-        "stable",
-        "trend",
-    ]
+    assert prev_meta["style_fit_shadow_version_id"] == "supervised_shadow::selector_prev"
+    assert prev_meta["label_version_by_trader"] == {
+        "stable": "label_v7_industry_neutral_stable_compounding_quality_floor_v1_h12",
+        "trend": "label_v7_trend_retention_v2_h10",
+        "opportunistic": "label_v7_industry_neutral_asymmetric_offense_v2_h5",
+        "explorer": "label_v7_industry_neutral_explorer_repair_horizon_confirmation_v1_h5",
+    }
+    assert prev_meta["feature_scope_by_trader"] == {
+        "stable": "shared_scope_all_traders",
+        "trend": "shared_scope_all_traders",
+        "opportunistic": "opportunistic_v11_1_structure_plus_energy_v1",
+        "explorer": "explorer_v11_1_structure_plus_energy_v1",
+    }
+    assert prev_meta["selector_model_matrix_by_trader"] == {
+        "stable": {"model_path": "stable.pkl"},
+        "trend": {"model_path": "trend.pkl"},
+        "opportunistic": {"model_path": "opportunistic.pkl"},
+        "explorer": {"model_path": "explorer.pkl"},
+    }
+    assert prev_meta["targeted_adopt_trader_types"] == ["stable"]
+    selector_manifest = shadow_train_captured["selector_manifest"]
+    assert isinstance(selector_manifest, dict)
+    assert selector_manifest["label_version_by_trader"] == {
+        "stable": "candidate_stable_h12",
+        "trend": "candidate_trend_h10",
+        "opportunistic": "candidate_opportunistic_h5",
+        "explorer": "candidate_explorer_h5",
+    }
     weekly_training = _require_json_dict(task.metadata["lgbm_weekly_training"])
     style_fit_shadow_maintenance = _require_json_dict(weekly_training.get("style_fit_shadow_maintenance"))
-    assert style_fit_shadow_maintenance.get("training_context_source") == "previous_registry_metadata_mixed_current"
+    assert style_fit_shadow_maintenance.get("training_context_source") == "selector_manifest"
+    assert style_fit_shadow_maintenance.get("status") == "research_challenger_trained_incumbent_kept"
+    assert weekly_training.get("style_fit_shadow_version_id") == "supervised_shadow::selector_prev"
 
 
-def test_execute_lgbm_weekly_training_keeps_previous_shadow_metadata_when_retrain_fails(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("shadow_failure_mode", ["returned", "raised"])
+def test_execute_lgbm_weekly_training_keeps_previous_shadow_metadata_when_retrain_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    shadow_failure_mode: str,
+    allow_price_contract_transition: None,
+) -> None:
     daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
     daily_dir.mkdir(parents=True, exist_ok=True)
     for ymd in ("20260324", "20260325"):
@@ -1253,6 +1531,10 @@ def test_execute_lgbm_weekly_training_keeps_previous_shadow_metadata_when_retrai
     monkeypatch.setattr(
         "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training.get_path_manager",
         lambda: _PathManagerStub(tmp_path),
+    )
+    monkeypatch.setattr(
+        "zservices.trading.stock_selector_config_registry.get_stock_selector_config_registry",
+        lambda **kwargs: _RegistryStub(),
     )
     monkeypatch.setattr("zservices.training.lgbm_training_runtime._new_lgbm_job_id", lambda: "job123")
 
@@ -1280,9 +1562,10 @@ def test_execute_lgbm_weekly_training_keeps_previous_shadow_metadata_when_retrai
         _fake_train,
     )
 
-    monkeypatch.setattr(
-        "zservices.training.style_fit_shadow_training_service.train_style_fit_shadow_supervised",
-        lambda **kwargs: {
+    def _fake_shadow_train(**kwargs: object) -> dict[str, object]:  # noqa: ARG001
+        if shadow_failure_mode == "raised":
+            raise ValueError("research_style_fit_fixture_failure")
+        return {
             "success": False,
             "status": "stale_previous_version_kept",
             "resolved_shadow_metadata": {
@@ -1293,8 +1576,15 @@ def test_execute_lgbm_weekly_training_keeps_previous_shadow_metadata_when_retrai
                 "style_fit_shadow_trained_at": "2026-03-24T11:00:00+08:00",
                 "style_fit_shadow_status": "stale_previous_version_kept",
             },
-            "maintenance": {"status": "stale_previous_version_kept"},
-        },
+            "maintenance": {
+                "status": "stale_previous_version_kept",
+                "formal_use_allowed": False,
+            },
+        }
+
+    monkeypatch.setattr(
+        "zservices.training.style_fit_shadow_training_service.train_style_fit_shadow_supervised",
+        _fake_shadow_train,
     )
 
     captured_auto_promote: dict[str, object] = {}
@@ -1319,16 +1609,21 @@ def test_execute_lgbm_weekly_training_keeps_previous_shadow_metadata_when_retrai
     meta = _require_json_dict(task.metadata["lgbm_weekly_training"])
     style_fit_shadow_maintenance = _require_json_dict(meta.get("style_fit_shadow_maintenance"))
     assert meta["style_fit_source_mode"] == "supervised"
-    assert meta["style_fit_shadow_status"] == "stale_previous_version_kept"
-    assert style_fit_shadow_maintenance.get("status") == "stale_previous_version_kept"
+    assert meta["style_fit_shadow_status"] == "supervised_shadow_trained"
+    assert meta["style_fit_shadow_refreshed_at"] == "2026-03-24T11:05:00+08:00"
+    assert style_fit_shadow_maintenance.get("status") == "research_challenger_failed_incumbent_kept"
+    expected_training_status = "style_fit_research_training_exception" if shadow_failure_mode == "raised" else "stale_previous_version_kept"
+    assert style_fit_shadow_maintenance.get("candidate_training_status") == expected_training_status
+    assert style_fit_shadow_maintenance.get("research_challenger_produced") is False
+    assert style_fit_shadow_maintenance.get("incumbent_kept") is True
     captured_manifest = captured_auto_promote["manifest"]
     assert isinstance(captured_manifest, Mapping)
     assert captured_manifest["style_fit_shadow_version_id"] == "supervised_shadow::selector_prev"
+    saved_manifest = _require_json_dict(json.loads(manifest_path.read_text(encoding="utf-8")))
+    assert saved_manifest["style_fit_shadow_status"] == "supervised_shadow_trained"
 
 
-def test_execute_stock_behavior_weekly_prepare_uses_default_lookback(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_execute_stock_behavior_weekly_prepare_uses_default_lookback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
     daily_dir.mkdir(parents=True, exist_ok=True)
     for day in range(1, 16):
@@ -1363,13 +1658,15 @@ def test_execute_stock_behavior_weekly_prepare_uses_default_lookback(
 
 
 def test_execute_lgbm_weekly_training_returns_false_when_auto_promotion_rejects(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    allow_price_contract_transition: None,
 ) -> None:
-    module_path = (
-        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules."
-        "scheduler_training_mixin_lgbm_weekly_training"
-    )
+    module_path = "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training"
     monkeypatch.setattr(f"{module_path}.get_path_manager", lambda: _PathManagerStub(tmp_path))
+    manifest_path = tmp_path / "runtime_data" / "stock_selection_lgbm_ranker" / "demo.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(json.dumps({"status": "completed"}), encoding="utf-8")
     captured: dict[str, object] = {}
 
     def _fake_resolve(*, lookback_trading_days: int) -> tuple[str, str, list[str]]:
@@ -1387,7 +1684,7 @@ def test_execute_lgbm_weekly_training_returns_false_when_auto_promotion_rejects(
         return {
             "success": True,
             "version_id": "lgbm_ranker__2026-03-25__job-default",
-            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
+            "manifest_path": manifest_path.as_posix(),
             "models": [
                 {"trader_type": "stable", "success": True},
                 {"trader_type": "trend", "success": True},
@@ -1422,9 +1719,7 @@ def test_execute_lgbm_weekly_training_returns_false_when_auto_promotion_rejects(
     assert task.error_message == "evidence_insufficient"
 
 
-def test_execute_lgbm_weekly_training_keeps_invalid_lookback_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_execute_lgbm_weekly_training_keeps_invalid_lookback_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training.get_path_manager",
         lambda: _PathManagerStub(tmp_path),

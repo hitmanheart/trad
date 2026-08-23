@@ -1184,8 +1184,21 @@ def _replay_stock_selection_history_for_days(
     return res
 
 
-def validate_stock_selection_snapshot_time_alignment(*, snapshot_root: Path) -> JsonDict:
-    """Accept only point-in-time snapshots using the current formal selection quota."""
+def validate_stock_selection_snapshot_time_alignment(
+    *,
+    snapshot_root: Path,
+    current_selector_activation: Mapping[str, object] | None = None,
+) -> JsonDict:
+    """Accept only causal point-in-time snapshots using the formal selection quota."""
+    activation = _dict_or_empty(current_selector_activation)
+    if current_selector_activation is not None and str(activation.get("status") or "") != "ok":
+        return {
+            "status": "rejected",
+            "reason": "current_selector_registry_activation_unavailable",
+        }
+    activation_boundary = str(activation.get("plan_dates_must_be_strictly_after") or "").strip()
+    expected_selector_version = str(activation.get("version_id") or "").strip()
+    expected_model_paths = _dict_or_empty(activation.get("model_path_by_trader"))
     try:
         paths = sorted(snapshot_root.glob("*_stock_selection_by_trader.json"))
     except (OSError, ValueError) as exc:
@@ -1200,6 +1213,8 @@ def validate_stock_selection_snapshot_time_alignment(*, snapshot_root: Path) -> 
         }
     invalid_dates: list[str] = []
     invalid_topk_dates: list[str] = []
+    pre_activation_dates: list[str] = []
+    selector_identity_mismatches: list[JsonDict] = []
     for path in paths:
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
@@ -1209,6 +1224,39 @@ def validate_stock_selection_snapshot_time_alignment(*, snapshot_root: Path) -> 
         as_of_date = str(payload.get("as_of_date") or "") if isinstance(payload, dict) else ""
         alignment = _dict_or_empty(payload.get("candidate_pool_time_alignment")) if isinstance(payload, dict) else {}
         by_trader = _dict_or_empty(payload.get("stock_selection_by_trader")) if isinstance(payload, dict) else {}
+        if activation_boundary and (not as_of_date or as_of_date <= activation_boundary):
+            pre_activation_dates.append(as_of_date or path.name[:10])
+        if expected_selector_version and (
+            not isinstance(payload, dict)
+            or str(payload.get("stock_selector_version_id") or "").strip() != expected_selector_version
+        ):
+            selector_identity_mismatches.append(
+                {
+                    "as_of_date": as_of_date or path.name[:10],
+                    "trader_type": "",
+                    "expected_version_id": expected_selector_version,
+                    "actual_version_id": (
+                        str(payload.get("stock_selector_version_id") or "").strip()
+                        if isinstance(payload, dict)
+                        else ""
+                    ),
+                }
+            )
+        for trader, expected_path_raw in expected_model_paths.items():
+            trader_key = str(trader).strip()
+            expected_path = str(expected_path_raw).strip().replace("\\", "/")
+            trader_row = _dict_or_empty(by_trader.get(trader_key))
+            diagnostics = _dict_or_empty(trader_row.get("diagnostics"))
+            actual_path = str(diagnostics.get("model_path") or "").strip().replace("\\", "/")
+            if trader_key and expected_path and actual_path != expected_path:
+                selector_identity_mismatches.append(
+                    {
+                        "as_of_date": as_of_date or path.name[:10],
+                        "trader_type": trader_key,
+                        "expected_model_path": expected_path,
+                        "actual_model_path": actual_path,
+                    }
+                )
         source = str(alignment.get("stock_pool_source") or "").strip()
         universe_source = str(alignment.get("universe_source") or "").strip()
         source_is_historical_adapter = source == "historical_stock_pool_v1_replay_adapter"
@@ -1244,6 +1292,22 @@ def validate_stock_selection_snapshot_time_alignment(*, snapshot_root: Path) -> 
                 break
         if not topk_contract_ready:
             invalid_topk_dates.append(as_of_date or path.name[:10])
+    if pre_activation_dates:
+        return {
+            "status": "rejected",
+            "reason": "selector_snapshot_predates_registry_activation",
+            "registry_updated_at": str(activation.get("registry_updated_at") or ""),
+            "plan_dates_must_be_strictly_after": activation_boundary,
+            "invalid_snapshot_count": int(len(pre_activation_dates)),
+            "invalid_dates": pre_activation_dates[:20],
+        }
+    if selector_identity_mismatches:
+        return {
+            "status": "rejected",
+            "reason": "selector_snapshot_current_identity_mismatch",
+            "mismatch_count": int(len(selector_identity_mismatches)),
+            "mismatch_samples": selector_identity_mismatches[:20],
+        }
     if invalid_dates:
         return {
             "status": "rejected",
@@ -1264,5 +1328,6 @@ def validate_stock_selection_snapshot_time_alignment(*, snapshot_root: Path) -> 
         "policy_version": "candidate_pool_point_in_time_v1",
         "formal_selection_topk": int(STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK),
         "snapshot_count": int(len(paths)),
+        "selector_activation": activation,
         "facts_only": True,
     }

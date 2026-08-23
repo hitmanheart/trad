@@ -332,8 +332,8 @@
     - 关键边界：只补缺口，不覆盖既有历史计划
     - 账户上下文：需要时必须显式传 `--account-snapshot-root`，不再默认回落到 `runtime_data/accounting`
   - `tools/replay_weekly_stock_selection_history.py`
-    - 默认复用正式 selector registry 重放快照；显式 LGBM manifest 及 style-fit `current_v1 / candidate_v2 / off` 三臂只允许 `research-compare` 写入隔离目录。
-    - 三臂请求会留存 LGBM/style-fit manifest、四席模型、权重与配置哈希；不得写正式 `stock_selection_history`、registry 或模型 latest。
+    - style-fit `production_current / research_challenger / off` 三臂只允许 `research-compare` 写入隔离目录；三臂统一使用正式 selector registry 当前 4-trader mixed 快照，可选 LGBM manifest 只做与 registry current 严格一致的证明。
+    - `production_current` 与 `research_challenger` 必须分别显式传入当前生产与隔离研究 style-fit manifest；`off` 只把同一 selector 配置的 style-fit 权重置为 0。三臂请求会留存 LGBM/style-fit manifest、四席模型、权重与配置哈希；不得写正式 `stock_selection_history`、registry 或模型 latest。
 
 ### 5.4 研究工具
 

@@ -914,6 +914,7 @@ def _refresh_derived_reports() -> JsonDict:
 def _build_stock_selector_snapshot() -> JsonDict:
     registry = get_stock_selector_config_registry(bootstrap=True)
     current = _dict_or_empty(registry.get_current("global"))
+    activation = registry.resolve_current_activation(env_tag="global")
     config = _dict_value_or_empty(current, "config")
     metadata = _dict_value_or_empty(current, "metadata")
     model_paths = _dict_value_or_empty(config, "lgbm_ranker_model_paths")
@@ -942,6 +943,7 @@ def _build_stock_selector_snapshot() -> JsonDict:
         "model_paths": existing_model_paths,
         "model_path_by_trader": existing_model_paths,
         "missing_model_paths": missing_model_paths,
+        "registry_activation": activation,
         "facts_only": True,
     }
 
@@ -1133,6 +1135,10 @@ def _validate_current_selector_snapshot_root(
     selector = _dict_value_or_empty(incumbents, "stock_selector")
     expected_version = str(selector.get("version_id") or "").strip()
     expected_paths = _dict_value_or_empty(selector, "model_path_by_trader")
+    activation = _dict_value_or_empty(selector, "registry_activation")
+    activation_boundary = str(
+        activation.get("plan_dates_must_be_strictly_after") or ""
+    ).strip()
     requested = [str(trader) for trader in trader_types if str(trader) != "default"]
     if not expected_paths and not expected_version:
         return {
@@ -1145,6 +1151,16 @@ def _validate_current_selector_snapshot_root(
     checked_snapshot_count = 0
     for raw_day in trading_days:
         day = str(raw_day)
+        if activation_boundary and day <= activation_boundary:
+            issues.append({
+                "as_of_date": day,
+                "issue": "selector_snapshot_predates_registry_activation",
+                "plan_dates_must_be_strictly_after": activation_boundary,
+                "registry_updated_at": str(activation.get("registry_updated_at") or ""),
+            })
+            if len(issues) >= 12:
+                break
+            continue
         snapshot_path = snapshot_path_for(
             snapshot_root=snapshot_root,
             as_of=date.fromisoformat(day),
@@ -1188,12 +1204,21 @@ def _validate_current_selector_snapshot_root(
         if len(issues) >= 12:
             break
 
+    temporal_mismatch = any(
+        str(_dict_or_empty(issue).get("issue") or "")
+        == "selector_snapshot_predates_registry_activation"
+        for issue in issues
+    )
     return {
         "status": "ok" if not issues else "mismatch",
         "reason": (
             "current_selector_snapshot_identity_matched"
             if not issues
-            else "current_selector_snapshot_identity_mismatch"
+            else (
+                "current_selector_snapshot_predates_registry_activation"
+                if temporal_mismatch
+                else "current_selector_snapshot_identity_mismatch"
+            )
         ),
         "snapshot_root": str(snapshot_root.as_posix()),
         "expected_snapshot_count": int(len(trading_days)),
@@ -1204,6 +1229,7 @@ def _validate_current_selector_snapshot_root(
             for key, value in expected_paths.items()
             if str(key).strip() and str(value).strip()
         },
+        "selector_registry_activation": activation,
         "issue_count": int(len(issues)),
         "issue_samples": issues,
         "facts_only": True,
@@ -2708,7 +2734,12 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             results_payload["current_selector_snapshot_identity"] = selector_snapshot_identity
             if str(selector_snapshot_identity.get("status") or "") == "mismatch":
                 out["status"] = "error"
-                out["reason"] = "formal_current_selector_snapshot_identity_mismatch"
+                out["reason"] = (
+                    "formal_current_selector_snapshot_predates_registry_activation"
+                    if str(selector_snapshot_identity.get("reason") or "")
+                    == "current_selector_snapshot_predates_registry_activation"
+                    else "formal_current_selector_snapshot_identity_mismatch"
+                )
                 _write_report_artifacts(report=out, request=request)
                 return out
 

@@ -253,6 +253,23 @@ def resolve_current_research_fair25d_evidence(
     runtime_root = Path("runtime_data")
     if not runtime_root.exists():
         return {"status": "missing", "reason": "research_fair25d_runtime_missing"}
+    try:
+        from zservices.trading.stock_selector_config_registry import (
+            resolve_current_stock_selector_activation,
+        )
+
+        selector_activation = resolve_current_stock_selector_activation()
+    except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS as exc:
+        return {
+            "status": "rejected",
+            "reason": f"current_selector_registry_activation_read_error:{type(exc).__name__}",
+        }
+    if str(selector_activation.get("status") or "") != "ok":
+        return {
+            "status": "rejected",
+            "reason": "current_selector_registry_activation_unavailable",
+            "selector_activation": selector_activation,
+        }
 
     candidate_mtimes: dict[Path, float] = {}
     patterns = (
@@ -314,13 +331,26 @@ def resolve_current_research_fair25d_evidence(
                 validate_stock_selection_snapshot_time_alignment,
             )
 
-            candidate_alignment = validate_stock_selection_snapshot_time_alignment(snapshot_root=Path(str(request.get("snapshot_root") or "")))
+            candidate_alignment = validate_stock_selection_snapshot_time_alignment(
+                snapshot_root=Path(str(request.get("snapshot_root") or "")),
+                current_selector_activation=selector_activation,
+            )
         except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS as exc:
             candidate_alignment = {
                 "status": "rejected",
                 "reason": f"candidate_pool_time_alignment_read_error:{type(exc).__name__}",
             }
         if str(candidate_alignment.get("status") or "") != "ok":
+            if first_rejection is None:
+                first_rejection = {
+                    "status": "rejected",
+                    "reason": str(
+                        candidate_alignment.get("reason")
+                        or "candidate_pool_time_alignment_invalid"
+                    ),
+                    "runtime_path": runtime_path.as_posix(),
+                    "candidate_pool_time_alignment": candidate_alignment,
+                }
             continue
         replay_path = Path(str(runtime_payload.get("report_last_path") or ""))
         replay_payload = _read_json_dict_readonly(replay_path)

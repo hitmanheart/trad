@@ -14,6 +14,7 @@ import pytest
 
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
+    _build_fair25d_baseline_refresh_plan,
     _find_latest_research_current_incumbents_fair25d,
     _rebuild_current_selector_snapshots_for_fair25d,
 )
@@ -36,6 +37,27 @@ def _require_strings(value: object) -> list[str]:
 
 def _scheduler() -> DataUpdateSchedulerTrainingMixin:
     return DataUpdateSchedulerTrainingMixin()
+
+
+def _selector_activation(*, boundary: str = "2026-05-01") -> dict[str, object]:
+    return {
+        "status": "ok",
+        "version_id": "selector-current",
+        "registry_updated_at": f"{boundary}T17:00:00",
+        "plan_dates_must_be_strictly_after": boundary,
+        "model_path_by_trader": {},
+    }
+
+
+def _patch_selector_activation(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    boundary: str = "2026-05-01",
+) -> None:
+    monkeypatch.setattr(
+        "zservices.trading.stock_selector_config_registry.resolve_current_stock_selector_activation",
+        lambda: _selector_activation(boundary=boundary),
+    )
 
 
 def _required_research_results(
@@ -535,12 +557,41 @@ def test_purge_superseded_research_fair25d_artifacts_fails_closed_when_keeper_mi
     assert old_runtime.exists()
 
 
+def test_fair25d_baseline_refresh_waits_for_prospective_current_selector_window(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _patch_selector_activation(monkeypatch, boundary="2026-07-20")
+
+    class _Calendar:
+        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
+            del start_date, end_date
+            return [f"2026-07-{day:02d}" for day in range(1, 31)]
+
+    monkeypatch.setattr("zservices.trading.calendar_service.get_calendar_service", lambda: _Calendar())
+    task = DataUpdateTask(
+        task_id="fair25d-prospective-window",
+        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
+        priority=TaskPriority.NORMAL,
+        metadata={"as_of_date": "2026-07-30"},
+    )
+
+    plan = _build_fair25d_baseline_refresh_plan(task=task)
+
+    assert plan["should_generate"] is False
+    assert plan["reason"] == "current_selector_prospective_window_insufficient"
+    assert plan["prospective_trading_days_count"] == 10
+    assert plan["required_generation_days"] == 26
+
+
 def test_fair25d_baseline_refresh_stops_before_account_or_replay_when_selector_snapshots_fail(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A stale selector snapshot must never produce replacement evidence."""
     monkeypatch.chdir(tmp_path)
+    _patch_selector_activation(monkeypatch)
 
     class _Calendar:
         def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
@@ -627,6 +678,7 @@ def test_current_selector_snapshot_rebuild_requires_freshly_written_coverage(
         selected_days=["2026-07-10", "2026-07-13", "2026-07-14"],
         runtime_channel="research_current_incumbents_fair25d_test",
         trace_id="trace-idempotent-skip",
+        current_selector_activation=_selector_activation(),
     )
 
     assert captured["overwrite"] is True
@@ -642,6 +694,7 @@ def test_fair25d_baseline_refresh_busy_does_not_publish_current_raw_baseline(
 ) -> None:
     """A replay lock is not evidence and must not publish a RAW baseline."""
     monkeypatch.chdir(tmp_path)
+    _patch_selector_activation(monkeypatch)
 
     class _Calendar:
         def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
@@ -697,6 +750,7 @@ def test_fair25d_baseline_refresh_timeout_does_not_add_downstream_refresh(
 ) -> None:
     """The RAW baseline task has no downstream weight refresh to trigger."""
     monkeypatch.chdir(tmp_path)
+    _patch_selector_activation(monkeypatch)
 
     class _Calendar:
         def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:

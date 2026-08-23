@@ -15,7 +15,7 @@ import pickle
 import time
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import date, datetime
 from functools import cache
 from pathlib import Path
 
@@ -74,6 +74,8 @@ def _selector_registry_write_lock(*, base_dir: str | Path, env_tag: str) -> Iter
         yield lock
     finally:
         lock.release()
+
+
 _SELECTOR_EXPLANATION_METADATA_KEYS = (
     "feature_scope_details_by_trader",
     "effective_feature_cols_by_trader",
@@ -99,7 +101,7 @@ def _extract_valid_style_fit_shadow_metadata(metadata: Mapping[str, object] | No
     status = str(meta.get("style_fit_shadow_status") or "").strip()
     if not _is_valid_style_fit_shadow_status(status):
         return None
-    return {
+    resolved = {
         "style_fit_source_mode": "supervised",
         "style_fit_shadow_version_id": version_id,
         "style_fit_shadow_label_version": str(meta.get("style_fit_shadow_label_version") or _STYLE_FIT_SHADOW_DEFAULT_LABEL_VERSION).strip(),
@@ -108,6 +110,10 @@ def _extract_valid_style_fit_shadow_metadata(metadata: Mapping[str, object] | No
         "style_fit_shadow_status": status,
         "style_fit_shadow_refreshed_at": str(meta.get("style_fit_shadow_refreshed_at") or meta.get("style_fit_shadow_trained_at") or "").strip(),
     }
+    design_version = str(meta.get("style_fit_shadow_design_version") or "").strip()
+    if design_version:
+        resolved["style_fit_shadow_design_version"] = design_version
+    return resolved
 
 
 def _read_json_dict(path: Path) -> JsonDict:
@@ -217,7 +223,7 @@ def _resolve_style_fit_shadow_metadata(*, manifest: Mapping[str, object], select
     status = str(manifest.get("style_fit_shadow_status") or _STYLE_FIT_SHADOW_DEFAULT_STATUS).strip()
     if not _is_valid_style_fit_shadow_status(status):
         status = _STYLE_FIT_SHADOW_DEFAULT_STATUS
-    return {
+    resolved = {
         "style_fit_source_mode": str(source_mode),
         "style_fit_shadow_version_id": str(version_id).strip(),
         "style_fit_shadow_label_version": str(label_version).strip(),
@@ -226,6 +232,10 @@ def _resolve_style_fit_shadow_metadata(*, manifest: Mapping[str, object], select
         "style_fit_shadow_status": str(status).strip(),
         "style_fit_shadow_refreshed_at": str(refreshed_at),
     }
+    design_version = str(manifest.get("style_fit_shadow_design_version") or "").strip()
+    if design_version:
+        resolved["style_fit_shadow_design_version"] = design_version
+    return resolved
 
 
 def _style_fit_shadow_metadata_complete(metadata: Mapping[str, object]) -> bool:
@@ -364,16 +374,8 @@ def _build_selector_model_matrix_metadata(
             "manifest_as_of_date": str(_as_dict(manifest_as_of_date_by_trader).get(trader_key) or ""),
             "feature_scope_id": scope_id,
             "feature_scope_signature": str(feature_scope_signature_by_trader.get(trader_key) or ""),
-            "feature_set_version": str(
-                _as_dict(feature_set_version_by_trader).get(trader_key)
-                or feature_set_version
-                or ""
-            ),
-            "price_adjustment_semantics": str(
-                _as_dict(price_adjustment_semantics_by_trader).get(trader_key)
-                or price_adjustment_semantics
-                or ""
-            ),
+            "feature_set_version": str(_as_dict(feature_set_version_by_trader).get(trader_key) or feature_set_version or ""),
+            "price_adjustment_semantics": str(_as_dict(price_adjustment_semantics_by_trader).get(trader_key) or price_adjustment_semantics or ""),
             "label_version": label_version,
             "inherits_shared_feature_scope": scope_id == STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
             "override_kinds": list(dict.fromkeys(override_kinds)),
@@ -398,22 +400,14 @@ def _resolve_per_trader_lineage(
     target_traders: set[str],
 ) -> JsonDict:
     parameter_snapshot = _as_dict(manifest.get("training_parameter_snapshot"))
-    candidate_price_input_identity_by_trader = _as_dict(
-        manifest.get("price_input_identity_by_trader")
-    )
+    candidate_price_input_identity_by_trader = _as_dict(manifest.get("price_input_identity_by_trader"))
     candidate_values = {
         "training_profile_id": str(manifest.get("training_profile_id") or ""),
         "train_window_months": parameter_snapshot.get("train_window_months", manifest.get("train_window_months")),
         "manifest_path": str(manifest_path or ""),
         "manifest_as_of_date": str(manifest.get("as_of_date") or ""),
-        "feature_set_version": str(
-            manifest.get("feature_set_version") or STOCK_SELECTION_LGBM_FEATURE_SET_VERSION
-        ),
-        "price_adjustment_semantics": str(
-            manifest.get("price_adjustment_semantics")
-            or parameter_snapshot.get("price_adjustment_semantics")
-            or STOCK_SELECTION_PRICE_ADJUSTMENT_RAW
-        ),
+        "feature_set_version": str(manifest.get("feature_set_version") or STOCK_SELECTION_LGBM_FEATURE_SET_VERSION),
+        "price_adjustment_semantics": str(manifest.get("price_adjustment_semantics") or parameter_snapshot.get("price_adjustment_semantics") or STOCK_SELECTION_PRICE_ADJUSTMENT_RAW),
         "price_input_identity": _as_dict(manifest.get("price_input_identity")),
     }
     fallback_values: JsonDict = {
@@ -473,11 +467,18 @@ def _discover_matching_supervised_shadow_metadata(
             continue
         if str(payload.get("design_version") or "").strip() != STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION:
             continue
+        if str(payload.get("style_fit_shadow_design_version") or "").strip() != (STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION):
+            continue
+        version_id = str(payload.get("style_fit_shadow_version_id") or "").strip()
+        expected_version_prefix = f"supervised_shadow::{STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION}::{selector_key}::"
+        if not version_id.startswith(expected_version_prefix) or not version_id.removeprefix(expected_version_prefix):
+            continue
         trained_at = str(payload.get("timestamp") or payload.get("generated_at") or "").strip()
         artifact_rel = _runtime_relative_path(base_dir=base_dir, path=path)
         return {
             "style_fit_source_mode": "supervised",
-            "style_fit_shadow_version_id": f"supervised_shadow::{selector_key}",
+            "style_fit_shadow_version_id": version_id,
+            "style_fit_shadow_design_version": STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION,
             "style_fit_shadow_label_version": str(payload.get("label_version") or STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION).strip(),
             "style_fit_shadow_artifact_path": str(artifact_rel),
             "style_fit_shadow_trained_at": str(trained_at),
@@ -503,6 +504,7 @@ def _write_style_fit_shadow_metadata_to_manifest(
     for key in (
         "style_fit_source_mode",
         "style_fit_shadow_version_id",
+        "style_fit_shadow_design_version",
         "style_fit_shadow_label_version",
         "style_fit_shadow_artifact_path",
         "style_fit_shadow_trained_at",
@@ -698,6 +700,46 @@ class StockSelectorConfigRegistry:
         current = data.get("current")
         return current if isinstance(current, dict) else None
 
+    def resolve_current_activation(self, *, env_tag: str) -> JsonDict:
+        """Return the first causal plan-date boundary for the current selector matrix."""
+        current = self.get_current(env_tag)
+        if not isinstance(current, dict):
+            return {
+                "status": "blocked",
+                "reason": "current_selector_registry_entry_missing",
+                "facts_only": True,
+            }
+        version_id = str(current.get("version_id") or "").strip()
+        updated_at = str(current.get("updated_at") or "").strip()
+        try:
+            activation_date = date.fromisoformat(updated_at[:10]).isoformat()
+        except ValueError:
+            activation_date = ""
+        config = _as_dict(current.get("config"))
+        model_paths = {
+            str(trader): str(path).strip().replace("\\", "/")
+            for trader, path in _as_dict(config.get("lgbm_ranker_model_paths")).items()
+            if str(trader).strip() and str(path).strip()
+        }
+        if not version_id or not activation_date:
+            return {
+                "status": "blocked",
+                "reason": "current_selector_registry_activation_missing",
+                "version_id": version_id,
+                "registry_updated_at": updated_at,
+                "facts_only": True,
+            }
+        return {
+            "status": "ok",
+            "reason": "current_selector_registry_activation_resolved",
+            "version_id": version_id,
+            "registry_updated_at": updated_at,
+            "plan_dates_must_be_strictly_after": activation_date,
+            "model_path_by_trader": model_paths,
+            "semantics": "registry_activation_date_strictly_before_plan_date_v1",
+            "facts_only": True,
+        }
+
     def get_history(self, env_tag: str) -> list[JsonDict]:
         data = self._load(env_tag)
         history = data.get("history")
@@ -876,11 +918,7 @@ class StockSelectorConfigRegistry:
 
         manifest_feature_set_version = str(manifest.get("feature_set_version") or "").strip()
         training_parameter_snapshot = _as_dict(manifest.get("training_parameter_snapshot"))
-        manifest_price_semantics = str(
-            manifest.get("price_adjustment_semantics")
-            or training_parameter_snapshot.get("price_adjustment_semantics")
-            or "raw_ohlcv_v1"
-        ).strip()
+        manifest_price_semantics = str(manifest.get("price_adjustment_semantics") or training_parameter_snapshot.get("price_adjustment_semantics") or "raw_ohlcv_v1").strip()
         is_adjusted_candidate = manifest_feature_set_version == STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION
         if is_adjusted_candidate and manifest_price_semantics != STOCK_SELECTION_PRICE_ADJUSTMENT_EXACT_ADJ_FACTOR:
             raise ValueError("adjusted_price_manifest_missing_price_adjustment_semantics")
@@ -926,9 +964,7 @@ class StockSelectorConfigRegistry:
                 if not isinstance(artifact_payload, dict):
                     raise ValueError(f"adjusted_price_manifest_model_artifact_invalid:{trader_type}")
                 artifact_semantics = str(
-                    artifact_payload.get("price_adjustment_semantics")
-                    or _as_dict(artifact_payload.get("training_parameter_snapshot")).get("price_adjustment_semantics")
-                    or ""
+                    artifact_payload.get("price_adjustment_semantics") or _as_dict(artifact_payload.get("training_parameter_snapshot")).get("price_adjustment_semantics") or ""
                 ).strip()
                 if artifact_semantics != STOCK_SELECTION_PRICE_ADJUSTMENT_EXACT_ADJ_FACTOR:
                     raise ValueError(f"adjusted_price_manifest_model_artifact_semantics_mismatch:{trader_type}")
@@ -970,9 +1006,7 @@ class StockSelectorConfigRegistry:
                 current_market_env_id = str(current_market_env_ids.get(trader_key) or "").strip()
                 if current_market_env_id:
                     market_env_model_version_ids[trader_key] = current_market_env_id
-                current_price_identity = _as_dict(
-                    _as_dict(current_metadata.get("price_input_identity_by_trader")).get(trader_key)
-                )
+                current_price_identity = _as_dict(_as_dict(current_metadata.get("price_input_identity_by_trader")).get(trader_key))
                 if current_price_identity:
                     price_input_identity_by_trader[trader_key] = current_price_identity
 
@@ -1034,39 +1068,17 @@ class StockSelectorConfigRegistry:
             manifest_path=manifest_path,
             target_traders=target_traders,
         )
-        feature_set_version_by_trader = _as_dict(
-            per_trader_lineage.get("feature_set_version_by_trader")
-        )
-        price_adjustment_semantics_by_trader = _as_dict(
-            per_trader_lineage.get("price_adjustment_semantics_by_trader")
-        )
-        effective_price_input_identity_by_trader = _as_dict(
-            per_trader_lineage.get("price_input_identity_by_trader")
-        )
-        effective_feature_set_version = str(
-            _uniform_per_trader_lineage_value(feature_set_version_by_trader)
-        )
-        effective_price_adjustment_semantics = str(
-            _uniform_per_trader_lineage_value(price_adjustment_semantics_by_trader)
-        )
-        uniform_price_input_identity = _uniform_per_trader_lineage_value(
-            effective_price_input_identity_by_trader
-        )
-        effective_price_input_identity = (
-            dict(uniform_price_input_identity)
-            if isinstance(uniform_price_input_identity, dict)
-            else {"status": _MIXED_BY_TRADER}
-        )
+        feature_set_version_by_trader = _as_dict(per_trader_lineage.get("feature_set_version_by_trader"))
+        price_adjustment_semantics_by_trader = _as_dict(per_trader_lineage.get("price_adjustment_semantics_by_trader"))
+        effective_price_input_identity_by_trader = _as_dict(per_trader_lineage.get("price_input_identity_by_trader"))
+        effective_feature_set_version = str(_uniform_per_trader_lineage_value(feature_set_version_by_trader))
+        effective_price_adjustment_semantics = str(_uniform_per_trader_lineage_value(price_adjustment_semantics_by_trader))
+        uniform_price_input_identity = _uniform_per_trader_lineage_value(effective_price_input_identity_by_trader)
+        effective_price_input_identity = dict(uniform_price_input_identity) if isinstance(uniform_price_input_identity, dict) else {"status": _MIXED_BY_TRADER}
         config["lgbm_ranker_feature_set_version"] = effective_feature_set_version
-        config["lgbm_ranker_feature_set_version_by_trader"] = dict(
-            feature_set_version_by_trader
-        )
-        config["lgbm_ranker_price_adjustment_semantics"] = (
-            effective_price_adjustment_semantics
-        )
-        config["lgbm_ranker_price_adjustment_semantics_by_trader"] = dict(
-            price_adjustment_semantics_by_trader
-        )
+        config["lgbm_ranker_feature_set_version_by_trader"] = dict(feature_set_version_by_trader)
+        config["lgbm_ranker_price_adjustment_semantics"] = effective_price_adjustment_semantics
+        config["lgbm_ranker_price_adjustment_semantics_by_trader"] = dict(price_adjustment_semantics_by_trader)
         selector_matrix_metadata = _build_selector_model_matrix_metadata(
             model_paths_by_trader=adopted_paths,
             feature_scope_by_trader=feature_scope_by_trader,
@@ -1105,9 +1117,7 @@ class StockSelectorConfigRegistry:
             "feature_set_version": effective_feature_set_version,
             "feature_set_version_by_trader": dict(feature_set_version_by_trader),
             "price_adjustment_semantics": effective_price_adjustment_semantics,
-            "price_adjustment_semantics_by_trader": dict(
-                price_adjustment_semantics_by_trader
-            ),
+            "price_adjustment_semantics_by_trader": dict(price_adjustment_semantics_by_trader),
             "price_input_identity": effective_price_input_identity,
             "price_input_identity_by_trader": dict(effective_price_input_identity_by_trader),
             "price_adjustment_coverage_by_trader": _as_dict(manifest.get("price_adjustment_coverage_by_trader")),
@@ -1184,8 +1194,16 @@ def load_effective_stock_selector_config(base_config: Mapping[str, object], *, e
     return cfg, (str(version_id) if version_id else None)
 
 
+def resolve_current_stock_selector_activation(*, env_tag: str = "global") -> JsonDict:
+    """Resolve the causal availability boundary without mutating the registry."""
+    return get_stock_selector_config_registry(bootstrap=False).resolve_current_activation(
+        env_tag=str(env_tag or "global")
+    )
+
+
 __all__ = [
     "StockSelectorConfigRegistry",
     "get_stock_selector_config_registry",
     "load_effective_stock_selector_config",
+    "resolve_current_stock_selector_activation",
 ]

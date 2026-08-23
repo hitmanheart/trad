@@ -83,9 +83,10 @@ def _valid_weekly_prequential_evidence(
         "explorer": 61,
     }
     return {
-        "schema_version": "stock_selector_prequential_oos_v4_trader_horizon_topk20",
+        "schema_version": ("stock_selector_prequential_oos_v5_train_only_weight_anchor_trader_horizon_topk20"),
         "scope": "selector_raw_posterior_only",
         "comparison_mode": comparison_mode,
+        "sample_weight_anchor_policy": "train_split_latest_group_v1",
         "maturity_partitioning": "per_trader_v1",
         "status": status,
         "fold_count": 4,
@@ -97,14 +98,39 @@ def _valid_weekly_prequential_evidence(
             "explorer": 20,
         },
         "label_lookahead_trading_days_by_trader": lookahead_by_trader,
+        "promotion_eligible_traders": list(lookahead_by_trader),
         "evidence_by_lookahead": {
             str(lookahead): {
                 "trader_types": [trader],
                 "label_lookahead_trading_days": lookahead,
                 "evidence": {
+                    "schema_version": "stock_selector_prequential_oos_v5_train_only_weight_anchor_trader_horizon_topk20",
+                    "scope": "selector_raw_posterior_only",
+                    "comparison_mode": comparison_mode,
+                    "status": status,
+                    "promotion_topk": 20,
                     "label_lookahead_trading_days": lookahead,
+                    "sample_weight_anchor_policy": "train_split_latest_group_v1",
+                    "candidate_recipe": _formal_recipe(),
+                    "incumbent_recipe": _formal_recipe(),
                     "fold_count": 4,
-                    "folds": [{"embargo_trading_days": lookahead} for _ in range(4)],
+                    "folds": [
+                        {
+                            "fold_number": fold_number,
+                            "embargo_trading_days": lookahead,
+                            "comparable": True,
+                        }
+                        for fold_number in range(1, 5)
+                    ],
+                    "summary_by_trader": {
+                        trader: {
+                            "status": "ready",
+                            "fold_count": 4,
+                            "latest_fold": {"fold_number": 4},
+                            "fold_deltas": [{"fold_number": fold_number} for fold_number in range(1, 5)],
+                        }
+                    },
+                    "promotion_eligible_traders": [trader],
                 },
             }
             for trader, lookahead in lookahead_by_trader.items()
@@ -115,9 +141,26 @@ def _valid_weekly_prequential_evidence(
     }
 
 
+@pytest.fixture
+def allow_price_contract_transition(monkeypatch: pytest.MonkeyPatch) -> None:
+    import zservices.trading.stock_selector_auto_promotion_service as auto_promotion_service
+
+    monkeypatch.setattr(
+        auto_promotion_service,
+        "validate_price_contract_transition",
+        lambda *args, **kwargs: {"ready": True, "reason": "test_price_contract_ready"},
+    )
+    monkeypatch.setattr(
+        auto_promotion_service,
+        "_manifest_price_contract_gate",
+        lambda *args, **kwargs: {"ready": True, "reason": "test_manifest_price_contract_ready"},
+    )
+
+
 def test_auto_promote_manifest_updates_registry_and_cleanup(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    allow_price_contract_transition: None,
 ) -> None:
     monkeypatch.chdir(tmp_path)
 
@@ -160,27 +203,29 @@ def test_auto_promote_manifest_updates_registry_and_cleanup(
         },
     )
 
-    manifest = _bind_recipe_identity({
-        "as_of_date": "2026-03-27",
-        "job_id": "job_new",
-        "design_version": "stock_selection_lgbm_fix_lgbm_2_v1",
-        "feature_set_version": "stock_selection_features_v5",
-        "label_family_version": "label_v7",
-        "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
-        "universe_policy": {"policy_id": "all_tradable_v1", "thresholds": {}},
-        "style_fit_source_mode": "supervised",
-        "style_fit_shadow_version_id": "supervised_shadow::lgbm_ranker__2026-03-27__job_new",
-        "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
-        "style_fit_shadow_artifact_path": "runtime_data/tmp/style_fit_shadow_report_last.json",
-        "style_fit_shadow_trained_at": "2026-03-27T10:00:00+08:00",
-        "style_fit_shadow_status": "supervised_shadow_trained",
-        "models": [
-            {"trader_type": "stable", "success": True, "model_path": "/app/models/stock_selection_lgbm_ranker/stable__new.pkl"},
-            {"trader_type": "trend", "success": True, "model_path": "/app/models/stock_selection_lgbm_ranker/trend__new.pkl"},
-            {"trader_type": "opportunistic", "success": True, "model_path": "/app/models/stock_selection_lgbm_ranker/opportunistic__new.pkl"},
-            {"trader_type": "explorer", "success": True, "model_path": "/app/models/stock_selection_lgbm_ranker/explorer__new.pkl"},
-        ],
-    })
+    manifest = _bind_recipe_identity(
+        {
+            "as_of_date": "2026-03-27",
+            "job_id": "job_new",
+            "design_version": "stock_selection_lgbm_fix_lgbm_2_v1",
+            "feature_set_version": "stock_selection_features_v5",
+            "label_family_version": "label_v7",
+            "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
+            "universe_policy": {"policy_id": "all_tradable_v1", "thresholds": {}},
+            "style_fit_source_mode": "supervised",
+            "style_fit_shadow_version_id": "supervised_shadow::lgbm_ranker__2026-03-27__job_new",
+            "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
+            "style_fit_shadow_artifact_path": "runtime_data/tmp/style_fit_shadow_report_last.json",
+            "style_fit_shadow_trained_at": "2026-03-27T10:00:00+08:00",
+            "style_fit_shadow_status": "supervised_shadow_trained",
+            "models": [
+                {"trader_type": "stable", "success": True, "model_path": "/app/models/stock_selection_lgbm_ranker/stable__new.pkl"},
+                {"trader_type": "trend", "success": True, "model_path": "/app/models/stock_selection_lgbm_ranker/trend__new.pkl"},
+                {"trader_type": "opportunistic", "success": True, "model_path": "/app/models/stock_selection_lgbm_ranker/opportunistic__new.pkl"},
+                {"trader_type": "explorer", "success": True, "model_path": "/app/models/stock_selection_lgbm_ranker/explorer__new.pkl"},
+            ],
+        }
+    )
     for item in _require_object_rows(manifest["models"]):
         (model_subdir / Path(_require_text(item["model_path"])).name).write_text("new", encoding="utf-8")
 
@@ -241,10 +286,7 @@ def test_auto_promotion_blocks_without_prequential_oos_evidence(
     reg = StockSelectorConfigRegistry(base_dir=str(runtime_dir))
     monkeypatch.setattr(auto_promotion_service, "get_stock_selector_config_registry", lambda **kwargs: reg)
     reg.set_current(env_tag="global", version_id="lgbm_ranker__old", config={}, metadata={})
-    models = [
-        {"trader_type": trader, "success": True, "model_path": f"/app/models/{trader}.pkl"}
-        for trader in ("stable", "trend", "opportunistic", "explorer")
-    ]
+    models = [{"trader_type": trader, "success": True, "model_path": f"/app/models/{trader}.pkl"} for trader in ("stable", "trend", "opportunistic", "explorer")]
 
     report = auto_promote_stock_selector_manifest(
         manifest={"as_of_date": "2026-07-16", "job_id": "missing_evidence", "models": models},
@@ -292,9 +334,7 @@ def test_recipe_identity_gate_rejects_oos_candidate_and_manifest_mismatch() -> N
 def test_recipe_delta_prequential_evidence_can_authorize_targeted_promotion() -> None:
     from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
 
-    evidence = _valid_weekly_prequential_evidence(
-        comparison_mode="recipe_delta_paired_v1"
-    )
+    evidence = _valid_weekly_prequential_evidence(comparison_mode="recipe_delta_paired_v1")
     evidence["promotion_eligible_traders"] = ["opportunistic"]
     evidence["promotion_horizon_days_by_trader"] = {"opportunistic": 5}
     evidence["label_lookahead_trading_days_by_trader"] = {"opportunistic": 6}
@@ -402,6 +442,210 @@ def test_auto_promotion_rejects_missing_fold_embargo_evidence() -> None:
     assert gate["reason"] == "embargo_evidence_invalid"
 
 
+def test_auto_promotion_rejects_incomplete_comparable_fold_evidence() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
+
+    evidence = _valid_weekly_prequential_evidence()
+    by_lookahead = evidence["evidence_by_lookahead"]
+    assert isinstance(by_lookahead, dict)
+    stable_node = by_lookahead["13"]
+    assert isinstance(stable_node, dict)
+    stable_evidence = stable_node["evidence"]
+    assert isinstance(stable_evidence, dict)
+    stable_folds = stable_evidence["folds"]
+    assert isinstance(stable_folds, list)
+    assert isinstance(stable_folds[3], dict)
+    stable_folds[3]["comparable"] = False
+
+    gate = _prequential_oos_gate(evidence, target_trader_types={"stable"})
+
+    assert gate["ready"] is False
+    assert gate["embargo_evidence_valid"] is False
+    assert gate["reason"] == "embargo_evidence_invalid"
+
+
+def _price_transition_evidence(*, comparison_mode: str, feature_set_version: str | None) -> dict[str, object]:
+    return {
+        "comparison_mode": comparison_mode,
+        "candidate_recipe": {"feature_set_version_override": feature_set_version},
+    }
+
+
+def _adjusted_current_metadata(*traders: str) -> dict[str, object]:
+    feature_set = "stock_selection_features_v12_adjusted_price_dual_view_candidate"
+    price_semantics = "raw_ohlc_times_same_day_adj_factor_v1"
+    return {
+        "feature_set_version": "mixed_by_trader",
+        "price_adjustment_semantics": "mixed_by_trader",
+        "feature_set_version_by_trader": {trader: feature_set for trader in traders},
+        "price_adjustment_semantics_by_trader": {trader: price_semantics for trader in traders},
+        "price_input_identity_by_trader": {
+            trader: {"identity_scope": "stock_selection_price_input_v1", "sha256": f"{trader}-digest"}
+            for trader in traders
+        },
+    }
+
+
+def test_price_transition_rejects_raw_weekly_candidate() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import validate_price_contract_transition
+
+    gate = validate_price_contract_transition(
+        _price_transition_evidence(
+            comparison_mode="weekly_refresh_vs_prior_week_hold_v1",
+            feature_set_version=None,
+        ),
+        current_metadata={},
+        target_trader_types={"stable"},
+    )
+
+    assert gate["ready"] is False
+    assert gate["reason"] == "adjusted_price_candidate_required"
+
+
+def test_price_transition_allows_adjusted_recipe_delta_from_raw_current() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import validate_price_contract_transition
+
+    gate = validate_price_contract_transition(
+        _price_transition_evidence(
+            comparison_mode="recipe_delta_paired_v1",
+            feature_set_version="stock_selection_features_v12_adjusted_price_dual_view_candidate",
+        ),
+        current_metadata={
+            "feature_set_version": "stock_selection_features_v11_1_energy_profile_trader_specific",
+            "price_adjustment_semantics": "raw_ohlcv_v1",
+        },
+        target_trader_types={"stable"},
+    )
+
+    assert gate["ready"] is True
+    assert gate["reason"] == "adjusted_price_recipe_delta_ready"
+
+
+def test_price_transition_rejects_adjusted_weekly_refresh_against_raw_current() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import validate_price_contract_transition
+
+    gate = validate_price_contract_transition(
+        _price_transition_evidence(
+            comparison_mode="weekly_refresh_vs_prior_week_hold_v1",
+            feature_set_version="stock_selection_features_v12_adjusted_price_dual_view_candidate",
+        ),
+        current_metadata={
+            "feature_set_version": "stock_selection_features_v11_1_energy_profile_trader_specific",
+            "price_adjustment_semantics": "raw_ohlcv_v1",
+        },
+        target_trader_types={"stable"},
+    )
+
+    assert gate["ready"] is False
+    assert gate["reason"] == "weekly_refresh_requires_adjusted_current"
+    assert gate["invalid_traders"] == ["stable"]
+
+
+def test_price_transition_checks_mixed_current_per_trader() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import validate_price_contract_transition
+
+    evidence = _price_transition_evidence(
+        comparison_mode="weekly_refresh_vs_prior_week_hold_v1",
+        feature_set_version="stock_selection_features_v12_adjusted_price_dual_view_candidate",
+    )
+    current_metadata = {
+        **_adjusted_current_metadata("stable"),
+        "feature_set_version_by_trader": {
+            "stable": "stock_selection_features_v12_adjusted_price_dual_view_candidate",
+            "trend": "stock_selection_features_v11_1_energy_profile_trader_specific",
+        },
+        "price_adjustment_semantics_by_trader": {
+            "stable": "raw_ohlc_times_same_day_adj_factor_v1",
+            "trend": "raw_ohlcv_v1",
+        },
+    }
+
+    stable_gate = validate_price_contract_transition(
+        evidence,
+        current_metadata=current_metadata,
+        target_trader_types={"stable"},
+    )
+    mixed_gate = validate_price_contract_transition(
+        evidence,
+        current_metadata=current_metadata,
+        target_trader_types={"stable", "trend"},
+    )
+
+    assert stable_gate["ready"] is True
+    assert mixed_gate["ready"] is False
+    assert mixed_gate["invalid_traders"] == ["trend"]
+
+
+def test_manifest_price_contract_rejects_raw_artifact_for_adjusted_evidence() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _manifest_price_contract_gate
+
+    transition_gate = {
+        "candidate_feature_set_version": "stock_selection_features_v12_adjusted_price_dual_view_candidate",
+        "candidate_price_adjustment_semantics": "raw_ohlc_times_same_day_adj_factor_v1",
+    }
+    raw_gate = _manifest_price_contract_gate(
+        manifest={
+            "feature_set_version": "stock_selection_features_v11_1_energy_profile_trader_specific",
+            "price_adjustment_semantics": "raw_ohlcv_v1",
+            "models": [{"trader_type": "stable", "success": True}],
+        },
+        transition_gate=transition_gate,
+        target_trader_types={"stable"},
+    )
+    adjusted_gate = _manifest_price_contract_gate(
+        manifest={
+            "feature_set_version": "stock_selection_features_v12_adjusted_price_dual_view_candidate",
+            "price_adjustment_semantics": "raw_ohlc_times_same_day_adj_factor_v1",
+            "price_input_identity": {"identity_scope": "stock_selection_price_input_v1"},
+            "models": [
+                {
+                    "trader_type": "stable",
+                    "success": True,
+                    "feature_set_version": "stock_selection_features_v12_adjusted_price_dual_view_candidate",
+                    "price_adjustment_semantics": "raw_ohlc_times_same_day_adj_factor_v1",
+                    "price_input_identity": {"identity_scope": "stock_selection_price_input_v1"},
+                }
+            ],
+        },
+        transition_gate=transition_gate,
+        target_trader_types={"stable"},
+    )
+
+    assert raw_gate["ready"] is False
+    assert raw_gate["reason"] == "adjusted_price_manifest_contract_mismatch"
+    assert adjusted_gate["ready"] is True
+
+
+@pytest.mark.parametrize(
+    ("field_name", "invalid_value"),
+    [
+        ("schema_version", "stock_selector_prequential_oos_v4_trader_horizon_topk20"),
+        ("status", "failed"),
+        ("promotion_topk", 10),
+        ("comparison_mode", "unknown_mode"),
+    ],
+)
+def test_auto_promotion_rejects_invalid_scoped_contract(
+    field_name: str,
+    invalid_value: object,
+) -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
+
+    evidence = _valid_weekly_prequential_evidence()
+    by_lookahead = evidence["evidence_by_lookahead"]
+    assert isinstance(by_lookahead, dict)
+    stable_node = by_lookahead["13"]
+    assert isinstance(stable_node, dict)
+    scoped_evidence = stable_node["evidence"]
+    assert isinstance(scoped_evidence, dict)
+    scoped_evidence[field_name] = invalid_value
+
+    gate = _prequential_oos_gate(evidence, target_trader_types={"stable"})
+
+    assert gate["ready"] is False
+    assert gate["reason"] == "embargo_evidence_invalid"
+
+
 def test_auto_promotion_rejects_self_consistent_but_wrong_opportunistic_lookahead() -> None:
     from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
 
@@ -464,8 +708,7 @@ def test_current_metadata_reads_missing_semantics_from_its_manifest(tmp_path: Pa
 
     manifest_path = tmp_path / "current_manifest.json"
     manifest_path.write_text(
-        '{"training_parameter_snapshot":{"split_protocol":"exact_date_ranges_by_trader_v1",'
-        '"deployment_split_role":"post_oos_latest_mature_refit"}}',
+        '{"training_parameter_snapshot":{"split_protocol":"exact_date_ranges_by_trader_v1","deployment_split_role":"post_oos_latest_mature_refit"}}',
         encoding="utf-8",
     )
 
@@ -475,7 +718,11 @@ def test_current_metadata_reads_missing_semantics_from_its_manifest(tmp_path: Pa
     assert enriched["deployment_split_role"] == "post_oos_latest_mature_refit"
 
 
-def test_auto_promotion_allows_only_prequential_eligible_traders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_auto_promotion_allows_only_prequential_eligible_traders(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    allow_price_contract_transition: None,
+) -> None:
     monkeypatch.chdir(tmp_path)
     import zservices.trading.stock_selector_auto_promotion_service as auto_promotion_service
     from zservices.trading.stock_selector_auto_promotion_service import auto_promote_stock_selector_manifest
@@ -504,16 +751,15 @@ def test_auto_promotion_allows_only_prequential_eligible_traders(tmp_path: Path,
             "manifest_as_of_date": "2026-04-13",
         },
     )
-    manifest = _bind_recipe_identity({
-        "as_of_date": "2026-07-16",
-        "job_id": "partial_oos",
-        "training_profile_id": "profile_6m",
-        "train_window_months": 6,
-        "models": [
-            {"success": True, "trader_type": trader, "model_path": f"/models/{trader}_new.pkl"}
-            for trader in ("stable", "trend", "opportunistic", "explorer")
-        ],
-    })
+    manifest = _bind_recipe_identity(
+        {
+            "as_of_date": "2026-07-16",
+            "job_id": "partial_oos",
+            "training_profile_id": "profile_6m",
+            "train_window_months": 6,
+            "models": [{"success": True, "trader_type": trader, "model_path": f"/models/{trader}_new.pkl"} for trader in ("stable", "trend", "opportunistic", "explorer")],
+        }
+    )
     report = auto_promote_stock_selector_manifest(
         manifest=manifest,
         manifest_path="runtime_data/new.json",
@@ -540,6 +786,7 @@ def test_auto_promotion_allows_only_prequential_eligible_traders(tmp_path: Path,
 def test_auto_promotion_blocks_mixed_universe_and_feature_change(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    allow_price_contract_transition: None,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     import zservices.trading.stock_selector_auto_promotion_service as auto_promotion_service
@@ -561,20 +808,19 @@ def test_auto_promotion_blocks_mixed_universe_and_feature_change(
             "universe_policy": {"policy_id": "all_tradable_v1", "thresholds": {}},
         },
     )
-    models = [
-        {"trader_type": trader, "success": True, "model_path": f"/app/models/{trader}.pkl"}
-        for trader in feature_cols
-    ]
+    models = [{"trader_type": trader, "success": True, "model_path": f"/app/models/{trader}.pkl"} for trader in feature_cols]
 
     report = auto_promote_stock_selector_manifest(
-        manifest=_bind_recipe_identity({
-            "as_of_date": "2026-07-16",
-            "job_id": "mixed_change",
-            "feature_set_version": "stock_selection_features_v12_candidate",
-            "effective_feature_cols_by_trader": feature_cols,
-            "universe_policy": {"policy_id": "historical_stock_pool_v1", "thresholds": {}},
-            "models": models,
-        }),
+        manifest=_bind_recipe_identity(
+            {
+                "as_of_date": "2026-07-16",
+                "job_id": "mixed_change",
+                "feature_set_version": "stock_selection_features_v12_candidate",
+                "effective_feature_cols_by_trader": feature_cols,
+                "universe_policy": {"policy_id": "historical_stock_pool_v1", "thresholds": {}},
+                "models": models,
+            }
+        ),
         manifest_path="runtime_data/stock_selection_lgbm_ranker/mixed_change.json",
         runtime_dir=runtime_dir,
         model_dir=model_dir,
@@ -618,6 +864,7 @@ def test_universe_policy_gate_requires_explicit_isolated_evidence() -> None:
 def test_auto_promotion_allows_isolated_universe_policy_change(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    allow_price_contract_transition: None,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     import zservices.trading.stock_selector_auto_promotion_service as auto_promotion_service
@@ -639,20 +886,19 @@ def test_auto_promotion_allows_isolated_universe_policy_change(
             "universe_policy": {"policy_id": "all_tradable_v1", "thresholds": {}},
         },
     )
-    models = [
-        {"trader_type": trader, "success": True, "model_path": f"/app/models/{trader}.pkl"}
-        for trader in feature_cols
-    ]
+    models = [{"trader_type": trader, "success": True, "model_path": f"/app/models/{trader}.pkl"} for trader in feature_cols]
 
     report = auto_promote_stock_selector_manifest(
-        manifest=_bind_recipe_identity({
-            "as_of_date": "2026-07-16",
-            "job_id": "universe_only",
-            "feature_set_version": "stock_selection_features_v11",
-            "effective_feature_cols_by_trader": feature_cols,
-            "universe_policy": {"policy_id": "historical_stock_pool_v1", "thresholds": {"min_price": 5}},
-            "models": models,
-        }),
+        manifest=_bind_recipe_identity(
+            {
+                "as_of_date": "2026-07-16",
+                "job_id": "universe_only",
+                "feature_set_version": "stock_selection_features_v11",
+                "effective_feature_cols_by_trader": feature_cols,
+                "universe_policy": {"policy_id": "historical_stock_pool_v1", "thresholds": {"min_price": 5}},
+                "models": models,
+            }
+        ),
         manifest_path="runtime_data/stock_selection_lgbm_ranker/universe_only.json",
         runtime_dir=runtime_dir,
         model_dir=model_dir,
@@ -745,9 +991,7 @@ def test_auto_promotion_report_history_is_bounded(tmp_path: Path, monkeypatch: p
     history_dir = tmp_path / OUT_HISTORY_DIR
     history_dir.mkdir(parents=True, exist_ok=True)
     for index in range(MAX_HISTORY_REPORTS + 1):
-        (history_dir / f"old_{index:03d}_stock_selector_auto_promotion.json").write_text(
-            "{}", encoding="utf-8"
-        )
+        (history_dir / f"old_{index:03d}_stock_selector_auto_promotion.json").write_text("{}", encoding="utf-8")
 
     retention = _require_object(_prune_history_reports(event_id="selector_weekly_auto_adopt__test"))
 

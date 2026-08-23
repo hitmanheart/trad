@@ -1122,6 +1122,16 @@ def test_stock_selector_snapshot_wires_per_trader_model_paths_into_plan_alignmen
                 "metadata": {"manifest_path": manifest_path.as_posix()},
             }
 
+        def resolve_current_activation(self, *, env_tag: str) -> dict[str, object]:
+            assert env_tag == "global"
+            return {
+                "status": "ok",
+                "version_id": "aggregate-current",
+                "registry_updated_at": "2026-01-04T17:00:00",
+                "plan_dates_must_be_strictly_after": "2026-01-04",
+                "model_path_by_trader": {"trend": model_path.as_posix()},
+            }
+
     monkeypatch.setattr(
         svc,
         "get_stock_selector_config_registry",
@@ -1273,6 +1283,37 @@ def test_formal_current_selector_snapshot_root_validation_accepts_current_models
     assert result["status"] == "ok"
     assert result["checked_snapshot_count"] == 1
     assert result["issue_count"] == 0
+
+
+def test_formal_current_selector_snapshot_root_validation_rejects_pre_activation_days(
+    tmp_path: Path,
+) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    day = "2026-08-09"
+    snapshot_root = tmp_path / "selector_snapshots"
+    snapshot_root.mkdir()
+
+    result = svc._validate_current_selector_snapshot_root(
+        snapshot_root=snapshot_root,
+        trading_days=[day],
+        trader_types=["stable"],
+        current_incumbents_snapshot={
+            "stock_selector": {
+                "version_id": "selector-current",
+                "model_path_by_trader": {"stable": "/app/models/stable.pkl"},
+                "registry_activation": {
+                    "status": "ok",
+                    "registry_updated_at": "2026-08-09T17:00:31",
+                    "plan_dates_must_be_strictly_after": "2026-08-09",
+                },
+            }
+        },
+    )
+
+    assert result["status"] == "mismatch"
+    assert result["reason"] == "current_selector_snapshot_predates_registry_activation"
+    assert result["issue_samples"][0]["issue"] == "selector_snapshot_predates_registry_activation"
 
 
 def test_effective_25d_evidence_blocks_fair25d_replace_when_any_trader_is_insufficient() -> None:

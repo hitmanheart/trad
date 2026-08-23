@@ -1,0 +1,91 @@
+{
+  "session_id": "20260822-0512-selector-window-stability",
+  "architecture_version": "v3-named-roster",
+  "config": {
+    "arm": "cross-lab",
+    "proposers": [
+      {
+        "name": "codex",
+        "harness": "codex",
+        "model": "gpt-5.5"
+      },
+      {
+        "name": "deepseek",
+        "harness": "opencode",
+        "model": "deepseek/deepseek-v4-pro"
+      }
+    ],
+    "refiners": [
+      {
+        "name": "claude5",
+        "harness": "claude",
+        "model": "claude-sonnet-5"
+      }
+    ],
+    "codex_effort": "high",
+    "timeout_seconds": {
+      "codex": 1200,
+      "sonnet": 1200,
+      "master_override": null
+    },
+    "repo_path": "G:\\gp\\trad"
+  },
+  "layer2_mode": "broadcast",
+  "started_at": 1787347346.9245663,
+  "finished_at": 1787347883.7473993,
+  "duration_seconds": 536.8228330612183,
+  "layer1": [
+    {
+      "agent_id": "deepseek",
+      "layer": 1,
+      "role": "proposer",
+      "reviewing": null,
+      "success": true,
+      "schema_valid": true,
+      "duration_seconds": 451.66161589999683,
+      "error": null,
+      "log_path": "layer1\\deepseek-proposer.log",
+      "json_path": "layer1\\deepseek-proposer.json",
+      "transient_empty": false
+    },
+    {
+      "agent_id": "codex",
+      "layer": 1,
+      "role": "proposer",
+      "reviewing": null,
+      "success": true,
+      "schema_valid": true,
+      "duration_seconds": 600.5066178999841,
+      "error": null,
+      "log_path": "layer1\\codex-proposer.log",
+      "json_path": "layer1\\codex-proposer.json",
+      "transient_empty": false
+    }
+  ],
+  "layer2": [
+    {
+      "agent_id": "claude5",
+      "layer": 2,
+      "role": "refiner-broadcast",
+      "reviewing": [
+        "deepseek",
+        "codex"
+      ],
+      "success": true,
+      "schema_valid": true,
+      "duration_seconds": 536.8130340999924,
+      "error": null,
+      "log_path": "layer2\\claude5-refiner-broadcast.log",
+      "json_path": "layer2\\claude5-refiner-broadcast.json",
+      "transient_empty": false
+    }
+  ],
+  "summary": {
+    "layer1_successes": 2,
+    "layer1_failures": 0,
+    "layer2_successes": 1,
+    "layer2_failures": 0,
+    "transient_empty_proposers": [],
+    "transient_empty_refiners": []
+  }
+}

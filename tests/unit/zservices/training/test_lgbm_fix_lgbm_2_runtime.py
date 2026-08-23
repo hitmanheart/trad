@@ -91,10 +91,13 @@ def test_prequential_metric_uses_trader_business_horizon_not_model_fallback() ->
     assert explorer["model_horizon_days"] == 5
     assert explorer["horizon_days"] == 20
     assert explorer["future_return_mean"] == pytest.approx(0.06)
-    assert _prequential_missing_test_metric_reasons(
-        result,
-        trader_types=("explorer",),
-    ) == {}
+    assert (
+        _prequential_missing_test_metric_reasons(
+            result,
+            trader_types=("explorer",),
+        )
+        == {}
+    )
 
 
 def test_future_return_diagnostics_keeps_breadth_separate_from_promotion_top20() -> None:
@@ -354,14 +357,20 @@ def test_exact_prequential_split_does_not_repeat_fold_embargo_in_dataset() -> No
         "test": {"start": "2026-08-10", "end": "2026-08-14"},
     }
 
-    assert _resolve_dataset_embargo_trading_days(
-        embargo_days=13,
-        exact_split_date_ranges=exact_ranges,
-    ) == 0
-    assert _resolve_dataset_embargo_trading_days(
-        embargo_days=13,
-        exact_split_date_ranges={},
-    ) == 13
+    assert (
+        _resolve_dataset_embargo_trading_days(
+            embargo_days=13,
+            exact_split_date_ranges=exact_ranges,
+        )
+        == 0
+    )
+    assert (
+        _resolve_dataset_embargo_trading_days(
+            embargo_days=13,
+            exact_split_date_ranges={},
+        )
+        == 13
+    )
 
 
 def test_post_oos_deployment_split_uses_only_latest_mature_contiguous_window() -> None:
@@ -407,13 +416,40 @@ def test_prequential_weekly_fold_plan_uses_last_actual_trading_day() -> None:
     from zservices.training.lgbm_training_runtime import _build_prequential_weekly_fold_plan
 
     trading_days = [
-        "2026-05-25", "2026-05-26", "2026-05-27", "2026-05-28", "2026-05-29",
-        "2026-06-01", "2026-06-02", "2026-06-03", "2026-06-04", "2026-06-05",
-        "2026-06-08", "2026-06-09", "2026-06-10", "2026-06-11", "2026-06-12",
-        "2026-06-15", "2026-06-16", "2026-06-17", "2026-06-18",
-        "2026-06-22", "2026-06-23", "2026-06-24", "2026-06-25", "2026-06-26",
-        "2026-06-29", "2026-06-30", "2026-07-01", "2026-07-02", "2026-07-03",
-        "2026-07-06", "2026-07-07", "2026-07-08", "2026-07-09", "2026-07-10",
+        "2026-05-25",
+        "2026-05-26",
+        "2026-05-27",
+        "2026-05-28",
+        "2026-05-29",
+        "2026-06-01",
+        "2026-06-02",
+        "2026-06-03",
+        "2026-06-04",
+        "2026-06-05",
+        "2026-06-08",
+        "2026-06-09",
+        "2026-06-10",
+        "2026-06-11",
+        "2026-06-12",
+        "2026-06-15",
+        "2026-06-16",
+        "2026-06-17",
+        "2026-06-18",
+        "2026-06-22",
+        "2026-06-23",
+        "2026-06-24",
+        "2026-06-25",
+        "2026-06-26",
+        "2026-06-29",
+        "2026-06-30",
+        "2026-07-01",
+        "2026-07-02",
+        "2026-07-03",
+        "2026-07-06",
+        "2026-07-07",
+        "2026-07-08",
+        "2026-07-09",
+        "2026-07-10",
     ]
 
     folds = _build_prequential_weekly_fold_plan(
@@ -467,10 +503,13 @@ def test_prequential_weekly_fold_plan_keeps_full_train_window_after_long_label_e
         train = split["train"]
         val = split["val"]
         test = split["test"]
-        assert train["start"] == _shift_calendar_months(
-            date.fromisoformat(train["end"]),
-            -6,
-        ).isoformat()
+        assert (
+            train["start"]
+            == _shift_calendar_months(
+                date.fromisoformat(train["end"]),
+                -6,
+            ).isoformat()
+        )
         assert train["end"] < val["start"] < test["start"]
 
 
@@ -490,12 +529,8 @@ def test_stock_behavior_preflight_uses_exact_test_end_not_label_maturity_end() -
         as_of_date="2026-04-17",
         total_traders=1,
         total_started_at=0.0,
-        feature_scope_tracking={
-            "feature_scope_details_by_trader": {"explorer": {"feature_cols": ["behavior_feature"]}}
-        },
-        trader_runtime_specs={
-            "explorer": {"cfg": SimpleNamespace(start_yyyymmdd="20250324", end_yyyymmdd="20260722")}
-        },
+        feature_scope_tracking={"feature_scope_details_by_trader": {"explorer": {"feature_cols": ["behavior_feature"]}}},
+        trader_runtime_specs={"explorer": {"cfg": SimpleNamespace(start_yyyymmdd="20250324", end_yyyymmdd="20260722")}},
         stock_behavior_feature_columns=("behavior_feature",),
         ensure_stock_behavior_range_ready=_ensure,
         allow_refresh=False,
@@ -525,9 +560,7 @@ def test_prequential_weekly_oos_evidence_marks_only_non_degraded_traders_promoti
         job_id = str(kwargs["job_id"])
         seen_cache_run_ids[job_id] = str(kwargs["shared_dataset_cache_run_id"])
         seen_stock_behavior_allow_refresh[job_id] = bool(kwargs["stock_behavior_allow_refresh"])
-        seen_seed_overlap_flags[job_id] = bool(
-            kwargs.get("allow_overlapping_exact_split_ranges_for_fact_cache_seed", False)
-        )
+        seen_seed_overlap_flags[job_id] = bool(kwargs.get("allow_overlapping_exact_split_ranges_for_fact_cache_seed", False))
         is_candidate = job_id.endswith("candidate")
         models: list[dict[str, object]] = []
         model_horizons = {"stable": 12, "trend": 10, "opportunistic": 5, "explorer": 5}
@@ -570,9 +603,7 @@ def test_prequential_weekly_oos_evidence_marks_only_non_degraded_traders_promoti
     summary = _require_dict(evidence["summary_by_trader"])
     assert float(_require_dict(summary["opportunistic"])["future_return_delta"]) > 0.0
     assert _require_dict(summary["opportunistic"])["fold_win_count"] == 4
-    assert _require_dict(_require_dict(summary["opportunistic"])["latest_fold"])[
-        "both_not_below_incumbent"
-    ] is True
+    assert _require_dict(_require_dict(summary["opportunistic"])["latest_fold"])["both_not_below_incumbent"] is True
     assert evidence["promotion_eligible_traders"] == ["opportunistic"]
     assert evidence["rejected_traders"] == []
     fold_rows = evidence["folds"]
@@ -593,18 +624,11 @@ def test_prequential_weekly_oos_evidence_marks_only_non_degraded_traders_promoti
     assert seen_cache_run_ids[seed_run_id] == seed_run_id
     assert seen_stock_behavior_allow_refresh[seed_run_id] is False
     assert seen_seed_overlap_flags[seed_run_id] is True
-    assert all(
-        not enabled
-        for job_id, enabled in seen_seed_overlap_flags.items()
-        if job_id != seed_run_id
-    )
+    assert all(not enabled for job_id, enabled in seen_seed_overlap_flags.items() if job_id != seed_run_id)
     seed = _require_dict(evidence["prequential_fact_cache_seed"])
     assert seed["job_id"] == seed_run_id
     assert seed["success"] is True
-    expected_seed_start = min(
-        str(_require_dict(_require_dict(row)["candidate_exact_split_date_ranges"])["train"]["start"])
-        for row in fold_rows
-    )
+    expected_seed_start = min(str(_require_dict(_require_dict(row)["candidate_exact_split_date_ranges"])["train"]["start"]) for row in fold_rows)
     assert seed["shared_dataset_source_start"] == expected_seed_start
     assert Path(str(evidence["evidence_path"])).is_file()
 
@@ -654,6 +678,60 @@ def test_prequential_weekly_oos_evidence_marks_absent_test_metrics(tmp_path) -> 
     assert stable_summary["incumbent_missing_test_metric_reasons"] == ["missing_test_diagnostics"]
     first_fold = _require_dict(evidence["folds"][0])
     assert _require_dict(first_fold["candidate_missing_test_metrics_by_trader"])["stable"] == "missing_test_diagnostics"
+
+
+def test_prequential_weekly_oos_requires_all_four_folds_to_be_comparable(tmp_path) -> None:
+    from zservices.training.lgbm_training_runtime import build_prequential_weekly_oos_evidence
+
+    trading_days: list[str] = []
+    cursor = date(2025, 10, 1)
+    while cursor <= date(2026, 7, 17):
+        if cursor.weekday() < 5:
+            trading_days.append(cursor.isoformat())
+        cursor += timedelta(days=1)
+
+    def _fake_train(**kwargs: object) -> dict[str, object]:
+        job_id = str(kwargs["job_id"])
+        if job_id.endswith("fold_04__candidate"):
+            return {"success": True, "models": []}
+        is_candidate = job_id.endswith("candidate")
+        diagnostics = _promotion_test_diagnostics(
+            horizon_key="12d",
+            future_return=0.02 if is_candidate else 0.01,
+            future_excess=0.01 if is_candidate else 0.0,
+        )
+        return {
+            "success": True,
+            "models": [
+                {
+                    "trader_type": "stable",
+                    "success": True,
+                    "horizon_days": 12,
+                    "future_return_diagnostics": diagnostics,
+                }
+            ],
+        }
+
+    evidence = build_prequential_weekly_oos_evidence(
+        runtime_dir=tmp_path / "runtime",
+        model_dir=tmp_path / "models",
+        evidence_id="preq_incomplete_fold",
+        trading_days=trading_days,
+        label_lookahead_trading_days=13,
+        candidate_recipe={"train_window_months": 6, "risk_adjusted_label": True},
+        incumbent_recipe={"train_window_months": 6},
+        trader_types=("stable",),
+        max_date_yyyymmdd="20260717",
+        train_runner=_fake_train,
+    )
+
+    assert evidence["status"] == "failed"
+    assert evidence["promotion_eligible_traders"] == []
+    summary = _require_dict(_require_dict(evidence["summary_by_trader"])["stable"])
+    assert summary["status"] == "insufficient_comparable_folds"
+    assert summary["fold_count"] == 3
+    assert summary["required_fold_count"] == 4
+    assert summary["missing_fold_numbers"] == [4]
 
 
 def test_prequential_weekly_oos_rejects_legacy_top20pct_as_promotion_metric() -> None:
@@ -757,7 +835,8 @@ def test_prequential_weekly_oos_keeps_one_formal_training_window(tmp_path) -> No
         train_runner=_fake_train,
     )
 
-    assert evidence["schema_version"] == "stock_selector_prequential_oos_v4_trader_horizon_topk20"
+    assert evidence["schema_version"] == ("stock_selector_prequential_oos_v5_train_only_weight_anchor_trader_horizon_topk20")
+    assert evidence["sample_weight_anchor_policy"] == "train_split_latest_group_v1"
     assert evidence["promotion_topk"] == 20
     first_fold = _require_dict(evidence["folds"][0])
     assert first_fold["embargo_trading_days"] == 11
@@ -960,17 +1039,10 @@ def test_prequential_weekly_oos_weekly_refresh_compares_prior_week_hold(tmp_path
         incumbent_ranges = _require_dict(fold["incumbent_exact_split_date_ranges"])
         assert candidate_ranges["val"] == incumbent_ranges["val"]
         assert candidate_ranges["test"] == incumbent_ranges["test"]
-        assert str(_require_dict(candidate_ranges["train"])["end"]) > str(
-            _require_dict(incumbent_ranges["train"])["end"]
-        )
-        assert _require_dict(fold["incumbent_held_training_anchor"])["train_end"] == _require_dict(
-            incumbent_ranges["train"]
-        )["end"]
+        assert str(_require_dict(candidate_ranges["train"])["end"]) > str(_require_dict(incumbent_ranges["train"])["end"])
+        assert _require_dict(fold["incumbent_held_training_anchor"])["train_end"] == _require_dict(incumbent_ranges["train"])["end"]
     seed = _require_dict(evidence["prequential_fact_cache_seed"])
-    assert seed["shared_dataset_source_start"] == min(
-        str(_require_dict(_require_dict(raw_fold)["incumbent_exact_split_date_ranges"])["train"]["start"])
-        for raw_fold in fold_rows
-    )
+    assert seed["shared_dataset_source_start"] == min(str(_require_dict(_require_dict(raw_fold)["incumbent_exact_split_date_ranges"])["train"]["start"]) for raw_fold in fold_rows)
 
 
 def test_prequential_weekly_oos_blocks_positive_average_when_latest_fold_degrades(tmp_path) -> None:
@@ -986,9 +1058,7 @@ def test_prequential_weekly_oos_blocks_positive_average_when_latest_fold_degrade
     def _fake_train(**kwargs: object) -> dict[str, object]:
         job_id = str(kwargs["job_id"])
         is_candidate = job_id.endswith("candidate")
-        fold_number = (
-            int(job_id.split("__fold_")[1][:2]) if "__fold_" in job_id else 0
-        )
+        fold_number = int(job_id.split("__fold_")[1][:2]) if "__fold_" in job_id else 0
         delta = -0.01 if is_candidate and fold_number == 4 else (0.01 if is_candidate else 0.0)
         return {
             "success": True,
@@ -1046,10 +1116,7 @@ def test_prequential_weekly_oos_rejects_h5_as_opportunistic_t1_lookahead(tmp_pat
     )
 
     assert evidence["status"] == "blocked"
-    assert evidence["reason"] == (
-        "prequential_oos_label_lookahead_contract_mismatch:"
-        "opportunistic:expected=6:actual=5"
-    )
+    assert evidence["reason"] == ("prequential_oos_label_lookahead_contract_mismatch:opportunistic:expected=6:actual=5")
 
 
 def test_prequential_weekly_oos_normalizes_explicit_empty_formal_defaults(tmp_path) -> None:
@@ -1123,7 +1190,7 @@ def test_resolve_lgbm_cost_assumptions_fails_when_ssot_cost_missing(monkeypatch)
         runtime_mod._resolve_lgbm_cost_assumptions()
 
 
-def test_build_sample_weights_prefers_recent_and_same_market_state() -> None:
+def test_build_sample_weights_uses_train_only_anchor_and_ignores_test_state() -> None:
     from zservices.training.lgbm_training_runtime import _build_sample_weights_for_ranker
 
     feature_cols = [
@@ -1171,9 +1238,46 @@ def test_build_sample_weights_prefers_recent_and_same_market_state() -> None:
     )
 
     anchor_market_state = _require_dict(summary["anchor_market_state"])
-    assert anchor_market_state["anchor_as_of_date"] == "2026-03-03"
+    assert summary["sample_weight_anchor_policy"] == "train_split_latest_group_v1"
+    assert summary["sample_weight_anchor_splits"] == ["train"]
+    assert anchor_market_state["anchor_as_of_date"] == "2026-02-03"
+    assert summary["time_decay_anchor_as_of_date"] == "2026-02-03"
     assert weights["train"].shape == (2,)
     assert float(weights["train"][0]) > float(weights["train"][1])
+
+    mutated_test_group = np.zeros((1, len(feature_cols)), dtype=float)
+    _set_market_probability_state(
+        mutated_test_group,
+        feature_cols,
+        env=3.0,
+        conf=1.0,
+        risk=3.0,
+        trend=-1.0,
+    )
+    mutated_weights, mutated_summary = _build_sample_weights_for_ranker(
+        group_as_of_dates={
+            "train": list(group_as_of_dates["train"]),
+            "val": [],
+            "test": ["2026-04-30"],
+        },
+        parts_X={
+            "train": list(parts_X["train"]),
+            "val": [],
+            "test": [mutated_test_group],
+        },
+        group_sizes=group_sizes,
+        feature_cols=feature_cols,
+        sample_time_decay_enabled=True,
+        sample_time_decay_half_life_days=84,
+        sample_time_decay_weight_min=0.35,
+        sample_time_decay_weight_max=2.0,
+        market_state_weight_enabled=True,
+        market_state_weight_profile="market_state_soft_v1",
+    )
+
+    np.testing.assert_array_equal(weights["train"], mutated_weights["train"])
+    assert mutated_summary["time_decay_anchor_as_of_date"] == "2026-02-03"
+    assert _require_dict(mutated_summary["anchor_market_state"])["anchor_as_of_date"] == ("2026-02-03")
 
 
 def test_build_sample_weights_keeps_time_decay_when_market_state_is_missing() -> None:
@@ -1202,11 +1306,11 @@ def test_build_sample_weights_keeps_time_decay_when_market_state_is_missing() ->
     )
 
     assert summary["anchor_market_state"] == {}
-    assert summary["time_decay_anchor_as_of_date"] == "2026-03-02"
+    assert summary["time_decay_anchor_as_of_date"] == "2026-02-02"
     assert float(weights["train"][0]) < float(weights["train"][1])
-    assert float(weights["train"][1]) < float(weights["test"][0])
+    assert float(weights["train"][1]) == float(weights["test"][0])
     assert _require_dict(summary["split_summary"])["train"]["market_state_weight_mean"] == 1.0
-    assert summary["market_state_total_group_count"] == 3
+    assert summary["market_state_total_group_count"] == 2
     assert summary["market_state_effective_group_count"] == 0
     assert summary["market_state_weight_effective"] is False
     assert summary["market_state_weight_fallback_reason"] == "training_groups_missing_state"
@@ -1244,6 +1348,28 @@ def test_build_sample_weights_marks_partial_market_state_coverage_incomplete() -
     assert summary["market_state_effective_group_count"] == 1
     assert summary["market_state_weight_effective"] is True
     assert summary["market_state_weight_fallback_reason"] == "training_groups_missing_state"
+
+
+def test_build_sample_weights_rejects_misaligned_group_metadata() -> None:
+    from zservices.training.lgbm_training_runtime import _build_sample_weights_for_ranker
+
+    with pytest.raises(ValueError, match="sample_weight_group_alignment_invalid:train"):
+        _build_sample_weights_for_ranker(
+            group_as_of_dates={
+                "train": ["2026-02-02", "2026-02-03"],
+                "val": [],
+                "test": [],
+            },
+            parts_X={"train": [np.zeros((1, 1), dtype=float)], "val": [], "test": []},
+            group_sizes={"train": [1], "val": [], "test": []},
+            feature_cols=["return_5d"],
+            sample_time_decay_enabled=True,
+            sample_time_decay_half_life_days=42,
+            sample_time_decay_weight_min=0.35,
+            sample_time_decay_weight_max=2.0,
+            market_state_weight_enabled=False,
+            market_state_weight_profile="",
+        )
 
 
 def test_validate_shared_dataset_stats_integrity_flags_partial_processed_days() -> None:
@@ -1369,8 +1495,11 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
         },
     )
 
+    missing_refit_test_state = {"enabled": True}
+
     def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
         feature_cols = list(kwargs["requests"][0].cfg.feature_cols)
+
         def _group(env: float, conf: float, risk: float, trend: float) -> np.ndarray:
             arr = np.zeros((2, len(feature_cols)), dtype=float)
             _set_market_probability_state(arr, feature_cols, env=env, conf=conf, risk=risk, trend=trend)
@@ -1381,7 +1510,7 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
                 "parts_X": {
                     "train": [_group(1.0, 1.0, 1.0, 1.0), _group(3.0, 1.0, 3.0, -1.0)],
                     "val": [_group(1.0, 1.0, 1.0, 1.0)],
-                    "test": [_group(1.0, 1.0, 1.0, 1.0)],
+                    "test": [np.zeros((2, len(feature_cols)), dtype=float) if missing_refit_test_state["enabled"] else _group(1.0, 1.0, 1.0, 1.0)],
                 },
                 "parts_y": {
                     "train": [np.asarray([4, 1], dtype=int), np.asarray([3, 0], dtype=int)],
@@ -1442,6 +1571,29 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
 
     monkeypatch.setattr(dataset_service, "build_ssot_ranker_datasets_shared_scan", _fake_build_shared_scan)
 
+    failed_refit = runtime_mod._train_lgbm_ranker_models_from_ssot_daily_snapshots(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        as_of_date="2026-03-26",
+        job_id="demo_refit_missing_state",
+        trader_types=["stable"],
+        exact_split_date_ranges_by_trader={
+            "stable": {
+                "train": {"start": "2025-09-01", "end": "2026-03-06"},
+                "val": {"start": "2026-03-09", "end": "2026-03-13"},
+                "test": {"start": "2026-03-16", "end": "2026-03-20"},
+            }
+        },
+        deployment_refit_all_mature_splits=True,
+    )
+
+    assert failed_refit["success"] is False
+    assert failed_refit["error"] == "deployment_refit_market_state_coverage_incomplete"
+    failed_model = _require_dict_rows(failed_refit["models"])[0]
+    assert _require_dict(failed_model["deployment_refit"])["applied"] is False
+    missing_refit_test_state["enabled"] = False
+    _PickleableDummyRanker.fit_calls.clear()
+
     res = runtime_mod._train_lgbm_ranker_models_from_ssot_daily_snapshots(
         runtime_dir=runtime_dir,
         model_dir=model_dir,
@@ -1486,9 +1638,7 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
     assert manifest["market_state_weight_enabled"] is True
     assert manifest["feature_scope_by_trader"]["stable"] == "stable_v11_1_structure_plus_market_heat_no_energy_v1"
     assert manifest["feature_scope_signature_by_trader"]["stable"] != "shared_scope_all_traders"
-    assert manifest["feature_scope_details_by_trader"]["stable"]["excluded_features"] == list(
-        runtime_mod.ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES
-    )
+    assert manifest["feature_scope_details_by_trader"]["stable"]["excluded_features"] == list(runtime_mod.ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES)
     assert manifest["scope_evidence_run_ids"] == [
         "selector_quality_repair__20260515T180157Z",
         "selector_quality_repair__20260515T203719Z",
@@ -1509,12 +1659,23 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
         "test": {"start": "2026-03-16", "end": "2026-03-20"},
     }
     assert manifest["training_parameter_snapshot"]["deployment_split_role"] == "post_oos_latest_mature_refit"
-    assert manifest["models"][0]["deployment_refit"] == {
-        "requested": True,
-        "applied": True,
-        "group_count": 4,
-        "evaluation_model_source": "pre_refit_deployment_diagnostic_not_promotion_evidence",
-    }
+    deployment_refit = _require_dict(manifest["models"][0]["deployment_refit"])
+    assert deployment_refit["requested"] is True
+    assert deployment_refit["applied"] is True
+    assert deployment_refit["group_count"] == 4
+    assert deployment_refit["evaluation_model_source"] == ("pre_refit_deployment_diagnostic_not_promotion_evidence")
+    evaluation_weight_summary = _require_dict(deployment_refit["evaluation_dataset_weight_summary"])
+    assert evaluation_weight_summary["sample_weight_anchor_policy"] == ("train_split_latest_group_v1")
+    assert evaluation_weight_summary["time_decay_anchor_as_of_date"] == "2026-02-03"
+
+    model_path = Path(str(manifest["models"][0]["model_path"]))
+    model_payload = pickle.loads(model_path.read_bytes())
+    model_deployment_refit = _require_dict(model_payload["deployment_refit"])
+    assert model_deployment_refit["evaluation_model_source"] == deployment_refit["evaluation_model_source"]
+    deployment_weight_summary = _require_dict(model_payload["dataset_weight_summary"])
+    assert deployment_weight_summary["sample_weight_anchor_policy"] == ("all_mature_splits_latest_group_v1")
+    assert deployment_weight_summary["sample_weight_anchor_splits"] == ["train"]
+    assert deployment_weight_summary["time_decay_anchor_as_of_date"] == "2026-03-10"
 
 
 def test_train_lgbm_runtime_accepts_research_ranker_overrides(tmp_path, monkeypatch) -> None:
@@ -1554,8 +1715,16 @@ def test_train_lgbm_runtime_accepts_research_ranker_overrides(tmp_path, monkeypa
                     },
                     "group_sizes": {"train": [2], "val": [2], "test": [2]},
                     "group_as_of_dates": {"train": ["2026-03-03"], "val": ["2026-03-10"], "test": ["2026-03-17"]},
-                    "future_return_parts": {"train": {"5d": [np.asarray([0.08, 0.01])], "10d": [], "20d": [], "60d": []}, "val": {"5d": [np.asarray([0.08, 0.01])], "10d": [], "20d": [], "60d": []}, "test": {"5d": [np.asarray([0.08, 0.01])], "10d": [], "20d": [], "60d": []}},
-                    "future_max_drawdown_parts": {"train": {"5d": [np.asarray([0.03, 0.05])], "10d": [], "20d": [], "60d": []}, "val": {"5d": [np.asarray([0.03, 0.05])], "10d": [], "20d": [], "60d": []}, "test": {"5d": [np.asarray([0.03, 0.05])], "10d": [], "20d": [], "60d": []}},
+                    "future_return_parts": {
+                        "train": {"5d": [np.asarray([0.08, 0.01])], "10d": [], "20d": [], "60d": []},
+                        "val": {"5d": [np.asarray([0.08, 0.01])], "10d": [], "20d": [], "60d": []},
+                        "test": {"5d": [np.asarray([0.08, 0.01])], "10d": [], "20d": [], "60d": []},
+                    },
+                    "future_max_drawdown_parts": {
+                        "train": {"5d": [np.asarray([0.03, 0.05])], "10d": [], "20d": [], "60d": []},
+                        "val": {"5d": [np.asarray([0.03, 0.05])], "10d": [], "20d": [], "60d": []},
+                        "test": {"5d": [np.asarray([0.03, 0.05])], "10d": [], "20d": [], "60d": []},
+                    },
                 }
             },
             {
@@ -1599,9 +1768,7 @@ def test_train_lgbm_runtime_accepts_research_ranker_overrides(tmp_path, monkeypa
     parameter_snapshot = _require_dict(res["training_parameter_snapshot"])
     ranker_overrides = _require_dict(parameter_snapshot["lgbm_ranker_overrides"])
     assert ranker_overrides["feature_fraction"] == 0.7
-    resolved_by_trader = _require_dict(
-        parameter_snapshot["resolved_lgbm_ranker_params_by_trader"]
-    )
+    resolved_by_trader = _require_dict(parameter_snapshot["resolved_lgbm_ranker_params_by_trader"])
     stable_params = _require_dict(resolved_by_trader["stable"])
     assert stable_params["learning_rate"] == 0.03
     assert stable_params["min_child_samples"] == 100
@@ -1747,10 +1914,7 @@ def test_train_lgbm_runtime_blocks_research_only_multi_horizon_label_by_default(
     )
 
     assert res["success"] is False
-    assert res["error"] == (
-        "research_only_multi_horizon_label_family_blocked:"
-        f"opportunistic:{label_family}"
-    )
+    assert res["error"] == (f"research_only_multi_horizon_label_family_blocked:opportunistic:{label_family}")
     assert res["blocked_trader_type"] == "opportunistic"
     assert res["blocked_label_family"] == label_family
     assert res["allow_experimental_research_label_families"] is False
@@ -1786,9 +1950,7 @@ def test_train_lgbm_runtime_allows_research_multi_horizon_label_with_explicit_fl
 
     def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
         request = kwargs["requests"][0]
-        captured_cfg["allow_experimental_multi_horizon_label"] = bool(
-            request.cfg.allow_experimental_multi_horizon_label
-        )
+        captured_cfg["allow_experimental_multi_horizon_label"] = bool(request.cfg.allow_experimental_multi_horizon_label)
         captured_cfg["label_family"] = str(request.cfg.label_family)
         feature_cols = list(request.cfg.feature_cols)
         zeros = np.zeros((2, len(feature_cols)), dtype=float)
@@ -1927,9 +2089,7 @@ def test_train_lgbm_runtime_allows_formal_stable_multi_horizon_label_by_default(
 
     def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
         request = kwargs["requests"][0]
-        captured_cfg["allow_experimental_multi_horizon_label"] = bool(
-            request.cfg.allow_experimental_multi_horizon_label
-        )
+        captured_cfg["allow_experimental_multi_horizon_label"] = bool(request.cfg.allow_experimental_multi_horizon_label)
         captured_cfg["label_family"] = str(request.cfg.label_family)
         feature_cols = list(request.cfg.feature_cols)
         zeros = np.zeros((2, len(feature_cols)), dtype=float)
@@ -2062,9 +2222,7 @@ def test_train_lgbm_runtime_allows_formal_stable_quality_floor_label_by_default(
 
     def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
         request = kwargs["requests"][0]
-        captured_cfg["allow_experimental_multi_horizon_label"] = bool(
-            request.cfg.allow_experimental_multi_horizon_label
-        )
+        captured_cfg["allow_experimental_multi_horizon_label"] = bool(request.cfg.allow_experimental_multi_horizon_label)
         captured_cfg["label_family"] = str(request.cfg.label_family)
         feature_cols = list(request.cfg.feature_cols)
         zeros = np.zeros((2, len(feature_cols)), dtype=float)
@@ -2198,9 +2356,7 @@ def test_train_lgbm_runtime_accepts_formal_explorer_multi_horizon_label_by_defau
 
     def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
         request = kwargs["requests"][0]
-        captured_cfg["allow_experimental_multi_horizon_label"] = bool(
-            request.cfg.allow_experimental_multi_horizon_label
-        )
+        captured_cfg["allow_experimental_multi_horizon_label"] = bool(request.cfg.allow_experimental_multi_horizon_label)
         captured_cfg["label_family"] = str(request.cfg.label_family)
         feature_cols = list(request.cfg.feature_cols)
         zeros = np.zeros((2, len(feature_cols)), dtype=float)
@@ -2290,12 +2446,8 @@ def test_partial_quality_snapshot_cannot_replace_shared_latest_pointer() -> None
         _quality_snapshot_covers_all_formal_traders,
     )
 
-    assert _quality_snapshot_covers_all_formal_traders(
-        {"by_trader": {"stable": {}, "trend": {}, "opportunistic": {}, "explorer": {}}}
-    )
-    assert not _quality_snapshot_covers_all_formal_traders(
-        {"by_trader": {"opportunistic": {}, "explorer": {}}}
-    )
+    assert _quality_snapshot_covers_all_formal_traders({"by_trader": {"stable": {}, "trend": {}, "opportunistic": {}, "explorer": {}}})
+    assert not _quality_snapshot_covers_all_formal_traders({"by_trader": {"opportunistic": {}, "explorer": {}}})
 
 
 def test_feature_scope_experiment_adds_to_formal_v11_1_scope() -> None:
@@ -2371,6 +2523,7 @@ def test_train_lgbm_runtime_can_exclude_stock_behavior_group_for_repair_scope(tm
         feature_cols = list(kwargs["requests"][0].cfg.feature_cols)
         assert "amplitude_mean_20d" not in feature_cols
         assert "crash_tail_ratio_20d" not in feature_cols
+
         def _group(env: float, conf: float, risk: float, trend: float) -> np.ndarray:
             arr = np.zeros((2, len(feature_cols)), dtype=float)
             _set_market_probability_state(arr, feature_cols, env=env, conf=conf, risk=risk, trend=trend)
@@ -2453,9 +2606,7 @@ def test_train_lgbm_runtime_can_exclude_stock_behavior_group_for_repair_scope(tm
     assert "stock_selection_quality_history/" in str(manifest["stock_selection_quality_frozen_snapshot_path"])
     assert manifest["metadata"]["ic_ir_summary"]["stable"]["source_path"] == manifest["stock_selection_quality_frozen_snapshot_path"]
     price_input_identity = _require_dict(manifest["price_input_identity"])
-    assert price_input_identity["identity_scope"] == (
-        "daily_snapshot_range_count_metadata_sha256_v1"
-    )
+    assert price_input_identity["identity_scope"] == ("daily_snapshot_range_count_metadata_sha256_v1")
     stock_daily_identity = _require_dict(price_input_identity["stock_daily"])
     assert isinstance(stock_daily_identity["file_count"], int)
     assert len(str(stock_daily_identity["metadata_sha256"])) == 64
@@ -2511,11 +2662,7 @@ def test_train_lgbm_runtime_repair_soft_drop_can_continue_experiment(tmp_path, m
 
     def _fake_gate(*, feature_cols, **kwargs):  # noqa: ANN003
         feature_cols = list(feature_cols)
-        failing = [
-            {"feature": name, "non_nan_ratio": 0.0, "min_non_nan_ratio": 0.5}
-            for name in feature_cols
-            if name in failing_features
-        ]
+        failing = [{"feature": name, "non_nan_ratio": 0.0, "min_non_nan_ratio": 0.5} for name in feature_cols if name in failing_features]
         return {
             "passed": len(failing) == 0,
             "failing_new_features": list(failing),
@@ -2662,10 +2809,7 @@ def test_train_lgbm_runtime_supports_per_trader_feature_scope_groups(tmp_path, m
     def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
         requests = list(kwargs["requests"])
         trader_names = [str(req.trader_type) for req in requests]
-        feature_cols_by_trader = {
-            str(req.trader_type): list(req.cfg.feature_cols)
-            for req in requests
-        }
+        feature_cols_by_trader = {str(req.trader_type): list(req.cfg.feature_cols) for req in requests}
         build_calls.append({"traders": trader_names, "feature_cols_by_trader": feature_cols_by_trader})
 
         def _group(feature_cols: list[str], env: float, conf: float, risk: float, trend: float) -> np.ndarray:
@@ -2733,11 +2877,11 @@ def test_train_lgbm_runtime_supports_per_trader_feature_scope_groups(tmp_path, m
                     "expected_money_improvement": "优先看 stable 的 20d/60d top10 avg_return 是否改善。",
                     "risk_guardrail": "不要因为防尾部而把 stable 变成完全不敢参与。",
                 }
-                },
-                "scope_evidence_run_ids": ["selector_quality_repair_225238"],
-                "scope_decision_note": "stable 先减 crash_tail 暴露；trend 暂保留共享基线",
             },
-        )
+            "scope_evidence_run_ids": ["selector_quality_repair_225238"],
+            "scope_decision_note": "stable 先减 crash_tail 暴露；trend 暂保留共享基线",
+        },
+    )
 
     assert res["success"] is True
     assert len(build_calls) == 1
@@ -2807,10 +2951,7 @@ def test_train_lgbm_runtime_defaults_v11_1_to_stable_heat_and_non_stable_energy(
     def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
         requests = list(kwargs["requests"])
         trader_names = [str(req.trader_type) for req in requests]
-        feature_cols_by_trader = {
-            str(req.trader_type): list(req.cfg.feature_cols)
-            for req in requests
-        }
+        feature_cols_by_trader = {str(req.trader_type): list(req.cfg.feature_cols) for req in requests}
         build_calls.append({"traders": trader_names, "feature_cols_by_trader": feature_cols_by_trader})
 
         def _group(feature_cols: list[str]) -> np.ndarray:
@@ -3197,6 +3338,7 @@ def test_train_lgbm_runtime_reuses_shared_dataset_build_for_same_paired_control_
         requests = list(kwargs["requests"])
         feature_cols = list(requests[0].cfg.feature_cols)
         build_calls.append({"traders": [str(req.trader_type) for req in requests], "feature_cols": feature_cols})
+
         def _group(env: float, conf: float, risk: float, trend: float) -> np.ndarray:
             arr = np.zeros((2, len(feature_cols)), dtype=float)
             _set_market_probability_state(arr, feature_cols, env=env, conf=conf, risk=risk, trend=trend)
@@ -3507,12 +3649,8 @@ def test_shared_dataset_cache_exact_oos_ignores_nominal_month_windows(tmp_path, 
     def _encode(values):  # noqa: ANN001
         return [4 if float(value) > 0.0 else 0 for value in values]
 
-    candidate_request = SharedTraderDatasetRequest(
-        trader_type="trend", cfg=_cfg(6), encode_relevance=_encode
-    )
-    incumbent_request = SharedTraderDatasetRequest(
-        trader_type="trend", cfg=_cfg(18), encode_relevance=_encode
-    )
+    candidate_request = SharedTraderDatasetRequest(trader_type="trend", cfg=_cfg(6), encode_relevance=_encode)
+    incumbent_request = SharedTraderDatasetRequest(trader_type="trend", cfg=_cfg(18), encode_relevance=_encode)
     parts_by_trader: dict[str, object] = {
         "trend": {
             "feature_cols": ["return_5d", "total_mv_log"],
@@ -3612,26 +3750,30 @@ def test_shared_dataset_cache_price_semantics_is_not_ignored_by_projection_or_ex
     raw_request = _request(_cfg(None))
     adjusted_request = _request(_cfg("adjusted_ohlc_same_day_adj_factor_v1"))
     _raw_key, raw_payload, _raw_signatures = shared_helpers._build_shared_dataset_cache_group_payload([raw_request])
-    _adjusted_key, adjusted_payload, _adjusted_signatures = shared_helpers._build_shared_dataset_cache_group_payload(
-        [adjusted_request]
-    )
+    _adjusted_key, adjusted_payload, _adjusted_signatures = shared_helpers._build_shared_dataset_cache_group_payload([adjusted_request])
 
     assert raw_payload["price_adjustment_semantics"] == "raw_ohlcv_v1"
     assert adjusted_payload["price_adjustment_semantics"] == "adjusted_ohlc_same_day_adj_factor_v1"
     assert raw_payload["price_input_identity"] != adjusted_payload["price_input_identity"]
-    assert shared_helpers._shared_dataset_cache_payload_compatible_except_features(
-        cached_key_payload=raw_payload,
-        requested_key_payload=adjusted_payload,
-        cached_feature_cols=["return_5d", "total_mv_log"],
-        requested_feature_cols=["return_5d"],
-    ) is False
-    assert shared_helpers._try_slice_cached_exact_split_fact_parts(
-        cached_key_payload=raw_payload,
-        requested_key_payload=adjusted_payload,
-        cached_parts_by_trader={},
-        cached_stats_by_trader={},
-        requests=[adjusted_request],
-    ) is None
+    assert (
+        shared_helpers._shared_dataset_cache_payload_compatible_except_features(
+            cached_key_payload=raw_payload,
+            requested_key_payload=adjusted_payload,
+            cached_feature_cols=["return_5d", "total_mv_log"],
+            requested_feature_cols=["return_5d"],
+        )
+        is False
+    )
+    assert (
+        shared_helpers._try_slice_cached_exact_split_fact_parts(
+            cached_key_payload=raw_payload,
+            requested_key_payload=adjusted_payload,
+            cached_parts_by_trader={},
+            cached_stats_by_trader={},
+            requests=[adjusted_request],
+        )
+        is None
+    )
 
 
 def test_lgbm_model_artifact_exposes_price_semantics_at_serving_boundary() -> None:
@@ -3674,12 +3816,8 @@ def test_lgbm_model_artifact_exposes_price_semantics_at_serving_boundary() -> No
     )
 
     assert payload["price_adjustment_semantics"] == "raw_ohlc_times_same_day_adj_factor_v1"
-    assert _require_dict(payload["training_parameter_snapshot"])["price_adjustment_semantics"] == (
-        "raw_ohlc_times_same_day_adj_factor_v1"
-    )
-    assert _require_dict(payload["price_input_identity"])["identity_scope"] == (
-        "daily_snapshot_range_count_metadata_sha256_v1"
-    )
+    assert _require_dict(payload["training_parameter_snapshot"])["price_adjustment_semantics"] == ("raw_ohlc_times_same_day_adj_factor_v1")
+    assert _require_dict(payload["price_input_identity"])["identity_scope"] == ("daily_snapshot_range_count_metadata_sha256_v1")
 
 
 def test_adjusted_price_factor_gap_marks_dataset_not_ready() -> None:
@@ -3704,9 +3842,7 @@ def test_adjusted_price_factor_gap_marks_dataset_not_ready() -> None:
     assert stats["success"] is False
     assert "missing_required_adj_factor_symbols" in str(stats["error"])
     assert _require_dict(stats["price_adjustment_coverage"])["missing_factor_day_count"] == 1
-    assert _require_dict(stats["adjusted_price_data_not_ready"])["missing_symbol_samples"] == [
-        "000002.SZ"
-    ]
+    assert _require_dict(stats["adjusted_price_data_not_ready"])["missing_symbol_samples"] == ["000002.SZ"]
 
 
 def test_adjusted_market_return_uses_final_candidate_universe_only() -> None:
@@ -3796,6 +3932,7 @@ def test_shared_dataset_cache_adjusted_factor_file_metadata_changes_key(tmp_path
         end_yyyymmdd="20250131",
         price_adjustment_semantics="adjusted_ohlc_same_day_adj_factor_v1",
     )
+
     def _request(cfg: SimpleNamespace) -> SimpleNamespace:
         return SimpleNamespace(
             trader_type="stable",
@@ -3804,17 +3941,11 @@ def test_shared_dataset_cache_adjusted_factor_file_metadata_changes_key(tmp_path
             include_splits=None,
         )
 
-    raw_key_before, raw_payload_before, _ = shared_helpers._build_shared_dataset_cache_group_payload(
-        [_request(raw_cfg)]
-    )
-    adjusted_key_before, adjusted_payload_before, _ = shared_helpers._build_shared_dataset_cache_group_payload(
-        [_request(adjusted_cfg)]
-    )
+    raw_key_before, raw_payload_before, _ = shared_helpers._build_shared_dataset_cache_group_payload([_request(raw_cfg)])
+    adjusted_key_before, adjusted_payload_before, _ = shared_helpers._build_shared_dataset_cache_group_payload([_request(adjusted_cfg)])
     factor_path.write_text("changed-factor", encoding="utf-8")
     raw_key_after, raw_payload_after, _ = shared_helpers._build_shared_dataset_cache_group_payload([_request(raw_cfg)])
-    adjusted_key_after, adjusted_payload_after, _ = shared_helpers._build_shared_dataset_cache_group_payload(
-        [_request(adjusted_cfg)]
-    )
+    adjusted_key_after, adjusted_payload_after, _ = shared_helpers._build_shared_dataset_cache_group_payload([_request(adjusted_cfg)])
 
     assert raw_key_before == raw_key_after
     assert adjusted_key_before != adjusted_key_after
@@ -3892,7 +4023,9 @@ def test_shared_dataset_cache_exact_oos_slices_broader_facts_and_reencodes_label
             "group_sizes": {"train": [2, 2], "val": [2], "test": [2]},
             "group_as_of_dates": {"train": ["2025-01-10", "2025-03-10"], "val": ["2025-04-10"], "test": ["2025-05-10"]},
             "future_return_parts": {split: {f"{horizon}d": [_group(0.0) for _ in range(count)] for horizon in (5, 10, 12, 20, 60)} for split, count in (("train", 2), ("val", 1), ("test", 1))},
-            "future_max_drawdown_parts": {split: {f"{horizon}d": [np.asarray([-0.01, -0.02], dtype=float) for _ in range(count)] for horizon in (5, 10, 12, 20, 60)} for split, count in (("train", 2), ("val", 1), ("test", 1))},
+            "future_max_drawdown_parts": {
+                split: {f"{horizon}d": [np.asarray([-0.01, -0.02], dtype=float) for _ in range(count)] for horizon in (5, 10, 12, 20, 60)} for split, count in (("train", 2), ("val", 1), ("test", 1))
+            },
         }
     }
     source_stats = dataset_service._init_ranker_dataset_stats(
@@ -3922,9 +4055,7 @@ def test_shared_dataset_cache_exact_oos_slices_broader_facts_and_reencodes_label
     assert persisted is not None
     assert persisted["status"] == "written"
     cache_payload = pickle.loads(Path(str(persisted["cache_path"])).read_bytes())
-    _target_key, target_key_payload, _target_signatures = shared_helpers._build_shared_dataset_cache_group_payload(
-        [target_request]
-    )
+    _target_key, target_key_payload, _target_signatures = shared_helpers._build_shared_dataset_cache_group_payload([target_request])
     cached_slice = shared_helpers._try_slice_cached_exact_split_fact_parts(
         cached_key_payload=_require_dict(cache_payload["cache_group_key_payload"]),
         requested_key_payload=target_key_payload,
@@ -3934,10 +4065,13 @@ def test_shared_dataset_cache_exact_oos_slices_broader_facts_and_reencodes_label
     )
     assert cached_slice is not None
     _cached_parts, cached_stats = cached_slice
-    assert shared_helpers._validate_shared_dataset_stats_integrity(
-        stats_by_trader=cached_stats,
-        trader_types=["trend"],
-    ) is None
+    assert (
+        shared_helpers._validate_shared_dataset_stats_integrity(
+            stats_by_trader=cached_stats,
+            trader_types=["trend"],
+        )
+        is None
+    )
     loaded = runtime_mod._try_load_paired_control_shared_dataset_cache(
         runtime_dir=runtime_dir,
         paired_control_run_id="prequential_fold_slice",
@@ -4030,7 +4164,9 @@ def test_exact_oos_fact_slice_reencodes_multi_horizon_label_delta(tmp_path, monk
             "group_sizes": {"train": [2, 2], "val": [2], "test": [2]},
             "group_as_of_dates": {"train": ["2025-01-10", "2025-03-10"], "val": ["2025-04-10"], "test": ["2025-05-10"]},
             "future_return_parts": {split: {f"{horizon}d": [group] * count for horizon in (5, 10, 12, 20, 60)} for split, count in (("train", 2), ("val", 1), ("test", 1))},
-            "future_max_drawdown_parts": {split: {f"{horizon}d": [np.asarray([-0.01, -0.02], dtype=float)] * count for horizon in (5, 10, 12, 20, 60)} for split, count in (("train", 2), ("val", 1), ("test", 1))},
+            "future_max_drawdown_parts": {
+                split: {f"{horizon}d": [np.asarray([-0.01, -0.02], dtype=float)] * count for horizon in (5, 10, 12, 20, 60)} for split, count in (("train", 2), ("val", 1), ("test", 1))
+            },
         }
     }
     from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as dataset_service
@@ -4107,13 +4243,9 @@ def test_paired_control_shared_dataset_cache_reencodes_raw_return_labels_without
 
         return resolve_lgbm_target_encoder(target_encoding)(values)
 
-    source_request = SharedTraderDatasetRequest(
-        trader_type="trend", cfg=_cfg("per_group_quantile_0_4"), encode_relevance=_encode
-    )
+    source_request = SharedTraderDatasetRequest(trader_type="trend", cfg=_cfg("per_group_quantile_0_4"), encode_relevance=_encode)
     target_encoding = LGBM_TARGET_ENCODING_EQUAL_FREQUENCY_V1
-    target_request = SharedTraderDatasetRequest(
-        trader_type="trend", cfg=_cfg(target_encoding), encode_relevance=_encode
-    )
+    target_request = SharedTraderDatasetRequest(trader_type="trend", cfg=_cfg(target_encoding), encode_relevance=_encode)
     labels = np.asarray([0.01, 0.02, 0.03], dtype=float)
     x_group = np.asarray([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0]], dtype=float)
     symbols = ["000001.SZ", "000002.SZ", "000003.SZ"]
@@ -4130,9 +4262,7 @@ def test_paired_control_shared_dataset_cache_reencodes_raw_return_labels_without
             "future_max_drawdown_parts": {"train": {"5d": [labels]}, "val": {"5d": []}, "test": {"5d": []}},
         }
     }
-    source_stats = dataset_service._init_ranker_dataset_stats(
-        cfg=source_request.cfg, daily_dir=tmp_path, snapshot_days=100, lookahead=6, purge_set_days=0
-    )
+    source_stats = dataset_service._init_ranker_dataset_stats(cfg=source_request.cfg, daily_dir=tmp_path, snapshot_days=100, lookahead=6, purge_set_days=0)
     source_stats.update({"snapshot_read_success_days": 100, "industry_by_symbol": {}, "splits": {"train": 1, "val": 0, "test": 0}})
     persisted = runtime_mod._persist_paired_control_shared_dataset_cache(
         runtime_dir=runtime_dir,
@@ -4646,10 +4776,7 @@ def test_train_lgbm_runtime_freezes_non_target_trader_to_baseline_results(tmp_pa
     def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
         requests = list(kwargs["requests"])
         build_calls.append([str(req.trader_type) for req in requests])
-        feature_cols_by_trader = {
-            str(req.trader_type): list(req.cfg.feature_cols)
-            for req in requests
-        }
+        feature_cols_by_trader = {str(req.trader_type): list(req.cfg.feature_cols) for req in requests}
 
         def _group(feature_cols: list[str], env: float, conf: float, risk: float, trend: float) -> np.ndarray:
             arr = np.zeros((2, len(feature_cols)), dtype=float)
@@ -4803,6 +4930,7 @@ def test_train_lgbm_runtime_label_only_paired_control_trains_target_trader(tmp_p
         requests = list(kwargs["requests"])
         build_calls.append([str(req.trader_type) for req in requests])
         feature_cols = list(requests[0].cfg.feature_cols)
+
         def _group(env: float, conf: float, risk: float, trend: float) -> np.ndarray:
             arr = np.zeros((2, len(feature_cols)), dtype=float)
             _set_market_probability_state(arr, feature_cols, env=env, conf=conf, risk=risk, trend=trend)

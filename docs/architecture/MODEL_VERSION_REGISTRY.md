@@ -74,7 +74,8 @@
 ### 2.2 `style_fit_shadow_supervised`
 
 - 状态：`formal_blend_enabled`
-- 当前训练设计版本：`style_fit_shadow_supervised_v2`；`v2` 修复按 `as_of_date / symbol` 排序时特征、标签和样本权重的同行对齐。历史 `v1` 产物受确定性行错位影响，不得作为可信回滚模型或新晋级证据；正式 registry 在新候选完成隔离验证和显式采用前仍可能引用旧产物，不得据此宣称修复已正式生效。
+- 当前训练设计版本：`style_fit_shadow_supervised_v3`。`v2` 只修复按 `as_of_date / symbol` 排序时特征、标签和样本权重的同行对齐，但仍按总行数做 80/20 切分，同一交易日可跨越两侧，且训练标签退出日可进入验证期，因此其 `validation_corr` 不得作为独立时间 OOS 或新晋级证据。`v3` 改为按完整交易日切分、按实际 `label_exit_date` 清除跨界训练行，并在内部验证后用全部成熟样本重新拟合部署模型。历史 `v1` 产物还受确定性行错位影响，不得作为可信回滚模型或新晋级证据。
+- 生命周期边界：正式 registry 当前仍可能引用旧 `v1` 作为生产冠军的辅助混分组件；`v3` 当前仅是研究挑战者，必须写入 `runtime_data/research/`。完成独立同窗验证和显式采用前，不得被 LGBM 周训或自动晋级顺带替换正式 style-fit。
 - 当前基础特征版本：`stock_selection_supervised_features_v1`
 - 当前标签版本：`style_fit_shadow_label_trader_aligned_v1`
 - 当前结构：`stable / trend / opportunistic / explorer` 各自 1 个监督式影子模型，可共享基础特征主干，也可按 trader 增减特征列。
@@ -86,17 +87,20 @@
   - 禁止直接进入真钱裁决或 RL 真值标签。
 - 训练与读板纪律：
   - 正式 `stock_selection` 成功写出完整 4-trader canonical 快照后，才允许刷新 `runtime_data/tmp/style_fit_shadow_report_last.json`；partial trader 快照必须显式跳过刷新。
-  - 若当前 formal selector current 是 registry `current` 组装出的 4-trader mixed current，则 formal `style_fit shadow` retrain 也必须按这个 mixed current 一次性产出 4 个 trader 的 shadow artifact。
+  - 若当前 formal selector current 是 registry `current` 组装出的 4-trader mixed current，研究挑战者也必须按这个 mixed current 一次性产出 4 个 trader 的 shadow artifact；本次 full-scope manifest 具备完整四席 trader、label、feature scope 与 horizon 上下文时必须优先使用本次 manifest，只有 targeted/partial manifest 上下文不完整时才允许由完整 registry mixed metadata 补齐，不得退化成单席训练或拼接新 selector ID 与旧逐席上下文。
+  - 若 LGBM full-scope 周训为本次新 selector 生成隔离 style-fit 候选，则候选的 selector ID、逐席标签/时域/特征上下文必须全部来自本次 full-scope manifest；incumbent registry metadata 只允许用于失败回退，禁止把旧逐席上下文与新 selector ID 拼接成伪血缘。
   - 监督式 `style_fit shadow` 的训练标签为 `style_fit_shadow_label_trader_aligned_v1`；`sample_weight_policy_by_trader / sample_weight_summary_by_trader` 必须留痕。
   - 特征、标签和样本权重必须作为同一训练行统一排序与切分；禁止只排序特征矩阵后复用原顺序标签或权重。
-  - research-only 候选重训必须通过现有训练服务的显式 `artifact_dir` 写入受控研究命名空间，模型同样写入研究目录；禁止把未登记候选 manifest 写入正式 `runtime_data/style_fit_shadow_supervised/` 后依赖“暂不 adopt”。registry 兼容扫描只允许发现当前训练设计版本。
+  - `v3` 内部验证必须按唯一 `as_of_date` 的后 20% 完整交易日切分；训练侧只允许 `as_of_date < validation_start_date` 且 `label_exit_date < validation_start_date` 的行。验证完成后部署 pipeline 用全部已成熟样本重新拟合；内部单切分 `validation_corr` 只用于诊断，不得冒充独立晋级证据。
+  - research-only 候选重训必须通过现有训练服务的显式 `training_as_of_date / artifact_dir / model_dir` 写入受控研究命名空间；禁止把未登记候选写入正式模型或 `runtime_data/style_fit_shadow_supervised/` 后依赖“暂不 adopt”。registry 兼容扫描只允许发现当前训练设计版本。
   - 历史 research-only 重训必须显式留痕 `training_as_of_date / window_start_date / label_maturity_policy`，且 model/artifact 目录都必须位于 `runtime_data/research/`；训练窗口锚定该历史日期，只有实际交易索引中的标签退出日不晚于 `training_as_of_date` 的样本才可进入训练。candidate manifest 还必须留分 trader 成熟标签丢弃数，并在 `selection_sample_stats` 留存纳入窗口的 canonical 选股快照文件数、稳定聚合内容 SHA256 与哈希策略；禁止用自然日粗减 horizon、写入正式模型目录、缺失输入内容身份或使用评估窗内尚未成熟的未来结果。
-  - style-fit 三臂历史研究只允许复用 `replay_weekly_stock_selection_history.py` 与既有 snapshot replay，通过 `research-compare`、隔离快照目录和显式 runtime adapter 注入冻结 style-fit manifest/权重；`current_v1 / candidate_v2 / off` 的请求身份必须包含 LGBM、style-fit manifest、四席模型的内容哈希及 blend weight。冻结 LGBM 若消费 `market_env_*` 特征，还必须逐席恢复训练时 `market_env_model_version_id`：manifest 自带绑定时直接使用；历史 manifest 缺失时只允许通过现有 replay CLI 的显式逐席 JSON 参数补齐；两者冲突、消费席位缺绑定或绑定未进入 selector config/request identity/fingerprint 时必须 fail-closed。研究覆盖不得修改 pickle、正式 registry、正式 history 或正式 style-fit latest。
+  - style-fit 三臂历史研究只允许复用 `replay_weekly_stock_selection_history.py` 与既有 snapshot replay，通过 `research-compare`、隔离快照目录和显式 runtime adapter 注入 style-fit manifest/权重；`production_current / research_challenger / off` 的 selector 唯一事实源都是 registry 当前 4-trader mixed current，selector manifest 只是可选的一致性证明。`production_current` 与 `research_challenger` 必须分别显式传当前生产与隔离研究 style-fit manifest，`off` 只将同一 selector 配置上的 style-fit 权重置为 0；请求身份必须包含 LGBM、style-fit manifest、四席模型的内容哈希及 blend weight。冻结 LGBM 若消费 `market_env_*` 特征，还必须逐席恢复训练时 `market_env_model_version_id`：manifest 自带绑定时直接使用；历史 manifest 缺失时只允许通过现有 replay CLI 的显式逐席 JSON 参数补齐；两者冲突、消费席位缺绑定或绑定未进入 selector config/request identity/fingerprint 时必须 fail-closed。研究覆盖不得修改 pickle、正式 registry、正式 history 或正式 style-fit latest。
   - `style_fit_shadow_report(supervised_bound)` 只读监督式模型推理结果；模型缺失、加载失败或单票特征不可用时，只能显式写 `missing_supervised_shadow_model`。
   - 缺 trader 级标定信息时，只能显式写 `missing_supervised_calibration` 并降低证据等级，不得回退固定人工归一化。
 - registry metadata 必须能追踪：
   - `style_fit_source_mode`
   - `style_fit_shadow_version_id`
+  - `style_fit_shadow_design_version`（新候选与后续显式采用版本必须写；历史 current 可按 artifact 留痕兼容）
   - `style_fit_shadow_label_version`
   - `style_fit_shadow_artifact_path`
   - `style_fit_shadow_status`

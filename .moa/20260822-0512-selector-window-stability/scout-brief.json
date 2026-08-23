@@ -1,0 +1,100 @@
+{
+  "session_id": "20260822-0512-selector-window-stability",
+  "frozen_spec": "Read-only architecture and experiment review for G:/gp/trad. Determine the minimum falsifiable next selector experiment after deterministic weekly 6m rolling refresh repeatedly underperformed the prior-week held 6m model. Separate three competing causes: adding the newest week, dropping the oldest week, and recomputing time-decay weights. Evaluate a three-arm control: A prior-week held 6m incumbent, B current formal 6m rolling refresh, C fixed-start expanding refresh that keeps A's start and extends through B's end. Do not assume expanding is better, do not revive 12m/18m, and do not change production. Recommend which one trader should be tested first, the exact fair prequential OOS semantics, material return/risk/tail/stability evidence, stop rules, minimum implementation surface, tests, rollback, and conditions under which the hypothesis must be closed.",
+  "clarifications_resolved": [
+    {
+      "question": "Is this a production recipe change or a research design review?",
+      "answer": "Research-only design review. No training launch, registry write, model pointer, production recipe, RL, Team Gate, capital, order, or position change is authorized by this review."
+    },
+    {
+      "question": "What current evidence is authoritative?",
+      "answer": "Current local SSOT and completed prequential_oos_evidence.json files. On 2026-08-22 opportunistic, trend, and stable are complete and rejected; explorer is still running and must not be guessed. The prior 2026-08-15 four-seat round is also complete."
+    },
+    {
+      "question": "How should cross-seat performance be handled?",
+      "answer": "Per-seat business-horizon selector OOS is for within-seat promotion only. Cross-seat profitability, drawdown, and trading quality require one shared calendar window and must not be inferred from different trader horizons."
+    }
+  ],
+  "verified_evidence": {
+    "as_of": "2026-08-22T05:12:00+08:00",
+    "formal_recipe": "6m train-window contract, 1m validation, 1m test, 42 trading-day half-life, deterministic LightGBM ranker, trader-specific labels and feature scopes",
+    "comparison_mode": "weekly_refresh_vs_prior_week_hold_v1",
+    "completed_20260822": {
+      "opportunistic": {
+        "candidate_return_pct": -1.8669,
+        "held_return_pct": 0.1830,
+        "delta_pct_points": -2.0498,
+        "fold_record": "1W-3L"
+      },
+      "trend": {
+        "candidate_return_pct": -3.1744,
+        "held_return_pct": 3.0595,
+        "delta_pct_points": -6.2338,
+        "fold_record": "0W-4L"
+      },
+      "stable": {
+        "candidate_return_pct": 2.2234,
+        "held_return_pct": 4.3107,
+        "delta_pct_points": -2.0873,
+        "fold_record": "1W-3L"
+      },
+      "explorer": "pending; do not infer"
+    },
+    "completed_20260815_deltas_pct_points": {
+      "opportunistic": -2.4294,
+      "trend": -4.5856,
+      "stable": -2.5451,
+      "explorer": -3.8884
+    },
+    "window_churn": "Each completed fold has about 117-119 training days and roughly 634k-644k rows. Candidate and held differ by about one trading week at both ends while validation/test windows are paired. A small calendar replacement produced materially different Top20 fee-adjusted posterior returns.",
+    "important_limit": "The present evidence isolates the composite weekly refresh policy, not the causal contribution of added rows versus removed rows versus time-decay reweighting. The two weekly rounds overlap in market weeks and are not independent replications.",
+    "current_registry": "Mixed per-trader production selector remains unchanged since 2026-08-09 17:00:31. Stable uses a 2026-07-20 lineage, trend 2026-07-31, opportunistic 2026-08-07, explorer 2026-08-03."
+  },
+  "focus_files": [
+    "DESIGN.md",
+    "AGENTS.md",
+    "README.md",
+    "docs/architecture/PROJECT_CONTRACTS.md",
+    "docs/architecture/MODEL_VERSION_REGISTRY.md",
+    "docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md",
+    "zservices/training/lgbm_training_runtime.py",
+    "zservices/training/lgbm_training_runtime_ranker_config.py",
+    "zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_lgbm_weekly_training.py",
+    "zservices/trading/stock_selector_auto_promotion_service.py",
+    "tests/unit/zservices/training/test_lgbm_fix_lgbm_2_runtime.py",
+    "tests/unit/test_scheduler_lgbm_weekly_training.py",
+    "runtime_data/stock_selector_prequential_oos/weekly_lgbm__weekly_lgbm_training_20260815_013000_lgbm_weekly_training__lgbm_train_20260815_013020__prequential_oos__lookahead_*/prequential_oos_evidence.json",
+    "runtime_data/stock_selector_prequential_oos/weekly_lgbm__weekly_lgbm_training_20260822_013000_lgbm_weekly_training__lgbm_train_20260822_013014__prequential_oos__lookahead_*/prequential_oos_evidence.json"
+  ],
+  "focus_topics": [
+    "Causal identification of added-week, dropped-week, and time-decay effects",
+    "Point-in-time prequential OOS fairness, embargo, label maturity, and overlap-aware evidence strength",
+    "Research-only release boundary with no second training chain or production registry path",
+    "Per-seat selector metrics versus shared-calendar cross-seat profitability and drawdown",
+    "Smallest implementation and compute budget that can falsify the instability hypothesis"
+  ],
+  "in_scope": [
+    "Challenge whether the proposed three-arm comparison actually identifies the suspected mechanism",
+    "Choose the first trader using current evidence and explain counterexamples",
+    "Specify exact train/validation/test dates or date-selection semantics, frozen inputs, single variable, and comparable metrics",
+    "Specify return, excess, fold stability, tail loss, drawdown/path-risk, turnover or ranking-churn diagnostics only where they are technically valid",
+    "Identify existing functions and tests to reuse and the minimum research-only extension if existing code cannot express fixed-start expanding",
+    "Define smoke, full OOS, stop, rollback, no-promotion, and hypothesis-closure conditions",
+    "Distinguish data-supported findings from hypotheses and identify any cheaper no-write analysis before training"
+  ],
+  "out_of_scope": [
+    "No production selector recipe change or global switch away from formal 6m",
+    "No 12m or 18m resurrection and no global hyperparameter search",
+    "No concurrent training while the formal 2026-08-22 weekly task is running",
+    "No registry/current/latest/history/manifest write outside an explicitly isolated research session",
+    "No RL reward, observation, action, training, serving, Team Gate, style-fit, capital, risk, order, position, or execution change",
+    "No new module, second scheduler consumer, permanent report, broad schema expansion, or hard production gate",
+    "Do not treat oracle or overlapping historical evidence as promotion proof"
+  ],
+  "repo_path": "G:/gp/trad",
+  "exploration_budget": {
+    "max_file_reads": 20,
+    "max_grep_calls": 10,
+    "max_minutes": 10
+  }
+}

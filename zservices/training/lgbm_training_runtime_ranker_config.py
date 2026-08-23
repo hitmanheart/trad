@@ -10,7 +10,7 @@ import hashlib
 import json
 import math
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol, SupportsFloat, SupportsIndex, TypedDict
@@ -29,6 +29,7 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS,
     STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS,
     STOCK_SELECTION_LGBM_DESIGN_VERSION,
+    STOCK_SELECTION_LGBM_EVALUATION_WEIGHT_ANCHOR_POLICY,
     STOCK_SELECTION_LGBM_FEATURE_SET_VERSION,
     STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
     STOCK_SELECTION_LGBM_FORMAL_TRAINING_HORIZON_DAYS_BY_TRADER,
@@ -148,10 +149,7 @@ def build_lgbm_recipe_identity(payload: Mapping[str, object] | None) -> JsonDict
         "lgbm_ranker_overrides": {},
         "lgbm_ranker_overrides_by_trader": {},
     }
-    fields = {
-        key: merged.get(key, default)
-        for key, default in defaults.items()
-    }
+    fields = {key: merged.get(key, default) for key, default in defaults.items()}
     canonical = json.dumps(fields, ensure_ascii=True, sort_keys=True, separators=(",", ":"), default=str)
     return {
         "schema_version": _LGBM_RECIPE_IDENTITY_SCHEMA_VERSION,
@@ -172,9 +170,7 @@ def encode_rank_labels_legacy_0_4(values: list[float]) -> list[int]:
     encoded = [0] * size
     denominator = float(size - 1)
     for rank_position, original_index in enumerate(order):
-        encoded[original_index] = int(
-            min(4, max(0, int(float(rank_position) / denominator * 4.0 + 1e-9)))
-        )
+        encoded[original_index] = int(min(4, max(0, int(float(rank_position) / denominator * 4.0 + 1e-9))))
     return encoded
 
 
@@ -260,8 +256,6 @@ class FeatureScopeTracking(TypedDict, total=False):
 
 def _mapping_or_empty(value: object) -> Mapping[str, object]:
     return value if isinstance(value, Mapping) else {}
-
-
 
 
 def _list_or_empty(value: object) -> list[object]:
@@ -650,11 +644,12 @@ def _resolve_anchor_market_state(
     group_as_of_dates: dict[str, list[str]],
     parts_X: dict[str, list[np.ndarray]],
     feature_cols: list[str],
+    anchor_splits: Sequence[str] = ("train",),
 ) -> MarketState | None:
     feature_index = {str(col): idx for idx, col in enumerate(list(feature_cols or []))}
     latest_date = ""
     latest_state: MarketState | None = None
-    for split in ("train", "val", "test"):
+    for split in anchor_splits:
         dates = list((group_as_of_dates or {}).get(split) or [])
         groups = list((parts_X or {}).get(split) or [])
         for as_of_date, X_group in zip(dates, groups, strict=False):
@@ -669,11 +664,15 @@ def _resolve_anchor_market_state(
     return latest_state
 
 
-def _resolve_latest_group_as_of_date(group_as_of_dates: Mapping[str, object]) -> str:
+def _resolve_latest_group_as_of_date(
+    group_as_of_dates: Mapping[str, object],
+    *,
+    anchor_splits: Sequence[str] = ("train",),
+) -> str:
     """Return the latest valid group date without depending on MarketEnv coverage."""
 
     latest_date = ""
-    for split in ("train", "val", "test"):
+    for split in anchor_splits:
         raw_dates = group_as_of_dates.get(split) if isinstance(group_as_of_dates, Mapping) else None
         for raw_date in _list_or_empty(raw_dates):
             day = str(raw_date or "")
@@ -758,16 +757,25 @@ def _build_sample_weights_for_ranker(
     sample_time_decay_weight_max: float,
     market_state_weight_enabled: bool,
     market_state_weight_profile: str,
+    anchor_splits: Sequence[str] = ("train",),
+    anchor_policy: str = STOCK_SELECTION_LGBM_EVALUATION_WEIGHT_ANCHOR_POLICY,
 ) -> tuple[dict[str, np.ndarray], JsonDict]:
+    resolved_anchor_splits = tuple(str(split).strip() for split in anchor_splits)
+    if not resolved_anchor_splits or len(set(resolved_anchor_splits)) != len(resolved_anchor_splits) or any(split not in {"train", "val", "test"} for split in resolved_anchor_splits):
+        raise ValueError("invalid_sample_weight_anchor_splits")
     anchor_state = _resolve_anchor_market_state(
         group_as_of_dates=group_as_of_dates,
         parts_X=parts_X,
         feature_cols=feature_cols,
+        anchor_splits=resolved_anchor_splits,
     )
     # Recency is a property of the dated training groups, not of MarketEnv
     # availability. A missing MarketEnv vector may disable only its own soft
     # multiplier; it must not flatten the configured time-decay curve.
-    anchor_as_of_date = _resolve_latest_group_as_of_date(group_as_of_dates)
+    anchor_as_of_date = _resolve_latest_group_as_of_date(
+        group_as_of_dates,
+        anchor_splits=resolved_anchor_splits,
+    )
     feature_index = {str(col): idx for idx, col in enumerate(list(feature_cols or []))}
     weights_by_split: dict[str, np.ndarray] = {}
     split_summary: JsonDict = {}
@@ -781,10 +789,14 @@ def _build_sample_weights_for_ranker(
         dates = list((group_as_of_dates or {}).get(split) or [])
         groups = list((parts_X or {}).get(split) or [])
         sizes = list((group_sizes or {}).get(split) or [])
-        for as_of_date, X_group, sz in zip(dates, groups, sizes, strict=False):
+        if len(dates) != len(groups) or len(groups) != len(sizes):
+            raise ValueError(f"sample_weight_group_alignment_invalid:{split}")
+        for as_of_date, X_group, sz in zip(dates, groups, sizes, strict=True):
             group_size = int(sz or 0)
             if group_size <= 0:
-                continue
+                raise ValueError(f"sample_weight_group_size_invalid:{split}")
+            if int(getattr(X_group, "shape", (0,))[0]) != group_size:
+                raise ValueError(f"sample_weight_group_row_count_mismatch:{split}")
             time_mult = _calc_time_decay_multiplier(
                 as_of_date=str(as_of_date or ""),
                 anchor_as_of_date=str(anchor_as_of_date or as_of_date or ""),
@@ -801,9 +813,10 @@ def _build_sample_weights_for_ranker(
                 profile=str(market_state_weight_profile or ""),
             )
             bucket_counts[str(bucket)] = int(bucket_counts.get(str(bucket), 0)) + 1
-            total_group_count += 1
-            if str(bucket) in {"high", "mid", "low"}:
-                effective_market_state_group_count += 1
+            if split in resolved_anchor_splits:
+                total_group_count += 1
+                if str(bucket) in {"high", "mid", "low"}:
+                    effective_market_state_group_count += 1
             final_weight = float(time_mult * market_mult)
             split_weights.append(np.full(group_size, final_weight, dtype=float))
             time_terms.append(float(time_mult))
@@ -821,6 +834,8 @@ def _build_sample_weights_for_ranker(
             "market_state_bucket_counts": {k: int(v) for k, v in bucket_counts.items() if int(v) > 0},
         }
     return weights_by_split, {
+        "sample_weight_anchor_policy": str(anchor_policy),
+        "sample_weight_anchor_splits": list(resolved_anchor_splits),
         "anchor_market_state": _json_dict(anchor_state),
         "time_decay_anchor_as_of_date": str(anchor_as_of_date),
         "sample_time_decay_enabled": bool(sample_time_decay_enabled),
@@ -831,15 +846,9 @@ def _build_sample_weights_for_ranker(
         "market_state_weight_profile": str(market_state_weight_profile or ""),
         "market_state_total_group_count": int(total_group_count),
         "market_state_effective_group_count": int(effective_market_state_group_count),
-        "market_state_weight_effective": bool(
-            market_state_weight_enabled and effective_market_state_group_count > 0
-        ),
+        "market_state_weight_effective": bool(market_state_weight_enabled and effective_market_state_group_count > 0),
         "market_state_weight_fallback_reason": (
-            "training_groups_missing_state"
-            if market_state_weight_enabled
-            and total_group_count > 0
-            and effective_market_state_group_count < total_group_count
-            else ""
+            "training_groups_missing_state" if market_state_weight_enabled and total_group_count > 0 and effective_market_state_group_count < total_group_count else ""
         ),
         "split_summary": split_summary,
     }
@@ -926,19 +935,10 @@ def _build_feature_scope_tracking_by_trader(
     scope_id = str(STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
     scope_signature = str(feature_scope_signature or "").strip() or scope_id
     return {
-        "feature_scope_by_trader": {
-            str(trader_type): scope_id
-            for trader_type in normalized_traders
-        },
-        "feature_scope_signature_by_trader": {
-            str(trader_type): scope_signature
-            for trader_type in normalized_traders
-        },
+        "feature_scope_by_trader": {str(trader_type): scope_id for trader_type in normalized_traders},
+        "feature_scope_signature_by_trader": {str(trader_type): scope_signature for trader_type in normalized_traders},
         "scope_evidence_run_ids": [],
-        "scope_decision_note": (
-            "compat_default_shared_scope_all_traders;"
-            " per-trader factor scope not formally enabled yet"
-        ),
+        "scope_decision_note": ("compat_default_shared_scope_all_traders; per-trader factor scope not formally enabled yet"),
     }
 
 
@@ -959,23 +959,15 @@ def _normalize_feature_scope_spec_by_trader(
         raw_node = _mapping_or_empty(raw_node_value)
         normalized_by_trader[str(trader_type)] = {
             "scope_id": str(raw_node.get("scope_id") or "").strip(),
-            "excluded_feature_groups": _normalize_feature_scope_items(raw_node.get("excluded_feature_groups"))
-            if "excluded_feature_groups" in raw_node
-            else None,
-            "excluded_features": _normalize_feature_scope_items(raw_node.get("excluded_features"))
-            if "excluded_features" in raw_node
-            else None,
+            "excluded_feature_groups": _normalize_feature_scope_items(raw_node.get("excluded_feature_groups")) if "excluded_feature_groups" in raw_node else None,
+            "excluded_features": _normalize_feature_scope_items(raw_node.get("excluded_features")) if "excluded_features" in raw_node else None,
             "fit_reason": str(raw_node.get("fit_reason") or "").strip(),
             "expected_money_improvement": str(raw_node.get("expected_money_improvement") or "").strip(),
             "risk_guardrail": str(raw_node.get("risk_guardrail") or "").strip(),
         }
     return {
         "by_trader": normalized_by_trader,
-        "scope_evidence_run_ids": [
-            str(item).strip()
-            for item in _list_or_empty(payload.get("scope_evidence_run_ids"))
-            if str(item).strip()
-        ],
+        "scope_evidence_run_ids": [str(item).strip() for item in _list_or_empty(payload.get("scope_evidence_run_ids")) if str(item).strip()],
         "scope_decision_note": str(payload.get("scope_decision_note") or "").strip(),
         "paired_control_run_id": str(payload.get("paired_control_run_id") or "").strip(),
         "paired_control_role": str(payload.get("paired_control_role") or "").strip(),
@@ -1035,13 +1027,9 @@ def _default_formal_v11_feature_scope_spec_by_trader(
             "selector_quality_repair__20260515T203719Z",
         ],
         "scope_decision_note": (
-            "formal_v11_1: B structure fields are shared for all traders; "
-            "A market heat fields are stable-only; energy profile fields are trend/opportunistic/explorer-only."
+            "formal_v11_1: B structure fields are shared for all traders; A market heat fields are stable-only; energy profile fields are trend/opportunistic/explorer-only."
             if is_v11_1_formal
-            else (
-                "formal_v11: B structure fields are shared for all traders; "
-                "A market heat fields are stable-only based on paired-control evidence."
-            )
+            else ("formal_v11: B structure fields are shared for all traders; A market heat fields are stable-only based on paired-control evidence.")
         ),
         "paired_control_run_id": "",
         "paired_control_role": "",
@@ -1074,11 +1062,7 @@ def _merge_feature_scope_spec_with_formal_baseline(
         for field_name in ("excluded_feature_groups", "excluded_features"):
             baseline_values = _normalize_feature_scope_items(baseline_node.get(field_name))
             overlay_value = overlay_node.get(field_name)
-            overlay_values = (
-                _normalize_feature_scope_items(overlay_value)
-                if overlay_value is not None
-                else []
-            )
+            overlay_values = _normalize_feature_scope_items(overlay_value) if overlay_value is not None else []
             merged_node[field_name] = _normalize_feature_scope_items([*baseline_values, *overlay_values])
         for field_name in (
             "scope_id",
@@ -1098,15 +1082,9 @@ def _merge_feature_scope_spec_with_formal_baseline(
                 *_list_or_empty(overlay.get("scope_evidence_run_ids")),
             ]
         ),
-        "scope_decision_note": str(
-            overlay.get("scope_decision_note") or baseline.get("scope_decision_note") or ""
-        ).strip(),
-        "paired_control_run_id": str(
-            overlay.get("paired_control_run_id") or baseline.get("paired_control_run_id") or ""
-        ).strip(),
-        "paired_control_role": str(
-            overlay.get("paired_control_role") or baseline.get("paired_control_role") or ""
-        ).strip(),
+        "scope_decision_note": str(overlay.get("scope_decision_note") or baseline.get("scope_decision_note") or "").strip(),
+        "paired_control_run_id": str(overlay.get("paired_control_run_id") or baseline.get("paired_control_run_id") or "").strip(),
+        "paired_control_role": str(overlay.get("paired_control_role") or baseline.get("paired_control_role") or "").strip(),
     }
 
 
@@ -1149,11 +1127,7 @@ def _resolve_feature_scope_plan_for_traders(
         scope_signature = str(resolved_scope.get("feature_scope_signature") or "").strip() or str(STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
         explicit_scope_id = str(override.get("scope_id") or "").strip()
         scope_id = explicit_scope_id or scope_signature
-        if (
-            not explicit_scope_id
-            and not resolved_scope["excluded_feature_groups"]
-            and not resolved_scope["excluded_features"]
-        ):
+        if not explicit_scope_id and not resolved_scope["excluded_feature_groups"] and not resolved_scope["excluded_features"]:
             scope_id = str(STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
             scope_signature = str(STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
         feature_scope_by_trader[str(trader_type)] = str(scope_id)
@@ -1169,26 +1143,16 @@ def _resolve_feature_scope_plan_for_traders(
             "expected_money_improvement": str(override.get("expected_money_improvement") or "").strip(),
             "risk_guardrail": str(override.get("risk_guardrail") or "").strip(),
         }
-    unique_scope_signatures = [
-        str(feature_scope_signature_by_trader.get(str(trader)) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
-        for trader in normalized_traders
-    ]
+    unique_scope_signatures = [str(feature_scope_signature_by_trader.get(str(trader)) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID) for trader in normalized_traders]
     unique_scope_signature_set = {sig for sig in unique_scope_signatures if sig}
     if len(unique_scope_signature_set) == 1:
         only_signature = next(iter(unique_scope_signature_set))
         aggregate_signature = "" if only_signature == str(STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID) else str(only_signature)
     else:
-        aggregate_signature = "__".join(
-            f"{str(trader)}:{str(feature_scope_signature_by_trader.get(str(trader)) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)}"
-            for trader in normalized_traders
-        )
+        aggregate_signature = "__".join(f"{str(trader)}:{str(feature_scope_signature_by_trader.get(str(trader)) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)}" for trader in normalized_traders)
     scope_decision_note = str(normalized_spec.get("scope_decision_note") or "").strip()
     if not scope_decision_note:
-        scope_decision_note = (
-            "compat_default_shared_scope_all_traders"
-            if not aggregate_signature
-            else "per_trader_feature_scope_experiment"
-        )
+        scope_decision_note = "compat_default_shared_scope_all_traders" if not aggregate_signature else "per_trader_feature_scope_experiment"
     return {
         "feature_scope_by_trader": feature_scope_by_trader,
         "feature_scope_signature_by_trader": feature_scope_signature_by_trader,
@@ -1211,9 +1175,7 @@ def _resolve_feature_scope_for_lgbm_training(
     normalized_groups = _normalize_feature_scope_items(excluded_feature_groups)
     normalized_features = _normalize_feature_scope_items(excluded_features)
     available_groups = {
-        str((spec or {}).get("source_provider") or "").strip().lower()
-        for spec in dict(feature_supply_registry or {}).values()
-        if str((spec or {}).get("source_provider") or "").strip()
+        str((spec or {}).get("source_provider") or "").strip().lower() for spec in dict(feature_supply_registry or {}).values() if str((spec or {}).get("source_provider") or "").strip()
     }
     registry_keys = {str(key or "").strip().lower() for key in dict(feature_supply_registry or {}).keys()}
 
@@ -1250,6 +1212,7 @@ def _resolve_feature_scope_for_lgbm_training(
         ),
     }
 
+
 def _build_lgbm_ranker_failure_payload(
     *,
     error: str,
@@ -1279,9 +1242,7 @@ def _build_lgbm_ranker_failure_payload(
         "training_parameter_snapshot": dict(training_parameter_snapshot),
         "label_spec_overrides_by_trader": dict(label_spec_overrides_by_trader),
         "feature_scope_by_trader": _json_dict(feature_scope_tracking.get("feature_scope_by_trader")),
-        "feature_scope_signature_by_trader": _json_dict(
-            feature_scope_tracking.get("feature_scope_signature_by_trader")
-        ),
+        "feature_scope_signature_by_trader": _json_dict(feature_scope_tracking.get("feature_scope_signature_by_trader")),
         "feature_scope_details_by_trader": _json_dict(feature_scope_tracking.get("feature_scope_details_by_trader")),
         "scope_evidence_run_ids": _list_or_empty(feature_scope_tracking.get("scope_evidence_run_ids")),
         "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
@@ -1387,12 +1348,7 @@ def _run_lgbm_stock_behavior_preflight_if_needed(
 ) -> JsonDict:
     stock_behavior_feature_set = set(stock_behavior_feature_columns)
     feature_scope_details = _mapping_or_empty(feature_scope_tracking.get("feature_scope_details_by_trader"))
-    all_feature_cols = {
-        str(col)
-        for scope in list(feature_scope_details.values())
-        if isinstance(scope, Mapping)
-        for col in list(scope.get("feature_cols") or [])
-    }
+    all_feature_cols = {str(col) for scope in list(feature_scope_details.values()) if isinstance(scope, Mapping) for col in list(scope.get("feature_cols") or [])}
     if not any(str(col) in stock_behavior_feature_set for col in all_feature_cols):
         return {}
 
@@ -1519,15 +1475,14 @@ def _prepare_lgbm_ranker_training_inputs(
         sample_time_decay_weight_max=float(sample_time_decay_weight_max),
         market_state_weight_enabled=bool(market_state_weight_enabled),
         market_state_weight_profile=str(market_state_weight_profile or ""),
+        anchor_splits=("train",),
+        anchor_policy=STOCK_SELECTION_LGBM_EVALUATION_WEIGHT_ANCHOR_POLICY,
     )
-    dataset_weight_summary["market_env_daily_facts_binding"] = _json_dict(
-        (ds_stats or {}).get("market_env_daily_facts_binding")
-    )
+    dataset_weight_summary["market_env_daily_facts_binding"] = _json_dict((ds_stats or {}).get("market_env_daily_facts_binding"))
     if (
         bool(market_state_weight_enabled)
         and _int_or_zero(dataset_weight_summary.get("market_state_total_group_count")) > 0
-        and _int_or_zero(dataset_weight_summary.get("market_state_effective_group_count"))
-        < _int_or_zero(dataset_weight_summary.get("market_state_total_group_count"))
+        and _int_or_zero(dataset_weight_summary.get("market_state_effective_group_count")) < _int_or_zero(dataset_weight_summary.get("market_state_total_group_count"))
     ):
         return {
             "success": False,
@@ -1535,6 +1490,27 @@ def _prepare_lgbm_ranker_training_inputs(
                 "trader_type": str(trader_type),
                 "success": False,
                 "error": "market_state_weight_enabled_but_training_groups_missing_state",
+                "label_version": str(label_version),
+                "label_family": str(label_family),
+                "horizon_days": int(horizon_days),
+                "train_group_count": int(len(g_train)),
+                "val_group_count": int(len(g_val)),
+                "test_group_count": int(len(group_sizes["test"])),
+                "dataset_weight_summary": dict(dataset_weight_summary),
+            },
+            "ds_stats": _json_dict(ds_stats) if isinstance(ds_stats, Mapping) else None,
+            "quality_inputs": {},
+        }
+
+    w_train = weights_by_split.get("train")
+    w_val = weights_by_split.get("val")
+    if not isinstance(w_train, np.ndarray) or w_train.size != y_train.size or not isinstance(w_val, np.ndarray) or w_val.size != y_val.size:
+        return {
+            "success": False,
+            "model": {
+                "trader_type": str(trader_type),
+                "success": False,
+                "error": "sample_weight_row_count_mismatch",
                 "label_version": str(label_version),
                 "label_family": str(label_family),
                 "horizon_days": int(horizon_days),
@@ -1571,22 +1547,12 @@ def _prepare_lgbm_ranker_training_inputs(
         if not bool(train_quality.get("passed", False)):
             gate_mode = str(new_feature_coverage_gate_mode or "strict").strip().lower()
             failing_train_features = [
-                str(item.get("feature") or "")
-                for item in _list_or_empty(train_quality.get("failing_new_features"))
-                if isinstance(item, Mapping) and str(item.get("feature") or "").strip()
+                str(item.get("feature") or "") for item in _list_or_empty(train_quality.get("failing_new_features")) if isinstance(item, Mapping) and str(item.get("feature") or "").strip()
             ]
             failing_train_feature_set = set(failing_train_features)
             if gate_mode == "repair_soft_drop" and failing_train_feature_set:
-                keep_indices = [
-                    idx
-                    for idx, feature_name in enumerate(effective_feature_cols)
-                    if str(feature_name) not in failing_train_feature_set
-                ]
-                soft_dropped_features = [
-                    str(feature_name)
-                    for feature_name in effective_feature_cols
-                    if str(feature_name) in failing_train_feature_set
-                ]
+                keep_indices = [idx for idx, feature_name in enumerate(effective_feature_cols) if str(feature_name) not in failing_train_feature_set]
+                soft_dropped_features = [str(feature_name) for feature_name in effective_feature_cols if str(feature_name) in failing_train_feature_set]
                 if not keep_indices:
                     return {
                         "success": False,
@@ -1606,13 +1572,7 @@ def _prepare_lgbm_ranker_training_inputs(
                         "quality_inputs": {},
                     }
                 effective_feature_cols = [str(effective_feature_cols[idx]) for idx in keep_indices]
-                effective_parts_x = {
-                    split: [
-                        np.asarray(arr, dtype=float)[:, keep_indices].astype(float, copy=False)
-                        for arr in list(parts_X.get(split) or [])
-                    ]
-                    for split in ("train", "val", "test")
-                }
+                effective_parts_x = {split: [np.asarray(arr, dtype=float)[:, keep_indices].astype(float, copy=False) for arr in list(parts_X.get(split) or [])] for split in ("train", "val", "test")}
                 x_train = np.vstack(effective_parts_x["train"]).astype(float, copy=False)
                 x_val = np.vstack(effective_parts_x["val"]).astype(float, copy=False)
                 data_quality["gate_mode"] = "repair_soft_drop"
@@ -1668,8 +1628,8 @@ def _prepare_lgbm_ranker_training_inputs(
         "g_val": g_val,
         "effective_feature_cols": list(effective_feature_cols),
         "effective_parts_X": effective_parts_x,
-        "w_train": weights_by_split.get("train"),
-        "w_val": weights_by_split.get("val"),
+        "w_train": w_train,
+        "w_val": w_val,
         "w_test": weights_by_split.get("test"),
         "dataset_weight_summary": dict(dataset_weight_summary),
         "data_quality": dict(data_quality),
@@ -1781,35 +1741,23 @@ def _compute_lgbm_ranker_post_fit_diagnostics(
     quality_payload: JsonDict = {
         "feature_cols": list(effective_feature_cols),
         "parts_X": effective_parts_X,
-        "group_symbols": (
-            shared_parts.get("group_symbols") if isinstance(shared_parts.get("group_symbols"), Mapping) else {}
-        ),
+        "group_symbols": (shared_parts.get("group_symbols") if isinstance(shared_parts.get("group_symbols"), Mapping) else {}),
         "group_sizes": group_sizes,
         "group_as_of_dates": group_as_of_dates,
         "future_return_parts": future_return_parts,
-        "future_max_drawdown_parts": (
-            shared_parts.get("future_max_drawdown_parts")
-            if isinstance(shared_parts.get("future_max_drawdown_parts"), Mapping)
-            else {}
-        ),
+        "future_max_drawdown_parts": (shared_parts.get("future_max_drawdown_parts") if isinstance(shared_parts.get("future_max_drawdown_parts"), Mapping) else {}),
         "score_parts": score_parts,
     }
     try:
         val_scores = np.asarray(model.predict(X_val), dtype=float)
-        score_parts["val"] = [
-            np.asarray(x, dtype=float)
-            for x in _split_scores_by_group_sizes(scores=val_scores, group_sizes=list(g_val))
-        ]
+        score_parts["val"] = [np.asarray(x, dtype=float) for x in _split_scores_by_group_sizes(scores=val_scores, group_sizes=list(g_val))]
     except model_diagnostic_exceptions:
         score_parts["val"] = []
     try:
         if group_sizes["test"] and effective_parts_X["test"]:
             x_test = np.vstack(effective_parts_X["test"]).astype(float, copy=False)
             test_scores = np.asarray(model.predict(x_test), dtype=float)
-            score_parts["test"] = [
-                np.asarray(x, dtype=float)
-                for x in _split_scores_by_group_sizes(scores=test_scores, group_sizes=list(group_sizes["test"]))
-            ]
+            score_parts["test"] = [np.asarray(x, dtype=float) for x in _split_scores_by_group_sizes(scores=test_scores, group_sizes=list(group_sizes["test"]))]
     except model_diagnostic_exceptions:
         score_parts["test"] = []
 
@@ -1860,9 +1808,7 @@ def _build_lgbm_ranker_model_artifact_payload(
         "feature_cols": list(effective_feature_cols),
         "design_version": str(design_version),
         "feature_set_version": str(feature_set_version),
-        "price_adjustment_semantics": str(
-            training_parameter_snapshot.get("price_adjustment_semantics") or "raw_ohlcv_v1"
-        ),
+        "price_adjustment_semantics": str(training_parameter_snapshot.get("price_adjustment_semantics") or "raw_ohlcv_v1"),
         "price_input_identity": dict(price_input_identity or {}),
         "label_family_version": str(label_family_version),
         "training_profile_id": str(resolved_training_profile_id),

@@ -378,8 +378,8 @@
   - 只有当"来源正确（supervised）+ 风格匹配成立 + 正式 money-first 辅助读板不恶化"同时满足，才允许申请 `apply_candidate`；
   - 人话：先确认是监督学习版、票也分对人了、真钱层也没变差，才有资格谈晋级。
   - 当前额外边界：即使上述条件满足，`style_fit` 也仍先按影子证据治理，不直接替代 LGBM 收益预测主分。
-  - 若要诊断 `v1 / v2 / off`，只使用 `tools/replay_weekly_stock_selection_history.py` 的 `--alignment-mode research-compare`、四个正式 trader 和三份隔离 snapshot 根；`candidate_v2` 额外传隔离 style-fit manifest。冻结 selector manifest 消费 `market_env_*` 但缺历史绑定时，必须通过 `--selector-market-env-model-version-ids-json` 逐席补齐训练时版本；入口会把该绑定与 LGBM/style-fit 四席模型及权重一起写入请求身份和指纹，禁止静默读取当前 MarketEnv active，也禁止覆盖正式 `runtime_data/stock_selection_history`。
-  - 历史 v2 候选必须先用同一旧 selector manifest、显式 `training_as_of_date` 和隔离 model/artifact 目录重训；评估从训练日后的首个交易日开始。若不足 25 个成熟交易日，只能作为同窗诊断，不得称为 fair25d 或 OOS 晋级证据。
+  - 若要诊断生产冠军、研究挑战者和关闭 style-fit 三臂，只使用 `tools/replay_weekly_stock_selection_history.py` 的 `--alignment-mode research-compare`、四个正式 trader 和三份隔离 snapshot 根；实验臂统一为 `production_current / research_challenger / off`，不再把模型版本号写进角色名称。三臂 selector 都取 registry 当前 4-trader mixed 快照；selector manifest 可不传，传入时只作为与 registry current 严格一致的证明。`production_current` 必须显式传当前生产 style-fit manifest，`research_challenger` 必须显式传隔离研究 style-fit manifest，`off` 只将同一 selector 配置的 style-fit 权重置为 0。冻结 selector manifest 消费 `market_env_*` 但缺历史绑定时，必须通过 `--selector-market-env-model-version-ids-json` 逐席补齐训练时版本；入口会把该绑定与 LGBM/style-fit 四席模型及权重一起写入请求身份和指纹，禁止静默读取当前 MarketEnv active，也禁止覆盖正式 `runtime_data/stock_selection_history`。
+  - 历史研究挑战者必须先用同一 selector manifest、显式 `training_as_of_date` 和隔离 model/artifact 目录重训；评估从训练日后的首个交易日开始。若不足 25 个成熟交易日，只能作为同窗诊断，不得称为 fair25d 或 OOS 晋级证据。
 
 ## 0.7 统一评价主链 vs 解释性资产 vs 认知层（必须区分）
 

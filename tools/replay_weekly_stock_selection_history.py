@@ -23,6 +23,10 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from share.contracts.model_version_contracts import (
+    STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION,
+)
+
 _CANONICAL_TRADER_TYPES = ("stable", "trend", "opportunistic", "explorer")
 _STYLE_FIT_METADATA_KEYS = (
     "style_fit_source_mode",
@@ -91,6 +95,142 @@ def _style_fit_manifest_model_paths(
     if missing or missing_files:
         raise SystemExit("research_style_fit_manifest_model_paths_missing")
     return paths
+
+
+def _normalise_model_paths(value: object) -> dict[str, str]:
+    if not isinstance(value, dict):
+        return {}
+    return {
+        str(trader).strip().lower(): str(path or "").strip()
+        for trader, path in value.items()
+        if str(trader).strip() and str(path or "").strip()
+    }
+
+
+def _require_selector_manifest_matches_registry(
+    *,
+    registry_current: dict[str, object],
+    selector_manifest: dict[str, object],
+    selector_version_id: str,
+    selector_model_paths: dict[str, str],
+    selector_market_env_bindings: dict[str, str],
+) -> None:
+    registry_version_id = str(registry_current.get("version_id") or "").strip()
+    registry_config_raw = registry_current.get("config")
+    registry_metadata_raw = registry_current.get("metadata")
+    if not isinstance(registry_config_raw, dict) or not isinstance(registry_metadata_raw, dict):
+        raise SystemExit("style_fit_experiment_current_selector_registry_missing")
+    registry_config = {str(key): value for key, value in registry_config_raw.items()}
+    registry_metadata = {str(key): value for key, value in registry_metadata_raw.items()}
+    if registry_version_id != selector_version_id:
+        raise SystemExit("style_fit_experiment_selector_manifest_version_mismatch")
+    registry_model_paths = _normalise_model_paths(
+        registry_config.get("lgbm_ranker_model_paths")
+    )
+    if registry_model_paths != selector_model_paths:
+        raise SystemExit("style_fit_experiment_selector_manifest_model_paths_mismatch")
+    registry_market_env_bindings = _normalise_model_paths(
+        registry_config.get("lgbm_ranker_market_env_model_version_ids")
+    )
+    if registry_market_env_bindings != selector_market_env_bindings:
+        raise SystemExit("style_fit_experiment_selector_manifest_market_env_mismatch")
+    missing_metadata = [
+        key
+        for key in _STYLE_FIT_METADATA_KEYS
+        if not str(registry_metadata.get(key) or "").strip()
+        or not str(selector_manifest.get(key) or "").strip()
+    ]
+    if missing_metadata:
+        raise SystemExit(
+            "style_fit_experiment_selector_manifest_style_metadata_missing:"
+            + ",".join(missing_metadata)
+        )
+    mismatched_metadata = [
+        key
+        for key in _STYLE_FIT_METADATA_KEYS
+        if str(registry_metadata.get(key) or "").strip()
+        != str(selector_manifest.get(key) or "").strip()
+    ]
+    if mismatched_metadata:
+        raise SystemExit(
+            "style_fit_experiment_selector_manifest_style_metadata_mismatch:"
+            + ",".join(mismatched_metadata)
+        )
+    registry_design = str(
+        registry_metadata.get("style_fit_shadow_design_version") or ""
+    ).strip()
+    manifest_design = str(
+        selector_manifest.get("style_fit_shadow_design_version") or ""
+    ).strip()
+    if registry_design != manifest_design:
+        raise SystemExit(
+            "style_fit_experiment_selector_manifest_style_metadata_mismatch:"
+            "style_fit_shadow_design_version"
+        )
+
+
+def _require_style_manifest_matches_metadata(
+    *,
+    manifest: dict[str, object],
+    manifest_path: Path,
+    metadata: dict[str, object],
+    error_prefix: str,
+) -> None:
+    metadata_artifact_path = Path(
+        str(metadata.get("style_fit_shadow_artifact_path") or "").strip()
+    )
+    if metadata_artifact_path.resolve() != manifest_path.resolve():
+        raise SystemExit(f"{error_prefix}_artifact_path_mismatch")
+    style_selector_version = str(manifest.get("selector_version_id") or "").strip()
+    if not style_selector_version:
+        raise SystemExit(f"{error_prefix}_selector_version_missing")
+    manifest_design_version = str(manifest.get("design_version") or "").strip()
+    manifest_version_id = str(
+        manifest.get("style_fit_shadow_version_id") or ""
+    ).strip()
+    metadata_version_id = str(
+        metadata.get("style_fit_shadow_version_id") or ""
+    ).strip()
+    if manifest_version_id:
+        manifest_metadata_design = str(
+            manifest.get("style_fit_shadow_design_version") or ""
+        ).strip()
+        metadata_design = str(
+            metadata.get("style_fit_shadow_design_version") or ""
+        ).strip()
+        if (
+            not manifest_design_version
+            or manifest_metadata_design != manifest_design_version
+            or metadata_design != manifest_design_version
+        ):
+            raise SystemExit(f"{error_prefix}_design_version_mismatch")
+        if metadata_version_id != manifest_version_id:
+            raise SystemExit(f"{error_prefix}_version_mismatch")
+        if manifest_design_version == STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION:
+            job_id = str(manifest.get("job_id") or "").strip()
+            expected_version_id = (
+                f"supervised_shadow::{manifest_design_version}::"
+                f"{style_selector_version}::{job_id}"
+            )
+            if not job_id or manifest_version_id != expected_version_id:
+                raise SystemExit(f"{error_prefix}_version_mismatch")
+    elif manifest_design_version == "style_fit_shadow_supervised_v1":
+        expected_version_id = f"supervised_shadow::{style_selector_version}"
+        if metadata_version_id != expected_version_id:
+            raise SystemExit(f"{error_prefix}_version_mismatch")
+    else:
+        raise SystemExit(f"{error_prefix}_explicit_version_id_missing")
+    if str(manifest.get("source_mode") or "").strip() != str(
+        metadata.get("style_fit_source_mode") or ""
+    ).strip():
+        raise SystemExit(f"{error_prefix}_source_mode_mismatch")
+    if str(manifest.get("label_version") or "").strip() != str(
+        metadata.get("style_fit_shadow_label_version") or ""
+    ).strip():
+        raise SystemExit(f"{error_prefix}_label_version_mismatch")
+    trained_at = str(manifest.get("timestamp") or manifest.get("generated_at") or "").strip()
+    if trained_at != str(metadata.get("style_fit_shadow_trained_at") or "").strip():
+        raise SystemExit(f"{error_prefix}_trained_at_mismatch")
 
 
 def _resolve_selector_market_env_bindings(
@@ -214,19 +354,19 @@ def main() -> int:
     ap.add_argument(
         "--style-fit-experiment-arm",
         default="",
-        choices=["", "current_v1", "candidate_v2", "off"],
+        choices=["", "production_current", "research_challenger", "off"],
         help="research-only style-fit 三臂；仅允许 research-compare + 隔离目录",
     )
     ap.add_argument(
         "--style-fit-manifest-path",
         default="",
-        help="current_v1/candidate_v2 的冻结 style-fit manifest；不得写入或替换正式 registry",
+        help="production_current/research_challenger 的显式 style-fit manifest；不得写入或替换正式 registry",
     )
     ap.add_argument(
         "--style-fit-blend-weight",
         type=float,
         default=None,
-        help="三臂混分权重；current_v1/candidate_v2 固定 0.10，off 固定 0",
+        help="三臂混分权重；production_current/research_challenger 固定 0.10，off 固定 0",
     )
     ap.add_argument("--candidate-generation-config-path", default="", help="research-only 候选配置 JSON；必须输出到隔离目录")
     ap.add_argument(
@@ -425,10 +565,10 @@ def main() -> int:
         )
         if abs(requested_weight - expected_weight) > 1e-12:
             raise SystemExit("style_fit_experiment_arm_weight_mismatch")
-        if style_fit_arm == "candidate_v2" and not style_fit_manifest_raw:
-            raise SystemExit("candidate_v2_requires_style_fit_manifest")
-        if style_fit_arm == "current_v1" and manifest_path is not None and not style_fit_manifest_raw:
-            raise SystemExit("historical_current_v1_requires_style_fit_manifest")
+        if style_fit_arm == "research_challenger" and not style_fit_manifest_raw:
+            raise SystemExit("research_challenger_requires_style_fit_manifest")
+        if style_fit_arm == "production_current" and not style_fit_manifest_raw:
+            raise SystemExit("production_current_requires_style_fit_manifest")
         if style_fit_arm == "off" and style_fit_manifest_raw:
             raise SystemExit("style_fit_manifest_not_allowed_for_off")
 
@@ -442,20 +582,35 @@ def main() -> int:
         current_metadata = current.get("metadata") if isinstance(current, dict) else None
         if not isinstance(current_config, dict) or not isinstance(current_metadata, dict):
             raise SystemExit("style_fit_experiment_current_selector_registry_missing")
-        if selector_config_override is None:
-            selector_config_override = dict(current_config)
-            selector_version_id_override = str(current.get("version_id") or "").strip()
-            raw_current_bindings = current_config.get(
-                "lgbm_ranker_market_env_model_version_ids"
-            )
-            if isinstance(raw_current_bindings, dict):
-                selector_market_env_bindings = {
-                    trader: str(raw_current_bindings.get(trader) or "").strip()
-                    for trader in _CANONICAL_TRADER_TYPES
-                    if str(raw_current_bindings.get(trader) or "").strip()
-                }
-        if not selector_version_id_override:
+        registry_version_id = str(current.get("version_id") or "").strip()
+        registry_model_paths = _normalise_model_paths(
+            current_config.get("lgbm_ranker_model_paths")
+        )
+        registry_market_env_bindings = _normalise_model_paths(
+            current_config.get("lgbm_ranker_market_env_model_version_ids")
+        )
+        if not registry_version_id:
             raise SystemExit("style_fit_experiment_selector_version_missing")
+        if set(registry_model_paths) != set(_CANONICAL_TRADER_TYPES):
+            raise SystemExit("style_fit_experiment_lgbm_model_paths_missing")
+        if set(registry_market_env_bindings) != set(_CANONICAL_TRADER_TYPES):
+            raise SystemExit("style_fit_experiment_market_env_bindings_missing")
+        if selector_manifest is not None:
+            if selector_config_override is None:
+                raise SystemExit("style_fit_experiment_selector_manifest_config_missing")
+            selector_model_paths = _normalise_model_paths(
+                selector_config_override.get("lgbm_ranker_model_paths")
+            )
+            _require_selector_manifest_matches_registry(
+                registry_current={str(key): value for key, value in current.items()},
+                selector_manifest=selector_manifest,
+                selector_version_id=selector_version_id_override,
+                selector_model_paths=selector_model_paths,
+                selector_market_env_bindings=selector_market_env_bindings,
+            )
+        selector_config_override = dict(current_config)
+        selector_version_id_override = registry_version_id
+        selector_market_env_bindings = dict(registry_market_env_bindings)
         if candidate_generation_config_override is None:
             from zservices.trading.candidate_generation_config.index_service import (
                 load_effective_candidate_generation_config,
@@ -473,14 +628,50 @@ def main() -> int:
                 candidate_config_version_id
             )
 
-        if style_fit_arm == "candidate_v2":
+        if style_fit_arm == "production_current":
+            missing_metadata = [
+                key
+                for key in _STYLE_FIT_METADATA_KEYS
+                if not str(current_metadata.get(key) or "").strip()
+            ]
+            if missing_metadata:
+                raise SystemExit(
+                    "production_current_style_metadata_missing:"
+                    + ",".join(missing_metadata)
+                )
+            style_fit_shadow_metadata_override = {
+                key: current_metadata[key] for key in _STYLE_FIT_METADATA_KEYS
+            }
+            production_design_version = str(
+                current_metadata.get("style_fit_shadow_design_version") or ""
+            ).strip()
+            if production_design_version:
+                style_fit_shadow_metadata_override[
+                    "style_fit_shadow_design_version"
+                ] = production_design_version
+            style_manifest_path = Path(style_fit_manifest_raw)
+            style_manifest = _load_json_dict(
+                style_manifest_path,
+                error_prefix="production_current_style_fit_manifest",
+            )
+            _require_style_manifest_matches_metadata(
+                manifest=style_manifest,
+                manifest_path=style_manifest_path,
+                metadata=style_fit_shadow_metadata_override,
+                error_prefix="production_current_style_fit",
+            )
+        elif style_fit_arm == "research_challenger":
             style_manifest_path = Path(style_fit_manifest_raw)
             style_manifest = _load_json_dict(
                 style_manifest_path,
                 error_prefix="research_style_fit_manifest",
             )
-            if str(style_manifest.get("design_version") or "") != "style_fit_shadow_supervised_v2":
-                raise SystemExit("candidate_v2_requires_style_fit_shadow_supervised_v2")
+            if str(style_manifest.get("design_version") or "").strip() != (
+                STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION
+            ):
+                raise SystemExit(
+                    "research_challenger_requires_current_style_fit_design_version"
+                )
             missing_metadata = [
                 key for key in _STYLE_FIT_METADATA_KEYS if not str(style_manifest.get(key) or "").strip()
             ]
@@ -492,59 +683,43 @@ def main() -> int:
                 key: style_manifest[key]
                 for key in _STYLE_FIT_METADATA_KEYS
             }
-            style_fit_shadow_metadata_override["style_fit_shadow_artifact_path"] = style_manifest_path.as_posix()
-        elif style_fit_arm == "current_v1" and style_fit_manifest_raw:
-            if selector_manifest is None or manifest_path is None:
-                raise SystemExit("historical_current_v1_requires_selector_manifest")
-            style_manifest_path = Path(style_fit_manifest_raw)
-            style_manifest = _load_json_dict(
-                style_manifest_path,
-                error_prefix="research_style_fit_manifest",
-            )
-            if str(style_manifest.get("design_version") or "") != "style_fit_shadow_supervised_v1":
-                raise SystemExit("current_v1_requires_style_fit_shadow_supervised_v1")
+            challenger_design_version = str(
+                style_manifest.get("style_fit_shadow_design_version") or ""
+            ).strip()
+            if challenger_design_version:
+                style_fit_shadow_metadata_override[
+                    "style_fit_shadow_design_version"
+                ] = challenger_design_version
             style_selector_version = str(style_manifest.get("selector_version_id") or "").strip()
             if style_selector_version != selector_version_id_override:
-                raise SystemExit("current_v1_selector_version_mismatch")
-            style_selector_manifest_raw = str(
-                style_manifest.get("selector_manifest_path") or ""
-            ).strip()
-            if not style_selector_manifest_raw or (
-                Path(style_selector_manifest_raw).resolve() != manifest_path.resolve()
-            ):
-                raise SystemExit("current_v1_selector_manifest_path_mismatch")
-            missing_metadata = [
-                key
-                for key in _STYLE_FIT_METADATA_KEYS
-                if not str(selector_manifest.get(key) or "").strip()
-            ]
-            if missing_metadata:
-                raise SystemExit(
-                    "current_v1_selector_manifest_metadata_missing:"
-                    + ",".join(missing_metadata)
-                )
-            style_fit_shadow_metadata_override = {
-                key: selector_manifest[key]
-                for key in _STYLE_FIT_METADATA_KEYS
-            }
-            metadata_artifact_path = Path(
-                str(style_fit_shadow_metadata_override["style_fit_shadow_artifact_path"])
+                raise SystemExit("research_challenger_selector_version_mismatch")
+            if selector_manifest is not None and manifest_path is not None:
+                style_selector_manifest_raw = str(
+                    style_manifest.get("selector_manifest_path") or ""
+                ).strip()
+                if not style_selector_manifest_raw or (
+                    Path(style_selector_manifest_raw).resolve() != manifest_path.resolve()
+                ):
+                    raise SystemExit(
+                        "research_challenger_selector_manifest_path_mismatch"
+                    )
+            _require_style_manifest_matches_metadata(
+                manifest=style_manifest,
+                manifest_path=style_manifest_path,
+                metadata=style_fit_shadow_metadata_override,
+                error_prefix="research_challenger_style_fit",
             )
-            if metadata_artifact_path.resolve() != style_manifest_path.resolve():
-                raise SystemExit("current_v1_style_fit_artifact_path_mismatch")
-            expected_style_version = f"supervised_shadow::{style_selector_version}"
-            if str(
-                style_fit_shadow_metadata_override.get("style_fit_shadow_version_id") or ""
-            ) != expected_style_version:
-                raise SystemExit("current_v1_style_fit_version_mismatch")
-            if str(style_manifest.get("source_mode") or "") != str(
-                style_fit_shadow_metadata_override.get("style_fit_source_mode") or ""
-            ):
-                raise SystemExit("current_v1_style_fit_source_mode_mismatch")
-            if str(style_manifest.get("label_version") or "") != str(
-                style_fit_shadow_metadata_override.get("style_fit_shadow_label_version") or ""
-            ):
-                raise SystemExit("current_v1_style_fit_label_version_mismatch")
+            active_style_raw = str(
+                current_metadata.get("style_fit_shadow_artifact_path") or ""
+            ).strip()
+            if not active_style_raw:
+                raise SystemExit(
+                    "research_challenger_current_style_fit_identity_missing"
+                )
+            if Path(active_style_raw).resolve() == style_manifest_path.resolve():
+                raise SystemExit(
+                    "research_challenger_requires_isolated_style_fit_manifest"
+                )
         else:
             missing_metadata = [
                 key for key in _STYLE_FIT_METADATA_KEYS if not str(current_metadata.get(key) or "").strip()
@@ -557,6 +732,13 @@ def main() -> int:
                 key: current_metadata[key]
                 for key in _STYLE_FIT_METADATA_KEYS
             }
+            current_design_version = str(
+                current_metadata.get("style_fit_shadow_design_version") or ""
+            ).strip()
+            if current_design_version:
+                style_fit_shadow_metadata_override[
+                    "style_fit_shadow_design_version"
+                ] = current_design_version
             style_manifest_path = Path(
                 str(style_fit_shadow_metadata_override["style_fit_shadow_artifact_path"])
             )
@@ -579,7 +761,7 @@ def main() -> int:
         }
         style_fit_formal_blend_weight_override = float(requested_weight)
         replay_request_identity = {
-            "schema_version": "style_fit_selector_replay_identity_v2",
+            "schema_version": "style_fit_selector_replay_identity_v3",
             "alignment_mode": "research-compare",
             "experiment_arm": style_fit_arm,
             "trader_types": list(_CANONICAL_TRADER_TYPES),

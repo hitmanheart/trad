@@ -41,8 +41,12 @@ STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MIN = 0.35
 STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MAX = 2.00
 STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_ENABLED = True
 STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_PROFILE = "market_state_soft_v1"
+STOCK_SELECTION_LGBM_EVALUATION_WEIGHT_ANCHOR_POLICY = "train_split_latest_group_v1"
+STOCK_SELECTION_LGBM_DEPLOYMENT_REFIT_WEIGHT_ANCHOR_POLICY = (
+    "all_mature_splits_latest_group_v1"
+)
 STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION = (
-    "stock_selector_prequential_oos_v4_trader_horizon_topk20"
+    "stock_selector_prequential_oos_v5_train_only_weight_anchor_trader_horizon_topk20"
 )
 STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK = 20
 STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK = STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK
@@ -99,7 +103,7 @@ def validate_stock_selection_lgbm_formal_recipe(recipe: Mapping[str, object]) ->
 STOCK_SELECTION_SUPERVISED_DESIGN_VERSION = "stock_selection_supervised_baseline_v1"
 STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION = "stock_selection_supervised_features_v1"
 STOCK_SELECTION_SUPERVISED_LABEL_VERSION = "label_v2_open_open_h5"
-STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION = "style_fit_shadow_supervised_v2"
+STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION = "style_fit_shadow_supervised_v3"
 STYLE_FIT_SHADOW_SUPERVISED_FEATURE_SET_VERSION = "stock_selection_supervised_features_v1"
 STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION = "style_fit_shadow_label_trader_aligned_v1"
 HELD_ACTION_SHADOW_SUPERVISED_DESIGN_VERSION = "held_action_shadow_supervised_v1"
@@ -401,6 +405,8 @@ def get_style_fit_shadow_supervised_version_contract() -> JsonDict:
             "正式排序允许在监督式来源门禁下按小权重混入 LGBM 主分，并继续保留 diagnostics 留痕。",
             "缺监督式模型、缺单票特征、缺标定或来源不是 supervised_shadow_model 时必须 fail-fast，禁止回退纯 LGBM 分位排序冒充混分结果。",
             "v2 起训练排序必须保持特征、标签和样本权重的同一行身份；v1 产物受历史行错位影响，不得作为可信回滚模型或新晋级证据。",
+            "v3 按完整 as_of_date 划分内部时间验证集，并清除 label_exit_date 进入验证期的训练行；v2 的行级 80/20 validation_corr 不得作为独立时间 OOS 或新晋级证据。",
+            "v3 当前只允许作为研究挑战者写入 runtime_data/research；未取得独立同窗证据并显式采用前，LGBM 自动晋级必须继承现任 style-fit 元数据。",
             "监督式训练允许按 trader 留痕 sample_weight_policy_by_trader；当前 explorer 可使用 explorer_repair_focus_v1 强化修复型样本。",
             "当前仍不得直接进入真钱裁决或 RL 真值标签。",
         ],

@@ -409,6 +409,7 @@ def _build_fair25d_generate_plan_payload(
     research: Mapping[str, object],
     research_lag: int | None,
     max_stale: int,
+    selector_activation: Mapping[str, object],
 ) -> JsonDict:
     runtime_channel = str(
         task.metadata.get("runtime_channel") or f"{task.metadata.get('runtime_channel_prefix') or 'research_current_incumbents_policy_raw_fair25d'}_{latest_completed_day.replace('-', '')}_200kacct"
@@ -426,6 +427,7 @@ def _build_fair25d_generate_plan_payload(
         "max_stale_trading_days": int(max_stale),
         "latest_research_current_incumbents_fair25d": dict(research),
         "latest_research_lag_trading_days": research_lag,
+        "selector_activation": dict(selector_activation),
         "facts_only": True,
     }
 
@@ -441,6 +443,7 @@ def _rebuild_current_selector_snapshots_for_fair25d(
     selected_days: list[str],
     runtime_channel: str,
     trace_id: str,
+    current_selector_activation: Mapping[str, object] | None = None,
 ) -> JsonDict:
     """Build isolated current-selector snapshots before a research fair25d replay."""
     try:
@@ -449,7 +452,36 @@ def _rebuild_current_selector_snapshots_for_fair25d(
         from zservices.data.unified_symbol_service import get_unified_symbol_service
         from zservices.trading.stock_selection_snapshot_replay_service import (
             _replay_stock_selection_history_for_days,
+            validate_stock_selection_snapshot_time_alignment,
         )
+        from zservices.trading.stock_selector_config_registry import (
+            resolve_current_stock_selector_activation,
+        )
+
+        selector_activation = (
+            dict(current_selector_activation)
+            if isinstance(current_selector_activation, Mapping)
+            else resolve_current_stock_selector_activation()
+        )
+        if str(selector_activation.get("status") or "") != "ok":
+            return {
+                "status": "error",
+                "reason": "current_selector_registry_activation_unavailable",
+                "selector_activation": selector_activation,
+                "facts_only": True,
+            }
+        activation_boundary = str(
+            selector_activation.get("plan_dates_must_be_strictly_after") or ""
+        ).strip()
+        invalid_days = [day for day in selected_days if not activation_boundary or day <= activation_boundary]
+        if invalid_days:
+            return {
+                "status": "error",
+                "reason": "selector_snapshot_days_predate_registry_activation",
+                "selector_activation": selector_activation,
+                "invalid_dates": invalid_days[:20],
+                "facts_only": True,
+            }
 
         snapshot_root = Path("runtime_data") / "research_current_selector_snapshots" / _safe_fair25d_snapshot_path_token(runtime_channel) / _safe_fair25d_snapshot_path_token(trace_id)
         bootstrap_services(get_container())
@@ -465,7 +497,16 @@ def _rebuild_current_selector_snapshots_for_fair25d(
         skipped = _dict_or_empty(result.get("skipped"))
         failed_days = _int_or_default(result.get("failed_days"))
         covered_days = _int_or_default(written.get("sl"))
-        complete = bool(result.get("success")) and failed_days == 0 and covered_days == len(selected_days)
+        time_alignment = validate_stock_selection_snapshot_time_alignment(
+            snapshot_root=snapshot_root,
+            current_selector_activation=selector_activation,
+        )
+        complete = (
+            bool(result.get("success"))
+            and failed_days == 0
+            and covered_days == len(selected_days)
+            and str(time_alignment.get("status") or "") == "ok"
+        )
         return {
             "status": "ok" if complete else "error",
             "reason": "" if complete else "current_selector_snapshot_rebuild_incomplete",
@@ -475,6 +516,8 @@ def _rebuild_current_selector_snapshots_for_fair25d(
             "skipped": dict(skipped),
             "covered_days": int(covered_days),
             "failed_days": failed_days,
+            "selector_activation": selector_activation,
+            "time_alignment": time_alignment,
             "replay": dict(result),
             "facts_only": True,
         }
@@ -490,6 +533,9 @@ def _rebuild_current_selector_snapshots_for_fair25d(
 def _build_fair25d_baseline_refresh_plan(*, task: DataUpdateTask) -> JsonDict:
     try:
         from zservices.trading.calendar_service import get_calendar_service
+        from zservices.trading.stock_selector_config_registry import (
+            resolve_current_stock_selector_activation,
+        )
 
         explicit_as_of = _parse_iso_date(task.metadata.get("as_of_date"))
         reference_day = explicit_as_of or date.today()
@@ -499,19 +545,36 @@ def _build_fair25d_baseline_refresh_plan(*, task: DataUpdateTask) -> JsonDict:
             start_day.isoformat(),
             upper_day.isoformat(),
         )
+        selector_activation = resolve_current_stock_selector_activation()
+        if str(selector_activation.get("status") or "") != "ok":
+            return {
+                "should_generate": False,
+                "reason": "current_selector_registry_activation_unavailable",
+                "selector_activation": selector_activation,
+                "facts_only": True,
+            }
+        activation_boundary = str(
+            selector_activation.get("plan_dates_must_be_strictly_after") or ""
+        ).strip()
+        prospective_trading_days = [
+            str(day) for day in trading_days if str(day) > activation_boundary
+        ]
         # latest_only evaluates the latest fully executable plan day, one day
         # before the replay request end. Generate one extra plan day so the
         # mature fair25d window still has 25 canonical plan artifacts.
         required_generation_days = 26
-        if len(trading_days) < required_generation_days:
+        if len(prospective_trading_days) < required_generation_days:
             return {
                 "should_generate": False,
-                "reason": "trading_calendar_insufficient_for_fair25d_generation",
+                "reason": "current_selector_prospective_window_insufficient",
                 "trading_days_count": int(len(trading_days)),
+                "prospective_trading_days_count": int(len(prospective_trading_days)),
+                "required_generation_days": int(required_generation_days),
+                "selector_activation": selector_activation,
                 "facts_only": True,
             }
         latest_completed_day = str(trading_days[-1])
-        selected_days = list(trading_days[-required_generation_days:])
+        selected_days = list(prospective_trading_days[-required_generation_days:])
         max_stale = _int_or_default(task.metadata.get("max_stale_trading_days"), 3)
 
         force_rerun = bool(task.metadata.get("force_rerun", False))
@@ -542,6 +605,7 @@ def _build_fair25d_baseline_refresh_plan(*, task: DataUpdateTask) -> JsonDict:
             research=research,
             research_lag=research_lag,
             max_stale=max_stale,
+            selector_activation=selector_activation,
         )
     except TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS as exc:
         return {
@@ -580,6 +644,7 @@ def _execute_trading_plan_fair25d_baseline_refresh_unleased(*, task: DataUpdateT
             selected_days=selected_days,
             runtime_channel=str(plan.get("runtime_channel") or ""),
             trace_id=str(trace_id),
+            current_selector_activation=_dict_or_empty(plan.get("selector_activation")),
         )
         out["selector_snapshots"] = dict(selector_snapshots)
         selector_snapshot_root = str(selector_snapshots.get("snapshot_root") or "")

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import pickle
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,10 @@ from typing import Any
 import pytest
 
 from zservices.preflight import style_fit_shadow_report_service
-from zservices.preflight.style_fit_shadow_report_service import generate_style_fit_shadow_report
+from zservices.preflight.style_fit_shadow_report_service import (
+    _load_supervised_shadow_models,
+    generate_style_fit_shadow_report,
+)
 
 JsonObject = dict[str, object]
 
@@ -44,6 +48,58 @@ def _require_texts(value: object) -> list[str]:
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _write_style_fit_model(path: Path, **overrides: object) -> None:
+    payload: dict[str, object] = {
+        "pipeline": object(),
+        "feature_cols": ["feature_a"],
+        "trader_type": "stable",
+        "selector_version_id": "selector_v3_demo",
+        "design_version": "style_fit_shadow_supervised_v3",
+        "label_version": "style_fit_shadow_label_trader_aligned_v1",
+        "score_calibration": {},
+    }
+    payload.update(overrides)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("wb") as file_obj:
+        pickle.dump(payload, file_obj)
+
+
+def _write_style_fit_manifest(path: Path, *, model_path: Path, **overrides: object) -> None:
+    version_id = "supervised_shadow::style_fit_shadow_supervised_v3::selector_v3_demo::job_demo"
+    payload: dict[str, object] = {
+        "source_mode": "supervised",
+        "design_version": "style_fit_shadow_supervised_v3",
+        "style_fit_shadow_design_version": "style_fit_shadow_supervised_v3",
+        "style_fit_shadow_version_id": version_id,
+        "label_version": "style_fit_shadow_label_trader_aligned_v1",
+        "selector_version_id": "selector_v3_demo",
+        "models": [
+            {
+                "success": True,
+                "trader_type": "stable",
+                "model_path": model_path.as_posix(),
+                "label_version": "style_fit_shadow_label_trader_aligned_v1",
+            }
+        ],
+    }
+    payload.update(overrides)
+    _write_json(path, payload)
+
+
+def _v3_registry_metadata(manifest_path: Path, **overrides: object) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "style_fit_source_mode": "supervised",
+        "style_fit_shadow_design_version": "style_fit_shadow_supervised_v3",
+        "style_fit_shadow_version_id": (
+            "supervised_shadow::style_fit_shadow_supervised_v3::selector_v3_demo::job_demo"
+        ),
+        "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
+        "style_fit_shadow_artifact_path": manifest_path.as_posix(),
+    }
+    payload.update(overrides)
+    return payload
 
 
 def _supervised_model_loader(
@@ -97,6 +153,110 @@ def _constant_supervised_score_loader(
         }
 
     return _loader
+
+
+def test_load_supervised_shadow_models_keeps_legacy_v1_compatible(tmp_path: Path) -> None:
+    model_path = tmp_path / "models" / "stable_v1.pkl"
+    manifest_path = tmp_path / "runtime_data" / "style_fit_v1_manifest.json"
+    _write_style_fit_model(
+        model_path,
+        design_version="style_fit_shadow_supervised_v1",
+        selector_version_id="selector_v1_demo",
+    )
+    _write_json(
+        manifest_path,
+        {
+            "source_mode": "supervised",
+            "design_version": "style_fit_shadow_supervised_v1",
+            "label_version": "style_fit_shadow_label_trader_aligned_v1",
+            "selector_version_id": "selector_v1_demo",
+            "models": [
+                {
+                    "success": True,
+                    "trader_type": "stable",
+                    "model_path": model_path.as_posix(),
+                    "label_version": "style_fit_shadow_label_trader_aligned_v1",
+                }
+            ],
+        },
+    )
+
+    loaded = _load_supervised_shadow_models(
+        input_root=tmp_path / "runtime_data",
+        registry_meta={
+            "style_fit_source_mode": "supervised",
+            "style_fit_shadow_version_id": "supervised_shadow::selector_v1_demo",
+            "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
+            "style_fit_shadow_artifact_path": manifest_path.as_posix(),
+        },
+    )
+
+    assert loaded["status"] == "ok"
+    assert set(loaded["models"]) == {"stable"}
+
+
+def test_load_supervised_shadow_models_accepts_self_consistent_v3(tmp_path: Path) -> None:
+    model_path = tmp_path / "models" / "stable_v3.pkl"
+    manifest_path = tmp_path / "runtime_data" / "style_fit_v3_manifest.json"
+    _write_style_fit_model(model_path)
+    _write_style_fit_manifest(manifest_path, model_path=model_path)
+
+    loaded = _load_supervised_shadow_models(
+        input_root=tmp_path / "runtime_data",
+        registry_meta=_v3_registry_metadata(manifest_path),
+    )
+
+    assert loaded["status"] == "ok"
+    assert set(loaded["models"]) == {"stable"}
+
+
+@pytest.mark.parametrize(
+    ("mutation", "expected_error"),
+    [
+        ("registry_design", "registry_style_fit_shadow_design_version_mismatch"),
+        ("manifest_design", "manifest_style_fit_shadow_design_version_mismatch"),
+        ("manifest_version", "manifest_registry_style_fit_shadow_version_id_mismatch"),
+        ("model_design", "model_design_version_mismatch"),
+        ("model_selector", "model_selector_version_id_mismatch"),
+        ("model_label", "model_label_version_mismatch"),
+        ("model_pipeline", "missing_pipeline_or_feature_cols"),
+    ],
+)
+def test_load_supervised_shadow_models_rejects_inconsistent_v3(
+    tmp_path: Path,
+    mutation: str,
+    expected_error: str,
+) -> None:
+    model_path = tmp_path / "models" / "stable_v3.pkl"
+    manifest_path = tmp_path / "runtime_data" / "style_fit_v3_manifest.json"
+    model_overrides: dict[str, object] = {}
+    manifest_overrides: dict[str, object] = {}
+    registry_overrides: dict[str, object] = {}
+    if mutation == "registry_design":
+        registry_overrides["style_fit_shadow_design_version"] = ""
+    elif mutation == "manifest_design":
+        manifest_overrides["style_fit_shadow_design_version"] = "style_fit_shadow_supervised_v2"
+    elif mutation == "manifest_version":
+        manifest_overrides["style_fit_shadow_version_id"] = "supervised_shadow::style_fit_shadow_supervised_v3::other"
+    elif mutation == "model_design":
+        model_overrides["design_version"] = "style_fit_shadow_supervised_v2"
+    elif mutation == "model_selector":
+        model_overrides["selector_version_id"] = "other_selector"
+    elif mutation == "model_label":
+        model_overrides["label_version"] = "other_label"
+    elif mutation == "model_pipeline":
+        model_overrides["pipeline"] = None
+    _write_style_fit_model(model_path, **model_overrides)
+    _write_style_fit_manifest(manifest_path, model_path=model_path, **manifest_overrides)
+
+    loaded = _load_supervised_shadow_models(
+        input_root=tmp_path / "runtime_data",
+        registry_meta=_v3_registry_metadata(manifest_path, **registry_overrides),
+    )
+
+    assert loaded["status"] == "supervised_shadow_v3_contract_mismatch"
+    assert loaded["models"] == {}
+    assert expected_error in set(loaded["errors"].values())
 
 
 def test_generate_style_fit_shadow_report_reads_latest_snapshot_and_writes_history(
@@ -439,6 +599,12 @@ def test_generate_style_fit_shadow_report_auto_binds_matching_supervised_shadow_
         {
             "timestamp": "2026-04-18T10:31:00+08:00",
             "selector_version_id": "selector_v20260418",
+            "source_mode": "supervised",
+            "design_version": "style_fit_shadow_supervised_v3",
+            "style_fit_shadow_design_version": "style_fit_shadow_supervised_v3",
+            "style_fit_shadow_version_id": (
+                "supervised_shadow::style_fit_shadow_supervised_v3::selector_v20260418::job123"
+            ),
             "label_version": "style_fit_shadow_label_trader_aligned_v1",
         },
     )
@@ -466,7 +632,9 @@ def test_generate_style_fit_shadow_report_auto_binds_matching_supervised_shadow_
     )
 
     assert out["style_fit_source_mode"] == "supervised"
-    assert out["style_fit_shadow_version_id"] == "supervised_shadow::selector_v20260418"
+    assert out["style_fit_shadow_version_id"] == (
+        "supervised_shadow::style_fit_shadow_supervised_v3::selector_v20260418::job123"
+    )
     assert out["style_fit_shadow_label_version"] == "style_fit_shadow_label_trader_aligned_v1"
     assert out["style_fit_shadow_artifact_path"] == "runtime_data/style_fit_shadow_supervised/2026-04-18_style_fit_shadow_manifest__job123.json"
     assert out["style_fit_shadow_status"] == "supervised_shadow_trained"
