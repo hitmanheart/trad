@@ -271,9 +271,14 @@ def test_explicit_runner_marks_failed_fair25d_business_result_as_failed_job(
             "skipped": True,
             "reason": "research_current_incumbents_policy_raw_fair25d_current_enough",
         },
+        {
+            "generated": False,
+            "skipped": True,
+            "reason": "current_selector_prospective_window_insufficient",
+        },
     ],
 )
-def test_explicit_runner_accepts_valid_or_current_fair25d_business_result(
+def test_explicit_runner_accepts_valid_or_expected_wait_fair25d_business_result(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     business_result: dict[str, object],

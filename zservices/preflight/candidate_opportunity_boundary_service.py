@@ -104,6 +104,34 @@ def current_fair25d_opportunity_boundary_bundle_path(
     return report_path.parent.parent / "candidate_opportunity_boundary_reports" / f"{report_path.stem}__trader_label_horizon.json"
 
 
+def _resolve_signal_window_from_execution_window(
+    *,
+    available_days: object,
+    execution_window_start: str,
+    execution_window_end: str,
+    horizon: int,
+) -> tuple[str, str]:
+    """Map T+1 execution days back to the plan days that produced them."""
+    plan_calendar_days = [str(value).strip() for value in _rows(available_days) if str(value).strip()]
+    if plan_calendar_days != sorted(set(plan_calendar_days)):
+        raise ValueError("fair25d_available_days_not_strictly_ordered_unique")
+    try:
+        execution_start_index = plan_calendar_days.index(execution_window_start)
+        execution_end_index = plan_calendar_days.index(execution_window_end)
+    except ValueError as exc:
+        raise ValueError("fair25d_execution_window_not_in_available_days") from exc
+    if execution_start_index <= 0 or execution_end_index < execution_start_index:
+        raise ValueError("fair25d_execution_window_has_no_plan_preroll")
+    execution_days = plan_calendar_days[execution_start_index : execution_end_index + 1]
+    signal_days = plan_calendar_days[execution_start_index - 1 : execution_end_index]
+    if len(execution_days) != int(horizon) or len(signal_days) != int(horizon):
+        raise ValueError(
+            "fair25d_plan_execution_window_length_invalid:"
+            f"execution={len(execution_days)}:signal={len(signal_days)}:horizon={int(horizon)}"
+        )
+    return signal_days[0], signal_days[-1]
+
+
 def _selector_horizon_contracts(
     *,
     snapshot_root: Path,
@@ -940,9 +968,15 @@ def generate_current_fair25d_opportunity_boundary_bundle(
             snapshot_roots.add(snapshot_path.parent)
     if len(window_pairs) != 1:
         raise ValueError("fair25d_trader_windows_not_aligned")
-    window_start, window_end = next(iter(window_pairs))
-    if not window_start or not window_end:
+    execution_window_start, execution_window_end = next(iter(window_pairs))
+    if not execution_window_start or not execution_window_end:
         raise ValueError("fair25d_window_missing")
+    signal_window_start, signal_window_end = _resolve_signal_window_from_execution_window(
+        available_days=inputs.get("available_days"),
+        execution_window_start=execution_window_start,
+        execution_window_end=execution_window_end,
+        horizon=25,
+    )
     if len(snapshot_roots) != 1:
         raise ValueError("fair25d_selector_snapshot_root_not_unique")
     selector_snapshot_root = next(iter(snapshot_roots))
@@ -950,8 +984,8 @@ def generate_current_fair25d_opportunity_boundary_bundle(
         raise ValueError("fair25d_selector_snapshot_root_missing")
     horizon_contracts = _selector_horizon_contracts(
         snapshot_root=selector_snapshot_root,
-        window_start=window_start,
-        window_end=window_end,
+        window_start=signal_window_start,
+        window_end=signal_window_end,
     )
 
     bundle_path = current_fair25d_opportunity_boundary_bundle_path(report_path)
@@ -961,18 +995,18 @@ def generate_current_fair25d_opportunity_boundary_bundle(
     for trader in _CURRENT_FAIR25D_TRADERS:
         horizon_contract = horizon_contracts[trader]
         holding_days = horizon_contract.holding_days
-        required_mature_signal_days = max(1, 25 - (1 + int(holding_days)))
+        required_mature_signal_days = max(1, 25 - int(holding_days))
         boundary = generate_candidate_opportunity_boundary_report(
             plan_root=plan_root,
             runtime_root=Path(runtime_root),
             unified_root=Path(unified_root),
             output_root=artifact_root,
             trader_type=trader,
-            signal_window_start=window_start,
-            signal_window_end=window_end,
+            signal_window_start=signal_window_start,
+            signal_window_end=signal_window_end,
             holding_days=int(holding_days),
             initial_capital=_CURRENT_FAIR25D_OPPORTUNITY_SEAT_INITIAL_CAPITAL,
-            min_signal_days=max(1, 25 - (1 + int(holding_days))),
+            min_signal_days=required_mature_signal_days,
             candidate_snapshot_root=selector_snapshot_root,
         )
         result = _dict(boundary.get("result"))
@@ -1001,11 +1035,11 @@ def generate_current_fair25d_opportunity_boundary_bundle(
             "projection_capture_rate": result.get("projection_capture_rate"),
             "rl_selection_capture_rate": result.get("rl_selection_capture_rate"),
             "total_capture_rate": result.get("total_capture_rate"),
-            "summary_path": (artifact_root / f"{trader}_{window_start.replace('-', '')}_{window_end.replace('-', '')}_h{int(holding_days)}" / "summary.json").as_posix(),
+            "summary_path": (artifact_root / f"{trader}_{signal_window_start.replace('-', '')}_{signal_window_end.replace('-', '')}_h{int(holding_days)}" / "summary.json").as_posix(),
         }
 
     bundle: JsonDict = {
-        "schema_version": "current_fair25d_opportunity_boundary_bundle_v6",
+        "schema_version": "current_fair25d_opportunity_boundary_bundle_v7",
         "generated_at": _utc_now_iso(),
         "read_only": True,
         "research_only": True,
@@ -1019,12 +1053,15 @@ def generate_current_fair25d_opportunity_boundary_bundle(
             "source_fair25d_initial_capital": 200000.0,
             "source_evaluation_seat_allocation_mode": "equal_seat",
             "opportunity_standard_seat_initial_capital": (_CURRENT_FAIR25D_OPPORTUNITY_SEAT_INITIAL_CAPITAL),
+            "window_mapping_semantics": "execution_day_maps_to_previous_available_plan_day",
             "selector_label_version_by_trader": {trader: contract.label_version for trader, contract in horizon_contracts.items()},
             "selector_snapshot_count": next(iter(horizon_contracts.values())).snapshot_count,
         },
         "window": {
-            "window_start": window_start,
-            "window_end": window_end,
+            "signal_window_start": signal_window_start,
+            "signal_window_end": signal_window_end,
+            "execution_window_start": execution_window_start,
+            "execution_window_end": execution_window_end,
             "fair25d_horizon": 25,
             "opportunity_holding_days_by_trader": {trader: contract.holding_days for trader, contract in horizon_contracts.items()},
         },

@@ -862,7 +862,7 @@ def test_load_current_team_gate_snapshot_keeps_full_columns_when_current_fair25d
     assert all(row["训练提醒"] == "证据不可用：暂不判断" for row in rows)
 
 
-def test_load_fair25d_performance_accepts_current_opportunity_bundle_v6(
+def test_load_fair25d_performance_accepts_current_opportunity_bundle_v7(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
@@ -899,15 +899,15 @@ def test_load_fair25d_performance_accepts_current_opportunity_bundle_v6(
     write_json(
         current_fair25d_opportunity_boundary_bundle_path(report_path),
         {
-            "schema_version": "current_fair25d_opportunity_boundary_bundle_v6",
+            "schema_version": "current_fair25d_opportunity_boundary_bundle_v7",
             "status": "ready",
             "source": {"offline_eval_report_path": report_path.as_posix()},
-            "window": {"window_end": "2026-07-31"},
+            "window": {"execution_window_end": "2026-07-31"},
             "by_trader": {
                 "trend": {
                     "status": "ready",
                     "mature_signal_days": 19,
-                    "required_mature_signal_days": 14,
+                    "required_mature_signal_days": 15,
                     "holding_days": 10,
                     "selector_opportunity_boundary_total_return": 0.12,
                     "rl_reachable_opportunity_boundary_total_return": 0.06,
@@ -923,7 +923,7 @@ def test_load_fair25d_performance_accepts_current_opportunity_bundle_v6(
     trend = _json_object(_json_object(loaded, "by_trader"), "trend")
     assert trend["opportunity_boundary_status"] == "ready"
     assert trend["opportunity_boundary_mature_signal_days"] == 19
-    assert trend["opportunity_boundary_required_mature_signal_days"] == 14
+    assert trend["opportunity_boundary_required_mature_signal_days"] == 15
     assert trend["opportunity_boundary_holding_days"] == 10
     assert trend["selector_opportunity_boundary_total_return"] == 0.12
     assert trend["average_invested_ratio"] == 0.55

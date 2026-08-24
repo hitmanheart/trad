@@ -1032,9 +1032,9 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
         source_report_matches = bool(source_report_path) and (Path(source_report_path).resolve() == Path(path_text).resolve())
         if (
             str(candidate_bundle.get("status") or "") in {"ready", "partial"}
-            and str(candidate_bundle.get("schema_version") or "") == "current_fair25d_opportunity_boundary_bundle_v6"
+            and str(candidate_bundle.get("schema_version") or "") == "current_fair25d_opportunity_boundary_bundle_v7"
             and source_report_matches
-            and str(window.get("window_end") or "") == str(payload.get("window_end") or "")
+            and str(window.get("execution_window_end") or "") == str(payload.get("window_end") or "")
         ):
             opportunity_bundle = candidate_bundle
     except TRADING_PLAN_UI_RECOVERABLE_EXCEPTIONS:

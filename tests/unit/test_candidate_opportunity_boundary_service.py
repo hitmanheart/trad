@@ -685,24 +685,35 @@ def test_current_fair25d_bundle_is_colocated_and_uses_all_four_traders(tmp_path:
         "opportunistic": "label_v7_industry_neutral_asymmetric_offense_v2_h5",
         "explorer": "label_v7_industry_neutral_explorer_repair_horizon_confirmation_v1_h5",
     }
-    snapshot_day = date(2026, 6, 24)
-    written_snapshots = 0
-    while written_snapshots < 25:
-        if snapshot_day.weekday() < 5:
-            _write_json(
-                snapshot_root / f"{snapshot_day.isoformat()}_stock_selection_by_trader.json",
-                {"stock_selection_by_trader": {trader: {"diagnostics": {"label_version": label_version}} for trader, label_version in label_versions.items()}},
-            )
-            written_snapshots += 1
-        snapshot_day += timedelta(days=1)
+    calendar_day = date(2026, 6, 23)
+    available_days: list[str] = []
+    while len(available_days) < 26:
+        if calendar_day.weekday() < 5:
+            available_days.append(calendar_day.isoformat())
+        calendar_day += timedelta(days=1)
+    for snapshot_day in available_days[:-1]:
+        _write_json(
+            snapshot_root / f"{snapshot_day}_stock_selection_by_trader.json",
+            {
+                "stock_selection_by_trader": {
+                    trader: {"diagnostics": {"label_version": label_version}}
+                    for trader, label_version in label_versions.items()
+                }
+            },
+        )
     report_path = tmp_path / "fair_root" / "offline_eval_reports" / "fair25d.json"
     trader_evidence = {
-        trader: {"stock_selection_snapshot_path": (snapshot_root / "2026-07-28_stock_selection_by_trader.json").as_posix()} for trader in ("stable", "trend", "opportunistic", "explorer")
+        trader: {
+            "stock_selection_snapshot_path": (
+                snapshot_root / f"{available_days[-2]}_stock_selection_by_trader.json"
+            ).as_posix()
+        }
+        for trader in ("stable", "trend", "opportunistic", "explorer")
     }
     results = {
         f"{trader}__25": {
-            "window_start": "2026-06-24",
-            "window_end": "2026-07-28",
+            "window_start": available_days[1],
+            "window_end": available_days[-1],
         }
         for trader in ("stable", "trend", "opportunistic", "explorer")
     }
@@ -713,6 +724,7 @@ def test_current_fair25d_bundle_is_colocated_and_uses_all_four_traders(tmp_path:
                 "alignment_mode": "formal-current",
                 "plan_root": plan_root.as_posix(),
                 "trader_evidence_window_end": trader_evidence,
+                "available_days": available_days,
             },
             "config": {"initial_capital": 200000.0, "horizons": [25]},
             "results": results,
@@ -721,12 +733,16 @@ def test_current_fair25d_bundle_is_colocated_and_uses_all_four_traders(tmp_path:
     called: list[str] = []
     minimum_signal_days: list[int] = []
     holding_days_by_call: list[int] = []
+    signal_windows: list[tuple[str, str]] = []
 
     def fake_boundary(**kwargs: object) -> dict[str, object]:
         trader = str(kwargs["trader_type"])
         called.append(trader)
         minimum_signal_days.append(int(kwargs["min_signal_days"]))
         holding_days_by_call.append(int(kwargs["holding_days"]))
+        signal_windows.append(
+            (str(kwargs["signal_window_start"]), str(kwargs["signal_window_end"]))
+        )
         return {
             "status": "ready",
             "coverage": {"signal_days_eligible": 19, "signal_days_total": 25},
@@ -765,11 +781,12 @@ def test_current_fair25d_bundle_is_colocated_and_uses_all_four_traders(tmp_path:
     assert bundle["status"] == "ready"
     assert called == ["stable", "trend", "opportunistic", "explorer"]
     assert holding_days_by_call == [12, 10, 5, 5]
-    assert minimum_signal_days == [12, 14, 19, 19]
+    assert minimum_signal_days == [13, 15, 20, 20]
+    assert signal_windows == [(available_days[0], available_days[-2])] * 4
     expected_path = current_fair25d_opportunity_boundary_bundle_path(report_path)
     assert bundle["artifact_path"] == expected_path.as_posix()
     persisted = json.loads(expected_path.read_text(encoding="utf-8"))
-    assert persisted["schema_version"] == "current_fair25d_opportunity_boundary_bundle_v6"
+    assert persisted["schema_version"] == "current_fair25d_opportunity_boundary_bundle_v7"
     assert persisted["source"]["request_fingerprint"] == "abc123"
     assert persisted["source"]["source_fair25d_initial_capital"] == pytest.approx(200000.0)
     assert persisted["source"]["opportunity_standard_seat_initial_capital"] == pytest.approx(50000.0)
@@ -781,8 +798,21 @@ def test_current_fair25d_bundle_is_colocated_and_uses_all_four_traders(tmp_path:
     }
     assert persisted["source"]["selector_label_version_by_trader"] == label_versions
     assert persisted["source"]["selector_snapshot_count"] == 25
+    assert persisted["window"] == {
+        "signal_window_start": available_days[0],
+        "signal_window_end": available_days[-2],
+        "execution_window_start": available_days[1],
+        "execution_window_end": available_days[-1],
+        "fair25d_horizon": 25,
+        "opportunity_holding_days_by_trader": {
+            "stable": 12,
+            "trend": 10,
+            "opportunistic": 5,
+            "explorer": 5,
+        },
+    }
     assert persisted["by_trader"]["trend"]["holding_days"] == 10
-    assert persisted["by_trader"]["trend"]["required_mature_signal_days"] == 14
+    assert persisted["by_trader"]["trend"]["required_mature_signal_days"] == 15
     assert persisted["by_trader"]["trend"]["mature_signal_days"] == 19
     assert persisted["by_trader"]["trend"]["selector_opportunity_boundary_total_return"] == pytest.approx(0.08)
     assert persisted["by_trader"]["trend"]["rl_reachable_opportunity_boundary_total_return"] == pytest.approx(0.04)
