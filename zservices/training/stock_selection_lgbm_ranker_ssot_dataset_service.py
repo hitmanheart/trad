@@ -41,7 +41,7 @@ from share.contracts.sector_moneyflow_feature_contracts import (
 )
 from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot, normalize_industry_name
 from share.utils.stock_selection_feature_builders import (
-    build_stock_selection_adjusted_price_stock_behavior_features,
+    build_stock_selection_adjusted_price_stock_behavior_features_from_arrays,
 )
 from share.utils.stock_selection_supervised_features import (
     build_ranker_label_from_multi_horizon_outcomes,
@@ -1081,7 +1081,7 @@ def _safe_float(v: object) -> float:
     return float(x) if math.isfinite(x) else float("nan")
 
 
-def _state_to_price_frame(st: _SymbolState) -> pd.DataFrame:
+def _state_to_price_frame(st: _SymbolState, *, symbol: str) -> pd.DataFrame:
     size = min(
         len(st.close_hist),
         len(st.feature_date_hist),
@@ -1096,6 +1096,7 @@ def _state_to_price_frame(st: _SymbolState) -> pd.DataFrame:
         return pd.DataFrame()
     rows = {
         "trade_date": list(st.feature_date_hist)[-size:],
+        "symbol": [str(symbol)] * size,
         "open": list(st.open_feature_hist)[-size:],
         "high": list(st.high_feature_hist)[-size:],
         "low": list(st.low_feature_hist)[-size:],
@@ -1131,24 +1132,36 @@ def _record_price_feature_state(
     st.raw_amount_feature_hist.append(float(raw_amount))
 
 
-def _build_adjusted_structure_intent_row(st: _SymbolState) -> JsonDict:
-    frame = _state_to_price_frame(st)
+def _build_adjusted_stock_behavior_row(
+    *,
+    st: _SymbolState,
+    market_return_20d: float,
+) -> dict[str, float] | None:
+    return build_stock_selection_adjusted_price_stock_behavior_features_from_arrays(
+        open_values=st.open_feature_hist,
+        high_values=st.high_feature_hist,
+        low_values=st.low_feature_hist,
+        close_values=st.close_hist,
+        volume_values=st.raw_volume_feature_hist,
+        amount_values=st.raw_amount_feature_hist,
+        market_return_20d=float(market_return_20d),
+    )
+
+
+def _build_adjusted_structure_intent_row(*, frame: pd.DataFrame) -> JsonDict:
     if frame.empty:
         return {}
-    try:
-        from zservices.preflight.structure_intent_phase1a_probe_service import (
-            build_structure_intent_row_from_ohlcv,
-        )
+    from zservices.preflight.structure_intent_phase1a_probe_service import (
+        build_structure_intent_row_from_ohlcv,
+    )
 
-        return dict(
-            build_structure_intent_row_from_ohlcv(
-                ohlcv_df=frame,
-                as_of_date=str(frame["trade_date"].iloc[-1]),
-            )
-            or {}
+    return dict(
+        build_structure_intent_row_from_ohlcv(
+            ohlcv_df=frame,
+            as_of_date=str(frame["trade_date"].iloc[-1]),
         )
-    except READONLY_DATASET_EXCEPTIONS:
-        return {}
+        or {}
+    )
 
 
 def _calc_features_from_state_v3(
@@ -2380,6 +2393,7 @@ def build_ssot_ranker_datasets_shared_scan(
         want_v11_1=want_v11_1,
         load_row_maps=True,
         market_env_model_version_id=str(market_env_model_version_id or ""),
+        use_adjusted_price=use_adjusted_price,
     )
     sector_provider = support_context["sector_provider"]
     stock_behavior_provider = support_context["stock_behavior_provider"]
@@ -2454,6 +2468,7 @@ def build_ssot_ranker_datasets_shared_scan(
             sector_summary_row_by_date=sector_summary_row_by_date,
             max_symbols_per_day=max_symbols_per_day,
             build_profile=build_profile,
+            use_adjusted_price=use_adjusted_price,
         )
         fund_map = daily_aux["fund_map"]
         margin_map = daily_aux["margin_map"]
@@ -2712,12 +2727,14 @@ def build_ssot_ranker_datasets_shared_scan(
                 structure_intent_row = structure_intent_map_for_date.get(sym)
                 stock_behavior_row_for_features: Mapping[str, object] | None = stock_behavior_map_get(sym)
                 if use_adjusted_price:
-                    adjusted_price_frame = _state_to_price_frame(st)
-                    stock_behavior_row_for_features = build_stock_selection_adjusted_price_stock_behavior_features(
-                        continuous_ohlcv_df=adjusted_price_frame,
+                    stock_behavior_row_for_features = _build_adjusted_stock_behavior_row(
+                        st=st,
                         market_return_20d=adjusted_market_return_20d,
                     )
-                    structure_intent_row = _build_adjusted_structure_intent_row(st)
+                    adjusted_price_frame = _state_to_price_frame(st, symbol=sym)
+                    structure_intent_row = _build_adjusted_structure_intent_row(
+                        frame=adjusted_price_frame,
+                    )
                 if want_v11_1:
                     feats_today = _calc_features_from_state_v11_1_energy_profile_candidate(
                         st=st,
@@ -3386,6 +3403,7 @@ def iter_ssot_cross_section_ranker_groups(
             want_v11=want_v11,
             want_v11_1=want_v11_1,
             load_row_maps=False,
+            use_adjusted_price=use_adjusted_price,
         )
         sector_provider = support_context["sector_provider"]
         stock_behavior_provider = support_context["stock_behavior_provider"]
@@ -3448,6 +3466,7 @@ def iter_ssot_cross_section_ranker_groups(
                 stock_behavior_provider=stock_behavior_provider,
                 sector_summary_frame=sector_summary_frame,
                 max_symbols_per_day=max_symbols_per_day,
+                use_adjusted_price=use_adjusted_price,
             )
             fund_map = daily_aux["fund_map"]
             margin_map = daily_aux["margin_map"]
@@ -3714,12 +3733,14 @@ def iter_ssot_cross_section_ranker_groups(
                     structure_intent_row = dict(structure_intent_by_date.get(str(as_of_date)) or {}).get(sym)
                     stock_behavior_row_for_features: Mapping[str, object] | None = stock_behavior_map.get(sym)
                     if use_adjusted_price:
-                        adjusted_price_frame = _state_to_price_frame(st)
-                        stock_behavior_row_for_features = build_stock_selection_adjusted_price_stock_behavior_features(
-                            continuous_ohlcv_df=adjusted_price_frame,
+                        stock_behavior_row_for_features = _build_adjusted_stock_behavior_row(
+                            st=st,
                             market_return_20d=adjusted_market_return_20d,
                         )
-                        structure_intent_row = _build_adjusted_structure_intent_row(st)
+                        adjusted_price_frame = _state_to_price_frame(st, symbol=sym)
+                        structure_intent_row = _build_adjusted_structure_intent_row(
+                            frame=adjusted_price_frame,
+                        )
                     if want_v11_1:
                         feats_today = _calc_features_from_state_v11_1_energy_profile_candidate(
                             st=st,

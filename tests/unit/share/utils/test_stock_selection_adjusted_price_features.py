@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import cast
 
 import numpy as np
@@ -16,11 +17,13 @@ from share.utils.stock_selection_feature_builders import (
     ADJUSTED_PRICE_REQUIRED_HISTORY_ROWS,
     STOCK_SELECTION_ADJUSTED_PRICE_STOCK_BEHAVIOR_FEATURE_NAMES,
     build_stock_selection_adjusted_price_stock_behavior_features,
+    build_stock_selection_adjusted_price_stock_behavior_features_from_arrays,
     build_stock_selection_exact_adjusted_price_view,
     build_stock_selection_features_v2,
 )
 from zservices.data.stock_behavior_runtime import _compute_symbol_behavior
 from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
+    _build_adjusted_structure_intent_row,
     _new_symbol_state,
     _record_price_feature_state,
     _state_to_price_frame,
@@ -192,6 +195,116 @@ def test_candidate_stock_behavior_matches_runtime_formulas_and_has_no_split_cras
     for feature_name in STOCK_SELECTION_ADJUSTED_PRICE_STOCK_BEHAVIOR_FEATURE_NAMES:
         assert candidate[feature_name] == pytest.approx(cast(float, runtime[feature_name]))
 
+    array_candidate = build_stock_selection_adjusted_price_stock_behavior_features_from_arrays(
+        open_values=adjusted["open"].to_numpy(dtype=float),
+        high_values=adjusted["high"].to_numpy(dtype=float),
+        low_values=adjusted["low"].to_numpy(dtype=float),
+        close_values=adjusted["close"].to_numpy(dtype=float),
+        volume_values=adjusted["volume"].to_numpy(dtype=float),
+        amount_values=adjusted["amount"].to_numpy(dtype=float),
+        market_return_20d=market_return_20d,
+    )
+    assert array_candidate == pytest.approx(candidate)
+
+
+@pytest.mark.parametrize("seed", [3, 17, 41, 89])
+def test_adjusted_array_core_matches_runtime_on_varied_windows(seed: int) -> None:
+    rng = np.random.default_rng(seed)
+    dates = pd.bdate_range("2026-01-05", periods=ADJUSTED_PRICE_REQUIRED_HISTORY_ROWS)
+    daily_returns = rng.normal(loc=0.001, scale=0.025, size=len(dates))
+    close = 100.0 * np.cumprod(1.0 + np.clip(daily_returns, -0.08, 0.08))
+    open_values = close * (1.0 + rng.normal(0.0, 0.006, size=len(dates)))
+    high = np.maximum(open_values, close) * (1.0 + rng.uniform(0.002, 0.025, size=len(dates)))
+    low = np.minimum(open_values, close) * (1.0 - rng.uniform(0.002, 0.025, size=len(dates)))
+    volume = rng.uniform(800.0, 2_500.0, size=len(dates))
+    amount = close * volume
+    market_return_20d = float(rng.normal(0.0, 0.03))
+    frame = pd.DataFrame(
+        {
+            "trade_date": dates,
+            "symbol": ["TEST"] * len(dates),
+            "open": open_values,
+            "high": high,
+            "low": low,
+            "close": close,
+            "volume": volume,
+            "amount": amount,
+        }
+    )
+
+    candidate = build_stock_selection_adjusted_price_stock_behavior_features_from_arrays(
+        open_values=open_values,
+        high_values=high,
+        low_values=low,
+        close_values=close,
+        volume_values=volume,
+        amount_values=amount,
+        market_return_20d=market_return_20d,
+    )
+    runtime = _compute_symbol_behavior(
+        frame,
+        target_ts=dates[-1],
+        market_return_20d_by_date={dates[-1]: market_return_20d},
+    )
+
+    assert candidate is not None
+    assert runtime["ready_flag"] == 1
+    for feature_name in STOCK_SELECTION_ADJUSTED_PRICE_STOCK_BEHAVIOR_FEATURE_NAMES:
+        assert candidate[feature_name] == pytest.approx(
+            cast(float, runtime[feature_name]),
+            rel=1e-10,
+            abs=1e-12,
+        )
+
+
+def test_adjusted_array_core_preserves_nonzero_skew_at_tiny_variance() -> None:
+    dates = pd.bdate_range("2026-01-05", periods=ADJUSTED_PRICE_REQUIRED_HISTORY_ROWS)
+    tiny_returns = np.resize(
+        np.asarray([-2.0e-13, -1.0e-13, 0.5e-13, 3.0e-13], dtype=float),
+        len(dates),
+    )
+    close = 100.0 * np.cumprod(1.0 + tiny_returns)
+    open_values = close.copy()
+    high = close * 1.001
+    low = close * 0.999
+    volume = np.linspace(1_000.0, 1_100.0, len(dates))
+    amount = close * volume
+    frame = pd.DataFrame(
+        {
+            "trade_date": dates,
+            "symbol": ["TEST"] * len(dates),
+            "open": open_values,
+            "high": high,
+            "low": low,
+            "close": close,
+            "volume": volume,
+            "amount": amount,
+        }
+    )
+
+    candidate = build_stock_selection_adjusted_price_stock_behavior_features_from_arrays(
+        open_values=open_values,
+        high_values=high,
+        low_values=low,
+        close_values=close,
+        volume_values=volume,
+        amount_values=amount,
+        market_return_20d=0.0,
+    )
+    runtime = _compute_symbol_behavior(
+        frame,
+        target_ts=dates[-1],
+        market_return_20d_by_date={dates[-1]: 0.0},
+    )
+
+    assert candidate is not None
+    assert abs(candidate["return_skew_20d"]) > 0.0
+    assert candidate["return_skew_20d"] == pytest.approx(
+        cast(float, runtime["return_skew_20d"]),
+        rel=1e-10,
+        abs=1e-12,
+    )
+
 
 def test_candidate_stock_behavior_requires_explicit_finite_market_return() -> None:
     adjusted, _, _, _ = _ready_adjusted_view()
@@ -246,9 +359,90 @@ def test_selector_state_keeps_formal_60d_aggregates_separate_from_candidate_61d_
             raw_amount=100_000.0 + index,
         )
 
-    frame = _state_to_price_frame(state)
+    frame = _state_to_price_frame(state, symbol="TEST")
     assert len(frame) == ADJUSTED_PRICE_REQUIRED_HISTORY_ROWS
+    assert set(frame["symbol"]) == {"TEST"}
     assert frame.iloc[-1]["trade_date"] == "2026-01-61"
     assert frame.iloc[-1]["volume"] == pytest.approx(1060.0)
     assert frame.iloc[-1]["amount"] == pytest.approx(100_060.0)
     assert state.current_price_factor == 2.0
+
+
+def test_adjusted_structure_features_keep_symbol_contract_and_are_finite() -> None:
+    state = _new_symbol_state(lookahead_days=12)
+    dates = pd.bdate_range("2026-01-05", periods=ADJUSTED_PRICE_REQUIRED_HISTORY_ROWS)
+    for index, trade_date in enumerate(dates):
+        close = 100.0 + index * 0.2
+        _record_price_feature_state(
+            st=state,
+            as_of_date=trade_date.strftime("%Y-%m-%d"),
+            price_factor=1.0,
+            open_price=close * 0.998,
+            high_price=close * 1.012,
+            low_price=close * 0.988,
+            close_price=close,
+            raw_volume=1_000.0 + index * 5.0,
+            raw_amount=close * (1_000.0 + index * 5.0),
+        )
+
+    frame = _state_to_price_frame(state, symbol="TEST")
+    structure = _build_adjusted_structure_intent_row(frame=frame)
+    scores = cast(dict[str, float], structure["structure_scores"])
+
+    assert np.isfinite(scores["pullback_quality"])
+    assert np.isfinite(scores["distribution_risk_score"])
+
+
+def test_adjusted_daily_auxiliary_context_skips_raw_stock_behavior_load(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service_scan_helpers as helpers
+
+    class _ForbiddenStockBehaviorProvider:
+        def _load_day(self, _as_of_yyyymmdd: str) -> pd.DataFrame:
+            raise AssertionError("adjusted scan must not load raw stock behavior")
+
+    monkeypatch.setattr(helpers, "load_suspend_snapshot", lambda _date: pd.DataFrame())
+    monkeypatch.setattr(helpers, "load_stk_limit_snapshot", lambda _date: pd.DataFrame())
+    monkeypatch.setattr(
+        helpers,
+        "filter_universe_tradable_as_of_snapshot",
+        lambda **kwargs: (list(kwargs["universe"]), {}),
+    )
+    result = helpers._load_daily_auxiliary_context(
+        df_day=pd.DataFrame(
+            {
+                "symbol": ["TEST"],
+                "open": [10.0],
+                "high": [10.2],
+                "low": [9.8],
+                "close": [10.1],
+                "volume": [1_000.0],
+            }
+        ),
+        as_of_date="2026-08-21",
+        as_of_yyyymmdd="20260821",
+        want_v3=False,
+        want_v4=False,
+        want_v5=False,
+        want_v6=False,
+        want_v7=False,
+        want_v8=False,
+        want_v9=False,
+        want_v10_1=False,
+        want_v10_2a=False,
+        want_v10_2b=False,
+        want_v11=False,
+        want_v11_1=True,
+        fundamental_dir=tmp_path,
+        margin_dir=tmp_path,
+        fund_flow_dir=tmp_path,
+        fina_provider=None,
+        sector_provider=None,
+        stock_behavior_provider=_ForbiddenStockBehaviorProvider(),
+        sector_summary_frame=pd.DataFrame(),
+        use_adjusted_price=True,
+    )
+
+    assert result["stock_behavior_map"] == {}

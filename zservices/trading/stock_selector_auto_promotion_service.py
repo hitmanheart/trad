@@ -65,6 +65,33 @@ def _as_dict(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
+def _targeted_recipe_identity(
+    recipe: Mapping[str, object],
+    *,
+    trader_type: str,
+) -> JsonDict:
+    """Compare only the requested seat's trader-scoped recipe fields."""
+
+    targeted: JsonDict = dict(recipe)
+    if "feature_scope_spec_by_trader" not in targeted:
+        targeted["feature_scope_spec_by_trader"] = _as_dict(
+            targeted.get("feature_scope_by_trader")
+        )
+    targeted.pop("feature_scope_by_trader", None)
+    for field in (
+        "feature_scope_spec_by_trader",
+        "label_spec_overrides_by_trader",
+        "lgbm_ranker_overrides_by_trader",
+    ):
+        by_trader = _as_dict(targeted.get(field))
+        targeted[field] = (
+            {trader_type: by_trader[trader_type]}
+            if trader_type in by_trader
+            else {}
+        )
+    return build_lgbm_recipe_identity(targeted)
+
+
 def _dict_at(row: Mapping[str, object], key: str) -> JsonDict:
     value = row.get(key)
     return _as_dict(value)
@@ -332,6 +359,9 @@ def validate_prequential_oos_evidence(
     comparison_mode = str(payload.get("comparison_mode") or "").strip()
     sample_weight_anchor_policy = str(payload.get("sample_weight_anchor_policy") or "").strip()
     maturity_partitioning = str(payload.get("maturity_partitioning") or "").strip()
+    market_env_model_version_id = str(
+        payload.get("market_env_model_version_id") or ""
+    ).strip()
     resolved_promotion_topk = _int_or_zero(payload.get("promotion_topk"))
     targets = set(target_trader_types or set(REQUIRED_TRADERS))
     raw_promotion_horizons = _as_dict(payload.get("promotion_horizon_days_by_trader"))
@@ -355,6 +385,8 @@ def validate_prequential_oos_evidence(
     candidate_label_overrides = _as_dict(candidate_recipe.get("label_spec_overrides_by_trader"))
     incumbent_label_overrides = _as_dict(incumbent_recipe.get("label_spec_overrides_by_trader"))
     embargo_contract_valid = True
+    market_env_model_version_valid = bool(market_env_model_version_id)
+    scoped_outcomes_passed = True
     for trader in targets:
         expected_raw = lookahead_by_trader.get(trader)
         receipt_lookahead = int(expected_raw) if isinstance(expected_raw, int) and not isinstance(expected_raw, bool) else 0
@@ -383,6 +415,11 @@ def validate_prequential_oos_evidence(
             break
         node = matching_nodes[0]
         scoped_evidence = _as_dict(node.get("evidence"))
+        if (
+            str(scoped_evidence.get("market_env_model_version_id") or "").strip()
+            != market_env_model_version_id
+        ):
+            market_env_model_version_valid = False
         scoped_status = str(scoped_evidence.get("status") or "").strip().lower()
         raw_folds = scoped_evidence.get("folds")
         fold_rows = raw_folds if isinstance(raw_folds, list) else []
@@ -394,17 +431,29 @@ def validate_prequential_oos_evidence(
         fold_deltas = [_as_dict(fold_delta) for fold_delta in raw_fold_deltas if isinstance(fold_delta, dict)] if isinstance(raw_fold_deltas, list) else []
         summary_fold_numbers = sorted(_int_or_zero(fold_delta.get("fold_number")) for fold_delta in fold_deltas)
         scoped_eligible = set(_list_of_str(scoped_evidence.get("promotion_eligible_traders")))
+        scoped_outcomes_passed = bool(
+            scoped_outcomes_passed
+            and scoped_status in {"passed", "partial_passed"}
+            and trader in scoped_eligible
+        )
         if (
             node.get("label_lookahead_trading_days") != contract_lookahead
             or str(scoped_evidence.get("schema_version") or "") != _PREQUENTIAL_OOS_SCHEMA_VERSION
             or str(scoped_evidence.get("scope") or "") != _PREQUENTIAL_OOS_SCOPE
             or str(scoped_evidence.get("comparison_mode") or "") != comparison_mode
-            or scoped_status not in {"passed", "partial_passed"}
             or _int_or_zero(scoped_evidence.get("promotion_topk")) != int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK)
             or scoped_evidence.get("label_lookahead_trading_days") != contract_lookahead
             or str(scoped_evidence.get("sample_weight_anchor_policy") or "") != STOCK_SELECTION_LGBM_EVALUATION_WEIGHT_ANCHOR_POLICY
-            or _as_dict(scoped_evidence.get("candidate_recipe")) != candidate_recipe
-            or _as_dict(scoped_evidence.get("incumbent_recipe")) != incumbent_recipe
+            or _targeted_recipe_identity(
+                _as_dict(scoped_evidence.get("candidate_recipe")),
+                trader_type=trader,
+            )
+            != _targeted_recipe_identity(candidate_recipe, trader_type=trader)
+            or _targeted_recipe_identity(
+                _as_dict(scoped_evidence.get("incumbent_recipe")),
+                trader_type=trader,
+            )
+            != _targeted_recipe_identity(incumbent_recipe, trader_type=trader)
             or scoped_fold_count != 4
             or len(fold_rows) != 4
             or fold_numbers != [1, 2, 3, 4]
@@ -413,7 +462,6 @@ def validate_prequential_oos_evidence(
             or _int_or_zero(trader_summary.get("fold_count")) != 4
             or _int_or_zero(_as_dict(trader_summary.get("latest_fold")).get("fold_number")) != 4
             or summary_fold_numbers != [1, 2, 3, 4]
-            or trader not in scoped_eligible
         ):
             embargo_contract_valid = False
             break
@@ -437,9 +485,18 @@ def validate_prequential_oos_evidence(
         contract_reason = "fold_count_invalid"
     elif not promotion_horizons_valid:
         contract_reason = "promotion_horizon_days_by_trader_invalid"
+    elif not market_env_model_version_valid:
+        contract_reason = "market_env_model_version_invalid"
     elif not embargo_contract_valid:
         contract_reason = "embargo_evidence_invalid"
-    ready = bool(not contract_reason and targets and targets.issubset(eligible) and folds == 4 and status in {"passed", "partial_passed"})
+    outcome_passed = bool(
+        targets
+        and targets.issubset(eligible)
+        and folds == 4
+        and status in {"passed", "partial_passed"}
+        and scoped_outcomes_passed
+    )
+    ready = bool(not contract_reason and outcome_passed)
     return {
         "ready": bool(ready),
         "status": status,
@@ -450,11 +507,21 @@ def validate_prequential_oos_evidence(
         "sample_weight_anchor_policy": sample_weight_anchor_policy,
         "maturity_partitioning": maturity_partitioning,
         "promotion_topk": int(resolved_promotion_topk),
+        "market_env_model_version_id": market_env_model_version_id,
+        "market_env_model_version_valid": bool(market_env_model_version_valid),
         "embargo_evidence_valid": bool(embargo_contract_valid),
         "evidence_id": str(payload.get("evidence_id") or ""),
         "target_trader_types": sorted(targets),
         "promotion_eligible_traders": sorted(eligible),
-        "reason": "passed" if ready else ("missing" if not payload else (contract_reason or "not_passed_or_insufficient_folds_or_targets")),
+        "reason": (
+            "passed"
+            if ready
+            else (
+                "missing"
+                if not payload
+                else (contract_reason or "prequential_oos_evidence_not_passed")
+            )
+        ),
     }
 
 
@@ -598,6 +665,37 @@ def _manifest_price_contract_gate(
     }
 
 
+def _manifest_market_env_lineage_gate(
+    *,
+    manifest: Mapping[str, object],
+    prequential_oos_evidence: Mapping[str, object] | None,
+    target_trader_types: set[str],
+) -> JsonDict:
+    expected_id = str(
+        _as_dict(prequential_oos_evidence).get("market_env_model_version_id")
+        or ""
+    ).strip()
+    successful = _successful_models(manifest)
+    invalid_traders = sorted(
+        trader
+        for trader in target_trader_types
+        if str(
+            _as_dict(successful.get(trader)).get("market_env_model_version_id")
+            or ""
+        ).strip()
+        != expected_id
+    )
+    ready = bool(expected_id and not invalid_traders)
+    return {
+        "ready": ready,
+        "reason": (
+            "matched" if ready else "market_env_model_version_lineage_invalid"
+        ),
+        "market_env_model_version_id": expected_id,
+        "invalid_traders": invalid_traders,
+    }
+
+
 def _prequential_oos_gate(
     evidence: Mapping[str, object] | None,
     *,
@@ -683,6 +781,11 @@ def auto_promote_stock_selector_manifest(
         transition_gate=price_contract_gate,
         target_trader_types=target_traders or set(REQUIRED_TRADERS),
     )
+    manifest_market_env_lineage_gate = _manifest_market_env_lineage_gate(
+        manifest=manifest_payload,
+        prequential_oos_evidence=prequential_oos_evidence,
+        target_trader_types=target_traders or set(REQUIRED_TRADERS),
+    )
     universe_policy_gate = _universe_policy_change_gate(
         manifest=manifest_payload,
         current_metadata=current_metadata,
@@ -697,6 +800,9 @@ def auto_promote_stock_selector_manifest(
         "prequential_oos_ready": bool(prequential_gate["ready"]),
         "price_contract_ready": bool(price_contract_gate["ready"]),
         "manifest_price_contract_ready": bool(manifest_price_contract_gate["ready"]),
+        "manifest_market_env_lineage_ready": bool(
+            manifest_market_env_lineage_gate["ready"]
+        ),
         "universe_policy_ready": bool(universe_policy_gate["ready"]),
         "recipe_identity_ready": bool(recipe_identity_gate["ready"]),
         "required_traders": list(required_traders),
@@ -725,6 +831,7 @@ def auto_promote_stock_selector_manifest(
         or not gate["prequential_oos_ready"]
         or not gate["price_contract_ready"]
         or not gate["manifest_price_contract_ready"]
+        or not gate["manifest_market_env_lineage_ready"]
         or not gate["universe_policy_ready"]
         or not gate["recipe_identity_ready"]
     ):
@@ -741,9 +848,13 @@ def auto_promote_stock_selector_manifest(
                         str(manifest_price_contract_gate["reason"])
                         if not gate["manifest_price_contract_ready"]
                         else (
-                            str(universe_policy_gate["reason"])
-                            if not gate["universe_policy_ready"]
-                            else (f"recipe_identity_{recipe_identity_gate['reason']}" if not gate["recipe_identity_ready"] else "promotion_gate_not_ready")
+                            str(manifest_market_env_lineage_gate["reason"])
+                            if not gate["manifest_market_env_lineage_ready"]
+                            else (
+                                str(universe_policy_gate["reason"])
+                                if not gate["universe_policy_ready"]
+                                else (f"recipe_identity_{recipe_identity_gate['reason']}" if not gate["recipe_identity_ready"] else "promotion_gate_not_ready")
+                            )
                         )
                     )
                 )
@@ -830,6 +941,7 @@ def auto_promote_stock_selector_manifest(
         "prequential_oos_gate": prequential_gate,
         "price_contract_gate": price_contract_gate,
         "manifest_price_contract_gate": manifest_price_contract_gate,
+        "manifest_market_env_lineage_gate": manifest_market_env_lineage_gate,
         "universe_policy_gate": universe_policy_gate,
         "recipe_identity_gate": recipe_identity_gate,
         "recent_window": recent_window,

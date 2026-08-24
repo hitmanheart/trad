@@ -88,6 +88,7 @@ def backfill_market_breadth_daily_history(
     start_day_n = _resolve_start_day(start_day=start_day, end_day=end_day_n, lookback_days=lookback_days)
     open_days = _read_open_days(calendar_path=trading_calendar, start_day=start_day_n, end_day=end_day_n)
     results: list[dict[str, Any]] = []
+    latest_day = max(open_days) if open_days else ""
     for day in open_days:
         if write and not overwrite and _history_has_day(output_root=output_root, day=day):
             results.append({"day": day, "status": "skipped_existing"})
@@ -100,6 +101,7 @@ def backfill_market_breadth_daily_history(
             market_env_daily_facts_pointer=market_env_daily_facts_pointer,
             output_root=output_root,
             write=write,
+            publish_last=day == latest_day,
             config=MarketBreadthConfig(min_valid_symbols=int(min_valid_symbols)),
         )
         artifacts = payload.get("artifacts")

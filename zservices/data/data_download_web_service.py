@@ -1625,17 +1625,50 @@ class DataDownloadWebService:
                 generate_raw_snapshot_coverage_audit_report,
             )
 
+            # A historical one-day repair must not overwrite the global
+            # "latest" coverage SSOT.  The daily download entrypoint is also
+            # used for backfills, and blindly writing with that date can make
+            # a 2023 audit look current in runtime_data.  Generate the
+            # facts-only report first, then publish it globally only when the
+            # requested day is not older than the latest stock_daily snapshot.
+            date_day = date.replace("-", "")[:8]
             rep = generate_raw_snapshot_coverage_audit_report(
-                end_day=date.replace("-", "")[:8],
+                end_day=date_day,
                 lookback_years=0.2,  # ~2-3 months window (cheap) for daily health checks
-                write=True,
+                write=False,
             )
             raw_summ = rep.get("summary")
             summ = _json_dict(raw_summ)
+            latest_present_day = ""
+            datasets = rep.get("datasets")
+            if isinstance(datasets, list):
+                for item in datasets:
+                    row = _json_dict(item)
+                    if str(row.get("key") or "") == "stock_daily_snapshot":
+                        latest_present_day = str(row.get("latest_present_day") or "")
+                        break
+            # Missing identity is not permission to overwrite a valid latest
+            # artifact: fail closed when the audit payload cannot establish
+            # the current stock_daily frontier.
+            publish_global = bool(latest_present_day) and date_day >= latest_present_day
+            if publish_global:
+                rep = generate_raw_snapshot_coverage_audit_report(
+                    end_day=date_day,
+                    lookback_years=0.2,
+                    write=True,
+                )
+                raw_summ = rep.get("summary")
+                summ = _json_dict(raw_summ)
             raw_cov = {
                 "generated": True,
                 "status": str(rep.get("status") or ""),
-                "output_path": str(RAW_SNAPSHOT_COVERAGE_LAST).replace("\\", "/"),
+                "output_path": (
+                    str(RAW_SNAPSHOT_COVERAGE_LAST).replace("\\", "/")
+                    if publish_global
+                    else None
+                ),
+                "global_published": publish_global,
+                "latest_present_day": latest_present_day or None,
                 "missing_required_total": _int_value(summ.get("missing_required_total", 0)),
             }
         except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover - best effort

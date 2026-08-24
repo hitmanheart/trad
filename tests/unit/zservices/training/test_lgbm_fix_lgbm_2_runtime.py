@@ -74,6 +74,13 @@ def test_prequential_metric_uses_trader_business_horizon_not_model_fallback() ->
         "future_excess_return_vs_equal_weight_mean": 0.04,
         "future_return_count": 40,
         "valid_group_count": 5,
+        "positive_rate": 0.65,
+        "q10_return": -0.08,
+        "max_loss": -0.15,
+        "avg_max_drawdown": 0.12,
+        "worst_max_drawdown": 0.25,
+        "turnover_rate": 0.4,
+        "coverage_ratio": 1.0,
     }
     result = {
         "models": [
@@ -91,6 +98,9 @@ def test_prequential_metric_uses_trader_business_horizon_not_model_fallback() ->
     assert explorer["model_horizon_days"] == 5
     assert explorer["horizon_days"] == 20
     assert explorer["future_return_mean"] == pytest.approx(0.06)
+    assert explorer["q10_return"] == pytest.approx(-0.08)
+    assert explorer["avg_max_drawdown"] == pytest.approx(0.12)
+    assert explorer["turnover_rate"] == pytest.approx(0.4)
     assert (
         _prequential_missing_test_metric_reasons(
             result,
@@ -100,16 +110,39 @@ def test_prequential_metric_uses_trader_business_horizon_not_model_fallback() ->
     )
 
 
+def test_prequential_recipe_preserves_legacy_feature_scope_alias() -> None:
+    from zservices.training.lgbm_training_runtime import (
+        _prequential_recipe_from_snapshot,
+    )
+
+    recipe = _prequential_recipe_from_snapshot(
+        {
+            "feature_scope_by_trader": {
+                "opportunistic": "opportunistic_v11_1_structure_plus_energy_v1"
+            }
+        }
+    )
+
+    assert recipe["feature_scope_spec_by_trader"] == {
+        "opportunistic": "opportunistic_v11_1_structure_plus_energy_v1"
+    }
+
+
 def test_future_return_diagnostics_keeps_breadth_separate_from_promotion_top20() -> None:
     from zservices.training.lgbm_training_runtime import _compute_ranker_future_return_diagnostics
 
-    scores = np.arange(50, 0, -1, dtype=float)
+    scores = np.tile(np.arange(50, 0, -1, dtype=float), 2)
     future_returns = np.asarray([0.10] * 10 + [-0.10] * 10 + [0.0] * 30, dtype=float)
 
+    drawdowns = np.asarray([0.20] * 10 + [0.10] * 10 + [0.05] * 30, dtype=float)
+    symbols_day_1 = [f"S{idx:03d}" for idx in range(50)]
+    symbols_day_2 = [f"S{idx:03d}" for idx in range(10, 60)]
     diagnostics = _compute_ranker_future_return_diagnostics(
         scores=scores,
-        group_sizes=[50],
-        future_return_parts={"5d": [future_returns]},
+        group_sizes=[50, 50],
+        future_return_parts={"5d": [future_returns, future_returns]},
+        future_max_drawdown_parts={"5d": [drawdowns, drawdowns]},
+        group_symbols_parts=[symbols_day_1, symbols_day_2],
     )
 
     assert _require_dict(diagnostics["5d"])["future_return_mean"] == pytest.approx(0.10)
@@ -117,7 +150,16 @@ def test_future_return_diagnostics_keeps_breadth_separate_from_promotion_top20()
     assert promotion["topk"] == 20
     promotion_h5 = _require_dict(_require_dict(promotion["by_horizon"])["5d"])
     assert promotion_h5["future_return_mean"] == pytest.approx(0.0)
-    assert promotion_h5["future_return_count"] == 20
+    assert promotion_h5["future_return_count"] == 40
+    assert promotion_h5["positive_rate"] == pytest.approx(0.5)
+    assert promotion_h5["q10_return"] == pytest.approx(-0.1)
+    assert promotion_h5["max_loss"] == pytest.approx(-0.1)
+    assert promotion_h5["avg_max_drawdown"] == pytest.approx(0.15)
+    assert promotion_h5["worst_max_drawdown"] == pytest.approx(0.2)
+    assert promotion_h5["drawdown_count"] == 40
+    assert promotion_h5["turnover_rate"] == pytest.approx(0.5)
+    assert promotion_h5["turnover_transition_count"] == 1
+    assert promotion_h5["coverage_ratio"] == pytest.approx(1.0)
 
 
 def _set_market_probability_state(
@@ -555,12 +597,18 @@ def test_prequential_weekly_oos_evidence_marks_only_non_degraded_traders_promoti
     seen_cache_run_ids: dict[str, str] = {}
     seen_stock_behavior_allow_refresh: dict[str, bool] = {}
     seen_seed_overlap_flags: dict[str, bool] = {}
+    seen_market_env_model_version_ids: dict[str, str] = {}
+    seen_risk_adjusted_label: dict[str, bool] = {}
 
     def _fake_train(**kwargs: object) -> dict[str, object]:
         job_id = str(kwargs["job_id"])
         seen_cache_run_ids[job_id] = str(kwargs["shared_dataset_cache_run_id"])
         seen_stock_behavior_allow_refresh[job_id] = bool(kwargs["stock_behavior_allow_refresh"])
         seen_seed_overlap_flags[job_id] = bool(kwargs.get("allow_overlapping_exact_split_ranges_for_fact_cache_seed", False))
+        seen_market_env_model_version_ids[job_id] = str(
+            kwargs.get("market_env_model_version_id") or ""
+        )
+        seen_risk_adjusted_label[job_id] = bool(kwargs.get("risk_adjusted_label", False))
         is_candidate = job_id.endswith("candidate")
         models: list[dict[str, object]] = []
         model_horizons = {"stable": 12, "trend": 10, "opportunistic": 5, "explorer": 5}
@@ -574,6 +622,23 @@ def test_prequential_weekly_oos_evidence_marks_only_non_degraded_traders_promoti
                 horizon_key=f"{promotion_horizons[trader]}d",
                 future_return=base + delta,
                 future_excess=0.001 + delta,
+            )
+            promotion_test = _require_dict(diagnostics["test"])
+            promotion_metric = _require_dict(promotion_test["promotion_metric"])
+            promotion_by_horizon = _require_dict(promotion_metric["by_horizon"])
+            promotion_horizon = _require_dict(
+                promotion_by_horizon[f"{promotion_horizons[trader]}d"]
+            )
+            promotion_horizon.update(
+                {
+                    "positive_rate": 0.6 + delta,
+                    "q10_return": -0.1 + delta,
+                    "max_loss": -0.2 + delta,
+                    "avg_max_drawdown": 0.15 - delta,
+                    "worst_max_drawdown": 0.3 - delta,
+                    "turnover_rate": 0.5 - delta,
+                    "coverage_ratio": 1.0,
+                }
             )
             models.append(
                 {
@@ -596,6 +661,7 @@ def test_prequential_weekly_oos_evidence_marks_only_non_degraded_traders_promoti
         trader_types=traders,
         max_date_yyyymmdd="20260717",
         train_runner=_fake_train,
+        market_env_model_version_id="market_env_frozen_v1",
     )
 
     assert evidence["status"] == "passed"
@@ -604,8 +670,15 @@ def test_prequential_weekly_oos_evidence_marks_only_non_degraded_traders_promoti
     assert float(_require_dict(summary["opportunistic"])["future_return_delta"]) > 0.0
     assert _require_dict(summary["opportunistic"])["fold_win_count"] == 4
     assert _require_dict(_require_dict(summary["opportunistic"])["latest_fold"])["both_not_below_incumbent"] is True
+    risk_means = _require_dict(
+        _require_dict(summary["opportunistic"])["same_window_diagnostic_means"]
+    )
+    assert _require_dict(risk_means["avg_max_drawdown"])[
+        "candidate_minus_incumbent"
+    ] == pytest.approx(-0.002)
     assert evidence["promotion_eligible_traders"] == ["opportunistic"]
     assert evidence["rejected_traders"] == []
+    assert evidence["market_env_model_version_id"] == "market_env_frozen_v1"
     fold_rows = evidence["folds"]
     assert isinstance(fold_rows, list)
     assert len(fold_rows) == 4
@@ -618,16 +691,29 @@ def test_prequential_weekly_oos_evidence_marks_only_non_degraded_traders_promoti
         assert seen_cache_run_ids[f"{prefix}__incumbent"] == cache_run_id
         assert seen_stock_behavior_allow_refresh[f"{prefix}__candidate"] is False
         assert seen_stock_behavior_allow_refresh[f"{prefix}__incumbent"] is False
-    # One broader seed supplies immutable facts for every fold. Individual
-    # folds still retain their own exact train/validation/test boundaries.
-    seed_run_id = "preq_test__fact_cache_seed"
-    assert seen_cache_run_ids[seed_run_id] == seed_run_id
-    assert seen_stock_behavior_allow_refresh[seed_run_id] is False
-    assert seen_seed_overlap_flags[seed_run_id] is True
-    assert all(not enabled for job_id, enabled in seen_seed_overlap_flags.items() if job_id != seed_run_id)
+    # Each distinct immutable price/feature semantic is seeded once across all
+    # folds. Individual folds retain their exact train/validation/test boundaries.
+    seed_run_ids = {
+        "incumbent": "preq_test__fact_cache_seed__incumbent",
+        "candidate": "preq_test__fact_cache_seed__candidate",
+    }
+    for seed_run_id in seed_run_ids.values():
+        assert seen_cache_run_ids[seed_run_id] == seed_run_id
+        assert seen_stock_behavior_allow_refresh[seed_run_id] is False
+        assert seen_seed_overlap_flags[seed_run_id] is True
+    assert set(seen_market_env_model_version_ids.values()) == {"market_env_frozen_v1"}
+    assert seen_risk_adjusted_label[seed_run_ids["incumbent"]] is False
+    assert seen_risk_adjusted_label[seed_run_ids["candidate"]] is True
+    assert all(
+        not enabled
+        for job_id, enabled in seen_seed_overlap_flags.items()
+        if job_id not in set(seed_run_ids.values())
+    )
     seed = _require_dict(evidence["prequential_fact_cache_seed"])
-    assert seed["job_id"] == seed_run_id
     assert seed["success"] is True
+    seed_jobs = [_require_dict(value) for value in _require_list(seed["jobs"])]
+    assert {str(value["recipe_role"]): str(value["job_id"]) for value in seed_jobs} == seed_run_ids
+    assert all(value["success"] is True for value in seed_jobs)
     expected_seed_start = min(str(_require_dict(_require_dict(row)["candidate_exact_split_date_ranges"])["train"]["start"]) for row in fold_rows)
     assert seed["shared_dataset_source_start"] == expected_seed_start
     assert Path(str(evidence["evidence_path"])).is_file()
@@ -771,7 +857,7 @@ def test_prequential_weekly_oos_preserves_fact_cache_seed_error(tmp_path) -> Non
         cursor += timedelta(days=1)
 
     def _failed_seed(**kwargs: object) -> dict[str, object]:
-        assert str(kwargs["job_id"]).endswith("__fact_cache_seed")
+        assert str(kwargs["job_id"]).endswith("__fact_cache_seed__incumbent")
         return {"success": False, "error": "seed_dataset_integrity_failed", "models": []}
 
     evidence = build_prequential_weekly_oos_evidence(
@@ -790,6 +876,7 @@ def test_prequential_weekly_oos_preserves_fact_cache_seed_error(tmp_path) -> Non
     assert evidence["status"] == "blocked"
     assert evidence["reason"] == "prequential_oos_fact_cache_seed_failed"
     seed = _require_dict(evidence["fact_cache_seed"])
+    assert seed["recipe_role"] == "incumbent"
     assert seed["error"] == "seed_dataset_integrity_failed"
 
 
@@ -1645,6 +1732,10 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
     ]
     assert "formal_v11_1" in str(manifest["scope_decision_note"])
     assert manifest["training_parameter_snapshot"]["sample_time_decay_half_life_days"] == 42
+    assert manifest["training_parameter_snapshot"]["feature_set_version_override"] is None
+    assert manifest["training_parameter_snapshot"]["feature_cols_override"] is None
+    assert manifest["recipe_identity"]["fields"]["feature_set_version_override"] is None
+    assert manifest["recipe_identity"]["fields"]["feature_cols_override"] is None
     assert manifest["training_parameter_snapshot"]["split_protocol"] == "exact_date_ranges_by_trader_v1"
     assert manifest["training_parameter_snapshot"]["exact_split_date_ranges_by_trader"] == {
         "stable": {
@@ -3161,6 +3252,25 @@ def test_train_lgbm_runtime_supports_explicit_v7_sector_resonance_candidate_feat
     manifest = json.loads(Path(str(res["manifest_path"])).read_text(encoding="utf-8"))
     assert manifest["feature_set_version"] == "stock_selection_features_v7_sector_resonance_candidate"
     assert manifest["training_parameter_snapshot"]["feature_contract_source"] == "candidate_v7_sector_resonance_preset"
+    assert manifest["training_parameter_snapshot"]["feature_set_version_override"] == (
+        "stock_selection_features_v7_sector_resonance_candidate"
+    )
+    assert manifest["recipe_identity"]["fields"]["feature_set_version_override"] == (
+        "stock_selection_features_v7_sector_resonance_candidate"
+    )
+    from zservices.trading.stock_selector_auto_promotion_service import _recipe_identity_gate
+
+    candidate_recipe = {
+        **manifest["training_parameter_snapshot"],
+        "risk_adjusted_label": manifest["risk_adjusted_label"],
+        "risk_adjusted_epsilon": manifest["risk_adjusted_epsilon"],
+        "industry_neutral_label": manifest["industry_neutral_label"],
+    }
+    recipe_gate = _recipe_identity_gate(
+        manifest=manifest,
+        prequential_oos_evidence={"candidate_recipe": candidate_recipe},
+    )
+    assert recipe_gate["ready"] is True
     assert "sector_heat_resonance_score" in manifest["feature_cols"]
 
 
@@ -3603,6 +3713,41 @@ def test_paired_control_shared_dataset_cache_reencodes_multi_horizon_label_witho
     assert stable_stats["cache_reencoded_from_feature_parts"] is True
     assert group_symbols["val"] == [["000003.SZ", "000004.SZ"]]
     assert _require_array(_require_list(parts_y["val"])[0]).shape == (2,)
+
+
+def test_shared_dataset_cache_key_isolated_by_market_env_model_version() -> None:
+    import zservices.training.lgbm_training_runtime_shared_dataset_helpers as helpers
+
+    @dataclass
+    class _DummyCfg:
+        feature_set_version: str = "fs_v1"
+        feature_cols: list[str] | None = None
+        start_yyyymmdd: str = "20240101"
+        end_yyyymmdd: str = "20250430"
+        feature_warmup_trading_days: int = 80
+
+        def __post_init__(self) -> None:
+            if self.feature_cols is None:
+                self.feature_cols = ["f1", "f2"]
+
+    class _DummyRequest:
+        trader_type = "stable"
+        cfg = _DummyCfg()
+        include_splits = ("train", "val", "test")
+
+    requests = [_DummyRequest()]
+    key_v1, payload_v1, _ = helpers._build_shared_dataset_cache_group_payload(
+        requests,
+        market_env_model_version_id="market_env_v1",
+    )
+    key_v2, payload_v2, _ = helpers._build_shared_dataset_cache_group_payload(
+        requests,
+        market_env_model_version_id="market_env_v2",
+    )
+
+    assert key_v1 != key_v2
+    assert payload_v1["market_env_model_version_id"] == "market_env_v1"
+    assert payload_v2["market_env_model_version_id"] == "market_env_v2"
 
 
 def test_shared_dataset_cache_exact_oos_ignores_nominal_month_windows(tmp_path, monkeypatch) -> None:

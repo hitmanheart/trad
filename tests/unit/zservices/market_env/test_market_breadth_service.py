@@ -149,3 +149,30 @@ def test_generate_market_breadth_daily_report_error_does_not_overwrite_latest(tm
     assert payload["status"] == "error"
     assert payload["reason"] == "stock_daily_snapshot_missing"
     assert json.loads(last_path.read_text(encoding="utf-8"))["sentinel"] is True
+
+
+def test_generate_market_breadth_daily_report_history_only_does_not_publish_last(tmp_path: Path) -> None:
+    stock_dir = tmp_path / "stock_daily"
+    stock_dir.mkdir()
+    _write_stock_daily(
+        stock_dir / "20260430_stock_daily.csv",
+        [("000001.SZ", 1.0), ("000002.SZ", -1.0)],
+    )
+    output_root = tmp_path / "runtime_data"
+    last_path = output_root / "market_breadth_daily_last.json"
+    output_root.mkdir()
+    last_path.write_text('{"sentinel":true}\n', encoding="utf-8")
+
+    payload = generate_market_breadth_daily_report(
+        stock_daily_dir=stock_dir,
+        output_root=output_root,
+        write=True,
+        publish_last=False,
+        config=MarketBreadthConfig(min_valid_symbols=1),
+    )
+
+    artifacts = _require_object(payload["artifacts"])
+    assert artifacts["last_published"] is False
+    assert artifacts["last_path"] is None
+    assert json.loads(last_path.read_text(encoding="utf-8"))["sentinel"] is True
+    assert len(list((output_root / "market_breadth_daily_history").glob("*_market_breadth_daily.json"))) == 1

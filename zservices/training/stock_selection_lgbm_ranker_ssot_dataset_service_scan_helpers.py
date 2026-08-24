@@ -348,6 +348,7 @@ def _load_dataset_support_context(
     want_v11_1: bool,
     load_row_maps: bool,
     market_env_model_version_id: str = "",
+    use_adjusted_price: bool = False,
 ) -> _DatasetSupportContext:
     sector_provider = None
     stock_behavior_provider = None
@@ -359,7 +360,10 @@ def _load_dataset_support_context(
     sector_summary_row_by_date: JsonRowMap = {}
     structure_intent_by_date: StructureIntentReadoutMap = (
         _load_structure_intent_symbol_readout_by_date()
-        if (want_v9 or want_v10_1 or want_v10_2b or want_v11 or want_v11_1)
+        if (
+            not use_adjusted_price
+            and (want_v9 or want_v10_1 or want_v10_2b or want_v11 or want_v11_1)
+        )
         else {}
     )
     if want_v4:
@@ -383,12 +387,13 @@ def _load_dataset_support_context(
     ):
         # Stock behavior is a local, independently materialized fact. Do not
         # let an optional UDM-backed sector or market read erase it.
-        try:
-            from zservices.providers.stock_behavior_provider import StockBehaviorProvider
+        if not use_adjusted_price:
+            try:
+                from zservices.providers.stock_behavior_provider import StockBehaviorProvider
 
-            stock_behavior_provider = StockBehaviorProvider()
-        except READONLY_DATASET_EXCEPTIONS:
-            stock_behavior_provider = None
+                stock_behavior_provider = StockBehaviorProvider()
+            except READONLY_DATASET_EXCEPTIONS:
+                stock_behavior_provider = None
 
         try:
             from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
@@ -487,6 +492,7 @@ def _load_daily_auxiliary_context(
     sector_summary_row_by_date: Mapping[str, Mapping[str, object]] | None = None,
     max_symbols_per_day: int | None = None,
     build_profile: dict[str, dict[str, float]] | None = None,
+    use_adjusted_price: bool = False,
 ) -> _DailyAuxiliaryContext:
     fund_map: JsonRowMap = {}
     if want_v3:
@@ -612,7 +618,7 @@ def _load_daily_auxiliary_context(
                 sector_provider.warmup_day(as_of_yyyymmdd)
             except READONLY_DATASET_EXCEPTIONS:
                 sector_summary_row = None
-        if stock_behavior_provider is not None:
+        if stock_behavior_provider is not None and not use_adjusted_price:
             try:
                 stock_behavior_frame = stock_behavior_provider._load_day(as_of_yyyymmdd)  # noqa: SLF001
                 if (

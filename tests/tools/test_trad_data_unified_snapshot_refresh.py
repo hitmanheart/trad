@@ -42,7 +42,7 @@ def test_main_reads_nested_snapshot_and_numeric_elapsed_from_mock_refresh(
     assert tool.main() == 0
     assert calls == [
         {
-            "source_root": tmp_path / "source",
+            "host_root": tmp_path / "source",
             "snapshot_root": tmp_path / "snapshot",
             "required_end_date": None,
             "refresh_reason": "manual_cli_refresh",

@@ -31,6 +31,9 @@ from share.contracts.model_version_contracts import (
 from share.exceptions.core_exceptions import ValidationError
 from zinfra.logging import get_logger
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
+from zservices.training.lgbm_training_runtime_ranker_config import (
+    build_lgbm_recipe_identity,
+)
 
 from ..state_store import DataUpdateTask
 
@@ -288,6 +291,7 @@ def _load_reusable_prequential_oos_evidence(*, runtime_dir: Path, raw_path: obje
         or str(evidence.get("comparison_mode") or "") not in {"weekly_refresh_vs_prior_week_hold_v1", "recipe_delta_paired_v1"}
         or str(evidence.get("sample_weight_anchor_policy") or "") != STOCK_SELECTION_LGBM_EVALUATION_WEIGHT_ANCHOR_POLICY
         or str(evidence.get("maturity_partitioning") or "") != "per_trader_v1"
+        or not str(evidence.get("market_env_model_version_id") or "").strip()
         or str(evidence.get("status") or "") not in {"passed", "partial_passed"}
         or _int_metadata_or_default(evidence.get("fold_count"), 0) != 4
         or _int_metadata_or_default(evidence.get("promotion_topk"), 0) != int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK)
@@ -334,6 +338,7 @@ def _build_per_trader_prequential_oos_evidence(
     trader_types: list[str],
     max_date_yyyymmdd: str,
     comparison_mode: str = "recipe_delta_paired_v1",
+    market_env_model_version_id: str = "",
 ) -> JsonDict:
     """Partition OOS only by label maturity; registry and promotion remain single-path."""
     if not callable(build_evidence):
@@ -360,10 +365,22 @@ def _build_per_trader_prequential_oos_evidence(
             trader_types=list(scope),
             max_date_yyyymmdd=max_date_yyyymmdd,
             comparison_mode=comparison_mode,
+            market_env_model_version_id=str(
+                market_env_model_version_id or ""
+            ).strip(),
         )
         evidence = _as_dict(scoped_evidence)
         status = str(evidence.get("status") or "blocked")
-        if (
+        if str(evidence.get("market_env_model_version_id") or "").strip() != str(
+            market_env_model_version_id or ""
+        ).strip():
+            status = "blocked"
+            evidence = {
+                **evidence,
+                "status": "blocked",
+                "reason": "market_env_model_version_invalid",
+            }
+        elif (
             str(evidence.get("schema_version") or "") != STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION
             or str(evidence.get("sample_weight_anchor_policy") or "") != STOCK_SELECTION_LGBM_EVALUATION_WEIGHT_ANCHOR_POLICY
             or _int_metadata_or_default(evidence.get("promotion_topk"), 0) != int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK)
@@ -401,6 +418,9 @@ def _build_per_trader_prequential_oos_evidence(
         "promotion_topk": int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK),
         "promotion_horizon_days_by_trader": {trader: int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_HORIZON_DAYS_BY_TRADER[trader]) for trader in trader_types},
         "label_lookahead_trading_days_by_trader": dict(lookahead_by_trader),
+        "market_env_model_version_id": str(
+            market_env_model_version_id or ""
+        ).strip(),
         "promotion_eligible_traders": sorted(promotion_eligible),
         "blocked_reasons_by_lookahead": blocked_reasons,
         "evidence_by_lookahead": evidence_by_lookahead,
@@ -474,20 +494,66 @@ def _load_manifest_training_recipe(*, runtime_dir: Path, raw_path: object) -> Js
 
 def _load_incumbent_training_recipe(*, runtime_dir: Path, registry_current: JsonDict) -> JsonDict:
     metadata = _as_dict(registry_current.get("metadata"))
-    recipe = _load_manifest_training_recipe(
-        runtime_dir=runtime_dir,
-        raw_path=metadata.get("manifest_path"),
-    )
-    if not recipe:
-        return {}
     manifest_paths_by_trader = _as_dict(metadata.get("manifest_path_by_trader"))
+    use_per_trader_manifests = bool(manifest_paths_by_trader)
+    recipes_by_trader: dict[str, JsonDict] = {}
+    if use_per_trader_manifests:
+        for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
+            trader_key = str(trader_type)
+            raw_path = manifest_paths_by_trader.get(trader_key)
+            if not str(raw_path or "").strip():
+                return {}
+            trader_recipe = _load_manifest_training_recipe(
+                runtime_dir=runtime_dir,
+                raw_path=raw_path,
+            )
+            if not trader_recipe:
+                return {}
+            recipes_by_trader[trader_key] = trader_recipe
+    else:
+        recipe = _load_manifest_training_recipe(
+            runtime_dir=runtime_dir,
+            raw_path=metadata.get("manifest_path"),
+        )
+        if not recipe:
+            return {}
+        recipes_by_trader = {
+            str(trader_type): dict(recipe)
+            for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+        }
+
+    trader_scoped_fields = {
+        "feature_scope_spec_by_trader",
+        "label_spec_overrides_by_trader",
+        "lgbm_ranker_overrides_by_trader",
+    }
+    global_recipe: JsonDict | None = None
+    scoped_values: dict[str, JsonDict] = {
+        field: {} for field in trader_scoped_fields
+    }
     ranker_overrides_by_trader: JsonDict = {}
     for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
         trader_key = str(trader_type)
-        trader_recipe = _load_manifest_training_recipe(
-            runtime_dir=runtime_dir,
-            raw_path=manifest_paths_by_trader.get(trader_key) or metadata.get("manifest_path"),
+        trader_recipe = recipes_by_trader[trader_key]
+        identity_fields = _as_dict(
+            build_lgbm_recipe_identity(trader_recipe).get("fields")
         )
+        normalized_global = {
+            key: value
+            for key, value in identity_fields.items()
+            if key not in trader_scoped_fields
+        }
+        if global_recipe is None:
+            global_recipe = normalized_global
+        elif normalized_global != global_recipe:
+            return {}
+        for field in (
+            "feature_scope_spec_by_trader",
+            "label_spec_overrides_by_trader",
+        ):
+            by_trader = _as_dict(identity_fields.get(field))
+            if trader_key in by_trader:
+                scoped_values[field][trader_key] = by_trader[trader_key]
         resolved_by_trader = _as_dict(trader_recipe.get("resolved_lgbm_ranker_params_by_trader"))
         resolved = _as_dict(resolved_by_trader.get(trader_key))
         if not resolved:
@@ -498,8 +564,16 @@ def _load_incumbent_training_recipe(*, runtime_dir: Path, registry_current: Json
                 requested = _as_dict(trader_recipe.get("lgbm_ranker_overrides"))
             resolved.update(requested)
         ranker_overrides_by_trader[trader_key] = resolved
-    recipe["lgbm_ranker_overrides_by_trader"] = ranker_overrides_by_trader
-    return recipe
+    if global_recipe is None:
+        return {}
+    global_recipe["feature_scope_spec_by_trader"] = scoped_values[
+        "feature_scope_spec_by_trader"
+    ]
+    global_recipe["label_spec_overrides_by_trader"] = scoped_values[
+        "label_spec_overrides_by_trader"
+    ]
+    global_recipe["lgbm_ranker_overrides_by_trader"] = ranker_overrides_by_trader
+    return global_recipe
 
 
 def _load_completed_training_manifest(*, runtime_dir: Path, raw_path: str) -> JsonDict:
@@ -560,9 +634,41 @@ def _manifest_has_required_feature_warmup(manifest: Mapping[str, object]) -> boo
     return _int_metadata_or_default(snapshot.get("feature_warmup_trading_days"), 0) >= 80
 
 
-def _manifest_has_required_market_env_bindings(manifest: Mapping[str, object]) -> bool:
-    for model in _as_list(manifest.get("models")):
-        if not isinstance(model, dict) or not bool(model.get("success")):
+def _manifest_has_required_market_env_bindings(
+    manifest: Mapping[str, object],
+    *,
+    expected_model_version_id: str = "",
+    target_trader_types: list[str] | None = None,
+) -> bool:
+    expected_id = str(expected_model_version_id or "").strip()
+    targets = {
+        str(value).strip().lower()
+        for value in list(target_trader_types or [])
+        if str(value).strip()
+    }
+    model_rows = [model for model in _as_list(manifest.get("models")) if isinstance(model, dict)]
+    if targets:
+        if not expected_id:
+            return False
+        for trader_type in targets:
+            matching_rows = [
+                model
+                for model in model_rows
+                if str(model.get("trader_type") or "").strip().lower()
+                == trader_type
+            ]
+            if len(matching_rows) != 1:
+                return False
+            model = matching_rows[0]
+            if (
+                not bool(model.get("success"))
+                or str(model.get("market_env_model_version_id") or "").strip()
+                != expected_id
+            ):
+                return False
+        return True
+    for model in model_rows:
+        if not bool(model.get("success")):
             continue
         feature_cols = [str(value) for value in _as_list(model.get("effective_feature_cols"))]
         if any(value.startswith("market_env_") for value in feature_cols) and not str(model.get("market_env_model_version_id") or "").strip():
@@ -653,6 +759,9 @@ def _execute_stock_behavior_weekly_prepare(self: object, task: DataUpdateTask, t
 
 def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: str) -> bool:
     try:
+        from zservices.market_env.daily_facts_runtime import (
+            resolve_active_market_env_model_context,
+        )
         from zservices.trading.stock_selector_auto_promotion_service import (
             REQUIRED_TRADERS,
             auto_promote_stock_selector_manifest,
@@ -758,8 +867,41 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
                 }
                 task.max_retries = 0
                 return False
-        previous_manifest_path = str(previous_train_meta.get("manifest_path") or "").strip()
-        previous_oos_evidence = _as_dict(previous_train_meta.get("prequential_oos_evidence"))
+        previous_manifest_path = str(
+            previous_train_meta.get("manifest_path") or ""
+        ).strip()
+        previous_oos_evidence = _as_dict(
+            previous_train_meta.get("prequential_oos_evidence")
+        )
+        if explicit_oos_evidence:
+            market_env_model_version_id = str(
+                explicit_oos_evidence.get("market_env_model_version_id") or ""
+            ).strip()
+        elif str(
+            previous_oos_evidence.get("market_env_model_version_id") or ""
+        ).strip():
+            market_env_model_version_id = str(
+                previous_oos_evidence.get("market_env_model_version_id") or ""
+            ).strip()
+        else:
+            market_env_context = _as_dict(resolve_active_market_env_model_context())
+            market_env_model_version_id = str(
+                market_env_context.get("model_version_id") or ""
+            ).strip()
+            if (
+                str(market_env_context.get("status") or "") != "ready"
+                or not market_env_model_version_id
+            ):
+                reason = "active_market_env_model_not_ready"
+                task.error_message = reason
+                task.metadata["lgbm_weekly_training"] = {
+                    "success": False,
+                    "status": "blocked_before_oos",
+                    "reason": reason,
+                    "market_env_context": dict(market_env_context),
+                }
+                task.max_retries = 0
+                return False
         previous_manifest = _load_completed_training_manifest(
             runtime_dir=runtime_dir,
             raw_path=previous_manifest_path,
@@ -770,6 +912,8 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
             and str(previous_manifest.get("job_id") or "").strip() == str(job_id)
             and str(previous_manifest.get("as_of_date") or "").strip() == str(as_of_date)
             and str(previous_oos_evidence.get("evidence_id") or "").strip() == f"{job_id}__prequential_oos"
+            and str(previous_oos_evidence.get("market_env_model_version_id") or "").strip()
+            == market_env_model_version_id
             and bool(
                 _validated_prequential_promotion_eligible_traders(
                     previous_oos_evidence,
@@ -778,7 +922,28 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
                 )
             )
         )
-        reused_completed_training = bool(reused_oos_evidence and _manifest_has_required_feature_warmup(previous_manifest) and _manifest_has_required_market_env_bindings(previous_manifest))
+        previous_successful_traders = sorted(
+            {
+                str(model.get("trader_type") or "").strip().lower()
+                for model in _as_list(previous_manifest.get("models"))
+                if (
+                    isinstance(model, dict)
+                    and bool(model.get("success"))
+                    and str(model.get("trader_type") or "").strip().lower()
+                    in requested_trader_scope
+                )
+            }
+        )
+        reused_completed_training = bool(
+            reused_oos_evidence
+            and previous_successful_traders
+            and _manifest_has_required_feature_warmup(previous_manifest)
+            and _manifest_has_required_market_env_bindings(
+                previous_manifest,
+                expected_model_version_id=market_env_model_version_id,
+                target_trader_types=previous_successful_traders,
+            )
+        )
         if reused_completed_training:
             result: JsonDict = dict(previous_manifest)
             result["success"] = any(isinstance(model, dict) and bool(model.get("success")) for model in _as_list(result.get("models")))
@@ -839,6 +1004,7 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
                         trader_types=requested_trader_scope,
                         max_date_yyyymmdd=str(end_ymd),
                         comparison_mode="weekly_refresh_vs_prior_week_hold_v1",
+                        market_env_model_version_id=market_env_model_version_id,
                     )
             eligible_traders = _validated_prequential_promotion_eligible_traders(
                 prequential_oos_evidence,
@@ -887,6 +1053,12 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
                 as_of_date=as_of_date,
                 job_id=job_id,
                 trader_types=deployment_trader_scope,
+                market_env_model_version_id=str(
+                    _as_dict(prequential_oos_evidence).get(
+                        "market_env_model_version_id"
+                    )
+                    or market_env_model_version_id
+                ).strip(),
                 **candidate_recipe,
             )
         models = _as_list(result.get("models"))
@@ -899,10 +1071,43 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
         )
         success_trader_count = int(len(successful_deployment_traders))
         failed_deployment_traders = sorted(set(deployment_trader_scope).difference(successful_deployment_traders))
+        expected_market_env_model_version_id = str(
+            _as_dict(prequential_oos_evidence).get("market_env_model_version_id")
+            or market_env_model_version_id
+        ).strip()
+        if successful_deployment_traders and not _manifest_has_required_market_env_bindings(
+            result,
+            expected_model_version_id=expected_market_env_model_version_id,
+            target_trader_types=successful_deployment_traders,
+        ):
+            reason = "deployment_market_env_model_version_mismatch"
+            task.error_message = reason
+            task.metadata["lgbm_weekly_training"] = {
+                "success": False,
+                "status": "failed_before_promotion",
+                "reason": reason,
+                "job_id": str(job_id),
+                "as_of_date": str(as_of_date),
+                "manifest_path": str(result.get("manifest_path") or ""),
+                "market_env_model_version_id": expected_market_env_model_version_id,
+                "deployment_trader_scope": list(deployment_trader_scope),
+                "successful_deployment_traders": list(
+                    successful_deployment_traders
+                ),
+                "prequential_oos_evidence": _as_dict(prequential_oos_evidence),
+            }
+            task.max_retries = 0
+            return False
         train_meta: JsonDict = {
             "success": bool(result.get("success")),
             "error": str(result.get("error") or ""),
             "job_id": str(job_id),
+            "market_env_model_version_id": str(
+                _as_dict(prequential_oos_evidence).get(
+                    "market_env_model_version_id"
+                )
+                or market_env_model_version_id
+            ).strip(),
             "version_id": str(result.get("version_id") or ""),
             "as_of_date": str(as_of_date),
             "requested_as_of_date": str(requested_as_of_date),

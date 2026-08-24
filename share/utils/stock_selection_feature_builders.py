@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import SupportsFloat, SupportsIndex, cast
 
 import numpy as np
@@ -377,12 +377,132 @@ def build_stock_selection_exact_adjusted_price_view(
     return adjusted, diagnostic
 
 
-def _candidate_safe_ratio(num: pd.Series, den: pd.Series) -> pd.Series:
-    return num / den.where(den.abs() > 1e-12, other=np.nan)
+def _candidate_clip_unit_scalar(value: float) -> float:
+    return float(min(1.0, max(0.0, float(value))))
 
 
-def _candidate_clip_unit(values: pd.Series) -> pd.Series:
-    return pd.to_numeric(values, errors="coerce").clip(lower=0.0, upper=1.0)
+def _candidate_sample_skew(values: np.ndarray) -> float:
+    finite = values[np.isfinite(values)]
+    size = int(finite.size)
+    if size < 3:
+        return 0.0
+    centered = finite - float(np.mean(finite))
+    second_moment = float(np.mean(centered**2))
+    if second_moment == 0.0:
+        return 0.0
+    third_moment = float(np.mean(centered**3))
+    correction = math.sqrt(float(size * (size - 1))) / float(size - 2)
+    return float(correction * third_moment / (second_moment**1.5))
+
+
+def build_stock_selection_adjusted_price_stock_behavior_features_from_arrays(
+    *,
+    open_values: Sequence[float],
+    high_values: Sequence[float],
+    low_values: Sequence[float],
+    close_values: Sequence[float],
+    volume_values: Sequence[float],
+    amount_values: Sequence[float],
+    market_return_20d: float,
+) -> dict[str, float] | None:
+    """Compute the adjusted-price candidate features without per-symbol pandas work."""
+    arrays = [
+        np.asarray(values, dtype=float)[-ADJUSTED_PRICE_REQUIRED_HISTORY_ROWS:]
+        for values in (
+            open_values,
+            high_values,
+            low_values,
+            close_values,
+            volume_values,
+            amount_values,
+        )
+    ]
+    if any(int(values.size) < ADJUSTED_PRICE_REQUIRED_HISTORY_ROWS for values in arrays):
+        return None
+    open_arr, high_arr, low_arr, close_arr, volume_arr, amount_arr = arrays
+    if not all(bool(np.isfinite(values).all()) for values in arrays):
+        return None
+    if bool((close_arr[:-1] <= 1e-12).any()):
+        return None
+    market_return = _safe_float(market_return_20d)
+    if not np.isfinite(market_return):
+        return None
+
+    daily_ret = np.full(close_arr.shape, np.nan, dtype=float)
+    daily_ret[1:] = close_arr[1:] / close_arr[:-1] - 1.0
+    prev_close = np.concatenate(([close_arr[0]], close_arr[:-1]))
+    amplitude = (high_arr - low_arr) / np.where(prev_close > 0.0, prev_close, close_arr)
+    gap_up_ratio = np.full(close_arr.shape, np.nan, dtype=float)
+    gap_up_ratio[1:] = (open_arr[1:] - close_arr[:-1]) / close_arr[:-1]
+    spread = high_arr - low_arr
+    valid_spread = np.where(np.abs(spread) > 1e-12, spread, np.nan)
+    upper_shadow_ratio = (high_arr - np.maximum(open_arr, close_arr)) / valid_spread
+    lower_shadow_ratio = (np.minimum(open_arr, close_arr) - low_arr) / valid_spread
+
+    turnover_spike_ratio = np.full(close_arr.shape, np.nan, dtype=float)
+    for index in range(9, int(volume_arr.size)):
+        start = max(0, index - 19)
+        mean_volume = float(np.mean(volume_arr[start : index + 1]))
+        if abs(mean_volume) > 1e-12:
+            turnover_spike_ratio[index] = float(volume_arr[index] / mean_volume)
+
+    volume_mean_10 = float(np.mean(volume_arr[-10:]))
+    amount_mean_10 = float(np.mean(amount_arr[-10:]))
+    amount_prev_mean_10 = float(np.mean(amount_arr[-20:-10]))
+    volume_prev_mean_10 = float(np.mean(volume_arr[-20:-10]))
+    if (
+        abs(volume_mean_10) <= 1e-12
+        or abs(amount_prev_mean_10) <= 1e-12
+        or abs(volume_prev_mean_10) <= 1e-12
+    ):
+        return None
+    volume_ratio_10d = float(volume_arr[-1] / volume_mean_10)
+    amount_ratio_10v10 = float(amount_mean_10 / amount_prev_mean_10)
+    volume_ratio_10v10 = float(volume_mean_10 / volume_prev_mean_10)
+    amount_confirm = _candidate_clip_unit_scalar((amount_ratio_10v10 - 0.85) / 1.15)
+    volume_confirm = _candidate_clip_unit_scalar((volume_ratio_10v10 - 0.85) / 1.15)
+    energy_confirm_raw = float((0.75 * amount_confirm) + (0.25 * volume_confirm))
+    stock_return_10d = float(close_arr[-1] / close_arr[-11] - 1.0)
+    stock_return_20d = float(close_arr[-1] / close_arr[-21] - 1.0)
+    energy_confirm_uptrend = float(
+        energy_confirm_raw
+        * _candidate_clip_unit_scalar((stock_return_10d + 0.03) / 0.15)
+    )
+    energy_stall_risk = float(
+        energy_confirm_raw
+        * _candidate_clip_unit_scalar((0.03 - stock_return_10d) / 0.08)
+    )
+    quiet_pullback_quality = float(
+        _candidate_clip_unit_scalar((1.05 - amount_ratio_10v10) / 0.45)
+        * _candidate_clip_unit_scalar((-stock_return_10d) / 0.08)
+        * _candidate_clip_unit_scalar((stock_return_20d + 0.05) / 0.25)
+    )
+
+    ret20 = daily_ret[-20:]
+    finite_ret20 = ret20[np.isfinite(ret20)]
+    ret_mean = float(np.mean(finite_ret20)) if finite_ret20.size > 0 else 0.0
+    ret_std = float(np.std(finite_ret20, ddof=0)) if finite_ret20.size >= 2 else 0.0
+    crash_threshold = min(-0.05, float(ret_mean - 1.5 * ret_std))
+    features = {
+        "amplitude_mean_20d": float(np.mean(amplitude[-20:])),
+        "gap_up_freq_20d": float(np.mean(gap_up_ratio[-20:] >= 0.01)),
+        "limit_up_like_freq_60d": float(np.mean(daily_ret[-60:] >= 0.095)),
+        "long_upper_shadow_freq_20d": float(np.mean(upper_shadow_ratio[-20:] >= 0.4)),
+        "long_lower_shadow_freq_20d": float(np.mean(lower_shadow_ratio[-20:] >= 0.4)),
+        "turnover_spike_freq_20d": float(np.mean(turnover_spike_ratio[-20:] >= 1.8)),
+        "return_skew_20d": _candidate_sample_skew(finite_ret20),
+        "crash_tail_ratio_20d": float(np.mean(finite_ret20 <= crash_threshold)),
+        "volume_ratio_10d": volume_ratio_10d,
+        "relative_strength_20d": float(stock_return_20d - market_return),
+        "amount_ratio_10v10": amount_ratio_10v10,
+        "volume_ratio_10v10": volume_ratio_10v10,
+        "energy_confirm_uptrend": energy_confirm_uptrend,
+        "energy_stall_risk": energy_stall_risk,
+        "quiet_pullback_quality": quiet_pullback_quality,
+    }
+    if tuple(features) != STOCK_SELECTION_ADJUSTED_PRICE_STOCK_BEHAVIOR_FEATURE_NAMES:
+        return None
+    return features if all(np.isfinite(value) for value in features.values()) else None
 
 
 def build_stock_selection_adjusted_price_stock_behavior_features(
@@ -424,70 +544,15 @@ def build_stock_selection_adjusted_price_stock_behavior_features(
     else:
         return None
 
-    work["prev_close"] = close.shift(1)
-    work["daily_ret"] = close.pct_change()
-    amplitude_base = work["prev_close"].where(work["prev_close"] > 0.0, other=close)
-    work["amplitude"] = _candidate_safe_ratio(work["high"] - work["low"], amplitude_base)
-    work["gap_up_ratio"] = _candidate_safe_ratio(work["open"] - work["prev_close"], work["prev_close"])
-    spread = (work["high"] - work["low"]).where((work["high"] - work["low"]).abs() > 1e-12, other=np.nan)
-    max_open_close = pd.concat([work["open"], close], axis=1).max(axis=1)
-    min_open_close = pd.concat([work["open"], close], axis=1).min(axis=1)
-    work["upper_shadow_ratio"] = _candidate_safe_ratio(work["high"] - max_open_close, spread)
-    work["lower_shadow_ratio"] = _candidate_safe_ratio(min_open_close - work["low"], spread)
-    work["turnover_spike_ratio"] = _candidate_safe_ratio(volume, volume.rolling(20, min_periods=10).mean())
-    work["volume_ratio_10d"] = _candidate_safe_ratio(volume, volume.rolling(10, min_periods=5).mean())
-    amount_cur10 = amount.rolling(10, min_periods=8).mean()
-    amount_prev10 = amount.shift(10).rolling(10, min_periods=8).mean()
-    volume_cur10 = volume.rolling(10, min_periods=8).mean()
-    volume_prev10 = volume.shift(10).rolling(10, min_periods=8).mean()
-    work["amount_ratio_10v10"] = _candidate_safe_ratio(amount_cur10, amount_prev10)
-    work["volume_ratio_10v10"] = _candidate_safe_ratio(volume_cur10, volume_prev10)
-    amount_confirm = _candidate_clip_unit((work["amount_ratio_10v10"] - 0.85) / 1.15)
-    volume_confirm = _candidate_clip_unit((work["volume_ratio_10v10"] - 0.85) / 1.15)
-    work["energy_confirm_raw"] = (0.75 * amount_confirm) + (0.25 * volume_confirm)
-    work["stock_return_20d"] = close.pct_change(20)
-    work["stock_return_10d"] = close.pct_change(10)
-    work["energy_confirm_uptrend"] = work["energy_confirm_raw"] * _candidate_clip_unit(
-        (work["stock_return_10d"] + 0.03) / 0.15
+    return build_stock_selection_adjusted_price_stock_behavior_features_from_arrays(
+        open_values=work["open"].to_numpy(dtype=float),
+        high_values=work["high"].to_numpy(dtype=float),
+        low_values=work["low"].to_numpy(dtype=float),
+        close_values=close.to_numpy(dtype=float),
+        volume_values=volume.to_numpy(dtype=float),
+        amount_values=amount.to_numpy(dtype=float),
+        market_return_20d=market_return,
     )
-    work["energy_stall_risk"] = work["energy_confirm_raw"] * _candidate_clip_unit(
-        (0.03 - work["stock_return_10d"]) / 0.08
-    )
-    work["quiet_pullback_quality"] = (
-        _candidate_clip_unit((1.05 - work["amount_ratio_10v10"]) / 0.45)
-        * _candidate_clip_unit((-work["stock_return_10d"]) / 0.08)
-        * _candidate_clip_unit((work["stock_return_20d"] + 0.05) / 0.25)
-    )
-
-    recent20 = work.tail(20)
-    recent60 = work.tail(60)
-    ret20 = pd.to_numeric(recent20["daily_ret"], errors="coerce").dropna()
-    skew_value = _safe_float(ret20.skew()) if len(ret20) >= 3 else 0.0
-    skew = float(skew_value) if np.isfinite(skew_value) else 0.0
-    ret_mean = float(ret20.mean()) if not ret20.empty else 0.0
-    ret_std = float(ret20.std(ddof=0)) if len(ret20) >= 2 else 0.0
-    crash_threshold = min(-0.05, float(ret_mean - 1.5 * ret_std))
-    stock_return_now = float(work["stock_return_20d"].iloc[-1])
-    features = {
-        "amplitude_mean_20d": float(recent20["amplitude"].mean()),
-        "gap_up_freq_20d": float((recent20["gap_up_ratio"] >= 0.01).mean()),
-        "limit_up_like_freq_60d": float((recent60["daily_ret"] >= 0.095).mean()),
-        "long_upper_shadow_freq_20d": float((recent20["upper_shadow_ratio"] >= 0.4).mean()),
-        "long_lower_shadow_freq_20d": float((recent20["lower_shadow_ratio"] >= 0.4).mean()),
-        "turnover_spike_freq_20d": float((recent20["turnover_spike_ratio"] >= 1.8).mean()),
-        "return_skew_20d": skew,
-        "crash_tail_ratio_20d": float((ret20 <= crash_threshold).mean()),
-        "volume_ratio_10d": float(work["volume_ratio_10d"].iloc[-1]),
-        "relative_strength_20d": float(stock_return_now - market_return),
-        "amount_ratio_10v10": float(work["amount_ratio_10v10"].iloc[-1]),
-        "volume_ratio_10v10": float(work["volume_ratio_10v10"].iloc[-1]),
-        "energy_confirm_uptrend": float(work["energy_confirm_uptrend"].iloc[-1]),
-        "energy_stall_risk": float(work["energy_stall_risk"].iloc[-1]),
-        "quiet_pullback_quality": float(work["quiet_pullback_quality"].iloc[-1]),
-    }
-    if tuple(features) != STOCK_SELECTION_ADJUSTED_PRICE_STOCK_BEHAVIOR_FEATURE_NAMES:
-        return None
-    return features if all(np.isfinite(value) for value in features.values()) else None
 
 
 def _dict_or_empty(value: object) -> JsonDict:

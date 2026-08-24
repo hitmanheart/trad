@@ -38,10 +38,12 @@ def test_backfill_market_breadth_daily_history_reuses_daily_generator(
     output_root = tmp_path / "runtime_data"
     _write_calendar(calendar)
     calls: list[str] = []
+    publish_last_calls: list[bool] = []
 
     def _fake_generate_market_breadth_daily_report(**kwargs: Any) -> dict[str, Any]:
         as_of_date = str(kwargs["as_of_date"])
         calls.append(as_of_date)
+        publish_last_calls.append(bool(kwargs["publish_last"]))
         return {
             "status": "ready",
             "reason": "",
@@ -67,6 +69,7 @@ def test_backfill_market_breadth_daily_history_reuses_daily_generator(
     assert payload["summary"]["open_days"] == 2
     assert payload["summary"]["ready"] == 2
     assert calls == ["2026-04-01", "2026-04-03"]
+    assert publish_last_calls == [False, True]
 
 
 def test_backfill_market_breadth_daily_history_skips_existing_day(

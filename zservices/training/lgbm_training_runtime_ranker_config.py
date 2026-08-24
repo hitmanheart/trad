@@ -341,6 +341,8 @@ class _FutureReturnDiagnosticsFn(Protocol):
         scores: np.ndarray,
         group_sizes: list[int],
         future_return_parts: dict[str, list[np.ndarray]] | None,
+        future_max_drawdown_parts: dict[str, list[np.ndarray]] | None,
+        group_symbols_parts: list[object] | None,
         group_as_of_dates: list[str],
         runtime_dir: str | Path | None,
     ) -> Mapping[str, object]: ...
@@ -1708,12 +1710,30 @@ def _compute_lgbm_ranker_post_fit_diagnostics(
             pass
 
     future_return_diagnostics: JsonDict = {}
+    raw_future_max_drawdown_parts = shared_parts.get(
+        "future_max_drawdown_parts"
+    )
+    future_max_drawdown_by_split = (
+        raw_future_max_drawdown_parts
+        if isinstance(raw_future_max_drawdown_parts, Mapping)
+        else {}
+    )
+    raw_group_symbols = shared_parts.get("group_symbols")
+    group_symbols_by_split = (
+        raw_group_symbols if isinstance(raw_group_symbols, Mapping) else {}
+    )
     try:
         scores = np.asarray(model.predict(X_val), dtype=float)
         future_return_diagnostics["val"] = compute_future_return_diagnostics_fn(
             scores=scores,
             group_sizes=list(g_val),
             future_return_parts=_array_list_parts_or_none(future_return_parts.get("val")),
+            future_max_drawdown_parts=_array_list_parts_or_none(
+                future_max_drawdown_by_split.get("val")
+            ),
+            group_symbols_parts=_list_or_empty(
+                group_symbols_by_split.get("val")
+            ),
             group_as_of_dates=list((group_as_of_dates or {}).get("val") or []),
             runtime_dir=runtime_dir,
         )
@@ -1729,6 +1749,12 @@ def _compute_lgbm_ranker_post_fit_diagnostics(
                 scores=test_scores,
                 group_sizes=test_group_sizes,
                 future_return_parts=_array_list_parts_or_none(future_return_parts.get("test")),
+                future_max_drawdown_parts=_array_list_parts_or_none(
+                    future_max_drawdown_by_split.get("test")
+                ),
+                group_symbols_parts=_list_or_empty(
+                    group_symbols_by_split.get("test")
+                ),
                 group_as_of_dates=list((group_as_of_dates or {}).get("test") or []),
                 runtime_dir=runtime_dir,
             )

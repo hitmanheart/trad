@@ -68,6 +68,13 @@ def _bind_recipe_identity(manifest: dict[str, object]) -> dict[str, object]:
     recipe = _formal_recipe()
     manifest["training_parameter_snapshot"] = dict(recipe)
     manifest["recipe_identity"] = build_lgbm_recipe_identity(manifest)
+    models = manifest.get("models")
+    if isinstance(models, list):
+        for model in models:
+            if isinstance(model, dict) and bool(model.get("success")):
+                model.setdefault(
+                    "market_env_model_version_id", "market_env_frozen_v1"
+                )
     return manifest
 
 
@@ -88,6 +95,7 @@ def _valid_weekly_prequential_evidence(
         "comparison_mode": comparison_mode,
         "sample_weight_anchor_policy": "train_split_latest_group_v1",
         "maturity_partitioning": "per_trader_v1",
+        "market_env_model_version_id": "market_env_frozen_v1",
         "status": status,
         "fold_count": 4,
         "promotion_topk": 20,
@@ -111,6 +119,7 @@ def _valid_weekly_prequential_evidence(
                     "promotion_topk": 20,
                     "label_lookahead_trading_days": lookahead,
                     "sample_weight_anchor_policy": "train_split_latest_group_v1",
+                    "market_env_model_version_id": "market_env_frozen_v1",
                     "candidate_recipe": _formal_recipe(),
                     "incumbent_recipe": _formal_recipe(),
                     "fold_count": 4,
@@ -620,7 +629,6 @@ def test_manifest_price_contract_rejects_raw_artifact_for_adjusted_evidence() ->
     ("field_name", "invalid_value"),
     [
         ("schema_version", "stock_selector_prequential_oos_v4_trader_horizon_topk20"),
-        ("status", "failed"),
         ("promotion_topk", 10),
         ("comparison_mode", "unknown_mode"),
     ],
@@ -643,6 +651,134 @@ def test_auto_promotion_rejects_invalid_scoped_contract(
     gate = _prequential_oos_gate(evidence, target_trader_types={"stable"})
 
     assert gate["ready"] is False
+    assert gate["reason"] == "embargo_evidence_invalid"
+
+
+def test_auto_promotion_separates_failed_outcome_from_valid_embargo() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
+
+    evidence = _valid_weekly_prequential_evidence(status="failed")
+    evidence["promotion_eligible_traders"] = []
+    by_lookahead = evidence["evidence_by_lookahead"]
+    assert isinstance(by_lookahead, dict)
+    stable_node = by_lookahead["13"]
+    assert isinstance(stable_node, dict)
+    scoped_evidence = stable_node["evidence"]
+    assert isinstance(scoped_evidence, dict)
+    scoped_evidence["promotion_eligible_traders"] = []
+
+    gate = _prequential_oos_gate(evidence, target_trader_types={"stable"})
+
+    assert gate["ready"] is False
+    assert gate["embargo_evidence_valid"] is True
+    assert gate["reason"] == "prequential_oos_evidence_not_passed"
+
+
+def test_auto_promotion_rejects_market_env_version_mismatch_between_wrapper_and_scope() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
+
+    evidence = _valid_weekly_prequential_evidence()
+    by_lookahead = evidence["evidence_by_lookahead"]
+    assert isinstance(by_lookahead, dict)
+    stable_node = by_lookahead["13"]
+    assert isinstance(stable_node, dict)
+    scoped_evidence = stable_node["evidence"]
+    assert isinstance(scoped_evidence, dict)
+    scoped_evidence["market_env_model_version_id"] = "market_env_other_v2"
+
+    gate = _prequential_oos_gate(evidence, target_trader_types={"stable"})
+
+    assert gate["ready"] is False
+    assert gate["market_env_model_version_valid"] is False
+    assert gate["reason"] == "market_env_model_version_invalid"
+
+
+def test_manifest_market_env_lineage_gate_rejects_deployment_version_mismatch() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import (
+        _manifest_market_env_lineage_gate,
+    )
+
+    manifest = _bind_recipe_identity(
+        {
+            "models": [
+                {
+                    "trader_type": trader,
+                    "success": True,
+                    "model_path": f"/models/{trader}.pkl",
+                }
+                for trader in ("stable", "trend", "opportunistic", "explorer")
+            ]
+        }
+    )
+    models = manifest["models"]
+    assert isinstance(models, list)
+    stable_model = models[0]
+    assert isinstance(stable_model, dict)
+    stable_model["market_env_model_version_id"] = "market_env_other_v2"
+
+    gate = _manifest_market_env_lineage_gate(
+        manifest=manifest,
+        prequential_oos_evidence=_valid_weekly_prequential_evidence(),
+        target_trader_types={"stable"},
+    )
+
+    assert gate["ready"] is False
+    assert gate["reason"] == "market_env_model_version_lineage_invalid"
+    assert gate["invalid_traders"] == ["stable"]
+
+
+def test_auto_promotion_compares_canonical_recipe_not_wrapper_snapshot_shape() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
+
+    evidence = _valid_weekly_prequential_evidence()
+    candidate_recipe = evidence["candidate_recipe"]
+    incumbent_recipe = evidence["incumbent_recipe"]
+    assert isinstance(candidate_recipe, dict)
+    assert isinstance(incumbent_recipe, dict)
+    candidate_recipe["deployment_split_role"] = "post_oos_latest_mature_refit"
+    incumbent_recipe["deployment_split_role"] = "historical_manifest_snapshot"
+
+    gate = _prequential_oos_gate(evidence, target_trader_types={"stable"})
+
+    assert gate["ready"] is True
+    assert gate["embargo_evidence_valid"] is True
+    assert gate["reason"] == "passed"
+
+
+def test_auto_promotion_ignores_unrelated_trader_recipe_shape_difference() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
+
+    evidence = _valid_weekly_prequential_evidence()
+    for side in ("candidate_recipe", "incumbent_recipe"):
+        recipe = evidence[side]
+        assert isinstance(recipe, dict)
+        recipe.pop("feature_scope_spec_by_trader")
+        recipe["feature_scope_by_trader"] = {
+            "opportunistic": "opportunistic_v11_1_structure_plus_energy_v1"
+        }
+
+    gate = _prequential_oos_gate(evidence, target_trader_types={"stable"})
+
+    assert gate["ready"] is True
+    assert gate["embargo_evidence_valid"] is True
+    assert gate["reason"] == "passed"
+
+
+def test_auto_promotion_rejects_target_trader_recipe_identity_difference() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
+
+    evidence = _valid_weekly_prequential_evidence()
+    candidate_recipe = evidence["candidate_recipe"]
+    assert isinstance(candidate_recipe, dict)
+    candidate_recipe.pop("feature_scope_spec_by_trader")
+    candidate_recipe["feature_scope_by_trader"] = {
+        "stable": "stable_unexpected_scope"
+    }
+
+    gate = _prequential_oos_gate(evidence, target_trader_types={"stable"})
+
+    assert gate["ready"] is False
+    assert gate["embargo_evidence_valid"] is False
     assert gate["reason"] == "embargo_evidence_invalid"
 
 

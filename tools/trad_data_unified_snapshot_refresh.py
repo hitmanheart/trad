@@ -47,7 +47,7 @@ def main() -> int:
     if not bool(args.force) and dst.exists() and any(dst.iterdir()):
         raise SystemExit("dest_not_empty: snapshot volume already has data; re-run with --force to rebuild snapshot")
     out = ensure_snapshot_ready(
-        source_root=src,
+        host_root=src,
         snapshot_root=dst,
         required_end_date=None,
         refresh_reason="manual_cli_refresh",

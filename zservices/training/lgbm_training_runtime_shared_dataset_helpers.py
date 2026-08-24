@@ -483,6 +483,8 @@ def _serialize_shared_dataset_request_signature(req: _SharedDatasetRequestLike) 
 
 def _build_shared_dataset_cache_group_payload(
     requests: Sequence[_SharedDatasetRequestLike],
+    *,
+    market_env_model_version_id: str = "",
 ) -> tuple[str, JsonDict, dict[str, str]]:
     first_cfg = requests[0].cfg
     price_adjustment_semantics = _normalize_price_adjustment_semantics(first_cfg)
@@ -496,6 +498,7 @@ def _build_shared_dataset_cache_group_payload(
         "feature_warmup_trading_days": _int_or_zero(
             getattr(first_cfg, "feature_warmup_trading_days", 0)
         ),
+        "market_env_model_version_id": str(market_env_model_version_id or "").strip(),
         # Calendar alignment is part of label semantics. Never reuse older
         # cache entries whose per-symbol windows could cross missing days.
         "cache_schema_version": _SHARED_DATASET_CACHE_SCHEMA_VERSION,
@@ -1413,11 +1416,15 @@ def _try_load_paired_control_shared_dataset_cache(
     runtime_dir: Path,
     paired_control_run_id: str,
     requests: Sequence[_SharedDatasetRequestLike],
+    market_env_model_version_id: str = "",
 ) -> tuple[dict[str, object], dict[str, object], JsonDict] | None:
     run_id = str(paired_control_run_id or "").strip()
     if not run_id or not requests:
         return None
-    cache_key, key_payload, request_signatures = _build_shared_dataset_cache_group_payload(requests)
+    cache_key, key_payload, request_signatures = _build_shared_dataset_cache_group_payload(
+        requests,
+        market_env_model_version_id=market_env_model_version_id,
+    )
     run_cache_dir = _shared_dataset_cache_run_dir(runtime_dir, run_id)
     global_cache_dir = _shared_dataset_global_cache_dir(runtime_dir)
     exact_candidates = [
@@ -1620,11 +1627,15 @@ def _persist_paired_control_shared_dataset_cache(
     requests: Sequence[_SharedDatasetRequestLike],
     parts_by_trader: dict[str, object],
     stats_by_trader: dict[str, object],
+    market_env_model_version_id: str = "",
 ) -> JsonDict | None:
     run_id = str(paired_control_run_id or "").strip()
     if not run_id or not requests:
         return None
-    cache_key, key_payload, request_signatures = _build_shared_dataset_cache_group_payload(requests)
+    cache_key, key_payload, request_signatures = _build_shared_dataset_cache_group_payload(
+        requests,
+        market_env_model_version_id=market_env_model_version_id,
+    )
     cache_dir = _shared_dataset_global_cache_dir(runtime_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
     cache_path = cache_dir / f"{cache_key}.pkl"

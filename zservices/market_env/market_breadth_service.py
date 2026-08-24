@@ -339,6 +339,7 @@ def generate_market_breadth_daily_report(
     market_env_daily_facts_pointer: str | Path = DEFAULT_MARKET_ENV_DAILY_FACTS_POINTER,
     output_root: str | Path = DEFAULT_OUTPUT_ROOT,
     write: bool = True,
+    publish_last: bool = True,
     config: MarketBreadthConfig | None = None,
 ) -> JsonDict:
     cfg = config or MarketBreadthConfig()
@@ -445,10 +446,12 @@ def generate_market_breadth_daily_report(
             / f"{source_trade_date}_{payload['run_id']}_market_breadth_daily.json"
         )
         payload["artifacts"] = {
-            "last_path": str(last_path).replace("\\", "/"),
+            "last_path": str(last_path).replace("\\", "/") if publish_last else None,
             "history_path": str(history_path).replace("\\", "/"),
+            "last_published": bool(publish_last),
         }
-        _safe_write_json(last_path, payload)
+        if publish_last:
+            _safe_write_json(last_path, payload)
         _safe_write_json(history_path, payload)
 
     return payload

@@ -306,6 +306,8 @@ def _compute_ranker_future_return_diagnostics(
     scores: np.ndarray,
     group_sizes: list[int],
     future_return_parts: dict[str, list[np.ndarray]] | None,
+    future_max_drawdown_parts: dict[str, list[np.ndarray]] | None = None,
+    group_symbols_parts: list[object] | None = None,
     group_as_of_dates: list[str] | None = None,
     runtime_dir: str | Path | None = None,
     selection_ratio: float = 0.2,
@@ -313,6 +315,8 @@ def _compute_ranker_future_return_diagnostics(
     if scores is None or not isinstance(scores, np.ndarray) or not group_sizes:
         return {}
     parts = dict(future_return_parts or {})
+    drawdown_parts = dict(future_max_drawdown_parts or {})
+    symbol_groups = list(group_symbols_parts or [])
     out: JsonDict = {
         "selection_policy": "pred_top20pct_vs_equal_weight_group_mean",
         "selection_ratio": float(selection_ratio),
@@ -329,6 +333,8 @@ def _compute_ranker_future_return_diagnostics(
         picked_excess_returns: list[float] = []
         promotion_returns: list[float] = []
         promotion_excess_returns: list[float] = []
+        promotion_drawdowns: list[float] = []
+        promotion_symbol_sets: list[set[str]] = []
         slice_acc: dict[str, dict[str, _FutureReturnSliceBucket]] = {
             "market_env_probability_top1": {},
             "market_env_probability_confidence_bucket": {},
@@ -365,6 +371,34 @@ def _compute_ranker_future_return_diagnostics(
                 promotion_valid_groups += 1
                 promotion_returns.extend(float(x) for x in promotion_selected.tolist())
                 promotion_excess_returns.extend(float(x - group_mean) for x in promotion_selected.tolist())
+                horizon_drawdown_groups = drawdown_parts.get(str(horizon_key))
+                if (
+                    isinstance(horizon_drawdown_groups, list)
+                    and group_index < len(horizon_drawdown_groups)
+                ):
+                    group_drawdowns = np.asarray(
+                        horizon_drawdown_groups[group_index],
+                        dtype=float,
+                    )
+                    if int(group_drawdowns.size) == sz:
+                        selected_drawdowns = group_drawdowns[promotion_idx]
+                        selected_drawdowns = selected_drawdowns[
+                            np.isfinite(selected_drawdowns)
+                        ]
+                        promotion_drawdowns.extend(
+                            float(x) for x in selected_drawdowns.tolist()
+                        )
+                if group_index < len(symbol_groups):
+                    raw_symbols = symbol_groups[group_index]
+                    if isinstance(raw_symbols, list) and len(raw_symbols) == sz:
+                        selected_symbols = {
+                            str(raw_symbols[int(idx)])
+                            for idx in promotion_idx.tolist()
+                            if np.isfinite(group_future[int(idx)])
+                            and str(raw_symbols[int(idx)]).strip()
+                        }
+                        if selected_symbols:
+                            promotion_symbol_sets.append(selected_symbols)
             if selected.size <= 0:
                 continue
             valid_groups += 1
@@ -418,11 +452,49 @@ def _compute_ranker_future_return_diagnostics(
                 horizon_payload[f"by_{slice_kind}"] = rows
             out[str(horizon_key)] = horizon_payload
         if promotion_returns:
+            promotion_arr = np.asarray(promotion_returns, dtype=float)
+            drawdown_arr = np.asarray(promotion_drawdowns, dtype=float)
+            turnover_values: list[float] = []
+            if len(promotion_symbol_sets) > 1:
+                previous = promotion_symbol_sets[0]
+                for current in promotion_symbol_sets[1:]:
+                    denominator = max(1, len(previous), len(current))
+                    turnover_values.append(
+                        float(
+                            1.0
+                            - len(previous.intersection(current)) / denominator
+                        )
+                    )
+                    previous = current
             promotion_by_horizon[str(horizon_key)] = {
                 "future_return_mean": float(sum(promotion_returns) / len(promotion_returns)),
                 "future_return_count": int(len(promotion_returns)),
                 "future_excess_return_vs_equal_weight_mean": float(sum(promotion_excess_returns) / len(promotion_excess_returns)),
+                "positive_rate": float(np.mean(promotion_arr > 0.0)),
+                "q10_return": float(np.quantile(promotion_arr, 0.10)),
+                "max_loss": float(np.min(promotion_arr)),
+                "avg_max_drawdown": (
+                    float(np.mean(drawdown_arr))
+                    if drawdown_arr.size > 0
+                    else None
+                ),
+                "worst_max_drawdown": (
+                    float(np.max(drawdown_arr))
+                    if drawdown_arr.size > 0
+                    else None
+                ),
+                "drawdown_count": int(drawdown_arr.size),
+                "turnover_rate": (
+                    float(np.mean(np.asarray(turnover_values, dtype=float)))
+                    if turnover_values
+                    else (0.0 if promotion_symbol_sets else None)
+                ),
+                "turnover_transition_count": int(len(turnover_values)),
                 "valid_group_count": int(promotion_valid_groups),
+                "evaluation_group_count": int(len(group_sizes)),
+                "coverage_ratio": float(
+                    promotion_valid_groups / max(1, len(group_sizes))
+                ),
             }
     out["promotion_metric"] = {
         "selection_policy": "pred_topk_vs_equal_weight_group_mean",
@@ -1021,6 +1093,10 @@ _PREQUENTIAL_RECIPE_KEYS: tuple[str, ...] = (
 def _prequential_recipe_from_snapshot(snapshot: Mapping[str, object] | None) -> JsonDict:
     """Keep only runtime-supported recipe fields when replaying a historical recipe."""
     raw = _dict_or_empty(snapshot)
+    if "feature_scope_spec_by_trader" not in raw:
+        raw["feature_scope_spec_by_trader"] = _dict_or_empty(
+            raw.get("feature_scope_by_trader")
+        )
     return {key: raw[key] for key in _PREQUENTIAL_RECIPE_KEYS if key in raw}
 
 
@@ -1108,7 +1184,7 @@ def _prequential_test_metric_by_trader(result: Mapping[str, object]) -> JsonDict
         groups = _int_or_default(horizon.get("valid_group_count"), 0)
         if not isinstance(future_return, (int, float)) or not isinstance(future_excess, (int, float)):
             continue
-        metrics[trader_type] = {
+        metric_payload: JsonDict = {
             "horizon_days": int(promotion_horizon_days),
             "model_horizon_days": int(model_horizon_days),
             "future_return_mean": float(future_return),
@@ -1116,6 +1192,31 @@ def _prequential_test_metric_by_trader(result: Mapping[str, object]) -> JsonDict
             "future_return_count": int(count),
             "valid_group_count": int(groups),
         }
+        for diagnostic_key in (
+            "positive_rate",
+            "q10_return",
+            "max_loss",
+            "avg_max_drawdown",
+            "worst_max_drawdown",
+            "drawdown_count",
+            "turnover_rate",
+            "turnover_transition_count",
+            "evaluation_group_count",
+            "coverage_ratio",
+        ):
+            diagnostic_value = horizon.get(diagnostic_key)
+            if isinstance(diagnostic_value, (int, float)):
+                metric_payload[diagnostic_key] = (
+                    float(diagnostic_value)
+                    if diagnostic_key
+                    not in {
+                        "drawdown_count",
+                        "turnover_transition_count",
+                        "evaluation_group_count",
+                    }
+                    else int(diagnostic_value)
+                )
+        metrics[trader_type] = metric_payload
     return metrics
 
 
@@ -1268,6 +1369,7 @@ def build_prequential_weekly_oos_evidence(
     max_date_yyyymmdd: str,
     train_runner: Callable[..., JsonDict] | None = None,
     comparison_mode: str = _PREQUENTIAL_COMPARISON_MODE_RECIPE_DELTA,
+    market_env_model_version_id: str = "",
 ) -> JsonDict:
     """Run isolated, paired weekly OOS comparisons before deployment training.
 
@@ -1362,38 +1464,53 @@ def build_prequential_weekly_oos_evidence(
 
     runner: Callable[..., JsonDict] = train_runner or _train_lgbm_ranker_models_from_ssot_daily_snapshots
     evidence_root = Path(runtime_dir) / "stock_selector_prequential_oos" / str(evidence_id)
-    incumbent_encoding_kwargs = {"research_only_target_encoding_enabled": True} if str(incumbent.get("target_encoding") or LGBM_TARGET_ENCODING_DEFAULT) != LGBM_TARGET_ENCODING_DEFAULT else {}
-    candidate_encoding_kwargs = {"research_only_target_encoding_enabled": True} if str(candidate.get("target_encoding") or LGBM_TARGET_ENCODING_DEFAULT) != LGBM_TARGET_ENCODING_DEFAULT else {}
-    fact_cache_seed_run_id = f"{evidence_id}__fact_cache_seed"
-    fact_cache_seed_result = runner(
-        runtime_dir=evidence_root / "fact_cache_seed_runtime",
-        model_dir=evidence_root / "fact_cache_seed_models",
-        job_id=fact_cache_seed_run_id,
-        as_of_date=str(_dict_or_empty(prequential_fact_ranges.get("test")).get("end") or ""),
-        trader_types=list(requested_traders),
-        max_date_yyyymmdd_override=str(max_date_yyyymmdd),
-        stock_behavior_allow_refresh=False,
-        exact_split_date_ranges=dict(prequential_fact_ranges),
-        shared_dataset_cache_run_id=fact_cache_seed_run_id,
-        shared_dataset_source_start_yyyymmdd=shared_dataset_source_start.replace("-", ""),
-        allow_overlapping_exact_split_ranges_for_fact_cache_seed=True,
-        **incumbent_encoding_kwargs,
-        **incumbent,
-    )
-    if not bool(fact_cache_seed_result.get("success")):
-        fact_cache_seed_error = str(fact_cache_seed_result.get("error") or "fact_cache_seed_failed")
-        return {
-            "status": "blocked",
-            "reason": "prequential_oos_fact_cache_seed_failed",
-            "scope": "selector_raw_posterior_only",
-            "fact_cache_seed": {
-                "job_id": fact_cache_seed_run_id,
-                "exact_split_date_ranges": dict(prequential_fact_ranges),
-                "shared_dataset_source_start": shared_dataset_source_start,
-                "success": False,
-                "error": fact_cache_seed_error,
-            },
+    incumbent_encoding_kwargs: JsonDict = {"research_only_target_encoding_enabled": True} if str(incumbent.get("target_encoding") or LGBM_TARGET_ENCODING_DEFAULT) != LGBM_TARGET_ENCODING_DEFAULT else {}
+    candidate_encoding_kwargs: JsonDict = {"research_only_target_encoding_enabled": True} if str(candidate.get("target_encoding") or LGBM_TARGET_ENCODING_DEFAULT) != LGBM_TARGET_ENCODING_DEFAULT else {}
+    fact_cache_seed_specs: list[tuple[str, JsonDict, JsonDict]] = [
+        ("incumbent", incumbent, incumbent_encoding_kwargs),
+    ]
+    if not recipes_identical:
+        fact_cache_seed_specs.append(("candidate", candidate, candidate_encoding_kwargs))
+    fact_cache_seed_jobs: JsonRows = []
+    for recipe_role, seed_recipe, seed_encoding_kwargs in fact_cache_seed_specs:
+        fact_cache_seed_run_id = f"{evidence_id}__fact_cache_seed__{recipe_role}"
+        fact_cache_seed_result = runner(
+            runtime_dir=evidence_root / f"fact_cache_seed_{recipe_role}_runtime",
+            model_dir=evidence_root / f"fact_cache_seed_{recipe_role}_models",
+            job_id=fact_cache_seed_run_id,
+            as_of_date=str(_dict_or_empty(prequential_fact_ranges.get("test")).get("end") or ""),
+            trader_types=list(requested_traders),
+            max_date_yyyymmdd_override=str(max_date_yyyymmdd),
+            stock_behavior_allow_refresh=False,
+            exact_split_date_ranges=dict(prequential_fact_ranges),
+            shared_dataset_cache_run_id=fact_cache_seed_run_id,
+            shared_dataset_source_start_yyyymmdd=shared_dataset_source_start.replace("-", ""),
+            allow_overlapping_exact_split_ranges_for_fact_cache_seed=True,
+            market_env_model_version_id=str(market_env_model_version_id or "").strip(),
+            **seed_encoding_kwargs,
+            **seed_recipe,
+        )
+        fact_cache_seed_job = {
+            "job_id": fact_cache_seed_run_id,
+            "recipe_role": recipe_role,
+            "success": bool(fact_cache_seed_result.get("success")),
         }
+        fact_cache_seed_jobs.append(fact_cache_seed_job)
+        if not bool(fact_cache_seed_result.get("success")):
+            fact_cache_seed_error = str(
+                fact_cache_seed_result.get("error") or "fact_cache_seed_failed"
+            )
+            return {
+                "status": "blocked",
+                "reason": "prequential_oos_fact_cache_seed_failed",
+                "scope": "selector_raw_posterior_only",
+                "fact_cache_seed": {
+                    **fact_cache_seed_job,
+                    "exact_split_date_ranges": dict(prequential_fact_ranges),
+                    "shared_dataset_source_start": shared_dataset_source_start,
+                    "error": fact_cache_seed_error,
+                },
+            }
     fold_rows: JsonRows = []
     aggregate: dict[str, dict[str, float]] = {
         trader: {
@@ -1441,6 +1558,7 @@ def build_prequential_weekly_oos_evidence(
             # OOS must only consume the already-frozen fact snapshot. The
             # writable scheduler prepares missing derived facts beforehand.
             "stock_behavior_allow_refresh": False,
+            "market_env_model_version_id": str(market_env_model_version_id or "").strip(),
         }
         incumbent_result = runner(
             runtime_dir=fold_root / "incumbent_runtime",
@@ -1622,6 +1740,47 @@ def build_prequential_weekly_oos_evidence(
             {},
         )
         fold_win_count = sum(1 for fold_delta in fold_deltas if bool(fold_delta["both_not_below_incumbent"]))
+        diagnostic_means: JsonDict = {}
+        for diagnostic_key in (
+            "positive_rate",
+            "q10_return",
+            "max_loss",
+            "avg_max_drawdown",
+            "worst_max_drawdown",
+            "turnover_rate",
+            "coverage_ratio",
+        ):
+            candidate_values: list[float] = []
+            incumbent_values: list[float] = []
+            for raw_fold in fold_rows:
+                fold = _dict_or_empty(raw_fold)
+                if not bool(fold.get("comparable")):
+                    continue
+                candidate_metric = _dict_or_empty(
+                    _dict_or_empty(fold.get("candidate_by_trader")).get(trader)
+                )
+                incumbent_metric = _dict_or_empty(
+                    _dict_or_empty(fold.get("incumbent_by_trader")).get(trader)
+                )
+                candidate_value = candidate_metric.get(diagnostic_key)
+                incumbent_value = incumbent_metric.get(diagnostic_key)
+                if isinstance(candidate_value, (int, float)):
+                    candidate_values.append(float(candidate_value))
+                if isinstance(incumbent_value, (int, float)):
+                    incumbent_values.append(float(incumbent_value))
+            if candidate_values and incumbent_values:
+                candidate_mean = float(np.mean(np.asarray(candidate_values)))
+                incumbent_mean = float(np.mean(np.asarray(incumbent_values)))
+                diagnostic_means[diagnostic_key] = {
+                    "candidate_mean": candidate_mean,
+                    "incumbent_mean": incumbent_mean,
+                    "candidate_minus_incumbent": float(
+                        candidate_mean - incumbent_mean
+                    ),
+                    "fold_count": int(
+                        min(len(candidate_values), len(incumbent_values))
+                    ),
+                }
         summary[trader] = {
             "status": "ready",
             "fold_count": int(count),
@@ -1636,6 +1795,7 @@ def build_prequential_weekly_oos_evidence(
             "fold_loss_count": int(len(fold_deltas) - fold_win_count),
             "latest_fold": latest_fold,
             "fold_deltas": list(fold_deltas),
+            "same_window_diagnostic_means": diagnostic_means,
         }
     all_comparable = all(_dict_or_empty(summary.get(trader)).get("status") == "ready" for trader in requested_traders)
     promotion_eligible_traders = [
@@ -1680,14 +1840,15 @@ def build_prequential_weekly_oos_evidence(
         "comparison_mode": resolved_comparison_mode,
         "fold_count": int(len(candidate_fold_plan)),
         "label_lookahead_trading_days": int(label_lookahead_trading_days),
+        "market_env_model_version_id": str(market_env_model_version_id or "").strip(),
         "candidate_recipe": dict(candidate),
         "incumbent_recipe": dict(incumbent),
-        "prequential_fact_cache_seed": {
-            "job_id": fact_cache_seed_run_id,
-            "success": True,
-            "exact_split_date_ranges": dict(prequential_fact_ranges),
-            "shared_dataset_source_start": shared_dataset_source_start,
-        },
+            "prequential_fact_cache_seed": {
+                "success": True,
+                "exact_split_date_ranges": dict(prequential_fact_ranges),
+                "shared_dataset_source_start": shared_dataset_source_start,
+                "jobs": list(fact_cache_seed_jobs),
+            },
         "folds": list(fold_rows),
         "summary_by_trader": dict(summary),
         "promotion_eligible_traders": list(promotion_eligible_traders),
@@ -1742,6 +1903,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     shared_dataset_source_start_yyyymmdd: str | None = None,
     allow_overlapping_exact_split_ranges_for_fact_cache_seed: bool = False,
     stock_behavior_allow_refresh: bool = True,
+    market_env_model_version_id: str = "",
 ) -> JsonDict:
     """从 stock_daily/daily SSOT 以唯一正式 6m 配方重建历史截面并训练 LGBMRanker。"""
     recipe_deviation = validate_stock_selection_lgbm_formal_recipe(
@@ -1966,9 +2128,26 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     training_parameter_snapshot["resolved_lgbm_ranker_params"] = dict(resolved_lgbm_ranker_params)
     training_parameter_snapshot["resolved_lgbm_ranker_params_by_trader"] = {trader_type: dict(params) for trader_type, params in resolved_lgbm_ranker_params_by_trader.items()}
     training_parameter_snapshot["feature_set_version"] = str(feature_set_version)
+    # Preserve the requested feature-contract override as part of the recipe
+    # identity.  The resolved feature_set_version above describes what was
+    # loaded, while the override identifies the research recipe that OOS
+    # authorized.  Raw/incumbent calls keep the canonical null defaults.
+    training_parameter_snapshot["feature_set_version_override"] = (
+        str(feature_set_version_override)
+        if feature_set_version_override is not None
+        else None
+    )
+    training_parameter_snapshot["feature_cols_override"] = (
+        list(feature_cols_override)
+        if feature_cols_override is not None
+        else None
+    )
     training_parameter_snapshot["price_adjustment_semantics"] = str(price_adjustment_semantics)
     training_parameter_snapshot["feature_contract_source"] = str(feature_contract_source)
     training_parameter_snapshot["feature_cols"] = list(feature_cols)
+    training_parameter_snapshot["market_env_model_version_id"] = str(
+        market_env_model_version_id or ""
+    ).strip()
     training_parameter_snapshot["split_protocol"] = (
         "exact_date_ranges_by_trader_v1" if normalized_exact_split_ranges_by_trader else ("exact_date_ranges_v1" if normalized_exact_split_ranges else "month_window_v1")
     )
@@ -2325,6 +2504,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             runtime_dir=Path(runtime_dir),
             paired_control_run_id=resolved_shared_dataset_cache_run_id,
             requests=group_requests,
+            market_env_model_version_id=str(market_env_model_version_id or "").strip(),
         )
         group_parts: Mapping[str, object]
         group_stats: dict[str, object]
@@ -2347,6 +2527,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             built_group_parts, built_group_stats = build_ssot_ranker_datasets_shared_scan(
                 requests=group_requests,
                 progress_callback=group_progress_cb,
+                market_env_model_version_id=str(market_env_model_version_id or "").strip(),
             )
             group_parts = dict(built_group_parts or {})
             group_stats = dict(built_group_stats or {})
@@ -2367,6 +2548,33 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                     node["error"] = str(integrity.get("error") or "shared_dataset_build_incomplete")
                     node["shared_dataset_build_validation"] = dict(invalid_map.get(trader_key) or {})
                     group_stats[trader_key] = node
+            expected_market_env_version_id = str(
+                market_env_model_version_id or ""
+            ).strip()
+            if expected_market_env_version_id:
+                for req in group_requests:
+                    trader_key = str(req.trader_type)
+                    node = _dict_or_empty(group_stats.get(trader_key))
+                    binding = _dict_or_empty(
+                        node.get("market_env_daily_facts_binding")
+                    )
+                    if (
+                        str(binding.get("status") or "") != "ready"
+                        or str(binding.get("model_version_id") or "")
+                        != expected_market_env_version_id
+                    ):
+                        node["success"] = False
+                        node["error"] = (
+                            "market_env_model_version_binding_mismatch:"
+                            f"expected={expected_market_env_version_id}:"
+                            f"actual={binding.get('model_version_id')}:"
+                            f"status={binding.get('status')}"
+                        )
+                        group_stats[trader_key] = node
+            market_env_binding_valid = all(
+                bool(_dict_or_empty(group_stats.get(str(req.trader_type))).get("success", True))
+                for req in group_requests
+            )
             if resolved_shared_dataset_cache_run_id:
                 shared_dataset_group_misses.append(
                     {
@@ -2376,16 +2584,38 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                         "requested_traders": [str(req.trader_type) for req in group_requests],
                     }
                 )
-                if not isinstance(integrity, dict):
+                if not isinstance(integrity, dict) and market_env_binding_valid:
                     cache_write = _persist_paired_control_shared_dataset_cache(
                         runtime_dir=Path(runtime_dir),
                         paired_control_run_id=resolved_shared_dataset_cache_run_id,
                         requests=group_requests,
                         parts_by_trader=dict(group_parts),
                         stats_by_trader=dict(group_stats),
+                        market_env_model_version_id=str(
+                            market_env_model_version_id or ""
+                        ).strip(),
                     )
                     if isinstance(cache_write, dict):
                         shared_dataset_group_writes.append(dict(cache_write))
+        expected_market_env_version_id = str(market_env_model_version_id or "").strip()
+        if expected_market_env_version_id and cache_hit is not None:
+            for req in group_requests:
+                trader_key = str(req.trader_type)
+                node = _dict_or_empty(group_stats.get(trader_key))
+                binding = _dict_or_empty(node.get("market_env_daily_facts_binding"))
+                if (
+                    str(binding.get("status") or "") != "ready"
+                    or str(binding.get("model_version_id") or "")
+                    != expected_market_env_version_id
+                ):
+                    node["success"] = False
+                    node["error"] = (
+                        "market_env_model_version_binding_mismatch:"
+                        f"expected={expected_market_env_version_id}:"
+                        f"actual={binding.get('model_version_id')}:"
+                        f"status={binding.get('status')}"
+                    )
+                    group_stats[trader_key] = node
         shared_parts_by_trader.update(dict(group_parts or {}))
         shared_stats_by_trader.update(dict(group_stats or {}))
     shared_dataset_build_reuse["hit_group_count"] = int(len(shared_dataset_group_hits))

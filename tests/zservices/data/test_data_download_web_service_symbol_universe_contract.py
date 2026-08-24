@@ -535,6 +535,85 @@ def test_download_single_day_treats_d_stage_sector_moneyflow_as_snapshot_first(m
     assert out["unified_metadata_recent_consistency"] == {"generated": False, "skipped": True}
 
 
+def test_download_single_day_historical_repair_does_not_publish_global_coverage(monkeypatch) -> None:
+    asset_index_calls = _stub_asset_index_refresh(monkeypatch)
+    audit_calls: list[dict[str, object]] = []
+
+    def _audit(**kwargs):  # noqa: ANN003
+        audit_calls.append(dict(kwargs))
+        return {
+            "status": "success",
+            "summary": {"missing_required_total": 0},
+            "datasets": [
+                {
+                    "key": "stock_daily_snapshot",
+                    "latest_present_day": "20260821",
+                }
+            ],
+        }
+
+    monkeypatch.setattr(raw_cov_service, "generate_raw_snapshot_coverage_audit_report", _audit)
+    core = _DummyCore()
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendar()
+    svc.status_manager = _DummyStatusManager()
+    svc.facade = _DummyFacade(core)
+
+    out = DataDownloadWebService.download_single_day(
+        svc,
+        date="2023-09-14",
+        data_types=[DataType.MONEYFLOW_IND_THS],
+        force=True,
+        post_process_symbol=False,
+    )
+
+    assert asset_index_calls == ["2023-09-14"]
+    assert len(audit_calls) == 1
+    assert audit_calls[0]["write"] is False
+    raw_cov = _require_mapping(out["raw_snapshot_coverage_audit"])
+    assert raw_cov["global_published"] is False
+    assert raw_cov["output_path"] is None
+    assert raw_cov["latest_present_day"] == "20260821"
+
+
+def test_download_single_day_current_repair_publishes_global_coverage(monkeypatch) -> None:
+    _stub_asset_index_refresh(monkeypatch)
+    audit_calls: list[dict[str, object]] = []
+
+    def _audit(**kwargs):  # noqa: ANN003
+        audit_calls.append(dict(kwargs))
+        return {
+            "status": "success",
+            "summary": {"missing_required_total": 0},
+            "datasets": [
+                {
+                    "key": "stock_daily_snapshot",
+                    "latest_present_day": "20260821",
+                }
+            ],
+        }
+
+    monkeypatch.setattr(raw_cov_service, "generate_raw_snapshot_coverage_audit_report", _audit)
+    core = _DummyCore()
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendar()
+    svc.status_manager = _DummyStatusManager()
+    svc.facade = _DummyFacade(core)
+
+    out = DataDownloadWebService.download_single_day(
+        svc,
+        date="2026-08-21",
+        data_types=[DataType.MONEYFLOW_IND_THS],
+        force=True,
+        post_process_symbol=False,
+    )
+
+    assert [bool(call["write"]) for call in audit_calls] == [False, True]
+    raw_cov = _require_mapping(out["raw_snapshot_coverage_audit"])
+    assert raw_cov["global_published"] is True
+    assert raw_cov["output_path"] == "runtime_data/raw_snapshot_coverage_last.json"
+
+
 def test_download_single_day_metadata_consistency_is_soft_diagnostic(monkeypatch) -> None:
     asset_index_calls = _stub_asset_index_refresh(monkeypatch)
     _stub_raw_snapshot_coverage_success(monkeypatch)

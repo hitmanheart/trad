@@ -55,6 +55,7 @@ def _valid_scoped_prequential_oos_evidence(
     candidate_recipe: Mapping[str, object],
     incumbent_recipe: Mapping[str, object],
     eligible_traders: list[str] | None = None,
+    market_env_model_version_id: str = "market_env_frozen_v1",
 ) -> dict[str, object]:
     eligible = list(trader_types if eligible_traders is None else eligible_traders)
     status = "passed" if set(eligible) == set(trader_types) else ("partial_passed" if eligible else "blocked")
@@ -67,6 +68,7 @@ def _valid_scoped_prequential_oos_evidence(
         "fold_count": 4,
         "promotion_topk": 20,
         "promotion_eligible_traders": eligible,
+        "market_env_model_version_id": market_env_model_version_id,
         "label_lookahead_trading_days": label_lookahead_trading_days,
         "candidate_recipe": dict(candidate_recipe),
         "incumbent_recipe": dict(incumbent_recipe),
@@ -132,6 +134,7 @@ def _valid_prequential_oos_evidence(
         "scope": "selector_raw_posterior_only",
         "comparison_mode": comparison_mode,
         "maturity_partitioning": "per_trader_v1",
+        "market_env_model_version_id": "market_env_frozen_v1",
         "fold_count": 4,
         "promotion_eligible_traders": eligible,
         "promotion_horizon_days_by_trader": {trader: _PROMOTION_HORIZON_BY_TRADER[trader] for trader in eligible},
@@ -263,6 +266,9 @@ def _stub_prequential_oos_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
                 comparison_mode=str(kwargs["comparison_mode"]),
                 candidate_recipe=_require_json_dict(kwargs["candidate_recipe"]),
                 incumbent_recipe=_require_json_dict(kwargs["incumbent_recipe"]),
+                market_env_model_version_id=str(
+                    kwargs["market_env_model_version_id"]
+                ),
             ),
             "evidence_id": str(kwargs.get("evidence_id") or "preq_test"),
         },
@@ -315,6 +321,7 @@ def test_per_trader_prequential_oos_partitions_by_label_maturity_without_cross_s
             comparison_mode=str(kwargs["comparison_mode"]),
             candidate_recipe=_require_json_dict(kwargs["candidate_recipe"]),
             incumbent_recipe=_require_json_dict(kwargs["incumbent_recipe"]),
+            market_env_model_version_id=str(kwargs["market_env_model_version_id"]),
         )
 
     result = _build_per_trader_prequential_oos_evidence(
@@ -329,11 +336,13 @@ def test_per_trader_prequential_oos_partitions_by_label_maturity_without_cross_s
         trader_types=["stable", "trend", "opportunistic", "explorer"],
         max_date_yyyymmdd="20260724",
         comparison_mode="weekly_refresh_vs_prior_week_hold_v1",
+        market_env_model_version_id="market_env_frozen_v1",
     )
 
     assert result["status"] == "passed"
     assert result["maturity_partitioning"] == "per_trader_v1"
     assert result["promotion_eligible_traders"] == ["explorer", "opportunistic", "stable", "trend"]
+    assert result["market_env_model_version_id"] == "market_env_frozen_v1"
     assert result["promotion_horizon_days_by_trader"] == {
         "stable": 12,
         "trend": 10,
@@ -346,6 +355,9 @@ def test_per_trader_prequential_oos_partitions_by_label_maturity_without_cross_s
         (13, ("stable",)),
         (61, ("explorer",)),
     }
+    assert {call["market_env_model_version_id"] for call in calls} == {
+        "market_env_frozen_v1"
+    }
     from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
 
     gate = _prequential_oos_gate(
@@ -354,6 +366,41 @@ def test_per_trader_prequential_oos_partitions_by_label_maturity_without_cross_s
     )
     assert gate["ready"] is True
     assert gate["reason"] == "passed"
+
+
+def test_per_trader_prequential_oos_blocks_scoped_market_env_version_mismatch(
+    tmp_path: Path,
+) -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
+        _build_per_trader_prequential_oos_evidence,
+    )
+
+    def _fake_build_evidence(**kwargs: object) -> dict[str, object]:
+        return _valid_scoped_prequential_oos_evidence(
+            trader_types=list(kwargs["trader_types"]),
+            label_lookahead_trading_days=int(kwargs["label_lookahead_trading_days"]),
+            comparison_mode=str(kwargs["comparison_mode"]),
+            candidate_recipe=_require_json_dict(kwargs["candidate_recipe"]),
+            incumbent_recipe=_require_json_dict(kwargs["incumbent_recipe"]),
+            market_env_model_version_id="market_env_other_v2",
+        )
+
+    evidence = _build_per_trader_prequential_oos_evidence(
+        build_evidence=_fake_build_evidence,
+        runtime_dir=tmp_path / "runtime_data",
+        model_dir=tmp_path / "models",
+        evidence_id="market_env_mismatch",
+        trading_days=["2026-07-20", "2026-07-21"],
+        lookahead_by_trader={"stable": 13},
+        candidate_recipe={"train_window_months": 6},
+        incumbent_recipe={"train_window_months": 6},
+        trader_types=["stable"],
+        max_date_yyyymmdd="20260724",
+        market_env_model_version_id="market_env_expected_v1",
+    )
+
+    assert evidence["status"] == "blocked"
+    assert evidence["reason"] == "market_env_model_version_invalid"
 
 
 def test_identical_recipe_oos_remains_blocked_and_cannot_authorize_promotion(tmp_path: Path) -> None:
@@ -487,7 +534,9 @@ def test_completed_strict_v5_oos_receipt_can_be_reused_without_rebuilding_contro
     assert result["evidence_path"] == evidence_path.as_posix()
 
 
-def test_incumbent_recipe_loads_ranker_params_from_each_trader_manifest(tmp_path: Path) -> None:
+def test_incumbent_recipe_loads_full_scoped_recipe_from_each_trader_manifest(
+    tmp_path: Path,
+) -> None:
     from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
         _load_incumbent_training_recipe,
     )
@@ -502,13 +551,25 @@ def test_incumbent_recipe_loads_ranker_params_from_each_trader_manifest(tmp_path
         "sample_time_decay_half_life_days": 42,
     }
     manifest_paths: dict[str, str] = {}
-    for trader_type, min_child_samples in (("stable", 20), ("trend", 100)):
+    min_child_samples_by_trader = {
+        "stable": 20,
+        "trend": 100,
+        "opportunistic": 100,
+        "explorer": 20,
+    }
+    for trader_type, min_child_samples in min_child_samples_by_trader.items():
         manifest_path = manifest_dir / f"{trader_type}.json"
         manifest_path.write_text(
             json.dumps(
                 {
                     "training_parameter_snapshot": {
                         **base_snapshot,
+                        "feature_scope_spec_by_trader": {
+                            trader_type: {"scope_id": f"{trader_type}_scope"}
+                        },
+                        "label_spec_overrides_by_trader": {
+                            trader_type: {"label_id": f"{trader_type}_label"}
+                        },
                         "resolved_lgbm_ranker_params": {
                             "num_leaves": 63,
                             "min_child_samples": min_child_samples,
@@ -526,6 +587,12 @@ def test_incumbent_recipe_loads_ranker_params_from_each_trader_manifest(tmp_path
             {
                 "training_parameter_snapshot": {
                     **base_snapshot,
+                    "feature_scope_spec_by_trader": {
+                        "opportunistic": {"scope_id": "opportunistic_scope"}
+                    },
+                    "label_spec_overrides_by_trader": {
+                        "opportunistic": {"label_id": "opportunistic_label"}
+                    },
                     "resolved_lgbm_ranker_params": {
                         "num_leaves": 63,
                         "min_child_samples": 20,
@@ -561,6 +628,80 @@ def test_incumbent_recipe_loads_ranker_params_from_each_trader_manifest(tmp_path
         "num_leaves": 63,
         "min_child_samples": 100,
     }
+    assert by_trader["explorer"] == {"num_leaves": 63, "min_child_samples": 20}
+    assert recipe["feature_scope_spec_by_trader"] == {
+        trader: {"scope_id": f"{trader}_scope"}
+        for trader in _FORMAL_TRADERS
+    }
+    assert recipe["label_spec_overrides_by_trader"] == {
+        trader: {"label_id": f"{trader}_label"}
+        for trader in _FORMAL_TRADERS
+    }
+
+
+def test_incumbent_recipe_mixed_registry_missing_trader_does_not_fallback(
+    tmp_path: Path,
+) -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
+        _load_incumbent_training_recipe,
+    )
+
+    runtime_dir = tmp_path / "runtime_data"
+    manifest_path = runtime_dir / "stock_selection_lgbm_ranker" / "top.json"
+    manifest_path.parent.mkdir(parents=True)
+    manifest_path.write_text(
+        json.dumps({"training_parameter_snapshot": {"train_window_months": 6}}),
+        encoding="utf-8",
+    )
+
+    recipe = _load_incumbent_training_recipe(
+        runtime_dir=runtime_dir,
+        registry_current={
+            "metadata": {
+                "manifest_path": "runtime_data/stock_selection_lgbm_ranker/top.json",
+                "manifest_path_by_trader": {
+                    "stable": "runtime_data/stock_selection_lgbm_ranker/top.json"
+                },
+            }
+        },
+    )
+
+    assert recipe == {}
+
+
+def test_incumbent_recipe_rejects_inconsistent_global_recipe_fields(
+    tmp_path: Path,
+) -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
+        _load_incumbent_training_recipe,
+    )
+
+    runtime_dir = tmp_path / "runtime_data"
+    manifest_dir = runtime_dir / "stock_selection_lgbm_ranker"
+    manifest_dir.mkdir(parents=True)
+    manifest_paths: dict[str, str] = {}
+    for trader_type in _FORMAL_TRADERS:
+        path = manifest_dir / f"{trader_type}.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "training_parameter_snapshot": {
+                        "train_window_months": 12 if trader_type == "trend" else 6,
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        manifest_paths[trader_type] = (
+            f"runtime_data/stock_selection_lgbm_ranker/{trader_type}.json"
+        )
+
+    recipe = _load_incumbent_training_recipe(
+        runtime_dir=runtime_dir,
+        registry_current={"metadata": {"manifest_path_by_trader": manifest_paths}},
+    )
+
+    assert recipe == {}
 
 
 def test_legacy_top20pct_oos_receipt_cannot_be_reused(tmp_path) -> None:
@@ -684,10 +825,10 @@ def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, 
             "style_fit_shadow_trained_at": "2026-03-25T10:30:00+08:00",
             "style_fit_shadow_status": "supervised_shadow_pending_refresh",
             "models": [
-                {"trader_type": "stable", "success": True},
-                {"trader_type": "trend", "success": True},
-                {"trader_type": "opportunistic", "success": True},
-                {"trader_type": "explorer", "success": True},
+                {"trader_type": "stable", "success": True, "market_env_model_version_id": kwargs["market_env_model_version_id"]},
+                {"trader_type": "trend", "success": True, "market_env_model_version_id": kwargs["market_env_model_version_id"]},
+                {"trader_type": "opportunistic", "success": True, "market_env_model_version_id": kwargs["market_env_model_version_id"]},
+                {"trader_type": "explorer", "success": True, "market_env_model_version_id": kwargs["market_env_model_version_id"]},
             ],
         }
 
@@ -783,7 +924,7 @@ def test_execute_lgbm_weekly_training_partial_scope_skips_auto_promotion(tmp_pat
             "label_family_version": "label_v7",
             "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
             "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
-            "models": [{"trader_type": "stable", "success": True}],
+            "models": [{"trader_type": "stable", "success": True, "market_env_model_version_id": kwargs["market_env_model_version_id"]}],
         }
 
     monkeypatch.setattr(
@@ -830,6 +971,9 @@ def test_execute_lgbm_weekly_training_partial_oos_trains_and_promotes_only_eligi
                 candidate_recipe=_require_json_dict(kwargs["candidate_recipe"]),
                 incumbent_recipe=_require_json_dict(kwargs["incumbent_recipe"]),
                 eligible_traders=[trader for trader in kwargs["trader_types"] if trader in {"stable", "explorer"}],
+                market_env_model_version_id=str(
+                    kwargs["market_env_model_version_id"]
+                ),
             ),
             "evidence_id": "preq_partial",
         },
@@ -843,8 +987,8 @@ def test_execute_lgbm_weekly_training_partial_oos_trains_and_promotes_only_eligi
             "version_id": "lgbm_ranker__2026-03-25__partial",
             "manifest_path": "runtime_data/stock_selection_lgbm_ranker/partial.json",
             "models": [
-                {"trader_type": "stable", "success": True},
-                {"trader_type": "explorer", "success": True},
+                {"trader_type": "stable", "success": True, "market_env_model_version_id": kwargs["market_env_model_version_id"]},
+                {"trader_type": "explorer", "success": True, "market_env_model_version_id": kwargs["market_env_model_version_id"]},
             ],
         }
 
@@ -937,6 +1081,7 @@ def test_reused_recipe_delta_receipt_drives_the_same_deployment_recipe(
                     "trader_type": "opportunistic",
                     "success": True,
                     "model_path": "/models/opportunistic.pkl",
+                    "market_env_model_version_id": kwargs["market_env_model_version_id"],
                 }
             ],
         }
@@ -1051,10 +1196,10 @@ def test_execute_lgbm_weekly_training_promotes_only_final_successful_traders(
             "version_id": "lgbm_ranker__2026-03-25__partial-final",
             "manifest_path": "runtime_data/stock_selection_lgbm_ranker/partial-final.json",
             "models": [
-                {"trader_type": "stable", "success": False, "error": "insufficient_groups_for_split"},
-                {"trader_type": "trend", "success": False, "error": "insufficient_groups_for_split"},
-                {"trader_type": "opportunistic", "success": True, "model_path": "/models/opportunistic.pkl"},
-                {"trader_type": "explorer", "success": True, "model_path": "/models/explorer.pkl"},
+                {"trader_type": "stable", "success": False, "error": "insufficient_groups_for_split", "market_env_model_version_id": kwargs["market_env_model_version_id"]},
+                {"trader_type": "trend", "success": False, "error": "insufficient_groups_for_split", "market_env_model_version_id": kwargs["market_env_model_version_id"]},
+                {"trader_type": "opportunistic", "success": True, "model_path": "/models/opportunistic.pkl", "market_env_model_version_id": kwargs["market_env_model_version_id"]},
+                {"trader_type": "explorer", "success": True, "model_path": "/models/explorer.pkl", "market_env_model_version_id": kwargs["market_env_model_version_id"]},
             ],
         }
 
@@ -1100,10 +1245,10 @@ def test_execute_lgbm_weekly_training_retry_reuses_completed_manifest(
                 "version_id": "lgbm_ranker__2026-03-25__retry",
                 "training_parameter_snapshot": {"feature_warmup_trading_days": 80},
                 "models": [
-                    {"trader_type": "stable", "success": True, "model_path": "/models/stable.pkl"},
-                    {"trader_type": "trend", "success": True, "model_path": "/models/trend.pkl"},
-                    {"trader_type": "opportunistic", "success": True, "model_path": "/models/opportunistic.pkl"},
-                    {"trader_type": "explorer", "success": True, "model_path": "/models/explorer.pkl"},
+                    {"trader_type": "stable", "success": True, "model_path": "/models/stable.pkl", "market_env_model_version_id": "market_env_frozen_v1"},
+                    {"trader_type": "trend", "success": True, "model_path": "/models/trend.pkl", "market_env_model_version_id": "market_env_frozen_v1"},
+                    {"trader_type": "opportunistic", "success": True, "model_path": "/models/opportunistic.pkl", "market_env_model_version_id": "market_env_frozen_v1"},
+                    {"trader_type": "explorer", "success": True, "model_path": "/models/explorer.pkl", "market_env_model_version_id": "market_env_frozen_v1"},
                 ],
             }
         ),
@@ -1160,6 +1305,14 @@ def test_completed_manifest_reuse_rejects_missing_market_env_binding() -> None:
     assert _manifest_has_required_market_env_bindings({"models": [model]}) is False
     model["market_env_model_version_id"] = "market-env-v1"
     assert _manifest_has_required_market_env_bindings({"models": [model]}) is True
+    assert (
+        _manifest_has_required_market_env_bindings(
+            {"models": [model]},
+            expected_model_version_id="market-env-v2",
+            target_trader_types=["trend"],
+        )
+        is False
+    )
 
 
 def test_execute_lgbm_weekly_training_completes_without_promotion_when_prequential_oos_fails(
@@ -1273,10 +1426,10 @@ def test_execute_lgbm_weekly_training_runs_supervised_style_fit_shadow_hook(tmp_
             "style_fit_shadow_status": "supervised_shadow_pending_refresh",
             "trader_types": ["stable", "trend", "opportunistic", "explorer"],
             "models": [
-                {"trader_type": "stable", "success": True},
-                {"trader_type": "trend", "success": True},
-                {"trader_type": "opportunistic", "success": True},
-                {"trader_type": "explorer", "success": True},
+                {"trader_type": "stable", "success": True, "market_env_model_version_id": kwargs["market_env_model_version_id"]},
+                {"trader_type": "trend", "success": True, "market_env_model_version_id": kwargs["market_env_model_version_id"]},
+                {"trader_type": "opportunistic", "success": True, "market_env_model_version_id": kwargs["market_env_model_version_id"]},
+                {"trader_type": "explorer", "success": True, "market_env_model_version_id": kwargs["market_env_model_version_id"]},
             ],
         }
 
@@ -1424,10 +1577,10 @@ def test_execute_lgbm_weekly_training_keeps_candidate_context_separate_from_incu
                 "explorer": "candidate_explorer_h5",
             },
             "models": [
-                {"trader_type": "stable", "success": True},
-                {"trader_type": "trend", "success": True},
-                {"trader_type": "opportunistic", "success": True},
-                {"trader_type": "explorer", "success": True},
+                {"trader_type": "stable", "success": True, "market_env_model_version_id": kwargs["market_env_model_version_id"]},
+                {"trader_type": "trend", "success": True, "market_env_model_version_id": kwargs["market_env_model_version_id"]},
+                {"trader_type": "opportunistic", "success": True, "market_env_model_version_id": kwargs["market_env_model_version_id"]},
+                {"trader_type": "explorer", "success": True, "market_env_model_version_id": kwargs["market_env_model_version_id"]},
             ],
         }
 
@@ -1550,10 +1703,10 @@ def test_execute_lgbm_weekly_training_keeps_previous_shadow_metadata_when_retrai
             "style_fit_shadow_trained_at": "2026-03-25T10:30:00+08:00",
             "style_fit_shadow_status": "supervised_shadow_pending_refresh",
             "models": [
-                {"trader_type": "stable", "success": True},
-                {"trader_type": "trend", "success": True},
-                {"trader_type": "opportunistic", "success": True},
-                {"trader_type": "explorer", "success": True},
+                {"trader_type": "stable", "success": True, "market_env_model_version_id": kwargs["market_env_model_version_id"]},
+                {"trader_type": "trend", "success": True, "market_env_model_version_id": kwargs["market_env_model_version_id"]},
+                {"trader_type": "opportunistic", "success": True, "market_env_model_version_id": kwargs["market_env_model_version_id"]},
+                {"trader_type": "explorer", "success": True, "market_env_model_version_id": kwargs["market_env_model_version_id"]},
             ],
         }
 
@@ -1686,10 +1839,10 @@ def test_execute_lgbm_weekly_training_returns_false_when_auto_promotion_rejects(
             "version_id": "lgbm_ranker__2026-03-25__job-default",
             "manifest_path": manifest_path.as_posix(),
             "models": [
-                {"trader_type": "stable", "success": True},
-                {"trader_type": "trend", "success": True},
-                {"trader_type": "opportunistic", "success": True},
-                {"trader_type": "explorer", "success": True},
+                {"trader_type": "stable", "success": True, "market_env_model_version_id": kwargs["market_env_model_version_id"]},
+                {"trader_type": "trend", "success": True, "market_env_model_version_id": kwargs["market_env_model_version_id"]},
+                {"trader_type": "opportunistic", "success": True, "market_env_model_version_id": kwargs["market_env_model_version_id"]},
+                {"trader_type": "explorer", "success": True, "market_env_model_version_id": kwargs["market_env_model_version_id"]},
             ],
         }
 
