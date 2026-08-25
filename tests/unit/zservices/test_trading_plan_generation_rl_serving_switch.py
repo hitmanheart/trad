@@ -780,7 +780,7 @@ def test_trader_rl_serving_strips_terminal_fields_before_runtime_call(monkeypatc
     assert "capital_scale_hint" not in safe_ctx
 
 
-def test_trader_rl_serving_keeps_zero_target_rows_only_for_policy_raw_research(monkeypatch) -> None:
+def test_trader_rl_serving_keeps_all_target_rows_as_audit_without_changing_signals(monkeypatch) -> None:
     rl_mod = importlib.import_module(
         "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
     )
@@ -819,7 +819,6 @@ def test_trader_rl_serving_keeps_zero_target_rows_only_for_policy_raw_research(m
         symbol_to_df={"AAA.SZ": build_df()},
         portfolio_context={"seat_state_snapshot": {"seats": {"trend": {}}}},
         owned_symbol_positions={},
-        research_experiment_flags={"evaluation_target_source": "policy_raw_seat_local"},
     )
 
     assert signals == {}

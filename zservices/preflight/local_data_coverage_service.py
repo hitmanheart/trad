@@ -964,10 +964,21 @@ def ensure_local_stock_daily_covers_trading_day_window(
             cached = json.loads(OUT_MARKET_PREFLIGHT_LAST.read_text(encoding="utf-8"))
             if isinstance(cached, dict):
                 if (
-                    str(cached.get("need_start_yyyymmdd") or "") == str(diag.get("need_start_yyyymmdd") or "")
+                    str(cached.get("status") or "").strip().lower() == "success"
+                    and str(cached.get("need_start_yyyymmdd") or "")
+                    == str(diag.get("need_start_yyyymmdd") or "")
                     and str(cached.get("need_end_yyyymmdd") or "") == str(diag.get("need_end_yyyymmdd") or "")
                     and int(cached.get("horizon_trading_days") or -1) == int(diag.get("horizon_trading_days") or -2)
-                    and int(cached.get("calendar_lookback_days") or -1) == int(diag.get("calendar_lookback_days") or -2)
+                    and int(
+                        cached.get("calendar_lookback_days")
+                        if cached.get("calendar_lookback_days") is not None
+                        else -1
+                    )
+                    == int(
+                        diag.get("calendar_lookback_days")
+                        if diag.get("calendar_lookback_days") is not None
+                        else -2
+                    )
                     and str(cached.get("symbols_hash") or "") == str(symbols_hash)
                     and int(cached.get("policy", {}).get("max_insufficient_history_symbols") or 0)
                     == int(diag.get("policy", {}).get("max_insufficient_history_symbols") or 0)

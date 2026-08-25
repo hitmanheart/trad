@@ -96,9 +96,15 @@ def test_execute_trader_plan_export_resolves_snapshot_before_paper_monitor_refre
         encoding="utf-8",
     )
 
+    preflight_calls: list[dict[str, Any]] = []
+
+    def _fake_preflight(**kwargs: Any) -> dict[str, Any]:
+        preflight_calls.append(dict(kwargs))
+        return {"status": "ok", "excluded_symbols": []}
+
     monkeypatch.setattr(
         "zservices.preflight.local_data_coverage_service.ensure_local_stock_daily_covers_trading_day_window",
-        lambda **kwargs: {"status": "ok", "excluded_symbols": []},
+        _fake_preflight,
     )
     monkeypatch.setattr(
         "zservices.preflight.paper_trading_feedback_service.generate_paper_trading_feedback_report",
@@ -206,6 +212,34 @@ def test_execute_trader_plan_export_resolves_snapshot_before_paper_monitor_refre
     }
     assert len(paper_refresh_calls) == 1
     assert paper_refresh_calls[0]["window_end"] == "2026-06-18"
+    assert preflight_calls[0]["write_report"] is True
+
+    custom_task = DataUpdateTask(
+        task_id="plan_custom_preflight_no_shared_write",
+        task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
+        metadata={
+            "as_of_date": "2026-06-18",
+            "plan_output_root": "runtime_data/research/custom_trader_plans",
+            "stock_selection_snapshot_paths": {},
+            "account_config": dict(account_config),
+            "accounting_health_gate_enabled": False,
+        },
+    )
+
+    custom_ok = execute_trader_plan_export(
+        _scheduler_like(_Scheduler()),
+        custom_task,
+        "trace-custom-preflight-no-shared-write",
+    )
+
+    assert custom_ok is True
+    assert preflight_calls[-1]["write_report"] is False
+    assert custom_task.metadata["formal_daily_execution"] == {
+        "status": "skipped",
+        "reason": "non_formal_plan_output_root",
+        "execution_date": "2026-06-18",
+        "plan_output_root": "runtime_data/research/custom_trader_plans",
+    }
 
 
 def test_execute_trader_plan_export_fails_closed_when_formal_account_snapshot_missing(

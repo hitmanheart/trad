@@ -635,6 +635,7 @@ def test_trading_plan_offline_eval_writes_candidate_trajectory_only_when_report_
     [
         ("formal_current", "formal_current_order_based_v1"),
         ("policy_raw_seat_local", "policy_raw_order_based_v1"),
+        ("policy_raw_seat_local_after_budget", "policy_raw_order_based_v1"),
     ],
 )
 def test_production_aligned_candidate_replays_orders_with_target_specific_semantics(

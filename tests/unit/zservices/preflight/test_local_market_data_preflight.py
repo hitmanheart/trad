@@ -445,3 +445,89 @@ def test_trading_day_window_fails_fast_when_too_many_behind_symbols(
         )
     assert "local_market_data_behind_over_threshold" in str(exc.value)
     assert int(exc.value.diag.get("behind_count") or 0) == 3
+
+
+def test_trading_day_window_does_not_reuse_error_last_as_success(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
+
+    from config.path_manager import PathManager
+    from zservices.preflight import local_data_coverage_service as svc
+
+    report_last = tmp_path / "runtime_data" / "local_market_data_preflight_last.json"
+    monkeypatch.setattr(svc, "OUT_MARKET_PREFLIGHT_LAST", report_last)
+    monkeypatch.setattr(
+        svc,
+        "OUT_MARKET_PREFLIGHT_HIST_DIR",
+        tmp_path / "runtime_data" / "local_market_data_preflight_history",
+    )
+
+    pm = PathManager()
+    data_dir = pm.get_data_dir()
+    dates = ["2026-01-21", "2026-01-22", "2026-01-23"]
+    _write_trading_calendar(data_dir, dates)
+    _write_stock_daily(pm.get_data_dir("raw"), "000001.SZ", dates)
+
+    baseline = svc.ensure_local_stock_daily_covers_trading_day_window(
+        symbols=["000001.SZ"],
+        window_end="2026-01-23",
+        horizon_trading_days=3,
+        use_cache=False,
+        write_report=False,
+    )
+    cached_error = dict(baseline)
+    cached_error["status"] = "error"
+    cached_error["error"] = "historical_failure"
+    _write_json(report_last, cached_error)
+
+    refreshed = svc.ensure_local_stock_daily_covers_trading_day_window(
+        symbols=["000001.SZ"],
+        window_end="2026-01-23",
+        horizon_trading_days=3,
+        use_cache=True,
+        write_report=False,
+    )
+
+    assert refreshed["status"] == "success"
+    assert refreshed.get("cache_hit") is not True
+
+
+def test_trading_day_window_reuses_matching_success_last(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
+
+    from config.path_manager import PathManager
+    from zservices.preflight import local_data_coverage_service as svc
+
+    report_last = tmp_path / "runtime_data" / "local_market_data_preflight_last.json"
+    monkeypatch.setattr(svc, "OUT_MARKET_PREFLIGHT_LAST", report_last)
+
+    pm = PathManager()
+    data_dir = pm.get_data_dir()
+    dates = ["2026-01-21", "2026-01-22", "2026-01-23"]
+    _write_trading_calendar(data_dir, dates)
+    _write_stock_daily(pm.get_data_dir("raw"), "000001.SZ", dates)
+
+    baseline = svc.ensure_local_stock_daily_covers_trading_day_window(
+        symbols=["000001.SZ"],
+        window_end="2026-01-23",
+        horizon_trading_days=3,
+        use_cache=False,
+        write_report=False,
+    )
+    _write_json(report_last, dict(baseline))
+
+    cached = svc.ensure_local_stock_daily_covers_trading_day_window(
+        symbols=["000001.SZ"],
+        window_end="2026-01-23",
+        horizon_trading_days=3,
+        use_cache=True,
+        write_report=False,
+    )
+
+    assert cached["status"] == "success"
+    assert cached["cache_hit"] is True

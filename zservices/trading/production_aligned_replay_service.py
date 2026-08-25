@@ -103,7 +103,14 @@ SUPPORTED_ALIGNMENT_MODES = {
     "research-compare",
 }
 SUPPORTED_EVALUATION_SEAT_ALLOCATION_MODES = {"production", "equal_seat"}
-SUPPORTED_EVALUATION_TARGET_SOURCES = {"formal_current", "policy_raw_seat_local"}
+POLICY_RAW_EVALUATION_TARGET_FIELDS = {
+    "policy_raw_seat_local": "rl_target_position_seat_local",
+    "policy_raw_seat_local_after_budget": "rl_target_position_seat_local_after_budget",
+}
+SUPPORTED_EVALUATION_TARGET_SOURCES = {
+    "formal_current",
+    *POLICY_RAW_EVALUATION_TARGET_FIELDS,
+}
 
 
 def _utc_now_iso() -> str:
@@ -282,6 +289,18 @@ def _normalize_evaluation_target_source(raw: str | None) -> str:
     return text
 
 
+def _is_policy_raw_evaluation_target_source(raw: str | None) -> bool:
+    return str(raw or "").strip().lower() in POLICY_RAW_EVALUATION_TARGET_FIELDS
+
+
+def _policy_raw_target_field(evaluation_target_source: str) -> str:
+    target_source = str(evaluation_target_source or "").strip().lower()
+    target_field = POLICY_RAW_EVALUATION_TARGET_FIELDS.get(target_source)
+    if not target_field:
+        raise ValueError(f"unsupported_policy_raw_evaluation_target_source:{target_source}")
+    return target_field
+
+
 def _extract_policy_raw_seat_snapshot(plan_payload: Mapping[str, object]) -> JsonDict:
     plan_inputs = _dict_value_or_empty(plan_payload, "plan_inputs")
     default_inputs = _dict_value_or_empty(plan_inputs, "default")
@@ -293,7 +312,9 @@ def _build_policy_raw_signals(
     *,
     plan_payload: Mapping[str, object],
     trader_type: str,
+    evaluation_target_source: str = "policy_raw_seat_local",
 ) -> tuple[dict[str, JsonDict], dict[str, float]]:
+    target_field = _policy_raw_target_field(evaluation_target_source)
     diagnostics = _dict_value_or_empty(plan_payload, "diagnostics")
     trader_diagnostics = _dict_value_or_empty(diagnostics, "trader")
     serving_summary = _dict_value_or_empty(trader_diagnostics, "rl_serving_summary")
@@ -314,7 +335,7 @@ def _build_policy_raw_signals(
             continue
         row = dict(item)
         symbol = str(row.get("symbol") or "").strip()
-        raw_target = _float_or_none(row.get("rl_target_position_seat_local"))
+        raw_target = _float_or_none(row.get(target_field))
         raw_current = _float_or_none(row.get("rl_current_position_seat_local"))
         account_scale = _float_or_none(row.get("seat_to_account_position_scale"))
         if (
@@ -337,8 +358,16 @@ def _build_policy_raw_signals(
         row["target_position"] = float(target_position)
         row["current_position"] = float(current_position)
         row["delta_target_position"] = float(target_position - current_position)
-        row["target_position_semantic"] = "policy_raw_seat_local_scaled_to_account_for_execution_v1"
-        row["target_position_role"] = "paired_policy_raw_fair25d_execution_only"
+        row["target_position_semantic"] = (
+            "policy_raw_seat_local_scaled_to_account_for_execution_v1"
+            if target_field == "rl_target_position_seat_local"
+            else "policy_raw_seat_local_after_budget_scaled_to_account_for_execution_v1"
+        )
+        row["target_position_role"] = (
+            "paired_policy_raw_fair25d_execution_only"
+            if target_field == "rl_target_position_seat_local"
+            else "research_only_budget_scaled_policy_attribution_v1"
+        )
         row["owner_trader"] = str(row.get("owner_trader") or trader_type)
         row["seat_id"] = str(row.get("seat_id") or trader_type)
         row["policy_scope"] = "seat"
@@ -476,11 +505,14 @@ def _replace_generated_plan_orders_with_policy_raw(
     as_of_date: str,
     account_config: Mapping[str, object],
     generation_config: TradingPlanGenerationConfig,
+    evaluation_target_source: str = "policy_raw_seat_local",
 ) -> JsonDict:
+    target_field = _policy_raw_target_field(evaluation_target_source)
     payload = _read_json_dict(plan_path)
     signals, shares_by_symbol = _build_policy_raw_signals(
         plan_payload=payload,
         trader_type=str(trader_type),
+        evaluation_target_source=evaluation_target_source,
     )
     _attach_policy_raw_owned_positions(
         signals=signals,
@@ -527,27 +559,38 @@ def _replace_generated_plan_orders_with_policy_raw(
     payload["trading_plan"] = trading_plan
     payload["signals"] = [dict(row) for row in signals.values()]
     plan_metadata = _dict_value_or_empty(payload, "plan_metadata")
-    plan_metadata["evaluation_target_source"] = "policy_raw_seat_local"
+    plan_metadata["evaluation_target_source"] = str(evaluation_target_source)
     plan_metadata["evaluation_target_semantics"] = (
         "rl_target_position_seat_local_before_budget_sizing_arbitration_and_scheduler"
+        if target_field == "rl_target_position_seat_local"
+        else "rl_target_position_seat_local_after_budget_before_arbitration_and_scheduler"
     )
     payload["plan_metadata"] = plan_metadata
     diagnostics = _dict_value_or_empty(payload, "diagnostics")
     diagnostics["policy_raw_order_adapter"] = {
         "status": "ok",
-        "source_field": "rl_target_position_seat_local",
+        "source_field": target_field,
         "account_scale_field": "seat_to_account_position_scale",
         "signal_count": int(len(signals)),
         "order_count": int(len(orders)),
         "position_coverage": dict(position_coverage),
         "seat_status_semantic": "equal_seat_pre_downstream_status_v1",
-        "excluded_layers": [
-            "position_sizing",
-            "strategy_arbitration",
-            "team_gate",
-            "rebalance_scheduler",
-            "formal_risk_target_transform",
-        ],
+        "excluded_layers": (
+            [
+                "position_sizing",
+                "strategy_arbitration",
+                "team_gate",
+                "rebalance_scheduler",
+                "formal_risk_target_transform",
+            ]
+            if target_field == "rl_target_position_seat_local"
+            else [
+                "strategy_arbitration",
+                "team_gate",
+                "rebalance_scheduler",
+                "formal_risk_target_transform",
+            ]
+        ),
         "retained_execution_constraints": [
             "cash",
             "a_share_lot_size",
@@ -617,7 +660,7 @@ def _build_replay_plan_generation_config(
         if research_max_orders_override is not None
         else int(getattr(cfg, "max_orders_per_trader", 3) or 3)
     )
-    if evaluation_target_source == "policy_raw_seat_local":
+    if _is_policy_raw_evaluation_target_source(evaluation_target_source):
         max_orders_per_trader = max(8, max_orders_per_trader)
     return replace(
         cfg,
@@ -676,15 +719,26 @@ def _pick_weekly_window_ends(days: list[str]) -> list[str]:
     return [sorted(items)[-1] for _key, items in sorted(by_week.items(), key=lambda row: row[0])]
 
 
-def _plan_has_complete_policy_raw_targets(*, plan_path: Path, trader_type: str) -> bool:
-    """Treat a policy-RAW plan as resumable only when its serving rows are complete."""
+def _plan_has_complete_policy_raw_targets(
+    *,
+    plan_path: Path,
+    trader_type: str,
+    evaluation_target_source: str = "policy_raw_seat_local",
+) -> bool:
+    """Treat a policy-RAW plan as resumable only when source identity and rows match."""
     plan_payload = _read_json_dict(plan_path)
     if not plan_payload:
+        return False
+    plan_metadata = _dict_value_or_empty(plan_payload, "plan_metadata")
+    if str(plan_metadata.get("evaluation_target_source") or "").strip().lower() != str(
+        evaluation_target_source
+    ).strip().lower():
         return False
     try:
         _build_policy_raw_signals(
             plan_payload=plan_payload,
             trader_type=str(trader_type),
+            evaluation_target_source=evaluation_target_source,
         )
     except (TypeError, ValueError, KeyError, AttributeError):
         return False
@@ -699,7 +753,9 @@ def _plan_exists_for_all_traders(
     evaluation_target_source: str = "formal_current",
 ) -> bool:
     day = date.fromisoformat(str(as_of))
-    require_policy_raw_targets = str(evaluation_target_source) == "policy_raw_seat_local"
+    require_policy_raw_targets = _is_policy_raw_evaluation_target_source(
+        evaluation_target_source
+    )
     for trader_type in trader_types:
         plan_path = plan_path_for(plan_root=plan_root, as_of=day, trader_type=str(trader_type))
         if not plan_path.exists():
@@ -710,6 +766,7 @@ def _plan_exists_for_all_traders(
             and not _plan_has_complete_policy_raw_targets(
                 plan_path=plan_path,
                 trader_type=str(trader_type),
+                evaluation_target_source=evaluation_target_source,
             )
         ):
             return False
@@ -768,11 +825,12 @@ def _inspect_plan_coverage(
                 trader_type=str(trader_type),
             )
             if not path.exists() or (
-                str(evaluation_target_source) == "policy_raw_seat_local"
+                _is_policy_raw_evaluation_target_source(evaluation_target_source)
                 and str(trader_type) != "default"
                 and not _plan_has_complete_policy_raw_targets(
                     plan_path=path,
                     trader_type=str(trader_type),
+                    evaluation_target_source=evaluation_target_source,
                 )
             ):
                 missing_days.append(day_str)
@@ -1267,6 +1325,15 @@ def _summarize_effective_25d_evidence(
     trader_types: list[str],
 ) -> JsonDict:
     results = _dict_value_or_empty(offline_eval_report, "results")
+    requested_traders = [trader_type for trader_type in trader_types if trader_type != "default"]
+    if results and not any(f"{trader_type}__25" in results for trader_type in requested_traders):
+        return {
+            "status": "not_applicable",
+            "reason": "non_25d_horizon",
+            "by_trader": {},
+            "insufficient_traders": [],
+            "facts_only": True,
+        }
     by_trader: JsonDict = {}
     insufficient_traders: list[str] = []
     for trader_type in trader_types:
@@ -2198,7 +2265,7 @@ def _rebuild_all_plans_with_current_incumbents(
                     else None
                 ),
             )
-            if evaluation_target_source == "policy_raw_seat_local":
+            if _is_policy_raw_evaluation_target_source(evaluation_target_source):
                 for trader_type in trader_types:
                     if str(trader_type) == "default":
                         continue
@@ -2213,6 +2280,7 @@ def _rebuild_all_plans_with_current_incumbents(
                             as_of_date=day.isoformat(),
                             account_config=account_config,
                             generation_config=replay_plan_generation_config,
+                            evaluation_target_source=evaluation_target_source,
                         )
                     )
             generated_days += 1
@@ -2399,7 +2467,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             raise ValueError("default_team_target_requires_production_allocation")
         if evaluation_target_source != "formal_current" and runtime_channel == DEFAULT_RUNTIME_CHANNEL:
             raise ValueError("official_runtime_channel_cannot_use_policy_raw_target_source")
-        if evaluation_target_source == "policy_raw_seat_local" and (
+        if _is_policy_raw_evaluation_target_source(evaluation_target_source) and (
             alignment_mode != "formal-current" or evaluation_seat_allocation_mode != "equal_seat"
         ):
             raise ValueError("policy_raw_target_source_requires_research_equal_seat_formal_current")
@@ -2612,7 +2680,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
     )
     request_payload["account_seed_content_digest"] = str(account_seed_digest.get("content_digest") or "")
     results_payload["frozen_replay_input_digests"] = dict(frozen_input_digests)
-    if evaluation_target_source == "policy_raw_seat_local":
+    if _is_policy_raw_evaluation_target_source(evaluation_target_source):
         account_seed_contract = _validate_policy_raw_equal_seat_account_seed(
             account_snapshot_root=Path(str(request.account_snapshot_root))
         )
@@ -2959,7 +3027,8 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                     request_fingerprint=request_fingerprint,
                     history_dir=out_hist_dir,
                     require_complete_effective_25d_evidence=(
-                        evaluation_target_source == "policy_raw_seat_local"
+                        _is_policy_raw_evaluation_target_source(evaluation_target_source)
+                        and 25 in horizons
                     ),
                     trader_types=list(trader_types),
                 )

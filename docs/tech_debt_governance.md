@@ -9470,7 +9470,7 @@
   - Docker/app：`mypy zui/pages/trading_plan_page_modules/trading_plan_page_display_adapters.py --show-error-codes --no-error-summary` 通过。
   - Docker/app：`pytest --no-cov tests/unit/test_trading_plan_page_market_env_display.py tests/ui/pages/test_trading_plan_page.py` 通过，69 passed，1 warning。
 - 影响面确认
-  - 数据源：交易计划 diagnostics 内的 `market_env`、`trading_policy`、`local_market_data_preflight`、`local_market_data_preflight_artifacts`；本批不写 runtime_data，不触发下载，不触发计划生成，不提交订单。
+  - 数据源：交易计划 diagnostics 内的 `market_env`、`trading_policy`、`local_market_data_preflight`；共享 preflight artifact 只属于正式 scheduler 监控，不与单份研究计划绑定。本批不写 runtime_data，不触发下载，不触发计划生成，不提交订单。
   - 消费者：交易计划页 wrappers、trading plan view model、交易计划页面相关 UI/unit 测试。
   - 不改变正式交易、训练 reward/observation/action、模型 latest/history/manifest、scheduler、资金、订单或仓位语义。
 - 当前效果

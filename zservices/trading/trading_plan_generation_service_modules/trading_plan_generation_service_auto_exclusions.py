@@ -157,7 +157,7 @@ def _compute_auto_exclusions_for_snapshot(
                 max_behind_symbols=int(cfg.local_market_data_max_behind_symbols),
                 sample_limit=max(200, int(len(candidates))),
                 use_cache=True,
-                write_report=True,
+                write_report=False,
             )
             pre = _dict_or_empty(pre_raw)
             excluded_insuf = _list_or_empty(pre.get("excluded_symbols_insufficient_history"))
@@ -326,7 +326,7 @@ def _compute_auto_exclusions_for_symbol_list(
                 max_behind_symbols=int(cfg.local_market_data_max_behind_symbols),
                 sample_limit=max(200, int(len(candidates))),
                 use_cache=True,
-                write_report=True,
+                write_report=False,
             )
             pre = _dict_or_empty(pre_raw)
             excluded_insuf = _list_or_empty(pre.get("excluded_symbols_insufficient_history"))

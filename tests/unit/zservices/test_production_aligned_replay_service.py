@@ -163,7 +163,26 @@ def test_load_resume_execution_days_preserves_zero_fill_days(
     assert restored == execution_days
 
 
-def test_build_policy_raw_signals_uses_pre_budget_seat_target() -> None:
+@pytest.mark.parametrize(
+    ("evaluation_target_source", "expected_target", "expected_role"),
+    [
+        (
+            "policy_raw_seat_local",
+            0.05,
+            "paired_policy_raw_fair25d_execution_only",
+        ),
+        (
+            "policy_raw_seat_local_after_budget",
+            0.0125,
+            "research_only_budget_scaled_policy_attribution_v1",
+        ),
+    ],
+)
+def test_build_policy_raw_signals_uses_requested_seat_target(
+    evaluation_target_source: str,
+    expected_target: float,
+    expected_role: str,
+) -> None:
     from zservices.trading import production_aligned_replay_service as svc
 
     signals, shares = svc._build_policy_raw_signals(
@@ -190,12 +209,15 @@ def test_build_policy_raw_signals_uses_pre_budget_seat_target() -> None:
             }
         },
         trader_type="trend",
+        evaluation_target_source=evaluation_target_source,
     )
 
-    assert signals["000001.SZ"]["target_position"] == pytest.approx(0.05)
+    assert signals["000001.SZ"]["target_position"] == pytest.approx(expected_target)
     assert signals["000001.SZ"]["current_position"] == pytest.approx(0.025)
-    assert signals["000001.SZ"]["delta_target_position"] == pytest.approx(0.025)
-    assert signals["000001.SZ"]["target_position_role"] == "paired_policy_raw_fair25d_execution_only"
+    assert signals["000001.SZ"]["delta_target_position"] == pytest.approx(
+        expected_target - 0.025
+    )
+    assert signals["000001.SZ"]["target_position_role"] == expected_role
     assert signals["000001.SZ"]["owner_trader"] == "trend"
     assert shares == {"000001.SZ": 300.0}
 
@@ -223,6 +245,33 @@ def test_build_policy_raw_signals_requires_same_source_current_position() -> Non
                 }
             },
             trader_type="trend",
+        )
+
+
+def test_build_policy_raw_signals_requires_after_budget_target_field() -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    with pytest.raises(ValueError, match="policy_raw_target_rows_incomplete"):
+        svc._build_policy_raw_signals(
+            plan_payload={
+                "diagnostics": {
+                    "trader": {
+                        "rl_serving_summary": {
+                            "active_symbols": ["000001.SZ"],
+                            "policy_raw_target_rows": [
+                                {
+                                    "symbol": "000001.SZ",
+                                    "rl_target_position_seat_local": 0.20,
+                                    "rl_current_position_seat_local": 0.10,
+                                    "seat_to_account_position_scale": 0.25,
+                                }
+                            ],
+                        }
+                    }
+                }
+            },
+            trader_type="trend",
+            evaluation_target_source="policy_raw_seat_local_after_budget",
         )
 
 
@@ -333,6 +382,7 @@ def test_policy_raw_resume_requires_complete_plan_target_rows(tmp_path: Path) ->
     ) is True
 
     complete_payload = {
+        "plan_metadata": {"evaluation_target_source": "policy_raw_seat_local"},
         "diagnostics": {
             "trader": {
                 "rl_serving_summary": {
@@ -341,6 +391,7 @@ def test_policy_raw_resume_requires_complete_plan_target_rows(tmp_path: Path) ->
                         {
                             "symbol": "000001.SZ",
                             "rl_target_position_seat_local": 0.2,
+                            "rl_target_position_seat_local_after_budget": 0.1,
                             "rl_current_position_seat_local": 0.1,
                             "seat_to_account_position_scale": 0.25,
                         }
@@ -355,6 +406,23 @@ def test_policy_raw_resume_requires_complete_plan_target_rows(tmp_path: Path) ->
         as_of="2026-01-05",
         trader_types=["trend"],
         evaluation_target_source="policy_raw_seat_local",
+    ) is True
+
+    complete_payload["plan_metadata"] = {
+        "evaluation_target_source": "policy_raw_seat_local_after_budget"
+    }
+    plan_path.write_text(json.dumps(complete_payload), encoding="utf-8")
+    assert svc._plan_exists_for_all_traders(
+        plan_root=plan_root,
+        as_of="2026-01-05",
+        trader_types=["trend"],
+        evaluation_target_source="policy_raw_seat_local",
+    ) is False
+    assert svc._plan_exists_for_all_traders(
+        plan_root=plan_root,
+        as_of="2026-01-05",
+        trader_types=["trend"],
+        evaluation_target_source="policy_raw_seat_local_after_budget",
     ) is True
 
 
@@ -398,6 +466,47 @@ def test_policy_raw_resume_skips_incomplete_effective_evidence(tmp_path: Path) -
         request_fingerprint="same-fingerprint",
         history_dir=history_dir,
         require_complete_effective_25d_evidence=True,
+        trader_types=["trend"],
+    )
+
+    assert sorted(resumed) == ["2026-01-06"]
+
+
+def test_policy_raw_resume_accepts_non_25d_report_when_25d_evidence_is_not_required(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    history_dir = tmp_path / "history"
+    history_dir.mkdir()
+    (history_dir / "replay.json").write_text(
+        json.dumps(
+            {
+                "request_fingerprint": "same-fingerprint",
+                "results": {
+                    "offline_eval_replay": {
+                        "items": [
+                            {
+                                "window_end": "2026-01-06",
+                                "status": "ok",
+                                "effective_25d_evidence": {
+                                    "status": "not_applicable",
+                                    "reason": "non_25d_horizon",
+                                    "by_trader": {},
+                                },
+                            }
+                        ]
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    resumed = svc._load_resume_items(
+        request_fingerprint="same-fingerprint",
+        history_dir=history_dir,
+        require_complete_effective_25d_evidence=False,
         trader_types=["trend"],
     )
 
@@ -463,9 +572,19 @@ def test_policy_raw_owned_position_mismatch_fails_closed() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    ("evaluation_target_source", "expected_target", "position_sizing_excluded"),
+    [
+        ("policy_raw_seat_local", 0.05, True),
+        ("policy_raw_seat_local_after_budget", 0.025, False),
+    ],
+)
 def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layers(
     tmp_path: Path,
     monkeypatch,
+    evaluation_target_source: str,
+    expected_target: float,
+    position_sizing_excluded: bool,
 ) -> None:
     from zservices.trading import production_aligned_replay_service as svc
 
@@ -501,6 +620,7 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
                                 {
                                     "symbol": "000001.SZ",
                                     "rl_target_position_seat_local": 0.20,
+                                    "rl_target_position_seat_local_after_budget": 0.10,
                                     "rl_current_position_seat_local": 0.0,
                                     "seat_to_account_position_scale": 0.25,
                                 }
@@ -529,6 +649,7 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
             "seats": {"trend": {"cash": 50000.0, "positions": {"000001.SZ": {"shares_total": 100}}}},
         },
         generation_config=svc.TradingPlanGenerationConfig(),
+        evaluation_target_source=evaluation_target_source,
     )
 
     assert result["status"] == "ok"
@@ -544,12 +665,19 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
     assert raw_cfg.max_position_size == 1.0
     assert raw_cfg.rebalance_scheduler_mode_requested_override == "off"
     raw_signals = _require_json_dict(captured["signals"])
-    assert _require_json_dict(raw_signals["000001.SZ"])["target_position"] == pytest.approx(0.05)
+    assert _require_json_dict(raw_signals["000001.SZ"])["target_position"] == pytest.approx(
+        expected_target
+    )
     written = json.loads(plan_path.read_text(encoding="utf-8"))
-    assert written["plan_metadata"]["evaluation_target_source"] == "policy_raw_seat_local"
+    assert written["plan_metadata"]["evaluation_target_source"] == evaluation_target_source
     assert written["trading_plan"]["source"] == "policy_raw_signal_converter_v1"
     adapter = written["diagnostics"]["policy_raw_order_adapter"]
-    assert "position_sizing" in adapter["excluded_layers"]
+    assert ("position_sizing" in adapter["excluded_layers"]) is position_sizing_excluded
+    assert adapter["source_field"] == (
+        "rl_target_position_seat_local"
+        if evaluation_target_source == "policy_raw_seat_local"
+        else "rl_target_position_seat_local_after_budget"
+    )
     assert "cash" in adapter["retained_execution_constraints"]
     assert adapter["position_coverage"]["status"] == "ok"
 
@@ -693,7 +821,13 @@ def test_replace_generated_plan_orders_with_policy_raw_rejects_missing_held_symb
         )
 
 
-def test_policy_raw_target_source_is_research_equal_seat_only() -> None:
+@pytest.mark.parametrize(
+    "evaluation_target_source",
+    ["policy_raw_seat_local", "policy_raw_seat_local_after_budget"],
+)
+def test_policy_raw_target_source_is_research_equal_seat_only(
+    evaluation_target_source: str,
+) -> None:
     from zservices.trading import production_aligned_replay_service as svc
 
     report = svc.run_production_aligned_replay(
@@ -703,7 +837,7 @@ def test_policy_raw_target_source_is_research_equal_seat_only() -> None:
             runtime_channel="official",
             alignment_mode="formal-current",
             evaluation_seat_allocation_mode="production",
-            evaluation_target_source="policy_raw_seat_local",
+            evaluation_target_source=evaluation_target_source,
         )
     )
 
@@ -908,6 +1042,32 @@ def test_replay_summary_does_not_infer_valid_decisions_from_non_hold_activity() 
     assert explorer["reason"] == "valid_decision_evidence_missing_rebuild_required"
     assert explorer["days_with_valid_decision"] is None
     assert explorer["valid_decision_ratio"] is None
+
+
+def test_replay_summary_marks_non_25d_report_not_applicable() -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    summary = svc._summarize_effective_25d_evidence(
+        offline_eval_report={
+            "results": {
+                "explorer__10": {
+                    "effective_25d_evidence": {
+                        "status": "not_applicable",
+                        "reason": "non_25d_horizon",
+                    }
+                }
+            }
+        },
+        trader_types=["explorer"],
+    )
+
+    assert summary == {
+        "status": "not_applicable",
+        "reason": "non_25d_horizon",
+        "by_trader": {},
+        "insufficient_traders": [],
+        "facts_only": True,
+    }
 
 
 def test_production_aligned_replay_latest_only_uses_latest_complete_day(tmp_path: Path, monkeypatch) -> None:

@@ -555,7 +555,10 @@ def _resolve_order_ssot_replay_mode(
         and str(alignment_mode or "").strip().lower() == "formal-current"
     ):
         return None
-    if str(evaluation_target_source or "").strip().lower() == "policy_raw_seat_local":
+    if str(evaluation_target_source or "").strip().lower() in {
+        "policy_raw_seat_local",
+        "policy_raw_seat_local_after_budget",
+    }:
         return POLICY_RAW_ORDER_REPLAY_MODE
     return FORMAL_CURRENT_ORDER_REPLAY_MODE
 

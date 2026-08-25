@@ -119,8 +119,12 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--evaluation-target-source",
         default="formal_current",
-        choices=["formal_current", "policy_raw_seat_local"],
-        help="评估目标：正式下游计划，或同席位账户上的 RL RAW 目标仓位",
+        choices=[
+            "formal_current",
+            "policy_raw_seat_local",
+            "policy_raw_seat_local_after_budget",
+        ],
+        help="评估目标：正式下游计划、RL RAW 目标，或 research-only 预算后目标",
     )
     parser.add_argument(
         "--trajectory-output-dir",

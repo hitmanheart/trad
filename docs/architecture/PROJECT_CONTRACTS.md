@@ -906,6 +906,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
           - 计划生成证据窗口口径（已确认）：`config/config.json::trading_plan_generation.candidate_ohlcv_lookback_days = 180`（日历天回看窗口，映射到本地开市日窗口）。
         - 预检事实 SSOT（monitoring-only，不改变交易行为）：
           - `runtime_data/local_market_data_preflight_last.json`（+ history）记录 window_start/window_end/缺失/落后/短历史剔除清单等 facts，用于审计与复现。
+          - 共享 `last/history` 的唯一生产边界是 canonical `TRADER_PLAN_EXPORT` 且 `plan_output_root=reports/trader_plans`；generic plan generation、production-aligned replay、offline compare 以及 custom/research scheduler 输出只执行同一 preflight 并把结果内嵌到各自产物，不得覆盖共享 SSOT，也不得在计划 diagnostics 中声称生成了该共享 artifact。共享 `last` 缓存只允许复用 `status=success` 且窗口、股票集合和阈值身份完全一致的结果；历史失败结果不得作为成功返回或绕过 fail-fast。
           - 回放修复（仅限"派生落盘未更新/日期格式混合"导致的 behind；禁止自造修复逻辑）：
             - 原则：只使用既有核心 `UnifiedDataDownloadCore.convert_date_snapshots_to_symbol_store(DataType.STOCK, start_date, end_date)`；通过选择 **最小必要日期范围** 补齐，不改变存储路径/字段/排序契约。
             - 命令模板（容器内，示例）：
@@ -2077,19 +2078,9 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
               - 旧 `120d recent market window` 继续只保留在 `business_advisory`，不再以统一负向 floor 硬阻断 `model_gate`
               - 只读重判入口固定为 `tools/replay_model_gate_v3.py`
             - 历史 `V1` 的“急性塌方” recent hard floor 已退役，只允许解释旧产物，不得参与当前 seed2 启动、registry gate 或晋级
-          - `V2` 目标口径：
-            - 待 `offline_eval / challenger_summary / promotion evidence` 的指标管线补齐后，再把 trader 主窗口正式落到 gate 中：
-              - `stable`：`20d`
-              - `trend`：`10d / 20d`
-              - `opportunistic`：`10d`
-              - `explorer`：`20d`
-            - 自 `2026-05-26` 起，仓库统一补充一条更明确的跨年目标持有窗口读法，供 reward / 训练参数 / gate / advisory 共用：
-              - `stable`：`20d > 10d > 5d`，`60d` 只做利润保留参考
-              - `trend`：`20d ~= 10d > 5d`，`60d` 做趋势续航参考
-              - `opportunistic`：`10d > 5d > 20d`
-              - `explorer`：`20d > 10d > 5d`，`60d` 做修复续航参考
-            - 上面这组窗口是正式设计目标，不是"固定持有 N 天规则"；后续若训练行为与其长期背离，优先解释为 reward / 参数表达仍未对齐，不允许反过来用统一长窗或统一短窗重写 trader 风格。
-            - 在 `V2` 未正式开工前，任何 `10d / 20d / 60d` 门禁窗口都只能读作契约目标，不得冒充当前代码事实。
+          - `5d / 10d / 20d / 60d` 只描述 selector 风格标签与固定持有后验的评价时域，不是 RL 目标持有期；历史窗口优先级只保留为当时样本观察，不再供 reward、训练参数或 model gate 共用。
+            - RL 必须逐日根据当时可见状态动态输出目标仓位；实际持有天数是行为结果。固定 H 只能定位候选机会、选入质量和退出后的机会成本，不得直接推导延长持有、增加持仓年龄、调整 `gamma / GAE` 或增加持有奖励。
+            - 只有严格 OOS 逐次退出反事实显示稳定改善，且当时可见状态能稳定区分正确/错误退出时，才允许提出一个职责单一的 challenger；晋级仍只认同窗 paired policy RAW fair25d 双 seed，不新增持有窗口门禁。
         - `stable/explorer` 的 D2 tuning 入口只允许作为人工研究入口，不自动触发、不属于正式 scheduler 默认任务；历史 probe / 一次性夜跑脚本不得恢复为允许入口。
         - `D2-action` 开工后，`metrics.eval.action_diagnostics` 还必须允许只读补 `action_space_summary`：建议至少回答"动作输出主要落在哪些目标仓位区间、是否频繁贴边、平均调整幅度大概多少"。其中：
           - `bucketed_target_position`：继续结合 `bucket_action_usage` 回答"用了几档桶、边缘桶占比多少、平均目标仓位多少"；
@@ -2235,7 +2226,8 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
     - 若 `optimization_context` / metadata 已显式提供 `compare_baseline_manifest_path`，则 compare incumbent 必须优先解析该 explicit baseline，不得静默回退成 registry current incumbent；但 warm-start / continue lineage 仍按 `incumbent_artifact_id_before_run` 记录真实父模型。人话：同一天公平对照时，“拿谁来比”和“从谁开始练”可以不是同一个对象，但 compare 那条线必须先尊重显式 baseline。
       - policy RAW sidecar 必须在评价窗前额外生成一个真实交易日作为账户预滚动日：replay 共覆盖连续 `26` 个交易日，预滚动日计划在评价首日执行，只评价末尾连续 `25` 日。收益、波动和回撤必须从评价首日前的席位初始资金开始计算，首日收盘盈亏属于 fair25d；不得把首日收盘资产误作收益基准。incumbent/challenger 必须从同一个隔离 20 万空仓 seed、同一预滚动日和同一 selector 快照集合开始；两侧 selector 与 account seed content digest 必须非空且相等，否则 fail-closed。
       - policy RAW 晋级的连续账户证明固定为 `account_epoch + account_events.jsonl -> account_snapshot_history`：challenger/incumbent 各自 replay 源报告必须原样留痕 `rolling_research_account.status=ok`、`execution_day_count=25`、与评价窗严格一致的25个唯一执行日、`named_seat_t1_open_paper_venue_v1`，以及预滚动日加25个评价日共26份同 epoch、状态为 `ok` 的账户快照；epoch 必须是20万元 research-only 初始资本。账户语义、窗口和必需数量形成同源契约指纹，策略产生的成交、现金和持仓内容允许不同且不得强制同指纹。该证明必须同时进入 sidecar ready、seed1 启动 seed2、双 seed 共识和 registry write gate；缺少证明的旧静态 `seat_ledger` 或仅重复初始资金快照，即使写有 `winner=challenger` 也不得晋级或触发 seed2。
-      - `evaluation_target_source=policy_raw_seat_local` 必须从同一次 RL serving 的完整 active-slot target rows 构造 RAW 轨迹；目标为 0 的空仓观望也是有效决策，不得因正式 actionable `signals` 为空而判成缺证。完整 target rows 只在该显式研究请求的计划诊断中落盘，不进入正式 signals、Team Gate、资金或订单主链；RAW 执行副本必须移除 formal `no_owned_signals_today` 等下游 seat 限制，恢复被评估席位为 equal-seat active，并继续使用该席独立5万元资本、90%最大股票敞口、真实现金、费用、一手和 T+1。RAW adapter 必须核验 active symbols 一一对应且持仓股票与统一 snapshot 内嵌席位状态完整一致，并以 `rl_target_position_seat_local / rl_current_position_seat_local / seat_to_account_position_scale` 同源重建账户尺度的 `target_position / current_position / delta_target_position`；不得在改写 RAW 目标后沿用预算后旧差值污染 UI、held-action 或研究归因。缺行、重复 symbol、漏持仓或身份不符继续 fail-closed。离线报告必须标记 `replay_mode=policy_raw_order_based_v1`；它与 formal-current 复用订单执行引擎，不代表混入正式下游订单。
+       - `evaluation_target_source=policy_raw_seat_local` 必须从同一次 RL serving 的完整 active-slot target rows 构造 RAW 轨迹；目标为 0 的空仓观望也是有效决策，不得因正式 actionable `signals` 为空而判成缺证。完整 target rows 在正式和研究计划中统一保存为 diagnostics 审计事实，避免未入选新槽被裁掉后无法完成未来 OOS 归因；它不改变正式 actionable signals 的筛选数量，也不进入 Team Gate、资金或订单主链，只有显式 research target source 可以把它转换为回放订单。RAW 执行副本必须移除 formal `no_owned_signals_today` 等下游 seat 限制，恢复被评估席位为 equal-seat active，并继续使用该席独立5万元资本、90%最大股票敞口、真实现金、费用、一手和 T+1。RAW adapter 必须核验 active symbols 一一对应且持仓股票与统一 snapshot 内嵌席位状态完整一致，并以 `rl_target_position_seat_local / rl_current_position_seat_local / seat_to_account_position_scale` 同源重建账户尺度的 `target_position / current_position / delta_target_position`；不得在改写 RAW 目标后沿用预算后旧差值污染 UI、held-action 或研究归因。缺行、重复 symbol、漏持仓或身份不符继续 fail-closed。离线报告必须标记 `replay_mode=policy_raw_order_based_v1`；它与 formal-current 复用订单执行引擎，不代表混入正式下游订单。
+      - `evaluation_target_source=policy_raw_seat_local_after_budget` 只允许作单变量 research-only 动态归因：与 `policy_raw_seat_local` 复用同一完整 active-slot rows、equal-seat 隔离账户、selector/RL 身份、T+1、费用、滑点和订单执行，仅把 adapter 的目标字段切到 `rl_target_position_seat_local_after_budget`，用于观察席位预算层参与时的动态策略路径，不能据此宣称纯预算层反事实或证明 alpha 提升。`rebuild_all_with_current_incumbents` 会按目标字段重建逐日计划并滚动隔离账户，后续 observation、持仓和现金可能因此分叉；若要回答“仅改变预算投影”的问题，必须另用冻结 baseline 计划的 no-write/in-memory 同执行器对照，不得把动态回放数字冒充 static counterfactual。该 source 必须使用非 `official` runtime channel，进入 request fingerprint 与 resume 完整性校验；缺少任一 after-budget 字段必须 fail-closed，不得按 0 补齐。它保留席位预算层，继续排除 strategy arbitration、Team Gate、rebalance scheduler 和 formal risk target transform；不得被 current-incumbents resolver、训练 sidecar、双 seed 晋级、registry、serving、资金、订单或仓位正式消费者读取。
       - policy RAW 的 `use_resume=true` 只允许复用语义完整的计划和 25d 证据：计划文件存在但缺少完整 `policy_raw_target_rows`，或历史 replay item 为 partial/error/证据不足时，必须重新生成/重放；不得把旧缺证产物恢复成候选能力失败，也不得把普通 formal/current 回放的恢复规则扩大到 RAW。
       - current-incumbents 身份核验必须按 trader 优先比较 selector registry 中该席实际 `model_path` 与冻结快照 `diagnostics.model_path`；组合 registry 允许由不同日期的逐席模型组成，顶层 `version_id` 变化不能单独否定实际逐席模型未变的回放。`model_path_by_trader` 是身份核验规范字段，`model_paths` 只作为现有健康检查的同源 alias；研究 override 若同时提供两者但归一化后不一致，必须在加载边界 fail-closed。只有逐席模型路径不可取得时才允许回退比较顶层 selector version；RL artifact/run/manifest/signature 仍须逐席完整一致，任何真实逐席路径或 RL 身份不一致继续 fail-closed。
       - 训练日期与评价窗口重叠只留作过拟合诊断，不影响 RAW 晋级；窗口日期本身缺失仍拒绝报告。两个 seed 必须使用不同训练 `seed` 和 `repeat_index`，同时复用同一 selection、`as_of_date`、incumbent、窗口和隔离账户事实；run 本地目录允许不同，内容 digest 不一致必须阻断。

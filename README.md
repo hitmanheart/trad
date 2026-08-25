@@ -266,8 +266,8 @@
     - 生成时机：`TRADER_PLAN_EXPORT` 之后（同一工作流内），在 `SIGNAL_GENERATION` 前执行校验
     - 语义：关键口径缺失会 fail-fast 阻断下游，避免"坏产物"继续污染 SSOT/评估结论
     - 硬校验（摘要）：计划/快照存在、universe_exclusions 可解释、executable_orders.summary 存在、plan_metadata.cost_model 可追溯
-  - 本地行情覆盖预检（facts-only；计划生成链路使用；失败也会落盘便于排障）
-    - `runtime_data/local_market_data_preflight_last.json`（+ history）
+  - 本地行情覆盖预检（facts-only；计划生成链路使用）
+    - canonical `TRADER_PLAN_EXPORT` 仅在输出正式 `reports/trader_plans` 时写入 `runtime_data/local_market_data_preflight_last.json`（+ history）；generic/research/custom 计划生成只在各自产物中保留内嵌 diagnostics，不得覆盖共享 preflight SSOT。
   - 元数据索引（metadata SSOT；用于"是否有数据/覆盖到哪天"的 O(1) 查询，避免扫盘）
     - 索引目录：`trad_data/unified/metadata/*.meta.json`
     - B2 后读侧不再 fallback 旧扫描器；若 SSOT 缺失，必须显式返回 `ssot_missing_types / error / no_data` 等可排障状态，禁止静默扫旧目录凑数。人话：宁可告诉你"索引缺了"，也不能偷偷用旧目录猜一个看似正常的覆盖结果。
@@ -325,7 +325,7 @@
     - 选股快照：`runtime_data/stock_selection_history/{YYYY-MM-DD}_stock_selection_by_trader.json`
     - 交易计划：`reports/trader_plans/{YYYY-MM-DD}/trading_plan_*.json`
     - D1/D2 护栏：`runtime_data/d1d2_evidence_chain_last.json`
-    - 本地行情预检：`runtime_data/local_market_data_preflight_last.json`（计划生成过程中写入）
+    - 本地行情预检：`runtime_data/local_market_data_preflight_last.json`（canonical `TRADER_PLAN_EXPORT` 的正式计划根写入；research/custom/generic 计划生成不得写共享 last/history）
     - 页面/人工读板口径补充：交易计划正式 current / workflow-visible / research-only 文件边界统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`；`cache/data/data_update_history/*trader_plan_export*.json` 只回答“当日日工作流/补跑任务是否成功”，旧 `data_cache/data_update_history/` 不是当前读取根。两者必须分开读；若出现“正式 current 计划已存在，但当日日工作流主任务失败”，页面必须明确标成“后补恢复”或“任务失败待核对”，不得直接当成“今日正式计划缺失”。
   - 周末证据链（scheduled-only；未运行时可能不存在）：
     - 旧的周日 04:10 历史生产计划回放已退役：它混入历史 selector / RL 冠军，不能作为当前 fair25d。通用回测器只保留给 current-incumbents 读板、下游执行归因和显式研究；RL 冠军晋级只读 run 内 paired policy RAW compare。

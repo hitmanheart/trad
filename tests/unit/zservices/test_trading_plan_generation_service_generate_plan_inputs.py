@@ -387,6 +387,7 @@ def test_build_local_market_data_preflight_team_diagnostics_returns_trimmed_payl
         "reason": "missing_data",
         "error": "details",
     }
+    assert "local_market_data_preflight_artifacts" not in out
 
 
 def test_attach_risk_context_to_plan_diagnostics_adds_permissions_and_block_flag() -> None:

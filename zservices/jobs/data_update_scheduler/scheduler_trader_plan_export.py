@@ -1581,7 +1581,9 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                 max_behind_symbols=_safe_int(task.metadata.get("local_market_data_preflight_max_behind_symbols"), 2),
                 sample_limit=200,
                 use_cache=True,
-                write_report=True,
+                write_report=_is_formal_plan_output_root(
+                    task.metadata.get("plan_output_root") or "reports/trader_plans"
+                ),
             )
             task.metadata["local_market_data_preflight"] = dict(preflight_diag)
         except LocalMarketDataCoverageError as exc:

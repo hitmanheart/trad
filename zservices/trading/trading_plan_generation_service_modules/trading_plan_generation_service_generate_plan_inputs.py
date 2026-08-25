@@ -570,9 +570,6 @@ def _build_local_market_data_preflight_team_diagnostics(
             },
             "preflight_error": pfe_out,
         },
-        "local_market_data_preflight_artifacts": {
-            "last": "runtime_data/local_market_data_preflight_last.json"
-        },
     }
 
 
