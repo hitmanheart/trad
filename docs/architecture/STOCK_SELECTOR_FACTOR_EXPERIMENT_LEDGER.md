@@ -131,6 +131,28 @@
   - 类型：`trend` selector 输出容量 research-only 对照；固定同一 selector/RL 冠军、8槽、20万元 equal-seat 账户、费用和 policy RAW 执行，只将 selector 输出上限由正式 `200` 放宽到 `400`。
   - 双窗证据：当前窗 `2026-07-01` 至 `2026-08-04` 的 cap200/cap400 RAW 收益为 `-9.03%/-5.63%`、MDD 为 `-17.13%/-11.83%`，cap400 改善约 `+3.40pct`；独立上一窗 `2026-05-25` 至 `2026-06-29` 的 RAW 收益为 `+4.36%/-3.07%`、MDD 为 `-16.45%/-9.54%`，cap400 反而落后约 `-7.43pct`。两窗 Top20、8槽和 RL 正目标成员的日均 Jaccard 仅约 `0.29~0.36 / 0.22~0.24 / 0.14~0.15`，说明放宽容量引起大范围成员与动态路径变化，当前窗改善不具备跨窗稳定性。
   - 当前状态：`rejected_cross_window_direction_reversal`。保持正式 `trend=200`，不 adopt、不据此训练 RL、不原样重跑；只有新机制假设能够解释成员路径为何会稳定改善时才允许重新立题。
+- `research_trend_style_fit_off_prequential_20260824`
+  - 类型：`trend` selector/style-fit research-only 四折 prequential 对照；唯一变量为正式 style-fit blend `0.10 -> 0.00`，固定每折 point-in-time selector manifest、Top20、H10 open-to-open、同日复权因子、费用和候选池等权基准。
+  - 四折证据：candidate 相对 incumbent 的未来收益增量为 `-0.4879/-0.5615/-0.0739/+0.2143pct`，仅 `1/4` 折胜，均值 `-0.2273pct`，最新折虽微正但不足以抵消前三折；状态为 `failed/close_trend_style_fit_off_hypothesis`。该研究支持保留正式 `style-fit=0.10`，不支持关闭 style-fit、调中间权重或由 fair25d 联合 replay 结果反推 selector 变强。
+  - 独立 current-selector fullrank（`2026-07-17~2026-08-06`，其中 deployment OOS `2026-08-03~2026-08-06`）进一步显示 Top20 相对候选池超额为 `-0.9199pct`，deployment OOS 为 `-2.4795pct`，RankIC 均值分别为 `+0.0331` 与 `-0.0671`。该产物 `research_only=true`、`promotion_eligible=false`、`no_registry_write=true`；fair25d trend `+8.39%` 仍是 selector+RL 联合 policy RAW 结果，不构成 selector-only 证据。
+  - 当前状态：`rejected_selector_only_no_stable_gain`。不启动 trend selector challenger、不启动 RL、不修改 registry；除非有新的独立机制假设和不重叠考试窗口，否则不重复 style-fit off 或同类配方。
+- `research_trend_selector_model_identity_20260825`
+  - 类型：`trend` selector model identity research-only 对照；固定正式候选生成、v11.1 特征、style-fit `0.10`、同一 MarketEnv 绑定和同一 200 候选上限，只比较 `2026-07-27` 旧模型与 `2026-07-31` 当前模型。
+  - 已完成输入接线：在隔离目录生成 `2026-08-11` 至 `2026-08-21` 共 9 个交易日的两套 selector snapshot，双方每日 Top20 交集均值仅 `2.11/20`；未写正式 `stock_selection_history`、registry 或 latest/history/manifest。
+  - 成熟性边界：trend 正式主收益时域为 H10；截至数据截止日 `2026-08-25`，该窗口尚未完成 H10 成熟，既有 `candidate_opportunity_boundary_v3_0` 正确返回 `insufficient_mature_signal_days`，因此当前没有 selector 收益、回撤或 opportunity capture 结论。
+  - 前置线索：`trend_selector_20260727_vs_current_20260731_oos4_20260824` 的 2026-08-03 至 2026-08-06 四日 OOS 中旧模型方向性胜出，但样本短且尾部混合，只能保留为待验证机制线索。
+  - 当前状态：`pending_h10_maturity`。不得回滚当前 selector、不得 adopt、不得启动 RL；待 H10 成熟后在同一入口读取两臂 selector-only 后验、尾损和候选池超额，再决定关闭假设或设计下一步 challenger。
+- `research_trend_policy_raw_after_budget_path_consistency_20260825`
+  - 类型：`trend` 同 selector、同 RL artifact、同 25 日窗口的 policy RAW / after-budget / formal-current 路径一致性只读审计；不改变输入模型，只检查 after-budget 是否真的是静态预算反事实。
+  - 结果：policy RAW 费后收益/MDD 为 `-5.7974%/-15.1305%`，after-budget 为 `+2.8873%/-4.3921%`，formal-current 为 `+3.5359%/-3.1513%`。但 26 个计划日（含 preroll）中，RAW target 数值有 `21` 天变化，正目标股票集合有 `20` 天变化；两侧平均 seat-local target 分别为 `1.1009` 与 `0.6111`，账户 target 分别为 `0.2477` 与 `0.1375`。
+  - 结论：after-budget replay 会改变 current position、后续 observation 和 RL 路径，不是“固定 RAW 计划只套预算”的单变量反事实；`+8.6846pct` 的收益差不能归因给预算层或下游修复。若要回答预算层因果问题，必须使用冻结计划的 in-memory 同执行器对照，并逐日核对 target、current position、订单和账户状态只发生预期字段变化。
+  - 当前状态：`blocked_as_static_budget_counterfactual; keep_diagnostic_only`。不改 reward、PPO、持有期、正式预算或 registry；该结果只用于阻止错误归因并指导下一次最小反事实设计。
+- `research_stylefit_v3_mixed_current_oos_20260825`
+  - 类型：四席 style-fit research-only OOS 对照；固定同一 selector、同一 RL incumbent、同一账户/费用/执行语义，仅替换 style-fit shadow model 为 `style_fit_shadow_supervised_v3`，blend weight 保持 `0.10`。候选 manifest 的训练截止为 `2026-08-07`，评价窗口为 `2026-08-11` 至 `2026-08-24`，共 `10` 个评价日；正式 `production_current` 与 research challenger 均未写 registry/latest/history/manifest。
+  - policy RAW 结果（candidate - production current）：`stable +3.6717pct`（MDD `-2.085%` 对 `-5.240%`）、`trend +6.6589pct`（MDD `-8.263%` 对 `-13.147%`）、`opportunistic -2.9408pct`（MDD `-6.095%` 对 `-5.397%`）、`explorer +0.3057pct`（MDD `-3.893%` 对 `-3.462%`）。这说明候选可能改善 stable/trend，但对 opportunistic 有明确伤害，explorer 没有材料性改善。
+  - 逐日配对重抽样仅作描述性区间：四席收益差 95% 区间均跨 0（stable `[-0.78,+7.98]pct`、trend `[-5.16,+19.64]pct`、opportunistic `[-10.16,+3.52]pct`、explorer `[-4.65,+5.83]pct`）；样本只有 10 日，不能替代 block-bootstrap、selector-only 成熟后验或正式晋级证据。
+  - 反例与职责边界：这是 style-fit 与 policy RAW 的联合路径证据，不是 selector-only alpha 证明；不能把 trend 的改善归因给 RL，也不能用四席混合平均掩盖 opportunistic 的退化。当前没有足够成熟 H5/H10 独立窗口支持采用。
+  - 当前状态：`pending_oos_maturity`。不 adopt、不改正式 style-fit/selector registry、不启动 RL；待新增不重叠 OOS 且 H5/H10 成熟后，先做逐席 selector-only 与机会边界核验，再决定关闭、分 trader 继续，或另立单变量 challenger。
 - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`
 - 当前正式矩阵：`runtime_data/stock_selector_factor_matrix.json`
 - 当前正式版本读法：以 registry 的 `current` 和 metadata 为准，不以旧 manifest 文件存在状态为准。
@@ -158,6 +180,8 @@
 | `cg_explorer_volatility_cap_035_research_20260801` | `explorer` 候选池20日波动率上限 `0.055 -> 0.035` | `targeted_adopted_20260802` | 结构字段退役后的同源 Top8 与 formal 25d 复验仍胜出；只更新 explorer CandidateGeneration current，不改 selector/RL |
 | `cg_opportunistic_lowvol_momentum_research_20260726` | `opportunistic` 同时移除 `return_20d / volatility_20d` 候选权重 | `rejected_same_window_selector_quality` | 同窗 Top10 5d `+4.69% -> -3.07%`，10d/20d 和尾部也变差；不 adopt、不跑 fair25d/RL |
 | `research_trend_selector_capacity_200_vs_400_20260805` | `trend` selector 输出上限 `200 -> 400` | `rejected_cross_window_direction_reversal` | 当前窗改善 `+3.40pct`，上一独立窗恶化 `-7.43pct`；保持正式 `200`，不 adopt、不训练 RL、不原样重跑 |
+| `research_trend_style_fit_off_prequential_20260824` | `trend` style-fit blend `0.10 -> 0.00` | `rejected_selector_only_no_stable_gain` | 四折仅 `1/4` 胜、均值 `-0.2273pct`；current-selector deployment OOS Top20 超额 `-2.4795pct`；保留 `0.10`，不启动 challenger/RL |
+| `research_stylefit_v3_mixed_current_oos_20260825` | 四席 style-fit v3 替换、同窗 policy RAW OOS | `pending_oos_maturity` | 10 日仅 stable/trend 有方向性改善，opportunistic 退化，四席逐日配对区间均跨0；不 adopt、不启动 RL，等待不重叠成熟 OOS |
 | `research_opportunistic_selector_td42_vs_nodecay_20260804T2129` | `opportunistic` 42日时间衰减对关闭衰减 | `mixed_keep_formal_no_positive_claim` | 四折 Top20 H5 平均改善 `+1.71pct`，但仅2胜2负且最新折退化 `-3.09pct`；不据此改正式42日配置，也不得宣称时间衰减已形成稳定增益或据此启动 RL |
 | `research_opportunistic_selector_marketstate_vs_off_20260804T2200` | `opportunistic` `market_state_soft_v1` 对关闭市场状态权重 | `positive_keep_formal` | 同窗四折 Top20 H5 平均收益及候选池超额均改善 `+2.30pct`，3胜1负、最新折 `+1.05pct`；保留当前正式市场状态权重，不新增配方、不单独触发 RL |
 | `pair_20260423_selector_stable_compounding_quality_floor_v1_priority_repair` | `stable` 多周期复利收益地板标签 | `per_trader_label_version` | 历史正向；当前正式 stable 已由 S7 替换 |
@@ -194,6 +218,8 @@
   - `selector_opportunistic_front_row_drawdown_guard_v1`
   - `cg_opportunistic_lowvol_momentum_research_20260726`：不得以同时清零 `return_20d / volatility_20d` 权重的方式重复
   - `research_trend_selector_capacity_200_vs_400_20260805`：不得把 selector 输出上限从 `200` 放宽到 `400` 原样重跑或据此启动 RL；双窗方向相反且成员路径大幅变化
+  - `research_trend_style_fit_off_prequential_20260824`：不得重复关闭 trend style-fit 或把 fair25d 联合 replay 的收益当作 selector-only 证据；需新的机制假设和独立窗口才可重新立题
+  - `research_stylefit_selector_order_control_20260825`：同一候选集合仅改变前 8 个 RL slot 顺序的 `preserve_selector_candidate_order_v1` 在 opportunistic 11 日 horizon-10 对照中收益落后 `off`；不得把顺序保留 flag 接入正式链、训练或晋级。若重开，必须提出新的机制假设并使用非重叠 paired fair25d 窗口
   - `selector_stable_compounding_consistency_v1`
   - `selector_stable_drawdown_aware_compounding_quality_v2`
   - `selector_stable_short_mid_confirmation_floor_v1`

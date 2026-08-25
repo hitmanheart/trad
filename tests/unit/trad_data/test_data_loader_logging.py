@@ -57,6 +57,35 @@ def test_load_from_source_logs_parameterized_error() -> None:
     mock_error.assert_called_once_with("从数据源加载数据失败 %s: %s", "000001.SZ", error)
 
 
+def test_baostock_source_is_resolvable_from_unified_priority_config() -> None:
+    loader = DataLoader()
+    baostock_loader = Mock()
+    loader._data_sources_config = {"baostock": {"enabled": True}}
+
+    with patch(
+        "trad_data.sources.baostock.baostock_loader.BaostockLoader",
+        return_value=baostock_loader,
+    ) as loader_type:
+        resolved = loader._get_loader("baostock")
+
+    assert resolved is baostock_loader
+    loader_type.assert_called_once_with({"enabled": True})
+
+
+def test_akshare_source_is_resolvable_without_removed_config_module() -> None:
+    loader = DataLoader()
+    akshare_loader = Mock()
+
+    with patch(
+        "trad_data.sources.akshare.akshare_loader.AkshareLoader",
+        return_value=akshare_loader,
+    ) as loader_type:
+        resolved = loader._get_loader("akshare")
+
+    assert resolved is akshare_loader
+    loader_type.assert_called_once_with()
+
+
 def test_load_stock_daily_logs_parameterized_save_failure() -> None:
     loader = DataLoader()
     sample = pd.DataFrame({"close": [1.0]})

@@ -43,6 +43,8 @@ class BaostockLoader(BaseDataLoader):
     def _ensure_baostock_connection(self) -> bool:
         """确保Baostock连接正常"""
         if not hasattr(self, "bs_connected") or not self.bs_connected:
+            if getattr(self, "_skip_logout", False):
+                return False
             # 重新初始化连接
             try:
                 lg = bs.login()
@@ -360,6 +362,30 @@ class BaostockLoader(BaseDataLoader):
             return result if isinstance(result, pd.DataFrame) else pd.DataFrame()
         logger.warning("Unsupported data type: %s", data_type)
         return pd.DataFrame()
+
+    def load_stock_data(
+        self,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        frequency: str = "daily",
+        **kwargs: object,
+    ) -> pd.DataFrame:
+        """Expose the shared loader facade without leaking Tushare-only flags."""
+        forwarded = dict(kwargs)
+        forwarded.pop("with_indicators", None)
+        data_type = str(forwarded.pop("data_type", "") or "").strip().lower()
+        normalized_frequency = str(frequency or "daily").strip().lower()
+        if data_type == "minute" or "min" in normalized_frequency or normalized_frequency in {
+            "1m",
+            "5m",
+            "15m",
+            "30m",
+            "60m",
+        }:
+            logger.warning("Baostock minute data loading is not implemented yet")
+            return pd.DataFrame()
+        return self._load_from_source(symbol, start_date, end_date, **forwarded)
 
     def __del__(self) -> None:
         """析构函数，关闭Baostock连接"""

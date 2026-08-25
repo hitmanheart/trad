@@ -962,7 +962,26 @@ def _build_trader_signals_from_stock_selection_snapshot(
             "learned_fields_summary": _zero_learned_fields_summary(),
         }
 
-    eval_syms = _select_eval_candidates(scored_symbols, effective_scores, cap=int(cfg.max_candidate_eval_per_trader))
+    # Research-only selector controls may need to test the snapshot order itself.
+    # The formal path keeps the historical effective-score ordering unless this
+    # explicit flag is present in an isolated research plan input.
+    research_target_source = str(
+        research_experiment_flags.get("evaluation_target_source")
+        if isinstance(research_experiment_flags, Mapping)
+        else ""
+    ).strip().lower()
+    preserve_snapshot_order = bool(
+        isinstance(research_experiment_flags, Mapping)
+        and research_experiment_flags.get("preserve_selector_candidate_order_v1") is True
+        and research_target_source
+        in {"policy_raw_seat_local", "policy_raw_seat_local_after_budget"}
+    )
+    if preserve_snapshot_order:
+        eval_syms = list(dict.fromkeys(scored_symbols))[: int(max(0, cfg.max_candidate_eval_per_trader))]
+        effective_score_diag["candidate_order_mode"] = "snapshot_order_research_only_v1"
+    else:
+        eval_syms = _select_eval_candidates(scored_symbols, effective_scores, cap=int(cfg.max_candidate_eval_per_trader))
+        effective_score_diag["candidate_order_mode"] = "effective_score_desc_v1"
     eval_syms = list(dict.fromkeys(list(eval_syms) + list(held_eval_syms)))
     if not eval_syms:
         return {}, {"reason": "no_eval_candidates", "candidate_count": int(len(symbols)), "learned_fields_summary": _zero_learned_fields_summary()}
@@ -1012,4 +1031,8 @@ def _build_trader_signals_from_stock_selection_snapshot(
             dict(research_experiment_flags) if isinstance(research_experiment_flags, dict) else None
         ),
     )
+    if isinstance(rl_diag, dict):
+        rl_diag["selection_score_normalization"] = dict(effective_score_diag)
+        rl_diag["candidate_order_mode"] = str(effective_score_diag.get("candidate_order_mode") or "")
+        rl_diag["candidate_order_research_only"] = bool(preserve_snapshot_order)
     return rl_signals, rl_diag

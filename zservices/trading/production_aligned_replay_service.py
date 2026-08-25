@@ -18,7 +18,7 @@ import uuid
 from collections.abc import Mapping, MutableMapping, Sequence
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass, replace
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from share.contracts.model_version_contracts import (
@@ -78,6 +78,9 @@ SUPPORTED_REPLAY_MODES = {
 }
 SUPPORTED_WINDOW_SAMPLING = {"latest_only", "weekly"}
 DEFAULT_RUNTIME_CHANNEL = "official"
+_REGISTERED_RESEARCH_EXPERIMENT_FLAGS = frozenset(
+    {"preserve_selector_candidate_order_v1"}
+)
 FORMAL_TRADING_PLAN_ROOT = Path("reports/trader_plans")
 FORMAL_ACCOUNTING_ROOT = Path("runtime_data/accounting")
 DERIVED_REPORT_BEST_EFFORT_EXCEPTIONS = (
@@ -708,6 +711,44 @@ def _load_trading_days(*, start_date: str, end_date: str) -> list[str]:
             f"calendar_empty:{start_date}->{end_date}:{getattr(result, 'error_message', None) or 'unknown'}"
         )
     return days
+
+
+def _resolve_fair25d_replay_window(
+    *,
+    requested_days: Sequence[str],
+    alignment_mode: str,
+    window_sampling: str,
+    horizons: Sequence[int],
+) -> tuple[list[str], list[str]]:
+    """Return ``(replay_days, evaluation_days)`` for the fair25d contract.
+
+    Callers historically passed only the 25 evaluation days.  The rolling
+    account, however, needs the preceding plan day so its first evaluation-day
+    execution is a real ``T -> T+1`` transition.  A caller that already passes
+    the 26-day axis (the sidecar contract) is accepted unchanged.
+    """
+    normalized = [str(item).strip() for item in requested_days if str(item).strip()]
+    is_fair25d = (
+        str(alignment_mode).strip().lower() == "formal-current"
+        and str(window_sampling).strip().lower() == "latest_only"
+        and [int(item) for item in horizons] == [25]
+    )
+    if not is_fair25d or len(normalized) not in {25, 26}:
+        return list(normalized), list(normalized)
+    if normalized != sorted(set(normalized)):
+        raise ValueError("fair25d_replay_trading_days_not_strictly_increasing")
+    if len(normalized) == 26:
+        return list(normalized), list(normalized[1:])
+
+    first_day = date.fromisoformat(normalized[0])
+    lookback_days = _load_trading_days(
+        start_date=(first_day - timedelta(days=40)).isoformat(),
+        end_date=normalized[0],
+    )
+    prior_days = [day for day in lookback_days if str(day) < normalized[0]]
+    if not prior_days:
+        raise RuntimeError("fair25d_preroll_trading_day_missing")
+    return [str(max(prior_days)), *normalized], list(normalized)
 
 
 def _pick_weekly_window_ends(days: list[str]) -> list[str]:
@@ -1548,6 +1589,8 @@ def build_request_fingerprint(
     compact_request = {
         "start_date": str(request_payload.get("start_date") or ""),
         "end_date": str(request_payload.get("end_date") or ""),
+        "evaluation_trading_days": _list_or_empty(request_payload.get("evaluation_trading_days")),
+        "replay_trading_days": _list_or_empty(request_payload.get("replay_trading_days")),
         "trader_types": _list_or_empty(request_payload.get("trader_types")),
         "horizons": _list_or_empty(request_payload.get("horizons")),
         "replay_mode": str(request_payload.get("replay_mode") or ""),
@@ -2433,8 +2476,18 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             raise ValueError("official_runtime_channel_cannot_write_research_trajectory")
         if research_experiment_flags and runtime_channel == DEFAULT_RUNTIME_CHANNEL:
             raise ValueError("official_runtime_channel_cannot_use_research_experiment_flags")
-        if research_experiment_flags:
-            raise ValueError("research_experiment_flags_not_supported")
+        unknown_research_flags = sorted(
+            set(research_experiment_flags) - set(_REGISTERED_RESEARCH_EXPERIMENT_FLAGS)
+        )
+        if unknown_research_flags:
+            raise ValueError(
+                "research_experiment_flags_not_supported:"
+                + ",".join(str(key) for key in unknown_research_flags)
+            )
+        if research_experiment_flags and not _is_policy_raw_evaluation_target_source(
+            evaluation_target_source
+        ):
+            raise ValueError("selector_candidate_order_control_requires_policy_raw_target_source")
         trading_policy_override, trading_policy_override_diag = _load_research_trading_policy_override(
             override_path=request.trading_policy_override_path,
             runtime_channel=runtime_channel,
@@ -2656,11 +2709,38 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             else _build_current_incumbents_snapshot(trader_types=trader_types)
         )
 
-    trading_days = _load_trading_days(start_date=str(request.start_date), end_date=str(request.end_date))
+    requested_trading_days = _load_trading_days(
+        start_date=str(request.start_date),
+        end_date=str(request.end_date),
+    )
+    trading_days, evaluation_trading_days = _resolve_fair25d_replay_window(
+        requested_days=requested_trading_days,
+        alignment_mode=alignment_mode,
+        window_sampling=window_sampling,
+        horizons=horizons,
+    )
+    fair25d_replay_axis = len(trading_days) == 26 and len(evaluation_trading_days) == 25
+    if fair25d_replay_axis:
+        request_payload["start_date"] = str(trading_days[0])
+        request_payload["evaluation_trading_days"] = list(evaluation_trading_days)
+        request_payload["replay_trading_days"] = list(trading_days)
+        request_payload["replay_preroll_date"] = str(trading_days[0])
+        request_payload["evaluation_window_start"] = str(evaluation_trading_days[0])
+        request_payload["evaluation_window_end"] = str(evaluation_trading_days[-1])
     results_payload["trading_days"] = {
         "count": int(len(trading_days)),
         "first": trading_days[0],
         "last": trading_days[-1],
+        **(
+            {
+                "evaluation_count": int(len(evaluation_trading_days)),
+                "evaluation_first": evaluation_trading_days[0],
+                "evaluation_last": evaluation_trading_days[-1],
+                "replay_preroll_date": str(trading_days[0]),
+            }
+            if fair25d_replay_axis
+            else {}
+        ),
         "sample": list(trading_days[:10]),
         "facts_only": True,
     }
@@ -2698,9 +2778,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
 
     request_fingerprint = build_request_fingerprint(
         request_payload={
-            **asdict(request),
-            "trader_types": list(trader_types),
-            "horizons": list(horizons),
+            **dict(request_payload),
             "trading_policy_override_digest": trading_policy_override_digest,
             "current_incumbents_snapshot_override_digest": current_incumbents_snapshot_override_digest,
             "trader_rl_serving_registry_override_digest": trader_rl_serving_registry_override_digest,

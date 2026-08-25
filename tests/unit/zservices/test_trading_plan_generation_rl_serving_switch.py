@@ -86,6 +86,65 @@ def test_trader_rl_serving_formal_path_bypasses_legacy_rule_prediction(monkeypat
     assert str(((diag.get("rl_serving_summary") or {}).get("status")) or "") == "ready"
 
 
+def test_research_candidate_order_control_reaches_rl_before_score_sort(monkeypatch) -> None:
+    import zservices.trading.trading_plan_generation_service as svc
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+    snapshot_mod = importlib.import_module(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_signals_snapshot"
+    )
+
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        svc,
+        "extract_candidate_symbols_from_stock_selection_snapshot",
+        lambda *args, **kwargs: ["Z.SZ", "A.SZ", "M.SZ"],
+    )
+    monkeypatch.setattr(
+        svc,
+        "extract_scores_from_stock_selection_snapshot",
+        lambda *args, **kwargs: {"Z.SZ": 0.1, "A.SZ": 0.9, "M.SZ": 0.5},
+    )
+
+    def _must_not_score_sort(*args, **kwargs):
+        raise AssertionError("research candidate-order control must bypass score sorting")
+
+    monkeypatch.setattr(svc, "select_eval_candidates", _must_not_score_sort)
+    monkeypatch.setattr(svc, "try_load_local_ohlcv", lambda **kwargs: build_df())
+
+    rl_mod = importlib.import_module(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
+    )
+
+    def _capture_rl(**kwargs):
+        captured["ranked_symbols"] = list(kwargs["ranked_symbols"])
+        return {}, {"reason": "ok", "rl_serving_summary": {"status": "ready"}}
+
+    monkeypatch.setattr(rl_mod, "try_build_trader_signals_from_rl_serving", _capture_rl)
+    cfg = TradingPlanGenerationConfig(max_candidate_eval_per_trader=2)
+    _signals, diag = snapshot_mod._build_trader_signals_from_stock_selection_snapshot(
+        snapshot={},
+        trader_type="opportunistic",
+        as_of_date="2026-04-03",
+        cfg=cfg,
+        data_manager=object(),
+        history_cache={},
+        plan_inputs={
+            "default": {
+                "portfolio_context": {},
+                "research_experiment_flags": {
+                    "evaluation_target_source": "policy_raw_seat_local",
+                    "preserve_selector_candidate_order_v1": True,
+                },
+            }
+        },
+        account_config=None,
+    )
+
+    assert captured["ranked_symbols"] == ["Z.SZ", "A.SZ"]
+    assert diag["candidate_order_mode"] == "snapshot_order_research_only_v1"
+    assert diag["candidate_order_research_only"] is True
+
+
 def test_trader_rl_serving_incumbent_failure_blocks_rule_fallback(monkeypatch) -> None:
     import zservices.trading.trading_plan_generation_service as svc
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig

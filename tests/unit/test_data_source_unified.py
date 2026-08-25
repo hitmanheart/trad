@@ -308,6 +308,34 @@ class TestDataSourceUnified:
         result = baostock_loader.load_stock_daily("000001", "20240101", "20240131")
         assert result is None
 
+    def test_baostock_shared_facade_ignores_tushare_indicator_flag(self):
+        loader = BaostockLoader()
+        loader._load_from_source = Mock(return_value=pd.DataFrame({"close": [10.0]}))
+
+        result = loader.load_stock_data(
+            "000001.SZ",
+            "20240101",
+            "20240131",
+            with_indicators=False,
+        )
+
+        assert not result.empty
+        loader._load_from_source.assert_called_once_with("000001.SZ", "20240101", "20240131")
+
+    def test_baostock_shared_facade_fails_closed_for_unimplemented_minute_data(self):
+        loader = BaostockLoader()
+        loader._load_from_source = Mock()
+
+        result = loader.load_stock_data(
+            "000001.SZ",
+            "20240101",
+            "20240131",
+            frequency="5min",
+        )
+
+        assert result.empty
+        loader._load_from_source.assert_not_called()
+
     def test_return_format_consistency(self, mock_tushare_loader, mock_baostock_loader):
         """Test return format consistency"""
         tushare_loader, tushare_api = mock_tushare_loader

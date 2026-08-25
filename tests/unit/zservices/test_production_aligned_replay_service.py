@@ -69,6 +69,61 @@ def test_replay_config_requires_an_isolated_plan_root() -> None:
         svc._build_replay_plan_generation_config()
 
 
+def test_fair25d_replay_window_adds_one_preroll_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    evaluation_days = [f"2026-07-{day:02d}" for day in range(1, 26)]
+    monkeypatch.setattr(
+        svc,
+        "_load_trading_days",
+        lambda **_kwargs: ["2026-06-30", *evaluation_days],
+    )
+
+    replay_days, resolved_evaluation_days = svc._resolve_fair25d_replay_window(
+        requested_days=evaluation_days,
+        alignment_mode="formal-current",
+        window_sampling="latest_only",
+        horizons=[25],
+    )
+
+    assert replay_days == ["2026-06-30", *evaluation_days]
+    assert resolved_evaluation_days == evaluation_days
+
+
+def test_fair25d_replay_window_accepts_explicit_26_day_axis() -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    replay_days = ["2026-06-30"] + [f"2026-07-{day:02d}" for day in range(1, 26)]
+    resolved_replay_days, evaluation_days = svc._resolve_fair25d_replay_window(
+        requested_days=replay_days,
+        alignment_mode="formal-current",
+        window_sampling="latest_only",
+        horizons=[25],
+    )
+
+    assert resolved_replay_days == replay_days
+    assert evaluation_days == replay_days[1:]
+
+
+def test_fair25d_replay_window_fails_closed_without_preroll(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    evaluation_days = [f"2026-07-{day:02d}" for day in range(1, 26)]
+    monkeypatch.setattr(svc, "_load_trading_days", lambda **_kwargs: evaluation_days)
+
+    with pytest.raises(RuntimeError, match="fair25d_preroll_trading_day_missing"):
+        svc._resolve_fair25d_replay_window(
+            requested_days=evaluation_days,
+            alignment_mode="formal-current",
+            window_sampling="latest_only",
+            horizons=[25],
+        )
+
+
 def test_resume_reconstructs_complete_rolling_execution_timeline(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -915,6 +970,45 @@ def test_research_replay_rejects_unregistered_experiment_flags() -> None:
     assert report["status"] == "error"
     assert report["reason"] == "invalid_research_override_request"
     assert "research_experiment_flags_not_supported" in str(report["error"])
+
+
+def test_research_replay_accepts_registered_selector_order_control_only_for_policy_raw() -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    report = svc.run_production_aligned_replay(
+        svc.ProductionAlignedReplayRequest(
+            start_date="2026-07-01",
+            end_date="2026-07-31",
+            trader_types=["opportunistic"],
+            runtime_channel="research_selector_order",
+            alignment_mode="formal-current",
+            evaluation_seat_allocation_mode="equal_seat",
+            evaluation_target_source="policy_raw_seat_local",
+            research_experiment_flags={"preserve_selector_candidate_order_v1": True},
+            write_reports=False,
+        )
+    )
+
+    assert report["reason"] != "invalid_research_override_request"
+
+
+def test_selector_order_control_rejects_formal_target_source() -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    report = svc.run_production_aligned_replay(
+        svc.ProductionAlignedReplayRequest(
+            start_date="2026-07-01",
+            end_date="2026-07-31",
+            runtime_channel="research_selector_order_formal_target",
+            evaluation_target_source="formal_current",
+            research_experiment_flags={"preserve_selector_candidate_order_v1": True},
+            write_reports=False,
+        )
+    )
+
+    assert report["status"] == "error"
+    assert report["reason"] == "invalid_research_override_request"
+    assert "selector_candidate_order_control_requires_policy_raw_target_source" in str(report["error"])
 
 
 def test_frozen_account_digest_includes_account_snapshot_facts(tmp_path: Path) -> None:

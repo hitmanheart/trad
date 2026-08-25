@@ -306,11 +306,15 @@ class DataLoader(BaseDataLoader):
                 tushare_config = TushareConfig.from_unified_config(data_sources_config)
                 return cast(_DataSourceLoaderLike, TushareLoader(tushare_config))
             if source == "akshare":
-                from trad_data.sources.akshare.akshare_config import AkshareConfig
                 from trad_data.sources.akshare.akshare_loader import AkshareLoader
 
-                _ = AkshareConfig()
                 return cast(_DataSourceLoaderLike, AkshareLoader())
+            if source == "baostock":
+                from trad_data.sources.baostock.baostock_loader import BaostockLoader
+
+                data_sources_config = self._get_data_sources_config()
+                baostock_config = _as_object_dict(data_sources_config.get("baostock"))
+                return cast(_DataSourceLoaderLike, BaostockLoader(baostock_config))
             if source == "local":
                 from trad_data.sources.local.local_loader import LocalLoader
 
