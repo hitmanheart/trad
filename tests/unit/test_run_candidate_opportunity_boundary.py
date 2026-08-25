@@ -10,7 +10,29 @@ from argparse import Namespace
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.run_candidate_opportunity_boundary import run
+import pytest
+
+from tools.run_candidate_opportunity_boundary import _parse_args, run
+
+
+def test_parse_args_requires_explicit_data_cutoff_date(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit):
+        _parse_args(
+            [
+                "--plan-root",
+                "frozen/plans",
+                "--output-root",
+                str(tmp_path / "research"),
+                "--signal-window-start",
+                "2026-06-12",
+                "--signal-window-end",
+                "2026-06-18",
+                "--holding-days",
+                "20",
+                "--candidate-snapshot-root",
+                "frozen/selectors",
+            ]
+        )
 
 
 def test_run_bootstraps_at_cli_boundary_and_routes_isolated_output(tmp_path: Path) -> None:
@@ -22,6 +44,7 @@ def test_run_bootstraps_at_cli_boundary_and_routes_isolated_output(tmp_path: Pat
         trader_types="trend,explorer",
         signal_window_start="2026-06-12",
         signal_window_end="2026-06-18",
+        data_cutoff_date="2026-07-16",
         holding_days=20,
         initial_capital=50000.0,
         min_signal_days=5,
@@ -52,6 +75,7 @@ def test_run_bootstraps_at_cli_boundary_and_routes_isolated_output(tmp_path: Pat
     assert [str(item["trader_type"]) for item in observed] == ["trend", "explorer"]
     assert all(item["candidate_snapshot_root"] == Path("frozen/selectors") for item in observed)
     assert all(item["output_root"] == tmp_path / "research" for item in observed)
+    assert all(item["data_cutoff_date"] == "2026-07-16" for item in observed)
 
 
 def test_run_does_not_advertise_a_summary_path_when_evidence_is_insufficient(tmp_path: Path) -> None:
@@ -63,6 +87,7 @@ def test_run_does_not_advertise_a_summary_path_when_evidence_is_insufficient(tmp
         trader_types="trend",
         signal_window_start="2026-06-12",
         signal_window_end="2026-06-18",
+        data_cutoff_date="2026-07-16",
         holding_days=20,
         initial_capital=50000.0,
         min_signal_days=20,

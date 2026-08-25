@@ -212,6 +212,7 @@ def test_generate_paper_trading_last_report_forwards_initial_account_snapshot(
     inputs = _require_mapping(out["inputs"])
     assert inputs["initial_account_snapshot_loaded"] is True
     assert inputs["initial_account_snapshot_position_symbols"] == ["AAA"]
+    assert float(inputs["initial_capital"]) == 70000.0
 
 
 def test_generate_paper_trading_last_report_does_not_forward_empty_initial_account_snapshot(

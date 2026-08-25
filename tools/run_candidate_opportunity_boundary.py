@@ -48,6 +48,11 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--trader-types", default="stable,trend,opportunistic,explorer")
     parser.add_argument("--signal-window-start", required=True, help="Inclusive signal day, YYYY-MM-DD")
     parser.add_argument("--signal-window-end", required=True, help="Inclusive signal day, YYYY-MM-DD")
+    parser.add_argument(
+        "--data-cutoff-date",
+        required=True,
+        help="Inclusive market-data cutoff, YYYY-MM-DD; later local files are ignored",
+    )
     parser.add_argument("--holding-days", type=int, required=True)
     parser.add_argument(
         "--initial-capital",
@@ -91,6 +96,7 @@ def run(args: argparse.Namespace) -> list[_RunSummary]:
             trader_type=trader,
             signal_window_start=str(args.signal_window_start),
             signal_window_end=str(args.signal_window_end),
+            data_cutoff_date=str(args.data_cutoff_date),
             holding_days=int(args.holding_days),
             initial_capital=float(args.initial_capital),
             min_signal_days=int(args.min_signal_days),

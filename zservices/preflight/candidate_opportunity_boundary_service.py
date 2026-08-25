@@ -34,6 +34,7 @@ class OpportunityBoundaryConfig(TypedDict):
     trader_type: str
     signal_window_start: str
     signal_window_end: str
+    data_cutoff_date: str
     holding_days: int
     initial_capital: float
     min_signal_days: int
@@ -532,6 +533,7 @@ def generate_candidate_opportunity_boundary_report(
     trader_type: str,
     signal_window_start: str,
     signal_window_end: str,
+    data_cutoff_date: str,
     holding_days: int,
     initial_capital: float = _CURRENT_FAIR25D_OPPORTUNITY_SEAT_INITIAL_CAPITAL,
     min_signal_days: int = 20,
@@ -546,8 +548,15 @@ def generate_candidate_opportunity_boundary_report(
     trader = str(trader_type).strip().lower()
     start = str(signal_window_start).strip()
     end = str(signal_window_end).strip()
+    cutoff = str(data_cutoff_date).strip()
     if not trader or not start or not end or start > end:
         raise ValueError("invalid_opportunity_boundary_window")
+    try:
+        normalized_cutoff = datetime.strptime(cutoff, "%Y-%m-%d").date().isoformat()
+    except ValueError as exc:
+        raise ValueError("invalid_opportunity_boundary_data_cutoff_date") from exc
+    if cutoff != normalized_cutoff or cutoff < end:
+        raise ValueError("invalid_opportunity_boundary_data_cutoff_date")
     if int(holding_days) <= 0:
         raise ValueError("holding_days_must_be_positive")
 
@@ -555,7 +564,8 @@ def generate_candidate_opportunity_boundary_report(
     adj_factor_dir = Path(unified_root) / "raw" / "stock" / "adj_factor" / "daily"
     candidate_dir = Path(runtime_root) / "candidate_history"
     frozen_snapshot_root = Path(candidate_snapshot_root) if candidate_snapshot_root is not None else None
-    trading_days = _trading_days(raw_daily_dir)
+    cutoff_yyyymmdd = cutoff.replace("-", "")
+    trading_days = [day for day in _trading_days(raw_daily_dir) if day <= cutoff_yyyymmdd]
     day_to_index = {day: index for index, day in enumerate(trading_days)}
     signal_days = [day for day in trading_days if start <= f"{day[:4]}-{day[4:6]}-{day[6:]}" <= end]
     if not signal_days:
@@ -677,6 +687,7 @@ def generate_candidate_opportunity_boundary_report(
             trader_type=trader,
             signal_window_start=start,
             signal_window_end=end,
+            data_cutoff_date=cutoff,
             holding_days=int(holding_days),
             initial_capital=float(initial_capital),
             min_signal_days=int(min_signal_days),
@@ -1004,6 +1015,7 @@ def generate_current_fair25d_opportunity_boundary_bundle(
             trader_type=trader,
             signal_window_start=signal_window_start,
             signal_window_end=signal_window_end,
+            data_cutoff_date=execution_window_end,
             holding_days=int(holding_days),
             initial_capital=_CURRENT_FAIR25D_OPPORTUNITY_SEAT_INITIAL_CAPITAL,
             min_signal_days=required_mature_signal_days,

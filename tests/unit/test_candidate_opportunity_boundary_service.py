@@ -114,6 +114,7 @@ def test_opportunity_boundary_fails_closed_when_symbol_adjustment_is_missing(
         trader_type="trend",
         signal_window_start="2026-01-02",
         signal_window_end="2026-01-02",
+        data_cutoff_date="2026-01-06",
         holding_days=1,
         min_signal_days=1,
         candidate_snapshot_root=snapshot_root,
@@ -125,6 +126,85 @@ def test_opportunity_boundary_fails_closed_when_symbol_adjustment_is_missing(
     assert coverage["missing_adjustment_days"] == ["2026-01-02"]
     assert coverage["missing_adjustment_symbols_by_day"] == {"2026-01-02": ["S2"]}
     assert not (tmp_path / "research").exists()
+
+
+def test_opportunity_boundary_ignores_market_days_after_explicit_data_cutoff(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw_daily_dir = tmp_path / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    for day in ("20260102", "20260105", "20260106"):
+        _write_market_day(raw_daily_dir, day, "symbol,open\nS1,10\n")
+    future_daily_path = raw_daily_dir / "20260107_stock_daily.csv"
+    future_daily_path.write_text("symbol,open\nS1,11\n", encoding="utf-8")
+
+    snapshot_root = tmp_path / "frozen_selector_snapshots"
+    plan_root = tmp_path / "plans"
+    for day in ("2026-01-02", "2026-01-05"):
+        _write_json(
+            snapshot_root / f"{day}_stock_selection_by_trader.json",
+            {"stock_selection_by_trader": {"trend": {"selected_symbols": ["S1"]}}},
+        )
+        _write_json(
+            plan_root / day / "trading_plan_trend.json",
+            {
+                "plan_metadata": {
+                    "cost_model": {"commission": 0.00012, "slippage": 0.0002}
+                },
+                "signals": [{"symbol": "S1", "target_position": 0.1}],
+            },
+        )
+
+    monkeypatch.setattr(
+        boundary_service,
+        "generate_trading_plan_offline_evaluation_report",
+        lambda **_kwargs: {
+            "results": {
+                "trend__2": {
+                    "candidate": {
+                        "metrics": {"total_return": 0.01, "trade_count": 1},
+                        "execution_diagnostics": {
+                            "success": True,
+                            "cash_utilization": {"avg_invested_ratio": 0.1},
+                        },
+                    }
+                }
+            }
+        },
+    )
+
+    report = generate_candidate_opportunity_boundary_report(
+        plan_root=plan_root,
+        runtime_root=tmp_path / "runtime_data",
+        unified_root=tmp_path / "unified",
+        output_root=tmp_path / "research",
+        trader_type="trend",
+        signal_window_start="2026-01-02",
+        signal_window_end="2026-01-05",
+        data_cutoff_date="2026-01-06",
+        holding_days=1,
+        min_signal_days=1,
+        candidate_snapshot_root=snapshot_root,
+    )
+
+    assert report["status"] == "ready"
+    config = report["config"]
+    assert isinstance(config, dict)
+    assert config["data_cutoff_date"] == "2026-01-06"
+    coverage = report["coverage"]
+    assert isinstance(coverage, dict)
+    assert coverage["signal_days_eligible"] == 1
+    assert coverage["not_mature_days"] == ["2026-01-05"]
+    assert coverage["missing_adjustment_days"] == []
+    persisted = json.loads(
+        (
+            tmp_path
+            / "research"
+            / "trend_20260102_20260105_h1"
+            / "summary.json"
+        ).read_text(encoding="utf-8")
+    )
+    assert persisted["config"]["data_cutoff_date"] == "2026-01-06"
 
 
 def test_round_trip_cost_rate_reads_formal_plan_metadata() -> None:
@@ -361,6 +441,7 @@ def test_opportunity_boundary_reports_not_mature_without_writing_research_plans(
         trader_type="trend",
         signal_window_start="2026-01-02",
         signal_window_end="2026-01-02",
+        data_cutoff_date="2026-01-06",
         holding_days=5,
         min_signal_days=1,
     )
@@ -402,6 +483,7 @@ def test_opportunity_boundary_accepts_frozen_selector_snapshot_without_legacy_hi
         trader_type="trend",
         signal_window_start="2026-01-02",
         signal_window_end="2026-01-02",
+        data_cutoff_date="2026-01-06",
         holding_days=5,
         min_signal_days=1,
         candidate_snapshot_root=snapshot_root,
@@ -464,6 +546,7 @@ def test_opportunity_boundary_separates_selector_pool_from_frozen_rl_slots(tmp_p
         trader_type="trend",
         signal_window_start="2026-01-02",
         signal_window_end="2026-01-02",
+        data_cutoff_date="2026-01-06",
         holding_days=1,
         min_signal_days=1,
         candidate_snapshot_root=snapshot_root,
@@ -533,6 +616,7 @@ def test_opportunity_boundary_does_not_emit_pseudo_formal_dynamic_clone(tmp_path
         trader_type="trend",
         signal_window_start="2026-01-02",
         signal_window_end="2026-01-02",
+        data_cutoff_date="2026-01-06",
         holding_days=1,
         min_signal_days=1,
     )
@@ -604,6 +688,7 @@ def test_opportunity_boundary_keeps_low_deployment_capture_as_weak_evidence(tmp_
         trader_type="stable",
         signal_window_start="2026-01-02",
         signal_window_end="2026-01-02",
+        data_cutoff_date="2026-01-06",
         holding_days=1,
         min_signal_days=1,
     )
@@ -663,6 +748,7 @@ def test_opportunity_boundary_still_rejects_capture_without_fixed_hold_trades(tm
         trader_type="stable",
         signal_window_start="2026-01-02",
         signal_window_end="2026-01-02",
+        data_cutoff_date="2026-01-06",
         holding_days=1,
         min_signal_days=1,
     )
@@ -734,6 +820,7 @@ def test_current_fair25d_bundle_is_colocated_and_uses_all_four_traders(tmp_path:
     minimum_signal_days: list[int] = []
     holding_days_by_call: list[int] = []
     signal_windows: list[tuple[str, str]] = []
+    data_cutoffs: list[str] = []
 
     def fake_boundary(**kwargs: object) -> dict[str, object]:
         trader = str(kwargs["trader_type"])
@@ -743,6 +830,7 @@ def test_current_fair25d_bundle_is_colocated_and_uses_all_four_traders(tmp_path:
         signal_windows.append(
             (str(kwargs["signal_window_start"]), str(kwargs["signal_window_end"]))
         )
+        data_cutoffs.append(str(kwargs["data_cutoff_date"]))
         return {
             "status": "ready",
             "coverage": {"signal_days_eligible": 19, "signal_days_total": 25},
@@ -783,6 +871,7 @@ def test_current_fair25d_bundle_is_colocated_and_uses_all_four_traders(tmp_path:
     assert holding_days_by_call == [12, 10, 5, 5]
     assert minimum_signal_days == [13, 15, 20, 20]
     assert signal_windows == [(available_days[0], available_days[-2])] * 4
+    assert data_cutoffs == [available_days[-1]] * 4
     expected_path = current_fair25d_opportunity_boundary_bundle_path(report_path)
     assert bundle["artifact_path"] == expected_path.as_posix()
     persisted = json.loads(expected_path.read_text(encoding="utf-8"))

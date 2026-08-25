@@ -940,6 +940,18 @@ def generate_paper_trading_last_report(
             )
         initial_snapshot_payload = None
 
+    # The backtest engine seeds the venue from the accepted snapshot, so the
+    # report input must use the same portfolio-value denominator. Keeping the
+    # global backtest default here would mislabel snapshot-seeded diagnostics.
+    if isinstance(initial_snapshot_payload, dict):
+        snapshot_total = _safe_float_for_snapshot_seed(
+            initial_snapshot_payload.get("current_portfolio_value")
+        )
+        snapshot_cash = _safe_float_for_snapshot_seed(initial_snapshot_payload.get("cash"))
+        snapshot_initial_capital = snapshot_total if snapshot_total > 0.0 else snapshot_cash
+        if snapshot_initial_capital > 0.0:
+            inputs["initial_capital"] = float(snapshot_initial_capital)
+
     # Build signals_by_date and universe from recorded plan files.
     #
     # Important monitoring semantics:
