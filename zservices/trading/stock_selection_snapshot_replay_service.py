@@ -23,7 +23,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, SupportsFloat, SupportsIndex, cast
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK
+from share.utils.runtime_parse_utils import _TRADER_CANONICAL
 from zinfra.logging import get_logger
+from zservices.trading.selector_score_return_blend_service import (
+    SCORE_RETURN_BLEND_VERSION,
+    apply_score_return_blend_to_by_trader,
+)
 from zservices.trading.trading_plan_generation_shared import (
     resolve_workflow_visible_formal_team_plan_path,
 )
@@ -249,6 +254,36 @@ class _SelectionRunnerContext:
     selector_version_id: str
     candidate_generation_config_override: JsonDict | None
     lgbm_ranker_runtime_adapters: object | None
+
+
+def _selector_lineage_from_context(runner_ctx: _SelectionRunnerContext) -> JsonDict:
+    """Expose the selector identity already loaded by the formal registry."""
+    config = dict(getattr(runner_ctx, "selector_config", {}) or {})
+    registry_metadata: JsonDict = {}
+    current_registry = _load_json(Path("runtime_data") / "stock_selector_registry__global.json")
+    if isinstance(current_registry, dict):
+        registry_metadata = _dict_or_empty(
+            _dict_or_empty(current_registry.get("current")).get("metadata")
+        )
+
+    def _first_value(key: str) -> object:
+        value = config.get(key)
+        return value if value not in (None, "", {}, []) else registry_metadata.get(key)
+
+    feature_set_by_trader = _dict_or_empty(_first_value("feature_set_version_by_trader"))
+    price_semantics_by_trader = _dict_or_empty(
+        _first_value("price_adjustment_semantics_by_trader")
+    )
+    price_identity_by_trader = _dict_or_empty(_first_value("price_input_identity_by_trader"))
+    feature_scope_by_trader = _dict_or_empty(_first_value("feature_scope_by_trader"))
+    return {
+        "feature_set_version": str(_first_value("feature_set_version") or ""),
+        "feature_set_version_by_trader": dict(feature_set_by_trader),
+        "price_adjustment_semantics_by_trader": dict(price_semantics_by_trader),
+        "price_input_identity_by_trader": dict(price_identity_by_trader),
+        "feature_scope_by_trader": dict(feature_scope_by_trader),
+        "stock_selector_manifest_path": str(_first_value("manifest_path") or ""),
+    }
 
 
 def _symbols_from_stock_pool(stock_pool: object | None) -> list[str]:
@@ -543,6 +578,83 @@ def _try_get_local_stock_daily_max_date_yyyymmdd() -> str | None:
         return None
 
 
+def _apply_execution_history_gate_to_ranked_symbols(
+    *,
+    ranked_symbols: list[str],
+    ranked_scores: list[float],
+    top_k: int,
+    as_of_date: str,
+    calendar_lookback_days: int,
+) -> tuple[list[str], list[float], JsonDict]:
+    """Mirror the formal scheduler's bounded facts-only history gate."""
+    from zservices.preflight.local_data_coverage_service import (
+        classify_symbols_by_local_stock_daily_history_window,
+    )
+
+    fill_target = int(top_k)
+    fill_multiplier = 3
+    fill_max_scan = 1200
+    fill_scanned = min(len(ranked_symbols), max(fill_target, fill_target * fill_multiplier))
+    fill_iterations = 0
+    selected: list[str] = []
+    scores: list[float] = []
+    selected_diag: JsonDict = {}
+    excluded_selected: set[str] = set()
+
+    while True:
+        fill_iterations += 1
+        candidate_symbols = [str(s) for s in ranked_symbols[:fill_scanned] if str(s)]
+        candidate_scores = ranked_scores[: len(candidate_symbols)] if ranked_scores else []
+        selected_diag = _dict_or_empty(
+            classify_symbols_by_local_stock_daily_history_window(
+                symbols=candidate_symbols,
+                window_end=str(as_of_date),
+                calendar_lookback_days=int(calendar_lookback_days),
+            )
+        )
+        excluded_selected = {
+            str(x)
+            for x in list(selected_diag.get("excluded_symbols") or [])
+            if str(x)
+        }
+        kept_symbols: list[str] = []
+        kept_scores: list[float] = []
+        for i, symbol in enumerate(candidate_symbols):
+            if symbol in excluded_selected:
+                continue
+            kept_symbols.append(symbol)
+            if i < len(candidate_scores):
+                kept_scores.append(float(candidate_scores[i]))
+        if fill_target <= 0:
+            break
+        if len(kept_symbols) >= fill_target:
+            selected = kept_symbols[:fill_target]
+            scores = kept_scores[:fill_target]
+            break
+        cap = min(len(ranked_symbols), fill_max_scan)
+        if fill_scanned >= cap:
+            selected = kept_symbols
+            scores = kept_scores
+            break
+        fill_scanned = min(cap, max(fill_scanned * 2, fill_target))
+
+    gate_diag: JsonDict = {
+        "enabled": True,
+        "calendar_lookback_days": int(calendar_lookback_days),
+        "fill_target_top_k": int(fill_target),
+        "fill_multiplier": int(fill_multiplier),
+        "fill_scanned": int(fill_scanned),
+        "fill_max_scan": int(fill_max_scan),
+        "fill_iterations": int(fill_iterations),
+        "fill_status": "full" if fill_target > 0 and len(selected) >= fill_target else "shortfall",
+        "selected": selected_diag,
+        "selected_excluded_short_history": int(
+            sum(1 for symbol in ranked_symbols[:fill_target] if str(symbol) in excluded_selected)
+        ),
+    }
+    return selected, scores, gate_diag
+
+
 def _run_sl_selection(
     *,
     as_of_date: str,
@@ -716,6 +828,32 @@ def _run_sl_selection(
 
     candidate_universe_tradable = [str(x) for x in list(candidate_universe or []) if str(x).strip()]
 
+    execution_history_gate_enabled = True
+    execution_history_gate_days = 180
+    execution_history_gate_diag_universe: JsonDict = {}
+    excluded_short_history_universe = 0
+    if execution_history_gate_enabled and candidate_universe and len(candidate_universe) <= 1200:
+        from zservices.preflight.local_data_coverage_service import (
+            classify_symbols_by_local_stock_daily_history_window,
+        )
+
+        execution_history_gate_diag_universe = _dict_or_empty(
+            classify_symbols_by_local_stock_daily_history_window(
+                symbols=[str(s) for s in candidate_universe if str(s)],
+                window_end=str(as_of_date),
+                calendar_lookback_days=execution_history_gate_days,
+            )
+        )
+        excluded = {
+            str(x)
+            for x in list(execution_history_gate_diag_universe.get("excluded_symbols") or [])
+            if str(x)
+        }
+        if excluded:
+            before = len(candidate_universe)
+            candidate_universe = [s for s in candidate_universe if str(s) not in excluded]
+            excluded_short_history_universe = before - len(candidate_universe)
+
     selector = ctx.selector_cache.get("sl")
     if selector is None:
         selector_cfg = dict(getattr(ctx, "selector_config", {}) or {})
@@ -745,14 +883,21 @@ def _run_sl_selection(
     full_syms = list(res.selected_symbols or [])
     full_scores = list(res.scores or [])
     requested_topk = int(STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK)
-    effective_topk = max(1, min(requested_topk, len(full_syms)))
-    selected = full_syms[:effective_topk]
-    scores: list[float] = []
+    ranked_scores: list[float] = []
     if full_scores and len(full_scores) == len(full_syms):
         try:
-            scores = [float(x) for x in full_scores[:effective_topk]]
+            ranked_scores = [float(x) for x in full_scores]
         except (TypeError, ValueError, OverflowError):
-            scores = []
+            ranked_scores = []
+
+    selected, scores, execution_history_gate = _apply_execution_history_gate_to_ranked_symbols(
+        ranked_symbols=full_syms,
+        ranked_scores=ranked_scores,
+        top_k=requested_topk,
+        as_of_date=str(as_of_date),
+        calendar_lookback_days=execution_history_gate_days,
+    )
+    effective_topk = len(selected)
 
     diagnostics = dict(res.diagnostics or {})
     diagnostics.setdefault(
@@ -765,6 +910,11 @@ def _run_sl_selection(
         },
     )
     diagnostics["candidate_generation"] = candidate_generation_diagnostics
+    execution_history_gate["universe"] = execution_history_gate_diag_universe or None
+    execution_history_gate["universe_excluded_short_history"] = int(
+        excluded_short_history_universe
+    )
+    diagnostics["execution_history_gate"] = execution_history_gate
 
     return {
         "success": True,
@@ -775,7 +925,8 @@ def _run_sl_selection(
         "candidate_universe_source": "stock_pool_as_of_symbols",
         "candidate_limit_requested": int(candidate_limit),
         "universe_size_raw": int(raw_universe_size),
-        "universe_excluded_not_tradable": int(max(0, raw_universe_size - len(candidate_universe))),
+        "universe_excluded_not_tradable": int(max(0, raw_universe_size - len(candidate_universe_tradable))),
+        "universe_excluded_short_history": int(excluded_short_history_universe),
         "universe_exclusions": dict(universe_exclusions or {}),
         "candidate_universe": list(candidate_universe_raw),
         "candidate_universe_tradable": list(candidate_universe_tradable),
@@ -827,6 +978,9 @@ def _replay_stock_selection_history_for_days(
     style_fit_shadow_metadata_override: Mapping[str, object] | None = None,
     style_fit_formal_blend_weight_override: float | None = None,
     replay_request_identity: Mapping[str, object] | None = None,
+    apply_formal_score_return_blend: bool = False,
+    score_return_blend_calibration_snapshot_root: Path | None = None,
+    score_return_blend_stock_daily_symbol_root: Path | None = None,
 ) -> JsonDict:
     """复用正式选股链，将指定交易日写入调用方隔离的历史快照目录。"""
     t0 = time.perf_counter()
@@ -928,6 +1082,7 @@ def _replay_stock_selection_history_for_days(
         style_fit_formal_blend_weight_override=style_fit_formal_blend_weight_override,
     )
     selector_version_id = str(getattr(runner_ctx, "selector_version_id", "") or "")
+    selector_lineage = _selector_lineage_from_context(runner_ctx)
     errors: list[JsonDict] = []
     res: JsonDict = {
         "success": True,
@@ -976,6 +1131,7 @@ def _replay_stock_selection_history_for_days(
         by_trader_sl: JsonDict = {}
         cand_union_raw: list[str] = []
         cand_union_tradable: list[str] = []
+        candidate_generation_version_ids: set[str] = set()
         candidate_pool_sources: set[str] = set()
         candidate_universe_sources: set[str] = set()
         day_ok = True
@@ -1013,6 +1169,35 @@ def _replay_stock_selection_history_for_days(
             if len(aligned_scores) < len(selected):
                 aligned_scores.extend([0.0] * (len(selected) - len(aligned_scores)))
             diagnostics = _dict_or_empty(trader_res.get("diagnostics"))
+            candidate_generation_diag = _dict_or_empty(diagnostics.get("candidate_generation"))
+            candidate_generation_by_trader = _dict_or_empty(
+                candidate_generation_diag.get("per_trader")
+            )
+            candidate_generation_trader_diag = _dict_or_empty(
+                candidate_generation_by_trader.get(str(trader_type))
+            )
+            candidate_generation_policy = _dict_or_empty(
+                candidate_generation_trader_diag.get("policy")
+            )
+            if bool(candidate_generation_policy.get("degraded")):
+                day_ok = False
+                errors.append(
+                    {
+                        "as_of_date": str(day),
+                        "trader_type": str(trader_type),
+                        "mode": "sl",
+                        "error": "candidate_generation_degraded_for_replay",
+                        "degrade_reason": str(
+                            candidate_generation_policy.get("degrade_reason") or ""
+                        ),
+                    }
+                )
+            candidate_generation_config = _dict_or_empty(candidate_generation_diag.get("config"))
+            candidate_generation_version = str(
+                candidate_generation_config.get("config_version_id") or ""
+            ).strip()
+            if candidate_generation_version:
+                candidate_generation_version_ids.add(candidate_generation_version)
             expected_market_env_version = expected_market_env_bindings.get(
                 str(trader_type).strip().lower(), ""
             )
@@ -1053,6 +1238,34 @@ def _replay_stock_selection_history_for_days(
                 "used_moe": bool(trader_res.get("used_moe", False)),
                 "trace_id": str(trader_res.get("trace_id") or f"{trace_id}:{day}:{trader_type}"),
             }
+            trader_key = str(trader_type)
+            feature_set_by_trader = _dict_or_empty(
+                selector_lineage.get("feature_set_version_by_trader")
+            )
+            feature_scope_by_trader = _dict_or_empty(selector_lineage.get("feature_scope_by_trader"))
+            price_semantics_by_trader = _dict_or_empty(
+                selector_lineage.get("price_adjustment_semantics_by_trader")
+            )
+            price_identity_by_trader = _dict_or_empty(
+                selector_lineage.get("price_input_identity_by_trader")
+            )
+            row_feature_set = str(
+                feature_set_by_trader.get(trader_key)
+                or selector_lineage.get("feature_set_version")
+                or ""
+            )
+            row_scope = str(feature_scope_by_trader.get(trader_key) or "").strip()
+            row_price_semantics = str(price_semantics_by_trader.get(trader_key) or "").strip()
+            row_price_identity = _dict_or_empty(price_identity_by_trader.get(trader_key))
+            if row_feature_set:
+                row["feature_set_version"] = row_feature_set
+            if row_scope:
+                row["feature_scope_id"] = row_scope
+                row["feature_scope_signature"] = row_scope
+            if row_price_semantics:
+                row["price_adjustment_semantics"] = row_price_semantics
+            if row_price_identity:
+                row["price_input_identity"] = row_price_identity
             candidate_pool_sources.add(
                 str(
                     trader_res.get("candidate_pool_source")
@@ -1085,6 +1298,10 @@ def _replay_stock_selection_history_for_days(
 
         if market_env_binding_mismatch:
             by_trader_sl = {}
+        if not day_ok:
+            # A replay day is an all-seat evidence unit. Never persist a partial
+            # four-seat snapshot after an input, identity, or runner failure.
+            by_trader_sl = {}
 
         if by_trader_sl:
             if len(candidate_pool_sources) != 1 or candidate_universe_sources != {"stock_pool_as_of_symbols"}:
@@ -1097,6 +1314,47 @@ def _replay_stock_selection_history_for_days(
                     }
                 )
                 continue
+            score_return_blend_summary: JsonDict = {
+                "status": "not_requested",
+                "version": SCORE_RETURN_BLEND_VERSION,
+            }
+            if apply_formal_score_return_blend:
+                requested_canonical = {str(item).strip().lower() for item in trader_types}
+                required_canonical = {str(item).strip().lower() for item in _TRADER_CANONICAL}
+                if requested_canonical != required_canonical:
+                    day_ok = False
+                    errors.append(
+                        {
+                            "as_of_date": str(day),
+                            "mode": "sl",
+                            "error": "score_return_blend_requires_complete_canonical_traders",
+                        }
+                    )
+                    continue
+                try:
+                    score_return_blend_summary = apply_score_return_blend_to_by_trader(
+                        by_trader_sl,
+                        calibration_snapshot_root=(
+                            score_return_blend_calibration_snapshot_root
+                            or Path("runtime_data") / "stock_selection_history"
+                        ),
+                        as_of_date=str(day),
+                        requested_trader_types=list(trader_types),
+                        update_latest=True,
+                        latest_policy={"research_isolated": True},
+                        stock_daily_symbol_root=score_return_blend_stock_daily_symbol_root,
+                    )
+                except RuntimeError as exc:
+                    day_ok = False
+                    errors.append(
+                        {
+                            "as_of_date": str(day),
+                            "mode": "sl",
+                            "error": str(exc),
+                        }
+                    )
+                    continue
+
             payload: JsonDict = {
                 "as_of_date": str(day),
                 "generated_at": utc_now_iso(),
@@ -1112,6 +1370,19 @@ def _replay_stock_selection_history_for_days(
                     "facts_only": True,
                 },
                 "stock_selector_version_id": selector_version_id,
+                **selector_lineage,
+                "candidate_generation_version_id": (
+                    next(iter(candidate_generation_version_ids))
+                    if len(candidate_generation_version_ids) == 1
+                    else ""
+                ),
+                "candidate_generation_version_ids": sorted(candidate_generation_version_ids),
+                "score_policy_version": (
+                    SCORE_RETURN_BLEND_VERSION
+                    if str(score_return_blend_summary.get("status") or "") == "applied"
+                    else "v2_float_aligned"
+                ),
+                "score_return_blend": score_return_blend_summary,
                 "candidate_universe": _dedup_keep_order(cand_union_raw, cap=600),
                 "candidate_universe_tradable": _dedup_keep_order(cand_union_tradable, cap=600),
                 "stock_selection_by_trader": by_trader_sl,

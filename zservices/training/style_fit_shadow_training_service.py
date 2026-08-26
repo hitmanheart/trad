@@ -757,6 +757,29 @@ def train_style_fit_shadow_supervised(
         artifact_dir=artifact_dir,
         training_as_of_date=training_as_of_date,
     )
+    selector_manifest_path = str(
+        selector_manifest.get("manifest_path")
+        or selector_manifest.get("stock_selector_manifest_path")
+        or ""
+    ).strip()
+    if not selector_manifest_path:
+        previous_shadow = _resolve_previous_shadow_metadata(previous_registry_metadata)
+        status = "stale_previous_version_kept" if previous_shadow else "supervised_shadow_train_failed_keep_current"
+        error = "style_fit_requires_selector_manifest_path"
+        return {
+            "success": False,
+            "status": status,
+            "error": error,
+            "resolved_shadow_metadata": previous_shadow,
+            "selector_as_of_date": str(selector_manifest.get("as_of_date") or "").strip(),
+            "training_as_of_date": str(training_as_of_date or "").strip(),
+            "maintenance": {
+                "status": status,
+                "trigger_reason": "selector_manifest_identity_missing",
+                "formal_use_allowed": False,
+                "error": error,
+            },
+        }
     resolved_training_as_of_date, window_start_date = _resolve_style_fit_training_dates(
         training_as_of_date=training_as_of_date,
         window_days=int(window_days),
@@ -790,6 +813,7 @@ def train_style_fit_shadow_supervised(
         selector_manifest=dict(selector_manifest or {}),
         previous_registry_metadata=previous_registry_metadata,
     )
+    selector_as_of_date = str(selector_manifest.get("as_of_date") or "").strip()
     selected_traders = _normalize_trader_types(training_context.get("trader_types") or [])
     horizon_days_by_trader = _dict_or_empty(training_context.get("horizon_days_by_trader"))
 
@@ -992,6 +1016,7 @@ def train_style_fit_shadow_supervised(
                     "feature_cols": feature_cols,
                     "trader_type": trader_type,
                     "selector_version_id": selector_version_id,
+                    "selector_as_of_date": selector_as_of_date,
                     "trained_at": trained_at,
                     "design_version": STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION,
                     "feature_set_version": STYLE_FIT_SHADOW_SUPERVISED_FEATURE_SET_VERSION,
@@ -1036,6 +1061,7 @@ def train_style_fit_shadow_supervised(
                 "sample_weight_policy": str(_STYLE_FIT_SAMPLE_WEIGHT_POLICY_BY_TRADER.get(trader_type) or "uniform_v1"),
                 "sample_weight_summary": _summarise_sample_weights(sample_weights),
                 "score_calibration": dict(score_calibration),
+                "selector_as_of_date": selector_as_of_date,
                 "training_as_of_date": resolved_training_as_of_date.isoformat(),
                 "window_start_date": window_start_date.isoformat(),
                 "label_maturity_policy": _STYLE_FIT_LABEL_MATURITY_POLICY,
@@ -1057,6 +1083,7 @@ def train_style_fit_shadow_supervised(
             "resolved_shadow_metadata": previous_shadow,
             "sample_stats": sample_stats,
             "models": trained_models,
+            "selector_as_of_date": selector_as_of_date,
             "training_as_of_date": resolved_training_as_of_date.isoformat(),
             "window_start_date": window_start_date.isoformat(),
             "label_maturity_policy": _STYLE_FIT_LABEL_MATURITY_POLICY,
@@ -1089,8 +1116,9 @@ def train_style_fit_shadow_supervised(
     artifact_payload = {
         "timestamp": trained_at,
         "selector_version_id": str(selector_version_id),
-        "selector_manifest_path": str(selector_manifest.get("manifest_path") or ""),
-        "as_of_date": str(selector_manifest.get("as_of_date") or ""),
+        "selector_manifest_path": selector_manifest_path,
+        "as_of_date": selector_as_of_date,
+        "selector_as_of_date": selector_as_of_date,
         "job_id": str(job_id),
         "source_mode": "supervised",
         "design_version": STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION,
@@ -1134,6 +1162,7 @@ def train_style_fit_shadow_supervised(
         "resolved_shadow_metadata": shadow_metadata,
         "sample_stats": sample_stats,
         "models": trained_models,
+        "selector_as_of_date": selector_as_of_date,
         "training_as_of_date": resolved_training_as_of_date.isoformat(),
         "window_start_date": window_start_date.isoformat(),
         "label_maturity_policy": _STYLE_FIT_LABEL_MATURITY_POLICY,
@@ -1152,6 +1181,7 @@ def train_style_fit_shadow_supervised(
             "style_fit_shadow_trained_at": str(trained_at),
             "training_context_source": str(training_context.get("context_source") or ""),
             "training_trader_types": list(selected_traders),
+            "selector_as_of_date": selector_as_of_date,
             "window_days": int(window_days),
             "training_as_of_date": resolved_training_as_of_date.isoformat(),
             "window_start_date": window_start_date.isoformat(),

@@ -151,6 +151,114 @@ def test_official_order_replay_matches_named_seat_t1_open_execution(
     )
 
 
+def test_official_order_replay_uses_rolling_snapshot_for_initial_holdings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pandas as pd
+
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+
+    class _DataManager:
+        def get_stock_data(self, *args: object, **kwargs: object) -> pd.DataFrame:
+            return pd.DataFrame(
+                {
+                    "open": [11.0],
+                    "high": [11.2],
+                    "low": [10.8],
+                    "close": [11.0],
+                    "volume": [100000.0],
+                    "pre_close": [10.0],
+                },
+                index=pd.to_datetime(["2026-01-06"]),
+            )
+
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.get_local_unified_data_manager",
+        lambda: _DataManager(),
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.load_stk_limit_snapshot",
+        lambda _day: {"000001.SZ": {"up_limit": 12.0, "down_limit": 8.0}},
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.load_suspend_snapshot",
+        lambda _day: set(),
+    )
+    monkeypatch.setattr(
+        svc,
+        "_load_close_price_map_for_symbol",
+        lambda **_kwargs: {"2026-01-06": 11.0},
+    )
+    position = {
+        "shares": 100.0,
+        "cost_price": 10.0,
+        "sellable_shares": 100.0,
+        "locked_shares_today": 0.0,
+        "seat_holdings": [
+            {
+                "owner_trader": "stable",
+                "seat_id": "stable",
+                "shares_total": 100.0,
+                "sellable_shares": 100.0,
+                "locked_shares_today": 0.0,
+                "avg_cost": 10.0,
+                "purchase_lots": [
+                    {
+                        "owner_trader": "stable",
+                        "seat_id": "stable",
+                        "quantity": 100.0,
+                        "cost_price": 10.0,
+                        "buy_date": "2026-01-04",
+                    }
+                ],
+                "market_value": 1000.0,
+            }
+        ],
+        "market_price": 10.0,
+        "market_value": 1000.0,
+    }
+    initial_snapshot = {
+        "status": "ok",
+        "as_of_date": "2026-01-05",
+        "seats": {
+            "stable": {"cash": 49000.0, "positions": {"000001.SZ": position}},
+        },
+        "positions": {"000001.SZ": position},
+    }
+
+    replay = svc._build_official_order_based_paper_replay(
+        execution_meta_by_date={
+            "2026-01-06": {
+                "plan_day": "2026-01-05",
+                "orders": [
+                    {
+                        "symbol": "000001.SZ",
+                        "action": "sell",
+                        "quantity": 100.0,
+                        "price": 10.0,
+                        "owner_trader": "stable",
+                        "seat_id": "stable",
+                    }
+                ],
+            }
+        },
+        days=["2026-01-06"],
+        initial_capital=200000.0,
+        commission=0.00012,
+        slippage=0.0002,
+        evaluation_seat_id="stable",
+        required_preroll_plan_day="2026-01-05",
+        initial_account_snapshot=initial_snapshot,
+    )
+
+    assert replay["status"] == "ok"
+    assert replay["blocked_order_count"] == 0
+    assert len(_require_json_rows(replay["trade_history"])) == 1
+    assert replay["initial_account_snapshot_used"] is True
+    assert replay["initial_account_snapshot_as_of_date"] == "2026-01-05"
+    assert replay["evaluation_initial_capital"] == pytest.approx(50000.0)
+
+
 def test_official_order_replay_rejects_missing_close_while_position_is_held(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -304,6 +304,14 @@ def test_run_sl_selection_uses_global_candidate_config_and_preserves_diagnostics
             used_moe=False,
         ),
     )
+    monkeypatch.setattr(
+        "zservices.preflight.local_data_coverage_service.classify_symbols_by_local_stock_daily_history_window",
+        lambda *, symbols, window_end, calendar_lookback_days: {
+            "status": "success",
+            "excluded_symbols": [],
+            "kept": list(symbols),
+        },
+    )
 
     result = m._run_sl_selection(
         as_of_date="2026-06-18",
@@ -337,6 +345,57 @@ def test_run_sl_selection_uses_global_candidate_config_and_preserves_diagnostics
     assert policy["used_fields"] == loaded_config["per_trader"]["opportunistic"]["required_fields"]
 
 
+def test_replay_execution_history_gate_matches_formal_ranked_fill(monkeypatch: pytest.MonkeyPatch) -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    def _classify(*, symbols, window_end, calendar_lookback_days):
+        excluded = [str(symbols[0])] if symbols else []
+        return {
+            "status": "success",
+            "excluded_symbols": excluded,
+            "kept": [str(symbol) for symbol in symbols if str(symbol) not in excluded],
+        }
+
+    monkeypatch.setattr(
+        "zservices.preflight.local_data_coverage_service.classify_symbols_by_local_stock_daily_history_window",
+        _classify,
+    )
+    selected, scores, diagnostics = m._apply_execution_history_gate_to_ranked_symbols(
+        ranked_symbols=["000001.SZ", "000002.SZ", "000003.SZ", "000004.SZ"],
+        ranked_scores=[4.0, 3.0, 2.0, 1.0],
+        top_k=3,
+        as_of_date="2026-08-14",
+        calendar_lookback_days=180,
+    )
+
+    assert selected == ["000002.SZ", "000003.SZ", "000004.SZ"]
+    assert scores == [3.0, 2.0, 1.0]
+    assert diagnostics["calendar_lookback_days"] == 180
+    assert diagnostics["selected_excluded_short_history"] == 1
+
+
+def test_replay_selector_lineage_uses_loaded_registry_metadata() -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    lineage = m._selector_lineage_from_context(
+        SimpleNamespace(
+            selector_config={
+                "feature_set_version": "features_v11_1",
+                "feature_set_version_by_trader": {"stable": "features_stable"},
+                "feature_scope_by_trader": {"stable": "stable_scope"},
+                "price_adjustment_semantics_by_trader": {"stable": "raw_ohlcv_v1"},
+                "price_input_identity_by_trader": {"stable": {"digest": "abc"}},
+                "manifest_path": "runtime_data/selector/manifest.json",
+            }
+        )
+    )
+
+    assert lineage["feature_set_version"] == "features_v11_1"
+    assert lineage["feature_set_version_by_trader"] == {"stable": "features_stable"}
+    assert lineage["price_adjustment_semantics_by_trader"] == {"stable": "raw_ohlcv_v1"}
+    assert lineage["stock_selector_manifest_path"].endswith("manifest.json")
+
+
 def test_stock_selection_snapshot_replay_service_replay_writes_snapshots_without_moe_service(tmp_path, monkeypatch) -> None:
     from zservices.trading import stock_selection_snapshot_replay_service as m
 
@@ -352,7 +411,12 @@ def test_stock_selection_snapshot_replay_service_replay_writes_snapshots_without
             "trace_id": f"trace:{kwargs['as_of_date']}:{kwargs['trader_type']}",
             "selected_symbols": ["000001.SZ", "000002.SZ"],
             "scores": [0.9, 0.8],
-            "diagnostics": {"topk_policy": {"topk": 2}},
+            "diagnostics": {
+                "topk_policy": {"topk": 2},
+                "candidate_generation": {
+                    "config": {"config_version_id": "cg_test_v1"},
+                },
+            },
             "used_moe": False,
             "candidate_pool_source": "historical_stock_pool_v1_replay_adapter",
             "candidate_universe_source": "stock_pool_as_of_symbols",
@@ -387,6 +451,8 @@ def test_stock_selection_snapshot_replay_service_replay_writes_snapshots_without
     assert payload.get("candidate_pool_time_alignment", {}).get("as_of_date") == "2026-03-05"
     assert payload.get("candidate_pool_time_alignment", {}).get("universe_source") == "stock_pool_as_of_symbols"
     assert payload.get("stock_selector_version_id") == "selector_v_registry_current"
+    assert payload.get("candidate_generation_version_id") == "cg_test_v1"
+    assert payload.get("candidate_generation_version_ids") == ["cg_test_v1"]
     assert set((payload.get("stock_selection_by_trader") or {}).keys()) == {"stable", "trend"}
     stable_payload = (payload.get("stock_selection_by_trader") or {}).get("stable") or {}
     assert stable_payload.get("scores") == [0.9, 0.8]
@@ -396,6 +462,63 @@ def test_stock_selection_snapshot_replay_service_replay_writes_snapshots_without
     progress = json.loads(progress_path.read_text(encoding="utf-8"))
     assert progress.get("stage") == "replay_stock_selection_history"
     assert progress.get("stage_input_fingerprint") == "fp_snapshot_replay"
+
+
+def test_replay_does_not_write_partial_snapshot_when_candidate_generation_is_degraded(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    monkeypatch.setattr(
+        m,
+        "_build_selection_runner_context",
+        lambda **_kwargs: SimpleNamespace(selector_version_id="selector_current"),
+    )
+
+    def _fake_run_sl_selection(**kwargs: object) -> dict[str, object]:
+        return {
+            "success": True,
+            "trace_id": "trace",
+            "selected_symbols": ["000001.SZ"],
+            "scores": [0.9],
+            "diagnostics": {
+                "candidate_generation": {
+                    "config": {"config_version_id": "cg_test_v1"},
+                    "per_trader": {
+                        "trend": {
+                            "policy": {
+                                "degraded": True,
+                                "degrade_reason": "missing_column_for_weight:energy_confirm_uptrend",
+                            }
+                        }
+                    },
+                }
+            },
+            "candidate_pool_source": "historical_stock_pool_v1_replay_adapter",
+            "candidate_universe_source": "stock_pool_as_of_symbols",
+            "candidate_universe": ["000001.SZ"],
+            "candidate_universe_tradable": ["000001.SZ"],
+        }
+
+    monkeypatch.setattr(m, "_run_sl_selection", _fake_run_sl_selection)
+    snapshot_dir = tmp_path / "degraded_snapshots"
+    result = m._replay_stock_selection_history_for_days(
+        trading_days=["2026-08-25"],
+        trader_types=["trend"],
+        snapshot_out_dir=snapshot_dir,
+        overwrite=False,
+        progress_path=None,
+        symbol_service_provider=lambda: Mock(),
+    )
+
+    assert result["success"] is True
+    assert result["failed_days"] == 1
+    assert _mapping_or_empty(result.get("written")).get("sl") == 0
+    assert not (snapshot_dir / "2026-08-25_stock_selection_by_trader.json").exists()
+    errors = result.get("errors")
+    assert isinstance(errors, list)
+    assert errors[0]["error"] == "candidate_generation_degraded_for_replay"
 
 
 def test_replay_stock_selection_history_records_research_candidate_limits(

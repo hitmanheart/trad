@@ -813,6 +813,7 @@ def main() -> int:
             if isinstance(replay_request_identity, dict)
             else None
         ),
+        apply_formal_score_return_blend=str(args.alignment_mode) == "formal-current",
     )
     ok = bool(res.get("success", False))
     failed = int(res.get("failed_days") or 0)

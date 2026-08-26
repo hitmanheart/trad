@@ -181,6 +181,8 @@ def test_train_style_fit_shadow_supervised_trains_models_and_writes_manifest(
     assert selection_sample_stats["selection_snapshot_file_count"] == 20
     assert selection_sample_stats["selection_snapshot_content_sha256"] == "a" * 64
     assert artifact_payload["design_version"] == "style_fit_shadow_supervised_v3"
+    assert artifact_payload["selector_as_of_date"] == "2026-03-31"
+    assert first_model["selector_as_of_date"] == "2026-03-31"
     for key in (
         "style_fit_source_mode",
         "style_fit_shadow_version_id",
@@ -196,6 +198,37 @@ def test_train_style_fit_shadow_supervised_trains_models_and_writes_manifest(
     sample_weight_policy_by_trader = _require_mapping(artifact_payload["sample_weight_policy_by_trader"])
     assert stable_score_calibration["method"] == "empirical_quantile_v1"
     assert sample_weight_policy_by_trader["stable"] == "uniform_v1"
+
+
+def test_train_style_fit_shadow_rejects_missing_selector_manifest_identity(
+    tmp_path: Path,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    model_dir = runtime_dir / "research" / "stylefit_missing_identity" / "models"
+    artifact_dir = runtime_dir / "research" / "stylefit_missing_identity" / "manifests"
+
+    result = train_style_fit_shadow_supervised(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        selector_manifest={"as_of_date": "2026-03-31", "trader_types": ["stable"]},
+        selector_version_id="selector_missing_manifest_path",
+        job_id="missing_manifest_path",
+        artifact_dir=artifact_dir,
+        training_as_of_date="2026-03-31",
+        previous_registry_metadata={
+            "style_fit_source_mode": "supervised",
+            "style_fit_shadow_version_id": "supervised_shadow::previous",
+            "style_fit_shadow_artifact_path": "runtime_data/research/stylefit_previous.json",
+            "style_fit_shadow_trained_at": "2026-03-30T09:00:00+08:00",
+        },
+    )
+
+    assert result["success"] is False
+    assert result["status"] == "stale_previous_version_kept"
+    assert result["error"] == "style_fit_requires_selector_manifest_path"
+    maintenance = _require_mapping(result["maintenance"])
+    assert maintenance["formal_use_allowed"] is False
+    assert not artifact_dir.exists()
 
 
 def test_train_style_fit_shadow_supervised_keeps_features_labels_and_weights_aligned_after_sort(
@@ -253,6 +286,7 @@ def test_train_style_fit_shadow_supervised_keeps_features_labels_and_weights_ali
         model_dir=model_dir,
         selector_manifest={
             "as_of_date": "2026-03-31",
+            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/alignment.json",
             "trader_types": ["stable"],
             "horizon_days_by_trader": {"stable": 20},
         },
@@ -391,6 +425,7 @@ def test_train_style_fit_shadow_supervised_anchors_window_and_records_label_matu
         model_dir=model_dir,
         selector_manifest={
             "as_of_date": "2026-08-19",
+            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/maturity.json",
             "trader_types": ["stable"],
             "horizon_days_by_trader": {"stable": 12},
         },
@@ -411,6 +446,7 @@ def test_train_style_fit_shadow_supervised_anchors_window_and_records_label_matu
     artifact_path = runtime_dir / _require_string(result["artifact_manifest_path"]).replace("runtime_data/", "", 1)
     artifact = _require_mapping(json.loads(artifact_path.read_text(encoding="utf-8")))
     assert artifact["training_as_of_date"] == "2026-07-20"
+    assert artifact["selector_as_of_date"] == "2026-08-19"
     assert artifact["window_start_date"] == "2025-07-20"
     assert artifact["label_maturity_drop_counts_by_trader"] == {"stable": 1}
     model = _require_mapping_rows(artifact["models"])[0]
@@ -624,6 +660,7 @@ def test_train_style_fit_shadow_supervised_keeps_previous_metadata_on_failure(
         model_dir=model_dir,
         selector_manifest={
             "as_of_date": "2026-03-31",
+            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/previous.json",
             "trader_types": ["stable"],
         },
         selector_version_id="lgbm_ranker__2026-03-31__job_demo",
@@ -708,6 +745,7 @@ def test_train_style_fit_shadow_supervised_rejects_partial_trader_scope(
         model_dir=model_dir,
         selector_manifest={
             "as_of_date": "2026-03-31",
+            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/partial.json",
             "trader_types": ["stable", "trend"],
         },
         selector_version_id="selector_partial",

@@ -8,10 +8,11 @@
 
 - 目标：把 LGBM 选股能力沉淀为`共享底座 + trader 个性覆盖`。
 - 赚钱收益：不同 trader 的赚钱风格不同；把所有 trader 强行喂同一套因子或标签，容易让某些 trader 吃错题，拖累前排股票质量。
-- 验收口径：每轮 selector 实验必须落到 `shared_scope / per_trader_scope / per_trader_label_version / rejected / negative_for_trader / observe_not_primary_candidate` 之一，并同步机器矩阵。
+- 验收口径：每轮 LGBM 因子/标签实验必须落到 `shared_scope / per_trader_scope / per_trader_label_version / rejected / negative_for_trader / observe_not_primary_candidate` 之一，并同步机器矩阵；跨层 research-only 记录沿用其自身研究状态和隔离产物，不得伪装成矩阵中的 selector 因子结论。
 - 文档边界：
   - 本文件只保留当前可执行结论、关键历史红线和不重复测试规则。
   - 单次训练长日志、换票明细、完整数值流水以 runtime history、report、Git 历史为准。
+  - 本文件也可收录与 selector 决策直接相关的跨层 research-only 证据（例如 style-fit、候选供给或路径归因），但这类记录不等于 LGBM 因子/标签实验，不能据此触发 selector 晋级。
   - `README.md`、`PROJECT_CONTRACTS.md`、`MODEL_VERSION_REGISTRY.md` 只保留入口和当前正式摘要。
 
 ## 2. 固定晋级规则
@@ -140,8 +141,17 @@
   - 类型：`trend` selector model identity research-only 对照；固定正式候选生成、v11.1 特征、style-fit `0.10`、同一 MarketEnv 绑定和同一 200 候选上限，只比较 `2026-07-27` 旧模型与 `2026-07-31` 当前模型。
   - 已完成输入接线：在隔离目录生成 `2026-08-11` 至 `2026-08-21` 共 9 个交易日的两套 selector snapshot，双方每日 Top20 交集均值仅 `2.11/20`；未写正式 `stock_selection_history`、registry 或 latest/history/manifest。
   - 成熟性边界：trend 正式主收益时域为 H10；截至数据截止日 `2026-08-25`，该窗口尚未完成 H10 成熟，既有 `candidate_opportunity_boundary_v3_0` 正确返回 `insufficient_mature_signal_days`，因此当前没有 selector 收益、回撤或 opportunity capture 结论。
-  - 前置线索：`trend_selector_20260727_vs_current_20260731_oos4_20260824` 的 2026-08-03 至 2026-08-06 四日 OOS 中旧模型方向性胜出，但样本短且尾部混合，只能保留为待验证机制线索。
+  - 前置线索：`trend_selector_20260727_vs_current_20260731_oos4_20260824` 的 2026-08-03 至 2026-08-06 四日 OOS 中旧模型方向性胜出，但状态拆分显示 `neutral+high_volatility` 两日旧/当前平均候选池超额约 `+1.1pct/-7.3pct`，`trend_up+high_volatility` 两日约 `-1.2pct/+2.5pct`；样本短且尾部混合，只能保留为“中性高波条件性退化”机制线索，不能全局回滚。
+  - 同一批次的换票核验显示，中性高波两日 Top20 交集为 `2/20`、`0/20`；当前独有票 H10 平均后验约 `0.0%/-2.0%`，旧模型独有票约 `+9.0%/+6.0%`，而趋势上行高波两日当前独有票反而更好。该结果只说明状态条件下换票方向线索，不构成逐票或全局回滚证据。
+  - 已追加同口径 2026-08-11 至 2026-08-21 的 9 日双臂 snapshot（`runtime_data/research/trend_selector_model_compare_20260811_0821_20260825`）；该批只完成 selector 输入重放，当前数据截止日尚未让整批 H10 成熟，不能把 snapshot 数量当作收益样本。
+  - 对已成熟的 15 个 H10 信号日按 selector 绑定 MarketEnv 切片：`neutral+high_volatility` 11 日 Top20 相对候选池平均超额约 `-2.0pct`，`trend_down+high_volatility` 2 日约 `+1.0pct`、`trend_up+high_volatility` 2 日约 `+2.0pct`；该样本不足以改配置，只把“中性高波环境下排序失效”保留为待证伪机制线索。
+  - 状态可信度反例：这 15 日的 `market_env_axis_uncertain_flag` 均为 `1`，组合状态置信度约 `0.34~0.39`；因此上述切片不能当作稳定的因果 regime，不能据此新增状态门控、改 MarketEnv 或重训 selector。
   - 当前状态：`pending_h10_maturity`。不得回滚当前 selector、不得 adopt、不得启动 RL；待 H10 成熟后在同一入口读取两臂 selector-only 后验、尾损和候选池超额，再决定关闭假设或设计下一步 challenger。
+- `research_trend_exit_delay_1d_path_consistent_fair25d_20260820`
+  - 类型：`trend` research-only 动态退出反事实；固定同一 selector、RL incumbent、买入意图、费用、滑点、T+1 执行和 5 万元席位账户，仅把卖出意图延迟 1 个交易日，并从连续账户重算。
+  - 同窗结果：原 policy RAW 费后收益/MDD/Sharpe 为 `-5.7974%/-15.1305%/-1.1428`；延迟退出为 `-13.4674%/-21.6677%/-2.8349`，交易数 `72 -> 62`。延迟卖出没有改善收益、回撤或风险调整收益。
+  - 与此前 `2026-08-05~2026-08-19` 首次归零逐笔延迟一天的 `2利8弊`、金额加权约 `-1.2213%` 方向一致；该反事实仍为研究诊断，不写正式 registry、serving、reward 或执行规则。
+  - 当前状态：`closed_no_mechanical_exit_delay`。H2/H3/H5 仅保留为后验归因窗口；若未来重开，必须提出新的状态条件机制，并使用不重叠 paired RAW 窗口验证，禁止固定持有或机械延长退出。
 - `research_trend_policy_raw_after_budget_path_consistency_20260825`
   - 类型：`trend` 同 selector、同 RL artifact、同 25 日窗口的 policy RAW / after-budget / formal-current 路径一致性只读审计；不改变输入模型，只检查 after-budget 是否真的是静态预算反事实。
   - 结果：policy RAW 费后收益/MDD 为 `-5.7974%/-15.1305%`，after-budget 为 `+2.8873%/-4.3921%`，formal-current 为 `+3.5359%/-3.1513%`。但 26 个计划日（含 preroll）中，RAW target 数值有 `21` 天变化，正目标股票集合有 `20` 天变化；两侧平均 seat-local target 分别为 `1.1009` 与 `0.6111`，账户 target 分别为 `0.2477` 与 `0.1375`。
@@ -153,6 +163,15 @@
   - 逐日配对重抽样仅作描述性区间：四席收益差 95% 区间均跨 0（stable `[-0.78,+7.98]pct`、trend `[-5.16,+19.64]pct`、opportunistic `[-10.16,+3.52]pct`、explorer `[-4.65,+5.83]pct`）；样本只有 10 日，不能替代 block-bootstrap、selector-only 成熟后验或正式晋级证据。
   - 反例与职责边界：这是 style-fit 与 policy RAW 的联合路径证据，不是 selector-only alpha 证明；不能把 trend 的改善归因给 RL，也不能用四席混合平均掩盖 opportunistic 的退化。当前没有足够成熟 H5/H10 独立窗口支持采用。
   - 当前状态：`pending_oos_maturity`。不 adopt、不改正式 style-fit/selector registry、不启动 RL；待新增不重叠 OOS 且 H5/H10 成熟后，先做逐席 selector-only 与机会边界核验，再决定关闭、分 trader 继续，或另立单变量 challenger。
+- `research_four_seat_profit_path_boundary_20260826`
+  - 类型：四席统一窗口的 selector -> RL 可达机会 -> fixed-hold 后验边界定位；使用 `2026-07-17..2026-08-20` 信号窗、同一 frozen selector/RL serving、同一费用与一手可执行约束，数据截止 `2026-08-24`。机会边界是同日候选内事后最高收益排序，只作损失定位，不是可交易策略、正式收益或晋级证据；成熟日为 stable `14/25`、trend `16/25`、opportunistic `21/25`、explorer `21/25`。当前 SSOT 为 `runtime_data/candidate_opportunity_boundary_reports_fair25d_20260820_frozenidentity/*/summary.json`，生成时间约 `2026-08-24 10:07`（各席以各自 summary 为准）。
+  - production-current 边界（selector / RL-reachable / fixed-hold 费后后验）：stable `+5.3379% / +4.4360% / -2.3955%`，trend `+14.0854% / +8.1576% / -3.4624%`，opportunistic `+33.4740% / +17.4412% / +2.4780%`，explorer `+10.4856% / +11.5661% / +1.9523%`。这说明四席候选池均有可观测后验机会；trend 与 opportunistic 的主要损失先出现在 RL 可达选择和动态持有路径，不能先归因 selector 配方。旧的 `+6.13% / +1.67% / -3.22%` 等数值不再作为当前读板口径。
+  - 逐日接线反例核验：26 个计划日内，四席新候选 active symbols 均落在当日 selector Top20；排除既有持仓后，新买订单落在 selector Top20 的比例均为 `100%`（stable `37/37`、trend `31/31`、opportunistic `42/42`、explorer `26/26`）。因此当前窗口没有“selector 没供给机会”或候选越界的证据；后续应把 RL 选入/退出与持有质量作为主变量，而不是先改 selector。
+  - 已成交闭合批次的持有期仅作反例诊断：median hold 为 stable `2`、trend `1`、opportunistic `1`、explorer `2` 个交易日；trend H2 批次均值高于 H1 但 H3+转弱，opportunistic H1/H2 均小幅正，stable H2 优于 H1，explorer H1 反而优于 H2。该样本受 RL 选入和提前退出选择偏差影响，不能推导统一 H2/H3、reward 惩罚或机械延迟退出。
+  - FIFO 逐笔成交与最终账户值核对闭合（重算差异约 `0.03~0.05` 元）：trend 已实现 `-2344` 元（零目标退出 `-1611`、正目标减仓 `-733`），期末未实现约 `-555`；opportunistic 已实现 `-926` 元（零目标退出 `-1473`、正目标减仓 `+548`），期末未实现约 `+166`；stable 已实现 `+1951`、期末未实现 `-1108`；explorer 已实现 `+2144`、期末未实现约 `-24`。这支持先研究 opportunistic 的状态条件零目标退出质量，trend 同时保留退出与持仓路径诊断；仍不把事后分组直接改成规则或 reward。
+  - 退出后续行后验线索（执行日收盘到未来复权收盘，仅作事后诊断）：opportunistic `neutral+high_volatility` 零目标退出 `n=13` 的 H5 均值约 `+3.79%`，`neutral+low_volatility` `n=4` 约 `-8.21%`；trend `neutral+high_volatility` `n=7` 约 `-3.53%`，构成反例。各组状态置信度约 `0.36~0.41`，且 H5 有成熟覆盖限制；该线索暂记 `pending_state_conditioned_exit_validation`，不得接入 MarketEnv、observation、reward 或正式执行规则。
+  - 同窗 policy RAW -> formal-current 费后收益差为 stable `-0.03pct`、trend `+9.33pct`、opportunistic `-2.11pct`、explorer `-1.83pct`；trend 的下游投影具有保护作用，opportunistic/explorer 则有兑现损耗。该差异不能与事后边界直接相减，也不能证明预算层单独因果。
+  - 当前状态：`diagnostic_only_rl_selection_exit_path_loss`。不训练、不改 reward/持有期、不改 selector/RL registry；下一最小动作是同一成熟窗口内逐日对齐 selector rank、RL 正目标/退出、实际成交和后验收益，单独判断“选入损失”还是“退出/持有损失”，证据不足则关闭假设。
 - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`
 - 当前正式矩阵：`runtime_data/stock_selector_factor_matrix.json`
 - 当前正式版本读法：以 registry 的 `current` 和 metadata 为准，不以旧 manifest 文件存在状态为准。

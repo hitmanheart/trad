@@ -2261,6 +2261,7 @@ def generate_trading_plan_offline_evaluation_report(
                 formal_action_days: Mapping[str, object],
                 valid_decision_days: Mapping[str, object],
                 replay_mode: str,
+                initial_account_snapshot_local: Mapping[str, object] | None = None,
                 trajectory_label: str = "",
                 days_local: tuple[str, ...] = tuple(days2),
                 window_start_local: str = str(window_start),
@@ -2280,6 +2281,7 @@ def generate_trading_plan_offline_evaluation_report(
                             "" if trader_type_local == "default" else trader_type_local
                         ),
                         required_preroll_plan_day=str(replay_preroll_day_local),
+                        initial_account_snapshot=initial_account_snapshot_local,
                     )
                     portfolio_history = _json_rows_or_empty(replay.get("portfolio_history"))
                     trade_history = _json_rows_or_empty(replay.get("trade_history"))
@@ -2343,6 +2345,10 @@ def generate_trading_plan_offline_evaluation_report(
                         "evaluation_seat_id": replay.get("evaluation_seat_id"),
                         "evaluation_initial_capital": replay.get("evaluation_initial_capital"),
                         "replay_preroll_date": replay.get("replay_preroll_date"),
+                        "initial_account_snapshot_used": replay.get("initial_account_snapshot_used"),
+                        "initial_account_snapshot_as_of_date": replay.get(
+                            "initial_account_snapshot_as_of_date"
+                        ),
                         "blocked_order_count": _int_or_zero(replay.get("blocked_order_count")),
                         "blocked_orders_preview": _list_or_empty(replay.get("blocked_orders"))[:10],
                     }
@@ -2356,6 +2362,19 @@ def generate_trading_plan_offline_evaluation_report(
 
             baselines_payload["cash"] = _run_safe("CashBaseline", cash_by_date)
             if order_replay_mode is not None:
+                initial_account_snapshot_local: JsonDict | None = None
+                if replay_preroll_day:
+                    initial_snapshot_path = (
+                        plan_root_path
+                        / "research_accounting"
+                        / "account_snapshot_history"
+                        / f"{replay_preroll_day}_account_snapshot.json"
+                    )
+                    initial_snapshot_payload = _svc_helper("_try_read_json_dict")(
+                        initial_snapshot_path
+                    )
+                    if isinstance(initial_snapshot_payload, dict):
+                        initial_account_snapshot_local = dict(initial_snapshot_payload)
                 candidate_payload = _run_order_ssot_replay(
                     sbd=signals_by_date,
                     diagnostic_signals_by_date=raw_signals_by_date,
@@ -2368,6 +2387,7 @@ def generate_trading_plan_offline_evaluation_report(
                     formal_action_days=formal_action_days_by_date,
                     valid_decision_days=valid_decision_days_by_date,
                     replay_mode=order_replay_mode,
+                    initial_account_snapshot_local=initial_account_snapshot_local,
                     trajectory_label="candidate",
                 )
             else:

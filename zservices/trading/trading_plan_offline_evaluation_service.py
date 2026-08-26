@@ -1227,6 +1227,7 @@ def _build_official_order_based_paper_replay(
     slippage: float,
     evaluation_seat_id: str = "",
     required_preroll_plan_day: str = "",
+    initial_account_snapshot: Mapping[str, object] | None = None,
 ) -> JsonDict:
     try:
         from zservices.accounting.account_snapshot_service import _build_reset_formal_seat_cash_seed
@@ -1255,6 +1256,41 @@ def _build_official_order_based_paper_replay(
         if selected_seat_id
         else float(initial_capital)
     )
+    initial_snapshot = (
+        dict(initial_account_snapshot)
+        if isinstance(initial_account_snapshot, Mapping)
+        else {}
+    )
+    if initial_snapshot:
+        snapshot_status = str(initial_snapshot.get("status") or "").strip().lower()
+        if snapshot_status and snapshot_status != "ok":
+            raise ValueError("official_order_replay_initial_snapshot_not_ready")
+        snapshot_seats = _dict_or_empty(initial_snapshot.get("seats"))
+        if not snapshot_seats:
+            raise ValueError("official_order_replay_initial_snapshot_seats_missing")
+        for seat_id, seat_payload in snapshot_seats.items():
+            seat = _dict_or_empty(seat_payload)
+            if "cash" in seat:
+                seat_cash_by_id[str(seat_id)] = float(
+                    _float_or_none(seat.get("cash")) or 0.0
+                )
+        if selected_seat_id:
+            selected_snapshot_seat = _dict_or_empty(snapshot_seats.get(selected_seat_id))
+            selected_snapshot_cash = float(
+                _float_or_none(selected_snapshot_seat.get("cash")) or 0.0
+            )
+            selected_snapshot_value = selected_snapshot_cash + sum(
+                float(_float_or_none(_dict_or_empty(position).get("market_value")) or 0.0)
+                for position in _dict_or_empty(selected_snapshot_seat.get("positions")).values()
+            )
+            if selected_snapshot_value <= 0.0:
+                raise ValueError(
+                    f"official_order_replay_initial_snapshot_seat_value_missing:{selected_seat_id}"
+                )
+            evaluation_initial_capital = float(selected_snapshot_value)
+        unassigned_cash = float(
+            max(0.0, float(initial_capital) - sum(seat_cash_by_id.values()))
+        )
     if selected_seat_id and evaluation_initial_capital <= 0.0:
         return {
             "status": "error",
@@ -1271,9 +1307,13 @@ def _build_official_order_based_paper_replay(
     # pre-window seat capital rather than from that day's closing value.
     prev_value = float(evaluation_initial_capital)
     account_state: JsonDict = {
-        "as_of_date": str(days[0]) if days else "",
+        "as_of_date": str(initial_snapshot.get("as_of_date") or (days[0] if days else "")),
         "seat_cash_by_id": dict(seat_cash_by_id),
-        "positions": {},
+        "positions": (
+            dict(_dict_or_empty(initial_snapshot.get("positions")))
+            if initial_snapshot
+            else {}
+        ),
     }
     close_price_cache: dict[str, dict[str, float]] = {}
     blocked_orders: JsonRows = []
@@ -1444,6 +1484,10 @@ def _build_official_order_based_paper_replay(
         "evaluation_seat_id": selected_seat_id or None,
         "evaluation_initial_capital": float(evaluation_initial_capital),
         "replay_preroll_date": required_preroll or None,
+        "initial_account_snapshot_used": bool(initial_snapshot),
+        "initial_account_snapshot_as_of_date": (
+            str(initial_snapshot.get("as_of_date") or "") if initial_snapshot else None
+        ),
     }
 
 
