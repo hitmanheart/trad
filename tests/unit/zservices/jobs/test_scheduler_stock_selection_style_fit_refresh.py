@@ -202,7 +202,7 @@ def test_score_return_blend_applies_to_complete_snapshot_with_history(tmp_path: 
     summary = _apply_score_return_blend_to_by_trader(
         _as_json_mapping(by_trader),
         runtime_dir=runtime_dir,
-        as_of_date="2026-01-03",
+        as_of_date="2026-01-09",
         requested_trader_types=["stable", "trend", "opportunistic", "explorer"],
         stock_daily_symbol_root=stock_root,
         min_samples=1,

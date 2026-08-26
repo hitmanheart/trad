@@ -292,3 +292,20 @@ Bandit 扫描适合安全/代码卫生提示，不适合直接作为当前正式
 - 结论：本地最新特征供应仍未达到四席统一 CandidateGeneration 契约。不能用 25 个成功日冒充完整 26 日 fair25d，也不能把该失败归因于 selector、RL 或持仓周期。下一步先补齐该日特征列并做同日四席重放；若暂不补齐，只能把窗口安全截止到 `2026-08-24`，并明确这是 25 日窗口之外的缺口处理，不修改正式 registry。
 - 进一步核验发现，字段并非宿主数据缺失，而是容器挂载分叉：`scheduler` 与 `app` 绑定当前 `G:\\gp\\trad`，可读到该日 `5546` 行、`22` 列的 ready 文件；`scheduler_iofast` 使用只读 `trad_trad_data_unified_snapshot` 卷，该卷没有 `20260825_stock_behavior.csv`。因此本轮不在 stale 的 `scheduler_iofast` 上补造字段，也不把容器差异误诊为业务数据缺口。
 - 运行决定：当前 refresh 目录只保留 25 个成功日作为失败证据，不进入 fair25d。后续改用同源当前数据的 Docker `app` 容器重跑隔离快照；完成后仍需检查 26/26、四席齐全、`degraded=false` 和 selector identity，再启动 fair25d replay。
+
+## 2026-08-26 13:52 current-selector policy RAW fair25d
+
+- Docker/app 已完成同源 `2026-07-21..2026-08-25` 隔离回放：26 个计划日、25 个评价日，四席均 `25/25` 有效决策；统一使用当前 selector 快照、当前 RL registry、四席各 5 万元连续研究账户、同一费用/滑点与 `named_seat_t1_open_paper_venue_v1`。研究通道为 `research_current_incumbents_policy_raw_fair25d_20260826`，不写正式 registry、账户、订单或仓位。
+
+| Trader | policy RAW 费后收益 | MDD | Sharpe | 成交数 | 平均投入 | 费用 | 拒单 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| stable | -1.6624% | -5.7880% | -1.3124 | 102 | 74.54% | 115.86 | 0 |
+| trend | -4.4705% | -15.9613% | -0.8961 | 68 | 66.08% | 112.88 | 0 |
+| opportunistic | +14.9604% | -3.8809% | 4.8127 | 89 | 55.03% | 122.93 | 1（涨跌停价约束） |
+| explorer | -5.5035% | -6.9866% | -2.8041 | 62 | 67.73% | 91.41 | 0 |
+
+- 同窗 `000300.SH` 无成本基准收益为 `-3.5023%`、MDD `-3.9877%`、Sharpe `-1.8643`。该基准只作市场环境参照，不能替代四席 equal-seat 账户比较。
+- 研究-only 机会边界（stable H12、trend H10、opportunistic/explorer H5）显示 selector 事后候选边界收益分别为 `+2.561%/+11.304%/+27.657%/+11.953%`；同日 RL 可达槽位边界分别为 `+3.152%/+7.219%/+14.362%/+8.847%`。因此四席候选池均存在正向事后机会，不能把本窗负收益直接归因于 selector 没有供给机会。
+- policy RAW 与 RL 可达边界的差值分别为 stable `-4.815`、trend `-11.689`、opportunistic `+0.598`、explorer `-14.351` 个百分点；这只是同窗机制定位，不是晋级门禁。下一研究优先级收窄为 stable/trend/explorer 的 RL 入场筛选、连续目标仓位与退出/持仓路径；opportunistic 当前不具备立即重训理由。
+- `rl_selected_fixed_hold` 仅用于损失定位，不能解释为推荐固定 H2/H3/H5：其收益分别为 stable `-0.584%`、trend `-0.170%`、opportunistic `-3.395%`、explorer `+3.286%`，再次说明固定持有期不是稳定修复方案。四席持仓期应继续由连续 `target_position` 在状态条件下学习。
+- 机会边界报告因工具语义不提供完整 `valid_decision` 证据，均标记为 `insufficient_effective_25d_evidence`；它们只作 selector/RL 损失定位，正式 fair25d 主裁决仍以上述 policy RAW 回放为准。
