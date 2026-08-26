@@ -131,12 +131,18 @@ def _build_full_by_trader() -> dict[str, dict[str, object]]:
         "opportunistic": {
             "selected_symbols": ["300002.SZ"],
             "scores": [0.31],
-            "diagnostics": {"top_candidate_diagnostics": [{"symbol": "300002.SZ", "score_style_fit": 0.31, "score_composite": 0.99}]},
+            "diagnostics": {
+                "top_candidate_diagnostics": [{"symbol": "300002.SZ", "score_style_fit": 0.31, "score_composite": 0.99}],
+                "price_adjustment_semantics": "raw_ohlcv_v1",
+            },
         },
         "explorer": {
             "selected_symbols": ["300003.SZ"],
             "scores": [0.44],
-            "diagnostics": {"top_candidate_diagnostics": [{"symbol": "300003.SZ", "score_style_fit": 0.44, "score_composite": 0.76}]},
+            "diagnostics": {
+                "top_candidate_diagnostics": [{"symbol": "300003.SZ", "score_style_fit": 0.44, "score_composite": 0.76}],
+                "price_adjustment_semantics": "raw_ohlcv_v1",
+            },
         },
     }
 
@@ -410,8 +416,6 @@ def test_persist_stock_selection_snapshots_refreshes_style_fit_shadow_for_canoni
                 "price_adjustment_semantics_by_trader": {
                     "stable": "raw_ohlc_times_same_day_adj_factor_v1",
                     "trend": "raw_ohlcv_v1",
-                    "opportunistic": "raw_ohlcv_v1",
-                    "explorer": "raw_ohlcv_v1",
                 },
                 "price_input_identity_by_trader": {
                     "stable": {"metadata_sha256": "stable-adjusted"},
@@ -461,6 +465,8 @@ def test_persist_stock_selection_snapshots_refreshes_style_fit_shadow_for_canoni
     trend_payload = (snapshot.get("stock_selection_by_trader") or {}).get("trend") or {}
     assert snapshot.get("feature_set_version") == "mixed_by_trader"
     assert snapshot.get("feature_set_version_by_trader", {}).get("stable") == "features_adjusted"
+    assert snapshot.get("price_adjustment_semantics_by_trader", {}).get("opportunistic") == "raw_ohlcv_v1"
+    assert snapshot.get("price_adjustment_semantics_by_trader", {}).get("explorer") == "raw_ohlcv_v1"
     assert stable_payload.get("feature_set_version") == "features_adjusted"
     assert trend_payload.get("feature_set_version") == "features_raw"
     assert stable_payload.get("price_adjustment_semantics") == (

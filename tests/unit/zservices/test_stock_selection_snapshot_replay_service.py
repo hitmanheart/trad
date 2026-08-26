@@ -396,6 +396,35 @@ def test_replay_selector_lineage_uses_loaded_registry_metadata() -> None:
     assert lineage["stock_selector_manifest_path"].endswith("manifest.json")
 
 
+def test_replay_selector_lineage_accepts_prefixed_runtime_config() -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    lineage = m._selector_lineage_from_context(
+        SimpleNamespace(
+            selector_config={
+                "lgbm_ranker_feature_set_version": "features_v12_adjusted",
+                "lgbm_ranker_feature_set_version_by_trader": {"stable": "features_stable"},
+                "lgbm_ranker_price_adjustment_semantics_by_trader": {
+                    "stable": "raw_ohlc_times_same_day_adj_factor_v1"
+                },
+                "lgbm_ranker_price_input_identity_by_trader": {
+                    "stable": {"identity_scope": "daily_snapshot_sha256_v1"}
+                },
+                "manifest_path": "runtime_data/selector/prefixed_manifest.json",
+            }
+        )
+    )
+
+    assert lineage["feature_set_version"] == "features_v12_adjusted"
+    assert lineage["feature_set_version_by_trader"] == {"stable": "features_stable"}
+    assert lineage["price_adjustment_semantics_by_trader"] == {
+        "stable": "raw_ohlc_times_same_day_adj_factor_v1"
+    }
+    assert lineage["price_input_identity_by_trader"] == {
+        "stable": {"identity_scope": "daily_snapshot_sha256_v1"}
+    }
+
+
 def test_stock_selection_snapshot_replay_service_replay_writes_snapshots_without_moe_service(tmp_path, monkeypatch) -> None:
     from zservices.trading import stock_selection_snapshot_replay_service as m
 

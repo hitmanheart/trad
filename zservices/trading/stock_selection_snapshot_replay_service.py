@@ -266,9 +266,22 @@ def _selector_lineage_from_context(runner_ctx: _SelectionRunnerContext) -> JsonD
             _dict_or_empty(current_registry.get("current")).get("metadata")
         )
 
+    config_key_aliases = {
+        "feature_set_version": "lgbm_ranker_feature_set_version",
+        "feature_set_version_by_trader": "lgbm_ranker_feature_set_version_by_trader",
+        "price_adjustment_semantics_by_trader": "lgbm_ranker_price_adjustment_semantics_by_trader",
+        "price_input_identity_by_trader": "lgbm_ranker_price_input_identity_by_trader",
+    }
+
     def _first_value(key: str) -> object:
-        value = config.get(key)
-        return value if value not in (None, "", {}, []) else registry_metadata.get(key)
+        for source in (config, registry_metadata):
+            for candidate_key in (key, config_key_aliases.get(key, "")):
+                if not candidate_key:
+                    continue
+                value = source.get(candidate_key)
+                if value not in (None, "", {}, []):
+                    return value
+        return None
 
     feature_set_by_trader = _dict_or_empty(_first_value("feature_set_version_by_trader"))
     price_semantics_by_trader = _dict_or_empty(

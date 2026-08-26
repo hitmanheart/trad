@@ -246,3 +246,49 @@ Bandit 扫描适合安全/代码卫生提示，不适合直接作为当前正式
 - Layer-2 LGBM Top20 与正式 `stock_selection_history` 对账：有序完全相同 `6/48`，集合完全相同 `12/48`，平均交集 `17.90/20`，最低 `9/20`。模型路径、feature set/scope、MarketEnv model identity、`selector_score_return_blend_v1` 版本及 48 个 seat-day 的 blend sample count 全部一致；因此剩余差异不再归因于 CandidateGeneration 降级、PIT 标签边界、180 日 facts-only gate 或评分算法重复实现。
 - 研究快照已记录完整的 CandidateGeneration、execution-history gate、feature scope 与 selector manifest 血缘；正式历史的前 5 个日期（20 个 seat-day）嵌套 diagnostics 仍缺少 `price_adjustment_semantics`，历史记录也没有可复用的完整 `price_input_identity`。由于正式历史没有保存足够的特征/价格输入指纹，当前仍不能证明逐项 score/Top20 可复现，状态保持 `research-only / DO_NOT_ATTRIBUTE`，不据此判断 selector 质量、RL 质量或近期收益。
 - 维护决定：保留 refresh replay 作为当前接线与输入身份证据；后续正式/研究快照继续沿用同一 lineage 字段，并把“候选集闭合”和“Layer-2 score 可复现”分开验收。未满足完整输入指纹前，不启动 selector/RL 训练、不修改正式 registry、不把该隔离目录写入 formal latest/history/manifest。
+
+## 2026-08-26 09:28 快照血缘留痕补强
+
+- 在正式快照写盘边界补充了一个最小回收逻辑：当 registry/task 元数据没有逐席价格语义时，优先使用 selector 已在本次评分中产生的 `diagnostics.price_adjustment_semantics`，并在 diagnostics 已提供时保留 `price_input_identity`。显式 registry 元数据仍优先，因而不会覆盖已绑定的身份。
+- 研究 replay 的既有 lineage 读取器同时兼容 `feature_set_version*`、`price_*_by_trader` 与正式 runtime config 中的 `lgbm_ranker_*` 前缀键，避免冻结 selector override 已有身份却在 replay 边界丢失。
+- 该改动不改变候选集合、分数、模型、订单或仓位，只减少“模型实际已知道但快照没有记录”的血缘缺口；历史快照不回写，仍按 `research-only / DO_NOT_ATTRIBUTE` 处理。
+- Docker 定向验证：replay lineage `22 passed`，LGBM ranker `32 passed`，新增快照留痕场景通过，Ruff 与 `git diff --check` 通过。相关快照测试文件整组为 `8 passed, 1 failed`；失败项是既有 score-return blend 小样本校准不足，不由本次快照留痕改动触发。
+
+### plain key 与 `lgbm_ranker_*` 的清理判断
+
+- 当前不能删除任一组：plain key 是正式/研究 snapshot 的 lineage 契约，`lgbm_ranker_*` 是 selector registry/config 的内部配置契约；两者处在不同边界，不是同一字段的两份正式主链。
+- 后续若要收敛，推荐只保留一个已有的“配置归一化入口”：内部 config 继续使用 `lgbm_ranker_*`，快照/计划/读板继续使用 plain key；新代码禁止在业务层自行猜测别名。历史快照不批量重写，待所有消费者完成迁移且有完整回放验证后，再评估是否减少读取兼容。
+
+## 2026-08-26 10:40 现状治理与 max_orders 对照结论
+
+- scheduler 运行态 JSON 快照统一复用既有 `AtomicFileWriter` 写入；该改动只改变写入安全性，不改变字段、路径、schema、正式计划生成或账户/订单语义。Docker/app 原子写入定向测试通过；相关 selector/style-fit 整组回归仍保留一个既有的小样本 score-return blend 失败（校准样本不足触发 fail-fast），不能记为整组全绿。
+- 对照索引 `production_aligned_replay_last__research_current_incumbents_formal_current_max_orders3_fair25d_2.json` 与 `...max_orders8..._2.json` 均显示同一窗口 `2026-06-30..2026-08-04`、同一 selector digest `642af652bd709b1c`、同一 account digest `a12e1e7e21010ed8`；两份策略 override 的意图分别是 `max_orders=3` 与 `max_orders=8`，其 policy digest 也确实不同。两者都包含五席旧口径（含 `default`），不是当前四席正式主线的直接证据。
+- 但两份 `last` 引用的 history 主报告、offline-eval 报告和生成计划目录均已不存在。当前仍能确认配置差异与 25 日有效证据门状态，不能复核费后收益、Sharpe、最大回撤、换手、成本、拒单或逐 trader 归因。
+- 因此关闭“直接放宽 opportunistic `max_orders`”假设：不把这两份索引摘要当成收益改善证据，不改正式上限，不启动由该对照驱动的 RL/selector 训练。若以后重做，应使用当前四席、同一滚动研究账户、同一 selector/RL identity，并保留可复核的 `last + history + offline_eval + generated_plans` 整组产物。
+
+### AGENTS.md 修订评估
+
+- 当前不修订 `AGENTS.md`。现有条款已经要求复用优先、一次性分析 no-write、无消费者/退出条件不得新增、研究与正式隔离，以及连续堆材料而无状态变化时停止（见相关流程复杂度、反臃肿、反停滞条款）。
+- 本轮暴露的是研究产物生命周期和索引孤儿问题，不是执行规范缺少原则。新增规则会重复现有要求，增加维护面；后续若同类问题再次发生，再考虑最小补充 `owner / channel / consumer / expiry-or-exit` 四项研究产物元数据，而不是扩写整份代理规范。
+
+## 2026-08-26 11:15 fix-trad-3 只读复核
+
+- `fix-trad-3.md` 中关于“重复工具与并行体系真实存在”的核心事实基本成立：当前仓库扫描得到 `_utc_now_iso` 99 个定义、`_safe_write_json` 69 个定义、`_dict_or_empty` 128 个定义、`_as_dict` 125 个定义；`ValidationLevel`、`CacheLevel`、`ErrorSeverity`、`ErrorCategory` 和 `IServiceOrchestrator` 确有重复声明；offline compare 也确有 `trade_gate / position_sizing_mode / max_position_size / exit_policy / phase0` 五个服务入口。该结果说明维护成本和口径漂移风险真实存在，但不等于这些入口都能立即删除或合并。
+- “关键产物原子写不统一”也属实，但不能把 69 个同名 helper 一概判为正式交易主链风险：部分实现已有临时文件后替换或仅服务 research-only 产物，必须按生产者、消费者、路径和可回滚性逐项收口。本轮已先把 scheduler 运行态快照统一到既有 `AtomicFileWriter`，未对全仓做高风险批改。
+- 体量判断基本属实：`production_aligned_replay_service.py` 约 3,488 行，`runtime_data` 当前约 268,647 个文件、`*_last.json` 约 1,738 个；这证明生命周期治理需要加强，但不能用文件数直接推导“旁路代码不应存在”。研究/诊断产物只有在无消费者、无审计价值且满足退役条件时才可清理。
+- `fix-trad-3.md` 的根因判断不完整：现行 `AGENTS.md`/`DESIGN.md` 已明确“一次性分析优先 no-write”“无消费者、验收指标和退出条件不得新增”“研究与正式隔离”“连续堆材料而无状态变化时停止”。因此问题主要是历史批次未持续执行这些已有约束，以及缺少统一的研究产物索引/生命周期回收，而不是规范原则缺失。
+- 处理决定：不修改 `AGENTS.md`，不启动全局微工具合并、巨型文件重构或五套 compare 一刀切删除。后续只在当前主线触及的边界做单一职责收口；研究产物继续使用隔离根，并以现有 `last + history + offline_eval + generated_plans + trajectories` 组作为可复核单位。只有完成消费者清零、入口迁移、历史审计替代和 Docker 定向回归后，才允许退役具体旧入口。
+
+## 2026-08-26 11:36 current-selector refresh 失败日核验
+
+## 2026-08-26 12:40 同源 app refresh 验收
+
+- 同源 `Docker/app` 重跑已完成：`picked_days=26`、`written_sl=26`、`failed_days=0`；26 个快照共 104 个席位行，四席齐全，CandidateGeneration `degraded=false` 为 `104/104`，score-return blend `applied` 为 `104/104`，selector version 全部与当前 registry 一致。
+- 该隔离快照现在具备进入 current-incumbents policy RAW fair25d 的输入条件；仍不写正式 registry、订单、仓位或账户账本。
+- Docker/app 定向回归结果为 `31 passed, 1 failed`：失败仍是既有小样本 score-return blend 夹具的校准样本不足 fail-fast；真实 26 日重放已用完整样本通过，不放宽该门槛。`fix-trad-3.md` 与孤立 `0.01` 均已安全删除，删除前确认均为未追踪且无代码消费者；核验结论保留在本文件。
+
+- `2026-07-21..2026-08-25` 的 formal-current refresh 运行结束：`picked_days=26`、`written_sl=25`、`failed_days=1`。缺失日为 `2026-08-25`，不是未来行情窗口问题。
+- 该日的 fail-closed 错误已由 Docker/app 只读包装复核：`opportunistic` 因 `amount_ratio_10v10`、`volume_ratio_10v10`、`energy_confirm_uptrend`、`relative_strength_20d` 等字段缺失而触发 `candidate_generation_degraded_for_replay`；`explorer` 因 `energy_confirm_uptrend`、`amount_ratio_10v10`、`volume_ratio_10v10`、`energy_stall_risk`、`quiet_pullback_quality` 等字段缺失而触发同一降级。系统因此拒绝写入该日部分四席快照，未伪造完整证据。
+- 结论：本地最新特征供应仍未达到四席统一 CandidateGeneration 契约。不能用 25 个成功日冒充完整 26 日 fair25d，也不能把该失败归因于 selector、RL 或持仓周期。下一步先补齐该日特征列并做同日四席重放；若暂不补齐，只能把窗口安全截止到 `2026-08-24`，并明确这是 25 日窗口之外的缺口处理，不修改正式 registry。
+- 进一步核验发现，字段并非宿主数据缺失，而是容器挂载分叉：`scheduler` 与 `app` 绑定当前 `G:\\gp\\trad`，可读到该日 `5546` 行、`22` 列的 ready 文件；`scheduler_iofast` 使用只读 `trad_trad_data_unified_snapshot` 卷，该卷没有 `20260825_stock_behavior.csv`。因此本轮不在 stale 的 `scheduler_iofast` 上补造字段，也不把容器差异误诊为业务数据缺口。
+- 运行决定：当前 refresh 目录只保留 25 个成功日作为失败证据，不进入 fair25d。后续改用同源当前数据的 Docker `app` 容器重跑隔离快照；完成后仍需检查 26/26、四席齐全、`degraded=false` 和 selector identity，再启动 fair25d replay。

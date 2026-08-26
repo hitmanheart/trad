@@ -1339,6 +1339,25 @@ def _persist_stock_selection_snapshots(
     price_input_identity_by_trader = _dict_or_empty(
         selector_config_meta.get("price_input_identity_by_trader")
     )
+
+    # Persist the selector's own serving diagnostics when registry metadata is
+    # from an older snapshot or omits per-trader price lineage.  The selector
+    # already resolved these values while scoring; recovering them here keeps
+    # the canonical snapshot self-describing without changing selection.
+    for trader_type, raw_payload in by_trader_v2.items():
+        if not isinstance(raw_payload, dict):
+            continue
+        diagnostics = _dict_or_empty(raw_payload.get("diagnostics"))
+        trader_key = str(trader_type)
+        if trader_key not in price_adjustment_semantics_by_trader:
+            semantics = str(diagnostics.get("price_adjustment_semantics") or "").strip()
+            if semantics:
+                price_adjustment_semantics_by_trader[trader_key] = semantics
+        if trader_key not in price_input_identity_by_trader:
+            identity = _dict_or_empty(diagnostics.get("price_input_identity"))
+            if identity:
+                price_input_identity_by_trader[trader_key] = identity
+
     if (
         feature_set_version
         or feature_set_version_by_trader
