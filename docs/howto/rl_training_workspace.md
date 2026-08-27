@@ -2,14 +2,14 @@
 文件名：rl_training_workspace.md
 文件职责：
 - 说明 Web `RL训练总览` 页的正式职责、事实来源与适用场景；
-- 帮助新人和 AI 快速区分"系统概览 / 云端归因设置 / RL训练总览"的边界，避免 UI 脑裂。
+- 帮助新人和 AI 快速区分"系统概览 / RL训练总览"的边界，避免 UI 脑裂。
 
 # RL训练总览页
 
 ## 0）当前定位
 
 - Web `RL训练总览` 页只聚合已有 RL 正式事实，不新增第二套训练评估中心。
-- 固定读法：当前正式冠军 -> 最近训练 -> 正式赚钱证据 -> 分层辅助证据 -> RL 归因 -> 云端训练后复盘。
+- 固定读法：当前正式冠军 -> 最近训练 -> 正式赚钱证据 -> 分层辅助证据 -> RL 归因。
 - 训练结果窗口读法：训练内指标只作研究筛选；判断当前模型是否值得替换冠军，唯一读取训练 run 内冻结的近期连续 `25d` paired policy RAW compare。formal-current 只服务下游兑现归因和未来资金公式研究，不决定 RL 模型强弱，也不驱动当前生产固定等权。
 - 本页用于判断"最近 RL 是否更强、问题更像在哪层"，不负责触发训练、晋升冠军或重算赚钱指标。
 
@@ -29,11 +29,9 @@
   - 当前正式冠军是谁；
   - 最近训练有没有在跑、最近一轮训练结果如何；
   - 正式赚钱证据最近对 4 个 trader 是正是负；
-  - RL 当前更像卡在上游选股、Bayes/Kelly 可信度、Team Gate / 仓位治理、执行约束，还是市场环境失配；
-  - 最近一次 `training_post_eval`（训练后复盘）云端归因说了什么。
+  - RL 当前更像卡在上游选股、Bayes/Kelly 可信度、Team Gate / 仓位治理、执行约束，还是市场环境失配。
 
 - 这页不回答什么
-  - 不负责手动触发云端归因；
   - 不负责修改训练参数；
   - 不负责晋升/切换正式冠军；
   - 不重算第二套收益、回撤、胜率、换手指标。
@@ -44,10 +42,9 @@
   - 定位：全系统综合只读摘要；
   - 口径：只保留 RL 的简版摘要与入口提示，不承担 RL 全链路阅读职责。
 
-- `云端归因设置`
-  - 定位：云端归因操作台；
-  - 口径：负责配置 provider、看场景、手动触发、看最近云端结果；
-  - 不承担 RL 训练总览职责。
+- 旧 `云端归因设置`
+  - provider、HTTP transport、设置页和手工触发入口已退役；
+  - 历史 JSON 仅作追溯，不得读成当前复盘、训练门禁或 AI 决策输入。
 
 - `RL训练总览`
   - 定位：RL 主看板；
@@ -84,10 +81,9 @@
   - 通过 `resolve_current_research_fair25d_evidence(...)` 解析 current-incumbents fair25d。
   - challenger 使用训练批次内冻结的 paired policy RAW compare，不读取根目录全局 offline-eval latest；现行门禁细则只链接 `RL_TRAINING_GOVERNANCE.md`，本页不复制。
 
-- 云端训练后复盘
-  - `runtime_data/review/cloud_review_scene_last/training_post_eval.json`
-  - 默认复盘对象：`runtime_data/tmp/rl_training_batch_last.json` 这条正式训练批次 latest。
-  - 旧 R轨 隔离训练读板仅允许作为历史追溯；R轨 实现入口已删除，不能作为旁路提示自动并入 `training_post_eval` 的正式结论。
+- 历史训练后云端复盘
+  - 旧 `runtime_data/review/cloud_review_scene_last/training_post_eval.json` 仅作历史追溯，不是当前页面事实来源。
+  - 旧 R轨 隔离训练读板和 `training_post_eval` 均不得作为正式 RL promotion、serving cutover 或 AI 决策输入。
 
 ## 3.1）当前 3 条正式 RL 训练入口默认读法
 
@@ -138,15 +134,11 @@
 - 第 5 看：RL 归因
   - 它只回答"更像哪里出问题"，不替代正式赚钱结论。
 
-- 第 6 看：云端训练后复盘
-  - 它只作为补充解释，不替代本地正式证据。
-
 ## 5）固定验收观察点
 
-- 固定读板只看 4 类事实：
+- 固定读板只看 3 类事实：
   - formal repeat 第 2 轮是否按 `same_pool` 跑；
   - 晋级比较是否优先按费后收益；
-  - 手工正式训练结束后是否自动补 `training_post_eval`；
   - 无订单时是否能区分"模型没信号"和"风控/资金视图先卡住了"。
 
 - 观察点 1：formal repeat 口径
@@ -164,18 +156,7 @@
   - 正式期望值：`promotion_decision.policy_raw_compare` 指向冻结同窗 paired policy RAW fair25d，主指标为 `profitability_after_fee`。
   - 缺失 RAW 轨迹、身份或费后收益时直接视为缺证，不得回退 formal、训练均值或旧窗口指标。
 
-- 观察点 3：训练后复盘闭环
-  - 看 `runtime_data/tmp/rl_training_batch_last.json`
-    - 当前允许新增：`cloud_review_training_post_eval.generated / status / review_scene`
-  - 看正式云端结果
-    - `runtime_data/review/cloud_review_scene_last/training_post_eval.json`
-  - 固定阅读顺序
-    - 先看 `stock_selection_quality`
-    - 再看 `position_sizing_posterior / profit_path_diagnostics`
-    - 最后才看 `training_post_eval`
-  - 手工正式长训跑完后，必须能自动接上训练后复盘，不再少一截云端反馈。
-
-- 观察点 4：无订单根因拆分
+- 观察点 3：无订单根因拆分
   - 看 `runtime_data/review/review_case_pack_last.json`
     - 若 `orders_count=0` 且确有风控硬阻断证据，当前期望 code：`risk_hard_limits_blocked_no_order`
     - 只有没有这类证据时，才应继续看到：`low_conviction_or_no_valid_order`

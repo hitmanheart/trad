@@ -41,14 +41,6 @@ SCHEMA_VERSION = "review_case_pack_v1"
 _RUNTIME_ROOT = Path("runtime_data")
 _RUNTIME_TEST_DIR = "test"
 _RUNTIME_TMP_DIR = "tmp"
-_CLOUD_REVIEW_FOCUS_ORDER: tuple[str, ...] = (
-    "formal_evaluation",
-    "upstream_selection",
-    "posterior_sizing",
-    "team_gate",
-    "execution_constraints",
-    "cognitive_review",
-)
 JsonDict = dict[str, object]
 
 _RESPONSIBILITY_SPLIT_SUMMARY: tuple[JsonDict, ...] = (
@@ -381,10 +373,6 @@ def _build_analysis_appendix_references(*, preferred_root: Path) -> tuple[list[J
             }
         )
     return references, missing
-
-
-def build_cloud_review_focus_order() -> list[str]:
-    return [str(item) for item in _CLOUD_REVIEW_FOCUS_ORDER]
 
 
 def build_responsibility_split_summary() -> list[JsonDict]:
@@ -887,7 +875,6 @@ def generate_review_case_pack_report(
                 market_env_validation=market_env_validation,
             ),
             "responsibility_split_summary": build_responsibility_split_summary(),
-            "cloud_review_focus_order": build_cloud_review_focus_order(),
             "weekly_action_items": _as_list(weekly_results.get("action_items")),
             "trader_style_snapshot": _as_dict(weekly_results.get("trader_style_snapshot")),
             "distribution_phase5_gate_review": build_distribution_phase5_gate_review_summary(
@@ -921,7 +908,6 @@ def generate_review_case_pack_report(
 
 
 __all__ = [
-    "build_cloud_review_focus_order",
     "build_responsibility_split_summary",
     "generate_review_case_pack_report",
     "resolve_cognitive_evidence_mode",

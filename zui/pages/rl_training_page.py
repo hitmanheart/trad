@@ -3,7 +3,7 @@
 文件名：rl_training_page.py
 文件职责：
 - 在 UI 中集中展示 RL 训练主线的正式事实；
-- 帮助人类和 AI 用一页看清“当前正式冠军、最近训练、正式赚钱证据、RL归因、训练后云端复盘”。
+- 帮助人类和 AI 用一页看清“当前正式冠军、最近训练、正式赚钱证据和 RL归因”。
 """
 
 from __future__ import annotations
@@ -72,7 +72,7 @@ class RlTrainingPage(ZBasePage):
     def render_content(self) -> None:
         st.info(
             "先看四席当前冠军在同一 fair25d 窗口的费后能力，再看最近训练；"
-            "RL归因、云端复盘只负责解释，不替代正式结论。"
+            "RL归因只负责解释，不替代正式结论。"
         )
         view = build_rl_training_workspace_view_model()
         st.write(f"- **当前页面状态**：`{_status_text(view.get('status'))}`")
@@ -171,43 +171,6 @@ class RlTrainingPage(ZBasePage):
         if trader_hint_rows:
             st.markdown("#### 按 Trader 提示")
             st.dataframe(pd.DataFrame(trader_hint_rows), use_container_width=True, hide_index=True)
-
-        st.markdown("### 正式训练批次云端复盘（training_post_eval）")
-        st.write("这是云端补充解释，默认复盘 `runtime_data/tmp/rl_training_batch_last.json`；research-only 训练不会自动并入本结论。")
-        training_post_eval = _dict_or_empty(view.get("training_post_eval_cloud_review"))
-        st.write(f"- **云端复盘文件**：`{_path_text(training_post_eval.get('path'))}`")
-        st.write(f"- **复盘状态**：`{_status_text(training_post_eval.get('status'))}`")
-        st.write(f"- **归因基准日**：`{_text_or_dash(training_post_eval.get('as_of_date'))}`")
-        st.write(f"- **复盘窗口终点**：`{_text_or_dash(training_post_eval.get('window_end'))}`")
-        st.write(f"- **复盘生成时间**：`{_text_or_dash(training_post_eval.get('generated_at'))}`")
-        if str(training_post_eval.get("training_source_boundary") or "").strip():
-            st.write(f"- **复盘对象边界**：`{_text_or_dash(training_post_eval.get('training_source_boundary'))}`")
-        if str(training_post_eval.get("training_report_path") or "").strip():
-            st.write(f"- **复盘对象文件**：`{_path_text(training_post_eval.get('training_report_path'))}`")
-        completed_traders = _list_or_empty(training_post_eval.get("completed_traders"))
-        if completed_traders:
-            st.write("- **复盘覆盖 Trader**：" + "、".join(str(item) for item in completed_traders))
-        research_hint = _dict_or_empty(training_post_eval.get("latest_research_training_hint"))
-        if bool(research_hint.get("is_newer_than_reviewed_training")):
-            completed = "、".join(
-                str(item) for item in _list_or_empty(research_hint.get("completed_traders")) if str(item).strip()
-            )
-            st.warning(
-                "发现更新的 research-only 训练结果未纳入本次正式训练复盘："
-                f"Trader={completed or '-'}；"
-                f"生成时间={str(research_hint.get('generated_at') or '-') }；"
-                f"来源文件=`{str(research_hint.get('source_path') or '')}`。"
-            )
-        if str(training_post_eval.get("primary_cause") or "").strip():
-            st.write(f"- **主因**：{str(training_post_eval.get('primary_cause') or '')}")
-        recommendations = _list_or_empty(training_post_eval.get("recommendations"))
-        if recommendations:
-            st.markdown("#### 云端建议（最多展示 3 条）")
-            for item in recommendations:
-                st.write(f"- {str(item)}")
-        elif str(training_post_eval.get("status") or "") == "missing":
-            st.info("当前还没有训练后云端复盘结果。需要时可去 `云端归因设置` 页触发或查看场景工作台。")
-
 
 def render_rl_training_page() -> None:
     page = RlTrainingPage()

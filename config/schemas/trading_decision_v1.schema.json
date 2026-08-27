@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "trad://schemas/trading_decision_v1.schema.json",
+  "title": "Research-only AI trading decision",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "ai_input_fingerprint",
+    "status",
+    "decisions_by_trader"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "trading_decision_v1"
+    },
+    "ai_input_fingerprint": {
+      "$ref": "#/$defs/sha256"
+    },
+    "status": {
+      "enum": [
+        "ready",
+        "partial",
+        "unavailable"
+      ]
+    },
+    "decisions_by_trader": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stable",
+        "trend",
+        "opportunistic",
+        "explorer"
+      ],
+      "properties": {
+        "stable": {
+          "$ref": "#/$defs/seatDecision"
+        },
+        "trend": {
+          "$ref": "#/$defs/seatDecision"
+        },
+        "opportunistic": {
+          "$ref": "#/$defs/seatDecision"
+        },
+        "explorer": {
+          "$ref": "#/$defs/seatDecision"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "seatDecision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "targets",
+        "abstain_reason"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "ready",
+            "partial",
+            "unavailable"
+          ]
+        },
+        "targets": {
+          "type": "array",
+          "maxItems": 80,
+          "items": {
+            "$ref": "#/$defs/target"
+          }
+        },
+        "abstain_reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 240
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "symbol",
+        "target_position_seat_local",
+        "reason_codes",
+        "evidence_refs"
+      ],
+      "properties": {
+        "symbol": {
+          "type": "string",
+          "pattern": "^[0-9]{6}\\.(SH|SZ|BJ)$"
+        },
+        "target_position_seat_local": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "reason_codes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "selector_support",
+              "selector_coverage_limit",
+              "raw_confirm",
+              "raw_override",
+              "holding_risk",
+              "cash_constraint",
+              "market_regime",
+              "sector_state",
+              "price_behavior",
+              "event_evidence",
+              "evidence_conflict",
+              "evidence_gap"
+            ]
+          }
+        },
+        "evidence_refs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^/model_input(?:/.*)?$",
+            "maxLength": 256
+          }
+        }
+      }
+    }
+  }
+}

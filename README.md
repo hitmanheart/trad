@@ -19,8 +19,8 @@
 - 其他当前主线入口补充：
   - RL 训练与晋级入口：`docs/architecture/RL_MAINLINE_GUIDE.md`、`docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`；历史职责迁移阶段只作归档审计，不是当前运行入口。
   - UI 正式页面口径：`RL训练总览 / 选股信息 / 诊断 / ICIR选股质量 / 赚钱诊断` 只做正式事实读板或只读诊断，不在 UI 内重算第二套训练、选股或赚钱结论；页面分组和读法细节统一看 `docs/howto/evaluation_entrypoints.md` 与 `docs/architecture/PROJECT_CONTRACTS.md`。
-  - UI 页面依赖治理：`zui/pages` 不直接 import `zservices.*`；只读展示语义和 UI 操作入口统一走 `zui.services.*` 薄 facade（如 `trading_plan_read_model`、`cloud_review_operations`、`data_download_operations`、`data_management_operations`、`system_overview_operations`、`trading_plan_operations`）。facade 只收口依赖边界，不改变 scheduler request、下载、云端归因、正式计划、账本、订单、仓位或 latest/history/manifest 语义。
-  - 红线：根因复核、赚钱诊断、云端归因、策略监控、数据管理和生产对齐回放都不得覆盖正式交易计划、账本、模型 registry/current/serving、订单、仓位或其他正式主链的 latest/history/manifest；各工具只可写自身已登记的隔离读板与回执。
+  - UI 页面依赖治理：`zui/pages` 不直接 import `zservices.*`；只读展示语义和 UI 操作入口统一走 `zui.services.*` 薄 facade（如 `trading_plan_read_model`、`data_download_operations`、`data_management_operations`、`system_overview_operations`、`trading_plan_operations`）。facade 只收口依赖边界，不改变 scheduler request、下载、正式计划、账本、订单、仓位或 latest/history/manifest 语义。
+  - 红线：根因复核、赚钱诊断、AI 研究组合决策、策略监控、数据管理和生产对齐回放都不得覆盖正式交易计划、账本、模型 registry/current/serving、订单、仓位或其他正式主链的 latest/history/manifest；各工具只可写自身已登记的隔离读板与回执。
 - 生产对齐回放入口：`tools/run_production_aligned_replay.py`；UI 从 Web `诊断 -> 生产对齐回放` 进入；模式、产物、账户快照、赚钱诊断刷新和隔离目录规则统一看 `docs/howto/evaluation_entrypoints.md` 的 `0.5B 回测 / 回放工具地图` 与 `docs/architecture/PROJECT_CONTRACTS.md`。
   - 红线：回放/compare 产物只能做证据，不得覆盖正式 `reports/trader_plans/*`、官方账本、`runtime_data/accounting/*`、`paper_trading_last.json`、模型 registry/current/serving 或其他正式主链的 latest/history/manifest；允许写 replay 自身已登记的 official 读板和显式 channel 隔离证据。训练输入审计发现正式 plan 过期时必须 fail-fast 并请求 scheduler 导出，禁止以缺失账户上下文的临时重建覆盖正式计划。
   - 正式训练、模型版本、共享层和接口治理入口分别看 `docs/architecture/RL_TRAINING_GOVERNANCE.md`、`docs/howto/rl_training_workspace.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md`、`share/README-share-layer.md` 与 `docs/architecture/PROJECT_CONTRACTS.md`；README 不再重复维护动态命令和历史流水。
@@ -174,7 +174,7 @@
 - 固定入口：
   - 总目录：`runtime_data/context_hub/manifest/context_hub_last.json`
   - 日级只读摘要：`runtime_data/market_env_regime_similarity_last.json`、`runtime_data/market_env_validation_last.json`、`runtime_data/trading_plan_brief_last.json`
-  - 复盘资产：`runtime_data/review/review_case_pack_last.json`、`runtime_data/review/review_memory_last.json`、`runtime_data/review/strategy_quality_last.json`、`runtime_data/review/cloud_review_last.json`
+  - 复盘资产：`runtime_data/review/review_case_pack_last.json`、`runtime_data/review/review_memory_last.json`、`runtime_data/review/strategy_quality_last.json`；旧 `cloud_review` 仅保留历史 JSON，不再是当前入口。
   - 测试态 / 临时打包只允许写 `runtime_data/test/*`，不得覆盖正式 `runtime_data/*_last.json`。
 - 固定阅读顺序：
   - 人看 UI：开盘前看简报页；有疑问看交易计划页；收盘后看复盘归因页。
@@ -184,8 +184,8 @@
   - 长期记忆主链固定为 `facts -> review_case_pack -> review_memory / strategy_quality`；`paper / backfill / replay / cloud_review / RL 训练摘要` 只能作为上游线索或只读附录。
   - `context_hub`、`evaluation_asset_manifest`、`cognitive_asset_manifest` 只做索引和阅读顺序，不重算指标、不复制正文、不输出本地裁决。
 - 权威说明：
-  - 字段契约、产物纪律、云端归因场景、临时 smoke 命令和验收口径统一看 `docs/architecture/PROJECT_CONTRACTS.md` 与 `docs/howto/evaluation_entrypoints.md`；`*ARCHIVE*.md` 只作历史追溯。
-  - README 不再维护云端桥接、目录枚举、命令流水和字段级说明，避免把入口文档变成第二套设计文档。
+  - 字段契约、产物纪律、AI 研究组合决策边界、临时 smoke 命令和验收口径统一看 `docs/architecture/PROJECT_CONTRACTS.md` 与 `docs/howto/evaluation_entrypoints.md`；`*ARCHIVE*.md` 只作历史追溯。
+  - README 不再维护已退役云端桥接、目录枚举、命令流水和字段级说明，避免把入口文档变成第二套设计文档。
 ## 2.0.1) 新人 / 新 AI 固定交接清单（5 分钟版）
 - 目标：让新人或新开窗口的 AI 先认准入口、事实和红线，不在 README 里维护命令流水或字段级设计。
 - 固定先读：
@@ -199,11 +199,9 @@
   - `runtime_data/review/review_case_pack_last.json`
   - `runtime_data/review/review_memory_last.json`
   - `runtime_data/review/strategy_quality_last.json`
-  - `runtime_data/review/cloud_review_last.json`
   - 需要日级上下文时再看 `runtime_data/trading_plan_brief_last.json` 与 `runtime_data/market_env_regime_similarity_last.json`
 - 固定判断顺序：
-  - 先信本地正式事实，再看云端只读归因。
-  - 云端结论与本地事实冲突时，以本地正式事实为准，云端结论只作为候选分析。
+  - 先信本地正式事实，再看明确标注为研究或回放的只读附录。
   - `runtime_data/test/*` 只能做临时验证，不能冒充正式最新结果。
   - 只来自 `backfill/replay/research-only` 的结论只能当研究候选，不能直接上线。
 - 命令、字段和验收承接：

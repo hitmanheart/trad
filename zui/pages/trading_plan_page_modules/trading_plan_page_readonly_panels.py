@@ -99,6 +99,119 @@ def _float_or_none(value: object) -> float | None:
         return None
 
 
+def _format_position(value: object) -> str:
+    position = _float_or_none(value)
+    return f"{position:.1%}" if position is not None else "-"
+
+
+def _humanize_ai_decision_source(value: object) -> str:
+    source = str(value or "").strip()
+    if source == "ai_trading_decision":
+        return "AI 目标"
+    if source == "policy_raw_fallback":
+        return "RAW 回退"
+    return source or "-"
+
+
+def render_ai_trading_decision_comparison_panel(
+    *,
+    st: _StreamlitLike,
+    formal_rows: JsonRows,
+    research_view: JsonDict,
+    humanize_trader: Callable[[object], str],
+) -> None:
+    """并列展示同日正式建议与 validated A 轨研究目标。"""
+    if research_view.get("enabled") is not True or research_view.get("status") != "ready":
+        return
+
+    target_rows = _dict_rows_or_empty(research_view.get("target_rows"))
+    technical = _dict_or_empty(research_view.get("technical_difference"))
+    technical_rows = _dict_rows_or_empty(technical.get("rows"))
+
+    st.markdown("---")
+    st.markdown("### 正式建议与 AI 研究目标（同日对照）")
+    st.caption(
+        "AI 栏是 research-only 目标组合，不是订单、成交或收益承诺；"
+        f"计划日={research_view.get('as_of_date') or '-'}，"
+        f"策略版本={research_view.get('policy_version') or '-'}。"
+    )
+    formal_column, ai_column = st.columns(2)
+    with formal_column:
+        st.markdown("#### 现行正式操作建议")
+        if formal_rows:
+            st.dataframe(
+                [
+                    {
+                        "席位": humanize_trader(row.get("owner_trader")),
+                        "股票": (
+                            ((str(row.get("name") or "").strip() + " ") if str(row.get("name") or "").strip() else "")
+                            + str(row.get("symbol") or "")
+                        ),
+                        "正式动作": str(row.get("action") or "待定"),
+                        "账户目标仓位": _format_position(row.get("target_position")),
+                    }
+                    for row in formal_rows
+                ],
+                use_container_width=True,
+                hide_index=True,
+            )
+        else:
+            st.info("当日正式建议为空。")
+
+    with ai_column:
+        st.markdown("#### AI 研究目标（未下单）")
+        if target_rows:
+            st.dataframe(
+                [
+                    {
+                        "席位": humanize_trader(row.get("trader")),
+                        "股票": str(row.get("symbol") or ""),
+                        "席位内目标仓位": _format_position(row.get("target_position_seat_local")),
+                        "编译来源": _humanize_ai_decision_source(row.get("decision_source")),
+                        "未采纳原因": "、".join(
+                            str(item)
+                            for item in _list_or_empty(row.get("not_adopted_reasons"))
+                            if str(item).strip()
+                        )
+                        or "-",
+                    }
+                    for row in target_rows
+                ],
+                use_container_width=True,
+                hide_index=True,
+            )
+        else:
+            st.info("当日 AI 研究目标为空。")
+
+    with st.expander("查看 formal / RAW / AI 技术差异（研究详情）", expanded=False):
+        st.caption("RAW 仅用于技术归因，不是第三套操作建议；本表不构成收益证据。")
+        if technical_rows:
+            st.dataframe(
+                [
+                    {
+                        "席位": humanize_trader(row.get("trader")),
+                        "股票": str(row.get("symbol") or ""),
+                        "正式目标(席位内)": _format_position(row.get("formal_target_position_seat_local")),
+                        "RAW目标(席位内)": _format_position(row.get("raw_target_position_seat_local")),
+                        "AI目标(席位内)": _format_position(row.get("ai_target_position_seat_local")),
+                        "编译目标(席位内)": _format_position(row.get("compiled_target_position_seat_local")),
+                        "AI是否采纳": "是" if row.get("ai_adopted") is True else "否",
+                        "未采纳原因": "、".join(
+                            str(item)
+                            for item in _list_or_empty(row.get("not_adopted_reasons"))
+                            if str(item).strip()
+                        )
+                        or "-",
+                    }
+                    for row in technical_rows
+                ],
+                use_container_width=True,
+                hide_index=True,
+            )
+        else:
+            st.info("当日没有可展示的技术差异。")
+
+
 def render_market_overview_panel(
     *,
     st: _StreamlitLike,

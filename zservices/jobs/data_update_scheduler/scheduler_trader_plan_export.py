@@ -1320,6 +1320,126 @@ def _persist_trader_plan_summary_snapshot(
         )
 
 
+def _prepare_ai_trading_decision_shadow_after_plan_export(
+    scheduler: _SchedulerLike,
+    *,
+    task: DataUpdateTask,
+    trace_id: str,
+    as_of_date: str,
+    output_root: object,
+    formal_plan_path: str | None,
+) -> None:
+    """Best-effort prepare the unique R/A shadow day after formal export succeeds."""
+    logger = scheduler.logger
+    metadata: JsonDict = {
+        "status": "unavailable",
+        "as_of_date": str(as_of_date),
+        "track_id": "A",
+        "research_only": True,
+    }
+    task.metadata["ai_trading_decision_shadow"] = metadata
+    if not _is_formal_plan_output_root(output_root):
+        metadata["status"] = "skipped"
+        metadata["reason"] = "non_formal_plan_output_root"
+        return
+    try:
+        from zservices.preflight.ai_trading_decision_exchange_service import (
+            DEFAULT_POLICY_PATH,
+            DEFAULT_RESEARCH_ROOT,
+            load_ai_trading_decision_policy,
+        )
+        from zservices.preflight.ai_trading_decision_shadow_service import (
+            prepare_ai_trading_decision_shadow_day,
+        )
+
+        project_root = Path.cwd()
+        policy_path_raw = task.metadata.get("ai_trading_decision_policy_path")
+        policy_path = (
+            str(policy_path_raw)
+            if str(policy_path_raw or "").strip()
+            else DEFAULT_POLICY_PATH
+        )
+        policy = load_ai_trading_decision_policy(
+            project_root=project_root,
+            policy_path=policy_path,
+        )
+        if policy.get("enabled") is not True:
+            metadata["status"] = "disabled"
+            metadata["policy_version"] = str(policy.get("policy_version") or "")
+            return
+
+        if not str(formal_plan_path or "").strip():
+            metadata["blockers"] = ["formal_plan_missing_or_invalid"]
+            logger.info(
+                "[%s] AI research shadow 未准备：正式计划缺失 blockers=%s",
+                trace_id,
+                metadata["blockers"],
+            )
+            return
+
+        selector_snapshot_path_raw = task.metadata.get(
+            "ai_trading_decision_selector_snapshot_path"
+        )
+        selector_snapshot_path = (
+            str(selector_snapshot_path_raw)
+            if str(selector_snapshot_path_raw or "").strip()
+            else (
+                Path("runtime_data")
+                / "stock_selection_history"
+                / f"{as_of_date}_stock_selection_by_trader.json"
+            ).as_posix()
+        )
+        market_breadth_path_raw = task.metadata.get(
+            "ai_trading_decision_market_breadth_path"
+        )
+        research_root_raw = task.metadata.get("ai_trading_decision_research_root")
+        research_root = (
+            str(research_root_raw)
+            if str(research_root_raw or "").strip()
+            else DEFAULT_RESEARCH_ROOT
+        )
+        seed_account_root_raw = task.metadata.get(
+            "ai_trading_decision_seed_account_root"
+        )
+        seed_account_root = (
+            str(seed_account_root_raw)
+            if str(seed_account_root_raw or "").strip()
+            else "runtime_data/accounting"
+        )
+        rl_registry_raw = task.metadata.get(
+            "ai_trading_decision_trader_rl_serving_registry_path"
+        )
+        prepared = prepare_ai_trading_decision_shadow_day(
+            as_of_date=str(as_of_date),
+            selector_snapshot_path=selector_snapshot_path,
+            seed_account_root=seed_account_root,
+            project_root=project_root,
+            policy_path=policy_path,
+            research_root=research_root,
+            formal_plan_path=str(formal_plan_path),
+            market_breadth_path=(
+                str(market_breadth_path_raw)
+                if str(market_breadth_path_raw or "").strip()
+                else None
+            ),
+            trader_rl_serving_registry_path=(
+                str(rl_registry_raw)
+                if str(rl_registry_raw or "").strip()
+                else None
+            ),
+        )
+        metadata.update(prepared)
+    except BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS as exc:
+        metadata["status"] = "failed"
+        metadata["error"] = str(exc)
+        logger.warning(
+            "[%s] AI research shadow 准备失败（不影响正式计划）: %s",
+            trace_id,
+            exc,
+            exc_info=True,
+        )
+
+
 def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, trace_id: str) -> bool:
     """执行 Trader 计划导出任务。
 
@@ -1916,43 +2036,6 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                 )
             # Always (re)write a small feedback summary SSOT for governance consumption.
             _ = generate_paper_trading_feedback_report(write=True)
-            try:
-                paper_last_payload = json.loads(last_path.read_text(encoding="utf-8")) if last_path.exists() else {}
-            except (OSError, json.JSONDecodeError):
-                paper_last_payload = {}
-            try:
-                from zservices.review.cloud_review_auto_service import run_cloud_review_auto_if_source_fresh
-
-                paper_window_end = str((paper_last_payload or {}).get("window_end") or "").strip()
-                paper_status = str((paper_last_payload or {}).get("status") or "").strip().lower()
-                if paper_window_end and paper_status == "ok":
-                    paper_cloud_review = run_cloud_review_auto_if_source_fresh(
-                        as_of_date=paper_window_end,
-                        review_scene="paper_trading_window",
-                        producer_task_type="paper_trading_window",
-                        source_signature=f"{paper_window_end}|{paper_status}",
-                        source_meta={
-                            "window_end": paper_window_end,
-                            "status": paper_status,
-                            "trigger_source": "scheduler_trader_plan_export",
-                            "paper_trading_last_path": str(last_path).replace("\\", "/"),
-                        },
-                    )
-                    task.metadata["cloud_review_paper_trading_window"] = {
-                        "generated": str(paper_cloud_review.get("status") or "") in {
-                            "ok",
-                            "invalid_cloud_review_response",
-                            "provider_request_failed",
-                            "provider_response_parse_failed",
-                            "missing_required_inputs",
-                            "duplicate_source_skipped",
-                        },
-                        "status": str(paper_cloud_review.get("status") or ""),
-                        "review_scene": str(paper_cloud_review.get("review_scene") or ""),
-                    }
-            except BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS as cloud_exc:  # pragma: no cover
-                logger.warning("[%s] paper_trading_window cloud_review_auto 生成失败（不阻断主链）: %s", trace_id, cloud_exc, exc_info=True)
-                task.metadata["cloud_review_paper_trading_window"] = {"generated": False, "error": str(cloud_exc)}
             task.metadata["paper_trading_feedback"] = {
                 "generated": True,
                 "output_path": str(PAPER_FEEDBACK_LAST).replace("\\", "/"),
@@ -2107,6 +2190,14 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                 trace_id=trace_id,
                 logger=logger,
             )
+            _prepare_ai_trading_decision_shadow_after_plan_export(
+                scheduler,
+                task=task,
+                trace_id=trace_id,
+                as_of_date=str(as_of_date),
+                output_root=output_root,
+                formal_plan_path=_resolve_current_formal_team_plan_file(plan_dir),
+            )
             return True
 
         groups = _aggregate_orders(all_orders)
@@ -2142,6 +2233,14 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
             len(all_orders),
             total_value,
             summary_path,
+        )
+        _prepare_ai_trading_decision_shadow_after_plan_export(
+            scheduler,
+            task=task,
+            trace_id=trace_id,
+            as_of_date=str(as_of_date),
+            output_root=output_root,
+            formal_plan_path=_resolve_current_formal_team_plan_file(plan_dir),
         )
         return True
 

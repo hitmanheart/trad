@@ -10,13 +10,13 @@
 >
 > 当前授权边界：本文件只规划后续工作；不改变 selector、RL registry、Team Gate、PositionSizing、正式计划、订单、仓位、账户账本或任何正式 latest/history/manifest。
 >
-> 当前地基状态：`fix-xu` 输入一致性治理已于 2026-08-26 完成并验收；本方案直接复用其产物身份和运行边界，不再把它列为待建设平台。
+> 当前地基状态：`fix-xu` 的 T1 selector replay 输入身份已基本完成；T2 收益回放执行身份和 F/R/A 逐轨账户身份尚待闭合。`fix-xu-1.md` 是自动 shadow 和收益比较的前置方案，本方案只复用已验收部分，不另建身份平台。
 
 ## 0. 结论小结
 
 当前工作模式不应原样继续。按用户报告，相关工作累计超过 35 个工作日；本次 Git 量化审计窗为 2026-07-16 至 2026-08-26。问题不是工程投入不足，而是大量工作围绕相近行情反复训练、修门禁、补兼容、补读板，缺少一个能快速回答“这次改动是否让同一批交易决策更好”的单变量闭环。
 
-截至 2026-08-26，`fix-xu` 已把最容易反复返工的 selector/RL 输入一致性地基收口：完整刷新 generation marker、`research_iofast` 冻结只读卷、reader lease、formal-current 内容身份、不可变 request fingerprint、staging 后发布、运行前后身份复核和旧历史 `DO_NOT_ATTRIBUTE` 边界均已落地。它解决的是“证据能否可信比较”，不证明 selector、RL 或 AI 已经赚钱；本方案因此从重复治理输入转向构造第一个前瞻 AI 业务闭环。
+截至 2026-08-26，`fix-xu` 已把最容易反复返工的 selector replay 输入身份基本收口：完整刷新 generation marker、`research_iofast` 冻结只读卷、reader lease、formal-current 内容身份、不可变 request fingerprint、staging 后发布、运行前后身份复核和旧历史 `DO_NOT_ATTRIBUTE` 边界均已落地。但这只证明 canonical selector snapshot 可以复用；production replay 的费用/执行/市场/计划身份和 F/R/A 逐轨账户仍需按 `fix-xu-1.md` 的 T2/T3 闭合。真实 AI 自动 shadow 和收益比较必须等待该验收，避免把账户或执行差异误判为 AI 增益。
 
 推荐路线不是抛弃 `trad`，也不是把 `trading_system` 搬进来，而是：
 
@@ -123,7 +123,7 @@
 - `review_memory / strategy_quality` 的 `as_of_date` 仍为 2026-07-24。
 - active profile 名为 `tokenbook_gpt56_sol`，实际模型却是 `gpt-5.6-terra`；而本机当前 Codex 配置为 `tokenbook / gpt-5.6-sol / high`，名称、实际模型和统一升级入口已经漂移。
 
-本机 `codex-cli 0.149.1` 已支持显式 model/profile、`--output-schema`、`--ephemeral`、JSONL 事件和最终消息落盘。它足以替代项目自行维护的 provider/profile、HTTP transport 和凭据 UI，但不能把用户全局“最新模型”直接当实验身份。
+本机 runner 当前实际可执行身份为 `codex-cli 0.150.0-alpha.8`，已验证支持显式 model/profile、`--output-schema`、`--ephemeral`、JSONL 事件和最终消息落盘。它足以替代项目自行维护的 provider/profile、HTTP transport 和凭据 UI，但不能把用户全局“最新模型”直接当实验身份；CLI 升级必须随新 `policy_version` 起窗，禁止混入旧 request。
 
 因此不应继续修补旧 transport，也不能把目标组合 schema 塞进语义错误的旧 materializer。正确做法是只复用仍有业务价值的事实读取和确定性校验：Docker 生成紧凑不可变 request/outbox，Windows 主机用 Codex CLI 和仓库 skill 生成结构化原始响应，Docker 再校验、编译并写隔离研究账户。模型升级只在新 `policy_version` 起点发生；窗口内 provider、model、reasoning、CLI、skill 和 schema 身份冻结，漂移时拒绝混入旧窗口。
 
@@ -170,7 +170,7 @@ AI 可以成为研究分支中难以稳定编码的业务判断终点，但不�
 身份必须分三层，不能把不同业务请求绑成同一个 fingerprint：
 
 - 上游内容身份：复用 fix-xu 已落地的 snapshot generation/T1 receipt、canonical selector snapshot digest、四席 selector/RL artifact 和执行契约内容摘要；
-- AI 请求身份：由 compact request、cutoff、实际引用的上游摘要、skill/schema/model policy 和 evidence source hash 独立计算 `ai_input_fingerprint`；
+- AI 输入身份：由模型实际可见的 compact input、decision clock、实际引用的上游内容摘要和 input schema version 独立计算 `ai_input_fingerprint`；provider、model、reasoning、CLI、skill bundle 和 output schema 由独立 `policy_version` 绑定，不得混入输入身份；
 - 研究轨身份：F/R/A 各自记录账户/state digest，允许策略结果分叉，但不得允许日期、费用、执行规则或上游版本无意分叉。
 
 共享的是内容身份组件和纯 resolver，不是另一业务流程的完整 request 或 fingerprint。`formal_reference_eval_request` 属于 RL training run 内 challenger/incumbent sidecar，不得升级成每日 A 轨 producer。
@@ -388,14 +388,11 @@ AI 的业务输出是每席归一化目标组合，不是对 RAW 逐条打补丁
 
 | 层级 | 字段 | 用途 |
 | --- | --- | --- |
-| envelope | `schema_version / branch_version / scene / track_id` | 作为 research-only `ai_trading_decision` 单一决策契约 |
-| 时间 | `as_of_date / decision_cutoff` | 防未来泄漏 |
-| 身份 | `ai_input_fingerprint / upstream_identity_refs / model_id / skill_name / skill_version / skill_bundle_fingerprint` | 区分 AI 自身请求与引用的上游内容身份，支持复现和归因 |
+| 关联 | `schema_version / ai_input_fingerprint` | 将不可信模型响应关联到可信 compact request；日期、上游身份和 policy identity 由 runner receipt/validator 绑定，不让模型回显后冒充事实 |
 | 状态 | `status=ready|partial|unavailable` | 显式降级 |
-| 席位 | `trader / style_profile_digest / account_digest` | 对齐席位风格和该轨连续账户 |
-| 目标 | `symbol / target_weight / source_universe_ref` | 当前持仓必须全部显式给目标；新增只列非零目标 |
-| 证据 | `reason_codes / evidence_refs / counterevidence_refs` | 最多保留少量高价值原因和反例 |
-| 失效 | `invalidation_conditions` | 说明何时不再成立 |
+| 席位 | `decisions_by_trader.{stable,trend,opportunistic,explorer}` | 精确覆盖四席，style profile 和账户身份以可信输入为准 |
+| 目标 | `symbol / target_position_seat_local` | 复用 RL 现有席位内目标仓位语义；当前持仓必须全部显式给目标，新增只列非零目标 |
+| 证据 | `reason_codes / evidence_refs` | 每个目标只引用 `/model_input/...` 内少量高价值事实，反证也使用同一引用机制 |
 | 拒答 | `abstain_reason` | 缺数或冲突时不强猜 |
 
 不新增“看起来完整”但没有消费者的字段。AI 自报 confidence 不作为概率或下单权重；UI 更应展示证据覆盖、冲突和缺口。
@@ -408,12 +405,12 @@ AI 只输出建议，不输出订单。编译器复用现有纯函数和执行�
 
 - 校验股票仍在 A 轨冻结候选范围；
 - 校验目标权重、单票上限、席位预算和总暴露；
-- 应用现金、席位预算、T+1、可卖数量、整手、涨跌停、停牌和费用；
-- 生成隔离 `AI research paper plan`；
+- 席位拒答、partial 或语义越界时，回退到同一 A 轨账户生成的完整 RAW，不得读 F 或其他轨账户；
+- 生成隔离的内存 `AI research target plan`，不把目标冒充订单或成交；
 - 写明未采纳建议及原因；
 - 绝不调用正式计划 writer、正式账户 ledger 或 registry writer。
 
-自然语言不能绕过这些约束。
+次日开盘价、现金、费用、T+1、可卖数量、整手、涨跌停和停牌由后续隔离 paper 执行阶段复用现有 named-seat 执行契约处理；决策日不得猜测未来可执行事实。自然语言不能绕过这些约束。
 
 ## 7. skill、记忆和多 AI 的使用方式
 
@@ -442,7 +439,7 @@ G:\gp\trad\.agents\skills\
 
 ### 7.2 一个决策 skill，按需加载 references
 
-第一阶段只创建 `trading-decision`，内容至少覆盖：
+第一阶段只创建 `trading-decision`，内容至少覆盖；其中当前 P0 尚未提供的板块、个股走势、资金、公告/新闻/政策事实只能作为显式 gap，不能由 skill 自行浏览或补造：
 
 - 业务目标和禁止越权项；
 - 证据优先级；
@@ -584,32 +581,33 @@ AI 每日建议不能直接自动写回长期记忆。后验成熟后，先进�
 
 ## 10. 分阶段实施计划
 
-### Phase 0：复用一致性地基和签出 AI 边界
+### Phase 0：完成一致性地基并签出 AI 边界
 
-目标：把已完成的 fix-xu 内容身份接到 AI 消费边界，建立唯一 compact request 和研究入口；不重做 selector replay，不训练、不改交易行为。
+目标：不重做已完成的 selector replay T1，先按 `fix-xu-1.md` 闭合 T2/T3，再把已验收的内容身份接到 AI 消费边界；不训练、不改正式交易行为。
 
 1. 冻结没有独立新窗口支持的 RL 长训、补 seed 和邻近参数枚举；记录当前四席正式 identity 作为实验快照，不创建新的永久“研究基线模型”。
-2. 编码前局部更新现有 `docs/architecture/PROJECT_CONTRACTS.md` 和 `docs/architecture/repo_entrypoints.md`，签出 research-only 身份、F/R/A 生产者/消费者、outbox/不可信 inbox、逐轨账户状态、A 的 TopN + 持仓 universe、失败 fallback、禁止写回、`.agents/skills/` SSOT、统一开关和回滚边界；不新建同义契约。契约只按 `rg` 命中的相关小节局部编辑，不整篇重写。
-3. 同步修正现有 T1a 的歧义：AI 与 replay 复用相同内容身份组件/纯 resolver，但各自计算 request fingerprint；不得让 A 依赖 production-aligned replay 或 RL training sidecar 的请求生命周期。
-4. 从 A 所需的正式事实生产者建立一个 `as_of_date/decision_cutoff`，贯穿 compact request；不为维持旧 1.70 MB payload 而继续修补旧总包生成器。
-5. 对 A 消费边界做一次 no-write 检查，只核对 canonical selector snapshot 日级内容摘要、四席 RL serving artifact/manifest/signature、A 轨 account/state digest、Evidence Plane cutoff/source hash 和费用/执行契约；不得重跑 selector T2 实读文件、blend、MarketEnv 或 CandidateGeneration 内部归因。
-6. 核对 RL RAW 是否依赖账户状态，先设计两日 F/R/A fixture：首日用可审计的不同合法目标制造轨道分叉，第二日必须分别读取各轨账户生成 RAW；未闭合前不调用真实 AI。
+2. 先完成 `fix-xu-1.md` T2/T3 的逐轨账户、seed、费用/执行/市场/计划身份和反例 fixture；在此之前保留现有未接线 P0/P1 产物，但暂停扩大 scheduler、UI 和自动 shadow。
+3. 局部更新现有 `docs/architecture/PROJECT_CONTRACTS.md` 和 `docs/architecture/repo_entrypoints.md`，签出 research-only 身份、F/R/A 生产者/消费者、outbox/不可信 inbox、逐轨账户状态、A 的 TopN + 持仓 universe、失败 fallback、禁止写回、`.agents/skills/` SSOT、统一开关和回滚边界；不新建同义契约。契约只按 `rg` 命中的相关小节局部编辑，不整篇重写。
+4. 同步修正现有 T1a 的歧义：AI 与 replay 复用相同内容身份组件/纯 resolver，但各自计算 request fingerprint；不得让 A 依赖 production-aligned replay 或 RL training sidecar 的请求生命周期。
+5. 从 A 所需的正式事实生产者建立一个 `as_of_date/decision_cutoff`，贯穿 compact request；不为维持旧 1.70 MB payload 而继续修补旧总包生成器。
+6. 对 A 消费边界做一次 no-write 检查，只核对 canonical selector snapshot 日级内容摘要、四席 RL serving artifact/manifest/signature、A 轨 account/state digest、Evidence Plane cutoff/source hash 和费用/执行契约；不得重跑 selector T2 实读文件、blend、MarketEnv 或 CandidateGeneration 内部归因。
 7. 从既有 facts 构建共享 Evidence Plane 只读投影和 A compact pack，不再复制完整 938 KB case pack；AI outbox 独立计算 `ai_input_fingerprint`，并用同批样本核对关键事实保真。
 8. 为 A 建立结构化输入 allowlist，禁止 formal 目标/订单从嵌套摘要或引用间接泄漏。
 9. 用现有日收益/MDD 序列 no-write 校准第 9.4 节研究容忍线并一次性预登记；列清旧 cloud scene、attribution-only schema、超大 payload、provider/UI 和兼容 key 的真实消费者，未证明消费者清零前不删除。
 10. 定义首个 `policy_version`：显式冻结当前选定的 provider、model、reasoning、Codex CLI、skill bundle 和 schema；本机当前 `gpt-5.6-sol/high` 只是可选起点，必须经固定 fact pack 技术样本后再采用。
 
-验收：fix-xu generation/T1 与 canonical snapshot 身份可直接引用；新 compact request 日期一致、拥有独立 `ai_input_fingerprint`，payload/prompt 至少缩小 60% 且关键事实无丢失；未新增 selector replay/receipt/血缘入口；正式计划、账户、registry 和 latest/history/manifest 无变化。若 AI 消费边界的日期、来源、生产者或消费者仍说不清，不进入 Phase 1。目标在 3 个工作日内完成；第 3 日只触发 `go / narrow / stop` 管理复核，不得为赶工放宽数据契约，也不得以“再核一遍 selector 内部”无限延期。
+验收：`fix-xu-1.md` T1/T2/T3 全部通过；generation/T1 与 canonical snapshot 身份可直接引用；逐轨账户和执行身份反例全绿；新 compact request 日期一致、拥有独立 `ai_input_fingerprint`，payload/prompt 至少缩小 60% 且关键事实无丢失；未新增 selector replay/receipt/血缘入口；正式计划、账户、registry 和 latest/history/manifest 无变化。若地基或 AI 消费边界的日期、来源、生产者或消费者仍说不清，不进入真实 AI 调用和自动 shadow。不得以“再核一遍 selector 内部”无限延期。
 
 ### Phase 1：一个 skill、一个 AI 轨的垂直切片
 
 目标：目标在 3 个工作日内产出第一份可执行但不执行的 A 研究目标组合，证明链路闭合，不宣称赚钱。
 
-1. 创建最小 `trading_decision_v1` schema、`.agents/skills/trading-decision/SKILL.md` 和第 7 节两个必要 references；不创建其他 skill 空目录或适配副本。
-2. 复用现有纯函数和执行契约建立目标组合编译器，覆盖成功、partial、schema invalid、越界目标和拒答路径；禁止调用正式 writer、ledger 或 registry。
-3. 在调用真实 AI 前完成两日 F/R/A fixture：首日以确定性测试目标制造合法账户分叉，第二日分别读取各轨账户/state 生成 RAW，证明轨道没有共享错误状态。
-4. 建一个 `trad` 原生的薄主机 runner 和 Docker validator：runner 只消费 A research outbox，以仓库为工作根调用 `codex exec --output-schema --ephemeral`，只写不可信 inbox/receipt；Docker 记录 bundle、references 和实际模型身份并完成至少 5 个固定决策样本。
-5. 用结构化路径 allowlist 证明 formal 目标/订单未进入模型，再对一个真实日期生成四席 A 目标、编译结果和 lineage；不复制 `trading_system` 的脚本、prompt、状态文件或 Markdown 章节校验。
+1. `P1-1a` 创建最小 `trading_decision_v1` 机器 schema 和契约测试；模型只输出业务决策，可信身份留在 request/runner receipt/validator。
+2. `P1-1b` 创建 `.agents/skills/trading-decision/SKILL.md` 和第 7 节两个必要 references；不创建其他 skill 空目录或适配副本。
+3. `P1-2` 复用现有纯函数和执行契约建立目标组合编译器，覆盖成功、partial、schema invalid、越界目标和拒答路径；禁止调用正式 writer、ledger 或 registry。
+4. `P1-3` 在调用真实 AI 前完成两日 F/R/A fixture：首日以确定性测试目标制造合法账户分叉，第二日分别读取各轨账户/state 生成 RAW，证明轨道没有共享错误状态。
+5. `P1-4` 建一个 `trad` 原生的薄主机 runner 和 Docker validator：runner 只消费 A research outbox，以仓库为工作根调用 `codex exec --output-schema --ephemeral`，只写不可信 inbox/receipt；Docker 记录 bundle、references 和实际模型身份并完成至少 5 个固定决策样本。
+6. `P1-5` 用结构化路径 allowlist 证明 formal 目标/订单未进入模型，再对一个真实日期生成四席 A 目标、编译结果和 lineage；不复制 `trading_system` 的脚本、prompt、状态文件或 Markdown 章节校验。
 
 验收：两日 fixture 先证明逐轨账户闭环；A 再使用与 F/R 相同内容身份组件、冻结 RL identity、费用和执行契约；所有当前持仓有显式目标；编译器每个接受/拒绝都有原因；关闭开关后正式链行为不变。Phase 0 + Phase 1 目标合计 6 个工作日；到期必须交付最小切片或 `narrow/stop`，不能继续扩设计，但时间目标本身不替代技术验收。
 
@@ -857,16 +855,17 @@ docker compose exec -T app sh -lc "cd /app && pytest -q -o addopts='' <focused-t
 
 为避免方案再次停在文档，下一轮只做以下任务，不开长训：
 
-1. `P0-1`：从正式事实生产者建立 A compact request 的统一 `as_of_date/decision_cutoff`，不继续修补旧通用 payload。
-2. `P0-2`：局部更新两个现有架构契约，签出 research-only 身份、F/R/A 逐轨账户、outbox/inbox 信任边界、TopN + 持仓 universe/fallback、禁止写回、`.agents/skills/` SSOT、统一开关和回滚边界；同时纠正 T1a，只复用内容身份组件，不复用另一业务 request fingerprint。
+1. `P0-2`：先局部更新两个现有架构契约，签出 research-only 身份、F/R/A 逐轨账户、outbox/inbox 信任边界、TopN + 持仓 universe/fallback、禁止写回、`.agents/skills/` SSOT、统一开关和回滚边界；同时纠正 T1a，只复用内容身份组件，不复用另一业务 request fingerprint。
+2. `P0-1`：契约签出后，从正式事实生产者建立 A compact request 的统一 `as_of_date/decision_cutoff`，不继续修补旧通用 payload。
 3. `P0-3`：对 A 消费边界做一次 no-write 检查，只核对 canonical selector snapshot digest、四席 RL serving identity、A 轨 account/state digest、cutoff/source hash 和费用/执行契约；T2 selector 内部归因不在本任务包。
 4. `P0-4`：从现有 facts 生成 Evidence Plane 只读投影与 A compact pack，独立计算 `ai_input_fingerprint`，目标至少缩小 60%，并用结构化 allowlist 证明 formal 目标/订单未进入模型。
-5. `P1-1`：创建最小 `trading_decision_v1` schema、`.agents/skills/trading-decision/SKILL.md` 和两个必要 references；不创建其他 skill 空目录或适配副本。
-6. `P1-2`：复用现有纯函数和执行契约建立隔离目标组合编译器，证明不能调用正式 writer、ledger 或 registry。
-7. `P1-3`：先完成两日 F/R/A fixture，证明首日合法分叉后第二日分别读取自身账户/state 生成 RAW；未通过前不接真实 AI。
-8. `P1-4`：实现薄 host runner 和 Docker validator，从 research outbox 调用 `codex exec --output-schema --ephemeral`，只写不可信 inbox/receipt；完成至少 5 个结构化样本，覆盖成功、超时、partial、schema invalid、universe 和证据隔离。
-9. `P1-5`：对一个真实交易日生成四席 A 目标组合和隔离 paper plan，不接 scheduler、不改 UI。
-10. `P1-6`：输出 formal、RAW、AI、编译结果和未采纳原因的单页技术差异报告，明确不作为收益证据。
+5. `P1-1a`：创建最小 `trading_decision_v1` schema 和契约测试；模型响应只含业务决策，不回显可信 request/runner 身份。
+6. `P1-1b`：创建 `.agents/skills/trading-decision/SKILL.md` 和两个必要 references；不创建其他 skill 空目录或适配副本。
+7. `P1-2`：复用现有纯函数和执行契约建立隔离目标组合编译器，证明不能调用正式 writer、ledger 或 registry。
+8. `P1-3`：先完成两日 F/R/A fixture，证明首日合法分叉后第二日分别读取自身账户/state 生成 RAW；未通过前不接真实 AI。
+9. `P1-4`：实现薄 host runner 和 Docker validator，从 research outbox 调用 `codex exec --output-schema --ephemeral`，只写不可信 inbox/receipt；完成至少 5 个结构化样本，覆盖成功、超时、partial、schema invalid、universe 和证据隔离。
+10. `P1-5`：对一个真实交易日生成四席 A 目标组合和隔离 paper plan，不接 scheduler、不改 UI。
+11. `P1-6`：输出 formal、RAW、AI、编译结果和未采纳原因的单页技术差异报告，明确不作为收益证据。
 
 第一轮验收后再决定是否进入自动 shadow。不能先做完整平台、完整多模型、完整 UI 或历史大回测。
 

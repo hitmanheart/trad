@@ -1,0 +1,20 @@
+{
+  "schema_version": "ai_trading_decision_policy_v1",
+  "enabled": false,
+  "policy_version": "ai_trading_decision_p1_20260827_v2",
+  "transport": "codex_cli",
+  "model": "gpt-5.6-sol",
+  "reasoning_effort": "high",
+  "expected_cli_version": "codex-cli 0.150.0-alpha.8",
+  "timeout_seconds": 600,
+  "max_attempts": 2,
+  "skill_path": ".agents/skills/trading-decision/SKILL.md",
+  "reference_paths": [
+    ".agents/skills/trading-decision/references/evidence-policy.md",
+    ".agents/skills/trading-decision/references/output-contract.md"
+  ],
+  "output_schema_path": "config/schemas/trading_decision_v1.schema.json",
+  "max_targets_per_seat": 80,
+  "max_position_seat_local": 0.4,
+  "gross_exposure_seat_local": 0.8
+}

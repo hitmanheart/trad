@@ -515,6 +515,8 @@ def build_formal_current_replay_request_identity(
     trader_types: list[str],
     unified_root: Path,
     runtime_root: Path = Path("runtime_data"),
+    execution_short_history_filter_enabled: bool = True,
+    execution_short_history_calendar_lookback_days: int | None = None,
 ) -> JsonDict:
     """Build one content-bound identity shared by formal-current replay callers."""
     if str(os.environ.get("SCHEDULER_EXECUTION_LANE") or "").strip() != (
@@ -527,6 +529,9 @@ def build_formal_current_replay_request_identity(
     from config import get_config_value
     from zservices.trading.candidate_generation_config.index_service import (
         load_effective_candidate_generation_config,
+    )
+    from zservices.trading.stock_selection_service import (
+        build_execution_short_history_gate_policy,
     )
     from zservices.trading.stock_selector_config_registry import (
         get_stock_selector_config_registry,
@@ -614,6 +619,22 @@ def build_formal_current_replay_request_identity(
         apply_formal_score_return_blend=True,
     )
     runtime_inputs_digest = _fingerprint_payload(runtime_inputs)
+    if execution_short_history_calendar_lookback_days is None:
+        from zservices.trading.trading_plan_generation_service import (
+            try_build_trading_plan_generation_config_from_ssot,
+        )
+
+        configured_history_days = int(
+            try_build_trading_plan_generation_config_from_ssot().candidate_ohlcv_lookback_days
+        )
+    else:
+        configured_history_days = int(
+            execution_short_history_calendar_lookback_days
+        )
+    execution_history_gate_policy = build_execution_short_history_gate_policy(
+        enabled=bool(execution_short_history_filter_enabled),
+        calendar_lookback_days=configured_history_days,
+    )
     return {
         "schema_version": "formal_current_selector_replay_identity_v1",
         "alignment_mode": "formal-current",
@@ -628,6 +649,7 @@ def build_formal_current_replay_request_identity(
         "candidate_generation_version_id": str(candidate_version_id or ""),
         "score_return_blend_version": SCORE_RETURN_BLEND_VERSION,
         "apply_formal_score_return_blend": True,
+        "execution_short_history_gate": execution_history_gate_policy,
         "trad_data_input_receipt": trad_data_receipt,
         "runtime_inputs": runtime_inputs,
         "runtime_inputs_digest": runtime_inputs_digest,
@@ -737,6 +759,7 @@ def _replay_request_qualification(
         "trader_types",
         "selector_config_digest",
         "candidate_generation_config_digest",
+        "execution_short_history_gate",
         "runtime_inputs_digest",
         "lgbm_models",
     ):
@@ -811,6 +834,9 @@ def build_stock_selection_replay_layer_identity(snapshot: Mapping[str, object]) 
             "score_policy_version": str(snapshot.get("score_policy_version") or ""),
             "apply_formal_score_return_blend": bool(
                 request_identity.get("apply_formal_score_return_blend")
+            ),
+            "execution_short_history_gate": _dict_or_empty(
+                request_identity.get("execution_short_history_gate")
             ),
             "rows": selector_rows,
         },
@@ -1448,83 +1474,6 @@ def _try_get_local_stock_daily_max_date_yyyymmdd() -> str | None:
         return None
 
 
-def _apply_execution_history_gate_to_ranked_symbols(
-    *,
-    ranked_symbols: list[str],
-    ranked_scores: list[float],
-    top_k: int,
-    as_of_date: str,
-    calendar_lookback_days: int,
-) -> tuple[list[str], list[float], JsonDict]:
-    """Mirror the formal scheduler's bounded facts-only history gate."""
-    from zservices.preflight.local_data_coverage_service import (
-        classify_symbols_by_local_stock_daily_history_window,
-    )
-
-    fill_target = int(top_k)
-    fill_multiplier = 3
-    fill_max_scan = 1200
-    fill_scanned = min(len(ranked_symbols), max(fill_target, fill_target * fill_multiplier))
-    fill_iterations = 0
-    selected: list[str] = []
-    scores: list[float] = []
-    selected_diag: JsonDict = {}
-    excluded_selected: set[str] = set()
-
-    while True:
-        fill_iterations += 1
-        candidate_symbols = [str(s) for s in ranked_symbols[:fill_scanned] if str(s)]
-        candidate_scores = ranked_scores[: len(candidate_symbols)] if ranked_scores else []
-        selected_diag = _dict_or_empty(
-            classify_symbols_by_local_stock_daily_history_window(
-                symbols=candidate_symbols,
-                window_end=str(as_of_date),
-                calendar_lookback_days=int(calendar_lookback_days),
-            )
-        )
-        excluded_selected = {
-            str(x)
-            for x in _list_or_empty(selected_diag.get("excluded_symbols"))
-            if str(x)
-        }
-        kept_symbols: list[str] = []
-        kept_scores: list[float] = []
-        for i, symbol in enumerate(candidate_symbols):
-            if symbol in excluded_selected:
-                continue
-            kept_symbols.append(symbol)
-            if i < len(candidate_scores):
-                kept_scores.append(float(candidate_scores[i]))
-        if fill_target <= 0:
-            break
-        if len(kept_symbols) >= fill_target:
-            selected = kept_symbols[:fill_target]
-            scores = kept_scores[:fill_target]
-            break
-        cap = min(len(ranked_symbols), fill_max_scan)
-        if fill_scanned >= cap:
-            selected = kept_symbols
-            scores = kept_scores
-            break
-        fill_scanned = min(cap, max(fill_scanned * 2, fill_target))
-
-    gate_diag: JsonDict = {
-        "enabled": True,
-        "calendar_lookback_days": int(calendar_lookback_days),
-        "fill_target_top_k": int(fill_target),
-        "fill_multiplier": int(fill_multiplier),
-        "fill_scanned": int(fill_scanned),
-        "fill_max_scan": int(fill_max_scan),
-        "fill_iterations": int(fill_iterations),
-        "fill_status": "full" if fill_target > 0 and len(selected) >= fill_target else "shortfall",
-        "selected": selected_diag,
-        "selected_excluded_short_history": int(
-            sum(1 for symbol in ranked_symbols[:fill_target] if str(symbol) in excluded_selected)
-        ),
-    }
-    return selected, scores, gate_diag
-
-
 def _run_sl_selection(
     *,
     as_of_date: str,
@@ -1533,6 +1482,7 @@ def _run_sl_selection(
     runner_ctx: _SelectionRunnerContext | None = None,
     symbol_service_provider: Callable[[], IUnifiedSymbolService] | None = None,
     max_candidates_by_trader: Mapping[str, object] | None = None,
+    execution_history_gate_policy: Mapping[str, object] | None = None,
 ) -> JsonDict:
     """复用正式 SL 选股链生成可回放快照，避免 Team Gate 继续依赖退役 MOE service。"""
     try:
@@ -1543,9 +1493,13 @@ def _run_sl_selection(
         )
         from zservices.trading.candidate_generation_service import generate_candidates_by_trader
         from zservices.trading.stock_selection_service import (
+            apply_execution_short_history_gate_to_ranked_symbols,
+            build_execution_short_history_gate_policy,
             build_stock_selection_request,
             coerce_market_snapshot_df,
+            filter_execution_short_history_gate_universe,
             filter_universe_tradable_as_of_snapshot,
+            normalize_execution_short_history_gate_policy,
             run_stock_selection,
         )
     except ImportError as exc:  # pragma: no cover
@@ -1698,33 +1652,43 @@ def _run_sl_selection(
 
     candidate_universe_tradable = [str(x) for x in list(candidate_universe or []) if str(x).strip()]
 
-    execution_history_gate_enabled = True
-    execution_history_gate_days = 180
-    execution_history_gate_diag_universe: JsonDict = {}
-    excluded_short_history_universe = 0
-    if execution_history_gate_enabled and candidate_universe and len(candidate_universe) <= 1200:
+    if isinstance(execution_history_gate_policy, Mapping):
+        resolved_execution_history_gate_policy = (
+            normalize_execution_short_history_gate_policy(
+                execution_history_gate_policy
+            )
+        )
+    else:
+        from zservices.trading.trading_plan_generation_service import (
+            try_build_trading_plan_generation_config_from_ssot,
+        )
+
+        resolved_execution_history_gate_policy = (
+            build_execution_short_history_gate_policy(
+                enabled=True,
+                calendar_lookback_days=int(
+                    try_build_trading_plan_generation_config_from_ssot().candidate_ohlcv_lookback_days
+                ),
+            )
+        )
+    history_classifier = None
+    if bool(resolved_execution_history_gate_policy["enabled"]):
         from zservices.preflight.local_data_coverage_service import (
             classify_symbols_by_local_stock_daily_history_window,
         )
 
-        execution_history_gate_diag_universe = _dict_or_empty(
-            classify_symbols_by_local_stock_daily_history_window(
-                symbols=[str(s) for s in candidate_universe if str(s)],
-                window_end=str(as_of_date),
-                calendar_lookback_days=execution_history_gate_days,
-            )
-        )
-        excluded = {
-            str(x)
-            for x in _list_or_empty(
-                execution_history_gate_diag_universe.get("excluded_symbols")
-            )
-            if str(x)
-        }
-        if excluded:
-            before = len(candidate_universe)
-            candidate_universe = [s for s in candidate_universe if str(s) not in excluded]
-            excluded_short_history_universe = before - len(candidate_universe)
+        history_classifier = classify_symbols_by_local_stock_daily_history_window
+
+    (
+        candidate_universe,
+        excluded_short_history_universe,
+        execution_history_gate_diag_universe,
+    ) = filter_execution_short_history_gate_universe(
+        symbols=candidate_universe,
+        as_of_date=as_of_date,
+        policy=resolved_execution_history_gate_policy,
+        classify_history_window=history_classifier,
+    )
 
     selector = ctx.selector_cache.get("sl")
     if selector is None:
@@ -1762,12 +1726,15 @@ def _run_sl_selection(
         except (TypeError, ValueError, OverflowError):
             ranked_scores = []
 
-    selected, scores, execution_history_gate = _apply_execution_history_gate_to_ranked_symbols(
+    selected, scores, execution_history_gate = (
+        apply_execution_short_history_gate_to_ranked_symbols(
         ranked_symbols=full_syms,
         ranked_scores=ranked_scores,
         top_k=requested_topk,
         as_of_date=str(as_of_date),
-        calendar_lookback_days=execution_history_gate_days,
+        policy=resolved_execution_history_gate_policy,
+        classify_history_window=history_classifier,
+        )
     )
     effective_topk = len(selected)
 
@@ -1871,6 +1838,22 @@ def _replay_stock_selection_history_for_days(
         else {}
     )
     alignment_mode = str(request_identity.get("alignment_mode") or "")
+    raw_execution_history_gate_policy = request_identity.get(
+        "execution_short_history_gate"
+    )
+    resolved_execution_history_gate_policy: Mapping[str, object] | None = None
+    if isinstance(raw_execution_history_gate_policy, Mapping):
+        from zservices.trading.stock_selection_service import (
+            normalize_execution_short_history_gate_policy,
+        )
+
+        resolved_execution_history_gate_policy = (
+            normalize_execution_short_history_gate_policy(
+                raw_execution_history_gate_policy
+            )
+        )
+    elif alignment_mode == "formal-current":
+        raise ValueError("formal_current_replay_execution_history_gate_missing")
     identity_days = sorted(
         {str(day) for day in _list_or_empty(request_identity.get("trading_days"))}
     )
@@ -2412,6 +2395,9 @@ def _replay_stock_selection_history_for_days(
                     trace_id=f"{trace_id}:{day}:{trader_type}:sl",
                     runner_ctx=runner_ctx,
                     max_candidates_by_trader=max_candidates_by_trader,
+                    execution_history_gate_policy=(
+                        resolved_execution_history_gate_policy
+                    ),
                 )
             except RECOVERABLE_TEAM_GATE_COMPARE_EXCEPTIONS as exc:  # noqa: BLE001
                 trader_res = {"success": False, "error": f"runner_exception:{exc}", "selected_symbols": []}

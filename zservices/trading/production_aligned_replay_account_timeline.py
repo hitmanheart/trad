@@ -6,17 +6,27 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 from collections.abc import Mapping, Sequence
+from datetime import date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
 from zservices.accounting.account_snapshot_service import AccountSnapshotPaths, AccountSnapshotService
-from zservices.trading.named_seat_order_execution import execute_named_seat_orders_at_open
+from zservices.trading.named_seat_order_execution import (
+    NamedSeatExecutionMarketSnapshotProvider,
+    execute_named_seat_orders_at_open,
+)
 
 JsonDict = dict[str, object]
 
 STATIC_RESEARCH_SEED_SOURCE = "max_position_size_offline_compare.research_initial_cash"
+ROLLING_RESEARCH_SEED_SOURCE = "production_aligned_replay.rolling_research_initial_seed_v2"
+FORMAL_ACCOUNTING_ROOT = Path("runtime_data/accounting")
+_LANE_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 
 
 def _read_json_dict(path: Path) -> JsonDict:
@@ -52,6 +62,263 @@ def _snapshot_seats(snapshot: Mapping[str, object]) -> JsonDict:
     if not seats:
         raise ValueError("account_snapshot_seats_missing")
     return seats
+
+
+def _normalize_lane_id(lane_id: str) -> str:
+    normalized = str(lane_id or "").strip()
+    if not _LANE_ID_PATTERN.fullmatch(normalized):
+        raise ValueError("rolling_research_account_lane_id_invalid")
+    return normalized
+
+
+def assert_isolated_research_account_root(*, account_root: Path) -> None:
+    """Reject research writes that resolve into the formal accounting tree."""
+    try:
+        resolved_root = account_root.resolve(strict=False)
+        resolved_formal_root = FORMAL_ACCOUNTING_ROOT.resolve(strict=False)
+    except (OSError, RuntimeError) as exc:
+        raise ValueError("rolling_research_account_root_unresolvable") from exc
+    if resolved_root == resolved_formal_root or resolved_formal_root in resolved_root.parents:
+        raise ValueError("rolling_research_account_formal_root_forbidden")
+
+
+def _digest_payload(payload: Mapping[str, object]) -> str:
+    canonical = json.dumps(
+        dict(payload),
+        ensure_ascii=True,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _seed_account_state(snapshot: Mapping[str, object]) -> JsonDict:
+    return {
+        "schema_version": "rolling_research_seed_account_state_v1",
+        "as_of_date": str(snapshot.get("as_of_date") or ""),
+        "cash": _float_or_zero(snapshot.get("cash")),
+        "current_portfolio_value": _float_or_zero(
+            snapshot.get("current_portfolio_value")
+        ),
+        "positions": _dict_or_empty(snapshot.get("positions")),
+        "seats": build_replay_account_seats(snapshot),
+        "seat_cash_by_id": _dict_or_empty(snapshot.get("seat_cash_by_id")),
+        "seat_reserved_cash_by_id": _dict_or_empty(
+            snapshot.get("seat_reserved_cash_by_id")
+        ),
+        "seat_deployable_cash_by_id": _dict_or_empty(
+            snapshot.get("seat_deployable_cash_by_id")
+        ),
+    }
+
+
+def _seed_state_digest(snapshot: Mapping[str, object]) -> str:
+    evidence = _dict_or_empty(snapshot.get("evidence"))
+    source_identity_fields = (
+        "account_epoch_id",
+        "account_events_content_digest",
+        "account_events_sha256",
+        "account_event_count",
+        "event_count",
+        "last_event_id",
+    )
+    source_identity = {
+        field: evidence.get(field)
+        for field in source_identity_fields
+        if evidence.get(field) is not None
+    }
+    for field in ("event_count", "last_event_id"):
+        if snapshot.get(field) is not None:
+            source_identity[field] = snapshot.get(field)
+    payload: JsonDict = {
+        "schema_version": "rolling_research_seed_state_v1",
+        "account_state": _seed_account_state(snapshot),
+        "source_epoch_id": str(snapshot.get("epoch_id") or ""),
+        "source_event_identity": source_identity,
+    }
+    return _digest_payload(payload)
+
+
+def _account_base_dir(account_root: Path) -> Path:
+    return account_root.parent if account_root.name == "account_snapshot_history" else account_root
+
+
+def _event_time_in_timezone(
+    event: Mapping[str, object],
+    *,
+    timezone: str,
+) -> datetime:
+    text = str(event.get("event_time") or "").strip()
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("rolling_research_seed_event_time_invalid") from exc
+    target_timezone = ZoneInfo(str(timezone))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=target_timezone)
+    return parsed.astimezone(target_timezone)
+
+
+def _event_prefix_sha256(events: Sequence[Mapping[str, object]]) -> str:
+    canonical = json.dumps(
+        list(events),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _validated_seed_event_prefix(
+    *,
+    seed_account_root: Path,
+    source_snapshot: Mapping[str, object],
+    first_day: str,
+    research_epoch_id: str,
+) -> tuple[JsonDict, list[JsonDict]]:
+    source_root = _account_base_dir(seed_account_root)
+    source_epoch = _read_json_dict(source_root / "account_epoch.json")
+    source_ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=source_root))
+    source_service = AccountSnapshotService(
+        ledger=source_ledger,
+        snapshot_paths=AccountSnapshotPaths(base_dir=source_root),
+    )
+    failure = source_service.validate_snapshot_provenance(
+        snapshot=source_snapshot,
+        as_of_date=first_day,
+        require_provenance=True,
+    )
+    if failure:
+        raise ValueError(
+            f"rolling_research_account_initial_snapshot_provenance_invalid:{failure}"
+        )
+    reset_at = str(source_epoch.get("reset_at") or "").strip()
+    try:
+        reset_day = date.fromisoformat(reset_at[:10])
+        target_day = date.fromisoformat(first_day)
+    except ValueError as exc:
+        raise ValueError("rolling_research_account_initial_epoch_invalid") from exc
+    initial_capital = _float_or_zero(source_epoch.get("initial_capital"))
+    if initial_capital <= 0.0 or not str(source_epoch.get("epoch_id") or "").strip():
+        raise ValueError("rolling_research_account_initial_epoch_invalid")
+    timezone = str(source_snapshot.get("timezone") or "Asia/Shanghai")
+    ordered = sorted(
+        source_ledger.load_events(),
+        key=lambda event: _event_time_in_timezone(event, timezone=timezone),
+    )
+    active_events = [
+        event
+        for event in ordered
+        if reset_day
+        <= _event_time_in_timezone(event, timezone=timezone).date()
+        <= target_day
+    ]
+    expected_count = source_snapshot.get("source_event_count")
+    if isinstance(expected_count, bool) or not isinstance(
+        expected_count, (int, float, str)
+    ):
+        raise ValueError(
+            "rolling_research_account_initial_snapshot_event_count_invalid"
+        )
+    try:
+        normalized_expected_count = int(expected_count)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(
+            "rolling_research_account_initial_snapshot_event_count_invalid"
+        ) from exc
+    if normalized_expected_count != len(active_events):
+        raise ValueError("rolling_research_account_initial_snapshot_event_count_mismatch")
+    expected_sha256 = str(source_snapshot.get("source_events_sha256") or "").strip()
+    if not expected_sha256 or _event_prefix_sha256(active_events) != expected_sha256:
+        raise ValueError("rolling_research_account_initial_snapshot_event_digest_mismatch")
+    cloned_events: list[JsonDict] = []
+    for event in active_events:
+        cloned = dict(event)
+        payload = _dict_or_empty(cloned.get("payload"))
+        if str(payload.get("source_scope") or "") == "official_team_plan":
+            payload["source_epoch_id"] = research_epoch_id
+        cloned["payload"] = payload
+        cloned_events.append(cloned)
+    return source_epoch, cloned_events
+
+
+def _apply_research_snapshot_identity(
+    *,
+    snapshot: Mapping[str, object],
+    research_identity: Mapping[str, object],
+) -> JsonDict:
+    enriched = dict(snapshot)
+    evidence = _dict_or_empty(enriched.get("evidence"))
+    evidence["research_only"] = True
+    evidence["not_governed_safe"] = True
+    evidence["lane_id"] = str(research_identity.get("lane_id") or "")
+    evidence["seed_state_digest"] = str(
+        research_identity.get("seed_state_digest") or ""
+    )
+    enriched["evidence"] = evidence
+    return enriched
+
+
+def _load_research_account_identity(*, account_root: Path, lane_id: str) -> JsonDict:
+    assert_isolated_research_account_root(account_root=account_root)
+    normalized_lane = _normalize_lane_id(lane_id)
+    epoch = _read_json_dict(account_root / "account_epoch.json")
+    seed_state_digest = str(epoch.get("seed_state_digest") or "").strip()
+    epoch_id = str(epoch.get("epoch_id") or "").strip()
+    if (
+        str(epoch.get("source") or "") != ROLLING_RESEARCH_SEED_SOURCE
+        or not bool(epoch.get("research_only"))
+        or str(epoch.get("lane_id") or "") != normalized_lane
+        or not seed_state_digest
+        or not epoch_id
+    ):
+        raise ValueError("rolling_research_account_identity_mismatch")
+    return {
+        "source": ROLLING_RESEARCH_SEED_SOURCE,
+        "lane_id": normalized_lane,
+        "seed_state_digest": seed_state_digest,
+        "epoch_id": epoch_id,
+        "research_only": True,
+    }
+
+
+def validate_rolling_research_account_snapshot_provenance(
+    *,
+    account_root: Path,
+    snapshot: Mapping[str, object],
+    as_of_date: str,
+    lane_id: str,
+) -> str | None:
+    """Validate one research snapshot against its own isolated epoch and ledger."""
+    try:
+        research_identity = _load_research_account_identity(
+            account_root=account_root,
+            lane_id=lane_id,
+        )
+    except ValueError as exc:
+        return str(exc)
+    if str(snapshot.get("epoch_id") or "") != str(
+        research_identity.get("epoch_id") or ""
+    ):
+        return "account_snapshot_epoch_mismatch"
+    evidence = _dict_or_empty(snapshot.get("evidence"))
+    if evidence.get("research_only") is not True:
+        return "account_snapshot_research_boundary_invalid"
+    if str(evidence.get("lane_id") or "") != str(lane_id):
+        return "account_snapshot_lane_mismatch"
+    if str(evidence.get("seed_state_digest") or "") != str(
+        research_identity.get("seed_state_digest") or ""
+    ):
+        return "account_snapshot_seed_mismatch"
+    snapshot_service = AccountSnapshotService(
+        ledger=AccountLedger(paths=AccountLedgerPaths(base_dir=account_root)),
+        snapshot_paths=AccountSnapshotPaths(base_dir=account_root),
+    )
+    return snapshot_service.validate_snapshot_provenance(
+        snapshot=snapshot,
+        as_of_date=as_of_date,
+        require_provenance=True,
+    )
 
 
 def build_replay_account_seats(snapshot: Mapping[str, object]) -> JsonDict:
@@ -144,8 +411,11 @@ def prepare_rolling_research_account(
     seed_account_root: Path,
     output_root: Path,
     first_day: str,
+    lane_id: str,
 ) -> JsonDict:
     """Create or safely resume the one-time seed used in a replay lane."""
+    assert_isolated_research_account_root(account_root=output_root)
+    normalized_lane = _normalize_lane_id(lane_id)
     source_path = _snapshot_history_dir(seed_account_root) / f"{first_day}_account_snapshot.json"
     source_snapshot = _read_json_dict(source_path)
     if str(source_snapshot.get("status") or "").strip().lower() != "ok":
@@ -154,7 +424,32 @@ def prepare_rolling_research_account(
     initial_value = _float_or_zero(source_snapshot.get("current_portfolio_value"))
     if initial_cash <= 0.0 or initial_value <= 0.0:
         raise ValueError("rolling_research_account_initial_cash_invalid")
-    epoch_id = f"research_formal_current_{str(first_day).replace('-', '')}"
+    seed_state_digest = _seed_state_digest(source_snapshot)
+    epoch_id = (
+        f"research_{normalized_lane.lower()}_{str(first_day).replace('-', '')}_"
+        f"{seed_state_digest[:12]}"
+    )
+    research_identity: JsonDict = {
+        "source": ROLLING_RESEARCH_SEED_SOURCE,
+        "lane_id": normalized_lane,
+        "seed_state_digest": seed_state_digest,
+        "epoch_id": epoch_id,
+        "research_only": True,
+    }
+    source_root = _account_base_dir(seed_account_root)
+    source_has_provenance = all(
+        source_snapshot.get(field) not in (None, "")
+        for field in ("epoch_id", "source_event_count", "source_events_sha256")
+    ) and (source_root / "account_epoch.json").is_file()
+    source_epoch: JsonDict = {}
+    cloned_seed_events: list[JsonDict] = []
+    if source_has_provenance:
+        source_epoch, cloned_seed_events = _validated_seed_event_prefix(
+            seed_account_root=seed_account_root,
+            source_snapshot=source_snapshot,
+            first_day=first_day,
+            research_epoch_id=epoch_id,
+        )
     if output_root.exists():
         existing_snapshot_path = _snapshot_history_dir(output_root) / f"{first_day}_account_snapshot.json"
         existing_snapshot = _read_json_dict(existing_snapshot_path)
@@ -165,14 +460,36 @@ def prepare_rolling_research_account(
         is_matching_seed = (
             str(existing_snapshot.get("status") or "").strip().lower() == "ok"
             and str(existing_evidence.get("source") or "")
-            == "production_aligned_replay.rolling_research_initial_seed_v1"
+            == ROLLING_RESEARCH_SEED_SOURCE
+            and bool(existing_evidence.get("research_only"))
+            and str(existing_evidence.get("lane_id") or "") == normalized_lane
+            and str(existing_evidence.get("seed_state_digest") or "")
+            == seed_state_digest
             and existing_seed_path == expected_seed_path
             and _float_or_zero(existing_snapshot.get("cash")) == initial_cash
             and _float_or_zero(existing_snapshot.get("current_portfolio_value")) == initial_value
+            and _digest_payload(_seed_account_state(existing_snapshot))
+            == _digest_payload(_seed_account_state(source_snapshot))
             and str(existing_snapshot.get("epoch_id") or "") == epoch_id
             and str(existing_epoch.get("epoch_id") or "") == epoch_id
+            and str(existing_epoch.get("source") or "")
+            == ROLLING_RESEARCH_SEED_SOURCE
+            and bool(existing_epoch.get("research_only"))
+            and str(existing_epoch.get("lane_id") or "") == normalized_lane
+            and str(existing_epoch.get("seed_state_digest") or "")
+            == seed_state_digest
             and bool(_snapshot_seats(existing_snapshot))
         )
+        if is_matching_seed:
+            is_matching_seed = (
+                validate_rolling_research_account_snapshot_provenance(
+                    account_root=output_root,
+                    snapshot=existing_snapshot,
+                    as_of_date=first_day,
+                    lane_id=normalized_lane,
+                )
+                is None
+            )
         if not is_matching_seed:
             raise ValueError("rolling_research_account_output_root_incompatible")
         return {
@@ -181,54 +498,121 @@ def prepare_rolling_research_account(
             "seed_snapshot_path": str(existing_snapshot_path).replace("\\", "/"),
             "initial_cash": float(initial_cash),
             "initial_value": float(initial_value),
+            "research_account_identity": research_identity,
             "resumed": True,
             "facts_only": True,
         }
+    if not source_has_provenance and _dict_or_empty(source_snapshot.get("positions")):
+        raise ValueError(
+            "rolling_research_account_nonempty_seed_requires_ledger_provenance"
+        )
 
     history_dir = output_root / "account_snapshot_history"
-    evidence = _dict_or_empty(source_snapshot.get("evidence"))
-    evidence["source"] = "production_aligned_replay.rolling_research_initial_seed_v1"
-    evidence["seed_account_snapshot_path"] = str(source_path).replace("\\", "/")
-    evidence["seed_account_snapshot_source"] = str(
-        _dict_or_empty(source_snapshot.get("evidence")).get("source") or ""
-    )
-    evidence["research_only"] = True
-    evidence["not_governed_safe"] = True
-    seed_snapshot = dict(source_snapshot)
-    seed_snapshot["as_of_date"] = str(first_day)
-    seed_snapshot["epoch_id"] = epoch_id
-    seed_snapshot["evidence"] = evidence
-    seed_snapshot["seats"] = build_replay_account_seats(source_snapshot)
-    if not seed_snapshot["seats"]:
-        raise ValueError("account_snapshot_seats_missing")
-    _write_json_atomic(history_dir / f"{first_day}_account_snapshot.json", seed_snapshot)
+    reset_at = str(source_epoch.get("reset_at") or "").strip()
+    initial_capital = _float_or_zero(source_epoch.get("initial_capital"))
+    if not source_has_provenance:
+        reset_at = f"{first_day}T00:00:00+08:00"
+        initial_capital = float(initial_value)
     _write_json_atomic(
         output_root / "account_epoch.json",
         {
             "schema_version": 1,
             "epoch_id": epoch_id,
-            "reset_at": f"{first_day}T00:00:00+08:00",
-            "initial_capital": float(initial_value),
-            "source": "production_aligned_replay.rolling_research_initial_seed_v1",
+            "reset_at": reset_at,
+            "initial_capital": float(initial_capital),
+            "source": ROLLING_RESEARCH_SEED_SOURCE,
+            "lane_id": normalized_lane,
+            "seed_state_digest": seed_state_digest,
             "research_only": True,
         },
     )
+    if source_has_provenance:
+        AccountLedger(
+            paths=AccountLedgerPaths(base_dir=output_root)
+        ).append_events_atomically(cloned_seed_events)
+        snapshot_service = AccountSnapshotService(
+            ledger=AccountLedger(paths=AccountLedgerPaths(base_dir=output_root)),
+            snapshot_paths=AccountSnapshotPaths(base_dir=output_root),
+        )
+        if snapshot_service.try_build_account_config(as_of_date=first_day) is None:
+            raise ValueError("rolling_research_account_seed_replay_not_ready")
+        seed_snapshot = _read_json_dict(
+            history_dir / f"{first_day}_account_snapshot.json"
+        )
+        if _digest_payload(_seed_account_state(seed_snapshot)) != _digest_payload(
+            _seed_account_state(source_snapshot)
+        ):
+            raise ValueError("rolling_research_account_seed_replay_state_mismatch")
+    else:
+        AccountLedger(
+            paths=AccountLedgerPaths(base_dir=output_root)
+        ).append_events_atomically([])
+        seed_snapshot = dict(source_snapshot)
+        seed_snapshot["as_of_date"] = str(first_day)
+        seed_snapshot["epoch_id"] = epoch_id
+        seed_snapshot["source_event_count"] = 0
+        seed_snapshot["source_events_sha256"] = _event_prefix_sha256([])
+        seed_snapshot["seats"] = build_replay_account_seats(source_snapshot)
+    if not seed_snapshot.get("seats"):
+        raise ValueError("account_snapshot_seats_missing")
+    seed_snapshot = _apply_research_snapshot_identity(
+        snapshot=seed_snapshot,
+        research_identity=research_identity,
+    )
+    evidence = _dict_or_empty(seed_snapshot.get("evidence"))
+    evidence["source"] = ROLLING_RESEARCH_SEED_SOURCE
+    evidence["seed_account_snapshot_path"] = str(source_path).replace("\\", "/")
+    evidence["seed_account_snapshot_source"] = str(
+        _dict_or_empty(source_snapshot.get("evidence")).get("source") or ""
+    )
+    seed_snapshot["evidence"] = evidence
+    _write_json_atomic(history_dir / f"{first_day}_account_snapshot.json", seed_snapshot)
+    failure = validate_rolling_research_account_snapshot_provenance(
+        account_root=output_root,
+        snapshot=seed_snapshot,
+        as_of_date=first_day,
+        lane_id=normalized_lane,
+    )
+    if failure:
+        raise ValueError(
+            f"rolling_research_account_seed_replay_provenance_invalid:{failure}"
+        )
     return {
         "status": "ok",
         "account_snapshot_root": str(output_root).replace("\\", "/"),
         "seed_snapshot_path": str(history_dir / f"{first_day}_account_snapshot.json").replace("\\", "/"),
         "initial_cash": float(initial_cash),
         "initial_value": float(initial_value),
+        "research_account_identity": research_identity,
         "facts_only": True,
     }
 
 
-def build_account_config_from_rolling_snapshot(*, account_root: Path, as_of_date: str) -> JsonDict:
+def build_account_config_from_rolling_snapshot(
+    *,
+    account_root: Path,
+    as_of_date: str,
+    lane_id: str,
+) -> JsonDict:
     """Return the first-day account config without reinterpreting the seed as an event ledger."""
+    research_identity = _load_research_account_identity(
+        account_root=account_root,
+        lane_id=lane_id,
+    )
     snapshot_path = _snapshot_history_dir(account_root) / f"{as_of_date}_account_snapshot.json"
     snapshot = _read_json_dict(snapshot_path)
     if str(snapshot.get("status") or "").strip().lower() != "ok":
         raise ValueError("rolling_research_account_snapshot_not_ready")
+    snapshot_failure = validate_rolling_research_account_snapshot_provenance(
+        account_root=account_root,
+        snapshot=snapshot,
+        as_of_date=as_of_date,
+        lane_id=lane_id,
+    )
+    if snapshot_failure:
+        raise ValueError(
+            f"rolling_research_account_snapshot_provenance_invalid:{snapshot_failure}"
+        )
     positions_raw = _dict_or_empty(snapshot.get("positions"))
     positions: JsonDict = {}
     for symbol, row in positions_raw.items():
@@ -260,6 +644,7 @@ def build_account_config_from_rolling_snapshot(*, account_root: Path, as_of_date
             ),
         },
         "seats": seats,
+        "research_account_identity": research_identity,
     }
 
 
@@ -270,8 +655,15 @@ def append_prior_plan_fills_and_build_next_account_config(
     prior_snapshot_date: str,
     execution_date: str,
     trader_types: Sequence[str],
+    lane_id: str,
+    execution_market_snapshot: Mapping[str, object] | None = None,
+    execution_market_snapshot_provider: NamedSeatExecutionMarketSnapshotProvider | None = None,
 ) -> tuple[JsonDict, JsonDict]:
     """Apply named-seat canonical orders at T+1 and derive the T+1 account snapshot."""
+    research_identity = _load_research_account_identity(
+        account_root=account_root,
+        lane_id=lane_id,
+    )
     prior_snapshot = _read_json_dict(
         _snapshot_history_dir(account_root) / f"{prior_snapshot_date}_account_snapshot.json"
     )
@@ -310,6 +702,8 @@ def append_prior_plan_fills_and_build_next_account_config(
         execution_date=str(execution_date),
         commission=float(commission),
         slippage=float(slippage),
+        execution_market_snapshot=execution_market_snapshot,
+        execution_market_snapshot_provider=execution_market_snapshot_provider,
     )
     raw_fills = execution.get("fills")
     raw_order_results = execution.get("orders")
@@ -335,6 +729,12 @@ def append_prior_plan_fills_and_build_next_account_config(
                     "seat_id": str(fill.get("seat_id") or ""),
                     "policy_scope": "seat",
                     "execution_semantics": str(execution.get("execution_semantics") or ""),
+                    "execution_input_digest": str(
+                        _dict_or_empty(execution.get("execution_input_identity")).get(
+                            "digest"
+                        )
+                        or ""
+                    ),
                     "planned_price": _float_or_zero(fill.get("planned_price")),
                 },
             }
@@ -355,6 +755,7 @@ def append_prior_plan_fills_and_build_next_account_config(
     account_snapshot = _dict_or_empty(next_account_config.get("account_snapshot"))
     account_snapshot["source"] = f"ssot({account_root.as_posix()})"
     next_account_config["account_snapshot"] = account_snapshot
+    next_account_config["research_account_identity"] = research_identity
     # The canonical snapshot service intentionally keeps deployable cash in its
     # top-level cash maps.  This research lane also needs the enriched per-seat
     # projection on the persisted rolling snapshot so the next day reads the
@@ -366,7 +767,16 @@ def append_prior_plan_fills_and_build_next_account_config(
     if str(persisted_snapshot.get("status") or "").strip().lower() != "ok":
         raise ValueError("rolling_research_account_next_snapshot_not_persisted")
     persisted_snapshot["seats"] = build_replay_account_seats(account_config)
+    persisted_snapshot = _apply_research_snapshot_identity(
+        snapshot=persisted_snapshot,
+        research_identity=research_identity,
+    )
     _write_json_atomic(persisted_snapshot_path, persisted_snapshot)
+    account_snapshot = _apply_research_snapshot_identity(
+        snapshot=account_snapshot,
+        research_identity=research_identity,
+    )
+    next_account_config["account_snapshot"] = account_snapshot
     # The snapshot service owns balance/position facts, while this replay lane owns
     # the recovery-history boundary consumed by reentry governance.
     next_account_config["account_recovery_evidence_history_dir"] = str(
@@ -375,6 +785,9 @@ def append_prior_plan_fills_and_build_next_account_config(
     return next_account_config, {
         "execution_date": str(execution_date),
         "execution_semantics": str(execution.get("execution_semantics") or ""),
+        "execution_input_identity": _dict_or_empty(
+            execution.get("execution_input_identity")
+        ),
         "appended_fill_count": int(len(fills)),
         "blocked_buy_count": int(
             sum(
@@ -404,7 +817,9 @@ def append_prior_plan_fills_and_build_next_account_config(
 
 __all__ = [
     "append_prior_plan_fills_and_build_next_account_config",
+    "assert_isolated_research_account_root",
     "build_account_config_from_rolling_snapshot",
     "inspect_static_research_seed_account_root",
     "prepare_rolling_research_account",
+    "validate_rolling_research_account_snapshot_provenance",
 ]

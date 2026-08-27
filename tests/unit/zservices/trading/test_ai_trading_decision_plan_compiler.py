@@ -1,0 +1,339 @@
+"""
+文件路径：tests/unit/zservices/trading/test_ai_trading_decision_plan_compiler.py
+文件名：test_ai_trading_decision_plan_compiler.py
+文件职责：验证 AI 研究目标编译、逐席 RAW 回退和正式写入口隔离。
+"""
+
+from __future__ import annotations
+
+import ast
+from collections.abc import Mapping
+from pathlib import Path
+
+from zservices.trading.ai_trading_decision_plan_compiler import (
+    compile_ai_trading_decision_target_plan,
+)
+
+TRADERS = ("stable", "trend", "opportunistic", "explorer")
+FINGERPRINT = "a" * 64
+
+
+def _dict(value: object) -> dict[str, object]:
+    assert isinstance(value, Mapping)
+    return dict(value)
+
+
+def _list(value: object) -> list[object]:
+    assert isinstance(value, list)
+    return value
+
+
+def _symbols(trader: str) -> tuple[str, str]:
+    offset = TRADERS.index(trader) * 2 + 1
+    return f"{offset:06d}.SZ", f"{offset + 1:06d}.SZ"
+
+
+def _compact_request() -> dict[str, object]:
+    traders: dict[str, object] = {}
+    for trader in TRADERS:
+        held, candidate = _symbols(trader)
+        traders[trader] = {
+            "selector_topn": [{"symbol": candidate, "score": 0.8}],
+            "policy_raw_target_rows": [
+                {
+                    "symbol": held,
+                    "rl_target_position_seat_local": 0.10,
+                    "rl_current_position_seat_local": 0.20,
+                    "seat_to_account_position_scale": 0.25,
+                },
+                {
+                    "symbol": candidate,
+                    "rl_target_position_seat_local": 0.15,
+                    "rl_current_position_seat_local": 0.0,
+                    "seat_to_account_position_scale": 0.25,
+                },
+            ],
+            "account": {
+                "cash": 30000.0,
+                "positions": [
+                    {
+                        "symbol": held,
+                        "shares_total": 1000.0,
+                        "sellable_shares": 1000.0,
+                        "locked_shares_today": 0.0,
+                    }
+                ],
+            },
+            "eligible_symbols": [candidate, held],
+        }
+    return {
+        "schema_version": "ai_trading_decision_compact_request_v1",
+        "input_schema_version": "ai_trading_decision_input_v1",
+        "track_id": "A",
+        "research_only": True,
+        "write_performed": False,
+        "status": "ready",
+        "ai_input_fingerprint": FINGERPRINT,
+        "decision_clock": {
+            "as_of_date": "2026-08-26",
+            "execution_date": "2026-08-27",
+        },
+        "model_input": {
+            "execution_contract": {"execution_semantics": "named_seat_t1_open_paper_venue_v1"},
+            "traders": traders,
+        },
+        "preflight": {"status": "ready", "blockers": []},
+        "leakage_guard": {"status": "passed", "forbidden_paths": []},
+    }
+
+
+def _response() -> dict[str, object]:
+    decisions: dict[str, object] = {}
+    for trader in TRADERS:
+        held, candidate = _symbols(trader)
+        decisions[trader] = {
+            "status": "ready",
+            "targets": [
+                {
+                    "symbol": held,
+                    "target_position_seat_local": 0.10,
+                    "reason_codes": ["raw_confirm"],
+                    "evidence_refs": [
+                        f"/model_input/traders/{trader}/policy_raw_target_rows/0"
+                    ],
+                },
+                {
+                    "symbol": candidate,
+                    "target_position_seat_local": 0.20,
+                    "reason_codes": ["selector_support", "raw_override"],
+                    "evidence_refs": [
+                        f"/model_input/traders/{trader}/selector_topn/0"
+                    ],
+                },
+            ],
+            "abstain_reason": None,
+        }
+    return {
+        "schema_version": "trading_decision_v1",
+        "ai_input_fingerprint": FINGERPRINT,
+        "status": "ready",
+        "decisions_by_trader": decisions,
+    }
+
+
+def _compile(
+    request: Mapping[str, object],
+    response: Mapping[str, object],
+) -> dict[str, object]:
+    return compile_ai_trading_decision_target_plan(
+        compact_request=request,
+        response=response,
+        max_position_seat_local=0.40,
+        gross_exposure_seat_local=0.80,
+    )
+
+
+def test_compiler_accepts_four_complete_ai_seats_without_writing() -> None:
+    result = _compile(_compact_request(), _response())
+
+    assert result["status"] == "ready"
+    assert result["write_performed"] is False
+    seats = _dict(result["seats"])
+    assert set(seats) == set(TRADERS)
+    assert all(_dict(seats[trader])["decision_source"] == "ai_trading_decision" for trader in TRADERS)
+    diagnostics = _dict(result["diagnostics"])
+    assert diagnostics["accepted_ai_seat_count"] == 4
+    assert diagnostics["orders_generated"] is False
+    assert diagnostics["account_write_performed"] is False
+
+
+def test_partial_seat_falls_back_to_same_request_policy_raw() -> None:
+    request = _compact_request()
+    response = _response()
+    decisions = _dict(response["decisions_by_trader"])
+    explorer = _dict(decisions["explorer"])
+    explorer["status"] = "unavailable"
+    explorer["targets"] = []
+    explorer["abstain_reason"] = "material evidence gap"
+    decisions["explorer"] = explorer
+    response["decisions_by_trader"] = decisions
+    response["status"] = "partial"
+
+    result = _compile(request, response)
+
+    assert result["status"] == "partial"
+    explorer_plan = _dict(_dict(result["seats"])["explorer"])
+    assert explorer_plan["status"] == "fallback"
+    assert explorer_plan["decision_source"] == "policy_raw_fallback"
+    fallback_targets = [_dict(row) for row in _list(explorer_plan["targets"])]
+    expected = _dict(_dict(_dict(request["model_input"])["traders"])["explorer"])
+    expected_raw = [_dict(row) for row in _list(expected["policy_raw_target_rows"])]
+    assert [row["target_position_seat_local"] for row in fallback_targets] == [
+        row["rl_target_position_seat_local"] for row in expected_raw
+    ]
+
+
+def test_schema_invalid_response_falls_all_seats_back_to_raw() -> None:
+    result = _compile(_compact_request(), {})
+
+    assert result["status"] == "partial"
+    seats = _dict(result["seats"])
+    assert all(_dict(seats[trader])["status"] == "fallback" for trader in TRADERS)
+    assert _dict(result["diagnostics"])["raw_fallback_seat_count"] == 4
+
+
+def test_out_of_universe_target_falls_only_that_seat_back() -> None:
+    response = _response()
+    decisions = _dict(response["decisions_by_trader"])
+    stable = _dict(decisions["stable"])
+    targets = [_dict(row) for row in _list(stable["targets"])]
+    targets[1]["symbol"] = "999999.SZ"
+    stable["targets"] = targets
+    decisions["stable"] = stable
+    response["decisions_by_trader"] = decisions
+
+    result = _compile(_compact_request(), response)
+
+    seats = _dict(result["seats"])
+    assert _dict(seats["stable"])["decision_source"] == "policy_raw_fallback"
+    assert _dict(seats["trend"])["decision_source"] == "ai_trading_decision"
+
+
+def test_missing_current_holding_and_bad_evidence_ref_trigger_fallback() -> None:
+    response = _response()
+    decisions = _dict(response["decisions_by_trader"])
+    stable = _dict(decisions["stable"])
+    targets = [_dict(row) for row in _list(stable["targets"])]
+    stable["targets"] = targets[1:]
+    decisions["stable"] = stable
+    trend = _dict(decisions["trend"])
+    trend_targets = [_dict(row) for row in _list(trend["targets"])]
+    trend_targets[0]["evidence_refs"] = ["/model_input/not-present"]
+    trend["targets"] = trend_targets
+    decisions["trend"] = trend
+    response["decisions_by_trader"] = decisions
+
+    result = _compile(_compact_request(), response)
+
+    seats = _dict(result["seats"])
+    assert _dict(seats["stable"])["status"] == "fallback"
+    assert _dict(seats["trend"])["status"] == "fallback"
+    assert _dict(seats["opportunistic"])["status"] == "accepted"
+
+
+def test_cap_violation_falls_seat_back_without_clipping_ai_target() -> None:
+    response = _response()
+    decisions = _dict(response["decisions_by_trader"])
+    stable = _dict(decisions["stable"])
+    targets = [_dict(row) for row in _list(stable["targets"])]
+    targets[1]["target_position_seat_local"] = 0.50
+    stable["targets"] = targets
+    decisions["stable"] = stable
+    response["decisions_by_trader"] = decisions
+
+    result = _compile(_compact_request(), response)
+
+    stable_plan = _dict(_dict(result["seats"])["stable"])
+    assert stable_plan["status"] == "fallback"
+    assert any(
+        str(reason).startswith("target_position_cap_exceeded")
+        for reason in _list(stable_plan["rejection_reasons"])
+    )
+
+
+def test_stale_response_fingerprint_is_never_accepted() -> None:
+    response = _response()
+    response["ai_input_fingerprint"] = "b" * 64
+
+    result = _compile(_compact_request(), response)
+
+    assert _dict(result["diagnostics"])["accepted_ai_seat_count"] == 0
+    assert _dict(result["diagnostics"])["raw_fallback_seat_count"] == 4
+
+
+def test_top_level_status_must_match_four_seat_statuses() -> None:
+    response = _response()
+    response["status"] = "unavailable"
+
+    result = _compile(_compact_request(), response)
+
+    diagnostics = _dict(result["diagnostics"])
+    assert diagnostics["accepted_ai_seat_count"] == 0
+    assert diagnostics["raw_fallback_seat_count"] == 4
+    assert "response_status_seat_status_mismatch" in _list(diagnostics["response_errors"])
+
+
+def test_empty_or_cross_seat_evidence_falls_only_affected_seats_back() -> None:
+    response = _response()
+    decisions = _dict(response["decisions_by_trader"])
+    stable = _dict(decisions["stable"])
+    stable_targets = [_dict(row) for row in _list(stable["targets"])]
+    stable_targets[0]["evidence_refs"] = []
+    stable["targets"] = stable_targets
+    decisions["stable"] = stable
+    trend = _dict(decisions["trend"])
+    trend_targets = [_dict(row) for row in _list(trend["targets"])]
+    trend_targets[0]["evidence_refs"] = [
+        "/model_input/traders/stable/policy_raw_target_rows/0"
+    ]
+    trend["targets"] = trend_targets
+    decisions["trend"] = trend
+    response["decisions_by_trader"] = decisions
+
+    result = _compile(_compact_request(), response)
+
+    seats = _dict(result["seats"])
+    assert _dict(seats["stable"])["decision_source"] == "policy_raw_fallback"
+    assert _dict(seats["trend"])["decision_source"] == "policy_raw_fallback"
+    assert _dict(seats["opportunistic"])["decision_source"] == "ai_trading_decision"
+    assert _dict(seats["explorer"])["decision_source"] == "ai_trading_decision"
+
+
+def test_invalid_raw_fallback_makes_only_affected_seat_unavailable() -> None:
+    request = _compact_request()
+    traders = _dict(_dict(request["model_input"])["traders"])
+    stable_input = _dict(traders["stable"])
+    stable_input["policy_raw_target_rows"] = []
+    traders["stable"] = stable_input
+    model_input = _dict(request["model_input"])
+    model_input["traders"] = traders
+    request["model_input"] = model_input
+    response = _response()
+    decisions = _dict(response["decisions_by_trader"])
+    stable = _dict(decisions["stable"])
+    stable["status"] = "unavailable"
+    stable["targets"] = []
+    stable["abstain_reason"] = "no decision"
+    decisions["stable"] = stable
+    response["decisions_by_trader"] = decisions
+    response["status"] = "partial"
+
+    result = _compile(request, response)
+
+    assert _dict(_dict(result["seats"])["stable"])["status"] == "unavailable"
+    assert _dict(result["diagnostics"])["unavailable_seat_count"] == 1
+
+
+def test_compiler_imports_no_formal_writer_ledger_or_registry_module() -> None:
+    module_path = (
+        Path(__file__).resolve().parents[4]
+        / "zservices"
+        / "trading"
+        / "ai_trading_decision_plan_compiler.py"
+    )
+    tree = ast.parse(module_path.read_text(encoding="utf-8"))
+    imported_modules = {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    }
+    imported_modules.update(
+        str(node.module or "")
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+    )
+
+    assert not any(name.startswith("zservices.accounting") for name in imported_modules)
+    assert "zservices.trading.formal_daily_execution_service" not in imported_modules
+    assert not any("registry" in name for name in imported_modules)

@@ -69,14 +69,6 @@ _ASSET_SPECS: tuple[CognitiveAssetSpec, ...] = (
         "summary": "最近窗口质量趋势；看最该优先修的错误类型。",
     },
     {
-        "key": "cloud_review",
-        "snapshot_path": Path("review") / "cloud_review_last.json",
-        "history_dir": Path("review") / "cloud_review_history",
-        "required": False,
-        "category": "formal_review_optional",
-        "summary": "云端只读归因；只作候选分析，不是正式裁决。",
-    },
-    {
         "key": "trading_plan_brief",
         "snapshot_path": Path("trading_plan_brief_last.json"),
         "history_dir": Path("trading_plan_brief_history"),
@@ -98,7 +90,6 @@ _READ_ORDER = (
     "review_case_pack",
     "review_memory",
     "strategy_quality",
-    "cloud_review",
     "trading_plan_brief",
     "market_env_regime_similarity",
 )
@@ -107,7 +98,6 @@ _REDLINES = (
     "runtime_data/test/* 只能做临时验证或新窗口分析，不能冒充正式财富。",
     "review_case_pack -> review_memory / strategy_quality 是唯一上游，禁止平行经验链。",
     "P4 的正式定位是决策支持，不是自动调参。",
-    "云端或 LLM 不可用时不影响主链；cloud_review 只能做只读建议。",
 )
 
 _RECOMMENDED_COMMANDS: tuple[dict[str, str], ...] = (
@@ -120,11 +110,6 @@ _RECOMMENDED_COMMANDS: tuple[dict[str, str], ...] = (
         "name": "cognitive_review_smoke",
         "purpose": "安全生成测试态认知层产物，不污染正式 latest。",
         "command": 'docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/cognitive_review_smoke.py --skip-regime"',
-    },
-    {
-        "name": "build_cloud_review_payload",
-        "purpose": "把正式事实打包给云端 AI / 新窗口，不触网。",
-        "command": 'docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_cloud_review_payload.py --input-root runtime_data/test"',
     },
 )
 

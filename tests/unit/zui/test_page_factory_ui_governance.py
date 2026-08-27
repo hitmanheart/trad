@@ -77,11 +77,11 @@ def test_page_factory_exposes_optional_capabilities_in_system_tools() -> None:
     assert pages["optional_capabilities"]["category"] == "系统工具"
 
 
-def test_page_factory_renames_cloud_review_settings_to_cloud_review() -> None:
+def test_page_factory_does_not_expose_retired_cloud_review_settings() -> None:
     factory = _factory()
     pages = factory.get_available_pages()
 
-    assert pages["cloud_review_settings"]["title"] == "云端归因"
+    assert "cloud_review_settings" not in pages
 
 
 def test_page_factory_traceback_import_stays_top_level() -> None:

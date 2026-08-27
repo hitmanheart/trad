@@ -1,0 +1,824 @@
+"""
+文件路径：zservices/preflight/ai_trading_decision_exchange_service.py
+文件名：ai_trading_decision_exchange_service.py
+文件职责：
+- 在唯一研究根发布不可变 AI 决策 outbox。
+- 将主机侧不可信 inbox 与 receipt 做 Docker 侧身份、schema 和业务约束校验。
+- 仅发布隔离 validated history/target/manifest，不写正式计划、订单、账户或 registry。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shutil
+from collections.abc import Mapping, Sequence
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+from jsonschema import Draft202012Validator
+
+from zinfra.utils.atomic_file_writer import AtomicFileWriter
+from zservices.preflight.ai_trading_decision_request_service import (
+    AI_INPUT_ALLOWLIST_VERSION,
+    AI_INPUT_SCHEMA_VERSION,
+    AI_REQUEST_SCHEMA_VERSION,
+    calculate_ai_input_fingerprint,
+    validate_ai_model_input_allowlist,
+)
+from zservices.trading.ai_trading_decision_plan_compiler import (
+    compile_ai_trading_decision_target_plan,
+)
+
+JsonDict = dict[str, object]
+
+AI_EXCHANGE_SCHEMA_VERSION = "ai_trading_decision_exchange_v1"
+AI_VALIDATOR_RECEIPT_SCHEMA_VERSION = "ai_trading_decision_validator_receipt_v1"
+AI_RESEARCH_MANIFEST_SCHEMA_VERSION = "ai_trading_decision_research_manifest_v1"
+DEFAULT_POLICY_PATH = Path("config/ai_trading_decision_policy.json")
+DEFAULT_RESEARCH_ROOT = Path("runtime_data/research/ai_trading_decision")
+
+_SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+_REQUEST_ID_PATTERN = re.compile(r"^atd_[0-9a-f]{32}$")
+_COMPACT_REQUEST_KEYS = frozenset(
+    {
+        "schema_version",
+        "input_schema_version",
+        "track_id",
+        "research_only",
+        "write_performed",
+        "status",
+        "ai_input_fingerprint",
+        "decision_clock",
+        "upstream_identity_refs",
+        "model_input",
+        "preflight",
+        "leakage_guard",
+        "source_paths",
+    }
+)
+_POLICY_KEYS = frozenset(
+    {
+        "schema_version",
+        "enabled",
+        "policy_version",
+        "transport",
+        "model",
+        "reasoning_effort",
+        "expected_cli_version",
+        "timeout_seconds",
+        "max_attempts",
+        "skill_path",
+        "reference_paths",
+        "output_schema_path",
+        "max_targets_per_seat",
+        "max_position_seat_local",
+        "gross_exposure_seat_local",
+    }
+)
+_POLICY_SNAPSHOT_KEYS = tuple(sorted(_POLICY_KEYS - {"enabled"}))
+
+
+def _canonical_json(value: object) -> str:
+    return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+
+
+def _content_digest(value: object) -> str:
+    return hashlib.sha256(_canonical_json(value).encode("utf-8")).hexdigest()
+
+
+def _file_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _read_json_dict(path: Path) -> JsonDict | None:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return None
+    return dict(value) if isinstance(value, Mapping) else None
+
+
+def _write_json_atomic(path: Path, payload: Mapping[str, object]) -> None:
+    content = json.dumps(dict(payload), ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    AtomicFileWriter.write_text(path, content, encoding="utf-8", backup=False)
+
+
+def _project_file(*, project_root: Path, relative_path: object) -> Path:
+    raw = str(relative_path or "").strip().replace("\\", "/")
+    if not raw:
+        raise ValueError("project_file_path_missing")
+    candidate = Path(raw)
+    path = candidate if candidate.is_absolute() else project_root / candidate
+    resolved_root = project_root.resolve()
+    resolved = path.resolve()
+    try:
+        _ = resolved.relative_to(resolved_root)
+    except ValueError as exc:
+        raise ValueError(f"project_file_outside_root:{raw}") from exc
+    if not resolved.is_file():
+        raise ValueError(f"project_file_missing:{raw}")
+    return resolved
+
+
+def _path_label(path: Path, *, project_root: Path) -> str:
+    return path.resolve().relative_to(project_root.resolve()).as_posix()
+
+
+def _resolve_research_root(*, project_root: Path, research_root: str | Path) -> Path:
+    candidate = Path(research_root)
+    resolved = (candidate if candidate.is_absolute() else project_root / candidate).resolve()
+    project = project_root.resolve()
+    default_root = (project / DEFAULT_RESEARCH_ROOT).resolve()
+    test_root = (project / "runtime_data" / "test").resolve()
+    try:
+        relative = resolved.relative_to(project)
+    except ValueError:
+        return resolved
+    if resolved == default_root:
+        return resolved
+    try:
+        _ = resolved.relative_to(test_root)
+    except ValueError as exc:
+        raise ValueError(f"ai_research_root_not_isolated:{relative.as_posix()}") from exc
+    return resolved
+
+
+def _positive_int(value: object, *, field: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"policy_{field}_invalid")
+    return int(value)
+
+
+def _bounded_float(value: object, *, field: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"policy_{field}_invalid")
+    number = float(value)
+    if not 0.0 < number <= 1.0:
+        raise ValueError(f"policy_{field}_invalid")
+    return number
+
+
+def load_ai_trading_decision_policy(
+    *,
+    project_root: str | Path = ".",
+    policy_path: str | Path = DEFAULT_POLICY_PATH,
+) -> JsonDict:
+    """Load and strictly validate the credential-free P1 policy SSOT."""
+    root = Path(project_root)
+    path = _project_file(project_root=root, relative_path=policy_path)
+    policy = _read_json_dict(path)
+    if policy is None:
+        raise ValueError("ai_trading_decision_policy_invalid_json")
+    if set(policy) != _POLICY_KEYS:
+        raise ValueError("ai_trading_decision_policy_keys_invalid")
+    if str(policy.get("schema_version") or "") != "ai_trading_decision_policy_v1":
+        raise ValueError("ai_trading_decision_policy_schema_invalid")
+    if not isinstance(policy.get("enabled"), bool):
+        raise ValueError("ai_trading_decision_policy_enabled_invalid")
+    for field in (
+        "policy_version",
+        "model",
+        "reasoning_effort",
+        "expected_cli_version",
+        "skill_path",
+        "output_schema_path",
+    ):
+        if not str(policy.get(field) or "").strip():
+            raise ValueError(f"ai_trading_decision_policy_{field}_missing")
+    if str(policy.get("transport") or "") != "codex_cli":
+        raise ValueError("ai_trading_decision_policy_transport_invalid")
+    _positive_int(policy.get("timeout_seconds"), field="timeout_seconds")
+    attempts = _positive_int(policy.get("max_attempts"), field="max_attempts")
+    if attempts > 3:
+        raise ValueError("policy_max_attempts_too_large")
+    _positive_int(policy.get("max_targets_per_seat"), field="max_targets_per_seat")
+    _bounded_float(policy.get("max_position_seat_local"), field="max_position_seat_local")
+    _bounded_float(policy.get("gross_exposure_seat_local"), field="gross_exposure_seat_local")
+    references = policy.get("reference_paths")
+    if not isinstance(references, list) or not references or any(
+        not isinstance(item, str) or not item.strip() for item in references
+    ):
+        raise ValueError("ai_trading_decision_policy_reference_paths_invalid")
+    return policy
+
+
+def _artifact_identity(path: Path, *, project_root: Path) -> JsonDict:
+    return {
+        "path": _path_label(path, project_root=project_root),
+        "sha256": _file_digest(path),
+        "size_bytes": path.stat().st_size,
+    }
+
+
+def _policy_bundle(
+    *,
+    policy: Mapping[str, object],
+    project_root: Path,
+) -> JsonDict:
+    skill_path = _project_file(project_root=project_root, relative_path=policy.get("skill_path"))
+    schema_path = _project_file(
+        project_root=project_root,
+        relative_path=policy.get("output_schema_path"),
+    )
+    references_raw = policy.get("reference_paths")
+    references = references_raw if isinstance(references_raw, list) else []
+    reference_identities = [
+        _artifact_identity(
+            _project_file(project_root=project_root, relative_path=item),
+            project_root=project_root,
+        )
+        for item in references
+    ]
+    bundle: JsonDict = {
+        "skill": _artifact_identity(skill_path, project_root=project_root),
+        "references": reference_identities,
+        "output_schema": _artifact_identity(schema_path, project_root=project_root),
+    }
+    bundle["bundle_sha256"] = _content_digest(bundle)
+    return bundle
+
+
+def _policy_snapshot(policy: Mapping[str, object]) -> JsonDict:
+    return {field: policy.get(field) for field in _POLICY_SNAPSHOT_KEYS}
+
+
+def _strict_iso_date(value: object) -> str | None:
+    raw = str(value or "").strip()
+    try:
+        parsed = date.fromisoformat(raw)
+    except ValueError:
+        return None
+    return raw if parsed.isoformat() == raw else None
+
+
+def _aware_iso_datetime(value: object) -> datetime | None:
+    raw = str(value or "").strip()
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return parsed if parsed.utcoffset() is not None else None
+
+
+def _compact_request_errors(request: Mapping[str, object]) -> list[str]:
+    errors: list[str] = []
+    if set(request) != _COMPACT_REQUEST_KEYS:
+        errors.append("compact_request_keys_invalid")
+    if str(request.get("schema_version") or "") != AI_REQUEST_SCHEMA_VERSION:
+        errors.append("compact_request_schema_invalid")
+    if str(request.get("input_schema_version") or "") != AI_INPUT_SCHEMA_VERSION:
+        errors.append("compact_request_input_schema_invalid")
+    if request.get("research_only") is not True or str(request.get("track_id") or "") != "A":
+        errors.append("compact_request_research_boundary_invalid")
+    if request.get("write_performed") is not False:
+        errors.append("compact_request_write_boundary_invalid")
+    if str(request.get("status") or "") != "ready":
+        errors.append("compact_request_not_ready")
+
+    decision_clock_raw = request.get("decision_clock")
+    decision_clock = dict(decision_clock_raw) if isinstance(decision_clock_raw, Mapping) else {}
+    as_of_date = _strict_iso_date(decision_clock.get("as_of_date"))
+    execution_date = _strict_iso_date(decision_clock.get("execution_date"))
+    cutoff = _aware_iso_datetime(decision_clock.get("decision_cutoff"))
+    if str(decision_clock.get("status") or "") != "ready":
+        errors.append("compact_request_decision_clock_not_ready")
+    if as_of_date is None:
+        errors.append("compact_request_as_of_date_invalid")
+    if execution_date is None:
+        errors.append("compact_request_execution_date_invalid")
+    elif as_of_date is not None and execution_date <= as_of_date:
+        errors.append("compact_request_execution_date_not_after_as_of_date")
+    if cutoff is None:
+        errors.append("compact_request_decision_cutoff_invalid")
+    elif as_of_date is not None and cutoff.date().isoformat() != as_of_date:
+        errors.append("compact_request_decision_cutoff_date_mismatch")
+    blockers = decision_clock.get("blockers")
+    if not isinstance(blockers, list) or blockers:
+        errors.append("compact_request_decision_clock_blocked")
+
+    model_input_raw = request.get("model_input")
+    model_input = dict(model_input_raw) if isinstance(model_input_raw, Mapping) else {}
+    errors.extend(
+        f"compact_request_allowlist:{item}"
+        for item in validate_ai_model_input_allowlist(model_input_raw)
+    )
+    decision_context_raw = model_input.get("decision_context")
+    decision_context = (
+        dict(decision_context_raw) if isinstance(decision_context_raw, Mapping) else {}
+    )
+    for field in ("as_of_date", "decision_cutoff", "execution_date"):
+        if decision_context.get(field) != decision_clock.get(field):
+            errors.append(f"compact_request_decision_context_{field}_mismatch")
+
+    upstream_raw = request.get("upstream_identity_refs")
+    upstream = dict(upstream_raw) if isinstance(upstream_raw, Mapping) else None
+    if upstream is None:
+        errors.append("compact_request_upstream_identity_refs_invalid")
+    fingerprint = str(request.get("ai_input_fingerprint") or "")
+    if not _SHA256_PATTERN.fullmatch(fingerprint):
+        errors.append("compact_request_fingerprint_invalid")
+    elif upstream is not None and model_input:
+        expected_fingerprint = calculate_ai_input_fingerprint(
+            decision_clock=decision_clock,
+            upstream_identity_refs=upstream,
+            model_input=model_input,
+        )
+        if fingerprint != expected_fingerprint:
+            errors.append("compact_request_fingerprint_mismatch")
+
+    preflight_raw = request.get("preflight")
+    preflight = dict(preflight_raw) if isinstance(preflight_raw, Mapping) else {}
+    if str(preflight.get("status") or "") != "ready":
+        errors.append("compact_request_preflight_not_ready")
+    preflight_blockers = preflight.get("blockers")
+    if not isinstance(preflight_blockers, list) or preflight_blockers:
+        errors.append("compact_request_preflight_blocked")
+
+    leakage_raw = request.get("leakage_guard")
+    leakage = dict(leakage_raw) if isinstance(leakage_raw, Mapping) else {}
+    if str(leakage.get("status") or "") != "passed":
+        errors.append("compact_request_leakage_guard_not_passed")
+    if str(leakage.get("allowlist_version") or "") != AI_INPUT_ALLOWLIST_VERSION:
+        errors.append("compact_request_allowlist_version_mismatch")
+    forbidden_paths = leakage.get("forbidden_paths")
+    if not isinstance(forbidden_paths, list) or forbidden_paths:
+        errors.append("compact_request_forbidden_paths_present")
+    if not isinstance(request.get("source_paths"), Mapping):
+        errors.append("compact_request_source_paths_invalid")
+    return sorted(set(errors))
+
+
+def build_ai_trading_decision_outbox_envelope(
+    *,
+    compact_request: Mapping[str, object],
+    project_root: str | Path = ".",
+    policy_path: str | Path = DEFAULT_POLICY_PATH,
+) -> JsonDict:
+    """Build one deterministic immutable exchange envelope without writing it."""
+    root = Path(project_root)
+    policy = load_ai_trading_decision_policy(project_root=root, policy_path=policy_path)
+    if policy.get("enabled") is not True:
+        raise ValueError("ai_trading_decision_disabled")
+    request = dict(compact_request)
+    request_errors = _compact_request_errors(request)
+    if request_errors:
+        raise ValueError(request_errors[0])
+    fingerprint = str(request.get("ai_input_fingerprint") or "")
+
+    bundle = _policy_bundle(policy=policy, project_root=root)
+    identity = {
+        "ai_input_fingerprint": fingerprint,
+        "policy_version": policy.get("policy_version"),
+        "bundle_sha256": bundle.get("bundle_sha256"),
+    }
+    request_id = f"atd_{_content_digest(identity)[:32]}"
+    decision_clock = request.get("decision_clock")
+    decision_clock_value = dict(decision_clock) if isinstance(decision_clock, Mapping) else {}
+    envelope: JsonDict = {
+        "schema_version": AI_EXCHANGE_SCHEMA_VERSION,
+        "request_id": request_id,
+        "track_id": "A",
+        "research_only": True,
+        "as_of_date": str(decision_clock_value.get("as_of_date") or ""),
+        "ai_input_fingerprint": fingerprint,
+        "compact_request_sha256": _content_digest(request),
+        "policy_sha256": _content_digest(policy),
+        "policy": _policy_snapshot(policy),
+        "bundle": bundle,
+        "compact_request": request,
+    }
+    envelope["outbox_sha256"] = _content_digest(envelope)
+    return envelope
+
+
+def publish_ai_trading_decision_outbox(
+    *,
+    compact_request: Mapping[str, object],
+    project_root: str | Path = ".",
+    policy_path: str | Path = DEFAULT_POLICY_PATH,
+    research_root: str | Path = DEFAULT_RESEARCH_ROOT,
+) -> JsonDict:
+    """Atomically publish a ready envelope; same id with different content is rejected."""
+    envelope = build_ai_trading_decision_outbox_envelope(
+        compact_request=compact_request,
+        project_root=project_root,
+        policy_path=policy_path,
+    )
+    root = _resolve_research_root(project_root=Path(project_root), research_root=research_root)
+    path = root / "outbox" / f"{envelope['request_id']}.json"
+    existing = _read_json_dict(path) if path.exists() else None
+    if existing is not None:
+        if _canonical_json(existing) != _canonical_json(envelope):
+            raise ValueError("immutable_outbox_content_conflict")
+        return {"status": "exists", "request_id": envelope["request_id"], "path": path.as_posix()}
+    if path.exists():
+        raise ValueError("immutable_outbox_existing_invalid_json")
+    _write_json_atomic(path, envelope)
+    return {"status": "published", "request_id": envelope["request_id"], "path": path.as_posix()}
+
+
+def _validator_receipt(
+    *,
+    request_id: str,
+    status: str,
+    errors: Sequence[str],
+    published_paths: Mapping[str, object] | None = None,
+    validated_at: str | None = None,
+) -> JsonDict:
+    return {
+        "schema_version": AI_VALIDATOR_RECEIPT_SCHEMA_VERSION,
+        "request_id": request_id,
+        "status": status,
+        "validated_at": validated_at or datetime.now(tz=timezone.utc).isoformat(),
+        "errors": sorted(set(str(item) for item in errors)),
+        "published_paths": dict(published_paths or {}),
+    }
+
+
+def _validate_response_schema(response: Mapping[str, object], schema: Mapping[str, object]) -> list[str]:
+    validator = Draft202012Validator(dict(schema))
+    return sorted(
+        f"response_schema:{'/'.join(str(item) for item in error.absolute_path) or '<root>'}:{error.message}"
+        for error in validator.iter_errors(dict(response))
+    )
+
+
+def _current_bundle_errors(
+    *,
+    envelope: Mapping[str, object],
+    policy: Mapping[str, object],
+    project_root: Path,
+) -> list[str]:
+    errors: list[str] = []
+    if str(envelope.get("policy_sha256") or "") != _content_digest(policy):
+        errors.append("policy_content_drift")
+    expected_bundle = _policy_bundle(policy=policy, project_root=project_root)
+    envelope_bundle = envelope.get("bundle")
+    if not isinstance(envelope_bundle, Mapping) or _canonical_json(envelope_bundle) != _canonical_json(expected_bundle):
+        errors.append("skill_or_schema_bundle_drift")
+    return errors
+
+
+def _runner_receipt_errors(
+    *,
+    receipt: Mapping[str, object],
+    envelope: Mapping[str, object],
+    outbox_path: Path,
+    response_path: Path,
+) -> list[str]:
+    errors: list[str] = []
+    policy = envelope.get("policy")
+    policy_snapshot = dict(policy) if isinstance(policy, Mapping) else {}
+    expected = {
+        "request_id": envelope.get("request_id"),
+        "outbox_sha256": envelope.get("outbox_sha256"),
+        "cli_version": policy_snapshot.get("expected_cli_version"),
+        "model": policy_snapshot.get("model"),
+        "reasoning_effort": policy_snapshot.get("reasoning_effort"),
+        "sandbox": "read-only",
+        "workspace_mode": "minimal_request_bundle_v1",
+    }
+    if str(receipt.get("status") or "") != "success":
+        errors.append(f"runner_status_not_success:{receipt.get('status')}")
+    for field, value in expected.items():
+        if receipt.get(field) != value:
+            errors.append(f"runner_{field}_mismatch")
+    provider = str(receipt.get("provider") or "")
+    if not provider:
+        errors.append("runner_provider_identity_missing")
+    if receipt.get("exit_code") != 0:
+        errors.append("runner_exit_code_not_zero")
+    outbox_file_sha256 = str(receipt.get("outbox_file_sha256") or "")
+    if (
+        not _SHA256_PATTERN.fullmatch(outbox_file_sha256)
+        or outbox_file_sha256 != _file_digest(outbox_path)
+    ):
+        errors.append("runner_outbox_file_sha256_mismatch")
+    response_file_sha256 = str(receipt.get("response_file_sha256") or "")
+    if (
+        not _SHA256_PATTERN.fullmatch(response_file_sha256)
+        or response_file_sha256 != _file_digest(response_path)
+    ):
+        errors.append("runner_response_file_sha256_mismatch")
+    flags = receipt.get("required_flags")
+    expected_flags = [
+        "--output-schema",
+        "--ephemeral",
+        "--sandbox",
+        "read-only",
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--skip-git-repo-check",
+    ]
+    if flags != expected_flags:
+        errors.append("runner_required_flags_mismatch")
+    return errors
+
+
+def _runner_workspace_errors(
+    *,
+    inbox_dir: Path,
+    outbox_path: Path,
+    envelope: Mapping[str, object],
+) -> list[str]:
+    errors: list[str] = []
+    workspace_root = (inbox_dir / "runner_workspace").resolve()
+    try:
+        _ = workspace_root.relative_to(inbox_dir.resolve())
+    except ValueError:
+        return ["runner_workspace_outside_inbox"]
+    if not workspace_root.is_dir():
+        return ["runner_workspace_missing"]
+
+    expected: dict[str, str] = {"outbox.json": _file_digest(outbox_path)}
+    bundle_raw = envelope.get("bundle")
+    bundle = dict(bundle_raw) if isinstance(bundle_raw, Mapping) else {}
+    artifact_values: list[object] = [bundle.get("skill"), bundle.get("output_schema")]
+    references = bundle.get("references")
+    if isinstance(references, list):
+        artifact_values.extend(references)
+    else:
+        errors.append("runner_workspace_bundle_references_invalid")
+    for artifact_value in artifact_values:
+        if not isinstance(artifact_value, Mapping):
+            errors.append("runner_workspace_bundle_artifact_invalid")
+            continue
+        artifact_path = str(artifact_value.get("path") or "").replace("\\", "/")
+        sha256 = str(artifact_value.get("sha256") or "")
+        candidate = Path(artifact_path)
+        if (
+            not artifact_path
+            or candidate.is_absolute()
+            or ".." in candidate.parts
+            or not _SHA256_PATTERN.fullmatch(sha256)
+        ):
+            errors.append(
+                f"runner_workspace_bundle_identity_invalid:{artifact_path or '<missing>'}"
+            )
+            continue
+        if artifact_path in expected and expected[artifact_path] != sha256:
+            errors.append(f"runner_workspace_duplicate_conflict:{artifact_path}")
+            continue
+        expected[artifact_path] = sha256
+
+    actual: dict[str, Path] = {}
+    for candidate_path in workspace_root.rglob("*"):
+        if candidate_path.is_symlink():
+            errors.append(
+                "runner_workspace_symlink_forbidden:"
+                f"{candidate_path.relative_to(workspace_root).as_posix()}"
+            )
+            continue
+        if candidate_path.is_file():
+            actual[candidate_path.relative_to(workspace_root).as_posix()] = candidate_path
+    if set(actual) != set(expected):
+        errors.append("runner_workspace_file_set_mismatch")
+    for relative_path in sorted(set(actual) & set(expected)):
+        if _file_digest(actual[relative_path]) != expected[relative_path]:
+            errors.append(f"runner_workspace_file_sha256_mismatch:{relative_path}")
+    return errors
+
+
+def _publish_validated_history(
+    *,
+    research_root: Path,
+    request_id: str,
+    as_of_date: str,
+    response: Mapping[str, object],
+    target: Mapping[str, object],
+    manifest: Mapping[str, object],
+) -> JsonDict:
+    history_root = (research_root / "history").resolve()
+    target_dir = history_root / as_of_date / request_id
+    try:
+        _ = target_dir.resolve().relative_to(history_root)
+    except ValueError as exc:
+        raise ValueError("validated_history_target_outside_research_history") from exc
+    expected = {
+        "response.validated.json": dict(response),
+        "target_portfolio.json": dict(target),
+        "manifest.json": dict(manifest),
+    }
+    if target_dir.exists():
+        for name, payload in expected.items():
+            existing = _read_json_dict(target_dir / name)
+            if existing is None or _canonical_json(existing) != _canonical_json(payload):
+                raise ValueError(f"validated_history_content_conflict:{name}")
+        return {name: (target_dir / name).as_posix() for name in expected}
+
+    staging = target_dir.parent / f".{request_id}.staging"
+    resolved_parent = target_dir.parent.resolve()
+    resolved_staging = staging.resolve()
+    try:
+        _ = resolved_staging.relative_to(resolved_parent)
+    except ValueError as exc:
+        raise ValueError("validated_history_staging_outside_target") from exc
+    if staging.exists():
+        shutil.rmtree(staging)
+    staging.mkdir(parents=True, exist_ok=False)
+    try:
+        for name, payload in expected.items():
+            _write_json_atomic(staging / name, payload)
+        staging.replace(target_dir)
+    except (OSError, RuntimeError, TypeError, ValueError):
+        if staging.exists():
+            shutil.rmtree(staging)
+        raise
+    return {name: (target_dir / name).as_posix() for name in expected}
+
+
+def validate_and_publish_ai_trading_decision_response(
+    *,
+    request_id: str,
+    project_root: str | Path = ".",
+    policy_path: str | Path = DEFAULT_POLICY_PATH,
+    research_root: str | Path = DEFAULT_RESEARCH_ROOT,
+) -> JsonDict:
+    """Validate one untrusted inbox and publish only isolated research artifacts."""
+    if not _REQUEST_ID_PATTERN.fullmatch(request_id):
+        raise ValueError("ai_trading_decision_request_id_invalid")
+    root = Path(project_root)
+    research = _resolve_research_root(project_root=root, research_root=research_root)
+    outbox_path = research / "outbox" / f"{request_id}.json"
+    inbox_dir = research / "inbox" / request_id
+    receipt_path = inbox_dir / "runner_receipt.json"
+    response_path = inbox_dir / "response.raw.json"
+    validator_receipt_path = inbox_dir / "validator_receipt.json"
+    envelope = _read_json_dict(outbox_path)
+    runner_receipt = _read_json_dict(receipt_path)
+    response = _read_json_dict(response_path)
+    errors: list[str] = []
+    if envelope is None:
+        errors.append("outbox_missing_or_invalid")
+    if runner_receipt is None:
+        errors.append("runner_receipt_missing_or_invalid")
+    if response is None:
+        errors.append("response_missing_or_invalid")
+    if envelope is None or runner_receipt is None or response is None:
+        validation_receipt = _validator_receipt(
+            request_id=request_id,
+            status="rejected",
+            errors=errors,
+        )
+        _write_json_atomic(validator_receipt_path, validation_receipt)
+        return validation_receipt
+
+    if str(envelope.get("schema_version") or "") != AI_EXCHANGE_SCHEMA_VERSION:
+        errors.append("outbox_schema_invalid")
+    if str(envelope.get("request_id") or "") != request_id:
+        errors.append("outbox_request_id_mismatch")
+    outbox_without_digest = dict(envelope)
+    recorded_outbox_digest = str(outbox_without_digest.pop("outbox_sha256", "") or "")
+    if not _SHA256_PATTERN.fullmatch(recorded_outbox_digest) or recorded_outbox_digest != _content_digest(outbox_without_digest):
+        errors.append("outbox_digest_invalid")
+    compact_request = envelope.get("compact_request")
+    compact = dict(compact_request) if isinstance(compact_request, Mapping) else {}
+    if str(envelope.get("compact_request_sha256") or "") != _content_digest(compact):
+        errors.append("compact_request_digest_mismatch")
+    errors.extend(_compact_request_errors(compact))
+    if str(compact.get("ai_input_fingerprint") or "") != str(envelope.get("ai_input_fingerprint") or ""):
+        errors.append("compact_request_envelope_fingerprint_mismatch")
+
+    policy = load_ai_trading_decision_policy(project_root=root, policy_path=policy_path)
+    if policy.get("enabled") is not True:
+        errors.append("ai_trading_decision_disabled")
+    errors.extend(_current_bundle_errors(envelope=envelope, policy=policy, project_root=root))
+    errors.extend(
+        _runner_receipt_errors(
+            receipt=runner_receipt,
+            envelope=envelope,
+            outbox_path=outbox_path,
+            response_path=response_path,
+        )
+    )
+    errors.extend(
+        _runner_workspace_errors(
+            inbox_dir=inbox_dir,
+            outbox_path=outbox_path,
+            envelope=envelope,
+        )
+    )
+    schema_path = _project_file(project_root=root, relative_path=policy.get("output_schema_path"))
+    schema = _read_json_dict(schema_path)
+    if schema is None:
+        errors.append("output_schema_missing_or_invalid")
+    else:
+        errors.extend(_validate_response_schema(response, schema))
+    if str(response.get("ai_input_fingerprint") or "") != str(envelope.get("ai_input_fingerprint") or ""):
+        errors.append("response_ai_input_fingerprint_mismatch")
+
+    target: JsonDict = {}
+    if not errors:
+        target = compile_ai_trading_decision_target_plan(
+            compact_request=compact,
+            response=response,
+            max_position_seat_local=_bounded_float(
+                policy.get("max_position_seat_local"),
+                field="max_position_seat_local",
+            ),
+            gross_exposure_seat_local=_bounded_float(
+                policy.get("gross_exposure_seat_local"),
+                field="gross_exposure_seat_local",
+            ),
+        )
+        diagnostics = target.get("diagnostics")
+        diagnostics_value = dict(diagnostics) if isinstance(diagnostics, Mapping) else {}
+        request_errors = diagnostics_value.get("request_errors")
+        if isinstance(request_errors, list) and request_errors:
+            errors.append("compiled_target_request_invalid")
+
+    validated_at = str(runner_receipt.get("finished_at") or "") or datetime.now(
+        tz=timezone.utc
+    ).isoformat()
+    if errors:
+        validation_receipt = _validator_receipt(
+            request_id=request_id,
+            status="rejected",
+            errors=errors,
+            validated_at=validated_at,
+        )
+        _write_json_atomic(validator_receipt_path, validation_receipt)
+        return validation_receipt
+
+    as_of_date = str(envelope.get("as_of_date") or "")
+    manifest: JsonDict = {
+        "schema_version": AI_RESEARCH_MANIFEST_SCHEMA_VERSION,
+        "status": "validated",
+        "research_only": True,
+        "request_id": request_id,
+        "as_of_date": as_of_date,
+        "validated_at": validated_at,
+        "policy_version": policy.get("policy_version"),
+        "ai_input_fingerprint": envelope.get("ai_input_fingerprint"),
+        "outbox_sha256": envelope.get("outbox_sha256"),
+        "response_sha256": _content_digest(response),
+        "target_portfolio_sha256": _content_digest(target),
+        "runner_identity": {
+            "provider": runner_receipt.get("provider"),
+            "model": runner_receipt.get("model"),
+            "reasoning_effort": runner_receipt.get("reasoning_effort"),
+            "cli_version": runner_receipt.get("cli_version"),
+        },
+        "bundle": envelope.get("bundle"),
+        "formal_write_performed": False,
+        "account_write_performed": False,
+    }
+    try:
+        published_paths = _publish_validated_history(
+            research_root=research,
+            request_id=request_id,
+            as_of_date=as_of_date,
+            response=response,
+            target=target,
+            manifest=manifest,
+        )
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        validation_receipt = _validator_receipt(
+            request_id=request_id,
+            status="rejected",
+            errors=[f"validated_publish_failed:{type(exc).__name__}:{exc}"],
+            validated_at=validated_at,
+        )
+        _write_json_atomic(validator_receipt_path, validation_receipt)
+        return validation_receipt
+
+    root_manifest = {
+        "schema_version": AI_RESEARCH_MANIFEST_SCHEMA_VERSION,
+        "status": "validated",
+        "latest_request_id": request_id,
+        "latest_as_of_date": as_of_date,
+        "latest_manifest_path": published_paths["manifest.json"],
+        "policy_version": policy.get("policy_version"),
+    }
+    current_root_manifest = _read_json_dict(research / "manifest.json")
+    current_date = str((current_root_manifest or {}).get("latest_as_of_date") or "")
+    if not current_date or as_of_date >= current_date:
+        _write_json_atomic(research / "manifest.json", root_manifest)
+    validation_receipt = _validator_receipt(
+        request_id=request_id,
+        status="validated",
+        errors=[],
+        published_paths=published_paths,
+        validated_at=validated_at,
+    )
+    _write_json_atomic(validator_receipt_path, validation_receipt)
+    return validation_receipt
+
+
+__all__ = [
+    "AI_EXCHANGE_SCHEMA_VERSION",
+    "AI_RESEARCH_MANIFEST_SCHEMA_VERSION",
+    "AI_VALIDATOR_RECEIPT_SCHEMA_VERSION",
+    "DEFAULT_POLICY_PATH",
+    "DEFAULT_RESEARCH_ROOT",
+    "build_ai_trading_decision_outbox_envelope",
+    "load_ai_trading_decision_policy",
+    "publish_ai_trading_decision_outbox",
+    "validate_and_publish_ai_trading_decision_response",
+]

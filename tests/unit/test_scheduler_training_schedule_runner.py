@@ -124,7 +124,7 @@ def test_execute_training_schedule_runner_task_blocks_when_sector_not_ready(
     assert task.error_message == "training_schedule_runner_blocked:sector_missing"
 
 
-def test_execute_training_schedule_runner_task_triggers_training_post_eval_cloud_review(
+def test_execute_training_schedule_runner_task_does_not_emit_retired_cloud_review_metadata(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -152,8 +152,6 @@ def test_execute_training_schedule_runner_task_triggers_training_post_eval_cloud
         lambda: {"ready": True, "reason": ""},
     )
 
-    captured: dict[str, object] = {}
-
     def _fake_run(
         command: Sequence[str],
         capture_output: bool,
@@ -168,19 +166,10 @@ def test_execute_training_schedule_runner_task_triggers_training_post_eval_cloud
             stderr="",
         )
 
-    def _fake_cloud_review(**kwargs: object) -> dict[str, object]:
-        captured.update(kwargs)
-        return {"status": "ok", "review_scene": "training_post_eval"}
-
     monkeypatch.setattr(
         "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_rl_training.subprocess.run",
         _fake_run,
     )
-    monkeypatch.setattr(
-        "zservices.review.cloud_review_auto_service.run_cloud_review_auto_if_source_fresh",
-        _fake_cloud_review,
-    )
-
     task = DataUpdateTask(
         task_id="runner_3",
         task_type=DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER,
@@ -190,21 +179,10 @@ def test_execute_training_schedule_runner_task_triggers_training_post_eval_cloud
     ok = _Scheduler()._execute_training_schedule_runner_task(task, "trace-3")
 
     assert ok is True
-    assert captured["as_of_date"] == "2026-03-29"
-    assert captured["review_scene"] == "training_post_eval"
-    assert captured["producer_task_type"] == "training_post_eval"
-    assert captured["source_signature"] == "2026-03-29|batch456|stable,trend"
-    assert captured["source_meta"] == {
-        "batch_id": "batch456",
-        "result_path": str(result_path),
-        "completed_traders": ["stable", "trend"],
-        "trigger_source": "training_schedule_runner",
-    }
-    assert task.metadata["cloud_review_training_post_eval"] == {
-        "generated": True,
-        "status": "ok",
-        "review_scene": "training_post_eval",
-    }
+    meta = _require_mapping(task.metadata["training_schedule_runner"])
+    assert meta["batch_id"] == "batch456"
+    assert meta["completed_traders"] == ["stable", "trend"]
+    assert "cloud_review_training_post_eval" not in task.metadata
 
 
 def test_execute_training_schedule_runner_task_rejects_retired_periodic_scratch_challenger(
@@ -268,19 +246,10 @@ def test_execute_training_schedule_runner_task_rejects_retired_periodic_scratch_
             stderr="",
         )
 
-    def _fake_cloud_review(**kwargs: object) -> dict[str, object]:
-        captured["cloud_review"] = dict(kwargs)
-        return {"status": "ok", "review_scene": "training_post_eval"}
-
     monkeypatch.setattr(
         "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_rl_training.subprocess.run",
         _fake_run,
     )
-    monkeypatch.setattr(
-        "zservices.review.cloud_review_auto_service.run_cloud_review_auto_if_source_fresh",
-        _fake_cloud_review,
-    )
-
     task = DataUpdateTask(
         task_id="runner_periodic_1",
         task_type=DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER,

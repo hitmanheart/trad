@@ -54,7 +54,7 @@ def test_quality_governance_report_matches_current_mypy_gate_modes() -> None:
     assert mypy["production_strict_island_count"] >= 66
     assert mypy["production_strict_island_minimum"] == 66
     assert mypy["production_strict_island_no_regression"] is True
-    assert mypy["production_true_strict_count"] == 594
+    assert mypy["production_true_strict_count"] >= 595
     assert mypy["ci_production_true_strict_mode"] == "hard_gate"
     assert mypy["local_default_strict_module_count"] >= 3
     assert "share.contracts.*" in mypy["local_default_strict_modules"]
@@ -113,7 +113,8 @@ def test_quality_governance_report_matches_current_mypy_gate_modes() -> None:
     assert "zservices/services/stock_basic_info_service.py" in mypy["production_true_strict_files"]
     assert "zservices/settings.py" in mypy["production_true_strict_files"]
     assert "tools/checks/run_mutation_profile.py" in mypy["production_true_strict_files"]
-    assert "tools/diagnostics/build_cloud_review_payload.py" in mypy["production_true_strict_files"]
+    assert "tools/run_ai_trading_decision_exchange.py" in mypy["production_true_strict_files"]
+    assert "tools/run_ai_trading_decision_shadow.py" in mypy["production_true_strict_files"]
     assert "tools/diagnostics/build_cognitive_asset_manifest.py" in mypy["production_true_strict_files"]
     assert "tools/diagnostics/build_held_action_formal_candidate_evidence.py" in mypy["production_true_strict_files"]
     assert "tools/diagnostics/build_local_intent_shadow_plan_sandbox.py" in mypy["production_true_strict_files"]
@@ -156,7 +157,15 @@ def test_quality_governance_report_matches_current_mypy_gate_modes() -> None:
     assert "zservices/preflight/distribution_risk_daily_snapshot_service.py" in mypy["production_true_strict_files"]
     assert "zservices/preflight/distribution_phase5_gate_review_service.py" in mypy["production_true_strict_files"]
     assert "zservices/preflight/distribution_t_track_formal_pre_review_service.py" in mypy["production_true_strict_files"]
-    assert "zservices/preflight/cloud_review_payload_service.py" in mypy["production_true_strict_files"]
+    assert "zservices/preflight/ai_trading_decision_exchange_service.py" in mypy[
+        "production_true_strict_files"
+    ]
+    assert "zservices/preflight/ai_trading_decision_request_service.py" in mypy[
+        "production_true_strict_files"
+    ]
+    assert "zservices/preflight/ai_trading_decision_shadow_service.py" in mypy[
+        "production_true_strict_files"
+    ]
     assert "zservices/preflight/profit_path_diagnostics_service.py" in mypy["production_true_strict_files"]
     assert "zservices/preflight/rl_attribution_service.py" in mypy["production_true_strict_files"]
     assert "zservices/preflight/review_case_pack_service.py" in mypy["production_true_strict_files"]
@@ -431,7 +440,7 @@ def test_quality_governance_cli_summary_is_machine_readable(capsys) -> None:
     assert payload["mypy_ci_semantics"] == "strict_island_gate"
     assert payload["mypy_production_strict_island_count"] >= 66
     assert payload["mypy_production_strict_no_regression"] is True
-    assert payload["mypy_production_true_strict_count"] == 594
+    assert payload["mypy_production_true_strict_count"] >= 595
     assert payload["mypy_production_true_strict_in_ci"] is True
     assert payload["mypy_production_true_strict_mode"] == "hard_gate"
     assert payload["mutation_profile_count"] >= 4
@@ -540,7 +549,7 @@ def test_quality_governance_cli_prints_mypy_production_strict_command(capsys) ->
     assert "zservices/preflight/cache_governance_inventory_service.py" in out
     assert "zservices/preflight/context_hub_manifest_service.py" in out
     assert "zservices/preflight/cognitive_asset_manifest_service.py" in out
-    assert "zservices/review/cloud_review_provider_config_service.py" in out
+    assert "zservices/trading/ai_trading_decision_plan_compiler.py" in out
     assert "zservices/facade/service_registry_facade.py" in out
     assert "zservices/jobs/data_update_scheduler/task_request_inbox.py" in out
     assert "zservices/jobs/data_update_scheduler/scheduler_task_registry.py" in out
@@ -669,7 +678,6 @@ def test_quality_governance_cli_prints_mypy_production_strict_command(capsys) ->
     assert "zservices/training/stock_selection_quality_weekly_rollup_service.py" in out
     assert "zservices/training/style_fit_shadow_training_service.py" in out
     assert "zservices/governance/manual_review_item_ids.py" in out
-    assert "zservices/review/cloud_review_reasoning_service.py" in out
     assert "tools/export_rl_optuna_batch_algo_overrides.py" in out
     assert "tools/checks/accounting_health_check.py" in out
     assert "tools/write_rl_learning_fields_shadow_report.py" in out

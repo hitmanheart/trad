@@ -10,28 +10,15 @@ import ast
 from pathlib import Path
 
 from zservices.data import data_download_web_service
-from zservices.preflight.readout import index_service as cloud_shared
-from zservices.review import cloud_review_auto_service, cloud_review_provider_config_service
 from zservices.trading import promotion_evidence_service as promotion_shared
 from zui.services import (
     background_service_operations,
-    cloud_review_operations,
-    cloud_review_read_model,
     data_download_operations,
     data_management_operations,
     promotion_review_read_model,
     system_overview_operations,
     trading_plan_operations,
 )
-
-
-def test_cloud_review_read_model_reexports_scene_helpers() -> None:
-    assert cloud_review_read_model.describe_cloud_review_scene is cloud_shared.describe_cloud_review_scene
-    assert cloud_review_read_model.get_cloud_review_scene_catalog is cloud_shared.get_cloud_review_scene_catalog
-    assert cloud_review_read_model.humanize_cloud_review_scene is cloud_shared.humanize_cloud_review_scene
-    assert cloud_review_read_model.resolve_cloud_review_producer_task_type is (
-        cloud_shared.resolve_cloud_review_producer_task_type
-    )
 
 
 def test_promotion_review_read_model_reexports_display_helpers() -> None:
@@ -41,20 +28,6 @@ def test_promotion_review_read_model_reexports_display_helpers() -> None:
     )
     assert promotion_review_read_model.humanize_rejection_reason_category is (
         promotion_shared.humanize_rejection_reason_category
-    )
-
-
-def test_cloud_review_operations_reexports_service_entries() -> None:
-    assert cloud_review_operations.CONFIG_PATH == cloud_review_provider_config_service.CONFIG_PATH
-    assert cloud_review_operations.build_cloud_review_provider_config_summary is (
-        cloud_review_provider_config_service.build_cloud_review_provider_config_summary
-    )
-    assert cloud_review_operations.load_cloud_review_provider_config is (
-        cloud_review_provider_config_service.load_cloud_review_provider_config
-    )
-    assert cloud_review_operations.run_cloud_review_auto is cloud_review_auto_service.run_cloud_review_auto
-    assert cloud_review_operations.test_cloud_review_provider_connection is (
-        cloud_review_auto_service.test_cloud_review_provider_connection
     )
 
 
@@ -79,7 +52,6 @@ def test_operation_facades_expose_expected_entries() -> None:
 def test_operation_facades_do_not_swallow_errors_or_render_ui() -> None:
     facade_paths = [
         Path("zui/services/background_service_operations.py"),
-        Path("zui/services/cloud_review_operations.py"),
         Path("zui/services/data_download_operations.py"),
         Path("zui/services/data_management_operations.py"),
         Path("zui/services/system_overview_operations.py"),

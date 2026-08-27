@@ -153,4 +153,4 @@
 - 只要还在复盘 D2 pair-run 或沿同一结构做人审研究，本文就继续保留。
 - 禁止把模板里自动生成的事实表，直接包装成"已经可生产赚钱"的结论；最终仍要回到 `offline_eval + execution_diagnostics + promotion_evidence/phase25`。
 - 若后续 D2 pair-run 研究入口被正式删除，本文也应同步收缩或删除对应章节，禁止留下只会误导人的死文档。
-- 若后续字段扩展影响云端复盘或长期记忆，也必须同步检查 `cloud_review / review_case_pack / review_memory / evaluation_entrypoints`，避免研究模板与正式读板继续分叉。
+- 若后续字段扩展影响长期记忆，也必须同步检查 `review_case_pack / review_memory / evaluation_entrypoints`，避免研究模板与正式读板继续分叉；旧 `cloud_review` 已退役，不再同步维护。

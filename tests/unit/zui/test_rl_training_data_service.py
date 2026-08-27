@@ -137,7 +137,7 @@ def test_build_rl_root_cause_rows_humanizes_weights() -> None:
     ]
 
 
-def test_build_rl_training_workspace_view_model_reads_training_post_eval(
+def test_build_rl_training_workspace_view_model_ignores_retired_cloud_review(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -181,19 +181,10 @@ def test_build_rl_training_workspace_view_model_reads_training_post_eval(
 
     view = build_rl_training_workspace_view_model(runtime_root=runtime_root)
 
-    training_post_eval = _require_mapping(view["training_post_eval_cloud_review"])
-    assert training_post_eval["status"] == "ok"
-    assert training_post_eval["primary_cause"] == "训练方向需要先补正式证据"
-    assert training_post_eval["recommendations"] == ["先看offline_eval", "再看promotion_evidence"]
-    assert training_post_eval["training_source_boundary"] == "formal_training_batch_latest"
-    assert training_post_eval["training_report_path"] == "runtime_data/tmp/rl_training_batch_last.json"
-    assert training_post_eval["completed_traders"] == ["stable"]
-    assert _require_mapping(training_post_eval["latest_research_training_hint"])["completed_traders"] == [
-        "stable",
-        "trend",
-        "opportunistic",
-        "explorer",
-    ]
+    assert "training_post_eval_cloud_review" not in view
+    assert str(view["incumbent_registry_path"]).endswith("trader_rl_incumbent_registry.json")
+    assert "incumbent_rows" in view
+    assert "active_training_rows" in view
 
 
 def test_build_rl_training_workspace_view_model_exposes_latest_training_rows(

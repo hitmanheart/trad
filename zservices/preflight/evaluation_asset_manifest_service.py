@@ -182,13 +182,6 @@ _ASSET_SPECS: tuple[EvaluationAssetSpec, ...] = (
         "category": "cognitive_review",
         "summary": "最近窗口质量趋势；看最该优先修的错误类型。",
     },
-    {
-        "key": "cloud_review",
-        "snapshot_path": Path("review") / "cloud_review_last.json",
-        "required": False,
-        "category": "cognitive_review_optional",
-        "summary": "云端只读归因；只作候选分析，不是正式裁决。",
-    },
 )
 
 _READ_ORDER = (
@@ -211,7 +204,6 @@ _READ_ORDER = (
     "stock_selection_quality_weekly_rollup",
     "stock_selection_quality_regime_slice",
     "stock_selection_factor_governance",
-    "cloud_review",
 )
 
 _QUESTION_GUIDES: tuple[JsonObject, ...] = (

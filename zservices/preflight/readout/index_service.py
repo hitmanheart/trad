@@ -3,7 +3,7 @@
 文件名：index_service.py
 文件职责：
 - 作为 preflight/readout 子域的 canonical 入口；
-- 统一收口 review / cloud_review / held_action_score / rl_attribution / trading_plan_brief 的 import surface；
+- 统一收口 review / held_action_score / rl_attribution / trading_plan_brief 的 import surface；
 - 不改变任何读板语义、输出路径或事实字段。
 """
 
@@ -12,16 +12,6 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import cast
 
-from zservices.preflight.cloud_review_payload_service import (
-    DEFAULT_INPUT_ROOT as CLOUD_DEFAULT_INPUT_ROOT,
-    DEFAULT_OUTPUT_ROOT as CLOUD_DEFAULT_OUTPUT_ROOT,
-    DEFAULT_PROMPT_PATH as CLOUD_DEFAULT_PROMPT_PATH,
-    describe_cloud_review_scene,
-    generate_cloud_review_payload,
-    get_cloud_review_scene_catalog,
-    humanize_cloud_review_scene,
-    resolve_cloud_review_producer_task_type,
-)
 from zservices.preflight.d1d2_evidence_chain_service import (
     OUT_LAST as D1D2_EVIDENCE_CHAIN_OUT_LAST,
     generate_d1d2_evidence_chain_report,
@@ -95,8 +85,6 @@ def generate_review_readout_artifact(*, artifact_kind: str, **kwargs: object) ->
         return cast(Callable[..., JsonObject], generate_review_memory_report)(**kwargs)
     if kind == "strategy_quality":
         return cast(Callable[..., JsonObject], generate_strategy_quality_report)(**kwargs)
-    if kind == "cloud_review_payload":
-        return cast(Callable[..., JsonObject], generate_cloud_review_payload)(**kwargs)
     if kind == "held_action_score_report":
         return cast(Callable[..., JsonObject], generate_held_action_score_report)(**kwargs)
     if kind == "rl_attribution":
@@ -107,9 +95,6 @@ def generate_review_readout_artifact(*, artifact_kind: str, **kwargs: object) ->
 
 
 __all__ = [
-    "CLOUD_DEFAULT_INPUT_ROOT",
-    "CLOUD_DEFAULT_OUTPUT_ROOT",
-    "CLOUD_DEFAULT_PROMPT_PATH",
     "CATALOG_UI_MODEL_KEY_PREFIX",
     "CONTEXT_HUB_INDEX_READOUT_KEY",
     "D1D2_EVIDENCE_CHAIN_OUT_LAST",
@@ -131,7 +116,6 @@ __all__ = [
     "STYLE_FIT_DEFAULT_SCAN_LIMIT",
     "TRAD_DATA_ASSET_INDEX_READOUT_KEY",
     "catalog_ui_model_key_pattern",
-    "describe_cloud_review_scene",
     "generate_d1d2_evidence_chain_report",
     "generate_evidence_chain_freshness_report",
     "generate_held_quality_for_team_gate_shadow",
@@ -142,12 +126,9 @@ __all__ = [
     "generate_style_fit_shadow_report",
     "generate_trading_plan_briefing_report",
     "generate_weekly_s1_s3_readonly_probe_report",
-    "get_cloud_review_scene_catalog",
-    "humanize_cloud_review_scene",
     "probe_readout_cache_keys",
     "readout_cache_delete",
     "readout_cache_get_json",
     "readout_cache_set_json",
-    "resolve_cloud_review_producer_task_type",
     "summarize_d1d2_evidence_chain_issues",
 ]

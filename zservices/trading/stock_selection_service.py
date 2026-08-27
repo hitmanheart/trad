@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Protocol, cast
+from typing import Protocol, TypedDict, cast
 
 import pandas as pd
 
@@ -20,6 +20,198 @@ RECOVERABLE_STOCK_SELECTION_EXCEPTIONS = (
     AttributeError,
 )
 JsonDict = dict[str, object]
+
+EXECUTION_SHORT_HISTORY_GATE_CONTRACT_VERSION = "execution_short_history_gate_v1"
+EXECUTION_SHORT_HISTORY_GATE_FILL_POLICY = "rank_preserving_expand_v1"
+EXECUTION_SHORT_HISTORY_GATE_FILL_MULTIPLIER = 3
+EXECUTION_SHORT_HISTORY_GATE_MAX_SCAN = 1200
+
+
+class ExecutionShortHistoryGatePolicy(TypedDict):
+    contract_version: str
+    enabled: bool
+    calendar_lookback_days: int
+    bounded_universe_max_size: int
+    fill_policy: str
+    fill_multiplier: int
+    fill_max_scan: int
+
+
+class _HistoryWindowClassifier(Protocol):
+    def __call__(
+        self,
+        *,
+        symbols: list[str],
+        window_end: str,
+        calendar_lookback_days: int,
+    ) -> Mapping[str, object]: ...
+
+
+def build_execution_short_history_gate_policy(
+    *,
+    enabled: bool,
+    calendar_lookback_days: int,
+) -> ExecutionShortHistoryGatePolicy:
+    """Resolve the one formal/replay execution-history gate contract."""
+    if isinstance(calendar_lookback_days, bool):
+        raise ValueError("execution_short_history_gate_invalid_lookback_days")
+    resolved_days = int(calendar_lookback_days)
+    if resolved_days < 0:
+        raise ValueError("execution_short_history_gate_invalid_lookback_days")
+    return {
+        "contract_version": EXECUTION_SHORT_HISTORY_GATE_CONTRACT_VERSION,
+        "enabled": bool(enabled) and resolved_days > 0,
+        "calendar_lookback_days": resolved_days,
+        "bounded_universe_max_size": EXECUTION_SHORT_HISTORY_GATE_MAX_SCAN,
+        "fill_policy": EXECUTION_SHORT_HISTORY_GATE_FILL_POLICY,
+        "fill_multiplier": EXECUTION_SHORT_HISTORY_GATE_FILL_MULTIPLIER,
+        "fill_max_scan": EXECUTION_SHORT_HISTORY_GATE_MAX_SCAN,
+    }
+
+
+def normalize_execution_short_history_gate_policy(
+    policy: Mapping[str, object],
+) -> ExecutionShortHistoryGatePolicy:
+    """Reject stale or partly overridden gate policies before selection runs."""
+    enabled = policy.get("enabled")
+    lookback_days = policy.get("calendar_lookback_days")
+    if not isinstance(enabled, bool):
+        raise ValueError("execution_short_history_gate_invalid_enabled")
+    if isinstance(lookback_days, bool) or not isinstance(lookback_days, int):
+        raise ValueError("execution_short_history_gate_invalid_lookback_days")
+    canonical = build_execution_short_history_gate_policy(
+        enabled=enabled,
+        calendar_lookback_days=lookback_days,
+    )
+    if dict(policy) != dict(canonical):
+        raise ValueError("execution_short_history_gate_policy_mismatch")
+    return canonical
+
+
+def filter_execution_short_history_gate_universe(
+    *,
+    symbols: list[str],
+    as_of_date: str,
+    policy: Mapping[str, object],
+    classify_history_window: _HistoryWindowClassifier | None,
+) -> tuple[list[str], int, JsonDict]:
+    """Apply the shared bounded-universe optimization without changing rank."""
+    canonical = normalize_execution_short_history_gate_policy(policy)
+    normalized = [str(symbol) for symbol in symbols if str(symbol)]
+    enabled = bool(canonical["enabled"])
+    max_size = int(canonical["bounded_universe_max_size"])
+    if not enabled or not normalized or len(normalized) > max_size:
+        return normalized, 0, {}
+    if classify_history_window is None:
+        raise ValueError("execution_short_history_gate_classifier_required")
+
+    raw_diagnostics = classify_history_window(
+        symbols=normalized,
+        window_end=str(as_of_date),
+        calendar_lookback_days=int(canonical["calendar_lookback_days"]),
+    )
+    diagnostics = {str(key): value for key, value in raw_diagnostics.items()}
+    raw_excluded = diagnostics.get("excluded_symbols")
+    excluded = {
+        str(symbol)
+        for symbol in raw_excluded
+        if str(symbol)
+    } if isinstance(raw_excluded, list) else set()
+    kept = [symbol for symbol in normalized if symbol not in excluded]
+    return kept, len(normalized) - len(kept), diagnostics
+
+
+def apply_execution_short_history_gate_to_ranked_symbols(
+    *,
+    ranked_symbols: list[str],
+    ranked_scores: list[float],
+    top_k: int,
+    as_of_date: str,
+    policy: Mapping[str, object],
+    classify_history_window: _HistoryWindowClassifier | None,
+) -> tuple[list[str], list[float], JsonDict]:
+    """Filter ranked symbols and refill TopK from deeper ranks under one contract."""
+    canonical = normalize_execution_short_history_gate_policy(policy)
+    fill_target = int(top_k)
+    fill_multiplier = int(canonical["fill_multiplier"])
+    fill_max_scan = int(canonical["fill_max_scan"])
+    normalized_symbols = [str(symbol) for symbol in ranked_symbols if str(symbol)]
+    fill_scanned = min(
+        len(normalized_symbols),
+        max(fill_target, fill_target * fill_multiplier),
+    )
+    fill_iterations = 0
+    selected: list[str] = []
+    scores: list[float] = []
+    selected_diagnostics: JsonDict = {}
+    excluded_selected: set[str] = set()
+
+    if not bool(canonical["enabled"]) or not normalized_symbols:
+        selected = normalized_symbols[:fill_target] if fill_target > 0 else []
+        scores = [float(score) for score in ranked_scores[: len(selected)]]
+    else:
+        if classify_history_window is None:
+            raise ValueError("execution_short_history_gate_classifier_required")
+        while True:
+            fill_iterations += 1
+            candidate_symbols = normalized_symbols[:fill_scanned]
+            candidate_scores = ranked_scores[: len(candidate_symbols)] if ranked_scores else []
+            raw_diagnostics = classify_history_window(
+                symbols=candidate_symbols,
+                window_end=str(as_of_date),
+                calendar_lookback_days=int(canonical["calendar_lookback_days"]),
+            )
+            selected_diagnostics = {
+                str(key): value for key, value in raw_diagnostics.items()
+            }
+            raw_excluded = selected_diagnostics.get("excluded_symbols")
+            excluded_selected = {
+                str(symbol)
+                for symbol in raw_excluded
+                if str(symbol)
+            } if isinstance(raw_excluded, list) else set()
+            kept_symbols: list[str] = []
+            kept_scores: list[float] = []
+            for index, symbol in enumerate(candidate_symbols):
+                if symbol in excluded_selected:
+                    continue
+                kept_symbols.append(symbol)
+                if index < len(candidate_scores):
+                    kept_scores.append(float(candidate_scores[index]))
+            if fill_target <= 0:
+                break
+            if len(kept_symbols) >= fill_target:
+                selected = kept_symbols[:fill_target]
+                scores = kept_scores[:fill_target]
+                break
+            cap = min(len(normalized_symbols), fill_max_scan)
+            if fill_scanned >= cap:
+                selected = kept_symbols
+                scores = kept_scores
+                break
+            fill_scanned = min(cap, max(fill_scanned * 2, fill_target))
+
+    diagnostics: JsonDict = {
+        **canonical,
+        "calendar_lookback_days": (
+            int(canonical["calendar_lookback_days"])
+            if bool(canonical["enabled"])
+            else 0
+        ),
+        "fill_target_top_k": fill_target,
+        "fill_scanned": fill_scanned,
+        "fill_iterations": fill_iterations,
+        "fill_status": (
+            "full" if fill_target > 0 and len(selected) >= fill_target else "shortfall"
+        ),
+        "selected": selected_diagnostics or None,
+        "selected_excluded_short_history": sum(
+            1
+            for symbol in normalized_symbols[:fill_target]
+            if symbol in excluded_selected
+        ),
+    }
+    return selected, scores, diagnostics
 
 
 
@@ -288,8 +480,17 @@ def filter_universe_tradable_as_of_snapshot(
 
 
 __all__ = [
+    "EXECUTION_SHORT_HISTORY_GATE_CONTRACT_VERSION",
+    "EXECUTION_SHORT_HISTORY_GATE_FILL_MULTIPLIER",
+    "EXECUTION_SHORT_HISTORY_GATE_FILL_POLICY",
+    "EXECUTION_SHORT_HISTORY_GATE_MAX_SCAN",
+    "ExecutionShortHistoryGatePolicy",
+    "apply_execution_short_history_gate_to_ranked_symbols",
+    "build_execution_short_history_gate_policy",
     "build_stock_selection_request",
     "run_stock_selection",
     "coerce_market_snapshot_df",
+    "filter_execution_short_history_gate_universe",
     "filter_universe_tradable_as_of_snapshot",
+    "normalize_execution_short_history_gate_policy",
 ]

@@ -346,7 +346,13 @@ def test_run_sl_selection_uses_global_candidate_config_and_preserves_diagnostics
 
 
 def test_replay_execution_history_gate_matches_formal_ranked_fill(monkeypatch: pytest.MonkeyPatch) -> None:
-    from zservices.trading import stock_selection_snapshot_replay_service as m
+    from zservices.jobs.data_update_scheduler.scheduler_stock_selection import (
+        _run_selection_for_traders,
+    )
+    from zservices.trading.stock_selection_service import (
+        apply_execution_short_history_gate_to_ranked_symbols,
+        build_execution_short_history_gate_policy,
+    )
 
     def _classify(*, symbols, window_end, calendar_lookback_days):
         excluded = [str(symbols[0])] if symbols else []
@@ -356,22 +362,111 @@ def test_replay_execution_history_gate_matches_formal_ranked_fill(monkeypatch: p
             "kept": [str(symbol) for symbol in symbols if str(symbol) not in excluded],
         }
 
-    monkeypatch.setattr(
-        "zservices.preflight.local_data_coverage_service.classify_symbols_by_local_stock_daily_history_window",
-        _classify,
+    policy = build_execution_short_history_gate_policy(
+        enabled=True,
+        calendar_lookback_days=180,
     )
-    selected, scores, diagnostics = m._apply_execution_history_gate_to_ranked_symbols(
+    selected, scores, diagnostics = apply_execution_short_history_gate_to_ranked_symbols(
         ranked_symbols=["000001.SZ", "000002.SZ", "000003.SZ", "000004.SZ"],
         ranked_scores=[4.0, 3.0, 2.0, 1.0],
         top_k=3,
         as_of_date="2026-08-14",
-        calendar_lookback_days=180,
+        policy=policy,
+        classify_history_window=_classify,
     )
 
     assert selected == ["000002.SZ", "000003.SZ", "000004.SZ"]
     assert scores == [3.0, 2.0, 1.0]
     assert diagnostics["calendar_lookback_days"] == 180
     assert diagnostics["selected_excluded_short_history"] == 1
+
+    monkeypatch.setattr(
+        "zservices.preflight.local_data_coverage_service."
+        "classify_symbols_by_local_stock_daily_history_window",
+        _classify,
+    )
+    ranked_symbols = ["000001.SZ", "000002.SZ", "000003.SZ", "000004.SZ"]
+    ranked_scores = [4.0, 3.0, 2.0, 1.0]
+    by_trader, _shadow, _primary = _run_selection_for_traders(
+        normalized_trader_types=["stable"],
+        primary_trader_type="stable",
+        universe=[f"X{index:04d}.SZ" for index in range(1201)],
+        universe_source="stock_pool",
+        candidate_universe_by_trader=None,
+        challenger_candidate_universe_by_trader=None,
+        selector=SimpleNamespace(),
+        build_stock_selection_request=lambda **kwargs: kwargs,
+        run_stock_selection=lambda *_args: SimpleNamespace(
+            selected_symbols=ranked_symbols,
+            scores=ranked_scores,
+            diagnostics={},
+            used_moe=False,
+            trace_id="formal-fixture",
+        ),
+        as_of_date="2026-08-14",
+        risk_profile="neutral",
+        trace_id="formal-fixture",
+        market_data=None,
+        max_by_trader={},
+        default_top_k=3,
+        execution_short_history_calendar_lookback_days=180,
+        enable_execution_short_history_filter=True,
+    )
+    formal = _mapping_or_empty(by_trader["stable"])
+    assert formal["selected_symbols"] == selected
+    assert formal["scores"] == scores
+    assert _mapping_or_empty(formal["execution_history_gate"])[
+        "contract_version"
+    ] == diagnostics["contract_version"]
+
+
+def test_shared_execution_history_gate_handles_disabled_and_shortfall() -> None:
+    from zservices.trading.stock_selection_service import (
+        apply_execution_short_history_gate_to_ranked_symbols,
+        build_execution_short_history_gate_policy,
+    )
+
+    ranked_symbols = ["000001.SZ", "000002.SZ", "000003.SZ"]
+    ranked_scores = [3.0, 2.0, 1.0]
+    disabled_policy = build_execution_short_history_gate_policy(
+        enabled=False,
+        calendar_lookback_days=180,
+    )
+    selected, scores, disabled_diagnostics = (
+        apply_execution_short_history_gate_to_ranked_symbols(
+            ranked_symbols=ranked_symbols,
+            ranked_scores=ranked_scores,
+            top_k=2,
+            as_of_date="2026-08-14",
+            policy=disabled_policy,
+            classify_history_window=None,
+        )
+    )
+    assert selected == ranked_symbols[:2]
+    assert scores == ranked_scores[:2]
+    assert disabled_diagnostics["enabled"] is False
+    assert disabled_diagnostics["fill_iterations"] == 0
+
+    enabled_policy = build_execution_short_history_gate_policy(
+        enabled=True,
+        calendar_lookback_days=180,
+    )
+    selected, scores, shortfall_diagnostics = (
+        apply_execution_short_history_gate_to_ranked_symbols(
+            ranked_symbols=ranked_symbols,
+            ranked_scores=ranked_scores,
+            top_k=3,
+            as_of_date="2026-08-14",
+            policy=enabled_policy,
+            classify_history_window=lambda **_kwargs: {
+                "status": "success",
+                "excluded_symbols": ["000001.SZ", "000003.SZ"],
+            },
+        )
+    )
+    assert selected == ["000002.SZ"]
+    assert scores == [2.0]
+    assert shortfall_diagnostics["fill_status"] == "shortfall"
 
 
 def test_replay_selector_lineage_uses_loaded_registry_metadata() -> None:
@@ -1208,6 +1303,93 @@ def test_formal_current_identity_rejects_a_non_frozen_execution_lane(
         )
 
 
+def test_formal_current_identity_fingerprints_execution_history_gate(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import config
+    from zservices.trading import (
+        stock_selection_service,
+        stock_selection_snapshot_replay_service as m,
+        stock_selector_config_registry,
+    )
+    from zservices.trading.candidate_generation_config import index_service
+
+    model_path = tmp_path / "stable_selector.bin"
+    model_path.write_bytes(b"selector-fixture")
+    selector_config = {
+        "lgbm_ranker_model_paths": {"stable": str(model_path)},
+    }
+    monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
+    monkeypatch.setattr(config, "get_config_value", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(
+        m,
+        "build_stock_selection_replay_input_receipt",
+        lambda **_kwargs: {"status": "ready", "content_digest": "trad-data"},
+    )
+    monkeypatch.setattr(
+        m,
+        "build_stock_selection_replay_runtime_inputs_identity",
+        lambda **_kwargs: {"status": "ready", "content_digest": "runtime"},
+    )
+    monkeypatch.setattr(
+        stock_selector_config_registry,
+        "load_effective_stock_selector_config",
+        lambda *_args, **_kwargs: (dict(selector_config), "selector-v1"),
+    )
+    monkeypatch.setattr(
+        stock_selector_config_registry,
+        "get_stock_selector_config_registry",
+        lambda **_kwargs: SimpleNamespace(
+            get_current=lambda _env: {
+                "version_id": "selector-v1",
+                "metadata": {},
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        index_service,
+        "load_effective_candidate_generation_config",
+        lambda *_args, **_kwargs: ({"per_trader": {}}, "candidate-v1"),
+    )
+
+    def _build(*, enabled: bool, lookback_days: int) -> dict[str, object]:
+        return m.build_formal_current_replay_request_identity(
+            trading_days=["2026-08-25"],
+            trader_types=["stable"],
+            unified_root=tmp_path,
+            runtime_root=tmp_path / "runtime",
+            execution_short_history_filter_enabled=enabled,
+            execution_short_history_calendar_lookback_days=lookback_days,
+        )
+
+    baseline = _build(enabled=True, lookback_days=180)
+    disabled = _build(enabled=False, lookback_days=180)
+    changed_lookback = _build(enabled=True, lookback_days=181)
+    monkeypatch.setattr(
+        stock_selection_service,
+        "EXECUTION_SHORT_HISTORY_GATE_CONTRACT_VERSION",
+        "execution_short_history_gate_v2_fixture",
+    )
+    changed_version = _build(enabled=True, lookback_days=180)
+
+    gate = _mapping_or_empty(baseline["execution_short_history_gate"])
+    assert gate == {
+        "contract_version": "execution_short_history_gate_v1",
+        "enabled": True,
+        "calendar_lookback_days": 180,
+        "bounded_universe_max_size": 1200,
+        "fill_policy": "rank_preserving_expand_v1",
+        "fill_multiplier": 3,
+        "fill_max_scan": 1200,
+    }
+    fingerprints = {
+        m._fingerprint_payload(identity)
+        for identity in (baseline, disabled, changed_lookback, changed_version)
+    }
+    assert len(fingerprints) == 4
+
+
 def test_replay_config_identity_is_resolved_once_and_frozen(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1631,6 +1813,15 @@ def test_replay_layer_comparison_reports_first_divergence() -> None:
                 "selector_config_digest": "selector-config-a",
                 "candidate_generation_config_digest": "candidate-config-a",
                 "lgbm_models": {"stable": {"sha256": "model-a"}},
+                "execution_short_history_gate": {
+                    "contract_version": "execution_short_history_gate_v1",
+                    "enabled": True,
+                    "calendar_lookback_days": 180,
+                    "bounded_universe_max_size": 1200,
+                    "fill_policy": "rank_preserving_expand_v1",
+                    "fill_multiplier": 3,
+                    "fill_max_scan": 1200,
+                },
                 "trad_data_input_receipt": {
                     "status": "ready",
                     "content_digest": "data-a",

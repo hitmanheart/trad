@@ -70,7 +70,7 @@
 
 | 当前章节 | 约行数 | 建议承接入口 | 当前处理 |
 | --- | ---: | --- | --- |
-| `2.0 认知层只读扩展产物` | 916（第 969-1884 行） | `COGNITIVE_LAYER_ENTRY_ARCHIVE.md`、`docs/howto/evaluation_entrypoints.md` | 暂不删正文；测试仍锁认知资产、云端归因、Stage 3、review memory 等 marker |
+| `2.0 认知层只读扩展产物` | 916（第 969-1884 行） | `COGNITIVE_LAYER_ENTRY_ARCHIVE.md`、`docs/howto/evaluation_entrypoints.md` | 暂不删正文；测试仍锁认知资产、旧云端归因退役边界、Stage 3、review memory 等 marker |
 | `2.1 LGBM 周度自动晋级` | 380（第 589-968 行） | `MODEL_VERSION_REGISTRY.md`、`STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md`、`MODEL_FEATURE_INTEGRATION_GUIDE.md` | 已完成一批 `style_fit shadow` 摘要化；主契约保留红线和 marker，版本/训练/回退细节转由模型版本总表承接 |
 | `12. Strategy monitoring facts` | 373（第 2091-2463 行） | `RL_MAINLINE_GUIDE.md`、`MODEL_VERSION_REGISTRY.md`、评估 howto | 暂不删正文；保留正式/只读边界 |
 | `13. 训练/优化/回测验证` | 328（第 2464-2791 行） | `RL_TRAINING_GOVERNANCE.md`、`RL_MAINLINE_GUIDE.md` | 暂不删正文；当前因果 reward、observation 与退役 future-shaping 边界仍被测试和代码引用 |

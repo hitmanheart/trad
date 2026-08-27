@@ -31,7 +31,6 @@ from tools.run_rl_training_from_schedule import (
     _extract_child_batch_payload,
     _parse_batch_stdout,
     _prewarm_ohlcv_cache_for_batch,
-    _trigger_training_post_eval_cloud_review_for_batch,
     _uses_explicit_current_selector_snapshot_binding,
 )
 
@@ -1376,49 +1375,6 @@ def test_build_trader_plan_context_single_seed_reward_candidate_forbids_registry
     assert planned["meta"]["registry_write_enabled"] is False
     assert repeat_plan[0]["extra_metadata"]["registry_write_enabled"] is False
     assert repeat_plan[0]["extra_metadata"]["registry_write_disabled_reason"] == reason
-
-
-def test_trigger_training_post_eval_cloud_review_for_batch_uses_batch_signature(monkeypatch) -> None:
-    captured: dict[str, object] = {}
-
-    def _fake_cloud_review_auto_if_source_fresh(**kwargs):
-        captured.update(kwargs)
-        return {"status": "ok", "review_scene": "training_post_eval"}
-
-    monkeypatch.setattr(
-        "zservices.review.cloud_review_auto_service.run_cloud_review_auto_if_source_fresh",
-        _fake_cloud_review_auto_if_source_fresh,
-    )
-
-    out = _trigger_training_post_eval_cloud_review_for_batch(
-        as_of_date="2026-04-12",
-        batch_results={
-            "batch_id": "batch_xyz",
-            "result_path": "runtime_data/tmp/rl_training_batch/batch_xyz.json",
-            "results_by_trader_type": {
-                "stable": {"status": "done"},
-                "trend": {"status": "planned"},
-                "explorer": {"status": "done"},
-            },
-        },
-        trigger_source="unit_test",
-    )
-
-    assert out == {
-        "generated": True,
-        "status": "ok",
-        "review_scene": "training_post_eval",
-        "completed_traders": ["explorer", "stable"],
-    }
-    assert captured["review_scene"] == "training_post_eval"
-    assert captured["producer_task_type"] == "training_post_eval"
-    assert captured["source_signature"] == "2026-04-12|batch_xyz|explorer,stable"
-    assert captured["source_meta"] == {
-        "batch_id": "batch_xyz",
-        "result_path": "runtime_data/tmp/rl_training_batch/batch_xyz.json",
-        "completed_traders": ["explorer", "stable"],
-        "trigger_source": "unit_test",
-    }
 
 
 def test_build_training_preflight_summary_includes_ohlcv_prewarm_fields() -> None:

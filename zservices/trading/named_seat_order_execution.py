@@ -6,9 +6,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import math
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
-from typing import cast
+from typing import Protocol, cast
 
 import pandas as pd
 
@@ -19,6 +22,20 @@ from zinfra.persistence.unified_data_manager import get_local_unified_data_manag
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 NAMED_SEAT_EXECUTION_SEMANTICS = "named_seat_t1_open_paper_venue_v1"
+NAMED_SEAT_EXECUTION_MARKET_SNAPSHOT_SCHEMA_VERSION = "named_seat_execution_market_snapshot_v1"
+NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE = "named_seat_execution_input_sha256_v1"
+
+
+class NamedSeatExecutionMarketSnapshotProvider(Protocol):
+    """Provide one immutable market snapshot that may be shared across research lanes."""
+
+    def __call__(
+        self,
+        *,
+        symbols: Sequence[str],
+        plan_date: str,
+        execution_date: str,
+    ) -> Mapping[str, object]: ...
 
 
 def _dict_or_empty(value: object) -> JsonDict:
@@ -31,11 +48,137 @@ def _list_of_dicts(value: object) -> JsonRows:
     return [dict(row) for row in value if isinstance(row, dict)]
 
 
+def _list_of_strings(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item) for item in value]
+
+
 def _float_or_zero(value: object) -> float:
     try:
         return float(cast(str | int | float, value)) if value is not None else 0.0
     except (TypeError, ValueError, OverflowError):
         return 0.0
+
+
+def _canonical_sha256(value: object) -> str:
+    encoded = json.dumps(
+        value,
+        ensure_ascii=True,
+        allow_nan=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _normalise_iso_date(value: object, *, field: str) -> str:
+    text = str(value or "").strip()
+    try:
+        return date.fromisoformat(text).isoformat()
+    except ValueError as exc:
+        raise ValueError(f"named_seat_execution_market_snapshot_{field}_invalid") from exc
+
+
+def _finite_float(value: object, *, field: str, allow_zero: bool) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"named_seat_execution_market_snapshot_{field}_invalid")
+    try:
+        parsed = float(cast(str | int | float, value))
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"named_seat_execution_market_snapshot_{field}_invalid") from exc
+    if not math.isfinite(parsed) or parsed < 0.0 or (not allow_zero and parsed <= 0.0):
+        raise ValueError(f"named_seat_execution_market_snapshot_{field}_invalid")
+    return float(parsed)
+
+
+def _normalise_execution_market_snapshot(
+    snapshot: Mapping[str, object],
+    *,
+    required_symbols: Sequence[str],
+    plan_date: str,
+    execution_date: str,
+) -> JsonDict:
+    schema_version = str(snapshot.get("schema_version") or "").strip()
+    if schema_version != NAMED_SEAT_EXECUTION_MARKET_SNAPSHOT_SCHEMA_VERSION:
+        raise ValueError("named_seat_execution_market_snapshot_schema_version_invalid")
+    snapshot_plan_date = _normalise_iso_date(snapshot.get("plan_date"), field="plan_date")
+    snapshot_execution_date = _normalise_iso_date(snapshot.get("execution_date"), field="execution_date")
+    if snapshot_plan_date != str(plan_date):
+        raise ValueError("named_seat_execution_market_snapshot_plan_date_mismatch")
+    if snapshot_execution_date != str(execution_date):
+        raise ValueError("named_seat_execution_market_snapshot_execution_date_mismatch")
+
+    daily_raw = snapshot.get("daily_by_symbol")
+    if not isinstance(daily_raw, Mapping):
+        raise ValueError("named_seat_execution_market_snapshot_daily_invalid")
+    daily_by_symbol: dict[str, JsonDict] = {}
+    for symbol_raw, context_raw in daily_raw.items():
+        symbol = str(symbol_raw).strip()
+        if not symbol or not isinstance(context_raw, Mapping):
+            raise ValueError("named_seat_execution_market_snapshot_daily_invalid")
+        context = dict(context_raw)
+        context_symbol = str(context.get("symbol") or symbol).strip()
+        if context_symbol != symbol:
+            raise ValueError(f"named_seat_execution_market_snapshot_symbol_mismatch:{symbol}")
+        daily_by_symbol[symbol] = {
+            "symbol": symbol,
+            "open": _finite_float(context.get("open"), field=f"daily_open:{symbol}", allow_zero=False),
+            "high": _finite_float(context.get("high"), field=f"daily_high:{symbol}", allow_zero=False),
+            "low": _finite_float(context.get("low"), field=f"daily_low:{symbol}", allow_zero=False),
+            "close": _finite_float(context.get("close"), field=f"daily_close:{symbol}", allow_zero=False),
+            "volume": _finite_float(context.get("volume"), field=f"daily_volume:{symbol}", allow_zero=True),
+            "previous_close": _finite_float(
+                context.get("previous_close"),
+                field=f"daily_previous_close:{symbol}",
+                allow_zero=True,
+            ),
+            "suspended_without_bar": bool(context.get("suspended_without_bar", False)),
+        }
+    missing_symbols = sorted({str(symbol).strip() for symbol in required_symbols if str(symbol).strip()} - set(daily_by_symbol))
+    if missing_symbols:
+        raise ValueError("named_seat_execution_market_snapshot_symbol_coverage_missing:" + ",".join(missing_symbols))
+
+    limits_raw = snapshot.get("limits")
+    if not isinstance(limits_raw, Mapping):
+        raise ValueError("named_seat_execution_market_snapshot_limits_invalid")
+    limits: dict[str, JsonDict] = {}
+    for symbol_raw, limit_raw in limits_raw.items():
+        symbol = str(symbol_raw).strip()
+        if not symbol or not isinstance(limit_raw, Mapping):
+            raise ValueError("named_seat_execution_market_snapshot_limits_invalid")
+        limits[symbol] = {
+            "up_limit": _finite_float(limit_raw.get("up_limit"), field=f"up_limit:{symbol}", allow_zero=False),
+            "down_limit": _finite_float(limit_raw.get("down_limit"), field=f"down_limit:{symbol}", allow_zero=False),
+        }
+
+    suspended_raw = snapshot.get("suspended_symbols")
+    if not isinstance(suspended_raw, Sequence) or isinstance(suspended_raw, (str, bytes)):
+        raise ValueError("named_seat_execution_market_snapshot_suspended_invalid")
+    suspended_symbols = sorted({str(symbol).strip() for symbol in suspended_raw if str(symbol).strip()})
+
+    calendar_raw = snapshot.get("calendar")
+    if not isinstance(calendar_raw, Mapping):
+        raise ValueError("named_seat_execution_market_snapshot_calendar_invalid")
+    trading_days_raw = calendar_raw.get("trading_days")
+    if not isinstance(trading_days_raw, Sequence) or isinstance(trading_days_raw, (str, bytes)):
+        raise ValueError("named_seat_execution_market_snapshot_calendar_invalid")
+    trading_days = sorted({_normalise_iso_date(value, field="calendar_date") for value in trading_days_raw})
+    if snapshot_plan_date not in trading_days or snapshot_execution_date not in trading_days:
+        raise ValueError("named_seat_execution_market_snapshot_calendar_coverage_missing")
+    plan_index = trading_days.index(snapshot_plan_date)
+    if plan_index + 1 >= len(trading_days) or trading_days[plan_index + 1] != snapshot_execution_date:
+        raise ValueError("named_seat_execution_market_snapshot_calendar_not_next_trading_day")
+
+    return {
+        "schema_version": NAMED_SEAT_EXECUTION_MARKET_SNAPSHOT_SCHEMA_VERSION,
+        "plan_date": snapshot_plan_date,
+        "execution_date": snapshot_execution_date,
+        "daily_by_symbol": daily_by_symbol,
+        "limits": limits,
+        "suspended_symbols": suspended_symbols,
+        "calendar": {"trading_days": trading_days},
+    }
 
 
 def _normalise_market_frame(frame: pd.DataFrame) -> pd.DataFrame:
@@ -137,6 +280,88 @@ def _load_execution_market_context(
             "previous_close": float(previous_close),
         }
     return contexts
+
+
+def build_named_seat_execution_market_snapshot(
+    *,
+    symbols: Sequence[str],
+    plan_date: str,
+    execution_date: str,
+) -> JsonDict:
+    """Freeze all market facts used by named-seat execution for one T+1 transition."""
+    normalised_plan_date = _normalise_iso_date(plan_date, field="plan_date")
+    normalised_execution_date = _normalise_iso_date(execution_date, field="execution_date")
+    yyyymmdd = normalised_execution_date.replace("-", "")
+    limits = load_stk_limit_snapshot(yyyymmdd)
+    suspended = load_suspend_snapshot(yyyymmdd)
+    daily_by_symbol = _load_execution_market_context(
+        symbols=symbols,
+        plan_date=normalised_plan_date,
+        execution_date=normalised_execution_date,
+        suspended_symbols=set(suspended),
+    )
+    return _normalise_execution_market_snapshot(
+        {
+            "schema_version": NAMED_SEAT_EXECUTION_MARKET_SNAPSHOT_SCHEMA_VERSION,
+            "plan_date": normalised_plan_date,
+            "execution_date": normalised_execution_date,
+            "daily_by_symbol": daily_by_symbol,
+            "limits": limits,
+            "suspended_symbols": sorted(suspended),
+            # The caller already resolved this exact T -> T+1 pair. Keeping the pair here
+            # avoids adding a new calendar dependency to the existing formal execution path.
+            "calendar": {
+                "trading_days": [normalised_plan_date, normalised_execution_date],
+            },
+        },
+        required_symbols=symbols,
+        plan_date=normalised_plan_date,
+        execution_date=normalised_execution_date,
+    )
+
+
+def _build_execution_input_identity(
+    *,
+    market_snapshot: Mapping[str, object],
+    parsed_orders: Sequence[Mapping[str, object]],
+    plan_date: str,
+    execution_date: str,
+    commission: float,
+    slippage: float,
+) -> JsonDict:
+    daily_by_symbol = _dict_or_empty(market_snapshot.get("daily_by_symbol"))
+    limits = _dict_or_empty(market_snapshot.get("limits"))
+    suspended_symbols = _list_of_strings(market_snapshot.get("suspended_symbols"))
+    calendar = _dict_or_empty(market_snapshot.get("calendar"))
+    execution_orders = [
+        {
+            "source_index": int(_float_or_zero(row.get("source_index"))),
+            "symbol": str(row.get("symbol") or ""),
+            "side": str(row.get("side") or ""),
+            "seat_id": str(row.get("seat_id") or ""),
+            "owner_trader": str(row.get("owner_trader") or ""),
+            "quantity": float(_float_or_zero(row.get("quantity"))),
+            "planned_price": float(_float_or_zero(row.get("price"))),
+        }
+        for row in parsed_orders
+    ]
+    identity: JsonDict = {
+        "identity_scope": NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE,
+        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+        "market_snapshot_schema_version": str(market_snapshot.get("schema_version") or ""),
+        "plan_date": str(plan_date),
+        "execution_date": str(execution_date),
+        "commission": float(commission),
+        "slippage": float(slippage),
+        "daily_digest": _canonical_sha256(daily_by_symbol),
+        "limit_digest": _canonical_sha256(limits),
+        "suspend_digest": _canonical_sha256(suspended_symbols),
+        "calendar_digest": _canonical_sha256(calendar),
+        "market_snapshot_digest": _canonical_sha256(market_snapshot),
+        "plan_set_digest": _canonical_sha256(execution_orders),
+    }
+    identity["digest"] = _canonical_sha256(identity)
+    return identity
 
 
 def _seed_venue_from_snapshot(
@@ -268,6 +493,8 @@ def execute_named_seat_orders_at_open(
     execution_date: str,
     commission: float,
     slippage: float,
+    execution_market_snapshot: Mapping[str, object] | None = None,
+    execution_market_snapshot_provider: NamedSeatExecutionMarketSnapshotProvider | None = None,
 ) -> JsonDict:
     """Execute plan-day quantities at the next trading day's real open via PaperTradingVenue."""
     parsed_orders: JsonRows = []
@@ -291,6 +518,32 @@ def execute_named_seat_orders_at_open(
             }
         )
 
+    if execution_market_snapshot is not None and execution_market_snapshot_provider is not None:
+        raise ValueError("named_seat_execution_market_snapshot_source_ambiguous")
+
+    execution_symbols = [str(row.get("symbol") or "") for row in parsed_orders]
+    market_snapshot_raw: Mapping[str, object]
+    if execution_market_snapshot is not None:
+        market_snapshot_raw = execution_market_snapshot
+    elif execution_market_snapshot_provider is not None:
+        market_snapshot_raw = execution_market_snapshot_provider(
+            symbols=execution_symbols,
+            plan_date=str(plan_date),
+            execution_date=str(execution_date),
+        )
+    else:
+        market_snapshot_raw = build_named_seat_execution_market_snapshot(
+            symbols=execution_symbols,
+            plan_date=str(plan_date),
+            execution_date=str(execution_date),
+        )
+    market_snapshot = _normalise_execution_market_snapshot(
+        market_snapshot_raw,
+        required_symbols=execution_symbols,
+        plan_date=str(plan_date),
+        execution_date=str(execution_date),
+    )
+
     seat_cash = _dict_or_empty(prior_snapshot.get("seat_cash_by_id"))
     seat_ids = sorted(
         {str(value).strip() for value in seat_cash if str(value).strip()}
@@ -305,14 +558,29 @@ def execute_named_seat_orders_at_open(
         )
         for seat_id in seat_ids
     }
-    yyyymmdd = str(execution_date).replace("-", "")
-    limits = load_stk_limit_snapshot(yyyymmdd)
-    suspended = load_suspend_snapshot(yyyymmdd)
-    market_context = _load_execution_market_context(
-        symbols=[str(row.get("symbol") or "") for row in parsed_orders],
+    limits: dict[str, dict[str, float]] = {}
+    for symbol, value in _dict_or_empty(market_snapshot.get("limits")).items():
+        limit_row = _dict_or_empty(value)
+        limits[symbol] = {
+            "up_limit": _float_or_zero(limit_row.get("up_limit")),
+            "down_limit": _float_or_zero(limit_row.get("down_limit")),
+        }
+    suspended = {
+        str(symbol)
+        for symbol in _list_of_strings(market_snapshot.get("suspended_symbols"))
+        if str(symbol)
+    }
+    market_context = {
+        symbol: _dict_or_empty(value)
+        for symbol, value in _dict_or_empty(market_snapshot.get("daily_by_symbol")).items()
+    }
+    execution_input_identity = _build_execution_input_identity(
+        market_snapshot=market_snapshot,
+        parsed_orders=parsed_orders,
         plan_date=str(plan_date),
         execution_date=str(execution_date),
-        suspended_symbols=set(suspended),
+        commission=float(commission),
+        slippage=float(slippage),
     )
     execution_time = datetime.fromisoformat(f"{execution_date}T09:30:00")
     fills: JsonRows = []
@@ -360,6 +628,8 @@ def execute_named_seat_orders_at_open(
             if order.executed_quantity <= 0.0:
                 continue
             trade = venue.trades[-1]
+            if trade.slippage is None:
+                raise RuntimeError(f"named_seat_execution_trade_slippage_missing:{order_id}")
             fills.append(
                 {
                     "event_id": str(order_id),
@@ -384,6 +654,7 @@ def execute_named_seat_orders_at_open(
         "execution_date": str(execution_date),
         "commission": float(commission),
         "slippage": float(slippage),
+        "execution_input_identity": execution_input_identity,
         "fills": fills,
         "orders": order_results,
         "account_state": _build_account_state(venues=venues, execution_date=str(execution_date)),
@@ -391,4 +662,11 @@ def execute_named_seat_orders_at_open(
     }
 
 
-__all__ = ["NAMED_SEAT_EXECUTION_SEMANTICS", "execute_named_seat_orders_at_open"]
+__all__ = [
+    "NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE",
+    "NAMED_SEAT_EXECUTION_MARKET_SNAPSHOT_SCHEMA_VERSION",
+    "NAMED_SEAT_EXECUTION_SEMANTICS",
+    "NamedSeatExecutionMarketSnapshotProvider",
+    "build_named_seat_execution_market_snapshot",
+    "execute_named_seat_orders_at_open",
+]

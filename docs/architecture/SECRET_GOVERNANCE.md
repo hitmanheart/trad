@@ -29,7 +29,6 @@
   - `TUSHARE_TOKEN`
   - `OPENAI_API_KEY`
   - `TRADING_ACCOUNT_RESET_PASSWORD`
-  - Cloud Review Provider 的 `api_key`
   - `TRAD_MONGO_URI`（若未来带用户名/密码，按敏感项治理）
   - 其他未来新增的第三方 Provider Key / Token
 - 当前事实说明：
@@ -79,9 +78,9 @@
 - `.env.example`
   - 职责：模板与字段清单
   - 规则：只保留空值、示例；不得出现真实值
-- `runtime_data/system/cloud_review_provider_config.json`
-  - 职责：描述当前启用的 provider profile
-  - 规则：只允许存 `provider_kind / base_url / model / enabled / secret_ref` 等引用信息；禁止真实 `api_key`
+- 旧 `runtime_data/system/cloud_review_provider_config.json`
+  - 状态：provider/HTTP/UI 已退役；历史文件不再是配置入口或当前 secret surface
+  - 规则：不得恢复使用或写入真实 `api_key`；需要新外部能力时重新走本文准入流程
 
 ## 6）新增密钥的准入流程（强约束）
 
@@ -118,11 +117,9 @@
   - `config/config.json::data_sources.tushare.token` 作为正式默认配置时应为空或改为引用，不再承载真实值
   - 正式消费者（如 `TushareLoader` / `TushareDownloadHandler` / `TushareNewsLoader` / 交易日历 Tushare 回退）只允许通过统一 Secret Provider 读取 `TUSHARE_TOKEN`
   - 禁止再通过 `config/config.json::data_sources.tushare.token` 或统一配置对象回灌真实 token 到正式运行链路
-- Cloud Review Provider：
-  - `runtime_data/system/cloud_review_provider_config.json` 不再保存真实 `api_key`
-  - 改为保存 `secret_ref` 或 `api_key_env`
-  - UI 只允许新增 / 修订 / 删除 provider profile 的`引用信息`（如 `api_key_env / base_url / model`），不允许在 UI 中保存真实 API Key
-  - 删除 provider profile 只删除运行期引用，不自动删除 `.env` / 容器环境变量中的真实值；真实值生命周期仍由环境管理
+- 旧 Cloud Review Provider：
+  - provider 配置、HTTP transport、设置 UI 和专属环境变量模板已退役，不得作为新外部能力的兼容入口
+  - 历史 provider 配置若仍存在，只能只读追溯；真实密钥应由环境管理者单独撤销或清理
 - Trading Account Reset：
   - `TRADING_ACCOUNT_RESET_PASSWORD` 只允许存在于 `.env` / 容器环境变量；
   - UI 只允许用密码框读取用户输入并与环境变量做本次校验，禁止把真实口令写入 `runtime_data/**/*.json`、请求 payload、日志或文档；

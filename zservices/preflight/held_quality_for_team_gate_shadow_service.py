@@ -382,7 +382,7 @@ def generate_held_quality_for_team_gate_shadow(
             ),
         },
         "consumer_boundaries": {
-            "allowed": ["formal_evidence_summary", "trading_plan_brief", "review_case_pack", "cloud_review", "manual diagnosis"],
+            "allowed": ["formal_evidence_summary", "trading_plan_brief", "review_case_pack", "manual diagnosis"],
             "forbidden": ["Team Gate formal weight", "formal holding decision", "order generation", "RL training label"],
         },
     }

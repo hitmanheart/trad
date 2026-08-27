@@ -16,7 +16,6 @@ from zui.pages.promotion_review_page import (
     _build_review_cognitive_display_blocks,
     _build_review_cognitive_summary,
     _format_backtest_validity_line,
-    _load_cloud_review_snapshot,
     _load_review_case_pack_snapshot,
     _load_review_memory_snapshot,
     _load_rl_attribution_snapshot,
@@ -224,18 +223,6 @@ def test_promotion_review_loaders_prefer_matching_history_by_window_end(
         },
     )
     _write_json(
-        review_root / "cloud_review_history" / f"{as_of}__demo.json",
-        {
-            "status": "ok",
-            "guard_grade": "B",
-            "primary_cause": {
-                "code": "edge_not_proven_by_offline_eval",
-                "summary": "云端判断当前优势还没被正式证据证明。",
-            },
-            "recommendations": ["先补 paper 验证"],
-        },
-    )
-    _write_json(
         tmp_path / "runtime_data" / "rl_attribution_history" / f"{as_of}__demo.json",
         {
             "status": "ok",
@@ -264,13 +251,11 @@ def test_promotion_review_loaders_prefer_matching_history_by_window_end(
     case_pack = _load_review_case_pack_snapshot(as_of_date=as_of)
     memory = _load_review_memory_snapshot(as_of_date=as_of)
     quality = _load_strategy_quality_snapshot(as_of_date=as_of)
-    cloud = _load_cloud_review_snapshot(as_of_date=as_of)
     rl_attribution = _load_rl_attribution_snapshot(as_of_date=as_of)
     out = _build_review_cognitive_summary(
         review_case_pack=case_pack,
         review_memory=memory,
         strategy_quality=quality,
-        cloud_review=cloud,
         rl_attribution=rl_attribution,
     )
 
@@ -278,8 +263,6 @@ def test_promotion_review_loaders_prefer_matching_history_by_window_end(
     assert out["warning_count"] == 1
     assert out["primary_focus_code"] == "low_conviction_or_no_valid_order"
     assert out["source_lane_priority_order"] == ["real", "paper", "backfill", "replay"]
-    assert out["cloud_guard_grade"] == "B"
-    assert out["cloud_primary_cause_code"] == "edge_not_proven_by_offline_eval"
     assert out["rl_attribution_headline"] == "更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。"
     assert out["local_hypothesis_codes"] == ["low_conviction_or_no_valid_order"]
     assert out["governance_market_env_feature_profile"] == "index_core_v5"
@@ -295,7 +278,6 @@ def test_promotion_review_loaders_prefer_matching_history_by_window_end(
     assert "review_case_pack_history" in str(out["review_case_pack_path"])
     assert "review_memory_history" in str(out["review_memory_path"])
     assert "strategy_quality_history" in str(out["strategy_quality_path"])
-    assert "cloud_review_history" in str(out["cloud_review_path"])
     assert "rl_attribution_history" in str(out["rl_attribution_path"])
 
 
@@ -308,8 +290,6 @@ def test_build_review_cognitive_display_blocks_locks_user_facing_copy() -> None:
             "local_hypothesis_count": 1,
             "local_hypothesis_codes": ["low_conviction_or_no_valid_order"],
             "primary_focus_summary": "近期高频问题是有效订单不足，应优先看信号强度和候选质量。",
-            "cloud_primary_cause_summary": "云端判断当前优势还没被正式证据证明。",
-            "cloud_recommendations": ["先补 paper 验证"],
             "rl_attribution_headline": "更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。",
             "rl_attribution_claim_boundary": "该摘要只用于帮助定位 RL 当前最值得优先看的问题层，不替代正式 offline_eval / promotion_evidence 结论。",
             "rl_attribution_next_focus": "先按 root_cause_priority 的第一项回跳对应正式证据，再决定是补训练、补执行还是补治理。",
@@ -340,7 +320,6 @@ def test_build_review_cognitive_display_blocks_locks_user_facing_copy() -> None:
             "review_case_pack_path": "runtime_data/review/review_case_pack_last.json",
             "review_memory_path": "runtime_data/review/review_memory_last.json",
             "strategy_quality_path": "runtime_data/review/strategy_quality_last.json",
-            "cloud_review_path": "runtime_data/review/cloud_review_last.json",
             "rl_attribution_path": "runtime_data/rl_attribution_last.json",
             "governance_market_env_summary_boundary": "只读补充当前治理事实，不改写 market_plan_summary.market_env 的历史计划快照。",
             "governance_market_env_as_of_date_max": "2026-03-07",
@@ -381,9 +360,6 @@ def test_build_review_cognitive_display_blocks_locks_user_facing_copy() -> None:
     assert display["case_summary_line"] == "- 案卷摘要：复盘日期=2026-03-07；来源链路=正式真实(real)；性质=正式优先；候选原因数=1"
     assert display["hypothesis_line"] == "- 本地候选原因：low_conviction_or_no_valid_order"
     assert display["primary_focus_line"] == "- 当前最该优先修： 近期高频问题是有效订单不足，应优先看信号强度和候选质量。"
-    assert display["cloud_primary_cause_line"] == "- 云端主因判断： 云端判断当前优势还没被正式证据证明。"
-    assert display["cloud_recommendation_header"] == "- 云端建议（只读）："
-    assert display["cloud_recommendation_lines"] == ["  - 先补 paper 验证"]
     assert display["warning_header"] == "- 活跃经验提醒："
     assert display["warning_lines"] == [
         "  - 计划层信号偏弱，说明当前更像观望而不是强行出手。｜影响范围：probability_market_top1=trend_down｜来源：正式真实(real)｜性质：正式优先｜命中次数：2｜最近命中：2026-03-07"
@@ -422,7 +398,7 @@ def test_build_review_cognitive_display_blocks_locks_user_facing_copy() -> None:
     ]
     assert (
         display["source_caption"]
-        == "来源：案卷=`runtime_data/review/review_case_pack_last.json`；长期记忆=`runtime_data/review/review_memory_last.json`；策略质量=`runtime_data/review/strategy_quality_last.json`；云端归因=`runtime_data/review/cloud_review_last.json`；RL归因=`runtime_data/rl_attribution_last.json`"
+        == "来源：案卷=`runtime_data/review/review_case_pack_last.json`；长期记忆=`runtime_data/review/review_memory_last.json`；策略质量=`runtime_data/review/strategy_quality_last.json`；RL归因=`runtime_data/rl_attribution_last.json`"
     )
 
 
@@ -431,7 +407,6 @@ def test_build_review_cognitive_summary_and_display_keep_empty_state_clean() -> 
         review_case_pack=None,
         review_memory=None,
         strategy_quality=None,
-        cloud_review=None,
     )
     display = _build_review_cognitive_display_blocks(out)
 
@@ -445,22 +420,16 @@ def test_build_review_cognitive_summary_and_display_keep_empty_state_clean() -> 
     assert out["case_count"] == 0
     assert out["issue_type_count"] == 0
     assert out["primary_focus_code"] == ""
-    assert out["cloud_guard_grade"] == ""
-    assert out["cloud_recommendations"] == []
     assert out["governance_market_env_feature_profile"] == ""
     assert out["governance_market_env_model_feature_count"] is None
     assert out["review_case_pack_path"] == ""
     assert out["review_memory_path"] == ""
     assert out["strategy_quality_path"] == ""
-    assert out["cloud_review_path"] == ""
     assert out["rl_attribution_path"] == ""
     assert display["case_summary_line"] == ""
     assert display["lane_priority_line"] == ""
     assert display["hypothesis_line"] == ""
     assert display["primary_focus_line"] == ""
-    assert display["cloud_primary_cause_line"] == ""
-    assert display["cloud_recommendation_header"] == ""
-    assert display["cloud_recommendation_lines"] == []
     assert display["warning_header"] == ""
     assert display["warning_lines"] == []
     assert display["governance_market_env_header"] == ""
@@ -526,26 +495,14 @@ def test_promotion_review_loaders_fall_back_to_latest_when_history_missing(
             }
         },
     )
-    _write_json(
-        review_root / "cloud_review_last.json",
-        {
-            "status": "ok",
-            "guard_grade": "B",
-            "primary_cause": {"code": "latest_only", "summary": "没有 history 时应回退到 latest。"},
-            "recommendations": ["继续看 latest"],
-        },
-    )
 
     case_pack = _load_review_case_pack_snapshot(as_of_date="2026-03-07")
     memory = _load_review_memory_snapshot(as_of_date="2026-03-07")
     quality = _load_strategy_quality_snapshot(as_of_date="2026-03-07")
-    cloud = _load_cloud_review_snapshot(as_of_date="2026-03-07")
 
     assert case_pack is not None
     assert memory is not None
     assert quality is not None
-    assert cloud is not None
     assert str(case_pack.get("_snapshot_path") or "").endswith("review_case_pack_last.json")
     assert str(memory.get("_snapshot_path") or "").endswith("review_memory_last.json")
     assert str(quality.get("_snapshot_path") or "").endswith("strategy_quality_last.json")
-    assert str(cloud.get("_snapshot_path") or "").endswith("cloud_review_last.json")

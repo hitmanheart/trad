@@ -1,0 +1,591 @@
+"""
+文件路径：tests/unit/zservices/trading/test_ai_trading_decision_fra_account_fixture.py
+文件名：test_ai_trading_decision_fra_account_fixture.py
+文件职责：用两日 F/R/A fixture 验证轨道分叉后 RL RAW 读取各自隔离账户状态。
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from pathlib import Path
+from types import SimpleNamespace
+
+import pandas as pd
+import pytest
+
+import zservices.trading.production_aligned_replay_account_timeline as account_timeline
+from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
+from zservices.accounting.account_snapshot_service import (
+    AccountSnapshotPaths,
+    AccountSnapshotService,
+)
+from zservices.preflight.ai_trading_decision_request_service import (
+    build_ai_trading_decision_account_input,
+)
+from zservices.trading.production_aligned_replay_account_timeline import (
+    append_prior_plan_fills_and_build_next_account_config,
+    build_account_config_from_rolling_snapshot,
+    prepare_rolling_research_account,
+)
+from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving import (
+    build_trader_signals_from_rl_serving,
+)
+
+TRACKS = ("F", "R", "A")
+TRACK_SYMBOLS = {
+    "F": "000001.SZ",
+    "R": "000002.SZ",
+    "A": "000003.SZ",
+}
+TRACK_QUANTITIES = {"F": 100, "R": 200, "A": 300}
+
+
+def _dict(value: object) -> dict[str, object]:
+    assert isinstance(value, Mapping)
+    return dict(value)
+
+
+def _empty_seats() -> dict[str, object]:
+    return {
+        trader: {
+            "cash": 50000.0,
+            "reserved_cash": 0.0,
+            "deployable_cash": 50000.0,
+            "positions": {},
+            "purchase_lots": [],
+        }
+        for trader in ("stable", "trend", "opportunistic", "explorer")
+    }
+
+
+def _write_seed(seed_root: Path) -> None:
+    history = seed_root / "account_snapshot_history"
+    history.mkdir(parents=True)
+    history.joinpath("2026-01-05_account_snapshot.json").write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-01-05",
+                "timezone": "Asia/Shanghai",
+                "status": "ok",
+                "cash": 200000.0,
+                "current_portfolio_value": 200000.0,
+                "peak_portfolio_value": 200000.0,
+                "day_start_portfolio_value": 200000.0,
+                "intraday_peak_portfolio_value": 200000.0,
+                "positions": {},
+                "seat_cash_by_id": {
+                    trader: 50000.0
+                    for trader in ("stable", "trend", "opportunistic", "explorer")
+                },
+                "seat_reserved_cash_by_id": {
+                    trader: 0.0
+                    for trader in ("stable", "trend", "opportunistic", "explorer")
+                },
+                "seat_deployable_cash_by_id": {
+                    trader: 50000.0
+                    for trader in ("stable", "trend", "opportunistic", "explorer")
+                },
+                "seats": _empty_seats(),
+                "evidence": {
+                    "source": "max_position_size_offline_compare.research_initial_cash",
+                    "research_only": True,
+                    "not_governed_safe": True,
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+
+def _write_track_plan(*, root: Path, track: str) -> Path:
+    plan_day_root = root / track / "2026-01-05"
+    plan_day_root.mkdir(parents=True)
+    plan_day_root.joinpath("trading_plan_stable.json").write_text(
+        json.dumps(
+            {
+                "plan_metadata": {
+                    "cost_model": {
+                        "model_id": "cn_a_stock_v0",
+                        "commission": 0.0001,
+                        "slippage": 0.0002,
+                    }
+                },
+                "trading_plan": {
+                    "orders": [
+                        {
+                            "symbol": TRACK_SYMBOLS[track],
+                            "action": "buy",
+                            "quantity": TRACK_QUANTITIES[track],
+                            "price": 10.0,
+                            "seat_id": "stable",
+                            "owner_trader": "stable",
+                        }
+                    ]
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    return plan_day_root
+
+
+def test_two_day_fra_fixture_reads_each_tracks_own_account_for_second_day_raw(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    class _DataManager:
+        def get_stock_data(self, *args: object, **kwargs: object) -> pd.DataFrame:
+            return pd.DataFrame(
+                {
+                    "open": [10.0, 10.0],
+                    "high": [10.2, 10.2],
+                    "low": [9.8, 9.8],
+                    "close": [10.0, 10.0],
+                    "volume": [100000.0, 100000.0],
+                    "pre_close": [10.0, 10.0],
+                },
+                index=pd.to_datetime(["2026-01-05", "2026-01-06"]),
+            )
+
+    monkeypatch.setattr(
+        "zinfra.persistence.unified_data_manager.get_unified_data_manager",
+        lambda: _DataManager(),
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.get_local_unified_data_manager",
+        lambda: _DataManager(),
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.load_stk_limit_snapshot",
+        lambda _day: {
+            symbol: {"up_limit": 11.0, "down_limit": 9.0}
+            for symbol in TRACK_SYMBOLS.values()
+        },
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.load_suspend_snapshot",
+        lambda _day: set(),
+    )
+
+    seed_root = tmp_path / "seed"
+    _write_seed(seed_root)
+    account_configs: dict[str, dict[str, object]] = {}
+    execution_summaries: dict[str, dict[str, object]] = {}
+    for track in TRACKS:
+        account_root = tmp_path / "accounts" / track
+        prepare_rolling_research_account(
+            seed_account_root=seed_root,
+            output_root=account_root,
+            first_day="2026-01-05",
+            lane_id=track,
+        )
+        plan_day_root = _write_track_plan(root=tmp_path / "plans", track=track)
+        account_config, summary = append_prior_plan_fills_and_build_next_account_config(
+            account_root=account_root,
+            prior_plan_day_root=plan_day_root,
+            prior_snapshot_date="2026-01-05",
+            execution_date="2026-01-06",
+            trader_types=["stable"],
+            lane_id=track,
+        )
+        account_configs[track] = account_config
+        execution_summaries[track] = summary
+
+    assert all(summary["appended_fill_count"] == 1 for summary in execution_summaries.values())
+    observed_positions: dict[str, set[str]] = {}
+    for track, account_config in account_configs.items():
+        seats = _dict(account_config["seats"])
+        stable = _dict(seats["stable"])
+        positions = _dict(stable["positions"])
+        observed_positions[track] = set(positions)
+        assert account_config["source"] == f"ssot({(tmp_path / 'accounts' / track).as_posix()})"
+    assert observed_positions == {
+        "F": {TRACK_SYMBOLS["F"]},
+        "R": {TRACK_SYMBOLS["R"]},
+        "A": {TRACK_SYMBOLS["A"]},
+    }
+
+    captured_inputs: dict[str, dict[str, object]] = {}
+
+    def _predict_rows(**kwargs: object) -> dict[str, object]:
+        portfolio_context = _dict(kwargs.get("portfolio_context"))
+        seat_state = _dict(portfolio_context.get("seat_state_snapshot"))
+        track = str(seat_state.get("track_id") or "")
+        owned = _dict(kwargs.get("owned_symbol_positions"))
+        captured_inputs[track] = {
+            "portfolio_context": portfolio_context,
+            "owned_symbol_positions": owned,
+        }
+        symbol = next(iter(owned))
+        return {
+            "rows": [
+                {
+                    "symbol": symbol,
+                    "target_position": 0.20,
+                    "rl_target_position_seat_local": 0.20,
+                    "rl_current_position_seat_local": 0.10,
+                    "seat_to_account_position_scale": 0.25,
+                    "action_hint": "hold",
+                    "has_position": True,
+                    "confidence": 0.60,
+                    "effective_selection_score": 0.70,
+                }
+            ],
+            "diagnostics": {
+                "active_symbols": [symbol],
+                "artifact_id": "fixture",
+                "rl_artifact_id": "fixture",
+            },
+        }
+
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service_modules."
+        "trading_plan_generation_service_trader_rl_serving.predict_trader_rl_target_rows",
+        _predict_rows,
+    )
+    raw_symbols: dict[str, set[str]] = {}
+    for track, account_config in account_configs.items():
+        seats = _dict(account_config["seats"])
+        stable = _dict(seats["stable"])
+        owned_positions = _dict(stable["positions"])
+        signals, _ = build_trader_signals_from_rl_serving(
+            trader_type="stable",
+            as_of_date="2026-01-06",
+            cfg=SimpleNamespace(
+                max_orders_per_trader=8,
+                trader_rl_serving_registry_path="fixture_registry_not_read.json",
+            ),
+            ranked_symbols=list(owned_positions),
+            selection_scores_raw={},
+            effective_scores={symbol: 0.7 for symbol in owned_positions},
+            symbol_to_df={},
+            portfolio_context={
+                "seat_state_snapshot": {
+                    "track_id": track,
+                    "seats": {"stable": stable},
+                }
+            },
+            owned_symbol_positions={
+                symbol: _dict(position)
+                for symbol, position in owned_positions.items()
+            },
+        )
+        raw_symbols[track] = set(signals)
+
+    assert set(captured_inputs) == set(TRACKS)
+    assert raw_symbols == observed_positions
+    for track in TRACKS:
+        captured_owned = _dict(captured_inputs[track]["owned_symbol_positions"])
+        assert set(captured_owned) == observed_positions[track]
+        assert all(
+            symbol not in captured_owned
+            for other_track, symbols in observed_positions.items()
+            if other_track != track
+            for symbol in symbols
+        )
+
+
+def test_nonempty_formal_seed_keeps_holdings_and_uses_research_provenance(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _DataManager:
+        def get_stock_data(self, *args: object, **kwargs: object) -> pd.DataFrame:
+            _ = (args, kwargs)
+            return pd.DataFrame(
+                {
+                    "open": [10.0, 10.0],
+                    "high": [10.2, 10.2],
+                    "low": [9.8, 9.8],
+                    "close": [10.0, 10.0],
+                    "volume": [100000.0, 100000.0],
+                    "pre_close": [10.0, 10.0],
+                },
+                index=pd.to_datetime(["2026-01-05", "2026-01-06"]),
+            )
+
+    monkeypatch.setattr(
+        "zinfra.persistence.unified_data_manager.get_unified_data_manager",
+        lambda: _DataManager(),
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.get_local_unified_data_manager",
+        lambda: _DataManager(),
+    )
+
+    seed_root = tmp_path / "runtime_data" / "accounting"
+    seed_root.mkdir(parents=True)
+    formal_epoch_id = "formal_seed_20260105"
+    seed_root.joinpath("account_epoch.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "epoch_id": formal_epoch_id,
+                "reset_at": "2026-01-05T00:00:00+08:00",
+                "initial_capital": 200000.0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    source_ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=seed_root))
+    source_ledger.append_event(
+        {
+            "event_id": "formal-seed-fill",
+            "event_time": "2026-01-05T09:30:00+08:00",
+            "type": "fill",
+            "payload": {
+                "symbol": "000001.SZ",
+                "side": "buy",
+                "quantity": 100.0,
+                "price": 10.0,
+                "fees_total": 0.0,
+                "owner_trader": "stable",
+                "seat_id": "stable",
+                "policy_scope": "seat",
+                "source_scope": "official_team_plan",
+                "source_epoch_id": formal_epoch_id,
+                "source_plan_date": "2026-01-02",
+                "source_execution_date": "2026-01-05",
+                "source_plan_path": "reports/trader_plans/2026-01-02/trading_plan_final.json",
+                "source_plan_sha256": "a" * 64,
+            },
+        }
+    )
+    source_ledger.append_event(
+        {
+            "event_id": "formal-seed-receipt",
+            "event_time": "2026-01-05T09:31:00+08:00",
+            "type": "execution_receipt",
+            "payload": {
+                "source_scope": "official_team_plan",
+                "source_epoch_id": formal_epoch_id,
+                "source_plan_date": "2026-01-02",
+                "source_execution_date": "2026-01-05",
+                "source_plan_path": "reports/trader_plans/2026-01-02/trading_plan_final.json",
+                "source_plan_sha256": "a" * 64,
+                "execution_semantics": "named_seat_t1_open_paper_venue_v1",
+                "order_count": 1,
+                "fill_count": 1,
+                "rejected_count": 0,
+            },
+        }
+    )
+    source_service = AccountSnapshotService(
+        ledger=source_ledger,
+        snapshot_paths=AccountSnapshotPaths(base_dir=seed_root),
+        timezone="Asia/Shanghai",
+    )
+    assert source_service.try_build_account_config(as_of_date="2026-01-05") is not None
+
+    account_root = tmp_path / "research" / "accounts" / "A"
+    prepare_rolling_research_account(
+        seed_account_root=seed_root,
+        output_root=account_root,
+        first_day="2026-01-05",
+        lane_id="A",
+    )
+    seed_snapshot_path = (
+        account_root
+        / "account_snapshot_history"
+        / "2026-01-05_account_snapshot.json"
+    )
+    account_inputs, identity, blockers = build_ai_trading_decision_account_input(
+        project_root=tmp_path,
+        a_track_account_root=account_root,
+        a_track_account_snapshot_path=seed_snapshot_path,
+        as_of_date="2026-01-05",
+    )
+    assert blockers == []
+    assert identity["lane_id"] == "A"
+    raw_stable_positions = _dict(account_inputs["stable"])["positions"]
+    assert isinstance(raw_stable_positions, list)
+    stable_positions = _dict(raw_stable_positions[0])
+    assert stable_positions["symbol"] == "000001.SZ"
+    cloned_events = AccountLedger(
+        paths=AccountLedgerPaths(base_dir=account_root)
+    ).load_events()
+    assert len(cloned_events) == 2
+    research_epoch_id = str(identity["epoch_id"])
+    assert all(
+        _dict(event["payload"])["source_scope"] == "official_team_plan"
+        for event in cloned_events
+    )
+    assert all(
+        _dict(event["payload"])["source_epoch_id"] == research_epoch_id
+        for event in cloned_events
+    )
+
+    empty_plan_root = tmp_path / "plans" / "2026-01-05"
+    empty_plan_root.mkdir(parents=True)
+    next_config, execution = append_prior_plan_fills_and_build_next_account_config(
+        account_root=account_root,
+        prior_plan_day_root=empty_plan_root,
+        prior_snapshot_date="2026-01-05",
+        execution_date="2026-01-06",
+        trader_types=[],
+        lane_id="A",
+    )
+    assert execution["appended_fill_count"] == 0
+    next_positions = _dict(_dict(_dict(next_config["seats"])["stable"])["positions"])
+    assert set(next_positions) == {"000001.SZ"}
+    next_snapshot_path = (
+        account_root
+        / "account_snapshot_history"
+        / "2026-01-06_account_snapshot.json"
+    )
+    _, next_identity, next_blockers = build_ai_trading_decision_account_input(
+        project_root=tmp_path,
+        a_track_account_root=account_root,
+        a_track_account_snapshot_path=next_snapshot_path,
+        as_of_date="2026-01-06",
+    )
+    assert next_blockers == []
+    assert next_identity["epoch_id"] == identity["epoch_id"]
+
+
+def test_research_account_root_cannot_be_shared_across_lanes(tmp_path: Path) -> None:
+    seed_root = tmp_path / "seed"
+    account_root = tmp_path / "accounts" / "shared"
+    _write_seed(seed_root)
+    prepare_rolling_research_account(
+        seed_account_root=seed_root,
+        output_root=account_root,
+        first_day="2026-01-05",
+        lane_id="F",
+    )
+
+    with pytest.raises(ValueError, match="rolling_research_account_output_root_incompatible"):
+        prepare_rolling_research_account(
+            seed_account_root=seed_root,
+            output_root=account_root,
+            first_day="2026-01-05",
+            lane_id="R",
+        )
+    with pytest.raises(ValueError, match="rolling_research_account_identity_mismatch"):
+        build_account_config_from_rolling_snapshot(
+            account_root=account_root,
+            as_of_date="2026-01-05",
+            lane_id="A",
+        )
+    with pytest.raises(ValueError, match="rolling_research_account_identity_mismatch"):
+        append_prior_plan_fills_and_build_next_account_config(
+            account_root=account_root,
+            prior_plan_day_root=tmp_path / "unused",
+            prior_snapshot_date="2026-01-05",
+            execution_date="2026-01-06",
+            trader_types=["stable"],
+            lane_id="R",
+        )
+
+
+def test_research_account_resume_rejects_changed_seed_state_with_same_value(
+    tmp_path: Path,
+) -> None:
+    seed_root = tmp_path / "seed"
+    account_root = tmp_path / "accounts" / "R"
+    _write_seed(seed_root)
+    prepare_rolling_research_account(
+        seed_account_root=seed_root,
+        output_root=account_root,
+        first_day="2026-01-05",
+        lane_id="R",
+    )
+    seed_path = seed_root / "account_snapshot_history" / "2026-01-05_account_snapshot.json"
+    changed_seed = json.loads(seed_path.read_text(encoding="utf-8"))
+    changed_seed["positions"] = {
+        "000001.SZ": {"shares": 100.0, "cost_price": 10.0}
+    }
+    changed_seed["seats"]["stable"]["positions"] = {
+        "000001.SZ": {"shares_total": 100.0, "cost_price": 10.0}
+    }
+    seed_path.write_text(json.dumps(changed_seed, ensure_ascii=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="rolling_research_account_output_root_incompatible"):
+        prepare_rolling_research_account(
+            seed_account_root=seed_root,
+            output_root=account_root,
+            first_day="2026-01-05",
+            lane_id="R",
+        )
+
+
+def test_research_account_rejects_legacy_v1_identity(tmp_path: Path) -> None:
+    account_root = tmp_path / "legacy"
+    _write_seed(account_root)
+    (account_root / "account_epoch.json").write_text(
+        json.dumps(
+            {
+                "epoch_id": "research_formal_current_20260105",
+                "source": "production_aligned_replay.rolling_research_initial_seed_v1",
+                "research_only": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="rolling_research_account_identity_mismatch"):
+        build_account_config_from_rolling_snapshot(
+            account_root=account_root,
+            as_of_date="2026-01-05",
+            lane_id="F",
+        )
+
+
+@pytest.mark.parametrize("relative_root", ["accounting", "accounting/research_child"])
+def test_research_account_public_entries_reject_formal_accounting_tree(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    relative_root: str,
+) -> None:
+    formal_root = tmp_path / "runtime_data" / "accounting"
+    formal_root.mkdir(parents=True)
+    monkeypatch.setattr(account_timeline, "FORMAL_ACCOUNTING_ROOT", formal_root)
+    account_root = tmp_path / "runtime_data" / relative_root
+
+    with pytest.raises(ValueError, match="rolling_research_account_formal_root_forbidden"):
+        prepare_rolling_research_account(
+            seed_account_root=tmp_path / "unused_seed",
+            output_root=account_root,
+            first_day="2026-01-05",
+            lane_id="F",
+        )
+    with pytest.raises(ValueError, match="rolling_research_account_formal_root_forbidden"):
+        build_account_config_from_rolling_snapshot(
+            account_root=account_root,
+            as_of_date="2026-01-05",
+            lane_id="F",
+        )
+    with pytest.raises(ValueError, match="rolling_research_account_formal_root_forbidden"):
+        append_prior_plan_fills_and_build_next_account_config(
+            account_root=account_root,
+            prior_plan_day_root=tmp_path / "unused_plan",
+            prior_snapshot_date="2026-01-05",
+            execution_date="2026-01-06",
+            trader_types=["stable"],
+            lane_id="F",
+        )
+
+
+def test_research_account_rejects_symlink_into_formal_accounting_tree(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    formal_root = tmp_path / "runtime_data" / "accounting"
+    formal_root.mkdir(parents=True)
+    monkeypatch.setattr(account_timeline, "FORMAL_ACCOUNTING_ROOT", formal_root)
+    linked_root = tmp_path / "research_link"
+    try:
+        linked_root.symlink_to(formal_root, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlink is unavailable")
+
+    with pytest.raises(ValueError, match="rolling_research_account_formal_root_forbidden"):
+        prepare_rolling_research_account(
+            seed_account_root=tmp_path / "unused_seed",
+            output_root=linked_root,
+            first_day="2026-01-05",
+            lane_id="A",
+        )

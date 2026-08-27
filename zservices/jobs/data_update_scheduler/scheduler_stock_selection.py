@@ -866,10 +866,25 @@ def _run_selection_for_traders(
 
     # Execution candidate filter (facts-only): exclude newly listed / short-history symbols early,
     # so they never enter the plan generation chain.
-    history_gate_enabled = bool(enable_execution_short_history_filter) and bool(
-        execution_short_history_calendar_lookback_days
+    from zservices.trading.stock_selection_service import (
+        apply_execution_short_history_gate_to_ranked_symbols,
+        build_execution_short_history_gate_policy,
+        filter_execution_short_history_gate_universe,
     )
-    history_gate_days = int(execution_short_history_calendar_lookback_days or 0)
+
+    history_gate_policy = build_execution_short_history_gate_policy(
+        enabled=bool(enable_execution_short_history_filter),
+        calendar_lookback_days=int(
+            execution_short_history_calendar_lookback_days or 0
+        ),
+    )
+    history_classifier = None
+    if bool(history_gate_policy["enabled"]):
+        from zservices.preflight.local_data_coverage_service import (
+            classify_symbols_by_local_stock_daily_history_window,
+        )
+
+        history_classifier = classify_symbols_by_local_stock_daily_history_window
 
     for tt in normalized_trader_types:
         tt_universe = universe
@@ -887,28 +902,16 @@ def _run_selection_for_traders(
 
         history_gate_diag_universe: JsonDict = {}
         excluded_short_history_universe = 0
-        # Only apply universe-level filtering when the list is bounded (avoid scanning the whole stock pool).
-        if history_gate_enabled and tt_universe and len(tt_universe) <= 1200:
-            from zservices.preflight.local_data_coverage_service import (
-                classify_symbols_by_local_stock_daily_history_window,
-            )
-
-            history_gate_diag_universe = _dict_or_empty(
-                classify_symbols_by_local_stock_daily_history_window(
-                    symbols=[str(s) for s in tt_universe if str(s)],
-                    window_end=str(as_of_date),
-                    calendar_lookback_days=int(history_gate_days),
-                )
-            )
-            excluded = set(
-                str(x)
-                for x in _safe_list(history_gate_diag_universe.get("excluded_symbols"))
-                if str(x)
-            )
-            if excluded:
-                before = int(len(tt_universe))
-                tt_universe = [s for s in tt_universe if str(s) not in excluded]
-                excluded_short_history_universe = int(before - len(tt_universe))
+        (
+            tt_universe,
+            excluded_short_history_universe,
+            history_gate_diag_universe,
+        ) = filter_execution_short_history_gate_universe(
+            symbols=tt_universe,
+            as_of_date=as_of_date,
+            policy=history_gate_policy,
+            classify_history_window=history_classifier,
+        )
 
         request = build_stock_selection_request(
             trader_type=tt,
@@ -924,96 +927,26 @@ def _run_selection_for_traders(
         ranked_symbols = list(getattr(result, "selected_symbols", None) or [])
         ranked_scores = list(getattr(result, "scores", None) or [])
 
-        fill_target = int(top_k)
-        fill_multiplier = 3
-        fill_max_scan = 1200
-        fill_scanned = min(
-            len(ranked_symbols),
-            max(fill_target, int(fill_target * fill_multiplier)),
-        )
-        fill_iterations = 0
-
-        selected: list[str] = []
-        scores: list[float] = []
         diag = _dict_or_empty(getattr(result, "diagnostics", None))
         mode = diag.get("mode")
         selection_mode = str(mode) if isinstance(mode, str) and mode else "unknown"
 
         # Final enforcement: even if universe-level filter was skipped, never allow short-history symbols
         # into the execution snapshot. If filtering would shrink selection_count, fill from deeper ranks.
-        history_gate_diag_selected: JsonDict = {}
-        excluded_short_history_selected = 0
-        excluded2: set[str] = set()
-
-        if history_gate_enabled and ranked_symbols:
-            from zservices.preflight.local_data_coverage_service import (
-                classify_symbols_by_local_stock_daily_history_window,
+        selected, scores, execution_history_gate = (
+            apply_execution_short_history_gate_to_ranked_symbols(
+                ranked_symbols=ranked_symbols,
+                ranked_scores=[float(score) for score in ranked_scores],
+                top_k=top_k,
+                as_of_date=as_of_date,
+                policy=history_gate_policy,
+                classify_history_window=history_classifier,
             )
-
-            while True:
-                fill_iterations += 1
-
-                candidate_symbols = [str(s) for s in ranked_symbols[:fill_scanned] if str(s)]
-                candidate_scores = (
-                    ranked_scores[: len(candidate_symbols)] if ranked_scores else []
-                )
-
-                history_gate_diag_selected = _dict_or_empty(
-                    classify_symbols_by_local_stock_daily_history_window(
-                        symbols=candidate_symbols,
-                        window_end=str(as_of_date),
-                        calendar_lookback_days=int(history_gate_days),
-                    )
-                )
-                excluded2 = set(
-                    str(x)
-                    for x in _safe_list(history_gate_diag_selected.get("excluded_symbols"))
-                    if str(x)
-                )
-
-                kept_syms: list[str] = []
-                kept_scores: list[float] = []
-                if excluded2:
-                    for i, sym in enumerate(candidate_symbols):
-                        if sym in excluded2:
-                            continue
-                        kept_syms.append(sym)
-                        if candidate_scores and i < len(candidate_scores):
-                            kept_scores.append(float(candidate_scores[i]))
-                else:
-                    kept_syms = candidate_symbols
-                    if candidate_scores:
-                        kept_scores = [
-                            float(x) for x in candidate_scores[: len(kept_syms)]
-                        ]
-
-                if fill_target <= 0:
-                    selected, scores = [], []
-                    break
-
-                if len(kept_syms) >= fill_target:
-                    selected = kept_syms[:fill_target]
-                    scores = kept_scores[:fill_target] if kept_scores else []
-                    break
-
-                # Not enough kept symbols: expand scan window (bounded), then retry.
-                cap = min(len(ranked_symbols), int(fill_max_scan))
-                if fill_scanned >= cap:
-                    selected = kept_syms
-                    scores = kept_scores if kept_scores else []
-                    break
-                fill_scanned = min(
-                    cap, max(int(fill_scanned * 2), int(fill_target))
-                )
-
-            # Backward-friendly: count how many in the initial top_k were replaced due to short-history.
-            excluded_short_history_selected = int(
-                sum(1 for s in ranked_symbols[:fill_target] if str(s) in excluded2)
-            )
-        else:
-            selected = [str(s) for s in ranked_symbols[:fill_target] if str(s)]
-            if ranked_scores:
-                scores = [float(x) for x in ranked_scores[: len(selected)]]
+        )
+        execution_history_gate["universe"] = history_gate_diag_universe or None
+        execution_history_gate["universe_excluded_short_history"] = int(
+            excluded_short_history_universe
+        )
 
         by_trader[tt] = {
             "trader_type": tt,
@@ -1029,25 +962,7 @@ def _run_selection_for_traders(
             "used_moe": bool(result.used_moe),
             "selection_mode": selection_mode,
             "diagnostics": diag,
-            "execution_history_gate": {
-                "enabled": bool(history_gate_enabled),
-                "calendar_lookback_days": int(history_gate_days) if history_gate_enabled else 0,
-                "fill_target_top_k": int(fill_target),
-                "fill_multiplier": int(fill_multiplier),
-                "fill_scanned": int(fill_scanned),
-                "fill_max_scan": int(fill_max_scan),
-                "fill_iterations": int(fill_iterations),
-                "fill_status": "full"
-                if fill_target > 0 and len(selected) >= fill_target
-                else "shortfall",
-                "universe": history_gate_diag_universe
-                if isinstance(history_gate_diag_universe, dict)
-                else None,
-                "selected": history_gate_diag_selected
-                if isinstance(history_gate_diag_selected, dict)
-                else None,
-                "selected_excluded_short_history": int(excluded_short_history_selected),
-            },
+            "execution_history_gate": execution_history_gate,
             "trace_id": result.trace_id,
         }
 
@@ -1064,27 +979,16 @@ def _run_selection_for_traders(
 
             shadow_excluded_short_history_universe = 0
             shadow_history_gate_diag_universe: JsonDict = {}
-            if history_gate_enabled and shadow_universe and len(shadow_universe) <= 1200:
-                from zservices.preflight.local_data_coverage_service import (
-                    classify_symbols_by_local_stock_daily_history_window,
-                )
-
-                shadow_history_gate_diag_universe = _dict_or_empty(
-                    classify_symbols_by_local_stock_daily_history_window(
-                        symbols=[str(s) for s in shadow_universe if str(s)],
-                        window_end=str(as_of_date),
-                        calendar_lookback_days=int(history_gate_days),
-                    )
-                )
-                excluded = set(
-                    str(x)
-                    for x in _safe_list(shadow_history_gate_diag_universe.get("excluded_symbols"))
-                    if str(x)
-                )
-                if excluded:
-                    before = int(len(shadow_universe))
-                    shadow_universe = [s for s in shadow_universe if str(s) not in excluded]
-                    shadow_excluded_short_history_universe = int(before - len(shadow_universe))
+            (
+                shadow_universe,
+                shadow_excluded_short_history_universe,
+                shadow_history_gate_diag_universe,
+            ) = filter_execution_short_history_gate_universe(
+                symbols=shadow_universe,
+                as_of_date=as_of_date,
+                policy=history_gate_policy,
+                classify_history_window=history_classifier,
+            )
 
             shadow_req = build_stock_selection_request(
                 trader_type=tt,
@@ -1099,106 +1003,22 @@ def _run_selection_for_traders(
             shadow_ranked_symbols = list(getattr(shadow_res, "selected_symbols", None) or [])
             shadow_ranked_scores = list(getattr(shadow_res, "scores", None) or [])
 
-            shadow_fill_target = int(top_k)
-            shadow_fill_multiplier = 3
-            shadow_fill_max_scan = 1200
-            shadow_fill_scanned = min(
-                len(shadow_ranked_symbols),
-                max(shadow_fill_target, int(shadow_fill_target * shadow_fill_multiplier)),
+            shadow_selected, shadow_scores, shadow_execution_history_gate = (
+                apply_execution_short_history_gate_to_ranked_symbols(
+                    ranked_symbols=shadow_ranked_symbols,
+                    ranked_scores=[float(score) for score in shadow_ranked_scores],
+                    top_k=top_k,
+                    as_of_date=as_of_date,
+                    policy=history_gate_policy,
+                    classify_history_window=history_classifier,
+                )
             )
-            shadow_fill_iterations = 0
-
-            shadow_selected: list[str] = []
-            shadow_scores: list[float] = []
-
-            shadow_history_gate_diag_selected: JsonDict = {}
-            shadow_excluded_short_history_selected = 0
-            shadow_excluded2: set[str] = set()
-            if history_gate_enabled and shadow_ranked_symbols:
-                from zservices.preflight.local_data_coverage_service import (
-                    classify_symbols_by_local_stock_daily_history_window,
-                )
-
-                while True:
-                    shadow_fill_iterations += 1
-
-                    candidate_symbols = [
-                        str(s)
-                        for s in shadow_ranked_symbols[:shadow_fill_scanned]
-                        if str(s)
-                    ]
-                    candidate_scores = (
-                        shadow_ranked_scores[: len(candidate_symbols)]
-                        if shadow_ranked_scores
-                        else []
-                    )
-
-                    shadow_history_gate_diag_selected = _dict_or_empty(
-                        classify_symbols_by_local_stock_daily_history_window(
-                            symbols=candidate_symbols,
-                            window_end=str(as_of_date),
-                            calendar_lookback_days=int(history_gate_days),
-                        )
-                    )
-                    shadow_excluded2 = set(
-                        str(x)
-                        for x in _safe_list(shadow_history_gate_diag_selected.get("excluded_symbols"))
-                        if str(x)
-                    )
-
-                    shadow_kept_syms: list[str] = []
-                    shadow_kept_scores: list[float] = []
-                    if shadow_excluded2:
-                        for i, sym in enumerate(candidate_symbols):
-                            if sym in shadow_excluded2:
-                                continue
-                            shadow_kept_syms.append(sym)
-                            if candidate_scores and i < len(candidate_scores):
-                                shadow_kept_scores.append(float(candidate_scores[i]))
-                    else:
-                        shadow_kept_syms = candidate_symbols
-                        if candidate_scores:
-                            shadow_kept_scores = [
-                                float(x)
-                                for x in candidate_scores[: len(shadow_kept_syms)]
-                            ]
-
-                    if shadow_fill_target <= 0:
-                        shadow_selected, shadow_scores = [], []
-                        break
-
-                    if len(shadow_kept_syms) >= shadow_fill_target:
-                        shadow_selected = shadow_kept_syms[:shadow_fill_target]
-                        shadow_scores = (
-                            shadow_kept_scores[:shadow_fill_target] if shadow_kept_scores else []
-                        )
-                        break
-
-                    cap = min(len(shadow_ranked_symbols), int(shadow_fill_max_scan))
-                    if shadow_fill_scanned >= cap:
-                        shadow_selected = shadow_kept_syms
-                        shadow_scores = shadow_kept_scores if shadow_kept_scores else []
-                        break
-                    shadow_fill_scanned = min(
-                        cap,
-                        max(int(shadow_fill_scanned * 2), int(shadow_fill_target)),
-                    )
-
-                shadow_excluded_short_history_selected = int(
-                    sum(
-                        1
-                        for s in shadow_ranked_symbols[:shadow_fill_target]
-                        if str(s) in shadow_excluded2
-                    )
-                )
-            else:
-                shadow_selected = [
-                    str(s) for s in shadow_ranked_symbols[:shadow_fill_target] if str(s)
-                ]
-                if shadow_ranked_scores:
-                    shadow_scores = [
-                        float(x) for x in shadow_ranked_scores[: len(shadow_selected)]
-                    ]
+            shadow_execution_history_gate["universe"] = (
+                shadow_history_gate_diag_universe or None
+            )
+            shadow_execution_history_gate["universe_excluded_short_history"] = int(
+                shadow_excluded_short_history_universe
+            )
             shadow_diag = _dict_or_empty(getattr(shadow_res, "diagnostics", None))
             shadow_mode = shadow_diag.get("mode")
             shadow_selection_mode = (
@@ -1218,27 +1038,7 @@ def _run_selection_for_traders(
                 "used_moe": bool(shadow_res.used_moe),
                 "selection_mode": shadow_selection_mode,
                 "diagnostics": shadow_diag,
-                "execution_history_gate": {
-                    "enabled": bool(history_gate_enabled),
-                    "calendar_lookback_days": int(history_gate_days) if history_gate_enabled else 0,
-                    "fill_target_top_k": int(shadow_fill_target),
-                    "fill_multiplier": int(shadow_fill_multiplier),
-                    "fill_scanned": int(shadow_fill_scanned),
-                    "fill_max_scan": int(shadow_fill_max_scan),
-                    "fill_iterations": int(shadow_fill_iterations),
-                    "fill_status": "full"
-                    if shadow_fill_target > 0 and len(shadow_selected) >= shadow_fill_target
-                    else "shortfall",
-                    "universe": shadow_history_gate_diag_universe
-                    if isinstance(shadow_history_gate_diag_universe, dict)
-                    else None,
-                    "selected": shadow_history_gate_diag_selected
-                    if isinstance(shadow_history_gate_diag_selected, dict)
-                    else None,
-                    "selected_excluded_short_history": int(
-                        shadow_excluded_short_history_selected
-                    ),
-                },
+                "execution_history_gate": shadow_execution_history_gate,
                 "trace_id": shadow_res.trace_id,
             }
 

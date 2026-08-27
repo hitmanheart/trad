@@ -11,37 +11,6 @@ import pytest
 import zservices.preflight.readout.index_service as index_service
 
 
-def test_generate_review_readout_artifact_dispatches_to_requested_generator(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls: list[tuple[str, dict[str, Any]]] = []
-
-    def _fake_generator(**kwargs: Any) -> dict[str, Any]:
-        calls.append(("cloud_review_payload", dict(kwargs)))
-        return {"status": "ok", "source": "fake"}
-
-    monkeypatch.setattr(index_service, "generate_cloud_review_payload", _fake_generator)
-
-    out = index_service.generate_review_readout_artifact(
-        artifact_kind="cloud_review_payload",
-        input_root="runtime_data",
-        output_root="runtime_data/test",
-        write=False,
-    )
-
-    assert out == {"status": "ok", "source": "fake"}
-    assert calls == [
-        (
-            "cloud_review_payload",
-            {
-                "input_root": "runtime_data",
-                "output_root": "runtime_data/test",
-                "write": False,
-            },
-        )
-    ]
-
-
 def test_generate_review_readout_artifact_dispatches_trading_plan_brief(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

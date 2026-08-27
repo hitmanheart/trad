@@ -677,6 +677,30 @@ def _build_executable_order_summary_rows(full_plan: JsonDict) -> JsonRows:
     return _impl(full_plan)
 
 
+def _resolve_ai_trading_decision_research_view(full_plan: JsonDict) -> JsonDict:
+    """Resolve the exact-date optional A-track view through the zui facade."""
+    from zui.services.ai_trading_decision_data_service import (
+        resolve_ai_trading_decision_research_view_for_date,
+    )
+
+    source = _as_dict(full_plan.get("_source"))
+    plan_metadata = _as_dict(source.get("plan_metadata")) or _as_dict(
+        full_plan.get("plan_metadata")
+    )
+    as_of_date = str(
+        full_plan.get("source_as_of_date") or plan_metadata.get("as_of_date") or ""
+    ).strip()
+    if not as_of_date:
+        return {}
+    return resolve_ai_trading_decision_research_view_for_date(
+        as_of_date=as_of_date,
+        formal_plan={
+            "plan_metadata": plan_metadata,
+            "signals": _as_list(full_plan.get("signals")),
+        },
+    )
+
+
 def _normalize_confidence(value: object) -> float | None:
     from zui.pages.trading_plan_page_modules.trading_plan_page_view_models import (
         normalize_confidence as _impl,
@@ -3155,6 +3179,7 @@ class TradingPlanPage(ZBasePage):
             )
 
         self._render_current_holdings_vs_plan_section(full_plan)
+        self._render_ai_trading_decision_comparison(full_plan)
         st.markdown("---")
         self._render_trader_top3_candidates_summary(as_of_date=candidate_snapshot_date)
         st.markdown("---")
@@ -3167,6 +3192,28 @@ class TradingPlanPage(ZBasePage):
         )
         if show_low_priority_sections is True:
             self._render_low_priority_plan_sections(full_plan)
+
+    def _render_ai_trading_decision_comparison(self, full_plan: JsonDict) -> None:
+        """Render the optional exact-date A-track view without affecting the formal plan."""
+        try:
+            research_view = _resolve_ai_trading_decision_research_view(full_plan)
+        except TRADING_PLAN_UI_RECOVERABLE_EXCEPTIONS as exc:
+            logger.warning("AI trading-decision research view unavailable: %s", exc)
+            return
+        if research_view.get("enabled") is not True or research_view.get("status") != "ready":
+            return
+
+        from zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels import (
+            as_streamlit_like,
+            render_ai_trading_decision_comparison_panel,
+        )
+
+        render_ai_trading_decision_comparison_panel(
+            st=as_streamlit_like(st),
+            formal_rows=_build_final_plan_summary_rows(full_plan),
+            research_view=research_view,
+            humanize_trader=_humanize_trader_label,
+        )
 
     def _render_low_priority_plan_sections(self, full_plan: JsonDict) -> None:
         """渲染低频详情区；仅在按需展开后执行，避免拖慢交易计划首屏。"""

@@ -127,9 +127,6 @@ class PageFactory(SingletonFactory[PageRender], ExtendedPageFactory):
         self._register_lazy_page(
             "promotion_review", "zui.pages.page_renders", "render_promotion_review"
         )
-        self._register_lazy_page(
-            "cloud_review_settings", "zui.pages.page_renders", "render_cloud_review_settings"
-        )
         logger.info("All pages registered with lazy loading")
 
     def _register_lazy_page(self, page_key: str, module_path: str, func_name: str) -> None:
@@ -323,7 +320,6 @@ class PageFactory(SingletonFactory[PageRender], ExtendedPageFactory):
             "evolution_monitoring": {"title": "策略监控", "icon": "📡", "category": "选股与模型"},
             # 人工介入
             "manual_review": {"title": "人工审核中心", "icon": "✅", "category": "人工介入"},
-            "cloud_review_settings": {"title": "云端归因", "icon": "☁️", "category": "人工介入"},
             # 数据与事实
             "data_management": {"title": "数据管理", "icon": "📊", "category": "数据"},
             "stock_pool_stats": {"title": "基础股票池", "icon": "📈", "category": "数据"},
@@ -347,7 +343,7 @@ class PageFactory(SingletonFactory[PageRender], ExtendedPageFactory):
                 "rl_training_workspace",
                 "evolution_monitoring",
             ],
-            "人工介入": ["manual_review", "cloud_review_settings"],
+            "人工介入": ["manual_review"],
             "数据": ["data_management", "stock_pool_stats", "alert_center"],
             "系统工具": [
                 "system_overview",

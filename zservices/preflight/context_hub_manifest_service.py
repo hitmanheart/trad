@@ -165,18 +165,6 @@ _ASSET_SPECS: tuple[ContextHubAssetSpec, ...] = (
         "rootcause_layers": ["cognitive_review"],
     },
     {
-        "key": "cloud_review",
-        "topic": "review",
-        "snapshot_path": Path("review") / "cloud_review_last.json",
-        "history_dir": Path("review") / "cloud_review_history",
-        "required": False,
-        "priority": 40,
-        "summary": "云端只读归因快照（可选）。",
-        "tags": ["review", "cloud", "optional"],
-        "upstream_ssot": ["review_case_pack", "review_memory", "strategy_quality"],
-        "rootcause_layers": ["cognitive_review", "formal_evaluation"],
-    },
-    {
         "key": "trading_plan_offline_eval",
         "topic": "evaluation",
         # Relative legacy names remain valid only inside an explicit isolated
@@ -702,7 +690,7 @@ _REDLINES = (
     "context_hub 只是资料目录，不是正式交易事实。",
     "context_hub 只引用正式 SSOT，不复制正文，不重算指标。",
     "正式长期记忆主链固定为 facts -> review_case_pack -> review_memory / strategy_quality。",
-    "paper / 训练解释 / 云端归因只能作为线索或附录，不能长成平行正式记忆出口。",
+    "paper / 训练解释 / 已退役云端归因历史只能作为线索或附录，不能长成平行正式记忆出口。",
 )
 
 _RECOMMENDED_COMMANDS: tuple[ContextHubRecommendedCommand, ...] = (

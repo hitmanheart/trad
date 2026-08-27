@@ -16,7 +16,6 @@ from typing import Any, Protocol
 from tools.rl_training_schedule_audit_helpers import (
     _apply_style_divergence_manifest_metadata,
     _host_path_from_container_path,
-    _trigger_training_post_eval_cloud_review_for_batch,
     _validate_selected_schedule_entries_for_mode,
 )
 from zservices.training.rl_training_runtime_schedule import (
@@ -1633,26 +1632,10 @@ def _finalize_failed_parallel_child_batch(
 def _finalize_successful_training_batch(
     *,
     results: dict[str, Any],
-    as_of_date: str,
-    inner_child_run: bool,
     write_results: Callable[[], None],
 ) -> dict[str, Any]:
     _mark_batch_terminal(results=results, status="finished")
     write_results()
-
-    if not bool(inner_child_run):
-        try:
-            results["cloud_review_training_post_eval"] = _trigger_training_post_eval_cloud_review_for_batch(
-                as_of_date=str(as_of_date),
-                batch_results=results,
-                trigger_source="run_rl_training_from_schedule",
-            )
-        except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS as cloud_exc:  # pragma: no cover
-            results["cloud_review_training_post_eval"] = {
-                "generated": False,
-                "error": str(cloud_exc),
-            }
-        write_results()
 
     return results
 
@@ -2412,8 +2395,6 @@ def _write_finish_receipt_for_batch(
     training_preflight_summary = (
         raw_training_preflight_summary if isinstance(raw_training_preflight_summary, dict) else {}
     )
-    raw_cloud_review = results.get("cloud_review_training_post_eval")
-    cloud_review = raw_cloud_review if isinstance(raw_cloud_review, dict) else {}
     payload = {
         "batch_id": bid,
         "status": "finished",
@@ -2431,7 +2412,6 @@ def _write_finish_receipt_for_batch(
             results=results,
             traders=traders,
         ),
-        "cloud_review_training_post_eval": dict(cloud_review),
     }
     best_effort_write_run_receipt(
         tool="run_rl_training_from_schedule",

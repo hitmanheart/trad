@@ -645,14 +645,6 @@ def _load_strategy_quality_snapshot(*, as_of_date: str | None = None) -> JsonDic
     )
 
 
-def _load_cloud_review_snapshot(*, as_of_date: str | None = None) -> JsonDict | None:
-    return _load_review_artifact_snapshot(
-        file_name="cloud_review_last.json",
-        history_dir_name="cloud_review_history",
-        as_of_date=as_of_date,
-    )
-
-
 def _load_rl_attribution_snapshot(*, as_of_date: str | None = None) -> JsonDict | None:
     root = Path("runtime_data")
     if as_of_date:
@@ -999,7 +991,6 @@ class SystemOverviewPage(ZBasePage):
         cognitive = _build_cognitive_readout_summary(
             review_memory=review_memory,
             strategy_quality=strategy_quality,
-            cloud_review=None,
             rl_attribution=rl_attribution,
         )
         render_cognitive_review_summary_section(

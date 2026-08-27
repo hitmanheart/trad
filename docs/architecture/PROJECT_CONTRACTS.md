@@ -556,13 +556,12 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - `zui.pages.trading_plan_page_modules/*` 只允许承接 `TradingPlanPage` 的只读 loader、view-model、展示适配和 renderer；`TradingPlanPage` 保持页面装配与交互入口。模块拆分不得改变正式计划读取优先级、写入计划、提交 scheduler request 或扩张 UI 的交易裁决职责。
 - Web/UI 服务 facade 边界（强约束）
   - 页面层需要调用已收口的 UI 专用服务入口时，优先消费 `zui.services.*` facade；facade 必须保持薄转发，不得新增业务规则、静默吞异常、改写 SSOT、绕过正式 scheduler request 契约。
-  - 云端归因 provider 配置/测试连接/人工触发入口统一从 `zui.services.cloud_review_operations` 暴露，页面层不得直接 import `zservices.review.cloud_review_auto_service` 或 `zservices.review.cloud_review_provider_config_service`。
   - 数据下载 Web UI 服务入口统一从 `zui.services.data_download_operations` 暴露，页面层不得直接 import `zservices.data.data_download_web_service`。
   - 后台服务管理、数据管理操作、系统总览索引/训练活动读法、交易计划任务请求/账本/交易日/策略参数入口分别从 `zui.services.background_service_operations`、`zui.services.data_management_operations`、`zui.services.system_overview_operations`、`zui.services.trading_plan_operations` 暴露；页面层不得直接 import `zservices.*`。
   - 操作 facade 优先使用懒加载薄转发，保持原先局部导入失败可被页面局部降级捕获的语义。
   - 只读展示入口允许页面局部降级，但必须有可见提示或日志；操作入口不得在 facade 层捕获/吞掉异常，不得把失败伪装成空数据或成功状态。
   - `zui.services.*_operations` 不得 import Streamlit、不得渲染 UI、不得新增业务规则；它只允许把页面请求原样转给 canonical 服务入口。
-  - 该 facade 只解决 UI 依赖边界，不改变下载任务、云端归因、scheduler inbox/receipt、正式计划、订单、仓位、账本、训练活动或 latest/history/manifest 语义。
+  - 该 facade 只解决 UI 依赖边界，不改变下载任务、scheduler inbox/receipt、正式计划、订单、仓位、账本、训练活动或 latest/history/manifest 语义。
 - Web/UI 触发任务的跨进程请求契约（强约束）
   - 目标：UI 不直接执行"下载/生成计划/离线评估"等任务；UI 只写入请求事实（SSOT inbox），由 `scheduler` 容器消费并创建 canonical `DataUpdateTaskType` 任务，再写入回执事实（SSOT receipts）。
   - 唯一入口（共享卷 SSOT）：
@@ -689,7 +688,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - style-fit `production_current / research_challenger / off` 三臂 research 仍复用同一 snapshot replay，不新建评分或回放服务。三臂 selector 的唯一事实源都是 registry 当前 4-trader mixed current；可选 selector manifest 只作为与 registry current 严格一致的证明，不得替换 selector。只有 `alignment_mode=research-compare`、四个正式 trader 和隔离 snapshot 根同时成立时，才允许由 runtime adapter 注入 style-fit metadata 与 `0.10 / 0.10 / 0.0` 权重；`production_current` 和 `research_challenger` 必须分别显式传入当前生产与隔离研究 style-fit manifest，`off` 只将同一 selector 配置上的 style-fit 权重置为 0，不得改写 LGBM pickle。每日快照、progress 和结果必须写同一 request fingerprint，身份至少包含 arm、selector config、四席 LGBM、style-fit manifest、四席 style-fit 模型、blend weight 和 CandidateGeneration 配置的内容哈希；缺文件、缺四席、版本错误或写向正式 history 必须 fail-closed。
       - 任何声明为同源或可比较的 selector replay 研究批次，必须在昂贵重建前绑定完整刷新产生的 `trad_data` snapshot generation，并校验本次窗口的核心数据族与 schema readiness；冻结卷必须只读，reader lease 必须覆盖配置冻结、重放、运行后复核和发布。generation marker 的内容身份代表同一份完整冻结视图，不等同于 selector 全部实读文件的逐项血缘。缺 generation、覆盖截止日不足、核心 schema 不完整或运行期身份变化时，该研究任务必须 `data_not_ready` 或拒绝继续，但不得因此阻断每日正式计划。MarketEnv、structure intent 与 score-return blend 校准位于项目 `runtime_data`，由 selector/replay request 按真实 resolver 另行绑定内容身份。只有开展 selector 因果归因时，才按 active feature-set 生成 T2 实际读取 manifest；T2 缺失必须 `DO_NOT_ATTRIBUTE`，但不阻塞直接复用 canonical selector snapshot 的下游同窗比较。
       - 普通非 dry-run `formal-current` selector replay 也必须生成 request identity、fingerprint 和开跑前 progress/receipt。隔离研究输出根只允许复用同一 fingerprint：非空根缺失身份或身份不一致时拒绝 resume/overwrite，新身份必须使用新隔离根。canonical `runtime_data/stock_selection_history` 是逐日正式历史，不要求整个目录只有一个 fingerprint；旧日缺身份时只能按 legacy 历史读取，不得被解释为可比较批次，覆盖已有日期仍须校验该日身份或走单独修复授权。
-      - 下游 T1a 同源资格复用 production-aligned replay 既有 frozen input digest/request fingerprint：共同绑定 canonical selector snapshot 内容、逐席 selector/RL artifact 身份和执行契约；每条 Formal/RAW/AI lane 另绑定自身 account/state 内容摘要。跨 lane 输出差异是研究对象，不要求目标仓位或动作相同。缺 T1a 身份只阻断真实 AI 样本和同源归因，不改变每日正式 selector、订单、仓位或账户语义；多日收益比较还必须另满足共同 26/25 日轴和逐 lane 连续账户。
+      - 下游 T1a 同源资格只复用共享内容身份语义和公共只读 identity resolver，不得复用 selector replay、production-aligned replay 或 RL training sidecar 的完整 request fingerprint、输出根或生命周期。共同身份固定绑定统一 decision clock、canonical selector snapshot 内容摘要、逐席 selector/RL serving 内容身份，以及费用与执行契约摘要；Formal/RAW/AI lane 另绑定自身 account/state 内容摘要。跨 lane 账户、目标仓位或动作发生合法分叉是研究对象，不构成身份错误。缺 T1a 身份只阻断真实 AI 样本发布和同源归因，不改变每日正式 selector、计划、订单、仓位或账户语义；T2 actual-read manifest 只服务 selector 内部因果归因，不是 A 轨输入前置条件；多日收益比较还必须另满足共同 26/25 日轴和逐 lane 连续账户。
       - 边界：回放模拟历史持仓必须使用独立沙盒账户快照，禁止污染正式账户和正式交易历史。
     - 当前代码已落地的最小实现（2026-04-20，北京时间）：
       - 稳定入口：训练 CLI `tools/diagnostics/train_held_action_shadow_supervised.py`、formal_candidate 证据 CLI `tools/diagnostics/build_held_action_formal_candidate_evidence.py`、训练服务 `zservices/training/held_action_shadow_training_service.py`、formal_candidate 证据服务 `zservices/preflight/held_action_formal_candidate_evidence_service.py`、共享特征/标签/标定 `zservices/training/held_action_shadow_shared.py`、读板服务 `zservices/preflight/held_action_score_report_service.py`。
@@ -977,14 +976,13 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - 一致性约束（你已确认）：当同一工作流存在 `cap_factor` 治理建议时，默认消费者对全部 trader 采用一致的治理口径（缺失 per-trader governance 时回退到 default）。
 2.0 认知层只读扩展产物（正式契约，强约束）
 - 目标
-  - 在不改正式交易主链的前提下，补充"相似环境 / 每日简报 / 复盘案卷 / 云端只读归因"这类认知层产物。
+  - 在不改正式交易主链的前提下，补充"相似环境 / 每日简报 / 复盘案卷 / 本地长期记忆"这类认知层产物。
   - 这些产物的职责是"解释和汇总"，不是"新建第二套交易/评估系统"。
   - 若补长期记忆，只允许以 `review_case_pack` 为唯一上游，产出提醒与质量统计，不得直接自动改正式交易行为。
 - 正式产物路径（规划口径，未实现时也不得改名）
   - `runtime_data/market_env_regime_similarity_last.json`（+ history）
   - `runtime_data/trading_plan_brief_last.json`（+ history）
   - `runtime_data/review/review_case_pack_last.json`（+ history）
-  - `runtime_data/review/cloud_review_last.json`（+ history；可选；只读）
   - `runtime_data/review/review_memory_last.json`（+ history；可选；只读）
   - `runtime_data/review/strategy_quality_last.json`（+ history；可选；只读）
 - 认知资产固定目录与命名纪律（强约束）
@@ -994,7 +992,6 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - `runtime_data/review/review_case_pack_last.json` + `runtime_data/review/review_case_pack_history/*.json`
       - `runtime_data/review/review_memory_last.json` + `runtime_data/review/review_memory_history/*.json`
       - `runtime_data/review/strategy_quality_last.json` + `runtime_data/review/strategy_quality_history/*.json`
-      - `cloud_review_last.json` + `runtime_data/review/cloud_review_history/*.json`
   - 正式日级认知资产：
     - `runtime_data/market_env_regime_similarity_last.json`
     - `runtime_data/trading_plan_brief_last.json`
@@ -1008,7 +1005,6 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - 先读 `runtime_data/review/review_case_pack_last.json`
     - 再读 `runtime_data/review/review_memory_last.json`
     - 再读 `runtime_data/review/strategy_quality_last.json`
-    - 再看 `runtime_data/review/cloud_review_last.json`
     - 最后补 `runtime_data/trading_plan_brief_last.json` 与 `runtime_data/market_env_regime_similarity_last.json`
   - 强约束：
     - `runtime_data/test/*` 只用于临时验证和新窗口分析输入，不得冒充正式财富
@@ -1155,27 +1151,15 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `deterministic_candidate_order_successor` 只是历史 candidate-order trace 名，不代表今天正式 `learning_intent_behavior_source`、正式 target owner 或正式仓位 owner 仍由 successor 接管。这组字段当前只表示 `ranked_symbols` 候选顺序 trace 的零行为 handoff，不表示正式 `learning_intent_behavior_source` 回退到 successor；当前正式 learning intent 行为来源仍按 `learning_intent_independent_producer_shadow_v1` 读。
   - 真实能力评价分层读取：selector 看 selector quality；RL challenger 晋级看训练批次自身冻结的 paired policy RAW compare；当前四席冠军的近期能力读板看 current-incumbents policy RAW fair25d；current-incumbents formal fair25d 与 profit-path 只看正式组合、生产权重和下游效果。不再生成五层完成卡、Step C/Step D、H2/H3 readiness 或阶段 7 审批材料。current selector 的公平窗口只能使用严格晚于该混合版本写入正式 registry 的计划日；不足 26 个连续生成日时必须等待 prospective 窗口，禁止把 current selector 倒放到启用日前补足 fair25d。冻结 selector 在这里仅是冠军与挑战者共用的实验输入，不构成第三类模型角色。
   - selector 预序 OOS 的评估权重必须固定为 `train_split_latest_group_v1`：时间衰减和 MarketEnv 相似度锚点只取各臂自身 train 最新组，val/test 日期或状态不得进入训练权重。部署 refit 使用 `all_mature_splits_latest_group_v1`，合并全部成熟 train/val/test 后重新计算，禁止拼接评估权重。`stock_selector_prequential_oos_v4_trader_horizon_topk20` 及更早回执全部失去晋级与复用资格；scheduler 复用入口和 auto-promotion 必须使用同一严格 v5 validator，且禁止把 `status=passed` 但缺少明确逐席 `promotion_eligible_traders` 的回执兜底解释为全席通过。
-  - 云端 AI 复盘链（`cloud_review`）强约束
-    - `training_post_eval` 场景必须固定按以下顺序判断：
-      - 先看 `stock_selection_quality / stock_selection_quality_weekly_rollup / stock_selection_quality_regime_slice`
-      - 再看 `signal_homogeneity / rl_training_homogeneity`
-      - 再看 `score_return_calibration / position_sizing_posterior`
-      - 再看 `Team Gate / promotion_evidence / profit_path_diagnostics`
-      - 最后才看 RL 局部动作与训练参数
-    - 不得把 `training_post_eval` 重新退化成"只看 RL 训练报告"
-    - 发给云端的综合信息必须继续优先复用：
-      - `review_case_pack`
-      - `review_memory`
-      - `strategy_quality`
-      - `stock_selection_quality*`
-      - `promotion_evidence`
-      - `profit_path_diagnostics`
-    - 云端提示词预算：本地 `cloud_review_payload` 仍保留完整只读事实与来源路径；仅 `prompt_bundle.user_prompt` 中发送给 provider 的事实副本必须按固定优先级确定性压缩到不超过 `96,000` 个字符，并记录 `cloud_prompt_payload_chars / cloud_prompt_payload_char_limit / cloud_prompt_compacted`。压缩不得修改本地事实、交易计划、训练、门禁或结果解释口径；必须优先保留案卷身份、review request、formal evidence summary、required artifacts、场景摘要与来源路径。
-    - 人话：云端 AI 要看的是"这条赚钱链为什么赚钱/不赚钱"，不是只看"RL 这轮练得漂不漂亮"。
+  - 旧 `cloud_review` 退役边界（强约束）
+    - `cloud_review` 是已退役的 legacy attribution 链，不再有 scheduler、训练工具、UI 或人工工作台 producer。
+    - 当前认知事实链固定为 `facts -> review_case_pack -> review_memory / strategy_quality`；训练复核继续读取 batch result、policy RAW、offline eval、promotion evidence 和 `rl_attribution`。
+    - 历史 `cloud_review` JSON 只作只读历史证据，不具有 current/latest、manifest、门禁、训练、计划或 AI 决策输入身份。
+    - `ai_trading_decision` 不得复用旧 payload、provider config、prompt、scene、receipt、history、兼容 key 或 request fingerprint。
+    - 历史 `experience_origin=cloud_review` 只允许兼容读取，不得继续产生新记录。
   - 案卷 / 长期记忆 / 简报链强约束
     - `review_case_pack` 后续若为职责收口补字段，只允许在既有案卷链内新增稳定字段，不得另起第二案卷：
       - `governance_summary.responsibility_split_summary`
-      - `governance_summary.cloud_review_focus_order`
       - `governance_summary.analysis_appendix_references[*].owner_layer`
       - `governance_summary.analysis_appendix_references[*].owner_module`
       - `governance_summary.analysis_appendix_references[*].rl_feedback_policy`
@@ -1200,29 +1184,9 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `held_action_score shadow` 若同步到 `profit_path_diagnostics`，只允许作为 `results.held_action_shadow_watch` 和 `execution_constraint_loss` 的补充证据；不得单独生成第六套损耗裁决
     - 人话：赚钱诊断以后要能看出"利润到底死在票池、可信度、团队调权，还是执行约束"。
   - 最小字段与消费者清单（当前实施前先按这个补）
-    - `cloud_review` 链
-      - 推荐新增字段：
-        - `review_request.rootcause_order`
-        - `review_request.responsibility_split_hint`
-        - `formal_evidence_summary.stock_selection_quality`
-        - `formal_evidence_summary.position_sizing_posterior`
-        - `formal_evidence_summary.team_gate_context`
-        - `formal_evidence_summary.profit_path`
-        - `formal_evidence_summary.rl_closure_readiness`
-      - 生成方：
-        - `zservices/preflight/cloud_review_payload_service.py`
-      - 消费方：
-        - `zservices/review/cloud_review_reasoning_service.py`
-        - 外部云端 AI / 桥接层
-        - `training_post_eval` 场景读板
-      - 边界：
-        - 这些字段是项目解释层输入，不是 RL 训练标签
-        - 不得直接回灌 RL
-        - `rl_closure_readiness` 只回答"当前能不能继续动 RL 主脑"，不得包装成"已经证明 RL 更赚钱"
     - `review_case_pack / review_memory / strategy_quality / trading_plan_brief` 链
       - 推荐新增字段：
         - `review_case_pack.governance_summary.responsibility_split_summary`
-        - `review_case_pack.governance_summary.cloud_review_focus_order`
         - `review_case_pack.governance_summary.analysis_appendix_references[*].owner_layer`
         - `review_case_pack.governance_summary.analysis_appendix_references[*].owner_module`
         - `review_case_pack.governance_summary.analysis_appendix_references[*].rl_feedback_policy`
@@ -1239,7 +1203,6 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
         - `strategy_quality_service`
         - `trading_plan_briefing_service`
       - 消费方：
-        - `cloud_review_payload_service`
         - Web 复盘 / 简报页面
         - 人工复盘 / 新窗口 AI
       - 边界：
@@ -1261,15 +1224,10 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - 消费方：
         - Web `诊断` 页
         - 新窗口 AI
-        - `cloud_review_payload_service`
       - 边界：
         - 这些字段属于只读读板资产，不得重算第二套正式收益事实
         - 若未来要给 RL 看，只能按"项目先用、RL 只读参考"的单独口径审批
     - 最小验证入口（实施时必须至少命中一条）
-      - `cloud_review` 链：
-        - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_cloud_review_payload.py"`
-        - `tests/unit/zservices/test_scheduler_trader_plan_export_cloud_review.py`
-        - `tests/unit/zui/test_cloud_review_settings_page.py`
       - `review_case_pack / review_memory / strategy_quality` 链：
         - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/cognitive_review_smoke.py"`
         - `tests/unit/test_trading_plan_page_cognitive_readout.py`
@@ -1346,91 +1304,8 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - 默认写入 `runtime_data/test/review/cognitive_asset_manifest_last.json`
     - 只负责说明"哪些正式财富存在、该按什么顺序读取、当前缺哪份资产"
     - 该文件不是正式交易事实，不得冒充正式财富
-  - 若只是准备云端 AI / 新窗口分析输入，推荐统一入口：`tools/diagnostics/build_cloud_review_payload.py`
-    - 默认读取正式 `runtime_data/*`
-    - 默认写入 `runtime_data/test/review/cloud_review_payload_last.json`
-    - 默认复用 `config/prompts/cloud_review_reasoning_v1.json` 生成提示词契约
-    - 不触网、不依赖 API key、不改变任何正式业务语义
-  - 若要启用正式自动云端只读归因（阶段归档见 `docs/architecture/RL_DIAGNOSTICS_AND_TRADER_ARCHIVE.md`）
-    - 正式结果固定入口：
-      - `runtime_data/review/cloud_review_last.json`
-      - `runtime_data/review/cloud_review_history/*.json`
-    - 自动发送配置固定入口：
-      - `runtime_data/system/cloud_review_provider_config.json`
-    - 最小配置字段：
-      - `active_profile`
-      - `auto_send_enabled`
-      - `history_keep_limit`
-      - `profiles.<profile_id>.provider_kind`
-      - `profiles.<profile_id>.base_url`
-      - `profiles.<profile_id>.api_key_env`
-      - `profiles.<profile_id>.model`
-      - `profiles.<profile_id>.timeout_seconds`
-    - 当前正式约束：
-      - 允许多个 provider profile 共存，但正式自动发送只认 `active_profile`
-      - 当前第一实现口径：`openai_responses`
-      - 云端失败只写状态，不阻断 `review_case_pack / review_memory / strategy_quality`
-      - history 默认保留最近 `100` 份
-  - 云端桥接层最小契约（强约束）
-    - 项目内固定输入：`runtime_data/test/review/cloud_review_payload_last.json`
-    - 项目内固定输出验收入口：`tools/diagnostics/materialize_cloud_review_result.py`
-    - 桥接层实现不限定 API / CLI
-      - 允许未来接正式 HTTP API
-      - 也允许未来接 `codex exec` / `claude -p` 这类非交互 CLI
-    - 但项目正式契约不依赖人工登录终端
-      - 人话：正式主链只认"给定 payload，桥接层返回结构化 JSON"，不把管理员怎么登录、CLI 怎么续期写进 scheduler 主链
-    - 推荐边界：
-      - 桥接层放项目外部系统或独立 worker
-      - 本项目继续只负责事实打包、结果校验、安全落盘
-      - 审计 / 费用控制继续由外部系统负责，不作为当前项目内前置
-    - 正式验收标准：
-      - 无人工交互
-      - 输出可被 `materialize_cloud_review_result.py` 验收通过
-      - 失败不污染正式 `runtime_data/*`
-      - 任何返回都不得自动改正式交易计划 / 晋级 / 参数
-      - Stage 3 默认不启动；只有主链稳定且用户再次明确确认，才允许从本地壳层推进到真正触网
-  - Stage 3 云端只读归因最小契约（先 contract-first）
-  - 最小字段：
-    - `primary_cause`
-    - `attribution_breakdown`
-    - `guard_grade`
-    - `read_only`
-  - 约束：
-    - `attribution_breakdown` 各项权重和必须为 `1.0`
-    - `read_only=true`
-    - 只能引用本地 `review_case_pack` 及其上游 SSOT，禁止直接写回配置/计划/晋级结果
-  - 本地验收入口（推荐）
-    - `tools/diagnostics/materialize_cloud_review_result.py`
-    - 默认只写 `runtime_data/test/review/cloud_review_last.json`
-    - 当前职责仅是"结果验收与安全落盘"，不是触网客户端
-  - 当前边界：
-    - 只读建议
-    - 云端或 LLM 不可用时不影响主链
-    - 不得长成第二套 SSOT（单一事实源，人话：第二套正式事实链）
-  - 正式自动云端归因补充边界（阶段归档见 `docs/architecture/RL_DIAGNOSTICS_AND_TRADER_ARCHIVE.md`）
-    - 允许 scheduler 在认知层产物就绪后自动调用云端 provider
-    - 但调用结果只能写入：
-      - `cloud_review_last.json`
-      - `cloud_review_history/*.json`
-      - `cloud_review_scene_last/<scene>.json`
-      - `cloud_review_scene_history/<scene>/*.json`
-      - 可选状态文件 `cloud_review_delivery_last.json`
-    - 历史口径（兼容 + 易读）
-      - `cloud_review_history/*.json`：统一总历史，兼容旧入口
-      - `cloud_review_scene_history/<scene>/*.json`：按场景拆分后的历史，方便未来 AI 只回看某个场景的演化轨迹
-    - 当前支持的归因场景：
-      - `governance_case`
-      - `live_plan_case`
-      - `training_post_eval`
-      - `paper_trading_window`
-      - `live_trading_window`
-    - 当前正式自动链默认场景：
-      - `governance_case`
-    - 禁止自动写回：
-      - `review_case_pack`
-      - `review_memory`
-      - `strategy_quality`
-      - 任意正式交易/训练/晋级 SSOT
+  - 旧 `cloud_review` 的 provider、HTTP auto service、materializer、payload、prompt、设置 UI 和专属测试已于 2026-08-27 在生产者、消费者及文档入口清零后整体删除；不得以兼容名义恢复第二套云 transport。
+  - 历史 `cloud_review_history/`、`cloud_review_scene_history/` 在独立 retention 决策前原地只读保留，不进入 manifest 或新人默认读序；`*_last`、delivery、receipt、tmp response 和旧 provider config 仅在已证明历史副本存在后安全清理，不另建第二归档目录。
 - 长期记忆 / 历史回放加速（规划契约，强约束）
   - 目标：
     - 让复盘结果可以日积月累形成经验，但不得让"历史回放经验"直接越权改变正式交易行为
@@ -1494,7 +1369,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - 默认证据优先级：`real > paper > backfill/replay`
     - 若某条经验只在 `backfill/replay` 成立，AI 只能建议"继续 paper/真实验证"，不得直接建议发布级上线
     - 若某条经验能明确定位到 `监督学习 / Bayes-Kelly / Team Gate / RL / 执行约束` 某一层，必须优先按该层汇报，不得偷懒统一写成"RL 问题"
-    - 云端 AI 若做只读复盘分析，最小输入建议固定为：
+    - AI 若做显式只读复盘分析，最小输入建议固定为：
       - `review_case_pack_last.json`
       - `review_memory_last.json`
       - `strategy_quality_last.json`
@@ -1502,27 +1377,48 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - `trading_plan_brief_last.json`
       - `market_env_regime_similarity_last.json`
     - 上述输入只允许生成建议、归因、候选改进方向；不得直接自动落回正式交易/晋级/参数
-    - 若需要统一输入载荷，允许使用 `runtime_data/test/review/cloud_review_payload_last.json` 作为提交前打包结果；该文件当前定位是临时打包产物，不是正式 scheduler SSOT
-    - 当前项目内不强制内建云端审计/费用控制；若未来真实调用链路需要这两层，允许由项目外部系统负责
+    - 该类一次性分析默认直接读取上述冻结事实，不再生产旧 `cloud_review_payload`；需要新长期消费者时必须另行 contract-first，不得恢复已退役 provider 外壳。
 - 新人 / 新 AI 固定交接清单（强推荐）
   - 固定先读：
     - `README.md`
     - `docs/architecture/repo_entrypoints.md`
     - `docs/architecture/PROJECT_CONTRACTS.md`
-  - 先看 4 份事实：
+  - 先看 3 份事实：
     - `runtime_data/review/review_case_pack_last.json`
     - `runtime_data/review/review_memory_last.json`
     - `runtime_data/review/strategy_quality_last.json`
-    - `runtime_data/review/cloud_review_last.json`
   - 固定理解顺序：
     - 先由本地正式事实回答"发生了什么、重复错在哪、最该修什么"
-    - 再由 `cloud_review_last.json` 补"云端只读归因怎么看"
   - 若只是验证三张页面认知层显示是否仍符合当前契约：
     - 完整命令维护在 `README.md` 的 `2.0.1) 新人 / 新 AI 固定交接清单（5 分钟版）`。
     - 适用范围：`trading_plan_page`、`system_overview_page`、`promotion_review_page`
     - 说明：这是小改动快速验收入口；全量质量闸门仍使用默认 `pytest -q`
-  - 若云端结论与本地正式事实冲突：
-    - 以本地正式事实为准
+2.0A AI 组合决策 research-only 分支（强约束）
+- 目标与消费者：该分支只生成 A 轨研究输入和后续隔离 paper 决策；正式 selector、RL serving、Team Gate、计划、订单、资金、仓位、账户、registry、latest/history/manifest 均不得读取其产物。正式接线必须重新取得用户明确批准。
+- 三轨语义：F 是当前正式计划目标，R 是完整 policy RAW 目标，A 是 AI 基于同窗事实给出的研究目标；主比较固定为 `A-F`，`F-R` 与 `A-R` 只作职责归因。三轨共享日期、候选、市场事实、费用和执行规则，不要求目标或账户内容相同。
+- 决策时钟：`as_of_date` 必须同时匹配 canonical formal plan 与 selector snapshot；`decision_cutoff` 固定取 formal plan `plan_metadata.generated_at`，所有模型可见事实必须证明不晚于该 cutoff；`execution_date` 由项目交易日历 SSOT 解析下一交易日，禁止自然日加一或猜测缺失时间。
+- T1a 内容身份：A 轨只复用 canonical selector snapshot digest、四席 selector/RL serving identity、费用/执行契约 digest 和纯 resolver；`ai_input_fingerprint` 只对 input schema version、decision clock、模型实际可见 input 及其 upstream content refs 的 canonical JSON 计算。provider、model、reasoning、CLI、skill bundle 和 output schema 由独立 `policy_version` 绑定，禁止复用其他业务 request fingerprint。
+- 逐轨账户：第一日允许以同一显式 seed 初始化 F/R/A，但 compact request 必须显式接收隔离 A 账户根和该根 `account_snapshot_history/` 下的 exact-date 快照；根内 `account_epoch.json` 必须声明 `research_only=true`、`lane_id=A`、非空 `seed_state_digest`，且 epoch 与快照一致。正式 `runtime_data/accounting` 本身、其子目录及解析后落入该根的链接一律拒绝；不得默认读取正式账户或用路径名代替内容身份。
+- 模型可见 universe：每席固定为同日 selector TopN 与该席当前持仓的并集；输入必须包含由显式 A-track research base plan 提供的完整 `policy_raw_target_rows`，包括零目标和未成为正式 signal 的 active slot。A RAW 必须声明 `track_id=A`、research-only、同一 decision cutoff，并绑定与 compact request 相同的 A account identity；正式计划只用于同日时钟和后续评价 join，禁止从其 signals、RAW、targets 或 orders 构造模型输入。缺少真实 A RAW 时固定返回 `a_track_raw_source_missing`，不得回退正式 RAW。
+- Evidence Plane allowlist：模型输入只允许包含同日市场/广度摘要、四席 selector TopN、完整 A RAW、逐席 A 账户现金/持仓、四席当前 RL manifest 已有的 style profile 投影和显式 evidence gaps。首轮尚无同 cutoff 结构化生产者的 sector、stock behavior、funding、external evidence 必须逐项声明缺失；不得由 skill 自行浏览或补造。formal targets、orders、Team Gate、PositionSizing、未来 outcome、旧 AI response 及其嵌套摘要只能留在模型不可见 lineage 或评价侧，禁止进入 input。
+- 信任边界：本地 compact request/outbox 是可信只读输入；任何外部 AI inbox 都是不可信候选，只有后续 Docker validator 验证通过后才能成为 validated research response。P0 默认 no-write，不创建 outbox/inbox/validated 文件；后续写盘只允许使用 `runtime_data/research/ai_trading_decision/` 唯一研究根。
+- 失败与开关：单一分支开关关闭、输入 unavailable、调用失败、超时、拒答或校验失败时，A 轨只允许使用 A 自身账户状态生成的同日完整 policy RAW fallback；不得读取 R/F 轨账户或复制 F 目标后伪装为 AI，也不得阻断或覆盖正式链。
+- skills SSOT：后续 AI 决策 skill 只允许落在仓库根 `.agents/skills/trading-decision/`；P0 不预建空目录，不复制 `trading_system` 的 skills、脚本、提示词、状态或记忆。
+- P1 模型输出边界：`trading_decision_v1` 只包含 `ai_input_fingerprint`、整体状态和四席 `target_position_seat_local / reason_codes / evidence_refs / abstain_reason` 决策体。日期、cutoff、上游内容身份、provider/model/reasoning、CLI、skill bundle、policy version 和 schema 指纹由可信 request/runner receipt/validator 绑定，禁止让不可信模型回显这些字段后冒充身份事实。P1 首个技术切片只能使用 compact request 当前实际提供的市场/广度、TopN、完整 RAW、账户和执行契约；板块、个股走势、资金、公告/新闻/政策等维度必须先有同 cutoff 的结构化生产者和输入契约，缺失时只能标记 gap，不得由 skill 自行浏览或补造。
+- P1 目标组合编译边界：编译器只消费 `status=ready` 的可信 compact request、与其 fingerprint 匹配的不可信模型响应和调用方显式提供的席位内单票/总暴露上限；只在内存中校验四席覆盖、当前持仓显式目标、eligible universe、席位内目标语义和暴露边界。席位拒答、partial 或语义校验失败时，只允许回退到同一 request 内由该席 A 账户生成的完整 policy RAW，不能改读 F 或其他轨账户。输出是隔离 research target plan，不是订单、成交或账户事件；次日真实开盘价、整手、现金、费用、T+1、停复牌和涨跌停必须在后续隔离执行阶段复用 named-seat 执行契约处理，禁止决策日猜测未来可执行事实。编译器不得调用正式 writer、正式 ledger、registry 或任何 latest/history/manifest writer。
+- P1 runner policy SSOT：唯一业务配置为 `config/ai_trading_decision_policy.json`，只声明显式 `policy_version`、Codex CLI transport、model、reasoning、预期 CLI 版本、超时/有限尝试次数、skill/schema 路径和席位暴露上限；不得保存凭据、provider key、用户 Codex 配置副本、主机代理或旧 `cloud_review` profile。Windows 任务必须显式恢复固定 `CODEX_HOME`、`USERPROFILE` 和 CLI 绝对路径；主机确需代理时，只允许通过任务参数向 Codex 子进程注入不含凭据的 `ALL_PROXY`，不得写入业务 policy 或传播给 Docker/正式链。认证、代理或网络不可用必须生成去敏失败类别并保持 fail-closed，禁止静默换模型、换 transport 或延长窗口掩盖故障。底层模型 provider 若 Codex CLI 不暴露可验证身份，receipt 必须如实标记 `not_exposed_by_cli`，禁止从旧 provider 配置猜测。
+- P1 exchange 信任边界：统一 policy `enabled` 是发布前唯一开关；关闭时正式 plan export 不调用 compact request builder 或 outbox publisher。开启时，只有 canonical formal plan 已成功导出且显式 A RAW/A account 输入均通过身份校验，Docker producer 才把 `status=ready` compact request 与 exact policy/skill/schema 内容身份原子写入 `runtime_data/research/ai_trading_decision/outbox/<request_id>.json`；同 request id 内容不一致必须 fail-closed。输入 unavailable 或发布失败只写 scheduler task metadata/日志，不改变正式计划成功状态。scheduler 不调用 Codex、不校验 inbox、不消费正式 task inbox；Windows host runner 只能读取 research outbox，以仓库根调用 `codex exec --output-schema --ephemeral --sandbox read-only`，并只向 `inbox/<request_id>/` 原子写不可信 `response.raw.json` 与 `runner_receipt.json`。runner 不加载旧 cloud payload/provider，不写 validated/history/account、正式 request、计划、账户或 registry。
+- P1 Docker validator：唯一实现为 `zservices/preflight/ai_trading_decision_exchange_service.py`；只有它同时验证 outbox digest、request/fingerprint、cutoff、policy version、实际 CLI/model/reasoning、skill bundle、output schema、response schema、四席状态、evidence refs 和编译结果后，才允许原子发布 `history/<as_of_date>/<request_id>/response.validated.json`、`target_portfolio.json` 与 `manifest.json`。Docker validator 在同一 inbox 目录写 `validator_receipt.json` 留存通过/拒绝原因；失败、超时、重复、身份漂移或 schema invalid 不得发布 validated 产物，也不得以 CLI exit code、文件非空或旧结果作为成功证明。
+- P1 技术差异读模型：唯一入口为 `zui/services/ai_trading_decision_read_model.py::build_ai_trading_decision_technical_difference_view_model`；只消费同日 formal final plan、携带完整 policy RAW 的 ready compact request、同 fingerprint 的 validated AI response 和 compiler target。正式 `target_position` 必须按同席 RAW 的 `seat_to_account_position_scale` 还原为席位内仓位后，才允许与 RAW/AI/compiler 比较；日期、fingerprint、四席或 RAW 完整性不一致时返回 unavailable，不做补值猜测。输出只用于逐席逐 symbol 解释 formal/RAW/AI/compiler 差异与 compiler 未采纳原因，固定 `research_only=true`、`write_performed=false`、`performance_evidence=false`；不得计算收益、生成建议、读取 writer/ledger/registry，或写入任何 runtime/latest/history/manifest。
+- Phase 2 UI 只读边界：唯一 resolver 为 `zui/services/ai_trading_decision_data_service.py::resolve_ai_trading_decision_research_view_for_date`。它只按页面 formal `as_of_date` 精确读取 `history/<as_of_date>/<request_id>/`，禁止读取根 manifest/latest 后跨日回退；只有统一 policy enabled、同 policy version、validated manifest、response/target 内容摘要、A track、research-only、request fingerprint 和 P1 技术差异全部通过时才返回 ready。页面只并列“现行正式操作建议”和“AI 研究目标（未下单）”；AI 栏不显示 confidence、订单、成交或推算股数，不把 target 变成下单动作。R/RAW 只允许出现在折叠的技术差异研究详情，不得成为第三套操作建议。resolver、read model 和页面都不得调用正式 writer、ledger、registry、scheduler 或 exchange，也不得写任何状态。
+- P1 测试边界：固定技术样本和 runner smoke 只能写显式 test root；未完成至少 5 个成功/partial/timeout/schema-invalid/universe-or-evidence-isolation 样本前，不得启动前瞻 A 轨。正式 scheduler request 的消费者仍是 `scheduler`，AI host runner 不得读取该入口。
+- Phase 2 唯一日级 producer：`zservices/preflight/ai_trading_decision_shadow_service.py` 是 R/A 研究账户、policy RAW、fallback/validated paper plan 和次日执行选择的唯一编排者；`tools/run_ai_trading_decision_shadow.py` 只提供其 Docker CLI。该 producer 必须复用 `prepare_rolling_research_account`、`build_account_config_from_rolling_snapshot`、`append_prior_plan_fills_and_build_next_account_config`、`generate_trading_plan_for_date`、`build_plan_inputs_for_snapshot`、现有 policy RAW adapter、OrderBuilder 与 named-seat execution，禁止新增撮合器、账本、收益算法或 selector replay。
+- Phase 2 路径生命周期：唯一研究根继续为 `runtime_data/research/ai_trading_decision/`；`accounts/{R,A}/` 保存各轨 epoch、ledger 和 exact-date account snapshot，`plans/R/<as_of_date>/` 保存 R policy RAW paper plan，`plans/A/fallback/<as_of_date>/` 保存由 A 自身账户生成的可连续 fallback，`plans/A/validated/<as_of_date>/<request_id>/` 保存经 Docker validator 后物化的 AI paper plan，`execution_selections/A/<execution_date>.json` 保存次日一次性计划选择，`execution_market_snapshots/<execution_date>.json` 直接复用既有 named-seat execution market snapshot schema 封存 R/A 共同开盘事实。账户、计划和选择产物必须显式 `research_only=true`；开盘快照不新增同义字段，隔离性由该唯一研究路径和只有 shadow 账户消费者共同保证。全部产物均不得写入正式 `reports/trader_plans`、`runtime_data/accounting` 或模型 registry/latest/history/manifest。
+- Phase 2 日状态机：生产 canonical 研究根的首日 R/A 只能从同一 exact-date 正式 `runtime_data/accounting` 账户状态复制一次显式 seed，仅 `runtime_data/test/**` 研究根允许显式 fixture seed；两轨分别绑定 `lane_id=R/A` 与同一 `seed_state_digest`。正式 seed 非空仓时，初始化必须把正式 epoch 有效起点至 seed 日的账本前缀复制为隔离 research seed ledger，并用既有账户 reducer 重放；重放后的现金、净值、全局/席位持仓和席位现金必须与 exact-date 正式 snapshot 一致，禁止只复制派生 snapshot 后从空 research ledger 续跑。后续每个交易日必须先用前一日各轨已封存计划在同一份不可变真实开盘快照上推进各自账户，再用同一日 canonical selector snapshot、同一 RL serving identity 和各自账户生成完整 policy RAW。若进程中断后仅一轨已完成首日 seed 或当日账户推进，只有在共同前日历史、`seed_state_digest` 和已封存 execution market snapshot 全部一致时才允许幂等补齐缺失轨，已完成轨不得重复追加成交；错前日、错 seed、缺封存开盘快照或轨内不完整初始化继续 fail-closed，禁止删快照或重置账本伪造恢复。R 直接物化自身 RAW 计划；A 先物化 fallback、发布 compact outbox，validated AI 结果只生成同日独立 AI plan，不覆盖 fallback。
+- Phase 2 迟到与选择：A 的 validated plan 只有在对应计划日尚未生成次日 `execution_selection` 且次日 A account snapshot 尚不存在时可物化；否则必须记录 `late_after_execution_seal` 并拒绝改变账户。次日推进时只允许按 exact date 选择一个同 fingerprint/policy 的 validated plan；不存在合格 validated plan 时选 fallback，并原子写一次性 selection receipt。selection 已存在时内容不一致必须 fail-closed，禁止晚到响应改写既有执行、账本或收益。
+- Phase 2 调度与失败隔离：正式 plan export 成功后只允许 best-effort 调用日级 producer 的 prepare；失败仅进入 task metadata/日志，不改变正式计划成功状态。Windows Task Scheduler 只按顺序调用主机 runner 和 Docker finalize-pending，不读取正式 scheduler request，不持有 provider 凭据，不直接写 validated plan/account。统一 policy `enabled=false` 必须同时停止新 outbox、host 调用、validator/finalizer 和 UI 研究栏，但保留既有研究历史只读。
+- Phase 2 前瞻评价：F 使用现行正式计划/账户事实，R/A 使用各自连续研究账户；三轨共享交易日、费用、执行语义和冻结执行市场身份，不要求动作、成交或持仓相同。只有共同预滚动后真实积累的 outcome 才可进入 20/40/60 日读板；工程 smoke、fixture 或历史回放不能冒充前瞻收益证据。
+- 回滚：关闭统一 policy 后停止新 prepare、host 调用、finalize 和 UI 研究栏，保留既有研究/历史证据只读；旧 `cloud_review` 代码已完成消费者清零和批准后的退役，回滚只能通过版本控制恢复，不得复制第二套 provider/transport。
 2.1 正式模拟账户资金 SSOT（强约束）
 目标：让"次日计划的金额/仓位"与"正式单日模拟执行的资金/持仓"统一使用同一套可回放 SSOT，避免 paper 整窗回放或 UI 默认值（例如 100000）造成误判。
 - 正式选股历史边界：`runtime_data/stock_selection_history/*_stock_selection_by_trader.json` 是计划、回放和 LGBM/RL 训练共享的唯一选股快照 SSOT。scheduler 只写该根；训练不得回读 `cache/runtime_data/stock_selection_history`，也不得以 cache 副本补缺失正式快照。缺失时显式失败或等待上游刷新。
@@ -2222,7 +2118,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - RL 训练安排统一契约（自 `2026-03-17` 起）
     - `formal_repeat_runs / smoke_repeat_runs / repeat_seed_stride`、`formal_repeat_selection_mode / smoke_repeat_selection_mode` 仍是正式 repeat 契约。
     - `new_pool / same_pool` 只表示候选池复用方式；第 1 轮固定 `new_pool`，第 2 轮起才允许 `same_pool`，且正式推荐口径仍是 `formal_repeat_runs>=2` 时优先 `same_pool`。
-    - `tools/run_rl_training_from_schedule.py` 与 scheduler 必须共用同一 repeat 语义，正式 batch 成功后只触发 1 次 `training_post_eval`；读取 `runtime_data/tmp/` 临时 schedule 需显式 `--allow-diagnostic-schedule`。
+    - `tools/run_rl_training_from_schedule.py` 与 scheduler 必须共用同一 repeat 语义；正式 batch 成功后只写既有 batch result、训练历史、paired RAW compare、promotion evidence 和 `rl_attribution`，不再触发旧 `training_post_eval` 云复盘；读取 `runtime_data/tmp/` 临时 schedule 需显式 `--allow-diagnostic-schedule`。
     - preflight 只允许修正同一个 `latest_window_end` 的正式 plan 输入，不得批量刷新历史窗口或写任何 latest/history/manifest 指针。
     - batch 结果保留旧 `result` 字段，同时允许补 `repeat_results / repeat_summary / rl_training_repeats / rl_training_repeat_summary`。
       - 当存在 repeat 结果时，`result` 必须对齐当前 batch 的 canonical repeat result，默认取 `repeat_summary.best_repeat_run_id` 对应的那条 `repeat_results[*].result`；只有缺少 best repeat 证据时，才允许回退 primary repeat。人话：batch 主读口要代表“这批里最该拿来继续判断/交接的那次结果”，不能永远卡在第 1 次 repeat。
@@ -2231,7 +2127,8 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
     - `optimization_context` / manifest metadata 需同时记录 `compare_baseline_run_id` 与 `compare_baseline_as_of_date`。incumbent 的训练 `as_of_date` 可以早于 challenger；它只标识模型产物年龄，不是公平评估日期。只有 policy RAW sidecar 以同一当前窗口重放双方后，才可把 `compare_baseline_as_of_date` 写为该窗口日期并申请 registry 写入；sidecar 未执行、缺身份或日期不一致时必须阻断并留痕 `compare_baseline_as_of_date_mismatch`。
     - 若 `optimization_context` / metadata 已显式提供 `compare_baseline_manifest_path`，则 compare incumbent 必须优先解析该 explicit baseline，不得静默回退成 registry current incumbent；但 warm-start / continue lineage 仍按 `incumbent_artifact_id_before_run` 记录真实父模型。人话：同一天公平对照时，“拿谁来比”和“从谁开始练”可以不是同一个对象，但 compare 那条线必须先尊重显式 baseline。
       - policy RAW sidecar 必须在评价窗前额外生成一个真实交易日作为账户预滚动日：replay 共覆盖连续 `26` 个交易日，预滚动日计划在评价首日执行，只评价末尾连续 `25` 日。收益、波动和回撤必须从评价首日前的席位初始资金开始计算，首日收盘盈亏属于 fair25d；不得把首日收盘资产误作收益基准。incumbent/challenger 必须从同一个隔离 20 万空仓 seed、同一预滚动日和同一 selector 快照集合开始；两侧 selector 与 account seed content digest 必须非空且相等，否则 fail-closed。
-      - policy RAW 晋级的连续账户证明固定为 `account_epoch + account_events.jsonl -> account_snapshot_history`：challenger/incumbent 各自 replay 源报告必须原样留痕 `rolling_research_account.status=ok`、`execution_day_count=25`、与评价窗严格一致的25个唯一执行日、`named_seat_t1_open_paper_venue_v1`，以及预滚动日加25个评价日共26份同 epoch、状态为 `ok` 的账户快照；epoch 必须是20万元 research-only 初始资本。账户语义、窗口和必需数量形成同源契约指纹，策略产生的成交、现金和持仓内容允许不同且不得强制同指纹。该证明必须同时进入 sidecar ready、seed1 启动 seed2、双 seed 共识和 registry write gate；缺少证明的旧静态 `seat_ledger` 或仅重复初始资金快照，即使写有 `winner=challenger` 也不得晋级或触发 seed2。
+      - `rebuild_all_with_current_incumbents + formal-current` 在生成任一 lane 计划前，必须从同一批 canonical selector snapshot 的 `candidate_universe_tradable` 冻结 T -> T+1 交易日轴、日线、涨跌停、停牌、commission/slippage、cost model 和 `NAMED_SEAT_EXECUTION_SEMANTICS`，形成 request-level `shared_execution_condition_identity` 并进入 request fingerprint；缺失任一日身份时可以保留诊断回放，但该批 F/R/A 固定为 `not_comparable`，不得据此归因收益差异。计划生成和账户滚动后，每个 lane 另从实际 named-seat `execution_input_identity` 绑定自己的逐日 `plan_set_digest` 并核对共享条件。F/R/A 可比性只要求共享执行条件身份相同且实际核对完整；策略目标、订单集合、成交、持仓和账户因合法决策发生分叉是研究对象，不要求相同，也不得因此误判不可比。
+      - policy RAW 晋级的连续账户证明固定为 `account_epoch + account_events.jsonl -> account_snapshot_history`：challenger/incumbent 各自 replay 源报告必须原样留痕 `rolling_research_account.status=ok`、`execution_day_count=25`、与评价窗严格一致的25个唯一执行日、`named_seat_t1_open_paper_venue_v1`，以及预滚动日加25个评价日共26份同 epoch、状态为 `ok` 的账户快照；epoch 必须是20万元 research-only 初始资本。每个 rolling research account 必须使用 `production_aligned_replay.rolling_research_initial_seed_v2`，在 epoch 和 seed evidence 同时绑定非空 `lane_id` 与覆盖现金、净值、全局/席位持仓及席位资金状态的 `seed_state_digest`；调用方必须以预期 lane 校验，F/R/A 或其他研究 lane 不得共享账户根。研究账户根解析后不得等于或落入正式 `runtime_data/accounting`，旧 v1 seed 只能使用新研究根重建，不得静默兼容。账户语义、窗口和必需数量形成同源契约指纹，策略产生的成交、现金和持仓内容允许不同且不得强制同指纹。该证明必须同时进入 sidecar ready、seed1 启动 seed2、双 seed 共识和 registry write gate；缺少证明的旧静态 `seat_ledger` 或仅重复初始资金快照，即使写有 `winner=challenger` 也不得晋级或触发 seed2。
        - `evaluation_target_source=policy_raw_seat_local` 必须从同一次 RL serving 的完整 active-slot target rows 构造 RAW 轨迹；目标为 0 的空仓观望也是有效决策，不得因正式 actionable `signals` 为空而判成缺证。完整 target rows 在正式和研究计划中统一保存为 diagnostics 审计事实，避免未入选新槽被裁掉后无法完成未来 OOS 归因；它不改变正式 actionable signals 的筛选数量，也不进入 Team Gate、资金或订单主链，只有显式 research target source 可以把它转换为回放订单。RAW 执行副本必须移除 formal `no_owned_signals_today` 等下游 seat 限制，恢复被评估席位为 equal-seat active，并继续使用该席独立5万元资本、90%最大股票敞口、真实现金、费用、一手和 T+1。RAW adapter 必须核验 active symbols 一一对应且持仓股票与统一 snapshot 内嵌席位状态完整一致，并以 `rl_target_position_seat_local / rl_current_position_seat_local / seat_to_account_position_scale` 同源重建账户尺度的 `target_position / current_position / delta_target_position`；不得在改写 RAW 目标后沿用预算后旧差值污染 UI、held-action 或研究归因。缺行、重复 symbol、漏持仓或身份不符继续 fail-closed。离线报告必须标记 `replay_mode=policy_raw_order_based_v1`；它与 formal-current 复用订单执行引擎，不代表混入正式下游订单。
       - `evaluation_target_source=policy_raw_seat_local_after_budget` 只允许作单变量 research-only 动态归因：与 `policy_raw_seat_local` 复用同一完整 active-slot rows、equal-seat 隔离账户、selector/RL 身份、T+1、费用、滑点和订单执行，仅把 adapter 的目标字段切到 `rl_target_position_seat_local_after_budget`，用于观察席位预算层参与时的动态策略路径，不能据此宣称纯预算层反事实或证明 alpha 提升。`rebuild_all_with_current_incumbents` 会按目标字段重建逐日计划并滚动隔离账户，后续 observation、持仓和现金可能因此分叉；若要回答“仅改变预算投影”的问题，必须另用冻结 baseline 计划的 no-write/in-memory 同执行器对照，并同时核对每日日标、current position、订单与滚动持仓是否只发生预期的目标字段变化；若出现目标投入与实际账户投入明显背离，先判为 adapter/current-position 对照失真，不得把收益数字解释为预算 alpha。该 source 必须使用非 `official` runtime channel，进入 request fingerprint 与 resume 完整性校验；resume 复用计划时必须要求 `plan_metadata.evaluation_target_source` 与请求 source 精确一致；缺少任一 after-budget 字段必须 fail-closed，不得按 0 补齐。它保留席位预算层，继续排除 strategy arbitration、Team Gate、rebalance scheduler 和 formal risk target transform；不得被 current-incumbents resolver、训练 sidecar、双 seed 晋级、registry、serving、资金、订单或仓位正式消费者读取。
       - policy RAW 的 `use_resume=true` 只允许复用语义完整的计划和 25d 证据：计划文件存在但缺少完整 `policy_raw_target_rows`，或历史 replay item 为 partial/error/证据不足时，必须重新生成/重放；不得把旧缺证产物恢复成候选能力失败，也不得把普通 formal/current 回放的恢复规则扩大到 RAW。

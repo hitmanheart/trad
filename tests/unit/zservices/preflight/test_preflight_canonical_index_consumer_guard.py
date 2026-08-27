@@ -87,11 +87,6 @@ def test_selected_readout_consumers_use_canonical_preflight_entries() -> None:
     root = Path(__file__).resolve().parents[4]
     cases = [
         (
-            "zui/services/cloud_review_read_model.py",
-            "zservices.preflight.readout.index_service",
-            {"zservices.preflight.cloud_review_payload_service"},
-        ),
-        (
             "zui/services/system_overview_operations.py",
             "zservices.preflight.asset_manifest.index_service",
             {"zservices.preflight.context_hub_manifest_service"},
@@ -105,11 +100,6 @@ def test_selected_readout_consumers_use_canonical_preflight_entries() -> None:
             "zui/services/manual_review_data_service.py",
             "zservices.preflight.readout.index_service",
             {"zservices.preflight.d1d2_evidence_chain_service"},
-        ),
-        (
-            "tools/diagnostics/build_cloud_review_payload.py",
-            "zservices.preflight.readout.index_service",
-            {"zservices.preflight.cloud_review_payload_service"},
         ),
         (
             "tools/diagnostics/build_context_hub_manifest.py",
@@ -294,6 +284,22 @@ def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted
             "zui/services/trading_plan_operations.py",
             "zservices.preflight.candidate_opportunity_boundary_service",
         ),
+        (
+            "tools/run_ai_trading_decision_exchange.py",
+            "zservices.preflight.ai_trading_decision_exchange_service",
+        ),
+        (
+            "tools/run_ai_trading_decision_exchange.py",
+            "zservices.preflight.ai_trading_decision_request_service",
+        ),
+        (
+            "tools/run_ai_trading_decision_shadow.py",
+            "zservices.preflight.ai_trading_decision_exchange_service",
+        ),
+        (
+            "tools/run_ai_trading_decision_shadow.py",
+            "zservices.preflight.ai_trading_decision_shadow_service",
+        ),
     }
     allowed_direct_import_reasons = {
         "tools/diagnostics/analyze_continuation_shadow_held_windows.py": (
@@ -316,6 +322,12 @@ def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted
         ),
         "zui/services/trading_plan_operations.py": (
             "交易计划 UI facade 统一解析 current fair25d 的只读机会边界产物。"
+        ),
+        "tools/run_ai_trading_decision_exchange.py": (
+            "AI research exchange 的唯一 CLI 编排入口，直接调用 request 与 exchange canonical 服务。"
+        ),
+        "tools/run_ai_trading_decision_shadow.py": (
+            "AI research shadow 的唯一 CLI 编排入口，直接调用 shadow 与 exchange canonical 服务。"
         ),
     }
     missing_reason_paths = sorted(

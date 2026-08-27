@@ -2,7 +2,7 @@
 文件路径：zservices/preflight/formal_evidence_summary_service.py
 文件名：formal_evidence_summary_service.py
 文件职责：
-- 统一提炼正式赚钱证据摘要，供 cloud_review / rl_attribution 等只读分析链复用；
+- 统一提炼正式赚钱证据摘要，供 rl_attribution 等只读分析链复用；
 - 当前冠军收益证据必须由 current fair25d resolver 解析；`promotion_evidence_last.json` 仅保留只读发布摘要；
 - 保证"正式赚钱证据摘要"口径集中维护，避免后续多处各写一份慢慢分家。
 """

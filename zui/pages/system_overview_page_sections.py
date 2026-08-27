@@ -258,7 +258,7 @@ def render_system_status_intro_section(
     )
     st.markdown("### 🧠 RL 摘要入口")
     st.write(
-        "这里只保留 RL 的全局摘要。想看正式冠军、最近训练、正式赚钱证据、RL 归因、训练后云端复盘，请转到导航 `选股与模型 -> RL训练总览`。"
+        "这里只保留 RL 的全局摘要。想看正式冠军、最近训练、正式赚钱证据和 RL 归因，请转到导航 `选股与模型 -> RL训练总览`。"
     )
     rr1, rr2, rr3, rr4 = st.columns(4)
     with rr1:
@@ -308,8 +308,8 @@ def render_cognitive_review_summary_section(
 ) -> None:
     st.subheader("🧠 经验与复盘摘要（只读事实）")
     st.info(
-        "这里只保留本地长期记忆、质量摘要和 RL 归因；"
-        "云端归因正文统一收口到 `系统工具 -> 云端归因`，避免两页重复。"
+        "这里只保留本地长期记忆、质量摘要和 RL 归因；旧云端归因已退役，"
+        "历史 JSON 只作追溯，不再提供正文或手工触发入口。"
     )
     if not review_memory and not strategy_quality and not rl_attribution:
         st.info("暂无长期记忆/质量摘要：runtime_data/review/review_memory_last.json / strategy_quality_last.json / runtime_data/rl_attribution_last.json")
@@ -342,7 +342,7 @@ def render_cognitive_review_summary_section(
     if str(display_blocks.get("rl_attribution_next_focus_line") or "").strip():
         st.write(str(display_blocks.get("rl_attribution_next_focus_line") or ""))
         st.write("更细的 RL 根因优先级与按 Trader 提示，统一到 `RL训练总览` 查看。")
-    st.info("云端归因正式正文、按场景结果和手工补触发入口，统一转到左侧导航 `系统工具 -> 云端归因`。")
+    st.info("需要深入查看当前本地复盘事实时，请转到 `RL训练总览` 或对应复盘资产。")
     if str(display_blocks.get("source_caption") or "").strip():
         st.caption(str(display_blocks.get("source_caption") or ""))
 

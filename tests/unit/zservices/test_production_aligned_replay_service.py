@@ -69,6 +69,28 @@ def test_replay_config_requires_an_isolated_plan_root() -> None:
         svc._build_replay_plan_generation_config()
 
 
+def test_public_replay_config_builder_delegates_without_changing_semantics(tmp_path: Path) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    base_config = svc.TradingPlanGenerationConfig(
+        max_orders_per_trader=2,
+        max_orders_per_trader_cap=4,
+    )
+    public_config = svc.build_replay_plan_generation_config(
+        generated_plan_root=tmp_path / "plans",
+        evaluation_target_source="policy_raw_seat_local",
+        base_config=base_config,
+    )
+    private_config = svc._build_replay_plan_generation_config(
+        generated_plan_root=tmp_path / "plans",
+        evaluation_target_source="policy_raw_seat_local",
+        base_config=base_config,
+    )
+
+    assert public_config == private_config
+    assert public_config.max_orders_per_trader == 8
+
+
 def test_fair25d_replay_window_adds_one_preroll_day(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -735,6 +757,41 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
     )
     assert "cash" in adapter["retained_execution_constraints"]
     assert adapter["position_coverage"]["status"] == "ok"
+
+
+def test_public_policy_raw_adapter_delegates_to_existing_implementation(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    captured: dict[str, object] = {}
+
+    def _fake_adapter(**kwargs: object) -> dict[str, object]:
+        captured.update(kwargs)
+        return {"status": "ok", "facts_only": True}
+
+    monkeypatch.setattr(svc, "_replace_generated_plan_orders_with_policy_raw", _fake_adapter)
+    config = svc.TradingPlanGenerationConfig()
+    plan_path = tmp_path / "plan.json"
+
+    result = svc.adapt_generated_plan_orders_from_policy_raw(
+        plan_path=plan_path,
+        trader_type="trend",
+        as_of_date="2026-08-26",
+        account_config={"cash": 50000.0},
+        generation_config=config,
+    )
+
+    assert result == {"status": "ok", "facts_only": True}
+    assert captured == {
+        "plan_path": plan_path,
+        "trader_type": "trend",
+        "as_of_date": "2026-08-26",
+        "account_config": {"cash": 50000.0},
+        "generation_config": config,
+        "evaluation_target_source": "policy_raw_seat_local",
+    }
 
 
 def test_policy_raw_positive_target_executes_with_equal_seat_cash_cap(
@@ -1922,6 +1979,17 @@ def test_production_aligned_replay_rebuild_all_without_resume_rejects_existing_f
         lambda trader_types: incumbents,
     )
     monkeypatch.setattr(svc, "_validate_current_incumbents", lambda snapshot: [])
+    shared_execution_identity = {
+        "status": "ok",
+        "identity_version": "test_shared_execution_v1",
+        "content_digest": "shared-execution-digest",
+        "facts_only": True,
+    }
+    monkeypatch.setattr(
+        svc,
+        "_freeze_shared_execution_conditions",
+        lambda **kwargs: (dict(shared_execution_identity), {}),
+    )
     monkeypatch.setattr(svc, "RUNTIME_DIR", runtime_dir)
     monkeypatch.setattr(svc, "LOCK_PATH", tmp_path / "locks" / "production_replay.lock")
     monkeypatch.setattr(svc, "RUNTIME_STATUS_PATH", tmp_path / "runtime" / "status.json")
@@ -1957,6 +2025,7 @@ def test_production_aligned_replay_rebuild_all_without_resume_rejects_existing_f
             snapshot_root=snapshot_root,
             account_snapshot_root=runtime_dir / "accounting",
         )["account_seed"]["content_digest"],
+        "shared_execution_condition_identity": dict(shared_execution_identity),
     }
     fingerprint = svc.build_request_fingerprint(
         request_payload=request_payload,
@@ -1998,6 +2067,311 @@ def test_production_aligned_replay_rebuild_all_without_resume_rejects_existing_f
     assert guard["request_fingerprint"] == fingerprint
     assert generate_calls == 0
     assert sentinel.read_text(encoding="utf-8") == '{"frozen": true}'
+
+
+def _shared_execution_identity(
+    svc: Any,
+    *,
+    calendar_digest: str = "calendar-a",
+) -> dict[str, object]:
+    body: dict[str, object] = {
+        "identity_version": svc.SHARED_EXECUTION_CONDITION_IDENTITY_VERSION,
+        "execution_semantics": svc.NAMED_SEAT_EXECUTION_SEMANTICS,
+        "commission": 0.001,
+        "slippage": 0.0002,
+        "cost_model_id": "test-cost-v1",
+        "calendar_digest": calendar_digest,
+        "expected_transition_count": 1,
+        "transition_market_identities": [{"execution_date": "2026-01-06"}],
+    }
+    return {
+        **body,
+        "status": "ok",
+        "reasons": [],
+        "content_digest": svc._canonical_payload_digest(body),
+        "facts_only": True,
+    }
+
+
+def _lane_evidence(
+    svc: Any,
+    *,
+    lane_id: str,
+    shared_identity: dict[str, object],
+    plan_set_digest: str,
+) -> dict[str, object]:
+    plan_body: dict[str, object] = {
+        "identity_version": svc.LANE_PLAN_SET_IDENTITY_VERSION,
+        "lane_id": lane_id,
+        "expected_execution_day_count": 1,
+        "plan_sets_by_execution_day": [
+            {
+                "plan_date": "2026-01-05",
+                "execution_date": "2026-01-06",
+                "plan_set_digest": plan_set_digest,
+            }
+        ],
+    }
+    return {
+        "lane_id": lane_id,
+        "shared_execution_condition_identity": dict(shared_identity),
+        "actual_execution_alignment": {"status": "ok", "reasons": []},
+        "lane_plan_set_identity": {
+            **plan_body,
+            "status": "ok",
+            "content_digest": svc._canonical_payload_digest(plan_body),
+        },
+        # Account state may legitimately diverge and is not a shared-condition input.
+        "account_state": {"lane_specific_value": lane_id},
+    }
+
+
+def test_shared_execution_condition_identity_changes_request_fingerprint() -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    payload = {
+        "start_date": "2026-01-05",
+        "end_date": "2026-01-06",
+        "trader_types": ["stable"],
+        "horizons": [25],
+        "replay_mode": "rebuild_all_with_current_incumbents",
+        "alignment_mode": "formal-current",
+        "shared_execution_condition_identity": _shared_execution_identity(svc),
+    }
+    fingerprint_a = svc.build_request_fingerprint(
+        request_payload=payload,
+        current_incumbents_snapshot=None,
+    )
+    payload["shared_execution_condition_identity"] = _shared_execution_identity(
+        svc,
+        calendar_digest="calendar-b",
+    )
+    fingerprint_b = svc.build_request_fingerprint(
+        request_payload=payload,
+        current_incumbents_snapshot=None,
+    )
+
+    assert fingerprint_a != fingerprint_b
+
+
+def test_fra_comparability_allows_lane_plan_and_account_divergence() -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    shared_identity = _shared_execution_identity(svc)
+    evidence = {
+        lane_id: _lane_evidence(
+            svc,
+            lane_id=lane_id,
+            shared_identity=shared_identity,
+            plan_set_digest=f"plan-{lane_id}",
+        )
+        for lane_id in svc.FRA_COMPARISON_LANES
+    }
+
+    assert svc.build_fra_comparability_qualification(evidence) == {
+        "status": "comparable",
+        "reasons": [],
+    }
+
+
+def test_fra_comparability_rejects_shared_execution_condition_drift() -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    shared_identity = _shared_execution_identity(svc)
+    evidence = {
+        lane_id: _lane_evidence(
+            svc,
+            lane_id=lane_id,
+            shared_identity=(
+                _shared_execution_identity(svc, calendar_digest="calendar-b")
+                if lane_id == "A"
+                else shared_identity
+            ),
+            plan_set_digest=f"plan-{lane_id}",
+        )
+        for lane_id in svc.FRA_COMPARISON_LANES
+    }
+
+    qualification = svc.build_fra_comparability_qualification(evidence)
+
+    assert qualification["status"] == "not_comparable"
+    assert "shared_execution_condition_digest_mismatch" in qualification["reasons"]
+
+
+@pytest.mark.parametrize("missing_kind", ["lane", "shared", "alignment", "plan_set"])
+def test_fra_comparability_fails_closed_when_identity_is_incomplete(
+    missing_kind: str,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    shared_identity = _shared_execution_identity(svc)
+    evidence = {
+        lane_id: _lane_evidence(
+            svc,
+            lane_id=lane_id,
+            shared_identity=shared_identity,
+            plan_set_digest=f"plan-{lane_id}",
+        )
+        for lane_id in svc.FRA_COMPARISON_LANES
+    }
+    if missing_kind == "lane":
+        evidence.pop("A")
+    elif missing_kind == "shared":
+        shared = evidence["A"]["shared_execution_condition_identity"]
+        assert isinstance(shared, dict)
+        shared["status"] = "incomplete"
+    elif missing_kind == "alignment":
+        alignment = evidence["A"]["actual_execution_alignment"]
+        assert isinstance(alignment, dict)
+        alignment["status"] = "incomplete"
+    else:
+        plan_set = evidence["A"]["lane_plan_set_identity"]
+        assert isinstance(plan_set, dict)
+        plan_set["status"] = "incomplete"
+
+    assert svc.build_fra_comparability_qualification(evidence)["status"] == (
+        "not_comparable"
+    )
+
+
+def _write_lane_plan(plan_root: Path) -> None:
+    plan_path = plan_root / "2026-01-05" / "trading_plan_stable.json"
+    plan_path.parent.mkdir(parents=True, exist_ok=True)
+    plan_path.write_text(
+        json.dumps(
+            {
+                "trading_plan": {
+                    "orders": [{"symbol": "000001.SZ", "side": "buy"}]
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def _execution_alignment_fixture(
+    svc: Any,
+    *,
+    drift_field: str | None = None,
+    drift_value: object = None,
+) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
+    market_snapshot: dict[str, object] = {
+        "schema_version": "named_seat_execution_market_snapshot_v1",
+        "plan_date": "2026-01-05",
+        "execution_date": "2026-01-06",
+        "daily_by_symbol": {
+            "000001.SZ": {"open": 10.0, "close": 10.2},
+            "000002.SZ": {"open": 20.0, "close": 19.8},
+        },
+        "limits": {"000001.SZ": {"up_limit": 11.0, "down_limit": 9.0}},
+        "suspended_symbols": [],
+        "calendar": {"trading_days": ["2026-01-05", "2026-01-06"]},
+    }
+    shared_identity = _shared_execution_identity(svc)
+    identity_body: dict[str, object] = {
+        "identity_scope": "named_seat_execution_input_sha256_v1",
+        "execution_semantics": svc.NAMED_SEAT_EXECUTION_SEMANTICS,
+        "market_snapshot_schema_version": market_snapshot["schema_version"],
+        "plan_date": "2026-01-05",
+        "execution_date": "2026-01-06",
+        "commission": shared_identity["commission"],
+        "slippage": shared_identity["slippage"],
+        "daily_digest": svc._canonical_payload_digest(
+            {"000001.SZ": _require_json_dict(market_snapshot["daily_by_symbol"])["000001.SZ"]}
+        ),
+        "limit_digest": svc._canonical_payload_digest(market_snapshot["limits"]),
+        "suspend_digest": svc._canonical_payload_digest(
+            market_snapshot["suspended_symbols"]
+        ),
+        "calendar_digest": svc._canonical_payload_digest(market_snapshot["calendar"]),
+        "market_snapshot_digest": svc._canonical_payload_digest(market_snapshot),
+        "plan_set_digest": "actual-plan-set",
+    }
+    if drift_field is not None:
+        identity_body[drift_field] = drift_value
+    execution_identity = {
+        **identity_body,
+        "digest": svc._canonical_payload_digest(identity_body),
+    }
+    backfill = {
+        "rolling_research_account": {
+            "execution_days": [
+                {
+                    "execution_date": "2026-01-06",
+                    "execution_input_identity": execution_identity,
+                }
+            ]
+        }
+    }
+    return shared_identity, market_snapshot, backfill
+
+
+def test_lane_comparability_evidence_binds_actual_plan_set(tmp_path: Path) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    _write_lane_plan(tmp_path)
+    shared_identity, market_snapshot, backfill = _execution_alignment_fixture(svc)
+
+    evidence = svc._build_lane_comparability_evidence(
+        lane_id="R",
+        shared_execution_condition_identity=shared_identity,
+        frozen_market_snapshots_by_execution_date={"2026-01-06": market_snapshot},
+        backfill_summary=backfill,
+        plan_root=tmp_path,
+        trading_days=["2026-01-05", "2026-01-06"],
+        trader_types=["stable"],
+    )
+
+    assert _require_json_path(evidence, "actual_execution_alignment")["status"] == "ok"
+    plan_identity = _require_json_path(evidence, "lane_plan_set_identity")
+    assert plan_identity["status"] == "ok"
+    rows = plan_identity["plan_sets_by_execution_day"]
+    assert isinstance(rows, list)
+    assert rows[0]["plan_set_digest"] == "actual-plan-set"
+
+
+@pytest.mark.parametrize(
+    ("drift_field", "drift_value"),
+    [
+        ("daily_digest", "changed"),
+        ("limit_digest", "changed"),
+        ("suspend_digest", "changed"),
+        ("calendar_digest", "changed"),
+        ("commission", 0.002),
+        ("slippage", 0.0008),
+        ("execution_semantics", "changed"),
+    ],
+)
+def test_lane_comparability_evidence_rejects_shared_condition_drift(
+    tmp_path: Path,
+    drift_field: str,
+    drift_value: object,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    _write_lane_plan(tmp_path)
+    shared_identity, market_snapshot, backfill = _execution_alignment_fixture(
+        svc,
+        drift_field=drift_field,
+        drift_value=drift_value,
+    )
+
+    evidence = svc._build_lane_comparability_evidence(
+        lane_id="F",
+        shared_execution_condition_identity=shared_identity,
+        frozen_market_snapshots_by_execution_date={"2026-01-06": market_snapshot},
+        backfill_summary=backfill,
+        plan_root=tmp_path,
+        trading_days=["2026-01-05", "2026-01-06"],
+        trader_types=["stable"],
+    )
+
+    alignment = _require_json_path(evidence, "actual_execution_alignment")
+    assert alignment["status"] == "incomplete"
+    assert any(
+        f"shared_execution_condition_changed:2026-01-06:{drift_field}" == reason
+        for reason in alignment["reasons"]
+    )
 
 
 def test_production_aligned_replay_blocks_offline_eval_override_on_official_channel(tmp_path: Path) -> None:
@@ -2806,11 +3180,13 @@ def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
         seed_account_root=seed_root,
         output_root=rolling_root,
         first_day="2026-01-05",
+        lane_id="R",
     )
     resumed = prepare_rolling_research_account(
         seed_account_root=seed_root,
         output_root=rolling_root,
         first_day="2026-01-05",
+        lane_id="R",
     )
     assert resumed["resumed"] is True
     seed_snapshot = json.loads(
@@ -2819,8 +3195,10 @@ def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
         )
     )
     epoch = json.loads((rolling_root / "account_epoch.json").read_text(encoding="utf-8"))
-    assert seed_snapshot["epoch_id"] == "research_formal_current_20260105"
+    assert seed_snapshot["epoch_id"].startswith("research_r_20260105_")
     assert seed_snapshot["epoch_id"] == epoch["epoch_id"]
+    assert seed_snapshot["evidence"]["lane_id"] == "R"
+    assert seed_snapshot["evidence"]["seed_state_digest"] == epoch["seed_state_digest"]
     plan_day_root = tmp_path / "plans" / "2026-01-05"
     plan_day_root.mkdir(parents=True, exist_ok=True)
     plan_day_root.joinpath("trading_plan_stable.json").write_text(
@@ -2851,6 +3229,7 @@ def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
         prior_snapshot_date="2026-01-05",
         execution_date="2026-01-06",
         trader_types=["stable"],
+        lane_id="R",
     )
 
     assert summary["appended_fill_count"] == 1
@@ -2893,6 +3272,7 @@ def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
         prior_snapshot_date="2026-01-05",
         execution_date="2026-01-06",
         trader_types=["stable"],
+        lane_id="R",
     )
 
     assert resumed_summary["appended_fill_count"] == 1
@@ -2967,6 +3347,7 @@ def test_rolling_research_account_cannot_sell_another_seat_position(
         seed_account_root=seed_root,
         output_root=rolling_root,
         first_day="2026-01-05",
+        lane_id="R",
     )
     buy_root = tmp_path / "plans" / "2026-01-05"
     buy_root.mkdir(parents=True, exist_ok=True)
@@ -2990,6 +3371,7 @@ def test_rolling_research_account_cannot_sell_another_seat_position(
         prior_snapshot_date="2026-01-05",
         execution_date="2026-01-06",
         trader_types=["stable", "trend"],
+        lane_id="R",
     )
     sell_root = tmp_path / "plans" / "2026-01-06"
     sell_root.mkdir(parents=True, exist_ok=True)
@@ -3007,6 +3389,7 @@ def test_rolling_research_account_cannot_sell_another_seat_position(
         prior_snapshot_date="2026-01-06",
         execution_date="2026-01-07",
         trader_types=["stable"],
+        lane_id="R",
     )
 
     assert summary["appended_fill_count"] == 0
@@ -3047,6 +3430,7 @@ def test_rolling_research_account_rejects_incompatible_existing_root(tmp_path: P
             seed_account_root=seed_root,
             output_root=incompatible_root,
             first_day="2026-01-05",
+            lane_id="R",
         )
         raise AssertionError("incompatible output root must not be reused")
     except ValueError as exc:

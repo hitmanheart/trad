@@ -55,7 +55,7 @@
   - 不改任何输出路径、schema、写盘语义、调度入口、latest/history/manifest；
   - 不自动深入 `formal_active`、`promotion_evidence`、`mixed_unclear` 或正式交易主链。
   - `research_replay_sandbox` 当前只收 `structure_intent_research_readout`、`theme_structure_research_readout`、`theme_structure_forward_validation` 三个 readout-only 入口；`distribution_*_backfill`、`distribution_r_track_isolated_training_*`、`distribution_t_track_plan_adjustment` 暂不纳入。
-- 2026-06-21 追加收口：`cloud_review_settings_page`、context_hub UI/diagnostics 与三个 research-only diagnostics CLI 已直接消费上述 canonical 子域入口；`tools/checks/no_scripts_imports_gate.py`、`build_structure_intent_phase1a_probe.py`、`build_weekly_s1_s3_readonly_probe.py` 的低风险 local import 已顶层化并由 AST 测试防回流。
+- 2026-06-21 历史收口：当时 `cloud_review_settings_page`、context_hub UI/diagnostics 与三个 research-only diagnostics CLI 已直接消费上述 canonical 子域入口；其中 `cloud_review_settings_page` 已于 2026-08-27 随旧 provider/HTTP 外壳退役，其余入口和 AST 防回流边界继续有效。
 - 2026-06-21 追加收口 2：证据链新鲜度、D1/D2 证据链、fix-jiaqiang rootcause、held-quality shadow、style-fit shadow、weekly S1/S3 probe 等只读 diagnostics CLI 已收口到 `readout/index_service.py`；`build_structure_intent_phase1a_probe.py` 已收口到 `research_replay_sandbox/index_service.py` 的 public generator，不公开 phase1a 私有 helper。
 - 2026-06-21 追加收口 3：出货风险 `S轨` 已从 Phase 5 / RL research UI 的活跃消费面移除，并删除 `distribution_s_track_selector_compare_service.py`、`distribution_s_track_backfill_service.py` 及专属测试；当前只保留 `optional_retired_candidate_tracks=["s_track"]` 与 archive 历史卡。
 - 2026-06-21 追加收口 4：出货风险 `D/R轨` 先从 Phase 5 活跃门槛、RL research 主页面和人工审核待办降级为 retired-candidate 历史证据，随后继续清理简报、case pack 与 promotion review 等消费面。
@@ -79,7 +79,6 @@
 - `formal_active`
   - 无。
 - `read_only_review`
-  - `cloud_review_payload_service.py`
   - `d1_observation_preflight_service.py`
   - `d1d2_evidence_chain_service.py`
   - `evidence_chain_freshness_service.py`
@@ -87,6 +86,7 @@
   - `held_quality_for_team_gate_shadow_service.py`
   - `paper_trading_feedback_service.py`
   - `redis_readout_cache_service.py`
+  - 旧 `cloud_review_payload_service.py` 已于 2026-08-27 退役，不属于当前 read-only consumer surface。
   - `review_case_pack_service.py`
   - `review_memory_service.py`
   - `rl_attribution_service.py`

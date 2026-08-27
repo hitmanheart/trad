@@ -1,0 +1,121 @@
+"""
+文件路径：tools/run_ai_trading_decision_shadow.py
+文件名：run_ai_trading_decision_shadow.py
+文件职责：提供 AI research shadow 日级 prepare/finalize Docker CLI，不调用主机模型。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+from zservices.preflight.ai_trading_decision_exchange_service import (
+    DEFAULT_POLICY_PATH,
+    DEFAULT_RESEARCH_ROOT,
+)
+from zservices.preflight.ai_trading_decision_shadow_service import (
+    finalize_ai_trading_decision_shadow_plan,
+    finalize_pending_ai_trading_decision_shadow_plans,
+    prepare_ai_trading_decision_shadow_day,
+)
+
+
+def _bootstrap_cli_services() -> None:
+    from zinfra.di.bootstrap import get_container
+    from zinfra.di.service_bootstrap import bootstrap_services
+
+    bootstrap_services(get_container())
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="AI trading-decision research shadow")
+    parser.add_argument("--project-root", default=".")
+    parser.add_argument("--policy-path", default=str(DEFAULT_POLICY_PATH))
+    parser.add_argument("--research-root", default=str(DEFAULT_RESEARCH_ROOT))
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    prepare = subparsers.add_parser("prepare")
+    prepare.add_argument("--as-of-date", required=True)
+    prepare.add_argument("--selector-snapshot", required=True)
+    prepare.add_argument("--seed-account-root", default="runtime_data/accounting")
+    prepare.add_argument("--formal-plan")
+    prepare.add_argument("--market-breadth")
+    prepare.add_argument("--previous-as-of-date")
+    prepare.add_argument("--rl-serving-registry")
+
+    finalize = subparsers.add_parser("finalize")
+    finalize.add_argument("--request-id", required=True)
+    finalize.add_argument("--rl-serving-registry")
+
+    pending = subparsers.add_parser("finalize-pending")
+    pending.add_argument("--max-requests", type=int, default=20)
+    pending.add_argument("--rl-serving-registry")
+    return parser
+
+
+def main() -> int:
+    args = _parser().parse_args()
+    project_root = Path(str(args.project_root))
+    policy_path = Path(str(args.policy_path))
+    research_root = Path(str(args.research_root))
+    _bootstrap_cli_services()
+    if args.command == "prepare":
+        result = prepare_ai_trading_decision_shadow_day(
+            as_of_date=str(args.as_of_date),
+            selector_snapshot_path=Path(str(args.selector_snapshot)),
+            seed_account_root=Path(str(args.seed_account_root)),
+            previous_as_of_date=(
+                str(args.previous_as_of_date)
+                if str(args.previous_as_of_date or "").strip()
+                else None
+            ),
+            formal_plan_path=(
+                Path(str(args.formal_plan))
+                if str(args.formal_plan or "").strip()
+                else None
+            ),
+            market_breadth_path=(
+                Path(str(args.market_breadth))
+                if str(args.market_breadth or "").strip()
+                else None
+            ),
+            trader_rl_serving_registry_path=(
+                str(args.rl_serving_registry)
+                if str(args.rl_serving_registry or "").strip()
+                else None
+            ),
+            project_root=project_root,
+            policy_path=policy_path,
+            research_root=research_root,
+        )
+    elif args.command == "finalize":
+        result = finalize_ai_trading_decision_shadow_plan(
+            request_id=str(args.request_id),
+            trader_rl_serving_registry_path=(
+                str(args.rl_serving_registry)
+                if str(args.rl_serving_registry or "").strip()
+                else None
+            ),
+            project_root=project_root,
+            policy_path=policy_path,
+            research_root=research_root,
+        )
+    else:
+        result = finalize_pending_ai_trading_decision_shadow_plans(
+            max_requests=int(args.max_requests),
+            trader_rl_serving_registry_path=(
+                str(args.rl_serving_registry)
+                if str(args.rl_serving_registry or "").strip()
+                else None
+            ),
+            project_root=project_root,
+            policy_path=policy_path,
+            research_root=research_root,
+        )
+    print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+    return 2 if str(result.get("status") or "") == "failed" else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -33,6 +33,10 @@ from zservices.accounting.account_snapshot_service import (
 )
 from zservices.data.trad_data_snapshot_runtime import hold_unified_snapshot_read_lease
 from zservices.trading.calendar_service import get_calendar_service
+from zservices.trading.named_seat_order_execution import (
+    NAMED_SEAT_EXECUTION_SEMANTICS,
+    build_named_seat_execution_market_snapshot,
+)
 from zservices.trading.offline_eval_history_source_policy import (
     stamp_offline_eval_artifact_identity,
 )
@@ -54,6 +58,7 @@ from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
     build_executable_orders_from_signals,
     generate_trading_plan_for_date,
+    resolve_cost_model,
     try_build_trading_plan_generation_config_from_ssot,
 )
 from zservices.trading.trading_plan_offline_evaluation_service import (
@@ -114,6 +119,9 @@ SUPPORTED_EVALUATION_TARGET_SOURCES = {
     "formal_current",
     *POLICY_RAW_EVALUATION_TARGET_FIELDS,
 }
+SHARED_EXECUTION_CONDITION_IDENTITY_VERSION = "production_aligned_shared_execution_conditions_v1"
+LANE_PLAN_SET_IDENTITY_VERSION = "production_aligned_lane_plan_set_v1"
+FRA_COMPARISON_LANES = ("F", "R", "A")
 
 
 def _utc_now_iso() -> str:
@@ -644,6 +652,26 @@ def _replace_generated_plan_orders_with_policy_raw(
     }
 
 
+def adapt_generated_plan_orders_from_policy_raw(
+    *,
+    plan_path: Path,
+    trader_type: str,
+    as_of_date: str,
+    account_config: Mapping[str, object],
+    generation_config: TradingPlanGenerationConfig,
+    evaluation_target_source: str = "policy_raw_seat_local",
+) -> JsonDict:
+    """Expose the replay policy-RAW order adapter without duplicating its business rules."""
+    return _replace_generated_plan_orders_with_policy_raw(
+        plan_path=plan_path,
+        trader_type=trader_type,
+        as_of_date=as_of_date,
+        account_config=account_config,
+        generation_config=generation_config,
+        evaluation_target_source=evaluation_target_source,
+    )
+
+
 def _extract_research_max_orders_override(
     trading_policy_override: Mapping[str, object] | None,
 ) -> int | None:
@@ -669,15 +697,17 @@ def _build_replay_plan_generation_config(
     trading_policy_override: Mapping[str, object] | None = None,
     evaluation_seat_allocation_mode: str = "production",
     evaluation_target_source: str = "formal_current",
+    base_config: TradingPlanGenerationConfig | None = None,
 ) -> TradingPlanGenerationConfig:
     if generated_plan_root is None:
         # A replay-local offline-eval path must never fall back to the retired
         # repository-level runtime_data/trading_plan_offline_eval_last.json.
         raise ValueError("replay_plan_root_required_for_isolated_offline_eval")
-    try:
-        cfg = try_build_trading_plan_generation_config_from_ssot()
-    except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
-        cfg = TradingPlanGenerationConfig()
+    cfg = (
+        base_config
+        if isinstance(base_config, TradingPlanGenerationConfig)
+        else _load_replay_generation_base_config()
+    )
     offline_eval_seed_path = Path(generated_plan_root) / REPLAY_OFFLINE_EVAL_SEED_RELATIVE_PATH
     research_max_orders_override = _extract_research_max_orders_override(trading_policy_override)
     offline_eval_horizon = int(getattr(cfg, "offline_eval_horizon", 60) or 60)
@@ -710,6 +740,35 @@ def _build_replay_plan_generation_config(
     )
 
 
+def build_replay_plan_generation_config(
+    *,
+    offline_eval_horizon_override: int | None = None,
+    generated_plan_root: Path | None = None,
+    trader_rl_serving_registry_path: str | None = None,
+    trading_policy_override: Mapping[str, object] | None = None,
+    evaluation_seat_allocation_mode: str = "production",
+    evaluation_target_source: str = "formal_current",
+    base_config: TradingPlanGenerationConfig | None = None,
+) -> TradingPlanGenerationConfig:
+    """Expose the isolated replay config builder for research-only plan generation."""
+    return _build_replay_plan_generation_config(
+        offline_eval_horizon_override=offline_eval_horizon_override,
+        generated_plan_root=generated_plan_root,
+        trader_rl_serving_registry_path=trader_rl_serving_registry_path,
+        trading_policy_override=trading_policy_override,
+        evaluation_seat_allocation_mode=evaluation_seat_allocation_mode,
+        evaluation_target_source=evaluation_target_source,
+        base_config=base_config,
+    )
+
+
+def _load_replay_generation_base_config() -> TradingPlanGenerationConfig:
+    try:
+        return try_build_trading_plan_generation_config_from_ssot()
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
+        return TradingPlanGenerationConfig()
+
+
 def _seed_replay_offline_eval_report(
     *,
     plan_root: Path,
@@ -739,6 +798,137 @@ def _load_trading_days(*, start_date: str, end_date: str) -> list[str]:
             f"calendar_empty:{start_date}->{end_date}:{getattr(result, 'error_message', None) or 'unknown'}"
         )
     return days
+
+
+def _canonical_payload_digest(value: object) -> str:
+    encoded = json.dumps(
+        value,
+        ensure_ascii=True,
+        allow_nan=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _unavailable_shared_execution_condition_identity(
+    *,
+    trading_days: Sequence[str],
+    reason: str,
+) -> JsonDict:
+    body: JsonDict = {
+        "identity_version": SHARED_EXECUTION_CONDITION_IDENTITY_VERSION,
+        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+        "calendar_digest": _canonical_payload_digest([str(day) for day in trading_days]),
+        "expected_transition_count": max(0, len(trading_days) - 1),
+        "transition_market_identities": [],
+    }
+    return {
+        **body,
+        "status": "incomplete",
+        "reasons": [str(reason)],
+        "content_digest": _canonical_payload_digest(body),
+        "facts_only": True,
+    }
+
+
+def _freeze_shared_execution_conditions(
+    *,
+    snapshot_root: Path,
+    trading_days: Sequence[str],
+    base_config: TradingPlanGenerationConfig,
+) -> tuple[JsonDict, dict[str, JsonDict]]:
+    """Freeze execution facts before plan generation without binding lane decisions or accounts."""
+    normalised_days = [str(day).strip() for day in trading_days if str(day).strip()]
+    commission, slippage, cost_model_id = resolve_cost_model(base_config)
+    reasons: list[str] = []
+    universe_by_plan_date: dict[str, list[str]] = {}
+    transition_market_identities: JsonRows = []
+    frozen_snapshots_by_execution_date: dict[str, JsonDict] = {}
+
+    if len(normalised_days) < 2:
+        reasons.append("shared_execution_transition_axis_missing")
+    for plan_date in normalised_days[:-1]:
+        snapshot_path = snapshot_path_for(
+            snapshot_root=snapshot_root,
+            as_of=date.fromisoformat(plan_date),
+        )
+        selector_snapshot = _read_json_dict(snapshot_path)
+        tradable_raw = selector_snapshot.get("candidate_universe_tradable")
+        if not isinstance(tradable_raw, list):
+            reasons.append(f"shared_tradable_universe_missing:{plan_date}")
+            continue
+        symbols = sorted({str(symbol).strip() for symbol in tradable_raw if str(symbol).strip()})
+        if not symbols:
+            reasons.append(f"shared_tradable_universe_empty:{plan_date}")
+            continue
+        universe_by_plan_date[plan_date] = symbols
+
+    for plan_date, execution_date in zip(
+        normalised_days[:-1],
+        normalised_days[1:],
+        strict=True,
+    ):
+        transition_symbols = universe_by_plan_date.get(plan_date)
+        if not transition_symbols:
+            continue
+        try:
+            market_snapshot = build_named_seat_execution_market_snapshot(
+                symbols=transition_symbols,
+                plan_date=plan_date,
+                execution_date=execution_date,
+            )
+        except RECOVERABLE_PRODUCTION_ALIGNED_REPLAY_EXCEPTIONS as exc:
+            reasons.append(
+                f"shared_execution_market_freeze_failed:{plan_date}:{execution_date}:{type(exc).__name__}"
+            )
+            continue
+        frozen_snapshots_by_execution_date[execution_date] = dict(market_snapshot)
+        transition_market_identities.append(
+            {
+                "plan_date": plan_date,
+                "execution_date": execution_date,
+                "universe_count": int(len(transition_symbols)),
+                "universe_digest": _canonical_payload_digest(transition_symbols),
+                "daily_digest": _canonical_payload_digest(
+                    _dict_or_empty(market_snapshot.get("daily_by_symbol"))
+                ),
+                "limit_digest": _canonical_payload_digest(
+                    _dict_or_empty(market_snapshot.get("limits"))
+                ),
+                "suspend_digest": _canonical_payload_digest(
+                    _list_or_empty(market_snapshot.get("suspended_symbols"))
+                ),
+                "calendar_digest": _canonical_payload_digest(
+                    _dict_or_empty(market_snapshot.get("calendar"))
+                ),
+            }
+        )
+
+    expected_transition_count = max(0, len(normalised_days) - 1)
+    if len(transition_market_identities) != expected_transition_count:
+        reasons.append("shared_execution_transition_identity_incomplete")
+    unique_reasons = list(dict.fromkeys(reasons))
+    body: JsonDict = {
+        "identity_version": SHARED_EXECUTION_CONDITION_IDENTITY_VERSION,
+        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+        "commission": float(commission),
+        "slippage": float(slippage),
+        "cost_model_id": str(cost_model_id),
+        "calendar_digest": _canonical_payload_digest(normalised_days),
+        "expected_transition_count": int(expected_transition_count),
+        "transition_market_identities": transition_market_identities,
+    }
+    return (
+        {
+            **body,
+            "status": "ok" if not unique_reasons else "incomplete",
+            "reasons": unique_reasons,
+            "content_digest": _canonical_payload_digest(body),
+            "facts_only": True,
+        },
+        frozen_snapshots_by_execution_date,
+    )
 
 
 def _resolve_fair25d_replay_window(
@@ -1733,6 +1923,10 @@ def build_request_fingerprint(
             request_payload.get("seat_position_ordering_semantics")
             or SEAT_POSITION_ORDERING_SEMANTICS
         ),
+        "shared_execution_condition_identity": _dict_value_or_empty(
+            request_payload,
+            "shared_execution_condition_identity",
+        ),
         "evaluation_target_source": str(request_payload.get("evaluation_target_source") or ""),
     }
     incumbents_digest = None
@@ -1914,6 +2108,224 @@ def _build_frozen_replay_input_digests(
         "selector_snapshot": selector_snapshot,
         "account_seed": account_seed,
         "facts_only": True,
+    }
+
+
+def _plan_order_symbols(
+    *,
+    plan_root: Path,
+    plan_date: str,
+    trader_types: Sequence[str],
+) -> set[str]:
+    symbols: set[str] = set()
+    for trader_type in trader_types:
+        plan_path = plan_path_for(
+            plan_root=plan_root,
+            as_of=date.fromisoformat(plan_date),
+            trader_type=str(trader_type),
+        )
+        payload = _read_json_dict(plan_path)
+        trading_plan = _dict_or_empty(payload.get("trading_plan"))
+        for order_raw in _list_or_empty(trading_plan.get("orders")):
+            order = _dict_or_empty(order_raw)
+            symbol = str(order.get("symbol") or order.get("asset_id") or "").strip()
+            if symbol:
+                symbols.add(symbol)
+    return symbols
+
+
+def _build_lane_comparability_evidence(
+    *,
+    lane_id: str,
+    shared_execution_condition_identity: Mapping[str, object],
+    frozen_market_snapshots_by_execution_date: Mapping[str, Mapping[str, object]],
+    backfill_summary: Mapping[str, object],
+    plan_root: Path,
+    trading_days: Sequence[str],
+    trader_types: Sequence[str],
+) -> JsonDict:
+    expected_execution_days = [str(day) for day in trading_days[1:]]
+    rolling_account = _dict_or_empty(backfill_summary.get("rolling_research_account"))
+    alignment_reasons: list[str] = []
+    actual_rows: dict[str, JsonDict] = {}
+    for item in _list_or_empty(rolling_account.get("execution_days")):
+        row = _dict_or_empty(item)
+        execution_date = str(row.get("execution_date") or "").strip()
+        if not execution_date:
+            alignment_reasons.append("execution_identity_date_missing")
+            continue
+        if execution_date in actual_rows:
+            alignment_reasons.append(f"execution_identity_duplicate:{execution_date}")
+            continue
+        actual_rows[execution_date] = row
+    plan_set_rows: JsonRows = []
+    shared_status = str(shared_execution_condition_identity.get("status") or "")
+    if shared_status != "ok" or not str(
+        shared_execution_condition_identity.get("content_digest") or ""
+    ):
+        alignment_reasons.append("shared_execution_condition_identity_incomplete")
+
+    for index, execution_date in enumerate(expected_execution_days, start=1):
+        plan_date = str(trading_days[index - 1])
+        execution_row = actual_rows.get(execution_date)
+        if execution_row is None:
+            alignment_reasons.append(f"execution_identity_missing:{execution_date}")
+            continue
+        actual_identity = _dict_or_empty(execution_row.get("execution_input_identity"))
+        required_identity_fields = (
+            "digest",
+            "daily_digest",
+            "limit_digest",
+            "suspend_digest",
+            "calendar_digest",
+            "plan_set_digest",
+        )
+        missing_fields = [
+            field for field in required_identity_fields if not str(actual_identity.get(field) or "")
+        ]
+        if missing_fields:
+            alignment_reasons.extend(
+                f"execution_identity_field_missing:{execution_date}:{field}"
+                for field in missing_fields
+            )
+            continue
+        actual_identity_body = dict(actual_identity)
+        actual_digest = str(actual_identity_body.pop("digest", "") or "")
+        if _canonical_payload_digest(actual_identity_body) != actual_digest:
+            alignment_reasons.append(f"execution_identity_digest_mismatch:{execution_date}")
+        if str(actual_identity.get("plan_date") or "") != plan_date:
+            alignment_reasons.append(f"execution_identity_plan_date_mismatch:{execution_date}")
+        if str(actual_identity.get("execution_date") or "") != execution_date:
+            alignment_reasons.append(f"execution_identity_execution_date_mismatch:{execution_date}")
+        frozen_snapshot = frozen_market_snapshots_by_execution_date.get(execution_date)
+        if not isinstance(frozen_snapshot, Mapping):
+            alignment_reasons.append(f"frozen_execution_market_snapshot_missing:{execution_date}")
+            continue
+        daily_by_symbol = _dict_or_empty(frozen_snapshot.get("daily_by_symbol"))
+        order_symbols = _plan_order_symbols(
+            plan_root=plan_root,
+            plan_date=plan_date,
+            trader_types=trader_types,
+        )
+        missing_order_symbols = sorted(order_symbols - set(daily_by_symbol))
+        if missing_order_symbols:
+            alignment_reasons.append(
+                f"frozen_execution_symbol_coverage_missing:{execution_date}:"
+                + ",".join(missing_order_symbols)
+            )
+            continue
+        expected_components = {
+            "daily_digest": _canonical_payload_digest(
+                {symbol: daily_by_symbol[symbol] for symbol in sorted(order_symbols)}
+            ),
+            "limit_digest": _canonical_payload_digest(
+                _dict_or_empty(frozen_snapshot.get("limits"))
+            ),
+            "suspend_digest": _canonical_payload_digest(
+                _list_or_empty(frozen_snapshot.get("suspended_symbols"))
+            ),
+            "calendar_digest": _canonical_payload_digest(
+                _dict_or_empty(frozen_snapshot.get("calendar"))
+            ),
+        }
+        for field, expected_digest in expected_components.items():
+            if str(actual_identity.get(field) or "") != expected_digest:
+                alignment_reasons.append(f"shared_execution_condition_changed:{execution_date}:{field}")
+        if str(actual_identity.get("execution_semantics") or "") != str(
+            shared_execution_condition_identity.get("execution_semantics") or ""
+        ):
+            alignment_reasons.append(
+                f"shared_execution_condition_changed:{execution_date}:execution_semantics"
+            )
+        for field in ("commission", "slippage"):
+            actual_value = _float_or_none(actual_identity.get(field))
+            shared_value = _float_or_none(shared_execution_condition_identity.get(field))
+            if actual_value is None or shared_value is None or actual_value != shared_value:
+                alignment_reasons.append(
+                    f"shared_execution_condition_changed:{execution_date}:{field}"
+                )
+        plan_set_rows.append(
+            {
+                "plan_date": plan_date,
+                "execution_date": execution_date,
+                "plan_set_digest": str(actual_identity.get("plan_set_digest") or ""),
+            }
+        )
+
+    if len(plan_set_rows) != len(expected_execution_days):
+        alignment_reasons.append("lane_plan_set_identity_incomplete")
+    unique_reasons = list(dict.fromkeys(alignment_reasons))
+    lane_plan_set_body: JsonDict = {
+        "identity_version": LANE_PLAN_SET_IDENTITY_VERSION,
+        "lane_id": str(lane_id),
+        "expected_execution_day_count": int(len(expected_execution_days)),
+        "plan_sets_by_execution_day": plan_set_rows,
+    }
+    lane_plan_set_identity: JsonDict = {
+        **lane_plan_set_body,
+        "status": "ok" if len(plan_set_rows) == len(expected_execution_days) else "incomplete",
+        "content_digest": _canonical_payload_digest(lane_plan_set_body),
+    }
+    return {
+        "lane_id": str(lane_id),
+        "shared_execution_condition_identity": dict(shared_execution_condition_identity),
+        "actual_execution_alignment": {
+            "status": "ok" if not unique_reasons else "incomplete",
+            "reasons": unique_reasons,
+            "checked_execution_day_count": int(len(plan_set_rows)),
+        },
+        "lane_plan_set_identity": lane_plan_set_identity,
+        "facts_only": True,
+    }
+
+
+def build_fra_comparability_qualification(
+    lane_evidence_by_id: Mapping[str, Mapping[str, object]],
+) -> JsonDict:
+    """Qualify F/R/A comparability without requiring lane plans or accounts to match."""
+    reasons: list[str] = []
+    shared_digests: set[str] = set()
+    for lane_id in FRA_COMPARISON_LANES:
+        evidence = lane_evidence_by_id.get(lane_id)
+        if not isinstance(evidence, Mapping):
+            reasons.append(f"lane_evidence_missing:{lane_id}")
+            continue
+        if str(evidence.get("lane_id") or "") != lane_id:
+            reasons.append(f"lane_identity_mismatch:{lane_id}")
+        shared_identity = _dict_or_empty(evidence.get("shared_execution_condition_identity"))
+        shared_digest = str(shared_identity.get("content_digest") or "")
+        if str(shared_identity.get("status") or "") != "ok" or not shared_digest:
+            reasons.append(f"shared_execution_condition_identity_incomplete:{lane_id}")
+        else:
+            shared_identity_body = {
+                key: value
+                for key, value in shared_identity.items()
+                if key not in {"status", "reasons", "content_digest", "facts_only"}
+            }
+            if _canonical_payload_digest(shared_identity_body) != shared_digest:
+                reasons.append(f"shared_execution_condition_identity_digest_invalid:{lane_id}")
+            shared_digests.add(shared_digest)
+        actual_alignment = _dict_or_empty(evidence.get("actual_execution_alignment"))
+        if str(actual_alignment.get("status") or "") != "ok":
+            reasons.append(f"actual_execution_alignment_incomplete:{lane_id}")
+        plan_set_identity = _dict_or_empty(evidence.get("lane_plan_set_identity"))
+        plan_set_digest = str(plan_set_identity.get("content_digest") or "")
+        if str(plan_set_identity.get("status") or "") != "ok" or not plan_set_digest:
+            reasons.append(f"lane_plan_set_identity_incomplete:{lane_id}")
+        else:
+            plan_set_identity_body = {
+                key: value
+                for key, value in plan_set_identity.items()
+                if key not in {"status", "content_digest", "facts_only"}
+            }
+            if _canonical_payload_digest(plan_set_identity_body) != plan_set_digest:
+                reasons.append(f"lane_plan_set_identity_digest_invalid:{lane_id}")
+    if len(shared_digests) > 1:
+        reasons.append("shared_execution_condition_digest_mismatch")
+    unique_reasons = list(dict.fromkeys(reasons))
+    return {
+        "status": "comparable" if not unique_reasons else "not_comparable",
+        "reasons": unique_reasons,
     }
 
 
@@ -2291,7 +2703,11 @@ def _rebuild_all_plans_with_current_incumbents(
     evaluation_seat_allocation_mode: str = "production",
     evaluation_target_source: str = "formal_current",
     resume_execution_days: Sequence[Mapping[str, object]] | None = None,
+    replay_generation_base_config: TradingPlanGenerationConfig | None = None,
 ) -> JsonDict:
+    research_lane_id = (
+        "R" if _is_policy_raw_evaluation_target_source(evaluation_target_source) else "F"
+    )
     files_written = 0
     days_with_missing_snapshot = 0
     days_with_missing_account_snapshot = 0
@@ -2315,6 +2731,7 @@ def _rebuild_all_plans_with_current_incumbents(
         trading_policy_override=trading_policy_override,
         evaluation_seat_allocation_mode=evaluation_seat_allocation_mode,
         evaluation_target_source=evaluation_target_source,
+        base_config=replay_generation_base_config,
     )
     offline_eval_seed = _seed_replay_offline_eval_report(
         plan_root=plan_root,
@@ -2331,6 +2748,7 @@ def _rebuild_all_plans_with_current_incumbents(
             seed_account_root=rolling_research_seed_account_root,
             output_root=rolling_account_root,
             first_day=str(trading_days[0]),
+            lane_id=research_lane_id,
         )
 
     for index, trading_day in enumerate(trading_days, start=1):
@@ -2349,6 +2767,7 @@ def _rebuild_all_plans_with_current_incumbents(
                     build_account_config_from_rolling_snapshot(
                         account_root=rolling_account_root,
                         as_of_date=day.isoformat(),
+                        lane_id=research_lane_id,
                     )
                 except ValueError:
                     prior_day = str(trading_days[index - 2])
@@ -2358,6 +2777,7 @@ def _rebuild_all_plans_with_current_incumbents(
                         prior_snapshot_date=prior_day,
                         execution_date=day.isoformat(),
                         trader_types=trader_types,
+                        lane_id=research_lane_id,
                     )
                     rolling_execution_days_by_date[day.isoformat()] = dict(execution_summary)
             skipped_complete_days += 1
@@ -2398,6 +2818,7 @@ def _rebuild_all_plans_with_current_incumbents(
                     account_config = build_account_config_from_rolling_snapshot(
                         account_root=rolling_account_root,
                         as_of_date=day.isoformat(),
+                        lane_id=research_lane_id,
                     )
                 else:
                     prior_day = str(trading_days[index - 2])
@@ -2408,6 +2829,7 @@ def _rebuild_all_plans_with_current_incumbents(
                             prior_snapshot_date=prior_day,
                             execution_date=day.isoformat(),
                             trader_types=trader_types,
+                            lane_id=research_lane_id,
                         )
                     )
                     rolling_execution_days_by_date[day.isoformat()] = dict(execution_summary)
@@ -2915,6 +3337,28 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
     )
     request_payload["account_seed_content_digest"] = str(account_seed_digest.get("content_digest") or "")
     results_payload["frozen_replay_input_digests"] = dict(frozen_input_digests)
+    replay_generation_base_config: TradingPlanGenerationConfig | None = None
+    frozen_execution_market_snapshots: dict[str, JsonDict] = {}
+    shared_execution_condition_identity = _unavailable_shared_execution_condition_identity(
+        trading_days=trading_days,
+        reason="shared_execution_condition_identity_not_required_for_replay_mode",
+    )
+    if replay_mode == "rebuild_all_with_current_incumbents" and alignment_mode == "formal-current":
+        replay_generation_base_config = _load_replay_generation_base_config()
+        (
+            shared_execution_condition_identity,
+            frozen_execution_market_snapshots,
+        ) = _freeze_shared_execution_conditions(
+            snapshot_root=snapshot_root,
+            trading_days=trading_days,
+            base_config=replay_generation_base_config,
+        )
+    request_payload["shared_execution_condition_identity"] = dict(
+        shared_execution_condition_identity
+    )
+    results_payload["shared_execution_condition_identity"] = dict(
+        shared_execution_condition_identity
+    )
     if _is_policy_raw_evaluation_target_source(evaluation_target_source):
         account_seed_contract = _validate_policy_raw_equal_seat_account_seed(
             account_snapshot_root=Path(str(request.account_snapshot_root))
@@ -3137,6 +3581,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                     evaluation_seat_allocation_mode=evaluation_seat_allocation_mode,
                     evaluation_target_source=evaluation_target_source,
                     resume_execution_days=resume_execution_days,
+                    replay_generation_base_config=replay_generation_base_config,
                 )
         else:
             backfill_summary = _summarize_backfill_result(
@@ -3145,6 +3590,20 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                 dry_run=bool(request.dry_run),
             )
         results_payload["backfill"] = backfill_summary
+        if replay_mode == "rebuild_all_with_current_incumbents" and alignment_mode == "formal-current":
+            results_payload["lane_comparability_evidence"] = _build_lane_comparability_evidence(
+                lane_id=(
+                    "R"
+                    if _is_policy_raw_evaluation_target_source(evaluation_target_source)
+                    else "F"
+                ),
+                shared_execution_condition_identity=shared_execution_condition_identity,
+                frozen_market_snapshots_by_execution_date=frozen_execution_market_snapshots,
+                backfill_summary=backfill_summary,
+                plan_root=effective_plan_root,
+                trading_days=trading_days,
+                trader_types=trader_types,
+            )
         if (
             replay_mode == "rebuild_all_with_current_incumbents"
             and _int_or_zero(backfill_summary.get("errors")) > 0
@@ -3638,6 +4097,8 @@ __all__ = [
     "OUT_LAST",
     "ProductionAlignedReplayRequest",
     "RUNTIME_STATUS_PATH",
+    "adapt_generated_plan_orders_from_policy_raw",
+    "build_replay_plan_generation_config",
     "generate_production_aligned_replay_report",
     "run_production_aligned_replay",
 ]

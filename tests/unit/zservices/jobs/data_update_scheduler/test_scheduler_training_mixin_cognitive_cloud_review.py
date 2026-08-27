@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/jobs/data_update_scheduler/test_scheduler_training_mixin_cognitive_cloud_review.py
 文件名：test_scheduler_training_mixin_cognitive_cloud_review.py
-文件职责：验证认知层 scheduler 在生成 review_case_pack 后会继续尝试自动云端归因，但失败也不阻断主链。
+文件职责：验证认知层 scheduler 只生成本地案卷、记忆和质量产物，不再触发旧云端归因。
 """
 
 from __future__ import annotations
@@ -24,7 +24,9 @@ class _DummyScheduler(DataUpdateSchedulerTrainingMixin):
     pass
 
 
-def test_execute_review_case_pack_calls_cloud_review_auto(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_execute_review_case_pack_keeps_local_outputs_without_cloud_review(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     task = DataUpdateTask(
         task_id="demo",
         task_type=DataUpdateTaskType.REVIEW_CASE_PACK,
@@ -45,18 +47,12 @@ def test_execute_review_case_pack_calls_cloud_review_auto(monkeypatch: pytest.Mo
         "zservices.preflight.strategy_quality_service.generate_strategy_quality_report",
         lambda **kwargs: {"status": "ok", "summary": {"primary_focus_code": "x"}},
     )
-    monkeypatch.setattr(
-        "zservices.review.cloud_review_auto_service.run_cloud_review_auto",
-        lambda **kwargs: {"status": "ok", "active_profile": "pengui_openai_response", "model": "gpt-5.5"},
-    )
-
     ok = _DummyScheduler()._execute_review_case_pack(task, "trace-1")
 
     assert ok is True
     review_case_pack = task.metadata["review_case_pack"]
-    cloud_review = task.metadata["cloud_review"]
     assert _is_json_dict(review_case_pack)
-    assert _is_json_dict(cloud_review)
     assert review_case_pack["generated"] is True
-    assert cloud_review["status"] == "ok"
-    assert cloud_review["model"] == "gpt-5.5"
+    assert task.metadata["review_memory"]["generated"] is True
+    assert task.metadata["strategy_quality"]["generated"] is True
+    assert "cloud_review" not in task.metadata

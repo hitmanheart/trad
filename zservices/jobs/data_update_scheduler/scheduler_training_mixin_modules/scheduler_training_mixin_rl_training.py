@@ -21,15 +21,6 @@ from ..state_store import DataUpdateTask
 logger = get_logger(__name__)
 
 _PERIODIC_SCRATCH_CHALLENGER_LANE = "periodic_scratch_challenger"
-RL_TRAINING_CLOUD_REVIEW_EXCEPTIONS = (
-    ImportError,
-    OSError,
-    TypeError,
-    ValueError,
-    KeyError,
-    AttributeError,
-    RuntimeError,
-)
 RL_TRAINING_JSON_READ_EXCEPTIONS = (OSError, json.JSONDecodeError, TypeError, ValueError)
 RL_TRAINING_TASK_EXCEPTIONS = (
     ImportError,
@@ -106,49 +97,6 @@ def _optional_int(value: object) -> int | None:
 def _read_json_dict(path: Path) -> JsonDict:
     payload = json.loads(path.read_text(encoding="utf-8"))
     return _as_dict(payload)
-
-
-def _maybe_run_training_post_eval_cloud_review(
-    *,
-    task: DataUpdateTask,
-    requested_as_of_date: str,
-    batch_id: str,
-    result_path: str,
-    completed_traders: list[str],
-) -> None:
-    try:
-        from zservices.review.cloud_review_auto_service import run_cloud_review_auto_if_source_fresh
-
-        source_signature = "|".join(
-            [
-                str(requested_as_of_date or ""),
-                str(batch_id or ""),
-                ",".join(completed_traders),
-            ]
-        )
-        training_post_eval = run_cloud_review_auto_if_source_fresh(
-            as_of_date=requested_as_of_date or None,
-            review_scene="training_post_eval",
-            producer_task_type="training_post_eval",
-            source_signature=source_signature,
-            source_meta={
-                "batch_id": str(batch_id or ""),
-                "result_path": str(result_path or ""),
-                "completed_traders": list(completed_traders),
-                "trigger_source": str(
-                    task.metadata.get("training_schedule_trigger_source") or "training_schedule_runner"
-                ),
-            },
-        )
-        task.metadata["cloud_review_training_post_eval"] = {
-            "generated": bool(training_post_eval),
-            **(training_post_eval if isinstance(training_post_eval, dict) else {}),
-        }
-    except RL_TRAINING_CLOUD_REVIEW_EXCEPTIONS as exc:
-        task.metadata["cloud_review_training_post_eval"] = {
-            "generated": False,
-            "error": str(exc),
-        }
 
 
 def _execute_rl_training_task_unlocked(
@@ -535,13 +483,6 @@ def _execute_training_schedule_runner_task(
             "completed_trader_count": int(len(completed_traders)),
             "sector_env_calibration_preflight": dict(sector_snapshot),
         }
-        _maybe_run_training_post_eval_cloud_review(
-            task=task,
-            requested_as_of_date=requested_as_of_date,
-            batch_id=str(batch_payload.get("batch_id") or stdout_json.get("batch_id") or ""),
-            result_path=result_path,
-            completed_traders=completed_traders,
-        )
         logger.info("[%s] 训练计划执行器已完成统一批次 [completed=%s]", trace_id, len(completed_traders))
         return True
     except TRAINING_SCHEDULE_RUNNER_EXCEPTIONS as e:  # pragma: no cover - 防御性兜底

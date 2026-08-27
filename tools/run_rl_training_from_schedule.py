@@ -335,16 +335,6 @@ _ROLE_OBSERVATION_FIT_RULES: dict[str, dict[str, Any]] = {
 class _RunOneBatchFn(Protocol):
     def __call__(self, *, mode: str, bid: str) -> dict[str, Any]: ...
 
-_CLOUD_REVIEW_ACCEPTED_STATUSES = {
-    "ok",
-    "invalid_cloud_review_response",
-    "provider_request_failed",
-    "provider_response_parse_failed",
-    "missing_required_inputs",
-    "duplicate_source_skipped",
-}
-
-
 def _build_trader_lock_paths(traders: list[str]) -> dict[str, str]:
     out: dict[str, str] = {}
     for tt in _normalized_trader_list(traders):
@@ -989,11 +979,6 @@ _refresh_training_plan_inputs_for_window_end = (
 _role_contract_fields_for_trader = _rl_training_schedule_audit_helpers._role_contract_fields_for_trader
 _sample_symbols_for_prewarm = _rl_training_schedule_audit_helpers._sample_symbols_for_prewarm
 _training_plan_path_for = _rl_training_schedule_audit_helpers._training_plan_path_for
-_trigger_training_post_eval_cloud_review_for_batch = (
-    _rl_training_schedule_audit_helpers._trigger_training_post_eval_cloud_review_for_batch
-)
-
-
 def _diff_num(a: float | None, b: float | None) -> float | None:
     if a is None or b is None:
         return None
@@ -2725,8 +2710,6 @@ def main() -> int:
 
                 _finalize_successful_training_batch(
                     results=results,
-                    as_of_date=str(as_of_date),
-                    inner_child_run=bool(args.inner_child_run),
                     write_results=_write_results,
                 )
 

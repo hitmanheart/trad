@@ -543,10 +543,10 @@
     - `runtime_data/review/review_case_pack_last.json`
     - `runtime_data/review/review_memory_last.json`
     - `runtime_data/review/strategy_quality_last.json`
-    - `runtime_data/review/cloud_review_last.json`
   - 当前定位：
     - 这层是"复盘与长期记忆"，不是"重新做一套评估器"
     - 正式上游固定只允许来自统一案卷与现有 SSOT
+    - 旧 `runtime_data/review/cloud_review_last.json` 及 history 仅作历史追溯，不是当前入口或默认读序
 
 - 三层之间的关系（固定，不要脑裂）
   - 正式主链：

@@ -3,7 +3,7 @@
 文件名：rl_training_data_service.py
 文件职责：
 - 为 `RL训练总览` 页面提供只读事实聚合；
-- 统一读取 incumbent / training_history / training_batch / offline_eval / promotion_evidence / rl_attribution / training_post_eval cloud review；
+- 统一读取 incumbent / training_history / training_batch / offline_eval / promotion_evidence / rl_attribution；
 - 不重算第二套训练或赚钱指标，只做人话整理。
 """
 
@@ -462,50 +462,6 @@ def _build_active_training_rows(active_tasks: JsonRows) -> JsonRows:
     return rows
 
 
-def _extract_training_post_eval_summary(payload: JsonDict | None) -> JsonDict:
-    if not isinstance(payload, dict):
-        return {
-            "status": "missing",
-            "scene_label": "训练后复盘",
-            "primary_cause": "",
-            "recommendations": [],
-            "generated_at": "-",
-            "as_of_date": "-",
-            "window_end": "-",
-            "path": "runtime_data/review/cloud_review_scene_last/training_post_eval.json",
-            "training_source_boundary": "",
-            "training_report_path": "",
-            "training_trader_types": [],
-            "completed_traders": [],
-            "latest_research_training_hint": {},
-        }
-    primary = _as_dict(payload.get("primary_cause"))
-    scene_context = _as_dict(payload.get("scene_context"))
-    target = _as_dict(scene_context.get("training_review_target"))
-    research_hint = _as_dict(scene_context.get("latest_research_training_hint"))
-    return {
-        "status": str(payload.get("status") or "ok"),
-        "scene_label": str(payload.get("scene_label") or "训练后复盘"),
-        "primary_cause": str(primary.get("summary") or primary.get("code") or ""),
-        "recommendations": [str(item) for item in _as_list(payload.get("recommendations")) if str(item).strip()][:3],
-        "generated_at": _normalize_iso_text(payload.get("generated_at")),
-        "as_of_date": _normalize_iso_text(payload.get("as_of_date")),
-        "window_end": _normalize_iso_text(payload.get("window_end")),
-        "path": str(payload.get("_snapshot_path") or "runtime_data/review/cloud_review_scene_last/training_post_eval.json"),
-        "training_source_boundary": str(target.get("source_boundary") or ""),
-        "training_source_summary": str(target.get("summary_line") or ""),
-        "training_report_path": str(target.get("source_path") or scene_context.get("training_report_path") or ""),
-        "training_tool": str(scene_context.get("training_tool") or ""),
-        "training_trader_types": [
-            str(item) for item in _as_list(scene_context.get("trader_types")) if str(item).strip()
-        ],
-        "completed_traders": [
-            str(item) for item in _as_list(scene_context.get("completed_traders")) if str(item).strip()
-        ],
-        "latest_research_training_hint": dict(research_hint),
-    }
-
-
 def _build_workspace_status(
     *,
     runtime_root_path: Path,
@@ -527,7 +483,6 @@ def _build_workspace_status(
 
 def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_data") -> JsonDict:
     runtime_root_path = Path(runtime_root)
-    review_root = runtime_root_path / "review"
     incumbent_registry = _read_json_dict(runtime_root_path / "trader_rl_incumbent_registry.json")
     latest_training_entries = _load_latest_trader_rl_training_entries(runtime_root_path)
     latest_batch = _load_latest_rl_training_batch(runtime_root_path) or {}
@@ -554,10 +509,6 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
         offline_eval_payload = None
     promotion_payload = _read_json_dict(runtime_root_path / "promotion_evidence_last.json")
     rl_attribution_payload = _read_json_dict(runtime_root_path / "rl_attribution_last.json")
-    training_post_eval_payload = _read_json_dict(review_root / "cloud_review_scene_last" / "training_post_eval.json")
-    if isinstance(training_post_eval_payload, dict):
-        training_post_eval_payload["_snapshot_path"] = str((review_root / "cloud_review_scene_last" / "training_post_eval.json").as_posix())
-
     batch_results = _as_dict(latest_batch_payload.get("results_by_trader_type"))
     completed_traders = sorted(
         str(trader)
@@ -642,7 +593,6 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
             "root_cause_rows": _build_rl_root_cause_rows(rl_attribution_payload),
             "trader_hint_rows": _build_rl_trader_hint_rows(rl_attribution_payload),
         },
-        "training_post_eval_cloud_review": _extract_training_post_eval_summary(training_post_eval_payload),
     }
 
 

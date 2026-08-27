@@ -1,6 +1,6 @@
 # 文件路径：tools/rl_training_schedule_audit_helpers.py
 # 文件名：rl_training_schedule_audit_helpers.py
-# 文件职责：承接 run_rl_training_from_schedule 中训练审计、风格差异、reward candidate、quickcheck 与 cloud review 的只读 helper，缩小正式训练外壳体积。
+# 文件职责：承接 run_rl_training_from_schedule 中训练审计、风格差异、reward candidate 与 quickcheck 的只读 helper，缩小正式训练外壳体积。
 
 from __future__ import annotations
 
@@ -79,7 +79,6 @@ __all__ = [
     '_load_plan_inputs_for_refresh',
     '_normalize_refresh_trader_order',
     '_build_backfill_refresh_diag',
-    '_trigger_training_post_eval_cloud_review_for_batch',
     '_cosine_sim_3',
     '_jaccard',
     '_topn_jaccard',
@@ -128,7 +127,6 @@ def get_formal_rl_observation_schema_version(trader_type: str | None) -> str:
     return str(RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
 
 
-_CLOUD_REVIEW_ACCEPTED_STATUSES: set[str] = set()
 _OPTIMIZATION_LANES: set[str] = set()
 _ROLE_CONTRACT_FIELDS: dict[str, dict[str, Any]] = {}
 _ROLE_CONTRACT_SOURCE_DOC = ""
@@ -225,7 +223,6 @@ def configure_main_module(main_module: object) -> None:
         'RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS',
         'RL_OBSERVATION_SCHEMA_VERSION_FORMAL',
         'get_formal_rl_observation_schema_version',
-        '_CLOUD_REVIEW_ACCEPTED_STATUSES',
         '_OPTIMIZATION_LANES',
         '_ROLE_CONTRACT_FIELDS',
         '_ROLE_CONTRACT_SOURCE_DOC',
@@ -1967,47 +1964,6 @@ def _build_stock_selection_quality_quickcheck(
         "insufficient_traders": insufficient_traders,
         "by_trader": by_trader,
         "summary_line": summary_line,
-    }
-
-
-def _trigger_training_post_eval_cloud_review_for_batch(
-    *,
-    as_of_date: str,
-    batch_results: dict[str, Any],
-    trigger_source: str,
-) -> dict[str, Any]:
-    from zservices.review.cloud_review_auto_service import run_cloud_review_auto_if_source_fresh
-
-    results_by_trader = _as_dict(batch_results.get("results_by_trader_type"))
-    completed_traders = sorted(
-        str(tt)
-        for tt, node in results_by_trader.items()
-        if isinstance(node, dict) and str(node.get("status") or "") == "done"
-    )
-    source_signature = "|".join(
-        [
-            str(as_of_date or ""),
-            str(batch_results.get("batch_id") or ""),
-            ",".join(completed_traders),
-        ]
-    )
-    review = run_cloud_review_auto_if_source_fresh(
-        as_of_date=str(as_of_date or "").strip() or None,
-        review_scene="training_post_eval",
-        producer_task_type="training_post_eval",
-        source_signature=source_signature,
-        source_meta={
-            "batch_id": str(batch_results.get("batch_id") or ""),
-            "result_path": str(batch_results.get("result_path") or ""),
-            "completed_traders": list(completed_traders),
-            "trigger_source": str(trigger_source),
-        },
-    )
-    return {
-        "generated": str(review.get("status") or "") in _CLOUD_REVIEW_ACCEPTED_STATUSES,
-        "status": str(review.get("status") or ""),
-        "review_scene": str(review.get("review_scene") or ""),
-        "completed_traders": list(completed_traders),
     }
 
 
