@@ -6,6 +6,7 @@
 
 import logging
 import os
+import re
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -23,6 +24,31 @@ JsonRows = list[Mapping[str, object]]
 
 if TYPE_CHECKING:
     from zinfra.persistence.unified_data_manager import UnifiedDataManager
+
+
+def resolve_global_versioned_file(
+    dir_path: Path,
+    *,
+    prefix: str,
+    date_upper: str | None = None,
+) -> Path | None:
+    """Resolve the canonical prefix_YYYYMMDD.csv file used by THS loaders."""
+    if not dir_path.exists():
+        return None
+    pattern = re.compile(rf"^{re.escape(prefix)}_(\d{{8}})\.csv$")
+    best: tuple[str, Path] | None = None
+    for path in dir_path.iterdir():
+        if not path.is_file():
+            continue
+        match = pattern.match(path.name)
+        if match is None:
+            continue
+        trade_date = match.group(1)
+        if date_upper and trade_date > date_upper:
+            continue
+        if best is None or trade_date > best[0]:
+            best = (trade_date, path)
+    return best[1] if best else None
 
 
 def _normalize_date_arg(value: str | datetime | None) -> str | None:
@@ -558,27 +584,11 @@ class UnifiedDataManagerLoadFundIndexMixin:
     @staticmethod
     def _pick_global_versioned_file(dir_path: Path, *, prefix: str, date_upper: str | None = None) -> Path | None:
         """Pick latest prefix_YYYYMMDD.csv within optional date_upper (inclusive)."""
-        import re
-
-        if not dir_path.exists():
-            return None
-        # Note: in regex, `\.csv` matches the literal dot before csv.
-        # Using `\\.csv` would match a literal backslash then any char, and would never
-        # match real file names like `ths_index_20260228.csv`.
-        pat = re.compile(rf"^{re.escape(prefix)}_(\d{{8}})\.csv$")
-        best: tuple[str, Path] | None = None
-        for p in dir_path.iterdir():
-            if not p.is_file():
-                continue
-            m = pat.match(p.name)
-            if not m:
-                continue
-            d = m.group(1)
-            if date_upper and d > date_upper:
-                continue
-            if best is None or d > best[0]:
-                best = (d, p)
-        return best[1] if best else None
+        return resolve_global_versioned_file(
+            dir_path,
+            prefix=prefix,
+            date_upper=date_upper,
+        )
 
     def load_sector_index(self) -> pd.DataFrame:
         """Load latest THS sector index snapshot (ths_index, global_versioned)."""

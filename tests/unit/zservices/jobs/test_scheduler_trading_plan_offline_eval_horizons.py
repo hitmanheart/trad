@@ -649,11 +649,11 @@ def test_fair25d_baseline_refresh_stops_before_account_or_replay_when_selector_s
     assert refresh["generated"] is False
 
 
-def test_current_selector_snapshot_rebuild_requires_freshly_written_coverage(
+def test_current_selector_snapshot_rebuild_accepts_verified_same_request_resume(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A stale file skip is not evidence for the frozen current-selector input."""
+    """The replay service validates same-request skipped days before reporting them."""
     monkeypatch.chdir(tmp_path)
     captured: dict[str, object] = {}
 
@@ -673,6 +673,20 @@ def test_current_selector_snapshot_rebuild_requires_freshly_written_coverage(
         "zservices.trading.stock_selection_snapshot_replay_service._replay_stock_selection_history_for_days",
         _fake_replay,
     )
+    monkeypatch.setattr(
+        "zservices.trading.stock_selection_snapshot_replay_service.validate_stock_selection_snapshot_time_alignment",
+        lambda **_kwargs: {"status": "ok"},
+    )
+    monkeypatch.setattr(
+        "zservices.trading.stock_selection_snapshot_replay_service.build_formal_current_replay_request_identity",
+        lambda **_kwargs: {
+            "alignment_mode": "formal-current",
+            "trad_data_input_receipt": {
+                "status": "ready",
+                "content_digest": "fixture-data",
+            },
+        },
+    )
 
     out = _rebuild_current_selector_snapshots_for_fair25d(
         selected_days=["2026-07-10", "2026-07-13", "2026-07-14"],
@@ -681,9 +695,9 @@ def test_current_selector_snapshot_rebuild_requires_freshly_written_coverage(
         current_selector_activation=_selector_activation(),
     )
 
-    assert captured["overwrite"] is True
-    assert out["status"] == "error"
-    assert out["covered_days"] == 2
+    assert captured["overwrite"] is False
+    assert out["status"] == "ok"
+    assert out["covered_days"] == 3
     assert out["written"] == {"sl": 2}
     assert out["skipped"] == {"sl": 1}
 

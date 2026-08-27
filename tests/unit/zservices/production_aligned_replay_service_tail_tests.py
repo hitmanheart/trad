@@ -188,6 +188,63 @@ def test_production_aligned_replay_request_fingerprint_includes_frozen_input_con
     assert baseline != changed_account
 
 
+def test_production_aligned_replay_request_fingerprint_includes_artifact_content() -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    request = {
+        "start_date": "2026-01-05",
+        "end_date": "2026-01-05",
+        "trader_types": ["stable"],
+        "horizons": [25],
+        "replay_mode": "rebuild_all_with_current_incumbents",
+        "window_sampling": "latest_only",
+    }
+    incumbents = {
+        "stock_selector": {
+            "version_id": "selector-v1",
+            "manifest_path": "selector.json",
+            "manifest_content_identity": {"content_digest": "selector-manifest-a"},
+            "model_content_identities_by_trader": {
+                "stable": {"content_digest": "selector-model-a"}
+            },
+        },
+        "rl_incumbents": {
+            "by_trader": {
+                "stable": {
+                    "artifact_id": "rl-stable-v1",
+                    "manifest_path": "rl.json",
+                    "manifest_content_identity": {"content_digest": "rl-manifest-a"},
+                    "model_content_identity": {"content_digest": "rl-model-a"},
+                    "metadata_content_identity": {"content_digest": "rl-metadata-a"},
+                    "signature_digest": "rl-signature-a",
+                }
+            }
+        },
+    }
+
+    baseline = svc.build_request_fingerprint(
+        request_payload=request,
+        current_incumbents_snapshot=incumbents,
+    )
+    changed_selector = json.loads(json.dumps(incumbents))
+    changed_selector["stock_selector"]["model_content_identities_by_trader"][
+        "stable"
+    ]["content_digest"] = "selector-model-b"
+    changed_rl = json.loads(json.dumps(incumbents))
+    changed_rl["rl_incumbents"]["by_trader"]["stable"][
+        "model_content_identity"
+    ]["content_digest"] = "rl-model-b"
+
+    assert baseline != svc.build_request_fingerprint(
+        request_payload=request,
+        current_incumbents_snapshot=changed_selector,
+    )
+    assert baseline != svc.build_request_fingerprint(
+        request_payload=request,
+        current_incumbents_snapshot=changed_rl,
+    )
+
+
 def test_production_aligned_replay_request_fingerprint_includes_account_and_seat_ordering() -> None:
     import zservices.trading.production_aligned_replay_service as svc
 

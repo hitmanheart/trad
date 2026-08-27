@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -25,6 +26,7 @@ from typing import TYPE_CHECKING, Protocol, SupportsFloat, SupportsIndex, cast
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK
 from share.utils.runtime_parse_utils import _TRADER_CANONICAL
 from zinfra.logging import get_logger
+from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zservices.trading.selector_score_return_blend_service import (
     SCORE_RETURN_BLEND_VERSION,
     apply_score_return_blend_to_by_trader,
@@ -111,8 +113,11 @@ def _count_existing_paths(root: Path, pattern: str) -> int:
 
 
 def _safe_write_json(path: Path, payload: JsonDict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    AtomicFileWriter.write_text(
+        path,
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
 
 
 def _json_dumps_stable(payload: JsonDict) -> str:
@@ -124,16 +129,757 @@ def _fingerprint_payload(payload: JsonDict) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def _file_content_identity(path: Path, *, root: Path | None = None) -> JsonDict:
+    if not path.is_file():
+        raise ValueError(f"replay_identity_file_missing:{path.as_posix()}")
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        while chunk := source.read(1024 * 1024):
+            digest.update(chunk)
+    relative_path = (
+        path.resolve().relative_to(root.resolve()).as_posix()
+        if root is not None
+        else path.as_posix()
+    )
+    return {
+        "relative_path": relative_path,
+        "size_bytes": int(path.stat().st_size),
+        "sha256": digest.hexdigest(),
+    }
+
+
+def _runtime_file_set_identity(
+    *,
+    root: Path,
+    paths: list[Path],
+    source_kind: str,
+) -> JsonDict:
+    unique_paths = sorted({path.resolve() for path in paths if path.is_file()})
+    files = [
+        _file_content_identity(path, root=root)
+        for path in unique_paths
+    ]
+    stable: JsonDict = {
+        "schema_version": "replay_runtime_file_set_identity_v1",
+        "source_kind": str(source_kind),
+        "files": files,
+    }
+    return {
+        **stable,
+        "status": "ready" if files else "not_available",
+        "file_count": int(len(files)),
+        "content_digest": _fingerprint_payload(stable),
+        "facts_only": True,
+    }
+
+
+def _request_content_file_issues(identity: Mapping[str, object]) -> list[str]:
+    """Re-hash explicit model/manifest identities while excluding separately checked roots."""
+    issues: list[str] = []
+
+    def _visit(value: object, *, location: str) -> None:
+        if isinstance(value, Mapping):
+            expected_sha = str(value.get("sha256") or "").strip()
+            path_text = str(
+                value.get("path") or value.get("relative_path") or ""
+            ).strip()
+            if expected_sha and path_text:
+                path = Path(path_text)
+                if not path.is_file():
+                    issues.append(f"{location}:missing")
+                    return
+                try:
+                    actual = str(_file_content_identity(path).get("sha256") or "")
+                except (OSError, ValueError):
+                    issues.append(f"{location}:unreadable")
+                    return
+                if actual != expected_sha:
+                    issues.append(f"{location}:content_changed")
+                return
+            for key, child in value.items():
+                if str(key) in {"trad_data_input_receipt", "runtime_inputs"}:
+                    continue
+                _visit(child, location=f"{location}.{key}")
+            return
+        if isinstance(value, list):
+            for index, child in enumerate(value):
+                _visit(child, location=f"{location}[{index}]")
+
+    _visit(identity, location="request_identity")
+    return issues
+
+
+def build_stock_selection_replay_input_receipt(
+    *,
+    unified_root: Path,
+    trading_days: list[str],
+) -> JsonDict:
+    """Bind the frozen snapshot generation and selector replay readiness inputs."""
+    from zservices.data.stock_behavior_runtime import (
+        STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS,
+        STOCK_BEHAVIOR_FEATURE_VERSION,
+        STOCK_BEHAVIOR_SCHEMA_VERSION,
+    )
+    from zservices.data.trad_data_snapshot_runtime import (
+        SNAPSHOT_GENERATION_MARKER_NAME,
+        SnapshotInputFileRequirement,
+        build_snapshot_input_receipt,
+    )
+
+    days = sorted({str(day).strip() for day in trading_days if str(day).strip()})
+    if not days:
+        raise ValueError("stock_selection_replay_trading_days_empty")
+    normalized_days = [date.fromisoformat(day).isoformat() for day in days]
+    day_ymds = [day.replace("-", "") for day in normalized_days]
+    requirements: list[SnapshotInputFileRequirement] = [
+        SnapshotInputFileRequirement(
+            family="snapshot_generation",
+            relative_path=SNAPSHOT_GENERATION_MARKER_NAME,
+            expected_json_values=(
+                ("schema_version", "trad_data_snapshot_generation_v1"),
+                ("status", "ready"),
+            ),
+        ),
+        SnapshotInputFileRequirement(
+            family="trading_calendar",
+            relative_path="trading_calendar.csv",
+            required_columns=("cal_date", "is_open"),
+        )
+    ]
+
+    stock_daily_dir = unified_root / "raw" / "stock" / "stock_daily" / "daily"
+    available_stock_days = sorted(
+        path
+        for path in stock_daily_dir.glob("*_stock_daily.csv")
+        if path.is_file() and path.name[:8].isdigit()
+    )
+    historical_stock_paths: set[Path] = set()
+    for ymd in day_ymds:
+        eligible = [path for path in available_stock_days if path.name[:8] <= ymd]
+        historical_stock_paths.update(eligible[-60:])
+    for path in sorted(historical_stock_paths, key=lambda item: item.name):
+        ymd = path.name[:8]
+        requirements.append(
+            SnapshotInputFileRequirement(
+                family=("stock_daily" if ymd in set(day_ymds) else "stock_daily_history"),
+                relative_path=path.resolve().relative_to(unified_root.resolve()).as_posix(),
+                trade_date=ymd,
+                required_columns=(
+                    (
+                        "trade_date",
+                        "symbol",
+                        "open",
+                        "high",
+                        "low",
+                        "close",
+                        "volume",
+                        "amount",
+                    )
+                    if ymd in set(day_ymds)
+                    else ("trade_date", "symbol", "close", "amount")
+                ),
+            )
+        )
+    present_stock_days = {path.name[:8] for path in historical_stock_paths}
+    for day, ymd in zip(normalized_days, day_ymds, strict=True):
+        if ymd not in present_stock_days:
+            requirements.append(
+                SnapshotInputFileRequirement(
+                    family="stock_daily",
+                    relative_path=f"raw/stock/stock_daily/daily/{ymd}_stock_daily.csv",
+                    trade_date=day,
+                    required_columns=(
+                        "trade_date",
+                        "symbol",
+                        "open",
+                        "high",
+                        "low",
+                        "close",
+                        "volume",
+                        "amount",
+                    ),
+                )
+            )
+
+    share_capital_dir = unified_root / "raw" / "stock" / "share_capital" / "daily"
+    share_capital_paths = sorted(
+        path
+        for path in share_capital_dir.glob("*_share_capital.csv")
+        if path.is_file() and path.name[:8].isdigit()
+    )
+    selected_share_capital: set[Path] = set()
+    for ymd in day_ymds:
+        eligible = [path for path in share_capital_paths if path.name[:8] <= ymd]
+        if eligible:
+            selected_share_capital.add(eligible[-1])
+    for path in sorted(selected_share_capital, key=lambda item: item.name):
+        requirements.append(
+            SnapshotInputFileRequirement(
+                family="share_capital",
+                relative_path=path.resolve().relative_to(unified_root.resolve()).as_posix(),
+                trade_date=path.name[:8],
+                required_columns=("symbol", "float_market_value"),
+            )
+        )
+
+    for day, ymd in zip(normalized_days, day_ymds, strict=True):
+        requirements.extend(
+            [
+                SnapshotInputFileRequirement(
+                    family="index_daily",
+                    relative_path=f"raw/index/daily/{ymd}_index_daily.csv",
+                    trade_date=day,
+                    required_columns=(
+                        "trade_date",
+                        "symbol",
+                        "open",
+                        "high",
+                        "low",
+                        "close",
+                    ),
+                ),
+                SnapshotInputFileRequirement(
+                    family="adj_factor",
+                    relative_path=f"raw/stock/adj_factor/daily/{ymd}_adj_factor.csv",
+                    trade_date=day,
+                    required_columns=("symbol", "date", "adj_factor"),
+                ),
+                SnapshotInputFileRequirement(
+                    family="stock_behavior",
+                    relative_path=f"derived/stock_behavior/daily/{ymd}_stock_behavior.csv",
+                    trade_date=day,
+                    required_columns=(
+                        "trade_date",
+                        "symbol",
+                        "feature_version",
+                        *STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS,
+                    ),
+                ),
+                SnapshotInputFileRequirement(
+                    family="stock_behavior_manifest",
+                    relative_path=(
+                        f"derived/stock_behavior/manifest/{ymd}_stock_behavior_manifest.json"
+                    ),
+                    trade_date=day,
+                    expected_json_values=(
+                        ("status", "ready"),
+                        ("schema_version", STOCK_BEHAVIOR_SCHEMA_VERSION),
+                        ("feature_version", STOCK_BEHAVIOR_FEATURE_VERSION),
+                        ("trade_date", ymd),
+                    ),
+                ),
+                SnapshotInputFileRequirement(
+                    family="stk_limit",
+                    relative_path=f"raw/stock/stk_limit/daily/{ymd}_stk_limit.csv",
+                    trade_date=day,
+                    required_columns=("symbol", "date", "up_limit", "down_limit"),
+                ),
+                SnapshotInputFileRequirement(
+                    family="suspend",
+                    relative_path=f"raw/stock/suspend/daily/{ymd}_suspend.csv",
+                    trade_date=day,
+                    required_columns=("symbol", "date", "suspend_timing"),
+                ),
+            ]
+        )
+
+    from zinfra.persistence.unified_data_manager_load_fund_index_mixin import (
+        resolve_global_versioned_file,
+    )
+
+    ths_index_path = resolve_global_versioned_file(
+        unified_root / "raw" / "sector" / "ths_index",
+        prefix="ths_index",
+    )
+    ths_paths: set[tuple[str, Path]] = set()
+    if ths_index_path is not None:
+        ths_paths.add(("ths_index", ths_index_path))
+    ths_member_root = unified_root / "raw" / "sector" / "ths_member"
+    for ymd in day_ymds:
+        ths_member_path = resolve_global_versioned_file(
+            ths_member_root,
+            prefix="ths_member",
+            date_upper=ymd,
+        )
+        if ths_member_path is not None:
+            ths_paths.add(("ths_member", ths_member_path))
+    for family, path in sorted(ths_paths, key=lambda item: (item[0], item[1].name)):
+        requirements.append(
+            SnapshotInputFileRequirement(
+                family=family,
+                relative_path=path.resolve().relative_to(unified_root.resolve()).as_posix(),
+                trade_date=path.stem.rsplit("_", 1)[-1],
+            )
+        )
+
+    receipt = build_snapshot_input_receipt(
+        unified_root=unified_root,
+        requirements=requirements,
+        coverage_start_date=normalized_days[0],
+        coverage_end_date=normalized_days[-1],
+    )
+    marker_path = unified_root / SNAPSHOT_GENERATION_MARKER_NAME
+    try:
+        marker = _load_json(marker_path) or {}
+    except OSError:
+        marker = {}
+    marker_end_ymd = str(marker.get("required_end_ymd") or "")
+    if marker_end_ymd < day_ymds[-1]:
+        issues = _list_or_empty(receipt.get("issues"))
+        issues.append(
+            {
+                "family": "snapshot_generation",
+                "relative_path": SNAPSHOT_GENERATION_MARKER_NAME,
+                "reason": "snapshot_generation_coverage_before_replay_end",
+                "required_end_ymd": day_ymds[-1],
+                "actual_end_ymd": marker_end_ymd,
+            }
+        )
+        receipt["issues"] = issues
+        receipt["status"] = "not_ready"
+    return receipt
+
+
+def _resolve_replay_configs_for_identity(
+    *,
+    request_identity: Mapping[str, object],
+    selector_config_override: Mapping[str, object] | None,
+    selector_version_id_override: str | None,
+    candidate_generation_config_override: Mapping[str, object] | None,
+) -> tuple[JsonDict | None, str | None, JsonDict | None]:
+    """Resolve once, validate against the request, then freeze configs for the batch."""
+    expected_selector_digest = str(
+        request_identity.get("selector_config_digest") or ""
+    )
+    expected_selector_version = str(
+        request_identity.get("selector_version_id") or ""
+    ).strip()
+    selector_config = (
+        dict(selector_config_override)
+        if isinstance(selector_config_override, Mapping)
+        else None
+    )
+    selector_version = str(selector_version_id_override or "").strip()
+    if expected_selector_digest and selector_config is None:
+        from config import get_config_value
+        from zservices.trading.stock_selector_config_registry import (
+            load_effective_stock_selector_config,
+        )
+
+        base_config = get_config_value("stock_selector", {})
+        selector_config, resolved_version = load_effective_stock_selector_config(
+            dict(base_config) if isinstance(base_config, dict) else {},
+            env_tag="global",
+        )
+        selector_config = dict(selector_config)
+        selector_version = str(resolved_version or "").strip()
+    if expected_selector_digest and (
+        selector_config is None
+        or _fingerprint_payload(selector_config) != expected_selector_digest
+    ):
+        raise ValueError("replay_selector_config_identity_mismatch")
+    if expected_selector_version and selector_version != expected_selector_version:
+        raise ValueError("replay_selector_version_identity_mismatch")
+
+    expected_candidate_digest = str(
+        request_identity.get("candidate_generation_config_digest") or ""
+    )
+    candidate_config = (
+        dict(candidate_generation_config_override)
+        if isinstance(candidate_generation_config_override, Mapping)
+        else None
+    )
+    if expected_candidate_digest and candidate_config is None:
+        from zservices.trading.candidate_generation_config.index_service import (
+            load_effective_candidate_generation_config,
+        )
+
+        candidate_config, candidate_version = load_effective_candidate_generation_config(
+            {},
+            env_tag="global",
+        )
+        candidate_config = dict(candidate_config)
+        if candidate_version:
+            candidate_config["config_version_id"] = str(candidate_version)
+    if expected_candidate_digest and (
+        candidate_config is None
+        or _fingerprint_payload(candidate_config) != expected_candidate_digest
+    ):
+        raise ValueError("replay_candidate_generation_config_identity_mismatch")
+    return selector_config, selector_version or None, candidate_config
+
+
+def build_formal_current_replay_request_identity(
+    *,
+    trading_days: list[str],
+    trader_types: list[str],
+    unified_root: Path,
+    runtime_root: Path = Path("runtime_data"),
+) -> JsonDict:
+    """Build one content-bound identity shared by formal-current replay callers."""
+    if str(os.environ.get("SCHEDULER_EXECUTION_LANE") or "").strip() != (
+        "research_iofast"
+    ):
+        raise ValueError(
+            "formal_current_replay_requires_scheduler_iofast_frozen_snapshot:"
+            "execution_lane_mismatch"
+        )
+    from config import get_config_value
+    from zservices.trading.candidate_generation_config.index_service import (
+        load_effective_candidate_generation_config,
+    )
+    from zservices.trading.stock_selector_config_registry import (
+        get_stock_selector_config_registry,
+        load_effective_stock_selector_config,
+    )
+
+    trad_data_receipt = build_stock_selection_replay_input_receipt(
+        unified_root=unified_root,
+        trading_days=trading_days,
+    )
+    if str(trad_data_receipt.get("status") or "") != "ready":
+        issue_rows = [
+            _dict_or_empty(issue)
+            for issue in _list_or_empty(trad_data_receipt.get("issues"))
+        ]
+        generation_reasons = {
+            str(issue.get("reason") or "")
+            for issue in issue_rows
+            if str(issue.get("family") or "") == "snapshot_generation"
+        }
+        if "snapshot_input_file_missing" in generation_reasons:
+            raise ValueError(
+                "formal_current_replay_requires_scheduler_iofast_frozen_snapshot:"
+                "snapshot_generation_marker_missing"
+            )
+        if "snapshot_generation_coverage_before_replay_end" in generation_reasons:
+            raise ValueError(
+                "formal_current_replay_frozen_snapshot_stale_for_requested_window"
+            )
+        if generation_reasons:
+            raise ValueError(
+                "formal_current_replay_frozen_snapshot_generation_not_ready:"
+                + ",".join(sorted(generation_reasons)[:10])
+            )
+        reasons = {
+            str(issue.get("reason") or "unknown") for issue in issue_rows
+        }
+        raise ValueError(
+            "formal_current_trad_data_not_ready:"
+            + ",".join(sorted(reasons)[:10])
+        )
+
+    base_config = get_config_value("stock_selector", {})
+    selector_config, selector_version_id = load_effective_stock_selector_config(
+        dict(base_config) if isinstance(base_config, dict) else {},
+        env_tag="global",
+    )
+    model_paths = _dict_or_empty(selector_config.get("lgbm_ranker_model_paths"))
+    normalized_models = {
+        str(trader): Path(str(model_paths.get(trader) or ""))
+        for trader in trader_types
+    }
+    lgbm_models = {
+        trader: _file_content_identity(path)
+        for trader, path in normalized_models.items()
+    }
+    market_env_bindings = {
+        str(trader): str(version_id or "")
+        for trader, version_id in _dict_or_empty(
+            selector_config.get("lgbm_ranker_market_env_model_version_ids")
+        ).items()
+        if str(trader) in set(trader_types) and str(version_id or "")
+    }
+    candidate_config, candidate_version_id = load_effective_candidate_generation_config(
+        {},
+        env_tag="global",
+    )
+    candidate_config = dict(candidate_config) if isinstance(candidate_config, dict) else {}
+    if candidate_version_id:
+        candidate_config["config_version_id"] = str(candidate_version_id)
+
+    registry = get_stock_selector_config_registry(bootstrap=False)
+    current = _dict_or_empty(registry.get_current("global"))
+    metadata = _dict_or_empty(current.get("metadata"))
+    manifest_raw = str(metadata.get("manifest_path") or "").strip()
+    selector_manifest = (
+        _file_content_identity(Path(manifest_raw))
+        if manifest_raw
+        else None
+    )
+    runtime_inputs = build_stock_selection_replay_runtime_inputs_identity(
+        trading_days=trading_days,
+        market_env_bindings=market_env_bindings,
+        runtime_root=runtime_root,
+        apply_formal_score_return_blend=True,
+    )
+    runtime_inputs_digest = _fingerprint_payload(runtime_inputs)
+    return {
+        "schema_version": "formal_current_selector_replay_identity_v1",
+        "alignment_mode": "formal-current",
+        "trading_days": sorted({str(day) for day in trading_days}),
+        "trader_types": list(trader_types),
+        "selector_version_id": str(selector_version_id or current.get("version_id") or ""),
+        "selector_config_digest": _fingerprint_payload(dict(selector_config)),
+        "selector_manifest": selector_manifest,
+        "lgbm_models": lgbm_models,
+        "selector_market_env_model_version_ids": market_env_bindings,
+        "candidate_generation_config_digest": _fingerprint_payload(candidate_config),
+        "candidate_generation_version_id": str(candidate_version_id or ""),
+        "score_return_blend_version": SCORE_RETURN_BLEND_VERSION,
+        "apply_formal_score_return_blend": True,
+        "trad_data_input_receipt": trad_data_receipt,
+        "runtime_inputs": runtime_inputs,
+        "runtime_inputs_digest": runtime_inputs_digest,
+    }
+
+
+def build_stock_selection_replay_runtime_inputs_identity(
+    *,
+    trading_days: list[str],
+    market_env_bindings: Mapping[str, object],
+    runtime_root: Path = Path("runtime_data"),
+    apply_formal_score_return_blend: bool = False,
+    score_return_blend_calibration_snapshot_root: Path | None = None,
+) -> JsonDict:
+    """Bind runtime files using the same resolver semantics as replay loaders."""
+    market_env_paths: list[Path] = []
+    market_env_root = runtime_root / "market_env_daily_facts"
+    for version_id in sorted({str(value) for value in market_env_bindings.values()}):
+        market_env_paths.extend(
+            sorted(market_env_root.glob(f"market_env_daily_facts__*__{version_id}.csv"))
+        )
+    market_env_identity = _runtime_file_set_identity(
+        root=runtime_root,
+        paths=market_env_paths,
+        source_kind="market_env_daily_facts",
+    )
+    if market_env_bindings and str(market_env_identity.get("status") or "") != "ready":
+        raise ValueError("formal_current_market_env_identity_not_ready")
+
+    from trad_data.stock_pool_manager import resolve_structure_intent_window
+
+    structure_root = runtime_root / "tmp" / "structure_intent_fullscope"
+    structure_paths: list[Path] = []
+    structure_path_by_trade_date: dict[str, str] = {}
+    for day in sorted({str(item) for item in trading_days}):
+        path, _window = resolve_structure_intent_window(
+            root=structure_root,
+            trade_date=day,
+        )
+        if path is None:
+            structure_path_by_trade_date[day] = ""
+            continue
+        structure_paths.append(path)
+        structure_path_by_trade_date[day] = path.resolve().relative_to(
+            runtime_root.resolve()
+        ).as_posix()
+    structure_identity = _runtime_file_set_identity(
+        root=runtime_root,
+        paths=structure_paths,
+        source_kind="structure_intent_fullscope",
+    )
+    structure_identity["resolved_path_by_trade_date"] = structure_path_by_trade_date
+    structure_identity["content_digest"] = _fingerprint_payload(
+        {
+            "source_kind": "structure_intent_fullscope",
+            "files": _list_or_empty(structure_identity.get("files")),
+            "resolved_path_by_trade_date": structure_path_by_trade_date,
+        }
+    )
+    calibration_root = (
+        score_return_blend_calibration_snapshot_root
+        or runtime_root / "stock_selection_history"
+    )
+    max_replay_day = max(
+        (str(day).replace("-", "") for day in trading_days),
+        default="",
+    )
+    calibration_paths = [
+        path
+        for path in sorted(
+            calibration_root.glob("*_stock_selection_by_trader.json")
+        )
+        if path.name.split("_stock_selection_by_trader.json", 1)[0].replace(
+            "-", ""
+        )
+        < max_replay_day
+    ]
+    score_return_blend_identity = _runtime_file_set_identity(
+        root=calibration_root,
+        paths=calibration_paths if apply_formal_score_return_blend else [],
+        source_kind="selector_score_return_blend_calibration",
+    )
+    score_return_blend_identity["enabled"] = bool(
+        apply_formal_score_return_blend
+    )
+    score_return_blend_identity["content_digest"] = _fingerprint_payload(
+        {
+            "enabled": bool(apply_formal_score_return_blend),
+            "files": _list_or_empty(score_return_blend_identity.get("files")),
+            "source_kind": "selector_score_return_blend_calibration",
+        }
+    )
+    return {
+        "market_env_daily_facts": market_env_identity,
+        "structure_intent_fullscope": structure_identity,
+        "score_return_blend_calibration": score_return_blend_identity,
+    }
+
+
+def _replay_request_qualification(
+    request_identity: Mapping[str, object],
+) -> JsonDict:
+    missing: list[str] = []
+    for field in (
+        "alignment_mode",
+        "trading_days",
+        "trader_types",
+        "selector_config_digest",
+        "candidate_generation_config_digest",
+        "runtime_inputs_digest",
+        "lgbm_models",
+    ):
+        value = request_identity.get(field)
+        if value in (None, "", [], {}):
+            missing.append(field)
+    receipt = _dict_or_empty(request_identity.get("trad_data_input_receipt"))
+    if str(receipt.get("status") or "") != "ready" or not str(
+        receipt.get("content_digest") or ""
+    ):
+        missing.append("trad_data_input_receipt")
+    return {
+        "status": "qualified" if not missing else "do_not_attribute",
+        "missing_fields": sorted(set(missing)),
+        "facts_only": True,
+    }
+
+
+def build_stock_selection_replay_layer_identity(snapshot: Mapping[str, object]) -> JsonDict:
+    """Summarize the data -> CandidateGeneration -> selector replay layers."""
+    replay = _dict_or_empty(snapshot.get("replay"))
+    request_identity = _dict_or_empty(replay.get("request_identity"))
+    trad_data_receipt = _dict_or_empty(request_identity.get("trad_data_input_receipt"))
+    request_qualification = _replay_request_qualification(request_identity)
+    by_trader = _dict_or_empty(snapshot.get("stock_selection_by_trader"))
+    candidate_rows: JsonDict = {}
+    selector_rows: JsonDict = {}
+    for trader, raw_row in sorted(by_trader.items()):
+        row = _dict_or_empty(raw_row)
+        candidate_rows[str(trader)] = {
+            "candidate_universe": _list_or_empty(row.get("candidate_universe")),
+            "candidate_universe_tradable": _list_or_empty(
+                row.get("candidate_universe_tradable")
+            ),
+        }
+        diagnostics = _dict_or_empty(row.get("diagnostics"))
+        selector_rows[str(trader)] = {
+            "selected_symbols": _list_or_empty(row.get("selected_symbols")),
+            "scores": _list_or_empty(row.get("scores")),
+            "execution_history_gate": _dict_or_empty(
+                diagnostics.get("execution_history_gate")
+            ),
+        }
+    layers = {
+        "data": {
+            "trad_data_content_digest": str(
+                trad_data_receipt.get("content_digest") or ""
+            ),
+            "runtime_inputs_digest": str(
+                request_identity.get("runtime_inputs_digest") or ""
+            ),
+        },
+        "candidate_generation": {
+            "config_digest": str(
+                request_identity.get("candidate_generation_config_digest") or ""
+            ),
+            "version_ids": _list_or_empty(
+                snapshot.get("candidate_generation_version_ids")
+            ),
+            "rows": candidate_rows,
+        },
+        "selector": {
+            "config_digest": str(
+                request_identity.get("selector_config_digest") or ""
+            ),
+            "model_identities": _dict_or_empty(
+                request_identity.get("lgbm_models")
+            ),
+            "selector_version_id": str(
+                snapshot.get("stock_selector_version_id") or ""
+            ),
+            "score_policy_version": str(snapshot.get("score_policy_version") or ""),
+            "apply_formal_score_return_blend": bool(
+                request_identity.get("apply_formal_score_return_blend")
+            ),
+            "rows": selector_rows,
+        },
+    }
+    return {
+        "schema_version": "stock_selection_replay_layer_identity_v1",
+        "qualification": request_qualification,
+        "data_digest": _fingerprint_payload(_dict_or_empty(layers["data"])),
+        "candidate_generation_digest": _fingerprint_payload(
+            _dict_or_empty(layers["candidate_generation"])
+        ),
+        "selector_digest": _fingerprint_payload(
+            _dict_or_empty(layers["selector"])
+        ),
+        "facts_only": True,
+    }
+
+
+def compare_stock_selection_replay_layers(
+    *,
+    reference: Mapping[str, object],
+    candidate: Mapping[str, object],
+) -> JsonDict:
+    """Locate the first replay layer whose deterministic identity diverges."""
+    left = build_stock_selection_replay_layer_identity(reference)
+    right = build_stock_selection_replay_layer_identity(candidate)
+    left_qualification = _dict_or_empty(left.get("qualification"))
+    right_qualification = _dict_or_empty(right.get("qualification"))
+    if (
+        str(left_qualification.get("status") or "") != "qualified"
+        or str(right_qualification.get("status") or "") != "qualified"
+    ):
+        return {
+            "status": "not_comparable",
+            "first_divergence_layer": "",
+            "reference": left,
+            "candidate": right,
+            "facts_only": True,
+        }
+    first = ""
+    for layer, field in (
+        ("data", "data_digest"),
+        ("candidate_generation", "candidate_generation_digest"),
+        ("selector", "selector_digest"),
+    ):
+        if str(left.get(field) or "") != str(right.get(field) or ""):
+            first = layer
+            break
+    return {
+        "status": "same" if not first else "diverged",
+        "first_divergence_layer": first,
+        "reference": left,
+        "candidate": right,
+        "facts_only": True,
+    }
+
+
 def _write_stage_progress(
     path: Path,
     *,
     stage: str,
+    status: str,
     result: JsonDict,
     stage_input_fingerprint: str | None = None,
     artifact_summary: JsonDict | None = None,
 ) -> None:
     payload: JsonDict = {
         "stage": str(stage),
+        "status": str(status),
         "result": dict(result or {}),
         "generated_at": utc_now_iso(),
     }
@@ -147,6 +893,117 @@ def _write_stage_progress(
 def _load_stage_progress(path: Path) -> JsonDict | None:
     payload = _load_json(path)
     return payload if isinstance(payload, dict) else None
+
+
+def _replay_staging_root(
+    *,
+    snapshot_out_dir: Path,
+    request_fingerprint: str,
+) -> Path:
+    return snapshot_out_dir / ".replay_staging" / request_fingerprint
+
+
+def _promote_staged_replay_snapshots(
+    *,
+    snapshot_out_dir: Path,
+    request_fingerprint: str,
+    trading_days: list[str],
+) -> None:
+    staging_root = _replay_staging_root(
+        snapshot_out_dir=snapshot_out_dir,
+        request_fingerprint=request_fingerprint,
+    )
+    for day in trading_days:
+        staged = staging_root / f"{day}_stock_selection_by_trader.json"
+        if not staged.is_file():
+            continue
+        target = snapshot_out_dir / staged.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        staged.replace(target)
+
+
+def _replay_snapshot_set_identity(
+    *,
+    snapshot_out_dir: Path,
+    trading_days: list[str],
+) -> JsonDict:
+    files: list[JsonDict] = []
+    for day in trading_days:
+        path = snapshot_out_dir / f"{day}_stock_selection_by_trader.json"
+        if not path.is_file():
+            continue
+        files.append(_file_content_identity(path, root=snapshot_out_dir))
+    stable: JsonDict = {
+        "schema_version": "stock_selection_replay_snapshot_set_v1",
+        "files": files,
+    }
+    return {
+        **stable,
+        "file_count": len(files),
+        "content_digest": _fingerprint_payload(stable),
+    }
+
+
+def _completed_replay_batch_issue(
+    *,
+    snapshot_out_dir: Path,
+    trading_days: list[str],
+    trader_types: list[str],
+    request_fingerprint: str,
+    progress: Mapping[str, object],
+) -> str:
+    result = _dict_or_empty(progress.get("result"))
+    if not bool(result.get("success")) or _to_int(result.get("failed_days")) != 0:
+        return "completed_progress_result_invalid"
+    for day in trading_days:
+        path = snapshot_out_dir / f"{day}_stock_selection_by_trader.json"
+        payload = _load_json(path)
+        day_issue = _replay_snapshot_day_issue(
+            payload=payload,
+            day=day,
+            trader_types=trader_types,
+            request_fingerprint=request_fingerprint,
+        )
+        if day_issue:
+            return day_issue
+    expected_summary = _dict_or_empty(progress.get("artifact_summary"))
+    expected_digest = str(expected_summary.get("snapshot_content_digest") or "")
+    actual_identity = _replay_snapshot_set_identity(
+        snapshot_out_dir=snapshot_out_dir,
+        trading_days=trading_days,
+    )
+    if not expected_digest:
+        return "completed_snapshot_content_identity_missing"
+    if str(actual_identity.get("content_digest") or "") != expected_digest:
+        return "completed_snapshot_content_changed"
+    if _to_int(actual_identity.get("file_count")) != len(trading_days):
+        return "completed_snapshot_count_mismatch"
+    return ""
+
+
+def _replay_snapshot_day_issue(
+    *,
+    payload: Mapping[str, object] | None,
+    day: str,
+    trader_types: list[str],
+    request_fingerprint: str,
+) -> str:
+    if not isinstance(payload, Mapping):
+        return f"snapshot_missing_or_invalid:{day}"
+    if str(payload.get("as_of_date") or "") != str(day):
+        return f"snapshot_day_mismatch:{day}"
+    replay = _dict_or_empty(payload.get("replay"))
+    if str(replay.get("request_fingerprint") or "") != request_fingerprint:
+        return f"snapshot_fingerprint_mismatch:{day}"
+    stored_identity = _dict_or_empty(replay.get("request_identity"))
+    if not stored_identity or _fingerprint_payload(stored_identity) != request_fingerprint:
+        return f"snapshot_request_identity_mismatch:{day}"
+    by_trader = _dict_or_empty(payload.get("stock_selection_by_trader"))
+    if any(str(trader) not in by_trader for trader in trader_types):
+        return f"snapshot_traders_missing:{day}"
+    if not _dict_or_empty(payload.get("replay_layer_identity")):
+        return f"snapshot_layer_identity_missing:{day}"
+    return ""
 
 
 def _iter_workflow_visible_formal_plan_paths(
@@ -627,7 +1484,7 @@ def _apply_execution_history_gate_to_ranked_symbols(
         )
         excluded_selected = {
             str(x)
-            for x in list(selected_diag.get("excluded_symbols") or [])
+            for x in _list_or_empty(selected_diag.get("excluded_symbols"))
             if str(x)
         }
         kept_symbols: list[str] = []
@@ -859,7 +1716,9 @@ def _run_sl_selection(
         )
         excluded = {
             str(x)
-            for x in list(execution_history_gate_diag_universe.get("excluded_symbols") or [])
+            for x in _list_or_empty(
+                execution_history_gate_diag_universe.get("excluded_symbols")
+            )
             if str(x)
         }
         if excluded:
@@ -994,6 +1853,10 @@ def _replay_stock_selection_history_for_days(
     apply_formal_score_return_blend: bool = False,
     score_return_blend_calibration_snapshot_root: Path | None = None,
     score_return_blend_stock_daily_symbol_root: Path | None = None,
+    replay_unified_root: Path | None = None,
+    replay_runtime_root: Path = Path("runtime_data"),
+    _snapshot_reader_lease_held: bool = False,
+    _defer_final_progress: bool = False,
 ) -> JsonDict:
     """复用正式选股链，将指定交易日写入调用方隔离的历史快照目录。"""
     t0 = time.perf_counter()
@@ -1007,6 +1870,55 @@ def _replay_stock_selection_history_for_days(
         if isinstance(replay_request_identity, Mapping)
         else {}
     )
+    alignment_mode = str(request_identity.get("alignment_mode") or "")
+    identity_days = sorted(
+        {str(day) for day in _list_or_empty(request_identity.get("trading_days"))}
+    )
+    requested_days = sorted({str(day) for day in trading_days})
+    if identity_days and identity_days != requested_days:
+        raise ValueError("replay_request_trading_days_mismatch")
+    identity_traders = [
+        str(trader)
+        for trader in _list_or_empty(request_identity.get("trader_types"))
+    ]
+    if identity_traders and identity_traders != list(trader_types):
+        raise ValueError("replay_request_trader_types_mismatch")
+    identity_candidate_limits = _dict_or_empty(
+        request_identity.get("max_candidates_by_trader")
+    )
+    requested_candidate_limits = (
+        {str(key): _to_int(value) for key, value in max_candidates_by_trader.items()}
+        if isinstance(max_candidates_by_trader, Mapping)
+        else {}
+    )
+    if (
+        "max_candidates_by_trader" in request_identity
+        or requested_candidate_limits
+    ) and identity_candidate_limits != requested_candidate_limits:
+        raise ValueError("replay_request_candidate_limits_mismatch")
+    identity_blend_mode = request_identity.get(
+        "apply_formal_score_return_blend"
+    )
+    if alignment_mode == "formal-current":
+        effective_apply_formal_score_return_blend = True
+    elif isinstance(identity_blend_mode, bool):
+        if bool(apply_formal_score_return_blend) != identity_blend_mode:
+            raise ValueError("replay_request_score_return_blend_mode_mismatch")
+        effective_apply_formal_score_return_blend = identity_blend_mode
+    else:
+        effective_apply_formal_score_return_blend = bool(
+            apply_formal_score_return_blend
+        )
+    input_receipt = _dict_or_empty(
+        request_identity.get("trad_data_input_receipt")
+    )
+    if input_receipt and str(
+        os.environ.get("SCHEDULER_EXECUTION_LANE") or ""
+    ).strip() != "research_iofast":
+        raise ValueError(
+            "selector_replay_receipt_requires_scheduler_iofast_frozen_snapshot:"
+            "execution_lane_mismatch"
+        )
     raw_expected_market_env_bindings = request_identity.get(
         "selector_market_env_model_version_ids"
     )
@@ -1044,12 +1956,28 @@ def _replay_stock_selection_history_for_days(
             if isinstance(raw_config_bindings, Mapping)
             else {}
         )
-        if config_market_env_bindings != expected_market_env_bindings:
+        if (
+            not isinstance(selector_config_override, Mapping)
+            and (_snapshot_reader_lease_held or not input_receipt)
+        ):
+            raise ValueError(
+                "selector_research_market_env_identity_requires_resolved_config"
+            )
+        if (
+            isinstance(selector_config_override, Mapping)
+            and config_market_env_bindings != expected_market_env_bindings
+        ):
             raise ValueError("selector_research_market_env_identity_config_mismatch")
+    if (
+        alignment_mode == "research-compare"
+        and snapshot_out_dir.resolve()
+        == Path("runtime_data/stock_selection_history").resolve()
+    ):
+        raise ValueError("research_compare_requires_isolated_snapshot_root")
     if style_fit_override_requested:
         if snapshot_out_dir.resolve() == Path("runtime_data/stock_selection_history").resolve():
             raise ValueError("style_fit_research_override_requires_isolated_snapshot_root")
-        if str(request_identity.get("alignment_mode") or "") != "research-compare":
+        if alignment_mode != "research-compare":
             raise ValueError("style_fit_research_override_requires_research_compare_identity")
         if not isinstance(style_fit_shadow_metadata_override, Mapping):
             raise ValueError("style_fit_research_override_requires_frozen_metadata")
@@ -1077,14 +2005,305 @@ def _replay_stock_selection_history_for_days(
             raise ValueError(
                 "style_fit_research_override_metadata_missing:" + ",".join(missing_metadata)
             )
+        expected_metadata_digest = str(
+            request_identity.get("style_fit_shadow_metadata_digest") or ""
+        )
+        if not expected_metadata_digest or expected_metadata_digest != _fingerprint_payload(
+            dict(style_fit_shadow_metadata_override)
+        ):
+            raise ValueError("style_fit_research_override_metadata_identity_mismatch")
+        expected_blend_weight = request_identity.get(
+            "style_fit_formal_blend_weight"
+        )
+        if not isinstance(expected_blend_weight, (int, float)) or isinstance(
+            expected_blend_weight, bool
+        ):
+            raise ValueError("style_fit_research_override_blend_identity_missing")
+        if float(expected_blend_weight) != blend_weight:
+            raise ValueError("style_fit_research_override_blend_identity_mismatch")
     request_fingerprint = (
         _fingerprint_payload(request_identity)
         if request_identity
         else str(stage_input_fingerprint or "")
     )
-    if style_fit_override_requested and stage_input_fingerprint and stage_input_fingerprint != request_fingerprint:
-        raise ValueError("style_fit_research_request_fingerprint_mismatch")
+    if (
+        request_identity
+        and stage_input_fingerprint
+        and stage_input_fingerprint != request_fingerprint
+    ):
+        raise ValueError("replay_request_fingerprint_mismatch")
+
+    if input_receipt and not _snapshot_reader_lease_held:
+        if replay_unified_root is None:
+            raise ValueError("replay_input_receipt_requires_unified_root")
+        from zservices.data.trad_data_snapshot_runtime import (
+            hold_unified_snapshot_read_lease,
+        )
+
+        def _write_failed_progress(reason: str) -> None:
+            if progress_path is None:
+                return
+            _write_stage_progress(
+                progress_path,
+                stage="replay_stock_selection_history",
+                status="failed",
+                result={
+                    "success": False,
+                    "status": "failed",
+                    "reason": str(reason),
+                    "snapshot_out_dir": str(snapshot_out_dir).replace("\\", "/"),
+                },
+                stage_input_fingerprint=request_fingerprint,
+            )
+
+        expected_receipt_digest = str(input_receipt.get("content_digest") or "")
+        if str(input_receipt.get("status") or "") != "ready" or not expected_receipt_digest:
+            _write_failed_progress("replay_input_receipt_not_ready")
+            raise ValueError("replay_input_receipt_not_ready")
+        with hold_unified_snapshot_read_lease(
+            purpose=f"selector_replay_{request_fingerprint[:16] or 'unbound'}"
+        ):
+            try:
+                (
+                    frozen_selector_config,
+                    frozen_selector_version,
+                    frozen_candidate_config,
+                ) = _resolve_replay_configs_for_identity(
+                    request_identity=request_identity,
+                    selector_config_override=selector_config_override,
+                    selector_version_id_override=selector_version_id_override,
+                    candidate_generation_config_override=(
+                        candidate_generation_config_override
+                    ),
+                )
+            except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
+                _write_failed_progress(str(exc))
+                raise
+            expected_runtime_digest = str(
+                request_identity.get("runtime_inputs_digest") or ""
+            )
+            runtime_bindings = _dict_or_empty(
+                request_identity.get("selector_market_env_model_version_ids")
+            )
+            pre_run_runtime_inputs = (
+                build_stock_selection_replay_runtime_inputs_identity(
+                    trading_days=trading_days,
+                    market_env_bindings=runtime_bindings,
+                    runtime_root=replay_runtime_root,
+                    apply_formal_score_return_blend=(
+                        effective_apply_formal_score_return_blend
+                    ),
+                    score_return_blend_calibration_snapshot_root=(
+                        score_return_blend_calibration_snapshot_root
+                    ),
+                )
+                if expected_runtime_digest
+                else {}
+            )
+            if expected_runtime_digest and (
+                _fingerprint_payload(pre_run_runtime_inputs)
+                != expected_runtime_digest
+            ):
+                _write_failed_progress("replay_runtime_inputs_changed_before_run")
+                raise ValueError("replay_runtime_inputs_changed_before_run")
+            pre_run_content_issues = _request_content_file_issues(request_identity)
+            if pre_run_content_issues:
+                _write_failed_progress("replay_artifacts_changed_before_run")
+                raise ValueError(
+                    "replay_artifacts_changed_before_run:"
+                    + ",".join(pre_run_content_issues[:10])
+                )
+            pre_run_receipt = build_stock_selection_replay_input_receipt(
+                unified_root=replay_unified_root,
+                trading_days=trading_days,
+            )
+            if (
+                str(pre_run_receipt.get("status") or "") != "ready"
+                or str(pre_run_receipt.get("content_digest") or "")
+                != expected_receipt_digest
+            ):
+                _write_failed_progress("replay_inputs_changed_before_run")
+                raise ValueError("replay_inputs_changed_before_run")
+            try:
+                result = _replay_stock_selection_history_for_days(
+                    trading_days=trading_days,
+                    trader_types=trader_types,
+                    snapshot_out_dir=snapshot_out_dir,
+                    overwrite=overwrite,
+                    progress_path=progress_path,
+                    symbol_service_provider=symbol_service_provider,
+                    stage_input_fingerprint=stage_input_fingerprint,
+                    selector_config_override=frozen_selector_config,
+                    selector_version_id_override=frozen_selector_version,
+                    candidate_generation_config_override=frozen_candidate_config,
+                    max_candidates_by_trader=max_candidates_by_trader,
+                    style_fit_shadow_metadata_override=style_fit_shadow_metadata_override,
+                    style_fit_formal_blend_weight_override=style_fit_formal_blend_weight_override,
+                    replay_request_identity=request_identity,
+                    apply_formal_score_return_blend=(
+                        effective_apply_formal_score_return_blend
+                    ),
+                    score_return_blend_calibration_snapshot_root=(
+                        score_return_blend_calibration_snapshot_root
+                    ),
+                    score_return_blend_stock_daily_symbol_root=(
+                        score_return_blend_stock_daily_symbol_root
+                    ),
+                    replay_unified_root=replay_unified_root,
+                    replay_runtime_root=replay_runtime_root,
+                    _snapshot_reader_lease_held=True,
+                    _defer_final_progress=True,
+                )
+            except RECOVERABLE_TEAM_GATE_COMPARE_EXCEPTIONS as exc:
+                _write_failed_progress(
+                    f"replay_failed:{type(exc).__name__}:{exc}"
+                )
+                raise
+            post_run_receipt = build_stock_selection_replay_input_receipt(
+                unified_root=replay_unified_root,
+                trading_days=trading_days,
+            )
+            if (
+                str(post_run_receipt.get("status") or "") != "ready"
+                or str(post_run_receipt.get("content_digest") or "")
+                != expected_receipt_digest
+            ):
+                _write_failed_progress("replay_inputs_changed_during_run")
+                raise ValueError("replay_inputs_changed_during_run")
+            post_run_runtime_inputs = (
+                build_stock_selection_replay_runtime_inputs_identity(
+                    trading_days=trading_days,
+                    market_env_bindings=runtime_bindings,
+                    runtime_root=replay_runtime_root,
+                    apply_formal_score_return_blend=(
+                        effective_apply_formal_score_return_blend
+                    ),
+                    score_return_blend_calibration_snapshot_root=(
+                        score_return_blend_calibration_snapshot_root
+                    ),
+                )
+                if expected_runtime_digest
+                else {}
+            )
+            if expected_runtime_digest and (
+                _fingerprint_payload(post_run_runtime_inputs)
+                != expected_runtime_digest
+            ):
+                _write_failed_progress("replay_runtime_inputs_changed_during_run")
+                raise ValueError("replay_runtime_inputs_changed_during_run")
+            post_run_content_issues = _request_content_file_issues(request_identity)
+            if post_run_content_issues:
+                _write_failed_progress("replay_artifacts_changed_during_run")
+                raise ValueError(
+                    "replay_artifacts_changed_during_run:"
+                    + ",".join(post_run_content_issues[:10])
+                )
+            if str(result.get("resume_status") or "") != "completed_batch_reused":
+                failed_days = _to_int(result.get("failed_days"))
+                completed = bool(result.get("success")) and failed_days == 0
+                if completed:
+                    _promote_staged_replay_snapshots(
+                        snapshot_out_dir=snapshot_out_dir,
+                        request_fingerprint=request_fingerprint,
+                        trading_days=trading_days,
+                    )
+                if progress_path is not None:
+                    snapshot_set_identity = _replay_snapshot_set_identity(
+                        snapshot_out_dir=snapshot_out_dir,
+                        trading_days=trading_days,
+                    )
+                    _write_stage_progress(
+                        progress_path,
+                        stage="replay_stock_selection_history",
+                        status="completed" if completed else "failed",
+                        result=result,
+                        stage_input_fingerprint=request_fingerprint,
+                        artifact_summary={
+                            "snapshot_count": _to_int(
+                                snapshot_set_identity.get("file_count")
+                            ),
+                            "snapshot_content_digest": str(
+                                snapshot_set_identity.get("content_digest") or ""
+                            ),
+                            "snapshot_out_dir": str(snapshot_out_dir).replace(
+                                "\\", "/"
+                            ),
+                        },
+                    )
+            return result
+
+    canonical_snapshot_root = Path("runtime_data/stock_selection_history").resolve()
+    isolated_snapshot_root = snapshot_out_dir.resolve() != canonical_snapshot_root
+    if request_identity:
+        if progress_path is None:
+            raise ValueError("replay_request_identity_requires_progress_path")
+        if str(request_identity.get("alignment_mode") or "") == "formal-current":
+            input_receipt = _dict_or_empty(
+                request_identity.get("trad_data_input_receipt")
+            )
+            if str(input_receipt.get("status") or "") != "ready" or not str(
+                input_receipt.get("content_digest") or ""
+            ):
+                raise ValueError("formal_current_replay_input_receipt_not_ready")
+        if isolated_snapshot_root and snapshot_out_dir.is_dir():
+            existing_items = list(snapshot_out_dir.iterdir())
+            if existing_items:
+                existing_progress = _load_stage_progress(progress_path)
+                existing_fingerprint = str(
+                    _dict_or_empty(existing_progress).get("stage_input_fingerprint")
+                    or ""
+                )
+                if not existing_fingerprint:
+                    raise ValueError(
+                        "isolated_replay_output_identity_missing_use_new_root"
+                    )
+                if existing_fingerprint != request_fingerprint:
+                    raise ValueError(
+                        "isolated_replay_output_fingerprint_mismatch_use_new_root"
+                    )
+                existing_status = str(
+                    _dict_or_empty(existing_progress).get("status") or ""
+                )
+                if existing_status == "completed":
+                    if overwrite:
+                        raise ValueError(
+                            "isolated_replay_completed_batch_immutable_use_new_root"
+                        )
+                    previous_result = _dict_or_empty(
+                        _dict_or_empty(existing_progress).get("result")
+                    )
+                    if previous_result:
+                        completed_issue = _completed_replay_batch_issue(
+                            snapshot_out_dir=snapshot_out_dir,
+                            trading_days=trading_days,
+                            trader_types=trader_types,
+                            request_fingerprint=request_fingerprint,
+                            progress=_dict_or_empty(existing_progress),
+                        )
+                        if completed_issue:
+                            raise ValueError(
+                                "isolated_replay_completed_batch_invalid_use_new_root:"
+                                + completed_issue
+                            )
+                        return {
+                            **previous_result,
+                            "resume_status": "completed_batch_reused",
+                        }
     snapshot_out_dir.mkdir(parents=True, exist_ok=True)
+    if request_identity and progress_path is not None:
+        _write_stage_progress(
+            progress_path,
+            stage="replay_stock_selection_history",
+            status="running",
+            result={
+                "success": False,
+                "status": "running",
+                "snapshot_out_dir": str(snapshot_out_dir).replace("\\", "/"),
+                "trading_days": list(trading_days),
+                "trader_types": list(trader_types),
+            },
+            stage_input_fingerprint=request_fingerprint,
+        )
     runner_ctx = _build_selection_runner_context(
         trace_id=trace_id,
         symbol_service_provider=symbol_service_provider,
@@ -1097,6 +2316,7 @@ def _replay_stock_selection_history_for_days(
     selector_version_id = str(getattr(runner_ctx, "selector_version_id", "") or "")
     selector_lineage = _selector_lineage_from_context(runner_ctx)
     errors: list[JsonDict] = []
+    legacy_identity_skipped_days: list[str] = []
     res: JsonDict = {
         "success": True,
         "generated_at": utc_now_iso(),
@@ -1135,7 +2355,41 @@ def _replay_stock_selection_history_for_days(
 
     for day in [str(x) for x in trading_days if str(x).strip()]:
         sl_path = snapshot_out_dir / f"{day}_stock_selection_by_trader.json"
+        if sl_path.exists() and request_identity:
+            existing_snapshot = _load_json(sl_path) or {}
+            existing_replay = _dict_or_empty(existing_snapshot.get("replay"))
+            existing_fingerprint = str(
+                existing_replay.get("request_fingerprint") or ""
+            )
+            if isolated_snapshot_root and existing_fingerprint != request_fingerprint:
+                raise ValueError(
+                    f"isolated_replay_snapshot_fingerprint_mismatch:{day}"
+                )
+            if isolated_snapshot_root:
+                existing_issue = _replay_snapshot_day_issue(
+                    payload=existing_snapshot,
+                    day=day,
+                    trader_types=trader_types,
+                    request_fingerprint=request_fingerprint,
+                )
+                if existing_issue:
+                    raise ValueError(
+                        "isolated_replay_existing_snapshot_invalid_use_new_root:"
+                        + existing_issue
+                    )
+            if overwrite and existing_fingerprint != request_fingerprint:
+                raise ValueError(
+                    f"replay_overwrite_requires_matching_day_fingerprint:{day}"
+                )
         if sl_path.exists() and not overwrite:
+            if request_identity:
+                existing_snapshot = _load_json(sl_path) or {}
+                existing_replay = _dict_or_empty(existing_snapshot.get("replay"))
+                existing_fingerprint = str(
+                    existing_replay.get("request_fingerprint") or ""
+                )
+                if existing_fingerprint != request_fingerprint:
+                    legacy_identity_skipped_days.append(str(day))
             skipped = _dict_or_empty(res.get("skipped"))
             skipped["sl"] = _to_int(skipped.get("sl")) + 1
             res["skipped"] = skipped
@@ -1331,7 +2585,7 @@ def _replay_stock_selection_history_for_days(
                 "status": "not_requested",
                 "version": SCORE_RETURN_BLEND_VERSION,
             }
-            if apply_formal_score_return_blend:
+            if effective_apply_formal_score_return_blend:
                 requested_canonical = {str(item).strip().lower() for item in trader_types}
                 required_canonical = {str(item).strip().lower() for item in _TRADER_CANONICAL}
                 if requested_canonical != required_canonical:
@@ -1355,7 +2609,18 @@ def _replay_stock_selection_history_for_days(
                         requested_trader_types=list(trader_types),
                         update_latest=True,
                         latest_policy={"research_isolated": True},
-                        stock_daily_symbol_root=score_return_blend_stock_daily_symbol_root,
+                        stock_daily_symbol_root=(
+                            score_return_blend_stock_daily_symbol_root
+                            or (
+                                replay_unified_root
+                                / "raw"
+                                / "stock"
+                                / "stock_daily"
+                                / "symbol"
+                                if replay_unified_root is not None
+                                else None
+                            )
+                        ),
                     )
                 except RuntimeError as exc:
                     day_ok = False
@@ -1443,7 +2708,19 @@ def _replay_stock_selection_history_for_days(
                     }
             except (TypeError, ValueError):
                 pass
-            sl_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            payload["replay_layer_identity"] = (
+                build_stock_selection_replay_layer_identity(payload)
+            )
+            write_path = (
+                _replay_staging_root(
+                    snapshot_out_dir=snapshot_out_dir,
+                    request_fingerprint=request_fingerprint,
+                )
+                / sl_path.name
+                if _defer_final_progress
+                else sl_path
+            )
+            _safe_write_json(write_path, payload)
             written = _dict_or_empty(res.get("written"))
             written["sl"] = _to_int(written.get("sl")) + 1
             res["written"] = written
@@ -1454,14 +2731,42 @@ def _replay_stock_selection_history_for_days(
             res["failed_days"] = _to_int(res.get("failed_days")) + 1
 
     res["elapsed_sec"] = float(time.perf_counter() - t0)
-    if progress_path is not None:
+    res["success"] = _to_int(res.get("failed_days")) == 0
+    request_qualification = _replay_request_qualification(request_identity)
+    qualification_reasons = list(
+        _list_or_empty(request_qualification.get("missing_fields"))
+    )
+    if legacy_identity_skipped_days:
+        qualification_reasons.append("legacy_identity_skipped_days")
+    res["attribution_qualification"] = {
+        "status": (
+            "do_not_attribute"
+            if qualification_reasons
+            else "same_source_identity_bound"
+        ),
+        "legacy_identity_skipped_days": legacy_identity_skipped_days,
+        "reasons": sorted({str(reason) for reason in qualification_reasons}),
+        "facts_only": True,
+    }
+    if progress_path is not None and not _defer_final_progress:
+        completed = bool(res.get("success")) and _to_int(res.get("failed_days")) == 0
+        snapshot_set_identity = _replay_snapshot_set_identity(
+            snapshot_out_dir=snapshot_out_dir,
+            trading_days=trading_days,
+        )
         _write_stage_progress(
             progress_path,
             stage="replay_stock_selection_history",
+            status="completed" if completed else "failed",
             result=res,
             stage_input_fingerprint=request_fingerprint or stage_input_fingerprint,
             artifact_summary={
-                "snapshot_count": _count_existing_paths(snapshot_out_dir, "*_stock_selection_by_trader.json"),
+                "snapshot_count": _to_int(
+                    snapshot_set_identity.get("file_count")
+                ),
+                "snapshot_content_digest": str(
+                    snapshot_set_identity.get("content_digest") or ""
+                ),
                 "snapshot_out_dir": str(snapshot_out_dir).replace("\\", "/"),
             },
         )

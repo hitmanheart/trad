@@ -1250,6 +1250,142 @@ def test_rebuilt_formal_reference_selector_root_keeps_per_trader_model_paths(
     assert result["stock_selector_model_path_by_trader"] == model_paths
 
 
+def test_explicit_isolated_root_cannot_be_bypassed_by_valid_canonical_history(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source_root = tmp_path / "canonical"
+    source_root.mkdir()
+    source_snapshot = source_root / "2026-07-31_stock_selection_by_trader.json"
+    source_snapshot.write_text("{}\n", encoding="utf-8")
+    candidate_path = tmp_path / "candidate.json"
+    candidate_path.write_text(
+        json.dumps(
+            {
+                "stock_selection_by_trader": {
+                    "explorer": {
+                        "diagnostics": {"model_path": "/app/models/explorer.pkl"}
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    isolated_root = tmp_path / "isolated"
+    rebuild_calls: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_validate_formal_reference_selector_snapshot_root",
+        lambda **_kwargs: {
+            "status": "ok",
+            "stock_selector_model_path_by_trader": {
+                "explorer": "/app/models/explorer.pkl"
+            },
+        },
+    )
+
+    def _rebuild(**kwargs: object) -> dict[str, object]:
+        rebuild_calls.append(dict(kwargs))
+        return {
+            "status": "ok",
+            "snapshot_root": str(isolated_root / "fingerprint"),
+            "stock_selector_model_path_by_trader": {
+                "explorer": "/app/models/explorer.pkl"
+            },
+        }
+
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_build_isolated_formal_reference_selector_snapshots",
+        _rebuild,
+    )
+
+    result = eval_flow_helpers._resolve_formal_reference_current_selector_snapshot_root(
+        runtime_dir=tmp_path,
+        formal_candidate_snapshot_binding={
+            "status": "required",
+            "candidate_snapshot_path": str(candidate_path),
+            "expected_stock_selector_version_id": "selector-v1",
+            "source_snapshot_root": str(source_root),
+        },
+        trading_days=["2026-07-31"],
+        isolated_snapshot_root=isolated_root,
+        trader_type="explorer",
+    )
+
+    assert len(rebuild_calls) == 1
+    assert rebuild_calls[0]["snapshot_root"] == isolated_root
+    assert result["snapshot_root"] == str(isolated_root / "fingerprint")
+
+
+def test_formal_reference_rebuild_uses_request_fingerprint_subdirectory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import config.path_manager as path_manager_module
+    import zservices.trading.stock_selection_snapshot_replay_service as replay_service
+
+    base_root = tmp_path / "selector_snapshots"
+    base_root.mkdir()
+    (base_root / "legacy_snapshot.json").write_text("{}\n", encoding="utf-8")
+    identity = {
+        "alignment_mode": "formal-current",
+        "trading_days": ["2026-08-25"],
+        "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+        "request": "fixture",
+    }
+    fingerprint = replay_service._fingerprint_payload(identity)
+    captured: dict[str, object] = {}
+
+    class _PathManager:
+        def get_data_dir(self) -> str:
+            return str(tmp_path / "unified")
+
+    monkeypatch.setattr(path_manager_module, "get_path_manager", lambda: _PathManager())
+    monkeypatch.setattr("zinfra.di.bootstrap.get_container", lambda: object())
+    monkeypatch.setattr(
+        "zinfra.di.service_bootstrap.bootstrap_services",
+        lambda _container: None,
+    )
+    monkeypatch.setattr(
+        "zservices.data.unified_symbol_service.get_unified_symbol_service",
+        lambda: object(),
+    )
+    monkeypatch.setattr(
+        replay_service,
+        "build_formal_current_replay_request_identity",
+        lambda **_kwargs: dict(identity),
+    )
+
+    def _fake_replay(**kwargs: object) -> dict[str, object]:
+        captured.update(kwargs)
+        return {"success": True, "failed_days": 0, "written": {"sl": 1}}
+
+    monkeypatch.setattr(replay_service, "_replay_stock_selection_history_for_days", _fake_replay)
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_validate_formal_reference_selector_snapshot_root",
+        lambda **kwargs: {
+            "status": "ok",
+            "snapshot_root": str(kwargs["snapshot_root"]),
+            "stock_selector_version_id": "selector-v1",
+        },
+    )
+
+    result = eval_flow_helpers._build_isolated_formal_reference_selector_snapshots(
+        snapshot_root=base_root,
+        trading_days=["2026-08-25"],
+        expected_selector_version="selector-v1",
+    )
+
+    expected_root = base_root / fingerprint
+    assert captured["snapshot_out_dir"] == expected_root
+    assert captured["progress_path"] == expected_root / "progress.json"
+    assert captured["replay_request_identity"] == identity
+    assert result["snapshot_root"] == str(expected_root)
+    assert (base_root / "legacy_snapshot.json").is_file()
+
+
 def test_rebuilt_formal_reference_selector_root_blocks_non_target_model_path_mismatch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

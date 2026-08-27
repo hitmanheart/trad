@@ -425,6 +425,17 @@ def main() -> int:
 
     if bool(args.dry_run):
         return 0
+    if str(args.alignment_mode) == "formal-current" and any(
+        (
+            str(args.selector_manifest_path or "").strip(),
+            str(args.candidate_generation_config_path or "").strip(),
+            str(args.max_candidates_by_trader_json or "").strip(),
+            str(args.style_fit_experiment_arm or "").strip(),
+        )
+    ):
+        raise SystemExit(
+            "formal_current_replay_forbids_research_overrides_use_research_compare"
+        )
 
     selector_config_override: dict[str, object] | None = None
     selector_version_id_override = ""
@@ -432,6 +443,14 @@ def main() -> int:
     manifest_raw = str(args.selector_manifest_path or "").strip()
     manifest_path = Path(manifest_raw) if manifest_raw else None
     snapshot_out_dir = Path(str(args.snapshot_out_dir or "").strip())
+    if (
+        str(args.alignment_mode) != "formal-current"
+        and snapshot_out_dir.resolve()
+        == Path("runtime_data/stock_selection_history").resolve()
+    ):
+        raise SystemExit(
+            "non_formal_selector_replay_requires_isolated_snapshot_out_dir"
+        )
     candidate_generation_config_override: dict[str, object] | None = None
     max_candidates_by_trader: dict[str, int] | None = None
     style_fit_shadow_metadata_override: dict[str, object] | None = None
@@ -522,24 +541,23 @@ def main() -> int:
         if not selector_version_id_override:
             raise SystemExit("research_selector_manifest_version_missing")
         selector_manifest_identity = _file_identity(manifest_path)
-        if selector_market_env_bindings:
-            replay_request_identity = {
-                "schema_version": "selector_manifest_replay_identity_v1",
-                "alignment_mode": str(args.alignment_mode),
-                "trader_types": list(trader_types),
-                "selector_version_id": selector_version_id_override,
-                "selector_manifest": selector_manifest_identity,
-                "selector_config_digest": _stable_digest(
-                    dict(selector_config_override)
-                ),
-                "lgbm_models": _model_identities(
-                    model_paths=paths,
-                    required_traders=list(trader_types),
-                ),
-                "selector_market_env_model_version_ids": dict(
-                    selector_market_env_bindings
-                ),
-            }
+        replay_request_identity = {
+            "schema_version": "selector_manifest_replay_identity_v1",
+            "alignment_mode": str(args.alignment_mode),
+            "trader_types": list(trader_types),
+            "selector_version_id": selector_version_id_override,
+            "selector_manifest": selector_manifest_identity,
+            "selector_config_digest": _stable_digest(
+                dict(selector_config_override)
+            ),
+            "lgbm_models": _model_identities(
+                model_paths=paths,
+                required_traders=list(trader_types),
+            ),
+            "selector_market_env_model_version_ids": dict(
+                selector_market_env_bindings
+            ),
+        }
     elif str(args.selector_market_env_model_version_ids_json or "").strip():
         raise SystemExit("research_selector_market_env_bindings_require_selector_manifest")
 
@@ -779,6 +797,9 @@ def main() -> int:
             "style_fit_version_id": str(
                 style_fit_shadow_metadata_override.get("style_fit_shadow_version_id") or ""
             ),
+            "style_fit_shadow_metadata_digest": _stable_digest(
+                style_fit_shadow_metadata_override
+            ),
             "style_fit_models": _model_identities(
                 model_paths=style_model_paths,
                 required_traders=list(_CANONICAL_TRADER_TYPES),
@@ -791,15 +812,73 @@ def main() -> int:
         }
 
     # --- Snapshot replay (offline) ---
+    from config.path_manager import get_path_manager
     from zservices.data.unified_symbol_service import get_unified_symbol_service
-    from zservices.trading.stock_selection_snapshot_replay_service import _replay_stock_selection_history_for_days
+    from zservices.trading.stock_selection_snapshot_replay_service import (
+        _fingerprint_payload,
+        _replay_stock_selection_history_for_days,
+        build_formal_current_replay_request_identity,
+        build_stock_selection_replay_runtime_inputs_identity,
+    )
+
+    unified_root = Path(get_path_manager().get_data_dir())
+    alignment_mode = str(args.alignment_mode)
+    if alignment_mode in {"formal-current", "research-compare"}:
+        base_identity = build_formal_current_replay_request_identity(
+            trading_days=list(picked),
+            trader_types=list(trader_types),
+            unified_root=unified_root,
+        )
+        if alignment_mode == "formal-current":
+            replay_request_identity = base_identity
+        else:
+            research_identity = dict(replay_request_identity or {})
+            replay_request_identity = {
+                **base_identity,
+                **research_identity,
+                "alignment_mode": "research-compare",
+                "apply_formal_score_return_blend": False,
+                "trading_days": sorted({str(day) for day in picked}),
+                "trader_types": list(trader_types),
+                **(
+                    {
+                        "candidate_generation_config_digest": _stable_digest(
+                            candidate_generation_config_override
+                        )
+                    }
+                    if candidate_generation_config_override is not None
+                    else {}
+                ),
+                "max_candidates_by_trader": dict(max_candidates_by_trader or {}),
+            }
+            raw_market_env_bindings = replay_request_identity.get(
+                "selector_market_env_model_version_ids"
+            )
+            market_env_bindings = (
+                raw_market_env_bindings
+                if isinstance(raw_market_env_bindings, dict)
+                else {}
+            )
+            runtime_inputs = build_stock_selection_replay_runtime_inputs_identity(
+                trading_days=list(picked),
+                market_env_bindings=market_env_bindings,
+                apply_formal_score_return_blend=False,
+            )
+            replay_request_identity["runtime_inputs"] = runtime_inputs
+            replay_request_identity["runtime_inputs_digest"] = _fingerprint_payload(
+                runtime_inputs
+            )
 
     res: dict[str, Any] = _replay_stock_selection_history_for_days(
         trading_days=list(picked),
         trader_types=list(trader_types),
         snapshot_out_dir=snapshot_out_dir,
         overwrite=bool(args.overwrite),
-        progress_path=(snapshot_out_dir / "progress.json" if replay_request_identity else None),
+        progress_path=(
+            snapshot_out_dir / "progress.json"
+            if replay_request_identity
+            else None
+        ),
         symbol_service_provider=get_unified_symbol_service,
         selector_config_override=selector_config_override,
         selector_version_id_override=selector_version_id_override or None,
@@ -809,15 +888,33 @@ def main() -> int:
         style_fit_formal_blend_weight_override=style_fit_formal_blend_weight_override,
         replay_request_identity=replay_request_identity,
         stage_input_fingerprint=(
-            _stable_digest(replay_request_identity)
+            _fingerprint_payload(replay_request_identity)
             if isinstance(replay_request_identity, dict)
             else None
         ),
         apply_formal_score_return_blend=str(args.alignment_mode) == "formal-current",
+        replay_unified_root=unified_root,
     )
+    if str(args.alignment_mode) == "formal-current":
+        post_run_identity = build_formal_current_replay_request_identity(
+            trading_days=list(picked),
+            trader_types=list(trader_types),
+            unified_root=unified_root,
+        )
+        if _fingerprint_payload(post_run_identity) != _fingerprint_payload(
+            replay_request_identity or {}
+        ):
+            raise SystemExit("formal_current_replay_inputs_changed_during_run")
     ok = bool(res.get("success", False))
     failed = int(res.get("failed_days") or 0)
-    written = (res.get("written") or {}) if isinstance(res.get("written"), dict) else {}
+    raw_written = res.get("written")
+    written = dict(raw_written) if isinstance(raw_written, dict) else {}
+    raw_attribution_qualification = res.get("attribution_qualification")
+    attribution_qualification = (
+        dict(raw_attribution_qualification)
+        if isinstance(raw_attribution_qualification, dict)
+        else {}
+    )
     summary = {
         "tool": "replay_weekly_stock_selection_history",
         "alignment_mode": str(args.alignment_mode),
@@ -829,6 +926,9 @@ def main() -> int:
         "max_candidates_by_trader": dict(max_candidates_by_trader or {}),
         "style_fit_experiment_arm": style_fit_arm,
         "replay_request_fingerprint": str(res.get("replay_request_fingerprint") or ""),
+        "attribution_qualification": str(
+            attribution_qualification.get("status") or "do_not_attribute"
+        ),
     }
     print("replay_done " + json.dumps(summary, ensure_ascii=False, sort_keys=True))
     if ok and failed == 0 and manifest_path is not None and selector_version_id_override:

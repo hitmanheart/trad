@@ -137,6 +137,34 @@ def _read_json_dict(path: Path) -> JsonDict:
         return {}
 
 
+def _file_content_identity(path: Path) -> JsonDict:
+    if not path.is_file():
+        return {
+            "status": "missing",
+            "path": str(path).replace("\\", "/"),
+            "facts_only": True,
+        }
+    digest = hashlib.sha256()
+    try:
+        with path.open("rb") as source:
+            while chunk := source.read(1024 * 1024):
+                digest.update(chunk)
+        return {
+            "status": "ok",
+            "path": str(path).replace("\\", "/"),
+            "size_bytes": int(path.stat().st_size),
+            "content_digest": digest.hexdigest(),
+            "facts_only": True,
+        }
+    except OSError as exc:
+        return {
+            "status": "error",
+            "path": str(path).replace("\\", "/"),
+            "reason": f"file_identity_read_error:{type(exc).__name__}",
+            "facts_only": True,
+        }
+
+
 def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
@@ -1030,8 +1058,23 @@ def _build_stock_selector_snapshot() -> JsonDict:
             missing_model_paths[str(trader_type)] = str(path.as_posix())
     manifest_path = Path(str(metadata.get("manifest_path") or "").strip()) if str(metadata.get("manifest_path") or "").strip() else None
     manifest_exists = bool(manifest_path is not None and manifest_path.exists())
+    model_content_identities = {
+        trader_type: _file_content_identity(Path(path))
+        for trader_type, path in existing_model_paths.items()
+    }
+    manifest_content_identity = (
+        _file_content_identity(manifest_path)
+        if manifest_path is not None
+        else {"status": "missing", "path": "", "facts_only": True}
+    )
     return {
-        "status": "ok" if existing_model_paths and not missing_model_paths else "error",
+        "status": (
+            "ok"
+            if existing_model_paths
+            and not missing_model_paths
+            and str(manifest_content_identity.get("status") or "") == "ok"
+            else "error"
+        ),
         "version_id": str(current.get("version_id") or ""),
         "selector_engine": str(metadata.get("selector_engine") or ""),
         "manifest_path": str(manifest_path.as_posix()) if manifest_path is not None else "",
@@ -1041,7 +1084,9 @@ def _build_stock_selector_snapshot() -> JsonDict:
         "training_profile_id": str(metadata.get("training_profile_id") or ""),
         "model_paths": existing_model_paths,
         "model_path_by_trader": existing_model_paths,
+        "model_content_identities_by_trader": model_content_identities,
         "missing_model_paths": missing_model_paths,
+        "manifest_content_identity": manifest_content_identity,
         "registry_activation": activation,
         "facts_only": True,
     }
@@ -1065,9 +1110,26 @@ def _build_rl_incumbents_snapshot(*, trader_types: list[str]) -> JsonDict:
             manifest_path.parent.name if manifest_path is not None else ""
         )
         manifest_exists = bool(manifest_path is not None and manifest_path.exists())
+        manifest_content_identity = (
+            _file_content_identity(manifest_path)
+            if manifest_path is not None
+            else {"status": "missing", "path": "", "facts_only": True}
+        )
+        model_content_identity = _file_content_identity(
+            Path("models") / "models" / f"{artifact_id}.zip"
+        )
+        metadata_content_identity = _file_content_identity(
+            Path("models") / "metadata" / f"{artifact_id}.json"
+        )
         status = (
             "ok"
-            if artifact_id and run_id and manifest_exists and signature_digest
+            if artifact_id
+            and run_id
+            and manifest_exists
+            and signature_digest
+            and str(manifest_content_identity.get("status") or "") == "ok"
+            and str(model_content_identity.get("status") or "") == "ok"
+            and str(metadata_content_identity.get("status") or "") == "ok"
             else "missing"
         )
         if status != "ok":
@@ -1078,6 +1140,9 @@ def _build_rl_incumbents_snapshot(*, trader_types: list[str]) -> JsonDict:
             "run_id": run_id,
             "manifest_path": str(manifest_path.as_posix()) if manifest_path is not None else "",
             "manifest_exists": bool(manifest_exists),
+            "manifest_content_identity": manifest_content_identity,
+            "model_content_identity": model_content_identity,
+            "metadata_content_identity": metadata_content_identity,
             "signature": signature,
             "signature_digest": signature_digest,
             "updated_at_utc": str(node.get("updated_at_utc") or ""),
@@ -1570,14 +1635,50 @@ def _validate_current_incumbents(snapshot: Mapping[str, object]) -> list[str]:
             issues.append("stock_selector_current_model_paths_broken")
         if str(stock_selector.get("manifest_path") or "").strip() and not bool(stock_selector.get("manifest_exists")):
             issues.append("stock_selector_manifest_missing")
+    selector_manifest_identity = _dict_value_or_empty(
+        stock_selector,
+        "manifest_content_identity",
+    )
+    if str(selector_manifest_identity.get("status") or "") != "ok" or not str(
+        selector_manifest_identity.get("content_digest") or ""
+    ):
+        issues.append("stock_selector_manifest_content_identity_missing")
+    selector_model_identities = _dict_value_or_empty(
+        stock_selector,
+        "model_content_identities_by_trader",
+    )
+    for trader_type in _dict_or_empty(stock_selector.get("model_paths")):
+        model_identity = _dict_or_empty(selector_model_identities.get(trader_type))
+        if str(model_identity.get("status") or "") != "ok" or not str(
+            model_identity.get("content_digest") or ""
+        ):
+            issues.append(
+                f"stock_selector_model_content_identity_missing:{trader_type}"
+            )
     if str(rl_incumbents.get("status") or "") != "ok":
-        for trader_type in _list_or_empty(rl_incumbents.get("missing_traders")):
-            issues.append(f"rl_incumbent_missing:{str(trader_type)}")
-    for trader_type, identity in _dict_value_or_empty(rl_incumbents, "by_trader").items():
+        for missing_trader in _list_or_empty(rl_incumbents.get("missing_traders")):
+            issues.append(f"rl_incumbent_missing:{str(missing_trader)}")
+    for raw_trader_type, identity in _dict_value_or_empty(
+        rl_incumbents,
+        "by_trader",
+    ).items():
+        trader_type = str(raw_trader_type)
         identity_row = _dict_or_empty(identity)
         for field in ("artifact_id", "run_id", "manifest_path", "signature_digest"):
             if not str(identity_row.get(field) or "").strip():
                 issues.append(f"rl_incumbent_identity_missing:{trader_type}:{field}")
+        for field in (
+            "manifest_content_identity",
+            "model_content_identity",
+            "metadata_content_identity",
+        ):
+            content_identity = _dict_or_empty(identity_row.get(field))
+            if str(content_identity.get("status") or "") != "ok" or not str(
+                content_identity.get("content_digest") or ""
+            ):
+                issues.append(
+                    f"rl_incumbent_content_identity_missing:{trader_type}:{field}"
+                )
     return issues
 
 
@@ -1643,11 +1744,46 @@ def build_request_fingerprint(
             "selector": {
                 "version_id": str(selector.get("version_id") or ""),
                 "manifest_path": str(selector.get("manifest_path") or ""),
+                "manifest_content_digest": str(
+                    _dict_or_empty(selector.get("manifest_content_identity")).get(
+                        "content_digest"
+                    )
+                    or ""
+                ),
+                "model_content_digests_by_trader": {
+                    trader_type: str(
+                        _dict_or_empty(identity).get("content_digest") or ""
+                    )
+                    for trader_type, identity in sorted(
+                        _dict_or_empty(
+                            selector.get("model_content_identities_by_trader")
+                        ).items()
+                    )
+                },
             },
             "rl": {
                 trader_type: {
                     "artifact_id": str(row.get("artifact_id") or ""),
                     "manifest_path": str(row.get("manifest_path") or ""),
+                    "manifest_content_digest": str(
+                        _dict_or_empty(row.get("manifest_content_identity")).get(
+                            "content_digest"
+                        )
+                        or ""
+                    ),
+                    "model_content_digest": str(
+                        _dict_or_empty(row.get("model_content_identity")).get(
+                            "content_digest"
+                        )
+                        or ""
+                    ),
+                    "metadata_content_digest": str(
+                        _dict_or_empty(row.get("metadata_content_identity")).get(
+                            "content_digest"
+                        )
+                        or ""
+                    ),
+                    "signature_digest": str(row.get("signature_digest") or ""),
                 }
                 for trader_type, row in sorted(rl_by_trader.items())
                 if isinstance(row, dict)
@@ -1663,10 +1799,21 @@ def _content_digest_for_file_set(
     pattern: str,
     source_kind: str,
     ignored_json_keys: frozenset[str] = frozenset(),
+    relative_paths: list[str] | None = None,
 ) -> JsonDict:
     """Fingerprint frozen replay inputs by file content, not only their path."""
     try:
-        files = sorted(path for path in root.glob(pattern) if path.is_file())
+        if relative_paths is None:
+            files = sorted(path for path in root.glob(pattern) if path.is_file())
+            missing_relative_paths: list[str] = []
+        else:
+            requested_paths = [root / item for item in relative_paths]
+            files = [path for path in requested_paths if path.is_file()]
+            missing_relative_paths = [
+                path.relative_to(root).as_posix()
+                for path in requested_paths
+                if not path.is_file()
+            ]
     except OSError as exc:
         return {
             "status": "error",
@@ -1675,12 +1822,13 @@ def _content_digest_for_file_set(
             "reason": f"input_digest_list_error:{type(exc).__name__}",
             "facts_only": True,
         }
-    if not files:
+    if not files or missing_relative_paths:
         return {
             "status": "missing",
             "source_kind": source_kind,
             "root": str(root).replace("\\", "/"),
             "file_count": 0,
+            "missing_relative_paths": missing_relative_paths[:20],
             "facts_only": True,
         }
 
@@ -1731,6 +1879,7 @@ def _build_frozen_replay_input_digests(
     *,
     snapshot_root: Path,
     account_snapshot_root: Path | None,
+    trading_days: list[str] | None = None,
 ) -> JsonDict:
     account_history_root = (
         _resolve_account_snapshot_history_dir(account_snapshot_root=account_snapshot_root)
@@ -1741,6 +1890,11 @@ def _build_frozen_replay_input_digests(
         root=snapshot_root,
         pattern="*_stock_selection_by_trader.json",
         source_kind="selector_snapshot_root",
+        relative_paths=(
+            [f"{day}_stock_selection_by_trader.json" for day in trading_days]
+            if trading_days is not None
+            else None
+        ),
     )
     account_seed = (
         _content_digest_for_file_set(
@@ -2747,6 +2901,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
 
     frozen_input_digests = _build_frozen_replay_input_digests(
         snapshot_root=snapshot_root,
+        trading_days=list(trading_days),
         account_snapshot_root=(
             Path(str(request.account_snapshot_root))
             if str(request.account_snapshot_root or "").strip()

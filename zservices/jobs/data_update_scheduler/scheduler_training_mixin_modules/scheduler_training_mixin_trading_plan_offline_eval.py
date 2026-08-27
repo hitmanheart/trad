@@ -447,11 +447,14 @@ def _rebuild_current_selector_snapshots_for_fair25d(
 ) -> JsonDict:
     """Build isolated current-selector snapshots before a research fair25d replay."""
     try:
+        from config.path_manager import get_path_manager
         from zinfra.di.bootstrap import get_container
         from zinfra.di.service_bootstrap import bootstrap_services
         from zservices.data.unified_symbol_service import get_unified_symbol_service
         from zservices.trading.stock_selection_snapshot_replay_service import (
+            _fingerprint_payload,
             _replay_stock_selection_history_for_days,
+            build_formal_current_replay_request_identity,
             validate_stock_selection_snapshot_time_alignment,
         )
         from zservices.trading.stock_selector_config_registry import (
@@ -485,18 +488,43 @@ def _rebuild_current_selector_snapshots_for_fair25d(
 
         snapshot_root = Path("runtime_data") / "research_current_selector_snapshots" / _safe_fair25d_snapshot_path_token(runtime_channel) / _safe_fair25d_snapshot_path_token(trace_id)
         bootstrap_services(get_container())
+        unified_root = Path(get_path_manager().get_data_dir())
+        replay_request_identity = build_formal_current_replay_request_identity(
+            trading_days=list(selected_days),
+            trader_types=list(_FORMAL_TEAM_TRADER_TYPES),
+            unified_root=unified_root,
+        )
+        request_fingerprint = _fingerprint_payload(replay_request_identity)
         result = _replay_stock_selection_history_for_days(
             trading_days=list(selected_days),
             trader_types=list(_FORMAL_TEAM_TRADER_TYPES),
             snapshot_out_dir=snapshot_root,
-            overwrite=True,
-            progress_path=None,
+            overwrite=False,
+            progress_path=snapshot_root / "progress.json",
             symbol_service_provider=get_unified_symbol_service,
+            replay_request_identity=replay_request_identity,
+            stage_input_fingerprint=request_fingerprint,
+            replay_unified_root=unified_root,
         )
+        post_run_identity = build_formal_current_replay_request_identity(
+            trading_days=list(selected_days),
+            trader_types=list(_FORMAL_TEAM_TRADER_TYPES),
+            unified_root=unified_root,
+        )
+        if _fingerprint_payload(post_run_identity) != request_fingerprint:
+            return {
+                "status": "error",
+                "reason": "current_selector_snapshot_inputs_changed_during_rebuild",
+                "snapshot_root": str(snapshot_root).replace("\\", "/"),
+                "request_fingerprint": request_fingerprint,
+                "facts_only": True,
+            }
         written = _dict_or_empty(result.get("written"))
         skipped = _dict_or_empty(result.get("skipped"))
         failed_days = _int_or_default(result.get("failed_days"))
-        covered_days = _int_or_default(written.get("sl"))
+        covered_days = _int_or_default(written.get("sl")) + _int_or_default(
+            skipped.get("sl")
+        )
         time_alignment = validate_stock_selection_snapshot_time_alignment(
             snapshot_root=snapshot_root,
             current_selector_activation=selector_activation,
@@ -518,6 +546,7 @@ def _rebuild_current_selector_snapshots_for_fair25d(
             "failed_days": failed_days,
             "selector_activation": selector_activation,
             "time_alignment": time_alignment,
+            "request_fingerprint": request_fingerprint,
             "replay": dict(result),
             "facts_only": True,
         }

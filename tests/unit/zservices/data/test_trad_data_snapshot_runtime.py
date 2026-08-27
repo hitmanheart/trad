@@ -14,10 +14,14 @@ from typing import Any, cast
 import pytest
 
 from zservices.data.trad_data_snapshot_runtime import (
+    SNAPSHOT_GENERATION_MARKER_NAME,
+    SnapshotInputFileRequirement,
     _write_json,
+    build_snapshot_input_receipt,
     build_snapshot_status,
     ensure_snapshot_ready,
     hold_unified_snapshot_read_lease,
+    refresh_unified_snapshot,
 )
 
 
@@ -234,3 +238,194 @@ def test_build_snapshot_status_marks_snapshot_stale_when_sector_dictionary_diffe
     assert out["sector_global_snapshots_in_sync"] is False
     assert out["snapshot_ready"] is False
     assert out["status"] == "stale"
+
+
+def test_snapshot_input_receipt_is_root_independent_and_content_bound(
+    tmp_path: Path,
+) -> None:
+    roots = [tmp_path / "mount_a", tmp_path / "mount_b"]
+    requirement = SnapshotInputFileRequirement(
+        family="stock_behavior",
+        relative_path="derived/day.csv",
+        trade_date="2026-08-25",
+        required_columns=("trade_date", "symbol", "feature_version"),
+    )
+    for root in roots:
+        path = root / "derived" / "day.csv"
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            "trade_date,symbol,feature_version\n20260825,000001.SZ,v1\n",
+            encoding="utf-8",
+        )
+
+    first = build_snapshot_input_receipt(
+        unified_root=roots[0],
+        requirements=[requirement],
+        coverage_start_date="2026-08-25",
+        coverage_end_date="2026-08-25",
+    )
+    second = build_snapshot_input_receipt(
+        unified_root=roots[1],
+        requirements=[requirement],
+        coverage_start_date="2026-08-25",
+        coverage_end_date="2026-08-25",
+    )
+    assert first["status"] == "ready"
+    assert first["content_digest"] == second["content_digest"]
+
+    (roots[1] / "derived" / "day.csv").write_text(
+        "trade_date,symbol,feature_version\n20260825,000001.SZ,v2\n",
+        encoding="utf-8",
+    )
+    changed = build_snapshot_input_receipt(
+        unified_root=roots[1],
+        requirements=[requirement],
+        coverage_start_date="2026-08-25",
+        coverage_end_date="2026-08-25",
+    )
+    assert changed["content_digest"] != first["content_digest"]
+
+
+@pytest.mark.parametrize(
+    ("requirements", "reason"),
+    [
+        (
+            [
+                SnapshotInputFileRequirement(
+                    family="escape",
+                    relative_path="../outside.csv",
+                )
+            ],
+            "invalid_snapshot_input_relative_path:../outside.csv",
+        ),
+        (
+            [
+                SnapshotInputFileRequirement(family="first", relative_path="same.csv"),
+                SnapshotInputFileRequirement(family="second", relative_path="same.csv"),
+            ],
+            "duplicate_snapshot_input_path",
+        ),
+    ],
+)
+def test_snapshot_input_receipt_rejects_invalid_requirements(
+    tmp_path: Path,
+    requirements: list[SnapshotInputFileRequirement],
+    reason: str,
+) -> None:
+    (tmp_path / "same.csv").write_text("value\n1\n", encoding="utf-8")
+    receipt = build_snapshot_input_receipt(
+        unified_root=tmp_path,
+        requirements=requirements,
+        coverage_start_date="2026-08-25",
+        coverage_end_date="2026-08-25",
+    )
+    assert receipt["status"] == "not_ready"
+    issues = cast(list[dict[str, object]], receipt["issues"])
+    assert any(str(issue.get("reason")) == reason for issue in issues)
+
+
+def test_snapshot_input_receipt_rejects_missing_columns_and_json_values(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "day.csv").write_text("trade_date,symbol\n20260825,000001.SZ\n", encoding="utf-8")
+    (tmp_path / "manifest.json").write_text(
+        json.dumps({"status": "partial", "schema_version": "wrong"}),
+        encoding="utf-8",
+    )
+    receipt = build_snapshot_input_receipt(
+        unified_root=tmp_path,
+        requirements=[
+            SnapshotInputFileRequirement(
+                family="stock_behavior",
+                relative_path="day.csv",
+                required_columns=("trade_date", "symbol", "feature_version"),
+            ),
+            SnapshotInputFileRequirement(
+                family="stock_behavior_manifest",
+                relative_path="manifest.json",
+                expected_json_values=(("status", "ready"),),
+            ),
+        ],
+        coverage_start_date="2026-08-25",
+        coverage_end_date="2026-08-25",
+    )
+    reasons = {
+        str(issue.get("reason"))
+        for issue in cast(list[dict[str, object]], receipt["issues"])
+    }
+    assert reasons == {
+        "snapshot_input_columns_missing",
+        "snapshot_input_json_values_mismatch",
+    }
+
+
+def test_snapshot_refresh_writes_generation_marker(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    host = tmp_path / "host"
+    snapshot = tmp_path / "snapshot"
+    status_path = tmp_path / "runtime_data" / "status.json"
+    snapshot.mkdir()
+    _write_daily_file(host / "raw" / "stock" / "stock_daily" / "daily", "20260323_stock_daily.csv")
+    _write_daily_file(host / "raw" / "index" / "daily", "20260323_index_daily.csv")
+    _write_trading_calendar(host / "trading_calendar.csv", ["2026-03-23"])
+    monkeypatch.setattr(
+        "zservices.data.trad_data_snapshot_runtime.SNAPSHOT_STATUS_LAST_PATH",
+        status_path,
+    )
+    monkeypatch.setattr(
+        "zservices.data.trad_data_snapshot_runtime.SNAPSHOT_READER_LOCK_DIR",
+        tmp_path / "runtime_data" / "readers",
+    )
+
+    result = refresh_unified_snapshot(
+        source_root=host,
+        snapshot_root=snapshot,
+        required_end_date="2026-03-23",
+        refresh_reason="unit_test_generation_marker",
+    )
+
+    marker = json.loads(
+        (snapshot / SNAPSHOT_GENERATION_MARKER_NAME).read_text(encoding="utf-8")
+    )
+    assert result["status"] == "ready_after_refresh"
+    assert marker["schema_version"] == "trad_data_snapshot_generation_v1"
+    assert marker["generation_id"] == result["receipt_id"]
+    assert marker["required_end_ymd"] == "20260323"
+
+
+def test_snapshot_refresh_does_not_mark_an_incomplete_generation_ready(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    host = tmp_path / "host"
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    _write_daily_file(
+        host / "raw" / "stock" / "stock_daily" / "daily",
+        "20260320_stock_daily.csv",
+    )
+    _write_daily_file(
+        host / "raw" / "index" / "daily",
+        "20260320_index_daily.csv",
+    )
+    _write_trading_calendar(host / "trading_calendar.csv", ["2026-03-20"])
+    monkeypatch.setattr(
+        "zservices.data.trad_data_snapshot_runtime.SNAPSHOT_STATUS_LAST_PATH",
+        tmp_path / "runtime_data" / "status.json",
+    )
+    monkeypatch.setattr(
+        "zservices.data.trad_data_snapshot_runtime.SNAPSHOT_READER_LOCK_DIR",
+        tmp_path / "runtime_data" / "readers",
+    )
+
+    result = refresh_unified_snapshot(
+        source_root=host,
+        snapshot_root=snapshot,
+        required_end_date="2026-03-23",
+        refresh_reason="unit_test_incomplete_generation",
+    )
+
+    assert result["status"] == "stale_after_refresh"
+    assert not (snapshot / SNAPSHOT_GENERATION_MARKER_NAME).exists()

@@ -67,6 +67,13 @@
 - 检查项（冻结）
   - 快照回执必须存在
   - 回执里的 `latest_trade_date >= end_date`
+  - 对声明为同源或可比较的 selector replay，还必须绑定本次完整刷新生成的 snapshot generation，并校验窗口覆盖和核心数据族/schema readiness；全局日期 ready 不能替代 generation 身份。
+- selector replay receipt 边界
+  - T1 receipt 使用 generation marker 表示同一份完整冻结视图，并补充交易日历、日行情、复权、行为特征等核心 readiness 检查；它不是 selector 全部实读文件的 exhaustive manifest。
+  - `scheduler_iofast`/兼容 `heavy` 只读挂载冻结卷，reader lease 覆盖配置冻结、replay、运行后复核和 staging 发布，因此完整刷新或 generation 变化会在发布前被拒绝。
+  - MarketEnv、structure intent 与 score-return blend 校准位于项目 `runtime_data`，由 selector/replay request 按真实 resolver 单独绑定内容身份。
+  - 只有重新研究 selector 排序原因时，才按 active feature-set 生成 T2 actual-read manifest；不要把它升级成每日研究的全局万能 profile。
+  - `runtime_data/tmp/run_receipts/` 只用于运行可观测性；可比较资格以嵌入 research request 的确定性 identity/fingerprint 为准。
 - 不通过就退出（fail-fast）
   - 人话：宁可不跑，也不要用旧数据跑出`看似正确但其实错`的报告。
 
@@ -77,7 +84,7 @@
 ## 5) 用快照 runner 开跑（长跑任务入口）
 
 - 当前正式语义：用 `scheduler_iofast` service 跑对照回测 / 周更回测，让读盘快、输入不漂移。
-- 固定验收：run_receipt 里记录 `snapshot_receipt_id`，且任务产物与默认口径一致。
+- 固定验收：研究 request 记录 snapshot generation/核心 readiness digest，运行前后 identity 一致，任务产物与默认口径一致。run receipt 只作运维可观测性，不作为可比较资格或必须镜像某个不存在字段的契约。
 
 - 说明：
   - `scheduler_iofast` 与历史 `heavy` 配置等价（都把 `/app/trad_data/unified` 绑定到 ext4 只读快照卷）；当前命令和人工操作统一使用 `scheduler_iofast`。

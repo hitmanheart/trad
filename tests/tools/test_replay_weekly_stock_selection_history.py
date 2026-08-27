@@ -21,9 +21,86 @@ from share.contracts.model_version_contracts import (
 from tools import replay_weekly_stock_selection_history as m
 
 
+@pytest.fixture(autouse=True)
+def _stub_formal_current_replay_identity_builder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CLI tests isolate argument wiring from filesystem-heavy identity construction."""
+    import zservices.trading.stock_selection_snapshot_replay_service as replay_service
+
+    def _build_identity(**kwargs: object) -> dict[str, object]:
+        return {
+            "schema_version": "formal_current_selector_replay_identity_v1",
+            "alignment_mode": "formal-current",
+            "trading_days": list(kwargs.get("trading_days") or []),
+            "trader_types": list(kwargs.get("trader_types") or []),
+            "selector_version_id": "selector_fixture",
+            "selector_config_digest": "selector-config-fixture",
+            "candidate_generation_config_digest": "candidate-config-fixture",
+            "trad_data_input_receipt": {
+                "status": "ready",
+                "content_digest": "trad-data-fixture",
+            },
+        }
+
+    monkeypatch.setattr(
+        replay_service,
+        "build_formal_current_replay_request_identity",
+        _build_identity,
+    )
+    monkeypatch.setattr(
+        replay_service,
+        "build_stock_selection_replay_runtime_inputs_identity",
+        lambda **_kwargs: {
+            "market_env_daily_facts": {"status": "ready"},
+            "structure_intent_fullscope": {"status": "not_available"},
+        },
+    )
+
+
 def test_replay_weekly_stock_selection_history_no_longer_imports_moe_weekly_compare_service() -> None:
     src = Path("tools/replay_weekly_stock_selection_history.py").read_text(encoding="utf-8")
     assert "stock_selection_moe_weekly_compare_service" not in src
+
+
+@pytest.mark.parametrize("alignment_mode", ["research-compare", "historical-baseline"])
+def test_non_formal_selector_replay_requires_an_isolated_output_root(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    alignment_mode: str,
+) -> None:
+    import zinfra.utils.offline_mode as offline_mode
+    import zservices.preflight.coverage_readiness.index_service as coverage_service
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        offline_mode,
+        "enforce_offline_env",
+        lambda **_kwargs: nullcontext(),
+    )
+    monkeypatch.setattr(
+        coverage_service,
+        "ensure_coverage_readiness",
+        lambda **_kwargs: ["2026-08-25"],
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "replay_weekly_stock_selection_history.py",
+            "--start-day",
+            "2026-08-25",
+            "--end-day",
+            "2026-08-25",
+            "--alignment-mode",
+            alignment_mode,
+        ],
+    )
+
+    with pytest.raises(
+        SystemExit,
+        match="non_formal_selector_replay_requires_isolated_snapshot_out_dir",
+    ):
+        m.main()
 
 
 def test_replay_weekly_stock_selection_history_main_uses_stock_selection_snapshot_replay_helper(
@@ -79,12 +156,15 @@ def test_replay_weekly_stock_selection_history_main_uses_stock_selection_snapsho
     assert captured.get("trading_days") == ["2026-03-06", "2026-03-10"]
     assert captured.get("trader_types") == ["stable", "trend"]
     assert captured.get("overwrite") is False
-    assert captured.get("progress_path") is None
+    assert captured.get("progress_path") == (
+        Path("runtime_data") / "stock_selection_history" / "progress.json"
+    )
     assert captured.get("snapshot_out_dir") == Path("runtime_data") / "stock_selection_history"
     assert captured.get("selector_config_override") is None
     assert captured.get("selector_version_id_override") is None
     assert captured.get("candidate_generation_config_override") is None
     assert captured.get("max_candidates_by_trader") is None
+    assert isinstance(captured.get("replay_unified_root"), Path)
     out = capsys.readouterr().out
     assert "picked_days=2" in out
     assert '"alignment_mode": "formal-current"' in out
@@ -203,6 +283,8 @@ def test_replay_weekly_stock_selection_history_manifest_override_isolated_and_ve
             "2026-03-06",
             "--trader-types",
             "explorer",
+            "--alignment-mode",
+            "research-compare",
             "--selector-manifest-path",
             str(manifest_path),
             "--snapshot-out-dir",
@@ -242,6 +324,8 @@ def test_replay_weekly_stock_selection_history_candidate_config_override_is_rese
             "2026-03-06",
             "--snapshot-out-dir",
             str(snapshot_root),
+            "--alignment-mode",
+            "research-compare",
             "--candidate-generation-config-path",
             str(config_path),
         ],
@@ -320,12 +404,17 @@ def test_replay_weekly_stock_selection_history_manifest_rejects_formal_snapshot_
             "2026-03-06",
             "--trader-types",
             "explorer",
+            "--alignment-mode",
+            "research-compare",
             "--selector-manifest-path",
             str(manifest_path),
         ],
     )
 
-    with pytest.raises(SystemExit, match="research_selector_manifest_requires_existing_manifest_and_isolated_snapshot_out_dir"):
+    with pytest.raises(
+        SystemExit,
+        match="non_formal_selector_replay_requires_isolated_snapshot_out_dir",
+    ):
         m.main()
 
 
@@ -357,6 +446,8 @@ def test_replay_weekly_stock_selection_history_rejects_null_manifest_models(
             "2026-03-06",
             "--end-day",
             "2026-03-06",
+            "--alignment-mode",
+            "research-compare",
             "--selector-manifest-path",
             str(manifest_path),
             "--snapshot-out-dir",
@@ -898,5 +989,8 @@ def test_replay_weekly_stock_selection_history_style_fit_arm_requires_research_c
         ],
     )
 
-    with pytest.raises(SystemExit, match="style_fit_experiment_requires_research_compare"):
+    with pytest.raises(
+        SystemExit,
+        match="formal_current_replay_forbids_research_overrides_use_research_compare",
+    ):
         m.main()

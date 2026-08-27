@@ -898,33 +898,36 @@ def _build_isolated_formal_reference_selector_snapshots(
     expected_selector_model_path_by_trader: Mapping[str, object] | None = None,
 ) -> JsonDict:
     """Rebuild current-selector snapshots in a run-only directory for formal replay."""
-    existing = _validate_formal_reference_selector_snapshot_root(
-        snapshot_root=snapshot_root,
-        trading_days=trading_days,
-        expected_selector_version=expected_selector_version,
-        trader_type=trader_type,
-        expected_selector_model_path=expected_selector_model_path,
-        expected_selector_model_path_by_trader=expected_selector_model_path_by_trader,
-    )
-    if str(existing.get("status") or "") == "ok":
-        return {**existing, "source": "run_isolated_current_selector_snapshot_reuse"}
-
     try:
+        from config.path_manager import get_path_manager
         from zinfra.di.bootstrap import get_container
         from zinfra.di.service_bootstrap import bootstrap_services
         from zservices.data.unified_symbol_service import get_unified_symbol_service
         from zservices.trading.stock_selection_snapshot_replay_service import (
+            _fingerprint_payload,
             _replay_stock_selection_history_for_days,
+            build_formal_current_replay_request_identity,
         )
 
         bootstrap_services(get_container())
+        unified_root = Path(get_path_manager().get_data_dir())
+        replay_request_identity = build_formal_current_replay_request_identity(
+            trading_days=[str(day) for day in trading_days],
+            trader_types=["stable", "trend", "opportunistic", "explorer"],
+            unified_root=unified_root,
+        )
+        request_fingerprint = _fingerprint_payload(replay_request_identity)
+        effective_snapshot_root = snapshot_root / request_fingerprint
         replay = _replay_stock_selection_history_for_days(
             trading_days=[str(day) for day in trading_days],
             trader_types=["stable", "trend", "opportunistic", "explorer"],
-            snapshot_out_dir=snapshot_root,
+            snapshot_out_dir=effective_snapshot_root,
             overwrite=False,
-            progress_path=None,
+            progress_path=effective_snapshot_root / "progress.json",
             symbol_service_provider=get_unified_symbol_service,
+            replay_request_identity=replay_request_identity,
+            stage_input_fingerprint=request_fingerprint,
+            replay_unified_root=unified_root,
         )
     except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError) as exc:
         return {
@@ -932,11 +935,10 @@ def _build_isolated_formal_reference_selector_snapshots(
             "reason": "formal_current_selector_snapshot_rebuild_failed",
             "snapshot_root": str(snapshot_root.as_posix()),
             "error": f"{type(exc).__name__}:{exc}",
-            "canonical_snapshot_validation": dict(existing),
         }
 
     validated = _validate_formal_reference_selector_snapshot_root(
-        snapshot_root=snapshot_root,
+        snapshot_root=effective_snapshot_root,
         trading_days=trading_days,
         expected_selector_version=expected_selector_version,
         trader_type=trader_type,
@@ -947,15 +949,18 @@ def _build_isolated_formal_reference_selector_snapshots(
         return {
             "status": "blocked",
             "reason": "formal_current_selector_snapshot_rebuild_incomplete",
-            "snapshot_root": str(snapshot_root.as_posix()),
-            "canonical_snapshot_validation": dict(existing),
+            "snapshot_root": str(effective_snapshot_root.as_posix()),
             "replay": dict(replay),
             "rebuilt_snapshot_validation": dict(validated),
         }
     return {
         **validated,
-        "source": "run_isolated_current_selector_snapshot_rebuild",
-        "canonical_snapshot_validation": dict(existing),
+        "source": (
+            "run_isolated_current_selector_snapshot_reuse"
+            if str(replay.get("resume_status") or "") == "completed_batch_reused"
+            else "run_isolated_current_selector_snapshot_rebuild"
+        ),
+        "request_fingerprint": request_fingerprint,
         "replay": dict(replay),
     }
 
@@ -1034,9 +1039,7 @@ def _resolve_formal_reference_current_selector_snapshot_root(
             expected_selector_model_path=expected_selector_model_path,
             expected_selector_model_path_by_trader=expected_selector_model_path_by_trader,
         )
-    if str(canonical_validation.get("status") or "") != "ok":
-        if isolated_snapshot_root is None:
-            return canonical_validation
+    if isolated_snapshot_root is not None:
         rebuilt = _build_isolated_formal_reference_selector_snapshots(
             snapshot_root=isolated_snapshot_root,
             trading_days=trading_days,
@@ -1064,6 +1067,8 @@ def _resolve_formal_reference_current_selector_snapshot_root(
             "candidate_snapshot_path": str(candidate_path.as_posix()),
             "source_snapshot_path": str(source_snapshot_path.as_posix()),
         }
+    if str(canonical_validation.get("status") or "") != "ok":
+        return canonical_validation
 
     return {
         "status": "ok",

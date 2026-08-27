@@ -107,6 +107,45 @@ def _numeric_or_none(value: object) -> float | None:
         return None
 
 
+def resolve_structure_intent_window(
+    *,
+    root: Path,
+    trade_date: str,
+) -> tuple[Path | None, JsonDict | None]:
+    """Resolve the same structure-intent file and window used by the stock pool."""
+    if not root.exists():
+        return None, None
+    candidate_paths: list[Path] = []
+    report_last = root / "structure_intent_report_last.json"
+    if report_last.exists():
+        candidate_paths.append(report_last)
+    history_dir = root / "structure_intent_report_history"
+    if history_dir.exists():
+        candidate_paths.extend(sorted(history_dir.glob("*.json"), reverse=True))
+
+    target_trade_date = str(trade_date or "").strip()
+    for path in candidate_paths:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS:
+            continue
+        results = _as_object_dict(payload.get("results")) if isinstance(payload, dict) else {}
+        windows = results.get("windows")
+        if not isinstance(windows, list):
+            continue
+        for window in windows:
+            if not isinstance(window, dict):
+                continue
+            window_payload = _as_object_dict(window)
+            if (
+                str(window_payload.get("status") or "") == "ready"
+                and str(window_payload.get("trade_date") or "")
+                == target_trade_date
+            ):
+                return path, window_payload
+    return None, None
+
+
 class StockPoolManager(UnifiedBaseManager):
     """股票池管理器，负责筛选非垃圾股并维护股票池
     继承BaseManager以统一配置管理和初始化模式
@@ -529,82 +568,50 @@ class StockPoolManager(UnifiedBaseManager):
             "symbol_count": 0,
         }
         root = self._get_structure_intent_fullscope_dir()
-        if not root.exists():
+        path, matched_window = resolve_structure_intent_window(
+            root=root,
+            trade_date=str(trade_date),
+        )
+        if path is None or matched_window is None:
+            diag["status"] = "trade_date_not_found"
             return pd.DataFrame(), diag
 
-        candidate_paths: list[Path] = []
-        report_last = root / "structure_intent_report_last.json"
-        if report_last.exists():
-            candidate_paths.append(report_last)
-        hist_dir = root / "structure_intent_report_history"
-        if hist_dir.exists():
-            candidate_paths.extend(sorted(hist_dir.glob("*.json"), reverse=True))
-
-        if not candidate_paths:
-            return pd.DataFrame(), diag
-
-        target_trade_date = str(trade_date or "").strip()
-        for path in candidate_paths:
-            try:
-                payload = json.loads(path.read_text(encoding="utf-8"))
-            except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS:
+        symbol_readout_map = _as_object_dict(matched_window.get("symbol_readout_map"))
+        rows: JsonRows = []
+        for symbol, row in symbol_readout_map.items():
+            if not isinstance(row, dict):
                 continue
-            results = _as_object_dict(payload.get("results")) if isinstance(payload, dict) else {}
-            raw_windows = results.get("windows")
-            windows = raw_windows if isinstance(raw_windows, list) else []
-            matched_window: JsonDict | None = None
-            for window in windows:
-                if not isinstance(window, dict):
-                    continue
-                window_payload = _as_object_dict(window)
-                if str(window_payload.get("status") or "") != "ready":
-                    continue
-                if str(window_payload.get("trade_date") or "") != target_trade_date:
-                    continue
-                matched_window = window_payload
-                break
-            if matched_window is None:
-                continue
-
-            symbol_readout_map = _as_object_dict(matched_window.get("symbol_readout_map"))
-            rows: JsonRows = []
-            for symbol, row in symbol_readout_map.items():
-                if not isinstance(row, dict):
-                    continue
-                scores = _as_object_dict(row.get("structure_scores"))
-                rows.append(
-                    {
-                        "symbol": str(symbol),
-                        "structure_pullback_quality": _numeric_or_none(
-                            scores.get("pullback_quality")
-                        ),
-                        "structure_distribution_risk_score": _numeric_or_none(
-                            scores.get("distribution_risk_score")
-                        ),
-                    }
-                )
-            if not rows:
-                diag.update(
-                    {
-                        "status": "matched_window_empty",
-                        "source_path": str(path).replace("\\", "/"),
-                    }
-                )
-                return pd.DataFrame(), diag
-
-            frame = pd.DataFrame(rows)
-            frame["symbol"] = frame["symbol"].astype(str)
-            diag.update(
+            scores = _as_object_dict(row.get("structure_scores"))
+            rows.append(
                 {
-                    "status": "ok",
-                    "source_path": str(path).replace("\\", "/"),
-                    "symbol_count": int(len(frame)),
+                    "symbol": str(symbol),
+                    "structure_pullback_quality": _numeric_or_none(
+                        scores.get("pullback_quality")
+                    ),
+                    "structure_distribution_risk_score": _numeric_or_none(
+                        scores.get("distribution_risk_score")
+                    ),
                 }
             )
-            return frame, diag
+        if not rows:
+            diag.update(
+                {
+                    "status": "matched_window_empty",
+                    "source_path": str(path).replace("\\", "/"),
+                }
+            )
+            return pd.DataFrame(), diag
 
-        diag["status"] = "trade_date_not_found"
-        return pd.DataFrame(), diag
+        frame = pd.DataFrame(rows)
+        frame["symbol"] = frame["symbol"].astype(str)
+        diag.update(
+            {
+                "status": "ok",
+                "source_path": str(path).replace("\\", "/"),
+                "symbol_count": int(len(frame)),
+            }
+        )
+        return frame, diag
 
     def _list_snapshot_files(
         self,
@@ -866,9 +873,12 @@ class StockPoolManager(UnifiedBaseManager):
         # 单一 Universe：不再区分轻量/完整模式。
         # 完全离线：不触发外部请求，缺失字段则跳过并在报告中记录原因。
         report: JsonRows = []
-        as_of_yyyymmdd = "".join(ch for ch in str(as_of_date or "") if ch.isdigit())[:8]
-        if len(as_of_yyyymmdd) != 8:
-            as_of_yyyymmdd = None
+        normalized_as_of = "".join(
+            ch for ch in str(as_of_date or "") if ch.isdigit()
+        )[:8]
+        as_of_yyyymmdd: str | None = (
+            normalized_as_of if len(normalized_as_of) == 8 else None
+        )
 
         def _add_step(
             *,

@@ -156,6 +156,7 @@ services:
     env_file:
       - .env
     environment:
+      - SCHEDULER_EXECUTION_LANE=research_iofast
       - PYTHONDONTWRITEBYTECODE=1
       - PYTHONUNBUFFERED=1
       - PYTHONPATH=/app

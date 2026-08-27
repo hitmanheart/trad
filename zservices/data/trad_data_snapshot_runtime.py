@@ -18,8 +18,9 @@ import shutil
 import subprocess
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import date as _date
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,9 +34,21 @@ SNAPSHOT_UNIFIED_ROOT = Path("/snapshot_unified")
 SNAPSHOT_STATUS_LAST_PATH = Path("runtime_data/tmp/trad_data_snapshot_status_last.json")
 SNAPSHOT_REFRESH_LOCK_PATH = "runtime_data/tmp/locks/trad_data_unified_snapshot_refresh.lock"
 SNAPSHOT_READER_LOCK_DIR = Path("runtime_data/tmp/locks/trad_data_unified_snapshot_readers")
+SNAPSHOT_GENERATION_MARKER_NAME = ".trad_snapshot_generation.json"
 DEFAULT_WAIT_TIMEOUT_SECONDS = 15 * 60
 DEFAULT_WAIT_POLL_SECONDS = 3.0
 JsonDict = dict[str, object]
+
+
+@dataclass(frozen=True)
+class SnapshotInputFileRequirement:
+    """One exact file a research task will read from a unified-data view."""
+
+    family: str
+    relative_path: str
+    trade_date: str = ""
+    required_columns: tuple[str, ...] = ()
+    expected_json_values: tuple[tuple[str, str], ...] = ()
 
 
 def _utc_now_iso_z() -> str:
@@ -51,8 +64,6 @@ def _int_or_zero(value: object) -> int:
         return 0
 
 
-
-
 def _write_json(path: Path, payload: JsonDict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
@@ -65,6 +76,208 @@ def _write_json(path: Path, payload: JsonDict) -> None:
         tmp.replace(path)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        while chunk := source.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _normalise_requirement_path(*, unified_root: Path, relative_path: str) -> tuple[str, Path]:
+    normalized = str(relative_path or "").strip().replace("\\", "/")
+    relative = Path(normalized)
+    if not normalized or relative.is_absolute() or ".." in relative.parts:
+        raise ValueError(f"invalid_snapshot_input_relative_path:{normalized or 'empty'}")
+    root = unified_root.resolve()
+    resolved = (root / relative).resolve()
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise ValueError(f"snapshot_input_path_outside_root:{normalized}") from exc
+    return Path(*relative.parts).as_posix(), resolved
+
+
+def build_snapshot_input_receipt(
+    *,
+    unified_root: Path,
+    requirements: Sequence[SnapshotInputFileRequirement],
+    coverage_start_date: str,
+    coverage_end_date: str,
+) -> JsonDict:
+    """Build a stable, root-independent identity for exact research inputs."""
+    normalized_requirements = sorted(
+        list(requirements),
+        key=lambda item: (str(item.family), str(item.trade_date), str(item.relative_path)),
+    )
+    files: list[JsonDict] = []
+    issues: list[JsonDict] = []
+    seen_paths: set[str] = set()
+    for requirement in normalized_requirements:
+        family = str(requirement.family or "").strip()
+        if not family:
+            issues.append(
+                {
+                    "family": "",
+                    "trade_date": str(requirement.trade_date or ""),
+                    "relative_path": str(requirement.relative_path or ""),
+                    "reason": "snapshot_input_family_missing",
+                }
+            )
+            continue
+        try:
+            relative_path, path = _normalise_requirement_path(
+                unified_root=unified_root,
+                relative_path=requirement.relative_path,
+            )
+        except ValueError as exc:
+            issues.append(
+                {
+                    "family": family,
+                    "trade_date": str(requirement.trade_date or ""),
+                    "relative_path": str(requirement.relative_path or ""),
+                    "reason": str(exc),
+                }
+            )
+            continue
+        if relative_path in seen_paths:
+            issues.append(
+                {
+                    "family": family,
+                    "trade_date": str(requirement.trade_date or ""),
+                    "relative_path": relative_path,
+                    "reason": "duplicate_snapshot_input_path",
+                }
+            )
+            continue
+        seen_paths.add(relative_path)
+        file_row: JsonDict = {
+            "family": family,
+            "trade_date": str(requirement.trade_date or ""),
+            "relative_path": relative_path,
+            "required_columns": list(requirement.required_columns),
+            "expected_json_values": {
+                str(key): str(value)
+                for key, value in requirement.expected_json_values
+            },
+        }
+        if not path.is_file():
+            file_row["status"] = "missing"
+            issues.append({**file_row, "reason": "snapshot_input_file_missing"})
+            files.append(file_row)
+            continue
+        try:
+            observed_columns: list[str] = []
+            observed_json_schema: JsonDict = {}
+            if path.suffix.lower() == ".csv":
+                with path.open("r", encoding="utf-8-sig", newline="") as source:
+                    observed_columns = [str(item) for item in (csv.reader(source).__next__())]
+                missing_columns = sorted(
+                    set(requirement.required_columns).difference(observed_columns)
+                )
+                if missing_columns:
+                    file_row.update(
+                        {
+                            "status": "schema_mismatch",
+                            "observed_columns": observed_columns,
+                            "missing_columns": missing_columns,
+                        }
+                    )
+                    issues.append({**file_row, "reason": "snapshot_input_columns_missing"})
+                    files.append(file_row)
+                    continue
+            elif path.suffix.lower() == ".json":
+                payload = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("json_root_not_object")
+                observed_json_schema = {
+                    key: payload.get(key)
+                    for key in ("status", "schema_version", "feature_version", "trade_date")
+                    if payload.get(key) not in (None, "")
+                }
+                expected_json_values = {
+                    str(key): str(value)
+                    for key, value in requirement.expected_json_values
+                }
+                mismatched_json_values = {
+                    key: {
+                        "expected": expected,
+                        "actual": str(payload.get(key) or ""),
+                    }
+                    for key, expected in expected_json_values.items()
+                    if str(payload.get(key) or "") != expected
+                }
+                if mismatched_json_values:
+                    file_row.update(
+                        {
+                            "status": "schema_mismatch",
+                            "observed_json_schema": observed_json_schema,
+                            "mismatched_json_values": mismatched_json_values,
+                        }
+                    )
+                    issues.append(
+                        {
+                            **file_row,
+                            "reason": "snapshot_input_json_values_mismatch",
+                        }
+                    )
+                    files.append(file_row)
+                    continue
+            file_row.update(
+                {
+                    "status": "ready",
+                    "size_bytes": int(path.stat().st_size),
+                    "sha256": _sha256_file(path),
+                    **(
+                        {"observed_columns": observed_columns}
+                        if observed_columns
+                        else {}
+                    ),
+                    **(
+                        {"observed_json_schema": observed_json_schema}
+                        if observed_json_schema
+                        else {}
+                    ),
+                }
+            )
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, StopIteration, ValueError) as exc:
+            file_row["status"] = "read_error"
+            issues.append(
+                {
+                    **file_row,
+                    "reason": f"snapshot_input_read_error:{type(exc).__name__}",
+                }
+            )
+        files.append(file_row)
+
+    stable_payload: JsonDict = {
+        "schema_version": "trad_data_snapshot_input_receipt_v1",
+        "coverage_start_date": str(coverage_start_date or ""),
+        "coverage_end_date": str(coverage_end_date or ""),
+        "files": files,
+    }
+    ready = bool(files) and not issues and len(files) == len(normalized_requirements)
+    return {
+        **stable_payload,
+        "status": "ready" if ready else "not_ready",
+        "file_count": int(len(files)),
+        "content_digest": (
+            hashlib.sha256(
+                json.dumps(
+                    stable_payload,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest()
+            if ready
+            else ""
+        ),
+        "issues": issues,
+        "facts_only": True,
+    }
 
 
 def _iso_to_ymd(iso_date: str) -> str:
@@ -443,6 +656,9 @@ def refresh_unified_snapshot(
     started = time.time()
     wipe_diag = _wipe_dir_contents(snapshot_root)
     subprocess.run(["sh", "-lc", f"cp -a {source_root.as_posix()}/. {snapshot_root.as_posix()}/"], check=True)
+    # The source is a live SSOT and must never be able to carry a stale ready
+    # marker into a new snapshot generation.
+    (snapshot_root / SNAPSHOT_GENERATION_MARKER_NAME).unlink(missing_ok=True)
     elapsed = float(time.time() - started)
     post_status = build_snapshot_status(
         host_root=source_root,
@@ -450,6 +666,30 @@ def refresh_unified_snapshot(
         required_end_date=required_end_date,
         refresh_reason=refresh_reason,
     )
+    if bool(post_status.get("snapshot_ready")):
+        _write_json(
+            snapshot_root / SNAPSHOT_GENERATION_MARKER_NAME,
+            {
+                "schema_version": "trad_data_snapshot_generation_v1",
+                "status": "ready",
+                "generation_id": receipt_id,
+                "generated_at": _utc_now_iso_z(),
+                "required_end_ymd": required_end_ymd,
+                "source_latest_stock_daily_ymd": str(
+                    _json_dict(
+                        _json_dict(post_status.get("host")).get("stock_daily")
+                    ).get("latest_trade_date")
+                    or ""
+                ),
+                "source_latest_index_daily_ymd": str(
+                    _json_dict(
+                        _json_dict(post_status.get("host")).get("index_daily")
+                    ).get("latest_trade_date")
+                    or ""
+                ),
+                "facts_only": True,
+            },
+        )
     out = {
         **dict(post_status),
         "status": "ready_after_refresh" if bool(post_status.get("snapshot_ready")) else "stale_after_refresh",
@@ -590,6 +830,9 @@ __all__ = [
     "HOST_UNIFIED_ROOT",
     "SNAPSHOT_UNIFIED_ROOT",
     "SNAPSHOT_STATUS_LAST_PATH",
+    "SNAPSHOT_GENERATION_MARKER_NAME",
+    "SnapshotInputFileRequirement",
+    "build_snapshot_input_receipt",
     "build_snapshot_status",
     "collect_unified_data_latest_dates",
     "ensure_snapshot_ready",
