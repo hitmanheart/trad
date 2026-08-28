@@ -246,3 +246,30 @@ def test_generate_context_hub_manifest_marks_missing_required_assets(tmp_path: P
     assert any(item["key"] == "stock_selection_quality" for item in manifest["assets"])
     assert (output_root / "manifest" / "context_hub_last.json").exists()
     assert (output_root / "evaluation" / "evaluation_index_last.json").exists()
+
+
+def test_context_hub_keeps_unavailable_current_fair25d_as_optional_context(tmp_path: Path) -> None:
+    input_root = tmp_path / "runtime_data"
+    output_root = input_root / "context_hub"
+
+    _write_json(input_root / "promotion_evidence_last.json", {"as_of_date": "2026-04-03"})
+    _write_json(
+        input_root / "review" / "review_case_pack_last.json",
+        {"case_meta": {"as_of_date": "2026-04-03"}},
+    )
+    _write_json(input_root / "review" / "review_memory_last.json", {"as_of_date": "2026-04-03"})
+    _write_json(input_root / "review" / "strategy_quality_last.json", {"as_of_date": "2026-04-03"})
+
+    manifest = generate_context_hub_manifest(
+        input_root=input_root,
+        output_root=output_root,
+        write=False,
+        resolve_current_fair25d=False,
+    )
+
+    offline_eval = next(item for item in manifest["assets"] if item["key"] == "trading_plan_offline_eval")
+    assert manifest["status"] == "ok"
+    assert manifest["missing_required_assets"] == []
+    assert offline_eval["required"] is False
+    assert offline_eval["exists"] is False
+    assert manifest["input_sources"]["trading_plan_offline_eval"] is None

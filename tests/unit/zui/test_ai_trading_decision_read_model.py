@@ -85,7 +85,7 @@ def _compact_request() -> dict[str, object]:
             "eligible_symbols": [held, candidate],
         }
     return {
-        "schema_version": "ai_trading_decision_compact_request_v1",
+        "schema_version": "ai_trading_decision_compact_request_v2",
         "status": "ready",
         "track_id": "A",
         "research_only": True,
@@ -124,6 +124,7 @@ def _validated_response() -> dict[str, object]:
         "schema_version": "trading_decision_v1",
         "ai_input_fingerprint": FINGERPRINT,
         "status": "ready",
+        "external_evidence": [],
         "decisions_by_trader": decisions,
     }
 
@@ -192,10 +193,14 @@ def test_ready_report_normalizes_formal_account_target_to_seat_local() -> None:
     assert held["formal_target_position_account"] == 0.025
     assert held["formal_target_position_seat_local"] == 0.10
     assert held["raw_target_position_seat_local"] == 0.10
+    assert held["raw_current_position_seat_local"] == 0.20
+    assert held["research_position_intent"] == "reduce"
     candidate = rows[("stable", stable_candidate)]
     assert candidate["formal_target_position_seat_local"] == 0.20
     assert candidate["ai_target_position_seat_local"] == 0.30
     assert candidate["compiled_target_position_seat_local"] == 0.30
+    assert candidate["raw_current_position_seat_local"] == 0.0
+    assert candidate["research_position_intent"] == "open"
     assert candidate["ai_adopted"] is True
 
 
@@ -260,13 +265,59 @@ def test_identity_mismatch_fails_closed_without_partial_rows() -> None:
     assert "formal_compiler_as_of_date_mismatch" in result["blockers"]
 
 
-def test_incomplete_raw_union_or_inconsistent_scale_fails_closed() -> None:
+def test_formal_only_nonheld_symbols_use_technical_raw_zero() -> None:
+    request = _compact_request()
+    traders = _dict(_dict(request["model_input"])["traders"])
+    stable = _dict(traders["stable"])
+    eligible_only = "900001.SZ"
+    outside_a_universe = "900002.SZ"
+    eligible = stable["eligible_symbols"]
+    assert isinstance(eligible, list)
+    stable["eligible_symbols"] = [*eligible, eligible_only]
+    traders["stable"] = stable
+    request["model_input"] = {"traders": traders}
+
+    formal = _formal_plan()
+    signals = _rows(formal["signals"])
+    signals.extend(
+        [
+            {
+                "symbol": eligible_only,
+                "owner_trader": "stable",
+                "seat_id": "stable",
+                "target_position": 0.025,
+            },
+            {
+                "symbol": outside_a_universe,
+                "owner_trader": "stable",
+                "seat_id": "stable",
+                "target_position": 0.025,
+            },
+        ]
+    )
+    formal["signals"] = signals
+
+    result = _build(formal=formal, request=request)
+
+    assert result["status"] == "ready"
+    rows = {
+        str(row["symbol"]): row
+        for row in _rows(result["rows"])
+        if row["trader"] == "stable"
+    }
+    for symbol in (eligible_only, outside_a_universe):
+        assert rows[symbol]["raw_target_position_seat_local"] == 0.0
+        assert rows[symbol]["ai_target_position_seat_local"] == 0.0
+        assert rows[symbol]["compiled_target_position_seat_local"] == 0.0
+
+
+def test_missing_current_holding_raw_row_fails_closed() -> None:
     request = _compact_request()
     traders = _dict(_dict(request["model_input"])["traders"])
     stable = _dict(traders["stable"])
     raw = _rows(stable["policy_raw_target_rows"])
-    raw[0]["seat_to_account_position_scale"] = 0.20
-    stable["policy_raw_target_rows"] = raw[:1]
+    held, _ = _symbols("stable")
+    stable["policy_raw_target_rows"] = [row for row in raw if row["symbol"] != held]
     traders["stable"] = stable
     request["model_input"] = {"traders": traders}
 
@@ -274,7 +325,64 @@ def test_incomplete_raw_union_or_inconsistent_scale_fails_closed() -> None:
 
     assert result["status"] == "unavailable"
     blockers = [str(item) for item in result["blockers"]]
-    assert any(item.startswith("policy_raw_union_incomplete:stable:") for item in blockers)
+    assert f"policy_raw_holding_incomplete:stable:{held}" in blockers
+
+
+def test_research_position_intent_covers_all_target_changes() -> None:
+    response = _validated_response()
+    decisions = _dict(response["decisions_by_trader"])
+    compiled = _compiler_target()
+    seats = _dict(compiled["seats"])
+    expected = {
+        "stable": (0.0, "exit"),
+        "trend": (0.30, "increase"),
+        "opportunistic": (0.20, "maintain"),
+        "explorer": (0.10, "reduce"),
+    }
+    for trader, (target_position, _) in expected.items():
+        held, _ = _symbols(trader)
+        decision = _dict(decisions[trader])
+        response_targets = _rows(decision["targets"])
+        response_targets[0]["target_position_seat_local"] = target_position
+        decision["targets"] = response_targets
+        decisions[trader] = decision
+
+        seat = _dict(seats[trader])
+        compiled_targets = _rows(seat["targets"])
+        compiled_targets[0]["target_position_seat_local"] = target_position
+        seat["targets"] = compiled_targets
+        seats[trader] = seat
+        assert compiled_targets[0]["symbol"] == held
+    response["decisions_by_trader"] = decisions
+    compiled["seats"] = seats
+
+    result = _build(response=response, compiled=compiled)
+
+    rows = {
+        (str(row["trader"]), str(row["symbol"])): row
+        for row in _rows(result["rows"])
+    }
+    for trader, (_, intent) in expected.items():
+        held, candidate = _symbols(trader)
+        assert rows[(trader, held)]["research_position_intent"] == intent
+        if trader != "explorer":
+            assert rows[(trader, candidate)]["research_position_intent"] == "open"
+
+
+def test_invalid_raw_current_position_fails_closed() -> None:
+    request = _compact_request()
+    traders = _dict(_dict(request["model_input"])["traders"])
+    stable = _dict(traders["stable"])
+    raw = _rows(stable["policy_raw_target_rows"])
+    raw[0]["rl_current_position_seat_local"] = "invalid"
+    stable["policy_raw_target_rows"] = raw
+    traders["stable"] = stable
+    request["model_input"] = {"traders": traders}
+
+    result = _build(request=request)
+
+    assert result["status"] == "unavailable"
+    assert "policy_raw_current_invalid:stable:0" in result["blockers"]
 
 
 def test_read_model_imports_no_writer_ledger_registry_or_file_api() -> None:

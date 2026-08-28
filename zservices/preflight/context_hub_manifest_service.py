@@ -171,7 +171,7 @@ _ASSET_SPECS: tuple[ContextHubAssetSpec, ...] = (
         # input_root. The default runtime root uses the current resolver below.
         "snapshot_path": Path("trading_plan_offline_eval_last.json"),
         "history_dir": Path("trading_plan_offline_eval_history"),
-        "required": True,
+        "required": False,
         "priority": 10,
         "summary": "当前 formal-current fair25d 指纹化评估快照。",
         "tags": ["evaluation", "formal", "money", "current_fair25d"],

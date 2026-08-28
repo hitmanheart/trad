@@ -23,7 +23,7 @@ JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
 DEFAULT_AI_POLICY_PATH = Path("config/ai_trading_decision_policy.json")
-DEFAULT_AI_RESEARCH_ROOT = Path("runtime_data/research/ai_trading_decision")
+DEFAULT_AI_RESEARCH_ROOT = Path("ai_trading/runtime")
 
 _TRADERS = tuple(str(value) for value in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
 _REQUEST_ID_PATTERN = re.compile(r"^atd_[0-9a-f]{32}$")
@@ -100,7 +100,7 @@ def _load_enabled_policy(path: Path) -> tuple[JsonDict | None, list[str]]:
         return None, ["ai_policy_missing_or_invalid"]
     if policy.get("enabled") is not True:
         return None, ["ai_policy_disabled"]
-    if str(policy.get("schema_version") or "") != "ai_trading_decision_policy_v1":
+    if str(policy.get("schema_version") or "") != "ai_trading_decision_policy_v3":
         return None, ["ai_policy_schema_invalid"]
     if not str(policy.get("policy_version") or "").strip():
         return None, ["ai_policy_version_missing"]

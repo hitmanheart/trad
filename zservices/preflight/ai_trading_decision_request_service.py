@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import math
@@ -31,9 +32,9 @@ from zservices.trading.production_aligned_replay_account_timeline import (
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
-AI_INPUT_SCHEMA_VERSION = "ai_trading_decision_input_v1"
-AI_REQUEST_SCHEMA_VERSION = "ai_trading_decision_compact_request_v1"
-AI_INPUT_ALLOWLIST_VERSION = "ai_trading_decision_model_input_allowlist_v3"
+AI_INPUT_SCHEMA_VERSION = "ai_trading_decision_input_v2"
+AI_REQUEST_SCHEMA_VERSION = "ai_trading_decision_compact_request_v2"
+AI_INPUT_ALLOWLIST_VERSION = "ai_trading_decision_model_input_allowlist_v5"
 AI_TRACK_ID = "A"
 
 _MARKET_ENV_FIELDS: tuple[str, ...] = (
@@ -99,6 +100,60 @@ _STYLE_PROFILE_FIELDS: tuple[str, ...] = (
     "stage1_pool_strategy",
     "stage2_pool_strategy",
 )
+_STOCK_BEHAVIOR_FIELDS: tuple[str, ...] = (
+    "amplitude_mean_20d",
+    "gap_up_freq_20d",
+    "limit_up_like_freq_60d",
+    "long_upper_shadow_freq_20d",
+    "long_lower_shadow_freq_20d",
+    "turnover_spike_freq_20d",
+    "return_skew_20d",
+    "crash_tail_ratio_20d",
+    "volume_ratio_10d",
+    "relative_strength_20d",
+    "amount_ratio_10v10",
+    "volume_ratio_10v10",
+    "energy_confirm_uptrend",
+    "energy_stall_risk",
+    "quiet_pullback_quality",
+)
+_STOCK_BEHAVIOR_STATUS_FIELDS: tuple[str, ...] = (
+    "feature_version",
+    "ready",
+    "missing_reason",
+    "source_window_start",
+    "source_window_end",
+)
+_PRICE_POSITION_FIELDS: tuple[str, ...] = (
+    "return_5d",
+    "return_10d",
+    "return_20d",
+    "return_60d",
+    "close_to_ma5_pct",
+    "close_to_ma10_pct",
+    "close_to_ma20_pct",
+    "close_to_ma60_pct",
+    "drawdown_from_60d_high",
+)
+_STRUCTURE_INTENT_STATUS_FIELDS: tuple[str, ...] = (
+    "risk_flags",
+    "row_status",
+    "coverage_ratio",
+    "coverage_ratio_bucket",
+    "missing_required_features",
+    "freshness_days",
+)
+_STRUCTURE_SCORE_FIELDS: tuple[str, ...] = (
+    "startup_strength",
+    "pullback_quality",
+    "distribution_risk_score",
+    "breakdown_risk_score",
+)
+_SECTOR_RESONANCE_FIELDS: tuple[str, ...] = (
+    "sector_heat_resonance_score",
+    "sector_breadth_ratio",
+    "sector_concentration_hhi",
+)
 _FORBIDDEN_MODEL_INPUT_KEYS: frozenset[str] = frozenset(
     {
         "formal_target",
@@ -114,7 +169,14 @@ _FORBIDDEN_MODEL_INPUT_KEYS: frozenset[str] = frozenset(
     }
 )
 _MODEL_INPUT_KEYS = frozenset(
-    {"decision_context", "market", "execution_contract", "traders", "evidence_gaps"}
+    {
+        "decision_context",
+        "market",
+        "execution_contract",
+        "traders",
+        "evidence",
+        "evidence_gaps",
+    }
 )
 _DECISION_CONTEXT_KEYS = frozenset({"as_of_date", "decision_cutoff", "execution_date"})
 _MARKET_KEYS = frozenset({"market_env", "market_breadth"})
@@ -136,9 +198,7 @@ _EXECUTION_CONTRACT_KEYS = frozenset(
         "seat_position_ordering_semantics",
     }
 )
-_COST_MODEL_KEYS = frozenset(
-    {"model_id", "commission", "slippage", "transaction_cost_rate"}
-)
+_COST_MODEL_KEYS = frozenset({"model_id", "commission", "slippage", "transaction_cost_rate"})
 _TRADER_INPUT_KEYS = frozenset(
     {
         "selector_topn",
@@ -148,6 +208,15 @@ _TRADER_INPUT_KEYS = frozenset(
         "style_profile",
     }
 )
+_EVIDENCE_KEYS = frozenset({"as_of_date", "sector_resonance", "symbols"})
+_SECTOR_RESONANCE_KEYS = frozenset(("as_of_date", *_SECTOR_RESONANCE_FIELDS))
+_SYMBOL_EVIDENCE_KEYS = frozenset(
+    {"stock_behavior", "structure_intent", "price_position"}
+)
+_STOCK_BEHAVIOR_KEYS = frozenset((*_STOCK_BEHAVIOR_STATUS_FIELDS, *_STOCK_BEHAVIOR_FIELDS))
+_PRICE_POSITION_KEYS = frozenset(_PRICE_POSITION_FIELDS)
+_STRUCTURE_INTENT_KEYS = frozenset((*_STRUCTURE_INTENT_STATUS_FIELDS, "structure_scores"))
+_STRUCTURE_SCORE_KEYS = frozenset(_STRUCTURE_SCORE_FIELDS)
 _SELECTOR_TOPN_KEYS = frozenset({"symbol", "score"})
 _ACCOUNT_KEYS = frozenset({"cash", "positions"})
 _STYLE_PROFILE_KEYS = frozenset(_STYLE_PROFILE_FIELDS)
@@ -293,11 +362,7 @@ def resolve_ai_decision_clock(
             resolved_calendar = get_calendar_service()
         except RuntimeError:
             blockers.append("trading_calendar_service_unavailable")
-    execution_date = (
-        _resolve_next_trading_day(as_of_date=plan_day, calendar_service=resolved_calendar)
-        if resolved_calendar is not None and plan_day
-        else None
-    )
+    execution_date = _resolve_next_trading_day(as_of_date=plan_day, calendar_service=resolved_calendar) if resolved_calendar is not None and plan_day else None
     if execution_date is None:
         blockers.append("next_trading_day_unavailable")
     return {
@@ -374,9 +439,7 @@ def _build_selector_identity_refs(
         {
             "snapshot_content_digest": str(snapshot_identity.get("content_digest") or ""),
             "snapshot_schema_version": str(selector_snapshot.get("snapshot_schema_version") or ""),
-            "candidate_generation_version_id": str(
-                selector_snapshot.get("candidate_generation_version_id") or ""
-            ),
+            "candidate_generation_version_id": str(selector_snapshot.get("candidate_generation_version_id") or ""),
             "manifest_content_digest": str(manifest_identity.get("content_digest") or ""),
             "by_trader": trader_refs,
         },
@@ -411,9 +474,7 @@ def _build_rl_identity_refs(
             project_root / "models" / "metadata" / f"{artifact_id}.json" if artifact_id else None,
             project_root=project_root,
         )
-        expected_serving_artifact = str(
-            serving.get("rl_artifact_id") or serving.get("artifact_id") or ""
-        ).strip()
+        expected_serving_artifact = str(serving.get("rl_artifact_id") or serving.get("artifact_id") or "").strip()
         if not identity:
             blockers.append(f"rl_incumbent_identity_missing:{trader}")
         if not artifact_id or not str(identity.get("run_id") or "").strip():
@@ -494,12 +555,8 @@ def _build_account_input(
     try:
         resolved_root = account_root.resolve(strict=False)
         resolved_snapshot = account_snapshot_path.resolve(strict=False)
-        resolved_history_root = (account_root / "account_snapshot_history").resolve(
-            strict=False
-        )
-        resolved_formal_root = (project_root / "runtime_data" / "accounting").resolve(
-            strict=False
-        )
+        resolved_history_root = (account_root / "account_snapshot_history").resolve(strict=False)
+        resolved_formal_root = (project_root / "runtime_data" / "accounting").resolve(strict=False)
     except (OSError, RuntimeError):
         blockers.append("a_track_account_path_unresolvable")
         resolved_root = account_root
@@ -508,10 +565,7 @@ def _build_account_input(
         resolved_formal_root = project_root / "runtime_data" / "accounting"
     if resolved_root == resolved_formal_root or resolved_formal_root in resolved_root.parents:
         blockers.append("a_track_formal_account_root_forbidden")
-    if (
-        resolved_snapshot == resolved_history_root
-        or resolved_history_root not in resolved_snapshot.parents
-    ):
+    if resolved_snapshot == resolved_history_root or resolved_history_root not in resolved_snapshot.parents:
         blockers.append("a_track_account_snapshot_outside_history_root")
 
     epoch_path = account_root / "account_epoch.json"
@@ -520,13 +574,7 @@ def _build_account_input(
     snapshot_identity = _identity_for_file(account_snapshot_path, project_root=project_root)
     epoch_id = str(_dict_or_empty(epoch).get("epoch_id") or "").strip()
     seed_state_digest = str(_dict_or_empty(epoch).get("seed_state_digest") or "").strip()
-    if (
-        epoch is None
-        or epoch.get("research_only") is not True
-        or str(epoch.get("lane_id") or "") != AI_TRACK_ID
-        or not epoch_id
-        or not seed_state_digest
-    ):
+    if epoch is None or epoch.get("research_only") is not True or str(epoch.get("lane_id") or "") != AI_TRACK_ID or not epoch_id or not seed_state_digest:
         blockers.append("a_track_account_epoch_identity_invalid")
     if str(epoch_identity.get("status") or "") != "ok":
         blockers.append("a_track_account_epoch_content_identity_missing")
@@ -626,11 +674,7 @@ def build_ai_trading_decision_account_input(
     blockers: list[str] = []
     if account_root is None:
         blockers.append("a_track_account_root_missing")
-    account_snapshot = (
-        _read_json_dict(account_snapshot_path)
-        if account_snapshot_path is not None
-        else None
-    )
+    account_snapshot = _read_json_dict(account_snapshot_path) if account_snapshot_path is not None else None
     if account_snapshot_path is None or account_snapshot is None:
         blockers.append("a_track_account_snapshot_missing_or_invalid")
     if account_root is None or account_snapshot_path is None or account_snapshot is None:
@@ -661,9 +705,7 @@ def _validate_a_track_raw_plan(
         blockers.append("a_track_raw_plan_type_invalid")
     if str(metadata.get("as_of_date") or "") != str(decision_clock.get("as_of_date") or ""):
         blockers.append("a_track_raw_as_of_date_mismatch")
-    if str(metadata.get("decision_cutoff") or "") != str(
-        decision_clock.get("decision_cutoff") or ""
-    ):
+    if str(metadata.get("decision_cutoff") or "") != str(decision_clock.get("decision_cutoff") or ""):
         blockers.append("a_track_raw_decision_cutoff_mismatch")
 
     raw_account_identity = _dict_or_empty(raw_plan_payload.get("account_identity"))
@@ -767,6 +809,610 @@ def _build_market_input(
     )
 
 
+def _csv_scalar(value: object) -> object:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        number = float(text)
+    except ValueError:
+        return text
+    return number if math.isfinite(number) else None
+
+
+def _evidence_source_identity(
+    *,
+    path: Path | None,
+    project_root: Path,
+    status: str,
+    source_date: str = "",
+    generated_at: str = "",
+    cutoff_valid: bool = False,
+    projected_symbol_count: int | None = None,
+) -> JsonDict:
+    file_identity = _identity_for_file(path, project_root=project_root)
+    identity: JsonDict = {
+        "status": status,
+        "path": str(file_identity.get("path") or ""),
+        "content_digest": str(file_identity.get("content_digest") or ""),
+        "source_date": source_date,
+        "generated_at": generated_at,
+        "cutoff_valid": cutoff_valid,
+    }
+    if projected_symbol_count is not None:
+        identity["projected_symbol_count"] = projected_symbol_count
+    return identity
+
+
+def _load_stock_behavior_evidence(
+    *,
+    project_root: Path,
+    as_of_date: str,
+    decision_cutoff: datetime | None,
+    eligible_symbols: set[str],
+) -> tuple[dict[str, JsonDict], JsonDict, list[str], str]:
+    yyyymmdd = as_of_date.replace("-", "")
+    manifest_path = project_root / "trad_data" / "unified" / "derived" / "stock_behavior" / "manifest" / f"{yyyymmdd}_stock_behavior_manifest.json"
+    manifest = _read_json_dict(manifest_path)
+    generated = _parse_aware_datetime(_dict_or_empty(manifest).get("generated_at_utc"))
+    generated_text = generated.isoformat() if generated is not None else ""
+    cutoff_valid = generated is not None and decision_cutoff is not None and generated <= decision_cutoff
+    source_date = str(_dict_or_empty(manifest).get("trade_date_iso") or "")
+    manifest_status = "missing" if manifest is None else "invalid"
+    if (
+        manifest is None
+        or str(manifest.get("status") or "") != "ready"
+        or source_date != as_of_date
+        or not cutoff_valid
+        or not set(_STOCK_BEHAVIOR_FIELDS).issubset(str(item) for item in _list_or_empty(manifest.get("feature_columns")))
+    ):
+        if manifest is not None and generated is not None and not cutoff_valid:
+            manifest_status = "late"
+        identity: JsonDict = {
+            "manifest": _evidence_source_identity(
+                path=manifest_path,
+                project_root=project_root,
+                status=manifest_status,
+                source_date=source_date,
+                generated_at=generated_text,
+                cutoff_valid=cutoff_valid,
+            )
+        }
+        return (
+            {},
+            identity,
+            ["stock_behavior_evidence_missing"],
+            _path_label(
+                manifest_path,
+                project_root=project_root,
+            ),
+        )
+    daily_path = _project_path(manifest.get("daily_path"), project_root=project_root)
+    if daily_path is None or not daily_path.is_file():
+        identity = {
+            "manifest": _evidence_source_identity(
+                path=manifest_path,
+                project_root=project_root,
+                status="ready",
+                source_date=source_date,
+                generated_at=generated_text,
+                cutoff_valid=True,
+            ),
+            "daily": _evidence_source_identity(
+                path=daily_path,
+                project_root=project_root,
+                status="missing",
+                source_date=source_date,
+                generated_at=generated_text,
+                cutoff_valid=True,
+            ),
+        }
+        return {}, identity, ["stock_behavior_evidence_missing"], (_path_label(daily_path, project_root=project_root) if daily_path is not None else "")
+    rows: dict[str, JsonDict] = {}
+    duplicate_symbols: set[str] = set()
+    observed_dates: set[str] = set()
+    fieldnames: set[str] = set()
+    try:
+        with daily_path.open("r", encoding="utf-8-sig", newline="") as stream:
+            reader = csv.DictReader(stream)
+            fieldnames = {str(item) for item in (reader.fieldnames or [])}
+            for raw in reader:
+                observed_dates.add(str(raw.get("trade_date") or "").strip())
+                symbol = str(raw.get("symbol") or "").strip()
+                if symbol not in eligible_symbols:
+                    continue
+                if symbol in rows:
+                    duplicate_symbols.add(symbol)
+                    continue
+                feature_values = {field: _csv_scalar(raw.get(field)) for field in _STOCK_BEHAVIOR_FIELDS}
+                ready = _csv_scalar(raw.get("ready_flag")) == 1.0 and all(isinstance(value, (int, float)) for value in feature_values.values())
+                projected: JsonDict = {
+                    "feature_version": str(raw.get("feature_version") or ""),
+                    "ready": ready,
+                    "missing_reason": str(raw.get("missing_reason") or "") if ready else str(raw.get("missing_reason") or "projected_feature_missing_or_invalid"),
+                    "source_window_start": str(raw.get("source_window_start") or ""),
+                    "source_window_end": str(raw.get("source_window_end") or ""),
+                }
+                if ready:
+                    projected.update(feature_values)
+                rows[symbol] = projected
+    except (OSError, csv.Error, UnicodeError):
+        rows = {}
+    required_columns = {
+        "trade_date",
+        "symbol",
+        "feature_version",
+        "ready_flag",
+        "missing_reason",
+        "source_window_start",
+        "source_window_end",
+        *_STOCK_BEHAVIOR_FIELDS,
+    }
+    source_ready = rows != {} and required_columns.issubset(fieldnames) and observed_dates == {as_of_date} and not duplicate_symbols
+    if not source_ready:
+        rows = {}
+    ready_count = sum(1 for row in rows.values() if row.get("ready") is True)
+    gaps = [] if source_ready and ready_count == len(eligible_symbols) else ["stock_behavior_evidence_partial"] if source_ready else ["stock_behavior_evidence_missing"]
+    identity = {
+        "manifest": _evidence_source_identity(
+            path=manifest_path,
+            project_root=project_root,
+            status="ready",
+            source_date=source_date,
+            generated_at=generated_text,
+            cutoff_valid=True,
+        ),
+        "daily": _evidence_source_identity(
+            path=daily_path,
+            project_root=project_root,
+            status="ready" if source_ready else "invalid",
+            source_date=source_date,
+            generated_at=generated_text,
+            cutoff_valid=True,
+            projected_symbol_count=len(rows),
+        ),
+        "eligible_symbol_count": len(eligible_symbols),
+        "ready_symbol_count": ready_count,
+    }
+    return rows, identity, gaps, _path_label(daily_path, project_root=project_root)
+
+
+def _stock_daily_snapshot_date(path: Path) -> str:
+    suffix = "_stock_daily.csv"
+    if not path.name.endswith(suffix):
+        return ""
+    raw = path.name[: -len(suffix)]
+    if len(raw) != 8 or not raw.isdigit():
+        return ""
+    try:
+        return date(int(raw[:4]), int(raw[4:6]), int(raw[6:8])).isoformat()
+    except ValueError:
+        return ""
+
+
+def _build_price_position_row(daily_changes_pct: list[float]) -> JsonDict | None:
+    if len(daily_changes_pct) != 61:
+        return None
+    relative_closes = [1.0]
+    for daily_change_pct in daily_changes_pct[1:]:
+        factor = 1.0 + daily_change_pct / 100.0
+        if not math.isfinite(factor) or factor <= 0.0:
+            return None
+        relative_closes.append(relative_closes[-1] * factor)
+    current = relative_closes[-1]
+    metrics: JsonDict = {}
+    for horizon in (5, 10, 20, 60):
+        metrics[f"return_{horizon}d"] = round(
+            current / relative_closes[-1 - horizon] - 1.0,
+            10,
+        )
+        moving_average = sum(relative_closes[-horizon:]) / float(horizon)
+        metrics[f"close_to_ma{horizon}_pct"] = round(
+            current / moving_average - 1.0,
+            10,
+        )
+    rolling_high = max(relative_closes[-60:])
+    metrics["drawdown_from_60d_high"] = round(current / rolling_high - 1.0, 10)
+    if any(_finite_number(value) is None for value in metrics.values()):
+        return None
+    return metrics
+
+
+def _load_price_position_evidence(
+    *,
+    project_root: Path,
+    as_of_date: str,
+    decision_cutoff: datetime | None,
+    eligible_symbols: set[str],
+) -> tuple[dict[str, JsonDict], JsonDict, list[str], str]:
+    daily_root = (
+        project_root
+        / "trad_data"
+        / "unified"
+        / "raw"
+        / "stock"
+        / "stock_daily"
+        / "daily"
+    )
+    source_path = _path_label(daily_root, project_root=project_root)
+    candidates = sorted(
+        (
+            (source_date, path)
+            for path in daily_root.glob("*_stock_daily.csv")
+            if (source_date := _stock_daily_snapshot_date(path))
+            and source_date <= as_of_date
+        ),
+        key=lambda item: (item[0], item[1].as_posix()),
+    )
+    selected = candidates[-61:]
+    cutoff_valid = (
+        decision_cutoff is not None
+        and bool(selected)
+        and selected[-1][0] <= decision_cutoff.date().isoformat()
+    )
+    window_ready = (
+        len(selected) == 61
+        and selected[-1][0] == as_of_date
+        and cutoff_valid
+    )
+    source_identities = [
+        {
+            "trade_date": source_date,
+            "path": _path_label(path, project_root=project_root),
+            "content_digest": _file_digest(path),
+        }
+        for source_date, path in selected
+    ]
+    content_identity_ready = window_ready and all(
+        str(item.get("content_digest") or "") for item in source_identities
+    )
+    identity: JsonDict = {
+        "status": "missing" if not window_ready else "invalid",
+        "path": source_path,
+        "content_digest": (
+            _content_digest(source_identities) if content_identity_ready else ""
+        ),
+        "source_date": selected[-1][0] if selected else "",
+        "source_window_start": selected[0][0] if selected else "",
+        "source_window_end": selected[-1][0] if selected else "",
+        "source_file_count": len(selected),
+        "source_identity_semantics": "ordered_trade_date_path_sha256_v1",
+        "cutoff_valid": cutoff_valid,
+        "eligible_symbol_count": len(eligible_symbols),
+        "ready_symbol_count": 0,
+    }
+    if not content_identity_ready:
+        return {}, identity, ["price_position_evidence_missing"], source_path
+
+    changes_by_symbol: dict[str, dict[str, float]] = {
+        symbol: {} for symbol in eligible_symbols
+    }
+    source_ready = True
+    for source_date, path in selected:
+        observed_dates: set[str] = set()
+        duplicate_symbols: set[str] = set()
+        try:
+            with path.open("r", encoding="utf-8-sig", newline="") as stream:
+                reader = csv.DictReader(stream)
+                fieldnames = {str(item) for item in (reader.fieldnames or [])}
+                if not {"trade_date", "symbol", "pct_chg"}.issubset(fieldnames):
+                    source_ready = False
+                    break
+                for raw in reader:
+                    row_date = str(raw.get("trade_date") or "").strip()
+                    observed_dates.add(row_date)
+                    symbol = str(raw.get("symbol") or "").strip()
+                    if symbol not in eligible_symbols:
+                        continue
+                    if symbol in changes_by_symbol and row_date in changes_by_symbol[symbol]:
+                        duplicate_symbols.add(symbol)
+                        continue
+                    change_pct = _finite_number(_csv_scalar(raw.get("pct_chg")))
+                    if change_pct is not None and change_pct > -100.0:
+                        changes_by_symbol[symbol][row_date] = change_pct
+        except (OSError, csv.Error, UnicodeError):
+            source_ready = False
+            break
+        if observed_dates != {source_date} or duplicate_symbols:
+            source_ready = False
+            break
+    if not source_ready:
+        identity["status"] = "invalid"
+        return {}, identity, ["price_position_evidence_missing"], source_path
+
+    source_dates = [source_date for source_date, _ in selected]
+    rows: dict[str, JsonDict] = {}
+    for symbol in sorted(eligible_symbols):
+        symbol_changes = changes_by_symbol[symbol]
+        if set(symbol_changes) != set(source_dates):
+            continue
+        projected = _build_price_position_row(
+            [symbol_changes[source_date] for source_date in source_dates]
+        )
+        if projected is not None:
+            rows[symbol] = projected
+    identity["status"] = "ready"
+    identity["ready_symbol_count"] = len(rows)
+    gaps = (
+        []
+        if len(rows) == len(eligible_symbols)
+        else ["price_position_evidence_partial"]
+    )
+    return rows, identity, gaps, source_path
+
+
+def _structure_intent_exact_window(
+    payload: Mapping[str, object],
+    *,
+    as_of_date: str,
+) -> JsonDict:
+    results = _dict_or_empty(payload.get("results"))
+    matches = [_dict_or_empty(item) for item in _list_or_empty(results.get("windows")) if isinstance(item, Mapping) and str(item.get("trade_date") or "") == as_of_date]
+    return matches[0] if len(matches) == 1 else {}
+
+
+def _resolve_structure_intent_source(
+    *,
+    project_root: Path,
+    as_of_date: str,
+    decision_cutoff: datetime | None,
+) -> tuple[Path | None, JsonDict | None]:
+    history_root = project_root / "runtime_data" / "tmp" / "structure_intent_fullscope" / "structure_intent_report_history"
+    candidates: list[tuple[datetime | None, Path, JsonDict]] = []
+    for path in sorted(history_root.glob(f"{as_of_date}_*_structure_intent_report.json")):
+        payload = _read_json_dict(path)
+        if payload is None:
+            continue
+        generated = _parse_aware_datetime(payload.get("generated_at"))
+        candidates.append((generated, path, payload))
+    if not candidates:
+        return None, None
+    eligible = [item for item in candidates if item[0] is not None and decision_cutoff is not None and item[0] <= decision_cutoff and _structure_intent_exact_window(item[2], as_of_date=as_of_date)]
+    pool = eligible or candidates
+    _, path, payload = max(
+        pool,
+        key=lambda item: (
+            item[0].timestamp() if item[0] is not None else float("-inf"),
+            item[1].as_posix(),
+        ),
+    )
+    return path, payload
+
+
+def _load_structure_intent_evidence(
+    *,
+    project_root: Path,
+    as_of_date: str,
+    decision_cutoff: datetime | None,
+    eligible_symbols: set[str],
+) -> tuple[dict[str, JsonDict], JsonDict, list[str], str]:
+    path, payload = _resolve_structure_intent_source(
+        project_root=project_root,
+        as_of_date=as_of_date,
+        decision_cutoff=decision_cutoff,
+    )
+    source_path = _path_label(path, project_root=project_root) if path is not None else ""
+    if payload is None:
+        identity = _evidence_source_identity(
+            path=path,
+            project_root=project_root,
+            status="missing",
+        )
+        return {}, identity, ["structure_intent_evidence_missing"], source_path
+    generated = _parse_aware_datetime(payload.get("generated_at"))
+    generated_text = generated.isoformat() if generated is not None else ""
+    cutoff_valid = generated is not None and decision_cutoff is not None and generated <= decision_cutoff
+    exact = _structure_intent_exact_window(payload, as_of_date=as_of_date)
+    symbol_map = _dict_or_empty(exact.get("symbol_readout_map"))
+    source_ready = (
+        str(payload.get("status") or "") == "ready"
+        and payload.get("research_only") is True
+        and payload.get("facts_only") is True
+        and cutoff_valid
+        and str(exact.get("status") or "") == "ready"
+        and str(exact.get("symbol_scope") or "") == "stock_daily_symbols"
+        and bool(symbol_map)
+    )
+    if not source_ready:
+        status = "late" if generated is not None and not cutoff_valid else "invalid"
+        identity = _evidence_source_identity(
+            path=path,
+            project_root=project_root,
+            status=status,
+            source_date=str(exact.get("trade_date") or ""),
+            generated_at=generated_text,
+            cutoff_valid=cutoff_valid,
+        )
+        return {}, identity, ["structure_intent_evidence_missing"], source_path
+    rows: dict[str, JsonDict] = {}
+    complete_symbols: set[str] = set()
+    for symbol in sorted(eligible_symbols):
+        source = _dict_or_empty(symbol_map.get(symbol))
+        if not source:
+            continue
+        scores = {field: value for field in _STRUCTURE_SCORE_FIELDS if (value := _finite_number(_dict_or_empty(source.get("structure_scores")).get(field))) is not None}
+        risk_flags = [str(item) for item in _list_or_empty(source.get("risk_flags")) if isinstance(item, str)]
+        missing_features = [str(item) for item in _list_or_empty(source.get("missing_required_features")) if isinstance(item, str)]
+        coverage_ratio = _finite_number(source.get("coverage_ratio"))
+        freshness_days = _finite_number(source.get("freshness_days"))
+        projected: JsonDict = {
+            "risk_flags": risk_flags,
+            "row_status": str(source.get("row_status") or ""),
+            "coverage_ratio_bucket": str(source.get("coverage_ratio_bucket") or ""),
+            "missing_required_features": missing_features,
+            "structure_scores": scores,
+        }
+        if coverage_ratio is not None:
+            projected["coverage_ratio"] = coverage_ratio
+        if freshness_days is not None:
+            projected["freshness_days"] = freshness_days
+        rows[symbol] = projected
+        if len(scores) == len(_STRUCTURE_SCORE_FIELDS) and projected["row_status"] == "ready" and coverage_ratio is not None and freshness_days == 0.0 and not missing_features:
+            complete_symbols.add(symbol)
+    gaps = [] if len(complete_symbols) == len(eligible_symbols) else ["structure_intent_evidence_partial"]
+    identity = _evidence_source_identity(
+        path=path,
+        project_root=project_root,
+        status="ready",
+        source_date=str(exact.get("trade_date") or ""),
+        generated_at=generated_text,
+        cutoff_valid=True,
+        projected_symbol_count=len(rows),
+    )
+    identity["eligible_symbol_count"] = len(eligible_symbols)
+    identity["ready_symbol_count"] = len(complete_symbols)
+    return rows, identity, gaps, source_path
+
+
+def _load_sector_resonance_evidence(
+    *,
+    project_root: Path,
+    as_of_date: str,
+    decision_cutoff: datetime | None,
+) -> tuple[JsonDict, JsonDict, list[str], str]:
+    path = project_root / "runtime_data" / "sector_resonance_daily_history" / f"{as_of_date}_sector_resonance_daily.json"
+    payload = _read_json_dict(path)
+    generated = _parse_aware_datetime(_dict_or_empty(payload).get("generated_at"))
+    generated_text = generated.isoformat() if generated is not None else ""
+    cutoff_valid = generated is not None and decision_cutoff is not None and generated <= decision_cutoff
+    source_date = str(_dict_or_empty(payload).get("source_trade_date") or "")
+    if payload is None:
+        identity = _evidence_source_identity(
+            path=path,
+            project_root=project_root,
+            status="missing",
+        )
+        return (
+            {},
+            identity,
+            ["sector_evidence_missing"],
+            _path_label(
+                path,
+                project_root=project_root,
+            ),
+        )
+    latest = _dict_or_empty(payload.get("latest"))
+    projected_values = {field: value for field in _SECTOR_RESONANCE_FIELDS if (value := _finite_number(latest.get(field))) is not None}
+    source_ready = (
+        str(payload.get("status") or "") == "ready"
+        and payload.get("research_only") is True
+        and payload.get("facts_only") is True
+        and str(payload.get("as_of_date") or "") == as_of_date
+        and source_date == as_of_date
+        and cutoff_valid
+        and len(projected_values) == len(_SECTOR_RESONANCE_FIELDS)
+    )
+    if not source_ready:
+        status = "late" if generated is not None and not cutoff_valid else "invalid"
+        identity = _evidence_source_identity(
+            path=path,
+            project_root=project_root,
+            status=status,
+            source_date=source_date,
+            generated_at=generated_text,
+            cutoff_valid=cutoff_valid,
+        )
+        return (
+            {},
+            identity,
+            ["sector_evidence_missing"],
+            _path_label(
+                path,
+                project_root=project_root,
+            ),
+        )
+    projected = {
+        "as_of_date": as_of_date,
+        **projected_values,
+    }
+    identity = _evidence_source_identity(
+        path=path,
+        project_root=project_root,
+        status="ready",
+        source_date=source_date,
+        generated_at=generated_text,
+        cutoff_valid=True,
+    )
+    return projected, identity, [], _path_label(path, project_root=project_root)
+
+
+def _build_optional_evidence_input(
+    *,
+    project_root: Path,
+    as_of_date: str,
+    decision_cutoff: datetime | None,
+    trader_inputs: Mapping[str, object],
+) -> tuple[JsonDict, JsonDict, list[str], JsonDict]:
+    eligible_symbols = {
+        str(symbol) for trader in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES for symbol in _list_or_empty(_dict_or_empty(trader_inputs.get(trader)).get("eligible_symbols")) if str(symbol).strip()
+    }
+    stock_rows, stock_identity, stock_gaps, stock_path = _load_stock_behavior_evidence(
+        project_root=project_root,
+        as_of_date=as_of_date,
+        decision_cutoff=decision_cutoff,
+        eligible_symbols=eligible_symbols,
+    )
+    price_rows, price_identity, price_gaps, price_path = _load_price_position_evidence(
+        project_root=project_root,
+        as_of_date=as_of_date,
+        decision_cutoff=decision_cutoff,
+        eligible_symbols=eligible_symbols,
+    )
+    structure_rows, structure_identity, structure_gaps, structure_path = _load_structure_intent_evidence(
+        project_root=project_root,
+        as_of_date=as_of_date,
+        decision_cutoff=decision_cutoff,
+        eligible_symbols=eligible_symbols,
+    )
+    sector, sector_identity, sector_gaps, sector_path = _load_sector_resonance_evidence(
+        project_root=project_root,
+        as_of_date=as_of_date,
+        decision_cutoff=decision_cutoff,
+    )
+    symbols = {
+        symbol: {
+            **({"stock_behavior": stock_rows[symbol]} if symbol in stock_rows else {}),
+            **({"price_position": price_rows[symbol]} if symbol in price_rows else {}),
+            **({"structure_intent": structure_rows[symbol]} if symbol in structure_rows else {}),
+        }
+        for symbol in sorted(eligible_symbols)
+    }
+    identities: JsonDict = {
+        "stock_behavior": stock_identity,
+        "price_position": price_identity,
+        "structure_intent": structure_identity,
+        "sector_resonance": sector_identity,
+    }
+    source_paths: JsonDict = {
+        "stock_behavior": stock_path,
+        "price_position": price_path,
+        "structure_intent": structure_path,
+        "sector_resonance": sector_path,
+    }
+    return (
+        {
+            "as_of_date": as_of_date,
+            "sector_resonance": sector,
+            "symbols": symbols,
+        },
+        identities,
+        sorted(
+            set(
+                [
+                    *stock_gaps,
+                    *price_gaps,
+                    *structure_gaps,
+                    *sector_gaps,
+                    "symbol_sector_evidence_missing",
+                    "funding_evidence_missing",
+                    "external_evidence_missing",
+                ]
+            )
+        ),
+        source_paths,
+    )
+
+
 def _build_trader_inputs(
     *,
     plan_payload: Mapping[str, object],
@@ -784,11 +1430,7 @@ def _build_trader_inputs(
         scores = _list_or_empty(selector_row.get("scores"))
         if not selected_symbols or len(selected_symbols) != len(scores):
             blockers.append(f"selector_topn_invalid:{trader}")
-        selector_topn: JsonRows = [
-            {"symbol": symbol, "score": scores[index]}
-            for index, symbol in enumerate(selected_symbols)
-            if index < len(scores)
-        ]
+        selector_topn: JsonRows = [{"symbol": symbol, "score": scores[index]} for index, symbol in enumerate(selected_symbols) if index < len(scores)]
         serving = _dict_or_empty(_dict_or_empty(per_trader_diag.get(trader)).get("rl_serving_summary"))
         raw_rows_value = serving.get("policy_raw_target_rows")
         raw_rows = raw_rows_value if isinstance(raw_rows_value, list) else []
@@ -810,21 +1452,13 @@ def _build_trader_inputs(
         raw_status = str(serving.get("policy_raw_target_rows_status") or "")
         if raw_status != "complete_serving_rows":
             blockers.append(f"policy_raw_target_rows_status_invalid:{trader}")
-        if (
-            not projected_raw
-            or len(projected_raw) != len(raw_rows)
-            or len(observed_symbols) != len(set(observed_symbols))
-            or set(observed_symbols) != set(active_symbols)
-        ):
+        if not projected_raw or len(projected_raw) != len(raw_rows) or len(observed_symbols) != len(set(observed_symbols)) or set(observed_symbols) != set(active_symbols):
             blockers.append(f"policy_raw_target_rows_incomplete:{trader}")
         account = _dict_or_empty(account_inputs.get(trader))
         style_profile = _dict_or_empty(style_profiles.get(trader))
         if not style_profile:
             blockers.append(f"trader_style_profile_missing:{trader}")
-        holdings = [
-            str(_dict_or_empty(item).get("symbol") or "")
-            for item in _list_or_empty(account.get("positions"))
-        ]
+        holdings = [str(_dict_or_empty(item).get("symbol") or "") for item in _list_or_empty(account.get("positions"))]
         eligible_symbols = list(dict.fromkeys([*selected_symbols, *[item for item in holdings if item]]))
         trader_inputs[str(trader)] = {
             "selector_topn": selector_topn,
@@ -1008,10 +1642,83 @@ def validate_ai_model_input_allowlist(model_input: object) -> list[str]:
                         prefix=f"{trader_prefix}.account.positions",
                     )
                 )
+
+    evidence = model_input.get("evidence")
+    findings.extend(
+        _unexpected_mapping_keys(
+            evidence,
+            allowed=_EVIDENCE_KEYS,
+            prefix="model_input.evidence",
+        )
+    )
+    eligible_symbols: set[str] = set()
+    if isinstance(traders, Mapping):
+        for trader in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
+            trader_input = _dict_or_empty(traders.get(trader))
+            eligible_symbols.update(str(item) for item in _list_or_empty(trader_input.get("eligible_symbols")) if str(item).strip())
+    if isinstance(evidence, Mapping):
+        findings.extend(
+            _unexpected_mapping_keys(
+                evidence.get("sector_resonance"),
+                allowed=_SECTOR_RESONANCE_KEYS,
+                prefix="model_input.evidence.sector_resonance",
+            )
+        )
+        symbols = evidence.get("symbols")
+        if not isinstance(symbols, Mapping):
+            findings.append("model_input.evidence.symbols:expected_mapping")
+        else:
+            for raw_symbol, symbol_value in symbols.items():
+                symbol = str(raw_symbol)
+                symbol_prefix = f"model_input.evidence.symbols.{symbol}"
+                if symbol not in eligible_symbols:
+                    findings.append(f"{symbol_prefix}:outside_eligible_universe")
+                findings.extend(
+                    _unexpected_mapping_keys(
+                        symbol_value,
+                        allowed=_SYMBOL_EVIDENCE_KEYS,
+                        prefix=symbol_prefix,
+                    )
+                )
+                if not isinstance(symbol_value, Mapping):
+                    continue
+                stock_behavior = symbol_value.get("stock_behavior")
+                if stock_behavior is not None:
+                    findings.extend(
+                        _unexpected_mapping_keys(
+                            stock_behavior,
+                            allowed=_STOCK_BEHAVIOR_KEYS,
+                            prefix=f"{symbol_prefix}.stock_behavior",
+                        )
+                    )
+                price_position = symbol_value.get("price_position")
+                if price_position is not None:
+                    findings.extend(
+                        _unexpected_mapping_keys(
+                            price_position,
+                            allowed=_PRICE_POSITION_KEYS,
+                            prefix=f"{symbol_prefix}.price_position",
+                        )
+                    )
+                structure_intent = symbol_value.get("structure_intent")
+                if structure_intent is not None:
+                    findings.extend(
+                        _unexpected_mapping_keys(
+                            structure_intent,
+                            allowed=_STRUCTURE_INTENT_KEYS,
+                            prefix=f"{symbol_prefix}.structure_intent",
+                        )
+                    )
+                    if isinstance(structure_intent, Mapping):
+                        findings.extend(
+                            _unexpected_mapping_keys(
+                                structure_intent.get("structure_scores"),
+                                allowed=_STRUCTURE_SCORE_KEYS,
+                                prefix=(f"{symbol_prefix}.structure_intent.structure_scores"),
+                            )
+                        )
     evidence_gaps = model_input.get("evidence_gaps")
-    if not isinstance(evidence_gaps, list) or any(
-        not isinstance(item, str) for item in evidence_gaps
-    ):
+    if not isinstance(evidence_gaps, list) or any(not isinstance(item, str) for item in evidence_gaps):
         findings.append("model_input.evidence_gaps:expected_string_list")
     findings.extend(_forbidden_model_input_paths(model_input))
     return sorted(set(findings))
@@ -1083,15 +1790,12 @@ def build_ai_trading_decision_request(
     )
     raw_plan_file = _project_path(raw_plan_path, project_root=root)
     selector_file = _project_path(
-        selector_snapshot_path
-        or f"runtime_data/stock_selection_history/{as_of_date}_stock_selection_by_trader.json",
+        selector_snapshot_path or f"runtime_data/stock_selection_history/{as_of_date}_stock_selection_by_trader.json",
         project_root=root,
     )
     account_root = _project_path(a_track_account_root, project_root=root)
     account_file = _project_path(a_track_account_snapshot_path, project_root=root)
-    formal_plan_payload = (
-        _read_json_dict(formal_plan_file) if formal_plan_file is not None else None
-    )
+    formal_plan_payload = _read_json_dict(formal_plan_file) if formal_plan_file is not None else None
     raw_plan_payload = _read_json_dict(raw_plan_file) if raw_plan_file is not None else None
     selector_snapshot = _read_json_dict(selector_file) if selector_file is not None else None
     account_snapshot = _read_json_dict(account_file) if account_file is not None else None
@@ -1146,9 +1850,7 @@ def build_ai_trading_decision_request(
             decision_cutoff=cutoff,
             project_root=root,
         )
-    breadth_payload = (
-        _read_json_dict(resolved_breadth_path) if resolved_breadth_path is not None else None
-    )
+    breadth_payload = _read_json_dict(resolved_breadth_path) if resolved_breadth_path is not None else None
     if breadth_payload is None:
         blockers.append("market_breadth_source_missing_or_invalid")
         breadth_payload = {}
@@ -1175,9 +1877,7 @@ def build_ai_trading_decision_request(
         decision_clock=decision_clock,
         account_identity=account_ref,
     )
-    execution_contract, execution_blockers = _build_execution_contract(
-        plan_payload=raw_plan_payload
-    )
+    execution_contract, execution_blockers = _build_execution_contract(plan_payload=raw_plan_payload)
     market_input, market_blockers = _build_market_input(
         plan_payload=raw_plan_payload,
         breadth_payload=breadth_payload,
@@ -1189,6 +1889,12 @@ def build_ai_trading_decision_request(
         selector_snapshot=selector_snapshot,
         account_inputs=account_inputs,
         style_profiles=style_profiles,
+    )
+    evidence_input, evidence_refs, evidence_gaps, evidence_source_paths = _build_optional_evidence_input(
+        project_root=root,
+        as_of_date=as_of_date,
+        decision_cutoff=cutoff,
+        trader_inputs=trader_inputs,
     )
     blockers.extend(
         [
@@ -1202,13 +1908,6 @@ def build_ai_trading_decision_request(
         ]
     )
 
-    evidence_gaps = [
-        "sector_evidence_missing",
-        "stock_behavior_evidence_missing",
-        "funding_evidence_missing",
-        "external_evidence_missing",
-    ]
-
     upstream_refs = {
         "selector": selector_refs,
         "rl_serving": rl_refs,
@@ -1217,6 +1916,7 @@ def build_ai_trading_decision_request(
         "execution_contract_digest": _content_digest(execution_contract),
         "market_env_content_digest": _content_digest(market_input.get("market_env")),
         "market_breadth_content_digest": _content_digest(market_input.get("market_breadth")),
+        "evidence_sources": evidence_refs,
     }
     model_input = {
         "decision_context": {
@@ -1227,6 +1927,7 @@ def build_ai_trading_decision_request(
         "market": market_input,
         "execution_contract": execution_contract,
         "traders": trader_inputs,
+        "evidence": evidence_input,
         "evidence_gaps": sorted(set(evidence_gaps)),
     }
     forbidden_paths = validate_ai_model_input_allowlist(model_input)
@@ -1270,11 +1971,8 @@ def build_ai_trading_decision_request(
             "selector_snapshot": _path_label(selector_file, project_root=root),
             "a_track_account_root": _path_label(account_root, project_root=root),
             "a_track_account_snapshot": _path_label(account_file, project_root=root),
-            "market_breadth": (
-                _path_label(resolved_breadth_path, project_root=root)
-                if resolved_breadth_path is not None
-                else ""
-            ),
+            "market_breadth": (_path_label(resolved_breadth_path, project_root=root) if resolved_breadth_path is not None else ""),
+            "evidence": evidence_source_paths,
         },
     }
 

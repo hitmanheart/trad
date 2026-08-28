@@ -1,0 +1,974 @@
+"""
+文件路径：zservices/preflight/ai_trading_decision_forward_evaluation_service.py
+文件名：ai_trading_decision_forward_evaluation_service.py
+文件职责：只读构建 AI 组合决策 F/R/A 同窗前瞻评价读模型。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from collections.abc import Mapping, Sequence
+from datetime import date, datetime
+from pathlib import Path
+
+from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+from zservices.preflight.ai_trading_decision_exchange_service import (
+    AI_TEST_ROOT,
+    DEFAULT_RESEARCH_ROOT,
+)
+from zservices.trading.trade_gate_offline_compare_service import compute_basic_metrics
+from zservices.trading.trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_policy_tuning_support import (
+    avg_nav,
+)
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+FORWARD_EVALUATION_SCHEMA_VERSION = "ai_trading_decision_forward_evaluation_v1"
+DEFAULT_FORMAL_ACCOUNT_ROOT = Path("runtime_data/accounting")
+_TRADERS = tuple(str(item) for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
+_LANES = ("F", "R", "A")
+_PREREGISTERED_LIMITS: dict[str, tuple[float, float, float, float]] = {
+    "stable": (0.004822, 0.011226, 0.032690, 0.041180),
+    "trend": (0.005115, 0.037826, 0.129441, 0.140272),
+    "opportunistic": (0.004981, 0.028529, 0.096893, 0.111518),
+    "explorer": (0.004537, 0.010000, 0.015178, 0.026357),
+}
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _list_or_empty(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _finite_float(value: object) -> float | None:
+    try:
+        number = float(value) if isinstance(value, (str, int, float)) else None
+    except (TypeError, ValueError):
+        return None
+    return number if number is not None and math.isfinite(number) else None
+
+
+def _finite_float_list(value: object) -> list[float]:
+    result: list[float] = []
+    for item in _list_or_empty(value):
+        number = _finite_float(item)
+        if number is not None:
+            result.append(number)
+    return result
+
+
+def _read_json(path: Path) -> JsonDict | None:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, TypeError, ValueError, json.JSONDecodeError):
+        return None
+    return dict(payload) if isinstance(payload, dict) else None
+
+
+def _canonical_json(value: object) -> str:
+    return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+
+
+def _content_digest(value: object) -> str:
+    return hashlib.sha256(_canonical_json(value).encode("utf-8")).hexdigest()
+
+
+def _file_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _plan_root_digest(plan_root: Path) -> str:
+    files = sorted(path for path in plan_root.glob("trading_plan_*.json") if path.is_file())
+    required = {f"trading_plan_{trader}.json" for trader in _TRADERS}
+    observed = {path.name for path in files}
+    missing = sorted(required - observed)
+    if missing:
+        raise ValueError(f"ai_forward_evaluation_plan_files_missing:{','.join(missing)}")
+    return _content_digest({path.name: _file_digest(path) for path in files})
+
+
+def _execution_order_signature(path: Path) -> tuple[tuple[str, str, str, float], ...]:
+    payload = _read_json(path)
+    if payload is None:
+        raise ValueError(f"ai_forward_evaluation_plan_invalid:{path.as_posix()}")
+    trading_plan = payload.get("trading_plan")
+    if not isinstance(trading_plan, Mapping):
+        raise ValueError(f"ai_forward_evaluation_trading_plan_invalid:{path.as_posix()}")
+    orders = trading_plan.get("orders")
+    if not isinstance(orders, list):
+        raise ValueError(f"ai_forward_evaluation_orders_invalid:{path.as_posix()}")
+    signature: list[tuple[str, str, str, float]] = []
+    for raw in orders:
+        if not isinstance(raw, Mapping):
+            continue
+        symbol = str(raw.get("symbol") or raw.get("asset_id") or "").strip()
+        side = str(raw.get("action") or raw.get("action_type") or raw.get("side") or "").strip().lower()
+        seat_id = str(raw.get("seat_id") or raw.get("owner_trader") or "").strip()
+        quantity = _finite_float(raw.get("quantity"))
+        if symbol and side in {"buy", "sell"} and seat_id and quantity is not None and quantity > 0.0:
+            signature.append((symbol, side, seat_id, quantity))
+    return tuple(signature)
+
+
+def _evaluation_identity(outbox: Mapping[str, object]) -> JsonDict:
+    policy = _dict_or_empty(outbox.get("policy"))
+    bundle = _dict_or_empty(outbox.get("bundle"))
+    identity: JsonDict = {
+        "policy_version": str(policy.get("policy_version") or ""),
+        "policy_sha256": str(outbox.get("policy_sha256") or ""),
+        "transport": str(policy.get("transport") or ""),
+        "provider": str(policy.get("provider") or ""),
+        "model": str(policy.get("model") or ""),
+        "reasoning_effort": str(policy.get("reasoning_effort") or ""),
+        "bundle_sha256": str(bundle.get("bundle_sha256") or ""),
+    }
+    if any(not str(value) for value in identity.values()):
+        raise ValueError("ai_forward_evaluation_identity_incomplete")
+    return identity
+
+
+def _is_relative_to(path: Path, parent: Path) -> bool:
+    try:
+        path.resolve(strict=False).relative_to(parent.resolve(strict=False))
+    except ValueError:
+        return False
+    return True
+
+
+def _resolve_path(project_root: Path, value: str | Path) -> Path:
+    path = Path(value)
+    return path if path.is_absolute() else project_root / path
+
+
+def _resolve_roots(
+    *,
+    project_root: Path,
+    research_root: str | Path,
+    formal_account_root: str | Path,
+) -> tuple[Path, Path]:
+    research = _resolve_path(project_root, research_root)
+    formal = _resolve_path(project_root, formal_account_root)
+    default_research = project_root / DEFAULT_RESEARCH_ROOT
+    test_root = project_root / AI_TEST_ROOT
+    if research.resolve(strict=False) != default_research.resolve(strict=False) and not _is_relative_to(research, test_root):
+        raise ValueError("ai_forward_evaluation_research_root_invalid")
+    default_formal = project_root / DEFAULT_FORMAL_ACCOUNT_ROOT
+    if formal.resolve(strict=False) != default_formal.resolve(strict=False) and not _is_relative_to(formal, test_root):
+        raise ValueError("ai_forward_evaluation_formal_account_root_invalid")
+    if _is_relative_to(research, formal) or _is_relative_to(formal, research):
+        raise ValueError("ai_forward_evaluation_account_roots_overlap")
+    return research, formal
+
+
+def _snapshot_days(account_root: Path) -> list[str]:
+    history = account_root / "account_snapshot_history"
+    days: list[str] = []
+    for path in history.glob("*_account_snapshot.json"):
+        value = path.name[:10]
+        try:
+            parsed = date.fromisoformat(value)
+        except ValueError:
+            continue
+        days.append(parsed.isoformat())
+    return sorted(set(days))
+
+
+def _load_snapshots(account_root: Path, days: Sequence[str]) -> dict[str, JsonDict]:
+    snapshots: dict[str, JsonDict] = {}
+    for day in days:
+        path = account_root / "account_snapshot_history" / f"{day}_account_snapshot.json"
+        payload = _read_json(path)
+        if payload is None or str(payload.get("status") or "").lower() != "ok":
+            raise ValueError(f"ai_forward_evaluation_snapshot_invalid:{account_root.as_posix()}:{day}")
+        snapshots[str(day)] = payload
+    return snapshots
+
+
+def _position_market_value(position: Mapping[str, object]) -> float | None:
+    direct = _finite_float(position.get("market_value"))
+    if direct is not None:
+        return direct
+    shares = _finite_float(position.get("shares_total"))
+    if shares is None:
+        shares = _finite_float(position.get("shares"))
+    price = _finite_float(position.get("last_price"))
+    if price is None:
+        price = _finite_float(position.get("market_price"))
+    if shares is None or price is None:
+        return None
+    return float(shares * price)
+
+
+def _snapshot_value(snapshot: Mapping[str, object], trader: str | None) -> tuple[float, float]:
+    if trader is None:
+        value = _finite_float(snapshot.get("current_portfolio_value"))
+        positions = _dict_or_empty(snapshot.get("positions"))
+    else:
+        seat = _dict_or_empty(_dict_or_empty(snapshot.get("seats")).get(trader))
+        cash = _finite_float(seat.get("cash"))
+        positions = _dict_or_empty(seat.get("positions"))
+        if cash is None:
+            raise ValueError(f"ai_forward_evaluation_seat_cash_missing:{trader}")
+        market_values = [_position_market_value(_dict_or_empty(item)) for item in positions.values()]
+        if any(item is None for item in market_values):
+            raise ValueError(f"ai_forward_evaluation_seat_market_value_missing:{trader}")
+        value = float(cash + sum(float(item or 0.0) for item in market_values))
+    if value is None or value <= 0.0:
+        raise ValueError("ai_forward_evaluation_portfolio_value_invalid")
+    market_values = [_position_market_value(_dict_or_empty(item)) for item in positions.values()]
+    if any(item is None for item in market_values):
+        raise ValueError("ai_forward_evaluation_market_value_missing")
+    return float(value), float(sum(float(item or 0.0) for item in market_values))
+
+
+def _load_fill_events(account_root: Path, outcome_days: set[str], trader: str | None) -> JsonRows:
+    path = account_root / "account_events.jsonl"
+    if not path.is_file():
+        return []
+    rows: JsonRows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            event = json.loads(line)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            continue
+        if not isinstance(event, dict) or str(event.get("type") or "") != "fill":
+            continue
+        event_day = str(event.get("event_time") or "")[:10]
+        payload = _dict_or_empty(event.get("payload"))
+        seat_id = str(payload.get("seat_id") or payload.get("owner_trader") or "")
+        if event_day not in outcome_days or (trader is not None and seat_id != trader):
+            continue
+        quantity = _finite_float(payload.get("quantity")) or 0.0
+        price = _finite_float(payload.get("price")) or 0.0
+        rows.append(
+            {
+                "date": event_day,
+                "seat_id": seat_id,
+                "symbol": str(payload.get("symbol") or ""),
+                "side": str(payload.get("side") or "").lower(),
+                "quantity": float(quantity),
+                "price": float(price),
+                "notional": float(abs(quantity * price)),
+                "fees_total": float(_finite_float(payload.get("fees_total")) or 0.0),
+            }
+        )
+    return rows
+
+
+def _lane_metrics(
+    *,
+    snapshots: Mapping[str, Mapping[str, object]],
+    account_root: Path,
+    dates: Sequence[str],
+    trader: str | None,
+) -> JsonDict:
+    history: JsonRows = []
+    exposures: list[float] = []
+    values: list[float] = []
+    for day in dates:
+        value, market_value = _snapshot_value(snapshots[day], trader)
+        values.append(value)
+        exposures.append(float(market_value / value))
+        history.append({"date": day, "portfolio_value": value})
+    outcome_days = set(dates[1:])
+    fills = _load_fill_events(account_root, outcome_days, trader)
+    if len(history) < 2:
+        return {
+            "metric_source": "account_snapshot_preroll_only",
+            "total_return_after_fee": None,
+            "max_drawdown": None,
+            "volatility": None,
+            "sharpe_ratio": None,
+            "worst_day_return": None,
+            "cvar_20": None,
+            "positive_day_rate": None,
+            "fees_total": 0.0,
+            "turnover_notional": 0.0,
+            "turnover_ratio": None,
+            "trade_count": 0,
+            "average_exposure": None,
+            "daily_returns": [],
+            "portfolio_history": history,
+        }
+    basic = compute_basic_metrics({"portfolio_history": history, "trade_history": fills})
+    if basic.get("success") is not True:
+        raise ValueError(f"ai_forward_evaluation_basic_metrics_failed:{basic.get('reason')}")
+    daily_returns = [float(values[index] / values[index - 1] - 1.0) for index in range(1, len(values))]
+    tail_count = max(1, math.ceil(len(daily_returns) * 0.20)) if daily_returns else 0
+    tail = sorted(daily_returns)[:tail_count] if tail_count else []
+    average_nav = avg_nav(history) or 0.0
+    turnover_notional = sum(_finite_float(row.get("notional")) or 0.0 for row in fills)
+    return {
+        "metric_source": "trade_gate_offline_compare_service.compute_basic_metrics+account_fill_facts",
+        "total_return_after_fee": float(_finite_float(basic.get("total_return")) or 0.0),
+        "max_drawdown": abs(float(_finite_float(basic.get("max_drawdown")) or 0.0)),
+        "volatility": float(_finite_float(basic.get("volatility")) or 0.0),
+        "sharpe_ratio": float(_finite_float(basic.get("sharpe_ratio")) or 0.0),
+        "worst_day_return": min(daily_returns) if daily_returns else None,
+        "cvar_20": float(sum(tail) / len(tail)) if tail else None,
+        "positive_day_rate": (float(sum(1 for item in daily_returns if item > 0.0) / len(daily_returns)) if daily_returns else None),
+        "fees_total": float(sum(_finite_float(row.get("fees_total")) or 0.0 for row in fills)),
+        "turnover_notional": float(turnover_notional),
+        "turnover_ratio": float(turnover_notional / average_nav) if average_nav > 0.0 else None,
+        "trade_count": len(fills),
+        "average_exposure": float(sum(exposures[1:]) / len(exposures[1:])) if len(exposures) > 1 else None,
+        "daily_returns": daily_returns,
+        "portfolio_history": history,
+    }
+
+
+def _outbox_index(
+    research_root: Path,
+) -> tuple[dict[str, JsonDict], dict[str, list[str]]]:
+    by_request_id: dict[str, JsonDict] = {}
+    request_ids_by_plan_day: dict[str, list[str]] = {}
+    for path in sorted((research_root / "outbox").glob("atd_*.json")):
+        payload = _read_json(path)
+        if payload is None:
+            continue
+        request_id = str(payload.get("request_id") or "")
+        clock = _dict_or_empty(_dict_or_empty(payload.get("compact_request")).get("decision_clock"))
+        plan_day = str(clock.get("as_of_date") or "")
+        if not request_id or not plan_day:
+            continue
+        if path.stem != request_id:
+            raise ValueError(f"ai_forward_evaluation_outbox_filename_mismatch:{request_id}")
+        if request_id in by_request_id:
+            raise ValueError(f"ai_forward_evaluation_duplicate_outbox_request:{request_id}")
+        by_request_id[request_id] = payload
+        request_ids_by_plan_day.setdefault(plan_day, []).append(request_id)
+    return by_request_id, request_ids_by_plan_day
+
+
+def _same_day_outbox_audit(
+    *,
+    research_root: Path,
+    plan_day: str,
+    request_ids: Sequence[str],
+    selected_request_id: str,
+) -> JsonRows:
+    rows: JsonRows = []
+    for request_id in sorted(request_ids):
+        outbox = _read_json(research_root / "outbox" / f"{request_id}.json") or {}
+        policy = _dict_or_empty(outbox.get("policy"))
+        inbox_root = research_root / "inbox" / request_id
+        runner = _read_json(inbox_root / "runner_receipt.json") or {}
+        validator = _read_json(inbox_root / "validator_receipt.json") or {}
+        finalizer = _read_json(inbox_root / "shadow_finalize_receipt.json") or {}
+        manifest = _read_json(research_root / "history" / plan_day / request_id / "manifest.json") or {}
+        rows.append(
+            {
+                "request_id": request_id,
+                "policy_version": str(policy.get("policy_version") or "") or None,
+                "selected_for_execution": request_id == selected_request_id,
+                "runner_status": str(runner.get("status") or "") or None,
+                "runner_failure_reason": str(runner.get("failure_reason") or "") or None,
+                "validator_status": str(validator.get("status") or "") or None,
+                "finalize_status": str(finalizer.get("status") or "") or None,
+                "validated_history_present": str(manifest.get("status") or "") == "validated",
+            }
+        )
+    return rows
+
+
+def _selection_rows(
+    *,
+    research_root: Path,
+    outcome_days: Sequence[str],
+    outbox_by_request_id: Mapping[str, Mapping[str, object]],
+    outbox_request_ids_by_plan_day: Mapping[str, Sequence[str]],
+) -> JsonRows:
+    rows: JsonRows = []
+    for outcome_day in outcome_days:
+        selection_path = research_root / "execution_selections" / "A" / f"{outcome_day}.json"
+        selection = _read_json(selection_path)
+        if (
+            selection is None
+            or str(selection.get("status") or "") != "sealed"
+            or selection.get("research_only") is not True
+            or str(selection.get("track_id") or "") != "A"
+            or str(selection.get("execution_date") or "") != outcome_day
+        ):
+            raise ValueError(f"ai_forward_evaluation_selection_missing:{outcome_day}")
+        plan_day = str(selection.get("plan_date") or "")
+        source = str(selection.get("selection_source") or "")
+        if source not in {"validated", "fallback"}:
+            raise ValueError(f"ai_forward_evaluation_selection_source_invalid:{outcome_day}")
+        same_day_request_ids = list(outbox_request_ids_by_plan_day.get(plan_day, ()))
+        selection_request_id = str(selection.get("request_id") or "")
+        if source == "validated":
+            if not selection_request_id:
+                raise ValueError(f"ai_forward_evaluation_selection_request_missing:{outcome_day}")
+            outbox = _dict_or_empty(outbox_by_request_id.get(selection_request_id))
+            if not outbox:
+                raise ValueError(f"ai_forward_evaluation_selected_outbox_missing:{selection_request_id}")
+        else:
+            if selection_request_id:
+                raise ValueError(f"ai_forward_evaluation_fallback_request_identity_invalid:{outcome_day}")
+            if len(same_day_request_ids) != 1:
+                raise ValueError(f"ai_forward_evaluation_fallback_outbox_ambiguous:{plan_day}:count={len(same_day_request_ids)}")
+            outbox = _dict_or_empty(outbox_by_request_id.get(same_day_request_ids[0]))
+        outbox_request_id = str(outbox.get("request_id") or "")
+        if not outbox_request_id:
+            raise ValueError(f"ai_forward_evaluation_outbox_missing:{plan_day}")
+        policy = _dict_or_empty(outbox.get("policy"))
+        policy_version = str(policy.get("policy_version") or "")
+        if not policy_version:
+            raise ValueError(f"ai_forward_evaluation_policy_version_missing:{outcome_day}")
+        identity = _evaluation_identity(outbox)
+        identity_digest = _content_digest(identity)
+        clock = _dict_or_empty(_dict_or_empty(outbox.get("compact_request")).get("decision_clock"))
+        if str(clock.get("as_of_date") or "") != plan_day or str(clock.get("execution_date") or "") != outcome_day:
+            raise ValueError(f"ai_forward_evaluation_outbox_clock_mismatch:{outcome_day}")
+        cutoff_text = str(clock.get("decision_cutoff") or "")
+        leakage_safe = False
+        try:
+            cutoff = datetime.fromisoformat(cutoff_text)
+            leakage_safe = cutoff.date().isoformat() <= plan_day < outcome_day
+        except ValueError:
+            leakage_safe = False
+        selected_relative = Path(str(selection.get("selected_plan_path") or ""))
+        selected_root = research_root / selected_relative
+        path_safe = not selected_relative.is_absolute() and ".." not in selected_relative.parts and _is_relative_to(selected_root, research_root)
+        fallback_root = research_root / "plans" / "A" / "fallback" / plan_day
+        expected_root = research_root / "plans" / "A" / "validated" / plan_day / outbox_request_id if source == "validated" else fallback_root
+        if not path_safe or selected_root.resolve(strict=False) != expected_root.resolve(strict=False):
+            raise ValueError(f"ai_forward_evaluation_selection_path_invalid:{outcome_day}")
+        actual_plan_digest = _plan_root_digest(selected_root)
+        if actual_plan_digest != str(selection.get("selected_plan_content_digest") or ""):
+            raise ValueError(f"ai_forward_evaluation_selection_digest_mismatch:{outcome_day}")
+
+        ai_call_valid = False
+        if source == "validated":
+            compact = _dict_or_empty(outbox.get("compact_request"))
+            fingerprint = str(compact.get("ai_input_fingerprint") or "")
+            if (
+                str(selection.get("request_id") or "") != outbox_request_id
+                or str(selection.get("policy_version") or "") != policy_version
+                or str(selection.get("ai_input_fingerprint") or "") != fingerprint
+            ):
+                raise ValueError(f"ai_forward_evaluation_selection_identity_mismatch:{outcome_day}")
+            manifest = _read_json(research_root / "history" / plan_day / outbox_request_id / "manifest.json")
+            runner = _dict_or_empty(_dict_or_empty(manifest).get("runner_identity"))
+            manifest_bundle = _dict_or_empty(_dict_or_empty(manifest).get("bundle"))
+            if (
+                manifest is None
+                or str(manifest.get("status") or "") != "validated"
+                or str(manifest.get("request_id") or "") != outbox_request_id
+                or str(manifest.get("as_of_date") or "") != plan_day
+                or str(manifest.get("policy_version") or "") != policy_version
+                or str(manifest_bundle.get("bundle_sha256") or "") != str(identity["bundle_sha256"])
+                or str(runner.get("provider") or "") != str(identity["provider"])
+                or str(runner.get("model") or "") != str(identity["model"])
+                or str(runner.get("reasoning_effort") or "") != str(identity["reasoning_effort"])
+            ):
+                raise ValueError(f"ai_forward_evaluation_manifest_identity_mismatch:{outcome_day}")
+            ai_call_valid = True
+        modified: JsonDict = {}
+        for trader in _TRADERS:
+            selected_file = selected_root / f"trading_plan_{trader}.json"
+            fallback_file = fallback_root / f"trading_plan_{trader}.json"
+            modified[trader] = bool(ai_call_valid and _execution_order_signature(selected_file) != _execution_order_signature(fallback_file))
+        market = _dict_or_empty(_dict_or_empty(outbox.get("compact_request")).get("model_input"))
+        market_env = _dict_or_empty(_dict_or_empty(market.get("market")).get("market_env"))
+        rows.append(
+            {
+                "execution_date": outcome_day,
+                "plan_date": plan_day,
+                "policy_version": policy_version,
+                "evaluation_identity": identity,
+                "evaluation_identity_digest": identity_digest,
+                "selection_source": source,
+                "request_id": outbox_request_id,
+                "outcome_valid": leakage_safe,
+                "ai_call_valid": ai_call_valid,
+                "fallback_used": source == "fallback",
+                "technical_valid": ai_call_valid and leakage_safe,
+                "leakage_safe": leakage_safe,
+                "modified_by_trader": modified,
+                "market_state": str(market_env.get("probability_combined_state") or "") or None,
+                "same_day_outbox_audit": _same_day_outbox_audit(
+                    research_root=research_root,
+                    plan_day=plan_day,
+                    request_ids=same_day_request_ids,
+                    selected_request_id=(selection_request_id if source == "validated" else ""),
+                ),
+            }
+        )
+    return rows
+
+
+def _current_policy_segment(
+    *,
+    account_days: Sequence[str],
+    selection_rows: Sequence[Mapping[str, object]],
+) -> tuple[str, str, list[str], JsonRows]:
+    if not selection_rows:
+        return "", account_days[-1], [], []
+    policy_version = str(selection_rows[-1].get("policy_version") or "")
+    start = len(selection_rows) - 1
+    while start > 0 and str(selection_rows[start - 1].get("policy_version") or "") == policy_version:
+        start -= 1
+    segment_rows = [dict(row) for row in selection_rows[start:]]
+    identity_digests = {str(row.get("evaluation_identity_digest") or "") for row in segment_rows}
+    if "" in identity_digests or len(identity_digests) != 1:
+        raise ValueError("ai_forward_evaluation_same_policy_identity_drift")
+    outcomes = [str(row.get("execution_date") or "") for row in segment_rows]
+    preroll = account_days[start]
+    return policy_version, preroll, outcomes, segment_rows
+
+
+def _comparison(left: Mapping[str, object], right: Mapping[str, object]) -> JsonDict:
+    keys = (
+        "total_return_after_fee",
+        "max_drawdown",
+        "worst_day_return",
+        "cvar_20",
+        "fees_total",
+        "turnover_ratio",
+        "average_exposure",
+    )
+    return {key: (float(left_value - right_value) if (left_value := _finite_float(left.get(key))) is not None and (right_value := _finite_float(right.get(key))) is not None else None) for key in keys}
+
+
+def _modification_attribution(
+    *,
+    selection_rows: Sequence[Mapping[str, object]],
+    metrics_by_lane: Mapping[str, Mapping[str, object]],
+) -> JsonDict:
+    result: JsonDict = {}
+    for trader in _TRADERS:
+        a_metrics = _dict_or_empty(_dict_or_empty(metrics_by_lane.get("A")).get(trader))
+        r_metrics = _dict_or_empty(_dict_or_empty(metrics_by_lane.get("R")).get(trader))
+        a_returns = _finite_float_list(a_metrics.get("daily_returns"))
+        r_returns = _finite_float_list(r_metrics.get("daily_returns"))
+        modified_days = [index for index, row in enumerate(selection_rows) if _dict_or_empty(row.get("modified_by_trader")).get(trader) is True]
+        correct = sum(1 for index in modified_days if a_returns[index] > r_returns[index])
+        wrong = sum(1 for index in modified_days if a_returns[index] < r_returns[index])
+        result[trader] = {
+            "modified_day_count": len(modified_days),
+            "ai_minus_raw_positive_day_count": correct,
+            "ai_minus_raw_negative_day_count": wrong,
+            "ai_minus_raw_flat_day_count": len(modified_days) - correct - wrong,
+        }
+    return result
+
+
+def _metric_views(
+    *,
+    lane_roots: Mapping[str, Path],
+    snapshots_by_lane: Mapping[str, Mapping[str, Mapping[str, object]]],
+    dates: Sequence[str],
+) -> tuple[JsonDict, JsonDict]:
+    metrics_by_lane: JsonDict = {}
+    for lane in _LANES:
+        snapshots = snapshots_by_lane[lane]
+        lane_metrics: JsonDict = {
+            "team": _lane_metrics(
+                snapshots=snapshots,
+                account_root=lane_roots[lane],
+                dates=dates,
+                trader=None,
+            )
+        }
+        for trader in _TRADERS:
+            lane_metrics[trader] = _lane_metrics(
+                snapshots=snapshots,
+                account_root=lane_roots[lane],
+                dates=dates,
+                trader=trader,
+            )
+        metrics_by_lane[lane] = lane_metrics
+    comparisons: JsonDict = {}
+    for label, left_lane, right_lane in (("A-F", "A", "F"), ("F-R", "F", "R"), ("A-R", "A", "R")):
+        comparisons[label] = {
+            key: _comparison(
+                _dict_or_empty(_dict_or_empty(metrics_by_lane[left_lane]).get(key)),
+                _dict_or_empty(_dict_or_empty(metrics_by_lane[right_lane]).get(key)),
+            )
+            for key in ("team", *_TRADERS)
+        }
+    return metrics_by_lane, comparisons
+
+
+def _window_view(
+    *,
+    lane_roots: Mapping[str, Path],
+    snapshots_by_lane: Mapping[str, Mapping[str, Mapping[str, object]]],
+    preroll_date: str,
+    outcome_dates: Sequence[str],
+    selection_rows: Sequence[Mapping[str, object]],
+) -> JsonDict:
+    metrics_by_lane, comparisons = _metric_views(
+        lane_roots=lane_roots,
+        snapshots_by_lane=snapshots_by_lane,
+        dates=[preroll_date, *outcome_dates],
+    )
+    modification = _modification_attribution(
+        selection_rows=selection_rows,
+        metrics_by_lane={lane: _dict_or_empty(metrics_by_lane[lane]) for lane in _LANES},
+    )
+    outcome_valid_count = sum(1 for row in selection_rows if row.get("outcome_valid") is True)
+    ai_call_valid_count = sum(1 for row in selection_rows if row.get("ai_call_valid") is True)
+    fallback_count = sum(1 for row in selection_rows if row.get("fallback_used") is True)
+    return {
+        "preroll_date": preroll_date,
+        "outcome_dates": list(outcome_dates),
+        "outcome_day_count": len(outcome_dates),
+        "outcome_valid_day_count": outcome_valid_count,
+        "ai_call_valid_day_count": ai_call_valid_count,
+        "fallback_day_count": fallback_count,
+        "future_leakage_zero": all(row.get("leakage_safe") is True for row in selection_rows),
+        "metrics_by_lane": metrics_by_lane,
+        "comparisons": comparisons,
+        "modification_attribution_by_trader": modification,
+        "market_states": sorted({str(row.get("market_state") or "") for row in selection_rows if str(row.get("market_state") or "")}),
+    }
+
+
+def _five_day_observations(window: Mapping[str, object]) -> JsonDict:
+    metrics_by_lane = _dict_or_empty(window.get("metrics_by_lane"))
+    modification = _dict_or_empty(window.get("modification_attribution_by_trader"))
+    coverage_ok = (
+        int(_finite_float(window.get("outcome_valid_day_count")) or 0) == 5
+        and window.get("future_leakage_zero") is True
+    )
+    result: JsonDict = {}
+    for trader in _TRADERS:
+        a_metrics = _dict_or_empty(_dict_or_empty(metrics_by_lane.get("A")).get(trader))
+        modified = _dict_or_empty(modification.get(trader))
+        modified_day_count = int(
+            _finite_float(modified.get("modified_day_count")) or 0
+        )
+        result[trader] = {
+            "status": "observed" if coverage_ok else "insufficient_technical_evidence",
+            "technical_coverage_ok": coverage_ok,
+            "ai_call_valid_day_count": int(
+                _finite_float(window.get("ai_call_valid_day_count")) or 0
+            ),
+            "fallback_day_count": int(
+                _finite_float(window.get("fallback_day_count")) or 0
+            ),
+            "future_leakage_zero": window.get("future_leakage_zero") is True,
+            "modified_day_count": modified_day_count,
+            "actual_change_observed": modified_day_count > 0,
+            "risk_observation": {
+                "max_drawdown": a_metrics.get("max_drawdown"),
+                "worst_day_return": a_metrics.get("worst_day_return"),
+                "cvar_20": a_metrics.get("cvar_20"),
+            },
+            "alpha_decision_allowed": False,
+            "rule_admission_allowed": False,
+        }
+    return result
+
+
+def _twenty_day_decisions(
+    *,
+    window: Mapping[str, object],
+) -> JsonDict:
+    comparisons = _dict_or_empty(window.get("comparisons"))
+    metrics_by_lane = _dict_or_empty(window.get("metrics_by_lane"))
+    modification = _dict_or_empty(window.get("modification_attribution_by_trader"))
+    af = _dict_or_empty(comparisons.get("A-F"))
+    decisions: JsonDict = {}
+    common_technical = (
+        int(_finite_float(window.get("outcome_valid_day_count")) or 0) == 20 and int(_finite_float(window.get("ai_call_valid_day_count")) or 0) >= 19 and window.get("future_leakage_zero") is True
+    )
+    for trader in _TRADERS:
+        limits = _PREREGISTERED_LIMITS[trader]
+        delta = _dict_or_empty(af.get(trader))
+        a_metrics = _dict_or_empty(_dict_or_empty(metrics_by_lane.get("A")).get(trader))
+        f_metrics = _dict_or_empty(_dict_or_empty(metrics_by_lane.get("F")).get(trader))
+        r_metrics = _dict_or_empty(_dict_or_empty(metrics_by_lane.get("R")).get(trader))
+        return_delta = float(_finite_float(delta.get("total_return_after_fee")) or 0.0)
+        mdd_delta = float(_finite_float(delta.get("max_drawdown")) or 0.0)
+        worst_a = float(_finite_float(a_metrics.get("worst_day_return")) or 0.0)
+        worst_f = float(_finite_float(f_metrics.get("worst_day_return")) or 0.0)
+        worst_r = float(_finite_float(r_metrics.get("worst_day_return")) or 0.0)
+        modified_count = int(_finite_float(_dict_or_empty(modification.get(trader)).get("modified_day_count")) or 0)
+        technical_ok = common_technical and modified_count >= 3
+        mdd_improved = mdd_delta <= -limits[1]
+        mdd_not_too_worse = mdd_delta <= limits[1]
+        tail_improved = worst_a >= max(worst_f, worst_r)
+        if not technical_ok:
+            decision = "insufficient_technical_evidence"
+        elif return_delta <= -limits[0] and not mdd_improved and not tail_improved:
+            decision = "stop"
+        elif (return_delta >= limits[0] and mdd_not_too_worse) or (mdd_improved and return_delta >= -limits[0]):
+            decision = "continue"
+        else:
+            decision = "narrow_observe"
+        decisions[trader] = {
+            "decision": decision,
+            "return_mcid": limits[0],
+            "mdd_worsen_tolerance": limits[1],
+            "technical_ok": technical_ok,
+            "modified_day_count": modified_count,
+        }
+    return decisions
+
+
+def _af_direction(window: Mapping[str, object], trader: str) -> str:
+    comparisons = _dict_or_empty(window.get("comparisons"))
+    delta = _dict_or_empty(_dict_or_empty(comparisons.get("A-F")).get(trader))
+    value = _finite_float(delta.get("total_return_after_fee")) or 0.0
+    if value > 1e-12:
+        return "positive"
+    if value < -1e-12:
+        return "negative"
+    return "flat"
+
+
+def _fixed_checkpoints(
+    *,
+    lane_roots: Mapping[str, Path],
+    snapshots_by_lane: Mapping[str, Mapping[str, Mapping[str, object]]],
+    preroll_date: str,
+    outcome_dates: Sequence[str],
+    selection_rows: Sequence[Mapping[str, object]],
+) -> JsonDict:
+    outcome_count = len(outcome_dates)
+    checkpoints: JsonDict = {
+        f"day_{horizon}": {
+            "status": "not_due",
+            "remaining_outcome_days": max(0, horizon - outcome_count),
+        }
+        for horizon in (5, 20, 60)
+    }
+
+    windows: list[JsonDict] = []
+    for start, end in ((0, 20), (20, 40), (40, 60)):
+        if outcome_count < end:
+            break
+        window_preroll = preroll_date if start == 0 else str(outcome_dates[start - 1])
+        windows.append(
+            _window_view(
+                lane_roots=lane_roots,
+                snapshots_by_lane=snapshots_by_lane,
+                preroll_date=window_preroll,
+                outcome_dates=outcome_dates[start:end],
+                selection_rows=selection_rows[start:end],
+            )
+        )
+
+    if outcome_count >= 5:
+        day_5_window = _window_view(
+            lane_roots=lane_roots,
+            snapshots_by_lane=snapshots_by_lane,
+            preroll_date=preroll_date,
+            outcome_dates=outcome_dates[:5],
+            selection_rows=selection_rows[:5],
+        )
+        checkpoints["day_5"] = {
+            "status": "due",
+            "scope": "technical_and_risk_observation_only",
+            "window": day_5_window,
+            "observations_by_trader": _five_day_observations(day_5_window),
+            "alpha_decision_allowed": False,
+            "rule_admission_allowed": False,
+        }
+    if windows:
+        checkpoints["day_20"] = {
+            "status": "due",
+            "window": windows[0],
+            "decisions_by_trader": _twenty_day_decisions(
+                window=windows[0],
+            ),
+        }
+    horizon = 60
+    required_windows = 3
+    if len(windows) >= required_windows:
+        aggregate = _window_view(
+            lane_roots=lane_roots,
+            snapshots_by_lane=snapshots_by_lane,
+            preroll_date=preroll_date,
+            outcome_dates=outcome_dates[:horizon],
+            selection_rows=selection_rows[:horizon],
+        )
+        aggregate_af = _dict_or_empty(_dict_or_empty(aggregate.get("comparisons")).get("A-F"))
+        decisions: JsonDict = {}
+        for trader in _TRADERS:
+            directions = [_af_direction(window, trader) for window in windows[:required_windows]]
+            modified_day_counts = [
+                int(
+                    _finite_float(
+                        _dict_or_empty(
+                            _dict_or_empty(
+                                window.get("modification_attribution_by_trader")
+                            ).get(trader)
+                        ).get("modified_day_count")
+                    )
+                    or 0
+                )
+                for window in windows[:required_windows]
+            ]
+            aggregate_delta = float(_finite_float(_dict_or_empty(aggregate_af.get(trader)).get("total_return_after_fee")) or 0.0)
+            window_technical = all(
+                int(_finite_float(window.get("outcome_valid_day_count")) or 0) == 20
+                and int(_finite_float(window.get("ai_call_valid_day_count")) or 0) >= 19
+                and window.get("future_leakage_zero") is True
+                for window in windows[:required_windows]
+            )
+            directions_positive = all(value == "positive" for value in directions)
+            override_evidence_ok = all(count >= 3 for count in modified_day_counts)
+            market_states = {str(value) for window in windows[:required_windows] for value in _list_or_empty(window.get("market_states")) if str(value)}
+            market_state_ok = len(market_states) >= 2
+            criteria_met = (
+                window_technical
+                and override_evidence_ok
+                and directions_positive
+                and aggregate_delta > 0.0
+                and market_state_ok
+            )
+            decisions[trader] = {
+                "criteria_met": criteria_met,
+                "window_directions": directions,
+                "window_modified_day_counts": modified_day_counts,
+                "override_evidence_ok": override_evidence_ok,
+                "aggregate_a_minus_f_return": aggregate_delta,
+                "window_technical_ok": window_technical,
+                "market_state_count": len(market_states),
+                "market_state_ok": market_state_ok,
+                "rule_candidate_review_eligible": criteria_met,
+            }
+        checkpoints[f"day_{horizon}"] = {
+            "status": "due",
+            "windows": windows[:required_windows],
+            "aggregate": aggregate,
+            "decisions_by_trader": decisions,
+            "separate_user_approval_required": True,
+        }
+    return checkpoints
+
+
+def build_ai_trading_decision_forward_evaluation(
+    *,
+    project_root: str | Path = ".",
+    research_root: str | Path = DEFAULT_RESEARCH_ROOT,
+    formal_account_root: str | Path = DEFAULT_FORMAL_ACCOUNT_ROOT,
+) -> JsonDict:
+    """Build the current contiguous-policy F/R/A forward evaluation without writes."""
+    project = Path(project_root)
+    research, formal = _resolve_roots(
+        project_root=project,
+        research_root=research_root,
+        formal_account_root=formal_account_root,
+    )
+    lane_roots = {"F": formal, "R": research / "accounts" / "R", "A": research / "accounts" / "A"}
+    r_days = _snapshot_days(lane_roots["R"])
+    a_days = _snapshot_days(lane_roots["A"])
+    if not r_days or r_days != a_days:
+        return {
+            "schema_version": FORWARD_EVALUATION_SCHEMA_VERSION,
+            "status": "unavailable",
+            "reasons": ["r_a_account_days_missing_or_misaligned"],
+            "research_only": True,
+            "write_performed": False,
+        }
+    formal_days = set(_snapshot_days(formal))
+    missing_formal = [day for day in r_days if day not in formal_days]
+    if missing_formal:
+        return {
+            "schema_version": FORWARD_EVALUATION_SCHEMA_VERSION,
+            "status": "unavailable",
+            "reasons": [f"formal_account_days_missing:{','.join(missing_formal)}"],
+            "research_only": True,
+            "write_performed": False,
+        }
+    r_epoch = _read_json(lane_roots["R"] / "account_epoch.json") or {}
+    a_epoch = _read_json(lane_roots["A"] / "account_epoch.json") or {}
+    if (
+        str(r_epoch.get("lane_id") or "") != "R"
+        or str(a_epoch.get("lane_id") or "") != "A"
+        or not str(r_epoch.get("seed_state_digest") or "")
+        or str(r_epoch.get("seed_state_digest")) != str(a_epoch.get("seed_state_digest"))
+    ):
+        raise ValueError("ai_forward_evaluation_seed_identity_invalid")
+    all_outcomes = r_days[1:]
+    outbox_by_request_id, outbox_request_ids_by_plan_day = _outbox_index(research)
+    selection_rows = _selection_rows(
+        research_root=research,
+        outcome_days=all_outcomes,
+        outbox_by_request_id=outbox_by_request_id,
+        outbox_request_ids_by_plan_day=outbox_request_ids_by_plan_day,
+    )
+    policy_version, preroll, outcomes, segment_selections = _current_policy_segment(
+        account_days=r_days,
+        selection_rows=selection_rows,
+    )
+    dates = [preroll, *outcomes]
+    snapshots_by_lane = {lane: _load_snapshots(root, dates) for lane, root in lane_roots.items()}
+    seed_snapshots_by_lane = {lane: _load_snapshots(root, [r_days[0]]) for lane, root in lane_roots.items()}
+    for trader in _TRADERS:
+        initial_values = {lane: _snapshot_value(seed_snapshots_by_lane[lane][r_days[0]], trader)[0] for lane in _LANES}
+        if max(initial_values.values()) - min(initial_values.values()) > 1e-6:
+            raise ValueError(f"ai_forward_evaluation_preroll_value_mismatch:{trader}")
+    metrics_by_lane, comparisons = _metric_views(
+        lane_roots=lane_roots,
+        snapshots_by_lane=snapshots_by_lane,
+        dates=dates,
+    )
+    modification = _modification_attribution(
+        selection_rows=segment_selections,
+        metrics_by_lane={lane: _dict_or_empty(metrics_by_lane[lane]) for lane in _LANES},
+    )
+    outcome_valid_count = sum(1 for row in segment_selections if row.get("outcome_valid") is True)
+    ai_call_valid_count = sum(1 for row in segment_selections if row.get("ai_call_valid") is True)
+    technical_valid_count = sum(1 for row in segment_selections if row.get("technical_valid") is True)
+    fallback_count = sum(1 for row in segment_selections if row.get("fallback_used") is True)
+    outcome_count = len(outcomes)
+    checkpoints = _fixed_checkpoints(
+        lane_roots=lane_roots,
+        snapshots_by_lane=snapshots_by_lane,
+        preroll_date=preroll,
+        outcome_dates=outcomes,
+        selection_rows=segment_selections,
+    )
+    return {
+        "schema_version": FORWARD_EVALUATION_SCHEMA_VERSION,
+        "status": "ready" if outcome_count >= 20 else "collecting",
+        "research_only": True,
+        "write_performed": False,
+        "policy_version": policy_version or None,
+        "preroll_date": preroll,
+        "outcome_dates": outcomes,
+        "outcome_day_count": outcome_count,
+        "outcome_valid_day_count": outcome_valid_count,
+        "ai_call_valid_day_count": ai_call_valid_count,
+        "fallback_day_count": fallback_count,
+        "technical_valid_day_count": technical_valid_count,
+        "technical_coverage_ratio": (float(technical_valid_count / outcome_count) if outcome_count else None),
+        "future_leakage_zero": all(row.get("leakage_safe") is True for row in segment_selections),
+        "seed_state_digest": str(r_epoch.get("seed_state_digest") or ""),
+        "metrics_by_lane": metrics_by_lane,
+        "comparisons": comparisons,
+        "modification_attribution_by_trader": modification,
+        "checkpoints": checkpoints,
+        "selection_evidence": segment_selections,
+        "metric_semantics": {
+            "max_drawdown": "positive_loss_magnitude",
+            "main_comparison": "A-F",
+            "diagnostic_comparisons": ["F-R", "A-R"],
+            "failed_ai_days": "included_via_A_fallback_intention_to_treat",
+            "statistical_unit": "daily_seat_portfolio_return",
+        },
+    }
+
+
+__all__ = [
+    "FORWARD_EVALUATION_SCHEMA_VERSION",
+    "build_ai_trading_decision_forward_evaluation",
+]

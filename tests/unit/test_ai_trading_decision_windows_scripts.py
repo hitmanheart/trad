@@ -18,13 +18,28 @@ def test_host_runner_restores_explicit_codex_user_context() -> None:
         encoding="utf-8"
     )
 
+    assert '[string]$CodexHome = $env:CODEX_HOME' in text
+    assert '[string]$UserProfilePath = $env:USERPROFILE' in text
+    assert '[string]$CodexCommand = "codex.exe"' in text
+    assert "codex_command_absolute_required_for_system" in text
+    assert "$script:ResolvedCodexCommand = Resolve-CodexExecutable" in text
+    assert "Get-CodexCliVersion -Executable $script:ResolvedCodexCommand" in text
+    assert "$processInfo.FileName = $script:ResolvedCodexCommand" in text
     assert "$env:USERPROFILE = $resolvedUserProfile" in text
-    assert "$env:CODEX_HOME = $resolvedCodexHome" in text
+    assert "$script:SourceCodexHome = $resolvedCodexHome" in text
+    assert '$processInfo.Environment["CODEX_HOME"] = $script:EphemeralCodexHome' in text
+    assert "$processInfo.Environment.Clear()" in text
+    assert 'Join-Path $inboxDirectory "runner_codex_home"' in text
+    assert "Remove-EphemeralDirectory -Path $script:EphemeralCodexHome" in text
     assert '"finalize", "--request-id", $script:SelectedRequestId' in text
     assert '"compose", "exec", "-T", "app"' in text
     assert '"Global\\trad_ai_' in text
-    assert "runtime_data\\research\\ai_trading_decision" in text
+    assert "ai_trading\\runtime" in text
+    assert "ai_trading\\test" in text
     assert "runtime_data\\task_requests" not in text
+    assert "runtime_data\\test" not in text
+    assert "$resolvedResearchRoot -ne $defaultResearchRoot" in text
+    assert "$resolvedResearchRoot.StartsWith($projectPrefix" not in text
 
 
 def test_host_runner_scopes_proxy_and_stdin_to_codex_child() -> None:
@@ -35,9 +50,53 @@ def test_host_runner_scopes_proxy_and_stdin_to_codex_child() -> None:
     assert '[string]$AllProxy = $env:ALL_PROXY' in text
     assert '@("http", "https", "socks5", "socks5h")' in text
     assert 'throw "all_proxy_userinfo_forbidden"' in text
+    assert '-EnvironmentKey "ALL_PROXY"' in text
+    assert "-UserSid $script:ResolvedUserSid" in text
     assert '$processInfo.Environment["ALL_PROXY"] = $script:ResolvedAllProxy' in text
     assert "$processInfo.RedirectStandardInput = $true" in text
+    assert "$processInfo.StandardInputEncoding = [System.Text.UTF8Encoding]::new($false)" in text
+    assert "$outboxJson = Get-Content -Raw -LiteralPath $workspaceOutboxPath" in text
+    assert "$process.StandardInput.Write($prompt)" in text
     assert "$process.StandardInput.Close()" in text
+    assert '"--output-last-message", $temporaryResponse,\n            "-"' in text
+
+
+def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough() -> None:
+    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(
+        encoding="utf-8"
+    )
+
+    assert "Resolve-CodexProviderConfig" in text
+    assert "provider_identity_mismatch" in text
+    assert "provider_credential_missing" in text
+    assert "provider_credential_user_sid_missing" in text
+    assert "Registry::HKEY_USERS\\$UserSid\\Environment" in text
+    assert 'foreach ($scope in @("Process", "User"))' in text
+    assert '@("User", "Machine")' not in text
+    assert "disable_response_storage = true" in text
+    assert '$processInfo.Environment[$providerEnvironmentKey] = $providerCredential' in text
+    assert "Test-PolicySnapshotMatch" in text
+    assert "Convert-ToCanonicalJson" in text
+    assert "outbox_policy_identity_mismatch" in text
+    assert "$script:PolicyCompactJson" in text
+    assert 'runner_retry_receipt.json' in text
+    assert '"retryable_failure"' in text
+    assert "$script:MaxRetryCycles = 3" in text
+    assert '"retry_cycles_exhausted:$finalFailure"' in text
+    assert "retry_cycle_count" in text
+    assert "ai_trading_decision_disabled" in text
+    assert '"--disable", "plugins"' in text
+    assert '"--disable", "remote_plugin"' in text
+    assert '"--search"' in text
+    assert "configured tushareMcp tools plus native web search" in text
+    assert '"[mcp_servers.$([string]$McpConfig.name)]"' in text
+    assert "enabled_tools = [" in text
+    assert "TRAD_TUSHARE_MCP_URL" not in text
+    assert "mcp_enabled_tools_sha256" in text
+    assert '"--ignore-user-config"' not in text
+    assert "ANTHROPIC" not in text
+    assert "Test-Path -LiteralPath $outboxDirectory -PathType Container" in text
+    assert '"reason":"no_pending_ai_trading_decision_outbox"' in text
 
 
 def test_host_runner_keeps_only_redacted_failure_classification() -> None:
@@ -58,6 +117,47 @@ def test_host_runner_keeps_only_redacted_failure_classification() -> None:
     assert "\n            stderr = $stderr" not in text
 
 
+def test_host_runner_enforces_one_premarket_window_before_codex_start() -> None:
+    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(
+        encoding="utf-8"
+    )
+
+    for policy_field in (
+        "premarket_timezone",
+        "premarket_window_start",
+        "premarket_deadline",
+    ):
+        assert policy_field in text
+    assert '"Asia/Shanghai"' in text
+    assert "compact_request.decision_clock.execution_date" in text
+    assert '"premarket_window_not_open"' in text
+    assert '"premarket_deadline_elapsed"' in text
+    assert "Get-PremarketWindowState" in text
+    assert "attemptTimeoutMilliseconds" in text
+    assert "($attemptDeadline - $attemptNow).TotalMilliseconds" in text
+    assert text.index('status -eq "before_window"') < text.index(
+        "$script:ResolvedCodexCommand = Resolve-CodexExecutable"
+    )
+    assert text.index('status -eq "deadline_elapsed"') < text.rindex(
+        "$process.Start()"
+    )
+
+
+def test_host_runner_prompt_separates_local_and_external_fact_cutoffs() -> None:
+    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(
+        encoding="utf-8"
+    )
+
+    assert "frozen at the local decision cutoff $localDecisionCutoff" in text
+    assert "already occurred by this call start $startedAt" in text
+    assert "explicit premarket deadline $externalEvidenceDeadline" in text
+    assert "Do not wait for, predict, or promise future facts." in text
+    assert (
+        "evidence_time no later than compact_request.model_input.decision_context.decision_cutoff"
+        not in text
+    )
+
+
 def test_registration_uses_one_bounded_research_task() -> None:
     text = (_root() / "tools/windows/register_ai_trading_decision_task.ps1").read_text(
         encoding="utf-8"
@@ -66,12 +166,22 @@ def test_registration_uses_one_bounded_research_task() -> None:
     assert 'TaskName = "trad-ai-trading-decision-shadow"' in text
     assert 'New-ScheduledTaskPrincipal -UserId "SYSTEM"' in text
     assert "-MultipleInstances IgnoreNew" in text
-    assert "-ExecutionTimeLimit (New-TimeSpan -Minutes 30)" in text
+    assert "-ExecutionTimeLimit (New-TimeSpan -Minutes 45)" in text
+    assert "-ErrorAction Stop | Out-Null" in text
     assert '"-CodexHome"' in text
     assert '"-UserProfilePath"' in text
+    assert '"-UserSid"' in text
     assert '"-DockerCommand"' in text
-    assert '"-AllProxy"' in text
-    assert "if (-not [string]::IsNullOrWhiteSpace($AllProxy))" in text
+    assert "Get-CodexCliVersion -Executable $resolvedCodexCommand" in text
+    assert "codex_cli_version_mismatch" in text
+    assert "codex_version = $resolvedCodexVersion" in text
+    assert '"-AllProxy"' not in text
+    assert "$AllProxy" not in text
     assert "-WakeToRun" in text
+    assert "Grant-ScheduledTaskReadExecute" in text
+    assert "GetSecurityDescriptor(7)" in text
+    assert "$readExecuteMask = 0x1200A9" in text
+    assert "SetSecurityDescriptor" in text
+    assert "observer_acl = $observerAcl" in text
     assert "cloud_review" not in text
     assert "runtime_data\\task_requests" not in text

@@ -113,6 +113,16 @@ def _humanize_ai_decision_source(value: object) -> str:
     return source or "-"
 
 
+def _humanize_research_position_intent(value: object) -> str:
+    return {
+        "open": "新开",
+        "increase": "加仓",
+        "maintain": "维持",
+        "reduce": "减仓",
+        "exit": "清仓",
+    }.get(str(value or "").strip(), "-")
+
+
 def render_ai_trading_decision_comparison_panel(
     *,
     st: _StreamlitLike,
@@ -127,6 +137,21 @@ def render_ai_trading_decision_comparison_panel(
     target_rows = _dict_rows_or_empty(research_view.get("target_rows"))
     technical = _dict_or_empty(research_view.get("technical_difference"))
     technical_rows = _dict_rows_or_empty(technical.get("rows"))
+    technical_by_target = {
+        (str(row.get("trader") or ""), str(row.get("symbol") or "")): row
+        for row in technical_rows
+    }
+    for row in target_rows:
+        technical_row = technical_by_target.get(
+            (str(row.get("trader") or ""), str(row.get("symbol") or "")),
+            {},
+        )
+        row["raw_current_position_seat_local"] = technical_row.get(
+            "raw_current_position_seat_local"
+        )
+        row["research_position_intent"] = technical_row.get(
+            "research_position_intent"
+        )
 
     st.markdown("---")
     st.markdown("### 正式建议与 AI 研究目标（同日对照）")
@@ -166,7 +191,13 @@ def render_ai_trading_decision_comparison_panel(
                     {
                         "席位": humanize_trader(row.get("trader")),
                         "股票": str(row.get("symbol") or ""),
+                        "当前席位仓位": _format_position(
+                            row.get("raw_current_position_seat_local")
+                        ),
                         "席位内目标仓位": _format_position(row.get("target_position_seat_local")),
+                        "研究仓位意图": _humanize_research_position_intent(
+                            row.get("research_position_intent")
+                        ),
                         "编译来源": _humanize_ai_decision_source(row.get("decision_source")),
                         "未采纳原因": "、".join(
                             str(item)
@@ -193,8 +224,14 @@ def render_ai_trading_decision_comparison_panel(
                         "股票": str(row.get("symbol") or ""),
                         "正式目标(席位内)": _format_position(row.get("formal_target_position_seat_local")),
                         "RAW目标(席位内)": _format_position(row.get("raw_target_position_seat_local")),
+                        "当前仓位(席位内)": _format_position(
+                            row.get("raw_current_position_seat_local")
+                        ),
                         "AI目标(席位内)": _format_position(row.get("ai_target_position_seat_local")),
                         "编译目标(席位内)": _format_position(row.get("compiled_target_position_seat_local")),
+                        "研究仓位意图": _humanize_research_position_intent(
+                            row.get("research_position_intent")
+                        ),
                         "AI是否采纳": "是" if row.get("ai_adopted") is True else "否",
                         "未采纳原因": "、".join(
                             str(item)

@@ -9,7 +9,6 @@ param(
     [ValidateRange(5, 1440)][int]$IntervalMinutes = 15,
     [string]$CodexHome = $env:CODEX_HOME,
     [string]$UserProfilePath = $env:USERPROFILE,
-    [string]$AllProxy = $env:ALL_PROXY,
     [string]$CodexCommand = "",
     [string]$DockerCommand = "",
     [string]$PowerShellCommand = "",
@@ -24,8 +23,22 @@ function Resolve-Executable {
         [Parameter(Mandatory = $true)][string]$Fallback
     )
     $candidate = if ($Configured) { $Configured } else { $Fallback }
-    $command = Get-Command $candidate -ErrorAction Stop
-    return $command.Source
+    $command = Get-Command $candidate -CommandType Application -ErrorAction Stop
+    $resolved = [System.IO.Path]::GetFullPath($command.Source)
+    if (-not [System.IO.Path]::IsPathRooted($resolved) -or -not (Test-Path -LiteralPath $resolved -PathType Leaf)) {
+        throw "scheduled_task_executable_invalid:$resolved"
+    }
+    return $resolved
+}
+
+function Get-CodexCliVersion {
+    param([Parameter(Mandatory = $true)][string]$Executable)
+
+    $version = (& $Executable --version 2>&1 | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($version)) {
+        throw "codex_version_probe_failed"
+    }
+    return $version
 }
 
 function Quote-TaskArgument {
@@ -36,6 +49,51 @@ function Quote-TaskArgument {
     return '"' + $Value + '"'
 }
 
+function Grant-ScheduledTaskReadExecute {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$Sid
+    )
+
+    $service = New-Object -ComObject "Schedule.Service"
+    $service.Connect()
+    $registeredTask = $service.GetFolder("\").GetTask("\$Name")
+    $securityDescriptor = [System.Security.AccessControl.RawSecurityDescriptor]::new(
+        $registeredTask.GetSecurityDescriptor(7)
+    )
+    $securityIdentifier = [System.Security.Principal.SecurityIdentifier]::new($Sid)
+    $readExecuteMask = 0x1200A9
+    foreach ($existingAce in $securityDescriptor.DiscretionaryAcl) {
+        if (
+            $existingAce -is [System.Security.AccessControl.CommonAce] -and
+            $existingAce.AceQualifier -eq [System.Security.AccessControl.AceQualifier]::AccessAllowed -and
+            $existingAce.SecurityIdentifier -eq $securityIdentifier -and
+            ($existingAce.AccessMask -band $readExecuteMask) -eq $readExecuteMask
+        ) {
+            return "already_present"
+        }
+    }
+    $ace = [System.Security.AccessControl.CommonAce]::new(
+        [System.Security.AccessControl.AceFlags]::None,
+        [System.Security.AccessControl.AceQualifier]::AccessAllowed,
+        $readExecuteMask,
+        $securityIdentifier,
+        $false,
+        $null
+    )
+    $securityDescriptor.DiscretionaryAcl.InsertAce(
+        $securityDescriptor.DiscretionaryAcl.Count,
+        $ace
+    )
+    $registeredTask.SetSecurityDescriptor(
+        $securityDescriptor.GetSddlForm(
+            [System.Security.AccessControl.AccessControlSections]::All
+        ),
+        0
+    )
+    return "granted"
+}
+
 $resolvedProjectRoot = (Resolve-Path -LiteralPath $ProjectRoot).Path
 $runnerPath = (Resolve-Path -LiteralPath (
     Join-Path $resolvedProjectRoot "tools\windows\run_ai_trading_decision_host.ps1"
@@ -44,12 +102,23 @@ $policyPath = Join-Path $resolvedProjectRoot "config\ai_trading_decision_policy.
 if (-not (Test-Path -LiteralPath $policyPath -PathType Leaf)) {
     throw "ai_trading_decision_policy_missing:$policyPath"
 }
+$policy = Get-Content -Raw -LiteralPath $policyPath | ConvertFrom-Json
+$expectedCliVersion = [string]$policy.expected_cli_version
+if ([string]::IsNullOrWhiteSpace($expectedCliVersion)) {
+    throw "ai_trading_decision_expected_cli_version_missing"
+}
 
 $resolvedUserProfile = (Resolve-Path -LiteralPath $UserProfilePath).Path
 $resolvedCodexHome = (Resolve-Path -LiteralPath $CodexHome).Path
 $resolvedCodexCommand = Resolve-Executable -Configured $CodexCommand -Fallback "codex.exe"
 $resolvedDockerCommand = Resolve-Executable -Configured $DockerCommand -Fallback "docker.exe"
 $resolvedPowerShell = Resolve-Executable -Configured $PowerShellCommand -Fallback "pwsh.exe"
+$resolvedCodexVersion = Get-CodexCliVersion -Executable $resolvedCodexCommand
+if ($resolvedCodexVersion -ne $expectedCliVersion) {
+    throw "codex_cli_version_mismatch:$resolvedCodexVersion"
+}
+$currentIdentity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+$resolvedUserSid = $currentIdentity.User.Value
 
 $argumentParts = @(
     "-NoLogo",
@@ -60,11 +129,9 @@ $argumentParts = @(
     "-ProjectRoot", (Quote-TaskArgument -Value $resolvedProjectRoot),
     "-CodexCommand", (Quote-TaskArgument -Value $resolvedCodexCommand),
     "-DockerCommand", (Quote-TaskArgument -Value $resolvedDockerCommand),
-    "-CodexHome", (Quote-TaskArgument -Value $resolvedCodexHome)
+    "-CodexHome", (Quote-TaskArgument -Value $resolvedCodexHome),
+    "-UserSid", (Quote-TaskArgument -Value $resolvedUserSid)
 )
-if (-not [string]::IsNullOrWhiteSpace($AllProxy)) {
-    $argumentParts += @("-AllProxy", (Quote-TaskArgument -Value $AllProxy.Trim()))
-}
 $argumentParts += @("-UserProfilePath", (Quote-TaskArgument -Value $resolvedUserProfile))
 $action = New-ScheduledTaskAction `
     -Execute $resolvedPowerShell `
@@ -80,12 +147,11 @@ $settings = New-ScheduledTaskSettingsSet `
     -DontStopIfGoingOnBatteries `
     -WakeToRun `
     -MultipleInstances IgnoreNew `
-    -ExecutionTimeLimit (New-TimeSpan -Minutes 30) `
+    -ExecutionTimeLimit (New-TimeSpan -Minutes 45) `
     -RestartCount 2 `
     -RestartInterval (New-TimeSpan -Minutes 5)
 $principal = if ($RunAsCurrentUser) {
-    $currentIdentity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-    New-ScheduledTaskPrincipal -UserId $currentIdentity -LogonType Interactive -RunLevel Highest
+    New-ScheduledTaskPrincipal -UserId $currentIdentity.Name -LogonType Interactive -RunLevel Highest
 } else {
     New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
 }
@@ -96,8 +162,18 @@ $task = New-ScheduledTask `
     -Principal $principal `
     -Description "trad research-only AI decision shadow; no formal scheduler request access"
 
+$observerAcl = "not_applied"
 if ($PSCmdlet.ShouldProcess($TaskName, "Register research-only AI trading decision task")) {
-    Register-ScheduledTask -TaskName $TaskName -InputObject $task -Force | Out-Null
+    Register-ScheduledTask `
+        -TaskName $TaskName `
+        -InputObject $task `
+        -Force `
+        -ErrorAction Stop | Out-Null
+    if (-not $RunAsCurrentUser) {
+        $observerAcl = Grant-ScheduledTaskReadExecute `
+            -Name $TaskName `
+            -Sid $resolvedUserSid
+    }
 }
 
 [ordered]@{
@@ -105,9 +181,12 @@ if ($PSCmdlet.ShouldProcess($TaskName, "Register research-only AI trading decisi
     task_name = $TaskName
     interval_minutes = $IntervalMinutes
     principal = if ($RunAsCurrentUser) { "current_user" } else { "SYSTEM" }
+    observer_sid = $resolvedUserSid
+    observer_acl = $observerAcl
     project_root = $resolvedProjectRoot
     runner_path = $runnerPath
     codex_command = $resolvedCodexCommand
+    codex_version = $resolvedCodexVersion
     docker_command = $resolvedDockerCommand
     codex_home = $resolvedCodexHome
 } | ConvertTo-Json -Compress

@@ -2,6 +2,7 @@
 - 快速入口（新窗口 / 新 AI 先看这些）
   - 工具总目录入口：`tools/readme-tools.md`
   - 仓库入口与专题索引：`docs/architecture/repo_entrypoints.md`
+  - AI 研究分支工作区：`ai_trading/README-ai.md`（skills、A 轨运行数据和外部补证边界的唯一入口；不影响正式 F 轨）
   - 项目总契约：`docs/architecture/PROJECT_CONTRACTS.md`
   - downstream / light formal 正式专项入口：`docs/architecture/DOWNSTREAM_LIGHT_FORMAL_GOVERNANCE.md`
   - 项目运行约束 / 容器路由 SSOT：`docs/architecture/TRAINING_CONTAINER_ROUTING.md`（涉及正式验证、长跑、训练、重 I/O、正式 request 消费者时先看这个，再决定用哪个容器）

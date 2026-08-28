@@ -13,7 +13,9 @@ from zservices.trading.ai_trading_decision_plan_compiler import AI_DECISION_REAS
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 SCHEMA_PATH = PROJECT_ROOT / "config" / "schemas" / "trading_decision_v1.schema.json"
-SKILL_ROOT = PROJECT_ROOT / ".agents" / "skills" / "trading-decision"
+SKILLS_ROOT = PROJECT_ROOT / "ai_trading" / "skills"
+MARKET_RESEARCH_ROOT = SKILLS_ROOT / "market-research"
+TRADING_DECISION_ROOT = SKILLS_ROOT / "trading-decision"
 TRADERS = {"stable", "trend", "opportunistic", "explorer"}
 
 
@@ -32,15 +34,38 @@ def _property_names(value: object) -> set[str]:
     return set()
 
 
+def _const_or_enum_nodes(value: object) -> list[dict[str, object]]:
+    if isinstance(value, dict):
+        nodes = [value] if "const" in value or "enum" in value else []
+        for child in value.values():
+            nodes.extend(_const_or_enum_nodes(child))
+        return nodes
+    if isinstance(value, list):
+        nodes: list[dict[str, object]] = []
+        for child in value:
+            nodes.extend(_const_or_enum_nodes(child))
+        return nodes
+    return []
+
+
 def test_trading_decision_schema_has_one_research_track_and_four_seats() -> None:
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 
     assert schema["additionalProperties"] is False
     assert schema["properties"]["schema_version"]["const"] == "trading_decision_v1"
+    assert schema["properties"]["external_evidence"]["maxItems"] == 20
     decisions = schema["properties"]["decisions_by_trader"]
     assert set(decisions["required"]) == TRADERS
     assert set(decisions["properties"]) == TRADERS
     assert schema["$defs"]["target"]["additionalProperties"] is False
+
+
+def test_trading_decision_schema_types_every_const_and_enum_for_responses() -> None:
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+
+    nodes = _const_or_enum_nodes(schema)
+    assert nodes
+    assert all(node.get("type") == "string" for node in nodes)
 
 
 def test_trading_decision_schema_excludes_orders_and_confidence() -> None:
@@ -54,6 +79,7 @@ def test_trading_decision_schema_excludes_orders_and_confidence() -> None:
     assert "abstain_reason" in property_names
     assert "policy_identity" not in property_names
     assert "upstream_identity_refs" not in property_names
+    assert "external_evidence" in property_names
 
 
 def test_trading_decision_schema_reason_codes_match_compiler() -> None:
@@ -69,16 +95,46 @@ def test_trading_decision_schema_reason_codes_match_compiler() -> None:
 
 
 def test_trading_decision_skill_has_only_two_routed_references() -> None:
-    skill = (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8")
+    skill = (TRADING_DECISION_ROOT / "SKILL.md").read_text(encoding="utf-8")
     reference_files = sorted(
-        path.name for path in (SKILL_ROOT / "references").glob("*.md")
+        path.name for path in (TRADING_DECISION_ROOT / "references").glob("*.md")
     )
 
     assert reference_files == ["evidence-policy.md", "output-contract.md"]
     assert "references/evidence-policy.md" in skill
     assert "references/output-contract.md" in skill
     assert "config/schemas/trading_decision_v1.schema.json" in (
-        SKILL_ROOT / "references" / "output-contract.md"
+        TRADING_DECISION_ROOT / "references" / "output-contract.md"
     ).read_text(encoding="utf-8")
-    assert not (SKILL_ROOT / "scripts").exists()
-    assert not (SKILL_ROOT / "assets").exists()
+    assert not (TRADING_DECISION_ROOT / "scripts").exists()
+    assert not (TRADING_DECISION_ROOT / "assets").exists()
+
+
+def test_two_skills_split_external_research_from_portfolio_decision() -> None:
+    market_skill = (MARKET_RESEARCH_ROOT / "SKILL.md").read_text(encoding="utf-8")
+    decision_skill = (TRADING_DECISION_ROOT / "SKILL.md").read_text(encoding="utf-8")
+    evidence_policy = (
+        TRADING_DECISION_ROOT / "references" / "evidence-policy.md"
+    ).read_text(
+        encoding="utf-8"
+    )
+
+    assert "no more than 12 symbols" in market_skill
+    assert "external_evidence" in market_skill
+    assert "Do not read other local runtime files" in market_skill
+    assert "Do not produce targets" in market_skill
+    assert "Do not perform additional browsing or MCP calls" in decision_skill
+    assert "Return only the `trading_decision_v1` structure" in decision_skill
+    assert "/external_evidence/<index>" in evidence_policy
+
+
+def test_market_research_has_one_reference_and_no_code_assets() -> None:
+    skill = (MARKET_RESEARCH_ROOT / "SKILL.md").read_text(encoding="utf-8")
+    reference_files = sorted(
+        path.name for path in (MARKET_RESEARCH_ROOT / "references").glob("*.md")
+    )
+
+    assert reference_files == ["source-policy.md"]
+    assert "references/source-policy.md" in skill
+    assert not (MARKET_RESEARCH_ROOT / "scripts").exists()
+    assert not (MARKET_RESEARCH_ROOT / "assets").exists()

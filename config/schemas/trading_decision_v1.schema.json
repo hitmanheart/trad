@@ -8,21 +8,31 @@
     "schema_version",
     "ai_input_fingerprint",
     "status",
+    "external_evidence",
     "decisions_by_trader"
   ],
   "properties": {
     "schema_version": {
+      "type": "string",
       "const": "trading_decision_v1"
     },
     "ai_input_fingerprint": {
       "$ref": "#/$defs/sha256"
     },
     "status": {
+      "type": "string",
       "enum": [
         "ready",
         "partial",
         "unavailable"
       ]
+    },
+    "external_evidence": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "$ref": "#/$defs/externalEvidence"
+      }
     },
     "decisions_by_trader": {
       "type": "object",
@@ -54,6 +64,66 @@
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },
+    "externalEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "category",
+        "source_url",
+        "source_tier",
+        "evidence_time",
+        "fact",
+        "symbols"
+      ],
+      "properties": {
+        "category": {
+          "type": "string",
+          "enum": [
+            "market",
+            "macro",
+            "policy",
+            "sector",
+            "funding",
+            "announcement",
+            "news",
+            "stock"
+          ]
+        },
+        "source_url": {
+          "type": "string",
+          "pattern": "^https://[^\\s]+$",
+          "maxLength": 500
+        },
+        "source_tier": {
+          "type": "string",
+          "enum": [
+            "official",
+            "primary",
+            "authoritative_media",
+            "secondary"
+          ]
+        },
+        "evidence_time": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "fact": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "symbols": {
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9]{6}\\.(SH|SZ|BJ)$"
+          }
+        }
+      }
+    },
     "seatDecision": {
       "type": "object",
       "additionalProperties": false,
@@ -64,6 +134,7 @@
       ],
       "properties": {
         "status": {
+          "type": "string",
           "enum": [
             "ready",
             "partial",
@@ -111,6 +182,7 @@
           "maxItems": 6,
           "uniqueItems": true,
           "items": {
+            "type": "string",
             "enum": [
               "selector_support",
               "selector_coverage_limit",
@@ -134,7 +206,7 @@
           "uniqueItems": true,
           "items": {
             "type": "string",
-            "pattern": "^/model_input(?:/.*)?$",
+            "pattern": "^(?:/model_input(?:/.*)?|/external_evidence/[0-9]+(?:/.*)?)$",
             "maxLength": 256
           }
         }

@@ -63,13 +63,13 @@ def _seed_valid_bundle(tmp_path: Path) -> tuple[Path, Path]:
     _write_json(
         policy_path,
         {
-            "schema_version": "ai_trading_decision_policy_v1",
+            "schema_version": "ai_trading_decision_policy_v3",
             "enabled": True,
             "policy_version": "policy-v1",
         },
     )
     compact_request: dict[str, object] = {
-        "schema_version": "ai_trading_decision_compact_request_v1",
+        "schema_version": "ai_trading_decision_compact_request_v2",
         "status": "ready",
         "track_id": "A",
         "research_only": True,
@@ -82,6 +82,7 @@ def _seed_valid_bundle(tmp_path: Path) -> tuple[Path, Path]:
                         {
                             "symbol": _symbol(index),
                             "rl_target_position_seat_local": 0.1,
+                            "rl_current_position_seat_local": 0.0,
                             "seat_to_account_position_scale": 0.25,
                         }
                     ],
@@ -96,6 +97,7 @@ def _seed_valid_bundle(tmp_path: Path) -> tuple[Path, Path]:
         "schema_version": "trading_decision_v1",
         "ai_input_fingerprint": FINGERPRINT,
         "status": "ready",
+        "external_evidence": [],
         "decisions_by_trader": {
             trader: {
                 "status": "ready",

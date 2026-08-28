@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
 
@@ -43,7 +44,13 @@ _TRADERS = tuple(str(value) for value in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPE
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 _SYMBOL_PATTERN = re.compile(r"^[0-9]{6}\.(SH|SZ|BJ)$")
 _TOP_LEVEL_KEYS = frozenset(
-    {"schema_version", "ai_input_fingerprint", "status", "decisions_by_trader"}
+    {
+        "schema_version",
+        "ai_input_fingerprint",
+        "status",
+        "external_evidence",
+        "decisions_by_trader",
+    }
 )
 _SEAT_KEYS = frozenset({"status", "targets", "abstain_reason"})
 _TARGET_KEYS = frozenset(
@@ -53,7 +60,32 @@ _SHARED_EVIDENCE_ROOTS = (
     "/model_input/decision_context",
     "/model_input/market",
     "/model_input/execution_contract",
+    "/model_input/evidence",
     "/model_input/evidence_gaps",
+)
+_EXTERNAL_EVIDENCE_KEYS = frozenset(
+    {"category", "source_url", "source_tier", "evidence_time", "fact", "symbols"}
+)
+_EXTERNAL_EVIDENCE_CATEGORIES = frozenset(
+    {"market", "macro", "policy", "sector", "funding", "announcement", "news", "stock"}
+)
+_EXTERNAL_SOURCE_TIERS = frozenset(
+    {"official", "primary", "authoritative_media", "secondary"}
+)
+_RETRIEVAL_GAP_PATTERN = re.compile(
+    r"(?:"
+    r"\b(?:external[- ]?data|tool|web search|search|query|api|endpoint|source|permission|quota)\b"
+    r".{0,100}\b(?:unavailable|inaccessible|failed|failure|denied|not found|"
+    r"required approval|could not|unable to|not adopted|not retrieved)\b"
+    r"|\b(?:unavailable|inaccessible|failed|failure|denied|not found|could not|unable to)\b"
+    r".{0,100}\b(?:external[- ]?data|tool|web search|search|query|api)\b"
+    r"|\bno external\b.{0,100}\b(?:evidence|claim|fact)s?\b.{0,40}\b(?:adopted|available|found|retrieved)\b"
+    r"|(?:工具|搜索|查询|接口|数据源|网页|权限|配额).{0,50}"
+    r"(?:失败|不可用|无法|未能|未查到|未找到|无权限|权限不足|限流|未返回|未获取)"
+    r"|(?:失败|不可用|无法|未能|未查到|未找到|无权限|权限不足|限流|未返回|未获取).{0,50}"
+    r"(?:工具|搜索|查询|接口|数据源|网页)"
+    r")",
+    re.IGNORECASE,
 )
 
 
@@ -84,7 +116,7 @@ def _decode_json_pointer_token(token: str) -> str:
 
 
 def _json_pointer_exists(root: object, pointer: str) -> bool:
-    if not pointer.startswith("/model_input"):
+    if not pointer.startswith("/"):
         return False
     current = root
     for raw_token in pointer.split("/")[1:]:
@@ -106,7 +138,119 @@ def _json_pointer_exists(root: object, pointer: str) -> bool:
     return True
 
 
-def _evidence_ref_allowed_for_trader(*, trader: str, reference: str) -> bool:
+def _parse_aware_datetime(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def _eligible_symbols(compact_request: Mapping[str, object]) -> set[str]:
+    model_input = _dict_or_empty(compact_request.get("model_input"))
+    traders = _dict_or_empty(model_input.get("traders"))
+    eligible: set[str] = set()
+    for trader in _TRADERS:
+        trader_input = _dict_or_empty(traders.get(trader))
+        values = trader_input.get("eligible_symbols")
+        if isinstance(values, list):
+            eligible.update(str(value) for value in values if isinstance(value, str))
+    return eligible
+
+
+def _fact_describes_retrieval_gap(fact: str) -> bool:
+    return _RETRIEVAL_GAP_PATTERN.search(fact) is not None
+
+
+def validate_external_ai_decision_evidence(
+    *,
+    compact_request: Mapping[str, object],
+    response: Mapping[str, object],
+    external_evidence_cutoff: datetime | None = None,
+) -> list[str]:
+    evidence = response.get("external_evidence")
+    if not isinstance(evidence, list) or len(evidence) > 20:
+        return ["external_evidence_invalid"]
+    model_input = _dict_or_empty(compact_request.get("model_input"))
+    decision_context = _dict_or_empty(model_input.get("decision_context"))
+    local_decision_cutoff = _parse_aware_datetime(
+        decision_context.get("decision_cutoff")
+    )
+    evidence_cutoff = external_evidence_cutoff or local_decision_cutoff
+    if evidence_cutoff is not None and evidence_cutoff.tzinfo is None:
+        evidence_cutoff = None
+    eligible = _eligible_symbols(compact_request)
+    errors: list[str] = []
+    for index, raw_item in enumerate(evidence):
+        item = _dict_or_empty(raw_item)
+        prefix = f"external_evidence[{index}]"
+        if not item or set(item) != _EXTERNAL_EVIDENCE_KEYS:
+            errors.append(f"{prefix}:schema_invalid")
+            continue
+        if str(item.get("category") or "") not in _EXTERNAL_EVIDENCE_CATEGORIES:
+            errors.append(f"{prefix}:category_invalid")
+        source_url = str(item.get("source_url") or "")
+        if not source_url.startswith("https://") or len(source_url) > 500:
+            errors.append(f"{prefix}:source_url_invalid")
+        if str(item.get("source_tier") or "") not in _EXTERNAL_SOURCE_TIERS:
+            errors.append(f"{prefix}:source_tier_invalid")
+        evidence_time = _parse_aware_datetime(item.get("evidence_time"))
+        if (
+            evidence_time is None
+            or evidence_cutoff is None
+            or evidence_time > evidence_cutoff
+        ):
+            errors.append(f"{prefix}:evidence_time_invalid")
+        fact = item.get("fact")
+        if not isinstance(fact, str) or not fact.strip() or len(fact) > 500:
+            errors.append(f"{prefix}:fact_invalid")
+        elif _fact_describes_retrieval_gap(fact):
+            errors.append(f"{prefix}:fact_describes_retrieval_gap")
+        symbols = item.get("symbols")
+        symbol_values = (
+            [symbol for symbol in symbols if isinstance(symbol, str)]
+            if isinstance(symbols, list)
+            else []
+        )
+        if (
+            not isinstance(symbols, list)
+            or len(symbols) > 8
+            or len(symbol_values) != len(symbols)
+            or len(symbol_values) != len(set(symbol_values))
+            or any(
+                not _SYMBOL_PATTERN.fullmatch(symbol)
+                or symbol not in eligible
+                for symbol in symbol_values
+            )
+        ):
+            errors.append(f"{prefix}:symbols_invalid")
+    return errors
+
+
+def _evidence_ref_allowed_for_target(
+    *,
+    trader: str,
+    target_symbol: str,
+    reference: str,
+    response: Mapping[str, object],
+) -> bool:
+    if reference.startswith("/external_evidence/"):
+        tokens = reference.split("/")
+        if len(tokens) < 3 or not tokens[2].isdigit():
+            return False
+        evidence = response.get("external_evidence")
+        if not isinstance(evidence, list):
+            return False
+        index = int(tokens[2])
+        if index >= len(evidence):
+            return False
+        item = _dict_or_empty(evidence[index])
+        symbols = item.get("symbols")
+        return isinstance(symbols, list) and (
+            not symbols or target_symbol in symbols
+        )
     seat_root = f"/model_input/traders/{trader}"
     allowed_roots = (*_SHARED_EVIDENCE_ROOTS, seat_root)
     return any(reference == root or reference.startswith(f"{root}/") for root in allowed_roots)
@@ -154,6 +298,7 @@ def _parse_ai_seat_targets(
     trader: str,
     seat_response: Mapping[str, object],
     compact_request: Mapping[str, object],
+    response: Mapping[str, object],
 ) -> tuple[JsonRows, list[str], str]:
     errors: list[str] = []
     if set(seat_response) != _SEAT_KEYS:
@@ -202,17 +347,23 @@ def _parse_ai_seat_targets(
             or any(code not in AI_DECISION_REASON_CODES for code in reason_codes)
         ):
             errors.append(f"{prefix}:reason_codes_invalid")
+        evidence_root = {
+            "model_input": compact_request.get("model_input"),
+            "external_evidence": response.get("external_evidence"),
+        }
         if (
             not evidence_refs
             or len(evidence_refs) > 8
             or len(evidence_refs) != len(set(evidence_refs))
             or any(
                 len(reference) > 256
-                or not _evidence_ref_allowed_for_trader(
+                or not _evidence_ref_allowed_for_target(
                     trader=trader,
+                    target_symbol=symbol,
                     reference=reference,
+                    response=response,
                 )
-                or not _json_pointer_exists(compact_request, reference)
+                or not _json_pointer_exists(evidence_root, reference)
                 for reference in evidence_refs
             )
         ):
@@ -397,6 +548,7 @@ def compile_ai_trading_decision_target_plan(
     response: Mapping[str, object],
     max_position_seat_local: float,
     gross_exposure_seat_local: float,
+    external_evidence_cutoff: datetime | None = None,
 ) -> JsonDict:
     """Compile a no-write A-track target plan and fail each bad seat back to its own RAW."""
     max_position = _finite_float(max_position_seat_local)
@@ -414,6 +566,13 @@ def compile_ai_trading_decision_target_plan(
     response_errors = _response_envelope_errors(
         response=response,
         expected_fingerprint=expected_fingerprint,
+    )
+    response_errors.extend(
+        validate_external_ai_decision_evidence(
+            compact_request=compact_request,
+            response=response,
+            external_evidence_cutoff=external_evidence_cutoff,
+        )
     )
     decisions = _dict_or_empty(response.get("decisions_by_trader"))
     compiled_seats: JsonDict = {}
@@ -435,6 +594,7 @@ def compile_ai_trading_decision_target_plan(
                 trader=trader,
                 seat_response=seat_response,
                 compact_request=compact_request,
+                response=response,
             )
             seat_errors.extend(parse_errors)
             if seat_status != "ready":
@@ -515,4 +675,5 @@ __all__ = [
     "AI_DECISION_SCHEMA_VERSION",
     "AI_RESEARCH_TARGET_PLAN_SCHEMA_VERSION",
     "compile_ai_trading_decision_target_plan",
+    "validate_external_ai_decision_evidence",
 ]

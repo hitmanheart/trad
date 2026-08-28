@@ -14,8 +14,9 @@ import json
 import re
 import shutil
 from collections.abc import Mapping, Sequence
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from jsonschema import Draft202012Validator
 
@@ -29,6 +30,7 @@ from zservices.preflight.ai_trading_decision_request_service import (
 )
 from zservices.trading.ai_trading_decision_plan_compiler import (
     compile_ai_trading_decision_target_plan,
+    validate_external_ai_decision_evidence,
 )
 
 JsonDict = dict[str, object]
@@ -37,7 +39,8 @@ AI_EXCHANGE_SCHEMA_VERSION = "ai_trading_decision_exchange_v1"
 AI_VALIDATOR_RECEIPT_SCHEMA_VERSION = "ai_trading_decision_validator_receipt_v1"
 AI_RESEARCH_MANIFEST_SCHEMA_VERSION = "ai_trading_decision_research_manifest_v1"
 DEFAULT_POLICY_PATH = Path("config/ai_trading_decision_policy.json")
-DEFAULT_RESEARCH_ROOT = Path("runtime_data/research/ai_trading_decision")
+DEFAULT_RESEARCH_ROOT = Path("ai_trading/runtime")
+AI_TEST_ROOT = Path("ai_trading/test")
 
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 _REQUEST_ID_PATTERN = re.compile(r"^atd_[0-9a-f]{32}$")
@@ -64,13 +67,22 @@ _POLICY_KEYS = frozenset(
         "enabled",
         "policy_version",
         "transport",
+        "provider",
+        "provider_base_url",
+        "provider_wire_api",
+        "provider_env_key",
+        "provider_requires_openai_auth",
         "model",
         "reasoning_effort",
         "expected_cli_version",
         "timeout_seconds",
         "max_attempts",
-        "skill_path",
+        "premarket_timezone",
+        "premarket_window_start",
+        "premarket_deadline",
+        "skill_paths",
         "reference_paths",
+        "mcp_server",
         "output_schema_path",
         "max_targets_per_seat",
         "max_position_seat_local",
@@ -135,11 +147,11 @@ def _resolve_research_root(*, project_root: Path, research_root: str | Path) -> 
     resolved = (candidate if candidate.is_absolute() else project_root / candidate).resolve()
     project = project_root.resolve()
     default_root = (project / DEFAULT_RESEARCH_ROOT).resolve()
-    test_root = (project / "runtime_data" / "test").resolve()
+    test_root = (project / AI_TEST_ROOT).resolve()
     try:
         relative = resolved.relative_to(project)
-    except ValueError:
-        return resolved
+    except ValueError as exc:
+        raise ValueError(f"ai_research_root_outside_project:{resolved.as_posix()}") from exc
     if resolved == default_root:
         return resolved
     try:
@@ -164,6 +176,45 @@ def _bounded_float(value: object, *, field: str) -> float:
     return number
 
 
+def _parse_policy_time(value: object, *, field: str) -> time:
+    raw = str(value or "").strip()
+    try:
+        parsed = time.fromisoformat(raw)
+    except ValueError as exc:
+        raise ValueError(f"policy_{field}_invalid") from exc
+    if parsed.second or parsed.microsecond or parsed.tzinfo is not None:
+        raise ValueError(f"policy_{field}_invalid")
+    return parsed
+
+
+def _premarket_window(
+    *,
+    policy: Mapping[str, object],
+    execution_date: object,
+) -> tuple[datetime, datetime]:
+    execution_day = _strict_iso_date(execution_date)
+    if execution_day is None:
+        raise ValueError("premarket_execution_date_invalid")
+    timezone_name = str(policy.get("premarket_timezone") or "").strip()
+    try:
+        timezone_info = ZoneInfo(timezone_name)
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError("policy_premarket_timezone_invalid") from exc
+    window_start = _parse_policy_time(
+        policy.get("premarket_window_start"),
+        field="premarket_window_start",
+    )
+    deadline = _parse_policy_time(
+        policy.get("premarket_deadline"),
+        field="premarket_deadline",
+    )
+    execution = date.fromisoformat(execution_day)
+    return (
+        datetime.combine(execution, window_start, tzinfo=timezone_info),
+        datetime.combine(execution, deadline, tzinfo=timezone_info),
+    )
+
+
 def load_ai_trading_decision_policy(
     *,
     project_root: str | Path = ".",
@@ -177,43 +228,118 @@ def load_ai_trading_decision_policy(
         raise ValueError("ai_trading_decision_policy_invalid_json")
     if set(policy) != _POLICY_KEYS:
         raise ValueError("ai_trading_decision_policy_keys_invalid")
-    if str(policy.get("schema_version") or "") != "ai_trading_decision_policy_v1":
+    if str(policy.get("schema_version") or "") != "ai_trading_decision_policy_v3":
         raise ValueError("ai_trading_decision_policy_schema_invalid")
     if not isinstance(policy.get("enabled"), bool):
         raise ValueError("ai_trading_decision_policy_enabled_invalid")
     for field in (
         "policy_version",
+        "provider",
+        "provider_base_url",
+        "provider_wire_api",
+        "provider_env_key",
         "model",
         "reasoning_effort",
         "expected_cli_version",
-        "skill_path",
         "output_schema_path",
+        "premarket_timezone",
+        "premarket_window_start",
+        "premarket_deadline",
     ):
         if not str(policy.get(field) or "").strip():
             raise ValueError(f"ai_trading_decision_policy_{field}_missing")
     if str(policy.get("transport") or "") != "codex_cli":
         raise ValueError("ai_trading_decision_policy_transport_invalid")
+    if str(policy.get("provider_wire_api") or "") != "responses":
+        raise ValueError("ai_trading_decision_policy_provider_wire_api_invalid")
+    if not isinstance(policy.get("provider_requires_openai_auth"), bool):
+        raise ValueError("ai_trading_decision_policy_provider_auth_mode_invalid")
     _positive_int(policy.get("timeout_seconds"), field="timeout_seconds")
     attempts = _positive_int(policy.get("max_attempts"), field="max_attempts")
     if attempts > 3:
         raise ValueError("policy_max_attempts_too_large")
+    if str(policy.get("premarket_timezone") or "") != "Asia/Shanghai":
+        raise ValueError("policy_premarket_timezone_invalid")
+    window_start, deadline = _premarket_window(
+        policy=policy,
+        execution_date="2000-01-03",
+    )
+    if deadline <= window_start:
+        raise ValueError("policy_premarket_window_invalid")
+    if (deadline - window_start).total_seconds() < _positive_int(
+        policy.get("timeout_seconds"),
+        field="timeout_seconds",
+    ):
+        raise ValueError("policy_premarket_window_shorter_than_timeout")
     _positive_int(policy.get("max_targets_per_seat"), field="max_targets_per_seat")
     _bounded_float(policy.get("max_position_seat_local"), field="max_position_seat_local")
     _bounded_float(policy.get("gross_exposure_seat_local"), field="gross_exposure_seat_local")
+    skills = policy.get("skill_paths")
+    if (
+        not isinstance(skills, list)
+        or len(skills) != 2
+        or any(not isinstance(item, str) or not item.strip() for item in skills)
+    ):
+        raise ValueError("ai_trading_decision_policy_skill_paths_invalid")
+    if len(set(skills)) != len(skills):
+        raise ValueError("ai_trading_decision_policy_skill_paths_duplicate")
     references = policy.get("reference_paths")
     if not isinstance(references, list) or not references or any(
         not isinstance(item, str) or not item.strip() for item in references
     ):
         raise ValueError("ai_trading_decision_policy_reference_paths_invalid")
+    mcp_raw = policy.get("mcp_server")
+    mcp = dict(mcp_raw) if isinstance(mcp_raw, Mapping) else {}
+    if set(mcp) != {"name", "required", "url_env_key", "allowed_host", "enabled_tools"}:
+        raise ValueError("ai_trading_decision_policy_mcp_server_keys_invalid")
+    if not isinstance(mcp.get("required"), bool):
+        raise ValueError("ai_trading_decision_policy_mcp_required_invalid")
+    for field in ("name", "url_env_key", "allowed_host"):
+        if not str(mcp.get(field) or "").strip():
+            raise ValueError(f"ai_trading_decision_policy_mcp_{field}_missing")
+    if not re.fullmatch(r"[a-z0-9.-]+", str(mcp.get("allowed_host") or "")):
+        raise ValueError("ai_trading_decision_policy_mcp_allowed_host_invalid")
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(mcp.get("url_env_key") or "")):
+        raise ValueError("ai_trading_decision_policy_mcp_url_env_key_invalid")
+    enabled_tools = mcp.get("enabled_tools")
+    if (
+        not isinstance(enabled_tools, list)
+        or not enabled_tools
+        or len(enabled_tools) > 40
+        or any(
+            not isinstance(item, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", item)
+            for item in enabled_tools
+        )
+        or len(set(enabled_tools)) != len(enabled_tools)
+    ):
+        raise ValueError("ai_trading_decision_policy_mcp_enabled_tools_invalid")
     return policy
 
 
-def _artifact_identity(path: Path, *, project_root: Path) -> JsonDict:
-    return {
+def _artifact_identity(
+    path: Path,
+    *,
+    project_root: Path,
+    workspace_path: str | None = None,
+) -> JsonDict:
+    identity: JsonDict = {
         "path": _path_label(path, project_root=project_root),
         "sha256": _file_digest(path),
         "size_bytes": path.stat().st_size,
     }
+    if workspace_path is not None:
+        identity["workspace_path"] = workspace_path
+    return identity
+
+
+def _bundle_workspace_path(relative_path: str) -> str:
+    prefix = "ai_trading/skills/"
+    normalized = relative_path.replace("\\", "/")
+    if normalized == "ai_trading/system/trading_system.md":
+        return ".agents/system/trading_system.md"
+    if not normalized.startswith(prefix):
+        raise ValueError(f"ai_bundle_path_outside_workspace:{relative_path}")
+    return f".agents/skills/{normalized.removeprefix(prefix)}"
 
 
 def _policy_bundle(
@@ -221,22 +347,36 @@ def _policy_bundle(
     policy: Mapping[str, object],
     project_root: Path,
 ) -> JsonDict:
-    skill_path = _project_file(project_root=project_root, relative_path=policy.get("skill_path"))
+    skills_raw = policy.get("skill_paths")
+    skills = skills_raw if isinstance(skills_raw, list) else []
+    skill_identities = []
+    for item in skills:
+        relative_path = str(item)
+        skill_identities.append(
+            _artifact_identity(
+                _project_file(project_root=project_root, relative_path=relative_path),
+                project_root=project_root,
+                workspace_path=_bundle_workspace_path(relative_path),
+            )
+        )
     schema_path = _project_file(
         project_root=project_root,
         relative_path=policy.get("output_schema_path"),
     )
     references_raw = policy.get("reference_paths")
     references = references_raw if isinstance(references_raw, list) else []
-    reference_identities = [
-        _artifact_identity(
-            _project_file(project_root=project_root, relative_path=item),
-            project_root=project_root,
+    reference_identities = []
+    for item in references:
+        relative_path = str(item)
+        reference_identities.append(
+            _artifact_identity(
+                _project_file(project_root=project_root, relative_path=relative_path),
+                project_root=project_root,
+                workspace_path=_bundle_workspace_path(relative_path),
+            )
         )
-        for item in references
-    ]
     bundle: JsonDict = {
-        "skill": _artifact_identity(skill_path, project_root=project_root),
+        "skills": skill_identities,
         "references": reference_identities,
         "output_schema": _artifact_identity(schema_path, project_root=project_root),
     }
@@ -475,23 +615,71 @@ def _runner_receipt_errors(
     errors: list[str] = []
     policy = envelope.get("policy")
     policy_snapshot = dict(policy) if isinstance(policy, Mapping) else {}
+    mcp_snapshot_raw = policy_snapshot.get("mcp_server")
+    mcp_snapshot = dict(mcp_snapshot_raw) if isinstance(mcp_snapshot_raw, Mapping) else {}
+    mcp_enabled_tools_raw = mcp_snapshot.get("enabled_tools")
+    mcp_enabled_tools = (
+        list(mcp_enabled_tools_raw) if isinstance(mcp_enabled_tools_raw, list) else []
+    )
     expected = {
         "request_id": envelope.get("request_id"),
         "outbox_sha256": envelope.get("outbox_sha256"),
         "cli_version": policy_snapshot.get("expected_cli_version"),
+        "provider": policy_snapshot.get("provider"),
+        "provider_base_url": policy_snapshot.get("provider_base_url"),
+        "provider_wire_api": policy_snapshot.get("provider_wire_api"),
+        "provider_requires_openai_auth": policy_snapshot.get(
+            "provider_requires_openai_auth"
+        ),
         "model": policy_snapshot.get("model"),
         "reasoning_effort": policy_snapshot.get("reasoning_effort"),
+        "mcp_server": mcp_snapshot.get("name"),
+        "mcp_enabled_tools_count": len(mcp_enabled_tools),
+        "mcp_enabled_tools_sha256": _content_digest(mcp_enabled_tools),
         "sandbox": "read-only",
         "workspace_mode": "minimal_request_bundle_v1",
     }
     if str(receipt.get("status") or "") != "success":
         errors.append(f"runner_status_not_success:{receipt.get('status')}")
+    if str(receipt.get("schema_version") or "") != "ai_trading_decision_runner_receipt_v2":
+        errors.append("runner_schema_version_mismatch")
+    if str(receipt.get("mcp_status") or "") not in {"configured", "unavailable"}:
+        errors.append("runner_mcp_status_invalid")
+    compact_raw = envelope.get("compact_request")
+    compact = dict(compact_raw) if isinstance(compact_raw, Mapping) else {}
+    decision_clock_raw = compact.get("decision_clock")
+    decision_clock = (
+        dict(decision_clock_raw) if isinstance(decision_clock_raw, Mapping) else {}
+    )
+    try:
+        window_start, deadline = _premarket_window(
+            policy=policy_snapshot,
+            execution_date=decision_clock.get("execution_date"),
+        )
+    except ValueError as exc:
+        errors.append(str(exc))
+        window_start = None
+        deadline = None
+    started_at = _aware_iso_datetime(receipt.get("started_at"))
+    finished_at = _aware_iso_datetime(receipt.get("finished_at"))
+    if started_at is None:
+        errors.append("runner_started_at_invalid")
+    elif window_start is not None and (
+        started_at < window_start or (deadline is not None and started_at > deadline)
+    ):
+        errors.append("runner_started_outside_premarket_window")
+    if finished_at is None:
+        errors.append("runner_finished_at_invalid")
+    elif (
+        started_at is not None
+        and finished_at < started_at
+    ):
+        errors.append("runner_finished_before_started")
+    elif deadline is not None and finished_at > deadline:
+        errors.append("runner_finished_after_premarket_deadline")
     for field, value in expected.items():
         if receipt.get(field) != value:
             errors.append(f"runner_{field}_mismatch")
-    provider = str(receipt.get("provider") or "")
-    if not provider:
-        errors.append("runner_provider_identity_missing")
     if receipt.get("exit_code") != 0:
         errors.append("runner_exit_code_not_zero")
     outbox_file_sha256 = str(receipt.get("outbox_file_sha256") or "")
@@ -508,11 +696,15 @@ def _runner_receipt_errors(
         errors.append("runner_response_file_sha256_mismatch")
     flags = receipt.get("required_flags")
     expected_flags = [
+        "--search",
+        "--disable",
+        "plugins",
+        "--disable",
+        "remote_plugin",
         "--output-schema",
         "--ephemeral",
         "--sandbox",
         "read-only",
-        "--ignore-user-config",
         "--ignore-rules",
         "--skip-git-repo-check",
     ]
@@ -539,7 +731,12 @@ def _runner_workspace_errors(
     expected: dict[str, str] = {"outbox.json": _file_digest(outbox_path)}
     bundle_raw = envelope.get("bundle")
     bundle = dict(bundle_raw) if isinstance(bundle_raw, Mapping) else {}
-    artifact_values: list[object] = [bundle.get("skill"), bundle.get("output_schema")]
+    artifact_values: list[object] = [bundle.get("output_schema")]
+    skills = bundle.get("skills")
+    if isinstance(skills, list):
+        artifact_values.extend(skills)
+    else:
+        errors.append("runner_workspace_bundle_skills_invalid")
     references = bundle.get("references")
     if isinstance(references, list):
         artifact_values.extend(references)
@@ -549,7 +746,9 @@ def _runner_workspace_errors(
         if not isinstance(artifact_value, Mapping):
             errors.append("runner_workspace_bundle_artifact_invalid")
             continue
-        artifact_path = str(artifact_value.get("path") or "").replace("\\", "/")
+        artifact_path = str(
+            artifact_value.get("workspace_path") or artifact_value.get("path") or ""
+        ).replace("\\", "/")
         sha256 = str(artifact_value.get("sha256") or "")
         candidate = Path(artifact_path)
         if (
@@ -704,12 +903,38 @@ def validate_and_publish_ai_trading_decision_response(
             envelope=envelope,
         )
     )
+    external_evidence_cutoff: datetime | None = None
+    compact_clock_raw = compact.get("decision_clock")
+    compact_clock = (
+        dict(compact_clock_raw) if isinstance(compact_clock_raw, Mapping) else {}
+    )
+    runner_finished_at = _aware_iso_datetime(runner_receipt.get("finished_at"))
+    try:
+        _, premarket_deadline = _premarket_window(
+            policy=policy,
+            execution_date=compact_clock.get("execution_date"),
+        )
+    except ValueError as exc:
+        errors.append(str(exc))
+    else:
+        if runner_finished_at is not None:
+            external_evidence_cutoff = min(
+                runner_finished_at,
+                premarket_deadline,
+            )
     schema_path = _project_file(project_root=root, relative_path=policy.get("output_schema_path"))
     schema = _read_json_dict(schema_path)
     if schema is None:
         errors.append("output_schema_missing_or_invalid")
     else:
         errors.extend(_validate_response_schema(response, schema))
+        errors.extend(
+            validate_external_ai_decision_evidence(
+                compact_request=compact,
+                response=response,
+                external_evidence_cutoff=external_evidence_cutoff,
+            )
+        )
     if str(response.get("ai_input_fingerprint") or "") != str(envelope.get("ai_input_fingerprint") or ""):
         errors.append("response_ai_input_fingerprint_mismatch")
 
@@ -726,6 +951,7 @@ def validate_and_publish_ai_trading_decision_response(
                 policy.get("gross_exposure_seat_local"),
                 field="gross_exposure_seat_local",
             ),
+            external_evidence_cutoff=external_evidence_cutoff,
         )
         diagnostics = target.get("diagnostics")
         diagnostics_value = dict(diagnostics) if isinstance(diagnostics, Mapping) else {}
@@ -817,6 +1043,7 @@ __all__ = [
     "AI_VALIDATOR_RECEIPT_SCHEMA_VERSION",
     "DEFAULT_POLICY_PATH",
     "DEFAULT_RESEARCH_ROOT",
+    "AI_TEST_ROOT",
     "build_ai_trading_decision_outbox_envelope",
     "load_ai_trading_decision_policy",
     "publish_ai_trading_decision_outbox",

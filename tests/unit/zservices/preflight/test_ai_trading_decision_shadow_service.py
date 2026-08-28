@@ -108,7 +108,7 @@ def _write_plan_root(
 
 def _project_and_research(tmp_path: Path) -> tuple[Path, Path]:
     project = tmp_path / "project"
-    research = project / "runtime_data" / "test" / "ai_trading_decision"
+    research = project / "ai_trading" / "test" / "ai_trading_decision"
     project.mkdir(parents=True)
     return project, research
 
@@ -176,6 +176,7 @@ def _write_validated_exchange_history(research: Path) -> None:
             "request_id": REQUEST_ID,
             "as_of_date": "2026-01-05",
             "compact_request": compact,
+            "policy": {"policy_version": "policy-v1"},
         },
     )
     history = research / "history" / "2026-01-05" / REQUEST_ID
@@ -985,8 +986,39 @@ def test_execution_selection_prefers_validated_plan_and_is_idempotent(tmp_path: 
 
     assert first["selection_source"] == "validated"
     assert first["request_id"] == REQUEST_ID
+    assert first["selected_plan_path"] == (
+        f"plans/A/validated/2026-01-05/{REQUEST_ID}"
+    )
     assert first["write_status"] == "published"
     assert second["write_status"] == "exists"
+
+
+def test_execution_selection_loads_with_relative_project_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, research = _project_and_research(tmp_path)
+    _write_plan_root(research / "plans" / "A" / "fallback" / "2026-01-05")
+    validated = research / "plans" / "A" / "validated" / "2026-01-05" / REQUEST_ID
+    _write_plan_root(validated, plan_kind="a_validated", request_id=REQUEST_ID)
+    monkeypatch.chdir(project)
+
+    sealed = svc.seal_ai_trading_decision_execution_selection(
+        project_root=".",
+        research_root="ai_trading/test/ai_trading_decision",
+        plan_date="2026-01-05",
+        execution_date="2026-01-06",
+    )
+    selected = svc._load_sealed_selection_plan_root(
+        research_root=Path("ai_trading/test/ai_trading_decision"),
+        plan_date="2026-01-05",
+        execution_date="2026-01-06",
+    )
+
+    assert sealed["selected_plan_path"] == (
+        f"plans/A/validated/2026-01-05/{REQUEST_ID}"
+    )
+    assert selected.resolve() == validated.resolve()
 
 
 def test_execution_selection_falls_back_and_rejects_changed_plan(tmp_path: Path) -> None:
@@ -1062,6 +1094,16 @@ def test_finalize_materializes_ai_targets_with_public_order_builder(
         )
 
     monkeypatch.setattr(svc, "build_executable_orders_from_signals", _orders)
+    staging_root = (
+        research
+        / "plans"
+        / "A"
+        / "validated"
+        / "2026-01-05"
+        / f".{REQUEST_ID}.staging"
+    )
+    staging_root.mkdir(parents=True)
+    (staging_root / "interrupted.tmp").write_text("partial", encoding="utf-8")
 
     result = svc.finalize_ai_trading_decision_shadow_plan(
         request_id=REQUEST_ID,
@@ -1075,6 +1117,7 @@ def test_finalize_materializes_ai_targets_with_public_order_builder(
     )
 
     assert result["status"] == "materialized"
+    assert not staging_root.exists()
     assert repeated["status"] == "materialized"
     assert repeated["write_status"] == "exists"
     assert len(captured_signals) == 4
@@ -1087,6 +1130,43 @@ def test_finalize_materializes_ai_targets_with_public_order_builder(
     assert stable["trading_plan"]["orders"][0]["owner_trader"] == "stable"
     assert len(final["trading_plan"]["orders"]) == 4
     assert final["trading_plan"]["source"] == "ai_trading_decision_target_converter_v1"
+    selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    assert selection["selection_source"] == "validated"
+    assert selection["request_id"] == REQUEST_ID
+
+
+def test_finalize_terminal_rejection_seals_named_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, research = _project_and_research(tmp_path)
+    _write_plan_root(research / "plans" / "A" / "fallback" / "2026-01-05")
+    _write_validated_exchange_history(research)
+    _write_json(
+        research / "inbox" / REQUEST_ID / "runner_receipt.json",
+        {"request_id": REQUEST_ID, "status": "failed"},
+    )
+    _patch_enabled_policy(monkeypatch)
+    monkeypatch.setattr(
+        svc,
+        "validate_and_publish_ai_trading_decision_response",
+        lambda **_kwargs: {"status": "rejected", "errors": ["runner_failed"]},
+    )
+
+    result = svc.finalize_ai_trading_decision_shadow_plan(
+        request_id=REQUEST_ID,
+        project_root=project,
+        research_root=research,
+    )
+
+    assert result["status"] == "validation_rejected"
+    selection = result["execution_selection"]
+    assert isinstance(selection, dict)
+    assert selection["selection_source"] == "fallback"
+    assert selection["request_id"] == REQUEST_ID
+    assert selection["ai_input_fingerprint"] == "a" * 64
+    assert selection["policy_version"] == "policy-v1"
 
 
 def test_finalize_records_late_response_without_materializing_plan(
@@ -1135,6 +1215,18 @@ def test_research_root_outside_default_or_test_tree_is_rejected(tmp_path: Path) 
         svc.seal_ai_trading_decision_execution_selection(
             project_root=project,
             research_root=tmp_path / "outside",
+            plan_date="2026-01-05",
+            execution_date="2026-01-06",
+        )
+
+
+def test_legacy_runtime_test_root_is_rejected(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    with pytest.raises(ValueError, match="outside_allowed_roots"):
+        svc.seal_ai_trading_decision_execution_selection(
+            project_root=project,
+            research_root=project / "runtime_data" / "test" / "legacy-ai",
             plan_date="2026-01-05",
             execution_date="2026-01-06",
         )

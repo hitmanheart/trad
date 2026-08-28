@@ -6,9 +6,11 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 from collections.abc import Mapping
+from datetime import date, timedelta
 from pathlib import Path
 
 from zservices.preflight.ai_trading_decision_request_service import (
@@ -50,6 +52,15 @@ def _write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def _write_csv(path: Path, rows: list[dict[str, object]]) -> None:
+    assert rows
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
 def _content_digest(value: object) -> str:
     encoded = json.dumps(
         value,
@@ -68,6 +79,16 @@ def _dict(value: object) -> dict[str, object]:
 def _list(value: object) -> list[object]:
     assert isinstance(value, list)
     return list(value)
+
+
+def _weekday_dates_ending(*, end_date: str, count: int) -> list[str]:
+    cursor = date.fromisoformat(end_date)
+    dates: list[str] = []
+    while len(dates) < count:
+        if cursor.weekday() < 5:
+            dates.append(cursor.isoformat())
+        cursor -= timedelta(days=1)
+    return list(reversed(dates))
 
 
 def _build_fixture(root: Path, *, include_complete_raw: bool = True) -> JsonDict:
@@ -171,12 +192,7 @@ def _build_fixture(root: Path, *, include_complete_raw: bool = True) -> JsonDict
         "stock_selector_manifest_path": selector_manifest.relative_to(root).as_posix(),
         "stock_selection_by_trader": selector_by_trader,
     }
-    selector_path = (
-        root
-        / "runtime_data"
-        / "stock_selection_history"
-        / f"{as_of_date}_stock_selection_by_trader.json"
-    )
+    selector_path = root / "runtime_data" / "stock_selection_history" / f"{as_of_date}_stock_selection_by_trader.json"
     _write_json(selector_path, selector)
 
     plan = {
@@ -222,9 +238,7 @@ def _build_fixture(root: Path, *, include_complete_raw: bool = True) -> JsonDict
         },
         "cloud_review_payload": {"ignored_large_text": "x" * 100_000},
     }
-    formal_plan_path = (
-        root / "reports" / "trader_plans" / as_of_date / "trading_plan_final.json"
-    )
+    formal_plan_path = root / "reports" / "trader_plans" / as_of_date / "trading_plan_final.json"
     _write_json(formal_plan_path, plan)
 
     account = {
@@ -236,11 +250,7 @@ def _build_fixture(root: Path, *, include_complete_raw: bool = True) -> JsonDict
         "seats": seats,
     }
     account_root = root / "runtime_data" / "research_accounts" / "ai_decision_A"
-    account_path = (
-        account_root
-        / "account_snapshot_history"
-        / f"{as_of_date}_account_snapshot.json"
-    )
+    account_path = account_root / "account_snapshot_history" / f"{as_of_date}_account_snapshot.json"
     account["evidence"] = {
         "research_only": True,
         "lane_id": "A",
@@ -282,9 +292,9 @@ def _build_fixture(root: Path, *, include_complete_raw: bool = True) -> JsonDict
     }
     raw_plan_path = (
         root
-        / "runtime_data"
-        / "research"
-        / "ai_trading_decision"
+        / "ai_trading"
+        / "test"
+        / "request"
         / "raw_plans"
         / f"{as_of_date}_a_track_raw.json"
     )
@@ -312,13 +322,143 @@ def _build_fixture(root: Path, *, include_complete_raw: bool = True) -> JsonDict
             "sector_breadth_ratio": 0.70,
         },
     }
-    breadth_path = (
-        root
-        / "runtime_data"
-        / "market_breadth_daily_history"
-        / f"{as_of_date}_fixture_market_breadth_daily.json"
-    )
+    breadth_path = root / "runtime_data" / "market_breadth_daily_history" / f"{as_of_date}_fixture_market_breadth_daily.json"
     _write_json(breadth_path, breadth)
+
+    eligible_symbols = ["000001.SZ", "000002.SZ", "000003.SZ", "000004.SZ", "600000.SH"]
+    for source_date in _weekday_dates_ending(end_date=as_of_date, count=61):
+        _write_csv(
+            root
+            / "trad_data"
+            / "unified"
+            / "raw"
+            / "stock"
+            / "stock_daily"
+            / "daily"
+            / f"{source_date.replace('-', '')}_stock_daily.csv",
+            [
+                {
+                    "trade_date": source_date,
+                    "symbol": symbol,
+                    "open": 10.0,
+                    "high": 10.2,
+                    "low": 9.8,
+                    "close": 10.1,
+                    "pct_chg": 1.0,
+                    "volume": 1000.0,
+                    "amount": 10100.0,
+                }
+                for symbol in [*eligible_symbols, "999999.SZ"]
+            ],
+        )
+    stock_behavior_fields = {
+        "amplitude_mean_20d": 0.03,
+        "gap_up_freq_20d": 0.1,
+        "limit_up_like_freq_60d": 0.0,
+        "long_upper_shadow_freq_20d": 0.15,
+        "long_lower_shadow_freq_20d": 0.05,
+        "turnover_spike_freq_20d": 0.2,
+        "return_skew_20d": -0.1,
+        "crash_tail_ratio_20d": 0.05,
+        "volume_ratio_10d": 1.1,
+        "relative_strength_20d": 0.04,
+        "amount_ratio_10v10": 1.2,
+        "volume_ratio_10v10": 1.15,
+        "energy_confirm_uptrend": 0.6,
+        "energy_stall_risk": 0.1,
+        "quiet_pullback_quality": 0.7,
+    }
+    behavior_rows = [
+        {
+            "trade_date": as_of_date,
+            "symbol": symbol,
+            "feature_version": "stock_behavior_features_v2",
+            **stock_behavior_fields,
+            "ready_flag": 1,
+            "missing_reason": "",
+            "source_window_start": "2026-06-01",
+            "source_window_end": as_of_date,
+        }
+        for symbol in [*eligible_symbols, "999999.SZ"]
+    ]
+    behavior_daily_path = root / "trad_data" / "unified" / "derived" / "stock_behavior" / "daily" / "20260826_stock_behavior.csv"
+    _write_csv(behavior_daily_path, behavior_rows)
+    behavior_manifest_path = root / "trad_data" / "unified" / "derived" / "stock_behavior" / "manifest" / "20260826_stock_behavior_manifest.json"
+    _write_json(
+        behavior_manifest_path,
+        {
+            "status": "ready",
+            "schema_version": "stock_behavior_v1",
+            "feature_version": "stock_behavior_features_v2",
+            "trade_date": "20260826",
+            "trade_date_iso": as_of_date,
+            "generated_at_utc": "2026-08-26T11:40:00+00:00",
+            "feature_columns": list(stock_behavior_fields),
+            "daily_path": "/app/" + behavior_daily_path.relative_to(root).as_posix(),
+            "manifest_path": "/app/" + behavior_manifest_path.relative_to(root).as_posix(),
+        },
+    )
+
+    structure_symbol_map = {
+        symbol: {
+            "trade_date": as_of_date,
+            "risk_flags": ["distribution_watch"] if symbol == "000001.SZ" else [],
+            "structure_scores": {
+                "startup_strength": 0.6,
+                "pullback_quality": 0.7,
+                "distribution_risk_score": 0.2,
+                "breakdown_risk_score": 0.1,
+            },
+            "row_status": "ready",
+            "coverage_ratio": 1.0,
+            "coverage_ratio_bucket": "high",
+            "missing_required_features": [],
+            "freshness_days": 0,
+            "future_return_5d": 9.9,
+            "feature_preview": {"future_max_drawdown_5d": -9.9},
+        }
+        for symbol in [*eligible_symbols, "999999.SZ"]
+    }
+    structure_path = root / "runtime_data" / "tmp" / "structure_intent_fullscope" / "structure_intent_report_history" / "2026-08-26_fixture_structure_intent_report.json"
+    _write_json(
+        structure_path,
+        {
+            "schema_version": "structure_intent_phase1a_probe_v2",
+            "generated_at": "2026-08-26T11:45:00+00:00",
+            "status": "ready",
+            "research_only": True,
+            "facts_only": True,
+            "results": {
+                "windows": [
+                    {
+                        "status": "ready",
+                        "trade_date": as_of_date,
+                        "symbol_scope": "stock_daily_symbols",
+                        "symbol_readout_map": structure_symbol_map,
+                    }
+                ]
+            },
+        },
+    )
+
+    sector_path = root / "runtime_data" / "sector_resonance_daily_history" / "2026-08-26_sector_resonance_daily.json"
+    _write_json(
+        sector_path,
+        {
+            "schema_version": "sector_resonance_daily_v1",
+            "generated_at": "2026-08-26T11:43:00+00:00",
+            "status": "ready",
+            "as_of_date": as_of_date,
+            "source_trade_date": as_of_date,
+            "research_only": True,
+            "facts_only": True,
+            "latest": {
+                "sector_heat_resonance_score": 0.3,
+                "sector_breadth_ratio": 0.7,
+                "sector_concentration_hhi": 0.02,
+            },
+        },
+    )
 
     return {
         "as_of_date": as_of_date,
@@ -358,10 +498,7 @@ def test_public_account_input_reuses_compact_request_identity_rules(tmp_path: Pa
     assert account_identity == _dict(_dict(request["upstream_identity_refs"])["account_state"])
     trader_inputs = _dict(request["model_input"])["traders"]
     assert isinstance(trader_inputs, Mapping)
-    assert account_inputs == {
-        trader: _dict(_dict(trader_inputs[trader])["account"])
-        for trader in TRADERS
-    }
+    assert account_inputs == {trader: _dict(_dict(trader_inputs[trader])["account"]) for trader in TRADERS}
 
 
 def test_public_account_input_fails_closed_for_missing_snapshot(tmp_path: Path) -> None:
@@ -412,17 +549,106 @@ def test_compact_request_ready_is_deterministic_and_excludes_formal_answers(tmp_
     assert style_profile["style_goal"] == "stable-style"
     for trader in TRADERS:
         assert _dict(_dict(traders[trader])["style_profile"])["trader_type"] == trader
+    evidence = _dict(model_input["evidence"])
+    assert evidence["as_of_date"] == "2026-08-26"
+    assert _dict(evidence["sector_resonance"]) == {
+        "as_of_date": "2026-08-26",
+        "sector_heat_resonance_score": 0.3,
+        "sector_breadth_ratio": 0.7,
+        "sector_concentration_hhi": 0.02,
+    }
+    evidence_symbols = _dict(evidence["symbols"])
+    assert set(evidence_symbols) == {
+        "000001.SZ",
+        "000002.SZ",
+        "000003.SZ",
+        "000004.SZ",
+        "600000.SH",
+    }
+    assert "999999.SZ" not in serialized
+    stable_evidence = _dict(evidence_symbols["000001.SZ"])
+    stock_behavior = _dict(stable_evidence["stock_behavior"])
+    assert stock_behavior["feature_version"] == "stock_behavior_features_v2"
+    assert stock_behavior["ready"] is True
+    assert stock_behavior["volume_ratio_10v10"] == 1.15
+    price_position = _dict(stable_evidence["price_position"])
+    assert price_position == {
+        "return_5d": round(1.01**5 - 1.0, 10),
+        "return_10d": round(1.01**10 - 1.0, 10),
+        "return_20d": round(1.01**20 - 1.0, 10),
+        "return_60d": round(1.01**60 - 1.0, 10),
+        "close_to_ma5_pct": round(
+            1.01**60 / (sum(1.01**index for index in range(56, 61)) / 5.0)
+            - 1.0,
+            10,
+        ),
+        "close_to_ma10_pct": round(
+            1.01**60 / (sum(1.01**index for index in range(51, 61)) / 10.0)
+            - 1.0,
+            10,
+        ),
+        "close_to_ma20_pct": round(
+            1.01**60 / (sum(1.01**index for index in range(41, 61)) / 20.0)
+            - 1.0,
+            10,
+        ),
+        "close_to_ma60_pct": round(
+            1.01**60 / (sum(1.01**index for index in range(1, 61)) / 60.0)
+            - 1.0,
+            10,
+        ),
+        "drawdown_from_60d_high": 0.0,
+    }
+    structure_intent = _dict(stable_evidence["structure_intent"])
+    assert structure_intent == {
+        "risk_flags": ["distribution_watch"],
+        "row_status": "ready",
+        "coverage_ratio_bucket": "high",
+        "missing_required_features": [],
+        "structure_scores": {
+            "startup_strength": 0.6,
+            "pullback_quality": 0.7,
+            "distribution_risk_score": 0.2,
+            "breakdown_risk_score": 0.1,
+        },
+        "coverage_ratio": 1.0,
+        "freshness_days": 0.0,
+    }
+    assert "future_return_5d" not in serialized
+    assert "future_max_drawdown_5d" not in serialized
     assert model_input["evidence_gaps"] == [
         "external_evidence_missing",
         "funding_evidence_missing",
-        "sector_evidence_missing",
-        "stock_behavior_evidence_missing",
+        "symbol_sector_evidence_missing",
     ]
     assert first["leakage_guard"] == {
         "status": "passed",
-        "allowlist_version": "ai_trading_decision_model_input_allowlist_v3",
+        "allowlist_version": "ai_trading_decision_model_input_allowlist_v5",
         "forbidden_paths": [],
     }
+    evidence_refs = _dict(_dict(first["upstream_identity_refs"])["evidence_sources"])
+    stock_refs = _dict(evidence_refs["stock_behavior"])
+    for name in ("manifest", "daily"):
+        source = _dict(stock_refs[name])
+        assert source["status"] == "ready"
+        assert source["source_date"] == "2026-08-26"
+        assert source["cutoff_valid"] is True
+        assert len(str(source["content_digest"])) == 64
+    price_ref = _dict(evidence_refs["price_position"])
+    assert price_ref["status"] == "ready"
+    assert price_ref["source_window_end"] == "2026-08-26"
+    assert price_ref["source_file_count"] == 61
+    assert price_ref["source_identity_semantics"] == "ordered_trade_date_path_sha256_v1"
+    assert price_ref["cutoff_valid"] is True
+    assert price_ref["eligible_symbol_count"] == 5
+    assert price_ref["ready_symbol_count"] == 5
+    assert len(str(price_ref["content_digest"])) == 64
+    for name in ("structure_intent", "sector_resonance"):
+        source = _dict(evidence_refs[name])
+        assert source["status"] == "ready"
+        assert source["source_date"] == "2026-08-26"
+        assert source["cutoff_valid"] is True
+        assert len(str(source["content_digest"])) == 64
     warnings = _list(_dict(first["preflight"])["warnings"])
     assert warnings == model_input["evidence_gaps"]
     compact_size = len(json.dumps(first, ensure_ascii=False, separators=(",", ":")).encode())
@@ -435,9 +661,7 @@ def test_compact_request_fingerprint_changes_when_raw_target_changes(tmp_path: P
     before = _build_request(tmp_path, fixture)
     plan_path = Path(str(fixture["raw_plan_path"]))
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
-    raw_rows = plan["diagnostics"]["per_trader"]["stable"]["rl_serving_summary"][
-        "policy_raw_target_rows"
-    ]
+    raw_rows = plan["diagnostics"]["per_trader"]["stable"]["rl_serving_summary"]["policy_raw_target_rows"]
     raw_rows[0]["rl_target_position_seat_local"] = 0.3
     _write_json(plan_path, plan)
 
@@ -447,14 +671,191 @@ def test_compact_request_fingerprint_changes_when_raw_target_changes(tmp_path: P
     assert before["ai_input_fingerprint"] != after["ai_input_fingerprint"]
 
 
+def test_price_position_ignores_snapshot_after_exact_as_of(tmp_path: Path) -> None:
+    fixture = _build_fixture(tmp_path)
+    before = _build_request(tmp_path, fixture)
+    future_date = "2026-08-27"
+    _write_csv(
+        tmp_path
+        / "trad_data"
+        / "unified"
+        / "raw"
+        / "stock"
+        / "stock_daily"
+        / "daily"
+        / "20260827_stock_daily.csv",
+        [
+            {
+                "trade_date": future_date,
+                "symbol": symbol,
+                "open": 10.0,
+                "high": 10.2,
+                "low": 1.0,
+                "close": 1.0,
+                "pct_chg": -90.0,
+                "volume": 1000.0,
+                "amount": 1000.0,
+            }
+            for symbol in [
+                "000001.SZ",
+                "000002.SZ",
+                "000003.SZ",
+                "000004.SZ",
+                "600000.SH",
+            ]
+        ],
+    )
+
+    after = _build_request(tmp_path, fixture)
+
+    assert before["status"] == after["status"] == "ready"
+    assert before["ai_input_fingerprint"] == after["ai_input_fingerprint"]
+
+
+def test_price_position_source_content_changes_input_fingerprint(tmp_path: Path) -> None:
+    fixture = _build_fixture(tmp_path)
+    before = _build_request(tmp_path, fixture)
+    source_path = (
+        tmp_path
+        / "trad_data"
+        / "unified"
+        / "raw"
+        / "stock"
+        / "stock_daily"
+        / "daily"
+        / "20260826_stock_daily.csv"
+    )
+    with source_path.open("r", encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    rows[0]["pct_chg"] = "2.0"
+    _write_csv(source_path, rows)
+
+    after = _build_request(tmp_path, fixture)
+
+    assert before["status"] == after["status"] == "ready"
+    assert before["ai_input_fingerprint"] != after["ai_input_fingerprint"]
+    before_ref = _dict(
+        _dict(_dict(before["upstream_identity_refs"])["evidence_sources"])[
+            "price_position"
+        ]
+    )
+    after_ref = _dict(
+        _dict(_dict(after["upstream_identity_refs"])["evidence_sources"])[
+            "price_position"
+        ]
+    )
+    assert before_ref["content_digest"] != after_ref["content_digest"]
+
+
+def test_incomplete_price_position_symbol_becomes_gap(tmp_path: Path) -> None:
+    fixture = _build_fixture(tmp_path)
+    source_path = (
+        tmp_path
+        / "trad_data"
+        / "unified"
+        / "raw"
+        / "stock"
+        / "stock_daily"
+        / "daily"
+        / "20260826_stock_daily.csv"
+    )
+    with source_path.open("r", encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    _write_csv(
+        source_path,
+        [row for row in rows if row["symbol"] != "000001.SZ"],
+    )
+
+    result = _build_request(tmp_path, fixture)
+
+    assert result["status"] == "ready"
+    model_input = _dict(result["model_input"])
+    assert "price_position_evidence_partial" in _list(model_input["evidence_gaps"])
+    symbols = _dict(_dict(model_input["evidence"])["symbols"])
+    assert "price_position" not in _dict(symbols["000001.SZ"])
+    assert "price_position" in _dict(symbols["000002.SZ"])
+    refs = _dict(_dict(result["upstream_identity_refs"])["evidence_sources"])
+    price_ref = _dict(refs["price_position"])
+    assert price_ref["status"] == "ready"
+    assert price_ref["ready_symbol_count"] == 4
+
+
+def test_compact_request_uses_latest_structure_source_not_after_cutoff(
+    tmp_path: Path,
+) -> None:
+    fixture = _build_fixture(tmp_path)
+    late_path = tmp_path / "runtime_data" / "tmp" / "structure_intent_fullscope" / "structure_intent_report_history" / "2026-08-26_late_structure_intent_report.json"
+    valid_path = tmp_path / "runtime_data" / "tmp" / "structure_intent_fullscope" / "structure_intent_report_history" / "2026-08-26_fixture_structure_intent_report.json"
+    late = json.loads(valid_path.read_text(encoding="utf-8"))
+    late["generated_at"] = "2026-08-26T11:55:00+00:00"
+    late_symbol_map = late["results"]["windows"][0]["symbol_readout_map"]
+    late_symbol_map["000001.SZ"]["structure_scores"]["startup_strength"] = 0.99
+    _write_json(late_path, late)
+
+    result = _build_request(tmp_path, fixture)
+
+    assert result["status"] == "ready"
+    model_input = _dict(result["model_input"])
+    evidence = _dict(model_input["evidence"])
+    symbols = _dict(evidence["symbols"])
+    stable = _dict(symbols["000001.SZ"])
+    structure = _dict(stable["structure_intent"])
+    assert _dict(structure["structure_scores"])["startup_strength"] == 0.6
+    refs = _dict(_dict(result["upstream_identity_refs"])["evidence_sources"])
+    structure_ref = _dict(refs["structure_intent"])
+    assert structure_ref["path"].endswith("2026-08-26_fixture_structure_intent_report.json")
+    assert structure_ref["cutoff_valid"] is True
+
+
+def test_late_optional_sector_evidence_becomes_gap_without_blocking_request(
+    tmp_path: Path,
+) -> None:
+    fixture = _build_fixture(tmp_path)
+    sector_path = tmp_path / "runtime_data" / "sector_resonance_daily_history" / "2026-08-26_sector_resonance_daily.json"
+    sector = json.loads(sector_path.read_text(encoding="utf-8"))
+    sector["generated_at"] = "2026-08-26T11:55:00+00:00"
+    _write_json(sector_path, sector)
+
+    result = _build_request(tmp_path, fixture)
+
+    assert result["status"] == "ready"
+    model_input = _dict(result["model_input"])
+    assert _dict(_dict(model_input["evidence"])["sector_resonance"]) == {}
+    assert "sector_evidence_missing" in _list(model_input["evidence_gaps"])
+    refs = _dict(_dict(result["upstream_identity_refs"])["evidence_sources"])
+    sector_ref = _dict(refs["sector_resonance"])
+    assert sector_ref["status"] == "late"
+    assert sector_ref["cutoff_valid"] is False
+
+
+def test_invalid_optional_stock_behavior_becomes_gap_without_blocking_request(
+    tmp_path: Path,
+) -> None:
+    fixture = _build_fixture(tmp_path)
+    manifest_path = tmp_path / "trad_data" / "unified" / "derived" / "stock_behavior" / "manifest" / "20260826_stock_behavior_manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["trade_date_iso"] = "2026-08-25"
+    _write_json(manifest_path, manifest)
+
+    result = _build_request(tmp_path, fixture)
+
+    assert result["status"] == "ready"
+    model_input = _dict(result["model_input"])
+    assert "stock_behavior_evidence_missing" in _list(model_input["evidence_gaps"])
+    evidence_symbols = _dict(_dict(model_input["evidence"])["symbols"])
+    assert all("stock_behavior" not in _dict(value) for value in evidence_symbols.values())
+    refs = _dict(_dict(result["upstream_identity_refs"])["evidence_sources"])
+    manifest_ref = _dict(_dict(refs["stock_behavior"])["manifest"])
+    assert manifest_ref["status"] == "invalid"
+    assert manifest_ref["source_date"] == "2026-08-25"
+
+
 def test_compact_request_ignores_formal_raw_rows(tmp_path: Path) -> None:
     fixture = _build_fixture(tmp_path)
     before = _build_request(tmp_path, fixture)
     formal_path = Path(str(fixture["formal_plan_path"]))
     formal = json.loads(formal_path.read_text(encoding="utf-8"))
-    formal["diagnostics"]["per_trader"]["stable"]["rl_serving_summary"][
-        "policy_raw_target_rows"
-    ][0]["rl_target_position_seat_local"] = 0.99
+    formal["diagnostics"]["per_trader"]["stable"]["rl_serving_summary"]["policy_raw_target_rows"][0]["rl_target_position_seat_local"] = 0.99
     _write_json(formal_path, formal)
 
     after = _build_request(tmp_path, fixture)
@@ -484,19 +885,9 @@ def test_compact_request_requires_explicit_a_track_account(tmp_path: Path) -> No
 def test_compact_request_rejects_formal_account_root(tmp_path: Path) -> None:
     fixture = _build_fixture(tmp_path)
     formal_account_root = tmp_path / "runtime_data" / "accounting"
-    formal_account_path = (
-        formal_account_root
-        / "account_snapshot_history"
-        / "2026-08-26_account_snapshot.json"
-    )
-    account_payload = json.loads(
-        Path(str(fixture["account_path"])).read_text(encoding="utf-8")
-    )
-    epoch_payload = json.loads(
-        (Path(str(fixture["account_root"])) / "account_epoch.json").read_text(
-            encoding="utf-8"
-        )
-    )
+    formal_account_path = formal_account_root / "account_snapshot_history" / "2026-08-26_account_snapshot.json"
+    account_payload = json.loads(Path(str(fixture["account_path"])).read_text(encoding="utf-8"))
+    epoch_payload = json.loads((Path(str(fixture["account_root"])) / "account_epoch.json").read_text(encoding="utf-8"))
     _write_json(formal_account_path, account_payload)
     _write_json(formal_account_root / "account_epoch.json", epoch_payload)
 
@@ -546,12 +937,7 @@ def test_compact_request_fails_closed_when_complete_raw_rows_are_absent(tmp_path
 
 def test_compact_request_rejects_selector_date_mismatch(tmp_path: Path) -> None:
     fixture = _build_fixture(tmp_path)
-    selector_path = (
-        tmp_path
-        / "runtime_data"
-        / "stock_selection_history"
-        / "2026-08-26_stock_selection_by_trader.json"
-    )
+    selector_path = tmp_path / "runtime_data" / "stock_selection_history" / "2026-08-26_stock_selection_by_trader.json"
     selector = json.loads(selector_path.read_text(encoding="utf-8"))
     selector["as_of_date"] = "2026-08-25"
     _write_json(selector_path, selector)
@@ -603,6 +989,11 @@ def test_positive_allowlist_rejects_unknown_nested_formal_answer() -> None:
             }
             for trader in TRADERS
         },
+        "evidence": {
+            "as_of_date": "2026-08-26",
+            "sector_resonance": {},
+            "symbols": {},
+        },
         "evidence_gaps": [],
     }
     traders = _dict(model_input["traders"])
@@ -614,3 +1005,44 @@ def test_positive_allowlist_rejects_unknown_nested_formal_answer() -> None:
     violations = validate_ai_model_input_allowlist(model_input)
 
     assert "model_input.traders.stable.formal_summary" in violations
+
+
+def test_positive_allowlist_rejects_evidence_outside_eligible_universe(
+    tmp_path: Path,
+) -> None:
+    fixture = _build_fixture(tmp_path)
+    request = _build_request(tmp_path, fixture)
+    model_input = _dict(request["model_input"])
+    evidence = _dict(model_input["evidence"])
+    symbols = _dict(evidence["symbols"])
+    symbols["999999.SZ"] = {"stock_behavior": {"ready": True}}
+    evidence["symbols"] = symbols
+    model_input["evidence"] = evidence
+
+    violations = validate_ai_model_input_allowlist(model_input)
+
+    assert "model_input.evidence.symbols.999999.SZ:outside_eligible_universe" in violations
+
+
+def test_positive_allowlist_rejects_unknown_price_position_field(
+    tmp_path: Path,
+) -> None:
+    fixture = _build_fixture(tmp_path)
+    request = _build_request(tmp_path, fixture)
+    model_input = _dict(request["model_input"])
+    evidence = _dict(model_input["evidence"])
+    symbols = _dict(evidence["symbols"])
+    stable = _dict(symbols["000001.SZ"])
+    price_position = _dict(stable["price_position"])
+    price_position["future_return_5d"] = 9.9
+    stable["price_position"] = price_position
+    symbols["000001.SZ"] = stable
+    evidence["symbols"] = symbols
+    model_input["evidence"] = evidence
+
+    violations = validate_ai_model_input_allowlist(model_input)
+
+    assert (
+        "model_input.evidence.symbols.000001.SZ.price_position.future_return_5d"
+        in violations
+    )

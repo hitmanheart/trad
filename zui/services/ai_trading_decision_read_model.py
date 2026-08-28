@@ -66,6 +66,24 @@ def _difference(left: float | None, right: float | None) -> bool | None:
     return None if same is None else not same
 
 
+def _research_position_intent(
+    *,
+    current_position: float | None,
+    target_position: float | None,
+) -> str | None:
+    if current_position is None or target_position is None:
+        return None
+    if current_position <= _EPSILON and target_position > _EPSILON:
+        return "open"
+    if current_position > _EPSILON and target_position <= _EPSILON:
+        return "exit"
+    if target_position > current_position + _EPSILON:
+        return "increase"
+    if target_position < current_position - _EPSILON:
+        return "reduce"
+    return "maintain"
+
+
 def _unavailable_result(
     *,
     blockers: Sequence[str],
@@ -166,6 +184,7 @@ def _parse_raw_inputs(
     compact_request: Mapping[str, object],
 ) -> tuple[
     dict[str, dict[str, float]],
+    dict[str, dict[str, float]],
     dict[str, float],
     dict[str, set[str]],
     dict[str, set[str]],
@@ -173,13 +192,23 @@ def _parse_raw_inputs(
 ]:
     blockers: list[str] = []
     raw_targets: dict[str, dict[str, float]] = {trader: {} for trader in _TRADERS}
+    raw_current_positions: dict[str, dict[str, float]] = {
+        trader: {} for trader in _TRADERS
+    }
     scales: dict[str, float] = {}
     held_symbols: dict[str, set[str]] = {trader: set() for trader in _TRADERS}
     eligible_symbols: dict[str, set[str]] = {trader: set() for trader in _TRADERS}
     model_input = _dict_or_empty(compact_request.get("model_input"))
     traders = _dict_or_empty(model_input.get("traders"))
     if set(traders) != set(_TRADERS):
-        return raw_targets, scales, held_symbols, eligible_symbols, ["raw_trader_coverage_invalid"]
+        return (
+            raw_targets,
+            raw_current_positions,
+            scales,
+            held_symbols,
+            eligible_symbols,
+            ["raw_trader_coverage_invalid"],
+        )
 
     for trader in _TRADERS:
         trader_input = _dict_or_empty(traders.get(trader))
@@ -191,9 +220,15 @@ def _parse_raw_inputs(
         for index, row in enumerate(raw_rows):
             symbol = str(row.get("symbol") or "").strip()
             position = _finite_number(row.get("rl_target_position_seat_local"))
+            current_position = _finite_number(
+                row.get("rl_current_position_seat_local")
+            )
             scale = _finite_number(row.get("seat_to_account_position_scale"))
             if not symbol or position is None or not 0.0 <= position <= 1.0:
                 blockers.append(f"policy_raw_target_invalid:{trader}:{index}")
+                continue
+            if current_position is None or not 0.0 <= current_position <= 1.0:
+                blockers.append(f"policy_raw_current_invalid:{trader}:{index}")
                 continue
             if scale is None or not 0.0 < scale <= 1.0:
                 blockers.append(f"policy_raw_scale_invalid:{trader}:{index}")
@@ -202,6 +237,7 @@ def _parse_raw_inputs(
                 blockers.append(f"policy_raw_symbol_duplicate:{trader}:{symbol}")
                 continue
             raw_targets[trader][symbol] = position
+            raw_current_positions[trader][symbol] = current_position
             observed_scales.append(scale)
         if not observed_scales:
             continue
@@ -228,7 +264,14 @@ def _parse_raw_inputs(
             blockers.append(f"eligible_symbols_invalid:{trader}")
         else:
             eligible_symbols[trader] = {str(item).strip() for item in eligible_value}
-    return raw_targets, scales, held_symbols, eligible_symbols, blockers
+    return (
+        raw_targets,
+        raw_current_positions,
+        scales,
+        held_symbols,
+        eligible_symbols,
+        blockers,
+    )
 
 
 def _parse_ai_targets(
@@ -342,7 +385,14 @@ def build_ai_trading_decision_technical_difference_view_model(
         compiler_target=compiler_target,
     )
     formal_targets, formal_errors = _parse_formal_targets(formal_plan)
-    raw_targets, scales, held, eligible, raw_errors = _parse_raw_inputs(compact_request)
+    (
+        raw_targets,
+        raw_current_positions,
+        scales,
+        held,
+        eligible,
+        raw_errors,
+    ) = _parse_raw_inputs(compact_request)
     ai_targets, ai_statuses, ai_errors = _parse_ai_targets(validated_ai_response)
     compiled_targets, compiler_seats, compiler_errors = _parse_compiler_targets(compiler_target)
     blockers = [
@@ -354,10 +404,11 @@ def build_ai_trading_decision_technical_difference_view_model(
     ]
 
     for trader in _TRADERS:
-        union = set(formal_targets[trader]) | set(ai_targets[trader]) | set(compiled_targets[trader])
-        missing_raw = sorted(union - set(raw_targets[trader]))
-        if missing_raw:
-            blockers.append(f"policy_raw_union_incomplete:{trader}:{','.join(missing_raw)}")
+        missing_held_raw = sorted(held[trader] - set(raw_targets[trader]))
+        if missing_held_raw:
+            blockers.append(
+                f"policy_raw_holding_incomplete:{trader}:{','.join(missing_held_raw)}"
+            )
         out_of_universe = sorted(
             (set(ai_targets[trader]) | set(compiled_targets[trader])) - eligible[trader]
         )
@@ -399,7 +450,8 @@ def build_ai_trading_decision_technical_difference_view_model(
             formal_seat_local = (
                 formal_account / scale if formal_account is not None else None
             )
-            raw_position = raw_targets[trader][symbol]
+            raw_position = raw_targets[trader].get(symbol, 0.0)
+            raw_current_position = raw_current_positions[trader].get(symbol, 0.0)
             ai_row = ai_targets[trader].get(symbol)
             ai_explicit = ai_row is not None
             ai_position = (
@@ -434,9 +486,14 @@ def build_ai_trading_decision_technical_difference_view_model(
                     "formal_target_position_account": formal_account,
                     "formal_target_position_seat_local": formal_seat_local,
                     "raw_target_position_seat_local": raw_position,
+                    "raw_current_position_seat_local": raw_current_position,
                     "ai_target_explicit": ai_explicit,
                     "ai_target_position_seat_local": ai_position,
                     "compiled_target_position_seat_local": compiled_position,
+                    "research_position_intent": _research_position_intent(
+                        current_position=raw_current_position,
+                        target_position=compiled_position,
+                    ),
                     "formal_differs_from_raw": _difference(formal_seat_local, raw_position),
                     "ai_differs_from_raw": ai_differs_from_raw,
                     "compiled_differs_from_ai": _difference(compiled_position, ai_position),

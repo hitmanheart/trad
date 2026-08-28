@@ -1,0 +1,564 @@
+"""
+文件路径：tests/unit/zservices/preflight/test_ai_trading_decision_forward_evaluation_service.py
+文件名：test_ai_trading_decision_forward_evaluation_service.py
+文件职责：验证 AI 组合决策 F/R/A 前瞻评价的固定窗口、身份和只读边界。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+
+from zservices.preflight.ai_trading_decision_forward_evaluation_service import (
+    build_ai_trading_decision_forward_evaluation,
+)
+
+TRADERS = ("stable", "trend", "opportunistic", "explorer")
+
+
+def _write_json(path: Path, payload: dict[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+
+def _content_digest(value: object) -> str:
+    content = json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def _file_digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _plan_root_digest(root: Path) -> str:
+    files = sorted(root.glob("trading_plan_*.json"))
+    return _content_digest({path.name: _file_digest(path) for path in files})
+
+
+def _write_epoch(account_root: Path, lane_id: str) -> None:
+    _write_json(
+        account_root / "account_epoch.json",
+        {
+            "lane_id": lane_id,
+            "research_only": True,
+            "initial_capital": 200_000.0,
+            "seed_state_digest": "seed-digest",
+        },
+    )
+    (account_root / "account_events.jsonl").write_text("", encoding="utf-8")
+
+
+def _write_snapshot(account_root: Path, day: str, seat_values: dict[str, float]) -> None:
+    _write_json(
+        account_root / "account_snapshot_history" / f"{day}_account_snapshot.json",
+        {
+            "status": "ok",
+            "as_of_date": day,
+            "cash": sum(seat_values.values()),
+            "current_portfolio_value": sum(seat_values.values()),
+            "positions": {},
+            "seats": {trader: {"cash": value, "positions": {}} for trader, value in seat_values.items()},
+        },
+    )
+
+
+def _fixture_roots(tmp_path: Path) -> tuple[Path, Path, Path]:
+    project = tmp_path / "project"
+    research = project / "ai_trading" / "test" / "forward-evaluation"
+    formal = project / "ai_trading" / "test" / "formal-account"
+    _write_epoch(research / "accounts" / "R", "R")
+    _write_epoch(research / "accounts" / "A", "A")
+    (formal / "account_events.jsonl").parent.mkdir(parents=True, exist_ok=True)
+    (formal / "account_events.jsonl").write_text("", encoding="utf-8")
+    return project, research, formal
+
+
+def _plan_payload(*, trader: str, quantity: float, marker: str) -> dict[str, object]:
+    return {
+        "diagnostics": {"marker": marker},
+        "trading_plan": {
+            "orders": [
+                {
+                    "symbol": f"{TRADERS.index(trader) + 1:06d}.SZ",
+                    "action": "buy",
+                    "quantity": quantity,
+                    "seat_id": trader,
+                    "owner_trader": trader,
+                }
+            ]
+        },
+    }
+
+
+def _seed_outcome(
+    *,
+    research: Path,
+    plan_day: str,
+    outcome_day: str,
+    index: int,
+    policy_version: str = "fixture-v1",
+    model: str = "gpt-fixture",
+    ai_call_valid: bool = True,
+    modified_traders: set[str] | None = None,
+    market_state: str = "neutral+medium_volatility",
+) -> None:
+    request_id = f"atd_{index:032x}"
+    fallback_root = research / "plans" / "A" / "fallback" / plan_day
+    validated_relative = Path("plans/A/validated") / plan_day / request_id
+    validated_root = research / validated_relative
+    modified = modified_traders or set()
+    for trader in TRADERS:
+        _write_json(
+            fallback_root / f"trading_plan_{trader}.json",
+            _plan_payload(trader=trader, quantity=100.0, marker="fallback"),
+        )
+        _write_json(
+            validated_root / f"trading_plan_{trader}.json",
+            _plan_payload(
+                trader=trader,
+                quantity=200.0 if trader in modified else 100.0,
+                marker="validated",
+            ),
+        )
+    policy: dict[str, object] = {
+        "policy_version": policy_version,
+        "transport": "codex_cli",
+        "provider": "tokenbook",
+        "model": model,
+        "reasoning_effort": "high",
+    }
+    bundle_sha256 = _content_digest({"bundle": policy_version})
+    fingerprint = _content_digest({"request_id": request_id})
+    outbox: dict[str, object] = {
+        "request_id": request_id,
+        "policy": policy,
+        "policy_sha256": _content_digest(policy),
+        "bundle": {"bundle_sha256": bundle_sha256},
+        "compact_request": {
+            "ai_input_fingerprint": fingerprint,
+            "decision_clock": {
+                "as_of_date": plan_day,
+                "execution_date": outcome_day,
+                "decision_cutoff": f"{plan_day}T15:30:00+08:00",
+            },
+            "model_input": {"market": {"market_env": {"probability_combined_state": market_state}}},
+        },
+    }
+    _write_json(research / "outbox" / f"{request_id}.json", outbox)
+    if ai_call_valid:
+        _write_json(
+            research / "history" / plan_day / request_id / "manifest.json",
+            {
+                "status": "validated",
+                "request_id": request_id,
+                "as_of_date": plan_day,
+                "policy_version": policy_version,
+                "bundle": {"bundle_sha256": bundle_sha256},
+                "runner_identity": {
+                    "provider": "tokenbook",
+                    "model": model,
+                    "reasoning_effort": "high",
+                },
+            },
+        )
+        selected_relative = validated_relative
+        selected_root = validated_root
+    else:
+        selected_relative = Path("plans/A/fallback") / plan_day
+        selected_root = fallback_root
+    _write_json(
+        research / "execution_selections" / "A" / f"{outcome_day}.json",
+        {
+            "status": "sealed",
+            "research_only": True,
+            "track_id": "A",
+            "plan_date": plan_day,
+            "execution_date": outcome_day,
+            "selection_source": "validated" if ai_call_valid else "fallback",
+            "selected_plan_path": selected_relative.as_posix(),
+            "selected_plan_content_digest": _plan_root_digest(selected_root),
+            "request_id": request_id if ai_call_valid else None,
+            "ai_input_fingerprint": fingerprint if ai_call_valid else None,
+            "policy_version": policy_version if ai_call_valid else None,
+        },
+    )
+
+
+def _seed_days(
+    *,
+    research: Path,
+    formal: Path,
+    outcome_count: int,
+    lane_values: dict[str, list[dict[str, float]]],
+    policy_versions: list[str] | None = None,
+    models: list[str] | None = None,
+    ai_valid: list[bool] | None = None,
+    modified_traders: set[str] | None = None,
+) -> list[str]:
+    start = date(2026, 1, 5)
+    days = [(start + timedelta(days=index)).isoformat() for index in range(outcome_count + 1)]
+    roots = {
+        "F": formal,
+        "R": research / "accounts" / "R",
+        "A": research / "accounts" / "A",
+    }
+    for lane, root in roots.items():
+        for day, values in zip(days, lane_values[lane], strict=True):
+            _write_snapshot(root, day, values)
+    for index in range(outcome_count):
+        _seed_outcome(
+            research=research,
+            plan_day=days[index],
+            outcome_day=days[index + 1],
+            index=index + 1,
+            policy_version=(policy_versions or ["fixture-v1"] * outcome_count)[index],
+            model=(models or ["gpt-fixture"] * outcome_count)[index],
+            ai_call_valid=(ai_valid or [True] * outcome_count)[index],
+            modified_traders=modified_traders,
+            market_state=("upward+low_volatility" if index % 2 == 0 else "downward+high_volatility"),
+        )
+    return days
+
+
+def _flat_values(outcome_count: int) -> list[dict[str, float]]:
+    return [{trader: 50_000.0 for trader in TRADERS} for _ in range(outcome_count + 1)]
+
+
+def _resolve(project: Path, research: Path, formal: Path) -> dict[str, object]:
+    return build_ai_trading_decision_forward_evaluation(
+        project_root=project,
+        research_root=research,
+        formal_account_root=formal,
+    )
+
+
+def test_preroll_only_is_collecting_without_fake_outcome(tmp_path: Path) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    seed = {trader: 50_000.0 for trader in TRADERS}
+    for root in (formal, research / "accounts" / "R", research / "accounts" / "A"):
+        _write_snapshot(root, "2026-01-05", seed)
+
+    result = _resolve(project, research, formal)
+
+    assert result["status"] == "collecting"
+    assert result["outcome_day_count"] == 0
+    assert result["technical_coverage_ratio"] is None
+
+
+def test_one_validated_outcome_compares_execution_orders_not_file_metadata(
+    tmp_path: Path,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(1) for lane in ("F", "R", "A")}
+    values["A"][1]["stable"] = 53_000.0
+    values["R"][1]["stable"] = 52_000.0
+    values["F"][1]["stable"] = 51_000.0
+    _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=1,
+        lane_values=values,
+        modified_traders={"stable"},
+    )
+
+    result = _resolve(project, research, formal)
+
+    assert result["comparisons"]["A-F"]["stable"]["total_return_after_fee"] == pytest.approx(0.04)
+    attribution = result["modification_attribution_by_trader"]
+    assert attribution["stable"]["modified_day_count"] == 1
+    assert attribution["trend"]["modified_day_count"] == 0
+
+
+def test_fallback_day_remains_outcome_but_is_not_valid_ai_call(tmp_path: Path) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(1) for lane in ("F", "R", "A")}
+    _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=1,
+        lane_values=values,
+        ai_valid=[False],
+    )
+
+    result = _resolve(project, research, formal)
+
+    assert result["outcome_valid_day_count"] == 1
+    assert result["ai_call_valid_day_count"] == 0
+    assert result["fallback_day_count"] == 1
+    assert result["selection_evidence"][0]["fallback_used"] is True
+
+
+def test_technical_coverage_requires_valid_call_and_leakage_safe_clock(tmp_path: Path) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(1) for lane in ("F", "R", "A")}
+    days = _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=1,
+        lane_values=values,
+    )
+    outbox_path = next((research / "outbox").glob("*.json"))
+    outbox = json.loads(outbox_path.read_text(encoding="utf-8"))
+    outbox["compact_request"]["decision_clock"]["decision_cutoff"] = f"{days[1]}T09:00:00+08:00"
+    _write_json(outbox_path, outbox)
+
+    result = _resolve(project, research, formal)
+
+    assert result["ai_call_valid_day_count"] == 1
+    assert result["outcome_valid_day_count"] == 0
+    assert result["technical_valid_day_count"] == 0
+    assert result["technical_coverage_ratio"] == 0.0
+    assert result["future_leakage_zero"] is False
+
+
+def test_same_policy_version_cannot_change_model_identity(tmp_path: Path) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(2) for lane in ("F", "R", "A")}
+    _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=2,
+        lane_values=values,
+        models=["gpt-a", "gpt-b"],
+    )
+
+    with pytest.raises(ValueError, match="same_policy_identity_drift"):
+        _resolve(project, research, formal)
+
+
+def test_day_5_is_observation_only_even_when_a_loses_money(tmp_path: Path) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(5) for lane in ("F", "R", "A")}
+    for index in range(1, 6):
+        values["A"][index]["stable"] = 50_000.0 - 300.0 * index
+    _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=5,
+        lane_values=values,
+        modified_traders={"stable"},
+    )
+
+    result = _resolve(project, research, formal)
+    checkpoint = result["checkpoints"]["day_5"]
+    stable = checkpoint["observations_by_trader"]["stable"]
+
+    assert checkpoint["scope"] == "technical_and_risk_observation_only"
+    assert checkpoint["alpha_decision_allowed"] is False
+    assert checkpoint["rule_admission_allowed"] is False
+    assert stable["status"] == "observed"
+    assert stable["actual_change_observed"] is True
+    assert stable["risk_observation"]["max_drawdown"] > 0.0
+    assert "decision" not in stable
+    assert "day_10" not in result["checkpoints"]
+    assert "day_40" not in result["checkpoints"]
+
+
+def test_day_21_does_not_rewrite_fixed_first_20_day_window(tmp_path: Path) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(21) for lane in ("F", "R", "A")}
+    for index in range(1, 21):
+        values["A"][index]["stable"] = 50_000.0 + 100.0 * index
+    values["A"][21]["stable"] = 45_000.0
+    _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=21,
+        lane_values=values,
+        modified_traders={"stable"},
+    )
+
+    result = _resolve(project, research, formal)
+    day_20 = result["checkpoints"]["day_20"]["window"]
+
+    assert len(day_20["outcome_dates"]) == 20
+    assert day_20["comparisons"]["A-F"]["stable"]["total_return_after_fee"] == pytest.approx(0.04)
+    assert result["comparisons"]["A-F"]["stable"]["total_return_after_fee"] < 0.0
+
+
+def test_policy_change_restarts_preroll_and_outcome_count(tmp_path: Path) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(21) for lane in ("F", "R", "A")}
+    _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=21,
+        lane_values=values,
+        policy_versions=["fixture-v1"] * 20 + ["fixture-v2"],
+    )
+
+    result = _resolve(project, research, formal)
+
+    assert result["policy_version"] == "fixture-v2"
+    assert result["outcome_day_count"] == 1
+    assert result["preroll_date"] == "2026-01-25"
+
+
+def test_selection_request_mismatch_is_rejected(tmp_path: Path) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(1) for lane in ("F", "R", "A")}
+    days = _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=1,
+        lane_values=values,
+    )
+    selection_path = research / "execution_selections" / "A" / f"{days[1]}.json"
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    selection["request_id"] = "atd_ffffffffffffffffffffffffffffffff"
+    _write_json(selection_path, selection)
+
+    with pytest.raises(ValueError, match="selected_outbox_missing"):
+        _resolve(project, research, formal)
+
+
+def test_multiple_same_day_outboxes_follow_selection_request_and_keep_audit(
+    tmp_path: Path,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(1) for lane in ("F", "R", "A")}
+    days = _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=1,
+        lane_values=values,
+        modified_traders={"stable"},
+    )
+    selected_request_id = "atd_00000000000000000000000000000001"
+    selected_path = research / "outbox" / f"{selected_request_id}.json"
+    unselected_request_id = "atd_ffffffffffffffffffffffffffffffff"
+    unselected = json.loads(selected_path.read_text(encoding="utf-8"))
+    unselected["request_id"] = unselected_request_id
+    unselected["policy"]["policy_version"] = "fixture-v2"
+    unselected["policy_sha256"] = _content_digest(unselected["policy"])
+    _write_json(research / "outbox" / f"{unselected_request_id}.json", unselected)
+    _write_json(
+        research / "inbox" / unselected_request_id / "runner_receipt.json",
+        {"status": "failed", "failure_reason": "cli_version_mismatch"},
+    )
+    _write_json(
+        research / "inbox" / unselected_request_id / "validator_receipt.json",
+        {"status": "rejected"},
+    )
+    _write_json(
+        research / "inbox" / unselected_request_id / "shadow_finalize_receipt.json",
+        {"status": "validation_rejected"},
+    )
+
+    result = _resolve(project, research, formal)
+
+    assert result["policy_version"] == "fixture-v1"
+    assert result["outcome_dates"] == [days[1]]
+    assert result["ai_call_valid_day_count"] == 1
+    evidence = result["selection_evidence"][0]
+    assert evidence["request_id"] == selected_request_id
+    audit = {row["request_id"]: row for row in evidence["same_day_outbox_audit"]}
+    assert set(audit) == {selected_request_id, unselected_request_id}
+    assert audit[selected_request_id]["selected_for_execution"] is True
+    assert audit[selected_request_id]["validated_history_present"] is True
+    assert audit[unselected_request_id] == {
+        "request_id": unselected_request_id,
+        "policy_version": "fixture-v2",
+        "selected_for_execution": False,
+        "runner_status": "failed",
+        "runner_failure_reason": "cli_version_mismatch",
+        "validator_status": "rejected",
+        "finalize_status": "validation_rejected",
+        "validated_history_present": False,
+    }
+
+
+def test_day_60_does_not_accept_only_nineteen_valid_ai_days(tmp_path: Path) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(60) for lane in ("F", "R", "A")}
+    for index in range(1, 61):
+        values["A"][index]["stable"] = 50_000.0 + 100.0 * index
+    _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=60,
+        lane_values=values,
+        ai_valid=[True] * 19 + [False] * 41,
+        modified_traders={"stable"},
+    )
+
+    result = _resolve(project, research, formal)
+    stable = result["checkpoints"]["day_60"]["decisions_by_trader"]["stable"]
+
+    assert result["ai_call_valid_day_count"] == 19
+    assert stable["window_technical_ok"] is False
+    assert stable["rule_candidate_review_eligible"] is False
+
+
+def test_day_60_requires_actual_ai_override_in_each_twenty_day_window(
+    tmp_path: Path,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(60) for lane in ("F", "R", "A")}
+    for index in range(1, 61):
+        values["A"][index]["stable"] = 50_000.0 + 100.0 * index
+    _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=60,
+        lane_values=values,
+        modified_traders=set(),
+    )
+
+    result = _resolve(project, research, formal)
+    stable = result["checkpoints"]["day_60"]["decisions_by_trader"]["stable"]
+
+    assert stable["window_directions"] == ["positive", "positive", "positive"]
+    assert stable["window_technical_ok"] is True
+    assert stable["window_modified_day_counts"] == [0, 0, 0]
+    assert stable["override_evidence_ok"] is False
+    assert stable["criteria_met"] is False
+    assert stable["rule_candidate_review_eligible"] is False
+
+
+def test_day_60_allows_rule_candidate_review_after_three_modified_windows(
+    tmp_path: Path,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(60) for lane in ("F", "R", "A")}
+    for index in range(1, 61):
+        values["A"][index]["stable"] = 50_000.0 + 100.0 * index
+    _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=60,
+        lane_values=values,
+        modified_traders={"stable"},
+    )
+
+    result = _resolve(project, research, formal)
+    stable = result["checkpoints"]["day_60"]["decisions_by_trader"]["stable"]
+
+    assert stable["window_modified_day_counts"] == [20, 20, 20]
+    assert stable["override_evidence_ok"] is True
+    assert stable["criteria_met"] is True
+    assert stable["rule_candidate_review_eligible"] is True
+
+
+def test_research_root_outside_project_contract_is_rejected(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    with pytest.raises(ValueError, match="ai_forward_evaluation_research_root_invalid"):
+        build_ai_trading_decision_forward_evaluation(
+            project_root=project,
+            research_root=tmp_path / "outside",
+            formal_account_root=project / "ai_trading" / "test" / "formal",
+        )
+
+
+def test_legacy_runtime_test_root_is_rejected(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    with pytest.raises(ValueError, match="ai_forward_evaluation_research_root_invalid"):
+        build_ai_trading_decision_forward_evaluation(
+            project_root=project,
+            research_root=project / "runtime_data" / "test" / "legacy-ai",
+            formal_account_root=project / "ai_trading" / "test" / "formal",
+        )

@@ -81,6 +81,8 @@ hpo_results/
 # Runtime outputs (must not be committed; historical tracked files require `git rm --cached`)
 data_cache/
 runtime_data/
+ai_trading/runtime/
+ai_trading/test/
 .reports/
 !/serving_model_snapshots/
 !/serving_model_snapshots/rl_trader/

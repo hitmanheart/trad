@@ -46,8 +46,10 @@ def _research_view() -> dict[str, object]:
                     "symbol": "000001.SZ",
                     "formal_target_position_seat_local": 0.1,
                     "raw_target_position_seat_local": 0.15,
+                    "raw_current_position_seat_local": 0.1,
                     "ai_target_position_seat_local": 0.2,
                     "compiled_target_position_seat_local": 0.2,
+                    "research_position_intent": "increase",
                     "ai_adopted": True,
                     "not_adopted_reasons": [],
                 }
@@ -91,10 +93,13 @@ def test_ready_view_renders_only_formal_and_ai_advice_columns() -> None:
     assert set(ai_rows[0]) == {
         "席位",
         "股票",
+        "当前席位仓位",
         "席位内目标仓位",
+        "研究仓位意图",
         "编译来源",
         "未采纳原因",
     }
+    assert ai_rows[0]["研究仓位意图"] == "加仓"
     assert not any(
         banned in key
         for key in ai_rows[0]

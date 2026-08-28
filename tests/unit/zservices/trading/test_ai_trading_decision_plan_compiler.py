@@ -67,8 +67,8 @@ def _compact_request() -> dict[str, object]:
             "eligible_symbols": [candidate, held],
         }
     return {
-        "schema_version": "ai_trading_decision_compact_request_v1",
-        "input_schema_version": "ai_trading_decision_input_v1",
+        "schema_version": "ai_trading_decision_compact_request_v2",
+        "input_schema_version": "ai_trading_decision_input_v2",
         "track_id": "A",
         "research_only": True,
         "write_performed": False,
@@ -117,6 +117,7 @@ def _response() -> dict[str, object]:
         "schema_version": "trading_decision_v1",
         "ai_input_fingerprint": FINGERPRINT,
         "status": "ready",
+        "external_evidence": [],
         "decisions_by_trader": decisions,
     }
 
@@ -221,6 +222,31 @@ def test_missing_current_holding_and_bad_evidence_ref_trigger_fallback() -> None
     assert _dict(seats["opportunistic"])["status"] == "accepted"
 
 
+def test_frozen_evidence_reference_is_allowed() -> None:
+    request = _compact_request()
+    model_input = _dict(request["model_input"])
+    model_input["evidence"] = {
+        "symbols": {"000001.SZ": {"stock_behavior": {"return_5d": 0.03}}}
+    }
+    request["model_input"] = model_input
+    response = _response()
+    decisions = _dict(response["decisions_by_trader"])
+    stable = _dict(decisions["stable"])
+    targets = [_dict(row) for row in _list(stable["targets"])]
+    targets[0]["evidence_refs"] = [
+        "/model_input/evidence/symbols/000001.SZ/stock_behavior/return_5d"
+    ]
+    stable["targets"] = targets
+    decisions["stable"] = stable
+    response["decisions_by_trader"] = decisions
+
+    result = _compile(request, response)
+
+    stable_plan = _dict(_dict(result["seats"])["stable"])
+    assert stable_plan["status"] == "accepted"
+    assert stable_plan["decision_source"] == "ai_trading_decision"
+
+
 def test_cap_violation_falls_seat_back_without_clipping_ai_target() -> None:
     response = _response()
     decisions = _dict(response["decisions_by_trader"])
@@ -287,6 +313,126 @@ def test_empty_or_cross_seat_evidence_falls_only_affected_seats_back() -> None:
     assert _dict(seats["trend"])["decision_source"] == "policy_raw_fallback"
     assert _dict(seats["opportunistic"])["decision_source"] == "ai_trading_decision"
     assert _dict(seats["explorer"])["decision_source"] == "ai_trading_decision"
+
+
+def test_compiler_accepts_cutoff_safe_external_evidence_for_matching_symbol() -> None:
+    request = _compact_request()
+    model_input = _dict(request["model_input"])
+    model_input["decision_context"] = {
+        "decision_cutoff": "2026-08-26T19:50:56+08:00"
+    }
+    request["model_input"] = model_input
+    response = _response()
+    stable_symbol = _symbols("stable")[0]
+    response["external_evidence"] = [
+        {
+            "category": "announcement",
+            "source_url": "https://example.com/announcement/1",
+            "source_tier": "official",
+            "evidence_time": "2026-08-26T18:00:00+08:00",
+            "fact": "The issuer published a decision-relevant filing.",
+            "symbols": [stable_symbol],
+        }
+    ]
+    decisions = _dict(response["decisions_by_trader"])
+    stable = _dict(decisions["stable"])
+    targets = [_dict(row) for row in _list(stable["targets"])]
+    targets[0]["evidence_refs"] = ["/external_evidence/0"]
+    stable["targets"] = targets
+    decisions["stable"] = stable
+    response["decisions_by_trader"] = decisions
+
+    result = _compile(request, response)
+
+    stable_result = _dict(_dict(result["seats"])["stable"])
+    assert stable_result["decision_source"] == "ai_trading_decision"
+
+
+def test_compiler_rejects_external_evidence_later_than_decision_cutoff() -> None:
+    request = _compact_request()
+    model_input = _dict(request["model_input"])
+    model_input["decision_context"] = {
+        "decision_cutoff": "2026-08-26T19:50:56+08:00"
+    }
+    request["model_input"] = model_input
+    response = _response()
+    response["external_evidence"] = [
+        {
+            "category": "market",
+            "source_url": "https://example.com/market/1",
+            "source_tier": "authoritative_media",
+            "evidence_time": "2026-08-26T20:00:00+08:00",
+            "fact": "This fact arrived after the decision cutoff.",
+            "symbols": [],
+        }
+    ]
+
+    result = _compile(request, response)
+
+    diagnostics = _dict(result["diagnostics"])
+    assert diagnostics["accepted_ai_seat_count"] == 0
+    assert "external_evidence[0]:evidence_time_invalid" in _list(
+        diagnostics["response_errors"]
+    )
+
+
+def test_compiler_rejects_retrieval_failure_packaged_as_external_evidence() -> None:
+    request = _compact_request()
+    model_input = _dict(request["model_input"])
+    model_input["decision_context"] = {
+        "decision_cutoff": "2026-08-26T19:50:56+08:00"
+    }
+    request["model_input"] = model_input
+    response = _response()
+    response["external_evidence"] = [
+        {
+            "category": "funding",
+            "source_url": "https://tushare.pro/",
+            "source_tier": "secondary",
+            "evidence_time": "2026-08-26T18:00:00+08:00",
+            "fact": (
+                "Configured external-data calls required unavailable approval, and "
+                "native web search was unavailable; no external funding claim was adopted."
+            ),
+            "symbols": [],
+        }
+    ]
+
+    result = _compile(request, response)
+
+    diagnostics = _dict(result["diagnostics"])
+    assert diagnostics["accepted_ai_seat_count"] == 0
+    assert "external_evidence[0]:fact_describes_retrieval_gap" in _list(
+        diagnostics["response_errors"]
+    )
+
+
+def test_compiler_keeps_legitimate_company_failure_fact() -> None:
+    request = _compact_request()
+    model_input = _dict(request["model_input"])
+    model_input["decision_context"] = {
+        "decision_cutoff": "2026-08-26T19:50:56+08:00"
+    }
+    request["model_input"] = model_input
+    response = _response()
+    stable_symbol = _symbols("stable")[0]
+    response["external_evidence"] = [
+        {
+            "category": "announcement",
+            "source_url": "https://example.com/announcement/2",
+            "source_tier": "primary",
+            "evidence_time": "2026-08-26T18:00:00+08:00",
+            "fact": "The company reported that its prior product trial failed its primary endpoint.",
+            "symbols": [stable_symbol],
+        }
+    ]
+
+    result = _compile(request, response)
+
+    diagnostics = _dict(result["diagnostics"])
+    assert "external_evidence[0]:fact_describes_retrieval_gap" not in _list(
+        diagnostics["response_errors"]
+    )
 
 
 def test_invalid_raw_fallback_makes_only_affected_seat_unavailable() -> None:

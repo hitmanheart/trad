@@ -11,6 +11,7 @@ import json
 import math
 import os
 import re
+import shutil
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import date
@@ -19,6 +20,7 @@ from pathlib import Path
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zservices.preflight.ai_trading_decision_exchange_service import (
+    AI_TEST_ROOT,
     DEFAULT_POLICY_PATH,
     DEFAULT_RESEARCH_ROOT,
     load_ai_trading_decision_policy,
@@ -131,7 +133,7 @@ def _is_relative_to(path: Path, parent: Path) -> bool:
 def _resolve_research_root(*, project_root: Path, research_root: str | Path) -> Path:
     root = _resolve_path(project_root=project_root, value=research_root)
     default_root = project_root / DEFAULT_RESEARCH_ROOT
-    test_root = project_root / "runtime_data" / "test"
+    test_root = project_root / AI_TEST_ROOT
     if root.resolve(strict=False) != default_root.resolve(strict=False) and not _is_relative_to(
         root,
         test_root,
@@ -157,7 +159,7 @@ def _resolve_seed_account_root(
     formal_account_root = project_root / "runtime_data" / "accounting"
     if seed_root.resolve(strict=False) == formal_account_root.resolve(strict=False):
         return seed_root
-    test_root = project_root / "runtime_data" / "test"
+    test_root = project_root / AI_TEST_ROOT
     if _is_relative_to(research_root, test_root):
         return seed_root
     raise ValueError("ai_shadow_canonical_seed_account_root_invalid")
@@ -351,6 +353,16 @@ def _publish_staged_directory(*, staging_root: Path, target_root: Path) -> None:
     os.replace(staging_root, target_root)
 
 
+def _remove_abandoned_staging_directory(*, staging_root: Path, target_root: Path) -> None:
+    if not staging_root.exists():
+        return
+    if target_root.exists() or staging_root.parent != target_root.parent:
+        raise ValueError(f"shadow_staging_recovery_identity_invalid:{staging_root.as_posix()}")
+    if not staging_root.is_dir() or not staging_root.name.startswith("."):
+        raise ValueError(f"shadow_staging_recovery_path_invalid:{staging_root.as_posix()}")
+    shutil.rmtree(staging_root)
+
+
 def _generate_policy_raw_plan(
     *,
     lane_id: str,
@@ -378,51 +390,60 @@ def _generate_policy_raw_plan(
             "content_digest": _plan_root_digest(target_root),
         }
     staging_root = target_root.with_name(f".{target_root.name}.{lane_id}.staging")
-    if staging_root.exists():
-        raise ValueError(f"shadow_plan_staging_exists:{staging_root.as_posix()}")
+    _remove_abandoned_staging_directory(
+        staging_root=staging_root,
+        target_root=target_root,
+    )
     staging_root.mkdir(parents=True, exist_ok=False)
-    generation_config = build_replay_plan_generation_config(
-        generated_plan_root=generated_plan_root,
-        trader_rl_serving_registry_path=trader_rl_serving_registry_path,
-        evaluation_seat_allocation_mode="equal_seat",
-        evaluation_target_source="policy_raw_seat_local",
-        base_config=base_generation_config,
-    )
-    generate_trading_plan_for_date(
-        as_of_date=as_of_date,
-        trader_types=["default", *_TRADERS],
-        account_config=dict(account_config),
-        output_dir=staging_root.as_posix(),
-        plan_inputs=build_plan_inputs_for_snapshot(
-            selector_snapshot_path,
-            ["default", *_TRADERS],
-            research_experiment_flags={
-                "evaluation_target_source": "policy_raw_seat_local",
-                "research_only": True,
-                "track_id": lane_id,
-            },
-        ),
-        config=generation_config,
-        prefer_governed_output=False,
-    )
-    for trader in _TRADERS:
-        adapt_generated_plan_orders_from_policy_raw(
-            plan_path=staging_root / f"trading_plan_{trader}.json",
-            trader_type=trader,
-            as_of_date=as_of_date,
-            account_config=account_config,
-            generation_config=generation_config,
+    try:
+        generation_config = build_replay_plan_generation_config(
+            generated_plan_root=generated_plan_root,
+            trader_rl_serving_registry_path=trader_rl_serving_registry_path,
+            evaluation_seat_allocation_mode="equal_seat",
             evaluation_target_source="policy_raw_seat_local",
+            base_config=base_generation_config,
         )
-    _tag_generated_plan_root(
-        plan_root=staging_root,
-        lane_id=lane_id,
-        as_of_date=as_of_date,
-        plan_kind=plan_kind,
-        decision_cutoff=decision_cutoff,
-        account_identity=account_identity,
-    )
-    _publish_staged_directory(staging_root=staging_root, target_root=target_root)
+        generate_trading_plan_for_date(
+            as_of_date=as_of_date,
+            trader_types=["default", *_TRADERS],
+            account_config=dict(account_config),
+            output_dir=staging_root.as_posix(),
+            plan_inputs=build_plan_inputs_for_snapshot(
+                selector_snapshot_path,
+                ["default", *_TRADERS],
+                research_experiment_flags={
+                    "evaluation_target_source": "policy_raw_seat_local",
+                    "research_only": True,
+                    "track_id": lane_id,
+                },
+            ),
+            config=generation_config,
+            prefer_governed_output=False,
+        )
+        for trader in _TRADERS:
+            adapt_generated_plan_orders_from_policy_raw(
+                plan_path=staging_root / f"trading_plan_{trader}.json",
+                trader_type=trader,
+                as_of_date=as_of_date,
+                account_config=account_config,
+                generation_config=generation_config,
+                evaluation_target_source="policy_raw_seat_local",
+            )
+        _tag_generated_plan_root(
+            plan_root=staging_root,
+            lane_id=lane_id,
+            as_of_date=as_of_date,
+            plan_kind=plan_kind,
+            decision_cutoff=decision_cutoff,
+            account_identity=account_identity,
+        )
+        _publish_staged_directory(staging_root=staging_root, target_root=target_root)
+    finally:
+        if staging_root.exists() and not target_root.exists():
+            _remove_abandoned_staging_directory(
+                staging_root=staging_root,
+                target_root=target_root,
+            )
     return {
         "status": "published",
         "path": target_root.as_posix(),
@@ -436,6 +457,16 @@ def _selection_path(*, research_root: Path, execution_date: str) -> Path:
 
 def _execution_market_snapshot_path(*, research_root: Path, execution_date: str) -> Path:
     return research_root / "execution_market_snapshots" / f"{execution_date}.json"
+
+
+def _research_relative_path(*, research_root: Path, path: Path) -> str:
+    try:
+        relative = path.resolve(strict=False).relative_to(
+            research_root.resolve(strict=False)
+        )
+    except ValueError as exc:
+        raise ValueError("shadow_plan_path_outside_research_root") from exc
+    return relative.as_posix()
 
 
 def _validated_plan_identity(plan_root: Path) -> JsonDict:
@@ -452,12 +483,40 @@ def _validated_plan_identity(plan_root: Path) -> JsonDict:
     return shadow
 
 
+def _request_identity_from_outbox(
+    *,
+    research_root: Path,
+    request_id: str,
+) -> JsonDict:
+    if not _REQUEST_ID_PATTERN.fullmatch(request_id):
+        raise ValueError("ai_trading_decision_request_id_invalid")
+    envelope = _read_json_dict(research_root / "outbox" / f"{request_id}.json")
+    if envelope is None or str(envelope.get("request_id") or "") != request_id:
+        raise ValueError("a_execution_selection_outbox_missing_or_invalid")
+    compact = _dict_or_empty(envelope.get("compact_request"))
+    clock = _dict_or_empty(compact.get("decision_clock"))
+    policy = _dict_or_empty(envelope.get("policy"))
+    fingerprint = str(compact.get("ai_input_fingerprint") or "")
+    policy_version = str(policy.get("policy_version") or "")
+    if not fingerprint or not policy_version:
+        raise ValueError("a_execution_selection_outbox_identity_invalid")
+    return {
+        "request_id": request_id,
+        "ai_input_fingerprint": fingerprint,
+        "policy_version": policy_version,
+        "plan_date": str(clock.get("as_of_date") or ""),
+        "execution_date": str(clock.get("execution_date") or ""),
+    }
+
+
 def seal_ai_trading_decision_execution_selection(
     *,
     project_root: str | Path = ".",
     research_root: str | Path = DEFAULT_RESEARCH_ROOT,
     plan_date: str,
     execution_date: str,
+    request_id: str | None = None,
+    use_validated: bool = True,
 ) -> JsonDict:
     """Choose exactly one immutable A plan before advancing the A account."""
     project = Path(project_root)
@@ -475,30 +534,75 @@ def seal_ai_trading_decision_execution_selection(
         as_of_date=plan_day,
         plan_kind="a_fallback",
     )
-    validated_day_root = research / "plans" / AI_TRACK_ID / "validated" / plan_day
-    candidates = sorted(path for path in validated_day_root.iterdir() if path.is_dir()) if validated_day_root.is_dir() else []
     candidate_rows: list[tuple[Path, JsonDict]] = []
-    for candidate in candidates:
-        _validate_existing_plan_root(
-            plan_root=candidate,
-            lane_id=AI_TRACK_ID,
-            as_of_date=plan_day,
-            plan_kind="a_validated",
+    request_identity: JsonDict = {}
+    if request_id is not None:
+        request_identity = _request_identity_from_outbox(
+            research_root=research,
+            request_id=request_id,
         )
-        candidate_rows.append((candidate, _validated_plan_identity(candidate)))
-    if len(candidate_rows) > 1:
-        identities = {
-            (
-                str(row.get("ai_input_fingerprint") or ""),
-                str(row.get("policy_version") or ""),
-                _plan_root_digest(path),
+        if (
+            str(request_identity.get("plan_date") or "") != plan_day
+            or str(request_identity.get("execution_date") or "") != execution_day
+        ):
+            raise ValueError("a_execution_selection_request_clock_mismatch")
+        exact_candidate = (
+            research
+            / "plans"
+            / AI_TRACK_ID
+            / "validated"
+            / plan_day
+            / request_id
+        )
+        if use_validated and exact_candidate.is_dir():
+            _validate_existing_plan_root(
+                plan_root=exact_candidate,
+                lane_id=AI_TRACK_ID,
+                as_of_date=plan_day,
+                plan_kind="a_validated",
             )
-            for path, row in candidate_rows
-        }
-        if len(identities) != 1:
-            raise ValueError("validated_shadow_plan_candidates_conflict")
+            exact_identity = _validated_plan_identity(exact_candidate)
+            if (
+                str(exact_identity.get("request_id") or "") != request_id
+                or str(exact_identity.get("ai_input_fingerprint") or "")
+                != str(request_identity.get("ai_input_fingerprint") or "")
+                or str(exact_identity.get("policy_version") or "")
+                != str(request_identity.get("policy_version") or "")
+            ):
+                raise ValueError("validated_shadow_plan_request_identity_mismatch")
+            candidate_rows.append((exact_candidate, exact_identity))
+    elif use_validated:
+        validated_day_root = research / "plans" / AI_TRACK_ID / "validated" / plan_day
+        candidates = (
+            sorted(path for path in validated_day_root.iterdir() if path.is_dir())
+            if validated_day_root.is_dir()
+            else []
+        )
+        for candidate in candidates:
+            _validate_existing_plan_root(
+                plan_root=candidate,
+                lane_id=AI_TRACK_ID,
+                as_of_date=plan_day,
+                plan_kind="a_validated",
+            )
+            candidate_rows.append((candidate, _validated_plan_identity(candidate)))
+        if len(candidate_rows) > 1:
+            identities = {
+                (
+                    str(row.get("ai_input_fingerprint") or ""),
+                    str(row.get("policy_version") or ""),
+                    _plan_root_digest(path),
+                )
+                for path, row in candidate_rows
+            }
+            if len(identities) != 1:
+                raise ValueError("validated_shadow_plan_candidates_conflict")
     selected_root = candidate_rows[0][0] if candidate_rows else fallback_root
-    selected_identity = candidate_rows[0][1] if candidate_rows else {}
+    selected_identity = (
+        candidate_rows[0][1]
+        if candidate_rows
+        else request_identity
+    )
     source = "validated" if candidate_rows else "fallback"
     receipt: JsonDict = {
         "schema_version": AI_EXECUTION_SELECTION_SCHEMA_VERSION,
@@ -508,7 +612,10 @@ def seal_ai_trading_decision_execution_selection(
         "plan_date": plan_day,
         "execution_date": execution_day,
         "selection_source": source,
-        "selected_plan_path": selected_root.as_posix(),
+        "selected_plan_path": _research_relative_path(
+            research_root=research,
+            path=selected_root,
+        ),
         "selected_plan_content_digest": _plan_root_digest(selected_root),
         "request_id": selected_identity.get("request_id"),
         "ai_input_fingerprint": selected_identity.get("ai_input_fingerprint"),
@@ -537,9 +644,16 @@ def _load_sealed_selection_plan_root(
         or str(receipt.get("execution_date") or "") != execution_date
     ):
         raise ValueError("a_execution_selection_identity_invalid")
-    selected = Path(str(receipt.get("selected_plan_path") or ""))
-    if not selected.is_absolute():
-        selected = research_root / selected
+    selected_relative = Path(str(receipt.get("selected_plan_path") or ""))
+    if (
+        not selected_relative.as_posix()
+        or selected_relative.is_absolute()
+        or ".." in selected_relative.parts
+    ):
+        raise ValueError("a_execution_selection_plan_path_invalid")
+    selected = research_root / selected_relative
+    if not _is_relative_to(selected, research_root):
+        raise ValueError("a_execution_selection_plan_path_invalid")
     actual_digest = _plan_root_digest(selected)
     if actual_digest != str(receipt.get("selected_plan_content_digest") or ""):
         raise ValueError("a_execution_selection_plan_content_changed")
@@ -1168,6 +1282,23 @@ def finalize_ai_trading_decision_shadow_plan(
         research_root=research,
     )
     if str(validation.get("status") or "") != "validated":
+        runner_receipt = _read_json_dict(
+            research / "inbox" / request_id / "runner_receipt.json"
+        )
+        selection: JsonDict = {}
+        if str((runner_receipt or {}).get("status") or "") in {"success", "failed"}:
+            request_identity = _request_identity_from_outbox(
+                research_root=research,
+                request_id=request_id,
+            )
+            selection = seal_ai_trading_decision_execution_selection(
+                project_root=project,
+                research_root=research,
+                plan_date=str(request_identity.get("plan_date") or ""),
+                execution_date=str(request_identity.get("execution_date") or ""),
+                request_id=request_id,
+                use_validated=False,
+            )
         return _write_finalize_receipt(
             research_root=research,
             request_id=request_id,
@@ -1179,6 +1310,7 @@ def finalize_ai_trading_decision_shadow_plan(
                 "track_id": AI_TRACK_ID,
                 "account_write_performed": False,
                 "validation": validation,
+                "execution_selection": selection,
             },
         )
     outbox = _read_json_dict(research / "outbox" / f"{request_id}.json")
@@ -1232,6 +1364,36 @@ def finalize_ai_trading_decision_shadow_plan(
         or str(manifest.get("target_portfolio_sha256") or "") != _content_digest(target_plan)
     ):
         raise ValueError("validated_shadow_history_identity_invalid")
+    target_seats = _dict_or_empty(target_plan.get("seats"))
+    unavailable_seats = sorted(
+        trader
+        for trader in _TRADERS
+        if str(_dict_or_empty(target_seats.get(trader)).get("status") or "")
+        not in {"accepted", "fallback"}
+    )
+    if unavailable_seats:
+        selection = seal_ai_trading_decision_execution_selection(
+            project_root=project,
+            research_root=research,
+            plan_date=plan_day,
+            execution_date=execution_day,
+            request_id=request_id,
+            use_validated=False,
+        )
+        return _write_finalize_receipt(
+            research_root=research,
+            request_id=request_id,
+            payload={
+                **receipt_base,
+                "status": "materialization_rejected",
+                "errors": [
+                    f"validated_target_seat_unavailable:{trader}"
+                    for trader in unavailable_seats
+                ],
+                "execution_selection": selection,
+                "account_write_performed": False,
+            },
+        )
     account_root = research / "accounts" / AI_TRACK_ID
     account_config = build_account_config_from_rolling_snapshot(
         account_root=account_root,
@@ -1272,25 +1434,42 @@ def finalize_ai_trading_decision_shadow_plan(
         status = "exists"
     else:
         staging_root = target_root.with_name(f".{request_id}.staging")
-        if staging_root.exists():
-            raise ValueError(f"validated_shadow_staging_exists:{staging_root.as_posix()}")
+        _remove_abandoned_staging_directory(
+            staging_root=staging_root,
+            target_root=target_root,
+        )
         staging_root.mkdir(parents=True, exist_ok=False)
-        for filename, payload in payloads.items():
-            _write_json_atomic(staging_root / filename, payload)
-        if selection_path.exists() or execution_snapshot.exists():
-            return _write_finalize_receipt(
-                research_root=research,
-                request_id=request_id,
-                payload={
-                    **receipt_base,
-                    "status": "late_after_execution_seal",
-                    "selection_exists": selection_path.exists(),
-                    "execution_snapshot_exists": execution_snapshot.exists(),
-                    "account_write_performed": False,
-                },
-            )
-        _publish_staged_directory(staging_root=staging_root, target_root=target_root)
+        try:
+            for filename, payload in payloads.items():
+                _write_json_atomic(staging_root / filename, payload)
+            if selection_path.exists() or execution_snapshot.exists():
+                return _write_finalize_receipt(
+                    research_root=research,
+                    request_id=request_id,
+                    payload={
+                        **receipt_base,
+                        "status": "late_after_execution_seal",
+                        "selection_exists": selection_path.exists(),
+                        "execution_snapshot_exists": execution_snapshot.exists(),
+                        "account_write_performed": False,
+                    },
+                )
+            _publish_staged_directory(staging_root=staging_root, target_root=target_root)
+        finally:
+            if staging_root.exists() and not target_root.exists():
+                _remove_abandoned_staging_directory(
+                    staging_root=staging_root,
+                    target_root=target_root,
+                )
         status = "materialized"
+    selection = seal_ai_trading_decision_execution_selection(
+        project_root=project,
+        research_root=research,
+        plan_date=plan_day,
+        execution_date=execution_day,
+        request_id=request_id,
+        use_validated=True,
+    )
     return _write_finalize_receipt(
         research_root=research,
         request_id=request_id,
@@ -1299,6 +1478,7 @@ def finalize_ai_trading_decision_shadow_plan(
             "status": status,
             "validated_plan_path": target_root.as_posix(),
             "validated_plan_content_digest": _plan_root_digest(target_root),
+            "execution_selection": selection,
             "account_write_performed": False,
         },
     )

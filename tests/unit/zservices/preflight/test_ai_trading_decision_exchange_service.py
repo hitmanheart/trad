@@ -94,8 +94,8 @@ def _compact_request() -> dict[str, object]:
             },
         }
     request: dict[str, object] = {
-        "schema_version": "ai_trading_decision_compact_request_v1",
-        "input_schema_version": "ai_trading_decision_input_v1",
+        "schema_version": "ai_trading_decision_compact_request_v2",
+        "input_schema_version": "ai_trading_decision_input_v2",
         "track_id": "A",
         "research_only": True,
         "write_performed": False,
@@ -124,12 +124,17 @@ def _compact_request() -> dict[str, object]:
                 "seat_position_ordering_semantics": "symbol_ascending_v1",
             },
             "traders": traders,
+            "evidence": {
+                "as_of_date": "2026-08-26",
+                "sector_resonance": {},
+                "symbols": {},
+            },
             "evidence_gaps": [],
         },
         "preflight": {"status": "ready", "blockers": [], "warnings": []},
         "leakage_guard": {
             "status": "passed",
-            "allowlist_version": "ai_trading_decision_model_input_allowlist_v3",
+            "allowlist_version": "ai_trading_decision_model_input_allowlist_v5",
             "forbidden_paths": [],
         },
         "source_paths": {},
@@ -170,6 +175,7 @@ def _response() -> dict[str, object]:
         "schema_version": "trading_decision_v1",
         "ai_input_fingerprint": _compact_request()["ai_input_fingerprint"],
         "status": "ready",
+        "external_evidence": [],
         "decisions_by_trader": decisions,
     }
 
@@ -178,9 +184,12 @@ def _project_fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
     project_root = tmp_path / "project"
     repo_root = Path(__file__).resolve().parents[4]
     paths = (
-        ".agents/skills/trading-decision/SKILL.md",
-        ".agents/skills/trading-decision/references/evidence-policy.md",
-        ".agents/skills/trading-decision/references/output-contract.md",
+        "ai_trading/skills/market-research/SKILL.md",
+        "ai_trading/skills/trading-decision/SKILL.md",
+        "ai_trading/skills/market-research/references/source-policy.md",
+        "ai_trading/skills/trading-decision/references/evidence-policy.md",
+        "ai_trading/skills/trading-decision/references/output-contract.md",
+        "ai_trading/system/trading_system.md",
         "config/schemas/trading_decision_v1.schema.json",
     )
     for relative in paths:
@@ -192,24 +201,39 @@ def _project_fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
     _write_json(
         policy_path,
         {
-            "schema_version": "ai_trading_decision_policy_v1",
+            "schema_version": "ai_trading_decision_policy_v3",
             "enabled": True,
             "policy_version": "fixture-policy-v1",
             "transport": "codex_cli",
+            "provider": "fixture-provider",
+            "provider_base_url": "https://provider.example/v1",
+            "provider_wire_api": "responses",
+            "provider_env_key": "FIXTURE_API_KEY",
+            "provider_requires_openai_auth": False,
             "model": "fixture-model",
             "reasoning_effort": "high",
             "expected_cli_version": "codex-cli fixture",
             "timeout_seconds": 30,
             "max_attempts": 2,
-            "skill_path": paths[0],
-            "reference_paths": [paths[1], paths[2]],
-            "output_schema_path": paths[3],
+            "premarket_timezone": "Asia/Shanghai",
+            "premarket_window_start": "08:15",
+            "premarket_deadline": "09:10",
+            "skill_paths": [paths[0], paths[1]],
+            "reference_paths": [paths[2], paths[3], paths[4], paths[5]],
+            "mcp_server": {
+                "name": "tushareMcp",
+                "required": False,
+                "url_env_key": "TRAD_TUSHARE_MCP_URL",
+                "allowed_host": "api.tushare.pro",
+                "enabled_tools": ["daily_basic", "moneyflow"],
+            },
+            "output_schema_path": paths[6],
             "max_targets_per_seat": 80,
             "max_position_seat_local": 0.4,
             "gross_exposure_seat_local": 0.8,
         },
     )
-    return project_root, policy_path, tmp_path / "research"
+    return project_root, policy_path, project_root / "ai_trading" / "test" / "exchange"
 
 
 def _publish_and_inbox(
@@ -237,12 +261,13 @@ def _publish_and_inbox(
     (workspace / "outbox.json").parent.mkdir(parents=True, exist_ok=True)
     (workspace / "outbox.json").write_bytes(outbox_path.read_bytes())
     bundle = _dict(envelope["bundle"])
-    artifacts = [_dict(bundle["skill"]), _dict(bundle["output_schema"])]
+    artifacts = [_dict(item) for item in _list(bundle["skills"])]
+    artifacts.append(_dict(bundle["output_schema"]))
     artifacts.extend(_dict(item) for item in _list(bundle["references"]))
     for artifact in artifacts:
         relative_path = str(artifact["path"])
         source = project_root / relative_path
-        target = workspace / relative_path
+        target = workspace / str(artifact.get("workspace_path") or relative_path)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(source.read_bytes())
     response_path = inbox / "response.raw.json"
@@ -250,28 +275,41 @@ def _publish_and_inbox(
     _write_json(
         inbox / "runner_receipt.json",
         {
-            "schema_version": "ai_trading_decision_runner_receipt_v1",
+            "schema_version": "ai_trading_decision_runner_receipt_v2",
             "request_id": request_id,
             "status": runner_status,
             "attempt": 1,
-            "started_at": "2026-08-27T02:00:00+00:00",
-            "finished_at": "2026-08-27T02:01:00+00:00",
+            "started_at": "2026-08-27T00:20:00+00:00",
+            "finished_at": "2026-08-27T00:21:00+00:00",
             "exit_code": exit_code,
             "failure_reason": "" if runner_status == "success" else runner_status,
             "outbox_sha256": envelope["outbox_sha256"],
             "outbox_file_sha256": _file_sha256(outbox_path),
             "response_file_sha256": _file_sha256(response_path),
             "cli_version": "codex-cli fixture",
-            "provider": "not_exposed_by_cli",
+            "provider": "fixture-provider",
+            "provider_base_url": "https://provider.example/v1",
+            "provider_wire_api": "responses",
+            "provider_requires_openai_auth": False,
             "model": "fixture-model",
             "reasoning_effort": "high",
+            "mcp_server": "tushareMcp",
+            "mcp_status": "configured",
+            "mcp_enabled_tools_count": 2,
+            "mcp_enabled_tools_sha256": hashlib.sha256(
+                b'["daily_basic","moneyflow"]'
+            ).hexdigest(),
             "sandbox": "read-only",
             "required_flags": [
+                "--search",
+                "--disable",
+                "plugins",
+                "--disable",
+                "remote_plugin",
                 "--output-schema",
                 "--ephemeral",
                 "--sandbox",
                 "read-only",
-                "--ignore-user-config",
                 "--ignore-rules",
                 "--skip-git-repo-check",
             ],
@@ -307,6 +345,131 @@ def test_fixed_success_sample_publishes_validated_history(tmp_path: Path) -> Non
     assert (history / "response.validated.json").is_file()
     assert (history / "target_portfolio.json").is_file()
     assert (history / "manifest.json").is_file()
+
+
+def test_bundle_maps_canonical_ai_skills_into_ephemeral_discovery_paths(
+    tmp_path: Path,
+) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+    published = publish_ai_trading_decision_outbox(
+        compact_request=_compact_request(),
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+    )
+    request_id = str(published["request_id"])
+    envelope = _dict(
+        json.loads(
+            (research / "outbox" / f"{request_id}.json").read_text(encoding="utf-8")
+        )
+    )
+    bundle = _dict(envelope["bundle"])
+    skills = [_dict(item) for item in _list(bundle["skills"])]
+
+    assert [item["path"] for item in skills] == [
+        "ai_trading/skills/market-research/SKILL.md",
+        "ai_trading/skills/trading-decision/SKILL.md",
+    ]
+    assert [item["workspace_path"] for item in skills] == [
+        ".agents/skills/market-research/SKILL.md",
+        ".agents/skills/trading-decision/SKILL.md",
+    ]
+    references = [_dict(item) for item in _list(bundle["references"])]
+    system_reference = next(
+        item
+        for item in references
+        if item["path"] == "ai_trading/system/trading_system.md"
+    )
+    assert system_reference["workspace_path"] == ".agents/system/trading_system.md"
+    assert system_reference["sha256"]
+
+
+def test_external_evidence_after_local_cutoff_before_runner_finish_is_accepted(
+    tmp_path: Path,
+) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+    response = _response()
+    response["external_evidence"] = [
+        {
+            "category": "market",
+            "source_url": "https://example.com/market/late",
+            "source_tier": "authoritative_media",
+            "evidence_time": "2026-08-26T20:00:00+08:00",
+            "fact": "This fact arrived after the decision cutoff.",
+            "symbols": [],
+        }
+    ]
+    request_id = _publish_and_inbox(
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+        response=response,
+    )
+
+    result = _validate(project, policy, research, request_id)
+
+    assert result["status"] == "validated"
+    assert (research / "history" / "2026-08-26" / request_id).is_dir()
+
+
+def test_external_evidence_after_runner_finish_is_rejected(tmp_path: Path) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+    response = _response()
+    response["external_evidence"] = [
+        {
+            "category": "market",
+            "source_url": "https://example.com/market/too-late",
+            "source_tier": "authoritative_media",
+            "evidence_time": "2026-08-27T08:22:00+08:00",
+            "fact": "This fact was published after the runner finished.",
+            "symbols": [],
+        }
+    ]
+    request_id = _publish_and_inbox(
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+        response=response,
+    )
+
+    result = _validate(project, policy, research, request_id)
+
+    assert result["status"] == "rejected"
+    assert "external_evidence[0]:evidence_time_invalid" in _list(result["errors"])
+
+
+def test_retrieval_failure_packaged_as_funding_evidence_is_rejected(
+    tmp_path: Path,
+) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+    response = _response()
+    response["external_evidence"] = [
+        {
+            "category": "funding",
+            "source_url": "https://tushare.pro/",
+            "source_tier": "secondary",
+            "evidence_time": "2026-08-26T18:00:00+08:00",
+            "fact": (
+                "Configured external-data calls required unavailable approval, and "
+                "native web search was unavailable; no external funding claim was adopted."
+            ),
+            "symbols": [],
+        }
+    ]
+    request_id = _publish_and_inbox(
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+        response=response,
+    )
+
+    result = _validate(project, policy, research, request_id)
+
+    assert result["status"] == "rejected"
+    assert "external_evidence[0]:fact_describes_retrieval_gap" in _list(
+        result["errors"]
+    )
+    assert not (research / "history" / "2026-08-26" / request_id).exists()
 
 
 def test_fixed_partial_sample_publishes_raw_fallback_for_abstaining_seat(tmp_path: Path) -> None:
@@ -353,6 +516,66 @@ def test_fixed_timeout_sample_keeps_receipt_without_validated_history(tmp_path: 
     assert result["status"] == "rejected"
     assert not (research / "history" / "2026-08-26" / request_id).exists()
     assert (research / "inbox" / request_id / "validator_receipt.json").is_file()
+
+
+def test_legacy_runner_receipt_schema_is_rejected(tmp_path: Path) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+    request_id = _publish_and_inbox(
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+        response=_response(),
+    )
+    receipt_path = research / "inbox" / request_id / "runner_receipt.json"
+    receipt = _dict(json.loads(receipt_path.read_text(encoding="utf-8")))
+    receipt["schema_version"] = "ai_trading_decision_runner_receipt_v1"
+    _write_json(receipt_path, receipt)
+
+    result = _validate(project, policy, research, request_id)
+
+    assert result["status"] == "rejected"
+    assert "runner_schema_version_mismatch" in _list(result["errors"])
+    assert not (research / "history" / "2026-08-26" / request_id).exists()
+
+
+@pytest.mark.parametrize(
+    ("started_at", "finished_at", "expected_error"),
+    [
+        (
+            "2026-08-26T23:59:00+00:00",
+            "2026-08-27T00:01:00+00:00",
+            "runner_started_outside_premarket_window",
+        ),
+        (
+            "2026-08-27T01:00:00+00:00",
+            "2026-08-27T01:11:00+00:00",
+            "runner_finished_after_premarket_deadline",
+        ),
+    ],
+)
+def test_runner_outside_premarket_window_is_rejected(
+    tmp_path: Path,
+    started_at: str,
+    finished_at: str,
+    expected_error: str,
+) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+    request_id = _publish_and_inbox(
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+        response=_response(),
+    )
+    receipt_path = research / "inbox" / request_id / "runner_receipt.json"
+    receipt = _dict(json.loads(receipt_path.read_text(encoding="utf-8")))
+    receipt["started_at"] = started_at
+    receipt["finished_at"] = finished_at
+    _write_json(receipt_path, receipt)
+
+    result = _validate(project, policy, research, request_id)
+
+    assert result["status"] == "rejected"
+    assert expected_error in _list(result["errors"])
 
 
 def test_fixed_schema_invalid_sample_is_rejected(tmp_path: Path) -> None:
@@ -422,7 +645,8 @@ def test_exchange_does_not_import_or_reference_legacy_cloud_review() -> None:
     assert "cloud_review" not in service_text
     assert "cloud_review" not in runner_text
     assert '"minimal_request_bundle_v1"' in runner_text
-    assert '"--ignore-user-config"' in runner_text
+    assert '"--ignore-user-config"' not in runner_text
+    assert "Resolve-CodexProviderConfig" in runner_text
     assert '"--ignore-rules"' in runner_text
     assert '"--skip-git-repo-check"' in runner_text
     assert '"ai_research_root_not_isolated:' in runner_text
@@ -494,6 +718,30 @@ def test_project_formal_account_root_cannot_be_used_as_research_root(tmp_path: P
         )
 
 
+def test_research_root_outside_project_contract_is_rejected(tmp_path: Path) -> None:
+    project, policy, _ = _project_fixture(tmp_path)
+
+    with pytest.raises(ValueError, match="ai_research_root_outside_project"):
+        publish_ai_trading_decision_outbox(
+            compact_request=_compact_request(),
+            project_root=project,
+            policy_path=policy,
+            research_root=tmp_path / "outside",
+        )
+
+
+def test_legacy_runtime_test_root_is_rejected(tmp_path: Path) -> None:
+    project, policy, _ = _project_fixture(tmp_path)
+
+    with pytest.raises(ValueError, match="ai_research_root_not_isolated"):
+        publish_ai_trading_decision_outbox(
+            compact_request=_compact_request(),
+            project_root=project,
+            policy_path=policy,
+            research_root=project / "runtime_data" / "test" / "legacy-ai",
+        )
+
+
 def test_runner_workspace_with_undeclared_file_is_rejected(tmp_path: Path) -> None:
     project, policy, research = _project_fixture(tmp_path)
     request_id = _publish_and_inbox(
@@ -509,3 +757,31 @@ def test_runner_workspace_with_undeclared_file_is_rejected(tmp_path: Path) -> No
 
     assert result["status"] == "rejected"
     assert "runner_workspace_file_set_mismatch" in _list(result["errors"])
+
+
+def test_frozen_trading_system_content_identity_is_validated(tmp_path: Path) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+    request_id = _publish_and_inbox(
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+        response=_response(),
+    )
+    system_path = (
+        research
+        / "inbox"
+        / request_id
+        / "runner_workspace"
+        / ".agents"
+        / "system"
+        / "trading_system.md"
+    )
+    system_path.write_text("tampered after bundle freeze\n", encoding="utf-8")
+
+    result = _validate(project, policy, research, request_id)
+
+    assert result["status"] == "rejected"
+    assert (
+        "runner_workspace_file_sha256_mismatch:.agents/system/trading_system.md"
+        in _list(result["errors"])
+    )

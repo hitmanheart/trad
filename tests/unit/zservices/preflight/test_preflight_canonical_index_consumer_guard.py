@@ -296,10 +296,14 @@ def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted
             "tools/run_ai_trading_decision_shadow.py",
             "zservices.preflight.ai_trading_decision_exchange_service",
         ),
-        (
-            "tools/run_ai_trading_decision_shadow.py",
-            "zservices.preflight.ai_trading_decision_shadow_service",
-        ),
+            (
+                "tools/run_ai_trading_decision_shadow.py",
+                "zservices.preflight.ai_trading_decision_shadow_service",
+            ),
+            (
+                "tools/show_ai_trading_decision_forward_evaluation.py",
+                "zservices.preflight.ai_trading_decision_forward_evaluation_service",
+            ),
     }
     allowed_direct_import_reasons = {
         "tools/diagnostics/analyze_continuation_shadow_held_windows.py": (
@@ -326,9 +330,12 @@ def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted
         "tools/run_ai_trading_decision_exchange.py": (
             "AI research exchange 的唯一 CLI 编排入口，直接调用 request 与 exchange canonical 服务。"
         ),
-        "tools/run_ai_trading_decision_shadow.py": (
-            "AI research shadow 的唯一 CLI 编排入口，直接调用 shadow 与 exchange canonical 服务。"
-        ),
+            "tools/run_ai_trading_decision_shadow.py": (
+                "AI research shadow 的唯一 CLI 编排入口，直接调用 shadow 与 exchange canonical 服务。"
+            ),
+            "tools/show_ai_trading_decision_forward_evaluation.py": (
+                "AI F/R/A 前瞻评价的唯一只读 CLI，不写账户、计划、registry 或正式状态。"
+            ),
     }
     missing_reason_paths = sorted(
         relative_path

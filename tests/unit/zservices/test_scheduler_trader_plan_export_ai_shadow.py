@@ -136,7 +136,7 @@ def test_ai_shadow_explicit_research_inputs_are_forwarded(
         extra={
             "ai_trading_decision_selector_snapshot_path": "test/selector.json",
             "ai_trading_decision_seed_account_root": "test/seed",
-            "ai_trading_decision_research_root": "runtime_data/test/ai-shadow",
+            "ai_trading_decision_research_root": "ai_trading/test/ai-shadow",
             "ai_trading_decision_market_breadth_path": "test/breadth.json",
             "ai_trading_decision_trader_rl_serving_registry_path": "test/registry.json",
         }
@@ -146,7 +146,7 @@ def test_ai_shadow_explicit_research_inputs_are_forwarded(
 
     assert captured["selector_snapshot_path"] == "test/selector.json"
     assert captured["seed_account_root"] == "test/seed"
-    assert captured["research_root"] == "runtime_data/test/ai-shadow"
+    assert captured["research_root"] == "ai_trading/test/ai-shadow"
     assert captured["market_breadth_path"] == "test/breadth.json"
     assert captured["trader_rl_serving_registry_path"] == "test/registry.json"
 
