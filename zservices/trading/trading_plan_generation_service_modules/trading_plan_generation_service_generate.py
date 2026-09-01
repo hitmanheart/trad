@@ -793,8 +793,14 @@ def generate_trading_plan_for_date(
     # 不能误当成第 5 个 trader 走 per-trader RL serving。
     targets = _resolve_plan_generation_targets(trader_types)
 
-    # Evidence computed once per date (local SSOT only); reused across artifacts.
-    market_env_evidence = _dict_or_empty(_try_get_market_env_evidence(as_of_date=str(as_of_date)))
+    # Normal generation reads the current local evidence pointer.  Isolated
+    # replay can inject an immutable PIT payload through the config and must
+    # never consult the current pointer for that run.
+    configured_market_env_override = getattr(cfg, "market_env_evidence_override", None)
+    if isinstance(configured_market_env_override, Mapping):
+        market_env_evidence = _dict_or_empty(configured_market_env_override)
+    else:
+        market_env_evidence = _dict_or_empty(_try_get_market_env_evidence(as_of_date=str(as_of_date)))
     market_env_cap_factor = _safe_float(_suggest_cap_factor_from_market_env_evidence(market_env_evidence), 1.0)
     if market_env_evidence:
         from zservices.trading.market_env_behavior_gate import evaluate_market_env_behavior_gate

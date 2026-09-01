@@ -221,3 +221,59 @@ def test_download_period_snapshot_preserves_existing_file_when_refresh_returns_e
     assert len(df) == 1
     assert df.loc[0, "symbol"] == "000001.SZ"
     assert core.tushare_handler.calls == 1
+
+
+def test_repair_period_snapshot_preserves_existing_when_coverage_is_too_low(tmp_path: Path) -> None:
+    from share.types import DataType
+    from zservices.data.core.metadata_manager import MetadataManager
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = cast(Any, UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore))
+    core.data_root = tmp_path
+    core.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+    core.tushare_handler = _StubPeriodHandler(
+        pd.DataFrame([{"ts_code": "000001.SZ", "end_date": "20260331", "ann_date": "20260401"}])
+    )
+    rel = core._get_period_rel_path(data_type=DataType.FINA_INDICATOR, period="20260331")
+    p = tmp_path / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame([{"symbol": "000001.SZ", "end_date": "20260331"}]).to_csv(p, index=False)
+
+    result = core.repair_period_snapshot(
+        DataType.FINA_INDICATOR,
+        period="20260331",
+        symbols=["000001.SZ", "000002.SZ", "000003.SZ", "000004.SZ", "000005.SZ", "000006.SZ"],
+    )
+
+    assert (result.metadata or {}).get("repair") == "preserved_existing"
+    assert len(pd.read_csv(p)) == 1
+
+
+def test_repair_period_snapshot_atomically_replaces_with_adequate_coverage(tmp_path: Path) -> None:
+    from share.types import DataType
+    from zservices.data.core.metadata_manager import MetadataManager
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = cast(Any, UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore))
+    core.data_root = tmp_path
+    core.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+    core.tushare_handler = _StubPeriodHandler(
+        pd.DataFrame(
+            [
+                {"ts_code": "000001.SZ", "end_date": "20260331", "ann_date": "20260401", "roe": 1.0},
+                {"ts_code": "000002.SZ", "end_date": "20260331", "ann_date": "20260401", "roe": 2.0},
+            ]
+        )
+    )
+
+    result = core.repair_period_snapshot(
+        DataType.FINA_INDICATOR,
+        period="20260331",
+        symbols=["000001.SZ", "000002.SZ"],
+    )
+
+    assert (result.metadata or {}).get("repair") == "replaced"
+    rel = core._get_period_rel_path(data_type=DataType.FINA_INDICATOR, period="20260331")
+    written = pd.read_csv(tmp_path / rel)
+    assert set(written["symbol"]) == {"000001.SZ", "000002.SZ"}
+    assert not list((tmp_path / rel).parent.glob("*.csv.tmp"))

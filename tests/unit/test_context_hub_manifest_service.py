@@ -13,6 +13,7 @@ from typing import Any, get_args, get_type_hints
 
 from zservices.preflight import context_hub_manifest_service
 from zservices.preflight.context_hub_manifest_service import generate_context_hub_manifest
+from zservices.preflight.formal_team_snapshot_guard import is_formal_team_snapshot_payload
 from zservices.preflight.held_action_score_report_service import (
     OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
 )
@@ -50,6 +51,233 @@ def test_rl_training_homogeneity_history_matches_batch_writer() -> None:
 
     assert spec["snapshot_path"] == Path("tmp") / "rl_training_homogeneity_last.json"
     assert spec["history_dir"] == Path("tmp") / "rl_training_homogeneity"
+
+
+def test_context_hub_rejects_research_team_snapshot_as_formal_asset(tmp_path: Path) -> None:
+    input_root = tmp_path / "runtime_data"
+    output_root = input_root / "context_hub"
+    _write_json(
+        input_root / "team_account_exposure_last.json",
+        {
+            "inputs": {
+                "account_source": "ssot(/app/ai_trading/runtime/replay/runs/demo/accounts/A)",
+                "account_snapshot_path": "ai_trading/runtime/replay/runs/demo/accounts/A/snapshot.json",
+            }
+        },
+    )
+    _write_json(
+        input_root / "team_seat_budget_last.json",
+        {
+            "inputs": {
+                "account_source": "research(compare_sandbox)",
+                "account_snapshot_path": "ai_trading/runtime/replay/runs/demo/accounts/A/snapshot.json",
+            }
+        },
+    )
+
+    manifest = generate_context_hub_manifest(
+        input_root=input_root,
+        output_root=output_root,
+        write=False,
+        resolve_current_fair25d=False,
+    )
+
+    assets = {str(row["key"]): row for row in manifest["assets"]}
+    assert assets["team_account_exposure"]["exists"] is False
+    assert assets["team_seat_budget"]["exists"] is False
+
+
+def test_context_hub_accepts_formal_team_snapshot(tmp_path: Path) -> None:
+    input_root = tmp_path / "runtime_data"
+    output_root = input_root / "context_hub"
+    formal_payload = {
+        "inputs": {
+            "account_source": "ssot(runtime_data/accounting)",
+            "account_snapshot_path": "runtime_data/accounting/account_snapshot_last.json",
+        }
+    }
+    _write_json(input_root / "team_account_exposure_last.json", formal_payload)
+    _write_json(input_root / "team_seat_budget_last.json", formal_payload)
+
+    manifest = generate_context_hub_manifest(
+        input_root=input_root,
+        output_root=output_root,
+        write=False,
+        resolve_current_fair25d=False,
+    )
+
+    assets = {str(row["key"]): row for row in manifest["assets"]}
+    assert assets["team_account_exposure"]["exists"] is True
+    assert assets["team_seat_budget"]["exists"] is True
+
+
+def test_formal_team_snapshot_guard_requires_exact_accounting_path_boundary() -> None:
+    valid_payloads = [
+        {
+            "inputs": {
+                "account_source": "ssot(runtime_data/accounting)",
+                "account_snapshot_path": "runtime_data/accounting/account_snapshot_last.json",
+            }
+        },
+        {
+            "inputs": {
+                "account_source": "ssot(/app/runtime_data/accounting)",
+                "account_snapshot_path": "/app/runtime_data/accounting/account_snapshot_last.json",
+            }
+        },
+        {
+            "inputs": {
+                "account_source": "ssot(runtime_data/accounting)",
+                "account_snapshot_path": (
+                    "runtime_data/accounting/account_snapshot_history/"
+                    "2026-08-31_account_snapshot.json"
+                ),
+            }
+        },
+        {
+            "inputs": {
+                "account_source": "ssot(runtime_data/accounting)",
+                "seat_ledger_path": "runtime_data/accounting/seat_ledger_last.json",
+            }
+        },
+    ]
+    invalid_payloads = [
+        {
+            "inputs": {
+                "account_source": "ssot(/fake/runtime_data/accounting)",
+                "account_snapshot_path": "/fake/runtime_data/accounting/account_snapshot_last.json",
+            }
+        },
+        {
+            "inputs": {
+                "account_source": "ssot(runtime_data/accounting_replay)",
+                "account_snapshot_path": "runtime_data/accounting_replay/account_snapshot_last.json",
+            }
+        },
+        {
+            "inputs": {
+                "account_source": "ssot(ai_trading/runtime/replay/runs/demo/runtime_data/accounting)",
+                "account_snapshot_path": (
+                    "ai_trading/runtime/replay/runs/demo/runtime_data/accounting/"
+                    "account_snapshot_last.json"
+                ),
+            }
+        },
+        {
+            "inputs": {
+                "account_source": "ssot(runtime_data/accounting)",
+                "account_snapshot_path": "runtime_data/accounting/../replay/account_snapshot.json",
+            }
+        },
+        {
+            "inputs": {
+                "account_source": "ssot(runtime_data/accounting)",
+                "account_snapshot_path": "archive/runtime_data/accounting/account_snapshot_last.json",
+            }
+        },
+    ]
+
+    assert all(
+        is_formal_team_snapshot_payload(key="team_account_exposure", payload=payload)
+        for payload in valid_payloads
+    )
+    assert all(
+        not is_formal_team_snapshot_payload(key="team_account_exposure", payload=payload)
+        for payload in invalid_payloads
+    )
+
+
+def test_formal_team_snapshot_guard_rejects_mismatched_artifact_paths() -> None:
+    payload = {
+        "inputs": {
+            "account_source": "ssot(runtime_data/accounting)",
+            "account_snapshot_path": "runtime_data/accounting/account_snapshot_last.json",
+        },
+        "artifacts": {
+            "last_path": "ai_trading/runtime/replay/runs/demo/reports/team_account_exposure/team_account_exposure_last.json",
+            "history_path": "runtime_data/team_account_exposure_history/2026-08-31_team_account_exposure.json",
+        },
+    }
+    assert not is_formal_team_snapshot_payload(key="team_account_exposure", payload=payload)
+
+    valid = dict(payload)
+    valid["artifacts"] = {
+        "last_path": "runtime_data/team_account_exposure_last.json",
+        "history_path": "runtime_data/team_account_exposure_history/2026-08-31_team_account_exposure.json",
+    }
+    assert is_formal_team_snapshot_payload(key="team_account_exposure", payload=valid)
+
+    for field, value in (
+        ("last_path", "archive/runtime_data/team_account_exposure_last.json"),
+        (
+            "history_path",
+            "archive/runtime_data/team_account_exposure_history/2026-08-31_team_account_exposure.json",
+        ),
+    ):
+        invalid_artifact = dict(valid)
+        invalid_artifact["artifacts"] = dict(valid["artifacts"])
+        invalid_artifact["artifacts"][field] = value
+        assert not is_formal_team_snapshot_payload(
+            key="team_account_exposure", payload=invalid_artifact
+        )
+
+
+def test_formal_team_snapshot_guard_rejects_non_snapshot_account_filename() -> None:
+    payload = {
+        "inputs": {
+            "account_source": "ssot(runtime_data/accounting)",
+            "account_snapshot_path": "runtime_data/accounting/evil.json",
+        }
+    }
+    assert not is_formal_team_snapshot_payload(key="team_account_exposure", payload=payload)
+
+
+def test_formal_team_snapshot_guard_rejects_replay_loaded_path_even_with_formal_payload() -> None:
+    payload = {
+        "inputs": {
+            "account_source": "ssot(runtime_data/accounting)",
+            "account_snapshot_path": "runtime_data/accounting/account_snapshot_last.json",
+        }
+    }
+    assert is_formal_team_snapshot_payload(
+        key="team_account_exposure",
+        payload=payload,
+        loaded_path="runtime_data/team_account_exposure_last.json",
+    )
+    assert not is_formal_team_snapshot_payload(
+        key="team_account_exposure",
+        payload=payload,
+        loaded_path="ai_trading/runtime/replay/runs/demo/reports/team_account_exposure/team_account_exposure_last.json",
+    )
+    assert not is_formal_team_snapshot_payload(
+        key="team_account_exposure",
+        payload=payload,
+        loaded_path="archive/runtime_data/team_account_exposure_last.json",
+    )
+
+
+def test_context_hub_rejects_formal_source_with_replay_snapshot_path(tmp_path: Path) -> None:
+    input_root = tmp_path / "runtime_data"
+    output_root = input_root / "context_hub"
+    payload = {
+        "inputs": {
+            "account_source": "ssot(runtime_data/accounting)",
+            "account_snapshot_path": "ai_trading/runtime/replay/runs/demo/accounts/A/snapshot.json",
+        }
+    }
+    _write_json(input_root / "team_account_exposure_last.json", payload)
+    _write_json(input_root / "team_seat_budget_last.json", payload)
+
+    manifest = generate_context_hub_manifest(
+        input_root=input_root,
+        output_root=output_root,
+        write=False,
+        resolve_current_fair25d=False,
+    )
+
+    assets = {str(row["key"]): row for row in manifest["assets"]}
+    assert assets["team_account_exposure"]["exists"] is False
+    assert assets["team_seat_budget"]["exists"] is False
 
 
 def test_generate_context_hub_manifest_writes_master_and_topic_indexes(tmp_path: Path) -> None:
@@ -246,6 +474,27 @@ def test_generate_context_hub_manifest_marks_missing_required_assets(tmp_path: P
     assert any(item["key"] == "stock_selection_quality" for item in manifest["assets"])
     assert (output_root / "manifest" / "context_hub_last.json").exists()
     assert (output_root / "evaluation" / "evaluation_index_last.json").exists()
+
+
+def test_context_hub_top_level_as_of_date_uses_newest_asset(tmp_path: Path) -> None:
+    input_root = tmp_path / "runtime_data"
+    output_root = input_root / "context_hub"
+    # The first asset is older than a later review asset; registry ordering
+    # must not determine the aggregate manifest date.
+    _write_json(input_root / "trading_plan_offline_eval_last.json", {"as_of_date": "2026-08-26"})
+    _write_json(input_root / "review" / "review_case_pack_last.json", {"as_of_date": "2026-08-31"})
+    _write_json(input_root / "review" / "review_memory_last.json", {"as_of_date": "2026-08-31"})
+    _write_json(input_root / "review" / "strategy_quality_last.json", {"as_of_date": "2026-08-31"})
+    _write_json(input_root / "promotion_evidence_last.json", {"as_of_date": "2026-08-31"})
+
+    manifest = generate_context_hub_manifest(
+        input_root=input_root,
+        output_root=output_root,
+        write=False,
+        resolve_current_fair25d=False,
+    )
+
+    assert manifest["as_of_date"] == "2026-08-31"
 
 
 def test_context_hub_keeps_unavailable_current_fair25d_as_optional_context(tmp_path: Path) -> None:

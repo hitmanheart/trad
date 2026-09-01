@@ -8,7 +8,7 @@
 
 - 当前正式语义：宿主机 `./trad_data/` 是唯一数据源（SSOT），长跑可读取 Docker volume 的冻结快照来提速，并避免跑到一半数据更新导致结果漂移。
 - 业务收益：长跑输入越稳定，越容易判断策略到底赚不赚钱，减少白跑和误判。
-- 固定验收：每次长跑都有快照回执（snapshot receipt）+ 新鲜度检查通过；同规模长跑耗时下降，且指标口径不变。
+- 固定验收：使用快照的研究批次必须有快照回执（snapshot receipt）和任务输入就绪检查通过；同一批次重复运行复用同一代快照，指标口径保持不变。
 
 ## 1) 概念与规则（先看这个，避免脑裂）
 
@@ -29,14 +29,13 @@
   - `.:/app`（代码仍来自宿主机，便于调试与复用工具）
   - `trad_data_unified_snapshot:/app/trad_data/unified:ro`（只读快照卷，只覆盖数据目录 unified；避免隐藏 Python 包代码）
 
-## 3) 开跑前：生成快照（每次长跑都要做）
+## 3) 研究批次开始时：按需生成快照
 
-- 截至 `2026-03-24` 的新口径
-  - 数据层会优先自动补刷快照：
-    - `scheduler` 启动时会做一次宿主机 SSOT vs 快照卷的启动对账；
-    - 每次 `stock_price` 日更成功后，也会自动尝试把快照卷补到当天。
-  - 人话：数据系统会尽量自己把快照补齐；行情、交易日历和 `ths_index / ths_member` 维表均需与宿主机一致，不再完全依赖人记得手工刷新。
-  - 但长跑入口仍要保留 freshness check（人话：最后一道开跑前验收），避免`补刷失败却静默硬跑`。
+- 日常下载、选股、交易计划、UI 和短时诊断直接读取宿主机 `trad_data/unified`，不需要等待或刷新快照。
+- 只有准备新的长回测、RL replay 或严格 PIT 研究批次时，才在数据健康检查和必要派生数据完成后生成一次快照。
+- 同一研究批次中的重复运行必须复用同一 `generation_id`；数据后来新增交易日，不应悄悄改变正在复核的批次。
+- scheduler 的后台对账/补刷只能视为运维便利，不能替代研究入口的就绪检查，也不能要求日常主链等待它。
+- 当前调度器启动、行情日更后和交易日历更新只调用状态检查（`refresh_if_needed=false`），发现快照过旧只记录 `stale_no_refresh`，不会自动复制整卷；只有显式研究入口才允许刷新。
 
 - 当前正式语义：把宿主机 `./trad_data/unified/` 全量复制到快照卷，只复制数据目录 unified，不复制代码。
 - 固定验收：复制后做 spot-check，并写快照回执。
@@ -46,7 +45,7 @@
   - 复制期间不要跑下载/周更写数据的任务（避免边写边拷贝）。
   - 复制完成后写回执到 `runtime_data/tmp/run_receipts/`（facts-only）。
 
-- 推荐命令（冻结；每次长跑前执行一次）
+- 推荐命令（冻结；新研究批次开始时执行一次）
   - 生成快照（会清空并重建快照卷；不影响宿主机 SSOT）：
     - `docker compose run --rm -T snapshotter sh -lc "python tools/trad_data_unified_snapshot_refresh.py --force"`
 
@@ -57,17 +56,17 @@
   - 多个容器或进程可同时刷新该只读状态；写入使用同目录唯一临时文件后原子替换，禁止复用固定 `.tmp` 名称。该文件仍是 last-writer 状态，不作为锁或正式数据版本指针。
 
 - 至少回答 4 件事
-  - 宿主机 SSOT 最新到哪天
-  - 快照卷最新到哪天
-  - 当前是否触发了自动补刷
-  - 自动补刷最后是成功、等待中，还是失败
+  - 本次研究所需的 SSOT 数据是否已完成健康检查
+  - 快照卷覆盖到哪一天、对应哪个 `generation_id`
+  - 本次任务实际需要的行情、复权、行为特征、板块和其他事实是否齐全
+  - 若不齐全，是应补数据后重新生成，还是应终止本批次
 
 ## 4) 开跑前：新鲜度检查（必做）
 
 - 检查项（冻结）
-  - 快照回执必须存在
+  - 快照回执和 generation marker 必须存在
   - 回执里的 `latest_trade_date >= end_date`
-  - 对声明为同源或可比较的 selector replay，还必须绑定本次完整刷新生成的 snapshot generation，并校验窗口覆盖和核心数据族/schema readiness；全局日期 ready 不能替代 generation 身份。
+  - 对声明为同源或可比较的 selector replay，必须绑定本次研究批次的 snapshot generation，并校验实际任务输入的窗口覆盖和核心数据族/schema readiness；全局日期 ready 不能替代 generation 身份。
 - selector replay receipt 边界
   - T1 receipt 使用 generation marker 表示同一份完整冻结视图，并补充交易日历、日行情、复权、行为特征等核心 readiness 检查；它不是 selector 全部实读文件的 exhaustive manifest。
   - `scheduler_iofast`/兼容 `heavy` 只读挂载冻结卷，reader lease 覆盖配置冻结、replay、运行后复核和 staging 发布，因此完整刷新或 generation 变化会在发布前被拒绝。
@@ -94,7 +93,7 @@
 
 ## 7) 常见误区（一定要避免）
 
-- 误区：快照卷自动更新
-  - 纠正：不会；每次长跑前必须重新生成快照（或明确复用某次快照并记录 receipt_id）。
+- 误区：数据一更新就必须刷新快照
+  - 纠正：不需要。快照是研究批次的冻结输入；只有新批次需要新的数据截止日或新的派生输入时，才重新生成，并记录新的 `receipt_id`。
 - 误区：快照卷可以当 SSOT
   - 纠正：不行；SSOT 仍是宿主机 `./trad_data/`，快照只是输入副本。

@@ -69,6 +69,14 @@ class _DownloadCoreLike(Protocol):
         force: bool,
     ) -> _DownloadPeriodSnapshotResultLike: ...
 
+    def repair_period_snapshot(
+        self,
+        *,
+        data_type: DataType,
+        period: str,
+        min_coverage_ratio: float = 0.20,
+    ) -> _DownloadPeriodSnapshotResultLike: ...
+
 
 class _DownloadServiceLike(Protocol):
     core: _DownloadCoreLike
@@ -235,7 +243,11 @@ def _find_retryable_margin_failure(result: object) -> JsonDict | None:
         if str(row.get("data_type") or "").strip().lower() != DataType.MARGIN.value:
             continue
         err = str(row.get("error") or "").strip().lower()
-        if "empty provider result" in err or "returned empty" in err:
+        if (
+            "empty provider result" in err
+            or "returned empty" in err
+            or "incomplete exchange coverage" in err
+        ):
             return dict(row)
     return None
 
@@ -297,6 +309,7 @@ class DataUpdateSchedulerHandlersMixin:
         sync_result = ensure_snapshot_ready(
             required_end_date=str(today),
             refresh_reason="post_stock_price_update",
+            refresh_if_needed=False,
         )
         sync_meta = _as_dict(sync_result)
         if not sync_meta:
@@ -408,16 +421,12 @@ class DataUpdateSchedulerHandlersMixin:
         sync_result = ensure_snapshot_ready(
             required_end_date=None,
             refresh_reason="post_trading_calendar_update",
+            refresh_if_needed=False,
         )
         sync_meta = _as_dict(sync_result)
         if not sync_meta:
             sync_meta = {"status": "invalid_snapshot_sync_result"}
         task.metadata["trad_data_snapshot_sync"] = sync_meta
-        status = str(sync_meta.get("status") or "").strip()
-        if status not in {"ready", "ready_after_refresh", "ready_after_wait"}:
-            raise RuntimeError(
-                f"trad_data snapshot not ready after trading calendar update: {status or 'unknown'}"
-            )
         return sync_meta
 
     def _schedule_margin_retry_request(
@@ -705,6 +714,38 @@ class DataUpdateSchedulerHandlersMixin:
         if result.get("status") != "success":
             raise RuntimeError(
                 f"initial_download failed: {result.get('error') or 'unknown'}"
+            )
+
+    def _handle_quarterly_repair_mode(
+        self,
+        *,
+        task: DataUpdateTask,
+        svc: _SchedulerDataDownloadServiceLike,
+        mode: str,
+    ) -> None:
+        """修复单个过期季报，结果不足时由 core 保留旧 SSOT。"""
+        _ensure_scheduler_write_download_env()
+        period = str(task.metadata.get("period") or "").replace("-", "").strip()
+        if len(period) != 8 or not period.isdigit():
+            raise ValueError("quarterly_repair requires period YYYYMMDD")
+        result = svc.facade.service.core.repair_period_snapshot(
+            data_type=DataType.FINA_INDICATOR,
+            period=period,
+            min_coverage_ratio=0.20,
+        )
+        _metadata_section(task, "quarterly_repair").update(
+            {
+                "mode": mode,
+                "data_type": DataType.FINA_INDICATOR.value,
+                "period": period,
+                "status": getattr(getattr(result, "status", None), "value", None),
+                "error": getattr(result, "error_message", None),
+                "result": getattr(result, "metadata", None),
+            }
+        )
+        if str(getattr(getattr(result, "status", None), "value", "")) != "completed":
+            raise RuntimeError(
+                f"quarterly_repair failed: {getattr(result, 'error_message', None) or 'unknown'}"
             )
 
     def _handle_weekly_redownload_mode(
@@ -1103,6 +1144,14 @@ class DataUpdateSchedulerHandlersMixin:
                 )
                 return
 
+            if mode == "quarterly_repair":
+                self._handle_quarterly_repair_mode(
+                    task=task,
+                    svc=svc,
+                    mode=mode,
+                )
+                return
+
             if mode == "weekly_redownload":
                 self._handle_weekly_redownload_mode(
                     task=task,
@@ -1126,12 +1175,21 @@ class DataUpdateSchedulerHandlersMixin:
                 else set()
             )
             margin_retry_attempt = _int_or_default(task.metadata.get("margin_retry_attempt"), 0)
+            force_download = bool(task.metadata.get("force_download", False))
             today_raw = task.metadata.get("date")
             today = (
                 str(today_raw).strip()
                 if isinstance(today_raw, str) and str(today_raw).strip()
                 else datetime.now().strftime("%Y-%m-%d")
             )
+            # Requests may come from metadata/AI health checks in compact
+            # YYYYMMDD form.  Normalize before calendar checks and provider
+            # calls so a valid trading day is never mistaken for a weekend.
+            compact_today = today.replace("-", "")
+            if len(compact_today) == 8 and compact_today.isdigit():
+                today = (
+                    f"{compact_today[:4]}-{compact_today[4:6]}-{compact_today[6:8]}"
+                )
 
             # Non-trading day: skip (do not count as failure). This avoids noisy
             # "snapshot file not found" failures for weekends/holidays.
@@ -1178,7 +1236,7 @@ class DataUpdateSchedulerHandlersMixin:
             r = svc.download_single_day(
                 date=today,
                 data_types=selected_daily_types,
-                force=False,
+                force=force_download,
                 post_process_symbol=True,
             )
             failed_rows = _extract_failed_rows(r)
@@ -1226,6 +1284,7 @@ class DataUpdateSchedulerHandlersMixin:
                     "auto_weekly_redownload": auto_weekly,
                     "selected_data_types": sorted(selected_daily_type_values),
                     "targeted_daily_retry": bool(targeted_daily_retry),
+                    "force_download": bool(force_download),
                     "margin_delayed_retry": margin_retry,
                     "non_blocking_failed_types": [
                         str(row.get("data_type") or "")

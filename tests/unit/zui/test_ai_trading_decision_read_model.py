@@ -64,6 +64,7 @@ def _compact_request() -> dict[str, object]:
     for trader in TRADERS:
         held, candidate = _symbols(trader)
         traders[trader] = {
+            "discovery_candidates": [],
             "policy_raw_target_rows": [
                 {
                     "symbol": held,
@@ -85,7 +86,7 @@ def _compact_request() -> dict[str, object]:
             "eligible_symbols": [held, candidate],
         }
     return {
-        "schema_version": "ai_trading_decision_compact_request_v2",
+        "schema_version": "ai_trading_decision_compact_request_v3",
         "status": "ready",
         "track_id": "A",
         "research_only": True,
@@ -202,6 +203,71 @@ def test_ready_report_normalizes_formal_account_target_to_seat_local() -> None:
     assert candidate["raw_current_position_seat_local"] == 0.0
     assert candidate["research_position_intent"] == "open"
     assert candidate["ai_adopted"] is True
+    assert candidate["candidate_source"] == "selector_or_holding"
+
+
+def test_discovery_candidate_source_is_exposed_without_becoming_advice() -> None:
+    request = _compact_request()
+    traders = _dict(_dict(request["model_input"])["traders"])
+    stable = _dict(traders["stable"])
+    discovery_symbol = "300001.SZ"
+    stable["discovery_candidates"] = [
+        {
+            "symbol": discovery_symbol,
+            "rank": 21,
+            "score": 0.7,
+            "factors": {},
+        }
+    ]
+    eligible = stable["eligible_symbols"]
+    assert isinstance(eligible, list)
+    stable["eligible_symbols"] = [*eligible, discovery_symbol]
+    traders["stable"] = stable
+    request["model_input"] = {"traders": traders}
+
+    response = _validated_response()
+    decisions = _dict(response["decisions_by_trader"])
+    stable_decision = _dict(decisions["stable"])
+    response_targets = _rows(stable_decision["targets"])
+    response_targets.append(
+        {
+            "symbol": discovery_symbol,
+            "target_position_seat_local": 0.1,
+            "reason_codes": ["ai_discovery"],
+            "evidence_refs": [
+                "/model_input/traders/stable/discovery_candidates/0"
+            ],
+        }
+    )
+    stable_decision["targets"] = response_targets
+    decisions["stable"] = stable_decision
+    response["decisions_by_trader"] = decisions
+
+    compiled = _compiler_target()
+    seats = _dict(compiled["seats"])
+    stable_seat = _dict(seats["stable"])
+    compiled_targets = _rows(stable_seat["targets"])
+    compiled_targets.append(
+        {
+            "symbol": discovery_symbol,
+            "target_position_seat_local": 0.1,
+            "source": "ai_trading_decision",
+            "candidate_source": "ai_discovery",
+        }
+    )
+    stable_seat["targets"] = compiled_targets
+    seats["stable"] = stable_seat
+    compiled["seats"] = seats
+
+    result = _build(request=request, response=response, compiled=compiled)
+
+    row = next(
+        row
+        for row in _rows(result["rows"])
+        if row["trader"] == "stable" and row["symbol"] == discovery_symbol
+    )
+    assert row["candidate_source"] == "ai_discovery"
+    assert result["performance_evidence"] is False
 
 
 def test_nonheld_omitted_ai_target_is_explicit_technical_zero() -> None:

@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/data/test_trad_data_snapshot_runtime.py
 文件名：test_trad_data_snapshot_runtime.py
-文件职责：验证数据层快照运行时会在快照过旧时自动刷新，并把状态写成统一事实。
+文件职责：验证数据层快照运行时的状态检查、显式刷新和统一事实回执。
 """
 
 from __future__ import annotations
@@ -122,6 +122,36 @@ def test_ensure_snapshot_ready_refreshes_stale_snapshot(
         == "20260323"
     )
     assert out["calendar_in_sync"] is True
+
+
+def test_ensure_snapshot_ready_can_report_stale_without_refresh(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    host = tmp_path / "host"
+    snapshot = tmp_path / "snapshot"
+    status_path = tmp_path / "runtime_data" / "tmp" / "trad_data_snapshot_status_last.json"
+    _write_daily_file(host / "raw" / "stock" / "stock_daily" / "daily", "20260323_stock_daily.csv")
+    _write_daily_file(host / "raw" / "index" / "daily", "20260323_index_daily.csv")
+    _write_daily_file(snapshot / "raw" / "stock" / "stock_daily" / "daily", "20260313_stock_daily.csv")
+    _write_daily_file(snapshot / "raw" / "index" / "daily", "20260313_index_daily.csv")
+    _write_trading_calendar(host / "trading_calendar.csv", ["2026-03-23"])
+    _write_trading_calendar(snapshot / "trading_calendar.csv", ["2026-03-13"])
+
+    monkeypatch.setattr("zservices.data.trad_data_snapshot_runtime.SNAPSHOT_STATUS_LAST_PATH", status_path)
+
+    out = ensure_snapshot_ready(
+        required_end_date="2026-03-23",
+        refresh_reason="unit_test_no_refresh",
+        host_root=host,
+        snapshot_root=snapshot,
+        refresh_if_needed=False,
+    )
+
+    assert out["status"] == "stale_no_refresh"
+    assert out["refresh_skipped"] is True
+    assert (snapshot / "raw" / "stock" / "stock_daily" / "daily" / "20260313_stock_daily.csv").is_file()
+    assert not (snapshot / "raw" / "stock" / "stock_daily" / "daily" / "20260323_stock_daily.csv").exists()
 
 
 def test_ensure_snapshot_ready_reports_host_not_ready(

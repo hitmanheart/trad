@@ -124,6 +124,8 @@ def test_generate_rl_attribution_builds_minimal_summary_and_writes_history(tmp_p
     assert payload["status"] == "ok"
     assert payload["read_only"] is True
     assert payload["window_end"] == "2026-04-03"
+    assert payload["evidence_channels"]["formal_current"]["status"] == "unavailable"
+    assert payload["evidence_channels"]["policy_raw_seat_local"]["status"] == "unavailable"
     offline_eval = _require_mapping(payload["formal_evidence_summary"].get("offline_eval"))
     offline_eval_by_trader = _require_mapping(offline_eval.get("by_trader"))
     stable_offline_eval = _require_mapping(offline_eval_by_trader.get("stable"))
@@ -150,5 +152,6 @@ def test_generate_rl_attribution_marks_partial_when_core_inputs_missing(tmp_path
 
     assert payload["status"] == "partial_missing_inputs"
     assert payload["missing_inputs"] == ["offline_eval", "promotion_evidence"]
+    assert set(payload["evidence_channels"]) == {"formal_current", "policy_raw_seat_local"}
     assert payload["by_trader"]["stable"]["selection_quality_summary"]["status"] in {"missing", "mixed"}
     assert (output_root / "rl_attribution_last.json").exists()

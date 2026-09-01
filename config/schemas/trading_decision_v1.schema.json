@@ -186,6 +186,7 @@
             "enum": [
               "selector_support",
               "selector_coverage_limit",
+              "ai_discovery",
               "raw_confirm",
               "raw_override",
               "holding_risk",

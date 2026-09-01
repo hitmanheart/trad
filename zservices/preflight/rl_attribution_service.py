@@ -95,6 +95,20 @@ class RlAttributionUpstreamReferences(TypedDict):
     cognitive_review: list[str]
 
 
+class EvidenceChannelSummary(TypedDict):
+    target_source: str
+    status: str
+    facts_only: bool
+    reason: NotRequired[str]
+    runtime_path: NotRequired[str]
+    replay_last_path: NotRequired[str]
+    offline_eval_report_path: NotRequired[str]
+    window_end: NotRequired[str]
+    alignment_mode: NotRequired[str]
+    can_be_used_for_replace_decision: NotRequired[bool]
+    rolling_execution_day_count: NotRequired[int]
+
+
 class RlAttributionPayload(TypedDict):
     schema_version: str
     generated_at: str
@@ -109,6 +123,7 @@ class RlAttributionPayload(TypedDict):
     root_cause_priority: list[RootCausePriorityRow]
     regime_slice_summary: RlAttributionRegimeSliceSummary
     formal_evidence_summary: Mapping[str, object]
+    evidence_channels: dict[str, EvidenceChannelSummary]
     by_trader: dict[str, RlAttributionTraderRow]
     upstream_references: RlAttributionUpstreamReferences
     evidence_paths: dict[str, str | None]
@@ -410,6 +425,56 @@ def _build_root_cause_priority(by_trader: Mapping[str, RlAttributionTraderRow]) 
     ]
 
 
+def _resolve_evidence_channel(
+    *,
+    input_root: Path,
+    target_source: str,
+) -> EvidenceChannelSummary:
+    """Record channel-specific resolver facts without mixing RAW and formal semantics."""
+    summary: EvidenceChannelSummary = {
+        "target_source": target_source,
+        "status": "unavailable",
+        "facts_only": True,
+    }
+    if input_root != DEFAULT_INPUT_ROOT:
+        summary["reason"] = "custom_input_root_resolution_skipped"
+        return summary
+    try:
+        from zservices.trading.trading_plan_generation_service import (
+            resolve_current_research_fair25d_evidence,
+        )
+
+        resolved = resolve_current_research_fair25d_evidence(
+            as_of_date="9999-12-31",
+            trader_types=list(_TRADERS),
+            evaluation_target_source=target_source,
+            horizon=25,
+            primary_reason="rl_attribution",
+        )
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        summary["reason"] = f"resolver_error:{type(exc).__name__}"
+        return summary
+    summary["status"] = str(resolved.get("status") or "missing")
+    for key in (
+        "reason",
+        "runtime_path",
+        "replay_last_path",
+        "offline_eval_report_path",
+        "window_end",
+        "alignment_mode",
+    ):
+        value = resolved.get(key)
+        if isinstance(value, str) and value:
+            summary[key] = value
+    can_replace = resolved.get("can_be_used_for_replace_decision")
+    if isinstance(can_replace, bool):
+        summary["can_be_used_for_replace_decision"] = can_replace
+    rolling_days = resolved.get("rolling_execution_day_count")
+    if isinstance(rolling_days, int) and not isinstance(rolling_days, bool):
+        summary["rolling_execution_day_count"] = rolling_days
+    return summary
+
+
 def generate_rl_attribution(
     *,
     input_root: str | Path = DEFAULT_INPUT_ROOT,
@@ -425,6 +490,16 @@ def generate_rl_attribution(
     stock_selection_quality = _try_read_json(input_root_path / "stock_selection_quality_last.json")
     regime_slice = _try_read_json(input_root_path / "stock_selection_quality_regime_slice_last.json")
     review_case_pack = _try_read_json(input_root_path / "review" / "review_case_pack_last.json")
+    evidence_channels = {
+        "formal_current": _resolve_evidence_channel(
+            input_root=input_root_path,
+            target_source="formal_current",
+        ),
+        "policy_raw_seat_local": _resolve_evidence_channel(
+            input_root=input_root_path,
+            target_source="policy_raw_seat_local",
+        ),
+    }
 
     missing_inputs = [
         key
@@ -499,6 +574,7 @@ def generate_rl_attribution(
             "summary": "按 trader 汇总市场环境切片，只回答‘哪个盘面更灵/更弱’，不重算正式赚钱指标。",
         },
         "formal_evidence_summary": formal_evidence_summary,
+        "evidence_channels": evidence_channels,
         "by_trader": by_trader,
         "upstream_references": {
             "formal_evaluation": ["trading_plan_offline_eval", "promotion_evidence"],

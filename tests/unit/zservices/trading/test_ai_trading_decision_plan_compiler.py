@@ -67,8 +67,8 @@ def _compact_request() -> dict[str, object]:
             "eligible_symbols": [candidate, held],
         }
     return {
-        "schema_version": "ai_trading_decision_compact_request_v2",
-        "input_schema_version": "ai_trading_decision_input_v2",
+        "schema_version": "ai_trading_decision_compact_request_v3",
+        "input_schema_version": "ai_trading_decision_input_v3",
         "track_id": "A",
         "research_only": True,
         "write_performed": False,
@@ -122,6 +122,61 @@ def _response() -> dict[str, object]:
     }
 
 
+def _add_discovery(
+    request: dict[str, object],
+    response: dict[str, object],
+    *,
+    trader: str,
+    symbols: list[str],
+    include_reason: bool = True,
+) -> None:
+    model_input = _dict(request["model_input"])
+    traders = _dict(model_input["traders"])
+    trader_input = _dict(traders[trader])
+    discovery_rows = [
+        {
+            "symbol": symbol,
+            "rank": 21 + index,
+            "score": 0.7 - index * 0.01,
+            "factors": {
+                "avg_amount_60d": 1_000_000.0,
+                "float_mv_billion": 100.0,
+                "return_20d": 0.03,
+                "volatility_20d": 0.02,
+            },
+        }
+        for index, symbol in enumerate(symbols)
+    ]
+    trader_input["discovery_candidates"] = discovery_rows
+    eligible = _list(trader_input["eligible_symbols"])
+    trader_input["eligible_symbols"] = [*eligible, *symbols]
+    traders[trader] = trader_input
+    model_input["traders"] = traders
+    request["model_input"] = model_input
+
+    decisions = _dict(response["decisions_by_trader"])
+    decision = _dict(decisions[trader])
+    targets = [_dict(row) for row in _list(decision["targets"])]
+    for index, symbol in enumerate(symbols):
+        targets.append(
+            {
+                "symbol": symbol,
+                "target_position_seat_local": 0.1,
+                "reason_codes": (
+                    ["ai_discovery", "price_behavior"]
+                    if include_reason
+                    else ["price_behavior"]
+                ),
+                "evidence_refs": [
+                    f"/model_input/traders/{trader}/discovery_candidates/{index}"
+                ],
+            }
+        )
+    decision["targets"] = targets
+    decisions[trader] = decision
+    response["decisions_by_trader"] = decisions
+
+
 def _compile(
     request: Mapping[str, object],
     response: Mapping[str, object],
@@ -146,6 +201,88 @@ def test_compiler_accepts_four_complete_ai_seats_without_writing() -> None:
     assert diagnostics["accepted_ai_seat_count"] == 4
     assert diagnostics["orders_generated"] is False
     assert diagnostics["account_write_performed"] is False
+
+
+def test_compiler_accepts_bounded_discovery_and_marks_candidate_source() -> None:
+    request = _compact_request()
+    response = _response()
+    _add_discovery(
+        request,
+        response,
+        trader="stable",
+        symbols=["300001.SZ"],
+    )
+
+    result = _compile(request, response)
+
+    stable = _dict(_dict(result["seats"])["stable"])
+    target = next(
+        _dict(row)
+        for row in _list(stable["targets"])
+        if _dict(row)["symbol"] == "300001.SZ"
+    )
+    assert stable["status"] == "accepted"
+    assert target["candidate_source"] == "ai_discovery"
+
+
+def test_discovery_reason_and_per_seat_limit_fail_only_affected_seat() -> None:
+    request = _compact_request()
+    response = _response()
+    _add_discovery(
+        request,
+        response,
+        trader="stable",
+        symbols=["300001.SZ"],
+        include_reason=False,
+    )
+    _add_discovery(
+        request,
+        response,
+        trader="trend",
+        symbols=["300002.SZ", "300003.SZ"],
+    )
+
+    result = _compile(request, response)
+
+    seats = _dict(result["seats"])
+    stable = _dict(seats["stable"])
+    trend = _dict(seats["trend"])
+    assert stable["decision_source"] == "policy_raw_fallback"
+    assert "ai_discovery_reason_missing:300001.SZ" in _list(
+        stable["rejection_reasons"]
+    )
+    assert trend["decision_source"] == "policy_raw_fallback"
+    assert "seat_ai_discovery_limit_exceeded" in _list(
+        trend["rejection_reasons"]
+    )
+    assert all(
+        _dict(row)["candidate_source"] == "policy_raw_fallback"
+        for row in _list(stable["targets"])
+    )
+    assert _dict(seats["explorer"])["status"] == "accepted"
+
+
+def test_global_discovery_limit_falls_back_only_discovery_seats() -> None:
+    request = _compact_request()
+    response = _response()
+    for index, trader in enumerate(TRADERS[:3]):
+        _add_discovery(
+            request,
+            response,
+            trader=trader,
+            symbols=[f"30{index + 1:04d}.SZ"],
+        )
+
+    result = _compile(request, response)
+
+    seats = _dict(result["seats"])
+    for trader in TRADERS[:3]:
+        seat = _dict(seats[trader])
+        assert seat["decision_source"] == "policy_raw_fallback"
+        assert "global_ai_discovery_limit_exceeded" in _list(
+            seat["rejection_reasons"]
+        )
+    assert _dict(seats["explorer"])["decision_source"] == "ai_trading_decision"
 
 
 def test_partial_seat_falls_back_to_same_request_policy_raw() -> None:

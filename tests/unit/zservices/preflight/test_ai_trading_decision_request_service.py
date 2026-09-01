@@ -13,6 +13,8 @@ from collections.abc import Mapping
 from datetime import date, timedelta
 from pathlib import Path
 
+import pytest
+
 from zservices.preflight.ai_trading_decision_request_service import (
     build_ai_trading_decision_account_input,
     build_ai_trading_decision_request,
@@ -91,7 +93,114 @@ def _weekday_dates_ending(*, end_date: str, count: int) -> list[str]:
     return list(reversed(dates))
 
 
-def _build_fixture(root: Path, *, include_complete_raw: bool = True) -> JsonDict:
+def _write_stock_watch_fixture(
+    root: Path,
+    *,
+    as_of_date: str,
+    symbol: str,
+    watch_root: Path | None = None,
+) -> None:
+    resolved_watch_root = watch_root or root / "ai_trading" / "runtime" / "watchlist"
+    daily = resolved_watch_root / "daily" / as_of_date
+    report_path = daily / "report.json"
+    report = {
+        "schema_version": "ai_stock_watch_report_v1",
+        "research_only": True,
+        "automatic_buy": False,
+        "status": "ready",
+        "as_of_date": as_of_date,
+        "watch_symbols": [symbol, "999999.SZ"],
+        "excluded_held_symbols": [],
+        "holdings_mutual_exclusion_enforced": True,
+        "items": [
+            {
+                "symbol": symbol,
+                "status": "ready",
+                "historical_probabilities": {
+                    "horizons": {
+                        "H5": {
+                            "status": "ready",
+                            "sample_count": 42,
+                            "fallback_level": "trend_position",
+                            "direction": {
+                                "up": {
+                                    "probability_pct": 57.1,
+                                    "wilson_95_pct": [42.2, 70.8],
+                                },
+                                "flat": {
+                                    "probability_pct": 9.5,
+                                    "wilson_95_pct": [3.8, 21.8],
+                                },
+                                "down": {
+                                    "probability_pct": 33.4,
+                                    "wilson_95_pct": [21.0, 48.5],
+                                },
+                            },
+                            "fee_after_return": {
+                                "mean": 0.02,
+                                "median": 0.01,
+                                "p10": -0.04,
+                                "p90": 0.08,
+                            },
+                            "mfe": {"mean": 0.05},
+                            "mae": {"mean": 0.03},
+                            "max_drawdown": {"mean": 0.04},
+                        }
+                    }
+                },
+                "price_zones": {
+                    "status": "ready",
+                    "zones_valid": True,
+                    "current_state": "trial_zone_touched",
+                    "observation_zone": [9.8, 10.2],
+                    "trial_zone": [9.9, 10.1],
+                    "confirmation_line": 10.8,
+                    "cancellation_line": 9.5,
+                    "touch": {
+                        "observation_zone_touched": True,
+                        "trial_zone_touched": True,
+                        "confirmation_line_crossed": False,
+                        "cancellation_line_breached": False,
+                    },
+                    "event_state": {
+                        "invalidated": False,
+                        "reason": None,
+                        "evidence_time": None,
+                        "source_url": None,
+                    },
+                },
+                "automatic_buy": False,
+            },
+            {
+                "symbol": "999999.SZ",
+                "status": "ready",
+                "historical_probabilities": {"horizons": {}},
+                "price_zones": {"status": "ready"},
+                "automatic_buy": False,
+            },
+        ],
+    }
+    _write_json(report_path, report)
+    _write_json(
+        daily / "receipt.json",
+        {
+            "schema_version": "ai_stock_watch_maintenance_receipt_v1",
+            "research_only": True,
+            "automatic_buy": False,
+            "status": "completed",
+            "as_of_date": as_of_date,
+            "report_sha256": hashlib.sha256(report_path.read_bytes()).hexdigest(),
+            "watchlist_store_sha256": "b" * 64,
+        },
+    )
+
+
+def _build_fixture(
+    root: Path,
+    *,
+    include_complete_raw: bool = True,
+    include_discovery_candidates: bool = False,
+) -> JsonDict:
     as_of_date = "2026-08-26"
     selector_by_trader: JsonDict = {}
     incumbents: JsonDict = {}
@@ -194,6 +303,49 @@ def _build_fixture(root: Path, *, include_complete_raw: bool = True) -> JsonDict
     }
     selector_path = root / "runtime_data" / "stock_selection_history" / f"{as_of_date}_stock_selection_by_trader.json"
     _write_json(selector_path, selector)
+    if include_discovery_candidates:
+        candidate_symbols_by_trader: JsonDict = {}
+        candidate_scores_by_trader: JsonDict = {}
+        for trader_index, trader in enumerate(TRADERS):
+            selector_symbol = str(
+                _list(_dict(selector_by_trader[trader])["selected_symbols"])[0]
+            )
+            rows: list[dict[str, object]] = []
+            for rank in range(1, 30):
+                symbol = f"{300000 + trader_index * 100 + rank:06d}.SZ"
+                if rank == 21:
+                    symbol = selector_symbol
+                if trader == "stable" and rank == 22:
+                    symbol = "600000.SH"
+                rows.append(
+                    {
+                        "symbol": symbol,
+                        "rank": rank,
+                        "score": float(100 - rank),
+                        "factors": {
+                            "avg_amount_60d": float(1_000_000 + rank),
+                            "float_mv_billion": float(100 + rank),
+                            "return_20d": float(rank / 1000),
+                            "volatility_20d": float(rank / 2000),
+                        },
+                        "meta": {},
+                    }
+                )
+            candidate_scores_by_trader[trader] = rows
+            candidate_symbols_by_trader[trader] = [row["symbol"] for row in rows]
+        _write_json(
+            root
+            / "runtime_data"
+            / "candidate_history"
+            / f"{as_of_date}_candidate_symbols_by_trader.json",
+            {
+                "request": {"as_of_date": as_of_date},
+                "base_trade_date": as_of_date,
+                "candidate_symbols_by_trader": candidate_symbols_by_trader,
+                "candidate_scores_by_trader": candidate_scores_by_trader,
+                "diagnostics": {},
+            },
+        )
 
     plan = {
         "plan_metadata": {
@@ -469,7 +621,12 @@ def _build_fixture(root: Path, *, include_complete_raw: bool = True) -> JsonDict
     }
 
 
-def _build_request(root: Path, fixture: Mapping[str, object]) -> JsonDict:
+def _build_request(
+    root: Path,
+    fixture: Mapping[str, object],
+    *,
+    stock_watch_root: Path | None = None,
+) -> JsonDict:
     return build_ai_trading_decision_request(
         as_of_date=str(fixture["as_of_date"]),
         project_root=root,
@@ -477,6 +634,7 @@ def _build_request(root: Path, fixture: Mapping[str, object]) -> JsonDict:
         raw_plan_path=Path(str(fixture["raw_plan_path"])),
         a_track_account_root=Path(str(fixture["account_root"])),
         a_track_account_snapshot_path=Path(str(fixture["account_path"])),
+        stock_watch_root=stock_watch_root,
         calendar_service=_Calendar(),
         account_snapshot_validator=_AccountValidator(),
     )
@@ -544,6 +702,7 @@ def test_compact_request_ready_is_deterministic_and_excludes_formal_answers(tmp_
     stable = traders["stable"]
     assert isinstance(stable, dict)
     assert stable["eligible_symbols"] == ["000001.SZ", "600000.SH"]
+    assert stable["discovery_candidates"] == []
     style_profile = _dict(stable["style_profile"])
     assert style_profile["trader_type"] == "stable"
     assert style_profile["style_goal"] == "stable-style"
@@ -619,11 +778,12 @@ def test_compact_request_ready_is_deterministic_and_excludes_formal_answers(tmp_
     assert model_input["evidence_gaps"] == [
         "external_evidence_missing",
         "funding_evidence_missing",
+        "stock_discovery_candidates_missing_or_invalid",
         "symbol_sector_evidence_missing",
     ]
     assert first["leakage_guard"] == {
         "status": "passed",
-        "allowlist_version": "ai_trading_decision_model_input_allowlist_v5",
+        "allowlist_version": "ai_trading_decision_model_input_allowlist_v6",
         "forbidden_paths": [],
     }
     evidence_refs = _dict(_dict(first["upstream_identity_refs"])["evidence_sources"])
@@ -669,6 +829,153 @@ def test_compact_request_fingerprint_changes_when_raw_target_changes(tmp_path: P
 
     assert before["status"] == after["status"] == "ready"
     assert before["ai_input_fingerprint"] != after["ai_input_fingerprint"]
+
+
+def test_stock_discovery_projects_only_rank_21_28_and_excludes_selector_and_holding(
+    tmp_path: Path,
+) -> None:
+    fixture = _build_fixture(tmp_path, include_discovery_candidates=True)
+
+    result = _build_request(tmp_path, fixture)
+
+    assert result["status"] == "ready"
+    model_input = _dict(result["model_input"])
+    traders = _dict(model_input["traders"])
+    stable = _dict(traders["stable"])
+    stable_rows = [_dict(row) for row in _list(stable["discovery_candidates"])]
+    assert [row["rank"] for row in stable_rows] == [23, 24, 25, 26, 27, 28]
+    stable_symbols = [str(row["symbol"]) for row in stable_rows]
+    assert "000001.SZ" not in stable_symbols
+    assert "600000.SH" not in stable_symbols
+    assert stable["eligible_symbols"] == [
+        "000001.SZ",
+        "600000.SH",
+        *stable_symbols,
+    ]
+    assert set(_dict(stable_rows[0]["factors"])) == {
+        "avg_amount_60d",
+        "float_mv_billion",
+        "return_20d",
+        "volatility_20d",
+    }
+    for trader in TRADERS[1:]:
+        rows = [
+            _dict(row)
+            for row in _list(_dict(traders[trader])["discovery_candidates"])
+        ]
+        assert [row["rank"] for row in rows] == [22, 23, 24, 25, 26, 27, 28]
+    assert "stock_discovery_candidates_missing_or_invalid" not in _list(
+        model_input["evidence_gaps"]
+    )
+    identity = _dict(
+        _dict(result["upstream_identity_refs"])["stock_discovery_candidates"]
+    )
+    assert identity["status"] == "ready"
+    assert len(str(identity["content_digest"])) == 64
+
+
+def test_stock_discovery_content_changes_fingerprint_and_bad_date_falls_back(
+    tmp_path: Path,
+) -> None:
+    fixture = _build_fixture(tmp_path, include_discovery_candidates=True)
+    before = _build_request(tmp_path, fixture)
+    candidate_path = (
+        tmp_path
+        / "runtime_data"
+        / "candidate_history"
+        / "2026-08-26_candidate_symbols_by_trader.json"
+    )
+    candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
+    candidate["candidate_scores_by_trader"]["stable"][22]["score"] = 999.0
+    _write_json(candidate_path, candidate)
+
+    changed = _build_request(tmp_path, fixture)
+
+    assert before["status"] == changed["status"] == "ready"
+    assert before["ai_input_fingerprint"] != changed["ai_input_fingerprint"]
+
+    candidate["request"]["as_of_date"] = "2026-08-25"
+    _write_json(candidate_path, candidate)
+    fallback = _build_request(tmp_path, fixture)
+    stable = _dict(
+        _dict(_dict(fallback["model_input"])["traders"])["stable"]
+    )
+    assert fallback["status"] == "ready"
+    assert stable["discovery_candidates"] == []
+    assert stable["eligible_symbols"] == ["000001.SZ", "600000.SH"]
+    assert "stock_discovery_candidates_missing_or_invalid" in _list(
+        _dict(fallback["preflight"])["warnings"]
+    )
+
+
+def test_stock_watch_evidence_only_enriches_existing_discovery_candidates(
+    tmp_path: Path,
+) -> None:
+    fixture = _build_fixture(tmp_path, include_discovery_candidates=True)
+    _write_stock_watch_fixture(
+        tmp_path,
+        as_of_date="2026-08-26",
+        symbol="300023.SZ",
+    )
+
+    result = _build_request(tmp_path, fixture)
+
+    assert result["status"] == "ready"
+    model_input = _dict(result["model_input"])
+    stable = _dict(_dict(model_input["traders"])["stable"])
+    rows = [_dict(row) for row in _list(stable["discovery_candidates"])]
+    watched = next(row for row in rows if row["symbol"] == "300023.SZ")
+    stock_watch = _dict(watched["stock_watch"])
+    h5 = _dict(_dict(stock_watch["historical_probabilities"])["H5"])
+    assert h5["sample_count"] == 42
+    assert _dict(_dict(h5["direction"])["up"])["probability_pct"] == 57.1
+    zones = _dict(stock_watch["price_zones"])
+    assert zones["current_state"] == "trial_zone_touched"
+    assert _dict(zones["touch"])["trial_zone_touched"] is True
+    serialized = json.dumps(model_input, ensure_ascii=False, sort_keys=True)
+    assert "999999.SZ" not in serialized
+    assert "stock_watch_candidate_evidence_partial" in _list(
+        model_input["evidence_gaps"]
+    )
+    identity = _dict(
+        _dict(result["upstream_identity_refs"])[
+            "stock_watch_candidate_evidence"
+        ]
+    )
+    assert identity["status"] == "ready"
+    assert identity["matched_symbols"] == ["300023.SZ"]
+
+
+def test_stock_watch_evidence_uses_explicit_isolated_root(tmp_path: Path) -> None:
+    fixture = _build_fixture(tmp_path, include_discovery_candidates=True)
+    test_watch_root = tmp_path / "ai_trading" / "test" / "request" / "watchlist"
+    _write_stock_watch_fixture(
+        tmp_path,
+        as_of_date="2026-08-26",
+        symbol="300023.SZ",
+        watch_root=test_watch_root,
+    )
+
+    result = _build_request(
+        tmp_path,
+        fixture,
+        stock_watch_root=test_watch_root,
+    )
+
+    stable = _dict(_dict(_dict(result["model_input"])["traders"])["stable"])
+    rows = [_dict(row) for row in _list(stable["discovery_candidates"])]
+    watched = next(row for row in rows if row["symbol"] == "300023.SZ")
+    assert _dict(watched["stock_watch"])["status"] == "ready"
+    assert "ai_trading/test/request/watchlist" in str(
+        _dict(result["source_paths"])["stock_watch_candidate_evidence"]
+    )
+
+    with pytest.raises(ValueError, match="root_outside_allowed_roots"):
+        _build_request(
+            tmp_path,
+            fixture,
+            stock_watch_root=tmp_path / "outside" / "watchlist",
+        )
 
 
 def test_price_position_ignores_snapshot_after_exact_as_of(tmp_path: Path) -> None:
@@ -971,6 +1278,7 @@ def test_positive_allowlist_rejects_unknown_nested_formal_answer() -> None:
         "traders": {
             trader: {
                 "selector_topn": [],
+                "discovery_candidates": [],
                 "policy_raw_target_rows": [],
                 "account": {"cash": 0.0, "positions": []},
                 "eligible_symbols": [],

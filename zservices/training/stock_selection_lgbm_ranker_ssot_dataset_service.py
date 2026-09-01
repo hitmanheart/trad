@@ -634,8 +634,21 @@ def _load_historical_st_intervals(
     namechange_dir: Path,
     as_of_yyyymmdd: str,
 ) -> tuple[dict[str, list[tuple[str, str, str]]], set[str], JsonDict]:
-    """Load the latest full-history snapshot; each interval is later gated by its announcement date."""
-    diag: JsonDict = {"status": "missing", "path": "", "snapshot_yyyymmdd": ""}
+    """Load the latest namechange snapshot available at the replay date.
+
+    ``ann_date`` gates the business event itself, but later snapshots can add
+    or revise rows whose announcement predates the replay date. Selecting a
+    newer snapshot would therefore leak future corrections into a point-in-time
+    universe.
+    """
+    requested = str(as_of_yyyymmdd or "").strip().replace("-", "")[:8]
+    diag: JsonDict = {
+        "status": "missing",
+        "path": "",
+        "snapshot_yyyymmdd": "",
+        "as_of_yyyymmdd": requested,
+        "snapshot_relation": "missing",
+    }
     if not namechange_dir.exists():
         return {}, set(), diag
     candidates = [
@@ -646,7 +659,15 @@ def _load_historical_st_intervals(
     ]
     if not candidates:
         return {}, set(), diag
-    path = max(candidates, key=lambda item: item.name)
+    historical = [
+        path
+        for path in candidates
+        if path.stem[len("stock_namechange_") : len("stock_namechange_") + 8] <= requested
+    ]
+    if not historical:
+        diag["reason"] = "no_namechange_snapshot_at_or_before_as_of"
+        return {}, set(), diag
+    path = max(historical, key=lambda item: item.name)
     snapshot_yyyymmdd = path.stem[len("stock_namechange_") : len("stock_namechange_") + 8]
     try:
         frame = pd.read_csv(path, usecols=["ts_code", "name", "start_date", "end_date", "ann_date"])
@@ -675,6 +696,8 @@ def _load_historical_st_intervals(
             "status": "ok",
             "path": str(path).replace("\\", "/"),
             "snapshot_yyyymmdd": str(snapshot_yyyymmdd),
+            "as_of_yyyymmdd": requested,
+            "snapshot_relation": "historical",
             "row_count": int(len(frame)),
             "covered_symbol_count": int(len(covered_symbols)),
             "st_symbol_count": int(len(intervals)),

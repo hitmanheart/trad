@@ -520,6 +520,7 @@ class DataUpdateSchedulerCoreMixin:
         result = _as_dict(ensure_snapshot_ready(
             required_end_date=None,
             refresh_reason="scheduler_startup_reconcile",
+            refresh_if_needed=False,
         ))
         host_meta = _as_dict(result.get("host"))
         snapshot_meta = _as_dict(result.get("snapshot"))

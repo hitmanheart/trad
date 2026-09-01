@@ -742,6 +742,7 @@ def ensure_snapshot_ready(
     wait_timeout_seconds: int = DEFAULT_WAIT_TIMEOUT_SECONDS,
     wait_poll_seconds: float = DEFAULT_WAIT_POLL_SECONDS,
     force_refresh: bool = False,
+    refresh_if_needed: bool = True,
 ) -> JsonDict:
     status = build_snapshot_status(
         host_root=host_root,
@@ -755,6 +756,18 @@ def ensure_snapshot_ready(
         return out
     if str(status.get("status") or "") == "host_not_ready":
         out = {**dict(status), "status": "host_not_ready"}
+        _write_json(SNAPSHOT_STATUS_LAST_PATH, out)
+        return out
+    if not refresh_if_needed:
+        out = {
+            **dict(status),
+            "status": (
+                "stale_no_refresh"
+                if str(status.get("status") or "") == "stale"
+                else str(status.get("status") or "unknown")
+            ),
+            "refresh_skipped": True,
+        }
         _write_json(SNAPSHOT_STATUS_LAST_PATH, out)
         return out
 

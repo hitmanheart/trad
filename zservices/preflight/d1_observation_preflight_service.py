@@ -59,9 +59,14 @@ class D1ObservationPreflightReport(TypedDict, total=False):
     latest_complete_trade_date_resolution_status: str | None
     source_latest_dates: JsonObject
     date_based_sources_missing_as_of: list[str]
+    required_window_start_trade_date: str | None
+    required_window_end_trade_date: str | None
+    required_window_open_days: int
+    date_based_source_missing_required_dates: dict[str, list[str]]
     cyq_missing_symbols_count: int
     cyq_missing_symbols_sample: list[str]
     cyq_missing_columns_by_symbol: dict[str, list[str]]
+    cyq_missing_trade_dates_by_symbol: dict[str, list[str]]
     cyq_suspend_exempt_symbol_count: int
     cyq_suspend_exempt_symbols_sample: list[str]
     cyq_tradability_context_missing_symbols_sample: list[str]
@@ -253,6 +258,7 @@ def _build_auto_repair_hints(
     cyq_missing_symbols: list[str],
     cyq_missing_columns_by_symbol: dict[str, list[str]],
     missing_sector_codes: list[str] | None = None,
+    missing_required_dates_by_source: Mapping[str, list[str]] | None = None,
 ) -> JsonObject:
     missing_date_sources_as_of: list[str] = []
     required_keys: list[str] = []
@@ -263,6 +269,17 @@ def _build_auto_repair_hints(
             dataset_key = _DATE_SOURCE_TO_REQUIRED_DATASET_KEY.get(str(source_name))
             if dataset_key:
                 required_keys.append(dataset_key)
+
+    missing_required_dates_by_source = missing_required_dates_by_source or {}
+    target_trade_dates: set[str] = set()
+    for source_name, missing_dates in missing_required_dates_by_source.items():
+        if not missing_dates:
+            continue
+        missing_date_sources_as_of.append(str(source_name))
+        dataset_key = _DATE_SOURCE_TO_REQUIRED_DATASET_KEY.get(str(source_name))
+        if dataset_key:
+            required_keys.append(dataset_key)
+        target_trade_dates.update(str(day) for day in missing_dates if str(day).strip())
 
     required_keys = sorted(set(required_keys))
     missing_date_sources_as_of = sorted(set(missing_date_sources_as_of))
@@ -280,6 +297,7 @@ def _build_auto_repair_hints(
             "dataset_keys": list(required_keys),
             "source_names": list(missing_date_sources_as_of),
             "target_trade_date": str(as_of_yyyymmdd),
+            "target_trade_dates": sorted(target_trade_dates),
         },
         "cyq_history_bootstrap": {
             "eligible": bool(cyq_missing_symbols),
@@ -310,9 +328,18 @@ def run_d1_observation_preflight(
     *,
     symbols: list[str] | tuple[str, ...],
     as_of_date: str,
+    required_trade_dates: list[str] | tuple[str, ...] | None = None,
     write_report: bool = True,
 ) -> D1ObservationPreflightReport:
     as_of_yyyymmdd = _normalize_yyyymmdd(as_of_date)
+    required_window_dates = sorted(
+        {
+            day
+            for value in (required_trade_dates or [])
+            if (day := _normalize_yyyymmdd(str(value))) is not None
+            and (as_of_yyyymmdd is None or day <= as_of_yyyymmdd)
+        }
+    )
     clean_symbols = []
     seen: set[str] = set()
     for item in symbols or []:
@@ -337,9 +364,14 @@ def run_d1_observation_preflight(
         "latest_complete_trade_date_resolution_status": None,
         "source_latest_dates": source_latest_dates_payload,
         "date_based_sources_missing_as_of": [],
+        "required_window_start_trade_date": required_window_dates[0] if required_window_dates else None,
+        "required_window_end_trade_date": required_window_dates[-1] if required_window_dates else None,
+        "required_window_open_days": len(required_window_dates),
+        "date_based_source_missing_required_dates": {},
         "cyq_missing_symbols_count": 0,
         "cyq_missing_symbols_sample": [],
         "cyq_missing_columns_by_symbol": {},
+        "cyq_missing_trade_dates_by_symbol": {},
         "cyq_suspend_exempt_symbol_count": 0,
         "cyq_suspend_exempt_symbols_sample": [],
         "cyq_tradability_context_missing_symbols_sample": [],
@@ -379,6 +411,25 @@ def run_d1_observation_preflight(
             missing_date_sources.append(str(source_name))
     payload["date_based_sources_missing_as_of"] = sorted(missing_date_sources)
 
+    missing_required_dates_by_source = {
+        source_name: [day for day in required_window_dates if day not in set(dates)]
+        for source_name, dates in source_dates.items()
+    }
+    payload["date_based_source_missing_required_dates"] = missing_required_dates_by_source
+    if any(missing_required_dates_by_source.values()):
+        payload["reason"] = "date_based_sources_incomplete_in_required_window"
+        payload["auto_repair_hints"] = _build_auto_repair_hints(
+            reason=str(payload["reason"]),
+            as_of_yyyymmdd=as_of_yyyymmdd,
+            source_latest_dates=source_latest_dates,
+            cyq_missing_symbols=[],
+            cyq_missing_columns_by_symbol={},
+            missing_required_dates_by_source=missing_required_dates_by_source,
+        )
+        if write_report:
+            _write_report(payload)
+        return payload
+
     common_dates: set[str] | None = None
     for dates in source_dates.values():
         date_set = set(dates)
@@ -403,6 +454,7 @@ def run_d1_observation_preflight(
     udm = get_local_unified_data_manager()
     cyq_missing_symbols: list[str] = []
     cyq_missing_columns_by_symbol: dict[str, list[str]] = {}
+    cyq_missing_trade_dates_by_symbol: dict[str, list[str]] = {}
     earliest_common = common_dates_sorted[0]
     latest_common = latest_date_based_complete
     cyq_dates_by_symbol: dict[str, set[str]] = {}
@@ -433,6 +485,25 @@ def run_d1_observation_preflight(
             if str(x).replace("-", "").strip()
         }
         cyq_dates_by_symbol[sym] = trade_dates
+
+    # A training run supplies its actual market calendar.  In that mode the
+    # entire requested date axis is part of the data contract: checking only
+    # the latest aligned day can otherwise hide an intermediate cyq gap.
+    if required_window_dates and not cyq_missing_symbols and not cyq_missing_columns_by_symbol:
+        suspend_cache: dict[str, set[str]] = {}
+        for sym in clean_symbols:
+            missing_dates: list[str] = []
+            for trade_date in required_window_dates:
+                if trade_date not in cyq_dates_by_symbol.get(sym, set()):
+                    if trade_date not in suspend_cache:
+                        suspend_cache[trade_date] = {
+                            str(item).strip() for item in load_suspend_snapshot(str(trade_date))
+                        }
+                    if sym not in suspend_cache[trade_date] and trade_date in stock_trade_dates_by_symbol.get(sym, set()):
+                        missing_dates.append(trade_date)
+            if missing_dates:
+                cyq_missing_trade_dates_by_symbol[sym] = missing_dates
+                cyq_missing_symbols.append(sym)
     latest_complete = None
     tradability_context_missing_symbols: list[str] = []
 
@@ -554,6 +625,9 @@ def run_d1_observation_preflight(
     payload["cyq_missing_symbols_count"] = int(len(cyq_missing_symbols))
     payload["cyq_missing_symbols_sample"] = list(cyq_missing_symbols[:10])
     payload["cyq_missing_columns_by_symbol"] = {k: v for k, v in list(cyq_missing_columns_by_symbol.items())[:10]}
+    payload["cyq_missing_trade_dates_by_symbol"] = {
+        k: list(v) for k, v in list(cyq_missing_trade_dates_by_symbol.items())[:10]
+    }
     if cyq_missing_symbols or cyq_missing_columns_by_symbol:
         payload["reason"] = "cyq_perf_not_aligned"
         if not payload.get("latest_complete_trade_date_resolution_status"):

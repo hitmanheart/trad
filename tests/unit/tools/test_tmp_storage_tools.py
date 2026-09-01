@@ -125,3 +125,41 @@ def test_cleanup_tmp_storage_writes_receipt(tmp_path: Path, monkeypatch: pytest.
     assert receipts
     payload = json.loads(receipts[-1].read_text(encoding="utf-8"))
     assert str(payload.get("tmp_root") or "") == str(tmp_path.as_posix())
+
+
+def test_cleanup_tmp_storage_direct_files_use_age_retention(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "run_receipts"
+    root.mkdir(parents=True)
+    old_file = root / "old.json"
+    new_file = root / "new.json"
+    protected_file = root / "20260101__rl_training_batch__finish.json"
+    old_file.write_text("old", encoding="utf-8")
+    new_file.write_text("new", encoding="utf-8")
+    protected_file.write_text("protected", encoding="utf-8")
+    now = time.time()
+    os.utime(old_file, (now - 3 * 86400, now - 3 * 86400))
+    os.utime(new_file, (now, now))
+    os.utime(protected_file, (now - 365 * 86400, now - 365 * 86400))
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "cleanup_tmp_storage.py",
+            "--tmp-root",
+            str(tmp_path),
+            "--allowed-dir",
+            "run_receipts",
+            "--allow-direct-files",
+            "--file-retention-days",
+            "1",
+            "--apply",
+        ],
+    )
+    assert cleanup_tool.main() == 0
+    assert not old_file.exists()
+    assert new_file.exists()
+    assert protected_file.exists()

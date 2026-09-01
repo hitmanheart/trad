@@ -56,12 +56,18 @@ def test_stock_selection_contract_accepts_readonly_mapping_inputs() -> None:
     result = StockSelectionResult(
         request=request,
         selected_symbols=["000001.SZ"],
+        ranked_symbols=["000001.SZ", "000002.SZ"],
+        ranked_scores=[0.9, 0.2],
         diagnostics=MappingProxyType({"source": "selector_payload"}),
     )
 
     assert hints["market_context"] == Mapping[str, object] | None
     assert hints["symbol_config"] == Mapping[str, object] | None
     assert result_hints["diagnostics"] == Mapping[str, object]
+    assert result_hints["ranked_symbols"] == list[str]
+    assert result_hints["ranked_scores"] == list[float]
     assert request.to_dict()["market_context"] == {"market": "neutral"}
     assert request.to_dict()["symbol_config"] == {"max_symbols": 5}
     assert result.to_dict()["diagnostics"] == {"source": "selector_payload"}
+    assert result.to_dict()["ranked_symbols"] == ["000001.SZ", "000002.SZ"]
+    assert result.to_dict()["ranked_scores"] == [0.9, 0.2]

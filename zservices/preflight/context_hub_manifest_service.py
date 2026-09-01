@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import NotRequired, TypedDict
 
+from zservices.preflight.formal_team_snapshot_guard import is_formal_team_snapshot_payload
 from zservices.preflight.held_action_score_report_service import (
     OUT_HISTORY_DIR_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_HISTORY_DIR_RELATIVE_PATH,
     OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
@@ -833,7 +834,7 @@ def _build_assets(
     assets: list[ContextHubAssetRow] = []
     missing_required_assets: list[str] = []
     input_sources: dict[str, str | None] = {}
-    resolved_as_of_date = ""
+    observed_as_of_dates: list[str] = []
 
     for spec in _ASSET_SPECS:
         snapshot_path = input_root / spec["snapshot_path"]
@@ -868,10 +869,14 @@ def _build_assets(
                 history_dir = None
         payload = _try_read_json(snapshot_path)
         exists = isinstance(payload, (dict, list))
+        if exists and not is_formal_team_snapshot_payload(
+            key=str(spec["key"]), payload=payload, loaded_path=snapshot_path
+        ):
+            exists = False
         as_of_date = _extract_as_of_date(payload)
         window_end = _extract_window_end(payload)
-        if not resolved_as_of_date and as_of_date:
-            resolved_as_of_date = as_of_date
+        if as_of_date:
+            observed_as_of_dates.append(as_of_date)
         descriptor: ContextHubAssetRow = {
             "key": spec["key"],
             "topic": spec["topic"],
@@ -894,6 +899,13 @@ def _build_assets(
         input_sources[str(spec["key"])] = snapshot_path.as_posix() if exists else None
         if bool(spec["required"]) and not exists:
             missing_required_assets.append(str(spec["key"]))
+    # Assets can be produced on different dates. Use the newest represented
+    # date for the aggregate index instead of depending on registry ordering.
+    def _as_of_sort_key(value: str) -> tuple[int, str]:
+        digits = "".join(character for character in value if character.isdigit())
+        return (1, digits) if len(digits) >= 8 else (0, value)
+
+    resolved_as_of_date = max(observed_as_of_dates, key=_as_of_sort_key, default="")
     return assets, missing_required_assets, input_sources, resolved_as_of_date
 
 

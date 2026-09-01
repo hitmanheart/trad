@@ -22,6 +22,7 @@ Use external calls only where the answer could change a target. The default orde
 1. Resolve the target company's actual sector or industry membership with `ths_member` or `dc_member`; use company filings when a theme mapping depends on its real business.
 2. Assess recent sector strength and persistence with `ths_daily` or `dc_daily`, then sector funding with `moneyflow_ind_ths`, `moneyflow_ind_dc`, or `moneyflow_cnt_ths`.
 3. Assess stock-level funding and crowding with `moneyflow`, `moneyflow_dc`, `margin_detail`, `cyq_perf`, `cyq_chips`, `top_list`, and `top_inst`. One-day inflow alone is not a trend.
+   - `margin_detail` must first pass the local coverage audit for the requested date and exchange universe. If an exchange or material symbol segment is missing, record `partial`/`unknown`; do not build a complete market leverage aggregate or trigger a trade from the incomplete sample. A same-day MCP lookup may still corroborate a named candidate, but must be labeled symbol-level and cannot be generalized to the market.
 4. Check current holdings and material RAW overrides for hard events: unlocks, reductions, repurchases, earnings, regulatory actions, suspension/resumption, or other dated announcements.
 5. Keep macro, policy, and event-calendar evidence to zero through three high-signal items. A direction statement is not company-order or earnings evidence.
 6. Use valuation and financial endpoints only when they can distinguish otherwise similar targets or materially change risk for the relevant trader style.

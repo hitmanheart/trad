@@ -3,6 +3,7 @@
   - 工具总目录入口：`tools/readme-tools.md`
   - 仓库入口与专题索引：`docs/architecture/repo_entrypoints.md`
   - AI 研究分支工作区：`ai_trading/README-ai.md`（skills、A 轨运行数据和外部补证边界的唯一入口；不影响正式 F 轨）
+  - 本地模型助手工作区：`ai_local/README-local-ai.md`（可替换本地模型的统一入口、运行规范和 research-only 留痕；不属于 AI 业务 skills）
   - 项目总契约：`docs/architecture/PROJECT_CONTRACTS.md`
   - downstream / light formal 正式专项入口：`docs/architecture/DOWNSTREAM_LIGHT_FORMAL_GOVERNANCE.md`
   - 项目运行约束 / 容器路由 SSOT：`docs/architecture/TRAINING_CONTAINER_ROUTING.md`（涉及正式验证、长跑、训练、重 I/O、正式 request 消费者时先看这个，再决定用哪个容器）
@@ -127,9 +128,9 @@
   - 换手率口径（统一）：单日换手率 = 当日成交额 / 组合净值；买入更严格、卖出稍宽松。
 - 数据更新（daily_workflow.data_collection）语义（发布级，确定性）
   - 交易日：默认只拉"今天"；若上一交易日出现任一 `DAILY_UPDATE_DATA_TYPES` 下载失败，则在拉取今天前先对上一交易日执行一次 `force=True` 重拉（补 1 日洞）。
-  - 交易日（兜底）：若连续 2 个上一交易日都"不完整"（缺记录或任一类型失败），则自动触发一次 `weekly_redownload` 语义（无 cron）：对最近 5 个交易日执行 `force=True` 覆盖式回填；完成后再拉取今天。
-  - 交易日（增强项，不阻断主链）：`margin_detail` 个股级别快照存在"下一交易日早盘后才稳定可得"的上游发布时间特性；若 `margin` 在当晚 `daily_workflow` 中出现"空返回/空表"，scheduler 只把它记为非阻断缺口，并自动把首次补拉推迟到下一交易日 `08:45` 之后；若首次补拉仍空，再在同一早盘追加一次 `+1h` follow-up。人话：不再在同日晚间反复重试一个业务上大概率还没发布的数据，但早盘可得后仍会自动补一次。
-  - 交易日（执行保护）：`daily_workflow.data_collection` 当前对 `stock_price` 允许单任务 `40` 分钟超时窗；阻断下游的核心完成口径固定为"当日正式日更、必要补缺、`stock_behavior` 刷新"已成功。`trad_data snapshot` 同步与 `trad_data_asset_index` 刷新只作为 post-success best-effort 收尾：必须继续写 metadata/任务历史，失败要显式留痕，但不得因为这两步拖慢或误伤当晚 `stock_selection -> trader_plan_export` 主链。`cyq_perf` 的当日增量正式口径为 `trade_date` 批量下载后再派生回 symbol store，只保留"新进基础股票池标的补历史"走逐票长尾；若核心阻断项本身仍超时或失败，继续 fail-closed，不放行下游计划链。
+  - 交易日（兜底）：若连续 2 个上一交易日都"不完整"（缺记录或任一类型失败），则自动触发一次 `weekly_redownload` 语义（无 cron）：对最近 5 个交易日执行 `force=True` 覆盖式回填；完成后再拉取今天。过披露期季报半成品不走该覆盖式路径，必须通过 scheduler 的单期 `quarterly_repair` 有界修复入口。
+  - 交易日（增强项，不阻断主链）：`margin_detail` 个股级别快照存在“下一交易日早盘后才稳定可得”的上游发布时间特性；若 `margin` 在当晚 `daily_workflow` 中出现“空返回/空表”或交易所覆盖不完整，scheduler 只把它记为非阻断缺口，并自动把首次补拉推迟到下一交易日 `08:45` 之后；若首次补拉仍空/不完整，再在同一早盘追加一次 `+1h` follow-up。下载器不会发布或覆盖交易所不完整的 partial 快照，已有 partial 会继续触发重试；请求中的 `YYYYMMDD` 日期会先规范为 ISO 再判断交易日。人话：不把上游半成品当成完整数据，等数据真正齐全后再发布。
+  - 交易日（执行保护）：`daily_workflow.data_collection` 当前对 `stock_price` 允许单任务 `40` 分钟超时窗；阻断下游的核心完成口径固定为"当日正式日更、必要补缺、`stock_behavior` 刷新"已成功。`trad_data snapshot` 状态检查与 `trad_data_asset_index` 刷新只作为 post-success best-effort 收尾：必须继续写 metadata/任务历史，失败要显式留痕，但不得因为这两步拖慢或误伤当晚 `stock_selection -> trader_plan_export` 主链；调度器不会自动复制整卷，研究批次需显式调用 snapshotter 刷新。`cyq_perf` 的当日增量正式口径为 `trade_date` 批量下载后再派生回 symbol store，只保留"新进基础股票池标的补历史"走逐票长尾；若核心阻断项本身仍超时或失败，继续 fail-closed，不放行下游计划链。
   - 容器约束（强约束）：正式写盘型数据下载只能由 `scheduler` 消费；`scheduler_iofast` 只读快照跑长任务，不能承担正式下载写盘。若误跑到只读容器，系统必须 fail-fast。
   - 非交易日（周末/节假日）：直接 `skipped`（不计失败），避免噪声失败污染状态面板。
   - 股性派生层（`stock_behavior`）语义（发布级，确定性）
@@ -341,13 +342,13 @@
   - 长跑前共通检查（最省心）
     - 第 1 步：看 `run_receipt`（运行回执，意思是"这次任务有没有真的启动/结束、是不是重复开跑"）
       - 路径：`runtime_data/tmp/run_receipts/`
-    - 第 2 步：若本次准备用 `scheduler_iofast` 跑长任务，先做 snapshot freshness check（快照新鲜度检查，意思是"是不是拿旧数据在跑新结论"）
+    - 第 2 步：若本次准备用 `scheduler_iofast` 跑新的长任务，先确认研究批次快照已按实际输入生成，再做 snapshot freshness check（快照新鲜度检查，意思是"是不是拿旧数据在跑新结论"）
       - 入口文档：`docs/howto/trad_data_snapshot_runner.md`
       - 推荐命令：`docker compose run --rm -T scheduler_iofast sh -lc "python tools/trad_data_unified_snapshot_check.py --end-date <YYYY-MM-DD>"`
-      - 人话：如果快照里的最新交易日比本次 `end_date` 更早，就先别跑；否则会浪费几个小时，最后拿到的是旧数据结论
+      - 人话：如果快照里的最新交易日比本次 `end_date` 更早，就先别跑；同一研究批次可复用同一代快照，日常数据更新不要求每天重建
     - 第 3 步：看统一快照状态（facts-only）
       - 路径：`runtime_data/tmp/trad_data_snapshot_status_last.json`
-      - 人话：这里直接回答"宿主机数据到哪天、快照卷到哪天、这次是否刚自动补刷过"
+      - 人话：这里回答"本次研究所需数据是否完成、快照卷到哪天、对应哪一代 generation"；scheduler 的后台补刷只是便利，不能替代开跑前检查
 - RL 训练产物与运行读板（facts-only）
   - 正式身份入口：
     - 训练运行目录：`runtime_data/training_runs/<run_id>/`

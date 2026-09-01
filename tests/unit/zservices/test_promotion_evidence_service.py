@@ -843,6 +843,42 @@ def test_promotion_evidence_does_not_block_on_historical_raw_snapshot_gaps_when_
     assert tail_gate.get("current_window_end_missing_required") is False
 
 
+def test_promotion_evidence_marks_current_window_evidence_stale_without_using_historical_gap_total(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    _write_json(
+        offline_eval_last,
+        _mk_offline_eval_report(window_end="2026-01-10", cand=0.12, eq=0.10, gov=0.15),
+    )
+    _write_json(
+        tmp_path / "runtime_data" / "raw_snapshot_coverage_last.json",
+        {"status": "success", "summary": {"missing_required_total": 794}},
+    )
+    _write_json(
+        tmp_path / "runtime_data" / "required_open_day_snapshot_gap_repair_last.json",
+        {
+            "status": "success",
+            "end_day": "20260109",
+            "missing_required_end_day_keys": ["ths_industry_moneyflow_snapshot"],
+        },
+    )
+
+    out = generate_promotion_evidence_report(
+        offline_eval_last_path=offline_eval_last,
+        write=False,
+    )
+
+    blockers = _string_list(_dict_get(out, "recommendation").get("blockers"))
+    assert "raw_snapshot_coverage_missing_required" not in blockers
+    assert "raw_snapshot_coverage_error" not in blockers
+    assert "raw_snapshot_current_window_evidence_stale" in blockers
+
+
 def test_paper_trading_feedback_missing_does_not_block_by_default(tmp_path: Path, monkeypatch) -> None:
     """回归保护：默认情况下 paper_trading_feedback 缺失不应阻断晋升建议（避免业务被卡住）。"""
 

@@ -163,6 +163,9 @@
   - 逐日配对重抽样仅作描述性区间：四席收益差 95% 区间均跨 0（stable `[-0.78,+7.98]pct`、trend `[-5.16,+19.64]pct`、opportunistic `[-10.16,+3.52]pct`、explorer `[-4.65,+5.83]pct`）；样本只有 10 日，不能替代 block-bootstrap、selector-only 成熟后验或正式晋级证据。
   - 反例与职责边界：这是 style-fit 与 policy RAW 的联合路径证据，不是 selector-only alpha 证明；不能把 trend 的改善归因给 RL，也不能用四席混合平均掩盖 opportunistic 的退化。当前没有足够成熟 H5/H10 独立窗口支持采用。
   - 当前状态：`pending_oos_maturity`。不 adopt、不改正式 style-fit/selector registry、不启动 RL；待新增不重叠 OOS 且 H5/H10 成熟后，先做逐席 selector-only 与机会边界核验，再决定关闭、分 trader 继续，或另立单变量 challenger。
+- `research_stylefit_v3_fair25d_preroll26_20260825`
+  - 审计纠正：该批 25 日 policy RAW 回放（评价窗口 `2026-07-17..2026-08-20`）不得作为 OOS 或晋级证据。挑战者 manifest `stylefit_v3_mixed_current_asof_20260820_20260821T124725Z` 明确 `training_as_of_date=2026-08-20`、`deployment_refit_policy=all_mature_rows_after_internal_time_validation_v1`，并使用截至评价窗口末日的全部成熟标签；因此模型训练信息覆盖了评价窗口后半段，存在时间穿越/样本内污染。该批的收益、回撤、Sharpe 和逐日 bootstrap 结果全部降级为 `invalid_in_sample_training_as_of`，不得用于 adopt、RL 实验或与 incumbent 的 OOS 比较。
+  - 真正可用的复核必须在模型训练截止日前冻结模型，并使用其后的不重叠交易日作为评价窗口；当前只保留 2026-08-07 截止的 10 日批次作为待成熟研究线索，不得把 2026-08-20 refit 批次与其混用。
 - `research_four_seat_profit_path_boundary_20260826`
   - 类型：四席统一窗口的 selector -> RL 可达机会 -> fixed-hold 后验边界定位；使用 `2026-07-17..2026-08-20` 信号窗、同一 frozen selector/RL serving、同一费用与一手可执行约束，数据截止 `2026-08-24`。机会边界是同日候选内事后最高收益排序，只作损失定位，不是可交易策略、正式收益或晋级证据；成熟日为 stable `14/25`、trend `16/25`、opportunistic `21/25`、explorer `21/25`。当前 SSOT 为 `runtime_data/candidate_opportunity_boundary_reports_fair25d_20260820_frozenidentity/*/summary.json`，生成时间约 `2026-08-24 10:07`（各席以各自 summary 为准）。
   - production-current 边界（selector / RL-reachable / fixed-hold 费后后验）：stable `+5.3379% / +4.4360% / -2.3955%`，trend `+14.0854% / +8.1576% / -3.4624%`，opportunistic `+33.4740% / +17.4412% / +2.4780%`，explorer `+10.4856% / +11.5661% / +1.9523%`。这说明四席候选池均有可观测后验机会；trend 与 opportunistic 的主要损失先出现在 RL 可达选择和动态持有路径，不能先归因 selector 配方。旧的 `+6.13% / +1.67% / -3.22%` 等数值不再作为当前读板口径。
@@ -201,6 +204,7 @@
 | `research_trend_selector_capacity_200_vs_400_20260805` | `trend` selector 输出上限 `200 -> 400` | `rejected_cross_window_direction_reversal` | 当前窗改善 `+3.40pct`，上一独立窗恶化 `-7.43pct`；保持正式 `200`，不 adopt、不训练 RL、不原样重跑 |
 | `research_trend_style_fit_off_prequential_20260824` | `trend` style-fit blend `0.10 -> 0.00` | `rejected_selector_only_no_stable_gain` | 四折仅 `1/4` 胜、均值 `-0.2273pct`；current-selector deployment OOS Top20 超额 `-2.4795pct`；保留 `0.10`，不启动 challenger/RL |
 | `research_stylefit_v3_mixed_current_oos_20260825` | 四席 style-fit v3 替换、同窗 policy RAW OOS | `pending_oos_maturity` | 10 日仅 stable/trend 有方向性改善，opportunistic 退化，四席逐日配对区间均跨0；不 adopt、不启动 RL，等待不重叠成熟 OOS |
+| `research_stylefit_v3_fair25d_preroll26_20260825` | 四席 style-fit v3 25 日回放审计 | `invalid_in_sample_training_as_of` | 挑战者 training_as_of=2026-08-20 且 deployment refit 使用全部成熟标签，覆盖评价窗口后半段；该批收益/回撤/Sharpe 全部不得作 OOS、adopt 或 RL 证据 |
 | `research_opportunistic_selector_td42_vs_nodecay_20260804T2129` | `opportunistic` 42日时间衰减对关闭衰减 | `mixed_keep_formal_no_positive_claim` | 四折 Top20 H5 平均改善 `+1.71pct`，但仅2胜2负且最新折退化 `-3.09pct`；不据此改正式42日配置，也不得宣称时间衰减已形成稳定增益或据此启动 RL |
 | `research_opportunistic_selector_marketstate_vs_off_20260804T2200` | `opportunistic` `market_state_soft_v1` 对关闭市场状态权重 | `positive_keep_formal` | 同窗四折 Top20 H5 平均收益及候选池超额均改善 `+2.30pct`，3胜1负、最新折 `+1.05pct`；保留当前正式市场状态权重，不新增配方、不单独触发 RL |
 | `pair_20260423_selector_stable_compounding_quality_floor_v1_priority_repair` | `stable` 多周期复利收益地板标签 | `per_trader_label_version` | 历史正向；当前正式 stable 已由 S7 替换 |

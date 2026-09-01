@@ -24,7 +24,8 @@ If the evaluation is not ready for a horizon or mixes incomparable identities, r
 3. Review by trader and applicable market regime. Do not turn one seat's result into a four-seat rule or one day into a market-wide rule.
 4. Examine both return and drawdown, plus turnover, exposure, fallback rate, evidence gaps, and whether the AI actually changed an executed target. No-change days test availability, not alpha.
 5. Look for contrary cases and invalidation conditions before proposing a rule. Prefer narrowing or retiring a weak rule over adding exceptions.
-6. Produce proposals only. Each proposal must name one target: `market-research`, `trading-decision`, or a rule in the trading-system SSOT.
+6. Produce proposals only. Each proposal must name one target: `stock-discovery`, `market-research`, `trading-decision`, or a rule in the trading-system SSOT. A discovery proposal requires actual discovery execution evidence; nomination or model invocation alone is insufficient.
+7. Write all user-facing `summary`, finding, caveat, and proposal text in concise Chinese. Keep schema keys, identifiers, evidence refs, trader names, and status enums unchanged.
 
 ## Proposal contract
 

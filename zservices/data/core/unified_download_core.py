@@ -11,6 +11,7 @@
 
 import os
 import re
+import tempfile
 from datetime import datetime
 import logging
 from pathlib import Path
@@ -59,6 +60,8 @@ SYMBOL_BASED_FILE_MERGE_EXCEPTIONS = (
 )
 DOWNLOAD_SINGLE_SYMBOL_EXCEPTIONS = DOWNLOAD_BEST_EFFORT_EXCEPTIONS
 INDEX_MINUTE_30M_TIME_GRID_VERSION = "cn_a_share_index_30m_v1"
+MARGIN_EXPECTED_EXCHANGES = ("SH", "SZ", "BJ")
+MARGIN_BEIJING_EXCHANGE_START = "20211115"
 
 
 class _DualStorageSpec(TypedDict):
@@ -612,8 +615,23 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     start_time=start_time,
                 )
 
-            # Treat 0-byte artifacts as missing to avoid "skipped but actually broken" false success.
-            if full_path.exists() and full_path.stat().st_size > 0 and not force:
+            # Treat 0-byte and known-partial margin artifacts as missing.  A
+            # previous partial response must be retried, otherwise the
+            # scheduler would report a false success without contacting the
+            # provider again.
+            existing_reusable = full_path.exists() and full_path.stat().st_size > 0
+            if existing_reusable and data_type == DataType.MARGIN:
+                try:
+                    import pandas as pd
+
+                    existing_df = pd.read_csv(full_path)
+                    _, _, existing_missing = self._margin_exchange_coverage(
+                        existing_df, trade_date_yyyymmdd
+                    )
+                    existing_reusable = not existing_missing
+                except DOWNLOAD_BEST_EFFORT_EXCEPTIONS:
+                    existing_reusable = False
+            if existing_reusable and not force:
                 self._update_snapshot_metadata_from_file(
                     data_type=data_type,
                     key=trade_date_yyyymmdd,
@@ -737,6 +755,28 @@ class UnifiedDataDownloadCore(UnifiedManager):
                         f"{data_type.value}/{trade_date_yyyymmdd}"
                     ),
                 )
+            if data_type == DataType.MARGIN:
+                observed, expected, missing = self._margin_exchange_coverage(
+                    df, trade_date_yyyymmdd
+                )
+                if missing:
+                    # Never publish a partial exchange response.  Leaving an
+                    # existing file untouched allows a later scheduled retry
+                    # to replace it only after complete coverage is available.
+                    return DownloadResult(
+                        status=DownloadStatus.FAILED,
+                        data_type=data_type.value,
+                        total_symbols=1,
+                        completed_symbols=0,
+                        duration_seconds=(datetime.now() - start_time).total_seconds(),
+                        error_message=(
+                            "incomplete exchange coverage for trade_date snapshot: "
+                            f"{data_type.value}/{trade_date_yyyymmdd}; "
+                            f"observed={','.join(observed) or 'none'}; "
+                            f"expected={','.join(expected)}; "
+                            f"missing={','.join(missing)}"
+                        ),
+                    )
             full_path.parent.mkdir(parents=True, exist_ok=True)
             df.to_csv(full_path, index=False, encoding="utf-8")
             self._update_snapshot_metadata(
@@ -769,6 +809,30 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 duration_seconds=(datetime.now() - start_time).total_seconds(),
                 error_message=str(e),
             )
+
+    @staticmethod
+    def _margin_exchange_coverage(
+        df,
+        trade_date_yyyymmdd: str,
+    ) -> tuple[list[str], list[str], list[str]]:
+        """Return observed/expected/missing exchanges for a margin snapshot."""
+        import re
+
+        observed: set[str] = set()
+        symbols = df.get("symbol") if "symbol" in df.columns else df.get("ts_code")
+        if symbols is not None:
+            for raw_symbol in symbols.astype(str):
+                match = re.search(r"\.([A-Za-z]{2})$", raw_symbol.strip())
+                if match:
+                    exchange = match.group(1).upper()
+                    if exchange in MARGIN_EXPECTED_EXCHANGES:
+                        observed.add(exchange)
+        expected = ["SH", "SZ"]
+        if str(trade_date_yyyymmdd) >= MARGIN_BEIJING_EXCHANGE_START:
+            expected.append("BJ")
+        observed_sorted = sorted(observed)
+        missing = [exchange for exchange in expected if exchange not in observed]
+        return observed_sorted, expected, missing
 
     def download_period_snapshot(
         self,
@@ -912,6 +976,144 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 status=DownloadStatus.FAILED,
                 data_type=data_type.value,
                 total_symbols=1,
+                completed_symbols=0,
+                duration_seconds=(datetime.now() - start_time).total_seconds(),
+                error_message=str(e),
+            )
+
+    def repair_period_snapshot(
+        self,
+        data_type: DataType,
+        *,
+        period: str,
+        symbols: list[str] | None = None,
+        min_coverage_ratio: float = 0.20,
+    ) -> DownloadResult:
+        """有界修复单个 period snapshot，验证通过后才原子替换旧文件。"""
+        start_time = datetime.now()
+        period_yyyymmdd = str(period).replace("-", "").strip()
+        if data_type != DataType.FINA_INDICATOR:
+            raise ValueError("quarterly repair only supports fina_indicator")
+        if (
+            len(period_yyyymmdd) != 8
+            or not period_yyyymmdd.isdigit()
+            or period_yyyymmdd[4:] not in {"0331", "0630", "0930", "1231"}
+        ):
+            raise ValueError(f"invalid period: {period}")
+        try:
+            datetime.strptime(period_yyyymmdd, "%Y%m%d")
+        except ValueError as exc:
+            raise ValueError(f"invalid period: {period}") from exc
+
+        rel_path = self._get_period_rel_path(data_type=data_type, period=period_yyyymmdd)
+        full_path = self.data_root / rel_path
+        tmp_path: Path | None = None
+        try:
+            requested_symbols = symbols
+            if requested_symbols is None:
+                requested_symbols = self._get_symbols(data_type=data_type, use_full_market=True)
+            requested_symbols = list(requested_symbols)
+            requested_set = {str(item).strip() for item in requested_symbols if str(item).strip()}
+
+            df_raw = self.tushare_handler.download_period_snapshot(
+                data_type=data_type,
+                period=period_yyyymmdd,
+                symbols=requested_symbols,
+            )
+            new_df = self._normalize_period_snapshot_df(
+                data_type=data_type,
+                df=df_raw,
+                period_yyyymmdd=period_yyyymmdd,
+            )
+            existing_df = None
+            if full_path.exists() and full_path.stat().st_size > 0:
+                existing_df = pd.read_csv(full_path)
+
+            new_symbols = (
+                {str(item).strip() for item in new_df["symbol"].tolist() if str(item).strip()}
+                if not new_df.empty and "symbol" in new_df.columns
+                else set()
+            )
+            existing_symbols = (
+                {
+                    str(item).strip()
+                    for item in existing_df["symbol"].tolist()
+                    if str(item).strip()
+                }
+                if existing_df is not None and "symbol" in existing_df.columns
+                else set()
+            )
+            coverage_base = len(requested_set) or len(existing_symbols)
+            coverage_ratio = (len(new_symbols) / coverage_base) if coverage_base else 0.0
+            existing_count = int(len(existing_df)) if existing_df is not None else 0
+            if new_df.empty or (coverage_base and coverage_ratio < max(float(min_coverage_ratio), 0.0)):
+                return DownloadResult(
+                    status=DownloadStatus.COMPLETED,
+                    data_type=data_type.value,
+                    total_symbols=len(requested_symbols),
+                    completed_symbols=0,
+                    duration_seconds=(datetime.now() - start_time).total_seconds(),
+                    metadata={
+                        "repair": "preserved_existing",
+                        "relative_path": rel_path,
+                        "file_path": str(full_path),
+                        "record_count": existing_count,
+                        "new_record_count": int(len(new_df)),
+                        "coverage_ratio": coverage_ratio,
+                    },
+                )
+
+            merged_df = self._merge_period_snapshot_data(
+                data_type=data_type,
+                period_yyyymmdd=period_yyyymmdd,
+                existing_df=existing_df,
+                new_df=new_df,
+            )
+            full_path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                newline="",
+                suffix=".csv.tmp",
+                dir=full_path.parent,
+                delete=False,
+            ) as tmp_file:
+                tmp_path = Path(tmp_file.name)
+                merged_df.to_csv(tmp_file, index=False)
+            os.replace(tmp_path, full_path)
+            tmp_path = None
+            self._update_snapshot_metadata_from_file(
+                data_type=data_type,
+                key=period_yyyymmdd,
+                file_path=rel_path,
+                start_date=period_yyyymmdd,
+                end_date=period_yyyymmdd,
+            )
+            return DownloadResult(
+                status=DownloadStatus.COMPLETED,
+                data_type=data_type.value,
+                total_symbols=len(requested_symbols),
+                completed_symbols=len(new_symbols),
+                duration_seconds=(datetime.now() - start_time).total_seconds(),
+                metadata={
+                    "repair": "replaced",
+                    "relative_path": rel_path,
+                    "file_path": str(full_path),
+                    "record_count": int(len(merged_df)),
+                    "new_record_count": int(len(new_df)),
+                    "coverage_ratio": coverage_ratio,
+                },
+            )
+        except DOWNLOAD_RESULT_REPORT_EXCEPTIONS as e:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
+            return DownloadResult(
+                status=DownloadStatus.FAILED,
+                data_type=data_type.value,
+                total_symbols=0,
                 completed_symbols=0,
                 duration_seconds=(datetime.now() - start_time).total_seconds(),
                 error_message=str(e),
@@ -2518,6 +2720,44 @@ class UnifiedDataDownloadCore(UnifiedManager):
         import pandas as pd
 
         extra_metadata: dict[str, object] = {}
+
+        if data_type == DataType.MARGIN:
+            symbols = df.get("symbol") if "symbol" in df.columns else df.get("ts_code")
+            observed: set[str] = set()
+            if symbols is not None:
+                for raw_symbol in symbols.astype(str):
+                    match = re.search(r"\.([A-Za-z]{2})$", raw_symbol.strip())
+                    if match:
+                        exchange = match.group(1).upper()
+                        if exchange in MARGIN_EXPECTED_EXCHANGES:
+                            observed.add(exchange)
+            date_value = str(start_date or end_date or "").replace("-", "")[:8]
+            expected = ["SH", "SZ"]
+            if date_value >= MARGIN_BEIJING_EXCHANGE_START:
+                expected.append("BJ")
+            missing = [exchange for exchange in expected if exchange not in observed]
+            if not observed:
+                coverage_status = "unknown"
+            elif missing:
+                coverage_status = "partial"
+            else:
+                coverage_status = "complete"
+            extra_metadata.update(
+                {
+                    "exchange_coverage": sorted(observed),
+                    "expected_exchanges": expected,
+                    "missing_exchanges": missing,
+                    "coverage_status": coverage_status,
+                    "coverage_reason": (
+                        "all_expected_exchanges_present"
+                        if coverage_status == "complete"
+                        else "missing_expected_exchange_rows"
+                        if coverage_status == "partial"
+                        else "no_recognized_exchange_codes"
+                    ),
+                }
+            )
+            return start_date, end_date, extra_metadata
 
         if data_type == DataType.INDEX_MINUTE_30M and "trade_time" in df.columns:
             ts = pd.to_datetime(df["trade_time"], errors="coerce").dropna()

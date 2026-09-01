@@ -14,6 +14,7 @@ from zservices.trading.ai_trading_decision_plan_compiler import AI_DECISION_REAS
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 SCHEMA_PATH = PROJECT_ROOT / "config" / "schemas" / "trading_decision_v1.schema.json"
 SKILLS_ROOT = PROJECT_ROOT / "ai_trading" / "skills"
+STOCK_DISCOVERY_ROOT = SKILLS_ROOT / "stock-discovery"
 MARKET_RESEARCH_ROOT = SKILLS_ROOT / "market-research"
 TRADING_DECISION_ROOT = SKILLS_ROOT / "trading-decision"
 TRADERS = {"stable", "trend", "opportunistic", "explorer"}
@@ -110,7 +111,8 @@ def test_trading_decision_skill_has_only_two_routed_references() -> None:
     assert not (TRADING_DECISION_ROOT / "assets").exists()
 
 
-def test_two_skills_split_external_research_from_portfolio_decision() -> None:
+def test_three_daily_skills_split_discovery_research_and_portfolio_decision() -> None:
+    discovery_skill = (STOCK_DISCOVERY_ROOT / "SKILL.md").read_text(encoding="utf-8")
     market_skill = (MARKET_RESEARCH_ROOT / "SKILL.md").read_text(encoding="utf-8")
     decision_skill = (TRADING_DECISION_ROOT / "SKILL.md").read_text(encoding="utf-8")
     evidence_policy = (
@@ -119,6 +121,10 @@ def test_two_skills_split_external_research_from_portfolio_decision() -> None:
         encoding="utf-8"
     )
 
+    assert "rank `21..28`" in discovery_skill
+    assert "at most one discovery symbol per seat" in discovery_skill
+    assert "at most two seat-symbol nominations" in discovery_skill
+    assert "Do not browse, call MCP" in discovery_skill
     assert "no more than 12 symbols" in market_skill
     assert "external_evidence" in market_skill
     assert "Do not read other local runtime files" in market_skill
@@ -126,6 +132,12 @@ def test_two_skills_split_external_research_from_portfolio_decision() -> None:
     assert "Do not perform additional browsing or MCP calls" in decision_skill
     assert "Return only the `trading_decision_v1` structure" in decision_skill
     assert "/external_evidence/<index>" in evidence_policy
+
+
+def test_stock_discovery_is_one_file_without_code_assets() -> None:
+    assert sorted(path.name for path in STOCK_DISCOVERY_ROOT.iterdir()) == [
+        "SKILL.md"
+    ]
 
 
 def test_market_research_has_one_reference_and_no_code_assets() -> None:

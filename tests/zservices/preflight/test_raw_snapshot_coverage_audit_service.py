@@ -57,6 +57,31 @@ def test_raw_snapshot_coverage_audit_calendar_missing(tmp_path: Path) -> None:
     assert out_last.exists()
 
 
+def test_raw_snapshot_coverage_audit_lists_every_registered_data_type(tmp_path: Path) -> None:
+    from share.types import DataType
+    from zservices.preflight.raw_snapshot_coverage_audit_service import (
+        generate_raw_snapshot_coverage_audit_report,
+    )
+
+    cal = tmp_path / "trad_data" / "unified" / "trading_calendar.csv"
+    _write_calendar(cal, open_days=["20260828"])
+    payload = generate_raw_snapshot_coverage_audit_report(
+        end_day="20260828",
+        lookback_years=0.1,
+        write=False,
+        root_dir=tmp_path,
+        calendar_ssot=cal,
+        datasets=[],
+    )
+
+    inventory = payload["registered_data_types"]
+    assert set(inventory) == {data_type.value for data_type in DataType}
+    assert inventory["news"]["status"] == "external_runtime_only"
+    assert inventory["policy"]["status"] == "external_runtime_only"
+    assert inventory["index_minute_30m"]["status"] == "retired_not_auto_repair"
+    assert inventory["fina_indicator"]["storage_mode"] == "period_based"
+
+
 def test_raw_snapshot_coverage_audit_counts_required_only(tmp_path: Path) -> None:
     from zservices.preflight.raw_snapshot_coverage_audit_service import (
         DatasetSpec,
@@ -169,7 +194,49 @@ def test_raw_snapshot_coverage_audit_includes_d_stage_sector_moneyflow_datasets(
     assert required_map["stk_limit_snapshot"] is True
     assert required_map["suspend_snapshot"] is True
     assert required_map["adj_factor_snapshot"] is True
+    assert "cyq_perf_snapshot" in keys
+    assert required_map["cyq_perf_snapshot"] is True
     assert required_map["margin_detail_snapshot"] is False
+
+
+def test_raw_snapshot_coverage_audits_margin_exchange_completeness(tmp_path: Path) -> None:
+    from zservices.preflight.raw_snapshot_coverage_audit_service import (
+        DATASETS_DEFAULT,
+        generate_raw_snapshot_coverage_audit_report,
+    )
+
+    calendar = tmp_path / "calendar.csv"
+    calendar.write_text("20260812,1\n20260813,1\n20260827,1\n", encoding="utf-8")
+    margin_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "margin" / "daily"
+    margin_dir.mkdir(parents=True)
+    header = "symbol,date,margin_balance\n"
+    (margin_dir / "20260812_margin.csv").write_text(header + "920000.BJ,20260812,1\n", encoding="utf-8")
+    (margin_dir / "20260813_margin.csv").write_text(
+        header + "600000.SH,20260813,1\n000001.SZ,20260813,1\n920000.BJ,20260813,1\n",
+        encoding="utf-8",
+    )
+    (margin_dir / "20260827_margin.csv").write_text(
+        header + "600000.SH,20260827,1\n920000.BJ,20260827,1\n",
+        encoding="utf-8",
+    )
+    payload = generate_raw_snapshot_coverage_audit_report(
+        end_day="20260827",
+        lookback_years=1,
+        write=False,
+        root_dir=tmp_path,
+        calendar_ssot=calendar,
+        datasets=[spec for spec in DATASETS_DEFAULT if spec.key == "margin_detail_snapshot"],
+    )
+    row = payload["datasets"][0]
+    assert row["latest_record_count"] == 2
+    assert row["latest_exchange_coverage"] == ["BJ", "SH"]
+    assert row["latest_missing_exchanges"] == ["SZ"]
+    assert row["latest_coverage_status"] == "partial"
+    assert row["trailing_coverage_status"]["20260812"] == "partial"
+    assert row["trailing_coverage_status"]["20260813"] == "complete"
+    assert row["trailing_missing_exchanges"]["20260813"] == []
+    assert row["trailing_coverage_status"]["20260827"] == "partial"
+    assert payload["registered_data_types"]["margin"]["status"] == "partial"
 
 
 def test_raw_snapshot_coverage_audit_uses_macro_yearly_layout(tmp_path: Path) -> None:
@@ -221,6 +288,60 @@ def test_raw_snapshot_coverage_audit_uses_macro_yearly_layout(tmp_path: Path) ->
     assert macro["latest_available_period"] == "20260703"
 
 
+def test_raw_snapshot_coverage_audits_partial_period_snapshot(tmp_path: Path) -> None:
+    from zservices.preflight.raw_snapshot_coverage_audit_service import (
+        generate_raw_snapshot_coverage_audit_report,
+    )
+
+    cal = tmp_path / "trad_data" / "unified" / "trading_calendar.csv"
+    _write_calendar(cal, open_days=["20260828"])
+    quarterly = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "fina_indicator" / "quarterly"
+    quarterly.mkdir(parents=True, exist_ok=True)
+    (quarterly / "20260331_fina_indicator.csv").write_text(
+        "symbol,ann_date,end_date\n600519.SH,20260408,20260331\n",
+        encoding="utf-8",
+    )
+    (quarterly / "20230331_fina_indicator.csv").write_text(
+        "symbol,ann_date,end_date\n" + "\n".join(
+            f"{i:06d}.SZ,20230408,20230331" for i in range(1, 11)
+        ) + "\n",
+        encoding="utf-8",
+    )
+
+    payload = generate_raw_snapshot_coverage_audit_report(
+        end_day="20260828",
+        lookback_years=0.1,
+        write=False,
+        root_dir=tmp_path,
+        calendar_ssot=cal,
+    )
+
+    report = payload["period_based"]["fina_indicator"]
+    assert report["expected_period"] == "20260331"
+    assert report["expected_record_count"] == 1
+    assert report["status"] == "partial"
+
+
+def test_raw_snapshot_coverage_period_snapshot_uses_last_disclosed_quarter_before_next_deadline(tmp_path: Path) -> None:
+    from zservices.preflight.raw_snapshot_coverage_audit_service import (
+        generate_raw_snapshot_coverage_audit_report,
+    )
+
+    cal = tmp_path / "trad_data" / "unified" / "trading_calendar.csv"
+    _write_calendar(cal, open_days=["20260801"])
+    payload = generate_raw_snapshot_coverage_audit_report(
+        end_day="20260801",
+        lookback_years=0.1,
+        write=False,
+        root_dir=tmp_path,
+        calendar_ssot=cal,
+    )
+
+    report = payload["period_based"]["fina_indicator"]
+    assert report["expected_period"] == "20260331"
+    assert report["status"] == "missing"
+
+
 def test_raw_snapshot_coverage_audit_reports_rl_raw_env_fact_readiness(tmp_path: Path) -> None:
     from zservices.preflight.raw_snapshot_coverage_audit_service import (
         DatasetSpec,
@@ -263,7 +384,149 @@ def test_raw_snapshot_coverage_audit_reports_rl_raw_env_fact_readiness(tmp_path:
     sector_global = payload["sector_global_snapshots"]
     assert breadth["status"] == "sparse"
     assert breadth["present_in_window"] == 1
-    assert "raw_breadth_history_sparse" in readiness["blockers"]
+    assert "raw_breadth_research_window_gaps" in readiness["blockers"]
     assert "sector_global_snapshots_missing" in readiness["blockers"]
+    assert "sector_research_window_gaps" in readiness["blockers"]
     assert sector_global["status"] == "missing"
+    assert readiness["research_window_calendar_days"] == 80
+    assert readiness["formal_serving_or_trading_gate"] is False
     assert readiness["no_training_or_trading_behavior_change"] is True
+
+
+def test_raw_env_readiness_does_not_block_on_gaps_before_rl_research_window(tmp_path: Path) -> None:
+    from zservices.preflight.raw_snapshot_coverage_audit_service import (
+        DatasetSpec,
+        generate_raw_snapshot_coverage_audit_report,
+    )
+
+    cal = tmp_path / "trad_data" / "unified" / "trading_calendar.csv"
+    _write_calendar(cal, open_days=["20250102", "20260101", "20260102", "20260103"])
+    stock_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    stock_dir.mkdir(parents=True, exist_ok=True)
+    for day in ("20260101", "20260102", "20260103"):
+        (stock_dir / f"{day}_stock_daily.csv").write_text("x\n", encoding="utf-8")
+    breadth_dir = tmp_path / "runtime_data" / "market_breadth_daily_history"
+    breadth_dir.mkdir(parents=True, exist_ok=True)
+    for day in ("20260101", "20260102", "20260103"):
+        dashed = f"{day[:4]}-{day[4:6]}-{day[6:]}"
+        (breadth_dir / f"{dashed}_demo_market_breadth_daily.json").write_text("{}", encoding="utf-8")
+    for name in ("ths_index", "ths_member"):
+        root = tmp_path / "trad_data" / "unified" / "raw" / "sector" / name
+        root.mkdir(parents=True, exist_ok=True)
+        (root / f"{name}_20260103.csv").write_text("x\n", encoding="utf-8")
+
+    sector_specs = [
+        DatasetSpec(
+            key=key,
+            rel_dir=f"trad_data/unified/raw/sector/{rel_dir}/daily",
+            filename_regex=regex,
+            required_each_open_day=True,
+            note="sector",
+        )
+        for key, rel_dir, regex in (
+            ("ths_daily_snapshot", "ths_daily", r"^(\d{8})_ths_daily\.csv$"),
+            (
+                "ths_industry_moneyflow_snapshot",
+                "moneyflow_ind_ths",
+                r"^(\d{8})_moneyflow_ind_ths\.csv$",
+            ),
+            (
+                "ths_concept_moneyflow_snapshot",
+                "moneyflow_cnt_ths",
+                r"^(\d{8})_moneyflow_cnt_ths\.csv$",
+            ),
+        )
+    ]
+    for spec in sector_specs:
+        root = tmp_path / spec.rel_dir
+        root.mkdir(parents=True, exist_ok=True)
+        suffix = {
+            "ths_daily_snapshot": "ths_daily",
+            "ths_industry_moneyflow_snapshot": "moneyflow_ind_ths",
+            "ths_concept_moneyflow_snapshot": "moneyflow_cnt_ths",
+        }[spec.key]
+        for day in ("20260101", "20260102", "20260103"):
+            (root / f"{day}_{suffix}.csv").write_text("x\n", encoding="utf-8")
+
+    payload = generate_raw_snapshot_coverage_audit_report(
+        end_day="20260103",
+        lookback_years=2,
+        write=False,
+        root_dir=tmp_path,
+        calendar_ssot=cal,
+        datasets=[
+            DatasetSpec(
+                key="stock_daily_snapshot",
+                rel_dir="trad_data/unified/raw/stock/stock_daily/daily",
+                filename_regex=r"^(\d{8})_stock_daily\.csv$",
+                required_each_open_day=True,
+                note="required",
+            )
+        ]
+        + sector_specs,
+    )
+
+    readiness = payload["rl_raw_env_facts_readiness"]
+    assert payload["market_breadth_history"]["status"] == "sparse"
+    assert readiness["status"] == "ready"
+    assert readiness["raw_breadth_research_window_missing_open_days"] == []
+    assert readiness["historical_limitations"] == [
+        "market_breadth_gaps_before_research_window",
+        "sector_history_gaps_before_research_window",
+    ]
+
+
+def test_sector_global_snapshot_uses_latest_version_at_or_before_as_of(tmp_path: Path) -> None:
+    from zservices.preflight.raw_snapshot_coverage_audit_service import (
+        generate_raw_snapshot_coverage_audit_report,
+    )
+
+    calendar = tmp_path / "trad_data" / "unified" / "trading_calendar.csv"
+    _write_calendar(calendar, open_days=["20260828"])
+    for name in ("ths_index", "ths_member"):
+        root = tmp_path / "trad_data" / "unified" / "raw" / "sector" / name
+        root.mkdir(parents=True, exist_ok=True)
+        (root / f"{name}_20260823.csv").write_text("x\n", encoding="utf-8")
+        (root / f"{name}_20260830.csv").write_text("future\n", encoding="utf-8")
+
+    payload = generate_raw_snapshot_coverage_audit_report(
+        end_day="20260828",
+        lookback_years=0.1,
+        write=False,
+        root_dir=tmp_path,
+        calendar_ssot=calendar,
+    )
+
+    item = payload["sector_global_snapshots"]["items"]["ths_index"]
+    assert item["latest_version_day"] == "20260823"
+    assert item["latest_available_version_day"] == "20260830"
+    assert item["future_version_days"] == ["20260830"]
+    assert item["status"] == "ready"
+    assert item["lag_days_vs_end_day"] == 5
+
+
+def test_sector_global_snapshot_reports_future_only_without_as_of_version(tmp_path: Path) -> None:
+    from zservices.preflight.raw_snapshot_coverage_audit_service import (
+        generate_raw_snapshot_coverage_audit_report,
+    )
+
+    calendar = tmp_path / "trad_data" / "unified" / "trading_calendar.csv"
+    _write_calendar(calendar, open_days=["20260828"])
+    for name in ("ths_index", "ths_member"):
+        root = tmp_path / "trad_data" / "unified" / "raw" / "sector" / name
+        root.mkdir(parents=True, exist_ok=True)
+        (root / f"{name}_20260830.csv").write_text("future\n", encoding="utf-8")
+
+    payload = generate_raw_snapshot_coverage_audit_report(
+        end_day="20260828",
+        lookback_years=0.1,
+        write=False,
+        root_dir=tmp_path,
+        calendar_ssot=calendar,
+    )
+
+    item = payload["sector_global_snapshots"]["items"]["ths_index"]
+    assert item["latest_version_day"] is None
+    assert item["latest_available_version_day"] == "20260830"
+    assert item["status"] == "future_only"
+    assert "ths_index" in payload["sector_global_snapshots"]["missing"]

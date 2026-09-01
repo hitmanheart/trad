@@ -21,6 +21,7 @@ from zservices.preflight.distribution_t_track_formal_pre_review_service import (
 from zservices.preflight.formal_evidence_summary_service import (
     build_team_gate_context_summary,
 )
+from zservices.preflight.formal_team_snapshot_guard import filter_formal_team_snapshot_payload
 from zservices.preflight.held_quality_for_team_gate_shadow_service import (
     build_held_quality_for_team_gate_shadow_summary,
 )
@@ -230,6 +231,12 @@ def generate_trading_plan_briefing_report(
         preferred_root=out_root,
         try_read_json=_try_read_json,
     )
+    team_seat_budget = filter_formal_team_snapshot_payload(
+        key="team_seat_budget",
+        payload=team_seat_budget,
+        loaded_path=out_root / Path("team_seat_budget_last.json"),
+    )
+    team_seat_budget = dict(team_seat_budget) if isinstance(team_seat_budget, dict) else None
     structure_intent_live_latest = load_structure_intent_live_latest(input_root=out_root)
     structure_intent_report = (
         structure_intent_live_latest.get("payload")

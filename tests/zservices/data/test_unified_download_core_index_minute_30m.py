@@ -137,6 +137,34 @@ def test_build_metadata_range_and_extras_accepts_mixed_trade_date_types() -> Non
     assert extra == {}
 
 
+def test_margin_metadata_records_exchange_coverage() -> None:
+    complete = pd.DataFrame(
+        {"symbol": ["600000.SH", "000001.SZ", "920000.BJ"], "date": ["20260813"] * 3}
+    )
+    _, _, complete_extra = UnifiedDataDownloadCore._build_metadata_range_and_extras(
+        DataType.MARGIN, complete, "20260813", "20260813"
+    )
+    assert complete_extra["coverage_status"] == "complete"
+    assert complete_extra["exchange_coverage"] == ["BJ", "SH", "SZ"]
+    assert complete_extra["missing_exchanges"] == []
+
+    partial = complete.iloc[[0, 2]].copy()
+    _, _, partial_extra = UnifiedDataDownloadCore._build_metadata_range_and_extras(
+        DataType.MARGIN, partial, "20260827", "20260827"
+    )
+    assert partial_extra["coverage_status"] == "partial"
+    assert partial_extra["missing_exchanges"] == ["SZ"]
+
+
+def test_margin_metadata_marks_unrecognized_symbols_unknown() -> None:
+    frame = pd.DataFrame({"symbol": ["600000", "000001"], "date": ["20260812", "20260812"]})
+    _, _, extra = UnifiedDataDownloadCore._build_metadata_range_and_extras(
+        DataType.MARGIN, frame, "20260812", "20260812"
+    )
+    assert extra["coverage_status"] == "unknown"
+    assert extra["missing_exchanges"] == ["SH", "SZ", "BJ"]
+
+
 def test_download_index_minute_30m_uses_intraday_datetime_range(tmp_path: Path) -> None:
     class _DummyHandler:
         def __init__(self) -> None:

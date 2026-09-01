@@ -2311,6 +2311,49 @@ def test_load_market_env_plan_metadata_prefers_pointer_values(tmp_path: Path, mo
     assert out["pointer_generated_at"] == "2026-01-08T00:00:00+00:00"
 
 
+def test_load_market_env_plan_metadata_does_not_read_current_pointer_for_replay_bound_evidence(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_market_env as mod,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    _write_json(
+        tmp_path / "runtime_data" / "market_env_daily_facts_last.json",
+        {
+            "status": "ready",
+            "generated_at_utc": "2026-01-09T00:00:00+00:00",
+            "model_feature_profile": "future_profile",
+            "model_version_id": "future_v2",
+        },
+    )
+
+    out = mod.load_market_env_plan_metadata(
+        market_env_evidence={
+            "status": "success",
+            "as_of_date": "2026-01-08",
+            "model_version": "historical_v1",
+            "pointer_generated_at": "2026-01-08T00:00:00+00:00",
+            "replay_bound": True,
+        }
+    )
+
+    assert out["binding_scope"] == "replay_bound_evidence"
+    assert out["model_version"] == "historical_v1"
+    assert out["feature_profile"] == "unknown"
+    assert out["pointer_generated_at"] == "2026-01-08T00:00:00+00:00"
+
+
+def test_write_plan_json_creates_parent_for_isolated_staging_path(tmp_path: Path) -> None:
+    from zservices.trading import trading_plan_generation_shared as shared
+
+    target = tmp_path / "replay" / ".staging" / "trading_plan_baseline.json"
+    shared.write_plan_json(target, {"status": "ready"})
+
+    assert json.loads(target.read_text(encoding="utf-8")) == {"status": "ready"}
+
+
 def test_extract_cost_price_by_symbol_from_account_config_uses_shared_helper() -> None:
     from zservices.trading import trading_plan_generation_shared as shared
     from zservices.trading.trading_plan_generation_service_modules import (

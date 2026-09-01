@@ -175,12 +175,26 @@ def main() -> int:
     p.add_argument("--watch", type=int, default=0, help="watch mode: poll every N seconds")
     args = p.parse_args()
 
-    path = Path(str(args.path)) if str(args.path or "").strip() else (_auto_pick_path(str(args.run_id or "").strip()) or Path(""))
+    path: Path | None = (
+        Path(str(args.path))
+        if str(args.path or "").strip()
+        else _auto_pick_path(str(args.run_id or "").strip())
+    )
     if int(args.watch or 0) <= 0:
-        if not path or not path.exists():
+        if path is None:
+            print("未找到 RL 训练进度文件：自动搜索无结果")
+            return 2
+        if not path.exists():
             print(f"未找到 RL 训练进度文件：{path}")
             return 2
-        obj = json.loads(path.read_text(encoding="utf-8"))
+        if not path.is_file():
+            print(f"RL 训练进度路径不是文件：{path}")
+            return 2
+        try:
+            obj = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            print(f"读取进度文件失败：{exc}")
+            return 2
         if not isinstance(obj, dict):
             print("进度文件不是 dict JSON")
             return 2
@@ -189,7 +203,7 @@ def main() -> int:
 
     interval = max(1, int(args.watch))
     while True:
-        if path and path.exists():
+        if path is not None and path.exists() and path.is_file():
             try:
                 obj = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(obj, dict):
@@ -198,8 +212,12 @@ def main() -> int:
                     print("进度文件不是 dict JSON")
             except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
                 print(f"读取进度文件失败：{exc}")
-        else:
+        elif path is None:
+            print("未找到 RL 训练进度文件：自动搜索无结果")
+        elif not path.exists():
             print(f"未找到 RL 训练进度文件：{path}")
+        else:
+            print(f"RL 训练进度路径不是文件：{path}")
         time.sleep(interval)
 
 

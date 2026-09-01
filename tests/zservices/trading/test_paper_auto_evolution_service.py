@@ -210,3 +210,34 @@ def test_paper_auto_evolution_ignores_historical_raw_snapshot_gaps_when_current_
     assert out.get("status") == "applied"
     decision = _as_object_dict(out.get("decision"))
     assert decision.get("apply") is True
+
+
+def test_paper_auto_evolution_skips_when_current_window_evidence_is_stale(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_json(Path("config/system/paper_auto_evolution_config.json"), {"enabled": True})
+    _write_json(
+        Path("runtime_data/trading_policy_tuning_last.json"),
+        _minimal_tuning_report(window_end="2026-02-14", portfolio_days=58),
+    )
+    _write_json(
+        Path("runtime_data/raw_snapshot_coverage_last.json"),
+        {"status": "success", "summary": {"missing_required_total": 794}},
+    )
+    _write_json(
+        Path("runtime_data/required_open_day_snapshot_gap_repair_last.json"),
+        {
+            "status": "success",
+            "end_day": "20260213",
+            "missing_required_end_day_keys": ["ths_industry_moneyflow_snapshot"],
+        },
+    )
+
+    from zservices.trading.paper_auto_evolution_service import maybe_apply_paper_auto_evolution
+
+    out = maybe_apply_paper_auto_evolution(write=False)
+
+    assert out["status"] == "skipped"
+    decision = _as_object_dict(out["decision"])
+    assert decision["reason"] == "raw_snapshot_current_window_evidence_stale"

@@ -72,7 +72,7 @@ def test_research_account_cannot_fall_back_to_formal_team_history_paths() -> Non
 
     with pytest.raises(
         RuntimeError,
-        match="research_account_requires_isolated_team_account_exposure_paths",
+        match="research_account_requires_explicit_team_snapshot_root",
     ):
         build_and_persist_team_account_exposure_snapshot(
             as_of_date="2026-01-08",
@@ -82,7 +82,7 @@ def test_research_account_cannot_fall_back_to_formal_team_history_paths() -> Non
 
     with pytest.raises(
         RuntimeError,
-        match="research_account_requires_isolated_team_seat_budget_paths",
+        match="research_account_requires_explicit_team_snapshot_root",
     ):
         build_and_persist_team_seat_budget_snapshot(
             as_of_date="2026-01-08",
@@ -92,6 +92,235 @@ def test_research_account_cannot_fall_back_to_formal_team_history_paths() -> Non
             cfg=SimpleNamespace(),
         )
 
+
+def test_replay_account_uses_replay_local_team_snapshot_paths() -> None:
+    from zservices.trading.team_account_exposure_service import (
+        _resolve_paths_from_account_config as resolve_exposure_paths,
+    )
+    from zservices.trading.team_seat_budget_snapshot_service import (
+        _resolve_paths_from_account_config as resolve_budget_paths,
+    )
+
+    account_config = {
+        "source": "ssot(/app/ai_trading/runtime/replay/runs/replay_case/accounts/A)",
+        "research_only": True,
+        "research_root": "/app/ai_trading/runtime/replay/runs/replay_case",
+        "research_account_identity": {"lane_id": "A", "epoch_id": "replay_case"},
+    }
+
+    exposure_paths = resolve_exposure_paths(account_config)
+    budget_paths = resolve_budget_paths(account_config)
+
+    assert exposure_paths.base_dir == Path(
+        "/app/ai_trading/runtime/replay/runs/replay_case/reports/team_account_exposure"
+    )
+    assert budget_paths.base_dir == Path(
+        "/app/ai_trading/runtime/replay/runs/replay_case/reports/team_seat_budget"
+    )
+    assert "runtime_data" not in exposure_paths.last_path.parts
+    assert "runtime_data" not in budget_paths.last_path.parts
+
+
+def test_replay_account_persistence_cannot_write_formal_team_snapshot_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from zservices.trading.team_account_exposure_service import (
+        build_and_persist_team_account_exposure_snapshot,
+    )
+    from zservices.trading.team_seat_budget_snapshot_service import (
+        build_and_persist_team_seat_budget_snapshot,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TRAD_DATA_DIR", str((tmp_path / "trad_data").as_posix()))
+    monkeypatch.setattr(
+        "zservices.trading.team_account_exposure_service.get_local_unified_data_manager",
+        lambda force_new=False: _FakeLocalExposureUDM(),
+    )
+    _prepare_stock_basic_snapshot(tmp_path, as_of_yyyymmdd="20260108")
+
+    account_root = tmp_path / "ai_trading" / "runtime" / "replay" / "runs" / "case" / "accounts" / "A"
+    account_config = {
+        "source": f"ssot({account_root.as_posix()})",
+        "research_only": True,
+        "research_root": str(account_root.parent.parent),
+        "research_account_identity": {"lane_id": "A", "epoch_id": "research_case"},
+        "positions": {},
+        "seats": {},
+        "total_value": 200000.0,
+        "available_cash": 200000.0,
+    }
+    exposure = build_and_persist_team_account_exposure_snapshot(
+        as_of_date="2026-01-08", account_config=account_config, signals_list=[]
+    )
+    budget = build_and_persist_team_seat_budget_snapshot(
+        as_of_date="2026-01-08",
+        trader_types=["stable"],
+        signals_list=[],
+        account_config=account_config,
+        cfg=SimpleNamespace(target_gross_exposure=1.0, exposure_cap=0.9),
+        account_exposure=exposure,
+    )
+
+    assert Path(str(exposure["artifacts"]["last_path"])).is_relative_to(
+        tmp_path / "ai_trading" / "runtime" / "replay" / "runs" / "case" / "reports"
+    )
+    assert Path(str(budget["artifacts"]["last_path"])).is_relative_to(
+        tmp_path / "ai_trading" / "runtime" / "replay" / "runs" / "case" / "reports"
+    )
+    assert not (tmp_path / "runtime_data" / "team_account_exposure_last.json").exists()
+    assert not (tmp_path / "runtime_data" / "team_seat_budget_last.json").exists()
+
+
+def test_research_identity_cannot_use_formal_team_snapshot_paths() -> None:
+    from zservices.trading.team_account_exposure_service import (
+        build_and_persist_team_account_exposure_snapshot,
+    )
+    from zservices.trading.team_seat_budget_snapshot_service import (
+        build_and_persist_team_seat_budget_snapshot,
+    )
+
+    account_config = {
+        "source": "ssot(runtime_data/accounting)",
+        "research_only": True,
+        "research_root": "runtime_data",
+        "research_account_identity": {"lane_id": "A", "epoch_id": "research_a_demo"},
+    }
+    with pytest.raises(
+        RuntimeError,
+        match="research_account_formal_team_account_exposure_path_forbidden",
+    ):
+        build_and_persist_team_account_exposure_snapshot(
+            as_of_date="2026-01-08",
+            account_config=account_config,
+            signals_list=[],
+        )
+    with pytest.raises(
+        RuntimeError,
+        match="research_account_formal_team_seat_budget_path_forbidden",
+    ):
+        build_and_persist_team_seat_budget_snapshot(
+            as_of_date="2026-01-08",
+            trader_types=["stable"],
+            signals_list=[],
+            account_config=account_config,
+            cfg=SimpleNamespace(),
+        )
+
+
+def test_research_account_cannot_use_explicit_formal_team_snapshot_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from zservices.trading.team_account_exposure_service import (
+        TeamAccountExposurePaths,
+        build_and_persist_team_account_exposure_snapshot,
+    )
+    from zservices.trading.team_seat_budget_snapshot_service import (
+        TeamSeatBudgetPaths,
+        build_and_persist_team_seat_budget_snapshot,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    formal_runtime = tmp_path / "runtime_data"
+    research_account = {"source": "research(compare_sandbox)"}
+    research_account.update(
+        {
+            "research_only": True,
+            "research_root": str(tmp_path / "research"),
+            "research_account_identity": {"lane_id": "A", "epoch_id": "compare_sandbox"},
+        }
+    )
+    with pytest.raises(
+        RuntimeError, match="research_account_requires_isolated_team_account_exposure_paths"
+    ):
+        build_and_persist_team_account_exposure_snapshot(
+            as_of_date="2026-01-08",
+            account_config=research_account,
+            signals_list=[],
+            paths=TeamAccountExposurePaths(base_dir=formal_runtime),
+        )
+    with pytest.raises(
+        RuntimeError, match="research_account_requires_isolated_team_seat_budget_paths"
+    ):
+        build_and_persist_team_seat_budget_snapshot(
+            as_of_date="2026-01-08",
+            trader_types=["stable"],
+            signals_list=[],
+            account_config=research_account,
+            cfg=SimpleNamespace(),
+            paths=TeamSeatBudgetPaths(base_dir=formal_runtime),
+        )
+
+
+def test_research_account_root_uses_lane_local_team_snapshot_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from zservices.trading.team_account_exposure_service import (
+        build_and_persist_team_account_exposure_snapshot,
+    )
+    from zservices.trading.team_seat_budget_snapshot_service import (
+        build_and_persist_team_seat_budget_snapshot,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    account_root = tmp_path / "ai_trading" / "runtime" / "accounts" / "A"
+    account_config = {
+        "source": f"ssot({account_root.as_posix()})",
+        "research_only": True,
+        "research_root": str(account_root),
+        "research_account_identity": {"lane_id": "A", "epoch_id": "research_a_demo"},
+        "total_value": 100000.0,
+        "available_cash": 100000.0,
+    }
+    exposure = build_and_persist_team_account_exposure_snapshot(
+        as_of_date="2026-01-08",
+        account_config=account_config,
+        signals_list=[],
+    )
+    budget = build_and_persist_team_seat_budget_snapshot(
+        as_of_date="2026-01-08",
+        trader_types=["stable"],
+        signals_list=[],
+        account_config=account_config,
+        cfg=SimpleNamespace(
+            target_gross_exposure=1.0,
+            exposure_cap=0.9,
+            max_orders_per_trader=3,
+            max_position_size=0.1,
+        ),
+    )
+
+    exposure_path = str(exposure["artifacts"]["last_path"]).replace("\\", "/")
+    budget_path = str(budget["artifacts"]["last_path"]).replace("\\", "/")
+    assert exposure_path.endswith("/ai_trading/runtime/accounts/A/reports/team_account_exposure/team_account_exposure_last.json")
+    assert budget_path.endswith("/ai_trading/runtime/accounts/A/reports/team_seat_budget/team_seat_budget_last.json")
+
+
+def test_historical_and_compare_account_sources_are_isolated() -> None:
+    from zservices.trading.team_account_exposure_service import (
+        _resolve_paths_from_account_config as resolve_exposure_paths,
+    )
+    from zservices.trading.team_seat_budget_snapshot_service import (
+        _resolve_paths_from_account_config as resolve_budget_paths,
+    )
+
+    sources = [
+        "ssot(runtime_data/accounting/account_snapshot_history)",
+        "isolated_account_snapshot_root(/app/research/accounts/A/account_snapshot_history)",
+    ]
+    for source in sources:
+        cfg = {
+            "source": source,
+            "research_only": True,
+            "research_root": "/app/research/runs/compare_case",
+            "research_account_identity": {"lane_id": "A", "epoch_id": "compare_case"},
+        }
+        exposure = resolve_exposure_paths(cfg)
+        budget = resolve_budget_paths(cfg)
+        assert "team_account_exposure_last.json" in exposure.last_path.as_posix()
+        assert "team_seat_budget_last.json" in budget.last_path.as_posix()
+        assert exposure.base_dir != Path("runtime_data")
+        assert budget.base_dir != Path("runtime_data")
 
 class _FakeLocalExposureUDM:
     def load_sector_member(self, date: str | None = None) -> pd.DataFrame:

@@ -262,6 +262,37 @@ def test_policy_raw_generation_uses_existing_generation_and_adapter_apis(
     assert final["shadow_plan"]["plan_kind"] == "r_policy_raw"
 
 
+def test_formal_market_env_evidence_is_bound_to_the_historical_plan(tmp_path: Path) -> None:
+    formal = tmp_path / "formal.json"
+    evidence = {
+        "status": "success",
+        "as_of_date": "2026-01-05",
+        "model_version": "market_env_v1",
+    }
+    _write_json(formal, {"plan_metadata": {"as_of_date": "2026-01-05"}, "diagnostics": {"market_env": evidence}})
+
+    bound = svc._formal_market_env_evidence(
+        formal_plan_path=formal,
+        as_of_date="2026-01-05",
+    )
+
+    assert bound["model_version"] == "market_env_v1"
+    assert bound["replay_bound"] is True
+
+
+def test_formal_market_env_evidence_missing_is_explicitly_unavailable(tmp_path: Path) -> None:
+    formal = tmp_path / "formal.json"
+    _write_json(formal, {"plan_metadata": {"as_of_date": "2026-01-05"}, "diagnostics": {}})
+
+    bound = svc._formal_market_env_evidence(
+        formal_plan_path=formal,
+        as_of_date="2026-01-05",
+    )
+
+    assert bound["status"] == "unavailable"
+    assert bound["replay_bound"] is True
+
+
 def test_prepare_day_uses_isolated_r_and_a_accounts_then_publishes_outbox(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -364,6 +395,7 @@ def test_prepare_day_two_infers_common_previous_account_day(
     _patch_enabled_policy(monkeypatch)
     observed_previous: list[str | None] = []
     observed_market_snapshots: list[object] = []
+    observed_execution_symbols: list[list[str]] = []
     market_snapshot = {
         "schema_version": "named_seat_execution_market_snapshot_v1",
         "plan_date": "2026-01-05",
@@ -381,11 +413,26 @@ def test_prepare_day_two_infers_common_previous_account_day(
         "_load_sealed_selection_plan_root",
         lambda **_kwargs: research / "plans" / "A" / "fallback" / "2026-01-05",
     )
-    monkeypatch.setattr(svc, "_plan_order_symbols", lambda _root: ["000001.SZ"])
+    monkeypatch.setattr(
+        svc,
+        "_plan_order_symbols",
+        lambda root: (
+            ["000001.SZ"]
+            if "/plans/R/" in Path(root).as_posix()
+            else ["300001.SZ"]
+        ),
+    )
+
+    def _market_snapshot(**kwargs: object) -> dict[str, object]:
+        symbols = kwargs.get("symbols")
+        assert isinstance(symbols, list)
+        observed_execution_symbols.append([str(item) for item in symbols])
+        return market_snapshot
+
     monkeypatch.setattr(
         svc,
         "build_named_seat_execution_market_snapshot",
-        lambda **_kwargs: market_snapshot,
+        _market_snapshot,
     )
 
     def _ensure(**kwargs: object) -> tuple[dict[str, object], dict[str, object]]:
@@ -442,7 +489,23 @@ def test_prepare_day_two_infers_common_previous_account_day(
         "decision_cutoff": "2026-01-06T15:01:00+08:00",
         "execution_date": "2026-01-07",
     }
-    monkeypatch.setattr(svc, "build_ai_trading_decision_request", lambda **_kwargs: compact)
+    pipeline_calls: list[tuple[str, dict[str, object]]] = []
+
+    def _maintain_watch(**kwargs: object) -> dict[str, object]:
+        pipeline_calls.append(("watch", dict(kwargs)))
+        return {
+            "status": "completed",
+            "as_of_date": "2026-01-06",
+            "research_only": True,
+            "automatic_buy": False,
+        }
+
+    def _build_request(**kwargs: object) -> dict[str, object]:
+        pipeline_calls.append(("request", dict(kwargs)))
+        return compact
+
+    monkeypatch.setattr(svc, "run_ai_stock_watch_maintenance", _maintain_watch)
+    monkeypatch.setattr(svc, "build_ai_trading_decision_request", _build_request)
     monkeypatch.setattr(
         svc,
         "publish_ai_trading_decision_outbox",
@@ -461,6 +524,20 @@ def test_prepare_day_two_infers_common_previous_account_day(
     assert result["status"] == "prepared"
     assert observed_previous == ["2026-01-05", "2026-01-05"]
     assert observed_market_snapshots == [market_snapshot, market_snapshot]
+    assert observed_execution_symbols == [["000001.SZ", "300001.SZ"]]
+    assert [name for name, _kwargs in pipeline_calls] == ["watch", "request"]
+    watch_kwargs = pipeline_calls[0][1]
+    request_kwargs = pipeline_calls[1][1]
+    assert watch_kwargs["account_path"] == (
+        research
+        / "accounts"
+        / "A"
+        / "account_snapshot_history"
+        / "2026-01-06_account_snapshot.json"
+    )
+    assert watch_kwargs["watch_root"] == research / "watchlist"
+    assert request_kwargs["stock_watch_root"] == research / "watchlist"
+    assert result["stock_watch_maintenance"]["status"] == "completed"
 
 
 def test_prepare_resumes_missing_a_day_without_repeating_completed_r(
@@ -599,7 +676,17 @@ def test_prepare_resumes_missing_a_day_without_repeating_completed_r(
         "decision_cutoff": "2026-01-06T15:01:00+08:00",
         "execution_date": "2026-01-07",
     }
-    monkeypatch.setattr(svc, "build_ai_trading_decision_request", lambda **_kwargs: compact)
+    request_calls: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        svc,
+        "run_ai_stock_watch_maintenance",
+        lambda **_kwargs: (_ for _ in ()).throw(ValueError("watch_fixture_missing")),
+    )
+    monkeypatch.setattr(
+        svc,
+        "build_ai_trading_decision_request",
+        lambda **kwargs: request_calls.append(dict(kwargs)) or compact,
+    )
     monkeypatch.setattr(
         svc,
         "publish_ai_trading_decision_outbox",
@@ -619,6 +706,9 @@ def test_prepare_resumes_missing_a_day_without_repeating_completed_r(
     assert ensure_calls == ["R", "A"]
     assert result["account_steps"]["R"]["status"] == "already_advanced"
     assert result["account_steps"]["A"]["status"] == "advanced"
+    assert len(request_calls) == 1
+    assert result["stock_watch_maintenance"]["status"] == "failed_nonblocking"
+    assert result["stock_watch_maintenance"]["reason"] == "ValueError:watch_fixture_missing"
 
 
 def test_prepare_resumes_first_day_when_r_seed_completed_before_a(
@@ -1045,6 +1135,46 @@ def test_execution_selection_falls_back_and_rejects_changed_plan(tmp_path: Path)
         )
 
 
+def test_execution_selection_accepts_prior_request_bound_fallback_on_prepare_retry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, research = _project_and_research(tmp_path)
+    fallback = research / "plans" / "A" / "fallback" / "2026-01-05"
+    _write_plan_root(fallback)
+    monkeypatch.setattr(
+        svc,
+        "_request_identity_from_outbox",
+        lambda **_kwargs: {
+            "request_id": REQUEST_ID,
+            "ai_input_fingerprint": "a" * 64,
+            "policy_version": "policy-v1",
+            "plan_date": "2026-01-05",
+            "execution_date": "2026-01-06",
+        },
+    )
+
+    finalized = svc.seal_ai_trading_decision_execution_selection(
+        project_root=project,
+        research_root=research,
+        plan_date="2026-01-05",
+        execution_date="2026-01-06",
+        request_id=REQUEST_ID,
+        use_validated=False,
+    )
+    retried = svc.seal_ai_trading_decision_execution_selection(
+        project_root=project,
+        research_root=research,
+        plan_date="2026-01-05",
+        execution_date="2026-01-06",
+    )
+
+    assert finalized["selection_source"] == "fallback"
+    assert finalized["request_id"] == REQUEST_ID
+    assert retried["write_status"] == "exists"
+    assert retried["request_id"] == REQUEST_ID
+
+
 def test_finalize_materializes_ai_targets_with_public_order_builder(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1136,6 +1266,44 @@ def test_finalize_materializes_ai_targets_with_public_order_builder(
     assert selection["request_id"] == REQUEST_ID
 
 
+def test_finalize_rechecks_existing_receipt_before_reporting_materialized(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, research = _project_and_research(tmp_path)
+    _patch_enabled_policy(monkeypatch)
+    inbox = research / "inbox" / REQUEST_ID
+    _write_json(
+        inbox / "shadow_finalize_receipt.json",
+        {
+            "schema_version": svc.AI_SHADOW_FINALIZE_RECEIPT_SCHEMA_VERSION,
+            "status": "materialized",
+            "request_id": REQUEST_ID,
+            "research_only": True,
+            "track_id": "A",
+        },
+    )
+    monkeypatch.setattr(
+        svc,
+        "validate_and_publish_ai_trading_decision_response",
+        lambda **_kwargs: {
+            "status": "rejected",
+            "errors": ["runner_required_flags_mismatch"],
+        },
+    )
+
+    result = svc.finalize_ai_trading_decision_shadow_plan(
+        request_id=REQUEST_ID,
+        project_root=project,
+        research_root=research,
+    )
+
+    assert result["status"] == "validation_rejected"
+    assert result["account_write_performed"] is False
+    assert result["validation"]["errors"] == ["runner_required_flags_mismatch"]
+    assert result["existing_finalize_receipt"]["status"] == "materialized"
+
+
 def test_finalize_terminal_rejection_seals_named_fallback(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1218,6 +1386,14 @@ def test_research_root_outside_default_or_test_tree_is_rejected(tmp_path: Path) 
             plan_date="2026-01-05",
             execution_date="2026-01-06",
         )
+
+
+def test_replay_run_research_root_is_allowed(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    replay_root = project / "ai_trading" / "runtime" / "replay" / "runs" / "demo_001"
+    replay_root.mkdir(parents=True)
+    resolved = svc._resolve_research_root(project_root=project, research_root=replay_root)
+    assert resolved == replay_root
 
 
 def test_legacy_runtime_test_root_is_rejected(tmp_path: Path) -> None:

@@ -102,6 +102,8 @@ class _MarketDataManagerLike(Protocol):
 class _SelectionResultLike(Protocol):
     selected_symbols: object
     scores: object
+    ranked_symbols: object
+    ranked_scores: object
     trace_id: object
     diagnostics: object
     used_moe: object
@@ -471,6 +473,36 @@ def _resolve_top_k(
         except STOCK_SELECTION_TOP_K_PARSE_EXCEPTIONS:  # pragma: no cover
             top_k = default_top_k
     return max(0, top_k)
+
+
+def _build_ranked_score_audit_fields(
+    *,
+    ranked_symbols: object,
+    ranked_scores: object,
+) -> JsonDict:
+    """保留同一次 selector serving 的完整排序，供只读质量归因使用。
+
+    执行字段仍由 ``selected_symbols/scores`` 提供；排序留痕缺失或无法逐项解析时
+    直接不写入，避免产生看似完整但不可回放的诊断数据。
+    """
+    symbols = [str(item).strip() for item in (ranked_symbols if isinstance(ranked_symbols, list) else []) if str(item).strip()]
+    raw_scores = ranked_scores if isinstance(ranked_scores, list) else []
+    if not symbols or len(symbols) != len(raw_scores) or len(set(symbols)) != len(symbols):
+        return {}
+    scores: list[float] = []
+    for item in raw_scores:
+        try:
+            value = float(item)
+        except (TypeError, ValueError, OverflowError):
+            return {}
+        if not math.isfinite(value):
+            return {}
+        scores.append(value)
+    return {
+        "ranked_symbols": symbols,
+        "ranked_scores": scores,
+        "ranked_score_schema_version": "v1_float_aligned",
+    }
 
 
 @dataclass(frozen=True)
@@ -924,8 +956,25 @@ def _run_selection_for_traders(
         )
         result = run_stock_selection(selector, request, market_data)
 
-        ranked_symbols = list(getattr(result, "selected_symbols", None) or [])
-        ranked_scores = list(getattr(result, "scores", None) or [])
+        explicit_ranked_symbols = getattr(result, "ranked_symbols", None)
+        explicit_ranked_scores = getattr(result, "ranked_scores", None)
+        ranked_symbols = list(explicit_ranked_symbols or [])
+        ranked_scores = list(explicit_ranked_scores or [])
+        if not ranked_symbols or len(ranked_symbols) != len(ranked_scores):
+            # Compatibility for legacy/non-LGBM selector stubs.  A LGBM result
+            # with a larger candidate_count must never fall back to TopK here.
+            result_diag = _dict_or_empty(getattr(result, "diagnostics", None))
+            is_lgbm = str(result_diag.get("mode") or "").strip() == "lgbm_ranker"
+            candidate_count = _safe_int(result_diag.get("candidate_count"), 0)
+            selected_fallback = list(getattr(result, "selected_symbols", None) or [])
+            scores_fallback = list(getattr(result, "scores", None) or [])
+            if is_lgbm and candidate_count > len(selected_fallback):
+                raise RuntimeError(
+                    "lgbm_complete_rank_trace_missing:"
+                    f"candidate_count={candidate_count},selected_count={len(selected_fallback)}"
+                )
+            ranked_symbols = selected_fallback
+            ranked_scores = scores_fallback
 
         diag = _dict_or_empty(getattr(result, "diagnostics", None))
         mode = diag.get("mode")
@@ -948,7 +997,7 @@ def _run_selection_for_traders(
             excluded_short_history_universe
         )
 
-        by_trader[tt] = {
+        trader_payload: JsonDict = {
             "trader_type": tt,
             "universe_size": len(tt_universe),
             "universe_size_raw": raw_universe_size,
@@ -965,6 +1014,13 @@ def _run_selection_for_traders(
             "execution_history_gate": execution_history_gate,
             "trace_id": result.trace_id,
         }
+        trader_payload.update(
+            _build_ranked_score_audit_fields(
+                ranked_symbols=ranked_symbols,
+                ranked_scores=ranked_scores,
+            )
+        )
+        by_trader[tt] = trader_payload
 
         if challenger_candidate_universe_by_trader and challenger_candidate_universe_by_trader.get(
             tt
@@ -1024,7 +1080,7 @@ def _run_selection_for_traders(
             shadow_selection_mode = (
                 str(shadow_mode) if isinstance(shadow_mode, str) and shadow_mode else "unknown"
             )
-            shadow_by_trader[tt] = {
+            shadow_payload: JsonDict = {
                 "trader_type": tt,
                 "universe_size": len(shadow_universe),
                 "universe_size_raw": shadow_raw_universe_size,
@@ -1041,6 +1097,13 @@ def _run_selection_for_traders(
                 "execution_history_gate": shadow_execution_history_gate,
                 "trace_id": shadow_res.trace_id,
             }
+            shadow_payload.update(
+                _build_ranked_score_audit_fields(
+                    ranked_symbols=shadow_ranked_symbols,
+                    ranked_scores=shadow_ranked_scores,
+                )
+            )
+            shadow_by_trader[tt] = shadow_payload
 
     primary = _dict_or_empty(by_trader.get(primary_trader_type) or next(iter(by_trader.values())))
     return by_trader, shadow_by_trader, primary

@@ -1480,7 +1480,9 @@ def build_plan_artifact_runtime_fields(
 
 
 def write_plan_json(path: str | Path, payload: Mapping[str, object]) -> None:
-    with open(path, "w", encoding="utf-8") as f:
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
 
 

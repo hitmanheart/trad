@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from zservices.preflight import ai_trading_decision_exchange_service as exchange
 from zservices.preflight.ai_trading_decision_exchange_service import (
     publish_ai_trading_decision_outbox,
     validate_and_publish_ai_trading_decision_response,
@@ -54,6 +55,7 @@ def _compact_request() -> dict[str, object]:
         held, candidate = _symbols(trader)
         traders[trader] = {
             "selector_topn": [{"symbol": candidate, "score": 0.8}],
+            "discovery_candidates": [],
             "policy_raw_target_rows": [
                 {
                     "symbol": held,
@@ -94,8 +96,8 @@ def _compact_request() -> dict[str, object]:
             },
         }
     request: dict[str, object] = {
-        "schema_version": "ai_trading_decision_compact_request_v2",
-        "input_schema_version": "ai_trading_decision_input_v2",
+        "schema_version": "ai_trading_decision_compact_request_v3",
+        "input_schema_version": "ai_trading_decision_input_v3",
         "track_id": "A",
         "research_only": True,
         "write_performed": False,
@@ -134,7 +136,7 @@ def _compact_request() -> dict[str, object]:
         "preflight": {"status": "ready", "blockers": [], "warnings": []},
         "leakage_guard": {
             "status": "passed",
-            "allowlist_version": "ai_trading_decision_model_input_allowlist_v5",
+            "allowlist_version": "ai_trading_decision_model_input_allowlist_v6",
             "forbidden_paths": [],
         },
         "source_paths": {},
@@ -184,6 +186,7 @@ def _project_fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
     project_root = tmp_path / "project"
     repo_root = Path(__file__).resolve().parents[4]
     paths = (
+        "ai_trading/skills/stock-discovery/SKILL.md",
         "ai_trading/skills/market-research/SKILL.md",
         "ai_trading/skills/trading-decision/SKILL.md",
         "ai_trading/skills/market-research/references/source-policy.md",
@@ -218,8 +221,8 @@ def _project_fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
             "premarket_timezone": "Asia/Shanghai",
             "premarket_window_start": "08:15",
             "premarket_deadline": "09:10",
-            "skill_paths": [paths[0], paths[1]],
-            "reference_paths": [paths[2], paths[3], paths[4], paths[5]],
+            "skill_paths": [paths[0], paths[1], paths[2]],
+            "reference_paths": [paths[3], paths[4], paths[5], paths[6]],
             "mcp_server": {
                 "name": "tushareMcp",
                 "required": False,
@@ -227,7 +230,7 @@ def _project_fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
                 "allowed_host": "api.tushare.pro",
                 "enabled_tools": ["daily_basic", "moneyflow"],
             },
-            "output_schema_path": paths[6],
+            "output_schema_path": paths[7],
             "max_targets_per_seat": 80,
             "max_position_seat_local": 0.4,
             "gross_exposure_seat_local": 0.8,
@@ -299,9 +302,18 @@ def _publish_and_inbox(
             "mcp_enabled_tools_sha256": hashlib.sha256(
                 b'["daily_basic","moneyflow"]'
             ).hexdigest(),
+            "tool_activity_status": (
+                "observed" if response.get("external_evidence") else "none_observed"
+            ),
+            "tool_event_count": 1 if response.get("external_evidence") else 0,
+            "tool_names": ["mcp_tool_call"] if response.get("external_evidence") else [],
+            "tool_events_sha256": hashlib.sha256(b"mcp_tool_call").hexdigest()
+            if response.get("external_evidence")
+            else "",
             "sandbox": "read-only",
             "required_flags": [
                 "--search",
+                "--json",
                 "--disable",
                 "plugins",
                 "--disable",
@@ -345,6 +357,44 @@ def test_fixed_success_sample_publishes_validated_history(tmp_path: Path) -> Non
     assert (history / "response.validated.json").is_file()
     assert (history / "target_portfolio.json").is_file()
     assert (history / "manifest.json").is_file()
+    manifest = _dict(json.loads((history / "manifest.json").read_text(encoding="utf-8")))
+    evidence = _dict(manifest["research_evidence"])
+    assert evidence["status"] == "local_only"
+    assert evidence["external_evidence_count"] == 0
+
+
+def test_rejected_latest_request_marks_root_pointer_stale(tmp_path: Path) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+    request_id = _publish_and_inbox(
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+        response=_response(),
+    )
+    _write_json(
+        research / "manifest.json",
+        {
+            "schema_version": "ai_trading_decision_research_manifest_v1",
+            "status": "validated",
+            "latest_request_id": request_id,
+            "latest_as_of_date": "2026-08-26",
+            "latest_manifest_path": (
+                research / "history" / "2026-08-26" / request_id / "manifest.json"
+            ).as_posix(),
+        },
+    )
+    receipt_path = research / "inbox" / request_id / "runner_receipt.json"
+    receipt = _dict(json.loads(receipt_path.read_text(encoding="utf-8")))
+    receipt["required_flags"] = ["--invalid"]
+    _write_json(receipt_path, receipt)
+
+    result = _validate(project, policy, research, request_id)
+
+    assert result["status"] == "rejected"
+    root_manifest = _dict(json.loads((research / "manifest.json").read_text(encoding="utf-8")))
+    assert root_manifest["status"] == "stale"
+    assert root_manifest["latest_validator_status"] == "rejected"
+    assert "runner_required_flags_mismatch" in _list(root_manifest["latest_validator_errors"])
 
 
 def test_bundle_maps_canonical_ai_skills_into_ephemeral_discovery_paths(
@@ -367,10 +417,12 @@ def test_bundle_maps_canonical_ai_skills_into_ephemeral_discovery_paths(
     skills = [_dict(item) for item in _list(bundle["skills"])]
 
     assert [item["path"] for item in skills] == [
+        "ai_trading/skills/stock-discovery/SKILL.md",
         "ai_trading/skills/market-research/SKILL.md",
         "ai_trading/skills/trading-decision/SKILL.md",
     ]
     assert [item["workspace_path"] for item in skills] == [
+        ".agents/skills/stock-discovery/SKILL.md",
         ".agents/skills/market-research/SKILL.md",
         ".agents/skills/trading-decision/SKILL.md",
     ]
@@ -410,6 +462,45 @@ def test_external_evidence_after_local_cutoff_before_runner_finish_is_accepted(
 
     assert result["status"] == "validated"
     assert (research / "history" / "2026-08-26" / request_id).is_dir()
+
+
+def test_external_evidence_requires_observed_tool_activity(tmp_path: Path) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+    response = _response()
+    response["external_evidence"] = [
+        {
+            "category": "market",
+            "source_url": "https://example.com/market/claimed",
+            "source_tier": "authoritative_media",
+            "evidence_time": "2026-08-26T20:00:00+08:00",
+            "fact": "A dated market fact.",
+            "symbols": [],
+        }
+    ]
+    request_id = _publish_and_inbox(
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+        response=response,
+    )
+    receipt_path = research / "inbox" / request_id / "runner_receipt.json"
+    receipt = _dict(json.loads(receipt_path.read_text(encoding="utf-8")))
+    receipt.update(
+        {
+            "tool_activity_status": "none_observed",
+            "tool_event_count": 0,
+            "tool_names": [],
+            "tool_events_sha256": "",
+        }
+    )
+    _write_json(receipt_path, receipt)
+
+    result = _validate(project, policy, research, request_id)
+
+    assert result["status"] == "rejected"
+    assert "external_evidence_without_observed_tool_activity" in _list(
+        result["errors"]
+    )
 
 
 def test_external_evidence_after_runner_finish_is_rejected(tmp_path: Path) -> None:
@@ -578,6 +669,101 @@ def test_runner_outside_premarket_window_is_rejected(
     assert expected_error in _list(result["errors"])
 
 
+def test_historical_replay_uses_pit_cutoff_instead_of_current_premarket_window(
+    tmp_path: Path,
+) -> None:
+    project, policy, _ = _project_fixture(tmp_path)
+    replay_id = "fixture_replay_001"
+    research = (
+        project
+        / "ai_trading"
+        / "runtime"
+        / "replay"
+        / "runs"
+        / replay_id
+    )
+    _write_json(
+        research / "manifest.json",
+        {
+            "schema_version": "ai_trading_decision_historical_replay_manifest_v1",
+            "replay_id": replay_id,
+            "status": "valid",
+            "mode": "pit_preflight",
+            "research_only": True,
+            "window": {"trading_days": ["2026-08-26"]},
+        },
+    )
+    request_id = _publish_and_inbox(
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+        response=_response(),
+    )
+    receipt_path = research / "inbox" / request_id / "runner_receipt.json"
+    receipt = _dict(json.loads(receipt_path.read_text(encoding="utf-8")))
+    receipt.update(
+        {
+            "historical_replay": True,
+            "started_at": "2026-08-31T05:44:26+00:00",
+            "finished_at": "2026-08-31T05:48:04+00:00",
+        }
+    )
+    _write_json(receipt_path, receipt)
+
+    result = _validate(project, policy, research, request_id)
+
+    assert result["status"] == "validated"
+    assert "runner_started_outside_premarket_window" not in _list(result["errors"])
+    assert "runner_finished_after_premarket_deadline" not in _list(result["errors"])
+    root_manifest = _dict(json.loads((research / "manifest.json").read_text(encoding="utf-8")))
+    assert root_manifest["mode"] == "pit_model_replay_v1"
+    assert root_manifest["model_call_performed"] is True
+    assert root_manifest["model_phase_started_by_request_id"] == request_id
+    assert root_manifest["status"] == "valid"
+
+
+def test_historical_replay_rejects_external_evidence(tmp_path: Path) -> None:
+    project, policy, _ = _project_fixture(tmp_path)
+    replay_id = "fixture_replay_002"
+    research = project / "ai_trading" / "runtime" / "replay" / "runs" / replay_id
+    _write_json(
+        research / "manifest.json",
+        {
+            "schema_version": "ai_trading_decision_historical_replay_manifest_v1",
+            "replay_id": replay_id,
+            "status": "valid",
+            "mode": "pit_preflight",
+            "research_only": True,
+            "window": {"trading_days": ["2026-08-26"]},
+        },
+    )
+    response = _response()
+    response["external_evidence"] = [
+        {
+            "category": "market",
+            "source_url": "https://example.com/historical",
+            "evidence_time": "2026-08-26T19:00:00+08:00",
+            "summary": "must not be accepted during replay",
+            "applies_to": [],
+        }
+    ]
+    request_id = _publish_and_inbox(
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+        response=response,
+    )
+    receipt_path = research / "inbox" / request_id / "runner_receipt.json"
+    receipt = _dict(json.loads(receipt_path.read_text(encoding="utf-8")))
+    receipt["historical_replay"] = True
+    _write_json(receipt_path, receipt)
+
+    result = _validate(project, policy, research, request_id)
+
+    assert result["status"] == "rejected"
+    assert "historical_replay_external_evidence_forbidden" in _list(result["errors"])
+
+
 def test_fixed_schema_invalid_sample_is_rejected(tmp_path: Path) -> None:
     project, policy, research = _project_fixture(tmp_path)
     request_id = _publish_and_inbox(
@@ -728,6 +914,14 @@ def test_research_root_outside_project_contract_is_rejected(tmp_path: Path) -> N
             policy_path=policy,
             research_root=tmp_path / "outside",
         )
+
+
+def test_replay_run_research_root_is_allowed(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    replay_root = project / "ai_trading" / "runtime" / "replay" / "runs" / "demo_001"
+    replay_root.mkdir(parents=True)
+    resolved = exchange._resolve_research_root(project_root=project, research_root=replay_root)
+    assert resolved == replay_root
 
 
 def test_legacy_runtime_test_root_is_rejected(tmp_path: Path) -> None:

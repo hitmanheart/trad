@@ -1,0 +1,233 @@
+"""
+文件路径：tests/unit/tools/test_run_ai_data_health_check.py
+文件名：test_run_ai_data_health_check.py
+文件职责：锁定 AI 数据健康检查的模式、并发 deferred 与边界行为。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+import pytest
+
+import tools.run_ai_data_health_check as health
+
+
+def test_run_defers_when_health_check_lock_is_busy(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(health, "try_acquire_process_lock", lambda *, path: None)
+
+    result = health.run(mode="daily", end_day="2026-08-28", max_repair_days=5, dry_run=False)
+
+    assert result["status"] == "deferred"
+    assert result["reason"] == "health_check_already_running"
+    assert result["end_day"] == "20260828"
+
+
+def test_run_rejects_invalid_mode() -> None:
+    with pytest.raises(ValueError, match="invalid_mode"):
+        health.run(mode="monthly", end_day="2026-08-28", max_repair_days=5, dry_run=True)
+
+
+def test_margin_coverage_issues_reads_per_day_exchange_status() -> None:
+    audit = {
+        "datasets": [
+            {
+                "key": "margin_detail_snapshot",
+                "trailing_coverage_status": {
+                    "20260827": "complete",
+                    "20260828": "partial",
+                },
+            }
+        ]
+    }
+
+    assert health._margin_coverage_issues(audit) == ["20260828"]
+
+
+def test_margin_coverage_issues_does_not_return_days_after_audit_cutoff() -> None:
+    audit = {
+        "datasets": [
+            {
+                "key": "margin_detail_snapshot",
+                "trailing_coverage_status": {
+                    "20260828": "partial",
+                    "20260831": "partial",
+                },
+            }
+        ]
+    }
+
+    assert health._margin_coverage_issues(audit, end_day="20260830") == ["20260828"]
+
+
+def test_latest_calendar_day_uses_previous_session_before_evening_publish_window(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calendar = tmp_path / "trad_data" / "unified" / "trading_calendar.csv"
+    calendar.parent.mkdir(parents=True)
+    calendar.write_text("2026-08-28,1\n2026-08-31,1\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    early = health._latest_calendar_day(now=datetime(2026, 8, 31, 2, 0).astimezone())
+    evening = health._latest_calendar_day(now=datetime(2026, 8, 31, 20, 30).astimezone())
+
+    assert early == "20260828"
+    assert evening == "20260831"
+
+
+def test_margin_coverage_issues_uses_legacy_latest_fields() -> None:
+    audit = {
+        "datasets": [
+            {
+                "key": "margin_detail_snapshot",
+                "missing_latest_expected_open_day": True,
+                "latest_expected_open_day": "20260828",
+            }
+        ]
+    }
+
+    assert health._margin_coverage_issues(audit) == ["20260828"]
+
+
+def test_submit_margin_repairs_uses_scheduler_inbox_and_iso_date(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    submitted: list[dict[str, object]] = []
+
+    from zservices.jobs.data_update_scheduler.task_request_inbox import TaskRequestPaths
+
+    isolated_paths = TaskRequestPaths(base_dir=tmp_path / "task_requests")
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.task_request_inbox.TaskRequestPaths.default",
+        classmethod(lambda cls: isolated_paths),
+    )
+
+    def fake_submit(**kwargs: object) -> dict[str, object]:
+        submitted.append(dict(kwargs))
+        return {"payload_hash": "hash"}
+
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.task_request_inbox.submit_task_request",
+        fake_submit,
+    )
+    monkeypatch.setattr(health, "_health_request_already_terminal", lambda request_id: False)
+
+    result = health._submit_margin_repairs(mode="daily", days=["20260828"])
+
+    assert result["status"] == "submitted"
+    assert submitted[0]["request_id"] == "ai-data-health-daily-margin-20260828-force"
+    payload = submitted[0]["payload"]
+    assert isinstance(payload, dict)
+    assert payload["date"] == "2026-08-28"
+    assert payload["extra_metadata"]["force_download"] is True
+
+
+def test_submit_margin_repairs_skips_same_day_pending_request(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from zservices.jobs.data_update_scheduler.task_request_inbox import TaskRequestPaths
+
+    paths = TaskRequestPaths(base_dir=tmp_path / "task_requests")
+    paths.inbox_dir.mkdir(parents=True)
+    (paths.inbox_dir / "scheduler-retry.json").write_text(
+        '{"request_type":"data_download","payload":{"download_mode":"daily",'
+        '"data_types":["margin"],"extra_metadata":{"date":"2026-08-28"}}}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.task_request_inbox.TaskRequestPaths.default",
+        classmethod(lambda cls: paths),
+    )
+
+    def unexpected_submit(**kwargs: object) -> dict[str, object]:
+        raise AssertionError(f"unexpected duplicate request: {kwargs}")
+
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.task_request_inbox.submit_task_request",
+        unexpected_submit,
+    )
+
+    result = health._submit_margin_repairs(mode="daily", days=["20260828"])
+
+    assert result["status"] == "already_pending"
+    assert result["requests"] == [
+        {"request_id": "", "status": "already_pending", "day": "20260828"}
+    ]
+
+
+def test_fina_indicator_repair_period_only_returns_due_quarter() -> None:
+    assert health._fina_indicator_repair_period(
+        {"period_based": {"fina_indicator": {"status": "partial", "expected_period": "20260331"}}}
+    ) == "20260331"
+    assert health._fina_indicator_repair_period(
+        {"period_based": {"fina_indicator": {"status": "ready", "expected_period": "20260331"}}}
+    ) is None
+
+
+def test_health_request_terminal_guard_reads_receipt(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    from zservices.jobs.data_update_scheduler.task_request_inbox import TaskRequestPaths
+
+    paths = TaskRequestPaths(base_dir=tmp_path / "task_requests")
+    paths.receipts_dir.mkdir(parents=True)
+    (paths.receipts_dir / "health-id.json").write_text("{}\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.task_request_inbox.TaskRequestPaths.default",
+        classmethod(lambda cls: paths),
+    )
+
+    assert health._health_request_already_terminal("health-id") is True
+    assert health._health_request_already_terminal("other-id") is False
+
+
+def test_dry_run_does_not_write_operational_audit_or_receipt(monkeypatch: pytest.MonkeyPatch) -> None:
+    audit_calls: list[bool] = []
+    receipt_calls: list[object] = []
+
+    class FakeDownloadService:
+        def get_active_data_download_runtime_status(self) -> dict[str, object]:
+            return {"status": "idle", "has_active_download": False}
+
+    class FakeLock:
+        def release(self) -> None:
+            return None
+
+    def fake_audit(**kwargs: object) -> dict[str, object]:
+        audit_calls.append(bool(kwargs.get("write")))
+        return {"summary": {}, "period_based": {}, "registered_data_types": {}, "datasets": []}
+
+    monkeypatch.setattr(health, "_write_json", lambda path, payload: receipt_calls.append(payload))
+    monkeypatch.setattr("zservices.preflight.raw_snapshot_coverage_audit_service.generate_raw_snapshot_coverage_audit_report", fake_audit)
+    monkeypatch.setattr("zservices.data.data_download_web_service.DataDownloadWebService", FakeDownloadService)
+    monkeypatch.setattr("bootstrap_app_services.register_di_lifecycle_services", lambda _container: None)
+    monkeypatch.setattr("zinfra.di.bootstrap.get_container", lambda: object())
+    monkeypatch.setattr(health, "try_acquire_process_lock", lambda *, path: FakeLock())
+
+    result = health.run(mode="daily", end_day="2026-08-28", max_repair_days=5, dry_run=True)
+
+    assert result["status"] == "audited"
+    assert audit_calls == [False]
+    assert receipt_calls == []
+
+
+def test_submit_fina_indicator_repair_uses_single_period_scheduler_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    submitted: list[dict[str, object]] = []
+
+    def fake_submit(**kwargs: object) -> dict[str, object]:
+        submitted.append(dict(kwargs))
+        return {"payload_hash": "hash"}
+
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.task_request_inbox.submit_task_request",
+        fake_submit,
+    )
+    monkeypatch.setattr(health, "_health_request_already_terminal", lambda request_id: False)
+
+    result = health._submit_fina_indicator_repair(mode="weekly", period="20260331")
+
+    assert result["status"] == "submitted"
+    assert result["request_id"] == "ai-data-health-weekly-fina-indicator-20260331-repair"
+    payload = submitted[0]["payload"]
+    assert isinstance(payload, dict)
+    assert payload["download_mode"] == "quarterly_repair"
+    assert payload["period"] == "20260331"
+    assert payload["data_types"] == ["fina_indicator"]

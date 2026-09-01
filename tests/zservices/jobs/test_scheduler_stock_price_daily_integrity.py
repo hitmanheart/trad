@@ -133,6 +133,49 @@ def test_daily_stock_price_skips_non_trading_day(monkeypatch: pytest.MonkeyPatch
     assert dc.get("success") is True
 
 
+def test_daily_stock_price_normalizes_compact_date_before_calendar_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, Any]] = []
+    cal = _StubCalendar(trading_days={"2026-01-19"})
+    svc = _StubWebService(calendar=cal, calls=calls)
+
+    import zservices.jobs.data_update_scheduler.scheduler_handlers_mixin as web_mod
+
+    monkeypatch.setattr(web_mod, "_get_data_download_web_service", lambda: svc)
+    import zservices.data.download_status_manager as status_mod
+
+    monkeypatch.setattr(status_mod, "DownloadStatusManager", lambda: _StubStatusManager({}))
+    task = _make_task(mode="daily", date="20260119")
+
+    _Handlers()._handle_stock_price_update(task, context=_task_context(task))
+
+    assert calls and calls[0]["date"] == "2026-01-19"
+    dc = _require_mapping(task.metadata.get("data_collection"))
+    assert dc.get("date") == "2026-01-19"
+    assert dc.get("skipped") is False
+
+
+def test_incomplete_margin_exchange_failure_is_retryable() -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_handlers_mixin import (
+        _find_retryable_margin_failure,
+    )
+
+    result = {
+        "results": [
+            {
+                "data_type": DataType.MARGIN.value,
+                "status": "failed",
+                "error": "incomplete exchange coverage for trade_date snapshot",
+            }
+        ]
+    }
+
+    failure = _find_retryable_margin_failure(result)
+
+    assert failure is not None
+
+
 def test_daily_stock_price_retries_prev_trading_day_when_failed(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[dict[str, Any]] = []
     cal = _StubCalendar(trading_days={"2026-01-19", "2026-01-20"})
@@ -621,6 +664,54 @@ def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
     assert delayed.get("schedule_strategy") == "publish_window_followup"
     assert delayed.get("schedule_timezone") == "Asia/Shanghai"
     assert str(delayed.get("not_before") or "").startswith(f"{next_day}T01:45:00Z")
+
+
+def test_targeted_margin_repair_can_force_replace_partial_snapshot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "trad_data" / "unified" / "raw").mkdir(parents=True, exist_ok=True)
+
+    calls: list[dict[str, Any]] = []
+    today = "2026-04-08"
+    cal = _StubCalendar(trading_days={today})
+    svc = _StubWebService(calendar=cal, calls=calls)
+
+    import zservices.data.download_status_manager as status_mod
+    import zservices.jobs.data_update_scheduler.scheduler_handlers_mixin as web_mod
+
+    monkeypatch.setattr(web_mod, "_get_data_download_web_service", lambda: svc)
+    monkeypatch.setattr(status_mod, "DownloadStatusManager", lambda: _StubStatusManager({}))
+    monkeypatch.setattr(
+        _Handlers,
+        "_refresh_stock_behavior_after_stock_price_update",
+        lambda self, task, today: None,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        _Handlers,
+        "_sync_trad_data_snapshot_after_stock_price_update",
+        lambda self, task, today: None,
+        raising=False,
+    )
+
+    task = DataUpdateTask(
+        task_id="t_margin_force",
+        task_type=DataUpdateTaskType.STOCK_PRICE,
+        priority=TaskPriority.NORMAL,
+        metadata={
+            "download_mode": "daily",
+            "date": today,
+            "data_types": [DataType.MARGIN.value],
+            "force_download": True,
+        },
+    )
+    _Handlers()._handle_stock_price_update(task, context=_task_context(task))
+
+    assert calls and calls[0]["force"] is True
+    dc = _require_mapping(task.metadata.get("data_collection"))
+    assert dc.get("force_download") is True
 
 
 def test_daily_stock_price_rejects_read_only_write_env(

@@ -85,7 +85,7 @@ _ALLOWED_REQUEST_TYPES: set[str] = {
     "trading_account_cash_event",
 }
 
-_DATA_DOWNLOAD_MODES: set[str] = {"daily", "initial_download", "weekly_redownload"}
+_DATA_DOWNLOAD_MODES: set[str] = {"daily", "initial_download", "weekly_redownload", "quarterly_repair"}
 _RESET_CONFIRM_TEXT = "确认重置"
 _RESET_PASSWORD_ENV = "TRADING_ACCOUNT_RESET_PASSWORD"
 TASK_REQUEST_INBOX_PROCESS_EXCEPTIONS = (
@@ -846,6 +846,7 @@ def process_task_request_inbox(
                     "initial_download": "初始/历史下载（后台长任务）",
                     # NOTE: weekly_redownload 的自动 cron 已默认关闭；此模式用于应急回填或被 daily handler 自动触发。
                     "weekly_redownload": "应急回填：最近N个交易日 force 重拉（无 cron）",
+                    "quarterly_repair": "单季度财务指标有界修复（仅 FINA_INDICATOR）",
                 }
                 md: JsonDict = {
                     "download_mode": mode,
@@ -861,6 +862,29 @@ def process_task_request_inbox(
                     md["data_types"] = data_types
                 if isinstance(extra_metadata, dict):
                     md.update(dict(extra_metadata))
+
+                if mode == "quarterly_repair":
+                    period = str(payload.get("period") or "").replace("-", "").strip()
+                    if (
+                        len(period) != 8
+                        or not period.isdigit()
+                        or period[4:] not in {"0331", "0630", "0930", "1231"}
+                    ):
+                        raise RuntimeError("quarterly_repair_requires_period_yyyymmdd")
+                    try:
+                        datetime.strptime(period, "%Y%m%d")
+                    except ValueError as exc:
+                        raise RuntimeError("quarterly_repair_requires_period_yyyymmdd") from exc
+                    raw_types = data_types if isinstance(data_types, list) else []
+                    normalized_types = {
+                        str(item).strip().lower()
+                        for item in raw_types
+                        if isinstance(item, str) and str(item).strip()
+                    }
+                    if normalized_types and normalized_types != {"fina_indicator"}:
+                        raise RuntimeError("quarterly_repair_only_supports_fina_indicator")
+                    md["period"] = period
+                    md["data_types"] = ["fina_indicator"]
 
                 requested_types = _normalize_data_type_values(data_types)
                 active_downloads = list_active_data_download_tasks(limit=50)

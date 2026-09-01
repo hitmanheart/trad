@@ -6,6 +6,7 @@
 param(
     [string]$ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path,
     [string]$TaskName = "trad-ai-trading-decision-shadow",
+    [string]$DockerBootstrapTaskName = "trad-ai-docker-desktop-bootstrap",
     [ValidateRange(5, 1440)][int]$IntervalMinutes = 15,
     [string]$CodexHome = $env:CODEX_HOME,
     [string]$UserProfilePath = $env:USERPROFILE,
@@ -98,6 +99,9 @@ $resolvedProjectRoot = (Resolve-Path -LiteralPath $ProjectRoot).Path
 $runnerPath = (Resolve-Path -LiteralPath (
     Join-Path $resolvedProjectRoot "tools\windows\run_ai_trading_decision_host.ps1"
 )).Path
+$dockerBootstrapRunnerPath = (Resolve-Path -LiteralPath (
+    Join-Path $resolvedProjectRoot "tools\windows\run_ai_trading_docker_bootstrap_host.ps1"
+)).Path
 $policyPath = Join-Path $resolvedProjectRoot "config\ai_trading_decision_policy.json"
 if (-not (Test-Path -LiteralPath $policyPath -PathType Leaf)) {
     throw "ai_trading_decision_policy_missing:$policyPath"
@@ -137,10 +141,13 @@ $action = New-ScheduledTaskAction `
     -Execute $resolvedPowerShell `
     -Argument ($argumentParts -join " ") `
     -WorkingDirectory $resolvedProjectRoot
+# Task Scheduler otherwise exports StopAtDurationEnd=true without a
+# duration, which can leave the one-time trigger stuck after its first run.
 $trigger = New-ScheduledTaskTrigger `
     -Once `
     -At ((Get-Date).AddMinutes(1)) `
-    -RepetitionInterval (New-TimeSpan -Minutes $IntervalMinutes)
+    -RepetitionInterval (New-TimeSpan -Minutes $IntervalMinutes) `
+    -RepetitionDuration (New-TimeSpan -Days 3650)
 $settings = New-ScheduledTaskSettingsSet `
     -StartWhenAvailable `
     -AllowStartIfOnBatteries `
@@ -162,7 +169,42 @@ $task = New-ScheduledTask `
     -Principal $principal `
     -Description "trad research-only AI decision shadow; no formal scheduler request access"
 
+$dockerBootstrapArguments = @(
+    "-NoLogo",
+    "-NoProfile",
+    "-NonInteractive",
+    "-ExecutionPolicy", "Bypass",
+    "-File", (Quote-TaskArgument -Value $dockerBootstrapRunnerPath),
+    "-ProjectRoot", (Quote-TaskArgument -Value $resolvedProjectRoot),
+    "-DockerCommand", (Quote-TaskArgument -Value $resolvedDockerCommand),
+    "-UserProfilePath", (Quote-TaskArgument -Value $resolvedUserProfile)
+)
+$dockerBootstrapAction = New-ScheduledTaskAction `
+    -Execute $resolvedPowerShell `
+    -Argument ($dockerBootstrapArguments -join " ") `
+    -WorkingDirectory $resolvedProjectRoot
+$dockerBootstrapTrigger = New-ScheduledTaskTrigger -AtStartup
+$dockerBootstrapSettings = New-ScheduledTaskSettingsSet `
+    -StartWhenAvailable `
+    -AllowStartIfOnBatteries `
+    -DontStopIfGoingOnBatteries `
+    -MultipleInstances IgnoreNew `
+    -ExecutionTimeLimit (New-TimeSpan -Minutes 5) `
+    -RestartCount 3 `
+    -RestartInterval (New-TimeSpan -Minutes 2)
+$dockerBootstrapPrincipal = New-ScheduledTaskPrincipal `
+    -UserId $currentIdentity.Name `
+    -LogonType S4U `
+    -RunLevel Limited
+$dockerBootstrapTask = New-ScheduledTask `
+    -Action $dockerBootstrapAction `
+    -Trigger $dockerBootstrapTrigger `
+    -Settings $dockerBootstrapSettings `
+    -Principal $dockerBootstrapPrincipal `
+    -Description "start Docker Desktop without interactive logon for trad scheduled workloads"
+
 $observerAcl = "not_applied"
+$dockerBootstrapObserverAcl = "not_applied"
 if ($PSCmdlet.ShouldProcess($TaskName, "Register research-only AI trading decision task")) {
     Register-ScheduledTask `
         -TaskName $TaskName `
@@ -174,15 +216,26 @@ if ($PSCmdlet.ShouldProcess($TaskName, "Register research-only AI trading decisi
             -Name $TaskName `
             -Sid $resolvedUserSid
     }
+    Register-ScheduledTask `
+        -TaskName $DockerBootstrapTaskName `
+        -InputObject $dockerBootstrapTask `
+        -Force `
+        -ErrorAction Stop | Out-Null
+    $dockerBootstrapObserverAcl = Grant-ScheduledTaskReadExecute `
+        -Name $DockerBootstrapTaskName `
+        -Sid $resolvedUserSid
 }
 
 [ordered]@{
     status = if ($WhatIfPreference) { "what_if" } else { "registered" }
     task_name = $TaskName
+    docker_bootstrap_task_name = $DockerBootstrapTaskName
     interval_minutes = $IntervalMinutes
     principal = if ($RunAsCurrentUser) { "current_user" } else { "SYSTEM" }
     observer_sid = $resolvedUserSid
     observer_acl = $observerAcl
+    docker_bootstrap_principal = "current_user_s4u"
+    docker_bootstrap_observer_acl = $dockerBootstrapObserverAcl
     project_root = $resolvedProjectRoot
     runner_path = $runnerPath
     codex_command = $resolvedCodexCommand

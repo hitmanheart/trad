@@ -384,6 +384,18 @@ def _handle_task_retry(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTa
     """Return True if a retry was scheduled, False otherwise."""
     if scheduler.config.enable_retry and task.retry_count < task.max_retries:
         task.retry_count += 1
+        retry_scheduled_at = datetime.datetime.now(datetime.timezone.utc)
+        next_retry_at = retry_scheduled_at + datetime.timedelta(
+            seconds=float(scheduler.config.retry_delay)
+        )
+        task.status = scheduler.TaskStatus.PENDING
+        task.metadata["retry_scheduled"] = True
+        task.metadata["retry_scheduled_at"] = retry_scheduled_at.replace(
+            microsecond=0
+        ).isoformat().replace("+00:00", "Z")
+        task.metadata["next_retry_at"] = next_retry_at.replace(
+            microsecond=0
+        ).isoformat().replace("+00:00", "Z")
         scheduler.logger.info(
             "任务重试: %s, 重试次数: %d/%d, retry_delay=%s",
             task.task_id,
@@ -391,6 +403,10 @@ def _handle_task_retry(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTa
             task.max_retries,
             scheduler.config.retry_delay,
         )
+        # Persist the pending retry immediately. Otherwise a failed task remains
+        # visible as running until the timer fires, blocking health checks with a
+        # stale snapshot and obscuring the actual retry state.
+        _persist_task_history(scheduler, task)
         threading.Timer(scheduler.config.retry_delay, _retry_task, args=[scheduler, task]).start()
         return True
     else:
@@ -404,6 +420,8 @@ def _retry_task(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask) -> 
     with scheduler.lock:
         task.status = scheduler.TaskStatus.PENDING
         task.error_message = None
+        task.metadata["retry_scheduled"] = False
+        task.metadata.pop("next_retry_at", None)
         enqueue_task(scheduler, task)
         scheduler.logger.info("任务已重新入队: %s", task.task_id)
     _persist_task_history(scheduler, task)

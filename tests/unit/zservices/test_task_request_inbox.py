@@ -126,6 +126,56 @@ def test_task_request_inbox_real_scheduler_data_download_keeps_default_task_type
     assert receipt.get("created_task_ids") == [task.task_id]
 
 
+def test_task_request_inbox_quarterly_repair_is_single_period_fina_only(tmp_path: Path) -> None:
+    paths = TaskRequestPaths(base_dir=tmp_path / "task_requests")
+    scheduler = _FakeScheduler()
+    submit_task_request(
+        request_type="data_download",
+        payload={
+            "download_mode": "quarterly_repair",
+            "period": "20260331",
+            "data_types": ["fina_indicator"],
+        },
+        source="test",
+        paths=paths,
+    )
+
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=0,
+    )
+
+    assert summary["accepted"] == 1
+    assert len(scheduler.created) == 1
+    metadata = scheduler.created[0][2]
+    assert metadata["download_mode"] == "quarterly_repair"
+    assert metadata["period"] == "20260331"
+    assert metadata["data_types"] == ["fina_indicator"]
+
+
+def test_task_request_inbox_quarterly_repair_rejects_invalid_period(tmp_path: Path) -> None:
+    paths = TaskRequestPaths(base_dir=tmp_path / "task_requests")
+    scheduler = _FakeScheduler()
+    submit_task_request(
+        request_type="data_download",
+        payload={"download_mode": "quarterly_repair", "period": "202603"},
+        source="test",
+        paths=paths,
+    )
+
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=0,
+    )
+
+    assert summary["rejected"] == 1
+    assert not scheduler.created
+
+
 def test_task_request_inbox_daily_workflow_creates_explicit_date_workflow(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

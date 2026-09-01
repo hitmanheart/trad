@@ -16,6 +16,7 @@ from pathlib import Path
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
 from zservices.preflight.ai_trading_decision_exchange_service import (
     AI_TEST_ROOT,
+    DEFAULT_REPLAY_RUNS_ROOT,
     DEFAULT_RESEARCH_ROOT,
 )
 from zservices.trading.trade_gate_offline_compare_service import compute_basic_metrics
@@ -25,6 +26,10 @@ from zservices.trading.trading_plan_offline_evaluation_service_modules.trading_p
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+
+
+class _ForwardEvaluationUnavailable(ValueError):
+    """表示评价所需证据暂时不存在，而不是证据本身违反契约。"""
 
 FORWARD_EVALUATION_SCHEMA_VERSION = "ai_trading_decision_forward_evaluation_v1"
 DEFAULT_FORMAL_ACCOUNT_ROOT = Path("runtime_data/accounting")
@@ -120,6 +125,21 @@ def _execution_order_signature(path: Path) -> tuple[tuple[str, str, str, float],
     return tuple(signature)
 
 
+def _discovery_symbols_by_trader(outbox: Mapping[str, object]) -> dict[str, set[str]]:
+    compact = _dict_or_empty(outbox.get("compact_request"))
+    model_input = _dict_or_empty(compact.get("model_input"))
+    traders = _dict_or_empty(model_input.get("traders"))
+    result: dict[str, set[str]] = {trader: set() for trader in _TRADERS}
+    for trader in _TRADERS:
+        trader_input = _dict_or_empty(traders.get(trader))
+        result[trader] = {
+            str(_dict_or_empty(row).get("symbol") or "").strip()
+            for row in _list_or_empty(trader_input.get("discovery_candidates"))
+            if str(_dict_or_empty(row).get("symbol") or "").strip()
+        }
+    return result
+
+
 def _evaluation_identity(outbox: Mapping[str, object]) -> JsonDict:
     policy = _dict_or_empty(outbox.get("policy"))
     bundle = _dict_or_empty(outbox.get("bundle"))
@@ -160,7 +180,23 @@ def _resolve_roots(
     formal = _resolve_path(project_root, formal_account_root)
     default_research = project_root / DEFAULT_RESEARCH_ROOT
     test_root = project_root / AI_TEST_ROOT
-    if research.resolve(strict=False) != default_research.resolve(strict=False) and not _is_relative_to(research, test_root):
+    replay_runs_root = project_root / DEFAULT_REPLAY_RUNS_ROOT
+    is_replay_run = False
+    try:
+        replay_relative = research.resolve(strict=False).relative_to(
+            replay_runs_root.resolve(strict=False)
+        )
+        is_replay_run = (
+            len(replay_relative.parts) == 1
+            and replay_relative.parts[0]
+            and all(
+                character.isalnum() or character in "._-"
+                for character in replay_relative.parts[0]
+            )
+        )
+    except ValueError:
+        is_replay_run = False
+    if research.resolve(strict=False) != default_research.resolve(strict=False) and not _is_relative_to(research, test_root) and not is_replay_run:
         raise ValueError("ai_forward_evaluation_research_root_invalid")
     default_formal = project_root / DEFAULT_FORMAL_ACCOUNT_ROOT
     if formal.resolve(strict=False) != default_formal.resolve(strict=False) and not _is_relative_to(formal, test_root):
@@ -416,10 +452,24 @@ def _selection_rows(
                 raise ValueError(f"ai_forward_evaluation_selected_outbox_missing:{selection_request_id}")
         else:
             if selection_request_id:
-                raise ValueError(f"ai_forward_evaluation_fallback_request_identity_invalid:{outcome_day}")
-            if len(same_day_request_ids) != 1:
+                # Finalizer receipts may retain the request id even when the
+                # validated target was unavailable and fallback was sealed.
+                # Accept it only when it is the sole same-day outbox, keeping
+                # the provenance check while remaining compatible with the
+                # immutable selection receipt.
+                if len(same_day_request_ids) != 1 or selection_request_id not in same_day_request_ids:
+                    raise ValueError(f"ai_forward_evaluation_fallback_request_identity_invalid:{outcome_day}")
+                outbox = _dict_or_empty(outbox_by_request_id.get(selection_request_id))
+                if not outbox:
+                    raise ValueError(f"ai_forward_evaluation_selected_outbox_missing:{selection_request_id}")
+            elif len(same_day_request_ids) == 0:
+                raise _ForwardEvaluationUnavailable(
+                    f"ai_forward_evaluation_fallback_outbox_missing:{plan_day}:count=0"
+                )
+            elif len(same_day_request_ids) != 1:
                 raise ValueError(f"ai_forward_evaluation_fallback_outbox_ambiguous:{plan_day}:count={len(same_day_request_ids)}")
-            outbox = _dict_or_empty(outbox_by_request_id.get(same_day_request_ids[0]))
+            else:
+                outbox = _dict_or_empty(outbox_by_request_id.get(same_day_request_ids[0]))
         outbox_request_id = str(outbox.get("request_id") or "")
         if not outbox_request_id:
             raise ValueError(f"ai_forward_evaluation_outbox_missing:{plan_day}")
@@ -461,6 +511,14 @@ def _selection_rows(
             ):
                 raise ValueError(f"ai_forward_evaluation_selection_identity_mismatch:{outcome_day}")
             manifest = _read_json(research_root / "history" / plan_day / outbox_request_id / "manifest.json")
+            validator_receipt = _read_json(
+                research_root / "inbox" / outbox_request_id / "validator_receipt.json"
+            )
+            validator_status = (
+                str(validator_receipt.get("status") or "")
+                if validator_receipt is not None
+                else ""
+            )
             runner = _dict_or_empty(_dict_or_empty(manifest).get("runner_identity"))
             manifest_bundle = _dict_or_empty(_dict_or_empty(manifest).get("bundle"))
             if (
@@ -475,12 +533,26 @@ def _selection_rows(
                 or str(runner.get("reasoning_effort") or "") != str(identity["reasoning_effort"])
             ):
                 raise ValueError(f"ai_forward_evaluation_manifest_identity_mismatch:{outcome_day}")
-            ai_call_valid = True
+            # Historical fixtures predating the receipt field remain readable;
+            # when a receipt exists it is authoritative and must be validated.
+            ai_call_valid = validator_receipt is None or validator_status == "validated"
         modified: JsonDict = {}
+        executed_discovery: JsonDict = {}
+        discovery_symbols = _discovery_symbols_by_trader(outbox)
         for trader in _TRADERS:
             selected_file = selected_root / f"trading_plan_{trader}.json"
             fallback_file = fallback_root / f"trading_plan_{trader}.json"
-            modified[trader] = bool(ai_call_valid and _execution_order_signature(selected_file) != _execution_order_signature(fallback_file))
+            selected_signature = _execution_order_signature(selected_file)
+            modified[trader] = bool(
+                ai_call_valid
+                and selected_signature != _execution_order_signature(fallback_file)
+            )
+            executed_symbols = {item[0] for item in selected_signature}
+            executed_discovery[trader] = (
+                sorted(executed_symbols & discovery_symbols[trader])
+                if ai_call_valid
+                else []
+            )
         market = _dict_or_empty(_dict_or_empty(outbox.get("compact_request")).get("model_input"))
         market_env = _dict_or_empty(_dict_or_empty(market.get("market")).get("market_env"))
         rows.append(
@@ -498,6 +570,7 @@ def _selection_rows(
                 "technical_valid": ai_call_valid and leakage_safe,
                 "leakage_safe": leakage_safe,
                 "modified_by_trader": modified,
+                "executed_ai_discovery_symbols_by_trader": executed_discovery,
                 "market_state": str(market_env.get("probability_combined_state") or "") or None,
                 "same_day_outbox_audit": _same_day_outbox_audit(
                     research_root=research_root,
@@ -555,6 +628,14 @@ def _modification_attribution(
         a_returns = _finite_float_list(a_metrics.get("daily_returns"))
         r_returns = _finite_float_list(r_metrics.get("daily_returns"))
         modified_days = [index for index, row in enumerate(selection_rows) if _dict_or_empty(row.get("modified_by_trader")).get(trader) is True]
+        discovery_rows = [
+            _list_or_empty(
+                _dict_or_empty(
+                    row.get("executed_ai_discovery_symbols_by_trader")
+                ).get(trader)
+            )
+            for row in selection_rows
+        ]
         correct = sum(1 for index in modified_days if a_returns[index] > r_returns[index])
         wrong = sum(1 for index in modified_days if a_returns[index] < r_returns[index])
         result[trader] = {
@@ -562,6 +643,12 @@ def _modification_attribution(
             "ai_minus_raw_positive_day_count": correct,
             "ai_minus_raw_negative_day_count": wrong,
             "ai_minus_raw_flat_day_count": len(modified_days) - correct - wrong,
+            "ai_discovery_executed_day_count": sum(
+                1 for symbols in discovery_rows if symbols
+            ),
+            "ai_discovery_executed_symbol_count": sum(
+                len(symbols) for symbols in discovery_rows
+            ),
         }
     return result
 
@@ -859,8 +946,15 @@ def build_ai_trading_decision_forward_evaluation(
     project_root: str | Path = ".",
     research_root: str | Path = DEFAULT_RESEARCH_ROOT,
     formal_account_root: str | Path = DEFAULT_FORMAL_ACCOUNT_ROOT,
+    outcome_end_date: str | None = None,
 ) -> JsonDict:
     """Build the current contiguous-policy F/R/A forward evaluation without writes."""
+    outcome_cutoff: str | None = None
+    if outcome_end_date is not None:
+        try:
+            outcome_cutoff = date.fromisoformat(outcome_end_date).isoformat()
+        except ValueError as exc:
+            raise ValueError("ai_forward_evaluation_outcome_end_date_invalid") from exc
     project = Path(project_root)
     research, formal = _resolve_roots(
         project_root=project,
@@ -878,6 +972,17 @@ def build_ai_trading_decision_forward_evaluation(
             "research_only": True,
             "write_performed": False,
         }
+    if outcome_cutoff is not None:
+        r_days = [day for day in r_days if day <= outcome_cutoff]
+        a_days = [day for day in a_days if day <= outcome_cutoff]
+        if len(r_days) < 2 or r_days != a_days:
+            return {
+                "schema_version": FORWARD_EVALUATION_SCHEMA_VERSION,
+                "status": "unavailable",
+                "reasons": ["outcome_end_date_has_no_complete_r_a_window"],
+                "research_only": True,
+                "write_performed": False,
+            }
     formal_days = set(_snapshot_days(formal))
     missing_formal = [day for day in r_days if day not in formal_days]
     if missing_formal:
@@ -899,12 +1004,48 @@ def build_ai_trading_decision_forward_evaluation(
         raise ValueError("ai_forward_evaluation_seed_identity_invalid")
     all_outcomes = r_days[1:]
     outbox_by_request_id, outbox_request_ids_by_plan_day = _outbox_index(research)
-    selection_rows = _selection_rows(
-        research_root=research,
-        outcome_days=all_outcomes,
-        outbox_by_request_id=outbox_by_request_id,
-        outbox_request_ids_by_plan_day=outbox_request_ids_by_plan_day,
-    )
+    try:
+        selection_rows = _selection_rows(
+            research_root=research,
+            outcome_days=all_outcomes,
+            outbox_by_request_id=outbox_by_request_id,
+            outbox_request_ids_by_plan_day=outbox_request_ids_by_plan_day,
+        )
+    except _ForwardEvaluationUnavailable as exc:
+        return {
+            "schema_version": FORWARD_EVALUATION_SCHEMA_VERSION,
+            "status": "unavailable",
+            "research_only": True,
+            "write_performed": False,
+            "reasons": [str(exc)],
+            "outcome_dates": list(all_outcomes),
+            "outcome_day_count": len(all_outcomes),
+            "ai_call_valid_day_count": 0,
+            "technical_valid_day_count": 0,
+            "selection_evidence": [],
+        }
+    invalid_validated_rows = [
+        row
+        for row in selection_rows
+        if str(row.get("selection_source") or "") == "validated"
+        and row.get("ai_call_valid") is not True
+    ]
+    if invalid_validated_rows:
+        return {
+            "schema_version": FORWARD_EVALUATION_SCHEMA_VERSION,
+            "status": "unavailable",
+            "research_only": True,
+            "write_performed": False,
+            "reasons": [
+                "validated_ai_artifact_not_currently_validated:"
+                + ",".join(str(row.get("execution_date") or "") for row in invalid_validated_rows)
+            ],
+            "outcome_dates": [str(row.get("execution_date") or "") for row in selection_rows],
+            "outcome_day_count": len(selection_rows),
+            "ai_call_valid_day_count": 0,
+            "technical_valid_day_count": 0,
+            "selection_evidence": selection_rows,
+        }
     policy_version, preroll, outcomes, segment_selections = _current_policy_segment(
         account_days=r_days,
         selection_rows=selection_rows,

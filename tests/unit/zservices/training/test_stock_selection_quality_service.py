@@ -645,6 +645,79 @@ def test_frozen_selector_snapshot_quality_is_topk_only_and_keeps_lineage(tmp_pat
         )
 
 
+def test_frozen_selector_snapshot_quality_uses_full_ranked_arrays_when_present(tmp_path) -> None:
+    root = tmp_path / "frozen_selector"
+    root.mkdir(parents=True, exist_ok=True)
+    unified_root = tmp_path / "trad_data" / "unified"
+    raw_daily_dir = unified_root / "raw" / "stock" / "stock_daily" / "daily"
+    raw_daily_dir.mkdir(parents=True, exist_ok=True)
+    trading_days = [
+        "20260102", "20260105", "20260106", "20260107", "20260108", "20260109", "20260112", "20260113",
+    ]
+    symbols = [f"S{index}" for index in range(10)]
+    for day_index, ymd in enumerate(trading_days):
+        rows = ["symbol,open,high,low"]
+        for symbol_index, symbol in enumerate(symbols):
+            open_price = (100.0 + symbol_index) * (1.0 + 0.001 * symbol_index * day_index)
+            rows.append(f"{symbol},{open_price},{open_price + 1.0},{open_price - 1.0}")
+        (raw_daily_dir / f"{ymd}_stock_daily.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    _write_adj_factor_days(
+        unified_root=unified_root,
+        trading_days=trading_days,
+        factor_by_day_and_symbol={
+            ymd: {symbol: 1.0 for symbol in symbols}
+            for ymd in trading_days
+        },
+    )
+    (root / "2026-01-02_stock_selection_by_trader.json").write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-01-02",
+                "stock_selector_version_id": "lgbm_ranker__full_demo",
+                "stock_selection_by_trader": {
+                    "stable": {
+                        "selected_symbols": ["S8", "S7"],
+                        "scores": [8.0, 7.0],
+                        "ranked_symbols": list(reversed(symbols)),
+                        "ranked_scores": [float(index) for index in range(9, -1, -1)],
+                        "ranked_score_schema_version": "v1_float_aligned",
+                        "diagnostics": {
+                            "feature_set_version": "feature_set_demo",
+                            "training_profile_id": "profile_demo",
+                            "label_version": "label_demo_stable_h5",
+                        },
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    snapshot = build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
+        snapshot_root=root,
+        unified_root=unified_root,
+        selector_version_id="lgbm_ranker__full_demo",
+        mature_horizon_days_by_trader={"stable": 5},
+        expected_label_versions_by_trader={"stable": "label_demo_stable_h5"},
+        trader_types=["stable"],
+        recent_mature_signal_days=1,
+        topk=2,
+    )
+
+    payload = snapshot.to_dict()
+    stable = payload["by_trader"]["stable"]
+    assert stable["diagnostics"]["metric_scope"] == "frozen_full_ranked_universe"
+    assert stable["diagnostics"]["full_ranked_rows"] is True
+    assert stable["candidate_pool_stats"]["avg_candidate_count"] == 10.0
+    assert stable["rank_ic_by_horizon"]["5d"]["sample_days"] == 1
+    assert stable["decile_spread_by_horizon"]["5d"]["spread"] > 0.0
+    assert (
+        stable["topk_quality_by_horizon"]["5d"]["avg_return"]
+        < stable["decile_spread_by_horizon"]["5d"]["top_decile_avg_return"]
+    )
+    assert stable["topk_quality_by_horizon"]["5d"]["excess_vs_candidate_pool"] > 0.0
+
+
 def test_frozen_selector_snapshot_quality_zero_uses_all_mature_days(tmp_path) -> None:
     root = tmp_path / "frozen_selector"
     root.mkdir(parents=True, exist_ok=True)

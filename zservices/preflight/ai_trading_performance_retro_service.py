@@ -1,0 +1,366 @@
+"""
+文件路径：zservices/preflight/ai_trading_performance_retro_service.py
+文件名：ai_trading_performance_retro_service.py
+文件职责：冻结周/月 F/R/A 证据包并验证 AI performance-retro 研究报告。
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+from collections.abc import Mapping
+from datetime import date, timedelta
+from pathlib import Path
+
+from jsonschema import Draft202012Validator
+
+from zservices.preflight.ai_trading_decision_forward_evaluation_service import (
+    build_ai_trading_decision_forward_evaluation,
+)
+
+JsonDict = dict[str, object]
+
+RETRO_EVIDENCE_SCHEMA_VERSION = "ai_trading_performance_retro_evidence_v1"
+RETRO_REVIEW_SCHEMA_VERSION = "ai_trading_performance_retro_v1"
+DEFAULT_RESEARCH_ROOT = Path("ai_trading/runtime")
+DEFAULT_FORMAL_ACCOUNT_ROOT = Path("runtime_data/accounting")
+DEFAULT_CALENDAR_PATH = Path("trad_data/unified/trading_calendar.csv")
+DEFAULT_REVIEW_SCHEMA_PATH = Path("config/schemas/ai_trading_performance_retro_v1.schema.json")
+
+
+def _canonical_json(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _digest(value: object) -> str:
+    return hashlib.sha256(_canonical_json(value).encode("utf-8")).hexdigest()
+
+
+def _read_json(path: Path) -> JsonDict:
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError(f"retro_json_object_required:{path.as_posix()}")
+    return {str(key): item for key, item in value.items()}
+
+
+def _write_text_atomic(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.write_text(text, encoding="utf-8")
+    temporary.replace(path)
+
+
+def _write_json_atomic(path: Path, value: Mapping[str, object]) -> None:
+    _write_text_atomic(path, json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+
+
+def _project_path(project_root: Path, value: str | Path) -> Path:
+    candidate = Path(value)
+    return candidate.resolve() if candidate.is_absolute() else (project_root / candidate).resolve()
+
+
+def _ensure_research_root(project_root: Path, research_root: Path) -> None:
+    allowed = [
+        (project_root / "ai_trading" / "runtime").resolve(),
+        (project_root / "ai_trading" / "test").resolve(),
+    ]
+    if not any(research_root == root or research_root.is_relative_to(root) for root in allowed):
+        raise ValueError("ai_performance_retro_research_root_invalid")
+
+
+def _open_days(calendar_path: Path) -> list[date]:
+    if not calendar_path.is_file():
+        raise ValueError("ai_performance_retro_calendar_missing")
+    rows: list[date] = []
+    with calendar_path.open("r", encoding="utf-8-sig", newline="") as handle:
+        for row in csv.DictReader(handle):
+            if str(row.get("is_open") or "") != "1":
+                continue
+            raw = str(row.get("cal_date") or "")
+            try:
+                rows.append(date.fromisoformat(f"{raw[:4]}-{raw[4:6]}-{raw[6:8]}"))
+            except ValueError as exc:
+                raise ValueError("ai_performance_retro_calendar_date_invalid") from exc
+    if not rows:
+        raise ValueError("ai_performance_retro_calendar_empty")
+    return sorted(set(rows))
+
+
+def resolve_retro_period(
+    *,
+    period_kind: str,
+    reference_date: str,
+    calendar_path: str | Path,
+) -> JsonDict:
+    try:
+        reference = date.fromisoformat(reference_date)
+    except ValueError as exc:
+        raise ValueError("ai_performance_retro_reference_date_invalid") from exc
+    days = _open_days(Path(calendar_path))
+    if period_kind == "weekly":
+        monday = reference - timedelta(days=reference.weekday())
+        if reference.weekday() < 5:
+            monday -= timedelta(days=7)
+        sunday = monday + timedelta(days=6)
+        selected = [day for day in days if monday <= day <= sunday]
+        iso_year, iso_week, _ = monday.isocalendar()
+        period_key = f"{iso_year}-W{iso_week:02d}"
+    elif period_kind == "monthly":
+        first = reference.replace(day=1)
+        end = first - timedelta(days=1)
+        start = end.replace(day=1)
+        selected = [day for day in days if start <= day <= end]
+        period_key = end.strftime("%Y-%m")
+    else:
+        raise ValueError("ai_performance_retro_period_kind_invalid")
+    if not selected:
+        raise ValueError("ai_performance_retro_period_has_no_trading_days")
+    return {
+        "kind": period_kind,
+        "key": period_key,
+        "trading_date_start": selected[0].isoformat(),
+        "trading_date_end": selected[-1].isoformat(),
+        "trading_day_count": len(selected),
+    }
+
+
+def _comparison_line(evaluation: Mapping[str, object], label: str, trader: str) -> str:
+    comparisons = evaluation.get("comparisons")
+    if not isinstance(comparisons, Mapping):
+        return "unavailable"
+    by_trader = comparisons.get(label)
+    if not isinstance(by_trader, Mapping):
+        return "unavailable"
+    metrics = by_trader.get(trader)
+    if not isinstance(metrics, Mapping):
+        return "unavailable"
+    return ", ".join(
+        f"{key}={metrics.get(key)}"
+        for key in ("total_return_after_fee", "max_drawdown", "turnover")
+        if key in metrics
+    ) or "unavailable"
+
+
+def _deterministic_report(evidence: Mapping[str, object], *, ai_status: str) -> str:
+    period = evidence["period"]
+    evaluation = evidence["forward_evaluation"]
+    if not isinstance(period, Mapping):
+        raise TypeError("ai_performance_retro_period_payload_invalid")
+    if not isinstance(evaluation, Mapping):
+        raise TypeError("ai_performance_retro_forward_evaluation_invalid")
+    lines = [
+        f"# AI Trading {period['kind']} Retro {period['key']}",
+        "",
+        "- status: partial",
+        f"- ai_review_status: {ai_status}",
+        f"- evidence_sha256: {evidence['evidence_sha256']}",
+        f"- report_trigger_period: {period['trading_date_start']} to {period['trading_date_end']}",
+        "- evaluation_scope: contiguous_policy_segment_through_period_end",
+        f"- forward_status: {evaluation.get('status')}",
+        f"- outcome_day_count: {evaluation.get('outcome_day_count')}",
+        f"- technical_coverage_ratio: {evaluation.get('technical_coverage_ratio')}",
+        f"- fallback_day_count: {evaluation.get('fallback_day_count')}",
+        "",
+        "## Deterministic F/R/A evidence",
+        "",
+    ]
+    for trader in ("stable", "trend", "opportunistic", "explorer"):
+        lines.append(f"- {trader} A-F: {_comparison_line(evaluation, 'A-F', trader)}")
+        lines.append(f"- {trader} A-R: {_comparison_line(evaluation, 'A-R', trader)}")
+        lines.append(f"- {trader} F-R: {_comparison_line(evaluation, 'F-R', trader)}")
+    lines.extend(
+        [
+            "",
+            "AI review is not validated. This deterministic evidence report does not complete the performance-retro loop and cannot publish rules.",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def prepare_ai_trading_performance_retro(
+    *,
+    period_kind: str,
+    reference_date: str,
+    project_root: str | Path = ".",
+    research_root: str | Path = DEFAULT_RESEARCH_ROOT,
+    formal_account_root: str | Path = DEFAULT_FORMAL_ACCOUNT_ROOT,
+    calendar_path: str | Path = DEFAULT_CALENDAR_PATH,
+) -> JsonDict:
+    project = Path(project_root).resolve()
+    research = _project_path(project, research_root)
+    formal = _project_path(project, formal_account_root)
+    calendar = _project_path(project, calendar_path)
+    _ensure_research_root(project, research)
+    period = resolve_retro_period(
+        period_kind=period_kind,
+        reference_date=reference_date,
+        calendar_path=calendar,
+    )
+    evaluation = build_ai_trading_decision_forward_evaluation(
+        project_root=project,
+        research_root=research,
+        formal_account_root=formal,
+        outcome_end_date=str(period["trading_date_end"]),
+    )
+    base: JsonDict = {
+        "schema_version": RETRO_EVIDENCE_SCHEMA_VERSION,
+        "research_only": True,
+        "write_scope": "ai_trading_retro_only",
+        "period": period,
+        "evaluation_scope": "contiguous_policy_segment_through_period_end",
+        "forward_evaluation": evaluation,
+    }
+    evidence: JsonDict = {**base, "evidence_sha256": _digest(base)}
+    period_root = research / "retro" / period_kind / str(period["key"])
+    evidence_path = period_root / "evidence.json"
+    if evidence_path.is_file():
+        existing_evidence = _read_json(evidence_path)
+        if _canonical_json(existing_evidence) != _canonical_json(evidence):
+            return {
+                "status": "drift",
+                "reason": "ai_performance_retro_period_evidence_drift",
+                "period": period,
+                "period_root": period_root.as_posix(),
+                "evidence_path": evidence_path.as_posix(),
+                "existing_evidence_sha256": str(
+                    existing_evidence.get("evidence_sha256") or ""
+                ),
+                "candidate_evidence_sha256": str(evidence["evidence_sha256"]),
+                "validated_review_present": (period_root / "review.validated.json").is_file(),
+                "write_performed": False,
+            }
+    else:
+        _write_json_atomic(evidence_path, evidence)
+    validated_path = period_root / "review.validated.json"
+    ready = validated_path.is_file()
+    manifest: JsonDict = {
+        "schema_version": "ai_trading_performance_retro_manifest_v1",
+        "period": period,
+        "evidence_sha256": evidence["evidence_sha256"],
+        "status": "ready" if ready else "partial",
+        "ai_review_status": "validated" if ready else "pending",
+        "research_only": True,
+        "automatic_rule_publication": False,
+    }
+    _write_json_atomic(period_root / "manifest.json", manifest)
+    deterministic_path = period_root / "deterministic_report.md"
+    if not deterministic_path.is_file():
+        _write_text_atomic(deterministic_path, _deterministic_report(evidence, ai_status="pending"))
+    return {
+        "status": manifest["status"],
+        "period": period,
+        "period_root": period_root.as_posix(),
+        "evidence_path": evidence_path.as_posix(),
+        "evidence_sha256": evidence["evidence_sha256"],
+        "validated_review_present": ready,
+    }
+
+
+def _final_report(evidence: Mapping[str, object], review: Mapping[str, object]) -> str:
+    period = evidence["period"]
+    if not isinstance(period, Mapping):
+        raise TypeError("ai_performance_retro_period_payload_invalid")
+    lines = [
+        f"# AI Trading {period['kind']} Retro {period['key']}",
+        "",
+        "- status: ready",
+        "- ai_review_status: validated",
+        f"- evidence_sha256: {evidence['evidence_sha256']}",
+        f"- report_trigger_period: {period['trading_date_start']} to {period['trading_date_end']}",
+        f"- evaluation_scope: {evidence['evaluation_scope']}",
+        f"- review_status: {review['status']}",
+        "",
+        "## Summary",
+        "",
+        str(review["summary"]),
+        "",
+        "## Findings",
+        "",
+    ]
+    findings = review.get("findings")
+    if isinstance(findings, list) and findings:
+        for item in findings:
+            if isinstance(item, Mapping):
+                lines.append(f"- {item.get('scope')}: {item.get('conclusion')}")
+                for caveat in item.get("caveats", []):
+                    lines.append(f"  - caveat: {caveat}")
+    else:
+        lines.append("- No mature finding.")
+    lines.extend(["", "## Improvement proposals", ""])
+    proposals = review.get("proposals")
+    if isinstance(proposals, list) and proposals:
+        for item in proposals:
+            if isinstance(item, Mapping):
+                lines.append(
+                    f"- {item.get('proposal_id')} -> {item.get('target')} "
+                    f"[{item.get('proposal_status')}]: {item.get('smallest_change')}"
+                )
+                lines.append(f"  - acceptance: {item.get('acceptance_test')}")
+    else:
+        lines.append("- No proposal. Insufficient evidence is an acceptable result.")
+    lines.extend(
+        [
+            "",
+            "This report is research-only. Proposals require separate human review and must not modify skills, rules, accounts, plans, or the formal F-track automatically.",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def validate_ai_trading_performance_retro(
+    *,
+    period_root: str | Path,
+    raw_review_path: str | Path,
+    project_root: str | Path = ".",
+    review_schema_path: str | Path = DEFAULT_REVIEW_SCHEMA_PATH,
+) -> JsonDict:
+    project = Path(project_root).resolve()
+    root = _project_path(project, period_root)
+    evidence = _read_json(root / "evidence.json")
+    review = _read_json(_project_path(project, raw_review_path))
+    schema = _read_json(_project_path(project, review_schema_path))
+    errors = sorted(Draft202012Validator(schema).iter_errors(review), key=lambda item: list(item.path))
+    if errors:
+        raise ValueError(f"ai_performance_retro_review_schema_invalid:{errors[0].message}")
+    period = evidence.get("period")
+    if not isinstance(period, Mapping):
+        raise ValueError("ai_performance_retro_period_invalid")
+    if (
+        review.get("evidence_sha256") != evidence.get("evidence_sha256")
+        or review.get("period_kind") != period.get("kind")
+        or review.get("period_key") != period.get("key")
+    ):
+        raise ValueError("ai_performance_retro_review_identity_mismatch")
+    validated_path = root / "review.validated.json"
+    if validated_path.is_file():
+        if _canonical_json(_read_json(validated_path)) != _canonical_json(review):
+            raise ValueError("ai_performance_retro_validated_review_drift")
+    else:
+        _write_json_atomic(validated_path, review)
+    _write_text_atomic(root / "report.md", _final_report(evidence, review))
+    manifest: JsonDict = {
+        "schema_version": "ai_trading_performance_retro_manifest_v1",
+        "period": dict(period),
+        "evidence_sha256": evidence["evidence_sha256"],
+        "status": "ready",
+        "ai_review_status": "validated",
+        "research_only": True,
+        "automatic_rule_publication": False,
+    }
+    _write_json_atomic(root / "manifest.json", manifest)
+    return {
+        "status": "ready",
+        "period": dict(period),
+        "validated_review_path": validated_path.as_posix(),
+        "report_path": (root / "report.md").as_posix(),
+    }
+
+
+__all__ = [
+    "prepare_ai_trading_performance_retro",
+    "resolve_retro_period",
+    "validate_ai_trading_performance_retro",
+]

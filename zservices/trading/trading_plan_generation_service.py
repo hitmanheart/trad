@@ -152,6 +152,9 @@ class TradingPlanGenerationConfig:
     # model comparison may fix four seats to equal capital without changing
     # production's evidence-driven arbitration policy.
     evaluation_seat_allocation_mode: str = "production"  # production|equal_seat
+    # Research replay may bind an immutable, point-in-time MarketEnv evidence
+    # payload.  None preserves the normal current-pointer behavior.
+    market_env_evidence_override: Mapping[str, object] | None = None
     # Phase C3: cost model SSOT (keep consistent with offline eval/backtest).
     commission: float | None = None
     slippage: float | None = None

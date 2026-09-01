@@ -176,3 +176,97 @@ def test_generate_market_breadth_daily_report_history_only_does_not_publish_last
     assert artifacts["last_path"] is None
     assert json.loads(last_path.read_text(encoding="utf-8"))["sentinel"] is True
     assert len(list((output_root / "market_breadth_daily_history").glob("*_market_breadth_daily.json"))) == 1
+
+
+def test_generate_market_breadth_daily_report_does_not_regress_latest_pointer(tmp_path: Path) -> None:
+    stock_dir = tmp_path / "stock_daily"
+    stock_dir.mkdir()
+    _write_stock_daily(
+        stock_dir / "20260430_stock_daily.csv",
+        [("000001.SZ", 1.0), ("000002.SZ", -1.0)],
+    )
+    output_root = tmp_path / "runtime_data"
+    output_root.mkdir()
+    last_path = output_root / "market_breadth_daily_last.json"
+    last_path.write_text(
+        json.dumps({"as_of_date": "2026-05-01", "source_trade_date": "2026-05-01", "sentinel": True}),
+        encoding="utf-8",
+    )
+
+    payload = generate_market_breadth_daily_report(
+        as_of_date="2026-04-30",
+        stock_daily_dir=stock_dir,
+        output_root=output_root,
+        write=True,
+        publish_last=True,
+        config=MarketBreadthConfig(min_valid_symbols=1),
+    )
+
+    artifacts = _require_object(payload["artifacts"])
+    assert artifacts["last_published"] is False
+    assert artifacts["last_path"] is None
+    assert artifacts["last_publish_skip_reason"] == "latest_pointer_regression"
+    assert json.loads(last_path.read_text(encoding="utf-8"))["sentinel"] is True
+    assert len(list((output_root / "market_breadth_daily_history").glob("*_market_breadth_daily.json"))) == 1
+
+
+def test_generate_market_breadth_daily_report_publishes_newer_latest_pointer(tmp_path: Path) -> None:
+    stock_dir = tmp_path / "stock_daily"
+    stock_dir.mkdir()
+    _write_stock_daily(
+        stock_dir / "20260430_stock_daily.csv",
+        [("000001.SZ", 1.0), ("000002.SZ", -1.0)],
+    )
+    output_root = tmp_path / "runtime_data"
+    output_root.mkdir()
+    last_path = output_root / "market_breadth_daily_last.json"
+    last_path.write_text(
+        json.dumps({"as_of_date": "2026-04-29", "source_trade_date": "2026-04-29", "sentinel": True}),
+        encoding="utf-8",
+    )
+
+    payload = generate_market_breadth_daily_report(
+        as_of_date="2026-04-30",
+        stock_daily_dir=stock_dir,
+        output_root=output_root,
+        write=True,
+        publish_last=True,
+        config=MarketBreadthConfig(min_valid_symbols=1),
+    )
+
+    artifacts = _require_object(payload["artifacts"])
+    assert artifacts["last_published"] is True
+    assert artifacts["last_publish_skip_reason"] is None
+    assert json.loads(last_path.read_text(encoding="utf-8"))["source_trade_date"] == "2026-04-30"
+
+
+def test_generate_market_breadth_daily_report_refreshes_same_day_latest_pointer(tmp_path: Path) -> None:
+    stock_dir = tmp_path / "stock_daily"
+    stock_dir.mkdir()
+    _write_stock_daily(
+        stock_dir / "20260430_stock_daily.csv",
+        [("000001.SZ", 1.0), ("000002.SZ", -1.0)],
+    )
+    output_root = tmp_path / "runtime_data"
+    output_root.mkdir()
+    last_path = output_root / "market_breadth_daily_last.json"
+    last_path.write_text(
+        json.dumps({"as_of_date": "2026-04-30", "source_trade_date": "2026-04-30", "sentinel": True}),
+        encoding="utf-8",
+    )
+
+    payload = generate_market_breadth_daily_report(
+        as_of_date="2026-04-30",
+        stock_daily_dir=stock_dir,
+        output_root=output_root,
+        write=True,
+        publish_last=True,
+        config=MarketBreadthConfig(min_valid_symbols=1),
+    )
+
+    artifacts = _require_object(payload["artifacts"])
+    assert artifacts["last_published"] is True
+    assert artifacts["last_publish_skip_reason"] is None
+    refreshed = json.loads(last_path.read_text(encoding="utf-8"))
+    assert refreshed["source_trade_date"] == "2026-04-30"
+    assert "sentinel" not in refreshed

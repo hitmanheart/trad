@@ -49,6 +49,19 @@ class _DummySelector:
         return self.selection_history[-1] if self.selection_history else None
 
 
+class _FullRankSelector(_DummySelector):
+    def select_stocks(self, market_data: pd.DataFrame, trader_type: str = "stable") -> list[str]:
+        _ = market_data
+        self.selection_history.append(
+            {
+                "selections": ["AAA", "BBB", "CCC"],
+                "scores": [0.9, 0.4, 0.1],
+                "diagnostics": {"mode": "lgbm_ranker", "candidate_count": 3, "trader_type": trader_type},
+            }
+        )
+        return ["AAA", "BBB", "CCC"]
+
+
 def test_filter_universe_tradable_as_of_snapshot_excludes_missing_and_non_tradable() -> None:
     df = pd.DataFrame(
         [
@@ -100,6 +113,34 @@ def test_run_stock_selection_installs_lgbm_ranker_runtime_adapters(monkeypatch: 
     assert selector.as_of_date == "2026-01-26"
     assert result.selected_symbols == ["AAA"]
     assert result.scores == [0.7]
+    assert result.ranked_symbols == ["AAA"]
+    assert result.ranked_scores == [0.7]
+
+
+def test_run_stock_selection_preserves_complete_selector_rank() -> None:
+    selector = _FullRankSelector()
+    req = build_stock_selection_request(
+        trader_type="stable",
+        as_of_date="2026-01-26",
+        universe=["AAA", "BBB", "CCC"],
+    )
+
+    result = run_stock_selection(
+        selector,
+        req,
+        pd.DataFrame(
+            [
+                {"symbol": "AAA", "volume": 100.0, "close": 10.0},
+                {"symbol": "BBB", "volume": 100.0, "close": 10.0},
+                {"symbol": "CCC", "volume": 100.0, "close": 10.0},
+            ]
+        ).set_index("symbol"),
+    )
+
+    assert result.selected_symbols == ["AAA", "BBB", "CCC"]
+    assert result.scores == [0.9, 0.4, 0.1]
+    assert result.ranked_symbols == ["AAA", "BBB", "CCC"]
+    assert result.ranked_scores == [0.9, 0.4, 0.1]
 
 
 def test_run_stock_selection_keeps_existing_lgbm_ranker_runtime_adapters(monkeypatch: pytest.MonkeyPatch) -> None:

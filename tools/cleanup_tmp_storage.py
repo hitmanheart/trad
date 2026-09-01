@@ -27,6 +27,11 @@ DEFAULT_ALLOWED_DIRS: tuple[str, ...] = (
     "exit_policy_offline_compare",
     "pytest-of-root",
 )
+PROTECTED_DIRECT_FILE_MARKERS: tuple[str, ...] = (
+    "__exception__",
+    "__rl_training_batch__",
+    "__rl_reward_regression__",
+)
 
 
 def _utc_now_iso() -> str:
@@ -86,6 +91,8 @@ def _collect_candidates(
     tmp_root: Path,
     allowed_dirs: set[str],
     keep_last_per_dir: int,
+    allow_direct_files: bool = False,
+    file_retention_days: int = 90,
 ) -> dict[str, list[dict[str, Any]]]:
     by_dir: dict[str, list[dict[str, Any]]] = {}
     if not tmp_root.exists() or not tmp_root.is_dir():
@@ -116,6 +123,7 @@ def _collect_candidates(
             latest_mtime_ns = int(recency_by_child.get(child) or int(child_stat.st_mtime_ns))
             rows.append(
                 {
+                    "kind": "directory",
                     "path": str(child.as_posix()),
                     "mtime_utc": datetime.fromtimestamp(child_stat.st_mtime, tz=timezone.utc).isoformat(),
                     "mtime_ns": int(child_stat.st_mtime_ns),
@@ -124,6 +132,42 @@ def _collect_candidates(
                     "keep": bool(idx < max(0, int(keep_last_per_dir))),
                 }
             )
+        if allow_direct_files:
+            try:
+                direct_files = [item for item in root.iterdir() if item.is_file()]
+            except OSError:
+                direct_files = []
+            now = datetime.now(timezone.utc).timestamp()
+            retention_seconds = max(0, int(file_retention_days)) * 86400
+            def _file_sort_key(path: Path) -> tuple[int, str]:
+                try:
+                    return (int(path.stat().st_mtime_ns), path.name)
+                except OSError:
+                    return (0, path.name)
+
+            for item in sorted(direct_files, key=_file_sort_key, reverse=True):
+                try:
+                    item_stat = item.stat()
+                except OSError:
+                    continue
+                age_seconds = max(0.0, now - float(item_stat.st_mtime))
+                protected = any(marker in item.name for marker in PROTECTED_DIRECT_FILE_MARKERS)
+                rows.append(
+                    {
+                        "kind": "file",
+                        "path": str(item.as_posix()),
+                        "mtime_utc": datetime.fromtimestamp(item_stat.st_mtime, tz=timezone.utc).isoformat(),
+                        "mtime_ns": int(item_stat.st_mtime_ns),
+                        "latest_mtime_ns": int(item_stat.st_mtime_ns),
+                        "size_bytes": int(item_stat.st_size),
+                        "keep": bool(protected or age_seconds < retention_seconds),
+                        "keep_reason": (
+                            "protected_marker"
+                            if protected
+                            else ("within_file_retention" if age_seconds < retention_seconds else "expired")
+                        ),
+                    }
+                )
         by_dir[name] = rows
     return by_dir
 
@@ -132,6 +176,17 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--tmp-root", default="/tmp")
     ap.add_argument("--keep-last-per-dir", type=int, default=2)
+    ap.add_argument(
+        "--allow-direct-files",
+        action="store_true",
+        help="显式允许清理白名单目录下直接存放的文件；默认关闭。",
+    )
+    ap.add_argument(
+        "--file-retention-days",
+        type=int,
+        default=90,
+        help="direct file 的保留天数；仅在 --allow-direct-files 时生效。",
+    )
     ap.add_argument(
         "--allowed-dir",
         action="append",
@@ -147,6 +202,8 @@ def main() -> int:
         tmp_root=tmp_root,
         allowed_dirs=allowed_dirs,
         keep_last_per_dir=max(0, int(args.keep_last_per_dir)),
+        allow_direct_files=bool(args.allow_direct_files),
+        file_retention_days=max(0, int(args.file_retention_days)),
     )
 
     delete_rows: list[dict[str, Any]] = []
@@ -200,7 +257,11 @@ def main() -> int:
     for row in delete_rows:
         path = Path(str(row.get("path") or "")).expanduser()
         try:
-            if path.exists() and path.is_dir():
+            kind = str(row.get("kind") or "directory")
+            if kind == "file" and path.exists() and path.is_file():
+                path.unlink()
+                deleted.append(str(path.as_posix()))
+            elif kind == "directory" and path.exists() and path.is_dir():
                 _safe_rmtree(path)
                 deleted.append(str(path.as_posix()))
         except OSError:

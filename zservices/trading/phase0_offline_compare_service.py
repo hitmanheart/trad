@@ -227,7 +227,9 @@ def snapshot_has_effective_account_context(snapshot: Mapping[str, object]) -> bo
     return bool(cash > 0.0 or total_value > 0.0 or has_position)
 
 
-def _build_compare_account_config_from_snapshot(*, snapshot: Mapping[str, object], source: str) -> JsonDict:
+def _build_compare_account_config_from_snapshot(
+    *, snapshot: Mapping[str, object], source: str, research_root: str | Path | None = None
+) -> JsonDict:
     cash = _to_float(snapshot.get("cash"))
     total_value = _to_float(snapshot.get("current_portfolio_value"))
     positions = _dict_or_empty(snapshot.get("positions"))
@@ -235,6 +237,18 @@ def _build_compare_account_config_from_snapshot(*, snapshot: Mapping[str, object
         "as_of_date": str(snapshot.get("as_of_date") or ""),
         "timezone": str(snapshot.get("timezone") or "Asia/Shanghai"),
         "source": str(source),
+        # Offline compare accounts are research inputs.  Keep the identity
+        # explicit so team-fact writers never have to infer isolation from a
+        # source-path spelling.
+        "research_only": True,
+        "research_root": str(research_root or "").replace("\\", "/"),
+        "research_account_identity": {
+            "source": "offline_compare_account_snapshot",
+            "lane_id": "compare",
+            "epoch_id": f"offline_compare:{source}",
+            "as_of_date": str(snapshot.get("as_of_date") or ""),
+            "research_only": True,
+        },
         "positions_schema_version": "account_positions_v1",
         "total_value": float(total_value),
         "cash": float(cash),
@@ -251,7 +265,10 @@ def _build_compare_account_config_from_snapshot(*, snapshot: Mapping[str, object
     return out
 
 
-def try_build_compare_account_config(*, day: str, account_snapshot_root: str | Path | None = None) -> JsonDict:
+def try_build_compare_account_config(
+    *, day: str, account_snapshot_root: str | Path | None = None,
+    research_root: str | Path | None = None,
+) -> JsonDict:
     hist_dir = _resolve_account_snapshot_history_dir(account_snapshot_root)
     if hist_dir is not None:
         snap = _try_read_json(hist_dir / f"{str(day)}_account_snapshot.json")
@@ -264,12 +281,30 @@ def try_build_compare_account_config(*, day: str, account_snapshot_root: str | P
         return _build_compare_account_config_from_snapshot(
             snapshot=snap,
             source=f"isolated_account_snapshot_root({hist_dir.as_posix()})",
+            research_root=research_root,
         )
     try:
         from zservices.accounting.account_snapshot_service import AccountSnapshotService
 
         cfg = AccountSnapshotService().try_build_account_config(as_of_date=str(day))
-        return dict(cfg) if isinstance(cfg, dict) else {}
+        if not isinstance(cfg, dict):
+            return {}
+        out = dict(cfg)
+        if research_root is not None:
+            out.update(
+                {
+                    "research_only": True,
+                    "research_root": str(research_root).replace("\\", "/"),
+                    "research_account_identity": {
+                        "source": "offline_compare_formal_snapshot_fallback",
+                        "lane_id": "compare",
+                        "epoch_id": f"offline_compare_formal:{day}",
+                        "as_of_date": str(day),
+                        "research_only": True,
+                    },
+                }
+            )
+        return out
     except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
         return {}
 
@@ -943,6 +978,7 @@ def generate_phase0_offline_compare_report(
                 account_config=try_build_compare_account_config(
                     day=str(d),
                     account_snapshot_root=account_snapshot_root,
+                    research_root=out_dir.parent,
                 ),
                 output_dir=str(out_dir).replace("\\", "/"),
                 plan_inputs=plan_inputs,

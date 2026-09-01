@@ -91,6 +91,24 @@ def test_public_replay_config_builder_delegates_without_changing_semantics(tmp_p
     assert public_config.max_orders_per_trader == 8
 
 
+def test_replay_config_preserves_explicit_market_env_evidence_override(tmp_path: Path) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    evidence = {
+        "status": "success",
+        "as_of_date": "2026-01-05",
+        "model_version": "market_env_v1",
+        "replay_bound": True,
+    }
+    config = svc.build_replay_plan_generation_config(
+        generated_plan_root=tmp_path / "plans",
+        evaluation_target_source="policy_raw_seat_local",
+        market_env_evidence_override=evidence,
+    )
+
+    assert config.market_env_evidence_override == evidence
+
+
 def test_fair25d_replay_window_adds_one_preroll_day(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -713,7 +731,10 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
 
     def _fake_build_orders(**kwargs):
         captured.update(kwargs)
-        return ([{"symbol": "000001.SZ", "action": "buy", "quantity": 100}], {"status": "success"})
+        return (
+            [{"symbol": "000001.SZ", "action": "buy", "quantity": 100}],
+            {"status": "success", "order_count": 1},
+        )
 
     monkeypatch.setattr(svc, "build_executable_orders_from_signals", _fake_build_orders)
     result = svc._replace_generated_plan_orders_with_policy_raw(
@@ -749,6 +770,7 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
     assert written["plan_metadata"]["evaluation_target_source"] == evaluation_target_source
     assert written["trading_plan"]["source"] == "policy_raw_signal_converter_v1"
     adapter = written["diagnostics"]["policy_raw_order_adapter"]
+    assert written["diagnostics"]["executable_orders"]["order_count"] == adapter["order_builder"]["order_count"]
     assert ("position_sizing" in adapter["excluded_layers"]) is position_sizing_excluded
     assert adapter["source_field"] == (
         "rl_target_position_seat_local"
@@ -1627,6 +1649,75 @@ def test_formal_current_selector_snapshot_root_validation_rejects_pre_activation
     assert result["issue_samples"][0]["issue"] == "selector_snapshot_predates_registry_activation"
 
 
+def test_formal_current_selector_snapshot_root_accepts_pre_activation_days_for_explicit_override(
+    tmp_path: Path,
+) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    day = "2026-08-09"
+    model_path = "/app/models/stable.pkl"
+    snapshot_root = tmp_path / "selector_snapshots"
+    snapshot_root.mkdir()
+    (snapshot_root / f"{day}_stock_selection_by_trader.json").write_text(
+        json.dumps(
+            {
+                "as_of_date": day,
+                "stock_selector_version_id": "selector-current",
+                "stock_selection_by_trader": {
+                    "stable": {"diagnostics": {"model_path": model_path}}
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = svc._validate_current_selector_snapshot_root(
+        snapshot_root=snapshot_root,
+        trading_days=[day],
+        trader_types=["stable"],
+        current_incumbents_snapshot={
+            "stock_selector": {
+                "version_id": "selector-current",
+                "model_path_by_trader": {"stable": model_path},
+                "registry_activation": {
+                    "status": "ok",
+                    "registry_updated_at": "2026-08-09T17:00:31",
+                    "plan_dates_must_be_strictly_after": "2026-08-09",
+                },
+            }
+        },
+        snapshot_is_explicit_override=True,
+    )
+
+    assert result["status"] == "ok"
+    assert result["snapshot_is_explicit_override"] is True
+    assert result["activation_boundary_enforced"] is False
+    assert result["pre_activation_day_count"] == 1
+    assert result["historical_override_only"] is True
+    assert result["checked_snapshot_count"] == 1
+
+
+def test_selector_temporal_qualification_blocks_pre_activation_override() -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    result = svc._apply_selector_temporal_qualification(
+        qualification={
+            "status": "ok",
+            "required_for_replace_decision": True,
+            "can_be_used_for_replace_decision": True,
+        },
+        selector_identity={
+            "status": "ok",
+            "historical_override_only": True,
+            "pre_activation_days": ["2026-08-09"],
+        },
+    )
+
+    assert result["status"] == "historical_selector_override"
+    assert result["can_be_used_for_replace_decision"] is False
+    assert result["reason"] == "current_fair25d_requires_post_activation_selector_window"
+
+
 def test_effective_25d_evidence_blocks_fair25d_replace_when_any_trader_is_insufficient() -> None:
     import zservices.trading.production_aligned_replay_service as svc
 
@@ -2328,6 +2419,57 @@ def test_lane_comparability_evidence_binds_actual_plan_set(tmp_path: Path) -> No
     rows = plan_identity["plan_sets_by_execution_day"]
     assert isinstance(rows, list)
     assert rows[0]["plan_set_digest"] == "actual-plan-set"
+
+
+def test_freeze_shared_execution_conditions_carries_forward_prior_selector_symbols(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    """A later sell may reference a symbol that left that day's selector pool."""
+    from zservices.trading import production_aligned_replay_service as svc
+
+    snapshots = {
+        "2026-01-05": ["000001.SZ", "000002.SZ"],
+        "2026-01-06": ["000002.SZ", "000003.SZ"],
+    }
+    for day, symbols in snapshots.items():
+        (tmp_path / f"{day}.json").write_text(
+            json.dumps({"candidate_universe_tradable": symbols}),
+            encoding="utf-8",
+        )
+    monkeypatch.setattr(
+        svc,
+        "snapshot_path_for",
+        lambda *, snapshot_root, as_of: tmp_path / f"{as_of.isoformat()}.json",
+    )
+    captured: list[list[str]] = []
+
+    def _build_snapshot(*, symbols, plan_date, execution_date):
+        normalised = list(symbols)
+        captured.append(normalised)
+        return {
+            "daily_by_symbol": {
+                symbol: {"open": 10.0, "previous_close": 10.0}
+                for symbol in normalised
+            },
+            "limits": {},
+            "suspended_symbols": [],
+            "calendar": {"trading_days": [plan_date, execution_date]},
+        }
+
+    monkeypatch.setattr(svc, "build_named_seat_execution_market_snapshot", _build_snapshot)
+    identity, frozen = svc._freeze_shared_execution_conditions(
+        snapshot_root=tmp_path,
+        trading_days=["2026-01-05", "2026-01-06", "2026-01-07"],
+        base_config=svc.TradingPlanGenerationConfig(),
+    )
+
+    assert identity["status"] == "ok"
+    assert captured == [
+        ["000001.SZ", "000002.SZ"],
+        ["000001.SZ", "000002.SZ", "000003.SZ"],
+    ]
+    assert set(frozen) == {"2026-01-06", "2026-01-07"}
 
 
 @pytest.mark.parametrize(
@@ -3266,6 +3408,9 @@ def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
     assert float(fill_payload["price"]) == pytest.approx(11.0022)
     assert float(fill_payload["fees_total"]) == pytest.approx(1.3203)
 
+    snapshot_path = rolling_root / "account_snapshot_history" / "2026-01-06_account_snapshot.json"
+    snapshot_before_resume = snapshot_path.read_bytes()
+
     resumed_config, resumed_summary = append_prior_plan_fills_and_build_next_account_config(
         account_root=rolling_root,
         prior_plan_day_root=plan_day_root,
@@ -3279,6 +3424,7 @@ def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
     assert float(resumed_config["cash"]) == pytest.approx(188996.4797)
     resumed_positions = _require_json_dict(resumed_config["positions"])
     assert float(_require_json_dict(resumed_positions["000001.SZ"])["shares"]) == 1000.0
+    assert snapshot_path.read_bytes() == snapshot_before_resume
 
 
 def test_rolling_research_account_cannot_sell_another_seat_position(
@@ -3640,6 +3786,16 @@ def test_production_aligned_replay_marks_incomplete_formal_current_fair25d_as_no
     assert qualification["reason"] == "current_fair25d_requires_full_coverage"
     assert qualification["expected_trading_days"] == 3
     assert qualification["complete_trading_days"] == 2
+    fra_qualification = _require_json_path(
+        report["results"], "fra_comparability_qualification"
+    )
+    assert fra_qualification == {
+        "status": "not_available",
+        "reason": "single_lane_replay_requires_external_fra_aggregation",
+        "lanes_present": ["F"],
+        "required_lanes": ["F", "R", "A"],
+        "facts_only": True,
+    }
     assert len(eval_calls) == 1
     assert eval_calls[0]["window_end"] == "2026-01-07"
 

@@ -1984,6 +1984,7 @@ class DataDownloadWebService:
             "stk_limit_snapshot": DataType.STK_LIMIT,
             "suspend_snapshot": DataType.SUSPEND,
             "adj_factor_snapshot": DataType.ADJ_FACTOR,
+            "cyq_perf_snapshot": DataType.CYQ_PERF,
         }
 
         def _summarize_audit(a: JsonDict | None) -> JsonDict | None:

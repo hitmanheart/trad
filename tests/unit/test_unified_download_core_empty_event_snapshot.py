@@ -81,7 +81,7 @@ def test_download_date_snapshot_updates_date_based_metadata(tmp_path: Path) -> N
         pd.DataFrame(
             [
                 {
-                    "ts_code": "000001.SZ",
+                    "ts_code": code,
                     "trade_date": "20260529",
                     "rzye": 1.0,
                     "rqye": 2.0,
@@ -90,6 +90,7 @@ def test_download_date_snapshot_updates_date_based_metadata(tmp_path: Path) -> N
                     "rzrqye": 5.0,
                     "rqyl": 6.0,
                 }
+                for code in ("000001.SZ", "600000.SH", "430047.BJ")
             ]
         )
     )
@@ -101,7 +102,60 @@ def test_download_date_snapshot_updates_date_based_metadata(tmp_path: Path) -> N
     assert meta is not None
     assert meta["start_date"] == "20260529"
     assert meta["end_date"] == "20260529"
-    assert meta["record_count"] == 1
+    assert meta["record_count"] == 3
+
+
+def test_download_date_snapshot_rejects_partial_margin_without_overwrite(tmp_path: Path) -> None:
+    from share.types import DataType
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core_any = cast(Any, core)
+    core_any.data_root = tmp_path
+    core_any.tushare_handler = _StubTushareHandler(
+        pd.DataFrame(
+            [
+                {"ts_code": "600000.SH", "trade_date": "20260828"},
+            ]
+        )
+    )
+    rel = core._get_snapshot_rel_path(data_type=DataType.MARGIN, trade_date="20260828")
+    full = tmp_path / rel
+    full.parent.mkdir(parents=True, exist_ok=True)
+    full.write_text("symbol,date\n600000.SH,20260828\n", encoding="utf-8")
+
+    result = core.download_date_snapshot(DataType.MARGIN, trade_date="20260828", force=True)
+
+    assert str(getattr(result.status, "value", result.status)) == "failed"
+    assert "incomplete exchange coverage" in str(result.error_message)
+    assert full.read_text(encoding="utf-8") == "symbol,date\n600000.SH,20260828\n"
+
+
+def test_download_date_snapshot_retries_existing_partial_margin(tmp_path: Path) -> None:
+    from share.types import DataType
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core_any = cast(Any, core)
+    core_any.data_root = tmp_path
+    handler = _StubTushareHandler(
+        pd.DataFrame(
+            [
+                {"ts_code": code, "trade_date": "20260828"}
+                for code in ("000001.SZ", "600000.SH", "430047.BJ")
+            ]
+        )
+    )
+    core_any.tushare_handler = handler
+    rel = core._get_snapshot_rel_path(data_type=DataType.MARGIN, trade_date="20260828")
+    full = tmp_path / rel
+    full.parent.mkdir(parents=True, exist_ok=True)
+    full.write_text("symbol,date\n600000.SH,20260828\n", encoding="utf-8")
+
+    result = core.download_date_snapshot(DataType.MARGIN, trade_date="20260828", force=False)
+
+    assert str(getattr(result.status, "value", result.status)) == "completed"
+    assert len(pd.read_csv(full)) == 3
 
 
 def test_get_date_based_file_name_keeps_fund_flow_special_case() -> None:

@@ -371,6 +371,8 @@ def test_max_position_size_research_initial_cash_builds_isolated_snapshots(
     assert cfg.get("available_cash") == 100000.0
     assert cfg.get("positions") == {}
     assert "isolated_account_snapshot_root" in str(cfg.get("source") or "")
+    assert cfg.get("research_only") is True
+    assert _require_mapping(cfg["research_account_identity"])["lane_id"] == "compare"
     seats = _require_mapping(cfg["seats"])
     assert set(seats) == {"stable", "trend", "opportunistic", "explorer"}
     snapshot_path = (

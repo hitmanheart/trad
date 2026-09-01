@@ -26,6 +26,7 @@ AI_DECISION_REASON_CODES = frozenset(
     {
         "selector_support",
         "selector_coverage_limit",
+        "ai_discovery",
         "raw_confirm",
         "raw_override",
         "holding_risk",
@@ -320,6 +321,11 @@ def _parse_ai_seat_targets(
     if len(targets_value) > 80:
         errors.append("seat_targets_too_many")
 
+    trader_input = _request_trader_input(
+        compact_request=compact_request,
+        trader=trader,
+    )
+    discovery_symbols = _discovery_symbols(trader_input)
     targets: JsonRows = []
     symbols: set[str] = set()
     for index, raw_target in enumerate(targets_value):
@@ -381,6 +387,11 @@ def _parse_ai_seat_targets(
                     "reason_codes": list(reason_codes),
                     "evidence_refs": list(evidence_refs),
                     "source": "ai_trading_decision",
+                    "candidate_source": (
+                        "ai_discovery"
+                        if symbol in discovery_symbols
+                        else "selector_or_holding"
+                    ),
                 }
             )
     return targets, errors, seat_status
@@ -408,6 +419,17 @@ def _held_symbols(trader_input: Mapping[str, object]) -> set[str]:
     }
 
 
+def _discovery_symbols(trader_input: Mapping[str, object]) -> set[str]:
+    rows = trader_input.get("discovery_candidates")
+    if not isinstance(rows, list):
+        return set()
+    return {
+        str(_dict_or_empty(row).get("symbol") or "").strip()
+        for row in rows
+        if str(_dict_or_empty(row).get("symbol") or "").strip()
+    }
+
+
 def _target_constraint_errors(
     *,
     trader_input: Mapping[str, object],
@@ -430,14 +452,27 @@ def _target_constraint_errors(
     if missing_holdings:
         errors.append(f"current_holding_target_missing:{','.join(missing_holdings)}")
     gross = 0.0
+    discovery_symbols = _discovery_symbols(trader_input)
+    positive_discovery_count = 0
     for row in targets:
         position = _finite_float(row.get("target_position_seat_local"))
         if position is None:
             errors.append("target_position_seat_local_invalid")
             continue
         gross += position
+        symbol = str(row.get("symbol") or "").strip()
+        reason_codes = _string_list(row.get("reason_codes")) or []
+        is_positive_discovery = symbol in discovery_symbols and position > 0.0
+        if is_positive_discovery:
+            positive_discovery_count += 1
+            if "ai_discovery" not in reason_codes:
+                errors.append(f"ai_discovery_reason_missing:{symbol}")
+        elif "ai_discovery" in reason_codes:
+            errors.append(f"ai_discovery_reason_invalid:{symbol}")
         if position > max_position_seat_local + 1e-12:
             errors.append(f"target_position_cap_exceeded:{row.get('symbol')}")
+    if positive_discovery_count > 1:
+        errors.append("seat_ai_discovery_limit_exceeded")
     if gross > gross_exposure_seat_local + 1e-12:
         errors.append("seat_gross_exposure_exceeded")
     return errors
@@ -471,6 +506,7 @@ def _raw_fallback_targets(
                 "symbol": symbol,
                 "target_position_seat_local": float(position),
                 "source": "policy_raw_fallback",
+                "candidate_source": "policy_raw_fallback",
                 "evidence_refs": [
                     f"/model_input/traders/{trader}/policy_raw_target_rows/{index}"
                 ],
@@ -575,16 +611,17 @@ def compile_ai_trading_decision_target_plan(
         )
     )
     decisions = _dict_or_empty(response.get("decisions_by_trader"))
-    compiled_seats: JsonDict = {}
-    accepted_ai = 0
-    fallback_count = 0
-    unavailable_count = 0
+    trader_inputs: dict[str, JsonDict] = {}
+    ai_targets_by_trader: dict[str, JsonRows] = {}
+    seat_errors_by_trader: dict[str, list[str]] = {}
+    discovery_positive_by_trader: dict[str, int] = {}
 
     for trader in _TRADERS:
         trader_input = _request_trader_input(
             compact_request=compact_request,
             trader=trader,
         )
+        trader_inputs[trader] = trader_input
         seat_errors = list(response_errors)
         ai_targets: JsonRows = []
         seat_status = "unavailable"
@@ -608,6 +645,40 @@ def compile_ai_trading_decision_target_plan(
                         gross_exposure_seat_local=gross_exposure,
                     )
                 )
+        ai_targets_by_trader[trader] = ai_targets
+        seat_errors_by_trader[trader] = seat_errors
+        discovery_symbols = _discovery_symbols(trader_input)
+        discovery_positive_by_trader[trader] = sum(
+            1
+            for row in ai_targets
+            if str(row.get("symbol") or "") in discovery_symbols
+            and (_finite_float(row.get("target_position_seat_local")) or 0.0) > 0.0
+        )
+
+    valid_discovery_total = sum(
+        discovery_positive_by_trader[trader]
+        for trader in _TRADERS
+        if not seat_errors_by_trader[trader]
+    )
+    if valid_discovery_total > 2:
+        for trader in _TRADERS:
+            if (
+                not seat_errors_by_trader[trader]
+                and discovery_positive_by_trader[trader] > 0
+            ):
+                seat_errors_by_trader[trader].append(
+                    "global_ai_discovery_limit_exceeded"
+                )
+
+    compiled_seats: JsonDict = {}
+    accepted_ai = 0
+    fallback_count = 0
+    unavailable_count = 0
+
+    for trader in _TRADERS:
+        trader_input = trader_inputs[trader]
+        seat_errors = seat_errors_by_trader[trader]
+        ai_targets = ai_targets_by_trader[trader]
 
         if not seat_errors:
             compiled_seats[trader] = {

@@ -154,12 +154,25 @@ def _refresh_market_breadth_daily_facts(*, as_of_date: object) -> JsonDict:
             write=True,
         )
         artifacts = _as_dict(report.get("artifacts"))
+        requested_trade_date = str(as_of_date or "").replace("-", "").strip()
+        source_trade_date = str(report.get("source_trade_date") or "").replace("-", "").strip()
+        source_matches_requested = bool(
+            not requested_trade_date or source_trade_date == requested_trade_date
+        )
+        report_status = str(report.get("status") or "")
+        report_reason = str(report.get("reason") or "")
         return {
-            "generated": str(report.get("status") or "") in {"ready", "partial"},
-            "status": str(report.get("status") or ""),
-            "reason": str(report.get("reason") or ""),
+            "generated": report_status in {"ready", "partial"} and source_matches_requested,
+            "status": report_status,
+            "reason": (
+                report_reason
+                if report_reason
+                else "" if source_matches_requested else "source_trade_date_mismatch"
+            ),
             "as_of_date": str(report.get("as_of_date") or ""),
             "source_trade_date": str(report.get("source_trade_date") or ""),
+            "requested_trade_date": requested_trade_date,
+            "source_trade_date_matches_requested": source_matches_requested,
             "last_path": str(artifacts.get("last_path") or ""),
             "history_path": str(artifacts.get("history_path") or ""),
             "facts_only": True,
@@ -266,16 +279,6 @@ def _execute_market_env_training_task(
                 "decision": "completed" if selector_facts_ready else "failed",
                 "reason": failure_reason,
             }
-            if not selector_facts_ready:
-                task.error_message = failure_reason
-                logger.error(
-                    "[%s] MarketEnv 日级事实未覆盖正式 selector 目标日，阻断后续选股: "
-                    "active_ready=%s, bound_ready=%s",
-                    trace_id,
-                    active_ready,
-                    bound_ready,
-                )
-                return False
             breadth_refresh = _refresh_market_breadth_daily_facts(as_of_date=refresh_as_of_date)
             task.metadata["market_breadth_daily_refresh"] = breadth_refresh
             if bool(breadth_refresh.get("generated")):
@@ -291,6 +294,16 @@ def _execute_market_env_training_task(
                     trace_id,
                     breadth_refresh,
                 )
+            if not selector_facts_ready:
+                task.error_message = failure_reason
+                logger.error(
+                    "[%s] MarketEnv 日级事实未覆盖正式 selector 目标日，阻断后续选股: "
+                    "active_ready=%s, bound_ready=%s",
+                    trace_id,
+                    active_ready,
+                    bound_ready,
+                )
+                return False
             sector_refresh = _refresh_sector_resonance_daily_facts(as_of_date=refresh_as_of_date)
             task.metadata["sector_resonance_daily_refresh"] = sector_refresh
             if bool(sector_refresh.get("generated")):

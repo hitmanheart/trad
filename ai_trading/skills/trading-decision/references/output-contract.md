@@ -24,6 +24,7 @@ The executable schema is `config/schemas/trading_decision_v1.schema.json`. This 
 ## Seat decisions
 
 - Every current holding appears in `targets`, including a zero target. A non-held eligible symbol may be omitted only when its target is zero.
+- A positive target drawn from the seat's `discovery_candidates` includes `ai_discovery`; other targets do not. The compiler enforces at most one positive discovery target per seat and two seat-symbol discovery targets overall.
 - `target_position_seat_local` reuses the existing RL seat-local semantic. The compiler applies caps; later isolated execution applies cash, T+1, lot, tradability, and fees.
 - Use `/model_input/...` or `/external_evidence/<index>` for concrete reasons. Seat-local local evidence stays under the matching trader subtree.
 - `abstain_reason` is null only when the seat decision is usable.

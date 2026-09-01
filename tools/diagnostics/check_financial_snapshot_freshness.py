@@ -45,6 +45,7 @@ _ensure_repo_on_path()
 
 from config.path_manager import get_path_manager  # noqa: E402
 from share.types import DataType  # noqa: E402
+from share.utils.fina_indicator_pit import FinaIndicatorPitProvider  # noqa: E402
 from zservices.data.core.metadata_manager import MetadataManager  # noqa: E402
 
 
@@ -205,6 +206,26 @@ def _load_latest_pit_frame(pit_dir: Path) -> tuple[str, pd.DataFrame]:
     return latest.name[:8], df
 
 
+def _load_pit_frame_as_of(*, raw_root: Path, as_of: date) -> tuple[str, pd.DataFrame, str]:
+    """Build a read-only PIT frame for the requested date.
+
+    The on-disk PIT directory is an append-only cache and may lag the quarterly
+    source after a data refresh.  Diagnostics must not treat its filename as
+    the current source of truth, so rebuild in memory from quarterly rows.
+    """
+
+    as_of_yyyymmdd = as_of.strftime("%Y%m%d")
+    try:
+        provider = FinaIndicatorPitProvider(data_root=raw_root)
+        frame = provider.build_snapshot_frame(as_of_date=as_of_yyyymmdd)
+        if isinstance(frame, pd.DataFrame) and not frame.empty:
+            return as_of_yyyymmdd, frame, "in_memory_quarterly_pit"
+    except (OSError, ValueError, TypeError, RuntimeError):
+        pass
+    stored_date, stored_frame = _load_latest_pit_frame(raw_root / "stock" / "fina_indicator" / "pit")
+    return stored_date, stored_frame, "on_disk_fallback"
+
+
 def _load_quarterly_rows_for_symbols(quarterly_dir: Path, symbols: list[str]) -> dict[str, list[dict[str, Any]]]:
     symbol_set = set(symbols)
     out: dict[str, list[dict[str, Any]]] = {sym: [] for sym in symbols}
@@ -317,7 +338,6 @@ def run_check(*, symbols: list[str], as_of: date) -> dict[str, Any]:
         ]
     )
     quarterly_dir = raw_root / "stock" / "fina_indicator" / "quarterly"
-    pit_dir = raw_root / "stock" / "fina_indicator" / "pit"
     metadata_root = _resolve_existing_path(
         [
             REPO_ROOT / "trad_data" / "unified" / "metadata",
@@ -327,7 +347,7 @@ def run_check(*, symbols: list[str], as_of: date) -> dict[str, Any]:
     )
     mm = MetadataManager(metadata_root=str(metadata_root))
 
-    latest_pit_file_date, pit_df = _load_latest_pit_frame(pit_dir)
+    latest_pit_file_date, pit_df, pit_source = _load_pit_frame_as_of(raw_root=raw_root, as_of=as_of)
     quarterly_rows = _load_quarterly_rows_for_symbols(quarterly_dir=quarterly_dir, symbols=symbols)
     expected = _latest_expected_disclosed_quarter(as_of=as_of)
 
@@ -410,6 +430,7 @@ def run_check(*, symbols: list[str], as_of: date) -> dict[str, Any]:
             "stale_symbol_count": int(len(stale_symbols)),
             "stale_symbols": stale_symbols,
             "latest_pit_file_date": latest_pit_file_date,
+            "pit_source": pit_source,
         },
         "expected_latest_disclosed_quarter": (
             {

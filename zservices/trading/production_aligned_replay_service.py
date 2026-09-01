@@ -606,6 +606,9 @@ def _replace_generated_plan_orders_with_policy_raw(
     )
     payload["plan_metadata"] = plan_metadata
     diagnostics = _dict_value_or_empty(payload, "diagnostics")
+    # The adapter replaces the plan's executable orders. Keep the generic
+    # executable-orders diagnostic aligned with that same rebuilt result.
+    diagnostics["executable_orders"] = dict(order_diagnostics)
     diagnostics["policy_raw_order_adapter"] = {
         "status": "ok",
         "source_field": target_field,
@@ -697,6 +700,7 @@ def _build_replay_plan_generation_config(
     trading_policy_override: Mapping[str, object] | None = None,
     evaluation_seat_allocation_mode: str = "production",
     evaluation_target_source: str = "formal_current",
+    market_env_evidence_override: Mapping[str, object] | None = None,
     base_config: TradingPlanGenerationConfig | None = None,
 ) -> TradingPlanGenerationConfig:
     if generated_plan_root is None:
@@ -737,6 +741,11 @@ def _build_replay_plan_generation_config(
         offline_eval_horizon=int(offline_eval_horizon),
         offline_eval_report_path=str(offline_eval_seed_path.as_posix()),
         evaluation_seat_allocation_mode=str(evaluation_seat_allocation_mode),
+        market_env_evidence_override=(
+            dict(market_env_evidence_override)
+            if isinstance(market_env_evidence_override, Mapping)
+            else None
+        ),
     )
 
 
@@ -748,6 +757,7 @@ def build_replay_plan_generation_config(
     trading_policy_override: Mapping[str, object] | None = None,
     evaluation_seat_allocation_mode: str = "production",
     evaluation_target_source: str = "formal_current",
+    market_env_evidence_override: Mapping[str, object] | None = None,
     base_config: TradingPlanGenerationConfig | None = None,
 ) -> TradingPlanGenerationConfig:
     """Expose the isolated replay config builder for research-only plan generation."""
@@ -758,6 +768,7 @@ def build_replay_plan_generation_config(
         trading_policy_override=trading_policy_override,
         evaluation_seat_allocation_mode=evaluation_seat_allocation_mode,
         evaluation_target_source=evaluation_target_source,
+        market_env_evidence_override=market_env_evidence_override,
         base_config=base_config,
     )
 
@@ -864,12 +875,19 @@ def _freeze_shared_execution_conditions(
             continue
         universe_by_plan_date[plan_date] = symbols
 
+    cumulative_symbols: set[str] = set()
     for plan_date, execution_date in zip(
         normalised_days[:-1],
         normalised_days[1:],
         strict=True,
     ):
-        transition_symbols = universe_by_plan_date.get(plan_date)
+        # A position opened on an earlier plan date can be sold several days
+        # later, even when it has left the current selector universe.  Freeze
+        # the cumulative selector universe so the shared execution facts also
+        # cover those carried positions without waiting for lane-specific
+        # orders to be generated.
+        cumulative_symbols.update(universe_by_plan_date.get(plan_date, ()))
+        transition_symbols = sorted(cumulative_symbols)
         if not transition_symbols:
             continue
         try:
@@ -1483,8 +1501,15 @@ def _validate_current_selector_snapshot_root(
     trading_days: Sequence[str],
     trader_types: Sequence[str],
     current_incumbents_snapshot: Mapping[str, object] | None,
+    snapshot_is_explicit_override: bool = False,
 ) -> JsonDict:
-    """Fail before replay when formal-current snapshots use another selector."""
+    """Fail before replay when formal-current snapshots use another selector.
+
+    A live registry activation date bounds dynamically resolved snapshots. An
+    explicit, fully fingerprinted snapshot override is already a frozen
+    identity anchor for historical research and may span dates before that
+    registry entry was activated.
+    """
     incumbents = _dict_or_empty(current_incumbents_snapshot)
     selector = _dict_value_or_empty(incumbents, "stock_selector")
     expected_version = str(selector.get("version_id") or "").strip()
@@ -1503,18 +1528,25 @@ def _validate_current_selector_snapshot_root(
 
     issues: JsonRows = []
     checked_snapshot_count = 0
+    pre_activation_days: list[str] = []
     for raw_day in trading_days:
         day = str(raw_day)
-        if activation_boundary and day <= activation_boundary:
-            issues.append({
-                "as_of_date": day,
-                "issue": "selector_snapshot_predates_registry_activation",
-                "plan_dates_must_be_strictly_after": activation_boundary,
-                "registry_updated_at": str(activation.get("registry_updated_at") or ""),
-            })
-            if len(issues) >= 12:
-                break
-            continue
+        if (
+            activation_boundary
+            and day <= activation_boundary
+        ):
+            if snapshot_is_explicit_override:
+                pre_activation_days.append(day)
+            else:
+                issues.append({
+                    "as_of_date": day,
+                    "issue": "selector_snapshot_predates_registry_activation",
+                    "plan_dates_must_be_strictly_after": activation_boundary,
+                    "registry_updated_at": str(activation.get("registry_updated_at") or ""),
+                })
+                if len(issues) >= 12:
+                    break
+                continue
         snapshot_path = snapshot_path_for(
             snapshot_root=snapshot_root,
             as_of=date.fromisoformat(day),
@@ -1577,6 +1609,13 @@ def _validate_current_selector_snapshot_root(
         "snapshot_root": str(snapshot_root.as_posix()),
         "expected_snapshot_count": int(len(trading_days)),
         "checked_snapshot_count": int(checked_snapshot_count),
+        "snapshot_is_explicit_override": bool(snapshot_is_explicit_override),
+        "pre_activation_day_count": int(len(pre_activation_days)),
+        "pre_activation_days": list(pre_activation_days[:12]),
+        "historical_override_only": bool(snapshot_is_explicit_override and pre_activation_days),
+        "activation_boundary_enforced": bool(
+            activation_boundary and not snapshot_is_explicit_override
+        ),
         "expected_stock_selector_version_id": expected_version,
         "expected_stock_selector_model_path_by_trader": {
             str(key): str(value).strip().replace("\\", "/")
@@ -1612,6 +1651,24 @@ def _apply_incumbent_identity_qualification(
     out["can_be_used_for_replace_decision"] = False
     out["reason"] = "current_fair25d_requires_matched_incumbent_identity"
     out["incumbent_identity_alignment_status"] = str(identity_alignment.get("status") or "mismatch")
+    return out
+
+
+def _apply_selector_temporal_qualification(
+    *,
+    qualification: Mapping[str, object],
+    selector_identity: Mapping[str, object],
+) -> JsonDict:
+    """Keep pre-activation explicit overrides research-only for replacement gates."""
+    out = dict(qualification)
+    if not bool(out.get("required_for_replace_decision")):
+        return out
+    if not bool(selector_identity.get("historical_override_only")):
+        return out
+    out["status"] = "historical_selector_override"
+    out["can_be_used_for_replace_decision"] = False
+    out["reason"] = "current_fair25d_requires_post_activation_selector_window"
+    out["selector_temporal_identity"] = dict(selector_identity)
     return out
 
 
@@ -2279,6 +2336,38 @@ def _build_lane_comparability_evidence(
     }
 
 
+def _build_single_lane_comparability_result(
+    *,
+    lane_id: str,
+    shared_execution_condition_identity: Mapping[str, object],
+    frozen_market_snapshots_by_execution_date: Mapping[str, Mapping[str, object]],
+    backfill_summary: Mapping[str, object],
+    plan_root: Path,
+    trading_days: Sequence[str],
+    trader_types: Sequence[str],
+) -> JsonDict:
+    """Build one lane's evidence and explicit not-yet-aggregated F/R/A status."""
+    lane_evidence = _build_lane_comparability_evidence(
+        lane_id=lane_id,
+        shared_execution_condition_identity=shared_execution_condition_identity,
+        frozen_market_snapshots_by_execution_date=frozen_market_snapshots_by_execution_date,
+        backfill_summary=backfill_summary,
+        plan_root=plan_root,
+        trading_days=trading_days,
+        trader_types=trader_types,
+    )
+    return {
+        "lane_comparability_evidence": lane_evidence,
+        "fra_comparability_qualification": {
+            "status": "not_available",
+            "reason": "single_lane_replay_requires_external_fra_aggregation",
+            "lanes_present": [lane_id],
+            "required_lanes": list(FRA_COMPARISON_LANES),
+            "facts_only": True,
+        },
+    }
+
+
 def build_fra_comparability_qualification(
     lane_evidence_by_id: Mapping[str, Mapping[str, object]],
 ) -> JsonDict:
@@ -2465,6 +2554,8 @@ def build_historical_account_config_for_replay_day(
     *,
     as_of_date: str,
     account_snapshot_root: Path | None = None,
+    research_root: Path | None = None,
+    research_lane_id: str = "R",
 ) -> JsonDict | None:
     snapshot_history_dir = _resolve_account_snapshot_history_dir(account_snapshot_root=account_snapshot_root)
     snapshot_path = snapshot_history_dir / f"{as_of_date}_account_snapshot.json"
@@ -2492,6 +2583,23 @@ def build_historical_account_config_for_replay_day(
         "as_of_date": str(as_of_date),
         "timezone": str(snapshot.get("timezone") or "Asia/Shanghai"),
         "source": f"ssot({snapshot_history_dir.as_posix()})",
+        # Historical snapshots are always replay inputs. Keep the research
+        # root and lane identity explicit so downstream team-fact writers
+        # cannot infer "formal" from a path string and fall back to runtime_data/.
+        "research_only": True,
+        "research_root": str(research_root or "").replace("\\", "/"),
+        "research_account_identity": {
+            "source": "historical_replay_account_snapshot",
+            "lane_id": str(research_lane_id),
+            "epoch_id": f"historical_replay:{snapshot_history_dir.as_posix()}",
+            "as_of_date": str(as_of_date),
+            "research_only": True,
+        },
+        "account_snapshot": {
+            "path": snapshot_path.as_posix(),
+            "status": "ok",
+            "as_of_date": str(as_of_date),
+        },
         "positions_schema_version": "account_positions_v1",
         "total_value": float(_to_float(snapshot.get("current_portfolio_value"), 0.0)),
         "cash": float(_to_float(snapshot.get("cash"), 0.0)),
@@ -2837,6 +2945,11 @@ def _rebuild_all_plans_with_current_incumbents(
                 account_config = build_historical_account_config_for_replay_day(
                     as_of_date=day.isoformat(),
                     account_snapshot_root=account_snapshot_root,
+                    # Team facts are account-owned.  Binding the output root
+                    # to the lane account prevents A/R ``last`` snapshots
+                    # from overwriting one another under the replay root.
+                    research_root=plan_root.parent.parent / "accounts" / str(research_lane_id),
+                    research_lane_id=research_lane_id,
                 )
             if not isinstance(account_config, dict):
                 days_with_missing_account_snapshot += 1
@@ -3339,6 +3452,15 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
     results_payload["frozen_replay_input_digests"] = dict(frozen_input_digests)
     replay_generation_base_config: TradingPlanGenerationConfig | None = None
     frozen_execution_market_snapshots: dict[str, JsonDict] = {}
+    # The selector identity is only validated for formal-current rebuilds, but
+    # fairness qualification is assembled for every replay mode below. Keep an
+    # explicit facts-only sentinel so historical/off-lane replays cannot reach
+    # that shared path with an unbound local.
+    selector_snapshot_identity: JsonDict = {
+        "status": "not_required",
+        "reason": "current_selector_identity_not_required_for_replay_mode",
+        "facts_only": True,
+    }
     shared_execution_condition_identity = _unavailable_shared_execution_condition_identity(
         trading_days=trading_days,
         reason="shared_execution_condition_identity_not_required_for_replay_mode",
@@ -3475,6 +3597,9 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                 trading_days=trading_days,
                 trader_types=trader_types,
                 current_incumbents_snapshot=current_incumbents_snapshot,
+                snapshot_is_explicit_override=(
+                    current_incumbents_snapshot_override is not None
+                ),
             )
             results_payload["current_selector_snapshot_identity"] = selector_snapshot_identity
             if str(selector_snapshot_identity.get("status") or "") == "mismatch":
@@ -3591,19 +3716,20 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             )
         results_payload["backfill"] = backfill_summary
         if replay_mode == "rebuild_all_with_current_incumbents" and alignment_mode == "formal-current":
-            results_payload["lane_comparability_evidence"] = _build_lane_comparability_evidence(
-                lane_id=(
-                    "R"
-                    if _is_policy_raw_evaluation_target_source(evaluation_target_source)
-                    else "F"
-                ),
+            lane_id = (
+                "R"
+                if _is_policy_raw_evaluation_target_source(evaluation_target_source)
+                else "F"
+            )
+            results_payload.update(_build_single_lane_comparability_result(
+                lane_id=lane_id,
                 shared_execution_condition_identity=shared_execution_condition_identity,
                 frozen_market_snapshots_by_execution_date=frozen_execution_market_snapshots,
                 backfill_summary=backfill_summary,
                 plan_root=effective_plan_root,
                 trading_days=trading_days,
                 trader_types=trader_types,
-            )
+            ))
         if (
             replay_mode == "rebuild_all_with_current_incumbents"
             and _int_or_zero(backfill_summary.get("errors")) > 0
@@ -3649,6 +3775,10 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             window_sampling=window_sampling,
             horizons=horizons,
             coverage_after=coverage_after,
+        )
+        fairness_window_qualification = _apply_selector_temporal_qualification(
+            qualification=fairness_window_qualification,
+            selector_identity=selector_snapshot_identity,
         )
         incumbent_plan_alignment = _build_current_incumbents_plan_alignment(
             plan_root=effective_plan_root,

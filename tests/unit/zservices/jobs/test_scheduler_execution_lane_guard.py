@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
+from threading import Lock
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, TypeGuard, cast
 
@@ -46,6 +47,7 @@ class _Scheduler:
         self.config = SimpleNamespace(max_concurrent_tasks=1, enable_retry=False)
         self.running_tasks: dict[str, DataUpdateTask] = {}
         self.completed_tasks: dict[str, DataUpdateTask] = {}
+        self.lock = Lock()
         self.task_callbacks: dict[str, list[object]] = {
             "on_task_start": [],
             "on_task_complete": [],
@@ -228,3 +230,47 @@ def test_formal_history_reconciliation_failure_is_persisted_and_alerted(
     evidence = alerts[0]["evidence"]
     assert _is_json_dict(evidence)
     assert "formal_daily_execution_history_reconciliation_required" in str(evidence.get("error_message") or "")
+
+
+def test_retry_scheduling_persists_pending_state_before_timer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = DataUpdateTask(
+        task_id="retry-pending-state",
+        task_type=DataUpdateTaskType.STOCK_PRICE,
+        priority=TaskPriority.LOW,
+        max_retries=2,
+    )
+    scheduler = _Scheduler(task)
+    scheduler.config.enable_retry = True
+    scheduler.config.retry_delay = 30
+    timers: list[tuple[object, object]] = []
+
+    class _Timer:
+        def __init__(self, delay: object, callback: object, args: list[object]) -> None:
+            timers.append((delay, callback))
+
+        def start(self) -> None:
+            return None
+
+    monkeypatch.setattr(runner.threading, "Timer", _Timer)
+
+    scheduled = runner._handle_task_retry(_runner_host(scheduler), task)
+
+    assert scheduled is True
+    assert task.status == TaskStatus.PENDING
+    assert task.metadata["retry_scheduled"] is True
+    assert isinstance(task.metadata.get("next_retry_at"), str)
+    assert scheduler.persisted == 1
+    assert timers and timers[0][0] == 30
+
+    scheduler.task_queues[TaskPriority.LOW].clear()
+    retry_callback = timers[0][1]
+    assert callable(retry_callback)
+    retry_callback(_runner_host(scheduler), task)
+
+    assert task.status == TaskStatus.PENDING
+    assert task.metadata["retry_scheduled"] is False
+    assert "next_retry_at" not in task.metadata
+    assert list(scheduler.task_queues[TaskPriority.LOW]) == [task]
+    assert scheduler.persisted == 2

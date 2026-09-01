@@ -80,6 +80,29 @@
 - 上述文档中的历史设计推导、阶段修复过程和单次问题背景，不再分别保留为入口。
 - 后续若需要追溯历史实现阶段，以 Git 历史和运行期证据为准，不再回到多篇旧文档分头查找。
 
+### `margin_detail` 覆盖与 AI 使用边界（2026-08-28）
+
+- 统一下载链路仍为 `DataType.MARGIN -> Tushare margin_detail -> trad_data/unified/raw/stock/margin/daily/{YYYYMMDD}_margin.csv`，由 `scheduler` 写盘；不新增下载器、目录或调度任务。
+- 文件存在只证明接口返回，不证明全市场覆盖。当前实盘抽查显示最新快照可能只含沪/北交易所而缺少深市，因此在进入 AI 或风险规则前必须按日期、交易所和行数做覆盖审计；`raw_snapshot_coverage_audit` 对最近五个交易日逐日记录 `trailing_coverage_status` 与缺失交易所，不能只看 latest 文件。
+- AI 数据健康任务发现 margin 缺文件或交易所不完整时，只能通过 scheduler inbox 提交单日重拉请求；请求日期接受 `YYYY-MM-DD` 或 `YYYYMMDD`，scheduler 统一规范为 ISO 后再做交易日判断。下载器对 `margin_detail` 返回的交易所覆盖执行失败关闭：缺少应有的 `SH/SZ`（以及 2021-11-15 起的 `BJ`）时不发布、不覆盖既有文件，并由后续重试重新请求；已有 partial 文件不能被当作已完成。不能把“任务 completed”当作内容完整。
+- 覆盖不足时事实状态为 `partial` 或 `unknown`，仅供研究提示；不得生成“全市场融资融券”聚合、不得单因子触发加减仓，也不得阻断其他正式日更数据。
+- 两融数据暂不进入 selector/RL observation 或正式 Team Gate。只有完成同口径历史覆盖审计、缺失率可解释且经独立回测证明增量价值后，才可另行提交消费者变更。
+- `scheduler_iofast` 读取的是冻结快照卷；实时下载和最新覆盖检查必须使用 `scheduler`/`app`，完成后按既有流程刷新 `trad_data_unified_snapshot` 再供长跑读取。
+
+### 市场广度与板块资金覆盖边界（2026-08-29）
+
+- `raw_snapshot_coverage` 的三年窗口用于数据资产统计，不是统一训练窗口。`rl_raw_env_facts_readiness` 必须读取四席当前训练配方的最大 `window_days`（当前 80 日历日），只用该消费者窗口内的缺口决定 candidate research readiness。
+- 市场广度是由同日 `stock_daily` 和既有板块事实确定性生成的 facts-only 派生数据；原始数据完整时允许复用 `tools/diagnostics/backfill_market_breadth_daily_history.py` 补真实缺日，禁止用 latest 前向填充历史。历史回填只能前进或同日刷新 `market_breadth_daily_last.json`，不得因补旧区间而回退 latest 指针。
+- `moneyflow_ind_ths / moneyflow_cnt_ths` 当前上游可验证历史从 `2024-09-10` 开始；更早日期以及已确认上游返回空结果的日期只能记录为历史限制，不得伪造文件或让其永久阻断当前窗口。
+- 当前交易日和当前 RL 研究窗口内的数据缺口仍必须 fail-closed 或修复后再消费；窗口外历史限制不得升级成正式 serving、交易计划、订单或仓位门禁。
+- AI 数据检查只能在 `daily_workflow` 完成后运行，优先只读审计；发现可修缺口时必须调用既有统一下载/市场广度回填入口，禁止新增下载器或与 `scheduler` 并发写同一日期。上游无数据、超出真实消费者窗口或已达有限重试上限时停止重试并保留事实状态。当前实现入口为 `tools/run_ai_data_health_check.py`，主机转发为 `tools/windows/run_ai_data_health_host.ps1`。`--dry-run` 仅返回内存审计与拟议补缺，不更新覆盖率 last/history 或 AI automation receipt；只有正式调度运行才可写入运行态事实。
+- 当前已注册 Codex 工作日 20:30 的 `trad 每日数据健康检查与有限补缺` 自动任务（Windows 名称：`trad-ai-data-health-daily`，晚于 17:30 `daily_workflow`）；任务先确认日更结束，再按数据类型自身频率检查全部仍在管理中的数据：每日类型检查最新交易日和近期窗口，月度/global_versioned 类型检查版本新鲜度，季度类型按报告期和披露截止日检查，symbol 派生/按需类型检查 metadata 与实际文件，不把低频或按需数据误判成“缺少每日快照”。发现当前窗口内、上游可提供且既有统一链路可修复的缺口时，才调用既有补缺入口并复验。该任务是 facts-only 运维编排，不替代 scheduler，不直接接入交易或模型裁决。
+- 当前另注册每周六 03:00 的 `trad 周度数据完整性检查与有限补缺` 本地项目自动任务（Windows 名称：`trad-ai-data-health-weekly`）；它复用同一套审计和统一下载入口检查上一周实际交易日，补齐周内可修缺口并复验。若 scheduler、周训或其他下载仍在写入，任务必须 deferred，不得并发写。每日与周度任务均不得下载已退役的 `index_minute_30m`；`news / policy` 按 AI 研究 request 的外部事实口径留痕，不伪装成统一 Tushare 日更文件；`fina_indicator` 的 PIT 与 quarterly 必须分开解释，混合 metadata 提示不得直接触发覆盖下载。
+- 健康任务发现 `fina_indicator` 报告期文件为 `missing/empty/partial` 时，只提交一个确定性 request_id 的 `quarterly_repair` 请求，由 scheduler/core 执行覆盖率校验和原子替换；同一请求已有 receipt/processed/failed 终态时不重复投递。这样“检查所有存储语义”与“仅对已有安全入口补缺”保持一致。
+- `moneyflow_ind_ths / moneyflow_cnt_ths` 当日首次返回空表时，统一下载器允许复用既有短时有限重试；重试耗尽仍为空即按 `provider_no_data` 留痕，AI 不得无限重试已确认无数据的历史日。
+- `daily_workflow` 的市场广度派生不得依赖 MarketEnv active/bound facts 刷新成功；两者可在同一任务留痕，但 MarketEnv 失败时仍应独立尝试生成目标交易日广度。生成结果必须校验 `source_trade_date` 与请求目标日一致，回落到旧日不得冒充目标日已补齐。
+- D1 训练前预检必须消费本次 run 的真实 market calendar，逐日核对启用的 date-based observation sources；训练窗中间缺日必须 fail-closed，三年窗口外缺口只保留为历史资产限制。
+
 ## 6）退役数据类型契约
 
 ### `INDEX_MINUTE_30M` 指数 30 分钟退役契约（2026-06-11）

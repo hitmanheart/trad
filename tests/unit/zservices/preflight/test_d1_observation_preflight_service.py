@@ -77,6 +77,99 @@ def test_d1_observation_preflight_selects_latest_complete_trade_date(monkeypatch
     assert str(out.get("latest_complete_trade_date") or "") == "20260228"
 
 
+def test_d1_observation_preflight_blocks_on_middle_gap_in_actual_training_window(
+    monkeypatch, tmp_path
+) -> None:
+    monkeypatch.delenv("TRAD_DATA_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    monkeypatch.setenv("TEST_DATA_DIR", str(tmp_path / "trad_data_root"))
+
+    from config.path_manager import PathManager
+    from zservices.preflight.d1_observation_preflight_service import run_d1_observation_preflight
+
+    raw_root = PathManager().get_data_dir("raw")
+    for day in ("20260227", "20260228"):
+        _write_csv(
+            raw_root / f"fund/moneyflow/{day}_moneyflow.csv",
+            pd.DataFrame([{"trade_date": day}]),
+        )
+        _write_csv(
+            raw_root / f"sector/ths_daily/daily/{day}_ths_daily.csv",
+            pd.DataFrame([{"ts_code": "885001.TI"}]),
+        )
+        _write_csv(
+            raw_root / f"sector/moneyflow_cnt_ths/daily/{day}_moneyflow_cnt_ths.csv",
+            pd.DataFrame([{"ts_code": "885002.TI"}]),
+        )
+    _write_csv(
+        raw_root / "sector/moneyflow_ind_ths/daily/20260228_moneyflow_ind_ths.csv",
+        pd.DataFrame([{"ts_code": "885001.TI"}]),
+    )
+
+    out = run_d1_observation_preflight(
+        symbols=["000001.SZ"],
+        as_of_date="20260228",
+        required_trade_dates=["20260227", "20260228"],
+        write_report=False,
+    )
+
+    assert out["status"] == "blocked"
+    assert out["reason"] == "date_based_sources_incomplete_in_required_window"
+    missing = _as_dict(out["date_based_source_missing_required_dates"])
+    assert missing["moneyflow_ind_ths"] == ["20260227"]
+    repair = _as_dict(_as_dict(out["auto_repair_hints"])["required_open_day_repair"])
+    assert repair["target_trade_dates"] == ["20260227"]
+
+
+def test_d1_observation_preflight_blocks_cyq_middle_gap_in_actual_training_window(
+    monkeypatch, tmp_path
+) -> None:
+    monkeypatch.delenv("TRAD_DATA_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    monkeypatch.setenv("TEST_DATA_DIR", str(tmp_path / "trad_data_root"))
+
+    from config.path_manager import PathManager
+    from zservices.preflight.d1_observation_preflight_service import run_d1_observation_preflight
+
+    raw_root = PathManager().get_data_dir("raw")
+    for day in ("20260227", "20260228", "20260302"):
+        _write_csv(raw_root / f"fund/moneyflow/{day}_moneyflow.csv", pd.DataFrame([{"trade_date": day}]))
+        _write_csv(raw_root / f"sector/ths_daily/daily/{day}_ths_daily.csv", pd.DataFrame([{"ts_code": "885001.TI"}]))
+        _write_csv(raw_root / f"sector/moneyflow_ind_ths/daily/{day}_moneyflow_ind_ths.csv", pd.DataFrame([{"ts_code": "885001.TI"}]))
+        _write_csv(raw_root / f"sector/moneyflow_cnt_ths/daily/{day}_moneyflow_cnt_ths.csv", pd.DataFrame([{"ts_code": "885002.TI"}]))
+    _write_csv(
+        raw_root / "sector/ths_index/ths_index_20260228.csv",
+        pd.DataFrame([{"ts_code": "885001.TI", "type": "I"}, {"ts_code": "885002.TI", "type": "N"}]),
+    )
+    _write_csv(
+        raw_root / "stock/stock_daily/symbol/000001.SZ_stock_daily.csv",
+        pd.DataFrame([
+            {"trade_date": "2026-02-27", "symbol": "000001.SZ", "open": 10, "high": 10, "low": 10, "close": 10, "volume": 1},
+            {"trade_date": "2026-02-28", "symbol": "000001.SZ", "open": 10, "high": 10, "low": 10, "close": 10, "volume": 1},
+            {"trade_date": "2026-03-02", "symbol": "000001.SZ", "open": 10, "high": 10, "low": 10, "close": 10, "volume": 1},
+        ]),
+    )
+    _write_csv(
+        raw_root / "stock/cyq_perf/symbol/000001.SZ_cyq_perf.csv",
+        pd.DataFrame([
+            {"ts_code": "000001.SZ", "trade_date": "20260227", "winner_rate": 0.5, "cost_15pct": 9.0, "cost_50pct": 10.0, "cost_85pct": 11.0},
+            {"ts_code": "000001.SZ", "trade_date": "20260302", "winner_rate": 0.6, "cost_15pct": 9.1, "cost_50pct": 10.1, "cost_85pct": 11.1},
+        ]),
+    )
+
+    out = run_d1_observation_preflight(
+        symbols=["000001.SZ"],
+        as_of_date="20260302",
+        required_trade_dates=["20260227", "20260228", "20260302"],
+        write_report=False,
+    )
+
+    assert out["status"] == "blocked"
+    assert out["reason"] == "cyq_perf_not_aligned"
+    missing = _as_dict(out.get("cyq_missing_trade_dates_by_symbol"))
+    assert missing["000001.SZ"] == ["20260228"]
+
+
 def test_d1_observation_preflight_blocks_when_cyq_missing_for_symbol(monkeypatch, tmp_path) -> None:
     monkeypatch.delenv("TRAD_DATA_DIR", raising=False)
     monkeypatch.delenv("DATA_DIR", raising=False)

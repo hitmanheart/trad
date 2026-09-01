@@ -76,6 +76,12 @@ def test_production_aligned_replay_account_snapshot_root_accepts_accounting_dir(
     assert account_config["available_cash"] == 76000.0
     positions = _require_json_dict(account_config["positions"])
     assert _require_json_dict(positions["000001.SZ"])["shares"] == 800.0
+    assert account_config["research_only"] is True
+    identity = _require_json_dict(account_config["research_account_identity"])
+    assert identity["research_only"] is True
+    assert identity["lane_id"] == "R"
+    snapshot_ref = _require_json_dict(account_config["account_snapshot"])
+    assert snapshot_ref["path"].endswith(f"{day}_account_snapshot.json")
 
 
 def test_replay_account_config_projects_named_seat_cash_maps(

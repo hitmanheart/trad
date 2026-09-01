@@ -40,7 +40,7 @@ def test_market_env_facts_refresh_also_refreshes_market_breadth(monkeypatch: pyt
             "status": "ready",
             "reason": "",
             "as_of_date": kwargs.get("as_of_date"),
-            "source_trade_date": "2026-05-13",
+            "source_trade_date": "2026-05-14",
             "artifacts": {
                 "last_path": "runtime_data/market_breadth_daily_last.json",
                 "history_path": "runtime_data/market_breadth_daily_history/2026-05-13_test_market_breadth_daily.json",
@@ -112,7 +112,8 @@ def test_market_env_facts_refresh_also_refreshes_market_breadth(monkeypatch: pyt
     sector_refresh = _require_mapping(task.metadata["sector_resonance_daily_refresh"])
     assert training_handling["decision"] == "completed"
     assert breadth_refresh["generated"] is True
-    assert breadth_refresh["source_trade_date"] == "2026-05-13"
+    assert breadth_refresh["source_trade_date"] == "2026-05-14"
+    assert breadth_refresh["source_trade_date_matches_requested"] is True
     assert breadth_refresh["no_behavior_change"] is True
     assert sector_refresh["generated"] is True
     assert sector_refresh["source_trade_date"] == "2026-05-13"
@@ -203,6 +204,15 @@ def test_selector_bound_market_env_refresh_blocks_when_active_refresh_fails(
         "_refresh_selector_bound_market_env_daily_facts",
         _fake_bound_refresh,
     )
+    monkeypatch.setattr(
+        scheduler_market_env,
+        "_refresh_market_breadth_daily_facts",
+        lambda **kwargs: {
+            "generated": True,
+            "status": "ready",
+            "source_trade_date": str(kwargs.get("as_of_date") or ""),
+        },
+    )
     task = DataUpdateTask(
         task_id="daily_workflow_test_bound_refresh_after_active_failure",
         task_type=DataUpdateTaskType.MARKET_ENV_TRAINING,
@@ -236,6 +246,33 @@ def test_selector_bound_market_env_refresh_blocks_when_active_refresh_fails(
         "reason": "active_refresh_failed",
     }
     assert task.error_message == "active_refresh_failed"
+    breadth_meta = _require_mapping(task.metadata["market_breadth_daily_refresh"])
+    assert breadth_meta["generated"] is True
+
+
+def test_market_breadth_refresh_rejects_previous_trade_date_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_market_env_training as mod
+    import zservices.market_env.market_breadth_service as market_breadth_service
+
+    monkeypatch.setattr(
+        market_breadth_service,
+        "generate_market_breadth_daily_report",
+        lambda **kwargs: {
+            "status": "ready",
+            "reason": "",
+            "as_of_date": kwargs.get("as_of_date"),
+            "source_trade_date": "2026-05-13",
+            "artifacts": {},
+        },
+    )
+
+    out = mod._refresh_market_breadth_daily_facts(as_of_date="2026-05-14")
+
+    assert out["generated"] is False
+    assert out["reason"] == "source_trade_date_mismatch"
+    assert out["source_trade_date_matches_requested"] is False
 
 
 def test_selector_bound_market_env_refresh_failure_blocks_daily_workflow(

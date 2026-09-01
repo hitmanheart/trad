@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import random
 import re
@@ -80,6 +81,33 @@ def _safe_list_dir_csv(dir_path: Path) -> list[Path]:
     except OSError:
         return []
     return []
+
+
+def _read_margin_exchange_coverage(
+    path: Path,
+    *,
+    trade_date: str,
+) -> tuple[int, list[str], list[str]]:
+    """Read the exchange coverage of one margin snapshot without changing it."""
+
+    observed: set[str] = set()
+    record_count = 0
+    try:
+        with path.open("r", encoding="utf-8", newline="") as handle:
+            for row in csv.DictReader(handle):
+                record_count += 1
+                symbol = str(row.get("symbol") or row.get("ts_code") or "").strip()
+                match = re.search(r"\.([A-Za-z]{2})$", symbol)
+                if match and match.group(1).upper() in {"SH", "SZ", "BJ"}:
+                    observed.add(match.group(1).upper())
+    except (OSError, UnicodeDecodeError, csv.Error, TypeError, ValueError):
+        return 0, [], []
+
+    expected = ["SH", "SZ"]
+    if str(trade_date).replace("-", "")[:8] >= "20211115":
+        expected.append("BJ")
+    missing = [exchange for exchange in expected if exchange not in observed]
+    return record_count, sorted(observed), missing
 
 
 def run_recent_consistency_check(
@@ -149,6 +177,7 @@ def run_recent_consistency_check(
             continue
 
         findings: dict[str, Any] = {}
+        margin_exchange_coverage: dict[str, dict[str, Any]] = {}
 
         # Check meta -> raw existence for a small recent window / sample.
         missing_raw_files: list[str] = []
@@ -156,7 +185,21 @@ def run_recent_consistency_check(
         checked_keys: list[str] = []
 
         if storage_mode in {"date_based", "period_based", "global_versioned"}:
-            recent_keys = _tail_sorted_dates(keys, k=int(recent_days))
+            # fina_indicator has two intentional physical namespaces under one
+            # DataType: daily PIT snapshots and report-period quarterly files.
+            # Compare period metadata only with quarterly files; otherwise a
+            # PIT date tail creates a false raw-only/meta-only finding.
+            consistency_keys = list(keys)
+            if dt == DataType.FINA_INDICATOR:
+                idx_for_filter = md.get("date_index")
+                if isinstance(idx_for_filter, dict):
+                    consistency_keys = [
+                        str(key)
+                        for key, value in idx_for_filter.items()
+                        if isinstance(value, dict)
+                        and "/quarterly/" in str(value.get("file_path") or "").replace("\\", "/")
+                    ]
+            recent_keys = _tail_sorted_dates(consistency_keys, k=int(recent_days))
             checked: list[str] = []
             for k in recent_keys:
                 entry = mm.get_metadata(dt, str(k))
@@ -174,6 +217,23 @@ def run_recent_consistency_check(
                 p = raw_root / fp
                 if not p.exists():
                     missing_raw_files.append(f"{k}:{fp}")
+                elif dt == DataType.MARGIN:
+                    record_count, observed, missing = _read_margin_exchange_coverage(
+                        p,
+                        trade_date=str(k),
+                    )
+                    expected = ["SH", "SZ"]
+                    if str(k).replace("-", "")[:8] >= "20211115":
+                        expected.append("BJ")
+                    margin_exchange_coverage[str(k)] = {
+                        "record_count": int(record_count),
+                        "observed_exchanges": list(observed),
+                        "expected_exchanges": expected,
+                        "missing_exchanges": list(missing),
+                        "status": (
+                            "unknown" if not observed else "partial" if missing else "complete"
+                        ),
+                    }
             checked_keys = checked
 
             # raw -> meta check (only within the directory implied by metadata)
@@ -186,6 +246,13 @@ def run_recent_consistency_check(
                 elif storage_mode == "global_versioned":
                     idx = md.get("version_index") or {}
                 if isinstance(idx, dict) and idx:
+                    if dt == DataType.FINA_INDICATOR:
+                        idx = {
+                            key: value
+                            for key, value in idx.items()
+                            if isinstance(value, dict)
+                            and "/quarterly/" in str(value.get("file_path") or "").replace("\\", "/")
+                        }
                     any_entry = next(iter(idx.values()))
                     if isinstance(any_entry, dict) and any_entry.get("file_path"):
                         base_dir = (raw_root / str(any_entry["file_path"])).parent
@@ -200,8 +267,28 @@ def run_recent_consistency_check(
                         raw_dates.append(d)
             raw_recent_dates = _tail_sorted_dates(raw_dates, k=int(recent_days))
             meta_recent_dates = [str(x) for x in checked_keys]
-            raw_only = sorted(set(raw_recent_dates) - set(meta_recent_dates))
+            # The shared fina_indicator metadata key can be overwritten by a
+            # PIT snapshot on quarter-end dates.  A physical quarterly file
+            # without the surviving quarterly index entry is therefore an
+            # observability limitation, not proof of a missing download.
+            raw_only = (
+                []
+                if dt == DataType.FINA_INDICATOR
+                else sorted(set(raw_recent_dates) - set(meta_recent_dates))
+            )
             meta_only = sorted(set(meta_recent_dates) - set(raw_recent_dates))
+
+            if dt == DataType.FINA_INDICATOR:
+                info["namespace_note"] = "quarterly_meta_only; PIT freshness is checked separately"
+
+            if margin_exchange_coverage:
+                incomplete = {
+                    day: row
+                    for day, row in margin_exchange_coverage.items()
+                    if str(row.get("status") or "") != "complete"
+                }
+                if incomplete:
+                    findings["margin_exchange_coverage"] = incomplete
 
             if raw_only:
                 findings["raw_only_dates_recent"] = raw_only

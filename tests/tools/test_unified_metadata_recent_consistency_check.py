@@ -81,3 +81,130 @@ def test_recent_consistency_detects_raw_only_and_meta_only(tmp_path: Path) -> No
     assert "20260203" in findings["meta_only_dates_recent"]
     assert "missing_raw_files" in findings
     assert any("20260203" in s for s in findings["missing_raw_files"])
+
+
+def test_fina_indicator_ignores_pit_namespace_when_checking_quarterly(tmp_path: Path) -> None:
+    raw_root = tmp_path / "unified" / "raw"
+    meta_root = tmp_path / "unified" / "metadata"
+    quarterly = raw_root / "stock" / "fina_indicator" / "quarterly"
+    pit = raw_root / "stock" / "fina_indicator" / "pit"
+    quarterly.mkdir(parents=True, exist_ok=True)
+    pit.mkdir(parents=True, exist_ok=True)
+    (quarterly / "20260630_fina_indicator.csv").write_text(
+        "ts_code,end_date\n000001.SZ,20260630\n", encoding="utf-8"
+    )
+    (pit / "20260828_fina_pit.csv").write_text(
+        "symbol,pit_date\n000001.SZ,20260828\n", encoding="utf-8"
+    )
+
+    mm = MetadataManager(metadata_root=str(meta_root))
+    mm.update_metadata(
+        data_type=DataType.FINA_INDICATOR,
+        key="20260630",
+        file_path="stock/fina_indicator/quarterly/20260630_fina_indicator.csv",
+        start_date="20260630",
+        end_date="20260630",
+        record_count=1,
+        file_size_kb=1.0,
+        downloaded=True,
+    )
+    mm.update_metadata(
+        data_type=DataType.FINA_INDICATOR,
+        key="20260828",
+        file_path="stock/fina_indicator/pit/20260828_fina_pit.csv",
+        start_date="20260828",
+        end_date="20260828",
+        record_count=1,
+        file_size_kb=1.0,
+        downloaded=True,
+    )
+    mm.save(DataType.FINA_INDICATOR)
+
+    out = tool.run_recent_consistency_check(
+        raw_root=raw_root,
+        metadata_root=meta_root,
+        data_types=[DataType.FINA_INDICATOR],
+        recent_days=7,
+        sample_symbols=10,
+        seed=7,
+    )
+    per = cast(dict[str, Any], cast(dict[str, Any], out["per_type"])[DataType.FINA_INDICATOR.value])
+    assert per["status"] == "ok"
+
+
+def test_margin_detects_partial_exchange_coverage_even_when_metadata_matches(tmp_path: Path) -> None:
+    raw_root = tmp_path / "unified" / "raw"
+    meta_root = tmp_path / "unified" / "metadata"
+    base = raw_root / "stock" / "margin" / "daily"
+    base.mkdir(parents=True, exist_ok=True)
+    (base / "20260828_margin.csv").write_text(
+        "symbol,date,margin_balance\n600001.SH,20260828,1\n",
+        encoding="utf-8",
+    )
+
+    mm = MetadataManager(metadata_root=str(meta_root))
+    mm.update_metadata(
+        data_type=DataType.MARGIN,
+        key="20260828",
+        file_path="stock/margin/daily/20260828_margin.csv",
+        start_date="20260828",
+        end_date="20260828",
+        record_count=1,
+        file_size_kb=1.0,
+        downloaded=True,
+    )
+    mm.save(DataType.MARGIN)
+
+    out = tool.run_recent_consistency_check(
+        raw_root=raw_root,
+        metadata_root=meta_root,
+        data_types=[DataType.MARGIN],
+        recent_days=7,
+        sample_symbols=10,
+        seed=7,
+    )
+    per = cast(dict[str, Any], cast(dict[str, Any], out["per_type"])[DataType.MARGIN.value])
+    assert per["status"] == "findings"
+    findings = cast(dict[str, Any], per["findings"])
+    coverage = cast(dict[str, Any], findings["margin_exchange_coverage"])["20260828"]
+    assert coverage["status"] == "partial"
+    assert coverage["observed_exchanges"] == ["SH"]
+    assert coverage["missing_exchanges"] == ["SZ", "BJ"]
+
+
+def test_margin_accepts_complete_exchange_coverage(tmp_path: Path) -> None:
+    raw_root = tmp_path / "unified" / "raw"
+    meta_root = tmp_path / "unified" / "metadata"
+    base = raw_root / "stock" / "margin" / "daily"
+    base.mkdir(parents=True, exist_ok=True)
+    (base / "20260828_margin.csv").write_text(
+        "symbol,date,margin_balance\n"
+        "600001.SH,20260828,1\n"
+        "000001.SZ,20260828,1\n"
+        "920001.BJ,20260828,1\n",
+        encoding="utf-8",
+    )
+
+    mm = MetadataManager(metadata_root=str(meta_root))
+    mm.update_metadata(
+        data_type=DataType.MARGIN,
+        key="20260828",
+        file_path="stock/margin/daily/20260828_margin.csv",
+        start_date="20260828",
+        end_date="20260828",
+        record_count=3,
+        file_size_kb=1.0,
+        downloaded=True,
+    )
+    mm.save(DataType.MARGIN)
+
+    out = tool.run_recent_consistency_check(
+        raw_root=raw_root,
+        metadata_root=meta_root,
+        data_types=[DataType.MARGIN],
+        recent_days=7,
+        sample_symbols=10,
+        seed=7,
+    )
+    per = cast(dict[str, Any], cast(dict[str, Any], out["per_type"])[DataType.MARGIN.value])
+    assert per["status"] == "ok"

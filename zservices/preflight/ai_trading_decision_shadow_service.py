@@ -19,9 +19,11 @@ from pathlib import Path
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
+from zservices.preflight.ai_stock_watch_service import run_ai_stock_watch_maintenance
 from zservices.preflight.ai_trading_decision_exchange_service import (
     AI_TEST_ROOT,
     DEFAULT_POLICY_PATH,
+    DEFAULT_REPLAY_RUNS_ROOT,
     DEFAULT_RESEARCH_ROOT,
     load_ai_trading_decision_policy,
     publish_ai_trading_decision_outbox,
@@ -61,6 +63,7 @@ AI_TRACK_ID = "A"
 RAW_TRACK_ID = "R"
 _TRADERS = tuple(str(item) for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
 _REQUEST_ID_PATTERN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{7,127}$")
+_REPLAY_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
 def _dict_or_empty(value: object) -> JsonDict:
@@ -134,9 +137,22 @@ def _resolve_research_root(*, project_root: Path, research_root: str | Path) -> 
     root = _resolve_path(project_root=project_root, value=research_root)
     default_root = project_root / DEFAULT_RESEARCH_ROOT
     test_root = project_root / AI_TEST_ROOT
-    if root.resolve(strict=False) != default_root.resolve(strict=False) and not _is_relative_to(
-        root,
-        test_root,
+    replay_runs_root = project_root / DEFAULT_REPLAY_RUNS_ROOT
+    is_replay_run = False
+    try:
+        replay_relative = root.resolve(strict=False).relative_to(
+            replay_runs_root.resolve(strict=False)
+        )
+        is_replay_run = (
+            len(replay_relative.parts) == 1
+            and _REPLAY_ID_PATTERN.fullmatch(replay_relative.parts[0]) is not None
+        )
+    except ValueError:
+        is_replay_run = False
+    if (
+        root.resolve(strict=False) != default_root.resolve(strict=False)
+        and not _is_relative_to(root, test_root)
+        and not is_replay_run
     ):
         raise ValueError("ai_shadow_research_root_outside_allowed_roots")
     forbidden = (
@@ -271,6 +287,35 @@ def _formal_decision_cutoff(*, formal_plan_path: Path, as_of_date: str) -> str:
     return cutoff
 
 
+def _formal_market_env_evidence(*, formal_plan_path: Path, as_of_date: str) -> JsonDict:
+    """Read only the formal day's already-recorded MarketEnv evidence.
+
+    Returning an explicit unavailable payload is intentional: replay must not
+    fall back to the repository's current MarketEnv pointer when the historical
+    plan did not preserve evidence.
+    """
+    payload = _read_json_dict(formal_plan_path)
+    diagnostics = _dict_or_empty(payload.get("diagnostics")) if payload is not None else {}
+    evidence = _dict_or_empty(diagnostics.get("market_env"))
+    evidence_date = str(evidence.get("as_of_date") or "").strip()
+    if evidence and evidence_date == str(as_of_date):
+        evidence = dict(evidence)
+        evidence["replay_bound"] = True
+        return evidence
+    metadata = _dict_or_empty(payload.get("plan_metadata")) if payload is not None else {}
+    metadata_evidence = _dict_or_empty(metadata.get("market_env"))
+    if metadata_evidence and str(metadata_evidence.get("as_of_date") or "").strip() == str(as_of_date):
+        metadata_evidence = dict(metadata_evidence)
+        metadata_evidence["replay_bound"] = True
+        return metadata_evidence
+    return {
+        "status": "unavailable",
+        "as_of_date": str(as_of_date),
+        "source": "formal_plan_market_env_evidence_missing",
+        "replay_bound": True,
+    }
+
+
 def _load_policy_if_enabled(*, project_root: Path, policy_path: str | Path) -> JsonDict | None:
     policy = load_ai_trading_decision_policy(
         project_root=project_root,
@@ -375,6 +420,7 @@ def _generate_policy_raw_plan(
     account_config: Mapping[str, object],
     account_identity: Mapping[str, object],
     trader_rl_serving_registry_path: str | None,
+    market_env_evidence_override: Mapping[str, object] | None = None,
     base_generation_config: TradingPlanGenerationConfig | None,
 ) -> JsonDict:
     if target_root.exists():
@@ -401,6 +447,7 @@ def _generate_policy_raw_plan(
             trader_rl_serving_registry_path=trader_rl_serving_registry_path,
             evaluation_seat_allocation_mode="equal_seat",
             evaluation_target_source="policy_raw_seat_local",
+            market_env_evidence_override=market_env_evidence_override,
             base_config=base_generation_config,
         )
         generate_trading_plan_for_date(
@@ -622,6 +669,37 @@ def seal_ai_trading_decision_execution_selection(
         "policy_version": selected_identity.get("policy_version"),
         "immutable": True,
     }
+    # A prior finalizer may have sealed the same fallback before the next
+    # prepare call advances the rolling account.  The prepare-side seal has
+    # no request id, while the finalizer's immutable receipt does.  Treat
+    # that exact fallback identity as idempotent; a changed plan still fails
+    # through the normal immutable-content check below.
+    existing = _read_json_dict(selection_path)
+    if (
+        request_id is None
+        and existing is not None
+        and str(existing.get("selection_source") or "") == "fallback"
+        and all(
+            existing.get(field) == receipt.get(field)
+            for field in (
+                "schema_version",
+                "status",
+                "research_only",
+                "track_id",
+                "plan_date",
+                "execution_date",
+                "selection_source",
+                "selected_plan_path",
+                "selected_plan_content_digest",
+                "immutable",
+            )
+        )
+    ):
+        return {
+            **existing,
+            "write_status": "exists",
+            "selection_path": selection_path.as_posix(),
+        }
     write_status = _write_immutable_json(selection_path, receipt)
     return {**receipt, "write_status": write_status, "selection_path": selection_path.as_posix()}
 
@@ -844,6 +922,10 @@ def prepare_ai_trading_decision_shadow_day(
         value=formal_plan_path or f"reports/trader_plans/{day}/trading_plan_final.json",
     )
     cutoff = _formal_decision_cutoff(formal_plan_path=formal_path, as_of_date=day)
+    market_env_evidence = _formal_market_env_evidence(
+        formal_plan_path=formal_path,
+        as_of_date=day,
+    )
 
     shared_execution_market_snapshot: JsonDict | None = None
     if previous_day is not None and not all(lane_current_presence.values()):
@@ -957,6 +1039,26 @@ def prepare_ai_trading_decision_shadow_day(
     ):
         raise ValueError("shadow_lane_seed_state_digest_mismatch")
 
+    stock_watch_root = research / "watchlist"
+    try:
+        stock_watch_maintenance = run_ai_stock_watch_maintenance(
+            project_root=project,
+            as_of_date=day,
+            account_path=_account_snapshot_path(
+                research / "accounts" / AI_TRACK_ID,
+                day,
+            ),
+            watch_root=stock_watch_root,
+        )
+    except (KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        stock_watch_maintenance = {
+            "status": "failed_nonblocking",
+            "as_of_date": day,
+            "research_only": True,
+            "automatic_buy": False,
+            "reason": f"{type(exc).__name__}:{exc}",
+        }
+
     r_plan = _generate_policy_raw_plan(
         lane_id=RAW_TRACK_ID,
         plan_kind="r_policy_raw",
@@ -968,6 +1070,7 @@ def prepare_ai_trading_decision_shadow_day(
         account_config=account_configs[RAW_TRACK_ID],
         account_identity=account_identities[RAW_TRACK_ID],
         trader_rl_serving_registry_path=trader_rl_serving_registry_path,
+        market_env_evidence_override=market_env_evidence,
         base_generation_config=base_generation_config,
     )
     a_fallback = _generate_policy_raw_plan(
@@ -981,6 +1084,7 @@ def prepare_ai_trading_decision_shadow_day(
         account_config=account_configs[AI_TRACK_ID],
         account_identity=account_identities[AI_TRACK_ID],
         trader_rl_serving_registry_path=trader_rl_serving_registry_path,
+        market_env_evidence_override=market_env_evidence,
         base_generation_config=base_generation_config,
     )
     compact_request = build_ai_trading_decision_request(
@@ -995,6 +1099,7 @@ def prepare_ai_trading_decision_shadow_day(
             day,
         ),
         market_breadth_path=market_breadth_path,
+        stock_watch_root=stock_watch_root,
         calendar_service=calendar_service,
     )
     if str(compact_request.get("status") or "") != "ready":
@@ -1004,6 +1109,7 @@ def prepare_ai_trading_decision_shadow_day(
             "as_of_date": day,
             "research_only": True,
             "account_steps": account_steps,
+            "stock_watch_maintenance": stock_watch_maintenance,
             "plans": {RAW_TRACK_ID: r_plan, AI_TRACK_ID: a_fallback},
             "blockers": _list_or_empty(preflight.get("blockers")),
         }
@@ -1020,6 +1126,7 @@ def prepare_ai_trading_decision_shadow_day(
         "policy_version": policy.get("policy_version"),
         "ai_input_fingerprint": compact_request.get("ai_input_fingerprint"),
         "account_steps": account_steps,
+        "stock_watch_maintenance": stock_watch_maintenance,
         "plans": {RAW_TRACK_ID: r_plan, AI_TRACK_ID: a_fallback},
         "outbox": outbox,
     }
@@ -1268,9 +1375,35 @@ def finalize_ai_trading_decision_shadow_plan(
     if existing_finalize_receipt is not None:
         if str(existing_finalize_receipt.get("request_id") or "") != request_id:
             raise ValueError("shadow_finalize_receipt_identity_invalid")
+        # Finalizer receipts are immutable, but the inputs they attest to can
+        # be re-checked as the validator contract evolves.  Do not let an old
+        # materialized status mask a now-invalid runner receipt (for example,
+        # a receipt produced before the required --json flag was recorded).
+        validation_recheck = validate_and_publish_ai_trading_decision_response(
+            request_id=request_id,
+            project_root=project,
+            policy_path=policy_path,
+            research_root=research,
+        )
+        if str(validation_recheck.get("status") or "") != "validated":
+            return {
+                "schema_version": AI_SHADOW_FINALIZE_RECEIPT_SCHEMA_VERSION,
+                "status": "validation_rejected",
+                "request_id": request_id,
+                "research_only": True,
+                "track_id": AI_TRACK_ID,
+                "account_write_performed": False,
+                "validation": validation_recheck,
+                "existing_finalize_receipt": existing_finalize_receipt,
+                "write_status": "exists",
+                "path": (
+                    research / "inbox" / request_id / "shadow_finalize_receipt.json"
+                ).as_posix(),
+            }
         return {
             **existing_finalize_receipt,
             "write_status": "exists",
+            "validation_recheck": {"status": "validated"},
             "path": (
                 research / "inbox" / request_id / "shadow_finalize_receipt.json"
             ).as_posix(),

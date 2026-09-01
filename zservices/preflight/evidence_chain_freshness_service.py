@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TypedDict
 
+from zservices.preflight.formal_team_snapshot_guard import filter_formal_team_snapshot_payload
 from zservices.preflight.profit_path_diagnostics_service import (
     OUT_LAST_RELATIVE_PATH as PROFIT_PATH_OUT_LAST_RELATIVE_PATH,
 )
@@ -213,6 +214,9 @@ def _asset_node(
     target_window_end: str,
 ) -> EvidenceChainAssetNode:
     payload = _try_read_json(snapshot_path)
+    payload = filter_formal_team_snapshot_payload(
+        key=key, payload=payload, loaded_path=snapshot_path
+    )
     exists = isinstance(payload, dict)
     window_end = _extract_window_for_asset(key, payload)
     generated_at = _extract_generated_at(payload)

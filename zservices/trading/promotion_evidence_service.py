@@ -2376,9 +2376,9 @@ def generate_promotion_evidence_report(
         blockers.append("stale_plan_inputs_detected")
         recommendation["stale_plan_input_traders"] = list(plan_input_consistency_window_end.get("stale_traders") or [])
 
-    # Apply data coverage override (conservative): if required raw snapshots are missing, pause.
-    # Missing audit file should not block (scheduler may not have produced it yet).
-    raw_gate_status = str(raw_snapshot_coverage_gate.get("status") or "")
+    # Only window-end-aligned repair evidence may block this evaluation. The
+    # multi-year coverage total remains an asset-governance fact and must not
+    # substitute for current-window completeness.
     tail_gap_matches = bool(required_open_day_gap_repair_gate.get("window_end_matches"))
     tail_gap_has_missing = bool(required_open_day_gap_repair_gate.get("current_window_end_missing_required"))
     if tail_gap_matches:
@@ -2387,17 +2387,8 @@ def generate_promotion_evidence_report(
             recommendation["raw_snapshot_missing_end_day_keys"] = _list_or_empty(
                 required_open_day_gap_repair_gate.get("missing_required_end_day_keys")
             )
-    elif raw_gate_status == "success":
-        mrt = raw_snapshot_coverage_gate.get("missing_required_total")
-        try:
-            if mrt is not None and (_safe_int(mrt) or 0) > 0:
-                blockers.append("raw_snapshot_coverage_missing_required")
-        except (TypeError, ValueError, OverflowError):
-            # ignore parse errors: evidence file exists but is malformed; treat as error
-            blockers.append("raw_snapshot_coverage_error")
-    elif raw_gate_status not in {"missing"}:
-        # status=error/unknown implies evidence is present but unusable -> pause.
-        blockers.append("raw_snapshot_coverage_error")
+    elif str(raw_snapshot_coverage_gate.get("status") or "") != "missing":
+        blockers.append("raw_snapshot_current_window_evidence_stale")
 
     # Apply paper self-feedback gate (paper-only; monitoring input for governance):
     # - Missing feedback should not block (scheduler may not have produced it yet).

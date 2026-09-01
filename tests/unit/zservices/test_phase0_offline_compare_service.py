@@ -207,6 +207,8 @@ def test_phase0_compare_builds_account_config_from_isolated_snapshot(
     positions = _require_mapping(cfg["positions"])
     assert _require_mapping(positions["AAA.SZ"])["shares"] == 100
     assert cfg["source"] == "isolated_account_snapshot_root(runtime_data/research_accounts/account_snapshot_history)"
+    assert cfg["research_only"] is True
+    assert _require_mapping(cfg["research_account_identity"])["lane_id"] == "compare"
 
 
 def test_phase0_compare_rejects_empty_isolated_account_snapshot(

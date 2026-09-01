@@ -302,6 +302,8 @@ def run_stock_selection(
 
     # scores/diagnostics：优先取 selector 暴露的“最后一次选股快照”，用于回放与解释。
     scores: list[float] = []
+    ranked_symbols: list[str] = []
+    ranked_scores: list[float] = []
     diagnostics: JsonDict = {}
     last_payload: Mapping[str, object] | None = None
     if hasattr(selector, "get_last_selection_payload"):
@@ -318,15 +320,28 @@ def run_stock_selection(
         raw_scores = last_payload.get("scores")
         raw_sel = last_payload.get("selections")
         if isinstance(raw_scores, list) and isinstance(raw_sel, list) and len(raw_scores) == len(raw_sel):
+            # ``selections/scores`` are produced by one selector serving call.
+            # Preserve this complete order separately; the scheduler applies
+            # execution TopK later and must not overwrite the research trace.
+            parsed_symbols: list[str] = []
+            parsed_scores: list[float] = []
             score_map: dict[str, float] = {}
             ok = True
             for sym, sc in zip(raw_sel, raw_scores, strict=True):
                 try:
-                    score_map[str(sym)] = float(sc)
+                    symbol = str(sym).strip()
+                    score = float(sc)
+                    if not symbol:
+                        raise ValueError("empty_symbol")
+                    parsed_symbols.append(symbol)
+                    parsed_scores.append(score)
+                    score_map[symbol] = score
                 except (TypeError, ValueError, OverflowError):
                     ok = False
                     break
             if ok:
+                ranked_symbols = parsed_symbols
+                ranked_scores = parsed_scores
                 mapped: list[float] = []
                 for sym in selected_symbols:
                     if str(sym) not in score_map:
@@ -339,6 +354,8 @@ def run_stock_selection(
         request=request,
         selected_symbols=[str(s) for s in selected_symbols],
         scores=scores,
+        ranked_symbols=ranked_symbols,
+        ranked_scores=ranked_scores,
         used_moe=used_moe,
         trace_id=request.trace_id,
         diagnostics=diagnostics,

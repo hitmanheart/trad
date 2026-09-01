@@ -205,9 +205,11 @@ def _resolve_candidate(
     manifest_path = candidate_dir / "manifest.json"
     target_path = candidate_dir / "target_portfolio.json"
     response_path = candidate_dir / "response.validated.json"
+    validator_receipt_path = research_root / "inbox" / request_id / "validator_receipt.json"
     manifest = _read_json_dict(manifest_path)
     target = _read_json_dict(target_path)
     response = _read_json_dict(response_path)
+    validator_receipt = _read_json_dict(validator_receipt_path)
     if manifest is None or target is None or response is None:
         return None, ["ai_validated_bundle_missing_or_invalid"]
 
@@ -246,6 +248,13 @@ def _resolve_candidate(
         errors.append("ai_target_fingerprint_mismatch")
     if str(response.get("ai_input_fingerprint") or "") != fingerprint:
         errors.append("ai_response_fingerprint_mismatch")
+    if validator_receipt is None:
+        errors.append("ai_validator_receipt_missing_or_invalid")
+    else:
+        if str(validator_receipt.get("status") or "") != "validated":
+            errors.append("ai_validator_receipt_not_validated")
+        if str(validator_receipt.get("request_id") or "") != request_id:
+            errors.append("ai_validator_receipt_request_id_mismatch")
     if errors:
         return None, errors
 
@@ -279,6 +288,7 @@ def _resolve_candidate(
         "policy_version": policy.get("policy_version"),
         "validated_at": manifest.get("validated_at"),
         "ai_input_fingerprint": fingerprint,
+        "diagnostics": _dict_or_empty(target.get("diagnostics")),
         "target_rows": target_rows,
         "technical_difference": technical,
         "source_paths": {

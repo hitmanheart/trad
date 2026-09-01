@@ -23,6 +23,7 @@ from zservices.accounting.account_snapshot_service import (
     ACCOUNT_EVENT_ORDERING_SEMANTICS,
     SEAT_POSITION_ORDERING_SEMANTICS,
 )
+from zservices.preflight.ai_stock_watch_service import resolve_ai_stock_watch_root
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
 from zservices.trading.production_aligned_replay_account_timeline import (
@@ -32,9 +33,9 @@ from zservices.trading.production_aligned_replay_account_timeline import (
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
-AI_INPUT_SCHEMA_VERSION = "ai_trading_decision_input_v2"
-AI_REQUEST_SCHEMA_VERSION = "ai_trading_decision_compact_request_v2"
-AI_INPUT_ALLOWLIST_VERSION = "ai_trading_decision_model_input_allowlist_v5"
+AI_INPUT_SCHEMA_VERSION = "ai_trading_decision_input_v3"
+AI_REQUEST_SCHEMA_VERSION = "ai_trading_decision_compact_request_v3"
+AI_INPUT_ALLOWLIST_VERSION = "ai_trading_decision_model_input_allowlist_v6"
 AI_TRACK_ID = "A"
 
 _MARKET_ENV_FIELDS: tuple[str, ...] = (
@@ -99,6 +100,12 @@ _STYLE_PROFILE_FIELDS: tuple[str, ...] = (
     "continue_stage2_scale",
     "stage1_pool_strategy",
     "stage2_pool_strategy",
+)
+_DISCOVERY_FACTOR_FIELDS: tuple[str, ...] = (
+    "avg_amount_60d",
+    "float_mv_billion",
+    "return_20d",
+    "volatility_20d",
 )
 _STOCK_BEHAVIOR_FIELDS: tuple[str, ...] = (
     "amplitude_mean_20d",
@@ -202,6 +209,7 @@ _COST_MODEL_KEYS = frozenset({"model_id", "commission", "slippage", "transaction
 _TRADER_INPUT_KEYS = frozenset(
     {
         "selector_topn",
+        "discovery_candidates",
         "policy_raw_target_rows",
         "account",
         "eligible_symbols",
@@ -218,6 +226,55 @@ _PRICE_POSITION_KEYS = frozenset(_PRICE_POSITION_FIELDS)
 _STRUCTURE_INTENT_KEYS = frozenset((*_STRUCTURE_INTENT_STATUS_FIELDS, "structure_scores"))
 _STRUCTURE_SCORE_KEYS = frozenset(_STRUCTURE_SCORE_FIELDS)
 _SELECTOR_TOPN_KEYS = frozenset({"symbol", "score"})
+_DISCOVERY_CANDIDATE_KEYS = frozenset(
+    {"symbol", "rank", "score", "factors", "stock_watch"}
+)
+_DISCOVERY_FACTOR_KEYS = frozenset(_DISCOVERY_FACTOR_FIELDS)
+_STOCK_WATCH_KEYS = frozenset(
+    {"status", "historical_probabilities", "price_zones"}
+)
+_STOCK_WATCH_HORIZONS = ("H1", "H5", "H10", "H20")
+_STOCK_WATCH_HORIZON_KEYS = frozenset(
+    {
+        "status",
+        "sample_count",
+        "fallback_level",
+        "direction",
+        "fee_after_return",
+        "mfe",
+        "mae",
+        "max_drawdown",
+    }
+)
+_STOCK_WATCH_DIRECTION_KEYS = frozenset({"up", "flat", "down"})
+_STOCK_WATCH_DIRECTION_VALUE_KEYS = frozenset(
+    {"probability_pct", "wilson_95_pct"}
+)
+_STOCK_WATCH_DISTRIBUTION_KEYS = frozenset({"mean", "median", "p10", "p90"})
+_STOCK_WATCH_PRICE_ZONE_KEYS = frozenset(
+    {
+        "status",
+        "zones_valid",
+        "current_state",
+        "observation_zone",
+        "trial_zone",
+        "confirmation_line",
+        "cancellation_line",
+        "touch",
+        "event_state",
+    }
+)
+_STOCK_WATCH_TOUCH_KEYS = frozenset(
+    {
+        "observation_zone_touched",
+        "trial_zone_touched",
+        "confirmation_line_crossed",
+        "cancellation_line_breached",
+    }
+)
+_STOCK_WATCH_EVENT_KEYS = frozenset(
+    {"invalidated", "reason", "evidence_time", "source_url"}
+)
 _ACCOUNT_KEYS = frozenset({"cash", "positions"})
 _STYLE_PROFILE_KEYS = frozenset(_STYLE_PROFILE_FIELDS)
 
@@ -1426,10 +1483,12 @@ def _build_trader_inputs(
     trader_inputs: JsonDict = {}
     for trader in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
         selector_row = _dict_or_empty(selector_by_trader.get(trader))
-        selected_symbols = [str(item) for item in _list_or_empty(selector_row.get("selected_symbols"))]
-        scores = _list_or_empty(selector_row.get("scores"))
-        if not selected_symbols or len(selected_symbols) != len(scores):
+        all_selected_symbols = [str(item) for item in _list_or_empty(selector_row.get("selected_symbols"))]
+        all_scores = _list_or_empty(selector_row.get("scores"))
+        if not all_selected_symbols or len(all_selected_symbols) != len(all_scores):
             blockers.append(f"selector_topn_invalid:{trader}")
+        selected_symbols = all_selected_symbols[:20]
+        scores = all_scores[:20]
         selector_topn: JsonRows = [{"symbol": symbol, "score": scores[index]} for index, symbol in enumerate(selected_symbols) if index < len(scores)]
         serving = _dict_or_empty(_dict_or_empty(per_trader_diag.get(trader)).get("rl_serving_summary"))
         raw_rows_value = serving.get("policy_raw_target_rows")
@@ -1462,12 +1521,373 @@ def _build_trader_inputs(
         eligible_symbols = list(dict.fromkeys([*selected_symbols, *[item for item in holdings if item]]))
         trader_inputs[str(trader)] = {
             "selector_topn": selector_topn,
+            "discovery_candidates": [],
             "policy_raw_target_rows": projected_raw,
             "account": account,
             "eligible_symbols": eligible_symbols,
             "style_profile": style_profile,
         }
     return trader_inputs, blockers
+
+
+def _load_stock_discovery_candidates(
+    *,
+    project_root: Path,
+    as_of_date: str,
+    trader_inputs: Mapping[str, object],
+) -> tuple[JsonDict, JsonDict, list[str], str]:
+    path = project_root / "runtime_data" / "candidate_history" / f"{as_of_date}_candidate_symbols_by_trader.json"
+    path_label = _path_label(path, project_root=project_root)
+    file_identity = _identity_for_file(path, project_root=project_root)
+    payload = _read_json_dict(path)
+    reason = ""
+    projected_by_trader: JsonDict = {
+        str(trader): [] for trader in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+    }
+    if payload is None:
+        reason = "candidate_history_missing_or_invalid"
+    else:
+        request = _dict_or_empty(payload.get("request"))
+        candidate_symbols = _dict_or_empty(payload.get("candidate_symbols_by_trader"))
+        candidate_scores = _dict_or_empty(payload.get("candidate_scores_by_trader"))
+        expected_traders = {str(item) for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES}
+        if (
+            str(request.get("as_of_date") or "") != as_of_date
+            or str(payload.get("base_trade_date") or "") != as_of_date
+            or not expected_traders.issubset(candidate_symbols)
+            or not expected_traders.issubset(candidate_scores)
+        ):
+            reason = "candidate_history_identity_or_trader_coverage_invalid"
+        else:
+            for trader in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
+                symbol_values = candidate_symbols.get(trader)
+                score_values = candidate_scores.get(trader)
+                if not isinstance(symbol_values, list) or not isinstance(score_values, list):
+                    reason = f"candidate_history_rows_invalid:{trader}"
+                    break
+                declared_symbols = {
+                    str(item).strip() for item in symbol_values if str(item).strip()
+                }
+                trader_input = _dict_or_empty(trader_inputs.get(trader))
+                excluded_symbols = {
+                    str(item).strip()
+                    for item in _list_or_empty(trader_input.get("eligible_symbols"))
+                    if str(item).strip()
+                }
+                ranked_rows: dict[int, JsonDict] = {}
+                seen_symbols: set[str] = set()
+                for raw_row in score_values:
+                    row = _dict_or_empty(raw_row)
+                    raw_rank = row.get("rank")
+                    if isinstance(raw_rank, bool) or not isinstance(raw_rank, int):
+                        continue
+                    rank = int(raw_rank)
+                    if rank < 21 or rank > 28:
+                        continue
+                    symbol = str(row.get("symbol") or "").strip()
+                    score = _finite_number(row.get("score"))
+                    factors = _dict_or_empty(row.get("factors"))
+                    projected_factors = {
+                        field: _finite_number(factors.get(field))
+                        for field in _DISCOVERY_FACTOR_FIELDS
+                    }
+                    if (
+                        not symbol
+                        or symbol not in declared_symbols
+                        or symbol in seen_symbols
+                        or rank in ranked_rows
+                        or score is None
+                        or any(value is None for value in projected_factors.values())
+                    ):
+                        reason = f"candidate_history_rank_21_28_invalid:{trader}"
+                        break
+                    seen_symbols.add(symbol)
+                    ranked_rows[rank] = {
+                        "symbol": symbol,
+                        "rank": rank,
+                        "score": score,
+                        "factors": {
+                            field: float(value)
+                            for field, value in projected_factors.items()
+                            if value is not None
+                        },
+                    }
+                if reason:
+                    break
+                if set(ranked_rows) != set(range(21, 29)):
+                    reason = f"candidate_history_rank_21_28_incomplete:{trader}"
+                    break
+                projected_by_trader[str(trader)] = [
+                    ranked_rows[rank]
+                    for rank in range(21, 29)
+                    if str(ranked_rows[rank].get("symbol") or "") not in excluded_symbols
+                ]
+
+    status = "ready" if not reason else "missing_or_invalid"
+    identity = {
+        **file_identity,
+        "status": status,
+        "as_of_date": as_of_date,
+        "validation_reason": reason,
+        "projected_count_by_trader": {
+            str(trader): len(_list_or_empty(projected_by_trader.get(trader)))
+            if not reason
+            else 0
+            for trader in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+        },
+    }
+    if reason:
+        return (
+            {
+                str(trader): []
+                for trader in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+            },
+            identity,
+            ["stock_discovery_candidates_missing_or_invalid"],
+            path_label,
+        )
+    return projected_by_trader, identity, [], path_label
+
+
+def _attach_stock_discovery_candidates(
+    *,
+    trader_inputs: Mapping[str, object],
+    discovery_by_trader: Mapping[str, object],
+) -> JsonDict:
+    enriched: JsonDict = {}
+    for trader in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
+        trader_input = dict(_dict_or_empty(trader_inputs.get(trader)))
+        discovery_rows = [
+            dict(_dict_or_empty(item))
+            for item in _list_or_empty(discovery_by_trader.get(trader))
+        ]
+        eligible = [
+            str(item).strip()
+            for item in _list_or_empty(trader_input.get("eligible_symbols"))
+            if str(item).strip()
+        ]
+        discovery_symbols = [
+            str(row.get("symbol") or "").strip()
+            for row in discovery_rows
+            if str(row.get("symbol") or "").strip()
+        ]
+        trader_input["discovery_candidates"] = discovery_rows
+        trader_input["eligible_symbols"] = list(
+            dict.fromkeys([*eligible, *discovery_symbols])
+        )
+        enriched[str(trader)] = trader_input
+    return enriched
+
+
+def _project_watch_distribution(value: object) -> JsonDict:
+    source = _dict_or_empty(value)
+    return {
+        key: number
+        for key in _STOCK_WATCH_DISTRIBUTION_KEYS
+        if (number := _finite_number(source.get(key))) is not None
+    }
+
+
+def _project_watch_horizon(value: object) -> JsonDict:
+    source = _dict_or_empty(value)
+    projected: JsonDict = {
+        "status": str(source.get("status") or ""),
+        "sample_count": int(_finite_number(source.get("sample_count")) or 0),
+        "fallback_level": str(source.get("fallback_level") or ""),
+    }
+    direction = _dict_or_empty(source.get("direction"))
+    projected_direction: JsonDict = {}
+    for name in ("up", "flat", "down"):
+        row = _dict_or_empty(direction.get(name))
+        probability = _finite_number(row.get("probability_pct"))
+        wilson = _list_or_empty(row.get("wilson_95_pct"))
+        finite_wilson = [_finite_number(item) for item in wilson]
+        if probability is not None and len(finite_wilson) == 2 and all(
+            item is not None for item in finite_wilson
+        ):
+            projected_direction[name] = {
+                "probability_pct": probability,
+                "wilson_95_pct": [float(item) for item in finite_wilson if item is not None],
+            }
+    if projected_direction:
+        projected["direction"] = projected_direction
+    for field in ("fee_after_return", "mfe", "mae", "max_drawdown"):
+        distribution = _project_watch_distribution(source.get(field))
+        if distribution:
+            projected[field] = distribution
+    return projected
+
+
+def _project_stock_watch_item(value: Mapping[str, object]) -> JsonDict:
+    probabilities = _dict_or_empty(value.get("historical_probabilities"))
+    horizons = _dict_or_empty(probabilities.get("horizons"))
+    projected_horizons = {
+        horizon: _project_watch_horizon(horizons.get(horizon))
+        for horizon in _STOCK_WATCH_HORIZONS
+        if _dict_or_empty(horizons.get(horizon))
+    }
+    zones = _dict_or_empty(value.get("price_zones"))
+    projected_zones: JsonDict = {
+        "status": str(zones.get("status") or ""),
+        "zones_valid": zones.get("zones_valid") is True,
+        "current_state": str(zones.get("current_state") or ""),
+    }
+    for field in (
+        "observation_zone",
+        "trial_zone",
+        "confirmation_line",
+        "cancellation_line",
+    ):
+        raw_value = zones.get(field)
+        if isinstance(raw_value, list):
+            numbers = [_finite_number(item) for item in raw_value]
+            if numbers and all(item is not None for item in numbers):
+                projected_zones[field] = [
+                    float(item) for item in numbers if item is not None
+                ]
+        elif (number := _finite_number(raw_value)) is not None:
+            projected_zones[field] = number
+    touch = _dict_or_empty(zones.get("touch"))
+    projected_zones["touch"] = {
+        key: touch.get(key) is True for key in _STOCK_WATCH_TOUCH_KEYS
+    }
+    event_state = _dict_or_empty(zones.get("event_state"))
+    projected_zones["event_state"] = {
+        "invalidated": event_state.get("invalidated") is True,
+        "reason": str(event_state.get("reason") or "") or None,
+        "evidence_time": str(event_state.get("evidence_time") or "") or None,
+        "source_url": str(event_state.get("source_url") or "") or None,
+    }
+    return {
+        "status": str(value.get("status") or ""),
+        "historical_probabilities": projected_horizons,
+        "price_zones": projected_zones,
+    }
+
+
+def _load_stock_watch_candidate_evidence(
+    *,
+    project_root: Path,
+    stock_watch_root: Path,
+    as_of_date: str,
+    discovery_by_trader: Mapping[str, object],
+) -> tuple[JsonDict, JsonDict, list[str], JsonDict]:
+    candidate_symbols = {
+        str(_dict_or_empty(row).get("symbol") or "").strip()
+        for trader in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+        for row in _list_or_empty(discovery_by_trader.get(trader))
+        if str(_dict_or_empty(row).get("symbol") or "").strip()
+    }
+    report_path = stock_watch_root / "daily" / as_of_date / "report.json"
+    receipt_path = report_path.with_name("receipt.json")
+    source_paths: JsonDict = {
+        "report": _path_label(report_path, project_root=project_root),
+        "receipt": _path_label(receipt_path, project_root=project_root),
+    }
+    if not candidate_symbols:
+        return (
+            {},
+            {
+                "status": "not_applicable",
+                "as_of_date": as_of_date,
+                "report": _identity_for_file(report_path, project_root=project_root),
+                "receipt": _identity_for_file(receipt_path, project_root=project_root),
+                "matched_symbols": [],
+            },
+            [],
+            source_paths,
+        )
+    report = _read_json_dict(report_path)
+    receipt = _read_json_dict(receipt_path)
+    report_identity = _identity_for_file(report_path, project_root=project_root)
+    receipt_identity = _identity_for_file(receipt_path, project_root=project_root)
+    valid = (
+        report is not None
+        and receipt is not None
+        and str(report.get("schema_version") or "") == "ai_stock_watch_report_v1"
+        and str(receipt.get("schema_version") or "")
+        == "ai_stock_watch_maintenance_receipt_v1"
+        and str(report.get("as_of_date") or "") == as_of_date
+        and str(receipt.get("as_of_date") or "") == as_of_date
+        and str(receipt.get("status") or "")
+        in {"completed", "completed_with_partial_evidence"}
+        and receipt.get("automatic_buy") is False
+        and report.get("automatic_buy") is False
+        and report.get("holdings_mutual_exclusion_enforced") is True
+        and str(receipt.get("report_sha256") or "")
+        == str(report_identity.get("content_digest") or "")
+    )
+    if not valid or report is None:
+        return (
+            {},
+            {
+                "status": "missing_or_invalid",
+                "as_of_date": as_of_date,
+                "report": report_identity,
+                "receipt": receipt_identity,
+                "matched_symbols": [],
+            },
+            ["stock_watch_candidate_evidence_missing_or_invalid"],
+            source_paths,
+        )
+    watch_symbols = {
+        str(item).strip()
+        for item in _list_or_empty(report.get("watch_symbols"))
+        if str(item).strip()
+    }
+    items = report.get("items")
+    rows = items if isinstance(items, list) else []
+    projected: JsonDict = {}
+    duplicate = False
+    for raw_item in rows:
+        item = _dict_or_empty(raw_item)
+        symbol = str(item.get("symbol") or "").strip()
+        if symbol not in candidate_symbols or symbol not in watch_symbols:
+            continue
+        if symbol in projected:
+            duplicate = True
+            break
+        projected[symbol] = _project_stock_watch_item(item)
+    if duplicate:
+        projected = {}
+    gaps = []
+    if duplicate:
+        gaps.append("stock_watch_candidate_evidence_missing_or_invalid")
+    elif set(projected) != candidate_symbols:
+        gaps.append("stock_watch_candidate_evidence_partial")
+    return (
+        projected,
+        {
+            "status": "ready" if not duplicate else "missing_or_invalid",
+            "as_of_date": as_of_date,
+            "report": report_identity,
+            "receipt": receipt_identity,
+            "matched_symbols": sorted(projected),
+        },
+        gaps,
+        source_paths,
+    )
+
+
+def _attach_stock_watch_evidence(
+    *,
+    trader_inputs: Mapping[str, object],
+    watch_by_symbol: Mapping[str, object],
+) -> JsonDict:
+    enriched: JsonDict = {}
+    for trader in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
+        trader_input = dict(_dict_or_empty(trader_inputs.get(trader)))
+        discovery_rows: JsonRows = []
+        for raw_row in _list_or_empty(trader_input.get("discovery_candidates")):
+            row = dict(_dict_or_empty(raw_row))
+            symbol = str(row.get("symbol") or "").strip()
+            watch = _dict_or_empty(watch_by_symbol.get(symbol))
+            if watch:
+                row["stock_watch"] = watch
+            discovery_rows.append(row)
+        trader_input["discovery_candidates"] = discovery_rows
+        enriched[str(trader)] = trader_input
+    return enriched
 
 
 def _forbidden_model_input_paths(value: object, *, prefix: str = "model_input") -> list[str]:
@@ -1511,6 +1931,93 @@ def _row_allowlist_violations(
                 row,
                 allowed=allowed,
                 prefix=f"{prefix}[{index}]",
+            )
+        )
+    return findings
+
+
+def _stock_watch_allowlist_violations(value: object, *, prefix: str) -> list[str]:
+    findings = _unexpected_mapping_keys(
+        value,
+        allowed=_STOCK_WATCH_KEYS,
+        prefix=prefix,
+    )
+    if not isinstance(value, Mapping):
+        return findings
+    horizons = value.get("historical_probabilities")
+    findings.extend(
+        _unexpected_mapping_keys(
+            horizons,
+            allowed=frozenset(_STOCK_WATCH_HORIZONS),
+            prefix=f"{prefix}.historical_probabilities",
+        )
+    )
+    if isinstance(horizons, Mapping):
+        for horizon in _STOCK_WATCH_HORIZONS:
+            horizon_value = horizons.get(horizon)
+            if horizon_value is None:
+                continue
+            horizon_prefix = f"{prefix}.historical_probabilities.{horizon}"
+            findings.extend(
+                _unexpected_mapping_keys(
+                    horizon_value,
+                    allowed=_STOCK_WATCH_HORIZON_KEYS,
+                    prefix=horizon_prefix,
+                )
+            )
+            if not isinstance(horizon_value, Mapping):
+                continue
+            direction = horizon_value.get("direction")
+            if direction is not None:
+                findings.extend(
+                    _unexpected_mapping_keys(
+                        direction,
+                        allowed=_STOCK_WATCH_DIRECTION_KEYS,
+                        prefix=f"{horizon_prefix}.direction",
+                    )
+                )
+                if isinstance(direction, Mapping):
+                    for name in _STOCK_WATCH_DIRECTION_KEYS:
+                        row = direction.get(name)
+                        if row is not None:
+                            findings.extend(
+                                _unexpected_mapping_keys(
+                                    row,
+                                    allowed=_STOCK_WATCH_DIRECTION_VALUE_KEYS,
+                                    prefix=f"{horizon_prefix}.direction.{name}",
+                                )
+                            )
+            for field in ("fee_after_return", "mfe", "mae", "max_drawdown"):
+                distribution = horizon_value.get(field)
+                if distribution is not None:
+                    findings.extend(
+                        _unexpected_mapping_keys(
+                            distribution,
+                            allowed=_STOCK_WATCH_DISTRIBUTION_KEYS,
+                            prefix=f"{horizon_prefix}.{field}",
+                        )
+                    )
+    zones = value.get("price_zones")
+    findings.extend(
+        _unexpected_mapping_keys(
+            zones,
+            allowed=_STOCK_WATCH_PRICE_ZONE_KEYS,
+            prefix=f"{prefix}.price_zones",
+        )
+    )
+    if isinstance(zones, Mapping):
+        findings.extend(
+            _unexpected_mapping_keys(
+                zones.get("touch"),
+                allowed=_STOCK_WATCH_TOUCH_KEYS,
+                prefix=f"{prefix}.price_zones.touch",
+            )
+        )
+        findings.extend(
+            _unexpected_mapping_keys(
+                zones.get("event_state"),
+                allowed=_STOCK_WATCH_EVENT_KEYS,
+                prefix=f"{prefix}.price_zones.event_state",
             )
         )
     return findings
@@ -1612,6 +2119,34 @@ def validate_ai_model_input_allowlist(model_input: object) -> list[str]:
                     prefix=f"{trader_prefix}.selector_topn",
                 )
             )
+            discovery_candidates = trader_input.get("discovery_candidates")
+            findings.extend(
+                _row_allowlist_violations(
+                    discovery_candidates,
+                    allowed=_DISCOVERY_CANDIDATE_KEYS,
+                    prefix=f"{trader_prefix}.discovery_candidates",
+                )
+            )
+            if isinstance(discovery_candidates, list):
+                for index, raw_candidate in enumerate(discovery_candidates):
+                    candidate = _dict_or_empty(raw_candidate)
+                    findings.extend(
+                        _unexpected_mapping_keys(
+                            candidate.get("factors"),
+                            allowed=_DISCOVERY_FACTOR_KEYS,
+                            prefix=f"{trader_prefix}.discovery_candidates[{index}].factors",
+                        )
+                    )
+                    stock_watch = candidate.get("stock_watch")
+                    if stock_watch is not None:
+                        findings.extend(
+                            _stock_watch_allowlist_violations(
+                                stock_watch,
+                                prefix=(
+                                    f"{trader_prefix}.discovery_candidates[{index}].stock_watch"
+                                ),
+                            )
+                        )
             findings.extend(
                 _row_allowlist_violations(
                     trader_input.get("policy_raw_target_rows"),
@@ -1779,11 +2314,16 @@ def build_ai_trading_decision_request(
     a_track_account_root: str | Path | None = None,
     a_track_account_snapshot_path: str | Path | None = None,
     market_breadth_path: str | Path | None = None,
+    stock_watch_root: str | Path | None = None,
     calendar_service: TradingCalendarLike | None = None,
     account_snapshot_validator: AccountSnapshotValidatorLike | None = None,
 ) -> JsonDict:
     """Build one deterministic, no-write P0 compact request."""
     root = Path(project_root)
+    resolved_stock_watch_root = resolve_ai_stock_watch_root(
+        project_root=root,
+        watch_root=stock_watch_root,
+    )
     formal_plan_file = _project_path(
         formal_plan_path or f"reports/trader_plans/{as_of_date}/trading_plan_final.json",
         project_root=root,
@@ -1890,6 +2430,29 @@ def build_ai_trading_decision_request(
         account_inputs=account_inputs,
         style_profiles=style_profiles,
     )
+    discovery_by_trader, discovery_ref, discovery_gaps, discovery_source_path = (
+        _load_stock_discovery_candidates(
+            project_root=root,
+            as_of_date=as_of_date,
+            trader_inputs=trader_inputs,
+        )
+    )
+    trader_inputs = _attach_stock_discovery_candidates(
+        trader_inputs=trader_inputs,
+        discovery_by_trader=discovery_by_trader,
+    )
+    watch_by_symbol, watch_ref, watch_gaps, watch_source_paths = (
+        _load_stock_watch_candidate_evidence(
+            project_root=root,
+            stock_watch_root=resolved_stock_watch_root,
+            as_of_date=as_of_date,
+            discovery_by_trader=discovery_by_trader,
+        )
+    )
+    trader_inputs = _attach_stock_watch_evidence(
+        trader_inputs=trader_inputs,
+        watch_by_symbol=watch_by_symbol,
+    )
     evidence_input, evidence_refs, evidence_gaps, evidence_source_paths = _build_optional_evidence_input(
         project_root=root,
         as_of_date=as_of_date,
@@ -1916,6 +2479,8 @@ def build_ai_trading_decision_request(
         "execution_contract_digest": _content_digest(execution_contract),
         "market_env_content_digest": _content_digest(market_input.get("market_env")),
         "market_breadth_content_digest": _content_digest(market_input.get("market_breadth")),
+        "stock_discovery_candidates": discovery_ref,
+        "stock_watch_candidate_evidence": watch_ref,
         "evidence_sources": evidence_refs,
     }
     model_input = {
@@ -1928,7 +2493,9 @@ def build_ai_trading_decision_request(
         "execution_contract": execution_contract,
         "traders": trader_inputs,
         "evidence": evidence_input,
-        "evidence_gaps": sorted(set(evidence_gaps)),
+        "evidence_gaps": sorted(
+            set([*discovery_gaps, *watch_gaps, *evidence_gaps])
+        ),
     }
     forbidden_paths = validate_ai_model_input_allowlist(model_input)
     if forbidden_paths:
@@ -1958,7 +2525,9 @@ def build_ai_trading_decision_request(
         "preflight": {
             "status": "ready" if ready else "unavailable",
             "blockers": unique_blockers,
-            "warnings": sorted(set(evidence_gaps)),
+            "warnings": sorted(
+                set([*discovery_gaps, *watch_gaps, *evidence_gaps])
+            ),
         },
         "leakage_guard": {
             "status": "passed" if not forbidden_paths else "failed",
@@ -1972,6 +2541,8 @@ def build_ai_trading_decision_request(
             "a_track_account_root": _path_label(account_root, project_root=root),
             "a_track_account_snapshot": _path_label(account_file, project_root=root),
             "market_breadth": (_path_label(resolved_breadth_path, project_root=root) if resolved_breadth_path is not None else ""),
+            "stock_discovery_candidates": discovery_source_path,
+            "stock_watch_candidate_evidence": watch_source_paths,
             "evidence": evidence_source_paths,
         },
     }

@@ -413,23 +413,17 @@ def maybe_apply_paper_auto_evolution(
     # 数据缺口硬门禁（paper-only）：若 raw snapshot 覆盖审计已存在且显示 required 缺口，
     # 则先记录事实；是否阻断需在拿到当前 window_end 后，结合 required_open_day gap repair
     # 的 `当前尾端是否仍缺` 一起判定，避免被历史旧缺口永久误伤。
-    raw_snapshot_missing_required_total = 0
-    raw_snapshot_status = ""
+    raw_snapshot_audit_present = False
     try:
         cov = _safe_read_json_dict(RAW_SNAPSHOT_COVERAGE_LAST)
         if isinstance(cov, dict) and cov:
+            raw_snapshot_audit_present = True
             inputs["raw_snapshot_coverage_audit_path"] = str(RAW_SNAPSHOT_COVERAGE_LAST).replace("\\", "/")
-            raw_snapshot_status = str(cov.get("status") or "")
-            inputs["raw_snapshot_coverage_status"] = raw_snapshot_status
+            inputs["raw_snapshot_coverage_status"] = str(cov.get("status") or "")
             summ = _safe_dict(cov.get("summary"))
-            raw_snapshot_missing_required_total = _safe_int(summ.get("missing_required_total"), 0)
-            inputs["raw_snapshot_coverage_missing_required_total"] = raw_snapshot_missing_required_total
-            if raw_snapshot_status != "success":
-                out["decision"] = {"apply": False, "reason": "raw_snapshot_coverage_audit_not_success"}
-                out["status"] = "skipped"
-                if write:
-                    _atomic_write_json(state_p, out)
-                return out
+            inputs["raw_snapshot_coverage_missing_required_total"] = _safe_int(
+                summ.get("missing_required_total"), 0
+            )
     except (OSError, TypeError, ValueError, AttributeError):
         # evidence-only guard; do not block paper evolution if audit is missing/broken
         pass
@@ -529,8 +523,11 @@ def maybe_apply_paper_auto_evolution(
             if write:
                 _atomic_write_json(state_p, out)
             return out
-    elif raw_snapshot_status == "success" and int(raw_snapshot_missing_required_total or 0) > 0:
-        out["decision"] = {"apply": False, "reason": f"raw_snapshot_coverage_missing_required:{int(raw_snapshot_missing_required_total)}"}
+    elif raw_snapshot_audit_present:
+        out["decision"] = {
+            "apply": False,
+            "reason": "raw_snapshot_current_window_evidence_stale",
+        }
         out["status"] = "skipped"
         if write:
             _atomic_write_json(state_p, out)

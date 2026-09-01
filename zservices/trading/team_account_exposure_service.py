@@ -65,17 +65,101 @@ class TeamAccountExposurePaths:
 
 
 def _resolve_paths_from_account_config(account_config: object | None) -> TeamAccountExposurePaths:
-    return TeamAccountExposurePaths.default()
+    research_root = _resolve_research_output_root(account_config)
+    if research_root is None:
+        return TeamAccountExposurePaths.default()
+    return TeamAccountExposurePaths(base_dir=research_root / "reports" / "team_account_exposure")
+
+
+def _resolve_research_output_root(account_config: object | None) -> Path | None:
+    """Resolve an explicitly bound research output root; formal configs use the default root."""
+    if not isinstance(account_config, Mapping):
+        return None
+    if not _is_isolated_research_account(account_config):
+        source = str(account_config.get("source") or "").strip().replace("\\", "/")
+        if source.startswith("ssot(") and source.endswith(")"):
+            source = source[5:-1].strip()
+        if source.strip("/").lower() in {"runtime_data/accounting", "app/runtime_data/accounting"}:
+            return None
+        if source:
+            raise RuntimeError("unclassified_account_requires_explicit_team_snapshot_paths")
+        return None
+    research_root = str(account_config.get("research_root") or "").strip()
+    if not research_root:
+        raise RuntimeError("research_account_requires_explicit_team_snapshot_root")
+    return Path(research_root)
+
+
+def _resolve_replay_root_from_account_config(account_config: object | None) -> Path | None:
+    """Legacy source parser retained only for read-only compatibility tests."""
+    if not isinstance(account_config, Mapping):
+        return None
+    source = str(account_config.get("source") or "").strip().replace("\\", "/")
+    if source.startswith("ssot(") and source.endswith(")"):
+        source = source[5:-1].strip()
+    normalized = source.strip("/").lower()
+    account_marker = "/ai_trading/runtime/accounts/"
+    if account_marker in f"/{normalized}/":
+        account_root = Path(source)
+        if account_root.name not in {"A", "R", "F"} or account_root.parent.name != "accounts":
+            raise RuntimeError("research_account_root_invalid")
+        return account_root
+    marker = "/ai_trading/runtime/replay/runs/"
+    if marker not in f"/{normalized}/":
+        source_path = Path(source)
+        if source_path.name == "account_snapshot_history":
+            return source_path.parent
+        if source_path.name == "research_accounting":
+            return source_path
+        if source.startswith("isolated_account_snapshot_root(") and source.endswith(")"):
+            inner = Path(source[len("isolated_account_snapshot_root(") : -1].strip())
+            if inner.name == "account_snapshot_history":
+                return inner.parent
+        return None
+    account_root = Path(source)
+    if account_root.name not in {"A", "R", "F"} or account_root.parent.name != "accounts":
+        raise RuntimeError("research_replay_account_root_invalid")
+    replay_root = account_root.parent.parent
+    if replay_root.name == "" or replay_root == account_root:
+        raise RuntimeError("research_replay_root_invalid")
+    return replay_root
 
 
 def _is_isolated_research_account(account_config: object | None) -> bool:
-    if not isinstance(account_config, dict):
+    if not isinstance(account_config, Mapping):
         return False
+    identity = account_config.get("research_account_identity")
+    if isinstance(identity, Mapping) and identity:
+        return True
+    if bool(account_config.get("research_only")):
+        return True
     source = str(account_config.get("source") or "").strip().replace("\\", "/").lower()
     if not source:
         return False
-    parts = {part for part in source.split("/") if part}
-    return bool(parts.intersection({"research", "temp", "tmp", "experiments", "shadow_runs"}))
+    unwrapped = source[5:-1].strip() if source.startswith("ssot(") and source.endswith(")") else source
+    if not unwrapped.rstrip("/").endswith("/runtime_data/accounting") and unwrapped.strip("/") != "runtime_data/accounting":
+        return True
+    return any(
+        marker in source
+        for marker in ("research", "replay", "runs", "temp", "tmp", "experiments", "shadow_runs")
+    )
+
+
+def _assert_research_output_paths_are_isolated(
+    *, account_config: object | None, paths: TeamAccountExposurePaths
+) -> None:
+    """Never allow a research account to write the formal runtime snapshot path."""
+    if not _is_isolated_research_account(account_config):
+        return
+    try:
+        formal_runtime = TeamAccountExposurePaths.default().base_dir.resolve(strict=False)
+        output_base = paths.base_dir.resolve(strict=False)
+    except (OSError, RuntimeError) as exc:
+        raise RuntimeError("research_team_account_exposure_path_unresolvable") from exc
+    if output_base == formal_runtime:
+        raise RuntimeError("research_account_requires_isolated_team_account_exposure_paths")
+    if formal_runtime in output_base.parents:
+        raise RuntimeError("research_account_formal_team_account_exposure_path_forbidden")
 
 
 def _write_json_atomic(path: Path, payload: object) -> None:
@@ -395,12 +479,9 @@ def build_and_persist_team_account_exposure_snapshot(
     paths: TeamAccountExposurePaths | None = None,
 ) -> JsonDict:
     exposure_paths = paths or _resolve_paths_from_account_config(account_config)
-    if (
-        paths is None
-        and _is_isolated_research_account(account_config)
-        and exposure_paths == TeamAccountExposurePaths.default()
-    ):
-        raise RuntimeError("research_account_requires_isolated_team_account_exposure_paths")
+    _assert_research_output_paths_are_isolated(
+        account_config=account_config, paths=exposure_paths
+    )
     out = build_team_account_exposure_snapshot(
         as_of_date=str(as_of_date),
         account_config=account_config,

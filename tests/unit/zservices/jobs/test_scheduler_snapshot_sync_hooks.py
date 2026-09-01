@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/jobs/test_scheduler_snapshot_sync_hooks.py
 文件名：test_scheduler_snapshot_sync_hooks.py
-文件职责：验证数据调度器会在启动时做快照补偿，并在日更成功后触发快照就绪服务。
+文件职责：验证数据调度器只做快照状态检查，不在日常链路自动刷新快照。
 """
 
 from __future__ import annotations
@@ -73,6 +73,7 @@ def test_scheduler_initialize_runs_snapshot_reconcile(monkeypatch: pytest.Monkey
     assert called
     assert called[0]["refresh_reason"] == "scheduler_startup_reconcile"
     assert called[0]["required_end_date"] is None
+    assert called[0]["refresh_if_needed"] is False
 
 
 @dataclass
@@ -201,6 +202,7 @@ def test_stock_price_handler_syncs_snapshot_after_success(monkeypatch: pytest.Mo
     assert called
     assert called[0]["refresh_reason"] == "post_stock_price_update"
     assert called[0]["required_end_date"] == "2026-03-23"
+    assert called[0]["refresh_if_needed"] is False
     snapshot_sync = _mapping_or_empty(task.metadata.get("trad_data_snapshot_sync"))
     assert str(snapshot_sync.get("status") or "") == "ready_after_refresh"
     assert snapshot_sync.get("non_blocking_for_downstream") is True
@@ -245,7 +247,7 @@ def test_stock_price_handler_snapshot_stale_is_non_blocking_after_core_success(m
     )
     monkeypatch.setattr(
         "zservices.data.trad_data_snapshot_runtime.ensure_snapshot_ready",
-        lambda **kwargs: {"status": "stale_after_refresh"},
+        lambda **kwargs: {"status": "stale_no_refresh"},
     )
     monkeypatch.setattr(
         "zservices.data.stock_behavior_runtime.ensure_stock_behavior_ready",
@@ -265,7 +267,7 @@ def test_stock_price_handler_snapshot_stale_is_non_blocking_after_core_success(m
 
     DataUpdateSchedulerHandlersMixin()._handle_stock_price_update(task, _task_context())
     sync_meta = _mapping_or_empty(task.metadata.get("trad_data_snapshot_sync"))
-    assert str(sync_meta.get("status") or "") == "stale_after_refresh"
+    assert str(sync_meta.get("status") or "") == "stale_no_refresh"
     assert sync_meta.get("non_blocking_for_downstream") is True
     dispatch_meta = _mapping_or_empty(task.metadata.get("trad_data_snapshot_sync_dispatch"))
     assert dispatch_meta.get("status") == "scheduled"
@@ -298,18 +300,19 @@ def test_trading_calendar_handler_syncs_snapshot_after_success(monkeypatch: pyte
     assert called
     assert called[0]["refresh_reason"] == "post_trading_calendar_update"
     assert called[0]["required_end_date"] is None
+    assert called[0]["refresh_if_needed"] is False
     snapshot_sync = _mapping_or_empty(task.metadata.get("trad_data_snapshot_sync"))
     assert str(snapshot_sync.get("status") or "") == "ready_after_refresh"
 
 
-def test_trading_calendar_handler_fails_when_snapshot_still_stale(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_trading_calendar_handler_does_not_block_when_snapshot_still_stale(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "zservices.jobs.data_update_scheduler.scheduler_handlers_mixin._get_data_download_web_service",
         lambda: _DummyWebSvc(),
     )
     monkeypatch.setattr(
         "zservices.data.trad_data_snapshot_runtime.ensure_snapshot_ready",
-        lambda **kwargs: {"status": "stale_after_refresh"},
+        lambda **kwargs: {"status": "stale_no_refresh"},
     )
 
     task = DataUpdateTask(
@@ -319,5 +322,6 @@ def test_trading_calendar_handler_fails_when_snapshot_still_stale(monkeypatch: p
         metadata={},
     )
 
-    with pytest.raises(RuntimeError, match="trad_data snapshot not ready after trading calendar update"):
-        DataUpdateSchedulerHandlersMixin()._handle_trading_calendar_update(task, _task_context())
+    DataUpdateSchedulerHandlersMixin()._handle_trading_calendar_update(task, _task_context())
+    sync_meta = _mapping_or_empty(task.metadata.get("trad_data_snapshot_sync"))
+    assert str(sync_meta.get("status") or "") == "stale_no_refresh"

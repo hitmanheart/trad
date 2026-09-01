@@ -298,8 +298,10 @@ def test_run_sl_selection_uses_global_candidate_config_and_preserves_diagnostics
         stock_selection_service,
         "run_stock_selection",
         lambda *_args, **_kwargs: SimpleNamespace(
-            selected_symbols=list(symbols),
-            scores=[float(100 - index) for index in range(len(symbols))],
+            selected_symbols=list(symbols[:20]),
+            scores=[float(100 - index) for index in range(20)],
+            ranked_symbols=list(symbols),
+            ranked_scores=[float(100 - index) for index in range(len(symbols))],
             diagnostics={},
             used_moe=False,
         ),
@@ -334,6 +336,10 @@ def test_run_sl_selection_uses_global_candidate_config_and_preserves_diagnostics
     assert captured_limits == {"opportunistic": 400}
     assert result["candidate_limit_requested"] == 400
     assert result["selected_symbols"] == symbols[:20]
+    assert result["scores"] == [float(100 - index) for index in range(20)]
+    assert result["ranked_symbols"] == symbols
+    assert result["ranked_scores"] == [float(100 - index) for index in range(len(symbols))]
+    assert result["ranked_score_schema_version"] == "v1_float_aligned"
     assert result["diagnostics"]["topk_policy"] == {
         "source": "model_version_contracts.STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK",
         "topk": 20,
@@ -535,6 +541,9 @@ def test_stock_selection_snapshot_replay_service_replay_writes_snapshots_without
             "trace_id": f"trace:{kwargs['as_of_date']}:{kwargs['trader_type']}",
             "selected_symbols": ["000001.SZ", "000002.SZ"],
             "scores": [0.9, 0.8],
+            "ranked_symbols": ["000001.SZ", "000002.SZ", "000003.SZ"],
+            "ranked_scores": [0.9, 0.8, 0.7],
+            "ranked_score_schema_version": "v1_float_aligned",
             "diagnostics": {
                 "topk_policy": {"topk": 2},
                 "candidate_generation": {
@@ -581,6 +590,9 @@ def test_stock_selection_snapshot_replay_service_replay_writes_snapshots_without
     stable_payload = (payload.get("stock_selection_by_trader") or {}).get("stable") or {}
     assert stable_payload.get("scores") == [0.9, 0.8]
     assert stable_payload.get("score_schema_version") == "v2_float_aligned"
+    assert stable_payload.get("ranked_symbols") == ["000001.SZ", "000002.SZ", "000003.SZ"]
+    assert stable_payload.get("ranked_scores") == [0.9, 0.8, 0.7]
+    assert stable_payload.get("ranked_score_schema_version") == "v1_float_aligned"
     assert payload.get("candidate_universe") == ["000001.SZ", "000002.SZ", "000003.SZ"]
     assert payload.get("universe_exclusions", {}).get("status") == "by_trader"
     progress = json.loads(progress_path.read_text(encoding="utf-8"))
@@ -643,6 +655,53 @@ def test_replay_does_not_write_partial_snapshot_when_candidate_generation_is_deg
     errors = result.get("errors")
     assert isinstance(errors, list)
     assert errors[0]["error"] == "candidate_generation_degraded_for_replay"
+
+
+def test_replay_rejects_invalid_complete_rank_trace(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    monkeypatch.setattr(
+        m,
+        "_build_selection_runner_context",
+        lambda **_kwargs: SimpleNamespace(selector_version_id="selector_current"),
+    )
+
+    def _fake_run_sl_selection(**_kwargs: object) -> dict[str, object]:
+        return {
+            "success": True,
+            "trace_id": "trace",
+            "selected_symbols": ["000001.SZ"],
+            "scores": [0.9],
+            "ranked_symbols": ["000001.SZ", "000001.SZ"],
+            "ranked_scores": [0.9, 0.8],
+            "diagnostics": {},
+            "candidate_pool_source": "historical_stock_pool_v1_replay_adapter",
+            "candidate_universe_source": "stock_pool_as_of_symbols",
+            "candidate_universe": ["000001.SZ"],
+            "candidate_universe_tradable": ["000001.SZ"],
+        }
+
+    monkeypatch.setattr(m, "_run_sl_selection", _fake_run_sl_selection)
+    snapshot_dir = tmp_path / "invalid_rank_trace"
+    result = m._replay_stock_selection_history_for_days(
+        trading_days=["2026-08-25"],
+        trader_types=["stable"],
+        snapshot_out_dir=snapshot_dir,
+        overwrite=False,
+        progress_path=snapshot_dir / "progress.json",
+        symbol_service_provider=lambda: Mock(),
+    )
+
+    assert result["success"] is False
+    assert result["failed_days"] == 1
+    assert _mapping_or_empty(result.get("written")).get("sl") == 0
+    assert not (snapshot_dir / "2026-08-25_stock_selection_by_trader.json").exists()
+    errors = result.get("errors")
+    assert isinstance(errors, list)
+    assert errors[0]["error"] == "invalid_complete_rank_trace"
 
 
 def test_replay_stock_selection_history_records_research_candidate_limits(
@@ -1472,6 +1531,9 @@ def _successful_replay_row(**_kwargs: object) -> dict[str, object]:
         "trace_id": "trace",
         "selected_symbols": ["000001.SZ"],
         "scores": [0.9],
+        "ranked_symbols": ["000001.SZ", "000002.SZ"],
+        "ranked_scores": [0.9, 0.8],
+        "ranked_score_schema_version": "v1_float_aligned",
         "diagnostics": {
             "candidate_generation": {
                 "config": {"config_version_id": "candidate-fixture"},

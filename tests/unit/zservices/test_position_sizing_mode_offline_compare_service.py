@@ -485,6 +485,8 @@ def test_position_sizing_mode_compare_builds_account_config_from_isolated_snapsh
     assert out.get("available_cash") == 12345.0
     assert out.get("positions") == {"000001.SZ": {"shares": 100}}
     assert str(out.get("source") or "").startswith("isolated_account_snapshot_root(")
+    assert out.get("research_only") is True
+    assert _require_mapping(out["research_account_identity"])["lane_id"] == "compare"
     seats = _require_mapping(out.get("seats"))
     assert set(seats) == {"stable"}
 

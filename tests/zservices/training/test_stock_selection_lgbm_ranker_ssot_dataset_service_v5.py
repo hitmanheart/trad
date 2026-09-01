@@ -348,6 +348,67 @@ def test_historical_stock_pool_requires_share_capital_coverage(monkeypatch, tmp_
     assert diag["missing_snapshot_dates"] == ["20250102"]
 
 
+def test_historical_namechange_snapshot_is_capped_at_replay_date(tmp_path: Path) -> None:
+    from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as ds
+
+    namechange_dir = tmp_path / "namechange"
+    for snapshot in ("20260716", "20260731"):
+        _write_csv(
+            namechange_dir / f"stock_namechange_{snapshot}.csv",
+            pd.DataFrame(
+                [
+                    {
+                        "ts_code": "000001.SZ",
+                        "name": "Normal",
+                        "start_date": "20200101",
+                        "end_date": "",
+                        "ann_date": "20200101",
+                    }
+                ]
+            ),
+        )
+
+    _, covered, diag = ds._load_historical_st_intervals(
+        namechange_dir=namechange_dir,
+        as_of_yyyymmdd="20260720",
+    )
+
+    assert covered == {"000001.SZ"}
+    assert diag["status"] == "ok"
+    assert diag["snapshot_yyyymmdd"] == "20260716"
+    assert diag["snapshot_relation"] == "historical"
+
+
+def test_historical_namechange_snapshot_missing_before_replay_date_is_not_ready(tmp_path: Path) -> None:
+    from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as ds
+
+    namechange_dir = tmp_path / "namechange"
+    _write_csv(
+        namechange_dir / "stock_namechange_20260731.csv",
+        pd.DataFrame(
+            [
+                {
+                    "ts_code": "000001.SZ",
+                    "name": "Normal",
+                    "start_date": "20200101",
+                    "end_date": "",
+                    "ann_date": "20200101",
+                }
+            ]
+        ),
+    )
+
+    intervals, covered, diag = ds._load_historical_st_intervals(
+        namechange_dir=namechange_dir,
+        as_of_yyyymmdd="20260720",
+    )
+
+    assert intervals == {}
+    assert covered == set()
+    assert diag["status"] == "missing"
+    assert diag["reason"] == "no_namechange_snapshot_at_or_before_as_of"
+
+
 def _prepare_minimal_ranker_raw_fixture(tmp_path: Path) -> tuple[Path, Path, Path, Path, list[str], list[str]]:
     raw_root = tmp_path / "raw"
     daily_dir = raw_root / "stock" / "stock_daily" / "daily"

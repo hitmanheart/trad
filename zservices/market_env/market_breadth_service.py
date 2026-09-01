@@ -69,6 +69,30 @@ def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _normalize_trade_day(value: object) -> str:
+    """将 payload 中的交易日统一为可比较的 YYYYMMDD；无效值返回空串。"""
+    text = str(value or "").strip().replace("-", "")
+    if len(text) != 8 or not text.isdigit():
+        return ""
+    try:
+        return str(pd.Timestamp(text).date()).replace("-", "")
+    except (TypeError, ValueError):
+        return ""
+
+
+def _published_last_day(path: Path) -> str:
+    """读取当前 latest 指针日期；读取失败时按空值处理。"""
+    if not path.exists():
+        return ""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+        return ""
+    if not isinstance(raw, Mapping):
+        return ""
+    return _normalize_trade_day(raw.get("source_trade_date") or raw.get("as_of_date"))
+
+
 def _safe_float(value: object) -> float | None:
     if value is None:
         return None
@@ -445,12 +469,22 @@ def generate_market_breadth_daily_report(
             / MARKET_BREADTH_DAILY_HISTORY_DIR_NAME
             / f"{source_trade_date}_{payload['run_id']}_market_breadth_daily.json"
         )
-        payload["artifacts"] = {
-            "last_path": str(last_path).replace("\\", "/") if publish_last else None,
-            "history_path": str(history_path).replace("\\", "/"),
-            "last_published": bool(publish_last),
-        }
+        last_published = False
+        last_publish_skip_reason = ""
         if publish_last:
+            existing_last_day = _published_last_day(last_path)
+            source_day = _normalize_trade_day(source_trade_date)
+            if existing_last_day and (not source_day or source_day < existing_last_day):
+                last_publish_skip_reason = "latest_pointer_regression"
+            else:
+                last_published = True
+        payload["artifacts"] = {
+            "last_path": str(last_path).replace("\\", "/") if last_published else None,
+            "history_path": str(history_path).replace("\\", "/"),
+            "last_published": last_published,
+            "last_publish_skip_reason": last_publish_skip_reason or None,
+        }
+        if last_published:
             _safe_write_json(last_path, payload)
         _safe_write_json(history_path, payload)
 

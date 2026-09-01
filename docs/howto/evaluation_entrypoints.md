@@ -106,6 +106,13 @@
 
 ## 0.5B 回测 / 回放工具地图（防拿错工具）
 
+- AI 历史回放的第一阶段入口：`tools/run_ai_trading_decision_historical_replay.py`。它做严格 PIT walk-forward 的输入预检并写入 `ai_trading/runtime/replay/runs/<replay_id>/`；历史模式 runner 与 Docker validator 已可调用并验证云端 response，但尚未完成连续 F/R/A 成交比较，因此不替代 `production_aligned_replay` 或统一回测执行器。预检根 manifest 初始为 `mode=pit_preflight`；只有同一 replay 根内的 validator 成功发布逐日 validated history 后，才会单向推进为 `mode=pit_model_replay_v1` 并记录 `model_call_performed=true`。只有该阶段、所有计划交易日均有有效逐日回执时，`--audit --replay-id <replay_id>` 才会返回 `model_replay_valid`；`partial/rejected` 只能作为数据缺口证据，不能当作回测收益结论。
+- AI 历史回放唯一目录树（不得另建工作根）：
+  `runs/<replay_id>/{manifest.json,inputs/<date>/,outbox/<request_id>.json,inbox/<request_id>/,history/<date>/<request_id>/,plans/R/<date>/,plans/A/{fallback,validated}/<date>/,accounts/{R,A}/,execution_market_snapshots/<date>.json,watchlist/,reports/}`；团队暴露/预算快照必须落在对应 `accounts/<lane>/reports/` 下，不能由 A/R 共用 replay 根的 `reports/team_*` `last` 文件。若执行需要 F 轨本地副本，只能在同一 run 下增加 `plans/F/<date>/` 与 `accounts/F/`。`outbox/inbox/history` 是 run 内隔离的既有交换协议目录，不得另建 `requests/responses` 第二套协议。
+  预检阶段只写 `manifest.json` 和 `inputs/<date>/input_manifest.json`；后续模型响应、计划和账户必须继续写在同一 `replay_id` 下。缺少根 `manifest.json` 或 manifest 身份与目录不一致的 run 无效，不得进入收益比较。禁止写入日常 `runtime/inbox`、`runtime/history`、`runtime/accounts`、正式 `runtime_data` 或任何跨运行 `latest`。
+  回放生成计划必须显式绑定历史日的 MarketEnv evidence override；禁止因历史 evidence 缺失而读取当前 `market_env_daily_facts_last.json`。
+  回放 run 的根 manifest `mode` 只能是 `pit_preflight` 或后续明确登记的 PIT 模型回放模式。账户 provenance 重建、数据修复和诊断 smoke 等辅助 run 不属于 AI 回放证据；已有遗留目录只作审计，不得计入 F/R/A 收益或规则晋级。未完成 run 或缺少根 manifest 的目录一律无效，不得据此判断回放成功。
+
 - 当前正式语义：
   - 正式证据、生产对齐回放、周度重放、纸面回放、RL 训练环境是不同工具，不得混成同一种赚钱证据。
   - 训练快验、历史计划回放、正式赚钱证据混用，会把"研究里看起来强"误判成"真钱里更会赚钱"。
@@ -143,6 +150,7 @@
     - 当前执行纪律：
       - 普通历史证据回放，显式写 `alignment_mode=historical-baseline`
       - 任何要表达“按当前正式主链公平 compare / confirm”的回放，显式写 `alignment_mode=formal-current`
+      - 单次 `formal-current` 回放只会生成一条 lane（F 或 policy RAW 的 R），结果中的 `lane_comparability_evidence` 是该 lane 的事实；`results.fra_comparability_qualification.status=not_available` 表示尚未汇总 F/R/A，不能把 lane-local `fairness_window_qualification` 解读为三轨可比。只有收集三份同窗 evidence 后，才调用 `build_fra_comparability_qualification()` 得出 `comparable/not_comparable`。
     - 只有显式要求 `alignment_mode=formal-current` 时，`historical_artifacts_only` 才会被拦下；人话：普通历史证据回放默认可以直接读，但如果你说"我要按当前正式主链对齐重放"，那就必须改走 current-formal 的重建模式。
     - `rebuild_missing_artifacts` 也只允许复用正式计划生成主链补缺口。
     - `rebuild_all_with_current_incumbents` 的研究/runtime 证据必须写在回放自己的隔离 `runtime_data/` 下；历史日生成计划固定按隔离账户四席等权，不读取正式全局 runtime 证据改变 Team Gate 资金。
@@ -161,7 +169,7 @@
     - 人话：正式回放和研究回放不能再抢同一条车道，避免把"研究任务占锁"误判成"正式任务异常"。
   - 重研究交接：由 `scheduler` 创建的 `research_iofast` job 只能由显式 runner 领取；命令、领取方式与重跑规则见 `docs/architecture/TRAINING_CONTAINER_ROUTING.md`。不得直接写入 `runtime_data/research_runner/jobs/`，也不得让 `scheduler_iofast` 消费正式 request inbox。
   - 研究 override（仅非 `official` 通道允许）：
-    - `--current-incumbents-snapshot-override-path <json>`：显式指定 frozen current-incumbents snapshot；也可直接指向已完成 replay 报告，入口只读取其 `results.current_incumbents_snapshot`，并记录 `snapshot_source=replay_results`。这样旧/新 selector A/B 可复用同一份已冻结身份，不需要人工复制快照；不得用于 `official` 通道。
+    - `--current-incumbents-snapshot-override-path <json>`：显式指定 frozen current-incumbents snapshot；也可直接指向已完成 replay 报告，入口只读取其 `results.current_incumbents_snapshot`，并记录 `snapshot_source=replay_results`。这样旧/新 selector A/B 可复用同一份已冻结身份，不需要人工复制快照；显式 override 仍必须具备完整模型/manifest 内容指纹，并可跨 registry 激活日前的历史窗口复用；未显式 override 时仍严格执行 registry 激活日边界。不得用于 `official` 通道。
     - `--trader-rl-serving-registry-override-path <json>`：显式指定 RL serving registry；
     - 适用场景：做“污染前 vs 污染后”“旧冠军 vs 当前冠军”的同窗 research replay，不改正式 registry。
   - Trace 追踪：
@@ -531,10 +539,10 @@
     - 周度汇总必须区分 `real_weekly` 与 `replay_weekly`，不能混成一个总分
     - `stock_selection_history_live` 只回答“当前正式 selector 实际选出的 TopK 后来如何”；它严格筛选 current selector 版本并核对逐席 label。`candidate_history` 保存的是 CandidateGeneration 策略分，不是 LGBM selector 分数，禁止再用来评价 selector 排名。
     - 固定配方周训刚切换后，`stock_selection_history_live` 可能尚未积累四席同版本成熟样本；这时只能明确显示证据不足，禁止跨席使用不同窗口横向排名。固定配方的裸时效刷新不允许自动更新；只有周训自动生成的同窗四折 OOS receipt 才能证明新 selector 可晋级。
-    - 若正式 current selector 尚未积累同版本 live history，可显式读取与 fair25d 同源的冻结 selector 快照，生成 `frozen_selector_snapshot` 的 history-only TopK 后验。它必须核验每个快照的 selector 与逐席 label 血缘均和 current manifest 一致，并留存快照根、文件数、SHA256 指纹、日期范围和成熟日数；只回答“冻结的实际已选切片后来如何”，并额外保留每个 trader 完整标签成熟期（最长后验）的 TopK 指标，不得把该周期解释成交易持有风格，也不得刷新 quality latest、周度汇总、因子治理或晋级输入。传入 `--trader-types` 时结果只能包含指定席位，避免诊断批次混入无关席位。live/frozen history 都没有完整 200 票排序，`Rank IC/IR`、分位 spread、特征组 IC 与相对候选池超额必须显式不可用，禁止填零或借此评价全池排序能力；未成熟 horizon 直接缺席，不得显示为 0 收益。
+    - 若正式 current selector 尚未积累同版本 live history，可显式读取与 fair25d 同源的冻结 selector 快照，生成 `frozen_selector_snapshot` 的 history-only 后验。它必须核验每个快照的 selector 与逐席 label 血缘均和 current manifest 一致，并留存快照根、文件数、SHA256 指纹、日期范围和成熟日数；只回答冻结 selector 的历史排序后验，不得把该周期解释为交易持有风格，也不得刷新 quality latest、周度汇总、因子治理或晋级输入。传入 `--trader-types` 时结果只能包含指定席位，避免诊断批次混入无关席位。旧快照若没有完整排序，`Rank IC/IR`、分位 spread、特征组 IC 与相对候选池超额必须显式不可用；自 `2026-08-30` 起新快照可读取 `ranked_symbols/ranked_scores` 完整排序，质量服务仅在该字段逐日齐备时计算这些指标。未成熟 horizon 直接缺席，不得显示为 0 收益。
     - `training_manifest` 来源更适合回答"训练域哪组特征更有解释力"。固定 validation 是版本回归基线；近期成熟后验以最近 20 个成熟信号日为主窗，并在同一快照嵌入最近 12 个成熟信号日短窗预警；二者不得混成一个收益结论。
     - 选股质量主读法分三层：全候选池 IC/IR 只用于发现整体排序反向；可交易候选池上的 IC/IR 是主要排序健康指标；Top10% 与 TopK 的收益、胜率、回撤、相对候选池超额和换手才回答候选是否具有可交易价值。TopK 样本过小，不得单独计算或解释 IC/IR。
-    - `stock_selection_history_live` 没有完整候选池或特征矩阵，`Rank IC/IR`、分位 spread 与 `feature_group_ic` 为空是正常边界；要看完整排序和特征组解释，应改看同窗 OOS 或 `training_manifest` 来源。
+    - `stock_selection_history_live` 仍没有特征矩阵，因此 `feature_group_ic` 为空是正常边界；若新快照含完整排序，可读取 `Rank IC/IR`、分位 spread 与候选池超额，否则应改看同窗 OOS 或 `training_manifest` 来源。
 
 - 第 3 层：认知层复盘资产（帮助长期积累与复盘）
   - 作用：

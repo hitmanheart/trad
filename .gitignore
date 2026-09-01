@@ -82,6 +82,7 @@ hpo_results/
 data_cache/
 runtime_data/
 ai_trading/runtime/
+ai_local/runtime/
 ai_trading/test/
 .reports/
 !/serving_model_snapshots/

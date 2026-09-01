@@ -36,6 +36,11 @@ def test_host_runner_restores_explicit_codex_user_context() -> None:
     assert '"Global\\trad_ai_' in text
     assert "ai_trading\\runtime" in text
     assert "ai_trading\\test" in text
+    assert '[switch]$HistoricalReplay' in text
+    assert "historical_replay_request_id_required" in text
+    assert "historical_replay_manifest_invalid" in text
+    assert "historical_replay_request_date_not_in_manifest" in text
+    assert "historical_replay = [bool]$script:HistoricalReplayMode" in text
     assert "runtime_data\\task_requests" not in text
     assert "runtime_data\\test" not in text
     assert "$resolvedResearchRoot -ne $defaultResearchRoot" in text
@@ -70,8 +75,8 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
     assert "provider_identity_mismatch" in text
     assert "provider_credential_missing" in text
     assert "provider_credential_user_sid_missing" in text
-    assert "Registry::HKEY_USERS\\$UserSid\\Environment" in text
-    assert 'foreach ($scope in @("Process", "User"))' in text
+    assert 'ai_trading_user_environment.ps1' in text
+    assert "Get-AiTradingUserEnvironmentValue" in text
     assert '@("User", "Machine")' not in text
     assert "disable_response_storage = true" in text
     assert '$processInfo.Environment[$providerEnvironmentKey] = $providerCredential' in text
@@ -88,6 +93,14 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
     assert '"--disable", "plugins"' in text
     assert '"--disable", "remote_plugin"' in text
     assert '"--search"' in text
+    assert '"--json"' in text
+    assert text.index('"--search",\n            "exec", "-C", $script:WorkspaceRoot,\n            "--json"') < text.index('"--output-last-message"')
+    assert "Update-ToolActivitySummary" in text
+    assert '$script:ToolActivityStatus = "none_observed"' in text
+    assert '$script:ToolActivityStatus = "not_observed"' not in text
+    assert "tool_activity_status" in text
+    assert "tool_event_count" in text
+    assert "tool_events_sha256" in text
     assert "configured tushareMcp tools plus native web search" in text
     assert '"[mcp_servers.$([string]$McpConfig.name)]"' in text
     assert "enabled_tools = [" in text
@@ -115,6 +128,15 @@ def test_host_runner_keeps_only_redacted_failure_classification() -> None:
     assert "stderr_sha256" in text
     assert "\n            stdout = $stdout" not in text
     assert "\n            stderr = $stderr" not in text
+
+
+def test_forward_evaluation_cli_exposes_bounded_outcome_date() -> None:
+    text = (
+        _root() / "tools/show_ai_trading_decision_forward_evaluation.py"
+    ).read_text(encoding="utf-8")
+
+    assert '"--outcome-end-date"' in text
+    assert "outcome_end_date=args.outcome_end_date" in text
 
 
 def test_host_runner_enforces_one_premarket_window_before_codex_start() -> None:
@@ -156,6 +178,8 @@ def test_host_runner_prompt_separates_local_and_external_fact_cutoffs() -> None:
         "evidence_time no later than compact_request.model_input.decision_context.decision_cutoff"
         not in text
     )
+    assert "This is a historical PIT replay" in text
+    assert "do not call MCP or web search" in text
 
 
 def test_registration_uses_one_bounded_research_task() -> None:
@@ -164,6 +188,7 @@ def test_registration_uses_one_bounded_research_task() -> None:
     )
 
     assert 'TaskName = "trad-ai-trading-decision-shadow"' in text
+    assert 'DockerBootstrapTaskName = "trad-ai-docker-desktop-bootstrap"' in text
     assert 'New-ScheduledTaskPrincipal -UserId "SYSTEM"' in text
     assert "-MultipleInstances IgnoreNew" in text
     assert "-ExecutionTimeLimit (New-TimeSpan -Minutes 45)" in text
@@ -183,5 +208,37 @@ def test_registration_uses_one_bounded_research_task() -> None:
     assert "$readExecuteMask = 0x1200A9" in text
     assert "SetSecurityDescriptor" in text
     assert "observer_acl = $observerAcl" in text
+    assert "New-ScheduledTaskTrigger -AtStartup" in text
+    assert "-LogonType S4U" in text
+    assert 'docker_bootstrap_principal = "current_user_s4u"' in text
     assert "cloud_review" not in text
     assert "runtime_data\\task_requests" not in text
+
+
+def test_docker_bootstrap_uses_official_idempotent_desktop_start() -> None:
+    text = (
+        _root() / "tools/windows/run_ai_trading_docker_bootstrap_host.ps1"
+    ).read_text(encoding="utf-8")
+
+    assert "desktop status" in text
+    assert "desktop start --timeout 180" in text
+    assert "ai_trading\\runtime\\automation\\docker_bootstrap_last.json" in text
+    assert "identity_is_system = $identity.IsSystem" in text
+    assert "docker compose up" not in text
+    assert "BOOK_API_KEY" not in text
+    assert "TRAD_TUSHARE_MCP_URL" not in text
+
+
+def test_system_user_environment_loader_is_temporary_and_user_scoped() -> None:
+    text = (
+        _root() / "tools/windows/ai_trading_user_environment.ps1"
+    ).read_text(encoding="utf-8")
+
+    assert 'foreach ($scope in @("Process", "User"))' in text
+    assert '"Registry::HKEY_USERS\\$UserSid\\Environment"' in text
+    assert 'Join-Path $UserProfilePath "NTUSER.DAT"' in text
+    assert '& $reg load "HKU\\$temporaryHiveName" $hivePath' in text
+    assert "$temporaryHiveLoaded = $true" in text
+    assert "if ($temporaryHiveLoaded)" in text
+    assert '& $reg unload "HKU\\$temporaryHiveName"' in text
+    assert "Machine" not in text

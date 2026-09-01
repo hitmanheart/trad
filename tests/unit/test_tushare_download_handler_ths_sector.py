@@ -22,6 +22,8 @@ class _FakePro:
         self.cyq_trade_date_empty_once = False
         self.daily_basic_calls = 0
         self.margin_calls = 0
+        self.moneyflow_ind_calls = 0
+        self.moneyflow_cnt_calls = 0
 
     def ths_index(self, *, exchange: str = "A"):
         assert exchange == "A"
@@ -142,6 +144,18 @@ class _FakePro:
                 }
             ]
         )
+
+    def moneyflow_ind_ths(self, *, trade_date: str):
+        self.moneyflow_ind_calls += 1
+        if self.moneyflow_ind_calls == 1:
+            return pd.DataFrame()
+        return pd.DataFrame([{"trade_date": trade_date, "ts_code": "885001.TI"}])
+
+    def moneyflow_cnt_ths(self, *, trade_date: str):
+        self.moneyflow_cnt_calls += 1
+        if self.moneyflow_cnt_calls == 1:
+            return pd.DataFrame()
+        return pd.DataFrame([{"trade_date": trade_date, "ts_code": "885002.TI"}])
 
 
 class _FakeLoader:
@@ -302,3 +316,25 @@ def test_tushare_download_handler_margin_empty_result_retries_then_succeeds(monk
     assert isinstance(df, pd.DataFrame) and not df.empty
     assert loader.pro.margin_calls == 2
     assert len(sleep_calls) >= 1
+
+
+def test_tushare_download_handler_sector_moneyflow_empty_result_retries_then_succeeds(monkeypatch) -> None:
+    monkeypatch.setattr(TushareDownloadHandler, "initialize_tushare_loader", lambda self: None)
+
+    import zservices.data.extensions.tushare_download_handler as mod
+
+    sleep_calls: list[float] = []
+    monkeypatch.setattr(mod.time, "sleep", lambda x: sleep_calls.append(float(x)))
+
+    h = TushareDownloadHandler()
+    loader = _FakeLoader()
+    h.tushare_loader = _as_tushare_loader(loader)
+
+    ind = h.download(DataType.MONEYFLOW_IND_THS, trade_date="20260407")
+    cnt = h.download(DataType.MONEYFLOW_CNT_THS, trade_date="20260407")
+
+    assert isinstance(ind, pd.DataFrame) and not ind.empty
+    assert isinstance(cnt, pd.DataFrame) and not cnt.empty
+    assert loader.pro.moneyflow_ind_calls == 2
+    assert loader.pro.moneyflow_cnt_calls == 2
+    assert len(sleep_calls) == 2

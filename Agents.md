@@ -698,6 +698,11 @@ AI 在写代码或改文档前，必须先判断任务级别。
   - 长跑优先使用 `scheduler_iofast` 容器；
   - 正式 request 的统一消费者仍是 `scheduler`；
   - 不得将影子、诊断、实验入口误接入正式消费者。
+- 本地模型助手（省云端 token）：
+  - 低 / 中风险只读整理、契约初筛和反例提示可优先使用 `ai_local/run_local_model_assistant.py`；不得直接拼接 Ollama API；
+  - 该入口自动加载 `ai_local/本地模型助手运行规范.md`，探测 Ollama 服务和模型，并校验 research-only JSON 回执；
+  - 当前默认模型为 `qwen3.8-codefix:27b`，模型或地址变化时以入口探测结果和 `TRAD_LOCAL_MODEL` / `TRAD_OLLAMA_ENDPOINT` 明确配置为准，不得静默切换；
+  - 本地模型输出不能直接修改正式账户、订单、registry、调度或交易体系规则；服务未启动、模型不匹配或高风险任务应交回主 AI / 用户确认。
 - MoA-X 使用规则：
   - AI 可在架构设计、复杂方案评审、模型 / RL 训练方案讨论、跨模块风险判断等合适场景，申请使用本机 MoA-X 作为只读外部评审工具；
   - 若用户已明确开启 `/goal` 模式或授权持续推进目标，AI 可直接生成 scout brief 并调用 MoA-X，但仍必须遵守只读、验证、回滚和最终执行前确认纪律；

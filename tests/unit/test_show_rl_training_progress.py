@@ -7,6 +7,7 @@
   避免把旧进度误判成后台仍在训练。
 """
 
+import sys
 from pathlib import Path
 from typing import Any, cast
 
@@ -97,3 +98,30 @@ def test_render_with_runtime_context_surfaces_active_training_fact(
 
     assert "事实判断=当前存在活跃RL训练" in line
     assert "job=rl_formal_training|targets=explorer,stable|active=explorer" in line
+
+
+def test_main_without_progress_file_returns_clean_missing_result(
+    tmp_path: Path,
+    monkeypatch: Any,
+    capsys: Any,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(show_progress, "_auto_pick_path", lambda _: None)
+    monkeypatch.setattr(sys, "argv", ["show_rl_training_progress.py"])
+
+    assert show_progress.main() == 2
+    assert "自动搜索无结果" in capsys.readouterr().out
+
+
+def test_main_rejects_directory_as_progress_path(
+    tmp_path: Path,
+    monkeypatch: Any,
+    capsys: Any,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    progress_dir = Path("runtime_data/tmp/rl_training_progress")
+    progress_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(sys, "argv", ["show_rl_training_progress.py", "--path", str(progress_dir)])
+
+    assert show_progress.main() == 2
+    assert "不是文件" in capsys.readouterr().out

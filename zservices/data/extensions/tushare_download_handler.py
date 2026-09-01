@@ -235,7 +235,12 @@ class TushareDownloadHandler:
         for attempt in range(max_attempts):
             try:
                 df = self._call_provider(pro=pro, data_type=data_type, trade_date=trade_date, wait=wait)
-                if data_type in {DataType.MARGIN, DataType.CYQ_PERF} and (
+                if data_type in {
+                    DataType.MARGIN,
+                    DataType.CYQ_PERF,
+                    DataType.MONEYFLOW_IND_THS,
+                    DataType.MONEYFLOW_CNT_THS,
+                } and (
                     df is None or getattr(df, "empty", True)
                 ):
                     if attempt < max_attempts - 1:

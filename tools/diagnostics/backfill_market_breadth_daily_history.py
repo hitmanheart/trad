@@ -62,6 +62,20 @@ def _history_has_day(*, output_root: Path, day: str) -> bool:
     )
 
 
+def _published_last_day(*, output_root: Path) -> str:
+    """读取当前 latest 指针日期；读取失败时按空值处理。"""
+    path = output_root / "market_breadth_daily_last.json"
+    if not path.exists():
+        return ""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    return _normalize_yyyymmdd(payload.get("as_of_date") or payload.get("source_trade_date") or "")
+
+
 def _resolve_start_day(*, start_day: str | None, end_day: str, lookback_days: int | None) -> str:
     if start_day:
         return _normalize_yyyymmdd(start_day)
@@ -89,6 +103,7 @@ def backfill_market_breadth_daily_history(
     open_days = _read_open_days(calendar_path=trading_calendar, start_day=start_day_n, end_day=end_day_n)
     results: list[dict[str, Any]] = []
     latest_day = max(open_days) if open_days else ""
+    published_last_day = _published_last_day(output_root=output_root) if write else ""
     for day in open_days:
         if write and not overwrite and _history_has_day(output_root=output_root, day=day):
             results.append({"day": day, "status": "skipped_existing"})
@@ -101,7 +116,8 @@ def backfill_market_breadth_daily_history(
             market_env_daily_facts_pointer=market_env_daily_facts_pointer,
             output_root=output_root,
             write=write,
-            publish_last=day == latest_day,
+            # Historical backfill must never regress the canonical latest pointer.
+            publish_last=day == latest_day and (not published_last_day or day >= published_last_day),
             config=MarketBreadthConfig(min_valid_symbols=int(min_valid_symbols)),
         )
         artifacts = payload.get("artifacts")

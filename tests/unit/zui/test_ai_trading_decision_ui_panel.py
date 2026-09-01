@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 
 from zui.pages.trading_plan_page import (
     TradingPlanPage,
+    _load_ai_account_readout,
     _resolve_ai_trading_decision_research_view,
 )
 from zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels import (
@@ -44,6 +45,7 @@ def _research_view() -> dict[str, object]:
                 {
                     "trader": "stable",
                     "symbol": "000001.SZ",
+                    "candidate_source": "ai_discovery",
                     "formal_target_position_seat_local": 0.1,
                     "raw_target_position_seat_local": 0.15,
                     "raw_current_position_seat_local": 0.1,
@@ -100,6 +102,8 @@ def test_ready_view_renders_only_formal_and_ai_advice_columns() -> None:
         "未采纳原因",
     }
     assert ai_rows[0]["研究仓位意图"] == "加仓"
+    technical_rows = mock_st.dataframe.call_args_list[2].args[0]
+    assert technical_rows[0]["候选来源"] == "AI有界发现"
     assert not any(
         banned in key
         for key in ai_rows[0]
@@ -111,7 +115,7 @@ def test_ready_view_renders_only_formal_and_ai_advice_columns() -> None:
     )
 
 
-def test_unavailable_view_does_not_change_formal_layout() -> None:
+def test_unavailable_view_exposes_blockers_without_formal_layout() -> None:
     mock_st = _streamlit_mock()
 
     render_ai_trading_decision_comparison_panel(
@@ -121,7 +125,8 @@ def test_unavailable_view_does_not_change_formal_layout() -> None:
         humanize_trader=str,
     )
 
-    mock_st.markdown.assert_not_called()
+    markdowns = [str(call.args[0]) for call in mock_st.markdown.call_args_list]
+    assert markdowns == ["---", "### 正式建议与 AI 研究目标（同日对照）"]
     mock_st.columns.assert_not_called()
     mock_st.dataframe.assert_not_called()
     mock_st.expander.assert_not_called()
@@ -181,7 +186,7 @@ def test_page_renders_ready_research_view_through_existing_panel() -> None:
     assert renderer.call_args.kwargs["research_view"] == research_view
 
 
-def test_page_skips_panel_when_policy_or_exact_date_view_is_unavailable() -> None:
+def test_page_renders_unavailable_reason_when_policy_or_exact_date_view_is_unavailable() -> None:
     page = TradingPlanPage()
     with (
         patch(
@@ -194,4 +199,25 @@ def test_page_skips_panel_when_policy_or_exact_date_view_is_unavailable() -> Non
     ):
         page._render_ai_trading_decision_comparison({"date": "2026-08-26"})
 
-    renderer.assert_not_called()
+    renderer.assert_called_once()
+
+
+def test_ai_account_readout_uses_exact_date_and_excludes_future_history(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "ai_trading" / "runtime" / "accounts" / "A"
+    history = root / "account_snapshot_history"
+    history.mkdir(parents=True)
+    for day, value in (("2026-08-26", 101.0), ("2026-08-27", 202.0)):
+        (history / f"{day}_account_snapshot.json").write_text(
+            f'{{"status":"ok","as_of_date":"{day}","current_portfolio_value":{value},"cash":100,"positions":{{}}}}',
+            encoding="utf-8",
+        )
+    (root / "account_snapshot_last.json").write_text(
+        '{"status":"ok","as_of_date":"2026-08-27","current_portfolio_value":202,"cash":100,"positions":{}}',
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    result = _load_ai_account_readout(requested_as_of_date="2026-08-26")
+    assert result["status"] == "ok"
+    assert result["as_of_date"] == "2026-08-26"
+    assert result["source_path"].endswith("2026-08-26_account_snapshot.json")
+    assert result["history_end"] == "2026-08-26"

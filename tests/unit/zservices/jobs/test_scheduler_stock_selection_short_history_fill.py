@@ -22,6 +22,8 @@ class _DummySelectionResult:
     diagnostics: object
     used_moe: object = False
     trace_id: object = "dummy-trace"
+    ranked_symbols: object = None
+    ranked_scores: object = None
 
 
 class _SelectorStub:
@@ -126,6 +128,9 @@ def test_short_history_filter_fills_to_top_k(monkeypatch: pytest.MonkeyPatch, tm
     assert len(selected) == 3
     assert len(out_scores) == 3
     assert out_scores == [3.0, 2.0, 1.0]
+    assert stable.get("ranked_symbols") == ranked
+    assert stable.get("ranked_scores") == scores
+    assert stable.get("ranked_score_schema_version") == "v1_float_aligned"
 
     gate = _as_object_dict(stable.get("execution_history_gate"))
     assert gate.get("enabled") is True
@@ -133,3 +138,88 @@ def test_short_history_filter_fills_to_top_k(monkeypatch: pytest.MonkeyPatch, tm
     assert isinstance(fill_target_top_k, int)
     assert fill_target_top_k == 3
     assert gate.get("fill_status") == "full"
+
+
+def test_explicit_complete_rank_is_preserved_while_execution_is_top_k() -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_stock_selection import (
+        _run_selection_for_traders,
+    )
+
+    class _ExplicitRunSelector:
+        def __call__(self, selector: object, request: object, market_data: object) -> _DummySelectionResult:
+            _ = selector
+            _ = request
+            _ = market_data
+            return _DummySelectionResult(
+                selected_symbols=["AAA.SZ", "BBB.SZ", "CCC.SZ", "DDD.SZ"],
+                scores=[0.9, 0.8, 0.7, 0.6],
+                diagnostics={"mode": "lgbm_ranker", "candidate_count": 4},
+                ranked_symbols=["AAA.SZ", "BBB.SZ", "CCC.SZ", "DDD.SZ"],
+                ranked_scores=[0.9, 0.8, 0.7, 0.6],
+            )
+
+    by_trader, _shadow, _primary = _run_selection_for_traders(
+        normalized_trader_types=["stable"],
+        primary_trader_type="stable",
+        universe=["AAA.SZ", "BBB.SZ", "CCC.SZ", "DDD.SZ"],
+        universe_source="candidate_generation",
+        candidate_universe_by_trader={"stable": ["AAA.SZ", "BBB.SZ", "CCC.SZ", "DDD.SZ"]},
+        challenger_candidate_universe_by_trader=None,
+        selector=object(),
+        build_stock_selection_request=lambda **kwargs: kwargs,
+        run_stock_selection=_ExplicitRunSelector(),
+        as_of_date="2026-08-28",
+        risk_profile="neutral",
+        trace_id="trace",
+        market_data=None,
+        max_by_trader={},
+        default_top_k=2,
+        tradable_symbols=None,
+        execution_short_history_calendar_lookback_days=0,
+        enable_execution_short_history_filter=False,
+    )
+
+    stable = _as_object_dict(by_trader["stable"])
+    assert stable["selected_symbols"] == ["AAA.SZ", "BBB.SZ"]
+    assert stable["scores"] == [0.9, 0.8]
+    assert stable["ranked_symbols"] == ["AAA.SZ", "BBB.SZ", "CCC.SZ", "DDD.SZ"]
+    assert stable["ranked_scores"] == [0.9, 0.8, 0.7, 0.6]
+
+
+def test_lgbm_missing_complete_rank_fails_fast_instead_of_emitting_empty_selection() -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_stock_selection import (
+        _run_selection_for_traders,
+    )
+
+    class _IncompleteRunSelector:
+        def __call__(self, selector: object, request: object, market_data: object) -> _DummySelectionResult:
+            _ = selector
+            _ = request
+            _ = market_data
+            return _DummySelectionResult(
+                selected_symbols=["AAA.SZ", "BBB.SZ"],
+                scores=[0.9, 0.8],
+                diagnostics={"mode": "lgbm_ranker", "candidate_count": 10},
+            )
+
+    with pytest.raises(RuntimeError, match="lgbm_complete_rank_trace_missing"):
+        _run_selection_for_traders(
+            normalized_trader_types=["stable"],
+            primary_trader_type="stable",
+            universe=["AAA.SZ", "BBB.SZ"],
+            universe_source="candidate_generation",
+            candidate_universe_by_trader={"stable": ["AAA.SZ", "BBB.SZ"]},
+            challenger_candidate_universe_by_trader=None,
+            selector=object(),
+            build_stock_selection_request=lambda **kwargs: kwargs,
+            run_stock_selection=_IncompleteRunSelector(),
+            as_of_date="2026-08-28",
+            risk_profile="neutral",
+            trace_id="trace",
+            market_data=None,
+            max_by_trader={},
+            default_top_k=2,
+            tradable_symbols=None,
+            execution_short_history_calendar_lookback_days=0,
+            enable_execution_short_history_filter=False,
+        )

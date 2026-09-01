@@ -188,6 +188,7 @@ def test_repair_required_open_day_snapshot_gaps_supports_ths_and_tradability_sna
                     {"key": "stk_limit_snapshot", "required_each_open_day": True, "missing_tail_sample": ["20260312"]},
                     {"key": "suspend_snapshot", "required_each_open_day": True, "missing_tail_sample": ["20260312"]},
                     {"key": "adj_factor_snapshot", "required_each_open_day": True, "missing_tail_sample": ["20260312"]},
+                    {"key": "cyq_perf_snapshot", "required_each_open_day": True, "missing_tail_sample": ["20260312"]},
                 ],
             }
         return {
@@ -241,3 +242,4 @@ def test_repair_required_open_day_snapshot_gaps_supports_ths_and_tradability_sna
     assert ("stk_limit", "20260312", False) in core_calls
     assert ("suspend", "20260312", False) in core_calls
     assert ("adj_factor", "20260312", False) in core_calls
+    assert ("cyq_perf", "20260312", False) in core_calls

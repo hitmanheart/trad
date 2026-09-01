@@ -68,6 +68,7 @@ def build_historical_account_config_for_backfill_day(
     *,
     as_of_date: str,
     account_snapshot_root: str | None,
+    research_root: Path | None = None,
 ) -> JsonDict | None:
     if not str(account_snapshot_root or "").strip():
         return None
@@ -78,6 +79,8 @@ def build_historical_account_config_for_backfill_day(
     raw = build_historical_account_config_for_replay_day(
         as_of_date=str(as_of_date),
         account_snapshot_root=Path(str(account_snapshot_root)),
+        research_root=research_root,
+        research_lane_id="plan_backfill",
     )
     return _json_dict(raw) if isinstance(raw, dict) else None
 
@@ -185,6 +188,7 @@ def backfill_missing_trader_plans(
             account_config = build_historical_account_config_for_backfill_day(
                 as_of_date=day.isoformat(),
                 account_snapshot_root=account_snapshot_root,
+                research_root=plan_root_path,
             )
             generate_trading_plan_for_date(
                 as_of_date=day.isoformat(),

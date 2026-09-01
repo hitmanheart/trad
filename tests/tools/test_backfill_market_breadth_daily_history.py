@@ -104,6 +104,44 @@ def test_backfill_market_breadth_daily_history_skips_existing_day(
     assert calls == ["2026-04-03"]
 
 
+def test_backfill_market_breadth_daily_history_does_not_regress_latest_pointer(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = importlib.import_module("tools.diagnostics.backfill_market_breadth_daily_history")
+    calendar = tmp_path / "trading_calendar.csv"
+    output_root = tmp_path / "runtime_data"
+    _write_calendar(calendar)
+    output_root.mkdir(parents=True, exist_ok=True)
+    (output_root / "market_breadth_daily_last.json").write_text(
+        '{"as_of_date":"2026-04-10","source_trade_date":"2026-04-10"}\n',
+        encoding="utf-8",
+    )
+    publish_last_calls: list[bool] = []
+
+    def _fake_generate_market_breadth_daily_report(**kwargs: Any) -> dict[str, Any]:
+        publish_last_calls.append(bool(kwargs["publish_last"]))
+        return {
+            "status": "ready",
+            "reason": "",
+            "source_trade_date": kwargs["as_of_date"],
+            "no_behavior_change": True,
+            "artifacts": {},
+        }
+
+    monkeypatch.setattr(module, "generate_market_breadth_daily_report", _fake_generate_market_breadth_daily_report)
+    payload = module.backfill_market_breadth_daily_history(
+        start_day="20260401",
+        end_day="20260403",
+        trading_calendar=calendar,
+        output_root=output_root,
+        write=True,
+    )
+
+    assert payload["summary"]["ready"] == 2
+    assert publish_last_calls == [False, False]
+
+
 def test_backfill_market_breadth_daily_history_ignores_non_object_artifacts(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

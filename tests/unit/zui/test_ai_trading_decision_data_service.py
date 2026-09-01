@@ -69,7 +69,7 @@ def _seed_valid_bundle(tmp_path: Path) -> tuple[Path, Path]:
         },
     )
     compact_request: dict[str, object] = {
-        "schema_version": "ai_trading_decision_compact_request_v2",
+        "schema_version": "ai_trading_decision_compact_request_v3",
         "status": "ready",
         "track_id": "A",
         "research_only": True,
@@ -166,6 +166,19 @@ def _seed_valid_bundle(tmp_path: Path) -> tuple[Path, Path]:
             "target_portfolio_sha256": _digest(target),
         },
     )
+    _write_json(
+        research_root / "inbox" / REQUEST_ID / "validator_receipt.json",
+        {
+            "schema_version": "ai_trading_decision_validator_receipt_v1",
+            "status": "validated",
+            "request_id": REQUEST_ID,
+            "published_paths": {
+                "manifest": (candidate_root / "manifest.json").as_posix(),
+                "target": (candidate_root / "target_portfolio.json").as_posix(),
+                "response": (candidate_root / "response.validated.json").as_posix(),
+            },
+        },
+    )
     return policy_path, research_root
 
 
@@ -256,6 +269,20 @@ def test_target_digest_tamper_is_rejected(tmp_path: Path) -> None:
 
     assert result["status"] == "unavailable"
     assert "ai_target_digest_mismatch" in result["blockers"]
+
+
+def test_validator_rejection_is_not_displayed_as_validated_a_plan(tmp_path: Path) -> None:
+    _, research_root = _seed_valid_bundle(tmp_path)
+    receipt_path = research_root / "inbox" / REQUEST_ID / "validator_receipt.json"
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    assert isinstance(receipt, dict)
+    receipt["status"] = "rejected"
+    _write_json(receipt_path, receipt)
+
+    result = _resolve(tmp_path)
+
+    assert result["status"] == "unavailable"
+    assert "ai_validator_receipt_not_validated" in result["blockers"]
 
 
 def test_non_a_target_is_rejected_even_with_matching_digest(tmp_path: Path) -> None:

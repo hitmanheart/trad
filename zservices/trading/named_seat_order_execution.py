@@ -24,6 +24,11 @@ JsonRows = list[JsonDict]
 NAMED_SEAT_EXECUTION_SEMANTICS = "named_seat_t1_open_paper_venue_v1"
 NAMED_SEAT_EXECUTION_MARKET_SNAPSHOT_SCHEMA_VERSION = "named_seat_execution_market_snapshot_v1"
 NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE = "named_seat_execution_input_sha256_v1"
+# Tushare uses this pair for instruments without a statutory price limit on
+# their first trading day (for example, a newly listed Beijing exchange stock).
+# It is distinct from a missing/invalid lower limit: ordinary limits remain
+# strictly positive below.
+NO_PRICE_LIMIT_UPPER_SENTINEL = 99999.0
 
 
 class NamedSeatExecutionMarketSnapshotProvider(Protocol):
@@ -147,10 +152,11 @@ def _normalise_execution_market_snapshot(
         symbol = str(symbol_raw).strip()
         if not symbol or not isinstance(limit_raw, Mapping):
             raise ValueError("named_seat_execution_market_snapshot_limits_invalid")
-        limits[symbol] = {
-            "up_limit": _finite_float(limit_raw.get("up_limit"), field=f"up_limit:{symbol}", allow_zero=False),
-            "down_limit": _finite_float(limit_raw.get("down_limit"), field=f"down_limit:{symbol}", allow_zero=False),
-        }
+        up_limit = _finite_float(limit_raw.get("up_limit"), field=f"up_limit:{symbol}", allow_zero=False)
+        down_limit = _finite_float(limit_raw.get("down_limit"), field=f"down_limit:{symbol}", allow_zero=True)
+        if down_limit == 0.0 and up_limit < NO_PRICE_LIMIT_UPPER_SENTINEL:
+            raise ValueError(f"named_seat_execution_market_snapshot_down_limit:{symbol}_invalid")
+        limits[symbol] = {"up_limit": up_limit, "down_limit": down_limit}
 
     suspended_raw = snapshot.get("suspended_symbols")
     if not isinstance(suspended_raw, Sequence) or isinstance(suspended_raw, (str, bytes)):
@@ -642,6 +648,12 @@ def execute_named_seat_orders_at_open(
                     "owner_trader": str(row.get("owner_trader") or seat_id),
                     "seat_id": str(seat_id),
                     "policy_scope": "seat",
+                    "source_scope": str(row.get("source_scope") or ""),
+                    "source_epoch_id": str(row.get("source_epoch_id") or ""),
+                    "source_plan_date": str(row.get("source_plan_date") or ""),
+                    "source_execution_date": str(row.get("source_execution_date") or ""),
+                    "source_plan_path": str(row.get("source_plan_path") or ""),
+                    "source_plan_sha256": str(row.get("source_plan_sha256") or ""),
                     "execution_time": execution_time.isoformat(),
                     "planned_price": _float_or_zero(row.get("price")),
                 }

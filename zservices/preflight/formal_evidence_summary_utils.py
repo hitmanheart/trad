@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from zservices.preflight.formal_team_snapshot_guard import filter_formal_team_snapshot_payload
 from zservices.preflight.held_action_score_report_service import (
     OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
 )
@@ -101,7 +102,11 @@ def _load_formal_evidence_raw_inputs(paths: dict[str, Path]) -> dict[str, object
         "held_quality_for_team_gate_shadow": _try_read_json(paths["held_quality_for_team_gate_shadow"]),
         "formal_team_plan": _try_read_json(paths["formal_team_plan"]),
         "profit_path": _try_read_json(paths["profit_path_diagnostics"]),
-        "team_seat_budget": _try_read_json(paths["team_seat_budget"]),
+        "team_seat_budget": filter_formal_team_snapshot_payload(
+            key="team_seat_budget",
+            payload=_try_read_json(paths["team_seat_budget"]),
+            loaded_path=paths["team_seat_budget"],
+        ),
     }
     return raw_inputs
 

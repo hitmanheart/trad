@@ -32,6 +32,8 @@ class StockSelectionResultDict(TypedDict, total=False):
     request: StockSelectionRequestDict
     selected_symbols: list[str]
     scores: list[float]
+    ranked_symbols: list[str]
+    ranked_scores: list[float]
     used_moe: bool
     trace_id: str | None
     diagnostics: JsonDict
@@ -71,12 +73,20 @@ class StockSelectionResult:
     used_moe: bool = False
     trace_id: str | None = None
     diagnostics: Mapping[str, object] = field(default_factory=dict)
+    # Complete selector serving order.  This is intentionally separate from
+    # selected_symbols/scores, which may be truncated to the execution TopK.
+    # Keep these at the end to preserve positional compatibility of the
+    # pre-existing result fields.
+    ranked_symbols: list[str] = field(default_factory=list)
+    ranked_scores: list[float] = field(default_factory=list)
 
     def to_dict(self) -> StockSelectionResultDict:
         return {
             "request": self.request.to_dict(),
             "selected_symbols": list(self.selected_symbols),
             "scores": list(self.scores),
+            "ranked_symbols": list(self.ranked_symbols),
+            "ranked_scores": list(self.ranked_scores),
             "used_moe": bool(self.used_moe),
             "trace_id": self.trace_id,
             "diagnostics": _json_dict(self.diagnostics),

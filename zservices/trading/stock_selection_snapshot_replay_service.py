@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import time
 from collections.abc import Callable, Mapping
@@ -1716,8 +1717,29 @@ def _run_sl_selection(
     except RECOVERABLE_TEAM_GATE_COMPARE_EXCEPTIONS as exc:  # noqa: BLE001
         return {"success": False, "error": f"run_stock_selection_failed:{exc}", "selected_symbols": []}
 
-    full_syms = list(res.selected_symbols or [])
-    full_scores = list(res.scores or [])
+    # ``selected_symbols/scores`` are execution TopK values.  The replay
+    # evidence must retain the complete serving order from the same selector
+    # call so selector-only attribution can compare TopK with the candidate
+    # pool without reconstructing or guessing the tail.
+    selected_syms = list(getattr(res, "selected_symbols", None) or [])
+    selected_scores = list(getattr(res, "scores", None) or [])
+    full_syms = list(getattr(res, "ranked_symbols", None) or [])
+    full_scores = list(getattr(res, "ranked_scores", None) or [])
+    if not full_syms or len(full_syms) != len(full_scores):
+        result_diag = dict(res.diagnostics or {}) if isinstance(getattr(res, "diagnostics", None), dict) else {}
+        is_lgbm = str(result_diag.get("mode") or "").strip() == "lgbm_ranker"
+        candidate_count = _to_int(result_diag.get("candidate_count"), 0)
+        if is_lgbm and candidate_count > len(selected_syms):
+            return {
+                "success": False,
+                "error": (
+                    "lgbm_complete_rank_trace_missing:"
+                    f"candidate_count={candidate_count},selected_count={len(selected_syms)}"
+                ),
+                "selected_symbols": [],
+            }
+        full_syms = selected_syms
+        full_scores = selected_scores
     requested_topk = int(STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK)
     ranked_scores: list[float] = []
     if full_scores and len(full_scores) == len(full_syms):
@@ -1771,6 +1793,9 @@ def _run_sl_selection(
         "candidate_universe_tradable": list(candidate_universe_tradable),
         "selected_symbols": list(selected),
         "scores": list(scores),
+        "ranked_symbols": list(full_syms),
+        "ranked_scores": list(ranked_scores),
+        "ranked_score_schema_version": "v1_float_aligned",
         "used_moe": bool(getattr(res, "used_moe", False)),
         "trace_id": str(trace_id),
         "diagnostics": diagnostics,
@@ -2421,6 +2446,65 @@ def _replay_stock_selection_history_for_days(
             aligned_scores = scores[: len(selected)]
             if len(aligned_scores) < len(selected):
                 aligned_scores.extend([0.0] * (len(selected) - len(aligned_scores)))
+            # The replay row must preserve the complete serving order returned
+            # by the same selector call.  Do not silently serialize TopK as a
+            # full ranking: selector-only attribution needs the untouched tail.
+            ranked_raw = trader_res.get("ranked_symbols")
+            ranked_scores_raw = trader_res.get("ranked_scores")
+            ranked_fields_present = (
+                "ranked_symbols" in trader_res or "ranked_scores" in trader_res
+            )
+            ranked_symbols: list[str] = []
+            ranked_scores: list[float] = []
+            ranked_trace_valid = (
+                isinstance(ranked_raw, list) and isinstance(ranked_scores_raw, list)
+            )
+            diagnostics_for_rank = _dict_or_empty(trader_res.get("diagnostics"))
+            expected_rank_count = _to_int(
+                diagnostics_for_rank.get("candidate_count"), 0
+            )
+            if ranked_trace_valid:
+                ranked_symbols = [str(item).strip() for item in ranked_raw if str(item).strip()]
+                try:
+                    ranked_scores = [float(item) for item in ranked_scores_raw]
+                except (TypeError, ValueError, OverflowError):
+                    ranked_trace_valid = False
+                if ranked_trace_valid:
+                    ranked_trace_valid = (
+                        len(ranked_symbols) == len(ranked_scores)
+                        and len(set(ranked_symbols)) == len(ranked_symbols)
+                        and all(math.isfinite(value) for value in ranked_scores)
+                    )
+                if (
+                    ranked_trace_valid
+                    and expected_rank_count > 0
+                    and len(ranked_symbols) != expected_rank_count
+                ):
+                    ranked_trace_valid = False
+            elif not ranked_fields_present:
+                # Legacy non-LGBM test/diagnostic runners may not expose the
+                # optional trace.  Keep their prior TopK-only compatibility;
+                # the production replay runner always returns both fields.
+                ranked_symbols = list(selected)
+                ranked_scores = list(aligned_scores)
+                is_lgbm = str(diagnostics_for_rank.get("mode") or "").strip() == "lgbm_ranker"
+                ranked_trace_valid = not (
+                    is_lgbm and expected_rank_count > len(selected)
+                )
+
+            if not ranked_trace_valid:
+                day_ok = False
+                errors.append(
+                    {
+                        "as_of_date": str(day),
+                        "trader_type": str(trader_type),
+                        "mode": "sl",
+                        "error": "invalid_complete_rank_trace",
+                        "ranked_symbol_count": int(len(ranked_symbols)),
+                        "ranked_score_count": int(len(ranked_scores)),
+                    }
+                )
+                continue
             diagnostics = _dict_or_empty(trader_res.get("diagnostics"))
             candidate_generation_diag = _dict_or_empty(diagnostics.get("candidate_generation"))
             candidate_generation_by_trader = _dict_or_empty(
@@ -2487,6 +2571,9 @@ def _replay_stock_selection_history_for_days(
                 "selected_symbols": selected,
                 "scores": aligned_scores,
                 "score_schema_version": "v2_float_aligned",
+                "ranked_symbols": ranked_symbols,
+                "ranked_scores": ranked_scores,
+                "ranked_score_schema_version": "v1_float_aligned",
                 "diagnostics": diagnostics,
                 "used_moe": bool(trader_res.get("used_moe", False)),
                 "trace_id": str(trader_res.get("trace_id") or f"{trace_id}:{day}:{trader_type}"),

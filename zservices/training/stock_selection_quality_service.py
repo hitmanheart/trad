@@ -534,6 +534,58 @@ def _frozen_snapshot_selected_rows(
     return sorted(rows, key=lambda item: (-item[1], item[0]))
 
 
+def _frozen_snapshot_ranked_rows(
+    *,
+    payload: Mapping[str, object],
+    trader_type: str,
+) -> list[tuple[str, float]]:
+    """Read the optional complete selector ranking without changing execution TopK."""
+    by_trader = _dict_or_empty(payload.get("stock_selection_by_trader"))
+    trader_payload = _dict_or_empty(by_trader.get(trader_type))
+    symbols = [str(item or "").strip() for item in _list_or_empty(trader_payload.get("ranked_symbols"))]
+    scores = [_safe_float(item) for item in _list_or_empty(trader_payload.get("ranked_scores"))]
+    schema_version = str(trader_payload.get("ranked_score_schema_version") or "").strip()
+    if (
+        not symbols
+        or len(symbols) != len(scores)
+        or len(set(symbols)) != len(symbols)
+        or any(not symbol for symbol in symbols)
+        or schema_version != "v1_float_aligned"
+    ):
+        return []
+    if any(score is None for score in scores):
+        return []
+    rows: list[tuple[str, float]] = []
+    for symbol, score in zip(symbols, scores, strict=True):
+        if score is None:
+            return []
+        rows.append((symbol, float(score)))
+    return sorted(rows, key=lambda item: (-item[1], item[0]))
+
+
+def _frozen_snapshot_has_full_ranked_rows(
+    *,
+    payload: Mapping[str, object],
+    trader_type: str,
+) -> bool:
+    by_trader = _dict_or_empty(payload.get("stock_selection_by_trader"))
+    trader_payload = _dict_or_empty(by_trader.get(trader_type))
+    symbols = _list_or_empty(trader_payload.get("ranked_symbols"))
+    scores = _list_or_empty(trader_payload.get("ranked_scores"))
+    schema_version = str(trader_payload.get("ranked_score_schema_version") or "").strip()
+    if (
+        not symbols
+        or len(symbols) != len(scores)
+        or len({str(symbol or "").strip() for symbol in symbols}) != len(symbols)
+        or schema_version != "v1_float_aligned"
+    ):
+        return False
+    return all(
+        bool(str(symbol or "").strip()) and _safe_float(score) is not None
+        for symbol, score in zip(symbols, scores, strict=True)
+    )
+
+
 def _frozen_topk_drawdown(
     *,
     bars_by_day: Mapping[str, Mapping[str, tuple[float, float, float]]],
@@ -809,11 +861,11 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
     reject_mismatched_selector_versions: bool = True,
     reject_missing_selector_version: bool = True,
 ) -> StockSelectionQualitySnapshot:
-    """Build a read-only TopK posterior from a formal-current frozen selector root.
+    """Build a read-only posterior from a formal-current selector snapshot root.
 
-    The frozen root only retains each trader's selected top slice, not the complete ranked universe.
-    It can therefore answer whether the actual selected candidates had posterior value, but
-    deliberately emits no Rank IC/IR, decile, feature-group, or pool-excess statistic.
+    New snapshots may retain the complete ranked arrays for selector diagnostics; older
+    snapshots continue to provide only the selected TopK slice and therefore keep the
+    corresponding Rank IC/decile/pool metrics unavailable.
     """
     root = Path(snapshot_root)
     unified_root_resolved = _resolve_unified_root(unified_root)
@@ -916,6 +968,7 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
         raise ValueError("frozen_selector_snapshots_have_no_rows_on_trading_calendar")
     if len(observed_selector_versions) != 1:
         raise ValueError(f"frozen_selector_snapshot_mixed_selector_versions:{sorted(observed_selector_versions)}")
+    payload_by_date = {iso_date: payload for iso_date, _index, payload in parsed_rows}
 
     requested_days_raw = int(recent_mature_signal_days)
     use_all_mature_days = requested_days_raw == 0
@@ -923,6 +976,7 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
     # Preserve the old defensive behavior for invalid negative values.
     requested_days = max(1, requested_days_raw)
     rows_by_trader: dict[str, list[tuple[str, int, list[tuple[str, float]]]]] = {}
+    full_ranked_row_dates: dict[str, set[str]] = {}
     for iso_date, index, payload in parsed_rows:
         for trader_raw in _dict_or_empty(payload.get("stock_selection_by_trader")).keys():
             trader = str(trader_raw or "").strip().lower()
@@ -931,6 +985,9 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
             selected = _frozen_snapshot_selected_rows(payload=payload, trader_type=trader)
             if selected:
                 rows_by_trader.setdefault(trader, []).append((iso_date, index, selected))
+                ranked = _frozen_snapshot_ranked_rows(payload=payload, trader_type=trader)
+                if ranked and _frozen_snapshot_has_full_ranked_rows(payload=payload, trader_type=trader):
+                    full_ranked_row_dates.setdefault(trader, set()).add(iso_date)
 
     selected_by_trader: dict[str, list[tuple[str, int, list[tuple[str, float]]]]] = {}
     window_by_trader: JsonDict = {}
@@ -981,6 +1038,18 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
         unavailable_horizons: list[int] = []
         maturity_horizon = int(mature_horizons.get(trader, 0))
         measurement_horizons = sorted(set(_CANONICAL_HORIZONS).union({maturity_horizon}))
+        rank_ic_values: dict[int, list[float]] = {int(h): [] for h in measurement_horizons}
+        decile_top_values: dict[int, list[float]] = {int(h): [] for h in measurement_horizons}
+        decile_bottom_values: dict[int, list[float]] = {int(h): [] for h in measurement_horizons}
+        decile_monotonicity: dict[int, list[float]] = {int(h): [] for h in measurement_horizons}
+        candidate_pool_values: dict[int, list[float]] = {int(h): [] for h in measurement_horizons}
+        top_decile_selections: dict[int, list[tuple[str, set[str]]]] = {
+            int(h): [] for h in measurement_horizons
+        }
+        full_ranked_ready = all(
+            date in full_ranked_row_dates.get(trader, set())
+            for date, _index, _selected in rows
+        )
         for horizon in measurement_horizons:
             returns: list[float] = []
             drawdowns: list[float] = []
@@ -994,6 +1063,9 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
                 exit_day = trading_days[exit_index]
                 holding_days = trading_days[entry_index : exit_index + 1]
                 symbols_for_turnover: set[str] = set()
+                full_scores: list[float] = []
+                full_returns: list[float] = []
+                full_symbols: list[str] = []
                 for symbol, _score in selected[: max(1, int(topk))]:
                     entry_bar = (bars_by_day.get(entry_day) or {}).get(symbol)
                     exit_bar = (bars_by_day.get(exit_day) or {}).get(symbol)
@@ -1012,6 +1084,51 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
                     )
                     if drawdown is not None and math.isfinite(float(drawdown)):
                         drawdowns.append(float(drawdown))
+                if full_ranked_ready:
+                    ranked = _frozen_snapshot_ranked_rows(
+                        payload=payload_by_date.get(iso_date) or {},
+                        trader_type=trader,
+                    )
+                    for symbol, score in ranked:
+                        entry_bar = (bars_by_day.get(entry_day) or {}).get(symbol)
+                        exit_bar = (bars_by_day.get(exit_day) or {}).get(symbol)
+                        if entry_bar is None or exit_bar is None:
+                            continue
+                        entry_open = float(entry_bar[0])
+                        exit_open = float(exit_bar[0])
+                        if entry_open <= 0.0 or exit_open <= 0.0:
+                            continue
+                        full_symbols.append(str(symbol))
+                        full_scores.append(float(score))
+                        full_returns.append(
+                            float(exit_open / entry_open - 1.0 - 2.0 * (0.00012 + 0.0002))
+                        )
+                    if full_scores:
+                        score_arr = np.asarray(full_scores, dtype=float)
+                        return_full_arr = np.asarray(full_returns, dtype=float)
+                        rank_ic = _calc_spearman_rank_ic(score_arr, return_full_arr)
+                        if rank_ic is not None:
+                            rank_ic_values[int(horizon)].append(float(rank_ic))
+                        decile = _calc_decile_daily(scores=score_arr, future_returns=return_full_arr)
+                        if decile is not None:
+                            top_value, bottom_value, monotonicity = decile
+                            decile_top_values[int(horizon)].append(float(top_value))
+                            decile_bottom_values[int(horizon)].append(float(bottom_value))
+                            decile_monotonicity[int(horizon)].append(float(monotonicity))
+                        candidate_pool_values[int(horizon)].extend(
+                            float(x) for x in return_full_arr.tolist()
+                        )
+                        if len(full_scores) >= 10:
+                            top_count = max(1, int(math.ceil(len(full_scores) / 10.0)))
+                            top_indices = _select_top_indices(
+                                scores=score_arr,
+                                future_returns=return_full_arr,
+                                count=top_count,
+                            )
+                            if top_indices.size > 0:
+                                top_decile_selections[int(horizon)].append(
+                                    (iso_date, {full_symbols[int(i)] for i in top_indices.tolist()})
+                                )
                 if symbols_for_turnover:
                     selections.append((iso_date, symbols_for_turnover))
             return_arr = np.asarray(returns, dtype=float)
@@ -1028,25 +1145,92 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
                 max_loss=float(np.min(return_arr)),
                 avg_max_drawdown=float(np.mean(drawdown_arr)) if drawdown_arr.size else 0.0,
                 worst_max_drawdown=float(np.max(drawdown_arr)) if drawdown_arr.size else 0.0,
-                excess_vs_candidate_pool=0.0,
+                excess_vs_candidate_pool=(
+                    float(np.mean(return_arr))
+                    - float(np.mean(np.asarray(candidate_pool_values[int(horizon)], dtype=float)))
+                    if full_ranked_ready and candidate_pool_values[int(horizon)]
+                    else 0.0
+                ),
                 turnover_rate=_mean_selection_turnover(selections),
             )
+        rank_ic_by_horizon: dict[str, HorizonICSummary] = {}
+        decile_spread_by_horizon: dict[str, DecileSpreadSummary] = {}
+        if full_ranked_ready:
+            for horizon in measurement_horizons:
+                ic_arr = np.asarray(rank_ic_values[int(horizon)], dtype=float)
+                candidate_arr = np.asarray(candidate_pool_values[int(horizon)], dtype=float)
+                top_arr = np.asarray(decile_top_values[int(horizon)], dtype=float)
+                bottom_arr = np.asarray(decile_bottom_values[int(horizon)], dtype=float)
+                mono_arr = np.asarray(decile_monotonicity[int(horizon)], dtype=float)
+                ic_mean = float(np.mean(ic_arr)) if ic_arr.size else 0.0
+                ic_std = float(np.std(ic_arr)) if ic_arr.size else 0.0
+                rank_ic_by_horizon[f"{int(horizon)}d"] = HorizonICSummary(
+                    horizon_days=int(horizon),
+                    rank_ic_mean=ic_mean,
+                    rank_ic_std=ic_std,
+                    ic_ir=float(ic_mean / ic_std) if ic_std > 1e-12 else 0.0,
+                    positive_rate=float(np.mean(ic_arr > 0.0)) if ic_arr.size else 0.0,
+                    coverage=float(ic_arr.size / max(1, len(rows))),
+                    sample_days=int(ic_arr.size),
+                )
+                candidate_avg = float(np.mean(candidate_arr)) if candidate_arr.size else 0.0
+                top_avg = float(np.mean(top_arr)) if top_arr.size else 0.0
+                bottom_avg = float(np.mean(bottom_arr)) if bottom_arr.size else 0.0
+                decile_spread_by_horizon[f"{int(horizon)}d"] = DecileSpreadSummary(
+                    horizon_days=int(horizon),
+                    candidate_pool_avg_return=candidate_avg,
+                    top_decile_avg_return=top_avg,
+                    top_decile_positive_rate=float(np.mean(top_arr > 0.0)) if top_arr.size else 0.0,
+                    top_decile_avg_max_drawdown=0.0,
+                    top_decile_excess_vs_candidate_pool=float(top_avg - candidate_avg),
+                    top_decile_turnover_rate=_mean_selection_turnover(top_decile_selections[int(horizon)]),
+                    bottom_decile_avg_return=bottom_avg,
+                    spread=float(top_avg - bottom_avg),
+                    monotonicity=float(np.mean(mono_arr)) if mono_arr.size else 0.0,
+                )
+        candidate_sizes = all_selected_sizes
+        if full_ranked_ready:
+            candidate_sizes = [
+                len(_frozen_snapshot_ranked_rows(
+                    payload=payload_by_date.get(date) or {},
+                    trader_type=trader,
+                ))
+                for date, _index, _selected in rows
+            ]
+            candidate_sizes = [size for size in candidate_sizes if size > 0] or all_selected_sizes
         report_dates.extend(date for date, _index, _selected in rows)
         by_trader[trader] = TraderQualitySnapshot(
             trader_type=trader,
             candidate_pool_stats=_build_candidate_pool_stats(
-                included_group_sizes=all_selected_sizes,
+                included_group_sizes=candidate_sizes,
                 included_dates=[date for date, _index, _selected in rows],
             ),
-            rank_ic_by_horizon={},
-            decile_spread_by_horizon={},
+            rank_ic_by_horizon=rank_ic_by_horizon,
+            decile_spread_by_horizon=decile_spread_by_horizon,
             topk_quality_by_horizon=topk_quality,
             feature_group_ic_by_horizon={},
-            ic_decay_summary="unavailable_frozen_selected_top_slice_only",
+            ic_decay_summary=(
+                _build_ic_decay_summary(rank_ic_by_horizon)
+                if full_ranked_ready
+                else "unavailable_frozen_selected_top_slice_only"
+            ),
             diagnostics={
-                "metric_scope": "frozen_selected_top_slice_only",
-                "rank_ic_unavailable_reason": "frozen_selector_snapshot_does_not_retain_full_ranked_candidate_universe",
-                "candidate_pool_excess_unavailable_reason": "frozen_selector_snapshot_does_not_retain_full_ranked_candidate_universe",
+                "metric_scope": (
+                    "frozen_full_ranked_universe"
+                    if full_ranked_ready
+                    else "frozen_selected_top_slice_only"
+                ),
+                "rank_ic_unavailable_reason": (
+                    ""
+                    if full_ranked_ready
+                    else "frozen_selector_snapshot_does_not_retain_full_ranked_candidate_universe"
+                ),
+                "candidate_pool_excess_unavailable_reason": (
+                    ""
+                    if full_ranked_ready
+                    else "frozen_selector_snapshot_does_not_retain_full_ranked_candidate_universe"
+                ),
+                "full_ranked_rows": bool(full_ranked_ready),
                 "topk_horizons_unavailable": unavailable_horizons,
                 "label_maturity_horizon_days": int(maturity_horizon),
                 "topk_return_semantics": "forward_adjusted_next_open_to_horizon_open_net_cost_v2",
@@ -1084,7 +1268,21 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
             "training_profile_ids_observed": sorted(observed_profiles),
             "recent_mature_signal_days_requested": 0 if use_all_mature_days else int(requested_days),
             "recent_mature_window_by_trader": window_by_trader,
-            "rank_ic_unavailable_reason": "frozen_selector_snapshot_does_not_retain_full_ranked_candidate_universe",
+            "full_ranked_coverage_by_trader": {
+                str(trader): int(len(dates))
+                for trader, dates in full_ranked_row_dates.items()
+            },
+            "rank_ic_unavailable_reason": (
+                ""
+                if all(
+                    str(trader) in full_ranked_row_dates
+                    and {
+                        date for date, _index, _selected in (selected_by_trader.get(str(trader)) or [])
+                    }.issubset(full_ranked_row_dates[str(trader)])
+                    for trader in selected_by_trader
+                )
+                else "frozen_selector_snapshot_does_not_retain_full_ranked_candidate_universe"
+            ),
             "derived_readout_eligible": False,
             "price_adjustment_semantics": FORWARD_ADJUSTED_PRICE_SEMANTICS,
             "price_adjustment_coverage": adjustment_coverage,

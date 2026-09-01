@@ -102,6 +102,112 @@ def _load_rl_manifest_finished_at_cached(path: str, mtime_ns: int, size: int) ->
     return str(raw.get("finished_at_utc") or "").strip() if isinstance(raw, dict) else ""
 
 
+@st.cache_data(show_spinner=False, max_entries=32)
+def _load_ai_account_snapshot_cached(path: str, mtime_ns: int, size: int) -> JsonDict | None:
+    """按文件指纹缓存 A 轨快照读取，避免页面重复解析同一 JSON。"""
+    del mtime_ns, size
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+        return None
+    return _as_dict(raw) if isinstance(raw, dict) else None
+
+
+@st.cache_data(show_spinner=False, max_entries=16)
+def _load_ai_account_history_cached(paths: tuple[str, ...], fingerprint: tuple[tuple[str, int, int], ...]) -> tuple[JsonDict, ...]:
+    """读取有限数量的 A 轨历史快照；路径和指纹变化时自动失效。"""
+    del fingerprint
+    rows: list[JsonDict] = []
+    for path in paths:
+        try:
+            raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+            continue
+        if isinstance(raw, dict):
+            rows.append(_as_dict(raw))
+    return tuple(rows)
+
+
+def _load_ai_account_readout(*, requested_as_of_date: str = "") -> JsonDict:
+    """构建 A 轨账户只读摘要；历史计划严格按同日快照读取。"""
+    root = Path("ai_trading") / "runtime" / "accounts" / "A"
+    latest_path = root / "account_snapshot_last.json"
+    history_dir = root / "account_snapshot_history"
+    requested = str(requested_as_of_date or "").strip()
+    if requested:
+        dated_path = history_dir / f"{requested}_account_snapshot.json"
+        if not dated_path.is_file():
+            return {
+                "status": "history_missing",
+                "history_count": 0,
+                "rows": [],
+                "requested_as_of_date": requested,
+                "source_path": dated_path.as_posix(),
+                "history_path": history_dir.as_posix(),
+            }
+        snapshot_path = dated_path
+    else:
+        snapshot_path = latest_path
+    if not snapshot_path.is_file():
+        return {"status": "missing", "history_count": 0, "rows": [], "source_path": snapshot_path.as_posix()}
+    try:
+        stat = snapshot_path.stat()
+    except OSError:
+        return {"status": "unavailable", "history_count": 0, "rows": [], "source_path": snapshot_path.as_posix()}
+    snapshot = _load_ai_account_snapshot_cached(snapshot_path.as_posix(), stat.st_mtime_ns, stat.st_size)
+    if not snapshot:
+        return {"status": "invalid", "history_count": 0, "rows": [], "source_path": snapshot_path.as_posix()}
+
+    history_paths = sorted(history_dir.glob("*_account_snapshot.json")) if history_dir.is_dir() else []
+    if requested:
+        history_paths = [path for path in history_paths if path.name[:10] <= requested]
+    history_paths = history_paths[-5:]
+    path_strings = tuple(path.as_posix() for path in history_paths)
+    fingerprints: list[tuple[str, int, int]] = []
+    for path in history_paths:
+        try:
+            item_stat = path.stat()
+        except OSError:
+            continue
+        fingerprints.append((path.as_posix(), item_stat.st_mtime_ns, item_stat.st_size))
+    history = list(_load_ai_account_history_cached(path_strings, tuple(fingerprints)))
+    rows: JsonRows = []
+    positions = _as_dict(snapshot.get("positions"))
+    for symbol, raw in positions.items():
+        position = _as_dict(raw)
+        rows.append(
+            {
+                "symbol": str(symbol),
+                "shares": _float_or_zero(position.get("shares")),
+                "sellable_shares": _float_or_zero(position.get("sellable_shares")),
+                "market_value": _float_or_zero(position.get("market_value")),
+                "avg_cost": position.get("cost_price"),
+            }
+        )
+    rows.sort(key=lambda row: str(row.get("symbol") or ""))
+    values = [_float_or_none(item.get("current_portfolio_value")) for item in history]
+    valid_values = [value for value in values if value is not None and math.isfinite(value)]
+    current_value = _float_or_none(snapshot.get("current_portfolio_value"))
+    peak = max(valid_values + ([current_value] if current_value is not None else []), default=None)
+    drawdown = (current_value / peak - 1.0) if current_value is not None and peak and peak > 0 else None
+    return {
+        "status": str(snapshot.get("status") or "unknown"),
+        "requested_as_of_date": requested,
+        "as_of_date": str(snapshot.get("as_of_date") or ""),
+        "cash": snapshot.get("cash"),
+        "current_portfolio_value": snapshot.get("current_portfolio_value"),
+        "position_count": len(rows),
+        "rows": rows,
+        "history_count": len(history),
+        "history_start": str(history[0].get("as_of_date") or "") if history else "",
+        "history_end": str(history[-1].get("as_of_date") or "") if history else "",
+        "drawdown_from_recent_peak": drawdown,
+        "epoch_id": str(snapshot.get("epoch_id") or ""),
+        "source_path": snapshot_path.as_posix(),
+        "history_path": history_dir.as_posix(),
+    }
+
+
 def _as_dict_rows(value: object) -> JsonRows:
     return [_as_dict(item) for item in _as_list(value) if isinstance(item, dict)]
 
@@ -3180,6 +3286,7 @@ class TradingPlanPage(ZBasePage):
 
         self._render_current_holdings_vs_plan_section(full_plan)
         self._render_ai_trading_decision_comparison(full_plan)
+        self._render_ai_account_snapshot(full_plan)
         st.markdown("---")
         self._render_trader_top3_candidates_summary(as_of_date=candidate_snapshot_date)
         st.markdown("---")
@@ -3200,9 +3307,6 @@ class TradingPlanPage(ZBasePage):
         except TRADING_PLAN_UI_RECOVERABLE_EXCEPTIONS as exc:
             logger.warning("AI trading-decision research view unavailable: %s", exc)
             return
-        if research_view.get("enabled") is not True or research_view.get("status") != "ready":
-            return
-
         from zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels import (
             as_streamlit_like,
             render_ai_trading_decision_comparison_panel,
@@ -3213,6 +3317,22 @@ class TradingPlanPage(ZBasePage):
             formal_rows=_build_final_plan_summary_rows(full_plan),
             research_view=research_view,
             humanize_trader=_humanize_trader_label,
+        )
+
+    def _render_ai_account_snapshot(self, full_plan: JsonDict) -> None:
+        """在正式计划之后展示 A 轨隔离账户的只读连续状态。"""
+        from zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels import (
+            as_streamlit_like,
+            render_ai_account_snapshot_panel,
+        )
+
+        render_ai_account_snapshot_panel(
+            st=as_streamlit_like(st),
+            readout=_load_ai_account_readout(
+                requested_as_of_date=str(
+                    full_plan.get("source_as_of_date") or full_plan.get("date") or ""
+                )
+            ),
         )
 
     def _render_low_priority_plan_sections(self, full_plan: JsonDict) -> None:

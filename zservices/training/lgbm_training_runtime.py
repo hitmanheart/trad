@@ -1464,8 +1464,18 @@ def build_prequential_weekly_oos_evidence(
 
     runner: Callable[..., JsonDict] = train_runner or _train_lgbm_ranker_models_from_ssot_daily_snapshots
     evidence_root = Path(runtime_dir) / "stock_selector_prequential_oos" / str(evidence_id)
-    incumbent_encoding_kwargs: JsonDict = {"research_only_target_encoding_enabled": True} if str(incumbent.get("target_encoding") or LGBM_TARGET_ENCODING_DEFAULT) != LGBM_TARGET_ENCODING_DEFAULT else {}
-    candidate_encoding_kwargs: JsonDict = {"research_only_target_encoding_enabled": True} if str(candidate.get("target_encoding") or LGBM_TARGET_ENCODING_DEFAULT) != LGBM_TARGET_ENCODING_DEFAULT else {}
+    incumbent_encoding_kwargs: JsonDict = (
+        {"research_only_target_encoding_enabled": True}
+        if str(incumbent.get("target_encoding") or LGBM_TARGET_ENCODING_DEFAULT)
+        != LGBM_TARGET_ENCODING_DEFAULT
+        else {}
+    )
+    candidate_encoding_kwargs: JsonDict = (
+        {"research_only_target_encoding_enabled": True}
+        if str(candidate.get("target_encoding") or LGBM_TARGET_ENCODING_DEFAULT)
+        != LGBM_TARGET_ENCODING_DEFAULT
+        else {}
+    )
     fact_cache_seed_specs: list[tuple[str, JsonDict, JsonDict]] = [
         ("incumbent", incumbent, incumbent_encoding_kwargs),
     ]

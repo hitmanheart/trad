@@ -164,6 +164,42 @@ def test_shared_frozen_execution_identity_excludes_each_tracks_prior_account(
     assert ending_cash["F"] > ending_cash["R"] > ending_cash["A"]
 
 
+def test_fill_preserves_research_order_provenance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _forbid_default_market_reads(monkeypatch)
+    orders = _orders()
+    orders[0].update(
+        {
+            "source_scope": "research_track_plan",
+            "source_epoch_id": "research_A_20260105",
+            "source_plan_date": PLAN_DATE,
+            "source_execution_date": EXECUTION_DATE,
+            "source_plan_path": "ai_trading/runtime/plans/A/2026-01-05/trading_plan_stable.json",
+            "source_plan_sha256": "b" * 64,
+        }
+    )
+    result = execution.execute_named_seat_orders_at_open(
+        prior_snapshot={
+            "as_of_date": PLAN_DATE,
+            "seat_cash_by_id": {"stable": 50000.0},
+            "positions": {},
+        },
+        orders=orders,
+        plan_date=PLAN_DATE,
+        execution_date=EXECUTION_DATE,
+        commission=0.00012,
+        slippage=0.0002,
+        execution_market_snapshot=_snapshot(),
+    )
+    fills = result["fills"]
+    assert isinstance(fills, list) and len(fills) == 1
+    fill = _require_dict(fills[0])
+    for key, value in orders[0].items():
+        if key.startswith("source_"):
+            assert fill[key] == value
+
+
 def test_explicit_snapshot_requires_every_order_symbol(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -174,5 +210,34 @@ def test_explicit_snapshot_requires_every_order_symbol(
     with pytest.raises(
         ValueError,
         match=r"named_seat_execution_market_snapshot_symbol_coverage_missing:000001\.SZ",
+    ):
+        _execute(snapshot=frozen)
+
+
+def test_first_day_no_price_limit_sentinel_is_accepted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _forbid_default_market_reads(monkeypatch)
+    frozen = _snapshot()
+    _require_dict(_require_dict(frozen["limits"])[SYMBOL]).update(
+        {"up_limit": 99999.99, "down_limit": 0.0}
+    )
+
+    result = _execute(snapshot=frozen)
+    fills = result["fills"]
+    assert isinstance(fills, list)
+    assert len(fills) == 1
+
+
+def test_zero_down_limit_without_unlimited_upper_sentinel_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _forbid_default_market_reads(monkeypatch)
+    frozen = _snapshot()
+    _require_dict(_require_dict(frozen["limits"])[SYMBOL])["down_limit"] = 0.0
+
+    with pytest.raises(
+        ValueError,
+        match=r"named_seat_execution_market_snapshot_down_limit:000001\.SZ_invalid",
     ):
         _execute(snapshot=frozen)

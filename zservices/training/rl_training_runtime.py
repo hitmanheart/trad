@@ -1986,6 +1986,10 @@ def run_scheduled_trader_rl_training_job(
             observation_preflight = run_d1_observation_preflight(
                 symbols=obs_symbols,
                 as_of_date=str(as_of_date),
+                required_trade_dates=[
+                    pd.Timestamp(value).strftime("%Y%m%d")
+                    for value in training_market_calendar.index
+                ],
                 write_report=True,
             )
             meta["observation_preflight"] = dict(observation_preflight)

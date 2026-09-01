@@ -44,6 +44,30 @@ def _write_json_atomic(path: Path, payload: Mapping[str, object]) -> None:
     temp_path.replace(path)
 
 
+def _write_research_snapshot_once(
+    *,
+    path: Path,
+    payload: Mapping[str, object],
+    lane_id: str,
+) -> None:
+    """Write a completed research snapshot once and reject later rewrites."""
+    existing = _read_json_dict(path) if path.exists() else {}
+    existing_evidence = _dict_or_empty(existing.get("evidence"))
+    completed_existing = (
+        str(existing.get("status") or "").strip().lower() == "ok"
+        and bool(existing_evidence.get("research_only"))
+        and str(existing_evidence.get("lane_id") or "") == str(lane_id)
+        and bool(existing.get("seats"))
+    )
+    if completed_existing:
+        if json.dumps(existing, ensure_ascii=True, sort_keys=True, separators=(",", ":")) != json.dumps(
+            dict(payload), ensure_ascii=True, sort_keys=True, separators=(",", ":")
+        ):
+            raise ValueError("rolling_research_account_snapshot_content_conflict")
+        return
+    _write_json_atomic(path, payload)
+
+
 def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
@@ -169,6 +193,14 @@ def _event_prefix_sha256(events: Sequence[Mapping[str, object]]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def _validated_seed_event_prefix(
     *,
     seed_account_root: Path,
@@ -244,11 +276,13 @@ def _validated_seed_event_prefix(
 
 def _apply_research_snapshot_identity(
     *,
+    account_root: Path,
     snapshot: Mapping[str, object],
     research_identity: Mapping[str, object],
 ) -> JsonDict:
     enriched = dict(snapshot)
     evidence = _dict_or_empty(enriched.get("evidence"))
+    evidence["source"] = f"ssot({(account_root / 'account_events.jsonl').as_posix()})"
     evidence["research_only"] = True
     evidence["not_governed_safe"] = True
     evidence["lane_id"] = str(research_identity.get("lane_id") or "")
@@ -310,6 +344,90 @@ def validate_rolling_research_account_snapshot_provenance(
         research_identity.get("seed_state_digest") or ""
     ):
         return "account_snapshot_seed_mismatch"
+    source_value = str(evidence.get("source") or "").strip()
+    expected_ledger = (account_root / "account_events.jsonl").resolve()
+    source_prefix = "ssot("
+    if not source_value.startswith(source_prefix) or not source_value.endswith(")"):
+        return "account_snapshot_source_mismatch"
+    source_path_text = source_value[len(source_prefix) : -1].strip().replace("\\", "/")
+    source_path = Path(source_path_text)
+    if not source_path.is_absolute():
+        # Snapshots may be produced on the host and validated in Docker.  A
+        # project-relative path is equivalent only when it resolves to this
+        # lane's own ledger; no suffix or basename matching is accepted.
+        project_root = next(
+            (
+                parent.parent
+                for parent in (account_root, *account_root.parents)
+                if parent.name == "ai_trading"
+            ),
+            account_root.parent.parent,
+        )
+        source_path = project_root / source_path
+    try:
+        source_path = source_path.resolve()
+    except OSError:
+        return "account_snapshot_source_mismatch"
+    if source_path != expected_ledger:
+        return "account_snapshot_source_mismatch"
+    epoch = _read_json_dict(account_root / "account_epoch.json")
+    reset_at = str(epoch.get("reset_at") or "")
+    try:
+        reset_day = date.fromisoformat(reset_at[:10])
+    except ValueError:
+        return "account_epoch_reset_at_invalid"
+    try:
+        snapshot_day = date.fromisoformat(str(as_of_date))
+    except ValueError:
+        return "account_snapshot_as_of_date_invalid"
+    ledger_events = AccountLedger(
+        paths=AccountLedgerPaths(base_dir=account_root)
+    ).load_events()
+    for event in ledger_events:
+        if str(event.get("type") or "") != "fill":
+            continue
+        payload = _dict_or_empty(event.get("payload"))
+        try:
+            event_day = date.fromisoformat(str(event.get("event_time") or "")[:10])
+        except ValueError:
+            return "account_fill_event_time_invalid"
+        if event_day > snapshot_day:
+            # The ledger is append-only and may already contain later events;
+            # a PIT snapshot must validate only its own event prefix.
+            continue
+        event_id = str(event.get("event_id") or "")
+        source_scope = str(payload.get("source_scope") or "")
+        if event_day <= reset_day or (
+            source_scope == "official_team_plan" and event_id.startswith("formal_daily_")
+        ):
+            # Seed events may retain their original official source identity;
+            # the cloned epoch is the research boundary, not a new trade.  A
+            # formal_daily event id is the durable marker for copied seed
+            # history when the source account already spans multiple dates.
+            continue
+        required = (
+            "source_scope",
+            "source_epoch_id",
+            "source_plan_date",
+            "source_execution_date",
+            "source_plan_path",
+            "source_plan_sha256",
+        )
+        if any(not str(payload.get(field) or "").strip() for field in required):
+            return "account_fill_research_provenance_missing"
+        if str(payload.get("source_scope")) != "research_track_plan":
+            return "account_fill_research_scope_invalid"
+        if str(payload.get("source_epoch_id")) != str(
+            research_identity.get("epoch_id") or ""
+        ):
+            return "account_fill_research_epoch_mismatch"
+        if str(payload.get("source_execution_date")) != event_day.isoformat():
+            return "account_fill_research_execution_date_mismatch"
+        if len(str(payload.get("source_plan_sha256") or "")) != 64 or any(
+            character not in "0123456789abcdef"
+            for character in str(payload.get("source_plan_sha256") or "")
+        ):
+            return "account_fill_research_plan_hash_invalid"
     snapshot_service = AccountSnapshotService(
         ledger=AccountLedger(paths=AccountLedgerPaths(base_dir=account_root)),
         snapshot_paths=AccountSnapshotPaths(base_dir=account_root),
@@ -367,6 +485,36 @@ def _resolve_plan_cost_model(plan_payloads: Sequence[Mapping[str, object]]) -> t
 
     config = get_backtest_config()
     return float(config.commission), float(config.slippage)
+
+
+def _validate_research_fill_provenance(
+    *,
+    fill: Mapping[str, object],
+    research_identity: Mapping[str, object],
+    prior_snapshot_date: str,
+    execution_date: str,
+) -> None:
+    """Reject a research fill before it can become an untraceable ledger fact."""
+    required = (
+        "source_scope",
+        "source_epoch_id",
+        "source_plan_date",
+        "source_execution_date",
+        "source_plan_path",
+        "source_plan_sha256",
+    )
+    if any(not str(fill.get(field) or "").strip() for field in required):
+        raise ValueError("rolling_research_account_fill_provenance_missing")
+    if str(fill.get("source_scope")) != "research_track_plan":
+        raise ValueError("rolling_research_account_fill_scope_invalid")
+    if str(fill.get("source_epoch_id")) != str(research_identity.get("epoch_id") or ""):
+        raise ValueError("rolling_research_account_fill_epoch_mismatch")
+    if str(fill.get("source_plan_date")) != str(prior_snapshot_date):
+        raise ValueError("rolling_research_account_fill_plan_date_mismatch")
+    if str(fill.get("source_execution_date")) != str(execution_date):
+        raise ValueError("rolling_research_account_fill_execution_date_mismatch")
+    if len(str(fill.get("source_plan_sha256") or "")) != 64:
+        raise ValueError("rolling_research_account_fill_plan_hash_invalid")
 
 
 def _snapshot_history_dir(account_root: Path) -> Path:
@@ -460,7 +608,7 @@ def prepare_rolling_research_account(
         is_matching_seed = (
             str(existing_snapshot.get("status") or "").strip().lower() == "ok"
             and str(existing_evidence.get("source") or "")
-            == ROLLING_RESEARCH_SEED_SOURCE
+            == f"ssot({(output_root / 'account_events.jsonl').as_posix()})"
             and bool(existing_evidence.get("research_only"))
             and str(existing_evidence.get("lane_id") or "") == normalized_lane
             and str(existing_evidence.get("seed_state_digest") or "")
@@ -556,11 +704,15 @@ def prepare_rolling_research_account(
     if not seed_snapshot.get("seats"):
         raise ValueError("account_snapshot_seats_missing")
     seed_snapshot = _apply_research_snapshot_identity(
+        account_root=output_root,
         snapshot=seed_snapshot,
         research_identity=research_identity,
     )
     evidence = _dict_or_empty(seed_snapshot.get("evidence"))
-    evidence["source"] = ROLLING_RESEARCH_SEED_SOURCE
+    # ``source`` identifies the ledger that owns the persisted snapshot facts.
+    # Keep seed provenance in its dedicated fields below; overloading source
+    # with the seed label makes a research snapshot look like it came from the
+    # formal account or from a non-existent ledger.
     evidence["seed_account_snapshot_path"] = str(source_path).replace("\\", "/")
     evidence["seed_account_snapshot_source"] = str(
         _dict_or_empty(source_snapshot.get("evidence")).get("source") or ""
@@ -629,6 +781,10 @@ def build_account_config_from_rolling_snapshot(
         "as_of_date": str(as_of_date),
         "timezone": str(snapshot.get("timezone") or "Asia/Shanghai"),
         "source": f"ssot({account_root.as_posix()})",
+        "research_only": True,
+        # Team facts are lane-owned; keep ``last`` and history files under the
+        # concrete account root so sibling A/R lanes cannot overwrite them.
+        "research_root": str(account_root).replace("\\", "/"),
         "account_recovery_evidence_history_dir": str(_snapshot_history_dir(account_root)).replace("\\", "/"),
         "positions_schema_version": "account_positions_v1",
         "total_value": float(total_value),
@@ -678,6 +834,8 @@ def append_prior_plan_fills_and_build_next_account_config(
         plan_payload = _read_json_dict(prior_plan_day_root / f"trading_plan_{trader_type}.json")
         if not plan_payload:
             continue
+        plan_path = prior_plan_day_root / f"trading_plan_{trader_type}.json"
+        plan_sha256 = _file_sha256(plan_path)
         plan_payloads.append(plan_payload)
         trading_plan = _dict_or_empty(plan_payload.get("trading_plan"))
         orders = trading_plan.get("orders")
@@ -691,6 +849,12 @@ def append_prior_plan_fills_and_build_next_account_config(
                     **dict(row),
                     "owner_trader": str(row.get("owner_trader") or trader_type),
                     "seat_id": str(row.get("seat_id") or row.get("owner_trader") or trader_type),
+                    "source_scope": "research_track_plan",
+                    "source_epoch_id": str(research_identity.get("epoch_id") or ""),
+                    "source_plan_date": str(prior_snapshot_date),
+                    "source_execution_date": str(execution_date),
+                    "source_plan_path": str(plan_path).replace("\\", "/"),
+                    "source_plan_sha256": plan_sha256,
                 }
             )
 
@@ -714,6 +878,12 @@ def append_prior_plan_fills_and_build_next_account_config(
         else []
     )
     for fill in fills:
+        _validate_research_fill_provenance(
+            fill=fill,
+            research_identity=research_identity,
+            prior_snapshot_date=str(prior_snapshot_date),
+            execution_date=str(execution_date),
+        )
         ledger.append_event(
             {
                 "event_id": str(fill.get("event_id") or ""),
@@ -729,6 +899,12 @@ def append_prior_plan_fills_and_build_next_account_config(
                     "seat_id": str(fill.get("seat_id") or ""),
                     "policy_scope": "seat",
                     "execution_semantics": str(execution.get("execution_semantics") or ""),
+                    "source_scope": "research_track_plan",
+                    "source_epoch_id": str(research_identity.get("epoch_id") or ""),
+                    "source_plan_date": str(fill.get("source_plan_date") or prior_snapshot_date),
+                    "source_execution_date": str(execution_date),
+                    "source_plan_path": str(fill.get("source_plan_path") or ""),
+                    "source_plan_sha256": str(fill.get("source_plan_sha256") or ""),
                     "execution_input_digest": str(
                         _dict_or_empty(execution.get("execution_input_identity")).get(
                             "digest"
@@ -748,6 +924,7 @@ def append_prior_plan_fills_and_build_next_account_config(
     if not isinstance(account_config, dict):
         raise ValueError("rolling_research_account_next_snapshot_not_ready")
     next_account_config = dict(account_config)
+    next_account_config["research_root"] = str(account_root).replace("\\", "/")
     next_account_config["seats"] = build_replay_account_seats(account_config)
     if not next_account_config["seats"]:
         raise ValueError("rolling_research_account_next_snapshot_seats_missing")
@@ -768,11 +945,17 @@ def append_prior_plan_fills_and_build_next_account_config(
         raise ValueError("rolling_research_account_next_snapshot_not_persisted")
     persisted_snapshot["seats"] = build_replay_account_seats(account_config)
     persisted_snapshot = _apply_research_snapshot_identity(
+        account_root=account_root,
         snapshot=persisted_snapshot,
         research_identity=research_identity,
     )
-    _write_json_atomic(persisted_snapshot_path, persisted_snapshot)
+    _write_research_snapshot_once(
+        path=persisted_snapshot_path,
+        payload=persisted_snapshot,
+        lane_id=lane_id,
+    )
     account_snapshot = _apply_research_snapshot_identity(
+        account_root=account_root,
         snapshot=account_snapshot,
         research_identity=research_identity,
     )

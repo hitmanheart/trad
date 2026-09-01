@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from zservices.preflight import ai_trading_decision_forward_evaluation_service as svc
 from zservices.preflight.ai_trading_decision_forward_evaluation_service import (
     build_ai_trading_decision_forward_evaluation,
 )
@@ -273,6 +274,55 @@ def test_one_validated_outcome_compares_execution_orders_not_file_metadata(
     assert attribution["trend"]["modified_day_count"] == 0
 
 
+def test_forward_evaluation_attributes_only_executed_discovery_orders(
+    tmp_path: Path,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(1) for lane in ("F", "R", "A")}
+    days = _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=1,
+        lane_values=values,
+        modified_traders={"stable"},
+    )
+    selection_path = research / "execution_selections" / "A" / f"{days[1]}.json"
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    request_id = str(selection["request_id"])
+    outbox_path = research / "outbox" / f"{request_id}.json"
+    outbox = json.loads(outbox_path.read_text(encoding="utf-8"))
+    outbox["compact_request"]["model_input"]["traders"] = {
+        trader: {
+            "discovery_candidates": (
+                [{"symbol": "300001.SZ"}]
+                if trader == "stable"
+                else [{"symbol": "300999.SZ"}]
+            )
+        }
+        for trader in TRADERS
+    }
+    _write_json(outbox_path, outbox)
+    selected_root = research / str(selection["selected_plan_path"])
+    stable_path = selected_root / "trading_plan_stable.json"
+    stable = json.loads(stable_path.read_text(encoding="utf-8"))
+    stable["trading_plan"]["orders"][0]["symbol"] = "300001.SZ"
+    _write_json(stable_path, stable)
+    selection["selected_plan_content_digest"] = _plan_root_digest(selected_root)
+    _write_json(selection_path, selection)
+
+    result = _resolve(project, research, formal)
+
+    evidence = result["selection_evidence"][0]
+    assert evidence["executed_ai_discovery_symbols_by_trader"]["stable"] == [
+        "300001.SZ"
+    ]
+    assert evidence["executed_ai_discovery_symbols_by_trader"]["trend"] == []
+    attribution = result["modification_attribution_by_trader"]
+    assert attribution["stable"]["ai_discovery_executed_day_count"] == 1
+    assert attribution["stable"]["ai_discovery_executed_symbol_count"] == 1
+    assert attribution["trend"]["ai_discovery_executed_symbol_count"] == 0
+
+
 def test_fallback_day_remains_outcome_but_is_not_valid_ai_call(tmp_path: Path) -> None:
     project, research, formal = _fixture_roots(tmp_path)
     values = {lane: _flat_values(1) for lane in ("F", "R", "A")}
@@ -289,6 +339,82 @@ def test_fallback_day_remains_outcome_but_is_not_valid_ai_call(tmp_path: Path) -
     assert result["outcome_valid_day_count"] == 1
     assert result["ai_call_valid_day_count"] == 0
     assert result["fallback_day_count"] == 1
+    assert result["selection_evidence"][0]["fallback_used"] is True
+
+
+def test_fallback_without_same_day_outbox_returns_structured_unavailable(
+    tmp_path: Path,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(1) for lane in ("F", "R", "A")}
+    _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=1,
+        lane_values=values,
+        ai_valid=[False],
+    )
+    for path in (research / "outbox").glob("*.json"):
+        path.unlink()
+
+    result = _resolve(project, research, formal)
+
+    assert result["status"] == "unavailable"
+    assert result["research_only"] is True
+    assert result["write_performed"] is False
+    assert result["outcome_day_count"] == 1
+    assert result["reasons"] == [
+        "ai_forward_evaluation_fallback_outbox_missing:2026-01-05:count=0"
+    ]
+
+
+def test_fallback_with_multiple_same_day_outboxes_remains_visible_ambiguity(
+    tmp_path: Path,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(1) for lane in ("F", "R", "A")}
+    _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=1,
+        lane_values=values,
+        ai_valid=[False],
+    )
+    original_path = next((research / "outbox").glob("*.json"))
+    duplicate_request_id = "atd_ffffffffffffffffffffffffffffffff"
+    duplicate = json.loads(original_path.read_text(encoding="utf-8"))
+    duplicate["request_id"] = duplicate_request_id
+    _write_json(research / "outbox" / f"{duplicate_request_id}.json", duplicate)
+
+    with pytest.raises(
+        ValueError,
+        match="ai_forward_evaluation_fallback_outbox_ambiguous:2026-01-05:count=2",
+    ):
+        _resolve(project, research, formal)
+
+
+def test_fallback_receipt_request_id_is_accepted_when_same_day_outbox_matches(
+    tmp_path: Path,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(1) for lane in ("F", "R", "A")}
+    _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=1,
+        lane_values=values,
+        ai_valid=[False],
+    )
+    selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    request_id = next((research / "outbox").glob("*.json")).stem
+    selection["request_id"] = request_id
+    _write_json(selection_path, selection)
+
+    result = _resolve(project, research, formal)
+
+    assert result["outcome_valid_day_count"] == 1
+    assert result["ai_call_valid_day_count"] == 0
     assert result["selection_evidence"][0]["fallback_used"] is True
 
 
@@ -554,6 +680,19 @@ def test_research_root_outside_project_contract_is_rejected(tmp_path: Path) -> N
         )
 
 
+def test_replay_run_research_root_is_allowed(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    replay_root = project / "ai_trading" / "runtime" / "replay" / "runs" / "demo_001"
+    replay_root.mkdir(parents=True)
+    research, formal = svc._resolve_roots(
+        project_root=project,
+        research_root=replay_root,
+        formal_account_root=project / "runtime_data" / "accounting",
+    )
+    assert research == replay_root
+    assert formal == project / "runtime_data" / "accounting"
+
+
 def test_legacy_runtime_test_root_is_rejected(tmp_path: Path) -> None:
     project = tmp_path / "project"
     with pytest.raises(ValueError, match="ai_forward_evaluation_research_root_invalid"):
@@ -561,4 +700,36 @@ def test_legacy_runtime_test_root_is_rejected(tmp_path: Path) -> None:
             project_root=project,
             research_root=project / "runtime_data" / "test" / "legacy-ai",
             formal_account_root=project / "ai_trading" / "test" / "formal",
+        )
+
+
+def test_outcome_end_date_freezes_evaluation_at_requested_day(tmp_path: Path) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(5) for lane in ("F", "R", "A")}
+    days = _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=5,
+        lane_values=values,
+    )
+
+    result = build_ai_trading_decision_forward_evaluation(
+        project_root=project,
+        research_root=research,
+        formal_account_root=formal,
+        outcome_end_date=days[3],
+    )
+
+    assert result["outcome_dates"] == days[1:4]
+    assert result["outcome_day_count"] == 3
+
+
+def test_outcome_end_date_rejects_invalid_date(tmp_path: Path) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    with pytest.raises(ValueError, match="outcome_end_date_invalid"):
+        build_ai_trading_decision_forward_evaluation(
+            project_root=project,
+            research_root=research,
+            formal_account_root=formal,
+            outcome_end_date="not-a-date",
         )

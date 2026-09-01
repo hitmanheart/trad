@@ -316,14 +316,17 @@
     - 推荐容器：`scheduler_iofast`
     - 当前边界：
       - 只清理一级白名单目录下的二级子目录
+      - 对 `run_receipts` 这类一级目录下直接堆放的回执，必须显式传 `--allow-direct-files`；按文件修改时间和 `--file-retention-days` 保留近期回执，不使用“每目录保留两项”的目录规则；文件名含 `__exception__`、`__rl_training_batch__` 或 `__rl_reward_regression__` 的回执始终保留
       - 不碰未知目录
       - 不碰正式 `last/history/batch/manifest` 证据
     - 推荐命令：
       - 先预演：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/cleanup_tmp_storage.py --tmp-root /tmp"`
       - 再执行：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/cleanup_tmp_storage.py --tmp-root /tmp --apply"`
+      - 回执专项预演：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/cleanup_tmp_storage.py --tmp-root /tmp --allowed-dir run_receipts --allow-direct-files --file-retention-days 90"`
     - 使用纪律：
       - 先看 dry-run 回执，再决定是否 `--apply`
       - 这条工具只管"可重建临时缓存"，不是正式结果清理器
+    - 退役记录：2026-08-31 已物理移除一批无消费者的空旧日志/失败尝试目录，以及超过 90 天的普通回执；受保护回执、正式结构特征和活动运行入口未纳入。旧路径不再是兼容入口，不应手工恢复。
   - `tools/create_backup_v2.py`
   - `tools/backfill_trader_plans.py`
     - 用途：用正式计划主链补齐缺失 trader plan 历史工件

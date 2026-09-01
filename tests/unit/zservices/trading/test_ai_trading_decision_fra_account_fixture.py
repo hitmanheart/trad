@@ -24,6 +24,7 @@ from zservices.preflight.ai_trading_decision_request_service import (
     build_ai_trading_decision_account_input,
 )
 from zservices.trading.production_aligned_replay_account_timeline import (
+    _validate_research_fill_provenance,
     append_prior_plan_fills_and_build_next_account_config,
     build_account_config_from_rolling_snapshot,
     prepare_rolling_research_account,
@@ -39,6 +40,170 @@ TRACK_SYMBOLS = {
     "A": "000003.SZ",
 }
 TRACK_QUANTITIES = {"F": 100, "R": 200, "A": 300}
+
+
+def test_research_fill_provenance_is_required_before_ledger_write() -> None:
+    valid = {
+        "source_scope": "research_track_plan",
+        "source_epoch_id": "research_A_epoch",
+        "source_plan_date": "2026-01-05",
+        "source_execution_date": "2026-01-06",
+        "source_plan_path": "ai_trading/runtime/plans/A/validated/2026-01-05/trading_plan_stable.json",
+        "source_plan_sha256": "a" * 64,
+    }
+    _validate_research_fill_provenance(
+        fill=valid,
+        research_identity={"epoch_id": "research_A_epoch"},
+        prior_snapshot_date="2026-01-05",
+        execution_date="2026-01-06",
+    )
+    missing = dict(valid)
+    missing["source_plan_path"] = ""
+    with pytest.raises(ValueError, match="provenance_missing"):
+        _validate_research_fill_provenance(
+            fill=missing,
+            research_identity={"epoch_id": "research_A_epoch"},
+            prior_snapshot_date="2026-01-05",
+            execution_date="2026-01-06",
+        )
+
+
+@pytest.mark.parametrize(
+    ("source_scope", "expected_reason"),
+    [
+        ("", "account_fill_research_provenance_missing"),
+        ("official_team_plan", "account_fill_research_scope_invalid"),
+    ],
+)
+def test_research_snapshot_provenance_rejects_direct_ledger_fill(
+    tmp_path: Path,
+    source_scope: str,
+    expected_reason: str,
+) -> None:
+    """Direct ledger writes cannot bypass the research provenance boundary."""
+    seed_root = tmp_path / "seed"
+    _write_seed(seed_root)
+    account_root = tmp_path / "accounts" / "R"
+    prepare_rolling_research_account(
+        seed_account_root=seed_root,
+        output_root=account_root,
+        first_day="2026-01-05",
+        lane_id="R",
+    )
+    seed_snapshot_path = (
+        account_root
+        / "account_snapshot_history"
+        / "2026-01-05_account_snapshot.json"
+    )
+    snapshot = json.loads(seed_snapshot_path.read_text(encoding="utf-8"))
+    assert snapshot["evidence"]["source"] == (
+        f"ssot({(account_root / 'account_events.jsonl').as_posix()})"
+    )
+    assert snapshot["evidence"]["research_only"] is True
+    assert snapshot["evidence"]["lane_id"] == "R"
+    epoch_id = str(snapshot["epoch_id"])
+    payload: dict[str, object] = {
+        "symbol": "000001.SZ",
+        "side": "buy",
+        "quantity": 100.0,
+        "price": 10.0,
+        "owner_trader": "stable",
+        "seat_id": "stable",
+        "policy_scope": "seat",
+        "source_scope": source_scope,
+        "source_epoch_id": epoch_id,
+        "source_plan_date": "2026-01-05",
+        "source_execution_date": "2026-01-06",
+        "source_plan_path": "plans/R/2026-01-05/trading_plan_stable.json",
+        "source_plan_sha256": "a" * 64,
+    }
+    if not source_scope:
+        for key in (
+            "source_epoch_id",
+            "source_plan_date",
+            "source_execution_date",
+            "source_plan_path",
+            "source_plan_sha256",
+        ):
+            payload.pop(key)
+    AccountLedger(paths=AccountLedgerPaths(base_dir=account_root)).append_event(
+        {
+            "event_id": "direct-ledger-fill",
+            "event_time": "2026-01-06T09:30:00+08:00",
+            "type": "fill",
+            "payload": payload,
+        }
+    )
+    snapshot["as_of_date"] = "2026-01-06"
+    assert account_timeline.validate_rolling_research_account_snapshot_provenance(
+        account_root=account_root,
+        snapshot=snapshot,
+        as_of_date="2026-01-06",
+        lane_id="R",
+    ) == expected_reason
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "ssot(runtime_data/accounting/account_events.jsonl)",
+        "max_position_size_offline_compare.research_initial_cash",
+        "",
+    ],
+)
+def test_research_snapshot_provenance_requires_own_account_ledger_source(
+    tmp_path: Path,
+    source: str,
+) -> None:
+    """A research snapshot cannot claim the formal ledger as its owner."""
+    seed_root = tmp_path / "seed"
+    _write_seed(seed_root)
+    account_root = tmp_path / "accounts" / "A"
+    prepare_rolling_research_account(
+        seed_account_root=seed_root,
+        output_root=account_root,
+        first_day="2026-01-05",
+        lane_id="A",
+    )
+    snapshot_path = (
+        account_root / "account_snapshot_history" / "2026-01-05_account_snapshot.json"
+    )
+    snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    snapshot["evidence"]["source"] = source
+    assert account_timeline.validate_rolling_research_account_snapshot_provenance(
+        account_root=account_root,
+        snapshot=snapshot,
+        as_of_date="2026-01-05",
+        lane_id="A",
+    ) == "account_snapshot_source_mismatch"
+
+
+def test_research_snapshot_provenance_accepts_project_relative_ledger_source(
+    tmp_path: Path,
+) -> None:
+    """Host-relative and Docker-absolute forms identify the same lane ledger."""
+    seed_root = tmp_path / "seed"
+    _write_seed(seed_root)
+    account_root = tmp_path / "ai_trading" / "runtime" / "accounts" / "A"
+    prepare_rolling_research_account(
+        seed_account_root=seed_root,
+        output_root=account_root,
+        first_day="2026-01-05",
+        lane_id="A",
+    )
+    snapshot_path = (
+        account_root / "account_snapshot_history" / "2026-01-05_account_snapshot.json"
+    )
+    snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    snapshot["evidence"]["source"] = (
+        "ssot(ai_trading/runtime/accounts/A/account_events.jsonl)"
+    )
+    assert account_timeline.validate_rolling_research_account_snapshot_provenance(
+        account_root=account_root,
+        snapshot=snapshot,
+        as_of_date="2026-01-05",
+        lane_id="A",
+    ) is None
 
 
 def _dict(value: object) -> dict[str, object]:
@@ -195,6 +360,21 @@ def test_two_day_fra_fixture_reads_each_tracks_own_account_for_second_day_raw(
         execution_summaries[track] = summary
 
     assert all(summary["appended_fill_count"] == 1 for summary in execution_summaries.values())
+    for track in TRACKS:
+        events = AccountLedger(
+            paths=AccountLedgerPaths(base_dir=tmp_path / "accounts" / track)
+        ).load_events()
+        fills = [event for event in events if event.get("type") == "fill"]
+        assert len(fills) == 1
+        payload = _dict(fills[0]["payload"])
+        assert payload["source_scope"] == "research_track_plan"
+        assert payload["source_epoch_id"]
+        assert payload["source_plan_date"] == "2026-01-05"
+        assert payload["source_execution_date"] == "2026-01-06"
+        assert payload["source_plan_path"].endswith(
+            f"plans/{track}/2026-01-05/trading_plan_stable.json"
+        )
+        assert len(str(payload["source_plan_sha256"])) == 64
     observed_positions: dict[str, set[str]] = {}
     for track, account_config in account_configs.items():
         seats = _dict(account_config["seats"])
@@ -202,6 +382,9 @@ def test_two_day_fra_fixture_reads_each_tracks_own_account_for_second_day_raw(
         positions = _dict(stable["positions"])
         observed_positions[track] = set(positions)
         assert account_config["source"] == f"ssot({(tmp_path / 'accounts' / track).as_posix()})"
+        assert str(account_config["research_root"]).replace("\\", "/") == (
+            tmp_path / "accounts" / track
+        ).as_posix()
     assert observed_positions == {
         "F": {TRACK_SYMBOLS["F"]},
         "R": {TRACK_SYMBOLS["R"]},
@@ -429,6 +612,7 @@ def test_nonempty_formal_seed_keeps_holdings_and_uses_research_provenance(
         lane_id="A",
     )
     assert execution["appended_fill_count"] == 0
+    assert str(next_config["research_root"]).replace("\\", "/") == account_root.as_posix()
     next_positions = _dict(_dict(_dict(next_config["seats"])["stable"])["positions"])
     assert set(next_positions) == {"000001.SZ"}
     next_snapshot_path = (

@@ -591,7 +591,9 @@ def _generate_plans_for_days(
             as_of_date=str(d),
             trader_types=None,
             account_config=try_build_compare_account_config(
-                day=str(d), account_snapshot_root=account_snapshot_root
+                day=str(d),
+                account_snapshot_root=account_snapshot_root,
+                research_root=out_dir.parent,
             ),
             output_dir=str(out_dir).replace("\\", "/"),
             plan_inputs=plan_inputs,

@@ -74,7 +74,12 @@ def main() -> int:
     sector_global = _as_dict(payload.get("sector_global_snapshots"))
     print(f"sector_global_snapshots: status={sector_global.get('status')} missing={sector_global.get('missing')}")
     readiness = _as_dict(payload.get("rl_raw_env_facts_readiness"))
-    print(f"rl_raw_env_facts_readiness: status={readiness.get('status')} blockers={readiness.get('blockers')}")
+    print(
+        "rl_raw_env_facts_readiness: "
+        f"status={readiness.get('status')} scope={readiness.get('assessment_scope')} "
+        f"window_days={readiness.get('research_window_calendar_days')} "
+        f"blockers={readiness.get('blockers')} historical_limitations={readiness.get('historical_limitations')}"
+    )
 
     if args.write:
         print(f"wrote: {RAW_SNAPSHOT_OUT_LAST_DEFAULT.as_posix()}")

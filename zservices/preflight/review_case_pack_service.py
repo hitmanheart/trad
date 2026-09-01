@@ -24,6 +24,7 @@ from zservices.preflight.distribution_t_track_formal_pre_review_service import (
 from zservices.preflight.formal_evidence_summary_service import (
     build_team_gate_context_summary,
 )
+from zservices.preflight.formal_team_snapshot_guard import filter_formal_team_snapshot_payload
 from zservices.preflight.held_action_score_report_service import (
     OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
 )
@@ -727,6 +728,12 @@ def generate_review_case_pack_report(
         relative_path=Path("team_seat_budget_last.json"),
         preferred_root=out_root,
     )
+    team_seat_budget = filter_formal_team_snapshot_payload(
+        key="team_seat_budget",
+        payload=team_seat_budget,
+        loaded_path=(_RUNTIME_ROOT / Path("team_seat_budget_last.json")),
+    )
+    team_seat_budget = dict(team_seat_budget) if isinstance(team_seat_budget, dict) else None
 
     brief_payload = _as_dict(brief)
     promotion_evidence_payload = _as_dict(promotion_evidence)

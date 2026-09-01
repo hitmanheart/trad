@@ -104,10 +104,17 @@ def _norm_path(value: object) -> str | None:
 
 
 def load_market_env_plan_metadata(*, market_env_evidence: Mapping[str, object] | None) -> JsonDict:
-    pointer_path = Path("runtime_data") / "market_env_daily_facts_last.json"
-    pointer = _try_read_json_dict(pointer_path) or {}
     evidence = _dict_or_empty(market_env_evidence)
     cache_diag = _dict_or_empty(evidence.get("cache_diag"))
+    override_bound = evidence.get("replay_bound") is True
+    pointer_path = Path(
+        str(
+            evidence.get("pointer_path")
+            or cache_diag.get("pointer_path")
+            or "runtime_data/market_env_daily_facts_last.json"
+        )
+    )
+    pointer = {} if override_bound else (_try_read_json_dict(pointer_path) or {})
     feature_profile = (
         str(pointer.get("model_feature_profile") or "").strip()
         or str(cache_diag.get("feature_profile") or "").strip()
@@ -119,15 +126,20 @@ def load_market_env_plan_metadata(*, market_env_evidence: Mapping[str, object] |
         or str(evidence.get("model_version") or "").strip()
         or "unknown"
     )
-    status = "ready" if pointer else ("partial" if evidence else "missing")
+    status = "ready" if (pointer or str(evidence.get("status") or "").lower() in {"success", "ready"}) else ("partial" if evidence else "missing")
     return {
         "status": status,
-        "source": "runtime_data/market_env_daily_facts_last.json",
-        "binding_scope": "plan_generation_current_pointer_diagnostic",
+        "source": str(evidence.get("source") or "runtime_data/market_env_daily_facts_last.json"),
+        "binding_scope": "replay_bound_evidence" if override_bound else "plan_generation_current_pointer_diagnostic",
         "binding_semantics": "not_rl_or_selector_observation_binding",
         "feature_profile": feature_profile,
         "model_version": model_version,
-        "pointer_generated_at": str(pointer.get("generated_at_utc") or "").strip() or None,
+        "pointer_generated_at": str(
+            pointer.get("generated_at_utc")
+            or evidence.get("pointer_generated_at")
+            or cache_diag.get("pointer_generated_at")
+            or ""
+        ).strip() or None,
         "pointer_path": _norm_path(pointer_path),
         "pointer_status": str(pointer.get("status") or "").strip() or None,
         "as_of_date": str(evidence.get("as_of_date") or "").strip() or None,

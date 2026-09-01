@@ -1,7 +1,7 @@
 {
   "schema_version": "ai_trading_decision_policy_v3",
   "enabled": true,
-  "policy_version": "ai_trading_decision_p1_20260828_v8",
+  "policy_version": "ai_trading_decision_p1_20260828_v9",
   "transport": "codex_cli",
   "provider": "tokenbook",
   "provider_base_url": "https://www.tokenbook.cc/v1",
@@ -10,13 +10,14 @@
   "provider_requires_openai_auth": false,
   "model": "gpt-5.6-sol",
   "reasoning_effort": "high",
-  "expected_cli_version": "codex-cli 0.150.0-alpha.8",
+  "expected_cli_version": "codex-cli 0.151.0-alpha.7.2",
   "timeout_seconds": 600,
   "max_attempts": 2,
   "premarket_timezone": "Asia/Shanghai",
   "premarket_window_start": "08:15",
   "premarket_deadline": "09:10",
   "skill_paths": [
+    "ai_trading/skills/stock-discovery/SKILL.md",
     "ai_trading/skills/market-research/SKILL.md",
     "ai_trading/skills/trading-decision/SKILL.md"
   ],

@@ -188,6 +188,7 @@ def _parse_raw_inputs(
     dict[str, float],
     dict[str, set[str]],
     dict[str, set[str]],
+    dict[str, set[str]],
     list[str],
 ]:
     blockers: list[str] = []
@@ -198,6 +199,7 @@ def _parse_raw_inputs(
     scales: dict[str, float] = {}
     held_symbols: dict[str, set[str]] = {trader: set() for trader in _TRADERS}
     eligible_symbols: dict[str, set[str]] = {trader: set() for trader in _TRADERS}
+    discovery_symbols: dict[str, set[str]] = {trader: set() for trader in _TRADERS}
     model_input = _dict_or_empty(compact_request.get("model_input"))
     traders = _dict_or_empty(model_input.get("traders"))
     if set(traders) != set(_TRADERS):
@@ -207,6 +209,7 @@ def _parse_raw_inputs(
             scales,
             held_symbols,
             eligible_symbols,
+            discovery_symbols,
             ["raw_trader_coverage_invalid"],
         )
 
@@ -264,12 +267,20 @@ def _parse_raw_inputs(
             blockers.append(f"eligible_symbols_invalid:{trader}")
         else:
             eligible_symbols[trader] = {str(item).strip() for item in eligible_value}
+        discovery_rows = _mapping_rows(trader_input.get("discovery_candidates"))
+        if discovery_rows is not None:
+            discovery_symbols[trader] = {
+                str(row.get("symbol") or "").strip()
+                for row in discovery_rows
+                if str(row.get("symbol") or "").strip()
+            }
     return (
         raw_targets,
         raw_current_positions,
         scales,
         held_symbols,
         eligible_symbols,
+        discovery_symbols,
         blockers,
     )
 
@@ -391,6 +402,7 @@ def build_ai_trading_decision_technical_difference_view_model(
         scales,
         held,
         eligible,
+        discovery,
         raw_errors,
     ) = _parse_raw_inputs(compact_request)
     ai_targets, ai_statuses, ai_errors = _parse_ai_targets(validated_ai_response)
@@ -482,6 +494,11 @@ def build_ai_trading_decision_technical_difference_view_model(
                 {
                     "trader": trader,
                     "symbol": symbol,
+                    "candidate_source": (
+                        "ai_discovery"
+                        if symbol in discovery[trader]
+                        else "selector_or_holding"
+                    ),
                     "seat_to_account_position_scale": scale,
                     "formal_target_position_account": formal_account,
                     "formal_target_position_seat_local": formal_seat_local,
