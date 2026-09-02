@@ -15,12 +15,23 @@ import pytest
 from config.path_manager import get_path_manager, reset_path_manager
 import zservices.data.stock_behavior_runtime as stock_behavior_runtime
 from zservices.data.stock_behavior_runtime import (
+    _stock_behavior_daily_dir,
+    _stock_behavior_last_path,
+    _stock_behavior_manifest_dir,
     _list_snapshot_days_in_range,
     backfill_stock_behavior_range,
     ensure_stock_behavior_ready,
     ensure_stock_behavior_range_ready,
     load_stock_behavior_daily_frame,
 )
+
+
+def test_research_derived_root_isolated_by_environment(monkeypatch, tmp_path):
+    research_root = tmp_path / "research-derived"
+    monkeypatch.setenv("TRAD_STOCK_BEHAVIOR_DERIVED_ROOT", str(research_root))
+    assert _stock_behavior_daily_dir() == research_root / "stock_behavior" / "daily"
+    assert _stock_behavior_manifest_dir() == research_root / "stock_behavior" / "manifest"
+    assert _stock_behavior_last_path() == research_root / "stock_behavior_last.json"
 from zservices.providers.stock_behavior_provider import StockBehaviorProvider
 
 

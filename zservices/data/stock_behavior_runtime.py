@@ -12,6 +12,7 @@ from __future__ import annotations
 from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 
 import json
+import os
 import numbers
 from datetime import datetime, timezone
 from pathlib import Path
@@ -91,19 +92,38 @@ def _stock_daily_dir() -> Path:
     return _unified_root() / "raw" / "stock" / "stock_daily" / "daily"
 
 
-def _stock_behavior_daily_dir() -> Path:
-    return _unified_root() / "derived" / "stock_behavior" / "daily"
+def _stock_behavior_daily_dir(derived_root: Path | None = None) -> Path:
+    if derived_root is None:
+        override = str(os.environ.get("TRAD_STOCK_BEHAVIOR_DERIVED_ROOT") or "").strip()
+        if override:
+            derived_root = Path(override)
+    root = derived_root if derived_root is not None else _unified_root() / "derived"
+    return root / "stock_behavior" / "daily"
 
 
-def _stock_behavior_manifest_dir() -> Path:
-    return _unified_root() / "derived" / "stock_behavior" / "manifest"
+def _stock_behavior_manifest_dir(derived_root: Path | None = None) -> Path:
+    if derived_root is None:
+        override = str(os.environ.get("TRAD_STOCK_BEHAVIOR_DERIVED_ROOT") or "").strip()
+        if override:
+            derived_root = Path(override)
+    root = derived_root if derived_root is not None else _unified_root() / "derived"
+    return root / "stock_behavior" / "manifest"
 
 
-def _stock_behavior_last_path() -> Path:
+def _stock_behavior_last_path(derived_root: Path | None = None) -> Path:
+    if derived_root is None:
+        override = str(os.environ.get("TRAD_STOCK_BEHAVIOR_DERIVED_ROOT") or "").strip()
+        if override:
+            derived_root = Path(override)
+    if derived_root is not None:
+        return derived_root / "stock_behavior_last.json"
     return get_path_manager().get_runtime_dir() / "stock_behavior_last.json"
 
 
-def _refresh_stock_behavior_asset_index_best_effort(*, daily_path: Path, manifest_path: Path) -> JsonDict:
+def _refresh_stock_behavior_asset_index_best_effort(*, daily_path: Path, manifest_path: Path, research_isolated: bool = False) -> JsonDict:
+    research_isolated = research_isolated or bool(str(os.environ.get("TRAD_STOCK_BEHAVIOR_DERIVED_ROOT") or "").strip())
+    if research_isolated:
+        return {"status": "skipped_research_isolation", "formal_consumer_changed": False}
     try:
         from zservices.data.trad_data_asset_index.index_service import (
             get_trad_data_asset_index_collection,

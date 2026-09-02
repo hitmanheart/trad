@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import os
 import re
 import sys
 from datetime import date, datetime, timezone
@@ -28,6 +29,7 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS,
     STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS,
     STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS,
+    STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
     validate_stock_selection_lgbm_formal_recipe,
 )
 from zservices.training.lgbm_training_runtime import _train_lgbm_ranker_models_from_ssot_daily_snapshots
@@ -429,9 +431,12 @@ def run_optuna_lgbm_research_once(
         trial_model_root.mkdir(parents=True, exist_ok=True)
         job_id = f"{study_id}__trial_{trial_number:03d}"
 
-        result = _train_lgbm_ranker_models_from_ssot_daily_snapshots(
-            runtime_dir=trial_runtime_root,
-            model_dir=trial_model_root,
+        previous_behavior_root = os.environ.get("TRAD_STOCK_BEHAVIOR_DERIVED_ROOT")
+        os.environ["TRAD_STOCK_BEHAVIOR_DERIVED_ROOT"] = str(trial_runtime_root / "derived")
+        try:
+            result = _train_lgbm_ranker_models_from_ssot_daily_snapshots(
+                runtime_dir=trial_runtime_root,
+                model_dir=trial_model_root,
             as_of_date=str(as_of_date),
             job_id=job_id,
             trader_types=list(trader_types),
@@ -444,12 +449,17 @@ def run_optuna_lgbm_research_once(
             sample_time_decay_weight_max=float(sample_time_decay_weight_max),
             market_state_weight_enabled=bool(market_state_weight_enabled),
             market_state_weight_profile=str(market_state_weight_profile or ""),
-            training_profile_id="optuna_lgbm_research_v1",
+            training_profile_id=STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
             new_feature_coverage_gate_mode=str(new_feature_coverage_gate_mode or "strict"),
             excluded_feature_groups=list(effective_excluded_feature_groups),
             excluded_features=list(effective_excluded_features),
-            lgbm_ranker_overrides=dict(overrides),
-        )
+                lgbm_ranker_overrides=dict(overrides),
+            )
+        finally:
+            if previous_behavior_root is None:
+                os.environ.pop("TRAD_STOCK_BEHAVIOR_DERIVED_ROOT", None)
+            else:
+                os.environ["TRAD_STOCK_BEHAVIOR_DERIVED_ROOT"] = previous_behavior_root
         if not bool(result.get("success")):
             trial_records.append(
                 {
