@@ -1059,6 +1059,12 @@ try {
         -UserSid $script:ResolvedUserSid
 
     $script:WorkspaceRoot = Join-Path $inboxDirectory "runner_workspace"
+    # Each attempt must rebuild the immutable bundle from scratch.  A prior
+    # attempt may have left files from an older bundle; treating those files as
+    # content drift makes a retry fail before the model is ever invoked.
+    if (Test-Path -LiteralPath $script:WorkspaceRoot) {
+        Remove-Item -LiteralPath $script:WorkspaceRoot -Recurse -Force
+    }
     [System.IO.Directory]::CreateDirectory($script:WorkspaceRoot) | Out-Null
     $script:ExpectedWorkspaceFiles = [System.Collections.Generic.List[string]]::new()
     try {
