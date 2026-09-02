@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "canonical_entrypoints": {
+    "web": "web_ui.py",
+    "scheduler": "zservices/jobs/data_update_scheduler/__main__.py",
+    "ai_daily_prepare": "tools/run_ai_trading_decision_shadow.py",
+    "ai_exchange": "tools/run_ai_trading_decision_exchange.py",
+    "ai_retro": "tools/run_ai_trading_performance_retro.py",
+    "selector_quality": "tools/build_stock_selection_quality_snapshot.py",
+    "rl_training": "tools/run_rl_manual_compat_training.py",
+    "model_retention_index": "tools/build_model_asset_retention_index.py"
+  },
+  "canonical_reading_order": [
+    "README.md",
+    "docs/architecture/PROJECT_CONTRACTS.md",
+    "docs/architecture/repo_entrypoints.md",
+    "tools/readme-tools.md"
+  ],
+  "formal_roots": [
+    "runtime_data/accounting",
+    "runtime_data/stock_selection_by_trader.json",
+    "runtime_data/trader_rl_incumbent_registry.json",
+    "reports/trader_plans"
+  ],
+  "research_roots": [
+    "ai_trading/runtime",
+    "runtime_data/research",
+    "runtime_data/experiments",
+    "reports/research"
+  ],
+  "historical_policy": "Only registry/manifest/resolver-referenced artifacts are current; all other history is diagnostic-only and cannot support current attribution."
+}

@@ -1,6 +1,7 @@
 # QUANT 系统（A股 long-only）
 - 快速入口（新窗口 / 新 AI 先看这些）
-  - 工具总目录入口：`tools/readme-tools.md`
+- 工具总目录入口：`tools/readme-tools.md`
+- 机器可验证的入口与边界索引：`tools/repo_governance_index.json`；健康检查：`tools/check_repo_governance.py`
   - 仓库入口与专题索引：`docs/architecture/repo_entrypoints.md`
   - AI 研究分支工作区：`ai_trading/README-ai.md`（skills、A 轨运行数据和外部补证边界的唯一入口；不影响正式 F 轨）
   - 本地模型助手工作区：`ai_local/README-local-ai.md`（可替换本地模型的统一入口、运行规范和 research-only 留痕；不属于 AI 业务 skills）

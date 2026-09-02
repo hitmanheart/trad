@@ -29,4 +29,10 @@ The executable schema is `config/schemas/trading_decision_v1.schema.json`. This 
 - Use `/model_input/...` or `/external_evidence/<index>` for concrete reasons. Seat-local local evidence stays under the matching trader subtree.
 - `abstain_reason` is null only when the seat decision is usable.
 
+## Deterministic identity checks
+
+- Copy each target symbol byte-for-byte from the supplied input. The exchange suffix is part of the identity; `603626.SH` and `603626.SZ` are different symbols.
+- Emit no duplicate target rows for one seat. Current holdings must each appear once, even when the target is zero.
+- Copy `evidence_refs` verbatim from supplied JSON Pointer paths. Do not invent, shorten, or move a seat-local path to another trader subtree. When a required pointer is absent, use `partial`/`unavailable` rather than guessing.
+
 Never output orders, quantities, formal targets, confidence, or free-form text outside the schema.

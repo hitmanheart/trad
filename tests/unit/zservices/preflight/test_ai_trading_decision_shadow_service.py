@@ -192,6 +192,10 @@ def _write_validated_exchange_history(research: Path) -> None:
             "target_portfolio_sha256": svc._content_digest(target),
         },
     )
+    _write_json(
+        research / "inbox" / REQUEST_ID / "validator_receipt.json",
+        {"status": "validated", "request_id": REQUEST_ID},
+    )
 
 
 def _patch_enabled_policy(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1060,6 +1064,19 @@ def test_execution_selection_prefers_validated_plan_and_is_idempotent(tmp_path: 
     _write_plan_root(research / "plans" / "A" / "fallback" / "2026-01-05")
     validated = research / "plans" / "A" / "validated" / "2026-01-05" / REQUEST_ID
     _write_plan_root(validated, plan_kind="a_validated", request_id=REQUEST_ID)
+    _write_json(
+        research / "history" / "2026-01-05" / REQUEST_ID / "manifest.json",
+        {
+            "status": "validated",
+            "research_only": True,
+            "request_id": REQUEST_ID,
+            "as_of_date": "2026-01-05",
+        },
+    )
+    _write_json(
+        research / "inbox" / REQUEST_ID / "validator_receipt.json",
+        {"status": "validated", "request_id": REQUEST_ID},
+    )
 
     first = svc.seal_ai_trading_decision_execution_selection(
         project_root=project,
@@ -1091,6 +1108,19 @@ def test_execution_selection_loads_with_relative_project_root(
     _write_plan_root(research / "plans" / "A" / "fallback" / "2026-01-05")
     validated = research / "plans" / "A" / "validated" / "2026-01-05" / REQUEST_ID
     _write_plan_root(validated, plan_kind="a_validated", request_id=REQUEST_ID)
+    _write_json(
+        research / "history" / "2026-01-05" / REQUEST_ID / "manifest.json",
+        {
+            "status": "validated",
+            "research_only": True,
+            "request_id": REQUEST_ID,
+            "as_of_date": "2026-01-05",
+        },
+    )
+    _write_json(
+        research / "inbox" / REQUEST_ID / "validator_receipt.json",
+        {"status": "validated", "request_id": REQUEST_ID},
+    )
     monkeypatch.chdir(project)
 
     sealed = svc.seal_ai_trading_decision_execution_selection(
@@ -1109,6 +1139,49 @@ def test_execution_selection_loads_with_relative_project_root(
         f"plans/A/validated/2026-01-05/{REQUEST_ID}"
     )
     assert selected.resolve() == validated.resolve()
+
+
+def test_execution_selection_skips_stale_validated_artifact(tmp_path: Path) -> None:
+    project, research = _project_and_research(tmp_path)
+    _write_plan_root(research / "plans" / "A" / "fallback" / "2026-01-05")
+    validated = research / "plans" / "A" / "validated" / "2026-01-05" / REQUEST_ID
+    _write_plan_root(validated, plan_kind="a_validated", request_id=REQUEST_ID)
+    _write_json(
+        research / "history" / "2026-01-05" / REQUEST_ID / "manifest.json",
+        {
+            "status": "stale",
+            "research_only": True,
+            "request_id": REQUEST_ID,
+            "as_of_date": "2026-01-05",
+        },
+    )
+    _write_json(
+        research / "inbox" / REQUEST_ID / "validator_receipt.json",
+        {"status": "rejected", "request_id": REQUEST_ID},
+    )
+
+    selected = svc.seal_ai_trading_decision_execution_selection(
+        project_root=project,
+        research_root=research,
+        plan_date="2026-01-05",
+        execution_date="2026-01-06",
+    )
+
+    assert selected["selection_source"] == "fallback"
+
+    selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    selection["selection_source"] = "validated"
+    selection["request_id"] = REQUEST_ID
+    selection["selected_plan_path"] = "plans/A/validated/2026-01-05/" + REQUEST_ID
+    selection["selected_plan_content_digest"] = svc._plan_root_digest(validated)
+    _write_json(selection_path, selection)
+    with pytest.raises(ValueError, match="a_execution_selection_validated_artifact_invalid"):
+        svc._load_sealed_selection_plan_root(
+            research_root=research,
+            plan_date="2026-01-05",
+            execution_date="2026-01-06",
+        )
 
 
 def test_execution_selection_falls_back_and_rejects_changed_plan(tmp_path: Path) -> None:
@@ -1335,6 +1408,75 @@ def test_finalize_terminal_rejection_seals_named_fallback(
     assert selection["request_id"] == REQUEST_ID
     assert selection["ai_input_fingerprint"] == "a" * 64
     assert selection["policy_version"] == "policy-v1"
+
+
+def test_finalize_rejection_reuses_existing_execution_selection(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, research = _project_and_research(tmp_path)
+    _write_plan_root(research / "plans" / "A" / "fallback" / "2026-01-05")
+    existing_request_id = "req-20260105-existing1"
+    rejected_request_id = "req-20260105-rejected1"
+    _patch_enabled_policy(monkeypatch)
+    monkeypatch.setattr(
+        svc,
+        "_request_identity_from_outbox",
+        lambda **_kwargs: {
+            "request_id": existing_request_id,
+            "ai_input_fingerprint": "a" * 64,
+            "policy_version": "policy-v1",
+            "plan_date": "2026-01-05",
+            "execution_date": "2026-01-06",
+        },
+    )
+    svc.seal_ai_trading_decision_execution_selection(
+        project_root=project,
+        research_root=research,
+        plan_date="2026-01-05",
+        execution_date="2026-01-06",
+        request_id=existing_request_id,
+        use_validated=False,
+    )
+    selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
+    original_selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    _write_json(
+        research / "outbox" / f"{rejected_request_id}.json",
+        {
+            "request_id": rejected_request_id,
+            "compact_request": _compact_request(),
+            "policy": {"policy_version": "policy-v1"},
+        },
+    )
+    _write_json(
+        research / "inbox" / rejected_request_id / "runner_receipt.json",
+        {"request_id": rejected_request_id, "status": "failed"},
+    )
+    monkeypatch.setattr(
+        svc,
+        "validate_and_publish_ai_trading_decision_response",
+        lambda **_kwargs: {"status": "rejected", "errors": ["runner_failed"]},
+    )
+
+    result = svc.finalize_ai_trading_decision_shadow_plan(
+        request_id=rejected_request_id,
+        project_root=project,
+        research_root=research,
+    )
+
+    assert result["status"] == "validation_rejected"
+    selection = result["execution_selection"]
+    assert isinstance(selection, dict)
+    assert selection["write_status"] == "exists"
+    assert selection["selection_resolution"] == "already_sealed"
+    assert selection["request_id"] == existing_request_id
+    assert json.loads(selection_path.read_text(encoding="utf-8")) == original_selection
+    receipt = json.loads(
+        (research / "inbox" / rejected_request_id / "shadow_finalize_receipt.json")
+        .read_text(encoding="utf-8")
+    )
+    assert receipt["status"] == "validation_rejected"
+    assert receipt["account_write_performed"] is False
 
 
 def test_finalize_records_late_response_without_materializing_plan(

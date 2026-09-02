@@ -120,6 +120,9 @@ def test_three_daily_skills_split_discovery_research_and_portfolio_decision() ->
     ).read_text(
         encoding="utf-8"
     )
+    output_contract = (
+        TRADING_DECISION_ROOT / "references" / "output-contract.md"
+    ).read_text(encoding="utf-8")
 
     assert "rank `21..28`" in discovery_skill
     assert "at most one discovery symbol per seat" in discovery_skill
@@ -131,6 +134,10 @@ def test_three_daily_skills_split_discovery_research_and_portfolio_decision() ->
     assert "Do not produce targets" in market_skill
     assert "Do not perform additional browsing or MCP calls" in decision_skill
     assert "Return only the `trading_decision_v1` structure" in decision_skill
+    assert "Copy every symbol exactly as supplied" in decision_skill
+    assert "deterministic self-check" in decision_skill
+    assert "Copy each target symbol byte-for-byte" in output_contract
+    assert "Emit no duplicate target rows" in output_contract
     assert "/external_evidence/<index>" in evidence_policy
 
 

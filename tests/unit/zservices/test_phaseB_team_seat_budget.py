@@ -172,6 +172,27 @@ def test_replay_account_persistence_cannot_write_formal_team_snapshot_paths(
     assert not (tmp_path / "runtime_data" / "team_seat_budget_last.json").exists()
 
 
+def test_research_root_alone_selects_isolated_team_snapshot_paths() -> None:
+    from zservices.trading.team_account_exposure_service import (
+        _resolve_paths_from_account_config as resolve_exposure_paths,
+    )
+    from zservices.trading.team_seat_budget_snapshot_service import (
+        _resolve_paths_from_account_config as resolve_budget_paths,
+    )
+
+    config = {"research_root": "/app/ai_trading/runtime/replay/runs/root_only"}
+
+    exposure_paths = resolve_exposure_paths(config)
+    budget_paths = resolve_budget_paths(config)
+
+    assert exposure_paths.base_dir == Path(
+        "/app/ai_trading/runtime/replay/runs/root_only/reports/team_account_exposure"
+    )
+    assert budget_paths.base_dir == Path(
+        "/app/ai_trading/runtime/replay/runs/root_only/reports/team_seat_budget"
+    )
+
+
 def test_research_identity_cannot_use_formal_team_snapshot_paths() -> None:
     from zservices.trading.team_account_exposure_service import (
         build_and_persist_team_account_exposure_snapshot,

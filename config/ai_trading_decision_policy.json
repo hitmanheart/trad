@@ -1,7 +1,7 @@
 {
   "schema_version": "ai_trading_decision_policy_v3",
   "enabled": true,
-  "policy_version": "ai_trading_decision_p1_20260828_v9",
+  "policy_version": "ai_trading_decision_p1_20260828_v10",
   "transport": "codex_cli",
   "provider": "tokenbook",
   "provider_base_url": "https://www.tokenbook.cc/v1",
@@ -32,6 +32,7 @@
     "required": false,
     "url_env_key": "TRAD_TUSHARE_MCP_URL",
     "allowed_host": "api.tushare.pro",
+    "default_tools_approval_mode": "approve",
     "enabled_tools": [
       "daily_basic",
       "index_dailybasic",

@@ -69,6 +69,30 @@ def test_stock_selection_snapshot_replay_service_no_longer_imports_moe_weekly_co
     assert "stock_selection_moe_weekly_compare_service" not in src
 
 
+def test_pit_feature_input_issues_blocks_attribution_when_industry_snapshot_is_missing() -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    issues = m._pit_feature_input_issues(
+        as_of_date="2026-07-17",
+        trader_type="stable",
+        diagnostics={
+            "feature_cols": ["return_5d", "industry_code"],
+            "stock_basic_snapshot": {"status": "missing", "path": ""},
+        },
+    )
+
+    assert len(issues) == 1
+    assert issues[0]["reason"] == "stock_basic_snapshot_missing_for_industry_code"
+    assert m._pit_feature_input_issues(
+        as_of_date="2026-07-20",
+        trader_type="stable",
+        diagnostics={
+            "feature_cols": ["industry_code"],
+            "stock_basic_snapshot": {"status": "ok", "path": "basic.csv"},
+        },
+    ) == []
+
+
 def test_stock_selection_snapshot_replay_service_extracts_universe_from_stock_pool_dataframe() -> None:
     import pandas as pd
 

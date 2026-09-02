@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 from collections.abc import Mapping
@@ -22,13 +23,16 @@ from urllib.request import Request, urlopen
 
 DEFAULT_MODEL = "qwen3.8-codefix:27b"
 DEFAULT_ENDPOINT = "http://127.0.0.1:11434/api/chat"
-DEFAULT_NUM_PREDICT = 1024
+DEFAULT_NUM_PREDICT = 2048
 MIN_NUM_PREDICT = 128
 MAX_NUM_PREDICT = 8192
 POLICY_RELATIVE_PATH = Path("ai_local") / "本地模型助手运行规范.md"
 RUNS_RELATIVE_PATH = Path("ai_local") / "runtime" / "runs"
 MAX_INPUT_BYTES = 120_000
 MAX_TOTAL_INPUT_BYTES = 600_000
+RUN_LOCK_NAME = ".run.lock"
+RUN_LOCK_STALE_SECONDS = 900.0
+RUN_LOCK_PID_PATTERN = re.compile(r"(?:^|\n)pid=(\d+)(?:\n|$)")
 ALLOWED_STATUS = {"ok", "partial", "unavailable", "rejected"}
 REQUIRED_RESULT_KEYS = {
     "status",
@@ -58,6 +62,10 @@ class InputMaterial:
 
 class LocalModelAssistantError(RuntimeError):
     """Raised when the local assistant cannot produce a contract-valid result."""
+
+
+class LocalModelAssistantBusyError(LocalModelAssistantError):
+    """Raised when another process is writing the same task run directory."""
 
 
 def _project_root() -> Path:
@@ -256,10 +264,10 @@ def _call_ollama(
         ],
         "stream": False,
         "think": False,
-        # The assistant contract is a compact JSON readout.  A large default
-        # generation budget makes local Qwen spend minutes elaborating instead
-        # of returning the required object; callers can still use the Ollama
-        # endpoint directly for an intentionally larger, separately governed task.
+        # The assistant contract is a compact JSON readout.  Keep the default
+        # bounded, but large enough for a normal facts/hypotheses/findings
+        # response; callers can explicitly request a larger budget for a
+        # separately governed task.
         "options": {"temperature": 0.1, "num_predict": int(num_predict)},
     }
     request = Request(
@@ -333,6 +341,72 @@ def _write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+def _acquire_run_lock(run_root: Path) -> Path:
+    """Prevent concurrent invocations from overwriting one task's receipt."""
+
+    run_root.mkdir(parents=True, exist_ok=True)
+    lock_path = run_root / RUN_LOCK_NAME
+    try:
+        descriptor = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError as exc:
+        try:
+            lock_text = lock_path.read_text(encoding="ascii")
+            lock_stat = lock_path.stat()
+        except OSError:
+            lock_text = ""
+            lock_stat = None
+        lock_pid_match = RUN_LOCK_PID_PATTERN.search(lock_text)
+        lock_pid = int(lock_pid_match.group(1)) if lock_pid_match else None
+        process_alive: bool | None = None
+        if lock_pid is not None:
+            try:
+                os.kill(lock_pid, 0)
+            except ProcessLookupError:
+                process_alive = False
+            except (OSError, PermissionError):
+                process_alive = None
+            else:
+                process_alive = True
+        age_seconds = (
+            time.time() - lock_stat.st_mtime
+            if lock_stat is not None
+            else 0.0
+        )
+        stale_reclaimable = (
+            age_seconds > RUN_LOCK_STALE_SECONDS
+            and process_alive is False
+        )
+        if stale_reclaimable:
+            try:
+                lock_path.unlink()
+            except OSError as unlink_exc:
+                raise LocalModelAssistantBusyError(
+                    f"local_model_task_busy:{run_root.name}"
+                ) from unlink_exc
+            return _acquire_run_lock(run_root)
+        raise LocalModelAssistantBusyError(f"local_model_task_busy:{run_root.name}") from exc
+    try:
+        os.write(descriptor, f"pid={os.getpid()}\ncreated_at_epoch={time.time():.6f}\n".encode("ascii"))
+    except OSError:
+        try:
+            lock_path.unlink()
+        except OSError:
+            pass
+        raise
+    finally:
+        os.close(descriptor)
+    return lock_path
+
+
+def _release_run_lock(lock_path: Path) -> None:
+    try:
+        lock_path.unlink()
+    except FileNotFoundError:
+        return
+    except OSError:
+        return
+
+
 def run(task_path: Path, *, endpoint: str, model: str, timeout: float, output_root: Path | None = None) -> dict[str, object]:
     project_root = _project_root()
     task = _read_json(task_path)
@@ -347,6 +421,7 @@ def run(task_path: Path, *, endpoint: str, model: str, timeout: float, output_ro
         run_root.relative_to((project_root / RUNS_RELATIVE_PATH).resolve())
     except ValueError as exc:
         raise LocalModelAssistantError("output_root_outside_local_model_runs") from exc
+    lock_path = _acquire_run_lock(run_root)
     available_models: list[str] = []
     input_manifest = [
         {
@@ -370,60 +445,63 @@ def run(task_path: Path, *, endpoint: str, model: str, timeout: float, output_ro
         "input_manifest": input_manifest,
         "created_at_epoch": time.time(),
     }
-    _write_json(run_root / "request.json", request_meta)
-    user_prompt = _build_user_prompt(task, materials)
-    started = time.time()
     try:
-        available_models = _probe_ollama(endpoint, timeout)
-        if model not in available_models:
-            candidate_text = ",".join(available_models) if available_models else "none"
-            raise LocalModelAssistantError(
-                f"local_model_not_found:requested={model}:available_models={candidate_text}:"
-                "请明确设置 TRAD_LOCAL_MODEL 或 --model，不自动切换模型"
-            )
-        request_meta["available_models"] = available_models
         _write_json(run_root / "request.json", request_meta)
-        response = _call_ollama(
-            endpoint,
-            model,
-            policy_text,
-            user_prompt,
-            timeout,
-            num_predict=num_predict,
-        )
-        raw_content = _raw_content(response)
-        result = _parse_result_content(raw_content)
-        _write_json(run_root / "response.raw.json", response)
-        _write_json(run_root / "result.json", result)
-        receipt: dict[str, object] = {
-            "status": "success",
-            "task_id": task_id,
-            "model": model,
-            "policy_path": POLICY_RELATIVE_PATH.as_posix(),
-            "policy_sha256": policy_hash,
-            "network_mode": "ollama_endpoint_only",
-            "available_models": available_models,
-            "num_predict": num_predict,
-            "input_manifest": input_manifest,
-            "elapsed_seconds": round(time.time() - started, 3),
-        }
-        _write_json(run_root / "receipt.json", receipt)
-        return {"run_dir": run_root.as_posix(), "receipt": receipt, "result": result}
-    except LocalModelAssistantError as exc:
-        receipt = {
-            "status": "failed",
-            "task_id": task_id,
-            "model": model,
-            "policy_path": POLICY_RELATIVE_PATH.as_posix(),
-            "policy_sha256": policy_hash,
-            "network_mode": "ollama_endpoint_only",
-            "available_models": available_models,
-            "input_manifest": input_manifest,
-            "elapsed_seconds": round(time.time() - started, 3),
-            "error": str(exc),
-        }
-        _write_json(run_root / "receipt.json", receipt)
-        raise
+        user_prompt = _build_user_prompt(task, materials)
+        started = time.time()
+        try:
+            available_models = _probe_ollama(endpoint, timeout)
+            if model not in available_models:
+                candidate_text = ",".join(available_models) if available_models else "none"
+                raise LocalModelAssistantError(
+                    f"local_model_not_found:requested={model}:available_models={candidate_text}:"
+                    "请明确设置 TRAD_LOCAL_MODEL 或 --model，不自动切换模型"
+                )
+            request_meta["available_models"] = available_models
+            _write_json(run_root / "request.json", request_meta)
+            response = _call_ollama(
+                endpoint,
+                model,
+                policy_text,
+                user_prompt,
+                timeout,
+                num_predict=num_predict,
+            )
+            raw_content = _raw_content(response)
+            result = _parse_result_content(raw_content)
+            _write_json(run_root / "response.raw.json", response)
+            _write_json(run_root / "result.json", result)
+            receipt: dict[str, object] = {
+                "status": "success",
+                "task_id": task_id,
+                "model": model,
+                "policy_path": POLICY_RELATIVE_PATH.as_posix(),
+                "policy_sha256": policy_hash,
+                "network_mode": "ollama_endpoint_only",
+                "available_models": available_models,
+                "num_predict": num_predict,
+                "input_manifest": input_manifest,
+                "elapsed_seconds": round(time.time() - started, 3),
+            }
+            _write_json(run_root / "receipt.json", receipt)
+            return {"run_dir": run_root.as_posix(), "receipt": receipt, "result": result}
+        except LocalModelAssistantError as exc:
+            receipt = {
+                "status": "failed",
+                "task_id": task_id,
+                "model": model,
+                "policy_path": POLICY_RELATIVE_PATH.as_posix(),
+                "policy_sha256": policy_hash,
+                "network_mode": "ollama_endpoint_only",
+                "available_models": available_models,
+                "input_manifest": input_manifest,
+                "elapsed_seconds": round(time.time() - started, 3),
+                "error": str(exc),
+            }
+            _write_json(run_root / "receipt.json", receipt)
+            raise
+    finally:
+        _release_run_lock(lock_path)
 
 
 def _build_parser() -> argparse.ArgumentParser:

@@ -109,6 +109,23 @@ def test_replay_config_preserves_explicit_market_env_evidence_override(tmp_path:
     assert config.market_env_evidence_override == evidence
 
 
+def test_policy_raw_replay_without_market_env_evidence_does_not_read_current_pointer() -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    config = svc.build_replay_plan_generation_config(
+        generated_plan_root=Path("/tmp/replay-plans"),
+        evaluation_target_source="policy_raw_seat_local",
+    )
+
+    assert config.market_env_evidence_override == {
+        "status": "missing",
+        "as_of_date": None,
+        "source": "replay_pit_evidence_required",
+        "replay_bound": True,
+        "reason": "replay_market_env_evidence_not_supplied",
+    }
+
+
 def test_fair25d_replay_window_adds_one_preroll_day(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

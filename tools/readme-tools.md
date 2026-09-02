@@ -6,6 +6,20 @@
 
 - 把 `tools/` 目录里长期可复用的工具，按"正式程度 + 用途类型"收口成一份统一索引。
 - 让新人和 AI 先找到正确工具，再执行，而不是先写第二套脚本。
+- 机器可验证的 canonical 入口、阅读顺序和正式/研究根目录见 `tools/repo_governance_index.json`；只读检查使用 `tools/check_repo_governance.py`。
+
+## 1.1 新人先看这一页
+
+日常不需要浏览整个 `tools/` 目录，只按任务选择下面一条主入口：
+
+| 任务 | 首选入口 | 结果边界 |
+| --- | --- | --- |
+| 启动正式服务 | `docker compose`、`zservices/jobs/data_update_scheduler/__main__.py` | 正式运行链 |
+| 生成/查看 AI 研究计划 | `tools/run_ai_trading_decision_shadow.py`、`tools/run_ai_trading_decision_exchange.py` | `ai_trading/runtime/`，research-only |
+| 选股质量或 RL 研究 | `tools/build_stock_selection_quality_snapshot.py`、`tools/run_rl_manual_compat_training.py` | registry/manifest 约束的研究或正式训练 |
+| 只读诊断与治理 | `tools/diagnostics/show_capability_status.py`、`tools/diagnostics/weekly_governance_review.py` | 只读报告，不改变正式状态 |
+
+其余脚本只有在上述入口明确指向时才使用；文件名含 `legacy`、`compat`、`once` 或 `manual` 不代表可以删除，必须先核对消费者。
 
 ## 2. 为什么要做
 
@@ -472,6 +486,13 @@
   - 产物：`runtime_data/stock_selection_factor_governance_last.json`
 
 ## 7. 未来维护规则
+
+### 7.0 AI-first 维护原则
+
+- 日常入口判断由 AI 依据 `docs/architecture/repo_entrypoints.md`、`PROJECT_CONTRACTS.md` 和实际消费者完成；本清单不要求逐项阅读。
+- 新增工具前必须先证明现有 canonical 入口不能复用；一次性排查优先使用 AI 的只读分析，不新增长期脚本或产物。
+- 历史文件没有 registry / manifest / resolver 引用时，只能诊断使用，禁止作为当前归因依据；删除候选由 AI 先给出事实和消费者证据，再按授权执行。
+- 仅保留会阻止正式账户、订单、registry 或 latest 被研究链污染的机器护栏；其余治理不扩展为脚本系统。
 
 - **新增正式工具时必须补 4 件事**：
   - 在本文件登记；

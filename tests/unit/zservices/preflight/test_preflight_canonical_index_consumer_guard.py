@@ -304,6 +304,26 @@ def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted
                 "tools/show_ai_trading_decision_forward_evaluation.py",
                 "zservices.preflight.ai_trading_decision_forward_evaluation_service",
             ),
+        (
+            "tools/run_ai_trading_decision_historical_replay.py",
+            "zservices.preflight.ai_trading_decision_historical_replay_service",
+        ),
+        (
+            "tools/run_ai_trading_performance_retro.py",
+            "zservices.preflight.ai_trading_performance_retro_service",
+        ),
+        (
+            "tools/run_ai_stock_watch_maintenance.py",
+            "zservices.preflight.ai_stock_watch_service",
+        ),
+        (
+            "tools/show_ai_stock_watch.py",
+            "zservices.preflight.ai_stock_watch_service",
+        ),
+        (
+            "tools/run_ai_data_health_check.py",
+            "zservices.preflight.raw_snapshot_coverage_audit_service",
+        ),
     }
     allowed_direct_import_reasons = {
         "tools/diagnostics/analyze_continuation_shadow_held_windows.py": (
@@ -336,6 +356,21 @@ def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted
             "tools/show_ai_trading_decision_forward_evaluation.py": (
                 "AI F/R/A 前瞻评价的唯一只读 CLI，不写账户、计划、registry 或正式状态。"
             ),
+        "tools/run_ai_trading_decision_historical_replay.py": (
+            "AI 历史回放 PIT 预检与隔离 replay 审计的唯一 CLI，不写正式账户或 latest。"
+        ),
+        "tools/run_ai_trading_performance_retro.py": (
+            "AI performance-retro 研究产物的唯一准备/验证 CLI，不接入正式裁决。"
+        ),
+        "tools/run_ai_stock_watch_maintenance.py": (
+            "research-only 关注池维护的唯一 CLI，复用 ai_stock_watch canonical 服务。"
+        ),
+        "tools/show_ai_stock_watch.py": (
+            "research-only 关注股报告的唯一只读 CLI，复用 ai_stock_watch canonical 服务。"
+        ),
+        "tools/run_ai_data_health_check.py": (
+            "AI 数据健康审计唯一编排 CLI，复用 raw coverage canonical 服务和既有下载入口。"
+        ),
     }
     missing_reason_paths = sorted(
         relative_path

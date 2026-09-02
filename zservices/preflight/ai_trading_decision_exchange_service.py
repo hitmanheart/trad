@@ -392,7 +392,14 @@ def load_ai_trading_decision_policy(
         raise ValueError("ai_trading_decision_policy_reference_paths_invalid")
     mcp_raw = policy.get("mcp_server")
     mcp = dict(mcp_raw) if isinstance(mcp_raw, Mapping) else {}
-    if set(mcp) != {"name", "required", "url_env_key", "allowed_host", "enabled_tools"}:
+    if set(mcp) != {
+        "name",
+        "required",
+        "url_env_key",
+        "allowed_host",
+        "default_tools_approval_mode",
+        "enabled_tools",
+    }:
         raise ValueError("ai_trading_decision_policy_mcp_server_keys_invalid")
     if not isinstance(mcp.get("required"), bool):
         raise ValueError("ai_trading_decision_policy_mcp_required_invalid")
@@ -403,6 +410,8 @@ def load_ai_trading_decision_policy(
         raise ValueError("ai_trading_decision_policy_mcp_allowed_host_invalid")
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(mcp.get("url_env_key") or "")):
         raise ValueError("ai_trading_decision_policy_mcp_url_env_key_invalid")
+    if str(mcp.get("default_tools_approval_mode") or "") != "approve":
+        raise ValueError("ai_trading_decision_policy_mcp_approval_mode_invalid")
     enabled_tools = mcp.get("enabled_tools")
     if (
         not isinstance(enabled_tools, list)
@@ -690,17 +699,35 @@ def _mark_current_root_manifest_stale_after_rejection(
     errors: Sequence[str],
     checked_at: str,
 ) -> None:
-    """Keep the non-historical latest pointer from claiming a rejected request is valid."""
+    """Keep latest and per-request history pointers from claiming rejection is valid."""
+    normalized_errors = sorted(set(str(item) for item in errors))
     manifest_path = research_root / "manifest.json"
     current = _read_json_dict(manifest_path)
-    if current is None or str(current.get("latest_request_id") or "") != request_id:
+    if current is not None and str(current.get("latest_request_id") or "") == request_id:
+        updated = dict(current)
+        updated["status"] = "stale"
+        updated["latest_validator_status"] = "rejected"
+        updated["latest_validator_errors"] = normalized_errors
+        updated["latest_validator_checked_at"] = str(checked_at or "")
+        _write_json_atomic(manifest_path, updated)
+
+    # A request can be revalidated after a previously published history
+    # artifact has drifted (for example, a receipt was rewritten).  Mark that
+    # artifact stale as well; otherwise history/manifest.json would continue
+    # to look validated while the current validator receipt is rejected.
+    history_root = research_root / "history"
+    if not history_root.is_dir():
         return
-    updated = dict(current)
-    updated["status"] = "stale"
-    updated["latest_validator_status"] = "rejected"
-    updated["latest_validator_errors"] = sorted(set(str(item) for item in errors))
-    updated["latest_validator_checked_at"] = str(checked_at or "")
-    _write_json_atomic(manifest_path, updated)
+    for history_manifest_path in history_root.glob(f"*/{request_id}/manifest.json"):
+        history_manifest = _read_json_dict(history_manifest_path)
+        if history_manifest is None or str(history_manifest.get("request_id") or "") != request_id:
+            continue
+        updated_history = dict(history_manifest)
+        updated_history["status"] = "stale"
+        updated_history["validator_status"] = "rejected"
+        updated_history["validator_errors"] = normalized_errors
+        updated_history["validator_checked_at"] = str(checked_at or "")
+        _write_json_atomic(history_manifest_path, updated_history)
 
 
 def _validate_response_schema(response: Mapping[str, object], schema: Mapping[str, object]) -> list[str]:
@@ -846,7 +873,6 @@ def _runner_receipt_errors(
         errors.append("runner_response_file_sha256_mismatch")
     flags = receipt.get("required_flags")
     expected_flags = [
-        "--search",
         "--json",
         "--disable",
         "plugins",

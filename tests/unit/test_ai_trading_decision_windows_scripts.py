@@ -37,6 +37,8 @@ def test_host_runner_restores_explicit_codex_user_context() -> None:
     assert "ai_trading\\runtime" in text
     assert "ai_trading\\test" in text
     assert '[switch]$HistoricalReplay' in text
+    assert '[switch]$RetryFailed' in text
+    assert 'runner_receipt.previous.' in text
     assert "historical_replay_request_id_required" in text
     assert "historical_replay_manifest_invalid" in text
     assert "historical_replay_request_date_not_in_manifest" in text
@@ -92,9 +94,11 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
     assert "ai_trading_decision_disabled" in text
     assert '"--disable", "plugins"' in text
     assert '"--disable", "remote_plugin"' in text
-    assert '"--search"' in text
+    assert "function Get-CodexRequiredFlags" in text
+    assert '"--search"' not in text
+    assert "allowlisted MCP" in text
     assert '"--json"' in text
-    assert text.index('"--search",\n            "exec", "-C", $script:WorkspaceRoot,\n            "--json"') < text.index('"--output-last-message"')
+    assert text.index('"exec", "-C", $script:WorkspaceRoot,\n            "--json"') < text.index('"--output-last-message"')
     assert "Update-ToolActivitySummary" in text
     assert '$script:ToolActivityStatus = "none_observed"' in text
     assert '$script:ToolActivityStatus = "not_observed"' not in text
@@ -103,6 +107,8 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
     assert "tool_events_sha256" in text
     assert "configured tushareMcp tools plus native web search" in text
     assert '"[mcp_servers.$([string]$McpConfig.name)]"' in text
+    assert "default_tools_approval_mode" in text
+    assert '$defaultToolsApprovalMode -ne "approve"' in text
     assert "enabled_tools = [" in text
     assert "TRAD_TUSHARE_MCP_URL" not in text
     assert "mcp_enabled_tools_sha256" in text
@@ -110,6 +116,11 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
     assert "ANTHROPIC" not in text
     assert "Test-Path -LiteralPath $outboxDirectory -PathType Container" in text
     assert '"reason":"no_pending_ai_trading_decision_outbox"' in text
+    assert "$stalePolicyRequestCount = 0" in text
+    assert "no_current_policy_ai_trading_decision_outbox" in text
+    assert "Test-PolicySnapshotMatch -Policy $script:Policy -Snapshot $candidateOutbox.policy" in text
+    assert "Get-Content -Raw -LiteralPath $_.FullName -Encoding UTF8 | ConvertFrom-Json" in text
+    assert "Get-Content -Raw -LiteralPath $script:OutboxPath -Encoding UTF8 | ConvertFrom-Json" in text
 
 
 def test_host_runner_keeps_only_redacted_failure_classification() -> None:
@@ -180,6 +191,12 @@ def test_host_runner_prompt_separates_local_and_external_fact_cutoffs() -> None:
     )
     assert "This is a historical PIT replay" in text
     assert "do not call MCP or web search" in text
+    assert "The fixed traders path segment is mandatory" in text
+    assert "/model_input/traders/trend/..." in text
+    assert "never /model_input/trend/..." in text
+    assert "the only seat keys are stable, trend, opportunistic, and explorer" in text
+    assert "each seat's sum of positive target_position_seat_local values is at most 0.8" in text
+    assert "each individual value is at most 0.4" in text
 
 
 def test_registration_uses_one_bounded_research_task() -> None:

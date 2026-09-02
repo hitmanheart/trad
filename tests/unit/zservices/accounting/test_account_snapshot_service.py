@@ -1155,6 +1155,33 @@ def _write_epoch(accounting_dir: Path, *, reset_at: str = "2026-04-17") -> None:
     )
 
 
+def test_snapshot_provenance_uses_injected_account_root(tmp_path: Path) -> None:
+    accounting_dir = tmp_path / "research" / "accounts" / "A"
+    _write_epoch(accounting_dir)
+    service = AccountSnapshotService(
+        ledger_paths=AccountLedgerPaths(base_dir=accounting_dir),
+        snapshot_paths=AccountSnapshotPaths(base_dir=accounting_dir),
+        timezone="Asia/Shanghai",
+    )
+
+    account_config = service.try_build_account_config(as_of_date="2026-04-17")
+
+    assert isinstance(account_config, dict)
+    snapshot = json.loads(
+        (accounting_dir / "account_snapshot_last.json").read_text(encoding="utf-8")
+    )
+    evidence = _require_object(snapshot["evidence"])
+    expected_root = accounting_dir.as_posix()
+    assert evidence["source"] == f"ssot({expected_root}/account_events.jsonl)"
+    assert _require_object(evidence["account_epoch_initial_capital_seed"])["source"] == (
+        f"ssot({expected_root}/account_epoch.json)"
+    )
+    assert _require_object(evidence["formal_seat_cash_from_events"])["source"] == (
+        f"ssot({expected_root}/account_events.jsonl)"
+    )
+    assert account_config["source"] == f"ssot({expected_root})"
+
+
 def test_paper_trading_is_ignored_without_account_epoch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

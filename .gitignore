@@ -112,6 +112,7 @@ trad-old-backup/
 *.sqlite3
 *.csv
 *.json
+!tools/repo_governance_index.json
 *.dat
 *.bin
 *.pkl

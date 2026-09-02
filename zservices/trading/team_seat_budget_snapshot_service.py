@@ -101,6 +101,11 @@ def _resolve_replay_root_from_account_config(account_config: object | None) -> P
 def _is_isolated_research_account(account_config: object | None) -> bool:
     if not isinstance(account_config, Mapping):
         return False
+    # An explicit research output root is itself an isolation boundary.  Do
+    # not require callers to also repeat research_only/identity flags: older
+    # replay builders may provide only this root.
+    if str(account_config.get("research_root") or "").strip():
+        return True
     identity = account_config.get("research_account_identity")
     if isinstance(identity, Mapping) and identity:
         return True

@@ -228,6 +228,7 @@ def _project_fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
                 "required": False,
                 "url_env_key": "TRAD_TUSHARE_MCP_URL",
                 "allowed_host": "api.tushare.pro",
+                "default_tools_approval_mode": "approve",
                 "enabled_tools": ["daily_basic", "moneyflow"],
             },
             "output_schema_path": paths[7],
@@ -247,6 +248,7 @@ def _publish_and_inbox(
     response: Mapping[str, object],
     runner_status: str = "success",
     exit_code: int | None = 0,
+    historical_replay: bool = False,
 ) -> str:
     published = publish_ai_trading_decision_outbox(
         compact_request=_compact_request(),
@@ -312,7 +314,6 @@ def _publish_and_inbox(
             else "",
             "sandbox": "read-only",
             "required_flags": [
-                "--search",
                 "--json",
                 "--disable",
                 "plugins",
@@ -326,6 +327,7 @@ def _publish_and_inbox(
                 "--skip-git-repo-check",
             ],
             "workspace_mode": "minimal_request_bundle_v1",
+            "historical_replay": historical_replay,
             "attempt_history": [],
         },
     )
@@ -371,6 +373,7 @@ def test_rejected_latest_request_marks_root_pointer_stale(tmp_path: Path) -> Non
         research_root=research,
         response=_response(),
     )
+    assert _validate(project, policy, research, request_id)["status"] == "validated"
     _write_json(
         research / "manifest.json",
         {
@@ -395,6 +398,20 @@ def test_rejected_latest_request_marks_root_pointer_stale(tmp_path: Path) -> Non
     assert root_manifest["status"] == "stale"
     assert root_manifest["latest_validator_status"] == "rejected"
     assert "runner_required_flags_mismatch" in _list(root_manifest["latest_validator_errors"])
+    history_manifest = _dict(
+        json.loads(
+            (
+                research
+                / "history"
+                / "2026-08-26"
+                / request_id
+                / "manifest.json"
+            ).read_text(encoding="utf-8")
+        )
+    )
+    assert history_manifest["status"] == "stale"
+    assert history_manifest["validator_status"] == "rejected"
+    assert "runner_required_flags_mismatch" in _list(history_manifest["validator_errors"])
 
 
 def test_bundle_maps_canonical_ai_skills_into_ephemeral_discovery_paths(
@@ -698,12 +715,12 @@ def test_historical_replay_uses_pit_cutoff_instead_of_current_premarket_window(
         policy_path=policy,
         research_root=research,
         response=_response(),
+        historical_replay=True,
     )
     receipt_path = research / "inbox" / request_id / "runner_receipt.json"
     receipt = _dict(json.loads(receipt_path.read_text(encoding="utf-8")))
     receipt.update(
         {
-            "historical_replay": True,
             "started_at": "2026-08-31T05:44:26+00:00",
             "finished_at": "2026-08-31T05:48:04+00:00",
         }
@@ -752,10 +769,10 @@ def test_historical_replay_rejects_external_evidence(tmp_path: Path) -> None:
         policy_path=policy,
         research_root=research,
         response=response,
+        historical_replay=True,
     )
     receipt_path = research / "inbox" / request_id / "runner_receipt.json"
     receipt = _dict(json.loads(receipt_path.read_text(encoding="utf-8")))
-    receipt["historical_replay"] = True
     _write_json(receipt_path, receipt)
 
     result = _validate(project, policy, research, request_id)

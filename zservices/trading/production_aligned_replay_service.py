@@ -727,6 +727,22 @@ def _build_replay_plan_generation_config(
     )
     if _is_policy_raw_evaluation_target_source(evaluation_target_source):
         max_orders_per_trader = max(8, max_orders_per_trader)
+    # A historical policy-raw replay must never fall back to the mutable
+    # current MarketEnv pointer.  Callers with valid PIT facts pass an
+    # explicit replay-bound override; otherwise keep the evidence unavailable
+    # and let the plan record the gap instead of reading future data.
+    replay_market_env_override = market_env_evidence_override
+    if (
+        _is_policy_raw_evaluation_target_source(evaluation_target_source)
+        and not isinstance(replay_market_env_override, Mapping)
+    ):
+        replay_market_env_override = {
+            "status": "missing",
+            "as_of_date": None,
+            "source": "replay_pit_evidence_required",
+            "replay_bound": True,
+            "reason": "replay_market_env_evidence_not_supplied",
+        }
     return replace(
         cfg,
         max_orders_per_trader=int(max_orders_per_trader),
@@ -742,8 +758,8 @@ def _build_replay_plan_generation_config(
         offline_eval_report_path=str(offline_eval_seed_path.as_posix()),
         evaluation_seat_allocation_mode=str(evaluation_seat_allocation_mode),
         market_env_evidence_override=(
-            dict(market_env_evidence_override)
-            if isinstance(market_env_evidence_override, Mapping)
+            dict(replay_market_env_override)
+            if isinstance(replay_market_env_override, Mapping)
             else None
         ),
     )

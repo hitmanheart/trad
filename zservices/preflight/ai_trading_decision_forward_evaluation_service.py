@@ -157,6 +157,20 @@ def _evaluation_identity(outbox: Mapping[str, object]) -> JsonDict:
     return identity
 
 
+def _fallback_without_request_identity() -> JsonDict:
+    """Stable non-AI identity for a sealed fallback with no request artifact."""
+    return {
+        "policy_version": None,
+        "policy_sha256": None,
+        "transport": None,
+        "provider": None,
+        "model": None,
+        "reasoning_effort": None,
+        "bundle_sha256": None,
+        "identity_status": "unavailable_fallback_without_request",
+    }
+
+
 def _is_relative_to(path: Path, parent: Path) -> bool:
     try:
         path.resolve(strict=False).relative_to(parent.resolve(strict=False))
@@ -444,6 +458,7 @@ def _selection_rows(
             raise ValueError(f"ai_forward_evaluation_selection_source_invalid:{outcome_day}")
         same_day_request_ids = list(outbox_request_ids_by_plan_day.get(plan_day, ()))
         selection_request_id = str(selection.get("request_id") or "")
+        fallback_without_request = False
         if source == "validated":
             if not selection_request_id:
                 raise ValueError(f"ai_forward_evaluation_selection_request_missing:{outcome_day}")
@@ -463,32 +478,47 @@ def _selection_rows(
                 if not outbox:
                     raise ValueError(f"ai_forward_evaluation_selected_outbox_missing:{selection_request_id}")
             elif len(same_day_request_ids) == 0:
-                raise _ForwardEvaluationUnavailable(
-                    f"ai_forward_evaluation_fallback_outbox_missing:{plan_day}:count=0"
-                )
+                # A fallback selection is still a valid F/R/A outcome sample
+                # when no AI request was created. Keep it visible while making
+                # the missing AI provenance explicit and non-usable.
+                fallback_without_request = True
+                outbox = {}
             elif len(same_day_request_ids) != 1:
                 raise ValueError(f"ai_forward_evaluation_fallback_outbox_ambiguous:{plan_day}:count={len(same_day_request_ids)}")
             else:
                 outbox = _dict_or_empty(outbox_by_request_id.get(same_day_request_ids[0]))
         outbox_request_id = str(outbox.get("request_id") or "")
-        if not outbox_request_id:
+        if not outbox_request_id and not fallback_without_request:
             raise ValueError(f"ai_forward_evaluation_outbox_missing:{plan_day}")
         policy = _dict_or_empty(outbox.get("policy"))
         policy_version = str(policy.get("policy_version") or "")
-        if not policy_version:
+        if not policy_version and not fallback_without_request:
             raise ValueError(f"ai_forward_evaluation_policy_version_missing:{outcome_day}")
-        identity = _evaluation_identity(outbox)
+        identity = (
+            _fallback_without_request_identity()
+            if fallback_without_request
+            else _evaluation_identity(outbox)
+        )
         identity_digest = _content_digest(identity)
         clock = _dict_or_empty(_dict_or_empty(outbox.get("compact_request")).get("decision_clock"))
-        if str(clock.get("as_of_date") or "") != plan_day or str(clock.get("execution_date") or "") != outcome_day:
+        if (
+            not fallback_without_request
+            and (
+                str(clock.get("as_of_date") or "") != plan_day
+                or str(clock.get("execution_date") or "") != outcome_day
+            )
+        ):
             raise ValueError(f"ai_forward_evaluation_outbox_clock_mismatch:{outcome_day}")
         cutoff_text = str(clock.get("decision_cutoff") or "")
-        leakage_safe = False
-        try:
-            cutoff = datetime.fromisoformat(cutoff_text)
-            leakage_safe = cutoff.date().isoformat() <= plan_day < outcome_day
-        except ValueError:
-            leakage_safe = False
+        # A fallback carries no AI input, so it is not an AI-valid day, but
+        # its sealed plan/date boundary is still safe for outcome accounting.
+        leakage_safe = True
+        if not fallback_without_request:
+            try:
+                cutoff = datetime.fromisoformat(cutoff_text)
+                leakage_safe = cutoff.date().isoformat() <= plan_day < outcome_day
+            except ValueError:
+                leakage_safe = False
         selected_relative = Path(str(selection.get("selected_plan_path") or ""))
         selected_root = research_root / selected_relative
         path_safe = not selected_relative.is_absolute() and ".." not in selected_relative.parts and _is_relative_to(selected_root, research_root)
@@ -521,21 +551,31 @@ def _selection_rows(
             )
             runner = _dict_or_empty(_dict_or_empty(manifest).get("runner_identity"))
             manifest_bundle = _dict_or_empty(_dict_or_empty(manifest).get("bundle"))
-            if (
-                manifest is None
+            manifest_identity_valid = (
+                manifest is not None
+                and str(manifest.get("request_id") or "") == outbox_request_id
+                and str(manifest.get("as_of_date") or "") == plan_day
+                and str(manifest.get("policy_version") or "") == policy_version
+                and str(manifest_bundle.get("bundle_sha256") or "") == str(identity["bundle_sha256"])
+                and str(runner.get("provider") or "") == str(identity["provider"])
+                and str(runner.get("model") or "") == str(identity["model"])
+                and str(runner.get("reasoning_effort") or "") == str(identity["reasoning_effort"])
+            )
+            # A later revalidation can legitimately mark an already sealed
+            # validated sample stale.  Keep the sample visible as an invalid
+            # AI call so the caller can report the exact gap; do not let it
+            # crash the whole read-only evaluation or count it as valid.
+            if validator_status == "rejected" and manifest_identity_valid:
+                ai_call_valid = False
+            elif (
+                not manifest_identity_valid
                 or str(manifest.get("status") or "") != "validated"
-                or str(manifest.get("request_id") or "") != outbox_request_id
-                or str(manifest.get("as_of_date") or "") != plan_day
-                or str(manifest.get("policy_version") or "") != policy_version
-                or str(manifest_bundle.get("bundle_sha256") or "") != str(identity["bundle_sha256"])
-                or str(runner.get("provider") or "") != str(identity["provider"])
-                or str(runner.get("model") or "") != str(identity["model"])
-                or str(runner.get("reasoning_effort") or "") != str(identity["reasoning_effort"])
             ):
                 raise ValueError(f"ai_forward_evaluation_manifest_identity_mismatch:{outcome_day}")
-            # Historical fixtures predating the receipt field remain readable;
-            # when a receipt exists it is authoritative and must be validated.
-            ai_call_valid = validator_receipt is None or validator_status == "validated"
+            else:
+                # Historical fixtures predating the receipt field remain
+                # readable; when a receipt exists it is authoritative.
+                ai_call_valid = validator_receipt is None or validator_status == "validated"
         modified: JsonDict = {}
         executed_discovery: JsonDict = {}
         discovery_symbols = _discovery_symbols_by_trader(outbox)
@@ -559,7 +599,7 @@ def _selection_rows(
             {
                 "execution_date": outcome_day,
                 "plan_date": plan_day,
-                "policy_version": policy_version,
+                "policy_version": policy_version or None,
                 "evaluation_identity": identity,
                 "evaluation_identity_digest": identity_digest,
                 "selection_source": source,

@@ -111,17 +111,42 @@ def resolve_structure_intent_window(
     *,
     root: Path,
     trade_date: str,
+    require_dated_history: bool = False,
 ) -> tuple[Path | None, JsonDict | None]:
-    """Resolve the same structure-intent file and window used by the stock pool."""
+    """Resolve the same structure-intent file and window used by the stock pool.
+
+    Strict replay callers may require an immutable report whose filename is
+    dated with the requested trade date.  Live callers retain the historical
+    fallback behavior when that exact report is not available.
+    """
     if not root.exists():
         return None, None
     candidate_paths: list[Path] = []
-    report_last = root / "structure_intent_report_last.json"
-    if report_last.exists():
-        candidate_paths.append(report_last)
     history_dir = root / "structure_intent_report_history"
+    dated_history: list[Path] = []
+    other_history: list[Path] = []
     if history_dir.exists():
-        candidate_paths.extend(sorted(history_dir.glob("*.json"), reverse=True))
+        # Historical replay must prefer the immutable, date-stamped report.
+        # `report_last` is a mutable live pointer and may later be regenerated
+        # with a different set of windows.
+        dated_history = sorted(
+            history_dir.glob(f"{str(trade_date or '').strip()}_*.json"),
+            reverse=True,
+        )
+        other_history = sorted(
+            (
+                path
+                for path in history_dir.glob("*.json")
+                if path not in set(dated_history)
+            ),
+            reverse=True,
+        )
+    candidate_paths.extend(dated_history)
+    if not require_dated_history:
+        candidate_paths.extend(other_history)
+        report_last = root / "structure_intent_report_last.json"
+        if report_last.exists():
+            candidate_paths.append(report_last)
 
     target_trade_date = str(trade_date or "").strip()
     for path in candidate_paths:

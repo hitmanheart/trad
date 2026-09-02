@@ -27,7 +27,6 @@ _REPLAY_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _REQUEST_ID_PATTERN = re.compile(r"^atd_[0-9a-f]{32}$")
 _ISO_DATE_PATTERN = re.compile(r"^20\d{2}-\d{2}-\d{2}$")
 _RUNNER_REQUIRED_FLAGS = [
-    "--search",
     "--json",
     "--disable",
     "plugins",
@@ -40,6 +39,7 @@ _RUNNER_REQUIRED_FLAGS = [
     "--ignore-rules",
     "--skip-git-repo-check",
 ]
+_REPLAY_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 
 
 class TradingCalendarLike:
@@ -120,7 +120,16 @@ def _path_is_under_replay_root(
         return False
     marker = _replay_path_marker(project=project, replay_root=replay_root)
     if allow_replay_relative and not text.startswith("/"):
-        return text.startswith(("reports/", "accounts/"))
+        # Receipts may use either a replay-root-relative shorthand (the
+        # historical ``accounts/``/``reports/`` form) or the stable
+        # project-relative path emitted by the runner.  Both are valid only
+        # when traversal segments are absent and, for project-relative paths,
+        # the exact replay marker is used.
+        if any(part in {"..", "."} for part in text.split("/")):
+            return False
+        return text.startswith(("reports/", "accounts/")) or text.startswith(
+            f"{marker}/"
+        )
     # Receipts may be emitted by the host or /app container.  Both retain the
     # stable ``ai_trading/runtime/replay/runs/<id>`` suffix.
     bounded = f"/{text.strip('/')}"
@@ -463,6 +472,46 @@ def audit_ai_historical_replay_run(
                     if str(runner.get("status") or "") != "success":
                         errors.append("runner_not_success")
                     errors.extend(_historical_runner_contract_errors(runner))
+                # A successful runner/validator pair is not sufficient to
+                # call a model day complete: the compiled target may be
+                # partial and the finalizer may have fallen back.  Inspect
+                # the target when present so those days cannot enter a
+                # complete four-seat comparison unnoticed.
+                target_path = request_dir / "target_portfolio.json"
+                if target_path.exists():
+                    target = _read_json(target_path)
+                    if target is None:
+                        errors.append("target_portfolio_missing_or_invalid")
+                    else:
+                        if str(target.get("status") or "") != "ready":
+                            errors.append("target_portfolio_not_ready")
+                        seats = target.get("seats")
+                        if not isinstance(seats, Mapping):
+                            errors.append("target_portfolio_seats_missing_or_invalid")
+                        else:
+                            for trader in _REPLAY_TRADERS:
+                                seat = seats.get(trader)
+                                if not isinstance(seat, Mapping) or str(
+                                    seat.get("status") or ""
+                                ) != "accepted":
+                                    errors.append(f"target_seat_not_accepted:{trader}")
+                    finalize = _read_json(
+                        target_root / "inbox" / request_id / "shadow_finalize_receipt.json"
+                    )
+                    if finalize is None:
+                        errors.append("shadow_finalize_receipt_missing_or_invalid")
+                    else:
+                        if finalize.get("research_only") is not True:
+                            errors.append("shadow_finalize_not_research_only")
+                        if finalize.get("account_write_performed") is not False:
+                            errors.append("shadow_finalize_account_write_not_false")
+                        if str(finalize.get("status") or "") != "materialized":
+                            errors.append("shadow_finalize_not_materialized")
+                        selection = finalize.get("execution_selection")
+                        if not isinstance(selection, Mapping) or str(
+                            selection.get("selection_source") or ""
+                        ) != "validated":
+                            errors.append("shadow_finalize_selection_not_validated")
                 row_status = "valid" if not errors else "rejected"
                 if row_status == "valid":
                     validated_days.add(day)

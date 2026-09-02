@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -108,3 +109,79 @@ def test_resolve_num_predict_supports_bounded_explicit_override() -> None:
     assert assistant._resolve_num_predict({"max_output_tokens": 2048}) == 2048
     with pytest.raises(assistant.LocalModelAssistantError, match="max_output_tokens_out_of_range"):
         assistant._resolve_num_predict({"max_output_tokens": 64})
+
+
+def test_existing_run_lock_rejects_without_overwriting_receipt(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "ai_local").mkdir()
+    (tmp_path / assistant.POLICY_RELATIVE_PATH).write_text("# policy\n", encoding="utf-8")
+    (tmp_path / "evidence.txt").write_text("fact: 1\n", encoding="utf-8")
+    task_path = tmp_path / "task.json"
+    task_path.write_text(json.dumps(_task(task_id="busy_task"), ensure_ascii=False), encoding="utf-8")
+    run_dir = tmp_path / assistant.RUNS_RELATIVE_PATH / "busy_task"
+    run_dir.mkdir(parents=True)
+    (run_dir / assistant.RUN_LOCK_NAME).write_text("pid=123\n", encoding="ascii")
+    sentinel = {"status": "success", "task_id": "busy_task"}
+    (run_dir / "receipt.json").write_text(json.dumps(sentinel), encoding="utf-8")
+
+    monkeypatch.setattr(assistant, "_project_root", lambda: tmp_path)
+    with pytest.raises(assistant.LocalModelAssistantBusyError, match="local_model_task_busy:busy_task"):
+        assistant.run(task_path, endpoint=assistant.DEFAULT_ENDPOINT, model=assistant.DEFAULT_MODEL, timeout=2)
+
+    assert json.loads((run_dir / "receipt.json").read_text(encoding="utf-8")) == sentinel
+    assert (run_dir / assistant.RUN_LOCK_NAME).exists()
+
+
+def test_run_releases_lock_after_success(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    (tmp_path / "ai_local").mkdir()
+    (tmp_path / assistant.POLICY_RELATIVE_PATH).write_text("# policy\n", encoding="utf-8")
+    (tmp_path / "evidence.txt").write_text("fact: 1\n", encoding="utf-8")
+    task_path = tmp_path / "task.json"
+    task_path.write_text(json.dumps(_task(task_id="release_task"), ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(assistant, "_project_root", lambda: tmp_path)
+    monkeypatch.setattr(assistant, "_probe_ollama", lambda endpoint, timeout: [assistant.DEFAULT_MODEL])
+    monkeypatch.setattr(
+        assistant,
+        "_call_ollama",
+        lambda endpoint, model, system_prompt, user_prompt, timeout, *, num_predict: {
+            "message": {"content": json.dumps(_result(), ensure_ascii=False)}
+        },
+    )
+
+    output = assistant.run(
+        task_path, endpoint=assistant.DEFAULT_ENDPOINT, model=assistant.DEFAULT_MODEL, timeout=2
+    )
+
+    run_dir = Path(str(output["run_dir"]))
+    assert not (run_dir / assistant.RUN_LOCK_NAME).exists()
+
+
+def test_stale_run_lock_can_be_reclaimed(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    run_dir.mkdir(parents=True)
+    lock_path = run_dir / assistant.RUN_LOCK_NAME
+    lock_path.write_text("pid=99999999\n", encoding="ascii")
+    old_time = assistant.time.time() - assistant.RUN_LOCK_STALE_SECONDS - 1
+    os.utime(lock_path, (old_time, old_time))
+
+    acquired = assistant._acquire_run_lock(run_dir)
+
+    assert acquired == lock_path
+    assert lock_path.exists()
+    assistant._release_run_lock(acquired)
+    assert not lock_path.exists()
+
+
+def test_old_lock_from_live_process_is_not_reclaimed(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    run_dir.mkdir(parents=True)
+    lock_path = run_dir / assistant.RUN_LOCK_NAME
+    lock_path.write_text(f"pid={os.getpid()}\n", encoding="ascii")
+    old_time = assistant.time.time() - assistant.RUN_LOCK_STALE_SECONDS - 1
+    os.utime(lock_path, (old_time, old_time))
+
+    with pytest.raises(assistant.LocalModelAssistantBusyError, match="local_model_task_busy:run"):
+        assistant._acquire_run_lock(run_dir)
+
+    assert lock_path.exists()

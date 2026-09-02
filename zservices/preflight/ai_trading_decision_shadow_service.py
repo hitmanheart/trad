@@ -530,6 +530,41 @@ def _validated_plan_identity(plan_root: Path) -> JsonDict:
     return shadow
 
 
+def _validated_artifact_errors(
+    *,
+    research_root: Path,
+    plan_date: str,
+    request_id: str,
+) -> list[str]:
+    """Require the plan's current validation evidence before A can consume it."""
+    errors: list[str] = []
+    manifest = _read_json_dict(
+        research_root / "history" / plan_date / request_id / "manifest.json"
+    )
+    if manifest is None:
+        errors.append("history_manifest_missing_or_invalid")
+    else:
+        if str(manifest.get("status") or "") != "validated":
+            errors.append("history_manifest_not_validated")
+        if manifest.get("research_only") is not True:
+            errors.append("history_manifest_not_research_only")
+        if str(manifest.get("request_id") or "") != request_id:
+            errors.append("history_manifest_request_id_mismatch")
+        if str(manifest.get("as_of_date") or "") != plan_date:
+            errors.append("history_manifest_date_mismatch")
+    validator = _read_json_dict(
+        research_root / "inbox" / request_id / "validator_receipt.json"
+    )
+    if validator is None:
+        errors.append("validator_receipt_missing_or_invalid")
+    else:
+        if str(validator.get("status") or "") != "validated":
+            errors.append("validator_receipt_not_validated")
+        if str(validator.get("request_id") or "") != request_id:
+            errors.append("validator_receipt_request_id_mismatch")
+    return errors
+
+
 def _request_identity_from_outbox(
     *,
     research_root: Path,
@@ -608,16 +643,24 @@ def seal_ai_trading_decision_execution_selection(
                 as_of_date=plan_day,
                 plan_kind="a_validated",
             )
-            exact_identity = _validated_plan_identity(exact_candidate)
-            if (
-                str(exact_identity.get("request_id") or "") != request_id
-                or str(exact_identity.get("ai_input_fingerprint") or "")
-                != str(request_identity.get("ai_input_fingerprint") or "")
-                or str(exact_identity.get("policy_version") or "")
-                != str(request_identity.get("policy_version") or "")
-            ):
-                raise ValueError("validated_shadow_plan_request_identity_mismatch")
-            candidate_rows.append((exact_candidate, exact_identity))
+            artifact_errors = _validated_artifact_errors(
+                research_root=research,
+                plan_date=plan_day,
+                request_id=request_id,
+            )
+            # A rejected or stale validated artifact must never outrank the
+            # deterministic fallback plan.
+            if not artifact_errors:
+                exact_identity = _validated_plan_identity(exact_candidate)
+                if (
+                    str(exact_identity.get("request_id") or "") != request_id
+                    or str(exact_identity.get("ai_input_fingerprint") or "")
+                    != str(request_identity.get("ai_input_fingerprint") or "")
+                    or str(exact_identity.get("policy_version") or "")
+                    != str(request_identity.get("policy_version") or "")
+                ):
+                    raise ValueError("validated_shadow_plan_request_identity_mismatch")
+                candidate_rows.append((exact_candidate, exact_identity))
     elif use_validated:
         validated_day_root = research / "plans" / AI_TRACK_ID / "validated" / plan_day
         candidates = (
@@ -632,7 +675,15 @@ def seal_ai_trading_decision_execution_selection(
                 as_of_date=plan_day,
                 plan_kind="a_validated",
             )
-            candidate_rows.append((candidate, _validated_plan_identity(candidate)))
+            candidate_identity = _validated_plan_identity(candidate)
+            candidate_request_id = str(candidate_identity.get("request_id") or "")
+            if not candidate_request_id or _validated_artifact_errors(
+                research_root=research,
+                plan_date=plan_day,
+                request_id=candidate_request_id,
+            ):
+                continue
+            candidate_rows.append((candidate, candidate_identity))
         if len(candidate_rows) > 1:
             identities = {
                 (
@@ -732,9 +783,37 @@ def _load_sealed_selection_plan_root(
     selected = research_root / selected_relative
     if not _is_relative_to(selected, research_root):
         raise ValueError("a_execution_selection_plan_path_invalid")
+    source = str(receipt.get("selection_source") or "")
+    if source == "validated":
+        request_id = str(receipt.get("request_id") or "")
+        expected = (
+            research_root
+            / "plans"
+            / AI_TRACK_ID
+            / "validated"
+            / plan_date
+            / request_id
+        )
+    elif source == "fallback":
+        expected = research_root / "plans" / AI_TRACK_ID / "fallback" / plan_date
+    else:
+        raise ValueError("a_execution_selection_source_invalid")
+    if selected.resolve(strict=False) != expected.resolve(strict=False):
+        raise ValueError("a_execution_selection_plan_path_invalid")
     actual_digest = _plan_root_digest(selected)
     if actual_digest != str(receipt.get("selected_plan_content_digest") or ""):
         raise ValueError("a_execution_selection_plan_content_changed")
+    if source == "validated":
+        errors = _validated_artifact_errors(
+            research_root=research_root,
+            plan_date=plan_date,
+            request_id=request_id,
+        )
+        if errors:
+            raise ValueError(
+                "a_execution_selection_validated_artifact_invalid:"
+                + ",".join(errors)
+            )
     return selected
 
 
@@ -1347,6 +1426,71 @@ def _write_finalize_receipt(
     return {**dict(payload), "write_status": write_status, "path": path.as_posix()}
 
 
+def _seal_selection_for_finalize(
+    *,
+    project_root: Path,
+    research_root: Path,
+    plan_date: str,
+    execution_date: str,
+    request_id: str,
+    use_validated: bool,
+    reuse_existing: bool = False,
+) -> JsonDict:
+    """Seal a request or resolve an already sealed selection without rewriting it."""
+
+    selection_path = _selection_path(
+        research_root=research_root,
+        execution_date=execution_date,
+    )
+    if reuse_existing and selection_path.exists():
+        # Rejection paths must not compete with a selection already chosen for
+        # this execution date.  Validate the immutable receipt and referenced
+        # plan before returning it; malformed or changed content remains a
+        # hard failure.
+        _load_sealed_selection_plan_root(
+            research_root=research_root,
+            plan_date=plan_date,
+            execution_date=execution_date,
+        )
+        existing = _read_json_dict(selection_path)
+        if existing is None:
+            raise ValueError("a_execution_selection_missing_or_invalid")
+        return {
+            **existing,
+            "write_status": "exists",
+            "selection_resolution": "already_sealed",
+            "selection_path": selection_path.as_posix(),
+        }
+
+    try:
+        return seal_ai_trading_decision_execution_selection(
+            project_root=project_root,
+            research_root=research_root,
+            plan_date=plan_date,
+            execution_date=execution_date,
+            request_id=request_id,
+            use_validated=use_validated,
+        )
+    except ValueError as exc:
+        error = str(exc)
+        prefix = "immutable_json_content_conflict:"
+        if not error.startswith(prefix):
+            raise
+        existing = _read_json_dict(selection_path)
+        if existing is None:
+            # Preserve the original fail-closed behavior if the conflict is
+            # not backed by a readable immutable selection.
+            raise
+        return {
+            "status": "conflict",
+            "reason": "execution_date_already_sealed",
+            "error": "immutable_json_content_conflict",
+            "selection_path": selection_path.as_posix(),
+            "request_id": request_id,
+            "existing_selection": existing,
+        }
+
+
 def finalize_ai_trading_decision_shadow_plan(
     *,
     request_id: str,
@@ -1424,14 +1568,30 @@ def finalize_ai_trading_decision_shadow_plan(
                 research_root=research,
                 request_id=request_id,
             )
-            selection = seal_ai_trading_decision_execution_selection(
+            selection = _seal_selection_for_finalize(
                 project_root=project,
                 research_root=research,
                 plan_date=str(request_identity.get("plan_date") or ""),
                 execution_date=str(request_identity.get("execution_date") or ""),
                 request_id=request_id,
                 use_validated=False,
+                reuse_existing=True,
             )
+            if str(selection.get("status") or "") == "conflict":
+                return _write_finalize_receipt(
+                    research_root=research,
+                    request_id=request_id,
+                    payload={
+                        "schema_version": AI_SHADOW_FINALIZE_RECEIPT_SCHEMA_VERSION,
+                        "status": "execution_selection_conflict",
+                        "request_id": request_id,
+                        "research_only": True,
+                        "track_id": AI_TRACK_ID,
+                        "account_write_performed": False,
+                        "validation": validation,
+                        "execution_selection": selection,
+                    },
+                )
         return _write_finalize_receipt(
             research_root=research,
             request_id=request_id,
@@ -1505,13 +1665,14 @@ def finalize_ai_trading_decision_shadow_plan(
         not in {"accepted", "fallback"}
     )
     if unavailable_seats:
-        selection = seal_ai_trading_decision_execution_selection(
+        selection = _seal_selection_for_finalize(
             project_root=project,
             research_root=research,
             plan_date=plan_day,
             execution_date=execution_day,
             request_id=request_id,
             use_validated=False,
+            reuse_existing=True,
         )
         return _write_finalize_receipt(
             research_root=research,
@@ -1595,14 +1756,27 @@ def finalize_ai_trading_decision_shadow_plan(
                     target_root=target_root,
                 )
         status = "materialized"
-    selection = seal_ai_trading_decision_execution_selection(
-        project_root=project,
-        research_root=research,
-        plan_date=plan_day,
-        execution_date=execution_day,
-        request_id=request_id,
-        use_validated=True,
-    )
+        selection = _seal_selection_for_finalize(
+            project_root=project,
+            research_root=research,
+            plan_date=plan_day,
+            execution_date=execution_day,
+            request_id=request_id,
+            use_validated=True,
+        )
+    if str(selection.get("status") or "") == "conflict":
+        return _write_finalize_receipt(
+            research_root=research,
+            request_id=request_id,
+            payload={
+                **receipt_base,
+                "status": "execution_selection_conflict",
+                "validated_plan_path": target_root.as_posix(),
+                "validated_plan_content_digest": _plan_root_digest(target_root),
+                "execution_selection": selection,
+                "account_write_performed": False,
+            },
+        )
     return _write_finalize_receipt(
         research_root=research,
         request_id=request_id,

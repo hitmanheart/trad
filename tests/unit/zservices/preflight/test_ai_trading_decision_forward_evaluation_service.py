@@ -342,7 +342,7 @@ def test_fallback_day_remains_outcome_but_is_not_valid_ai_call(tmp_path: Path) -
     assert result["selection_evidence"][0]["fallback_used"] is True
 
 
-def test_fallback_without_same_day_outbox_returns_structured_unavailable(
+def test_fallback_without_same_day_outbox_remains_visible_without_ai_provenance(
     tmp_path: Path,
 ) -> None:
     project, research, formal = _fixture_roots(tmp_path)
@@ -359,13 +359,60 @@ def test_fallback_without_same_day_outbox_returns_structured_unavailable(
 
     result = _resolve(project, research, formal)
 
-    assert result["status"] == "unavailable"
+    assert result["status"] == "collecting"
     assert result["research_only"] is True
     assert result["write_performed"] is False
     assert result["outcome_day_count"] == 1
+    assert result["outcome_valid_day_count"] == 1
+    assert result["ai_call_valid_day_count"] == 0
+    assert result["technical_valid_day_count"] == 0
+    assert result["fallback_day_count"] == 1
+    evidence = result["selection_evidence"][0]
+    assert evidence["request_id"] == ""
+    assert evidence["policy_version"] is None
+    assert evidence["fallback_used"] is True
+    assert evidence["ai_call_valid"] is False
+    assert evidence["technical_valid"] is False
+    assert evidence["evaluation_identity"]["identity_status"] == "unavailable_fallback_without_request"
+
+
+def test_rejected_revalidation_is_structured_unavailable_not_traceback(
+    tmp_path: Path,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(1) for lane in ("F", "R", "A")}
+    _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=1,
+        lane_values=values,
+    )
+    selection = json.loads(
+        (
+            research
+            / "execution_selections"
+            / "A"
+            / "2026-01-06.json"
+        ).read_text(encoding="utf-8")
+    )
+    request_id = str(selection["request_id"])
+    manifest_path = research / "history" / "2026-01-05" / request_id / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["status"] = "stale"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    _write_json(
+        research / "inbox" / request_id / "validator_receipt.json",
+        {"status": "rejected", "request_id": request_id, "errors": ["policy_content_drift"]},
+    )
+
+    result = _resolve(project, research, formal)
+
+    assert result["status"] == "unavailable"
+    assert result["ai_call_valid_day_count"] == 0
     assert result["reasons"] == [
-        "ai_forward_evaluation_fallback_outbox_missing:2026-01-05:count=0"
+        "validated_ai_artifact_not_currently_validated:2026-01-06"
     ]
+    assert result["selection_evidence"][0]["ai_call_valid"] is False
 
 
 def test_fallback_with_multiple_same_day_outboxes_remains_visible_ambiguity(

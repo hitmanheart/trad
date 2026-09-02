@@ -503,6 +503,14 @@ class AccountSnapshotService:
         reset_day = _try_parse_date(reset_at[:10])
         return reset_day
 
+    def _ssot_source(self, path: Path) -> str:
+        """Identify the ledger or account root actually owned by this service."""
+        try:
+            display_path = path.resolve().relative_to(Path.cwd().resolve()).as_posix()
+        except (OSError, ValueError):
+            display_path = path.as_posix()
+        return f"ssot({display_path})"
+
     def _resolve_epoch_seed_for_events(self, *, as_of_day: date) -> tuple[float, date | None, JsonDict]:
         raw = _load_account_epoch(self.paths.base_dir)
         if not isinstance(raw, dict):
@@ -518,7 +526,7 @@ class AccountSnapshotService:
             float(initial_capital),
             reset_day,
             {
-                "source": "ssot(runtime_data/accounting/account_epoch.json)",
+                "source": self._ssot_source(self.paths.base_dir / "account_epoch.json"),
                 "epoch_id": str(raw.get("epoch_id") or ""),
                 "reset_at": reset_day.isoformat(),
                 "initial_capital": float(initial_capital),
@@ -791,7 +799,7 @@ class AccountSnapshotService:
         account_config: JsonDict = {
             "as_of_date": str(as_of_date),
             "timezone": str(self.timezone),
-            "source": "ssot(runtime_data/accounting)",
+            "source": self._ssot_source(self.paths.base_dir),
             "positions_schema_version": "account_positions_v1",
             "total_value": float(total_value),
             "cash": float(cash),
@@ -832,7 +840,7 @@ class AccountSnapshotService:
     def _try_build_snapshot(self, *, as_of_date: str) -> JsonDict:
         reasons: list[str] = []
         evidence: JsonDict = {
-            "source": "ssot(runtime_data/accounting/account_events.jsonl)",
+            "source": self._ssot_source(self.paths.base_dir / "account_events.jsonl"),
         }
         out: JsonDict = {
             "as_of_date": str(as_of_date),
@@ -991,7 +999,7 @@ class AccountSnapshotService:
                 if str(seat_id) in _formal_seat_ids()
             }
             evidence["formal_seat_cash_from_events"] = {
-                "source": "ssot(runtime_data/accounting/account_events.jsonl)",
+                "source": self._ssot_source(self.paths.base_dir / "account_events.jsonl"),
                 "mode": "event_ledger_named_seat_cash_v1",
                 "seed": dict(seat_seed_evidence),
             }
@@ -1110,7 +1118,7 @@ class AccountSnapshotService:
                 if str(seat_id) in _formal_seat_ids()
             }
             evidence["formal_seat_cash_from_events"] = {
-                "source": "ssot(runtime_data/accounting/account_events.jsonl)",
+                "source": self._ssot_source(self.paths.base_dir / "account_events.jsonl"),
                 "mode": "event_ledger_named_seat_cash_v1",
                 "seed": dict(seat_seed_evidence),
             }

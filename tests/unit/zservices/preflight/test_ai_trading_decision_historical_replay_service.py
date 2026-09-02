@@ -256,6 +256,33 @@ def test_audit_accepts_complete_model_replay_stage(tmp_path: Path) -> None:
     assert result["validated_day_count"] == 1
 
 
+def test_audit_rejects_historical_search_capability_flag(tmp_path: Path) -> None:
+    day = "2026-01-05"
+    _write_inputs(tmp_path, day)
+    build_ai_historical_replay_preflight(
+        replay_id="search_flag_demo",
+        start_date=day,
+        end_date=day,
+        project_root=tmp_path,
+        calendar_service=_Calendar([day]),
+    )
+    root = tmp_path / "ai_trading" / "runtime" / "replay" / "runs" / "search_flag_demo"
+    request_id = "atd_" + "9" * 32
+    _make_model_replay_child(root, day, request_id)
+    runner_path = root / "inbox" / request_id / "runner_receipt.json"
+    runner = json.loads(runner_path.read_text(encoding="utf-8"))
+    runner["required_flags"] = ["--search", *runner["required_flags"]]
+    runner_path.write_text(json.dumps(runner), encoding="utf-8")
+
+    result = audit_ai_historical_replay_run(
+        replay_id="search_flag_demo", project_root=tmp_path
+    )
+
+    assert result["status"] == "partial"
+    assert result["days"][0]["status"] == "rejected"
+    assert "runner_required_flags_mismatch" in result["days"][0]["errors"]
+
+
 def _make_model_replay_child(root: Path, day: str, request_id: str) -> None:
     _write_json(
         root / "history" / day / request_id / "manifest.json",
@@ -269,7 +296,26 @@ def _make_model_replay_child(root: Path, day: str, request_id: str) -> None:
     )
     _write_json(
         root / "inbox" / request_id / "runner_receipt.json",
-        {"status": "success", "historical_replay": True},
+        {
+            "schema_version": "ai_trading_decision_runner_receipt_v2",
+            "status": "success",
+            "historical_replay": True,
+            "required_flags": [
+                "--json",
+                "--disable",
+                "plugins",
+                "--disable",
+                "remote_plugin",
+                "--output-schema",
+                "--ephemeral",
+                "--sandbox",
+                "read-only",
+                "--ignore-rules",
+                "--skip-git-repo-check",
+            ],
+            "tool_activity_status": "none_observed",
+            "tool_event_count": 0,
+        },
     )
     _write_json(root / "inbox" / request_id / "validator_receipt.json", {"status": "validated"})
     manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
@@ -366,3 +412,124 @@ def test_audit_accepts_replay_local_team_paths_and_rejects_cross_account_sharing
     result = audit_ai_historical_replay_run(replay_id="path_scope_demo", project_root=tmp_path)
     assert result["status"] == "partial"
     assert "team_account_exposure_last_path_shared_across_accounts" in result["days"][0]["errors"]
+
+
+def test_audit_accepts_project_relative_replay_team_paths(tmp_path: Path) -> None:
+    day = "2026-01-05"
+    _write_inputs(tmp_path, day)
+    build_ai_historical_replay_preflight(
+        replay_id="project_relative_path_demo",
+        start_date=day,
+        end_date=day,
+        project_root=tmp_path,
+        calendar_service=_Calendar([day]),
+    )
+    root = (
+        tmp_path
+        / "ai_trading"
+        / "runtime"
+        / "replay"
+        / "runs"
+        / "project_relative_path_demo"
+    )
+    _make_model_replay_child(root, day, "atd_" + "f" * 32)
+    relative_root = (
+        "ai_trading/runtime/replay/runs/project_relative_path_demo/"
+        "accounts/A/reports/team_account_exposure/"
+        "team_account_exposure_last.json"
+    )
+    _write_json(
+        root / "plans" / "A" / day / "trading_plan_A.json",
+        {
+            "diagnostics": {
+                "team_account_exposure": {
+                    "inputs": {
+                        "account_source": (
+                            "ssot(ai_trading/runtime/replay/runs/"
+                            "project_relative_path_demo/accounts/A)"
+                        )
+                    },
+                    "artifacts": {"last_path": relative_root},
+                }
+            }
+        },
+    )
+    result = audit_ai_historical_replay_run(
+        replay_id="project_relative_path_demo", project_root=tmp_path
+    )
+    assert result["status"] == "valid"
+    assert result["days"][0]["status"] == "valid"
+
+
+def test_audit_rejects_partial_target_portfolio_from_complete_model_stage(
+    tmp_path: Path,
+) -> None:
+    day = "2026-01-05"
+    _write_inputs(tmp_path, day)
+    build_ai_historical_replay_preflight(
+        replay_id="partial_target_demo",
+        start_date=day,
+        end_date=day,
+        project_root=tmp_path,
+        calendar_service=_Calendar([day]),
+    )
+    root = tmp_path / "ai_trading" / "runtime" / "replay" / "runs" / "partial_target_demo"
+    _make_model_replay_child(root, day, "atd_" + "1" * 32)
+    _write_json(
+        root / "history" / day / ("atd_" + "1" * 32) / "target_portfolio.json",
+        {
+            "status": "partial",
+            "seats": {
+                "stable": {"status": "accepted"},
+                "trend": {"status": "unavailable"},
+                "opportunistic": {"status": "accepted"},
+                "explorer": {"status": "accepted"},
+            },
+        },
+    )
+    result = audit_ai_historical_replay_run(
+        replay_id="partial_target_demo", project_root=tmp_path
+    )
+    assert result["status"] == "partial"
+    assert result["days"][0]["status"] == "rejected"
+    assert "target_portfolio_not_ready" in result["days"][0]["errors"]
+    assert "target_seat_not_accepted:trend" in result["days"][0]["errors"]
+
+
+def test_audit_rejects_target_with_fallback_finalizer(tmp_path: Path) -> None:
+    day = "2026-01-05"
+    _write_inputs(tmp_path, day)
+    build_ai_historical_replay_preflight(
+        replay_id="fallback_finalizer_demo",
+        start_date=day,
+        end_date=day,
+        project_root=tmp_path,
+        calendar_service=_Calendar([day]),
+    )
+    root = tmp_path / "ai_trading" / "runtime" / "replay" / "runs" / "fallback_finalizer_demo"
+    request_id = "atd_" + "2" * 32
+    _make_model_replay_child(root, day, request_id)
+    seats = {
+        trader: {"status": "accepted"}
+        for trader in ("stable", "trend", "opportunistic", "explorer")
+    }
+    _write_json(
+        root / "history" / day / request_id / "target_portfolio.json",
+        {"status": "ready", "seats": seats},
+    )
+    _write_json(
+        root / "inbox" / request_id / "shadow_finalize_receipt.json",
+        {
+            "research_only": True,
+            "account_write_performed": False,
+            "status": "materialization_rejected",
+            "execution_selection": {"selection_source": "fallback"},
+        },
+    )
+    result = audit_ai_historical_replay_run(
+        replay_id="fallback_finalizer_demo", project_root=tmp_path
+    )
+    assert result["status"] == "partial"
+    assert result["days"][0]["status"] == "rejected"
+    assert "shadow_finalize_not_materialized" in result["days"][0]["errors"]
+    assert "shadow_finalize_selection_not_validated" in result["days"][0]["errors"]

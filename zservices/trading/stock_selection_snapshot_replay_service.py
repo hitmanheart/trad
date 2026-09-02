@@ -618,6 +618,7 @@ def build_formal_current_replay_request_identity(
         market_env_bindings=market_env_bindings,
         runtime_root=runtime_root,
         apply_formal_score_return_blend=True,
+        require_dated_structure_history=True,
     )
     runtime_inputs_digest = _fingerprint_payload(runtime_inputs)
     if execution_short_history_calendar_lookback_days is None:
@@ -664,6 +665,7 @@ def build_stock_selection_replay_runtime_inputs_identity(
     runtime_root: Path = Path("runtime_data"),
     apply_formal_score_return_blend: bool = False,
     score_return_blend_calibration_snapshot_root: Path | None = None,
+    require_dated_structure_history: bool = False,
 ) -> JsonDict:
     """Bind runtime files using the same resolver semantics as replay loaders."""
     market_env_paths: list[Path] = []
@@ -689,6 +691,7 @@ def build_stock_selection_replay_runtime_inputs_identity(
         path, _window = resolve_structure_intent_window(
             root=structure_root,
             trade_date=day,
+            require_dated_history=require_dated_structure_history,
         )
         if path is None:
             structure_path_by_trade_date[day] = ""
@@ -710,6 +713,17 @@ def build_stock_selection_replay_runtime_inputs_identity(
             "resolved_path_by_trade_date": structure_path_by_trade_date,
         }
     )
+    if require_dated_structure_history:
+        missing_days = [
+            day
+            for day, path in structure_path_by_trade_date.items()
+            if not path
+        ]
+        if missing_days:
+            raise ValueError(
+                "formal_current_structure_intent_dated_history_missing:"
+                + ",".join(sorted(missing_days))
+            )
     calibration_root = (
         score_return_blend_calibration_snapshot_root
         or runtime_root / "stock_selection_history"
@@ -777,6 +791,42 @@ def _replay_request_qualification(
         "missing_fields": sorted(set(missing)),
         "facts_only": True,
     }
+
+
+def _pit_feature_input_issues(
+    *,
+    as_of_date: str,
+    trader_type: str,
+    diagnostics: Mapping[str, object],
+) -> list[JsonDict]:
+    """Find missing point-in-time inputs that can change selector features.
+
+    A selector replay may still be useful as a research diagnostic when an
+    optional snapshot is unavailable, but it must not be presented as a
+    complete same-input attribution.  ``industry_code`` is currently backed
+    by ``stock_basic``; an absent snapshot makes every industry value fall
+    back to ``unknown`` in the serving path.
+    """
+    feature_cols = {
+        str(item).strip()
+        for item in _list_or_empty(diagnostics.get("feature_cols"))
+        if str(item).strip()
+    }
+    if "industry_code" not in feature_cols:
+        return []
+    stock_basic = _dict_or_empty(diagnostics.get("stock_basic_snapshot"))
+    if str(stock_basic.get("status") or "").strip() == "ok":
+        return []
+    return [
+        {
+            "as_of_date": str(as_of_date),
+            "trader_type": str(trader_type),
+            "reason": "stock_basic_snapshot_missing_for_industry_code",
+            "stock_basic_status": str(stock_basic.get("status") or "missing"),
+            "stock_basic_path": str(stock_basic.get("path") or ""),
+            "facts_only": True,
+        }
+    ]
 
 
 def build_stock_selection_replay_layer_identity(snapshot: Mapping[str, object]) -> JsonDict:
@@ -2325,6 +2375,7 @@ def _replay_stock_selection_history_for_days(
     selector_lineage = _selector_lineage_from_context(runner_ctx)
     errors: list[JsonDict] = []
     legacy_identity_skipped_days: list[str] = []
+    pit_feature_input_issues: list[JsonDict] = []
     res: JsonDict = {
         "success": True,
         "generated_at": utc_now_iso(),
@@ -2506,6 +2557,13 @@ def _replay_stock_selection_history_for_days(
                 )
                 continue
             diagnostics = _dict_or_empty(trader_res.get("diagnostics"))
+            pit_feature_input_issues.extend(
+                _pit_feature_input_issues(
+                    as_of_date=str(day),
+                    trader_type=str(trader_type),
+                    diagnostics=diagnostics,
+                )
+            )
             candidate_generation_diag = _dict_or_empty(diagnostics.get("candidate_generation"))
             candidate_generation_by_trader = _dict_or_empty(
                 candidate_generation_diag.get("per_trader")
@@ -2811,6 +2869,8 @@ def _replay_stock_selection_history_for_days(
     )
     if legacy_identity_skipped_days:
         qualification_reasons.append("legacy_identity_skipped_days")
+    if pit_feature_input_issues:
+        qualification_reasons.append("pit_feature_input_missing")
     res["attribution_qualification"] = {
         "status": (
             "do_not_attribute"
@@ -2819,6 +2879,7 @@ def _replay_stock_selection_history_for_days(
         ),
         "legacy_identity_skipped_days": legacy_identity_skipped_days,
         "reasons": sorted({str(reason) for reason in qualification_reasons}),
+        "pit_feature_input_issues": pit_feature_input_issues[:100],
         "facts_only": True,
     }
     if progress_path is not None and not _defer_final_progress:

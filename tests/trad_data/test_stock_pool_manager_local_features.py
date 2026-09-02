@@ -221,6 +221,92 @@ def test_compute_local_market_features_adds_trend_pullback_and_structure_fields(
     assert row["structure_distribution_risk_score"] == 0.18
 
 
+def test_structure_intent_resolver_prefers_dated_history_over_mutable_latest(
+    tmp_path: Path,
+) -> None:
+    from trad_data.stock_pool_manager import resolve_structure_intent_window
+
+    root = tmp_path / "structure_intent_fullscope"
+    history = root / "structure_intent_report_history"
+    history.mkdir(parents=True, exist_ok=True)
+    dated = history / "2026-01-22_probe.json"
+    dated.write_text(
+        json.dumps(
+            {
+                "results": {
+                    "windows": [
+                        {
+                            "status": "ready",
+                            "trade_date": "2026-01-22",
+                            "symbol_readout_map": {"000001.SZ": {"source": "history"}},
+                        }
+                    ]
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (root / "structure_intent_report_last.json").write_text(
+        json.dumps(
+            {
+                "results": {
+                    "windows": [
+                        {
+                            "status": "ready",
+                            "trade_date": "2026-01-22",
+                            "symbol_readout_map": {"000001.SZ": {"source": "latest"}},
+                        }
+                    ]
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    path, window = resolve_structure_intent_window(
+        root=root,
+        trade_date="2026-01-22",
+    )
+
+    assert path == dated
+    assert isinstance(window, dict)
+    assert window["symbol_readout_map"]["000001.SZ"]["source"] == "history"
+
+
+def test_structure_intent_resolver_strict_mode_requires_exact_dated_history(
+    tmp_path: Path,
+) -> None:
+    from trad_data.stock_pool_manager import resolve_structure_intent_window
+
+    root = tmp_path / "structure_intent_fullscope"
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "structure_intent_report_last.json").write_text(
+        json.dumps(
+            {
+                "results": {
+                    "windows": [
+                        {
+                            "status": "ready",
+                            "trade_date": "2026-01-22",
+                            "symbol_readout_map": {"000001.SZ": {}},
+                        }
+                    ]
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    path, window = resolve_structure_intent_window(
+        root=root,
+        trade_date="2026-01-22",
+        require_dated_history=True,
+    )
+
+    assert path is None
+    assert window is None
+
+
 def test_compute_local_market_features_merges_ready_stock_behavior_fields(tmp_path: Path) -> None:
     stock_pool_cfg = {"st_threshold": True}
     spm = _make_spm(stock_pool_cfg)

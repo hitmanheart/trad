@@ -111,10 +111,12 @@ offline-research -> 可验证研究候选 -> 人工审核；不直接进入每�
 - 日 `t` 的 compact request 只允许读取不晚于该日 `decision_cutoff` 的本地点时快照、selector/RL 身份、账户状态和已归档外部证据；动作最早在 `t+1` 执行。
 - 回放生成 R/A RAW 计划时，必须通过 `TradingPlanGenerationConfig.market_env_evidence_override` 绑定该历史日正式计划中已记录且日期匹配的 MarketEnv evidence；一旦绑定，生成器不得读取 `runtime_data/market_env_daily_facts_last.json` 当前指针。历史计划没有可用 evidence 时只写 `external_evidence_status=unavailable`，不以当前指针补齐。
 - 外部新闻、政策、板块和资金证据只有在带发布时间、内容 hash、来源和归档时间的历史材料存在时才可进入回放。当前 WebSearch 不能重建过去页面，因此不能用今天的搜索结果替代历史证据。
+- 当前 Codex CLI 已移除原生 `search_tool` 与 `--search` 参数；live 盘前 runner 不再传递失效开关，实时外部研究统一通过 policy allowlist 的 Tushare MCP 工具完成。临时 Codex 配置对该只读白名单写入 `default_tools_approval_mode = "approve"`，使无人值守调用不等待人工审批；这不等于放开 shell 或文件权限，runner 仍为 `read-only`、plugins/remote_plugin 关闭，且 validator 继续校验工具活动与证据。历史 PIT 回放仍从能力层禁用 MCP/WebSearch，validator 按 `historical_replay` 校验回执，禁止用提示词约束替代能力隔离。
 - 云端模型回放要记录模型、请求指纹、技能 bundle 和响应 hash，并标记 `cloud_historical_unblinded=true`；模型可能凭预训练记忆知道后续事件，这类结果只能筛选方法和发现反例，不能单独证明无偏 alpha。
 - 没有合格外部证据时，回放仍可运行本地事实模式，但必须写明 `external_evidence_status=unavailable/partial`，不得把缺证据伪装成负面事实或完整研究。
 - F、R、A 使用同一历史日期、同一成本、同一 T+1 执行器、同一初始资金和独立连续账户；回放计划、订单和账户只写入本次 replay 根，不写正式 `reports/trader_plans`、`runtime_data/accounting`、selector/RL registry、latest/history/manifest。
 - 回放结果用于快速筛选 skill/规则候选、查找反例和估计收益/MFE/MAE/回撤分布；候选仍须经过后续真实前瞻 F/R/A 才能进入 `trading_system.md` 的 `trial/active`。
+- `success=true` 只表示逐日快照生成没有运行错误，不等于可以归因。若某日模型特征所依赖的点时资料缺失（例如 `industry_code` 没有不晚于决策日的 `stock_basic` 快照），该日仍可保留为 research-only 诊断，但回放资格必须为 `do_not_attribute`，并在 `attribution_qualification.pit_feature_input_issues` 留下日期、席位和缺口原因。
 
 当前阶段边界：`tools/run_ai_trading_decision_historical_replay.py` 负责冻结输入身份和 hash，并写入 `manifest.json` 与逐日 `input_manifest.json`；后续模型、validator、compiler 和统一 T+1 执行器必须在同一 replay 根内留下阶段状态与回执。validator 成功后负责把根 manifest 从 `pit_preflight` 单向推进为 `pit_model_replay_v1`；若仍为 `pit_preflight`、`model_call_performed=false`，或缺少完整的逐日 T+1 与 F/R/A 报告，只能称为“AI 回放准备/单日响应验证”，不能宣称已完成收益回测。当前旧 run 正属于此类混合状态，不能用其目录文件数量或旧 history 标记替代阶段证明。
 
