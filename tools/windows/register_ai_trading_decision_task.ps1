@@ -143,11 +143,19 @@ $action = New-ScheduledTaskAction `
     -WorkingDirectory $resolvedProjectRoot
 # Task Scheduler otherwise exports StopAtDurationEnd=true without a
 # duration, which can leave the one-time trigger stuck after its first run.
-$trigger = New-ScheduledTaskTrigger `
-    -Once `
-    -At ((Get-Date).AddMinutes(1)) `
-    -RepetitionInterval (New-TimeSpan -Minutes $IntervalMinutes) `
-    -RepetitionDuration (New-TimeSpan -Days 3650)
+# Anchor polling to fixed premarket times instead of registration time.  The
+# ScheduledTasks module does not support repetition on a daily trigger, so
+# create a small deterministic set of daily triggers through 09:00.  A
+# registration during the afternoon therefore cannot postpone the next
+# morning's first attempt until that afternoon.
+$firstPremarket = [DateTime]::Today.AddHours(8).AddMinutes(15)
+$premarketTriggers = [System.Collections.Generic.List[object]]::new()
+for ($offset = 0; $offset -le 45; $offset += $IntervalMinutes) {
+    $premarketTriggers.Add(
+        (New-ScheduledTaskTrigger -Daily -At $firstPremarket.AddMinutes($offset))
+    )
+}
+$trigger = @($premarketTriggers)
 $settings = New-ScheduledTaskSettingsSet `
     -StartWhenAvailable `
     -AllowStartIfOnBatteries `

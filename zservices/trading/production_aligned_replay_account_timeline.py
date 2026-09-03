@@ -324,6 +324,10 @@ def _apply_research_snapshot_identity(
     evidence["source"] = f"ssot({(account_root / 'account_events.jsonl').as_posix()})"
     evidence["research_only"] = True
     evidence["not_governed_safe"] = True
+    # ``research_only`` describes the release boundary only.  R/A accounts
+    # are continuous business tracks with their own cash, positions and fills.
+    evidence["business_track"] = True
+    evidence["release_boundary"] = "non_formal"
     evidence["lane_id"] = str(research_identity.get("lane_id") or "")
     evidence["seed_state_digest"] = str(
         research_identity.get("seed_state_digest") or ""
@@ -353,6 +357,8 @@ def _load_research_account_identity(*, account_root: Path, lane_id: str) -> Json
     return {
         "source": ROLLING_RESEARCH_SEED_SOURCE,
         "lane_id": normalized_lane,
+        "business_track": True,
+        "release_boundary": "non_formal",
         "seed_state_digest": seed_state_digest,
         "epoch_id": epoch_id,
         "seed_source_epoch_id": str(epoch.get("seed_source_epoch_id") or ""),
@@ -1012,6 +1018,7 @@ def append_prior_plan_fills_and_build_next_account_config(
         slippage=float(slippage),
         execution_market_snapshot=execution_market_snapshot,
         execution_market_snapshot_provider=execution_market_snapshot_provider,
+        require_research_provenance=True,
     )
     raw_fills = execution.get("fills")
     raw_order_results = execution.get("orders")

@@ -200,6 +200,31 @@ def test_fill_preserves_research_order_provenance(
             assert fill[key] == value
 
 
+def test_research_execution_requires_all_provenance_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A research order with a scope but missing identity fields is rejected."""
+    _forbid_default_market_reads(monkeypatch)
+    orders = _orders()
+    orders[0]["source_scope"] = "research_track_plan"
+
+    with pytest.raises(ValueError, match="research_order_provenance_missing"):
+        execution.execute_named_seat_orders_at_open(
+            prior_snapshot={
+                "as_of_date": PLAN_DATE,
+                "seat_cash_by_id": {"stable": 50000.0},
+                "positions": {},
+            },
+            orders=orders,
+            plan_date=PLAN_DATE,
+            execution_date=EXECUTION_DATE,
+            commission=0.00012,
+            slippage=0.0002,
+            execution_market_snapshot=_snapshot(),
+            require_research_provenance=True,
+        )
+
+
 def test_explicit_snapshot_requires_every_order_symbol(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

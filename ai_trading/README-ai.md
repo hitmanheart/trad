@@ -18,13 +18,16 @@
 - 主业务比较是 `A-F`，回答 AI 分支整体是否优于现行正式流程。
 - `A-R` 只归因 AI 覆盖 RAW 的增量，`F-R` 只解释现行下游相对 RAW 做了什么；两者不是新的正式冠军口径。A 的业务事实可运行、可展示、可持续记账，但在发布边界解除前仍不得写入 F 的正式账户或 registry。
 
+对用户的主读板只需看“两条业务线”：传统 F 线与 AI A 线。R 线保留为内部根因诊断，用来区分 AI 改动和原有下游处理，不把比较页面扩展成三套或更多主业务。AI 通过 `performance-retro` 只读读取统一事实，解释收益、回撤、换手、暴露和差异原因；确定性代码只计算不可替代的原始指标和安全校验。
+
 ## 3. 当前 skills 与关系
 
 - `skills/stock-discovery/`：每日有界额外选股。每席只比较 canonical exact-date rank `21..28`，按席位风格、流动性、波动、价格阶段、下行风险和组合重复度筛选；每席最多 1 只、四席合计最多 2 只，允许全不选。它只提名，不直接生成仓位。
 - `skills/market-research/`：盘前有界取证。消费冻结本地事实和 discovery 提名，按需调用 trad 自有 Tushare MCP 和 WebSearch，补充市场、板块、资金、公告、新闻、政策和隔夜传导证据；不生成仓位。
-- `skills/trading-decision/`：四席研究组合裁决。只消费 compact request 和同次调用冻结的外部证据，形成 A 轨目标；不抓取数据、不写账户、不下单。A 轨目标经确定性 compiler 复用原交易计划生成与执行能力。
+- `skills/trading-decision/`：四席 A 轨业务组合裁决。只消费 compact request 和同次调用冻结的外部证据，形成 A 轨目标；不抓取数据、不写账户、不下单。A 轨目标经确定性 compiler 复用原交易计划生成与执行能力。
 - `skills/stock-watch/`：非持仓关注研究。维护人工指定、受控 discovery 和完整清仓股票，生成 H1/H5/H10/H20 历史条件分布、价格区间、触线与事件失效状态；触线不自动买入。
 - `skills/performance-retro/`：同窗 F/R/A 后验治理。只在成熟检查点归因收益、回撤、换手、暴露、fallback 和实际修改，提出规则或 skill 修订候选；不参与每日决策，不自动发布规则。
+- `skills/independent-opportunity-research/`：AI 业务线的独立机会研究能力。允许跳出 selector 候选池，用 trad 本地数据和按需 MCP/WebSearch 发现股票、分析市场/板块/资金/新闻政策并形成纸面买卖方案；当前不直接进入 A 轨账户或 F/R/A 归因。
 - `skills/offline-research/`：按需产业链或交易方法研究。核验原始材料并用 trad 自有历史数据找反例，只产候选，不进入每日关键路径。
 - `system/trading_system.md`：trad AI 交易体系唯一规则 SSOT。保存经审核的候选、试用、生效、降级和退役规则；skill 只保存方法，不复制规则正文。
 
@@ -44,7 +47,11 @@
 
 该边界优先解决“AI 能否在可比较条件下补回 selector Top20 漏选”，尚不等于完整的 AI 自主全市场发现。只有 20 个成熟 outcome 日证明 discovery 有实际执行覆盖且 A-R/A-F 的收益或风险有增量价值，才评审扩大 rank 范围或名额；否则维持或收窄。
 
-### 3.2 对 trading_system 的借鉴与拒绝复制
+### 3.2 AI 业务线的独立机会研究能力
+
+`stock-discovery` 的受控 rank 21–28 增量和独立机会研究是两个不同问题：前者为了 F/R/A 可归因，后者为了让 AI 不受 selector 边界限制地寻找新机会、评估买卖动作并发现传统链路盲点。后者使用 `independent-opportunity-research` skill：先用本地宽数据筛出有限深研名单，再对不超过 8 个标的按需调用 MCP/WebSearch，输出市场状态、板块传导、个股事实、动作、价格区间和失效条件。结果只写 `ai_trading/runtime/independent_research/`，可供人工阅读、周度复盘和严格 PIT replay；当前不改变 A 轨、F/R 账户、selector/RL 或正式 registry。它是 AI 业务线的能力储备，不另设业务 lane、账户或执行器；成熟后如需进入 A，必须受控扩展现有候选边界。没有明确研究问题时不做无界全市场长篇扫描，以控制成本和噪声。
+
+### 3.3 对 trading_system 的借鉴与拒绝复制
 
 `G:/gp/trading_system` 当前有 9 个正式业务 skill。trad 只借鉴分析维度和闭环纪律，不读取其运行数据，也不复制其个人规则：
 
@@ -71,9 +78,13 @@ stock-discovery -> market-research -> trading-decision -> validator/compiler -> 
 F/R/A 成熟前瞻结果 -> performance-retro -> 人工审核 -> trading_system.md / skill 修订
 
 offline-research -> 可验证研究候选 -> 人工审核；不直接进入每日目标
+
+本地宽数据 + 按需 MCP/WebSearch -> independent-opportunity-research -> 只读纸面方案/独立 replay -> 人工审核或 performance-retro；不进入 F/R/A 主链
 ```
 
 上述能力已完成代码、schema、validator/compiler、policy version 和定向测试接线；这表示“可运行”，不等于已经证明赚钱。研究账户成交在写账前必须完整保留六项 `source_*` provenance；历史上缺字段的 R/A 账本只能标记为不可归因，不能通过补写字段伪装成有效收益证据，必须在新的隔离账户重建后再使用。是否具备真实运行能力仍以当前 SYSTEM 任务、runner/validator receipt、validated manifest 和成熟前瞻结果为准。
+
+F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻评价服务只负责从账户快照、成交、计划和回执计算可审计指标；AI/`performance-retro` 负责阅读统一结果、判断差异、分析根因和提出候选。不得为了让 AI 工作而删除收益、回撤、费用、换手或 PIT 校验等确定性事实计算。只有确认无消费者的重复叙述脚本或旁路报告，才可在迁移读板后退役；当前没有这样的已证实重复入口。
 
 ## 4. 每日单链
 
@@ -130,7 +141,7 @@ offline-research -> 可验证研究候选 -> 人工审核；不直接进入每�
 - `runtime/accounts/{R,A}/`：隔离账户 epoch、事件账本和 exact-date 快照。
 - 团队暴露/预算快照的路径跟随账户来源：正式 `runtime_data/accounting` 只能写正式 `runtime_data/team_*`；replay 账户只能写同一 replay 根下对应账户目录的 `accounts/<lane>/reports/team_account_exposure/` 和 `accounts/<lane>/reports/team_seat_budget/`。研究账户无法解析到合法 replay 根时直接失败，禁止回退正式路径或与其他 lane 共用 `last` 文件。正式 Context Hub 读板还会校验 `inputs.account_source`，研究、回放或来源不明的快照按不可用处理，不能进入正式计划输入。
 - `runtime/plans/R/`：R 轨完整 RAW 研究计划。
-- `runtime/plans/A/{fallback,validated}/`：A 轨保底与验证后研究计划。
+- `runtime/plans/A/{fallback,validated}/`：A 轨保底与验证后业务计划（当前发布边界为非正式），不是静态研究报告。
 - `runtime/execution_selections/A/`：次日一次性 A 轨选择。
 - `runtime/execution_market_snapshots/`：R/A 共同使用的不可变执行行情事实。
 - `runtime/watchlist/`：唯一关注股 store 与 exact-date 日报告；不保存仓位、订单或自动买入状态。
@@ -187,7 +198,7 @@ offline-research -> 可验证研究候选 -> 人工审核；不直接进入每�
 数据健康审计对 `global_versioned` 数据（如板块列表/成分、股票基本信息）严格按请求的 `as_of` 日期选取不晚于该日的最新版本；晚于 `as_of` 的文件只作为未来版本诊断，不得进入历史回放或 RL 输入。若目录只有未来版本，状态为 `future_only`，不会伪装成已就绪。
 
 季报财务指标（`fina_indicator`）属于 `period_based`。发现过披露期半成品时，只能提交 `data_download` 的 `download_mode=quarterly_repair` 请求，携带一个合法季度末 `period`（`0331/0630/0930/1231`）；scheduler 调用事务式 repair，覆盖率不足、空结果或写盘失败均保留旧文件，合格结果才原子替换。该模式不改变 daily/initial_download，也不由审计脚本直接联网长跑。
-- 页面：交易计划页的 AI research-only 并列栏
+- 页面：交易计划页的 AI 业务轨并列栏（明确显示“非正式 F 轨”发布边界）
 
 新窗口不得根据历史回执或文件存在推断当前任务可用。必须实时查询 Windows 任务、policy、最新 runner/validator receipt、validated manifest 和前瞻评价状态。主机任务不存在、当前 policy version 没有真实 validated 样本或成熟 outcome 不足时，只能表述为对应能力尚未完成运行验收。
 

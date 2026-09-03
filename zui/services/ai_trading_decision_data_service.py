@@ -94,6 +94,60 @@ def _unavailable(*, as_of_date: str, blockers: list[str]) -> JsonDict:
     }
 
 
+def _resolve_fallback_selection_status(
+    *,
+    as_of_date: str,
+    research_root: Path,
+) -> JsonDict | None:
+    """Return an explicit no-AI status when this date sealed a fallback plan.
+
+    A fallback is useful for continuity and for an intention-to-treat
+    comparison, but it is not a validated AI decision.  Keep this read-only
+    resolver deliberately small: it reads only the immutable A selection
+    receipts and never attempts to reinterpret the fallback plan as an AI
+    target.
+    """
+    selection_root = research_root / "execution_selections" / "A"
+    if not selection_root.is_dir():
+        return None
+    matches: list[tuple[Path, JsonDict]] = []
+    for path in sorted(selection_root.glob("*.json")):
+        payload = _read_json_dict(path)
+        if payload is None:
+            continue
+        if (
+            str(payload.get("plan_date") or "") == as_of_date
+            and str(payload.get("selection_source") or "") == "fallback"
+            and str(payload.get("track_id") or "") == "A"
+            and payload.get("research_only") is True
+            and payload.get("immutable") is True
+        ):
+            matches.append((path, payload))
+    if not matches:
+        return None
+    if len(matches) > 1:
+        return _unavailable(
+            as_of_date=as_of_date,
+            blockers=["ai_fallback_selection_conflict"],
+        )
+    path, payload = matches[0]
+    return {
+        "status": "fallback",
+        "enabled": False,
+        "as_of_date": as_of_date,
+        "research_only": True,
+        "selection_source": "fallback",
+        "ai_call_valid": False,
+        "fallback_used": True,
+        "blockers": ["ai_call_not_validated_fallback_used"],
+        "target_rows": [],
+        "technical_difference": {},
+        "source_paths": {"execution_selection": path.as_posix()},
+        "execution_date": payload.get("execution_date"),
+        "request_id": payload.get("request_id"),
+    }
+
+
 def _load_enabled_policy(path: Path) -> tuple[JsonDict | None, list[str]]:
     policy = _read_json_dict(path)
     if policy is None:
@@ -321,8 +375,14 @@ def resolve_ai_trading_decision_research_view_for_date(
         )
 
     root = Path(research_root)
+    fallback = _resolve_fallback_selection_status(
+        as_of_date=requested_date,
+        research_root=root,
+    )
     date_root = root / "history" / requested_date
     if not date_root.is_dir():
+        if fallback is not None:
+            return fallback
         return _unavailable(
             as_of_date=requested_date,
             blockers=["ai_exact_date_history_missing"],
@@ -342,6 +402,8 @@ def resolve_ai_trading_decision_research_view_for_date(
         else:
             observed_errors.extend(errors)
     if not candidates:
+        if fallback is not None:
+            return fallback
         return _unavailable(
             as_of_date=requested_date,
             blockers=observed_errors or ["ai_exact_date_validated_target_missing"],

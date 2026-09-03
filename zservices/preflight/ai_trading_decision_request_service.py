@@ -694,7 +694,13 @@ def _build_account_input(
         "track_id": AI_TRACK_ID,
         "lane_id": AI_TRACK_ID,
         "research_only": True,
-        "state_mode": "continuous_research_account",
+        # ``research_only`` is a release/consumer boundary (A must not write
+        # the formal F account); it does not mean that A is a static study.
+        # Keep the compatibility flag above and expose the business meaning
+        # explicitly for UI, reports and future consumers.
+        "business_track": True,
+        "release_boundary": "non_formal",
+        "state_mode": "continuous_ai_business_account",
         "account_root": _path_label(account_root, project_root=project_root),
         "account_snapshot_path": _path_label(
             account_snapshot_path,

@@ -140,6 +140,16 @@ def render_ai_trading_decision_comparison_panel(
     if research_view.get("enabled") is not True or status != "ready":
         st.markdown("---")
         st.markdown("### 正式建议与 AI 业务目标（同日对照）")
+        if status == "fallback" and research_view.get("fallback_used") is True:
+            st.warning(
+                "A 轨本日使用 RAW 回退计划：云端 AI 未形成可验证结果，今天没有 AI 参与。"
+            )
+            st.caption(
+                "该日可用于连续性和意向性对比，但不得计入 AI 有效决策日；"
+                f"执行日={research_view.get('execution_date') or '-'}，"
+                f"来源={research_view.get('source_paths', {}).get('execution_selection') or '-'}。"
+            )
+            return
         blockers = "、".join(
             str(item) for item in _list_or_empty(research_view.get("blockers")) if str(item).strip()
         ) or "未提供具体原因"

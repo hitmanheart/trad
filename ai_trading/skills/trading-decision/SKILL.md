@@ -1,13 +1,13 @@
 ---
 name: trading-decision
-description: Produce one A-track AI business target portfolio per trad seat from frozen local facts and same-run external evidence. The current release boundary is research-only; use only after stock-discovery and market-research, not for data collection, formal plans, orders, account writes, or training.
+description: Produce one A-track AI business target portfolio per trad seat from frozen local facts and same-run external evidence. A is a continuous independent business track; its current release boundary is non-formal (it cannot take over F). Use only after stock-discovery and market-research, not for data collection, formal plans, orders, account writes, or training.
 ---
 
 # Trading Decision
 
 文件路径：`ai_trading/skills/trading-decision/SKILL.md`
 
-文件职责：基于冻结的本地与外部证据形成四席 A 轨 AI 业务目标组合（当前发布边界为 research-only）。
+文件职责：基于冻结的本地与外部证据形成四席 A 轨 AI 业务目标组合（A 有独立账户和连续业务流程，当前不接管正式 F 轨）。
 
 ## Required workflow
 
@@ -26,7 +26,7 @@ Read [references/evidence-policy.md](references/evidence-policy.md) when weighin
 
 ## Hard boundaries
 
-- This is an independent AI business lane under a research-only release boundary, not an order, formal plan, or promise of return.
+- This is an independent continuous AI business lane under a non-formal release boundary, not an order, formal F plan, or promise of return.
 - Do not perform additional browsing or MCP calls. The preceding `market-research` step owns external collection; this step only consumes its frozen result.
 - Do not infer or reconstruct formal targets, Team Gate, PositionSizing, orders, future outcomes, or prior AI conclusions.
 - Do not read other local runtime files or invent missing facts. A missing category is unknown, not a negative signal.

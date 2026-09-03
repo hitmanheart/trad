@@ -501,8 +501,16 @@ def execute_named_seat_orders_at_open(
     slippage: float,
     execution_market_snapshot: Mapping[str, object] | None = None,
     execution_market_snapshot_provider: NamedSeatExecutionMarketSnapshotProvider | None = None,
+    require_research_provenance: bool = False,
 ) -> JsonDict:
-    """Execute plan-day quantities at the next trading day's real open via PaperTradingVenue."""
+    """Execute plan-day quantities at the next trading day's real open via PaperTradingVenue.
+
+    ``require_research_provenance`` is used by replay callers to fail before
+    execution when an order does not carry the six source fields required for
+    attributable research accounting.  Formal execution keeps its existing
+    input contract and supplies official provenance when ledger events are
+    materialized.
+    """
     parsed_orders: JsonRows = []
     for index, row_raw in enumerate(orders):
         row = dict(row_raw)
@@ -523,6 +531,21 @@ def execute_named_seat_orders_at_open(
                 "source_index": int(index),
             }
         )
+
+    if require_research_provenance:
+        required = (
+            "source_scope",
+            "source_epoch_id",
+            "source_plan_date",
+            "source_execution_date",
+            "source_plan_path",
+            "source_plan_sha256",
+        )
+        for row in parsed_orders:
+            if str(row.get("source_scope") or "") != "research_track_plan":
+                raise ValueError("research_order_source_scope_invalid")
+            if any(not str(row.get(field) or "").strip() for field in required[1:]):
+                raise ValueError("research_order_provenance_missing")
 
     if execution_market_snapshot is not None and execution_market_snapshot_provider is not None:
         raise ValueError("named_seat_execution_market_snapshot_source_ambiguous")

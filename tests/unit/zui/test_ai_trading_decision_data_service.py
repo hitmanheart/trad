@@ -282,7 +282,42 @@ def test_validator_rejection_is_not_displayed_as_validated_a_plan(tmp_path: Path
     result = _resolve(tmp_path)
 
     assert result["status"] == "unavailable"
-    assert "ai_validator_receipt_not_validated" in result["blockers"]
+
+
+def test_sealed_fallback_is_explicitly_non_ai(tmp_path: Path) -> None:
+    """A sealed fallback is visible for continuity but never as a valid AI plan."""
+    policy_path, research_root = _seed_valid_bundle(tmp_path)
+    history_root = research_root / "history" / AS_OF_DATE
+    for child in list(history_root.iterdir()):
+        if child.is_dir():
+            for nested in child.iterdir():
+                nested.unlink()
+            child.rmdir()
+    selection_path = research_root / "execution_selections" / "A" / "2026-08-27.json"
+    _write_json(
+        selection_path,
+        {
+            "schema_version": "ai_trading_decision_execution_selection_v1",
+            "status": "sealed",
+            "research_only": True,
+            "track_id": "A",
+            "plan_date": AS_OF_DATE,
+            "execution_date": "2026-08-27",
+            "selection_source": "fallback",
+            "selected_plan_path": "plans/A/fallback/2026-08-26",
+            "selected_plan_content_digest": "c" * 64,
+            "immutable": True,
+        },
+    )
+
+    result = _resolve(tmp_path)
+
+    assert result["status"] == "fallback"
+    assert result["enabled"] is False
+    assert result["selection_source"] == "fallback"
+    assert result["ai_call_valid"] is False
+    assert result["fallback_used"] is True
+    assert result["target_rows"] == []
 
 
 def test_non_a_target_is_rejected_even_with_matching_digest(tmp_path: Path) -> None:

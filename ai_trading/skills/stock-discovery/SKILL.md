@@ -1,6 +1,6 @@
 ---
 name: stock-discovery
-description: Select a tightly bounded set of A-track AI-business additions from each trad seat's frozen local rank 21-28 candidates. The current release boundary is research-only; use only before market-research and trading-decision, never for market-wide scans, formal plans, training, or writes.
+description: Select a tightly bounded set of A-track AI-business additions from each trad seat's frozen local rank 21-28 candidates. A is a continuous independent business track with a non-formal release boundary; use only before market-research and trading-decision, never for market-wide scans, formal plans, training, or writes.
 ---
 
 # Stock Discovery

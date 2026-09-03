@@ -179,6 +179,13 @@ def _resolve_seed_account_root(
     test_root = project_root / AI_TEST_ROOT
     if _is_relative_to(research_root, test_root):
         return seed_root
+    # Historical replay runs may use an explicitly frozen static seed kept in
+    # the replay seed namespace.  This is still research-only input; allowing
+    # this narrow root avoids forcing a replay to clone a time-varying formal
+    # snapshot while keeping arbitrary fixture paths rejected.
+    replay_seed_root = project_root / "ai_trading" / "runtime" / "replay" / "seeds"
+    if _is_relative_to(seed_root, replay_seed_root):
+        return seed_root
     raise ValueError("ai_shadow_canonical_seed_account_root_invalid")
 
 

@@ -49,6 +49,11 @@ F/R/A 前瞻结果
   -> performance-retro（周/月归因与改进候选）
   -> 人工审核
   -> trading_system.md 或对应 skill 的独立修订
+
+AI 业务线的独立机会研究纸面方案
+  -> 独立 replay 或问题驱动复核
+  -> 与 F/R/A 分开评价，形成候选
+  -> 人工审核后才可修订 skill 或 trading_system.md；不直接进入 A 轨
 ```
 
 产业链和交易方法研究按需执行，只形成可追溯研究结论或规则候选，不延长每日盘前关键路径。
@@ -81,7 +86,7 @@ F/R/A 前瞻结果
 后续启动或续跑 AI 回测时，提示词必须明确包含以下硬要求：
 
 1. 采用严格 PIT walk-forward；历史日 `t` 只能使用不晚于该日 decision cutoff 的事实，统一在 `t+1` 执行，禁止当前网络结果、未来版本快照和未归档新闻回填历史。
-2. F/R/A 必须同窗、同费率、同滑点、同 T+1 执行器、同初始资金和独立连续账户；A 轨只写研究根，不能改正式 F 轨。
+2. F/R/A 必须同窗、同费率、同滑点、同 T+1 执行器、同初始资金和独立连续账户；A 轨写入自己的业务运行根并持续维护账户、持仓和成交，不能改正式 F 轨。
 3. 唯一工作目录为 `ai_trading/runtime/replay/runs/<replay_id>/`，先建并校验根 `manifest.json`，所有输入、请求、响应、计划、账户、执行行情和报告都放在该 run 内；不得在 `ai_trading/` 根、日常 `ai_trading/runtime/{inbox,history,accounts}`、`runtime_data/` 或项目根散落回放文件，也不得为同一目标新建第二套回测器/账户。
 4. 每个日期必须留下输入 hash、模型/策略/skill 身份、PIT 结果、request/response/validator/finalizer 回执和选择来源；`valid`、`partial`、`rejected` 分开统计，不能以文件存在或进程退出码代替证据。
 5. 回放完成后只生成只读 F/R/A 评价和候选，至少 5 个成熟 outcome 日才做技术/风险观察，20/60 个成熟 outcome 日前不得宣布 alpha 或自动晋级规则。
@@ -133,6 +138,7 @@ F/R/A 前瞻结果
 - 最小文件改动和下一窗口验收方法。
 
 研究账户的历史成交若缺少 `source_scope / source_epoch_id / source_plan_date / source_execution_date / source_plan_path / source_plan_sha256`，只能作为不可归因的历史运行事实；不得原地补写 append-only 账本来制造 provenance。应保留旧根供审计，并在新的隔离账户根按同一 seed、计划、执行器和成本模型重建后，才重新进入 F/R/A 归因。
+- 独立机会研究的候选、动作和网络证据必须保存在 `ai_trading/runtime/independent_research/` 或独立 replay 根；它们可以发现 F/R/A 漏项，但不得直接充当 A-R 增量样本或规则准入证据，也不得形成新的业务 lane。
 
 修改优先级固定为：修正数据或语义 -> 收窄已有方法 -> 合并重复方法 -> 退役无效方法 -> 最后才新增规则或 skill。
 

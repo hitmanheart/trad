@@ -9,11 +9,14 @@ description: Review mature trad A-track F/R/A forward evidence and propose bound
 
 文件职责：用同窗前瞻证据复盘 AI 是否真正改善四席交易，并形成可审核的规则或 skill 修订候选。
 
+本 skill 采用“传统业务线与 AI 业务线分别运行，AI 只读解释差异”的方式：传统 F/R/A 账户、计划和执行事实由既有确定性链路产生；AI 不接管事实生产，也不依赖另一个分析脚本，而是读取统一前瞻评价读模型，解释收益差异和根因。确定性脚本只保留不可替代的事实计算与安全校验，AI 负责业务判断、反例和改进建议。
+
 ## Required inputs
 
 - A freshly generated `ai_trading_decision_forward_evaluation_v1` result.
 - [The trad AI trading system](../../system/trading_system.md).
 - The selected request audit and immutable model/skill/schema identities included in the evaluation.
+- For a read-only comparison, the existing `tools/show_ai_trading_decision_forward_evaluation.py` output is the only comparison input; do not build a second comparison calculator or read raw account files directly unless the evaluation marks a specific evidence gap.
 
 If the evaluation is not ready for a horizon or mixes incomparable identities, return `insufficient_evidence` for that question. Do not fill missing outcomes with replay, hindsight, or narrative conviction.
 
@@ -26,6 +29,8 @@ If the evaluation is not ready for a horizon or mixes incomparable identities, r
 5. Look for contrary cases and invalidation conditions before proposing a rule. Prefer narrowing or retiring a weak rule over adding exceptions.
 6. Produce proposals only. Each proposal must name one target: `stock-discovery`, `market-research`, `trading-decision`, or a rule in the trading-system SSOT. A discovery proposal requires actual discovery execution evidence; nomination or model invocation alone is insufficient.
 7. Write all user-facing `summary`, finding, caveat, and proposal text in concise Chinese. Keep schema keys, identifiers, evidence refs, trader names, and status enums unchanged.
+8. When the evaluation status is `collecting`, `insufficient_evidence`, or `unavailable`, return a read-only capability report rather than a performance conclusion. Explain which lane facts are present, why return/drawdown cannot yet be compared, and the minimum evidence needed next. `fallback` or seed-prefix days are continuity facts, not valid AI alpha samples.
+9. Treat `A-F`, `A-R`, and `F-R` as three views of the same trad internal comparison: `A-F` is the business question, `A-R` isolates AI changes, and `F-R` explains deterministic downstream effects. Keep the independent AI research line outside these comparisons.
 
 ## Proposal contract
 
@@ -47,3 +52,5 @@ Never edit a skill or the trading-system SSOT automatically. Publication require
 - Do not compare different dates, candidate universes, costs, account seeds, execution rules, model identities, or skill bundles as if they were paired.
 - Do not optimize on immature 5/20/60-day checkpoints or select only winning days. Day 5 is technical and risk observation only; it cannot support an alpha decision or rule admission.
 - Do not encode another project's `MKT-*`, `PTS-*`, thresholds, reports, memories, or runtime artifacts into trad.
+- Do not create a new F/R/A comparison script, account, ledger, latest pointer, or report root. Reuse the existing forward-evaluation service and its read-only CLI/UI consumer.
+- Do not treat the absence of mature AI outcomes as a code failure. A newly enabled AI lane needs a valid pre-deadline call, validated response, sealed plan, and following execution/outcome before it can be compared.
