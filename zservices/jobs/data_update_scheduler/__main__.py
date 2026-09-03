@@ -21,6 +21,7 @@ from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import cast
+from zoneinfo import ZoneInfo
 
 from zinfra.logging import configure_logging, get_logger, purge_log_artifacts
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
@@ -258,6 +259,63 @@ def _recover_interrupted_task_histories(*, history_dir: Path, recovered_at_utc: 
     return recovered
 
 
+def _recover_missed_daily_workflow(
+    *,
+    scheduler: DataUpdateScheduler,
+    history_dir: Path,
+    now: datetime | None = None,
+) -> str | None:
+    """Create one deterministic same-day workflow when startup missed 17:30.
+
+    APScheduler's misfire grace period intentionally stays short for ordinary
+    cron jitter.  A container restart can nevertheless happen hours later;
+    in that case the daily workflow must not silently disappear.  This helper
+    only acts after the normal 17:30 slot, on weekdays, and only when no
+    completed trader-plan export exists for the date.  The deterministic
+    recovery id makes repeated restarts idempotent through persisted history.
+    """
+    schedule = getattr(getattr(scheduler, "config", None), "schedule_config", {})
+    if not isinstance(schedule, dict) or not str(schedule.get("daily_workflow") or "").strip():
+        return None
+    current = now or datetime.now(tz=ZoneInfo("Asia/Shanghai"))
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=ZoneInfo("Asia/Shanghai"))
+    if current.weekday() >= 5 or (current.hour, current.minute) < (17, 30):
+        return None
+    day = current.date().isoformat()
+    prefix = f"daily_workflow_{current:%Y%m%d}"
+    recovery_id = f"{prefix}_startup_recovery"
+    completed_export = False
+    recovery_already_created = False
+    if history_dir.is_dir():
+        for path in history_dir.glob("*.json"):
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, TypeError, ValueError):
+                continue
+            if not isinstance(payload, dict):
+                continue
+            metadata = payload.get("metadata")
+            metadata_dict = metadata if isinstance(metadata, dict) else {}
+            workflow_id = str(metadata_dict.get("workflow_id") or "").strip()
+            if workflow_id == recovery_id:
+                recovery_already_created = True
+            if not workflow_id.startswith(prefix):
+                continue
+            task_id = str(payload.get("task_id") or "")
+            if task_id.endswith("_trader_plan_export") and str(payload.get("status") or "") == "completed":
+                completed_export = True
+                break
+    if completed_export or recovery_already_created:
+        return None
+    created = scheduler.create_daily_workflow(as_of_date=day, workflow_id=recovery_id)
+    logger.warning(
+        "scheduler startup recovery created missed daily workflow: workflow_id=%s",
+        created,
+    )
+    return str(created)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     _parse_cli_args(argv)
     loaded_source_fingerprint, _ = _scheduler_source_fingerprint()
@@ -276,6 +334,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         build_data_update_scheduler(config=config),
     )
     scheduler.initialize()
+    try:
+        _recover_missed_daily_workflow(
+            scheduler=scheduler,
+            history_dir=Path(resolve_history_dir(history_dir=config.history_dir)),
+        )
+    except SCHEDULER_WORKSPACE_PURGE_EXCEPTIONS as exc:
+        logger.error("scheduler startup daily workflow recovery failed: %s", exc, exc_info=True)
 
     # DataUpdateScheduler 会自行启动 APScheduler + 队列监控线程；
     # 这里保持主线程阻塞，避免容器进程退出。

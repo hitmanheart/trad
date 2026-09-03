@@ -1,7 +1,7 @@
 """
 文件路径：tools/run_ai_trading_decision_shadow.py
 文件名：run_ai_trading_decision_shadow.py
-文件职责：提供 AI research shadow 日级 prepare/finalize Docker CLI，不调用主机模型。
+文件职责：提供隔离 A AI 业务轨/R 对照轨日级 prepare/finalize Docker CLI，不调用主机模型。
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ def _bootstrap_cli_services() -> None:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="AI trading-decision research shadow")
+    parser = argparse.ArgumentParser(description="AI trading-decision isolated business track")
     parser.add_argument("--project-root", default=".")
     parser.add_argument("--policy-path", default=str(DEFAULT_POLICY_PATH))
     parser.add_argument("--research-root", default=str(DEFAULT_RESEARCH_ROOT))

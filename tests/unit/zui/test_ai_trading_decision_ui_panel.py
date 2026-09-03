@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zui/test_ai_trading_decision_ui_panel.py
 文件名：test_ai_trading_decision_ui_panel.py
-文件职责：验证交易计划页 AI 研究双栏的展示边界和不可用降级。
+文件职责：验证交易计划页 AI 业务双栏的展示边界和不可用降级。
 """
 
 from __future__ import annotations
@@ -87,7 +87,7 @@ def test_ready_view_renders_only_formal_and_ai_advice_columns() -> None:
 
     markdowns = [str(call.args[0]) for call in mock_st.markdown.call_args_list]
     advice_titles = [text for text in markdowns if text.startswith("#### ")]
-    assert advice_titles == ["#### 现行正式操作建议", "#### AI 研究目标（未下单）"]
+    assert advice_titles == ["#### 现行正式操作建议", "#### AI 业务目标（当前未下单）"]
     assert mock_st.columns.call_args.args[0] == 2
     assert mock_st.dataframe.call_count == 3
     ai_rows = mock_st.dataframe.call_args_list[1].args[0]
@@ -126,7 +126,7 @@ def test_unavailable_view_exposes_blockers_without_formal_layout() -> None:
     )
 
     markdowns = [str(call.args[0]) for call in mock_st.markdown.call_args_list]
-    assert markdowns == ["---", "### 正式建议与 AI 研究目标（同日对照）"]
+    assert markdowns == ["---", "### 正式建议与 AI 业务目标（同日对照）"]
     mock_st.columns.assert_not_called()
     mock_st.dataframe.assert_not_called()
     mock_st.expander.assert_not_called()

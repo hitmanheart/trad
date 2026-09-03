@@ -15,7 +15,7 @@
 | 任务 | 首选入口 | 结果边界 |
 | --- | --- | --- |
 | 启动正式服务 | `docker compose`、`zservices/jobs/data_update_scheduler/__main__.py` | 正式运行链 |
-| 生成/查看 AI 研究计划 | `tools/run_ai_trading_decision_shadow.py`、`tools/run_ai_trading_decision_exchange.py` | `ai_trading/runtime/`，research-only |
+| 生成/查看 AI 业务轨计划 | `tools/run_ai_trading_decision_shadow.py`、`tools/run_ai_trading_decision_exchange.py` | `ai_trading/runtime/`；当前发布边界为 research-only，A 轨独立维护账户/持仓事实 |
 | 选股质量或 RL 研究 | `tools/build_stock_selection_quality_snapshot.py`、`tools/run_rl_manual_compat_training.py` | registry/manifest 约束的研究或正式训练 |
 | 只读诊断与治理 | `tools/diagnostics/show_capability_status.py`、`tools/diagnostics/weekly_governance_review.py` | 只读报告，不改变正式状态 |
 

@@ -561,6 +561,43 @@ def main() -> int:
     elif str(args.selector_market_env_model_version_ids_json or "").strip():
         raise SystemExit("research_selector_market_env_bindings_require_selector_manifest")
 
+    # formal-current must always bind to the live per-seat registry when no
+    # explicit research manifest is supplied.  Previously this left the
+    # override empty, allowing downstream code to fall back to stale mixed
+    # snapshots (or fail with an opaque identity mismatch).  The registry is
+    # the sole source of truth for the four seat model paths and bindings.
+    if str(args.alignment_mode) == "formal-current" and selector_config_override is None:
+        from zservices.trading.stock_selector_config_registry import (
+            get_stock_selector_config_registry,
+        )
+
+        current = get_stock_selector_config_registry(bootstrap=False).get_current("global") or {}
+        current_config = current.get("config") if isinstance(current, dict) else None
+        if not isinstance(current_config, dict):
+            raise SystemExit("formal_current_selector_registry_missing")
+        paths = _normalise_model_paths(current_config.get("lgbm_ranker_model_paths"))
+        missing = sorted(set(trader_types).difference(paths))
+        missing_files = sorted(path for path in paths.values() if not Path(path).is_file())
+        if missing or missing_files:
+            raise SystemExit("formal_current_selector_registry_model_paths_missing")
+        selector_config_override = dict(current_config)
+        selector_version_id_override = str(current.get("version_id") or "").strip()
+        if not selector_version_id_override:
+            raise SystemExit("formal_current_selector_registry_version_missing")
+        selector_market_env_bindings = _normalise_model_paths(
+            current_config.get("lgbm_ranker_market_env_model_version_ids")
+        )
+        replay_request_identity = {
+            "schema_version": "selector_registry_replay_identity_v1",
+            "alignment_mode": "formal-current",
+            "trader_types": list(trader_types),
+            "selector_version_id": selector_version_id_override,
+            "selector_registry": "runtime_data/stock_selector_registry__global.json",
+            "selector_config_digest": _stable_digest(dict(selector_config_override)),
+            "selector_model_paths": dict(paths),
+            "selector_market_env_model_version_ids": dict(selector_market_env_bindings),
+        }
+
     style_fit_arm = str(args.style_fit_experiment_arm or "").strip()
     style_fit_manifest_raw = str(args.style_fit_manifest_path or "").strip()
     if style_fit_manifest_raw and not style_fit_arm:

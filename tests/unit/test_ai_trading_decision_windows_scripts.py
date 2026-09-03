@@ -20,7 +20,7 @@ def test_host_runner_restores_explicit_codex_user_context() -> None:
 
     assert '[string]$CodexHome = $env:CODEX_HOME' in text
     assert '[string]$UserProfilePath = $env:USERPROFILE' in text
-    assert '[string]$CodexCommand = "codex.exe"' in text
+    assert '[string]$CodexCommand = "codex.cmd"' in text
     assert "codex_command_absolute_required_for_system" in text
     assert "$script:ResolvedCodexCommand = Resolve-CodexExecutable" in text
     assert "Get-CodexCliVersion -Executable $script:ResolvedCodexCommand" in text
@@ -30,6 +30,7 @@ def test_host_runner_restores_explicit_codex_user_context() -> None:
     assert '$processInfo.Environment["CODEX_HOME"] = $script:EphemeralCodexHome' in text
     assert "$processInfo.Environment.Clear()" in text
     assert 'Join-Path $inboxDirectory "runner_codex_home"' in text
+    assert 'Remove-Item -LiteralPath $script:WorkspaceRoot -Recurse -Force' in text
     assert "Remove-EphemeralDirectory -Path $script:EphemeralCodexHome" in text
     assert '"finalize", "--request-id", $script:SelectedRequestId' in text
     assert '"compose", "exec", "-T", "app"' in text
@@ -116,6 +117,9 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
     assert "ANTHROPIC" not in text
     assert "Test-Path -LiteralPath $outboxDirectory -PathType Container" in text
     assert '"reason":"no_pending_ai_trading_decision_outbox"' in text
+    assert "function Write-IdleStatus" in text
+    assert 'ai_trading_decision_shadow_status_v1' in text
+    assert 'decision_shadow_last.json' in text
     assert "$stalePolicyRequestCount = 0" in text
     assert "no_current_policy_ai_trading_decision_outbox" in text
     assert "Test-PolicySnapshotMatch -Policy $script:Policy -Snapshot $candidateOutbox.policy" in text
@@ -215,6 +219,7 @@ def test_registration_uses_one_bounded_research_task() -> None:
     assert '"-UserSid"' in text
     assert '"-DockerCommand"' in text
     assert "Get-CodexCliVersion -Executable $resolvedCodexCommand" in text
+    assert 'Resolve-Executable -Configured $CodexCommand -Fallback "codex.cmd"' in text
     assert "codex_cli_version_mismatch" in text
     assert "codex_version = $resolvedCodexVersion" in text
     assert '"-AllProxy"' not in text
@@ -230,6 +235,13 @@ def test_registration_uses_one_bounded_research_task() -> None:
     assert 'docker_bootstrap_principal = "current_user_s4u"' in text
     assert "cloud_review" not in text
     assert "runtime_data\\task_requests" not in text
+
+
+def test_host_runner_defaults_to_current_codex_path_entrypoint() -> None:
+    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(
+        encoding="utf-8"
+    )
+    assert '[string]$CodexCommand = "codex.cmd"' in text
 
 
 def test_docker_bootstrap_uses_official_idempotent_desktop_start() -> None:

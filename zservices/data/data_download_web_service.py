@@ -1399,6 +1399,26 @@ class DataDownloadWebService:
                 history_bootstrap_diag: JsonDict | None = None
                 try:
                     trade_date_yyyymmdd = date.replace("-", "")  # YYYY-MM-DD -> YYYYMMDD
+                    effective_trade_date_yyyymmdd = trade_date_yyyymmdd
+                    if data_type == DataType.MARGIN and str(date) == datetime.now().strftime("%Y-%m-%d"):
+                        try:
+                            start = (
+                                datetime.strptime(date, "%Y-%m-%d") - timedelta(days=10)
+                            ).strftime("%Y-%m-%d")
+                            previous_days = self.calendar.get_trading_dates(start, date)
+                            previous_day = next(
+                                (
+                                    str(day).strip()
+                                    for day in reversed(previous_days)
+                                    if str(day).strip() < str(date)
+                                ),
+                                "",
+                            )
+                            if previous_day:
+                                effective_trade_date_yyyymmdd = previous_day.replace("-", "")
+                        except (OSError, TypeError, ValueError, AttributeError):
+                            # 日历不可用时保守回退原请求日期，保持既有任务可观测失败。
+                            pass
                     if data_type == DataType.INDEX_MINUTE_30M:
                         results.append(
                             {
@@ -1449,7 +1469,7 @@ class DataDownloadWebService:
                         if data_type in snapshot_first_types:
                             download_result = self.facade.service.core.download_date_snapshot(
                                 data_type=data_type,
-                                trade_date=trade_date_yyyymmdd,
+                                trade_date=effective_trade_date_yyyymmdd,
                                 force=force,
                             )
 
@@ -1470,11 +1490,17 @@ class DataDownloadWebService:
                                     "symbol universe unavailable for data_type="
                                     f"{data_type.value} (see logs; placeholder symbols are retired on the formal path)"
                                 )
+                            range_start = datetime.strptime(date, "%Y-%m-%d")
+                            if data_type == DataType.STOCK_TECHNICAL:
+                                # 技术指标消费者需要约 252 个交易日；按有界
+                                # symbol scope 重拉最近一年并增量合并，既能
+                                # 修复历史缺口，也不会把全市场 5k 标的带入日更。
+                                range_start -= timedelta(days=365)
                             download_result = self.facade.service.core.download_data(
                                 data_type=data_type,
                                 symbols=resolved_symbols,
                                 date_range=(
-                                    datetime.strptime(date, "%Y-%m-%d"),
+                                    range_start,
                                     datetime.strptime(date, "%Y-%m-%d"),
                                 ),
                             )
@@ -1522,6 +1548,9 @@ class DataDownloadWebService:
                     )
 
                     row: JsonDict = {"data_type": data_type.value, "status": "success"}
+                    if data_type == DataType.MARGIN:
+                        row["requested_trade_date"] = str(date)
+                        row["effective_trade_date"] = effective_trade_date_yyyymmdd
                     if data_type == DataType.CYQ_PERF and isinstance(history_bootstrap_diag, dict):
                         row["history_bootstrap"] = history_bootstrap_diag
                     results.append(row)
@@ -1546,6 +1575,9 @@ class DataDownloadWebService:
                         "status": "failed",
                         "error": str(e),
                     }
+                    if data_type == DataType.MARGIN:
+                        fail_row["requested_trade_date"] = str(date)
+                        fail_row["effective_trade_date"] = effective_trade_date_yyyymmdd
                     if data_type == DataType.CYQ_PERF and history_bootstrap_diag is not None:
                         fail_row["history_bootstrap"] = history_bootstrap_diag
                     results.append(fail_row)

@@ -1,7 +1,7 @@
 """
 文件路径：zservices/preflight/ai_trading_decision_shadow_service.py
 文件名：ai_trading_decision_shadow_service.py
-文件职责：编排 research-only R/A 日级计划、连续账户与 A 计划封存。
+文件职责：编排隔离的 A AI 业务轨与 R 对照轨日级计划、连续账户和 A 计划封存。
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from pathlib import Path
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
+from zinfra.utils.process_lock import try_acquire_process_lock
 from zservices.preflight.ai_stock_watch_service import run_ai_stock_watch_maintenance
 from zservices.preflight.ai_trading_decision_exchange_service import (
     AI_TEST_ROOT,
@@ -223,7 +224,22 @@ def _resolve_previous_as_of_date(
         for lane_id in (RAW_TRACK_ID, AI_TRACK_ID)
     }
     if histories[RAW_TRACK_ID] != histories[AI_TRACK_ID]:
-        raise ValueError("shadow_lane_account_history_misaligned")
+        # A process can be interrupted after one lane has been initialized but
+        # before the second lane is created.  That partial write is safe to
+        # repair only when the missing lane has neither history nor an epoch;
+        # any existing epoch would make the state ambiguous and must remain a
+        # hard error.  Two non-empty, different histories are never inferred.
+        non_empty = [lane_id for lane_id, days in histories.items() if days]
+        empty = [lane_id for lane_id, days in histories.items() if not days]
+        if len(non_empty) != 1 or len(empty) != 1:
+            raise ValueError("shadow_lane_account_history_misaligned")
+        missing_lane = empty[0]
+        missing_epoch = (
+            research_root / "accounts" / missing_lane / "account_epoch.json"
+        )
+        if missing_epoch.exists():
+            raise ValueError("shadow_lane_account_history_misaligned")
+        histories[missing_lane] = list(histories[non_empty[0]])
     latest = {
         lane_id: values[-1] if values else None
         for lane_id, values in histories.items()
@@ -898,7 +914,7 @@ def _ensure_lane_account_for_day(
     return account_config, {"status": "advanced", "prepared": prepared, "execution": execution}
 
 
-def prepare_ai_trading_decision_shadow_day(
+def _prepare_ai_trading_decision_shadow_day_unlocked(
     *,
     as_of_date: str,
     selector_snapshot_path: str | Path,
@@ -913,7 +929,12 @@ def prepare_ai_trading_decision_shadow_day(
     base_generation_config: TradingPlanGenerationConfig | None = None,
     calendar_service: TradingCalendarLike | None = None,
 ) -> JsonDict:
-    """Prepare one R/A day and publish the A outbox without touching formal state."""
+    """Prepare one R/A day and publish the A outbox without touching formal state.
+
+    The public wrapper below owns the per-research-root process lock.  Keeping
+    the implementation unlocked makes the lock boundary explicit and keeps all
+    existing data/identity validation in one place.
+    """
     project = Path(project_root)
     research = _resolve_research_root(project_root=project, research_root=research_root)
     day = _validate_iso_date(as_of_date, field="as_of_date")
@@ -985,14 +1006,32 @@ def prepare_ai_trading_decision_shadow_day(
         existing_lane = next(
             lane_id for lane_id, exists in lane_epoch_presence.items() if exists
         )
-        if previous_day is not None or not lane_current_presence[existing_lane]:
-            raise ValueError("shadow_lane_account_epoch_presence_misaligned")
-        prepare_rolling_research_account(
-            seed_account_root=seed_root,
-            output_root=research / "accounts" / existing_lane,
-            first_day=day,
-            lane_id=existing_lane,
+        missing_lane = next(
+            lane_id for lane_id, exists in lane_epoch_presence.items() if not exists
         )
+        missing_history = _account_history_days(
+            research_root=research,
+            lane_id=missing_lane,
+            before_date=day,
+        )
+        recoverable_partial_lane = (
+            previous_day is not None
+            and not lane_current_presence[missing_lane]
+            and not missing_history
+            and not (research / "accounts" / missing_lane / "account_epoch.json").exists()
+        )
+        if (
+            (previous_day is not None or not lane_current_presence[existing_lane])
+            and not recoverable_partial_lane
+        ):
+            raise ValueError("shadow_lane_account_epoch_presence_misaligned")
+        if not recoverable_partial_lane:
+            prepare_rolling_research_account(
+                seed_account_root=seed_root,
+                output_root=research / "accounts" / existing_lane,
+                first_day=day,
+                lane_id=existing_lane,
+            )
     selector_path = _resolve_path(project_root=project, value=selector_snapshot_path)
     if not selector_path.is_file():
         raise ValueError("canonical_selector_snapshot_missing")
@@ -1209,6 +1248,58 @@ def prepare_ai_trading_decision_shadow_day(
         "plans": {RAW_TRACK_ID: r_plan, AI_TRACK_ID: a_fallback},
         "outbox": outbox,
     }
+
+
+def prepare_ai_trading_decision_shadow_day(
+    *,
+    as_of_date: str,
+    selector_snapshot_path: str | Path,
+    seed_account_root: str | Path,
+    previous_as_of_date: str | None = None,
+    project_root: str | Path = ".",
+    research_root: str | Path = DEFAULT_RESEARCH_ROOT,
+    policy_path: str | Path = DEFAULT_POLICY_PATH,
+    formal_plan_path: str | Path | None = None,
+    market_breadth_path: str | Path | None = None,
+    trader_rl_serving_registry_path: str | None = None,
+    base_generation_config: TradingPlanGenerationConfig | None = None,
+    calendar_service: TradingCalendarLike | None = None,
+) -> JsonDict:
+    """Prepare one R/A day under a per-research-root cross-process lock.
+
+    The lock only serializes the shadow preparation transaction.  It is not a
+    business fact or a new SSOT; callers receive an explicit ``busy`` result
+    and may retry through the existing scheduler policy.
+    """
+    project = Path(project_root)
+    research = _resolve_research_root(project_root=project, research_root=research_root)
+    lock_path = research / "locks" / "prepare_ai_trading_decision_shadow.lock"
+    lock = try_acquire_process_lock(path=str(lock_path))
+    if lock is None:
+        return {
+            "status": "busy",
+            "as_of_date": str(as_of_date),
+            "research_only": True,
+            "reason": "shadow_prepare_process_lock_busy",
+            "lock_path": lock_path.as_posix(),
+        }
+    try:
+        return _prepare_ai_trading_decision_shadow_day_unlocked(
+            as_of_date=as_of_date,
+            selector_snapshot_path=selector_snapshot_path,
+            seed_account_root=seed_account_root,
+            previous_as_of_date=previous_as_of_date,
+            project_root=project_root,
+            research_root=research_root,
+            policy_path=policy_path,
+            formal_plan_path=formal_plan_path,
+            market_breadth_path=market_breadth_path,
+            trader_rl_serving_registry_path=trader_rl_serving_registry_path,
+            base_generation_config=base_generation_config,
+            calendar_service=calendar_service,
+        )
+    finally:
+        lock.release()
 
 
 def _finite_float(value: object) -> float | None:

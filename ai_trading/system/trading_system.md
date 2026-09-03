@@ -8,7 +8,7 @@
 
 - 每日 `trading-decision` 只应用状态为 `trial` 或 `active` 且适用条件完整匹配的规则。
 - `performance-retro` 只能提出修订候选，不能自动修改本文件。
-- 规则只作用于 research-only A 轨；正式 F 轨、selector、RL、Team Gate、订单和账户均不消费本文件。
+- 规则只作用于隔离的 A 轨 AI 业务轨（当前发布边界为 research-only）；正式 F 轨、selector、RL、Team Gate、订单和账户均不消费本文件。这里的 research-only 是发布/接线边界，不表示 A 轨没有独立账户、持仓、成交和 UI 业务流程。
 - 分析方法写在 skill，持续有效的交易规则写在本文件，同一语义不得维护两份。
 
 ## Rule lifecycle

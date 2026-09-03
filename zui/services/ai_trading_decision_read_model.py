@@ -1,7 +1,7 @@
 """
 文件路径：zui/services/ai_trading_decision_read_model.py
 文件名：ai_trading_decision_read_model.py
-文件职责：构建 research-only AI 决策四源同日技术差异读模型，不读写任何运行态文件。
+文件职责：构建 A 轨 AI 业务决策四源同日技术差异读模型，不读写任何运行态文件。
 """
 
 from __future__ import annotations

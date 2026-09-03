@@ -522,16 +522,24 @@ class AccountSnapshotService:
         initial_capital = _to_float(raw.get("initial_capital"), 0.0)
         if initial_capital <= 0.0:
             return 0.0, reset_day, {}
-        return (
-            float(initial_capital),
-            reset_day,
-            {
-                "source": self._ssot_source(self.paths.base_dir / "account_epoch.json"),
-                "epoch_id": str(raw.get("epoch_id") or ""),
-                "reset_at": reset_day.isoformat(),
-                "initial_capital": float(initial_capital),
-            },
-        )
+        evidence: JsonDict = {
+            "source": self._ssot_source(self.paths.base_dir / "account_epoch.json"),
+            "epoch_id": str(raw.get("epoch_id") or ""),
+            "reset_at": reset_day.isoformat(),
+            "initial_capital": float(initial_capital),
+        }
+        # A rolling research account may contain an immutable prefix copied
+        # from the formal ledger. Keep that source epoch explicit so
+        # provenance is preserved without rewriting copied events.
+        if bool(raw.get("research_only")):
+            evidence["research_only"] = True
+            evidence["lane_id"] = str(raw.get("lane_id") or "")
+            evidence["seed_state_digest"] = str(raw.get("seed_state_digest") or "")
+            evidence["seed_source_epoch_id"] = str(
+                raw.get("seed_source_epoch_id") or ""
+            )
+            evidence["seed_as_of_date"] = str(raw.get("seed_as_of_date") or "")
+        return float(initial_capital), reset_day, evidence
 
     def _resolve_daily_risk_baselines(
         self,
@@ -884,11 +892,23 @@ class AccountSnapshotService:
 
             typ = str(ev.get("type") or "")
             payload = _dict_or_empty(ev.get("payload"))
+            event_epoch = str(payload.get("source_epoch_id") or "")
+            seed_source_epoch = str(epoch_seed_evidence.get("seed_source_epoch_id") or "")
+            seed_as_of_date = _try_parse_date(
+                str(epoch_seed_evidence.get("seed_as_of_date") or "")[:10]
+            )
+            allowed_seed_epoch = (
+                bool(epoch_seed_evidence.get("research_only"))
+                and bool(seed_source_epoch)
+                and event_epoch == seed_source_epoch
+                and seed_as_of_date is not None
+                and dt.date() <= seed_as_of_date
+            )
             if (
                 typ in {"fill", "execution_receipt"}
                 and str(payload.get("source_scope") or "") == "official_team_plan"
-                and str(payload.get("source_epoch_id") or "")
-                != str(epoch_seed_evidence.get("epoch_id") or "")
+                and event_epoch != str(epoch_seed_evidence.get("epoch_id") or "")
+                and not allowed_seed_epoch
             ):
                 out["status"] = "error"
                 reasons.append("official_event_epoch_mismatch")
@@ -1045,7 +1065,19 @@ class AccountSnapshotService:
                 return None
             start = (d - timedelta(days=30)).isoformat()
             try:
-                df = dm.get_stock_data(symbol, start_date=start, end_date=str(as_of_date), with_indicators=False)
+                # ``UnifiedDataManager.get_stock_data`` treats ``end_date`` as
+                # an exclusive upper bound.  Passing the snapshot day itself
+                # therefore valued holdings at the prior close whenever the
+                # day was present in the local store.  Advance the bound by
+                # one calendar day so an exact-date snapshot is truly valued
+                # at its own close while never admitting a later trading day.
+                end_exclusive = (d + timedelta(days=1)).isoformat()
+                df = dm.get_stock_data(
+                    symbol,
+                    start_date=start,
+                    end_date=end_exclusive,
+                    with_indicators=False,
+                )
             except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
                 return None
             if df is None or getattr(df, "empty", True):

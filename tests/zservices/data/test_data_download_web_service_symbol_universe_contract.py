@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import pathlib
 import types
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import cast
 from unittest.mock import Mock
@@ -17,6 +18,7 @@ from config.data_download_config import INDEX_MINUTE_30M_SYMBOLS
 from share.types import DataType
 from zservices.data.core.metadata_manager import MetadataManager
 from zservices.data.data_download_web_service import DataDownloadWebService
+from zservices.data.data_download_web_service_helpers import load_technical_refresh_symbols
 
 
 def _require_mapping(value: object) -> dict[str, object]:
@@ -118,6 +120,18 @@ def test_resolve_symbols_still_failfast_even_if_placeholder_env_is_set(tmp_path:
     assert out is None
 
 
+def test_technical_refresh_scope_reuses_candidate_signal_and_watchlist_ssot(tmp_path: Path) -> None:
+    (tmp_path / "runtime_data").mkdir()
+    (tmp_path / "runtime_data" / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","bad"]}}', encoding="utf-8"
+    )
+    (tmp_path / "ai_trading" / "runtime" / "watchlist").mkdir(parents=True)
+    (tmp_path / "ai_trading" / "runtime" / "watchlist" / "watchlist.json").write_text(
+        '{"entries":[{"symbol":"600000.SH"}]}', encoding="utf-8"
+    )
+    assert load_technical_refresh_symbols(project_root=tmp_path) == ["000001.SZ", "600000.SH"]
+
+
 def test_resolve_symbols_for_cyq_perf_uses_base_stock_pool(monkeypatch) -> None:
     monkeypatch.setattr(
         DataDownloadWebService,
@@ -186,6 +200,10 @@ def test_plan_cyq_history_bootstrap_symbols_skips_existing_local_files_even_when
 class _DummyCalendar:
     def is_trading_day(self, day: str) -> bool:  # noqa: ARG002 - stub
         return True
+
+    def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:  # noqa: ARG002 - stub
+        end = datetime.strptime(end_date, "%Y-%m-%d")
+        return [(end - timedelta(days=1)).strftime("%Y-%m-%d"), end_date]
 
 
 class _DummyStatusManager:
@@ -836,6 +854,43 @@ def test_download_single_day_keeps_targeted_margin_empty_failed(monkeypatch) -> 
     assert status.completed == [{"update_id": "task-1", "status": "failed"}]
     assert out["non_blocking_failed_types"] == ["margin"]
     assert out["blocking_failed_types"] == []
+
+
+def test_download_single_day_daily_margin_uses_previous_trading_day(monkeypatch) -> None:
+    import zservices.data.data_download_web_service as web_mod
+
+    _stub_asset_index_refresh(monkeypatch)
+    _stub_raw_snapshot_coverage_success(monkeypatch)
+    monkeypatch.setattr(web_mod, "DAILY_UPDATE_DATA_TYPES", [DataType.MARGIN])
+    monkeypatch.setattr(web_mod, "DAILY_UPDATE_NON_BLOCKING_DATA_TYPES", [DataType.MARGIN])
+
+    class _MarginCore(_DummyCore):
+        def download_date_snapshot(self, *, data_type: DataType, trade_date: str, force: bool):  # noqa: ARG002
+            self.calls.append((data_type.value, trade_date))
+            return _DummyResult()
+
+    status = _RecordingStatusManager()
+    core = _MarginCore()
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendar()
+    svc.status_manager = status
+    svc.facade = _DummyFacade(core)
+    svc.metadata_manager = None
+
+    out = DataDownloadWebService.download_single_day(
+        svc,
+        date=datetime.now().strftime("%Y-%m-%d"),
+        data_types=None,
+        force=False,
+        post_process_symbol=False,
+    )
+
+    expected_previous = (datetime.now() - timedelta(days=1)).strftime("%Y%m%d")
+    assert out["status"] == "completed"
+    result_rows = _require_mapping_rows(out["results"])
+    assert result_rows[0]["requested_trade_date"] == datetime.now().strftime("%Y-%m-%d")
+    assert result_rows[0]["effective_trade_date"] == expected_previous
+    assert core.calls == [(DataType.MARGIN.value, expected_previous)]
 
 
 class _DummyCalendarForInitial:

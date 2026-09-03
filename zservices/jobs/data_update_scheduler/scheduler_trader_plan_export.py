@@ -1838,13 +1838,21 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
             excluded_symbols = []
 
-        # Only the canonical formal plan root may advance the formal account.
-        # Research/custom exports share this handler but must remain ledger-isolated.
+        # Only the canonical formal plan root may advance the formal account, and
+        # read_only inspection must never materialize ledger events.  Research and
+        # custom exports share this handler but remain ledger-isolated.
         requested_root = Path(str(output_root))
-        if _is_formal_plan_output_root(output_root):
+        if _is_formal_plan_output_root(output_root) and mode != "read_only":
             from zservices.trading.formal_daily_execution_service import execute_formal_plan_for_date
 
             formal_execution = execute_formal_plan_for_date(execution_date=str(as_of_date))
+        elif _is_formal_plan_output_root(output_root) and mode == "read_only":
+            formal_execution = {
+                "status": "skipped",
+                "reason": "read_only_plan_generation",
+                "execution_date": str(as_of_date),
+                "plan_output_root": requested_root.as_posix(),
+            }
         else:
             formal_execution = {
                 "status": "skipped",
@@ -1864,9 +1872,17 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
         supplied_account_config = task.metadata.get("account_config")
         account_config = dict(supplied_account_config) if isinstance(supplied_account_config, dict) else None
         is_formal_root = _is_formal_plan_output_root(output_root)
-        if is_formal_root:
+        if mode == "read_only":
+            # Inspection mode must not resolve or materialize the formal account
+            # snapshot.  In particular, do not create snapshot history files.
             account_config = None
-        if is_formal_root and account_config is None:
+            task.metadata["account_config_resolution"] = {
+                "source": "read_only_inspection",
+                "as_of_date": str(as_of_date),
+            }
+        elif is_formal_root:
+            account_config = None
+        if mode != "read_only" and is_formal_root and account_config is None:
             try:
                 from zservices.accounting.account_snapshot_service import (
                     get_account_snapshot_service,
@@ -1892,7 +1908,7 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                     exc,
                     exc_info=True,
                 )
-        elif not is_formal_root and account_config is not None:
+        elif mode != "read_only" and not is_formal_root and account_config is not None:
             task.metadata["account_config_resolution"] = {
                 "source": "explicit_isolated_research_account_config",
                 "as_of_date": str(as_of_date),
@@ -1900,7 +1916,7 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
         # Formal sizing must consume the account snapshot derived from the event ledger.
         # The paper replay report is monitoring/execution evidence, not a fallback wallet.
         # This prevents silent default sizing (e.g., 100000) that would mislead the operator.
-        if account_config is None:
+        if mode != "read_only" and account_config is None:
             raise RuntimeError(
                 f"account_config_missing: as_of_date={as_of_date}; "
                 + (
@@ -1911,7 +1927,13 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                 )
             )
 
-        if _resolve_accounting_health_gate_enabled(task.metadata):
+        if mode == "read_only":
+            task.metadata["accounting_health_gate"] = {
+                "enabled": False,
+                "status": "skipped_read_only",
+                "as_of_date": str(as_of_date),
+            }
+        elif _resolve_accounting_health_gate_enabled(task.metadata):
             try:
                 task.metadata["accounting_health_gate"] = _run_accounting_health_gate(
                     as_of_date=str(as_of_date),
@@ -1976,6 +1998,18 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
             for p in default_files:
                 if p not in plan_files:
                     plan_files.append(p)
+
+        if mode == "read_only":
+            # A read-only export is an inspection of existing artifacts only:
+            # no ledger, reports, governance snapshots, paper reports, or AI
+            # requests may be produced as a side effect.
+            task.metadata["trader_plan_summary"] = {
+                "read_only": True,
+                "has_plan": bool(plan_files),
+                "plan_files": len(plan_files),
+                "plan_paths": list(plan_files),
+            }
+            return True
 
         _refresh_distribution_t_track_adjustment_after_plan_export(
             scheduler,
@@ -2190,14 +2224,15 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                 trace_id=trace_id,
                 logger=logger,
             )
-            _prepare_ai_trading_decision_shadow_after_plan_export(
-                scheduler,
-                task=task,
-                trace_id=trace_id,
-                as_of_date=str(as_of_date),
-                output_root=output_root,
-                formal_plan_path=_resolve_current_formal_team_plan_file(plan_dir),
-            )
+            if mode != "read_only":
+                _prepare_ai_trading_decision_shadow_after_plan_export(
+                    scheduler,
+                    task=task,
+                    trace_id=trace_id,
+                    as_of_date=str(as_of_date),
+                    output_root=output_root,
+                    formal_plan_path=_resolve_current_formal_team_plan_file(plan_dir),
+                )
             return True
 
         groups = _aggregate_orders(all_orders)
@@ -2234,14 +2269,15 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
             total_value,
             summary_path,
         )
-        _prepare_ai_trading_decision_shadow_after_plan_export(
-            scheduler,
-            task=task,
-            trace_id=trace_id,
-            as_of_date=str(as_of_date),
-            output_root=output_root,
-            formal_plan_path=_resolve_current_formal_team_plan_file(plan_dir),
-        )
+        if mode != "read_only":
+            _prepare_ai_trading_decision_shadow_after_plan_export(
+                scheduler,
+                task=task,
+                trace_id=trace_id,
+                as_of_date=str(as_of_date),
+                output_root=output_root,
+                formal_plan_path=_resolve_current_formal_team_plan_file(plan_dir),
+            )
         return True
 
     except TRADER_PLAN_EXPORT_TASK_EXCEPTIONS as e:  # pragma: no cover - 防御性兜底

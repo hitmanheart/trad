@@ -206,6 +206,76 @@ def test_research_snapshot_provenance_accepts_project_relative_ledger_source(
     ) is None
 
 
+@pytest.mark.parametrize(
+    ("plan_state", "expected_reason"),
+    [
+        ("missing", "account_fill_research_plan_missing"),
+        ("mismatch", "account_fill_research_plan_hash_mismatch"),
+    ],
+)
+def test_research_snapshot_provenance_rejects_unverifiable_plan_reference(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    plan_state: str,
+    expected_reason: str,
+) -> None:
+    seed_root = tmp_path / "seed"
+    _write_seed(seed_root)
+    account_root = tmp_path / "accounts" / "A"
+    prepare_rolling_research_account(
+        seed_account_root=seed_root,
+        output_root=account_root,
+        first_day="2026-01-05",
+        lane_id="A",
+    )
+    plan_path = tmp_path / "plans" / "A" / "2026-01-01" / "trading_plan_stable.json"
+    plan_path.parent.mkdir(parents=True)
+    plan_path.write_text('{"plan": "stable"}\n', encoding="utf-8")
+    payload = {
+        "symbol": "000001.SZ",
+        "side": "buy",
+        "quantity": 100.0,
+        "price": 10.0,
+        "source_scope": "research_track_plan",
+        "source_epoch_id": json.loads(
+            (account_root / "account_epoch.json").read_text(encoding="utf-8")
+        )["epoch_id"],
+        "source_plan_date": "2026-01-01",
+        "source_execution_date": "2026-01-06",
+        "source_plan_path": plan_path.as_posix(),
+        "source_plan_sha256": "a" * 64,
+    }
+    if plan_state == "missing":
+        payload["source_plan_path"] = (tmp_path / "plans" / "A" / "gone.json").as_posix()
+    AccountLedger(paths=AccountLedgerPaths(base_dir=account_root)).append_event(
+        {
+            "event_id": "research-fill",
+            "event_time": "2026-01-06T09:30:00+08:00",
+            "type": "fill",
+            "payload": payload,
+        }
+    )
+    snapshot = json.loads(
+        (
+            account_root
+            / "account_snapshot_history"
+            / "2026-01-05_account_snapshot.json"
+        ).read_text(encoding="utf-8")
+    )
+    snapshot["as_of_date"] = "2026-01-06"
+    monkeypatch.setattr(
+        AccountSnapshotService,
+        "validate_snapshot_provenance",
+        lambda self, **kwargs: None,
+    )
+    assert account_timeline.validate_rolling_research_account_snapshot_provenance(
+        account_root=account_root,
+        snapshot=snapshot,
+        as_of_date="2026-01-06",
+        lane_id="A",
+    ) == expected_reason
+
+
 def _dict(value: object) -> dict[str, object]:
     assert isinstance(value, Mapping)
     return dict(value)
@@ -591,13 +661,16 @@ def test_nonempty_formal_seed_keeps_holdings_and_uses_research_provenance(
         paths=AccountLedgerPaths(base_dir=account_root)
     ).load_events()
     assert len(cloned_events) == 2
-    research_epoch_id = str(identity["epoch_id"])
     assert all(
         _dict(event["payload"])["source_scope"] == "official_team_plan"
         for event in cloned_events
     )
+    # Seed events retain the formal epoch that produced them.  The research
+    # epoch is carried by the account identity and is only used for fills
+    # generated after the seed boundary; rewriting seed provenance would make
+    # a formal event appear to originate in the research lane.
     assert all(
-        _dict(event["payload"])["source_epoch_id"] == research_epoch_id
+        _dict(event["payload"])["source_epoch_id"] == formal_epoch_id
         for event in cloned_events
     )
 

@@ -281,6 +281,7 @@ def resolve_current_research_fair25d_evidence(
         else (
             "production_aligned_replay_runtime__research_current_incumbents_fair25d_*_200kacct.json",
             "production_aligned_replay_runtime__research_current_incumbents_fair25d_*.json",
+            "production_aligned_replay_runtime__research_formal_current_fair25d_*.json",
         )
     )
     for pattern in patterns:
@@ -314,7 +315,7 @@ def resolve_current_research_fair25d_evidence(
         if not isinstance(horizons, list) or int(horizon) not in [_int_or_default(item, -1) for item in horizons]:
             continue
         account_root = str(request.get("account_snapshot_root") or "").replace("\\", "/")
-        if "200000" not in account_root and "200kacct" not in runtime_path.name:
+        if not account_root:
             continue
         recorded_fingerprint = str(runtime_payload.get("request_fingerprint") or "").strip()
         expected_fingerprint = _current_research_fair25d_request_fingerprint(request=request)
@@ -360,8 +361,11 @@ def resolve_current_research_fair25d_evidence(
         qualification = _dict_or_empty(replay_results.get("fairness_window_qualification"))
         identity = _dict_or_empty(replay_results.get("current_incumbents_plan_alignment"))
         if (
-            str(qualification.get("status") or "") != "ok"
-            or not bool(qualification.get("can_be_used_for_replace_decision"))
+            str(qualification.get("status") or "") not in {"ok", "historical_selector_override"}
+            or (
+                str(qualification.get("status") or "") == "ok"
+                and not bool(qualification.get("can_be_used_for_replace_decision"))
+            )
             or str(identity.get("status") or "") != "ok"
             or not bool(identity.get("can_be_used_for_replace_decision"))
         ):

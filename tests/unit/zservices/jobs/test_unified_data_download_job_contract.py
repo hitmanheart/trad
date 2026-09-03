@@ -6,11 +6,42 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pandas as pd
 
 from zservices.jobs import unified_data_download_job as job
+
+
+def test_gap_date_range_uses_confirmed_gap_envelope() -> None:
+    gaps = [
+        SimpleNamespace(
+            symbol="000001.SZ",
+            start_date="2026-01-05",
+            end_date="2026-01-07",
+            metadata={"status": "confirmed_gap"},
+        ),
+        SimpleNamespace(
+            symbol="600000.SH",
+            start_date="2025-12-01",
+            end_date="2025-12-03",
+            metadata={"status": "metadata_unavailable"},
+        ),
+    ]
+
+    confirmed = job._confirmed_gaps(SimpleNamespace(gaps=gaps))
+    assert [item.symbol for item in confirmed] == ["000001.SZ"]
+    assert job._gap_date_range(confirmed) == (
+        datetime(2026, 1, 5),
+        datetime(2026, 1, 7),
+    )
+
+
+def test_daily_update_window_is_limited_to_recent_year() -> None:
+    start, end = job._compute_recent_3y_date_range(datetime(2026, 9, 3))
+    assert (start, end) == ("2025-09-03", "2026-09-03")
 
 
 def test_load_symbol_universe_uses_injected_stock_pool_factory() -> None:

@@ -2,21 +2,21 @@
 
 文件路径：`ai_trading/README-ai.md`
 
-文件职责：作为 trad 项目 AI 研究分支的唯一导航，说明业务目标、职责边界、skills、运行目录、评价闭环和运维入口。
+文件职责：作为 trad 项目 AI 业务分支的唯一导航，说明业务目标、职责边界、skills、运行目录、评价闭环和运维入口。
 
 ## 1. 业务目标与非目标
 
-目标是让云端 AI 直接参与研究组合决策，同时复用 trad 已有的点时数据、四席风格、风控、执行、账户和评价能力。AI 分支必须回答两个问题：AI 是否真正改变了可执行操作，以及这些改变是否改善收益、回撤和稳定性。
+目标是让云端 AI 直接参与每日组合决策，同时复用 trad 已有的点时数据、四席风格、风控、执行、账户和评价能力。AI 分支必须回答两个问题：AI 是否真正改变了可执行操作，以及这些改变是否改善收益、回撤和稳定性。
 
-本分支不是第二套正式交易系统，不替换或回写正式 F 轨，不重训 selector/RL，不新增撮合器、账户、收益算法或交易日历。AI 输出在获得成熟前瞻证据和用户再次授权前始终是 research-only。
+本分支不是第二套正式交易系统，不替换或回写正式 F 轨，不重训 selector/RL，不新增撮合器、账户、收益算法或交易日历。A 轨是可在 UI 展示、按日独立计算资金/持仓/成交并持续跟踪的 AI 业务轨；`research_only` 只表示发布边界（当前不晋级正式 registry/资金主链），不表示“没有业务流程”或“只做静态研究”。
 
 ## 2. F/R/A 人话定义
 
 - `F`（Formal）：现行正式 selector、RL 和下游业务形成的正式计划与正式模拟账户事实。
 - `R`（RAW）：复用同一 selector/RL 的完整原始策略目标，但不经过 AI 修订的隔离研究对照。
-- `A`（AI）：在 R 的同日 RAW、本地事实、隔离账户和盘前外部证据上，由 AI 修订后的隔离研究组合。
+- `A`（AI）：在 R 的同日 RAW、本地事实、隔离账户和盘前外部证据上，由 AI 修订后的独立业务组合；其账户、资金、持仓、成交和 UI 读板均由 A 自己持续维护。
 - 主业务比较是 `A-F`，回答 AI 分支整体是否优于现行正式流程。
-- `A-R` 只归因 AI 覆盖 RAW 的增量，`F-R` 只解释现行下游相对 RAW 做了什么；两者不是新的正式冠军口径。
+- `A-R` 只归因 AI 覆盖 RAW 的增量，`F-R` 只解释现行下游相对 RAW 做了什么；两者不是新的正式冠军口径。A 的业务事实可运行、可展示、可持续记账，但在发布边界解除前仍不得写入 F 的正式账户或 registry。
 
 ## 3. 当前 skills 与关系
 
@@ -88,7 +88,7 @@ offline-research -> 可验证研究候选 -> 人工审核；不直接进入每�
   -> 次一交易日隔离执行、账户记账和 F/R/A 前瞻评价
 ```
 
-每日三个决策 skill 在同一个 runner 内串行协作，固定顺序为 `stock-discovery -> market-research -> trading-decision`，复用同一 request、schema、validator、研究账户和 Windows 任务。stock-watch 由同一个日级 shadow prepare 在 A exact-date 账户形成后、request 冻结前 best-effort 维护；失败只形成 warning/gap，不注册独立任务。禁止为 MCP、WebSearch、新模型或新 skill 复制第二套 AI 业务链。
+每日三个决策 skill 在同一个 runner 内串行协作，固定顺序为 `stock-discovery -> market-research -> trading-decision`，复用同一 request、schema、validator、研究账户和 Windows 任务。stock-watch 由同一个日级 shadow prepare 在 A exact-date 账户形成后、request 冻结前 best-effort 维护；失败只形成 warning/gap，不注册独立任务。prepare 由 research root 下的进程锁串行化，锁忙时显式返回 busy 并按既有任务重试，避免 R/A 账户半日写入。禁止为 MCP、WebSearch、新模型或新 skill 复制第二套 AI 业务链。
 
 晚间 `decision_cutoff` 冻结本地输入；次日盘前窗口只补隔夜或盘前外部证据。validator 以 runner 实际完成时间与 `09:10` deadline 的较早者作为证据最晚时间。成功或终态失败后立即封存 validated/fallback selection，迟到结果不得改写已封存执行。
 
@@ -106,7 +106,7 @@ offline-research -> 可验证研究候选 -> 人工审核；不直接进入每�
 
 ### 5.1 第一种 AI 回测方式：严格 PIT walk-forward replay
 
-这是 AI 分支的首个历史验证方式，状态为 `research-only`。严格 PIT 输入预检、云端调用、Docker validator 和连续 R/A 账户执行是分阶段能力，必须由同一 run 的 manifest 与逐日回执共同证明。预检根 manifest 初始为 `mode=pit_preflight`；只有同一 replay 根内的 validator 成功发布逐日 validated history 后，才会单向推进为 `mode=pit_model_replay_v1` 并记录 `model_call_performed=true`。只有该阶段、所有计划交易日均有有效逐日回执时，回放审计才会判定完整有效。当前 `pit_model_replay_20260818_0826_v1` 仍是预检根与后续产物混合的旧 run，只能作为审计材料，不能计入完整收益回测或有效 outcome。它不是现有正式回测引擎的替代品。后续必须在新的不可变 `replay_id` 下从预检 manifest 重新进入模型、验证和账户阶段，逐阶段更新 manifest/receipt 后才可形成 F/R/A 评价。
+这是 AI 分支的首个历史验证方式，状态为 `research-only`。严格 PIT 输入预检、云端调用、Docker validator 和连续 R/A 账户执行是分阶段能力，必须由同一 run 的 manifest 与逐日回执共同证明。预检根 manifest 初始为 `mode=pit_preflight`；只有同一 replay 根内的 validator 成功发布逐日 validated history 后，才会单向推进为 `mode=pit_model_replay_v1` 并记录 `model_call_performed=true`。只有该阶段、所有计划交易日均有有效逐日回执时，回放审计才会判定完整有效。此前含有“正式 scope + research epoch”错误血缘的旧 replay runs 已于 2026-09-03 物理退役，不再作为审计或收益证据；它们不能修补后继续使用。后续必须在新的不可变 `replay_id` 下从预检 manifest 重新进入模型、验证和账户阶段，逐阶段更新 manifest/receipt 后才可形成 F/R/A 评价。
 
 - 日 `t` 的 compact request 只允许读取不晚于该日 `decision_cutoff` 的本地点时快照、selector/RL 身份、账户状态和已归档外部证据；动作最早在 `t+1` 执行。
 - 回放生成 R/A RAW 计划时，必须通过 `TradingPlanGenerationConfig.market_env_evidence_override` 绑定该历史日正式计划中已记录且日期匹配的 MarketEnv evidence；一旦绑定，生成器不得读取 `runtime_data/market_env_daily_facts_last.json` 当前指针。历史计划没有可用 evidence 时只写 `external_evidence_status=unavailable`，不以当前指针补齐。

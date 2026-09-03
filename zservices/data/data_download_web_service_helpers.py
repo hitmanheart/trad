@@ -12,6 +12,7 @@ from zinfra.logging import get_logger
 
 import calendar as _calendar
 import csv
+import json
 import re
 from datetime import datetime
 from pathlib import Path
@@ -24,6 +25,115 @@ if TYPE_CHECKING:
     from trad_data.stock_pool_factory import StockPoolManagerFactoryLike
 
 logger = get_logger(__name__)
+
+_A_SHARE_SYMBOL_RE = re.compile(r"^\d{6}\.(?:SH|SZ|BJ)$")
+
+
+def _append_symbols(target: list[str], values: object) -> None:
+    """Append valid A-share symbols from nested JSON/list values."""
+    if isinstance(values, dict):
+        for value in values.values():
+            _append_symbols(target, value)
+        return
+    if isinstance(values, (list, tuple, set)):
+        for value in values:
+            _append_symbols(target, value)
+        return
+    if isinstance(values, str):
+        symbol = values.strip()
+        if _A_SHARE_SYMBOL_RE.fullmatch(symbol):
+            target.append(symbol)
+
+
+def load_technical_refresh_symbols(*, project_root: Path | None = None) -> list[str]:
+    """Load the bounded technical-refresh universe from existing SSOT artifacts.
+
+    The daily scheduler must not fan out to the full market for ``stk_factor``:
+    that API is symbol-rate-limited and would exceed the scheduler task timeout.
+    Reuse current candidate/selector, watchlist, and latest RL selection artifacts
+    instead of creating a second symbol registry.
+    """
+    root = project_root or Path.cwd()
+    candidates: list[Path] = [root / "runtime_data" / "candidate_symbols_by_trader.json"]
+    selector_files = sorted(
+        (root / "runtime_data" / "stock_selection_history").glob("*_stock_selection_by_trader.json"),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+    signal_files = sorted(
+        (root / "runtime_data" / "daily_signals").glob("daily_workflow_*_signals.csv"),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+    watchlist_path = root / "ai_trading" / "runtime" / "watchlist" / "watchlist.json"
+
+    symbols: list[str] = []
+    for path in candidates:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            _append_symbols(symbols, payload.get("candidate_symbols_by_trader") if isinstance(payload, dict) else None)
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            continue
+
+    if selector_files:
+        try:
+            payload = json.loads(selector_files[0].read_text(encoding="utf-8"))
+            if isinstance(payload, dict):
+                _append_symbols(symbols, payload.get("candidate_universe"))
+                selections = payload.get("stock_selection_by_trader")
+                if isinstance(selections, dict):
+                    for item in selections.values():
+                        _append_symbols(symbols, item.get("selected_symbols") if isinstance(item, dict) else None)
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            pass
+
+    if signal_files:
+        try:
+            import pandas as pd
+
+            frame = pd.read_csv(signal_files[0], usecols=["symbol"])
+            _append_symbols(symbols, frame["symbol"].astype(str).tolist())
+        except (OSError, csv.Error, ImportError, TypeError, ValueError, KeyError):
+            pass
+
+    try:
+        payload = json.loads(watchlist_path.read_text(encoding="utf-8"))
+        _append_symbols(symbols, payload.get("entries") if isinstance(payload, dict) else None)
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        pass
+
+    # Latest completed RL incumbent artifacts are already versioned; include only
+    # fine_symbols (the actual feature-consumption set), never broad/holdout sets.
+    registry_path = root / "runtime_data" / "trader_rl_incumbent_registry.json"
+    try:
+        registry = json.loads(registry_path.read_text(encoding="utf-8"))
+        incumbents = registry.get("incumbents") if isinstance(registry, dict) else None
+        if isinstance(incumbents, dict):
+            for node in incumbents.values():
+                manifest_raw = node.get("manifest_path") if isinstance(node, dict) else None
+                if not isinstance(manifest_raw, str) or not manifest_raw.strip():
+                    continue
+                manifest_path = Path(manifest_raw)
+                if not manifest_path.exists() and manifest_raw.startswith("/app/"):
+                    manifest_path = root / manifest_raw.removeprefix("/app/")
+                if not manifest_path.exists():
+                    continue
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                selection = manifest.get("selection") if isinstance(manifest, dict) else None
+                artifact_raw = selection.get("selection_artifact_path") if isinstance(selection, dict) else None
+                if not isinstance(artifact_raw, str):
+                    continue
+                artifact_path = Path(artifact_raw)
+                if not artifact_path.exists() and artifact_raw.startswith("/app/"):
+                    artifact_path = root / artifact_raw.removeprefix("/app/")
+                if artifact_path.exists():
+                    artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
+                    if isinstance(artifact, dict):
+                        _append_symbols(symbols, artifact.get("fine_symbols"))
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        pass
+
+    return list(dict.fromkeys(symbols))
 
 
 class _StockPoolManagerLike(Protocol):
@@ -93,6 +203,25 @@ def resolve_symbols_for_data_type(
 
     if current_type == DataType.INDEX_MINUTE_30M:
         return list(INDEX_MINUTE_30M_SYMBOLS)
+
+    if current_type == DataType.STOCK_TECHNICAL:
+        metadata_root = getattr(service.metadata_manager, "metadata_root", None)
+        project_root = None
+        if isinstance(metadata_root, Path):
+            # Tests and isolated services provide a dedicated metadata root;
+            # derive its project root so a missing isolated universe fails closed.
+            project_root = metadata_root
+            for _ in range(3):
+                project_root = project_root.parent
+        symbols = load_technical_refresh_symbols(project_root=project_root)
+        if symbols:
+            return symbols
+        count = record_fallback("technical_refresh_scope_unavailable")
+        logger.error(
+            "technical refresh scope unavailable; refusing full-market fanout (count=%d)",
+            count,
+        )
+        return None
 
     if current_type == DataType.CYQ_PERF:
         load_base = getattr(service, "_load_base_stock_pool_symbols", None)

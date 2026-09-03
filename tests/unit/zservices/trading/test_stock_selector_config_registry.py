@@ -1102,6 +1102,7 @@ def test_selector_registry_resolves_strict_current_activation_boundary(tmp_path:
                 "current": {
                     "version_id": "selector-current",
                     "updated_at": "2026-08-09T17:00:31.107336",
+                    "activation_date": "2026-08-09",
                     "config": {
                         "lgbm_ranker_model_paths": {
                             "stable": "/app/models/stable.pkl",

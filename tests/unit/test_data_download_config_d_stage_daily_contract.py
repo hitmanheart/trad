@@ -13,6 +13,17 @@ def test_d_stage_sector_moneyflow_types_are_in_daily_update_types() -> None:
     assert DataType.MONEYFLOW_CNT_THS in DAILY_UPDATE_DATA_TYPES
 
 
+def test_stock_technical_uses_symbol_range_params() -> None:
+    assert DataType.STOCK_TECHNICAL in DAILY_UPDATE_DATA_TYPES
+    cfg = BATCH_API_CONFIG[DataType.STOCK_TECHNICAL]
+    assert cfg["batch"] is False
+    assert cfg["params"] == {
+        "ts_code": "{symbol}",
+        "start_date": "{start_date}",
+        "end_date": "{end_date}",
+    }
+
+
 def test_cyq_perf_daily_contract_uses_trade_date_snapshot() -> None:
     assert DataType.CYQ_PERF in DAILY_UPDATE_DATA_TYPES
     cfg = BATCH_API_CONFIG[DataType.CYQ_PERF]

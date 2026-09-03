@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from zservices.preflight.formal_team_snapshot_guard import filter_formal_team_snapshot_payload
 from zservices.preflight.held_action_score_report_service import (
     OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
 )
@@ -91,6 +90,8 @@ def _formal_evidence_paths(input_root: Path) -> dict[str, Path]:
 
 
 def _load_formal_evidence_raw_inputs(paths: dict[str, Path]) -> dict[str, object]:
+    # 延迟导入，避免 formal evidence summary 与 team-snapshot guard 的循环初始化。
+    from zservices.preflight.formal_team_snapshot_guard import filter_formal_team_snapshot_payload
     raw_inputs: dict[str, object] = {
         "offline_eval": _try_read_json(paths["trading_plan_offline_eval"]),
         "promotion": _try_read_json(paths["promotion_evidence"]),

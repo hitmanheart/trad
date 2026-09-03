@@ -27,6 +27,9 @@ if TYPE_CHECKING:
 
 class _GapInfoLike(Protocol):
     symbol: str
+    start_date: datetime | str
+    end_date: datetime | str
+    metadata: Mapping[str, object]
 
 
 class _GapResultLike(Protocol):
@@ -73,6 +76,35 @@ def _is_gap_result_like(raw: object) -> TypeGuard[_GapResultLike]:
         and hasattr(raw, "total_symbols")
     )
 
+
+def _confirmed_gaps(gap_result: _GapResultLike) -> list[_GapInfoLike]:
+    """仅返回已确认的缺口，避免对元数据未知标的盲目重拉。"""
+    confirmed: list[_GapInfoLike] = []
+    for gap in gap_result.gaps:
+        metadata = getattr(gap, "metadata", None)
+        status = metadata.get("status") if isinstance(metadata, Mapping) else None
+        if status != "metadata_unavailable":
+            confirmed.append(gap)
+    return confirmed
+
+
+def _gap_date_range(gaps: Sequence[_GapInfoLike]) -> tuple[datetime, datetime] | None:
+    """把缺口区间折叠成一次下载所需的最小包络日期范围。"""
+    parsed: list[tuple[datetime, datetime]] = []
+    for gap in gaps:
+        raw_start = getattr(gap, "start_date", None)
+        raw_end = getattr(gap, "end_date", None)
+        try:
+            start = raw_start if isinstance(raw_start, datetime) else datetime.fromisoformat(str(raw_start))
+            end = raw_end if isinstance(raw_end, datetime) else datetime.fromisoformat(str(raw_end))
+        except (TypeError, ValueError):
+            continue
+        if start <= end:
+            parsed.append((start, end))
+    if not parsed:
+        return None
+    return min(item[0] for item in parsed), max(item[1] for item in parsed)
+
 RECOVERABLE_JOB_EXCEPTIONS = (
     RuntimeError,
     OSError,
@@ -86,10 +118,16 @@ RECOVERABLE_JOB_EXCEPTIONS = (
 
 
 def _compute_recent_3y_date_range(now: datetime) -> tuple[str, str]:
+    """返回日更任务实际需要维护的近期窗口。
+
+    保留旧函数名以兼容外部调用；当前正式消费者只依赖约一年（技术指标
+    252 个交易日、候选池 180 天、RL 训练 80 天），不再因缺口分析默认
+    扫描三年而触发无业务价值的历史补数。
+    """
     from datetime import timedelta
 
     end_date = now
-    start_date = end_date - timedelta(days=3 * 365)
+    start_date = end_date - timedelta(days=365)
     return start_date.strftime("%Y-%m-%d"), end_date.strftime("%Y-%m-%d")
 
 
@@ -394,14 +432,33 @@ def execute_daily_data_update(
                 download_details[data_type_str] = {"skipped": True, "reason": "no_gaps"}
                 continue
 
+            confirmed_gaps = _confirmed_gaps(gap_result)
+            if not confirmed_gaps:
+                logger.info("[%s] 跳过%s：仅存在元数据未知项", trace_id, data_type_str)
+                download_details[data_type_str] = {
+                    "skipped": True,
+                    "reason": "metadata_unavailable",
+                }
+                continue
+
+            gap_date_range = _gap_date_range(confirmed_gaps)
+            if gap_date_range is None:
+                logger.error("[%s] %s缺口日期无效，未执行下载", trace_id, data_type_str)
+                download_details[data_type_str] = {
+                    "success": False,
+                    "error": "invalid_confirmed_gap_date_range",
+                }
+                total_failed += len(confirmed_gaps)
+                continue
+
             # 执行下载
             try:
                 logger.info(
                     "[%s] 下载%s: %d个缺口, %d个标的",
                     trace_id,
                     data_type_str,
-                    len(gap_result.gaps),
-                    gap_result.total_symbols,
+                    len(confirmed_gaps),
+                    len({gap.symbol for gap in confirmed_gaps}),
                 )
 
                 # 从字符串转换为DataType枚举
@@ -410,13 +467,15 @@ def execute_daily_data_update(
                 data_type = DataType.from_string(data_type_str)
 
                 # 提取需要下载的股票列表（从缺口信息中获取）
-                symbols_to_download = list({gap.symbol for gap in gap_result.gaps})
+                symbols_to_download = list({gap.symbol for gap in confirmed_gaps})
 
                 # 调用核心下载器
                 download_result = download_core.download_data(
                     data_type=data_type,
                     symbols=symbols_to_download,
-                    date_range=None,  # 核心层会根据缺口自动确定日期范围
+                    # 缺口分析已给出真实区间；显式传入，避免 symbol-based
+                    # provider 因缺少起止日期返回空结果并被误记为成功。
+                    date_range=gap_date_range,
                 )
 
                 # 统计结果
@@ -428,6 +487,10 @@ def execute_daily_data_update(
                     "completed": download_result.completed_symbols,
                     "failed": len(download_result.failed_symbols),
                     "duration_seconds": download_result.duration_seconds,
+                    "date_range": [
+                        gap_date_range[0].strftime("%Y-%m-%d"),
+                        gap_date_range[1].strftime("%Y-%m-%d"),
+                    ],
                 }
 
                 logger.info(
@@ -444,7 +507,7 @@ def execute_daily_data_update(
                     "success": False,
                     "error": str(e),
                 }
-                total_failed += gap_result.total_symbols
+                total_failed += len(confirmed_gaps)
 
         # ========== 阶段3: 刷新元数据 ==========
         logger.info("[%s] 开始刷新元数据（确保缺口分析准确性）", trace_id)

@@ -1556,7 +1556,7 @@ def _validate_current_selector_snapshot_root(
             else:
                 issues.append({
                     "as_of_date": day,
-                    "issue": "selector_snapshot_predates_registry_activation",
+                    "issue": "selector_snapshot_predates_explicit_activation",
                     "plan_dates_must_be_strictly_after": activation_boundary,
                     "registry_updated_at": str(activation.get("registry_updated_at") or ""),
                 })
@@ -1608,7 +1608,7 @@ def _validate_current_selector_snapshot_root(
 
     temporal_mismatch = any(
         str(_dict_or_empty(issue).get("issue") or "")
-        == "selector_snapshot_predates_registry_activation"
+        == "selector_snapshot_predates_explicit_activation"
         for issue in issues
     )
     return {
@@ -1617,7 +1617,7 @@ def _validate_current_selector_snapshot_root(
             "current_selector_snapshot_identity_matched"
             if not issues
             else (
-                "current_selector_snapshot_predates_registry_activation"
+                "current_selector_snapshot_predates_explicit_activation"
                 if temporal_mismatch
                 else "current_selector_snapshot_identity_mismatch"
             )
@@ -1683,7 +1683,7 @@ def _apply_selector_temporal_qualification(
         return out
     out["status"] = "historical_selector_override"
     out["can_be_used_for_replace_decision"] = False
-    out["reason"] = "current_fair25d_requires_post_activation_selector_window"
+    out["reason"] = "current_fair25d_requires_post_explicit_activation_selector_window"
     out["selector_temporal_identity"] = dict(selector_identity)
     return out
 
@@ -3615,15 +3615,17 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                 current_incumbents_snapshot=current_incumbents_snapshot,
                 snapshot_is_explicit_override=(
                     current_incumbents_snapshot_override is not None
+                    or snapshot_root.resolve()
+                    != Path("runtime_data/stock_selection_history").resolve()
                 ),
             )
             results_payload["current_selector_snapshot_identity"] = selector_snapshot_identity
             if str(selector_snapshot_identity.get("status") or "") == "mismatch":
                 out["status"] = "error"
                 out["reason"] = (
-                    "formal_current_selector_snapshot_predates_registry_activation"
+                    "formal_current_selector_snapshot_predates_explicit_activation"
                     if str(selector_snapshot_identity.get("reason") or "")
-                    == "current_selector_snapshot_predates_registry_activation"
+                    == "current_selector_snapshot_predates_explicit_activation"
                     else "formal_current_selector_snapshot_identity_mismatch"
                 )
                 _write_report_artifacts(report=out, request=request)

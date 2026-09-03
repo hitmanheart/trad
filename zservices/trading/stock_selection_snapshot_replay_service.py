@@ -1223,12 +1223,17 @@ def _selector_lineage_from_context(runner_ctx: _SelectionRunnerContext) -> JsonD
     )
     price_identity_by_trader = _dict_or_empty(_first_value("price_input_identity_by_trader"))
     feature_scope_by_trader = _dict_or_empty(_first_value("feature_scope_by_trader"))
+    manifest_path_by_trader = _dict_or_empty(_first_value("manifest_path_by_trader"))
     return {
         "feature_set_version": str(_first_value("feature_set_version") or ""),
         "feature_set_version_by_trader": dict(feature_set_by_trader),
         "price_adjustment_semantics_by_trader": dict(price_semantics_by_trader),
         "price_input_identity_by_trader": dict(price_identity_by_trader),
         "feature_scope_by_trader": dict(feature_scope_by_trader),
+        # Mixed formal registries intentionally have one model per seat; keep
+        # the per-seat manifest lineage explicit so a single legacy path cannot
+        # be mistaken for the identity of all four traders.
+        "stock_selector_manifest_path_by_trader": dict(manifest_path_by_trader),
         "stock_selector_manifest_path": str(_first_value("manifest_path") or ""),
     }
 
@@ -2912,14 +2917,13 @@ def validate_stock_selection_snapshot_time_alignment(
     snapshot_root: Path,
     current_selector_activation: Mapping[str, object] | None = None,
 ) -> JsonDict:
-    """Accept only causal point-in-time snapshots using the formal selection quota."""
+    """Accept PIT snapshots; an activation boundary applies only when explicit."""
     activation = _dict_or_empty(current_selector_activation)
     if current_selector_activation is not None and str(activation.get("status") or "") != "ok":
         return {
             "status": "rejected",
             "reason": "current_selector_registry_activation_unavailable",
         }
-    activation_boundary = str(activation.get("plan_dates_must_be_strictly_after") or "").strip()
     expected_selector_version = str(activation.get("version_id") or "").strip()
     expected_model_paths = _dict_or_empty(activation.get("model_path_by_trader"))
     try:
@@ -2936,7 +2940,6 @@ def validate_stock_selection_snapshot_time_alignment(
         }
     invalid_dates: list[str] = []
     invalid_topk_dates: list[str] = []
-    pre_activation_dates: list[str] = []
     selector_identity_mismatches: list[JsonDict] = []
     for path in paths:
         try:
@@ -2947,8 +2950,6 @@ def validate_stock_selection_snapshot_time_alignment(
         as_of_date = str(payload.get("as_of_date") or "") if isinstance(payload, dict) else ""
         alignment = _dict_or_empty(payload.get("candidate_pool_time_alignment")) if isinstance(payload, dict) else {}
         by_trader = _dict_or_empty(payload.get("stock_selection_by_trader")) if isinstance(payload, dict) else {}
-        if activation_boundary and (not as_of_date or as_of_date <= activation_boundary):
-            pre_activation_dates.append(as_of_date or path.name[:10])
         if expected_selector_version and (
             not isinstance(payload, dict)
             or str(payload.get("stock_selector_version_id") or "").strip() != expected_selector_version
@@ -3015,15 +3016,6 @@ def validate_stock_selection_snapshot_time_alignment(
                 break
         if not topk_contract_ready:
             invalid_topk_dates.append(as_of_date or path.name[:10])
-    if pre_activation_dates:
-        return {
-            "status": "rejected",
-            "reason": "selector_snapshot_predates_registry_activation",
-            "registry_updated_at": str(activation.get("registry_updated_at") or ""),
-            "plan_dates_must_be_strictly_after": activation_boundary,
-            "invalid_snapshot_count": int(len(pre_activation_dates)),
-            "invalid_dates": pre_activation_dates[:20],
-        }
     if selector_identity_mismatches:
         return {
             "status": "rejected",

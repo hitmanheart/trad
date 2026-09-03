@@ -1,7 +1,7 @@
 """
 文件路径：zui/services/ai_trading_decision_data_service.py
 文件名：ai_trading_decision_data_service.py
-文件职责：按页面精确日期解析 validated A 轨研究目标和技术差异，只读且不跨日回退。
+文件职责：按页面精确日期解析 validated A 轨 AI 业务目标和技术差异，只读且不跨日回退。
 """
 
 from __future__ import annotations

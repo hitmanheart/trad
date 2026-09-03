@@ -711,8 +711,12 @@ class StockSelectorConfigRegistry:
             }
         version_id = str(current.get("version_id") or "").strip()
         updated_at = str(current.get("updated_at") or "").strip()
+        # Registry write time is audit metadata, not a causal market-data
+        # boundary.  A boundary is valid only when the producer explicitly
+        # records activation_date (for example, a forward deployment event).
+        explicit_activation_date = str(current.get("activation_date") or "").strip()
         try:
-            activation_date = date.fromisoformat(updated_at[:10]).isoformat()
+            activation_date = date.fromisoformat(explicit_activation_date).isoformat()
         except ValueError:
             activation_date = ""
         config = _as_dict(current.get("config"))
@@ -736,7 +740,7 @@ class StockSelectorConfigRegistry:
             "registry_updated_at": updated_at,
             "plan_dates_must_be_strictly_after": activation_date,
             "model_path_by_trader": model_paths,
-            "semantics": "registry_activation_date_strictly_before_plan_date_v1",
+            "semantics": "explicit_activation_date_strictly_before_plan_date_v2",
             "facts_only": True,
         }
 

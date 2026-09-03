@@ -9,8 +9,11 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import Mock
 
 import pandas as pd
 import pytest
@@ -21,6 +24,36 @@ from share.types.business.data_types import DataType
 class _DummyMetadataManager:
     def _get_storage_mode(self, data_type: DataType) -> str:  # noqa: ARG002
         return "symbol_based"
+
+
+def test_analyze_gaps_for_explicit_symbols_preserves_market_scope_flag() -> None:
+    """Explicit symbol analysis must not silently revert to full-market semantics."""
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    service = Mock()
+    service.analyze_gaps.return_value = SimpleNamespace(
+        gaps=[SimpleNamespace(symbol="000001.SZ", start_date="2026-09-01", end_date="2026-09-02")],
+        estimated_time_minutes=0.1,
+        estimated_volume_mb=0,
+    )
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.gap_analysis_service = service
+    core.logger = logging.getLogger("test_unified_download_core_scope_flag")
+
+    result = core.analyze_gaps(
+        data_type=DataType.STOCK_TECHNICAL,
+        symbols=["000001.SZ"],
+        use_full_market=False,
+        trace_id="scope-test",
+    )
+
+    assert result.symbols == ["000001.SZ"]
+    service.analyze_gaps.assert_called_once_with(
+        symbols=["000001.SZ"],
+        data_type=DataType.STOCK_TECHNICAL,
+        use_full_market=False,
+        trace_id="scope-test",
+    )
 
 
 def test_save_stock_daily_symbol_based_first_write_is_sorted_and_trade_date_first(tmp_path: Path) -> None:
@@ -88,3 +121,27 @@ def test_write_symbol_based_file_falls_back_to_overwrite_when_merge_fails(
 
     out = pd.read_csv(out_path)
     assert out["trade_date"].astype(str).tolist() == ["2026-02-04"]
+
+
+def test_technical_empty_symbol_response_does_not_abort_remaining_batch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.logger = logging.getLogger("test_unified_download_core_technical_empty")
+    core.fail_fast = True
+
+    def _download(data_type, symbol, date_range, **kwargs):  # noqa: ANN001, ARG001
+        if symbol == "000001.SZ":
+            raise RuntimeError("empty provider result for symbol range: stock_technical/000001.SZ")
+
+    monkeypatch.setattr(core, "_download_single_symbol", _download)
+    result = core.download_data(
+        data_type=DataType.STOCK_TECHNICAL,
+        symbols=["000001.SZ", "000002.SZ"],
+        date_range=(datetime(2026, 9, 1), datetime(2026, 9, 2)),
+    )
+
+    assert result.completed_symbols == 1
+    assert result.failed_symbols == ["000001.SZ"]

@@ -30,6 +30,7 @@ INDEX_MINUTE_30M_SYMBOLS = [
 DAILY_UPDATE_DATA_TYPES = [
     DataType.STOCK,  # 股票日线
     DataType.STOCK_FUNDAMENTAL,  # 股票基本面
+    DataType.STOCK_TECHNICAL,  # 技术指标（候选/selector/watchlist/RL 有界范围）
     DataType.SHARE_CAPITAL,  # 股本/市值/估值（复用 daily_basic 快照派生）
     DataType.FUND_DATA,  # 基金流向（moneyflow 已验证可用 2026-02-09）
     DataType.ENHANCED_MONEY_FLOW,  # 资金流向（moneyflow 已验证可用 2026-02-09）
@@ -155,7 +156,11 @@ BATCH_API_CONFIG = {
     },
     DataType.STOCK_TECHNICAL: {
         "api": "stk_factor",
-        "params": {"ts_code": "{symbol}", "trade_date": "{date}"},
+        "params": {
+            "ts_code": "{symbol}",
+            "start_date": "{start_date}",
+            "end_date": "{end_date}",
+        },
         "batch": False,  # 需要逐symbol下载
         "desc": "股票技术指标",
     },

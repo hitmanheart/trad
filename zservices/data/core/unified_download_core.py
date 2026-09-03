@@ -220,6 +220,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             gap_result = self.gap_analysis_service.analyze_gaps(
                 symbols=symbols,
                 data_type=data_type,
+                use_full_market=use_full_market,
                 trace_id=trace_id or self._generate_trace_id()
             )
 
@@ -296,7 +297,13 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     self.logger.error(f"Failed to download {symbol}: {e}")
                     failed.append(symbol)
 
-                    if self.fail_fast:
+                    # 单标的技术指标空响应属于可重试的局部失败；继续处理其余
+                    # 标的，避免一个停牌/新上市标的中断整批下载。
+                    technical_empty = (
+                        data_type == DataType.STOCK_TECHNICAL
+                        and "empty provider result for symbol range" in str(e)
+                    )
+                    if self.fail_fast and not technical_empty:
                         raise
 
             duration = (datetime.now() - start_time).total_seconds()
@@ -2258,6 +2265,14 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
             # 3. 处理下载结果
             if df is None or df.empty:
+                # 技术指标是按标的/区间请求的。对该接口把空响应记成成功会
+                # 让缺口长期停留在旧日期，并阻断后续自动重试；空响应应回到
+                # DownloadResult.failed，由调度层按既有重试/告警策略处理。
+                if data_type == DataType.STOCK_TECHNICAL and date_range is not None:
+                    raise RuntimeError(
+                        "empty provider result for symbol range: "
+                        f"{data_type.value}/{symbol}"
+                    )
                 # 无数据：记录元数据（downloaded=true, record_count=0）
                 # ===== 临时调试日志 START =====
                 self.logger.info(

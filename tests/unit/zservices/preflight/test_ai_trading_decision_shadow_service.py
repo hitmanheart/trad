@@ -18,6 +18,24 @@ TRADERS = ("stable", "trend", "opportunistic", "explorer")
 REQUEST_ID = "req-20260105-abcdef01"
 
 
+def test_prepare_returns_busy_when_shadow_prepare_lock_is_held(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(svc, "try_acquire_process_lock", lambda *, path: None)
+    result = svc.prepare_ai_trading_decision_shadow_day(
+        as_of_date="2026-01-05",
+        selector_snapshot_path=tmp_path / "selector.json",
+        seed_account_root=tmp_path / "formal-accounting",
+        project_root=tmp_path,
+        research_root=tmp_path / "ai_trading" / "test" / "research",
+    )
+    assert result["status"] == "busy"
+    assert result["reason"] == "shadow_prepare_process_lock_busy"
+    assert result["lock_path"].endswith(
+        "ai_trading/test/research/locks/prepare_ai_trading_decision_shadow.lock"
+    )
+
+
 def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1056,6 +1074,53 @@ def test_prepare_rejects_misaligned_r_and_a_account_history(
             project_root=project,
             research_root=research,
             formal_plan_path=project / "unused-formal.json",
+        )
+
+
+def test_resolve_previous_allows_interrupted_empty_lane_without_epoch(
+    tmp_path: Path,
+) -> None:
+    research = tmp_path / "research"
+    _write_json(
+        research
+        / "accounts"
+        / "R"
+        / "account_snapshot_history"
+        / "2026-01-05_account_snapshot.json",
+        {"status": "ok"},
+    )
+
+    resolved = svc._resolve_previous_as_of_date(
+        research_root=research,
+        as_of_date="2026-01-06",
+        explicit_previous_as_of_date=None,
+    )
+
+    assert resolved == "2026-01-05"
+
+
+def test_resolve_previous_rejects_empty_lane_with_epoch(
+    tmp_path: Path,
+) -> None:
+    research = tmp_path / "research"
+    _write_json(
+        research
+        / "accounts"
+        / "R"
+        / "account_snapshot_history"
+        / "2026-01-05_account_snapshot.json",
+        {"status": "ok"},
+    )
+    _write_json(
+        research / "accounts" / "A" / "account_epoch.json",
+        {"research_only": True},
+    )
+
+    with pytest.raises(ValueError, match="shadow_lane_account_history_misaligned"):
+        svc._resolve_previous_as_of_date(
+            research_root=research,
+            as_of_date="2026-01-06",
+            explicit_previous_as_of_date=None,
         )
 
 

@@ -135,16 +135,16 @@ def render_ai_trading_decision_comparison_panel(
     research_view: JsonDict,
     humanize_trader: Callable[[object], str],
 ) -> None:
-    """并列展示同日正式建议与 validated A 轨研究目标。"""
+    """并列展示同日正式建议与 validated A 轨 AI 业务目标。"""
     status = str(research_view.get("status") or "unavailable").strip().lower()
     if research_view.get("enabled") is not True or status != "ready":
         st.markdown("---")
-        st.markdown("### 正式建议与 AI 研究目标（同日对照）")
+        st.markdown("### 正式建议与 AI 业务目标（同日对照）")
         blockers = "、".join(
             str(item) for item in _list_or_empty(research_view.get("blockers")) if str(item).strip()
         ) or "未提供具体原因"
-        st.warning(f"AI 研究目标当前不可用：{blockers}")
-        st.caption("当前正式计划不受影响；待同日 validated A 轨产物通过当前策略与契约校验后才会显示研究目标。")
+        st.warning(f"AI 业务目标当前不可用：{blockers}")
+        st.caption("当前正式计划不受影响；待同日 validated A 轨业务产物通过策略与契约校验后才会显示。")
         return
 
     target_rows = _dict_rows_or_empty(research_view.get("target_rows"))
@@ -167,9 +167,9 @@ def render_ai_trading_decision_comparison_panel(
         )
 
     st.markdown("---")
-    st.markdown("### 正式建议与 AI 研究目标（同日对照）")
+    st.markdown("### 正式建议与 AI 业务目标（同日对照）")
     st.caption(
-        "AI 栏是 research-only 目标组合，不是订单、成交或收益承诺；"
+        "AI 栏是独立业务轨目标组合（当前发布边界为 research-only），不是订单、成交或收益承诺；"
         f"计划日={research_view.get('as_of_date') or '-'}，"
         f"策略版本={research_view.get('policy_version') or '-'}。"
     )
@@ -204,7 +204,7 @@ def render_ai_trading_decision_comparison_panel(
             st.info("当日正式建议为空。")
 
     with ai_column:
-        st.markdown("#### AI 研究目标（未下单）")
+        st.markdown("#### AI 业务目标（当前未下单）")
         if target_rows:
             st.dataframe(
                 [
@@ -232,7 +232,7 @@ def render_ai_trading_decision_comparison_panel(
                 hide_index=True,
             )
         else:
-            st.info("当日 AI 研究目标为空。")
+            st.info("当日 AI 业务目标为空。")
 
     with st.expander("查看 formal / RAW / AI 技术差异（研究详情）", expanded=False):
         st.caption("RAW 仅用于技术归因，不是第三套操作建议；本表不构成收益证据。")
@@ -281,15 +281,15 @@ def render_ai_account_snapshot_panel(
 ) -> None:
     """展示 A 轨隔离账户的连续快照；不与正式 F 轨账户合并。"""
     st.markdown("---")
-    st.markdown("### A轨研究账户（隔离，只读）")
+    st.markdown("### A轨 AI业务账户（隔离，只读）")
     st.caption(
-        "该区域只读 `ai_trading/runtime/accounts/A` 的研究账户快照，"
-        "不代表正式订单、成交或收益；A 轨计划日与账户快照日可能不同。"
+        "该区域只读 `ai_trading/runtime/accounts/A` 的独立业务账户快照；"
+        "当前不接入正式订单，但会独立记录目标、成交、资金和持仓，供与 F/R 做同窗归因。"
     )
     status = str(readout.get("status") or "missing").strip().lower()
     if status != "ok":
         st.warning(
-            f"A 轨研究账户当前不可用：状态={status}；"
+            f"A 轨 AI业务账户当前不可用：状态={status}；"
             "请先检查 shadow runner 是否完成账户快照。"
         )
         st.caption(f"来源：`{readout.get('source_path') or '-'}`")

@@ -114,7 +114,7 @@ if ([string]::IsNullOrWhiteSpace($expectedCliVersion)) {
 
 $resolvedUserProfile = (Resolve-Path -LiteralPath $UserProfilePath).Path
 $resolvedCodexHome = (Resolve-Path -LiteralPath $CodexHome).Path
-$resolvedCodexCommand = Resolve-Executable -Configured $CodexCommand -Fallback "codex.exe"
+$resolvedCodexCommand = Resolve-Executable -Configured $CodexCommand -Fallback "codex.cmd"
 $resolvedDockerCommand = Resolve-Executable -Configured $DockerCommand -Fallback "docker.exe"
 $resolvedPowerShell = Resolve-Executable -Configured $PowerShellCommand -Fallback "pwsh.exe"
 $resolvedCodexVersion = Get-CodexCliVersion -Executable $resolvedCodexCommand

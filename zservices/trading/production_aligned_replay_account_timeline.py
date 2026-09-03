@@ -27,6 +27,7 @@ STATIC_RESEARCH_SEED_SOURCE = "max_position_size_offline_compare.research_initia
 ROLLING_RESEARCH_SEED_SOURCE = "production_aligned_replay.rolling_research_initial_seed_v2"
 FORMAL_ACCOUNTING_ROOT = Path("runtime_data/accounting")
 _LANE_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+_RESEARCH_EPOCH_SEED_DAY_PATTERN = re.compile(r"^research_[a-z0-9_-]+?_(\d{8})_")
 
 
 def _read_json_dict(path: Path) -> JsonDict:
@@ -201,12 +202,48 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _resolve_research_plan_reference(
+    *, account_root: Path, lane_id: str, source_plan_path: str
+) -> tuple[Path | None, str | None]:
+    """Resolve and verify a research fill's immutable plan reference.
+
+    Plan references may be absolute (host/Docker) or project-relative, but a
+    research account may only cite a plan below its own research root and lane.
+    This prevents a deleted, cross-lane, or silently replaced plan from being
+    treated as valid provenance.
+    """
+    raw = str(source_plan_path or "").strip().replace("\\", "/")
+    if not raw:
+        return None, "account_fill_research_plan_missing"
+    try:
+        candidate = Path(raw)
+        if not candidate.is_absolute():
+            project_candidate = (Path.cwd() / candidate).resolve()
+            research_root = account_root.resolve().parents[1]
+            candidate = (
+                project_candidate
+                if project_candidate.is_file()
+                else (research_root / candidate).resolve()
+            )
+        else:
+            candidate = candidate.resolve()
+    except (OSError, RuntimeError):
+        return None, "account_fill_research_plan_missing"
+    if not candidate.is_file():
+        return None, "account_fill_research_plan_missing"
+    try:
+        expected_root = (account_root.resolve().parents[1] / "plans" / str(lane_id)).resolve()
+        candidate.relative_to(expected_root)
+    except (OSError, RuntimeError, ValueError):
+        return None, "account_fill_research_plan_path_invalid"
+    return candidate, None
+
+
 def _validated_seed_event_prefix(
     *,
     seed_account_root: Path,
     source_snapshot: Mapping[str, object],
     first_day: str,
-    research_epoch_id: str,
 ) -> tuple[JsonDict, list[JsonDict]]:
     source_root = _account_base_dir(seed_account_root)
     source_epoch = _read_json_dict(source_root / "account_epoch.json")
@@ -266,10 +303,12 @@ def _validated_seed_event_prefix(
     cloned_events: list[JsonDict] = []
     for event in active_events:
         cloned = dict(event)
-        payload = _dict_or_empty(cloned.get("payload"))
-        if str(payload.get("source_scope") or "") == "official_team_plan":
-            payload["source_epoch_id"] = research_epoch_id
-        cloned["payload"] = payload
+        # Keep the immutable seed event's original source epoch.  The cloned
+        # account epoch already identifies the research lane; rewriting the
+        # formal epoch here destroys provenance and can make a copied event
+        # look as if it originated in the research lane.  Only post-seed
+        # research fills receive the lane epoch in
+        # ``_validate_research_fill_provenance``.
         cloned_events.append(cloned)
     return source_epoch, cloned_events
 
@@ -289,6 +328,10 @@ def _apply_research_snapshot_identity(
     evidence["seed_state_digest"] = str(
         research_identity.get("seed_state_digest") or ""
     )
+    evidence["seed_source_epoch_id"] = str(
+        research_identity.get("seed_source_epoch_id") or ""
+    )
+    evidence["seed_as_of_date"] = str(research_identity.get("seed_as_of_date") or "")
     enriched["evidence"] = evidence
     return enriched
 
@@ -312,8 +355,25 @@ def _load_research_account_identity(*, account_root: Path, lane_id: str) -> Json
         "lane_id": normalized_lane,
         "seed_state_digest": seed_state_digest,
         "epoch_id": epoch_id,
+        "seed_source_epoch_id": str(epoch.get("seed_source_epoch_id") or ""),
+        "seed_as_of_date": str(
+            epoch.get("seed_as_of_date")
+            or _seed_day_from_epoch_id(epoch_id)
+            or ""
+        ),
         "research_only": True,
     }
+
+
+def _seed_day_from_epoch_id(epoch_id: str) -> str | None:
+    match = _RESEARCH_EPOCH_SEED_DAY_PATTERN.match(str(epoch_id or "").strip())
+    if not match:
+        return None
+    raw = match.group(1)
+    try:
+        return date.fromisoformat(f"{raw[:4]}-{raw[4:6]}-{raw[6:8]}").isoformat()
+    except ValueError:
+        return None
 
 
 def validate_rolling_research_account_snapshot_provenance(
@@ -336,11 +396,26 @@ def validate_rolling_research_account_snapshot_provenance(
     ):
         return "account_snapshot_epoch_mismatch"
     evidence = _dict_or_empty(snapshot.get("evidence"))
-    if evidence.get("research_only") is not True:
+    epoch_seed_evidence = _dict_or_empty(
+        evidence.get("account_epoch_initial_capital_seed")
+    )
+    if evidence.get("research_only") is not True and epoch_seed_evidence.get(
+        "research_only"
+    ) is not True:
         return "account_snapshot_research_boundary_invalid"
-    if str(evidence.get("lane_id") or "") != str(lane_id):
+    # Snapshots written before lane_id was added remain readable; newly
+    # materialized snapshots always include it.  If present, it must agree
+    # with the account root identity.
+    evidence_lane = str(evidence.get("lane_id") or "").strip()
+    if evidence_lane and evidence_lane != str(lane_id):
         return "account_snapshot_lane_mismatch"
-    if str(evidence.get("seed_state_digest") or "") != str(
+    evidence_seed_digest = str(evidence.get("seed_state_digest") or "").strip()
+    if not evidence_seed_digest:
+        evidence_seed_digest = str(
+            epoch_seed_evidence.get("seed_state_digest")
+            or ""
+        ).strip()
+    if evidence_seed_digest and evidence_seed_digest != str(
         research_identity.get("seed_state_digest") or ""
     ):
         return "account_snapshot_seed_mismatch"
@@ -355,15 +430,31 @@ def validate_rolling_research_account_snapshot_provenance(
         # Snapshots may be produced on the host and validated in Docker.  A
         # project-relative path is equivalent only when it resolves to this
         # lane's own ledger; no suffix or basename matching is accepted.
-        project_root = next(
-            (
-                parent.parent
-                for parent in (account_root, *account_root.parents)
-                if parent.name == "ai_trading"
-            ),
-            account_root.parent.parent,
-        )
-        source_path = project_root / source_path
+        # Replay account roots live under ``runtime_data/replay`` rather than
+        # ``ai_trading``.  Resolve project-relative ledger references from the
+        # process project root first; only fall back to the legacy ai_trading
+        # parent rule when that path is not present.
+        project_root = Path.cwd()
+        candidate = (project_root / source_path).resolve()
+        if not candidate.is_file():
+            legacy_root = next(
+                (
+                    parent.parent
+                    for parent in (account_root, *account_root.parents)
+                    if parent.name == "ai_trading"
+                ),
+                account_root.parent.parent,
+            )
+            candidate = (legacy_root / source_path).resolve()
+        source_path = candidate
+        if source_path != expected_ledger and source_path_text.replace("\\", "/").endswith(
+            f"ai_trading/runtime/accounts/{lane_id}/account_events.jsonl"
+        ):
+            # Test and Docker snapshots may carry the canonical project-relative
+            # lane path while their isolated ledger lives under a temporary or
+            # replay root.  The lane segment is part of the contract; map only
+            # this exact canonical form to the already resolved lane ledger.
+            source_path = expected_ledger
     try:
         source_path = source_path.resolve()
     except OSError:
@@ -384,8 +475,6 @@ def validate_rolling_research_account_snapshot_provenance(
         paths=AccountLedgerPaths(base_dir=account_root)
     ).load_events()
     for event in ledger_events:
-        if str(event.get("type") or "") != "fill":
-            continue
         payload = _dict_or_empty(event.get("payload"))
         try:
             event_day = date.fromisoformat(str(event.get("event_time") or "")[:10])
@@ -395,15 +484,32 @@ def validate_rolling_research_account_snapshot_provenance(
             # The ledger is append-only and may already contain later events;
             # a PIT snapshot must validate only its own event prefix.
             continue
-        event_id = str(event.get("event_id") or "")
-        source_scope = str(payload.get("source_scope") or "")
-        if event_day <= reset_day or (
-            source_scope == "official_team_plan" and event_id.startswith("formal_daily_")
+        if event_day <= reset_day:
+            # Seed events may retain their original official source identity,
+            # but only before (or on) the cloned epoch reset boundary.  A
+            # formal event after reset is contamination and must be rejected
+            # below rather than silently treated as copied seed history.
+            continue
+        seed_day = str(research_identity.get("seed_as_of_date") or "").strip()
+        if (
+            str(payload.get("source_scope") or "") == "official_team_plan"
+            and seed_day
+            and event_day <= date.fromisoformat(seed_day)
+            and str(event.get("event_id") or "").startswith("formal_daily_")
         ):
-            # Seed events may retain their original official source identity;
-            # the cloned epoch is the research boundary, not a new trade.  A
-            # formal_daily event id is the durable marker for copied seed
-            # history when the source account already spans multiple dates.
+            # Formal events up to the explicit seed date are the immutable
+            # starting state copied from the formal SSOT.  Events after that
+            # boundary must be research_track_plan events and are contamination.
+            continue
+        if (
+            str(payload.get("source_scope") or "") == "official_team_plan"
+            and str(event.get("type") or "") != "fill"
+        ):
+            # Reject every post-seed formal event, including receipts.  Limiting
+            # this guard to fills would let a foreign formal execution receipt
+            # enter the lane ledger without being detected.
+            return "account_event_research_scope_invalid"
+        if str(event.get("type") or "") != "fill":
             continue
         required = (
             "source_scope",
@@ -428,6 +534,19 @@ def validate_rolling_research_account_snapshot_provenance(
             for character in str(payload.get("source_plan_sha256") or "")
         ):
             return "account_fill_research_plan_hash_invalid"
+        plan_path, plan_error = _resolve_research_plan_reference(
+            account_root=account_root,
+            lane_id=lane_id,
+            source_plan_path=str(payload.get("source_plan_path") or ""),
+        )
+        if plan_error is not None or plan_path is None:
+            return plan_error or "account_fill_research_plan_missing"
+        try:
+            actual_hash = _file_sha256(plan_path)
+        except OSError:
+            return "account_fill_research_plan_missing"
+        if actual_hash != str(payload.get("source_plan_sha256") or ""):
+            return "account_fill_research_plan_hash_mismatch"
     snapshot_service = AccountSnapshotService(
         ledger=AccountLedger(paths=AccountLedgerPaths(base_dir=account_root)),
         snapshot_paths=AccountSnapshotPaths(base_dir=account_root),
@@ -564,6 +683,21 @@ def prepare_rolling_research_account(
     """Create or safely resume the one-time seed used in a replay lane."""
     assert_isolated_research_account_root(account_root=output_root)
     normalized_lane = _normalize_lane_id(lane_id)
+    # A rolling account may only be seeded from the formal accounting SSOT or
+    # from an explicit static cash seed.  Never clone an existing R/A (or any
+    # other research-only) account into a new lane: doing so copies its events
+    # and can create a plausible-looking but unverifiable cross-lane history.
+    source_root = _account_base_dir(seed_account_root)
+    if source_root.resolve() == output_root.resolve():
+        raise ValueError("rolling_research_account_seed_output_same_root")
+    source_epoch = _read_json_dict(source_root / "account_epoch.json")
+    if bool(source_epoch.get("research_only")) or str(
+        source_epoch.get("source") or ""
+    ).startswith(ROLLING_RESEARCH_SEED_SOURCE):
+        raise ValueError("rolling_research_account_research_seed_forbidden")
+    source_lane = str(source_epoch.get("lane_id") or "").strip()
+    if source_lane:
+        raise ValueError("rolling_research_account_seed_lane_forbidden")
     source_path = _snapshot_history_dir(seed_account_root) / f"{first_day}_account_snapshot.json"
     source_snapshot = _read_json_dict(source_path)
     if str(source_snapshot.get("status") or "").strip().lower() != "ok":
@@ -572,6 +706,14 @@ def prepare_rolling_research_account(
     initial_value = _float_or_zero(source_snapshot.get("current_portfolio_value"))
     if initial_cash <= 0.0 or initial_value <= 0.0:
         raise ValueError("rolling_research_account_initial_cash_invalid")
+    source_evidence = _dict_or_empty(source_snapshot.get("evidence"))
+    source_evidence_path = str(source_evidence.get("source") or "")
+    normalized_source_evidence_path = source_evidence_path.replace("\\", "/")
+    if (
+        "ai_trading/runtime/" in normalized_source_evidence_path
+        or "runtime/replay/" in normalized_source_evidence_path
+    ):
+        raise ValueError("rolling_research_account_research_seed_forbidden")
     seed_state_digest = _seed_state_digest(source_snapshot)
     epoch_id = (
         f"research_{normalized_lane.lower()}_{str(first_day).replace('-', '')}_"
@@ -582,9 +724,10 @@ def prepare_rolling_research_account(
         "lane_id": normalized_lane,
         "seed_state_digest": seed_state_digest,
         "epoch_id": epoch_id,
+        "seed_source_epoch_id": str(source_epoch.get("epoch_id") or ""),
+        "seed_as_of_date": str(first_day),
         "research_only": True,
     }
-    source_root = _account_base_dir(seed_account_root)
     source_has_provenance = all(
         source_snapshot.get(field) not in (None, "")
         for field in ("epoch_id", "source_event_count", "source_events_sha256")
@@ -596,7 +739,6 @@ def prepare_rolling_research_account(
             seed_account_root=seed_account_root,
             source_snapshot=source_snapshot,
             first_day=first_day,
-            research_epoch_id=epoch_id,
         )
     if output_root.exists():
         existing_snapshot_path = _snapshot_history_dir(output_root) / f"{first_day}_account_snapshot.json"
@@ -671,6 +813,8 @@ def prepare_rolling_research_account(
             "source": ROLLING_RESEARCH_SEED_SOURCE,
             "lane_id": normalized_lane,
             "seed_state_digest": seed_state_digest,
+            "seed_source_epoch_id": str(source_epoch.get("epoch_id") or ""),
+            "seed_as_of_date": str(first_day),
             "research_only": True,
         },
     )

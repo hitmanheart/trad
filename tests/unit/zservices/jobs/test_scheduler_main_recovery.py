@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import datetime
 import json
 from pathlib import Path
 
@@ -14,9 +15,24 @@ import pytest
 import zservices.jobs.data_update_scheduler.__main__ as scheduler_main
 from zservices.jobs.data_update_scheduler.__main__ import (
     _recover_interrupted_task_histories,
+    _recover_missed_daily_workflow,
     _scheduler_source_fingerprint,
     _write_scheduler_heartbeat,
 )
+
+
+class _DailyWorkflowSchedulerStub:
+    class _Config:
+        schedule_config = {"daily_workflow": "30 17 * * mon-fri"}
+
+    config = _Config()
+
+    def __init__(self) -> None:
+        self.created: list[dict[str, str]] = []
+
+    def create_daily_workflow(self, *, as_of_date: str, workflow_id: str) -> str:
+        self.created.append({"as_of_date": as_of_date, "workflow_id": workflow_id})
+        return workflow_id
 
 
 def _write_history(path: Path, payload: dict[str, object]) -> None:
@@ -71,6 +87,65 @@ def test_recover_interrupted_task_histories_only_closes_formal_running_tasks(tmp
     }
     assert json.loads(iofast.read_text(encoding="utf-8"))["status"] == "running"
     assert json.loads(completed.read_text(encoding="utf-8"))["status"] == "completed"
+
+
+def test_recover_missed_daily_workflow_is_idempotent_after_1730(tmp_path: Path) -> None:
+    scheduler = _DailyWorkflowSchedulerStub()
+    created = _recover_missed_daily_workflow(
+        scheduler=scheduler,  # type: ignore[arg-type]
+        history_dir=tmp_path,
+        now=datetime.datetime(2026, 9, 2, 21, 39),
+    )
+    assert created == "daily_workflow_20260902_startup_recovery"
+    assert scheduler.created == [
+        {
+            "as_of_date": "2026-09-02",
+            "workflow_id": "daily_workflow_20260902_startup_recovery",
+        }
+    ]
+    (tmp_path / "recovery.json").write_text(
+        json.dumps(
+            {
+                "status": "pending",
+                "task_id": "daily_workflow_20260902_startup_recovery_data_collection",
+                "metadata": {"workflow_id": "daily_workflow_20260902_startup_recovery"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert _recover_missed_daily_workflow(
+        scheduler=scheduler,  # type: ignore[arg-type]
+        history_dir=tmp_path,
+        now=datetime.datetime(2026, 9, 2, 22, 0),
+    ) is None
+    assert len(scheduler.created) == 1
+
+
+def test_recover_missed_daily_workflow_skips_before_slot_and_after_completed_export(
+    tmp_path: Path,
+) -> None:
+    scheduler = _DailyWorkflowSchedulerStub()
+    assert _recover_missed_daily_workflow(
+        scheduler=scheduler,  # type: ignore[arg-type]
+        history_dir=tmp_path,
+        now=datetime.datetime(2026, 9, 2, 17, 29),
+    ) is None
+    (tmp_path / "export.json").write_text(
+        json.dumps(
+            {
+                "status": "completed",
+                "task_id": "daily_workflow_20260902_173000_trader_plan_export",
+                "metadata": {"workflow_id": "daily_workflow_20260902_173000"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert _recover_missed_daily_workflow(
+        scheduler=scheduler,  # type: ignore[arg-type]
+        history_dir=tmp_path,
+        now=datetime.datetime(2026, 9, 2, 18, 0),
+    ) is None
+    assert scheduler.created == []
 
 
 def test_scheduler_heartbeat_marks_source_drift_as_reload_required(

@@ -20,7 +20,7 @@ import time
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Protocol
 
@@ -907,6 +907,24 @@ def process_task_request_inbox(
                     )
 
                 if conflicting_downloads:
+                    # Provider-empty follow-ups are transient recovery requests.  Do not
+                    # consume them as permanently skipped merely because the daily batch
+                    # currently owns the same data type; defer the same request and let
+                    # the next inbox tick retry after the conflict has cleared.
+                    retry_attempt = extra_metadata.get("margin_retry_attempt") if isinstance(extra_metadata, dict) else None
+                    if isinstance(retry_attempt, int) and retry_attempt > 0:
+                        retry_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+                        deferred_payload = dict(norm)
+                        deferred_payload["not_before"] = retry_at.isoformat().replace("+00:00", "Z")
+                        AtomicFileWriter.write_text(
+                            req_path,
+                            json.dumps(deferred_payload, ensure_ascii=False, indent=2),
+                            encoding="utf-8",
+                            backup=False,
+                        )
+                        deferred += 1
+                        _move_file_best_effort(req_path, p.inbox_dir / req_path.name)
+                        continue
                     skipped += 1
                     _write_receipt(
                         p,

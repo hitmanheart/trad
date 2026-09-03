@@ -788,6 +788,31 @@ def test_task_request_inbox_skips_conflicting_active_data_download(tmp_path: Pat
     assert conflicts[0].get('task_id') == 'task_running_1'
 
 
+def test_margin_retry_conflict_is_deferred_for_recovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    paths = TaskRequestPaths(base_dir=Path('runtime_data') / 'task_requests')
+    scheduler = _FakeScheduler()
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.task_request_inbox.list_active_data_download_tasks",
+        lambda **_: [{"task_id": "daily_running", "status": "running", "metadata": {"data_types": ["margin"]}}],
+    )
+    req = submit_task_request(
+        request_type='data_download',
+        payload={
+            'download_mode': 'daily',
+            'data_types': ['margin'],
+            'extra_metadata': {'margin_retry_attempt': 2},
+        },
+        source='scheduler:margin_retry',
+        paths=paths,
+    )
+    summary = process_task_request_inbox(scheduler=scheduler, paths=paths, max_per_tick=10, dedupe_ttl_seconds=0)
+    assert summary['deferred'] == 1
+    assert summary['skipped'] == 0
+    assert not try_read_task_request_receipt(request_id=str(req.get('request_id') or ''), paths=paths)
+    assert (paths.inbox_dir / f"{req['request_id']}.json").exists()
+
+
 def test_list_active_data_download_tasks_ignores_different_scheduler_boot_id(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

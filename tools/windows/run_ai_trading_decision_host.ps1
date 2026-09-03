@@ -8,7 +8,7 @@ param(
     [string]$ResearchRoot = "ai_trading\runtime",
     [string]$PolicyPath = "config\ai_trading_decision_policy.json",
     [string]$RequestId = "",
-    [string]$CodexCommand = "codex.exe",
+    [string]$CodexCommand = "codex.cmd",
     [string]$DockerCommand = "docker",
     [string]$CodexHome = $env:CODEX_HOME,
     [string]$UserProfilePath = $env:USERPROFILE,
@@ -149,6 +149,25 @@ function Write-JsonAtomic {
     $json = $Value | ConvertTo-Json -Depth 100
     [System.IO.File]::WriteAllText($temporaryPath, $json + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
     Move-FileOverwrite -SourcePath $temporaryPath -DestinationPath $Path
+}
+
+function Write-IdleStatus {
+    param(
+        [Parameter(Mandatory = $true)][string]$Reason,
+        [string]$RequestId = "",
+        [int]$StalePolicyRequestCount = 0
+    )
+    $statusPath = Join-Path $resolvedResearchRoot "automation\decision_shadow_last.json"
+    Write-JsonAtomic -Path $statusPath -Value ([ordered]@{
+        schema_version = "ai_trading_decision_shadow_status_v1"
+        status = "idle"
+        reason = $Reason
+        observed_at = [DateTimeOffset]::Now.ToString("o")
+        research_only = $true
+        request_id = $RequestId
+        policy_version = [string]$script:Policy.policy_version
+        stale_policy_request_count = $StalePolicyRequestCount
+    })
 }
 
 function Move-FileOverwrite {
@@ -879,6 +898,7 @@ if ($HistoricalReplay) {
 $script:Policy = Get-Content -Raw -LiteralPath $resolvedPolicyPath | ConvertFrom-Json
 $script:PolicyCompactJson = Convert-ToCompactJson -Value $script:Policy
 if ($script:Policy.enabled -ne $true) {
+    Write-IdleStatus -Reason "ai_trading_decision_disabled"
     Write-Output '{"status":"idle","reason":"ai_trading_decision_disabled"}'
     exit 0
 }
@@ -895,6 +915,7 @@ if ($RequestId) {
     }
 } else {
     if (-not (Test-Path -LiteralPath $outboxDirectory -PathType Container)) {
+        Write-IdleStatus -Reason "no_pending_ai_trading_decision_outbox"
         Write-Output '{"status":"idle","reason":"no_pending_ai_trading_decision_outbox"}'
         exit 0
     }
@@ -923,8 +944,10 @@ if ($RequestId) {
         Select-Object -First 1
     if ($null -eq $candidate) {
         if ($stalePolicyRequestCount -gt 0) {
+            Write-IdleStatus -Reason "no_current_policy_ai_trading_decision_outbox" -StalePolicyRequestCount $stalePolicyRequestCount
             Write-Output "{`"status`":`"idle`",`"reason`":`"no_current_policy_ai_trading_decision_outbox`",`"stale_policy_request_count`":$stalePolicyRequestCount}"
         } else {
+            Write-IdleStatus -Reason "no_pending_ai_trading_decision_outbox"
             Write-Output '{"status":"idle","reason":"no_pending_ai_trading_decision_outbox"}'
         }
         exit 0
@@ -1019,6 +1042,7 @@ try {
             -ExecutionDate $executionDate
     }
     if ([string]$premarketState.status -eq "before_window") {
+        Write-IdleStatus -Reason "premarket_window_not_open" -RequestId $script:SelectedRequestId
         Write-Output "{`"status`":`"idle`",`"reason`":`"premarket_window_not_open`",`"request_id`":`"$script:SelectedRequestId`"}"
         exit 0
     }

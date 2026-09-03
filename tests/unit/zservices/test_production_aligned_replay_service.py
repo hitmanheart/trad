@@ -1662,8 +1662,8 @@ def test_formal_current_selector_snapshot_root_validation_rejects_pre_activation
     )
 
     assert result["status"] == "mismatch"
-    assert result["reason"] == "current_selector_snapshot_predates_registry_activation"
-    assert result["issue_samples"][0]["issue"] == "selector_snapshot_predates_registry_activation"
+    assert result["reason"] == "current_selector_snapshot_predates_explicit_activation"
+    assert result["issue_samples"][0]["issue"] == "selector_snapshot_predates_explicit_activation"
 
 
 def test_formal_current_selector_snapshot_root_accepts_pre_activation_days_for_explicit_override(
@@ -1732,7 +1732,7 @@ def test_selector_temporal_qualification_blocks_pre_activation_override() -> Non
 
     assert result["status"] == "historical_selector_override"
     assert result["can_be_used_for_replace_decision"] is False
-    assert result["reason"] == "current_fair25d_requires_post_activation_selector_window"
+    assert result["reason"] == "current_fair25d_requires_post_explicit_activation_selector_window"
 
 
 def test_effective_25d_evidence_blocks_fair25d_replace_when_any_trader_is_insufficient() -> None:
@@ -3598,6 +3598,103 @@ def test_rolling_research_account_rejects_incompatible_existing_root(tmp_path: P
         raise AssertionError("incompatible output root must not be reused")
     except ValueError as exc:
         assert str(exc) == "rolling_research_account_output_root_incompatible"
+
+
+@pytest.mark.parametrize(
+    ("source_lane", "target_lane", "source_segments"),
+    [
+        ("A", "R", ("research_accounts", "A")),
+        ("R", "A", ("research_accounts", "R")),
+        ("R", "A", ("runtime_data", "replay", "runs", "run-1", "accounts", "R")),
+    ],
+)
+def test_rolling_research_account_rejects_research_lane_as_seed(
+    tmp_path: Path,
+    source_lane: str,
+    target_lane: str,
+    source_segments: tuple[str, ...],
+) -> None:
+    from zservices.trading.production_aligned_replay_account_timeline import (
+        prepare_rolling_research_account,
+    )
+
+    seed_root = tmp_path.joinpath(*source_segments)
+    (seed_root / "account_snapshot_history").mkdir(parents=True, exist_ok=True)
+    (seed_root / "account_epoch.json").write_text(
+        json.dumps(
+            {
+                "epoch_id": f"research_{source_lane.lower()}_seed",
+                "source": "production_aligned_replay.rolling_research_initial_seed_v2",
+                "lane_id": source_lane,
+                "research_only": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (seed_root / "account_snapshot_history" / "2026-01-05_account_snapshot.json").write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-01-05",
+                "status": "ok",
+                "cash": 200000.0,
+                "current_portfolio_value": 200000.0,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    try:
+        prepare_rolling_research_account(
+            seed_account_root=seed_root,
+            output_root=tmp_path / "research_accounts" / target_lane,
+            first_day="2026-01-05",
+            lane_id=target_lane,
+        )
+        raise AssertionError("research lane must never seed another lane")
+    except ValueError as exc:
+        assert str(exc) == "rolling_research_account_research_seed_forbidden"
+
+
+def test_rolling_research_account_rejects_same_seed_and_output_root(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading.production_aligned_replay_account_timeline import (
+        prepare_rolling_research_account,
+    )
+
+    seed_root = tmp_path / "runtime_data" / "accounting"
+    seed_history = seed_root / "account_snapshot_history"
+    seed_history.mkdir(parents=True, exist_ok=True)
+    (seed_root / "account_epoch.json").write_text(
+        json.dumps(
+            {
+                "epoch_id": "formal_seed_2026",
+                "reset_at": "2026-01-05",
+                "initial_capital": 200000.0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (seed_history / "2026-01-05_account_snapshot.json").write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-01-05",
+                "status": "ok",
+                "cash": 200000.0,
+                "current_portfolio_value": 200000.0,
+                "positions": {},
+                "evidence": {"source": "ssot(runtime_data/accounting/account_events.jsonl)"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="rolling_research_account_seed_output_same_root"):
+        prepare_rolling_research_account(
+            seed_account_root=seed_root,
+            output_root=seed_root,
+            first_day="2026-01-05",
+            lane_id="A",
+        )
 
 
 def test_production_aligned_replay_rebuild_all_treats_empty_account_snapshot_as_missing(

@@ -1061,7 +1061,7 @@ def test_validate_stock_selection_snapshot_time_alignment_accepts_historical_poo
     assert result["formal_selection_topk"] == 20
 
 
-def test_validate_stock_selection_snapshot_time_alignment_rejects_current_selector_before_activation(
+def test_validate_stock_selection_snapshot_time_alignment_reports_invalid_pool_before_activation(
     tmp_path: Path,
 ) -> None:
     from zservices.trading import stock_selection_snapshot_replay_service as m
@@ -1091,7 +1091,7 @@ def test_validate_stock_selection_snapshot_time_alignment_rejects_current_select
     )
 
     assert result["status"] == "rejected"
-    assert result["reason"] == "selector_snapshot_predates_registry_activation"
+    assert result["reason"] == "candidate_pool_time_alignment_invalid"
     assert result["invalid_dates"] == ["2026-08-09"]
 
 
