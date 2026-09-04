@@ -16,6 +16,7 @@ from zui.pages.trading_plan_page import (
 )
 from zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels import (
     as_streamlit_like,
+    render_ai_account_snapshot_panel,
     render_ai_trading_decision_comparison_panel,
 )
 
@@ -126,10 +127,84 @@ def test_unavailable_view_exposes_blockers_without_formal_layout() -> None:
     )
 
     markdowns = [str(call.args[0]) for call in mock_st.markdown.call_args_list]
-    assert markdowns == ["---", "### 正式建议与 AI 业务目标（同日对照）"]
+    assert markdowns == ["---", "### 正式建议与 AI 业务目标（同计划日，次日执行）"]
     mock_st.columns.assert_not_called()
     mock_st.dataframe.assert_not_called()
     mock_st.expander.assert_not_called()
+
+
+def test_fallback_view_labels_plan_and_execution_dates() -> None:
+    mock_st = _streamlit_mock()
+
+    render_ai_trading_decision_comparison_panel(
+        st=as_streamlit_like(mock_st),
+        formal_rows=[],
+        research_view={
+            "status": "fallback",
+            "enabled": False,
+            "fallback_used": True,
+            "as_of_date": "2026-09-03",
+            "execution_date": "2026-09-04",
+            "source_paths": {"execution_selection": "selection.json"},
+        },
+        humanize_trader=str,
+    )
+
+    warning = str(mock_st.warning.call_args.args[0])
+    assert "计划日=2026-09-03" in warning
+    assert "执行日=2026-09-04" in warning
+    assert "沿用 A 轨原始计划" in warning
+    assert "该执行日没有 AI 参与" in warning
+
+
+def test_unavailable_view_humanizes_blocker_and_keeps_machine_code() -> None:
+    mock_st = _streamlit_mock()
+
+    render_ai_trading_decision_comparison_panel(
+        st=as_streamlit_like(mock_st),
+        formal_rows=[],
+        research_view={
+            "status": "unavailable",
+            "enabled": False,
+            "blockers": ["ai_exact_date_history_missing"],
+        },
+        humanize_trader=str,
+    )
+
+    warning = str(mock_st.warning.call_args.args[0])
+    captions = [str(call.args[0]) for call in mock_st.caption.call_args_list]
+    assert "未找到与本计划日严格对应的 A 轨历史记录" in warning
+    assert any("ai_exact_date_history_missing" in caption for caption in captions)
+
+
+def test_ai_account_snapshot_panel_shows_stock_name_with_symbol() -> None:
+    mock_st = _streamlit_mock()
+    mock_st.columns.side_effect = lambda n: [nullcontext() for _ in range(n)]
+
+    render_ai_account_snapshot_panel(
+        st=as_streamlit_like(mock_st),
+        readout={
+            "status": "ok",
+            "as_of_date": "2026-08-26",
+            "cash": 100000,
+            "current_portfolio_value": 100000,
+            "position_count": 1,
+            "history_count": 1,
+            "rows": [
+                {
+                    "symbol": "000001.SZ",
+                    "shares": 100,
+                    "sellable_shares": 100,
+                    "market_value": 1200,
+                    "avg_cost": 11.5,
+                }
+            ],
+        },
+        load_stock_name_map_for_ui=lambda: {"000001.SZ": "平安银行"},
+    )
+
+    rows = mock_st.dataframe.call_args.args[0]
+    assert rows[0]["股票"] == "平安银行 000001.SZ"
 
 
 def test_page_resolver_passes_exact_formal_date_and_signals_to_zui_facade() -> None:

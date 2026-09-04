@@ -64,7 +64,8 @@ def test_host_runner_scopes_proxy_and_stdin_to_codex_child() -> None:
     assert "$processInfo.RedirectStandardInput = $true" in text
     assert "$processInfo.StandardInputEncoding = [System.Text.UTF8Encoding]::new($false)" in text
     assert "$outboxJson = Get-Content -Raw -LiteralPath $workspaceOutboxPath" in text
-    assert "$process.StandardInput.Write($prompt)" in text
+    assert "$promptBytes = [System.Text.Encoding]::UTF8.GetBytes($prompt)" in text
+    assert "$process.StandardInput.BaseStream.Write(" in text
     assert "$process.StandardInput.Close()" in text
     assert '"--output-last-message", $temporaryResponse,\n            "-"' in text
 
@@ -233,6 +234,9 @@ def test_registration_uses_one_bounded_research_task() -> None:
     assert "New-ScheduledTaskTrigger -AtStartup" in text
     assert "-LogonType S4U" in text
     assert 'docker_bootstrap_principal = "current_user_s4u"' in text
+    assert "$firstPremarket = [DateTime]::Today.AddHours(8).AddMinutes(15)" in text
+    assert "for ($offset = 0; $offset -le 45; $offset += $IntervalMinutes)" in text
+    assert "New-ScheduledTaskTrigger -Daily -At $firstPremarket.AddMinutes($offset)" in text
     assert "cloud_review" not in text
     assert "runtime_data\\task_requests" not in text
 
@@ -242,6 +246,9 @@ def test_host_runner_defaults_to_current_codex_path_entrypoint() -> None:
         encoding="utf-8"
     )
     assert '[string]$CodexCommand = "codex.cmd"' in text
+    assert '$processInfo.Environment["HOME"] = $script:ResolvedUserProfile' in text
+    assert '$process.StandardInput.BaseStream.Write(' in text
+    assert 'runner_stderr_attempt-$attempt.txt' in text
 
 
 def test_docker_bootstrap_uses_official_idempotent_desktop_start() -> None:

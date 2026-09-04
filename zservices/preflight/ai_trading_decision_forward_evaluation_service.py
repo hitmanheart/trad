@@ -157,6 +157,25 @@ def _evaluation_identity(outbox: Mapping[str, object]) -> JsonDict:
     return identity
 
 
+def _research_evidence_attribution(manifest: Mapping[str, object]) -> JsonDict:
+    """Project already-validated evidence provenance into the read-only evaluation."""
+
+    evidence = _dict_or_empty(manifest.get("research_evidence"))
+    runner = _dict_or_empty(manifest.get("runner_identity"))
+    count = _finite_float(evidence.get("external_evidence_count"))
+    event_count = _finite_float(runner.get("tool_event_count"))
+    historical_unblinded = manifest.get("cloud_historical_unblinded")
+    return {
+        "status": str(evidence.get("status") or "").strip() or "unknown",
+        "external_evidence_count": int(count) if count is not None else None,
+        "tool_activity_status": str(runner.get("tool_activity_status") or "").strip() or None,
+        "tool_event_count": int(event_count) if event_count is not None else None,
+        "cloud_historical_unblinded": (
+            historical_unblinded if isinstance(historical_unblinded, bool) else None
+        ),
+    }
+
+
 def _fallback_without_request_identity() -> JsonDict:
     """Stable non-AI identity for a sealed fallback with no request artifact."""
     return {
@@ -213,7 +232,18 @@ def _resolve_roots(
     if research.resolve(strict=False) != default_research.resolve(strict=False) and not _is_relative_to(research, test_root) and not is_replay_run:
         raise ValueError("ai_forward_evaluation_research_root_invalid")
     default_formal = project_root / DEFAULT_FORMAL_ACCOUNT_ROOT
-    if formal.resolve(strict=False) != default_formal.resolve(strict=False) and not _is_relative_to(formal, test_root):
+    replay_runs_root = project_root / DEFAULT_REPLAY_RUNS_ROOT
+    # An isolated F replay account is a valid read-only comparison source.
+    # Keep the historical restriction against arbitrary roots, while allowing
+    # only accounts physically contained under the project replay namespace.
+    formal_is_replay_account = is_replay_run and _is_relative_to(
+        formal, replay_runs_root
+    )
+    if (
+        formal.resolve(strict=False) != default_formal.resolve(strict=False)
+        and not _is_relative_to(formal, test_root)
+        and not formal_is_replay_account
+    ):
         raise ValueError("ai_forward_evaluation_formal_account_root_invalid")
     if _is_relative_to(research, formal) or _is_relative_to(formal, research):
         raise ValueError("ai_forward_evaluation_account_roots_overlap")
@@ -531,6 +561,13 @@ def _selection_rows(
             raise ValueError(f"ai_forward_evaluation_selection_digest_mismatch:{outcome_day}")
 
         ai_call_valid = False
+        research_evidence_attribution: JsonDict = {
+            "status": "not_applicable_fallback",
+            "external_evidence_count": None,
+            "tool_activity_status": None,
+            "tool_event_count": None,
+            "cloud_historical_unblinded": None,
+        }
         if source == "validated":
             compact = _dict_or_empty(outbox.get("compact_request"))
             fingerprint = str(compact.get("ai_input_fingerprint") or "")
@@ -576,6 +613,9 @@ def _selection_rows(
                 # Historical fixtures predating the receipt field remain
                 # readable; when a receipt exists it is authoritative.
                 ai_call_valid = validator_receipt is None or validator_status == "validated"
+            research_evidence_attribution = _research_evidence_attribution(
+                _dict_or_empty(manifest)
+            )
         modified: JsonDict = {}
         executed_discovery: JsonDict = {}
         discovery_symbols = _discovery_symbols_by_trader(outbox)
@@ -606,6 +646,7 @@ def _selection_rows(
                 "request_id": outbox_request_id,
                 "outcome_valid": leakage_safe,
                 "ai_call_valid": ai_call_valid,
+                "research_evidence": research_evidence_attribution,
                 "fallback_used": source == "fallback",
                 "technical_valid": ai_call_valid and leakage_safe,
                 "leakage_safe": leakage_safe,
@@ -1035,13 +1076,30 @@ def build_ai_trading_decision_forward_evaluation(
         }
     r_epoch = _read_json(lane_roots["R"] / "account_epoch.json") or {}
     a_epoch = _read_json(lane_roots["A"] / "account_epoch.json") or {}
+    r_seed_date = str(r_epoch.get("seed_as_of_date") or "")
+    a_seed_date = str(a_epoch.get("seed_as_of_date") or "")
     if (
         str(r_epoch.get("lane_id") or "") != "R"
         or str(a_epoch.get("lane_id") or "") != "A"
+        or r_epoch.get("research_only") is not True
+        or a_epoch.get("research_only") is not True
         or not str(r_epoch.get("seed_state_digest") or "")
         or str(r_epoch.get("seed_state_digest")) != str(a_epoch.get("seed_state_digest"))
+        or not r_seed_date
+        or r_seed_date != a_seed_date
     ):
         raise ValueError("ai_forward_evaluation_seed_identity_invalid")
+    replay_runs_root = project / DEFAULT_REPLAY_RUNS_ROOT
+    if _is_relative_to(formal, replay_runs_root):
+        f_epoch = _read_json(formal / "account_epoch.json") or {}
+        if (
+            str(f_epoch.get("lane_id") or "") != "F"
+            or f_epoch.get("research_only") is not True
+            or str(f_epoch.get("seed_state_digest") or "")
+            != str(r_epoch.get("seed_state_digest") or "")
+            or str(f_epoch.get("seed_as_of_date") or "") != r_seed_date
+        ):
+            raise ValueError("ai_forward_evaluation_formal_replay_seed_identity_invalid")
     all_outcomes = r_days[1:]
     outbox_by_request_id, outbox_request_ids_by_plan_day = _outbox_index(research)
     try:

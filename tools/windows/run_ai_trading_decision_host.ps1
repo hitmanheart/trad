@@ -1335,6 +1335,15 @@ $outboxJson
             }
         }
         $processInfo.Environment["USERPROFILE"] = $script:ResolvedUserProfile
+        # Codex on Windows normally falls back to USERPROFILE, but the
+        # isolated environment is intentionally cleared.  Provide HOME as
+        # the same explicit profile so the CLI can resolve its runtime/config
+        # consistently under SYSTEM and historical replay invocations.
+        $processInfo.Environment["HOME"] = $script:ResolvedUserProfile
+        $processInfo.Environment["HOMEDRIVE"] = [System.IO.Path]::GetPathRoot($script:ResolvedUserProfile).TrimEnd('\')
+        $processInfo.Environment["HOMEPATH"] = $script:ResolvedUserProfile.Substring(
+            [System.IO.Path]::GetPathRoot($script:ResolvedUserProfile).Length
+        )
         $processInfo.Environment["APPDATA"] = Join-Path $script:ResolvedUserProfile "AppData\Roaming"
         $processInfo.Environment["LOCALAPPDATA"] = Join-Path $script:ResolvedUserProfile "AppData\Local"
         if ($script:ResolvedAllProxy) {
@@ -1363,7 +1372,18 @@ $outboxJson
         $null = $process.Start()
         $inputWriteFailure = ""
         try {
-            $process.StandardInput.Write($prompt)
+            # Windows PowerShell 5.1 may not expose ProcessStartInfo's
+            # StandardInputEncoding property and otherwise encodes Chinese
+            # prompt text with the system code page.  Codex expects UTF-8;
+            # write bytes through the underlying stream so the transport is
+            # deterministic under both interactive and SYSTEM runners.
+            $promptBytes = [System.Text.Encoding]::UTF8.GetBytes($prompt)
+            $process.StandardInput.BaseStream.Write(
+                $promptBytes,
+                0,
+                $promptBytes.Length
+            )
+            $process.StandardInput.BaseStream.Flush()
             $process.StandardInput.Close()
         } catch {
             # The child may reject its arguments/config and close stdin before
@@ -1440,6 +1460,13 @@ $outboxJson
         }
         $stdout = $stdoutTask.GetAwaiter().GetResult()
         $stderr = $stderrTask.GetAwaiter().GetResult()
+        if ($KeepRunnerArtifacts -and $stderr) {
+            [System.IO.File]::WriteAllText(
+                (Join-Path $inboxDirectory "runner_stderr_attempt-$attempt.txt"),
+                $stderr,
+                [System.Text.UTF8Encoding]::new($false)
+            )
+        }
         Update-ToolActivitySummary -Jsonl $stdout
         $exitCode = if ($completed) { $process.ExitCode } else { $null }
         $finishedAt = [DateTimeOffset]::UtcNow.ToString("o")

@@ -1122,3 +1122,60 @@ def test_selector_registry_resolves_strict_current_activation_boundary(tmp_path:
     assert activation["version_id"] == "selector-current"
     assert activation["plan_dates_must_be_strictly_after"] == "2026-08-09"
     assert activation["model_path_by_trader"] == {"stable": "/app/models/stable.pkl"}
+
+
+def test_selector_registry_plain_set_current_does_not_invent_activation_date(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    current = StockSelectorConfigRegistry(base_dir=str(tmp_path)).set_current(
+        env_tag="global",
+        version_id="selector-bootstrap",
+        config={"lgbm_ranker_enabled": True},
+    )
+
+    assert "activation_date" not in current
+
+
+def test_selector_registry_adopt_records_explicit_activation_date(tmp_path: Path) -> None:
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    current = StockSelectorConfigRegistry(base_dir=str(tmp_path)).adopt_lgbm_ranker_manifest(
+        env_tag="global",
+        manifest={
+            "as_of_date": "2026-08-07",
+            "job_id": "activation-date-test",
+            "models": [
+                {
+                    "trader_type": "stable",
+                    "success": True,
+                    "model_path": "/app/models/stable.pkl",
+                }
+            ],
+        },
+        activation_date="2026-08-09",
+    )
+
+    assert current["activation_date"] == "2026-08-09"
+
+
+def test_selector_registry_adopt_rejects_invalid_activation_date(tmp_path: Path) -> None:
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    with pytest.raises(ValueError, match="invalid_selector_activation_date"):
+        StockSelectorConfigRegistry(base_dir=str(tmp_path)).adopt_lgbm_ranker_manifest(
+            env_tag="global",
+            manifest={
+                "as_of_date": "2026-08-07",
+                "job_id": "activation-date-invalid",
+                "models": [
+                    {
+                        "trader_type": "stable",
+                        "success": True,
+                        "model_path": "/app/models/stable.pkl",
+                    }
+                ],
+            },
+            activation_date="2026-08-99",
+        )

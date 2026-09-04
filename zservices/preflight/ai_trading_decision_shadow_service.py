@@ -99,6 +99,61 @@ def _file_digest(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _is_historical_replay_root(*, project_root: Path, research_root: Path) -> bool:
+    """Return whether ``research_root`` is one isolated replay run."""
+    try:
+        relative = research_root.resolve().relative_to(
+            (project_root.resolve() / DEFAULT_REPLAY_RUNS_ROOT).resolve()
+        )
+    except ValueError:
+        return False
+    return len(relative.parts) == 1 and bool(_REPLAY_ID_PATTERN.fullmatch(relative.parts[0]))
+
+
+def _historical_prior_day_model_ready(
+    *, research_root: Path, previous_as_of_date: str
+) -> bool:
+    """Require a validated AI decision before a replay account advances."""
+    outbox_root = research_root / "outbox"
+    if not outbox_root.is_dir():
+        return False
+    for outbox_path in sorted(outbox_root.glob("atd_*.json")):
+        outbox = _read_json_dict(outbox_path)
+        if outbox is None:
+            continue
+        compact = _dict_or_empty(outbox.get("compact_request"))
+        clock = _dict_or_empty(compact.get("decision_clock"))
+        if str(clock.get("as_of_date") or "") != previous_as_of_date:
+            continue
+        request_id = outbox_path.stem
+        inbox = research_root / "inbox" / request_id
+        runner = _read_json_dict(inbox / "runner_receipt.json")
+        validator = _read_json_dict(inbox / "validator_receipt.json")
+        finalizer = _read_json_dict(inbox / "shadow_finalize_receipt.json")
+        target = _read_json_dict(
+            research_root / "history" / previous_as_of_date / request_id / "target_portfolio.json"
+        )
+        if (
+            runner is not None
+            and runner.get("historical_replay") is True
+            and str(runner.get("status") or "") == "success"
+            and validator is not None
+            and str(validator.get("status") or "") == "validated"
+            and finalizer is not None
+            and str(finalizer.get("status") or "") == "materialized"
+            and target is not None
+            and str(target.get("status") or "") == "ready"
+            and all(
+                str(_dict_or_empty(_dict_or_empty(target.get("seats")).get(trader)).get("status") or "")
+                == "accepted"
+                for trader in _TRADERS
+            )
+        ):
+            return True
+        return False
+    return False
+
+
 def _write_json_atomic(path: Path, payload: Mapping[str, object]) -> None:
     content = json.dumps(dict(payload), ensure_ascii=False, indent=2, sort_keys=True) + "\n"
     AtomicFileWriter.write_text(path, content, encoding="utf-8", backup=False)
@@ -965,6 +1020,19 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
         as_of_date=day,
         explicit_previous_as_of_date=explicit_previous_day,
     )
+    # Historical replay must not advance the rolling account on the raw
+    # fallback before the prior day's AI decision has been validated.  Doing
+    # so seals an immutable fallback selection and makes a later model call
+    # unable to participate in the replay, which is a sequencing error rather
+    # than a valid AI failure.
+    if (
+        previous_day is not None
+        and _is_historical_replay_root(project_root=project, research_root=research)
+        and not _historical_prior_day_model_ready(
+            research_root=research, previous_as_of_date=previous_day
+        )
+    ):
+        raise ValueError("historical_replay_prior_ai_decision_not_validated")
     seed_root = _resolve_seed_account_root(
         project_root=project,
         research_root=research,

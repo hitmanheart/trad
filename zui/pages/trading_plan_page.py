@@ -3002,37 +3002,46 @@ class TradingPlanPage(ZBasePage):
             else:
                 st.info("今天最终订单为空：不买、不卖、不调仓。")
 
+        candidate_snapshot = _resolve_plan_stock_selection_snapshot(full_plan)
+        self._render_trader_top3_candidates_summary(
+            as_of_date=str(candidate_snapshot.get("as_of_date") or "").strip()
+        )
+
         st.markdown("#### 当日正式成交")
         fill_rows = _as_dict_rows(fills.get("rows"))
         if str(fills.get("status") or "") != "ok":
             st.warning(f"正式成交账本不可用：{fills.get('error') or fills.get('status') or 'unknown'}")
         elif fill_rows:
-            st.dataframe(
-                [
-                    {
-                        "成交日": str(row.get("execution_date") or "-"),
-                        "股票": str(row.get("symbol") or "-"),
-                        "方向": _humanize_plan_action(row.get("side")),
-                        "股数": _int_or_default(row.get("quantity")),
-                        "成交价": _format_money_metric(row.get("price")),
-                        "费用": _format_money_metric(row.get("fees_total")),
-                        "席位": _humanize_trader_label(row.get("owner_trader") or "-"),
-                        "计划日": str(row.get("plan_date") or "-"),
-                    }
-                    for row in fill_rows
-                ],
-                use_container_width=True,
-                hide_index=True,
-            )
+            st.caption(f"后台正式账本已记录 {len(fill_rows)} 笔成交；逐笔明细默认折叠，展开后查看。")
         else:
             snapshot_day = str(fills.get("execution_date") or "").strip()
-            st.info(
-                _build_formal_execution_empty_message(
+            st.caption(
+                "后台正式账本当前没有成交明细："
+                + _build_formal_execution_empty_message(
                     plan_day=plan_day,
                     snapshot_day=snapshot_day,
                     order_count=len(order_rows),
                 )
             )
+        if fill_rows:
+            with st.expander("查看当日正式成交明细", expanded=False):
+                st.dataframe(
+                    [
+                        {
+                            "成交日": str(row.get("execution_date") or "-"),
+                            "股票": str(row.get("symbol") or "-"),
+                            "方向": _humanize_plan_action(row.get("side")),
+                            "股数": _int_or_default(row.get("quantity")),
+                            "成交价": _format_money_metric(row.get("price")),
+                            "费用": _format_money_metric(row.get("fees_total")),
+                            "席位": _humanize_trader_label(row.get("owner_trader") or "-"),
+                            "计划日": str(row.get("plan_date") or "-"),
+                        }
+                        for row in fill_rows
+                    ],
+                    use_container_width=True,
+                    hide_index=True,
+                )
         st.caption(f"成交来源：`{fills.get('source_path') or ''}`；只读正式账本，不读取 paper。")
 
         self._render_team_gate_weight_strategy(full_plan)
@@ -3275,7 +3284,6 @@ class TradingPlanPage(ZBasePage):
         st.caption(summary_line)
 
         candidate_snapshot = _resolve_plan_stock_selection_snapshot(full_plan)
-        candidate_snapshot_date = str(candidate_snapshot.get("as_of_date") or "").strip()
         if bool(candidate_snapshot.get("has_date_mismatch")):
             st.warning(
                 "计划目录日期与计划内数据快照日不一致："
@@ -3287,9 +3295,6 @@ class TradingPlanPage(ZBasePage):
         self._render_current_holdings_vs_plan_section(full_plan)
         self._render_ai_trading_decision_comparison(full_plan)
         self._render_ai_account_snapshot(full_plan)
-        st.markdown("---")
-        self._render_trader_top3_candidates_summary(as_of_date=candidate_snapshot_date)
-        st.markdown("---")
         st.caption("上面的持仓、计划订单和候选摘要已经可以先读；开盘前总览和低频诊断按需展开。")
         show_low_priority_sections = st.checkbox(
             "显示开盘前总览和低频诊断",
@@ -3333,6 +3338,8 @@ class TradingPlanPage(ZBasePage):
                     full_plan.get("source_as_of_date") or full_plan.get("date") or ""
                 )
             ),
+            load_stock_name_map_for_ui=_load_stock_name_map_for_ui,
+            lookup_stock_name_for_ui=_lookup_stock_name_for_ui,
         )
 
     def _render_low_priority_plan_sections(self, full_plan: JsonDict) -> None:

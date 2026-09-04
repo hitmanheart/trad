@@ -118,6 +118,18 @@ def _humanize_ai_decision_source(value: object) -> str:
     return source or "-"
 
 
+def _humanize_ai_research_blocker(value: object) -> str:
+    code = str(value or "").strip()
+    labels = {
+        "ai_exact_date_history_missing": "未找到与本计划日严格对应的 A 轨历史记录",
+        "ai_exact_date_validated_target_missing": "该计划日没有通过校验的 AI 目标组合",
+        "ai_policy_missing_or_invalid": "AI 决策规则缺失或格式无效",
+        "ai_policy_disabled": "AI 决策规则当前未启用",
+        "ai_validated_bundle_missing_or_invalid": "AI 校验后的业务材料缺失或无效",
+    }
+    return labels.get(code, code or "未提供具体原因")
+
+
 def _humanize_research_position_intent(value: object) -> str:
     return {
         "open": "新开",
@@ -139,21 +151,30 @@ def render_ai_trading_decision_comparison_panel(
     status = str(research_view.get("status") or "unavailable").strip().lower()
     if research_view.get("enabled") is not True or status != "ready":
         st.markdown("---")
-        st.markdown("### 正式建议与 AI 业务目标（同日对照）")
+        st.markdown("### 正式建议与 AI 业务目标（同计划日，次日执行）")
         if status == "fallback" and research_view.get("fallback_used") is True:
+            plan_date = str(research_view.get("as_of_date") or "-")
+            execution_date = str(research_view.get("execution_date") or "-")
             st.warning(
-                "A 轨本日使用 RAW 回退计划：云端 AI 未形成可验证结果，今天没有 AI 参与。"
+                f"A 轨计划日={plan_date}、执行日={execution_date} 沿用 A 轨原始计划："
+                "云端 AI 未在盘前截止前形成可验证结果，该执行日没有 AI 参与。"
             )
             st.caption(
+                "这是 A 轨的正常连续性路径，不代表另一套降级交易策略；"
                 "该日可用于连续性和意向性对比，但不得计入 AI 有效决策日；"
                 f"执行日={research_view.get('execution_date') or '-'}，"
-                f"来源={research_view.get('source_paths', {}).get('execution_selection') or '-'}。"
+                f"记录={research_view.get('source_paths', {}).get('execution_selection') or '-'}。"
             )
             return
-        blockers = "、".join(
-            str(item) for item in _list_or_empty(research_view.get("blockers")) if str(item).strip()
-        ) or "未提供具体原因"
+        blocker_codes = [
+            str(item).strip()
+            for item in _list_or_empty(research_view.get("blockers"))
+            if str(item).strip()
+        ]
+        blockers = "；".join(_humanize_ai_research_blocker(code) for code in blocker_codes) or "未提供具体原因"
         st.warning(f"AI 业务目标当前不可用：{blockers}")
+        if blocker_codes:
+            st.caption("机器原因：" + "、".join(blocker_codes))
         st.caption("当前正式计划不受影响；待同日 validated A 轨业务产物通过策略与契约校验后才会显示。")
         return
 
@@ -177,7 +198,7 @@ def render_ai_trading_decision_comparison_panel(
         )
 
     st.markdown("---")
-    st.markdown("### 正式建议与 AI 业务目标（同日对照）")
+    st.markdown("### 正式建议与 AI 业务目标（同计划日，次日执行）")
     st.caption(
         "AI 栏是独立业务轨目标组合（当前发布边界为 research-only），不是订单、成交或收益承诺；"
         f"计划日={research_view.get('as_of_date') or '-'}，"
@@ -288,6 +309,8 @@ def render_ai_account_snapshot_panel(
     *,
     st: _StreamlitLike,
     readout: JsonDict,
+    load_stock_name_map_for_ui: Callable[[], dict[str, str]] | None = None,
+    lookup_stock_name_for_ui: Callable[[object, dict[str, str] | None], str] | None = None,
 ) -> None:
     """展示 A 轨隔离账户的连续快照；不与正式 F 轨账户合并。"""
     st.markdown("---")
@@ -328,10 +351,22 @@ def render_ai_account_snapshot_panel(
     )
     rows = _dict_rows_or_empty(readout.get("rows"))
     if rows:
+        name_map = load_stock_name_map_for_ui() if load_stock_name_map_for_ui is not None else {}
+
+        def _display_stock(value: object) -> str:
+            symbol = str(value or "-")
+            name = (
+                lookup_stock_name_for_ui(value, name_map)
+                if lookup_stock_name_for_ui is not None
+                else name_map.get(symbol, "")
+            )
+            name_text = str(name or "").strip()
+            return f"{name_text} {symbol}" if name_text else symbol
+
         st.dataframe(
             [
                 {
-                    "股票": str(row.get("symbol") or "-"),
+                    "股票": _display_stock(row.get("symbol")),
                     "持股(股)": _int_or_zero(row.get("shares")),
                     "可卖(股)": _int_or_zero(row.get("sellable_shares")),
                     "市值": _format_money_metric(row.get("market_value")),

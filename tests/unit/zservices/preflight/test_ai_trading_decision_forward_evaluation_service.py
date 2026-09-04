@@ -48,6 +48,7 @@ def _write_epoch(account_root: Path, lane_id: str) -> None:
             "research_only": True,
             "initial_capital": 200_000.0,
             "seed_state_digest": "seed-digest",
+            "seed_as_of_date": "2026-01-05",
         },
     )
     (account_root / "account_events.jsonl").write_text("", encoding="utf-8")
@@ -163,7 +164,14 @@ def _seed_outcome(
                     "provider": "tokenbook",
                     "model": model,
                     "reasoning_effort": "high",
+                    "tool_activity_status": "none_observed",
+                    "tool_event_count": 0,
                 },
+                "research_evidence": {
+                    "status": "local_only",
+                    "external_evidence_count": 0,
+                },
+                "cloud_historical_unblinded": True,
             },
         )
         selected_relative = validated_relative
@@ -272,6 +280,14 @@ def test_one_validated_outcome_compares_execution_orders_not_file_metadata(
     attribution = result["modification_attribution_by_trader"]
     assert attribution["stable"]["modified_day_count"] == 1
     assert attribution["trend"]["modified_day_count"] == 0
+    evidence = result["selection_evidence"][0]["research_evidence"]
+    assert evidence == {
+        "status": "local_only",
+        "external_evidence_count": 0,
+        "tool_activity_status": "none_observed",
+        "tool_event_count": 0,
+        "cloud_historical_unblinded": True,
+    }
 
 
 def test_forward_evaluation_attributes_only_executed_discovery_orders(
@@ -738,6 +754,60 @@ def test_replay_run_research_root_is_allowed(tmp_path: Path) -> None:
     )
     assert research == replay_root
     assert formal == project / "runtime_data" / "accounting"
+
+
+def test_replay_run_formal_lane_account_root_is_allowed(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    research_root = project / "ai_trading" / "runtime" / "replay" / "runs" / "fra_001"
+    formal_root = project / "ai_trading" / "runtime" / "replay" / "runs" / "f_lane_001" / "accounts" / "F"
+    research_root.mkdir(parents=True)
+
+    research, formal = svc._resolve_roots(
+        project_root=project,
+        research_root=research_root,
+        formal_account_root=formal_root,
+    )
+
+    assert research == research_root
+    assert formal == formal_root
+
+
+def test_replay_formal_lane_requires_same_seed_identity(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    research = project / "ai_trading" / "runtime" / "replay" / "runs" / "fra_001"
+    formal = (
+        project
+        / "ai_trading"
+        / "runtime"
+        / "replay"
+        / "runs"
+        / "f_lane_001"
+        / "generated_plans"
+        / "fixture"
+        / "research_accounting"
+    )
+    _write_epoch(research / "accounts" / "R", "R")
+    _write_epoch(research / "accounts" / "A", "A")
+    _write_epoch(formal, "F")
+    values = {lane: _flat_values(1) for lane in ("F", "R", "A")}
+    _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=1,
+        lane_values=values,
+    )
+
+    assert _resolve(project, research, formal)["outcome_day_count"] == 1
+
+    f_epoch = json.loads((formal / "account_epoch.json").read_text(encoding="utf-8"))
+    f_epoch["seed_state_digest"] = "different-seed"
+    _write_json(formal / "account_epoch.json", f_epoch)
+
+    with pytest.raises(
+        ValueError,
+        match="ai_forward_evaluation_formal_replay_seed_identity_invalid",
+    ):
+        _resolve(project, research, formal)
 
 
 def test_legacy_runtime_test_root_is_rejected(tmp_path: Path) -> None:

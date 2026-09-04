@@ -124,12 +124,13 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 - 外部新闻、政策、板块和资金证据只有在带发布时间、内容 hash、来源和归档时间的历史材料存在时才可进入回放。当前 WebSearch 不能重建过去页面，因此不能用今天的搜索结果替代历史证据。
 - 当前 Codex CLI 已移除原生 `search_tool` 与 `--search` 参数；live 盘前 runner 不再传递失效开关，实时外部研究统一通过 policy allowlist 的 Tushare MCP 工具完成。临时 Codex 配置对该只读白名单写入 `default_tools_approval_mode = "approve"`，使无人值守调用不等待人工审批；这不等于放开 shell 或文件权限，runner 仍为 `read-only`、plugins/remote_plugin 关闭，且 validator 继续校验工具活动与证据。历史 PIT 回放仍从能力层禁用 MCP/WebSearch，validator 按 `historical_replay` 校验回执，禁止用提示词约束替代能力隔离。
 - 云端模型回放要记录模型、请求指纹、技能 bundle 和响应 hash，并标记 `cloud_historical_unblinded=true`；模型可能凭预训练记忆知道后续事件，这类结果只能筛选方法和发现反例，不能单独证明无偏 alpha。
+- 唯一 F/R/A 评价器直接投影已验证 manifest 的 `research_evidence`、工具活动和 `cloud_historical_unblinded`。历史 PIT 回放的 `local_only` 表示只使用冻结的决策日前本地事实，不表示联网失败，也不得读成完整新闻/政策研究。
 - 没有合格外部证据时，回放仍可运行本地事实模式，但必须写明 `external_evidence_status=unavailable/partial`，不得把缺证据伪装成负面事实或完整研究。
 - F、R、A 使用同一历史日期、同一成本、同一 T+1 执行器、同一初始资金和独立连续账户；回放计划、订单和账户只写入本次 replay 根，不写正式 `reports/trader_plans`、`runtime_data/accounting`、selector/RL registry、latest/history/manifest。
-- 回放结果用于快速筛选 skill/规则候选、查找反例和估计收益/MFE/MAE/回撤分布；候选仍须经过后续真实前瞻 F/R/A 才能进入 `trading_system.md` 的 `trial/active`。
+- 回放结果用于快速筛选 skill/规则候选、查找反例和估计收益/MFE/MAE/回撤分布；候选仍须经过后续真实前瞻 F/R/A 才能进入 `trading_system.md` 的 `trial/active`。历史回放必须逐日按 `prepare -> 模型 runner -> validator/finalizer -> 下一日 prepare` 推进；若上一日 AI 计划未完成四席 validated materialization，prepare 会拒绝推进账户，不能先封存 fallback 再补跑模型。
 - `success=true` 只表示逐日快照生成没有运行错误，不等于可以归因。若某日模型特征所依赖的点时资料缺失（例如 `industry_code` 没有不晚于决策日的 `stock_basic` 快照），该日仍可保留为 research-only 诊断，但回放资格必须为 `do_not_attribute`，并在 `attribution_qualification.pit_feature_input_issues` 留下日期、席位和缺口原因。
 
-当前阶段边界：`tools/run_ai_trading_decision_historical_replay.py` 负责冻结输入身份和 hash，并写入 `manifest.json` 与逐日 `input_manifest.json`；后续模型、validator、compiler 和统一 T+1 执行器必须在同一 replay 根内留下阶段状态与回执。validator 成功后负责把根 manifest 从 `pit_preflight` 单向推进为 `pit_model_replay_v1`；若仍为 `pit_preflight`、`model_call_performed=false`，或缺少完整的逐日 T+1 与 F/R/A 报告，只能称为“AI 回放准备/单日响应验证”，不能宣称已完成收益回测。当前旧 run 正属于此类混合状态，不能用其目录文件数量或旧 history 标记替代阶段证明。
+当前阶段边界：`tools/run_ai_trading_decision_historical_replay.py` 负责冻结输入身份和 hash，并写入 `manifest.json` 与逐日 `input_manifest.json`；后续模型、validator、compiler 和统一 T+1 执行器必须在同一 replay 根内留下阶段状态与回执。validator 成功后负责把根 manifest 从 `pit_preflight` 单向推进为 `pit_model_replay_v1`；若仍为 `pit_preflight`、`model_call_performed=false`，或缺少完整的逐日 T+1 与 F/R/A 报告，只能称为“AI 回放准备/单日响应验证”，不能宣称已完成收益回测。任何混合或未完成 run 都不能用目录文件数量或旧 history 标记替代阶段证明。
 
 回放验收至少包括：重复同一 `replay_id` 输入可重建相同 request/response fingerprint；每个决策日有 PIT 和 T+1 证明；F/R/A 同窗、同费率且账户未串线；未来文件、未来版本 global snapshot 和未归档当前网络结果被拒绝；报告明确区分 `valid`、`partial`、`rejected`，不以“有文件”或进程退出码代替成功。
 
@@ -180,11 +181,13 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 - policy、模型、盘前窗口和开关：`config/ai_trading_decision_policy.json`
 - 输出机器契约：`config/schemas/trading_decision_v1.schema.json`
 - Windows 注册入口：`tools/windows/register_ai_trading_decision_task.ps1`
+- 日级 SYSTEM 任务固定在交易日盘前 `08:15/08:30/08:45/09:00` 尝试，截止仍为 `09:10`；固定时刻避免下午重注册把次日首轮也推迟到下午。重复触发由单实例和既有 request 状态收敛，不产生第二套请求。
 - Windows runner：`tools/windows/run_ai_trading_decision_host.ps1`
 - 本地模型统一入口：`ai_local/run_local_model_assistant.py`；当前默认读取 `qwen3.8-codefix:27b` 和本机 Ollama。可用 `TRAD_LOCAL_MODEL`、`TRAD_OLLAMA_ENDPOINT` 或对应 CLI 参数显式覆盖；入口先检查 `/api/tags`，不自动切换模型。模型名称只是当前配置，不是长期接口名。
 - Docker 日级 producer/finalizer：`tools/run_ai_trading_decision_shadow.py`
 - 历史 AI 回放 PIT 预检：`tools/run_ai_trading_decision_historical_replay.py`；当前只冻结历史输入身份/hash 并写隔离 manifest，不调用模型、不推进账户。后续模型回放必须以该 manifest 为输入，不能把预检状态当作收益证据。该入口的 `--audit` 模式只读检查 replay 根 manifest、逐日 history、当前 validator/runner 回执和阶段一致性；若发现“预检根 + 后续子产物”混合状态，返回 `partial/mixed_stage_or_incomplete`，不把它计入收益证据。
 - 前瞻评价：`tools/show_ai_trading_decision_forward_evaluation.py`；默认检查当前连续共同窗口，排查单段历史时可附加 `--outcome-end-date YYYY-MM-DD` 做只读截止定位。该参数只缩小观察范围，不放宽 validator、PIT、账户血缘或成熟度要求。
+  若 F 轨不是正式账户而是同窗隔离回放，应通过 `--formal-account-root` 指向 `ai_trading/runtime/replay/runs/<f-run>/.../research_accounting`；该路径仅在 replay 命名空间内被接受，且必须与 R/A 使用相同 `seed_state_digest`。没有同种子 F 账户时，评价必须返回不可用，不得用正式账户替代。
 - 关注股维护：`tools/run_ai_stock_watch_maintenance.py`（已并入日级 prepare，不单独注册任务）
 - 周/月复盘：`tools/run_ai_trading_performance_retro.py`
 - 数据健康任务注册：`tools/windows/register_ai_data_health_tasks.ps1`

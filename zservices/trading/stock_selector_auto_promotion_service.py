@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION,
@@ -50,10 +51,21 @@ _PREQUENTIAL_OOS_MATURITY_PARTITIONING = "per_trader_v1"
 
 JsonDict = dict[str, object]
 JsonMap = dict[str, JsonDict]
+_BEIJING_TIMEZONE = ZoneInfo("Asia/Shanghai")
 
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _activation_date_from_generated_at(generated_at: str) -> str:
+    try:
+        generated = datetime.fromisoformat(str(generated_at).strip())
+    except ValueError as exc:
+        raise ValueError("invalid_stock_selector_promotion_generated_at") from exc
+    if generated.tzinfo is None:
+        raise ValueError("stock_selector_promotion_generated_at_timezone_missing")
+    return generated.astimezone(_BEIJING_TIMEZONE).date().isoformat()
 
 
 def _write_json(path: Path, payload: Mapping[str, object]) -> None:
@@ -879,6 +891,7 @@ def auto_promote_stock_selector_manifest(
             manifest_path=str(manifest_path or ""),
             note="weekly_paired_oos_promotion",
             target_trader_types=sorted(target_traders) or None,
+            activation_date=_activation_date_from_generated_at(generated_at),
         )
         current_after = dict(current_after)
         before_meta = _dict_at(current_before, "metadata")

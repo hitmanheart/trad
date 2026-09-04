@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from datetime import date, datetime
 from functools import cache
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION,
@@ -36,6 +37,7 @@ from zinfra.utils.process_lock import ProcessLock, ProcessLockBusy, try_acquire_
 
 _SELECTOR_REGISTRY_LOCK_TIMEOUT_SECONDS = 30.0
 _SELECTOR_REGISTRY_LOCK_POLL_SECONDS = 0.1
+_SELECTOR_ACTIVATION_TIMEZONE = ZoneInfo("Asia/Shanghai")
 
 _STYLE_FIT_SHADOW_DEFAULT_SOURCE_MODE = "supervised"
 _STYLE_FIT_SHADOW_DEFAULT_LABEL_VERSION = STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION
@@ -855,6 +857,7 @@ class StockSelectorConfigRegistry:
         version_id: str,
         config: Mapping[str, object],
         metadata: Mapping[str, object] | None = None,
+        activation_date: str | None = None,
     ) -> JsonDict:
         data = self._load(env_tag)
         history = data.get("history")
@@ -871,6 +874,13 @@ class StockSelectorConfigRegistry:
             "updated_at": datetime.now().isoformat(),
             "metadata": dict(metadata or {}),
         }
+        if activation_date is not None:
+            try:
+                next_current["activation_date"] = date.fromisoformat(
+                    str(activation_date).strip()
+                ).isoformat()
+            except ValueError as exc:
+                raise ValueError("invalid_selector_activation_date") from exc
         data["current"] = next_current
         data["history"] = history
         self._save(env_tag, data)
@@ -885,6 +895,7 @@ class StockSelectorConfigRegistry:
         version_id: str | None = None,
         note: str | None = None,
         target_trader_types: list[str] | tuple[str, ...] | None = None,
+        activation_date: str | None = None,
     ) -> JsonDict:
         with _selector_registry_write_lock(base_dir=self.base_dir, env_tag=env_tag):
             return self._adopt_lgbm_ranker_manifest_unlocked(
@@ -894,6 +905,7 @@ class StockSelectorConfigRegistry:
                 version_id=version_id,
                 note=note,
                 target_trader_types=target_trader_types,
+                activation_date=activation_date,
             )
 
     def _adopt_lgbm_ranker_manifest_unlocked(
@@ -905,6 +917,7 @@ class StockSelectorConfigRegistry:
         version_id: str | None = None,
         note: str | None = None,
         target_trader_types: list[str] | tuple[str, ...] | None = None,
+        activation_date: str | None = None,
     ) -> JsonDict:
         if not isinstance(manifest, dict):
             raise ValueError("invalid_manifest")
@@ -1170,6 +1183,11 @@ class StockSelectorConfigRegistry:
             version_id=resolved_version_id,
             config=config,
             metadata=metadata,
+            activation_date=(
+                str(activation_date).strip()
+                if activation_date is not None
+                else datetime.now(tz=_SELECTOR_ACTIVATION_TIMEZONE).date().isoformat()
+            ),
         )
 
 

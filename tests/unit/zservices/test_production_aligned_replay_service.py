@@ -3259,6 +3259,40 @@ def test_production_aligned_replay_marks_static_research_seed_for_rolling_recons
     assert guard["static_research_seed_snapshot_count"] == 1
 
 
+def test_production_aligned_replay_recognizes_ai_zero_cash_seed_source(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading.production_aligned_replay_account_timeline import (
+        inspect_static_research_seed_account_root,
+    )
+
+    account_root = tmp_path / "replay_seeds" / "zero_cash"
+    history_dir = account_root / "account_snapshot_history"
+    history_dir.mkdir(parents=True, exist_ok=True)
+    (history_dir / "2026-08-17_account_snapshot.json").write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-08-17",
+                "status": "ok",
+                "cash": 200000.0,
+                "current_portfolio_value": 200000.0,
+                "positions": {},
+                "evidence": {
+                    "source": "replay_static_zero_cash_seed_v1",
+                    "research_only": False,
+                    "not_governed_safe": True,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    guard = inspect_static_research_seed_account_root(account_root=account_root)
+
+    assert guard["status"] == "requires_rolling_reconstruction"
+    assert guard["static_research_seed_snapshot_count"] == 1
+
+
 def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
     tmp_path: Path,
     monkeypatch,

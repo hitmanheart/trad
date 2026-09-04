@@ -200,6 +200,11 @@ def test_auto_promote_manifest_updates_registry_and_cleanup(
 
     reg = StockSelectorConfigRegistry(base_dir=str(runtime_dir))
     monkeypatch.setattr(auto_promotion_service, "get_stock_selector_config_registry", lambda **kwargs: reg)
+    monkeypatch.setattr(
+        auto_promotion_service,
+        "_utc_now_iso",
+        lambda: "2026-03-27T16:05:00+00:00",
+    )
     reg.set_current(
         env_tag="global",
         version_id="lgbm_ranker__old",
@@ -262,6 +267,7 @@ def test_auto_promote_manifest_updates_registry_and_cleanup(
 
     current = _require_object(reg.get_current("global"))
     assert current.get("version_id") == "lgbm_ranker__2026-03-27__job_new"
+    assert current.get("activation_date") == "2026-03-28"
     metadata = _require_object(current.get("metadata"))
     feature_scope_by_trader = _require_object(metadata.get("feature_scope_by_trader"))
     assert feature_scope_by_trader.get("stable") == "shared_scope_all_traders"

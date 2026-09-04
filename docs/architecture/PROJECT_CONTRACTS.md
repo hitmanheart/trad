@@ -128,7 +128,7 @@
   - RL 输入消融、消费者边界验证和 candidate lane 历史复核。
   - promotion / profit_path / paper-equivalent release evidence 的样本缺口复核。
 - 固定取样优先级
-  - 当前正式能力证据只通过 current-incumbents resolver 解析带完整指纹的隔离 fair25d 产物；不得扫描目录或按 mtime 选候选。selector registry 的 `updated_at` 仅是登记审计时间，不构成历史数据的生效边界；只有 registry 明确写入 `activation_date` 时，才对计划日执行严格晚于该日期的约束。这样可用当前 registry 重新建立更近或历史研究窗口，不把登记时间误当成市场因果时间。
+  - 当前正式能力证据只通过 current-incumbents resolver 解析带完整指纹的隔离 fair25d 产物；不得扫描目录或按 mtime 选候选。selector registry 的 `updated_at` 仅是登记审计时间，不构成历史数据的生效边界；只有 registry 明确写入 `activation_date` 时，才对计划日执行严格晚于该日期的约束。`activation_date` 由正式 `adopt_lgbm_ranker_manifest` 生效路径按北京时间写入，普通 bootstrap / `set_current` 不得猜测或继承该日期；历史缺失值只允许由版本一致且 `auto_adopted=true` 的晋级回执一次性回填。这样可用当前 registry 重新建立更近或历史研究窗口，不把登记时间误当成市场因果时间。
   - 历史研究优先复用 `reports/trader_plans/*` 或 reset archive 中的正式语义计划，再由显式隔离 replay 根生成 run-scoped evidence。
   - 其他 research-only sandbox 只能做诊断或研究补样本，不得写入正式 release / governed enforce 结论。
 0.0D `PROJECT_CONTRACTS.md` 内容边界（2026-04-29，强约束）

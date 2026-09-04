@@ -41,6 +41,37 @@ def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def test_historical_prior_day_model_ready_requires_validated_four_seat_artifacts(
+    tmp_path: Path,
+) -> None:
+    research = tmp_path / "ai_trading" / "runtime" / "replay" / "runs" / "replay-1"
+    request_id = "atd_" + "a" * 32
+    _write_json(
+        research / "outbox" / f"{request_id}.json",
+        {"compact_request": {"decision_clock": {"as_of_date": "2026-01-05"}}},
+    )
+    inbox = research / "inbox" / request_id
+    _write_json(inbox / "runner_receipt.json", {"status": "success", "historical_replay": True})
+    _write_json(inbox / "validator_receipt.json", {"status": "validated"})
+    _write_json(inbox / "shadow_finalize_receipt.json", {"status": "materialized"})
+    _write_json(
+        research / "history" / "2026-01-05" / request_id / "target_portfolio.json",
+        {
+            "status": "ready",
+            "seats": {trader: {"status": "accepted"} for trader in TRADERS},
+        },
+    )
+
+    assert svc._historical_prior_day_model_ready(
+        research_root=research, previous_as_of_date="2026-01-05"
+    ) is True
+
+    _write_json(inbox / "shadow_finalize_receipt.json", {"status": "late_after_execution_seal"})
+    assert svc._historical_prior_day_model_ready(
+        research_root=research, previous_as_of_date="2026-01-05"
+    ) is False
+
+
 def _shadow_plan_payload(
     *,
     trader: str,

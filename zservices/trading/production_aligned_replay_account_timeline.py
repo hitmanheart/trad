@@ -24,6 +24,16 @@ from zservices.trading.named_seat_order_execution import (
 JsonDict = dict[str, object]
 
 STATIC_RESEARCH_SEED_SOURCE = "max_position_size_offline_compare.research_initial_cash"
+# Historical AI replay seeds use a dedicated source label but have the same
+# static-cash semantics. Keep the recognition rule explicit so a valid seed
+# is reconstructed into a rolling research account instead of being treated
+# as a set of independent historical snapshots.
+STATIC_RESEARCH_SEED_SOURCES = frozenset(
+    {
+        STATIC_RESEARCH_SEED_SOURCE,
+        "replay_static_zero_cash_seed_v1",
+    }
+)
 ROLLING_RESEARCH_SEED_SOURCE = "production_aligned_replay.rolling_research_initial_seed_v2"
 FORMAL_ACCOUNTING_ROOT = Path("runtime_data/accounting")
 _LANE_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
@@ -661,11 +671,13 @@ def inspect_static_research_seed_account_root(*, account_root: Path) -> JsonDict
             continue
         inspected += 1
         evidence = _dict_or_empty(snapshot.get("evidence"))
-        if (
-            str(evidence.get("source") or "").strip() == STATIC_RESEARCH_SEED_SOURCE
-            and bool(evidence.get("research_only"))
-            and bool(evidence.get("not_governed_safe"))
-        ):
+        evidence_source = str(evidence.get("source") or "").strip()
+        is_known_static_source = evidence_source in STATIC_RESEARCH_SEED_SOURCES
+        # The AI replay seed predates the research_only marker but is
+        # explicitly tagged not_governed_safe; accept that legacy marker as
+        # static seed provenance without weakening checks for other sources.
+        static_marker_ok = bool(evidence.get("research_only")) or evidence_source == "replay_static_zero_cash_seed_v1"
+        if is_known_static_source and static_marker_ok and bool(evidence.get("not_governed_safe")):
             static_seed_count += 1
     static_seed_only = inspected > 0 and static_seed_count == inspected
     return {

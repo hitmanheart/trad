@@ -17,6 +17,9 @@ import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
+from share.contracts.model_version_contracts import (
+    get_rl_observation_schema_lifecycle_for_trader,
+)
 from zinfra.persistence.model_persistence_factory import resolve_model_persistence_factory
 
 _LOCAL_ROOT = Path("runtime_data/model_snapshots/rl_trader")
@@ -180,6 +183,72 @@ def _validate_recovery_sources(
     return manifest
 
 
+def _manifest_is_recovery_eligible(
+    *,
+    trader_type: str,
+    manifest: JsonDict,
+) -> bool:
+    metadata = _dict_or_empty(manifest.get("metadata"))
+    lifecycle = get_rl_observation_schema_lifecycle_for_trader(
+        str(metadata.get("observation_schema_version") or ""),
+        trader_type=str(trader_type),
+        allow_formal_rollback=True,
+    )
+    return bool(lifecycle.get("is_formal"))
+
+
+def _row_is_recovery_eligible(
+    row: JsonDict,
+    *,
+    trader_type: str,
+) -> bool:
+    manifest_raw = str(row.get("manifest_path") or "").strip()
+    if not manifest_raw:
+        return False
+    manifest = _read_json_dict(_resolve_host_path(Path(manifest_raw)))
+    if str(manifest.get("status") or "") != "completed":
+        return False
+    metadata = _dict_or_empty(manifest.get("metadata"))
+    manifest_schema = str(metadata.get("observation_schema_version") or "").strip()
+    indexed_schema = str(row.get("observation_schema_version") or "").strip()
+    if indexed_schema and indexed_schema != manifest_schema:
+        return False
+    return _manifest_is_recovery_eligible(
+        trader_type=str(trader_type),
+        manifest=manifest,
+    )
+
+
+def _validate_candidate_manifest_for_recovery(
+    *,
+    trader_type: str,
+    candidate: JsonDict,
+) -> None:
+    manifest_raw = str(candidate.get("manifest_path") or "").strip()
+    if not manifest_raw:
+        raise ValueError("snapshot_candidate_missing_manifest")
+    manifest_path = _resolve_host_path(Path(manifest_raw))
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"recovery_bundle_required_source_missing:{manifest_path.as_posix()}")
+    manifest = _read_json_dict(manifest_path)
+    if str(manifest.get("status") or "") != "completed":
+        raise ValueError("recovery_bundle_manifest_not_completed")
+    if not _manifest_is_recovery_eligible(
+        trader_type=str(trader_type),
+        manifest=manifest,
+    ):
+        raise ValueError("recovery_bundle_observation_schema_not_formal_for_trader")
+    artifact_id = str(candidate.get("artifact_id") or "").strip()
+    if not artifact_id:
+        raise ValueError("snapshot_candidate_missing_artifact")
+    model_path, metadata_path = _resolve_artifact_paths(artifact_id)
+    _validate_recovery_sources(
+        manifest_path=manifest_path,
+        model_path=model_path,
+        metadata_path=metadata_path,
+    )
+
+
 def _recovery_bundle_is_valid(
     *,
     bundle_root: Path,
@@ -319,6 +388,11 @@ def _build_snapshot_entry(
         model_path=model_path,
         metadata_path=metadata_path,
     )
+    if not _manifest_is_recovery_eligible(
+        trader_type=str(trader_type),
+        manifest=manifest,
+    ):
+        raise ValueError("recovery_bundle_observation_schema_not_formal_for_trader")
     snapshot_id = _resolve_snapshot_id(candidate)
 
     local_dir = local_root / str(trader_type) / snapshot_id
@@ -394,12 +468,32 @@ def sync_rl_serving_model_snapshots_for_trader(
     local_index = _load_index(resolved_local_root / _INDEX_FILE)
     trader_rows = _load_trader_rows(local_index)
     existing_rows = list(trader_rows.get(trader_key, []))
-    stale_rows = [row for row in existing_rows if not _row_looks_live(row, runtime_dir=runtime_dir)]
-    for row in stale_rows:
-        _remove_snapshot_entry_files(row)
-    existing_rows = [row for row in existing_rows if _row_looks_live(row, runtime_dir=runtime_dir)]
 
     candidate = _extract_candidate_from_registries(trader_type=trader_key, runtime_dir=runtime_dir)
+    if candidate is not None:
+        _validate_candidate_manifest_for_recovery(
+            trader_type=trader_key,
+            candidate=candidate,
+        )
+
+    invalid_rows = [
+        row
+        for row in existing_rows
+        if not _row_looks_live(row, runtime_dir=runtime_dir)
+        or not _row_is_recovery_eligible(row, trader_type=trader_key)
+    ]
+    for row in invalid_rows:
+        _remove_snapshot_entry_files(row)
+    invalid_artifact_ids = {
+        str(row.get("artifact_id") or "")
+        for row in invalid_rows
+    }
+    existing_rows = [
+        row
+        for row in existing_rows
+        if str(row.get("artifact_id") or "") not in invalid_artifact_ids
+    ]
+
     if candidate is None:
         trader_rows[str(trader_key)] = list(existing_rows[: max(int(keep_last_n), 1)])
         _persist_index(root=resolved_local_root, trader_rows=trader_rows)
@@ -408,9 +502,16 @@ def sync_rl_serving_model_snapshots_for_trader(
 
     artifact_id = str(candidate.get("artifact_id") or "").strip()
     matched = next((row for row in existing_rows if str(row.get("artifact_id") or "") == artifact_id), None)
+    candidate_manifest_path = _resolve_host_path(
+        Path(str(candidate.get("manifest_path") or "").strip())
+    )
     model_path, metadata_path = _resolve_artifact_paths(artifact_id)
     matched_valid = bool(
         matched is not None
+        and _resolve_host_path(
+            Path(str(matched.get("manifest_path") or "").strip())
+        )
+        == candidate_manifest_path
         and all(
             _recovery_bundle_is_valid(
                 bundle_root=Path(str(matched.get(path_key) or "")),
@@ -423,6 +524,11 @@ def sync_rl_serving_model_snapshots_for_trader(
         )
     )
     if matched is None or not matched_valid:
+        replaced_rows = [
+            row
+            for row in existing_rows
+            if str(row.get("artifact_id") or "") == artifact_id
+        ]
         new_entry = _build_snapshot_entry(
             trader_type=trader_key,
             candidate=candidate,
@@ -434,6 +540,20 @@ def sync_rl_serving_model_snapshots_for_trader(
             for row in existing_rows
             if str(row.get("artifact_id") or "") != artifact_id
         ]
+        for row in replaced_rows:
+            old_paths = {
+                Path(str(row.get(key) or "")).resolve()
+                for key in ("local_snapshot_path", "git_export_path")
+                if str(row.get(key) or "").strip()
+            }
+            new_paths = {
+                Path(str(new_entry.get(key) or "")).resolve()
+                for key in ("local_snapshot_path", "git_export_path")
+                if str(new_entry.get(key) or "").strip()
+            }
+            if old_paths.intersection(new_paths):
+                continue
+            _remove_snapshot_entry_files(row)
     else:
         matched["source_registry"] = str(candidate.get("source_registry") or matched.get("source_registry") or "")
         matched["updated_at_utc"] = str(candidate.get("updated_at_utc") or matched.get("updated_at_utc") or "")

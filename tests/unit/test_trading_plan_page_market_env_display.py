@@ -318,4 +318,6 @@ def test_render_plan_places_trader_candidates_after_holdings_section() -> None:
     ):
         page._render_plan({"date": "2026-06-26", "display_date": "2026-06-29", "generated_at": "2026-06-29T04:45:46+00:00"})
 
-    assert calls == ["holdings", "candidates", "overview", "adjustment", "research", "details"]
+    # 候选摘要现在由持仓/计划区在正式成交之前渲染；该测试替换了整个持仓区，
+    # 因而这里只验证低优先级区的主页面调用顺序。
+    assert calls == ["holdings", "overview", "adjustment", "research", "details"]

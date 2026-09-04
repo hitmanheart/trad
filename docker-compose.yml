@@ -104,7 +104,9 @@ services:
     environment:
       - PYTHONDONTWRITEBYTECODE=1
       - PYTHONUNBUFFERED=1
-      - PYTHONPATH=/app
+      # The scheduler imports only immutable image code. /app remains the
+      # bind-mounted runtime-data surface, but is deliberately not importable.
+      - PYTHONPATH=/opt/trad_release
       - PYTHONIOENCODING=utf-8
       - LANG=zh_CN.UTF-8
       - LC_ALL=zh_CN.UTF-8
