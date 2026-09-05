@@ -105,3 +105,63 @@
 
 - `tools/stock_selector_quality_repair_presets.py` 被 paired-scope helper、repair flow、CLI 和多组 preset 测试消费，承载候选 feature/label scope 与 paired-control 角色定义；不是零消费者文件，不删除、不并入正式 selector 主链。
 - Docker/app 的 `complexity_analyzer.py --no-write` 仅用于选题，扫描到 882 个源码文件；复杂度/重复度数字不能直接作为删除证据。最高风险业务函数 `backtest/engine/real_daily_backtest.py::run_backtest` 需另行做高风险、行为等价评估，本轮不改。
+
+### 2026-09-05 退役候选补充
+
+- `tools/diagnostics/metadata_and_storage_check.py`：全仓消费者闭包为空，且元数据生产、近期一致性检查和缺口诊断已有正式入口承载；已连同专属 `mypy.ini` 白名单安全退役。Git 工作区保留删除差异，可按对象恢复；不得将其恢复为正式入口。
+- `tools/show_score_return_calibration.py`：不是删除对象。它仍可作为显式隔离报告的人工读板入口，但已禁止默认读取退役全局 latest；旧全局 writer/消费者仍需另行做高风险迁移评估。
+
+### 2026-09-05 根目录临时文件审计
+
+- `_host_ai_replay.tmp`、`_prepare_ai_replay.tmp`、`temp_current_incumbents_snapshot.txt` 均未被 Git 跟踪，且分别被 `*.tmp` / `*.txt` 忽略；仓内静态检索未发现脚本、服务、测试、调度、UI、registry、manifest 或文档消费者。
+- 三者内容分别是一次研究回放回执、一次准备阶段日志和旧的 selector/RL incumbent 快照；它们不属于正式 SSOT、正式账户、模型 latest/history 或当前业务输入。
+- 因仍可能是仓外人工复核或恢复材料，当前只记录审计事实，不自动删除。删除前必须取得针对这三个文件的对象级授权；获授权后应先复制哈希留痕，再删除并验证治理扫描，不得把临时文件恢复成正式入口。
+
+### 2026-09-05 低风险零调用候选复核
+
+- `tools/rl_training_schedule_audit_helpers.py::_safe_len` 与 `_safe_dict_float` 仅有定义，未列入 `__all__`，仓内脚本、服务、测试和文档均无调用证据；已删除。该清理不影响训练、模型产物或正式调度；相关调度边界测试和治理检查已复核通过。
+
+### 2026-09-05 复杂度扫描复核
+
+- Docker/app `tools/checks/complexity_analyzer.py --no-write` 扫描 883 个源码文件；结果仅用于选题，不写入 runtime_data，也不作为删除或拆分依据。
+- 扫描显示高复杂度与重复率仍集中在多个正式业务和 UI 聚合模块；其中 `backtest/engine/real_daily_backtest.py::run_backtest` 继续属于高风险对象。本轮不改这些函数，避免用复杂度分数替代行为等价证据。
+- Docker/app 架构快速检查仍为 8 个契约通过、0 个 import-linter 违规；治理门禁、相关单测、ruff、compileall 和 `git diff --check` 均通过。
+
+### 2026-09-05 第二批零调用私有 helper 清理
+
+- 在 `tools/migrate_stock_selection_snapshots_to_v2.py`、`tools/rl_evaluation_p1_facts.py`、`tools/checks/check_index_minute_30m_backfill_plan.py`、`tools/checks/quality_governance_gate.py`、`tools/diagnostics/evaluate_bayes_kelly_sizing_overlay_v0.py`、`tools/diagnostics/show_rl_optuna_batch_progress.py`、`tools/diagnostics/unified_metadata_recent_consistency_check.py` 和 `tools/write_rl_learning_fields_shadow_report.py` 中，删除 9 个未导出且仓内零引用的私有 helper：`_is_iso_date_filename`、`_extract_turnover_cost_ratio`、`_read_metadata`、`_coverage_status`、`_get_float`、`_yyyymmdd_from_iso`、`_read_text_if_exists`、`_sorted_unique`、`_manifest_sort_key`。
+- 这些函数均无仓内消费者；保留的 CLI、迁移逻辑、诊断输出、治理门禁、数据/模型路径和正式消费者未改变。Docker/app 相关工具测试、ruff、compileall、治理检查和 `git diff --check` 已通过。
+
+### 2026-09-05 消费者护栏修复
+
+- `zservices/preflight/ai_trading_decision_shadow_service.py` 原本直接导入 replay 底层服务；已改用 `zservices.trading.replay.index_service` canonical 入口，并补齐同语义 re-export，未改变回放函数实现或产物。
+- `tools/run_ai_data_health_check.py` 是 AI 数据健康检查的唯一下载状态/覆盖审计编排入口，确实需要调用 `DataDownloadWebService` 的运行状态；已在直接消费者护栏中登记并说明原因，未新增下载实现或第二下载主链。
+- Docker/app 直接消费者护栏复核通过。
+
+### 2026-09-05 路径 SSOT 低风险收口
+
+- `share/utils/tradability_snapshot_loaders.py` 原先为缓存键重复读取 `TRAD_DATA_DIR`、`TEST_DATA_DIR`、`DATA_DIR` 等环境变量；实际路径仍由 `PathManager` 决定。已改为先通过 `PathManager.get_data_dir("raw")` 解析唯一 SSOT，再以解析后的 raw root 作为缓存键。
+- 这消除了共享工具层绕过路径 SSOT 的违规，也保留测试环境 `test_unified` 隔离和跨数据根缓存隔离；不改变可交易性快照文件路径、字段或选股/回测语义。
+- Docker/app：缓存、ruff、mypy、compileall 通过。
+
+### 2026-09-05 UI 路径展示收口
+
+- `zui/pages/data_management_page_modules/config_tab_renderer.py`、`zui/pages/system_introspection_page.py` 的目录巡检已改用 `PathManager` 的 data/cache/runtime 根；异常时仅回退到相对项目路径，不再硬编码 `/app/data*`。
+- `zui/pages/trading_plan_page.py` 与 `zui/services/system_tools_data_service.py` 的历史目录回退已改为 `data_cache/data_update_history`，并继续优先使用 scheduler 的 `resolve_history_dir()`；显示/读取语义不变，仅消除容器绝对路径误导。
+- Docker/app 路径规范、UI 相关测试、ruff、mypy、compileall、治理检查和 `git diff --check` 均通过。
+
+### 2026-09-05 累计改动回归
+
+- 对本轮累计 58 个已修改 Python 文件执行 Docker/app `ruff`、`compileall` 和 `mypy`，均通过；累计修改测试文件执行 pytest 全部通过。
+- `check_path_conventions.py`、`check_repo_governance.py`、`quality_governance_gate.py --summary-only` 和 `git diff --check` 均通过。
+
+### 2026-09-05 只读报告重复死代码清理
+
+- `tools/show_rl_training_batch_summary.py` 与 `tools/write_rl_training_handoff.py` 中的 `_fmt_budget_compact` 均为零调用、同实现重复的私有函数；已删除两段死代码。两工具仍保留原有 CLI、报告读取、manifest/训练产物摘要和正式消费者边界，未改变输出契约或训练/交易语义。
+- Docker/app：相关 RL 报告与训练边界测试通过，`mypy`、`ruff`、`compileall` 通过；静态扫描确认 `_fmt_budget_compact` 无剩余调用。
+
+### 2026-09-05 T 轨长窗评估零调用封装清理
+
+- `zservices/preflight/distribution_t_track_long_window_eval_service.py::_resolve_stock_daily_dir` 仅转发到共享层 `distribution_risk_shared_loader.resolve_stock_daily_dir`，仓内无调用、导出或测试引用；已删除该 wrapper 及其专属导入。
+- T 轨长窗评估仍通过 `_list_available_trade_days` 和共享层缓存未来收益计算，输入、输出、研究-only 写盘路径、正式消费者和评估口径均未改变。
+- Docker/app：该服务 4 个定向测试、ruff、mypy、compileall、`check_repo_governance.py` 和 `git diff --check` 通过；静态扫描确认不存在残留 wrapper 引用。

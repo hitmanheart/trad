@@ -111,12 +111,6 @@ def _host_path_from_container_path(s: str) -> Path:
     return Path(p)
 
 
-def _manifest_sort_key(manifest: JsonDict) -> str:
-    as_of = str(manifest.get("as_of_date") or "").strip()
-    finished = str(manifest.get("finished_at_utc") or "").strip()
-    return f"{as_of}|{finished}"
-
-
 def _manifest_run_mode(manifest: JsonDict) -> str:
     meta = _safe_dict(manifest.get("metadata"))
     homo = _safe_dict(meta.get("homogeneity_report"))

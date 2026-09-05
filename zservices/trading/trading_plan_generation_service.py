@@ -163,6 +163,10 @@ class TradingPlanGenerationConfig:
     # from config SSOT; callers must opt in per invocation.
     position_sizing_mode_requested_override: str | None = None
     position_sizing_apply_mode_requested_override: str | None = None
+    # Research/compare-only calibration input. None means no implicit legacy
+    # global calibration read; formal defaults do not require this evidence.
+    position_sizing_calibration_path_override: str | None = None
+    position_sizing_posterior_path_override: str | None = None
     position_sizing_candidate_behavior_allowed_override: bool | None = None
     rebalance_scheduler_mode_requested_override: str | None = None
     rebalance_scheduler_apply_mode_requested_override: str | None = None
@@ -1616,6 +1620,8 @@ def generate_trading_plan_for_date(
     policy_config_override: Mapping[str, object] | None = None,
     policy_config_override_source: str | None = None,
     market_env_judge: object | None = None,
+    position_sizing_calibration_evidence: Mapping[str, object] | None = None,
+    position_sizing_posterior_evidence: Mapping[str, object] | None = None,
 ) -> None:
     """生成/更新指定日期的交易计划文件。
 
@@ -1638,6 +1644,16 @@ def generate_trading_plan_for_date(
         policy_config_override=dict(policy_config_override) if isinstance(policy_config_override, Mapping) else None,
         policy_config_override_source=str(policy_config_override_source or "") if policy_config_override is not None else None,
         market_env_judge=market_env_judge,
+        position_sizing_calibration_evidence=(
+            dict(position_sizing_calibration_evidence)
+            if isinstance(position_sizing_calibration_evidence, Mapping)
+            else None
+        ),
+        position_sizing_posterior_evidence=(
+            dict(position_sizing_posterior_evidence)
+            if isinstance(position_sizing_posterior_evidence, Mapping)
+            else None
+        ),
     )
 
 

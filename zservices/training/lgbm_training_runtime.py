@@ -3261,42 +3261,6 @@ def _load_selection_samples(
     return samples, stats
 
 
-def _normalise_ohlcv_df(df: pd.DataFrame) -> pd.DataFrame:
-    if df is None or not isinstance(df, pd.DataFrame) or df.empty:
-        return pd.DataFrame()
-    work = df.copy()
-    if "symbol" in work.columns:
-        # 上游可能返回多标的，尽力保持单标的数据由调用方过滤；此处不强制过滤
-        work["symbol"] = work["symbol"].astype(str)
-    if "date" in work.columns:
-        work["date"] = pd.to_datetime(work["date"], errors="coerce")
-        work = work.dropna(subset=["date"]).set_index("date")
-    elif "trade_date" in work.columns:
-        work["trade_date"] = pd.to_datetime(work["trade_date"], errors="coerce")
-        work = work.dropna(subset=["trade_date"]).set_index("trade_date")
-    elif "timestamp" in work.columns:
-        work["timestamp"] = pd.to_datetime(work["timestamp"], errors="coerce")
-        work = work.dropna(subset=["timestamp"]).set_index("timestamp")
-    else:
-        if not isinstance(work.index, pd.DatetimeIndex):
-            return pd.DataFrame()
-
-    try:
-        work.index = pd.to_datetime(work.index, errors="coerce").normalize()
-        index_mask = pd.Series(~pd.isna(work.index), index=work.index)
-        work = work.loc[index_mask]
-    except (TypeError, ValueError):
-        return pd.DataFrame()
-
-    for col in ("close", "volume"):
-        if col in work.columns:
-            work[col] = pd.to_numeric(work[col], errors="coerce")
-
-    work = work.dropna(subset=["close"])
-    work = work.sort_index()
-    return work
-
-
 def _build_features_and_label(
     *,
     symbol: str,

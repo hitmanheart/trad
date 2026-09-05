@@ -19,7 +19,11 @@ JsonDict = dict[str, object]
 
 def _parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--path", default="runtime_data/score_return_calibration_last.json")
+    ap.add_argument(
+        "--path",
+        default="",
+        help="显式隔离的 score-return 校准报告路径；不再默认读取已退役全局 latest。",
+    )
     ap.add_argument("--max-buckets", type=int, default=6)
     return ap.parse_args()
 
@@ -69,7 +73,11 @@ def _as_list(value: object) -> list[object]:
 
 def main() -> int:
     args = _parse_args()
-    p = Path(str(args.path))
+    path_text = str(args.path or "").strip()
+    if not path_text:
+        print("missing: --path（全局 score_return_calibration latest 已退役，请传入隔离报告路径）")
+        return 2
+    p = Path(path_text)
     if not p.exists():
         print(f"missing: {p}")
         return 2

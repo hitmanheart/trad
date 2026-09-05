@@ -13,6 +13,20 @@ from typing import Any
 
 import pytest
 
+from tools.build_sector_moneyflow_feature_research import _build_status_counts
+
+
+def test_build_status_counts_is_sorted_and_handles_non_mapping_features() -> None:
+    assert _build_status_counts(
+        {
+            "features": {
+                "b": {"screening": {"status": "invalid_data"}},
+                "a": {"screening": {"status": "promising"}},
+                "c": None,
+            }
+        }
+    ) == {"invalid_data": 1, "promising": 1, "unknown": 1}
+
 
 def test_build_sector_moneyflow_feature_research_cli_passes_args(
     monkeypatch: pytest.MonkeyPatch,

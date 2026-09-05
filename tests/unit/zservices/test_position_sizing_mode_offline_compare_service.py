@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 from pathlib import Path
 
@@ -83,6 +84,7 @@ def test_position_sizing_mode_compare_single_window_summary_writes_stdout(
         eval_horizon_trading_days=1,
         plan_root_a="reports/position_sizing_mode_compare/plans_a",
         plan_root_b="reports/position_sizing_mode_compare/plans_b",
+        mode_b="kelly_cap_only",
         skip_plan_generation=True,
         print_json=False,
     )
@@ -139,6 +141,7 @@ def test_position_sizing_mode_compare_print_json_writes_stdout(
         eval_horizon_trading_days=1,
         plan_root_a="reports/position_sizing_mode_compare/plans_a",
         plan_root_b="reports/position_sizing_mode_compare/plans_b",
+        mode_b="kelly_cap_only",
         skip_plan_generation=True,
         print_json=True,
     )
@@ -427,7 +430,7 @@ def test_position_sizing_compare_builds_paper_evidence_bridge(tmp_path: Path, mo
     from zservices.trading import position_sizing_mode_offline_compare_service as svc
 
     monkeypatch.chdir(tmp_path)
-    p = tmp_path / "runtime_data" / "score_return_calibration_last.json"
+    p = tmp_path / "research" / "score_return_calibration.json"
     p.parent.mkdir(parents=True)
     p.write_text(
         """
@@ -444,7 +447,7 @@ def test_position_sizing_compare_builds_paper_evidence_bridge(tmp_path: Path, mo
         encoding="utf-8",
     )
 
-    out = svc.calibration_evidence_for_offline_compare()
+    out = svc.calibration_evidence_for_offline_compare(p)
 
     diag = _require_mapping((out or {}).get("diagnostics"))
     assert diag.get("ready_for_governed_enforce") is True
@@ -452,6 +455,84 @@ def test_position_sizing_compare_builds_paper_evidence_bridge(tmp_path: Path, mo
     assert diag.get("samples_by_horizon") == {"5": 98, "20": 57, "60": 0}
     bridge = _require_mapping(diag.get("offline_compare_paper_evidence_bridge"))
     assert bridge.get("claim_boundary") == "offline_compare_only_not_governed_enforce"
+
+
+def test_position_sizing_compare_builds_paper_posterior_bridge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from zservices.trading import position_sizing_mode_offline_compare_service as svc
+
+    monkeypatch.chdir(tmp_path)
+    p = tmp_path / "research" / "position_sizing_posterior.json"
+    p.parent.mkdir(parents=True)
+    p.write_text(
+        json.dumps(
+            {
+                "diagnostics": {
+                    "ready_for_governed_enforce": False,
+                    "ready_for_paper_enforce": True,
+                },
+                "governed": {"diagnostics": {"ready": False}},
+                "paper": {
+                    "window_end_latest": "2026-03-06",
+                    "posteriors": {"default": {"5": {"edge": {"n": 12}}}},
+                    "diagnostics": {"ready": True},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    out = svc.posterior_evidence_for_offline_compare(p)
+    assert _require_mapping((out or {}).get("governed"))["window_end_latest"] == "2026-03-06"
+    diag = _require_mapping((out or {}).get("diagnostics"))
+    assert _require_mapping(diag.get("offline_compare_paper_evidence_bridge"))["source"] == "paper"
+    assert diag["ready_for_governed_enforce"] is True
+
+
+def test_position_sizing_compare_preflight_marks_missing_bayes_evidence_unavailable() -> None:
+    from zservices.trading import position_sizing_mode_offline_compare_service as svc
+
+    pre = svc._preflight_evidence(calibration_path=None, posterior_path=None)
+    assert _require_mapping(pre["calibration"])["ready_for_offline_compare"] is False
+    assert _require_mapping(pre["posterior"])["ready_for_offline_compare"] is False
+
+
+def test_position_sizing_compare_bayes_fails_closed_without_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from zservices.trading import position_sizing_mode_offline_compare_service as svc
+
+    monkeypatch.chdir(tmp_path)
+
+    class _Calendar:
+        def get_trading_days(self, start_date: str, end_date: str) -> object:
+            class _Result:
+                trading_days = ["2026-03-06"]
+
+            return _Result()
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _Calendar())
+    with pytest.raises(RuntimeError, match="calibration_not_ready"):
+        svc.generate_position_sizing_mode_offline_compare_report(
+            window_end="2026-03-06",
+            mode_b="bayes_kelly",
+            skip_plan_generation=True,
+            require_evidence=False,
+            print_json=False,
+        )
+
+
+def test_position_sizing_compare_does_not_read_retired_global_calibration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from zservices.trading import position_sizing_mode_offline_compare_service as svc
+
+    monkeypatch.chdir(tmp_path)
+    legacy = tmp_path / "runtime_data" / "score_return_calibration_last.json"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text('{"diagnostics":{"ready_for_paper_enforce":true}}', encoding="utf-8")
+
+    assert svc.calibration_evidence_for_offline_compare(None) is None
+    preflight = svc._preflight_evidence(calibration_path=None, posterior_path=None)
+    assert _require_mapping(preflight["calibration"])["path"] is None
+    assert _require_mapping(preflight["calibration"])["exists"] is False
 
 
 def test_position_sizing_mode_compare_builds_account_config_from_isolated_snapshot_root(tmp_path: Path) -> None:
@@ -625,6 +706,7 @@ def test_position_sizing_mode_offline_compare_blocks_large_overwrite_rebuild(
             snapshot_root=str(snapshot_root),
             plan_root_a="reports/position_sizing_mode_compare/plans_a",
             plan_root_b="reports/position_sizing_mode_compare/plans_b",
+            mode_b="kelly_cap_only",
             overwrite_plans=True,
             max_plan_build_count=1,
             print_json=False,
@@ -688,6 +770,7 @@ def test_position_sizing_mode_offline_compare_skip_plan_generation_reuses_existi
         eval_horizon_trading_days=3,
         plan_root_a="reports/position_sizing_mode_compare/plans_a",
         plan_root_b="reports/position_sizing_mode_compare/plans_b",
+        mode_b="kelly_cap_only",
         skip_plan_generation=True,
         print_json=False,
     )
@@ -777,7 +860,15 @@ def test_position_sizing_mode_batch_prebuild_fair_replay_uses_compare_evidence(
     monkeypatch.setattr(
         svc,
         "calibration_evidence_for_offline_compare",
-        lambda: {"diagnostics": {"ready_for_governed_enforce": True}},
+        lambda _path=None: {"diagnostics": {"ready_for_governed_enforce": True}},
+    )
+    monkeypatch.setattr(
+        svc,
+        "_preflight_evidence",
+        lambda **_kwargs: {
+            "calibration": {"ready_for_offline_compare": True, "status": "success", "reason": "ok"},
+            "posterior": {"ready_for_offline_compare": True, "status": "success", "reason": "ok"},
+        },
     )
 
     out = svc.generate_position_sizing_mode_offline_compare_report(

@@ -829,8 +829,10 @@ def _run_compare_from_args(args: argparse.Namespace) -> JsonDict:
     calib_cache: dict[str, Path] = {}
 
     # Fingerprint: used for batch resume + isolated plan roots (avoid mixing across changes).
-    calib = _try_read_json(RUNTIME_DIR / "score_return_calibration_last.json") or {}
-    calib_diag = _safe_dict(calib.get("diagnostics"))
+    # Calibration is resolved per as-of window into an isolated cache below;
+    # never use the retired global latest as compare evidence or fingerprint input.
+    calib: JsonDict = {}
+    calib_diag: JsonDict = {}
     fp_obj: JsonDict = {
         "eval_horizon_trading_days": int(hz),
         "exit_policy_horizon_days": int(ep_hz),

@@ -539,29 +539,6 @@ def _load_optional_report(path_s: str) -> tuple[dict[str, object], str]:
         return {}, str(path.as_posix())
 
 
-def _fmt_budget_compact(node: object) -> str:
-    if not isinstance(node, dict) or not node:
-        return "-"
-    preferred = [
-        "population_size",
-        "elite_k",
-        "mutations_per_elite",
-        "max_symbols_per_trader",
-        "window_calendar_days",
-    ]
-    keys = [k for k in preferred if k in node]
-    if not keys:
-        keys = sorted([str(k) for k in node.keys()])[:4]
-    parts: list[str] = []
-    for key in keys[:4]:
-        val = node.get(key)
-        if isinstance(val, float):
-            parts.append(f"{key}={val:.4f}")
-        else:
-            parts.append(f"{key}={val}")
-    return ",".join(parts) if parts else "-"
-
-
 def _is_diagnostic_only_formal_batch(batch_obj: dict[str, object]) -> bool:
     results = _as_dict(batch_obj.get("results_by_trader_type"))
     if not results:

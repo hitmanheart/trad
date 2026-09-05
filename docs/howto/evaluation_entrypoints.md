@@ -418,7 +418,7 @@
     - `tools/show_rl_training_batch_summary.py`
     - `runtime_data/tmp/rl_training_homogeneity_last.json`
     - `runtime_data/tmp/rl_learning_fields_shadow_report_last.json`
-    - `runtime_data/score_return_calibration_last.json`
+    - `runtime_data/score_return_calibration_last.json`（历史遗留示例；已退役，不得作为当前输入）
     - `runtime_data/stock_selection_quality_last.json`
     - `runtime_data/paper_trading_last.json`
     - `runtime_data/paper_trading_feedback_last.json`
@@ -647,7 +647,7 @@
   - current fair25d 解析：`resolve_current_research_fair25d_evidence(...)`；底层计算复用 `zservices/trading/trading_plan_offline_evaluation_service.py`，但不得直接把结果写入旧 global latest/history。
   - 成本敏感性与流动性诊断（facts-only、stdout JSON）：`tools/diagnostics/trading_plan_cost_sensitivity.py`
   - 周治理聚合：`tools/diagnostics/weekly_governance_review.py`
-  - S1/S3 临时诊断探针：`tools/diagnostics/build_weekly_s1_s3_readonly_probe.py`（暂停推进；仅排查 brief 与 weekly 是否对齐）
+  - S1/S3 临时诊断探针：`tools/diagnostics/build_weekly_s1_s3_readonly_probe.py`（已停止调度；仅排查 brief 与 weekly 是否对齐，待对象级授权后退役）
   - Walk-forward 摘要：`tools/diagnostics/walk_forward_governance_report.py`
 - 产物（示例；以服务内常量/README 为准）：
   - current-incumbents policy RAW 或 formal-current downstream fair25d：由 resolver 按显式 `evaluation_target_source` 选中的 `runtime_data/production_aligned_replay_history__<runtime_channel>/offline_eval_reports/*.json`
@@ -662,7 +662,7 @@
   - team gate 的 diagnostics：resolved current formal team plan 的 `diagnostics.team_gate`（current 只读 `trading_plan_final.json`；历史目录若仍看到 `default`，只表示已退役历史物理文件事实，不是可恢复入口）
   - current-incumbents policy RAW 模型能力结论只认同源 policy RAW fair25d report 的 `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，再配合 `execution_diagnostics.cost.turnover` 读代价；formal-current downstream fair25d 只用于下游兑现归因。缺值允许透传为 `None`，禁止在证据/UI 层自己再算一份。
   - 同 universe `equal_weight` 默认不再自动生成；需要诊断时必须人工显式启用，产物中的 `baselines.equal_weight.diagnostic_only=true` 不得读成资金权重主证据。所有显式等权基线只能按每日计划信号的当日可见股票集合构造目标，禁止使用整个窗口的股票 union。对 `formal-current` / `policy_raw_seat_local` 的 named-seat order replay，还必须复用 candidate 的 `evaluation_initial_capital`（当前四席为每席 5 万）、显式使用 `target_gross_exposure=0.9`，并从窗口前一交易日产生首个 T+1 指令；cash baseline 仍使用调用方的团队本金。席位本金、90% 暴露或 preroll 任一缺失时必须 fail-closed，不能回退到 20 万。
-  - `weekly_s1_s3_readonly_probe` 已降级为临时诊断：默认继续看 `trading_plan_brief_last.json` 的 `market_breadth_crosscheck / stable_env_shadow_summary`；只有排查"brief 已新但 weekly 仍旧"时才使用该探针。禁止把它当成正式 weekly 刷新、review_case_pack 上游、UI 长期入口、调参、仓位或模型接线证据。
+  - `weekly_s1_s3_readonly_probe` 已停止调度并待退役：默认继续看 `trading_plan_brief_last.json` 的 `market_breadth_crosscheck / stable_env_shadow_summary`；只有排查"brief 已新但 weekly 仍旧"时才使用该探针。禁止把它当成正式 weekly 刷新、review_case_pack 上游、UI 长期入口、调参、仓位或模型接线证据。
   - 自 `2026-03-21` 起，若统一评估主链已提供 `profitability_after_fee / turnover_cost_ratio / profitable_month_ratio_20d` 等补充指标，可以作为"更贴真钱的人话读板"参考；但它们仍是对 `offline_eval + promotion_evidence + phase25` 的补强，不替代正式放行结论。
   - 自 `2026-08-03` 起，RL 模型冠军比较唯一读取同窗 paired policy RAW fair25d 的 `profitability_after_fee`。rolling20 已整体退役，不再生产、展示或参与 Optuna、门禁、双种子和晋级；formal/downstream 只作独立执行归因。
   - 自 `2026-05-28` 起，训练 compare/model gate 的正式辅助窗口口径改为"邻域聚合窗口（approx / band windows）"：
@@ -735,6 +735,7 @@
     - 汇总 SSOT：`runtime_data/position_sizing_mode_offline_compare_batch_last.json`（+ history）
     - 收口补充（2026-06-04）：当前只有这类隔离 compare/诊断入口会显式打开 `position_sizing_candidate_behavior_allowed_override=true`，允许 `bayes_kelly / bayes_kelly_sizing_overlay_v0` 真正改动候选目标仓位；`market_regime_position_overlay_4state_candidate_v1` 也只允许在这种隔离入口里被请求。正式主链默认不放行：若误请求 Bayes 候选会 fail-closed 回到 `kelly_cap_only`，若误请求四态 candidate 会显式回到 `market_regime_position_overlay_v1`。
     - 研究扩窗入口（只读；不得冒充 governed-safe）：允许显式传入 `account_snapshot_root`/`--account-snapshot-root`，让 compare 读取隔离 `account_snapshot_history`；默认仍读取正式 `runtime_data/accounting`，不得覆盖正式账本。
+    - calibration/posterior 证据必须显式传入隔离路径：`--calibration-path <isolated-score-return.json> --posterior-path <isolated-posterior.json>`（提交脚本和 scheduler request 同样支持 `calibration_path`/`posterior_path`）。不传路径时不得读取已退役的 `runtime_data/score_return_calibration_last.json` 或 `position_sizing_posterior_last.json`，Bayes 研究会 fail-closed。历史反事实 compare 可在内存中使用 ready 的 paper 分支，但必须让 A/B 两臂按同日同证据身份生成，并标记只限 offline compare；不得把桥接结果写成 governed 产物或接入正式计划。
     - overlay 只读诊断：`tools/diagnostics/evaluate_bayes_kelly_sizing_overlay_v0.py`；默认 `--overlay-profile baseline`，允许显式传 `--overlay-profile gentle_restore_v1` 做"强势窗口下对 Bayes 缩仓做受控部分恢复"的只读实验，或传 `--overlay-profile regime_realign_v1` 做"把弱市跌破 MA20 等更可信负信号保留、把过热/反弹/高波动从硬缩仓降级为趋势延续观察"的只读实验。以上实验只写临时诊断，不得当成正式接线结论；即使只读结果显示 `scale_up` 或 posterior 很强，当前正式 PositionSizing 也不得据此把 baseline target 往上放大。
     - 你要看的"数字化原因"：`reason_metrics.delta_total_return / delta_max_drawdown / delta_trade_count`
     - 你要看的"是否真的生效"：`artifacts.phase0_effects_on_window_end_plan.position_sizing` 与 `mode_effective / apply_mode_effective / status / reason`
@@ -744,6 +745,7 @@
     - 人话：统一生成"单票上限从 10% 提到更高，到底是更赚钱，还是只是把回撤放大"的数字化证据，不再靠口头判断；它不是正式交易计划生成入口，也不直接改生产配置。
     - 汇总 SSOT：`runtime_data/max_position_size_offline_compare_batch_last.json`（+ history）
     - 账户输入：默认按 `AccountSnapshotService` 读取当天账户/席位资金；研究扩窗可显式传 `--account-snapshot-root` 指向隔离账户快照根，避免可用资金被空配置误判为 0。
+      - calibration/posterior 研究证据同样必须显式传入隔离路径；max-position compare 不再隐式读取旧全局 latest。
       - 若历史正式账户快照本身是 0 资金，可显式传 `--research-initial-cash 200000`，服务会在 `runtime_data/max_position_size_compare_research_accounts/...` 下生成隔离研究账户快照，再用于计划生成；该路径不得覆盖 `runtime_data/accounting`，也不得冒充 governed-safe。
       - 研究账户固定使用 20 万元隔离口径。仅当当前 request 已逐项核验窗口、初始资金、快照 schema、账户指纹和计划身份一致时，才允许复用其绑定的 `account_snapshot_root`；否则必须在新的隔离根重建，禁止复用旧 direct RAW/formal 长窗账户或 10 万元历史账户。
       - 若已确认隔离计划根完整，可显式传 `--skip-plan-generation` 只复用已有 plan root 做离线评估；不得与 `--overwrite-plans` 同时使用。
@@ -757,13 +759,14 @@
       - `artifacts.plan_effects_on_window_end_plan.<cap>.max_target_position`
       - `artifacts.plan_effects_on_window_end_plan.<cap>.top_target_positions`
       - `metrics.by_position_size.<cap>.delta_vs_baseline`
-  - Phase 0.5（校准层，SSOT；用于后续自动切换/退出策略的数字化证据）：
-    - 服务：`zservices/trading/score_return_calibration_service.py`（facts-only；默认随周末 offline-eval 一起生成）
-    - 工具脚本：`tools/calibrate_score_return_once.py`
+  - Phase 0.5（校准层，研究证据；用于后续自动切换/退出策略的数字化证据）：
+    - 服务：`zservices/trading/score_return_calibration_service.py`（facts-only；只接受显式隔离 offline-eval 输入，不能把旧全局 latest 当当前 SSOT）
+    - 工具脚本：`tools/calibrate_score_return_once.py`（显式研究/兼容入口；默认只读。只有 `--write-legacy-global` 才写入已退役全局路径，且不得当作默认正式链）
+    - posterior 工具：`tools/update_position_sizing_posterior_once.py` 同样默认只读；只有显式 `--write-legacy-global` 才兼容写入已退役全局 posterior latest/history。
     - 推荐 howto：`docs/howto/bayes_evidence_maintenance.md`
     - Bayes 自动维护及旧一键闭环入口均已退役。若重新研究 Bayes 是否值得恢复，只允许显式运行有独立输入的仓位模式 compare；不得重建旧 closure 脚本或历史生产计划证据链。
-    - 一行摘要：`docker compose exec -T scheduler sh -lc "python tools/show_score_return_calibration.py"`
-    - 产物：`runtime_data/score_return_calibration_last.json`（+ history）
+    - 一行摘要：必须显式传入隔离报告路径，例如 `docker compose exec -T scheduler sh -lc "python tools/show_score_return_calibration.py --path <isolated-report.json>"`；工具不再默认读取已退役全局 latest。
+    - 产物：仅读取调用方指定的隔离报告；旧 `runtime_data/score_return_calibration_last.json`（+ history）不是当前正式 SSOT。
     - 判定是否可用于 governed/enforce（生产发布级）：看 `diagnostics.ready_for_governed_enforce`（fail-closed；且要求 evidence_mode==real_weekly）
     - 判定是否可用于 paper/dev 对照：看 `diagnostics.ready_for_paper_enforce`（样本/过期足够即可；不要求 real_weekly）
 

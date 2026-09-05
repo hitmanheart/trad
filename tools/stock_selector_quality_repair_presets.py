@@ -589,11 +589,6 @@ def _paired_control_target_traders_for_role(role: str) -> list[str]:
     return out
 
 
-def _paired_control_target_trader_for_role(role: str) -> str:
-    targets = _paired_control_target_traders_for_role(role)
-    return str(targets[0] if len(targets) == 1 else "").strip()
-
-
 def _normalize_trader_types(trader_types: list[str] | tuple[str, ...] | None) -> list[str]:
     ordered = [str(item).strip().lower() for item in list(trader_types or []) if str(item).strip()]
     seen: set[str] = set()

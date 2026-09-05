@@ -5,20 +5,29 @@
 
 Usage:
     python tools/checks/check_type_authority.py
-    或在 Makefile 中: make check-type-authority
 """
 
 import ast
+import os
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 # 定义需要保护的核心类型及其唯一权威位置
 PROTECTED_TYPES = {
     "ValidationResult": "share/types/validation_types.py",
-    "DataContract": "zcore/kernel/share.contracts.py",
-    # 未来可以继续添加其他需要保护的类型
-    # "SignalResult": "zcore/domain/signals.py",
+    "DataContract": "zcore/kernel/contracts.py",
+}
+
+# These definitions intentionally keep their historical names for import
+# compatibility, but they are not the system-wide authority. Their semantics
+# differ from the protected type, so they remain explicitly registered.
+COMPATIBILITY_DEFINITIONS = {
+    ("ValidationResult", "config/news/entity_relation_validator.py"):
+        "实体关系配置专用结果，errors/warnings 保存结构化诊断对象",
+    ("DataContract", "share/types/contracts/data_contracts.py"):
+        "历史 share contract 导出，字段语义不同且当前无生产消费者",
 }
 
 # 排除的目录
@@ -32,6 +41,23 @@ EXCLUDE_DIRS = {
     "backups",
     "vendor_wcwidth",
     "vendor_zhconv",
+    "runtime_data",
+    "data",
+    "datasets",
+    "models",
+    "autogen",
+    "node_modules",
+    ".venv",
+    "venv",
+    "dist",
+    "build",
+    "site-packages",
+    "hpo_results",
+    "results",
+    "reports",
+    "logs",
+    "tmp",
+    "temp",
 }
 
 # 排除的文件模式
@@ -56,8 +82,14 @@ class TypeDefinitionVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
 
-def should_skip_file(file_path: Path) -> bool:
+def should_skip_file(file_path: Path, root_dir: Path | None = None) -> bool:
     """判断是否应该跳过该文件"""
+    if root_dir is not None:
+        try:
+            file_path = file_path.relative_to(root_dir)
+        except ValueError:
+            pass
+
     # 检查目录
     for part in file_path.parts:
         if part in EXCLUDE_DIRS:
@@ -72,6 +104,16 @@ def should_skip_file(file_path: Path) -> bool:
     return False
 
 
+def iter_python_files(root_dir: Path) -> Iterator[Path]:
+    """遍历源码文件并在目录层面剪枝，避免扫描运行时产物。"""
+    resolved_root = root_dir.resolve()
+    for current_root, dir_names, file_names in os.walk(resolved_root):
+        dir_names[:] = [name for name in dir_names if name not in EXCLUDE_DIRS]
+        for file_name in file_names:
+            if file_name.endswith(".py"):
+                yield Path(current_root) / file_name
+
+
 def check_type_authority(root_dir: Path = Path()) -> bool:
     """检查核心类型的唯一权威性
 
@@ -79,7 +121,9 @@ def check_type_authority(root_dir: Path = Path()) -> bool:
         True if all checks pass, False if violations found
 
     """
+    root_dir = root_dir.resolve()
     violations = []
+    compatibility_hits: list[tuple[str, str, str]] = []
     files_checked = 0
 
     print("[inspect] 检查核心类型权威性...")
@@ -87,9 +131,9 @@ def check_type_authority(root_dir: Path = Path()) -> bool:
     print()
 
     # 遍历所有 Python 文件
-    for py_file in root_dir.rglob("*.py"):
+    for py_file in iter_python_files(root_dir):
         # 跳过排除的文件
-        if should_skip_file(py_file):
+        if should_skip_file(py_file, root_dir):
             continue
 
         files_checked += 1
@@ -106,9 +150,17 @@ def check_type_authority(root_dir: Path = Path()) -> bool:
             # 检查是否在非权威位置定义了受保护类型
             for class_name, lineno in visitor.definitions:
                 authority_path = PROTECTED_TYPES[class_name]
-                file_path_normalized = str(py_file).replace("\\", "/")
+                relative_path = py_file.relative_to(root_dir).as_posix()
 
-                if authority_path not in file_path_normalized:
+                if relative_path != authority_path:
+                    compatibility_reason = COMPATIBILITY_DEFINITIONS.get(
+                        (class_name, relative_path),
+                    )
+                    if compatibility_reason is not None:
+                        compatibility_hits.append(
+                            (class_name, relative_path, compatibility_reason),
+                        )
+                        continue
                     violations.append(
                         {
                             "file": str(py_file),
@@ -127,6 +179,10 @@ def check_type_authority(root_dir: Path = Path()) -> bool:
 
     # 报告结果
     print(f"[stats] 检查了 {files_checked} 个 Python 文件")
+    if compatibility_hits:
+        print(f"[compat] 已登记兼容定义: {len(compatibility_hits)} 个")
+        for class_name, relative_path, reason in compatibility_hits:
+            print(f"   • {class_name}: {relative_path}（{reason}）")
     print()
 
     if violations:
@@ -149,7 +205,7 @@ def check_type_authority(root_dir: Path = Path()) -> bool:
         print()
 
         return False
-    print("[ok] 所有核心类型定义符合唯一权威原则")
+    print("[ok] 所有未登记的核心类型定义均符合唯一权威原则")
     print()
     print("[summary] 受保护的类型及其权威位置:")
     for type_name, authority_path in PROTECTED_TYPES.items():

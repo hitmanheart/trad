@@ -93,7 +93,7 @@
   - `stable_env_shadow_summary.py`
   - `strategy_quality_service.py`
   - `weekly_governance_review_service.py`
-  - `weekly_s1_s3_readonly_probe_service.py`
+  - `weekly_s1_s3_readonly_probe_service.py`（已停止调度，待对象级授权退役）
 - `offline_eval_compare`
   - `profit_path_diagnostics_result_builders.py`
   - `profit_path_diagnostics_service.py`

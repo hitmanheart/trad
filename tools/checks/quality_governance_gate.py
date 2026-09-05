@@ -776,13 +776,6 @@ def _get_mapping(mapping: JsonObject, key: str) -> JsonObject:
     return {}
 
 
-def _get_float(mapping: JsonObject, key: str) -> float | None:
-    value = mapping.get(key)
-    if isinstance(value, int | float):
-        return float(value)
-    return None
-
-
 def _get_str(mapping: JsonObject, key: str) -> str:
     value = mapping.get(key)
     return value if isinstance(value, str) else ""

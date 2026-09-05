@@ -521,7 +521,11 @@ def build_periodic_non_training_workbench_rows(
             "job_name_en": "Weekly Governance Review",
             "job_name_zh": "周治理总复盘",
             "business_meaning_zh": "把周度关键证据合并成一份总回执，方便判断下周该继续练、该治理，还是该暂停。",
-            "frequency": "每周",
+            "frequency": (
+                "每周（自定义定时已启用）"
+                if str(schedule.get("weekly_governance_review") or "").strip()
+                else "按需（默认定时已停用）"
+            ),
             "cron_key": "weekly_governance_review",
             "match": {"task_type": "weekly_governance_review", "schedule_job_id": "weekly_governance_review"},
         },
@@ -757,7 +761,11 @@ def build_periodic_workbench_rows(
             "job_name_en": "Weekly Governance Review",
             "job_name_zh": "周评审治理产物",
             "business_meaning_zh": "把周度治理证据聚合成正式回执，帮助判断权重校准、回放治理、策略门禁是否健康。",
-            "frequency": "每周",
+            "frequency": (
+                "每周（自定义定时已启用）"
+                if str(schedule.get("weekly_governance_review") or "").strip()
+                else "按需（默认定时已停用）"
+            ),
             "cron": str(schedule.get("weekly_governance_review") or "-"),
             "last_started_at": "-",
             "last_finished_at": normalize_utc_text(weekly_governance.get("generated_at")),

@@ -14,7 +14,6 @@ import json
 import sys
 from collections import Counter, deque
 from pathlib import Path
-from typing import Any
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
@@ -22,13 +21,31 @@ if str(_REPO_ROOT) not in sys.path:
 
 from share.validation.pandera_observability import get_pandera_readonly_alerts_path
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
-def _as_dict(value: Any) -> dict[str, Any]:
+
+def _as_dict(value: object) -> JsonDict:
     return value if isinstance(value, dict) else {}
 
 
-def _as_list(value: Any) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
+
+
+def _safe_int(value: object, default: int = 0) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return default
+    return default
 
 
 def _truncate(text: str, *, limit: int = 120) -> str:
@@ -42,7 +59,7 @@ def _normalize_path(path: Path) -> str:
     return str(path).replace("\\", "/")
 
 
-def _build_recent_entry(payload: dict[str, Any]) -> dict[str, Any]:
+def _build_recent_entry(payload: JsonDict) -> JsonDict:
     issues = _as_list(payload.get("issues"))
     first_issue = _as_dict(issues[0]) if issues else {}
     return {
@@ -50,7 +67,7 @@ def _build_recent_entry(payload: dict[str, Any]) -> dict[str, Any]:
         "source": str(payload.get("source") or ""),
         "data_type": str(payload.get("data_type") or ""),
         "contract_name": str(payload.get("contract_name") or ""),
-        "issue_count": int(payload.get("issue_count") or 0),
+        "issue_count": _safe_int(payload.get("issue_count")),
         "first_issue_message": _truncate(str(first_issue.get("message") or "")),
     }
 
@@ -60,7 +77,7 @@ def summarize_pandera_alerts(
     path: str | Path | None = None,
     limit: int = 50,
     recent_limit: int = 5,
-) -> dict[str, Any]:
+) -> JsonDict:
     resolved_path = Path(path) if path is not None else get_pandera_readonly_alerts_path()
     effective_limit = max(1, int(limit))
     effective_recent_limit = max(1, int(recent_limit))
@@ -75,7 +92,7 @@ def summarize_pandera_alerts(
             "guidance": "还没有 Pandera 只读告警；先跑带 Pandera readonly 校验的入口，再回来看这个文件。",
         }
 
-    recent_payloads: deque[dict[str, Any]] = deque(maxlen=effective_limit)
+    recent_payloads: deque[JsonDict] = deque(maxlen=effective_limit)
     invalid_json_lines = 0
     total_lines = 0
     for raw_line in resolved_path.read_text(encoding="utf-8").splitlines():
@@ -95,7 +112,7 @@ def summarize_pandera_alerts(
     data_type_counter: Counter[str] = Counter()
     contract_counter: Counter[str] = Counter()
     issue_message_counter: Counter[str] = Counter()
-    recent_entries: list[dict[str, Any]] = []
+    recent_entries: JsonRows = []
     latest_created_at_utc = ""
     for payload in reversed(recent_payloads):
         recent_entries.append(_build_recent_entry(payload))
@@ -141,7 +158,7 @@ def summarize_pandera_alerts(
     }
 
 
-def _print_human_summary(summary: dict[str, Any]) -> None:
+def _print_human_summary(summary: JsonDict) -> None:
     status = str(summary.get("status") or "")
     print(f"status: {status}")
     print(f"path: {summary.get('path')}")
@@ -153,8 +170,8 @@ def _print_human_summary(summary: dict[str, Any]) -> None:
 
     print(
         "entries: "
-        f"{int(summary.get('entry_count') or 0)} "
-        f"(recent limit={int(summary.get('limit') or 0)}, invalid_json_lines={int(summary.get('invalid_json_lines') or 0)})"
+        f"{_safe_int(summary.get('entry_count'))} "
+        f"(recent limit={_safe_int(summary.get('limit'))}, invalid_json_lines={_safe_int(summary.get('invalid_json_lines'))})"
     )
     latest_created_at = str(summary.get("latest_created_at_utc") or "").strip()
     if latest_created_at:
@@ -167,18 +184,18 @@ def _print_human_summary(summary: dict[str, Any]) -> None:
     ):
         print(label + ":")
         for key, count in _as_dict(node).items():
-            print(f"  - {key}: {int(count)}")
+            print(f"  - {key}: {_safe_int(count)}")
     print("top_issue_messages:")
     for row in _as_list(counts.get("top_issue_messages")):
         item = _as_dict(row)
-        print(f"  - {item.get('message')}: {int(item.get('count') or 0)}")
+        print(f"  - {item.get('message')}: {_safe_int(item.get('count'))}")
     print("recent_entries:")
     for row in _as_list(summary.get("recent_entries")):
         item = _as_dict(row)
         print(
             "  - "
             f"{item.get('created_at_utc')} | {item.get('source')} | {item.get('data_type')} | "
-            f"issues={int(item.get('issue_count') or 0)} | {item.get('first_issue_message')}"
+            f"issues={_safe_int(item.get('issue_count'))} | {item.get('first_issue_message')}"
         )
 
 

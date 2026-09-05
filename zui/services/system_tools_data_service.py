@@ -508,7 +508,7 @@ def get_data_update_history_entries(*, limit: int = 20) -> JsonRows:
         if not history_dir.is_absolute():
             history_dir = (Path("/app") / history_dir).resolve()
     else:
-        history_dir = Path("/app/data_cache/data_update_history")
+        history_dir = Path("data_cache/data_update_history")
 
     if not history_dir.exists() or not history_dir.is_dir():
         return []

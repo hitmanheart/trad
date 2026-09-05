@@ -511,6 +511,8 @@ def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
     get_unified_data_manager: Callable[..., object],
     compute_local_volatility_evidence: Callable[..., object],
     apply_position_sizing_to_signals: Callable[..., object],
+    position_sizing_calibration_evidence: Mapping[str, object] | None = None,
+    position_sizing_posterior_evidence: Mapping[str, object] | None = None,
 ) -> tuple[SignalsBySymbol, JsonDict]:
     out_signals: SignalsBySymbol = dict(signals or {})
     out_diag = plan_diagnostics
@@ -565,6 +567,16 @@ def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
                     vol_evidence=vol_evidence_for_ps,
                     mode_requested=str(ps_mode_req),
                     apply_mode_requested=str(ps_apply_req),
+                    calibration_evidence=(
+                        dict(position_sizing_calibration_evidence)
+                        if isinstance(position_sizing_calibration_evidence, Mapping)
+                        else None
+                    ),
+                    posterior_evidence=(
+                        dict(position_sizing_posterior_evidence)
+                        if isinstance(position_sizing_posterior_evidence, Mapping)
+                        else None
+                    ),
                 )
             )
         except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
@@ -696,6 +708,8 @@ def generate_trading_plan_for_date(
     policy_config_override: JsonDict | None = None,
     policy_config_override_source: str | None = None,
     market_env_judge: object | None = None,
+    position_sizing_calibration_evidence: Mapping[str, object] | None = None,
+    position_sizing_posterior_evidence: Mapping[str, object] | None = None,
 ) -> None:
     """生成/更新指定日期的交易计划文件。
 
@@ -834,6 +848,38 @@ def generate_trading_plan_for_date(
             policy_config_override=dict(policy_override_cfg) if isinstance(policy_override_cfg, dict) else None,
             policy_config_override_source=str(policy_override_src or "") if policy_override_cfg is not None else None,
         ),
+    )
+    position_sizing_calibration_path = str(
+        get_runtime_trading_plan_generation_config(
+            "position_sizing.calibration_path",
+            "",
+            cfg_effective,
+        )
+        or ""
+    ).strip()
+    calibration_raw = (
+        dict(position_sizing_calibration_evidence)
+        if isinstance(position_sizing_calibration_evidence, Mapping)
+        else (try_load_json(position_sizing_calibration_path) if position_sizing_calibration_path else None)
+    )
+    effective_calibration_evidence: Mapping[str, object] | None = (
+        calibration_raw if isinstance(calibration_raw, Mapping) else None
+    )
+    position_sizing_posterior_path = str(
+        get_runtime_trading_plan_generation_config(
+            "position_sizing.posterior_path",
+            "",
+            cfg_effective,
+        )
+        or ""
+    ).strip()
+    posterior_raw = (
+        dict(position_sizing_posterior_evidence)
+        if isinstance(position_sizing_posterior_evidence, Mapping)
+        else (try_load_json(position_sizing_posterior_path) if position_sizing_posterior_path else None)
+    )
+    effective_posterior_evidence: Mapping[str, object] | None = (
+        posterior_raw if isinstance(posterior_raw, Mapping) else None
     )
     try:
         dm_for_fresh = _get_unified_data_manager()
@@ -1066,6 +1112,8 @@ def generate_trading_plan_for_date(
                         get_unified_data_manager=_get_unified_data_manager,
                         compute_local_volatility_evidence=_compute_local_volatility_evidence,
                         apply_position_sizing_to_signals=_apply_position_sizing_to_signals,
+                        position_sizing_calibration_evidence=effective_calibration_evidence,
+                        position_sizing_posterior_evidence=effective_posterior_evidence,
                     )
 
                     order_builder_plan_inputs = _build_canonical_order_builder_plan_inputs(
@@ -1250,6 +1298,8 @@ def generate_trading_plan_for_date(
                             get_unified_data_manager=_get_unified_data_manager,
                             compute_local_volatility_evidence=_compute_local_volatility_evidence,
                             apply_position_sizing_to_signals=_apply_position_sizing_to_signals,
+                            position_sizing_calibration_evidence=effective_calibration_evidence,
+                            position_sizing_posterior_evidence=effective_posterior_evidence,
                         )
 
                     order_builder_plan_inputs = _build_canonical_order_builder_plan_inputs(
@@ -1587,6 +1637,12 @@ def generate_trading_plan_for_date(
                 commission=cfg.commission,
                 slippage=cfg.slippage,
                 cost_model_id=str(cfg.cost_model_id),
+                position_sizing_calibration_path_override=getattr(
+                    cfg, "position_sizing_calibration_path_override", None
+                ),
+                position_sizing_posterior_path_override=getattr(
+                    cfg, "position_sizing_posterior_path_override", None
+                ),
             )
 
             gov_signals: SignalsBySymbol

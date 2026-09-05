@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Protocol, cast
@@ -23,26 +22,14 @@ class _PathManagerLike(Protocol):
 
 
 @lru_cache(maxsize=32)
-def _resolve_raw_root_cached(
-    trad_data_dir: str,
-    test_data_dir: str,
-    data_dir: str,
-    testing: str,
-    pytest_current_test: str,
-) -> str:
-    path_manager_cls = cast(type[_PathManagerLike], PathManager)
-    pm = path_manager_cls()
-    return str(pm.get_data_dir("raw"))
+def _resolve_raw_root_cached(raw_root: str) -> str:
+    return raw_root
 
 
 def _resolve_raw_root() -> str:
-    return _resolve_raw_root_cached(
-        str(os.getenv("TRAD_DATA_DIR") or ""),
-        str(os.getenv("TEST_DATA_DIR") or ""),
-        str(os.getenv("DATA_DIR") or ""),
-        str(os.getenv("TESTING") or ""),
-        str(os.getenv("PYTEST_CURRENT_TEST") or ""),
-    )
+    path_manager_cls = cast(type[_PathManagerLike], PathManager)
+    pm = path_manager_cls()
+    return _resolve_raw_root_cached(str(pm.get_data_dir("raw")))
 
 
 @lru_cache(maxsize=2048)

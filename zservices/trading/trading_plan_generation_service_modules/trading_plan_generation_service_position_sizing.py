@@ -24,8 +24,6 @@ from typing import Protocol, SupportsFloat, SupportsIndex
 
 from zservices.market_env.market_index_risk_facts_service import build_market_index_risk_facts
 
-CALIB_LAST = Path("runtime_data") / "score_return_calibration_last.json"
-POSTERIOR_LAST = Path("runtime_data") / "position_sizing_posterior_last.json"
 MODE_POLICY_LAST = Path("runtime_data") / "position_sizing_mode_policy_last.json"
 MARKET_BREADTH_HISTORY_DIR = Path("runtime_data") / "market_breadth_daily_history"
 STOCK_DAILY_DIR = Path("trad_data") / "unified" / "raw" / "stock" / "stock_daily" / "daily"
@@ -1362,8 +1360,8 @@ def _apply_position_sizing_to_signals(
         bayes_gate = _dict_or_empty(diag.get("bayes_gate"))
         bayes_gate["selected_mode"] = str(mode_req)
         bayes_gate["status"] = "checking"
-        calib = calib if calib is not None else _load_json_dict(CALIB_LAST)
-        post = post if post is not None else _load_json_dict(POSTERIOR_LAST)
+        # Both documents must be supplied explicitly by the caller. The former
+        # implicit global latest reads could mix unrelated research windows.
 
         calib_data = _dict_or_empty(calib)
         post_data = _dict_or_empty(post)
@@ -1415,7 +1413,9 @@ def _apply_position_sizing_to_signals(
                 asof_d = None
 
             stale_reason = None
-            if asof_d is not None and isinstance(post, dict):
+            if bayes_degrade_reason is not None:
+                stale_reason = str(bayes_degrade_reason)
+            if stale_reason is None and asof_d is not None and isinstance(post, dict):
                 try:
                     we = str(_dict_or_empty(post.get("governed")).get("window_end_latest") or "").strip()
                     max_age = int(_try_float(_dict_or_empty(post.get("inputs")).get("max_age_days")) or 21)
@@ -1428,7 +1428,7 @@ def _apply_position_sizing_to_signals(
                 except (AttributeError, TypeError, ValueError, OverflowError):
                     pass
 
-            if asof_d is not None and isinstance(calib, dict) and stale_reason is None:
+            if stale_reason is None and asof_d is not None and isinstance(calib, dict):
                 try:
                     calib_inputs = _dict_or_empty(calib.get("inputs"))
                     we = str(calib_inputs.get("window_end_latest") or "").strip()

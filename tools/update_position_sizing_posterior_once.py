@@ -2,19 +2,21 @@
 文件路径：tools/update_position_sizing_posterior_once.py
 文件名：update_position_sizing_posterior_once.py
 文件职责：
-- 一次性生成/更新 position_sizing_posterior SSOT（显式 research/compare 后验证据层）。
+- 一次性生成 position_sizing_posterior 研究报告；默认只读打印。
 
 用法示例：
   python tools/update_position_sizing_posterior_once.py --offline-eval-history-dir <isolated-root> --max-windows 52
 
 当前定位：
 - 不属于正式交易计划默认刷新链；
+- 旧全局 latest/history 已退役，只有显式 `--write-legacy-global` 才兼容写入；
 - 默认窗口跟随当前公平对比口径：25 个交易日。
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 
 from zcore.position_sizing.bayes_posterior import BayesPosteriorConfig
 from zservices.trading.position_sizing_posterior_service import (
@@ -23,7 +25,7 @@ from zservices.trading.position_sizing_posterior_service import (
 )
 
 
-def main() -> None:
+def _parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser()
     ap.add_argument("--offline-eval-history-dir", required=True, help="显式隔离 replay 的 offline_eval_reports 目录")
     ap.add_argument("--max-windows", type=int, default=52)
@@ -39,7 +41,21 @@ def main() -> None:
         choices=["excess_vs_equal_weight", "absolute_total_return"],
         help="Posterior label definition (business semantics).",
     )
-    args = ap.parse_args()
+    ap.add_argument(
+        "--no-write",
+        action="store_true",
+        help="兼容参数：只打印，不写任何产物（默认已是只读）。",
+    )
+    ap.add_argument(
+        "--write-legacy-global",
+        action="store_true",
+        help="显式写入已退役全局 posterior latest/history；仅兼容迁移使用。",
+    )
+    return ap.parse_args()
+
+
+def main() -> None:
+    args = _parse_args()
 
     horizons = []
     try:
@@ -63,18 +79,10 @@ def main() -> None:
             edge_definition=str(args.edge_definition),
             bayes_cfg=BayesPosteriorConfig(z_lcb=float(args.z_lcb)),
         ),
-        write=True,
+        write=bool(args.write_legacy_global) and not bool(args.no_write),
     )
 
-    diag_obj = rep.get("diagnostics")
-    diag = diag_obj if isinstance(diag_obj, dict) else {}
-    print(
-        "position_sizing_posterior_done",
-        "status=" + str(diag.get("status")),
-        "reason=" + str(diag.get("reason")),
-        "ready_governed=" + str(diag.get("ready_for_governed_enforce")),
-        "ready_paper=" + str(diag.get("ready_for_paper_enforce")),
-    )
+    print(json.dumps(rep, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

@@ -15,6 +15,16 @@ from tests.fixtures.common import JsonLinesFileWriter
 from tools.diagnostics import show_pandera_alert_summary as m
 
 
+def _as_dict(value: object) -> dict[str, object]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_rows(value: object) -> list[dict[str, object]]:
+    if not isinstance(value, list):
+        return []
+    return [row for row in value if isinstance(row, dict)]
+
+
 def test_summarize_pandera_alerts_aggregates_recent_entries(
     tmp_path: Path,
     jsonl_file_writer: JsonLinesFileWriter,
@@ -49,14 +59,19 @@ def test_summarize_pandera_alerts_aggregates_recent_entries(
     assert out["entry_count"] == 2
     assert out["invalid_json_lines"] == 1
     assert out["latest_created_at_utc"] == "2026-06-02T09:05:00+00:00"
-    assert out["counts"]["by_source"]["zservices.market_env.daily_facts_runtime"] == 1
-    assert out["counts"]["by_contract_name"]["market_env_daily_facts"] == 1
-    assert out["counts"]["top_issue_messages"][0]["message"] in {
+    counts = _as_dict(out["counts"])
+    by_source = _as_dict(counts["by_source"])
+    by_contract_name = _as_dict(counts["by_contract_name"])
+    top_issue_messages = _as_rows(counts["top_issue_messages"])
+    assert by_source["zservices.market_env.daily_facts_runtime"] == 1
+    assert by_contract_name["market_env_daily_facts"] == 1
+    assert top_issue_messages[0]["message"] in {
         "trade_date duplicated",
         "coverage out of range",
     }
-    assert len(out["recent_entries"]) == 2
-    assert out["recent_entries"][-1]["contract_name"] == "stock_selection_quality_weekly_rollup_rows"
+    recent_entries = _as_rows(out["recent_entries"])
+    assert len(recent_entries) == 2
+    assert recent_entries[-1]["contract_name"] == "stock_selection_quality_weekly_rollup_rows"
 
 
 def test_summarize_pandera_alerts_returns_missing_guidance(tmp_path: Path) -> None:
@@ -64,6 +79,26 @@ def test_summarize_pandera_alerts_returns_missing_guidance(tmp_path: Path) -> No
 
     assert out["status"] == "missing"
     assert "先跑带 Pandera readonly 校验的入口" in str(out.get("guidance") or "")
+
+
+def test_summarize_pandera_alerts_defaults_non_numeric_counts(tmp_path: Path) -> None:
+    alerts_path = tmp_path / "alerts.jsonl"
+    alerts_path.write_text(
+        json.dumps(
+            {
+                "created_at_utc": "2026-06-02T09:00:00+00:00",
+                "issues": [{"message": "bad count"}],
+                "issue_count": "not-a-number",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    out = m.summarize_pandera_alerts(path=alerts_path)
+
+    recent_entries = _as_rows(out["recent_entries"])
+    assert recent_entries[0]["issue_count"] == 0
 
 
 def test_main_json_output_uses_runtime_default(

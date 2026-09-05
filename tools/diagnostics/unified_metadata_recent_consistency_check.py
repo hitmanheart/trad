@@ -62,11 +62,6 @@ def _extract_yyyymmdd_from_name(name: str) -> str | None:
     return m.group(1)
 
 
-def _sorted_unique(seq: Iterable[str]) -> list[str]:
-    out = sorted({str(x) for x in seq if str(x)})
-    return out
-
-
 def _tail_sorted_dates(dates: Iterable[str], *, k: int) -> list[str]:
     ds = sorted({d for d in dates if isinstance(d, str) and len(d) >= 8 and d[:8].isdigit()})
     if k <= 0:

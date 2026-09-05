@@ -35,17 +35,6 @@ def _utc_now_stamp() -> str:
     return utc_now().strftime("%Y%m%dT%H%M%SZ")
 
 
-def _is_iso_date_filename(name: str) -> bool:
-    # YYYY-MM-DD_stock_selection_by_trader.json
-    return (
-        isinstance(name, str)
-        and len(name) >= 10
-        and name[4] == "-"
-        and name[7] == "-"
-        and name.endswith("_stock_selection_by_trader.json")
-    )
-
-
 def _safe_read_json(path: Path) -> dict[str, Any] | None:
     try:
         raw = path.read_text(encoding="utf-8").strip()

@@ -346,7 +346,7 @@ def test_build_learned_fields_verify_readout_surfaces_snapshot_conservative_note
     assert "feature_set=d1_observation_v1__tech21__fund0__sector7__cyq4__portfolio5" in str(rows[2]["headline"] or "")
 
 
-def test_build_position_sizing_reason_sheet_surfaces_auto_review_and_symbol_scaling(
+def test_build_position_sizing_reason_sheet_ignores_retired_auto_review_and_surfaces_symbol_scaling(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -439,11 +439,10 @@ def test_build_position_sizing_reason_sheet_surfaces_auto_review_and_symbol_scal
 
     assert "今天最终仓位模式：基础仓位上限" in str(out.get("headline") or "")
     decision_rows = _required_row_list(out.get("decision_rows"))
-    governance_rows = _required_row_list(out.get("governance_rows"))
     bayes_rows = _required_row_list(out.get("bayes_rows"))
     per_symbol_rows = _required_row_list(out.get("per_symbol_rows"))
     assert decision_rows[0]["值"] == "auto"
-    assert any(row["字段"] == "本周策略结论" and row["值"] == "kelly_cap_only" for row in governance_rows)
+    assert out.get("governance_rows") == []
     assert any(
         row["字段"] == "Bayes 未通过原因" and "缺少 score->return 校准证据" in str(row["值"])
         for row in bayes_rows
@@ -581,15 +580,8 @@ def test_build_position_sizing_reason_sheet_hides_not_applicable_bayes(
 
     assert out.get("bayes_rows") == []
     assert out.get("auto_rows") == []
-    assert (
-        str(out.get("headline") or "")
-        == "今天最终仓位模式：市场四态仓位上限v1（正式默认）｜本周自动复评：证据不足，沿用基线"
-    )
-    governance_rows = _required_row_list(out.get("governance_rows"))
-    assert any(
-        row.get("字段") == "本周自动复评状态" and row.get("值") == "证据不足，沿用基线"
-        for row in governance_rows
-    )
+    assert str(out.get("headline") or "") == "今天最终仓位模式：市场四态仓位上限v1（正式默认）"
+    assert out.get("governance_rows") == []
 
 
 def test_build_position_sizing_reason_sheet_surfaces_rl_signal_reason_rows(

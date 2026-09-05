@@ -43,7 +43,7 @@ from zservices.trading.production_aligned_replay_account_timeline import (
     build_account_config_from_rolling_snapshot,
     prepare_rolling_research_account,
 )
-from zservices.trading.production_aligned_replay_service import (
+from zservices.trading.replay.index_service import (
     adapt_generated_plan_orders_from_policy_raw,
     build_plan_inputs_for_snapshot,
     build_replay_plan_generation_config,

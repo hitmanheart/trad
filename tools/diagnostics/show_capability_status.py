@@ -15,7 +15,6 @@ import sys
 from datetime import datetime, timezone
 from importlib.util import find_spec
 from pathlib import Path
-from typing import Any
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
@@ -39,6 +38,8 @@ _SUPPORTED_OPTUNA_RESEARCH_KEYS = (
     "clip_range",
     "n_steps",
 )
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 def _utc_now_iso() -> str:
@@ -56,7 +57,7 @@ def _read_text(path: Path) -> str:
         return ""
 
 
-def _read_json_object(path: Path) -> dict[str, Any]:
+def _read_json_object(path: Path) -> JsonDict:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
@@ -201,7 +202,7 @@ def get_capability_status_artifact_path(*, runtime_root: Path | None = None) -> 
     return root / "tmp" / _STATUS_ARTIFACT_NAME
 
 
-def _build_legacy_hpo_audit(repo_root: Path) -> dict[str, Any]:
+def _build_legacy_hpo_audit(repo_root: Path) -> JsonDict:
     app_path = repo_root / "app.py"
     zinfra_interfaces_path = repo_root / "zinfra" / "interfaces" / "__init__.py"
     zcore_interface_path = repo_root / "zcore" / "interfaces" / "i_strategy_service.py"
@@ -337,7 +338,7 @@ def _build_legacy_hpo_audit(repo_root: Path) -> dict[str, Any]:
     }
 
 
-def _build_capabilities(repo_root: Path, runtime_root: Path) -> list[dict[str, Any]]:
+def _build_capabilities(repo_root: Path, runtime_root: Path) -> JsonRows:
     pandera_alerts_path = get_pandera_readonly_alerts_path(runtime_root=runtime_root)
     optuna_declared = _requirements_declares(repo_root, "optuna")
     lightgbm_declared = _requirements_declares(repo_root, "lightgbm")
@@ -514,7 +515,7 @@ def build_capability_status(
     repo_root: Path | None = None,
     runtime_root: Path | None = None,
     capability_filter: str = "",
-) -> dict[str, Any]:
+) -> JsonDict:
     resolved_repo_root = Path(repo_root) if repo_root is not None else _REPO_ROOT
     resolved_runtime_root = Path(runtime_root) if runtime_root is not None else (resolved_repo_root / "runtime_data")
     capabilities = _build_capabilities(resolved_repo_root, resolved_runtime_root)
@@ -535,7 +536,7 @@ def build_capability_status(
 
 
 def write_capability_status_artifact(
-    summary: dict[str, Any],
+    summary: JsonDict,
     *,
     runtime_root: Path | None = None,
 ) -> Path:
@@ -545,15 +546,15 @@ def write_capability_status_artifact(
     return artifact_path
 
 
-def _as_dict(value: Any) -> dict[str, Any]:
+def _as_dict(value: object) -> JsonDict:
     return value if isinstance(value, dict) else {}
 
 
-def _as_list(value: Any) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
-def _print_human_summary(summary: dict[str, Any]) -> None:
+def _print_human_summary(summary: JsonDict) -> None:
     print(f"status: {summary.get('status')}")
     print(f"generated_at_utc: {summary.get('generated_at_utc')}")
     print(f"status_artifact_path: {summary.get('status_artifact_path')}")

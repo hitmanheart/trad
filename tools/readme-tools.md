@@ -96,6 +96,10 @@
 - **统一导入自检**
   - `tools/pytest/testing/verify_imports_in_docker.sh`
     - 用途：在 Docker 内快速确认接口/类型收口后，正式导入链仍然正常
+- **核心类型权威检查**
+  - `tools/checks/check_type_authority.py`
+    - 用途：确认核心类型的正式权威路径，并显式列出不得扩展的历史兼容定义
+    - 当前权威：`ValidationResult` → `share/types/validation_types.py`；`DataContract` → `zcore/kernel/contracts.py`
 - **使用纪律**
   - 先看契约文档，再决定从哪层导入接口
   - 看到 `shim`（人话：只做兼容转发的小壳）时，不要把它当成新的正式标准继续扩张
@@ -276,7 +280,7 @@
     - 用途：临时诊断 `market_breadth_daily_last`、`sector_env_validation_last`、`trading_plan_brief_last` 与旧 weekly 是否对齐；默认继续看 `trading_plan_brief_last.json`
     - 推荐容器：`scheduler_iofast`
     - 结果：`runtime_data/tmp/weekly_s1_s3_readonly_probe_last.json`、`runtime_data/tmp/weekly_s1_s3_readonly_probe_history/`
-    - 关键边界：暂停推进为正式消费者；不接 `review_case_pack` 或 UI 长期入口；不调用 `weekly_governance_review`，不刷新 `trading_policy_tuning / position_sizing / walk_forward / alerts`，不改订单、仓位、权重、selector 或 RL
+    - 关键边界：已停止调度并待退役；不接 `review_case_pack` 或 UI 长期入口；不调用 `weekly_governance_review`，不刷新 `trading_policy_tuning / position_sizing / walk_forward / alerts`，不改订单、仓位、权重、selector 或 RL
   - `tools/diagnostics/archive_sector_snapshot_once.py`
     - 用途：手工归档一次最新 `ths_index / ths_member` 快照，防止未来继续扩大板块成员历史证据缺口
     - 推荐容器：`scheduler_iofast`

@@ -156,21 +156,6 @@ def _update_mongodb_task_status(
         logger.warning("更新MongoDB任务状态失败: %s", exc)
 
 
-def _normalize_metadata_type(data_type_str: str) -> str:
-    type_mapping = {
-        "stock": "stock",
-        "index_daily": "index_daily",
-        "fund_data": "fund_data",
-        "stock_technical": "stock_technical",
-        "dragon_tiger_list": "dragon_tiger_list",
-        "institutional_flow": "institutional_flow",
-        "stock_fundamental": "stock_fundamental",
-        "stock_basic": "stock_basic",
-        "share_capital": "share_capital",
-    }
-    return type_mapping.get(data_type_str, data_type_str)
-
-
 def _get_stock_pool_factory(
     stock_pool_factory: StockPoolManagerFactoryLike | None = None,
 ) -> StockPoolManagerFactoryLike:

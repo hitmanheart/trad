@@ -35,6 +35,14 @@ from typing import TypeAlias
 
 from zinfra.logging import get_logger
 from zservices.trading.calendar_service import TradingCalendarService, get_calendar_service
+from zservices.trading.research_evidence_resolver import (
+    build_offline_compare_evidence_preflight,
+    calibration_evidence_for_offline_compare,
+    posterior_evidence_for_offline_compare,
+    research_evidence_file_sha256,
+    resolve_calibration_for_window,
+    resolve_posterior_for_window,
+)
 from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
     apply_position_sizing_to_signals,
@@ -351,45 +359,24 @@ def _build_off_eval_cache_key(
     apply_mode: str,
     eval_horizon_trading_days: int,
     max_trade_fraction_per_day: float,
+    calibration_path: str | Path | None = None,
+    posterior_path: str | Path | None = None,
 ) -> JsonDict:
     return {
-        "schema_version": 3,
-        "cache_scope": "position_sizing_mode_single_arm_offline_eval_v3",
+        "schema_version": 4,
+        "cache_scope": "position_sizing_mode_single_arm_offline_eval_v4",
         "plan_root": str(plan_root).replace("\\", "/"),
         "mode": str(mode),
         "apply_mode": str(apply_mode),
         "evidence_mode": "backfill",
         "eval_horizon_trading_days": int(eval_horizon_trading_days),
         "max_trade_fraction_per_day": float(max_trade_fraction_per_day),
+        "calibration_path": str(calibration_path or "").replace("\\", "/"),
+        "calibration_sha256": research_evidence_file_sha256(calibration_path),
+        "posterior_path": str(posterior_path or "").replace("\\", "/"),
+        "posterior_sha256": research_evidence_file_sha256(posterior_path),
+        "evidence_bridge_version": "paper_to_governed_in_memory_v1",
     }
-
-
-def calibration_evidence_for_offline_compare() -> JsonDict | None:
-    src = try_read_json(Path("runtime_data/score_return_calibration_last.json"))
-    if not isinstance(src, dict):
-        return None
-    diag = _dict_or_empty(src.get("diagnostics"))
-    if not bool(diag.get("ready_for_paper_enforce")):
-        return src
-
-    out = copy.deepcopy(src)
-    out_diag = _dict_or_empty(out.get("diagnostics"))
-    out["diagnostics"] = out_diag
-    out_diag["offline_compare_paper_evidence_bridge"] = {
-        "status": "enabled",
-        "source": "ready_for_paper_enforce",
-        "original_ready_for_governed_enforce": bool(diag.get("ready_for_governed_enforce")),
-        "original_reason": str(diag.get("reason") or ""),
-        "claim_boundary": "offline_compare_only_not_governed_enforce",
-        "facts_only": True,
-    }
-    out_diag["ready_for_governed_enforce"] = True
-    out_diag["status"] = "success"
-    out_diag["reason"] = "offline_compare_paper_evidence_bridge"
-    if isinstance(diag.get("paper_samples_by_horizon"), dict):
-        out_diag["samples_by_horizon"] = _dict_or_empty(diag.get("paper_samples_by_horizon"))
-    out_diag["ready_horizons"] = _list_or_empty(diag.get("paper_ready_horizons"))
-    return out
 
 
 def _parse_args() -> argparse.Namespace:
@@ -400,6 +387,8 @@ def _parse_args() -> argparse.Namespace:
     g.add_argument("--window-ends-file", help="批量：文件路径；每行一个 YYYY-MM-DD（支持 # 注释）")
     ap.add_argument("--eval-horizon-trading-days", type=int, default=60, help="offline-eval window length (trading days)")
     ap.add_argument("--snapshot-root", default="runtime_data/stock_selection_history")
+    ap.add_argument("--calibration-path", default=None, help="显式隔离 score-return calibration 报告路径")
+    ap.add_argument("--posterior-path", default=None, help="显式隔离 position-sizing posterior 报告路径")
     ap.add_argument(
         "--account-snapshot-root",
         default=None,
@@ -610,46 +599,20 @@ def _summarize_sizer_effects_on_day(plan_path: Path) -> JsonDict | None:
     }
 
 
-def _preflight_evidence() -> JsonDict:
-    calib_path = Path("runtime_data/score_return_calibration_last.json")
-    post_path = Path("runtime_data/position_sizing_posterior_last.json")
-    calib = try_read_json(calib_path) or {}
-    post = try_read_json(post_path) or {}
-    calib_diag = _dict_or_empty(calib.get("diagnostics"))
-    post_diag = _dict_or_empty(post.get("diagnostics"))
-    calib_inputs = _dict_or_empty(calib.get("inputs"))
-    post_governed = _dict_or_empty(post.get("governed"))
-    post_governed_diag = _dict_or_empty(post_governed.get("diagnostics"))
-    return {
-        "calibration": {
-            "path": str(calib_path).replace("\\", "/"),
-            "exists": bool(calib_path.exists()),
-            "status": str(calib_diag.get("status") or "missing"),
-            "reason": str(calib_diag.get("reason") or ""),
-            "ready_for_governed_enforce": bool(calib_diag.get("ready_for_governed_enforce")),
-            "window_end_latest": calib_inputs.get("window_end_latest"),
-            "n_windows": _to_int(calib_diag.get("n_windows")),
-            "n_samples_total": _to_int(calib_diag.get("n_samples_total")),
-        },
-        "posterior": {
-            "path": str(post_path).replace("\\", "/"),
-            "exists": bool(post_path.exists()),
-            "status": str(post_diag.get("status") or "missing"),
-            "reason": str(post_diag.get("reason") or ""),
-            "ready_for_governed_enforce": bool(post_diag.get("ready_for_governed_enforce")),
-            "window_end_latest": post_governed.get("window_end_latest"),
-            "n_windows": _to_int(post_governed_diag.get("n_windows")),
-        },
-    }
+_preflight_evidence = build_offline_compare_evidence_preflight
 
 
 def inputs_fingerprint_sha1_12(*, args: argparse.Namespace) -> tuple[str, JsonDict]:
     # Fingerprint should NOT include window_end, so resume works for batch loops.
     fp = {
-        "schema_version": 2,
+        "schema_version": 3,
         "compare_fairness_contract": "same_trader_signals_position_sizing_and_orders_recomputed_v2",
         "eval_horizon_trading_days": int(args.eval_horizon_trading_days),
         "snapshot_root": str(args.snapshot_root),
+        "calibration_path": str(getattr(args, "calibration_path", "") or ""),
+        "calibration_sha256": research_evidence_file_sha256(getattr(args, "calibration_path", None)),
+        "posterior_path": str(getattr(args, "posterior_path", "") or ""),
+        "posterior_sha256": research_evidence_file_sha256(getattr(args, "posterior_path", None)),
         "account_snapshot_root": str(getattr(args, "account_snapshot_root", "") or ""),
         "plan_root_a": str(args.plan_root_a),
         "plan_root_b": str(args.plan_root_b),
@@ -1125,25 +1088,41 @@ def run_one(
     plan_root_a = Path(str(args.plan_root_a))
     plan_root_b = Path(str(args.plan_root_b))
 
+    # Evidence is resolved per window.  A batch must never reuse a newer
+    # calibration/posterior report for an older window (future-evidence leak).
+    calibration_resolution = resolve_calibration_for_window(
+        window_end=str(window_end), explicit_path=getattr(args, "calibration_path", None)
+    )
+    posterior_resolution = resolve_posterior_for_window(
+        window_end=str(window_end), explicit_path=getattr(args, "posterior_path", None)
+    )
+    effective_calibration_path = str(calibration_resolution.get("path") or "").strip() or None
+    effective_posterior_path = str(posterior_resolution.get("path") or "").strip() or None
+
     # Evidence preflight: bayes_kelly requires both calibration + posterior to be ready.
-    pre = dict(preflight)
+    pre = _preflight_evidence(
+        calibration_path=effective_calibration_path,
+        posterior_path=effective_posterior_path,
+    )
+    pre["resolution"] = {
+        "calibration": dict(calibration_resolution),
+        "posterior": dict(posterior_resolution),
+        "policy": "research_evidence_asof_window_end_v1",
+    }
     calibration_preflight = _dict_or_empty(pre.get("calibration"))
     posterior_preflight = _dict_or_empty(pre.get("posterior"))
-    compare_calibration_evidence = calibration_evidence_for_offline_compare()
-    compare_posterior_evidence = try_read_json(Path("runtime_data/position_sizing_posterior_last.json"))
-    if bool(args.require_evidence):
-        bayes_modes = {"bayes_kelly", "bayes_kelly_sizing_overlay_v0"}
-        if mode_a in bayes_modes or mode_b in bayes_modes:
-            if not bool(calibration_preflight.get("ready_for_governed_enforce")):
-                raise RuntimeError(
-                    "calibration_not_ready:"
-                    f"{calibration_preflight.get('status')}:{calibration_preflight.get('reason')}"
-                )
-            if not bool(posterior_preflight.get("ready_for_governed_enforce")):
-                raise RuntimeError(
-                    "posterior_not_ready:"
-                    f"{posterior_preflight.get('status')}:{posterior_preflight.get('reason')}"
-                )
+    bayes_modes = {"bayes_kelly", "bayes_kelly_sizing_overlay_v0"}
+    if mode_a in bayes_modes or mode_b in bayes_modes:
+        if not bool(calibration_preflight.get("ready_for_offline_compare")):
+            raise RuntimeError(
+                "calibration_not_ready:"
+                f"{calibration_preflight.get('status')}:{calibration_preflight.get('reason')}"
+            )
+        if not bool(posterior_preflight.get("ready_for_offline_compare")):
+            raise RuntimeError(
+                "posterior_not_ready:"
+                f"{posterior_preflight.get('status')}:{posterior_preflight.get('reason')}"
+            )
 
     # Resolve window days (allow precomputed to avoid O(windows*horizon) calendar calls in batch).
     if window_days_override is not None:
@@ -1166,18 +1145,6 @@ def run_one(
 
     def _gen_one_root(*, plan_root: Path, mode: str, days_to_build: list[str]) -> None:
         plan_root.mkdir(parents=True, exist_ok=True)
-        cfg_for_mode = TradingPlanGenerationConfig(
-            **{
-                **cfg.__dict__,
-                "position_sizing_mode_requested_override": str(mode),
-                "position_sizing_apply_mode_requested_override": str(apply_mode),
-                "position_sizing_candidate_behavior_allowed_override": True,
-                "rebalance_scheduler_mode_requested_override": "static_urgency_v1",
-                "rebalance_scheduler_apply_mode_requested_override": "enforce",
-                "rebalance_scheduler_max_trade_fraction_per_day_override": float(max_frac),
-                "exit_policy_apply_mode_requested_override": "off",
-            }
-        )
         for d in days_to_build:
             out_dir = plan_root / str(d)
             out_dir.mkdir(parents=True, exist_ok=True)
@@ -1188,6 +1155,30 @@ def run_one(
             if not snap.exists():
                 # Skip: offline eval will carry-forward and record missing days (facts-only).
                 continue
+            day_cal = resolve_calibration_for_window(
+                window_end=str(d), explicit_path=getattr(args, "calibration_path", None)
+            )
+            day_post = resolve_posterior_for_window(
+                window_end=str(d), explicit_path=getattr(args, "posterior_path", None)
+            )
+            cfg_for_mode = TradingPlanGenerationConfig(
+                **{
+                    **cfg.__dict__,
+                    "position_sizing_mode_requested_override": str(mode),
+                    "position_sizing_apply_mode_requested_override": str(apply_mode),
+                    "position_sizing_calibration_path_override": (
+                        str(day_cal.get("path") or "").strip() or None
+                    ),
+                    "position_sizing_posterior_path_override": (
+                        str(day_post.get("path") or "").strip() or None
+                    ),
+                    "position_sizing_candidate_behavior_allowed_override": True,
+                    "rebalance_scheduler_mode_requested_override": "static_urgency_v1",
+                    "rebalance_scheduler_apply_mode_requested_override": "enforce",
+                    "rebalance_scheduler_max_trade_fraction_per_day_override": float(max_frac),
+                    "exit_policy_apply_mode_requested_override": "off",
+                }
+            )
             plan_inputs = build_compare_default_plan_inputs(snapshot_root=snapshot_root, day=str(d))
             generate_trading_plan_for_date(
                 as_of_date=str(d),
@@ -1201,6 +1192,12 @@ def run_one(
                 plan_inputs=plan_inputs,
                 config=cfg_for_mode,
                 prefer_governed_output=False,
+                position_sizing_calibration_evidence=calibration_evidence_for_offline_compare(
+                    str(day_cal.get("path") or "").strip() or None
+                ),
+                position_sizing_posterior_evidence=posterior_evidence_for_offline_compare(
+                    str(day_post.get("path") or "").strip() or None
+                ),
             )
 
     def _gen_fair_replay_root(*, source_plan_root: Path, plan_root: Path, mode: str, days_to_build: list[str]) -> None:
@@ -1211,6 +1208,12 @@ def run_one(
                 continue
             out_dir = plan_root / str(d)
             out_dir.mkdir(parents=True, exist_ok=True)
+            day_cal = resolve_calibration_for_window(
+                window_end=str(d), explicit_path=getattr(args, "calibration_path", None)
+            )
+            day_post = resolve_posterior_for_window(
+                window_end=str(d), explicit_path=getattr(args, "posterior_path", None)
+            )
             write_fair_replay_position_sizing_plan(
                 source_plan_path=source_plan_path,
                 target_plan_path=_plan_path_for(plan_root, day=str(d)),
@@ -1218,8 +1221,12 @@ def run_one(
                 apply_mode=str(apply_mode),
                 cfg=cfg,
                 overwrite=bool(overwrite),
-                calibration_evidence=compare_calibration_evidence,
-                posterior_evidence=compare_posterior_evidence,
+                calibration_evidence=calibration_evidence_for_offline_compare(
+                    str(day_cal.get("path") or "").strip() or None
+                ),
+                posterior_evidence=posterior_evidence_for_offline_compare(
+                    str(day_post.get("path") or "").strip() or None
+                ),
                 account_config=try_build_compare_account_config(
                     day=str(d),
                     account_snapshot_root=getattr(args, "account_snapshot_root", None),
@@ -1370,6 +1377,11 @@ def run_one(
             "skip_plan_generation": bool(skip_plan_generation),
             "max_trade_fraction_per_day": float(max_frac),
             "require_evidence": bool(args.require_evidence),
+            "evidence_resolution": {
+                "calibration": dict(calibration_resolution),
+                "posterior": dict(posterior_resolution),
+                "policy": "research_evidence_asof_window_end_v1",
+            },
             "plan_generation_cost": dict(plan_generation_cost),
         },
         "preflight": dict(pre),
@@ -1431,6 +1443,8 @@ def run_compare_from_args(args: argparse.Namespace) -> JsonDict:
             apply_mode=str(args.apply_mode),
             eval_horizon_trading_days=int(args.eval_horizon_trading_days),
             max_trade_fraction_per_day=float(args.max_trade_fraction_per_day),
+            calibration_path=getattr(args, "calibration_path", None),
+            posterior_path=getattr(args, "posterior_path", None),
         )
     }
     off_eval_cache_key_b: JsonDict | None = {
@@ -1440,13 +1454,18 @@ def run_compare_from_args(args: argparse.Namespace) -> JsonDict:
             apply_mode=str(args.apply_mode),
             eval_horizon_trading_days=int(args.eval_horizon_trading_days),
             max_trade_fraction_per_day=float(args.max_trade_fraction_per_day),
+            calibration_path=getattr(args, "calibration_path", None),
+            posterior_path=getattr(args, "posterior_path", None),
         )
     }
     if bool(args.overwrite_plans):
         off_eval_cache_key_a = None
         off_eval_cache_key_b = None
     is_batch = len(window_ends) > 1
-    preflight = _preflight_evidence()
+    preflight = _preflight_evidence(
+        calibration_path=getattr(args, "calibration_path", None),
+        posterior_path=getattr(args, "posterior_path", None),
+    )
     cal_svc = get_calendar_service()
     plan_cfg = build_trading_plan_generation_config_with_overrides(
         local_market_data_max_behind_symbols=10
@@ -1506,23 +1525,9 @@ def run_compare_from_args(args: argparse.Namespace) -> JsonDict:
             cfg = build_trading_plan_generation_config_with_overrides(
                 local_market_data_max_behind_symbols=10
             )
-            compare_calibration_evidence = calibration_evidence_for_offline_compare()
-            compare_posterior_evidence = try_read_json(Path("runtime_data/position_sizing_posterior_last.json"))
 
             def _gen_all_days(*, plan_root: Path, mode: str) -> None:
                 plan_root.mkdir(parents=True, exist_ok=True)
-                cfg_for_mode = TradingPlanGenerationConfig(
-                    **{
-                        **cfg.__dict__,
-                        "position_sizing_mode_requested_override": str(mode),
-                        "position_sizing_apply_mode_requested_override": str(apply_mode),
-                        "position_sizing_candidate_behavior_allowed_override": True,
-                        "rebalance_scheduler_mode_requested_override": "static_urgency_v1",
-                        "rebalance_scheduler_apply_mode_requested_override": "enforce",
-                        "rebalance_scheduler_max_trade_fraction_per_day_override": float(max_frac),
-                        "exit_policy_apply_mode_requested_override": "off",
-                    }
-                )
                 for d in all_days or []:
                     out_dir = plan_root / str(d)
                     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1532,6 +1537,30 @@ def run_compare_from_args(args: argparse.Namespace) -> JsonDict:
                     snap = _snapshot_path_for(snapshot_root, day=str(d))
                     if not snap.exists():
                         continue
+                    day_cal = resolve_calibration_for_window(
+                        window_end=str(d), explicit_path=getattr(args, "calibration_path", None)
+                    )
+                    day_post = resolve_posterior_for_window(
+                        window_end=str(d), explicit_path=getattr(args, "posterior_path", None)
+                    )
+                    cfg_for_mode = TradingPlanGenerationConfig(
+                        **{
+                            **cfg.__dict__,
+                            "position_sizing_mode_requested_override": str(mode),
+                            "position_sizing_apply_mode_requested_override": str(apply_mode),
+                            "position_sizing_calibration_path_override": (
+                                str(day_cal.get("path") or "").strip() or None
+                            ),
+                            "position_sizing_posterior_path_override": (
+                                str(day_post.get("path") or "").strip() or None
+                            ),
+                            "position_sizing_candidate_behavior_allowed_override": True,
+                            "rebalance_scheduler_mode_requested_override": "static_urgency_v1",
+                            "rebalance_scheduler_apply_mode_requested_override": "enforce",
+                            "rebalance_scheduler_max_trade_fraction_per_day_override": float(max_frac),
+                            "exit_policy_apply_mode_requested_override": "off",
+                        }
+                    )
                     plan_inputs = build_compare_default_plan_inputs(snapshot_root=snapshot_root, day=str(d))
                     generate_trading_plan_for_date(
                         as_of_date=str(d),
@@ -1555,6 +1584,12 @@ def run_compare_from_args(args: argparse.Namespace) -> JsonDict:
                         continue
                     out_dir = plan_root / str(d)
                     out_dir.mkdir(parents=True, exist_ok=True)
+                    day_cal = resolve_calibration_for_window(
+                        window_end=str(d), explicit_path=getattr(args, "calibration_path", None)
+                    )
+                    day_post = resolve_posterior_for_window(
+                        window_end=str(d), explicit_path=getattr(args, "posterior_path", None)
+                    )
                     write_fair_replay_position_sizing_plan(
                         source_plan_path=source_plan_path,
                         target_plan_path=_plan_path_for(plan_root, day=str(d)),
@@ -1562,8 +1597,12 @@ def run_compare_from_args(args: argparse.Namespace) -> JsonDict:
                         apply_mode=str(apply_mode),
                         cfg=cfg,
                         overwrite=bool(overwrite),
-                        calibration_evidence=compare_calibration_evidence,
-                        posterior_evidence=compare_posterior_evidence,
+                        calibration_evidence=calibration_evidence_for_offline_compare(
+                            str(day_cal.get("path") or "").strip() or None
+                        ),
+                        posterior_evidence=posterior_evidence_for_offline_compare(
+                            str(day_post.get("path") or "").strip() or None
+                        ),
                     )
 
             def _batch_plan_build_count(*, plan_root: Path) -> int:
@@ -1755,6 +1794,8 @@ def generate_position_sizing_mode_offline_compare_report(
     window_ends_file: str | None = None,
     eval_horizon_trading_days: int = 60,
     snapshot_root: str = "runtime_data/stock_selection_history",
+    calibration_path: str | None = None,
+    posterior_path: str | None = None,
     account_snapshot_root: str | None = None,
     plan_root_a: str = "reports/position_sizing_mode_compare/plans_a",
     plan_root_b: str = "reports/position_sizing_mode_compare/plans_b",
@@ -1777,6 +1818,8 @@ def generate_position_sizing_mode_offline_compare_report(
         window_ends_file=(str(window_ends_file).strip() if window_ends_file is not None and str(window_ends_file).strip() else None),
         eval_horizon_trading_days=int(eval_horizon_trading_days),
         snapshot_root=str(snapshot_root),
+        calibration_path=(str(calibration_path).strip() if calibration_path is not None else None),
+        posterior_path=(str(posterior_path).strip() if posterior_path is not None else None),
         account_snapshot_root=(
             str(account_snapshot_root).strip() if account_snapshot_root is not None and str(account_snapshot_root).strip() else None
         ),
@@ -1811,6 +1854,8 @@ __all__ = [
     "OFF_EVAL_CACHE_DIR",
     "_sha1_12",
     "_load_or_build_offline_eval_report",
+    "calibration_evidence_for_offline_compare",
+    "posterior_evidence_for_offline_compare",
     "generate_position_sizing_mode_offline_compare_report",
 ]
 

@@ -317,7 +317,24 @@ class SystemIntrospectionPage(ZBasePage):
         st.divider()
         st.markdown("#### 目录巡检")
         dir_rows: list[dict[str, str]] = []
-        for label, path in [("/app", Path("/app")), ("/app/trad_data", Path("/app/trad_data")), ("/app/data_cache", Path("/app/data_cache")), ("/app/runtime_data", Path("/app/runtime_data"))]:
+        try:
+            from config.path_manager import get_path_manager
+
+            path_manager = get_path_manager()
+            paths = [
+                ("project", path_manager.project_root),
+                ("trad_data", path_manager.get_trad_data_root()),
+                ("data_cache", path_manager.get_cache_dir("data")),
+                ("runtime_data", path_manager.get_runtime_dir()),
+            ]
+        except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+            paths = [
+                ("project", Path.cwd()),
+                ("trad_data", Path("trad_data")),
+                ("data_cache", Path("data_cache")),
+                ("runtime_data", Path("runtime_data")),
+            ]
+        for label, path in paths:
             exists = path.exists()
             dir_rows.append(
                 {

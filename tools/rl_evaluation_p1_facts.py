@@ -87,15 +87,6 @@ def _fmt_signed(value: float | None, ndigits: int = 4) -> str:
     return f"{float(value):+.{ndigits}f}"
 
 
-def _extract_turnover_cost_ratio(evalm: dict[str, Any]) -> float | None:
-    direct = _coerce_float(evalm.get("turnover_cost_ratio"))
-    if direct is not None:
-        return direct
-    fees = _as_dict(evalm.get("cost_diagnostics"))
-    fee_ratio = _as_dict(fees.get("estimated_fees_ratio_of_notional"))
-    return _coerce_float(fee_ratio.get("realistic_with_min_commission"))
-
-
 def _extract_profitability_after_fee(evalm: dict[str, Any]) -> float | None:
     payload = _as_dict(evalm.get("profitability_after_fee_estimate"))
     return _coerce_float(payload.get("realistic_with_min_commission"))

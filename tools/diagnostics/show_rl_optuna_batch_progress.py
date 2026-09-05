@@ -142,15 +142,6 @@ def _float_or_zero(value: object) -> float:
     return 0.0
 
 
-def _read_text_if_exists(path: Path) -> str:
-    if not path.exists():
-        return ""
-    try:
-        return path.read_text(encoding="utf-8")
-    except OSError:
-        return ""
-
-
 def _list_active_rl_training_tasks() -> list[dict[str, Any]]:
     try:
         from zservices.training.training_activity_runtime import list_active_training_tasks

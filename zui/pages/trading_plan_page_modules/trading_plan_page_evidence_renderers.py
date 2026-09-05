@@ -585,21 +585,6 @@ def _humanize_trade_permission_mode(value: object) -> str:
     return mapping.get(key, key or "未知")
 
 
-def _humanize_auto_review_status(value: object) -> str:
-    key = str(value or "").strip().lower()
-    mapping = {
-        "ok": "正常",
-        "success": "正常",
-        "unchanged": "未切换",
-        "partial_error": "证据不足，沿用基线",
-        "failed": "失败",
-        "error": "异常",
-        "missing": "未生成",
-        "unknown": "未知",
-    }
-    return mapping.get(key, key or "未知")
-
-
 def _humanize_risk_hard_limit_reason(value: object) -> str:
     text = str(value or "").strip()
     if text.startswith("peak_drawdown_breached:"):
@@ -892,14 +877,6 @@ def _build_position_sizing_reason_sheet(full_plan: Mapping[str, object] | None) 
     position_budget = _dict_child_value(diagnostics, "position_budget")
     trading_policy = _dict_child_value(payload, "trading_policy")
 
-    weekly_review = _try_read_json_dict(Path("runtime_data") / "weekly_governance_review_last.json") or {}
-    weekly_results = _dict_child_value(weekly_review, "results")
-    auto_review = _dict_child_value(weekly_results, "position_sizing_auto_review")
-    compare_refresh = _dict_child_value(auto_review, "compare_refresh")
-    compare_batch_summary = _dict_child_value(compare_refresh, "batch_summary")
-    auto_policy = _dict_child_value(auto_review, "policy")
-    promotion = _dict_child_value(auto_review, "promotion")
-
     decision_rows = []
     if ps:
         formal_boundary = _dict_child_value(ps, "formal_boundary")
@@ -1001,20 +978,6 @@ def _build_position_sizing_reason_sheet(full_plan: Mapping[str, object] | None) 
             {"字段": "后验证据最新窗口", "值": str(post.get("window_end_latest") or "未知")},
         ]
 
-    governance_rows = []
-    if auto_review:
-        reason_metrics = _dict_child_value(compare_batch_summary, "reason_metrics")
-        governance_rows = [
-            {"字段": "本周自动复评状态", "值": _humanize_auto_review_status(auto_review.get("status"))},
-            {"字段": "对比结果刷新状态", "值": _humanize_auto_review_status(compare_refresh.get("status"))},
-            {"字段": "对比结果最新窗口", "值": str(reason_metrics.get("window_end_max") or "未知")},
-            {"字段": "本周策略结论", "值": str(auto_policy.get("mode_selected") or "未知")},
-            {"字段": "本周策略原因", "值": str(auto_policy.get("reason") or "未知")},
-            {"字段": "是否发生切换", "值": _yes_no(promotion.get("changed"))},
-            {"字段": "从", "值": str(promotion.get("from_mode") or "无历史")},
-            {"字段": "到", "值": str(promotion.get("to_mode") or "未知")},
-        ]
-
     downstream_rows = []
     if trading_policy or generation_limits or position_budget or rs:
         generation_limits_derived = _dict_child_value(generation_limits, "derived")
@@ -1079,8 +1042,6 @@ def _build_position_sizing_reason_sheet(full_plan: Mapping[str, object] | None) 
     formal_boundary = _dict_child_value(ps, "formal_boundary")
     mode_effective = _humanize_position_sizing_mode(ps.get("mode_effective"), formal_boundary=formal_boundary)
     headline = f"今天最终仓位模式：{mode_effective}"
-    if auto_review:
-        headline += f"｜本周自动复评：{_humanize_auto_review_status(auto_review.get('status'))}"
 
     return {
         "headline": headline,
@@ -1093,7 +1054,7 @@ def _build_position_sizing_reason_sheet(full_plan: Mapping[str, object] | None) 
         "auto_rows": auto_rows,
         "market_regime_rows": market_regime_rows,
         "bayes_rows": bayes_rows,
-        "governance_rows": governance_rows,
+        "governance_rows": [],
         "downstream_rows": downstream_rows,
         "per_symbol_rows": per_symbol_rows[:12],
         "rl_signal_rows": rl_signal_rows[:20],
@@ -1124,7 +1085,6 @@ def render_position_sizing_reason_sheet(*, full_plan: Mapping[str, object]) -> N
 
     decision_map = _rows_to_map(sheet.get("decision_rows"))
     bayes_map = _rows_to_map(sheet.get("bayes_rows"))
-    governance_map = _rows_to_map(sheet.get("governance_rows"))
     downstream_rows = _list_child_value(sheet, "downstream_rows")
     downstream_layers = "、".join(
         [str(row.get("层") or "").strip() for row in downstream_rows if isinstance(row, dict) and str(row.get("层") or "").strip()]
@@ -1137,20 +1097,19 @@ def render_position_sizing_reason_sheet(*, full_plan: Mapping[str, object]) -> N
         if bayes_map:
             st.metric("Bayes 门禁", bayes_map.get("Bayes 门禁状态", "未知"))
         else:
-            st.metric("本周复评", governance_map.get("本周自动复评状态", "无"))
+            st.metric("仓位状态", decision_map.get("状态", "未知"))
     with c3:
         st.metric("后续压仓层", str(len(downstream_rows)))
 
     reason_line = decision_map.get("今日原因", "未知")
-    auto_status = governance_map.get("本周自动复评状态", "无")
     downstream_line = downstream_layers or "无"
     st.write(f"今天仓位为什么这样定：{reason_line}")
     final_action_summary_line = str(sheet.get("final_action_summary_line") or "").strip()
     if final_action_summary_line:
         st.write(f"今天最终操作怎么读：{final_action_summary_line}")
-    st.write(f"本周自动复评：{auto_status}；后续仍可能继续压仓的层：{downstream_line}")
+    st.write(f"后续仍可能继续压仓的层：{downstream_line}")
 
-    if sheet.get("decision_rows") or sheet.get("auto_rows") or sheet.get("market_regime_rows") or sheet.get("bayes_rows") or sheet.get("governance_rows") or downstream_rows:
+    if sheet.get("decision_rows") or sheet.get("auto_rows") or sheet.get("market_regime_rows") or sheet.get("bayes_rows") or downstream_rows:
         with st.expander("查看规则判断与门禁细节", expanded=False):
             if sheet.get("decision_rows"):
                 st.markdown("**今日最终结论**")
@@ -1165,9 +1124,6 @@ def render_position_sizing_reason_sheet(*, full_plan: Mapping[str, object]) -> N
             if sheet.get("bayes_rows"):
                 st.markdown("**Bayes 门禁**")
                 st.table(sheet.get("bayes_rows"))
-            if sheet.get("governance_rows"):
-                st.markdown("**本周自动复评结果**")
-                st.table(sheet.get("governance_rows"))
             if downstream_rows:
                 st.markdown("**后面还有哪些层继续压仓**")
                 st.table(downstream_rows)

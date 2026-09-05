@@ -349,7 +349,7 @@ def _build_rebalance_evidence_thresholds(
 def generate_position_sizing_posterior_report(
     *,
     inputs: PositionSizingPosteriorInputs,
-    write: bool = True,
+    write: bool = False,
 ) -> JsonDict:
     history_root = str(inputs.offline_eval_history_dir or "").strip()
     if not history_root:
@@ -720,6 +720,7 @@ def generate_position_sizing_posterior_report(
 
 
 def write_position_sizing_posterior_ssot(*, payload: JsonDict) -> None:
+    """Write retired global latest/history for explicit compatibility only."""
     OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
     governed = _dict_at(payload, "governed")
     paper = _dict_at(payload, "paper")

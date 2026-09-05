@@ -29,10 +29,6 @@ def _safe_list(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
 
 
-def _string_items(value: object) -> list[str]:
-    return [str(item) for item in _safe_list(value) if str(item or "").strip()]
-
-
 def _int_or_zero(value: object) -> int:
     try:
         if value is None or (isinstance(value, str) and value == ""):

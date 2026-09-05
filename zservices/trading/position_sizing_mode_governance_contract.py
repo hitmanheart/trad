@@ -40,6 +40,8 @@ def get_position_sizing_mode_governance_contract() -> JsonDict:
             "window_ends_file": "runtime_data/window_ends_position_sizing_52.txt",
             "max_windows": 52,
             "eval_horizon_trading_days": 60,
+            "calibration_path": None,
+            "posterior_path": None,
             "mode_a": "kelly_cap_only",
             "mode_b": "bayes_kelly",
             "apply_mode": "enforce",

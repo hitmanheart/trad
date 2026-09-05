@@ -116,6 +116,33 @@ def test_position_sizer_off_is_noop() -> None:
     assert diag["mode_effective"] == "off"
 
 
+def test_position_sizer_bayes_does_not_implicitly_read_retired_global_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_position_sizing as module,
+    )
+
+    legacy_calibration = tmp_path / "score_return_calibration_last.json"
+    legacy_posterior = tmp_path / "position_sizing_posterior_last.json"
+    legacy_calibration.write_text('{"diagnostics":{"ready_for_governed_enforce":true}}', encoding="utf-8")
+    legacy_posterior.write_text('{"governed":{"diagnostics":{"ready_for_governed_enforce":true}}}', encoding="utf-8")
+
+    signals: dict[str, dict[str, object]] = {"AAA": {"target_position": 0.1}}
+    out, diag = module._apply_position_sizing_to_signals(
+        as_of_date="2026-03-02",
+        cfg=_cfg(max_position_size=0.1, position_sizing_candidate_behavior_allowed_override=True),
+        signals=signals,
+        vol_evidence=None,
+        mode_requested="bayes_kelly",
+        apply_mode_requested="enforce",
+    )
+
+    assert out == signals
+    assert diag["status"] in {"degraded", "blocked"}
+    assert _required_dict(diag["bayes_gate"])["reason"] == "missing_score_return_calibration"
+
+
 def test_position_sizer_kelly_cap_only_caps_high_vol_when_enforce() -> None:
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
         _apply_position_sizing_to_signals,

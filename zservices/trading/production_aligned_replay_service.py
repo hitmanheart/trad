@@ -2515,15 +2515,6 @@ def build_plan_inputs_for_snapshot(
     return out
 
 
-def _resolve_accounting_dir(*, account_snapshot_root: Path | None = None) -> Path:
-    if isinstance(account_snapshot_root, Path):
-        root = Path(account_snapshot_root)
-        if root.name == "account_snapshot_history":
-            return root.parent
-        return root
-    return RUNTIME_DIR / "accounting"
-
-
 def _resolve_account_snapshot_history_dir(*, account_snapshot_root: Path | None = None) -> Path:
     if isinstance(account_snapshot_root, Path):
         root = Path(account_snapshot_root)

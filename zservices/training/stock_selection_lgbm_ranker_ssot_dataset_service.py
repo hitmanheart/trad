@@ -804,51 +804,6 @@ class _HistoricalStockPoolEvaluator:
         }
 
 
-def _load_latest_stock_basic_snapshot(*, as_of_yyyymmdd: str) -> tuple[pd.DataFrame, JsonDict]:
-    """Load the latest stock_basic snapshot <= as_of_yyyymmdd (global_versioned)."""
-    d = _resolve_stock_basic_dir()
-    diag: JsonDict = {"dir": str(d).replace("\\", "/"), "path": "", "status": "missing"}
-    if not d.exists():
-        return pd.DataFrame(), diag
-
-    best: Path | None = None
-    best_ymd = ""
-    for p in d.glob("stock_basic_*.csv"):
-        name = p.name
-        if not name.startswith("stock_basic_") or not name.endswith(".csv"):
-            continue
-        mid = name[len("stock_basic_") : -len(".csv")]
-        if len(mid) < 8 or not mid[:8].isdigit():
-            continue
-        ymd = mid[:8]
-        if ymd <= str(as_of_yyyymmdd) and ymd >= best_ymd:
-            best_ymd = ymd
-            best = p
-
-    if best is None:
-        return pd.DataFrame(), diag
-
-    try:
-        df = pd.read_csv(best, usecols=["ts_code", "industry"])
-    except (OSError, ValueError, KeyError, pd.errors.ParserError):
-        return pd.DataFrame(), diag
-
-    if df is None or df.empty or "ts_code" not in df.columns:
-        return pd.DataFrame(), diag
-
-    df = df.copy()
-    df["ts_code"] = df["ts_code"].astype(str)
-    diag.update(
-        {
-            "path": str(best).replace("\\", "/"),
-            "status": "ok",
-            "as_of_yyyymmdd": str(as_of_yyyymmdd),
-            "snapshot_yyyymmdd": str(best_ymd),
-        }
-    )
-    return df, diag
-
-
 @dataclass(frozen=True)
 class SSOTRankerDatasetConfig:
     # Label semantics (K1)
@@ -1912,7 +1867,7 @@ def _new_ranker_dataset_parts(
     Keeping this shape in one place prevents the scan and cache-slice paths from
     drifting while leaving the serialized dataset contract unchanged.
     """
-    future_parts = (
+    future_parts: dict[str, dict[str, list[object]]] = (
         {
             split: {f"{int(h)}d": [] for h in _R1_FUTURE_RETURN_HORIZONS}
             for split in ("train", "val", "test")
@@ -1920,7 +1875,7 @@ def _new_ranker_dataset_parts(
         if include_future_horizon_keys
         else {split: {} for split in ("train", "val", "test")}
     )
-    drawdown_parts = (
+    drawdown_parts: dict[str, dict[str, list[object]]] = (
         {
             split: {f"{int(h)}d": [] for h in _R1_FUTURE_RETURN_HORIZONS}
             for split in ("train", "val", "test")

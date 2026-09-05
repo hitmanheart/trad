@@ -19,7 +19,6 @@ from zservices.preflight.distribution_risk_shared_loader import (
     list_cached_stock_daily_trade_days,
     normalize_iso_date,
     prune_history,
-    resolve_stock_daily_dir as resolve_shared_stock_daily_dir,
     safe_write_json,
     try_read_json,
     utc_now_iso,
@@ -220,10 +219,6 @@ def _build_trader_style_summary(
 def _resolve_costs() -> tuple[float, float]:
     bt = unified_config.get_backtest_config()
     return float(bt.commission), float(bt.slippage)
-
-
-def _resolve_stock_daily_dir(repo_root: Path) -> Path:
-    return resolve_shared_stock_daily_dir(repo_root)
 
 
 def _list_available_trade_days(repo_root: Path) -> list[str]:

@@ -93,11 +93,21 @@ def render_config_tab(page_instance: object) -> None:  # noqa: ARG001
     st.divider()
     st.subheader("📁 目录检查")
 
-    check_paths = [
-        ("/app/trad_data", Path("/app/trad_data")),
-        ("/app/data_cache", Path("/app/data_cache")),
-        ("/app/runtime_data", Path("/app/runtime_data")),
-    ]
+    try:
+        from config.path_manager import get_path_manager
+
+        path_manager = get_path_manager()
+        check_paths = [
+            ("trad_data", path_manager.get_trad_data_root()),
+            ("data_cache", path_manager.get_cache_dir("data")),
+            ("runtime_data", path_manager.get_runtime_dir()),
+        ]
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+        check_paths = [
+            ("trad_data", Path("trad_data")),
+            ("data_cache", Path("data_cache")),
+            ("runtime_data", Path("runtime_data")),
+        ]
     for label, p in check_paths:
         st.write(f"- {'✅' if p.exists() else '❌'} {label}")
 

@@ -219,6 +219,24 @@ def test_max_position_size_offline_compare_marks_null_metrics_invalid(
     assert summary.get("all_position_sizes_effective") is False
 
 
+def test_max_position_size_bayes_fails_closed_without_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from zservices.trading import max_position_size_offline_compare_service as svc
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(svc, "get_calendar_service", _calendar_service)
+    with pytest.raises(RuntimeError, match="calibration_not_ready"):
+        svc.generate_max_position_size_offline_compare_report(
+            window_end="2026-03-31",
+            position_sizes=[0.10],
+            position_sizing_mode_requested="bayes_kelly",
+            skip_plan_generation=True,
+            require_evidence=False,
+            print_json=False,
+        )
+
+
 def test_max_position_size_batch_summary_excludes_invalid_windows_from_rankings() -> None:
     from zservices.trading import max_position_size_offline_compare_service as svc
 

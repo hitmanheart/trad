@@ -128,18 +128,6 @@ def _read_coverage(csv_path: Path) -> CoverageSummary:
     )
 
 
-def _read_metadata(metadata_root: Path) -> dict[str, Any]:
-    path = metadata_root / f"{DataType.INDEX_MINUTE_30M.value}.meta.json"
-    if not path.exists():
-        return {}
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
-        return {}
-    symbol_index = payload.get("symbol_index")
-    return symbol_index if isinstance(symbol_index, dict) else {}
-
-
 def _estimated_rows(start: date, end: date, *, bars_per_trade_day: int) -> int:
     calendar_days = max((end - start).days + 1, 0)
     estimated_trade_days = int(calendar_days * TRADING_DAY_RATIO)
@@ -169,24 +157,6 @@ def build_backfill_segments(
         )
         cursor = seg_end + timedelta(days=1)
     return segments
-
-
-def _coverage_status(coverage: CoverageSummary, *, required_start: date, required_end: date) -> str:
-    if not coverage.file_exists:
-        return "missing"
-    if coverage.invalid_trade_time_rows > 0:
-        return "invalid_trade_time"
-    if coverage.duplicate_trade_time_rows > 0:
-        return "duplicate_trade_time"
-    if coverage.trade_time_min is None or coverage.trade_time_max is None:
-        return "empty"
-    min_dt = _parse_trade_time(coverage.trade_time_min)
-    max_dt = _parse_trade_time(coverage.trade_time_max)
-    if min_dt is None or max_dt is None:
-        return "invalid_trade_time"
-    if min_dt.date() <= required_start and max_dt.date() >= required_end:
-        return "ready"
-    return "partial"
 
 
 def build_backfill_plan(

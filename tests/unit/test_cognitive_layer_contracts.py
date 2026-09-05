@@ -18,7 +18,8 @@ def test_makefile_governance_entry_uses_weekly_governance_review() -> None:
     assert "tools/diagnostics/weekly_governance_review.py" in text
     assert "tools/architecture/governance_runner.py" not in text
     assert "docker compose exec -T app sh -lc" in text
-    assert "--skip-policy-tuning --walk-forward-max-files 20" in text
+    assert "governance-quick" not in text
+    assert "--skip-policy-tuning" not in text
 
 
 def test_readme_and_contracts_keep_cognitive_layer_contracts() -> None:

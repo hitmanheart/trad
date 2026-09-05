@@ -615,6 +615,14 @@ def get_runtime_trading_plan_generation_config(
         v = getattr(cfg, "position_sizing_apply_mode_requested_override", None)
         if v is not None and str(v).strip() != "":
             return str(v).strip()
+    if kp == "position_sizing.calibration_path":
+        v = getattr(cfg, "position_sizing_calibration_path_override", None)
+        if v is not None and str(v).strip() != "":
+            return str(v).strip()
+    if kp == "position_sizing.posterior_path":
+        v = getattr(cfg, "position_sizing_posterior_path_override", None)
+        if v is not None and str(v).strip() != "":
+            return str(v).strip()
     if kp == "rebalance_scheduler.mode_requested":
         v = getattr(cfg, "rebalance_scheduler_mode_requested_override", None)
         if v is not None and str(v).strip() != "":

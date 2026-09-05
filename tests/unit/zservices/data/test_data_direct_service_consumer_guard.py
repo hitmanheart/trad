@@ -35,6 +35,10 @@ def test_data_direct_service_consumers_stay_explicitly_allowlisted() -> None:
             "zservices.data.gap_analysis_service",
         ),
         (
+            "tools/run_ai_data_health_check.py",
+            "zservices.data.data_download_web_service",
+        ),
+        (
             "tools/replay_weekly_stock_selection_history.py",
             "zservices.data.unified_symbol_service",
         ),

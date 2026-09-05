@@ -1119,7 +1119,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - `runtime_data/tmp/rl_training_homogeneity_last.json`
       - `runtime_data/tmp/rl_learning_fields_shadow_report_last.json`
       - `runtime_data/tmp/style_fit_shadow_report_last.json`
-      - `runtime_data/score_return_calibration_last.json`
+      - 显式隔离研究根内的 score-return calibration 报告（旧全局 `runtime_data/score_return_calibration_last.json` 已退役）
     - `rl_training_homogeneity` 是训练解释资产，不是正式赚钱或晋级证据；其中 smoke 的共同 holdout/单轨迹重合只能标记 `insufficient_sample`，不得解释为模型塌缩、独立 alpha 或 seed1 启动条件。
     - `runtime_data/tmp/style_fit_shadow_report_last.json` 的最小追踪字段还必须包含：
       - `style_fit_source_mode=supervised`
@@ -2269,16 +2269,17 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
         - 人话：先把已有计划拿来算清楚，不要为了一个窗口反复重建几十上百份计划；这降低 I/O 成本，但不改变真钱仓位、订单或正式裁决。
       - compare 公平性契约（2026-05-11 起写死）：
         - `position_sizing_mode_offline_compare` 的 A/B 隔离计划必须共享同一批 Trader/RL 信号和同一批原始目标仓位；B 组不得重新选股或重新生成 Trader 动作，只允许在 A 组同源信号上重算 `position_sizing` 后写入 B 组 `signals.target_position` 与 `diagnostics.position_sizing`。
+        - PositionSizing/MaxPositionSize compare 的 calibration 与 posterior 必须由 request 显式绑定 run-scoped 隔离路径，并由 `zservices/trading/research_evidence_resolver.py` 按每个计划日和 `window_end` 校验证据日期。缺少路径、路径无效、误指旧全局 latest 或证据晚于窗口时必须 fail-closed；不得扫描或回读已退役全局 latest/history。路径与内容 hash 必须进入 fingerprint，`preflight.resolution` 与 `inputs.evidence_resolution` 还须留痕路径、证据日期和解析策略。
         - 若 A 组当天无信号，B 组也必须保留无信号结果，并在报告中留痕，不得伪造信号。
         - 人话：这个对照只回答"同一批股票用另一种仓位算法会不会更赚钱/更少回撤"，不能把"换了一批股票"冒充仓位算法改进。
       - compare 成本治理（2026-05-11 起写死）：
-        - `position_sizing_mode_offline_compare` 的 offline-eval 缓存允许按"单臂计划根 + 仓位模式 + apply_mode + horizon + max_trade_fraction_per_day"复用，不得按某一次 A/B 批次指纹绑定死。人话：三臂对比时，第一组已经算过的 `bayes_kelly` 可以被第二组复用，减少重复回测。
+        - `position_sizing_mode_offline_compare` 的 offline-eval 缓存允许按"单臂计划根 + 仓位模式 + apply_mode + horizon + max_trade_fraction_per_day + 证据路径/hash + bridge 版本"复用，不得按某一次 A/B 批次指纹绑定死。证据或桥接规则变化必须自然失效旧缓存。人话：三臂对比时，第一组已经算过的 `bayes_kelly` 可以被第二组复用，但不能复用不同证据口径的旧结果。
         - 若显式 `--overwrite-plans`，必须禁用该次 offline-eval 读缓存，避免覆盖计划后误读旧评估结果。
         - 提交入口和 scheduler 允许透传 `skip_plan_generation / max_plan_build_count / allow_long_plan_rebuild`，但这些开关只影响隔离计划成本，不得绕过正式根目录保护、同源信号公平性或 evidence fail-closed。
-        - 只在 offline compare 的公平重放分支中，允许把 `score_return_calibration.ready_for_paper_enforce` 显式桥接为 `offline_compare_paper_evidence_bridge` 后供 `bayes_kelly` 计算使用；桥接产物必须写入诊断，且不得写回 `score_return_calibration_last.json`，不得让正式交易计划、`auto` 模式或 `position_sizing_mode_policy` 误认成 `ready_for_governed_enforce`。人话：研发对照可以先试算法，真钱接管不能因此放行。
+        - 只在 offline compare 中，允许把 ready 的 paper calibration/posterior 在内存中桥接为消费者所需结构，并标记 `offline_compare_paper_evidence_bridge`。A/B 两臂必须按同一计划日解析同一证据身份；桥接产物不得写回全局或 governed latest/history，也不得让正式交易计划、`auto` 模式或 `position_sizing_mode_policy` 误认成 governed 证据。Bayes 相关模式缺少有效 governed 或 paper 证据时，无论兼容参数 `require_evidence` 为何值都必须 fail-closed，禁止生成降级后不可比的结果。人话：研发对照可以先试算法，但必须公平，且真钱接管不能因此放行。
         - 研究扩窗允许显式传入隔离 `account_snapshot_root`，只读研究沙盒下的 `account_snapshot_history`；默认正式 compare 仍读取 `runtime_data/accounting`。该能力只用于 research/offline compare，不得把隔离账本产物写回正式 `runtime_data/accounting/*`，也不得把研究 compare 冒充 governed-safe 晋级证据。
       - 仓位模式自动选择策略（Gate，门禁=最低合格线；facts-only）：`runtime_data/position_sizing_mode_policy_last.json`（+ history；默认目标：扣费后净收益最大化，且平均回撤不得更差）
-        - 周评审摘要：`results.position_sizing_mode_policy`
+        - 历史周评审摘要字段：`results.position_sizing_mode_policy` 仅保留永久 `skipped` 兼容事实；默认周评审不再读取 policy latest 或生成 policy。
         - 输入口径护栏：`position_sizing_mode_policy` 只能消费与自身 `mode_a/mode_b` 完全一致的 `position_sizing_mode_offline_compare_batch_last.json`；若 compare batch 的实际 A/B 模式不一致，必须输出 degraded/no_data 并 fail-closed 到 `mode_a`，不得把 overlay 或其他候选模式的对照结果冒充 `kelly_cap_only -> bayes_kelly` 结论。
         - 当前正式读法补充（2026-05-22）：若 `runtime_data/position_sizing_mode_policy_last.json` 处于 `degraded`，且原因是 `compare_batch_mode_mismatch`，该产物只能说明"本次自动模式证据无效"，不得被解释为"Bayes/Kelly 已可正式切回"或"正式默认应从 `market_regime_position_overlay_v1` 切回 `auto/bayes_kelly`"。在这种情况下，正式默认仍以 `config/config.json::trading_plan_generation.position_sizing.mode_requested=market_regime_position_overlay_v1` 为准，除非后续重新跑出模式一致、门槛达标的 compare 证据。
         - schema 摘要（v1；字段语义一旦发布不得改写；只允许新增字段）
@@ -2289,14 +2290,8 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
       - Bayes/Kelly 自动维护状态（历史研究契约）：
         - 全局 calibration/posterior/policy latest/history 与默认周评审、offline_eval 派生刷新均已退役。
         - 显式研究入口只允许在隔离根目录内生成 run-scoped 证据；不得刷新全局 latest/history。
-      - 周评审自动复评结果（facts-only，legacy/显式研究态）：
-        - `results.position_sizing_auto_review`
-        - 必含：`compare_refresh.*`、`policy.*`、`promotion.changed`、`promotion.from_mode`、`promotion.to_mode`
-        - 人话：若显式研究链路启用，它回答"有没有重跑 Bayes/Kelly 对照、有没有自动晋级、为什么没晋级"；默认正式周链不依赖它。
-      - UI 通知（facts-only）：
-        - 周评审完成后允许写统一告警事实到 `runtime_data/alerts/YYYY-MM-DD/*.json`
-        - source：`weekly_governance_review.position_sizing_auto_review`
-        - 用途：Alert Center / 交易计划页读板展示"本周自动复评结果"；不需要人工确认即可生效。
+      - 周评审仅保留 `results.position_sizing_auto_review.status=skipped` 的兼容事实，原因固定为 `bayes_kelly_default_maintenance_retired`；不得再刷新 compare、policy、promotion 或告警。
+      - 交易计划页不读取、展示该永久 skipped 字段；当天真实仓位解释只来自计划自身的 `diagnostics.position_sizing`、Bayes 门禁、市场四态和下游控仓事实，避免把退役研究链包装成当前业务能力。
       - Trader 风格快照（Phase 2 最小指标）：已退役为纯人类读板，不再由默认周治理自动生成；需要分析 trader 风格时通过 canonical resolver 获取身份明确的 fair25d，并与 promotion / profit diagnostics 对齐。
   - Score->Return 校准报告（历史研究契约）：旧全局
     `runtime_data/score_return_calibration_last.json`（+ history）已退役；以下 schema 仅用于读取历史证据或显式隔离 compare，不是当前正式 SSOT。

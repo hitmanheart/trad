@@ -15,7 +15,6 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
-CALIB_LAST = Path("runtime_data") / "score_return_calibration_last.json"
 _RECOVERABLE_ACK_EXCEPTIONS = (
     AttributeError,
     KeyError,
@@ -153,7 +152,7 @@ def apply_exit_policy_to_signals(
             "ack_item_id": str(ack_item_id or "").strip() or None,
             "as_of_date": str(as_of_date),
             "horizon_days": int(horizon_days),
-            "calibration_path": str(Path(str(calibration_path)) if calibration_path else CALIB_LAST).replace("\\", "/"),
+            "calibration_path": str(Path(str(calibration_path))).replace("\\", "/") if calibration_path else None,
             "calibration_status": "skipped",
             "calibration_reason": "disabled",
             "calibration_window_end": None,
@@ -168,8 +167,8 @@ def apply_exit_policy_to_signals(
         }
         return _copy_signal_map(signals), diag
 
-    cal_path = Path(str(calibration_path)) if calibration_path else CALIB_LAST
-    cal = _load_json_dict(cal_path)
+    cal_path = Path(str(calibration_path)) if calibration_path else None
+    cal = _load_json_dict(cal_path) if cal_path is not None else None
     if not isinstance(cal, Mapping):
         diag = {
             "facts_only": True,
@@ -182,7 +181,7 @@ def apply_exit_policy_to_signals(
             "ack_item_id": str(ack_item_id or "").strip() or None,
             "as_of_date": str(as_of_date),
             "horizon_days": int(horizon_days),
-            "calibration_path": str(cal_path).replace("\\", "/"),
+            "calibration_path": str(cal_path).replace("\\", "/") if cal_path is not None else None,
             "per_symbol": {},
             "effects": {"changed_symbols": [], "changed_symbols_count": 0},
         }
@@ -496,7 +495,6 @@ def generate_exit_policy_diagnostics(
 
 
 __all__ = [
-    "CALIB_LAST",
     "apply_exit_policy_to_signals",
     "generate_exit_policy_diagnostics",
 ]

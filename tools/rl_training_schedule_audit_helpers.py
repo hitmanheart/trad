@@ -186,24 +186,12 @@ def _coerce_main_module_bindings() -> None:
     )
 
 
-def _safe_len(value: object) -> int:
-    if isinstance(value, list | tuple | set | dict):
-        return len(value)
-    return 0
-
-
 def _safe_float_list(values: list[object]) -> list[float]:
     out: list[float] = []
     for value in values:
         numeric = _safe_float(value)
         out.append(float(numeric or 0.0))
     return out
-
-
-def _safe_dict_float(value: object, key: str) -> float:
-    node = _as_dict(value)
-    numeric = _safe_float(node.get(key))
-    return float(numeric or 0.0)
 
 
 def _summary_block_value(summary: dict[str, Any], key: str, metric: str) -> object:

@@ -62,6 +62,8 @@ def _execute_max_position_size_offline_compare(
             window_ends_file=str(task.metadata.get("window_ends_file") or "").strip() or None,
             eval_horizon_trading_days=_metadata_int(task.metadata.get("eval_horizon_trading_days"), 60),
             snapshot_root=str(task.metadata.get("snapshot_root") or "runtime_data/stock_selection_history"),
+            calibration_path=str(task.metadata.get("calibration_path") or "").strip() or None,
+            posterior_path=str(task.metadata.get("posterior_path") or "").strip() or None,
             account_snapshot_root=(
                 str(task.metadata.get("account_snapshot_root") or "").strip()
                 or None

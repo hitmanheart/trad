@@ -19,14 +19,6 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
     monkeypatch.setattr(svc, "RUNTIME_DIR", tmp_path)
     monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "weekly_governance_review_last.json")
     monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "weekly_governance_review_history")
-    written_alerts: list[dict] = []
-
-    def _fake_write_alert_fact(**kwargs):
-        written_alerts.append(dict(kwargs))
-        out = tmp_path / "alerts" / "2026-02-06" / "alert.json"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text("{}", encoding="utf-8")
-        return out
 
     # Provide offline_eval_last snapshot input (A4 compare segment).
     (tmp_path / "trading_plan_offline_eval_last.json").write_text(
@@ -53,86 +45,6 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
         + "\n",
         encoding="utf-8",
     )
-
-    # Provide PositionSizing compare batch snapshot (fix-RL-1 Phase 1.5/2 evidence).
-    (tmp_path / "position_sizing_mode_offline_compare_batch_last.json").write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "batch_id": "test_batch",
-                "generated_at": "2026-02-06T00:00:00Z",
-                "status": "ok",
-                "inputs_fingerprint": {
-                    "sha1_12": "deadbeefcafe",
-                    "inputs": {
-                        "eval_horizon_trading_days": 60,
-                        "mode_a": "kelly_cap_only",
-                        "mode_b": "bayes_kelly",
-                        "apply_mode": "enforce",
-                        "snapshot_root": "runtime_data/stock_selection_history",
-                        "plan_root_a": "reports/a",
-                        "plan_root_b": "reports/b",
-                        "max_trade_fraction_per_day": 0.5,
-                        "require_evidence": True,
-                    },
-                },
-                "inputs": {"window_ends": ["2026-02-06", "2026-01-30"], "resume": True, "continue_on_error": False},
-                "usage_contract": {
-                    "result_usage_scope": "historical_attribution_only",
-                    "current_promote_guidance": "not_valid_for_current_promote_without_formal_current_pair",
-                    "facts_only": True,
-                },
-                "items": [
-                    {
-                        "window_end": "2026-02-06",
-                        "status": "ok",
-                        "delta_total_return": -0.01,
-                        "delta_max_drawdown": 0.005,
-                        "delta_trade_count": -3,
-                        "duration_sec": 1.0,
-                    },
-                    {
-                        "window_end": "2026-01-30",
-                        "status": "skipped",
-                        "reason": "resume_skip_existing_ok",
-                        "delta_total_return": -0.02,
-                        "delta_max_drawdown": 0.006,
-                        "delta_trade_count": -4,
-                        "duration_sec": 0.0,
-                    },
-                ],
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-
-    # Patch PositionSizing mode policy outputs to tmp.
-    import zservices.trading.position_sizing_mode_policy_service as ps
-
-    monkeypatch.setattr(ps, "RUNTIME_DIR", tmp_path)
-    monkeypatch.setattr(ps, "OUT_LAST", tmp_path / "position_sizing_mode_policy_last.json")
-    monkeypatch.setattr(ps, "OUT_HIST_DIR", tmp_path / "position_sizing_mode_policy_history")
-    monkeypatch.setattr(svc, "write_alert_fact", _fake_write_alert_fact)
-
-    import zservices.trading.position_sizing_mode_offline_compare_service as psc
-
-    monkeypatch.setattr(psc, "OUT_BATCH_LAST", tmp_path / "position_sizing_mode_offline_compare_batch_last.json")
-
-    def _fake_compare_report(**kwargs):
-        assert kwargs["window_ends_file"].endswith("runtime_data/window_ends_position_sizing_52.txt")
-        assert kwargs["resume"] is True
-        assert kwargs["continue_on_error"] is True
-        return {
-            "status": "ok",
-            "batch_id": "weekly_compare_batch",
-            "generated_at": "2026-02-06T01:00:00Z",
-            "window_end": "2026-02-06",
-        }
-
-    monkeypatch.setattr(psc, "generate_position_sizing_mode_offline_compare_report", _fake_compare_report)
 
     import zservices.market_env.validation_report_service as mev
 
@@ -329,9 +241,6 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
     assert ps_result.get("status") == "skipped"
     assert ps_result.get("reason") == "bayes_kelly_default_maintenance_retired"
     assert (ps_result.get("usage_contract") or {}).get("result_usage_scope") == "explicit_research_only"
-    rm_obj = ps_result.get("reason_metrics")
-    rm = rm_obj if isinstance(rm_obj, dict) else {}
-    assert int(rm.get("n_total") or 0) >= 0
 
     pol = res.get("position_sizing_mode_policy") if isinstance(res, dict) else None
     assert isinstance(pol, dict)
@@ -351,7 +260,6 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
     assert isinstance(compare_refresh, dict)
     assert compare_refresh.get("status") == "skipped"
     assert compare_refresh.get("reason") == "bayes_kelly_default_maintenance_retired"
-    assert not written_alerts
 
     hist_dir = tmp_path / "weekly_governance_review_history"
     assert hist_dir.exists()

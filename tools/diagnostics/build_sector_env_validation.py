@@ -12,24 +12,38 @@ from __future__ import annotations
 
 import argparse
 import json
-from typing import Any
 
 from zservices.sector.sector_validation_service import (
     SectorValidationConfig,
     generate_sector_env_validation_report,
 )
 
+JsonDict = dict[str, object]
 
-def _as_dict(value: Any) -> dict[str, Any]:
+
+def _as_dict(value: object) -> JsonDict:
     return value if isinstance(value, dict) else {}
 
 
-def _short(payload: dict[str, Any]) -> dict[str, Any]:
+def _safe_float(value: object, default: float = 0.0) -> float:
+    if isinstance(value, bool):
+        return float(value)
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return default
+    return default
+
+
+def _short(payload: JsonDict) -> JsonDict:
     summary = _as_dict(payload.get("summary"))
     feature_checks = _as_dict(payload.get("feature_checks"))
     resonance_shadow_summary = _as_dict(payload.get("resonance_shadow_summary"))
     member_history_audit = _as_dict(summary.get("member_history_audit"))
-    top_features: list[dict[str, Any]] = []
+    top_features: list[JsonDict] = []
     for name, item in feature_checks.items():
         if not isinstance(item, dict):
             continue
@@ -44,7 +58,7 @@ def _short(payload: dict[str, Any]) -> dict[str, Any]:
                 "future_sector_breadth_ratio_spread": item.get("future_sector_breadth_ratio_spread"),
             }
         )
-    top_features.sort(key=lambda item: abs(float(item.get("signal_strength") or 0.0)), reverse=True)
+    top_features.sort(key=lambda item: abs(_safe_float(item.get("signal_strength"))), reverse=True)
     return {
         "status": payload.get("status"),
         "run_id": payload.get("run_id"),

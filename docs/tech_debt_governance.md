@@ -33,6 +33,7 @@
 - 只读治理不得改 schema、正式调度入口、模型产物、latest/history/manifest、资金、订单、仓位、risk_hard_limits。
 - 技术债文档只记录当前有效结论和索引；历史过程、批次验证和长命令进入归档。
 - DI 字符串 key 允许作为历史兼容和跨层组合根别名存在，但不得继续无登记扩散；新增生产字符串 DI key 必须先说明消费者、替代类型 key、保留原因和迁移/删除条件，并同步测试 allowlist。
+- 核心类型权威检查使用 `tools/checks/check_type_authority.py`；正式 `ValidationResult` 与 `DataContract` 分别以 `share/types/validation_types.py`、`zcore/kernel/contracts.py` 为唯一推荐实现。`config/news/entity_relation_validator.py` 与 `share/types/contracts/data_contracts.py` 的同名定义仅因语义不同和历史导出而登记为兼容定义，不得新增消费者或继续扩展。
 
 ## 当前状态摘要
 
@@ -40,8 +41,15 @@
 
 - `stock_selection_lgbm_ranker_ssot_dataset_service.py` 保持三条既有数据入口和 v3–v11.1 特征/标签语义不变；共享扫描与迭代器复用滚动状态及 dataset parts 初始化 helper，减少重复初始化和状态更新代码。
 - `lgbm_training_runtime.py` 保持正式训练入口、数据集请求、模型产物及 manifest/history/latest 语义不变；软丢弃特征告警改由内部只读 helper 汇总。
+- 2026-09-05 退役 `tools/diagnostics/metadata_and_storage_check.py` 及其专属 mypy 白名单；全仓无消费者，统一元数据一致性检查和缺口诊断已覆盖其职责。未改变元数据生产、下载、训练、交易或调度语义。
+- 2026-09-05 清理了该 runtime 中未消费的 `_normalise_ohlcv_df`；当前 style-fit 与正式数据处理继续使用共享层 canonical 实现。文件中旧的 supervised/LGBM 私有训练函数仍未发现仓内消费者，但因可能存在仓外人工调用暂保留，禁止直接恢复为正式入口。
+- 2026-09-05 清理了 ranker dataset service 中未消费的本地 stock_basic loader；两处生产调用继续使用 `share.utils.stock_basic_snapshot.load_latest_stock_basic_snapshot`，数据读取和 PIT 语义不变。
 - `rl_training_runtime.py` 保持训练环境、reward/action/observation、registry 和产物顺序不变；种子契约与 selection artifact 构造改由内部 helper 负责，公共入口和测试兼容导入面保留。
 - 本批仅为同文件内部重构；Docker/app 定向 ruff 与 selector、LGBM、RL 训练测试通过。后续若要合并 feature dispatch，必须先补 shared/iterator 行为等价测试。
+- 2026-09-05 清理了 production-aligned replay 中未消费的 `_resolve_accounting_dir`，以及 selector repair helper 中未消费的 `_resolve_manifest_quality_evidence_paths`；均未导出、无仓内消费者，canonical 回放/报告路径保持不变。
+- 2026-09-05 清理了 `stock_selector_quality_repair_presets.py` 中未消费的单目标 `_paired_control_target_trader_for_role`；当前流程统一使用支持多目标的 `_paired_control_target_traders_for_role`，配对训练角色语义不变。
+- 2026-09-05 清理了 `trading_plan_briefing_helpers.py` 中未消费的 `_string_items`；简报的只读摘要、市场状态和风险字段组装路径不变。
+- 2026-09-05 清理了 `unified_data_download_job.py` 中未消费且仅原样返回输入的 `_normalize_metadata_type`；下载任务的元数据、缺口分析和数据写入路径不变。
 
 ### MarketEnv 报告 helper 收口（2026-09-05）
 
@@ -64,6 +72,22 @@
 - `tools/show_rl_training_batch_summary.py::_load_optional_json` 已复用同文件的 `_resolve_existing_path`，移除重复的容器路径回退逻辑；仅影响只读报告壳，输入、输出和正式批次产物不变。新增有效 JSON 与无效 JSON 回归测试。
 - `tools/write_rl_training_handoff.py` 的 manifest、同质化和可选报告读取器也统一复用本文件的 `_resolve_existing_path`；仅收口重复路径分支，保持 handoff 输出和报告路径语义不变。
 - `tools/show_stock_selection_quality_summary.py` 的只读摘要边界已复用现有 `JsonDict`，移除无必要的 `Any` 泛型逃逸；输出内容和选股质量口径不变。
+- `tools/build_sector_moneyflow_feature_research.py` 的 CLI 汇总边界已复用本地 `JsonDict`，并用最小 `_as_int` 收窄动态计数值，补充状态计数回归；不改变板块资金流研究指标、筛选阈值或 research-only 写盘边界。
+- `tools/diagnostics/build_sector_env_validation.py` 的 facts-only 摘要边界已移除不必要的 `Any`，对动态信号值做显式数值收窄并补充排序/异常值回归；不改变 SectorEnv 验证报告或正式消费者。
+- `tools/diagnostics/show_pandera_alert_summary.py` 的只读告警汇总已改用 `JsonDict`/显式整数收窄，补足动态 JSON 异常值的安全默认；不改变告警文件、统计字段或任何正式数据消费者。
+- `tools/show_score_return_calibration.py` 改为必须显式传入隔离报告路径，避免默认读取已退役全局 latest；同时增加缺失、非法 JSON、正常 horizon/bucket 摘要的最小 CLI 回归测试。仅收紧读板入口，不改变校准产物或正式消费者。
+- `tools/diagnostics/check_financial_snapshot_freshness.py` 的只读财务快照诊断已将动态季度行和报告 payload 收敛为 `JsonDict`，并显式处理可变列表，保持 PIT 按 as-of 内存重建、新鲜度判断和输出字段不变。
+- `PROJECT_CONTRACTS.md` 的训练解释资产示例已改为“显式隔离研究根内的 score-return 报告”，并明确旧全局 latest 退役，消除契约正文与校准治理口径冲突。
+- `tools/diagnostics/show_capability_status.py` 的可插拔能力状态读板已将动态 JSON 边界收敛为 `JsonDict`/对象列表；只读状态、旧 HPO 审计、写入临时概览和 view_commands 均保持不变。
+- `tools/calibrate_score_return_once.py` 默认改为只读，只有显式 `--write-legacy-global` 才允许写入已退役的全局 calibration latest/history；新增 CLI 回归测试，避免误运行重新制造脑裂产物。该兼容写入开关不接入正式调度或正式 SSOT。
+- `tools/update_position_sizing_posterior_once.py` 与两个底层生成服务也已收敛为默认只读；posterior 只有显式 `--write-legacy-global` 才写旧全局 latest/history，避免研究调用遗漏 `write=False` 时重新制造脑裂产物。
+- 交易计划页已停止读取和展示永久退役的 `weekly_governance_review.position_sizing_auto_review`；保留当天计划自身的仓位模式、Bayes 门禁、市场四态和下游控仓解释，减少一次无价值 runtime I/O 与“已跳过也像在运行”的误导。
+- `zservices/trading/score_return_calibration_service.py` 的生成函数 docstring 已明确全局 latest/history 只是 legacy compatibility output，避免代码注释把已退役产物写成当前 SSOT；运行逻辑不变。
+- `zservices/preflight/weekly_governance_review_service.py` 已删除不可达的 Bayes/Kelly 周度自动刷新、policy 生成、promotion 告警及旧 trader style 汇总私有链；周评审只保留既有 `skipped` 兼容字段，显式研究 compare 入口与正式交易语义均不变。对应测试已移除对退役实现的文件、路径和 monkeypatch 依赖，改为只验证兼容 schema。
+- `weekly_governance_review_service.py` 同时删除旧摘要链遗留的零调用 `_safe_float`；测试移除恒真的 `n_total >= 0` 断言。`task_request_inbox.py` 因显式传递隔离 calibration/posterior 路径增加 4 行，large-file 已审核基线同步为 1595；这是研究证据防串窗所需字段，不改变 request 类型、调度入口或正式交易语义。
+- 研究证据防未来泄漏接线使两个 offline compare、计划生成编排和 shared config resolver 的行数超过旧 large-file 基线；复核确认它们都复用 `research_evidence_resolver.py`，增长分别承担逐窗口解析、证据身份留痕和默认关闭的显式路径覆盖。已按实际行数更新四个审核基线并记录原因；没有提高 1500 行纳管门槛，也没有以删正确性逻辑换取降行数。
+- `research_evidence_resolver.py` 进一步修复了 paper-only posterior 的窗口日期解析与 preflight 读板：governed 证据可用时优先使用 governed，只有 governed 不可用且 paper 已 ready 时才读取 paper；两种 compare 证据均保持内存桥接、按窗口解析和 fail-closed。新增回归覆盖 paper-only 与 governed/paper 同时存在的场景，未改变正式计划、账户、订单或训练语义。
+- `make governance-quick` 已确认会进入不写 weekly SSOT 的 legacy 分支，并因缺少 `--offline-eval-history-dir` 必然失败。现已删除该坏目标及 CLI 的三个 `--skip-*` legacy 参数/分支，只保留 `make governance` 对应的唯一 weekly governance SSOT 入口；不改变 scheduler request、周评审 service、正式交易或历史产物。
 
 ### shim / legacy 入口
 
@@ -2758,7 +2782,7 @@
   - `offline_eval_history_source_policy.py` 显式 `dict[str, Any]` / `Any` 粗略计数：6 -> 0。
   - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3372 -> 3366。
 - 未治理项及原因
-  - `promotion_evidence_service.py`、`position_sizing_posterior_service.py` 自身仍是高频热点，但它们包含正式晋级证据、posterior SSOT、历史选择和产物写入契约，后续要按文件内职责拆分专项，不能在来源策略 helper 批次中顺手清理。
+  - `promotion_evidence_service.py` 仍包含正式晋级证据；`position_sizing_posterior_service.py` 现仅保留显式研究计算和 legacy writer。两者均涉及历史选择与产物契约，后续只能按各自职责专项治理，不能在来源策略 helper 批次中顺手清理。
 
 ### `candidate_generation_governance_service.py` 候选生成治理决策 payload 类型边界专项（2026-07-07，北京时间）
 
@@ -5314,7 +5338,7 @@
   - Docker/app：ExitPolicy diagnostics/enforce targeted `pytest --no-cov` 通过，5 passed。
   - Docker/app：plan generation helper surface + downstream module inventory guard targeted `pytest --no-cov` 通过，26 passed。
 - 影响面确认
-  - 数据源：`runtime_data/score_return_calibration_last.json` 或显式 calibration path、signals map、manual review ack。
+  - 数据源（当时记录）：`runtime_data/score_return_calibration_last.json` 或显式 calibration path、signals map、manual review ack；当前全局 calibration latest 已退役，仅显式隔离路径可作为研究读板输入。
   - 生产者：ExitPolicy cap-down helper。
   - 消费者：`trading_plan_generation_service_generate.py::_apply_position_sizing_and_exit_policy_to_canonical_default_team_signals`、ExitPolicy diagnostics、offline compare 与相关 tests。
   - 不改变正式订单、资金、scheduler 消费、模型产物、latest/history/manifest；本批只收窄读取/输出 payload 类型。
@@ -14415,6 +14439,12 @@
 
 - `zcore/interfaces/i_data_download_service.py` 与 `i_data_integrity_service.py` 同 zinfra 接口重名，但无生产消费者；zcore 正式接口层只保留策略接口。
 - 两个文件及其仅验证重复表面的测试已删除；下载与完整性基础设施接口继续以 `zinfra/interfaces/` 为唯一入口，不改下载、完整性检查、数据源或调度行为。
+
+### T 轨长窗评估零调用封装清理（2026-09-05，北京时间）
+
+- `zservices/preflight/distribution_t_track_long_window_eval_service.py::_resolve_stock_daily_dir` 仅转发到共享层 `distribution_risk_shared_loader.resolve_stock_daily_dir`，仓内没有调用、导出或测试引用；已删除该 wrapper 及专属导入。
+- 长窗评估继续直接使用共享层的交易日列表与缓存未来收益计算；不改变研究-only 产物、输入输出、评估口径、正式消费者、模型、账户或调度语义。
+- Docker/app：服务定向 pytest 4 passed，ruff、mypy、compileall、`check_repo_governance.py` 和 `git diff --check` 通过；静态扫描无残留 wrapper 引用。
 
 ## 历史归档索引
 

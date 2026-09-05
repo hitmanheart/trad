@@ -6,16 +6,19 @@
 - Bayes/Kelly 不替代上游选股，不替代 RL 在 trader 内的局部动作决策，也不是第二套 trader 主脑。
 - 当前默认状态：Bayes/Kelly 自动维护已退役。其历史生产计划 offline-eval 输入与 `refresh_bayes_evidence_closure.py` 已同步退役，不能再被重建为仓位证据。
 - 当前可保留的显式研究入口仅限有独立、可审计输入的仓位模式 compare；`update_position_sizing_posterior_once.py` 不得以已退役历史目录作为默认输入。
+- `tools/calibrate_score_return_once.py` 默认只读；若要兼容写入旧全局 calibration latest/history，必须显式传 `--write-legacy-global`，且该产物仍不是当前正式 SSOT。
+- `tools/update_position_sizing_posterior_once.py` 同样默认只读打印；只有显式 `--write-legacy-global` 才写入已退役 posterior latest/history。两个底层生成服务的 `write` 默认值均为 `False`，防止调用方遗漏参数时重建脑裂产物。
+- 研究 compare 的证据绑定由 `zservices/trading/research_evidence_resolver.py` 统一校验：调用方必须显式指定 run-scoped 路径；报告声明日期晚于当前 `window_end`、路径无效或误指旧全局 latest 时均 fail-closed。该解析只读，不扫描或恢复退役的全局 latest/history。
 - 默认研究窗口跟随当前公平对比口径：25 个交易日；如需 5/20/60 等旧诊断窗口，必须在显式研究命令中手动传参。
 - 历史/隔离研究产物（不是当前正式 SSOT）：
-  - `runtime_data/score_return_calibration_last.json`
+  - 由显式研究命令指定的隔离 score-return 校准报告（不得默认读取全局 latest）
   - `runtime_data/position_sizing_mode_policy_last.json`
 - 当前正式默认边界：
   - 当前正式默认 `PositionSizing` 仍以 `config/config.json::trading_plan_generation.position_sizing.mode_requested=market_regime_position_overlay_v1` 为准；
-  - `position_sizing_mode_policy_last.json` 主要服务治理读板、周评审与显式 `mode_requested=auto` 请求，不应误读成"今天正式默认已经切到 auto/Bayes"。
+  - `position_sizing_mode_policy_last.json` 只服务显式研究读板与显式 `mode_requested=auto` 请求；默认周评审不再读取或刷新它，不应误读成"今天正式默认已经切到 auto/Bayes"。
 - 业务收益：保留 `auto/Bayes` 的可审计研究证据，同时避免默认周链继续维护一条当前正式默认不用的仓位缩放证据链，减少噪声和误读。
 ## 2. 固定验收口径
-- 看 `runtime_data/score_return_calibration_last.json`
+- 看显式研究命令传入的隔离 score-return 校准报告（不得使用已退役全局 latest）
   - `diagnostics.ready_for_governed_enforce == true`
   - `diagnostics.samples_by_horizon.25 > 0`（或至少不再长期为 0）
 - 看 `runtime_data/position_sizing_mode_policy_last.json`
@@ -28,7 +31,7 @@
 ## 3. 只读历史背景
 - RL 职责迁移阶段曾重点澄清 Bayes/Kelly 的边界：它只解释"该不该信、该不该放大、为什么保守"。
 - 判断赚钱链条时，仍按 `stock_selection_quality`、显式隔离仓位 compare、`profit_path_diagnostics` 三层串起来看：先区分是票选错、仓位放错，还是团队调权把利润吃掉。
-- Bayes/Kelly 的治理输出优先给项目读板、周评审和显式 `auto` 请求使用；如需给 RL 做只读参考，必须遵守 `docs/architecture/PROJECT_CONTRACTS.md` 的字段边界。
+- Bayes/Kelly 的治理输出只供显式研究读板和显式 `auto` 请求使用；默认周评审已退出该证据链。如需给 RL 做只读参考，必须遵守 `docs/architecture/PROJECT_CONTRACTS.md` 的字段边界。
 ## 4. 当前 Bayes 常见降级原因
 - **原因 1：样本被污染**
   - 历史 `default` 计划里会混入 `policy_hold_carry_forward` 这类"政策续持、但没有 score"的记录；当前 canonical 新计划已不再继续生产这类行。
@@ -52,6 +55,10 @@
   - 不能直接拿来声称"生产证据已成熟"。
 - **人话结论**
   - 以后想补正式 Bayes 证据，优先用 `replay_weekly`，不要拿 `backfill` 冒充正式成熟度。
+- **按窗口绑定证据**
+  - 批量 compare 的每个 `window_end` 独立校验 calibration/posterior；同一批次不能把最新窗口报告套到更早窗口。需要逐窗不同证据时，应按窗口分别提交显式研究任务，不引入自动目录扫描或第二套 manifest。
+  - 报告 `inputs.evidence_resolution` 和 `preflight.resolution` 必须留存所选路径、证据日期和解析策略，便于审计未来数据泄漏。
+  - 历史反事实 compare 可使用已满足 paper readiness 的 calibration/posterior；服务只在内存中将 paper 分支映射到消费者所需结构，并标记 `offline_compare_only_not_governed_enforce`。A/B 两臂必须按同一交易日解析同一证据身份；桥接结果不得写回 governed latest/history，也不得进入正式计划。Bayes 相关模式缺少有效 governed 或 paper 证据时，无论 `require_evidence` 参数为何值都必须拒绝运行，不能静默降级后继续比较。
 ## 6. 显式研究边界
 - 旧 `refresh_bayes_evidence_closure.py` 已物理退役，不存在可恢复的一键闭环命令。
 - 若重新评估 Bayes，只能从有独立、可审计输入的 position sizing mode compare 开始；结果保持 research-only，不自动刷新整套 Bayes latest/history，也不改变正式仓位模式。
@@ -68,7 +75,7 @@
   - 只有当 Bayes 相比 `kelly_cap_only` 在统一窗口里平均多赚至少 `0.1%`，并且平均回撤没有更差，才允许自动晋级。
   - 该门槛用于避免"收益只多一点点，但回撤先变差"的假晋级，减少真钱仓位被噪声放大的风险。
 - **固定一致性检查**
-  - 任一显式研究入口与 `weekly_governance_review` 若读取同一份 compare 证据，必须调用同一 governance contract 并给出同一结论；不得重建第二套 Bayes policy 算法。
+  - 显式研究入口与 policy service 若读取同一份 compare 证据，必须调用同一 governance contract 并给出同一结论；默认 `weekly_governance_review` 不再读取 compare 或生成 policy，不得借周评审重建第二套 Bayes policy 算法。
 ## 6.2 当前自动复评状态
 - **频率**
   - 默认自动复评已退役；周治理不再把 Bayes/Kelly 证据维护当成默认必跑链路。
@@ -100,7 +107,7 @@
   - 人话：Bayes 证据成熟，不等于自动模式选择证据也一定成熟；两条证据要分别看。
 ## 9. 闭环后的验收顺序（推荐）
 - **第 1 看**
-  - `runtime_data/score_return_calibration_last.json`
+  - 显式隔离的 score-return 校准报告路径
   - 重点看：
     - `diagnostics.status`
     - `diagnostics.reason`

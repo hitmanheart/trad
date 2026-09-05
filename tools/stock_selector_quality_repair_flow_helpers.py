@@ -129,7 +129,6 @@ __all__ = [
     '_append_selector_intervention_next_actions',
     '_build_intervention_summary',
     '_resolve_report_quality_evidence_paths',
-    '_resolve_manifest_quality_evidence_paths',
     '_refresh_training_manifest_snapshot',
     '_reuse_existing_training_snapshot_only',
     '_run_lgbm_retrain',
@@ -3203,29 +3202,6 @@ def _resolve_report_quality_evidence_paths(
         or refresh_node.get("stock_selection_quality_snapshot_path")
         or ""
     ).strip()
-    return {
-        "stock_selection_quality_snapshot_path": snapshot_path,
-        "stock_selection_quality_frozen_snapshot_path": frozen_path,
-        "stock_selection_quality_history_path": history_path,
-    }
-
-
-def _resolve_manifest_quality_evidence_paths(manifest_path: Path | None) -> dict[str, str]:
-    if not isinstance(manifest_path, Path) or not str(manifest_path).strip():
-        return {
-            "stock_selection_quality_snapshot_path": "",
-            "stock_selection_quality_frozen_snapshot_path": "",
-            "stock_selection_quality_history_path": "",
-        }
-    manifest = _safe_read_json(manifest_path)
-    payload = manifest if isinstance(manifest, dict) else {}
-    history_path = str(payload.get("stock_selection_quality_history_path") or "").strip()
-    frozen_path = str(
-        payload.get("stock_selection_quality_frozen_snapshot_path")
-        or payload.get("stock_selection_quality_history_path")
-        or ""
-    ).strip()
-    snapshot_path = str(payload.get("stock_selection_quality_snapshot_path") or "").strip()
     return {
         "stock_selection_quality_snapshot_path": snapshot_path,
         "stock_selection_quality_frozen_snapshot_path": frozen_path,

@@ -54,6 +54,8 @@ def _execute_position_sizing_mode_offline_compare(
             window_ends_file=str(task.metadata.get("window_ends_file") or "").strip() or None,
             eval_horizon_trading_days=_metadata_int(task.metadata.get("eval_horizon_trading_days"), 60),
             snapshot_root=str(task.metadata.get("snapshot_root") or "runtime_data/stock_selection_history"),
+            calibration_path=str(task.metadata.get("calibration_path") or "").strip() or None,
+            posterior_path=str(task.metadata.get("posterior_path") or "").strip() or None,
             account_snapshot_root=str(task.metadata.get("account_snapshot_root") or "").strip() or None,
             plan_root_a=str(task.metadata.get("plan_root_a") or "reports/position_sizing_mode_compare/plans_a"),
             plan_root_b=str(task.metadata.get("plan_root_b") or "reports/position_sizing_mode_compare/plans_b"),

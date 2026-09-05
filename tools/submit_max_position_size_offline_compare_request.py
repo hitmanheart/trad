@@ -30,6 +30,8 @@ def submit_max_position_size_offline_compare_request(
     window_ends_file: str | None = None,
     eval_horizon_trading_days: int = 60,
     snapshot_root: str = "runtime_data/stock_selection_history",
+    calibration_path: str | None = None,
+    posterior_path: str | None = None,
     account_snapshot_root: str | None = None,
     research_initial_cash: float | None = None,
     plan_root_prefix: str = "reports/max_position_size_compare",
@@ -63,6 +65,10 @@ def submit_max_position_size_offline_compare_request(
     }
     if account_snapshot_root is not None and str(account_snapshot_root).strip():
         payload["account_snapshot_root"] = str(account_snapshot_root).strip()
+    if calibration_path is not None and str(calibration_path).strip():
+        payload["calibration_path"] = str(calibration_path).strip()
+    if posterior_path is not None and str(posterior_path).strip():
+        payload["posterior_path"] = str(posterior_path).strip()
     if research_initial_cash is not None:
         payload["research_initial_cash"] = float(research_initial_cash)
     if window_end is not None and str(window_end).strip():
@@ -90,6 +96,8 @@ def main() -> int:
     group.add_argument("--window-ends-file", default=None, help="每行一个 YYYY-MM-DD（支持 # 注释）")
     parser.add_argument("--eval-horizon-trading-days", type=int, default=60)
     parser.add_argument("--snapshot-root", default="runtime_data/stock_selection_history")
+    parser.add_argument("--calibration-path", default=None)
+    parser.add_argument("--posterior-path", default=None)
     parser.add_argument("--account-snapshot-root", default=None)
     parser.add_argument("--research-initial-cash", type=float, default=None)
     parser.add_argument("--plan-root-prefix", default="reports/max_position_size_compare")
@@ -113,6 +121,8 @@ def main() -> int:
         window_ends_file=str(args.window_ends_file) if args.window_ends_file else None,
         eval_horizon_trading_days=int(args.eval_horizon_trading_days),
         snapshot_root=str(args.snapshot_root),
+        calibration_path=args.calibration_path,
+        posterior_path=args.posterior_path,
         account_snapshot_root=(str(args.account_snapshot_root) if args.account_snapshot_root else None),
         research_initial_cash=(float(args.research_initial_cash) if args.research_initial_cash is not None else None),
         plan_root_prefix=str(args.plan_root_prefix),

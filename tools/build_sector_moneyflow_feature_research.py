@@ -12,9 +12,10 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-from typing import Any
 
 import config.path_manager as _path_manager
+
+JsonDict = dict[str, object]
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -38,11 +39,26 @@ def _split_csv(text: str) -> tuple[str, ...]:
     return tuple(item.strip().lower() for item in str(text or "").split(",") if item.strip())
 
 
-def _as_dict(value: Any) -> dict[str, Any]:
+def _as_dict(value: object) -> JsonDict:
     return value if isinstance(value, dict) else {}
 
 
-def _build_status_counts(snapshot: dict[str, Any]) -> dict[str, int]:
+def _as_int(value: object, default: int = 0) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return default
+    return default
+
+
+def _build_status_counts(snapshot: JsonDict) -> dict[str, int]:
     counts: dict[str, int] = {}
     features = _as_dict(snapshot.get("features"))
     for payload in features.values():
@@ -81,7 +97,7 @@ def main() -> int:
         "research_run_id": str(snapshot.get("research_run_id") or ""),
         "last_path": str(paths.get("last_path") or ""),
         "history_path": str(paths.get("history_path") or ""),
-        "group_days_total": int(_as_dict(snapshot.get("window_summary")).get("group_days_total") or 0),
+        "group_days_total": _as_int(_as_dict(snapshot.get("window_summary")).get("group_days_total")),
         "screening_status_counts": _build_status_counts(snapshot),
     }
     print(json.dumps(out, ensure_ascii=False, indent=2))

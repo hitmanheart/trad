@@ -21,7 +21,6 @@ import sys
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 
@@ -30,6 +29,8 @@ RUNTIME_DIR = REPO_ROOT / "runtime_data"
 OUT_LAST = RUNTIME_DIR / "financial_snapshot_freshness_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "financial_snapshot_freshness_history"
 SYMBOL_RE = re.compile(r"\b\d{6}\.(?:SZ|SH)\b")
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 def _ensure_repo_on_path() -> None:
@@ -62,7 +63,7 @@ class QuarterlyExpectation:
     deadline: str
 
 
-def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _atomic_write_json(path: Path, payload: JsonDict) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -226,9 +227,9 @@ def _load_pit_frame_as_of(*, raw_root: Path, as_of: date) -> tuple[str, pd.DataF
     return stored_date, stored_frame, "on_disk_fallback"
 
 
-def _load_quarterly_rows_for_symbols(quarterly_dir: Path, symbols: list[str]) -> dict[str, list[dict[str, Any]]]:
+def _load_quarterly_rows_for_symbols(quarterly_dir: Path, symbols: list[str]) -> dict[str, JsonRows]:
     symbol_set = set(symbols)
-    out: dict[str, list[dict[str, Any]]] = {sym: [] for sym in symbols}
+    out: dict[str, JsonRows] = {sym: [] for sym in symbols}
     for fp in sorted(quarterly_dir.glob("*_fina_indicator.csv")):
         try:
             df = pd.read_csv(
@@ -271,16 +272,16 @@ def _build_symbol_report(
     *,
     symbol: str,
     pit_df: pd.DataFrame,
-    quarterly_rows: list[dict[str, Any]],
+    quarterly_rows: JsonRows,
     expected_quarter_end: str | None,
-) -> dict[str, Any]:
-    pit_row: dict[str, Any] | None = None
+) -> JsonDict:
+    pit_row: JsonDict | None = None
     if not pit_df.empty and "symbol" in pit_df.columns:
         hit = pit_df[pit_df["symbol"] == symbol]
         if not hit.empty:
             pit_row = {str(key): value for key, value in hit.iloc[-1].to_dict().items()}
 
-    latest_quarter_row: dict[str, Any] | None = None
+    latest_quarter_row: JsonDict | None = None
     if quarterly_rows:
         latest_quarter_row = max(
             quarterly_rows,
@@ -328,7 +329,7 @@ def _build_symbol_report(
     }
 
 
-def run_check(*, symbols: list[str], as_of: date) -> dict[str, Any]:
+def run_check(*, symbols: list[str], as_of: date) -> JsonDict:
     pm = get_path_manager()
     raw_root = _resolve_existing_path(
         [
@@ -387,7 +388,7 @@ def run_check(*, symbols: list[str], as_of: date) -> dict[str, Any]:
                 "reason": "expected_quarter_file_row_count_much_smaller_than_historical_full_quarter",
             }
 
-    metadata_noise: dict[str, Any] = {}
+    metadata_noise: JsonDict = {}
     if expected:
         meta_entry = mm.get_metadata(DataType.FINA_INDICATOR, expected.end_date)
         if isinstance(meta_entry, dict):
@@ -405,9 +406,11 @@ def run_check(*, symbols: list[str], as_of: date) -> dict[str, Any]:
                 if isinstance(entry, dict):
                     path = str(entry.get("file_path") or "").replace("\\", "/")
                     if path and "/pit/" in path:
-                        metadata_noise.setdefault("quarter_end_keys_overwritten_by_pit", []).append(
-                            {"key": key_str, "file_path": path}
-                        )
+                        overwritten = metadata_noise.get("quarter_end_keys_overwritten_by_pit")
+                        if not isinstance(overwritten, list):
+                            overwritten = []
+                            metadata_noise["quarter_end_keys_overwritten_by_pit"] = overwritten
+                        overwritten.append({"key": key_str, "file_path": path})
 
     per_symbol = [
         _build_symbol_report(

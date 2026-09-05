@@ -126,10 +126,6 @@ def _load_breadth_for_date(history_dir: Path, as_of_date: str) -> dict[str, Any]
     }
 
 
-def _yyyymmdd_from_iso(day: str) -> str:
-    return str(day).replace("-", "")
-
-
 @dataclass(frozen=True)
 class PriceFacts:
     status: str

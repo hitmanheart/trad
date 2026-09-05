@@ -7,7 +7,7 @@
 - 把 `当日信号的可解释分数（例如 policy_entry_score）` 校准为 `扣费后期望收益 + 不确定性`，
   供后续 switch_value_gate / exit_policy / learned_urgency 等模块复用；
 - 只读本地 SSOT（计划文件 + 本地行情 + 交易日历），不触网取数；
-- 产出证据，不自动改写生产配置；落盘 last + history，便于回放/审计。
+- 产出研究证据，不自动改写生产配置；默认只返回内存报告，旧全局 last/history 仅供显式兼容迁移。
 
 重要约束：
 - fail-closed：证据不足（样本不足 / stale）时，报告必须显式标记为不可用于 governed/enforce；
@@ -376,15 +376,17 @@ class ScoreReturnCalibrationInputs:
 def generate_score_return_calibration_report(
     *,
     inputs: ScoreReturnCalibrationInputs,
-    write: bool = True,
+    write: bool = False,
     data_manager: StockDataManagerLike | None = None,
     calendar: TradingCalendarLike | None = None,
 ) -> JsonDict:
     """Generate score->return calibration report (facts-only).
 
-    Output SSOT:
+    Legacy compatibility output (not current SSOT):
     - runtime_data/score_return_calibration_last.json
     - runtime_data/score_return_calibration_history/{window_end}_{runid}_score_return_calibration.json
+    Callers must supply an isolated history root; the global writer is retained only
+    for explicitly authorized compatibility/research migration paths.
     """
     inp = inputs
     trader_types = inp.trader_types or ["default"]

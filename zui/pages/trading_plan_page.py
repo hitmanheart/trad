@@ -298,7 +298,7 @@ def _load_data_update_task_history(task_id: str) -> JsonDict | None:
         if not history_dir.is_absolute():
             history_dir = (Path("/app") / history_dir).resolve()
     except (ImportError, OSError, RuntimeError, TypeError, ValueError):
-        history_dir = Path("/app/data_cache/data_update_history")
+        history_dir = Path("data_cache/data_update_history")
     return _try_read_json_dict(history_dir / f"{tid}.json")
 
 

@@ -888,6 +888,8 @@ def test_build_periodic_workbench_rows_includes_manual_compat_progress(monkeypat
     assert manual_compat["progress_pct"] == "75.0%"
     assert manual_compat["eta"] == "1h 30m"
     _assert_summary_contains(manual_compat, "stable", "0.000910")
+    weekly_review = next(row for row in rows if row["job_key"] == "weekly_governance_review")
+    assert weekly_review["frequency"] == "每周（自定义定时已启用）"
 
 
 def test_build_periodic_workbench_rows_overlays_active_formal_training(monkeypatch) -> None:
@@ -928,6 +930,8 @@ def test_build_periodic_workbench_rows_overlays_active_formal_training(monkeypat
 
     formal = next(row for row in rows if row["job_key"] == "rl_formal_training")
     assert formal["last_status"] == "running"
+    weekly_review = next(row for row in rows if row["job_key"] == "weekly_governance_review")
+    assert weekly_review["frequency"] == "按需（默认定时已停用）"
     assert formal["last_started_at"] == "2026-03-22T01:00:00Z"
     assert formal["progress_pct"] == "50.0%"
     assert formal["eta"] == "1h 0m"
