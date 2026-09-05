@@ -166,6 +166,7 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
   Phase 1 只产生 `manifest.json` 和 `inputs/<date>/input_manifest.json`；后续阶段按需填充其余目录。F 轨是被引用的正式基线；只有在回放执行确实需要本地不可变副本时，才可在本 run 下增加 `plans/F/<date>/...` 和 `accounts/F/`，不得把它写回正式根。任何没有根 `manifest.json`、或 manifest 与目录身份不一致的 run 都是无效运行，不得进入收益比较。禁止在 `ai_trading/` 根、`runtime_data/`、`runtime/inbox/`、`runtime/history/` 或 `runtime/accounts/` 写回放产物。
 - 回放 run 的 `manifest.mode` 只能是 `pit_preflight` 或后续明确登记的 PIT 模型回放模式；账户 provenance 重建、数据修复、诊断 smoke 等辅助 run 不得放入该目录，已有历史遗留目录只作审计且不计入回放证据。若确需新增辅助 run，必须先定义独立的隔离根和 manifest 语义，不能借用回放目录名义。
 - `runtime/replay/_tmp/<replay_id>/`：仅存未完成的临时文件；成功或终态失败后由回放入口清理或按 manifest 移入该 replay 根，不能成为新的事实源。
+- `runtime/_tmp/`：日常主机注册/运行校验等一次性运维暂存；不属于决策、账户或收益证据来源。终态文件须先核对是否承担审计价值，再按明确授权清理；不得被新消费者读取。
 - `system/`：经人工审核的 AI 交易规则 SSOT。
 - `skills/`：AI 方法源码；每日决策、关注研究、复盘和离线研究按职责分开。
 - `test/`：可重建的测试夹具、smoke 和任务注册审计；不得冒充连续账户或收益证据。

@@ -55,6 +55,14 @@
 - 该检查只读取 `repo_governance_index.json`，不改变正式入口、数据、模型、调度或交易状态；`invalid_paths` 明确报告不安全索引项。
 - Docker/app：治理检查器测试 8 passed，`ruff`、`compileall`、`git diff --check` 和仓库治理检查通过。
 
+### AI 运行暂存目录盘点（2026-09-05）
+
+- `ai_trading/runtime/_tmp/` 当前仅发现一份任务注册日志（保留作运维审计）和一个无文件的历史 runner validation 目录；未发现代码、调度、UI 或决策消费者读取该历史目录。空目录列为退役候选，待明确授权后再删除，不把注册日志误当交易事实。
+
+### RL 批次摘要路径解析收口（2026-09-05）
+
+- `tools/show_rl_training_batch_summary.py::_load_optional_json` 已复用同文件的 `_resolve_existing_path`，移除重复的容器路径回退逻辑；仅影响只读报告壳，输入、输出和正式批次产物不变。新增有效 JSON 与无效 JSON 回归测试。
+
 ### shim / legacy 入口
 
 - 顶层 index shim 本批已按 runtime 零消费者证据删除，并由 AST 测试禁止回流。

@@ -37,6 +37,7 @@ from tools.show_rl_training_batch_summary import (
     _build_new_standard_precheck_summary as build_batch_new_standard_precheck_summary,
     _build_reward_knob_audit_summary as build_batch_reward_knob_audit_summary,
     _build_role_behavior_summary as build_batch_role_behavior_summary,
+    _load_optional_json,
 )
 from tools.write_rl_training_handoff import (
     _build_new_standard_precheck_summary as build_handoff_new_standard_precheck_summary,
@@ -51,6 +52,26 @@ def json_dumps(payload: dict) -> str:
 
 def json_load(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_show_batch_optional_json_reuses_existing_path_resolution(tmp_path: Path) -> None:
+    payload_path = tmp_path / "payload.json"
+    payload_path.write_text(json_dumps({"status": "ok"}), encoding="utf-8")
+
+    payload, resolved = _load_optional_json(str(payload_path))
+
+    assert payload == {"status": "ok"}
+    assert resolved == payload_path.as_posix()
+
+
+def test_show_batch_optional_json_reports_invalid_existing_file(tmp_path: Path) -> None:
+    payload_path = tmp_path / "invalid.json"
+    payload_path.write_text("not-json", encoding="utf-8")
+
+    payload, resolved = _load_optional_json(str(payload_path))
+
+    assert payload == {}
+    assert resolved == payload_path.as_posix()
 
 
 def test_build_screening_completion_summary_update_uses_runtime_helper_and_preserves_fields() -> None:

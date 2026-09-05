@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import cast
 
 from tools.check_repo_governance import check_index
 
@@ -82,7 +83,8 @@ def test_check_index_rejects_absolute_and_traversal_paths(tmp_path: Path) -> Non
     result = check_index(tmp_path)
 
     assert result["ok"] is False
-    assert set(result["invalid_paths"]) == {str(tmp_path / "entry.py"), "../entry.py"}
+    invalid_paths = cast(list[str], result["invalid_paths"])
+    assert set(invalid_paths) == {str(tmp_path / "entry.py"), "../entry.py"}
 
 
 def test_check_index_rejects_windows_absolute_and_case_insensitive_overlap(tmp_path: Path) -> None:
@@ -98,7 +100,8 @@ def test_check_index_rejects_windows_absolute_and_case_insensitive_overlap(tmp_p
     result = check_index(tmp_path)
 
     assert result["ok"] is False
-    assert set(result["invalid_paths"]) == {"C:/outside/entry.py", "//server/share/entry.py"}
+    invalid_paths = cast(list[str], result["invalid_paths"])
+    assert set(invalid_paths) == {"C:/outside/entry.py", "//server/share/entry.py"}
     assert result["overlap"] == [
         "formal:Runtime_Data/Accounting<->research:runtime_data/accounting/replay"
     ]

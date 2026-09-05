@@ -175,19 +175,13 @@ def _load_quality_gate_from_progress(run_id: str) -> object:
 
 
 def _load_optional_json(path_s: str) -> tuple[JsonDict, str]:
-    raw = str(path_s or "").strip()
-    if not raw:
-        return {}, ""
-    p = Path(raw)
-    if not p.exists():
-        p2 = _host_path_from_container_path(raw)
-        p = p2 if p2.exists() else p
-    if not p.exists():
+    path = _resolve_existing_path(path_s)
+    if path is None:
         return {}, ""
     try:
-        return _read_json(p), str(p.as_posix())
+        return _read_json(path), str(path.as_posix())
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
-        return {}, str(p.as_posix())
+        return {}, str(path.as_posix())
 
 
 def _resolve_existing_path(path_s: str) -> Path | None:

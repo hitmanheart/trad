@@ -100,3 +100,8 @@
 | `tools/diagnostics/build_selection_score_saturation_diagnostics.py` | 只读诊断 | 被 README、质量治理 gate、诊断测试和交易直接消费者护栏引用；没有证据表明是零消费者或重复正式主链。继续保留，不接入正式裁决。 |
 
 本次没有发现可安全物理删除的候选，也没有发现可在不扩大参数面的情况下合并两条 selector 扫描主路径的证据。后续第二轮治理对象仅限上述文件中可由直接测试锁住的薄壳；若候选触及训练 subprocess、selector 产物、registry、manifest/latest/history、正式调度或账户资金，立即升级为高风险任务并暂停编码。
+
+## 2026-09-05 扩展消费者与复杂度复核
+
+- `tools/stock_selector_quality_repair_presets.py` 被 paired-scope helper、repair flow、CLI 和多组 preset 测试消费，承载候选 feature/label scope 与 paired-control 角色定义；不是零消费者文件，不删除、不并入正式 selector 主链。
+- Docker/app 的 `complexity_analyzer.py --no-write` 仅用于选题，扫描到 882 个源码文件；复杂度/重复度数字不能直接作为删除证据。最高风险业务函数 `backtest/engine/real_daily_backtest.py::run_backtest` 需另行做高风险、行为等价评估，本轮不改。
