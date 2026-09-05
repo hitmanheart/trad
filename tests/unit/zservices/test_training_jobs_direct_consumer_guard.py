@@ -106,6 +106,7 @@ def test_jobs_direct_consumers_stay_explicitly_allowlisted() -> None:
         ("zui/services/system_tools_data_service.py", "zservices.jobs.data_update_scheduler.defaults"),
         ("zui/services/trading_plan_operations.py", "zservices.jobs.data_update_scheduler.defaults"),
         ("zui/services/trading_plan_operations.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
+        ("tools/run_ai_data_health_check.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
     }
 
     found = _collect_imports(
@@ -120,6 +121,7 @@ def test_training_runtime_external_consumers_stay_explicitly_allowlisted() -> No
     allowed_direct_imports = {
         ("zservices/bootstrap/training_contract_registration.py", "zservices.training.news_feature_provider_impl"),
         ("zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_lgbm_weekly_training.py", "zservices.training.lgbm_training_runtime"),
+        ("zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_lgbm_weekly_training.py", "zservices.training.lgbm_training_runtime_ranker_config"),
         ("zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_lgbm_weekly_training.py", "zservices.training.style_fit_shadow_training_service"),
         ("zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_rl_training.py", "zservices.training.rl_training_runtime"),
         ("zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_rl_training.py", "zservices.training.rl_training_runtime_schedule"),

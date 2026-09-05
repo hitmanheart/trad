@@ -87,3 +87,16 @@
 - 不再按“脚本还很长”机械拆。
 - 只处理能被单元测试锁住的薄壳。
 - 靠近训练/selector 产物写入的部分必须转为高风险任务单独评估。
+
+## 2026-09-04 消费者优先复核
+
+本次对四个大工具做了静态消费者、测试护栏和文档交叉核对，结论如下：
+
+| 工具 | 当前分类 | 结论 |
+| --- | --- | --- |
+| `tools/stock_selector_quality_repair_flow_helpers.py` | 研究/修复 helper | 被 `run_stock_selector_quality_repair.py`、selector 质量测试、训练直接消费者护栏和本专题文档引用；继续保留。可继续处理纯报告/路径/参数壳，冻结 retrain、adopt、registry、manifest。 |
+| `tools/rl_manual_compat_runtime_helpers.py` | 兼容运行时 helper | 被 `run_rl_manual_compat_training.py`、RL 活动/进度/报告测试和直接消费者护栏引用；不是第二训练主链。继续保留，仅允许整理无状态 report/progress/context 壳。 |
+| `tools/run_optuna_research_once.py` | Optuna research 单次入口 | 被 `run_optuna_research_batch.py`、Optuna 进度诊断、研究测试和训练直接消费者护栏引用；不得并入正式训练主链或删除研究隔离、trial、manifest/history/last 语义。只可做纯函数和只读报告壳的小步重构。 |
+| `tools/diagnostics/build_selection_score_saturation_diagnostics.py` | 只读诊断 | 被 README、质量治理 gate、诊断测试和交易直接消费者护栏引用；没有证据表明是零消费者或重复正式主链。继续保留，不接入正式裁决。 |
+
+本次没有发现可安全物理删除的候选，也没有发现可在不扩大参数面的情况下合并两条 selector 扫描主路径的证据。后续第二轮治理对象仅限上述文件中可由直接测试锁住的薄壳；若候选触及训练 subprocess、selector 产物、registry、manifest/latest/history、正式调度或账户资金，立即升级为高风险任务并暂停编码。

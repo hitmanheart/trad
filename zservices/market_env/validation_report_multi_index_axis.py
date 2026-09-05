@@ -42,7 +42,9 @@ from zservices.market_env.validation_report_utils import (
     MARKET_ENV_DAILY_FACTS_LAST_PATH,
     _build_turn_overlap_mask,
     _detect_actual_turn_dates,
+    _dict_list_or_empty,  # noqa: F401 - retained for validation_report_service compatibility.
     _distribution,
+    _json_int,
     _load_facts_frame,
     _load_pointer_payload,
     _mean_if_present,
@@ -116,15 +118,6 @@ def _dict_or_empty(value: object) -> JsonDict:
 
 def _list_or_empty(value: object) -> list[object]:
     return value if isinstance(value, list) else []
-
-
-def _json_int(value: object) -> int:
-    parsed = _safe_float(value)
-    return int(parsed) if parsed is not None else 0
-
-
-def _dict_list_or_empty(value: object) -> JsonRows:
-    return [dict(item) for item in value if isinstance(item, dict)] if isinstance(value, list) else []
 
 
 def _float_list_bucket(bucket: JsonDict, key: str) -> list[float]:

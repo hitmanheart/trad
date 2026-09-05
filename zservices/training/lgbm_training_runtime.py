@@ -593,6 +593,36 @@ def _extract_market_state_slice_diagnostics_by_trader(models: Sequence[Mapping[s
     return out
 
 
+def _build_data_quality_alerts(models: Sequence[Mapping[str, object]]) -> JsonRows:
+    """Summarize soft-dropped features without mixing this readout with training."""
+    alerts: JsonRows = []
+    for model_entry in models:
+        data_quality = model_entry.get("data_quality")
+        if not isinstance(data_quality, Mapping):
+            continue
+        soft_dropped_features = [
+            str(item)
+            for item in list(data_quality.get("soft_dropped_features") or [])
+            if str(item).strip()
+        ]
+        if not soft_dropped_features:
+            continue
+        alerts.append(
+            {
+                "alert_code": "repair_soft_drop_applied",
+                "severity": "warning",
+                "trader_type": str(model_entry.get("trader_type") or ""),
+                "reason": str(
+                    data_quality.get("soft_drop_reason")
+                    or "new_features_insufficient_coverage"
+                ),
+                "soft_dropped_features": list(soft_dropped_features),
+                "action_required": "review_missing_feature_coverage_before_adopt_or_rerun",
+            }
+        )
+    return alerts
+
+
 @dataclass(frozen=True)
 class _SelectionSample:
     as_of_date: str
@@ -3075,26 +3105,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             quality_inputs_by_trader[str(tt)] = dict(quality_inputs)
     label_distribution_by_trader = _extract_label_distribution_by_trader(ds_by_trader)
     market_state_slice_diagnostics_by_trader = _extract_market_state_slice_diagnostics_by_trader(models)
-    data_quality_alerts: JsonRows = []
-    for model_entry in models:
-        if not isinstance(model_entry, dict):
-            continue
-        data_quality = model_entry.get("data_quality")
-        if not isinstance(data_quality, dict):
-            continue
-        soft_dropped_features = [str(item) for item in list(data_quality.get("soft_dropped_features") or []) if str(item).strip()]
-        if not soft_dropped_features:
-            continue
-        data_quality_alerts.append(
-            {
-                "alert_code": "repair_soft_drop_applied",
-                "severity": "warning",
-                "trader_type": str(model_entry.get("trader_type") or ""),
-                "reason": str(data_quality.get("soft_drop_reason") or "new_features_insufficient_coverage"),
-                "soft_dropped_features": list(soft_dropped_features),
-                "action_required": "review_missing_feature_coverage_before_adopt_or_rerun",
-            }
-        )
+    data_quality_alerts = _build_data_quality_alerts(models)
 
     return finalize_ssot_ranker_training_outputs(
         runtime_dir=Path(runtime_dir),

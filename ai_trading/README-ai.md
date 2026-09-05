@@ -90,7 +90,7 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 
 ```text
 正式 plan export 后冻结 selector + policy RAW + A 账户 + 本地市场/股性事实
-  -> execution date 08:15-09:10 盘前窗口
+  -> execution date 06:30-09:10 盘前窗口
   -> stock-discovery 有界提名
   -> market-research 有界补证
   -> trading-decision 四席目标
@@ -181,7 +181,7 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 - policy、模型、盘前窗口和开关：`config/ai_trading_decision_policy.json`
 - 输出机器契约：`config/schemas/trading_decision_v1.schema.json`
 - Windows 注册入口：`tools/windows/register_ai_trading_decision_task.ps1`
-- 日级 SYSTEM 任务固定在交易日盘前 `08:15/08:30/08:45/09:00` 尝试，截止仍为 `09:10`；固定时刻避免下午重注册把次日首轮也推迟到下午。重复触发由单实例和既有 request 状态收敛，不产生第二套请求。
+- 日级 SYSTEM 任务固定在交易日盘前 `06:30` 起按默认 20 分钟间隔尝试（`06:30/06:50/07:10/07:30/07:50/08:10/08:30/08:50/09:00`），截止仍为 `09:10`；固定时刻避免下午重注册把次日首轮也推迟到下午。重复触发由单实例和既有 request 状态收敛，不产生第二套请求。若传统计划在早晨补跑完成，下一次尚未截止的触发会读取其实际完成时间对应的新冻结输入；`09:10` 后不再改写当天执行选择。
 - Windows runner：`tools/windows/run_ai_trading_decision_host.ps1`
 - 本地模型统一入口：`ai_local/run_local_model_assistant.py`；当前默认读取 `qwen3.8-codefix:27b` 和本机 Ollama。可用 `TRAD_LOCAL_MODEL`、`TRAD_OLLAMA_ENDPOINT` 或对应 CLI 参数显式覆盖；入口先检查 `/api/tags`，不自动切换模型。模型名称只是当前配置，不是长期接口名。
 - Docker 日级 producer/finalizer：`tools/run_ai_trading_decision_shadow.py`

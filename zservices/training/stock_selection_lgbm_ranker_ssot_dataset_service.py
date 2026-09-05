@@ -18,7 +18,7 @@ import json
 import math
 import time
 from collections import deque
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -1155,6 +1155,58 @@ def _record_price_feature_state(
     st.raw_amount_feature_hist.append(float(raw_amount))
 
 
+def _update_symbol_rolling_state(
+    *,
+    st: _SymbolState,
+    close: float,
+    high: float,
+    low: float,
+    volume: float,
+    raw_close: float,
+    raw_amount: float,
+    use_adjusted_price: bool,
+    as_of_date: str,
+    price_factor: float,
+    open_price: float,
+) -> None:
+    """Update rolling OHLCV facts after today's row has been observed."""
+    if math.isfinite(close) and close > 0.0:
+        if st.prev_close is not None and float(st.prev_close) > 0.0:
+            r1 = float(close / float(st.prev_close) - 1.0)
+            st.ret_sum_20, st.ret_sq_sum_20 = _append_roll_sum_sq(
+                st.ret1_hist,
+                x=r1,
+                current_sum=st.ret_sum_20,
+                current_sq_sum=st.ret_sq_sum_20,
+            )
+            if math.isfinite(high) and math.isfinite(low):
+                prev = float(st.prev_close)
+                tr = max(abs(float(high - low)), abs(float(high - prev)), abs(float(low - prev)))
+                if math.isfinite(tr):
+                    st.tr_sum_20 = _append_roll_sum(st.tr_hist, x=float(tr), current_sum=st.tr_sum_20)
+        st.prev_close = float(close)
+        _record_price_feature_state(
+            st=st,
+            as_of_date=str(as_of_date),
+            price_factor=float(price_factor),
+            open_price=float(open_price),
+            high_price=float(high),
+            low_price=float(low),
+            close_price=float(close),
+            raw_volume=float(volume),
+            raw_amount=float(raw_amount),
+        )
+    if math.isfinite(volume):
+        st.vol_sum_60 = _append_roll_sum(st.vol_hist, x=float(volume), current_sum=st.vol_sum_60)
+        amount_value = (
+            raw_amount
+            if use_adjusted_price and math.isfinite(raw_amount)
+            else (float(raw_close * volume) if math.isfinite(raw_close) and raw_close > 0.0 else float("nan"))
+        )
+        if math.isfinite(amount_value):
+            st.amt_sum_60 = _append_roll_sum(st.amt_hist, x=float(amount_value), current_sum=st.amt_sum_60)
+
+
 def _build_adjusted_stock_behavior_row(
     *,
     st: _SymbolState,
@@ -1850,6 +1902,47 @@ def _init_ranker_dataset_stats(
     }
 
 
+def _new_ranker_dataset_parts(
+    *,
+    feature_cols: Sequence[str],
+    include_future_horizon_keys: bool = True,
+) -> JsonDict:
+    """Create the mutable per-trader dataset buffers used by the shared scan.
+
+    Keeping this shape in one place prevents the scan and cache-slice paths from
+    drifting while leaving the serialized dataset contract unchanged.
+    """
+    future_parts = (
+        {
+            split: {f"{int(h)}d": [] for h in _R1_FUTURE_RETURN_HORIZONS}
+            for split in ("train", "val", "test")
+        }
+        if include_future_horizon_keys
+        else {split: {} for split in ("train", "val", "test")}
+    )
+    drawdown_parts = (
+        {
+            split: {f"{int(h)}d": [] for h in _R1_FUTURE_RETURN_HORIZONS}
+            for split in ("train", "val", "test")
+        }
+        if include_future_horizon_keys
+        else {split: {} for split in ("train", "val", "test")}
+    )
+    return {
+        "feature_cols": [str(value) for value in feature_cols],
+        "parts_X": {"train": [], "val": [], "test": []},
+        "parts_y": {"train": [], "val": [], "test": []},
+        # Keep pre-neutral labels only for rebuildable exact-split cache slices.
+        # They are never a model artifact or promotion evidence.
+        "raw_label_parts": {"train": [], "val": [], "test": []},
+        "group_symbols": {"train": [], "val": [], "test": []},
+        "group_sizes": {"train": [], "val": [], "test": []},
+        "group_as_of_dates": {"train": [], "val": [], "test": []},
+        "future_return_parts": future_parts,
+        "future_max_drawdown_parts": drawdown_parts,
+    }
+
+
 def _build_historical_stock_pool_evaluator(
     *,
     cfg: SSOTRankerDatasetConfig,
@@ -2321,27 +2414,7 @@ def build_ssot_ranker_datasets_shared_scan(
         stats["historical_stock_pool"] = dict(historical_pool_diag)
         stats["industry_by_symbol"] = dict(industry_by_symbol)
         stats_by_trader[tt] = stats
-        parts_by_trader[tt] = {
-            "feature_cols": list(cfg.feature_cols),
-            "parts_X": {"train": [], "val": [], "test": []},
-            "parts_y": {"train": [], "val": [], "test": []},
-            # Keep pre-neutral labels only for rebuildable exact-split cache slices.
-            # They are never a model artifact or promotion evidence.
-            "raw_label_parts": {"train": [], "val": [], "test": []},
-            "group_symbols": {"train": [], "val": [], "test": []},
-            "group_sizes": {"train": [], "val": [], "test": []},
-            "group_as_of_dates": {"train": [], "val": [], "test": []},
-            "future_return_parts": {
-                "train": {f"{int(h)}d": [] for h in _R1_FUTURE_RETURN_HORIZONS},
-                "val": {f"{int(h)}d": [] for h in _R1_FUTURE_RETURN_HORIZONS},
-                "test": {f"{int(h)}d": [] for h in _R1_FUTURE_RETURN_HORIZONS},
-            },
-            "future_max_drawdown_parts": {
-                "train": {f"{int(h)}d": [] for h in _R1_FUTURE_RETURN_HORIZONS},
-                "val": {f"{int(h)}d": [] for h in _R1_FUTURE_RETURN_HORIZONS},
-                "test": {f"{int(h)}d": [] for h in _R1_FUTURE_RETURN_HORIZONS},
-            },
-        }
+        parts_by_trader[tt] = _new_ranker_dataset_parts(feature_cols=cfg.feature_cols)
 
     feat_ver = feature_set_version_ref
     feature_flags = _resolve_feature_version_flags(feat_ver)
@@ -2700,41 +2773,19 @@ def build_ssot_ranker_datasets_shared_scan(
                             float(future_max_drawdowns.get(int(horizon), float("nan")))
                         )
 
-            if math.isfinite(c) and c > 0.0:
-                if st.prev_close is not None and float(st.prev_close) > 0.0:
-                    r1 = float(c / float(st.prev_close) - 1.0)
-                    st.ret_sum_20, st.ret_sq_sum_20 = _append_roll_sum_sq(
-                        st.ret1_hist,
-                        x=r1,
-                        current_sum=st.ret_sum_20,
-                        current_sq_sum=st.ret_sq_sum_20,
-                    )
-                    if math.isfinite(h) and math.isfinite(lo):
-                        prev = float(st.prev_close)
-                        tr = max(abs(float(h - lo)), abs(float(h - prev)), abs(float(lo - prev)))
-                        if math.isfinite(tr):
-                            st.tr_sum_20 = _append_roll_sum(st.tr_hist, x=float(tr), current_sum=st.tr_sum_20)
-                st.prev_close = float(c)
-                _record_price_feature_state(
-                    st=st,
-                    as_of_date=str(as_of_date),
-                    price_factor=float(factor),
-                    open_price=float(o),
-                    high_price=float(h),
-                    low_price=float(lo),
-                    close_price=float(c),
-                    raw_volume=float(v),
-                    raw_amount=float(raw_amount_value),
-                )
-            if math.isfinite(v):
-                st.vol_sum_60 = _append_roll_sum(st.vol_hist, x=float(v), current_sum=st.vol_sum_60)
-                amount_value = (
-                    raw_amount_value
-                    if use_adjusted_price and math.isfinite(raw_amount_value)
-                    else (float(raw_c * v) if math.isfinite(raw_c) and raw_c > 0.0 else float("nan"))
-                )
-                if math.isfinite(amount_value):
-                    st.amt_sum_60 = _append_roll_sum(st.amt_hist, x=float(amount_value), current_sum=st.amt_sum_60)
+            _update_symbol_rolling_state(
+                st=st,
+                close=float(c),
+                high=float(h),
+                low=float(lo),
+                volume=float(v),
+                raw_close=float(raw_c),
+                raw_amount=float(raw_amount_value),
+                use_adjusted_price=bool(use_adjusted_price),
+                as_of_date=str(as_of_date),
+                price_factor=float(factor),
+                open_price=float(o),
+            )
 
             if want_v9 or want_v10_1 or want_v10_2a or want_v10_2b or want_v11 or want_v11_1:
                 fund_row = fund_map_get(sym)
@@ -3128,17 +3179,10 @@ def slice_shared_ranker_dataset_parts_to_exact_request(
     stats["_label_distribution_acc"] = expected["_label_distribution_acc"]
     stats.pop("future_return_diagnostics", None)
     stats.pop("label_distribution_by_split", None)
-    output: JsonDict = {
-        "feature_cols": list(cfg.feature_cols),
-        "parts_X": {"train": [], "val": [], "test": []},
-        "parts_y": {"train": [], "val": [], "test": []},
-        "raw_label_parts": {"train": [], "val": [], "test": []},
-        "group_symbols": {"train": [], "val": [], "test": []},
-        "group_sizes": {"train": [], "val": [], "test": []},
-        "group_as_of_dates": {"train": [], "val": [], "test": []},
-        "future_return_parts": {split: {} for split in ("train", "val", "test")},
-        "future_max_drawdown_parts": {split: {} for split in ("train", "val", "test")},
-    }
+    output = _new_ranker_dataset_parts(
+        feature_cols=cfg.feature_cols,
+        include_future_horizon_keys=False,
+    )
     industry_by_symbol = {str(key): str(value) for key, value in _dict_str_any(stats.get("industry_by_symbol")).items()}
     # Missing industry facts are a deterministic no-op in
     # neutralize_labels_by_industry, matching the source fact scan.
@@ -3684,43 +3728,21 @@ def iter_ssot_cross_section_ranker_groups(
                                 float(future_max_drawdowns.get(int(horizon), float("nan")))
                             )
 
-                # --- update rolling state for features (uses info up to today) ---
-                if math.isfinite(c) and c > 0.0:
-                    if st.prev_close is not None and float(st.prev_close) > 0.0:
-                        r1 = float(c / float(st.prev_close) - 1.0)
-                        st.ret_sum_20, st.ret_sq_sum_20 = _append_roll_sum_sq(
-                            st.ret1_hist,
-                            x=r1,
-                            current_sum=st.ret_sum_20,
-                            current_sq_sum=st.ret_sq_sum_20,
-                        )
-                        if math.isfinite(h) and math.isfinite(lo):
-                            prev = float(st.prev_close)
-                            tr = max(abs(float(h - lo)), abs(float(h - prev)), abs(float(lo - prev)))
-                            if math.isfinite(tr):
-                                st.tr_sum_20 = _append_roll_sum(st.tr_hist, x=float(tr), current_sum=st.tr_sum_20)
-                    st.prev_close = float(c)
-                    _record_price_feature_state(
-                        st=st,
-                        as_of_date=str(as_of_date),
-                        price_factor=float(factor),
-                        open_price=float(o),
-                        high_price=float(h),
-                        low_price=float(lo),
-                        close_price=float(c),
-                        raw_volume=float(v),
-                        raw_amount=float(raw_amount_value),
-                    )
-                # volume can be 0 for suspended; keep it (features require 60d average, and we prefer facts-only).
-                if math.isfinite(v):
-                    st.vol_sum_60 = _append_roll_sum(st.vol_hist, x=float(v), current_sum=st.vol_sum_60)
-                    amount_value = (
-                        raw_amount_value
-                        if use_adjusted_price and math.isfinite(raw_amount_value)
-                        else (float(raw_c * v) if math.isfinite(raw_c) and raw_c > 0.0 else float("nan"))
-                    )
-                    if math.isfinite(amount_value):
-                        st.amt_sum_60 = _append_roll_sum(st.amt_hist, x=float(amount_value), current_sum=st.amt_sum_60)
+                # Update rolling facts after today's row; feature dispatch below
+                # then observes the same state in the iterator path.
+                _update_symbol_rolling_state(
+                    st=st,
+                    close=float(c),
+                    high=float(h),
+                    low=float(lo),
+                    volume=float(v),
+                    raw_close=float(raw_c),
+                    raw_amount=float(raw_amount_value),
+                    use_adjusted_price=bool(use_adjusted_price),
+                    as_of_date=str(as_of_date),
+                    price_factor=float(factor),
+                    open_price=float(o),
+                )
 
                 if want_v9 or want_v10_1 or want_v10_2a or want_v10_2b or want_v11 or want_v11_1:
                     fund_row = fund_map.get(sym)

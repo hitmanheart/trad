@@ -354,6 +354,91 @@ def _safe_float_for_metadata(value: object, default: float = 0.0) -> float:
     return _safe_float(value, default)
 
 
+def _build_training_seed_contract(
+    *,
+    canonical_seed: int,
+    algorithm_seed: int,
+    selection_reuse_required: bool | None = None,
+) -> JsonDict:
+    """Build the facts-only seed contract persisted in an RL run manifest."""
+    decoupled = int(algorithm_seed) != int(canonical_seed)
+    contract: JsonDict = {
+        "contract_version": (
+            "research_algorithm_seed_isolation_v1"
+            if decoupled
+            else "canonical_run_seed_v1"
+        ),
+        "canonical_run_seed": int(canonical_seed),
+        "data_seed": int(canonical_seed),
+        "algorithm_seed": int(algorithm_seed),
+        "stage1_environment_seed": int(canonical_seed),
+        "stage2_environment_seed": int(canonical_seed) + 7,
+        "eval_seed_policy": "canonical_run_seed_offsets_v1",
+        "algorithm_seed_decoupled": bool(decoupled),
+    }
+    if selection_reuse_required is not None:
+        contract["selection_reuse_required"] = bool(selection_reuse_required)
+    contract["promotion_eligible"] = not bool(decoupled)
+    contract["compatibility_signature_changed"] = False
+    return contract
+
+
+def _build_selection_artifact_payload(
+    *,
+    run_id: str,
+    trader_type: str,
+    as_of_date: str,
+    seed: int,
+    selection_mode: str,
+    selection_reuse_run_id: str,
+    selection_reuse_effective_path: Path | None,
+    candidate_snapshot_facts: Mapping[str, object],
+    fine_selection_policy: Mapping[str, object],
+    training_symbol_holdout_scope: str,
+    training_symbol_holdout: Mapping[str, object],
+    broad_symbols: Sequence[str],
+    broad_train_symbols: Sequence[str],
+    holdout_symbols: Sequence[str],
+    fine_symbols: Sequence[str],
+) -> JsonDict:
+    """Build the immutable selection artifact without changing its schema."""
+    requested_traders_raw = candidate_snapshot_facts.get("candidate_snapshot_requested_traders")
+    requested_traders = list(requested_traders_raw) if isinstance(requested_traders_raw, list) else []
+    trader_counts_raw = candidate_snapshot_facts.get("candidate_snapshot_trader_counts")
+    trader_counts = dict(trader_counts_raw) if isinstance(trader_counts_raw, Mapping) else {}
+    return {
+        "schema_version": 1,
+        "run_id": run_id,
+        "trader_type": trader_type,
+        "as_of_date": as_of_date,
+        "seed": int(seed),
+        "selection_mode": selection_mode,
+        "selection_reuse_run_id": selection_reuse_run_id or None,
+        "selection_reuse_artifact_path": (
+            str(selection_reuse_effective_path.as_posix())
+            if selection_reuse_effective_path is not None
+            else None
+        ),
+        "candidate_snapshot_path": str(candidate_snapshot_facts.get("candidate_snapshot_path") or ""),
+        "candidate_snapshot_name": str(candidate_snapshot_facts.get("candidate_snapshot_name") or ""),
+        "candidate_snapshot_as_of_date": str(candidate_snapshot_facts.get("candidate_snapshot_as_of_date") or ""),
+        "candidate_snapshot_requested_traders": requested_traders,
+        "candidate_snapshot_trader_counts": trader_counts,
+        "candidate_generation_version_id": str(candidate_snapshot_facts.get("candidate_generation_version_id") or ""),
+        "candidate_snapshot_history_suffix": str(candidate_snapshot_facts.get("candidate_snapshot_history_suffix") or ""),
+        "candidate_snapshot_is_partial": bool(candidate_snapshot_facts.get("candidate_snapshot_is_partial")),
+        "fine_selection_policy": dict(fine_selection_policy),
+        "holdout_ratio": float(_BROAD_HOLDOUT_RATIO),
+        "holdout_strategy": _BROAD_HOLDOUT_STRATEGY,
+        "training_symbol_holdout_scope": training_symbol_holdout_scope,
+        "training_symbol_holdout": dict(training_symbol_holdout),
+        "broad_symbols": list(broad_symbols),
+        "broad_train_symbols": list(broad_train_symbols),
+        "holdout_symbols": list(holdout_symbols),
+        "fine_symbols": list(fine_symbols),
+    }
+
+
 def _finalize_completed_training_run(
     *,
     manifest: TraderRLTrainingRunManifest,
@@ -1119,23 +1204,11 @@ def run_scheduled_trader_rl_training_job(
     except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("research_algorithm_seed_invalid") from exc
     algorithm_seed_decoupled = int(algorithm_seed) != int(seed)
-    meta["training_seed_contract"] = {
-        "contract_version": (
-            "research_algorithm_seed_isolation_v1"
-            if algorithm_seed_decoupled
-            else "canonical_run_seed_v1"
-        ),
-        "canonical_run_seed": int(seed),
-        "data_seed": int(seed),
-        "algorithm_seed": int(algorithm_seed),
-        "stage1_environment_seed": int(seed),
-        "stage2_environment_seed": int(seed) + 7,
-        "eval_seed_policy": "canonical_run_seed_offsets_v1",
-        "algorithm_seed_decoupled": bool(algorithm_seed_decoupled),
-        "selection_reuse_required": bool(algorithm_seed_decoupled),
-        "promotion_eligible": not bool(algorithm_seed_decoupled),
-        "compatibility_signature_changed": False,
-    }
+    meta["training_seed_contract"] = _build_training_seed_contract(
+        canonical_seed=int(seed),
+        algorithm_seed=int(algorithm_seed),
+        selection_reuse_required=bool(algorithm_seed_decoupled),
+    )
     if algorithm_seed_decoupled:
         if str(meta.get("training_release_lane") or "").strip().lower() != "research_only":
             raise ValueError("research_algorithm_seed_requires_research_only")
@@ -2016,37 +2089,23 @@ def run_scheduled_trader_rl_training_job(
     meta["trader_type"] = str(tt)
 
     selection_artifact_path = run_dir / "selection_symbols.json"
-    requested_traders_raw = candidate_snapshot_facts.get("candidate_snapshot_requested_traders")
-    candidate_snapshot_requested_traders = list(requested_traders_raw) if isinstance(requested_traders_raw, list) else []
-    trader_counts_raw = candidate_snapshot_facts.get("candidate_snapshot_trader_counts")
-    candidate_snapshot_trader_counts = dict(trader_counts_raw) if isinstance(trader_counts_raw, dict) else {}
-    selection_artifact_payload = {
-        "schema_version": 1,
-        "run_id": run_id,
-        "trader_type": tt,
-        "as_of_date": as_of_date,
-        "seed": int(seed),
-        "selection_mode": selection_mode,
-        "selection_reuse_run_id": selection_reuse_run_id or None,
-        "selection_reuse_artifact_path": (str(selection_reuse_effective_path.as_posix()) if selection_reuse_effective_path is not None else None),
-        "candidate_snapshot_path": str(candidate_snapshot_facts.get("candidate_snapshot_path") or ""),
-        "candidate_snapshot_name": str(candidate_snapshot_facts.get("candidate_snapshot_name") or ""),
-        "candidate_snapshot_as_of_date": str(candidate_snapshot_facts.get("candidate_snapshot_as_of_date") or ""),
-        "candidate_snapshot_requested_traders": candidate_snapshot_requested_traders,
-        "candidate_snapshot_trader_counts": candidate_snapshot_trader_counts,
-        "candidate_generation_version_id": str(candidate_snapshot_facts.get("candidate_generation_version_id") or ""),
-        "candidate_snapshot_history_suffix": str(candidate_snapshot_facts.get("candidate_snapshot_history_suffix") or ""),
-        "candidate_snapshot_is_partial": bool(candidate_snapshot_facts.get("candidate_snapshot_is_partial")),
-        "fine_selection_policy": dict(fine_selection_policy),
-        "holdout_ratio": float(_BROAD_HOLDOUT_RATIO),
-        "holdout_strategy": _BROAD_HOLDOUT_STRATEGY,
-        "training_symbol_holdout_scope": str(training_symbol_holdout_scope_eff),
-        "training_symbol_holdout": dict(training_symbol_holdout_diagnostics),
-        "broad_symbols": list(broad_symbols),
-        "broad_train_symbols": list(broad_train_symbols),
-        "holdout_symbols": list(holdout_symbols),
-        "fine_symbols": list(fine_symbols),
-    }
+    selection_artifact_payload = _build_selection_artifact_payload(
+        run_id=str(run_id),
+        trader_type=str(tt),
+        as_of_date=str(as_of_date),
+        seed=int(seed),
+        selection_mode=str(selection_mode),
+        selection_reuse_run_id=str(selection_reuse_run_id or ""),
+        selection_reuse_effective_path=selection_reuse_effective_path,
+        candidate_snapshot_facts=candidate_snapshot_facts,
+        fine_selection_policy=fine_selection_policy,
+        training_symbol_holdout_scope=str(training_symbol_holdout_scope_eff),
+        training_symbol_holdout=training_symbol_holdout_diagnostics,
+        broad_symbols=broad_symbols,
+        broad_train_symbols=broad_train_symbols,
+        holdout_symbols=holdout_symbols,
+        fine_symbols=fine_symbols,
+    )
     selection_artifact_path.write_text(json.dumps(selection_artifact_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     meta["selection_artifact_path"] = str(selection_artifact_path.as_posix())
     meta["selection_mode"] = str(selection_mode)

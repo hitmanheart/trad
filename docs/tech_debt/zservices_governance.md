@@ -111,7 +111,7 @@
 
 ### 杂项卫生项复核（2026-07-14）
 
-- 生产根目录实际有 18 个 TODO/FIXME，不是 21：`notification_service.py` 7 个、`web_performance_manager.py` 7 个、`unified_data_access_service.py` 4 个。三者未发现正式生产调用者；不得为清 TODO 接入外部通知、自动性能优化或数据刷新。
+- 生产根目录实际有 18 个 TODO/FIXME，不是 21：`notification_service.py` 7 个、`web_performance_manager.py` 7 个、`unified_data_access_service.py` 4 个。当前未确认这些 TODO 方法存在正式业务消费者，但三个类本身仍有组合根、系统自检或测试消费者（例如 `NotificationService` 由 `bootstrap_app_services.py` 注册，`UnifiedDataAccessService` 由 `system_introspector` 使用）；不得据此删除类或为清 TODO 接入外部通知、自动性能优化或数据刷新。
 - 实际有 9 个 package `__init__.py` 通配导出，不是 8 个，全部是已有 `index_service` 的兼容导出。消费者迁移完成且 import-surface 测试覆盖前，不改为逐项重导出，避免破坏公开 import 面。
 - 严格候选扫描没有证明“15 个超过三行的废弃注释代码块”；候选混有说明性注释和必要的历史兼容说明。本轮不做全局删除或新增硬门禁。后续只有在确认无消费者、可由测试证明且删除不改变运行语义时，才按单一文件小批清理。
 

@@ -36,6 +36,25 @@
 
 ## 当前状态摘要
 
+### 训练 runtime 内部组织治理（2026-09-04）
+
+- `stock_selection_lgbm_ranker_ssot_dataset_service.py` 保持三条既有数据入口和 v3–v11.1 特征/标签语义不变；共享扫描与迭代器复用滚动状态及 dataset parts 初始化 helper，减少重复初始化和状态更新代码。
+- `lgbm_training_runtime.py` 保持正式训练入口、数据集请求、模型产物及 manifest/history/latest 语义不变；软丢弃特征告警改由内部只读 helper 汇总。
+- `rl_training_runtime.py` 保持训练环境、reward/action/observation、registry 和产物顺序不变；种子契约与 selection artifact 构造改由内部 helper 负责，公共入口和测试兼容导入面保留。
+- 本批仅为同文件内部重构；Docker/app 定向 ruff 与 selector、LGBM、RL 训练测试通过。后续若要合并 feature dispatch，必须先补 shared/iterator 行为等价测试。
+
+### MarketEnv 报告 helper 收口（2026-09-05）
+
+- 将 `validation_report_service.py`、`validation_report_semantic.py`、`validation_report_low_volatility.py` 与 `validation_report_multi_index_axis.py` 中严格等价的 `_float_delta`、`_dict_list_or_empty`、`_json_int` 实现集中到 `validation_report_utils.py`。
+- 保留原模块名称作为导入别名，维持 `validation_report_service` 的兼容导出及既有 list/dict 复制语义；未合并语义不同的 `_dict_or_empty` / `_list_or_empty`。
+- Docker/app 验证：相关 MarketEnv 单元测试、`ruff` 通过；不改变市场环境判断、AI 决策、训练、账户或正式交易消费者。
+
+### 仓库治理索引路径安全（2026-09-05）
+
+- `tools/check_repo_governance.py` 现在按仓库根解析索引路径，拒绝绝对路径、`..` 越界、NUL 字符和解析到仓库外的符号链接，并以路径段和大小写不敏感方式检查 formal/research 父子重叠。
+- 该检查只读取 `repo_governance_index.json`，不改变正式入口、数据、模型、调度或交易状态；`invalid_paths` 明确报告不安全索引项。
+- Docker/app：治理检查器测试 8 passed，`ruff`、`compileall`、`git diff --check` 和仓库治理检查通过。
+
 ### shim / legacy 入口
 
 - 顶层 index shim 本批已按 runtime 零消费者证据删除，并由 AST 测试禁止回流。

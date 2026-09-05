@@ -124,6 +124,7 @@ from zservices.market_env.validation_report_semantic import (
 from zservices.market_env.validation_report_utils import (
     _detect_actual_turn_dates,
     _distribution,
+    _float_delta,
     _load_facts_frame,
     _load_index_daily_frame,
     _load_market_breadth_daily_snapshot,
@@ -212,14 +213,6 @@ def _dict_or_empty(value: object) -> JsonDict:
 
 def _list_or_empty(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
-
-
-def _float_delta(left: object, right: object) -> float | None:
-    left_value = _safe_float(left)
-    right_value = _safe_float(right)
-    if left_value is None or right_value is None:
-        return None
-    return float(right_value - left_value)
 
 
 def _mean_float(values: list[float | None]) -> float | None:

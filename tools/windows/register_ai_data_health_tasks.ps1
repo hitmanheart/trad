@@ -1,6 +1,6 @@
 # 文件路径：tools/windows/register_ai_data_health_tasks.ps1
 # 文件名：register_ai_data_health_tasks.ps1
-# 文件职责：注册每日 20:30 与周六 03:00 的 AI 数据健康检查 SYSTEM 任务。
+# 文件职责：注册每日 21:00 与周六 03:00 的 AI 数据健康检查 SYSTEM 任务。
 
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
@@ -84,7 +84,7 @@ function New-HealthTask {
     New-ScheduledTask -Action $action -Trigger $Trigger -Settings $settings -Principal $principal -Description "trad AI data health audit and bounded repair ($Mode); reuse unified downloader"
 }
 
-$daily = New-HealthTask -Mode "daily" -Trigger (New-ScheduledTaskTrigger -Weekly -WeeksInterval 1 -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At "20:30")
+$daily = New-HealthTask -Mode "daily" -Trigger (New-ScheduledTaskTrigger -Weekly -WeeksInterval 1 -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At "21:00")
 $weekly = New-HealthTask -Mode "weekly" -Trigger (New-ScheduledTaskTrigger -Weekly -WeeksInterval 1 -DaysOfWeek Saturday -At "03:00")
 $dailyAcl = "not_applied"
 $weeklyAcl = "not_applied"
@@ -101,7 +101,7 @@ if ($PSCmdlet.ShouldProcess("$DailyTaskName,$WeeklyTaskName", "Register AI data 
     status = if ($WhatIfPreference) { "what_if" } else { "registered" }
     daily_task = $DailyTaskName
     weekly_task = $WeeklyTaskName
-    daily_schedule = "weekdays 20:30"
+    daily_schedule = "weekdays 21:00"
     weekly_schedule = "Saturday 03:00"
     principal = if ($RunAsCurrentUser) { "current_user" } else { "SYSTEM" }
     observer_sid = $sid

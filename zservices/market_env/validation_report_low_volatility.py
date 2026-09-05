@@ -24,7 +24,9 @@ from zservices.market_env.validation_report_utils import (
     _build_turn_overlap_mask,
     _candidate_metric_from_summary,
     _detect_actual_turn_dates,
+    _dict_list_or_empty,
     _distribution,
+    _json_int,
     _mean_if_present,
     _median_if_present,
     _metrics_by_candidate_id,
@@ -47,17 +49,8 @@ def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _dict_list_or_empty(value: object) -> JsonRows:
-    return [dict(item) for item in value if isinstance(item, dict)] if isinstance(value, list) else []
-
-
 def _list_or_empty(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
-
-
-def _json_int(value: object) -> int:
-    parsed = _safe_float(value)
-    return int(parsed) if parsed is not None else 0
 
 
 def _json_float_list(bucket: JsonDict, key: str) -> list[float]:

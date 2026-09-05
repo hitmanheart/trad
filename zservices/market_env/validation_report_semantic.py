@@ -32,6 +32,7 @@ from zservices.market_env.validation_report_multi_index_axis_consensus_helpers i
 from zservices.market_env.validation_report_utils import (
     _detect_actual_turn_dates,
     _distribution,
+    _float_delta,
     _mean_if_present,
     _median_if_present,
     _normalize_candidate_semantic_label,
@@ -68,14 +69,6 @@ def _profile_distribution_share(
     if sample_count <= 0:
         return None
     return float(int(_safe_float(distribution.get(value)) or 0) / sample_count)
-
-
-def _float_delta(left: object, right: object) -> float | None:
-    left_value = _safe_float(left)
-    right_value = _safe_float(right)
-    if left_value is None or right_value is None:
-        return None
-    return float(right_value - left_value)
 
 
 def _candidate_metric_delta(left: JsonDict, right: JsonDict) -> JsonDict:

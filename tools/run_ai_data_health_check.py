@@ -32,7 +32,7 @@ def _json_dict(value: object) -> dict[str, object]:
 def _latest_calendar_day(*, now: datetime | None = None) -> str:
     path = Path("trad_data/unified/trading_calendar.csv")
     local_now = now.astimezone() if now is not None else datetime.now().astimezone()
-    # The 20:30 task is intended to include the current session.  Before the
+    # The 21:00 task is intended to include the current session.  Before the
     # evening data-publish window, use the previous calendar date so a reboot
     # or manual run cannot enqueue repairs for an unfinished session.
     effective_date = local_now.date() if local_now.hour >= 20 else local_now.date() - timedelta(days=1)

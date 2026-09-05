@@ -78,6 +78,16 @@ def test_validation_report_container_provider_fixture_exposes_list_alias_differe
     assert svc._list_or_empty(raw_list) is not raw_list
 
 
+def test_validation_report_shared_scalar_helpers_keep_one_implementation() -> None:
+    from zservices.market_env import validation_report_semantic as semantic
+
+    assert svc._float_delta.__code__ is validation_utils._float_delta.__code__
+    assert semantic._float_delta.__code__ is validation_utils._float_delta.__code__
+    assert multi_index_axis._dict_list_or_empty.__code__ is validation_utils._dict_list_or_empty.__code__
+    assert validation_utils._json_int("3.9") == 3
+    assert validation_utils._dict_list_or_empty([{"a": 1}, "ignored"]) == [{"a": 1}]
+
+
 def test_validation_report_defensive_numeric_providers_match_complete_fixture_but_handle_missing_columns() -> None:
     left = {
         "candidate_id": "formal",

@@ -16,6 +16,52 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+
+
+def test_internal_dataset_helpers_keep_independent_shapes_and_rolling_facts() -> None:
+    from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as ds
+
+    first = ds._new_ranker_dataset_parts(feature_cols=("f1", "f2"))
+    second = ds._new_ranker_dataset_parts(feature_cols=("f1", "f2"))
+    assert first["feature_cols"] == ["f1", "f2"]
+    assert set(first["parts_X"]) == {"train", "val", "test"}
+    assert set(first["future_return_parts"]["train"]) == {"5d", "10d", "12d", "20d", "60d"}
+    first["parts_X"]["train"].append("sentinel")
+    assert second["parts_X"]["train"] == []
+
+    state = ds._new_symbol_state(lookahead_days=5)
+    ds._update_symbol_rolling_state(
+        st=state,
+        close=10.0,
+        high=10.5,
+        low=9.5,
+        volume=100.0,
+        raw_close=10.0,
+        raw_amount=1000.0,
+        use_adjusted_price=False,
+        as_of_date="2025-01-01",
+        price_factor=1.0,
+        open_price=9.8,
+    )
+    ds._update_symbol_rolling_state(
+        st=state,
+        close=11.0,
+        high=11.5,
+        low=10.5,
+        volume=120.0,
+        raw_close=11.0,
+        raw_amount=1320.0,
+        use_adjusted_price=False,
+        as_of_date="2025-01-02",
+        price_factor=1.0,
+        open_price=10.8,
+    )
+    assert state.prev_close == 11.0
+    assert state.ret_sum_20 == pytest.approx(0.1)
+    assert state.vol_sum_60 == pytest.approx(220.0)
+    assert state.amt_sum_60 == pytest.approx(2320.0)
+
+
 from pandas.errors import ParserError
 
 _MARKET_ENV_PROBABILITY_JSON = (

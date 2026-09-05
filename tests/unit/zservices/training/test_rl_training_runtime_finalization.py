@@ -20,6 +20,47 @@ from zservices.training.rl_training_runtime_finalize_helpers import (
 )
 
 
+def test_internal_runtime_helpers_preserve_seed_and_selection_artifact_contract() -> None:
+    from zservices.training import rl_training_runtime as runtime
+
+    seed_contract = runtime._build_training_seed_contract(
+        canonical_seed=7,
+        algorithm_seed=11,
+        selection_reuse_required=True,
+    )
+    assert seed_contract["canonical_run_seed"] == 7
+    assert seed_contract["algorithm_seed"] == 11
+    assert seed_contract["algorithm_seed_decoupled"] is True
+    assert seed_contract["selection_reuse_required"] is True
+    assert seed_contract["promotion_eligible"] is False
+
+    artifact = runtime._build_selection_artifact_payload(
+        run_id="rl_test_1",
+        trader_type="stable",
+        as_of_date="2026-09-04",
+        seed=7,
+        selection_mode="reused_artifact",
+        selection_reuse_run_id="rl_source_1",
+        selection_reuse_effective_path=Path("runtime_data/source/selection_symbols.json"),
+        candidate_snapshot_facts={
+            "candidate_snapshot_requested_traders": ["stable"],
+            "candidate_snapshot_trader_counts": {"stable": 2},
+            "candidate_snapshot_is_partial": False,
+        },
+        fine_selection_policy={"preserve_candidate_order": True},
+        training_symbol_holdout_scope="stage1_only",
+        training_symbol_holdout={"excluded_from_fine_count": 0},
+        broad_symbols=["000001.SZ"],
+        broad_train_symbols=["000001.SZ"],
+        holdout_symbols=[],
+        fine_symbols=["000001.SZ"],
+    )
+    assert artifact["schema_version"] == 1
+    assert artifact["selection_reuse_run_id"] == "rl_source_1"
+    assert artifact["candidate_snapshot_requested_traders"] == ["stable"]
+    assert artifact["fine_symbols"] == ["000001.SZ"]
+
+
 def test_write_training_run_manifest_replaces_payload(tmp_path: Path) -> None:
     manifest_path = tmp_path / "run" / "manifest.json"
     manifest_path.parent.mkdir(parents=True)

@@ -33,6 +33,26 @@ JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
 
+def _float_delta(left: object, right: object) -> float | None:
+    """Return the right-minus-left delta for two finite numeric values."""
+    left_value = _safe_float(left)
+    right_value = _safe_float(right)
+    if left_value is None or right_value is None:
+        return None
+    return float(right_value - left_value)
+
+
+def _dict_list_or_empty(value: object) -> JsonRows:
+    """Copy mapping rows from a JSON list, dropping non-object entries."""
+    return [dict(item) for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _json_int(value: object) -> int:
+    """Coerce a JSON numeric value to int, defaulting invalid values to zero."""
+    parsed = _safe_float(value)
+    return int(parsed) if parsed is not None else 0
+
+
 class _TurnOverlapConfigLike(Protocol):
     @property
     def turn_tolerance_days(self) -> int: ...

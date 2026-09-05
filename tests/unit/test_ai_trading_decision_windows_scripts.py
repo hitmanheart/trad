@@ -210,6 +210,7 @@ def test_registration_uses_one_bounded_research_task() -> None:
     )
 
     assert 'TaskName = "trad-ai-trading-decision-shadow"' in text
+    assert '[ValidateRange(5, 1440)][int]$IntervalMinutes = 20' in text
     assert 'DockerBootstrapTaskName = "trad-ai-docker-desktop-bootstrap"' in text
     assert 'New-ScheduledTaskPrincipal -UserId "SYSTEM"' in text
     assert "-MultipleInstances IgnoreNew" in text
@@ -234,8 +235,11 @@ def test_registration_uses_one_bounded_research_task() -> None:
     assert "New-ScheduledTaskTrigger -AtStartup" in text
     assert "-LogonType S4U" in text
     assert 'docker_bootstrap_principal = "current_user_s4u"' in text
-    assert "$firstPremarket = [DateTime]::Today.AddHours(8).AddMinutes(15)" in text
-    assert "for ($offset = 0; $offset -le 45; $offset += $IntervalMinutes)" in text
+    assert "$firstPremarket = [DateTime]::Today.AddHours(6).AddMinutes(30)" in text
+    assert "for ($offset = 0; $offset -le 150; $offset += $IntervalMinutes)" in text
+    assert "$lastPremarketOffset = -1" in text
+    assert "$lastPremarketOffset = $offset" in text
+    assert "if ($premarketTriggers.Count -eq 0 -or $lastPremarketOffset -ne 150)" in text
     assert "New-ScheduledTaskTrigger -Daily -At $firstPremarket.AddMinutes($offset)" in text
     assert "cloud_review" not in text
     assert "runtime_data\\task_requests" not in text

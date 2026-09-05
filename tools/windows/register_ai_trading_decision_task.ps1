@@ -7,7 +7,7 @@ param(
     [string]$ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path,
     [string]$TaskName = "trad-ai-trading-decision-shadow",
     [string]$DockerBootstrapTaskName = "trad-ai-docker-desktop-bootstrap",
-    [ValidateRange(5, 1440)][int]$IntervalMinutes = 15,
+    [ValidateRange(5, 1440)][int]$IntervalMinutes = 20,
     [string]$CodexHome = $env:CODEX_HOME,
     [string]$UserProfilePath = $env:USERPROFILE,
     [string]$CodexCommand = "",
@@ -145,14 +145,22 @@ $action = New-ScheduledTaskAction `
 # duration, which can leave the one-time trigger stuck after its first run.
 # Anchor polling to fixed premarket times instead of registration time.  The
 # ScheduledTasks module does not support repetition on a daily trigger, so
-# create a small deterministic set of daily triggers through 09:00.  A
-# registration during the afternoon therefore cannot postpone the next
-# morning's first attempt until that afternoon.
-$firstPremarket = [DateTime]::Today.AddHours(8).AddMinutes(15)
+# create deterministic daily triggers from 06:30 through 09:00 (20 minutes by
+# default).  A registration during the afternoon therefore cannot postpone
+# the next morning's first attempt until that afternoon; the runner still
+# enforces the policy deadline at 09:10.
+$firstPremarket = [DateTime]::Today.AddHours(6).AddMinutes(30)
 $premarketTriggers = [System.Collections.Generic.List[object]]::new()
-for ($offset = 0; $offset -le 45; $offset += $IntervalMinutes) {
+$lastPremarketOffset = -1
+for ($offset = 0; $offset -le 150; $offset += $IntervalMinutes) {
     $premarketTriggers.Add(
         (New-ScheduledTaskTrigger -Daily -At $firstPremarket.AddMinutes($offset))
+    )
+    $lastPremarketOffset = $offset
+}
+if ($premarketTriggers.Count -eq 0 -or $lastPremarketOffset -ne 150) {
+    $premarketTriggers.Add(
+        (New-ScheduledTaskTrigger -Daily -At $firstPremarket.AddMinutes(150))
     )
 }
 $trigger = @($premarketTriggers)

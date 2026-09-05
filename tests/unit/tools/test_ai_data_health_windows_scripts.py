@@ -17,8 +17,9 @@ def test_registration_script_has_daily_weekly_system_contract() -> None:
     text = (_root() / "tools/windows/register_ai_data_health_tasks.ps1").read_text(encoding="utf-8")
 
     assert 'New-ScheduledTaskPrincipal -UserId "SYSTEM"' in text
-    assert 'DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At "20:30"' in text
+    assert 'DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At "21:00"' in text
     assert 'DaysOfWeek Saturday -At "03:00"' in text
+    assert 'daily_schedule = "weekdays 21:00"' in text
     assert "Grant-ScheduledTaskReadExecute" in text
     assert "run_ai_data_health_host.ps1" in text
 

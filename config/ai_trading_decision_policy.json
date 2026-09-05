@@ -1,7 +1,7 @@
 {
   "schema_version": "ai_trading_decision_policy_v3",
   "enabled": true,
-  "policy_version": "ai_trading_decision_p1_20260828_v10",
+  "policy_version": "ai_trading_decision_p1_20260904_v11",
   "transport": "codex_cli",
   "provider": "tokenbook",
   "provider_base_url": "https://www.tokenbook.cc/v1",
@@ -14,7 +14,7 @@
   "timeout_seconds": 600,
   "max_attempts": 2,
   "premarket_timezone": "Asia/Shanghai",
-  "premarket_window_start": "08:15",
+  "premarket_window_start": "06:30",
   "premarket_deadline": "09:10",
   "skill_paths": [
     "ai_trading/skills/stock-discovery/SKILL.md",
