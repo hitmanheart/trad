@@ -62,6 +62,25 @@ def _host_path_from_container_path(s: str) -> Path:
     return Path(p)
 
 
+def _resolve_existing_path(path_s: str) -> Path | None:
+    raw = str(path_s or "").strip()
+    if not raw:
+        return None
+    candidates = [Path(raw), _host_path_from_container_path(raw)]
+    seen: set[str] = set()
+    for candidate in candidates:
+        normalized = candidate.as_posix()
+        if normalized in seen:
+            continue
+        seen.add(normalized)
+        try:
+            if candidate.exists():
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
 def _fmt_float(v: object, nd: int = 6) -> str:
     try:
         if v is None:
@@ -157,17 +176,11 @@ def _build_observation_summary(
 
 
 def _load_manifest_for_handoff(manifest_path: str) -> dict[str, object]:
-    mp = str(manifest_path or "").strip()
-    if not mp:
-        return {}
-    p = Path(mp)
-    if not p.exists():
-        p2 = _host_path_from_container_path(mp)
-        p = p2 if p2.exists() else p
-    if not p.exists():
+    path = _resolve_existing_path(manifest_path)
+    if path is None:
         return {}
     try:
-        return _read_json(p)
+        return _read_json(path)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
         return {}
 
@@ -490,22 +503,19 @@ def _load_homogeneity_avg(batch_obj: dict[str, object]) -> tuple[str, str]:
     hp_s = str(hp or "").strip()
     if not hp_s:
         return "-", "-"
-    p = Path(hp_s)
-    if not p.exists():
-        p2 = _host_path_from_container_path(hp_s)
-        p = p2 if p2.exists() else p
-    if not p.exists():
+    path = _resolve_existing_path(hp_s)
+    if path is None:
         return "-", hp_s
     try:
-        obj = _read_json(p)
+        obj = _read_json(path)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
-        return "-", str(p.as_posix())
+        return "-", str(path.as_posix())
 
     v = _safe_get(obj, "summary", "action_rates_cosine", "avg")
     if not isinstance(v, (int, float)):
         v = obj.get("avg_cosine_similarity")
     if isinstance(v, (int, float)):
-        return _fmt_float(v), str(p.as_posix())
+        return _fmt_float(v), str(path.as_posix())
 
     vals: list[float] = []
     for row in _as_list(obj.get("pairwise")):
@@ -515,24 +525,18 @@ def _load_homogeneity_avg(batch_obj: dict[str, object]) -> tuple[str, str]:
         if isinstance(value, (int, float)):
             vals.append(float(value))
     if not vals:
-        return "-", str(p.as_posix())
-    return _fmt_float(sum(vals) / float(len(vals))), str(p.as_posix())
+        return "-", str(path.as_posix())
+    return _fmt_float(sum(vals) / float(len(vals))), str(path.as_posix())
 
 
 def _load_optional_report(path_s: str) -> tuple[dict[str, object], str]:
-    raw = str(path_s or "").strip()
-    if not raw:
-        return {}, ""
-    p = Path(raw)
-    if not p.exists():
-        p2 = _host_path_from_container_path(raw)
-        p = p2 if p2.exists() else p
-    if not p.exists():
+    path = _resolve_existing_path(path_s)
+    if path is None:
         return {}, ""
     try:
-        return _read_json(p), str(p.as_posix())
+        return _read_json(path), str(path.as_posix())
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
-        return {}, str(p.as_posix())
+        return {}, str(path.as_posix())
 
 
 def _fmt_budget_compact(node: object) -> str:

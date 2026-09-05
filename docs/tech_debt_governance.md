@@ -57,11 +57,13 @@
 
 ### AI 运行暂存目录盘点（2026-09-05）
 
-- `ai_trading/runtime/_tmp/` 当前仅发现一份任务注册日志（保留作运维审计）和一个无文件的历史 runner validation 目录；未发现代码、调度、UI 或决策消费者读取该历史目录。空目录列为退役候选，待明确授权后再删除，不把注册日志误当交易事实。
+- `ai_trading/runtime/_tmp/` 原有 `runner_validation_20260901/` 仅含两个空目录；已核实无 Git 跟踪项、无代码/调度/UI/决策消费者、无审计或回滚价值后物理删除。`register_task_log_20260903.txt` 仍保留作运维审计，不属于交易事实。
 
 ### RL 批次摘要路径解析收口（2026-09-05）
 
 - `tools/show_rl_training_batch_summary.py::_load_optional_json` 已复用同文件的 `_resolve_existing_path`，移除重复的容器路径回退逻辑；仅影响只读报告壳，输入、输出和正式批次产物不变。新增有效 JSON 与无效 JSON 回归测试。
+- `tools/write_rl_training_handoff.py` 的 manifest、同质化和可选报告读取器也统一复用本文件的 `_resolve_existing_path`；仅收口重复路径分支，保持 handoff 输出和报告路径语义不变。
+- `tools/show_stock_selection_quality_summary.py` 的只读摘要边界已复用现有 `JsonDict`，移除无必要的 `Any` 泛型逃逸；输出内容和选股质量口径不变。
 
 ### shim / legacy 入口
 

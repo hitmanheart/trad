@@ -13,7 +13,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-from typing import Any
 
 JsonDict = dict[str, object]
 
@@ -267,7 +266,7 @@ def _print_acceptance_summary(repair_payload: JsonDict | None, *, trader_filter:
         )
 
 
-def _print_scope_summary(repair_payload: dict[str, Any] | None, *, trader_filter: str | None = None) -> None:
+def _print_scope_summary(repair_payload: JsonDict | None, *, trader_filter: str | None = None) -> None:
     payload = repair_payload if isinstance(repair_payload, dict) else {}
     if not payload:
         return
@@ -319,7 +318,7 @@ def _print_scope_summary(repair_payload: dict[str, Any] | None, *, trader_filter
         )
 
 
-def _print_cache_summary(repair_payload: dict[str, Any] | None) -> None:
+def _print_cache_summary(repair_payload: JsonDict | None) -> None:
     payload = repair_payload if isinstance(repair_payload, dict) else {}
     if not payload:
         return
@@ -348,14 +347,14 @@ def _print_cache_summary(repair_payload: dict[str, Any] | None) -> None:
 
 
 def _print_text_summary(
-    payload: dict[str, Any],
+    payload: JsonDict,
     *,
     trader_filter: str | None = None,
-    repair_payload: dict[str, Any] | None = None,
+    repair_payload: JsonDict | None = None,
 ) -> None:
     by_trader = _as_dict(payload.get("by_trader"))
     traders = [str(trader_filter)] if trader_filter and str(trader_filter) in by_trader else list(by_trader.keys())
-    horizon_key_map: dict[str, Any] = {}
+    horizon_key_map: dict[str, object] = {}
     for trader_payload in by_trader.values():
         if not isinstance(trader_payload, dict):
             continue

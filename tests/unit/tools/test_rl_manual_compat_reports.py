@@ -43,6 +43,7 @@ from tools.write_rl_training_handoff import (
     _build_new_standard_precheck_summary as build_handoff_new_standard_precheck_summary,
     _build_reward_knob_audit_summary as build_handoff_reward_knob_audit_summary,
     _build_role_behavior_summary as build_handoff_role_behavior_summary,
+    _load_optional_report,
 )
 
 
@@ -71,6 +72,16 @@ def test_show_batch_optional_json_reports_invalid_existing_file(tmp_path: Path) 
     payload, resolved = _load_optional_json(str(payload_path))
 
     assert payload == {}
+    assert resolved == payload_path.as_posix()
+
+
+def test_handoff_optional_report_reuses_existing_path_resolution(tmp_path: Path) -> None:
+    payload_path = tmp_path / "report.json"
+    payload_path.write_text(json_dumps({"status": "ok"}), encoding="utf-8")
+
+    payload, resolved = _load_optional_report(str(payload_path))
+
+    assert payload == {"status": "ok"}
     assert resolved == payload_path.as_posix()
 
 
