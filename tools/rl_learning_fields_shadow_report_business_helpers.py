@@ -46,10 +46,6 @@ def _as_dict(value: object) -> JsonDict:
     return value if isinstance(value, dict) else {}
 
 
-def _as_list(value: object) -> list[object]:
-    return value if isinstance(value, list) else []
-
-
 def _append_note(base_note: object, extra_note: object) -> str:
     parts = [str(x).strip() for x in [base_note, extra_note] if str(x).strip()]
     return "；".join(parts)

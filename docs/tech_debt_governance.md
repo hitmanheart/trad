@@ -37,12 +37,30 @@
 
 ## 当前状态摘要
 
+### Daily workflow 日期级幂等（2026-09-06）
+
+- `SchedulerWorkflowFactory.create_daily_workflow()` 默认按 `as_of_date` 复用已有 daily workflow；查找顺序为当前 scheduler 内存任务、任务队列和持久化 task history，默认 ID 收口为 `daily_workflow_YYYYMMDD`，不再用时间戳制造同日重复 DAG。
+- 只有显式 `force=true` 才允许为修复/恢复建立独立 workflow id；启动恢复沿用原 DAG 并显式 force。任务请求 receipt 留存 force 事实。
+- 创建阶段复用既有 `process_lock` 作为运行期跨进程互斥；锁文件不属于业务 SSOT。任务类型、DAG 依赖、计划、账户、订单、模型和正式产物 schema 均未改变。
+- Docker/app 已验证 scheduler workflow factory、启动恢复、task request inbox 定向 pytest，相关 ruff、compileall、mypy 通过。后续若调整持久化状态加载，必须补重启/failed/running/completed 语义测试。
+
 ### 训练 runtime 内部组织治理（2026-09-04）
 
 - `stock_selection_lgbm_ranker_ssot_dataset_service.py` 保持三条既有数据入口和 v3–v11.1 特征/标签语义不变；共享扫描与迭代器复用滚动状态及 dataset parts 初始化 helper，减少重复初始化和状态更新代码。
 - `lgbm_training_runtime.py` 保持正式训练入口、数据集请求、模型产物及 manifest/history/latest 语义不变；软丢弃特征告警改由内部只读 helper 汇总。
 - 2026-09-05 退役 `tools/diagnostics/metadata_and_storage_check.py` 及其专属 mypy 白名单；全仓无消费者，统一元数据一致性检查和缺口诊断已覆盖其职责。未改变元数据生产、下载、训练、交易或调度语义。
+- 2026-09-05 清理 `temp/` 下 3 个无 Git 跟踪、无仓内消费者的一次性探针/日志，并清除 `ai_local/runtime/runs/architecture_health_review_20260902/.run.lock` 孤立锁；删除前均已备份或确认已有终态回执，不涉及正式 SSOT、账户、模型或调度。
+- 2026-09-05 production true-strict 全量复核首次暴露 8 个文件共 23 个类型错误；已完成无语义变化的类型收窄：缓存整数解析、numpy 序列边界、显式 re-export、嵌套 JSON 容器、非数值排名安全拒收，以及三个 facts-only 读板 payload 变量收窄。全量 594 个文件现已 `mypy` 通过，未使用 `Any` 或 ignore 掩盖问题。
+- `lgbm_training_runtime.py` 中 `_train_supervised_baseline_models`、`_build_features_and_label`、`_train_lgbm_ranker_models_from_selection_history` 当前无仓内调用，但会写模型/manifest；因可能存在仓外人工调用，暂保留为隔离 legacy surface。删除前必须取得外部使用确认并完成产物回滚评估，不得恢复为正式训练入口。
 - 2026-09-05 清理了该 runtime 中未消费的 `_normalise_ohlcv_df`；当前 style-fit 与正式数据处理继续使用共享层 canonical 实现。文件中旧的 supervised/LGBM 私有训练函数仍未发现仓内消费者，但因可能存在仓外人工调用暂保留，禁止直接恢复为正式入口。
+- 2026-09-05 删除两个只读报告中的零调用私有 helper：`rl_learning_fields_shadow_report_business_helpers._as_list` 与 `trading_policy_tuning_gate_preview._mean`；未改变报告字段、写盘路径、训练、资金或正式消费者。
+- 2026-09-06 将 `run_optuna_research_once.py` 与 `run_optuna_research_batch.py` 的同实现 `_pick_top_count_entry` 收口到既有 `tools/optuna_research_runtime_helpers.py::pick_top_count_entry`；仅减少研究报告聚合重复代码，不改变训练、模型产物、manifest/latest/history 或正式消费者。
+- 2026-09-06 清理两个 UI 只读服务中的零调用私有 helper：`zui/services/rl_research_data_service.py` 的 `_yes_no_unknown`、`_number_text`，以及 `zui/services/manual_review_data_service.py` 的 `_utc_now_iso`、`_append_jsonl`。仓内无消费者，canonical ack 与既有 view-model 输出不变；不影响正式交易、账户、模型、调度或产物边界。
+- 2026-09-06 修补团队快照 `last` 单调判断的日期兼容性：`team_account_exposure` 与 `team_seat_budget` 同时接受 `YYYY-MM-DD`、`YYYYMMDD`，非法日期仍拒绝更新。该修补防止紧凑格式快照被静默视为无效，不改变 history、账户/预算字段或正式交易语义，并补充合法格式回归测试。
+- 2026-09-06 修复计划产物上下文在 Windows 上输出反斜杠的跨平台回归；`canonical_path`、`governed_path` 和 `formal_baseline_path` 统一按项目约定输出 POSIX 分隔符。仅影响 readout 字符串，不改变计划文件路径或交易语义。
+- 2026-09-06 清理 3 个只读 UI 页面中的 6 个零调用私有 helper：RL 研究页 4 个、晋升审核页 1 个、交易开关页 1 个。仓内无调用、导出或动态注册引用，页面公共入口和只读输出不变；不影响正式交易、账户、模型、调度或产物边界。
+- 2026-09-06 清理 `stock_selection_snapshot_replay_service.py` 中 8 个零调用私有 helper（计数、旧阶段复用判断、旧日期/本地末日解析和未使用日历壳）。仓内无调用、导出或动态注册引用；正式选股回放入口、快照写入、PIT 口径和研究隔离不变。
+- 2026-09-06 优化两个只读治理扫描器：`scan_broken_init_imports.py` 仅扫描源码/测试包并跳过根级生成目录，`complexity_analyzer.py` 在单次报告内复用 AST 解析且每次新报告先清空缓存。二者均不写正式产物；前者实际扫描 169 个初始化文件无异常，后者 `--no-write` 完成 882 个源码文件扫描，输出字段和阈值不变。
 - 2026-09-05 清理了 ranker dataset service 中未消费的本地 stock_basic loader；两处生产调用继续使用 `share.utils.stock_basic_snapshot.load_latest_stock_basic_snapshot`，数据读取和 PIT 语义不变。
 - `rl_training_runtime.py` 保持训练环境、reward/action/observation、registry 和产物顺序不变；种子契约与 selection artifact 构造改由内部 helper 负责，公共入口和测试兼容导入面保留。
 - 本批仅为同文件内部重构；Docker/app 定向 ruff 与 selector、LGBM、RL 训练测试通过。后续若要合并 feature dispatch，必须先补 shared/iterator 行为等价测试。
@@ -84,7 +102,7 @@
 - 交易计划页已停止读取和展示永久退役的 `weekly_governance_review.position_sizing_auto_review`；保留当天计划自身的仓位模式、Bayes 门禁、市场四态和下游控仓解释，减少一次无价值 runtime I/O 与“已跳过也像在运行”的误导。
 - `zservices/trading/score_return_calibration_service.py` 的生成函数 docstring 已明确全局 latest/history 只是 legacy compatibility output，避免代码注释把已退役产物写成当前 SSOT；运行逻辑不变。
 - `zservices/preflight/weekly_governance_review_service.py` 已删除不可达的 Bayes/Kelly 周度自动刷新、policy 生成、promotion 告警及旧 trader style 汇总私有链；周评审只保留既有 `skipped` 兼容字段，显式研究 compare 入口与正式交易语义均不变。对应测试已移除对退役实现的文件、路径和 monkeypatch 依赖，改为只验证兼容 schema。
-- `weekly_governance_review_service.py` 同时删除旧摘要链遗留的零调用 `_safe_float`；测试移除恒真的 `n_total >= 0` 断言。`task_request_inbox.py` 因显式传递隔离 calibration/posterior 路径增加 4 行，large-file 已审核基线同步为 1595；这是研究证据防串窗所需字段，不改变 request 类型、调度入口或正式交易语义。
+- `weekly_governance_review_service.py` 同时删除旧摘要链遗留的零调用 `_safe_float`；测试移除恒真的 `n_total >= 0` 断言。`task_request_inbox.py` 的 large-file 已审核基线同步为 1631：本轮新增的 scheduler 自有 history 根隔离、显式 force 幂等恢复和请求回执留痕是正式调度防串窗/防重复执行所需边界，不改变 request 类型、调度入口或正式交易语义。
 - 研究证据防未来泄漏接线使两个 offline compare、计划生成编排和 shared config resolver 的行数超过旧 large-file 基线；复核确认它们都复用 `research_evidence_resolver.py`，增长分别承担逐窗口解析、证据身份留痕和默认关闭的显式路径覆盖。已按实际行数更新四个审核基线并记录原因；没有提高 1500 行纳管门槛，也没有以删正确性逻辑换取降行数。
 - `research_evidence_resolver.py` 进一步修复了 paper-only posterior 的窗口日期解析与 preflight 读板：governed 证据可用时优先使用 governed，只有 governed 不可用且 paper 已 ready 时才读取 paper；两种 compare 证据均保持内存桥接、按窗口解析和 fail-closed。新增回归覆盖 paper-only 与 governed/paper 同时存在的场景，未改变正式计划、账户、订单或训练语义。
 - `make governance-quick` 已确认会进入不写 weekly SSOT 的 legacy 分支，并因缺少 `--offline-eval-history-dir` 必然失败。现已删除该坏目标及 CLI 的三个 `--skip-*` legacy 参数/分支，只保留 `make governance` 对应的唯一 weekly governance SSOT 入口；不改变 scheduler request、周评审 service、正式交易或历史产物。
@@ -132,7 +150,7 @@
 - 本轮追加收窄 `formal_evidence_summary_rl_migration.py`、`held_action_same_direction_assist_apply_candidate_compare_service.py`、`theme_structure_forward_validation_service.py`、`style_fit_shadow_report_service.py` 四个只读/研究读板边界；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 727 降至 658，未改变正式交易、scheduler、训练或模型产物语义。
 - 本轮继续收窄 `profit_path_diagnostics_result_builders.py` 赚钱链诊断结果 builder：将稳定 readout 输出补为 `TypedDict`，动态 JSON 输入边界收敛到 `Mapping[str, object]` / `dict[str, object]`，`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 658 降至 629；不改变损耗判断、输出字段、执行事实读取或正式交易语义。
 - 本轮继续收窄 `held_action_score_report_service.py` 外围报告契约：补齐 held action score report / trader report / summary / artifacts 的 `TypedDict`，将 JSON helper 与 supervised label/calibration payload 收敛到 `dict[str, object]`，并用最小 `predict()` Protocol 表达 shadow pipeline 边界；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 629 降至 619，不改变 held-action bridge、模型预测规则、formal_candidate 或正式持仓/下单语义。
-- 本轮继续收窄 `weekly_s1_s3_readonly_probe_service.py` 只读探针契约：将 JSON helper、S1/S3 probe report、results/write_scope/artifacts 边界收敛到 `dict[str, object]` / `TypedDict`；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 619 降至 610，不触发完整 weekly 治理写入链，不改变订单、仓位、selector registry、RL artifact 或正式消费者。
+- 历史记录：`weekly_s1_s3_readonly_probe_service.py` 曾是 S1/S3 只读探针，后续已连同 CLI、canonical 导出、测试和配置统一退役；当前 brief/weekly 入口承载同类只读事实，不恢复该临时链。
 - 本轮继续收窄 `distribution_t_track_backfill_service.py` research-only 回填报告契约：将 plan context、run row、summary、artifacts 和回填 report 补为 `TypedDict`，将下游 research payload 边界收敛到 `dict[str, object]`；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 610 降至 601，不改变 snapshot/fact/adjustment/long-window/phase5/formal-pre-review 的调用顺序、写入路径或 history keep 语义。
 - 本轮继续收窄 `d1_observation_preflight_service.py` 训练 observation preflight 报告契约：将 fail-closed 报告、sector mapping diag、auto repair hints 和 JSON 写盘边界收敛到 `TypedDict` / `dict[str, object]`；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 601 降至 592，不改变 latest_complete_trade_date 选择、CYQ/板块对齐检查、阻断原因或 D1 训练前置语义。
 - 本轮继续收窄 `formal_evidence_summary_payload.py` / `formal_evidence_summary_utils.py` formal evidence 聚合与读盘工具壳契约：将 RL closure readiness compact、raw input 汇总边界、JSON helper 和 section filter 收敛到 `TypedDict` / `Mapping[str, object]` / `dict[str, object]`，并兼容旧 `formal_evidence_summary_service.py` 统一导出命名空间；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 592 降至 580，不改变 section 名称、过滤规则、读盘路径或 formal evidence summary 消费语义。
@@ -14446,7 +14464,27 @@
 - 长窗评估继续直接使用共享层的交易日列表与缓存未来收益计算；不改变研究-only 产物、输入输出、评估口径、正式消费者、模型、账户或调度语义。
 - Docker/app：服务定向 pytest 4 passed，ruff、mypy、compileall、`check_repo_governance.py` 和 `git diff --check` 通过；静态扫描无残留 wrapper 引用。
 
+### 团队快照 last 指针单调更新护栏（2026-09-05，北京时间）
+
+- `team_account_exposure_last.json` 与 `team_seat_budget_last.json` 只允许由 `as_of_date` 不早于当前 last 的有效快照更新；无效日期或迟到历史补跑只能写入对应 history 文件，不能回写 last。
+- 本规则修复了旧日期补跑覆盖较新正式快照的风险；不改变 history 留痕、账户事件、资金/仓位计算、计划消费或预算口径。
+- 发现的 2026-04-17 错误 last 已先备份，再用已核验且与 accounting 同日的 2026-09-04 history 原子恢复；备份位于 `backups/team_snapshot_pointer_repair_20260905_214459/`，可用于回滚核对。
+- 回归测试覆盖两个服务的“last 不倒退、history 仍保留”行为；后续若发现 last 与 accounting 日期不一致，应先核验来源进程，再按同一备份/原子替换方式修复。
+
+### 团队快照并发写入护栏（2026-09-06，北京时间）
+
+- 调研确认：scheduler 的 `max_instances=1` 只限制同一 APScheduler job，线程池、启动补跑、人工 request 和显式研究调用仍可能同时进入 team snapshot writer；此前“读取 last→比较→写入”的顺序存在 TOCTOU，固定 `.tmp` 也可能互相争用。
+- `team_account_exposure_service.py` 与 `team_seat_budget_snapshot_service.py` 现复用 `zinfra.utils.process_lock`，在各自输出根的 lock 内完成读取、日期比较、原子写入 last/history；锁忙会显式失败，不静默跳过或覆盖，history 仍按原日期保留。
+- `process_lock.py` 现对 Linux 使用 `fcntl.flock`、对 Windows 使用 `msvcrt.locking`；团队快照写入竞争在计划诊断层向上抛出，交由既有 scheduler 重试，不再把“未写入快照”伪装成普通 facts-only 缺口。
+- 新增并发回归覆盖四个日期、两类 writer 的线程竞争，证明 last 不早于最新候选且每个 history 文件仍存在。该修复不改变字段、交易计划、账户资金、模型、调度或研究/正式路径语义。
+- 尚未改变 daily workflow 的日期级幂等；正式部署仍必须保持单一 scheduler。该项应作为后续独立高风险治理，不能与快照锁修复混做。
+
 ## 历史归档索引
+
+### 2026-09-06 本地模型任务信封清理
+
+- 已安全退役两份无后续价值的失败只读任务信封：`ai_local/runtime/tasks/governance_retirement_review_20260905.json`、`governance_zero_helper_review_20260905.json`。
+- 退役前备份至 `backups/retired_ai_local_tasks_20260906/` 并完成 SHA-256 一致性核验；运行目录的失败回执保留，避免丢失审计证据。该动作无正式消费者，不影响业务主链。
 
 - 完整快照：`docs/tech_debt/archive/tech_debt_governance_full_2026_06_21.md`
 - 2026-06-20/21 的 README 瘦身、manual compat 下沉、selector repair 下沉、generate.py 壳下沉、preflight canonical 收口、local import 批次等详细记录均在完整快照中。

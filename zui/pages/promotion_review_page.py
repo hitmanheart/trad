@@ -804,48 +804,6 @@ def _render_execution_sanity_summary(payload: JsonDict) -> None:
                 st.caption(f"历史拒单分类（top）：{txt}")
 
 
-def _render_fitness_summary(payload: JsonDict) -> None:
-    summary = _dict_field(payload, "summary")
-    if not summary:
-        return
-
-    st.subheader("统一评分（FitnessPolicy，只读监控）")
-    avg_ret = summary.get("avg_gov_minus_cand_ret")
-    avg_fit = summary.get("avg_gov_minus_cand_fitness")
-    c1, c2 = st.columns(2)
-    with c1:
-        st.metric("平均收益差(governed-candidate)", _fmt_float(avg_ret))
-    with c2:
-        st.metric("平均评分差(governed-candidate)", _fmt_float(avg_fit))
-
-    inputs = _dict_field(payload, "inputs")
-    fp = _dict_field(inputs, "fitness_policy")
-    if fp:
-        st.caption(
-            "统一评分策略(fitness_policy，只读快照): "
-            f"版本(version)={fp.get('policy_version_id')}, 模式(mode)={fp.get('mode')}"
-        )
-
-    rows = _dict_rows_field(payload, "rows")
-    if not rows:
-        return
-
-    view: JsonRows = []
-    for r in rows:
-        view.append(
-                {
-                    "Trader": r.get("trader_type"),
-                    "持有窗口": r.get("horizon_used"),
-                    "收益差(governed-candidate)": r.get("gov_minus_cand_ret"),
-                    "评分差(governed-candidate)": r.get("gov_minus_cand_fitness"),
-                    "原因": r.get("reason"),
-                }
-            )
-    if view:
-        st.caption("分 Trader 对照（只读）")
-        st.dataframe(pd.DataFrame(view), use_container_width=True, hide_index=True)
-
-
 class PromotionReviewPage(ZBasePage):
     def __init__(self) -> None:
         super().__init__(page_name="promotion_review", title="晋升证据审核详情")

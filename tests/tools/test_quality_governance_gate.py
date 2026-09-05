@@ -54,7 +54,7 @@ def test_quality_governance_report_matches_current_mypy_gate_modes() -> None:
     assert mypy["production_strict_island_count"] >= 66
     assert mypy["production_strict_island_minimum"] == 66
     assert mypy["production_strict_island_no_regression"] is True
-    assert mypy["production_true_strict_count"] >= 595
+    assert mypy["production_true_strict_count"] >= 594
     assert mypy["ci_production_true_strict_mode"] == "hard_gate"
     assert mypy["local_default_strict_module_count"] >= 3
     assert "share.contracts.*" in mypy["local_default_strict_modules"]
@@ -440,7 +440,7 @@ def test_quality_governance_cli_summary_is_machine_readable(capsys) -> None:
     assert payload["mypy_ci_semantics"] == "strict_island_gate"
     assert payload["mypy_production_strict_island_count"] >= 66
     assert payload["mypy_production_strict_no_regression"] is True
-    assert payload["mypy_production_true_strict_count"] >= 595
+    assert payload["mypy_production_true_strict_count"] >= 594
     assert payload["mypy_production_true_strict_in_ci"] is True
     assert payload["mypy_production_true_strict_mode"] == "hard_gate"
     assert payload["mutation_profile_count"] >= 4
@@ -545,7 +545,6 @@ def test_quality_governance_cli_prints_mypy_production_strict_command(capsys) ->
     assert "zservices/preflight/strategy_quality_service.py" in out
     assert "zservices/preflight/structure_intent_research_readout_service.py" in out
     assert "zservices/preflight/weekly_governance_review_service.py" in out
-    assert "zservices/preflight/weekly_s1_s3_readonly_probe_service.py" in out
     assert "zservices/preflight/cache_governance_inventory_service.py" in out
     assert "zservices/preflight/context_hub_manifest_service.py" in out
     assert "zservices/preflight/cognitive_asset_manifest_service.py" in out

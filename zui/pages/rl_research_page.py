@@ -237,10 +237,6 @@ def _bool_text(value: object) -> str:
     return "是" if bool(value) else "否"
 
 
-def _yes_no_text(value: object) -> str:
-    return "是" if bool(value) else "否"
-
-
 def _cn_or_na(value: object) -> str:
     text = str(value or "").strip()
     return text if text else "未回填"
@@ -271,25 +267,6 @@ def _first_dict(values: list[object]) -> dict[str, object]:
     if not values:
         return {}
     return _object_dict(values[0])
-
-
-def _track_card(phase5_card: dict[str, object], track_id: str) -> dict[str, object]:
-    for track_card in _list_value(phase5_card, "track_cards"):
-        track_dict = _object_dict(track_card)
-        if str(track_dict.get("track_id") or "") == track_id:
-            return track_dict
-    return {}
-
-
-def _compact_track_summary(prefix: str, detail: str) -> str:
-    text = str(detail or "").strip()
-    return f"{prefix}｜{text}" if text else prefix
-
-
-def _extract_metric(metrics: object, key: str) -> str:
-    metric_dict = _object_dict(metrics)
-    value = metric_dict.get(key)
-    return _cn_or_na(value)
 
 
 def _phase5_summary_text(card: dict[str, object]) -> str:

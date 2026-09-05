@@ -147,6 +147,7 @@ class _TaskRequestScheduler(Protocol):
         *,
         as_of_date: str | None = None,
         workflow_id: str | None = None,
+        force: bool = False,
     ) -> str: ...
 
     def _create_weekly_lgbm_training_workflow(
@@ -162,11 +163,30 @@ def _create_daily_workflow(
     *,
     as_of_date: str | None,
     workflow_id: str,
+    force: bool = False,
 ) -> str:
     create_workflow = getattr(scheduler, "create_daily_workflow", None)
     if callable(create_workflow):
+        if force:
+            return str(
+                create_workflow(
+                    as_of_date=as_of_date,
+                    workflow_id=workflow_id,
+                    force=True,
+                )
+            )
         return str(create_workflow(as_of_date=as_of_date, workflow_id=workflow_id))
-    return str(scheduler._create_daily_workflow(as_of_date=as_of_date, workflow_id=workflow_id))  # noqa: SLF001 - compatibility with existing scheduler fakes
+    if force:
+        return str(
+            scheduler._create_daily_workflow(
+                as_of_date=as_of_date,
+                workflow_id=workflow_id,
+                force=True,
+            )
+        )  # noqa: SLF001 - compatibility with existing scheduler fakes
+    return str(
+        scheduler._create_daily_workflow(as_of_date=as_of_date, workflow_id=workflow_id)
+    )  # noqa: SLF001 - compatibility with existing scheduler fakes
 
 
 def _create_weekly_lgbm_training_workflow(
@@ -461,6 +481,8 @@ def list_active_data_download_tasks(
 
     from .defaults import DEFAULT_TASK_TIMEOUT, resolve_history_dir
 
+    if history_dir == "":
+        return []
     history_path = Path(resolve_history_dir(history_dir=history_dir))
     if not history_path.exists():
         return []
@@ -523,6 +545,17 @@ def list_active_data_download_tasks(
             break
 
     return snapshots
+
+
+def _list_active_downloads_for_scheduler(
+    scheduler: object,
+    *,
+    limit: int = 50,
+) -> JsonRows:
+    """Read active downloads from the scheduler's own history root only."""
+    config = getattr(scheduler, "config", None)
+    history_dir = str(getattr(config, "history_dir", "") or "").strip()
+    return list_active_data_download_tasks(history_dir=history_dir, limit=limit)
 
 
 def _utc_now_iso() -> str:
@@ -887,7 +920,7 @@ def process_task_request_inbox(
                     md["data_types"] = ["fina_indicator"]
 
                 requested_types = _normalize_data_type_values(data_types)
-                active_downloads = list_active_data_download_tasks(limit=50)
+                active_downloads = _list_active_downloads_for_scheduler(scheduler, limit=50)
                 conflicting_downloads: JsonRows = []
                 for active in active_downloads:
                     active_md = active.get("metadata")
@@ -968,8 +1001,9 @@ def process_task_request_inbox(
                         f"daily_workflow_{parsed_day.strftime('%Y%m%d')}_"
                         f"manual_{rid[:8]}"
                     )
+                force_workflow = payload.get("force") is True
 
-                active_downloads = list_active_data_download_tasks(limit=50)
+                active_downloads = _list_active_downloads_for_scheduler(scheduler, limit=50)
                 daily_conflicting_downloads: JsonRows = []
                 for active in active_downloads:
                     active_md = active.get("metadata")
@@ -1008,10 +1042,12 @@ def process_task_request_inbox(
                     scheduler,
                     as_of_date=as_of_date,
                     workflow_id=workflow_id,
+                    force=force_workflow,
                 )
                 created_task_ids.append(str(created_workflow_id or workflow_id))
                 resolved["as_of_date"] = as_of_date
                 resolved["workflow_id"] = str(created_workflow_id or workflow_id)
+                resolved["force"] = force_workflow
 
             elif rtype == "weekly_lgbm_training_workflow":
                 workflow_id = str(payload.get("workflow_id") or "").strip()

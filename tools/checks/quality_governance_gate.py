@@ -416,7 +416,6 @@ MYPY_PRODUCTION_TRUE_STRICT_FILES = (
     "zservices/preflight/theme_structure_forward_validation_service.py",
     "zservices/preflight/theme_structure_research_readout_service.py",
     "zservices/preflight/weekly_governance_review_service.py",
-    "zservices/preflight/weekly_s1_s3_readonly_probe_service.py",
     "zservices/registry/__init__.py",
     "zservices/review/__init__.py",
     "zservices/sector/__init__.py",

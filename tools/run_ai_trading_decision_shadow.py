@@ -10,6 +10,7 @@ import argparse
 import json
 from pathlib import Path
 
+from zinfra.di.bootstrap import initialize_services
 from zservices.preflight.ai_trading_decision_exchange_service import (
     DEFAULT_POLICY_PATH,
     DEFAULT_RESEARCH_ROOT,
@@ -19,13 +20,6 @@ from zservices.preflight.ai_trading_decision_shadow_service import (
     finalize_pending_ai_trading_decision_shadow_plans,
     prepare_ai_trading_decision_shadow_day,
 )
-
-
-def _bootstrap_cli_services() -> None:
-    from zinfra.di.bootstrap import get_container
-    from zinfra.di.service_bootstrap import bootstrap_services
-
-    bootstrap_services(get_container())
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -59,7 +53,7 @@ def main() -> int:
     project_root = Path(str(args.project_root))
     policy_path = Path(str(args.policy_path))
     research_root = Path(str(args.research_root))
-    _bootstrap_cli_services()
+    initialize_services()
     if args.command == "prepare":
         result = prepare_ai_trading_decision_shadow_day(
             as_of_date=str(args.as_of_date),

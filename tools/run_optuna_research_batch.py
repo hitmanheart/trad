@@ -27,6 +27,7 @@ from tools.export_rl_optuna_batch_algo_overrides import (
 from tools.optuna_research_runtime_helpers import (
     build_curriculum_alignment as _build_curriculum_alignment,
     load_trader_schedule_defaults as _load_trader_schedule_defaults,
+    pick_top_count_entry as _pick_top_count_entry,
 )
 from tools.rl_formal_batch_runner import run_trader_batches
 from tools.run_optuna_research_once import (
@@ -514,30 +515,6 @@ def _build_followup_hints() -> list[str]:
         "收益路径/回撤复核建议继续用 QuantStats 只读报告，不要把它当成正式评估主链。",
         "正式证据仍应回到 offline_eval、promotion_evidence 与统一评估入口，不要直接把 batch best params 当 adopt 结论。",
     ]
-
-
-def _pick_top_count_entry(counts: dict[str, int]) -> dict[str, Any]:
-    normalized: dict[str, int] = {}
-    for key, value in dict(counts or {}).items():
-        text = str(key or "").strip()
-        if not text:
-            continue
-        normalized[text] = int(value or 0)
-    if not normalized:
-        return {
-            "key": "",
-            "count": 0,
-            "share": 0.0,
-        }
-    sorted_items = sorted(normalized.items(), key=lambda item: (-int(item[1]), str(item[0])))
-    total = int(sum(max(int(value), 0) for value in normalized.values()))
-    top_key, top_count = sorted_items[0]
-    share = float(top_count / total) if total > 0 else 0.0
-    return {
-        "key": str(top_key),
-        "count": int(top_count),
-        "share": share,
-    }
 
 
 def _summarize_best_trial_failure_breakdown(trader_runs: list[dict[str, Any]]) -> dict[str, Any]:

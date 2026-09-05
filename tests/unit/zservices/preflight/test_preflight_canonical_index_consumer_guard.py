@@ -167,11 +167,6 @@ def test_selected_readout_consumers_use_canonical_preflight_entries() -> None:
             {"zservices.preflight.style_fit_shadow_report_service"},
         ),
         (
-            "tools/diagnostics/build_weekly_s1_s3_readonly_probe.py",
-            "zservices.preflight.readout.index_service",
-            {"zservices.preflight.weekly_s1_s3_readonly_probe_service"},
-        ),
-        (
             "tools/diagnostics/build_rl_attribution.py",
             "zservices.preflight.readout.index_service",
             {"zservices.preflight.rl_attribution_service"},

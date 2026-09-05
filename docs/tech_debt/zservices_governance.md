@@ -73,7 +73,7 @@
 ## 大文件规模护栏（2026-07-14）
 
 - 目的：让大文件成为可复现、可分类的治理输入；不以缩短文件或低于固定行数作为业务门禁，更不得据此自动拆分正式链路。
-- 统一口径：以 UTF-8 文本的物理行数（包括空行）计数；非空行数仅用于兼容历史盘点。当前 `zcore` 为 `0` 个超过 2,000 物理行，`zservices` 为 `25` 个，最大为 `3,157` 行；按非空行计则为 `18` 个，最大为 `2,915` 行。
+- 统一口径：以 UTF-8 文本的物理行数（包括空行）计数；非空行数仅用于兼容历史盘点。下方数字是 2026-06-21 的历史基线，不代表当前规模；当前规模以 `tools/architecture/architecture_report.py --governance-only --no-write` 的可重建输出为准。历史基线中 `zcore` 为 `0` 个超过 2,000 物理行，`zservices` 为 `25` 个，最大为 `3,157` 行；按非空行计则为 `18` 个，最大为 `2,915` 行。
 - 阈值：超过 `1,500` 物理行必须在 `tests/tools/test_tools_large_file_governance.py` 的 registry 中登记分类；超过 `2,000` 行必须显式标记为 `candidate` 或 `frozen`。registry 同时保存本轮上限基线，未更新文档中的理由和 registry 不得无审计增长。
 - 分类只表示治理路径：`candidate` 先完成边界复核；仅确认属于已有无写盘读板/报告边界后才可进入实施。`frozen` 属于本专题暂停区。它们不改变 scheduler、数据、模型或交易行为，也不新增 CI 流程。
 - 可复现读板：`python tools/architecture/architecture_report.py --governance-only` 只输出 `large_file_governance` JSON（跳过全仓复杂度等重分析）；其中同时输出物理行、非空行、`>1,500` 与 `>2,000` 的候选清单。该字段不参与 health score 或 fail-threshold。

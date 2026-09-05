@@ -11,6 +11,7 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
+from zinfra.di.bootstrap import initialize_services
 from zservices.preflight.ai_trading_decision_exchange_service import (
     DEFAULT_POLICY_PATH,
     DEFAULT_RESEARCH_ROOT,
@@ -27,13 +28,6 @@ def _read_json(path: Path) -> dict[str, object]:
     if not isinstance(value, Mapping):
         raise ValueError("compact_request_must_be_object")
     return dict(value)
-
-
-def _bootstrap_cli_services() -> None:
-    from zinfra.di.bootstrap import get_container
-    from zinfra.di.service_bootstrap import bootstrap_services
-
-    bootstrap_services(get_container())
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -63,7 +57,7 @@ def main() -> int:
         if compact_path:
             compact_request = _read_json(Path(compact_path))
         else:
-            _bootstrap_cli_services()
+            initialize_services()
             compact_request = build_ai_trading_decision_request(
                 as_of_date=str(args.as_of_date),
                 project_root=project_root,

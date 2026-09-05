@@ -61,6 +61,9 @@ class ComplexityAnalyzer:
             if output_dir is not None
             else (self.project_root / "temp" / "reports" / "governance")
         )
+        # AST-based diagnostics reuse the same parsed tree within one report.
+        # The cache is process-local and never persisted as a project artifact.
+        self._ast_cache: dict[Path, ast.AST | None] = {}
 
     def _iter_python_files(self) -> list[Path]:
         files: list[Path] = []
@@ -76,6 +79,9 @@ class ComplexityAnalyzer:
     def build_report(self) -> dict[str, Any]:
         print("Starting complexity analysis...")
 
+        # A single analyzer may be reused by callers; never reuse ASTs across
+        # separate reports after source files have changed.
+        self._ast_cache.clear()
         python_files = self._iter_python_files()
 
         report: dict[str, Any] = {
@@ -91,6 +97,18 @@ class ComplexityAnalyzer:
 
         report["summary"] = self._generate_summary(report)
         return report
+
+    def _parse_tree(self, file_path: Path) -> ast.AST | None:
+        """Parse one file once per report while preserving skip-on-error behavior."""
+        if file_path in self._ast_cache:
+            return self._ast_cache[file_path]
+        try:
+            content = file_path.read_text(encoding="utf-8", errors="ignore")
+            tree: ast.AST | None = ast.parse(content)
+        except (OSError, SyntaxError, ValueError):
+            tree = None
+        self._ast_cache[file_path] = tree
+        return tree
 
     def write_report(self, report: dict[str, Any]) -> Path:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -224,37 +242,34 @@ class ComplexityAnalyzer:
         high_cognitive: list[dict[str, Any]] = []
 
         for file_path in python_files:
-            try:
-                content = file_path.read_text(encoding="utf-8", errors="ignore")
-                tree = ast.parse(content)
+            tree = self._parse_tree(file_path)
+            if tree is None:
+                continue
 
-                file_cognitive: list[dict[str, Any]] = []
-                for node in ast.walk(tree):
-                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        cognitive_score = self._calculate_cognitive_complexity(node)
-                        file_cognitive.append(
+            file_cognitive: list[dict[str, Any]] = []
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    cognitive_score = self._calculate_cognitive_complexity(node)
+                    file_cognitive.append(
+                        {
+                            "name": node.name,
+                            "lineno": getattr(node, "lineno", 0),
+                            "cognitive_complexity": cognitive_score,
+                        },
+                    )
+
+                    if cognitive_score > 15:
+                        high_cognitive.append(
                             {
-                                "name": node.name,
-                                "lineno": getattr(node, "lineno", 0),
+                                "file": str(file_path.relative_to(self.project_root)),
+                                "function": node.name,
+                                "line": getattr(node, "lineno", 0),
                                 "cognitive_complexity": cognitive_score,
                             },
                         )
 
-                        if cognitive_score > 15:
-                            high_cognitive.append(
-                                {
-                                    "file": str(file_path.relative_to(self.project_root)),
-                                    "function": node.name,
-                                    "line": getattr(node, "lineno", 0),
-                                    "cognitive_complexity": cognitive_score,
-                                },
-                            )
-
-                if file_cognitive:
-                    cognitive_data[str(file_path.relative_to(self.project_root))] = file_cognitive
-
-            except (OSError, SyntaxError, ValueError):
-                continue
+            if file_cognitive:
+                cognitive_data[str(file_path.relative_to(self.project_root))] = file_cognitive
 
         return {"available": True, "data": cognitive_data, "high_cognitive": high_cognitive}
 
@@ -322,31 +337,28 @@ class ComplexityAnalyzer:
         large_functions: list[dict[str, Any]] = []
 
         for file_path in python_files:
-            try:
-                content = file_path.read_text(encoding="utf-8", errors="ignore")
-                tree = ast.parse(content)
-
-                for node in ast.walk(tree):
-                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        start_line = getattr(node, "lineno", 0)
-                        end_line = start_line
-                        for n in ast.walk(node):
-                            if hasattr(n, "lineno") and getattr(n, "lineno", 0) > end_line:
-                                end_line = getattr(n, "lineno", 0)
-                        function_lines = end_line - start_line + 1
-
-                        if function_lines > 50:
-                            large_functions.append(
-                                {
-                                    "file": str(file_path.relative_to(self.project_root)),
-                                    "function": node.name,
-                                    "line": start_line,
-                                    "lines": function_lines,
-                                },
-                            )
-
-            except (OSError, SyntaxError, ValueError):
+            tree = self._parse_tree(file_path)
+            if tree is None:
                 continue
+
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    start_line = getattr(node, "lineno", 0)
+                    end_line = start_line
+                    for n in ast.walk(node):
+                        if hasattr(n, "lineno") and getattr(n, "lineno", 0) > end_line:
+                            end_line = getattr(n, "lineno", 0)
+                    function_lines = end_line - start_line + 1
+
+                    if function_lines > 50:
+                        large_functions.append(
+                            {
+                                "file": str(file_path.relative_to(self.project_root)),
+                                "function": node.name,
+                                "line": start_line,
+                                "lines": function_lines,
+                            },
+                        )
 
         return {
             "available": True,

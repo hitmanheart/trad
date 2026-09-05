@@ -10,17 +10,11 @@ import argparse
 import json
 from pathlib import Path
 
+from zinfra.di.bootstrap import initialize_services
 from zservices.preflight.ai_trading_decision_historical_replay_service import (
     audit_ai_historical_replay_run,
     build_ai_historical_replay_preflight,
 )
-
-
-def _bootstrap_cli_services() -> None:
-    from zinfra.di.bootstrap import get_container
-    from zinfra.di.service_bootstrap import bootstrap_services
-
-    bootstrap_services(get_container())
 
 
 def main() -> int:
@@ -36,7 +30,7 @@ def main() -> int:
         help="只读审计 replay 根 manifest、validator 和逐日历史阶段一致性",
     )
     args = parser.parse_args()
-    _bootstrap_cli_services()
+    initialize_services()
     if args.audit:
         result = audit_ai_historical_replay_run(
             replay_id=str(args.replay_id),

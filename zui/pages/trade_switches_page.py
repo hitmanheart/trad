@@ -305,16 +305,6 @@ def _humanize_weights_source_mode(mode: object) -> str:
     return mapping.get(text, text or "-")
 
 
-def _humanize_market_env_mode(mode: object) -> str:
-    mapping = {
-        "apply": "正式应用",
-        "shadow": "只记诊断，不改计划",
-        "off": "关闭",
-    }
-    text = str(mode or "").strip()
-    return mapping.get(text, text or "-")
-
-
 def _build_runtime_fact_rows(
     *,
     policy: JsonDict | None,

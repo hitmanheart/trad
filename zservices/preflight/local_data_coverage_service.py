@@ -217,6 +217,24 @@ def _normalize_yyyymmdd(value: str) -> str:
     return str(value).replace("-", "").strip()
 
 
+def _int_or_default(value: object, default: int) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return int(value)
+    if isinstance(value, float):
+        try:
+            return int(value)
+        except (ValueError, OverflowError):
+            return int(default)
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return int(default)
+    return int(default)
+
+
 def _yyyymmdd_today() -> str:
     return datetime.now().strftime("%Y%m%d")
 
@@ -969,16 +987,8 @@ def ensure_local_stock_daily_covers_trading_day_window(
                     == str(diag.get("need_start_yyyymmdd") or "")
                     and str(cached.get("need_end_yyyymmdd") or "") == str(diag.get("need_end_yyyymmdd") or "")
                     and int(cached.get("horizon_trading_days") or -1) == int(diag.get("horizon_trading_days") or -2)
-                    and int(
-                        cached.get("calendar_lookback_days")
-                        if cached.get("calendar_lookback_days") is not None
-                        else -1
-                    )
-                    == int(
-                        diag.get("calendar_lookback_days")
-                        if diag.get("calendar_lookback_days") is not None
-                        else -2
-                    )
+                    and _int_or_default(cached.get("calendar_lookback_days"), -1)
+                    == _int_or_default(diag.get("calendar_lookback_days"), -2)
                     and str(cached.get("symbols_hash") or "") == str(symbols_hash)
                     and int(cached.get("policy", {}).get("max_insufficient_history_symbols") or 0)
                     == int(diag.get("policy", {}).get("max_insufficient_history_symbols") or 0)

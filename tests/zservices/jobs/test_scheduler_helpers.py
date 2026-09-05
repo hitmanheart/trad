@@ -394,7 +394,7 @@ def test_daily_workflow_trader_plan_export_force_regenerate() -> None:
     from zservices.jobs.data_update_scheduler.scheduler import DataUpdateScheduler
 
     s = DataUpdateScheduler()
-    s._create_daily_workflow()
+    s._create_daily_workflow(as_of_date="2099-01-01", force=True)
     plan_tasks = [
         t
         for t in (getattr(s, "pending_workflow_tasks", {}) or {}).values()
@@ -410,7 +410,7 @@ def test_daily_workflow_includes_market_env_daily_facts_refresh_before_stock_poo
     from zservices.jobs.data_update_scheduler.scheduler import DataUpdateScheduler
 
     s = DataUpdateScheduler()
-    s._create_daily_workflow()
+    s._create_daily_workflow(as_of_date="2099-01-02", force=True)
     pending = list((getattr(s, "pending_workflow_tasks", {}) or {}).values())
     market_tasks = [
         t for t in pending
@@ -431,7 +431,7 @@ def test_daily_workflow_keeps_stock_pool_as_selection_parent() -> None:
     from zservices.jobs.data_update_scheduler.scheduler import DataUpdateScheduler
 
     s = DataUpdateScheduler()
-    s._create_daily_workflow()
+    s._create_daily_workflow(as_of_date="2099-01-03", force=True)
     pending = list((getattr(s, "pending_workflow_tasks", {}) or {}).values())
     assert all(getattr(t, "task_type", None) != DataUpdateTaskType.FUNDAMENTAL_ANALYSIS for t in pending)
 

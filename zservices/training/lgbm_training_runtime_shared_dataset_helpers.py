@@ -859,6 +859,12 @@ def _try_reencode_cached_raw_label_dataset_parts(
     )
     feature_indices = [int(feature_index[col]) for col in requested_feature_cols]
     label_values_by_split: dict[str, list[float]] = {"train": [], "val": [], "test": []}
+    parts_x_out = cast(dict[str, list[object]], parts_out["parts_X"])
+    parts_y_out = cast(dict[str, list[object]], parts_out["parts_y"])
+    raw_label_parts_out = cast(dict[str, list[object]], parts_out["raw_label_parts"])
+    group_symbols_out = cast(dict[str, list[object]], parts_out["group_symbols"])
+    group_sizes_out = cast(dict[str, list[object]], parts_out["group_sizes"])
+    group_dates_out = cast(dict[str, list[object]], parts_out["group_as_of_dates"])
     for split in ("train", "val", "test"):
         x_groups = _as_list(parts_x.get(split))
         label_groups = _as_list(raw_labels.get(split))
@@ -891,14 +897,14 @@ def _try_reencode_cached_raw_label_dataset_parts(
             y_int = request.encode_relevance(label_values)
             if len(y_int) != len(symbols):
                 return None
-            cast(list[object], parts_out["parts_X"][split]).append(x_group[:, feature_indices])
-            cast(list[object], parts_out["parts_y"][split]).append(
+            parts_x_out[split].append(x_group[:, feature_indices])
+            parts_y_out[split].append(
                 np.asarray([int(value) for value in y_int], dtype=int)
             )
-            cast(list[object], parts_out["raw_label_parts"][split]).append(labels)
-            cast(list[object], parts_out["group_symbols"][split]).append(symbols)
-            cast(list[object], parts_out["group_sizes"][split]).append(int(x_group.shape[0]))
-            cast(list[object], parts_out["group_as_of_dates"][split]).append(str(date_value))
+            raw_label_parts_out[split].append(labels)
+            group_symbols_out[split].append(symbols)
+            group_sizes_out[split].append(int(x_group.shape[0]))
+            group_dates_out[split].append(str(date_value))
             label_values_by_split[split].extend(label_values)
             for key in ("future_return_parts", "future_max_drawdown_parts"):
                 source_nested = _as_dict(cached_parts.get(key))
@@ -906,9 +912,10 @@ def _try_reencode_cached_raw_label_dataset_parts(
                     values = _as_list(groups)
                     if index >= len(values):
                         return None
-                    nested_split = _as_dict(parts_out[key]).get(split)
-                    cast(dict[str, list[object]], parts_out[key])[split] = cast(dict[str, list[object]], nested_split)
-                    cast(list[object], cast(dict[str, list[object]], nested_split)[str(horizon)]).append(
+                    nested_parts = cast(dict[str, object], parts_out[key])
+                    nested_split = _as_dict(nested_parts.get(split))
+                    nested_parts[split] = nested_split
+                    cast(list[object], nested_split[str(horizon)]).append(
                         np.asarray(values[index], dtype=float)
                     )
     stats_out["label_distribution_by_split"] = _label_distribution_from_values(label_values_by_split)

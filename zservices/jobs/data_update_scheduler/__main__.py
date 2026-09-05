@@ -308,7 +308,11 @@ def _recover_missed_daily_workflow(
                 break
     if completed_export or recovery_already_created:
         return None
-    created = scheduler.create_daily_workflow(as_of_date=day, workflow_id=recovery_id)
+    created = scheduler.create_daily_workflow(
+        as_of_date=day,
+        workflow_id=recovery_id,
+        force=True,
+    )
     logger.warning(
         "scheduler startup recovery created missed daily workflow: workflow_id=%s",
         created,

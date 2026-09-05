@@ -326,3 +326,43 @@ def test_team_and_diagnostics_panel_keeps_readonly_team_and_summary_sections() -
     assert any("诊断摘要" in item for item in fake_st.markdowns)
     assert ("同票拥挤", "0") in fake_st.metric_calls
     assert any(isinstance(table, list) and any(row.get("模块") == "进化监控（monitoring-only）" for row in table if isinstance(row, dict)) for table in fake_st.tables)
+
+
+def test_team_panel_extracted_diagnostics_helpers_keep_scalar_and_raw_boundaries() -> None:
+    panel = importlib.import_module(
+        "zui.pages.trading_plan_page_modules.trading_plan_page_evidence_team_panel"
+    )
+    fake_st = _FakeStreamlit()
+    diagnostics = {
+        "missing_inputs": "market_breadth",
+        "executable_orders": {
+            "summary": {
+                "reason_code": "no_orders",
+                "buy_value_ratio_of_decision_value": 0.25,
+                "gross_turnover_ratio_of_decision_value": 0.4,
+            }
+        },
+    }
+
+    panel._render_diagnostics_summary(
+        st=fake_st,
+        diagnostics=diagnostics,
+        humanize_executable_orders_reason=lambda reason: f"人话:{reason}" if reason else None,
+    )
+    panel._render_raw_json_details(
+        st=fake_st,
+        full_plan={"date": "2026-07-14"},
+        src={"source": "formal"},
+        signals=[{"symbol": "000001.SZ"}],
+        diagnostics=diagnostics,
+        plan_path="reports/trader_plans/2026-07-14/trading_plan_final.json",
+    )
+
+    assert any("诊断摘要" in item for item in fake_st.markdowns)
+    assert any(
+        isinstance(table, list)
+        and any(row.get("模块") == "缺失输入" for row in table if isinstance(row, dict))
+        for table in fake_st.tables
+    )
+    assert any("执行口径=人话:no_orders" in str(table) for table in fake_st.tables)
+    assert not any("原始：计划来源" in item for item in fake_st.writes)

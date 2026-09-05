@@ -594,6 +594,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `margin` 同日补拉仍必须走 `data_download` 正式入口，且正式写盘执行者只能是 `scheduler`；`scheduler_iofast/heavy` 只负责长跑读快照，禁止消费写盘型正式 request。
     - `daily_workflow.data_collection` 的正式阻断范围固定为：当日正式日更、必要补缺、以及 `stock_behavior` 刷新成功。`trad_data snapshot` 同步与 `trad_data_asset_index` 刷新属于 post-success best-effort 收尾：必须继续产出 metadata/任务历史留痕，失败时要显式可观测，但不得阻断同一晚的 `market_env/stock_pool/stock_selection/TRADER_PLAN_EXPORT` 主链，也不得仅因这两步耗时过长把整条 `stock_price` 任务判成超时失败。人话：真正影响今晚计划能不能生成的是原始行情和股性派生，不是宿主机快照卷补齐有没有慢几分钟。
     - scheduler 启动恢复：若进程在工作日 17:30 后启动且当日没有已完成的 `TRADER_PLAN_EXPORT`，必须至多创建一次确定命名的 `daily_workflow_YYYYMMDD_startup_recovery`；已有同名恢复工作流或已完成导出时不得重复创建。该恢复仍复用原 daily workflow DAG，不得形成第二套计划生成链。
+    - daily workflow 日期级幂等：未显式 `force=true` 时，同一 `as_of_date` 的定时、人工请求和重启后调用必须复用已存在的 daily workflow（优先检查内存任务，再检查持久化 task history），不得因时间戳或不同 request id 重建第二条 DAG。需要修复/补跑时必须显式使用 `force=true`，并提供独立 workflow id；force 仅允许重跑，不改变原任务的历史记录、账户或订单语义。创建过程使用运行期进程锁避免多 scheduler/多进程竞态，锁文件不是业务事实。
   - 最近正式计划缺口自愈不得绕过上述数据就绪边界。缺少正式选股快照时，`startup/periodic trading_plan_gap_repair` 必须先复用既有 `required_each_open_day` 快照审计与补缺服务；目标交易日仍有必需快照缺口或审计失败时，必须在 `required_open_day_data_readiness` 阶段 fail-closed，不得继续刷新 MarketEnv、选股或导出计划。数据恢复后，同一补洞入口按 `required data -> active+selector-bound MarketEnv -> stock_behavior -> stock_selection -> TRADER_PLAN_EXPORT -> briefing` 原链自动续补，不得新建第二套计划生成逻辑。
   - `data_download` 的并发/可观测性约束（新增硬约束，防脑裂/防误点）
     - `scheduler` 必须把 `data_download` 任务的 `pending/running/completed/failed` 快照持续写入统一任务历史目录，禁止只在任务结束后才落盘，否则 UI 无法可靠判断"后台是否仍在下载"。
@@ -1464,11 +1465,15 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - 强约束：允许读取本地 `stock_basic` / `ths_member` SSOT 做 facts-only 聚合；不得直接改写 canonical `signals/orders`
     - 正式读板只接受 `inputs.account_source` 解包后路径组件精确落在正式 `runtime_data/accounting` 根，且 `account_snapshot_path` 必须是该根下的 current/history 快照；历史仅有 `seat_ledger_path` 的旧正式快照可继续按兼容事实读取。包含 `replay`/`research` 等隔离目录、路径前缀碰撞或来源不明的快照必须按不可用处理，不得进入正式 Context Hub 或交易计划输入。
     - 写入端不以调用方是否显式标注 `research_only` 作为唯一依据：任何非正式 `runtime_data/accounting` 来源（包括历史 `account_snapshot_history`、`isolated_account_snapshot_root(...)` 和 replay/research accounting）必须解析到其账户根下的隔离 `reports/team_*` 输出；配置中只要显式提供 `research_root` 也按研究账户处理，即使缺少 `research_only`/identity 旧标记；无法解析隔离根时 fail-closed，禁止回落 `runtime_data/team_*_last/history`。
+    - `last` 指针按 `as_of_date` 单调更新：有效候选日期早于当前 `last` 时只能写入对应 history，不能覆盖 `last`；无效日期不得更新 `last`。同日重算仍可按既有写入语义更新，history 始终保留日期证据。
+    - `last` 与对应 history 的读取、日期比较和原子写入必须在该快照根专用跨进程锁内完成；锁忙时显式失败并交由既有任务重试，禁止跳过比较、使用共享临时文件或把锁文件解释为业务事实。
   - Phase B v1 团队席位预算快照（facts-only，强约束）：`runtime_data/team_seat_budget_last.json`（+ history）
     - 最小结构：`budget_version / mode / apply_mode_requested / apply_mode_effective / inputs / global_budget / performance_evidence / seats.{seat_id}`
     - `performance_evidence` 语义：只读吸收 canonical resolver 返回且身份明确的 fair25d 表现摘要，供团队席位管理器读板/回放解释；不得直接改写 canonical `signals/orders`。旧 5/20/60/120 只能来自显式隔离研究，不得改变资金分配或 trader 进入最终计划的机会。
+    - `last` 与对应 history 的读取、日期比较和原子写入必须在该快照根专用跨进程锁内完成；锁忙时显式失败并交由既有任务重试，禁止跳过比较、使用共享临时文件或把锁文件解释为业务事实。
     - 正式读板只接受 `inputs.account_source` 解包后路径组件精确落在正式 `runtime_data/accounting` 根，且 `account_snapshot_path` 必须是该根下的 current/history 快照；历史仅有 `seat_ledger_path` 的旧正式快照可继续按兼容事实读取。包含 `replay`/`research` 等隔离目录、路径前缀碰撞或来源不明的快照必须按不可用处理，不得进入正式 Context Hub 或交易计划输入。
     - 写入端不以调用方是否显式标注 `research_only` 作为唯一依据：任何非正式 `runtime_data/accounting` 来源（包括历史 `account_snapshot_history`、`isolated_account_snapshot_root(...)` 和 replay/research accounting）必须解析到其账户根下的隔离 `reports/team_*` 输出；配置中只要显式提供 `research_root` 也按研究账户处理，即使缺少 `research_only`/identity 旧标记；无法解析隔离根时 fail-closed，禁止回落 `runtime_data/team_*_last/history`。
+    - `last` 指针按 `as_of_date` 单调更新：有效候选日期早于当前 `last` 时只能写入对应 history，不能覆盖 `last`；无效日期不得更新 `last`。同日重算仍可按既有写入语义更新，history 始终保留日期证据。
     - `seats.{seat_id}` 最小建议包含：`status / nav_target_ratio / max_gross_exposure / max_new_risk_this_cycle / constraints_applied`
     - `max_new_risk_this_cycle` 当前只保证是治理读板字段（可为比例/预算提示），不保证直接等于现金金额；若消费者需要"今天还能买多少钱"，必须优先读取 `deployable_cash_limit_value` 或后续下游已换算好的 `approved_buying_power`
     - Phase B v1 口径写死：只允许 `equal_weight + hard_limits` 的 preview/facts-only 预算快照；不得直接改写 canonical `orders/signals`

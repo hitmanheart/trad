@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import statistics
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -69,12 +68,6 @@ def _try_float(x: Any) -> float | None:
         return float(x)
     except (TypeError, ValueError, OverflowError):
         return None
-
-
-def _mean(arr: list[float]) -> float | None:
-    if not arr:
-        return None
-    return float(statistics.mean(arr))
 
 
 def _pct(x: float | None) -> str:

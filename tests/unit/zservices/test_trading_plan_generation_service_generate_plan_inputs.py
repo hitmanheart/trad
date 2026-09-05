@@ -10,7 +10,7 @@ import ast
 import json
 from collections.abc import Sequence
 from pathlib import Path
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -852,6 +852,30 @@ def test_attach_team_account_exposure_and_seat_budget_diagnostics_keeps_contract
     assert calls["budget"]["account_exposure"]["exposure_version"] == "team_account_exposure_v1"
     assert calls["budget"]["risk_hard_limits"] == {"status": "ok"}
     assert calls["budget"]["cfg"] is cfg
+
+
+def test_attach_team_snapshot_diagnostics_propagates_write_contention(monkeypatch) -> None:
+    import zservices.trading.team_account_exposure_service as exposure_mod
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    def _busy(**_: object) -> dict[str, object]:
+        raise RuntimeError("team_account_exposure_snapshot_write_busy")
+
+    monkeypatch.setattr(exposure_mod, "build_and_persist_team_account_exposure_snapshot", _busy)
+
+    with pytest.raises(RuntimeError, match="team_account_exposure_snapshot_write_busy"):
+        gen._attach_team_account_exposure_and_seat_budget_diagnostics(
+            plan_diagnostics={"per_trader": {"stable": {}}},
+            account_config={"source": "ssot(runtime_data/accounting)"},
+            trader_type=None,
+            as_of_date="2026-01-08",
+            signals_list=[],
+            trader_types=["stable"],
+            cfg=SimpleNamespace(),
+            risk_hard_limits={},
+        )
 
 
 def test_build_market_env_error_diagnostics_keeps_contract() -> None:

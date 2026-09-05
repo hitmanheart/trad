@@ -214,9 +214,10 @@ def _asset_node(
     target_window_end: str,
 ) -> EvidenceChainAssetNode:
     payload = _try_read_json(snapshot_path)
-    payload = filter_formal_team_snapshot_payload(
+    filtered_payload = filter_formal_team_snapshot_payload(
         key=key, payload=payload, loaded_path=snapshot_path
     )
+    payload = filtered_payload if isinstance(filtered_payload, dict) else None
     exists = isinstance(payload, dict)
     window_end = _extract_window_for_asset(key, payload)
     generated_at = _extract_generated_at(payload)

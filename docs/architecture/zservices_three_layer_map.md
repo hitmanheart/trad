@@ -13,7 +13,7 @@
 - 2026-07-29：五层职责迁移、Step C / Step D、H2/H3 阶段审批卡及其专用服务/CLI 已退役；
   当前地图只登记仍有正式或研究消费者的服务。历史记录保留在归档文档，不再指导运行。
 
-- 最新只读规模快照（2026-06-21，北京时间）：排除 tests/runtime_data/trad_data/logs/htmlcov 后，全仓 Python `1172 files / 440624 lines`；`zservices=424 files / 220423 lines`，约占 `50.0%`。
+- 历史只读规模基线（2026-06-21，北京时间）：排除 tests/runtime_data/trad_data/logs/htmlcov 后，全仓 Python `1172 files / 440624 lines`；`zservices=424 files / 220423 lines`，约占 `50.0%`。该数字不代表当前规模；当前规模以 `tools/architecture/architecture_report.py --governance-only --no-write` 的可重建输出为准。
   - `zservices/preflight`：89 files / 46772 lines。已完成多组 canonical index 收口并退役顶层零消费者 shim，后续继续从 readout-only / diagnostics 入口推进。
   - `zservices/trading`：72 files / 50840 lines。核心交易计划生成链仍偏厚，当前只允许 facts-only diagnostics / metadata / artifact 组装壳下沉。
   - `zservices/training`：57 files / 37606 lines。涉及训练 runtime、registry-finalization、metadata-schedule、evaluation-diagnostics 与 research-support；任何治理必须先走模型治理检查。
@@ -93,7 +93,6 @@
   - `stable_env_shadow_summary.py`
   - `strategy_quality_service.py`
   - `weekly_governance_review_service.py`
-  - `weekly_s1_s3_readonly_probe_service.py`（已停止调度，待对象级授权退役）
 - `offline_eval_compare`
   - `profit_path_diagnostics_result_builders.py`
   - `profit_path_diagnostics_service.py`

@@ -70,9 +70,6 @@ from zservices.preflight.style_fit_shadow_report_service import (
 from zservices.preflight.trading_plan_briefing_service import (
     generate_trading_plan_briefing_report,
 )
-from zservices.preflight.weekly_s1_s3_readonly_probe_service import (
-    generate_weekly_s1_s3_readonly_probe_report,
-)
 
 JsonObject = Mapping[str, object]
 
@@ -125,7 +122,6 @@ __all__ = [
     "generate_strategy_quality_report",
     "generate_style_fit_shadow_report",
     "generate_trading_plan_briefing_report",
-    "generate_weekly_s1_s3_readonly_probe_report",
     "probe_readout_cache_keys",
     "readout_cache_delete",
     "readout_cache_get_json",

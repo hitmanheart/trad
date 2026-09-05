@@ -728,12 +728,12 @@ def generate_review_case_pack_report(
         relative_path=Path("team_seat_budget_last.json"),
         preferred_root=out_root,
     )
-    team_seat_budget = filter_formal_team_snapshot_payload(
+    filtered_team_seat_budget = filter_formal_team_snapshot_payload(
         key="team_seat_budget",
         payload=team_seat_budget,
         loaded_path=(_RUNTIME_ROOT / Path("team_seat_budget_last.json")),
     )
-    team_seat_budget = dict(team_seat_budget) if isinstance(team_seat_budget, dict) else None
+    team_seat_budget = dict(filtered_team_seat_budget) if isinstance(filtered_team_seat_budget, dict) else None
 
     brief_payload = _as_dict(brief)
     promotion_evidence_payload = _as_dict(promotion_evidence)

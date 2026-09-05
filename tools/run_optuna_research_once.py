@@ -45,6 +45,7 @@ from tools.optuna_research_runtime_helpers import (
     normalize_schedule_override_sampled_params as _normalize_schedule_override_sampled_params,
     normalize_study_tag as _normalize_study_tag,
     parse_extra_metadata as _parse_extra_metadata,
+    pick_top_count_entry as _pick_top_count_entry,
     read_json as _read_json,
     resolve_allowed_keys_for_section as _resolve_allowed_keys_for_section,
     resolve_param_specs as _resolve_param_specs,
@@ -647,30 +648,6 @@ def _dedupe_reason_tags(values: Sequence[object]) -> list[str]:
         if text and text not in out:
             out.append(text)
     return out
-
-
-def _pick_top_count_entry(counts: dict[str, int]) -> dict[str, Any]:
-    normalized: dict[str, int] = {}
-    for key, value in dict(counts or {}).items():
-        text = str(key or "").strip()
-        if not text:
-            continue
-        normalized[text] = int(value or 0)
-    if not normalized:
-        return {
-            "key": "",
-            "count": 0,
-            "share": 0.0,
-        }
-    sorted_items = sorted(normalized.items(), key=lambda item: (-int(item[1]), str(item[0])))
-    total = int(sum(max(int(value), 0) for value in normalized.values()))
-    top_key, top_count = sorted_items[0]
-    share = float(top_count / total) if total > 0 else 0.0
-    return {
-        "key": str(top_key),
-        "count": int(top_count),
-        "share": share,
-    }
 
 
 def _safe_ratio(numerator: object, denominator: object) -> float | None:
@@ -2423,18 +2400,23 @@ def run_optuna_research_once(
         if symbols:
             meta["universe_symbols"] = list(symbols)
 
-        training_job_kwargs: dict[str, object] = {
-            "trader_type": str(trader_type),
-            "window_days": int(window_days),
-            "as_of_date": (str(normalized_as_of_date) or None),
-            "trigger_source": "optuna_research_runner",
-            "extra_metadata": meta,
-        }
-        if market_env_judge is not None:
-            training_job_kwargs["market_env_judge"] = market_env_judge
-        result = run_scheduled_trader_rl_training_job(
-            **training_job_kwargs,
-        )
+        if market_env_judge is None:
+            result = run_scheduled_trader_rl_training_job(
+                trader_type=str(trader_type),
+                window_days=int(window_days),
+                as_of_date=(str(normalized_as_of_date) or None),
+                trigger_source="optuna_research_runner",
+                extra_metadata=meta,
+            )
+        else:
+            result = run_scheduled_trader_rl_training_job(
+                trader_type=str(trader_type),
+                window_days=int(window_days),
+                as_of_date=(str(normalized_as_of_date) or None),
+                trigger_source="optuna_research_runner",
+                extra_metadata=meta,
+                market_env_judge=market_env_judge,
+            )
         if not bool(result.get("success")):
             trial_records.append(
                 {

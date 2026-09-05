@@ -6,8 +6,10 @@
 
 from __future__ import annotations
 
+import json
 import threading
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any, TypeGuard
 
 from share.types import TaskStatus
@@ -28,6 +30,7 @@ def _json_object(parent: Mapping[str, object], key: str) -> dict[str, object]:
 
 class _Host:
     def __init__(self) -> None:
+        self.config: object | None = None
         self.lock = threading.Lock()
         self.pending_workflow_tasks: dict[str, DataUpdateTask] = {}
         self.completed_tasks: dict[str, DataUpdateTask] = {}
@@ -129,6 +132,60 @@ def test_workflow_factory_daily_workflow_uses_explicit_as_of_date() -> None:
     for task in host.pending_workflow_tasks.values():
         if "as_of_date" in task.metadata:
             assert task.metadata["as_of_date"] == "2026-06-01"
+
+
+def test_workflow_factory_daily_workflow_is_idempotent_by_business_date() -> None:
+    host = _Host()
+    factory = SchedulerWorkflowFactory(host=host)
+
+    first = factory.create_daily_workflow(as_of_date="2026-06-01")
+    second = factory.create_daily_workflow(as_of_date="2026-06-01")
+
+    assert first == "daily_workflow_20260601"
+    assert second == first
+    assert len(host.queued) == 1
+    assert len(host.pending_workflow_tasks) == 8
+
+
+def test_workflow_factory_daily_workflow_force_allows_explicit_rerun() -> None:
+    host = _Host()
+    factory = SchedulerWorkflowFactory(host=host)
+
+    first = factory.create_daily_workflow(as_of_date="2026-06-01")
+    rerun = factory.create_daily_workflow(
+        as_of_date="2026-06-01",
+        workflow_id="daily_workflow_20260601_recovery",
+        force=True,
+    )
+
+    assert first == "daily_workflow_20260601"
+    assert rerun == "daily_workflow_20260601_recovery"
+    assert len(host.queued) == 2
+    assert len(host.pending_workflow_tasks) == 16
+
+
+def test_workflow_factory_daily_workflow_reads_persisted_history(tmp_path: Path) -> None:
+    host = _Host()
+    host.config = type("Config", (), {"history_dir": str(tmp_path)})()
+    history_path = tmp_path / "task-history.json"
+    history_path.write_text(
+        json.dumps(
+            {
+                "task_type": DataUpdateTaskType.TRADER_PLAN_EXPORT.value,
+                "metadata": {
+                    "workflow_id": "daily_workflow_20260601_manual_old",
+                    "as_of_date": "2026-06-01",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    factory = SchedulerWorkflowFactory(host=host)
+    assert factory.create_daily_workflow(as_of_date="2026-06-01") == (
+        "daily_workflow_20260601_manual_old"
+    )
+    assert host.queued == []
 
 
 def test_workflow_factory_builds_weekly_env_workflow_serial_chain() -> None:

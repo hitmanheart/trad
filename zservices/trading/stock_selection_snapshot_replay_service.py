@@ -32,9 +32,6 @@ from zservices.trading.selector_score_return_blend_service import (
     SCORE_RETURN_BLEND_VERSION,
     apply_score_return_blend_to_by_trader,
 )
-from zservices.trading.trading_plan_generation_shared import (
-    resolve_workflow_visible_formal_team_plan_path,
-)
 
 if TYPE_CHECKING:
     from pandas import DataFrame
@@ -104,13 +101,6 @@ def _to_int(value: object, default: int = 0) -> int:
         return int(value)
     except (TypeError, ValueError, OverflowError):
         return int(default)
-
-
-def _count_existing_paths(root: Path, pattern: str) -> int:
-    try:
-        return int(sum(1 for _ in root.glob(pattern)))
-    except (OSError, ValueError):
-        return 0
 
 
 def _safe_write_json(path: Path, payload: JsonDict) -> None:
@@ -1083,51 +1073,6 @@ def _replay_snapshot_day_issue(
     return ""
 
 
-def _iter_workflow_visible_formal_plan_paths(
-    root: Path,
-    *,
-    min_as_of_date: str | None = None,
-) -> list[Path]:
-    if not root.exists() or not root.is_dir():
-        return []
-    out: list[Path] = []
-    min_day = str(min_as_of_date or "").strip()
-    for day_dir in sorted((p for p in root.iterdir() if p.is_dir()), key=lambda p: p.name):
-        day = str(day_dir.name or "").strip()
-        if len(day) != 10:
-            continue
-        try:
-            date.fromisoformat(day)
-        except ValueError:
-            continue
-        if min_day and day < min_day:
-            continue
-        resolved = resolve_workflow_visible_formal_team_plan_path(day_dir)
-        if resolved is not None:
-            out.append(resolved)
-    return out
-
-
-def _is_stage_progress_reusable(
-    path: Path,
-    *,
-    stage: str,
-    stage_input_fingerprint: str,
-) -> JsonDict | None:
-    payload = _load_stage_progress(path)
-    if not isinstance(payload, dict):
-        return None
-    if str(payload.get("stage") or "") != str(stage):
-        return None
-    if str(payload.get("stage_input_fingerprint") or "") != str(stage_input_fingerprint):
-        return None
-    return payload
-
-
-def _parse_ymd(s: str) -> date:
-    return date.fromisoformat(str(s)[:10])
-
-
 def _ymd(d: date) -> str:
     return d.isoformat()
 
@@ -1163,14 +1108,6 @@ def _coerce_float(value: object) -> float | None:
     except (TypeError, ValueError, OverflowError):
         return None
     return None
-
-
-def _load_current_formal_account_epoch_reset_at() -> str | None:
-    payload = _load_json(Path("runtime_data") / "accounting" / "account_epoch.json")
-    if not isinstance(payload, dict):
-        return None
-    reset_at = str(payload.get("reset_at") or "").strip()
-    return reset_at[:10] if len(reset_at) >= 10 else None
 
 
 @dataclass
@@ -1501,35 +1438,6 @@ def _build_historical_replay_stock_pool(
         return None, {"status": "rejected", "reason": f"historical_pool_build_error:{type(exc).__name__}"}
 
 
-def _try_get_local_stock_daily_max_date_yyyymmdd() -> str | None:
-    """优先读本地 preflight 事实；缺失时再扫描本地 raw 日线。"""
-    p = Path("runtime_data") / "local_market_data_preflight_last.json"
-    if p.exists():
-        try:
-            raw = json.loads(p.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                mx = raw.get("max_date_global")
-                if isinstance(mx, str) and len(mx) >= 8 and mx[:8].isdigit():
-                    return mx[:8]
-        except (OSError, json.JSONDecodeError):
-            pass
-
-    try:
-        from config.path_manager import PathManager
-
-        pm = PathManager()
-        raw_root = pm.get_data_dir("raw")
-        daily_dir = Path(raw_root) / "stock" / "stock_daily" / "daily"
-        if not daily_dir.exists():
-            return None
-        snaps = sorted([p for p in daily_dir.glob("*_stock_daily.csv") if p.name[:8].isdigit()], key=lambda x: x.name)
-        if not snaps:
-            return None
-        return snaps[-1].name[:8]
-    except (ImportError, OSError, TypeError, ValueError):
-        return None
-
-
 def _run_sl_selection(
     *,
     as_of_date: str,
@@ -1855,30 +1763,6 @@ def _run_sl_selection(
         "trace_id": str(trace_id),
         "diagnostics": diagnostics,
     }
-
-
-def _resolve_local_stock_daily_end_date() -> str:
-    """Prefer local max_date from existing preflight SSOT; fallback to scanning raw daily snapshots."""
-    mx = _try_get_local_stock_daily_max_date_yyyymmdd()
-    if not mx or len(mx) < 8:
-        raise RuntimeError("cannot_resolve_local_stock_daily_max_date")
-    return f"{mx[:4]}-{mx[4:6]}-{mx[6:8]}"
-
-
-def _ensure_trading_days(*, start_date: str, end_date: str) -> list[str]:
-    from zinfra.utils.offline_mode import enforce_offline_env
-    from zservices.preflight.data_readiness_service import ensure_trading_calendar_ready
-
-    with enforce_offline_env(reason="stock_selection_snapshot_replay_calendar", enabled=True):
-        days = ensure_trading_calendar_ready(
-            start_date=str(start_date),
-            end_date=str(end_date),
-            context={"tool": "stock_selection_snapshot_replay"},
-        )
-    out = [str(d) for d in (days or []) if isinstance(d, str) and str(d)]
-    if not out:
-        raise RuntimeError("trading_calendar_empty")
-    return out
 
 
 def _replay_stock_selection_history_for_days(
@@ -2520,9 +2404,16 @@ def _replay_stock_selection_history_for_days(
                 diagnostics_for_rank.get("candidate_count"), 0
             )
             if ranked_trace_valid:
-                ranked_symbols = [str(item).strip() for item in ranked_raw if str(item).strip()]
+                ranked_raw_list = cast(list[object], ranked_raw)
+                ranked_scores_raw_list = cast(list[object], ranked_scores_raw)
+                ranked_symbols = [str(item).strip() for item in ranked_raw_list if str(item).strip()]
                 try:
-                    ranked_scores = [float(item) for item in ranked_scores_raw]
+                    ranked_scores = []
+                    for item in ranked_scores_raw_list:
+                        score = _coerce_float(item)
+                        if score is None:
+                            raise ValueError("ranked_score_not_numeric")
+                        ranked_scores.append(float(score))
                 except (TypeError, ValueError, OverflowError):
                     ranked_trace_valid = False
                 if ranked_trace_valid:

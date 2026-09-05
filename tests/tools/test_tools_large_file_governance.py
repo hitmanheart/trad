@@ -36,10 +36,10 @@ _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
     },
     "zservices/jobs/data_update_scheduler/scheduler_stock_selection.py": {"max_lines": 2195, "category": "scheduler_adapter", "state": "frozen"},
     "zservices/jobs/data_update_scheduler/task_request_inbox.py": {
-        "max_lines": 1595,
+        "max_lines": 1631,
         "category": "scheduler_adapter",
         "state": "frozen",
-        "baseline_reason": "authorized_run_scoped_evidence_paths_in_request_contracts",
+        "baseline_reason": "authorized_run_scoped_evidence_paths_force_idempotent_workflow_and_scheduler_scoped_history",
     },
     "zservices/jobs/data_update_scheduler/scheduler_trader_plan_export.py": {
         "max_lines": 2286,
@@ -93,17 +93,22 @@ _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
     "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_position_sizing.py": {"max_lines": 1799, "category": "formal_trading", "state": "frozen"},
     "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_team_signals.py": {"max_lines": 1930, "category": "formal_trading", "state": "frozen"},
     "zservices/trading/trading_plan_generation_shared.py": {
-        "max_lines": 2226,
+        "max_lines": 2230,
         "category": "formal_trading",
         "state": "frozen",
-        "baseline_reason": "explicit_optional_research_evidence_path_overrides",
+        "baseline_reason": "explicit_optional_research_evidence_path_overrides_and_cross_host_path_normalization",
     },
     "zservices/trading/trading_plan_offline_evaluation_service.py": {"max_lines": 2710, "category": "formal_trading", "state": "frozen"},
     "zservices/trading/trading_plan_offline_evaluation_service_modules/trading_plan_offline_evaluation_service_report_generators.py": {"max_lines": 2860, "category": "formal_trading", "state": "frozen"},
     "zservices/trading/trading_policy_service.py": {"max_lines": 2468, "category": "formal_trading", "state": "frozen"},
     "zservices/training/lgbm_training_runtime.py": {"max_lines": 3765, "category": "training_runtime", "state": "frozen", "baseline_reason": "authorized_internal_readout_helper_extraction"},
     "zservices/training/lgbm_training_runtime_ranker_config.py": {"max_lines": 1960, "category": "model_runtime", "state": "frozen"},
-    "zservices/training/lgbm_training_runtime_shared_dataset_helpers.py": {"max_lines": 1724, "category": "training_runtime", "state": "candidate"},
+    "zservices/training/lgbm_training_runtime_shared_dataset_helpers.py": {
+        "max_lines": 1731,
+        "category": "training_runtime",
+        "state": "candidate",
+        "baseline_reason": "authorized_cached_dataset_reencode_type_narrowing",
+    },
     "zservices/training/rl_serving_runtime.py": {"max_lines": 1829, "category": "model_runtime", "state": "frozen"},
     "zservices/training/rl_training_runtime.py": {
         "max_lines": 2629,

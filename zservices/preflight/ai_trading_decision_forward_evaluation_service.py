@@ -20,9 +20,7 @@ from zservices.preflight.ai_trading_decision_exchange_service import (
     DEFAULT_RESEARCH_ROOT,
 )
 from zservices.trading.trade_gate_offline_compare_service import compute_basic_metrics
-from zservices.trading.trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_policy_tuning_support import (
-    avg_nav,
-)
+from zservices.trading.trading_plan_offline_evaluation_service import avg_nav
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
@@ -219,7 +217,7 @@ def _resolve_roots(
         replay_relative = research.resolve(strict=False).relative_to(
             replay_runs_root.resolve(strict=False)
         )
-        is_replay_run = (
+        is_replay_run = bool(
             len(replay_relative.parts) == 1
             and replay_relative.parts[0]
             and all(
@@ -586,13 +584,14 @@ def _selection_rows(
                 if validator_receipt is not None
                 else ""
             )
-            runner = _dict_or_empty(_dict_or_empty(manifest).get("runner_identity"))
-            manifest_bundle = _dict_or_empty(_dict_or_empty(manifest).get("bundle"))
+            manifest_payload = _dict_or_empty(manifest)
+            runner = _dict_or_empty(manifest_payload.get("runner_identity"))
+            manifest_bundle = _dict_or_empty(manifest_payload.get("bundle"))
             manifest_identity_valid = (
                 manifest is not None
-                and str(manifest.get("request_id") or "") == outbox_request_id
-                and str(manifest.get("as_of_date") or "") == plan_day
-                and str(manifest.get("policy_version") or "") == policy_version
+                and str(manifest_payload.get("request_id") or "") == outbox_request_id
+                and str(manifest_payload.get("as_of_date") or "") == plan_day
+                and str(manifest_payload.get("policy_version") or "") == policy_version
                 and str(manifest_bundle.get("bundle_sha256") or "") == str(identity["bundle_sha256"])
                 and str(runner.get("provider") or "") == str(identity["provider"])
                 and str(runner.get("model") or "") == str(identity["model"])
@@ -606,7 +605,7 @@ def _selection_rows(
                 ai_call_valid = False
             elif (
                 not manifest_identity_valid
-                or str(manifest.get("status") or "") != "validated"
+                or str(manifest_payload.get("status") or "") != "validated"
             ):
                 raise ValueError(f"ai_forward_evaluation_manifest_identity_mismatch:{outcome_day}")
             else:
@@ -614,7 +613,7 @@ def _selection_rows(
                 # readable; when a receipt exists it is authoritative.
                 ai_call_valid = validator_receipt is None or validator_status == "validated"
             research_evidence_attribution = _research_evidence_attribution(
-                _dict_or_empty(manifest)
+                manifest_payload
             )
         modified: JsonDict = {}
         executed_discovery: JsonDict = {}

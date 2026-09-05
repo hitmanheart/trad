@@ -175,16 +175,6 @@ class ManualReviewItem:
     action_hint: str | None = None
 
 
-def _utc_now_iso() -> str:
-    return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
-
-
-def _append_jsonl(path: Path, payload: Mapping[str, object]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(payload, ensure_ascii=False) + "\n")
-
-
 def _read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():

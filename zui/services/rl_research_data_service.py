@@ -91,20 +91,6 @@ def _yes_no(value: object) -> str:
     return "是" if bool(value) else "否"
 
 
-def _yes_no_unknown(value: object) -> str:
-    if value is None:
-        return "-"
-    return "是" if bool(value) else "否"
-
-
-def _number_text(value: object) -> str:
-    if value is None or value == "":
-        return "-"
-    if isinstance(value, float):
-        return f"{value:.4f}"
-    return str(value)
-
-
 def _status_text(payload: JsonDict | None) -> str:
     if not isinstance(payload, dict):
         return "missing"

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -162,10 +163,12 @@ def test_replay_account_persistence_cannot_write_formal_team_snapshot_paths(
         account_exposure=exposure,
     )
 
-    assert Path(str(exposure["artifacts"]["last_path"])).is_relative_to(
+    exposure_artifacts = _as_dict(exposure.get("artifacts"))
+    budget_artifacts = _as_dict(budget.get("artifacts"))
+    assert Path(str(exposure_artifacts.get("last_path"))).is_relative_to(
         tmp_path / "ai_trading" / "runtime" / "replay" / "runs" / "case" / "reports"
     )
-    assert Path(str(budget["artifacts"]["last_path"])).is_relative_to(
+    assert Path(str(budget_artifacts.get("last_path"))).is_relative_to(
         tmp_path / "ai_trading" / "runtime" / "replay" / "runs" / "case" / "reports"
     )
     assert not (tmp_path / "runtime_data" / "team_account_exposure_last.json").exists()
@@ -243,7 +246,7 @@ def test_research_account_cannot_use_explicit_formal_team_snapshot_paths(
 
     monkeypatch.chdir(tmp_path)
     formal_runtime = tmp_path / "runtime_data"
-    research_account = {"source": "research(compare_sandbox)"}
+    research_account: dict[str, object] = {"source": "research(compare_sandbox)"}
     research_account.update(
         {
             "research_only": True,
@@ -311,8 +314,8 @@ def test_research_account_root_uses_lane_local_team_snapshot_paths(
         ),
     )
 
-    exposure_path = str(exposure["artifacts"]["last_path"]).replace("\\", "/")
-    budget_path = str(budget["artifacts"]["last_path"]).replace("\\", "/")
+    exposure_path = str(_as_dict(exposure.get("artifacts")).get("last_path")).replace("\\", "/")
+    budget_path = str(_as_dict(budget.get("artifacts")).get("last_path")).replace("\\", "/")
     assert exposure_path.endswith("/ai_trading/runtime/accounts/A/reports/team_account_exposure/team_account_exposure_last.json")
     assert budget_path.endswith("/ai_trading/runtime/accounts/A/reports/team_seat_budget/team_seat_budget_last.json")
 
@@ -450,6 +453,172 @@ def test_build_and_persist_team_account_exposure_snapshot(tmp_path: Path, monkey
     assert theme_exposure["status"] == "ok"
     assert theme_exposure["crowded"] == ["THS_A"]
     assert Path(str(artifacts["last_path"])).exists()
+
+
+def test_team_account_exposure_last_pointer_does_not_move_backwards(tmp_path: Path) -> None:
+    from zservices.trading.team_account_exposure_service import (
+        TeamAccountExposurePaths,
+        build_and_persist_team_account_exposure_snapshot,
+    )
+
+    paths = TeamAccountExposurePaths(base_dir=tmp_path / "runtime_data")
+    paths.last_path.parent.mkdir(parents=True, exist_ok=True)
+    paths.last_path.write_text(
+        json.dumps({"as_of_date": "2026-09-04", "status": "success", "marker": "newer"}),
+        encoding="utf-8",
+    )
+
+    build_and_persist_team_account_exposure_snapshot(
+        as_of_date="2026-04-17",
+        account_config={"source": "ssot(runtime_data/accounting)", "positions": {}, "seats": {}},
+        signals_list=[],
+        paths=paths,
+    )
+
+    latest = json.loads(paths.last_path.read_text(encoding="utf-8"))
+    history = json.loads(
+        paths.history_path(as_of_date="2026-04-17").read_text(encoding="utf-8")
+    )
+    assert latest["as_of_date"] == "2026-09-04"
+    assert latest["marker"] == "newer"
+    assert history["as_of_date"] == "2026-04-17"
+
+
+def test_team_seat_budget_last_pointer_does_not_move_backwards(tmp_path: Path) -> None:
+    from zservices.trading.team_seat_budget_snapshot_service import (
+        TeamSeatBudgetPaths,
+        build_and_persist_team_seat_budget_snapshot,
+    )
+
+    paths = TeamSeatBudgetPaths(base_dir=tmp_path / "runtime_data")
+    paths.last_path.parent.mkdir(parents=True, exist_ok=True)
+    paths.last_path.write_text(
+        json.dumps({"as_of_date": "2026-09-04", "status": "success", "marker": "newer"}),
+        encoding="utf-8",
+    )
+
+    build_and_persist_team_seat_budget_snapshot(
+        as_of_date="2026-04-17",
+        trader_types=[],
+        signals_list=[],
+        account_config={"source": "ssot(runtime_data/accounting)", "seats": {}},
+        cfg=SimpleNamespace(),
+        paths=paths,
+    )
+
+    latest = json.loads(paths.last_path.read_text(encoding="utf-8"))
+    history = json.loads(
+        paths.history_path(as_of_date="2026-04-17").read_text(encoding="utf-8")
+    )
+    assert latest["as_of_date"] == "2026-09-04"
+    assert latest["marker"] == "newer"
+    assert history["as_of_date"] == "2026-04-17"
+
+
+def test_team_snapshot_last_pointer_rejects_invalid_candidate_date(tmp_path: Path) -> None:
+    from zservices.trading.team_account_exposure_service import (
+        _should_update_last as should_update_exposure,
+    )
+    from zservices.trading.team_seat_budget_snapshot_service import (
+        _should_update_last as should_update_budget,
+    )
+
+    last_path = tmp_path / "last.json"
+    last_path.write_text(json.dumps({"as_of_date": "2026-09-04"}), encoding="utf-8")
+    candidate = {"as_of_date": "not-a-date", "status": "success"}
+
+    assert not should_update_exposure(last_path=last_path, candidate=candidate)
+    assert not should_update_budget(last_path=last_path, candidate=candidate)
+
+
+def test_team_snapshot_last_pointer_accepts_iso_and_compact_dates(tmp_path: Path) -> None:
+    from zservices.trading.team_account_exposure_service import (
+        _should_update_last as should_update_exposure,
+    )
+    from zservices.trading.team_seat_budget_snapshot_service import (
+        _should_update_last as should_update_budget,
+    )
+
+    last_path = tmp_path / "last.json"
+    for should_update in (should_update_exposure, should_update_budget):
+        last_path.write_text(json.dumps({"as_of_date": "2026-09-04"}), encoding="utf-8")
+        assert should_update(last_path=last_path, candidate={"as_of_date": "20260905"})
+
+        last_path.write_text(json.dumps({"as_of_date": "20260905"}), encoding="utf-8")
+        assert not should_update(last_path=last_path, candidate={"as_of_date": "2026-09-04"})
+
+        last_path.write_text(json.dumps({"as_of_date": "20260905"}), encoding="utf-8")
+        assert should_update(last_path=last_path, candidate={"as_of_date": "2026-09-05"})
+
+
+def test_team_snapshot_writers_serialize_concurrent_dates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Concurrent workers must not let an older candidate replace a newer last pointer."""
+    import zservices.trading.team_account_exposure_service as exposure_mod
+    import zservices.trading.team_seat_budget_snapshot_service as budget_mod
+
+    exposure_paths = exposure_mod.TeamAccountExposurePaths(base_dir=tmp_path / "exposure")
+    budget_paths = budget_mod.TeamSeatBudgetPaths(base_dir=tmp_path / "budget")
+
+    def _fake_exposure(*, as_of_date: str, **_: object) -> dict[str, object]:
+        return {"as_of_date": as_of_date, "status": "ok"}
+
+    def _fake_budget(*, as_of_date: str, **_: object) -> dict[str, object]:
+        return {"as_of_date": as_of_date, "status": "ok"}
+
+    monkeypatch.setattr(exposure_mod, "build_team_account_exposure_snapshot", _fake_exposure)
+    monkeypatch.setattr(budget_mod, "build_team_seat_budget_snapshot", _fake_budget)
+
+    dates = ["2026-09-01", "2026-09-02", "2026-09-03", "2026-09-04"]
+    with ThreadPoolExecutor(max_workers=len(dates) * 2) as pool:
+        futures = [
+            pool.submit(
+                exposure_mod.build_and_persist_team_account_exposure_snapshot,
+                as_of_date=day,
+                account_config={"source": "ssot(runtime_data/accounting)"},
+                signals_list=[],
+                paths=exposure_paths,
+            )
+            for day in dates
+        ]
+        futures.extend(
+            pool.submit(
+                budget_mod.build_and_persist_team_seat_budget_snapshot,
+                as_of_date=day,
+                trader_types=[],
+                signals_list=[],
+                account_config={"source": "ssot(runtime_data/accounting)"},
+                cfg=SimpleNamespace(),
+                paths=budget_paths,
+            )
+            for day in dates
+        )
+        for future in futures:
+            future.result()
+
+    exposure_last = json.loads(exposure_paths.last_path.read_text(encoding="utf-8"))
+    budget_last = json.loads(budget_paths.last_path.read_text(encoding="utf-8"))
+    assert exposure_last["as_of_date"] == "2026-09-04"
+    assert budget_last["as_of_date"] == "2026-09-04"
+    for day in dates:
+        assert exposure_paths.history_path(as_of_date=day).exists()
+        assert budget_paths.history_path(as_of_date=day).exists()
+
+
+def test_process_lock_reports_contention_and_releases(tmp_path: Path) -> None:
+    from zinfra.utils.process_lock import try_acquire_process_lock
+
+    lock_path = tmp_path / "snapshot.lock"
+    first = try_acquire_process_lock(path=str(lock_path))
+    assert first is not None
+    try:
+        assert try_acquire_process_lock(path=str(lock_path)) is None
+    finally:
+        first.release()
+    second = try_acquire_process_lock(path=str(lock_path))
+    assert second is not None
+    second.release()
 
 
 def test_team_account_exposure_does_not_use_latest_theme_member_when_date_missing(

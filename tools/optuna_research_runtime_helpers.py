@@ -287,6 +287,23 @@ def load_trader_schedule_defaults(*, training_schedule_path: Path, trader_type: 
     return dict(node)
 
 
+def pick_top_count_entry(counts: dict[str, int]) -> dict[str, Any]:
+    """Build the deterministic top key/count/share summary used by Optuna reports."""
+    normalized: dict[str, int] = {}
+    for key, value in dict(counts or {}).items():
+        text = str(key or "").strip()
+        if not text:
+            continue
+        normalized[text] = int(value or 0)
+    if not normalized:
+        return {"key": "", "count": 0, "share": 0.0}
+    sorted_items = sorted(normalized.items(), key=lambda item: (-int(item[1]), str(item[0])))
+    total = int(sum(max(int(value), 0) for value in normalized.values()))
+    top_key, top_count = sorted_items[0]
+    share = float(top_count / total) if total > 0 else 0.0
+    return {"key": str(top_key), "count": int(top_count), "share": share}
+
+
 def _safe_int(raw: object, default: int) -> int:
     try:
         if isinstance(raw, bool):

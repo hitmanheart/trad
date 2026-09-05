@@ -89,6 +89,87 @@ def _fmt_pct_metric(value: object) -> str:
     return f"{parsed:.1%}" if parsed is not None else "-"
 
 
+def _render_diagnostics_summary(
+    *,
+    st: _StreamlitLike,
+    diagnostics: Mapping[str, object],
+    humanize_executable_orders_reason: Callable[[str | None], str | None],
+) -> None:
+    """Render the facts-only diagnostics summary."""
+    st.markdown("**诊断摘要（只读事实，不改变交易行为）**")
+    diagnostic_keys = (
+        "universe_exclusions", "candidate_pool_exclusions", "generation_limits", "missing_inputs", "arbitration_weights",
+        "executable_orders", "team_contributions", "signal_homogeneity", "position_budget", "position_sizing_preview",
+        "data_freshness", "market_env", "market_env_trader_suggestion", "fallback_mode", "evolution_monitor",
+    )
+    labels = {
+        "universe_exclusions": "选股快照剔除（停牌/不可交易/陈旧）", "candidate_pool_exclusions": "候选池剔除（短历史等）",
+        "generation_limits": "生成上限（计划目标仓位/订单数/现金比例）", "missing_inputs": "缺失输入",
+        "arbitration_weights": "仲裁权重（离线评估证据）", "executable_orders": "可执行订单转换（缺价/成本/资金利用率）",
+        "team_contributions": "贡献占比（按今日入选标的）", "signal_homogeneity": "同质化（重合度/共识）",
+        "position_budget": "仓位预算分配（是否有大量闲置）", "position_sizing_preview": "仓位/波动率证据预览",
+        "data_freshness": "本地数据新鲜度/覆盖证据", "market_env": "市场环境证据",
+        "market_env_trader_suggestion": "市场环境对 Trader 建议", "fallback_mode": "回退模式",
+        "evolution_monitor": "进化监控（monitoring-only）",
+    }
+    highlights = [(key, diagnostics[key]) for key in diagnostic_keys if diagnostics.get(key) is not None]
+    if highlights:
+        rows: JsonRows = []
+        for key, value in highlights:
+            payload = _as_dict(value)
+            if not payload and not isinstance(value, dict):
+                rows.append({"模块": labels.get(key, key), "摘要": str(value), "数量": None})
+                continue
+            extra_bits: list[str] = []
+            if key == "executable_orders":
+                summary = _dict_child(payload, "summary")
+                reason = humanize_executable_orders_reason(str(summary.get("reason_code") or ""))
+                if reason:
+                    extra_bits.append(f"执行口径={reason}")
+                buy_ratio = _float_or_none(summary.get("buy_value_ratio_of_decision_value"))
+                turnover_ratio = _float_or_none(summary.get("gross_turnover_ratio_of_decision_value"))
+                if buy_ratio is not None:
+                    extra_bits.append(f"买入金额占比={buy_ratio:.2%}")
+                if turnover_ratio is not None:
+                    extra_bits.append(f"换手占比={turnover_ratio:.2%}")
+            count = next((payload[count_key] for count_key in ("count", "excluded_total", "excluded_symbols_count", "issue_count", "symbol_count", "order_count") if count_key in payload), None)
+            brief = ", ".join([item for item in [str(payload.get("status") or ""), str(payload.get("reason") or ""), *extra_bits] if item]) or "（无摘要字段）"
+            rows.append({"模块": labels.get(key, key), "摘要": brief, "数量": count})
+        st.table(rows)
+    else:
+        st.write("（无额外诊断字段）")
+
+    if diagnostics:
+        with st.expander("查看诊断详情（按模块）", expanded=False):
+            for key, value in highlights:
+                payload = _as_dict(value)
+                if payload:
+                    st.markdown(f"**{key}**")
+                    st.json(payload)
+
+
+def _render_raw_json_details(
+    *,
+    st: _StreamlitLike,
+    full_plan: Mapping[str, object],
+    src: Mapping[str, object],
+    signals: Sequence[Mapping[str, object]],
+    diagnostics: Mapping[str, object],
+    plan_path: str,
+) -> None:
+    raw_key = f"tp_show_raw_json::{full_plan.get('date', '')}::{plan_path}"
+    if st.checkbox("显示原始 JSON（不建议日常查看）", value=False, key=raw_key):
+        raw_payloads: tuple[tuple[str, object], ...] = (
+            ("原始：计划来源", src),
+            ("原始：信号", signals),
+            ("原始：诊断", diagnostics),
+        )
+        for label, raw_payload in raw_payloads:
+            if raw_payload:
+                with st.expander(label, expanded=False):
+                    st.json(raw_payload)
+
+
 def render_team_and_diagnostics_panel(
     *,
     st: _StreamlitLike,
@@ -306,65 +387,16 @@ def render_team_and_diagnostics_panel(
                 ]
             )
 
-    st.markdown("**诊断摘要（只读事实，不改变交易行为）**")
-    diagnostic_keys = (
-        "universe_exclusions", "candidate_pool_exclusions", "generation_limits", "missing_inputs", "arbitration_weights",
-        "executable_orders", "team_contributions", "signal_homogeneity", "position_budget", "position_sizing_preview",
-        "data_freshness", "market_env", "market_env_trader_suggestion", "fallback_mode", "evolution_monitor",
+    _render_diagnostics_summary(
+        st=st,
+        diagnostics=diagnostics,
+        humanize_executable_orders_reason=humanize_executable_orders_reason,
     )
-    labels = {
-        "universe_exclusions": "选股快照剔除（停牌/不可交易/陈旧）", "candidate_pool_exclusions": "候选池剔除（短历史等）",
-        "generation_limits": "生成上限（计划目标仓位/订单数/现金比例）", "missing_inputs": "缺失输入",
-        "arbitration_weights": "仲裁权重（离线评估证据）", "executable_orders": "可执行订单转换（缺价/成本/资金利用率）",
-        "team_contributions": "贡献占比（按今日入选标的）", "signal_homogeneity": "同质化（重合度/共识）",
-        "position_budget": "仓位预算分配（是否有大量闲置）", "position_sizing_preview": "仓位/波动率证据预览",
-        "data_freshness": "本地数据新鲜度/覆盖证据", "market_env": "市场环境证据",
-        "market_env_trader_suggestion": "市场环境对 Trader 建议", "fallback_mode": "回退模式",
-        "evolution_monitor": "进化监控（monitoring-only）",
-    }
-    highlights = [(key, diagnostics[key]) for key in diagnostic_keys if diagnostics.get(key) is not None]
-    if highlights:
-        rows: JsonRows = []
-        for key, value in highlights:
-            payload = _as_dict(value)
-            if not payload and not isinstance(value, dict):
-                rows.append({"模块": labels.get(key, key), "摘要": str(value), "数量": None})
-                continue
-            extra_bits: list[str] = []
-            if key == "executable_orders":
-                summary = _dict_child(payload, "summary")
-                reason = humanize_executable_orders_reason(str(summary.get("reason_code") or ""))
-                if reason:
-                    extra_bits.append(f"执行口径={reason}")
-                buy_ratio = _float_or_none(summary.get("buy_value_ratio_of_decision_value"))
-                turnover_ratio = _float_or_none(summary.get("gross_turnover_ratio_of_decision_value"))
-                if buy_ratio is not None:
-                    extra_bits.append(f"买入金额占比={buy_ratio:.2%}")
-                if turnover_ratio is not None:
-                    extra_bits.append(f"换手占比={turnover_ratio:.2%}")
-            count = next((payload[count_key] for count_key in ("count", "excluded_total", "excluded_symbols_count", "issue_count", "symbol_count", "order_count") if count_key in payload), None)
-            brief = ", ".join([item for item in [str(payload.get("status") or ""), str(payload.get("reason") or ""), *extra_bits] if item]) or "（无摘要字段）"
-            rows.append({"模块": labels.get(key, key), "摘要": brief, "数量": count})
-        st.table(rows)
-    else:
-        st.write("（无额外诊断字段）")
-
-    if diagnostics:
-        with st.expander("查看诊断详情（按模块）", expanded=False):
-            for key, value in highlights:
-                payload = _as_dict(value)
-                if payload:
-                    st.markdown(f"**{key}**")
-                    st.json(payload)
-
-    raw_key = f"tp_show_raw_json::{full_plan.get('date', '')}::{plan_path}"
-    if st.checkbox("显示原始 JSON（不建议日常查看）", value=False, key=raw_key):
-        raw_payloads: tuple[tuple[str, object], ...] = (
-            ("原始：计划来源", src),
-            ("原始：信号", signals),
-            ("原始：诊断", diagnostics),
-        )
-        for label, raw_payload in raw_payloads:
-            if raw_payload:
-                with st.expander(label, expanded=False):
-                    st.json(raw_payload)
+    _render_raw_json_details(
+        st=st,
+        full_plan=full_plan,
+        src=src,
+        signals=signals,
+        diagnostics=diagnostics,
+        plan_path=plan_path,
+    )

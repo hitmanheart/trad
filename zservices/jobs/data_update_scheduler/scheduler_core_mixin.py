@@ -1015,20 +1015,27 @@ class DataUpdateSchedulerCoreMixin:
         *,
         as_of_date: str | None = None,
         workflow_id: str | None = None,
+        force: bool = False,
     ) -> str:
         """创建每日工作流，供 request inbox 等外部接线复用。"""
-        return self._create_daily_workflow(as_of_date=as_of_date, workflow_id=workflow_id)
+        return self._create_daily_workflow(
+            as_of_date=as_of_date,
+            workflow_id=workflow_id,
+            force=force,
+        )
 
     def _create_daily_workflow(
         self,
         *,
         as_of_date: str | None = None,
         workflow_id: str | None = None,
+        force: bool = False,
     ) -> str:
         """兼容壳：委托 workflow factory 创建每日工作流。"""
         return self._get_workflow_factory().create_daily_workflow(
             as_of_date=as_of_date,
             workflow_id=workflow_id,
+            force=force,
         )
 
     def _create_training_schedule_tasks(

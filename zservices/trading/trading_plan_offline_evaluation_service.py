@@ -2048,6 +2048,11 @@ def _avg_nav(portfolio_history: Sequence[Mapping[str, object]]) -> float | None:
     return _avg_nav_impl(portfolio_history)
 
 
+def avg_nav(portfolio_history: Sequence[Mapping[str, object]]) -> float | None:
+    """Canonical public average-net-asset-value helper for read-only consumers."""
+    return _avg_nav_impl(portfolio_history)
+
+
 def _try_load_trading_policy_config_ssot() -> JsonDict:
     return _try_load_trading_policy_config_ssot_impl(read_json_dict=_try_read_json_dict)
 
@@ -2246,6 +2251,7 @@ def generate_trading_policy_tuning_report(
 __all__ = [
     "EqualWeightConfig",
     "TradingPolicyTuningConfig",
+    "avg_nav",
     "get_latest_plan_window_end",
     "generate_paper_trading_last_report",
     "generate_trading_plan_offline_evaluation_report",

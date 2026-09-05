@@ -545,12 +545,12 @@ def build_stock_selection_adjusted_price_stock_behavior_features(
         return None
 
     return build_stock_selection_adjusted_price_stock_behavior_features_from_arrays(
-        open_values=work["open"].to_numpy(dtype=float),
-        high_values=work["high"].to_numpy(dtype=float),
-        low_values=work["low"].to_numpy(dtype=float),
-        close_values=close.to_numpy(dtype=float),
-        volume_values=volume.to_numpy(dtype=float),
-        amount_values=amount.to_numpy(dtype=float),
+        open_values=tuple(float(value) for value in work["open"].to_numpy(dtype=float)),
+        high_values=tuple(float(value) for value in work["high"].to_numpy(dtype=float)),
+        low_values=tuple(float(value) for value in work["low"].to_numpy(dtype=float)),
+        close_values=tuple(float(value) for value in close.to_numpy(dtype=float)),
+        volume_values=tuple(float(value) for value in volume.to_numpy(dtype=float)),
+        amount_values=tuple(float(value) for value in amount.to_numpy(dtype=float)),
         market_return_20d=market_return,
     )
 

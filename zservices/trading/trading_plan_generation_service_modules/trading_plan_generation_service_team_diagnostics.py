@@ -66,6 +66,13 @@ _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS = (
 )
 
 
+def _is_snapshot_write_busy(exc: BaseException) -> bool:
+    return str(exc) in {
+        "team_account_exposure_snapshot_write_busy",
+        "team_seat_budget_snapshot_write_busy",
+    }
+
+
 def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, Mapping) else {}
 
@@ -194,6 +201,8 @@ def attach_team_account_exposure_and_seat_budget_diagnostics(
         account_exposure_snapshot = _dict_or_empty(account_exposure_result)
         plan_diagnostics["team_account_exposure"] = dict(account_exposure_snapshot)
     except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
+        if _is_snapshot_write_busy(exc):
+            raise
         plan_diagnostics["team_account_exposure"] = build_team_account_exposure_error_diagnostic(exc)
         account_exposure_snapshot = None
 
@@ -227,6 +236,8 @@ def attach_team_account_exposure_and_seat_budget_diagnostics(
                 row = dict(trader_diag_row) if isinstance(trader_diag_row, dict) else {}
                 per_trader_node[trader_name] = row
     except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
+        if _is_snapshot_write_busy(exc):
+            raise
         plan_diagnostics["team_seat_budget"] = build_team_seat_budget_error_diagnostic(exc)
 
 

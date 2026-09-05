@@ -21,6 +21,7 @@ from share.contracts.model_version_contracts import (
 )
 from share.types import TaskStatus
 from zinfra.logging import get_logger
+from zinfra.utils.process_lock import ProcessLock, ProcessLockBusy, acquire_process_lock
 
 from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType, TaskPriority
@@ -37,6 +38,20 @@ SCHEDULER_TRAINING_SCHEDULE_EXCEPTIONS = (
     AttributeError,
     RuntimeError,
 )
+_DAILY_WORKFLOW_TASK_TYPES = frozenset(
+    {
+        DataUpdateTaskType.STOCK_PRICE,
+        DataUpdateTaskType.MARKET_ENV_TRAINING,
+        DataUpdateTaskType.MARKET_ENV_REGIME_SIMILARITY,
+        DataUpdateTaskType.STOCK_POOL_UPDATE,
+        DataUpdateTaskType.STOCK_SELECTION,
+        DataUpdateTaskType.TRADER_PLAN_EXPORT,
+        DataUpdateTaskType.TRADING_PLAN_BRIEFING,
+        DataUpdateTaskType.D1D2_EVIDENCE_CHECK,
+        DataUpdateTaskType.SIGNAL_GENERATION,
+    }
+)
+_DAILY_WORKFLOW_TASK_TYPE_VALUES = frozenset(item.value for item in _DAILY_WORKFLOW_TASK_TYPES)
 
 
 class _WorkflowFactoryHost(Protocol):
@@ -110,7 +125,149 @@ class SchedulerWorkflowFactory:
                 return workflow_id
         return None
 
+    @staticmethod
+    def _parse_workflow_date(value: object) -> datetime.date | None:
+        raw = str(value or "").strip()
+        if not raw:
+            return None
+        try:
+            return datetime.date.fromisoformat(raw)
+        except (TypeError, ValueError):
+            pass
+        if len(raw) == 8 and raw.isdigit():
+            try:
+                return datetime.datetime.strptime(raw, "%Y%m%d").date()
+            except (TypeError, ValueError):
+                return None
+        return None
+
+    @classmethod
+    def _task_matches_daily_date(cls, task: object, target: datetime.date) -> str | None:
+        if not isinstance(task, DataUpdateTask):
+            return None
+        if task.task_type not in _DAILY_WORKFLOW_TASK_TYPES:
+            return None
+        metadata = task.metadata if isinstance(task.metadata, dict) else {}
+        task_date = cls._parse_workflow_date(
+            metadata.get("as_of_date") or metadata.get("date")
+        )
+        workflow_id = str(metadata.get("workflow_id") or "").strip()
+        return (
+            workflow_id
+            if workflow_id.startswith("daily_workflow_") and task_date == target
+            else None
+        )
+
+    def _find_existing_daily_workflow(self, *, as_of_date: datetime.date) -> str | None:
+        """Find a same-day daily workflow in memory or persisted task history."""
+        candidates: set[str] = set()
+        for attr_name in ("running_tasks", "pending_workflow_tasks", "completed_tasks"):
+            tasks = getattr(self._host, attr_name, None)
+            if isinstance(tasks, dict):
+                for task in tasks.values():
+                    workflow_id = self._task_matches_daily_date(task, as_of_date)
+                    if workflow_id:
+                        candidates.add(workflow_id)
+        queues = getattr(self._host, "task_queues", None)
+        if isinstance(queues, dict):
+            for queue in queues.values():
+                if isinstance(queue, (str, bytes)):
+                    continue
+                try:
+                    queued_tasks = iter(queue)
+                except TypeError:
+                    continue
+                for task in queued_tasks:
+                    workflow_id = self._task_matches_daily_date(task, as_of_date)
+                    if workflow_id:
+                        candidates.add(workflow_id)
+
+        config = getattr(self._host, "config", None)
+        history_dir = str(getattr(config, "history_dir", "") or "").strip()
+        if history_dir:
+            history_path = Path(history_dir)
+            try:
+                history_files = history_path.glob("*.json") if history_path.is_dir() else ()
+                for path in history_files:
+                    try:
+                        payload = json.loads(path.read_text(encoding="utf-8"))
+                    except (OSError, TypeError, ValueError):
+                        continue
+                    if not isinstance(payload, dict):
+                        continue
+                    task_type_raw = str(payload.get("task_type") or "")
+                    if task_type_raw not in _DAILY_WORKFLOW_TASK_TYPE_VALUES:
+                        continue
+                    metadata = payload.get("metadata")
+                    if not isinstance(metadata, dict):
+                        continue
+                    task_date = self._parse_workflow_date(
+                        metadata.get("as_of_date") or metadata.get("date")
+                    )
+                    workflow_id = str(metadata.get("workflow_id") or "").strip()
+                    if workflow_id.startswith("daily_workflow_") and task_date == as_of_date:
+                        candidates.add(workflow_id)
+            except OSError:
+                pass
+
+        if not candidates:
+            return None
+        canonical = f"daily_workflow_{as_of_date:%Y%m%d}"
+        return canonical if canonical in candidates else sorted(candidates)[0]
+
+    def _acquire_daily_workflow_lock(self) -> ProcessLock | None:
+        config = getattr(self._host, "config", None)
+        history_dir = str(getattr(config, "history_dir", "") or "").strip()
+        if not history_dir:
+            return None
+        lock_path = Path(history_dir) / "daily_workflow_creation.lock"
+        try:
+            return acquire_process_lock(path=str(lock_path), timeout_seconds=5.0)
+        except ProcessLockBusy as exc:
+            raise RuntimeError("daily_workflow_creation_busy") from exc
+
+    def _persist_workflow_claim(self, task: DataUpdateTask) -> None:
+        """Persist the root task so a second scheduler can observe the date claim."""
+        persist = getattr(self._host, "persist_task_history", None)
+        if callable(persist):
+            persist(task)
+
     def create_daily_workflow(
+        self,
+        *,
+        as_of_date: str | None = None,
+        workflow_id: str | None = None,
+        force: bool = False,
+    ) -> str:
+        parsed_date = self._parse_workflow_date(as_of_date) if as_of_date else datetime.date.today()
+        if parsed_date is None:
+            return self._create_daily_workflow_unlocked(
+                as_of_date=as_of_date,
+                workflow_id=workflow_id,
+            )
+
+        lock = self._acquire_daily_workflow_lock()
+        try:
+            explicit_workflow_id = str(workflow_id or "").strip()
+            if not force:
+                existing = self._find_existing_daily_workflow(as_of_date=parsed_date)
+                if existing:
+                    logger.info(
+                        "同一业务日已有 daily workflow，保持幂等并复用: as_of_date=%s workflow_id=%s",
+                        parsed_date.isoformat(),
+                        existing,
+                    )
+                    return existing
+            resolved_workflow_id = explicit_workflow_id or f"daily_workflow_{parsed_date:%Y%m%d}"
+            return self._create_daily_workflow_unlocked(
+                as_of_date=parsed_date.isoformat(),
+                workflow_id=resolved_workflow_id,
+            )
+        finally:
+            if lock is not None:
+                lock.release()
+
+    def _create_daily_workflow_unlocked(
         self,
         *,
         as_of_date: str | None = None,
@@ -337,6 +494,8 @@ class SchedulerWorkflowFactory:
             pending[task_trading_plan_brief.task_id] = task_trading_plan_brief
             pending[task_d1d2_evidence_check.task_id] = task_d1d2_evidence_check
             pending[task_signal.task_id] = task_signal
+
+        self._persist_workflow_claim(task_data_collection)
 
         logger.info("每日工作流已创建: %s", workflow_id)
         logger.info("  - 任务1: 数据采集（起点）")

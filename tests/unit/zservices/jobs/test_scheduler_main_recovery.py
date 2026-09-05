@@ -30,7 +30,10 @@ class _DailyWorkflowSchedulerStub:
     def __init__(self) -> None:
         self.created: list[dict[str, str]] = []
 
-    def create_daily_workflow(self, *, as_of_date: str, workflow_id: str) -> str:
+    def create_daily_workflow(
+        self, *, as_of_date: str, workflow_id: str, force: bool = False
+    ) -> str:
+        _ = force
         self.created.append({"as_of_date": as_of_date, "workflow_id": workflow_id})
         return workflow_id
 

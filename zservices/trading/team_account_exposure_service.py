@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -17,6 +17,7 @@ import pandas as pd
 from config.path_manager import PathManager
 from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot
 from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
+from zinfra.utils.process_lock import ProcessLock, ProcessLockBusy, acquire_process_lock
 
 JsonDict = dict[str, object]
 
@@ -184,6 +185,36 @@ def _read_json_dict(path: Path | None) -> JsonDict | None:
     except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError):
         return None
     return dict(raw) if isinstance(raw, dict) else None
+
+
+def _snapshot_as_of_date(payload: Mapping[str, object] | None) -> date | None:
+    if not isinstance(payload, Mapping):
+        return None
+    value = str(payload.get("as_of_date") or "").strip()
+    for fmt in ("%Y-%m-%d", "%Y%m%d"):
+        try:
+            return datetime.strptime(value, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def _should_update_last(*, last_path: Path, candidate: Mapping[str, object]) -> bool:
+    """Keep the latest pointer monotonic while preserving every history row."""
+    candidate_day = _snapshot_as_of_date(candidate)
+    if candidate_day is None:
+        return False
+    current_day = _snapshot_as_of_date(_read_json_dict(last_path))
+    return current_day is None or candidate_day >= current_day
+
+
+def _acquire_snapshot_write_lock(last_path: Path) -> ProcessLock:
+    """Serialize last/history writes for this snapshot root across workers."""
+    lock_path = last_path.with_name(f"{last_path.name}.lock")
+    try:
+        return acquire_process_lock(path=str(lock_path), timeout_seconds=5.0)
+    except ProcessLockBusy as exc:
+        raise RuntimeError("team_account_exposure_snapshot_write_busy") from exc
 
 
 def _utc_now_iso() -> str:
@@ -497,8 +528,13 @@ def build_and_persist_team_account_exposure_snapshot(
         "last_path": str(exposure_paths.last_path.as_posix()),
         "history_path": str(exposure_paths.history_path(as_of_date=str(as_of_date)).as_posix()),
     }
-    _write_json_atomic(exposure_paths.last_path, out)
-    _write_json_atomic(exposure_paths.history_path(as_of_date=str(as_of_date)), out)
+    lock = _acquire_snapshot_write_lock(exposure_paths.last_path)
+    try:
+        if _should_update_last(last_path=exposure_paths.last_path, candidate=out):
+            _write_json_atomic(exposure_paths.last_path, out)
+        _write_json_atomic(exposure_paths.history_path(as_of_date=str(as_of_date)), out)
+    finally:
+        lock.release()
     return out
 
 

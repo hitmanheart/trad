@@ -42,9 +42,9 @@ from zservices.market_env.validation_report_utils import (
     MARKET_ENV_DAILY_FACTS_LAST_PATH,
     _build_turn_overlap_mask,
     _detect_actual_turn_dates,
-    _dict_list_or_empty,  # noqa: F401 - retained for validation_report_service compatibility.
+    _dict_list_or_empty as _dict_list_or_empty,  # noqa: F401 - retained for validation_report_service compatibility.
     _distribution,
-    _json_int,
+    _json_int as _json_int,
     _load_facts_frame,
     _load_pointer_payload,
     _mean_if_present,

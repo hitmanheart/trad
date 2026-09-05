@@ -1454,9 +1454,13 @@ def unpack_plan_artifact_runtime_context(context: Mapping[str, object]) -> JsonD
         "market_env_metadata": dict_or_empty(context.get("market_env_metadata")),
         "stock_selection_metadata": dict_or_empty(context.get("stock_selection_metadata")),
         "rl_runtime_metadata": dict_or_empty(context.get("rl_runtime_metadata")),
-        "canonical_path": str(context["canonical_path"]),
-        "governed_path": str(context["governed_path"]),
-        "formal_baseline_path": str(context["formal_baseline_path"]),
+        # Artifact paths are persisted in JSON/readout payloads and must use
+        # the project-wide POSIX separator on every host.  ``Path`` string
+        # coercion uses ``\\`` on Windows, which would make the same artifact
+        # appear to have different identities across host and Docker runs.
+        "canonical_path": str(context["canonical_path"]).replace("\\", "/"),
+        "governed_path": str(context["governed_path"]).replace("\\", "/"),
+        "formal_baseline_path": str(context["formal_baseline_path"]).replace("\\", "/"),
     }
 
 
