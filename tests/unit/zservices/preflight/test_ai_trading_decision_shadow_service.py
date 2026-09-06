@@ -18,6 +18,23 @@ TRADERS = ("stable", "trend", "opportunistic", "explorer")
 REQUEST_ID = "req-20260105-abcdef01"
 
 
+def test_daily_prepare_rejects_retired_root_before_lock_or_account_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unexpected_lock(**_kwargs: object) -> None:
+        pytest.fail("retired root reached writable prepare")
+
+    monkeypatch.setattr(svc, "try_acquire_process_lock", unexpected_lock)
+    with pytest.raises(ValueError, match="ai_shadow_research_root_outside_allowed_roots"):
+        svc.prepare_ai_trading_decision_shadow_day(
+            as_of_date="2026-08-26",
+            selector_snapshot_path="missing-selector.json",
+            seed_account_root="runtime_data/accounting",
+            project_root=tmp_path,
+            research_root="ai_trading/runtime/replay/runs/retired",
+        )
+
+
 def test_prepare_returns_busy_when_shadow_prepare_lock_is_held(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -39,37 +56,6 @@ def test_prepare_returns_busy_when_shadow_prepare_lock_is_held(
 def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-
-
-def test_historical_prior_day_model_ready_requires_validated_four_seat_artifacts(
-    tmp_path: Path,
-) -> None:
-    research = tmp_path / "ai_trading" / "runtime" / "replay" / "runs" / "replay-1"
-    request_id = "atd_" + "a" * 32
-    _write_json(
-        research / "outbox" / f"{request_id}.json",
-        {"compact_request": {"decision_clock": {"as_of_date": "2026-01-05"}}},
-    )
-    inbox = research / "inbox" / request_id
-    _write_json(inbox / "runner_receipt.json", {"status": "success", "historical_replay": True})
-    _write_json(inbox / "validator_receipt.json", {"status": "validated"})
-    _write_json(inbox / "shadow_finalize_receipt.json", {"status": "materialized"})
-    _write_json(
-        research / "history" / "2026-01-05" / request_id / "target_portfolio.json",
-        {
-            "status": "ready",
-            "seats": {trader: {"status": "accepted"} for trader in TRADERS},
-        },
-    )
-
-    assert svc._historical_prior_day_model_ready(
-        research_root=research, previous_as_of_date="2026-01-05"
-    ) is True
-
-    _write_json(inbox / "shadow_finalize_receipt.json", {"status": "late_after_execution_seal"})
-    assert svc._historical_prior_day_model_ready(
-        research_root=research, previous_as_of_date="2026-01-05"
-    ) is False
 
 
 def _shadow_plan_payload(
@@ -1716,12 +1702,21 @@ def test_research_root_outside_default_or_test_tree_is_rejected(tmp_path: Path) 
         )
 
 
-def test_replay_run_research_root_is_allowed(tmp_path: Path) -> None:
+def test_retired_replay_run_research_root_is_rejected(tmp_path: Path) -> None:
     project = tmp_path / "project"
     replay_root = project / "ai_trading" / "runtime" / "replay" / "runs" / "demo_001"
-    replay_root.mkdir(parents=True)
-    resolved = svc._resolve_research_root(project_root=project, research_root=replay_root)
-    assert resolved == replay_root
+    with pytest.raises(ValueError, match="ai_shadow_research_root_outside_allowed_roots"):
+        svc._resolve_research_root(project_root=project, research_root=replay_root)
+    assert not replay_root.exists()
+
+
+def test_daily_prepare_rejects_retired_replay_seed(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="ai_shadow_canonical_seed_account_root_invalid"):
+        svc._resolve_seed_account_root(
+            project_root=tmp_path,
+            research_root=tmp_path / "ai_trading" / "runtime",
+            seed_account_root="ai_trading/runtime/replay/seeds/retired",
+        )
 
 
 def test_legacy_runtime_test_root_is_rejected(tmp_path: Path) -> None:

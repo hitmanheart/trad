@@ -37,7 +37,6 @@ def _parser() -> argparse.ArgumentParser:
     prepare.add_argument("--market-breadth")
     prepare.add_argument("--previous-as-of-date")
     prepare.add_argument("--rl-serving-registry")
-    prepare.add_argument("--decision-cutoff")
 
     finalize = subparsers.add_parser("finalize")
     finalize.add_argument("--request-id", required=True)
@@ -75,7 +74,6 @@ def main() -> int:
                 if str(args.market_breadth or "").strip()
                 else None
             ),
-            decision_cutoff_override=(str(args.decision_cutoff) if str(args.decision_cutoff or '').strip() else None),
             trader_rl_serving_registry_path=(
                 str(args.rl_serving_registry)
                 if str(args.rl_serving_registry or "").strip()

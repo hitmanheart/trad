@@ -3208,6 +3208,8 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             raise ValueError("official_runtime_channel_cannot_use_offline_eval_horizon_override")
         if evaluation_seat_allocation_mode != "production" and runtime_channel == DEFAULT_RUNTIME_CHANNEL:
             raise ValueError("official_runtime_channel_cannot_use_research_equal_seat_allocation")
+        if evaluation_seat_allocation_mode != "production" and alignment_mode != "formal-current":
+            raise ValueError("research_equal_seat_requires_formal_current_alignment")
         if evaluation_seat_allocation_mode == "equal_seat" and any(
             item.strip().lower() == "default" for item in trader_types
         ):
@@ -3215,10 +3217,9 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
         if evaluation_target_source != "formal_current" and runtime_channel == DEFAULT_RUNTIME_CHANNEL:
             raise ValueError("official_runtime_channel_cannot_use_policy_raw_target_source")
         if _is_policy_raw_evaluation_target_source(evaluation_target_source) and (
-            evaluation_seat_allocation_mode != "equal_seat"
-            or runtime_channel == DEFAULT_RUNTIME_CHANNEL
+            alignment_mode != "formal-current" or evaluation_seat_allocation_mode != "equal_seat"
         ):
-            raise ValueError("policy_raw_target_source_requires_research_equal_seat")
+            raise ValueError("policy_raw_target_source_requires_research_equal_seat_formal_current")
     except ValueError as exc:
         return {
             "run_id": f"production_aligned_replay_{uuid.uuid4().hex[:12]}",
@@ -3378,7 +3379,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
         return out
 
     rolling_research_seed_account_root: Path | None = None
-    if replay_mode == "rebuild_all_with_current_incumbents" and runtime_channel != DEFAULT_RUNTIME_CHANNEL:
+    if replay_mode == "rebuild_all_with_current_incumbents" and alignment_mode == "formal-current":
         account_snapshot_root_raw = str(request.account_snapshot_root or "").strip()
         if not account_snapshot_root_raw:
             out["status"] = "error"

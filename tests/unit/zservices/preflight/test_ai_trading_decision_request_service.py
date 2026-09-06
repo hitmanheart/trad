@@ -816,6 +816,32 @@ def test_compact_request_ready_is_deterministic_and_excludes_formal_answers(tmp_
     assert compact_size <= plan_size * 0.4
 
 
+def test_raw_cutoff_accepts_equivalent_timezone_offsets(tmp_path: Path) -> None:
+    fixture = _build_fixture(tmp_path)
+    path = Path(str(fixture["raw_plan_path"]))
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["plan_metadata"]["decision_cutoff"] = "2026-08-26T11:50:56+00:00"
+    _write_json(path, payload)
+
+    result = _build_request(tmp_path, fixture)
+
+    assert result["status"] == "ready"
+
+
+def test_formal_generated_at_cannot_be_backdated_by_cutoff_metadata(tmp_path: Path) -> None:
+    fixture = _build_fixture(tmp_path)
+    path = Path(str(fixture["formal_plan_path"]))
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["plan_metadata"]["generated_at"] = "2026-08-27T08:00:00+08:00"
+    payload["plan_metadata"]["decision_cutoff"] = "2026-08-26T19:50:56+08:00"
+    _write_json(path, payload)
+
+    result = _build_request(tmp_path, fixture)
+
+    assert result["status"] == "unavailable"
+    assert "formal_plan_decision_cutoff_date_mismatch" in _list(_dict(result["preflight"])["blockers"])
+
+
 def test_compact_request_fingerprint_changes_when_raw_target_changes(tmp_path: Path) -> None:
     fixture = _build_fixture(tmp_path)
     before = _build_request(tmp_path, fixture)

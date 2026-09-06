@@ -63,7 +63,7 @@ AI 业务不另建第二套“记忆库”。长期积累统一沿用项目已�
 
 ### 3.2 AI 业务线的独立机会研究能力
 
-`stock-discovery` 的受控 rank 21–28 增量和独立机会研究是两个不同问题：前者为了 F/R/A 可归因，后者为了让 AI 不受 selector 边界限制地寻找新机会、评估买卖动作并发现传统链路盲点。后者使用 `independent-opportunity-research` skill：先用本地宽数据筛出有限深研名单，再对不超过 8 个标的按需调用 MCP/WebSearch，输出市场状态、板块传导、个股事实、动作、价格区间和失效条件。结果只写 `ai_trading/runtime/independent_research/`，可供人工阅读、周度复盘和严格 PIT replay；当前不改变 A 轨、F/R 账户、selector/RL 或正式 registry。它是 AI 业务线的能力储备，不另设业务 lane、账户或执行器；成熟后如需进入 A，必须受控扩展现有候选边界。没有明确研究问题时不做无界全市场长篇扫描，以控制成本和噪声。
+`stock-discovery` 的受控 rank 21–28 增量和独立机会研究是两个不同问题：前者为了 F/R/A 可归因，后者为了让 AI 不受 selector 边界限制地寻找新机会、评估买卖动作并发现传统链路盲点。后者使用 `independent-opportunity-research` skill：先用本地宽数据筛出有限深研名单，再对不超过 8 个标的按需调用 MCP/WebSearch，输出市场状态、板块传导、个股事实、动作、价格区间和失效条件。结果只写 `ai_trading/runtime/independent_research/`，可供人工阅读、周度复盘和问题驱动的只读复核；当前不改变 A 轨、F/R 账户、selector/RL 或正式 registry。它是 AI 业务线的能力储备，不另设业务 lane、账户或执行器；成熟后如需进入 A，必须受控扩展现有候选边界。没有明确研究问题时不做无界全市场长篇扫描，以控制成本和噪声。
 
 ### 3.3 对 trading_system 的借鉴与拒绝复制
 
@@ -94,7 +94,7 @@ F/R/A 成熟前瞻结果 -> performance-retro -> 人工审核 -> trading_system.
 
 offline-research -> 可验证研究候选 -> 人工审核；不直接进入每日目标
 
-本地宽数据 + 按需 MCP/WebSearch -> independent-opportunity-research -> 只读纸面方案/独立 replay -> 人工审核或 performance-retro；不进入 F/R/A 主链
+本地宽数据 + 按需 MCP/WebSearch -> independent-opportunity-research -> 只读纸面方案 -> 人工审核或 performance-retro；不进入 F/R/A 主链
 ```
 
 上述能力已完成代码、schema、validator/compiler、policy version 和定向测试接线；这表示“可运行”，不等于已经证明赚钱。研究账户成交在写账前必须完整保留六项 `source_*` provenance；历史上缺字段的 R/A 账本只能标记为不可归因，不能通过补写字段伪装成有效收益证据，必须在新的隔离账户重建后再使用。是否具备真实运行能力仍以当前 SYSTEM 任务、runner/validator receipt、validated manifest 和成熟前瞻结果为准。
@@ -118,17 +118,15 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 
 晚间 `decision_cutoff` 冻结本地输入；次日盘前窗口只补隔夜或盘前外部证据。validator 以 runner 实际完成时间与 `09:10` deadline 的较早者作为证据最晚时间。成功或终态失败后立即封存 validated/fallback selection，迟到结果不得改写已封存执行。
 
+当前 Codex CLI 不使用已移除的原生 `search_tool` 与 `--search` 参数；盘前实时外部研究通过 policy allowlist 的 Tushare MCP 工具完成。临时 Codex 配置只对该只读白名单写入 `default_tools_approval_mode = "approve"`，不放开 shell 或文件权限；runner 保持 `read-only`、plugins/remote_plugin 关闭，validator 继续核验工具活动、来源和证据时间。
+
 ## 5. 学习闭环
 
-### 当前历史回放任务（新窗口续跑入口）
-
-当前 research-only 回放根为 `ai_trading/runtime/replay/runs/ai_business_pit_20260906_10eligible_v1/`，窗口为 10 个 PIT 合格决策日（2026-08-12、08-13、08-17、08-18、08-19、08-20、08-21、08-24、08-25、08-26）。先读根 `manifest.json`：`mode`、`status`、`model_call_performed` 和各日 `inbox/*/runner_receipt.json` / `shadow_finalize_receipt.json` 是唯一状态依据。续跑入口为 `tools/run_ai_trading_decision_historical_replay_orchestrator.py`；逐日调用使用 `tools/run_ai_trading_decision_shadow.py` 和 `tools/windows/run_ai_trading_decision_host.ps1 -HistoricalReplay`。只有 10 日均 materialized 后，才可运行前瞻评价和生成规则候选；不得把 `pit_preflight` 或 partial 当成收益结论。
+生产侧 A 轨通过现有周/月 `performance-retro` 积累经验，F/A 同窗资金、收益、回撤和仓位事实继续由已有只读评价提供。完整 AI 历史交易回放已退役，不再设回放任务或续跑入口；历史行情统计与只读反例研究仍保留，不作为完整 AI 业务的无偏业绩证明。
 
 - 每日：只记录点时输入、采用证据、AI 是否实际修改目标、执行和账户结果；不因单日盈亏修改规则。
-- 第 5 个成熟 outcome 日：只检查调用、fallback、未来泄漏、修改覆盖和风险读板，不判断 alpha。
-- 第 10 个成熟 outcome 日：快速判断 stop、narrow、observe 或 continue。
-- 第 30 个成熟 outcome 日：在不超过 30 日的滚动窗口内，按 AI 综合判断的市场状态分层复核收益、回撤、换手和失败模式；不要求规则在所有状态都有效。
-- 不默认运行超过 30 日的窗口；只有明确要验证跨状态迁移时，才做一次性定向扩展，并说明问题和停止条件。
+- 周/月：由 `performance-retro` 阅读已有事实、复核成功和失败案例，提出有证据的改进候选；复盘周期不等于固定收益验收窗口。
+- 现有前瞻读板检查点为 5/20/60 个成熟 outcome 日：5 日只观察技术与风险；20 日首次形成同窗业务效果判断；60 日复核三个非重叠 20 日窗。未成熟时明确样本不足，不能通过选择其他天数改变既有准入结论。
 
 市场状态由 `market-research` 综合趋势、广度、板块、资金、波动和隔夜/政策证据形成判断。Python `MarketEnv` 只提供可审计事实和历史标签，不单独决定策略是否启用；AI 必须记录状态依据、适用规则和不确定性。
 - `performance-retro` 只提出最小修订候选；任何 skill 或交易体系规则变更都需要人工审核、独立修改和 Docker 验证。
@@ -137,57 +135,18 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 
 这里不要求“等时间自然积累后才计算概率”。本地长期行情可以立即做 walk-forward 条件频率和校准；MCP/互联网可补齐今天的板块、资金、公告和政策条件。限制只针对把云端 AI 的一句主观判断直接写成精确百分比：除非该类输出已经用点时历史样本验证过校准误差，否则它只能作为对历史分布的有来源修正，不能与统计频率混写。
 
-### 5.1 第一种 AI 回测方式：严格 PIT walk-forward replay
-
-这是 AI 分支的首个历史验证方式，状态为 `research-only`。严格 PIT 输入预检、云端调用、Docker validator 和连续 R/A 账户执行是分阶段能力，必须由同一 run 的 manifest 与逐日回执共同证明。预检根 manifest 初始为 `mode=pit_preflight`；只有同一 replay 根内的 validator 成功发布逐日 validated history 后，才会单向推进为 `mode=pit_model_replay_v1` 并记录 `model_call_performed=true`。只有该阶段、所有计划交易日均有有效逐日回执时，回放审计才会判定完整有效。此前含有“正式 scope + research epoch”错误血缘的旧 replay runs 已于 2026-09-03 物理退役，不再作为审计或收益证据；它们不能修补后继续使用。后续必须在新的不可变 `replay_id` 下从预检 manifest 重新进入模型、验证和账户阶段，逐阶段更新 manifest/receipt 后才可形成 F/R/A 评价。
-
-- 日 `t` 的 compact request 只允许读取不晚于该日 `decision_cutoff` 的本地点时快照、selector/RL 身份、账户状态和已归档外部证据；动作最早在 `t+1` 执行。
-- 回放生成 R/A RAW 计划时，必须通过 `TradingPlanGenerationConfig.market_env_evidence_override` 绑定该历史日正式计划中已记录且日期匹配的 MarketEnv evidence；一旦绑定，生成器不得读取 `runtime_data/market_env_daily_facts_last.json` 当前指针。历史计划没有可用 evidence 时只写 `external_evidence_status=unavailable`，不以当前指针补齐。
-- 外部新闻、政策、板块和资金证据只有在带发布时间、内容 hash、来源和归档时间的历史材料存在时才可进入回放。当前 WebSearch 不能重建过去页面，因此不能用今天的搜索结果替代历史证据。
-- 当前 Codex CLI 已移除原生 `search_tool` 与 `--search` 参数；live 盘前 runner 不再传递失效开关，实时外部研究统一通过 policy allowlist 的 Tushare MCP 工具完成。临时 Codex 配置对该只读白名单写入 `default_tools_approval_mode = "approve"`，使无人值守调用不等待人工审批；这不等于放开 shell 或文件权限，runner 仍为 `read-only`、plugins/remote_plugin 关闭，且 validator 继续校验工具活动与证据。历史 PIT 回放仍从能力层禁用 MCP/WebSearch，validator 按 `historical_replay` 校验回执，禁止用提示词约束替代能力隔离。
-- 云端模型回放要记录模型、请求指纹、技能 bundle 和响应 hash，并标记 `cloud_historical_unblinded=true`；模型可能凭预训练记忆知道后续事件，这类结果只能筛选方法和发现反例，不能单独证明无偏 alpha。
-- 唯一 F/R/A 评价器直接投影已验证 manifest 的 `research_evidence`、工具活动和 `cloud_historical_unblinded`。历史 PIT 回放的 `local_only` 表示只使用冻结的决策日前本地事实，不表示联网失败，也不得读成完整新闻/政策研究。
-- 没有合格外部证据时，回放仍可运行本地事实模式，但必须写明 `external_evidence_status=unavailable/partial`，不得把缺证据伪装成负面事实或完整研究。
-- F、R、A 使用同一历史日期、同一成本、同一 T+1 执行器、同一初始资金和独立连续账户；回放计划、订单和账户只写入本次 replay 根，不写正式 `reports/trader_plans`、`runtime_data/accounting`、selector/RL registry、latest/history/manifest。
-- 回放结果用于快速筛选 skill/规则候选、查找反例和估计收益/MFE/MAE/回撤分布；候选仍须经过后续真实前瞻 F/R/A 才能进入 `trading_system.md` 的 `trial/active`。历史回放必须逐日按 `prepare -> 模型 runner -> validator/finalizer -> 下一日 prepare` 推进；若上一日 AI 计划未完成四席 validated materialization，prepare 会拒绝推进账户，不能先封存 fallback 再补跑模型。
-- `success=true` 只表示逐日快照生成没有运行错误，不等于可以归因。若某日模型特征所依赖的点时资料缺失（例如 `industry_code` 没有不晚于决策日的 `stock_basic` 快照），该日仍可保留为 research-only 诊断，但回放资格必须为 `do_not_attribute`，并在 `attribution_qualification.pit_feature_input_issues` 留下日期、席位和缺口原因。
-
-当前阶段边界：`tools/run_ai_trading_decision_historical_replay.py` 负责冻结输入身份和 hash，并写入 `manifest.json` 与逐日 `input_manifest.json`；后续模型、validator、compiler 和统一 T+1 执行器必须在同一 replay 根内留下阶段状态与回执。validator 成功后负责把根 manifest 从 `pit_preflight` 单向推进为 `pit_model_replay_v1`；若仍为 `pit_preflight`、`model_call_performed=false`，或缺少完整的逐日 T+1 与 F/R/A 报告，只能称为“AI 回放准备/单日响应验证”，不能宣称已完成收益回测。任何混合或未完成 run 都不能用目录文件数量或旧 history 标记替代阶段证明。
-
-回放验收至少包括：重复同一 `replay_id` 输入可重建相同 request/response fingerprint；每个决策日有 PIT 和 T+1 证明；F/R/A 同窗、同费率且账户未串线；未来文件、未来版本 global snapshot 和未归档当前网络结果被拒绝；报告明确区分 `valid`、`partial`、`rejected`，不以“有文件”或进程退出码代替成功。
-
 ## 6. 目录职责与生命周期
 
 - `runtime/outbox/`：可信 compact request。
 - `runtime/inbox/`：不可信模型响应、runner/validator/finalizer receipt 和单次临时 workspace。
 - `runtime/history/`：通过 Docker validator 的不可变响应、目标和 manifest。
 - `runtime/accounts/{R,A}/`：隔离账户 epoch、事件账本和 exact-date 快照。
-- 团队暴露/预算快照的路径跟随账户来源：正式 `runtime_data/accounting` 只能写正式 `runtime_data/team_*`；replay 账户只能写同一 replay 根下对应账户目录的 `accounts/<lane>/reports/team_account_exposure/` 和 `accounts/<lane>/reports/team_seat_budget/`。研究账户无法解析到合法 replay 根时直接失败，禁止回退正式路径或与其他 lane 共用 `last` 文件。正式 Context Hub 读板还会校验 `inputs.account_source`，研究、回放或来源不明的快照按不可用处理，不能进入正式计划输入。
+- 团队暴露/预算快照的路径跟随账户来源：正式 `runtime_data/accounting` 只能写正式 `runtime_data/team_*`；日常 R/A 隔离账户只能写各自账户根的 `reports/team_account_exposure/` 和 `reports/team_seat_budget/`。无法解析合法账户根时直接失败，禁止回退正式路径或与其他 lane 共用 `last` 文件。正式 Context Hub 读板还会校验 `inputs.account_source`，非正式或来源不明的快照不能进入正式计划输入。
 - `runtime/plans/R/`：R 轨完整 RAW 研究计划。
 - `runtime/plans/A/{fallback,validated}/`：A 轨保底与验证后业务计划（当前发布边界为非正式），不是静态研究报告。
 - `runtime/execution_selections/A/`：次日一次性 A 轨选择。
 - `runtime/execution_market_snapshots/`：R/A 共同使用的不可变执行行情事实。
 - `runtime/watchlist/`：唯一关注股 store 与 exact-date 日报告；不保存仓位、订单或自动买入状态。
-- `runtime/replay/`：AI 历史回放唯一工作根；每次运行使用 `runs/<replay_id>/`，在 run 内复用同一可信交换协议的 `outbox/`、`inbox/<request_id>/`、`history/<date>/<request_id>/`，再加上分轨计划目录、`accounts/` 和 `reports/`。这些目录只属于该 run，不与日常 `ai_trading/runtime` 共用；该根不设跨运行 `latest`，也不向正式 `runtime_data` 或项目根目录散落文件。
-- `runtime/replay/runs/<replay_id>/`：一次回放的不可变工作区。固定目录树为：
-  ```text
-  manifest.json
-  inputs/<date>/input_manifest.json
-  outbox/<request_id>.json
-  inbox/<request_id>/{runner_workspace/,response.raw.json,runner_receipt.json,validator_receipt.json}
-  history/<date>/<request_id>/{response.validated.json,target_portfolio.json,manifest.json}
-  plans/R/<date>/...
-  plans/A/fallback/<date>/...
-  plans/A/validated/<date>/<request_id>/...
-  accounts/R/
-  accounts/A/
-  execution_market_snapshots/<date>.json
-  watchlist/...
-  reports/
-  ```
-  Phase 1 只产生 `manifest.json` 和 `inputs/<date>/input_manifest.json`；后续阶段按需填充其余目录。F 轨是被引用的正式基线；只有在回放执行确实需要本地不可变副本时，才可在本 run 下增加 `plans/F/<date>/...` 和 `accounts/F/`，不得把它写回正式根。任何没有根 `manifest.json`、或 manifest 与目录身份不一致的 run 都是无效运行，不得进入收益比较。禁止在 `ai_trading/` 根、`runtime_data/`、`runtime/inbox/`、`runtime/history/` 或 `runtime/accounts/` 写回放产物。
-- 回放 run 的 `manifest.mode` 只能是 `pit_preflight` 或后续明确登记的 PIT 模型回放模式；账户 provenance 重建、数据修复、诊断 smoke 等辅助 run 不得放入该目录，已有历史遗留目录只作审计且不计入回放证据。若确需新增辅助 run，必须先定义独立的隔离根和 manifest 语义，不能借用回放目录名义。
-- `runtime/replay/_tmp/<replay_id>/`：仅存未完成的临时文件；成功或终态失败后由回放入口清理或按 manifest 移入该 replay 根，不能成为新的事实源。
 - `runtime/_tmp/`：日常主机注册/运行校验等一次性运维暂存；不属于决策、账户或收益证据来源。终态文件须先核对是否承担审计价值，再按明确授权清理；不得被新消费者读取。
 - `system/`：经人工审核的 AI 交易规则 SSOT。
 - `skills/`：AI 方法源码；每日决策、关注研究、复盘和离线研究按职责分开。
@@ -196,8 +155,6 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 `runtime/` 中只有明确未完成的 staging/ephemeral 内容可按临时文件处理。validated history、账户、账本、计划、选择和执行快照不得自动清理。
 
 `runtime/inbox/*/runner_workspace/.agents/skills/` 是按冻结 bundle 生成的单次发现映射，源码 SSOT 始终只有 `ai_trading/skills/`；历史 workspace 只用于审计。
-
-历史回放不得复用日常 `runtime/inbox`、`runtime/history` 或 `runtime/accounts` 作为写入目标；实现时应通过现有 request、validator/compiler、统一回测执行器和账户时间线注入本次 replay 根。这样既保持业务语义一致，也不会产生第二套账户、回测或 latest/history 主链。
 
 ## 7. 运维与当前状态查询
 
@@ -208,9 +165,7 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 - Windows runner：`tools/windows/run_ai_trading_decision_host.ps1`
 - 本地模型统一入口：`ai_local/run_local_model_assistant.py`；当前默认读取 `qwen3.8-codefix:27b` 和本机 Ollama。可用 `TRAD_LOCAL_MODEL`、`TRAD_OLLAMA_ENDPOINT` 或对应 CLI 参数显式覆盖；入口先检查 `/api/tags`，不自动切换模型。模型名称只是当前配置，不是长期接口名。
 - Docker 日级 producer/finalizer：`tools/run_ai_trading_decision_shadow.py`
-- 历史 AI 回放 PIT 预检：`tools/run_ai_trading_decision_historical_replay.py`；当前只冻结历史输入身份/hash 并写隔离 manifest，不调用模型、不推进账户。后续模型回放必须以该 manifest 为输入，不能把预检状态当作收益证据。该入口的 `--audit` 模式只读检查 replay 根 manifest、逐日 history、当前 validator/runner 回执和阶段一致性；若发现“预检根 + 后续子产物”混合状态，返回 `partial/mixed_stage_or_incomplete`，不把它计入收益证据。
 - 前瞻评价：`tools/show_ai_trading_decision_forward_evaluation.py`；默认检查当前连续共同窗口，排查单段历史时可附加 `--outcome-end-date YYYY-MM-DD` 做只读截止定位。该参数只缩小观察范围，不放宽 validator、PIT、账户血缘或成熟度要求。
-  若 F 轨不是正式账户而是同窗隔离回放，应通过 `--formal-account-root` 指向 `ai_trading/runtime/replay/runs/<f-run>/.../research_accounting`；该路径仅在 replay 命名空间内被接受，且必须与 R/A 使用相同 `seed_state_digest`。没有同种子 F 账户时，评价必须返回不可用，不得用正式账户替代。
 - 关注股维护：`tools/run_ai_stock_watch_maintenance.py`（已并入日级 prepare，不单独注册任务）
 - 周/月复盘：`tools/run_ai_trading_performance_retro.py`
 - 数据健康任务注册：`tools/windows/register_ai_data_health_tasks.ps1`

@@ -40,12 +40,10 @@ AI_VALIDATOR_RECEIPT_SCHEMA_VERSION = "ai_trading_decision_validator_receipt_v1"
 AI_RESEARCH_MANIFEST_SCHEMA_VERSION = "ai_trading_decision_research_manifest_v1"
 DEFAULT_POLICY_PATH = Path("config/ai_trading_decision_policy.json")
 DEFAULT_RESEARCH_ROOT = Path("ai_trading/runtime")
-DEFAULT_REPLAY_RUNS_ROOT = Path("ai_trading/runtime/replay/runs")
 AI_TEST_ROOT = Path("ai_trading/test")
 
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 _REQUEST_ID_PATTERN = re.compile(r"^atd_[0-9a-f]{32}$")
-_REPLAY_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _COMPACT_REQUEST_KEYS = frozenset(
     {
         "schema_version",
@@ -155,7 +153,6 @@ def _resolve_research_root(*, project_root: Path, research_root: str | Path) -> 
     project = project_root.resolve()
     default_root = (project / DEFAULT_RESEARCH_ROOT).resolve()
     test_root = (project / AI_TEST_ROOT).resolve()
-    replay_runs_root = (project / DEFAULT_REPLAY_RUNS_ROOT).resolve()
     try:
         relative = resolved.relative_to(project)
     except ValueError as exc:
@@ -163,104 +160,10 @@ def _resolve_research_root(*, project_root: Path, research_root: str | Path) -> 
     if resolved == default_root:
         return resolved
     try:
-        replay_relative = resolved.relative_to(replay_runs_root)
-    except ValueError:
-        replay_relative = None
-    if (
-        replay_relative is not None
-        and len(replay_relative.parts) == 1
-        and _REPLAY_ID_PATTERN.fullmatch(replay_relative.parts[0])
-    ):
-        return resolved
-    try:
         _ = resolved.relative_to(test_root)
     except ValueError as exc:
         raise ValueError(f"ai_research_root_not_isolated:{relative.as_posix()}") from exc
     return resolved
-
-
-def _historical_replay_manifest_errors(
-    *,
-    project_root: Path,
-    research_root: Path,
-    envelope: Mapping[str, object],
-) -> tuple[bool, list[str]]:
-    replay_runs_root = (project_root.resolve() / DEFAULT_REPLAY_RUNS_ROOT).resolve()
-    try:
-        replay_relative = research_root.resolve().relative_to(replay_runs_root)
-    except ValueError:
-        return False, []
-    if len(replay_relative.parts) != 1:
-        return False, []
-    errors: list[str] = []
-    manifest = _read_json_dict(research_root / "manifest.json")
-    if manifest is None:
-        return True, ["historical_replay_manifest_missing_or_invalid"]
-    mode = str(manifest.get("mode") or "")
-    mode_valid = mode in {"pit_preflight", "pit_model_replay_v1"}
-    model_flag_valid = mode != "pit_model_replay_v1" or manifest.get("model_call_performed") is True
-    if (
-        str(manifest.get("status") or "") != "valid"
-        or not mode_valid
-        or not model_flag_valid
-        or manifest.get("research_only") is not True
-        or str(manifest.get("replay_id") or "") != replay_relative.parts[0]
-    ):
-        errors.append("historical_replay_manifest_identity_invalid")
-    window_raw = manifest.get("window")
-    window = dict(window_raw) if isinstance(window_raw, Mapping) else {}
-    trading_days_raw = window.get("trading_days")
-    trading_days = (
-        [str(item) for item in trading_days_raw]
-        if isinstance(trading_days_raw, list)
-        else []
-    )
-    compact_raw = envelope.get("compact_request")
-    compact = dict(compact_raw) if isinstance(compact_raw, Mapping) else {}
-    clock_raw = compact.get("decision_clock")
-    clock = dict(clock_raw) if isinstance(clock_raw, Mapping) else {}
-    if str(clock.get("as_of_date") or "") not in trading_days:
-        errors.append("historical_replay_request_date_not_in_manifest")
-    return True, errors
-
-
-def _advance_historical_replay_manifest(
-    *,
-    research_root: Path,
-    request_id: str,
-    as_of_date: str,
-) -> None:
-    """Advance a replay root only after one child passed validation.
-
-    The preflight manifest is intentionally the source of truth for the run.
-    A successful child validation is the only event allowed to mark that the
-    model phase has started; the transition is monotonic and idempotent.
-    """
-
-    manifest_path = research_root / "manifest.json"
-    manifest = _read_json_dict(manifest_path)
-    if manifest is None:
-        raise ValueError("historical_replay_manifest_missing_or_invalid")
-    mode = str(manifest.get("mode") or "")
-    if mode not in {"pit_preflight", "pit_model_replay_v1"}:
-        raise ValueError("historical_replay_manifest_mode_invalid")
-    if manifest.get("research_only") is not True:
-        raise ValueError("historical_replay_manifest_not_research_only")
-    window_raw = manifest.get("window")
-    window = dict(window_raw) if isinstance(window_raw, Mapping) else {}
-    trading_days = window.get("trading_days")
-    if not isinstance(trading_days, list) or as_of_date not in {str(item) for item in trading_days}:
-        raise ValueError("historical_replay_request_date_not_in_manifest")
-    if mode == "pit_model_replay_v1":
-        if manifest.get("model_call_performed") is not True:
-            raise ValueError("historical_replay_model_phase_identity_invalid")
-        return
-    updated = dict(manifest)
-    updated["mode"] = "pit_model_replay_v1"
-    updated["model_call_performed"] = True
-    updated["model_phase_started_by_request_id"] = request_id
-    updated["model_phase_started_as_of_date"] = as_of_date
-    _write_json_atomic(manifest_path, updated)
 
 
 def _positive_int(value: object, *, field: str) -> int:
@@ -760,7 +663,6 @@ def _runner_receipt_errors(
     envelope: Mapping[str, object],
     outbox_path: Path,
     response_path: Path,
-    historical_replay: bool = False,
 ) -> list[str]:
     errors: list[str] = []
     policy = envelope.get("policy")
@@ -793,6 +695,8 @@ def _runner_receipt_errors(
         errors.append(f"runner_status_not_success:{receipt.get('status')}")
     if str(receipt.get("schema_version") or "") != "ai_trading_decision_runner_receipt_v2":
         errors.append("runner_schema_version_mismatch")
+    if receipt.get("historical_replay") is True:
+        errors.append("runner_historical_replay_not_allowed")
     if str(receipt.get("mcp_status") or "") not in {"configured", "unavailable"}:
         errors.append("runner_mcp_status_invalid")
     compact_raw = envelope.get("compact_request")
@@ -801,19 +705,15 @@ def _runner_receipt_errors(
     decision_clock = (
         dict(decision_clock_raw) if isinstance(decision_clock_raw, Mapping) else {}
     )
-    receipt_historical_replay = receipt.get("historical_replay") is True
-    if historical_replay != receipt_historical_replay:
-        errors.append("runner_historical_replay_mode_mismatch")
     window_start: datetime | None = None
     deadline: datetime | None = None
-    if not historical_replay:
-        try:
-            window_start, deadline = _premarket_window(
-                policy=policy_snapshot,
-                execution_date=decision_clock.get("execution_date"),
-            )
-        except ValueError as exc:
-            errors.append(str(exc))
+    try:
+        window_start, deadline = _premarket_window(
+            policy=policy_snapshot,
+            execution_date=decision_clock.get("execution_date"),
+        )
+    except ValueError as exc:
+        errors.append(str(exc))
     started_at = _aware_iso_datetime(receipt.get("started_at"))
     finished_at = _aware_iso_datetime(receipt.get("finished_at"))
     if started_at is None:
@@ -857,8 +757,6 @@ def _runner_receipt_errors(
     tool_events_sha256 = str(receipt.get("tool_events_sha256") or "")
     if tool_event_count > 0 and not _SHA256_PATTERN.fullmatch(tool_events_sha256):
         errors.append("runner_tool_events_digest_invalid")
-    if historical_replay and tool_activity_status == "observed":
-        errors.append("historical_replay_tool_activity_forbidden")
     outbox_file_sha256 = str(receipt.get("outbox_file_sha256") or "")
     if (
         not _SHA256_PATTERN.fullmatch(outbox_file_sha256)
@@ -1071,19 +969,12 @@ def validate_and_publish_ai_trading_decision_response(
     if policy.get("enabled") is not True:
         errors.append("ai_trading_decision_disabled")
     errors.extend(_current_bundle_errors(envelope=envelope, policy=policy, project_root=root))
-    historical_replay, historical_replay_errors = _historical_replay_manifest_errors(
-        project_root=root,
-        research_root=research,
-        envelope=envelope,
-    )
-    errors.extend(historical_replay_errors)
     errors.extend(
         _runner_receipt_errors(
             receipt=runner_receipt,
             envelope=envelope,
             outbox_path=outbox_path,
             response_path=response_path,
-            historical_replay=historical_replay,
         )
     )
     errors.extend(
@@ -1099,29 +990,19 @@ def validate_and_publish_ai_trading_decision_response(
         dict(compact_clock_raw) if isinstance(compact_clock_raw, Mapping) else {}
     )
     runner_finished_at = _aware_iso_datetime(runner_receipt.get("finished_at"))
-    if historical_replay:
-        external_evidence_cutoff = _aware_iso_datetime(
-            compact_clock.get("decision_cutoff")
+    try:
+        _, premarket_deadline = _premarket_window(
+            policy=policy,
+            execution_date=compact_clock.get("execution_date"),
         )
-        if external_evidence_cutoff is None:
-            errors.append("historical_replay_decision_cutoff_invalid")
-        external_evidence = response.get("external_evidence")
-        if isinstance(external_evidence, list) and external_evidence:
-            errors.append("historical_replay_external_evidence_forbidden")
+    except ValueError as exc:
+        errors.append(str(exc))
     else:
-        try:
-            _, premarket_deadline = _premarket_window(
-                policy=policy,
-                execution_date=compact_clock.get("execution_date"),
+        if runner_finished_at is not None:
+            external_evidence_cutoff = min(
+                runner_finished_at,
+                premarket_deadline,
             )
-        except ValueError as exc:
-            errors.append(str(exc))
-        else:
-            if runner_finished_at is not None:
-                external_evidence_cutoff = min(
-                    runner_finished_at,
-                    premarket_deadline,
-                )
     tool_activity_status = str(runner_receipt.get("tool_activity_status") or "")
     raw_tool_event_count = runner_receipt.get("tool_event_count")
     tool_event_count = (
@@ -1221,7 +1102,6 @@ def validate_and_publish_ai_trading_decision_response(
         "bundle": envelope.get("bundle"),
         "formal_write_performed": False,
         "account_write_performed": False,
-        "cloud_historical_unblinded": bool(historical_replay),
     }
     try:
         published_paths = _publish_validated_history(
@@ -1249,44 +1129,18 @@ def validate_and_publish_ai_trading_decision_response(
         )
         return validation_receipt
 
-    if historical_replay:
-        try:
-            _advance_historical_replay_manifest(
-                research_root=research,
-                request_id=request_id,
-                as_of_date=as_of_date,
-            )
-        except (OSError, RuntimeError, TypeError, ValueError) as exc:
-            rejection_errors = [
-                f"historical_replay_manifest_advance_failed:{type(exc).__name__}:{exc}"
-            ]
-            validation_receipt = _validator_receipt(
-                request_id=request_id,
-                status="rejected",
-                errors=rejection_errors,
-                validated_at=validated_at,
-            )
-            _write_json_atomic(validator_receipt_path, validation_receipt)
-            _mark_current_root_manifest_stale_after_rejection(
-                research_root=research,
-                request_id=request_id,
-                errors=rejection_errors,
-                checked_at=validated_at,
-            )
-            return validation_receipt
-    else:
-        root_manifest = {
-            "schema_version": AI_RESEARCH_MANIFEST_SCHEMA_VERSION,
-            "status": "validated",
-            "latest_request_id": request_id,
-            "latest_as_of_date": as_of_date,
-            "latest_manifest_path": published_paths["manifest.json"],
-            "policy_version": policy.get("policy_version"),
-        }
-        current_root_manifest = _read_json_dict(research / "manifest.json")
-        current_date = str((current_root_manifest or {}).get("latest_as_of_date") or "")
-        if not current_date or as_of_date >= current_date:
-            _write_json_atomic(research / "manifest.json", root_manifest)
+    root_manifest = {
+        "schema_version": AI_RESEARCH_MANIFEST_SCHEMA_VERSION,
+        "status": "validated",
+        "latest_request_id": request_id,
+        "latest_as_of_date": as_of_date,
+        "latest_manifest_path": published_paths["manifest.json"],
+        "policy_version": policy.get("policy_version"),
+    }
+    current_root_manifest = _read_json_dict(research / "manifest.json")
+    current_date = str((current_root_manifest or {}).get("latest_as_of_date") or "")
+    if not current_date or as_of_date >= current_date:
+        _write_json_atomic(research / "manifest.json", root_manifest)
     validation_receipt = _validator_receipt(
         request_id=request_id,
         status="validated",
@@ -1304,7 +1158,6 @@ __all__ = [
     "AI_VALIDATOR_RECEIPT_SCHEMA_VERSION",
     "DEFAULT_POLICY_PATH",
     "DEFAULT_RESEARCH_ROOT",
-    "DEFAULT_REPLAY_RUNS_ROOT",
     "AI_TEST_ROOT",
     "build_ai_trading_decision_outbox_envelope",
     "load_ai_trading_decision_policy",

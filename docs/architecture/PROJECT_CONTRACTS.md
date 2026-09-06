@@ -1401,7 +1401,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - 适用范围：`trading_plan_page`、`system_overview_page`、`promotion_review_page`
     - 说明：这是小改动快速验收入口；全量质量闸门仍使用默认 `pytest -q`
 2.0A AI 组合决策业务轨（当前发布边界为 research-only，强约束）
-- 日常业务与历史研究共用现有 request、skills bundle、validator/compiler 和成交记账核心，不复制第二套 AI 方法或执行器。日常默认消费生产侧当日正式输入，F/A 账户只读比较；历史研究使用独立 replay_id 内冻结的研究输入和连续账户，用于验证 skills/交易体系，不充当前瞻业绩。历史截止时间只能在显式回放入口提供，不能覆盖日常正式计划生成时间或把迟到正式计划改标为研究计划。恢复同一批次必须核对已冻结的输入身份，不能仅凭日期复用不同来源的旧计划；编排入口必须消费 manifest 的路径与摘要，不能硬编码回生产输入。收益比较复用现有事实计算与 AI 只读归因，不新增平行业务线。
+- 2026-09-06 退役边界：取消研究侧 AI 历史交易回放及其专用入口、运行分支、批次产物和续跑指引。保留生产侧每日 A 轨、F/R/A 连续账户与只读前瞻比较、传统 selector/RL 回测和共用成交记账核心。经验积累由现有周度/月度 skills 与交易体系文档承担，不新增 Python PDCA 系统；本地历史行情的统计、个股研究和反例分析不属于被退役的完整 AI 交易回放。
 - 目标与消费者：该分支生成 A 轨 AI 业务输入、隔离计划和独立账户事实；A 轨可在 UI 展示并持续计算资金、持仓和成交。`research_only` 仅表示当前不得晋级正式 registry、正式资金主链或覆盖 F，不表示 A 轨是静态研究材料。正式 selector、RL serving、Team Gate、计划、订单、资金、仓位、账户、registry、latest/history/manifest 均不得读取 A 轨产物；正式接线必须重新取得用户明确批准。
 - 三轨语义：F 是当前正式计划目标，R 是完整 policy RAW 目标，A 是 AI 基于同窗事实给出的业务目标；主比较固定为 `A-F`，`F-R` 与 `A-R` 只作职责归因。三轨共享日期、候选、市场事实、费用和执行规则，不要求目标或账户内容相同。
 - 决策时钟：`as_of_date` 必须同时匹配 canonical formal plan 与 selector snapshot；`decision_cutoff` 固定取 formal plan `plan_metadata.generated_at`，selector、A RAW、A 账户、MarketEnv、广度、股性和结构等本地事实必须证明不晚于该 cutoff；`execution_date` 由项目交易日历 SSOT 解析下一交易日，禁止自然日加一或猜测缺失时间。外部证据使用 policy 冻结的 `Asia/Shanghai` 盘前窗口，当前为 execution date 的 `06:30` 至 `09:10`；它不得放宽或重算晚间本地事实，只允许同一次模型调用采用截至 runner 实际完成时且不晚于 `09:10` 的隔夜或盘前外部事实。若传统计划在早晨补跑，必须以其实际完成时间重新冻结本地输入；不得沿用前一晚旧快照。

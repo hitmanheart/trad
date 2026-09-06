@@ -248,7 +248,6 @@ def _publish_and_inbox(
     response: Mapping[str, object],
     runner_status: str = "success",
     exit_code: int | None = 0,
-    historical_replay: bool = False,
 ) -> str:
     published = publish_ai_trading_decision_outbox(
         compact_request=_compact_request(),
@@ -327,7 +326,6 @@ def _publish_and_inbox(
                 "--skip-git-repo-check",
             ],
             "workspace_mode": "minimal_request_bundle_v1",
-            "historical_replay": historical_replay,
             "attempt_history": [],
         },
     )
@@ -363,6 +361,37 @@ def test_fixed_success_sample_publishes_validated_history(tmp_path: Path) -> Non
     evidence = _dict(manifest["research_evidence"])
     assert evidence["status"] == "local_only"
     assert evidence["external_evidence_count"] == 0
+
+
+@pytest.mark.parametrize("historical_marker", [None, False, True])
+def test_daily_validator_rejects_explicit_historical_receipt_only(
+    tmp_path: Path, historical_marker: bool | None
+) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+    request_id = _publish_and_inbox(
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+        response=_response(),
+    )
+    receipt_path = research / "inbox" / request_id / "runner_receipt.json"
+    receipt = _dict(json.loads(receipt_path.read_text(encoding="utf-8")))
+    assert "historical_replay" not in receipt
+    if historical_marker is not None:
+        receipt["historical_replay"] = historical_marker
+        _write_json(receipt_path, receipt)
+
+    result = _validate(project, policy, research, request_id)
+
+    history = research / "history" / "2026-08-26" / request_id
+    if historical_marker is True:
+        assert result["status"] == "rejected"
+        assert "runner_historical_replay_not_allowed" in _list(result["errors"])
+        assert not history.exists()
+        assert not (research / "manifest.json").exists()
+    else:
+        assert result["status"] == "validated"
+        assert (history / "target_portfolio.json").is_file()
 
 
 def test_rejected_latest_request_marks_root_pointer_stale(tmp_path: Path) -> None:
@@ -686,101 +715,6 @@ def test_runner_outside_premarket_window_is_rejected(
     assert expected_error in _list(result["errors"])
 
 
-def test_historical_replay_uses_pit_cutoff_instead_of_current_premarket_window(
-    tmp_path: Path,
-) -> None:
-    project, policy, _ = _project_fixture(tmp_path)
-    replay_id = "fixture_replay_001"
-    research = (
-        project
-        / "ai_trading"
-        / "runtime"
-        / "replay"
-        / "runs"
-        / replay_id
-    )
-    _write_json(
-        research / "manifest.json",
-        {
-            "schema_version": "ai_trading_decision_historical_replay_manifest_v1",
-            "replay_id": replay_id,
-            "status": "valid",
-            "mode": "pit_preflight",
-            "research_only": True,
-            "window": {"trading_days": ["2026-08-26"]},
-        },
-    )
-    request_id = _publish_and_inbox(
-        project_root=project,
-        policy_path=policy,
-        research_root=research,
-        response=_response(),
-        historical_replay=True,
-    )
-    receipt_path = research / "inbox" / request_id / "runner_receipt.json"
-    receipt = _dict(json.loads(receipt_path.read_text(encoding="utf-8")))
-    receipt.update(
-        {
-            "started_at": "2026-08-31T05:44:26+00:00",
-            "finished_at": "2026-08-31T05:48:04+00:00",
-        }
-    )
-    _write_json(receipt_path, receipt)
-
-    result = _validate(project, policy, research, request_id)
-
-    assert result["status"] == "validated"
-    assert "runner_started_outside_premarket_window" not in _list(result["errors"])
-    assert "runner_finished_after_premarket_deadline" not in _list(result["errors"])
-    root_manifest = _dict(json.loads((research / "manifest.json").read_text(encoding="utf-8")))
-    assert root_manifest["mode"] == "pit_model_replay_v1"
-    assert root_manifest["model_call_performed"] is True
-    assert root_manifest["model_phase_started_by_request_id"] == request_id
-    assert root_manifest["status"] == "valid"
-
-
-def test_historical_replay_rejects_external_evidence(tmp_path: Path) -> None:
-    project, policy, _ = _project_fixture(tmp_path)
-    replay_id = "fixture_replay_002"
-    research = project / "ai_trading" / "runtime" / "replay" / "runs" / replay_id
-    _write_json(
-        research / "manifest.json",
-        {
-            "schema_version": "ai_trading_decision_historical_replay_manifest_v1",
-            "replay_id": replay_id,
-            "status": "valid",
-            "mode": "pit_preflight",
-            "research_only": True,
-            "window": {"trading_days": ["2026-08-26"]},
-        },
-    )
-    response = _response()
-    response["external_evidence"] = [
-        {
-            "category": "market",
-            "source_url": "https://example.com/historical",
-            "evidence_time": "2026-08-26T19:00:00+08:00",
-            "summary": "must not be accepted during replay",
-            "applies_to": [],
-        }
-    ]
-    request_id = _publish_and_inbox(
-        project_root=project,
-        policy_path=policy,
-        research_root=research,
-        response=response,
-        historical_replay=True,
-    )
-    receipt_path = research / "inbox" / request_id / "runner_receipt.json"
-    receipt = _dict(json.loads(receipt_path.read_text(encoding="utf-8")))
-    _write_json(receipt_path, receipt)
-
-    result = _validate(project, policy, research, request_id)
-
-    assert result["status"] == "rejected"
-    assert "historical_replay_external_evidence_forbidden" in _list(result["errors"])
-
-
 def test_fixed_schema_invalid_sample_is_rejected(tmp_path: Path) -> None:
     project, policy, research = _project_fixture(tmp_path)
     request_id = _publish_and_inbox(
@@ -933,12 +867,12 @@ def test_research_root_outside_project_contract_is_rejected(tmp_path: Path) -> N
         )
 
 
-def test_replay_run_research_root_is_allowed(tmp_path: Path) -> None:
+def test_retired_replay_run_research_root_is_rejected(tmp_path: Path) -> None:
     project = tmp_path / "project"
     replay_root = project / "ai_trading" / "runtime" / "replay" / "runs" / "demo_001"
-    replay_root.mkdir(parents=True)
-    resolved = exchange._resolve_research_root(project_root=project, research_root=replay_root)
-    assert resolved == replay_root
+    with pytest.raises(ValueError, match="ai_research_root_not_isolated"):
+        exchange._resolve_research_root(project_root=project, research_root=replay_root)
+    assert not replay_root.exists()
 
 
 def test_legacy_runtime_test_root_is_rejected(tmp_path: Path) -> None:

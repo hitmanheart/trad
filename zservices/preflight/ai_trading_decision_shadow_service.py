@@ -24,7 +24,6 @@ from zservices.preflight.ai_stock_watch_service import run_ai_stock_watch_mainte
 from zservices.preflight.ai_trading_decision_exchange_service import (
     AI_TEST_ROOT,
     DEFAULT_POLICY_PATH,
-    DEFAULT_REPLAY_RUNS_ROOT,
     DEFAULT_RESEARCH_ROOT,
     load_ai_trading_decision_policy,
     publish_ai_trading_decision_outbox,
@@ -64,7 +63,6 @@ AI_TRACK_ID = "A"
 RAW_TRACK_ID = "R"
 _TRADERS = tuple(str(item) for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
 _REQUEST_ID_PATTERN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{7,127}$")
-_REPLAY_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
 def _dict_or_empty(value: object) -> JsonDict:
@@ -97,61 +95,6 @@ def _file_digest(path: Path) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
-
-
-def _is_historical_replay_root(*, project_root: Path, research_root: Path) -> bool:
-    """Return whether ``research_root`` is one isolated replay run."""
-    try:
-        relative = research_root.resolve().relative_to(
-            (project_root.resolve() / DEFAULT_REPLAY_RUNS_ROOT).resolve()
-        )
-    except ValueError:
-        return False
-    return len(relative.parts) == 1 and bool(_REPLAY_ID_PATTERN.fullmatch(relative.parts[0]))
-
-
-def _historical_prior_day_model_ready(
-    *, research_root: Path, previous_as_of_date: str
-) -> bool:
-    """Require a validated AI decision before a replay account advances."""
-    outbox_root = research_root / "outbox"
-    if not outbox_root.is_dir():
-        return False
-    for outbox_path in sorted(outbox_root.glob("atd_*.json")):
-        outbox = _read_json_dict(outbox_path)
-        if outbox is None:
-            continue
-        compact = _dict_or_empty(outbox.get("compact_request"))
-        clock = _dict_or_empty(compact.get("decision_clock"))
-        if str(clock.get("as_of_date") or "") != previous_as_of_date:
-            continue
-        request_id = outbox_path.stem
-        inbox = research_root / "inbox" / request_id
-        runner = _read_json_dict(inbox / "runner_receipt.json")
-        validator = _read_json_dict(inbox / "validator_receipt.json")
-        finalizer = _read_json_dict(inbox / "shadow_finalize_receipt.json")
-        target = _read_json_dict(
-            research_root / "history" / previous_as_of_date / request_id / "target_portfolio.json"
-        )
-        if (
-            runner is not None
-            and runner.get("historical_replay") is True
-            and str(runner.get("status") or "") == "success"
-            and validator is not None
-            and str(validator.get("status") or "") == "validated"
-            and finalizer is not None
-            and str(finalizer.get("status") or "") == "materialized"
-            and target is not None
-            and str(target.get("status") or "") == "ready"
-            and all(
-                str(_dict_or_empty(_dict_or_empty(target.get("seats")).get(trader)).get("status") or "")
-                == "accepted"
-                for trader in _TRADERS
-            )
-        ):
-            return True
-        continue
-    return False
 
 
 def _write_json_atomic(path: Path, payload: Mapping[str, object]) -> None:
@@ -193,22 +136,9 @@ def _resolve_research_root(*, project_root: Path, research_root: str | Path) -> 
     root = _resolve_path(project_root=project_root, value=research_root)
     default_root = project_root / DEFAULT_RESEARCH_ROOT
     test_root = project_root / AI_TEST_ROOT
-    replay_runs_root = project_root / DEFAULT_REPLAY_RUNS_ROOT
-    is_replay_run = False
-    try:
-        replay_relative = root.resolve(strict=False).relative_to(
-            replay_runs_root.resolve(strict=False)
-        )
-        is_replay_run = (
-            len(replay_relative.parts) == 1
-            and _REPLAY_ID_PATTERN.fullmatch(replay_relative.parts[0]) is not None
-        )
-    except ValueError:
-        is_replay_run = False
     if (
         root.resolve(strict=False) != default_root.resolve(strict=False)
         and not _is_relative_to(root, test_root)
-        and not is_replay_run
     ):
         raise ValueError("ai_shadow_research_root_outside_allowed_roots")
     forbidden = (
@@ -233,13 +163,6 @@ def _resolve_seed_account_root(
         return seed_root
     test_root = project_root / AI_TEST_ROOT
     if _is_relative_to(research_root, test_root):
-        return seed_root
-    # Historical replay runs may use an explicitly frozen static seed kept in
-    # the replay seed namespace.  This is still research-only input; allowing
-    # this narrow root avoids forcing a replay to clone a time-varying formal
-    # snapshot while keeping arbitrary fixture paths rejected.
-    replay_seed_root = project_root / "ai_trading" / "runtime" / "replay" / "seeds"
-    if _is_relative_to(seed_root, replay_seed_root):
         return seed_root
     raise ValueError("ai_shadow_canonical_seed_account_root_invalid")
 
@@ -368,9 +291,8 @@ def _formal_decision_cutoff(*, formal_plan_path: Path, as_of_date: str) -> str:
 def _formal_market_env_evidence(*, formal_plan_path: Path, as_of_date: str) -> JsonDict:
     """Read only the formal day's already-recorded MarketEnv evidence.
 
-    Returning an explicit unavailable payload is intentional: replay must not
-    fall back to the repository's current MarketEnv pointer when the historical
-    plan did not preserve evidence.
+    Returning an explicit unavailable payload is intentional: daily A/R must
+    use the formal plan's evidence rather than a possibly newer current pointer.
     """
     payload = _read_json_dict(formal_plan_path)
     diagnostics = _dict_or_empty(payload.get("diagnostics")) if payload is not None else {}
@@ -990,7 +912,6 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
     trader_rl_serving_registry_path: str | None = None,
     base_generation_config: TradingPlanGenerationConfig | None = None,
     calendar_service: TradingCalendarLike | None = None,
-    decision_cutoff_override: str | None = None,
 ) -> JsonDict:
     """Prepare one R/A day and publish the A outbox without touching formal state.
 
@@ -1021,19 +942,6 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
         as_of_date=day,
         explicit_previous_as_of_date=explicit_previous_day,
     )
-    # Historical replay must not advance the rolling account on the raw
-    # fallback before the prior day's AI decision has been validated.  Doing
-    # so seals an immutable fallback selection and makes a later model call
-    # unable to participate in the replay, which is a sequencing error rather
-    # than a valid AI failure.
-    if (
-        previous_day is not None
-        and _is_historical_replay_root(project_root=project, research_root=research)
-        and not _historical_prior_day_model_ready(
-            research_root=research, previous_as_of_date=previous_day
-        )
-    ):
-        raise ValueError("historical_replay_prior_ai_decision_not_validated")
     seed_root = _resolve_seed_account_root(
         project_root=project,
         research_root=research,
@@ -1116,14 +1024,6 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
         value=formal_plan_path or f"reports/trader_plans/{day}/trading_plan_final.json",
     )
     cutoff = _formal_decision_cutoff(formal_plan_path=formal_path, as_of_date=day)
-    if decision_cutoff_override is not None:
-        if not _is_historical_replay_root(project_root=project, research_root=research):
-            raise ValueError("decision_cutoff_override_requires_historical_replay")
-        # Until a rebuilt-source manifest is bound, this parameter verifies the
-        # frozen clock; it cannot backdate a late formal plan.
-        expected_cutoff = _parse_aware_datetime(decision_cutoff_override)
-        if expected_cutoff is None or expected_cutoff != _parse_aware_datetime(cutoff):
-            raise ValueError("historical_replay_source_cutoff_mismatch")
     market_env_evidence = _formal_market_env_evidence(
         formal_plan_path=formal_path,
         as_of_date=day,
@@ -1348,7 +1248,6 @@ def prepare_ai_trading_decision_shadow_day(
     trader_rl_serving_registry_path: str | None = None,
     base_generation_config: TradingPlanGenerationConfig | None = None,
     calendar_service: TradingCalendarLike | None = None,
-    decision_cutoff_override: str | None = None,
 ) -> JsonDict:
     """Prepare one R/A day under a per-research-root cross-process lock.
 
@@ -1382,7 +1281,6 @@ def prepare_ai_trading_decision_shadow_day(
             trader_rl_serving_registry_path=trader_rl_serving_registry_path,
             base_generation_config=base_generation_config,
             calendar_service=calendar_service,
-            decision_cutoff_override=decision_cutoff_override,
         )
     finally:
         lock.release()

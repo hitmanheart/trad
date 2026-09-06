@@ -32,7 +32,6 @@ STOCK_WATCH_SOURCES = frozenset({"manual", "ai_discovery", "exited"})
 DEFAULT_STOCK_WATCH_ROOT = Path("ai_trading/runtime/watchlist")
 AI_STOCK_WATCH_TEST_ROOT = Path("ai_trading/test")
 _SYMBOL_PATTERN = re.compile(r"^[0-9]{6}\.(?:SH|SZ|BJ)$")
-_REPLAY_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
 def _file_digest(path: Path) -> str:
@@ -101,29 +100,16 @@ def resolve_ai_stock_watch_root(
     project_root: str | Path,
     watch_root: str | Path | None = None,
 ) -> Path:
-    # 延迟导入以避免 exchange -> request -> stock_watch 的模块初始化循环。
-    from zservices.preflight.ai_trading_decision_exchange_service import DEFAULT_REPLAY_RUNS_ROOT
-
     project = Path(project_root).resolve()
     raw_root = DEFAULT_STOCK_WATCH_ROOT if watch_root is None else Path(watch_root)
     resolved = (raw_root if raw_root.is_absolute() else project / raw_root).resolve()
     default_root = (project / DEFAULT_STOCK_WATCH_ROOT).resolve()
     test_root = (project / AI_STOCK_WATCH_TEST_ROOT).resolve()
-    replay_runs_root = (project / DEFAULT_REPLAY_RUNS_ROOT).resolve()
     try:
         is_test_root = resolved.is_relative_to(test_root) and resolved.name == "watchlist"
     except (OSError, RuntimeError):
         is_test_root = False
-    try:
-        replay_relative = resolved.relative_to(replay_runs_root)
-        is_replay_watch_root = (
-            len(replay_relative.parts) == 2
-            and _REPLAY_ID_PATTERN.fullmatch(replay_relative.parts[0]) is not None
-            and replay_relative.parts[1] == "watchlist"
-        )
-    except ValueError:
-        is_replay_watch_root = False
-    if resolved != default_root and not is_test_root and not is_replay_watch_root:
+    if resolved != default_root and not is_test_root:
         raise ValueError("ai_stock_watch_root_outside_allowed_roots")
     return resolved
 

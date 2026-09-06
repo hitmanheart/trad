@@ -16,7 +16,6 @@ from pathlib import Path
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
 from zservices.preflight.ai_trading_decision_exchange_service import (
     AI_TEST_ROOT,
-    DEFAULT_REPLAY_RUNS_ROOT,
     DEFAULT_RESEARCH_ROOT,
 )
 from zservices.trading.trade_gate_offline_compare_service import compute_basic_metrics
@@ -162,15 +161,11 @@ def _research_evidence_attribution(manifest: Mapping[str, object]) -> JsonDict:
     runner = _dict_or_empty(manifest.get("runner_identity"))
     count = _finite_float(evidence.get("external_evidence_count"))
     event_count = _finite_float(runner.get("tool_event_count"))
-    historical_unblinded = manifest.get("cloud_historical_unblinded")
     return {
         "status": str(evidence.get("status") or "").strip() or "unknown",
         "external_evidence_count": int(count) if count is not None else None,
         "tool_activity_status": str(runner.get("tool_activity_status") or "").strip() or None,
         "tool_event_count": int(event_count) if event_count is not None else None,
-        "cloud_historical_unblinded": (
-            historical_unblinded if isinstance(historical_unblinded, bool) else None
-        ),
     }
 
 
@@ -211,36 +206,12 @@ def _resolve_roots(
     formal = _resolve_path(project_root, formal_account_root)
     default_research = project_root / DEFAULT_RESEARCH_ROOT
     test_root = project_root / AI_TEST_ROOT
-    replay_runs_root = project_root / DEFAULT_REPLAY_RUNS_ROOT
-    is_replay_run = False
-    try:
-        replay_relative = research.resolve(strict=False).relative_to(
-            replay_runs_root.resolve(strict=False)
-        )
-        is_replay_run = bool(
-            len(replay_relative.parts) == 1
-            and replay_relative.parts[0]
-            and all(
-                character.isalnum() or character in "._-"
-                for character in replay_relative.parts[0]
-            )
-        )
-    except ValueError:
-        is_replay_run = False
-    if research.resolve(strict=False) != default_research.resolve(strict=False) and not _is_relative_to(research, test_root) and not is_replay_run:
+    if research.resolve(strict=False) != default_research.resolve(strict=False) and not _is_relative_to(research, test_root):
         raise ValueError("ai_forward_evaluation_research_root_invalid")
     default_formal = project_root / DEFAULT_FORMAL_ACCOUNT_ROOT
-    replay_runs_root = project_root / DEFAULT_REPLAY_RUNS_ROOT
-    # An isolated F replay account is a valid read-only comparison source.
-    # Keep the historical restriction against arbitrary roots, while allowing
-    # only accounts physically contained under the project replay namespace.
-    formal_is_replay_account = is_replay_run and _is_relative_to(
-        formal, replay_runs_root
-    )
     if (
         formal.resolve(strict=False) != default_formal.resolve(strict=False)
         and not _is_relative_to(formal, test_root)
-        and not formal_is_replay_account
     ):
         raise ValueError("ai_forward_evaluation_formal_account_root_invalid")
     if _is_relative_to(research, formal) or _is_relative_to(formal, research):
@@ -564,7 +535,6 @@ def _selection_rows(
             "external_evidence_count": None,
             "tool_activity_status": None,
             "tool_event_count": None,
-            "cloud_historical_unblinded": None,
         }
         if source == "validated":
             compact = _dict_or_empty(outbox.get("compact_request"))
@@ -1088,17 +1058,6 @@ def build_ai_trading_decision_forward_evaluation(
         or r_seed_date != a_seed_date
     ):
         raise ValueError("ai_forward_evaluation_seed_identity_invalid")
-    replay_runs_root = project / DEFAULT_REPLAY_RUNS_ROOT
-    if _is_relative_to(formal, replay_runs_root):
-        f_epoch = _read_json(formal / "account_epoch.json") or {}
-        if (
-            str(f_epoch.get("lane_id") or "") != "F"
-            or f_epoch.get("research_only") is not True
-            or str(f_epoch.get("seed_state_digest") or "")
-            != str(r_epoch.get("seed_state_digest") or "")
-            or str(f_epoch.get("seed_as_of_date") or "") != r_seed_date
-        ):
-            raise ValueError("ai_forward_evaluation_formal_replay_seed_identity_invalid")
     all_outcomes = r_days[1:]
     outbox_by_request_id, outbox_request_ids_by_plan_day = _outbox_index(research)
     try:

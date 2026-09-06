@@ -37,17 +37,27 @@ def test_host_runner_restores_explicit_codex_user_context() -> None:
     assert '"Global\\trad_ai_' in text
     assert "ai_trading\\runtime" in text
     assert "ai_trading\\test" in text
-    assert '[switch]$HistoricalReplay' in text
     assert '[switch]$RetryFailed' in text
     assert 'runner_receipt.previous.' in text
-    assert "historical_replay_request_id_required" in text
-    assert "historical_replay_manifest_invalid" in text
-    assert "historical_replay_request_date_not_in_manifest" in text
-    assert "historical_replay = [bool]$script:HistoricalReplayMode" in text
     assert "runtime_data\\task_requests" not in text
     assert "runtime_data\\test" not in text
     assert "$resolvedResearchRoot -ne $defaultResearchRoot" in text
     assert "$resolvedResearchRoot.StartsWith($projectPrefix" not in text
+
+
+def test_host_runner_has_only_daily_or_test_roots_and_no_clock_bypass() -> None:
+    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(
+        encoding="utf-8"
+    )
+
+    assert "HistoricalReplay" not in text
+    assert "historical_replay" not in text
+    assert "runtime\\replay" not in text
+    assert '"manifest.json"' not in text
+    assert 'throw "ai_research_root_not_isolated:$resolvedResearchRoot"' in text
+    assert "$premarketState = Get-PremarketWindowState" in text
+    assert "$attemptWindow = Get-PremarketWindowState" in text
+    assert '$externalEvidenceDeadline = $attemptDeadline.ToString("o")' in text
 
 
 def test_host_runner_scopes_proxy_and_stdin_to_codex_child() -> None:
@@ -194,8 +204,7 @@ def test_host_runner_prompt_separates_local_and_external_fact_cutoffs() -> None:
         "evidence_time no later than compact_request.model_input.decision_context.decision_cutoff"
         not in text
     )
-    assert "This is a historical PIT replay" in text
-    assert "do not call MCP or web search" in text
+    assert "Use `$stock-discovery first, then `$market-research, then `$trading-decision" in text
     assert "The fixed traders path segment is mandatory" in text
     assert "/model_input/traders/trend/..." in text
     assert "never /model_input/trend/..." in text

@@ -91,41 +91,6 @@ def _resolve_research_output_root(account_config: object | None) -> Path | None:
     return Path(research_root)
 
 
-def _resolve_replay_root_from_account_config(account_config: object | None) -> Path | None:
-    """Legacy source parser retained only for read-only compatibility tests."""
-    if not isinstance(account_config, Mapping):
-        return None
-    source = str(account_config.get("source") or "").strip().replace("\\", "/")
-    if source.startswith("ssot(") and source.endswith(")"):
-        source = source[5:-1].strip()
-    normalized = source.strip("/").lower()
-    account_marker = "/ai_trading/runtime/accounts/"
-    if account_marker in f"/{normalized}/":
-        account_root = Path(source)
-        if account_root.name not in {"A", "R", "F"} or account_root.parent.name != "accounts":
-            raise RuntimeError("research_account_root_invalid")
-        return account_root
-    marker = "/ai_trading/runtime/replay/runs/"
-    if marker not in f"/{normalized}/":
-        source_path = Path(source)
-        if source_path.name == "account_snapshot_history":
-            return source_path.parent
-        if source_path.name == "research_accounting":
-            return source_path
-        if source.startswith("isolated_account_snapshot_root(") and source.endswith(")"):
-            inner = Path(source[len("isolated_account_snapshot_root(") : -1].strip())
-            if inner.name == "account_snapshot_history":
-                return inner.parent
-        return None
-    account_root = Path(source)
-    if account_root.name not in {"A", "R", "F"} or account_root.parent.name != "accounts":
-        raise RuntimeError("research_replay_account_root_invalid")
-    replay_root = account_root.parent.parent
-    if replay_root.name == "" or replay_root == account_root:
-        raise RuntimeError("research_replay_root_invalid")
-    return replay_root
-
-
 def _is_isolated_research_account(account_config: object | None) -> bool:
     if not isinstance(account_config, Mapping):
         return False

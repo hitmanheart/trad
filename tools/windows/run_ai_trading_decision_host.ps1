@@ -15,7 +15,6 @@ param(
     [string]$UserSid = "",
     [string]$AllProxy = $env:ALL_PROXY,
     [switch]$SkipDockerFinalize,
-    [switch]$HistoricalReplay,
     [switch]$RetryFailed,
     [switch]$KeepRunnerArtifacts
 )
@@ -47,8 +46,7 @@ $script:ResolvedAllProxy = ""
 
 function Get-CodexRequiredFlags {
     # The installed Codex CLI removed search_tool and its --search flag.
-    # Live external research is provided by the allowlisted MCP server;
-    # historical PIT replay still receives no external tools.
+    # Live external research is provided by the allowlisted MCP server.
     $flags = [System.Collections.Generic.List[string]]::new()
     foreach ($flag in @(
         "--json",
@@ -82,7 +80,6 @@ function Get-RelativePathCompat {
     )
     return $relative.Replace('/', '\')
 }
-$script:HistoricalReplayMode = [bool]$HistoricalReplay
 
 function Resolve-CodexExecutable {
     param([Parameter(Mandatory = $true)][string]$Configured)
@@ -793,7 +790,6 @@ function New-Receipt {
         sandbox = "read-only"
         required_flags = @(Get-CodexRequiredFlags)
         workspace_mode = "minimal_request_bundle_v1"
-        historical_replay = [bool]$script:HistoricalReplayMode
         retry_cycle_count = $RetryCycleCount
         retry_exhausted = $RetryExhausted
         attempt_history = $AttemptHistory
@@ -871,28 +867,7 @@ $defaultResearchRoot = [System.IO.Path]::GetFullPath((Join-Path $resolvedProject
 $testResearchPrefix = [System.IO.Path]::GetFullPath(
     (Join-Path $resolvedProjectRoot "ai_trading\test")
 ).TrimEnd('\') + '\'
-$replayRunsRoot = [System.IO.Path]::GetFullPath(
-    (Join-Path $resolvedProjectRoot "ai_trading\runtime\replay\runs")
-).TrimEnd('\') + '\'
-$isHistoricalReplayRoot = $false
-if ($HistoricalReplay) {
-    if (-not $RequestId) {
-        throw "historical_replay_request_id_required"
-    }
-    if (-not $resolvedResearchRoot.StartsWith(
-        $replayRunsRoot,
-        [System.StringComparison]::OrdinalIgnoreCase
-    )) {
-        throw "historical_replay_root_invalid:$resolvedResearchRoot"
-    }
-    $replayRelative = Get-RelativePathCompat `
-        -BasePath $replayRunsRoot.TrimEnd('\') `
-        -TargetPath $resolvedResearchRoot
-    if ([string]::IsNullOrWhiteSpace($replayRelative) -or $replayRelative.Contains('\')) {
-        throw "historical_replay_root_invalid:$resolvedResearchRoot"
-    }
-    $isHistoricalReplayRoot = $true
-} elseif (
+if (
     $resolvedResearchRoot -ne $defaultResearchRoot -and
     -not $resolvedResearchRoot.StartsWith(
         $testResearchPrefix,
@@ -969,32 +944,6 @@ if ($script:SelectedRequestId -notmatch '^atd_[0-9a-f]{32}$') {
 if ($RequestId -and $script:SelectedRequestId -ne $RequestId) {
     throw "outbox_request_id_mismatch"
 }
-if ($isHistoricalReplayRoot) {
-    $manifestPath = Join-Path $resolvedResearchRoot "manifest.json"
-    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
-        throw "historical_replay_manifest_missing"
-    }
-    $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
-    if (
-        [string]$manifest.status -ne "valid" -or
-        [string]$manifest.mode -notin @("pit_preflight", "pit_model_replay_v1") -or
-        $manifest.research_only -ne $true -or
-        [string]$manifest.replay_id -ne ([System.IO.Path]::GetFileName($resolvedResearchRoot))
-    ) {
-        throw "historical_replay_manifest_invalid"
-    }
-    if (
-        [string]$manifest.mode -eq "pit_model_replay_v1" -and
-        $manifest.model_call_performed -ne $true
-    ) {
-        throw "historical_replay_manifest_model_phase_invalid"
-    }
-    $manifestDates = @($manifest.window.trading_days | ForEach-Object { [string]$_ })
-    $requestDate = [string]$script:Outbox.compact_request.decision_clock.as_of_date
-    if ($manifestDates -notcontains $requestDate) {
-        throw "historical_replay_request_date_not_in_manifest"
-    }
-}
 if (-not (Test-PolicySnapshotMatch -Policy $script:Policy -Snapshot $script:Outbox.policy)) {
     throw "outbox_policy_identity_mismatch"
 }
@@ -1034,19 +983,9 @@ try {
         Copy-Item -LiteralPath $receiptPath -Destination $previousReceiptPath
     }
     $executionDate = [string]$script:Outbox.compact_request.decision_clock.execution_date
-    $premarketState = if ($HistoricalReplay) {
-        $historicalNow = [DateTimeOffset]::UtcNow
-        [pscustomobject]@{
-            status = "in_window"
-            now = $historicalNow
-            window_start = $historicalNow
-            deadline = $historicalNow.AddSeconds([int]$script:Policy.timeout_seconds)
-        }
-    } else {
-        Get-PremarketWindowState `
-            -Policy $script:Policy `
-            -ExecutionDate $executionDate
-    }
+    $premarketState = Get-PremarketWindowState `
+        -Policy $script:Policy `
+        -ExecutionDate $executionDate
     if ([string]$premarketState.status -eq "before_window") {
         Write-IdleStatus -Reason "premarket_window_not_open" -RequestId $script:SelectedRequestId
         Write-Output "{`"status`":`"idle`",`"reason`":`"premarket_window_not_open`",`"request_id`":`"$script:SelectedRequestId`"}"
@@ -1263,19 +1202,9 @@ try {
         if ((Convert-ToCompactJson -Value $currentPolicy) -ne $script:PolicyCompactJson) {
             throw "ai_trading_decision_policy_changed_during_run"
         }
-        $attemptWindow = if ($HistoricalReplay) {
-            $historicalAttemptNow = [DateTimeOffset]::UtcNow
-            [pscustomobject]@{
-                status = "in_window"
-                now = $historicalAttemptNow
-                window_start = $historicalAttemptNow
-                deadline = $historicalAttemptNow.AddSeconds([int]$script:Policy.timeout_seconds)
-            }
-        } else {
-            Get-PremarketWindowState `
-                -Policy $script:Policy `
-                -ExecutionDate $executionDate
-        }
+        $attemptWindow = Get-PremarketWindowState `
+            -Policy $script:Policy `
+            -ExecutionDate $executionDate
         if ([string]$attemptWindow.status -eq "before_window") {
             Write-Output '{"status":"idle","reason":"premarket_window_not_open"}'
             exit 0
@@ -1301,16 +1230,8 @@ try {
         if (-not $firstStartedAt) {
             $firstStartedAt = $startedAt
         }
-        $externalEvidenceDeadline = if ($HistoricalReplay) {
-            $localDecisionCutoff
-        } else {
-            $attemptDeadline.ToString("o")
-        }
-        $researchInstruction = if ($HistoricalReplay) {
-            "This is a historical PIT replay. Use only the frozen outbox local facts and any already-frozen evidence in it; do not call MCP or web search, do not add external_evidence, and do not infer facts from events after the historical decision cutoff. The cloud model's response is research evidence only and may be affected by pretrained knowledge."
-        } else {
-            "In the market-research step, independently analyze the local facts and use only the configured tushareMcp tools plus native web search for one bounded external-evidence pass. External facts may extend beyond the local cutoff only when they had already occurred by this call start $startedAt, and they must never be later than the explicit premarket deadline $externalEvidenceDeadline."
-        }
+        $externalEvidenceDeadline = $attemptDeadline.ToString("o")
+        $researchInstruction = "In the market-research step, independently analyze the local facts and use only the configured tushareMcp tools plus native web search for one bounded external-evidence pass. External facts may extend beyond the local cutoff only when they had already occurred by this call start $startedAt, and they must never be later than the explicit premarket deadline $externalEvidenceDeadline."
         $prompt = @"
 Use `$stock-discovery first, then `$market-research, then `$trading-decision, for the research-only compact request below.
 
@@ -1344,7 +1265,7 @@ $outboxJson
         # Codex on Windows normally falls back to USERPROFILE, but the
         # isolated environment is intentionally cleared.  Provide HOME as
         # the same explicit profile so the CLI can resolve its runtime/config
-        # consistently under SYSTEM and historical replay invocations.
+        # consistently under SYSTEM and interactive invocations.
         $processInfo.Environment["HOME"] = $script:ResolvedUserProfile
         $processInfo.Environment["HOMEDRIVE"] = [System.IO.Path]::GetPathRoot($script:ResolvedUserProfile).TrimEnd('\')
         $processInfo.Environment["HOMEPATH"] = $script:ResolvedUserProfile.Substring(

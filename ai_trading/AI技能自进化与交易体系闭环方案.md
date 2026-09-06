@@ -51,7 +51,7 @@ F/R/A 前瞻结果
   -> trading_system.md 或对应 skill 的独立修订
 
 AI 业务线的独立机会研究纸面方案
-  -> 独立 replay 或问题驱动复核
+  -> 问题驱动的只读复核与后续结果跟踪
   -> 与 F/R/A 分开评价，形成候选
   -> 人工审核后才可修订 skill 或 trading_system.md；不直接进入 A 轨
 ```
@@ -69,29 +69,7 @@ AI 业务线的独立机会研究纸面方案
 | 归因结论 | A-F、A-R、F-R，席位/市场状态/改动类型的收益与风险 | 可重复生成，但必须保留口径身份 |
 | 交易规则 | 触发、允许动作、失效条件、证据和回滚 | 仅人工批准后写入唯一 SSOT |
 
-历史条件概率是“过去同类状态发生了什么”，AI 判断是“今天证据如何修正历史分布”。两者必须分别展示，不能把模型主观看法冒充统计概率。
-
-### 4.1 历史回测先行，但只作研究筛选
-
-闭环的第一种 AI 回测采用严格 PIT walk-forward replay：逐个历史决策日重建当时可得的本地事实和已归档外部证据，AI 生成隔离 A 轨目标，再用现有统一执行器与独立连续账户同时计算 F/R/A。Phase 1 PIT 输入预检、Phase 2 云端模型调用、Docker validator 和连续 R/A 账户执行必须由同一 run 的 manifest 与逐日回执共同证明。此前含有“正式 scope + research epoch”错误血缘的旧 replay runs 已于 2026-09-03 物理退役；不再作为审计或收益证据。后续必须用新的不可变 `replay_id` 从预检 manifest 重新进入模型、验证和账户阶段，形成一致的 F/R/A 评价。回放的唯一工作根是 `ai_trading/runtime/replay/runs/<replay_id>/`，在 run 内复用同一可信交换协议的 `outbox/`、`inbox/<request_id>/`、`history/<date>/<request_id>/`，再按 `manifest.json`、`inputs/<date>/`、`plans/R/<date>/`、`plans/A/{fallback,validated}/<date>/`、`accounts/{R,A}/`、`execution_market_snapshots/<date>.json`、`watchlist/`、`reports/` 分层；如执行需要 F 轨本地副本，只能增加同一 run 下的 `plans/F/<date>/` 与 `accounts/F/`，不得写正式根。不创建第二个回测引擎或另一套账户，也不向日常 runtime 或正式 runtime_data 写入；缺根 manifest 或身份不一致的 run 一律无效。回放生成 R/A 计划时必须把历史正式计划中日期匹配的 MarketEnv evidence 作为 `TradingPlanGenerationConfig.market_env_evidence_override` 注入；缺失时保持 `unavailable`，禁止读取当前 `market_env_daily_facts_last.json` 补齐，防止未来数据污染。
-
-该回测可以较快筛选“是否值得进入前瞻”的 skill/规则候选、寻找反例并计算历史条件分布，但不能绕过前瞻证据。当前 WebSearch 无法可靠还原过去新闻；缺少带发布时间的历史外部材料时只能运行本地事实模式并标记 `partial`。云端模型即使按历史 prompt 调用，也可能通过预训练记忆获得后见信息，必须标记为研究证据，不得直接宣称无偏收益或自动发布规则。
-
-每次 replay 必须保存日期、decision cutoff、输入文件 hash、policy/model/skill bundle、request fingerprint、PIT 检查、F/R/A 账户身份和执行器版本；不得写正式账户、订单、selector/RL registry 或任何正式 latest/history/manifest。只有回放发现的候选在后续成熟前瞻窗口中仍改善 A-F 或 A-R，且代价、反例和失效条件可执行，才进入人工 `candidate -> trial` 评审。
-
-团队暴露与席位预算是计划输入的派生 facts-only 快照，必须和账户来源同根：正式账户写 `runtime_data/team_account_exposure_*` 与 `runtime_data/team_seat_budget_*`；replay 账户写本次 run 的 `reports/team_account_exposure/` 与 `reports/team_seat_budget/`。任何研究账户不得因为默认路径而写正式 `runtime_data`；无法解析合法 replay 根时必须 fail-closed。正式快照重建或回放快照生成后，应检查 `inputs.account_source`、账户 epoch 和 `artifacts.last_path` 三者一致。
-
-### 4.2 可直接用于 `/goal` 的回放执行口径
-
-后续启动或续跑 AI 回测时，提示词必须明确包含以下硬要求：
-
-1. 采用严格 PIT walk-forward；历史日 `t` 只能使用不晚于该日 decision cutoff 的事实，统一在 `t+1` 执行，禁止当前网络结果、未来版本快照和未归档新闻回填历史。
-2. F/R/A 必须同窗、同费率、同滑点、同 T+1 执行器、同初始资金和独立连续账户；A 轨写入自己的业务运行根并持续维护账户、持仓和成交，不能改正式 F 轨。
-3. 唯一工作目录为 `ai_trading/runtime/replay/runs/<replay_id>/`，先建并校验根 `manifest.json`，所有输入、请求、响应、计划、账户、执行行情和报告都放在该 run 内；不得在 `ai_trading/` 根、日常 `ai_trading/runtime/{inbox,history,accounts}`、`runtime_data/` 或项目根散落回放文件，也不得为同一目标新建第二套回测器/账户。
-4. 每个日期必须留下输入 hash、模型/策略/skill 身份、PIT 结果、request/response/validator/finalizer 回执和选择来源；`valid`、`partial`、`rejected` 分开统计，不能以文件存在或进程退出码代替证据。
-5. 回放完成后只生成只读 F/R/A 评价和候选，至少 5 个成熟 outcome 日才做技术/风险观察；10 日用于快速筛选，30 日用于确认，不默认运行超过 30 日，也不得据此自动晋级规则。
-
-该段是工作提示词的稳定口径，不会覆盖用户当前 `/goal`；用户提出新目标时，应把它作为约束嵌入新提示词，而不是另建目录或另起回测主链。
+历史条件概率是“过去同类状态发生了什么”，AI 判断是“今天证据如何修正历史分布”。两者必须分别展示，不能把模型主观看法冒充统计概率。完整 AI 历史交易回放已退役；经验积累使用现有周/月 skills 与生产侧前瞻事实，不新增 Python PDCA 系统。历史行情统计和只读反例分析不受影响，但不能代替完整 AI 业务的前瞻业绩。
 
 ## 5. PDCA 周期
 
@@ -108,22 +86,16 @@ AI 业务线的独立机会研究纸面方案
 - 5 个成熟 outcome 日只用于技术与风险观察；可以提出数据/skill 表述修复，不准用短窗宣布 alpha。
 - 对失败案例同时寻找相同条件下的成功反例，避免只复盘亏损。
 
-### 每 10 个成熟 outcome 日
+### 每月
 
-- 第一次评价 A-F 业务效果和 A-R 的 AI 增量。
-- 同时评价净收益、最大回撤、尾部风险、换手、暴露、fallback 和实际修改样本量。
-- 自动给出 `continue / observe / narrow / stop` 建议，并生成最小规则或 skill 候选；不自动发布。
-
-### 每 30 个成熟 outcome 日
-
-- 在最近 30 个交易日内按 AI 综合判断的市场状态分层比较收益、回撤、换手、暴露和失败模式；不要求规则在所有状态都有效。
+- 按 AI 综合判断的市场状态分层复核已有收益、回撤、换手、暴露和失败模式；不要求规则在所有状态都有效。
 - Python `MarketEnv` 只提供事实和可审计历史标签，不能单独裁决规则启用；AI 需记录状态依据、适用范围和不确定性。
 - 只有跨窗仍成立且反例、代价、失效条件清楚的候选，才进入人工 `trial/active` 评审。
 - 对已批准规则进行退化检查；失效优先降级或退役，不继续叠加例外。
 
-周/月按“成熟 outcome 数”而不是自然日硬凑样本；自然周/月任务即使样本不足也应输出 `insufficient_evidence` 和缺口，不得静默缺报。
+周/月是 skills 的复盘周期，不是新增的收益验收窗口。现有只读评价固定提供 5/20/60 个成熟 outcome 日检查点：5 日观察技术与风险，20 日首次评价 A-F/A-R，60 日复核三个非重叠 20 日窗。复盘复用这些事实，不另设 10/30 日门禁或改变代码阈值；样本不足仍应输出 `insufficient_evidence` 和缺口，不得硬凑样本或静默缺报。
 
-有效样本必须同时通过历史 manifest 和当前 validator receipt：旧 history 文件即使标记 `validated`，若对应 inbox receipt 当前为 `rejected` 或不存在，不能计入 A-F/A-R、技术覆盖或规则晋级；评价应返回 `unavailable` 并列出失效日期，等待按当前 policy 重新生成。
+有效样本必须同时通过历史 manifest 和当前 validator receipt：旧 history 文件即使标记 `validated`，若对应 inbox receipt 当前为 `rejected` 或不存在，不能计入 A-F/A-R、技术覆盖或规则晋级；评价应返回 `unavailable` 并列出失效日期。查明原因后继续积累有效前瞻事实，不得补跑旧日期伪装前瞻样本。
 
 ## 6. 规则与 skill 如何改进
 
@@ -139,7 +111,7 @@ AI 业务线的独立机会研究纸面方案
 - 最小文件改动和下一窗口验收方法。
 
 研究账户的历史成交若缺少 `source_scope / source_epoch_id / source_plan_date / source_execution_date / source_plan_path / source_plan_sha256`，只能作为不可归因的历史运行事实；不得原地补写 append-only 账本来制造 provenance。应保留旧根供审计，并在新的隔离账户根按同一 seed、计划、执行器和成本模型重建后，才重新进入 F/R/A 归因。
-- 独立机会研究的候选、动作和网络证据必须保存在 `ai_trading/runtime/independent_research/` 或独立 replay 根；它们可以发现 F/R/A 漏项，但不得直接充当 A-R 增量样本或规则准入证据，也不得形成新的业务 lane。
+- 独立机会研究的候选、动作和网络证据必须保存在 `ai_trading/runtime/independent_research/` 下的日期目录；它们可以发现 F/R/A 漏项，但不得直接充当 A-R 增量样本或规则准入证据，也不得形成新的业务 lane。
 
 修改优先级固定为：修正数据或语义 -> 收窄已有方法 -> 合并重复方法 -> 退役无效方法 -> 最后才新增规则或 skill。
 
@@ -187,13 +159,13 @@ candidate -> trial -> active -> degraded -> retired
 
 建议批准以下边界作为长期执行方式：
 
-1. 自动运行每日、周度、10 日和 30 日复盘，并自动生成候选；
+1. 自动保留每日事实、运行周/月 skills 复盘，并自动生成候选；
 2. 允许自动对候选做离线复验、反例搜索和退化监测；
 3. 保持 skill 与交易规则发布必须人工审核；
 4. 新 skill 只在职责独立且反复出现时建立；
 5. 在 A 轨取得成熟前瞻证据前，F 轨不退役，A 轨不接正式资金。
 
-批准后应先观察一个完整 30 日窗口，再决定是否放宽主动发现名额或将任何候选规则推进 `trial`。超过 30 日的分析只能针对明确的跨状态问题一次性执行。
+主动发现名额或规则状态的变更，复用现有前瞻证据和人工审核边界，不通过复盘文档另设验收周期或自动发布路径。
 
 ### 市场状态与事件预警的 PDCA
 

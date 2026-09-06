@@ -384,7 +384,7 @@ def test_test_watch_root_is_isolated_and_other_roots_are_rejected(tmp_path: Path
         )
 
 
-def test_replay_watch_root_is_isolated_to_one_replay_id(tmp_path: Path) -> None:
+def test_retired_replay_watch_root_is_rejected(tmp_path: Path) -> None:
     replay_watch_root = (
         tmp_path
         / "ai_trading"
@@ -395,10 +395,11 @@ def test_replay_watch_root_is_isolated_to_one_replay_id(tmp_path: Path) -> None:
         / "watchlist"
     )
 
-    assert resolve_ai_stock_watch_root(
-        project_root=tmp_path,
-        watch_root=replay_watch_root,
-    ) == replay_watch_root.resolve()
+    with pytest.raises(ValueError, match="root_outside_allowed_roots"):
+        resolve_ai_stock_watch_root(
+            project_root=tmp_path,
+            watch_root=replay_watch_root,
+        )
 
     with pytest.raises(ValueError, match="root_outside_allowed_roots"):
         resolve_ai_stock_watch_root(

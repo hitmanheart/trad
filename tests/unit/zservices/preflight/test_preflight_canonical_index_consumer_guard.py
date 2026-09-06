@@ -300,10 +300,6 @@ def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted
                 "zservices.preflight.ai_trading_decision_forward_evaluation_service",
             ),
         (
-            "tools/run_ai_trading_decision_historical_replay.py",
-            "zservices.preflight.ai_trading_decision_historical_replay_service",
-        ),
-        (
             "tools/run_ai_trading_performance_retro.py",
             "zservices.preflight.ai_trading_performance_retro_service",
         ),
@@ -351,9 +347,6 @@ def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted
             "tools/show_ai_trading_decision_forward_evaluation.py": (
                 "AI F/R/A 前瞻评价的唯一只读 CLI，不写账户、计划、registry 或正式状态。"
             ),
-        "tools/run_ai_trading_decision_historical_replay.py": (
-            "AI 历史回放 PIT 预检与隔离 replay 审计的唯一 CLI，不写正式账户或 latest。"
-        ),
         "tools/run_ai_trading_performance_retro.py": (
             "AI performance-retro 研究产物的唯一准备/验证 CLI，不接入正式裁决。"
         ),

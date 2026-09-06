@@ -50,7 +50,7 @@ Never edit a skill or the trading-system SSOT automatically. Publication require
 
 - Do not participate in the daily runner, produce targets or orders, modify accounts, or access the formal F-track writer.
 - Do not compare different dates, candidate universes, costs, account seeds, execution rules, model identities, or skill bundles as if they were paired.
-- Do not optimize on immature checkpoints or select only winning days. Day 5 is technical and risk observation only; day 10 is rapid screening and day 30 is confirmation. Neither alone permits automatic rule admission; promotion still requires the documented forward evidence and review process.
+- Weekly/monthly reviews are a skills cadence, not additional acceptance horizons. Use the existing forward evaluator's day 5 technical/risk observation, day 20 business comparison, and day 60 three-window review. Do not optimize on immature checkpoints, select only winning days, or invent day 10/30 admission gates; publication still requires the documented forward evidence and human review.
 - Do not encode another project's `MKT-*`, `PTS-*`, thresholds, reports, memories, or runtime artifacts into trad.
 - Do not create a new F/R/A comparison script, account, ledger, latest pointer, or report root. Reuse the existing forward-evaluation service and its read-only CLI/UI consumer.
 - Do not treat the absence of mature AI outcomes as a code failure. A newly enabled AI lane needs a valid pre-deadline call, validated response, sealed plan, and following execution/outcome before it can be compared.

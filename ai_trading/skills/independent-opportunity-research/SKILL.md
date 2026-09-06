@@ -13,8 +13,8 @@ description: Discover and evaluate opportunities beyond the trad selector univer
 
 - `F/R/A` 只比较 trad 内部同一 selector/RL、同一窗口、同一执行器下的正式、RAW 和 AI 修订结果。
 - 本 skill 不是第四个正式席位或第三条业务线，也不是 F/R/A 的有效样本；不使用新的 lane 标签。
-- 本 skill 可以引用 F/R/A 的公开输入作对照，但不得改写它们的候选、目标、账户或评价；其收益只能作为独立纸面研究或严格 PIT 回放的单独结果。
-- 独立研究结论不能直接进入 A 轨。若未来要纳入 A，必须先经过独立 PIT/前瞻验证，再由人工审核改变相应 skill 或交易体系规则。
+- 本 skill 可以引用 F/R/A 的公开输入作对照，但不得改写它们的候选、目标、账户或评价；纸面建议不得当作已执行收益。
+- 独立研究结论不能直接进入 A 轨。若未来要纳入 A，必须先通过反例复核和前瞻验证，再由人工审核改变相应 skill 或交易体系规则。
 
 ## 工作模式
 
@@ -41,13 +41,13 @@ description: Discover and evaluate opportunities beyond the trad selector univer
 - 不设固定 H2/H3/H5 持有期。动作由价格结构、股性、市场/板块状态、资金、事件和组合风险共同决定，下一交易日重新评估。
 - 任何单票仓位必须有最大风险、止损/失效线、退出触发和替代动作；无法给出这些条件时只允许 `observe`。
 - 允许发现不在 selector 候选池的股票，但不得绕过交易日历、停牌/流动性、涨跌停、T+1、资金和组合集中度等既有确定性约束。
-- 结果只写入 `ai_trading/runtime/independent_research/` 下的独立日期目录或独立 replay 根；不写 `runtime_data/accounting`、正式计划、A/R 账户、订单、selector/RL registry、latest/history/manifest。
+- 结果只写入 `ai_trading/runtime/independent_research/` 下的独立日期目录；不写 `runtime_data/accounting`、正式计划、A/R 账户、订单、selector/RL registry、latest/history/manifest。
 
 ## 最小输出契约
 
 每次输出至少包含：`research_id`、`as_of`、`decision_cutoff`、`mode`（`daily_scan` 或 `deep_research`）；本地输入文件及 hash；外部证据清单及来源时间；市场状态和板块摘要；候选代码、动作、参考价格区间、风险上限、失效条件、证据引用和未知项；组合总风险摘要；`status`（`valid`、`partial`、`rejected`）；`formal_use_allowed=false`、`account_write=false`、`order_write=false`。
 
-只有在同一研究身份下完成严格 PIT walk-forward、统一 T+1 执行器和独立 replay 账户后，才可评价历史收益；单次建议、网络搜索结果或 AI 自评不能证明盈利能力。
+记录当时的建议和依据，后续只读检查结果与反例；单次建议、网络搜索结果、事后解释或 AI 自评不能证明盈利能力。历史行情可帮助核验条件分布，不建立独立交易回放、账户或执行器。
 
 ## 禁止事项
 
