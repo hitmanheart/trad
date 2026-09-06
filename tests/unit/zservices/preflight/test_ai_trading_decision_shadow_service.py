@@ -1435,6 +1435,96 @@ def test_finalize_materializes_ai_targets_with_public_order_builder(
     assert selection["request_id"] == REQUEST_ID
 
 
+@pytest.mark.parametrize("seal_before_interrupt", [False, True])
+@pytest.mark.parametrize("tamper", ["none", "plan", "other_request"])
+def test_finalize_resumes_after_plan_publish_before_receipt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    seal_before_interrupt: bool,
+    tamper: str,
+) -> None:
+    project, research = _project_and_research(tmp_path)
+    _write_plan_root(research / "plans" / "A" / "fallback" / "2026-01-05")
+    _write_validated_exchange_history(research)
+    _patch_enabled_policy(monkeypatch)
+    monkeypatch.setattr(
+        svc,
+        "validate_and_publish_ai_trading_decision_response",
+        lambda **_kwargs: {"status": "validated"},
+    )
+    monkeypatch.setattr(
+        svc,
+        "build_account_config_from_rolling_snapshot",
+        lambda **_kwargs: {},
+    )
+    monkeypatch.setattr(
+        svc,
+        "build_replay_plan_generation_config",
+        lambda **_kwargs: TradingPlanGenerationConfig(),
+    )
+    monkeypatch.setattr(
+        svc,
+        "_build_validated_plan_payloads",
+        lambda **_kwargs: {
+            f"trading_plan_{trader}.json": _shadow_plan_payload(
+                trader=trader,
+                as_of_date="2026-01-05",
+                plan_kind="a_validated",
+                request_id=REQUEST_ID,
+            )
+            for trader in (*TRADERS, "final")
+        },
+    )
+    real_seal = svc._seal_selection_for_finalize
+
+    def _interrupt_before_selection(**kwargs: object) -> dict[str, object]:
+        if seal_before_interrupt:
+            real_seal(**kwargs)
+        raise RuntimeError("simulated_interruption_after_publish")
+
+    monkeypatch.setattr(svc, "_seal_selection_for_finalize", _interrupt_before_selection)
+    with pytest.raises(RuntimeError, match="simulated_interruption_after_publish"):
+        svc.finalize_ai_trading_decision_shadow_plan(
+            request_id=REQUEST_ID, project_root=project, research_root=research,
+        )
+
+    plan_root = research / "plans" / "A" / "validated" / "2026-01-05" / REQUEST_ID
+    prior_digest = svc._plan_root_digest(plan_root)
+    monkeypatch.setattr(svc, "_seal_selection_for_finalize", real_seal)
+    selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
+    if seal_before_interrupt and tamper == "plan":
+        (plan_root / "trading_plan_stable.json").write_text("{}", encoding="utf-8")
+        with pytest.raises(ValueError, match="a_execution_selection_plan_content_changed"):
+            svc.finalize_ai_trading_decision_shadow_plan(
+                request_id=REQUEST_ID, project_root=project, research_root=research,
+            )
+        return
+    if seal_before_interrupt and tamper == "other_request":
+        selected = json.loads(selection_path.read_text(encoding="utf-8"))
+        selected["request_id"] = "req-20260105-other123"
+        _write_json(selection_path, selected)
+        result = svc.finalize_ai_trading_decision_shadow_plan(
+            request_id=REQUEST_ID, project_root=project, research_root=research,
+        )
+        assert result["status"] == "late_after_execution_seal"
+        assert json.loads(selection_path.read_text(encoding="utf-8")) == selected
+        assert svc._plan_root_digest(plan_root) == prior_digest
+        return
+    result = svc.finalize_ai_trading_decision_shadow_plan(
+        request_id=REQUEST_ID, project_root=project, research_root=research,
+    )
+    repeated = svc.finalize_ai_trading_decision_shadow_plan(
+        request_id=REQUEST_ID, project_root=project, research_root=research,
+    )
+
+    assert result["status"] == "materialized"
+    assert result["execution_selection"]["selection_source"] == "validated"
+    assert result["account_write_performed"] is False
+    assert repeated["status"] == "materialized"
+    assert repeated["write_status"] == "exists"
+    assert svc._plan_root_digest(plan_root) == prior_digest
+
+
 def test_finalize_rechecks_existing_receipt_before_reporting_materialized(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

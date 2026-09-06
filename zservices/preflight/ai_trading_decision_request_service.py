@@ -768,7 +768,9 @@ def _validate_a_track_raw_plan(
         blockers.append("a_track_raw_plan_type_invalid")
     if str(metadata.get("as_of_date") or "") != str(decision_clock.get("as_of_date") or ""):
         blockers.append("a_track_raw_as_of_date_mismatch")
-    if str(metadata.get("decision_cutoff") or "") != str(decision_clock.get("decision_cutoff") or ""):
+    raw_cutoff = _parse_aware_datetime(metadata.get("decision_cutoff"))
+    request_cutoff = _parse_aware_datetime(decision_clock.get("decision_cutoff"))
+    if raw_cutoff is None or request_cutoff is None or raw_cutoff != request_cutoff:
         blockers.append("a_track_raw_decision_cutoff_mismatch")
 
     raw_account_identity = _dict_or_empty(raw_plan_payload.get("account_identity"))

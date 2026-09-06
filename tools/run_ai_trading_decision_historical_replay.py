@@ -23,6 +23,7 @@ def main() -> int:
     parser.add_argument("--replay-id", required=True)
     parser.add_argument("--start-date", default="")
     parser.add_argument("--end-date", default="")
+    parser.add_argument("--days", default="", help="逗号分隔的明确决策日；用于跳过已审计的不合格日期")
     parser.add_argument("--no-write", action="store_true")
     parser.add_argument(
         "--audit",
@@ -45,6 +46,7 @@ def main() -> int:
             end_date=str(args.end_date),
             project_root=Path(str(args.project_root)),
             write_manifest=not bool(args.no_write),
+            requested_days=[x.strip() for x in str(args.days).split(",") if x.strip()] or None,
         )
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     return 0 if str(result.get("status") or "") in {"valid", "partial"} else 2

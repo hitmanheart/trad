@@ -150,7 +150,7 @@ def _historical_prior_day_model_ready(
             )
         ):
             return True
-        return False
+        continue
     return False
 
 
@@ -990,6 +990,7 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
     trader_rl_serving_registry_path: str | None = None,
     base_generation_config: TradingPlanGenerationConfig | None = None,
     calendar_service: TradingCalendarLike | None = None,
+    decision_cutoff_override: str | None = None,
 ) -> JsonDict:
     """Prepare one R/A day and publish the A outbox without touching formal state.
 
@@ -1115,6 +1116,14 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
         value=formal_plan_path or f"reports/trader_plans/{day}/trading_plan_final.json",
     )
     cutoff = _formal_decision_cutoff(formal_plan_path=formal_path, as_of_date=day)
+    if decision_cutoff_override is not None:
+        if not _is_historical_replay_root(project_root=project, research_root=research):
+            raise ValueError("decision_cutoff_override_requires_historical_replay")
+        # Until a rebuilt-source manifest is bound, this parameter verifies the
+        # frozen clock; it cannot backdate a late formal plan.
+        expected_cutoff = _parse_aware_datetime(decision_cutoff_override)
+        if expected_cutoff is None or expected_cutoff != _parse_aware_datetime(cutoff):
+            raise ValueError("historical_replay_source_cutoff_mismatch")
     market_env_evidence = _formal_market_env_evidence(
         formal_plan_path=formal_path,
         as_of_date=day,
@@ -1339,6 +1348,7 @@ def prepare_ai_trading_decision_shadow_day(
     trader_rl_serving_registry_path: str | None = None,
     base_generation_config: TradingPlanGenerationConfig | None = None,
     calendar_service: TradingCalendarLike | None = None,
+    decision_cutoff_override: str | None = None,
 ) -> JsonDict:
     """Prepare one R/A day under a per-research-root cross-process lock.
 
@@ -1372,6 +1382,7 @@ def prepare_ai_trading_decision_shadow_day(
             trader_rl_serving_registry_path=trader_rl_serving_registry_path,
             base_generation_config=base_generation_config,
             calendar_service=calendar_service,
+            decision_cutoff_override=decision_cutoff_override,
         )
     finally:
         lock.release()
@@ -1796,6 +1807,41 @@ def finalize_ai_trading_decision_shadow_plan(
         "policy_version": policy.get("policy_version"),
     }
     if late:
+        existing_selection = _read_json_dict(selection_path)
+        if (
+            not execution_snapshot.exists()
+            and existing_selection is not None
+            and str(existing_selection.get("selection_source") or "") == "validated"
+            and str(existing_selection.get("request_id") or "") == request_id
+        ):
+            # Recover a crash after sealing this exact plan but before the
+            # finalizer receipt was written; never replace an execution choice.
+            selected_root = _load_sealed_selection_plan_root(
+                research_root=research,
+                plan_date=plan_day,
+                execution_date=execution_day,
+            )
+            selection = _seal_selection_for_finalize(
+                project_root=project,
+                research_root=research,
+                plan_date=plan_day,
+                execution_date=execution_day,
+                request_id=request_id,
+                use_validated=True,
+            )
+            if str(selection.get("status") or "") != "conflict":
+                return _write_finalize_receipt(
+                    research_root=research,
+                    request_id=request_id,
+                    payload={
+                        **receipt_base,
+                        "status": "materialized",
+                        "validated_plan_path": selected_root.as_posix(),
+                        "validated_plan_content_digest": _plan_root_digest(selected_root),
+                        "execution_selection": selection,
+                        "account_write_performed": False,
+                    },
+                )
         return _write_finalize_receipt(
             research_root=research,
             request_id=request_id,
@@ -1891,7 +1937,7 @@ def finalize_ai_trading_decision_shadow_plan(
             as_of_date=plan_day,
             plan_kind="a_validated",
         )
-        status = "exists"
+        status = "materialized"
     else:
         staging_root = target_root.with_name(f".{request_id}.staging")
         _remove_abandoned_staging_directory(
@@ -1922,14 +1968,14 @@ def finalize_ai_trading_decision_shadow_plan(
                     target_root=target_root,
                 )
         status = "materialized"
-        selection = _seal_selection_for_finalize(
-            project_root=project,
-            research_root=research,
-            plan_date=plan_day,
-            execution_date=execution_day,
-            request_id=request_id,
-            use_validated=True,
-        )
+    selection = _seal_selection_for_finalize(
+        project_root=project,
+        research_root=research,
+        plan_date=plan_day,
+        execution_date=execution_day,
+        request_id=request_id,
+        use_validated=True,
+    )
     if str(selection.get("status") or "") == "conflict":
         return _write_finalize_receipt(
             research_root=research,

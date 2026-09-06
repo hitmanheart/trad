@@ -501,6 +501,29 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                 )
             )
 
+    # AI 交易体系候选：复用 performance-retro 已验证产物，只读提示，不自动发布规则。
+    retro_root = Path("ai_trading") / "runtime" / "retro"
+    if retro_root.exists():
+        validated = sorted(retro_root.glob("**/review.validated.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for path in validated[:3]:
+            payload = _read_json(path)
+            if not isinstance(payload, dict):
+                continue
+            proposals = payload.get("proposals")
+            count = len(proposals) if isinstance(proposals, list) else 0
+            if count <= 0:
+                continue
+            items.append(ManualReviewItem(
+                item_id=f"ai_trading_retro:{path.parent.name}",
+                title="AI 交易规则候选（只读审核）",
+                status="pending",
+                severity="warning",
+                updated_at_utc=str(payload.get("generated_at") or "").strip() or _safe_mtime_iso(path),
+                page_key="manual_review",
+                summary=f"performance-retro 已验证候选 {count} 条；请查看证据、反例和回滚条件后决定。",
+                detail_hint=str(path).replace("\\", "/"),
+            ))
+
     return items
 
 

@@ -234,9 +234,15 @@ function Set-ProcessArguments {
     }) -join ' ')
 }
 
+function Get-FileSha256Local {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $bytes = [System.IO.File]::ReadAllBytes($Path)
+    return Get-Sha256Hex -Bytes $bytes
+}
+
 function Get-Sha256 {
     param([Parameter(Mandatory = $true)][string]$Path)
-    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    return Get-FileSha256Local -Path $Path
 }
 
 function Get-TextSha256 {

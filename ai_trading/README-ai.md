@@ -31,6 +31,20 @@
 - `skills/offline-research/`：按需产业链或交易方法研究。核验原始材料并用 trad 自有历史数据找反例，只产候选，不进入每日关键路径。
 - `system/trading_system.md`：trad AI 交易体系唯一规则 SSOT。保存经审核的候选、试用、生效、降级和退役规则；skill 只保存方法，不复制规则正文。
 
+### 3.4 长期交易记忆的唯一链路
+
+AI 业务不另建第二套“记忆库”。长期积累统一沿用项目已有认知链：
+
+`facts -> review_case_pack -> review_memory / strategy_quality -> trading_system.md`
+
+- `facts`：当日点时市场、计划、执行、账户和结果事实，只能由确定性业务链生成。
+- `review_case_pack`：把事实整理成可复核案例，是记忆层唯一上游。
+- `review_memory`：累计重复模式、失败类型和适用条件，属于经验记忆。
+- `strategy_quality`：记录当前最需要修复的问题和证据强度，不直接改交易规则。
+- `trading_system.md`：唯一保存经人工审核、已验证的交易规则；候选经验不得直接生效。
+
+每日决策读取当前规则和相关历史案例；日终只写事实与复盘材料；周/月复盘提出候选。任何模型（云端或本地）都只能生成候选和解释，不能直接修改规则、账户、订单或正式模型。模型更换不会改变记忆格式、生命周期和回滚方式。
+
 ### 3.2 本地模型助手
 
 本地模型助手只承担低成本的只读整理、契约初筛和反例提示；主 AI 负责任务信封、事实复核、复杂判断和最终修改。统一边界、输出格式、失败升级和留痕目录见 [本地模型助手运行规范](../ai_local/本地模型助手运行规范.md)。调用入口是 `ai_local/run_local_model_assistant.py`，它会自动加载规范、探测 Ollama 服务和模型、校验 JSON 回执，并在服务未启动或模型变更时给出明确提示。本地模型输出永远是 research-only，不直接进入正式账户、订单、模型 registry 或交易体系规则。
@@ -45,7 +59,7 @@
 4. 每席最多提名 1 只，四席合计最多 2 个“席位-股票”提名，允许 0 只。提名只进入联网补证和组合裁决，最终正仓还必须通过外部事实、账户、组合和 compiler 约束。
 5. 不设“第五席 AI 股票”。无法匹配四席风格的股票只有关注价值，没有明确账户、风险预算和评价口径，暂不进入可执行 A 轨。
 
-该边界优先解决“AI 能否在可比较条件下补回 selector Top20 漏选”，尚不等于完整的 AI 自主全市场发现。只有 20 个成熟 outcome 日证明 discovery 有实际执行覆盖且 A-R/A-F 的收益或风险有增量价值，才评审扩大 rank 范围或名额；否则维持或收窄。
+该边界优先解决“AI 能否在可比较条件下补回 selector Top20 漏选”，尚不等于完整的 AI 自主全市场发现。只有至少 30 个成熟 outcome 日证明 discovery 有实际执行覆盖且 A-R/A-F 的收益或风险有增量价值，才评审扩大 rank 范围或名额；否则维持或收窄。
 
 ### 3.2 AI 业务线的独立机会研究能力
 
@@ -63,9 +77,10 @@
 | `stock-checkup` | `stock-watch` + `trading-decision` | 已借股性、价格区间、公告/供给风险和失效条件；持仓与关注互斥 |
 | `industry-chain-research` / `research-methodology` | `offline-research` | 已借 BOM、业务映射、原始材料核验和本地证伪；按需运行，不延长盘前链 |
 | `personal-trading-system` | `system/trading_system.md` | 只借规则生命周期和行为闭环；不复制个人券商行为、`PTS-*` 或阈值 |
+| `18_交易事件日历` + `16_市场预警检查项` | `market-research` + `stock-watch` | 借鉴事件日期、解禁/融资/宏观窗口和风险预警；只转成当日有来源的事实与条件，不复制另一项目的日历文件或预警台账 |
 | `session-start` | 现有 UI、receipt、manifest | 不复制；已有运行状态入口，新增会重复 |
 
-尚未完整借入的是跨日活跃事件连续性和固定热点源主动覆盖。当前每日会检查候选相关公告、政策、新闻、供给风险及隔夜传导，`stock-watch` 也能让已核实事件使价格线失效，但没有复制另一项目的长期消息台账。现阶段先以同次冻结证据和关注股事件状态运行；若真实漏报案例反复出现，再优先扩展现有 `stock-watch/market-research`，不先建新 skill 或第二套事件库。
+尚未完整借入的是跨日活跃事件连续性和固定热点源主动覆盖。当前每日会检查候选相关公告、政策、新闻、供给风险及隔夜传导，`stock-watch` 也能让已核实事件使价格线失效，但没有复制另一项目的长期消息台账。交易日历和风险预警采用轻量落地：`market-research` 在盘前读取 trad 自有交易日历，并检查未来 1--10 个交易日的已知宏观/解禁/融资/公告窗口；只把有来源、日期明确、与候选或市场相关的事件写入当次证据，`stock-watch` 负责把事件转为个股失效条件。每周 `performance-retro` 统计漏报、误报和过期事件，连续两次有证据的问题才修订 skill；不新建第二套日历或永久预警脚本。
 
 关系固定为：
 
@@ -105,10 +120,17 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 
 ## 5. 学习闭环
 
+### 当前历史回放任务（新窗口续跑入口）
+
+当前 research-only 回放根为 `ai_trading/runtime/replay/runs/ai_business_pit_20260906_10eligible_v1/`，窗口为 10 个 PIT 合格决策日（2026-08-12、08-13、08-17、08-18、08-19、08-20、08-21、08-24、08-25、08-26）。先读根 `manifest.json`：`mode`、`status`、`model_call_performed` 和各日 `inbox/*/runner_receipt.json` / `shadow_finalize_receipt.json` 是唯一状态依据。续跑入口为 `tools/run_ai_trading_decision_historical_replay_orchestrator.py`；逐日调用使用 `tools/run_ai_trading_decision_shadow.py` 和 `tools/windows/run_ai_trading_decision_host.ps1 -HistoricalReplay`。只有 10 日均 materialized 后，才可运行前瞻评价和生成规则候选；不得把 `pit_preflight` 或 partial 当成收益结论。
+
 - 每日：只记录点时输入、采用证据、AI 是否实际修改目标、执行和账户结果；不因单日盈亏修改规则。
 - 第 5 个成熟 outcome 日：只检查调用、fallback、未来泄漏、修改覆盖和风险读板，不判断 alpha。
-- 第 20 个成熟 outcome 日：第一次判断 stop、narrow、observe 或 continue。
-- 第 60 个成熟 outcome 日：比较三个非重叠 20 日窗和至少两类 MarketEnv，满足覆盖后才允许进入人工规则候选评审。
+- 第 10 个成熟 outcome 日：快速判断 stop、narrow、observe 或 continue。
+- 第 30 个成熟 outcome 日：在不超过 30 日的滚动窗口内，按 AI 综合判断的市场状态分层复核收益、回撤、换手和失败模式；不要求规则在所有状态都有效。
+- 不默认运行超过 30 日的窗口；只有明确要验证跨状态迁移时，才做一次性定向扩展，并说明问题和停止条件。
+
+市场状态由 `market-research` 综合趋势、广度、板块、资金、波动和隔夜/政策证据形成判断。Python `MarketEnv` 只提供可审计事实和历史标签，不单独决定策略是否启用；AI 必须记录状态依据、适用规则和不确定性。
 - `performance-retro` 只提出最小修订候选；任何 skill 或交易体系规则变更都需要人工审核、独立修改和 Docker 验证。
 
 项目现有历史行情可立即用于条件概率、收益/MFE/MAE/回撤分布和价格区间，不需要等待 A 轨积累。外网和 MCP 用于补充今天的点时条件，不能凭空增加历史同口径样本。未来 A 轨样本只用于验证 AI 是否把历史概率、实时资金、新闻和政策证据用对了；在完成校准前，AI 对今天的主观判断只给证据强弱和条件，不冒充数值概率。历史经验频率必须同时给样本数和区间。

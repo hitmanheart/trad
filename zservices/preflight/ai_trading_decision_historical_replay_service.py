@@ -313,6 +313,7 @@ def build_ai_historical_replay_preflight(
     research_root: str | Path | None = None,
     calendar_service: TradingCalendarLike | None = None,
     write_manifest: bool = True,
+    requested_days: list[str] | None = None,
 ) -> JsonDict:
     """Freeze PIT input identities for one isolated historical replay run."""
     project = Path(project_root).resolve()
@@ -329,7 +330,17 @@ def build_ai_historical_replay_preflight(
     if target_root.resolve() != expected_root:
         raise ValueError("ai_historical_replay_root_must_match_replay_id")
     calendar = calendar_service or get_calendar_service()
-    trading_days = list(calendar.get_trading_dates(start, end))
+    calendar_days = [str(day) for day in calendar.get_trading_dates(start, end)]
+    if requested_days is None:
+        trading_days = calendar_days
+    else:
+        trading_days = [str(day).strip() for day in requested_days if str(day).strip()]
+        # A replay is an account trajectory, not an arbitrary sample.  Do not
+        # silently omit an open day and then reuse the previous selection on a
+        # later date.  Callers needing fewer examples must choose a new
+        # contiguous calendar window instead.
+        if trading_days != calendar_days:
+            raise ValueError("historical_replay_requested_days_must_match_contiguous_calendar")
     rows = [_plan_and_selector_row(project=project, day=str(day)) for day in trading_days]
     rejected = [row for row in rows if str(row.get("status")) != "valid"]
     status = "valid" if rows and not rejected else "partial" if rows else "rejected"
