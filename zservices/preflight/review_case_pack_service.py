@@ -321,7 +321,9 @@ def _build_focus_targets_from_formal_plan(
     return ranked[: max(0, int(limit))]
 
 
-def _try_read_runtime_json(*, relative_path: Path, preferred_root: Path) -> JsonDict | None:
+def _try_read_runtime_json_with_path(
+    *, relative_path: Path, preferred_root: Path
+) -> tuple[JsonDict | None, Path | None]:
     candidates = [preferred_root / relative_path]
     runtime_root = _RUNTIME_ROOT
     fallback = runtime_root / relative_path
@@ -330,8 +332,17 @@ def _try_read_runtime_json(*, relative_path: Path, preferred_root: Path) -> Json
     for path in candidates:
         payload = _try_read_json(path)
         if isinstance(payload, dict):
-            return payload
-    return None
+            return payload, path
+    return None, None
+
+
+def _try_read_runtime_json(*, relative_path: Path, preferred_root: Path) -> JsonDict | None:
+    """Read a runtime asset while preserving the legacy payload-only helper contract."""
+    payload, _ = _try_read_runtime_json_with_path(
+        relative_path=relative_path,
+        preferred_root=preferred_root,
+    )
+    return payload
 
 
 def _extract_reference_as_of_date(payload: Mapping[str, object] | None) -> str:
@@ -356,7 +367,10 @@ def _build_analysis_appendix_references(*, preferred_root: Path) -> tuple[list[J
     missing: list[str] = []
     for spec in _ANALYSIS_APPENDIX_SPECS:
         relative_path = Path(str(spec["relative_path"]))
-        payload = _try_read_runtime_json(relative_path=relative_path, preferred_root=preferred_root)
+        payload, loaded_path = _try_read_runtime_json_with_path(
+            relative_path=relative_path,
+            preferred_root=preferred_root,
+        )
         if not isinstance(payload, dict):
             missing.append(str(spec["key"]))
             continue
@@ -364,7 +378,7 @@ def _build_analysis_appendix_references(*, preferred_root: Path) -> tuple[list[J
             {
                 "key": str(spec["key"]),
                 "category": str(spec["category"]),
-                "snapshot_path": (_RUNTIME_ROOT / relative_path).as_posix(),
+                "snapshot_path": loaded_path.as_posix() if loaded_path is not None else "",
                 "as_of_date": _extract_reference_as_of_date(payload),
                 "summary": str(spec["summary"]),
                 "usage_boundary": str(spec["usage_boundary"]),
@@ -689,11 +703,11 @@ def generate_review_case_pack_report(
         raise FileNotFoundError(f"formal_team_plan_missing:{plan_path}")
     plan_desc = describe_workflow_plan_file(plan_path.name)
 
-    brief = _try_read_runtime_json(
+    brief, brief_path = _try_read_runtime_json_with_path(
         relative_path=Path("trading_plan_brief_last.json"),
         preferred_root=out_root,
     )
-    regime_hint = _try_read_runtime_json(
+    regime_hint, regime_hint_path = _try_read_runtime_json_with_path(
         relative_path=Path("market_env_regime_similarity_last.json"),
         preferred_root=out_root,
     )
@@ -720,18 +734,18 @@ def generate_review_case_pack_report(
     promotion_evidence = _try_read_json(_RUNTIME_ROOT / "promotion_evidence_last.json")
     paper_feedback = _try_read_json(_RUNTIME_ROOT / "paper_trading_feedback_last.json")
     weekly_governance = _try_read_json(_RUNTIME_ROOT / "weekly_governance_review_last.json")
-    stock_selection_quality = _try_read_runtime_json(
+    stock_selection_quality, stock_selection_quality_path = _try_read_runtime_json_with_path(
         relative_path=Path("stock_selection_quality_last.json"),
         preferred_root=out_root,
     )
-    team_seat_budget = _try_read_runtime_json(
+    team_seat_budget, team_seat_budget_path = _try_read_runtime_json_with_path(
         relative_path=Path("team_seat_budget_last.json"),
         preferred_root=out_root,
     )
     filtered_team_seat_budget = filter_formal_team_snapshot_payload(
         key="team_seat_budget",
         payload=team_seat_budget,
-        loaded_path=(_RUNTIME_ROOT / Path("team_seat_budget_last.json")),
+        loaded_path=team_seat_budget_path,
     )
     team_seat_budget = dict(filtered_team_seat_budget) if isinstance(filtered_team_seat_budget, dict) else None
 
@@ -750,23 +764,23 @@ def generate_review_case_pack_report(
     promotion_recommendation = _as_dict(promotion_evidence_payload.get("recommendation"))
     weekly_results = _as_dict(weekly_governance_payload.get("results"))
     analysis_appendix_references, analysis_appendix_missing = _build_analysis_appendix_references(preferred_root=out_root)
-    distribution_t_track_formal_pre_review = _try_read_runtime_json(
+    distribution_t_track_formal_pre_review, distribution_t_track_formal_pre_review_path = _try_read_runtime_json_with_path(
         relative_path=Path("research") / "distribution_t_track" / "distribution_t_track_formal_pre_review_last.json",
         preferred_root=out_root,
     )
-    distribution_phase5_gate_review = _try_read_runtime_json(
+    distribution_phase5_gate_review, distribution_phase5_gate_review_path = _try_read_runtime_json_with_path(
         relative_path=Path("research") / "distribution_phase5" / "distribution_phase5_gate_review_last.json",
         preferred_root=out_root,
     )
-    held_action_score_report = _try_read_runtime_json(
+    held_action_score_report, held_action_score_report_path = _try_read_runtime_json_with_path(
         relative_path=HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
         preferred_root=out_root,
     )
-    held_action_formal_candidate_evidence = _try_read_runtime_json(
+    held_action_formal_candidate_evidence, held_action_formal_candidate_evidence_path = _try_read_runtime_json_with_path(
         relative_path=Path("tmp") / "held_action_formal_candidate_evidence_last.json",
         preferred_root=out_root,
     )
-    held_quality_for_team_gate_shadow_raw = _try_read_runtime_json(
+    held_quality_for_team_gate_shadow_raw, held_quality_for_team_gate_shadow_path = _try_read_runtime_json_with_path(
         relative_path=Path("tmp") / "held_quality_for_team_gate_shadow_last.json",
         preferred_root=out_root,
     )
@@ -792,8 +806,8 @@ def generate_review_case_pack_report(
             "formal_team_plan": plan_path.as_posix(),
             "formal_team_plan_role": str(plan_desc.get("role") or ""),
             "formal_team_plan_label": str(plan_desc.get("display_label") or ""),
-            "trading_plan_brief_last": (_RUNTIME_ROOT / "trading_plan_brief_last.json").as_posix() if brief else None,
-            "market_env_regime_similarity_last": (_RUNTIME_ROOT / "market_env_regime_similarity_last.json").as_posix() if regime_hint else None,
+            "trading_plan_brief_last": brief_path.as_posix() if brief_path is not None else None,
+            "market_env_regime_similarity_last": regime_hint_path.as_posix() if regime_hint_path is not None else None,
             "current_fair25d_offline_eval": offline_eval_path.as_posix() if isinstance(offline_eval, dict) else None,
             "promotion_evidence_last": (_RUNTIME_ROOT / "promotion_evidence_last.json").as_posix() if isinstance(promotion_evidence, dict) else None,
             "paper_trading_feedback_last": (_RUNTIME_ROOT / "paper_trading_feedback_last.json").as_posix() if isinstance(paper_feedback, dict) else None,
@@ -809,47 +823,37 @@ def generate_review_case_pack_report(
                 else None
             ),
             "stock_selection_quality_last": (
-                (_RUNTIME_ROOT / "stock_selection_quality_last.json").as_posix()
-                if isinstance(stock_selection_quality, dict)
+                stock_selection_quality_path.as_posix()
+                if stock_selection_quality_path is not None and isinstance(stock_selection_quality, dict)
                 else None
             ),
             "team_seat_budget_last": (
-                (_RUNTIME_ROOT / "team_seat_budget_last.json").as_posix()
-                if isinstance(team_seat_budget, dict)
+                team_seat_budget_path.as_posix()
+                if team_seat_budget_path is not None and isinstance(team_seat_budget, dict)
                 else None
             ),
             "distribution_t_track_formal_pre_review_last": (
-                (
-                    _RUNTIME_ROOT
-                    / "research"
-                    / "distribution_t_track"
-                    / "distribution_t_track_formal_pre_review_last.json"
-                ).as_posix()
-                if isinstance(distribution_t_track_formal_pre_review, dict)
+                distribution_t_track_formal_pre_review_path.as_posix()
+                if distribution_t_track_formal_pre_review_path is not None
+                and isinstance(distribution_t_track_formal_pre_review, dict)
                 else None
             ),
             "distribution_phase5_gate_review_last": (
-                (
-                    _RUNTIME_ROOT
-                    / "research"
-                    / "distribution_phase5"
-                    / "distribution_phase5_gate_review_last.json"
-                ).as_posix()
-                if isinstance(distribution_phase5_gate_review, dict)
+                distribution_phase5_gate_review_path.as_posix()
+                if distribution_phase5_gate_review_path is not None
+                and isinstance(distribution_phase5_gate_review, dict)
                 else None
             ),
             "held_action_formal_candidate_evidence_last": (
-                (_RUNTIME_ROOT / _RUNTIME_TMP_DIR / "held_action_formal_candidate_evidence_last.json").as_posix()
-                if isinstance(held_action_formal_candidate_evidence, dict)
+                held_action_formal_candidate_evidence_path.as_posix()
+                if held_action_formal_candidate_evidence_path is not None
+                and isinstance(held_action_formal_candidate_evidence, dict)
                 else None
             ),
             "held_quality_for_team_gate_shadow_last": (
-                (
-                    _RUNTIME_ROOT
-                    / _RUNTIME_TMP_DIR
-                    / "held_quality_for_team_gate_shadow_last.json"
-                ).as_posix()
-                if isinstance(held_quality_for_team_gate_shadow_raw, dict)
+                held_quality_for_team_gate_shadow_path.as_posix()
+                if held_quality_for_team_gate_shadow_path is not None
+                and isinstance(held_quality_for_team_gate_shadow_raw, dict)
                 else None
             ),
         },

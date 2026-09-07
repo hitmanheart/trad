@@ -74,6 +74,109 @@ def _read_json_dict(path: Path) -> JsonDict | None:
     return dict(value) if isinstance(value, Mapping) else None
 
 
+def _file_digest(path: Path) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def _plan_root_digest(plan_root: Path) -> str:
+    files = sorted(path for path in plan_root.glob("trading_plan_*.json") if path.is_file())
+    required = {f"trading_plan_{trader}.json" for trader in _TRADERS}
+    required.add("trading_plan_final.json")
+    if not required.issubset({path.name for path in files}):
+        return ""
+    digests = {path.name: _file_digest(path) for path in files}
+    if any(not digest for digest in digests.values()):
+        return ""
+    return _content_digest(digests)
+
+
+def _load_selected_plan(
+    *,
+    research_root: Path,
+    plan_date: str,
+    execution_date: str,
+    selection_source: str,
+    request_id: str,
+    ai_input_fingerprint: str,
+    policy_version: str,
+) -> tuple[JsonDict | None, JsonDict, list[str]]:
+    selection_path = research_root / "execution_selections" / "A" / f"{execution_date}.json"
+    selection = _read_json_dict(selection_path)
+    if selection is None:
+        return None, {}, ["ai_execution_selection_missing_or_invalid"]
+    errors: list[str] = []
+    if str(selection.get("schema_version") or "") != "ai_trading_decision_execution_selection_v1":
+        errors.append("ai_execution_selection_schema_invalid")
+    if (
+        str(selection.get("status") or "") != "sealed"
+        or selection.get("research_only") is not True
+        or str(selection.get("track_id") or "") != "A"
+        or selection.get("immutable") is not True
+    ):
+        errors.append("ai_execution_selection_boundary_invalid")
+    if str(selection.get("plan_date") or "") != plan_date:
+        errors.append("ai_execution_selection_plan_date_mismatch")
+    if str(selection.get("execution_date") or "") != execution_date:
+        errors.append("ai_execution_selection_execution_date_mismatch")
+    if str(selection.get("selection_source") or "") != selection_source:
+        errors.append("ai_execution_selection_source_mismatch")
+    if request_id and str(selection.get("request_id") or "") != request_id:
+        errors.append("ai_execution_selection_request_id_mismatch")
+    if ai_input_fingerprint and str(selection.get("ai_input_fingerprint") or "") != ai_input_fingerprint:
+        errors.append("ai_execution_selection_fingerprint_mismatch")
+    if policy_version and str(selection.get("policy_version") or "") != policy_version:
+        errors.append("ai_execution_selection_policy_version_mismatch")
+
+    selected_relative = Path(str(selection.get("selected_plan_path") or ""))
+    expected_relative = (
+        Path("plans") / "A" / "validated" / plan_date / request_id
+        if selection_source == "validated"
+        else Path("plans") / "A" / "fallback" / plan_date
+    )
+    if (
+        not selected_relative.as_posix()
+        or selected_relative.is_absolute()
+        or ".." in selected_relative.parts
+        or selected_relative != expected_relative
+    ):
+        errors.append("ai_execution_selection_plan_path_invalid")
+    plan_root = research_root / expected_relative
+    root_digest = _plan_root_digest(plan_root)
+    if not root_digest or root_digest != str(selection.get("selected_plan_content_digest") or ""):
+        errors.append("ai_execution_selection_plan_content_changed")
+    selected_plan = _read_json_dict(plan_root / "trading_plan_final.json")
+    if selected_plan is None:
+        errors.append("ai_selected_plan_missing_or_invalid")
+    else:
+        shadow = _dict_or_empty(selected_plan.get("shadow_plan"))
+        metadata = _dict_or_empty(selected_plan.get("plan_metadata"))
+        trading_plan = _dict_or_empty(selected_plan.get("trading_plan"))
+        expected_kind = "a_validated" if selection_source == "validated" else "a_fallback"
+        if (
+            selected_plan.get("research_only") is not True
+            or str(selected_plan.get("track_id") or "") != "A"
+            or str(shadow.get("schema_version") or "") != "ai_trading_decision_shadow_plan_v1"
+            or str(shadow.get("as_of_date") or "") != plan_date
+            or str(shadow.get("plan_kind") or "") != expected_kind
+            or str(metadata.get("as_of_date") or "") != plan_date
+            or not isinstance(trading_plan.get("orders"), list)
+            or not isinstance(selected_plan.get("signals"), list)
+        ):
+            errors.append("ai_selected_plan_contract_invalid")
+        if selection_source == "validated" and (
+            str(shadow.get("request_id") or "") != request_id
+            or str(shadow.get("ai_input_fingerprint") or "") != ai_input_fingerprint
+            or str(shadow.get("policy_version") or "") != policy_version
+        ):
+            errors.append("ai_selected_plan_identity_mismatch")
+    if errors:
+        return None, selection, errors
+    return selected_plan, selection, []
+
+
 def _valid_iso_date(value: str) -> bool:
     try:
         return date.fromisoformat(value).isoformat() == value
@@ -131,6 +234,17 @@ def _resolve_fallback_selection_status(
             blockers=["ai_fallback_selection_conflict"],
         )
     path, payload = matches[0]
+    selected_plan, selection, plan_errors = _load_selected_plan(
+        research_root=research_root,
+        plan_date=as_of_date,
+        execution_date=str(payload.get("execution_date") or ""),
+        selection_source="fallback",
+        request_id=str(payload.get("request_id") or ""),
+        ai_input_fingerprint=str(payload.get("ai_input_fingerprint") or ""),
+        policy_version=str(payload.get("policy_version") or ""),
+    )
+    if selected_plan is None:
+        return _unavailable(as_of_date=as_of_date, blockers=plan_errors)
     return {
         "status": "fallback",
         "enabled": False,
@@ -142,9 +256,13 @@ def _resolve_fallback_selection_status(
         "blockers": ["ai_call_not_validated_fallback_used"],
         "target_rows": [],
         "technical_difference": {},
-        "source_paths": {"execution_selection": path.as_posix()},
+        "source_paths": {
+            "execution_selection": path.as_posix(),
+            "selected_plan": str(selection.get("selected_plan_path") or ""),
+        },
         "execution_date": payload.get("execution_date"),
         "request_id": payload.get("request_id"),
+        "selected_plan": selected_plan,
     }
 
 
@@ -321,6 +439,21 @@ def _resolve_candidate(
     )
     if compact is None:
         return None, outbox_errors
+    compact_clock = _dict_or_empty(compact.get("decision_clock"))
+    execution_date = str(compact_clock.get("execution_date") or "")
+    if not _valid_iso_date(execution_date) or execution_date <= as_of_date:
+        return None, ["ai_compact_request_execution_date_invalid"]
+    selected_plan, selection, selected_plan_errors = _load_selected_plan(
+        research_root=research_root,
+        plan_date=as_of_date,
+        execution_date=execution_date,
+        selection_source="validated",
+        request_id=request_id,
+        ai_input_fingerprint=fingerprint,
+        policy_version=str(policy.get("policy_version") or ""),
+    )
+    if selected_plan is None:
+        return None, selected_plan_errors
     technical = build_ai_trading_decision_technical_difference_view_model(
         formal_plan=formal_plan,
         compact_request=compact,
@@ -341,14 +474,21 @@ def _resolve_candidate(
         "research_only": True,
         "policy_version": policy.get("policy_version"),
         "validated_at": manifest.get("validated_at"),
+        "execution_date": execution_date,
+        "selection_source": selection.get("selection_source"),
         "ai_input_fingerprint": fingerprint,
         "diagnostics": _dict_or_empty(target.get("diagnostics")),
         "target_rows": target_rows,
+        "selected_plan": selected_plan,
         "technical_difference": technical,
         "source_paths": {
             "manifest": manifest_path.as_posix(),
             "target": target_path.as_posix(),
             "response": response_path.as_posix(),
+            "execution_selection": (
+                research_root / "execution_selections" / "A" / f"{execution_date}.json"
+            ).as_posix(),
+            "selected_plan": str(selection.get("selected_plan_path") or ""),
         },
     }, []
 

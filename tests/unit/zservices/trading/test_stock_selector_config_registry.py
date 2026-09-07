@@ -1179,3 +1179,56 @@ def test_selector_registry_adopt_rejects_invalid_activation_date(tmp_path: Path)
             },
             activation_date="2026-08-99",
         )
+
+
+@pytest.mark.parametrize(
+    "research_marker",
+    [
+        {"research_only": True},
+        {"release_lane": "research_only"},
+        {"training_release_lane": "research_only"},
+        {"registry_write_enabled": False},
+        {"target_encoding": "per_group_equal_frequency_0_4_v1"},
+        {
+            "training_parameter_snapshot": {
+                "target_encoding": "per_group_equal_frequency_0_4_v1"
+            }
+        },
+        {
+            "training_parameter_snapshot": {
+                "allow_experimental_research_label_families": True
+            }
+        },
+    ],
+)
+def test_selector_registry_rejects_research_only_manifest_without_mutating_registry(
+    tmp_path: Path,
+    research_marker: dict[str, object],
+) -> None:
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    registry = StockSelectorConfigRegistry(base_dir=str(tmp_path))
+    registry.ensure_bootstrap_defaults(env_tag="global")
+    registry_path = tmp_path / "stock_selector_registry__global.json"
+    before = registry_path.read_bytes()
+    manifest: dict[str, object] = {
+        "as_of_date": "2026-08-07",
+        "job_id": "research-only-candidate",
+        "models": [
+            {
+                "trader_type": "stable",
+                "success": True,
+                "model_path": "/app/models/research-only.pkl",
+            }
+        ],
+        **research_marker,
+    }
+
+    with pytest.raises(ValueError, match="research_only_manifest_not_adoptable"):
+        registry.adopt_lgbm_ranker_manifest(
+            env_tag="global",
+            manifest=manifest,
+            manifest_path="runtime_data/stock_selection_lgbm_ranker/research.json",
+        )
+
+    assert registry_path.read_bytes() == before

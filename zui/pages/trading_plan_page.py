@@ -113,21 +113,6 @@ def _load_ai_account_snapshot_cached(path: str, mtime_ns: int, size: int) -> Jso
     return _as_dict(raw) if isinstance(raw, dict) else None
 
 
-@st.cache_data(show_spinner=False, max_entries=16)
-def _load_ai_account_history_cached(paths: tuple[str, ...], fingerprint: tuple[tuple[str, int, int], ...]) -> tuple[JsonDict, ...]:
-    """读取有限数量的 A 轨历史快照；路径和指纹变化时自动失效。"""
-    del fingerprint
-    rows: list[JsonDict] = []
-    for path in paths:
-        try:
-            raw = json.loads(Path(path).read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
-            continue
-        if isinstance(raw, dict):
-            rows.append(_as_dict(raw))
-    return tuple(rows)
-
-
 def _load_ai_account_readout(*, requested_as_of_date: str = "") -> JsonDict:
     """构建 A 轨账户只读摘要；历史计划严格按同日快照读取。"""
     root = Path("ai_trading") / "runtime" / "accounts" / "A"
@@ -139,42 +124,34 @@ def _load_ai_account_readout(*, requested_as_of_date: str = "") -> JsonDict:
         if not dated_path.is_file():
             return {
                 "status": "history_missing",
-                "history_count": 0,
                 "rows": [],
                 "requested_as_of_date": requested,
                 "source_path": dated_path.as_posix(),
-                "history_path": history_dir.as_posix(),
             }
         snapshot_path = dated_path
     else:
         snapshot_path = latest_path
     if not snapshot_path.is_file():
-        return {"status": "missing", "history_count": 0, "rows": [], "source_path": snapshot_path.as_posix()}
+        return {"status": "missing", "rows": [], "source_path": snapshot_path.as_posix()}
     try:
         stat = snapshot_path.stat()
     except OSError:
-        return {"status": "unavailable", "history_count": 0, "rows": [], "source_path": snapshot_path.as_posix()}
+        return {"status": "unavailable", "rows": [], "source_path": snapshot_path.as_posix()}
     snapshot = _load_ai_account_snapshot_cached(snapshot_path.as_posix(), stat.st_mtime_ns, stat.st_size)
     if not snapshot:
-        return {"status": "invalid", "history_count": 0, "rows": [], "source_path": snapshot_path.as_posix()}
+        return {"status": "invalid", "rows": [], "source_path": snapshot_path.as_posix()}
 
-    history_paths = sorted(history_dir.glob("*_account_snapshot.json")) if history_dir.is_dir() else []
-    if requested:
-        history_paths = [path for path in history_paths if path.name[:10] <= requested]
-    history_paths = history_paths[-5:]
-    path_strings = tuple(path.as_posix() for path in history_paths)
-    fingerprints: list[tuple[str, int, int]] = []
-    for path in history_paths:
-        try:
-            item_stat = path.stat()
-        except OSError:
-            continue
-        fingerprints.append((path.as_posix(), item_stat.st_mtime_ns, item_stat.st_size))
-    history = list(_load_ai_account_history_cached(path_strings, tuple(fingerprints)))
     rows: JsonRows = []
     positions = _as_dict(snapshot.get("positions"))
     for symbol, raw in positions.items():
         position = _as_dict(raw)
+        owner_traders = sorted(
+            {
+                str(_as_dict(item).get("owner_trader") or _as_dict(item).get("seat_id") or "").strip()
+                for item in _as_list(position.get("seat_holdings"))
+                if str(_as_dict(item).get("owner_trader") or _as_dict(item).get("seat_id") or "").strip()
+            }
+        )
         rows.append(
             {
                 "symbol": str(symbol),
@@ -182,29 +159,21 @@ def _load_ai_account_readout(*, requested_as_of_date: str = "") -> JsonDict:
                 "sellable_shares": _float_or_zero(position.get("sellable_shares")),
                 "market_value": _float_or_zero(position.get("market_value")),
                 "avg_cost": position.get("cost_price"),
+                "owner_traders": owner_traders,
             }
         )
     rows.sort(key=lambda row: str(row.get("symbol") or ""))
-    values = [_float_or_none(item.get("current_portfolio_value")) for item in history]
-    valid_values = [value for value in values if value is not None and math.isfinite(value)]
-    current_value = _float_or_none(snapshot.get("current_portfolio_value"))
-    peak = max(valid_values + ([current_value] if current_value is not None else []), default=None)
-    drawdown = (current_value / peak - 1.0) if current_value is not None and peak and peak > 0 else None
     return {
         "status": str(snapshot.get("status") or "unknown"),
         "requested_as_of_date": requested,
         "as_of_date": str(snapshot.get("as_of_date") or ""),
         "cash": snapshot.get("cash"),
         "current_portfolio_value": snapshot.get("current_portfolio_value"),
+        "updated_at": _format_file_mtime_text(snapshot_path),
         "position_count": len(rows),
         "rows": rows,
-        "history_count": len(history),
-        "history_start": str(history[0].get("as_of_date") or "") if history else "",
-        "history_end": str(history[-1].get("as_of_date") or "") if history else "",
-        "drawdown_from_recent_peak": drawdown,
         "epoch_id": str(snapshot.get("epoch_id") or ""),
         "source_path": snapshot_path.as_posix(),
-        "history_path": history_dir.as_posix(),
     }
 
 
@@ -1296,6 +1265,37 @@ def _load_current_team_gate_snapshot() -> JsonDict:
     }
 
 
+def _fair25d_ui_cache_identity() -> tuple[tuple[str, int, int], ...]:
+    """Track the mutable pointers that can change the canonical fair25d answer."""
+    paths = {
+        Path("runtime_data") / "stock_selector_registry__global.json",
+        Path("runtime_data") / "trader_rl_incumbent_registry.json",
+    }
+    runtime_root = Path("runtime_data")
+    for pattern in (
+        "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*_200kacct.json",
+        "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*.json",
+    ):
+        paths.update(runtime_root.glob(pattern))
+    identity: list[tuple[str, int, int]] = [(str(Path.cwd()), 0, 0)]
+    for path in sorted(paths, key=lambda item: item.as_posix()):
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        identity.append((path.as_posix(), stat.st_mtime_ns, stat.st_size))
+    return tuple(identity)
+
+
+@st.cache_data(show_spinner=False, max_entries=8, ttl=300)
+def _load_current_team_gate_snapshot_cached(
+    cache_identity: tuple[tuple[str, int, int], ...],
+) -> JsonDict:
+    """Briefly cache the canonical result without persisting stale research state."""
+    del cache_identity
+    return _load_current_team_gate_snapshot()
+
+
 def _weights_differ(left: JsonDict, right: JsonDict) -> bool:
     for trader in _EXPECTED_TRADER_TYPES:
         left_value = _to_float_or_none(left.get(trader))
@@ -1307,14 +1307,18 @@ def _weights_differ(left: JsonDict, right: JsonDict) -> bool:
     return False
 
 
-def _build_team_gate_weight_strategy_readout(full_plan: JsonDict) -> JsonDict:
+def _build_team_gate_weight_strategy_readout(
+    full_plan: JsonDict,
+    *,
+    latest_snapshot: JsonDict | None = None,
+) -> JsonDict:
     diagnostics = _as_dict(full_plan.get("diagnostics"))
     team_gate = _as_dict(diagnostics.get("team_gate"))
     arbitration = _as_dict(diagnostics.get("arbitration_weights"))
     weights_raw = _extract_plan_team_gate_weights(team_gate=team_gate, arbitration=arbitration)
     if not weights_raw:
-        latest_snapshot = _load_current_team_gate_snapshot()
-        if not latest_snapshot:
+        resolved_latest = latest_snapshot if latest_snapshot is not None else _load_current_team_gate_snapshot()
+        if not resolved_latest:
             return {"available": False, "rows": []}
         return {
             "available": True,
@@ -1327,8 +1331,8 @@ def _build_team_gate_weight_strategy_readout(full_plan: JsonDict) -> JsonDict:
             "original_top": "",
             "rows": [],
             "plan_rows": [],
-            "latest": latest_snapshot,
-            "research_rows": latest_snapshot.get("rows", []),
+            "latest": resolved_latest,
+            "research_rows": resolved_latest.get("rows", []),
             "uses_retired_weight_semantics": False,
         }
 
@@ -1350,8 +1354,8 @@ def _build_team_gate_weight_strategy_readout(full_plan: JsonDict) -> JsonDict:
         except (TypeError, ValueError, OverflowError):
             original_top = ""
 
-    latest_snapshot = _load_current_team_gate_snapshot()
-    latest_weights = _as_dict(latest_snapshot.get("weights"))
+    resolved_latest = latest_snapshot if latest_snapshot is not None else _load_current_team_gate_snapshot()
+    latest_weights = _as_dict(resolved_latest.get("weights"))
     has_latest = bool(latest_weights)
     uses_retired_weight_semantics = bool(has_latest and _weights_differ(weights_raw, latest_weights))
     plan_metadata = _as_dict(full_plan.get("plan_metadata"))
@@ -1369,8 +1373,8 @@ def _build_team_gate_weight_strategy_readout(full_plan: JsonDict) -> JsonDict:
         "rows": _build_trader_weight_rows(weights_raw),
         "plan_rows": _build_trader_weight_rows(weights_raw),
         "plan_generated_at": plan_generated_at,
-        "latest": latest_snapshot,
-        "research_rows": latest_snapshot.get("rows", []) if has_latest else [],
+        "latest": resolved_latest,
+        "research_rows": resolved_latest.get("rows", []) if has_latest else [],
         "uses_retired_weight_semantics": uses_retired_weight_semantics,
     }
 
@@ -1739,6 +1743,13 @@ def _build_opening_overview_readout(
     breadth = market_breadth_crosscheck if isinstance(market_breadth_crosscheck, dict) else {}
     stable_shadow = stable_env_shadow if isinstance(stable_env_shadow, dict) else {}
     sector_resonance = _as_dict(stable_shadow.get("sector_resonance"))
+    # 仅把与本计划日同日的板块事实用于开盘总览；历史 research-only 校验
+    # 快照不能冒充当日板块状态。没有同日事实时明确显示未知，而不是显示 0.0。
+    plan_date = str(payload.get("source_as_of_date") or payload.get("date") or "").strip()
+    shadow_date = str(stable_shadow.get("as_of_date") or stable_shadow.get("source_trade_date") or "").strip()
+    sector_validation_status = str(_as_dict(sector_env_validation).get("status") or "").strip().lower()
+    if (plan_date and shadow_date and shadow_date != plan_date) or sector_validation_status == "research_only":
+        sector_resonance = {}
 
     seat_state_readout = _build_seat_state_snapshot_readout(trader_evidence)
     seat_rows = _as_list(seat_state_readout.get("rows")) if isinstance(seat_state_readout, dict) else []
@@ -2043,9 +2054,6 @@ class TradingPlanPage(ZBasePage):
 
     def render_content(self) -> None:
         """渲染页面主体"""
-        # 初始化服务
-        self._init_services()
-
         # 页面标题由 BasePage.render() 自动添加
         st.markdown("---")
         self._render_formal_account_snapshot_summary()
@@ -2544,6 +2552,9 @@ class TradingPlanPage(ZBasePage):
         }
 
     def _render_market_overview_panel(self) -> None:
+        # MarketEnv 只服务于“生成新计划”的市场概览。历史计划首屏不得
+        # 为未展示的功能提前加载模型及其重型依赖。
+        self._init_services()
         from zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels import (
             as_streamlit_like,
             render_market_overview_panel,
@@ -3044,14 +3055,17 @@ class TradingPlanPage(ZBasePage):
                 )
         st.caption(f"成交来源：`{fills.get('source_path') or ''}`；只读正式账本，不读取 paper。")
 
-        self._render_team_gate_weight_strategy(full_plan)
-
     def _render_team_gate_weight_strategy(self, full_plan: JsonDict) -> None:
-        readout = _build_team_gate_weight_strategy_readout(full_plan)
+        readout = _build_team_gate_weight_strategy_readout(
+            full_plan,
+            latest_snapshot=_load_current_team_gate_snapshot_cached(
+                _fair25d_ui_cache_identity()
+            ),
+        )
         if not bool(readout.get("available")):
             return
 
-        st.markdown("#### 正式席位资金与研究表现")
+        st.markdown("#### 四席当前冠军与 fair25d 研究表现")
         st.caption("正式资金固定四席等权；fair25d 只展示模型能力和下游兑现，不改变资金、席位预算或订单。")
         plan_generated_at = str(readout.get("plan_generated_at") or "").strip()
         if bool(readout.get("regularized")):
@@ -3292,10 +3306,11 @@ class TradingPlanPage(ZBasePage):
                 "候选栏已按计划内快照日读取，请核对计划落盘来源。"
             )
 
+        st.markdown("### 传统业务")
         self._render_current_holdings_vs_plan_section(full_plan)
+        self._render_team_gate_weight_strategy(full_plan)
         self._render_ai_trading_decision_comparison(full_plan)
-        self._render_ai_account_snapshot(full_plan)
-        st.caption("上面的持仓、计划订单和候选摘要已经可以先读；开盘前总览和低频诊断按需展开。")
+        st.caption("上面的传统业务与 AI 业务线已按同一结构展示；开盘前总览和其他低频诊断按需展开。")
         show_low_priority_sections = st.checkbox(
             "显示开盘前总览和低频诊断",
             value=False,
@@ -3319,9 +3334,27 @@ class TradingPlanPage(ZBasePage):
 
         render_ai_trading_decision_comparison_panel(
             st=as_streamlit_like(st),
-            formal_rows=_build_final_plan_summary_rows(full_plan),
             research_view=research_view,
+            account_readout=_load_ai_account_readout(
+                requested_as_of_date=str(
+                    full_plan.get("source_as_of_date") or full_plan.get("date") or ""
+                )
+            ),
+            order_rows=[
+                {
+                    **row,
+                    "owner_trader_label": _humanize_trader_label(
+                        row.get("owner_trader") or "-"
+                    ),
+                }
+                for row in _build_executable_order_summary_rows(
+                    _as_dict(research_view.get("selected_plan"))
+                )
+            ],
             humanize_trader=_humanize_trader_label,
+            style_order_rows=_style_action_order_rows,
+            load_stock_name_map_for_ui=_load_stock_name_map_for_ui,
+            lookup_stock_name_for_ui=_lookup_stock_name_for_ui,
         )
 
     def _render_ai_account_snapshot(self, full_plan: JsonDict) -> None:
@@ -3356,7 +3389,6 @@ class TradingPlanPage(ZBasePage):
         self._render_distribution_plan_adjustment_summary(plan_date=str(full_plan.get("date") or ""))
 
         self._render_pending_research_sections(full_plan=full_plan, stable_env_shadow=stable_env_shadow)
-
         st.markdown("---")
 
         # Evidence/diagnostics: keep the old overview, and add a dedicated position-sizing explanation sheet.

@@ -26,7 +26,7 @@ JsonRows = list[JsonDict]
 
 
 class _ForwardEvaluationUnavailable(ValueError):
-    """表示评价所需证据暂时不存在，而不是证据本身违反契约。"""
+    """表示评价证据不可用或不可比较，但不代表交易链失败。"""
 
 FORWARD_EVALUATION_SCHEMA_VERSION = "ai_trading_decision_forward_evaluation_v1"
 DEFAULT_FORMAL_ACCOUNT_ROOT = Path("runtime_data/accounting")
@@ -647,7 +647,7 @@ def _current_policy_segment(
     segment_rows = [dict(row) for row in selection_rows[start:]]
     identity_digests = {str(row.get("evaluation_identity_digest") or "") for row in segment_rows}
     if "" in identity_digests or len(identity_digests) != 1:
-        raise ValueError("ai_forward_evaluation_same_policy_identity_drift")
+        raise _ForwardEvaluationUnavailable("ai_forward_evaluation_same_policy_identity_drift")
     outcomes = [str(row.get("execution_date") or "") for row in segment_rows]
     preroll = account_days[start]
     return policy_version, preroll, outcomes, segment_rows
@@ -1102,10 +1102,36 @@ def build_ai_trading_decision_forward_evaluation(
             "technical_valid_day_count": 0,
             "selection_evidence": selection_rows,
         }
-    policy_version, preroll, outcomes, segment_selections = _current_policy_segment(
-        account_days=r_days,
-        selection_rows=selection_rows,
-    )
+    try:
+        policy_version, preroll, outcomes, segment_selections = _current_policy_segment(
+            account_days=r_days,
+            selection_rows=selection_rows,
+        )
+    except _ForwardEvaluationUnavailable as exc:
+        latest_policy_version = str(selection_rows[-1].get("policy_version") or "")
+        start = len(selection_rows) - 1
+        while (
+            start > 0
+            and str(selection_rows[start - 1].get("policy_version") or "")
+            == latest_policy_version
+        ):
+            start -= 1
+        conflicting_rows = [dict(row) for row in selection_rows[start:]]
+        return {
+            "schema_version": FORWARD_EVALUATION_SCHEMA_VERSION,
+            "status": "unavailable",
+            "research_only": True,
+            "write_performed": False,
+            "reasons": [str(exc)],
+            "policy_version": latest_policy_version or None,
+            "outcome_dates": [
+                str(row.get("execution_date") or "") for row in conflicting_rows
+            ],
+            "outcome_day_count": len(conflicting_rows),
+            "ai_call_valid_day_count": 0,
+            "technical_valid_day_count": 0,
+            "selection_evidence": conflicting_rows,
+        }
     dates = [preroll, *outcomes]
     snapshots_by_lane = {lane: _load_snapshots(root, dates) for lane, root in lane_roots.items()}
     seed_snapshots_by_lane = {lane: _load_snapshots(root, [r_days[0]]) for lane, root in lane_roots.items()}

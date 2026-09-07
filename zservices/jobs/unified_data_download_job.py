@@ -314,6 +314,12 @@ def execute_daily_data_update(
         if not analysis_result.get("success"):
             error_msg = analysis_result.get("error", "未知错误")
             logger.error("[%s] 缺口分析失败: %s", trace_id, error_msg)
+            _update_mongodb_task_status(
+                mongodb_task_id,
+                status="failed",
+                progress=0,
+                error=f"gap_analysis_failed: {error_msg}",
+            )
             audit_logger.log(
                 action=AuditAction.EXECUTE,
                 resource="daily_data_update/analysis",
@@ -343,6 +349,12 @@ def execute_daily_data_update(
         # 如果没有缺口，直接返回
         if _int_value(summary.get("total_gaps")) == 0:
             logger.info("[%s] 所有数据完整，无需下载", trace_id)
+            _update_mongodb_task_status(
+                mongodb_task_id,
+                status="completed",
+                progress=100,
+                current_step="无缺口，无需下载",
+            )
             audit_logger.log(
                 action=AuditAction.EXECUTE,
                 resource="daily_data_update",
@@ -401,15 +413,26 @@ def execute_daily_data_update(
             # 跳过错误或无缺口的数据类型
             if _json_dict(gap_result).get("error"):
                 logger.warning("[%s] 跳过%s：分析失败", trace_id, data_type_str)
-                download_details[data_type_str] = {"skipped": True, "reason": "analysis_failed"}
+                # An analysis failure leaves the requested data unresolved.  It
+                # must not be reported as an overall successful download merely
+                # because no provider call was attempted.
+                download_details[data_type_str] = {
+                    "success": False,
+                    "skipped": True,
+                    "reason": "analysis_failed",
+                    "error": str(_json_dict(gap_result).get("error") or "gap_analysis_failed"),
+                }
+                total_failed += 1
                 continue
 
             if not _is_gap_result_like(gap_result):
                 logger.warning("[%s] 跳过%s：分析结果格式无效", trace_id, data_type_str)
                 download_details[data_type_str] = {
+                    "success": False,
                     "skipped": True,
                     "reason": "invalid_gap_result",
                 }
+                total_failed += 1
                 continue
 
             if gap_result.total_gaps == 0:
@@ -421,9 +444,13 @@ def execute_daily_data_update(
             if not confirmed_gaps:
                 logger.info("[%s] 跳过%s：仅存在元数据未知项", trace_id, data_type_str)
                 download_details[data_type_str] = {
+                    "success": False,
                     "skipped": True,
                     "reason": "metadata_unavailable",
                 }
+                # The gap is intentionally not guessed or blindly re-downloaded,
+                # but it is still unresolved and therefore cannot yield success.
+                total_failed += 1
                 continue
 
             gap_date_range = _gap_date_range(confirmed_gaps)
@@ -507,21 +534,38 @@ def execute_daily_data_update(
         # 计算总耗时
         duration = (datetime.now() - start_time).total_seconds() / 60.0
 
-        # ✅ 更新MongoDB任务状态为完成
+        incomplete_types = sorted(
+            data_type
+            for data_type, detail in download_details.items()
+            if _json_dict(detail).get("success") is False
+        )
+        overall_success = total_failed == 0 and not incomplete_types
+        terminal_status = "completed" if overall_success else "failed"
+        terminal_error = None if overall_success else (
+            "daily_data_update_incomplete:"
+            f" failed_items={total_failed}; incomplete_types={','.join(incomplete_types)}"
+        )
+
+        # MongoDB task state must agree with the actual download outcome.  The
+        # old code always wrote completed here, which made failed provider
+        # responses and unresolved gap-analysis rows look successful to UI/task
+        # consumers.
         _update_mongodb_task_status(
             mongodb_task_id,
-            status="completed",
+            status=terminal_status,
             progress=100,
             current_step=f"下载完成 - 成功:{total_downloaded}, 失败:{total_failed}",
+            error=terminal_error,
         )
 
         # 记录下载完成的审计日志
         audit_logger.log(
             action=AuditAction.EXECUTE,
             resource="daily_data_update/download",
-            level=AuditLevel.INFO,
+            level=AuditLevel.INFO if overall_success else AuditLevel.ERROR,
             details={
-                "event": "download_completed",
+                "event": "download_completed" if overall_success else "download_failed",
+                "success": overall_success,
                 "total_gaps": _int_value(summary.get("total_gaps")),
                 "total_downloaded": total_downloaded,
                 "total_failed": total_failed,
@@ -541,12 +585,13 @@ def execute_daily_data_update(
         )
 
         return {
-            "success": True,
+            "success": overall_success,
             "analysis": analysis_result,
             "download": {
                 "summary": {
                     "total_downloaded": total_downloaded,
                     "total_failed": total_failed,
+                    "incomplete_types": incomplete_types,
                 },
                 "details": download_details,
             },

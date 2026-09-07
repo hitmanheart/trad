@@ -286,25 +286,27 @@ def try_build_compare_account_config(
     try:
         from zservices.accounting.account_snapshot_service import AccountSnapshotService
 
-        cfg = AccountSnapshotService().try_build_account_config(as_of_date=str(day))
-        if not isinstance(cfg, dict):
+        snapshot_service = AccountSnapshotService()
+        history_path = snapshot_service.paths.snapshot_history_path(as_of_date=str(day))
+        snap = _try_read_json(history_path)
+        if not isinstance(snap, dict):
             return {}
-        out = dict(cfg)
-        if research_root is not None:
-            out.update(
-                {
-                    "research_only": True,
-                    "research_root": str(research_root).replace("\\", "/"),
-                    "research_account_identity": {
-                        "source": "offline_compare_formal_snapshot_fallback",
-                        "lane_id": "compare",
-                        "epoch_id": f"offline_compare_formal:{day}",
-                        "as_of_date": str(day),
-                        "research_only": True,
-                    },
-                }
-            )
-        return out
+        if str(snap.get("status") or "").lower() != "ok":
+            return {}
+        if not snapshot_has_effective_account_context(snap):
+            return {}
+        provenance_failure = snapshot_service.validate_snapshot_provenance(
+            snapshot=snap,
+            as_of_date=str(day),
+            require_provenance=True,
+        )
+        if provenance_failure:
+            return {}
+        return _build_compare_account_config_from_snapshot(
+            snapshot=snap,
+            source=f"formal_account_snapshot_history_readonly({history_path.as_posix()})",
+            research_root=research_root,
+        )
     except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
         return {}
 

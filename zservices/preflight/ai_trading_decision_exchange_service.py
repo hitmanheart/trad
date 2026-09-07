@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from jsonschema import Draft202012Validator
 
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
+from zinfra.utils.process_lock import ProcessLockBusy, acquire_process_lock
 from zservices.preflight.ai_trading_decision_request_service import (
     AI_INPUT_ALLOWLIST_VERSION,
     AI_INPUT_SCHEMA_VERSION,
@@ -124,6 +125,47 @@ def _read_json_dict(path: Path) -> JsonDict | None:
 def _write_json_atomic(path: Path, payload: Mapping[str, object]) -> None:
     content = json.dumps(dict(payload), ensure_ascii=False, indent=2, sort_keys=True) + "\n"
     AtomicFileWriter.write_text(path, content, encoding="utf-8", backup=False)
+
+
+def _outbox_evaluation_identity(payload: Mapping[str, object]) -> JsonDict:
+    policy_raw = payload.get("policy")
+    bundle_raw = payload.get("bundle")
+    if not isinstance(policy_raw, Mapping) or not isinstance(bundle_raw, Mapping):
+        raise ValueError("ai_trading_decision_outbox_identity_invalid")
+    identity: JsonDict = {
+        "policy_version": str(policy_raw.get("policy_version") or ""),
+        "policy_sha256": str(payload.get("policy_sha256") or ""),
+        "transport": str(policy_raw.get("transport") or ""),
+        "provider": str(policy_raw.get("provider") or ""),
+        "model": str(policy_raw.get("model") or ""),
+        "reasoning_effort": str(policy_raw.get("reasoning_effort") or ""),
+        "bundle_sha256": str(bundle_raw.get("bundle_sha256") or ""),
+    }
+    if any(not str(value) for value in identity.values()):
+        raise ValueError("ai_trading_decision_outbox_identity_invalid")
+    return identity
+
+
+def _assert_policy_version_identity_reuse_safe(
+    *, research_root: Path, candidate: Mapping[str, object]
+) -> None:
+    candidate_identity = _outbox_evaluation_identity(candidate)
+    policy_version = str(candidate_identity["policy_version"])
+    for path in sorted((research_root / "outbox").glob("atd_*.json")):
+        existing = _read_json_dict(path)
+        if existing is None:
+            continue
+        existing_policy = existing.get("policy")
+        if not isinstance(existing_policy, Mapping):
+            continue
+        if str(existing_policy.get("policy_version") or "") != policy_version:
+            continue
+        try:
+            existing_identity = _outbox_evaluation_identity(existing)
+        except ValueError as exc:
+            raise ValueError("ai_trading_decision_existing_policy_identity_invalid") from exc
+        if _canonical_json(existing_identity) != _canonical_json(candidate_identity):
+            raise ValueError("ai_trading_decision_policy_version_identity_drift")
 
 
 def _project_file(*, project_root: Path, relative_path: object) -> Path:
@@ -566,15 +608,35 @@ def publish_ai_trading_decision_outbox(
     )
     root = _resolve_research_root(project_root=Path(project_root), research_root=research_root)
     path = root / "outbox" / f"{envelope['request_id']}.json"
-    existing = _read_json_dict(path) if path.exists() else None
-    if existing is not None:
-        if _canonical_json(existing) != _canonical_json(envelope):
-            raise ValueError("immutable_outbox_content_conflict")
-        return {"status": "exists", "request_id": envelope["request_id"], "path": path.as_posix()}
-    if path.exists():
-        raise ValueError("immutable_outbox_existing_invalid_json")
-    _write_json_atomic(path, envelope)
-    return {"status": "published", "request_id": envelope["request_id"], "path": path.as_posix()}
+    lock_path = root / "locks" / "publish_ai_trading_decision_outbox.lock"
+    try:
+        lock = acquire_process_lock(path=str(lock_path), timeout_seconds=5.0)
+    except ProcessLockBusy as exc:
+        raise ValueError("ai_trading_decision_outbox_publish_busy") from exc
+    try:
+        existing = _read_json_dict(path) if path.exists() else None
+        if existing is not None:
+            if _canonical_json(existing) != _canonical_json(envelope):
+                raise ValueError("immutable_outbox_content_conflict")
+            return {
+                "status": "exists",
+                "request_id": envelope["request_id"],
+                "path": path.as_posix(),
+            }
+        if path.exists():
+            raise ValueError("immutable_outbox_existing_invalid_json")
+        _assert_policy_version_identity_reuse_safe(
+            research_root=root,
+            candidate=envelope,
+        )
+        _write_json_atomic(path, envelope)
+        return {
+            "status": "published",
+            "request_id": envelope["request_id"],
+            "path": path.as_posix(),
+        }
+    finally:
+        lock.release()
 
 
 def _validator_receipt(

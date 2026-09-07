@@ -36,6 +36,97 @@ def _digest(value: object) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
+def _plan_root_digest(plan_root: Path) -> str:
+    files = sorted(path for path in plan_root.glob("trading_plan_*.json") if path.is_file())
+    return _digest(
+        {
+            path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in files
+        }
+    )
+
+
+def _write_selected_plan(
+    *,
+    research_root: Path,
+    selection_source: str,
+    execution_date: str,
+    request_id: str,
+    fingerprint: str,
+    policy_version: str,
+) -> None:
+    plan_kind = "a_validated" if selection_source == "validated" else "a_fallback"
+    relative_root = (
+        Path("plans") / "A" / "validated" / AS_OF_DATE / request_id
+        if selection_source == "validated"
+        else Path("plans") / "A" / "fallback" / AS_OF_DATE
+    )
+    plan_root = research_root / relative_root
+    shadow: dict[str, object] = {
+        "schema_version": "ai_trading_decision_shadow_plan_v1",
+        "as_of_date": AS_OF_DATE,
+        "plan_kind": plan_kind,
+        "immutable": True,
+    }
+    if selection_source == "validated":
+        shadow.update(
+            {
+                "request_id": request_id,
+                "ai_input_fingerprint": fingerprint,
+                "policy_version": policy_version,
+            }
+        )
+    plan: dict[str, object] = {
+        "research_only": True,
+        "track_id": "A",
+        "shadow_plan": shadow,
+        "plan_metadata": {
+            "as_of_date": AS_OF_DATE,
+            "plan_type": "research_shadow",
+        },
+        "signals": [
+            {
+                "symbol": _symbol(0),
+                "owner_trader": "stable",
+                "target_position": 0.05,
+            }
+        ],
+        "trading_plan": {
+            "status": "ready",
+            "orders": [
+                {
+                    "action": "buy",
+                    "action_type": "buy",
+                    "symbol": _symbol(0),
+                    "owner_trader": "stable",
+                    "quantity": 100,
+                    "value": 1000.0,
+                }
+            ],
+        },
+    }
+    for trader in (*TRADERS, "final"):
+        _write_json(plan_root / f"trading_plan_{trader}.json", plan)
+    _write_json(
+        research_root / "execution_selections" / "A" / f"{execution_date}.json",
+        {
+            "schema_version": "ai_trading_decision_execution_selection_v1",
+            "status": "sealed",
+            "research_only": True,
+            "track_id": "A",
+            "plan_date": AS_OF_DATE,
+            "execution_date": execution_date,
+            "selection_source": selection_source,
+            "selected_plan_path": relative_root.as_posix(),
+            "selected_plan_content_digest": _plan_root_digest(plan_root),
+            "request_id": request_id,
+            "ai_input_fingerprint": fingerprint,
+            "policy_version": policy_version,
+            "immutable": True,
+        },
+    )
+
+
 def _symbol(index: int) -> str:
     return f"{index + 1:06d}.SZ"
 
@@ -74,7 +165,10 @@ def _seed_valid_bundle(tmp_path: Path) -> tuple[Path, Path]:
         "track_id": "A",
         "research_only": True,
         "ai_input_fingerprint": FINGERPRINT,
-        "decision_clock": {"as_of_date": AS_OF_DATE},
+        "decision_clock": {
+            "as_of_date": AS_OF_DATE,
+            "execution_date": "2026-08-27",
+        },
         "model_input": {
             "traders": {
                 trader: {
@@ -179,6 +273,14 @@ def _seed_valid_bundle(tmp_path: Path) -> tuple[Path, Path]:
             },
         },
     )
+    _write_selected_plan(
+        research_root=research_root,
+        selection_source="validated",
+        execution_date="2026-08-27",
+        request_id=REQUEST_ID,
+        fingerprint=FINGERPRINT,
+        policy_version="policy-v1",
+    )
     return policy_path, research_root
 
 
@@ -202,6 +304,8 @@ def test_exact_date_validated_bundle_is_ready(tmp_path: Path) -> None:
     assert result["enabled"] is True
     assert result["research_only"] is True
     assert len(result["target_rows"]) == 4
+    assert result["execution_date"] == "2026-08-27"
+    assert _dict(result["selected_plan"])["track_id"] == "A"
     assert _dict(result["technical_difference"])["status"] == "ready"
 
 
@@ -293,21 +397,13 @@ def test_sealed_fallback_is_explicitly_non_ai(tmp_path: Path) -> None:
             for nested in child.iterdir():
                 nested.unlink()
             child.rmdir()
-    selection_path = research_root / "execution_selections" / "A" / "2026-08-27.json"
-    _write_json(
-        selection_path,
-        {
-            "schema_version": "ai_trading_decision_execution_selection_v1",
-            "status": "sealed",
-            "research_only": True,
-            "track_id": "A",
-            "plan_date": AS_OF_DATE,
-            "execution_date": "2026-08-27",
-            "selection_source": "fallback",
-            "selected_plan_path": "plans/A/fallback/2026-08-26",
-            "selected_plan_content_digest": "c" * 64,
-            "immutable": True,
-        },
+    _write_selected_plan(
+        research_root=research_root,
+        selection_source="fallback",
+        execution_date="2026-08-27",
+        request_id=REQUEST_ID,
+        fingerprint=FINGERPRINT,
+        policy_version="policy-v1",
     )
 
     result = _resolve(tmp_path)
@@ -318,6 +414,17 @@ def test_sealed_fallback_is_explicitly_non_ai(tmp_path: Path) -> None:
     assert result["ai_call_valid"] is False
     assert result["fallback_used"] is True
     assert result["target_rows"] == []
+    assert _dict(result["selected_plan"])["track_id"] == "A"
+
+
+def test_unsealed_validated_target_is_not_displayed_as_business_plan(tmp_path: Path) -> None:
+    _, research_root = _seed_valid_bundle(tmp_path)
+    (research_root / "execution_selections" / "A" / "2026-08-27.json").unlink()
+
+    result = _resolve(tmp_path)
+
+    assert result["status"] == "unavailable"
+    assert "ai_execution_selection_missing_or_invalid" in result["blockers"]
 
 
 def test_non_a_target_is_rejected_even_with_matching_digest(tmp_path: Path) -> None:

@@ -217,6 +217,7 @@ def _compute_initial_download_submit_state(
     receipt: JsonDict | None,
     now_ts: float | None = None,
     disable_until_ts: float | None = None,
+    selected_type_values: list[str] | None = None,
 ) -> JsonDict:
     """计算初始化下载按钮状态。
 
@@ -271,6 +272,13 @@ def _compute_initial_download_submit_state(
             "disabled": True,
             "state": "waiting_receipt",
             "help": "请求已提交，正在等待 scheduler 回执，先不要重复点击。",
+        }
+
+    if selected_type_values is not None and not selected_type_values:
+        return {
+            "disabled": True,
+            "state": "no_data_types_selected",
+            "help": "至少选择一种数据类型后才能提交下载。",
         }
 
     return {
@@ -478,6 +486,7 @@ def _render_initial_download_submit_controls(
         receipt=receipt,
         now_ts=now_ts,
         disable_until_ts=disable_until_ts,
+        selected_type_values=selected_type_values,
     )
 
     if has_active_download:
@@ -526,6 +535,8 @@ def _render_initial_download_submit_controls(
         st.warning(f"⚠️ 上一次提交被跳过：{receipt.get('reasons') or '未知原因'}")
     elif submit_state.get("state") == "failed" and isinstance(receipt, dict):
         st.error(f"❌ 上一次提交失败：{receipt.get('reasons') or '未知原因'}")
+    elif submit_state.get("state") == "no_data_types_selected":
+        st.warning("请至少选择一种数据类型。")
 
     button_help = str(submit_state.get("help") or "提交正式初始下载请求（由 scheduler 容器后台执行）")
 
@@ -705,12 +716,19 @@ def render_simplified_download_tab() -> None:
                 st.info("ℹ️ 未发现本地历史数据（no_data），需要先执行一次初始下载")
 
             if need_download:
+                types_needing_download = need_check.get("types_needing_download")
+                type_summary = (
+                    ", ".join(str(item) for item in types_needing_download)
+                    if isinstance(types_needing_download, list) and types_needing_download
+                    else "未知"
+                )
                 st.warning(
                     "⚠️ 检测到部分数据不足3年，建议执行初始下载\n\n"
-                    f"最早需要的数据日期: {need_check.get('three_years_ago', '未知')}"
+                    f"目标起始日期: {need_check.get('three_years_ago', '未知')}\n\n"
+                    f"需要补充的数据类型: {type_summary}"
                 )
             else:
-                st.success("✅ 所有数据已覆盖近3年，无需初始下载")
+                st.success("✅ 默认初始化数据类型的起始记录均已覆盖近3年")
 
             # 自定义年数
             col1, col2 = st.columns([2, 1])

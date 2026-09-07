@@ -233,6 +233,9 @@ def test_default_raw_weekly_training_is_blocked_before_oos(
     assert _Host()._execute_lgbm_weekly_training(task, "trace-raw-weekly-blocked") is False
     assert task.error_message == "adjusted_price_candidate_required"
     assert task.max_retries == 0
+    assert task.status.value == "skipped"
+    assert task.metadata["skip_downstream"] is True
+    assert task.metadata["scheduler_skip_reason"] == "awaiting_adjusted_price_candidate_oos"
     training_meta = _require_json_dict(task.metadata["lgbm_weekly_training"])
     assert training_meta["status"] == "blocked_before_oos"
     assert training_meta["reason"] == "adjusted_price_candidate_required"

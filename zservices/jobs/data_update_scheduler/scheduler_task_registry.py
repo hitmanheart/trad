@@ -12,6 +12,8 @@ import sys
 from collections.abc import Callable
 from typing import cast
 
+from share.types import TaskStatus
+
 from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType
 
@@ -91,6 +93,8 @@ class SchedulerTaskRegistry:
                 }
                 ok = exec_fn(task, trace_id)
             if not ok:
+                if task.status == TaskStatus.SKIPPED:
+                    return
                 raise RuntimeError(task.error_message or f"{exec_fn.__name__} 执行失败")
 
         return _handler

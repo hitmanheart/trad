@@ -26,6 +26,7 @@ from tools.rl_manual_compat_runtime_helpers import (
     _build_high_budget_runtime_exception_receipt_payload,
     _build_high_budget_start_receipt_payload,
     _build_high_budget_success_report,
+    _build_high_budget_terminal_exception_report,
     _build_high_budget_termination_receipt_payload,
     _build_paired_same_pool_diagnostic_availability,
     _build_per_trader_min_profile_summary,
@@ -1185,6 +1186,55 @@ def test_build_high_budget_report_base_fields_keep_shared_contract(tmp_path: Pat
     assert out["preflight"] == {"status": "blocked"}
     assert out["market_env_daily_facts_preflight"] == {"ready": False}
     assert out["plan_input_consistency_preflight"] == {"status": "blocked"}
+
+
+def test_build_high_budget_terminal_exception_report_is_durable_and_facts_only(tmp_path: Path) -> None:
+    args = argparse.Namespace(
+        dry_run=False,
+        observation_schema_version="obs_v1",
+        formal_repeat_runs=2,
+        stage1_timesteps=100,
+        stage2_timesteps=50,
+        eval_episodes=3,
+        base_seed=42,
+        pass_seed_stride=7,
+        max_parallel_traders=2,
+        sequential_passes=2,
+        disable_shadow_reset=False,
+        disable_incumbent_continue=True,
+        require_continue_source=True,
+        screening_formal_repeat_runs=1,
+        screening_stage1_timesteps=10,
+        screening_stage2_timesteps=5,
+        screening_eval_episodes=1,
+        paired_same_pool_diagnostic=False,
+    )
+    out = _build_high_budget_terminal_exception_report(
+        status="failed",
+        bid="bid_exception",
+        reason="runtime_exception",
+        message="boom",
+        exception_type="RuntimeError",
+        traders=["stable"],
+        args=args,
+        run_started_at_utc="2026-06-20T03:00:00Z",
+        progress_state={"current_pass_index": 2, "completed_units": 1, "completed_traders": ["stable"]},
+        total_units=2,
+        base_schedule_path=tmp_path / "base.json",
+        generated_schedule_path=tmp_path / "generated.json",
+        preflight={"status": "ok"},
+        market_env_preflight={"ready": True},
+        plan_input_consistency_preflight={"status": "ready"},
+        last_event="runtime_exception",
+        last_event_detail={"error": "boom"},
+    )
+    assert out["status"] == "failed"
+    assert out["facts_only"] is True
+    assert out["mode"] == "manual_compat"
+    assert out["dry_run"] is False
+    assert out["started_at_utc"] == "2026-06-20T03:00:00Z"
+    assert out["exception_type"] == "RuntimeError"
+    assert out["progress"]["completed_units"] == 1
 
 
 def test_build_high_budget_preflight_block_report_uses_runtime_helper_and_preserves_payload(tmp_path: Path) -> None:

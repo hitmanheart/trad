@@ -15,17 +15,19 @@ from zservices.trading.stock_selector_config_registry import get_stock_selector_
 
 
 def _resolve_manifest_path(manifest_path: str | None) -> Path:
-    if isinstance(manifest_path, str) and manifest_path.strip():
-        path = Path(manifest_path.strip())
-        if not path.exists() or not path.is_file():
-            raise FileNotFoundError(f"manifest_not_found:{path.as_posix()}")
-        return path
-
-    base = Path("runtime_data") / "stock_selection_lgbm_ranker"
-    candidates = sorted(base.glob("*_lgbm_ranker_manifest__*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
-    if not candidates:
-        raise FileNotFoundError("manifest_not_found:runtime_data/stock_selection_lgbm_ranker")
-    return candidates[0]
+    if not isinstance(manifest_path, str) or not manifest_path.strip():
+        raise ValueError("manifest_path_required:no_implicit_latest_selection")
+    path = Path(manifest_path.strip())
+    if not path.exists() or not path.is_file():
+        raise FileNotFoundError(f"manifest_not_found:{path.as_posix()}")
+    formal_root = (Path("runtime_data") / "stock_selection_lgbm_ranker").resolve()
+    try:
+        path.resolve().relative_to(formal_root)
+    except ValueError as exc:
+        raise ValueError(
+            "manifest_outside_formal_selector_directory:" + path.as_posix()
+        ) from exc
+    return path
 
 
 def _load_manifest(path: Path) -> dict[str, Any]:
@@ -37,7 +39,11 @@ def _load_manifest(path: Path) -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Adopt LGBMRanker manifest into stock selector registry.")
-    parser.add_argument("--manifest-path", default="", help="指定 manifest 文件；为空则自动取最新。")
+    parser.add_argument(
+        "--manifest-path",
+        required=True,
+        help="显式指定 runtime_data/stock_selection_lgbm_ranker 内已审核的正式 manifest。",
+    )
     parser.add_argument("--env-tag", default="global", help="registry env_tag。默认 global。")
     parser.add_argument("--version-id", default="", help="可选：手工指定 version_id。")
     parser.add_argument("--note", default="", help="可选：记录本次 adopt 备注。")

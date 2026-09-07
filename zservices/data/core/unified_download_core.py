@@ -353,27 +353,32 @@ class UnifiedDataDownloadCore(UnifiedManager):
             # 以 `今日版本` 作为写入目标是否存在的判断依据
             rel_path = self._get_global_versioned_rel_path(data_type=data_type)
             full_path = self.data_root / rel_path
-            if full_path.exists() and not force:
-                # best-effort: keep global_versioned metadata in sync even on skip,
-                # so UI (SSOT view) can surface latest versions.
+            # A zero-byte target is not a reusable snapshot.  Treat it like a
+            # missing file so the provider is retried instead of publishing a
+            # false completed/metadata state after an interrupted write.
+            existing_reusable = full_path.exists() and full_path.stat().st_size > 0
+            if existing_reusable and not force:
+                # Non-empty bytes are not enough: a truncated/invalid CSV must
+                # not be reused as a successful global snapshot.
                 try:
-                    version = datetime.now().strftime("%Y%m%d")
-                    file_size_kb = (
-                        round(full_path.stat().st_size / 1024.0, 2) if full_path.exists() else 0.0
-                    )
-                    self.metadata_manager.update_metadata(
-                        data_type=data_type,
-                        key=version,
-                        file_path=rel_path,
-                        start_date=version,
-                        end_date=version,
-                        record_count=0,
-                        file_size_kb=file_size_kb,
-                        downloaded=True,
-                    )
-                    self.metadata_manager.save(data_type)
-                except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
-                    pass
+                    import pandas as pd
+
+                    existing_df = pd.read_csv(full_path)
+                    existing_reusable = not existing_df.empty and len(existing_df.columns) > 0
+                except (OSError, TypeError, ValueError, ImportError):
+                    existing_reusable = False
+            if existing_reusable and not force:
+                # Rebuild read-side metadata from the existing file.  Writing
+                # record_count=0 here used to make a valid reused snapshot look
+                # empty in UI/statistics even though the file was non-empty.
+                version = datetime.now().strftime("%Y%m%d")
+                self._update_snapshot_metadata_from_file(
+                    data_type=data_type,
+                    key=version,
+                    file_path=rel_path,
+                    start_date=version,
+                    end_date=version,
+                )
                 return DownloadResult(
                     status=DownloadStatus.COMPLETED,
                     data_type=data_type.value,
@@ -384,7 +389,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
                         "skipped": True,
                         "relative_path": rel_path,
                         "file_path": str(full_path),
-                        "record_count": 0,
+                        "record_count": int(len(existing_df)),
+                        "file_size_kb": round(full_path.stat().st_size / 1024.0, 2),
                     },
                 )
 

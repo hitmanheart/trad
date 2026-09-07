@@ -137,6 +137,50 @@ def test_prepare_is_idempotent_and_rejects_same_period_evidence_drift(
     assert drift["existing_evidence_sha256"] != drift["candidate_evidence_sha256"]
 
 
+def test_prepare_preserves_forward_unavailable_reason_in_evidence_and_report(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project = tmp_path / "project"
+    calendar = project / "trad_data/unified/trading_calendar.csv"
+    _write_calendar(calendar)
+    research = project / "ai_trading/test/retro"
+    evaluation = _evaluation(outcome_count=2)
+    evaluation.update(
+        {
+            "status": "unavailable",
+            "reasons": ["ai_forward_evaluation_same_policy_identity_drift"],
+        }
+    )
+    evaluation.pop("comparisons")
+    evaluation.pop("metrics_by_lane")
+    evaluation.pop("checkpoints")
+    monkeypatch.setattr(
+        service,
+        "build_ai_trading_decision_forward_evaluation",
+        lambda **_: evaluation,
+    )
+
+    prepared = service.prepare_ai_trading_performance_retro(
+        period_kind="weekly",
+        reference_date="2026-08-29",
+        project_root=project,
+        research_root=research,
+        formal_account_root=project / "formal",
+        calendar_path=calendar,
+    )
+
+    period_root = Path(str(prepared["period_root"]))
+    evidence = json.loads((period_root / "evidence.json").read_text(encoding="utf-8"))
+    report = (period_root / "deterministic_report.md").read_text(encoding="utf-8")
+    assert evidence["forward_evaluation"]["reasons"] == [
+        "ai_forward_evaluation_same_policy_identity_drift"
+    ]
+    assert (
+        "- forward_reasons: ai_forward_evaluation_same_policy_identity_drift" in report
+    )
+
+
 def test_validate_publishes_only_matching_schema_and_identity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -75,6 +75,45 @@ def test_initial_download_submit_state_keeps_submit_cooldown_after_click() -> No
     assert result["state"] == "submit_cooldown"
 
 
+def test_initial_download_submit_state_locks_when_no_data_type_is_selected() -> None:
+    result = _compute_initial_download_submit_state(
+        {"has_active_download": False},
+        pending_submit=False,
+        receipt=None,
+        now_ts=100.0,
+        selected_type_values=[],
+    )
+
+    assert result["disabled"] is True
+    assert result["state"] == "no_data_types_selected"
+
+
+def test_initial_download_submit_state_allows_non_empty_selection() -> None:
+    result = _compute_initial_download_submit_state(
+        {"has_active_download": False},
+        pending_submit=False,
+        receipt=None,
+        now_ts=100.0,
+        selected_type_values=["margin"],
+    )
+
+    assert result["disabled"] is False
+    assert result["state"] == "idle"
+
+
+def test_initial_download_submit_state_prioritizes_active_download_over_empty_selection() -> None:
+    result = _compute_initial_download_submit_state(
+        {"has_active_download": True, "task_count": 1},
+        pending_submit=False,
+        receipt=None,
+        now_ts=100.0,
+        selected_type_values=[],
+    )
+
+    assert result["disabled"] is True
+    assert result["state"] == "active_download"
+
+
 def test_filter_retired_download_detail_rows_hides_index_minute_30m() -> None:
     rows = _filter_retired_download_detail_rows(
         [

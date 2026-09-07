@@ -179,11 +179,13 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 数据健康审计对 `global_versioned` 数据（如板块列表/成分、股票基本信息）严格按请求的 `as_of` 日期选取不晚于该日的最新版本；晚于 `as_of` 的文件只作为未来版本诊断，不得进入历史回放或 RL 输入。若目录只有未来版本，状态为 `future_only`，不会伪装成已就绪。
 
 季报财务指标（`fina_indicator`）属于 `period_based`。发现过披露期半成品时，只能提交 `data_download` 的 `download_mode=quarterly_repair` 请求，携带一个合法季度末 `period`（`0331/0630/0930/1231`）；scheduler 调用事务式 repair，覆盖率不足、空结果或写盘失败均保留旧文件，合格结果才原子替换。该模式不改变 daily/initial_download，也不由审计脚本直接联网长跑。
-- 页面：交易计划页的 AI 业务轨并列栏（明确显示“非正式 F 轨”发布边界）
+- 页面：交易计划页按“传统业务 / AI 业务线”上下分区。传统区显示正式账户、当前持仓、正式计划订单，以及默认可见的四席当前冠军与 current-incumbents policy RAW fair25d 研究表现；AI 区用同一种账户摘要、持仓和订单样式显示隔离 A 轨。A 轨主订单表只读同计划日已封存 selection 指向的 `trading_plan_final.json::trading_plan.orders`；多席目标组合只留在折叠的 formal/RAW/AI 技术差异中，不能按目标行数解释为订单数。两区继续明确账户隔离，股票统一显示中文名称和代码。fair25d 仍使用 canonical resolver，页面缓存只减少同一 registry/runtime 身份的重复解析，不复制收益 SSOT 或展示失效旧收益。
 
 新窗口不得根据历史回执或文件存在推断当前任务可用。必须实时查询 Windows 任务、policy、最新 runner/validator receipt、validated manifest 和前瞻评价状态。主机任务不存在、当前 policy version 没有真实 validated 样本或成熟 outcome 不足时，只能表述为对应能力尚未完成运行验收。
 
 前瞻评价中，`inbox/<request_id>/validator_receipt.json` 的 `status` 是当前有效性的权威依据；即使旧 `history/<date>/<request_id>/manifest.json` 仍写着 `validated`，只要当前 validator receipt 为 `rejected` 或缺失，该日只能标记为无效/不可用，不能进入 AI 有效样本、A-F/A-R 归因或规则晋级。
+
+同一 `policy_version` 必须绑定同一完整评价身份（policy 内容、transport/provider/model/reasoning 和 skill/reference/schema bundle）。producer 发现同版本身份变化时拒绝发布新 outbox，要求显式升级 policy version；前瞻评价发现历史漂移时返回结构化 `unavailable`，保留冲突摘要且不混算、不改写历史、不计入 5/20/60 日证据。该状态只阻断归因窗口，不自动否定其他 policy version 下已独立验证并封存的当日 A 轨选择，也不得触发模型补跑。
 
 自动化职责保持最小：日级任务自动运行 discovery、research、decision、stock-watch 维护和 A 轨封存；周/月任务只生成归因与改进候选；`offline-research` 保持问题驱动的按需任务。没有明确研究问题时自动扫描产业和交易方法，会增加噪声、成本和追热点偏差，因此不做定时任务。
 

@@ -190,6 +190,33 @@ def test_scheduler_startup_gap_scan_detects_existing_snapshot_with_missing_plan(
     assert "reports/trader_plans/2026-07-06/trading_plan_final.json" in _json_string_list(gap, "missing_plan_paths")
 
 
+def test_scheduler_startup_gap_repair_prefers_live_host_date_over_frozen_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.jobs.data_update_scheduler.scheduler_core_mixin as m
+
+    captured: list[str] = []
+    host = object.__new__(m.DataUpdateSchedulerCoreMixin)
+
+    def _collect(*, latest_common_trade_date: str, recent_trading_days: int) -> list[dict[str, object]]:
+        captured.append(latest_common_trade_date)
+        _ = recent_trading_days
+        return []
+
+    monkeypatch.setattr(host, "_collect_recent_formal_plan_gap_days_on_startup", _collect)
+    result = host._repair_recent_trading_plan_chain_gaps_on_startup(
+        snapshot_reconcile={
+            "host": {"latest_common_trade_date": "2026-09-04"},
+            "snapshot": {"latest_common_trade_date": "2026-09-01"},
+        }
+    )
+
+    assert result["status"] == "skipped"
+    assert result["reason"] == "no_recent_gaps"
+    assert result["latest_common_trade_date_source"] == "host"
+    assert captured == ["2026-09-04"]
+
+
 def test_scheduler_startup_gap_repair_skips_days_before_account_epoch_reset(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

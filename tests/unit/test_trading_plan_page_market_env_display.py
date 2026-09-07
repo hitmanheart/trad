@@ -307,6 +307,8 @@ def test_render_plan_places_trader_candidates_after_holdings_section() -> None:
         patch("zui.pages.trading_plan_page.st.markdown"),
         patch("zui.pages.trading_plan_page.st.checkbox", return_value=True),
         patch.object(page, "_render_current_holdings_vs_plan_section", side_effect=lambda _full_plan: calls.append("holdings")),
+        patch.object(page, "_render_team_gate_weight_strategy", side_effect=lambda _full_plan: calls.append("fair25d")),
+        patch.object(page, "_render_ai_trading_decision_comparison", side_effect=lambda _full_plan: calls.append("ai")),
         patch.object(page, "_render_trader_top3_candidates_summary", side_effect=lambda **_kwargs: calls.append("candidates")),
         patch.object(page, "_render_opening_overview", side_effect=lambda **_kwargs: calls.append("overview")),
         patch.object(page, "_render_distribution_plan_adjustment_summary", side_effect=lambda **_kwargs: calls.append("adjustment")),
@@ -320,4 +322,4 @@ def test_render_plan_places_trader_candidates_after_holdings_section() -> None:
 
     # 候选摘要现在由持仓/计划区在正式成交之前渲染；该测试替换了整个持仓区，
     # 因而这里只验证低优先级区的主页面调用顺序。
-    assert calls == ["holdings", "overview", "adjustment", "research", "details"]
+    assert calls == ["holdings", "fair25d", "ai", "overview", "adjustment", "research", "details"]

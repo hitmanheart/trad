@@ -52,3 +52,92 @@ def test_download_global_versioned_fails_fast_when_target_parent_not_writable(
     assert str(getattr(result.status, "value", result.status)) == "failed"
     assert "target_path_not_writable" in str(result.error_message)
     assert stub_handler.calls == 0
+
+
+def test_download_global_versioned_does_not_reuse_zero_byte_target(
+    tmp_path: Path,
+) -> None:
+    from share.types import DataType
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core_any = cast(Any, core)
+    core_any.data_root = tmp_path
+    core_any.metadata_manager = type(
+        "_Metadata",
+        (),
+        {"update_metadata": lambda *args, **kwargs: None, "save": lambda *args, **kwargs: None},
+    )()
+    stub_handler = _StubTushareHandler()
+    core_any.tushare_handler = stub_handler
+
+    target = tmp_path / core._get_global_versioned_rel_path(data_type=DataType.THS_INDEX)
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"")
+
+    result = core.download_global_versioned(DataType.THS_INDEX, force=False)
+
+    assert str(getattr(result.status, "value", result.status)) == "completed"
+    assert stub_handler.calls == 1
+    assert target.stat().st_size > 0
+
+
+def test_download_global_versioned_reuse_refreshes_actual_record_count(tmp_path: Path) -> None:
+    from share.types import DataType
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    class _Metadata:
+        def __init__(self) -> None:
+            self.updates: list[dict[str, object]] = []
+
+        def update_metadata(self, **kwargs: object) -> None:
+            self.updates.append(dict(kwargs))
+
+        def save(self, data_type: DataType) -> None:  # noqa: ARG002
+            return None
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core_any = cast(Any, core)
+    core_any.data_root = tmp_path
+    metadata = _Metadata()
+    core_any.metadata_manager = metadata
+    stub_handler = _StubTushareHandler()
+    core_any.tushare_handler = stub_handler
+
+    rel_path = core._get_global_versioned_rel_path(data_type=DataType.THS_INDEX)
+    target = tmp_path / rel_path
+    target.parent.mkdir(parents=True)
+    pd.DataFrame([{"ts_code": "885001.TI", "name": "概念A"}]).to_csv(target, index=False)
+
+    result = core.download_global_versioned(DataType.THS_INDEX, force=False)
+
+    assert str(getattr(result.status, "value", result.status)) == "completed"
+    assert stub_handler.calls == 0
+    assert metadata.updates
+    assert metadata.updates[-1]["record_count"] == 1
+    assert result.metadata["record_count"] == 1
+
+
+def test_download_global_versioned_does_not_reuse_unreadable_nonempty_target(tmp_path: Path) -> None:
+    from share.types import DataType
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core_any = cast(Any, core)
+    core_any.data_root = tmp_path
+    core_any.metadata_manager = type(
+        "_Metadata",
+        (),
+        {"update_metadata": lambda *args, **kwargs: None, "save": lambda *args, **kwargs: None},
+    )()
+    stub_handler = _StubTushareHandler()
+    core_any.tushare_handler = stub_handler
+
+    target = tmp_path / core._get_global_versioned_rel_path(data_type=DataType.THS_INDEX)
+    target.parent.mkdir(parents=True)
+    target.write_text('"unterminated\n', encoding="utf-8")
+
+    result = core.download_global_versioned(DataType.THS_INDEX, force=False)
+
+    assert str(getattr(result.status, "value", result.status)) == "completed"
+    assert stub_handler.calls == 1

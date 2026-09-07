@@ -43,6 +43,7 @@ from tools.rl_manual_compat_runtime_helpers import (
     _build_high_budget_report_profile_from_args,
     _build_high_budget_runtime_exception_event_detail,
     _build_high_budget_success_report,
+    _build_high_budget_terminal_exception_report,
     _build_high_budget_termination_event_detail,
     _build_per_trader_min_profile_summary,
     _build_screening_failure_report,  # noqa: F401 - used by manual runtime hooks.
@@ -910,6 +911,28 @@ def main() -> int:
         return 0
     except KeyboardInterrupt as exc:
         _terminate_active_proc()
+        terminal_report = _build_high_budget_terminal_exception_report(
+            status="terminated",
+            bid=bid,
+            reason="terminated_by_signal_or_keyboard_interrupt",
+            message=str(exc or "terminated"),
+            exception_type=type(exc).__name__,
+            traders=traders,
+            args=args,
+            run_started_at_utc=run_started_at_utc,
+            progress_state=progress_state,
+            total_units=total_units,
+            base_schedule_path=base_schedule_path,
+            generated_schedule_path=generated_schedule_path,
+            preflight=preflight,
+            market_env_preflight=market_env_preflight,
+            plan_input_consistency_preflight=plan_input_consistency_preflight,
+            last_event="termination_requested",
+            last_event_detail=_build_high_budget_termination_event_detail(
+                message=str(exc or "terminated"),
+            ),
+        )
+        terminal_report_path = _persist_high_budget_report(bid=bid, report=terminal_report)
         _finalize_stale_high_budget_progress(
             bid=bid,
             traders=traders,
@@ -924,6 +947,18 @@ def main() -> int:
             last_event_detail=_build_high_budget_termination_event_detail(
                 message=str(exc or "terminated"),
             ),
+        )
+        _update_progress(
+            status="terminated",
+            current_pass_index=progress_state.get("current_pass_index"),
+            active_traders=[],
+            last_event="termination_requested",
+            last_event_detail=_build_high_budget_termination_event_detail(
+                message=str(exc or "terminated"),
+            ),
+            report_path=str(terminal_report_path.as_posix()),
+            reason="terminated_by_signal_or_keyboard_interrupt",
+            finished_at_utc=str(terminal_report.get("finished_at_utc") or _utc_now_iso()),
         )
         _write_high_budget_receipt(
             receipt_id=receipt_id,
@@ -943,6 +978,26 @@ def main() -> int:
         return 130
     except HIGH_BUDGET_TOPLEVEL_EXCEPTIONS as exc:
         _terminate_active_proc()
+        terminal_report = _build_high_budget_terminal_exception_report(
+            status="failed",
+            bid=bid,
+            reason="runtime_exception",
+            message=str(exc),
+            exception_type=type(exc).__name__,
+            traders=traders,
+            args=args,
+            run_started_at_utc=run_started_at_utc,
+            progress_state=progress_state,
+            total_units=total_units,
+            base_schedule_path=base_schedule_path,
+            generated_schedule_path=generated_schedule_path,
+            preflight=preflight,
+            market_env_preflight=market_env_preflight,
+            plan_input_consistency_preflight=plan_input_consistency_preflight,
+            last_event="runtime_exception",
+            last_event_detail=_build_high_budget_runtime_exception_event_detail(exc=exc),
+        )
+        terminal_report_path = _persist_high_budget_report(bid=bid, report=terminal_report)
         _finalize_stale_high_budget_progress(
             bid=bid,
             traders=traders,
@@ -963,6 +1018,16 @@ def main() -> int:
                 batch_id=bid,
                 exc=exc,
             ),
+        )
+        _update_progress(
+            status="failed",
+            current_pass_index=progress_state.get("current_pass_index"),
+            active_traders=[],
+            last_event="runtime_exception",
+            last_event_detail=_build_high_budget_runtime_exception_event_detail(exc=exc),
+            report_path=str(terminal_report_path.as_posix()),
+            reason="runtime_exception",
+            finished_at_utc=str(terminal_report.get("finished_at_utc") or _utc_now_iso()),
         )
         raise
     finally:

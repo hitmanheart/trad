@@ -390,6 +390,125 @@ def test_daily_stock_price_auto_weekly_redownload_after_two_consecutive_failures
     assert prev.get("skipped") is True
 
 
+def test_weekly_redownload_preserves_explicit_data_type_subset(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "trad_data" / "unified" / "raw").mkdir(parents=True)
+    calls: list[dict[str, Any]] = []
+    recent_days = {(date.today() - timedelta(days=offset)).isoformat() for offset in range(5)}
+    svc = _StubWebService(calendar=_StubCalendar(recent_days), calls=calls)
+
+    import zservices.jobs.data_update_scheduler.scheduler_handlers_mixin as web_mod
+
+    monkeypatch.setattr(web_mod, "_get_data_download_web_service", lambda: svc)
+    task = _make_task(mode="weekly_redownload", date=date.today().isoformat())
+    task.metadata["data_types"] = [DataType.MARGIN.value]
+
+    _Handlers()._handle_stock_price_update(task, context=_task_context(task))
+
+    assert len(calls) == 5
+    assert all(call["data_types"] == [DataType.MARGIN] for call in calls)
+    dc = _require_mapping(task.metadata.get("data_collection"))
+    assert dc.get("success") is True
+    assert dc.get("success_days") == 5
+
+
+def test_weekly_redownload_partial_failure_fails_after_recording_summary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "trad_data" / "unified" / "raw").mkdir(parents=True)
+    calls: list[dict[str, Any]] = []
+    recent_days = sorted(
+        (date.today() - timedelta(days=offset)).isoformat() for offset in range(5)
+    )
+    failed_day = recent_days[2]
+
+    class _PartiallyFailingWebService(_StubWebService):
+        def download_single_day(
+            self,
+            *,
+            date: str,
+            data_types: list[Any] | None = None,
+            force: bool = False,
+            post_process_symbol: bool = True,
+        ) -> dict[str, Any]:
+            result = super().download_single_day(
+                date=date,
+                data_types=data_types,
+                force=force,
+                post_process_symbol=post_process_symbol,
+            )
+            if date == failed_day:
+                result["results"] = [{"status": "failed"}]
+            return result
+
+    svc = _PartiallyFailingWebService(
+        calendar=_StubCalendar(set(recent_days)),
+        calls=calls,
+    )
+    import zservices.jobs.data_update_scheduler.scheduler_handlers_mixin as web_mod
+
+    monkeypatch.setattr(web_mod, "_get_data_download_web_service", lambda: svc)
+    task = _make_task(mode="weekly_redownload", date=date.today().isoformat())
+    task.metadata["data_types"] = [DataType.MARGIN.value]
+
+    with pytest.raises(RuntimeError, match=f"weekly_redownload_incomplete.*{failed_day}"):
+        _Handlers()._handle_stock_price_update(task, context=_task_context(task))
+
+    dc = _require_mapping(task.metadata.get("data_collection"))
+    assert dc.get("success") is False
+    assert dc.get("success_days") == 4
+    assert dc.get("total_days") == 5
+
+
+@pytest.mark.parametrize("raw_data_types", [[], [""], "margin"])
+def test_weekly_redownload_rejects_invalid_explicit_data_types_before_download(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    raw_data_types: object,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    calls: list[dict[str, Any]] = []
+    svc = _StubWebService(calendar=_StubCalendar(set()), calls=calls)
+    import zservices.jobs.data_update_scheduler.scheduler_handlers_mixin as web_mod
+
+    monkeypatch.setattr(web_mod, "_get_data_download_web_service", lambda: svc)
+    task = _make_task(mode="weekly_redownload", date=date.today().isoformat())
+    task.metadata["data_types"] = raw_data_types
+
+    with pytest.raises(ValueError, match="data_types"):
+        _Handlers()._handle_stock_price_update(task, context=_task_context(task))
+
+    assert calls == []
+
+
+@pytest.mark.parametrize("mode", ["", "unknown", "daily_typo"])
+def test_stock_price_handler_rejects_unknown_download_mode_before_service_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+) -> None:
+    import zservices.jobs.data_update_scheduler.scheduler_handlers_mixin as web_mod
+
+    service_resolved = False
+
+    def _unexpected_service_resolution() -> object:
+        nonlocal service_resolved
+        service_resolved = True
+        raise AssertionError("download service must not be resolved for an invalid mode")
+
+    monkeypatch.setattr(web_mod, "_get_data_download_web_service", _unexpected_service_resolution)
+    task = _make_task(mode=mode, date=date.today().isoformat())
+
+    with pytest.raises(ValueError, match="unsupported scheduler download_mode"):
+        _Handlers()._handle_stock_price_update(task, context=_task_context(task))
+
+    assert service_resolved is False
+
+
 def test_daily_stock_price_margin_empty_result_schedules_delayed_retry_without_blocking_main_chain(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

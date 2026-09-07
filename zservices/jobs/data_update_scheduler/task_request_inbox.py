@@ -85,7 +85,17 @@ _ALLOWED_REQUEST_TYPES: set[str] = {
     "trading_account_cash_event",
 }
 
-_DATA_DOWNLOAD_MODES: set[str] = {"daily", "initial_download", "weekly_redownload", "quarterly_repair"}
+_REQUEST_DATA_DOWNLOAD_MODES: set[str] = {
+    "daily",
+    "initial_download",
+    "weekly_redownload",
+    "quarterly_repair",
+}
+_SCHEDULER_DATA_DOWNLOAD_MODES: set[str] = {
+    *_REQUEST_DATA_DOWNLOAD_MODES,
+    "sector_snapshot",
+    "global_snapshot",
+}
 _RESET_CONFIRM_TEXT = "确认重置"
 _RESET_PASSWORD_ENV = "TRADING_ACCOUNT_RESET_PASSWORD"
 TASK_REQUEST_INBOX_PROCESS_EXCEPTIONS = (
@@ -511,7 +521,7 @@ def list_active_data_download_tasks(
 
         metadata = _dict_or_empty(data.get("metadata"))
         mode = str(metadata.get("download_mode") or "").strip()
-        if mode not in _DATA_DOWNLOAD_MODES:
+        if mode not in _SCHEDULER_DATA_DOWNLOAD_MODES:
             continue
         snapshot_boot_id = str(metadata.get("scheduler_boot_id") or "").strip()
 
@@ -869,11 +879,21 @@ def process_task_request_inbox(
 
         try:
             if rtype == "data_download":
-                mode = str(payload.get("download_mode") or "daily").strip() or "daily"
+                if "download_mode" not in payload:
+                    mode = "daily"
+                else:
+                    raw_mode = payload.get("download_mode")
+                    if not isinstance(raw_mode, str) or not raw_mode.strip():
+                        raise RuntimeError("data_download_mode_must_be_non_empty_string")
+                    mode = raw_mode.strip()
+                    if mode not in _REQUEST_DATA_DOWNLOAD_MODES:
+                        raise RuntimeError(f"unsupported_data_download_mode:{mode}")
                 years = payload.get("years")
                 target_date = str(payload.get("date") or "").strip()
                 data_types = payload.get("data_types")
                 extra_metadata = payload.get("extra_metadata")
+                if "data_types" in payload and not isinstance(data_types, list):
+                    raise RuntimeError("data_download_data_types_must_be_non_empty_list")
                 mode_label_map = {
                     "daily": "当日增量（交易日；非交易日将跳过）",
                     "initial_download": "初始/历史下载（后台长任务）",
@@ -895,6 +915,28 @@ def process_task_request_inbox(
                     md["data_types"] = data_types
                 if isinstance(extra_metadata, dict):
                     md.update(dict(extra_metadata))
+                md.update(
+                    {
+                        "download_mode": mode,
+                        "download_mode_label": mode_label_map[mode],
+                        "request_id": rid,
+                        "request_source": str(norm.get("source") or ""),
+                    }
+                )
+
+                if "data_types" in md:
+                    explicit_data_types = md.get("data_types")
+                    if not isinstance(explicit_data_types, list) or not explicit_data_types:
+                        raise RuntimeError("data_download_data_types_must_be_non_empty_list")
+                    if any(
+                        not isinstance(item, str) or not item.strip()
+                        for item in explicit_data_types
+                    ):
+                        raise RuntimeError(
+                            "data_download_data_types_must_contain_non_empty_strings"
+                        )
+                    data_types = [str(item).strip() for item in explicit_data_types]
+                    md["data_types"] = data_types
 
                 if mode == "quarterly_repair":
                     period = str(payload.get("period") or "").replace("-", "").strip()
@@ -919,7 +961,7 @@ def process_task_request_inbox(
                     md["period"] = period
                     md["data_types"] = ["fina_indicator"]
 
-                requested_types = _normalize_data_type_values(data_types)
+                requested_types = _normalize_data_type_values(md.get("data_types"))
                 active_downloads = _list_active_downloads_for_scheduler(scheduler, limit=50)
                 conflicting_downloads: JsonRows = []
                 for active in active_downloads:

@@ -12,7 +12,7 @@ from typing import Protocol, SupportsFloat, SupportsIndex, SupportsInt, cast
 from zoneinfo import ZoneInfo
 
 from share.tasks.task_scheduler import TaskContext
-from share.types import DataType
+from share.types import DataType, TaskStatus
 from zinfra.logging import get_logger
 
 from .state_store import DataUpdateTask
@@ -41,6 +41,14 @@ SCHEDULER_MARGIN_RETRY_TZ = ZoneInfo("Asia/Shanghai")
 SCHEDULER_MARGIN_RETRY_FIRST_ATTEMPT_TIME = dt_time(hour=8, minute=45)
 SCHEDULER_MARGIN_RETRY_SECOND_ATTEMPT_DELAY = timedelta(hours=1)
 SCHEDULER_MARGIN_RETRY_MIN_DELAY = timedelta(minutes=15)
+SCHEDULER_DATA_DOWNLOAD_MODES = {
+    "daily",
+    "initial_download",
+    "weekly_redownload",
+    "quarterly_repair",
+    "sector_snapshot",
+    "global_snapshot",
+}
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
@@ -183,23 +191,28 @@ def _string_list(value: object) -> list[str]:
 
 
 def _download_day_completed(result: Mapping[str, object]) -> bool:
-    return str(result.get("status") or "") == "completed" and all(
-        str(row.get("status") or "") == "success" for row in _as_rows(result.get("results"))
+    rows = _as_rows(result.get("results"))
+    return (
+        str(result.get("status") or "") == "completed"
+        and bool(rows)
+        and all(str(row.get("status") or "") == "success" for row in rows)
     )
 
 
 def _parse_scheduler_data_types(raw_values: object, *, mode_label: str) -> list[DataType] | None:
-    if not isinstance(raw_values, list) or not raw_values:
+    if raw_values is None:
         return None
+    if not isinstance(raw_values, list) or not raw_values:
+        raise ValueError(f"{mode_label} data_types must be a non-empty list[str]")
     parsed: list[DataType] = []
     for raw in raw_values:
         if not isinstance(raw, str) or not raw.strip():
-            continue
+            raise ValueError(f"{mode_label} data_types must contain non-empty strings")
         try:
             parsed.append(DataType(raw.strip()))
         except SCHEDULER_DATA_TYPE_PARSE_EXCEPTIONS as exc:
             raise ValueError(f"unknown data type for {mode_label}: {raw!r}") from exc
-    return parsed or None
+    return parsed
 
 
 def _ensure_scheduler_write_download_env() -> None:
@@ -256,8 +269,16 @@ def _metadata_section(task: DataUpdateTask, key: str) -> JsonDict:
     section = task.metadata.get(key)
     if not isinstance(section, dict):
         section = {}
-        task.metadata[key] = section
+    task.metadata[key] = section
     return section
+
+
+def _mark_retired_data_task_skipped(task: DataUpdateTask, *, reason: str) -> None:
+    """Keep legacy task types observable without reporting a no-op as completed."""
+    task.status = TaskStatus.SKIPPED
+    task.metadata["scheduler_skip_reason"] = reason
+    task.metadata["skip_downstream"] = True
+    logger.warning("跳过已停用的数据任务: %s, reason=%s", task.task_id, reason)
 
 
 class DataUpdateSchedulerHandlersMixin:
@@ -773,6 +794,7 @@ class DataUpdateSchedulerHandlersMixin:
 
         weekly_results: JsonRows = []
         ok = 0
+        failed_days: list[str] = []
         for day in last_days:
             result = svc.download_single_day(
                 date=day,
@@ -784,6 +806,8 @@ class DataUpdateSchedulerHandlersMixin:
             weekly_results.append(result_meta)
             if _download_day_completed(result_meta):
                 ok += 1
+            else:
+                failed_days.append(str(day))
 
         _metadata_section(task, "data_collection").update(
             {
@@ -795,6 +819,10 @@ class DataUpdateSchedulerHandlersMixin:
                 "total_days": len(last_days),
             }
         )
+        if failed_days:
+            raise RuntimeError(
+                "weekly_redownload_incomplete: failed_days=" + ",".join(failed_days)
+            )
 
     def _resolve_previous_trading_days(
         self,
@@ -1118,8 +1146,11 @@ class DataUpdateSchedulerHandlersMixin:
                 DAILY_UPDATE_DATA_TYPES,
                 DAILY_UPDATE_NON_BLOCKING_DATA_TYPES,
             )
+            raw_mode = task.metadata.get("download_mode", "daily")
+            mode = str(raw_mode).strip()
+            if mode not in SCHEDULER_DATA_DOWNLOAD_MODES:
+                raise ValueError(f"unsupported scheduler download_mode: {mode or '(empty)'}")
             svc = _get_data_download_web_service()
-            mode = str(task.metadata.get("download_mode", "daily"))
 
             # Global-versioned snapshot archival (non-trading-day safe).
             # Rationale (人话): ths_index/ths_member 是 global_versioned，文件名按“下载当天版本”落盘，
@@ -1153,11 +1184,18 @@ class DataUpdateSchedulerHandlersMixin:
                 return
 
             if mode == "weekly_redownload":
+                selected_weekly_types = (
+                    _parse_scheduler_data_types(
+                        task.metadata.get("data_types"),
+                        mode_label="weekly_redownload",
+                    )
+                    or list(DAILY_UPDATE_DATA_TYPES)
+                )
                 self._handle_weekly_redownload_mode(
                     task=task,
                     svc=svc,
                     mode=mode,
-                    daily_update_data_types=DAILY_UPDATE_DATA_TYPES,
+                    daily_update_data_types=selected_weekly_types,
                 )
                 return
 
@@ -1367,6 +1405,25 @@ class DataUpdateSchedulerHandlersMixin:
                     "namechange_record_count": namechange_meta.get("record_count"),
                 }
             )
+            result_status = str(getattr(getattr(result, "status", None), "value", ""))
+            namechange_status = str(
+                getattr(getattr(namechange_result, "status", None), "value", "")
+            )
+            if result_status != "completed" or namechange_status != "completed":
+                failed_parts = []
+                if result_status != "completed":
+                    failed_parts.append(
+                        f"stock_basic={result_status or 'unknown'}"
+                        f":{getattr(result, 'error_message', None) or 'unknown'}"
+                    )
+                if namechange_status != "completed":
+                    failed_parts.append(
+                        f"stock_namechange={namechange_status or 'unknown'}"
+                        f":{getattr(namechange_result, 'error_message', None) or 'unknown'}"
+                    )
+                raise RuntimeError(
+                    "stock_basic_refresh_incomplete: " + "; ".join(failed_parts)
+                )
         except (
             ImportError,
             OSError,
@@ -1380,7 +1437,7 @@ class DataUpdateSchedulerHandlersMixin:
             raise
 
     def _handle_share_capital_update(self, task: DataUpdateTask, context: TaskContext) -> None:
-        """股本更新任务占位实现。
+        """保留旧任务类型，但不把空操作报告为完成。
 
         说明：
         - 股本（share_capital）数据已纳入统一“最近 N 天覆盖式下载”主线，默认由
@@ -1389,29 +1446,31 @@ class DataUpdateSchedulerHandlersMixin:
           定时任务；
         - 本 handler 仅用于兼容可能存在的手工/脚本触发场景，不再推荐作为独立调度路径。
         """
-        logger.info("接收到股本更新任务: %s（当前仅记录日志，不执行独立下载）", task.task_id)
-        threading.Event().wait(1)
+        _mark_retired_data_task_skipped(
+            task,
+            reason="share_capital_is_managed_by_unified_daily_download",
+        )
 
     def _handle_news_data_update(self, task: DataUpdateTask, context: TaskContext) -> None:
         logger.info("处理新闻数据更新任务: %s", task.task_id)
         # NEWS/POLICY is out of scope for the current downloader contract.
-        # Disable by default to avoid accidental production writes or confusion.
-        _metadata_section(task, "news_data_collection").update(
-            {
-                "success": True,
-                "disabled": True,
-                "reason": "news_data_update disabled (NEWS/POLICY excluded)",
-            }
+        # Keep the legacy task type observable, but never report a no-op as completed.
+        _mark_retired_data_task_skipped(
+            task,
+            reason="news_policy_excluded_from_data_downloader",
         )
-        return
 
     def _handle_index_update(self, task: DataUpdateTask, context: TaskContext) -> None:
-        logger.info("处理指数数据更新任务: %s", task.task_id)
-        threading.Event().wait(2)
+        _mark_retired_data_task_skipped(
+            task,
+            reason="index_data_is_managed_by_unified_daily_download",
+        )
 
     def _handle_financial_data_update(self, task: DataUpdateTask, context: TaskContext) -> None:
-        logger.info("处理财务数据更新任务: %s", task.task_id)
-        threading.Event().wait(3)
+        _mark_retired_data_task_skipped(
+            task,
+            reason="financial_data_is_managed_by_unified_download",
+        )
 
     def _handle_trading_calendar_update(self, task: DataUpdateTask, context: TaskContext) -> None:
         """交易日历更新任务：调用 DataDownloadWebService 刷新稳定交易日历。
@@ -1470,7 +1529,7 @@ class DataUpdateSchedulerHandlersMixin:
             raise
 
     def _handle_daily_basic_update(self, task: DataUpdateTask, context: TaskContext) -> None:
-        logger.info("处理基本面数据更新任务: %s", task.task_id)
-        # 每日工作流的具体执行由 daily_workflow 任务链承担，
-        # 此处暂不再通过 ServiceOrchestrator 触发“隐式工作流”。
-        logger.warning("daily_basic_update 当前不再隐式触发每日工作流，仅保留数据更新占位")
+        _mark_retired_data_task_skipped(
+            task,
+            reason="daily_basic_is_managed_by_daily_workflow",
+        )

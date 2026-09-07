@@ -51,49 +51,50 @@ def _get_today_download_status() -> dict:
         if not today_tasks:
             return {"status": "not_started"}
 
-        # 优先查找运行中的任务
+        # today_tasks 已按创建时间倒序；按最新任务读取，而不是先按状态
+        # 分类扫描。否则“最新失败 + 旧任务完成”会错误显示旧的 completed。
         for task in today_tasks:
-            if task.get("status") == "running":
-                metadata = _dict_or_empty(task.get("metadata"))
+            task_status = str(task.get("status") or "").strip().lower()
+            metadata = _dict_or_empty(task.get("metadata"))
+            task_id = str(task.get("_id") or "")
+            if task_status == "running":
                 return {
                     "status": "running",
-                    "task_id": str(task["_id"]),
+                    "task_id": task_id,
                     "progress": task.get("progress", 0),
                     "current_step": task.get("current_step", "处理中..."),
                     "total_gaps": metadata.get("total_gaps"),
                     "started_at": task.get("started_at"),
                 }
-
-        # 然后查找已完成的任务
-        for task in today_tasks:
-            if task.get("status") == "completed":
+            if task_status == "completed":
                 completed_at = task.get("completed_at")
                 started_at = task.get("started_at")
-
-                # 计算耗时
                 duration_minutes = None
                 if completed_at and started_at:
                     if isinstance(completed_at, datetime) and isinstance(started_at, datetime):
                         duration_minutes = (completed_at - started_at).total_seconds() / 60.0
-
                 return {
                     "status": "completed",
-                    "task_id": str(task["_id"]),
+                    "task_id": task_id,
                     "completed_at": completed_at,
-                    "total_gaps": _dict_or_empty(task.get("metadata")).get("total_gaps"),
+                    "total_gaps": metadata.get("total_gaps"),
                     "duration_minutes": duration_minutes,
                 }
-
-        # 检查pending任务
-        for task in today_tasks:
-            if task.get("status") == "pending":
+            if task_status == "pending":
                 return {
                     "status": "pending",
-                    "task_id": str(task["_id"]),
-                    "total_gaps": _dict_or_empty(task.get("metadata")).get("total_gaps"),
+                    "task_id": task_id,
+                    "total_gaps": metadata.get("total_gaps"),
+                }
+            if task_status in {"failed", "cancelled"}:
+                return {
+                    "status": task_status,
+                    "task_id": task_id,
+                    "error": str(task.get("error") or task.get("error_message") or ""),
+                    "total_gaps": metadata.get("total_gaps"),
+                    "completed_at": task.get("completed_at"),
                 }
 
-        # 如果有任务但都是其他状态（比如failed/cancelled）
         return {"status": "not_started"}
 
     except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
@@ -170,6 +171,17 @@ def render_today_download_status() -> None:
         # ❌ 错误
         error_msg = status_info.get("error", "未知错误")
         st.error(f"❌ 暂时无法读取今日下载状态：{error_msg}")
+
+    elif status_info["status"] in {"failed", "cancelled"}:
+        task_id = str(status_info.get("task_id") or "")[:8]
+        state_label = "失败" if status_info["status"] == "failed" else "已取消"
+        error_msg = status_info.get("error") or "未提供错误详情"
+        st.error(
+            f"❌ **今日数据下载{state_label}**\n\n"
+            f"- 错误：{error_msg}\n"
+            f"- 任务编号：`{task_id}`\n\n"
+            "请先查看错误原因，再决定是否重新发起下载。"
+        )
 
     else:
         # 未知状态

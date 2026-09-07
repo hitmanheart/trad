@@ -34,6 +34,7 @@ from share.contracts.model_version_contracts import (
 )
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zinfra.utils.process_lock import ProcessLock, ProcessLockBusy, try_acquire_process_lock
+from zservices.training.lgbm_training_runtime_ranker_config import LGBM_TARGET_ENCODING_DEFAULT
 
 _SELECTOR_REGISTRY_LOCK_TIMEOUT_SECONDS = 30.0
 _SELECTOR_REGISTRY_LOCK_POLL_SECONDS = 0.1
@@ -84,6 +85,32 @@ _SELECTOR_EXPLANATION_METADATA_KEYS = (
 )
 JsonDict = dict[str, object]
 _MIXED_BY_TRADER = "mixed_by_trader"
+
+
+def _validate_formal_adopt_manifest(manifest: Mapping[str, object]) -> None:
+    training_snapshot = _as_dict(manifest.get("training_parameter_snapshot"))
+    for source in (manifest, training_snapshot):
+        if source.get("research_only") is True:
+            raise ValueError("research_only_manifest_not_adoptable:research_only")
+        release_lane = str(
+            source.get("release_lane") or source.get("training_release_lane") or ""
+        ).strip().lower()
+        if release_lane == "research_only":
+            raise ValueError("research_only_manifest_not_adoptable:release_lane")
+        if source.get("registry_write_enabled") is False:
+            raise ValueError("research_only_manifest_not_adoptable:registry_write_disabled")
+
+    target_encoding = str(
+        manifest.get("target_encoding")
+        or training_snapshot.get("target_encoding")
+        or LGBM_TARGET_ENCODING_DEFAULT
+    ).strip()
+    if target_encoding != LGBM_TARGET_ENCODING_DEFAULT:
+        raise ValueError("research_only_manifest_not_adoptable:target_encoding")
+    if manifest.get("allow_experimental_research_label_families") is True or (
+        training_snapshot.get("allow_experimental_research_label_families") is True
+    ):
+        raise ValueError("research_only_manifest_not_adoptable:experimental_label_family")
 
 
 def _is_valid_style_fit_shadow_status(status: str | None) -> bool:
@@ -921,6 +948,7 @@ class StockSelectorConfigRegistry:
     ) -> JsonDict:
         if not isinstance(manifest, dict):
             raise ValueError("invalid_manifest")
+        _validate_formal_adopt_manifest(manifest)
         raw_models = manifest.get("models")
         if not isinstance(raw_models, list):
             raise ValueError("invalid_manifest:no_models")

@@ -37,6 +37,72 @@
 
 ## 当前状态摘要
 
+### 手工 RL 训练异常退出必须写终态报告（2026-09-07）
+
+- `run_rl_manual_compat_training.py` 原先在 KeyboardInterrupt 或顶层异常时只结束 progress/receipt，不写 `runtime_data/tmp/rl_manual_compat_training_last.json`；系统总览只读 report，因此旧成功报告可能继续被展示。
+- 现异常路径复用同一手工训练报告目录写入 facts-only 终态 `terminated/failed` 报告，并补齐 `mode`、`dry_run`、起止时间、异常类型和已完成进度；随后把真实 report path 回写 progress。正常成功、预检阻断和 pass 失败路径仍复用原报告入口。
+- `_persist_high_budget_report` 对后续写入报告统一补齐缺失的终态时间/模式元数据，但不回写既有历史文件；不改变训练结果、模型产物、registry、正式账户或调度语义。新增报告构造回归测试；异常运行不会再被旧 success 静默覆盖。
+
+### review_case_pack 保留实际读取来源路径（2026-09-07）
+
+- `review_case_pack_service.py` 原先允许从自定义 `output_root` 读取研究/测试资产，却在 `input_sources`、分析附录和 `team_seat_budget` 正式边界校验中固定写成 canonical `runtime_data/...`；这会让案卷来源失真，并可能架空研究路径隔离检查。
+- 现由共享读取 helper 同时返回 payload 与实际命中路径，案卷所有相关来源引用和正式团队预算过滤均使用真实路径；保留 payload-only 兼容 helper，不新增读取链或 schema。自定义研究根下的文件不再被伪装为正式来源。
+- 新增测试覆盖 preferred root 命中、附录来源路径和团队快照 guard 入参；不改变默认正式路径、案卷字段结构、账户/资金/订单或研究消费者语义。
+
+### 下载模式不再静默降级（2026-09-07）
+
+- 外部 `data_download` 请求只有缺少 `download_mode` 字段时才默认 daily；显式空值、未知值和内部专用的 `sector_snapshot/global_snapshot` 均在创建任务前拒绝，规范字段也不再被 `extra_metadata` 覆盖。
+- scheduler handler 对全部六种内部允许模式显式分派，其他值在解析服务前失败，不再误执行 daily；内部 sector/global snapshot 同时纳入活跃下载冲突识别。该修复不改变六种合法模式的数据源、范围或落盘路径。
+
+### 统一下载 job 完成状态与实际结果对齐（2026-09-06）
+
+- `zservices/jobs/unified_data_download_job.py` 原先在存在缺口分析失败、结果格式无效、元数据不可确认或 provider 下载失败时，仍可能返回 `success=true`，并把兼容的 Mongo 任务无条件写成 `completed`；这会误导 Web 数据管理页和任务状态读取方。
+- 现已统一按“失败或未解析项计入不完整”收口：只有失败项计数为零且没有 `success=false` 的数据类型时才返回成功并标记 `completed`，否则返回 `success=false`、Mongo `failed` 和可读错误摘要；即使底层失败结果没有列出 `failed_symbols` 也不会漏判。审计事件同步区分 `download_completed` / `download_failed`，详情仍保留具体跳过原因。该修复不改变 scheduler 正式日更对 margin 的非阻塞规则。
+- 新增 `tests/unit/zservices/jobs/test_unified_data_download_job_contract.py` 回归测试，覆盖缺口分析失败不会伪装成功。
+
+### global_versioned 空文件不得伪装完成（2026-09-06）
+
+- `UnifiedDataDownloadCore.download_global_versioned()` 原先仅按文件存在判断可复用，0 字节文件会绕过供应商请求并被标记为 `completed`。
+- 现已要求目标文件非空才可复用；0 字节目标会重新请求供应商，空响应仍按失败处理。新增写入护栏回归测试，未改变非空文件的跳过、版本路径或 metadata 语义。
+- 同批修复了非强制复用路径把有效文件 `record_count` 覆盖为 0 的问题；复用时改为从文件刷新 metadata，并增加实际记录数回归测试。
+- 同时让 `DownloadResult.metadata.record_count/file_size_kb` 与复用文件事实一致，避免上层调用方仅因返回摘要仍为 0 而误判快照为空。
+
+### 初始下载整体状态聚合（2026-09-06）
+
+- `DataDownloadWebService.download_initial_data()` 原先无论 global、period、symbol-range 或逐交易日分支是否失败，最终都返回 `status=success`；scheduler 的 `initial_download` handler 因只检查该字段而可能误判完成。
+- 现已按所有分支聚合：任一失败返回 `status=failed` 并带失败计数摘要，只有全部分支成功才返回 `success`。已完成日期、失败日期和各分支明细仍原样保留，不改变下载顺序或数据范围；新增 global 失败和逐交易日失败回归测试。
+
+### Web 今日下载失败状态不再隐藏（2026-09-06）
+
+- `today_download_status.py` 原先只识别 running/completed/pending；当天已有 failed/cancelled 任务时会回退为 `not_started`，把真实失败显示成“尚未执行”。
+- 现已按创建时间倒序读取最新可识别任务，保留失败/取消终态、错误和任务编号，并在页面明确展示；避免“新失败 + 旧完成”被旧状态覆盖。新增只读 UI 状态测试。不改变任务队列、下载执行或 scheduler 状态写入。
+
+### stock_basic 双 global 下载结果收口（2026-09-07）
+
+- `stock_basic_refresh` 同时刷新 `stock_basic` 和 `stock_namechange`，原先只记录状态、不检查结果，任一供应商失败时 scheduler 仍可能将任务标记为完成。
+- 现已要求两者均为 `completed`，否则抛出带具体数据类型和错误的异常，由 scheduler 统一标记失败和重试；成功路径、数据范围和 metadata 记录不变。
+
+### scheduler 旧数据任务不再伪装完成（2026-09-07）
+
+- `share_capital`、`daily_basic`、`news_data`、`index_data`、`financial_data` 仍为兼容可识别 task type，但原 handler 不执行真实下载也会被 runner 记为 `completed`，与统一下载主线和“禁止假能力”原则冲突。
+- 现统一复用 scheduler 既有 `SKIPPED` / `skip_downstream` 语义：旧配置或人工请求仍可被识别和留痕，但不会误报成功，也不会触发依赖任务。默认 cron 与正式日更下载范围不变。
+
+### offline compare 默认账户读取切断正式写路径（2026-09-07）
+
+- Phase0、单票仓位上限和 PositionSizing 三个 compare helper 在未显式提供隔离账户根时，原先调用正式 `AccountSnapshotService.try_build_account_config()`；该接口会物化正式 history，并可能推进 `account_snapshot_last`，违反“正式 compare 只读正式快照”的既有契约。ExitPolicy 复用 Phase0 helper，同受该风险影响。
+- 现改为只读 exact-date `runtime_data/accounting/account_snapshot_history`，并通过正式 service 校验日期、epoch 和账本摘要；缺失、无有效资金/持仓或 provenance 不可信时返回空，不写正式 history/last。显式隔离 `account_snapshot_root` 的研究用法、计划根和评估口径不变。
+
+### 初始下载覆盖提示改为逐类型判断（2026-09-07）
+
+- `check_need_initial_download()` 原先取所有每日类型的全局最早日期，只要一个类型够早，就会把其他明显不足三年的类型一并显示为“所有数据已覆盖近3年”。
+- 现与 UI 默认初始化集合对齐并逐类型判断；缺 metadata、metadata 无法解析或起始日期不足三年的类型都会进入补充提示。明确由用户按需选择的 bounded 类型不阻断默认状态。页面文案同步收窄为“起始记录覆盖”，不再把该轻量提示冒充逐日完整性证明。
+
+### 正式计划缺口扫描日期来源（2026-09-06）
+
+- `trading_plan_gap_repair` 已修正为优先使用 live `trad_data/unified`（host）的共同交易日期；冻结的 `/snapshot_unified` 只在 host 日期诊断缺失时回退。此前快照停在 `20260901`、host 已到 `20260904`，旧顺序会缩短正式缺口扫描范围。
+- 该修复只影响缺口扫描的日期上界，不刷新或重建快照，不改变计划生成、账户、订单、仓位或研究回放语义；新增回归测试覆盖 host 优先。
+- 2026-09-04 两融请求在供应商尚未发布当日数据时返回空，正式日更已按“非阻塞两融”完成，并使用前一交易日有效两融快照；后续 AI 健康请求仍按发布窗口重试。该外部延迟不构成 selector/RL 主链缺口。
+
 ### Daily workflow 日期级幂等（2026-09-06）
 
 - `SchedulerWorkflowFactory.create_daily_workflow()` 默认按 `as_of_date` 复用已有 daily workflow；查找顺序为当前 scheduler 内存任务、任务队列和持久化 task history，默认 ID 收口为 `daily_workflow_YYYYMMDD`，不再用时间戳制造同日重复 DAG。

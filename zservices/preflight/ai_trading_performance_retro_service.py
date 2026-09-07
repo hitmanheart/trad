@@ -149,6 +149,12 @@ def _deterministic_report(evidence: Mapping[str, object], *, ai_status: str) -> 
         raise TypeError("ai_performance_retro_period_payload_invalid")
     if not isinstance(evaluation, Mapping):
         raise TypeError("ai_performance_retro_forward_evaluation_invalid")
+    reasons_raw = evaluation.get("reasons")
+    reasons = (
+        ",".join(str(item) for item in reasons_raw)
+        if isinstance(reasons_raw, list) and reasons_raw
+        else "none"
+    )
     lines = [
         f"# AI Trading {period['kind']} Retro {period['key']}",
         "",
@@ -158,6 +164,7 @@ def _deterministic_report(evidence: Mapping[str, object], *, ai_status: str) -> 
         f"- report_trigger_period: {period['trading_date_start']} to {period['trading_date_end']}",
         "- evaluation_scope: contiguous_policy_segment_through_period_end",
         f"- forward_status: {evaluation.get('status')}",
+        f"- forward_reasons: {reasons}",
         f"- outcome_day_count: {evaluation.get('outcome_day_count')}",
         f"- technical_coverage_ratio: {evaluation.get('technical_coverage_ratio')}",
         f"- fallback_day_count: {evaluation.get('fallback_day_count')}",

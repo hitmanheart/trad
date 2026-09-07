@@ -514,7 +514,7 @@ def _load_latest_rl_manual_compat_training_report() -> JsonDict | None:
         return obj
 
     latest_path = Path("runtime_data") / "tmp" / "rl_manual_compat_training_last.json"
-    candidates: list[tuple[tuple[str, str, str, str], JsonDict]] = []
+    candidates: list[tuple[tuple[str, str, str], JsonDict]] = []
 
     def _append_candidate(path: Path) -> None:
         payload = _try_read_json_dict(path)
@@ -523,13 +523,10 @@ def _load_latest_rl_manual_compat_training_report() -> JsonDict | None:
         enriched = dict(payload)
         enriched["_report_path"] = str(path.as_posix())
         dry_run = bool(enriched.get("dry_run"))
-        status = str(enriched.get("status") or "").strip().lower()
         finished_at = str(enriched.get("finished_at_utc") or enriched.get("generated_at") or enriched.get("started_at_utc") or "")
         started_at = str(enriched.get("started_at_utc") or "")
-        status_rank = "2" if status == "success" else ("1" if status else "0")
         score = (
             "1" if not dry_run else "0",
-            status_rank,
             finished_at or started_at,
             path.name,
         )

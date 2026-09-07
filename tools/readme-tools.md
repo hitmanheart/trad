@@ -237,6 +237,7 @@
         - `repair_soft_drop`：只建议给修复实验/诊断使用，不建议直接当正式训练验收口径。
   - `tools/adopt_stock_selector_lgbm_candidate.py`
     - 用途：LGBM 候选采纳入口
+    - 必须显式传入 `--manifest-path`，路径只能位于 `runtime_data/stock_selection_lgbm_ranker/`；工具不再扫描目录或按 mtime 自动选择。registry 最终写门会拒绝 research-only、非正式 target encoding 与实验标签候选。
 
 - **备份/恢复**
   - `tools/create_backup_v2.py`

@@ -162,7 +162,7 @@
   - 当前正式训练 manifest：以 `runtime_data/stock_selector_registry__global.json::current.metadata.manifest_path_by_trader / selector_model_matrix_by_trader` 的逐席身份为准；顶层 `manifest_path` 只表示最近一次 adopt 事件，不能覆盖或代替未更新席位的 incumbent manifest。
   - 当前正式绑定注册表：`runtime_data/stock_selector_registry__global.json`
   - selector 使用 MarketEnv 特征时，必须按 `current.config.lgbm_ranker_market_env_model_version_ids` 固定训练时版本；MarketEnv 周训只更新自身 active，不得改变旧 selector 的历史输入。该字段是不可变模型血缘，不是运行开关。
-    - 正式切换工具：`tools/adopt_stock_selector_lgbm_candidate.py`
+    - 正式切换工具：`tools/adopt_stock_selector_lgbm_candidate.py`；必须显式传 `--manifest-path`，禁止按目录 mtime 猜“最新”候选，且 research-only / 实验标签候选不得写入正式 registry。
     - 人话：以后默认只围绕正式 `LGBM` 主链工作，不再保留 `SL vs LGBM` 自动 compare 主链，也不再把 `24m` 当作正式默认方案。
   - 晋升证据（facts-only）：`zservices/trading/promotion_evidence_service.py`
   - 当前 `promotion_evidence_last.json` 已继续补最小 `explorer_held_add_gate`（人话：专门整理 explorer 进入 held_add 实验前，样本/治理/风险对照还差什么），仍是 facts-only，不会自动改交易行为。

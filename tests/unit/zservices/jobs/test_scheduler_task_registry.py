@@ -13,6 +13,7 @@ from typing import TypeGuard
 
 import pytest
 
+from share.types import TaskStatus
 from zservices.jobs.data_update_scheduler.scheduler_task_registry import (
     SchedulerTaskRegistry,
 )
@@ -241,6 +242,30 @@ def test_task_registry_business_handler_raises_when_execute_returns_false() -> N
 
     with pytest.raises(RuntimeError, match="selection failed"):
         handlers[DataUpdateTaskType.STOCK_SELECTION](task, context)
+
+
+class _SkipTrainingHost(_Host):
+    def _execute_lgbm_weekly_training(self, task: object, trace_id: str) -> bool:
+        _ = trace_id
+        if isinstance(task, DataUpdateTask):
+            task.status = TaskStatus.SKIPPED
+            task.error_message = "adjusted_price_candidate_required"
+        return False
+
+
+def test_task_registry_preserves_intentional_skipped_business_task() -> None:
+    registry = SchedulerTaskRegistry(host=_SkipTrainingHost())
+    handlers = registry.build_task_handlers()
+    task = DataUpdateTask(
+        task_id="lgbm-weekly-waiting-for-candidate",
+        task_type=DataUpdateTaskType.LGBM_WEEKLY_TRAINING,
+    )
+    context = SimpleNamespace(metadata={"trace_id": "trace-skip"})
+
+    handlers[DataUpdateTaskType.LGBM_WEEKLY_TRAINING](task, context)
+
+    assert task.status == TaskStatus.SKIPPED
+    assert task.error_message == "adjusted_price_candidate_required"
 
 
 def test_trader_plan_export_retries_once_after_stale_import(

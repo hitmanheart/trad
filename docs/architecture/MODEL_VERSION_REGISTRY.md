@@ -46,6 +46,7 @@
 - selector registry 的 adopt、auto-promotion 与 bootstrap 修补共用现有进程锁 `runtime_data/tmp/locks/stock_selector_registry__global.lock`；锁覆盖完整读改写事务。正式写入锁竞争必须 fail-closed；bootstrap 读路径遇锁忙但现任 current 可读时只保留 current、跳过本次修补，不得回退基础配置或用旧快照覆盖新 current。
 - 当前正式矩阵：`runtime_data/stock_selector_factor_matrix.json`
 - 当前正式 manifest：以 `runtime_data/stock_selector_registry__global.json::current.metadata.manifest_path` 为准。
+- 人工 selector adopt 必须显式指定 `runtime_data/stock_selection_lgbm_ranker/` 内已审核 manifest，禁止扫描目录或按 mtime 推断候选身份。registry 最终写门必须拒绝显式 research-only / 禁止 registry 写入、非正式 target encoding 以及启用实验研究标签族的 manifest；旧正式 manifest 缺少这些新增声明时保持兼容。
 - 当前正式 runtime 配置：以 `runtime_data/stock_selector_registry__global.json::current.config` 为准。当前没有改变排序公式或特征值的行为 override；`lgbm_ranker_market_env_model_version_ids` 只固定每席 selector 训练时的 MarketEnv 输入血缘，防止 MarketEnv 周训改写旧 selector 的历史候选，不是可切换的调参开关。
 - 生效说明：代码契约与下一轮正式训练默认已切到 v11.1 trader-specific；若 registry `current` 仍指向旧 manifest，则线上 serving 仍按旧 manifest 解释，必须等下一次正式训练/adopt 或 auto-promotion 写入新 manifest 后才算运行时 current 完全切换。
 - 当前 runtime override 边界：
@@ -70,6 +71,7 @@
   `label_v7_adjusted_price_dual_view_v1`；它可用于只读训练/评分和同源四折 OOS，未改变
   registry current。candidate 的模型 bundle 顶层、manifest、输入身份和覆盖缺口不完整时必须拒绝 serving/adopt；定向 adopt 后按 trader 保存 feature-set、价格语义和输入身份，混合版本顶层标记 `mixed_by_trader`。
 - candidate 的逐席模型 row `price_input_identity` 必须与对应 bundle 完全一致；registry 不能只检查字段存在。最终 manifest 的 `recipe_identity` 必须与 paired OOS receipt 的 `candidate_recipe` 一致，否则 auto-promotion 保留 incumbent 并生成阻断回执。
+- 在 adjusted-price candidate 取得合格 OOS 证据前，正式周训不会放宽价格契约或生成 raw 替代模型；调度任务会记录 `skipped` 与 `awaiting_adjusted_price_candidate_oos`，现役 registry 保持不变。
 
 ### 2.2 `style_fit_shadow_supervised`
 

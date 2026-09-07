@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from contextlib import nullcontext
 from unittest.mock import MagicMock, patch
 
@@ -27,6 +28,7 @@ def _research_view() -> dict[str, object]:
         "enabled": True,
         "research_only": True,
         "as_of_date": "2026-08-26",
+        "execution_date": "2026-08-27",
         "policy_version": "policy-v1",
         "target_rows": [
             {
@@ -63,53 +65,71 @@ def _research_view() -> dict[str, object]:
 
 def _streamlit_mock() -> MagicMock:
     mock_st = MagicMock()
-    mock_st.columns.return_value = [nullcontext(), nullcontext()]
+    mock_st.columns.side_effect = lambda n: [nullcontext() for _ in range(n)]
     mock_st.expander.return_value = nullcontext()
     return mock_st
 
 
-def test_ready_view_renders_only_formal_and_ai_advice_columns() -> None:
+def _account_readout() -> dict[str, object]:
+    return {
+        "status": "ok",
+        "as_of_date": "2026-08-26",
+        "cash": 90000,
+        "current_portfolio_value": 100000,
+        "position_count": 1,
+        "rows": [
+            {
+                "symbol": "000001.SZ",
+                "shares": 100,
+                "sellable_shares": 100,
+                "avg_cost": 10.0,
+                "owner_traders": ["stable"],
+            }
+        ],
+    }
+
+
+def _order_rows() -> list[dict[str, object]]:
+    return [
+        {
+            "action": "买入",
+            "symbol": "000001.SZ",
+            "name": "平安银行",
+            "quantity": 100,
+            "value": 1100.0,
+            "owner_trader": "stable",
+            "owner_trader_label": "稳健型",
+        }
+    ]
+
+
+def test_ready_view_renders_ai_account_orders_and_technical_details() -> None:
     mock_st = _streamlit_mock()
 
     render_ai_trading_decision_comparison_panel(
         st=as_streamlit_like(mock_st),
-        formal_rows=[
-            {
-                "owner_trader": "stable",
-                "symbol": "000001.SZ",
-                "name": "平安银行",
-                "action": "增仓",
-                "target_position": 0.05,
-            }
-        ],
         research_view=_research_view(),
+        account_readout=_account_readout(),
+        order_rows=_order_rows(),
         humanize_trader=lambda value: f"席位:{value}",
+        load_stock_name_map_for_ui=lambda: {"000001.SZ": "平安银行"},
     )
 
     markdowns = [str(call.args[0]) for call in mock_st.markdown.call_args_list]
-    advice_titles = [text for text in markdowns if text.startswith("#### ")]
-    assert advice_titles == ["#### 现行正式操作建议", "#### AI 业务目标（当前未下单）"]
-    assert mock_st.columns.call_args.args[0] == 2
+    assert "### AI 业务线（A轨，隔离模拟）" in markdowns
+    assert "#### A轨当前持仓-1只" in markdowns
+    assert "#### A轨今日计划订单 2026年8月27日" in markdowns
+    assert mock_st.columns.call_count == 2
     assert mock_st.dataframe.call_count == 3
-    ai_rows = mock_st.dataframe.call_args_list[1].args[0]
-    assert isinstance(ai_rows, list)
-    assert set(ai_rows[0]) == {
-        "席位",
-        "股票",
-        "当前席位仓位",
-        "席位内目标仓位",
-        "研究仓位意图",
-        "编译来源",
-        "未采纳原因",
-    }
-    assert ai_rows[0]["研究仓位意图"] == "加仓"
+    holding_rows = mock_st.dataframe.call_args_list[0].args[0]
+    assert holding_rows[0]["股票"] == "平安银行 000001.SZ"
+    assert holding_rows[0]["席位"] == "席位:stable"
+    order_rows = mock_st.dataframe.call_args_list[1].args[0]
+    assert order_rows[0]["股票"] == "平安银行 000001.SZ"
+    assert order_rows[0]["席位"] == "稳健型"
     technical_rows = mock_st.dataframe.call_args_list[2].args[0]
+    assert technical_rows[0]["股票"] == "平安银行 000001.SZ"
     assert technical_rows[0]["候选来源"] == "AI有界发现"
-    assert not any(
-        banned in key
-        for key in ai_rows[0]
-        for banned in ("confidence", "置信度", "订单", "成交", "股数")
-    )
     mock_st.expander.assert_called_once_with(
         "查看 formal / RAW / AI 技术差异（研究详情）",
         expanded=False,
@@ -121,14 +141,21 @@ def test_unavailable_view_exposes_blockers_without_formal_layout() -> None:
 
     render_ai_trading_decision_comparison_panel(
         st=as_streamlit_like(mock_st),
-        formal_rows=[],
         research_view={"status": "unavailable", "enabled": False},
+        account_readout={"status": "missing", "rows": []},
+        order_rows=[],
         humanize_trader=str,
     )
 
     markdowns = [str(call.args[0]) for call in mock_st.markdown.call_args_list]
-    assert markdowns == ["---", "### 正式建议与 AI 业务目标（同计划日，次日执行）"]
-    mock_st.columns.assert_not_called()
+    assert markdowns == [
+        "---",
+        "### AI 业务线（A轨，隔离模拟）",
+        "#### A轨当前持仓-0只",
+        "#### A轨今日计划订单 -",
+    ]
+    assert mock_st.columns.call_args_list[0].args == (4,)
+    assert mock_st.columns.call_args_list[1].args == (2,)
     mock_st.dataframe.assert_not_called()
     mock_st.expander.assert_not_called()
 
@@ -138,7 +165,6 @@ def test_fallback_view_labels_plan_and_execution_dates() -> None:
 
     render_ai_trading_decision_comparison_panel(
         st=as_streamlit_like(mock_st),
-        formal_rows=[],
         research_view={
             "status": "fallback",
             "enabled": False,
@@ -147,13 +173,15 @@ def test_fallback_view_labels_plan_and_execution_dates() -> None:
             "execution_date": "2026-09-04",
             "source_paths": {"execution_selection": "selection.json"},
         },
+        account_readout=_account_readout(),
+        order_rows=_order_rows(),
         humanize_trader=str,
     )
 
     warning = str(mock_st.warning.call_args.args[0])
     assert "计划日=2026-09-03" in warning
     assert "执行日=2026-09-04" in warning
-    assert "沿用 A 轨原始计划" in warning
+    assert "使用 A 轨原始计划" in warning
     assert "该执行日没有 AI 参与" in warning
 
 
@@ -162,18 +190,19 @@ def test_unavailable_view_humanizes_blocker_and_keeps_machine_code() -> None:
 
     render_ai_trading_decision_comparison_panel(
         st=as_streamlit_like(mock_st),
-        formal_rows=[],
         research_view={
             "status": "unavailable",
             "enabled": False,
             "blockers": ["ai_exact_date_history_missing"],
         },
+        account_readout={"status": "missing", "rows": []},
+        order_rows=[],
         humanize_trader=str,
     )
 
-    warning = str(mock_st.warning.call_args.args[0])
+    warnings = [str(call.args[0]) for call in mock_st.warning.call_args_list]
     captions = [str(call.args[0]) for call in mock_st.caption.call_args_list]
-    assert "未找到与本计划日严格对应的 A 轨历史记录" in warning
+    assert any("未找到与本计划日严格对应的 A 轨历史记录" in warning for warning in warnings)
     assert any("ai_exact_date_history_missing" in caption for caption in captions)
 
 
@@ -189,7 +218,6 @@ def test_ai_account_snapshot_panel_shows_stock_name_with_symbol() -> None:
             "cash": 100000,
             "current_portfolio_value": 100000,
             "position_count": 1,
-            "history_count": 1,
             "rows": [
                 {
                     "symbol": "000001.SZ",
@@ -205,6 +233,9 @@ def test_ai_account_snapshot_panel_shows_stock_name_with_symbol() -> None:
 
     rows = mock_st.dataframe.call_args.args[0]
     assert rows[0]["股票"] == "平安银行 000001.SZ"
+    metric_labels = [str(call.args[0]) for call in mock_st.metric.call_args_list]
+    assert metric_labels == ["总资产", "现金", "持仓市值", "持仓股票数"]
+    assert "近5次快照回撤" not in metric_labels
 
 
 def test_page_resolver_passes_exact_formal_date_and_signals_to_zui_facade() -> None:
@@ -241,24 +272,34 @@ def test_page_renders_ready_research_view_through_existing_panel() -> None:
     page = TradingPlanPage()
     full_plan: dict[str, object] = {"date": "2026-08-26"}
     research_view = _research_view()
+    selected_plan = {
+        "trading_plan": {
+            "orders": [
+                {"symbol": "000001.SZ", "action": "buy", "quantity": 100},
+                {"symbol": "000002.SZ", "action": "sell", "quantity": 200},
+            ]
+        }
+    }
+    research_view["selected_plan"] = selected_plan
     with (
         patch(
             "zui.pages.trading_plan_page._resolve_ai_trading_decision_research_view",
             return_value=research_view,
         ),
         patch(
-            "zui.pages.trading_plan_page._build_final_plan_summary_rows",
-            return_value=[{"symbol": "000001.SZ"}],
-        ),
-        patch(
             "zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels.render_ai_trading_decision_comparison_panel"
         ) as renderer,
+        patch(
+            "zui.pages.trading_plan_page._build_executable_order_summary_rows",
+            return_value=[{"symbol": "000001.SZ"}, {"symbol": "000002.SZ"}],
+        ) as order_builder,
     ):
         page._render_ai_trading_decision_comparison(full_plan)
 
     renderer.assert_called_once()
-    assert renderer.call_args.kwargs["formal_rows"] == [{"symbol": "000001.SZ"}]
     assert renderer.call_args.kwargs["research_view"] == research_view
+    order_builder.assert_called_once_with(selected_plan)
+    assert len(renderer.call_args.kwargs["order_rows"]) == 2
 
 
 def test_page_renders_unavailable_reason_when_policy_or_exact_date_view_is_unavailable() -> None:
@@ -277,7 +318,7 @@ def test_page_renders_unavailable_reason_when_policy_or_exact_date_view_is_unava
     renderer.assert_called_once()
 
 
-def test_ai_account_readout_uses_exact_date_and_excludes_future_history(tmp_path, monkeypatch) -> None:
+def test_ai_account_readout_uses_exact_date_without_history_aggregation(tmp_path, monkeypatch) -> None:
     root = tmp_path / "ai_trading" / "runtime" / "accounts" / "A"
     history = root / "account_snapshot_history"
     history.mkdir(parents=True)
@@ -295,4 +336,45 @@ def test_ai_account_readout_uses_exact_date_and_excludes_future_history(tmp_path
     assert result["status"] == "ok"
     assert result["as_of_date"] == "2026-08-26"
     assert result["source_path"].endswith("2026-08-26_account_snapshot.json")
-    assert result["history_end"] == "2026-08-26"
+    assert "history_count" not in result
+    assert "history_path" not in result
+    assert "history_end" not in result
+    assert "drawdown_from_recent_peak" not in result
+
+
+def test_ai_account_readout_preserves_position_seat_owners(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "ai_trading" / "runtime" / "accounts" / "A"
+    history = root / "account_snapshot_history"
+    history.mkdir(parents=True)
+    snapshot = {
+        "status": "ok",
+        "as_of_date": "2026-08-26",
+        "current_portfolio_value": 100000,
+        "cash": 90000,
+        "positions": {
+            "000001.SZ": {
+                "shares": 200,
+                "sellable_shares": 100,
+                "cost_price": 10.0,
+                "market_value": 2000,
+                "seat_holdings": [
+                    {"owner_trader": "stable"},
+                    {"seat_id": "trend"},
+                    {"owner_trader": "stable"},
+                ],
+            }
+        },
+    }
+    (history / "2026-08-26_account_snapshot.json").write_text(
+        json.dumps(snapshot),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = _load_ai_account_readout(requested_as_of_date="2026-08-26")
+
+    assert result["status"] == "ok"
+    rows = result["rows"]
+    assert isinstance(rows, list)
+    assert isinstance(rows[0], dict)
+    assert rows[0]["owner_traders"] == ["stable", "trend"]

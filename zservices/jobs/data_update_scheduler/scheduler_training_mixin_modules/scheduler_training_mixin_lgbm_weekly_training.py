@@ -29,6 +29,7 @@ from share.contracts.model_version_contracts import (
     validate_stock_selection_lgbm_formal_recipe,
 )
 from share.exceptions.core_exceptions import ValidationError
+from share.types import TaskStatus
 from zinfra.logging import get_logger
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zservices.training.lgbm_training_runtime_ranker_config import (
@@ -866,6 +867,16 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
                     "price_contract_transition": transition_preview,
                 }
                 task.max_retries = 0
+                if transition_reason == "adjusted_price_candidate_required":
+                    # This is an intentional wait for the adjusted-price candidate
+                    # OOS receipt, not an execution failure.  Keep the incumbent
+                    # untouched, expose the reason in task history, and prevent
+                    # any dependent deployment task from being triggered.
+                    task.status = TaskStatus.SKIPPED
+                    task.metadata["skip_downstream"] = True
+                    task.metadata["scheduler_skip_reason"] = (
+                        "awaiting_adjusted_price_candidate_oos"
+                    )
                 return False
         previous_manifest_path = str(
             previous_train_meta.get("manifest_path") or ""

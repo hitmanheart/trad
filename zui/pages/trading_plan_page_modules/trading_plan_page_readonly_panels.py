@@ -109,13 +109,10 @@ def _format_money_metric(value: object) -> str:
     return f"{amount:,.2f}" if amount is not None else "-"
 
 
-def _humanize_ai_decision_source(value: object) -> str:
-    source = str(value or "").strip()
-    if source == "ai_trading_decision":
-        return "AI 目标"
-    if source == "policy_raw_fallback":
-        return "RAW 回退"
-    return source or "-"
+def _table_height(row_count: int, *, row_height: int = 35, header_height: int = 38) -> int:
+    """按行数给只读表预留空间，避免常见的小表出现内部滚动条。"""
+    rows = max(int(row_count), 1)
+    return min(max(header_height + rows * row_height + 8, 150), 620)
 
 
 def _humanize_ai_research_blocker(value: object) -> str:
@@ -126,8 +123,16 @@ def _humanize_ai_research_blocker(value: object) -> str:
         "ai_policy_missing_or_invalid": "AI 决策规则缺失或格式无效",
         "ai_policy_disabled": "AI 决策规则当前未启用",
         "ai_validated_bundle_missing_or_invalid": "AI 校验后的业务材料缺失或无效",
+        "ai_execution_selection_missing_or_invalid": "该计划日没有可验证的 A 轨执行封存记录",
+        "ai_fallback_selection_conflict": "该计划日存在冲突的 A 轨连续性计划记录",
     }
-    return labels.get(code, code or "未提供具体原因")
+    if code in labels:
+        return labels[code]
+    if code.startswith("ai_execution_selection_") or code.startswith("ai_selected_plan_"):
+        return "A 轨封存计划未通过身份或完整性校验"
+    if code.startswith(("ai_manifest_", "ai_outbox_", "ai_target_", "ai_response_", "ai_validator_")):
+        return "AI 决策材料未通过身份或完整性校验"
+    return code or "未提供具体原因"
 
 
 def _humanize_research_position_intent(value: object) -> str:
@@ -140,139 +145,233 @@ def _humanize_research_position_intent(value: object) -> str:
     }.get(str(value or "").strip(), "-")
 
 
+def _humanize_ai_account_status(value: object) -> str:
+    return {
+        "missing": "未找到账户快照",
+        "history_missing": "未找到同计划日账户快照",
+        "invalid": "账户快照格式无效",
+        "unavailable": "账户快照暂不可读",
+        "unknown": "账户状态未知",
+    }.get(str(value or "").strip().lower(), str(value or "未知"))
+
+
+def _display_stock(
+    value: object,
+    *,
+    name_map: dict[str, str],
+    lookup_stock_name_for_ui: Callable[[object, dict[str, str] | None], str] | None,
+) -> str:
+    symbol = str(value or "-")
+    name = (
+        lookup_stock_name_for_ui(value, name_map)
+        if lookup_stock_name_for_ui is not None
+        else name_map.get(symbol, "")
+    )
+    name_text = str(name or "").strip()
+    return f"{name_text} {symbol}" if name_text else symbol
+
+
+def _render_ai_account_metrics(*, st: _StreamlitLike, readout: JsonDict) -> None:
+    available = str(readout.get("status") or "").strip().lower() == "ok"
+    total_value = _float_or_none(readout.get("current_portfolio_value")) if available else None
+    cash = _float_or_none(readout.get("cash")) if available else None
+    holding_value = (
+        max(total_value - cash, 0.0)
+        if total_value is not None and cash is not None
+        else None
+    )
+    c1, c2, c3, c4 = st.columns(4)
+    with c1:
+        st.metric("总资产", _format_money_metric(total_value))
+    with c2:
+        st.metric("现金", _format_money_metric(cash))
+    with c3:
+        st.metric("持仓市值", _format_money_metric(holding_value))
+    with c4:
+        st.metric(
+            "持仓股票数",
+            str(_int_or_zero(readout.get("position_count"))) if available else "-",
+        )
+
+
+def _render_ai_holdings(
+    *,
+    st: _StreamlitLike,
+    readout: JsonDict,
+    name_map: dict[str, str],
+    humanize_trader: Callable[[object], str],
+    lookup_stock_name_for_ui: Callable[[object, dict[str, str] | None], str] | None,
+) -> None:
+    rows = _dict_rows_or_empty(readout.get("rows"))
+    st.markdown(f"#### A轨当前持仓-{len(rows)}只")
+    status = str(readout.get("status") or "missing").strip().lower()
+    if status != "ok":
+        st.warning(
+            f"A 轨账户当前不可用：{_humanize_ai_account_status(status)}；"
+            "请检查 shadow runner 是否形成同计划日账户快照。"
+        )
+        return
+    if not rows:
+        st.info("A 轨当前没有持仓。")
+        return
+    st.dataframe(
+        [
+            {
+                "股票": _display_stock(
+                    row.get("symbol"),
+                    name_map=name_map,
+                    lookup_stock_name_for_ui=lookup_stock_name_for_ui,
+                ),
+                "持股(股)": _int_or_zero(row.get("shares")),
+                "可卖(股)": _int_or_zero(row.get("sellable_shares")),
+                "席位": "、".join(
+                    humanize_trader(item)
+                    for item in _list_or_empty(row.get("owner_traders"))
+                    if str(item).strip()
+                )
+                or "-",
+                "成本": _format_money_metric(row.get("avg_cost")),
+            }
+            for row in rows
+        ],
+        use_container_width=True,
+        hide_index=True,
+        height=_table_height(len(rows)),
+    )
+
+
+def _render_ai_plan_orders(
+    *,
+    st: _StreamlitLike,
+    research_view: JsonDict,
+    order_rows: JsonRows,
+    style_order_rows: Callable[[JsonRows], object] | None,
+) -> None:
+    execution_date = str(research_view.get("execution_date") or research_view.get("as_of_date") or "-")
+    try:
+        parsed_execution_date = date.fromisoformat(execution_date)
+        execution_date_label = f"{parsed_execution_date.year}年{parsed_execution_date.month}月{parsed_execution_date.day}日"
+    except ValueError:
+        execution_date_label = execution_date
+    st.markdown(f"#### A轨今日计划订单 {execution_date_label}")
+    if order_rows:
+        display_rows: JsonRows = [
+            {
+                "计划动作": str(row.get("action") or "待定"),
+                "股票": (
+                    ((str(row.get("name") or "").strip() + " ") if str(row.get("name") or "").strip() else "")
+                    + str(row.get("symbol") or "")
+                ),
+                "股数": _int_or_zero(row.get("quantity")),
+                "计划金额": _format_money_metric(row.get("value")),
+                "席位": str(row.get("owner_trader_label") or row.get("owner_trader") or "-"),
+            }
+            for row in order_rows
+        ]
+        st.dataframe(
+            style_order_rows(display_rows) if style_order_rows is not None else display_rows,
+            use_container_width=True,
+            hide_index=True,
+            height=_table_height(len(display_rows)),
+        )
+    elif str(research_view.get("status") or "").strip().lower() in {"ready", "fallback"}:
+        st.info("A 轨今天计划订单为空：不买、不卖、不调仓。")
+
+
 def render_ai_trading_decision_comparison_panel(
     *,
     st: _StreamlitLike,
-    formal_rows: JsonRows,
     research_view: JsonDict,
+    account_readout: JsonDict,
+    order_rows: JsonRows,
     humanize_trader: Callable[[object], str],
+    style_order_rows: Callable[[JsonRows], object] | None = None,
+    load_stock_name_map_for_ui: Callable[[], dict[str, str]] | None = None,
+    lookup_stock_name_for_ui: Callable[[object, dict[str, str] | None], str] | None = None,
 ) -> None:
-    """并列展示同日正式建议与 validated A 轨 AI 业务目标。"""
+    """用与正式业务一致的结构展示 A 轨账户、持仓和已封存计划。"""
     status = str(research_view.get("status") or "unavailable").strip().lower()
-    if research_view.get("enabled") is not True or status != "ready":
-        st.markdown("---")
-        st.markdown("### 正式建议与 AI 业务目标（同计划日，次日执行）")
-        if status == "fallback" and research_view.get("fallback_used") is True:
-            plan_date = str(research_view.get("as_of_date") or "-")
-            execution_date = str(research_view.get("execution_date") or "-")
-            st.warning(
-                f"A 轨计划日={plan_date}、执行日={execution_date} 沿用 A 轨原始计划："
-                "云端 AI 未在盘前截止前形成可验证结果，该执行日没有 AI 参与。"
-            )
-            st.caption(
-                "这是 A 轨的正常连续性路径，不代表另一套降级交易策略；"
-                "该日可用于连续性和意向性对比，但不得计入 AI 有效决策日；"
-                f"执行日={research_view.get('execution_date') or '-'}，"
-                f"记录={research_view.get('source_paths', {}).get('execution_selection') or '-'}。"
-            )
-            return
+    st.markdown("---")
+    st.markdown("### AI 业务线（A轨，隔离模拟）")
+    st.caption("目标信号是 AI 对候选组合的判断，计划订单是按账户、席位和交易约束生成的实际计划；两者都不等同于已成交。")
+    if status == "fallback" and research_view.get("fallback_used") is True:
+        plan_date = str(research_view.get("as_of_date") or "-")
+        execution_date = str(research_view.get("execution_date") or "-")
+        st.warning(
+            f"A 轨计划日={plan_date}、执行日={execution_date} 使用 A 轨原始计划；"
+            "云端 AI 未在盘前截止前形成可验证结果，该执行日没有 AI 参与。"
+        )
+    elif research_view.get("enabled") is not True or status != "ready":
         blocker_codes = [
             str(item).strip()
             for item in _list_or_empty(research_view.get("blockers"))
             if str(item).strip()
         ]
         blockers = "；".join(_humanize_ai_research_blocker(code) for code in blocker_codes) or "未提供具体原因"
-        st.warning(f"AI 业务目标当前不可用：{blockers}")
+        st.warning(f"AI 业务计划当前不可用：{blockers}")
         if blocker_codes:
             st.caption("机器原因：" + "、".join(blocker_codes))
-        st.caption("当前正式计划不受影响；待同日 validated A 轨业务产物通过策略与契约校验后才会显示。")
+        st.caption("当前正式计划不受影响；A 轨账户若已有同日快照仍按事实展示。")
+    else:
+        st.caption(
+            "本区只读同计划日已封存的 A 轨 AI 计划和独立账户；"
+            f"计划日={research_view.get('as_of_date') or '-'}，"
+            f"执行日={research_view.get('execution_date') or '-'}，"
+            f"策略版本={research_view.get('policy_version') or '-'}。"
+        )
+
+    account_status = str(account_readout.get("status") or "missing").strip().lower()
+    _render_ai_account_metrics(st=st, readout=account_readout)
+    if account_status == "ok":
+        st.caption(
+            f"账户快照日：{account_readout.get('as_of_date') or '-'}｜"
+            f"更新时间：{account_readout.get('updated_at') or '-'}｜"
+            f"状态：{account_readout.get('status') or '-'}｜"
+            f"来源：`{account_readout.get('source_path') or '-'}`"
+        )
+
+    name_map = load_stock_name_map_for_ui() if load_stock_name_map_for_ui is not None else {}
+    left, right = st.columns(2)
+    with left:
+        _render_ai_holdings(
+            st=st,
+            readout=account_readout,
+            name_map=name_map,
+            humanize_trader=humanize_trader,
+            lookup_stock_name_for_ui=lookup_stock_name_for_ui,
+        )
+    with right:
+        _render_ai_plan_orders(
+            st=st,
+            research_view=research_view,
+            order_rows=order_rows,
+            style_order_rows=style_order_rows,
+        )
+        if status not in {"ready", "fallback"}:
+            st.info("A 轨同计划日没有可展示的已封存计划订单。")
+
+    if status != "ready":
+        st.caption("A 轨账户与正式账户隔离；未通过校验或 AI 未参与的日期不会伪装成 AI 有效决策。")
         return
 
-    target_rows = _dict_rows_or_empty(research_view.get("target_rows"))
     technical = _dict_or_empty(research_view.get("technical_difference"))
     technical_rows = _dict_rows_or_empty(technical.get("rows"))
-    technical_by_target = {
-        (str(row.get("trader") or ""), str(row.get("symbol") or "")): row
-        for row in technical_rows
-    }
-    for row in target_rows:
-        technical_row = technical_by_target.get(
-            (str(row.get("trader") or ""), str(row.get("symbol") or "")),
-            {},
-        )
-        row["raw_current_position_seat_local"] = technical_row.get(
-            "raw_current_position_seat_local"
-        )
-        row["research_position_intent"] = technical_row.get(
-            "research_position_intent"
-        )
-
-    st.markdown("---")
-    st.markdown("### 正式建议与 AI 业务目标（同计划日，次日执行）")
-    st.caption(
-        "AI 栏是独立业务轨目标组合（当前发布边界为 research-only），不是订单、成交或收益承诺；"
-        f"计划日={research_view.get('as_of_date') or '-'}，"
-        f"策略版本={research_view.get('policy_version') or '-'}。"
-    )
-    diagnostics = _dict_or_empty(research_view.get("diagnostics"))
-    if diagnostics:
-        st.caption(
-            "A 轨仅展示编译后的目标组合；"
-            f"订单生成={('是' if diagnostics.get('orders_generated') is True else '否')}，"
-            f"账户写入={('是' if diagnostics.get('account_write_performed') is True else '否')}。"
-        )
-    formal_column, ai_column = st.columns(2)
-    with formal_column:
-        st.markdown("#### 现行正式操作建议")
-        if formal_rows:
-            st.dataframe(
-                [
-                    {
-                        "席位": humanize_trader(row.get("owner_trader")),
-                        "股票": (
-                            ((str(row.get("name") or "").strip() + " ") if str(row.get("name") or "").strip() else "")
-                            + str(row.get("symbol") or "")
-                        ),
-                        "正式动作": str(row.get("action") or "待定"),
-                        "账户目标仓位": _format_position(row.get("target_position")),
-                    }
-                    for row in formal_rows
-                ],
-                use_container_width=True,
-                hide_index=True,
-            )
-        else:
-            st.info("当日正式建议为空。")
-
-    with ai_column:
-        st.markdown("#### AI 业务目标（当前未下单）")
-        if target_rows:
-            st.dataframe(
-                [
-                    {
-                        "席位": humanize_trader(row.get("trader")),
-                        "股票": str(row.get("symbol") or ""),
-                        "当前席位仓位": _format_position(
-                            row.get("raw_current_position_seat_local")
-                        ),
-                        "席位内目标仓位": _format_position(row.get("target_position_seat_local")),
-                        "研究仓位意图": _humanize_research_position_intent(
-                            row.get("research_position_intent")
-                        ),
-                        "编译来源": _humanize_ai_decision_source(row.get("decision_source")),
-                        "未采纳原因": "、".join(
-                            str(item)
-                            for item in _list_or_empty(row.get("not_adopted_reasons"))
-                            if str(item).strip()
-                        )
-                        or "-",
-                    }
-                    for row in target_rows
-                ],
-                use_container_width=True,
-                hide_index=True,
-            )
-        else:
-            st.info("当日 AI 业务目标为空。")
 
     with st.expander("查看 formal / RAW / AI 技术差异（研究详情）", expanded=False):
-        st.caption("RAW 仅用于技术归因，不是第三套操作建议；本表不构成收益证据。")
+        st.caption(
+            "这里展示多席目标组合和 formal/RAW/AI 差异；目标行不是订单，"
+            "RAW 不是第三套操作建议，本表也不构成收益证据。"
+        )
         if technical_rows:
             st.dataframe(
                 [
                     {
                         "席位": humanize_trader(row.get("trader")),
-                        "股票": str(row.get("symbol") or ""),
+                        "股票": _display_stock(
+                            row.get("symbol"),
+                            name_map=name_map,
+                            lookup_stock_name_for_ui=lookup_stock_name_for_ui,
+                        ),
                         "候选来源": (
                             "AI有界发现"
                             if row.get("candidate_source") == "ai_discovery"
@@ -317,7 +416,7 @@ def render_ai_account_snapshot_panel(
     st.markdown("### A轨 AI业务账户（隔离，只读）")
     st.caption(
         "该区域只读 `ai_trading/runtime/accounts/A` 的独立业务账户快照；"
-        "当前不接入正式订单，但会独立记录目标、成交、资金和持仓，供与 F/R 做同窗归因。"
+        "不接入 F 轨正式订单；A 轨独立记录计划、成交、资金和持仓。"
     )
     status = str(readout.get("status") or "missing").strip().lower()
     if status != "ok":
@@ -328,26 +427,28 @@ def render_ai_account_snapshot_panel(
         st.caption(f"来源：`{readout.get('source_path') or '-'}`")
         return
 
+    total_value = _float_or_none(readout.get("current_portfolio_value"))
+    cash = _float_or_none(readout.get("cash"))
+    holding_value = (
+        max(total_value - cash, 0.0)
+        if total_value is not None and cash is not None
+        else None
+    )
     c1, c2, c3, c4 = st.columns(4)
     with c1:
-        st.metric("账户快照日", str(readout.get("as_of_date") or "-"))
+        st.metric("总资产", _format_money_metric(total_value))
     with c2:
-        st.metric("现金", _format_money_metric(readout.get("cash")))
+        st.metric("现金", _format_money_metric(cash))
     with c3:
-        st.metric("研究账户净值", _format_money_metric(readout.get("current_portfolio_value")))
+        st.metric("持仓市值", _format_money_metric(holding_value))
     with c4:
-        drawdown = _float_or_none(readout.get("drawdown_from_recent_peak"))
-        st.metric("近5次快照回撤", f"{drawdown:.2%}" if drawdown is not None else "-")
+        st.metric("持仓股票数", str(_int_or_zero(readout.get("position_count"))))
 
     st.caption(
-        f"持仓股票数：{_int_or_zero(readout.get('position_count'))}；"
-        f"连续快照：{_int_or_zero(readout.get('history_count'))} 次"
-        + (
-            f"（{readout.get('history_start')} 至 {readout.get('history_end')}）"
-            if readout.get("history_start") and readout.get("history_end")
-            else ""
-        )
-        + "。样本不足时不能据此判断长期收益或策略优劣。"
+        f"账户快照日：{readout.get('as_of_date') or '-'}｜"
+        f"更新时间：{readout.get('updated_at') or '-'}｜"
+        f"状态：{readout.get('status') or '-'}｜"
+        f"来源：`{readout.get('source_path') or '-'}`"
     )
     rows = _dict_rows_or_empty(readout.get("rows"))
     if rows:
@@ -381,8 +482,7 @@ def render_ai_account_snapshot_panel(
         st.info("A 轨当前没有持仓。")
     st.caption(
         f"epoch={readout.get('epoch_id') or '-'}；"
-        f"快照来源：`{readout.get('source_path') or '-'}`；"
-        f"历史来源：`{readout.get('history_path') or '-'}`"
+        "A 轨账户与正式账户隔离，模拟成交和持仓只在 A 轨内部连续记录。"
     )
 
 

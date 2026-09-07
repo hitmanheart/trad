@@ -772,7 +772,10 @@ def test_load_latest_trader_rl_training_entries_marks_history_only_schema(
     assert metadata["observation_schema_history_only"] is True
 
 
-def test_load_latest_rl_manual_compat_training_report_prefers_successful_formal_over_failed_formal(tmp_path, monkeypatch) -> None:
+def test_load_latest_rl_manual_compat_training_report_prefers_newer_failed_formal_over_old_success(
+    tmp_path,
+    monkeypatch,
+) -> None:
     runtime_root = tmp_path / "runtime_data" / "tmp"
     history_dir = runtime_root / "rl_manual_compat_training"
     history_dir.mkdir(parents=True)
@@ -789,7 +792,30 @@ def test_load_latest_rl_manual_compat_training_report_prefers_successful_formal_
     out = page._load_latest_rl_manual_compat_training_report()
 
     assert out is not None
-    assert out["batch_id"] == "formal_success"
+    assert out["batch_id"] == "formal_failed"
+
+
+def test_load_latest_rl_manual_compat_training_report_prefers_newer_failed_last_pointer(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    runtime_root = tmp_path / "runtime_data" / "tmp"
+    history_dir = runtime_root / "rl_manual_compat_training"
+    history_dir.mkdir(parents=True)
+    (history_dir / "formal_success.json").write_text(
+        '{"status":"success","dry_run":false,"batch_id":"formal_success","finished_at_utc":"2026-03-20T08:00:00Z"}\n',
+        encoding="utf-8",
+    )
+    (runtime_root / "rl_manual_compat_training_last.json").write_text(
+        '{"status":"failed","dry_run":false,"batch_id":"formal_failed_last","finished_at_utc":"2026-03-20T10:00:00Z"}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    out = page._load_latest_rl_manual_compat_training_report()
+
+    assert out is not None
+    assert out["batch_id"] == "formal_failed_last"
 
 
 def test_load_latest_rl_manual_compat_training_report_prefers_mainline_batch_over_evidence_latest(

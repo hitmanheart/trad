@@ -87,8 +87,17 @@ def test_execute_daily_data_update_returns_no_gap_payload(monkeypatch) -> None:
             "analysis_results": {},
         },
     )
+    status_updates: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        job,
+        "_update_mongodb_task_status",
+        lambda task_id, **kwargs: status_updates.append({"task_id": task_id, **kwargs}),
+    )
 
-    result = job.execute_daily_data_update(trace_id="unit-test-trace")
+    result = job.execute_daily_data_update(
+        trace_id="unit-test-trace",
+        mongodb_task_id="mongo-task-no-gap",
+    )
 
     assert result["success"] is True
     analysis = result.get("analysis")
@@ -99,3 +108,141 @@ def test_execute_daily_data_update_returns_no_gap_payload(monkeypatch) -> None:
     assert result["download"] == {"message": "所有数据完整，无需下载"}
     assert isinstance(result["duration_minutes"], float)
     assert isinstance(result["timestamp"], str)
+    assert status_updates == [
+        {
+            "task_id": "mongo-task-no-gap",
+            "status": "completed",
+            "progress": 100,
+            "current_step": "无缺口，无需下载",
+        }
+    ]
+
+
+def test_execute_daily_data_update_closes_mongodb_task_when_analysis_fails(monkeypatch) -> None:
+    monkeypatch.setattr(job.audit_logger, "log", lambda **kwargs: None)
+    monkeypatch.setattr(job, "_load_symbol_universe", lambda trace_id: (["000001.SZ"], ["000001.SH"]))
+    monkeypatch.setattr(
+        job,
+        "_run_gap_analysis",
+        lambda **kwargs: {"success": False, "error": "gap service unavailable"},
+    )
+    status_updates: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        job,
+        "_update_mongodb_task_status",
+        lambda task_id, **kwargs: status_updates.append({"task_id": task_id, **kwargs}),
+    )
+
+    result = job.execute_daily_data_update(
+        trace_id="unit-test-analysis-error",
+        mongodb_task_id="mongo-task-analysis-error",
+    )
+
+    assert result["success"] is False
+    assert result["stage"] == "analysis"
+    assert status_updates == [
+        {
+            "task_id": "mongo-task-analysis-error",
+            "status": "failed",
+            "progress": 0,
+            "error": "gap_analysis_failed: gap service unavailable",
+        }
+    ]
+
+
+def test_execute_daily_data_update_marks_analysis_failure_as_incomplete(monkeypatch) -> None:
+    """缺口分析未能给出可执行结果时，不能伪装成成功下载。"""
+    monkeypatch.setattr(job.audit_logger, "log", lambda **kwargs: None)
+    monkeypatch.setattr(job, "_load_symbol_universe", lambda trace_id: (["000001.SZ"], ["000001.SH"]))
+    monkeypatch.setattr(
+        job,
+        "_run_gap_analysis",
+        lambda **kwargs: {
+            "success": True,
+            "summary": {"total_gaps": "1", "total_estimated_time_minutes": "1.0"},
+            "analysis_results": {
+                "stock": {"error": "provider unavailable", "success": False},
+            },
+        },
+    )
+    status_updates: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        job,
+        "_update_mongodb_task_status",
+        lambda task_id, **kwargs: status_updates.append({"task_id": task_id, **kwargs}),
+    )
+
+    result = job.execute_daily_data_update(
+        trace_id="unit-test-analysis-failure",
+        mongodb_task_id="mongo-task-1",
+    )
+
+    assert result["success"] is False
+    download = result.get("download")
+    assert isinstance(download, dict)
+    summary = download.get("summary")
+    assert isinstance(summary, dict)
+    assert summary.get("total_failed") == 1
+    assert status_updates[-1]["status"] == "failed"
+    assert "failed_items=1" in str(status_updates[-1]["error"])
+    assert "incomplete_types=stock" in str(status_updates[-1]["error"])
+
+
+def test_execute_daily_data_update_detects_failed_result_without_failed_symbols(monkeypatch) -> None:
+    """底层失败即使未列出失败标的，也必须让整批任务失败。"""
+    import zservices.data.core.unified_download_core as core_module
+
+    gap = SimpleNamespace(
+        symbol="000001.SZ",
+        start_date="2026-09-01",
+        end_date="2026-09-01",
+        metadata={"status": "confirmed_gap"},
+    )
+    gap_result = SimpleNamespace(
+        gaps=[gap],
+        total_gaps=1,
+        total_symbols=1,
+    )
+
+    class _FailedCore:
+        def __init__(self, **kwargs: object) -> None:
+            _ = kwargs
+
+        def initialize(self) -> None:
+            return None
+
+        def download_data(self, **kwargs: object) -> SimpleNamespace:
+            _ = kwargs
+            return SimpleNamespace(
+                status=SimpleNamespace(value="failed"),
+                completed_symbols=0,
+                failed_symbols=[],
+                duration_seconds=0.1,
+            )
+
+    monkeypatch.setattr(job.audit_logger, "log", lambda **kwargs: None)
+    monkeypatch.setattr(job, "_load_symbol_universe", lambda trace_id: (["000001.SZ"], ["000001.SH"]))
+    monkeypatch.setattr(
+        job,
+        "_run_gap_analysis",
+        lambda **kwargs: {
+            "success": True,
+            "summary": {"total_gaps": 1, "total_estimated_time_minutes": 1.0},
+            "analysis_results": {"stock": gap_result},
+        },
+    )
+    monkeypatch.setattr(core_module, "UnifiedDataDownloadCore", _FailedCore)
+    monkeypatch.setattr(
+        "zservices.data.gap_analysis_service.get_gap_analysis_service",
+        lambda: object(),
+    )
+
+    result = job.execute_daily_data_update(trace_id="unit-test-empty-failed-symbols")
+
+    assert result["success"] is False
+    download = result.get("download")
+    assert isinstance(download, dict)
+    summary = download.get("summary")
+    assert isinstance(summary, dict)
+    assert summary.get("total_failed") == 0
+    assert summary.get("incomplete_types") == ["stock"]

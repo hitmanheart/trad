@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Mapping
 from contextlib import nullcontext
 from datetime import date, datetime, timezone
@@ -48,6 +49,7 @@ from zui.pages.trading_plan_page import (
     _style_action_order_rows,
     export_trading_plan_as_csv,
 )
+from zui.pages.trading_plan_page_modules import trading_plan_page_workflow_readouts as workflow_readouts
 
 
 @pytest.mark.parametrize(
@@ -410,7 +412,7 @@ def test_current_holdings_vs_plan_labels_orders_as_formal_simulation_instruction
     assert detail_rows[0]["目标仓位"] == "14.06%"
     assert detail_rows[0]["市场风险桶"] == "极端风险（extreme_risk）"
     assert detail_rows[0]["仓位调整原因"] == "账户总仓位超过正式上限后，系统按总暴露硬上限裁剪了目标仓位"
-    mock_weights.assert_called_once()
+    mock_weights.assert_not_called()
 
 
 def test_load_current_holdings_readout_reads_snapshot_rows_and_mtime(
@@ -948,11 +950,11 @@ def test_trading_plan_page_renders_team_gate_weight_strategy_under_orders() -> N
 
     with (
         patch("zui.pages.trading_plan_page.st") as mock_st,
-        patch("zui.pages.trading_plan_page._load_current_team_gate_snapshot", return_value={}),
+        patch("zui.pages.trading_plan_page._load_current_team_gate_snapshot_cached", return_value={}),
     ):
         page._render_team_gate_weight_strategy(full_plan)
 
-    assert any("正式席位资金与研究表现" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
+    assert any("四席当前冠军与 fair25d 研究表现" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
     mock_st.dataframe.assert_called_once()
     rows = mock_st.dataframe.call_args.args[0]
     assert [row["Trader"] for row in rows] == ["稳健席位", "趋势席位", "机会席位", "探索席位"]
@@ -987,8 +989,11 @@ def test_trading_plan_page_renders_latest_fair25d_evidence_status_without_fixed_
                 "Trader": "稳健席位",
                 "权重": "24.7%",
                 "原始值": 0.247231,
+                "当前冠军晋级时间": "2026-06-30 12:00",
                 "RAW 25d收益": "8.5%",
                 "RAW 25d回撤": "-7.1%",
+                "RAW 25d胜率": "56.0%",
+                "RAW 25d交易数": 25,
                 "评估状态": "证据有效",
             }
         ],
@@ -1004,7 +1009,7 @@ def test_trading_plan_page_renders_latest_fair25d_evidence_status_without_fixed_
 
     with (
         patch("zui.pages.trading_plan_page.st") as mock_st,
-        patch("zui.pages.trading_plan_page._load_current_team_gate_snapshot", return_value=latest_snapshot),
+        patch("zui.pages.trading_plan_page._load_current_team_gate_snapshot_cached", return_value=latest_snapshot),
     ):
         page._render_team_gate_weight_strategy(full_plan)
 
@@ -1018,6 +1023,13 @@ def test_trading_plan_page_renders_latest_fair25d_evidence_status_without_fixed_
     rendered_data = getattr(rendered, "data", None)
     assert rendered_data is not None
     assert "评估状态" in list(rendered_data.columns)
+    assert {
+        "当前冠军晋级时间",
+        "RAW 25d收益",
+        "RAW 25d回撤",
+        "RAW 25d胜率",
+        "RAW 25d交易数",
+    }.issubset(set(rendered_data.columns))
     assert "训练提醒" not in list(rendered_data.columns)
 
 
@@ -1752,33 +1764,23 @@ def test_build_today_workflow_plan_status_marks_recovered_after_failed_daily_wor
 ) -> None:
     plan_dir = tmp_path / "reports" / "trader_plans" / "2026-06-16"
     plan_dir.mkdir(parents=True, exist_ok=True)
-    write_json(plan_dir / "trading_plan_final.json", {"plan_metadata": {"generated_at": "2026-06-16T21:10:00+08:00"}})
+    plan_path = plan_dir / "trading_plan_final.json"
+    write_json(plan_path, {"plan_metadata": {"generated_at": "2026-06-16T21:10:00+08:00"}})
+    recovered_mtime = datetime(2026, 6, 16, 13, 10, tzinfo=timezone.utc).timestamp()
+    os.utime(plan_path, (recovered_mtime, recovered_mtime))
     history_dir = tmp_path / "data_cache" / "data_update_history"
     history_dir.mkdir(parents=True, exist_ok=True)
     write_json(
-        history_dir / "daily_failed.json",
+        history_dir / "daily_workflow_20260617_173000_trader_plan_export.json",
         {
-            "task_id": "daily_workflow_20260616_173000_trader_plan_export",
+            "task_id": "daily_workflow_20260617_173000_trader_plan_export",
             "task_type": "trader_plan_export",
             "status": "failed",
-            "completed_at": "2026-06-16T17:35:00+08:00",
+            "completed_at": "2026-06-16T20:35:00",
             "error_message": "account_config_missing",
             "metadata": {
                 "as_of_date": "2026-06-16",
-                "workflow_id": "daily_workflow_20260616_173000",
-            },
-        },
-    )
-    write_json(
-        history_dir / "manual_success.json",
-        {
-            "task_id": "manual_trader_plan_export_1",
-            "task_type": "trader_plan_export",
-            "status": "completed",
-            "completed_at": "2026-06-16T21:10:00+08:00",
-            "metadata": {
-                "as_of_date": "2026-06-16",
-                "workflow_id": "manual_trader_plan_export_1",
+                "workflow_id": "daily_workflow_20260617_173000",
             },
         },
     )
@@ -1793,7 +1795,7 @@ def test_build_today_workflow_plan_status_marks_recovered_after_failed_daily_wor
     assert status["today_formal_plan_status_kind"] == "recovered_after_failed_daily_workflow"
     assert status["today_formal_plan_banner_level"] == "warning"
     assert status["latest_daily_workflow_trader_plan_export_status"] == "failed"
-    assert status["latest_trader_plan_export_status"] == "completed"
+    assert "latest_trader_plan_export_status" not in status
 
 
 def test_build_today_workflow_plan_status_marks_missing_when_no_formal_plan_even_if_history_exists(
@@ -1802,7 +1804,7 @@ def test_build_today_workflow_plan_status_marks_missing_when_no_formal_plan_even
     history_dir = tmp_path / "data_cache" / "data_update_history"
     history_dir.mkdir(parents=True, exist_ok=True)
     write_json(
-        history_dir / "daily_failed.json",
+        history_dir / "daily_workflow_20260617_173000_trader_plan_export.json",
         {
             "task_id": "daily_workflow_20260617_173000_trader_plan_export",
             "task_type": "trader_plan_export",
@@ -1825,6 +1827,40 @@ def test_build_today_workflow_plan_status_marks_missing_when_no_formal_plan_even
     assert status["current_formal_exists"] is False
     assert status["today_formal_plan_status_kind"] == "missing"
     assert status["today_formal_plan_banner_level"] == "error"
+
+
+def test_formal_plan_history_status_skips_unrelated_task_json(tmp_path: Path) -> None:
+    history_dir = tmp_path / "data_cache" / "data_update_history"
+    history_dir.mkdir(parents=True)
+    matching_path = history_dir / "daily_workflow_20260618_173000_trader_plan_export.json"
+    write_json(
+        matching_path,
+        {
+            "task_id": matching_path.stem,
+            "task_type": "trader_plan_export",
+            "status": "completed",
+            "completed_at": "2026-06-18T18:00:00+08:00",
+            "metadata": {
+                "as_of_date": "2026-06-18",
+                "workflow_id": "daily_workflow_20260618_173000",
+            },
+        },
+    )
+    for index in range(50):
+        write_json(history_dir / f"unrelated_task_{index:03d}.json", {"task_type": "other"})
+
+    original_reader = workflow_readouts._try_read_json_dict
+    with (
+        patch("zservices.jobs.data_update_scheduler.defaults.resolve_history_dir", return_value=str(history_dir)),
+        patch.object(workflow_readouts, "_try_read_json_dict", wraps=original_reader) as mock_read,
+    ):
+        status = workflow_readouts._build_today_formal_plan_history_status(
+            as_of_date="2026-06-18",
+            formal_plan_path=None,
+        )
+
+    assert status["latest_daily_workflow_trader_plan_export_status"] == "completed"
+    assert [call.args[0] for call in mock_read.call_args_list] == [matching_path]
 
 
 def test_build_formal_plan_status_warns_when_account_inputs_are_stale(
@@ -2346,7 +2382,8 @@ def test_trading_plan_page_opening_overview_uses_existing_plan_facts() -> None:
     assert market["breadth_signal"] == "YELLOW"
     assert market["breadth"] == "52.0%"
     assert market["directions"] == "up/flat/up"
-    assert market["sector_resonance"] == "0.45"
+    # research-only 板块验证不能冒充计划日的当日板块共振事实。
+    assert market["sector_resonance"] == "N/A"
     assert budget["target_gross_exposure"] == "80.0%"
     assert budget["total_exposure_after"] == "65.0%"
     assert budget["remaining_unallocated"] == "15.0%"
@@ -2384,6 +2421,8 @@ def test_trading_plan_page_render_plan_defers_low_priority_sections_by_default()
         patch.object(page, "_render_opening_overview") as mock_overview,
         patch.object(page, "_render_distribution_plan_adjustment_summary") as mock_adjustment,
         patch.object(page, "_render_pending_research_sections") as mock_pending_research,
+        patch.object(page, "_render_team_gate_weight_strategy") as mock_weights,
+        patch.object(page, "_render_ai_trading_decision_comparison") as mock_ai_plan,
         patch.object(page, "_render_plan_detail_sections") as mock_detail,
     ):
         mock_st.columns.side_effect = lambda n: [nullcontext() for _ in range(n)]
@@ -2394,6 +2433,8 @@ def test_trading_plan_page_render_plan_defers_low_priority_sections_by_default()
     mock_overview.assert_not_called()
     mock_adjustment.assert_not_called()
     mock_pending_research.assert_not_called()
+    mock_weights.assert_called_once_with(full_plan)
+    mock_ai_plan.assert_called_once_with(full_plan)
     mock_detail.assert_not_called()
     assert any("trading-plan-detail-font-tuning" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
     assert any("font-size: 18px" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
@@ -2419,6 +2460,8 @@ def test_trading_plan_page_render_plan_shows_low_priority_sections_on_demand() -
         patch.object(page, "_render_opening_overview") as mock_overview,
         patch.object(page, "_render_distribution_plan_adjustment_summary") as mock_adjustment,
         patch.object(page, "_render_pending_research_sections") as mock_pending_research,
+        patch.object(page, "_render_team_gate_weight_strategy") as mock_weights,
+        patch.object(page, "_render_ai_trading_decision_comparison") as mock_ai_plan,
         patch.object(page, "_render_plan_detail_sections") as mock_detail,
     ):
         mock_st.columns.side_effect = lambda n: [nullcontext() for _ in range(n)]
@@ -2429,6 +2472,8 @@ def test_trading_plan_page_render_plan_shows_low_priority_sections_on_demand() -
     mock_overview.assert_called_once()
     mock_adjustment.assert_called_once_with(plan_date="2026-05-05")
     mock_pending_research.assert_called_once()
+    mock_weights.assert_called_once_with(full_plan)
+    mock_ai_plan.assert_called_once_with(full_plan)
     mock_detail.assert_called_once_with(full_plan)
 
 
@@ -2438,7 +2483,7 @@ def test_trading_plan_page_render_content_only_renders_selected_root_section() -
     with (
         patch("zui.pages.trading_plan_page.st.markdown"),
         patch("zui.pages.trading_plan_page.st.radio", return_value="history_plan"),
-        patch.object(page, "_init_services"),
+        patch.object(page, "_init_services") as mock_init_services,
         patch.object(page, "_render_new_plan_tab") as mock_new,
         patch.object(page, "_render_history_tab") as mock_history,
     ):
@@ -2446,6 +2491,24 @@ def test_trading_plan_page_render_content_only_renders_selected_root_section() -
 
     mock_history.assert_called_once()
     mock_new.assert_not_called()
+    mock_init_services.assert_not_called()
+
+
+def test_trading_plan_page_market_overview_initializes_market_env_lazily() -> None:
+    page = TradingPlanPage()
+
+    with (
+        patch.object(page, "_init_services") as mock_init_services,
+        patch.object(page, "_get_market_environment_multi", return_value=[]) as mock_get_env,
+        patch(
+            "zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels.render_market_overview_panel"
+        ) as mock_render,
+    ):
+        page._render_market_overview_panel()
+
+    mock_init_services.assert_called_once_with()
+    mock_get_env.assert_called_once_with()
+    mock_render.assert_called_once()
 
 
 def test_trading_plan_page_detail_sections_renders_position_and_hides_evidence_in_expander() -> None:

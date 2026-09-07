@@ -704,6 +704,115 @@ def test_task_request_inbox_merges_extra_metadata_into_data_download_task(
     assert md.get('data_types') == ['margin']
 
 
+@pytest.mark.parametrize(
+    ("mode", "raw_data_types"),
+    [
+        ("daily", []),
+        ("initial_download", []),
+        ("weekly_redownload", []),
+        ("daily", [""]),
+        ("daily", "margin"),
+    ],
+)
+def test_task_request_inbox_rejects_invalid_explicit_download_data_types(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    raw_data_types: object,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    scheduler = _FakeScheduler()
+
+    req = submit_task_request(
+        request_type="data_download",
+        payload={"download_mode": mode, "data_types": raw_data_types},
+        source="test",
+        paths=paths,
+    )
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=0,
+    )
+
+    assert summary["rejected"] == 1
+    assert scheduler.created == []
+    receipt = try_read_task_request_receipt(
+        request_id=str(req["request_id"]),
+        paths=paths,
+    )
+    assert receipt is not None
+    assert receipt["status"] == "rejected"
+    assert "data_download_data_types" in str(receipt.get("reasons"))
+
+
+@pytest.mark.parametrize("raw_mode", ["", "unknown", "sector_snapshot", 123])
+def test_task_request_inbox_rejects_invalid_external_download_mode(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    raw_mode: object,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    scheduler = _FakeScheduler()
+    request = submit_task_request(
+        request_type="data_download",
+        payload={"download_mode": raw_mode},
+        source="test",
+        paths=paths,
+    )
+
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=0,
+    )
+
+    assert summary["rejected"] == 1
+    assert scheduler.created == []
+    receipt = try_read_task_request_receipt(
+        request_id=str(request["request_id"]),
+        paths=paths,
+    )
+    assert receipt is not None
+    assert receipt["status"] == "rejected"
+    assert "download_mode" in str(receipt.get("reasons"))
+
+
+def test_task_request_inbox_canonical_download_mode_overrides_extra_metadata(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    scheduler = _FakeScheduler()
+    submit_task_request(
+        request_type="data_download",
+        payload={
+            "download_mode": "daily",
+            "extra_metadata": {"download_mode": "unknown", "request_id": "forged"},
+        },
+        source="test",
+        paths=paths,
+    )
+
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=0,
+    )
+
+    assert summary["accepted"] == 1
+    assert len(scheduler.created) == 1
+    metadata = scheduler.created[0][2]
+    assert metadata["download_mode"] == "daily"
+    assert metadata["request_id"] != "forged"
+
+
 def test_task_request_inbox_promotes_top_level_data_download_date_into_task_metadata(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

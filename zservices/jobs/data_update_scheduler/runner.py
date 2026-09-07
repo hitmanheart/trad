@@ -300,9 +300,19 @@ def execute_task(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask) ->
             if _task_marked_timeout(task):
                 logger.warning("任务已被超时收口，忽略迟到完成结果: %s", task.task_id)
                 return
-            task.status = scheduler.TaskStatus.COMPLETED
+            if task.status != scheduler.TaskStatus.SKIPPED:
+                task.status = scheduler.TaskStatus.COMPLETED
             task.completed_at = datetime.datetime.now()
-            logger.info("任务完成: %s", task.task_id)
+            if task.status == scheduler.TaskStatus.SKIPPED:
+                logger.warning(
+                    "任务按门禁跳过: %s, reason=%s",
+                    task.task_id,
+                    task.metadata.get("scheduler_skip_reason")
+                    if isinstance(task.metadata, dict)
+                    else "",
+                )
+            else:
+                logger.info("任务完成: %s", task.task_id)
         else:
             task.status = scheduler.TaskStatus.FAILED
             task.error_message = f"未知的任务类型: {task.task_type}"

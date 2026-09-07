@@ -2507,6 +2507,62 @@ def _build_high_budget_report_base_fields(
     }
 
 
+def _build_high_budget_terminal_exception_report(
+    *,
+    status: str,
+    bid: str,
+    reason: str,
+    message: str,
+    exception_type: str,
+    traders: list[str],
+    args: argparse.Namespace,
+    run_started_at_utc: str,
+    progress_state: dict[str, Any] | None,
+    total_units: int,
+    base_schedule_path: Path,
+    generated_schedule_path: Path,
+    preflight: dict[str, Any],
+    market_env_preflight: dict[str, Any],
+    plan_input_consistency_preflight: dict[str, Any],
+    last_event: str,
+    last_event_detail: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build one terminal facts-only report for an interrupted outer run."""
+    state = dict(progress_state or {})
+    finished_at_utc = _utc_now_iso()
+    return {
+        "status": str(status),
+        "facts_only": True,
+        "batch_id": str(bid),
+        "tool": _MANUAL_COMPAT_TOOL,
+        "mode": "manual_compat",
+        "dry_run": bool(args.dry_run),
+        "reason": str(reason),
+        "message": str(message or ""),
+        "exception_type": str(exception_type or ""),
+        "trader_types": list(traders),
+        "started_at_utc": str(run_started_at_utc or ""),
+        "finished_at_utc": finished_at_utc,
+        "base_schedule_path": str(base_schedule_path.as_posix()),
+        "generated_schedule_path": str(generated_schedule_path.as_posix()),
+        "preflight": dict(preflight),
+        "market_env_daily_facts_preflight": dict(market_env_preflight),
+        "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
+        "progress": {
+            "current_pass_index": state.get("current_pass_index"),
+            "completed_units": int(state.get("completed_units") or 0),
+            "total_units": max(int(total_units), 1),
+            "completed_traders": list(state.get("completed_traders") or []),
+            "last_completed_trader": str(state.get("last_completed_trader") or ""),
+            "last_event": str(last_event or state.get("last_event") or ""),
+            "last_event_detail": dict(last_event_detail or state.get("last_event_detail") or {}),
+        },
+        "last_event": str(last_event or ""),
+        "last_event_detail": dict(last_event_detail or {}),
+        "profile": _build_high_budget_report_profile_from_args(args),
+    }
+
+
 def _build_high_budget_pass_failure_exit_kwargs(
     *,
     status: str,
@@ -3241,6 +3297,12 @@ def _finalize_stale_high_budget_progress(
 
 
 def _persist_high_budget_report(*, bid: str, report: dict[str, Any]) -> Path:
+    report = dict(report)
+    report.setdefault("mode", "manual_compat")
+    report.setdefault("dry_run", bool(_as_dict(report.get("profile")).get("dry_run", False)))
+    finished_at_utc = str(report.get("finished_at_utc") or "").strip() or _utc_now_iso()
+    report["finished_at_utc"] = finished_at_utc
+    report.setdefault("started_at_utc", finished_at_utc)
     report_path = _REPORT_ROOT / f"{bid}.json"
     _write_json(report_path, report)
     _write_json(_MANUAL_COMPAT_REPORT_LAST_PATH, report)

@@ -410,12 +410,15 @@ class DataUpdateSchedulerCoreMixin:
         reconcile = _as_dict(snapshot_reconcile)
         snapshot_meta = _as_dict(reconcile.get("snapshot"))
         host_meta = _as_dict(reconcile.get("host"))
-        latest_common = str(
-            snapshot_meta.get("latest_common_trade_date")
-            or host_meta.get("latest_common_trade_date")
-            or ""
-        ).strip()
+        # Formal plan-gap repair consumes the live unified data tree.  The
+        # mounted snapshot is intentionally frozen for research/replay and
+        # can legitimately lag the host after a daily download.  Prefer the
+        # host date; use the snapshot only when the host diagnostic is absent.
+        host_latest = str(host_meta.get("latest_common_trade_date") or "").strip()
+        snapshot_latest = str(snapshot_meta.get("latest_common_trade_date") or "").strip()
+        latest_common = host_latest or snapshot_latest
         out = self._build_startup_gap_repair_result(latest_common=latest_common)
+        out["latest_common_trade_date_source"] = "host" if host_latest else "snapshot_fallback"
         if not latest_common:
             out["reason"] = "missing_latest_common_trade_date"
             return out

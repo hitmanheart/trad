@@ -978,8 +978,16 @@ class DataDownloadWebService:
                         )
                 except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
                     logger.debug("emit_alert_initial_global_failed", exc_info=True)
+                global_only_success = not failed_global and not failed_symbol_range
                 return {
-                    "status": "success",
+                    "status": "success" if global_only_success else "failed",
+                    "error": None
+                    if global_only_success
+                    else (
+                        "initial_download_incomplete:"
+                        f" failed_global={len(failed_global)};"
+                        f" failed_symbol_range={len(failed_symbol_range)}"
+                    ),
                     "total_days": 0,
                     "downloaded_days": 0,
                     "success_days": 0,
@@ -1063,8 +1071,29 @@ class DataDownloadWebService:
             except DOWNLOAD_BEST_EFFORT_EXCEPTIONS:
                 logger.debug("emit_alert_initial_range_failed", exc_info=True)
 
+            failed_period = [
+                r for r in period_results if isinstance(r, dict) and r.get("status") != "success"
+            ]
+            failed_global = [
+                r for r in global_results if isinstance(r, dict) and r.get("status") != "success"
+            ]
+            failed_symbol_range = [
+                r for r in symbol_range_results if isinstance(r, dict) and r.get("status") != "success"
+            ]
+            initial_success = not (
+                failed_count > 0 or failed_global or failed_period or failed_symbol_range
+            )
             return {
-                "status": "success",
+                "status": "success" if initial_success else "failed",
+                "error": None
+                if initial_success
+                else (
+                    "initial_download_incomplete:"
+                    f" failed_days={failed_count};"
+                    f" failed_global={len(failed_global)};"
+                    f" failed_period={len(failed_period)};"
+                    f" failed_symbol_range={len(failed_symbol_range)}"
+                ),
                 "total_days": total_days,
                 "downloaded_days": total_days,  # 已尝试下载的天数
                 "success_days": success_count,
@@ -2306,11 +2335,20 @@ class DataDownloadWebService:
             today = datetime.now()
             three_years_ago = (today - timedelta(days=1095)).strftime('%Y-%m-%d')
 
-            # 检查所有每日数据类型的最早数据日期
-            # 使用元数据扫描各数据类型的开始日期
+            # Align the readiness hint with the UI's default initial-download set.
+            # Optional bounded data (for example cyq_perf) must not keep this
+            # default readiness hint permanently red.
+            required_types = [
+                data_type
+                for data_type in DAILY_UPDATE_DATA_TYPES
+                if data_type not in D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES
+            ]
             earliest_dates: list[str] = []
             ssot_missing_types: list[str] = []
-            for data_type in DAILY_UPDATE_DATA_TYPES:
+            invalid_metadata_types: list[str] = []
+            types_needing_download: list[str] = []
+            earliest_date_by_type: dict[str, str | None] = {}
+            for data_type in required_types:
                 try:
                     # SSOT-first：从 unified metadata 索引推断最早日期（避免 legacy 扫描器依赖）
                     try:
@@ -2359,14 +2397,29 @@ class DataDownloadWebService:
                                 if version_keys:
                                     earliest = _iso_from_yyyymmdd(min(version_keys))
 
+                        data_type_value = str(dt.value)
+                        earliest_date_by_type[data_type_value] = earliest
                         if earliest:
                             earliest_dates.append(earliest)
+                            earliest_dt = datetime.strptime(earliest, '%Y-%m-%d')
+                            if (today - earliest_dt).days < 1095:
+                                types_needing_download.append(data_type_value)
+                        else:
+                            invalid_metadata_types.append(data_type_value)
+                            types_needing_download.append(data_type_value)
                         continue
 
                     # B2：不再 fallback legacy。记录缺失类型，供 UI 显式展示/排障。
-                    ssot_missing_types.append(str(dt.value))
+                    data_type_value = str(dt.value)
+                    earliest_date_by_type[data_type_value] = None
+                    ssot_missing_types.append(data_type_value)
+                    types_needing_download.append(data_type_value)
                 except (OSError, JSONDecodeError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                     logger.debug(f"获取 {getattr(data_type, 'value', data_type)} 最早日期失败: {e}")
+                    data_type_value = str(getattr(data_type, "value", data_type))
+                    earliest_date_by_type[data_type_value] = None
+                    invalid_metadata_types.append(data_type_value)
+                    types_needing_download.append(data_type_value)
                     continue
 
             if not earliest_dates:
@@ -2378,6 +2431,9 @@ class DataDownloadWebService:
                     "earliest_date": None,
                     "days_diff": 0,
                     "ssot_missing_types": ssot_missing_types,
+                    "invalid_metadata_types": sorted(set(invalid_metadata_types)),
+                    "types_needing_download": sorted(set(types_needing_download)),
+                    "earliest_date_by_type": earliest_date_by_type,
                 }
 
             # 找出最早的日期
@@ -2387,8 +2443,10 @@ class DataDownloadWebService:
             earliest_dt = datetime.strptime(earliest_date, '%Y-%m-%d')
             days_diff = (today - earliest_dt).days
 
-            # 少于3年（1095天）则需要初始下载
-            need_download = days_diff < 1095
+            # Every required type must independently reach the requested start
+            # boundary. A global minimum lets one old dataset hide all newer ones.
+            types_needing_download = sorted(set(types_needing_download))
+            need_download = bool(types_needing_download)
 
             return {
                 "status": "success",
@@ -2397,6 +2455,9 @@ class DataDownloadWebService:
                 "earliest_date": earliest_date,
                 "days_diff": days_diff,
                 "ssot_missing_types": ssot_missing_types,
+                "invalid_metadata_types": sorted(set(invalid_metadata_types)),
+                "types_needing_download": types_needing_download,
+                "earliest_date_by_type": earliest_date_by_type,
             }
 
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:

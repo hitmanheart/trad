@@ -149,6 +149,39 @@ def _compact_request() -> dict[str, object]:
     return request
 
 
+def _compact_request_for_day(*, as_of_date: str, execution_date: str) -> dict[str, object]:
+    request = _compact_request()
+    decision_clock = _dict(request["decision_clock"])
+    decision_clock.update(
+        {
+            "as_of_date": as_of_date,
+            "decision_cutoff": f"{as_of_date}T19:50:56+08:00",
+            "execution_date": execution_date,
+        }
+    )
+    request["decision_clock"] = decision_clock
+    model_input = _dict(request["model_input"])
+    decision_context = _dict(model_input["decision_context"])
+    decision_context.update(
+        {
+            "as_of_date": as_of_date,
+            "decision_cutoff": f"{as_of_date}T19:50:56+08:00",
+            "execution_date": execution_date,
+        }
+    )
+    model_input["decision_context"] = decision_context
+    evidence = _dict(model_input["evidence"])
+    evidence["as_of_date"] = as_of_date
+    model_input["evidence"] = evidence
+    request["model_input"] = model_input
+    request["ai_input_fingerprint"] = calculate_ai_input_fingerprint(
+        decision_clock=decision_clock,
+        upstream_identity_refs=_dict(request["upstream_identity_refs"]),
+        model_input=model_input,
+    )
+    return request
+
+
 def _response() -> dict[str, object]:
     decisions: dict[str, object] = {}
     for trader in TRADERS:
@@ -339,6 +372,110 @@ def _validate(project_root: Path, policy_path: Path, research_root: Path, reques
         policy_path=policy_path,
         research_root=research_root,
     )
+
+
+def test_same_policy_identity_can_publish_on_different_days(tmp_path: Path) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+
+    first = publish_ai_trading_decision_outbox(
+        compact_request=_compact_request(),
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+    )
+    second = publish_ai_trading_decision_outbox(
+        compact_request=_compact_request_for_day(
+            as_of_date="2026-08-27",
+            execution_date="2026-08-28",
+        ),
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+    )
+
+    assert first["status"] == "published"
+    assert second["status"] == "published"
+    assert first["request_id"] != second["request_id"]
+    assert len(list((research / "outbox").glob("atd_*.json"))) == 2
+
+
+def test_same_policy_version_rejects_bundle_drift_without_new_outbox(tmp_path: Path) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+    publish_ai_trading_decision_outbox(
+        compact_request=_compact_request(),
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+    )
+    before = {path.name for path in (research / "outbox").glob("atd_*.json")}
+    skill_path = project / "ai_trading/skills/stock-discovery/SKILL.md"
+    skill_path.write_text(skill_path.read_text(encoding="utf-8") + "\nfixture drift\n", encoding="utf-8")
+
+    with pytest.raises(
+        ValueError,
+        match="ai_trading_decision_policy_version_identity_drift",
+    ):
+        publish_ai_trading_decision_outbox(
+            compact_request=_compact_request_for_day(
+                as_of_date="2026-08-27",
+                execution_date="2026-08-28",
+            ),
+            project_root=project,
+            policy_path=policy,
+            research_root=research,
+        )
+
+    assert {path.name for path in (research / "outbox").glob("atd_*.json")} == before
+
+
+def test_policy_version_upgrade_allows_new_bundle_identity(tmp_path: Path) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+    publish_ai_trading_decision_outbox(
+        compact_request=_compact_request(),
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+    )
+    skill_path = project / "ai_trading/skills/stock-discovery/SKILL.md"
+    skill_path.write_text(skill_path.read_text(encoding="utf-8") + "\nfixture drift\n", encoding="utf-8")
+    policy_payload = _dict(json.loads(policy.read_text(encoding="utf-8")))
+    policy_payload["policy_version"] = "fixture-policy-v2"
+    _write_json(policy, policy_payload)
+
+    result = publish_ai_trading_decision_outbox(
+        compact_request=_compact_request_for_day(
+            as_of_date="2026-08-27",
+            execution_date="2026-08-28",
+        ),
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+    )
+
+    assert result["status"] == "published"
+    assert len(list((research / "outbox").glob("atd_*.json"))) == 2
+
+
+def test_publish_lock_busy_fails_without_writing_outbox(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+
+    def _busy_lock(**_: object) -> object:
+        raise exchange.ProcessLockBusy("fixture_busy")
+
+    monkeypatch.setattr(exchange, "acquire_process_lock", _busy_lock)
+
+    with pytest.raises(ValueError, match="ai_trading_decision_outbox_publish_busy"):
+        publish_ai_trading_decision_outbox(
+            compact_request=_compact_request(),
+            project_root=project,
+            policy_path=policy,
+            research_root=research,
+        )
+
+    assert not list((research / "outbox").glob("atd_*.json"))
 
 
 def test_fixed_success_sample_publishes_validated_history(tmp_path: Path) -> None:

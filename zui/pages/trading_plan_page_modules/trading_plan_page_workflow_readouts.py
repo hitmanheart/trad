@@ -26,6 +26,7 @@ from zui.services.trading_plan_read_model import (
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+_PROJECT_LOCAL_TIMEZONE = timezone(timedelta(hours=8))
 
 
 def _try_read_json_dict(path: Path) -> JsonDict | None:
@@ -257,7 +258,7 @@ def _parse_iso_datetime_or_none(value: object) -> datetime | None:
     except ValueError:
         return None
     if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=timezone.utc)
+        return parsed.replace(tzinfo=_PROJECT_LOCAL_TIMEZONE).astimezone(timezone.utc)
     return parsed.astimezone(timezone.utc)
 
 
@@ -269,22 +270,22 @@ def _task_history_time_key(payload: JsonDict) -> str:
     return ""
 
 
-def _build_latest_task_fact_for_as_of_date(
+def _build_latest_daily_plan_export_fact_for_as_of_date(
     *,
     history_dir: Path,
     as_of_date: str,
-    task_type: str,
-    workflow_prefix: str | None = None,
 ) -> JsonDict | None:
     if not history_dir.exists() or not history_dir.is_dir():
         return None
     latest: JsonDict | None = None
     latest_key = ""
-    for path in sorted(history_dir.glob("*.json")):
+    # The workflow date in task_id can be one day after metadata.as_of_date,
+    # so filter by the stable task family and validate the payload date.
+    for path in sorted(history_dir.glob("daily_workflow_*_trader_plan_export*.json")):
         payload = _try_read_json_dict(path)
         if not isinstance(payload, dict):
             continue
-        if str(payload.get("task_type") or "").strip() != task_type:
+        if str(payload.get("task_type") or "").strip() != "trader_plan_export":
             continue
         metadata = payload.get("metadata")
         if not isinstance(metadata, dict):
@@ -292,7 +293,7 @@ def _build_latest_task_fact_for_as_of_date(
         if str(metadata.get("as_of_date") or "").strip() != as_of_date:
             continue
         workflow_id = str(metadata.get("workflow_id") or "").strip()
-        if workflow_prefix and not workflow_id.startswith(workflow_prefix):
+        if not workflow_id.startswith("daily_workflow_"):
             continue
         payload_key = _task_history_time_key(payload)
         if latest is None or payload_key >= latest_key:
@@ -308,24 +309,14 @@ def _build_today_formal_plan_history_status(
     formal_plan_path: Path | None,
 ) -> JsonDict:
     history_dir = _resolve_data_update_history_dir_for_ui()
-    latest_daily_export = _build_latest_task_fact_for_as_of_date(
+    latest_daily_export = _build_latest_daily_plan_export_fact_for_as_of_date(
         history_dir=history_dir,
         as_of_date=as_of_date,
-        task_type="trader_plan_export",
-        workflow_prefix="daily_workflow_",
-    )
-    latest_export = _build_latest_task_fact_for_as_of_date(
-        history_dir=history_dir,
-        as_of_date=as_of_date,
-        task_type="trader_plan_export",
     )
     formal_exists = formal_plan_path is not None
     daily_status = str((latest_daily_export or {}).get("status") or "").strip().lower()
-    latest_status = str((latest_export or {}).get("status") or "").strip().lower()
     daily_completed_at = str((latest_daily_export or {}).get("completed_at") or "").strip()
-    latest_completed_at = str((latest_export or {}).get("completed_at") or "").strip()
     daily_completed_dt = _parse_iso_datetime_or_none(daily_completed_at)
-    latest_completed_dt = _parse_iso_datetime_or_none(latest_completed_at)
     plan_mtime_dt: datetime | None = None
     if formal_plan_path is not None:
         try:
@@ -335,10 +326,9 @@ def _build_today_formal_plan_history_status(
     recovered_after_failed_daily = (
         formal_exists
         and daily_status == "failed"
-        and (
-            (latest_status == "completed" and daily_completed_dt is not None and latest_completed_dt is not None and latest_completed_dt > daily_completed_dt)
-            or (daily_completed_dt is not None and plan_mtime_dt is not None and plan_mtime_dt > daily_completed_dt)
-        )
+        and daily_completed_dt is not None
+        and plan_mtime_dt is not None
+        and plan_mtime_dt > daily_completed_dt
     )
     if not formal_exists:
         status_kind = "missing"
@@ -362,10 +352,6 @@ def _build_today_formal_plan_history_status(
         "latest_daily_workflow_trader_plan_export_task_id": str((latest_daily_export or {}).get("task_id") or ""),
         "latest_daily_workflow_trader_plan_export_completed_at": daily_completed_at,
         "latest_daily_workflow_trader_plan_export_error_message": str((latest_daily_export or {}).get("error_message") or ""),
-        "latest_trader_plan_export_status": latest_status,
-        "latest_trader_plan_export_task_id": str((latest_export or {}).get("task_id") or ""),
-        "latest_trader_plan_export_completed_at": latest_completed_at,
-        "latest_trader_plan_export_error_message": str((latest_export or {}).get("error_message") or ""),
         "today_formal_plan_status_kind": status_kind,
         "today_formal_plan_banner_level": banner_level,
         "today_formal_plan_banner_text": banner_text,

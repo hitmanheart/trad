@@ -104,6 +104,7 @@ def _seed_outcome(
     index: int,
     policy_version: str = "fixture-v1",
     model: str = "gpt-fixture",
+    bundle_marker: str | None = None,
     ai_call_valid: bool = True,
     modified_traders: set[str] | None = None,
     market_state: str = "neutral+medium_volatility",
@@ -133,7 +134,7 @@ def _seed_outcome(
         "model": model,
         "reasoning_effort": "high",
     }
-    bundle_sha256 = _content_digest({"bundle": policy_version})
+    bundle_sha256 = _content_digest({"bundle": bundle_marker or policy_version})
     fingerprint = _content_digest({"request_id": request_id})
     outbox: dict[str, object] = {
         "request_id": request_id,
@@ -204,6 +205,7 @@ def _seed_days(
     lane_values: dict[str, list[dict[str, float]]],
     policy_versions: list[str] | None = None,
     models: list[str] | None = None,
+    bundle_markers: list[str] | None = None,
     ai_valid: list[bool] | None = None,
     modified_traders: set[str] | None = None,
 ) -> list[str]:
@@ -225,6 +227,7 @@ def _seed_days(
             index=index + 1,
             policy_version=(policy_versions or ["fixture-v1"] * outcome_count)[index],
             model=(models or ["gpt-fixture"] * outcome_count)[index],
+            bundle_marker=(bundle_markers or [None] * outcome_count)[index],
             ai_call_valid=(ai_valid or [True] * outcome_count)[index],
             modified_traders=modified_traders,
             market_state=("upward+low_volatility" if index % 2 == 0 else "downward+high_volatility"),
@@ -513,8 +516,39 @@ def test_same_policy_version_cannot_change_model_identity(tmp_path: Path) -> Non
         models=["gpt-a", "gpt-b"],
     )
 
-    with pytest.raises(ValueError, match="same_policy_identity_drift"):
-        _resolve(project, research, formal)
+    result = _resolve(project, research, formal)
+
+    assert result["status"] == "unavailable"
+    assert result["reasons"] == ["ai_forward_evaluation_same_policy_identity_drift"]
+    assert result["policy_version"] == "fixture-v1"
+    assert result["outcome_day_count"] == 2
+    assert "metrics_by_lane" not in result
+    assert "comparisons" not in result
+    assert "checkpoints" not in result
+
+
+def test_same_policy_version_bundle_drift_is_unavailable_without_metrics(
+    tmp_path: Path,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(2) for lane in ("F", "R", "A")}
+    _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=2,
+        lane_values=values,
+        bundle_markers=["bundle-a", "bundle-b"],
+    )
+
+    result = _resolve(project, research, formal)
+
+    assert result["status"] == "unavailable"
+    assert result["reasons"] == ["ai_forward_evaluation_same_policy_identity_drift"]
+    assert result["outcome_day_count"] == 2
+    assert len(result["selection_evidence"]) == 2
+    assert "metrics_by_lane" not in result
+    assert "comparisons" not in result
+    assert "checkpoints" not in result
 
 
 def test_day_5_is_observation_only_even_when_a_loses_money(tmp_path: Path) -> None:

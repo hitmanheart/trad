@@ -200,6 +200,36 @@ def test_execute_task_does_not_mark_late_timeout_result_completed(
     assert scheduler.persisted == 0
 
 
+def test_execute_task_preserves_intentional_skipped_status_and_no_downstream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(runner, "run_data_update_task_preflight", lambda **_kwargs: None)
+    task = DataUpdateTask(
+        task_id="lgbm-waiting-for-adjusted-candidate",
+        task_type=DataUpdateTaskType.LGBM_WEEKLY_TRAINING,
+        priority=TaskPriority.HIGH,
+        dependent_tasks=["deployment"],
+    )
+    scheduler = _Scheduler(task)
+    scheduler.task_queues[TaskPriority.LOW].clear()
+    scheduler._task_handlers = {
+        DataUpdateTaskType.LGBM_WEEKLY_TRAINING: _skip_handler,
+    }
+
+    execute_task(_runner_host(scheduler), task)
+
+    assert task.status == TaskStatus.SKIPPED
+    assert scheduler.completed_tasks[task.task_id] is task
+    assert scheduler.persisted == 1
+    assert list(scheduler.task_queues[TaskPriority.LOW]) == []
+
+
+def _skip_handler(task: DataUpdateTask, _context: object) -> None:
+    task.status = TaskStatus.SKIPPED
+    task.metadata["skip_downstream"] = True
+    task.metadata["scheduler_skip_reason"] = "awaiting_adjusted_price_candidate_oos"
+
+
 def test_formal_history_reconciliation_failure_is_persisted_and_alerted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
