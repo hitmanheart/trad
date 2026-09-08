@@ -181,7 +181,7 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 - 周/月复盘：`tools/run_ai_trading_performance_retro.py`
 - 数据健康任务注册：`tools/windows/register_ai_data_health_tasks.ps1`
 - 数据健康主机 runner：`tools/windows/run_ai_data_health_host.ps1`
-- 数据健康 Docker 入口：`tools/run_ai_data_health_check.py`（仅复用统一 coverage audit / downloader；按存储语义检查日快照、全局快照和季报期快照，并通过 scheduler inbox 做已有规则支持的有界补缺；margin 缺文件或交易所不完整时使用 `force_download` 重拉并复验；季报 `partial` 先报告，必须走 period-aware scheduler 补齐；不参与交易或训练）
+- 数据健康 Docker 入口：`tools/run_ai_data_health_check.py`（仅复用统一 coverage audit / downloader；按存储语义检查日快照、全局快照和季报期快照，并通过 scheduler inbox 做已有规则支持的有界补缺；margin 缺文件或交易所不完整时使用 `force_download` 重拉并复验；融资融券按供应商滞后一交易日发布，当前日缺口只记录为 deferred，不提交无效补拉；季报 `partial` 先报告，必须走 period-aware scheduler 补齐；不参与交易或训练）
 
 健康任务对同一日期/季度使用确定性 request_id，并在 receipt/processed/failed 终态存在时跳过重复投递；因此每日与周度任务可安全重复运行，不会为同一缺口堆积下载任务。
 

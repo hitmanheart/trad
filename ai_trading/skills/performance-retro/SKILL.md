@@ -32,6 +32,18 @@ If the evaluation is not ready for a horizon or mixes incomparable identities, r
 8. When the evaluation status is `collecting`, `insufficient_evidence`, or `unavailable`, return a read-only capability report rather than a performance conclusion. Explain which lane facts are present, why return/drawdown cannot yet be compared, and the minimum evidence needed next. `fallback` or seed-prefix days are continuity facts, not valid AI alpha samples.
 9. Treat `A-F`, `A-R`, and `F-R` as three views of the same trad internal comparison: `A-F` is the business question, `A-R` isolates AI changes, and `F-R` explains deterministic downstream effects. Keep the independent AI research line outside these comparisons.
 
+## 按需 A 轨决策回溯（轻量、无新增事实层）
+
+当用户或周/月复盘需要解释某类交易、理由或执行差异时，沿用现有产物做只读回溯，不创建新的评价脚本、账本、评分字段或报告根：
+
+1. 以现有前瞻评价为主入口；仅在评价明确标出证据缺口时，按同一事件读取已封存的 A 轨计划、模型响应、执行选择、`account_events`、账户快照及其来源 hash。
+2. 用现有身份字段组合定位事件：计划日期/执行日期、request 或 plan 身份、`source_plan_path`、`source_plan_sha256`、席位、标的和动作/目标变化。该组合只作为当前回溯键，不宣称新的稳定 schema；若发现同一事件无法唯一关联，记录缺口并提出最小修订候选，不自行加字段。
+3. 过程判断只使用决策时点可见的计划、`reason_codes`、`evidence_refs` 和冻结输入；成交后的价格、收益和账户结果只能放在结果段，不能倒推“理由正确/错误”或“规则遵守/违反”。
+4. 按席位、市场状态、理由类别、目标变化和成熟持有窗口组织样本。缺少理由、输入或成交关联时标记 `unobservable`/`insufficient_evidence`，不得用标题、模型自述或事后行情补猜。
+5. 输出“事实 → 过程解释 → 结果 → 反例/不确定性 → 候选改进”五段式结论。候选只进入本 skill 的周/月报告，仍按现有人工审核和 `trading_system.md` 生命周期处理；不自动发布、不改变 A 轨或正式 F 轨行为。
+
+该回溯是对现有前瞻评价的按需组织，不是新增一套历史 AI 回放或固定“科学性”结论。A 轨的 `research_only` 身份必须在报告中保留；其结果不能当作真实券商实盘收益。
+
 ## Proposal contract
 
 For each proposal state:
