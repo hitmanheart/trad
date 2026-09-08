@@ -60,6 +60,26 @@ def test_margin_coverage_issues_does_not_return_days_after_audit_cutoff() -> Non
     assert health._margin_coverage_issues(audit, end_day="20260830") == ["20260828"]
 
 
+def test_margin_coverage_issues_can_defer_unpublished_current_day() -> None:
+    audit = {
+        "datasets": [
+            {
+                "key": "margin_detail_snapshot",
+                "trailing_coverage_status": {
+                    "20260907": "complete",
+                    "20260908": "partial",
+                },
+            }
+        ]
+    }
+
+    assert health._margin_coverage_issues(
+        audit,
+        end_day="20260908",
+        exclude_days={"20260908"},
+    ) == []
+
+
 def test_latest_calendar_day_uses_previous_session_before_evening_publish_window(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

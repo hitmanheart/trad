@@ -21,6 +21,12 @@ description: Produce one A-track AI business target portfolio per trad seat from
 6. Set seat-local target positions for the current facts. Do not prescribe a fixed H2, H3, H5, or other holding period; the next daily decision must reassess the then-current evidence.
 7. Return only the `trading_decision_v1` structure. Preserve the `market-research` result in `external_evidence`; do not add prose outside the structured output.
 
+For a positive target, the AI may include `comfortable_buy_price` when the frozen
+price/structure evidence supports a concrete level. It is a display-only reference
+for the A-track plan; do not treat it as an order price or execution instruction.
+If the evidence does not support a defensible level, omit the field rather than
+guessing. Targets with position zero should omit it.
+
 Before marking a seat `ready`, perform a deterministic self-check: every current holding appears exactly once, every target symbol is eligible, no symbol is duplicated, every `evidence_refs` value is copied verbatim from a supplied JSON Pointer under that trader's subtree or a supplied shared root, and the summed target positions are at most `0.8` seat-local (each individual target is at most `0.4`). If any check cannot be satisfied from the input, mark the seat `partial` or `unavailable` with the evidence gap instead of emitting a guessed `ready` target.
 
 Read [references/evidence-policy.md](references/evidence-policy.md) when weighing facts or handling conflicts. Read [references/output-contract.md](references/output-contract.md) before producing the final structure.

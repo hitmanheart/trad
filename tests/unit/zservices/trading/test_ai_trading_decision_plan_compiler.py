@@ -203,6 +203,30 @@ def test_compiler_accepts_four_complete_ai_seats_without_writing() -> None:
     assert diagnostics["account_write_performed"] is False
 
 
+def test_compiler_preserves_optional_comfortable_buy_price_for_display_only() -> None:
+    response = _response()
+    decisions = _dict(response["decisions_by_trader"])
+    stable = _dict(decisions["stable"])
+    targets = [_dict(row) for row in _list(stable["targets"])]
+    targets[1]["comfortable_buy_price"] = 12.34
+    stable["targets"] = targets
+    decisions["stable"] = stable
+    response["decisions_by_trader"] = decisions
+
+    result = _compile(_compact_request(), response)
+    stable_targets = _dict(_dict(result["seats"])["stable"])["targets"]
+    candidate = next(
+        _dict(row) for row in _list(stable_targets) if _dict(row)["symbol"] == "000002.SZ"
+    )
+    assert candidate["comfortable_buy_price"] == 12.34
+    portfolio_candidate = next(
+        _dict(row)
+        for row in _list(result["portfolio_targets"])
+        if _dict(row)["symbol"] == "000002.SZ"
+    )
+    assert portfolio_candidate["comfortable_buy_price"] == 12.34
+
+
 def test_unified_portfolio_does_not_sum_same_symbol_across_seats() -> None:
     request = _compact_request()
     response = _response()

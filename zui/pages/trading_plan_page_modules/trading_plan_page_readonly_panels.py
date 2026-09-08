@@ -247,6 +247,22 @@ def _render_ai_plan_orders(
     order_rows: JsonRows,
     style_order_rows: Callable[[JsonRows], object] | None,
 ) -> None:
+    def _source_trader_text(row: JsonDict) -> str:
+        sources = [str(item).strip() for item in row.get("source_traders", []) if str(item).strip()]
+        if sources:
+            return "A-" + "/".join(sources)
+        return str(row.get("owner_trader_label") or row.get("owner_trader") or "-")
+
+    def _comfortable_price_text(row: JsonDict) -> str:
+        action = str(row.get("action") or "").strip()
+        value = row.get("comfortable_buy_price")
+        if action not in {"买入", "新建仓", "增仓"} or value in {None, ""}:
+            return "-"
+        try:
+            return f"{float(value):.2f}"
+        except (TypeError, ValueError, OverflowError):
+            return "-"
+
     execution_date = str(research_view.get("execution_date") or research_view.get("as_of_date") or "-")
     try:
         parsed_execution_date = date.fromisoformat(execution_date)
@@ -264,7 +280,8 @@ def _render_ai_plan_orders(
                 ),
                 "股数": _int_or_zero(row.get("quantity")),
                 "计划金额": _format_money_metric(row.get("value")),
-                "席位": str(row.get("owner_trader_label") or row.get("owner_trader") or "-"),
+                "推荐舒适价": _comfortable_price_text(row),
+                "来源TRADER": _source_trader_text(row),
             }
             for row in order_rows
         ]
@@ -293,7 +310,7 @@ def render_ai_trading_decision_comparison_panel(
     status = str(research_view.get("status") or "unavailable").strip().lower()
     st.markdown("---")
     st.markdown("### AI 业务线（A轨，隔离模拟）")
-    st.caption("目标信号是 AI 对候选组合的判断，计划订单是按账户、席位和交易约束生成的实际计划；两者都不等同于已成交。")
+    st.caption("目标信号是 AI 对候选组合的判断，计划订单是按账户、席位和交易约束生成的实际计划；两者都不等同于已成交。推荐舒适价只作参考，不改变成交价设计。当前不展示未经校准的盈利置信度。")
     if status == "fallback" and research_view.get("fallback_used") is True:
         plan_date = str(research_view.get("as_of_date") or "-")
         execution_date = str(research_view.get("execution_date") or "-")

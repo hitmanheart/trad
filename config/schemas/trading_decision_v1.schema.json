@@ -121,6 +121,23 @@
             "type": "string",
             "pattern": "^[0-9]{6}\\.(SH|SZ|BJ)$"
           }
+        },
+        "event": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["event_type", "event_stage", "event_date"],
+          "properties": {
+            "event_type": {"type": "string", "minLength": 1, "maxLength": 80},
+            "event_stage": {"type": "string", "minLength": 1, "maxLength": 40},
+            "event_date": {"type": "string", "format": "date"},
+            "announcement_date": {"type": "string", "format": "date"},
+            "quantity": {"type": "number", "minimum": 0},
+            "shares_ratio": {"type": "number", "minimum": 0},
+            "estimated_value": {"type": "number", "minimum": 0},
+            "holder_identity": {"type": "string", "maxLength": 160},
+            "next_check_date": {"type": "string", "format": "date"},
+            "status": {"type": "string", "enum": ["active", "executed", "cancelled", "expired", "unknown"]}
+          }
         }
       }
     },
@@ -175,6 +192,11 @@
           "type": "number",
           "minimum": 0,
           "maximum": 1
+        },
+        "comfortable_buy_price": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Optional AI-recommended comfortable buy price for a positive target; display-only and never an execution price."
         },
         "reason_codes": {
           "type": "array",

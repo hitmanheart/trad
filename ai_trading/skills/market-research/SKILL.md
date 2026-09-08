@@ -17,6 +17,7 @@ description: Build bounded point-in-time market, sector, funding, announcement, 
 4. Research only broad decision-critical context, current holdings, and eligible symbols whose target may materially add to or override RAW, including only the bounded discovery nominations from the preceding skill. Cover no more than 12 symbols and do not scan the full market.
 5. Adopt no more than 20 external facts. Each adopted fact must include an HTTPS source, source tier, timezone-aware evidence time no later than the supplied external-evidence cutoff, concise fact text, and directly applicable eligible symbols. Market-wide facts use an empty symbol list.
 6. Return only adopted affirmative facts through the final response `external_evidence` list. Never emit tool status, search status, access failure, permission failure, quota failure, or "no evidence adopted" as an evidence item. Search misses, inaccessible sources, permission failures, and conflicting claims remain gaps; they are not negative evidence.
+7. When `model_input.evidence.event_risk.scan_due` is true, perform one bounded weekly event scan for current holdings, eligible symbols, discovery nominations and material recent movers (no full-market crawl). For a verified hard event, use `category=announcement`, one symbol, and include the structured `event` object (`event_type`, `event_stage`, `event_date`, optional announcement date, quantity/ratio/value, holder, status, next check date). This is persisted as facts-only history after validation; it never creates an order. If no verified event is found, keep the scan as a gap and do not manufacture a negative fact.
 
 ## Hard boundaries
 
@@ -26,3 +27,4 @@ description: Build bounded point-in-time market, sector, funding, announcement, 
 - Do not turn a foreign-sector move, policy direction, or industry theme into a stock catalyst without evidence for the transmission path and target-company relevance.
 - Do not retry a quota, permission, or unavailable endpoint by repeatedly changing parameters. Fall back once to a different source class or retain the gap.
 - Do not produce targets, orders, quantities, confidence, or formal recommendations. The `trading-decision` skill owns portfolio decisions.
+- MCP/official webpages are the only acceptable evidence sources in unattended runs; search-engine snippets are leads and require an official or primary confirmation before adoption. The event ledger is `ai_trading/runtime/event-risk/events.jsonl`; do not write it directly from the skill.

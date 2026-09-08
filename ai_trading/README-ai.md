@@ -159,6 +159,14 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 
 `runtime/inbox/*/runner_workspace/.agents/skills/` 是按冻结 bundle 生成的单次发现映射，源码 SSOT 始终只有 `ai_trading/skills/`；历史 workspace 只用于审计。
 
+## 事件风险事实层
+
+- `runtime/event-risk/events.jsonl` 是 AI 线唯一的跨日解禁/减持/定增/配股/停复牌等事件事实台账；它不属于账户、订单或交易计划 SSOT。
+- 事件由已通过 validator 的 `market-research` 外部证据幂等写入；同一 `event_id` 内容冲突会拒绝写入，不会静默覆盖旧事实。
+- 日级 AI 请求只读取与当前持仓、候选和关注股匹配且观察日期不晚于计划日的 active 事件；事件过期、冲突或来源不足只作为证据缺口。
+- 台账超过 7 天未更新时，下一次日级盘前请求将 `scan_due=true`，要求在有界范围内完成一次周度扫描。扫描范围不是全市场，优先 T-10/T-15 的持仓/候选与近期异常标的；官方/MCP 事实优先，搜索结果必须再由官方或一级来源确认。
+- 事件事实只能影响 AI 的暂停新增、降低目标、等待确认或重新检查判断，不自动生成卖出指令，也不改变 F/R、selector、RL、正式账户和调度主链。
+
 ## 7. 运维与当前状态查询
 
 - policy、模型、盘前窗口和开关：`config/ai_trading_decision_policy.json`

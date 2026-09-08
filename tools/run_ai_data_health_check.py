@@ -67,6 +67,7 @@ def _margin_coverage_issues(
     audit: Mapping[str, object],
     *,
     end_day: str | None = None,
+    exclude_days: set[str] | None = None,
 ) -> list[str]:
     """Return recent margin dates whose file is missing or not exchange-complete."""
 
@@ -94,12 +95,18 @@ def _margin_coverage_issues(
             if latest:
                 issues.add(latest)
     cutoff = str(end_day or "").replace("-", "")[:8]
+    excluded = {
+        str(day).replace("-", "")[:8]
+        for day in (exclude_days or set())
+        if len(str(day).replace("-", "")[:8]) == 8
+    }
     return sorted(
         day
         for day in issues
         if len(day) == 8
         and day.isdigit()
         and (not cutoff or day <= cutoff)
+        and day not in excluded
     )[:5]
 
 
@@ -318,12 +325,25 @@ def run(*, mode: str, end_day: str, max_repair_days: int, dry_run: bool) -> dict
             "optional_repairs": None,
         }
 
-        margin_days = _margin_coverage_issues(audit_before, end_day=resolved_end_day)
+        current_local_day = datetime.now().astimezone().strftime("%Y%m%d")
+        # Margin detail is published with a one-session lag.  A daily health
+        # run after the evening workflow must not enqueue a repair for the
+        # still-unpublished current session; the next session's request uses
+        # the same existing effective-date rule and will fetch it.
+        deferred_margin_days = {
+            resolved_end_day
+        } if mode == "daily" and resolved_end_day == current_local_day else set()
+        margin_days = _margin_coverage_issues(
+            audit_before,
+            end_day=resolved_end_day,
+            exclude_days=deferred_margin_days,
+        )
         fina_period = _fina_indicator_repair_period(audit_before)
         if dry_run:
             result["optional_repairs"] = {
                 "status": "audited" if margin_days else "not_needed",
                 "margin_issue_days": margin_days,
+                "deferred_current_day": sorted(deferred_margin_days),
                 "fina_indicator_period": fina_period,
                 "requests": [],
             }
@@ -331,11 +351,17 @@ def run(*, mode: str, end_day: str, max_repair_days: int, dry_run: bool) -> dict
             optional_repairs = _submit_margin_repairs(mode=mode, days=margin_days)
             result["optional_repairs"] = {
                 "margin_issue_days": margin_days,
+                "deferred_current_day": sorted(deferred_margin_days),
                 **optional_repairs,
             }
             result["status"] = "partial"
         else:
-            result["optional_repairs"] = {"status": "not_needed", "margin_issue_days": [], "requests": []}
+            result["optional_repairs"] = {
+                "status": "not_needed",
+                "margin_issue_days": [],
+                "deferred_current_day": sorted(deferred_margin_days),
+                "requests": [],
+            }
 
         if fina_period:
             if dry_run:

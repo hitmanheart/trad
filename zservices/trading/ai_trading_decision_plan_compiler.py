@@ -54,9 +54,10 @@ _TOP_LEVEL_KEYS = frozenset(
     }
 )
 _SEAT_KEYS = frozenset({"status", "targets", "abstain_reason"})
-_TARGET_KEYS = frozenset(
+_REQUIRED_TARGET_KEYS = frozenset(
     {"symbol", "target_position_seat_local", "reason_codes", "evidence_refs"}
 )
+_TARGET_KEYS = frozenset({*_REQUIRED_TARGET_KEYS, "comfortable_buy_price"})
 _SHARED_EVIDENCE_ROOTS = (
     "/model_input/decision_context",
     "/model_input/market",
@@ -66,6 +67,13 @@ _SHARED_EVIDENCE_ROOTS = (
 )
 _EXTERNAL_EVIDENCE_KEYS = frozenset(
     {"category", "source_url", "source_tier", "evidence_time", "fact", "symbols"}
+)
+_EVENT_KEYS = frozenset(
+    {
+        "event_type", "event_stage", "event_date", "announcement_date",
+        "quantity", "shares_ratio", "estimated_value", "holder_identity",
+        "next_check_date", "status",
+    }
 )
 _EXTERNAL_EVIDENCE_CATEGORIES = frozenset(
     {"market", "macro", "policy", "sector", "funding", "announcement", "news", "stock"}
@@ -191,9 +199,16 @@ def validate_external_ai_decision_evidence(
     for index, raw_item in enumerate(evidence):
         item = _dict_or_empty(raw_item)
         prefix = f"external_evidence[{index}]"
-        if not item or set(item) != _EXTERNAL_EVIDENCE_KEYS:
+        if not item or not _EXTERNAL_EVIDENCE_KEYS.issubset(item) or set(item) - _EXTERNAL_EVIDENCE_KEYS - {"event"}:
             errors.append(f"{prefix}:schema_invalid")
             continue
+        event = item.get("event")
+        if event is not None and (
+            not isinstance(event, Mapping)
+            or not {"event_type", "event_stage", "event_date"}.issubset(event)
+            or set(event) - _EVENT_KEYS
+        ):
+            errors.append(f"{prefix}:event_schema_invalid")
         if str(item.get("category") or "") not in _EXTERNAL_EVIDENCE_CATEGORIES:
             errors.append(f"{prefix}:category_invalid")
         source_url = str(item.get("source_url") or "")
@@ -335,11 +350,16 @@ def _parse_ai_seat_targets(
     for index, raw_target in enumerate(targets_value):
         target = _dict_or_empty(raw_target)
         prefix = f"target[{index}]"
-        if not target or set(target) != _TARGET_KEYS:
+        if not target or not _REQUIRED_TARGET_KEYS.issubset(target) or not set(target).issubset(_TARGET_KEYS):
             errors.append(f"{prefix}:schema_invalid")
             continue
         symbol = str(target.get("symbol") or "").strip()
         position = _finite_float(target.get("target_position_seat_local"))
+        comfortable_price = target.get("comfortable_buy_price")
+        if comfortable_price is not None:
+            comfortable_price = _finite_float(comfortable_price)
+            if comfortable_price is None or comfortable_price <= 0.0:
+                errors.append(f"{prefix}:comfortable_buy_price_invalid")
         reason_codes = _string_list(target.get("reason_codes"))
         evidence_refs = _string_list(target.get("evidence_refs"))
         if not _SYMBOL_PATTERN.fullmatch(symbol):
@@ -398,6 +418,8 @@ def _parse_ai_seat_targets(
                     ),
                 }
             )
+            if comfortable_price is not None and targets:
+                targets[-1]["comfortable_buy_price"] = float(comfortable_price)
     return targets, errors, seat_status
 
 
@@ -566,6 +588,9 @@ def _build_unified_portfolio_targets(
                     "reason_codes": list(_string_list(target.get("reason_codes")) or []),
                     "evidence_refs": list(_string_list(target.get("evidence_refs")) or []),
                 }
+                comfortable_price = _finite_float(target.get("comfortable_buy_price"))
+                if comfortable_price is not None and comfortable_price > 0.0:
+                    row["comfortable_buy_price"] = float(comfortable_price)
                 merged[symbol] = row
             elif position == float(existing_position or 0.0):
                 row["reason_codes"] = list(dict.fromkeys([
@@ -576,6 +601,10 @@ def _build_unified_portfolio_targets(
                     *(_string_list(row.get("evidence_refs")) or []),
                     *(_string_list(target.get("evidence_refs")) or []),
                 ]))
+                if "comfortable_buy_price" not in row:
+                    comfortable_price = _finite_float(target.get("comfortable_buy_price"))
+                    if comfortable_price is not None and comfortable_price > 0.0:
+                        row["comfortable_buy_price"] = float(comfortable_price)
             sources = row.setdefault("source_traders", [])
             if isinstance(sources, list) and trader not in sources:
                 sources.append(trader)

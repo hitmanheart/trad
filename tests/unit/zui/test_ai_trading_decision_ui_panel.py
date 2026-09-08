@@ -99,6 +99,8 @@ def _order_rows() -> list[dict[str, object]]:
             "value": 1100.0,
             "owner_trader": "stable",
             "owner_trader_label": "稳健型",
+            "source_traders": ["stable", "trend"],
+            "comfortable_buy_price": 10.80,
         }
     ]
 
@@ -126,7 +128,8 @@ def test_ready_view_renders_ai_account_orders_and_technical_details() -> None:
     assert holding_rows[0]["席位"] == "席位:stable"
     order_rows = mock_st.dataframe.call_args_list[1].args[0]
     assert order_rows[0]["股票"] == "平安银行 000001.SZ"
-    assert order_rows[0]["席位"] == "稳健型"
+    assert order_rows[0]["来源TRADER"] == "A-stable/trend"
+    assert order_rows[0]["推荐舒适价"] == "10.80"
     technical_rows = mock_st.dataframe.call_args_list[2].args[0]
     assert technical_rows[0]["股票"] == "平安银行 000001.SZ"
     assert technical_rows[0]["候选来源"] == "AI有界发现"

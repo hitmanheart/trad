@@ -22,6 +22,11 @@ from jsonschema import Draft202012Validator
 
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zinfra.utils.process_lock import ProcessLockBusy, acquire_process_lock
+from zservices.preflight.ai_event_risk_ledger import (
+    DEFAULT_LEDGER_RELATIVE_PATH,
+    record_scan_receipt,
+    upsert_events,
+)
 from zservices.preflight.ai_trading_decision_request_service import (
     AI_INPUT_ALLOWLIST_VERSION,
     AI_INPUT_SCHEMA_VERSION,
@@ -1190,6 +1195,47 @@ def validate_and_publish_ai_trading_decision_response(
             checked_at=validated_at,
         )
         return validation_receipt
+
+    # Only validated, point-in-time announcement evidence may enter the
+    # persistent event ledger.  The ledger is facts-only and never feeds
+    # orders/accounts directly; conflicts fail closed rather than overwriting.
+    event_rows: list[Mapping[str, object]] = []
+    if isinstance(external_evidence, list):
+        for item in external_evidence:
+            if not isinstance(item, Mapping) or str(item.get("category") or "") != "announcement":
+                continue
+            event = item.get("event")
+            symbols = item.get("symbols")
+            if isinstance(event, Mapping) and isinstance(symbols, list) and len(symbols) == 1:
+                event_rows.append(
+                    {
+                        **dict(event),
+                        "symbol": str(symbols[0]),
+                        "source_url": item.get("source_url"),
+                        "source_tier": item.get("source_tier"),
+                        "source_published_at": item.get("evidence_time"),
+                        "observed_at": validated_at,
+                    }
+                )
+    if event_rows:
+        try:
+            upsert_events(ledger_path=root / DEFAULT_LEDGER_RELATIVE_PATH, events=event_rows, observed_at=validated_at)
+        except (OSError, TypeError, ValueError) as exc:
+            rejection_errors = [f"event_ledger_publish_failed:{type(exc).__name__}:{exc}"]
+            validation_receipt = _validator_receipt(request_id=request_id, status="rejected", errors=rejection_errors, validated_at=validated_at)
+            _write_json_atomic(validator_receipt_path, validation_receipt)
+            return validation_receipt
+    try:
+        record_scan_receipt(
+            ledger_path=root / DEFAULT_LEDGER_RELATIVE_PATH,
+            request_id=request_id,
+            as_of_date=as_of_date,
+            observed_at=validated_at,
+        )
+    except (OSError, TypeError, ValueError):
+        # Scan receipt is observability only; never invalidate an otherwise
+        # valid AI decision because this non-trading file cannot be written.
+        pass
 
     root_manifest = {
         "schema_version": AI_RESEARCH_MANIFEST_SCHEMA_VERSION,

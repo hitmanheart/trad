@@ -23,6 +23,11 @@ from zservices.accounting.account_snapshot_service import (
     ACCOUNT_EVENT_ORDERING_SEMANTICS,
     SEAT_POSITION_ORDERING_SEMANTICS,
 )
+from zservices.preflight.ai_event_risk_ledger import (
+    DEFAULT_LEDGER_RELATIVE_PATH,
+    load_relevant_events,
+    scan_is_due,
+)
 from zservices.preflight.ai_stock_watch_service import resolve_ai_stock_watch_root
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
@@ -216,7 +221,16 @@ _TRADER_INPUT_KEYS = frozenset(
         "style_profile",
     }
 )
-_EVIDENCE_KEYS = frozenset({"as_of_date", "sector_resonance", "symbols"})
+_EVIDENCE_KEYS = frozenset({"as_of_date", "sector_resonance", "event_risk", "symbols"})
+_EVENT_RISK_KEYS = frozenset({"status", "scan_due", "events"})
+_EVENT_ROW_KEYS = frozenset(
+    {
+        "schema_version", "event_id", "symbol", "event_type", "announcement_date",
+        "event_date", "event_stage", "quantity", "shares_ratio", "estimated_value",
+        "holder_identity", "source_url", "source_tier", "source_published_at",
+        "observed_at", "status", "next_check_date", "content_sha256",
+    }
+)
 _SECTOR_RESONANCE_KEYS = frozenset(("as_of_date", *_SECTOR_RESONANCE_FIELDS))
 _SYMBOL_EVIDENCE_KEYS = frozenset(
     {"stock_behavior", "structure_intent", "price_position"}
@@ -1434,6 +1448,12 @@ def _build_optional_evidence_input(
         as_of_date=as_of_date,
         decision_cutoff=decision_cutoff,
     )
+    event_path = project_root / DEFAULT_LEDGER_RELATIVE_PATH
+    event_rows = load_relevant_events(ledger_path=event_path, symbols=eligible_symbols, as_of_date=as_of_date)
+    scan_due = scan_is_due(
+        ledger_path=event_path,
+        today=date.fromisoformat(as_of_date),
+    )
     symbols = {
         symbol: {
             **({"stock_behavior": stock_rows[symbol]} if symbol in stock_rows else {}),
@@ -1447,17 +1467,20 @@ def _build_optional_evidence_input(
         "price_position": price_identity,
         "structure_intent": structure_identity,
         "sector_resonance": sector_identity,
+        "event_risk": {"status": "ready" if event_rows else "no_matching_events", "scan_due": scan_due},
     }
     source_paths: JsonDict = {
         "stock_behavior": stock_path,
         "price_position": price_path,
         "structure_intent": structure_path,
         "sector_resonance": sector_path,
+        "event_risk": _path_label(event_path, project_root=project_root),
     }
     return (
         {
             "as_of_date": as_of_date,
             "sector_resonance": sector,
+            "event_risk": {"status": "ready" if event_rows else "no_matching_events", "scan_due": scan_due, "events": event_rows},
             "symbols": symbols,
         },
         identities,
@@ -2200,6 +2223,16 @@ def validate_ai_model_input_allowlist(model_input: object) -> list[str]:
             trader_input = _dict_or_empty(traders.get(trader))
             eligible_symbols.update(str(item) for item in _list_or_empty(trader_input.get("eligible_symbols")) if str(item).strip())
     if isinstance(evidence, Mapping):
+        event_risk = evidence.get("event_risk")
+        if event_risk is not None:
+            findings.extend(_unexpected_mapping_keys(event_risk, allowed=_EVENT_RISK_KEYS, prefix="model_input.evidence.event_risk"))
+        if isinstance(event_risk, Mapping):
+            events = event_risk.get("events")
+            if not isinstance(events, list):
+                findings.append("model_input.evidence.event_risk.events:expected_list")
+            else:
+                for index, event in enumerate(events):
+                    findings.extend(_unexpected_mapping_keys(event, allowed=_EVENT_ROW_KEYS, prefix=f"model_input.evidence.event_risk.events[{index}]"))
         findings.extend(
             _unexpected_mapping_keys(
                 evidence.get("sector_resonance"),

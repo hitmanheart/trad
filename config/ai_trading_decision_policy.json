@@ -1,7 +1,7 @@
 {
   "schema_version": "ai_trading_decision_policy_v3",
   "enabled": true,
-  "policy_version": "ai_trading_decision_p1_20260906_v12_gpt6astra",
+  "policy_version": "ai_trading_decision_p1_20260908_v14_comfort_price_gpt6astra",
   "transport": "codex_cli",
   "provider": "tokenbook",
   "provider_base_url": "https://www.tokenbook.cc/v1",
