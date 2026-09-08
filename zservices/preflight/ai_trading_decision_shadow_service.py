@@ -1344,6 +1344,41 @@ def _seat_shares(*, account_config: Mapping[str, object], trader: str) -> dict[s
     return shares
 
 
+def _account_shares(*, account_config: Mapping[str, object]) -> dict[str, float]:
+    """Return aggregate A-account shares, independent of seat attribution."""
+    shares: dict[str, float] = {}
+    for symbol, value in _dict_or_empty(account_config.get("positions")).items():
+        row = _dict_or_empty(value)
+        quantity = _finite_float(row.get("shares"))
+        if quantity is not None and quantity > 0.0:
+            shares[str(symbol)] = float(quantity)
+    return shares
+
+
+def _account_order_builder_snapshot(*, account_config: Mapping[str, object]) -> JsonDict:
+    """Build the single synthetic seat context consumed by the existing order builder."""
+    total_value = max(0.0, _finite_float(account_config.get("total_value")) or 0.0)
+    cash = max(0.0, _finite_float(account_config.get("cash")) or 0.0)
+    return {
+        "facts_only": True,
+        "read_only": True,
+        "as_of_date": str(account_config.get("as_of_date") or ""),
+        "seats": {
+            "A": {
+                "owner_trader": "A",
+                "status": "active",
+                "cash": cash,
+                "deployable_cash": cash,
+                "reserved_cash": 0.0,
+                "approved_buying_power": cash,
+                "feature_snapshot": {
+                    "total_capital_estimate": total_value,
+                },
+            }
+        },
+    }
+
+
 def _build_validated_plan_payloads(
     *,
     request_id: str,
@@ -1358,6 +1393,38 @@ def _build_validated_plan_payloads(
     as_of_date = str(decision_clock.get("as_of_date") or "")
     fingerprint = str(compact_request.get("ai_input_fingerprint") or "")
     target_seats = _dict_or_empty(target_plan.get("seats"))
+    portfolio_targets = [
+        _dict_or_empty(item)
+        for item in _list_or_empty(target_plan.get("portfolio_targets"))
+    ]
+    if not portfolio_targets:
+        # Older validated target artifacts predate the unified field.  Derive
+        # the same max-by-symbol view once at the boundary so history remains
+        # readable without reviving seat-scaled execution.
+        merged: dict[str, JsonDict] = {}
+        for trader in _TRADERS:
+            seat = _dict_or_empty(target_seats.get(trader))
+            if str(seat.get("status") or "") not in {"accepted", "fallback"}:
+                continue
+            for item in _list_or_empty(seat.get("targets")):
+                row = _dict_or_empty(item)
+                symbol = str(row.get("symbol") or "").strip()
+                position = _finite_float(row.get("target_position_seat_local"))
+                if not symbol or position is None:
+                    continue
+                existing = merged.get(symbol)
+                existing_position = _finite_float(existing.get("target_position_account")) if existing else None
+                if existing is None or position > float(existing_position or 0.0):
+                    merged[symbol] = {
+                        "symbol": symbol,
+                        "target_position_account": float(position),
+                        "source_traders": [trader],
+                    }
+                elif position == float(existing_position or 0.0):
+                    sources = existing.setdefault("source_traders", [])
+                    if isinstance(sources, list) and trader not in sources:
+                        sources.append(trader)
+        portfolio_targets = sorted(merged.values(), key=lambda row: str(row.get("symbol") or ""))
     payloads: dict[str, JsonDict] = {}
     for path in _plan_files(fallback_root):
         payload = _read_json_dict(path)
@@ -1373,7 +1440,6 @@ def _build_validated_plan_payloads(
         targets = [_dict_or_empty(item) for item in _list_or_empty(seat_plan.get("targets"))]
         if str(seat_plan.get("status") or "") not in {"accepted", "fallback"}:
             raise ValueError(f"validated_target_seat_unavailable:{trader}")
-        scale = _seat_scale(compact_request=compact_request, trader=trader)
         signals: dict[str, JsonDict] = {}
         for target in targets:
             symbol = str(target.get("symbol") or "").strip()
@@ -1383,43 +1449,19 @@ def _build_validated_plan_payloads(
             signals[symbol] = {
                 **target,
                 "symbol": symbol,
-                "target_position": float(local_target * scale),
+                "target_position": float(local_target),
                 "target_position_seat_local": float(local_target),
-                "seat_to_account_position_scale": float(scale),
-                "target_position_semantic": "ai_seat_local_scaled_to_account_for_execution_v1",
+                "target_position_semantic": "ai_seat_signal_for_attribution_only_v1",
                 "owner_trader": trader,
                 "seat_id": trader,
-                "policy_scope": "seat",
+                "policy_scope": "source_signal",
             }
-        orders, diagnostics = build_executable_orders_from_signals(
-            as_of_date=as_of_date,
-            cfg=replace(
-                generation_config,
-                max_position_size=1.0,
-                max_orders_per_trader=max(8, int(generation_config.max_orders_per_trader)),
-                max_orders_per_trader_cap=max(8, int(generation_config.max_orders_per_trader_cap)),
-                rebalance_scheduler_mode_requested_override="off",
-                rebalance_scheduler_apply_mode_requested_override="shadow",
-            ),
-            portfolio={
-                "total_value": account_config.get("total_value"),
-                "cash": account_config.get("cash"),
-            },
-            shares_by_symbol=_seat_shares(account_config=account_config, trader=trader),
-            signals=signals,
-            seat_state_snapshot=_seat_snapshot_from_fallback(
-                fallback_plan=payload,
-                trader=trader,
-            ),
-            risk_hard_limits=None,
-            enable_rebalance=False,
-        )
         trading_plan = _dict_or_empty(payload.get("trading_plan"))
         trading_plan.update(
             {
-                "orders": [dict(item) for item in orders],
-                "status": "success" if orders else "no_orders",
-                "source": "ai_trading_decision_target_converter_v1",
+                "orders": [],
+                "status": "source_signals_only",
+                "source": "ai_trading_decision_source_signals_v1",
             }
         )
         payload["trading_plan"] = trading_plan
@@ -1428,24 +1470,52 @@ def _build_validated_plan_payloads(
         diagnostics_root["ai_target_order_adapter"] = {
             "status": "ok",
             "decision_source": seat_plan.get("decision_source"),
-            "order_builder": "build_executable_orders_from_signals",
-            "order_diagnostics": dict(diagnostics),
+            "execution_role": "source_attribution_only",
         }
         payload["diagnostics"] = diagnostics_root
     final_payload = payloads.get("trading_plan_final.json")
     if final_payload is None:
         raise ValueError("fallback_final_plan_missing")
-    aggregate_orders: JsonRows = []
-    aggregate_signals: JsonRows = []
-    for trader in _TRADERS:
-        trader_payload = payloads[f"trading_plan_{trader}.json"]
-        trader_plan = _dict_or_empty(trader_payload.get("trading_plan"))
-        aggregate_orders.extend(
-            _dict_or_empty(item) for item in _list_or_empty(trader_plan.get("orders"))
-        )
-        aggregate_signals.extend(
-            _dict_or_empty(item) for item in _list_or_empty(trader_payload.get("signals"))
-        )
+    unified_signals: dict[str, JsonDict] = {}
+    for target in portfolio_targets:
+        symbol = str(target.get("symbol") or "").strip()
+        position = _finite_float(target.get("target_position_account"))
+        if not symbol or position is None or not 0.0 <= position <= 1.0:
+            raise ValueError("validated_portfolio_target_row_invalid")
+        unified_signals[symbol] = {
+            **target,
+            "symbol": symbol,
+            "target_position": float(position),
+            "target_position_account": float(position),
+            "target_position_semantic": "ai_unified_account_target_v1",
+            "owner_trader": "A",
+            "seat_id": "A",
+            # Account-level ownership uses the existing ledger vocabulary.
+            # ``execution_scope`` carries the A unified-account meaning without
+            # introducing a new policy_scope enum value.
+            "policy_scope": "global",
+            "execution_scope": "unified_a_account",
+        }
+    aggregate_orders, aggregate_diagnostics = build_executable_orders_from_signals(
+        as_of_date=as_of_date,
+        cfg=replace(
+            generation_config,
+            max_position_size=1.0,
+            max_orders_per_trader=max(16, int(generation_config.max_orders_per_trader)),
+            max_orders_per_trader_cap=max(16, int(generation_config.max_orders_per_trader_cap)),
+            rebalance_scheduler_mode_requested_override="off",
+            rebalance_scheduler_apply_mode_requested_override="shadow",
+        ),
+        portfolio={
+            "total_value": account_config.get("total_value"),
+            "cash": account_config.get("cash"),
+        },
+        shares_by_symbol=_account_shares(account_config=account_config),
+        signals=unified_signals,
+        seat_state_snapshot=_account_order_builder_snapshot(account_config=account_config),
+        risk_hard_limits=None,
+        enable_rebalance=False,
+    )
     final_trading_plan = _dict_or_empty(final_payload.get("trading_plan"))
     final_trading_plan.update(
         {
@@ -1455,13 +1525,15 @@ def _build_validated_plan_payloads(
         }
     )
     final_payload["trading_plan"] = final_trading_plan
-    final_payload["signals"] = aggregate_signals
+    final_payload["signals"] = list(unified_signals.values())
     final_diagnostics = _dict_or_empty(final_payload.get("diagnostics"))
     final_diagnostics["ai_target_order_adapter"] = {
         "status": "ok",
         "order_builder": "build_executable_orders_from_signals",
-        "trader_plan_count": len(_TRADERS),
+        "execution_scope": "unified_a_account",
+        "source_trader_plan_count": len(_TRADERS),
         "order_count": len(aggregate_orders),
+        "order_diagnostics": dict(aggregate_diagnostics),
     }
     final_payload["diagnostics"] = final_diagnostics
     shadow_identity: JsonDict = {
@@ -1483,7 +1555,7 @@ def _build_validated_plan_payloads(
             {
                 "plan_type": "research_shadow",
                 "evaluation_track_id": AI_TRACK_ID,
-                "evaluation_target_source": "ai_trading_decision_target_seat_local",
+                "evaluation_target_source": "ai_trading_decision_unified_account_target",
             }
         )
         payload["plan_metadata"] = metadata

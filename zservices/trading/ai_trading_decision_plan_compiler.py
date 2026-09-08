@@ -94,6 +94,10 @@ def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, Mapping) else {}
 
 
+def _list_or_empty(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
 def _finite_float(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -525,6 +529,88 @@ def _raw_fallback_targets(
     return targets, errors
 
 
+def _build_unified_portfolio_targets(
+    *,
+    compact_request: Mapping[str, object],
+    compiled_seats: Mapping[str, object],
+    max_position: float,
+    gross_exposure: float,
+) -> JsonRows:
+    """Merge seat signals into one conservative A-account target list.
+
+    The four seats remain the source of style/attribution only.  A positive
+    target is the largest accepted seat target for a symbol (never a sum),
+    which prevents the old 4x capital amplification when A is compiled as a
+    single account.  Existing holdings are emitted as explicit zero targets
+    when every seat releases them so the account can sell them deterministically.
+    """
+    merged: dict[str, JsonDict] = {}
+    for trader in _TRADERS:
+        seat = _dict_or_empty(compiled_seats.get(trader))
+        status = str(seat.get("status") or "")
+        if status not in {"accepted", "fallback"}:
+            continue
+        for raw_target in _list_or_empty(seat.get("targets")):
+            target = _dict_or_empty(raw_target)
+            symbol = str(target.get("symbol") or "").strip()
+            position = _finite_float(target.get("target_position_seat_local"))
+            if not symbol or position is None:
+                continue
+            row = merged.get(symbol)
+            existing_position = _finite_float(row.get("target_position_account")) if row else None
+            if row is None or position > float(existing_position or 0.0):
+                row = {
+                    "symbol": symbol,
+                    "target_position_account": float(position),
+                    "source_traders": [],
+                    "reason_codes": list(_string_list(target.get("reason_codes")) or []),
+                    "evidence_refs": list(_string_list(target.get("evidence_refs")) or []),
+                }
+                merged[symbol] = row
+            elif position == float(existing_position or 0.0):
+                row["reason_codes"] = list(dict.fromkeys([
+                    *(_string_list(row.get("reason_codes")) or []),
+                    *(_string_list(target.get("reason_codes")) or []),
+                ]))
+                row["evidence_refs"] = list(dict.fromkeys([
+                    *(_string_list(row.get("evidence_refs")) or []),
+                    *(_string_list(target.get("evidence_refs")) or []),
+                ]))
+            sources = row.setdefault("source_traders", [])
+            if isinstance(sources, list) and trader not in sources:
+                sources.append(trader)
+    model_input = _dict_or_empty(compact_request.get("model_input"))
+    traders = _dict_or_empty(model_input.get("traders"))
+    held: set[str] = set()
+    for trader in _TRADERS:
+        held.update(_held_symbols(_dict_or_empty(traders.get(trader))))
+    for symbol in sorted(held):
+        merged.setdefault(
+            symbol,
+            {
+                "symbol": symbol,
+                "target_position_account": 0.0,
+                "source_traders": [],
+                "reason_codes": ["holding_risk"],
+                "evidence_refs": ["/model_input/decision_context"],
+            },
+        )
+    rows = sorted(merged.values(), key=lambda row: str(row.get("symbol") or ""))
+    for row in rows:
+        current_position = _finite_float(row.get("target_position_account")) or 0.0
+        row["target_position_account"] = min(float(max_position), max(0.0, current_position))
+    positive = [
+        row for row in rows
+        if (_finite_float(row.get("target_position_account")) or 0.0) > 0.0
+    ]
+    total = sum(_finite_float(row.get("target_position_account")) or 0.0 for row in positive)
+    if total > float(gross_exposure) and total > 0.0:
+        scale = float(gross_exposure) / total
+        for row in positive:
+            row["target_position_account"] = (_finite_float(row.get("target_position_account")) or 0.0) * scale
+    return rows
+
+
 def _invalid_request_plan(*, errors: list[str]) -> JsonDict:
     return {
         "schema_version": AI_RESEARCH_TARGET_PLAN_SCHEMA_VERSION,
@@ -717,6 +803,12 @@ def compile_ai_trading_decision_target_plan(
     if fallback_count or unavailable_count:
         overall_status = "partial" if unavailable_count < len(_TRADERS) else "unavailable"
     model_input = _dict_or_empty(compact_request.get("model_input"))
+    unified_targets = _build_unified_portfolio_targets(
+        compact_request=compact_request,
+        compiled_seats=compiled_seats,
+        max_position=max_position,
+        gross_exposure=gross_exposure,
+    )
     return {
         "schema_version": AI_RESEARCH_TARGET_PLAN_SCHEMA_VERSION,
         "track_id": AI_TRACK_ID,
@@ -727,6 +819,10 @@ def compile_ai_trading_decision_target_plan(
         "decision_clock": _dict_or_empty(compact_request.get("decision_clock")),
         "execution_contract": _dict_or_empty(model_input.get("execution_contract")),
         "seats": compiled_seats,
+        "portfolio_targets": unified_targets,
+        "portfolio_target_merge_policy": "max_by_symbol_v1",
+        "portfolio_max_position_account": max_position,
+        "portfolio_gross_exposure_account": gross_exposure,
         "diagnostics": {
             "request_errors": [],
             "response_errors": sorted(set(response_errors)),
@@ -735,6 +831,8 @@ def compile_ai_trading_decision_target_plan(
             "unavailable_seat_count": unavailable_count,
             "max_position_seat_local": max_position,
             "gross_exposure_seat_local": gross_exposure,
+            "unified_portfolio_target_count": len(unified_targets),
+            "unified_portfolio_target_merge_policy": "max_by_symbol_v1",
             "orders_generated": False,
             "account_write_performed": False,
         },

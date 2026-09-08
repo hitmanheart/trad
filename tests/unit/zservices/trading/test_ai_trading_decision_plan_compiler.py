@@ -203,6 +203,66 @@ def test_compiler_accepts_four_complete_ai_seats_without_writing() -> None:
     assert diagnostics["account_write_performed"] is False
 
 
+def test_unified_portfolio_does_not_sum_same_symbol_across_seats() -> None:
+    request = _compact_request()
+    response = _response()
+    decisions = _dict(response["decisions_by_trader"])
+    model_input = _dict(request["model_input"])
+    traders_input = _dict(model_input["traders"])
+    for trader in TRADERS:
+        trader_input = _dict(traders_input[trader])
+        trader_input["eligible_symbols"] = [
+            *_list(trader_input["eligible_symbols"]),
+            "600000.SH",
+        ]
+        raw_rows = [
+            _dict(row) for row in _list(trader_input["policy_raw_target_rows"])
+        ]
+        raw_rows[0]["symbol"] = "600000.SH"
+        trader_input["policy_raw_target_rows"] = raw_rows
+        account_rows = [_dict(row) for row in _list(_dict(trader_input["account"])["positions"])]
+        account_rows[0]["symbol"] = "600000.SH"
+        account = _dict(trader_input["account"])
+        account["positions"] = account_rows
+        trader_input["account"] = account
+        traders_input[trader] = trader_input
+        decision = _dict(decisions[trader])
+        targets = [_dict(row) for row in _list(decision["targets"])]
+        targets[0]["symbol"] = "600000.SH"
+        targets[0]["target_position_seat_local"] = 0.20
+        decision["targets"] = targets
+        decisions[trader] = decision
+    model_input["traders"] = traders_input
+    request["model_input"] = model_input
+    response["decisions_by_trader"] = decisions
+
+    result = _compile(request, response)
+    rows = [
+        _dict(row)
+        for row in _list(result["portfolio_targets"])
+        if _dict(row)["symbol"] == "600000.SH"
+    ]
+
+    assert len(rows) == 1
+    # Five positive symbols are compressed to the 0.80 account cap; the
+    # shared symbol remains one row (0.16), never four summed seat targets.
+    assert abs(float(rows[0]["target_position_account"]) - 0.16) < 1e-9
+    assert set(_list(rows[0]["source_traders"])) == set(TRADERS)
+
+
+def test_unified_portfolio_applies_account_gross_exposure_cap() -> None:
+    result = _compile(_compact_request(), _response())
+    rows = [_dict(row) for row in _list(result["portfolio_targets"])]
+    positive_total = sum(
+        float(row["target_position_account"])
+        for row in rows
+        if float(row["target_position_account"]) > 0.0
+    )
+
+    assert positive_total <= 0.80 + 1e-9
+    assert all(0.0 <= float(row["target_position_account"]) <= 0.40 for row in rows)
+
+
 def test_compiler_accepts_bounded_discovery_and_marks_candidate_source() -> None:
     request = _compact_request()
     response = _response()

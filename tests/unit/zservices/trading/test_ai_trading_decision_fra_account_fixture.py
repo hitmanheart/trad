@@ -448,7 +448,8 @@ def test_two_day_fra_fixture_reads_each_tracks_own_account_for_second_day_raw(
     observed_positions: dict[str, set[str]] = {}
     for track, account_config in account_configs.items():
         seats = _dict(account_config["seats"])
-        stable = _dict(seats["stable"])
+        seat_id = "A" if track == "A" else "stable"
+        stable = _dict(seats[seat_id])
         positions = _dict(stable["positions"])
         observed_positions[track] = set(positions)
         assert account_config["source"] == f"ssot({(tmp_path / 'accounts' / track).as_posix()})"
@@ -502,7 +503,8 @@ def test_two_day_fra_fixture_reads_each_tracks_own_account_for_second_day_raw(
     raw_symbols: dict[str, set[str]] = {}
     for track, account_config in account_configs.items():
         seats = _dict(account_config["seats"])
-        stable = _dict(seats["stable"])
+        seat_id = "A" if track == "A" else "stable"
+        stable = _dict(seats[seat_id])
         owned_positions = _dict(stable["positions"])
         signals, _ = build_trader_signals_from_rl_serving(
             trader_type="stable",
@@ -686,7 +688,7 @@ def test_nonempty_formal_seed_keeps_holdings_and_uses_research_provenance(
     )
     assert execution["appended_fill_count"] == 0
     assert str(next_config["research_root"]).replace("\\", "/") == account_root.as_posix()
-    next_positions = _dict(_dict(_dict(next_config["seats"])["stable"])["positions"])
+    next_positions = _dict(_dict(_dict(next_config["seats"])["A"])["positions"])
     assert set(next_positions) == {"000001.SZ"}
     next_snapshot_path = (
         account_root

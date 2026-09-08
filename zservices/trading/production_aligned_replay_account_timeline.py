@@ -83,6 +83,12 @@ def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
+def _list_of_dicts(value: object) -> list[JsonDict]:
+    if not isinstance(value, list):
+        return []
+    return [dict(item) for item in value if isinstance(item, dict)]
+
+
 def _float_or_zero(value: object) -> float:
     if not isinstance(value, (int, float, str)):
         return 0.0
@@ -750,10 +756,10 @@ def prepare_rolling_research_account(
         source_snapshot.get(field) not in (None, "")
         for field in ("epoch_id", "source_event_count", "source_events_sha256")
     ) and (source_root / "account_epoch.json").is_file()
-    source_epoch: JsonDict = {}
+    validated_source_epoch: JsonDict = {}
     cloned_seed_events: list[JsonDict] = []
     if source_has_provenance:
-        source_epoch, cloned_seed_events = _validated_seed_event_prefix(
+        validated_source_epoch, cloned_seed_events = _validated_seed_event_prefix(
             seed_account_root=seed_account_root,
             source_snapshot=source_snapshot,
             first_day=first_day,
@@ -990,39 +996,140 @@ def append_prior_plan_fills_and_build_next_account_config(
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=account_root))
     plan_payloads: list[JsonDict] = []
     canonical_orders: list[JsonDict] = []
-    for trader_type in trader_types:
-        if str(trader_type) == "default":
-            continue
-        plan_payload = _read_json_dict(prior_plan_day_root / f"trading_plan_{trader_type}.json")
-        if not plan_payload:
-            continue
-        plan_path = prior_plan_day_root / f"trading_plan_{trader_type}.json"
-        plan_sha256 = _file_sha256(plan_path)
-        plan_payloads.append(plan_payload)
-        trading_plan = _dict_or_empty(plan_payload.get("trading_plan"))
-        orders = trading_plan.get("orders")
-        if not isinstance(orders, list):
-            continue
-        for row in orders:
-            if not isinstance(row, dict):
+    unified_a_execution = str(lane_id) == "A"
+    if str(lane_id) == "A":
+        # A is one portfolio.  Consume the immutable final plan once; the
+        # per-trader files remain source/attribution views and must not create
+        # four independent cash boxes or duplicate orders.
+        plan_path = prior_plan_day_root / "trading_plan_final.json"
+        plan_payload = _read_json_dict(plan_path)
+        if plan_payload:
+            plan_payloads.append(plan_payload)
+            trading_plan = _dict_or_empty(plan_payload.get("trading_plan"))
+            orders = trading_plan.get("orders")
+            if isinstance(orders, list):
+                plan_sha256 = _file_sha256(plan_path)
+                for row in orders:
+                    if not isinstance(row, dict):
+                        continue
+                    canonical_orders.append(
+                        {
+                            **dict(row),
+                            "owner_trader": "A",
+                            "seat_id": "A",
+                            "source_scope": "research_track_plan",
+                            "source_epoch_id": str(research_identity.get("epoch_id") or ""),
+                            "source_plan_date": str(prior_snapshot_date),
+                            "source_execution_date": str(execution_date),
+                            "source_plan_path": str(plan_path).replace("\\", "/"),
+                            "source_plan_sha256": plan_sha256,
+                        }
+                    )
+        else:
+            # Bootstrap compatibility for an empty pre-cutover seed: older
+            # fixtures may only contain per-seat plan files.  Once an A epoch
+            # has history/positions, the guard below prevents this path from
+            # mixing legacy and unified semantics.
+            for trader_type in trader_types:
+                if str(trader_type) == "default":
+                    continue
+                legacy_path = prior_plan_day_root / f"trading_plan_{trader_type}.json"
+                legacy_payload = _read_json_dict(legacy_path)
+                legacy_plan = _dict_or_empty(legacy_payload.get("trading_plan"))
+                legacy_orders = legacy_plan.get("orders")
+                if not isinstance(legacy_orders, list):
+                    continue
+                plan_sha256 = _file_sha256(legacy_path)
+                plan_payloads.append(legacy_payload)
+                for row in legacy_orders:
+                    if not isinstance(row, dict):
+                        continue
+                    canonical_orders.append(
+                        {
+                            **dict(row),
+                            "owner_trader": "A",
+                            "seat_id": "A",
+                            "source_scope": "research_track_plan",
+                            "source_epoch_id": str(research_identity.get("epoch_id") or ""),
+                            "source_plan_date": str(prior_snapshot_date),
+                            "source_execution_date": str(execution_date),
+                            "source_plan_path": str(legacy_path).replace("\\", "/"),
+                            "source_plan_sha256": plan_sha256,
+                        }
+                    )
+        # Legacy four-seat A snapshots are read-only inputs.  The account
+        # snapshot reducer aggregates their events/lots into A below; no
+        # history is rewritten or duplicated.
+        unified_a_execution = True
+    else:
+        for trader_type in trader_types:
+            if str(trader_type) == "default":
                 continue
-            canonical_orders.append(
-                {
-                    **dict(row),
-                    "owner_trader": str(row.get("owner_trader") or trader_type),
-                    "seat_id": str(row.get("seat_id") or row.get("owner_trader") or trader_type),
-                    "source_scope": "research_track_plan",
-                    "source_epoch_id": str(research_identity.get("epoch_id") or ""),
-                    "source_plan_date": str(prior_snapshot_date),
-                    "source_execution_date": str(execution_date),
-                    "source_plan_path": str(plan_path).replace("\\", "/"),
-                    "source_plan_sha256": plan_sha256,
-                }
-            )
+            plan_path = prior_plan_day_root / f"trading_plan_{trader_type}.json"
+            plan_payload = _read_json_dict(plan_path)
+            if not plan_payload:
+                continue
+            plan_sha256 = _file_sha256(plan_path)
+            plan_payloads.append(plan_payload)
+            trading_plan = _dict_or_empty(plan_payload.get("trading_plan"))
+            orders = trading_plan.get("orders")
+            if not isinstance(orders, list):
+                continue
+            for row in orders:
+                if not isinstance(row, dict):
+                    continue
+                canonical_orders.append(
+                    {
+                        **dict(row),
+                        "owner_trader": str(row.get("owner_trader") or trader_type),
+                        "seat_id": str(row.get("seat_id") or row.get("owner_trader") or trader_type),
+                        "source_scope": "research_track_plan",
+                        "source_epoch_id": str(research_identity.get("epoch_id") or ""),
+                        "source_plan_date": str(prior_snapshot_date),
+                        "source_execution_date": str(execution_date),
+                        "source_plan_path": str(plan_path).replace("\\", "/"),
+                        "source_plan_sha256": plan_sha256,
+                    }
+                )
 
     commission, slippage = _resolve_plan_cost_model(plan_payloads)
+    execution_snapshot: Mapping[str, object] = prior_snapshot
+    if unified_a_execution:
+        # Reuse the canonical executor with one synthetic account seat.  The
+        # resulting fills still carry source trader evidence from the final
+        # plan, but cash/positions are evaluated once against the A total.
+        execution_snapshot = dict(prior_snapshot)
+        execution_snapshot["seat_cash_by_id"] = {
+            "A": _float_or_zero(prior_snapshot.get("cash"))
+        }
+        execution_snapshot["seats"] = {
+            "A": {
+                "owner_trader": "A",
+                "cash": _float_or_zero(prior_snapshot.get("cash")),
+                "positions": {},
+            }
+        }
+        aggregate_positions = _dict_or_empty(prior_snapshot.get("positions"))
+        for symbol, value in aggregate_positions.items():
+            position = _dict_or_empty(value)
+            lots: list[JsonDict] = []
+            for holding in _list_of_dicts(position.get("seat_holdings")):
+                lots.extend(_list_of_dicts(holding.get("purchase_lots")))
+            positions_snapshot = execution_snapshot.get("positions")
+            if not isinstance(positions_snapshot, dict):
+                positions_snapshot = {}
+                execution_snapshot["positions"] = positions_snapshot
+            positions_snapshot[str(symbol)] = {
+                **position,
+                "seat_holdings": [{
+                    "owner_trader": "A",
+                    "seat_id": "A",
+                    "shares_total": _float_or_zero(position.get("shares")),
+                    "purchase_lots": lots,
+                }],
+            }
     execution = execute_named_seat_orders_at_open(
-        prior_snapshot=prior_snapshot,
+        prior_snapshot=execution_snapshot,
         orders=canonical_orders,
         plan_date=str(prior_snapshot_date),
         execution_date=str(execution_date),
@@ -1060,7 +1167,11 @@ def append_prior_plan_fills_and_build_next_account_config(
                     "fees_total": _float_or_zero(fill.get("fees_total")),
                     "owner_trader": str(fill.get("owner_trader") or ""),
                     "seat_id": str(fill.get("seat_id") or ""),
-                    "policy_scope": "seat",
+                    # Account-level ownership is represented by the existing
+                    # ledger enum ``global``; keep the unified A semantics
+                    # explicit in a separate non-authoritative field.
+                    "policy_scope": "global" if str(lane_id) == "A" else "seat",
+                    "execution_scope": "unified_a_account" if str(lane_id) == "A" else "seat",
                     "execution_semantics": str(execution.get("execution_semantics") or ""),
                     "source_scope": "research_track_plan",
                     "source_epoch_id": str(research_identity.get("epoch_id") or ""),
@@ -1082,6 +1193,8 @@ def append_prior_plan_fills_and_build_next_account_config(
     snapshot_service = AccountSnapshotService(
         ledger=ledger,
         snapshot_paths=AccountSnapshotPaths(base_dir=account_root),
+        seat_ids=("A",) if unified_a_execution else None,
+        aggregate_to_seat_id="A" if unified_a_execution else None,
     )
     account_config = snapshot_service.try_build_account_config(as_of_date=str(execution_date))
     if not isinstance(account_config, dict):

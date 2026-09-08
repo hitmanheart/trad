@@ -1084,7 +1084,6 @@ def render_position_sizing_reason_sheet(*, full_plan: Mapping[str, object]) -> N
     st.write(str(sheet.get("headline") or "今天没有可解释的仓位证据"))
 
     decision_map = _rows_to_map(sheet.get("decision_rows"))
-    bayes_map = _rows_to_map(sheet.get("bayes_rows"))
     downstream_rows = _list_child_value(sheet, "downstream_rows")
     downstream_layers = "、".join(
         [str(row.get("层") or "").strip() for row in downstream_rows if isinstance(row, dict) and str(row.get("层") or "").strip()]
@@ -1094,10 +1093,7 @@ def render_position_sizing_reason_sheet(*, full_plan: Mapping[str, object]) -> N
     with c1:
         st.metric("最终模式", decision_map.get("实际模式", "未知"))
     with c2:
-        if bayes_map:
-            st.metric("Bayes 门禁", bayes_map.get("Bayes 门禁状态", "未知"))
-        else:
-            st.metric("仓位状态", decision_map.get("状态", "未知"))
+        st.metric("仓位状态", decision_map.get("状态", "未知"))
     with c3:
         st.metric("后续压仓层", str(len(downstream_rows)))
 
@@ -1107,10 +1103,11 @@ def render_position_sizing_reason_sheet(*, full_plan: Mapping[str, object]) -> N
     final_action_summary_line = str(sheet.get("final_action_summary_line") or "").strip()
     if final_action_summary_line:
         st.write(f"今天最终操作怎么读：{final_action_summary_line}")
-    st.write(f"后续仍可能继续压仓的层：{downstream_line}")
+    if downstream_layers:
+        st.caption(f"仍可能继续压仓：{downstream_line}")
 
     if sheet.get("decision_rows") or sheet.get("auto_rows") or sheet.get("market_regime_rows") or sheet.get("bayes_rows") or downstream_rows:
-        with st.expander("查看规则判断与门禁细节", expanded=False):
+        with st.expander("查看仓位技术细节（按需）", expanded=False):
             if sheet.get("decision_rows"):
                 st.markdown("**今日最终结论**")
                 st.table(sheet.get("decision_rows"))

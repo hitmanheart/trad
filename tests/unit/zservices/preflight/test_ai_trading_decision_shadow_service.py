@@ -1406,15 +1406,16 @@ def test_finalize_materializes_ai_targets_with_public_order_builder(
     assert repeated["status"] == "materialized"
     assert repeated["write_status"] == "exists"
     assert len(captured_signals) == 4
-    assert all(row["target_position"] == pytest.approx(0.05) for row in captured_signals)
+    assert all(row["target_position"] == pytest.approx(0.20) for row in captured_signals)
     plan_root = research / "plans" / "A" / "validated" / "2026-01-05" / REQUEST_ID
     stable = json.loads((plan_root / "trading_plan_stable.json").read_text(encoding="utf-8"))
     final = json.loads((plan_root / "trading_plan_final.json").read_text(encoding="utf-8"))
     assert stable["shadow_plan"]["plan_kind"] == "a_validated"
-    assert stable["trading_plan"]["source"] == "ai_trading_decision_target_converter_v1"
-    assert stable["trading_plan"]["orders"][0]["owner_trader"] == "stable"
-    assert len(final["trading_plan"]["orders"]) == 4
+    assert stable["trading_plan"]["source"] == "ai_trading_decision_source_signals_v1"
+    assert stable["trading_plan"]["orders"] == []
+    assert len(final["trading_plan"]["orders"]) == 1
     assert final["trading_plan"]["source"] == "ai_trading_decision_target_converter_v1"
+    assert final["diagnostics"]["ai_target_order_adapter"]["execution_scope"] == "unified_a_account"
     selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
     selection = json.loads(selection_path.read_text(encoding="utf-8"))
     assert selection["selection_source"] == "validated"

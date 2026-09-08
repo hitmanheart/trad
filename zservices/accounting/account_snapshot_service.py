@@ -162,16 +162,26 @@ def _build_reset_formal_seat_cash_seed(*, total_value: float) -> tuple[dict[str,
     return seat_cash, evidence
 
 
-def _resolve_fill_seat_fields(payload: Mapping[str, object]) -> tuple[str, str]:
+def _resolve_fill_seat_fields(
+    payload: Mapping[str, object],
+    *,
+    allowed_seat_ids: Sequence[str] | None = None,
+    aggregate_to_seat_id: str | None = None,
+) -> tuple[str, str]:
     owner_trader = str(payload.get("owner_trader") or "").strip()
     seat_id = str(payload.get("seat_id") or "").strip()
-    formal_seats = set(_formal_seat_ids())
+    formal_seats = set(allowed_seat_ids or _formal_seat_ids())
     if not owner_trader or not seat_id:
         raise ValueError("account_fill_seat_identity_missing")
     if owner_trader != seat_id:
         raise ValueError(f"account_fill_seat_identity_mismatch:{owner_trader}:{seat_id}")
     if seat_id not in formal_seats:
         raise ValueError(f"account_fill_seat_invalid:{seat_id}")
+    aggregate = str(aggregate_to_seat_id or "").strip()
+    if aggregate:
+        if aggregate not in formal_seats:
+            raise ValueError(f"account_fill_aggregate_seat_invalid:{aggregate}")
+        return aggregate, aggregate
     return owner_trader, seat_id
 
 
@@ -235,7 +245,12 @@ def _consume_seat_sell_lots(
         raise ValueError(f"seat_t1_oversell_fill:{symbol}:{seat_id}")
 
 
-def _build_seat_holdings_from_lots(*, lots_by_symbol: SeatLotsBySymbol, as_of_date: date) -> SeatHoldingsBySymbol:
+def _build_seat_holdings_from_lots(
+    *,
+    lots_by_symbol: SeatLotsBySymbol,
+    as_of_date: date,
+    allowed_seat_ids: Sequence[str] | None = None,
+) -> SeatHoldingsBySymbol:
     out: SeatHoldingsBySymbol = {}
     for symbol, seat_map in (lots_by_symbol or {}).items():
         rows: JsonRows = []
@@ -266,7 +281,7 @@ def _build_seat_holdings_from_lots(*, lots_by_symbol: SeatLotsBySymbol, as_of_da
             normalized_seat = str(seat_id).strip()
             if not normalized_owner or not normalized_seat or normalized_owner != normalized_seat:
                 raise ValueError(f"seat_holding_identity_invalid:{symbol}")
-            if normalized_seat not in _formal_seat_ids():
+            if normalized_seat not in set(allowed_seat_ids or _formal_seat_ids()):
                 raise ValueError(f"seat_holding_identity_unknown:{symbol}:{normalized_seat}")
             rows.append(
                 {
@@ -306,10 +321,11 @@ def _build_unified_seats(
     seat_cash_by_id: Mapping[str, object],
     holdings_by_symbol: Mapping[str, object],
     prices: Mapping[str, float] | None = None,
+    allowed_seat_ids: Sequence[str] | None = None,
 ) -> JsonDict:
     """Build the single in-snapshot seat view from replayed cash and lots."""
     prices_by_symbol = dict(prices or {})
-    seat_ids = set(_formal_seat_ids()) | {str(key) for key in seat_cash_by_id}
+    seat_ids = set(allowed_seat_ids or _formal_seat_ids()) | {str(key) for key in seat_cash_by_id}
     seats: JsonDict = {
         seat_id: {"cash": float(_to_float(seat_cash_by_id.get(seat_id))), "positions": {}}
         for seat_id in sorted(seat_ids)
@@ -390,6 +406,8 @@ def _build_seat_holdings_from_events(
     events: Sequence[Mapping[str, object]],
     as_of_date: date,
     reset_day: date | None = None,
+    allowed_seat_ids: Sequence[str] | None = None,
+    aggregate_to_seat_id: str | None = None,
 ) -> tuple[SeatHoldingsBySymbol, list[str]]:
     seat_lots_by_symbol: SeatLotsBySymbol = {}
     missing_fees_event_ids: list[str] = []
@@ -416,7 +434,11 @@ def _build_seat_holdings_from_events(
         px = _to_float(payload.get("price"))
         if not sym or side not in {"buy", "sell"} or qty <= 0.0 or px <= 0.0:
             continue
-        owner_trader, seat_id = _resolve_fill_seat_fields(payload)
+        owner_trader, seat_id = _resolve_fill_seat_fields(
+            payload,
+            allowed_seat_ids=allowed_seat_ids,
+            aggregate_to_seat_id=aggregate_to_seat_id,
+        )
         if side == "buy":
             _append_seat_buy_lot(
                 seat_lots_by_symbol,
@@ -435,7 +457,11 @@ def _build_seat_holdings_from_events(
                 quantity=float(qty),
                 sell_date=dt.date(),
             )
-    return _build_seat_holdings_from_lots(lots_by_symbol=seat_lots_by_symbol, as_of_date=as_of_date), list(missing_fees_event_ids)
+    return _build_seat_holdings_from_lots(
+        lots_by_symbol=seat_lots_by_symbol,
+        as_of_date=as_of_date,
+        allowed_seat_ids=allowed_seat_ids,
+    ), list(missing_fees_event_ids)
 
 
 def _apply_fill_to_seat_cash(
@@ -446,9 +472,21 @@ def _apply_fill_to_seat_cash(
     quantity: float,
     price: float,
     fees_total: float,
+    allowed_seat_ids: Sequence[str] | None = None,
+    aggregate_to_seat_id: str | None = None,
 ) -> None:
     seat_id = str(owner_trader).strip()
-    if seat_id not in _formal_seat_ids():
+    valid_seats = set(allowed_seat_ids or _formal_seat_ids())
+    aggregate = str(aggregate_to_seat_id or "").strip()
+    if aggregate:
+        if aggregate not in valid_seats:
+            raise ValueError(f"formal_aggregate_seat_invalid:{aggregate}")
+        # Legacy fills may still identify one of the historical formal seats.
+        # Aggregate them at this accounting boundary so the unified account
+        # receives exactly one cash mutation per fill.
+        if seat_id in set(_formal_seat_ids()) and seat_id != aggregate:
+            seat_id = aggregate
+    if seat_id not in valid_seats:
         raise ValueError(f"formal_seat_identity_invalid:{seat_id or 'missing'}")
     current = float(seat_cash_by_id.get(seat_id, 0.0))
     gross = float(quantity) * float(price)
@@ -483,15 +521,31 @@ class AccountSnapshotService:
         ledger_paths: AccountLedgerPaths | None = None,
         snapshot_paths: AccountSnapshotPaths | None = None,
         timezone: str | None = None,
+        seat_ids: Sequence[str] | None = None,
+        aggregate_to_seat_id: str | None = None,
     ) -> None:
         self.ledger = ledger or AccountLedger(paths=ledger_paths)
         self.paths = snapshot_paths or AccountSnapshotPaths.default()
+        configured_seats = [str(value).strip() for value in (seat_ids or _formal_seat_ids()) if str(value).strip()]
+        if not configured_seats:
+            raise ValueError("account_snapshot_seat_ids_missing")
+        self.seat_ids = tuple(dict.fromkeys(configured_seats))
+        aggregate = str(aggregate_to_seat_id or "").strip()
+        if aggregate and aggregate not in self.seat_ids:
+            raise ValueError("account_snapshot_aggregate_seat_invalid")
+        self.aggregate_to_seat_id = aggregate or None
         if timezone:
             self.timezone = str(timezone)
         else:
             from config.unified_config_v2 import get_system_config
 
             self.timezone = str(get_system_config().timezone)
+
+    def _seat_ids(self) -> list[str]:
+        return list(self.seat_ids)
+
+    def _event_seat_ids(self) -> list[str]:
+        return list(dict.fromkeys([*_formal_seat_ids(), *self._seat_ids()]))
 
     def _resolve_epoch_reset_day(self) -> date | None:
         raw = _load_account_epoch(self.paths.base_dir)
@@ -585,7 +639,7 @@ class AccountSnapshotService:
         raw = _dict_or_empty(snapshot.get("seat_cash_by_id")) if isinstance(snapshot, Mapping) else {}
         return [
             str(seat_id)
-            for seat_id in _formal_seat_ids()
+            for seat_id in self._seat_ids()
             if str(seat_id) and str(seat_id) not in raw
         ]
 
@@ -650,7 +704,7 @@ class AccountSnapshotService:
         if not isinstance(seat_cash_by_id_raw, dict) or not seat_cash_by_id_raw:
             return snapshot
 
-        formal_seat_ids = _formal_seat_ids()
+        formal_seat_ids = self._seat_ids()
         if not formal_seat_ids:
             return snapshot
 
@@ -870,9 +924,22 @@ class AccountSnapshotService:
         events = self.ledger.load_events()
 
         initial_capital, reset_day, epoch_seed_evidence = self._resolve_epoch_seed_for_events(as_of_day=d)
-        seat_cash_by_id, seat_seed_evidence = _build_reset_formal_seat_cash_seed(
-            total_value=float(initial_capital)
-        )
+        if tuple(self._seat_ids()) == tuple(_formal_seat_ids()):
+            seat_cash_by_id, seat_seed_evidence = _build_reset_formal_seat_cash_seed(
+                total_value=float(initial_capital)
+            )
+        else:
+            seat_count = len(self._seat_ids())
+            per_seat_cash = float(initial_capital) / float(seat_count) if seat_count else 0.0
+            seat_cash_by_id = {seat_id: float(per_seat_cash) for seat_id in self._seat_ids()}
+            seat_seed_evidence = {
+                "source": "account_epoch_reset_initial_capital",
+                "trader_types": list(self._seat_ids()),
+                "mode": "explicit_account_sleeve_v1",
+                "per_seat_cash": float(per_seat_cash),
+                "allocated_cash": float(per_seat_cash * seat_count),
+                "unassigned_cash": float(max(0.0, float(initial_capital) - per_seat_cash * seat_count)),
+            }
         missing_fees: list[str] = []
         processed_event_count = 0
         active_events: list[Mapping[str, object]] = []
@@ -917,14 +984,14 @@ class AccountSnapshotService:
             if typ == "deposit":
                 processed_event_count += 1
                 amount = _to_float(payload.get("amount"), 0.0)
-                formal_seats = _formal_seat_ids()
+                formal_seats = self._seat_ids()
                 per_seat = amount / len(formal_seats) if formal_seats else 0.0
                 for seat_id in formal_seats:
                     seat_cash_by_id[seat_id] = float(seat_cash_by_id.get(seat_id, 0.0) + per_seat)
             elif typ == "withdraw":
                 processed_event_count += 1
                 amount = _to_float(payload.get("amount"), 0.0)
-                formal_seats = _formal_seat_ids()
+                formal_seats = self._seat_ids()
                 available = sum(max(0.0, seat_cash_by_id.get(seat_id, 0.0)) for seat_id in formal_seats)
                 if amount > available + 1e-6:
                     out["status"] = "no_data"
@@ -951,7 +1018,9 @@ class AccountSnapshotService:
                     continue
                 fee_v = _to_float(fees, 0.0)
                 owner_trader, _seat_id = _resolve_fill_seat_fields(
-                    payload if isinstance(payload, dict) else {}
+                    payload if isinstance(payload, dict) else {},
+                    allowed_seat_ids=self._event_seat_ids(),
+                    aggregate_to_seat_id=self.aggregate_to_seat_id,
                 )
                 _apply_fill_to_seat_cash(
                     seat_cash_by_id,
@@ -960,6 +1029,8 @@ class AccountSnapshotService:
                     quantity=float(qty),
                     price=float(px),
                     fees_total=float(fee_v),
+                    allowed_seat_ids=self._event_seat_ids(),
+                    aggregate_to_seat_id=self.aggregate_to_seat_id,
                 )
 
 
@@ -982,6 +1053,8 @@ class AccountSnapshotService:
                 events=events,
                 as_of_date=d,
                 reset_day=reset_day,
+                allowed_seat_ids=self._event_seat_ids(),
+                aggregate_to_seat_id=self.aggregate_to_seat_id,
             )
         except ValueError as exc:
             out["status"] = "no_data"
@@ -990,6 +1063,7 @@ class AccountSnapshotService:
         seats = _build_unified_seats(
             seat_cash_by_id=seat_cash_by_id,
             holdings_by_symbol=seat_holdings_by_symbol,
+            allowed_seat_ids=self._seat_ids(),
         )
         positions = _aggregate_positions_from_seats(seats)
         holding_symbols = list(positions)
@@ -1016,7 +1090,7 @@ class AccountSnapshotService:
             out["seat_deployable_cash_by_id"] = {
                 str(seat_id): float(max(0.0, cash_v))
                 for seat_id, cash_v in seat_cash_by_id.items()
-                if str(seat_id) in _formal_seat_ids()
+                if str(seat_id) in self._seat_ids()
             }
             evidence["formal_seat_cash_from_events"] = {
                 "source": self._ssot_source(self.paths.base_dir / "account_events.jsonl"),
@@ -1147,7 +1221,7 @@ class AccountSnapshotService:
             out["seat_deployable_cash_by_id"] = {
                 str(seat_id): float(max(0.0, cash_v))
                 for seat_id, cash_v in seat_cash_by_id.items()
-                if str(seat_id) in _formal_seat_ids()
+                if str(seat_id) in self._seat_ids()
             }
             evidence["formal_seat_cash_from_events"] = {
                 "source": self._ssot_source(self.paths.base_dir / "account_events.jsonl"),

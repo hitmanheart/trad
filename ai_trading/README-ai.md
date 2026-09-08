@@ -15,6 +15,8 @@
 - `F`（Formal）：现行正式 selector、RL 和下游业务形成的正式计划与正式模拟账户事实。
 - `R`（RAW）：复用同一 selector/RL 的完整原始策略目标，但不经过 AI 修订的隔离研究对照。
 - `A`（AI）：在 R 的同日 RAW、本地事实、隔离账户和盘前外部证据上，由 AI 修订后的独立业务组合；其账户、资金、持仓、成交和 UI 读板均由 A 自己持续维护。
+- A 的执行口径为一个统一组合账户：四席 AI 目标只保留为来源、风格和归因信息，不再各自切分四分之一资金。编译时按股票合并同日信号（同一股票只保留一个组合目标，单票上限和总敞口仍受约束），只生成一份 A 最终订单；R 仍保持四席等权。
+- 统一账户切换不改写旧四席 A 历史；旧 epoch 只能继续只读或无订单滚动。首次要执行统一订单时，必须先建立带明确身份的新 A unified epoch，代码会拒绝把旧四席成交与统一账户事件混写。
 - 主业务比较是 `A-F`，回答 AI 分支整体是否优于现行正式流程。
 - `A-R` 只归因 AI 覆盖 RAW 的增量，`F-R` 只解释现行下游相对 RAW 做了什么；两者不是新的正式冠军口径。A 的业务事实可运行、可展示、可持续记账，但在发布边界解除前仍不得写入 F 的正式账户或 registry。
 
@@ -141,6 +143,7 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 - `runtime/inbox/`：不可信模型响应、runner/validator/finalizer receipt 和单次临时 workspace。
 - `runtime/history/`：通过 Docker validator 的不可变响应、目标和 manifest。
 - `runtime/accounts/{R,A}/`：隔离账户 epoch、事件账本和 exact-date 快照。
+- `runtime/accounts/A/` 的统一账户纪元从切换实施日起生效；切换前的 A 四席历史只读保留，不得改写成统一账户历史。统一账户的机器事实仍是 JSON/账本，Markdown 仅作读板。
 - 团队暴露/预算快照的路径跟随账户来源：正式 `runtime_data/accounting` 只能写正式 `runtime_data/team_*`；日常 R/A 隔离账户只能写各自账户根的 `reports/team_account_exposure/` 和 `reports/team_seat_budget/`。无法解析合法账户根时直接失败，禁止回退正式路径或与其他 lane 共用 `last` 文件。正式 Context Hub 读板还会校验 `inputs.account_source`，非正式或来源不明的快照不能进入正式计划输入。
 - `runtime/plans/R/`：R 轨完整 RAW 研究计划。
 - `runtime/plans/A/{fallback,validated}/`：A 轨保底与验证后业务计划（当前发布边界为非正式），不是静态研究报告。
