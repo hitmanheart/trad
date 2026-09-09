@@ -668,7 +668,11 @@ function Resolve-CodexFailureReason {
         [AllowEmptyString()][string]$Stderr
     )
     $diagnosticText = ($Stdout + "`n" + $Stderr).ToLowerInvariant()
-    if ($diagnosticText -match "invalid_json_schema|invalid schema for response_format") {
+    # Providers may report strict-schema failures as a stream disconnect and
+    # include the useful detail only in the JSON error line.  Classify the
+    # schema failure before the transport patterns so it is not retried as a
+    # transient network outage.
+    if ($diagnosticText -match "invalid_json_schema|invalid schema(?: for response_format)?|response_format.*(?:schema|required)") {
         return "response_schema_rejected"
     }
     if ($diagnosticText -match "error loading config\.toml|key with no value|unexpected argument|unknown option|invalid config") {

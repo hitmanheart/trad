@@ -69,6 +69,32 @@ def test_trading_decision_schema_types_every_const_and_enum_for_responses() -> N
     assert all(node.get("type") == "string" for node in nodes)
 
 
+def test_trading_decision_schema_is_strict_provider_compatible() -> None:
+    """Every closed object must require each property for strict Responses schemas."""
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    violations: list[str] = []
+
+    def walk(value: object, path: str = "$") -> None:
+        if isinstance(value, dict):
+            properties = value.get("properties")
+            if isinstance(properties, dict) and value.get("additionalProperties") is False:
+                required = value.get("required")
+                if not isinstance(required, list) or set(required) != set(properties):
+                    violations.append(path)
+            for key, child in value.items():
+                walk(child, f"{path}.{key}")
+        elif isinstance(value, list):
+            for index, child in enumerate(value):
+                walk(child, f"{path}[{index}]")
+
+    walk(schema)
+    assert violations == []
+    target_price = schema["$defs"]["target"]["properties"]["comfortable_buy_price"]
+    assert target_price["type"] == ["number", "null"]
+    event = schema["$defs"]["externalEvidence"]["properties"]["event"]
+    assert event["type"] == ["object", "null"]
+
+
 def test_trading_decision_schema_excludes_orders_and_confidence() -> None:
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     property_names = _property_names(schema)
@@ -85,9 +111,7 @@ def test_trading_decision_schema_excludes_orders_and_confidence() -> None:
 
 def test_trading_decision_schema_reason_codes_match_compiler() -> None:
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
-    schema_reason_codes = schema["$defs"]["target"]["properties"]["reason_codes"]["items"][
-        "enum"
-    ]
+    schema_reason_codes = schema["$defs"]["target"]["properties"]["reason_codes"]["items"]["enum"]
 
     assert set(schema_reason_codes) == set(AI_DECISION_REASON_CODES)
     target_properties = schema["$defs"]["target"]["properties"]
@@ -97,16 +121,12 @@ def test_trading_decision_schema_reason_codes_match_compiler() -> None:
 
 def test_trading_decision_skill_has_only_two_routed_references() -> None:
     skill = (TRADING_DECISION_ROOT / "SKILL.md").read_text(encoding="utf-8")
-    reference_files = sorted(
-        path.name for path in (TRADING_DECISION_ROOT / "references").glob("*.md")
-    )
+    reference_files = sorted(path.name for path in (TRADING_DECISION_ROOT / "references").glob("*.md"))
 
     assert reference_files == ["evidence-policy.md", "output-contract.md"]
     assert "references/evidence-policy.md" in skill
     assert "references/output-contract.md" in skill
-    assert "config/schemas/trading_decision_v1.schema.json" in (
-        TRADING_DECISION_ROOT / "references" / "output-contract.md"
-    ).read_text(encoding="utf-8")
+    assert "config/schemas/trading_decision_v1.schema.json" in (TRADING_DECISION_ROOT / "references" / "output-contract.md").read_text(encoding="utf-8")
     assert not (TRADING_DECISION_ROOT / "scripts").exists()
     assert not (TRADING_DECISION_ROOT / "assets").exists()
 
@@ -115,14 +135,8 @@ def test_three_daily_skills_split_discovery_research_and_portfolio_decision() ->
     discovery_skill = (STOCK_DISCOVERY_ROOT / "SKILL.md").read_text(encoding="utf-8")
     market_skill = (MARKET_RESEARCH_ROOT / "SKILL.md").read_text(encoding="utf-8")
     decision_skill = (TRADING_DECISION_ROOT / "SKILL.md").read_text(encoding="utf-8")
-    evidence_policy = (
-        TRADING_DECISION_ROOT / "references" / "evidence-policy.md"
-    ).read_text(
-        encoding="utf-8"
-    )
-    output_contract = (
-        TRADING_DECISION_ROOT / "references" / "output-contract.md"
-    ).read_text(encoding="utf-8")
+    evidence_policy = (TRADING_DECISION_ROOT / "references" / "evidence-policy.md").read_text(encoding="utf-8")
+    output_contract = (TRADING_DECISION_ROOT / "references" / "output-contract.md").read_text(encoding="utf-8")
 
     assert "rank `21..28`" in discovery_skill
     assert "at most one discovery symbol per seat" in discovery_skill
@@ -141,17 +155,38 @@ def test_three_daily_skills_split_discovery_research_and_portfolio_decision() ->
     assert "/external_evidence/<index>" in evidence_policy
 
 
+def test_daily_skills_define_the_quality_funnel_without_a_new_score_contract() -> None:
+    discovery_skill = (STOCK_DISCOVERY_ROOT / "SKILL.md").read_text(encoding="utf-8")
+    market_skill = (MARKET_RESEARCH_ROOT / "SKILL.md").read_text(encoding="utf-8")
+    source_policy = (MARKET_RESEARCH_ROOT / "references/source-policy.md").read_text(encoding="utf-8")
+    decision_skill = (TRADING_DECISION_ROOT / "SKILL.md").read_text(encoding="utf-8")
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+
+    assert "cash only as opportunity-cost baselines" in discovery_skill
+    assert "historical background as the sole positive catalyst" in market_skill
+    assert "cannot independently justify new exposure" in source_policy
+    assert "at most three unique symbols may increase account exposure" in decision_skill
+    assert "Every target that increases exposure must include it" in decision_skill
+    assert "A RAW zero-to-positive change must include `raw_override`" in decision_skill
+    assert "quality_score" not in _property_names(schema)
+    assert "confidence" not in _property_names(schema)
+
+
+def test_live_ai_policy_identity_is_documented_without_hard_coding_a_version() -> None:
+    policy = json.loads((PROJECT_ROOT / "config/ai_trading_decision_policy.json").read_text(encoding="utf-8"))
+    contracts = (PROJECT_ROOT / "docs/architecture/PROJECT_CONTRACTS.md").read_text(encoding="utf-8")
+
+    assert policy["policy_version"] in contracts
+    assert f"`{policy['provider']} / {policy['model']} / {policy['reasoning_effort']}`" in contracts
+
+
 def test_stock_discovery_is_one_file_without_code_assets() -> None:
-    assert sorted(path.name for path in STOCK_DISCOVERY_ROOT.iterdir()) == [
-        "SKILL.md"
-    ]
+    assert sorted(path.name for path in STOCK_DISCOVERY_ROOT.iterdir()) == ["SKILL.md"]
 
 
 def test_market_research_has_one_reference_and_no_code_assets() -> None:
     skill = (MARKET_RESEARCH_ROOT / "SKILL.md").read_text(encoding="utf-8")
-    reference_files = sorted(
-        path.name for path in (MARKET_RESEARCH_ROOT / "references").glob("*.md")
-    )
+    reference_files = sorted(path.name for path in (MARKET_RESEARCH_ROOT / "references").glob("*.md"))
 
     assert reference_files == ["source-policy.md"]
     assert "references/source-policy.md" in skill

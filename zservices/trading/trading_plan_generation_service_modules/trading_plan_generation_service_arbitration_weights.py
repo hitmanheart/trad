@@ -275,7 +275,6 @@ def resolve_current_research_fair25d_evidence(
     patterns = (
         (
             "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*_200kacct.json",
-            "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*.json",
         )
         if target_source == POLICY_RAW_TARGET_SOURCE
         else (

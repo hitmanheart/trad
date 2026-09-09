@@ -815,6 +815,37 @@ def test_market_env_daily_fact_prediction_fails_closed_without_loaded_model() ->
         )
 
 
+def test_market_env_daily_fact_default_row_marks_probability_state_missing() -> None:
+    from zservices.market_env import daily_facts_runtime as runtime
+
+    row = runtime._build_market_env_default_semantic_row()
+
+    assert row["market_env_prediction_source"] == "insufficient_lookback_no_prediction"
+    assert row["market_env_probability_distribution_json"] == "{}"
+    assert row["market_env_axis_combined_state"] == "probability_distribution_missing"
+
+
+def test_market_env_daily_fact_loader_normalizes_legacy_missing_probability_state(
+    tmp_path: Path,
+) -> None:
+    from zservices.market_env import daily_facts_runtime as runtime
+
+    path = tmp_path / "daily_facts.csv"
+    pd.DataFrame(
+        {
+            "trade_date": ["2026-01-01", "2026-01-02"],
+            "market_env_axis_combined_state": [None, "trend_up+low_volatility"],
+        }
+    ).to_csv(path, index=False)
+
+    frame = runtime._load_daily_facts_csv(path)
+
+    assert frame["market_env_axis_combined_state"].tolist() == [
+        "probability_distribution_missing",
+        "trend_up+low_volatility",
+    ]
+
+
 def test_market_env_training_runtime_sanitizes_nonfinite_feature_values(tmp_path: Path, monkeypatch) -> None:
     repo_root = Path(__file__).resolve().parents[3]
     src = repo_root / "trad_data" / "unified" / "raw" / "index" / "daily" / "000300.SH_daily.csv"

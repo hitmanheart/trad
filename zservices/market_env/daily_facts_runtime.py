@@ -341,7 +341,7 @@ def _build_market_env_default_semantic_row() -> dict[str, object]:
         "market_env_direction_top2_margin": 0.0,
         "market_env_volatility_confidence": 0.0,
         "market_env_volatility_top2_margin": 0.0,
-        "market_env_axis_combined_state": "",
+        "market_env_axis_combined_state": "probability_distribution_missing",
         "market_env_axis_combined_confidence": 0.0,
         "market_env_axis_combined_margin": 0.0,
         "market_env_axis_uncertain_flag": 1.0,
@@ -454,7 +454,10 @@ def _predict_market_env_daily_fact_row(
         "market_env_direction_top2_margin": _coerce_float(axis_read.get("probability_direction_top2_margin"), 0.0),
         "market_env_volatility_confidence": _coerce_float(axis_read.get("probability_volatility_confidence"), 0.0),
         "market_env_volatility_top2_margin": _coerce_float(axis_read.get("probability_volatility_top2_margin"), 0.0),
-        "market_env_axis_combined_state": str(axis_read.get("probability_combined_state") or ""),
+        "market_env_axis_combined_state": str(
+            axis_read.get("probability_combined_state")
+            or "probability_distribution_missing"
+        ),
         "market_env_axis_combined_confidence": _coerce_float(axis_read.get("probability_combined_confidence"), 0.0),
         "market_env_axis_combined_margin": _coerce_float(axis_read.get("probability_combined_margin"), 0.0),
         "market_env_axis_uncertain_flag": 1.0 if bool(axis_read.get("probability_axis_uncertain")) else 0.0,
@@ -560,6 +563,12 @@ def _load_daily_facts_csv(path: Path) -> pd.DataFrame:
         raise ValueError(f"market_env_daily_facts_missing_trade_date:{path}")
     frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce").dt.normalize()
     frame = frame.dropna(subset=["trade_date"]).drop_duplicates(subset=["trade_date"], keep="last").sort_values("trade_date")
+    if "market_env_axis_combined_state" in frame.columns:
+        state = frame["market_env_axis_combined_state"].astype("string").str.strip()
+        frame["market_env_axis_combined_state"] = state.mask(
+            state.isna() | state.eq(""),
+            "probability_distribution_missing",
+        )
     return frame.reset_index(drop=True)
 
 

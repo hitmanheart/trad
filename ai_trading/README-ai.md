@@ -118,6 +118,8 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 
 每日三个决策 skill 在同一个 runner 内串行协作，固定顺序为 `stock-discovery -> market-research -> trading-decision`，复用同一 request、schema、validator、研究账户和 Windows 任务。stock-watch 由同一个日级 shadow prepare 在 A exact-date 账户形成后、request 冻结前 best-effort 维护；失败只形成 warning/gap，不注册独立任务。prepare 由 research root 下的进程锁串行化，锁忙时显式返回 busy 并按既有任务重试，避免 R/A 账户半日写入。禁止为 MCP、WebSearch、新模型或新 skill 复制第二套 AI 业务链。
 
+自 v15 设计、由 v17 正式起窗的质量漏斗只收紧这条既有链：AI 先决定组合风险和现金占用，再做四席候选横向淘汰；四席合并后每日最多 3 个唯一标的增加 A 账户暴露，允许 0 个。任何新增或加仓都必须有舒适买入价、至少两类独立证据、反例/失效依据，并明显优于现金和被放弃的候选。v17 同时修复 Responses 严格 schema 的空值字段表达，语义仍不变；舒适价仅展示，A 轨仍按 T+1 真实开盘执行。
+
 晚间 `decision_cutoff` 冻结本地输入；次日盘前窗口只补隔夜或盘前外部证据。validator 以 runner 实际完成时间与 `09:10` deadline 的较早者作为证据最晚时间。成功或终态失败后立即封存 validated/fallback selection，迟到结果不得改写已封存执行。
 
 当前 Codex CLI 不使用已移除的原生 `search_tool` 与 `--search` 参数；盘前实时外部研究通过 policy allowlist 的 Tushare MCP 工具完成。临时 Codex 配置只对该只读白名单写入 `default_tools_approval_mode = "approve"`，不放开 shell 或文件权限；runner 保持 `read-only`、plugins/remote_plugin 关闭，validator 继续核验工具活动、来源和证据时间。
@@ -127,8 +129,9 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 生产侧 A 轨通过现有周/月 `performance-retro` 积累经验，F/A 同窗资金、收益、回撤和仓位事实继续由已有只读评价提供。完整 AI 历史交易回放已退役，不再设回放任务或续跑入口；历史行情统计与只读反例研究仍保留，不作为完整 AI 业务的无偏业绩证明。
 
 - 每日：只记录点时输入、采用证据、AI 是否实际修改目标、执行和账户结果；不因单日盈亏修改规则。
-- 周/月：由 `performance-retro` 阅读已有事实、复核成功和失败案例，提出有证据的改进候选；复盘周期不等于固定收益验收窗口。
+- 周/月：由 `performance-retro` 阅读已有事实，先看统一账户 A-F，再看 A-R 实际修改日；前瞻评价仅从摘要校验通过的 validated response、target portfolio 和封存 final plan 投影正目标、买单、舒适价、理由、引用与采用的外部事实，AI据此复核成功与失败案例、暴露、尾损、换手、现金占用、增加标的数量和弱/旧证据使用。该投影不判断理由有效性、不重算收益，也不建立第二套评价器；缺少事实时明确报告 gap。复盘周期不等于固定收益验收窗口。
 - 现有前瞻读板检查点为 5/20/60 个成熟 outcome 日：5 日只观察技术与风险；20 日首次形成同窗业务效果判断；60 日复核三个非重叠 20 日窗。未成熟时明确样本不足，不能通过选择其他天数改变既有准入结论。
+- 每次获批的每日 skill bundle 变更都必须升级 policy version；v17 起窗后原则上冻结至 20 个有效 outcome 日，除非发现事实正确性、安全或执行缺陷，避免频繁升版使评价窗口永远不成熟。v15/v16 曾冻结 outbox，但未形成 validated outcome；v16 因严格 schema 缺陷被拒绝，已由 v17 修复身份替代。
 
 市场状态由 `market-research` 综合趋势、广度、板块、资金、波动和隔夜/政策证据形成判断。Python `MarketEnv` 只提供可审计事实和历史标签，不单独决定策略是否启用；AI 必须记录状态依据、适用规则和不确定性。
 - `performance-retro` 只提出最小修订候选；任何 skill 或交易体系规则变更都需要人工审核、独立修改和 Docker 验证。
@@ -176,9 +179,10 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 - Windows runner：`tools/windows/run_ai_trading_decision_host.ps1`
 - 本地模型统一入口：`ai_local/run_local_model_assistant.py`；当前默认读取 `qwen3.8-codefix:27b` 和本机 Ollama。可用 `TRAD_LOCAL_MODEL`、`TRAD_OLLAMA_ENDPOINT` 或对应 CLI 参数显式覆盖；入口先检查 `/api/tags`，不自动切换模型。模型名称只是当前配置，不是长期接口名。
 - Docker 日级 producer/finalizer：`tools/run_ai_trading_decision_shadow.py`
-- 前瞻评价：`tools/show_ai_trading_decision_forward_evaluation.py`；默认检查当前连续共同窗口，排查单段历史时可附加 `--outcome-end-date YYYY-MM-DD` 做只读截止定位。该参数只缩小观察范围，不放宽 validator、PIT、账户血缘或成熟度要求。
+- 前瞻评价：`tools/show_ai_trading_decision_forward_evaluation.py`；默认检查当前连续共同窗口，排查单段历史时可附加 `--outcome-end-date YYYY-MM-DD` 做只读截止定位。该参数只缩小观察范围，不放宽 validator、PIT、账户血缘或成熟度要求。封存 A 计划有订单却没有同计划 hash、计划日和执行日的对应 fill 时，该日及其后的连续窗口会列入 excluded evidence，不进入 A-F/A-R 或有效 outcome 计数。
 - 关注股维护：`tools/run_ai_stock_watch_maintenance.py`（已并入日级 prepare，不单独注册任务）
 - 周/月复盘：`tools/run_ai_trading_performance_retro.py`
+- 周/月 Windows 任务注册：`tools/windows/register_ai_trading_performance_retro_tasks.ps1`。注册器必须像日级任务一样解析稳定 `codex.cmd`、核对 policy 冻结的 CLI 版本并在输出中记录命令和版本；禁止把 Codex Desktop 的版本化安装目录固化为长期任务 action。
 - 数据健康任务注册：`tools/windows/register_ai_data_health_tasks.ps1`
 - 数据健康主机 runner：`tools/windows/run_ai_data_health_host.ps1`
 - 数据健康 Docker 入口：`tools/run_ai_data_health_check.py`（仅复用统一 coverage audit / downloader；按存储语义检查日快照、全局快照和季报期快照，并通过 scheduler inbox 做已有规则支持的有界补缺；margin 缺文件或交易所不完整时使用 `force_download` 重拉并复验；融资融券按供应商滞后一交易日发布，当前日缺口只记录为 deferred，不提交无效补拉；季报 `partial` 先报告，必须走 period-aware scheduler 补齐；不参与交易或训练）

@@ -35,6 +35,7 @@ def test_retro_host_calls_skill_then_docker_validator() -> None:
     assert "runtime_data\\task_requests" not in text
     assert "market-research" not in text
     assert "trading-decision" not in text
+    assert '[string]$CodexCommand = "codex.cmd"' in text
 
 
 def test_retro_registration_supports_system_and_current_user() -> None:
@@ -53,3 +54,9 @@ def test_retro_registration_supports_system_and_current_user() -> None:
     assert "RequireFirstSaturday" not in text
     assert 'monthly_runtime_guard = "idempotent_previous_complete_month"' in text
     assert "-MultipleInstances IgnoreNew" in text
+    assert 'Resolve-Executable -Configured $CodexCommand -Fallback "codex.cmd"' in text
+    assert "Get-CodexCliVersion" in text
+    assert "ai_trading_decision_policy.json" in text
+    assert "codex_cli_version_mismatch" in text
+    assert "codex_command = $codex" in text
+    assert "codex_version = $codexVersion" in text

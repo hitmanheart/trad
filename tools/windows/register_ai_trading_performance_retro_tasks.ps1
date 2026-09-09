@@ -19,8 +19,22 @@ $ErrorActionPreference = "Stop"
 
 function Resolve-Executable {
     param([string]$Configured, [string]$Fallback)
-    $command = Get-Command $(if ($Configured) { $Configured } else { $Fallback }) -CommandType Application -ErrorAction Stop
-    return [System.IO.Path]::GetFullPath($command.Source)
+    $candidate = if ($Configured) { $Configured } else { $Fallback }
+    $command = Get-Command $candidate -CommandType Application -ErrorAction Stop
+    $resolved = [System.IO.Path]::GetFullPath($command.Source)
+    if (-not [System.IO.Path]::IsPathRooted($resolved) -or -not (Test-Path -LiteralPath $resolved -PathType Leaf)) {
+        throw "scheduled_task_executable_invalid:$resolved"
+    }
+    return $resolved
+}
+
+function Get-CodexCliVersion {
+    param([Parameter(Mandatory = $true)][string]$Executable)
+    $version = (& $Executable --version 2>&1 | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($version)) {
+        throw "retro_codex_version_probe_failed"
+    }
+    return $version
 }
 
 function Quote-TaskArgument {
@@ -59,11 +73,24 @@ function Grant-ScheduledTaskReadExecute {
 
 $root = (Resolve-Path -LiteralPath $ProjectRoot).Path
 $runner = (Resolve-Path -LiteralPath (Join-Path $root "tools\windows\run_ai_trading_performance_retro_host.ps1")).Path
+$policyPath = Join-Path $root "config\ai_trading_decision_policy.json"
+if (-not (Test-Path -LiteralPath $policyPath -PathType Leaf)) {
+    throw "ai_trading_decision_policy_missing:$policyPath"
+}
+$policy = Get-Content -Raw -LiteralPath $policyPath | ConvertFrom-Json
+$expectedCliVersion = [string]$policy.expected_cli_version
+if ([string]::IsNullOrWhiteSpace($expectedCliVersion)) {
+    throw "ai_trading_decision_expected_cli_version_missing"
+}
 $profile = (Resolve-Path -LiteralPath $UserProfilePath).Path
 $codexHomeResolved = (Resolve-Path -LiteralPath $CodexHome).Path
-$codex = Resolve-Executable -Configured $CodexCommand -Fallback "codex.exe"
+$codex = Resolve-Executable -Configured $CodexCommand -Fallback "codex.cmd"
 $docker = Resolve-Executable -Configured $DockerCommand -Fallback "docker.exe"
 $powershell = Resolve-Executable -Configured $PowerShellCommand -Fallback "pwsh.exe"
+$codexVersion = Get-CodexCliVersion -Executable $codex
+if ($codexVersion -ne $expectedCliVersion) {
+    throw "codex_cli_version_mismatch:$codexVersion"
+}
 $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
 $sid = $identity.User.Value
 $principal = if ($RunAsCurrentUser) {
@@ -115,4 +142,6 @@ if ($PSCmdlet.ShouldProcess("$WeeklyTaskName,$MonthlyTaskName", "Register AI per
     weekly_observer_acl = $weeklyAcl
     monthly_observer_acl = $monthlyAcl
     monthly_runtime_guard = "idempotent_previous_complete_month"
+    codex_command = $codex
+    codex_version = $codexVersion
 } | ConvertTo-Json -Compress

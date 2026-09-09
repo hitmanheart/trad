@@ -406,6 +406,27 @@ def test_daily_workflow_trader_plan_export_force_regenerate() -> None:
     assert cfg.get("mode") == "force_regenerate"
 
 
+def test_startup_recovery_preserves_existing_formal_plan() -> None:
+    """Recovery completes the DAG without replacing an already published plan."""
+    from zservices.jobs.data_update_scheduler.scheduler import DataUpdateScheduler
+
+    s = DataUpdateScheduler()
+    s._create_daily_workflow(
+        as_of_date="2099-01-01",
+        workflow_id="daily_workflow_20990101_startup_recovery",
+        force=True,
+    )
+    plan_tasks = [
+        t
+        for t in (getattr(s, "pending_workflow_tasks", {}) or {}).values()
+        if getattr(t, "task_type", None) == DataUpdateTaskType.TRADER_PLAN_EXPORT
+    ]
+    assert len(plan_tasks) == 1
+    cfg = plan_tasks[0].metadata.get("plan_generation") or {}
+    assert isinstance(cfg, dict)
+    assert cfg.get("mode") == "generate_if_missing"
+
+
 def test_daily_workflow_includes_market_env_daily_facts_refresh_before_stock_pool() -> None:
     from zservices.jobs.data_update_scheduler.scheduler import DataUpdateScheduler
 

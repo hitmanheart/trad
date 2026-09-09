@@ -26,6 +26,11 @@ def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
+def _append_jsonl(path: Path, payload: dict[str, object]) -> None:
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(payload, ensure_ascii=False) + "\n")
+
+
 def _content_digest(value: object) -> str:
     content = json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
@@ -153,8 +158,42 @@ def _seed_outcome(
     }
     _write_json(research / "outbox" / f"{request_id}.json", outbox)
     if ai_call_valid:
+        response = {"external_evidence": []}
+        target_portfolio = {
+            "portfolio_targets": [
+                {
+                    "symbol": f"{TRADERS.index(trader) + 1:06d}.SZ",
+                    "target_position_account": 0.1,
+                    "comfortable_buy_price": float(TRADERS.index(trader) + 10),
+                    "reason_codes": ["selector_support"],
+                    "evidence_refs": [f"/model_input/traders/{trader}/policy_raw_target_rows/0"],
+                    "source_traders": [trader],
+                }
+                for trader in TRADERS
+            ]
+        }
         _write_json(
-            research / "history" / plan_day / request_id / "manifest.json",
+            validated_root / "trading_plan_final.json",
+            {
+                "trading_plan": {
+                    "orders": [
+                        {
+                            "symbol": f"{TRADERS.index(trader) + 1:06d}.SZ",
+                            "action": "buy",
+                            "quantity": 100.0,
+                            "seat_id": "A",
+                            "owner_trader": "A",
+                        }
+                        for trader in TRADERS
+                    ]
+                }
+            },
+        )
+        history_root = research / "history" / plan_day / request_id
+        _write_json(history_root / "response.validated.json", response)
+        _write_json(history_root / "target_portfolio.json", target_portfolio)
+        _write_json(
+            history_root / "manifest.json",
             {
                 "status": "validated",
                 "request_id": request_id,
@@ -172,6 +211,8 @@ def _seed_outcome(
                     "status": "local_only",
                     "external_evidence_count": 0,
                 },
+                "response_sha256": _content_digest(response),
+                "target_portfolio_sha256": _content_digest(target_portfolio),
             },
         )
         selected_relative = validated_relative
@@ -193,6 +234,30 @@ def _seed_outcome(
             "request_id": request_id if ai_call_valid else None,
             "ai_input_fingerprint": fingerprint if ai_call_valid else None,
             "policy_version": policy_version if ai_call_valid else None,
+        },
+    )
+    execution_plan_path = selected_root / "trading_plan_final.json"
+    if not execution_plan_path.is_file():
+        execution_plan_path = selected_root / "trading_plan_stable.json"
+    _append_jsonl(
+        research / "accounts" / "A" / "account_events.jsonl",
+        {
+            "event_id": f"fixture-fill-{index}",
+            "event_time": f"{outcome_day}T09:30:00+08:00",
+            "type": "fill",
+            "payload": {
+                "symbol": "000001.SZ",
+                "side": "buy",
+                "quantity": 100.0,
+                "price": 10.0,
+                "fees_total": 0.12,
+                "seat_id": "A",
+                "owner_trader": "A",
+                "source_plan_date": plan_day,
+                "source_execution_date": outcome_day,
+                "source_plan_path": execution_plan_path.as_posix(),
+                "source_plan_sha256": _file_digest(execution_plan_path),
+            },
         },
     )
 
@@ -289,6 +354,53 @@ def test_one_validated_outcome_compares_execution_orders_not_file_metadata(
         "tool_activity_status": "none_observed",
         "tool_event_count": 0,
     }
+    quality = result["selection_evidence"][0]["decision_quality"]
+    assert quality["status"] == "facts_available"
+    assert quality["positive_target_symbol_count"] == 4
+    assert quality["buy_order_count"] == 4
+    assert quality["sell_order_count"] == 0
+    assert quality["comfortable_price_missing_buy_symbols"] == []
+    assert len(quality["buy_target_facts"]) == 4
+    assert quality["adopted_external_evidence"] == []
+    assert quality["referenced_external_evidence"] == []
+
+
+def test_nonempty_sealed_plan_without_matching_fill_is_excluded_from_outcomes(
+    tmp_path: Path,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(1) for lane in ("F", "R", "A")}
+    days = _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=1,
+        lane_values=values,
+    )
+    (research / "accounts" / "A" / "account_events.jsonl").write_text(
+        "", encoding="utf-8"
+    )
+
+    result = _resolve(project, research, formal)
+
+    assert result["status"] == "collecting"
+    assert result["observed_outcome_day_count"] == 1
+    assert result["outcome_day_count"] == 0
+    assert result["outcome_dates"] == []
+    assert result["excluded_outcome_dates"] == [days[1]]
+    assert result["evaluation_gaps"] == ["missing_corresponding_fill"]
+    assert result["selection_evidence"] == []
+    excluded = result["excluded_selection_evidence"][0]
+    assert excluded["outcome_valid"] is False
+    assert excluded["technical_valid"] is False
+    assert excluded["execution_evidence"] == {
+        "status": "missing_corresponding_fill",
+        "valid": False,
+        "expected_order_count": 4,
+        "matched_fill_count": 0,
+        "observed_plan_file_modes": [],
+        "plan_date": days[0],
+        "execution_date": days[1],
+    }
 
 
 def test_forward_evaluation_attributes_only_executed_discovery_orders(
@@ -308,16 +420,7 @@ def test_forward_evaluation_attributes_only_executed_discovery_orders(
     request_id = str(selection["request_id"])
     outbox_path = research / "outbox" / f"{request_id}.json"
     outbox = json.loads(outbox_path.read_text(encoding="utf-8"))
-    outbox["compact_request"]["model_input"]["traders"] = {
-        trader: {
-            "discovery_candidates": (
-                [{"symbol": "300001.SZ"}]
-                if trader == "stable"
-                else [{"symbol": "300999.SZ"}]
-            )
-        }
-        for trader in TRADERS
-    }
+    outbox["compact_request"]["model_input"]["traders"] = {trader: {"discovery_candidates": ([{"symbol": "300001.SZ"}] if trader == "stable" else [{"symbol": "300999.SZ"}])} for trader in TRADERS}
     _write_json(outbox_path, outbox)
     selected_root = research / str(selection["selected_plan_path"])
     stable_path = selected_root / "trading_plan_stable.json"
@@ -330,14 +433,34 @@ def test_forward_evaluation_attributes_only_executed_discovery_orders(
     result = _resolve(project, research, formal)
 
     evidence = result["selection_evidence"][0]
-    assert evidence["executed_ai_discovery_symbols_by_trader"]["stable"] == [
-        "300001.SZ"
-    ]
+    assert evidence["executed_ai_discovery_symbols_by_trader"]["stable"] == ["300001.SZ"]
     assert evidence["executed_ai_discovery_symbols_by_trader"]["trend"] == []
     attribution = result["modification_attribution_by_trader"]
     assert attribution["stable"]["ai_discovery_executed_day_count"] == 1
     assert attribution["stable"]["ai_discovery_executed_symbol_count"] == 1
     assert attribution["trend"]["ai_discovery_executed_symbol_count"] == 0
+
+
+def test_decision_quality_rejects_validated_artifact_digest_drift(
+    tmp_path: Path,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(1) for lane in ("F", "R", "A")}
+    days = _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=1,
+        lane_values=values,
+    )
+    selection = json.loads((research / "execution_selections" / "A" / f"{days[1]}.json").read_text(encoding="utf-8"))
+    response_path = research / "history" / days[0] / str(selection["request_id"]) / "response.validated.json"
+    _write_json(response_path, {"external_evidence": [{"fact": "tampered"}]})
+
+    with pytest.raises(
+        ValueError,
+        match="ai_forward_evaluation_decision_quality_digest_mismatch",
+    ):
+        _resolve(project, research, formal)
 
 
 def test_fallback_day_remains_outcome_but_is_not_valid_ai_call(tmp_path: Path) -> None:
@@ -404,14 +527,7 @@ def test_rejected_revalidation_is_structured_unavailable_not_traceback(
         outcome_count=1,
         lane_values=values,
     )
-    selection = json.loads(
-        (
-            research
-            / "execution_selections"
-            / "A"
-            / "2026-01-06.json"
-        ).read_text(encoding="utf-8")
-    )
+    selection = json.loads((research / "execution_selections" / "A" / "2026-01-06.json").read_text(encoding="utf-8"))
     request_id = str(selection["request_id"])
     manifest_path = research / "history" / "2026-01-05" / request_id / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -426,9 +542,7 @@ def test_rejected_revalidation_is_structured_unavailable_not_traceback(
 
     assert result["status"] == "unavailable"
     assert result["ai_call_valid_day_count"] == 0
-    assert result["reasons"] == [
-        "validated_ai_artifact_not_currently_validated:2026-01-06"
-    ]
+    assert result["reasons"] == ["validated_ai_artifact_not_currently_validated:2026-01-06"]
     assert result["selection_evidence"][0]["ai_call_valid"] is False
 
 
@@ -480,6 +594,44 @@ def test_fallback_receipt_request_id_is_accepted_when_same_day_outbox_matches(
     assert result["outcome_valid_day_count"] == 1
     assert result["ai_call_valid_day_count"] == 0
     assert result["selection_evidence"][0]["fallback_used"] is True
+
+
+def test_fallback_receipt_request_id_selects_exact_outbox_among_same_day_attempts(
+    tmp_path: Path,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(1) for lane in ("F", "R", "A")}
+    _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=1,
+        lane_values=values,
+        ai_valid=[False],
+    )
+    original_path = next((research / "outbox").glob("*.json"))
+    selected_request_id = original_path.stem
+    duplicate_request_id = "atd_ffffffffffffffffffffffffffffffff"
+    duplicate = json.loads(original_path.read_text(encoding="utf-8"))
+    duplicate["request_id"] = duplicate_request_id
+    duplicate["policy"]["policy_version"] = "fixture-v2"
+    duplicate["policy_sha256"] = _content_digest(duplicate["policy"])
+    _write_json(research / "outbox" / f"{duplicate_request_id}.json", duplicate)
+
+    selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    selection["request_id"] = selected_request_id
+    _write_json(selection_path, selection)
+
+    result = _resolve(project, research, formal)
+
+    assert result["outcome_valid_day_count"] == 1
+    assert result["ai_call_valid_day_count"] == 0
+    evidence = result["selection_evidence"][0]
+    assert evidence["request_id"] == selected_request_id
+    audit = {row["request_id"]: row for row in evidence["same_day_outbox_audit"]}
+    assert set(audit) == {selected_request_id, duplicate_request_id}
+    assert audit[selected_request_id]["selected_for_execution"] is True
+    assert audit[duplicate_request_id]["selected_for_execution"] is False
 
 
 def test_technical_coverage_requires_valid_call_and_leakage_safe_clock(tmp_path: Path) -> None:

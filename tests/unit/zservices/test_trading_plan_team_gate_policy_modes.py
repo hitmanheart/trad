@@ -12,7 +12,11 @@ from pathlib import Path
 
 import pytest
 
-from zservices.trading import trading_plan_generation_service as service
+from zservices.trading import (
+    stock_selection_snapshot_replay_service,
+    stock_selector_config_registry,
+    trading_plan_generation_service as service,
+)
 from zservices.trading.trading_plan_generation_service_modules import (
     trading_plan_generation_service_arbitration_weights as weights_service,
 )
@@ -159,3 +163,72 @@ def test_research_fair25d_plan_contract_rejects_invalid_inputs(
 
     assert result["status"] == "rejected"
     assert result["reason"] == expected_reason
+
+
+def test_current_policy_raw_fair25d_resolver_ignores_noncanonical_runtime_channel(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        weights_service,
+        "_current_research_fair25d_request_fingerprint",
+        lambda **_kwargs: "fixture-fingerprint",
+    )
+    request: dict[str, object] = {
+        "evaluation_target_source": "policy_raw_seat_local",
+        "evaluation_seat_allocation_mode": "equal_seat",
+        "replay_mode": "rebuild_all_with_current_incumbents",
+        "horizons": [25],
+        "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+        "account_snapshot_root": "runtime_data/research_accounts/cash_200000_current",
+        "snapshot_root": "runtime_data/research_current_selector_snapshots/current",
+    }
+    runtime_payload: dict[str, object] = {
+        "status": "ok",
+        "phase": "finished",
+        "alignment_mode": "formal-current",
+        "request": request,
+        "request_fingerprint": "fixture-fingerprint",
+    }
+    runtime_root = tmp_path / "runtime_data"
+    canonical_path = runtime_root / (
+        "production_aligned_replay_runtime__"
+        "research_current_incumbents_policy_raw_fair25d_20260908_200kacct.json"
+    )
+    _write_json(canonical_path, runtime_payload)
+    monkeypatch.setattr(
+        stock_selector_config_registry,
+        "resolve_current_stock_selector_activation",
+        lambda: {"status": "ok"},
+    )
+    monkeypatch.setattr(
+        stock_selection_snapshot_replay_service,
+        "validate_stock_selection_snapshot_time_alignment",
+        lambda **_kwargs: {"status": "rejected", "reason": "canonical_candidate_seen"},
+    )
+
+    canonical_result = weights_service.resolve_current_research_fair25d_evidence(
+        as_of_date="2026-09-08",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        evaluation_target_source="policy_raw_seat_local",
+    )
+    assert canonical_result["reason"] == "canonical_candidate_seen"
+
+    canonical_path.unlink()
+    noncanonical_path = runtime_root / (
+        "production_aligned_replay_runtime__"
+        "research_current_incumbents_policy_raw_fair25d_20260908_scratch.json"
+    )
+    _write_json(noncanonical_path, runtime_payload)
+
+    noncanonical_result = weights_service.resolve_current_research_fair25d_evidence(
+        as_of_date="2026-09-08",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        evaluation_target_source="policy_raw_seat_local",
+    )
+    assert noncanonical_result == {
+        "status": "missing",
+        "reason": "research_current_incumbents_policy_raw_fair25d_missing",
+        "evaluation_target_source": "policy_raw_seat_local",
+    }

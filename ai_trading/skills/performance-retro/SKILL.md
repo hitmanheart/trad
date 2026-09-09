@@ -22,15 +22,17 @@ If the evaluation is not ready for a horizon or mixes incomparable identities, r
 
 ## Review method
 
-1. Use `A-F` as the primary business comparison. Use `A-R` to isolate the AI override and `F-R` to understand what the existing downstream chain changed.
+1. Use account-level `A-F` as the primary business comparison. Use `A-R` to isolate the AI override and `F-R` to understand what the existing downstream chain changed. Because A executes as one unified account, treat Trader labels as decision-source attribution unless the evidence explicitly proves comparable per-Trader account outcomes.
 2. Separate four causes: local input quality, external research quality, AI target choice, and deterministic execution/account constraints. Do not label every loss as an AI reasoning failure.
 3. Review by trader and applicable market regime. Do not turn one seat's result into a four-seat rule or one day into a market-wide rule.
-4. Examine both return and drawdown, plus turnover, exposure, fallback rate, evidence gaps, and whether the AI actually changed an executed target. No-change days test availability, not alpha.
+4. Examine both return and drawdown, plus tail loss, turnover, exposure, fallback rate, evidence gaps, and whether the AI actually changed an executed target. Review the quality funnel using existing facts: positive targets -> exposure increases -> buy orders -> fills; compare the number of increased symbols, cash retained, and turnover with the prior policy segment. No-change days test availability, not alpha, and fewer trades alone do not prove improvement.
 5. Look for contrary cases and invalidation conditions before proposing a rule. Prefer narrowing or retiring a weak rule over adding exceptions.
 6. Produce proposals only. Each proposal must name one target: `stock-discovery`, `market-research`, `trading-decision`, or a rule in the trading-system SSOT. A discovery proposal requires actual discovery execution evidence; nomination or model invocation alone is insufficient.
 7. Write all user-facing `summary`, finding, caveat, and proposal text in concise Chinese. Keep schema keys, identifiers, evidence refs, trader names, and status enums unchanged.
 8. When the evaluation status is `collecting`, `insufficient_evidence`, or `unavailable`, return a read-only capability report rather than a performance conclusion. Explain which lane facts are present, why return/drawdown cannot yet be compared, and the minimum evidence needed next. `fallback` or seed-prefix days are continuity facts, not valid AI alpha samples.
 9. Treat `A-F`, `A-R`, and `F-R` as three views of the same trad internal comparison: `A-F` is the business question, `A-R` isolates AI changes, and `F-R` explains deterministic downstream effects. Keep the independent AI research line outside these comparisons.
+10. On actual exposure-increase days, inspect whether comfortable prices were supplied, independent evidence pillars were real rather than duplicated, material contradictions were cited, and event evidence was current and material rather than stale background. If the frozen evaluation does not expose the needed target/reason/evidence facts, report that exact gap; do not infer quality from P&L or create a second evaluator.
+11. Pair successful and failed examples for the same Trader source and market regime. A return improvement that is explained only by higher exposure or turnover is not alpha; a drawdown improvement bought by persistent under-exposure must disclose missed-opportunity risk.
 
 ## 按需 A 轨决策回溯（轻量、无新增事实层）
 
@@ -66,3 +68,4 @@ Never edit a skill or the trading-system SSOT automatically. Publication require
 - Do not encode another project's `MKT-*`, `PTS-*`, thresholds, reports, memories, or runtime artifacts into trad.
 - Do not create a new F/R/A comparison script, account, ledger, latest pointer, or report root. Reuse the existing forward-evaluation service and its read-only CLI/UI consumer.
 - Do not treat the absence of mature AI outcomes as a code failure. A newly enabled AI lane needs a valid pre-deadline call, validated response, sealed plan, and following execution/outcome before it can be compared.
+- After an approved daily skill-bundle change, prefer freezing that policy identity through 20 valid outcome days. Propose an earlier bundle change only for a demonstrated correctness, safety, or execution defect; repeated stylistic tuning resets the comparable window and prevents learning.

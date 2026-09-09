@@ -8,7 +8,7 @@ param(
     [string]$ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path,
     [string]$ResearchRoot = "ai_trading\runtime",
     [string]$PolicyPath = "config\ai_trading_decision_policy.json",
-    [string]$CodexCommand = "codex.exe",
+    [string]$CodexCommand = "codex.cmd",
     [string]$DockerCommand = "docker.exe",
     [string]$CodexHome = $env:CODEX_HOME,
     [string]$UserProfilePath = $env:USERPROFILE,

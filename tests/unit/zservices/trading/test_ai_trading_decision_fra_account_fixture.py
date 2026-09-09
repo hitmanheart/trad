@@ -367,6 +367,120 @@ def _write_track_plan(*, root: Path, track: str) -> Path:
     return plan_day_root
 
 
+def test_a_execution_uses_unified_final_when_seat_views_have_no_orders(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    class _DataManager:
+        def get_stock_data(self, *args: object, **kwargs: object) -> pd.DataFrame:
+            return pd.DataFrame(
+                {
+                    "open": [10.0, 10.0],
+                    "high": [10.2, 10.2],
+                    "low": [9.8, 9.8],
+                    "close": [10.0, 10.0],
+                    "volume": [100000.0, 100000.0],
+                    "pre_close": [10.0, 10.0],
+                },
+                index=pd.to_datetime(["2026-01-05", "2026-01-06"]),
+            )
+
+    monkeypatch.setattr(
+        "zinfra.persistence.unified_data_manager.get_unified_data_manager",
+        lambda: _DataManager(),
+    )
+    seed_root = tmp_path / "seed"
+    account_root = tmp_path / "accounts" / "A"
+    plan_root = tmp_path / "plans" / "A" / "2026-01-05"
+    _write_seed(seed_root)
+    prepare_rolling_research_account(
+        seed_account_root=seed_root,
+        output_root=account_root,
+        first_day="2026-01-05",
+        lane_id="A",
+    )
+    cost_model = {
+        "model_id": "cn_a_stock_v0",
+        "commission": 0.0001,
+        "slippage": 0.0002,
+    }
+    plan_root.mkdir(parents=True)
+    for trader in ("stable", "trend", "opportunistic", "explorer"):
+        plan_root.joinpath(f"trading_plan_{trader}.json").write_text(
+            json.dumps(
+                {
+                    "plan_metadata": {"cost_model": cost_model},
+                    "trading_plan": {"orders": []},
+                }
+            ),
+            encoding="utf-8",
+        )
+    final_path = plan_root / "trading_plan_final.json"
+    final_path.write_text(
+        json.dumps(
+            {
+                "plan_metadata": {"cost_model": cost_model},
+                "trading_plan": {
+                    "orders": [
+                        {
+                            "symbol": "000003.SZ",
+                            "action": "buy",
+                            "quantity": 300,
+                            "price": 10.0,
+                            "seat_id": "A",
+                            "owner_trader": "A",
+                        }
+                    ]
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    _, execution = append_prior_plan_fills_and_build_next_account_config(
+        account_root=account_root,
+        prior_plan_day_root=plan_root,
+        prior_snapshot_date="2026-01-05",
+        execution_date="2026-01-06",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        lane_id="A",
+        execution_market_snapshot={
+            "schema_version": "named_seat_execution_market_snapshot_v1",
+            "plan_date": "2026-01-05",
+            "execution_date": "2026-01-06",
+            "daily_by_symbol": {
+                "000003.SZ": {
+                    "symbol": "000003.SZ",
+                    "open": 10.0,
+                    "high": 10.2,
+                    "low": 9.8,
+                    "close": 10.0,
+                    "volume": 100000.0,
+                    "previous_close": 10.0,
+                }
+            },
+            "limits": {"000003.SZ": {"up_limit": 11.0, "down_limit": 9.0}},
+            "suspended_symbols": [],
+            "calendar": {"trading_days": ["2026-01-05", "2026-01-06"]},
+        },
+    )
+
+    assert execution["appended_fill_count"] == 1
+    fills = [
+        event
+        for event in AccountLedger(
+            paths=AccountLedgerPaths(base_dir=account_root)
+        ).load_events()
+        if event.get("type") == "fill"
+    ]
+    assert len(fills) == 1
+    payload = _dict(fills[0]["payload"])
+    assert payload["seat_id"] == "A"
+    assert payload["owner_trader"] == "A"
+    assert payload["policy_scope"] == "global"
+    assert payload["source_plan_path"] == final_path.as_posix()
+
+
 def test_two_day_fra_fixture_reads_each_tracks_own_account_for_second_day_raw(
     tmp_path: Path,
     monkeypatch,

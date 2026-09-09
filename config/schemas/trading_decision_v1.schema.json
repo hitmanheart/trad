@@ -73,7 +73,8 @@
         "source_tier",
         "evidence_time",
         "fact",
-        "symbols"
+        "symbols",
+        "event"
       ],
       "properties": {
         "category": {
@@ -123,19 +124,33 @@
           }
         },
         "event": {
-          "type": "object",
+          "type": [
+            "object",
+            "null"
+          ],
           "additionalProperties": false,
-          "required": ["event_type", "event_stage", "event_date"],
+          "required": [
+            "event_type",
+            "event_stage",
+            "event_date",
+            "announcement_date",
+            "quantity",
+            "shares_ratio",
+            "estimated_value",
+            "holder_identity",
+            "next_check_date",
+            "status"
+          ],
           "properties": {
             "event_type": {"type": "string", "minLength": 1, "maxLength": 80},
             "event_stage": {"type": "string", "minLength": 1, "maxLength": 40},
             "event_date": {"type": "string", "format": "date"},
-            "announcement_date": {"type": "string", "format": "date"},
-            "quantity": {"type": "number", "minimum": 0},
-            "shares_ratio": {"type": "number", "minimum": 0},
-            "estimated_value": {"type": "number", "minimum": 0},
-            "holder_identity": {"type": "string", "maxLength": 160},
-            "next_check_date": {"type": "string", "format": "date"},
+            "announcement_date": {"type": ["string", "null"], "format": "date"},
+            "quantity": {"type": ["number", "null"], "minimum": 0},
+            "shares_ratio": {"type": ["number", "null"], "minimum": 0},
+            "estimated_value": {"type": ["number", "null"], "minimum": 0},
+            "holder_identity": {"type": ["string", "null"], "maxLength": 160},
+            "next_check_date": {"type": ["string", "null"], "format": "date"},
             "status": {"type": "string", "enum": ["active", "executed", "cancelled", "expired", "unknown"]}
           }
         }
@@ -180,6 +195,7 @@
       "required": [
         "symbol",
         "target_position_seat_local",
+        "comfortable_buy_price",
         "reason_codes",
         "evidence_refs"
       ],
@@ -194,7 +210,10 @@
           "maximum": 1
         },
         "comfortable_buy_price": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "exclusiveMinimum": 0,
           "description": "Optional AI-recommended comfortable buy price for a positive target; display-only and never an execution price."
         },

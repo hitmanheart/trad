@@ -287,6 +287,11 @@ class SchedulerWorkflowFactory:
             if isinstance(workflow_id, str) and str(workflow_id).strip()
             else f"daily_workflow_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}"
         )
+        plan_generation_mode = (
+            "generate_if_missing"
+            if workflow_id.endswith("_startup_recovery")
+            else "force_regenerate"
+        )
 
         task_data_collection = DataUpdateTask(
             task_id=f"{workflow_id}_data_collection",
@@ -408,7 +413,7 @@ class SchedulerWorkflowFactory:
                 "estimated_duration_minutes": 5,
                 "as_of_date": effective_as_of_date,
                 "plan_output_root": "reports/trader_plans",
-                "plan_generation": {"mode": "force_regenerate"},
+                "plan_generation": {"mode": plan_generation_mode},
                 "accounting_health_gate_enabled": True,
                 "trade_executability_snapshot_gate_enabled": True,
                 "trader_types": ["stable", "trend", "opportunistic", "explorer"],

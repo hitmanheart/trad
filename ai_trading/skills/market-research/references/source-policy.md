@@ -52,6 +52,8 @@ Keep only significant zero through three directions. Do not produce a fixed dail
 
 Structured data and narrative sources answer different questions. A policy-to-industry mapping does not prove a company order or profit impact. A sector flow does not prove every member benefits. A missing announcement query does not prove no announcement exists.
 
+Judge catalyst freshness by decision relevance, not age alone. Historical corporate actions may establish background, but a completed small shareholder increase, routine equity incentive, old cooperation announcement, or concept label cannot independently justify new exposure. Treat it as target-changing only when its present materiality is still unresolved or newly advancing and independent current price, sector, funding, earnings, or supply evidence confirms the transmission. Record both the announcement/event date and the evidence time so `trading-decision` can distinguish a live catalyst from stale context.
+
 For funding claims, identify the metric and observation window. Distinguish market liquidity, northbound flow, margin activity, sector flow, stock order flow, and crowding; they are not interchangeable and must not be merged into a generic positive or negative `funding` claim.
 
 ## Failure handling

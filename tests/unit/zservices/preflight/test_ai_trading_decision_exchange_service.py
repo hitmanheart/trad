@@ -192,6 +192,7 @@ def _response() -> dict[str, object]:
                 {
                     "symbol": held,
                     "target_position_seat_local": 0.10,
+                    "comfortable_buy_price": None,
                     "reason_codes": ["raw_confirm"],
                     "evidence_refs": [
                         f"/model_input/traders/{trader}/policy_raw_target_rows/0"
@@ -200,6 +201,7 @@ def _response() -> dict[str, object]:
                 {
                     "symbol": candidate,
                     "target_position_seat_local": 0.20,
+                    "comfortable_buy_price": None,
                     "reason_codes": ["selector_support", "raw_override"],
                     "evidence_refs": [f"/model_input/traders/{trader}/selector_topn/0"],
                 },
@@ -632,6 +634,7 @@ def test_external_evidence_after_local_cutoff_before_runner_finish_is_accepted(
             "evidence_time": "2026-08-26T20:00:00+08:00",
             "fact": "This fact arrived after the decision cutoff.",
             "symbols": [],
+            "event": None,
         }
     ]
     request_id = _publish_and_inbox(
@@ -658,6 +661,7 @@ def test_external_evidence_requires_observed_tool_activity(tmp_path: Path) -> No
             "evidence_time": "2026-08-26T20:00:00+08:00",
             "fact": "A dated market fact.",
             "symbols": [],
+            "event": None,
         }
     ]
     request_id = _publish_and_inbox(
@@ -697,6 +701,7 @@ def test_external_evidence_after_runner_finish_is_rejected(tmp_path: Path) -> No
             "evidence_time": "2026-08-27T08:22:00+08:00",
             "fact": "This fact was published after the runner finished.",
             "symbols": [],
+            "event": None,
         }
     ]
     request_id = _publish_and_inbox(
@@ -728,6 +733,7 @@ def test_retrieval_failure_packaged_as_funding_evidence_is_rejected(
                 "native web search was unavailable; no external funding claim was adopted."
             ),
             "symbols": [],
+            "event": None,
         }
     ]
     request_id = _publish_and_inbox(
